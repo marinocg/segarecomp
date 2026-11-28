@@ -16,6 +16,8 @@ BUILDER = ROOT / "tools" / "sega_cd_fixture_disc.py"
 SCD_RUNTIME = ROOT / "platforms" / "sega-cd" / "runtime"
 GENESIS_RUNTIME = ROOT / "platforms" / "genesis" / "runtime"
 CFLAGS = ["-std=c11", "-Wall", "-Wextra", "-pedantic", "-Werror", "-Wno-type-limits", "-O1"]
+if os.name == "nt":   # the project's Windows convention (root CMakeLists.txt): the runtime's ISO C stdio calls are deliberate; every other warning stays an error
+    CFLAGS.append("-D_CRT_SECURE_NO_WARNINGS")
 MUSASHI_PIN = "313ebf1bd9f4d0d93341eb5ce21fd8a119e9dbdd"
 MUSASHI_ENVS = ("SEGARECOMP_SEGA_CD_MUSASHI_CHECKOUT", "SEGARECOMP_M68K_CONFORMANCE_MUSASHI_CHECKOUT",
                 "SEGARECOMP_M68K_MULS_WORD_MUSASHI_CHECKOUT")

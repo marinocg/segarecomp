@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -94,6 +95,71 @@ def jsr(address):
     return a.assemble()
 
 
+def differential_inputs(tmp, fx, mods, build, p):
+    """disc-diff-run compares only the inputs the build was made from, and only runs that ended in a comparable outcome."""
+    good = tmp / "good"
+    cue, bios = fx / "disc" / "disc.cue", fx / "bios.bin"
+
+    def diff(build_dir=good, original=cue, image=bios, budget=BUDGET):
+        return cli("disc-diff-run", build_dir, "--cue", original, "--bios", image, "--budget", budget, "--timeout", "120")
+
+    def not_run(result, klass, label):
+        for name in ("vanilla-report.json", "modded-report.json"):
+            (good / name).unlink(missing_ok=True)
+        refused(result(), klass, label)
+        check(not (good / "vanilla-report.json").exists() and not (good / "modded-report.json").exists(), label + ": no program ran")
+
+    # A CUE that does not exist, in a folder that holds the right BIN files: the folder is never enough.
+    not_run(lambda: diff(original=fx / "disc" / "nope.cue"), "E_DISC_LOAD", "a nonexistent original CUE beside the correct BIN files")
+    alt = tmp / "alt-disc"
+    shutil.copytree(fx / "disc", alt)
+    (alt / "other.cue").write_text((alt / "disc.cue").read_text().replace("    INDEX 01", "    PREGAP 00:02:00\n    INDEX 01"), newline="\n")
+    not_run(lambda: diff(original=alt / "other.cue"), "E_DISC_IDENTITY", "another layout in the same folder as the right files")
+    not_run(lambda: diff(original=good / "disc" / "disc.cue"), "E_DISC_IDENTITY", "the patched disc given as the original")
+
+    patched = good / "disc" / "track01.bin"
+    saved = patched.read_bytes()
+    blob = bytearray(saved)
+    blob[-1] ^= 1
+    patched.write_bytes(bytes(blob))
+    not_run(diff, "E_DISC_IDENTITY", "a patched disc modified after the build")
+    patched.write_bytes((fx / "disc" / "track01.bin").read_bytes())
+    not_run(diff, "E_DISC_IDENTITY", "the original image in place of the patched disc")
+    patched.unlink()
+    not_run(diff, "E_DISC_LOAD", "a missing patched disc file")
+    patched.write_bytes(saved)
+
+    other = tmp / "diff-bios.bin"
+    rom = bytearray(bios.read_bytes())
+    rom[-1] ^= 1
+    other.write_bytes(bytes(rom))
+    not_run(lambda: diff(image=other), "E_DISC_BIOS", "a BIOS the build was not made with")
+    not_run(lambda: diff(image=tmp / "no-bios.bin"), "E_DISC_BIOS", "a missing BIOS")
+
+    # A bounded run that exhausts its budget is a legitimate, comparable outcome.
+    code, doc, err = diff(budget="100")
+    check(code == 0 and doc.get("ok") is True and (doc.get("vanilla_result"), doc.get("modded_result")) == ("budget_exhausted", "budget_exhausted"),
+          "a budget-bounded run stays comparable: %s %s" % (doc, err[-300:]))
+
+    # An input refusal by the runtime: the Vanilla program put in the Patched program's place refuses the patched disc.
+    program = good / "modded" / ("program" + (".exe" if os.name == "nt" else ""))
+    saved = program.read_bytes()
+    program.write_bytes((good / "vanilla" / program.name).read_bytes())
+    refused(diff(), "E_DISC_RUN", "a program that refuses its disc", "status 20")
+    if os.name != "nt":   # a failure AFTER a well-formed report was written, and a report whose result contradicts the exit status
+        for status, result, label in ((1, "idle", "a failure after a report was written"), (20, "idle", "a refusal status beside a report"), (0, "disc_refused", "a refusal result with a success status"),
+                                      (0, "budget_exhausted", "a result that contradicts the status")):
+            program.write_text('#!/bin/sh\nfor a; do if [ "$prev" = "--report" ]; then echo \'{"result":"%s","stop":{"class":"none"}}\' > "$a"; fi; prev="$a"; done\nexit %d\n' % (result, status), newline="\n")
+            refused(diff(), "E_DISC_RUN", label)
+    program.write_bytes(saved)
+
+    # A real typed stop of the Patched program (proven bytes redirected to code no disc extent provides) is not a successful comparison.
+    stops = mods.project(edits=[(p["module_offset"] + p["sled_at"], jsr(0xFF8000), {"code_cpu": "main", "load_address": "0x%x" % (p["main_base"] + p["sled_at"])})])
+    code, doc, err = build(stops, "stops")
+    check(code == 0 and doc.get("ok") is True, "a patch that later leaves compiled code still builds (the build records its frontier): %s %s" % (doc, err[-300:]))
+    refused(cli("disc-diff-run", tmp / "stops", "--cue", cue, "--bios", bios, "--budget", BUDGET, "--timeout", "120"), "E_DISC_RUN", "a Patched run that ends in a typed stop", "typed stop")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="scd-modcode-") as tmp:
         tmp = pathlib.Path(tmp)
@@ -164,12 +230,14 @@ def main():
             at = 2 * (address - 0xFFC000)
             return int(r["result_block"][at:at + 4], 16)
 
-        check(report["result"] == before["result"] == "idle", "both programs run to the end")
+        check(report["result"] == before["result"] == "idle" and (diff.get("vanilla_result"), diff.get("modded_result")) == ("idle", "idle"), "both programs run to the end")
         check((word(before, mark), word(before, mark + 2), word(before, mark + 4)) == (0xA001, 0, p["data_word"]), "Vanilla: the original marker, no injected word, the original data word")
         check((word(report, mark), word(report, mark + 2), word(report, mark + 4)) == (0xB007, 0xC0DE, p["data_word"]),
               "Patched: the edited immediate and the injected routine's word (the generated-native program runs both patches)")
         check("result_block" in fields and "disc_identity" not in fields and "program_identity" not in fields, "the divergence names the result block, never the identities: %s" % sorted(fields))
         check({f.name: f.read_bytes() for f in (fx / "disc").iterdir()} == original_files, "the original disc is never written")
+
+        differential_inputs(tmp, fx, mods, build, p)
 
         # A data edit beside the patch: visible in the run, allowed because the build proved no code there.
         data = mods.project(edits=[(p["data_offset"], (0x5678).to_bytes(2, "big"), {})])

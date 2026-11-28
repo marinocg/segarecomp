@@ -21,6 +21,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace segarecomp_cli {
@@ -354,6 +355,19 @@ std::vector<std::pair<std::string, std::string>> members(const std::string &text
   }
 }
 
+// The `result` of a report object, and the class of its typed stop.
+std::string report_string(const std::string &report, const std::string &key) {
+  for (const auto &m : members(report))
+    if (m.first == key && m.second.size() > 1 && m.second.front() == '"') return m.second.substr(1, m.second.size() - 2);
+  return {};
+}
+
+std::string stop_class_of(const std::string &report) {
+  for (const auto &m : members(report))
+    if (m.first == "stop") return report_string(m.second, "class");
+  return {};
+}
+
 // Runs the Vanilla and the Patched program of a disc build with the same explicit instruction budget and timeout, each on its own disc, and reports which report fields differ.
 int disc_diff(const Options &o) {
   if (o.cue.empty() || o.bios.empty() || o.budget.empty() || o.timeout.empty()) return usage();
@@ -371,17 +385,40 @@ int disc_diff(const Options &o) {
   const std::string &cue_field = fields["patched_cue"];
   if (cue_field.rfind("disc/", 0) != 0 || cue_field.size() <= 5 || cue_field.find_first_of("/\\", 5) != std::string::npos || cue_field.find("..") != std::string::npos)
     return refuse({"E_DISC_BUILD", "the build record names a patched disc outside the build folder"});
-  const auto run = [&](const char *which, const fs::path &disc_dir, std::string &report) {
+  // Nothing runs until the supplied inputs ARE the ones this build was made from: the disc reader's own identity of both CUEs (never a folder name) and the BIOS digest.
+  const auto digest = [](const std::string &v) { return v.size() == 64 && v.find_first_not_of("0123456789abcdef") == std::string::npos; };
+  const std::string original_identity = fields["original_disc_identity"], effective_identity = fields["effective_disc_identity"], bios_digest = fields["bios_sha256"];
+  if (!digest(original_identity) || !digest(effective_identity) || !digest(bios_digest)) return refuse({"E_DISC_BUILD", "the build record does not name the identities of its inputs"});
+  const fs::path original_cue = fs::absolute(o.cue, ec), patched_cue = dir / fields["patched_cue"];
+  for (const auto &[cue, identity, what] : {std::tuple{original_cue, original_identity, "supplied original disc"}, std::tuple{patched_cue, effective_identity, "build's patched disc"}}) {
+    const mod::DiscOpened opened = mod::open_disc(cue);
+    if (!opened.disc) return refuse({opened.rejection.code, std::string("the ") + what + ": " + opened.rejection.message});
+    if (opened.disc->identity() != identity) return refuse({"E_DISC_IDENTITY", std::string("the ") + what + " does not have the identity the build recorded"});
+  }
+  std::string bios_bytes;
+  if (!read_text(o.bios, scd::kBiosWindowBytes, bios_bytes) || digest_of(bios_bytes) != bios_digest) return refuse({"E_DISC_BIOS", "the BIOS image is not the one the build was made with"});
+  const auto run = [&](const char *which, const fs::path &disc_dir, std::string &report) -> std::optional<mod::Rejection> {
     const fs::path program = dir / fields[std::string(which) + "_program"], out = dir / (std::string(which) + "-report.json"), log = dir / (std::string(which) + "-run.log");
     std::error_code removed;
     fs::remove(out, removed);
     const int code = run_process({program.string(), "--disc-dir", disc_dir.string(), "--bios", o.bios.string(), "--instruction-budget", o.budget, "--report", out.string()}, log, {},
                                  static_cast<unsigned>(std::stoul(o.timeout)));
-    return code != -1 && code != kProcessTimedOut && read_text(out, 16U << 20U, report);
+    const std::string name = std::string(which == std::string_view("vanilla") ? "the Vanilla program" : "the Patched program");
+    const auto failed = [&](const std::string &why) { return mod::Rejection{"E_DISC_RUN", name + " " + why + " (" + which + "-run.log)"}; };
+    if (code == kProcessTimedOut) return failed("exceeded the timeout");
+    if (code == -1) return failed("could not be started");
+    // The runtime's contract: 0 `idle`, 11 `budget_exhausted` (a bounded run; this command passes no tick deadline) are comparable outcomes; 10 `stopped` is a typed stop, 20..23 an input refusal
+    // and anything else a failure. A report on disk is never enough: the exit status and the report's own `result` must agree.
+    if (code != 0 && code != 10 && code != 11) return failed("exited with status " + std::to_string(code));
+    if (!read_text(out, 16U << 20U, report)) return failed("produced no report");
+    const std::string result = report_string(report, "result");
+    if (code == 10 || result == "stopped") return failed("ended in a typed stop \"" + stop_class_of(report) + "\"");
+    if (!((code == 0 && result == "idle") || (code == 11 && result == "budget_exhausted"))) return failed("reports the result \"" + result + "\" with exit status " + std::to_string(code));
+    return std::nullopt;
   };
   std::string a, b;
-  if (!run("vanilla", fs::absolute(o.cue, ec).parent_path(), a)) return refuse({"E_DISC_RUN", "the Vanilla program did not produce a report within the timeout (vanilla-run.log)"});
-  if (!run("modded", dir / fs::path(fields["patched_cue"]).parent_path(), b)) return refuse({"E_DISC_RUN", "the Patched program did not produce a report within the timeout (modded-run.log)"});
+  if (const auto r = run("vanilla", original_cue.parent_path(), a)) return refuse(*r);
+  if (const auto r = run("modded", patched_cue.parent_path(), b)) return refuse(*r);
   const auto left = members(a), right = members(b);
   if (left.empty() || right.empty()) return refuse({"E_DISC_RUN", "a program report cannot be read"});
   const auto value = [](const std::string &v) { return v.size() <= 512 ? v : "{\"sha256\":\"" + digest_of(v) + "\"}"; };
@@ -396,7 +433,7 @@ int disc_diff(const Options &o) {
     differences += std::string(differences.empty() ? "" : ",") + "{\"field\":\"" + esc(k) + "\",\"vanilla\":" + (l.count(k) && !l[k].empty() ? value(l[k]) : "null") + ",\"modded\":" +
                    (r.count(k) && !r[k].empty() ? value(r[k]) : "null") + "}";
   }
-  std::cout << "{\"ok\":true,\"budget\":" << o.budget << ",\"identical\":" << (differences.empty() ? "true" : "false") << ",\"differences\":[" << differences << "]}\n";
+  std::cout << "{\"ok\":true,\"budget\":" << o.budget << ",\"vanilla_result\":\"" << report_string(a, "result") << "\",\"modded_result\":\"" << report_string(b, "result") << "\",\"identical\":" << (differences.empty() ? "true" : "false") << ",\"differences\":[" << differences << "]}\n";
   return 0;
 }
 

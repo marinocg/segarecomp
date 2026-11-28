@@ -38,7 +38,7 @@
 | `unsupported_code_class:undeclared_code` | a data edit over proven main code |
 
 14. A Patched build binds its variant: `sega-cd build --variant-identity <key>`, where the key covers the original and effective disc identities, the BIOS digest, the package identity, the content digest and the payload digests. It enters the program identity (so states are bound to the variant), and the program verifies the **effective** disc. A Vanilla build's identity is unchanged.
-15. `mod disc-diff-run` runs the two programs of a build with the same explicit instruction budget and wall-clock timeout, each on its own disc, and reports the report fields that differ (the two identities are excluded: they differ by construction).
+15. `mod disc-diff-run` runs the two programs of a build with the same explicit instruction budget and wall-clock timeout, each on its own disc, and reports the report fields that differ (the two identities are excluded: they differ by construction). Before anything runs it loads the supplied original CUE and the recorded patched CUE with the one disc reader and requires their identities to be the recorded original and effective ones (`E_DISC_LOAD`, `E_DISC_IDENTITY`), and the BIOS to have the recorded digest (`E_DISC_BIOS`). A run is comparable only if its exit status and report result agree on the runtime's own vocabulary: `0`/`idle` or `11`/`budget_exhausted` (a bounded run is a legitimate outcome). A typed stop (`10`/`stopped`, named by its stop class), an input refusal, a timeout or any other status is `E_DISC_RUN`, whether or not a report exists.
 
 ## Limits (not claimed)
 
