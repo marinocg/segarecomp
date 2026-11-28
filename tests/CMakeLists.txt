@@ -2491,6 +2491,17 @@ add_test(NAME sms_fail_closed_inventory_test COMMAND ${Python3_EXECUTABLE}
 set_property(TEST sms_capability_ratchet_test sms_fail_closed_inventory_test APPEND PROPERTY LABELS full fast)
 set_property(TEST sms_capability_ratchet_test sms_fail_closed_inventory_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 
+# SEG-148-T002/T003 (ADR 0328, delivery F21): Sega CD verified disc edits (layout rules, the patched fixture disc through the existing build) and main-M68K guest patching proven by the product's
+# own Sega CD build of the original disc, with one negative vector per rejected code class and the Vanilla-versus-Patched differential. Synthetic BIOS and discs only.
+add_test(NAME mod_disc_edit_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_disc_edit_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+add_test(NAME mod_disc_code_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_disc_code_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST mod_disc_code_test PROPERTY TIMEOUT 1200)
+set_property(TEST mod_disc_edit_test PROPERTY TIMEOUT 600)
+foreach(_mod_disc_test mod_disc_edit_test mod_disc_code_test)
+  set_property(TEST ${_mod_disc_test} APPEND PROPERTY LABELS full fast)
+  set_property(TEST ${_mod_disc_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+endforeach()
+
 # Windows/clang: test-authored C harnesses call ISO C stdio directly before any project header; the clang
 # driver reads CCC_OVERRIDE_OPTIONS to prepend the CRT selection to every compile the tests launch. This
 # must run after the LAST add_test of the directory so every test (including later ones) is covered.
@@ -2631,16 +2642,6 @@ set_property(TEST mod_diff_run_test mod_gameplay_example_test PROPERTY TIMEOUT 9
 foreach(_mod_test mod_package_test mod_project_test mod_sources_test mod_audio_test mod_workflow_test mod_edits_test mod_hooks_test mod_guest_test mod_guest_exec_test mod_diff_run_test mod_gameplay_example_test)
   set_property(TEST ${_mod_test} APPEND PROPERTY LABELS full fast)
   set_property(TEST ${_mod_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
-endforeach()
-# SEG-148-T002/T003 (ADR 0328, delivery F21): Sega CD verified disc edits (layout rules, the patched fixture disc through the existing build) and main-M68K guest patching proven by the product's
-# own Sega CD build of the original disc, with one negative vector per rejected code class and the Vanilla-versus-Patched differential. Synthetic BIOS and discs only.
-add_test(NAME mod_disc_edit_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_disc_edit_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
-add_test(NAME mod_disc_code_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_disc_code_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
-set_property(TEST mod_disc_code_test PROPERTY TIMEOUT 1200)
-set_property(TEST mod_disc_edit_test PROPERTY TIMEOUT 600)
-foreach(_mod_disc_test mod_disc_edit_test mod_disc_code_test)
-  set_property(TEST ${_mod_disc_test} APPEND PROPERTY LABELS full fast)
-  set_property(TEST ${_mod_disc_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 endforeach()
 # SEG-145-T008 (ADR 0323): the scheduler's audio services (declared mappings only) and, through built programs, the Luau / C11 audio API; SEG-145-T003: the original-hardware sound-mod workflow and its gate.
 add_executable(genesis_mod_audio_tests genesis_mod_audio_test.cpp ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c)
