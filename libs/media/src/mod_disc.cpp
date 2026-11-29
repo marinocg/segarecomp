@@ -386,7 +386,7 @@ std::optional<Rejection> check_disc_track_payload(const Payload &p) {
   if (p.size != p.disc_length) return bad("E_DISC_PAYLOAD_SIZE", "\"" + p.path + "\": an inline replacement holds exactly `length` bytes");
   // Refuses a payload that IS the declared original of the track it replaces. Without the disc this trusts `original_sha256`: a package with a false digest can be packed, and is never applied
   // (E_DISC_ORIGINAL_MISMATCH). This is not a copyright check.
-  if (p.sha256 == p.original_sha256) return bad("E_DISC_ORIGINAL_CONTENT", "\"" + p.path + "\": the replacement is the original track; a package never carries disc audio");
+  if (p.sha256 == p.original_sha256) return bad("E_DISC_ORIGINAL_CONTENT", "\"" + p.path + "\": the replacement is the declared original track");
   return std::nullopt;
 }
 
