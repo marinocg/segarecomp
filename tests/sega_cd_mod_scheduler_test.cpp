@@ -293,9 +293,14 @@ std::string guest_difference(const ScdSnapshotBuffer &a, const ScdSnapshotBuffer
   const auto sections = [](const ScdSnapshotBuffer &s) {
     std::map<uint32_t, std::string> out;
     if (s.data == nullptr) return out;
-    const auto u32 = [&](uint32_t at) { return static_cast<uint32_t>(s.data[at] | (s.data[at + 1] << 8) | (s.data[at + 2] << 16) | (static_cast<uint32_t>(s.data[at + 3]) << 24)); };
+    const auto le = [&](uint32_t at, uint32_t bytes) {   // little-endian, unsigned throughout
+      uint32_t value = 0;
+      for (uint32_t k = 0; k < bytes; ++k) value |= static_cast<uint32_t>(s.data[at + k]) << (8U * k);
+      return value;
+    };
+    const auto u32 = [&](uint32_t at) { return le(at, 4U); };
     for (uint32_t i = 0, n = u32(28); i < n; ++i) {
-      const uint32_t at = 156U + 12U * i, id = static_cast<uint32_t>(s.data[at] | (s.data[at + 1] << 8));
+      const uint32_t at = 156U + 12U * i, id = le(at, 2U);
       if (id != 19U) out[id] = std::string(reinterpret_cast<const char *>(s.data) + u32(at + 4), u32(at + 8));
     }
     return out;
