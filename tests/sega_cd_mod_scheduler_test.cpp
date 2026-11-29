@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <functional>
+#include <map>
 
 namespace {
 
@@ -286,6 +287,72 @@ void state() {
   scd_snapshot_buffer_free(&second);
 }
 
+// ---- a restore that ends in a `state` fault WHILE an interception is active (phases section 6.2: a refused restore never leaves a changed guest) ----
+// Every section of two containers except MODSTATE (id 19), byte for byte. Layout: scd_snapshot.c (156-byte header, section count at 28, 12-byte entries id/flags/offset/length).
+std::string guest_difference(const ScdSnapshotBuffer &a, const ScdSnapshotBuffer &b) {
+  const auto sections = [](const ScdSnapshotBuffer &s) {
+    std::map<uint32_t, std::string> out;
+    if (s.data == nullptr) return out;
+    const auto u32 = [&](uint32_t at) { return static_cast<uint32_t>(s.data[at] | (s.data[at + 1] << 8) | (s.data[at + 2] << 16) | (static_cast<uint32_t>(s.data[at + 3]) << 24)); };
+    for (uint32_t i = 0, n = u32(28); i < n; ++i) {
+      const uint32_t at = 156U + 12U * i, id = static_cast<uint32_t>(s.data[at] | (s.data[at + 1] << 8));
+      if (id != 19U) out[id] = std::string(reinterpret_cast<const char *>(s.data) + u32(at + 4), u32(at + 8));
+    }
+    return out;
+  };
+  const auto x = sections(a), y = sections(b);
+  if (x.size() != 17U || y.size() != x.size()) return "section sets";
+  std::string differ;
+  for (const auto &[id, bytes] : x)
+    if (y.count(id) == 0U || y.at(id) != bytes) differ += " " + std::to_string(id);
+  return differ;
+}
+uint8_t guest_pad1(ScdMachine &m) {
+  void *host = nullptr, *raster = nullptr, *line0 = nullptr;
+  size_t a = 0, b = 0, c = 0;
+  ScdVdpHostFields fields;
+  return scd_vdp_host_access(&m, &host, &a, &raster, &b, &line0, &c, &fields) == 0 ? static_cast<const GenesisRuntime *>(host)->pad1 : 0xEEU;
+}
+
+void refused_restore_during_interception() {
+  // The player holds B from frame 1; the mod shows the guest Right instead, in frame 2 only. The mod writes nothing, so a run that never attempts a restore is the reference for the guest.
+  const auto start = [](Rig &r) {
+    if (!r.prepare() || scd_input_live_begin(&r.m(), 0, 0) != 0) return false;
+    r.mod.every = [](const SegaModHost *h) {
+      if (h->phase == SEGA_MOD_PHASE_INPUT && h->frame == 2U) (void)h->input_set(1U, SEGA_SCD_BUTTON_RIGHT);
+    };
+    return r.attach() && r.machine.run_to_barrier(0U) && scd_input_live_sample(&r.m(), r.m().vdp_onset, SEGA_SCD_BUTTON_B) == SCD_LIVE_SAMPLE_OK && r.machine.run_to_barrier(2U);
+  };
+  const auto capture = [](ScdMachine &m, ScdSnapshotBuffer &b) { return scd_snapshot_capture(&m, nullptr, &b) == SCD_SNAPSHOT_OK; };
+  Rig refused, again, reference;
+  check(start(refused) && start(again) && start(reference), "start");
+  check(guest_pad1(refused.m()) == SEGA_SCD_BUTTON_RIGHT && refused.m().input->pad[0] == SEGA_SCD_BUTTON_B && refused.m().pad_intercept != nullptr, "at the barrier an interception is active: the guest sees Right, the player holds B");
+  ScdSnapshotBuffer before{nullptr, 0}, before_again{nullptr, 0}, after{nullptr, 0}, after_again{nullptr, 0}, next{nullptr, 0}, next_reference{nullptr, 0};
+  check(capture(refused.m(), before) && capture(again.m(), before_again), "capture");
+  for (Rig *r : {&refused, &again}) {
+    r->mod.refuse_loads = 2;   // the incoming data and the previous data are both refused
+    const ScdSnapshotBuffer &state = r == &refused ? before : before_again;
+    check(scd_snapshot_restore(&r->m(), state.data, state.size) == SCD_SNAPSHOT_MOD_REJECTED, "the restore is refused");
+  }
+  check(refused.fault() == "state" && refused.sched->disabled == 1U && std::string(refused.sched->fault.text) == "E_MOD_FAULT cause=state mod=unit phase=reset frame=2",
+        std::string("the fault is classified: ") + refused.sched->fault.text);
+  check(guest_pad1(refused.m()) == SEGA_SCD_BUTTON_RIGHT, "the guest-visible pad is unchanged by the refused restore");
+  check(capture(refused.m(), after), "the session can still be captured at the same barrier");
+  check(guest_difference(before, after).empty(), "no guest section changed:" + guest_difference(before, after));
+  check(scd_snapshot_restore(&refused.m(), after.data, after.size) == SCD_SNAPSHOT_OK && guest_pad1(refused.m()) == SEGA_SCD_BUTTON_RIGHT, "that state restores (a disabled mod with its release pending)");
+  // safe continuation: the next input boundary hands the guest the physical pad again, and the guest is the one of a run that never tried to restore
+  const uint32_t callbacks = refused.mod.counter;
+  check(refused.machine.run_to_barrier(3U) && again.machine.run_to_barrier(3U) && reference.machine.run_to_barrier(3U), "run on");
+  check(refused.m().pad_intercept == nullptr && guest_pad1(refused.m()) == SEGA_SCD_BUTTON_B && refused.mod.counter == callbacks, "released at the next input boundary; the disabled mod is not called");
+  check(capture(refused.m(), next) && capture(reference.m(), next_reference) && guest_difference(next, next_reference).empty(), "the guest equals the reference:" + guest_difference(next, next_reference));
+  check(capture(again.m(), after_again) && after_again.size == next.size && guest_difference(after_again, next).empty(), "the continuation is deterministic");
+  // the pending-release state is usable in another session of the same mod, and releases there too
+  Rig other;
+  check(start(other) && scd_snapshot_restore(&other.m(), after.data, after.size) == SCD_SNAPSHOT_OK && other.sched->disabled == 1U && other.machine.run_to_barrier(3U) &&
+        other.m().pad_intercept == nullptr && guest_pad1(other.m()) == SEGA_SCD_BUTTON_B, "a restored pending release completes");
+  for (ScdSnapshotBuffer *b : {&before, &before_again, &after, &after_again, &next, &next_reference}) scd_snapshot_buffer_free(b);
+}
+
 void attach_refusals() {
   const auto refusal = [](const std::function<void(Rig &)> &change) {
     Rig r;
@@ -309,6 +376,7 @@ int main() {
   rules();
   staging_and_interception();
   state();
+  refused_restore_during_interception();
   attach_refusals();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

@@ -31,8 +31,10 @@
 #include <vector>
 
 #include "luau_build.hpp"
+#include "output_guard.hpp"
 #include "process_run.hpp"
 #include "sega_cd_mod.hpp"
+#include "segarecomp/disc.hpp"
 #include "segarecomp/machine/genesis/z80_images.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -180,6 +182,33 @@ bool is_device_stop_class(const std::string &cls) {
                                         "vdp_access_unsupported", "vdp_dma_unsupported", "cdc_destination_unsupported", "cdd_command_unsupported", "main_device_unsupported", "z80_unsupported"};
   for (const char *name : kDevice) if (cls == name) return true;
   return false;
+}
+
+// ADR 0329: what this build writes, removes or replaces under its output folder (the object cache is content addressed and never replaces a file). A new output of the Builder is added here.
+constexpr const char *kReplacedFolders[] = {"src", "pass", "confirm", "passes", "generated-z80", "scd-mod"};
+std::vector<std::string> fixed_outputs() {
+  std::vector<std::string> out{"build.log", "status.json", "cc-version.txt", "emit.json", "static-extents.txt", "static-windows.txt", "static-scan.json", "resolve.json", "relocate.json", "producers.json",
+                               "boot-contract.json", "link.log", "link-mod.log", "link-viewer.log"};
+  for (const char *program : {"program", "program.exe", "program-viewer", "program-viewer.exe"})
+    for (const char *suffix : {"", ".rsp"}) out.push_back(std::string(program) + suffix);
+  for (unsigned i = 0; i <= kMaxEpochs; ++i) out.push_back("epoch" + std::to_string(i) + ".bin");
+  for (unsigned i = 0; i <= kMaxProduced; ++i) out.push_back("produced" + std::to_string(i) + ".bin");
+  return out;
+}
+
+// An input is never one of those outputs, by any path or alias: judged before anything is created, truncated or removed. The inputs include every file the CUE names; when the disc cannot be loaded
+// (the build refuses it later) every file beside the CUE stands for them, because that is where a CUE's files lie.
+std::optional<std::string> input_conflict(const Options &o) {
+  std::vector<fs::path> inputs{o.cue, o.bios, o.mod_package, o.input_script, o.backup_ram, o.viewer_host_source};
+  const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(o.cue);
+  if (disc.disc) {
+    for (const auto &file : disc.disc->files()) inputs.push_back(file.path);
+  } else {
+    std::error_code ec;
+    for (fs::directory_iterator it(o.cue.has_parent_path() ? o.cue.parent_path() : fs::path("."), ec), end; !ec && it != end; it.increment(ec))
+      if (it->is_regular_file(ec)) inputs.push_back(it->path());
+  }
+  return segarecomp_cli::layout_output_conflict(o.output, inputs, fixed_outputs(), {std::begin(kReplacedFolders), std::end(kReplacedFolders)});
 }
 
 class Builder {
@@ -1362,6 +1391,10 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
 #if defined(__linux__)
   { std::error_code exe_ec; const fs::path exe = fs::read_symlink("/proc/self/exe", exe_ec); if (!exe_ec && !exe.empty()) self = exe.string(); }
 #endif
+  if (const auto conflict = input_conflict(o)) {   // nothing is written, not even status.json
+    std::cout << "@result failed stage=setup class=E_OUTPUT_IS_INPUT message=" << *conflict << std::endl;
+    return 3;
+  }
   segarecomp_cli::set_self_path(self);   // the bounded Luau compile helper of a mod build is found beside this executable
   Builder builder(std::move(o), self);
   try {

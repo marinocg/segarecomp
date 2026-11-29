@@ -2624,6 +2624,19 @@ add_test(NAME mod_scd_gameplay_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURREN
 set_property(TEST mod_scd_gameplay_test PROPERTY TIMEOUT 1500)
 set_property(TEST mod_scd_gameplay_test APPEND PROPERTY LABELS full fast)
 set_property(TEST mod_scd_gameplay_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+# ADR 0329: `sega-cd build` never creates, truncates or removes anything when an input is one of its outputs (paths, equivalent spellings and links).
+add_test(NAME sega_cd_build_inputs_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_build_inputs_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_build_inputs_test PROPERTY TIMEOUT 900)
+set_property(TEST sega_cd_build_inputs_test APPEND PROPERTY LABELS full fast)
+set_property(TEST sega_cd_build_inputs_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+# SEG-148-T007/T012 (ADR 0329): the same modded program in the real SDL3 viewer (save slots, load in a fresh process, the rewind ring, a mod without state.mod). The SDL3 CI job on Linux runs it and
+# fails when it skips.
+if(SEGARECOMP_ENABLE_SDL3_VIEWER)
+  add_test(NAME mod_scd_viewer_sdl_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_scd_viewer_sdl_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+  set_property(TEST mod_scd_viewer_sdl_test PROPERTY TIMEOUT 1500)
+  set_property(TEST mod_scd_viewer_sdl_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST mod_scd_viewer_sdl_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_sdl_prefix}")
+endif()
 add_executable(mod_disc_eligibility_test mod_disc_eligibility_test.cpp)
 target_link_libraries(mod_disc_eligibility_test PRIVATE segarecomp::media)
 segarecomp_enable_warnings(mod_disc_eligibility_test)

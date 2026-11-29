@@ -235,6 +235,7 @@ static void intercept(ScdModScheduler *s) {
 
 /* ---- callbacks ----------------------------------------------------------------------------------------------------------------------------------------------------------------- */
 
+/* Disables the mod. It writes no guest state: whoever calls it decides what happens to an active interception. */
 static void record_fault(ScdModScheduler *s, const char *cause) {
   s->disabled = 1U;
   s->fault.faulted = 1U;
@@ -242,7 +243,6 @@ static void record_fault(ScdModScheduler *s, const char *cause) {
   s->fault.frame = s->frame;
   (void)snprintf(s->fault.cause, sizeof s->fault.cause, "%s", cause);
   (void)snprintf(s->fault.text, sizeof s->fault.text, "E_MOD_FAULT cause=%s mod=%s phase=%s frame=%llu", s->fault.cause, s->mod_id, phase_name(s->phase), (unsigned long long)s->frame);
-  stop_intercepting(s); /* the guest goes on with the physical pads */
   emit(s, s->fault.text);
 }
 
@@ -278,6 +278,7 @@ static void finish_callback(ScdModScheduler *s, int provider_failed) {
   g_current = NULL;
   ++s->callbacks_run;
   if (s->fault_status != SEGA_MOD_OK || s->external_cause != NULL || provider_failed) { /* every staged effect is discarded; the mod is disabled for the session */
+    stop_intercepting(s); /* the guest goes on with the physical pads (a callback fault happens at an input boundary of the machine) */
     record_fault(s, s->fault_status != SEGA_MOD_OK ? status_cause(s->fault_status) : s->external_cause != NULL ? s->external_cause : "provider");
     return;
   }
@@ -457,7 +458,8 @@ static void *state_stage(void *context, const uint8_t *body, uint32_t length) {
   in_bytes(&in, st->sampled, 2U); in_bytes(&in, st->final_pad, 2U); in_bytes(&in, st->previous_final, 2U); in_bytes(&in, st->guest, 2U);
   st->callbacks_run = in_u64(&in);
   if (in.error || st->disabled > 1U || st->started > 1U || st->faulted > 1U || st->intercepting > 1U || st->disabled != st->faulted) goto bad;
-  if (st->intercepting != 0U && (st->disabled != 0U || st->started == 0U || (s->config.phase_mask & PHASE_BIT(SEGA_MOD_PHASE_INPUT)) == 0U || !granted(s, SEGA_MOD_CAP_INPUT_INTERCEPT))) goto bad;
+  /* `disabled` and still intercepting is one reachable state only: a `state` fault whose release is pending (state_apply); it is checked against the cause below. */
+  if (st->intercepting != 0U && (st->started == 0U || (s->config.phase_mask & PHASE_BIT(SEGA_MOD_PHASE_INPUT)) == 0U || !granted(s, SEGA_MOD_CAP_INPUT_INTERCEPT))) goto bad;
   if (st->intercepting == 0U && (st->guest[0] != 0U || st->guest[1] != 0U)) goto bad;
   if (st->started == 0U && st->callbacks_run != 0U) goto bad;
   if (st->faulted != 0U) {
@@ -469,6 +471,7 @@ static void *state_stage(void *context, const uint8_t *body, uint32_t length) {
     if (in.error || phase_name(st->fault.phase)[0] == '\0' || st->fault.cause[sizeof st->fault.cause - 1U] != '\0' || st->fault.text[sizeof st->fault.text - 1U] != '\0' ||
         strncmp(st->fault.text, "E_MOD_FAULT cause=", 18U) != 0)
       goto bad;
+    if (st->intercepting != 0U && strcmp(st->fault.cause, "state") != 0) goto bad;
     for (i = 0U; st->fault.cause[i] != '\0'; ++i) if (st->fault.cause[i] < 0x21 || st->fault.cause[i] > 0x7E) goto bad;
     for (i = 0U; st->fault.text[i] != '\0'; ++i) if (st->fault.text[i] < 0x20 || st->fault.text[i] > 0x7E) goto bad;
   }
@@ -491,7 +494,8 @@ bad:
   return NULL;
 }
 
-/* The only fallible step: the mod's own load. A refusal puts the previous blob back when the mod can take it; otherwise the mod is disabled with cause `state`. The guest is not touched either way. */
+/* The only fallible step: the mod's own load. A refusal puts the previous blob back when the mod can take it; otherwise the mod is disabled with cause `state`. The guest is not touched either way:
+ * an interception already in force stays what the guest reads until the next input boundary, where every interception ends (run_input_phases) and a disabled mod starts none. */
 static int state_apply(void *context, void *staged) {
   ScdModScheduler *s = (ScdModScheduler *)context;
   const Staged *st = (const Staged *)staged;

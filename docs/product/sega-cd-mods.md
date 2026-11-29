@@ -28,6 +28,8 @@ segarecomp mod test my-mod --cue disc.cue --bios bios.bin --cc cc --sdk-dir plat
 segarecomp mod disc-build my-mod --cue disc.cue --bios bios.bin --out build --runtime-dir <repo> --cc cc --budget <instructions>
 ```
 
+A build never overwrites its own inputs: if your disc, BIOS or package is one of the files the build writes in its output folder, or lies in a folder it replaces, it stops with `E_OUTPUT_IS_INPUT` and changes nothing.
+
 `disc-build` builds your original disc once without the mod, patches a **copy** of it, and builds the patched copy with the mod. `build/modded/program` runs only with the patched disc; always give it `--instruction-budget`. Everything in the output folder is derived from your disc and BIOS: keep it private.
 
 Save states are bound to the exact patched disc, BIOS and mod. After a Luau mod has faulted, that session cannot load or rewind to an earlier state (a C11 mod can). A state of another mod, another disc or an unmodded program is refused and the game is unchanged.

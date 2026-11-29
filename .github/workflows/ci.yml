@@ -241,6 +241,13 @@ jobs:
               grep -q 'tests passed, 0 tests failed out of 5' f32.log || { echo "the five F32 tests did not all pass"; exit 1; }
               if grep -Eiq '(mod_[a-z0-9_]+_test): skipped' f32.log; then echo "an F32 test skipped itself"; exit 1; fi ;;
           esac
+      - name: Run the modded Sega CD SDL3 viewer smoke test (ADR 0329; it must run, not skip)
+        if: runner.os == 'Linux' && matrix.part == 'rest'
+        shell: bash
+        run: |
+          set -o pipefail
+          ctest --test-dir build/sdl3 -R '^mod_scd_viewer_sdl_test$' --no-tests=error --output-on-failure --timeout 1500 -V | tee scd-mod-viewer.log
+          grep -q 'mod_scd_viewer_sdl_test: SDL3 viewer section ran' scd-mod-viewer.log || { echo "the modded Sega CD viewer test did not run"; exit 1; }
 
   luau-sanitizers:
     # SEG-137-T002/T004 (ADR 0294/0295): the Luau host (restricted VM, trusted compile step, host API, state seam, adversarial corpus) under AddressSanitizer + UndefinedBehaviorSanitizer, incl. leak detection: teardown must be leak free and the memory,
