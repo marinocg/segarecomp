@@ -11,7 +11,7 @@ Each platform's own scheduler resolves the names (no shared scheduler core: mod-
 
 ## Decision 2: space-explicit, writable work RAM only
 
-A mapping is servable only in the platform's one mod-writable space: `m68k.work_ram` (Genesis), `z80.work_ram` (Master System, widths 1 and 2, little-endian), `main.work_ram` (Sega CD, widths 1, 2 and 4, big-endian, 2 and 4 byte offsets even-aligned as the adapter requires for the width). Every runtime row names its space and the scheduler refuses any other (`E_AUDIO_MAPPING`).
+A mapping is servable only in the platform's one mod-writable space: `m68k.work_ram` (Genesis), `z80.work_ram` (Master System, widths 1 and 2, little-endian), `main.work_ram` (Sega CD, widths 1, 2 and 4, big-endian, each offset aligned to its width). Every runtime row names its space and the scheduler refuses any other (`E_AUDIO_MAPPING`).
 This holds for event mappings too. Sega CD Word RAM, sub PRG RAM and `gate.comm` change owner while the game runs, and cartridge RAM is not a command interface: an event or command there is not served. The mailbox is the game's own; a game whose only interface is Z80 RAM, the sub CPU or a chip register needs guest code with a work-RAM mailbox first, where the platform supports such a patch.
 
 No raw audio-bus, PSG, FM, PCM or CD-DA write exists, no volume call and no generic send. Nothing guesses an id or protocol.
