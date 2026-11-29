@@ -339,7 +339,7 @@ def scenarios(platform):
         cli.check(built.read_bytes() == packed.read_bytes(), f"{name}: mod build and mod pack of the {kind} example agree")
     old = platform.project("old-minor", "native", toml=lambda t: t.replace("minor = 6", "minor = 5"))
     rc, doc, p = invoke("mod", "build", old, "--out", tmp / f"{name}-old.segapatch", "--cc", CC, "--sdk-dir", ROOT / "platforms")
-    cli.check(rc == 1 and doc and doc.get("ok") is False and "audio" in json.dumps(doc) + p.stderr, f"{name}: a C11 source below abi.minor 6 does not see the audio table: {doc} {p.stderr[-300:]}")
+    cli.check(rc == 1 and doc and doc.get("class") == "E_ABI_MINOR_UNDECLARED" and "abi.minor" in doc.get("error", ""), f"{name}: a C11 source below abi.minor 6 does not see the audio table: {doc and (doc.get('class'), doc.get('error', '')[:300])}")
 
 
 EXAMPLE_ROOTS = {"genesis": ROOT / "platforms/genesis/sdk/examples/sound", "master-system": ROOT / "platforms/master-system/sdk/examples/audio-api",
