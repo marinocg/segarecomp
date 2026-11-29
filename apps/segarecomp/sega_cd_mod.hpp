@@ -18,6 +18,7 @@ struct ScdModUnit {
 
 struct ScdModOptions {
   std::filesystem::path package, output, runtime_dir;
+  std::filesystem::path cue, bios;   // the disc and BIOS being built: checked against the package's declarations
   std::string identity, cc, cxx, optimize;
   std::vector<std::string> cc_args, cxx_args;
 };

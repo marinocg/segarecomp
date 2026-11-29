@@ -29,9 +29,9 @@ declare sega: {
   -- host.log (all): Appends one line to the host log (at most 256 bytes, 16 lines per callback; printable ASCII).
   log: (message: string) -> (),
   mem: {
-    -- memory.read.m68k.work_ram (reset,frame-begin,input,post-input,frame-end): Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named ("m68k.work_ram"); sees this callback's own staged writes; a violation is a fault.
+    -- memory.read.m68k.work_ram (reset,frame-begin,input,post-input,frame-end): Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named ("m68k.work_ram"; Master System and Sega CD name their own spaces and capabilities, Sega CD: SegaCdSpace); sees this callback's own staged writes; a violation is a fault.
     read: (space: string, offset: number, width: number) -> number,
-    -- memory.write.m68k.work_ram (frame-begin,post-input,frame-end): Stages a 1, 2 or 4 byte big-endian write to a declared work-RAM range; committed atomically when the callback returns without a fault (at most 1024 writes, 16384 bytes); a violation is a fault.
+    -- memory.write.m68k.work_ram (frame-begin,post-input,frame-end): Stages a 1, 2 or 4 byte big-endian write to a declared work-RAM range (Sega CD: main.work_ram only); committed atomically when the callback returns without a fault (at most 1024 writes, 16384 bytes); a violation is a fault.
     write: (space: string, offset: number, width: number, value: number) -> (),
   },
   overlay: {

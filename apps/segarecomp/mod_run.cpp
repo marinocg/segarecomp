@@ -879,7 +879,8 @@ int run_scd_test(const RunOptions &o) {
     std::uint64_t bytes = 0;
     if (regions)
       for (const Region &r : *regions) bytes += r.length;
-    if (!regions || bytes > 256) return refuse({"E_REGION", "scenario \"" + s.name + "\": ram regions lie inside main work RAM, at most 256 bytes in total"});
+    if (!regions || bytes > 256) return refuse({"E_REGION", "scenario \"" + s.name + "\": ram regions lie inside main work RAM, at most 8 regions and 256 bytes in total"});   // the program's observation limits (scd_mod_host.h)
+    if (!s.expect_ram_frames.empty() && s.frames > 256) return refuse({"E_TEST_SYNTAX", "scenario \"" + s.name + "\": a Sega CD program records the first 256 frames; expect_ram_frames needs frames <= 256"});
     std::istringstream pad(s.input);
     std::uint64_t previous = 0;
     for (std::string entry; std::getline(pad, entry, ',');) {
@@ -894,9 +895,12 @@ int run_scd_test(const RunOptions &o) {
   Workspace ws;
   ws.dir = make_work(o, ws.keep);
   const fs::path build = ws.dir / "disc-build", build_log = ws.dir / "disc-build.log";
-  std::vector<std::string> argv{self_exe().string(), "mod", "disc-build", o.target, "--cue", o.cue.string(), "--bios", o.bios.string(), "--out", build.string(),
-                                "--runtime-dir", fs::absolute(o.sdk, ec).lexically_normal().parent_path().string(), "--cc", o.cc, "--budget", std::to_string(build_budget), "--optimize", "0"};
-  if (argv[12].empty()) return refuse({"E_ARGUMENT", "--sdk-dir is the platforms directory of the runtime"});
+  fs::path sdk = fs::absolute(o.sdk, ec).lexically_normal();
+  if (!sdk.has_filename()) sdk = sdk.parent_path();   // a trailing separator names the same folder
+  const fs::path runtime = sdk.parent_path();
+  if (!fs::is_directory(runtime / "platforms" / "sega-cd" / "runtime", ec)) return refuse({"E_ARGUMENT", "--sdk-dir is the platforms directory of the runtime"});
+  const std::vector<std::string> argv{self_exe().string(), "mod", "disc-build", o.target, "--cue", o.cue.string(), "--bios", o.bios.string(), "--out", build.string(),
+                                      "--runtime-dir", runtime.string(), "--cc", o.cc, "--budget", std::to_string(build_budget), "--optimize", "0"};
   const int rc = run_process(argv, build_log, {}, kBuildTimeoutSeconds);
   if (rc == kProcessTimedOut) return refuse({"E_BUILD_TIMEOUT", "the disc build exceeded " + std::to_string(kBuildTimeoutSeconds) + " seconds"});
   std::ifstream record_in(build / "disc-mod.json", std::ios::binary);

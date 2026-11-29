@@ -30,7 +30,7 @@ segarecomp mod disc-build my-mod --cue disc.cue --bios bios.bin --out build --ru
 
 `disc-build` builds your original disc once without the mod, patches a **copy** of it, and builds the patched copy with the mod. `build/modded/program` runs only with the patched disc; always give it `--instruction-budget`. Everything in the output folder is derived from your disc and BIOS: keep it private.
 
-Save states are bound to the exact patched disc, BIOS and mod. A state of another mod, another disc or an unmodded program is refused and the game is unchanged.
+Save states are bound to the exact patched disc, BIOS and mod. After a Luau mod has faulted, that session cannot load or rewind to an earlier state (a C11 mod can). A state of another mod, another disc or an unmodded program is refused and the game is unchanged.
 
 ## Example
 

@@ -208,7 +208,7 @@ class Builder {
     if (const auto f = key_base()) return fail(*f);
 
     if (!o_.mod_package.empty()) {   // verified and compiled to bytecode first: a refused package never costs a build
-      mod_ = segarecomp_cli::prepare_scd_mod({o_.mod_package, o_.output, o_.runtime_dir, o_.mod_identity, o_.cc, o_.cxx, o_.optimize, o_.cc_args, o_.cxx_args});
+      mod_ = segarecomp_cli::prepare_scd_mod({o_.mod_package, o_.output, o_.runtime_dir, o_.cue, o_.bios, o_.mod_identity, o_.cc, o_.cxx, o_.optimize, o_.cc_args, o_.cxx_args});
       if (!mod_.ok) return fail({"mod", mod_.cls + ": " + mod_.message});
     }
     stage("analyze", "running");

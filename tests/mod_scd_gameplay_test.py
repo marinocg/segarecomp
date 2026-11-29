@@ -147,7 +147,7 @@ for kind, source in (("luau", "gameplay"), ("native", "gameplay-native")):
     cli.check(sheet.get("approved") is True and sheet.get("approval_kind") == ("consent" if kind == "luau" else "native") and sheet.get("original_disc_identity") == DISC_IDENTITY
               and ("memory.write.main.work_ram" if kind == "luau" else "native code") in sheet.get("install_sheet", ""), f"{kind}: install sheet: {sheet}")
     cli.check((tmp / "lib/mods" / (doc["package_identity"] + ".segapatch")).read_bytes() == packed.read_bytes(), f"{kind}: the installed package is the verified bytes")
-    tested = ok(f"test {kind}", "mod", "test", project, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", ROOT / "platforms")
+    tested = ok(f"test {kind}", "mod", "test", project, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", str(ROOT / "platforms") + "/")
     cli.check([(s["name"], s["passed"]) for s in tested.get("scenarios", [])] == [("run-while-c-held", True), ("walk-without-c", True)], f"{kind}: the hand-derived scenarios pass, checkpoint included: {tested}")
     packages[kind] = (project, packed, doc["package_identity"])
     cli.check((checked["package_identity"], checked["content_digest"]) == PINNED[kind], f"{kind}: pinned identity: {checked['package_identity']} {checked['content_digest']}")
@@ -270,8 +270,8 @@ FAULTS = [
     ("owner", "function frame_end(frame) sega.mem.read(\"main.word_ram\", 0x4000, 2) end", "memory.read.main.word_ram", "main.word_ram", "read"),
     ("range", "function post_input(frame) if frame == 30 then sega.mem.write(\"main.work_ram\", 0xC105, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
     ("phase", "function input(frame) if frame == 30 then sega.mem.write(\"main.work_ram\", 0xC104, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
-    ("readonly", "function post_input(frame) if frame == 30 then sega.mem.write(\"gate.comm\", 0, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
-    ("space", "function post_input(frame) if frame == 30 then sega.mem.write(\"z80.ram\", 0, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
+    ("readonly", "function post_input(frame) if frame == 30 then sega.mem.write(\"gate\" .. \".comm\", 0, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
+    ("space", "function post_input(frame) if frame == 30 then sega.mem.write(\"z80\" .. \".ram\", 0, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
 ]
 for cause, script, capability, space, access in FAULTS:
     offset, length = (0x4000, 2) if space == "main.word_ram" else (0xC104, 1)
@@ -333,6 +333,14 @@ check_refused("an undeclared space in a memory range", "E_MEMORY_SPACE", lambda 
 check_refused("a writable Word RAM range", "E_MEMORY_ACCESS", lambda t: t.replace('space = "main.work_ram"', 'space = "main.word_ram"'))
 check_refused("a range outside its space", "E_MEMORY_RANGE", lambda t: t.replace("offset = 49412", "offset = 65536"))
 check_refused("an API the platform does not have", "E_LUAU_API", script="function render(frame) sega.overlay.rect(0, 0, 1, 1, 0) end\n")
+check_refused("a script naming a space whose capability is not declared", "E_LUAU_CAPABILITY", lambda t: t.replace('"input.read", ', '"input.read", "memory.read.main.work_ram", ').replace('access = "write"', 'access = "read-write"'),
+              script="function frame_end(frame) sega.mem.read(\"sub.prg_ram\", 0, 2) end\n")
+check_refused("a script naming a space that does not exist", "E_LUAU_CAPABILITY", script="function post_input(frame) sega.mem.write(\"nonsense.space\", 0, 1, 1) end\n")
+for label, disc_cue, bios_file, code in (("the unpatched original disc", CUE, BIOS, "E_DISC_IDENTITY"), ("another BIOS", luau / "disc/disc.cue", tmp / "other-bios.bin", "E_DISC_BIOS")):
+    (tmp / "other-bios.bin").write_bytes(BIOS.read_bytes()[:-1] + b"\x01")
+    direct = subprocess.run(list(map(str, [EXE, "sega-cd", "build", "--cue", disc_cue, "--bios", bios_file, "--output", tmp / "direct", "--runtime-dir", ROOT, "--cc", CC, "--budget", BUILD_BUDGET,
+                                           "--variant-identity", "a" * 64, "--mod-package", luau / "mod.segapatch", "--mod-identity", packages["luau"][2]])), capture_output=True, text=True, timeout=600)
+    cli.check(direct.returncode == 3 and "stage=mod" in direct.stdout and code in direct.stdout and not (tmp / "direct/program").exists(), f"a direct build on {label} is refused ({code}): {direct.stdout[-300:]}")
 check_refused("a memory read without any read capability", "E_LUAU_CAPABILITY", script="function frame_end(frame) sega.mem.read(\"main.work_ram\", 0, 1) end\n")
 missing = example("no-range", mutate=lambda t: t[:t.index("# The ONE byte")] + t[t.index("[state]"):])
 refused("a memory capability without a declared range", "E_RANGE_DECLARATION", "mod", "disc-build", missing, "--out", tmp / "o-range", *BUILD_ARGS)

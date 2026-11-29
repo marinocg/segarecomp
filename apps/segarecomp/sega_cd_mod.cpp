@@ -4,6 +4,7 @@
 #include "luau_build.hpp"
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/mod.hpp"
+#include "segarecomp/mod_disc.hpp"
 #include "segarecomp/mod_set.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -45,6 +46,19 @@ ScdModBuild prepare_scd_mod(const ScdModOptions &o) {
   if (package.identity != o.identity) return fail("E_APPROVAL_MISMATCH", "the mod package is not the one that was approved");
   if (const auto r = mod::check_standalone(package.manifest)) return fail(r->code, r->message);
   if (const auto r = luau::scd_scheduled_support(package)) return fail(r->code, r->message);
+  // The package's own target, as far as this internal step can judge it (`mod disc-build` is the supported route and proves the whole edit plan): a package without disc writes runs on its declared disc
+  // only, one with disc writes never on the unpatched original, and a BIOS named by digest must be that one.
+  const mod::DiscOpened disc = mod::open_disc(o.cue);
+  if (!disc.disc) return fail(disc.rejection.code, disc.rejection.message);
+  const bool writes_disc = std::any_of(package.manifest.payloads.begin(), package.manifest.payloads.end(), [](const mod::Payload &p) { return p.kind == "disc-extent-edit" || p.kind == "guest-asm"; });
+  if (writes_disc == (disc.disc->identity() == package.manifest.disc_identity))
+    return fail("E_DISC_IDENTITY", writes_disc ? "the package edits the disc; this is the unpatched original (use `mod disc-build`)" : "the disc is not the disc the package declares");
+  if (package.manifest.bios_requirement == "digest") {
+    std::ifstream in(o.bios, std::ios::binary);
+    const std::vector<std::uint8_t> bios((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (std::find(package.manifest.bios_sha256s.begin(), package.manifest.bios_sha256s.end(), sha256_hex(bios)) == package.manifest.bios_sha256s.end())
+      return fail("E_DISC_BIOS", "the BIOS image is not one of the digests the mod requires");
+  }
   bool native = false;
   for (const mod::Payload &p : package.manifest.payloads) native = native || p.kind == "native-c11";
   const std::vector<mod::MemoryRange> ranges = mod::memory_for_revision(package.manifest, "");
