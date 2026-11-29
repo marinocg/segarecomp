@@ -2491,6 +2491,17 @@ add_test(NAME sms_fail_closed_inventory_test COMMAND ${Python3_EXECUTABLE}
 set_property(TEST sms_capability_ratchet_test sms_fail_closed_inventory_test APPEND PROPERTY LABELS full fast)
 set_property(TEST sms_capability_ratchet_test sms_fail_closed_inventory_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 
+# SEG-148-T002/T003 (ADR 0328, delivery F21): Sega CD verified disc edits (layout rules, the patched fixture disc through the existing build) and main-M68K guest patching proven by the product's
+# own Sega CD build of the original disc, with one negative vector per rejected code class and the Vanilla-versus-Patched differential. Synthetic BIOS and discs only.
+add_test(NAME mod_disc_edit_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_disc_edit_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+add_test(NAME mod_disc_code_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_disc_code_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST mod_disc_code_test PROPERTY TIMEOUT 1200)
+set_property(TEST mod_disc_edit_test PROPERTY TIMEOUT 600)
+foreach(_mod_disc_test mod_disc_edit_test mod_disc_code_test)
+  set_property(TEST ${_mod_disc_test} APPEND PROPERTY LABELS full fast)
+  set_property(TEST ${_mod_disc_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+endforeach()
+
 # Windows/clang: test-authored C harnesses call ISO C stdio directly before any project header; the clang
 # driver reads CCC_OVERRIDE_OPTIONS to prepend the CRT selection to every compile the tests launch. This
 # must run after the LAST add_test of the directory so every test (including later ones) is covered.
@@ -2598,6 +2609,12 @@ target_link_libraries(mod_set_engine_test PRIVATE segarecomp::media)
 segarecomp_enable_warnings(mod_set_engine_test)
 add_test(NAME mod_set_engine_test COMMAND mod_set_engine_test)
 set_property(TEST mod_set_engine_test APPEND PROPERTY LABELS full fast)
+# SEG-148-T003 (ADR 0328): the Sega CD code-eligibility rules over hand-written build evidence.
+add_executable(mod_disc_eligibility_test mod_disc_eligibility_test.cpp)
+target_link_libraries(mod_disc_eligibility_test PRIVATE segarecomp::media)
+segarecomp_enable_warnings(mod_disc_eligibility_test)
+add_test(NAME mod_disc_eligibility_test COMMAND mod_disc_eligibility_test)
+set_property(TEST mod_disc_eligibility_test APPEND PROPERTY LABELS full fast)
 add_executable(mod_hooks_resolve_test mod_hooks_resolve_test.cpp)
 target_link_libraries(mod_hooks_resolve_test PRIVATE segarecomp::media)
 segarecomp_enable_warnings(mod_hooks_resolve_test)
