@@ -681,7 +681,18 @@ typedef struct ScdMachine {
   ScdCdda cdda;                           /* SEG-104: CD-DA output (inert unless a host enabled it) */
   ScdMix mix;                             /* SEG-107: PCM synthesis and the mixed output timeline (inert unless a host enabled it) */
   struct ScdReloc *reloc;                 /* SEG-111 (ADR 0255): the build pass's bounded write-stream observer, or NULL (final programs never attach it) */
+  /* SEG-148-T005 (ADR 0329): the mod layer's seams, all NULL in a program without a mod (the machine is then exactly what it was). */
+  const struct ScdFrameHooks *frame_hooks; /* the mod phase scheduler's two dispatch boundaries */
+  const uint8_t *pad_intercept;           /* two bytes: what the guest reads on ports 1 and 2 instead of the physical pads, while a mod intercepts input */
+  const struct ScdModState *mod_state;    /* SEG-148-T007: the codec of the save state's MODSTATE section (scd_mod_state.h) */
 } ScdMachine;
+
+/* SEG-148-T005 (ADR 0329, docs/architecture/mod-execution-phases.md). Both run between instructions, take zero guest time and never advance the guest clock. */
+typedef struct ScdFrameHooks {
+  void *context;
+  void (*start)(void *context, ScdMachine *m); /* at the top of every scheduler iteration; the scheduler acts once, before the first dispatch after reset (never after a state restore) */
+  void (*onset)(void *context, ScdMachine *m); /* the vertical-blank onset at m->vdp_onset is the next device event: both processors are stopped strictly before it and none of its device events (the input sample included) has run. May be called more than once for one onset: the scheduler acts once */
+} ScdFrameHooks;
 
 /* The duration of one sub cycle in ticks for this machine's profile (ADR 0177). */
 static inline uint64_t scd_sub_cycle_ticks(const ScdMachine *m) {

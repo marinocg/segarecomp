@@ -1,7 +1,7 @@
 {
  "schema": "segarecomp-mod-support-matrix",
  "schema_version": 1,
- "as_of": "2026-11-28",
+ "as_of": "2026-11-29",
  "note": "Mod platform support levels, kept alongside the compatibility ledger and checked by tools/check_product_truth.py. A reporting document: it never changes capability detection or build admission. Rules: docs/product/mod-support-matrix.md.",
  "levels": [
   "supported-and-tested",
@@ -219,12 +219,16 @@
   {
    "platform": "sega_cd",
    "capability": "luau-scripting",
-   "level": "unsupported",
+   "level": "experimental",
    "beta_target": "experimental",
    "evidence": [
-    "docs/architecture/luau-trust-policy.md"
+    "docs/decisions/0329-sega-cd-runtime-mods.md",
+    "docs/product/sega-cd-mods.md"
    ],
-   "existing_tests": [],
+   "existing_tests": [
+    "tests/mod_scd_gameplay_test.py",
+    "tests/mod_platform_conformance_test.cpp"
+   ],
    "planned_owner": "SEG-148-T006"
   },
   {
@@ -265,10 +269,11 @@
    "level": "experimental",
    "beta_target": "experimental",
    "evidence": [
-    "docs/architecture/native-sdk-abi-2.md",
-    "ADR 0288"
+    "docs/decisions/0329-sega-cd-runtime-mods.md",
+    "docs/product/sega-cd-mods.md"
    ],
    "existing_tests": [
+    "tests/mod_scd_gameplay_test.py",
     "tests/mod_sources_test.py"
    ],
    "planned_owner": "SEG-148-T005"
@@ -306,12 +311,15 @@
   {
    "platform": "sega_cd",
    "capability": "input-modifications",
-   "level": "unsupported",
+   "level": "experimental",
    "beta_target": "experimental",
    "evidence": [
-    "docs/architecture/mod-execution-phases.md"
+    "docs/decisions/0329-sega-cd-runtime-mods.md"
    ],
-   "existing_tests": [],
+   "existing_tests": [
+    "tests/mod_scd_gameplay_test.py",
+    "tests/sega_cd_mod_scheduler_test.cpp"
+   ],
    "planned_owner": "SEG-148-T005"
   },
   {
@@ -349,12 +357,16 @@
   {
    "platform": "sega_cd",
    "capability": "memory-access",
-   "level": "unsupported",
+   "level": "experimental",
    "beta_target": "experimental",
    "evidence": [
-    "docs/architecture/mod-platform-adapters.md"
+    "docs/decisions/0329-sega-cd-runtime-mods.md"
    ],
-   "existing_tests": [],
+   "existing_tests": [
+    "tests/sega_cd_mod_scheduler_test.cpp",
+    "tests/mod_scd_gameplay_test.py",
+    "tests/mod_platform_conformance_test.cpp"
+   ],
    "planned_owner": "SEG-148-T005"
   },
   {
@@ -673,12 +685,16 @@
   {
    "platform": "sega_cd",
    "capability": "save-states-rewind-with-mods",
-   "level": "unsupported",
+   "level": "experimental",
    "beta_target": "experimental",
    "evidence": [
-    "docs/architecture/mod-execution-phases.md"
+    "docs/decisions/0329-sega-cd-runtime-mods.md",
+    "docs/product/save-states.md"
    ],
-   "existing_tests": [],
+   "existing_tests": [
+    "tests/sega_cd_mod_scheduler_test.cpp",
+    "tests/mod_scd_gameplay_test.py"
+   ],
    "planned_owner": "SEG-148-T007"
   },
   {

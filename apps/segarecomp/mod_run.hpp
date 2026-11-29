@@ -11,6 +11,7 @@ namespace segarecomp_cli {
 struct RunOptions {
   std::string target;                 // project directory or package
   std::filesystem::path rom;          // the exact original image
+  std::filesystem::path cue, bios;    // test: a Sega CD project's original disc and BIOS (ADR 0329)
   std::string cc;
   std::filesystem::path sdk;          // the platforms directory (`<sdk>/genesis` is the runtime directory)
   std::string input;                  // pad script "<frame>:<player>:<mask>[,...]"

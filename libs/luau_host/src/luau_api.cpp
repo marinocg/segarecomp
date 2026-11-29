@@ -42,9 +42,9 @@ constexpr std::array<ApiEntry, 36> kApi = {{
     {"sega.scene", "overlay.rgba", "function", "id:string", "", "render",
      "Names the scene this frame belongs to (a token [a-z0-9_-], at most 32 characters; the last call wins). The host uses it only to count what was delivered per scene against the package's declared geometry; it is a claim, never inferred, and grants nothing."},
     {"sega.mem.read", "memory.read.m68k.work_ram", "function", "space:string,offset:number,width:number", "number", "reset,frame-begin,input,post-input,frame-end",
-     "Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named (\"m68k.work_ram\"); sees this callback's own staged writes; a violation is a fault."},
+     "Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named (\"m68k.work_ram\"; Master System and Sega CD name their own spaces and capabilities, Sega CD: SegaCdSpace); sees this callback's own staged writes; a violation is a fault."},
     {"sega.mem.write", "memory.write.m68k.work_ram", "function", "space:string,offset:number,width:number,value:number", "", "frame-begin,post-input,frame-end",
-     "Stages a 1, 2 or 4 byte big-endian write to a declared work-RAM range; committed atomically when the callback returns without a fault (at most 1024 writes, 16384 bytes); a violation is a fault."},
+     "Stages a 1, 2 or 4 byte big-endian write to a declared work-RAM range (Sega CD: main.work_ram only); committed atomically when the callback returns without a fault (at most 1024 writes, 16384 bytes); a violation is a fault."},
     {"sega.input.get", "input.read", "function", "port:number", "number", "frame-begin,input,post-input",
      "Reads the pad (button bits) of port 1 or 2: the previous frame's final input in frame-begin, the sample (with your staged change) in input, the final input in post-input."},
     {"sega.input.set", "input.intercept", "function", "port:number,buttons:number", "", "input",
@@ -68,7 +68,7 @@ constexpr std::array<ApiEntry, 36> kApi = {{
     {"sega.present.sprite", "overlay.rgba", "function", "x:number,y:number,width_cells:number,height_cells:number,tile:number,flags:number", "", "render",
      "Master System only. Draws one authored sprite over the presented picture (below the overlay): 1-4 cells wide and high, patterns row-major from `tile`; flags bit 0 horizontal flip, bit 1 vertical flip. At most 64 per frame."},
     {"sega.frame.work_ram", "frame.work_ram", "function", "offset:number,width:number", "number", "render",
-     "Master System only. Reads 1 or 2 bytes (little-endian) of the copy of the 8 KiB work RAM taken after frame-end."},
+     "Master System and Sega CD. Reads the work-RAM copy taken after frame-end: Master System 1 or 2 bytes (little-endian) of the 8 KiB RAM; Sega CD 1, 2 or 4 bytes (big-endian) of main work RAM."},
     {"sega.frame.sms" "_vdp", "frame.sms" "_vdp", "function", "region:string,index:number", "number", "render",
      "Master System only. One byte of the VDP copy of this frame: region \"vram\" (0-16383), \"cram\" (0-31), \"register\" (0-15), or \"sprite_y\", \"sprite_x\", \"sprite_pattern\" (sprite 0-63 of the attribute table)."},
     {"reset", "", "callback", "", "", "reset", "Optional. Called once before the first frame."},
@@ -131,12 +131,15 @@ void emit(const Node &n, int depth, std::string &out) {
 namespace {
 bool starts_with(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
 constexpr std::string_view kSmsPlatform = "master-system";
+constexpr std::string_view kScdPlatform = "sega-cd";
 }  // namespace
 
 bool api_on_platform(const ApiEntry &e, std::string_view platform) {
   const bool sms_only = starts_with(e.name, "sega.present.") || e.name == "sega.frame.work_ram" || starts_with(e.name, "sega.frame.sms");
   const bool genesis_only = e.name == "sega.frame.value" || e.name == "sega.overlay.layer" || e.name == "sega.overlay.target" || starts_with(e.name, "sega.sprite.") || e.name == "sega.scene" ||
                             starts_with(e.name, "sega.audio.");
+  if (platform == kScdPlatform)   // ADR 0329: the shared names the Sega CD scheduler serves: log, memory, input and the render-phase work-RAM copy; no output or audio surface yet (SEG-148-T009, SEG-145)
+    return !genesis_only && !starts_with(e.name, "sega.overlay.") && (!sms_only || e.name == "sega.frame.work_ram");
   return platform == kSmsPlatform ? !genesis_only : !sms_only;
 }
 
@@ -144,6 +147,8 @@ std::vector<std::string_view> api_capabilities(const ApiEntry &e, std::string_vi
   if (e.capability.empty()) return {};
   if (platform == kSmsPlatform && e.name == "sega.mem.read") return {"memory.read.z80.work_ram", "memory.read.z80.cart_ram"};
   if (platform == kSmsPlatform && e.name == "sega.mem.write") return {"memory.write.z80.work_ram"};
+  if (platform == kScdPlatform && e.name == "sega.mem.read") return {"memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm"};
+  if (platform == kScdPlatform && e.name == "sega.mem.write") return {"memory.write.main.work_ram"};
   return {e.capability};
 }
 
@@ -191,7 +196,12 @@ std::string declarations() {
   }
   out += "declare sega: {\n";
   emit(root, 1, out);
-  out += "}\n\n-- Lifecycle callbacks: define any of these as a global function; the host calls them.\n";
+  out += "}\n\n-- Memory spaces. The space argument of sega.mem.read / sega.mem.write is always explicit.\n"
+         "-- Sega CD (experimental, ADR 0329): each space needs its own memory.read.<space> capability; only main.work_ram is writable (memory.write.main.work_ram). main.word_ram is readable only while the main\n"
+         "-- CPU owns it and sub.prg_ram only through main's open window; any other access is a fault. Capabilities a Sega CD mod may declare: host.log, frame.work_ram, memory.read.main.work_ram,\n"
+         "-- memory.read.main.word_ram, memory.read.sub.prg_ram, memory.read.gate.comm, memory.write.main.work_ram, input.read, input.intercept, state.mod.\n"
+         "export type SegaCdSpace = \"main.work_ram\" | \"main.word_ram\" | \"sub.prg_ram\" | \"gate.comm\"\n";
+  out += "\n-- Lifecycle callbacks: define any of these as a global function; the host calls them.\n";
   for (const ApiEntry *c : callbacks) {
     std::string name;   // snake_case -> PascalCase
     for (std::size_t i = 0; i < c->name.size(); ++i) {

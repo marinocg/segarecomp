@@ -9,7 +9,7 @@ namespace {
 
 constexpr std::array<std::string_view, 2> kGenesisRead = {"m68k.work_ram", "z80.ram"};
 constexpr std::array<std::string_view, 2> kSmsRead = {"z80.work_ram", "z80.cart_ram"};
-constexpr std::array<std::string_view, 4> kScdRead = {"main.work_ram", "main.word_ram", "sub.prg_ram", "z80.ram"};
+constexpr std::array<std::string_view, 5> kScdRead = {"main.work_ram", "main.word_ram", "sub.prg_ram", "gate.comm", "z80.ram"};
 constexpr std::array<std::string_view, 1> kU8Mono = {"u8-mono"};
 
 // The adapter table (mod-platform-adapters.md sections 2 and 3). Master System has no PCM channel in this milestone (PSG only), hence no audio conversion.
@@ -22,11 +22,11 @@ constexpr std::array<Adapter, 3> kAdapters = {{
 constexpr Support U = Support::unsupported, E = Support::experimental, L = Support::supported_with_limitations;
 
 // Capability table (native-sdk-abi-2.md section 4). Master System gained its scheduled-mod services with ADR 0325 (`supported-with-limitations`). Genesis keeps the four ABI 1 names at `supported-with-limitations` (they run today). The ABI 2 services are declarable on Genesis
-// (`experimental`) while their runtime lands in M05; function hooks and host audio are gated. Sega CD registers lifecycle + `host.log` only (SEG-146-T003);
-// everything else is `unsupported` until its task raises it, and a package that needs it is rejected, never ignored.
-constexpr std::array<CapabilityInfo, 25> kCapabilities = {{
+// (`experimental`) while their runtime lands in M05; function hooks and host audio are gated. Sega CD serves its scheduled-mod slice since ADR 0329 (`experimental`: lifecycle, named memory spaces with
+// main work RAM the only writable one, input, mod state, host.log); everything else is `unsupported` until its task raises it, and a package that needs it is rejected, never ignored.
+constexpr std::array<CapabilityInfo, 26> kCapabilities = {{
     {"host.log", 1, {E, L, E}, true},
-    {"frame.work_ram", 2, {L, L, U}, true},
+    {"frame.work_ram", 2, {L, L, E}, true},
     {"frame.vdp", 3, {L, U, U}, true},
     {"frame.sms" "_vdp", 4, {U, L, U}, true},   // the ABI 2 catalogue name (data only); split so the SMS dependency gate sees no product identifier in generic code
     {"scenery.words", 5, {L, U, U}, false},
@@ -36,16 +36,17 @@ constexpr std::array<CapabilityInfo, 25> kCapabilities = {{
     {"memory.read.z80.ram", 7, {U, U, U}, true},
     {"memory.read.z80.work_ram", 7, {U, L, U}, true},
     {"memory.read.z80.cart_ram", 7, {U, L, U}, true},
-    {"memory.read.main.work_ram", 7, {U, U, U}, true},
-    {"memory.read.main.word_ram", 7, {U, U, U}, true},
-    {"memory.read.sub.prg_ram", 7, {U, U, U}, true},
+    {"memory.read.main.work_ram", 7, {U, U, E}, true},
+    {"memory.read.main.word_ram", 7, {U, U, E}, true},
+    {"memory.read.sub.prg_ram", 7, {U, U, E}, true},
+    {"memory.read.gate.comm", 7, {U, U, E}, true},
     {"memory.write.m68k.work_ram", 8, {E, U, U}, true},
     {"memory.write.z80.work_ram", 8, {U, L, U}, true},
-    {"memory.write.main.work_ram", 8, {U, U, U}, true},
-    {"input.read", 9, {E, L, U}, true},
-    {"input.intercept", 10, {E, L, U}, true},
+    {"memory.write.main.work_ram", 8, {U, U, E}, true},
+    {"input.read", 9, {E, L, E}, true},
+    {"input.intercept", 10, {E, L, E}, true},
     {"hook.function", 11, {E, U, U}, true},
-    {"state.mod", 12, {E, L, U}, true},
+    {"state.mod", 12, {E, L, E}, true},
     {"audio.event.read", 13, {E, U, U}, true},
     {"audio.command.send", 14, {E, U, U}, true},
     {"audio.host.play", 15, {U, U, U}, false},

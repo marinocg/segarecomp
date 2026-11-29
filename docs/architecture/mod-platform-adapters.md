@@ -65,8 +65,9 @@ Bank-aware resolution: a mod never decodes the mapper at runtime. Packages targe
 | `sub.prg_ram` (512 KiB; 128 KiB main window) | sub M68K, main via bank window | read-only when the main window is open | R conditional; W no; H sub sites unsupported until SEG-148-T013 | big-endian | write protect and window gating per contract section 3/4 |
 | `sub.word_ram` | current owner | not accessible | no | - | owner rules as `main.word_ram` |
 | `sub.backup_ram` (8 KiB, odd byte lane) | sub | none | no | byte | persistent saves |
-| `pcm.ram`, CD subsystem registers, Gate Array | devices | none | no | - | not a mod surface; CD-DA/PCM governed by the audio contract |
-| `z80.ram` | main-side Z80 | as Genesis `z80.ram` | R limited; W no | byte | shared Genesis Z80 path |
+| `gate.comm` (34 bytes: the two flags `$A1200E-$A1200F`, command words `$A12010-$A1201F`, status words `$A12020-$A1202F`) | Gate Array | frame phases | R yes; W no | big-endian | read only (amended by ADR [0329](../decisions/0329-sega-cd-runtime-mods.md)) |
+| `pcm.ram`, CD subsystem registers, every other Gate Array register | devices | none | no | - | not a mod surface; CD-DA/PCM governed by the audio contract |
+| `z80.ram` | main-side Z80 | none | no (unsupported, ADR 0329) | byte | not accessible until a rule for conflicting Z80 access is established |
 | `vdp.*` | VDP | `render` read-only | R copy | - | as Genesis |
 | `disc` | image | build time | build-time edits only (layout-preserving) | sector-based | [sega-cd-mod-sources.md](sega-cd-mod-sources.md) |
 

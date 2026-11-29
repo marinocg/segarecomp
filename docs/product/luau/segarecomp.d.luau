@@ -17,7 +17,7 @@ declare sega: {
     sms_vdp: (region: string, index: number) -> number,
     -- frame.work_ram (render): Reads one named integer the host published for this frame (a read-only copy; nil when the host publishes no such value).
     value: (name: string) -> number?,
-    -- frame.work_ram (render): Master System only. Reads 1 or 2 bytes (little-endian) of the copy of the 8 KiB work RAM taken after frame-end.
+    -- frame.work_ram (render): Master System and Sega CD. Reads the work-RAM copy taken after frame-end: Master System 1 or 2 bytes (little-endian) of the 8 KiB RAM; Sega CD 1, 2 or 4 bytes (big-endian) of main work RAM.
     work_ram: (offset: number, width: number) -> number,
   },
   input: {
@@ -29,9 +29,9 @@ declare sega: {
   -- host.log (all): Appends one line to the host log (at most 256 bytes, 16 lines per callback; printable ASCII).
   log: (message: string) -> (),
   mem: {
-    -- memory.read.m68k.work_ram (reset,frame-begin,input,post-input,frame-end): Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named ("m68k.work_ram"); sees this callback's own staged writes; a violation is a fault.
+    -- memory.read.m68k.work_ram (reset,frame-begin,input,post-input,frame-end): Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named ("m68k.work_ram"; Master System and Sega CD name their own spaces and capabilities, Sega CD: SegaCdSpace); sees this callback's own staged writes; a violation is a fault.
     read: (space: string, offset: number, width: number) -> number,
-    -- memory.write.m68k.work_ram (frame-begin,post-input,frame-end): Stages a 1, 2 or 4 byte big-endian write to a declared work-RAM range; committed atomically when the callback returns without a fault (at most 1024 writes, 16384 bytes); a violation is a fault.
+    -- memory.write.m68k.work_ram (frame-begin,post-input,frame-end): Stages a 1, 2 or 4 byte big-endian write to a declared work-RAM range (Sega CD: main.work_ram only); committed atomically when the callback returns without a fault (at most 1024 writes, 16384 bytes); a violation is a fault.
     write: (space: string, offset: number, width: number, value: number) -> (),
   },
   overlay: {
@@ -77,6 +77,12 @@ declare sega: {
     tile: (index: number, patterns: string) -> (),
   },
 }
+
+-- Memory spaces. The space argument of sega.mem.read / sega.mem.write is always explicit.
+-- Sega CD (experimental, ADR 0329): each space needs its own memory.read.<space> capability; only main.work_ram is writable (memory.write.main.work_ram). main.word_ram is readable only while the main
+-- CPU owns it and sub.prg_ram only through main's open window; any other access is a fault. Capabilities a Sega CD mod may declare: host.log, frame.work_ram, memory.read.main.work_ram,
+-- memory.read.main.word_ram, memory.read.sub.prg_ram, memory.read.gate.comm, memory.write.main.work_ram, input.read, input.intercept, state.mod.
+export type SegaCdSpace = "main.work_ram" | "main.word_ram" | "sub.prg_ram" | "gate.comm"
 
 -- Lifecycle callbacks: define any of these as a global function; the host calls them.
 -- Optional. Called once before the first frame.

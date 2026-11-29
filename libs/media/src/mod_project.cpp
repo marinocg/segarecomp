@@ -592,6 +592,9 @@ std::string init_project_text(std::string_view platform, std::string_view id) {
     t += "# One block per exact original image this mod supports. Replace the digest with the SHA-256 of that image.\n[[target.revision]]\nlabel = \"rev-a\"\nsha256 = \"" + std::string(64, '0') + "\"\n";
     if (a->platform == "master-system") t += "mapper = \"sega\"\n";
   }
+  if (a != nullptr && a->source_kind == "disc-image")   // ADR 0287/0328: a disc target names the exact disc and the BIOS it needs; both are required, so an unfilled template does not check
+    t += "# Fill both in: the identity `segarecomp sega-cd inspect --cue <disc.cue>` reports for your disc, and the SHA-256 of your BIOS image (a requirement, never packaged).\n"
+         "# disc_identity = \"<64 hex digits>\"\n\n# [bios]\n# requirement = \"digest\"\n# sha256s = [\"<64 hex digits>\"]\n";
   t += "\n# Sources are project-relative files; each is size-limited and digest-listed in the package. Luau sources are packaged as source only and compiled by `mod build` with the pinned trusted compiler.\n[[source]]\nkind = \"luau-source\"\npath = \"scripts/main.luau\"\n";
   return t;
 }

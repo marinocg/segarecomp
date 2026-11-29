@@ -355,8 +355,9 @@ int sega_log(lua_State *L) {
 }
 
 // ---- guest memory and input (SEG-138-T001/T002): thin copies of the scheduler's services; the scheduler decides phase, range, alignment and budget ----
-std::uint32_t space_id(std::string_view name, std::string_view platform) {   // SegaGenesisSpace / SegaSmsSpace ids; 0 = unknown (the scheduler answers "space")
+std::uint32_t space_id(std::string_view name, std::string_view platform) {   // SegaGenesisSpace / SegaSmsSpace / SegaCdSpace ids; 0 = unknown (the scheduler answers "space")
   if (platform == "master-system") return name == "z80.work_ram" ? 1U : name == "z80.cart_ram" ? 2U : 0U;
+  if (platform == "sega-cd") return name == "main.work_ram" ? 1U : name == "main.word_ram" ? 2U : name == "sub.prg_ram" ? 3U : name == "gate.comm" ? 4U : 0U;
   if (name == "m68k.work_ram") return 1;
   if (name == "m68k.rom") return 2;
   if (name == "z80.ram") return 3;

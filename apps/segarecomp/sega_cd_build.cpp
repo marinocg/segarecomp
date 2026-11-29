@@ -30,7 +30,11 @@
 #include <thread>
 #include <vector>
 
+#include "luau_build.hpp"
+#include "output_guard.hpp"
 #include "process_run.hpp"
+#include "sega_cd_mod.hpp"
+#include "segarecomp/disc.hpp"
 #include "segarecomp/machine/genesis/z80_images.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -61,6 +65,8 @@ struct Options {
   std::uint64_t budget = 300000000ULL, until_tick = 0;
   std::string optimize = "1";
   std::string variant_identity;   // SEG-148-T002 (ADR 0328): the variant key of a Patched build ("" = Vanilla)
+  fs::path mod_package;           // SEG-148-T005 (ADR 0329): the verified runtime mod the final program links ("" = none)
+  std::string mod_identity;
   std::string aot_policy = "compatibility";   // SEG-097-T003 (ADR 0208): `optimized` (experimental) selects the frozen gen2 M3 + B35 proposal
   bool aot_model_given = false;
   bool aot_all_images = false;
@@ -178,13 +184,40 @@ bool is_device_stop_class(const std::string &cls) {
   return false;
 }
 
+// ADR 0329: what this build writes, removes or replaces under its output folder (the object cache is content addressed and never replaces a file). A new output of the Builder is added here.
+constexpr const char *kReplacedFolders[] = {"src", "pass", "confirm", "passes", "generated-z80", "scd-mod"};
+std::vector<std::string> fixed_outputs() {
+  std::vector<std::string> out{"build.log", "status.json", "cc-version.txt", "emit.json", "static-extents.txt", "static-windows.txt", "static-scan.json", "resolve.json", "relocate.json", "producers.json",
+                               "boot-contract.json", "link.log", "link-mod.log", "link-viewer.log"};
+  for (const char *program : {"program", "program.exe", "program-viewer", "program-viewer.exe"})
+    for (const char *suffix : {"", ".rsp"}) out.push_back(std::string(program) + suffix);
+  for (unsigned i = 0; i <= kMaxEpochs; ++i) out.push_back("epoch" + std::to_string(i) + ".bin");
+  for (unsigned i = 0; i <= kMaxProduced; ++i) out.push_back("produced" + std::to_string(i) + ".bin");
+  return out;
+}
+
+// An input is never one of those outputs, by any path or alias: judged before anything is created, truncated or removed. The inputs include every file the CUE names; when the disc cannot be loaded
+// (the build refuses it later) every file beside the CUE stands for them, because that is where a CUE's files lie.
+std::optional<std::string> input_conflict(const Options &o) {
+  std::vector<fs::path> inputs{o.cue, o.bios, o.mod_package, o.input_script, o.backup_ram, o.viewer_host_source};
+  const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(o.cue);
+  if (disc.disc) {
+    for (const auto &file : disc.disc->files()) inputs.push_back(file.path);
+  } else {
+    std::error_code ec;
+    for (fs::directory_iterator it(o.cue.has_parent_path() ? o.cue.parent_path() : fs::path("."), ec), end; !ec && it != end; it.increment(ec))
+      if (it->is_regular_file(ec)) inputs.push_back(it->path());
+  }
+  return segarecomp_cli::layout_output_conflict(o.output, inputs, fixed_outputs(), {std::begin(kReplacedFolders), std::end(kReplacedFolders)});
+}
+
 class Builder {
  public:
   Builder(Options options, std::string self) : o_(std::move(options)), self_(std::move(self)) {}
 
   int run() {
     std::error_code ec;
-    if (o_.main_z80 && o_.z80_audio) resolve_cxx(o_);
+    if ((o_.main_z80 && o_.z80_audio) || !o_.mod_package.empty()) resolve_cxx(o_);
     fs::create_directories(o_.output, ec);
     if (!fs::is_directory(o_.output)) return fail({"setup", "the output folder cannot be created"});
     log_.open(o_.output / "build.log", std::ios::trunc);
@@ -203,6 +236,10 @@ class Builder {
     bios_sha_ = sha_of(bios_text);
     if (const auto f = key_base()) return fail(*f);
 
+    if (!o_.mod_package.empty()) {   // verified and compiled to bytecode first: a refused package never costs a build
+      mod_ = segarecomp_cli::prepare_scd_mod({o_.mod_package, o_.output, o_.runtime_dir, o_.cue, o_.bios, o_.mod_identity, o_.cc, o_.cxx, o_.optimize, o_.cc_args, o_.cxx_args});
+      if (!mod_.ok) return fail({"mod", mod_.cls + ": " + mod_.message});
+    }
     stage("analyze", "running");
     std::vector<std::string> admits;
     if (!o_.static_discovery) static_status_ = "disabled";
@@ -336,6 +373,20 @@ class Builder {
   }
 
   int finish(const fs::path &exe, const std::string &program_identity, const std::string &report, unsigned rounds, const std::vector<std::string> &admits) {
+    if (mod_.ok) {   // the same generated program and runtime, relinked with the mod layer; the passes above (and their evidence) never saw it
+      stage("mod", "running");
+      if (const auto f = compile_mod_units()) return fail(*f);
+      std::vector<fs::path> all = unit_objects_;
+      all.insert(all.end(), mod_runtime_objects_.begin(), mod_runtime_objects_.end());
+      all.insert(all.end(), mod_objects_.begin(), mod_objects_.end());
+      all.insert(all.end(), mod_codec_objects_.begin(), mod_codec_objects_.end());
+      all.insert(all.end(), mod_foundation_objects_.begin(), mod_foundation_objects_.end());
+      all.insert(all.end(), z80_objects_.begin(), z80_objects_.end());
+      std::error_code ec;
+      fs::remove(exe, ec);
+      if (run_process(link_command(all, exe, false, mod_.luau), o_.output / "link-mod.log", {}, 600) != 0) return fail({"mod", "linking the mod program failed: " + read_text(o_.output / "link-mod.log", 2048)});
+      stage("mod", "done");
+    }
     std::string viewer_path;
     if (o_.viewer) {
       stage("viewer", "running");
@@ -349,7 +400,7 @@ class Builder {
         << ",\"program_identity\":\"" << program_identity << "\",\"bios_sha256\":\"" << bios_sha_ << "\",\"rounds\":" << rounds << ",\"extents\":[";
     for (std::size_t i = 0; i < extents_.size(); ++i) out << (i ? "," : "") << "\"" << extents_[i] << "\"";
     out << "],\"static_extents\":" << static_extents_.size() << ",\"static_discovery\":" << static_json_ << ",\"inventory\":" << inventory_json(report) << ",\"final_stop\":" << final_stop_json(report) << ",\"aot_policy\":" << (aot_policy_json_.empty() ? "null" : aot_policy_json_) << ",\"file_first\":" << (file_first_json_.empty() ? "null" : file_first_json_) << ",\"frontier\":" << (frontier_.empty() ? "null" : frontier_)
-        << ",\"disc_sources\":" << disc_sources_json(admits)
+        << ",\"disc_sources\":" << disc_sources_json(admits) << (mod_.ok ? ",\"mod\":" + mod_.status_json : std::string())
         << ",\"reconstruction\":" << reconstruction_json() << ",\"static_boot\":" << static_boot_json() << ",\"z80\":" << z80_json()
         << ",\"result\":\"" << raw_value(report, "result").value_or("") << "\",\"stop\":\"" << stop_class(report)
         << "\",\"viewer\":" << (o_.viewer ? "true" : "false") << ",\"history\":[" << history_ << "]}\n";
@@ -510,7 +561,7 @@ class Builder {
       for (const auto &a : o_.cxx_args) material += "cxxarg " + a + "\n";
     }
     std::vector<fs::path> files;
-    for (const char *rel : {"platforms/sega-cd/runtime", "platforms/sega-cd/viewer", "platforms/genesis/runtime", "platforms/genesis/viewer", "platforms/genesis/machine/include", "libs/cpu/m68k/include",
+    for (const char *rel : {"platforms/sega-cd/runtime", "platforms/sega-cd/viewer", "platforms/sega-cd/mod", "platforms/sega-cd/sdk", "platforms/sdk", "platforms/genesis/runtime", "platforms/genesis/viewer", "platforms/genesis/machine/include", "libs/cpu/m68k/include",
                             "libs/device/sega/genesis/include", "libs/codegen/c11/include", "libs/viewer/include", "libs/viewer/src",
                             "libs/device/sega/psg/include", "libs/device/sega/ym2612/include"}) {
       std::error_code ec;
@@ -646,9 +697,64 @@ class Builder {
     return std::nullopt;
   }
 
-  std::vector<std::string> link_command(const std::vector<fs::path> &objects, const fs::path &exe, bool with_sdl) const {
-    std::vector<std::string> c{o_.cc};
-    c.insert(c.end(), o_.cc_args.begin(), o_.cc_args.end());
+  // The mod layer's objects: the runtime with `scd_main.c` rebuilt for a mod program (and, for a Luau program, without the freestanding C++ shim: the C++ driver links the real runtime), the mod units
+  // and the save-state codec. Runtime C units use the object cache; the package-specific and C++ units are compiled into this build's own folder every time.
+  std::optional<Failure> compile_mod_units() {
+    std::vector<fs::path> runtime = runtime_sources(), main_unit{o_.runtime_dir / "platforms/sega-cd/runtime/scd_main.c"};
+    const auto drop = [&](const char *name) { runtime.erase(std::remove_if(runtime.begin(), runtime.end(), [&](const fs::path &s) { return s.filename() == name; }), runtime.end()); };
+    drop("scd_main.c");
+    if (mod_.luau) drop("cxx_runtime_shim.c");
+    unsigned rebuilt = 0;
+    std::vector<fs::path> main_objects, codec_objects;
+    if (const auto f = objects_for(runtime, {}, false, mod_runtime_objects_, rebuilt)) return f;
+    if (const auto f = objects_for(main_unit, mod_.c_flags, false, main_objects, rebuilt)) return f;
+    mod_runtime_objects_.insert(mod_runtime_objects_.end(), main_objects.begin(), main_objects.end());
+    if (const auto f = objects_for(mod_.c_sources, mod_.c_flags, false, mod_objects_, rebuilt)) return f;
+    if (const auto f = objects_for(mod_.codec_sources, mod_.c_flags, false, codec_objects, rebuilt)) return f;
+    const fs::path dir = o_.output / "scd-mod" / "obj";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::vector<fs::path> objects(mod_.units.size());
+    std::atomic<std::size_t> next{0};
+    std::optional<Failure> failure;
+    std::mutex failure_mutex;
+    const auto worker = [&] {
+      for (;;) {
+        const std::size_t i = next.fetch_add(1);
+        if (i >= mod_.units.size()) return;
+        const segarecomp_cli::ScdModUnit &unit = mod_.units[i];
+        std::string problem;
+        if (!unit.sha256.empty())
+          for (const auto &[path, digest] : mod_.staged)   // every staged file of the package (headers included, they are on the include path) must still be the verified payload
+            if (sha_of(read_text(path)) != digest) problem = "a staged native source changed after it was verified";
+        objects[i] = dir / (std::to_string(i) + ".o");
+        std::vector<std::string> command = unit.command;
+        command.insert(command.end(), {"-c", unit.source.string(), "-o", objects[i].string()});
+        const fs::path log = dir / (std::to_string(i) + ".log");
+        if (problem.empty() && run_process(command, log, {}, o_.compile_timeout) != 0) problem = "compiling " + unit.source.filename().string() + " failed: " + read_text(log, 2048);
+        if (!problem.empty()) {
+          std::lock_guard<std::mutex> lock(failure_mutex);
+          if (!failure) failure = Failure{"mod", problem};
+          next.store(mod_.units.size());
+          return;
+        }
+      }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned n = 1; n < std::min<unsigned>(o_.jobs, static_cast<unsigned>(mod_.units.size())); ++n) pool.emplace_back(worker);
+    worker();
+    for (auto &t : pool) t.join();
+    if (failure) return failure;
+    mod_codec_objects_ = codec_objects;
+    mod_foundation_objects_.clear();
+    for (std::size_t i = 0; i < objects.size(); ++i) (mod_.units[i].viewer_foundation ? mod_foundation_objects_ : mod_objects_).push_back(objects[i]);
+    return std::nullopt;
+  }
+
+  std::vector<std::string> link_command(const std::vector<fs::path> &objects, const fs::path &exe, bool with_sdl, bool cxx = false) const {
+    std::vector<std::string> c{cxx ? o_.cxx : o_.cc};
+    const auto &driver_args = cxx ? o_.cxx_args : o_.cc_args;
+    c.insert(c.end(), driver_args.begin(), driver_args.end());
     // The thousands of object paths go through a response file: a Windows command line is limited to 32,767 characters, and a longer one makes CreateProcess fail with no
     // output at all (the viewer link, whose paths are longer, failed that way). Forward slashes and quotes keep the file portable across gcc, clang and zig.
     {
@@ -759,13 +865,18 @@ class Builder {
     std::vector<fs::path> viewer_objects, rt_objects;
     unsigned rebuilt = 0;
     if (const auto f = objects_for(viewer_sources, {}, true, viewer_objects, rebuilt)) return f;
-    if (const auto f = runtime_objects(rt_objects)) return f;
+    if (mod_.ok) rt_objects = mod_runtime_objects_;   // ADR 0329: the viewer of a mod program links the same mod layer as the headless one
+    else if (const auto f = runtime_objects(rt_objects)) return f;
     std::vector<fs::path> all(unit_objects_.begin(), unit_objects_.end() - 1);
     all.push_back(program_object);
+    if (mod_.ok) {   // every viewer links the codec itself; the SDL3 viewer links the shared foundation too, an injected test host does not
+      all.insert(all.end(), mod_objects_.begin(), mod_objects_.end());
+      if (host) all.insert(all.end(), mod_foundation_objects_.begin(), mod_foundation_objects_.end());
+    }
     all.insert(all.end(), rt_objects.begin(), rt_objects.end());
     all.insert(all.end(), z80_objects_.begin(), z80_objects_.end());
     all.insert(all.end(), viewer_objects.begin(), viewer_objects.end());
-    if (run_process(link_command(all, viewer, !host), o_.output / "link-viewer.log", {}, 600) != 0) return Failure{"viewer", "linking the viewer failed: " + read_text(o_.output / "link-viewer.log", 2048)};
+    if (run_process(link_command(all, viewer, !host, mod_.ok && mod_.luau), o_.output / "link-viewer.log", {}, 600) != 0) return Failure{"viewer", "linking the viewer failed: " + read_text(o_.output / "link-viewer.log", 2048)};
     return std::nullopt;
   }
 
@@ -1206,6 +1317,8 @@ class Builder {
   std::string file_first_json_;   // SEG-100: the last emission's file_first object (status.json), or empty
   std::string aot_policy_json_;   // SEG-097-T003: the last emission's machine-readable aot_policy object (status.json)
   std::vector<fs::path> unit_sources_, unit_objects_, runtime_objects_;
+  segarecomp_cli::ScdModBuild mod_;   // SEG-148-T005: ok = false without --mod-package
+  std::vector<fs::path> mod_runtime_objects_, mod_objects_, mod_codec_objects_, mod_foundation_objects_;
   gz80::Registry z80_registry_;           // SEG-114: the Z80 images discovered so far (first-activation order)
   gz80::AlternativesSummary z80_alternatives_;  // SEG-115 (ADR 0259): the alternative forms of the last emission
   std::array<std::size_t, 3> z80_alt_stats_{};  // entries with alternatives, forms added, images dropped by the per-entry bound
@@ -1234,6 +1347,8 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     else if (key == "--cxx") o.cxx = value;   // SEG-115: the C++ driver for the vendored YM2612 core (derived from --cc when absent)
     else if (key == "--cxx-arg") { o.cxx_args.push_back(value); o.cxx_args_given = true; }
     else if (key == "--link-arg") o.link_args.push_back(value);
+    else if (key == "--mod-package" && o.mod_package.empty()) o.mod_package = value;   // SEG-148-T005 (ADR 0329)
+    else if (key == "--mod-identity" && value.size() == 64 && value.find_first_not_of("0123456789abcdef") == std::string::npos) o.mod_identity = value;
     else if (key == "--sdl3-include") o.sdl3_include = value;
     else if (key == "--sdl3-lib") o.sdl3_lib = value;
     else if (key == "--viewer-host-source") o.viewer_host_source = value;
@@ -1267,7 +1382,8 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     }
   }
   if (!have_cue || !have_bios || !have_output || !have_runtime || o.cc.empty() || o.budget == 0 || (argc - 3) % 2 != 0 ||
-      ((o.aot_model_given || o.aot_all_images) && o.aot_policy != "optimized") || (!o.file_first.empty() && o.aot_policy == "optimized")) {
+      ((o.aot_model_given || o.aot_all_images) && o.aot_policy != "optimized") || (!o.file_first.empty() && o.aot_policy == "optimized") ||
+      o.mod_package.empty() != o.mod_identity.empty() || (!o.mod_package.empty() && o.variant_identity.empty())) {   // a mod program is always a bound variant
     std::cerr << "usage:\n" << segarecomp_sega_cd_usage;
     return 2;
   }
@@ -1275,6 +1391,11 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
 #if defined(__linux__)
   { std::error_code exe_ec; const fs::path exe = fs::read_symlink("/proc/self/exe", exe_ec); if (!exe_ec && !exe.empty()) self = exe.string(); }
 #endif
+  if (const auto conflict = input_conflict(o)) {   // nothing is written, not even status.json
+    std::cout << "@result failed stage=setup class=E_OUTPUT_IS_INPUT message=" << *conflict << std::endl;
+    return 3;
+  }
+  segarecomp_cli::set_self_path(self);   // the bounded Luau compile helper of a mod build is found beside this executable
   Builder builder(std::move(o), self);
   try {
     return builder.run();

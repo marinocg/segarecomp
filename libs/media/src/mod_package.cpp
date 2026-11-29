@@ -176,8 +176,9 @@ Payload parse_payload(const Value &v, const std::string &platform) {
   const bool cartridge_only = p.kind == "bps-image" || p.kind == "rom-edit-set" || p.kind == "guest-code";
   if (cartridge_only && platform == "sega-cd") fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" does not exist on sega-cd");
   if (p.kind == "disc-extent-edit" && platform != "sega-cd") fail("E_PAYLOAD_PLATFORM", "the payload kind \"disc-extent-edit\" exists only on sega-cd");
-  // The Sega CD adapter consumes disc edits and main-M68K guest code only. A payload with no consumer is refused, never ignored (runtime code is SEG-148-T005/T006, audio SEG-145).
-  if (platform == "sega-cd" && p.kind != "disc-extent-edit" && p.kind != "guest-asm") fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on sega-cd");
+  // The Sega CD adapter consumes disc edits, main-M68K guest code and runtime code (native C11 or Luau, ADR 0329). A payload with no consumer is refused, never ignored (audio is SEG-145).
+  if (platform == "sega-cd" && p.kind != "disc-extent-edit" && p.kind != "guest-asm" && p.kind != "native-c11" && p.kind != "luau-source")
+    fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on sega-cd");
   if (p.kind == "bps-image") {
     only(v, {"kind", "kind_version", "path", "size", "sha256", "target_sha256"}, "a bps-image payload");
     p.target_sha256 = str(v, "target_sha256");

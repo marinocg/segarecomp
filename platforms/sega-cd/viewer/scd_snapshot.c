@@ -5,6 +5,7 @@
 
 #include "checkpoint_evidence.h"
 #include "runtime.h"
+#include "scd_mod_state.h"
 #include "sv_state_codec.h"
 #ifdef SEGARECOMP_GENESIS_SOUND
 #include "genesis_audio.h"
@@ -25,8 +26,9 @@
 
 enum {
   SEC_CPU = 1, SEC_CORE, SEC_PRG, SEC_WORD, SEC_WORK, SEC_GATE, SEC_CDC, SEC_CDD, SEC_PCM, SEC_GFX, SEC_AUDIO, SEC_BACKUP, SEC_INPUT, SEC_OVERLAY, SEC_DYNAMIC, SEC_LEDGER, SEC_HOST,
-  SEC_Z80, SEC_LAST = SEC_Z80
+  SEC_Z80, SEC_MOD, SEC_LAST = SEC_MOD
 };
+#define MOD_HEADER_BYTES (32U + 4U + 32U) /* identity, state schema, compatibility digest */
 #define SECTION_FLAG_REQUIRED 1U
 
 #define FLAG_BACKUP 0x0001U    /* backup RAM installed */
@@ -34,7 +36,20 @@ enum {
 #define FLAG_OVERLAYS 0x0004U
 #define FLAG_DYNAMIC 0x0008U
 #define FLAG_Z80 0x0010U       /* the main-side Z80 is attached (with its sound devices) */
-#define FLAG_MASK (FLAG_BACKUP | FLAG_INPUT | FLAG_OVERLAYS | FLAG_DYNAMIC | FLAG_Z80)
+#define FLAG_MOD 0x0020U       /* SEG-148-T007: a mod is attached: the state carries MODSTATE */
+#define FLAG_MASK (FLAG_BACKUP | FLAG_INPUT | FLAG_OVERLAYS | FLAG_DYNAMIC | FLAG_Z80 | FLAG_MOD)
+
+/* The sections a state with these flags holds, in file order: every fixed one, then the optional Z80 and MODSTATE sections. */
+static int section_expected(uint32_t id, uint16_t flags) {
+  if (id == SEC_Z80) return (flags & FLAG_Z80) != 0U;
+  if (id == SEC_MOD) return (flags & FLAG_MOD) != 0U;
+  return id >= 1U && id <= SEC_LAST;
+}
+static uint32_t section_count(uint16_t flags) {
+  uint32_t id, n = 0U;
+  for (id = 1U; id <= SEC_LAST; ++id) n += (uint32_t)section_expected(id, flags);
+  return n;
+}
 
 /* Fixed per-section maxima: an allocation or read is never sized by a file length. */
 #define OVERLAY_ENTRY_BYTES (4U + 4U + 1U + 1U + 4U + 4U + SCD_OVERLAY_MAX_GRANULES / 8U)
@@ -43,7 +58,7 @@ enum {
 static const uint32_t k_section_max[SEC_LAST + 1] = {
   0U, 512U, 1024U, SCD_PRG_RAM_BYTES, SCD_WORD_RAM_BYTES, SCD_WORK_RAM_BYTES, 1024U, SCD_CDC_BUFFER_BYTES + 2352U + 256U, 256U, 66000U, 256U,
   80000U, SCD_BACKUP_RAM_BYTES + 16U, 128U, 4U + SCD_OVERLAY_MAX_GROUPS * OVERLAY_ENTRY_BYTES, 16U + 2U * SCD_DYN_MAX_BINDINGS * DYN_BIND_BYTES, 8U + SCD_LEDGER_MAX * 8U,
-  GENESIS_SNAPSHOT_PART_VDP_MAX + GENESIS_SNAPSHOT_PART_IO_MAX + 512U + RASTER_BYTES + GENESIS_VDP_VRAM_BYTES + 64U, 110000U};
+  GENESIS_SNAPSHOT_PART_VDP_MAX + GENESIS_SNAPSHOT_PART_IO_MAX + 512U + RASTER_BYTES + GENESIS_VDP_VRAM_BYTES + 64U, 110000U, MOD_HEADER_BYTES + SCD_MOD_BODY_MAX};
 
 static const char k_exec_tag[] = "segarecomp.scd.scdstate.exec.v1";
 static const char k_disc_tag[] = "segarecomp.scd.disc.v1";
@@ -70,6 +85,8 @@ const char *scd_snapshot_status_text(ScdSnapshotStatus status) {
     case SCD_SNAPSHOT_INVALID_STATE: return "the state holds values the console cannot have";
     case SCD_SNAPSHOT_IMAGE_MISSING: return "the state needs sound code this build does not contain";
     case SCD_SNAPSHOT_NOT_CAPTURABLE: return "the game is in a state that cannot be saved";
+    case SCD_SNAPSHOT_MOD_MISMATCH: return "the state was made with a different mod configuration";
+    case SCD_SNAPSHOT_MOD_REJECTED: return "the mod's saved data is damaged or the mod refused it";
   }
   return "unknown error";
 }
@@ -106,6 +123,10 @@ const char *scd_snapshot_refusal(const ScdMachine *machine) {
   size_t host_bytes, raster_bytes, line0_bytes;
   ScdVdpHostFields fields;
   if (machine == NULL) return "no machine";
+  if (machine->mod_state != NULL && machine->mod_state->unavailable != NULL) {
+    const char *reason = machine->mod_state->unavailable(machine->mod_state->context);
+    if (reason != NULL) return reason;
+  }
   if (m->bios == NULL || m->authentic == NULL) return "only the BIOS-image profile can be saved";
   if (m->program == NULL || m->program->disc.identity == NULL || m->authentic->bios_sha256 == NULL) return "the disc or BIOS has no verified identity";
   if (m->stop.stop_class != SCD_STOP_NONE) return "the machine is in a typed stop";
@@ -154,6 +175,7 @@ static uint16_t machine_flags(const ScdMachine *m) {
   if (m->overlays != NULL) flags |= FLAG_OVERLAYS;
   if (m->dyn.enabled) flags |= FLAG_DYNAMIC;
   if (m->z80 != NULL) flags |= FLAG_Z80;
+  if (m->mod_state != NULL) flags |= FLAG_MOD;
   return flags;
 }
 
@@ -842,11 +864,31 @@ static int clocks_agree(const ScdMachine *s, const GenesisRuntime *host_rt) {
 /* ---------------------------------------------------------------------------------------------------------------------------------- */
 /* Capture                                                                                                                            */
 
+static void put_mod(SvcWriter *w, const ScdMachine *m, ScdSnapshotStatus *status) {
+  const ScdModState *mod = m->mod_state;
+  uint8_t *body;
+  uint32_t length;
+  if (mod == NULL) { *status = SCD_SNAPSHOT_BAD_ARGUMENT; return; }
+  body = (uint8_t *)malloc(SCD_MOD_BODY_MAX);
+  if (body == NULL) { *status = SCD_SNAPSHOT_NO_MEMORY; return; }
+  length = mod->put(mod->context, body, SCD_MOD_BODY_MAX);
+  if (length > SCD_MOD_BODY_MAX) {
+    *status = SCD_SNAPSHOT_NOT_CAPTURABLE;
+  } else {
+    svc_w_bytes(w, mod->identity, 32U);
+    svc_w_u32(w, mod->state_schema);
+    svc_w_bytes(w, mod->compat, 32U);
+    svc_w_bytes(w, body, length);
+  }
+  free(body);
+}
+
 ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnapshotThumbnail *thumbnail, ScdSnapshotBuffer *out) {
   ScdMachine *m = (ScdMachine *)machine;   /* read-only: scd_vdp_host_access hands out pointers into a non-const device host */
   SvcWriter w;
   uint32_t starts[SEC_LAST + 1U];
-  uint32_t i, table_at, thumb_bytes = 0U, count = SEC_LAST;
+  uint32_t i, id, table_at, thumb_bytes = 0U, count;
+  uint32_t ids[SEC_LAST + 1U];
   uint16_t flags;
   uint8_t fp[32], disc[32], bios[32], digest[32];
   ScdSnapshotStatus status = SCD_SNAPSHOT_OK;
@@ -862,7 +904,7 @@ ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnaps
   exec_fingerprint(m, flags, fp);
   sha_str(k_disc_tag, m->program->disc.identity, disc);
   sha_str(k_bios_tag, m->authentic->bios_sha256, bios);
-  if ((flags & FLAG_Z80) == 0U) count = SEC_LAST - 1U;   /* the Z80 section exists only for a machine that has the Z80 */
+  count = section_count(flags);   /* the Z80 and MODSTATE sections exist only for a machine that has them */
   svc_w_init(&w, SCD_SNAPSHOT_MAX_FILE_BYTES);
   svc_w_bytes(&w, SCD_SNAPSHOT_MAGIC, 8U);
   svc_w_u16(&w, SCD_SNAPSHOT_CONTAINER_VERSION);
@@ -885,9 +927,11 @@ ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnaps
   table_at = w.size;
   for (i = 0; i < count * SECTION_ENTRY_BYTES; ++i) svc_w_u8(&w, 0U);
   if (thumb_bytes != 0U) svc_w_bytes(&w, thumbnail->rgb565, thumb_bytes);
-  for (i = 1U; i <= count && !w.error && status == SCD_SNAPSHOT_OK; ++i) {
-    starts[i - 1U] = w.size;
-    switch (i) {
+  for (i = 0U, id = 1U; id <= SEC_LAST && !w.error && status == SCD_SNAPSHOT_OK; ++id) {
+    if (!section_expected(id, flags)) continue;
+    ids[i] = id;
+    starts[i++] = w.size;
+    switch (id) {
       case SEC_CPU: put_cpu(&w, m); break;
       case SEC_CORE: put_core(&w, m); break;
       case SEC_PRG: svc_w_bytes(&w, m->prg_ram, sizeof m->prg_ram); break;
@@ -908,6 +952,7 @@ ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnaps
 #ifdef SEGARECOMP_GENESIS_SOUND
       case SEC_Z80: (void)put_z80(&w, m, &status); break;
 #endif
+      case SEC_MOD: put_mod(&w, m, &status); break;
       default: status = SCD_SNAPSHOT_BAD_ARGUMENT; break;
     }
   }
@@ -916,8 +961,8 @@ ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnaps
   if (status != SCD_SNAPSHOT_OK) { free(w.data); return status; }
   for (i = 0U; i < count; ++i) {
     const uint32_t length = starts[i + 1U] - starts[i];
-    if (length > k_section_max[i + 1U]) { free(w.data); return SCD_SNAPSHOT_TOO_LARGE; }
-    svc_put_le16(w.data + table_at + i * SECTION_ENTRY_BYTES, (uint16_t)(i + 1U));
+    if (length > k_section_max[ids[i]]) { free(w.data); return SCD_SNAPSHOT_TOO_LARGE; }
+    svc_put_le16(w.data + table_at + i * SECTION_ENTRY_BYTES, (uint16_t)ids[i]);
     svc_put_le16(w.data + table_at + i * SECTION_ENTRY_BYTES + 2U, (uint16_t)SECTION_FLAG_REQUIRED);
     svc_put_le32(w.data + table_at + i * SECTION_ENTRY_BYTES + 4U, starts[i]);
     svc_put_le32(w.data + table_at + i * SECTION_ENTRY_BYTES + 8U, length);
@@ -968,7 +1013,7 @@ static ScdSnapshotStatus parse_container(const uint8_t *data, size_t size, ScdSn
   count = svc_le32(data + 28);
   if (platform != PLATFORM_ID || svc_le32(data + 16) != 0U || svc_le32(data + 20) != HEADER_FIXED_BYTES || (flags & ~FLAG_MASK) != 0U) return SCD_SNAPSHOT_BAD_LAYOUT;
   if (total != size) return total > size ? SCD_SNAPSHOT_TRUNCATED : SCD_SNAPSHOT_BAD_LAYOUT;
-  if (count != ((flags & FLAG_Z80) != 0U ? SEC_LAST : SEC_LAST - 1U)) return SCD_SNAPSHOT_BAD_LAYOUT;
+  if (count != section_count(flags)) return SCD_SNAPSHOT_BAD_LAYOUT;
   info->machine_flags = flags;
   memcpy(info->disc_sha256, data + 32, 32U);
   memcpy(info->bios_sha256, data + 64, 32U);
@@ -994,7 +1039,7 @@ static ScdSnapshotStatus parse_container(const uint8_t *data, size_t size, ScdSn
   for (i = 0U; i < count; ++i) {
     const uint8_t *entry = data + HEADER_FIXED_BYTES + i * SECTION_ENTRY_BYTES;
     const uint32_t id = svc_le16(entry), sflags = svc_le16(entry + 2), offset = svc_le32(entry + 4), length = svc_le32(entry + 8);
-    if (id == 0U || id > SEC_LAST) return SCD_SNAPSHOT_UNKNOWN_SECTION;
+    if (id == 0U || id > SEC_LAST || !section_expected(id, flags)) return SCD_SNAPSHOT_UNKNOWN_SECTION;
     if ((sflags & SECTION_FLAG_REQUIRED) == 0U || (sflags & ~SECTION_FLAG_REQUIRED) != 0U) return SCD_SNAPSHOT_UNKNOWN_SECTION;
     if (views[id].present) return SCD_SNAPSHOT_UNKNOWN_SECTION;
     if (length > k_section_max[id]) return SCD_SNAPSHOT_BAD_LAYOUT;
@@ -1005,8 +1050,8 @@ static ScdSnapshotStatus parse_container(const uint8_t *data, size_t size, ScdSn
     cursor += length;
   }
   if (cursor != size - DIGEST_BYTES) return SCD_SNAPSHOT_BAD_LAYOUT;
-  for (i = 1U; i <= count; ++i)
-    if (!views[i].present) return SCD_SNAPSHOT_UNKNOWN_SECTION;
+  for (i = 1U; i <= SEC_LAST; ++i)
+    if (section_expected(i, flags) && !views[i].present) return SCD_SNAPSHOT_UNKNOWN_SECTION;
   info->size = (uint32_t)size;
   return SCD_SNAPSHOT_OK;
 }
@@ -1027,6 +1072,7 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
   ScdInput *stage_input = NULL;
   HostStage host;
   SvcReader r;
+  void *mod_stage = NULL;
   uint8_t fp[32], disc[32], bios[32];
   uint16_t flags;
 #ifdef SEGARECOMP_GENESIS_SOUND
@@ -1043,6 +1089,13 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
   sha_str(k_bios_tag, machine->authentic->bios_sha256, bios);
   if (memcmp(info.disc_sha256, disc, 32U) != 0 || memcmp(info.bios_sha256, bios, 32U) != 0) return SCD_SNAPSHOT_WRONG_DISC;
   flags = machine_flags(machine);
+  if ((info.machine_flags ^ flags) & FLAG_MOD) return SCD_SNAPSHOT_MOD_MISMATCH;   /* a mod on one side only */
+  if ((flags & FLAG_MOD) != 0U) {
+    const ScdModState *mod = machine->mod_state;
+    if (views[SEC_MOD].length < MOD_HEADER_BYTES) return SCD_SNAPSHOT_MOD_REJECTED;
+    if (memcmp(views[SEC_MOD].data, mod->identity, 32U) != 0 || svc_le32(views[SEC_MOD].data + 32) != mod->state_schema || memcmp(views[SEC_MOD].data + 36, mod->compat, 32U) != 0)
+      return SCD_SNAPSHOT_MOD_MISMATCH;
+  }
   exec_fingerprint(machine, flags, fp);
   if (info.machine_flags != flags || memcmp(info.exec_fingerprint, fp, 32U) != 0) return SCD_SNAPSHOT_INCOMPATIBLE;
 
@@ -1091,7 +1144,13 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
   }
 #endif
 #undef SECTION_READER
+  if ((flags & FLAG_MOD) != 0U) {
+    mod_stage = machine->mod_state->stage(machine->mod_state->context, views[SEC_MOD].data + MOD_HEADER_BYTES, views[SEC_MOD].length - MOD_HEADER_BYTES);
+    if (mod_stage == NULL) { status = SCD_SNAPSHOT_MOD_REJECTED; goto done; }
+  }
   if (!commit) { status = SCD_SNAPSHOT_OK; goto done; }   /* validation only: the staged copies are dropped, the machine is never touched */
+  /* The mod's own load is the one step that can still fail: it runs BEFORE any guest state is replaced. */
+  if (mod_stage != NULL && machine->mod_state->apply(machine->mod_state->context, mod_stage) != 0) { status = SCD_SNAPSHOT_MOD_REJECTED; goto done; }
   /* ---- commit: everything above passed; the copies below cannot fail ---- */
   {
     void *live_host, *live_raster, *live_line0;
@@ -1117,6 +1176,10 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
       *v.audio_stopped = 0U;
     }
 #endif
+    if (mod_stage != NULL) {
+      machine->mod_state->commit(machine->mod_state->context, mod_stage, machine);
+      mod_stage = NULL;
+    }
   }
   status = SCD_SNAPSHOT_OK;
 done:
@@ -1124,6 +1187,7 @@ done:
   z80_stage_free(&z80);
 #endif
   host_stage_free(&host);
+  if (mod_stage != NULL) machine->mod_state->discard(machine->mod_state->context, mod_stage);
   free(stage_input);
   free(stage);
   return status;

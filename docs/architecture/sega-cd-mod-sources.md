@@ -6,6 +6,8 @@ and the reserved payload kinds that schema 3 already defines. Inputs: `docs/arch
 **Ownership (explicit).** SEG-148-T001 (this document) owns **disc identity, the layout-preservation rules and the versioned disc payload envelope**. SEG-145-T005 owns the **CD-DA replacement mechanism** and fills the reserved kind `disc-track-replace` within this contract.
 Dependency direction: `SEG-148-T001 -> SEG-145-T005 -> SEG-145-T006`. SEG-148-T002 fills `disc-extent-edit`.
 
+**Runtime code (ADR [0329](../decisions/0329-sega-cd-runtime-mods.md), experimental).** A Sega CD package may also carry one runtime part, native C11 or Luau. It writes nothing to the disc: `mod disc-build` links it into the Patched program only, after the build passes, and `mod apply` refuses such a package (`E_DISC_RUNTIME_PAYLOAD`).
+
 ## 1. Why schema 1/2 cannot carry Sega CD, and how schema 3 does
 
 | Schema 1/2 fact (source) | Consequence for a disc | Schema 3 answer |

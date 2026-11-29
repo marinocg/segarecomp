@@ -193,7 +193,7 @@ strict C11 flags the **host** owns (`-std=c11 -Wall -Wextra -pedantic -Werror`) 
 
 ## Support today
 
-Genesis is the supported adapter. Master System also supports data-only packages (typed edits, BPS, Z80 injection, assets; above) and scheduled Luau / C11 mods ([Master System mods](master-system-mods.md)). Sega CD supports verified disc data edits and main-CPU code patches ([Sega CD disc mods](#sega-cd-disc-mods)); its only registered runtime capability is `host.log`, and a Sega CD package with a Luau or C11 payload is refused (`E_PAYLOAD_KIND_RESERVED`). A package that needs a capability its platform lacks is refused (`E_CAPABILITY_UNSUPPORTED`). Commercial ROMs, discs, BIOS images and game audio never belong in a project that is committed or shared.
+Genesis is the supported adapter. Master System also supports data-only packages (typed edits, BPS, Z80 injection, assets; above) and scheduled Luau / C11 mods ([Master System mods](master-system-mods.md)). Sega CD supports verified disc data edits and main-CPU code patches ([Sega CD disc mods](#sega-cd-disc-mods)) and, experimentally, scheduled Luau or C11 runtime mods ([Sega CD mods](sega-cd-mods.md)). A package that needs a capability its platform lacks is refused (`E_CAPABILITY_UNSUPPORTED`). Commercial ROMs, discs, BIOS images and game audio never belong in a project that is committed or shared.
 
 ## Linking a native ABI 2 package into a program (SEG-138-T011, ADR 0305)
 

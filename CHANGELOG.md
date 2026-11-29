@@ -7,6 +7,10 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 > Draft for the next release. The version number and the publication are the operator's decision; nothing here has been tagged or published.
 
+### Sega CD runtime mods, experimental (ADR 0329)
+
+* Developer preview: Luau and native C11 (ABI 2) mods run in Sega CD programs built with `segarecomp mod disc-build`: frame and input phases, pad interception, named memory spaces (only main work RAM is writable), mod data in save states and rewind, `mod install` / `mod test`, and a redistributable gameplay example on a synthetic disc ([guide](docs/product/sega-cd-mods.md)). Proven with synthetic fixtures only; no console BIOS or commercial game. No launcher support, hooks, overlay or mod sets.
+
 ### Mod sets that run: several mods in one Genesis or Master System game (ADR 0327)
 
 * Developer preview: `segarecomp mod set build` builds an ordered set (typed edits, injected code, Luau scripts and native C11 mods) into one program. Mods run in set order with a chained controller input; a faulting mod is disabled alone; the whole set is saved, rewound and replayed together, and a state loads only into the same set. The played program keeps each set's saves in its own folder.

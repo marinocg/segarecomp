@@ -11,6 +11,7 @@
 #include "segarecomp/luau_host.hpp"
 #include "segarecomp/machine/master_system/z80_guest_admission.hpp"
 #include "segarecomp/mod.hpp"
+#include "segarecomp/mod_disc.hpp"
 #include "segarecomp/mod_set.hpp"
 #include "segarecomp/patch.hpp"
 #include "segarecomp/sha256.hpp"
@@ -288,16 +289,31 @@ std::string consent_text(const mod::Manifest &m) {
 // ADR 0328: the cartridge commands (one ROM image in, one image out) refuse a disc package by name instead of failing on a missing revision.
 mod::Rejection cartridge_only() { return {"E_SOURCE_PLATFORM", "this command works on one cartridge image; a sega-cd package uses `mod apply --cue`, `mod verify-disc`, `mod disc-build` or `mod disc-diff-run`"}; }
 
-int install(const fs::path &package_path, const fs::path &rom, const fs::path &library, const std::string &approve) {
+int install(const fs::path &package_path, const fs::path &rom, const fs::path &cue, const fs::path &library, const std::string &approve) {
   const mod::Package p = mod::read_package_file(package_path);
   if (!p.ok) return refuse(p.rejection);
-  if (p.manifest.platform == "sega-cd") return refuse(cartridge_only());
+  const bool disc_package = p.manifest.platform == "sega-cd";
+  if (disc_package && cue.empty()) return refuse(cartridge_only());
+  if (!disc_package && rom.empty()) return refuse({"E_SOURCE_PLATFORM", "--cue belongs to a sega-cd package; a cartridge package is installed with --rom"});
   std::vector<std::uint8_t> image, raw;
-  if (!read_all(rom, mod::kMaxImageBytes, image)) return refuse({"E_IMAGE_MISMATCH", "the original image cannot be read"});
-  const mod::EffectiveImage e = mod::effective_image(p, image, kAdmit);
-  if (!e.ok) return refuse(e.rejection);
+  std::string effective;
+  if (disc_package) {   // ADR 0329: every assertion about the ORIGINAL disc; eligibility of code patches is proven later by `mod disc-build`, which builds it
+    const mod::DiscOpened disc = mod::open_disc(cue);
+    if (!disc.disc) return refuse(disc.rejection);
+    if (const auto r = mod::check_standalone(p.manifest)) return refuse(*r);
+    if (std::any_of(p.manifest.payloads.begin(), p.manifest.payloads.end(), [](const mod::Payload &q) { return q.kind == "native-c11" || q.kind == "luau-source"; }))
+      if (const auto r = luau::scd_scheduled_support(p)) return refuse(*r);
+    const mod::DiscPlan plan = mod::plan_disc_patch(p.manifest, p.files, *disc.disc);
+    if (!plan.ok) return refuse(plan.rejection);
+    effective = disc.disc->identity();
+  } else {
+    if (!read_all(rom, mod::kMaxImageBytes, image)) return refuse({"E_IMAGE_MISMATCH", "the original image cannot be read"});
+    const mod::EffectiveImage e = mod::effective_image(p, image, kAdmit);
+    if (!e.ok) return refuse(e.rejection);
+    effective = e.effective_sha256;
+  }
   if (!approve.empty() && approve != p.identity) return refuse({"E_APPROVAL_MISMATCH", "the approval names another package identity"});
-  if (!read_all(package_path, mod::kMaxArchiveBytes, raw)) return refuse({"E_ARCHIVE_ENTRY", "the package cannot be read"});
+  if (!read_all(package_path, disc_package ? mod::kMaxDiscArchiveBytes : mod::kMaxArchiveBytes, raw)) return refuse({"E_ARCHIVE_ENTRY", "the package cannot be read"});
   const fs::path dir = library / "mods";
   std::error_code ec;
   fs::create_directories(dir, ec);
@@ -308,7 +324,7 @@ int install(const fs::path &package_path, const fs::path &rom, const fs::path &l
   const bool approved = fs::exists(dir / (p.identity + ".approved"), ec);
   std::cout << "{\"ok\":true,\"installed\":true,\"added\":" << (added ? "true" : "false") << ",\"package_identity\":\"" << p.identity << "\",\"trust_class\":\"" << mod::trust_class(p.manifest)
             << "\",\"approved\":" << (approved ? "true" : "false") << ",\"approval_kind\":\"" << (mod::trust_class(p.manifest) == "data" ? "none" : mod::trust_class(p.manifest) == "luau" ? "consent" : "native")
-            << "\",\"install_sheet\":\"" << esc(consent_text(p.manifest)) << "\",\"effective_image\":\"" << e.effective_sha256 << "\"}\n";
+            << "\",\"install_sheet\":\"" << esc(consent_text(p.manifest)) << "\",\"" << (disc_package ? "original_disc_identity" : "effective_image") << "\":\"" << effective << "\"}\n";
   return 0;
 }
 
@@ -552,7 +568,7 @@ constexpr const char *kLuauHudScript =
     "  sega.overlay.rect(0, 24, frame % 76 + 1, 3, GOLD)   -- a bar that grows with the frame counter\n"
     "end\n";
 constexpr const char *kLuauLogScript =
-    "-- Luau-only example (restricted scripting: ADR 0295). This platform grants the log binding only.\n"
+    "-- Luau-only example (restricted scripting: ADR 0295). Declare a capability in mod.toml before using more than the log binding.\n"
     "function reset()\n"
     "  sega.log(\"ready\")\n"
     "end\n";
@@ -996,11 +1012,12 @@ int usage() {
                "       segarecomp mod check <dir>\n"
                "       segarecomp mod pack <dir> --out <package.segapatch> [--rom <declared-image>]...\n"
                "       segarecomp mod build <dir> --out <package.segapatch> [--cc <compiler> --sdk-dir <platforms-dir>]\n"
-               "       segarecomp mod install <package.segapatch> --rom <original-image> --library <dir> [--approve <package-identity>]\n"
+               "       segarecomp mod install <package.segapatch> --rom <original-image> --library <dir> [--approve <package-identity>]   (sega-cd: --cue <disc.cue> instead of --rom)\n"
                "       segarecomp mod variant --library <dir> --identity <package-identity> --rom <original-image> [--cc <compiler> --sdk-dir <platforms-dir>]\n"
                "       segarecomp mod inspect [--json] [<dir|package.segapatch>]\n"
                "       segarecomp mod diff-run <dir|package> --rom <original-image> --cc <compiler> --sdk-dir <platforms-dir> --frames <n> --budget <instructions> --timeout <seconds> [--first <frame>] [--input <pad-script>] [--ram <offset:length>]... [--code <offset:length>]... [--audio] [--aggregate] [--work <dir>]\n"
                "       segarecomp mod test <dir> --rom <original-image> --cc <compiler> --sdk-dir <platforms-dir> [--scenario <name>] [--aggregate] [--work <dir>]\n"
+               "       segarecomp mod test <dir> --cue <disc.cue> --bios <bios> --cc <compiler> --sdk-dir <platforms-dir> [--scenario <name>] [--aggregate] [--work <dir>]   (sega-cd project)\n"
                "       segarecomp mod convert-audio <file.wav> --out <file.u8>\n"
                "       segarecomp mod apply <dir|package.segapatch> --rom <original-image> --out <edited-image>\n"
                "       segarecomp mod bps <dir|package.segapatch> --rom <original-image> --out <patch.bps>\n"
@@ -1024,7 +1041,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     return segarecomp_cli::run_mod_disc_command(argc, argv);
   std::string cc, platform, id, tmpl, rom_sha, approve, identity, revision;
   fs::path hints;
-  fs::path out, sdk, rom, library, bps;
+  fs::path out, sdk, rom, library, bps, cue;
   std::vector<fs::path> roms;
   std::string target;
   bool declarations_only = false;
@@ -1048,6 +1065,8 @@ int segarecomp_mod_command(int argc, char **argv) {
     else if (a == "--from") { if (!value(tmp)) return usage(); hints = tmp; }
     else if (a == "--rom") { if (!value(tmp)) return usage(); rom = tmp; roms.push_back(tmp); }
     else if (a == "--bps") { if (!value(tmp)) return usage(); bps = tmp; }
+    else if (a == "--cue") { if (!value(tmp)) return usage(); cue = tmp; }   // ADR 0329: `install` and `test` of a sega-cd package
+    else if (a == "--bios") { if (!value(tmp)) return usage(); run.bios = tmp; }
     else if (a == "--library") { if (!value(tmp)) return usage(); library = tmp; }
     else if (a == "--declarations") declarations_only = true;
     else if (a == "--frames") { if (!value(tmp) || tmp.empty() || tmp.size() > 5 || tmp.find_first_not_of("0123456789") != std::string::npos) return usage(); frames = std::stoull(tmp); run.has_frames = true; }
@@ -1066,6 +1085,8 @@ int segarecomp_mod_command(int argc, char **argv) {
     else if (a.substr(0, 2) == "--" || !target.empty()) return usage();
     else target = std::string(a);
   }
+  if (!run.bios.empty() && sub != "test") return usage();
+  if (!cue.empty() && sub != "test" && sub != "install") return usage();
   if (sub == "api" && target.empty()) return run_api(declarations_only);
   if (run.audio && sub != "diff-run") return usage();   // the sound gate is a Vanilla-versus-Modded comparison
   if (sub == "diff-run" || sub == "test") {   // SEG-136-T007 (ADR 0300): bounded Vanilla-versus-Modded workflow; always explicit budgets and timeouts
@@ -1074,6 +1095,8 @@ int segarecomp_mod_command(int argc, char **argv) {
     run.cc = cc;
     run.sdk = sdk;
     run.frames = frames;
+    run.cue = cue;
+    if (sub == "diff-run" && !cue.empty()) return usage();
     return sub == "diff-run" ? segarecomp_cli::run_diff(run) : segarecomp_cli::run_test(run);
   }
   if (sub == "session" && !target.empty() && roms.size() == 1) return run_session(target, rom, frames, bmp);
@@ -1165,7 +1188,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     std::cout << "{\"ok\":true,\"created\":[" << created << "]}\n";
     return 0;
   }
-  if (sub == "install" && !target.empty() && !rom.empty() && !library.empty()) return install(target, rom, library, approve);
+  if (sub == "install" && !target.empty() && rom.empty() != cue.empty() && !library.empty()) return install(target, rom, cue, library, approve);
   if (sub == "variant" && target.empty() && !rom.empty() && !library.empty()) return variant(library, identity, rom, cc, sdk);
   if ((sub == "check" || sub == "pack" || sub == "build") && !target.empty()) {
     const mod::Checked c = mod::check_project(target);

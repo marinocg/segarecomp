@@ -390,7 +390,9 @@ DiscPlan plan_disc_patch(const Manifest &m, const std::map<std::string, std::vec
     if (m.platform != "sega-cd") fail("E_SOURCE_PLATFORM", "disc edits exist only for a sega-cd package");
     if (disc.identity() != m.disc_identity) fail("E_DISC_IDENTITY", "the supplied disc is not the disc the package declares");
     const Payload *guest = nullptr;
+    bool runtime = false;   // ADR 0329: runtime code writes nothing to the disc; the mod layer of the Patched program consumes it
     for (const Payload &p : m.payloads) {
+      if (p.kind == "native-c11" || p.kind == "luau-source") { runtime = true; continue; }
       if (p.kind == "guest-asm") { guest = &p; continue; }
       if (p.kind != "disc-extent-edit") fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on sega-cd");
       const auto it = files.find(p.path);
@@ -398,7 +400,7 @@ DiscPlan plan_disc_patch(const Manifest &m, const std::map<std::string, std::vec
       apply_edit(p, it->second, disc, plan);
     }
     if (guest != nullptr) inject(m, files, disc, plan);
-    if (plan.writes.empty()) fail("E_FIELD_MISSING", "the package has no disc-extent-edit or guest-asm payload");
+    if (plan.writes.empty() && !runtime) fail("E_FIELD_MISSING", "the package has no disc-extent-edit, guest-asm, native-c11 or luau-source payload");
     for (const Metadata &protect : disc_metadata(disc))
       for (const DiscSpan &span : plan.spans)
         if (span.offset < protect.end && protect.begin < span.offset + span.length)

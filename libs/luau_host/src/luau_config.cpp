@@ -151,6 +151,41 @@ std::optional<mod::Rejection> sms_scheduled_support(const mod::Package &package,
 
 HostConfig sms_scheduled_host_config(const mod::Manifest &manifest) { return restricted_config(manifest, kSmsScheduled); }
 
+namespace {
+// ADR 0329: what the Sega CD scheduled path serves.
+const std::vector<std::string> kScdScheduled = {"host.log", "frame.work_ram", "memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm",
+                                                "memory.write.main.work_ram", "input.read", "input.intercept", "state.mod"};
+}
+
+std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package) {
+  const mod::Manifest &m = package.manifest;
+  if (m.platform != "sega-cd") return mod::Rejection{"E_LIVE_PLATFORM", "this route builds Sega CD programs"};
+  bool native = false, script = false;
+  for (const mod::Payload &p : m.payloads) {
+    native = native || p.kind == "native-c11";
+    script = script || p.kind == "luau-source";
+    if (p.kind != "native-c11" && p.kind != "luau-source" && p.kind != "disc-extent-edit" && p.kind != "guest-asm")   // nothing the program does not use may be silently dropped
+      return mod::Rejection{"E_LIVE_PAYLOAD", "the payload " + p.path + " (" + p.kind + ") is not used by the Sega CD scheduled path; remove it or use a package without it"};
+  }
+  if (native == script) return mod::Rejection{"E_LIVE_TRUST", "a Sega CD runtime mod carries either Luau scripts or a native ABI 2 provider"};
+  if (native && m.abi_native != 2) return mod::Rejection{"E_LIVE_ABI", "only the native ABI 2 provider is linked into a built program"};
+  if (!native && m.abi_native != 0) return mod::Rejection{"E_LIVE_ABI", "a native ABI 2 provider does not run here"};
+  if (m.has_hooks) return mod::Rejection{"E_HOOK_CPU_UNSUPPORTED", "function hooks have no Sega CD implementation"};
+  for (const std::string &c : m.capabilities)
+    if (std::find(kScdScheduled.begin(), kScdScheduled.end(), c) == kScdScheduled.end())
+      return mod::Rejection{"E_LIVE_CAPABILITY", "the capability " + c + " is not supported by the Sega CD scheduled path"};
+  for (const std::string &c : restricted_config(m, kScdScheduled).capabilities)   // a memory capability alone never authorizes an offset
+    for (const auto &[prefix, write] : {std::pair<std::string_view, bool>{"memory.read.", false}, std::pair<std::string_view, bool>{"memory.write.", true}}) {
+      if (c.rfind(prefix, 0) != 0) continue;
+      const std::string space = c.substr(prefix.size());
+      if (std::none_of(m.memory.begin(), m.memory.end(), [&](const mod::MemoryRange &r) { return r.space == space && (write ? r.access != "read" : r.access != "write"); }))
+        return mod::Rejection{"E_RANGE_DECLARATION", "the package declares a memory capability but no memory range with that access: " + c};
+    }
+  return std::nullopt;
+}
+
+HostConfig scd_scheduled_host_config(const mod::Manifest &manifest) { return restricted_config(manifest, kScdScheduled); }
+
 HostConfig live_host_config(const mod::Manifest &manifest) {
   HostConfig h = host_config_for(manifest);
   const std::vector<std::string> live = live_capabilities();

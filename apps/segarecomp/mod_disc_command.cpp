@@ -7,6 +7,7 @@
 
 #include "mod_set_build.hpp"
 #include "patch_archive.hpp"
+#include "segarecomp/luau_api.hpp"
 #include "process_run.hpp"
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/mod_disc.hpp"
@@ -64,18 +65,29 @@ bool read_text(const fs::path &path, std::uintmax_t limit, std::string &out) {
   return static_cast<bool>(in);
 }
 
-std::optional<mod::Rejection> load_disc_package(const fs::path &target, mod::Package &p) {
+bool has_runtime_payload(const mod::Manifest &m) {
+  return std::any_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return p.kind == "native-c11" || p.kind == "luau-source"; });
+}
+
+// `bytes` receives the archive the build links: the packed project, or the package file as it is.
+std::optional<mod::Rejection> load_disc_package(const fs::path &target, mod::Package &p, std::vector<std::uint8_t> &bytes) {
   std::error_code ec;
   if (fs::is_directory(target, ec)) {
     const mod::Checked c = mod::check_project(target);
     if (!c.ok) return c.rejection;
     p = c.reread;
+    bytes = c.package;
   } else {
     p = mod::read_package_file(target);
     if (!p.ok) return p.rejection;
+    std::string text;
+    if (!read_text(target, mod::kMaxDiscArchiveBytes, text)) return mod::Rejection{"E_ARCHIVE_ENTRY", "the package cannot be read"};
+    bytes.assign(text.begin(), text.end());
   }
   if (p.manifest.platform != "sega-cd") return mod::Rejection{"E_SOURCE_PLATFORM", "the disc commands take a sega-cd package"};
   if (const auto r = mod::check_standalone(p.manifest)) return r;   // ADR 0326: a required other mod is never silently absent
+  if (has_runtime_payload(p.manifest))
+    if (const auto r = segarecomp::luau::scd_scheduled_support(p)) return r;   // ADR 0329: refused before any build
   return std::nullopt;
 }
 
@@ -113,11 +125,12 @@ struct Opened {
   mod::Package package;
   DiscImage original;
   mod::DiscPlan plan;
+  std::vector<std::uint8_t> archive;
 };
 
 // Every image-level assertion of the package against the original disc, before any output exists.
 std::optional<mod::Rejection> open_and_plan(const fs::path &target, const fs::path &cue, Opened &out) {
-  if (const auto r = load_disc_package(target, out.package)) return r;
+  if (const auto r = load_disc_package(target, out.package, out.archive)) return r;
   mod::DiscOpened disc = mod::open_disc(cue);
   if (!disc.disc) return disc.rejection;
   out.original = std::move(*disc.disc);
@@ -171,6 +184,8 @@ int apply(const Options &o) {
   if (o.cue.empty() || o.out.empty()) return usage();
   Opened opened;
   if (const auto r = open_and_plan(o.target, o.cue, opened)) return refuse(*r);
+  if (has_runtime_payload(opened.package.manifest))
+    return refuse({"E_DISC_RUNTIME_PAYLOAD", "the package carries runtime code, which only a built program runs; `mod apply` would silently drop it - use `mod disc-build`"});
   if (opened.plan.has_code())
     return refuse({"E_DISC_CODE_EVIDENCE", "the package patches code; code is patched only by `mod disc-build`, which first proves where the bytes of the original disc run"});
   if (!o.bios.empty()) {
@@ -231,12 +246,14 @@ std::optional<mod::DiscEvidence> build_evidence(const fs::path &build_dir, std::
   return out;
 }
 
-int run_build(const Options &o, const fs::path &cue, const fs::path &output, const fs::path &cache, const std::string &variant, const fs::path &log) {
+int run_build(const Options &o, const fs::path &cue, const fs::path &output, const fs::path &cache, const std::string &variant, const fs::path &log,
+              const std::vector<std::string> &runtime_mod = {}) {
   std::vector<std::string> argv{self_executable().string(), "sega-cd", "build", "--cue", cue.string(), "--bios", o.bios.string(), "--output", output.string(),
                                 "--runtime-dir", o.runtime_dir.string(), "--cc", o.cc, "--budget", o.budget};
   if (std::none_of(o.build.begin(), o.build.end(), [](const auto &e) { return e.first == "--cache-dir"; })) argv.insert(argv.end(), {"--cache-dir", cache.string()});
   for (const auto &e : o.build) argv.insert(argv.end(), {e.first, e.second});
   if (!variant.empty()) argv.insert(argv.end(), {"--variant-identity", variant});
+  argv.insert(argv.end(), runtime_mod.begin(), runtime_mod.end());
   return run_process(argv, log);
 }
 
@@ -296,7 +313,14 @@ int disc_build(Options o) {
                                                          {"content_digest", opened.package.content_digest},
                                                          {"payloads", digest_of(payloads)}};
   const std::string key = digest_of(mod::serialize_components(components));
-  if (run_build(o, made.cue, modded, cache, key, out / "modded.log") != 0) return discard({"E_DISC_BUILD", "the build of the patched disc failed (modded.log)"});
+  std::vector<std::string> runtime_mod;   // ADR 0329: only the Patched program links the runtime mod; the Vanilla build, whose evidence authorizes the patch, never sees it
+  if (has_runtime_payload(opened.package.manifest)) {
+    std::ofstream archive(out / "mod.segapatch", std::ios::binary | std::ios::trunc);
+    archive.write(reinterpret_cast<const char *>(opened.archive.data()), static_cast<std::streamsize>(opened.archive.size()));
+    if (!archive.flush()) return discard({"E_DISC_OUTPUT", "the package cannot be written into the build folder"});
+    runtime_mod = {"--mod-package", (out / "mod.segapatch").string(), "--mod-identity", opened.package.identity};
+  }
+  if (run_build(o, made.cue, modded, cache, key, out / "modded.log", runtime_mod) != 0) return discard({"E_DISC_BUILD", "the build of the patched disc failed (modded.log)"});
   const auto after = build_evidence(modded, modded_program);
   if (!after) return discard({"E_DISC_BUILD", "the build of the patched disc reports no disc-source evidence"});
   const mod::DiscOpened patched = mod::open_disc(made.cue);
@@ -305,7 +329,7 @@ int disc_build(Options o) {
 
   std::ostringstream record;
   record << "{\"ok\":true," << plan_json(opened) << ",\"effective_disc_identity\":\"" << made.effective_identity << "\",\"code_patched\":" << (opened.plan.has_code() ? "true" : "false")
-         << ",\"bios_sha256\":\"" << bios_sha << "\",\"package_identity\":\"" << opened.package.identity << "\",\"variant_key\":\"" << key << "\",\"vanilla_program\":\"vanilla/" << esc(vanilla_program)
+         << ",\"runtime_mod\":" << (has_runtime_payload(opened.package.manifest) ? "true" : "false") << ",\"bios_sha256\":\"" << bios_sha << "\",\"package_identity\":\"" << opened.package.identity << "\",\"variant_key\":\"" << key << "\",\"vanilla_program\":\"vanilla/" << esc(vanilla_program)
          << "\",\"modded_program\":\"modded/" << esc(modded_program) << "\",\"patched_cue\":\"disc/" << esc(made.cue.filename().string()) << "\"}\n";
   std::ofstream file(out / "disc-mod.json", std::ios::binary | std::ios::trunc);
   file << record.str();

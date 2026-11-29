@@ -9,11 +9,16 @@
  *           [--record-input FILE]   (live programs only, SEG-078-T001, ADR 0204: the script the live run recorded)
  *
  * Exit status: 0 idle (success), 10 typed stop, 11 budget exhausted or deadline (read `result`), 20 disc refused at start-up, 22 backup RAM input refused, 23 input script refused, 2 usage.
+ * A program with a mod (SEG-148-T005, scd_mod_host.h): its `--mod-*` options; 29 the mod layer refused before the guest ran, 30 a requested mod-state operation failed. A frame-driven run
+ * (`--mod-frames`) that completed its frames ends at a barrier with result `deadline` (status 11).
  * A live program (a viewer registered a host, SEG-078-T001) additionally: 24 host failure, 25 recording capacity reached (the valid prefix is
  * recorded), 26 recorder refused, 27 recording could not be written, 28 the backup RAM output (SEG-108) could not be written; leaving by the host's quit is 0. */
 #include "scd_runtime.h"
 
 #include "scd_live.h"
+#ifdef SEGARECOMP_SCD_MOD /* SEG-148-T005 (ADR 0329): a program with a mod; a Vanilla program compiles none of this */
+#include "scd_mod_host.h"
+#endif
 
 #include <errno.h>
 #include <stdio.h>
@@ -651,6 +656,9 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     else if (strcmp(flag, "--ram-write-log") == 0) wlog_path = value;     /* SEG-079 diagnostic (local only) */
     else if (authentic != NULL && strcmp(flag, "--bios") == 0) bios_path = value;           /* SEG-064-T002 */
     else if (authentic != NULL && strcmp(flag, "--materialize-dir") == 0) materialize_dir = value;
+#ifdef SEGARECOMP_SCD_MOD
+    else if (scd_mod_host_option(flag, value) == 1) continue;
+#endif
     else return 2;
   }
   if (backup_ram_out_path != NULL && backup_ram_path == NULL) return 2; /* SEG-108: output only exists for a valid installed image */
@@ -753,6 +761,15 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     machine.cdda.enabled = 1U;
   }
   memset(&live_summary, 0, sizeof live_summary);
+#ifdef SEGARECOMP_SCD_MOD
+  {
+    const int driven = scd_mod_host_frame_driven();
+    if (driven < 0 || (driven == 1 && (live_host != NULL || input_script_path != NULL || slice_ticks != 0U || have_seed || until_tick != UINT64_MAX))) return 2;
+    if (scd_mod_host_attach(&machine) != 0) return 29; /* the mod layer refused: no guest instruction has run */
+    if (driven == 1 && scd_mod_host_drive(&machine, &result) != 0) return 30; /* a requested mod-state operation failed */
+    if (driven == 1) goto ran;
+  }
+#endif
   if (live_host != NULL) {
     ScdLiveConfig live_config;
     memset(&live_config, 0, sizeof live_config);
@@ -781,6 +798,9 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
       result = scd_machine_run(&machine, deadline);
     } while (result == SCD_RUN_DEADLINE && deadline < until_tick);
   }
+#ifdef SEGARECOMP_SCD_MOD
+ran:
+#endif
   {
     const GenesisRuntime *host = (const GenesisRuntime *)machine.vdp_host;
     if (genesis_vdp_produce_frame(host->devices.vdp.vram, host->devices.vdp.vsram, host->devices.vdp.cram,
@@ -813,6 +833,9 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
   scd_event_close(&machine);
   scd_pcm_trace_close(&machine);
   scd_coverage_release(&machine);
+#ifdef SEGARECOMP_SCD_MOD
+  scd_mod_host_finish(&machine, stderr);
+#endif
   scd_dynamic_release(&machine);
   scd_machine_release(&machine);
   scd_disc_close(&disc);

@@ -2,7 +2,7 @@
 //
 // ONE table-driven suite runs the same scenarios for every registered platform adapter (libs/media/src/mod_adapter.cpp) with synthetic fixtures and asserts what the platform DECLARES it supports:
 // either `pass`, or the exact fail-closed diagnostic. A scenario first asks the adapter registry (check_capabilities) whether the platform grants what the scenario needs; if it does not, the
-// outcome IS the registry's diagnostic (E_CAPABILITY_UNSUPPORTED). If it does, the platform's runtime executor runs the scenario. Genesis and Master System (SEG-147-T004, ADR 0325) have a mod scheduler;
+// outcome IS the registry's diagnostic (E_CAPABILITY_UNSUPPORTED). If it does, the platform's runtime executor runs the scenario. Genesis, Master System (SEG-147-T004, ADR 0325) and Sega CD (SEG-148-T005, ADR 0329) have a mod scheduler;
 // a platform that declares support but has no executor yields E_RUNTIME_UNAVAILABLE, so flipping a declaration without the runtime behind it fails the suite (the suite is the progress gate).
 // A new platform adds a row to `kRows` (and an executor when it gains a runtime), not a new suite. No commercial inputs, no ROM, no host clock.
 #include "genesis_snapshot.h"
@@ -17,6 +17,8 @@
 #include "sms_psg.h"
 #include "sms_render.h"
 #include "sms_snapshot.h"
+#undef SEGA_MOD_PLATFORM
+#include "sega_cd_mod_rig.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -80,13 +82,14 @@ std::vector<Row> make_rows() {
       r.declared_capabilities[c] = "supported-with-limitations";
     rows.push_back(r);
   }
-  for (const char *platform : {"sega-cd"}) {   // lifecycle + host.log only until SEG-148 raises it
+  {   // Sega CD (SEG-148-T005..T007, ADR 0329): lifecycle, named-space typed access, input and mod state pass on its own scheduler (experimental); the audio-command mapping flips with SEG-145-T013.
     Row r;
-    r.platform = platform;
-    for (const char *s : kScenarios) r.expect[s] = kUnsupported;
-    for (const char *s : {"capability_negotiation", "sdk_negotiation", "sandbox_failure", "incompatible_target"}) r.expect[s] = "pass";
-    r.expect["audio_command_mapping"] = "E_CAPABILITY_UNSUPPORTED:declared";   // flips with SEG-145-T013
-    r.declared_capabilities = {{"host.log", "experimental"}};
+    r.platform = "sega-cd";
+    for (const char *s : kScenarios) r.expect[s] = "pass";
+    r.expect["audio_command_mapping"] = "E_CAPABILITY_UNSUPPORTED:declared";
+    for (const char *c : {"host.log", "frame.work_ram", "memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm", "memory.write.main.work_ram", "input.read",
+                          "input.intercept", "state.mod"})
+      r.declared_capabilities[c] = "experimental";
     rows.push_back(r);
   }
   return rows;
@@ -301,9 +304,71 @@ struct SmsRig {
   ~SmsRig() { sms_mod_scheduler_detach(sched.get()); }
 };
 
-std::string on_platform(const mod::Adapter &a, const std::function<std::string()> &genesis, const std::function<std::string()> &master_system = nullptr) {
+// ---- the Sega CD rig (SEG-148-T005..T007, ADR 0329): the real machine loop, onsets and save-state codec over a synthetic main processor (tests/sega_cd_mod_rig.hpp) ----
+const ScdModRange kScdRanges[] = {{SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x100U, 0x100U, SCD_MOD_ACCESS_READ | SCD_MOD_ACCESS_WRITE}};
+
+void scd_probe_phase(void *state, const SegaModHost *h) {
+  auto *p = static_cast<Probe *>(state);
+  p->trace.push_back(std::string(genesis_mod_phase_name(h->phase)) + ":" + std::to_string(h->frame));
+  if (h->phase == SEGA_MOD_PHASE_FRAME_BEGIN) {
+    ++p->n;
+    if (p->exercise_access && h->frame == 0U) {
+      h->write(SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x100, 4, 0x11223344U);
+      h->read(SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x100, 2, &p->read16);
+      h->read(SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x103, 1, &p->read8);
+    } else if (p->bad_range && h->frame == 1U) {
+      p->odd_status = static_cast<uint32_t>(h->write(SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x800, 1, 1));
+    }
+    h->write(SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x110, 4, p->n);
+  }
+}
+
+struct ScdRig {
+  scd_rig::Machine machine;
+  std::unique_ptr<ScdModScheduler> sched = std::make_unique<ScdModScheduler>();
+  Probe probe;
+  SegaModProvider provider{};
+  std::string rejection;
+  bool attach(uint32_t phases, uint64_t caps, bool with_state) {
+    if (!machine.init()) return false;
+    provider.size = sizeof provider;
+    provider.abi_major = SEGA_MOD_ABI_MAJOR;
+    provider.platform = SEGA_MOD_PLATFORM_SEGA_CD;
+    provider.name = "conformance";
+    provider.implementation_version = 1;
+    provider.phase = scd_probe_phase;
+    if (with_state) { provider.save_state = probe_save; provider.load_state = probe_load; }
+    ScdModConfig c{};
+    c.mod_id = "conformance";
+    c.provider = &provider;
+    c.provider_state = &probe;
+    c.phase_mask = phases;
+    c.required[0] = caps;
+    const bool memory = (caps & (cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE))) != 0U;
+    c.memory_spaces_read = (caps & cap(SEGA_MOD_CAP_MEMORY_READ)) != 0U ? 1U << SEGA_SCD_SPACE_MAIN_WORK_RAM : 0U;
+    c.memory_spaces_write = (caps & cap(SEGA_MOD_CAP_MEMORY_WRITE)) != 0U ? 1U << SEGA_SCD_SPACE_MAIN_WORK_RAM : 0U;
+    c.ranges = kScdRanges;
+    c.range_count = memory ? 1U : 0U;
+    c.state_schema = with_state ? 1U : 0U;
+    const char *why = "";
+    const bool ok = scd_mod_scheduler_attach(sched.get(), machine.m.get(), &c, &why) == 0;
+    rejection = why;
+    return ok;
+  }
+  std::string hash() {
+    ScdSnapshotBuffer b{nullptr, 0};
+    if (scd_snapshot_capture(machine.m.get(), nullptr, &b) != SCD_SNAPSHOT_OK) return "capture-failed";
+    const std::string s = sha256_hex(std::vector<std::uint8_t>(b.data, b.data + b.size));
+    scd_snapshot_buffer_free(&b);
+    return s;
+  }
+  ~ScdRig() { scd_mod_scheduler_detach(sched.get()); }
+};
+
+std::string on_platform(const mod::Adapter &a, const std::function<std::string()> &genesis, const std::function<std::string()> &master_system = nullptr, const std::function<std::string()> &sega_cd = nullptr) {
   if (a.platform == "genesis") return genesis();
   if (a.platform == "master-system" && master_system) return master_system();
+  if (a.platform == "sega-cd" && sega_cd) return sega_cd();
   return "E_RUNTIME_UNAVAILABLE";   // declared support without a runtime executor is a failing declaration
 }
 
@@ -407,6 +472,15 @@ std::vector<Scenario> make_scenarios() {
                    const std::vector<std::string> expect = {"reset:0", "frame-begin:0", "input:0", "post-input:0", "frame-end:0", "render:0", "frame-begin:1", "input:1", "post-input:1", "frame-end:1", "render:1"};
                    if (r.probe.trace.size() < expect.size() || !std::equal(expect.begin(), expect.end(), r.probe.trace.begin())) return "E_ORDER:" + join(r.probe.trace);
                    return "pass";
+                 }, []() -> std::string {
+                   ScdRig r;
+                   if (!r.attach(bit(SEGA_MOD_PHASE_RESET) | bit(SEGA_MOD_PHASE_FRAME_BEGIN) | bit(SEGA_MOD_PHASE_INPUT) | bit(SEGA_MOD_PHASE_POST_INPUT) | bit(SEGA_MOD_PHASE_FRAME_END) | bit(SEGA_MOD_PHASE_RENDER),
+                                 cap(SEGA_MOD_CAP_INPUT_READ) | cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE), false))
+                     return "E_ATTACH:" + r.rejection;
+                   if (!r.machine.run_to_barrier(2U)) return "E_RUN";
+                   const std::vector<std::string> expect = {"reset:0", "frame-begin:0", "input:0", "post-input:0", "frame-end:0", "render:0", "frame-begin:1", "input:1", "post-input:1", "frame-end:1", "render:1"};
+                   if (r.probe.trace.size() < expect.size() || !std::equal(expect.begin(), expect.end(), r.probe.trace.begin())) return "E_ORDER:" + join(r.probe.trace);
+                   return "pass";
                  });
                }});
 
@@ -438,6 +512,18 @@ std::vector<Scenario> make_scenarios() {
                    if (!bad.run_to_frame(3U)) return "E_RUN";
                    if (bad.sched->fault.faulted == 0U || std::string(bad.sched->fault.cause) != "range" || bad.machine->mem.ram[0x800] != 0U) return "E_RANGE_NOT_ENFORCED";
                    return "pass";
+                 }, []() -> std::string {
+                   ScdRig r;
+                   r.probe.exercise_access = true;
+                   if (!r.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE), false)) return "E_ATTACH:" + r.rejection;
+                   if (!r.machine.run_to_barrier(1U)) return "E_RUN";
+                   if (r.machine.m->work_ram[0x100] != 0x11 || r.machine.m->work_ram[0x103] != 0x44 || r.probe.read16 != 0x1122U || r.probe.read8 != 0x44U) return "E_ENDIAN";
+                   ScdRig bad;
+                   bad.probe.bad_range = true;
+                   if (!bad.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE), false)) return "E_ATTACH:" + bad.rejection;
+                   if (!bad.machine.run_to_barrier(3U)) return "E_RUN";
+                   if (bad.sched->fault.faulted == 0U || std::string(bad.sched->fault.cause) != "range" || bad.machine.m->work_ram[0x800] != 0U) return "E_RANGE_NOT_ENFORCED";
+                   return "pass";
                  });
                }});
 
@@ -465,6 +551,18 @@ std::vector<Scenario> make_scenarios() {
                    const bool restored = sms_snapshot_restore(&r.snapshot, &r.id, s1.data, s1.size) == SMS_SNAPSHOT_OK;
                    sms_snapshot_buffer_free(&s1);
                    return restored && r.probe.n == at_save && r.hash() == saved ? "pass" : "E_ROUND_TRIP";
+                 }, []() -> std::string {
+                   ScdRig r;
+                   if (!r.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE) | cap(SEGA_MOD_CAP_STATE_MOD), true)) return "E_ATTACH:" + r.rejection;
+                   if (!r.machine.run_to_barrier(5U)) return "E_RUN";
+                   ScdSnapshotBuffer s1{nullptr, 0};
+                   if (scd_snapshot_capture(r.machine.m.get(), nullptr, &s1) != SCD_SNAPSHOT_OK) return "E_CAPTURE";
+                   const std::string saved = r.hash();
+                   const uint32_t at_save = r.probe.n;
+                   if (!r.machine.run_to_barrier(12U)) { scd_snapshot_buffer_free(&s1); return "E_RUN"; }
+                   const bool restored = scd_snapshot_restore(r.machine.m.get(), s1.data, s1.size) == SCD_SNAPSHOT_OK;
+                   scd_snapshot_buffer_free(&s1);
+                   return restored && r.probe.n == at_save && r.hash() == saved ? "pass" : "E_ROUND_TRIP";
                  });
                }});
 
@@ -481,6 +579,14 @@ std::vector<Scenario> make_scenarios() {
                    r.probe.bad_range = true;
                    if (!r.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE), false)) return "E_ATTACH:" + r.rejection;
                    if (!r.run_to_frame(4U)) return std::string("E_RUN");
+                   if (r.sched->disabled != 1U || std::string(r.sched->fault.text) != "E_MOD_FAULT cause=range mod=conformance phase=frame-begin frame=1") return "E_FAULT_DIAGNOSTIC:" + std::string(r.sched->fault.text);
+                   return std::string("pass");
+                 }
+                 if (a.platform == "sega-cd") {
+                   ScdRig r;
+                   r.probe.bad_range = true;
+                   if (!r.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE), false)) return "E_ATTACH:" + r.rejection;
+                   if (!r.machine.run_to_barrier(4U)) return std::string("E_RUN");
                    if (r.sched->disabled != 1U || std::string(r.sched->fault.text) != "E_MOD_FAULT cause=range mod=conformance phase=frame-begin frame=1") return "E_FAULT_DIAGNOSTIC:" + std::string(r.sched->fault.text);
                    return std::string("pass");
                  }
@@ -592,9 +698,9 @@ int main() {
   // 2. negative tests: a deliberately wrong declaration makes the suite fail, naming the platform and the scenario
   {
     std::vector<Row> wrong = rows;
-    wrong[2].expect["mod_state_round_trip"] = "pass";   // Sega CD does NOT support mod state: claiming it must fail
+    wrong[2].expect["mod_state_round_trip"] = "E_CAPABILITY_UNSUPPORTED";   // Sega CD DOES support mod state: understating it must fail
     const std::vector<std::string> r = run_rows(wrong, scenarios);
-    check(r.size() == 1U && r[0].find("sega-cd/mod_state_round_trip") != std::string::npos, "claiming Sega CD passes mod state fails exactly that row: " + join(r));
+    check(r.size() == 1U && r[0].find("sega-cd/mod_state_round_trip") != std::string::npos, "understating Sega CD mod state fails exactly that row: " + join(r));
   }
   {
     std::vector<Row> wrong = rows;
@@ -604,9 +710,9 @@ int main() {
   }
   {
     std::vector<Row> wrong = rows;
-    wrong[2].declared_capabilities["memory.write.main.work_ram"] = "experimental";   // a capability the registry marks unsupported
+    wrong[2].declared_capabilities["overlay.rgba"] = "experimental";   // a capability the registry marks unsupported
     const std::vector<std::string> r = run_rows(wrong, scenarios);
-    check(!r.empty() && r[0].find("sega-cd/capability memory.write.main.work_ram") != std::string::npos, "declaring an unsupported capability fails the capability table: " + join(r));
+    check(!r.empty() && r[0].find("sega-cd/capability overlay.rgba") != std::string::npos, "declaring an unsupported capability fails the capability table: " + join(r));
   }
   {
     std::vector<Row> wrong = rows;

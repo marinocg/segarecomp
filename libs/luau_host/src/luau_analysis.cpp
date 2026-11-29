@@ -156,7 +156,20 @@ struct Checker : Luau::AstVisitor {
       else if (want == "number" && (!std::isfinite(number) || number != std::floor(number))) report(call->args.data[i]->location, "E_LUAU_TYPE", where + " must be an integer");
     }
     check_audio(call, path);
+    check_scd_space(call, path);
     return true;
+  }
+
+  // ADR 0329: on Sega CD every space has its own capability, so a space WRITTEN AS A LITERAL is judged at load: it must be one whose capability the manifest declares. A computed name can only be judged
+  // by the scheduler, which faults the callback.
+  void check_scd_space(Luau::AstExprCall *call, const std::string &path) {
+    if (manifest.platform != "sega-cd" || (path != "sega.mem.read" && path != "sega.mem.write") || call->args.size == 0) return;
+    const auto *space = call->args.data[0]->as<Luau::AstExprConstantString>();
+    if (space == nullptr) return;
+    const std::string name(space->value.data, space->value.size);
+    const std::string capability = (path == "sega.mem.read" ? "memory.read." : "memory.write.") + name;
+    if (declared.count(capability) == 0)
+      report(call->args.data[0]->location, "E_LUAU_CAPABILITY", path + " on the space \"" + name + "\" needs the capability " + capability + ", which the manifest does not declare");
   }
 
   bool visit(Luau::AstExprIndexName *n) override {
