@@ -37,6 +37,9 @@ Cases (each builds its own image and disc):
   main_patch   SEG-148-T003 (ADR 0328): the disc-patching target. The sub loads a MAIN module (blocks 40-41, Word RAM offset 0), a data block (60, offset $4000) and a SUB module (50, offset
                $2000), which it runs; the main processor then runs the main module from Word RAM: it writes a marker, copies the data block's first word to the result block and passes a NOP
                sled (a patch site) before it returns. The module has a zero-filled area (an injection target).
+  sound_banks  SEG-145-T007 (ADR 0330): sound DATA on the disc. The sub loads an RF5C164 sample bank (block 60), a Z80 sound table (block 61) and a SUB module (block 50, which it runs); it
+               writes the bank into PCM wave RAM through the chip's bank window and plays it on channel 0. The main processor then copies the table from Word RAM into Z80 RAM, loads a
+               project-authored Z80 driver (from the BIOS image) that sends every table byte to the PSG and stores the table's sum, and reports that sum
   main_decoded SEG-148-T003: the main processor's module XOR-decodes 64 of its own loaded bytes into main Work RAM and runs them there (a main-side produced image: no disc bytes)
 
 usage: sega_cd_bios_loader_fixture.py build --case NAME --out DIR   ->   DIR/bios.bin, DIR/disc/{disc.cue,track01.bin}, DIR/expected.json
@@ -68,7 +71,7 @@ FIRST_MODULE_LBA = 40
 BLOB_AT = 0x1000
 CASES = ("direct", "siblings", "duplicates", "overlay", "late_flip", "generated", "transformed", "undelivered",
          "relocated", "relocated_short", "relocated_patched", "relocated_duplicate",
-         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game")
+         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "sound_banks")
 IP_ROM = 0x3800              # SEG-112: the IP's copy in the fixture BIOS ROM (the real BIOS reads it from the disc's system area)
 IP_FRAG_AT = 0x100           # the fragment's offset inside the IP image
 PRODUCED_LEN = 64
@@ -208,6 +211,90 @@ def game_module():
     code = m.assemble()
     rng = random.Random(57)
     return bytes(code + bytes(rng.randrange(1, 256) for _ in range(4096 - len(code))))
+
+
+# SEG-145-T007: the sound data of the `sound_banks` case.
+PCM_BANK_LBA, Z80_TABLE_LBA = PATCH_DATA_LBA, PATCH_DATA_LBA + 1
+PCM_BANK_BYTES = 2048                 # one disc block: 2,047 samples and the $FF loop marker
+Z80_TABLE_LEN, Z80_TABLE_AT, Z80_SUM_AT = 16, 0x1000, 0x1100
+Z80_DRIVER_ROM = 0x3800               # the driver's copy in the fixture BIOS image (the same slot the IP of the static cases uses)
+SOUND_SUM = RESULT + 0x30             # the byte the main processor reads back from Z80 RAM
+PCM_REG = 0xFF0000                    # sub side: chip registers and the 4 KiB wave RAM window sit on odd bytes
+# ld hl,$1000 / ld b,16 / ld c,0 / loop: ld a,(hl) / ld ($7F11),a / add a,c / ld c,a / inc hl / djnz loop / ld ($1100),a / jr $
+Z80_DRIVER = bytes([0x21, 0x00, 0x10, 0x06, Z80_TABLE_LEN, 0x0E, 0x00, 0x7E, 0x32, 0x11, 0x7F, 0x81, 0x4F, 0x23, 0x10, 0xF7, 0x32, 0x00, 0x11, 0x18, 0xFE])
+
+
+def pcm_bank():
+    """Sign-magnitude samples (bit 7 = positive), a positive-only triangle; $FF is the loop marker."""
+    return bytes(0x80 | (((i % 64) if i % 64 < 32 else 63 - i % 64) * 3) for i in range(PCM_BANK_BYTES - 1)) + b"\xff"
+
+
+def z80_table():
+    """PSG latch/data bytes: a tone on each of the three square channels at full volume."""
+    return bytes([0x8E, 0x0F, 0x90, 0xAB, 0x07, 0xB2, 0xCD, 0x0A, 0xD4, 0xE4, 0xF8, 0x8E, 0x0F, 0xAB, 0x07, 0x9F])
+
+
+def pcm_from_word_ram(sub, source):
+    s = sub.s
+
+    def reg(index, value):
+        s.move("b", F.imm(value), F.absl(PCM_REG + 2 * index + 1))
+
+    reg(7, 0x80)                                              # chip on, wave bank 0 in the window
+    s.move("l", F.imm(source), F.a(0))
+    s.move("l", F.imm(PCM_REG + 0x2001), F.a(1))
+    s.move("w", F.imm(PCM_BANK_BYTES - 1), F.d(1))
+    s.label("pcm_copy")
+    s.move("b", ("inc", 0), ("ind", 1))
+    s.quick("add", "l", 2, F.a(1))
+    s.dbra(1, "pcm_copy")
+    reg(7, 0xC0)                                              # channel 0 selected
+    for index, value in ((0, 0xFF), (1, 0xFF), (2, 0x00), (3, 0x08), (4, 0x00), (5, 0x00), (6, 0x00)):
+        reg(index, value)
+    reg(8, 0xFE)                                              # channel 0 on
+    s.move("w", F.imm(7), F.d(6))
+    s.label("pcm_wait_o")
+    s.move("w", F.imm(15999), F.d(7))
+    s.label("pcm_wait_i")
+    s.dbra(7, "pcm_wait_i")
+    s.dbra(6, "pcm_wait_o")
+    reg(8, 0xFF)
+
+
+def z80_sound(m):
+    """Main side: table (Word RAM, from the disc) and driver (BIOS image) into Z80 RAM under a bus hold, a Z80 reset release, a wait, then the driver's sum back."""
+    def bytes_to_z80(source, destination, length, name):
+        m.move("l", F.imm(source), F.a(0))
+        m.move("l", F.imm(destination), F.a(1))
+        m.move("w", F.imm(length - 1), F.d(0))
+        m.label(name)
+        m.move("b", ("inc", 0), ("inc", 1))
+        m.dbra(0, name)
+
+    def delay(name, rounds):
+        m.move("w", F.imm(rounds - 1), F.d(1))
+        m.label(name)
+        m.dbra(1, name)
+
+    m.move("w", F.imm(0x0100), F.absl(0xA11100))              # bus request
+    m.move("w", F.imm(0x0100), F.absl(0xA11200))              # reset released, so the request can be granted
+    m.label("z_hold")
+    m.btst(0, F.absl(0xA11100))
+    m.bcc("ne", "z_hold")
+    bytes_to_z80(Z80_DRIVER_ROM, 0xA00000, len(Z80_DRIVER), "z_driver")
+    bytes_to_z80(WORD_RAM_MAIN + 0x4000, 0xA00000 + Z80_TABLE_AT, Z80_TABLE_LEN, "z_table")
+    m.move("b", F.imm(0x00), F.absl(0xA00000 + Z80_SUM_AT))
+    m.move("w", F.imm(0x0000), F.absl(0xA11200))              # reset the Z80 ...
+    delay("z_in_reset", 64)
+    m.move("w", F.imm(0x0000), F.absl(0xA11100))              # ... release the bus ...
+    m.move("w", F.imm(0x0100), F.absl(0xA11200))              # ... and let it run
+    delay("z_run", 4000)
+    m.move("w", F.imm(0x0100), F.absl(0xA11100))
+    m.label("z_hold2")
+    m.btst(0, F.absl(0xA11100))
+    m.bcc("ne", "z_hold2")
+    m.move("b", F.absl(0xA00000 + Z80_SUM_AT), F.absl(SOUND_SUM))
+    m.move("w", F.imm(0x0000), F.absl(0xA11100))
 
 
 def main_decoding_module(key=0x5A):
@@ -404,7 +491,7 @@ def static_ip(kind, key=0x5A):
     return ip, fragment
 
 
-def main_program(sub_len, run_word_ram=False, ip_len=0):
+def main_program(sub_len, run_word_ram=False, ip_len=0, sound=False):
     m = F.Asm(MAIN)
     m.move("l", F.imm(SUB_SRC), F.a(0))
     m.move("l", F.imm(WINDOW), F.a(1))
@@ -427,6 +514,8 @@ def main_program(sub_len, run_word_ram=False, ip_len=0):
         m.jsr(F.absl(0xFF0000))
     if run_word_ram:
         m.jsr(F.absl(WORD_RAM_MAIN))                 # SEG-111: the module the sub loaded runs on the main processor
+    if sound:
+        z80_sound(m)
     for i in range(3):
         m.move("w", F.absl(GA + 0x24 + 2 * i), F.absl(RESULT + 0x10 + 2 * i))
     m.move("b", F.imm(0xA5), F.absl(RESULT + 0xFF))
@@ -582,6 +671,21 @@ def plan(case):
                          "speed_cell": GAME_SPEED & 0xFFFF, "seen_cell": GAME_SEEN & 0xFFFF, "step_cell": GAME_STEP & 0xFFFF, "score_cell": GAME_SCORE & 0xFFFF}
         truth["markers"] = [0, 0, 0]
         truth["main_marker"] = 0xA001
+    elif case == "sound_banks":
+        bank, table = pcm_bank(), z80_table()
+        sub_module = module_bytes(base + 0x2000, MARK, 0xA001, 24, 2048, 54)
+        put(PATCH_SUB_LBA, sub_module)
+        put(PCM_BANK_LBA, bank)
+        put(Z80_TABLE_LBA, table + bytes(random.Random(61).randrange(256) for _ in range(2048 - len(table))))
+        sub.load(PCM_BANK_LBA, 1, 0x0000)
+        sub.load(Z80_TABLE_LBA, 1, 0x4000)
+        sub.load(PATCH_SUB_LBA, 1, 0x2000)
+        sub.run(base + 0x2000)
+        pcm_from_word_ram(sub, base)
+        truth["extents"] = [{"processor": "sub", "offset": PATCH_SUB_LBA * 2048, "base": base + 0x2000, "length": 2048}]
+        truth["sound"] = {"bank_offset": PCM_BANK_LBA * 2048, "bank_length": PCM_BANK_BYTES, "table_offset": Z80_TABLE_LBA * 2048, "table_length": Z80_TABLE_LEN, "sum_address": SOUND_SUM,
+                          "sub_offset": PATCH_SUB_LBA * 2048, "sub_base": base + 0x2000}
+        truth["markers"] = [0xA001, 0, 0]
     elif case == "main_decoded":
         put(L, main_decoding_module())
         sub.load(L, 2, 0)
@@ -640,7 +744,7 @@ def build(case, out):
     for v in range(2, 64):
         struct.pack_into(">I", rom, 4 * v, FAULT)
     rom[0x100:0x120] = b"SEGA BIOS-IMAGE LOADER FIXTURE  "
-    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game"), ip_len=len(ip) if ip else 0)
+    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
     rom[MAIN:MAIN + len(main)] = main
     fault = F.Asm(FAULT)
     fault.move("w", F.imm(0xDEAD), F.absl(RESULT + 0xF0))
@@ -648,6 +752,9 @@ def build(case, out):
     rom[FAULT:FAULT + len(fault.assemble())] = fault.assemble()
     assert SUB_SRC + sub_len <= ROM_SIZE, hex(SUB_SRC + sub_len)
     rom[SUB_SRC:SUB_SRC + len(code)] = code
+    if case == "sound_banks":
+        assert SUB_SRC + sub_len <= Z80_DRIVER_ROM
+        rom[Z80_DRIVER_ROM:Z80_DRIVER_ROM + len(Z80_DRIVER)] = Z80_DRIVER
     out.mkdir(parents=True, exist_ok=True)
     if ip:
         assert IP_ROM + len(ip) <= ROM_SIZE and SUB_SRC + sub_len <= IP_ROM
