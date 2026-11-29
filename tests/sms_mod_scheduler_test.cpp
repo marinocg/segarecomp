@@ -384,7 +384,29 @@ void audio_script(Mod &, const SegaModHost *h) {
   }
 }
 
+// A command staged by a callback that then faults (same callback) is discarded with it.
+void audio_then_fault(Mod &, const SegaModHost *h) {
+  if (h->phase != SEGA_MOD_PHASE_FRAME_END || h->frame != 1) return;
+  g_audio.command = audio_table(h)->play_sfx("hit");
+  (void)audio_table(h)->play_sfx("miss");   // not a declared value
+}
+
 void test_audio_resolver() {
+  {
+    Rig r, control;
+    r.audio = control.audio = kAudio;
+    r.mod.extra = audio_then_fault;
+    g_audio = {};
+    check(r.attach(kSend | kEvent).empty() && control.attach(kSend | kEvent).empty(), "audio: fault rigs attach");
+    r.run(3);
+    control.run(3);
+    check(g_audio.command == SEGA_MOD_OK && r.sched->fault.faulted != 0U && std::string(r.sched->fault.cause) == "audio-name", "audio: the first command was staged and the same callback then faulted");
+    check(r.machine->mem.ram[0x40] == 0U && r.machine->mem.ram[0x41] == 0U, "audio: a faulted callback leaves the mailbox unchanged");
+    std::uint8_t faulted[32], none[32];
+    sms_mod_write_log_digest(r.sched.get(), faulted);
+    sms_mod_write_log_digest(control.sched.get(), none);
+    check(r.sched->write_total == 0U && std::memcmp(faulted, none, 32) == 0, "audio: no staged command enters the committed-write witness");
+  }
   {
     Rig r;
     r.audio = kAudio;

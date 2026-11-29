@@ -36,6 +36,8 @@ Declare **where** the game takes commands and **what** the values mean, in the p
 | Master System | `z80.work_ram` (offset 0 = `$C000`) | 1, 2; little-endian | `segarecomp_mod_sms.h`, `SegaMasterSystemFeatures::audio` | 6 |
 | Sega CD | `main.work_ram` | 1, 2, 4; big-endian | `segarecomp_mod_scd.h`, `SegaCdFeatures::audio` | 6 |
 
+The block below is a **manifest fragment** (Master System spaces), not a complete mod: it shows the audio capabilities, one command mapping and one event mapping. Each audio capability you require needs a mapping of its kind. A complete mod also needs `[mod]`, `[target]` and a `[[source]]`; one that declares `state.mod` (needed for save states and rewind) also needs `[state] schema = 1` and a script or provider that saves its state. Start from a runnable example below.
+
 ```toml
 [capabilities]
 required = ["audio.command.send", "audio.event.read", "state.mod"]
@@ -45,6 +47,17 @@ id = "sfx"                 # the effect channel; "music" is the music channel
 kind = "command"
 space = "z80.work_ram"
 offset = 32
+width = 1
+
+[[audio.mapping.value]]
+name = "drum"
+value = 4
+
+[[audio.mapping]]
+id = "accepted"            # a location your game updates, to observe
+kind = "event"
+space = "z80.work_ram"
+offset = 34
 width = 1
 
 [[audio.mapping.value]]

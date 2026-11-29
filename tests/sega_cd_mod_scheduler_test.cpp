@@ -412,6 +412,42 @@ void audio_resolver() {
     check(command == SEGA_MOD_OK && r.m().work_ram[0x40] == 0x12 && r.m().work_ram[0x41] == 0x34, "audio: a command is a big-endian write of the declared value");
     check(live == "hit" && render == "hit" && r.fault().empty(), "audio: the event level sees the staged command at frame-end and the copy in render: '" + live + "' '" + render + "' " + r.fault());
   }
+  {   // a command staged by a callback that then faults (same callback) is discarded with it
+    Rig r, control;
+    check(r.prepare() && control.prepare(), "audio: fault rigs init");
+    configure(r, kAudio, 2U);
+    configure(control, kAudio, 2U);
+    int command = -1;
+    r.mod.every = [&](const SegaModHost *h) {
+      if (h->phase != SEGA_MOD_PHASE_FRAME_END || h->frame != 1U) return;
+      const SegaModAudioApi *a = static_cast<const SegaCdFeatures *>(h->platform_features)->audio;
+      command = a->play_sfx("hit");
+      (void)a->play_sfx("miss");   // not a declared value
+    };
+    check(r.attach() && control.attach(), "audio: fault rigs attach " + r.rejection + control.rejection);
+    check(r.machine.run_to_barrier(3U) && control.machine.run_to_barrier(3U), "audio: fault rigs run");
+    check(command == SEGA_MOD_OK && r.fault() == "audio-name", "audio: the first command was staged and the same callback then faulted: " + r.fault());
+    check(r.m().work_ram[0x40] == 0U && r.m().work_ram[0x41] == 0U, "audio: a faulted callback leaves the mailbox unchanged");
+    uint8_t faulted[32], none[32];
+    scd_mod_write_log_digest(r.sched.get(), faulted);
+    scd_mod_write_log_digest(control.sched.get(), none);
+    check(r.sched->write_total == 0U && std::memcmp(faulted, none, 32U) == 0, "audio: no staged command enters the committed-write witness");
+  }
+  for (const bool stateful : {false, true}) {   // an audio-command-only mod: no state without state.mod (the stateful twin is the control: the same barrier captures)
+    Rig r;
+    check(r.prepare(), "audio: state init");
+    configure(r, kAudio, 1U);
+    r.config.required[0] = kSend | (stateful ? cap(SEGA_MOD_CAP_STATE_MOD) : 0U);
+    r.config.state_schema = stateful ? 1U : 0U;
+    check(r.attach(), "audio: command-only attach " + r.rejection);
+    check(r.machine.run_to_barrier(2U), "audio: command-only run");
+    ScdSnapshotBuffer b{nullptr, 0};
+    const bool captured = scd_snapshot_capture(&r.m(), nullptr, &b) == SCD_SNAPSHOT_OK;
+    const bool unavailable = r.sched->state_codec.unavailable(r.sched->state_codec.context) != nullptr;
+    check(captured == stateful && unavailable != stateful,
+          stateful ? "audio: with state.mod the command-only mod captures a state" : "audio: a command-sending mod without state.mod never produces a state");
+    scd_snapshot_buffer_free(&b);
+  }
   const auto refusal = [&](const std::function<void(ScdModAudioEntry *)> &mutate, uint32_t count = 2U) {
     ScdModAudioEntry rows[2] = {kAudio[0], kAudio[1]};
     mutate(rows);
