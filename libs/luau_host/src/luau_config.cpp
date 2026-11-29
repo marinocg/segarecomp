@@ -174,6 +174,13 @@ std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package)
   for (const std::string &c : m.capabilities)
     if (std::find(kScdScheduled.begin(), kScdScheduled.end(), c) == kScdScheduled.end())
       return mod::Rejection{"E_LIVE_CAPABILITY", "the capability " + c + " is not supported by the Sega CD scheduled path"};
+  for (const std::string &c : restricted_config(m, kScdScheduled).capabilities)   // a memory capability alone never authorizes an offset
+    for (const auto &[prefix, write] : {std::pair<std::string_view, bool>{"memory.read.", false}, std::pair<std::string_view, bool>{"memory.write.", true}}) {
+      if (c.rfind(prefix, 0) != 0) continue;
+      const std::string space = c.substr(prefix.size());
+      if (std::none_of(m.memory.begin(), m.memory.end(), [&](const mod::MemoryRange &r) { return r.space == space && (write ? r.access != "read" : r.access != "write"); }))
+        return mod::Rejection{"E_RANGE_DECLARATION", "the package declares a memory capability but no memory range with that access: " + c};
+    }
   return std::nullopt;
 }
 

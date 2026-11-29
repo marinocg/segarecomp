@@ -229,7 +229,8 @@ sha256s = ["%s"]
 kind = "luau-source"
 path = "scripts/main.luau"
 ''' % ("a" * 64, "c" * 64)
-expect("a disc-image target refuses a payload it cannot consume yet", ("mod", "check", project("cd-reserved", DISC, {"scripts/main.luau": LUAU})), "E_PAYLOAD_KIND_RESERVED")
+expect_ok("a disc-image target consumes Luau runtime code (ADR 0329)", ("mod", "check", project("cd-luau", DISC, {"scripts/main.luau": LUAU})))
+expect("a disc-image target refuses a payload it cannot consume", ("mod", "check", project("cd-reserved", DISC.replace("luau-source", "disc-track-replace"), {"scripts/main.luau": LUAU})), "E_PAYLOAD_KIND_RESERVED")
 expect("a disc-image target needs its bios requirement", ("mod", "check", project("cd-nobios", DISC.split("[bios]")[0] + '[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n', {"scripts/main.luau": LUAU})), "E_FIELD_MISSING")
 expect("a cartridge target has no [bios]", ("mod", "check", project("cart-bios", FULL + '\n[bios]\nrequirement = "class"\nclass = "x"\n')), "E_FIELD_UNKNOWN")
 expect("a sega-cd target cannot use a cartridge-image source", ("mod", "check", project("cd-cart", DISC.split("disc_identity")[0] + 'kind = "cartridge-image"\n\n[[target.revision]]\nlabel = "r"\nsha256 = "%s"\n\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n' % SRC_SHA, {"scripts/main.luau": LUAU})), "E_SOURCE_PLATFORM")
@@ -260,7 +261,7 @@ for platform, rev, cap in (("master-system", sms_rev, "frame.vdp"), ("master-sys
     expect(f"{platform} with {cap}", ("mod", "check", project(f"cap-{platform}-{cap}", LUAU_PROJECT % (platform, rev, cap), {"scripts/main.luau": LUAU})), "E_CAPABILITY_UNSUPPORTED")
 d = '[target]\nplatform = "sega-cd"\ndisc_identity = "%s"\n\n[bios]\nrequirement = "digest"\nsha256s = ["%s"]\n' % ("b" * 64, "c" * 64)
 expect("sega-cd with an unsupported capability", ("mod", "check", project("cap-scd", LUAU_PROJECT.replace('[target]\nplatform = "%s"\n%s', d).replace("%s", "frame.vdp"), {"scripts/main.luau": LUAU})), "E_CAPABILITY_UNSUPPORTED")
-expect("sega-cd with a supported capability still has no runtime payload consumer", ("mod", "check", project("cap-scd-log", LUAU_PROJECT.replace('[target]\nplatform = "%s"\n%s', d).replace("%s", "host.log"), {"scripts/main.luau": LUAU})), "E_PAYLOAD_KIND_RESERVED")
+expect_ok("sega-cd with a supported capability", ("mod", "check", project("cap-scd-log", LUAU_PROJECT.replace('[target]\nplatform = "%s"\n%s', d).replace("%s", "host.log"), {"scripts/main.luau": LUAU})))
 expect_ok("genesis keeps its ABI 1 capability names", ("mod", "check", project("cap-gen", LUAU_PROJECT % ("genesis", gen_rev, "frame.vdp"), {"scripts/main.luau": LUAU})))
 expect_ok("an optional unsupported capability is simply not granted", ("mod", "check", project("cap-opt", (LUAU_PROJECT % ("master-system", sms_rev, "host.log")) + '\n', {"scripts/main.luau": LUAU})))
 optional = (LUAU_PROJECT % ("master-system", sms_rev, "host.log")).replace('required = ["host.log"]', 'required = ["host.log"]\noptional = ["frame.vdp"]')
@@ -276,7 +277,8 @@ cli.check(by["genesis"]["source_identity_kind"] == "cartridge-image" and by["mas
 cli.check(by["genesis"]["capabilities"]["frame.vdp"] == "supported-with-limitations" and by["genesis"]["capabilities"]["hook.function"] == "experimental" and by["master-system"]["capabilities"]["hook.function"] == "unsupported", "genesis capability levels (hook.function is experimental from SEG-138-T004)")
 SMS_SUPPORTED = {"host.log", "frame.work_ram", "frame.sms_vdp", "overlay.rgba", "memory.read.z80.work_ram", "memory.read.z80.cart_ram", "memory.write.z80.work_ram", "input.read", "input.intercept", "state.mod", "present.transform"}
 cli.check(all(v == ("supported-with-limitations" if k in SMS_SUPPORTED else "unsupported") for k, v in by["master-system"]["capabilities"].items()), "master-system supports exactly the scheduled-mod capabilities of ADR 0325")
-cli.check(all(v == "unsupported" for k, v in by["sega-cd"]["capabilities"].items() if k != "host.log") and by["sega-cd"]["capabilities"]["host.log"] == "experimental", "sega-cd registers a mostly unsupported set")
+SCD_SERVED = {"host.log", "frame.work_ram", "memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm", "memory.write.main.work_ram", "input.read", "input.intercept", "state.mod"}
+cli.check(all(v == ("experimental" if k in SCD_SERVED else "unsupported") for k, v in by["sega-cd"]["capabilities"].items()), "sega-cd serves exactly the experimental slice of ADR 0329")
 cli.check(by["genesis"]["sdk_header"] == "segarecomp_mod_genesis.h" and by["master-system"]["sdk_header"] == "segarecomp_mod_sms.h" and by["sega-cd"]["sdk_header"] == "segarecomp_mod_scd.h", "per-platform SDK header names")
 pj = expect_ok("inspect a project reports its platform adapter", ("mod", "inspect", project("inspect-gen", LUAU_PROJECT % ("genesis", gen_rev, "frame.vdp"), {"scripts/main.luau": LUAU})))
 cli.check(pj["platform"] == "genesis" and pj["adapter"]["platform"] == "genesis" and pj["adapter"]["capabilities"]["frame.vdp"] == "supported-with-limitations", "inspect <project> carries the adapter report")

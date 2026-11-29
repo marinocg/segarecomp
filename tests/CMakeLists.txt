@@ -2610,6 +2610,20 @@ segarecomp_enable_warnings(mod_set_engine_test)
 add_test(NAME mod_set_engine_test COMMAND mod_set_engine_test)
 set_property(TEST mod_set_engine_test APPEND PROPERTY LABELS full fast)
 # SEG-148-T003 (ADR 0328): the Sega CD code-eligibility rules over hand-written build evidence.
+# SEG-148-T005..T007 (ADR 0329): the Sega CD mod scheduler and the MODSTATE section on a synthetic machine (the real scheduler loop, onsets and save-state codec).
+add_executable(sega_cd_mod_scheduler_tests sega_cd_mod_scheduler_test.cpp ${PROJECT_SOURCE_DIR}/platforms/sega-cd/viewer/scd_snapshot.c ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c)
+target_include_directories(sega_cd_mod_scheduler_tests PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/viewer)
+target_link_libraries(sega_cd_mod_scheduler_tests PRIVATE segarecomp::runtime_sega_cd_mod segarecomp::viewer_core)
+target_compile_features(sega_cd_mod_scheduler_tests PRIVATE cxx_std_20)
+segarecomp_enable_warnings(sega_cd_mod_scheduler_tests)
+add_test(NAME sega_cd_mod_scheduler_tests COMMAND sega_cd_mod_scheduler_tests)
+set_tests_properties(sega_cd_mod_scheduler_tests PROPERTIES TIMEOUT 300)
+set_property(TEST sega_cd_mod_scheduler_tests APPEND PROPERTY LABELS full fast)
+# SEG-148-T012 (ADR 0329): the synthetic Sega CD example mod end to end (project-authored BIOS and disc; no console BIOS or commercial data).
+add_test(NAME mod_scd_gameplay_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_scd_gameplay_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST mod_scd_gameplay_test PROPERTY TIMEOUT 1500)
+set_property(TEST mod_scd_gameplay_test APPEND PROPERTY LABELS full fast)
+set_property(TEST mod_scd_gameplay_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 add_executable(mod_disc_eligibility_test mod_disc_eligibility_test.cpp)
 target_link_libraries(mod_disc_eligibility_test PRIVATE segarecomp::media)
 segarecomp_enable_warnings(mod_disc_eligibility_test)
@@ -2693,7 +2707,10 @@ add_test(NAME sms_mod_scheduler_tests COMMAND sms_mod_scheduler_tests)
 set_tests_properties(sms_mod_scheduler_tests PROPERTIES TIMEOUT 300)
 set_property(TEST sms_mod_scheduler_tests APPEND PROPERTY LABELS full fast)
 
-add_executable(mod_platform_conformance_tests mod_platform_conformance_test.cpp mod_platform_conformance_sms_cpu.c ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c)
+add_executable(mod_platform_conformance_tests mod_platform_conformance_test.cpp mod_platform_conformance_sms_cpu.c ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c
+  ${PROJECT_SOURCE_DIR}/platforms/sega-cd/viewer/scd_snapshot.c)
+target_include_directories(mod_platform_conformance_tests PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/viewer)
+target_link_libraries(mod_platform_conformance_tests PRIVATE segarecomp::runtime_sega_cd_mod segarecomp::viewer_core)
 target_link_libraries(mod_platform_conformance_tests PRIVATE segarecomp::luau_host segarecomp::luau segarecomp::media segarecomp::runtime_genesis_mod segarecomp::runtime_genesis
   segarecomp::runtime_master_system_mod segarecomp::viewer_master_system)
 target_compile_features(mod_platform_conformance_tests PRIVATE cxx_std_20)

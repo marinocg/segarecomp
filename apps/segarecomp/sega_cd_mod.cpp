@@ -51,14 +51,9 @@ ScdModBuild prepare_scd_mod(const ScdModOptions &o) {
   const luau::HostConfig host = luau::scd_scheduled_host_config(package.manifest);
   const auto granted = [&](const std::string &name) { return std::find(host.capabilities.begin(), host.capabilities.end(), name) != host.capabilities.end(); };
   unsigned long spaces_read = 0, spaces_write = 0;
-  for (const auto &[space, id] : kSpaces) {   // a memory capability alone never authorizes an offset
-    bool reads = false, writes = false;
-    for (const auto &r : ranges)
-      if (r.space == space) { reads = reads || r.access != "write"; writes = writes || r.access != "read"; }
-    const bool read = granted("memory.read." + std::string(space)), write = granted("memory.write." + std::string(space));
-    if ((read && !reads) || (write && !writes)) return fail("E_RANGE_DECLARATION", "the package declares a memory capability but no memory range with that access: " + std::string(space));
-    if (read) spaces_read |= 1UL << id;
-    if (write) spaces_write |= 1UL << id;
+  for (const auto &[space, id] : kSpaces) {   // each space has its own capability; scd_scheduled_support already requires a range behind every one
+    if (granted("memory.read." + std::string(space))) spaces_read |= 1UL << id;
+    if (granted("memory.write." + std::string(space))) spaces_write |= 1UL << id;
   }
   LuauBuild compiled;
   if (!native) {

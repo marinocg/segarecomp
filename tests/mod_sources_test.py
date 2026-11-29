@@ -172,11 +172,8 @@ for platform, (directory, header, features, pid, provider) in platforms.items():
         cli.check(run.returncode == 0 and run.stdout.strip() == "ok", f"{platform}: negotiation harness: {run.stdout}")
     # the same provider builds through the CLI for its platform (no behaviour: lifecycle and capability reporting only)
     src = (FIXTURES / provider).read_bytes()
-    if platform == "sega-cd":   # compiled and negotiated above; packaging Sega CD runtime code stays reserved until SEG-148-T005/T006
-        refused("sega-cd: native runtime code is reserved", project(f"sdk-{pid}", {"src/provider.c": src}, platform=platform, caps='"host.log"'), "E_PAYLOAD_KIND_RESERVED")
-    else:
-        doc = ok(f"{platform}: provider builds through mod build", project(f"sdk-{pid}", {"src/provider.c": src}, platform=platform, caps='"host.log"'))
-        cli.check(doc["platform"] == platform and doc["abi_native"] == 2, f"{platform}: package declares platform and ABI 2")
+    doc = ok(f"{platform}: provider builds through mod build", project(f"sdk-{pid}", {"src/provider.c": src}, platform=platform, caps='"host.log"'))
+    cli.check(doc["platform"] == platform and doc["abi_native"] == 2, f"{platform}: package declares platform and ABI 2")
     # compile-time pinning: the host's -D flags make a provider written for another platform / ABI fail with the stable class in the message
     for flag, text, klass in ((f"-DSEGA_MOD_TARGET_PLATFORM={pid % 3 + 1}", "other platform", "E_ABI_PLATFORM"), ("-DSEGA_MOD_TARGET_ABI_MAJOR=3U", "ABI 3", "E_ABI_HEADER_MISMATCH")):
         r = subprocess.run([CC, *STRICT, flag, *inc, "-c", str(FIXTURES / provider), "-o", str(tmp / "x.o")], capture_output=True, text=True)

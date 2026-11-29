@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""SEG-148-T005/T006/T007/T012 (ADR 0329): Sega CD mods end to end with FABRICATED inputs only (platforms/sega-cd/sdk/examples/gameplay and gameplay-native, a project-authored BIOS image and disc from
+tools/sega_cd_bios_loader_fixture.py case `mod_game`; no console BIOS, no commercial data).
+
+The developer workflow runs on the real product: init -> check -> build -> pack -> install -> test, then the REAL programs `mod disc-build` makes (the original disc built Vanilla; the patched disc
+built with the ONE Sega CD mod scheduler and either the Luau VM with the verified scripts or the package's C11 provider), every run bounded by an instruction budget and a timeout.
+
+Proves: (1) deterministic packaging with pinned identities; (2) the gameplay effect against an independent hand derivation (the disc extent edit and the script's effect together); (3) Luau and C11 identical
+(write witness, work RAM, every frame); (4) a program without a mod reports exactly what the product reported BEFORE the mod layer existed, and a mod that only logs leaves every guest artifact identical;
+(5) replay, save/restore in a FRESH process and rewind end in the identical canonical state; foreign, damaged and other-disc states are refused; a guest-affecting mod without state.mod never produces a
+state; (6) faults (non-owner Word RAM, undeclared range, illegal phase, read-only space, undeclared space) disable only the mod, deterministically, and the guest ends exactly as without it;
+(7) every unsupported or undeclared declaration is refused before a program exists.
+usage: mod_scd_gameplay_test.py <segarecomp-cli> <C compiler> <repo-root>"""
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mod_test_support import Cli, sha  # noqa: E402
+
+if sys.platform == "win32":   # as the Master System lifecycle suite: the generated program with the C++ Luau VM is exercised on the Linux and macOS runners
+    print("mod_scd_gameplay_test: skipped (the headless program build with the Luau VM is exercised on Linux and macOS)")
+    raise SystemExit(0)
+
+cli = Cli(sys.argv[1])
+EXE, CC, ROOT = cli.exe, sys.argv[2], Path(sys.argv[3]).resolve()
+sys.path.insert(0, str(ROOT / "tools"))
+import sega_cd_disc_oracle as oracle  # noqa: E402
+
+EXAMPLES = ROOT / "platforms/sega-cd/sdk/examples"
+tmp = Path(tempfile.mkdtemp(prefix="segarecomp-scd-mod-"))
+subprocess.run([sys.executable, str(ROOT / "tools/sega_cd_bios_loader_fixture.py"), "build", "--case", "mod_game", "--out", str(tmp / "fx")], check=True, capture_output=True, text=True)
+truth = json.loads((tmp / "fx/expected.json").read_text())
+CUE, BIOS = tmp / "fx/disc/disc.cue", tmp / "fx/bios.bin"
+BUDGET, BUILD_BUDGET = "20000000", "3000000"
+
+# ---- pinned values (a change of the fixture, the example, the packer or the trusted compiler changes them on purpose) ----
+DISC_IDENTITY = "ec3e0826db0524bd91a033c6945eb3af77dea3f17fe55ef41522421760a701e2"
+BIOS_SHA = "2d54d11db971067a9b8cde05246b3e712dfe4fa23c816d0a884310c5dd8e5b8a"
+PINNED = {"luau": ("3d97c2e8010fdbf49f583cf0815b58464da37c3ef44ad8a5ca5ee1f7c01c0473", "ad98e5b9166b515fd1e23bc55403ce03ca0ed1530543933b02aa9636818581a9"),
+          "native": ("7785804c6e9c7542ec3320922d21d5c0c2ca25f3790a3de4cf811ed05689aa07", "ed5a2560f06fb23b1bd147010f8bd4fb746458b7c35f78a638f03d3789b30098")}
+# The Vanilla program's complete run report of this fixture, recorded with the product and runtime of main@79b88d4 (before the mod layer): a program without a mod is unchanged, byte for byte.
+VANILLA_GOLDEN_REPORT = "af1030b4934ba291bb68cf987ba918c979580f032e4e52950a1143d19e4fb9f5"
+
+cli.check(oracle.read_disc(CUE)["identity"] == DISC_IDENTITY and sha(BIOS.read_bytes()) == BIOS_SHA == truth["rom_sha256"], "the fixture disc and BIOS are deterministic and pinned")
+
+
+def invoke(*args):
+    """The CLI with a timeout long enough for the commands that build programs."""
+    p = subprocess.run([cli.exe, *map(str, args)], capture_output=True, text=True, timeout=1500)
+    try:
+        doc = json.loads(p.stdout) if p.stdout.strip() else None
+    except ValueError:
+        doc = None
+    return p.returncode, doc, p
+
+
+def ok(what, *args):
+    rc, doc, p = invoke(*args)
+    cli.check(rc == 0 and doc and doc.get("ok") is True, f"{what}: expected ok, got rc={rc} {doc} {p.stderr[-300:]}")
+    return doc or {}
+
+
+def refused(what, code, *args, contains=None):
+    rc, doc, p = invoke(*args)
+    cli.check(rc == 1 and doc and doc.get("ok") is False and doc.get("class") == code and (contains is None or contains in doc.get("error", "")),
+              f"{what}: expected {code}, got rc={rc} {doc and (doc.get('class'), doc.get('error'))} {p.stderr[-200:]}")
+
+
+def example(name, source="gameplay", mutate=None, script=None, edits=True):
+    d = tmp / name
+    shutil.copytree(EXAMPLES / source, d, ignore=shutil.ignore_patterns("README.md", "__pycache__"))
+    toml = (d / "mod.toml").read_text()
+    if not edits:   # drop the disc extent edit: the Patched disc is the original disc
+        head, tail = toml.split("# The verified disc extent edit", 1)
+        toml = head + tail[tail.index('[[source]]\nkind = "luau-source"'):]
+        shutil.rmtree(d / "disc")
+    if mutate:
+        toml = mutate(toml)
+    (d / "mod.toml").write_text(toml, newline="\n")
+    if script is not None:
+        (d / "scripts/main.luau").write_text(script, newline="\n")
+    return d
+
+
+BUILD_ARGS = ["--cue", CUE, "--bios", BIOS, "--runtime-dir", ROOT, "--cc", CC, "--budget", BUILD_BUDGET, "--optimize", "0", "--cache-dir", tmp / "objects"]
+
+
+def disc_build(name, project):
+    out = tmp / ("build-" + name)
+    doc = ok(f"disc-build {name}", "mod", "disc-build", project, "--out", out, *BUILD_ARGS)
+    if not doc.get("ok"):
+        for log in ("vanilla.log", "modded.log"):
+            if (out / log).exists():
+                print((out / log).read_text()[-3000:])
+        raise SystemExit(f"mod_scd_gameplay_test: {name} did not build")
+    return out, doc
+
+
+def program(build, which="modded"):
+    return build / which / "program"
+
+
+def run(build, extra=(), which="modded", disc=None, budget=BUDGET, tag="r"):
+    report = tmp / f"report-{tag}.json"
+    report.unlink(missing_ok=True)
+    disc = disc or (build / "disc" if which == "modded" else CUE.parent)
+    p = subprocess.run([str(program(build, which)), "--disc-dir", str(disc), "--bios", str(BIOS), "--instruction-budget", budget, "--report", str(report), *map(str, extra)],
+                       capture_output=True, text=True, timeout=300)   # bounded: instruction budget and timeout
+    lines = {}
+    for line in p.stderr.splitlines():
+        key, _, rest = line.partition(" ")
+        if key.startswith("MOD_"):
+            lines.setdefault(key, []).append(json.loads(rest))
+    return {"rc": p.returncode, "lines": lines, "mod": (lines.get("MOD_SUMMARY") or [None])[-1], "report": report.read_text().strip() if report.exists() else "",
+            "refusal": (lines.get("MOD_REFUSED") or [{}])[-1].get("class"), "log": [e["line"] for e in lines.get("MOD_LOG", [])], "stderr": p.stderr[-600:]}
+
+
+# ---------------------------------------------------------------- init -> check -> build -> pack -> install -> test
+initialised = tmp / "initialised"
+ok("mod init", "mod", "init", initialised, "--platform", "sega-cd", "--id", "my-scd-mod", "--template", "luau")
+cli.check((initialised / "mod.toml").is_file() and 'platform = "sega-cd"' in (initialised / "mod.toml").read_text() and (initialised / "types/segarecomp.d.luau").is_file(), "init writes a Sega CD project with declarations")
+cli.check('export type SegaCdSpace = "main.work_ram" | "main.word_ram" | "sub.prg_ram" | "gate.comm"' in (initialised / "types/segarecomp.d.luau").read_text(), "the declarations carry the Sega CD space enum")
+
+packages = {}
+for kind, source in (("luau", "gameplay"), ("native", "gameplay-native")):
+    project = example(kind, source)
+    checked = ok(f"check {kind}", "mod", "check", project)
+    built = tmp / f"{kind}-built.segapatch"
+    ok(f"build {kind}", "mod", "build", project, "--out", built, "--cc", CC, "--sdk-dir", ROOT / "platforms")
+    packed = tmp / f"{kind}.segapatch"
+    doc = ok(f"pack {kind}", "mod", "pack", project, "--out", packed)
+    cli.check(built.read_bytes() == packed.read_bytes() and doc["package_identity"] == checked["package_identity"] and checked["trust_class"] == kind, f"{kind}: packaging is deterministic: {checked.get('trust_class')}")
+    cli.check(b"BIOS-IMAGE" not in packed.read_bytes() and packed.stat().st_size < 16384, f"{kind}: the package carries neither the BIOS nor disc content")
+    sheet = ok(f"install {kind}", "mod", "install", packed, "--cue", CUE, "--library", tmp / "lib", "--approve", doc["package_identity"])
+    cli.check(sheet.get("approved") is True and sheet.get("approval_kind") == ("consent" if kind == "luau" else "native") and sheet.get("original_disc_identity") == DISC_IDENTITY
+              and ("memory.write.main.work_ram" if kind == "luau" else "native code") in sheet.get("install_sheet", ""), f"{kind}: install sheet: {sheet}")
+    cli.check((tmp / "lib/mods" / (doc["package_identity"] + ".segapatch")).read_bytes() == packed.read_bytes(), f"{kind}: the installed package is the verified bytes")
+    tested = ok(f"test {kind}", "mod", "test", project, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", ROOT / "platforms")
+    cli.check([(s["name"], s["passed"]) for s in tested.get("scenarios", [])] == [("run-while-c-held", True), ("walk-without-c", True)], f"{kind}: the hand-derived scenarios pass, checkpoint included: {tested}")
+    packages[kind] = (project, packed, doc["package_identity"])
+    cli.check((checked["package_identity"], checked["content_digest"]) == PINNED[kind], f"{kind}: pinned identity: {checked['package_identity']} {checked['content_digest']}")
+
+wrong = example("wrong-expectation")
+text = (wrong / "tests.toml").read_text()
+head, walk = text.split('name = "walk-without-c"', 1)
+(wrong / "tests.toml").write_text(head + 'name = "walk-without-c"' + walk.replace('"00010000010000020000"', '"00010009010000020000"', 1))
+rc, doc, _ = invoke("mod", "test", wrong, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", ROOT / "platforms", "--scenario", "walk-without-c")
+cli.check(rc == 1 and doc and doc.get("class") == "E_TEST_FAILED" and doc["scenarios"][0]["first_divergence"].get("frame") == 24, f"a failing expectation names its frame: {doc}")
+
+# another disc: install refuses it
+other_disc = tmp / "other-disc"
+shutil.copytree(CUE.parent, other_disc)
+blob = bytearray((other_disc / "track01.bin").read_bytes())
+blob[-1] ^= 1
+(other_disc / "track01.bin").write_bytes(bytes(blob))
+refused("install against another disc", "E_DISC_IDENTITY", "mod", "install", packages["luau"][1], "--cue", other_disc / "disc.cue", "--library", tmp / "lib2")
+refused("a cartridge-style install of a disc package", "E_SOURCE_PLATFORM", "mod", "install", packages["luau"][1], "--rom", CUE, "--library", tmp / "lib2")
+refused("`mod apply` would silently drop the runtime mod", "E_DISC_RUNTIME_PAYLOAD", "mod", "apply", packages["luau"][0], "--cue", CUE, "--out", tmp / "o-apply")
+cli.check(not (tmp / "o-apply").exists() and not (tmp / "lib2/mods").exists(), "the refusals write nothing")
+
+# ---------------------------------------------------------------- the programs
+luau, ldoc = disc_build("luau", packages["luau"][1])
+native, ndoc = disc_build("native", packages["native"][0])
+status = json.loads((luau / "modded/status.json").read_text())
+vanilla_status = json.loads((luau / "vanilla/status.json").read_text())
+cli.check(ldoc["runtime_mod"] is True and ldoc["edits_applied"] == 1 and ldoc["effective_disc_identity"] == oracle.read_disc(luau / "disc/disc.cue")["identity"] != DISC_IDENTITY, f"the disc edit is applied: {ldoc}")
+cli.check(status["mod"]["package_identity"] == packages["luau"][2] and status["mod"]["runtime"] == "luau-source" and "mod" not in vanilla_status
+          and json.loads((native / "modded/status.json").read_text())["mod"]["abi"] == 2, "status.json records the verified mod, only on the Patched program")
+vbytes = program(luau, "vanilla").read_bytes()
+cli.check(b"E_MOD_FAULT" not in vbytes and b"lua_newstate" not in vbytes and b"lua_newstate" not in program(native).read_bytes(), "a Vanilla program links no mod layer and no VM; a native mod program no VM")
+refusal = run(luau, which="vanilla", extra=("--mod-frames", "3"), tag="v-flag")
+cli.check(refusal["rc"] == 2 and not refusal["mod"], "a Vanilla program has no mod options")
+
+vanilla = run(luau, which="vanilla", budget="4000000", tag="vanilla")
+cli.check(vanilla["rc"] == 0 and hashlib.sha256(vanilla["report"].encode()).hexdigest() == VANILLA_GOLDEN_REPORT,
+          "a program without a mod reports exactly what the product reported before the mod layer existed: " + hashlib.sha256(vanilla["report"].encode()).hexdigest())
+
+START, LENGTH, PAD = 24, 45, "30:1:0x20,35:1:0x10,38:1:0x08,40:1:0x00"
+
+
+def derived(step, modded):
+    """The ten bytes at $FFC100..$FFC109 after each frame, from the rules alone (the one measured fact: the game's first frame is 24)."""
+    pad, position, score, speed, count, out = 0, 0, 0, 0, 0, []
+    events = {30: 0x20, 35: 0x10, 38: 0x08, 40: 0x00}
+    for f in range(LENGTH):
+        pad = events.get(f, pad)
+        running = modded and bool(pad & 0x20)
+        seen = (pad & ~0x20) | 0x08 if running else pad
+        if f < START:
+            out.append("0" * 20)
+            continue
+        speed = 3 if running else 1
+        count += 1
+        position += speed * step if seen & 0x08 else 0
+        score += 1 if seen & 0x10 else 0
+        out.append("%04x%04x%02x%02x%04x%04x" % (count, position, speed, seen, step, score))
+    return out
+
+
+OBSERVE = ("--mod-frames", LENGTH, "--mod-pad", PAD, "--mod-ram", "0xc100:10")
+a = run(luau, OBSERVE, tag="a")
+again = run(luau, OBSERVE, tag="again")
+c = run(native, OBSERVE, tag="c")
+cli.check(a["rc"] == c["rc"] == 11 and a["mod"] and c["mod"] and not a["mod"]["faulted"] and not c["mod"]["faulted"], f"both programs run their frames: {a['rc']} {a['stderr']}")
+cli.check(a["mod"]["ram_frames"] == derived(2, True), "the Patched game follows the rules with the edited step 2 and the mod's speed: " + str([i for i, (x, y) in enumerate(zip(a["mod"]["ram_frames"], derived(2, True))) if x != y][:3]))
+cli.check(derived(2, True) != derived(1, False), "the expected effect differs from the unmodded rules")
+cli.check(a["log"] == c["log"] == ["frame 40: position 34, boosted frames 5"], f"render reads the work-RAM copy: {a['log']} {c['log']}")
+cli.check(all(a["mod"][k] == c["mod"][k] for k in ("ram_frames", "write_digest", "committed_writes", "final_work_ram_sha256")), "Luau and C11 are identical")
+cli.check(a["mod"] == again["mod"] and a["report"] == again["report"], "replay: a second process is identical, canonical state included")
+
+def guest(report):
+    """The run report without the process-lifetime counters the Sega CD codec deliberately does not save (ADR 0279): sectors delivered to the CDC, latched H-interrupt requests and the live-input
+    tallies. Everything else (clocks, both processors, devices, every memory digest) must be equal."""
+    doc = json.loads(report)
+    del doc["input"], doc["hint_latched"], doc["cdd"]["delivered"]
+    return doc
+
+
+# ---- save / restore in a fresh process, rewind, refusals ----
+state = tmp / "mid.scdstate"
+saving = run(luau, (*OBSERVE, "--mod-checkpoint", "33", "--mod-state-save", state), tag="save")
+resumed = run(luau, (*OBSERVE, "--mod-state-load", state), tag="load")
+rewound = run(luau, (*OBSERVE, "--mod-rewind", "32:6"), tag="rewind")
+cli.check(saving["rc"] == 11 and saving["mod"]["checkpoint"] == "ok" and state.read_bytes()[:8] == b"SCDSTAT\x00" and saving["mod"]["state_sha256"] == a["mod"]["state_sha256"], "saving does not perturb the run")
+cli.check(resumed["rc"] == 11 and resumed["mod"]["state_load"] == "ok" and all(resumed["mod"][k] == a["mod"][k] for k in ("state_sha256", "final_work_ram_sha256", "write_digest")) and guest(resumed["report"]) == guest(a["report"]),
+          f"a state saved mid-boost and loaded in a fresh process ends identically: {resumed['refusal']} {resumed['stderr']}")
+cli.check(resumed["mod"]["ram_frames"][33:] == a["mod"]["ram_frames"][33:], "the resumed frames are the straight run's frames")
+cli.check(rewound["rc"] == 11 and rewound["mod"]["rewind"] == "ok" and all(rewound["mod"][k] == a["mod"][k] for k in ("state_sha256", "write_digest", "ram_frames")) and guest(rewound["report"]) == guest(a["report"]),
+          f"rewind: capture, run on, restore and replay is exact: {rewound['refusal']}")
+past = run(luau, ("--mod-frames", "20", "--mod-checkpoint", "20", "--mod-state-save", tmp / "never", "--mod-rewind", "10:40"), budget="20000", tag="short")
+cli.check(past["rc"] == 30 and past["refusal"] == "E_RUN_INCOMPLETE", f"a state operation the run never reaches is not a success: {past['rc']} {past['refusal']}")
+
+damaged = tmp / "damaged.scdstate"
+blob = bytearray(state.read_bytes())
+blob[-48] ^= 1
+damaged.write_bytes(bytes(blob))
+for label, build, file, expected in (("a damaged state", luau, damaged, "E_STATE_REFUSED"), ("another package's state (same patched disc)", native, state, "E_STATE_MOD_MISMATCH")):
+    r = run(build, (*OBSERVE, "--mod-state-load", file), tag="refused")
+    cli.check(r["rc"] == 30 and r["refusal"] == expected and not r["report"], f"{label} is refused before the guest runs: {r['rc']} {r['refusal']}")
+
+# ---- a mod that only logs changes nothing in the guest ----
+QUIET = "function frame_end(frame) if frame == 3 then sega.log(\"quiet\") end end\n"
+quiet_caps = lambda t: t.replace('required = ["frame.work_ram", "host.log", "input.intercept", "input.read", "memory.write.main.work_ram", "state.mod"]', 'required = ["host.log"]').split("# The ONE byte")[0] + '[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n'
+quiet = example("quiet", mutate=quiet_caps, script=QUIET, edits=False)
+quiet_build, _ = disc_build("quiet", quiet)
+diff = ok("disc-diff-run of a log-only mod", "mod", "disc-diff-run", quiet_build, "--cue", CUE, "--bios", BIOS, "--budget", "4000000", "--timeout", "120")
+cli.check(diff.get("identical") is True and (diff.get("vanilla_result"), diff.get("modded_result")) == ("idle", "idle"), f"every reported guest artifact is identical with a log-only mod: {diff}")
+quiet_run = run(quiet_build, OBSERVE, tag="quiet")
+cli.check(quiet_run["mod"]["ram_frames"] == derived(1, False) and quiet_run["log"] == ["quiet"], "without the edit and the effect the game follows the original rules")
+r = run(quiet_build, (*OBSERVE, "--mod-state-load", state), tag="otherdisc")
+cli.check(r["rc"] == 30 and r["refusal"] == "E_STATE_WRONG_DISC", f"a state of another (patched) disc identity is refused: {r['refusal']}")
+diff = ok("disc-diff-run of the example", "mod", "disc-diff-run", luau, "--cue", CUE, "--bios", BIOS, "--budget", "4000000", "--timeout", "120")
+cli.check(diff.get("identical") is False and "result_block" not in {d["field"] for d in diff.get("differences", [])} and "digests" in {d["field"] for d in diff["differences"]},
+          f"the example's disc edit is a visible divergence: {diff.get('differences', [])[:2]}")
+
+# ---- faults: only the mod is disabled; the diagnostic is deterministic ----
+FAULTS = [
+    ("owner", "function frame_end(frame) sega.mem.read(\"main.word_ram\", 0x4000, 2) end", "memory.read.main.word_ram", "main.word_ram", "read"),
+    ("range", "function post_input(frame) if frame == 30 then sega.mem.write(\"main.work_ram\", 0xC105, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
+    ("phase", "function input(frame) if frame == 30 then sega.mem.write(\"main.work_ram\", 0xC104, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
+    ("readonly", "function post_input(frame) if frame == 30 then sega.mem.write(\"gate.comm\", 0, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
+    ("space", "function post_input(frame) if frame == 30 then sega.mem.write(\"z80.ram\", 0, 1, 3) end end", "memory.write.main.work_ram", "main.work_ram", "write"),
+]
+for cause, script, capability, space, access in FAULTS:
+    offset, length = (0x4000, 2) if space == "main.word_ram" else (0xC104, 1)
+    body = lambda t, c=capability, s=space, a_=access, o=offset, n=length: t.split("[capabilities]")[0] + (
+        f'[capabilities]\nrequired = ["{c}"]\n\n[[memory]]\nspace = "{s}"\noffset = {o}\nlength = {n}\naccess = "{a_}"\n\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n')
+    project = example("fault-" + cause, mutate=body, script=script + "\n", edits=False)
+    build, _ = disc_build("fault-" + cause, project)
+    first, second = run(build, OBSERVE, tag="f1"), run(build, OBSERVE, tag="f2")
+    mod = first["mod"] or {}
+    cli.check(first["rc"] == 11 and mod.get("faulted") is True and f"E_MOD_FAULT cause={cause} " in mod.get("fault", "") and first["mod"] == second["mod"],
+              f"{cause}: a deterministic {cause} fault: {mod.get('fault')} {first['stderr'][-300:]}")
+    cli.check(mod.get("ram_frames") == derived(1, False) and mod.get("committed_writes") == 0, f"{cause}: nothing was committed and the guest runs exactly as without the mod")
+
+# ---- a guest-affecting mod without state.mod never produces a state ----
+unsaved = example("unsaved", mutate=lambda t: t.replace(', "state.mod"]', "]").replace("[state]\nschema = 1\n\n", ""))
+unsaved_build, _ = disc_build("unsaved", unsaved)
+r = run(unsaved_build, (*OBSERVE, "--mod-checkpoint", "33", "--mod-state-save", tmp / "unsaved.scdstate"), tag="unsaved")
+cli.check(r["rc"] == 30 and r["refusal"] == "E_STATE_UNAVAILABLE" and not (tmp / "unsaved.scdstate").exists(), f"save-state-unsupported is declared, never silently dropped: {r['rc']} {r['refusal']}")
+
+# ---------------------------------------------------------------- refusals before any program
+def check_refused(label, code, mutate=None, script=None, source="gameplay"):
+    refused(label, code, "mod", "check", example("refuse-%d" % len(list(tmp.glob("refuse-*"))), source, mutate=mutate, script=script))
+
+
+check_refused("an overlay capability (SEG-148-T009 has not run)", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"host.log", ', '"host.log", "overlay.rgba", '))
+check_refused("function hooks", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"host.log", ', '"hook.function", "host.log", '))
+check_refused("a Z80 RAM read capability", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"input.read", ', '"input.read", "memory.read.z80.ram", '))
+check_refused("an undeclared space in a memory range", "E_MEMORY_SPACE", lambda t: t.replace('space = "main.work_ram"', 'space = "sub.word_ram"'))
+check_refused("a writable Word RAM range", "E_MEMORY_ACCESS", lambda t: t.replace('space = "main.work_ram"', 'space = "main.word_ram"'))
+check_refused("a range outside its space", "E_MEMORY_RANGE", lambda t: t.replace("offset = 49412", "offset = 65536"))
+check_refused("an API the platform does not have", "E_LUAU_API", script="function render(frame) sega.overlay.rect(0, 0, 1, 1, 0) end\n")
+check_refused("a memory read without any read capability", "E_LUAU_CAPABILITY", script="function frame_end(frame) sega.mem.read(\"main.work_ram\", 0, 1) end\n")
+missing = example("no-range", mutate=lambda t: t[:t.index("# The ONE byte")] + t[t.index("[state]"):])
+refused("a memory capability without a declared range", "E_RANGE_DECLARATION", "mod", "disc-build", missing, "--out", tmp / "o-range", *BUILD_ARGS)
+cli.check(not (tmp / "o-range").exists() or not (tmp / "o-range/vanilla").exists(), "refused before any build")
+
+if not cli.failures:
+    shutil.rmtree(tmp, ignore_errors=True)
+cli.done("mod_scd_gameplay_test")
