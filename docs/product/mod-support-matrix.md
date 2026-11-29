@@ -39,16 +39,16 @@ The plan behind it is the Modding Platform contract set: [gap inventory](../arch
 | Guest data/code modifications | Sega CD | experimental | experimental | `tests/mod_disc_edit_test.py`, `tests/mod_disc_code_test.py` |
 | Luau lifecycle and gameplay scripting | Genesis / Mega Drive | supported-with-limitations | supported-and-tested | `tests/mod_luau_executable_test.py`, `tests/mod_viewer_gameplay_test.py`, `tests/mod_gameplay_example_test.py` |
 | Luau lifecycle and gameplay scripting | Master System | supported-with-limitations | supported-with-limitations | `tests/mod_sms_lifecycle_test.py`, `tests/mod_platform_conformance_test.cpp` |
-| Luau lifecycle and gameplay scripting | Sega CD | unsupported | experimental | planned: SEG-148-T006 |
+| Luau lifecycle and gameplay scripting | Sega CD | experimental | experimental | `tests/mod_scd_gameplay_test.py`, `tests/mod_platform_conformance_test.cpp` |
 | Native C11 extension support | Genesis / Mega Drive | supported-with-limitations | supported-and-tested | `tests/genesis_patch_provider_build_test.py`, `tests/segapatch_native_package_test.py`, `tests/mod_native_viewer_test.py` |
 | Native C11 extension support | Master System | supported-with-limitations | supported-with-limitations | `tests/mod_sms_lifecycle_test.py`, `tests/mod_sources_test.py` |
-| Native C11 extension support | Sega CD | experimental | experimental | `tests/mod_sources_test.py` |
+| Native C11 extension support | Sega CD | experimental | experimental | `tests/mod_scd_gameplay_test.py`, `tests/mod_sources_test.py` |
 | Input modifications | Genesis / Mega Drive | supported-with-limitations | supported-and-tested | `tests/mod_viewer_gameplay_test.py`, `tests/mod_gameplay_example_test.py` |
 | Input modifications | Master System | supported-with-limitations | supported-with-limitations | `tests/mod_sms_lifecycle_test.py`, `tests/sms_mod_scheduler_test.cpp` |
-| Input modifications | Sega CD | unsupported | experimental | planned: SEG-148-T005 |
+| Input modifications | Sega CD | experimental | experimental | `tests/mod_scd_gameplay_test.py`, `tests/sega_cd_mod_scheduler_test.cpp` |
 | Memory access | Genesis / Mega Drive | supported-with-limitations | supported-and-tested | `tests/genesis_native_compat_viewer_sdl_test.c`, `tests/mod_viewer_gameplay_test.py`, `tests/mod_native_viewer_test.py` |
 | Memory access | Master System | supported-with-limitations | supported-with-limitations | `tests/mod_sms_lifecycle_test.py`, `tests/sms_mod_scheduler_test.cpp`, `tests/mod_platform_conformance_test.cpp` |
-| Memory access | Sega CD | unsupported | experimental | planned: SEG-148-T005 |
+| Memory access | Sega CD | experimental | experimental | `tests/sega_cd_mod_scheduler_test.cpp`, `tests/mod_scd_gameplay_test.py`, `tests/mod_platform_conformance_test.cpp` |
 | Function hooks | Genesis / Mega Drive | supported-with-limitations | spike-gated (SEG-138-T003) | `tests/mod_hooks_build_test.py`, `tests/mod_hooks_test.py`, `tests/genesis_mod_hook_scheduler_test.py` |
 | Function hooks | Master System | unsupported | spike-gated (SEG-147-T003) | planned: SEG-147-T008 |
 | Function hooks | Sega CD | unsupported | spike-gated (SEG-148-T004) | planned: SEG-148-T008 |
@@ -72,7 +72,7 @@ The plan behind it is the Modding Platform contract set: [gap inventory](../arch
 | Multiple-mod composition | Sega CD | unsupported | unsupported | planned: SEG-141-T008 |
 | Save states / rewind with mods | Genesis / Mega Drive | supported-with-limitations | supported-and-tested | `tests/mod_viewer_gameplay_test.py`, `tests/mod_native_viewer_test.py` |
 | Save states / rewind with mods | Master System | supported-with-limitations | supported-with-limitations | `tests/sms_mod_scheduler_test.cpp`, `tests/mod_sms_lifecycle_test.py`, `tests/sms_viewer_mod_test.py`, `tests/mod_platform_conformance_test.cpp` |
-| Save states / rewind with mods | Sega CD | unsupported | experimental | planned: SEG-148-T007 |
+| Save states / rewind with mods | Sega CD | experimental | experimental | `tests/sega_cd_mod_scheduler_test.cpp`, `tests/mod_scd_gameplay_test.py` |
 | Developer tooling | Genesis / Mega Drive | supported-with-limitations | supported-with-limitations | `tests/segapatch_package_test.py`, `tests/mod_diff_run_test.py`, `tests/mod_gameplay_example_test.py` |
 | Developer tooling | Master System | unsupported | supported-with-limitations | planned: SEG-147-T010 |
 | Developer tooling | Sega CD | unsupported | experimental | planned: SEG-148-T011 |

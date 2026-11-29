@@ -124,6 +124,13 @@ def run(build, extra=(), which="modded", disc=None, budget=BUDGET, tag="r"):
 initialised = tmp / "initialised"
 ok("mod init", "mod", "init", initialised, "--platform", "sega-cd", "--id", "my-scd-mod", "--template", "luau")
 cli.check((initialised / "mod.toml").is_file() and 'platform = "sega-cd"' in (initialised / "mod.toml").read_text() and (initialised / "types/segarecomp.d.luau").is_file(), "init writes a Sega CD project with declarations")
+refused("an unfilled disc template does not check", "E_FIELD_MISSING", "mod", "check", initialised)
+template = (initialised / "mod.toml").read_text().replace('# disc_identity = "<64 hex digits>"', f'disc_identity = "{DISC_IDENTITY}"').replace(
+    '# [bios]\n# requirement = "digest"\n# sha256s = ["<64 hex digits>"]', f'[bios]\nrequirement = "digest"\nsha256s = ["{BIOS_SHA}"]')
+(initialised / "mod.toml").write_text(template, newline="\n")
+ok("the filled template checks", "mod", "check", initialised)
+ok("... builds", "mod", "build", initialised, "--out", tmp / "initialised-built.segapatch")
+ok("... and packs", "mod", "pack", initialised, "--out", tmp / "initialised.segapatch")
 cli.check('export type SegaCdSpace = "main.work_ram" | "main.word_ram" | "sub.prg_ram" | "gate.comm"' in (initialised / "types/segarecomp.d.luau").read_text(), "the declarations carry the Sega CD space enum")
 
 packages = {}

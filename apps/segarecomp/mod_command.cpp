@@ -568,7 +568,7 @@ constexpr const char *kLuauHudScript =
     "  sega.overlay.rect(0, 24, frame % 76 + 1, 3, GOLD)   -- a bar that grows with the frame counter\n"
     "end\n";
 constexpr const char *kLuauLogScript =
-    "-- Luau-only example (restricted scripting: ADR 0295). This platform grants the log binding only.\n"
+    "-- Luau-only example (restricted scripting: ADR 0295). Declare a capability in mod.toml before using more than the log binding.\n"
     "function reset()\n"
     "  sega.log(\"ready\")\n"
     "end\n";
