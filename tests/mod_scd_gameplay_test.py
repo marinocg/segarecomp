@@ -41,8 +41,8 @@ BUDGET, BUILD_BUDGET = "20000000", "3000000"
 # ---- pinned values (a change of the fixture, the example, the packer or the trusted compiler changes them on purpose) ----
 DISC_IDENTITY = "ec3e0826db0524bd91a033c6945eb3af77dea3f17fe55ef41522421760a701e2"
 BIOS_SHA = "2d54d11db971067a9b8cde05246b3e712dfe4fa23c816d0a884310c5dd8e5b8a"
-PINNED = {"luau": ("3d97c2e8010fdbf49f583cf0815b58464da37c3ef44ad8a5ca5ee1f7c01c0473", "ad98e5b9166b515fd1e23bc55403ce03ca0ed1530543933b02aa9636818581a9"),
-          "native": ("7785804c6e9c7542ec3320922d21d5c0c2ca25f3790a3de4cf811ed05689aa07", "ed5a2560f06fb23b1bd147010f8bd4fb746458b7c35f78a638f03d3789b30098")}
+PINNED = {"luau": ("a2f4415dc9ea4be5a0182c317de1486aafd8e5a21f69c659b491308d846c47ce", "c48f4705560ace658abe387b4bc4bb0aec747e54f5b6c2613c124b47bd1539de"),
+          "native": ("82ef80de6efb7013d5a14d85b6a252122c9538088726ecd42a1474098b5c658d", "c7a309802f327809517e3a687893032dca2117dcc6d99fbbf07ed3d1eb1fffed")}
 # The Vanilla program's complete run report of this fixture, recorded with the product and runtime of main@79b88d4 (before the mod layer): a program without a mod is unchanged, byte for byte.
 VANILLA_GOLDEN_REPORT = "af1030b4934ba291bb68cf987ba918c979580f032e4e52950a1143d19e4fb9f5"
 

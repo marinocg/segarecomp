@@ -7,4 +7,4 @@ python3 tools/sega_cd_bios_loader_fixture.py build --case mod_game --out /tmp/sc
 segarecomp mod test platforms/sega-cd/sdk/examples/gameplay --cue /tmp/scd-fixture/disc/disc.cue --bios /tmp/scd-fixture/bios.bin --cc cc --sdk-dir platforms
 ```
 
-`disc/step.bin` is the two replacement bytes written for this example. The package contains no disc or BIOS content. `tests/mod_scd_gameplay_test.py` runs the whole workflow.
+`disc/step.dat` is the two replacement bytes written for this example. The package contains no disc or BIOS content. `tests/mod_scd_gameplay_test.py` runs the whole workflow.

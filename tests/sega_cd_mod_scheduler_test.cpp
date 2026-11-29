@@ -170,7 +170,7 @@ void rules() {
   // each space needs its own capability, whatever ranges say
   check(fault_of(SEGA_MOD_PHASE_FRAME_BEGIN, read(SEGA_SCD_SPACE_MAIN_WORD_RAM, 0, 2), nullptr, [](Rig &r) { r.config.memory_spaces_read = 1U << SEGA_SCD_SPACE_MAIN_WORK_RAM; r.config.range_count = 1U; }) == "capability",
         "reading word RAM without memory.read.main.word_ram is a capability fault");
-  check(fault_of(SEGA_MOD_PHASE_FRAME_BEGIN, [work](const SegaModHost *h) { for (unsigned i = 0; i <= SCD_MOD_WRITE_OPS_MAX; ++i) (void)h->write(work, 0x100 + 2 * (i % 100), 2, 1); }) == "budget", "the write budget");
+  check(fault_of(SEGA_MOD_PHASE_FRAME_BEGIN, [](const SegaModHost *h) { for (unsigned i = 0; i <= SCD_MOD_WRITE_OPS_MAX; ++i) (void)h->write(SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x100 + 2 * (i % 100), 2, 1); }) == "budget", "the write budget");
 }
 
 void staging_and_interception() {
