@@ -13,13 +13,16 @@ static SmsModScheduler *g_current = NULL;
                       PHASE_BIT(SEGA_MOD_PHASE_FRAME_END) | PHASE_BIT(SEGA_MOD_PHASE_RENDER))
 #define READ_PHASES (VALID_PHASES & ~PHASE_BIT(SEGA_MOD_PHASE_RENDER))
 #define WRITE_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_BEGIN) | PHASE_BIT(SEGA_MOD_PHASE_POST_INPUT) | PHASE_BIT(SEGA_MOD_PHASE_FRAME_END))
+#define AUDIO_COMMAND_PHASES WRITE_PHASES /* audio.command.send: the phases that may write guest memory */
+#define AUDIO_EVENT_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_END) | PHASE_BIT(SEGA_MOD_PHASE_RENDER))
 #define INPUT_READ_PHASES (PHASE_BIT(SEGA_MOD_PHASE_FRAME_BEGIN) | PHASE_BIT(SEGA_MOD_PHASE_INPUT) | PHASE_BIT(SEGA_MOD_PHASE_POST_INPUT))
 
 static uint64_t cap_bit(unsigned id) { return UINT64_C(1) << (id % 64U); }
 
 void sms_mod_scheduler_supported(uint64_t out[2]) {
   out[0] = cap_bit(SEGA_MOD_CAP_HOST_LOG) | cap_bit(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap_bit(SEGA_MOD_CAP_FRAME_SMS_VDP) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_MEMORY_READ) |
-           cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) | cap_bit(SEGA_MOD_CAP_INPUT_INTERCEPT) | cap_bit(SEGA_MOD_CAP_STATE_MOD) | cap_bit(SEGA_MOD_CAP_PRESENT_TRANSFORM);
+           cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) | cap_bit(SEGA_MOD_CAP_INPUT_INTERCEPT) | cap_bit(SEGA_MOD_CAP_STATE_MOD) |
+           cap_bit(SEGA_MOD_CAP_AUDIO_COMMAND_SEND) | cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ) | cap_bit(SEGA_MOD_CAP_PRESENT_TRANSFORM);
   out[1] = 0;
 }
 
@@ -46,6 +49,8 @@ static const char *status_cause(int status) {
     case SEGA_MOD_E_NOT_OWNER: return "owner";
     case SEGA_MOD_E_BUDGET: return "budget";
     case SEGA_MOD_E_PHASE: return "phase";
+    case SEGA_MOD_E_AUDIO_TARGET: return "audio-target";
+    case SEGA_MOD_E_AUDIO_NAME: return "audio-name";
     default: break;
   }
   return "";
@@ -104,16 +109,9 @@ static int service_read(uint32_t space, uint32_t offset, uint32_t width, uint32_
   return SEGA_MOD_OK;
 }
 
-static int service_write(uint32_t space, uint32_t offset, uint32_t width, uint32_t value) {
-  SmsModScheduler *s = g_current;
+/* One budgeted staged write: a guest write of `mem.write` and an audio command are the same thing from here on. */
+static int stage_write(SmsModScheduler *s, uint32_t space, uint32_t offset, uint32_t width, uint32_t value) {
   SmsModStagedWrite *w;
-  if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
-  if (!granted(s, SEGA_MOD_CAP_MEMORY_WRITE)) return violation(s, SEGA_MOD_E_CAPABILITY);
-  if ((WRITE_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
-  if (space == SEGA_SMS_SPACE_Z80_CART_RAM) return violation(s, SEGA_MOD_E_READONLY); /* persistent saves are not a mod-writable surface */
-  if (space != SEGA_SMS_SPACE_Z80_WORK_RAM) return violation(s, SEGA_MOD_E_SPACE);
-  if ((width != 1U && width != 2U) || value >> (8U * width) != 0U) return violation(s, SEGA_MOD_E_RANGE);
-  if ((uint64_t)offset + width > SMS_RAM_SIZE || !in_declared_range(s, space, offset, width, SMS_MOD_ACCESS_WRITE)) return violation(s, SEGA_MOD_E_RANGE);
   if (s->staged_count >= SMS_MOD_WRITE_OPS_MAX || s->staged_bytes + width > SMS_MOD_WRITE_BYTES_MAX) return violation(s, SEGA_MOD_E_BUDGET);
   w = &s->staged[s->staged_count++];
   w->space = space;
@@ -121,7 +119,133 @@ static int service_write(uint32_t space, uint32_t offset, uint32_t width, uint32
   w->width = width;
   w->value = value;
   s->staged_bytes += width;
-  return SEGA_MOD_OK;
+  return SEGA_MOD_OK;}
+
+static int service_write(uint32_t space, uint32_t offset, uint32_t width, uint32_t value) {
+  SmsModScheduler *s = g_current;
+  if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (!granted(s, SEGA_MOD_CAP_MEMORY_WRITE)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if ((WRITE_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
+  if (space == SEGA_SMS_SPACE_Z80_CART_RAM) return violation(s, SEGA_MOD_E_READONLY); /* persistent saves are not a mod-writable surface */
+  if (space != SEGA_SMS_SPACE_Z80_WORK_RAM) return violation(s, SEGA_MOD_E_SPACE);
+  if ((width != 1U && width != 2U) || value >> (8U * width) != 0U) return violation(s, SEGA_MOD_E_RANGE);
+  if ((uint64_t)offset + width > SMS_RAM_SIZE || !in_declared_range(s, space, offset, width, SMS_MOD_ACCESS_WRITE)) return violation(s, SEGA_MOD_E_RANGE);
+  return stage_write(s, space, offset, width, value);
+}
+
+/* ---- the declared audio interface (SEG-145-T013). Names resolve only through the rows the package declared: no id, chip or driver protocol is known here. ---- */
+static int audio_name_is(const char *declared, const char *asked) { return strncmp(declared, asked, SEGA_MOD_AUDIO_NAME_BYTES) == 0; } /* declared names are NUL-terminated within the bound, so a longer `asked` never matches */
+
+static int audio_command(const char *mapping, const char *name) {
+  SmsModScheduler *s = g_current;
+  uint32_t i;
+  int declared = 0;
+  if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (!granted(s, SEGA_MOD_CAP_AUDIO_COMMAND_SEND)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if ((AUDIO_COMMAND_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
+  if (name == NULL) return violation(s, SEGA_MOD_E_RANGE);
+  for (i = 0U; i < s->audio_count; ++i) {
+    const SmsModAudioRow *row = &s->audio[i];
+    if (row->kind != SMS_MOD_AUDIO_COMMAND || !audio_name_is(row->mapping, mapping)) continue;
+    declared = 1;
+    if (audio_name_is(row->name, name)) return stage_write(s, row->space, row->offset, row->width, row->value);
+  }
+  return violation(s, declared ? SEGA_MOD_E_AUDIO_NAME : SEGA_MOD_E_AUDIO_TARGET);
+}
+
+static int service_audio_sfx(const char *name) { return audio_command("sfx", name); }
+static int service_audio_music(const char *name) { return audio_command("music", name); }
+static int service_audio_stop(void) { return audio_command("music", "stop"); }
+
+static int service_audio_event(const char *mapping, char name_out[SEGA_MOD_AUDIO_NAME_BYTES]) {
+  SmsModScheduler *s = g_current;
+  uint32_t i, k;
+  int declared = 0;
+  if (name_out != NULL) memset(name_out, 0, SEGA_MOD_AUDIO_NAME_BYTES);
+  if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (!granted(s, SEGA_MOD_CAP_AUDIO_EVENT_READ)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if ((AUDIO_EVENT_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
+  if (mapping == NULL || name_out == NULL) return violation(s, SEGA_MOD_E_RANGE);
+  for (i = 0U; i < s->audio_count; ++i) {
+    const SmsModAudioRow *row = &s->audio[i];
+    uint32_t value = 0U;
+    if (row->kind != SMS_MOD_AUDIO_EVENT || !audio_name_is(row->mapping, mapping)) continue;
+    declared = 1;
+    if (s->phase == SEGA_MOD_PHASE_RENDER) {
+      if (!s->audio_observed_valid) continue;
+      value = s->audio_observed[i];
+    } else {
+      for (k = 0U; k < row->width; ++k) value |= (uint32_t)byte_at(s, row->space, row->offset + k) << (8U * k);
+    }
+    if (value == row->value) {
+      memcpy(name_out, row->name, SEGA_MOD_AUDIO_NAME_BYTES);
+      return SEGA_MOD_OK;
+    }
+  }
+  return declared ? SEGA_MOD_OK : violation(s, SEGA_MOD_E_AUDIO_TARGET);
+}
+
+/* `render` observes a copy: the declared event locations only, taken after frame-end. */
+static void observe_audio(SmsModScheduler *s) {
+  uint32_t i, k;
+  s->audio_observed_valid = 0U;
+  if (!granted(s, SEGA_MOD_CAP_AUDIO_EVENT_READ)) return;
+  for (i = 0U; i < s->audio_count; ++i) {
+    uint32_t value = 0U;
+    if (s->audio[i].kind != SMS_MOD_AUDIO_EVENT) continue;
+    for (k = 0U; k < s->audio[i].width; ++k) value |= (uint32_t)s->machine->mem.ram[s->audio[i].offset + k] << (8U * k);
+    s->audio_observed[i] = value;
+  }
+  s->audio_observed_valid = 1U;
+}
+
+static int bounded_name(const char *name) {
+  uint32_t i;
+  if (name == NULL) return 0;
+  for (i = 0U; i < SEGA_MOD_AUDIO_NAME_BYTES; ++i) {
+    if (name[i] == '\0') return i != 0U;
+    if (name[i] < 0x21 || name[i] > 0x7E) return 0;
+  }
+  return 0;
+}
+
+/* Validates and copies the declared interface (defence in depth: the package layer checked the same). A required audio capability without a usable mapping is refused (E_AUDIO_TARGET); an optional one is
+ * simply not granted: the capability is ABSENT, never a guess. */
+static const char *attach_audio(SmsModScheduler *s, const SmsModConfig *config) {
+  uint32_t i, j, kinds = 0U;
+  if (config->audio_count > SMS_MOD_AUDIO_ENTRIES_MAX || (config->audio_count != 0U && config->audio == NULL)) return "E_AUDIO_MAPPING";
+  for (i = 0U; i < config->audio_count; ++i) {
+    const SmsModAudioEntry *e = &config->audio[i];
+    SmsModAudioRow *row = &s->audio[s->audio_count];
+    if (!bounded_name(e->mapping) || !bounded_name(e->name) || (e->kind != SMS_MOD_AUDIO_COMMAND && e->kind != SMS_MOD_AUDIO_EVENT) || e->space != SEGA_SMS_SPACE_Z80_WORK_RAM ||
+        (e->width != 1U && e->width != 2U) || (uint64_t)e->offset + e->width > SMS_RAM_SIZE || (e->width < 4U && (e->value >> (8U * e->width)) != 0U))
+      return "E_AUDIO_MAPPING";
+    if (e->kind == SMS_MOD_AUDIO_COMMAND && strcmp(e->mapping, "sfx") != 0 && strcmp(e->mapping, "music") != 0) return "E_AUDIO_MAPPING";
+    for (j = 0U; j < s->audio_count; ++j) {
+      const SmsModAudioRow *o = &s->audio[j];
+      if (strcmp(o->mapping, e->mapping) != 0) continue;
+      if (o->kind != e->kind || o->offset != e->offset || o->width != e->width || strcmp(o->name, e->name) == 0) return "E_AUDIO_MAPPING"; /* one mapping, one location, unique names */
+    }
+    if (!granted(s, e->kind == SMS_MOD_AUDIO_COMMAND ? SEGA_MOD_CAP_AUDIO_COMMAND_SEND : SEGA_MOD_CAP_AUDIO_EVENT_READ)) return "E_AUDIO_MAPPING";
+    memcpy(row->mapping, e->mapping, strlen(e->mapping) + 1U);
+    memcpy(row->name, e->name, strlen(e->name) + 1U);
+    row->kind = e->kind;
+    row->space = e->space;
+    row->offset = e->offset;
+    row->width = e->width;
+    row->value = e->value;
+    kinds |= e->kind;
+    ++s->audio_count;
+  }
+  {
+    const struct { uint32_t cap, kind; } needs[2] = {{SEGA_MOD_CAP_AUDIO_COMMAND_SEND, SMS_MOD_AUDIO_COMMAND}, {SEGA_MOD_CAP_AUDIO_EVENT_READ, SMS_MOD_AUDIO_EVENT}};
+    for (i = 0U; i < 2U; ++i) {
+      if ((kinds & needs[i].kind) != 0U || !granted(s, needs[i].cap)) continue;
+      if ((config->required[0] & cap_bit(needs[i].cap)) != 0U) return "E_AUDIO_TARGET";
+      s->host.granted[0] &= ~cap_bit(needs[i].cap);
+    }
+  }
+  return NULL;
 }
 
 static int service_input_get(uint32_t port, uint32_t *buttons) {
@@ -289,9 +413,11 @@ static void run_render(SmsModScheduler *s, uint64_t frame) {
     s->view.sprite_height = (s->view_registers[1] & 0x02U) != 0U ? 16U : 8U;
     s->features.vdp = &s->view;
   }
+  observe_audio(s);
   run_phase(s, SEGA_MOD_PHASE_RENDER, frame);
   s->features.vdp = NULL;
   s->render_ram_valid = 0U;
+  s->audio_observed_valid = 0U;
   if (!s->disabled) { /* committed only by a callback that did not fault */
     memcpy(&s->presentation, &s->staged_presentation, sizeof s->presentation);
     s->presentation_valid = 1U;
@@ -450,6 +576,20 @@ int sms_mod_scheduler_attach(SmsModScheduler *s, SmsMachine *machine, SmsPad *pa
   s->render_api.sprite_pattern = api_pattern;
   s->render_api.sprite_colors = api_colors;
   s->render_api.sprite_add = api_sprite;
+  {
+    const char *audio_rejection = attach_audio(s, config);
+    if (audio_rejection != NULL) {
+      *rejection = audio_rejection;
+      return 1;
+    }
+  }
+  s->config.audio = NULL; /* the scheduler owns copies in s->audio: the caller's array and strings need not outlive attach */
+  s->audio_api.size = (uint32_t)sizeof(SegaModAudioApi);
+  s->audio_api.play_sfx = service_audio_sfx;
+  s->audio_api.play_music = service_audio_music;
+  s->audio_api.stop_music = service_audio_stop;
+  s->audio_api.read_event = service_audio_event;
+  s->features.audio = granted(s, SEGA_MOD_CAP_AUDIO_COMMAND_SEND) || granted(s, SEGA_MOD_CAP_AUDIO_EVENT_READ) ? &s->audio_api : NULL;
   s->features.size = (uint32_t)sizeof(SegaMasterSystemFeatures);
   s->features.work_ram_bytes = SMS_RAM_SIZE;
   s->features.cart_ram_bytes = machine->mem.family == SMS_MAPPER_SEGA ? SMS_CART_RAM_SIZE : 0U;
@@ -529,7 +669,7 @@ typedef struct Staged {
 
 static int live_input(const SmsModScheduler *s) { return !s->disabled && s->started && (s->config.phase_mask & PHASE_BIT(SEGA_MOD_PHASE_INPUT)) != 0U; }
 
-static int guest_affecting(const SmsModScheduler *s) { return granted(s, SEGA_MOD_CAP_MEMORY_WRITE) || granted(s, SEGA_MOD_CAP_INPUT_INTERCEPT); }
+static int guest_affecting(const SmsModScheduler *s) { return granted(s, SEGA_MOD_CAP_MEMORY_WRITE) || granted(s, SEGA_MOD_CAP_INPUT_INTERCEPT) || granted(s, SEGA_MOD_CAP_AUDIO_COMMAND_SEND); }
 
 static uint32_t state_put(void *context, uint8_t *out, uint32_t cap, SmsModStateStatus *status) {
   SmsModScheduler *s = (SmsModScheduler *)context;
@@ -687,6 +827,18 @@ static void compat_digest(const SmsModScheduler *s, uint8_t out[32]) {
     sms_sha256_update_u32(&sha, s->ranges[i].offset);
     sms_sha256_update_u32(&sha, s->ranges[i].length);
     sms_sha256_update_u32(&sha, s->ranges[i].modes);
+  }
+  if (s->audio_count != 0U) { /* the declared audio interface decides which guest bytes a command writes (only when one exists, so other digests are unchanged) */
+    sms_sha256_update_u32(&sha, s->audio_count);
+    for (i = 0U; i < s->audio_count; ++i) {
+      sms_sha256_update(&sha, s->audio[i].mapping, SEGA_MOD_AUDIO_NAME_BYTES);
+      sms_sha256_update(&sha, s->audio[i].name, SEGA_MOD_AUDIO_NAME_BYTES);
+      sms_sha256_update_u32(&sha, s->audio[i].kind);
+      sms_sha256_update_u32(&sha, s->audio[i].space);
+      sms_sha256_update_u32(&sha, s->audio[i].offset);
+      sms_sha256_update_u32(&sha, s->audio[i].width);
+      sms_sha256_update_u32(&sha, s->audio[i].value);
+    }
   }
   sms_sha256_final(&sha, out);
 }

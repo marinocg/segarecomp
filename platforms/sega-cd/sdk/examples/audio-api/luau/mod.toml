@@ -1,0 +1,96 @@
+# SEG-145-T013 Sega CD example: the Luau audio-API mod; ../native is its C11 twin.
+[mod]
+id = "scd-audio-luau-example"
+version = "0.1.0"
+name = "Audio API example (Luau)"
+author = "segarecomp examples"
+license = "CC0-1.0"
+
+[target]
+platform = "sega-cd"
+disc_identity = "cd74a52d58f0b561baeadb6b992da19e7bf0b5fac0eb0cc888bf0bea54af5f7e"
+
+[bios]
+requirement = "digest"
+sha256s = ["d8fbae460769c7a054ae5d48dadc1563a2597249eaed5b7f97b6b3ba85a9350d"]
+
+[[source]]
+kind = "luau-source"
+path = "scripts/main.luau"
+
+[capabilities]
+required = ["host.log", "input.read", "audio.command.send", "audio.event.read", "state.mod"]
+
+[state]
+schema = 1
+
+# The declared, verified audio interface of THIS revision. The SDK knows no sound id: every name below is the mod author's statement about the fixture's mailboxes.
+[[audio.mapping]]
+id = "sfx"
+kind = "command"
+space = "main.work_ram"
+offset = 49424
+width = 1
+
+[[audio.mapping.value]]
+name = "blip"
+value = 3
+
+[[audio.mapping.value]]
+name = "drum"
+value = 4
+
+[[audio.mapping.value]]
+name = "chime"
+value = 5
+
+[[audio.mapping]]
+id = "music"
+kind = "command"
+space = "main.work_ram"
+offset = 49425
+width = 1
+
+[[audio.mapping.value]]
+name = "theme"
+value = 1
+
+[[audio.mapping.value]]
+name = "alt"
+value = 2
+
+[[audio.mapping.value]]
+name = "stop"
+value = 127
+
+# The byte the program sets to the last command it forwarded to its sound driver (read-only for the mod).
+[[audio.mapping]]
+id = "accepted"
+kind = "event"
+space = "main.work_ram"
+offset = 49426
+width = 1
+
+[[audio.mapping.value]]
+name = "theme"
+value = 1
+
+[[audio.mapping.value]]
+name = "alt"
+value = 2
+
+[[audio.mapping.value]]
+name = "blip"
+value = 3
+
+[[audio.mapping.value]]
+name = "drum"
+value = 4
+
+[[audio.mapping.value]]
+name = "chime"
+value = 5
+
+[[audio.mapping.value]]
+name = "stop"
+value = 127

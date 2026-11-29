@@ -16,6 +16,10 @@ extern const unsigned long segarecomp_scd_mod_spaces_read, segarecomp_scd_mod_sp
 extern const unsigned long segarecomp_scd_mod_state_schema;
 extern const unsigned long segarecomp_scd_mod_range_count;
 extern const unsigned long segarecomp_scd_mod_ranges[][4]; /* space, offset, length, modes */
+/* SEG-145-T013: the declared audio rows of the granted audio capabilities (count 0 = no verified interface). */
+extern const unsigned long segarecomp_scd_mod_audio_count;
+extern const char *const segarecomp_scd_mod_audio_names[][2];
+extern const unsigned long segarecomp_scd_mod_audio_rows[][5]; /* kind, space, offset, width, value */
 /* Defined by the artifact (native: every phase) or by the Luau adapter (the callbacks the script defines). Valid after `segarecomp_mod_provider`. */
 extern uint32_t segarecomp_scd_mod_phase_mask(void);
 extern int segarecomp_scd_mod_nondeterministic(void);
@@ -195,8 +199,23 @@ static int parse_sha256(const char *text, uint8_t out[32]) {
   return text[64] == '\0';
 }
 
+static uint32_t load_audio(ScdModAudioEntry *out) {
+  uint32_t i;
+  for (i = 0U; i < segarecomp_scd_mod_audio_count && i < SCD_MOD_AUDIO_ENTRIES_MAX; ++i) {
+    out[i].mapping = segarecomp_scd_mod_audio_names[i][0];
+    out[i].name = segarecomp_scd_mod_audio_names[i][1];
+    out[i].kind = (uint32_t)segarecomp_scd_mod_audio_rows[i][0];
+    out[i].space = (uint32_t)segarecomp_scd_mod_audio_rows[i][1];
+    out[i].offset = (uint32_t)segarecomp_scd_mod_audio_rows[i][2];
+    out[i].width = (uint32_t)segarecomp_scd_mod_audio_rows[i][3];
+    out[i].value = (uint32_t)segarecomp_scd_mod_audio_rows[i][4];
+  }
+  return (uint32_t)segarecomp_scd_mod_audio_count; /* an over-long table is refused by the attach */
+}
+
 int scd_mod_host_attach(ScdMachine *machine) {
   static ScdModRange ranges[SCD_MOD_RANGES_MAX];
+  static ScdModAudioEntry audio[SCD_MOD_AUDIO_ENTRIES_MAX];
   static ScdModConfig config;
   const char *rejection = "";
   void *provider_state = NULL;
@@ -224,6 +243,8 @@ int scd_mod_host_attach(ScdMachine *machine) {
   config.range_count = (uint32_t)segarecomp_scd_mod_range_count;
   config.state_schema = (uint32_t)segarecomp_scd_mod_state_schema;
   config.log_sink = log_sink;
+  config.audio = audio;
+  config.audio_count = load_audio(audio);
   config.frame_done = frame_done;
   config.frame_done_context = machine;
   if (scd_mod_scheduler_attach(&scheduler, machine, &config, &rejection) != 0) return refuse(rejection);

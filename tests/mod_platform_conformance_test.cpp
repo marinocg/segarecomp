@@ -72,23 +72,22 @@ std::vector<Row> make_rows() {
         {"input.intercept", "experimental"}, {"hook.function", "experimental"}, {"state.mod", "experimental"}, {"audio.event.read", "experimental"}, {"audio.command.send", "experimental"}};
     rows.push_back(r);
   }
-  {   // Master System (SEG-147-T004/T005/T006, ADR 0325): lifecycle, typed access, input and mod state pass on its own scheduler; the audio-command mapping flips with SEG-145-T013.
+  {   // Master System (SEG-147-T004/T005/T006, ADR 0325): lifecycle, typed access, input, mod state and (SEG-145-T013) the audio-command mapping pass on its own scheduler.
     Row r;
     r.platform = "master-system";
     for (const char *s : kScenarios) r.expect[s] = "pass";
-    r.expect["audio_command_mapping"] = "E_CAPABILITY_UNSUPPORTED:declared";
     for (const char *c : {"host.log", "frame.work_ram", "frame.sms_vdp", "overlay.rgba", "memory.read.z80.work_ram", "memory.read.z80.cart_ram", "memory.write.z80.work_ram", "input.read", "input.intercept", "state.mod",
                           "present.transform"})
       r.declared_capabilities[c] = "supported-with-limitations";
+    r.declared_capabilities["audio.command.send"] = r.declared_capabilities["audio.event.read"] = "experimental";
     rows.push_back(r);
   }
-  {   // Sega CD (SEG-148-T005..T007, ADR 0329): lifecycle, named-space typed access, input and mod state pass on its own scheduler (experimental); the audio-command mapping flips with SEG-145-T013.
+  {   // Sega CD (SEG-148-T005..T007, ADR 0329): lifecycle, named-space typed access, input, mod state and (SEG-145-T013) the audio-command mapping pass on its own scheduler (experimental).
     Row r;
     r.platform = "sega-cd";
     for (const char *s : kScenarios) r.expect[s] = "pass";
-    r.expect["audio_command_mapping"] = "E_CAPABILITY_UNSUPPORTED:declared";
     for (const char *c : {"host.log", "frame.work_ram", "memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm", "memory.write.main.work_ram", "input.read",
-                          "input.intercept", "state.mod"})
+                          "input.intercept", "state.mod", "audio.command.send", "audio.event.read"})
       r.declared_capabilities[c] = "experimental";
     rows.push_back(r);
   }
@@ -248,6 +247,8 @@ struct SmsRig {
   SmsSnapshotMachine snapshot{};
   SmsSnapshotIdentity id{};
   std::string rejection;
+  const SmsModAudioEntry *audio = nullptr;
+  uint32_t audio_count = 0;
   bool attach(uint32_t phases, uint64_t caps, bool with_state) {
     std::memset(vdp.get(), 0, sizeof(SmsVdp));
     if (sms_machine_init(machine.get(), rom.data(), static_cast<uint32_t>(rom.size()), SMS_MAPPER_ROM_ONLY) != SMS_OK) return false;
@@ -265,12 +266,14 @@ struct SmsRig {
     if (with_state) { provider.save_state = probe_save; provider.load_state = probe_load; }
     SmsModConfig c{};
     c.mod_id = "conformance";
+    c.audio = audio;
+    c.audio_count = audio_count;
     c.provider = &provider;
     c.provider_state = &probe;
     c.phase_mask = phases;
     c.required[0] = caps;
     c.ranges = kSmsRanges;
-    c.range_count = (caps & (cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE))) != 0U ? 1U : 0U;
+    c.range_count = audio != nullptr ? 0U : (caps & (cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE))) != 0U ? 1U : 0U;
     c.state_schema = with_state ? 1U : 0U;
     const char *why = "";
     const bool ok = sms_mod_scheduler_attach(sched.get(), machine.get(), &pad, vdp.get(), &c, &why) == 0;
@@ -329,6 +332,8 @@ struct ScdRig {
   Probe probe;
   SegaModProvider provider{};
   std::string rejection;
+  const ScdModAudioEntry *audio = nullptr;
+  uint32_t audio_count = 0;
   bool attach(uint32_t phases, uint64_t caps, bool with_state) {
     if (!machine.init()) return false;
     provider.size = sizeof provider;
@@ -340,6 +345,8 @@ struct ScdRig {
     if (with_state) { provider.save_state = probe_save; provider.load_state = probe_load; }
     ScdModConfig c{};
     c.mod_id = "conformance";
+    c.audio = audio;
+    c.audio_count = audio_count;
     c.provider = &provider;
     c.provider_state = &probe;
     c.phase_mask = phases;
@@ -634,6 +641,32 @@ std::vector<Scenario> make_scenarios() {
                    r.audio_count = 1U;
                    if (!r.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_AUDIO_COMMAND_SEND), false)) return "E_ATTACH:" + r.rejection;
                    return "pass";
+                 }, []() -> std::string {
+                   {
+                     SmsRig bare;
+                     if (bare.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_AUDIO_COMMAND_SEND), false)) return "E_ACCEPTED_WITHOUT_MAPPING";
+                     if (bare.rejection != "E_AUDIO_TARGET") return "E_ATTACH:" + bare.rejection;
+                   }
+                   SmsRig r;
+                   static const SmsModAudioEntry rows[] = {{"sfx", "blip", SMS_MOD_AUDIO_COMMAND, SEGA_SMS_SPACE_Z80_WORK_RAM, 0x20U, 1U, 3U}};
+                   r.audio = rows;
+                   r.audio_count = 1U;
+                   if (!r.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_AUDIO_COMMAND_SEND), false)) return "E_ATTACH:" + r.rejection;
+                   if (r.sched->features.audio == nullptr) return "E_NO_AUDIO_TABLE";
+                   return "pass";
+                 }, []() -> std::string {
+                   {
+                     ScdRig bare;
+                     if (bare.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_AUDIO_COMMAND_SEND), false)) return "E_ACCEPTED_WITHOUT_MAPPING";
+                     if (bare.rejection != "E_AUDIO_TARGET") return "E_ATTACH:" + bare.rejection;
+                   }
+                   ScdRig r;
+                   static const ScdModAudioEntry rows[] = {{"sfx", "blip", SCD_MOD_AUDIO_COMMAND, SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x20U, 1U, 3U}};
+                   r.audio = rows;
+                   r.audio_count = 1U;
+                   if (!r.attach(bit(SEGA_MOD_PHASE_FRAME_BEGIN), cap(SEGA_MOD_CAP_AUDIO_COMMAND_SEND), false)) return "E_ATTACH:" + r.rejection;
+                   if (r.sched->features.audio == nullptr) return "E_NO_AUDIO_TABLE";
+                   return "pass";
                  });
                }});
   return s;
@@ -716,8 +749,8 @@ int main() {
   }
   {
     std::vector<Row> wrong = rows;
-    wrong[2].expect["audio_command_mapping"] = "pass";   // the audio mapping row flips only with SEG-145-T013
-    check(!run_rows(wrong, scenarios).empty(), "flipping the Sega CD audio row without the runtime fails");
+    wrong[2].expect["audio_command_mapping"] = "E_CAPABILITY_UNSUPPORTED";   // the pre-SEG-145-T013 declaration is now stale
+    check(!run_rows(wrong, scenarios).empty(), "understating the served Sega CD audio row fails");
   }
   {
     std::vector<Row> missing = rows;

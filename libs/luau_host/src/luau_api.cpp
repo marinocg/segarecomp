@@ -136,9 +136,8 @@ constexpr std::string_view kScdPlatform = "sega-cd";
 
 bool api_on_platform(const ApiEntry &e, std::string_view platform) {
   const bool sms_only = starts_with(e.name, "sega.present.") || e.name == "sega.frame.work_ram" || starts_with(e.name, "sega.frame.sms");
-  const bool genesis_only = e.name == "sega.frame.value" || e.name == "sega.overlay.layer" || e.name == "sega.overlay.target" || starts_with(e.name, "sega.sprite.") || e.name == "sega.scene" ||
-                            starts_with(e.name, "sega.audio.");
-  if (platform == kScdPlatform)   // ADR 0329: the shared names the Sega CD scheduler serves: log, memory, input and the render-phase work-RAM copy; no output or audio surface yet (SEG-148-T009, SEG-145)
+  const bool genesis_only = e.name == "sega.frame.value" || e.name == "sega.overlay.layer" || e.name == "sega.overlay.target" || starts_with(e.name, "sega.sprite.") || e.name == "sega.scene";
+  if (platform == kScdPlatform)   // ADR 0329: the shared names the Sega CD scheduler serves: log, memory, input, audio and the render-phase work-RAM copy; no output surface yet (SEG-148-T009, SEG-145)
     return !genesis_only && !starts_with(e.name, "sega.overlay.") && (!sms_only || e.name == "sega.frame.work_ram");
   return platform == kSmsPlatform ? !genesis_only : !sms_only;
 }

@@ -58,7 +58,7 @@ A closed TOML subset: tables, arrays of tables, strings, non-negative integers a
 | `[[dependency]]`, `[[incompatibility]]` | `id` (another mod), `version` (optional range such as `">=1.2.0 <2.0.0"`); checked against the chosen set, never resolved ([mod sets](mod-sets.md), ADR 0326) |
 | `[[memory]]` | `revision` (a declared label; absent = every revision), `space` (`m68k.work_ram`; Master System: `z80.work_ram`, or read-only `z80.cart_ram` on a `sega`-mapper revision, [guide](master-system-mods.md)), `offset`, `length` (decimal), `access` (`read`, `write` or `read-write`, backed by the matching `memory.*` capability). The ONLY guest memory a scheduled mod may touch; part of the package identity ([gameplay example](gameplay-example.md), ADR 0300) |
 | `[[symbol]]` | `name` (token), `revision` (a declared label), `address` (string `"0x..."`, below `0x01000000`), `provenance` (`manual`, `verified`, `imported-hint`); one per (name, revision). Only `verified` entries may be an edit site |
-| `[[audio.mapping]]`, `[[audio.mapping.value]]` | declared audio mappings: [audio architecture](../architecture/modding-audio-architecture.md) sections 5, 9 and 10 (the Genesis audio API and sound-mod workflow: [Genesis sound mods](genesis-sound-mods.md)) |
+| `[[audio.mapping]]`, `[[audio.mapping.value]]` | declared audio mappings: [audio architecture](../architecture/modding-audio-architecture.md) sections 5, 9 and 10 (the audio API on every platform: [audio mods](audio-mods.md); the Genesis sound-mod workflow: [Genesis sound mods](genesis-sound-mods.md)) |
 
 The manifest is derived only from these fields and the bytes of the named files, so two loads of the same project on different machines, folders or working directories produce byte-identical packages.
 

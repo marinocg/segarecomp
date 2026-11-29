@@ -38,6 +38,26 @@ bool write_file(const fs::path &path, const char *data, std::size_t size) {
 
 }  // namespace
 
+std::string scheduled_audio_rows(const segarecomp::mod::Manifest &manifest, const std::vector<std::string> &granted, const std::string &prefix, unsigned space) {
+  const mod::Adapter *adapter = mod::find_adapter(manifest.platform);
+  const auto has = [&](const char *name) { return std::find(granted.begin(), granted.end(), name) != granted.end(); };
+  std::ostringstream names, rows;
+  std::size_t count = 0;
+  for (const mod::Mapping &mapping : manifest.mappings) {
+    const bool command = mapping.kind == "command" && has("audio.command.send"), event = mapping.kind == "event" && has("audio.event.read");
+    if ((!command && !event) || adapter == nullptr || !mod::audio_mapping_servable(*adapter, mapping)) continue;   // an unservable mapping must never reach the runtime
+    for (const auto &value : mapping.values) {   // names are validated manifest tokens
+      ++count;
+      names << "\n  {\"" << mapping.id << "\", \"" << value.first << "\"},";
+      rows << "\n  {" << (command ? 1 : 2) << "UL, " << space << "UL, " << mapping.offset << "UL, " << mapping.width << "UL, " << value.second << "UL},";
+    }
+  }
+  std::ostringstream c;
+  c << "const unsigned long " << prefix << "_audio_count = " << count << "UL;\nconst char *const " << prefix << "_audio_names[][2] = {" << names.str() << "\n  {0, 0}};\n";
+  c << "const unsigned long " << prefix << "_audio_rows[][5] = {" << rows.str() << "\n  {0, 0, 0, 0, 0}};\n"; /* kind, space, offset, width, value */
+  return c.str();
+}
+
 ScdModBuild prepare_scd_mod(const ScdModOptions &o) {
   ScdModBuild b;
   const auto fail = [&b](std::string cls, std::string message) { b.ok = false; b.cls = std::move(cls); b.message = std::move(message); return std::move(b); };
@@ -113,6 +133,7 @@ ScdModBuild prepare_scd_mod(const ScdModOptions &o) {
   c << "const unsigned long segarecomp_scd_mod_range_count = " << ranges.size() << "UL;\nconst unsigned long segarecomp_scd_mod_ranges[][4] = {";
   for (const auto &r : ranges) c << "\n  {" << space_id(r.space) << "UL, " << r.offset << "UL, " << r.length << "UL, " << (r.access == "read" ? 1 : r.access == "write" ? 2 : 3) << "UL},";
   c << "\n  {0, 0, 0, 0}};\n";
+  c << scheduled_audio_rows(package.manifest, host.capabilities, "segarecomp_scd_mod", space_id("main.work_ram"));
   if (native) {   // a native provider is called in every phase (it switches on host->phase)
     c << "uint32_t segarecomp_scd_mod_phase_mask(void) { return (1U << 1) | (1U << 2) | (1U << 3) | (1U << 4) | (1U << 7) | (1U << 8); }\nint segarecomp_scd_mod_nondeterministic(void) { return 0; }\n";
   } else {

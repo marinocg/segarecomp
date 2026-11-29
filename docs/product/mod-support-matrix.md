@@ -62,8 +62,8 @@ The plan behind it is the Modding Platform contract set: [gap inventory](../arch
 | Widescreen presentation (16:9 today; up to 32:9 planned) | Master System | experimental | unsupported | planned: SEG-147-T009 |
 | Widescreen presentation (16:9 today; up to 32:9 planned) | Sega CD | experimental | unsupported | planned: SEG-148-T010 |
 | Guest-native audio | Genesis / Mega Drive | supported-with-limitations | supported-and-tested | `tests/mod_sound_workflow_test.py`, `tests/mod_audio_api_test.py`, `tests/genesis_mod_audio_test.cpp` |
-| Guest-native audio | Master System | supported-with-limitations | supported-with-limitations | `tests/mod_sms_sound_test.py` |
-| Guest-native audio | Sega CD | experimental | experimental | `tests/mod_disc_cdda_test.py`, `tests/mod_disc_sound_test.py` |
+| Guest-native audio | Master System | supported-with-limitations | supported-with-limitations | `tests/mod_audio_platforms_test.py`, `tests/sms_mod_scheduler_test.cpp`, `tests/mod_sms_sound_test.py` |
+| Guest-native audio | Sega CD | experimental | experimental | `tests/mod_audio_platforms_test.py`, `tests/sega_cd_mod_scheduler_test.cpp`, `tests/mod_disc_cdda_test.py`, `tests/mod_disc_sound_test.py` |
 | Enhanced audio | Genesis / Mega Drive | unsupported | unsupported | planned: SEG-145-T009 |
 | Enhanced audio | Master System | unsupported | unsupported | planned: SEG-145-T009 |
 | Enhanced audio | Sega CD | unsupported | unsupported | planned: SEG-145-T009 |

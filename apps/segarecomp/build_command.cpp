@@ -1,6 +1,7 @@
 #include "build_command.hpp"
 #include "luau_build.hpp"
 #include "mod_set_build.hpp"
+#include "sega_cd_mod.hpp"
 #include "output_guard.hpp"
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/mod.hpp"
@@ -1193,7 +1194,7 @@ void write_audio_rows(Options &options, std::ostringstream &c, const segarecomp:
   std::size_t count = 0;
   for (const segarecomp::mod::Mapping &mapping : manifest.mappings) {
     const bool command = mapping.kind == "command" && has("audio.command.send"), event = mapping.kind == "event" && has("audio.event.read");
-    if ((!command && !event) || !segarecomp::mod::audio_mapping_servable(mapping)) continue;   // a row carries no space: an unservable mapping must never reach the runtime
+    if ((!command && !event) || !segarecomp::mod::audio_mapping_servable(*segarecomp::mod::find_adapter("genesis"), mapping)) continue;   // a row carries no space: an unservable mapping must never reach the runtime
     for (const auto &value : mapping.values)
       ++count, rows << "\n  {\"" << mapping.id << "\", \"" << value.first << "\", " << (command ? 1 : 2) << "UL, " << mapping.offset << "UL, " << mapping.width << "UL, " << value.second << "UL},";
   }
@@ -2043,6 +2044,7 @@ std::optional<SmsModRefusal> prepare_sms_mod(Options &options, Log &log, const s
   c << "const unsigned long segarecomp_sms_mod_range_count = " << ranges.size() << "UL;\nconst unsigned long segarecomp_sms_mod_ranges[][4] = {";
   for (const auto &r : ranges) c << "\n  {" << (r.space == "z80.cart_ram" ? 2 : 1) << "UL, " << r.offset << "UL, " << r.length << "UL, " << (r.access == "read" ? 1 : r.access == "write" ? 2 : 3) << "UL},";
   c << "\n  {0, 0, 0, 0}};\n";
+  c << segarecomp_cli::scheduled_audio_rows(package.manifest, host.capabilities, "segarecomp_sms_mod", 1U);   // 1 = SEGA_SMS_SPACE_Z80_WORK_RAM
   if (native) {   // a native provider is called in every phase (it switches on host->phase)
     c << "uint32_t segarecomp_sms_mod_phase_mask(void) { return (1U << 1) | (1U << 2) | (1U << 3) | (1U << 4) | (1U << 7) | (1U << 8); }\nint segarecomp_sms_mod_nondeterministic(void) { return 0; }\n";
   } else {

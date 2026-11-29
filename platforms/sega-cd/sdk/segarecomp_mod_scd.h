@@ -42,6 +42,12 @@ typedef struct SegaCdFeatures {
   uint32_t work_ram_bytes, word_ram_bytes, vram_bytes, cram_bytes, vsram_bytes; /* 65536, 262144, 65536, 128, 80 */
   uint8_t disc_identity[32];                                                    /* segarecomp.disc.v1 digest, read only */
   uint32_t reserved[8];
+  /* Appended by SEG-145-T013 (ABI minor 6; declare abi.minor = 6 and required_minor = 6, and read it only when `size` covers it). Non-NULL exactly when audio.command.send or audio.event.read was granted. */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 6)
+  const void *e_abi_minor_6_required_audio;
+#else
+  const SegaModAudioApi *audio;
+#endif
 } SegaCdFeatures;
 
 #endif /* SEGARECOMP_MOD_SCD_H */

@@ -55,6 +55,7 @@ int svc_input_set(void *ctx, std::uint32_t port, std::uint32_t buttons) {
 // SEG-145-T008: the same SegaModAudioApi a native provider reaches through the Genesis feature table; NULL when neither audio capability is granted (capability status, as the VM's own absent binding).
 const SegaModAudioApi *audio_of(void *ctx) {
   const auto *h = static_cast<const SegaModHost *>(ctx);
+  if (h->platform != SEGA_MOD_PLATFORM_GENESIS) return nullptr;   // the Master System and Sega CD adapters replace these two services with their own feature table (SEG-145-T013)
   const auto *f = static_cast<const SegaGenesisFeatures *>(h->platform_features);
   if (f == nullptr || h->platform_features_size < offsetof(SegaGenesisFeatures, audio) + sizeof f->audio) return nullptr;
   return f->audio;

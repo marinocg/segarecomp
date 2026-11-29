@@ -22,6 +22,10 @@ extern const unsigned long segarecomp_sms_mod_ranges[][4]; /* space, offset, len
 /* Defined by the artifact (native: every phase) or by the Luau adapter (the callbacks the script defines). Valid after `segarecomp_mod_provider`. */
 extern uint32_t segarecomp_sms_mod_phase_mask(void);
 extern int segarecomp_sms_mod_nondeterministic(void);
+/* SEG-145-T013: the declared audio rows of the granted audio capabilities (count 0 = no verified interface). */
+extern const unsigned long segarecomp_sms_mod_audio_count;
+extern const char *const segarecomp_sms_mod_audio_names[][2];
+extern const unsigned long segarecomp_sms_mod_audio_rows[][5]; /* kind, space, offset, width, value */
 #endif
 
 typedef struct Region { uint32_t offset, length; } Region;
@@ -128,6 +132,23 @@ static const char *variant_text(void) {
 #endif
 }
 
+#ifndef SEGARECOMP_SMS_MOD_SET
+static uint32_t load_audio(SmsModAudioEntry *out) {
+  uint32_t i;
+  for (i = 0U; i < segarecomp_sms_mod_audio_count && i < SMS_MOD_AUDIO_ENTRIES_MAX; ++i) {
+    out[i].mapping = segarecomp_sms_mod_audio_names[i][0];
+    out[i].name = segarecomp_sms_mod_audio_names[i][1];
+    out[i].kind = (uint32_t)segarecomp_sms_mod_audio_rows[i][0];
+    out[i].space = (uint32_t)segarecomp_sms_mod_audio_rows[i][1];
+    out[i].offset = (uint32_t)segarecomp_sms_mod_audio_rows[i][2];
+    out[i].width = (uint32_t)segarecomp_sms_mod_audio_rows[i][3];
+    out[i].value = (uint32_t)segarecomp_sms_mod_audio_rows[i][4];
+  }
+  return (uint32_t)segarecomp_sms_mod_audio_count; /* an over-long table is refused by the attach */
+}
+
+#endif
+
 static int draws(const char *capabilities) { return strstr(capabilities, "overlay.rgba") != NULL || strstr(capabilities, "present.transform") != NULL; }
 
 static int load_rows(void) {
@@ -227,6 +248,11 @@ int sms_mod_host_attach(SmsMachine *machine, SmsPad *pad, SmsVdp *vdp, SmsRender
     sms_mod_set_state(&set, &state);
   }
 #else
+  {
+    static SmsModAudioEntry audio[SMS_MOD_AUDIO_ENTRIES_MAX]; /* a built mod set serves no audio (E_SET_AUDIO_UNSUPPORTED) */
+    configs[0].audio = audio;
+    configs[0].audio_count = load_audio(audio);
+  }
   configs[0].frame_done = frame_done;
   if (sms_mod_scheduler_attach(&schedulers[0], machine, pad, vdp, &configs[0], &rejection) != 0) {
     refuse(rejection);

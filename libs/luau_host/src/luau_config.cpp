@@ -126,7 +126,7 @@ HostConfig scheduled_host_config(const mod::Manifest &manifest) { return restric
 
 namespace {
 const std::vector<std::string> kSmsScheduled = {"host.log",        "overlay.rgba",   "present.transform", "frame.work_ram", "frame.sms" "_vdp", "memory.read.z80.work_ram", "memory.read.z80.cart_ram",
-                                                "memory.write.z80.work_ram", "input.read", "input.intercept", "state.mod"};
+                                                "memory.write.z80.work_ram", "input.read", "input.intercept", "state.mod", "audio.command.send", "audio.event.read"};
 }
 
 std::optional<mod::Rejection> sms_scheduled_support(const mod::Package &package, bool native) {
@@ -143,6 +143,7 @@ std::optional<mod::Rejection> sms_scheduled_support(const mod::Package &package,
     if (p.kind != source && p.kind != "rom-edit-set" && p.kind != "guest-code" && p.kind != "guest-asm" && p.kind != "bps-image")
       return mod::Rejection{"E_LIVE_PAYLOAD", "the payload " + p.path + " (" + p.kind + ") is not used by the scheduled path; remove it or use a package without it"};
   if (m.has_hooks) return mod::Rejection{"E_HOOK_CPU_UNSUPPORTED", "function hooks have no Z80 implementation"};
+  if (auto r = mod::check_audio_interface(m)) return r;
   for (const std::string &c : m.capabilities)
     if (std::find(kSmsScheduled.begin(), kSmsScheduled.end(), c) == kSmsScheduled.end())
       return mod::Rejection{"E_LIVE_CAPABILITY", "the capability " + c + " is not supported by the Master System scheduled path"};
@@ -154,7 +155,8 @@ HostConfig sms_scheduled_host_config(const mod::Manifest &manifest) { return res
 namespace {
 // ADR 0329: what the Sega CD scheduled path serves.
 const std::vector<std::string> kScdScheduled = {"host.log", "frame.work_ram", "memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm",
-                                                "memory.write.main.work_ram", "input.read", "input.intercept", "state.mod"};
+                                                "memory.write.main.work_ram", "input.read", "input.intercept", "state.mod", "audio.command.send",
+                                                "audio.event.read"};
 }
 
 std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package) {
@@ -171,6 +173,7 @@ std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package)
   if (native && m.abi_native != 2) return mod::Rejection{"E_LIVE_ABI", "only the native ABI 2 provider is linked into a built program"};
   if (!native && m.abi_native != 0) return mod::Rejection{"E_LIVE_ABI", "a native ABI 2 provider does not run here"};
   if (m.has_hooks) return mod::Rejection{"E_HOOK_CPU_UNSUPPORTED", "function hooks have no Sega CD implementation"};
+  if (auto r = mod::check_audio_interface(m)) return r;
   for (const std::string &c : m.capabilities)
     if (std::find(kScdScheduled.begin(), kScdScheduled.end(), c) == kScdScheduled.end())
       return mod::Rejection{"E_LIVE_CAPABILITY", "the capability " + c + " is not supported by the Sega CD scheduled path"};

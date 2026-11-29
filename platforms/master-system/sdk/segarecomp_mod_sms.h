@@ -75,6 +75,12 @@ typedef struct SegaMasterSystemFeatures {
   uint32_t reserved[8];
   const SegaSmsRenderApi *render; /* minor 5: non-NULL exactly when overlay.rgba or present.transform was granted */
   const SegaSmsVdpView *vdp;      /* minor 5: non-NULL only inside render and only with frame.sms_vdp */
+  /* Appended by SEG-145-T013 (ABI minor 6; declare abi.minor = 6 and required_minor = 6, and read it only when `size` covers it). Non-NULL exactly when audio.command.send or audio.event.read was granted. */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 6)
+  const void *e_abi_minor_6_required_audio;
+#else
+  const SegaModAudioApi *audio;
+#endif
 } SegaMasterSystemFeatures;
 
 #endif /* SEGARECOMP_MOD_SMS_H */

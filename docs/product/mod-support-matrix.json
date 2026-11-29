@@ -556,10 +556,14 @@
    "level": "supported-with-limitations",
    "beta_target": "supported-with-limitations",
    "evidence": [
+    "ADR 0331",
+    "docs/product/audio-mods.md",
     "docs/decisions/0325-master-system-mod-lifecycle-state-presentation-and-psg-sound-mods.md",
     "docs/architecture/modding-audio-architecture.md"
    ],
    "existing_tests": [
+    "tests/mod_audio_platforms_test.py",
+    "tests/sms_mod_scheduler_test.cpp",
     "tests/mod_sms_sound_test.py"
    ],
    "planned_owner": "SEG-145-T004"
@@ -570,10 +574,14 @@
    "level": "experimental",
    "beta_target": "experimental",
    "evidence": [
+    "ADR 0331",
+    "docs/product/audio-mods.md",
     "docs/architecture/modding-audio-architecture.md",
     "docs/decisions/0330-sega-cd-cdda-track-replacement-and-sound-data.md"
    ],
    "existing_tests": [
+    "tests/mod_audio_platforms_test.py",
+    "tests/sega_cd_mod_scheduler_test.cpp",
     "tests/mod_disc_cdda_test.py",
     "tests/mod_disc_sound_test.py"
    ],
