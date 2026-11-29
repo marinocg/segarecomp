@@ -9,7 +9,7 @@
  * The driver options (parsed only by a mod program; with `--mod-frames` the program is driven one video frame at a time exactly as the live driver does it):
  *   --mod-frames N              run until N frames are finished (frame-end has run), then report. Needs --instruction-budget as every run does. Excludes --until-tick, --slice-*, --input-script.
  *   --mod-pad F:1:MASK[,...]    the port-1 pad from frame F on (F >= 1, ascending): the mask is sampled at the barrier before frame F begins, as the live driver samples the host pad
- *   --mod-ram OFF:LEN[,...]     work-RAM regions recorded after every finished frame (the first SCD_MOD_OBSERVE_FRAMES)
+ *   --mod-ram OFF:LEN[,...]     work-RAM regions recorded after every finished frame (the first SCD_MOD_OBSERVE_FRAMES); the one option that also observes a live or ordinary run
  *   --mod-checkpoint N --mod-state-save FILE   capture at the barrier after N finished frames, verify the round trip, write the state
  *   --mod-state-load FILE       restore before running
  *   --mod-rewind N:K            capture in memory after N finished frames, run K more, restore, and continue: the rewind path of the same codec

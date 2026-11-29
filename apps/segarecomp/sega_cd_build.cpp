@@ -350,7 +350,8 @@ class Builder {
       std::vector<fs::path> all = unit_objects_;
       all.insert(all.end(), mod_runtime_objects_.begin(), mod_runtime_objects_.end());
       all.insert(all.end(), mod_objects_.begin(), mod_objects_.end());
-      all.insert(all.end(), mod_headless_objects_.begin(), mod_headless_objects_.end());
+      all.insert(all.end(), mod_codec_objects_.begin(), mod_codec_objects_.end());
+      all.insert(all.end(), mod_foundation_objects_.begin(), mod_foundation_objects_.end());
       all.insert(all.end(), z80_objects_.begin(), z80_objects_.end());
       std::error_code ec;
       fs::remove(exe, ec);
@@ -715,8 +716,9 @@ class Builder {
     worker();
     for (auto &t : pool) t.join();
     if (failure) return failure;
-    mod_headless_objects_ = codec_objects;
-    for (std::size_t i = 0; i < objects.size(); ++i) (mod_.units[i].headless_only ? mod_headless_objects_ : mod_objects_).push_back(objects[i]);
+    mod_codec_objects_ = codec_objects;
+    mod_foundation_objects_.clear();
+    for (std::size_t i = 0; i < objects.size(); ++i) (mod_.units[i].viewer_foundation ? mod_foundation_objects_ : mod_objects_).push_back(objects[i]);
     return std::nullopt;
   }
 
@@ -838,7 +840,10 @@ class Builder {
     else if (const auto f = runtime_objects(rt_objects)) return f;
     std::vector<fs::path> all(unit_objects_.begin(), unit_objects_.end() - 1);
     all.push_back(program_object);
-    if (mod_.ok) all.insert(all.end(), mod_objects_.begin(), mod_objects_.end());
+    if (mod_.ok) {   // every viewer links the codec itself; the SDL3 viewer links the shared foundation too, an injected test host does not
+      all.insert(all.end(), mod_objects_.begin(), mod_objects_.end());
+      if (host) all.insert(all.end(), mod_foundation_objects_.begin(), mod_foundation_objects_.end());
+    }
     all.insert(all.end(), rt_objects.begin(), rt_objects.end());
     all.insert(all.end(), z80_objects_.begin(), z80_objects_.end());
     all.insert(all.end(), viewer_objects.begin(), viewer_objects.end());
@@ -1284,7 +1289,7 @@ class Builder {
   std::string aot_policy_json_;   // SEG-097-T003: the last emission's machine-readable aot_policy object (status.json)
   std::vector<fs::path> unit_sources_, unit_objects_, runtime_objects_;
   segarecomp_cli::ScdModBuild mod_;   // SEG-148-T005: ok = false without --mod-package
-  std::vector<fs::path> mod_runtime_objects_, mod_objects_, mod_headless_objects_;
+  std::vector<fs::path> mod_runtime_objects_, mod_objects_, mod_codec_objects_, mod_foundation_objects_;
   gz80::Registry z80_registry_;           // SEG-114: the Z80 images discovered so far (first-activation order)
   gz80::AlternativesSummary z80_alternatives_;  // SEG-115 (ADR 0259): the alternative forms of the last emission
   std::array<std::size_t, 3> z80_alt_stats_{};  // entries with alternatives, forms added, images dropped by the per-entry bound

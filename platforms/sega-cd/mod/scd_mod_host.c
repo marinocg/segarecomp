@@ -169,7 +169,7 @@ int scd_mod_host_frame_driven(void) {
     if ((opt.have_checkpoint && opt.checkpoint > opt.frames) || (opt.have_rewind && (opt.rewind_at > opt.frames || opt.rewind_run > FRAMES_MAX - opt.rewind_at))) return -1;
     return 1;
   }
-  return opt.have_pad || opt.have_ram || opt.have_checkpoint || opt.have_rewind || opt.save_path != NULL || opt.load_path != NULL ? -1 : 0;
+  return opt.have_pad || opt.have_checkpoint || opt.have_rewind || opt.save_path != NULL || opt.load_path != NULL ? -1 : 0;
 }
 
 static void frame_done(void *context, uint64_t frame) {

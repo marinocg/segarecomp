@@ -13,7 +13,7 @@ struct ScdModUnit {
   std::filesystem::path source;
   std::vector<std::string> command;   // driver and flags, without `-c <source> -o <object>`
   std::string sha256;                 // non-empty: a staged package file, re-hashed immediately before the compile
-  bool headless_only = false;         // already part of the viewer's own link set
+  bool viewer_foundation = false;     // already part of the SDL3 viewer foundation: not added again to that link
 };
 
 struct ScdModOptions {
