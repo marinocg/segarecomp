@@ -305,11 +305,21 @@ if p.returncode == 0:
             polls[frame - 1] = mask
     script_file = tmp / "live.keys"
     script_file.write_text("\n".join(polls) + "\n")
-    live = subprocess.run([str(viewer_out / "program-viewer"), "--disc-dir", str(luau / "disc"), "--bios", str(BIOS), "--instruction-budget", BUDGET, "--mod-ram", "0xc100:10", "--report", str(tmp / "live.json")],
+    live = subprocess.run([str(viewer_out / "program-viewer"), "--disc-dir", str(luau / "disc"), "--bios", str(BIOS), "--instruction-budget", BUDGET, "--mod-ram", "0xc100:10", "--report", str(tmp / "live.json"), "--record-input", str(tmp / "recorded.txt")],
                           capture_output=True, text=True, timeout=300, env={**__import__("os").environ, "SCD_TEST_HOST_SCRIPT": str(script_file), "SCD_TEST_HOST_LOG": str(tmp / "live.log")})
     summary = [json.loads(l.split(" ", 1)[1]) for l in live.stderr.splitlines() if l.startswith("MOD_SUMMARY ")]
     cli.check(live.returncode == 0 and summary and summary[0]["ram_frames"] == derived(2, True)[:len(summary[0]["ram_frames"])] and len(summary[0]["ram_frames"]) >= LENGTH - 1 and summary[0]["write_digest"] == a["mod"]["write_digest"],
               f"the live driver plays the mod exactly as the frame driver does: rc={live.returncode} {len(summary and summary[0]['ram_frames'] or [])} {live.stderr[-400:]}")
+    # the recording of that live session holds the PHYSICAL pad; replayed headless with the same mod to the same machine time it reproduces the run, however the host slices it
+    ticks = json.loads((tmp / "live.json").read_text())["ticks"]
+    replayed = []
+    for slicing in ((), ("--slice-ticks", "7777777777"), ("--slice-seed", "1"), ("--slice-seed", "7")):
+        r = run(luau, ("--input-script", tmp / "recorded.txt", "--until-tick", ticks + 1, "--mod-ram", "0xc100:10", *slicing), tag="replayed")
+        replayed.append((r["rc"], r["report"], r["mod"] and (r["mod"]["write_digest"], r["mod"]["final_work_ram_sha256"], r["mod"]["callbacks"], r["mod"]["ram_frames"])))
+    cli.check(len(set(map(repr, replayed))) == 1, "a replay does not depend on deadline slices")
+    live_doc, replay_doc = json.loads((tmp / "live.json").read_text()), json.loads(replayed[0][1])
+    cli.check(replayed[0][0] == 11 and summary and replayed[0][2] == (summary[0]["write_digest"], summary[0]["final_work_ram_sha256"], summary[0]["callbacks"], summary[0]["ram_frames"])
+              and all(live_doc[k] == replay_doc[k] for k in ("cpus", "digests", "device_log", "result_block")), "the replayed recording is the live session, mod included")
 
 # ---------------------------------------------------------------- refusals before any program
 def check_refused(label, code, mutate=None, script=None, source="gameplay"):
