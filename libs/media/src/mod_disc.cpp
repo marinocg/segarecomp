@@ -187,6 +187,28 @@ void apply_edit(const Payload &p, const std::vector<std::uint8_t> &payload, cons
   ++plan.edits_applied;
 }
 
+// ADR 0330: a whole CD-DA track's stored program area (INDEX 01 to its last sector) replaced by exactly as many sectors of mod-owned 44.1 kHz stereo s16le samples. Nothing else of the disc is
+// addressable by this kind: not a part of a track, not its INDEX 00 data, not the CUE.
+void apply_track(const Payload &p, const std::vector<std::uint8_t> &payload, const DiscImage &disc, DiscPlan &plan) {
+  const std::string name = "\"" + p.path + "\"", which = "track " + std::to_string(p.disc_track);
+  if (p.disc_target >= disc.files().size()) fail("E_DISC_RANGE", name + " targets a CUE FILE index the disc does not have");
+  const auto t = std::find_if(disc.tracks().begin(), disc.tracks().end(), [&](const DiscTrack &x) { return x.number == p.disc_track && x.file_index == p.disc_target; });
+  if (t == disc.tracks().end()) fail("E_DISC_RANGE", name + " names " + which + ", which is not in the CUE FILE it targets");
+  if (t->type != DiscTrackType::audio) fail("E_DISC_DATA_TARGET", name + " replaces " + which + ", which is a data track; disc-track-replace replaces audio tracks only");
+  const std::uint64_t pregap_begin = t->file_offset - static_cast<std::uint64_t>(t->index0_sectors) * t->sector_size;
+  if (t->index0_sectors != 0 && p.disc_start >= pregap_begin && p.disc_start < t->file_offset) fail("E_DISC_PREGAP", name + " starts in the INDEX 00 pregap of " + which);
+  const std::uint64_t stored = static_cast<std::uint64_t>(t->sector_count) * t->sector_size;
+  if (p.disc_length != stored)
+    fail("E_DISC_TRACK_LENGTH", name + ": " + which + " has " + std::to_string(t->sector_count) + " sectors (" + std::to_string(stored) + " bytes); a replacement has exactly that length");
+  if (p.disc_start != t->file_offset) fail("E_DISC_RANGE", name + ": " + which + " begins at byte " + std::to_string(t->file_offset) + " of its file");
+  if (payload.size() != stored) fail("E_DISC_PAYLOAD_SIZE", name + ": the replacement is not exactly the size of the track");
+  if (sha256_hex(read_range(disc.files()[t->file_index], t->file_offset, stored)) != p.original_sha256)
+    fail("E_DISC_ORIGINAL_MISMATCH", name + ": the original " + which + " does not have the declared SHA-256");
+  plan.writes.push_back({t->file_index, t->file_offset, payload});
+  plan.bytes_written += stored;
+  ++plan.tracks_replaced;
+}
+
 // The metadata a data track carries about its own layout, as track-1 user-data ranges: the boot header's identification and IP/SP descriptors, and - when track 1 holds an ISO9660 volume -
 // the descriptor set, every path table and every directory extent. "No resizing, no re-layout, no metadata rewriting" (sega-cd-mod-sources.md section 4): no write may touch them. A volume
 // that announces itself but cannot be walked completely refuses the plan, because its metadata cannot be told apart from file data.
@@ -352,6 +374,21 @@ std::optional<Rejection> check_disc_payload(const Payload &p, bool has_code_cpu,
   return std::nullopt;
 }
 
+std::optional<Rejection> check_disc_track_payload(const Payload &p) {
+  const auto bad = [](std::string code, std::string message) { return std::optional<Rejection>(Rejection{std::move(code), std::move(message)}); };
+  if (p.disc_target >= 99) return bad("E_FIELD_VALUE", "target is a 0-based CUE FILE index");
+  if (p.disc_track == 0 || p.disc_track > 99) return bad("E_FIELD_VALUE", "track is a track number 1..99");
+  if (p.disc_length == 0 || p.disc_length > kMaxDiscPayloadBytes) return bad("E_PAYLOAD_CAP", "\"" + p.path + "\": a replacement track is 1 byte to 128 MiB");
+  if (p.disc_length % kDiscRawBytes != 0) return bad("E_DISC_TRACK_LENGTH", "\"" + p.path + "\": a replacement is whole 2352-byte sectors (588 stereo frames each)");
+  if (p.disc_start > kMaxDiscOffset || p.disc_start + p.disc_length > kMaxDiscOffset) return bad("E_DISC_RANGE", "\"" + p.path + "\": the range lies beyond any CD image");
+  if (!hex64(p.original_sha256)) return bad("E_FIELD_VALUE", "original_sha256 is not 64 lowercase hex digits");
+  if (p.replacement != "inline") return bad("E_FIELD_VALUE", "a disc-track-replace carries mod-owned samples inline (a delta over the original audio is not accepted)");
+  if (p.size != p.disc_length) return bad("E_DISC_PAYLOAD_SIZE", "\"" + p.path + "\": an inline replacement holds exactly `length` bytes");
+  // A package never carries a track of the user's disc: the one case the product can prove is samples equal to the declared original of the track being replaced.
+  if (p.sha256 == p.original_sha256) return bad("E_DISC_ORIGINAL_CONTENT", "\"" + p.path + "\": the replacement is the original track; a package never carries disc audio");
+  return std::nullopt;
+}
+
 std::optional<Rejection> check_bios_requirement(const Manifest &m) {
   if (m.bios_requirement == "digest") {
     if (m.bios_sha256s.empty() || m.bios_sha256s.size() > kMaxBiosDigests) return Rejection{"E_SOURCE_DIGEST", "a digest bios requirement lists 1 to 8 BIOS digests"};
@@ -373,7 +410,13 @@ std::optional<Rejection> check_disc_symbol(const Symbol &s) {
 
 std::optional<Rejection> check_disc_overlap(const Manifest &m) {
   std::vector<const Payload *> edits;
-  for (const Payload &p : m.payloads) if (p.kind == "disc-extent-edit") edits.push_back(&p);
+  std::vector<unsigned> tracks;
+  for (const Payload &p : m.payloads) {
+    if (p.kind == "disc-extent-edit") edits.push_back(&p);
+    if (p.kind != "disc-track-replace") continue;
+    if (std::find(tracks.begin(), tracks.end(), p.disc_track) != tracks.end()) return Rejection{"E_DISC_OVERLAP", "track " + std::to_string(p.disc_track) + " is replaced twice"};
+    tracks.push_back(p.disc_track);
+  }
   const auto key = [](const Payload *p) { return std::tie(p->disc_target, p->iso_file, p->disc_start); };
   std::sort(edits.begin(), edits.end(), [&](const Payload *a, const Payload *b) { return key(a) < key(b); });
   for (std::size_t i = 1; i < edits.size(); ++i) {
@@ -394,13 +437,14 @@ DiscPlan plan_disc_patch(const Manifest &m, const std::map<std::string, std::vec
     for (const Payload &p : m.payloads) {
       if (p.kind == "native-c11" || p.kind == "luau-source") { runtime = true; continue; }
       if (p.kind == "guest-asm") { guest = &p; continue; }
-      if (p.kind != "disc-extent-edit") fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on sega-cd");
+      if (!is_disc_kind(p.kind)) fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on sega-cd");
       const auto it = files.find(p.path);
       if (it == files.end()) fail("E_ARCHIVE_ENTRY", "a disc payload is missing");
-      apply_edit(p, it->second, disc, plan);
+      if (p.kind == "disc-track-replace") apply_track(p, it->second, disc, plan);
+      else apply_edit(p, it->second, disc, plan);
     }
     if (guest != nullptr) inject(m, files, disc, plan);
-    if (plan.writes.empty() && !runtime) fail("E_FIELD_MISSING", "the package has no disc-extent-edit, guest-asm, native-c11 or luau-source payload");
+    if (plan.writes.empty() && !runtime) fail("E_FIELD_MISSING", "the package has no disc-extent-edit, disc-track-replace, guest-asm, native-c11 or luau-source payload");
     for (const Metadata &protect : disc_metadata(disc))
       for (const DiscSpan &span : plan.spans)
         if (span.offset < protect.end && protect.begin < span.offset + span.length)

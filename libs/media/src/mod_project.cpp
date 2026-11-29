@@ -165,7 +165,7 @@ std::size_t source_limit(const std::string &kind) {
   if (kind == "bps-image") return kMaxImageBytes;
   if (kind == "rom-edit-set") return kMaxRomEditBytes;
   if (kind == "guest-code" || kind == "guest-asm") return kMaxGuestCodeBytes;
-  if (kind == "disc-extent-edit") return kMaxDiscPayloadBytes;
+  if (is_disc_kind(kind)) return kMaxDiscPayloadBytes;
   if (kind == "native-c11") return kMaxNativeFileBytes;
   if (kind == "luau-source") return kMaxLuauFileBytes;
   return kMaxAssetBytes;
@@ -281,6 +281,8 @@ Project build_project(const std::vector<Section> &sections, FileReader read, voi
     } else if (s.name == "source") {
       if (s.find("kind") != nullptr && s.find("kind")->text == "disc-extent-edit")
         only(s, {"kind", "path", "target", "track", "iso_file", "start", "length", "original_sha256", "replacement", "code_cpu", "load_address"});
+      else if (s.find("kind") != nullptr && s.find("kind")->text == "disc-track-replace")
+        only(s, {"kind", "path", "target", "track", "start", "length", "original_sha256", "replacement"});
       else
         only(s, {"kind", "path", "target_sha256", "edits", "cpu", "role", "asset_class", "format", "width", "height", "audio_format", "sample_rate", "channels", "frames", "loop_start", "loop_end"});
       if (++sources > kMaxPayloads) fail("E_PAYLOAD_CAP", "a project declares too many sources");
@@ -312,6 +314,15 @@ Project build_project(const std::vector<Section> &sections, FileReader read, voi
         const bool has_load = s.find("load_address") != nullptr;
         if (has_load && !hex_address(text_of(s, "load_address"), p.load_address)) fail("E_FIELD_VALUE", "load_address is a string \"0x\" followed by 1 to 8 lower-case hex digits");
         if (auto r = check_disc_payload(p, s.find("code_cpu") != nullptr, has_load, s.find("iso_file") != nullptr)) fail(r->code, r->message);
+      } else if (p.kind == "disc-track-replace") {   // ADR 0330: `start` (the byte offset of the track's INDEX 01 in its FILE) and `length` are asserted against the disc by the plan
+        p.disc_target = number_of(s, "target");
+        p.has_disc_track = true;
+        p.disc_track = number_of(s, "track");
+        p.disc_start = number_of(s, "start");
+        p.replacement = s.find("replacement") != nullptr ? text_of(s, "replacement") : "inline";
+        p.disc_length = s.find("length") != nullptr ? number_of(s, "length") : p.size;
+        p.original_sha256 = text_of(s, "original_sha256");
+        if (auto r = check_disc_track_payload(p)) fail(r->code, r->message);
       }
       project.files[p.path] = *bytes;
       m.payloads.push_back(std::move(p));

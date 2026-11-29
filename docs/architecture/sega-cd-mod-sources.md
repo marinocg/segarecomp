@@ -1,6 +1,6 @@
 # Sega CD mod sources: disc identity, BIOS requirement, payload envelope and layout rules
 
-Status: accepted contract (SEG-148-T001, ADR [0287](../decisions/0287-sega-cd-mod-sources.md)). The `disc-image` source and the `disc-extent-edit` kind are implemented (SEG-148-T002/T003, ADR [0328](../decisions/0328-sega-cd-disc-extent-edits-and-main-m68k-patching.md)), which also fixes the remaining fields of that kind; `disc-track-replace` stays reserved and fails closed (`E_PAYLOAD_KIND_RESERVED`) until the CD-DA mechanism (SEG-145-T005) lands. It amends [schema 3](segapatch-schema-3.md) only through the discriminator
+Status: accepted contract (SEG-148-T001, ADR [0287](../decisions/0287-sega-cd-mod-sources.md)). The `disc-image` source and the `disc-extent-edit` kind are implemented (SEG-148-T002/T003, ADR [0328](../decisions/0328-sega-cd-disc-extent-edits-and-main-m68k-patching.md)), which also fixes the remaining fields of that kind. `disc-track-replace` is implemented too (SEG-145-T005/T006, ADR [0330](../decisions/0330-sega-cd-cdda-track-replacement-and-sound-data.md): whole-track mod-owned samples). It amends [schema 3](segapatch-schema-3.md) only through the discriminator
 and the reserved payload kinds that schema 3 already defines. Inputs: `docs/architecture/sega-cd-machine-contract.md` sections 9a and 15, ADR 0129, ADR 0130, [adapters](mod-platform-adapters.md), [gap inventory](modding-platform-gap-inventory.md).
 
 **Ownership (explicit).** SEG-148-T001 (this document) owns **disc identity, the layout-preservation rules and the versioned disc payload envelope**. SEG-145-T005 owns the **CD-DA replacement mechanism** and fills the reserved kind `disc-track-replace` within this contract.
@@ -30,7 +30,7 @@ Dependency direction: `SEG-148-T001 -> SEG-145-T005 -> SEG-145-T006`. SEG-148-T0
 
 ## 3. Payload envelope for disc kinds
 
-Every disc payload is a schema 3 envelope: `{"kind","kind_version","path","size","sha256", ...kind fields}` with `kind` in {`disc-extent-edit` (implemented), `disc-track-replace` (reserved: parseable, rejected, `E_PAYLOAD_KIND_RESERVED`)}.
+Every disc payload is a schema 3 envelope: `{"kind","kind_version","path","size","sha256", ...kind fields}` with `kind` in {`disc-extent-edit` (implemented), `disc-track-replace` (implemented, ADR 0330)}.
 `kind_version` is exact; an unknown kind or version is rejected, never best-effort parsed. A future validated disc-specific payload is added as a **new kind or a new kind_version**; old readers reject it by class, so no breaking schema revision is required.
 
 **Minimum kind fields every disc kind MUST carry** (their remainder is owned by the kind's task):
@@ -78,4 +78,4 @@ Module and overlay admission lists (ADR 0132) are keyed by the disc identity the
 
 ## 8. Not decided here
 
-The CD-DA replacement mechanism (verified deltas versus mod-owned replacement assets versus a track-override manifest) is chosen by SEG-145-T005 within sections 3 to 5. Sub-M68K and Z80 patching of disc code is SEG-148-T013 (post-beta); main-M68K patching is SEG-148-T003.
+The CD-DA replacement mechanism was chosen by SEG-145-T005 within sections 3 to 5 (ADR [0330](../decisions/0330-sega-cd-cdda-track-replacement-and-sound-data.md)): `disc-track-replace` version 1 carries, inline, exactly the 44.1 kHz stereo s16le samples of one whole audio track (`start` = its `INDEX 01` byte offset, `length` = its sectors x 2352); it fills the envelope without changing identity, layout or cap rules. Sound data (PCM banks, driver tables) uses `disc-extent-edit`. Sub-M68K and Z80 patching of disc code is SEG-148-T013 (post-beta); main-M68K patching is SEG-148-T003.

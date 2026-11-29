@@ -48,4 +48,15 @@ std::vector<std::uint8_t> convert_pcm_u8_mono(const Wav &wav) {
   return out;
 }
 
+CddaSamples convert_cdda(const Wav &wav) {
+  CddaSamples out;
+  if (!wav.ok) { out.error = wav.error; return out; }
+  if (wav.sample_rate != 44100 || wav.channels != 2) { out.error = "CD-DA is 44100 Hz stereo 16-bit PCM; resample or remix before converting"; return out; }
+  if (wav.frames % 588U != 0) { out.error = "CD-DA is whole sectors of 588 stereo frames; pad or trim the recording to a multiple before converting"; return out; }
+  out.bytes.assign(wav.data.begin(), wav.data.end());
+  out.sectors = wav.frames / 588U;
+  out.ok = true;
+  return out;
+}
+
 }  // namespace segarecomp::mod

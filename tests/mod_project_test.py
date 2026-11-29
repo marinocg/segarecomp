@@ -230,7 +230,7 @@ kind = "luau-source"
 path = "scripts/main.luau"
 ''' % ("a" * 64, "c" * 64)
 expect_ok("a disc-image target consumes Luau runtime code (ADR 0329)", ("mod", "check", project("cd-luau", DISC, {"scripts/main.luau": LUAU})))
-expect("a disc-image target refuses a payload it cannot consume", ("mod", "check", project("cd-reserved", DISC.replace("luau-source", "disc-track-replace"), {"scripts/main.luau": LUAU})), "E_PAYLOAD_KIND_RESERVED")
+expect("a disc-image target refuses a payload it cannot consume", ("mod", "check", project("cd-reserved", DISC.replace('kind = "luau-source"', 'kind = "asset"\nasset_class = "data"\nformat = "blob"'), {"scripts/main.luau": LUAU})), "E_PAYLOAD_KIND_RESERVED")
 expect("a disc-image target needs its bios requirement", ("mod", "check", project("cd-nobios", DISC.split("[bios]")[0] + '[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n', {"scripts/main.luau": LUAU})), "E_FIELD_MISSING")
 expect("a cartridge target has no [bios]", ("mod", "check", project("cart-bios", FULL + '\n[bios]\nrequirement = "class"\nclass = "x"\n')), "E_FIELD_UNKNOWN")
 expect("a sega-cd target cannot use a cartridge-image source", ("mod", "check", project("cd-cart", DISC.split("disc_identity")[0] + 'kind = "cartridge-image"\n\n[[target.revision]]\nlabel = "r"\nsha256 = "%s"\n\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n' % SRC_SHA, {"scripts/main.luau": LUAU})), "E_SOURCE_PLATFORM")

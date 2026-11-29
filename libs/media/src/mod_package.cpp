@@ -129,13 +129,12 @@ bool known_space(const std::string &s) {
 enum class KindClass { data, luau, native };
 struct KindRow {
   std::string_view kind;
-  bool reserved;
   KindClass trust;
 };
 constexpr KindRow kKinds[] = {
-    {"bps-image", false, KindClass::data}, {"rom-edit-set", false, KindClass::data}, {"guest-code", false, KindClass::data}, {"native-c11", false, KindClass::native},
-    {"luau-source", false, KindClass::luau}, {"asset", false, KindClass::data}, {"disc-extent-edit", false, KindClass::data}, {"disc-track-replace", true, KindClass::data},
-    {"guest-asm", false, KindClass::data},
+    {"bps-image", KindClass::data}, {"rom-edit-set", KindClass::data}, {"guest-code", KindClass::data}, {"native-c11", KindClass::native},
+    {"luau-source", KindClass::luau}, {"asset", KindClass::data}, {"disc-extent-edit", KindClass::data}, {"disc-track-replace", KindClass::data},
+    {"guest-asm", KindClass::data},
 };
 
 const KindRow *find_kind(const std::string &kind) {
@@ -172,12 +171,11 @@ Payload parse_payload(const Value &v, const std::string &platform) {
   if (!hex64(p.sha256)) fail("E_FIELD_VALUE", "a payload sha256 is not 64 lowercase hex digits");
   if (version != 1) fail("E_PAYLOAD_VERSION_UNKNOWN", "the payload kind \"" + p.kind + "\" has no version " + std::to_string(version));
   p.kind_version = 1;
-  if (row->reserved) fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is reserved and not implemented");
   const bool cartridge_only = p.kind == "bps-image" || p.kind == "rom-edit-set" || p.kind == "guest-code";
   if (cartridge_only && platform == "sega-cd") fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" does not exist on sega-cd");
-  if (p.kind == "disc-extent-edit" && platform != "sega-cd") fail("E_PAYLOAD_PLATFORM", "the payload kind \"disc-extent-edit\" exists only on sega-cd");
+  if (is_disc_kind(p.kind) && platform != "sega-cd") fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" exists only on sega-cd");
   // The Sega CD adapter consumes disc edits, main-M68K guest code and runtime code (native C11 or Luau, ADR 0329). A payload with no consumer is refused, never ignored (audio is SEG-145).
-  if (platform == "sega-cd" && p.kind != "disc-extent-edit" && p.kind != "guest-asm" && p.kind != "native-c11" && p.kind != "luau-source")
+  if (platform == "sega-cd" && !is_disc_kind(p.kind) && p.kind != "guest-asm" && p.kind != "native-c11" && p.kind != "luau-source")
     fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on sega-cd");
   if (p.kind == "bps-image") {
     only(v, {"kind", "kind_version", "path", "size", "sha256", "target_sha256"}, "a bps-image payload");
@@ -207,6 +205,14 @@ Payload parse_payload(const Value &v, const std::string &platform) {
     if (v.find("code_cpu") != nullptr) p.code_cpu = str(v, "code_cpu");
     if (v.find("load_address") != nullptr) p.load_address = num32(v, "load_address");
     if (auto r = check_disc_payload(p, v.find("code_cpu") != nullptr, v.find("load_address") != nullptr, v.find("iso_file") != nullptr)) fail(r->code, r->message);
+  } else if (p.kind == "disc-track-replace") {   // ADR 0287 section 3 envelope; the CD-DA mechanism is ADR 0330
+    only(v, {"kind", "kind_version", "path", "size", "sha256", "target", "track", "start", "length", "original_sha256", "replacement"}, "a disc-track-replace payload");
+    p.disc_target = num32(v, "target");
+    p.has_disc_track = true;
+    p.disc_track = num32(v, "track");
+    p.disc_start = num(v, "start"); p.disc_length = num(v, "length");
+    p.original_sha256 = str(v, "original_sha256"); p.replacement = str(v, "replacement");
+    if (auto r = check_disc_track_payload(p)) fail(r->code, r->message);
   } else if (p.kind == "native-c11" || p.kind == "luau-source") {
     only(v, {"kind", "kind_version", "path", "size", "sha256", "role"}, "a source payload");
     p.role = str(v, "role");
@@ -588,6 +594,7 @@ Manifest parse_manifest(const Value &root) {
   bool audio = false;
   for (const Payload &p : m.payloads) audio = audio || p.asset_class == "audio";
   if (audio && m.license.empty()) fail("E_FIELD_MISSING", "a package with audio assets must state its license");
+  if (has_kind(m, "disc-track-replace") && m.license.empty()) fail("E_FIELD_MISSING", "a package that replaces a CD-DA track must state the license of its audio");
 
   for (const Mapping &mp : m.mappings) {
     if (mp.kind == "command" && !has_capability(m, "audio.command.send")) fail("E_CAPABILITY_INCONSISTENT", "a command mapping needs audio.command.send");
@@ -636,6 +643,10 @@ void emit_payload(std::string &out, const Payload &p) {
     kn(out, "start", p.disc_start); kn(out, "length", p.disc_length);
     kv(out, "original_sha256", p.original_sha256); kv(out, "replacement", p.replacement);
     if (!p.code_cpu.empty()) { kv(out, "code_cpu", p.code_cpu); kn(out, "load_address", p.load_address); }
+  } else if (p.kind == "disc-track-replace") {
+    kn(out, "target", p.disc_target); kn(out, "track", p.disc_track);
+    kn(out, "start", p.disc_start); kn(out, "length", p.disc_length);
+    kv(out, "original_sha256", p.original_sha256); kv(out, "replacement", p.replacement);
   } else {
     kv(out, "asset_class", p.asset_class);
     if (p.asset_class == "image") { kn(out, "width", p.width); kn(out, "height", p.height); kv(out, "format", p.format); }
@@ -690,7 +701,7 @@ bool only_disc_payloads(const std::vector<std::uint8_t> &manifest) {
   if (payloads == nullptr || payloads->kind != Value::Kind::array) return false;
   return std::all_of(payloads->items.begin(), payloads->items.end(), [](const Value &p) {
     const Value *kind = p.kind == Value::Kind::object ? p.find("kind") : nullptr;
-    return kind != nullptr && kind->text == "disc-extent-edit";
+    return kind != nullptr && is_disc_kind(kind->text);
   });
 }
 
@@ -904,7 +915,7 @@ std::string content_digest(const Manifest &m) {
   for (const Payload *p : sorted)
     text += "payload " + p->kind + " " + std::to_string(p->kind_version) + " " + p->path + " size " + std::to_string(p->size) + " sha256 " + p->sha256 + "\n";
   for (const Payload *p : sorted) {   // ADR 0328: these fields decide which disc bytes the build writes
-    if (p->kind != "disc-extent-edit") continue;
+    if (!is_disc_kind(p->kind)) continue;
     text += "disc " + p->path + " " + std::to_string(p->disc_target) + " " + (p->has_disc_track ? std::to_string(p->disc_track) : std::string("-")) + " " + (p->iso_file.empty() ? std::string("-") : p->iso_file) + " " +
             std::to_string(p->disc_start) + " " + std::to_string(p->disc_length) + " " + p->original_sha256 + " " + p->replacement + " " + (p->code_cpu.empty() ? std::string("-") : p->code_cpu) + " " + std::to_string(p->load_address) + "\n";
   }
@@ -959,7 +970,7 @@ Package read_package(std::span<const std::uint8_t> zip) {
     out.manifest = parse_manifest(root);
     const Manifest &m = out.manifest;
     for (const auto &e : entries) {
-      const bool disc_payload = std::any_of(m.payloads.begin(), m.payloads.end(), [&](const Payload &p) { return p.path == e.first && p.kind == "disc-extent-edit"; });
+      const bool disc_payload = std::any_of(m.payloads.begin(), m.payloads.end(), [&](const Payload &p) { return p.path == e.first && is_disc_kind(p.kind); });
       if (!disc_payload && e.second.data.size() > kMaxImageBytes) return rejected("E_ARCHIVE_SIZE", "an archive entry is larger than allowed");
     }
 
@@ -982,7 +993,7 @@ Package read_package(std::span<const std::uint8_t> zip) {
         if (auto r = check_rom_edit_set(m, it->second.data, p.edits)) fail(r->code, r->message);   // syntax, count, per-revision symbols and overlap
       }
       else if (p.kind == "guest-code" || p.kind == "guest-asm") { guest_total += n; cap(guest_total <= kMaxGuestCodeBytes); }
-      else if (p.kind == "disc-extent-edit") { disc_total += n; cap(n <= kMaxDiscPayloadBytes && disc_total <= kMaxDiscPackageBytes); }
+      else if (is_disc_kind(p.kind)) { disc_total += n; cap(n <= kMaxDiscPayloadBytes && disc_total <= kMaxDiscPackageBytes); }
       else if (p.kind == "native-c11") { native_total += n; cap(++native_n <= kMaxNativeFiles && n <= kMaxNativeFileBytes && native_total <= kMaxNativeTotalBytes); }
       else if (p.kind == "luau-source") {
         luau_total += n; cap(++luau_n <= kMaxLuauFiles && n <= kMaxLuauFileBytes && luau_total <= kMaxLuauTotalBytes);

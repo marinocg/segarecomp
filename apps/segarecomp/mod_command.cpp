@@ -1018,7 +1018,8 @@ int usage() {
                "       segarecomp mod diff-run <dir|package> --rom <original-image> --cc <compiler> --sdk-dir <platforms-dir> --frames <n> --budget <instructions> --timeout <seconds> [--first <frame>] [--input <pad-script>] [--ram <offset:length>]... [--code <offset:length>]... [--audio] [--aggregate] [--work <dir>]\n"
                "       segarecomp mod test <dir> --rom <original-image> --cc <compiler> --sdk-dir <platforms-dir> [--scenario <name>] [--aggregate] [--work <dir>]\n"
                "       segarecomp mod test <dir> --cue <disc.cue> --bios <bios> --cc <compiler> --sdk-dir <platforms-dir> [--scenario <name>] [--aggregate] [--work <dir>]   (sega-cd project)\n"
-               "       segarecomp mod convert-audio <file.wav> --out <file.u8>\n"
+               "       segarecomp mod convert-audio <file.wav> --out <file.u8> [--format u8-mono]\n"
+               "       segarecomp mod convert-audio <file.wav> --out <file.cdda> --format cdda   (44.1 kHz stereo s16le, whole 588-frame sectors; a disc-track-replace payload)\n"
                "       segarecomp mod apply <dir|package.segapatch> --rom <original-image> --out <edited-image>\n"
                "       segarecomp mod bps <dir|package.segapatch> --rom <original-image> --out <patch.bps>\n"
                "       segarecomp mod verify-bps <dir|package.segapatch> --rom <original-image> --bps <patch.bps>\n"
@@ -1040,6 +1041,7 @@ int segarecomp_mod_command(int argc, char **argv) {
   if (sub == "verify-disc" || sub == "disc-build" || sub == "disc-diff-run" || (sub == "apply" && std::any_of(argv + 3, argv + argc, [](const char *a) { return std::string_view(a) == "--cue"; })))
     return segarecomp_cli::run_mod_disc_command(argc, argv);
   std::string cc, platform, id, tmpl, rom_sha, approve, identity, revision;
+  std::string audio_format;   // convert-audio
   fs::path hints;
   fs::path out, sdk, rom, library, bps, cue;
   std::vector<fs::path> roms;
@@ -1059,6 +1061,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     else if (a == "--sdk-dir") { if (!value(tmp)) return usage(); sdk = tmp; }
     else if (a == "--template") { if (!value(tmpl)) return usage(); }
     else if (a == "--rom-sha256") { if (!value(rom_sha)) return usage(); }
+    else if (a == "--format") { if (!audio_format.empty() || !value(audio_format) || audio_format.empty()) return usage(); }
     else if (a == "--approve") { if (!value(approve)) return usage(); }
     else if (a == "--identity") { if (!value(identity)) return usage(); }
     else if (a == "--revision") { if (!value(revision)) return usage(); }
@@ -1086,6 +1089,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     else target = std::string(a);
   }
   if (!run.bios.empty() && sub != "test") return usage();
+  if (!audio_format.empty() && (sub != "convert-audio" || (audio_format != "u8-mono" && audio_format != "cdda"))) return usage();
   if (!cue.empty() && sub != "test" && sub != "install") return usage();
   if (sub == "api" && target.empty()) return run_api(declarations_only);
   if (run.audio && sub != "diff-run") return usage();   // the sound gate is a Vanilla-versus-Modded comparison
@@ -1195,7 +1199,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     if (!c.ok) return refuse(c.rejection);
     const mod::Manifest &m = c.reread.manifest;
     if (const auto r = mod::check_guest_admission(m, c.reread.files, kAdmit)) return refuse(*r);
-    const bool disc_only = std::all_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return p.kind == "disc-extent-edit"; });
+    const bool disc_only = std::all_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return mod::is_disc_kind(p.kind); });
     if (c.package.size() > (disc_only ? mod::kMaxDiscArchiveBytes : mod::kMaxArchiveBytes)) return refuse({"E_ARCHIVE_SIZE", "the package would exceed the archive limit"});
     bool native = false;
     for (const mod::Payload &p : m.payloads) native = native || p.kind == "native-c11";
@@ -1238,10 +1242,18 @@ int segarecomp_mod_command(int argc, char **argv) {
   if (sub == "verify-bps" && !target.empty() && roms.size() == 1 && !bps.empty()) return verify_bps_file(target, rom, bps);
   if (sub == "import-hints" && !target.empty() && !revision.empty() && !hints.empty()) return import_hints(target, revision, hints);
   if (sub == "convert-audio" && !target.empty() && !out.empty()) {
+    const bool cdda = audio_format == "cdda";
     std::vector<std::uint8_t> bytes;
-    if (!read_all(target, mod::kMaxArchiveBytes, bytes)) return refuse({"E_ARCHIVE_ENTRY", "the audio file cannot be read"});
+    if (!read_all(target, cdda ? mod::kMaxDiscPayloadBytes + 44U : mod::kMaxArchiveBytes, bytes)) return refuse({"E_ARCHIVE_ENTRY", "the audio file cannot be read"});
     const mod::Wav w = mod::parse_wav_pcm_s16le(bytes);
     if (!w.ok) return refuse({"E_FIELD_VALUE", w.error});
+    if (cdda) {   // ADR 0330: the data chunk, byte for byte; nothing is resampled, mixed, padded or trimmed
+      const mod::CddaSamples converted = mod::convert_cdda(w);
+      if (!converted.ok) return refuse({"E_FIELD_VALUE", converted.error});
+      if (!write_atomic(out, converted.bytes)) return refuse({"E_ARCHIVE_ENTRY", "the converted audio cannot be written"});
+      std::cout << "{\"ok\":true,\"target\":\"cdda\",\"sample_rate\":44100,\"frames\":" << w.frames << ",\"sectors\":" << converted.sectors << ",\"output_sha256\":\"" << sha256_hex(converted.bytes) << "\"}\n";
+      return 0;
+    }
     if (bytes.size() > mod::kMaxAssetBytes) return refuse({"E_PAYLOAD_CAP", "the audio file exceeds the asset size limit"});
     const std::vector<std::uint8_t> raw = mod::convert_pcm_u8_mono(w);
     if (!write_atomic(out, raw)) return refuse({"E_ARCHIVE_ENTRY", "the converted audio cannot be written"});

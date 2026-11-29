@@ -141,7 +141,7 @@ std::optional<mod::Rejection> open_and_plan(const fs::path &target, const fs::pa
 
 std::string plan_json(const Opened &o) {
   return "\"original_disc_identity\":\"" + o.original.identity() + "\",\"edits_applied\":" + std::to_string(o.plan.edits_applied) + ",\"blocks_injected\":" + std::to_string(o.plan.blocks_injected) +
-         ",\"bytes_written\":" + std::to_string(o.plan.bytes_written);
+         ",\"tracks_replaced\":" + std::to_string(o.plan.tracks_replaced) + ",\"bytes_written\":" + std::to_string(o.plan.bytes_written);
 }
 
 struct Options {
