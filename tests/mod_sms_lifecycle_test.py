@@ -442,7 +442,7 @@ cart = lambda access: lambda t: memory(space="z80.cart_ram", access=access)(t).r
 refused("cartridge RAM is never mod-writable", "E_MEMORY_ACCESS", "mod", "check", derived_project("m4", cart("write")))
 refused("rom_only has no cartridge RAM", "E_MEMORY_SPACE", "mod", "check", derived_project("m5", cart("read")))
 refused("undeclared capability use is rejected statically", "E_LUAU_CAPABILITY", "mod", "check", project("s1", mutate=lambda t: t.replace('"present.transform", ', "")))
-for name, call in (("sprite", 'sega.sprite.add("authored", "above_all", 0, 0, 1, 1, 0, 0, 0)'), ("audio", 'sega.audio.play_sfx("x")')):
+for name, call in (("sprite", 'sega.sprite.add("authored", "above_all", 0, 0, 1, 1, 0, 0, 0)'), ("scene", 'sega.scene("x")')):   # sega.audio is shared since SEG-145-T013
     refused(f"another platform's API ({name})", "E_LUAU_API", "mod", "check", project("s-" + name, script=f"function render(f)\n  {call}\nend\n"))
 
 
