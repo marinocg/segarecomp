@@ -37,6 +37,22 @@ extern "C" {
 #define SCD_MOD_ACCESS_READ 1U
 #define SCD_MOD_ACCESS_WRITE 2U
 
+/* SEG-145-T013 (ADR 0331): the declared audio interface of this mod, one flat row per (mapping, value). `space` is explicit and must be the writable work RAM (main.work_ram): the resolver serves no other space. */
+#define SCD_MOD_AUDIO_ENTRIES_MAX 128U
+#define SCD_MOD_AUDIO_COMMAND 1U
+#define SCD_MOD_AUDIO_EVENT 2U
+typedef struct ScdModAudioEntry {
+  const char *mapping; /* the mapping id; a command mapping is "sfx" or "music" */
+  const char *name;    /* the declared value name */
+  uint32_t kind;       /* SCD_MOD_AUDIO_COMMAND | SCD_MOD_AUDIO_EVENT */
+  uint32_t space, offset, width, value;
+} ScdModAudioEntry;
+typedef struct ScdModAudioRow {
+  char mapping[SEGA_MOD_AUDIO_NAME_BYTES];
+  char name[SEGA_MOD_AUDIO_NAME_BYTES];
+  uint32_t kind, space, offset, width, value;
+} ScdModAudioRow;
+
 typedef struct ScdModRange {
   uint32_t space, offset, length, modes; /* SegaCdSpace; offsets are inside the space */
 } ScdModRange;
@@ -59,6 +75,8 @@ typedef struct ScdModConfig {
   /* Optional observer: frame `frame` is finished (frame-end and render have run, frame-begin of the next one has not). Called whether or not the mod is enabled. It observes only. */
   void (*frame_done)(void *context, uint64_t frame);
   void *frame_done_context;
+  const ScdModAudioEntry *audio; /* the declared audio mappings (copied at attach); NULL/0 = no verified audio interface */
+  uint32_t audio_count;
 } ScdModConfig;
 
 typedef struct ScdModFault {
@@ -101,6 +119,13 @@ typedef struct ScdModScheduler {
   GenesisSha256 write_stream; /* the replay witness: every committed write since reset */
   uint64_t write_total;
   uint64_t callbacks_run;
+  /* ---- the declared audio interface (SEG-145-T013) ---- */
+  SegaModAudioApi audio_api;
+  ScdModAudioRow audio[SCD_MOD_AUDIO_ENTRIES_MAX];
+  uint32_t audio_count;
+  uint32_t audio_observed[SCD_MOD_AUDIO_ENTRIES_MAX]; /* `render`: the value each event row's location held after frame-end (copied only when audio.event.read is granted) */
+  uint8_t audio_observed_valid;
+
 } ScdModScheduler;
 
 /* The capabilities this scheduler can grant (bitset by catalogue id). */

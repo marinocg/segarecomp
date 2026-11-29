@@ -47,8 +47,8 @@ constexpr std::array<CapabilityInfo, 26> kCapabilities = {{
     {"input.intercept", 10, {E, L, E}, true},
     {"hook.function", 11, {E, U, U}, true},
     {"state.mod", 12, {E, L, E}, true},
-    {"audio.event.read", 13, {E, U, U}, true},
-    {"audio.command.send", 14, {E, U, U}, true},
+    {"audio.event.read", 13, {E, E, E}, true},
+    {"audio.command.send", 14, {E, E, E}, true},
     {"audio.host.play", 15, {U, U, U}, false},
     {"present.transform", 16, {U, L, U}, true},   // ADR 0325: presentation-only palette mapping and picture offset
 }};

@@ -256,7 +256,7 @@ path = "scripts/main.luau"
 REV = f'\n[[target.revision]]\nlabel = "rev-a"\nsha256 = "{SRC_SHA}"\n%s'
 sms_rev = REV % 'mapper = "sega"\n'
 gen_rev = REV % ""
-for platform, rev, cap in (("master-system", sms_rev, "frame.vdp"), ("master-system", sms_rev, "hook.function"), ("master-system", sms_rev, "audio.command.send"), ("genesis", gen_rev, "present.transform"),
+for platform, rev, cap in (("master-system", sms_rev, "frame.vdp"), ("master-system", sms_rev, "hook.function"), ("master-system", sms_rev, "audio.host.play"), ("genesis", gen_rev, "present.transform"),
                            ("genesis", gen_rev, "audio.host.play"), ("genesis", gen_rev, "frame.sms_vdp")):
     expect(f"{platform} with {cap}", ("mod", "check", project(f"cap-{platform}-{cap}", LUAU_PROJECT % (platform, rev, cap), {"scripts/main.luau": LUAU})), "E_CAPABILITY_UNSUPPORTED")
 d = '[target]\nplatform = "sega-cd"\ndisc_identity = "%s"\n\n[bios]\nrequirement = "digest"\nsha256s = ["%s"]\n' % ("b" * 64, "c" * 64)
@@ -276,9 +276,10 @@ cli.check(sorted(by) == ["genesis", "master-system", "sega-cd"], "all three adap
 cli.check(by["genesis"]["source_identity_kind"] == "cartridge-image" and by["master-system"]["source_identity_kind"] == "cartridge-image" and by["sega-cd"]["source_identity_kind"] == "disc-image", "source-identity kind per platform")
 cli.check(by["genesis"]["capabilities"]["frame.vdp"] == "supported-with-limitations" and by["genesis"]["capabilities"]["hook.function"] == "experimental" and by["master-system"]["capabilities"]["hook.function"] == "unsupported", "genesis capability levels (hook.function is experimental from SEG-138-T004)")
 SMS_SUPPORTED = {"host.log", "frame.work_ram", "frame.sms_vdp", "overlay.rgba", "memory.read.z80.work_ram", "memory.read.z80.cart_ram", "memory.write.z80.work_ram", "input.read", "input.intercept", "state.mod", "present.transform"}
-cli.check(all(v == ("supported-with-limitations" if k in SMS_SUPPORTED else "unsupported") for k, v in by["master-system"]["capabilities"].items()), "master-system supports exactly the scheduled-mod capabilities of ADR 0325")
+AUDIO = {"audio.command.send", "audio.event.read"}   # SEG-145-T013 (ADR 0331): experimental on every platform
+cli.check(all(v == ("supported-with-limitations" if k in SMS_SUPPORTED else "experimental" if k in AUDIO else "unsupported") for k, v in by["master-system"]["capabilities"].items()), "master-system supports exactly the scheduled-mod capabilities of ADR 0325 and the audio API of ADR 0331")
 SCD_SERVED = {"host.log", "frame.work_ram", "memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm", "memory.write.main.work_ram", "input.read", "input.intercept", "state.mod"}
-cli.check(all(v == ("experimental" if k in SCD_SERVED else "unsupported") for k, v in by["sega-cd"]["capabilities"].items()), "sega-cd serves exactly the experimental slice of ADR 0329")
+cli.check(all(v == ("experimental" if k in SCD_SERVED | AUDIO else "unsupported") for k, v in by["sega-cd"]["capabilities"].items()), "sega-cd serves exactly the experimental slice of ADR 0329 and the audio API of ADR 0331")
 cli.check(by["genesis"]["sdk_header"] == "segarecomp_mod_genesis.h" and by["master-system"]["sdk_header"] == "segarecomp_mod_sms.h" and by["sega-cd"]["sdk_header"] == "segarecomp_mod_scd.h", "per-platform SDK header names")
 pj = expect_ok("inspect a project reports its platform adapter", ("mod", "inspect", project("inspect-gen", LUAU_PROJECT % ("genesis", gen_rev, "frame.vdp"), {"scripts/main.luau": LUAU})))
 cli.check(pj["platform"] == "genesis" and pj["adapter"]["platform"] == "genesis" and pj["adapter"]["capabilities"]["frame.vdp"] == "supported-with-limitations", "inspect <project> carries the adapter report")

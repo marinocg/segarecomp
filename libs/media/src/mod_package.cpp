@@ -1081,13 +1081,16 @@ const Mapping *find_audio_mapping(const Manifest &m, std::string_view kind, std:
   return nullptr;
 }
 
-bool audio_mapping_servable(const Mapping &mp) {
-  return mp.space == "m68k.work_ram" && (mp.kind == "event" || (mp.kind == "command" && (mp.id == "sfx" || mp.id == "music")));
+// SEG-145-T008/T013: the one space a platform's audio mappings may name is its writable work RAM (never an audio bus, a chip or a read-only or ownership-dependent space).
+bool audio_mapping_servable(const Adapter &adapter, const Mapping &mp) {
+  return mp.space == adapter.writable_space && mp.width <= adapter_audio_width_limit(adapter) && (mp.kind == "event" || (mp.kind == "command" && (mp.id == "sfx" || mp.id == "music")));
 }
 
 bool audio_capability_servable(const Manifest &m, std::string_view capability) {
   const std::string_view kind = capability == "audio.command.send" ? "command" : capability == "audio.event.read" ? "event" : "";
-  return kind.empty() || std::any_of(m.mappings.begin(), m.mappings.end(), [&](const Mapping &mp) { return mp.kind == kind && audio_mapping_servable(mp); });
+  if (kind.empty()) return true;
+  const Adapter *adapter = find_adapter(m.platform);
+  return adapter != nullptr && std::any_of(m.mappings.begin(), m.mappings.end(), [&](const Mapping &mp) { return mp.kind == kind && audio_mapping_servable(*adapter, mp); });
 }
 
 std::optional<Rejection> check_audio_interface(const Manifest &m) {
@@ -1096,13 +1099,17 @@ std::optional<Rejection> check_audio_interface(const Manifest &m) {
   const bool send = send_required || declares(m.capabilities_optional, "audio.command.send"), read = read_required || declares(m.capabilities_optional, "audio.event.read");
   if (!send && !read) return std::nullopt;
   if (auto r = check_adapter(m)) return r;
+  const Adapter &adapter = *find_adapter(m.platform);   // check_adapter refused an unknown platform
   std::size_t rows = 0;
   for (const Mapping &mp : m.mappings) {
     if (mp.kind != "command" && mp.kind != "event") continue;
-    if (audio_mapping_servable(mp)) {
+    if (audio_mapping_servable(adapter, mp)) {
       rows += mp.values.size();
     } else if (mp.kind == "command" ? send_required : read_required) {   // an unservable mapping of an OPTIONAL capability is ignored, never emitted
-      if (mp.space != "m68k.work_ram") return Rejection{"E_AUDIO_TARGET", "the audio API serves mappings in m68k.work_ram only (mapping \"" + mp.id + "\" names " + mp.space + ")"};
+      if (mp.space != adapter.writable_space)
+        return Rejection{"E_AUDIO_TARGET", "the audio API serves mappings in " + std::string(adapter.writable_space) + " only (mapping \"" + mp.id + "\" names " + mp.space + ")"};
+      if (mp.width > adapter_audio_width_limit(adapter))
+        return Rejection{"E_AUDIO_TARGET", "a " + std::string(adapter.platform) + " audio mapping is 1 or 2 bytes wide (mapping \"" + mp.id + "\")"};
       return Rejection{"E_AUDIO_TARGET", "a command mapping of the audio API has the id \"sfx\" or \"music\", not \"" + mp.id + "\""};
     }
   }

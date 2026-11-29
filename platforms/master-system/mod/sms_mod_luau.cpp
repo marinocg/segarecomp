@@ -76,7 +76,26 @@ int vdp_byte(void *ctx, luau::VdpRegion region, std::uint32_t index, std::uint32
   return status;
 }
 
+// SEG-145-T013: the SAME SegaModAudioApi a native provider reaches through this platform's feature table; NULL when neither audio capability is granted.
+const SegaModAudioApi *audio_table(void *ctx) {
+  const auto *h = static_cast<const SegaModHost *>(ctx);
+  const auto *f = static_cast<const SegaMasterSystemFeatures *>(h->platform_features);
+  if (f == nullptr || h->platform_features_size < offsetof(SegaMasterSystemFeatures, audio) + sizeof f->audio) return nullptr;
+  return f->audio;
+}
+int audio_command(void *ctx, int op, const char *name) {
+  const SegaModAudioApi *a = audio_table(ctx);
+  if (a == nullptr) return SEGA_MOD_E_CAPABILITY;
+  return op == 0 ? a->play_sfx(name) : op == 1 ? a->play_music(name) : a->stop_music();
+}
+int audio_event(void *ctx, const char *mapping, char name_out[33]) {
+  const SegaModAudioApi *a = audio_table(ctx);
+  return a == nullptr ? SEGA_MOD_E_CAPABILITY : a->read_event(mapping, name_out);
+}
+
 void fill(luau::HostServices &services) {
+  services.audio_command = audio_command;
+  services.audio_event = audio_event;
   services.present = present;
   services.vdp_byte = vdp_byte;
 }

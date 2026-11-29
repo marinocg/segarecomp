@@ -7,6 +7,8 @@ extern "C" {   // the SDK core declares the provider entry for C: this definitio
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/luau_phase_provider.hpp"
 
+#include <segarecomp_mod_scd.h>
+
 #include <cstddef>
 #include <cstdio>
 #include <memory>
@@ -28,6 +30,28 @@ namespace {
 using namespace segarecomp;
 
 std::unique_ptr<luau::PhaseProvider> g_provider;
+
+// SEG-145-T013: the SAME SegaModAudioApi a native provider reaches through this platform's feature table; NULL when neither audio capability is granted.
+const SegaModAudioApi *audio_table(void *ctx) {
+  const auto *h = static_cast<const SegaModHost *>(ctx);
+  const auto *f = static_cast<const SegaCdFeatures *>(h->platform_features);
+  if (f == nullptr || h->platform_features_size < offsetof(SegaCdFeatures, audio) + sizeof f->audio) return nullptr;
+  return f->audio;
+}
+int audio_command(void *ctx, int op, const char *name) {
+  const SegaModAudioApi *a = audio_table(ctx);
+  if (a == nullptr) return SEGA_MOD_E_CAPABILITY;
+  return op == 0 ? a->play_sfx(name) : op == 1 ? a->play_music(name) : a->stop_music();
+}
+int audio_event(void *ctx, const char *mapping, char name_out[33]) {
+  const SegaModAudioApi *a = audio_table(ctx);
+  return a == nullptr ? SEGA_MOD_E_CAPABILITY : a->read_event(mapping, name_out);
+}
+
+void fill(luau::HostServices &services) {
+  services.audio_command = audio_command;
+  services.audio_event = audio_event;
+}
 
 std::unique_ptr<luau::PhaseProvider> open_script() {
   const std::span<const std::uint8_t> stored(segarecomp_luau_artifact, static_cast<std::size_t>(segarecomp_luau_artifact_size));
@@ -51,6 +75,7 @@ std::unique_ptr<luau::PhaseProvider> open_script() {
   std::string error;
   std::unique_ptr<luau::PhaseProvider> provider = luau::PhaseProvider::create(segarecomp_scd_mod_identity, loaded.compiled, limits, host, scd_mod_fault_current, error);
   if (provider == nullptr) std::fprintf(stderr, "MOD_REFUSED {\"class\":\"E_VM_CREATE\"}\n");
+  else provider->set_service_fill(fill);
   return provider;
 }
 

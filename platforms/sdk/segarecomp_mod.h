@@ -14,7 +14,7 @@
 #include <stdint.h>
 
 #define SEGA_MOD_ABI_MAJOR 2U
-#define SEGA_MOD_ABI_MINOR 5U /* a host with a larger minor accepts a provider requiring a smaller or equal minor. Minor 1 (ADR 0320, SEG-152-T003): the exact-frame view and VDP helpers of the Genesis table; minor 2 (SEG-152-T007): SegaGenesisRenderApi::scenery_generic_rows; minor 3 (SEG-152-T017): SegaGenesisRenderApi::scenery_row_origin; minor 4 (SEG-145-T008): the audio API (SegaModAudioApi, SegaGenesisFeatures::audio) and the two audio status values; minor 5 (SEG-147-T004/T006): the Master System render API and VDP view (SegaMasterSystemFeatures::render, ::vdp) and the present.transform capability */
+#define SEGA_MOD_ABI_MINOR 6U /* a host with a larger minor accepts a provider requiring a smaller or equal minor. Minor 1 (ADR 0320, SEG-152-T003): the exact-frame view and VDP helpers of the Genesis table; minor 2 (SEG-152-T007): SegaGenesisRenderApi::scenery_generic_rows; minor 3 (SEG-152-T017): SegaGenesisRenderApi::scenery_row_origin; minor 4 (SEG-145-T008): the audio API (SegaModAudioApi, SegaGenesisFeatures::audio) and the two audio status values; minor 5 (SEG-147-T004/T006): the Master System render API and VDP view (SegaMasterSystemFeatures::render, ::vdp) and the present.transform capability; minor 6 (SEG-145-T013): the audio API on the Master System and Sega CD (SegaMasterSystemFeatures::audio, SegaCdFeatures::audio) */
 
 #if defined(SEGA_MOD_TARGET_ABI_MAJOR) && (SEGA_MOD_TARGET_ABI_MAJOR != SEGA_MOD_ABI_MAJOR)
 #error "E_ABI_HEADER_MISMATCH: the manifest abi.native differs from SEGA_MOD_ABI_MAJOR of this header"
@@ -82,7 +82,7 @@ enum {
 };
 
 /* SEG-145-T008 (ABI minor 4, docs/architecture/modding-audio-architecture.md section 10): the cross-platform audio API. It knows no sound chip, driver or id: every call resolves a NAME through a mapping the
- * package declared and verified (`mappings`), or fails. A command writes the declared value into the declared work-RAM mailbox as an ordinary staged write (phases section 4): it is committed with the
+ * package declared and verified (`mappings`, in the platform's writable work RAM: m68k.work_ram, z80.work_ram or main.work_ram), or fails. A command writes the declared value into the declared work-RAM mailbox as an ordinary staged write (phases section 4): it is committed with the
  * callback, takes no guest time, counts against the write budget and enters the replay witness; the mailbox holds one value (the SDK never queues, retries or acknowledges). Channels:
  *   play_sfx(name)    a value `name` of the command mapping with id "sfx"        (audio.command.send)
  *   play_music(name)  a value `name` of the command mapping with id "music"      (audio.command.send)

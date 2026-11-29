@@ -2724,6 +2724,17 @@ add_test(NAME sms_mod_scheduler_tests COMMAND sms_mod_scheduler_tests)
 set_tests_properties(sms_mod_scheduler_tests PROPERTIES TIMEOUT 300)
 set_property(TEST sms_mod_scheduler_tests APPEND PROPERTY LABELS full fast)
 
+# SEG-145-T013 / T012 (ADR 0331): the audio API on the Master System and Sega CD in real generated-native programs of synthetic fixtures (deterministic PCM, Luau == C11, replay and states, fail-closed
+# refusals). Generated-native builds: CI full tier and --focus.
+foreach(_platform genesis master-system sega-cd)
+  string(REPLACE "-" "_" _suffix ${_platform})
+  add_test(NAME mod_audio_platforms_${_suffix}_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_audio_platforms_test.py $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR}/platforms
+    ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} ${_platform})
+  set_property(TEST mod_audio_platforms_${_suffix}_test APPEND PROPERTY LABELS full)
+  set_property(TEST mod_audio_platforms_${_suffix}_test PROPERTY TIMEOUT 1500)
+  set_property(TEST mod_audio_platforms_${_suffix}_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+endforeach()
+
 add_executable(mod_platform_conformance_tests mod_platform_conformance_test.cpp mod_platform_conformance_sms_cpu.c ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c
   ${PROJECT_SOURCE_DIR}/platforms/sega-cd/viewer/scd_snapshot.c)
 target_include_directories(mod_platform_conformance_tests PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/viewer)

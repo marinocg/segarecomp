@@ -23,4 +23,4 @@ segarecomp mod pack  . --out /tmp/sound.segapatch --rom /tmp/sound.sms
 The headless program writes `audio.pcm` (s16le mono, 44,100 Hz) and `audio.sha256` with `--artifacts <dir>`; run it with `--frames <n>` as the bound. Compare the Vanilla and modded digests.
 
 **The YM2413 FM unit is unsupported hardware**: it is not modelled and ports `$F0-$F2` do not behave as an FM unit, so a game's FM probe finds none and uses its PSG path
-([audio architecture](../../../../../docs/architecture/modding-audio-architecture.md) section 7). There is no PCM sample channel adapter and no audio-command mapping on this platform yet.
+([audio architecture](../../../../../docs/architecture/modding-audio-architecture.md) section 7). There is no PCM sample channel adapter. To trigger a game's own sounds from a script or C11 through declared mappings, see the [audio-API example](../audio-api/README.md).

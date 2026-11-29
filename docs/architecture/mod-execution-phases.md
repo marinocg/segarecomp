@@ -142,7 +142,7 @@ Equivalent spikes gate SEG-147-T003 (Z80) and SEG-148-T004 (Sega CD); no functio
 
 ## 9. What this contract does not define
 
-Scheduler implementation, hook plumbing beyond the generated-native M68K path, a universal CPU interception API, multi-mod ordering and ownership (SEG-141), audio events and commands (the Genesis audio API follows these phases: [modding-audio-architecture.md](modding-audio-architecture.md) sections 5 and 10).
+Scheduler implementation, hook plumbing beyond the generated-native M68K path, a universal CPU interception API, multi-mod ordering and ownership (SEG-141), audio events and commands (the audio API of all three platforms follows these phases: [modding-audio-architecture.md](modding-audio-architecture.md) sections 5 and 10).
 
 ## Several mods
 

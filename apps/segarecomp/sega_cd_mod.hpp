@@ -3,6 +3,8 @@
 // SEG-148-T005/T006 (ADR 0329): `sega-cd build --mod-package`: everything between a verified package and the compile units of the mod layer. The fixed-point build passes never see any of it (they describe
 // the guest alone); only the final headless and viewer programs link the result.
 
+#include "segarecomp/mod.hpp"
+
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -36,5 +38,9 @@ struct ScdModBuild {
 };
 
 [[nodiscard]] ScdModBuild prepare_scd_mod(const ScdModOptions &options);
+
+// SEG-145-T013: the C constants of the declared audio interface of a Master System or Sega CD artifact (`<prefix>_audio_count`, `_audio_names`, `_audio_rows`: kind 1 command / 2 event, space, offset,
+// width, value): only the servable mappings of the granted audio capabilities. `space` is the platform's SDK id of its writable work RAM.
+[[nodiscard]] std::string scheduled_audio_rows(const segarecomp::mod::Manifest &manifest, const std::vector<std::string> &granted, const std::string &prefix, unsigned space);
 
 }  // namespace segarecomp_cli

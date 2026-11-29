@@ -99,4 +99,4 @@ Declare `audio.command.send` for commands (and `audio.event.read` for events), `
 
 ## Limits
 
-Genesis only (Master System and Sega CD bindings are later work). Verified on the synthetic fixture: no claim is made about any commercial game's sound data, mailbox or driver. The headless comparison window is at most 64 frames.
+This page's original-hardware workflow and `mod diff-run --audio` are Genesis only; the audio API also exists on the Master System and Sega CD ([audio mods](audio-mods.md)). Verified on the synthetic fixture: no claim is made about any commercial game's sound data, mailbox or driver. The headless comparison window is at most 64 frames.

@@ -3,6 +3,7 @@
 #include "sega_cd_mod_rig.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <map>
 
@@ -374,9 +375,112 @@ void attach_refusals() {
   check(refusal([](Rig &r) { r.config.ranges = writable_word; r.config.range_count = 1U; }) == "E_RANGE_DECLARATION", "a writable word-RAM range");
 }
 
+// SEG-145-T013 (ADR 0331): the Sega CD audio resolver (main work RAM only, big-endian, aligned). Hand-derived values; the rows are invented.
+constexpr uint64_t kSend = cap(SEGA_MOD_CAP_AUDIO_COMMAND_SEND), kEvent = cap(SEGA_MOD_CAP_AUDIO_EVENT_READ);
+const ScdModAudioEntry kAudio[] = {{"sfx", "hit", SCD_MOD_AUDIO_COMMAND, SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x40U, 2U, 0x1234U}, {"seen", "hit", SCD_MOD_AUDIO_EVENT, SEGA_SCD_SPACE_MAIN_WORK_RAM, 0x40U, 2U, 0x1234U}};
+
+void audio_resolver() {
+  const auto configure = [](Rig &r, const ScdModAudioEntry *rows, uint32_t count) {
+    r.config.required[0] = kSend | kEvent | cap(SEGA_MOD_CAP_STATE_MOD);
+    r.config.memory_spaces_read = r.config.memory_spaces_write = 0U;
+    r.config.range_count = 0U;   // an audio-only mod declares no memory range
+    r.config.audio = rows;
+    r.config.audio_count = count;
+  };
+  {
+    Rig r;
+    check(r.prepare(), "audio: init");
+    configure(r, kAudio, 2U);
+    std::string live, render;
+    int command = -1;
+    r.mod.every = [&](const SegaModHost *h) {
+      const SegaModAudioApi *a = static_cast<const SegaCdFeatures *>(h->platform_features)->audio;
+      char name[SEGA_MOD_AUDIO_NAME_BYTES];
+      if (h->frame != 1U) return;
+      if (h->phase == SEGA_MOD_PHASE_FRAME_END) {
+        command = a->play_sfx("hit");
+        (void)a->read_event("seen", name);
+        live = name;
+      }
+      if (h->phase == SEGA_MOD_PHASE_RENDER) {
+        (void)a->read_event("seen", name);
+        render = name;
+      }
+    };
+    check(r.attach(), "audio: a declared interface attaches: " + r.rejection);
+    check(r.machine.run_to_barrier(3U), "audio: run");
+    check(command == SEGA_MOD_OK && r.m().work_ram[0x40] == 0x12 && r.m().work_ram[0x41] == 0x34, "audio: a command is a big-endian write of the declared value");
+    check(live == "hit" && render == "hit" && r.fault().empty(), "audio: the event level sees the staged command at frame-end and the copy in render: '" + live + "' '" + render + "' " + r.fault());
+  }
+  {   // a command staged by a callback that then faults (same callback) is discarded with it
+    Rig r, control;
+    check(r.prepare() && control.prepare(), "audio: fault rigs init");
+    configure(r, kAudio, 2U);
+    configure(control, kAudio, 2U);
+    int command = -1;
+    r.mod.every = [&](const SegaModHost *h) {
+      if (h->phase != SEGA_MOD_PHASE_FRAME_END || h->frame != 1U) return;
+      const SegaModAudioApi *a = static_cast<const SegaCdFeatures *>(h->platform_features)->audio;
+      command = a->play_sfx("hit");
+      (void)a->play_sfx("miss");   // not a declared value
+    };
+    check(r.attach() && control.attach(), "audio: fault rigs attach " + r.rejection + control.rejection);
+    check(r.machine.run_to_barrier(3U) && control.machine.run_to_barrier(3U), "audio: fault rigs run");
+    check(command == SEGA_MOD_OK && r.fault() == "audio-name", "audio: the first command was staged and the same callback then faulted: " + r.fault());
+    check(r.m().work_ram[0x40] == 0U && r.m().work_ram[0x41] == 0U, "audio: a faulted callback leaves the mailbox unchanged");
+    uint8_t faulted[32], none[32];
+    scd_mod_write_log_digest(r.sched.get(), faulted);
+    scd_mod_write_log_digest(control.sched.get(), none);
+    check(r.sched->write_total == 0U && std::memcmp(faulted, none, 32U) == 0, "audio: no staged command enters the committed-write witness");
+  }
+  for (const bool stateful : {false, true}) {   // an audio-command-only mod: no state without state.mod (the stateful twin is the control: the same barrier captures)
+    Rig r;
+    check(r.prepare(), "audio: state init");
+    configure(r, kAudio, 1U);
+    r.config.required[0] = kSend | (stateful ? cap(SEGA_MOD_CAP_STATE_MOD) : 0U);
+    r.config.state_schema = stateful ? 1U : 0U;
+    check(r.attach(), "audio: command-only attach " + r.rejection);
+    check(r.machine.run_to_barrier(2U), "audio: command-only run");
+    ScdSnapshotBuffer b{nullptr, 0};
+    const bool captured = scd_snapshot_capture(&r.m(), nullptr, &b) == SCD_SNAPSHOT_OK;
+    const bool unavailable = r.sched->state_codec.unavailable(r.sched->state_codec.context) != nullptr;
+    check(captured == stateful && unavailable != stateful,
+          stateful ? "audio: with state.mod the command-only mod captures a state" : "audio: a command-sending mod without state.mod never produces a state");
+    scd_snapshot_buffer_free(&b);
+  }
+  const auto refusal = [&](const std::function<void(ScdModAudioEntry *)> &mutate, uint32_t count = 2U) {
+    ScdModAudioEntry rows[2] = {kAudio[0], kAudio[1]};
+    mutate(rows);
+    Rig r;
+    if (!r.prepare()) return std::string("init");
+    configure(r, rows, count);
+    return r.attach() ? std::string("accepted") : r.rejection;
+  };
+  for (const uint32_t space : {static_cast<uint32_t>(SEGA_SCD_SPACE_MAIN_WORD_RAM), static_cast<uint32_t>(SEGA_SCD_SPACE_SUB_PRG_RAM), static_cast<uint32_t>(SEGA_SCD_SPACE_GATE_COMM), 0U})
+    check(refusal([space](ScdModAudioEntry *a) { a[0].space = space; }) == "E_AUDIO_MAPPING", "audio: only main work RAM is served (space-explicit)");
+  check(refusal([](ScdModAudioEntry *a) { a[0].offset = 0x41U; }) == "E_AUDIO_MAPPING", "audio: a misaligned word");
+  check(refusal([](ScdModAudioEntry *a) { a[0].offset = 0xFFFFU; }) == "E_AUDIO_MAPPING", "audio: outside work RAM");
+  check(refusal([](ScdModAudioEntry *a) { a[0].mapping = "voice"; }) == "E_AUDIO_MAPPING", "audio: a command channel is sfx or music");
+  check(refusal([](ScdModAudioEntry *) {}, 1U) == "E_AUDIO_TARGET", "audio: a required capability without a mapping of its kind");
+  {
+    Rig a, b;
+    ScdModAudioEntry other[2] = {kAudio[0], kAudio[1]};
+    other[0].value = 0x1235U;
+    check(a.prepare() && b.prepare(), "audio: init");
+    configure(a, kAudio, 2U);
+    configure(b, other, 2U);
+    check(a.attach(), "audio: first attach " + a.rejection);
+    uint8_t first[32];
+    std::memcpy(first, a.sched->state_codec.compat, 32U);
+    scd_mod_scheduler_detach(a.sched.get());
+    check(b.attach() && std::memcmp(first, b.sched->state_codec.compat, 32U) != 0, "audio: the declared interface is part of the state compatibility digest");
+  }
+}
+
 }  // namespace
 
 int main() {
+  audio_resolver();
   ownership();
   rules();
   staging_and_interception();

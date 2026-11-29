@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -84,6 +85,8 @@ struct Rig {
   std::vector<SmsModRange> ranges{{SEGA_SMS_SPACE_Z80_WORK_RAM, 0x10, 4, SMS_MOD_ACCESS_READ | SMS_MOD_ACCESS_WRITE}};
   std::uint32_t version = 1;
   std::uint8_t identity_byte = 0x11;
+  std::vector<SmsModAudioEntry> audio;
+  std::uint64_t optional_caps = 0;
 
   explicit Rig(SmsMapperFamily family = SMS_MAPPER_ROM_ONLY) {
     std::memset(vdp.get(), 0, sizeof(SmsVdp));
@@ -120,6 +123,9 @@ struct Rig {
     c.provider_state = &mod;
     c.phase_mask = phases;
     c.required[0] = caps;
+    c.optional[0] = optional_caps;
+    c.audio = audio.data();
+    c.audio_count = static_cast<std::uint32_t>(audio.size());
     c.ranges = ranges.data();
     c.range_count = (caps & (cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE))) != 0 ? static_cast<std::uint32_t>(ranges.size()) : 0U;
     c.state_schema = stateful ? 1U : 0U;
@@ -358,9 +364,101 @@ void test_render_is_transactional() {
         "a render that tries to mutate guest memory faults deterministically: no write, and nothing it drew is presented");
 }
 
+// SEG-145-T013 (ADR 0331): the Master System audio resolver. Hand-derived values; the rows are invented.
+constexpr std::uint64_t kSend = cap(SEGA_MOD_CAP_AUDIO_COMMAND_SEND), kEvent = cap(SEGA_MOD_CAP_AUDIO_EVENT_READ);
+constexpr std::uint32_t kWram = SEGA_SMS_SPACE_Z80_WORK_RAM;
+const std::vector<SmsModAudioEntry> kAudio = {{"sfx", "hit", SMS_MOD_AUDIO_COMMAND, kWram, 0x40, 2, 0x1234}, {"seen", "hit", SMS_MOD_AUDIO_EVENT, kWram, 0x40, 2, 0x1234}};
+struct AudioSeen { int command = -1; std::string live, render; } g_audio;
+const SegaModAudioApi *audio_table(const SegaModHost *h) { return static_cast<const SegaMasterSystemFeatures *>(h->platform_features)->audio; }
+void audio_script(Mod &, const SegaModHost *h) {
+  char name[SEGA_MOD_AUDIO_NAME_BYTES];
+  if (h->frame != 1) return;
+  if (h->phase == SEGA_MOD_PHASE_FRAME_END) {
+    g_audio.command = audio_table(h)->play_sfx("hit");
+    (void)audio_table(h)->read_event("seen", name);   // sees this callback's own staged command
+    g_audio.live = name;
+  }
+  if (h->phase == SEGA_MOD_PHASE_RENDER) {
+    (void)audio_table(h)->read_event("seen", name);   // the copy taken after frame-end
+    g_audio.render = name;
+  }
+}
+
+// A command staged by a callback that then faults (same callback) is discarded with it.
+void audio_then_fault(Mod &, const SegaModHost *h) {
+  if (h->phase != SEGA_MOD_PHASE_FRAME_END || h->frame != 1) return;
+  g_audio.command = audio_table(h)->play_sfx("hit");
+  (void)audio_table(h)->play_sfx("miss");   // not a declared value
+}
+
+void test_audio_resolver() {
+  {
+    Rig r, control;
+    r.audio = control.audio = kAudio;
+    r.mod.extra = audio_then_fault;
+    g_audio = {};
+    check(r.attach(kSend | kEvent).empty() && control.attach(kSend | kEvent).empty(), "audio: fault rigs attach");
+    r.run(3);
+    control.run(3);
+    check(g_audio.command == SEGA_MOD_OK && r.sched->fault.faulted != 0U && std::string(r.sched->fault.cause) == "audio-name", "audio: the first command was staged and the same callback then faulted");
+    check(r.machine->mem.ram[0x40] == 0U && r.machine->mem.ram[0x41] == 0U, "audio: a faulted callback leaves the mailbox unchanged");
+    std::uint8_t faulted[32], none[32];
+    sms_mod_write_log_digest(r.sched.get(), faulted);
+    sms_mod_write_log_digest(control.sched.get(), none);
+    check(r.sched->write_total == 0U && std::memcmp(faulted, none, 32) == 0, "audio: no staged command enters the committed-write witness");
+  }
+  {
+    Rig r;
+    r.audio = kAudio;
+    r.mod.extra = audio_script;
+    g_audio = {};
+    check(r.attach(kSend | kEvent).empty(), "audio: a declared interface attaches, with no memory capability or range");
+    r.run(3);
+    check(g_audio.command == SEGA_MOD_OK && r.machine->mem.ram[0x40] == 0x34 && r.machine->mem.ram[0x41] == 0x12, "audio: a command is a little-endian write of the declared value");
+    check(g_audio.live == "hit" && g_audio.render == "hit" && r.sched->fault.faulted == 0U, "audio: the event level sees the staged command at frame-end and the copy in render");
+  }
+  const auto bad = [](const std::function<void(std::vector<SmsModAudioEntry> &)> &mutate) {
+    Rig r;
+    r.audio = kAudio;
+    mutate(r.audio);
+    return r.attach(kSend | kEvent);
+  };
+  check(bad([](auto &a) { a[0].space = SEGA_SMS_SPACE_Z80_CART_RAM; }) == "E_AUDIO_MAPPING", "audio: a row naming another space is refused (space-explicit)");
+  check(bad([](auto &a) { a[0].space = 0; }) == "E_AUDIO_MAPPING", "audio: a row without a space is refused");
+  check(bad([](auto &a) { a[0].width = 4; }) == "E_AUDIO_MAPPING", "audio: width 4 is not a Master System access");
+  check(bad([](auto &a) { a[0].offset = 0x1FFF; }) == "E_AUDIO_MAPPING", "audio: outside work RAM");
+  check(bad([](auto &a) { a[0].mapping = "voice"; }) == "E_AUDIO_MAPPING", "audio: a command channel is sfx or music");
+  check(bad([](auto &a) { a[0].value = 0x10000; }) == "E_AUDIO_MAPPING", "audio: a value wider than the mapping");
+  check(bad([](auto &a) { a.pop_back(); }) == "E_AUDIO_TARGET", "audio: a required capability without a mapping of its kind");
+  {
+    Rig r;
+    r.optional_caps = kSend | kEvent;
+    check(r.attach(cap(SEGA_MOD_CAP_HOST_LOG), bit(SEGA_MOD_PHASE_FRAME_END)).empty() && !sega_mod_is_granted(&r.sched->host, SEGA_MOD_CAP_AUDIO_COMMAND_SEND) &&
+              !sega_mod_is_granted(&r.sched->host, SEGA_MOD_CAP_AUDIO_EVENT_READ) && r.sched->features.audio == nullptr,
+          "audio: an optional capability without a mapping is not granted and there is no table");
+  }
+  {
+    Rig with, other;
+    with.audio = other.audio = kAudio;
+    other.audio[0].value = 0x1235;
+    check(with.attach(kSend | kEvent | cap(SEGA_MOD_CAP_STATE_MOD)).empty() && other.attach(kSend | kEvent | cap(SEGA_MOD_CAP_STATE_MOD)).empty(), "audio: stateful attach");
+    check(std::memcmp(with.state.compat, other.state.compat, 32) != 0, "audio: the declared interface is part of the state compatibility digest");
+  }
+  {
+    Rig r;
+    r.audio = kAudio;
+    check(r.attach(kSend | kEvent).empty(), "audio: attach without state.mod");
+    r.run(1);
+    SmsSnapshotStatus st = SMS_SNAPSHOT_OK;
+    (void)r.capture(&st);
+    check(st != SMS_SNAPSHOT_OK, "audio: a command-sending mod without state.mod never produces a state");
+  }
+}
+
 }  // namespace
 
 int main() {
+  test_audio_resolver();
   test_phases_input_and_reset();
   test_cart_ram_and_negotiation();
   test_state_and_rewind();

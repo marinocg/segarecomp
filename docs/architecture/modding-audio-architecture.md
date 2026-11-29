@@ -30,8 +30,8 @@ Classes: **A** already implemented (no task), **B** achievable via existing gues
 | Mixer, PCM artifact, delivery | **A**: [ADR 0075](../decisions/0075-genesis-audio-mixer-pcm-artifact-and-viewer-presentation.md); `tests/genesis_audio_mixer_test.py`, `tests/genesis_audio_artifact_test.py` | **A**: viewer audio (ADR 0070) | **A**: CD-DA, PCM and FM/PSG on one guest-time 44.1 kHz timeline |
 | Save states / rewind | **A** (SEG-131, [ADR 0278](../decisions/0278-genesis-save-states-persistence-and-rewind.md)) | **A** (SEG-132, [ADR 0279](../decisions/0279-master-system-and-sega-cd-save-states-and-rewind.md)) | **A** (SEG-132; bound to disc and BIOS) |
 | Music/SFX/instrument/sample data edits | **B**: ROM data edits (typed edits and BPS, M03 authoring); Z80 driver edits only if statically materializable | **B** once an SMS target exists (SEG-147-T001) | **B**: data-track file/extent edits (PCM banks, driver tables; section 11) and whole CD-DA tracks |
-| Triggering sounds from scripts/native code | **A** (SEG-145-T008): declared mappings and the audio API (section 10; `tests/mod_audio_api_test.py`, `tests/genesis_mod_audio_test.cpp`) | **C**: same through the adapter (SEG-145-T013) | **C**: same (SEG-145-T013) |
-| Platform integration still missing | **D**: none for guest-native; optional host audio (SEG-145-T009/T010) | **D**: SMS patching (SEG-147) | **D**: audio-command mappings (SEG-145-T013); disc data edits and CD-DA replacement exist (section 11) |
+| Triggering sounds from scripts/native code | **A** (SEG-145-T008): declared mappings and the audio API (section 10; `tests/mod_audio_api_test.py`, `tests/genesis_mod_audio_test.cpp`) | **A** (SEG-145-T013, section 10; `tests/mod_audio_platforms_test.py`), experimental | **A** (SEG-145-T013; same test), experimental |
+| Platform integration still missing | **D**: none for guest-native; optional host audio (SEG-145-T009/T010) | **D**: none for guest-native | **D**: none for declared work-RAM mappings; disc data edits and CD-DA replacement exist (section 11) |
 | Unsupported / unverified | arbitrary driver mutation that is not statically provable | **U**: YM2413 (see section 7), universal drivers | **U**: schema 1/2 representation (16 MiB image cap, 32 MiB archive cap, Genesis-only SDK); FM/PSG correctness until SEG-115 |
 
 Hardware that is marked **A** is never a task. No row marks existing hardware as work to do; the **C** and **D** rows add integration, not devices.
@@ -69,7 +69,7 @@ Audio assets and mappings are data (trust class BPS-only/data); `audio.command.s
 
 ## 7. Master System YM2413
 
-Original-hardware PSG sound mods are implemented (SEG-145-T004, [ADR 0325](../decisions/0325-master-system-mod-lifecycle-state-presentation-and-psg-sound-mods.md) section 6; [example](../../platforms/master-system/sdk/examples/sound/README.md)); the audio-command mapping is not. The Master System YM2413 FM unit is **unsupported hardware, outside this SDK milestone**: it is not modelled by the runtime (ports `$F0-$F2` do not decode) and no task creates it. A separate capability may be defined if a verified use case appears. Audio mods on the Master System are limited to PSG and Z80 data/driver edits.
+Original-hardware PSG sound mods are implemented (SEG-145-T004, [ADR 0325](../decisions/0325-master-system-mod-lifecycle-state-presentation-and-psg-sound-mods.md) section 6; [example](../../platforms/master-system/sdk/examples/sound/README.md)), and so are declared audio-command mappings (section 10; [example](../../platforms/master-system/sdk/examples/audio-api/README.md)). The Master System YM2413 FM unit is **unsupported hardware, outside this SDK milestone**: it is not modelled by the runtime (ports `$F0-$F2` do not decode) and no task creates it. A separate capability may be defined if a verified use case appears. Audio mods on the Master System are limited to PSG and Z80 data/driver edits.
 
 ## 8. Review against schema 3 and ABI 2
 
@@ -86,7 +86,9 @@ The `audio` asset file must be a canonical 44-byte-header RIFF/WAVE PCM s16le fi
 frames are averaged across channels with floor division, then `(sample + 32768) >> 8`; the sample rate is unchanged. Genesis and Sega CD adapters provide it; Master System provides none (PSG only), so a `pcm-sample` binding there is `E_CAPABILITY_UNSUPPORTED`.
 Platform authoring adapters that produce a game's own formats remain mod-supplied; the product never interprets those formats.
 
-## 10. The audio API (implemented for Genesis, SEG-145-T008, ADR 0323)
+## 10. The audio API (Genesis: SEG-145-T008, ADR 0323; Master System and Sega CD: SEG-145-T013, ADR 0331)
+
+On the Master System and Sega CD the same table applies with their own schedulers (no hook phases) and their own writable work RAM: `z80.work_ram` (widths 1, 2; little-endian) and `main.work_ram` (big-endian); ABI minor 6 appends `audio` to their feature tables. Every `m68k.work_ram` below reads as the platform's writable work RAM. No other space is served, for events either.
 
 | Call (Luau `sega.audio.*` / C11 `SegaModAudioApi`) | Resolves through | Capability | Phases |
 |---|---|---|---|

@@ -32,6 +32,7 @@ Cases (each builds its own image and disc):
   static_xor    the same producer with an XOR byte-transform loop (the key is an immediate of the code), static_add: an add-constant transform, static_sub: subtract
   relocated_staged  the fragment is copied through a data register (read and write are different instructions): equal bytes, no causal read
   decoded_corrupt   one byte of the encoded payload is flipped on the disc (the producer is intact, its input is not)
+  mod_audio    SEG-145-T013 (ADR 0331): a per-frame game with its own PSG driver on the main processor and work-RAM sound mailboxes, the target of the audio-API example mod
   jump_unwritten    the sub jumps into PRG RAM nothing ever wrote (no producer at all)
   mod_game     SEG-148-T012 (ADR 0329): a per-frame game on the main processor (disc-resident module, VB polling, port-1 pad, a step word from a disc data block), the target of the example mod
   main_patch   SEG-148-T003 (ADR 0328): the disc-patching target. The sub loads a MAIN module (blocks 40-41, Word RAM offset 0), a data block (60, offset $4000) and a SUB module (50, offset
@@ -71,7 +72,7 @@ FIRST_MODULE_LBA = 40
 BLOB_AT = 0x1000
 CASES = ("direct", "siblings", "duplicates", "overlay", "late_flip", "generated", "transformed", "undelivered",
          "relocated", "relocated_short", "relocated_patched", "relocated_duplicate",
-         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "sound_banks")
+         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks")
 IP_ROM = 0x3800              # SEG-112: the IP's copy in the fixture BIOS ROM (the real BIOS reads it from the disc's system area)
 IP_FRAG_AT = 0x100           # the fragment's offset inside the IP image
 PRODUCED_LEN = 64
@@ -210,6 +211,83 @@ def game_module():
     m.rts()
     code = m.assemble()
     rng = random.Random(57)
+    return bytes(code + bytes(rng.randrange(1, 256) for _ in range(4096 - len(code))))
+
+
+# SEG-145-T013: the game of the Sega CD audio-API example (`mod_audio`): the same frame loop shape, with the game's OWN tiny sound driver on the main processor. Its interface is three work-RAM bytes:
+#   SOUND_SFX, SOUND_MUSIC   command mailboxes, 0 = none; the driver forwards one command per mailbox and frame and clears it
+#   SOUND_ACCEPTED           the last command the driver forwarded (an observable level)
+# Values: 1 theme, 2 alternative theme, 127 stop the music (music mailbox); 3, 4, 5 effects (effect mailbox). Music is PSG square channel 0, effects square channel 1 for 8 frames. Invented values only.
+SOUND_SFX, SOUND_MUSIC, SOUND_ACCEPTED = 0xFFC110, 0xFFC111, 0xFFC112
+PSG_PORT = 0xC00011
+SOUND_STOP, SFX_FRAMES = 127, 8
+
+
+def audio_game_module():
+    m = F.Asm(WORD_RAM_MAIN)
+
+    def psg(value):
+        m.move("b", F.imm(value), F.absl(PSG_PORT))
+
+    def tone(latch):                                                  # D0 = command value: period low nibble = value, high bits = 8 + value
+        m.move("b", F.d(0), F.d(1))
+        m.immop("or", "b", latch, F.d(1))
+        m.move("b", F.d(1), F.absl(PSG_PORT))
+        m.move("b", F.d(0), F.d(1))
+        m.immop("add", "b", 8, F.d(1))
+        m.move("b", F.d(1), F.absl(PSG_PORT))
+
+    m.move("w", F.imm(0x8144), F.absl(VDP_CTRL_PORT))
+    m.move("b", F.imm(0x40), F.absl(PAD1_CTRL))
+    m.move("b", F.imm(0x40), F.absl(PAD1_DATA))
+    for value in (0x9F, 0xBF, 0xDF, 0xFF):                            # all four channels silent
+        psg(value)
+    for cell in (SOUND_SFX, SOUND_ACCEPTED):
+        m.clr("b", F.absl(cell))
+    m.move("b", F.imm(1), F.absl(SOUND_MUSIC))                        # the game starts its own theme through the same mailbox
+    m.moveq(0, 5)                                                     # D5 = frames left of the running effect
+    m.move("w", F.imm(GAME_LENGTH - 1), F.d(6))
+    m.label("frame")
+    m.label("blank_over")
+    m.move("w", F.absl(VDP_CTRL_PORT), F.d(0))
+    m.btst(3, F.d(0))
+    m.bcc("ne", "blank_over")
+    m.label("blank")
+    m.move("w", F.absl(VDP_CTRL_PORT), F.d(0))
+    m.btst(3, F.d(0))
+    m.bcc("eq", "blank")
+    m.move("b", F.absl(SOUND_MUSIC), F.d(0))
+    m.tst("b", F.d(0))
+    m.bcc("eq", "no_music")
+    m.clr("b", F.absl(SOUND_MUSIC))
+    m.move("b", F.d(0), F.absl(SOUND_ACCEPTED))
+    m.immop("cmp", "b", SOUND_STOP, F.d(0))
+    m.bcc("ne", "play_music")
+    psg(0x9F)
+    m.bra("no_music")
+    m.label("play_music")
+    tone(0x80)
+    psg(0x92)
+    m.label("no_music")
+    m.tst("w", F.d(5))
+    m.bcc("eq", "sfx_idle")
+    m.quick("sub", "w", 1, F.d(5))
+    m.bcc("ne", "sfx_idle")
+    psg(0xBF)
+    m.label("sfx_idle")
+    m.move("b", F.absl(SOUND_SFX), F.d(0))
+    m.tst("b", F.d(0))
+    m.bcc("eq", "no_sfx")
+    m.clr("b", F.absl(SOUND_SFX))
+    m.move("b", F.d(0), F.absl(SOUND_ACCEPTED))
+    tone(0xA0)
+    psg(0xB1)
+    m.moveq(SFX_FRAMES, 5)
+    m.label("no_sfx")
+    m.dbra(6, "frame")
+    m.rts()
+    code = m.assemble()
+    rng = random.Random(63)
     return bytes(code + bytes(rng.randrange(1, 256) for _ in range(4096 - len(code))))
 
 
@@ -671,6 +749,13 @@ def plan(case):
                          "speed_cell": GAME_SPEED & 0xFFFF, "seen_cell": GAME_SEEN & 0xFFFF, "step_cell": GAME_STEP & 0xFFFF, "score_cell": GAME_SCORE & 0xFFFF}
         truth["markers"] = [0, 0, 0]
         truth["main_marker"] = 0xA001
+    elif case == "mod_audio":
+        put(L, audio_game_module())
+        sub.load(L, 2, 0)
+        truth["extents"] = [{"processor": "main", "offset": L * 2048, "base": WORD_RAM_MAIN, "length": 4096}]
+        truth["sound_driver"] = {"sfx_cell": SOUND_SFX & 0xFFFF, "music_cell": SOUND_MUSIC & 0xFFFF, "accepted_cell": SOUND_ACCEPTED & 0xFFFF, "length": GAME_LENGTH}
+        truth["markers"] = [0, 0, 0]
+        truth["main_marker"] = 0xA001
     elif case == "sound_banks":
         bank, table = pcm_bank(), z80_table()
         sub_module = module_bytes(base + 0x2000, MARK, 0xA001, 24, 2048, 54)
@@ -744,7 +829,7 @@ def build(case, out):
     for v in range(2, 64):
         struct.pack_into(">I", rom, 4 * v, FAULT)
     rom[0x100:0x120] = b"SEGA BIOS-IMAGE LOADER FIXTURE  "
-    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
+    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game", "mod_audio"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
     rom[MAIN:MAIN + len(main)] = main
     fault = F.Asm(FAULT)
     fault.move("w", F.imm(0xDEAD), F.absl(RESULT + 0xF0))

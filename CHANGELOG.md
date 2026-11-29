@@ -7,6 +7,10 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 > Draft for the next release. The version number and the publication are the operator's decision; nothing here has been tagged or published.
 
+### Audio API on the Master System and Sega CD, experimental (ADR 0331)
+
+* Developer preview: Luau and native C11 (ABI 2 minor 6) mods can ask a Master System or Sega CD game for its own sounds through declared work-RAM mappings, with the same calls, faults and replay behaviour as on Genesis ([audio mods](docs/product/audio-mods.md), with synthetic examples for all three platforms). A game or platform without a verified mapping is refused (`E_AUDIO_TARGET`). No raw sound-chip access, volume control, enhanced host audio or mod-set audio. Proven with synthetic fixtures only.
+
 ### Sega CD runtime mods, experimental (ADR 0329)
 
 * Developer preview: Luau and native C11 (ABI 2) mods run in Sega CD programs built with `segarecomp mod disc-build`: frame and input phases, pad interception, named memory spaces (only main work RAM is writable), mod data in save states and rewind, `mod install` / `mod test`, and a redistributable gameplay example on a synthetic disc ([guide](docs/product/sega-cd-mods.md)). Proven with synthetic fixtures only; no console BIOS or commercial game. No launcher support, hooks, overlay or mod sets.

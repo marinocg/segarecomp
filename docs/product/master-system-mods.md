@@ -9,6 +9,7 @@ Examples (`platforms/master-system/sdk/examples/`):
 * [`gameplay`](../../platforms/master-system/sdk/examples/gameplay/README.md): hold button 2 to run (Luau), with HUD, tint and an authored marker;
 * [`gameplay-native`](../../platforms/master-system/sdk/examples/gameplay-native/README.md): the identical mod in C11;
 * [`sound`](../../platforms/master-system/sdk/examples/sound/README.md): PSG data edits and a driver patch;
+* [`audio-api`](../../platforms/master-system/sdk/examples/audio-api/README.md): the game's own sounds through declared mappings (Luau and C11);
 * [`asset-replace`](../../platforms/master-system/sdk/examples/asset-replace/README.md): art, palette and text.
 
 ## Workflow
@@ -66,9 +67,9 @@ Native C11 providers include `segarecomp_mod_sms.h` only (strict C11, `<stddef.h
 ## Sound
 
 Change verified sound data and command tables with typed edits; change the driver with a `guest-asm` routine in declared free space (statically admitted; no port I/O or indirect jumps). Compare the headless
-`audio.sha256` PCM digest, or use `expect_pcm` in `tests.toml`. There is no universal Master System song format or driver, no audio-command API on this platform yet, and **the YM2413 FM unit is
+`audio.sha256` PCM digest, or use `expect_pcm` in `tests.toml`. A script or C11 provider can also ask the game for its own sounds through declared `z80.work_ram` mappings (`sega.audio.*`, experimental: [audio mods](audio-mods.md)). There is no universal Master System song format or driver, and **the YM2413 FM unit is
 unsupported**.
 
 ## Not supported
 
-Function hooks, VDP writes, raw ports, Game Gear, multiple mods, audio-command mappings, launcher installation, `mod diff-run`.
+Function hooks, VDP writes, raw ports or raw sound-chip writes, Game Gear, multiple mods outside [mod sets](mod-sets.md) (which refuse the audio API), launcher installation, `mod diff-run`.
