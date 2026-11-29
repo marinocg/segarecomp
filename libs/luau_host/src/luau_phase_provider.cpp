@@ -147,7 +147,7 @@ std::unique_ptr<PhaseProvider> PhaseProvider::create(std::string_view identity, 
   impl->table.size = sizeof(SegaModProvider);
   impl->table.abi_major = SEGA_MOD_ABI_MAJOR;
   impl->table.required_minor = 0;
-  impl->table.platform = host.platform == "master-system" ? SEGA_MOD_PLATFORM_MASTER_SYSTEM : SEGA_MOD_PLATFORM_GENESIS;
+  impl->table.platform = host.platform == "master-system" ? SEGA_MOD_PLATFORM_MASTER_SYSTEM : host.platform == "sega-cd" ? SEGA_MOD_PLATFORM_SEGA_CD : SEGA_MOD_PLATFORM_GENESIS;
   impl->table.name = "luau";
   impl->table.implementation_version = 1;
   impl->table.phase = phase_entry;

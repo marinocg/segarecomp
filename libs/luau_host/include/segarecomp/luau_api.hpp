@@ -172,6 +172,9 @@ struct HostConfig {
 // ADR 0325: the scheduled path of a generated-native Master System program (headless and played): the ONE Master System scheduler. Classes as scheduled_support / native_scheduled_support.
 [[nodiscard]] std::optional<mod::Rejection> sms_scheduled_support(const mod::Package &package, bool native);
 [[nodiscard]] HostConfig sms_scheduled_host_config(const mod::Manifest &manifest);
+// ADR 0329: the Sega CD scheduled path (`segarecomp sega-cd build --mod-package`): one Luau or one native ABI 2 runtime part, beside the package's disc edits and guest code.
+[[nodiscard]] std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package);
+[[nodiscard]] HostConfig scd_scheduled_host_config(const mod::Manifest &manifest);
 // The capabilities the package declared that this platform actually grants: required plus the supported optional ones.
 [[nodiscard]] HostConfig host_config_for(const mod::Manifest &manifest);
 

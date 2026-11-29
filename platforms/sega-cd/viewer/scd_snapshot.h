@@ -14,6 +14,9 @@
  * What is NOT serialized: host pointers and callbacks, the immutable BIOS and disc (the verified objects stay attached and their IDENTITY is bound into the file), the program
  * tables, file handles, diagnostic observers and counters, the host-only instruction allowance (a restore never extends a bounded run), and presentation-only state.
  *
+ * A program with a mod (SEG-148-T007, ADR 0329) adds one section, MODSTATE (package identity, state schema, compatibility digest and the codec's body, scd_mod_state.h), and is tied to that mod:
+ * a state without it, or of another mod or mod configuration, is refused. A program without a mod writes exactly the container it wrote before.
+ *
  * A snapshot is tied to the disc identity, the BIOS image and the generated executable-image contract (materialized sub images, overlay manifest, dynamic images, processor program
  * facts, sound configuration). Rebuilding compatible code does not invalidate a state; a different image set is refused.
  *
@@ -51,7 +54,9 @@ typedef enum ScdSnapshotStatus {
   SCD_SNAPSHOT_INCOMPATIBLE,      /* another executable-image set, sound configuration or backup-RAM presence */
   SCD_SNAPSHOT_INVALID_STATE,     /* a value is outside what the device can hold */
   SCD_SNAPSHOT_IMAGE_MISSING,     /* a Z80 image the state executes is not in this program's registry */
-  SCD_SNAPSHOT_NOT_CAPTURABLE     /* a configuration or machine state whose future cannot be reproduced exactly (see scd_snapshot_refusal) */
+  SCD_SNAPSHOT_NOT_CAPTURABLE,    /* a configuration or machine state whose future cannot be reproduced exactly (see scd_snapshot_refusal) */
+  SCD_SNAPSHOT_MOD_MISMATCH,      /* E_STATE_MOD_MISMATCH: another mod, mod-state schema or mod configuration, or a mod on one side only */
+  SCD_SNAPSHOT_MOD_REJECTED       /* E_STATE_MOD_REJECTED: the mod state is damaged or the mod refuses it; the machine is unchanged */
 } ScdSnapshotStatus;
 
 const char *scd_snapshot_status_text(ScdSnapshotStatus status);

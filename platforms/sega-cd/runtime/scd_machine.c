@@ -710,6 +710,7 @@ ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline) {
     uint64_t ready_main, ready_sub, ready, device;
     uint32_t cpu;
     if (m->stop.stop_class != SCD_STOP_NONE) return SCD_RUN_STOPPED;
+    if (m->frame_hooks != NULL) m->frame_hooks->start(m->frame_hooks->context, m);
     ready_main = scd_cpu_ready(m, SCD_MAIN);
     ready_sub = scd_cpu_ready(m, SCD_SUB);
     cpu = ready_sub < ready_main ? SCD_SUB : SCD_MAIN;
@@ -718,6 +719,7 @@ ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline) {
     if (ready == UINT64_MAX && scd_machine_idle(m)) return SCD_RUN_IDLE;
     if (device != UINT64_MAX && device <= ready) {
       if (device >= deadline) return SCD_RUN_DEADLINE;
+      if (m->frame_hooks != NULL && m->bios != NULL && device >= m->vdp_onset) m->frame_hooks->onset(m->frame_hooks->context, m); /* after the deadline test: the save-state barrier is before these callbacks */
       m->now = device;
       scd_devices_advance(m, device);
       continue;

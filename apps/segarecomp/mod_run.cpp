@@ -817,9 +817,144 @@ std::optional<Refusal> parse_scenarios(const std::string &text, std::vector<Scen
   return std::nullopt;
 }
 
+// ADR 0329: `mod test` of a Sega CD project. The program is the Patched program of `mod disc-build` (this same executable, as a child); every run is bounded by the scenario's frame count, its explicit
+// instruction budget and its wall-clock timeout. A scenario's pad entries are "<frame>:1:<mask>" (port 1, Sega CD pad bits) with frames from 1 ascending; expectation entry i is main work RAM after
+// frame i. A checkpoint must save a verified state AND a fresh process that loads it must end in the identical canonical state.
+struct ScdRun {
+  std::string state, work_ram, fault;
+  std::vector<std::string> ram_frames;
+  std::uint64_t frames = 0;
+  bool faulted = false, checkpoint_ok = false, loaded_ok = false;
+};
+
+std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &disc_dir, const fs::path &bios, const Scenario &s, const std::vector<std::string> &state_args, const fs::path &log, ScdRun &out) {
+  std::vector<std::string> argv{program.string(), "--disc-dir", disc_dir.string(), "--bios", bios.string(), "--instruction-budget", std::to_string(s.budget), "--mod-frames", std::to_string(s.frames)};
+  if (!s.input.empty()) argv.insert(argv.end(), {"--mod-pad", s.input});
+  if (!s.ram.empty()) {
+    std::string regions;
+    for (const std::string &r : s.ram) regions += (regions.empty() ? "" : ",") + r;
+    argv.insert(argv.end(), {"--mod-ram", regions});
+  }
+  argv.insert(argv.end(), state_args.begin(), state_args.end());
+  fs::path report = log;
+  report += ".report.json";   // the buffered report never shares a stream with the unbuffered MOD_ lines
+  argv.insert(argv.end(), {"--report", report.string()});
+  const int rc = run_process(argv, log, {}, static_cast<unsigned>(s.timeout), nullptr, "SEGARECOMP_");
+  if (rc == kProcessTimedOut) return Refusal{"E_RUN_TIMEOUT", "the program run exceeded its " + std::to_string(s.timeout) + " second timeout"};
+  std::ifstream in(log, std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (const auto refused = line_with(text, "MOD_REFUSED")) return Refusal{"E_MOD_REFUSED", "the program refused: " + str_field(*refused, "class")};
+  // 11 = the frame driver stopped at its barrier (or the budget ran out: told apart by the frames completed); 0 = the guest ran to its end; 10 = a typed guest stop.
+  if (rc != 0 && rc != 11) return Refusal{"E_RUN_FAILED", "the program exited with status " + std::to_string(rc)};
+  const auto summary = line_with(text, "MOD_SUMMARY");
+  if (!summary || !line_with(text, "MOD_LOADED")) return Refusal{"E_RUN_FAILED", "the program did not report its mod"};
+  out.frames = num_field(*summary, "frames_completed");
+  if (out.frames < s.frames) return Refusal{"E_RUN_INCOMPLETE", "the run completed " + std::to_string(out.frames) + " of " + std::to_string(s.frames) + " frames (raise the budget or lower the frames)"};
+  out.faulted = summary->find("\"faulted\":true") != std::string::npos;
+  out.fault = str_field(*summary, "fault");
+  out.state = str_field(*summary, "state_sha256");
+  out.work_ram = str_field(*summary, "final_work_ram_sha256");
+  out.ram_frames = list_field(*summary, "ram_frames");
+  out.checkpoint_ok = str_field(*summary, "checkpoint") == "ok";
+  out.loaded_ok = str_field(*summary, "state_load") == "ok";
+  return std::nullopt;
+}
+
+int run_scd_test(const RunOptions &o) {
+  if (o.cue.empty() || o.bios.empty() || o.cc.empty() || o.sdk.empty() || !o.rom.empty()) return refuse({"E_ARGUMENT", "a Sega CD project is tested with --cue, --bios, --cc and --sdk-dir (no --rom)"});
+  std::error_code ec;
+  if (!fs::is_directory(o.target, ec)) return refuse({"E_ARGUMENT", "mod test needs a project directory (its tests.toml declares the scenarios)"});
+  const mod::Checked checked = mod::check_project(o.target);
+  if (!checked.ok) return refuse({checked.rejection.code, checked.rejection.message});
+  if (checked.reread.manifest.platform != "sega-cd") return refuse({"E_SOURCE_PLATFORM", "--cue and --bios belong to a sega-cd project"});
+  std::vector<std::uint8_t> raw;
+  if (!read_file(fs::path(o.target) / "tests.toml", raw, 262144)) return refuse({"E_TEST_SYNTAX", "the project has no readable tests.toml"});
+  std::vector<Scenario> scenarios;
+  if (const auto r = parse_scenarios(std::string(raw.begin(), raw.end()), scenarios)) return refuse(*r);
+  if (!o.scenario.empty() && std::none_of(scenarios.begin(), scenarios.end(), [&](const Scenario &s) { return s.name == o.scenario; })) return refuse({"E_TEST_SCENARIO", "no scenario is named \"" + o.scenario + "\""});
+  std::uint64_t build_budget = 0;
+  for (const Scenario &s : scenarios) {
+    if (!s.expect_frames.empty() || !s.expect_frame.empty() || !s.expect_pcm.empty()) return refuse({"E_TEST_SYNTAX", "scenario \"" + s.name + "\": a Sega CD scenario supports expect_ram_frames and expect_state"});
+    const auto regions = parse_regions(s.ram, 65536);
+    std::uint64_t bytes = 0;
+    if (regions)
+      for (const Region &r : *regions) bytes += r.length;
+    if (!regions || bytes > 256) return refuse({"E_REGION", "scenario \"" + s.name + "\": ram regions lie inside main work RAM, at most 256 bytes in total"});
+    std::istringstream pad(s.input);
+    std::uint64_t previous = 0;
+    for (std::string entry; std::getline(pad, entry, ',');) {
+      const std::size_t colon = entry.find(':');
+      const std::uint64_t frame = std::stoull(entry.substr(0, colon));
+      if (colon == std::string::npos || entry.compare(colon, 3, ":1:") != 0 || frame <= previous)
+        return refuse({"E_INPUT_SCRIPT", "scenario \"" + s.name + "\": a Sega CD pad entry is \"<frame>:1:<mask>\", frames from 1 strictly ascending (port 1 only)"});
+      previous = frame;
+    }
+    build_budget = std::max(build_budget, s.budget);
+  }
+  Workspace ws;
+  ws.dir = make_work(o, ws.keep);
+  const fs::path build = ws.dir / "disc-build", build_log = ws.dir / "disc-build.log";
+  std::vector<std::string> argv{self_exe().string(), "mod", "disc-build", o.target, "--cue", o.cue.string(), "--bios", o.bios.string(), "--out", build.string(),
+                                "--runtime-dir", fs::absolute(o.sdk, ec).lexically_normal().parent_path().string(), "--cc", o.cc, "--budget", std::to_string(build_budget), "--optimize", "0"};
+  if (argv[12].empty()) return refuse({"E_ARGUMENT", "--sdk-dir is the platforms directory of the runtime"});
+  const int rc = run_process(argv, build_log, {}, kBuildTimeoutSeconds);
+  if (rc == kProcessTimedOut) return refuse({"E_BUILD_TIMEOUT", "the disc build exceeded " + std::to_string(kBuildTimeoutSeconds) + " seconds"});
+  std::ifstream record_in(build / "disc-mod.json", std::ios::binary);
+  const std::string record((std::istreambuf_iterator<char>(record_in)), std::istreambuf_iterator<char>());
+  if (rc != 0 || record.empty()) {
+    std::ifstream log_in(build_log, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(log_in)), std::istreambuf_iterator<char>());
+    return refuse({"E_BUILD_FAILED", "the disc build failed: " + str_field(text, "class") + " " + str_field(text, "error")});
+  }
+  if (record.find("\"runtime_mod\":true") == std::string::npos) return refuse({"E_TEST_SYNTAX", "a Sega CD scenario observes the mod layer: the project needs native or Luau sources (data-only disc mods are compared with `mod disc-diff-run`)"});
+  const fs::path program = build / str_field(record, "modded_program"), disc_dir = (build / str_field(record, "patched_cue")).parent_path();
+
+  bool all = true, first = true;
+  std::string results = "[";
+  for (const Scenario &s : scenarios) {
+    if (!o.scenario.empty() && s.name != o.scenario) continue;
+    const fs::path state = ws.dir / ("state-" + s.name + ".scdstate");
+    ScdRun straight;
+    std::string failure;
+    std::vector<std::string> save;
+    if (s.checkpoint != 0) save = {"--mod-checkpoint", std::to_string(s.checkpoint), "--mod-state-save", state.string()};
+    if (const auto r = run_scd_program(program, disc_dir, o.bios, s, save, ws.dir / ("run-" + s.name + ".log"), straight)) failure = "\"class\":\"" + esc(r->code) + "\",\"message\":\"" + esc(r->message) + "\"";
+    if (failure.empty() && straight.faulted) failure = "\"field\":\"mod_fault\",\"fault\":\"" + esc(straight.fault) + "\"";
+    for (std::size_t i = 0; failure.empty() && i < s.expect_ram_frames.size(); ++i)
+      if (i >= straight.ram_frames.size() || straight.ram_frames[i] != s.expect_ram_frames[i])
+        failure = "\"field\":\"ram\",\"frame\":" + std::to_string(i) + ",\"expected\":\"" + s.expect_ram_frames[i] + "\",\"actual\":\"" + (i < straight.ram_frames.size() ? straight.ram_frames[i] : std::string()) + "\"";
+    if (failure.empty() && !s.expect_state.empty() && straight.work_ram != s.expect_state) failure = "\"field\":\"state\",\"expected\":\"" + s.expect_state + "\",\"actual\":\"" + straight.work_ram + "\"";
+    if (failure.empty() && s.checkpoint != 0) {
+      ScdRun resumed;
+      if (!straight.checkpoint_ok) failure = "\"field\":\"checkpoint\",\"status\":\"not_saved\"";
+      else if (const auto r = run_scd_program(program, disc_dir, o.bios, s, {"--mod-state-load", state.string()}, ws.dir / ("resume-" + s.name + ".log"), resumed))
+        failure = "\"class\":\"" + esc(r->code) + "\",\"message\":\"" + esc(r->message) + "\"";
+      else if (!resumed.loaded_ok || straight.state.size() != 64 || resumed.state != straight.state || resumed.work_ram != straight.work_ram)
+        failure = "\"field\":\"checkpoint\",\"status\":\"diverged_after_load\"";
+    }
+    all = all && failure.empty();
+    results += std::string(first ? "" : ",") + "{\"name\":\"" + s.name + "\",\"passed\":" + (failure.empty() ? "true" : "false") + ",\"frames\":" + std::to_string(s.frames) + ",\"budget\":" + std::to_string(s.budget) +
+               ",\"timeout_seconds\":" + std::to_string(s.timeout);
+    if (!failure.empty()) results += ",\"first_divergence\":{" + failure + "}";
+    results += ",\"observed\":{\"final_work_ram_sha256\":\"" + straight.work_ram + "\",\"state_sha256\":\"" + straight.state + "\"";
+    if (!straight.ram_frames.empty() && !o.aggregate) {
+      results += ",\"ram_frames\":[";
+      for (std::size_t i = 0; i < straight.ram_frames.size(); ++i) results += (i ? ",\"" : "\"") + straight.ram_frames[i] + "\"";
+      results += "]";
+    }
+    results += "}}";
+    first = false;
+  }
+  results += "]";
+  std::cout << "{\"ok\":" << (all ? "true" : "false") << (all ? "" : ",\"class\":\"E_TEST_FAILED\"") << ",\"command\":\"test\",\"package_identity\":\"" << checked.reread.identity
+            << "\",\"bounds\":{\"build_timeout_seconds\":" << kBuildTimeoutSeconds << "},\"scenarios\":" << results << "}\n";
+  return all ? 0 : 1;
+}
+
 }  // namespace
 
 int run_test(const RunOptions &o) {
+  if (!o.cue.empty() || !o.bios.empty()) return run_scd_test(o);
   if (const auto r = common_args(o)) return refuse(*r);
   Target t;
   if (const auto r = load_target(o.target, t)) return refuse(*r);

@@ -44,6 +44,9 @@ install(DIRECTORY ${_src}/libs/cpu/m68k/include/ DESTINATION ${_rt}/libs/cpu/m68
 # Sources only: no BIOS, disc, program or table ships (packaging/dependency_check.py refuses anything else under a sega-cd folder).
 install(DIRECTORY ${_src}/platforms/sega-cd/runtime/ DESTINATION ${_rt}/platforms/sega-cd/runtime FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
 install(DIRECTORY ${_src}/platforms/sega-cd/viewer/ DESTINATION ${_rt}/platforms/sega-cd/viewer FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
+# SEG-148 (ADR 0329): a Sega CD build with a mod also compiles the mod layer (with the Luau provider shim) against the platform's public SDK header.
+install(DIRECTORY ${_src}/platforms/sega-cd/mod/ DESTINATION ${_rt}/platforms/sega-cd/mod FILES_MATCHING PATTERN "*.c" PATTERN "*.cpp" PATTERN "*.h")
+install(DIRECTORY ${_src}/platforms/sega-cd/sdk/ DESTINATION ${_rt}/platforms/sega-cd/sdk FILES_MATCHING PATTERN "*.h")
 
 # SEG-058 (ADR 0120): the shared SDL3 viewer foundation is compiled into every game by the bundled compiler, next to the console adapter.
 install(DIRECTORY ${_src}/libs/viewer/src/ DESTINATION ${_rt}/libs/viewer/src FILES_MATCHING PATTERN "*.c" PATTERN "*.h")

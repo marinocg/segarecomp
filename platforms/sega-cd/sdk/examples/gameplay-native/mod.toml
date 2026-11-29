@@ -1,0 +1,43 @@
+[mod]
+author = "segarecomp examples"
+id = "scd-runner-example-native"
+version = "1.0.0"
+name = "Sega CD gameplay example, native C11 twin"
+license = "CC0-1.0"
+
+[target]
+platform = "sega-cd"
+disc_identity = "ec3e0826db0524bd91a033c6945eb3af77dea3f17fe55ef41522421760a701e2"
+
+# The BIOS is a requirement, never packaged. This is the project-authored test BIOS of the fixture, not a console BIOS.
+[bios]
+requirement = "digest"
+sha256s = ["2d54d11db971067a9b8cde05246b3e712dfe4fa23c816d0a884310c5dd8e5b8a"]
+
+[abi]
+native = 2
+
+[capabilities]
+required = ["frame.work_ram", "host.log", "input.intercept", "input.read", "memory.write.main.work_ram", "state.mod"]
+
+# The ONE byte the provider may write: the game's speed byte (main work RAM $FFC104). A capability alone authorizes no offset.
+[[memory]]
+space = "main.work_ram"
+offset = 49412
+length = 1
+access = "write"
+
+[state]
+schema = 1
+
+# The verified disc extent edit: the step word of the game's data block, 1 becomes 2 (the original bytes are asserted by digest).
+[[source]]
+kind = "disc-extent-edit"
+path = "disc/step.bin"
+target = 0
+start = 122880
+original_sha256 = "b413f47d13ee2fe6c845b2ee141af81de858df4ec549a58b7970bb96645bc8d2"
+
+[[source]]
+kind = "native-c11"
+path = "src/main.c"

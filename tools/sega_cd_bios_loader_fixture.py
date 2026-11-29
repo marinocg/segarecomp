@@ -33,6 +33,7 @@ Cases (each builds its own image and disc):
   relocated_staged  the fragment is copied through a data register (read and write are different instructions): equal bytes, no causal read
   decoded_corrupt   one byte of the encoded payload is flipped on the disc (the producer is intact, its input is not)
   jump_unwritten    the sub jumps into PRG RAM nothing ever wrote (no producer at all)
+  mod_game     SEG-148-T012 (ADR 0329): a per-frame game on the main processor (disc-resident module, VB polling, port-1 pad, a step word from a disc data block), the target of the example mod
   main_patch   SEG-148-T003 (ADR 0328): the disc-patching target. The sub loads a MAIN module (blocks 40-41, Word RAM offset 0), a data block (60, offset $4000) and a SUB module (50, offset
                $2000), which it runs; the main processor then runs the main module from Word RAM: it writes a marker, copies the data block's first word to the result block and passes a NOP
                sled (a patch site) before it returns. The module has a zero-filled area (an injection target).
@@ -67,7 +68,7 @@ FIRST_MODULE_LBA = 40
 BLOB_AT = 0x1000
 CASES = ("direct", "siblings", "duplicates", "overlay", "late_flip", "generated", "transformed", "undelivered",
          "relocated", "relocated_short", "relocated_patched", "relocated_duplicate",
-         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded")
+         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game")
 IP_ROM = 0x3800              # SEG-112: the IP's copy in the fixture BIOS ROM (the real BIOS reads it from the disc's system area)
 IP_FRAG_AT = 0x100           # the fragment's offset inside the IP image
 PRODUCED_LEN = 64
@@ -148,6 +149,65 @@ def main_patch_module():
     body[PATCH_FREE_AT:PATCH_FREE_AT + PATCH_FREE_LEN] = bytes(PATCH_FREE_LEN)
     assert body[PATCH_SLED_AT:PATCH_SLED_AT + 2] == b"\x4e\x71"
     return bytes(body)
+
+
+# SEG-148-T012: the per-frame game of the Sega CD example mod (`mod_game`). Work-RAM cells (offsets inside main work RAM are the low 16 bits), all big-endian:
+#   GAME_FRAMES u16   frames the game has run
+#   GAME_POSITION u16 moved by speed * step on every frame Right is held
+#   GAME_SPEED u8     1 at start; the game only reads it (a mod may write it)
+#   GAME_SEEN u8      the pad as the game read it (TH high: 1 = pressed here; bit 0 Up, 1 Down, 2 Left, 3 Right, 4 B, 5 C)
+#   GAME_STEP u16     the step the game loaded from the disc data block (the disc extent a mod edits)
+#   GAME_SCORE u16    +1 on every frame B is held
+GAME_FRAMES, GAME_POSITION, GAME_SPEED, GAME_SEEN, GAME_STEP, GAME_SCORE = 0xFFC100, 0xFFC102, 0xFFC104, 0xFFC105, 0xFFC106, 0xFFC108
+GAME_LENGTH = 240                    # frames the game runs before it returns (the run then ends idle)
+GAME_STEP_VALUE = 1
+VDP_CTRL_PORT, PAD1_DATA, PAD1_CTRL = 0xC00004, 0xA10003, 0xA10009
+
+
+def game_module():
+    m = F.Asm(WORD_RAM_MAIN)
+    m.move("w", F.imm(0x8144), F.absl(VDP_CTRL_PORT))                 # mode 5, display on: the status register's VB bit follows the video frame
+    m.move("b", F.imm(0x40), F.absl(PAD1_CTRL))                       # TH is an output ...
+    m.move("b", F.imm(0x40), F.absl(PAD1_DATA))                       # ... held high: Up, Down, Left, Right, B, C (0 = pressed)
+    for cell in (GAME_FRAMES, GAME_POSITION, GAME_SCORE):
+        m.clr("w", F.absl(cell))
+    m.move("b", F.imm(1), F.absl(GAME_SPEED))
+    m.clr("b", F.absl(GAME_SEEN))
+    m.move("w", F.absl(WORD_RAM_MAIN + 0x4000), F.absl(GAME_STEP))    # the disc data block
+    m.move("w", F.imm(GAME_LENGTH - 1), F.d(6))
+    m.label("frame")
+    m.label("blank_over")
+    m.move("w", F.absl(VDP_CTRL_PORT), F.d(0))
+    m.btst(3, F.d(0))
+    m.bcc("ne", "blank_over")
+    m.label("blank")
+    m.move("w", F.absl(VDP_CTRL_PORT), F.d(0))
+    m.btst(3, F.d(0))
+    m.bcc("eq", "blank")
+    m.moveq(0, 0)
+    m.move("b", F.absl(PAD1_DATA), F.d(0))
+    m.immop("eor", "b", 0xFF, F.d(0))                                 # 1 = pressed
+    m.immop("and", "b", 0x3F, F.d(0))
+    m.move("b", F.d(0), F.absl(GAME_SEEN))
+    m.btst(3, F.d(0))
+    m.bcc("eq", "no_right")
+    m.moveq(0, 1)
+    m.move("b", F.absl(GAME_SPEED), F.d(1))
+    m.mulu(F.absl(GAME_STEP), 1)
+    m.move("w", F.absl(GAME_POSITION), F.d(2))
+    m.alu("add", "w", F.d(1), 2)
+    m.move("w", F.d(2), F.absl(GAME_POSITION))
+    m.label("no_right")
+    m.btst(4, F.d(0))
+    m.bcc("eq", "no_score")
+    m.quick("add", "w", 1, F.absl(GAME_SCORE))
+    m.label("no_score")
+    m.quick("add", "w", 1, F.absl(GAME_FRAMES))
+    m.dbra(6, "frame")
+    m.rts()
+    code = m.assemble()
+    rng = random.Random(57)
+    return bytes(code + bytes(rng.randrange(1, 256) for _ in range(4096 - len(code))))
 
 
 def main_decoding_module(key=0x5A):
@@ -511,6 +571,17 @@ def plan(case):
                           "sub_offset": PATCH_SUB_LBA * 2048, "sub_base": base + 0x2000, "data_offset": PATCH_DATA_LBA * 2048, "data_word": PATCH_DATA_WORD, "main_mark": MAIN_MARK}
         truth["markers"] = [0xA001, 0, 0]
         truth["main_marker"] = 0xA001
+    elif case == "mod_game":
+        data = bytes([GAME_STEP_VALUE >> 8, GAME_STEP_VALUE & 0xFF]) + bytes(random.Random(58).randrange(256) for _ in range(2046))
+        put(L, game_module())
+        put(PATCH_DATA_LBA, data)
+        sub.load(L, 2, 0)
+        sub.load(PATCH_DATA_LBA, 1, 0x4000)
+        truth["extents"] = [{"processor": "main", "offset": L * 2048, "base": WORD_RAM_MAIN, "length": 4096}]
+        truth["game"] = {"step_offset": PATCH_DATA_LBA * 2048, "step": GAME_STEP_VALUE, "length": GAME_LENGTH, "frames_cell": GAME_FRAMES & 0xFFFF, "position_cell": GAME_POSITION & 0xFFFF,
+                         "speed_cell": GAME_SPEED & 0xFFFF, "seen_cell": GAME_SEEN & 0xFFFF, "step_cell": GAME_STEP & 0xFFFF, "score_cell": GAME_SCORE & 0xFFFF}
+        truth["markers"] = [0, 0, 0]
+        truth["main_marker"] = 0xA001
     elif case == "main_decoded":
         put(L, main_decoding_module())
         sub.load(L, 2, 0)
@@ -569,7 +640,7 @@ def build(case, out):
     for v in range(2, 64):
         struct.pack_into(">I", rom, 4 * v, FAULT)
     rom[0x100:0x120] = b"SEGA BIOS-IMAGE LOADER FIXTURE  "
-    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded"), ip_len=len(ip) if ip else 0)
+    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game"), ip_len=len(ip) if ip else 0)
     rom[MAIN:MAIN + len(main)] = main
     fault = F.Asm(FAULT)
     fault.move("w", F.imm(0xDEAD), F.absl(RESULT + 0xF0))

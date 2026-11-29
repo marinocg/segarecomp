@@ -1,5 +1,14 @@
-/* segarecomp_mod_scd.h -- ABI 2 Sega CD feature table (docs/architecture/native-sdk-abi-2.md section 3). Lifecycle and capability reporting only: phase dispatch and guest access land with
- * SEG-148-T005. The main side reuses the Genesis VDP view sizes. */
+/* segarecomp_mod_scd.h -- ABI 2 Sega CD feature table (docs/architecture/native-sdk-abi-2.md section 3; ADR 0329). EXPERIMENTAL.
+ *
+ * Phases reset, frame-begin, input, post-input, frame-end and render run on the main processor's timeline at the vertical-blank onset: both processors are stopped between instructions, strictly before the
+ * onset and its input sample, and a callback takes no guest time. Order at an onset: frame-end(N), render(N), frame-begin(N+1), [the input of frame N+1 is applied], input(N+1), post-input(N+1). There are no
+ * function hooks.
+ *
+ * Guest memory: `host->read` / `host->write` with a SegaCdSpace, width 1, 2 or 4 BYTES, BIG-ENDIAN, 2 and 4 byte accesses even-aligned, inside a manifest-declared range. The space is always named. Only
+ * main work RAM is writable. A space the main processor does not own at that boundary is refused with SEGA_MOD_E_NOT_OWNER (a fault); nothing is ever read through another owner, and a read never
+ * synchronises or perturbs a device. In `render` the only read is main work RAM, from the copy taken after frame-end (capability frame.work_ram).
+ *
+ * Input: `host->input_get` / `host->input_set`, ports 1 and 2, the eight pad bits SEGA_SCD_BUTTON_*. */
 #ifndef SEGARECOMP_MOD_SCD_H
 #define SEGARECOMP_MOD_SCD_H
 
@@ -11,9 +20,22 @@
 #endif
 
 typedef enum SegaCdSpace {
-  SEGA_SCD_SPACE_MAIN_WORK_RAM = 1, /* the only mod-writable space */
-  SEGA_SCD_SPACE_MAIN_WORD_RAM      /* read only, and only while the main CPU owns Word RAM */
+  SEGA_SCD_SPACE_MAIN_WORK_RAM = 1, /* 64 KiB; the only mod-writable space */
+  SEGA_SCD_SPACE_MAIN_WORD_RAM,     /* read only, and only while the main CPU owns it. 2M mode: offsets 0..0x3FFFF. 1M mode: offsets 0..0x1FFFF of the bank main sees (a larger offset is not owned) */
+  SEGA_SCD_SPACE_SUB_PRG_RAM,       /* 512 KiB, read only, and only through main's window: main holds the sub bus and the offset lies in the 128 KiB bank the window shows */
+  SEGA_SCD_SPACE_GATE_COMM          /* 34 bytes, read only: offset 0 main flag ($A1200E), 1 sub flag ($A1200F), 2..17 the command words ($A12010), 18..33 the status words ($A12020) */
 } SegaCdSpace;
+
+#define SEGA_SCD_GATE_COMM_BYTES 34U
+
+#define SEGA_SCD_BUTTON_UP 0x01U
+#define SEGA_SCD_BUTTON_DOWN 0x02U
+#define SEGA_SCD_BUTTON_LEFT 0x04U
+#define SEGA_SCD_BUTTON_RIGHT 0x08U
+#define SEGA_SCD_BUTTON_B 0x10U
+#define SEGA_SCD_BUTTON_C 0x20U
+#define SEGA_SCD_BUTTON_A 0x40U
+#define SEGA_SCD_BUTTON_START 0x80U
 
 typedef struct SegaCdFeatures {
   uint32_t size; /* the host's sizeof */

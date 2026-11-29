@@ -256,7 +256,7 @@ void scd_input_advance(ScdMachine *m, uint64_t until) {
     const ScdInputEvent *e = &in->events[in->next++];
     uint8_t *pad = &in->pad[e->port - 1U];
     *pad = e->press ? (uint8_t)(*pad | e->mask) : (uint8_t)(*pad & ~e->mask);
-    scd_vdp_set_pad(m, e->port, *pad);
+    scd_vdp_set_pad(m, e->port, m->pad_intercept != NULL ? m->pad_intercept[e->port - 1U] : *pad); /* SEG-148-T005: the physical pad (in->pad) is kept and recorded */
   }
 }
 
