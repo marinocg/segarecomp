@@ -200,6 +200,35 @@ reject("relative iso_file", disc(iso_file="DATA.BIN;1"), "E_FIELD_VALUE")
 reject("revisions on a disc source", disc(lambda m, e: m["source"].__setitem__("revisions", [])), "E_FIELD_UNKNOWN")
 reject("unsorted bios digests", disc(lambda m, e: m["bios"].__setitem__("sha256s", ["f" * 64, "0" * 64])), "E_SOURCE_DIGEST")
 reject("a disc symbol with a revision", disc(lambda m, e: m.__setitem__("symbols", [{"name": "a", "revision": "r", "address": 1, "provenance": "verified", "cpu": "main", "module": "boot"}])), "E_FIELD_UNKNOWN")
+
+
+def track(change=lambda m, e: None, data=bytes(2 * 2352), licensed=True, **fields):
+    """A sega-cd package built by the independent builder (ADR 0330): one whole-track replacement."""
+    entry = payload("disc-track-replace", "audio/t.cdda", data, target=1, track=2, start=0, length=len(data), original_sha256=sha(b"orig"), replacement="inline")
+    entry.update(fields)
+
+    def apply(m):
+        m["license"] = "CC0-1.0"
+        m["source"] = {"kind": "disc-image", "disc_identity": "0" * 64}
+        m["bios"] = {"requirement": "digest", "sha256s": [sha(b"bios")]}
+        ordered = {k: m[k] for k in ("format", "schema_version", "id", "version", "name", "platform", "license", "source", "bios") if licensed or k != "license"}
+        ordered["payloads"] = m["payloads"]
+        m.clear()
+        m.update(ordered)
+        change(m, m["payloads"][0])
+    return mutate(apply, platform="sega-cd", payloads=[(entry, ("audio/t.cdda", data))])
+
+
+accept("a disc-track-replace package", track())
+reject("track kind_version 2", track(lambda m, e: e.__setitem__("kind_version", 2)), "E_PAYLOAD_VERSION_UNKNOWN")
+reject("a track replacement without a license", track(licensed=False), "E_FIELD_MISSING")
+reject("a track replacement that is the declared original", track(original_sha256=sha(bytes(2 * 2352))), "E_DISC_ORIGINAL_CONTENT")
+reject("a track delta", track(replacement="bps"), "E_FIELD_VALUE")
+reject("a track that is not whole sectors", track(data=bytes(2353)), "E_DISC_TRACK_LENGTH")
+reject("a track length that is not the payload size", track(length=2352), "E_DISC_PAYLOAD_SIZE")
+reject("a track replacement declared as code", track(code_cpu="main", load_address=0xFF0100), "E_FIELD_UNKNOWN")
+reject("a track replacement without its track", track(lambda m, e: e.pop("track")), "E_FIELD_MISSING")
+reject("track number 100", track(lambda m, e: e.__setitem__("track", 100)), "E_FIELD_VALUE")
 reject("unknown source kind", mutate(lambda m: m.__setitem__("source", {"kind": "tape", "revisions": []})), "E_FIELD_VALUE")
 reject("source with zero revisions", mutate(lambda m: m["source"].__setitem__("revisions", [])), "E_SOURCE_DIGEST")
 reject("duplicate revision digest", mutate(lambda m: m["source"]["revisions"].append({"label": "rev-b", "sha256": SRC_SHA})), "E_SOURCE_DIGEST")
@@ -252,7 +281,7 @@ reject("native with abi 1", mutate(lambda m: m.update(author="A", abi={"native":
 reject("native with abi 3", mutate(lambda m: m.update(author="A", abi={"native": 3}), payloads=[n_good]), "E_ABI_UNSUPPORTED")
 reject("abi without native", mutate(lambda m: m.__setitem__("abi", {"native": 2})), "E_FIELD_UNKNOWN")
 reject("native kind_version 2", mutate(lambda m: (m["payloads"][0].__setitem__("kind_version", 2), m.update(author="A", abi={"native": 2})), payloads=[n_good]), "E_PAYLOAD_VERSION_UNKNOWN")
-reject("reserved kind disc-track-replace", mutate(lambda m: None, payloads=[(payload("disc-track-replace", "x/r.bin", b"reserved"), ("x/r.bin", b"reserved"))]), "E_PAYLOAD_KIND_RESERVED")
+reject("disc-track-replace on a cartridge platform", mutate(lambda m: None, payloads=[(payload("disc-track-replace", "x/r.bin", b"r"), ("x/r.bin", b"r"))]), "E_PAYLOAD_PLATFORM")
 reject("disc-extent-edit on a cartridge platform", mutate(lambda m: None, payloads=[(payload("disc-extent-edit", "x/r.bin", b"r"), ("x/r.bin", b"r"))]), "E_PAYLOAD_PLATFORM")
 reject("guest-asm needs its cpu field", mutate(lambda m: None, payloads=[(payload("guest-asm", "x/g.asm", b"org"), ("x/g.asm", b"org"))]), "E_FIELD_MISSING")
 reject("reserved kind with an unknown version", mutate(lambda m: None, payloads=[(dict(payload("disc-extent-edit", "x/r.bin", b"r"), kind_version=9), ("x/r.bin", b"r"))]), "E_PAYLOAD_VERSION_UNKNOWN")

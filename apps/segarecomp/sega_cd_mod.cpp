@@ -50,7 +50,7 @@ ScdModBuild prepare_scd_mod(const ScdModOptions &o) {
   // only, one with disc writes never on the unpatched original, and a BIOS named by digest must be that one.
   const mod::DiscOpened disc = mod::open_disc(o.cue);
   if (!disc.disc) return fail(disc.rejection.code, disc.rejection.message);
-  const bool writes_disc = std::any_of(package.manifest.payloads.begin(), package.manifest.payloads.end(), [](const mod::Payload &p) { return p.kind == "disc-extent-edit" || p.kind == "guest-asm"; });
+  const bool writes_disc = std::any_of(package.manifest.payloads.begin(), package.manifest.payloads.end(), [](const mod::Payload &p) { return mod::is_disc_kind(p.kind) || p.kind == "guest-asm"; });
   if (writes_disc == (disc.disc->identity() == package.manifest.disc_identity))
     return fail("E_DISC_IDENTITY", writes_disc ? "the package edits the disc; this is the unpatched original (use `mod disc-build`)" : "the disc is not the disc the package declares");
   if (package.manifest.bios_requirement == "digest") {

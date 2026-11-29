@@ -79,6 +79,9 @@ struct CapabilityInfo {
 // Unknown name -> E_CAPABILITY_UNKNOWN; a REQUIRED name the platform does not support -> E_CAPABILITY_UNSUPPORTED (an optional unsupported name is simply not granted).
 [[nodiscard]] std::optional<Rejection> check_capabilities(const Adapter &adapter, const std::vector<std::string> &required, const std::vector<std::string> &optional);
 
+// The payload kinds that write bytes of a Sega CD disc image: the disc caps and the large-archive rule apply to exactly these.
+[[nodiscard]] constexpr bool is_disc_kind(std::string_view kind) { return kind == "disc-extent-edit" || kind == "disc-track-replace"; }
+
 // ---- manifest model (schema 3 section 3) ----
 struct Revision {
   std::string label, sha256, mapper;
@@ -248,6 +251,7 @@ inline constexpr std::size_t kMaxAudioRows = 128;   // GENESIS_MOD_AUDIO_ENTRIES
 // ---- Sega CD disc declarations (ADR 0328): the image-independent checks of the `disc-image` source, `disc-extent-edit` payloads and disc symbols; run by the reader and `mod check`. ----
 // E_FIELD_VALUE, E_DISC_PAYLOAD_SIZE, unsupported_code_class:sub_m68k | z80 | layout_changing.
 [[nodiscard]] std::optional<Rejection> check_disc_payload(const Payload &payload, bool has_code_cpu, bool has_load_address, bool has_iso_file);
+[[nodiscard]] std::optional<Rejection> check_disc_track_payload(const Payload &payload);   // `disc-track-replace` (ADR 0330)
 [[nodiscard]] std::optional<Rejection> check_bios_requirement(const Manifest &manifest);
 [[nodiscard]] std::optional<Rejection> check_disc_symbol(const Symbol &symbol);
 // Two edits of the same target and address space may not overlap (E_DISC_OVERLAP). Overlap across address spaces is found when the disc resolves them.
@@ -458,6 +462,14 @@ struct Wav {
 [[nodiscard]] Wav parse_wav_pcm_s16le(std::span<const std::uint8_t> bytes);
 // Deterministic reference conversion `u8-mono`: channel average (floor), then (sample + 32768) >> 8; same rate. Output is the raw unsigned 8-bit stream.
 [[nodiscard]] std::vector<std::uint8_t> convert_pcm_u8_mono(const Wav &wav);
+// The CD-DA authoring conversion (ADR 0330): a canonical 44.1 kHz stereo WAV of whole 588-frame sectors -> its sample bytes unchanged, which are the 2352-byte audio sectors of a BIN.
+struct CddaSamples {
+  bool ok = false;
+  std::string error;
+  std::vector<std::uint8_t> bytes;
+  std::uint32_t sectors = 0;
+};
+[[nodiscard]] CddaSamples convert_cdda(const Wav &wav);
 
 // ---- mod.toml project (SEG-135-T002) ----
 struct Project {

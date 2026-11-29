@@ -40,12 +40,13 @@ struct DiscPlan {
   std::vector<DiscWrite> writes;   // ordered by (file, offset), never overlapping
   std::vector<DiscSpan> spans;
   std::vector<Symbol> symbol_uses;   // the symbols the injected code names (their module context is checked against the evidence)
-  unsigned edits_applied = 0, blocks_injected = 0;
+  unsigned edits_applied = 0, blocks_injected = 0, tracks_replaced = 0;
   std::uint64_t bytes_written = 0;
   [[nodiscard]] bool has_code() const;
 };
 
-// `files` are the verified payloads of `manifest`; `disc` is the user's original disc. Classes: E_DISC_IDENTITY, E_DISC_RANGE, E_DISC_PREGAP, E_DISC_AUDIO_TARGET, E_DISC_ISO_FILE,
+// `files` are the verified payloads of `manifest`; `disc` is the user's original disc. A `disc-track-replace` (ADR 0330) replaces one whole audio track and adds no span: it writes no track-1 byte,
+// so code eligibility does not concern it. Classes: E_DISC_IDENTITY, E_DISC_RANGE, E_DISC_PREGAP, E_DISC_AUDIO_TARGET, E_DISC_DATA_TARGET, E_DISC_TRACK_LENGTH, E_DISC_ORIGINAL_CONTENT, E_DISC_ISO_FILE,
 // E_DISC_SECTOR_HEADER, E_DISC_METADATA, E_DISC_ORIGINAL_MISMATCH, E_DISC_DELTA, E_DISC_PAYLOAD_SIZE, E_DISC_OVERLAP, E_GUEST_*, unsupported_code_class:layout_changing | not_disc_proven.
 [[nodiscard]] DiscPlan plan_disc_patch(const Manifest &manifest, const std::map<std::string, std::vector<std::uint8_t>> &files, const DiscImage &disc);
 

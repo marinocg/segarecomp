@@ -1,6 +1,6 @@
 # Sega CD mods (experimental)
 
-**Support level: experimental.** Proven with a project-authored synthetic disc and test BIOS only; no console BIOS or commercial game has been used and none is claimed to work. The launcher does not install or play Sega CD mods. Decisions: [ADR 0328](../decisions/0328-sega-cd-disc-extent-edits-and-main-m68k-patching.md) (disc edits, code patches), [ADR 0329](../decisions/0329-sega-cd-runtime-mods.md) (runtime mods).
+**Support level: experimental.** Proven with a project-authored synthetic disc and test BIOS only; no console BIOS or commercial game has been used and none is claimed to work. The launcher does not install or play Sega CD mods. A mod can also [replace CD-DA tracks and edit PCM or sound-table data](mod-projects.md#sega-cd-sound) ([ADR 0330](../decisions/0330-sega-cd-cdda-track-replacement-and-sound-data.md)). Decisions: [ADR 0328](../decisions/0328-sega-cd-disc-extent-edits-and-main-m68k-patching.md) (disc edits, code patches), [ADR 0329](../decisions/0329-sega-cd-runtime-mods.md) (runtime mods).
 
 A Sega CD mod can combine verified, layout-preserving **disc edits** and main-CPU code patches ([how to declare them](mod-projects.md#sega-cd-disc-mods)) with **one runtime part**: Luau scripts or a native C11 (ABI 2) provider. Native code is trusted code, not a sandbox.
 
@@ -14,7 +14,7 @@ A Sega CD mod can combine verified, layout-preserving **disc edits** and main-CP
 
 A violation (a space the CPU does not own at that moment, an undeclared range, a write in the wrong phase) disables the mod with `E_MOD_FAULT cause=...`; the game continues unmodified. Word RAM changes owner while the disc loads, so read it only when your game's state guarantees the main CPU holds it.
 
-Not available: function hooks, widescreen or presentation changes, audio, sub-CPU or Z80 patching, several mods at once, Z80 RAM access.
+Not available: function hooks, widescreen or presentation changes, a runtime audio API, sub-CPU or Z80 patching, several mods at once, Z80 RAM access.
 
 ## Workflow
 

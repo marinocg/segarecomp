@@ -186,6 +186,31 @@ org * 0x14800 at 0x200800
 
 Everything else is refused with an exact class: `unsupported_code_class:sub_m68k`, `:z80`, `:dynamic` (code made in RAM), `:not_disc_proven` (including code the bounded build did not reach), `:unrecognized_module`, `:layout_changing` and `:undeclared_code` (a plain edit over proven code). This is not multi-CPU modding: patching sub-CPU or Z80 code is not supported. The refusals cover what you declare and what the build proved. They are not a scan of your replacement bytes: a plain data edit of bytes the build never saw run is applied as data, and Z80 driver bytes on the disc cannot be identified at all.
 
+### Sega CD sound
+
+**Replace a CD-DA track** with your own recording ([ADR 0330](../decisions/0330-sega-cd-cdda-track-replacement-and-sound-data.md); experimental). The replacement has exactly the track's length: `sector_count` (from `segarecomp sega-cd inspect --cue <disc.cue>`) x 588 stereo frames, 75 sectors per second. Prepare a 44.1 kHz stereo 16-bit WAV of that length, then:
+
+```text
+segarecomp mod convert-audio my-song.wav --out audio/track02.cdda --format cdda   # the WAV's samples, unchanged; nothing is resampled, padded or trimmed
+```
+
+```toml
+[mod]
+license = "CC-BY-4.0"          # required: you may only package audio you are allowed to distribute
+
+[[source]]
+kind = "disc-track-replace"
+path = "audio/track02.cdda"
+target = 1                     # 0-based CUE FILE index that holds the track
+track = 2
+start = 0                      # byte offset of the track's INDEX 01 in that FILE: the track's `file_offset` in `sega-cd inspect`
+original_sha256 = "<sha256 of the original track: sector_count x 2352 bytes from start>"
+```
+
+Only the track's own audio is written: its `INDEX 00` pregap, the other tracks and the CUE are untouched. A wrong disc or original track, another length and a data track are refused, and samples equal to the track you declare as the original are refused. `check`/`pack` have no disc, so with a false `original_sha256` they accept such a package (it still cannot be applied or built). None of this is a copyright check: do not package audio you may not distribute. A package holds the whole new track (about 10 MB per minute, at most 128 MiB per track and 512 MiB per package); a package above 32 MiB may hold only disc payloads.
+
+**PCM sample banks and sound tables** are ordinary `disc-extent-edit` data edits of the bytes your program loads from the disc. You supply them in the format the program expects (RF5C164 wave RAM is sign-magnitude, bit 7 positive, `0xFF` = loop). Z80 sound-driver *code* is not supported, and the product cannot detect it inside a plain data edit. FM and PSG results are experimental (not checked against hardware). `mod disc-build` checks the edits and builds the patched disc.
+
 ## Native sources
 
 `native-c11` sources (`.c` and `.h`, at most 64 files, 256 KiB each, 2 MiB total) may include only `<segarecomp_mod.h>`, the platform's own SDK header, `<stdint.h>`, `<stddef.h>` and package files by their package path. Anything else is refused. `mod build` compiles every `.c` unit in path order with

@@ -567,12 +567,16 @@
   {
    "platform": "sega_cd",
    "capability": "guest-native-audio",
-   "level": "unsupported",
+   "level": "experimental",
    "beta_target": "experimental",
    "evidence": [
-    "docs/architecture/modding-audio-architecture.md"
+    "docs/architecture/modding-audio-architecture.md",
+    "docs/decisions/0330-sega-cd-cdda-track-replacement-and-sound-data.md"
    ],
-   "existing_tests": [],
+   "existing_tests": [
+    "tests/mod_disc_cdda_test.py",
+    "tests/mod_disc_sound_test.py"
+   ],
    "planned_owner": "SEG-145-T006"
   },
   {

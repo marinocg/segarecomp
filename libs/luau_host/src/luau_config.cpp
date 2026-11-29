@@ -164,7 +164,7 @@ std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package)
   for (const mod::Payload &p : m.payloads) {
     native = native || p.kind == "native-c11";
     script = script || p.kind == "luau-source";
-    if (p.kind != "native-c11" && p.kind != "luau-source" && p.kind != "disc-extent-edit" && p.kind != "guest-asm")   // nothing the program does not use may be silently dropped
+    if (p.kind != "native-c11" && p.kind != "luau-source" && !mod::is_disc_kind(p.kind) && p.kind != "guest-asm")   // nothing the program does not use may be silently dropped
       return mod::Rejection{"E_LIVE_PAYLOAD", "the payload " + p.path + " (" + p.kind + ") is not used by the Sega CD scheduled path; remove it or use a package without it"};
   }
   if (native == script) return mod::Rejection{"E_LIVE_TRUST", "a Sega CD runtime mod carries either Luau scripts or a native ABI 2 provider"};
