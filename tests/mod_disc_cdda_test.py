@@ -127,7 +127,9 @@ def package_vectors(tmp, projects, identity, t2):
     refused(cli("check", projects.make(identity, [track(new, t2, 1, 0)])), "E_FIELD_VALUE", "track 0")
     carries = projects.make(identity, [track(t2, t2, 1, 2)])
     refused(cli("pack", carries, "--out", tmp / "carries.segapatch"), "E_DISC_ORIGINAL_CONTENT", "packing the original track")
-    check(not (tmp / "carries.segapatch").exists(), "no package holding the original track is ever written")
+    check(not (tmp / "carries.segapatch").exists(), "nothing is written when the declared digest shows the payload is the original track")
+    forged = projects.make(identity, [track(t2, bytes(len(t2)), 1, 2)])
+    check(cli("check", forged)[0] == 0, "without the disc a false original digest cannot be seen by check (it is refused as soon as the disc is read, below)")
     for field in ("iso_file", "code_cpu", "load_address"):
         refused(cli("check", projects.make(identity, [track(new, t2, 1, 2, **{field: "main"})])), "E_FIELD_UNKNOWN", "a replacement carrying %s" % field)
     refused(cli("check", projects.make(identity, [track(new, t2, 1, 2), track(new, t2, 1, 2)])), "E_DISC_OVERLAP", "one track replaced twice")
@@ -193,6 +195,7 @@ def disc_vectors(tmp, projects, disc):
     refused(apply([track(new3, t3, 2, 3, start=0)], "o-pregap"), "E_DISC_PREGAP", "a replacement that starts in the INDEX 00 pregap")
     refused(apply([track(new2, t2, 1, 2, start=SECTOR)], "o-start"), "E_DISC_RANGE", "a start that is not the track's INDEX 01")
     refused(apply([track(t2, t2, 1, 2)], "o-same"), "E_DISC_ORIGINAL_CONTENT", "a package carrying the original track")
+    refused(apply([track(t2, bytes(len(t2)), 1, 2)], "o-forged"), "E_DISC_ORIGINAL_MISMATCH", "the original track under a false digest is never applied")
     refused(apply([(new2[:SECTOR], dict(kind="disc-extent-edit", target=1, start=0, original=t2[:SECTOR]))], "o-extent"), "E_DISC_AUDIO_TARGET", "a data extent edit still cannot touch audio")
     check(not any(p.name.startswith("o-") for p in tmp.iterdir()), "a refused replacement creates no output")
 
@@ -241,12 +244,18 @@ def single_bin(tmp, projects, disc):
     msf = lambda s: "%02d:%02d:%02d" % (s // 75 // 60, s // 75 % 60, s % 75)
     (raw / "disc.cue").write_text('FILE "all.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 00 %s\n    INDEX 01 %s\n  TRACK 03 AUDIO\n    INDEX 01 %s\n'
                                   % (msf(sectors), msf(sectors + 150), msf(sectors + 240)), newline="\n")
+    raw_cue_text = (raw / "disc.cue").read_text()
     identity = oracle.read_disc(raw / "disc.cue")["identity"]
     start = (sectors + 150) * SECTOR
     new = replacement_for(7000, 90)
     code, doc = cli("apply", projects.make(identity, [track(new, a, 0, 2, start=start)]), "--cue", raw / "disc.cue", "--out", tmp / "raw-out")
     check(code == 0 and (tmp / "raw-out" / "all.bin").read_bytes() == data + pre + new + b, "single-BIN image: exactly the middle track's program area is replaced: %s" % doc.get("error", ""))
     check(code == 0 and oracle.read_disc(tmp / "raw-out" / "disc.cue")["identity"] == doc["effective_disc_identity"] != identity, "single-BIN image: a new identity")
+    swapped = raw_cue_text.replace("TRACK 03 AUDIO\n    INDEX 01 %s" % msf(sectors + 240), "TRACK 03 AUDIO\n    INDEX 01 %s" % msf(sectors + 210))
+    assert swapped != raw_cue_text   # tracks 2 and 3 exchange their lengths (90 and 60 sectors)
+    single = projects.make(identity, [track(new, a, 0, 2, start=start)])
+    (tmp / "raw-out" / "disc.cue").write_text(swapped, newline="\n")
+    refused(cli("verify-disc", single, "--cue", raw / "disc.cue", "--patched", tmp / "raw-out" / "disc.cue"), "E_DISC_TRACK_ORDER", "single-BIN image: reordered tracks")
     refused(cli("apply", projects.make(identity, [track(replacement_for(0, 150), a + b, 0, 2, start=start)]), "--cue", raw / "disc.cue", "--out", tmp / "o-raw-span"), "E_DISC_TRACK_LENGTH",
             "single-BIN image: a replacement running into the next track")
     refused(cli("apply", projects.make(identity, [track(new, a, 0, 2, start=start - SECTOR)]), "--cue", raw / "disc.cue", "--out", tmp / "o-raw-pre"), "E_DISC_PREGAP",
@@ -330,6 +339,7 @@ def runtime(tmp, projects, fixture):
                                "--set", "main:d6=%d" % FRAMES, "--cdda-pcm", str(files["pcm"]), "--cdda-log", str(files["log"]), "--audio-pcm", str(files["mix"]), "--report", str(files["json"])],
                               capture_output=True, text=True, timeout=900)
         report = json.loads(files["json"].read_text()) if files["json"].exists() else {}
+        files["output"] = done.stdout + done.stderr
         return done.returncode, report, files
 
     vc, vr, vf = run("vanilla", disc, "vanilla")
@@ -361,10 +371,39 @@ def runtime(tmp, projects, fixture):
     check(vf["log"].read_bytes() == mf["log"].read_bytes() and timing_view(vr) == timing_view(mr) and vr["ticks"] == mr["ticks"] and mf["pcm"].stat().st_size == vf["pcm"].stat().st_size
           and mf["mix"].stat().st_size == vf["mix"].stat().st_size,
           "playback timing is unchanged: the same video frame, tick and LBA of every run event, the same ticks, counters, sample counts and machine report")
+    runtime_part(tmp, projects, disc, bios, t2, want, run)
     refused_vanilla, report, _ = run("vanilla", tmp / "built" / "disc", "cross")
     check(refused_vanilla == 20, "the Vanilla program refuses the patched disc (%s)" % refused_vanilla)
     refused_modded, report, _ = run("modded", disc, "cross2")
     check(refused_modded == 20, "the Patched program refuses the original disc (%s)" % refused_modded)
+
+
+def runtime_part(tmp, projects, disc, bios, t2, want, run):
+    """A track replacement beside one runtime part (ADR 0329): accepted wherever the package goes, and both reach the Patched program."""
+    mod = projects.make(oracle.read_disc(disc / "disc.cue")["identity"], [track(replacement_for(fx.T2_FIRST, fx.T2_N), t2, 1, 2)], bios=sha(bios.read_bytes()),
+                        extra='\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n\n[capabilities]\nrequired = ["host.log"]\n')
+    (mod / "scripts").mkdir()
+    (mod / "scripts" / "main.luau").write_text('function reset()\n  sega.log("track replacement mod")\nend\n', newline="\n")
+    package = tmp / "with-script.segapatch"
+    code, doc = cli("pack", mod, "--out", package)
+    check(code == 0 and doc.get("trust_class") == "luau", "a track replacement with a Luau part packs: %s" % doc)
+    code, doc = cli("install", package, "--cue", disc / "disc.cue", "--library", tmp / "library")
+    check(code == 0 and doc.get("installed") is True, "it installs against the original disc: %s" % doc)
+    refused(cli("apply", package, "--cue", disc / "disc.cue", "--out", tmp / "o-script"), "E_DISC_RUNTIME_PAYLOAD", "`mod apply` would drop its runtime part")
+    if sys.platform == "win32":   # as tests/mod_scd_gameplay_test.py: generated programs with the Luau VM run on the Linux and macOS runners
+        print("SKIP: the combined program build (Windows)")
+        return
+    code, doc = cli("disc-build", package, "--out", tmp / "with-script", "--cue", disc / "disc.cue", "--bios", bios, "--runtime-dir", ROOT, "--cc", CC, "--budget", BUILD_BUDGET, "--jobs", "4",
+                    "--cache-dir", tmp / "objects", timeout=3000)
+    check(code == 0 and doc.get("tracks_replaced") == 1 and doc.get("runtime_mod") is True, "disc-build builds the replacement and the runtime part together: %s" % doc)
+    if code != 0:
+        return
+    shutil.rmtree(tmp / "built" / "combined", ignore_errors=True)
+    shutil.copytree(tmp / "with-script" / "modded", tmp / "built" / "combined")
+    status, report, files = run("combined", tmp / "with-script" / "disc", "combined")
+    check(status == 0 and report.get("result") == "idle" and files["pcm"].read_bytes() == want, "the combined program plays the replacement")
+    out = files["output"]
+    check("MOD_LOADED " in out and "track replacement mod" in out and '"faulted":false' in out, "and its script ran, unfaulted: %s" % out[-600:])
 
 
 def main():

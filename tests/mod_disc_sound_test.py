@@ -118,6 +118,7 @@ def main():
         refused(cli("check", mods.project(edits=[(table_at, new_table, z80_edit)])), "unsupported_code_class:z80", "a table edit declared as Z80 code")
         refused(cli("check", mods.project(guest="free * 0x%x 0x100 0x00\norg * 0x%x at 0x0\n  ret\n" % (table_at, table_at))), "unsupported_code_class:z80", "Z80 driver code injection")
         refused(cli("apply", mods.project(edits=[(bank_at, new_bank, {"original": new_bank})]), "--cue", cue, "--out", tmp / "o-original"), "E_DISC_ORIGINAL_MISMATCH", "a wrong original bank")
+        refused(cli("apply", mods.project(edits=[(table_at, new_table, {"original": new_table})]), "--cue", cue, "--out", tmp / "o-table"), "E_DISC_ORIGINAL_MISMATCH", "a wrong original table")
         refused(cli("check", mods.project(edits=[(table_at, new_table + b"\0", {"length": table_n})])), "E_DISC_PAYLOAD_SIZE", "a table that changes size")
 
         # ---- the supported route: each edit alone through `mod disc-build` ----
@@ -177,6 +178,8 @@ def main():
             code, report, mix, trace = run(tmp, out / ("program" + EXE), source, bios, "alone-" + name)
             check(code == 0 and mix == model_pcm(trace, len(mix)) and any(mix) and report["audio"]["pcm_sha256"] == sha(mix),
                   "the %s RF5C164 artifact equals the independent chip model over the run's register trace" % name)
+            code2, report2, mix2, _ = run(tmp, out / ("program" + EXE), source, bios, "again-" + name, "--slice-seed", 11)
+            check(code2 == 0 and mix2 == mix and report2 == report, "the %s RF5C164 artifact is identical for another scheduler partition" % name)
             alone[name] = (mix, trace)
         check(alone["orig"][0] != alone["new"][0] and sha(alone["orig"][0]) != sha(alone["new"][0]), "a replaced PCM bank changes the RF5C164 artifact digest")
         check(alone["orig"][1] != alone["new"][1], "the new bank is what the program wrote into PCM wave RAM")

@@ -207,7 +207,7 @@ start = 0                      # byte offset of the track's INDEX 01 in that FIL
 original_sha256 = "<sha256 of the original track: sector_count x 2352 bytes from start>"
 ```
 
-Only the track's own audio is written: its `INDEX 00` pregap, the other tracks and the CUE are untouched. A wrong disc or original track, another length and a data track are refused, and `check`/`pack` refuse the original track's own samples. That last check is not a copyright check. A package holds the whole new track (about 10 MB per minute, at most 128 MiB per track and 512 MiB per package); a package above 32 MiB may hold only disc payloads.
+Only the track's own audio is written: its `INDEX 00` pregap, the other tracks and the CUE are untouched. A wrong disc or original track, another length and a data track are refused, and samples equal to the track you declare as the original are refused. `check`/`pack` have no disc, so with a false `original_sha256` they accept such a package (it still cannot be applied or built). None of this is a copyright check: do not package audio you may not distribute. A package holds the whole new track (about 10 MB per minute, at most 128 MiB per track and 512 MiB per package); a package above 32 MiB may hold only disc payloads.
 
 **PCM sample banks and sound tables** are ordinary `disc-extent-edit` data edits of the bytes your program loads from the disc. You supply them in the format the program expects (RF5C164 wave RAM is sign-magnitude, bit 7 positive, `0xFF` = loop). Z80 sound-driver *code* is not supported, and the product cannot detect it inside a plain data edit. FM and PSG results are experimental (not checked against hardware). `mod disc-build` checks the edits and builds the patched disc.
 

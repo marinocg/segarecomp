@@ -36,13 +36,13 @@ Fields: `target` (0-based CUE FILE index), `track` (required, the track number, 
 * **Timing:** the sector count is unchanged, so every LBA, track boundary, drive state and tick is unchanged. A shorter or longer recording is not representable.
 * **Verification order:** disc identity; the track exists in the named FILE and is audio; pregap; length; start; payload size; the original track's SHA-256; all before an output byte exists. The materialized disc then passes the same layout and "nothing else changed" checks as any disc edit (`mod verify-disc`).
 * **Classes:** `E_DISC_RANGE` (no such FILE or track in it, wrong start), `E_DISC_DATA_TARGET` (a data track), `E_DISC_PREGAP`, `E_DISC_TRACK_LENGTH`, `E_DISC_PAYLOAD_SIZE`, `E_DISC_ORIGINAL_MISMATCH`, `E_DISC_ORIGINAL_CONTENT` (package level), `E_DISC_OVERLAP` (a track replaced twice), `E_FIELD_VALUE` (a delta, a bad number), `E_FIELD_MISSING` (no license).
-* A `disc-extent-edit` still cannot touch audio (`E_DISC_AUDIO_TARGET`). A track replacement writes no track-1 byte, so code eligibility does not apply to it; it can be combined with data edits, main-M68K patches and one runtime part.
+* A `disc-extent-edit` still cannot touch audio (`E_DISC_AUDIO_TARGET`). A track replacement writes no track-1 byte, so code eligibility does not apply to it. It can be combined with one runtime part (tested) and with `disc-extent-edit` payloads; no test combines it with a main-M68K patch.
 * It is applied by `mod apply --cue` and `mod disc-build`; the Patched program verifies the effective disc and the Vanilla program refuses it.
 
 ### Content and distribution
 
 * A package states a `license` (as for any packaged audio). Its trust class is data.
-* A payload whose digest equals the declared `original_sha256` is refused by the package reader, so `mod check` and `pack` never produce such a package (`E_DISC_ORIGINAL_CONTENT`); at apply time `original_sha256` must be the real track's digest. **This is not a copyright check.** The product cannot know where other samples came from: an original track with one altered sample, or another track of the disc, is not detected. Distributing only audio the author may distribute is the author's responsibility.
+* A payload whose digest equals the declared `original_sha256` is refused by the package reader, in `mod check` and `pack` too (`E_DISC_ORIGINAL_CONTENT`). Those commands have no disc, so this relies on a truthful digest: a package that declares a false one **can be packed with the original track in it**, and is only refused once the disc is read (`E_DISC_ORIGINAL_MISMATCH`), so it can never be applied or built. **This is not a copyright check.** The product cannot know where other samples came from: an original track with one altered sample, or another track of the disc, is not detected. Distributing only audio the author may distribute is the author's responsibility.
 
 ### Package representation and size model
 
