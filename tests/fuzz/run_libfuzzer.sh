@@ -12,8 +12,20 @@ gate="$root/tests/sanitizer_gate.sh"
 "$gate" "$work/reports/corpus" "$build/tests/fuzz/segarecomp_fuzz" "$root" corpus "$work/corpus"
 failed=""
 ran=0
+# Every target by name: the run must not shrink because a target disappeared from the C++ table (its seed corpus would simply not be written).
+targets="archive package manifest project bps rom-edits guest-asm native-source set-definition wav luau-source luau-stored luau-state headers"
 for dir in "$work/corpus"/*; do
-  target=$(basename "$dir")
+  case " $targets " in
+    *" $(basename "$dir") "*) ;;
+    *) echo "the seed corpus has a target this script does not list: $(basename "$dir")"; exit 1 ;;
+  esac
+done
+for target in $targets; do
+  dir="$work/corpus/$target"
+  if [ ! -d "$dir" ]; then
+    echo "no seed corpus for the target $target"
+    exit 1
+  fi
   ran=$((ran + 1))
   echo "== $target ($seconds s)"
   status=0

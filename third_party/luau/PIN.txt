@@ -19,7 +19,7 @@ Local patches (all in LOCAL_PATCHES.diff):
      patched  sha256: e81646a5d870cb029b7f2aae52acc8aa8c4a9646e4b3e336be2b187c79358ed2
      why here: tostring, string.format("%*") and string interpolation all end in this function, which looks the metamethod up and converts with no script code in between. A host wrapper
      cannot do that: it decides before the first conversion runs, and a __tostring (script code) can then change what a later argument converts to.
-The compiler is unchanged, so the compiler pin and bytecode digests are unchanged. The runtime sources ship with the product and every generated program compiles the patched file.
+The compiler is unchanged, so the compiler pin and bytecode digests are unchanged. (The host also never marks an environment safe, so the VM's fastcall table is not executed.) The runtime sources ship with the product and every generated program compiles the patched file.
 Network: none at configure or build time; the sources are in the repository.
 To update: replace the retained directories from the new archive, regenerate SHA256SUMS, re-apply LOCAL_PATCHES.diff (or drop a patch upstream made unnecessary), update the digests here and in
 tests/luau_build_test.py, re-derive the sanitizer exception list in CMakeLists.txt, and re-run the F06 and SEG-144-T003 suites.

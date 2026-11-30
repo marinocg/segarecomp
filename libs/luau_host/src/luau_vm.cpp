@@ -241,6 +241,10 @@ void open_library(lua_State *L, lua_CFunction open, const char *name) {
   lua_call(L, 1, 0);
 }
 
+// NO environment is marked "safe" (lua_setsafeenv is never called with true). A safe environment lets the VM skip the globals: the compiler's FASTCALL instructions run the VM's own C builtin and
+// imports use values resolved at load time. With it off, every call goes through what the globals actually hold, so a name that is removed or replaced here is removed or replaced for every
+// script, whatever the compiler emitted. (The compiler's disabled-builtin list is NOT that guarantee: for `library.method` entries it does nothing when the script writes a global named like the
+// method.) Scripts lose a speed optimisation; behaviour and the globals are unchanged.
 // The stock luaL_sandbox / luaL_sandboxthread live in linit.cpp, which also opens the disallowed libraries and is therefore not compiled (third_party/luau/CMakeLists.txt); these are their
 // equivalents for the libraries this host opens: every library table, the string metatable and the globals table become read-only, and each mod's thread gets its own globals proxying the frozen ones.
 void freeze_globals(lua_State *L) {
@@ -257,7 +261,6 @@ void freeze_globals(lua_State *L) {
     lua_pop(L, 1);
   }
   lua_setreadonly(L, LUA_GLOBALSINDEX, true);
-  lua_setsafeenv(L, LUA_GLOBALSINDEX, true);
 }
 
 void sandbox_thread(lua_State *L) {
@@ -268,7 +271,6 @@ void sandbox_thread(lua_State *L) {
   lua_setreadonly(L, -1, true);
   lua_setmetatable(L, -2);
   lua_replace(L, LUA_GLOBALSINDEX);
-  lua_setsafeenv(L, LUA_GLOBALSINDEX, true);
 }
 
 void install_host(lua_State *L, VmImpl *im);   // defined below with the bindings
@@ -1009,9 +1011,19 @@ CallResult state_fault(VmImpl *im, const std::string &message) {
   return {false, im->fault, im->fault_message, 0};
 }
 
+// Called after the protected call has returned, so it must not allocate inside the VM: converting a number error object (`error(1.5, 0)`) with lua_tostring does, and at the edge of the quota that
+// allocation failed with nothing to catch it and ended the process (independent validation of 03f9d789, P1). Only an error object that already IS a string is read through the VM.
 std::string bounded_message(lua_State *L) {
-  const char *m = lua_tostring(L, -1);
-  std::string s = m != nullptr ? m : "error";
+  std::string s = "error";
+  if (lua_type(L, -1) == LUA_TSTRING) {
+    std::size_t length = 0;
+    const char *m = lua_tolstring(L, -1, &length);
+    if (m != nullptr) s = m;
+  } else if (lua_type(L, -1) == LUA_TNUMBER) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof buffer, "%.14g", lua_tonumber(L, -1));
+    s = buffer;
+  }
   const std::size_t nl = s.find('\n');
   if (nl != std::string::npos) s.resize(nl);
   if (s.size() > kMaxMessage) s.resize(kMaxMessage);
@@ -1232,8 +1244,16 @@ StateResult Vm::save_state() {
   }
   std::string error;
   std::vector<std::uint8_t> blob;
-  const bool serialized = lua_type(im->env, -1) != LUA_TNIL ? serialize_value(im->env, -1, 0, blob, error) : (error = "save() returned nil", false);
-  lua_pop(im->env, 1);
+  bool serialized = false;
+  try {   // serialization grows the VM stack (lua_checkstack), which allocates outside any protected call
+    serialized = lua_type(im->env, -1) != LUA_TNIL ? serialize_value(im->env, -1, 0, blob, error) : (error = "save() returned nil", false);
+    lua_settop(im->env, 0);
+  } catch (...) {
+    set_fault(im, Fault::memory, "memory quota exceeded");
+    r.fault = Fault::memory;
+    r.message = im->fault_message;
+    return r;
+  }
   if (!serialized || blob.size() > kStateBytesMax) {
     set_fault(im, Fault::state, serialized ? "state exceeds the size limit" : error);
     r.fault = Fault::state;

@@ -15,8 +15,9 @@ constexpr std::size_t kMaxMessage = 200;
 
 SourceCompile compile_source(std::string_view path, std::string_view source) {
   SourceCompile out;
-  // Builtins the host replaces or removes must not be compiled into fastcalls: a fastcall runs the VM's own C builtin without looking at the globals. Replaced: getmetatable (restricted), tostring
-  // (no addresses), math.random (deterministic). Removed (SEG-144-T003): rawlen and the whole `vector` and `integer` libraries, which a script could otherwise still call.
+  // NOT the restriction itself: that is the VM host never marking an environment safe (luau_vm.cpp), which makes every fastcall fall through to the globals. This list only keeps the compiler from
+  // emitting fastcalls for replaced and removed names; it does nothing for a `library.method` entry when the script writes a global named like the method. It is part of the compiled output,
+  // so it is left as it is.
   static const char *const disabled_builtins[] = {"getmetatable", "tostring", "math.random", "math.randomseed", "rawlen",
 #define SEGARECOMP_ABSENT(lib) lib ".create", lib ".magnitude", lib ".normalize", lib ".cross", lib ".dot", lib ".floor", lib ".ceil", lib ".abs", lib ".sign", lib ".clamp", lib ".min", lib ".max", \
     lib ".lerp", lib ".add", lib ".sub", lib ".mod", lib ".mul", lib ".div", lib ".idiv", lib ".udiv", lib ".rem", lib ".urem", lib ".neg", lib ".band", lib ".bor", lib ".bxor", lib ".bnot", \

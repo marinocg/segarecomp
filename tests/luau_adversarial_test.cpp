@@ -210,6 +210,27 @@ void compiler_rules() {
     longer.push_back(0);
     check(!luau::load_stored(good.identity, longer, c.compiled.digest()).ok, "trailing bytes are refused");
     check(!luau::load_stored(std::string(64, 'b'), stored, c.compiled.digest()).ok, "another package's identity is refused");
+    // The SAME content in another encoding is not the compiler's output either (found by the `luau-stored` fuzz target: a script length written `0806` loaded). The digest is computed over the
+    // parsed scripts, sorted by path, so it cannot see how they were written down.
+    const mod::Package two = package_of({{"scripts/a.luau", "A = 1"}, {"scripts/b.luau", "B = 2"}});
+    const luau::CompileResult both = luau::compile_mod(two);
+    check(two.ok && both.ok && both.compiled.scripts().size() == 2, "the two-script package compiles");
+    if (both.ok) {
+      const std::vector<std::uint8_t> genuine = both.compiled.serialize();
+      const std::string text(genuine.begin(), genuine.end());
+      const auto refused = [&](const std::string &variant, const char *what) {
+        check(variant != text && !luau::load_stored(two.identity, bytes_of(variant), both.compiled.digest()).ok && !luau::verify_compiled(two, bytes_of(variant), both.compiled.digest()).ok, what);
+      };
+      const std::size_t first = text.find("script scripts/a.luau "), second = text.find("script scripts/b.luau ");
+      check(luau::load_stored(two.identity, genuine, both.compiled.digest()).ok && first != std::string::npos && second != std::string::npos && first < second, "the genuine two-script form loads");
+      if (first != std::string::npos && second != std::string::npos && first < second) {
+        refused(text.substr(0, first) + text.substr(second) + text.substr(first, second - first), "reordered script entries are refused");
+        const std::size_t size_at = text.rfind(' ', text.find('\n', first)) + 1;
+        refused(text.substr(0, size_at) + "0" + text.substr(size_at), "a script length with a leading zero is refused");
+        const std::size_t count_at = text.find("scripts 2\n") + 8;
+        refused(text.substr(0, count_at) + "0" + text.substr(count_at), "a script count with a leading zero is refused");
+      }
+    }
   }
   rule("2.2");
   {
@@ -306,6 +327,27 @@ void surface_rules() {
                            "integer.tonumber(x)", "integer.extract(x, 1)", "integer.countlz(x)"})
     expect_fault(std::string("local x = 1 R = ") + call, luau::Fault::error, std::string(call) + " is unreachable");
   expect_value("local ok = pcall(function() local mt = getmetatable('x') return mt.__index end) R = tostring(getmetatable('abc'))", "string:nil", "the restricted getmetatable is the one a fastcall would reach");
+  // Independent validation of 03f9d789, P1: the compiler's disabled-builtin list is not a boundary. For a `library.method` entry it silently does nothing when the script writes a GLOBAL named like
+  // the METHOD, even in code that never runs. Every absent or replaced builtin is attacked with that write.
+  for (const char *method : {"create", "magnitude", "normalize", "cross", "dot", "floor", "ceil", "abs", "sign", "clamp", "min", "max", "lerp"}) {
+    const std::string name = method;
+    for (const std::string &preamble : {name + " = false ", "local function never() " + name + " = 1 end "}) {
+      // The error must be the ABSENCE itself ("index nil"): a builtin that ran and rejected these numbers would also be an error.
+      for (const std::string &call : {"R = typeof(vector." + name + "(1, 2, 3))", "local x = 1 local v = vector R = typeof(v." + name + "(x, x, x))"}) {
+        const Run r = run(preamble + call);
+        check(r.compiled && !r.result.ok && r.result.message.find("index nil") != std::string::npos, "vector." + name + " stays absent: " + preamble + call + " -> " + r.global() + " " + r.result.message);
+      }
+    }
+  }
+  for (const char *name : {"rawlen", "tostring", "getmetatable", "random", "randomseed", "format", "len", "create", "extract", "insert", "type", "assert", "select", "unpack", "rawget"}) {
+    const std::string preamble = std::string("local function never() ") + name + " = 1 end ";
+    expect_value(preamble + "R = type(vector) .. type(integer) .. type(rawlen)", "string:nilnilnil", std::string("absent names stay absent beside a write to ") + name);
+  }
+  expect_value("local function never() random = 1 randomseed = 1 end local a = math.random(1000000) R = tostring(a == a)", "string:true", "math.random is still the host's");
+  expect_fault("local function never() randomseed = 1 end math.randomseed(1)", luau::Fault::error, "randomseed stays refused");
+  expect_value("local function never() tostring = 1 getmetatable = 1 end local f, g = math.abs, buffer.create(1) R = `{ {} }|{f}|{g}`", "string:table|function|buffer", "no address after a write to a replaced name");
+  // A script's own global of a builtin's name wins, exactly as the globals say: nothing runs "underneath" it.
+  expect_value("local real = type type = function() return 'mine' end R = type(1)", "string:mine", "calls follow the globals, not a compiler fastcall");
 
   rule("3-readonly");
   for (const char *attack : {"string.len = nil", "math.pi = 3", "math.random = nil", "string.format = nil", "table.insert = function() end", "bit32.band = nil", "utf8.char = nil", "buffer.create = nil",
@@ -441,6 +483,57 @@ void limit_rules() {
     check(r.vm->close() == 0, "teardown after a bomb is leak free");
   }
   expect_value("R = 1", "number:1", "the host is healthy after the bombs");
+  // Independent validation of 03f9d789, P1: at the edge of the quota, work done by the HOST after the protected call (turning a non-string error object into a message, growing the stack while
+  // serializing a state) allocated inside the VM with nothing to catch the failure, and ended the whole process. Sweep the quota byte by byte-steps across every host entry point.
+  {
+    const std::string source =
+        "local deep = { { { { { { { 1 } } } } } } }\n"
+        "function frame_end(f) error(-1.2345678901234567e-300, 0) end\n"
+        "function fail() error(-1.2345678901234567e-300, 0) end\n"
+        "function odd() error({}) end\n"
+        "function save() return deep end\n"
+        "function load(v) deep = v end\n";
+    const mod::Package p = package_of({{"scripts/main.luau", source}});
+    const luau::CompileResult c = luau::compile_mod(p);
+    luau::HostConfig host;
+    host.capabilities = {"host.log"};
+    unsigned escaped = 0, quotas = 0, reached = 0;
+    std::vector<std::uint8_t> state;
+    {
+      auto vm = luau::Vm::create(p.identity, deterministic_limits(), host);
+      check(c.ok && vm && vm->load(c.compiled).ok, "the quota-edge script loads");
+      state = vm->save_state().blob;
+    }
+    std::uint64_t loaded_size = 0;
+    {
+      auto vm = luau::Vm::create(p.identity, deterministic_limits(), host);
+      (void)vm->load(c.compiled);
+      loaded_size = vm->memory_in_use();
+    }
+    for (std::uint64_t quota = loaded_size > 24000 ? loaded_size - 24000 : 1; quota < loaded_size + 12000; quota += 8) {
+      for (int entry = 0; entry < 5; ++entry) {
+        luau::Limits l = deterministic_limits();
+        l.memory_bytes = quota;
+        ++quotas;
+        try {
+          auto vm = luau::Vm::create(p.identity, l, host);
+          if (!vm || !vm->load(c.compiled).ok) continue;
+          ++reached;
+          if (entry == 0) (void)vm->call("fail", 1, 0);
+          if (entry == 1) (void)vm->call("odd", 1, 0);
+          if (entry == 2) { luau::Output out; luau::FrameInput in; in.number = 1; (void)vm->run_callback("frame_end", in, 0, out); }
+          if (entry == 3) (void)vm->save_state();
+          if (entry == 4) (void)vm->load_state(state);
+          (void)vm->describe_global("deep");
+          (void)vm->close();
+        } catch (...) {
+          ++escaped;
+        }
+      }
+    }
+    check(reached > 1000, "the sweep reaches the host entry points under quotas just above the loaded size (" + std::to_string(reached) + " of " + std::to_string(quotas) + ")");
+    check(escaped == 0, "no exception ever leaves the host API at the edge of the quota (" + std::to_string(escaped) + " did)");
+  }
 
   rule("4-budget");
   for (const char *spin : {"while true do end", "repeat until false", "for i = 1, math.huge do end", "local function f() end while true do f() end",

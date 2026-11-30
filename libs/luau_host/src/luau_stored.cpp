@@ -104,6 +104,10 @@ CompileResult load_stored(std::string_view expected_identity, std::span<const st
   if (in.pos != stored.size()) return fail("the stored compiled output has trailing bytes");
   CompiledMod rebuilt = CompiledAccess::make(std::string(expected_identity), std::move(scripts));
   if (rebuilt.digest() != header_digest || rebuilt.digest() != expected_digest) return fail("the compiled output was modified after build");
+  // The digest is over the PARSED scripts in path order, so other encodings of the same content (a leading zero in a number, reordered entries) hash the same. Only the exact bytes the compiler's
+  // serializer writes are accepted.
+  const std::vector<std::uint8_t> canonical = rebuilt.serialize();
+  if (canonical.size() != stored.size() || std::memcmp(canonical.data(), stored.data(), canonical.size()) != 0) return fail("the stored compiled output is not in the compiler's form");
   r.compiled = std::move(rebuilt);
   r.ok = true;
   return r;
