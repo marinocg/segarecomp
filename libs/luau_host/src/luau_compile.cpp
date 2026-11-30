@@ -4,6 +4,7 @@
 #include "luacode.h"
 
 #include "Luau/Allocator.h"
+#include "Luau/Ast.h"
 #include "Luau/Parser.h"
 
 #include <chrono>
@@ -17,9 +18,18 @@ constexpr std::size_t kMaxMessage = 200;
 }  // namespace
 
 namespace {
-// The header directives the compiler obeys over the host's options (third_party/luau Compiler.cpp, compileOrThrow: the same two tests on the same parser's hot comments): `--!optimize N` and
-// `--!native`. At level 2 builtin calls are folded into constants while compiling, which no setting of the VM reaches (`vector.create` came back although `vector` is absent). The compile options
-// are the host's, so a source that tries to change them is refused. Other directives (`--!strict`, `--!nolint`, ...) change nothing here and stay allowed.
+// What a SOURCE can do to the compiler options the host passes (third_party/luau Compiler.cpp, compileOrThrow). The pinned compiler writes its options in exactly two places: for the header hot
+// comments `--!optimize N` and `--!native`, and when ANY function, used or not, carries the `@native` (`@[native]`) attribute. Each raises or changes the optimization level, and at level 2
+// builtin calls are folded into constants while compiling, which no setting of the VM reaches (`vector.create` came back although `vector` is absent). Both tests here are the compiler's own, on
+// the same parser: hot comments, and AstExprFunction::hasNativeAttribute over the whole tree. Other directives (`--!strict`, `--!nolint`, ...) and attributes change nothing and stay allowed.
+// A compiler update must re-read compileOrThrow for new places that write the options.
+struct NativeAttribute : Luau::AstVisitor {
+  const Luau::AstExprFunction *found = nullptr;
+  bool visit(Luau::AstExprFunction *function) override {
+    if (found == nullptr && function->hasNativeAttribute()) found = function;
+    return true;
+  }
+};
 std::optional<Diagnostic> compile_directive(std::string_view path, std::string_view source) {
   Luau::Allocator allocator;
   Luau::AstNameTable names(allocator);
@@ -27,6 +37,12 @@ std::optional<Diagnostic> compile_directive(std::string_view path, std::string_v
   for (const Luau::HotComment &comment : parsed.hotcomments)
     if (comment.header && (comment.content == "native" || comment.content.compare(0, 9, "optimize ") == 0))
       return Diagnostic{std::string(path), static_cast<unsigned>(comment.location.begin.line) + 1U, "the compile directive --!" + std::string(comment.content.compare(0, 9, "optimize ") == 0 ? "optimize" : "native") + " is not allowed"};
+  if (parsed.errors.empty() && parsed.root != nullptr) {   // a source that does not parse is reported by the compiler
+    NativeAttribute native;
+    parsed.root->visit(&native);
+    if (native.found != nullptr)
+      return Diagnostic{std::string(path), static_cast<unsigned>(native.found->location.begin.line) + 1U, "the compile directive @native (a function attribute) is not allowed"};
+  }
   return std::nullopt;
 }
 }  // namespace

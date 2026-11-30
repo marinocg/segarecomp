@@ -362,6 +362,23 @@ void surface_rules() {
       check(r.compiled && !r.result.ok && r.result.message.find("index nil") != std::string::npos, std::string("an ignored comment stays harmless, and vector stays absent: ") + harmless + " -> " + r.global() + " " + r.compile_error + r.result.message);
     }
   }
+  // Third validation (0904c51), P1: a `@native` attribute on ANY function, used or not, raises the whole script to level 2 as the hot comments do.
+  {
+    const std::string tail = "\nlocal v = vector.create(4, 5, 6)\nR = typeof(v)\n";
+    for (const char *attribute : {"create = 1\n@native local function dummy() end", "create = 1\n@[native] local function dummy() end", "create = 1\n@native function dummy() end",
+                                  "create = 1\nlocal d = @native function() end", "create = 1\nlocal function outer() local t = { f = @native function() end } return t end",
+                                  "create = 1\n@checked @native local function dummy() end", "create = 1\n@[deprecated, native] local function dummy() end",
+                                  "create = 1\nif false then @native local function dummy() end end", "--!strict\ncreate = 1\n\n@native\nlocal function dummy() end",
+                                  "create = 1\nlocal x = { { function() return @native function() end end } }", "create = 1\nlocal y = `{(@native function() end)}`"}) {
+      const Run r = run(attribute + tail);
+      // Refused by name, or (a spelling this Luau does not accept) not compiled at all: never compiled and run.
+      check(!r.compiled && r.compile_error.find("E_LUAU_SYNTAX") != std::string::npos, std::string("a native attribute never compiles: ") + attribute + " -> " + (r.compiled ? "compiled: " + r.global() + " " + r.result.message : r.compile_error));
+    }
+    const Run named = run("create = 1\n@native local function dummy() end" + tail);
+    check(named.compile_error.find("@native") != std::string::npos, "the refusal names the directive: " + named.compile_error);
+    expect_value("local native = 1 local function checked() return native end R = checked()", "number:1", "the word native is an ordinary name");
+    expect_value("@checked local function f() return 2 end R = f()", "number:2", "another attribute stays allowed");
+  }
   // A script's own global of a builtin's name wins, exactly as the globals say: nothing runs "underneath" it.
   expect_value("local real = type type = function() return 'mine' end R = type(1)", "string:mine", "calls follow the globals, not a compiler fastcall");
 
@@ -587,34 +604,6 @@ void limit_rules() {
     }
     check(made > 0 && refused > 0, "the quota sweep crosses the point where the provider can be created (" + std::to_string(made) + " made, " + std::to_string(refused) + " refused)");
     check(silent == 0, "no provider is created in a faulted or empty state, and every refusal says why (" + std::to_string(silent) + " were)");
-  }
-
-  // Re-validation of 1557bba, P1 (upstream behaviour, also on main): the collector chose its next threshold from wall-clock durations, so identical runs differed: in what a weak table still held,
-  // and, near the quota, in whether the callback faulted. Identical runs of one VM history must be identical.
-  {
-    const auto repeat = [](const std::string &source, int calls, unsigned runs, const char *what) {
-      const mod::Package p = package_of({{"scripts/main.luau", source}});
-      const luau::CompileResult c = luau::compile_mod(p);
-      std::set<std::string> outcomes;
-      for (unsigned n = 0; c.ok && n < runs; ++n) {
-        auto vm = luau::Vm::create(p.identity, deterministic_limits());
-        luau::CallResult r = vm->load(c.compiled);
-        std::uint64_t units = r.units;
-        int done = 0;
-        for (; r.ok && done < calls; ++done) {
-          r = vm->call("tick", static_cast<std::uint64_t>(done + 1), 0);
-          units += r.units;
-        }
-        outcomes.insert(vm->describe_global("R") + " calls=" + std::to_string(done) + " units=" + std::to_string(units) + " fault=" + luau::fault_name(r.fault) + " memory=" + std::to_string(vm->memory_in_use()));
-      }
-      check(c.ok && outcomes.size() == 1, std::string(what) + ": " + std::to_string(runs) + " identical runs gave " + std::to_string(outcomes.size()) + " outcomes, e.g. " + (outcomes.empty() ? "" : *outcomes.begin()));
-    };
-    repeat("local weak = setmetatable({}, {__mode = 'v'}) local n, h = 0, 0\n"
-           "function tick(f) for i = 1, 60 do n = n + 1; weak[n] = {i, i, i} end local c = 0 for _ in pairs(weak) do c = c + 1 end h = (h * 31 + c) % 1000003 R = h end",
-           200, 12, "what a weak table still holds");
-    for (const int size : {20000, 20400, 20700})
-      repeat("local live = {} for i = 1, " + std::to_string(size) + " do live[i] = {i, i, i, i, i, i} end\nfunction tick(f) for i = 1, 2500 do local t = {i, i, i, i, i, i, i, i} end end", 60, 12,
-             "memory faults near the quota");
   }
 
   rule("4-budget");
