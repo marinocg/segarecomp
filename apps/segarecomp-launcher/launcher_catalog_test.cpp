@@ -1,5 +1,5 @@
 // SEG-143-T003 (ADR 0332): the catalog library: strict validation, exact-identity matching, update/rollback states, quarantined downloads and the unchanged approval flow.
-// usage: launcher_catalog_test <work dir> <native.segapatch> <data.segapatch> <rom> [<https base> <ca pem> <http base>]
+// usage: launcher_catalog_test <work dir> <native.segapatch> <data.segapatch> <rom> <schema2 native.segapatch> [<https base> <ca pem> <http base>]
 // The three optional arguments (a local fixture server started by launcher_catalog_test.py) exercise the REAL system-curl transport. Synthetic data only.
 #include "catalog_client.hpp"
 #include "json_lite.hpp"
@@ -80,7 +80,7 @@ static std::string replaced(std::string text, const std::string &from, const std
 }
 
 int main(int argc, char **argv) {
-  if (argc != 5 && argc != 8) return 2;
+  if (argc != 6 && argc != 9) return 2;
   const fs::path work = argv[1], rom_path = argv[4];
   fs::remove_all(work);
   fs::create_directories(work);
@@ -239,6 +239,23 @@ int main(int argc, char **argv) {
   as_native.package_size = data.size(); as_native.package_sha256 = segarecomp::sha256_hex(data);
   CHECK(rejects(as_native, "metadata"));
 
+  // ---- schema 2: the catalog states EXACTLY the capabilities the native code requires ----
+  const std::vector<std::uint8_t> legacy = slurp(argv[5]);
+  const segarecomp::patch::Package legacy_package = segarecomp::patch::read_package(legacy);
+  CHECK(legacy_package.ok && legacy_package.info.has_native);
+  rc::Entry two = entry;
+  two.schema_version = 2; two.native_abi = legacy_package.info.native_abi; two.id = legacy_package.info.id; two.version = legacy_package.info.version;
+  two.package_identity = legacy_package.info.identity; two.package_size = legacy.size(); two.package_sha256 = segarecomp::sha256_hex(legacy);
+  two.images = {rc::Image{"fixture", legacy_package.info.source_sha256}};
+  two.patched_image_sha256 = legacy_package.info.target_sha256;
+  two.capabilities = {"frame.work_ram", "frame.vdp", "scenery.words", "overlay.rgba"};
+  served = legacy;
+  CHECK(rc::download_package(two, downloads, fake, progress).ok);
+  rc::clear_quarantine(downloads);
+  rc::Entry hidden = two; hidden.capabilities.clear(); CHECK(rejects(hidden, "metadata"));
+  hidden = two; hidden.capabilities = {"overlay.rgba"}; CHECK(rejects(hidden, "metadata"));
+  hidden = two; hidden.executable_code = false; hidden.native_abi = 0; hidden.capabilities.clear(); CHECK(rejects(hidden, "metadata"));
+
   // ---- refresh: only a downloaded AND valid catalog replaces the saved copy; offline keeps it ----
   const fs::path cache = work / "cache";
   CHECK(!rc::load_cached_catalog(cache).catalog.ok);
@@ -260,9 +277,9 @@ int main(int argc, char **argv) {
   CHECK(!fs::exists(cache / "index.json.partial"));
 
   // ---- the real transport against the local HTTPS fixture server ----
-  if (argc == 8) {
-    const std::string base = argv[5], http = argv[7];
-    const rc::Transport curl = rc::curl_transport(argv[6]);
+  if (argc == 9) {
+    const std::string base = argv[6], http = argv[8];
+    const rc::Transport curl = rc::curl_transport(argv[7]);
     const auto get = [&](const std::string &route, const char *code) {
       rc::Entry e = entry;
       e.url = base + route;

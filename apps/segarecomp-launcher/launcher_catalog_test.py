@@ -9,6 +9,7 @@ usage: launcher_catalog_test.py <launcher_catalog_test> <segarecomp-cli> <source
 """
 import hashlib
 import http.server
+import importlib.util
 import os
 import pathlib
 import shutil
@@ -85,7 +86,14 @@ def main():
                                               '[target]\nplatform = "genesis"\n\n[[target.revision]]\nlabel = "fixture"\nsha256 = "%s"\n\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n' % digest)
 
         native, data = pack("native", native_files), pack("data", data_files)
-        arguments = [binary, str(tmp / "work"), str(native), str(data), str(tmp / "game.md")]
+        spec = importlib.util.spec_from_file_location("segapatch", pathlib.Path(root) / "tools/segapatch.py")
+        segapatch = importlib.util.module_from_spec(spec)
+        sys.dont_write_bytecode = True
+        spec.loader.exec_module(segapatch)
+        legacy = tmp / "legacy.segapatch"
+        segapatch.create(rom, None, legacy, id_="synthetic-legacy", name="Synthetic schema 2", version="1.0.0", native_source=b"int x;\n",
+                         native_caps=["frame.work_ram", "frame.vdp", "scenery.words", "overlay.rgba"], author="segarecomp tests", license_="MIT")
+        arguments = [binary, str(tmp / "work"), str(native), str(data), str(tmp / "game.md"), str(legacy)]
         servers = []
         openssl, linux = shutil.which("openssl"), sys.platform.startswith("linux")
         if os.name != "nt" and openssl:

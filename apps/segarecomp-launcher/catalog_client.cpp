@@ -308,7 +308,8 @@ bool same_set(std::vector<std::string> a, std::vector<std::string> b) {
 
 bool contains(const std::vector<std::string> &list, const std::string &value) { return std::find(list.begin(), list.end(), value) != list.end(); }
 
-// The catalog's claims against the verified package's own manifest: a catalog can never widen what a package targets or understate what its code asks for.
+// The catalog's claims against the verified package's own manifest: a catalog can never widen what a package targets or understate what its code REQUIRES.
+// (A schema 3 catalog entry may leave out the manifest's optional capabilities.)
 std::string cross_check(const Entry &e, const std::vector<std::uint8_t> &bytes, std::string &code) {
   code = "package";
   if (e.schema_version == 3) {
@@ -339,9 +340,10 @@ std::string cross_check(const Entry &e, const std::vector<std::uint8_t> &bytes, 
   if (i.has_native != e.executable_code || (i.has_native && i.native_abi != e.native_abi)) return "the package's executable code or native ABI differs from the catalog's";
   if (e.identity_kind != "cartridge-image-sha256" || i.source_sha256 != e.images.front().sha256 || (i.has_rom && i.target_sha256 != e.patched_image_sha256))
     return "the images the package targets differ from the catalog's";
-  if (i.has_native)
-    for (const auto &c : i.requires_capabilities)
-      if (!e.capabilities.empty() && !contains(e.capabilities, c)) return "the package requires a capability the catalog does not list (" + c + ")";
+  // A schema 1/2 reader records the native needs as a mask (empty without native code): the catalog must state exactly that set, never a subset or none.
+  unsigned listed = 0;
+  for (const auto &c : e.capabilities) listed |= segarecomp::patch::native_capability_bit(c);
+  if (listed != (i.has_native ? i.native_caps : 0U)) return "the capabilities the package requires differ from the catalog's";
   return {};
 }
 

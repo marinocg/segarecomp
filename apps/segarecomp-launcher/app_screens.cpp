@@ -1127,6 +1127,7 @@ void App::draw_modal(float w, float h) {
       patch_remove_confirmed(m);
     } else if (m.kind == Modal::Kind::restore_defaults) {
       const bool legacy_marker = settings_.intermediates_choice_made;
+      if (settings_.online_catalog) catalog_set_enabled(false);   // the default is off: running catalog transfers stop too
       settings_ = default_launcher_settings();
       settings_.intermediates_choice_made = legacy_marker;  // a legacy record of an earlier release's question: preserved verbatim, never read
       save_settings();

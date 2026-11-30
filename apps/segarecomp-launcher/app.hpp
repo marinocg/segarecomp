@@ -382,12 +382,13 @@ private:
   [[nodiscard]] std::pair<std::string, std::string> catalog_standing(const remote::Entry &entry) const;   // {status code, the library game id or ""}
   remote::CatalogFetch online_;
   bool online_loaded_ = false;
+  remote::Progress catalog_progress_;   // declared before the jobs: their destructors join workers that use it
   std::future<remote::CatalogFetch> catalog_job_;
   std::future<remote::Download> download_job_;
-  remote::Progress catalog_progress_;
   std::string download_game_, download_identity_;
   std::uint64_t download_size_ = 0;
   std::filesystem::path download_handover_;   // a verified file waiting for the approval sheet
+  std::string handover_identity_;
   bool quarantine_in_use_ = false;            // the open approval sheet is about the quarantined file
   std::map<std::string, std::string> catalog_notes_;   // package identity -> why its last download was discarded
   Page catalog_return_ = Page::library, catalog_return_previous_ = Page::library;

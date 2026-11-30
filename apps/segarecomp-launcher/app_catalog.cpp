@@ -152,6 +152,14 @@ void App::catalog_cancel() {
 
 void App::poll_catalog() {
   const auto ready = [](const auto &job) { return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+  // A data move (running, or done and waiting for the restart) leaves no place to install into: running transfers stop and a verified file is dropped, never handed over.
+  const bool moving = data_move_running() || restart_needed_for_move();
+  if (moving) catalog_cancel();
+  const auto drop_for_move = [&](const std::string &identity) {
+    catalog_notes_[identity] = "The download was discarded because your data is being moved. Finish the move, restart Segarecomp and download it again. Nothing was installed or approved.";
+    remote::clear_quarantine(catalog_work_dir());
+    trace("catalog=download_discarded reason=data_move");
+  };
   if (ready(catalog_job_)) {
     remote::CatalogFetch result = catalog_job_.get();
     if (settings_.online_catalog) {
@@ -165,14 +173,23 @@ void App::poll_catalog() {
     if (!result.ok) {
       catalog_notes_[download_identity_] = result.error + " Nothing was installed or approved.";
       trace("catalog=download_failed code=" + result.code);
-    } else if (settings_.online_catalog) {
+    } else if (!settings_.online_catalog) {
+      remote::clear_quarantine(catalog_work_dir());   // turned off after the transfer had finished
+    } else if (moving) {
+      drop_for_move(download_identity_);
+    } else {
       download_handover_ = result.file;
+      handover_identity_ = download_identity_;
       trace("catalog=download_verified");
     }
     download_identity_.clear();
   }
+  if (!download_handover_.empty() && moving) {
+    download_handover_.clear();
+    drop_for_move(handover_identity_);
+  }
   // The verified file goes to the ordinary approval flow as soon as no other sheet is open.
-  if (!download_handover_.empty() && modal_.kind == Modal::Kind::none && !picker_.open) {
+  if (!download_handover_.empty() && !maintenance_active() && modal_.kind == Modal::Kind::none && !picker_.open) {
     const fs::path file = download_handover_;
     download_handover_.clear();
     quarantine_in_use_ = true;
@@ -285,7 +302,10 @@ void App::draw_catalog(float w, float h) {
     std::string status;
     ImU32 tone = col::text2;
     const std::string mine = game != nullptr ? game->title() : std::string();
-    if (code == "no_match") status = catalog_game_.empty() ? "No game in your library has an exact image this package was made for." : "Not for this game: your image is not one this package was made for.";
+    const LibraryEntry *filter = catalog_filter_game();
+    if (code == "no_match" && e->platform == "sega-cd") status = "Sega CD discs cannot be matched against the catalog in this release, and the launcher installs mods for Genesis games only.";
+    else if (code == "no_match" && filter != nullptr && filter->platform_id == "sega-cd") status = "Not available: the launcher installs no mods for Sega CD games.";
+    else if (code == "no_match") status = catalog_game_.empty() ? "No game in your library has an exact image this package was made for." : "Not for this game: your image is not one this package was made for.";
     else if (code == "not_installed") { status = "Matches your game: " + mine + " (exact image)."; tone = col::ok; }
     else if (code == "installed") { status = "Installed on " + mine + "."; tone = col::ok; }
     else if (code == "update_available") { status = "Update available for " + mine + ": you have an older version. This one installs beside it with its own approval and starts with its own saves; the older version and its saves are kept."; tone = col::info; }

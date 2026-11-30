@@ -11,14 +11,14 @@ The launcher can optionally read the official static catalog and download a publ
 ## Decision 1: what is trusted, and what the client enforces
 
 The trust root is **one fixed origin and one fixed repository**: the catalog is read from `https://marinocg.github.io/segarecomp-patches/catalog/index.json`, and a package may only be the version-pinned release asset
-`https://github.com/marinocg/segarecomp-patches/releases/download/<release>/<id>.segapatch`. No third-party catalog can be configured. Transport is the system `curl`, HTTPS only including redirects, with the user's `curlrc` ignored, the system certificate store, time limits and a byte limit enforced by the launcher while streaming.
+`https://github.com/marinocg/segarecomp-patches/releases/download/<release>/<id>.segapatch`. No third-party catalog can be configured. Transport is the system `curl`, HTTPS only including redirects, with the user's `curlrc` ignored, the certificate store `curl` uses (including its `CURL_CA_BUNDLE` / `SSL_CERT_FILE` overrides), time limits and a byte limit enforced by the launcher while streaming.
 
 1. The catalog (`catalog_format` 1 or 2, at most 1 MiB and 512 entries) is validated strictly: unknown or duplicate fields, another repository or URL form, malformed digests, control or bidirectional-override characters, or inconsistent trust fields refuse the **whole document**. A newer `catalog_format` is refused, not guessed.
-   Consequence: a new optional field added to the published format makes older launchers refuse the catalog (they keep their saved copy). The publisher must treat any new field as a change that needs a launcher release first.
-2. Compatibility is the exact identity of the declared kind (cartridge SHA-256; disc identity plus BIOS requirement for a disc) and a package format, native ABI and capability set this build can install. Titles are only displayed and searched.
-3. A download goes to a quarantine folder, must have exactly the published size and SHA-256, must pass the shared package reader, and the catalog's claims must agree with the package's own manifest (identity, id, version, platform, trust class, ABI, target images, capabilities). Otherwise it is deleted.
-4. The verified file then enters the **unchanged** local flow: preview against the player's own image, the approval sheet, `install_patch`. Discovery and download never execute, install, approve, select or build anything.
-5. The catalog is off by default. Off means no request. On, requests happen only when the player presses a button. Only the two URLs above are requested; no game data, name or hash is sent.
+   Consequence: the client is stricter than the publisher's validator. A new optional field, a control character or line break in a text, a text over 4096 bytes, a list over 64 items, an id over 128 characters or an empty optional text makes launchers refuse the catalog (they keep their saved copy). The publisher must treat any new field as a change that needs a launcher release first, and should enforce these limits.
+2. Compatibility is the exact identity of the declared kind (cartridge SHA-256; disc identity plus BIOS requirement for a disc) and a package format, native ABI and capability set this build can install. Titles are only displayed and searched. The library implements the disc rule, but the launcher records no catalog disc identity for a Sega CD game and installs no Sega CD mods, so no disc entry can match in the application today.
+3. A download goes to a quarantine folder, must have exactly the published size and SHA-256, must pass the shared package reader, and the catalog's claims must agree with the package's own manifest (identity, id, version, platform, trust class, ABI, target images, capabilities: exactly the required set for schema 1/2; for schema 3 every required capability listed and nothing undeclared, while optional ones may be left out). Otherwise it is deleted.
+4. The verified file then enters the **unchanged** local flow: preview against the player's own image, the approval sheet, `install_patch`. Discovery and download never execute, install, approve, select or build anything. While your data is being moved (and until the restart) catalog transfers are stopped and a verified file is discarded.
+5. The catalog is off by default. Off means no request. On, requests happen only when the player presses a button. The launcher asks only for the two URLs above and follows the HTTPS redirects they answer with (GitHub serves release assets from a separate GitHub-operated host; the redirect target is not pinned, and the downloaded bytes are bound by the digest). No game data, name or hash is sent.
 
 ## Decision 2: threat model and signatures
 
@@ -29,7 +29,7 @@ Protected: the player's machine (native mods are unsandboxed), save data, and pr
 | Network attacker alters the catalog or a download | TLS with the system trust store; HTTPS-only redirects; the catalog pins each asset's digest |
 | Asset corrupted, truncated, swapped or oversized | exact size and SHA-256 before the file is parsed |
 | Catalog points elsewhere (another host, repository, `latest`, a branch) | refused by the fixed URL form |
-| Catalog understates what a package is or asks for | cross-check with the package manifest; the approval sheet shows the **package's** facts |
+| Catalog understates what a package is or requires | cross-check with the package manifest; the approval sheet shows the **package's** facts. A schema 3 entry may omit optional capabilities, and the sheet lists only the required ones |
 | Catalog text forges launcher messages | control and bidirectional-override characters refused; publisher claims are labelled as such |
 | A mod for another revision with the same title | exact image identity only |
 | A published version is silently replaced | the identity changes, so it is not "installed" and needs a new approval; the publisher's CI also forbids changing a published entry (not verified by the client) |
@@ -63,7 +63,7 @@ Transitions, each only by an explicit player action:
 absent --download, verify, preview, APPROVE this identity--> installed (not selected)
 installed --Use this mod--> selected --Prepare selected mod--> prepared
 selected(new) --Use this mod on the old one, or "No mod"--> rollback        (nothing is deleted or converted)
-installed --Remove (confirmed)--> absent                                    (package copy and record only)
+installed --Remove (confirmed)--> absent                                    (package copy and record; its build only if you also tick that; never saves)
 ```
 
 * **Executable code never changes silently.** A new version is never installed, approved or selected automatically. Approval is bound to one identity and is not inherited from an older version, id, author or publisher; a changed byte in the manifest or a payload is a new identity.
