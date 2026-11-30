@@ -243,7 +243,7 @@ p, out, status = build_program("wrong_image", packed, PINNED_IDENTITY, image=wro
 cli.check(p.returncode != 0 and status.get("diagnostic") == "LUAU_IMAGE_MISMATCH" and not (out / GAME).exists(), f"another image is refused: {status.get('diagnostic')}")
 
 # the pinned example the public repository publishes is exactly this tree
-cli.check(sorted(str(p.relative_to(EXAMPLE)) for p in EXAMPLE.rglob("*") if p.is_file() and "__pycache__" not in p.parts) == ["README.md", "fixture_rom.py", "mod.toml", "scripts/main.luau", "tests.toml"], "the example tree is the published set of files")
+cli.check(sorted(p.relative_to(EXAMPLE).as_posix() for p in EXAMPLE.rglob("*") if p.is_file() and "__pycache__" not in p.parts) == ["README.md", "fixture_rom.py", "mod.toml", "scripts/main.luau", "tests.toml"], "the example tree is the published set of files")
 
 shutil.rmtree(tmp, ignore_errors=True)
 cli.done("mod_gameplay_example_test")
