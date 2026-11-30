@@ -109,7 +109,10 @@ void App::catalog_set_enabled(bool enabled) {
   save_settings();
   if (!enabled) {
     catalog_progress_.cancel.store(true);   // a running transfer stops; nothing else is started while off
-    download_handover_.clear();
+    if (!download_handover_.empty()) {   // a verified file still waiting for its sheet is dropped with its copy
+      download_handover_.clear();
+      remote::clear_quarantine(catalog_work_dir());
+    }
     online_ = {};
     online_loaded_ = false;
   }

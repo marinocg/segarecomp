@@ -26,7 +26,7 @@ Protected: the player's machine (native mods are unsandboxed), save data, and pr
 
 | Threat | Handling |
 |---|---|
-| Network attacker alters the catalog or a download | TLS with the system trust store; HTTPS-only redirects; the catalog pins each asset's digest |
+| Network attacker alters the catalog or a download | TLS with `curl`'s certificate store; HTTPS-only redirects; the catalog pins each asset's digest |
 | Asset corrupted, truncated, swapped or oversized | exact size and SHA-256 before the file is parsed |
 | Catalog points elsewhere (another host, repository, `latest`, a branch) | refused by the fixed URL form |
 | Catalog understates what a package is or requires | cross-check with the package manifest; the approval sheet shows the **package's** facts. A schema 3 entry may omit optional capabilities, and the sheet lists only the required ones |
@@ -43,7 +43,7 @@ A signature would also not make code safe: it would only say who published it.
 
 Revisit (a new ADR, before shipping the change) when any of these happens: a second publisher or a configurable catalog; assets or catalog served from a mirror or another host; any automatic or non-interactive download, install or update; or the maintainer sets up an offline signing key with written custody and rotation rules. The expected design then is a detached Ed25519 (minisign-compatible) signature over the catalog bytes, the public keys compiled into the launcher (current and next, for rotation), and refusal of an older signed catalog sequence.
 
-Residual risks, accepted: account or repository takeover; stale catalog replay; whatever the system trust store and `curl` (including a configured proxy) accept; approved native code is not sandboxed or reviewed by Segarecomp; publisher evidence tiers and descriptions are not verified.
+Residual risks, accepted: account or repository takeover; stale catalog replay; whatever `curl`'s certificate store and configuration from the environment (including a proxy) accept; approved native code is not sandboxed or reviewed by Segarecomp; publisher evidence tiers and descriptions are not verified.
 
 ## Decision 3: updates and rollback
 
