@@ -77,13 +77,13 @@ def main():
         def native_files(project):
             (project / "src").mkdir()
             shutil.copy(fixtures / "provider.c", project / "src/provider.c")
-            (project / "mod.toml").write_text((fixtures / "mod.toml").read_text().replace("@@SHA@@", digest))
+            (project / "mod.toml").write_bytes((fixtures / "mod.toml").read_bytes().replace(b"@@SHA@@", digest.encode()))
 
         def data_files(project):
             (project / "edits").mkdir()
-            (project / "edits/main.edits").write_text("fixture u16 0x00001000 0x%02x%02x 0x1234\n" % (rom[0x1000], rom[0x1001]))
-            (project / "mod.toml").write_text('[mod]\nid = "synthetic-data-edit"\nauthor = "segarecomp tests"\nversion = "0.1.0"\nname = "Synthetic data edit"\nlicense = "CC0-1.0"\n\n'
-                                              '[target]\nplatform = "genesis"\n\n[[target.revision]]\nlabel = "fixture"\nsha256 = "%s"\n\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n' % digest)
+            (project / "edits/main.edits").write_bytes(b"fixture u16 0x00001000 0x%02x%02x 0x1234\n" % (rom[0x1000], rom[0x1001]))   # LF on every host
+            (project / "mod.toml").write_bytes(('[mod]\nid = "synthetic-data-edit"\nauthor = "segarecomp tests"\nversion = "0.1.0"\nname = "Synthetic data edit"\nlicense = "CC0-1.0"\n\n'
+                                              '[target]\nplatform = "genesis"\n\n[[target.revision]]\nlabel = "fixture"\nsha256 = "%s"\n\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n' % digest).encode())
 
         native, data = pack("native", native_files), pack("data", data_files)
         spec = importlib.util.spec_from_file_location("segapatch", pathlib.Path(root) / "tools/segapatch.py")

@@ -162,25 +162,31 @@ def main():
         before = requests()
         run("off again", OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_download 0", "frames 10"] + expect(catalog_state="off"))
         r.expect(requests() == before and leftovers() == [], f"off again: no further request: {requests()[len(before):]}")
-        # 7b. a data move that finishes while a download is still open: nothing is handed over, installed or kept (the old folder is no longer the library)
-        mover = Profile(tmp, "mv", exe, fake_cli, fake_game, p.source, "game0.md")
-        mover.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
-        (server / "index.json").write_text(index)
-        destination = tmp / "moved-data"
-        destination.mkdir()
-        for key in ("SEGARECOMP_CACHE_DIR", "SEGARECOMP_LIBRARY_DIR"):
-            mover.env.pop(key)
-        mover.env.update(HOME=str(tmp / "mv-home"), XDG_DATA_HOME=str(tmp / "mv-home/share"), XDG_CONFIG_HOME=str(tmp / "mv-home/config"), XDG_CACHE_HOME=str(tmp / "mv-home/cache"))
-        (server / "catalog-fixture-mine.segapatch.hold").unlink()
-        (server / "catalog-fixture-mine.segapatch.hold").write_text("")
-        subprocess.run([exe, "--import", str(mover.rom)], env=mover.env, timeout=60, check=True, capture_output=True)
-        script = OPEN + MODS + ["online_catalog 1", "catalog_open game", "catalog_refresh", "catalog_wait", "catalog_download 0", "frames 10"] + expect(catalog_downloading=1)
-        script += ["dm_open", f"dm_destination {destination}", "dm_wait", "dm_confirm", "dm_wait", "catalog_wait", "frames 20"] + expect(dm_outcome="completed:", catalog_downloading=0, modal=0) + ["quit"]
-        trace = mover.run(script)
-        r.check("data move", script, trace)
-        r.expect("catalog=download_failed code=cancelled" in trace and "patch=installed" not in trace, f"the move stops the download: {trace!r}")
-        r.expect(not list(tmp.glob("mv-home/**/*.segapatch")) and not list(destination.glob("**/*.segapatch")), "no package is left in either location")
-        (server / "catalog-fixture-mine.segapatch.hold").unlink()
+        # 7b. a data move that finishes while a download is still open: nothing is handed over, installed or kept (the old folder is no longer the library).
+        # Linux only: it needs a profile at its DEFAULT data folder, which only XDG_DATA_HOME redirects reliably, and it must never touch a real one.
+        if sys.platform.startswith("linux"):
+            mover = Profile(tmp, "mv", exe, fake_cli, fake_game, p.source, "game0.md")
+            mover.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
+            (server / "index.json").write_text(index)
+            destination = tmp / "moved-data"
+            destination.mkdir()
+            for key in ("SEGARECOMP_CACHE_DIR", "SEGARECOMP_LIBRARY_DIR"):
+                mover.env.pop(key)
+            mover.env.update(HOME=str(tmp / "mv-home"), XDG_DATA_HOME=str(tmp / "mv-home/share"), SEGARECOMP_DATA_BOOTSTRAP=str(tmp / "mv-pointer" / "location.json"))
+            (server / "catalog-fixture-mine.segapatch.hold").unlink()
+            (server / "catalog-fixture-mine.segapatch.hold").write_text("")
+            subprocess.run([exe, "--import", str(mover.rom)], env=mover.env, timeout=60, check=True, capture_output=True)
+            own_root = tmp / "mv-home/share/Segarecomp"
+            isolated = (own_root / "library" / "library.json").is_file()
+            r.expect(isolated, "the data-move profile must live in the temporary folder; the move is not run otherwise")
+            if isolated:
+                script = OPEN + MODS + ["online_catalog 1", "catalog_open game", "catalog_refresh", "catalog_wait", "catalog_download 0", "frames 10"] + expect(catalog_downloading=1)
+                script += ["dm_open", f"dm_destination {destination}", "dm_wait", "dm_confirm", "dm_wait", "catalog_wait", "frames 20"] + expect(dm_outcome="completed:", catalog_downloading=0, modal=0) + ["quit"]
+                trace = mover.run(script)
+                r.check("data move", script, trace)
+                r.expect("catalog=download_failed code=cancelled" in trace and "patch=installed" not in trace, f"the move stops the download: {trace!r}")
+                r.expect(not list(tmp.glob("mv-home/**/*.segapatch")) and not list(destination.glob("**/*.segapatch")), "no package is left in either location")
+        (server / "catalog-fixture-mine.segapatch.hold").unlink(missing_ok=True)
 
         # 8. no match: a library without any listed image; the whole catalog says so for every entry, the per-game view is empty
         q = Profile(tmp, "n", exe, fake_cli, fake_game, synthetic_rom(3), "game0.md")
