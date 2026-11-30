@@ -15,8 +15,16 @@ constexpr std::size_t kMaxMessage = 200;
 
 SourceCompile compile_source(std::string_view path, std::string_view source) {
   SourceCompile out;
-  // Builtins the host replaces must not be compiled into fastcalls, which would bypass the replacement (getmetatable is restricted; math.random is deterministic).
-  static const char *const disabled_builtins[] = {"getmetatable", "tostring", "math.random", "math.randomseed", nullptr};
+  // Builtins the host replaces or removes must not be compiled into fastcalls: a fastcall runs the VM's own C builtin without looking at the globals. Replaced: getmetatable (restricted), tostring
+  // (no addresses), math.random (deterministic). Removed (SEG-144-T003): rawlen and the whole `vector` and `integer` libraries, which a script could otherwise still call.
+  static const char *const disabled_builtins[] = {"getmetatable", "tostring", "math.random", "math.randomseed", "rawlen",
+#define SEGARECOMP_ABSENT(lib) lib ".create", lib ".magnitude", lib ".normalize", lib ".cross", lib ".dot", lib ".floor", lib ".ceil", lib ".abs", lib ".sign", lib ".clamp", lib ".min", lib ".max", \
+    lib ".lerp", lib ".add", lib ".sub", lib ".mod", lib ".mul", lib ".div", lib ".idiv", lib ".udiv", lib ".rem", lib ".urem", lib ".neg", lib ".band", lib ".bor", lib ".bxor", lib ".bnot", \
+    lib ".btest", lib ".bswap", lib ".lt", lib ".le", lib ".ult", lib ".ule", lib ".gt", lib ".ge", lib ".ugt", lib ".uge", lib ".lshift", lib ".rshift", lib ".arshift", lib ".lrotate", lib ".rrotate", \
+    lib ".countrz", lib ".countlz", lib ".extract", lib ".tonumber"
+      SEGARECOMP_ABSENT("vector"), SEGARECOMP_ABSENT("integer"),
+#undef SEGARECOMP_ABSENT
+      nullptr};
   lua_CompileOptions options{};
   options.disabledBuiltins = disabled_builtins;
   options.optimizationLevel = 1;

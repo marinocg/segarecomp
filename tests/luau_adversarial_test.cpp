@@ -1,0 +1,659 @@
+// SEG-144-T003: an adversarial suite written to BREAK the Luau restrictions of docs/architecture/luau-trust-policy.md (SEG-133-T005), not to demonstrate them. Every case names the rule it
+// attacks; the rule table below is the policy's rule list, and the program fails when a case fails OR when a rule has no case (and no named owning test), so the matrix it prints cannot
+// silently lose a rule. Synthetic scripts only. It also runs under ASan/UBSan (CI job `luau-sanitizers`).
+//
+// usage: luau_adversarial_test <repo-root>
+#include "segarecomp/luau_api.hpp"
+#include "segarecomp/luau_host.hpp"
+#include "segarecomp/sha256.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+using namespace segarecomp;
+
+namespace {
+
+// ---------------------------------------------------------------- the policy rules (id -> statement) and the cases that attacked each of them
+struct Rule {
+  const char *id, *statement;
+  const char *delegated;   // a rule this program cannot attack in process names the CTest suite that does; nullptr = needs a case here
+};
+constexpr Rule kRules[] = {
+    {"2.1", "packages carry source only; no bytecode is accepted from a package", nullptr},
+    {"2.2", "a luau-source with control bytes or DEL is refused (E_LUAU_BYTECODE)", nullptr},
+    {"2.3", "no JIT and no runtime code loading", nullptr},
+    {"2.4-source", "source and bytecode size limits; hostile source ends in a diagnostic", nullptr},
+    {"2.4-process", "the compile child is killed at 5 s and 256 MiB", "mod_luau_test"},
+    {"2.5", "the compile output is deterministic", nullptr},
+    {"3-vm", "one VM per mod: nothing is shared between mods", nullptr},
+    {"3-state", "state lives only in the value save() returns", nullptr},
+    {"3-whitelist", "only the named base functions and library members exist", nullptr},
+    {"3-disallowed", "disallowed names are unreachable, including through compiler fastcalls", nullptr},
+    {"3-readonly", "libraries and the host table are read-only; the string metatable is unreachable", nullptr},
+    {"3-random", "math.random is seeded from identity, frame and callback index; no host RNG or clock", nullptr},
+    {"3-address", "no host address is observable, so no run depends on one", nullptr},
+    {"3-faults", "a fault disables the mod and pcall cannot clear it", nullptr},
+    {"4-memory", "hard memory quota; the host stays usable", nullptr},
+    {"4-budget", "per-callback and per-frame instruction budgets", nullptr},
+    {"4-depth", "call depth limit", nullptr},
+    {"4-watchdog", "a watchdog fault marks the session non-deterministic", nullptr},
+    {"4-log", "sega.log is bounded per line and per callback", nullptr},
+    {"4-bulk-read", "no binding returns more than 4096 bytes in one transfer", nullptr},
+    {"4-state", "saved state is at most 64 KiB and 8 levels, with no unserializable value", nullptr},
+    {"4-request", "a package may lower limits, never raise them", nullptr},
+    {"5-capability", "an ungranted binding is a capability fault", nullptr},
+    {"5-copy", "values cross by copy; only numbers, strings and plain state tables", nullptr},
+    {"5-render", "render is read-only (here: the VM's own phase gates; writes, input and audio are refused by the mod scheduler, luau_phase_scheduler_test)", "luau_phase_scheduler_test"},
+    {"5-validation", "every argument is type and range checked", nullptr},
+    {"5-ambient", "no filesystem, network, process, clock or environment access", nullptr},
+    {"6-classes", "data, luau and native trust classes are distinct", nullptr},
+    {"6-sheet", "the install sheet states each class and binds consent to the identity", "mod_luau_api_test"},
+    {"7-claims", "user documentation promises only what is tested and never calls Luau safe", nullptr},
+};
+
+std::map<std::string, std::pair<unsigned, unsigned>> g_results;   // rule -> (passed, failed)
+std::string g_rule;
+void rule(const char *id) {
+  bool known = false;
+  for (const Rule &r : kRules) known = known || std::strcmp(r.id, id) == 0;
+  if (!known) { std::fprintf(stderr, "unknown rule id %s\n", id); std::exit(2); }
+  g_rule = id;
+}
+void check(bool ok, const std::string &what) {
+  auto &r = g_results[g_rule];
+  if (ok) { ++r.first; return; }
+  ++r.second;
+  std::fprintf(stderr, "FAIL [rule %s]: %s\n", g_rule.c_str(), what.c_str());
+}
+
+std::vector<std::uint8_t> bytes_of(const std::string &s) { return {s.begin(), s.end()}; }
+
+mod::Manifest manifest_for(const std::map<std::string, std::string> &scripts) {
+  mod::Manifest m;
+  m.id = "adversary";
+  m.version = "1.0.0";
+  m.name = "Adversary";
+  m.platform = "genesis";
+  m.source_kind = "cartridge-image";
+  m.revisions.push_back({"rev-a", std::string(64, 'a'), ""});
+  m.capabilities = {"host.log"};
+  for (const auto &[path, text] : scripts) {
+    mod::Payload p;
+    p.kind = "luau-source";
+    p.path = path;
+    p.size = text.size();
+    p.sha256 = sha256_hex(bytes_of(text));
+    p.role = "script";
+    m.payloads.push_back(p);
+  }
+  return m;
+}
+// The package exactly as the product would read it: packed, then re-read by the schema 3 reader.
+mod::Package package_of(const std::map<std::string, std::string> &scripts) {
+  std::map<std::string, std::vector<std::uint8_t>> files;
+  for (const auto &[path, text] : scripts) files[path] = bytes_of(text);
+  return mod::read_package(mod::pack_package(manifest_for(scripts), files));
+}
+
+luau::Limits deterministic_limits() {   // the deterministic limits decide; the watchdog has its own case (sanitizer builds are slow)
+  luau::Limits l;
+  l.callback_watchdog_ms = 0;
+  l.frame_watchdog_ms = 0;
+  return l;
+}
+
+struct Run {
+  bool compiled = false;
+  std::string compile_error;
+  std::unique_ptr<luau::Vm> vm;
+  luau::CallResult result;
+  std::string global(const char *name = "R") const { return vm ? vm->describe_global(name) : "no-vm"; }
+};
+Run run(const std::string &source, const luau::Limits &limits = deterministic_limits(), const luau::HostConfig *host = nullptr) {
+  Run r;
+  const mod::Package p = package_of({{"scripts/main.luau", source}});
+  if (!p.ok) { r.compile_error = p.rejection.code + " " + p.rejection.message; return r; }
+  const luau::CompileResult c = luau::compile_mod(p);
+  if (!c.ok) { r.compile_error = c.rejection.code + " " + c.rejection.message; return r; }
+  r.compiled = true;
+  r.vm = host != nullptr ? luau::Vm::create(p.identity, limits, *host) : luau::Vm::create(p.identity, limits);
+  r.result = r.vm->load(c.compiled);
+  return r;
+}
+void expect_value(const std::string &source, const std::string &value, const std::string &what) {
+  const Run r = run(source);
+  check(r.compiled && r.result.ok && r.global() == value, what + ": got " + (r.compiled ? r.global() + " " + r.result.message : r.compile_error));
+}
+void expect_fault(const std::string &source, luau::Fault fault, const std::string &what, const luau::Limits &limits = deterministic_limits()) {
+  const Run r = run(source, limits);
+  check(r.compiled && !r.result.ok && r.result.fault == fault && r.vm->disabled(),
+        what + ": got " + (r.compiled ? std::string(luau::fault_name(r.result.fault)) + " " + r.result.message : r.compile_error));
+}
+
+// A host with recorded services: the guest "memory" is a counter of calls, so a script that reaches a service it must not reach is visible.
+struct Fake {
+  unsigned reads = 0, writes = 0, input_sets = 0, commands = 0;
+};
+luau::HostServices services(Fake &f) {
+  luau::HostServices s;
+  s.ctx = &f;
+  s.read = [](void *c, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t *v) { ++static_cast<Fake *>(c)->reads; *v = 7; return 0; };
+  s.write = [](void *c, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) { ++static_cast<Fake *>(c)->writes; return 0; };
+  s.input_get = [](void *, std::uint32_t, std::uint32_t *v) { *v = 3; return 0; };
+  s.input_set = [](void *c, std::uint32_t, std::uint32_t) { ++static_cast<Fake *>(c)->input_sets; return 0; };
+  s.audio_command = [](void *c, int, const char *) { ++static_cast<Fake *>(c)->commands; return 0; };
+  s.audio_event = [](void *, const char *, char out[33]) { std::strcpy(out, "jump"); return 0; };
+  return s;
+}
+const std::vector<std::string> kAllCapabilities = {"host.log", "overlay.rgba", "frame.work_ram", "memory.read.m68k.work_ram", "memory.write.m68k.work_ram", "input.read", "input.intercept",
+                                                   "state.mod", "audio.command.send", "audio.event.read"};
+
+struct Callback {
+  luau::CallResult result;
+  luau::Output out;
+  Fake fake;
+};
+Callback callback(const std::string &body, const char *name, const std::vector<std::string> &capabilities = kAllCapabilities) {
+  Callback c;
+  luau::HostConfig host;
+  host.capabilities = capabilities;
+  Run r = run(std::string("function ") + name + "(frame)\n" + body + "\nend\n", deterministic_limits(), &host);
+  if (!r.compiled || !r.result.ok) {
+    c.result = r.result;
+    c.result.ok = false;
+    c.result.message = r.compile_error + r.result.message;
+    return c;
+  }
+  const luau::HostServices s = services(c.fake);
+  luau::FrameInput in;
+  in.number = 5;
+  in.values = {{"score", 10}};
+  in.services = &s;
+  c.result = r.vm->run_callback(name, in, 1, c.out);
+  return c;
+}
+void expect_callback_fault(const std::string &body, const char *name, luau::Fault fault, const std::string &what, const std::vector<std::string> &capabilities = kAllCapabilities) {
+  const Callback c = callback(body, name, capabilities);
+  check(!c.result.ok && c.result.fault == fault && c.out.log.empty() && c.out.overlay.empty() && c.fake.writes == 0 && c.fake.input_sets == 0 && c.fake.commands == 0,
+        what + ": got " + std::string(luau::fault_name(c.result.fault)) + " " + c.result.message);
+}
+
+// ---------------------------------------------------------------- section 2: the compiler boundary
+void compiler_rules() {
+  rule("2.1");
+  {
+    const std::string bytecode("\x03\x03\x00\x01", 4);
+    const mod::Package p = package_of({{"scripts/main.luau", bytecode}});
+    check(!p.ok && p.rejection.code == "E_LUAU_BYTECODE", "a bytecode header in a package is refused: " + p.rejection.code);
+    // Stored compiled bytes are accepted only against the digest the build recorded: a byte flipped anywhere is refused.
+    const mod::Package good = package_of({{"scripts/main.luau", "R = 1"}});
+    const luau::CompileResult c = luau::compile_mod(good);
+    check(good.ok && c.ok, "the reference package compiles");
+    const std::vector<std::uint8_t> stored = c.compiled.serialize();
+    check(luau::load_stored(good.identity, stored, c.compiled.digest()).ok, "the compiler's own output loads");
+    unsigned accepted = 0;
+    for (std::size_t i = 0; i < stored.size(); ++i) {
+      std::vector<std::uint8_t> bad = stored;
+      bad[i] ^= 1;
+      accepted += luau::load_stored(good.identity, bad, c.compiled.digest()).ok ? 1U : 0U;
+    }
+    check(accepted == 0, "no single flipped byte of the stored form is loadable (" + std::to_string(accepted) + " were)");
+    std::vector<std::uint8_t> longer = stored;
+    longer.push_back(0);
+    check(!luau::load_stored(good.identity, longer, c.compiled.digest()).ok, "trailing bytes are refused");
+    check(!luau::load_stored(std::string(64, 'b'), stored, c.compiled.digest()).ok, "another package's identity is refused");
+  }
+  rule("2.2");
+  {
+    unsigned wrongly_accepted = 0, refused = 0;
+    for (unsigned byte = 0; byte < 0x80; ++byte) {
+      if (byte == '\t' || byte == '\n' || byte == '\r' || (byte >= 0x20 && byte < 0x7F)) continue;
+      const std::string source = std::string("R = 1 -- ") + static_cast<char>(byte) + "\n";
+      const mod::Package p = package_of({{"scripts/main.luau", source}});
+      wrongly_accepted += p.ok ? 1U : 0U;
+      refused += !p.ok && p.rejection.code == "E_LUAU_BYTECODE" ? 1U : 0U;
+    }
+    check(wrongly_accepted == 0 && refused == 30, "every control byte and DEL is refused even inside a comment (" + std::to_string(wrongly_accepted) + " accepted)");
+    // Bytes of 0x80 and above are accepted as UTF-8 text (policy section 2.2); they cannot form a bytecode header, whose first byte is a small version number.
+    expect_value("R = 'caf\xc3\xa9'", "string:caf\xc3\xa9", "UTF-8 text is ordinary source");
+  }
+  rule("2.3");
+  {
+    static_assert(SEGARECOMP_LUAU_CODEGEN == 0);
+    expect_value("R = type(load) .. type(loadstring) .. type(dofile) .. type(loadfile) .. type(require)", "string:nilnilnilnilnil", "no loader exists");
+    expect_fault("require('x')", luau::Fault::error, "calling require is an ordinary script error");
+  }
+  rule("2.4-source");
+  {
+    const mod::Package big = package_of({{"scripts/main.luau", "R = 1\n" + std::string(128U << 10U, ' ')}});
+    check(!big.ok, "a source file over 128 KiB is refused: " + big.rejection.code);
+    std::map<std::string, std::string> many;
+    for (int i = 0; i < 9; ++i) many["scripts/s" + std::to_string(i) + ".luau"] = "-- " + std::string(127U << 10U, 'x') + "\n";
+    const mod::Package total = package_of(many);
+    check(!total.ok, "sources over 1 MiB in total are refused: " + total.rejection.code);
+    // 1 MiB of source can compile to more than the 512 KiB bytecode cap: short statements are the densest source.
+    std::map<std::string, std::string> dense;
+    for (int file = 0; file < 8; ++file) {
+      std::string body = "local t = {}\n";
+      for (int i = 0; body.size() < (120U << 10U); ++i) {
+        if (i % 150 == 0) body += std::string(i == 0 ? "" : "end\n") + "function f" + std::to_string(file) + "_" + std::to_string(i) + "()\n";
+        body += "t[#t]=#t..#t\n";
+      }
+      dense["scripts/d" + std::to_string(file) + ".luau"] = body + "end\n";
+    }
+    const mod::Package heavy = package_of(dense);
+    const luau::CompileResult compiled = heavy.ok ? luau::compile_mod(heavy) : luau::CompileResult{};
+    check(heavy.ok && !compiled.ok && compiled.rejection.code == "E_LUAU_COMPILE_LIMIT", "compiled bytecode over 512 KiB is refused: " + compiled.rejection.code + compiled.rejection.message);
+    for (const std::string &hostile : {"R = " + std::string(60000, '(') + "1" + std::string(60000, ')'), "R = " + std::string(40000, '{') + std::string(40000, '}'),
+                                       std::string("R = 1") + [] { std::string s; for (int i = 0; i < 30000; ++i) s += " .. 'a'"; return s; }(),
+                                       [] { std::string s; for (int i = 0; i < 5000; ++i) s += "if true then "; for (int i = 0; i < 5000; ++i) s += "end "; return s; }(),
+                                       std::string("--[[") + std::string(100000, '[') , std::string("R = \"") + std::string(100000, '\\')}) {
+      const luau::SourceCompile c = luau::compile_source("scripts/main.luau", hostile);
+      check(c.ok || (!c.diagnostic.message.empty() && c.diagnostic.message.size() <= 200 && c.diagnostic.line >= 1), "hostile source ends in a bounded diagnostic or compiles");
+    }
+  }
+  rule("2.5");
+  {
+    const std::map<std::string, std::string> scripts{{"scripts/b.luau", "x = `{1}`"}, {"scripts/a.luau", "local t = {} for i = 1, 3 do t[i] = i end"}};
+    const luau::CompileResult a = luau::compile_mod(package_of(scripts)), b = luau::compile_mod(package_of(scripts));
+    check(a.ok && b.ok && a.compiled.digest() == b.compiled.digest() && a.compiled.serialize() == b.compiled.serialize(), "equal packages compile to equal bytes");
+  }
+}
+
+// ---------------------------------------------------------------- section 3: the VM surface
+std::string members_of(const char *library) {
+  return std::string("local names = {} for k in pairs(") + library + ") do names[#names + 1] = k end table.sort(names) R = table.concat(names, ' ')";
+}
+
+void surface_rules() {
+  rule("3-whitelist");
+  expect_value("local present = {} for _, f in {assert, error, ipairs, next, pairs, pcall, rawequal, rawget, rawset, select, setmetatable, getmetatable, tonumber, tostring, type, typeof, unpack} do "
+               "present[#present + 1] = type(f) end R = #present",
+               "number:17", "every allowed base function exists");
+  // The exact members of every library of the pinned release. A compiler or VM update that adds a member fails here and has to be reviewed.
+  expect_value(members_of("math"),
+               "string:abs acos asin atan atan2 ceil clamp cos cosh deg e exp floor fmod frexp huge isfinite isinf isnan ldexp lerp log log10 map max min modf nan noise phi pi pow rad random randomseed round sign sin "
+               "sinh sqrt sqrt2 tan tanh tau",
+               "math members");
+  expect_value(members_of("table"), "string:clear clone concat create find foreach foreachi freeze getn insert isfrozen maxn move pack remove sort unpack", "table members");
+  expect_value(members_of("bit32"), "string:arshift band bnot bor btest bxor byteswap countlz countrz extract lrotate lshift replace rrotate rshift", "bit32 members");
+  expect_value(members_of("utf8"), "string:char charpattern codepoint codes len offset", "utf8 members");
+  {
+    const Run strings = run(members_of("string"));
+    check(strings.result.ok && strings.global().find("dump") == std::string::npos, "string has no dump: " + strings.global());
+    const Run buffers = run(members_of("buffer"));
+    check(buffers.result.ok && buffers.global().rfind("string:", 0) == 0, "buffer members are listed: " + buffers.global());
+  }
+
+  rule("3-disallowed");
+  for (const char *name : {"_G", "_VERSION", "os", "io", "debug", "package", "require", "load", "loadstring", "loadfile", "dofile", "getfenv", "setfenv", "collectgarbage", "gcinfo", "newproxy", "print",
+                           "coroutine", "tick", "time", "wait", "spawn", "delay", "rawlen", "vector", "integer", "xpcall", "game", "workspace", "script", "shared", "loadlib", "module", "elapsedTime",
+                           "settings", "stats", "version", "warn", "Instance", "task", "luau", "ffi", "jit"}) {
+    expect_value(std::string("R = type(") + name + ")", "string:nil", std::string(name) + " is absent");
+  }
+  // The compiler turns known builtins into fastcalls that never look at the globals. A removed or replaced builtin must not be one (found by this suite: rawlen and vector.create ran).
+  expect_fault("local t = {1,2,3} R = rawlen(t)", luau::Fault::error, "rawlen cannot be called through a fastcall");
+  expect_fault("R = typeof(vector.create(1, 2, 3))", luau::Fault::error, "vector.create cannot be called through a fastcall");
+  for (const char *call : {"vector.magnitude(x)", "vector.dot(x, x)", "vector.cross(x, x)", "vector.floor(x)", "vector.min(x, x)", "vector.normalize(x)", "integer.create(1)", "integer.add(x, x)",
+                           "integer.tonumber(x)", "integer.extract(x, 1)", "integer.countlz(x)"})
+    expect_fault(std::string("local x = 1 R = ") + call, luau::Fault::error, std::string(call) + " is unreachable");
+  expect_value("local ok = pcall(function() local mt = getmetatable('x') return mt.__index end) R = tostring(getmetatable('abc'))", "string:nil", "the restricted getmetatable is the one a fastcall would reach");
+
+  rule("3-readonly");
+  for (const char *attack : {"string.len = nil", "math.pi = 3", "math.random = nil", "string.format = nil", "table.insert = function() end", "bit32.band = nil", "utf8.char = nil", "buffer.create = nil",
+                             "rawset(math, 'pi', 3)", "rawset(string, 'x', 1)", "setmetatable(string, {})", "setmetatable(math, {__index = {}})", "table.clear(math)", "table.insert(string, 1)",
+                             "rawset(('x').rep and string, 'rep', 1)", "table.move({1}, 1, 1, 1, math)"})
+    expect_fault(attack, luau::Fault::error, std::string("read-only: ") + attack);
+  expect_value("local mt = getmetatable('') R = type(mt)", "string:nil", "the string metatable is unreachable");
+  expect_value("local before = string.len  string = nil  R = type(before)", "string:function", "overwriting a library name affects only the script's own global");
+
+  rule("3-random");
+  {
+    const std::string source = "R = string.format('%.17g %d %d', math.random(), math.random(100), math.random(-5, 5))";
+    const Run a = run(source), b = run(source);
+    check(a.result.ok && b.result.ok && a.global() == b.global(), "two VMs of one package draw the same numbers: " + a.global() + " / " + b.global());
+    expect_fault("math.randomseed(1)", luau::Fault::error, "randomseed is refused");
+    const Run other = [&] {
+      const mod::Package p = package_of({{"scripts/other.luau", source}});
+      Run r;
+      const luau::CompileResult c = luau::compile_mod(p);
+      r.compiled = c.ok;
+      r.vm = luau::Vm::create(p.identity, deterministic_limits());
+      r.result = r.vm->load(c.compiled);
+      return r;
+    }();
+    check(other.result.ok && other.global() != a.global(), "another package draws another sequence");
+  }
+
+  rule("3-address");
+  {
+    // Every way a script can turn a value into text. Found by this suite: `%*` and string interpolation printed `table: 0x<heap address>`, which differs from run to run.
+    const char *kValues = "local values = {{}, function() end, print or math.abs, buffer.create(1), string, setmetatable({}, {})}\n";
+    for (const char *render : {"out = out .. string.format('%*|', v)", "out = out .. `{v}|`", "out = out .. ('%*|'):format(v)", "local f = string.format out = out .. f('a%%b%*|', v)",
+                               "out = out .. string.format('%5.2d %s %*|', 1, 'x', v)", "out = out .. tostring(v) .. '|'", "local ok, e = pcall(string.format, '%d', v) out = out .. e",
+                               "local ok, e = pcall(string.format, '%s', v) out = out .. tostring(e)", "local ok, e = pcall(error, v) out = out .. tostring(e)",
+                               "local ok, e = pcall(function() return v + 1 end) out = out .. tostring(e)", "local ok, e = pcall(function() local x = v.a.b.c end) out = out .. tostring(e)",
+                               "local ok, e = pcall(function() return #v < v end) out = out .. tostring(e)", "local ok, e = pcall(table.concat, {v}) out = out .. tostring(e)",
+                               "local ok, e = pcall(string.rep, v, 2) out = out .. tostring(e)", "local ok, e = pcall(string.gsub, 'a', '.', {a = v}) out = out .. tostring(e)",
+                               "local ok, e = pcall(tonumber, v) out = out .. tostring(e)", "local ok, e = pcall(assert, false, v) out = out .. tostring(e)"}) {
+      const std::string source = std::string(kValues) + "local out = '' for _, v in values do " + render + " end R = out";
+      const Run a = run(source), b = run(source);
+      check(a.result.ok && a.global().find("0x") == std::string::npos && a.global() == b.global(), std::string("no address through: ") + render + " -> " + a.global().substr(0, 160) + a.result.message);
+    }
+    expect_value("R = `{ {} }/{math.abs}/{buffer.create(1)}`", "string:table/function/buffer", "interpolation renders the type name");
+    expect_value("R = string.format('%*', setmetatable({}, {__tostring = function() return 'mine' end}))", "string:mine", "a script's own __tostring still decides");
+    expect_value("R = string.format('%*,%*,%*,%*', nil, true, 1.5, 'x') .. string.format(' %5.1f|%%|%-4d|%q', 2.25, 7, 'q')", "string:nil,true,1.5,x   2.2|%|7   |\"q\"", "ordinary formatting is unchanged");
+    expect_fault("R = string.format('%d', {})", luau::Fault::error, "a numeric conversion still refuses a table");
+    // An uncaught error value that is not a string must not be rendered with its address in the host diagnostic.
+    for (const char *thrown : {"error({})", "error(function() end)", "error(setmetatable({}, {__tostring = function() return `{ {} }` end}))", "error(`{ {} }`)"}) {
+      const Run r = run(thrown);
+      check(!r.result.ok && r.result.message.find("0x") == std::string::npos && r.result.message.size() <= 200, std::string("clean diagnostic for ") + thrown + ": " + r.result.message);
+    }
+  }
+
+  rule("3-vm");
+  {
+    Run a = run("shared_value = 1 R = 'a'");
+    const Run b = run("R = type(shared_value)");
+    check(b.result.ok && b.global() == "string:nil", "a global of one VM is not visible in another");
+    expect_fault("getmetatable = nil string.rep = nil", luau::Fault::error, "no VM can change a library another could see");
+  }
+
+  rule("3-faults");
+  for (const char *source : {"while true do pcall(function() while true do end end) end", "pcall(function() local t = {} while true do t[#t + 1] = string.rep('x', 1000) .. #t end end) R = 'survived'",
+                             "local function f() pcall(f) f() end pcall(f) R = 'survived'", "for i = 1, 10 do pcall(string.rep, 'x', 1e9) end R = 'survived' while true do end"}) {
+    Run r = run(source);
+    // The script may run on to its next safepoint after pcall returns; what matters is that the callback fails, its output is discarded (the host callbacks below) and the mod never runs again.
+    check(r.compiled && !r.result.ok && r.result.fault != luau::Fault::none && r.vm->disabled(), std::string("sticky: ") + source + " -> " + luau::fault_name(r.result.fault));
+    const luau::CallResult again = r.vm->call("anything", 2, 0);
+    check(!again.ok && again.fault == r.result.fault, "a disabled mod stays disabled with its first fault");
+  }
+  expect_callback_fault("pcall(sega.mem.write, 'm68k.work_ram', 0/0, 1, 1) sega.log('after the swallowed fault')", "frame_end", luau::Fault::range, "a swallowed binding fault still discards the callback's output");
+}
+
+// ---------------------------------------------------------------- section 4: limits
+void limit_rules() {
+  rule("4-memory");
+  for (const char *bomb : {"R = string.rep('a', 1e9)", "local x = buffer.create(1e9)", "local t = {} while true do t[#t + 1] = {} end", "local s = 'a' while true do s = s .. s end",
+                           "local t = table.create(60000, string.rep('x', 60000)) R = table.concat(t)", "local t = {} for i = 1, 1e9 do t[i] = tostring(i) .. string.rep('y', 200) end",
+                           "R = string.format(string.rep('%099d', 100000), 1)", "R = (string.rep('x', 1000000):gsub('x', string.rep('y', 100)))",
+                           "local keep = {} local function f(n) keep[n] = buffer.create(100000) return f(n + 1) end f(1)"}) {
+    Run r = run(bomb);
+    check(r.compiled && !r.result.ok && (r.result.fault == luau::Fault::memory || r.result.fault == luau::Fault::budget || r.result.fault == luau::Fault::error),
+          std::string("bounded: ") + bomb + " -> " + luau::fault_name(r.result.fault) + " " + r.result.message);
+    check(r.vm->memory_in_use() <= luau::policy_limits().memory_bytes, "the quota is never exceeded");
+    check(r.vm->close() == 0, "teardown after a bomb is leak free");
+  }
+  expect_value("R = 1", "number:1", "the host is healthy after the bombs");
+
+  rule("4-budget");
+  for (const char *spin : {"while true do end", "repeat until false", "for i = 1, math.huge do end", "local function f() end while true do f() end",
+                           "local function a(n) for i = 1, n do for j = 1, n do for k = 1, n do end end end end a(1000)", "local t = setmetatable({}, {__index = function() return 0 end}) while true do local _ = t.x end",
+                           "goto = 1 while goto == 1 do if false then break end end", "for i = 1, 1e9, 1 do continue end"})
+    expect_fault(spin, luau::Fault::budget, spin);
+  expect_fault("local m = setmetatable({}, {__tostring = function() while true do end end}) R = tostring(m)", luau::Fault::budget, "a metamethod is inside the budget");
+  expect_fault("local t = {} for i = 1, 3000 do t[i] = i % 7 end table.sort(t, function(a, b) while true do end end)", luau::Fault::budget, "a sort comparator is inside the budget");
+  {
+    luau::Limits small = deterministic_limits();
+    small.callback_units = 100;
+    expect_fault("for i = 1, 1000 do end", luau::Fault::budget, "a lowered budget decides", small);
+    // The frame budget spans callbacks of one frame.
+    const mod::Package p = package_of({{"scripts/main.luau", "function work() for i = 1, 90000 do end end"}});
+    const luau::CompileResult c = luau::compile_mod(p);
+    auto vm = luau::Vm::create(p.identity, deterministic_limits());
+    check(c.ok && vm->load(c.compiled).ok, "the frame-budget script loads");
+    unsigned ran = 0;
+    luau::CallResult last;
+    for (int i = 0; i < 10; ++i) {
+      last = vm->call("work", 7, static_cast<std::uint32_t>(i));
+      if (!last.ok) break;
+      ++ran;
+    }
+    check(ran >= 1 && ran < 10 && last.fault == luau::Fault::budget, "the per-frame budget stops repeated callbacks of one frame (" + std::to_string(ran) + " ran)");
+  }
+
+  rule("4-depth");
+  expect_fault("local function f(n) return 1 + f(n + 1) end f(1)", luau::Fault::stack, "deep recursion");
+  expect_fault("local a, b function a(n) return 1 + b(n) end function b(n) return 1 + a(n) end a(1)", luau::Fault::stack, "mutual recursion");
+  {
+    const Run r = run("local t = setmetatable({}, {__index = function(t, k) return t[k] end}) R = t.x");
+    check(!r.result.ok && r.vm->disabled(), std::string("recursion through __index ends: ") + luau::fault_name(r.result.fault));
+  }
+
+  rule("4-watchdog");
+  {
+    luau::Limits l = deterministic_limits();
+    l.callback_units = 100000;
+    l.frame_units = 100000000;
+    l.callback_watchdog_ms = 1;
+    l.frame_watchdog_ms = 1;
+    // Work that is expensive between safepoints: the budget does not see inside a C function, so the host-time backstop has to.
+    const Run r = run("local s = string.rep('a', 200000) for i = 1, 100000 do local _ = string.find(s, 'b', 1, true) end R = 'done'", l);
+    check(!r.result.ok && r.result.fault == luau::Fault::watchdog && r.vm->nondeterministic(), std::string("watchdog marks the session: ") + luau::fault_name(r.result.fault));
+    const Run pattern = run("R = string.find(string.rep('a', 3000000), 'a*a*a*a*a*a*a*b')", l);
+    check(!pattern.result.ok && pattern.vm->disabled(), std::string("a backtracking pattern is stopped: ") + luau::fault_name(pattern.result.fault));
+    const Run clean = run("while true do end");
+    check(!clean.vm->nondeterministic(), "a budget fault is deterministic");
+  }
+
+  rule("4-request");
+  {
+    mod::Manifest m = manifest_for({{"scripts/main.luau", "R = 1"}});
+    m.has_limits = true;
+    m.luau_memory_bytes = mod::kLuauMemoryPolicyMax + 1;
+    mod::Package over = mod::read_package(mod::pack_package(m, {{"scripts/main.luau", bytes_of("R = 1")}}));
+    check(!over.ok && over.rejection.code == "E_LIMIT_EXCEEDS_POLICY", "memory above policy is refused: " + over.rejection.code);
+    m.luau_memory_bytes = 0;
+    m.luau_budget_units = mod::kLuauBudgetPolicyMax + 1;
+    over = mod::read_package(mod::pack_package(m, {{"scripts/main.luau", bytes_of("R = 1")}}));
+    check(!over.ok && over.rejection.code == "E_LIMIT_EXCEEDS_POLICY", "budget above policy is refused: " + over.rejection.code);
+    m.luau_memory_bytes = 200000;
+    m.luau_budget_units = 10;
+    const luau::Limits lowered = luau::limits_for(m);
+    check(lowered.memory_bytes == 200000 && lowered.callback_units == 10, "lower values are honoured");
+    m.luau_memory_bytes = ~0ULL;
+    m.luau_budget_units = ~0ULL;
+    const luau::Limits clamped = luau::limits_for(m);
+    check(clamped.memory_bytes == mod::kLuauMemoryPolicyMax && clamped.callback_units == mod::kLuauBudgetPolicyMax, "limits_for never raises a limit");
+  }
+
+  rule("4-log");
+  {
+    const Callback longline = callback("sega.log(string.rep('x', 100000))", "frame_end");
+    check(longline.result.ok && longline.out.log.size() == 1 && longline.out.log[0].size() <= luau::kLogLineBytes, "a long line is cut to 256 bytes");
+    const Callback control = callback("sega.log('a\\0\\27[31m\\n\\r\\200b')", "frame_end");
+    check(control.result.ok && control.out.log.size() == 1 && std::all_of(control.out.log[0].begin(), control.out.log[0].end(), [](char ch) { return ch >= 0x20 && ch < 0x7F; }),
+          "control and non-ASCII bytes never reach the log");
+    expect_callback_fault("for i = 1, 17 do sega.log('l') end", "frame_end", luau::Fault::budget, "the 17th line is a fault");
+  }
+
+  rule("4-bulk-read");
+  {
+    // No Luau binding returns bulk memory: every read is a number of at most 4 bytes, and the only strings (`audio.event`) are names of at most 32 characters.
+    unsigned strings = 0;
+    for (const luau::ApiEntry &e : luau::api_entries())
+      if (e.returns == "string" || e.returns == "string?") {
+        ++strings;
+        check(e.name == "sega.audio.event", std::string("only the audio event name returns a string, not ") + std::string(e.name));
+      }
+    check(strings == 1, "the API has exactly one string result");
+  }
+
+  rule("4-state");
+  {
+    const auto save = [](const std::string &body) {
+      const mod::Package p = package_of({{"scripts/main.luau", "function save() " + body + " end"}});
+      const luau::CompileResult c = luau::compile_mod(p);
+      auto vm = luau::Vm::create(p.identity, deterministic_limits());
+      if (!c.ok || !vm->load(c.compiled).ok) return luau::StateResult{};
+      return vm->save_state();
+    };
+    for (const char *bad : {"return { f = function() end }", "return function() end", "return buffer.create(4)", "local t = {} t.t = t return t", "return 0/0", "return math.huge", "return { [true] = 1 }",
+                            "return { [{}] = 1 }", "return string.rep('x', 70000)", "local t = {} for i = 1, 20000 do t[i] = i end return t",
+                            "local t = 1 for i = 1, 9 do t = { t } end return t", "local t = {} t[1] = t return { a = { b = t } }", "return setmetatable({ x = function() end }, {})",
+                            "local s = {} local x = { s, s, s } for i = 1, 5 do x = { x, x, x, x, x, x, x, x } end return x"}) {
+      const luau::StateResult r = save(bad);
+      check(!r.ok && r.fault != luau::Fault::none && r.blob.empty(), std::string("unserializable: ") + bad + " -> " + r.message);
+    }
+    const luau::StateResult hidden = save("return setmetatable({ a = 1 }, { __index = function() while true do end end, __iter = function() while true do end end })");
+    check(hidden.ok && hidden.blob.size() <= luau::kStateBytesMax, "serialization ignores metamethods (no script code runs inside it): " + hidden.message);
+    // A save-state file is untrusted input: a number key outside the int range is a legal key and must load.
+    const luau::StateResult huge_key = save("return { [1e159] = 1, [-1e300] = 2, [2^31] = 3, [0.5] = 4 }");
+    check(huge_key.ok, "extreme number keys serialize: " + huge_key.message);
+  }
+}
+
+// ---------------------------------------------------------------- section 3 state: only save()/load() survives a rebuild
+void state_rules() {
+  rule("3-state");
+  const std::string source =
+      "local hidden = 0\nvisible = 0\nlocal kept = 0\nfunction step() hidden += 1 visible += 1 kept += 1 R = `{hidden} {visible} {kept}` end\n"
+      "function save() return kept end\nfunction load(v) kept = v end\n";
+  const mod::Package p = package_of({{"scripts/main.luau", source}});
+  const luau::CompileResult c = luau::compile_mod(p);
+  auto first = luau::Vm::create(p.identity, deterministic_limits());
+  check(c.ok && first->load(c.compiled).ok && first->call("step", 1, 0).ok && first->call("step", 2, 0).ok, "the first VM runs");
+  const luau::StateResult saved = first->save_state();
+  auto rebuilt = luau::Vm::create(p.identity, deterministic_limits());
+  check(saved.ok && rebuilt->load(c.compiled).ok && rebuilt->load_state(saved.blob).ok && rebuilt->call("step", 3, 0).ok, "the rebuilt VM restores");
+  check(rebuilt->describe_global("R") == "string:1 1 3", "only the saved value survives a rebuild: " + rebuilt->describe_global("R"));
+}
+
+// ---------------------------------------------------------------- section 5: host bindings
+void binding_rules() {
+  rule("5-capability");
+  for (const char *call : {"sega.mem.read('m68k.work_ram', 0, 1)", "sega.mem.write('m68k.work_ram', 0, 1, 1)", "sega.input.get(1)", "sega.input.set(1, 1)", "sega.overlay.rect(0,0,1,1,0)",
+                           "sega.frame.value('score')", "sega.audio.play_sfx('x')", "sega.audio.event('x')", "sega.sprite.add('authored','above_all',0,0,1,1,0,0,0)", "sega.scene('a')",
+                           "local m = sega.mem local r = m.read", "local ok = pcall(function() return sega.mem.write end) sega.log('after')"})
+    expect_callback_fault(call, "frame_end", luau::Fault::capability, std::string("ungranted: ") + call, {});
+  expect_callback_fault("sega.mem.write('m68k.work_ram', 0, 1, 1)", "frame_end", luau::Fault::capability, "a read grant is not a write grant", {"memory.read.m68k.work_ram"});
+  {
+    const Callback escalate = callback("local mt = getmetatable(sega) sega.log(tostring(mt))", "frame_end", {"host.log"});
+    check(escalate.result.ok && escalate.out.log.size() == 1 && escalate.out.log[0] == "locked", "the host metatable is protected");
+  }
+  for (const char *tamper : {"rawset(sega, 'mem', {})", "sega.mem = {}", "sega.log = nil", "rawset(sega.mem, 'write', function() end)", "setmetatable(sega, nil)", "setmetatable(sega.mem, {})",
+                             "table.clear(sega)", "sega.extra = 1"})
+    expect_callback_fault(tamper, "frame_end", luau::Fault::error, std::string("read-only host table: ") + tamper);
+
+  rule("5-validation");
+  for (const char *call : {"sega.mem.read('m68k.work_ram', 0/0, 1)", "sega.mem.read('m68k.work_ram', -1, 1)", "sega.mem.read('m68k.work_ram', 1.5, 1)", "sega.mem.read('m68k.work_ram', math.huge, 1)",
+                           "sega.mem.read('m68k.work_ram', 2^32, 1)", "sega.mem.read('m68k.work_ram', 0, -1)", "sega.mem.read('m68k.work_ram', '0', 1)", "sega.mem.read(1, 0, 1)",
+                           "sega.mem.read({}, 0, 1)", "sega.mem.read('m68k.work_ram', 0)", "sega.mem.read('m68k.work_ram', 0, 1, 2)", "sega.mem.write('m68k.work_ram', 0, 1, -1)",
+                           "sega.mem.write('m68k.work_ram', 0, 1, 2^32)", "sega.mem.write('m68k.work_ram', 0, 1, 0/0)", "sega.input.get(-1)", "sega.input.get(1e9)", "sega.log(1)", "sega.log({})",
+                           "sega.log()", "sega.log(setmetatable({}, {__tostring = function() return 'x' end}))"})
+    expect_callback_fault(call, "frame_end", luau::Fault::range, std::string("argument: ") + call);
+  for (const char *call : {"sega.overlay.rect(0/0, 0, 1, 1, 0)", "sega.overlay.rect(0, 0, -1, 1, 0)", "sega.overlay.rect(0, 0, 1, 1, -1)", "sega.overlay.rect(0, 0, 1, 1, 2^32)",
+                           "sega.overlay.text(0, 0, 5, 0)", "sega.overlay.layer(5, 'top_left', 'picture', 0, 0, 1, 1, 0)", "sega.scene(string.rep('a', 100))", "sega.scene('A b')"}) {
+    const Callback c = callback(call, "render");
+    check(!c.result.ok && c.result.fault == luau::Fault::range && c.out.overlay.empty(), std::string("argument: ") + call + " -> " + luau::fault_name(c.result.fault) + " " + c.result.message);
+  }
+  expect_callback_fault("for i = 1, 1000 do sega.mem.read('m68k.work_ram', 0, 1) end sega.log(sega.nothing.at.all)", "frame_end", luau::Fault::error, "an unknown path is a plain script error");
+
+  rule("5-render");
+  // What the VM itself enforces. Every mutating service (memory write, input set, audio command) is the scheduler's decision, for scripts and native providers alike, so the host answers "phase":
+  // luau_phase_scheduler_test runs that matrix against the real scheduler. A fake host here could only test the fake.
+  expect_callback_fault("sega.mem.read('m68k.work_ram', 0, 1)", "render", luau::Fault::phase, "sega.mem.read in render");
+  for (const char *call : {"sega.overlay.rect(0,0,1,1,0)", "sega.overlay.text(0,0,'a',0)", "sega.scene('a')", "sega.sprite.add('authored','above_all',0,0,1,1,0,0,0)", "sega.frame.value('score')"})
+    expect_callback_fault(call, "frame_end", luau::Fault::phase, std::string("outside render: ") + call);
+  {
+    // A function captured in a local carries no extra authority.
+    const Callback captured = callback("local r = sega.mem.read r('m68k.work_ram', 0, 1)", "render");
+    check(!captured.result.ok && captured.result.fault == luau::Fault::phase && captured.fake.reads == 0, "an aliased binding keeps its phase rule");
+  }
+  expect_fault("sega.log('x')", luau::Fault::error, "a VM without a host has no sega table at all");
+
+  rule("5-copy");
+  {
+    const Callback reads = callback("sega.log(typeof(sega.mem.read('m68k.work_ram', 0, 4)) .. typeof(sega.audio.event('m')))", "frame_end");
+    check(reads.result.ok && reads.out.log.size() == 1 && reads.out.log[0] == "numberstring", "results are plain values: " + reads.result.message);
+    const Callback value = callback("sega.log(typeof(sega.frame.value('score')))", "render");
+    check(value.result.ok && value.out.log.size() == 1 && value.out.log[0] == "number", "a frame value is a number: " + value.result.message);
+    for (const luau::ApiEntry &e : luau::api_entries()) {
+      const std::string returns(e.returns);
+      check(returns.empty() || returns == "number" || returns == "number?" || returns == "string?" || returns == "string" || returns == "boolean",
+            std::string("no binding returns a table, function or userdata: ") + std::string(e.name) + " -> " + returns);
+    }
+  }
+
+  rule("5-ambient");
+  {
+    // The whole reachable host surface is the API list: walk the installed `sega` table (all capabilities) and find nothing else.
+    const Callback walk = callback(
+        "local found = {} for ns, v in pairs(sega) do if type(v) == 'table' then for k in pairs(v) do found[#found + 1] = ns .. '.' .. k end else found[#found + 1] = ns end end "
+        "table.sort(found) for i = 1, #found, 6 do sega.log(table.concat(found, ' ', i, math.min(i + 5, #found))) end",
+        "frame_end");
+    check(walk.result.ok && !walk.out.log.empty(), "the host table is walkable: " + walk.result.message);
+    for (const std::string &line : walk.out.log) {
+      for (std::size_t at = 0; at < line.size();) {
+        std::size_t end = line.find(' ', at);
+        if (end == std::string::npos) end = line.size();
+        const std::string name = "sega." + line.substr(at, end - at);
+        at = end + 1;
+        check(luau::find_api(name) != nullptr || name == "sega.overlay.width" || name == "sega.overlay.height", "every installed binding is in the published API list: " + name);
+      }
+    }
+    for (const char *name : {"os", "io", "debug", "require", "load"}) expect_value(std::string("R = type(") + name + ")", "string:nil", std::string("no ambient ") + name);
+  }
+}
+
+// ---------------------------------------------------------------- sections 6 and 7
+void trust_rules(const std::string &root) {
+  rule("6-classes");
+  {
+    mod::Manifest data;
+    mod::Payload edit;
+    edit.kind = "rom-edit-set";
+    data.payloads = {edit};
+    mod::Manifest script = manifest_for({{"scripts/main.luau", ""}});
+    mod::Manifest mixed = script;
+    mod::Payload native;
+    native.kind = "native-c11";
+    mixed.payloads.push_back(native);
+    check(mod::trust_class(data) == "data" && mod::trust_class(script) == "luau" && mod::trust_class(mixed) == "native", "a package with any native source is native");
+  }
+  rule("7-claims");
+  for (const char *doc : {"docs/product/luau-scripting.md", "docs/architecture/luau-trust-policy.md"}) {
+    std::ifstream in(root + "/" + doc, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::transform(text.begin(), text.end(), text.begin(), [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch; });
+    check(!text.empty() && text.find("restricted") != std::string::npos, std::string(doc) + " calls the scripts restricted");
+    for (const char *claim : {"luau is safe", "scripts are safe", "luau-only mods are safe", "is fully sandboxed", "securely sandboxed", "is virus-free", "guaranteed safe"})
+      check(text.find(claim) == std::string::npos, std::string(doc) + " does not claim: " + claim);
+  }
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+  if (argc != 2) { std::fprintf(stderr, "usage: luau_adversarial_test <repo-root>\n"); return 2; }
+  compiler_rules();
+  surface_rules();
+  limit_rules();
+  state_rules();
+  binding_rules();
+  trust_rules(argv[1]);
+  unsigned failed = 0, uncovered = 0;
+  std::printf("rule           result      cases  statement\n");
+  for (const Rule &r : kRules) {
+    const auto it = g_results.find(r.id);
+    const unsigned passed = it == g_results.end() ? 0 : it->second.first, bad = it == g_results.end() ? 0 : it->second.second;
+    std::string status = bad != 0 ? "FAIL" : passed != 0 ? "PASS" : r.delegated != nullptr ? "DELEGATED" : "UNCOVERED";
+    if (status == "UNCOVERED") ++uncovered;
+    failed += bad;
+    std::printf("%-14s %-10s %6u  %s%s%s\n", r.id, status.c_str(), passed + bad, r.statement, r.delegated != nullptr ? "  -> " : "", r.delegated != nullptr ? r.delegated : "");
+  }
+  if (failed != 0 || uncovered != 0) {
+    std::fprintf(stderr, "luau_adversarial_test: %u failed checks, %u uncovered rules\n", failed, uncovered);
+    return 1;
+  }
+  std::printf("luau_adversarial_test: ok\n");
+  return 0;
+}

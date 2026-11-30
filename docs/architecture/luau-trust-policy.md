@@ -1,6 +1,6 @@
 # Luau security and trust policy
 
-Status: accepted contract (SEG-133-T005, ADR [0284](../decisions/0284-luau-trust-policy.md)). **Implemented in part**: the pinned build, the trusted compile step and the restricted VM lifecycle (SEG-137-T001..T003, ADR [0294](../decisions/0294-luau-vendoring-vm-and-trusted-compile.md)); the capability-gated `sega.*` read-only API, the static check, the state seam, the fixture session and the adversarial test corpus (SEG-137-T004..T007, ADR [0295](../decisions/0295-luau-host-api-static-check-and-fixture-session.md)). The minimal live seam (a Luau-only package linked into the played Genesis program, `render(frame)` and the HUD overlay only; SEG-137-T007, ADR [0296](../decisions/0296-luau-only-mod-executable-integration.md)) is implemented; guest-memory services, the shared phase scheduler and the `MODSTATE` container (implemented for Genesis, ADR 0299) are M05/M07; the independent adversarial review is SEG-144-T003. Inputs: [schema 3](segapatch-schema-3.md), [ABI 2 capability catalogue](native-sdk-abi-2.md), [phases](mod-execution-phases.md).
+Status: accepted contract (SEG-133-T005, ADR [0284](../decisions/0284-luau-trust-policy.md)). **Implemented in part**: the pinned build, the trusted compile step and the restricted VM lifecycle (SEG-137-T001..T003, ADR [0294](../decisions/0294-luau-vendoring-vm-and-trusted-compile.md)); the capability-gated `sega.*` read-only API, the static check, the state seam, the fixture session and the adversarial test corpus (SEG-137-T004..T007, ADR [0295](../decisions/0295-luau-host-api-static-check-and-fixture-session.md)). The minimal live seam (a Luau-only package linked into the played Genesis program, `render(frame)` and the HUD overlay only; SEG-137-T007, ADR [0296](../decisions/0296-luau-only-mod-executable-integration.md)) is implemented; guest-memory services, the shared phase scheduler and the `MODSTATE` container (implemented for Genesis, ADR 0299) are M05/M07; the adversarial suite and its results (SEG-144-T003) are section 9.2. Inputs: [schema 3](segapatch-schema-3.md), [ABI 2 capability catalogue](native-sdk-abi-2.md), [phases](mod-execution-phases.md).
 Consumers: SEG-137-T001..T007, SEG-138-T005, SEG-144-T003 (adversarial testing), the launcher approval text (SEG-143, SEG-135).
 
 **Safety is determined by bindings, configuration and adversarial tests, not by language sandboxing alone.** Luau is a language designed for embedding with a restricted standard library; that reduces attack surface and does not by itself make a script safe.
@@ -20,7 +20,7 @@ Approval never transfers between identities; a changed package needs new consent
 ## 2. Compiler ownership
 
 1. Packages carry Luau **source** only. Bytecode is produced only by the pinned trusted compiler (version and build pinned by SEG-137-T001) **at build time**, in a bounded compile step.
-2. A package never carries executable bytecode and the runtime never loads bytecode from a package. A `luau-source` payload whose bytes are not text (any byte below 0x20 other than TAB, LF, CR, or any byte >= 0x7F, or a bytecode header) is `E_LUAU_BYTECODE`, rejected at `mod check` and at build.
+2. A package never carries executable bytecode and the runtime never loads bytecode from a package. A `luau-source` payload whose bytes are not text (any byte below 0x20 other than TAB, LF, CR, or the byte 0x7F; this includes every bytecode header, whose first byte is a small version number) is `E_LUAU_BYTECODE`, rejected at `mod check` and at build. Bytes of 0x80 and above are accepted as UTF-8 text in comments and strings; the reader does not validate the encoding (corrected by SEG-144-T003 to the implemented and tested rule).
 3. Luau native code generation (JIT) is disabled: it is not compiled into the product. There is no `load`, `loadstring`, `dofile` or `require` available to scripts, so no dynamic code can appear at runtime.
 4. The compile step is resource-bounded: at most 5 seconds of host time and 256 MiB of memory per mod, source limits of [schema 3](segapatch-schema-3.md) section 4; exceeding either is a build failure `E_LUAU_COMPILE_LIMIT`.
 5. Compile output is deterministic (fixed optimization level, debug level 0); its digest is part of the build identity.
@@ -78,7 +78,7 @@ Deterministic limits (memory, budget units, depth) decide faults reproducibly an
 ## 7. What user-facing documentation promises and does not promise
 
 Promised (each backed by a test category): scripts have no file, network, process, clock or environment access; run with fixed memory and instruction limits; cannot write outside declared work RAM; are deterministic for the same input; are disabled when they fault.
-**Not promised:** that a Luau-only package is "safe", virus-free or free of VM implementation bugs; that native or mixed packages are contained (they are not); that a script's behavior is correct. Documentation MUST use the words "restricted" and "limited", never "sandboxed" or "safe", for Luau, until SEG-144-T003 has published its test results.
+**Not promised:** that a Luau-only package is "safe", virus-free or free of VM implementation bugs; that native or mixed packages are contained (they are not); that a script's behavior is correct. Documentation MUST use the words "restricted" and "limited", never "sandboxed" or "safe", for Luau. SEG-144-T003 published its results (section 9.2) and keeps this rule.
 
 ## 8. Required adversarial test categories (M04-T006 and M11-T003 / SEG-144-T003)
 
@@ -126,6 +126,29 @@ The compile limits of section 2.4 are enforced by the bounded compile child (5 s
 | a verified Luau-only package runs in the played program; the verified artifact is what the VM loads; a fault disables only the mod | `build --luau-package`, `luau_provider.cpp`, launcher executable cache | `mod_luau_executable_test`, `launcher_mod_variant_test` |
 
 Not implemented: the `pairs` lint of section 3 (needs type inference; the Analysis module is not vendored), `sega.mem.*`, `sega.input.*`, `sega.hook`, `sega.state`, `sega.audio.*` (M05/SEG-141/SEG-145), feature detection of optional capabilities by a script.
+
+## 9.2 Adversarial results (SEG-144-T003)
+
+`tests/luau_adversarial_test.cpp` (CTest `luau_adversarial_test`, also under ASan/UBSan in the CI job `luau-sanitizers`) was written to break the rules above. It holds one table of the rules of sections 2 to 7, prints pass or fail per rule, and fails when a rule has neither a case nor a named owning test. Three rules are owned elsewhere: the compile child's 5 s and 256 MiB bounds (`mod_luau_test`), the install sheet (`mod_luau_api_test`) and the scheduler's phase gate for writes, input and audio (`luau_phase_scheduler_test`; the VM itself gates only the render-only and read bindings).
+
+Defects it found, fixed with the suite as their regression test:
+
+| Finding | Effect before the fix | Fix |
+|---|---|---|
+| `string.format("%*", v)` and string interpolation (`` `{v}` ``) printed `table: 0x<address>` for a table, function or buffer | a host heap address was readable by a script, so a run could depend on it (not deterministic) and a log or diagnostic could carry it | `string.format` is replaced by a wrapper that gives `%*` the type name when the value has no `__tostring` |
+| `rawlen` and the `vector` library were removed from the globals but still ran: the compiler turned the calls into fastcalls that do not read the globals | names outside the whitelist were callable | they are added to the compiler's disabled builtins (so is `integer`), and the call is an ordinary "nil value" error |
+| This policy said bytes >= 0x7F in a source are refused | the reader accepts UTF-8 text (bytes >= 0x80), as tested since F02 | section 2.2 now states the implemented rule |
+
+**Residual risks (not fixed; not promised).**
+
+* **Weak tables.** `setmetatable(t, {__mode = "v"})` makes garbage collection observable. Collection follows the VM's allocation history, which is the same for the same input from the same start, but not after a save-state restore or rewind (the VM is rebuilt). Such a value is state outside `save()`, which section 3 already says is lost on restore; a script that reads it can diverge after a restore.
+* **Iteration order over keys that are not numbers or strings** follows host addresses and can differ between two runs of the same program (section 3 does not promise it). State serialization accepts only number and string keys, so it cannot reach saved state, but a script can branch on it.
+* **Cross-architecture numerics.** `math` functions use the host C library, and the sign of a NaN and the text of non-finite values in `string.format("%f")` can differ between CPU architectures. Determinism is tested per host and for the pinned golden sequences, not for arbitrary floating-point programs across hosts.
+* **Time inside C functions.** A budget unit is a VM safepoint. A library call that reaches none (a large `string.find` or `table.concat`) is bounded by the memory quota and the watchdog only, and a watchdog stop is not deterministic.
+* **Vendored VM.** One upstream float-to-`int` cast on a table lookup is outside ISO C++ for very large number keys (see [input security](../testing/input-security.md)). The VM has had no independent security audit, and this suite does not search the VM or compiler for memory-safety defects beyond the fuzz targets `luau-source`, `luau-stored` and `luau-state`.
+* **Not covered:** native and mixed packages are not contained at all (section 1).
+
+These results do not change the wording rule of section 7: Luau scripts are **restricted** and **limited**, never "safe" or "sandboxed". An independent human review of the suite and the fixes is part of the delivery's pull-request review.
 
 ## 10. Non-goals
 

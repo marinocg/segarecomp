@@ -69,6 +69,9 @@ segarecomp mod session lib/mods/<package_identity>.segapatch --rom fixture.rom -
 
 ## Test coverage of the policy categories (SEG-133-T005 section 8)
 
+`luau_adversarial_test` (SEG-144-T003) attacks every rule of the [trust policy](../architecture/luau-trust-policy.md) and prints a pass/fail line per rule. Its findings and the **residual risks** (weak tables, iteration order over table keys, cross-architecture floating point, time spent inside library functions) are in the policy, section 9.2. The suites below cover the categories in more detail.
+
+
 | Category | Test |
 | --- | --- |
 | `library-surface`, `mod-isolation`, `memory-exhaustion`, `cpu-exhaustion`, `determinism` | `luau_host_test` (F06), extended by `luau_api_test` (string.rep and table bombs, buffer bomb, infinite and nested loops, pcall around loops, deep and mutual recursion, golden random sequence, same-run determinism, two-VM isolation) |

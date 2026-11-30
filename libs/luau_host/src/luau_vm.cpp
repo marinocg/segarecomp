@@ -186,6 +186,39 @@ int safe_tostring(lua_State *L) {
   }
 }
 
+// SEG-144-T003: `%*` formats any value through luaL_tolstring, which writes a heap address for a table, function, userdata, thread or buffer; string interpolation compiles to the same call. An
+// address is host state: it differs between runs, so a script that reads one is not deterministic. Every such argument that has no __tostring of its own is replaced by its type name before the
+// library's own `format` (upvalue 1) sees it. The format string is walked exactly as the library walks it: `%%` is a literal, `%*` takes an argument, anything else is flags, width and precision
+// followed by one conversion letter that takes an argument.
+int safe_format(lua_State *L) {
+  std::size_t length = 0;
+  const char *format = luaL_checklstring(L, 1, &length);
+  const int top = lua_gettop(L);
+  int argument = 1;
+  for (std::size_t i = 0; i < length; ++i) {
+    if (format[i] != '%') continue;
+    if (++i >= length) break;
+    if (format[i] == '%') continue;
+    if (++argument > top) break;
+    if (format[i] != '*') {   // only `%*` formats a non-string value; every other conversion refuses one by itself
+      while (i < length && std::strchr("-+ #0123456789.", format[i]) != nullptr && format[i] != '\0') ++i;
+      continue;
+    }
+    const int type = lua_type(L, argument);
+    if (type == LUA_TNIL || type == LUA_TBOOLEAN || type == LUA_TNUMBER || type == LUA_TSTRING || type == LUA_TINTEGER || type == LUA_TVECTOR) continue;
+    if (luaL_getmetafield(L, argument, "__tostring") != 0) {
+      lua_pop(L, 1);
+      continue;
+    }
+    lua_pushstring(L, luaL_typename(L, argument));
+    lua_replace(L, argument);
+  }
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, top, 1);
+  return 1;
+}
+
 int math_random(lua_State *L) {
   VmImpl *im = impl_of(L);
   const double r = static_cast<double>(next_random(im) >> 11U) * (1.0 / 9007199254740992.0);   // [0, 1)
@@ -295,6 +328,11 @@ void build_globals(lua_State *L, VmImpl *im) {
   lua_setfield(L, LUA_GLOBALSINDEX, "tostring");
   lua_pushcfunction(L, safe_getmetatable, "getmetatable");
   lua_setfield(L, LUA_GLOBALSINDEX, "getmetatable");
+  lua_getfield(L, LUA_GLOBALSINDEX, "string");   // the same table is the string metatable's __index, so method calls and string interpolation reach the replacement too
+  lua_getfield(L, -1, "format");
+  lua_pushcclosure(L, safe_format, "format", 1);
+  lua_setfield(L, -2, "format");
+  lua_pop(L, 1);
   lua_getfield(L, LUA_GLOBALSINDEX, "math");
   lua_pushcfunction(L, math_random, "random");
   lua_setfield(L, -2, "random");
