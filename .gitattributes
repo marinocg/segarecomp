@@ -66,3 +66,8 @@ platforms/master-system/sdk/examples/asset-replace/** text eol=lf
 platforms/master-system/sdk/examples/gameplay/** text eol=lf
 platforms/master-system/sdk/examples/gameplay-native/** text eol=lf
 platforms/master-system/sdk/examples/sound/** text eol=lf
+# SEG-144-T001: the Genesis and Sega CD mod examples are packaged with pinned identities and their edit files must be LF-only (the reader refuses CRLF with E_EDIT_SYNTAX), so a Windows
+# autocrlf checkout must not rewrite them: without this the examples do not build from a default Windows clone. Their .dat assets are bytes, never converted.
+platforms/genesis/sdk/examples/** text eol=lf
+platforms/sega-cd/sdk/examples/** text eol=lf
+platforms/*/sdk/examples/**/*.dat -text

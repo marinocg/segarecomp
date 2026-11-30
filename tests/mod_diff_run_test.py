@@ -256,7 +256,7 @@ cli.check(rc == 1 and t7["scenarios"][0]["first_divergence"]["field"] == "pcm", 
 rc, t8, p = cli.run("mod", "test", unbounded, "--rom", ROM, "--cc", CC, "--sdk-dir", SDK)
 cli.check(rc == 1 and t8["class"] == "E_TEST_SYNTAX", f"an unknown key is refused: {t8}")
 # the commands write nothing into the project they were given
-cli.check(sorted(str(p.relative_to(EXAMPLE)) for p in EXAMPLE.rglob("*") if "__pycache__" not in p.parts) == sorted(["README.md", "fixture_rom.py", "mod.toml", "scripts", "scripts/main.luau", "tests.toml"]), "the example directory is untouched")
+cli.check(sorted(p.relative_to(EXAMPLE).as_posix() for p in EXAMPLE.rglob("*") if "__pycache__" not in p.parts) == sorted(["README.md", "fixture_rom.py", "mod.toml", "scripts", "scripts/main.luau", "tests.toml"]), "the example directory is untouched")
 
 shutil.rmtree(tmp, ignore_errors=True)
 cli.done("mod_diff_run_test")

@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mod_test_support import Cli, sha, PROGRAM  # noqa: E402
 
 cli = Cli(sys.argv[1])
+VIEWER_PROGRAM = "program-viewer" + (".exe" if sys.platform == "win32" else "")
 EXE, CC, ROOT = cli.exe, sys.argv[2], Path(sys.argv[3]).resolve()
 sys.path.insert(0, str(ROOT / "tools"))
 import sega_cd_disc_oracle as oracle  # noqa: E402
@@ -293,7 +294,7 @@ p = subprocess.run(list(map(str, [EXE, "sega-cd", "build", "--cue", luau / "disc
                                   "--optimize", "0", "--cache-dir", tmp / "objects", "--variant-identity", ldoc["variant_key"], "--mod-package", luau / "mod.segapatch",
                                   "--mod-identity", packages["luau"][2], "--viewer", "1", "--viewer-host-source", ROOT / "tests/tools/sega_cd_live_test_host.c"])),
                    capture_output=True, text=True, timeout=1500)
-cli.check(p.returncode == 0 and (viewer_out / "program-viewer").is_file(), f"the viewer variant of a mod program links: {p.stdout[-600:]}")
+cli.check(p.returncode == 0 and (viewer_out / VIEWER_PROGRAM).is_file(), f"the viewer variant of a mod program links: {p.stdout[-600:]}")
 if p.returncode == 0:
     polls = ["00"] * LENGTH   # poll i samples the pad of frame i + 1
     for first, last, mask in ((30, 34, "20"), (35, 37, "10"), (38, 39, "08")):
@@ -301,7 +302,7 @@ if p.returncode == 0:
             polls[frame - 1] = mask
     script_file = tmp / "live.keys"
     script_file.write_text("\n".join(polls) + "\n")
-    live = subprocess.run([str(viewer_out / "program-viewer"), "--disc-dir", str(luau / "disc"), "--bios", str(BIOS), "--instruction-budget", BUDGET, "--mod-ram", "0xc100:10", "--report", str(tmp / "live.json"), "--record-input", str(tmp / "recorded.txt")],
+    live = subprocess.run([str(viewer_out / VIEWER_PROGRAM), "--disc-dir", str(luau / "disc"), "--bios", str(BIOS), "--instruction-budget", BUDGET, "--mod-ram", "0xc100:10", "--report", str(tmp / "live.json"), "--record-input", str(tmp / "recorded.txt")],
                           capture_output=True, text=True, timeout=300, env={**__import__("os").environ, "SCD_TEST_HOST_SCRIPT": str(script_file), "SCD_TEST_HOST_LOG": str(tmp / "live.log")})
     summary = [json.loads(l.split(" ", 1)[1]) for l in live.stderr.splitlines() if l.startswith("MOD_SUMMARY ")]
     cli.check(live.returncode == 0 and summary and summary[0]["ram_frames"] == derived(2, True)[:len(summary[0]["ram_frames"])] and len(summary[0]["ram_frames"]) >= LENGTH - 1 and summary[0]["write_digest"] == a["mod"]["write_digest"],
