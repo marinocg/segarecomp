@@ -1397,6 +1397,10 @@ static size_t getheapgrowth(size_t current, size_t previous)
 
 static size_t getheaptrigger(global_State* g, size_t heapgoal)
 {
+    // SEGARECOMP local patch (third_party/luau/PIN.txt): upstream lowers the trigger below the goal by an estimate made from lua_clock() durations, so WHEN the collector runs depended on host
+    // speed: identical runs differed in what a weak table still held and, near the memory quota, in whether they faulted. The goal alone is upstream's own answer for intervals under 1 ms.
+    return heapgoal;
+
     // adjust threshold based on a guess of how many bytes will be allocated between the cycle start and sweep phase
     // our goal is to begin the sweep when used memory has reached the heap goal
     const double durationthreshold = 1e-3;

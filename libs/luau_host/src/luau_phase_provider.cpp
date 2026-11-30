@@ -143,6 +143,11 @@ std::unique_ptr<PhaseProvider> PhaseProvider::create(std::string_view identity, 
   }
   for (const Mapping &m : kPhases)
     if (impl->vm->defines(m.callback)) impl->mask |= 1U << m.phase;
+  // Looking a callback up interns its name, which can hit the memory quota. A provider made after that would register no phase, so it would never be called and nothing would report the fault.
+  if (impl->vm->fault() != Fault::none) {
+    error = std::string("E_MOD_FAULT cause=") + fault_name(impl->vm->fault()) + " callback=load: the mod faulted while its callbacks were looked up";
+    return nullptr;
+  }
   for (const std::string &name : host.capabilities)
     if (const mod::CapabilityInfo *info = mod::find_capability(name)) impl->caps[info->id / 64U] |= std::uint64_t{1} << (info->id % 64U);
   impl->table.size = sizeof(SegaModProvider);

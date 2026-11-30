@@ -3,6 +3,9 @@
 
 #include "luacode.h"
 
+#include "Luau/Allocator.h"
+#include "Luau/Parser.h"
+
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -13,8 +16,27 @@ namespace {
 constexpr std::size_t kMaxMessage = 200;
 }  // namespace
 
+namespace {
+// The header directives the compiler obeys over the host's options (third_party/luau Compiler.cpp, compileOrThrow: the same two tests on the same parser's hot comments): `--!optimize N` and
+// `--!native`. At level 2 builtin calls are folded into constants while compiling, which no setting of the VM reaches (`vector.create` came back although `vector` is absent). The compile options
+// are the host's, so a source that tries to change them is refused. Other directives (`--!strict`, `--!nolint`, ...) change nothing here and stay allowed.
+std::optional<Diagnostic> compile_directive(std::string_view path, std::string_view source) {
+  Luau::Allocator allocator;
+  Luau::AstNameTable names(allocator);
+  const Luau::ParseResult parsed = Luau::Parser::parse(source.data(), source.size(), names, allocator);
+  for (const Luau::HotComment &comment : parsed.hotcomments)
+    if (comment.header && (comment.content == "native" || comment.content.compare(0, 9, "optimize ") == 0))
+      return Diagnostic{std::string(path), static_cast<unsigned>(comment.location.begin.line) + 1U, "the compile directive --!" + std::string(comment.content.compare(0, 9, "optimize ") == 0 ? "optimize" : "native") + " is not allowed"};
+  return std::nullopt;
+}
+}  // namespace
+
 SourceCompile compile_source(std::string_view path, std::string_view source) {
   SourceCompile out;
+  if (std::optional<Diagnostic> directive = compile_directive(path, source)) {
+    out.diagnostic = std::move(*directive);
+    return out;
+  }
   // NOT the restriction itself: that is the VM host never marking an environment safe (luau_vm.cpp), which makes every fastcall fall through to the globals. This list only keeps the compiler from
   // emitting fastcalls for replaced and removed names; it does nothing for a `library.method` entry when the script writes a global named like the method. It is part of the compiled output,
   // so it is left as it is.

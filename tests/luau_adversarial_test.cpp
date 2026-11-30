@@ -5,6 +5,7 @@
 // usage: luau_adversarial_test <repo-root>
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/luau_host.hpp"
+#include "segarecomp/luau_phase_provider.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
@@ -346,6 +347,21 @@ void surface_rules() {
   expect_value("local function never() random = 1 randomseed = 1 end local a = math.random(1000000) R = tostring(a == a)", "string:true", "math.random is still the host's");
   expect_fault("local function never() randomseed = 1 end math.randomseed(1)", luau::Fault::error, "randomseed stays refused");
   expect_value("local function never() tostring = 1 getmetatable = 1 end local f, g = math.abs, buffer.create(1) R = `{ {} }|{f}|{g}`", "string:table|function|buffer", "no address after a write to a replaced name");
+  // Re-validation of 1557bba, P1: `--!optimize 2` and `--!native` in the SOURCE override the host's compile options. Level 2 folds builtin calls into constants at compile time, which no VM setting
+  // reaches: `vector.create(...)` came back as a vector although `vector` is nil. The compile step refuses every directive that changes compilation.
+  {
+    const std::string body = "\nif false then create = 1 end\nlocal v = vector.create(4, 5, 6)\nR = typeof(v)\n";
+    for (const char *directive : {"--!native", "--!optimize 2", "--!optimize 1", "--!optimize 0", "--!optimize 99", "--!strict\n--!native", "--!nonstrict\n--!optimize 2", "\n\n--!native",
+                                  "-- a comment first\n--!native", "--[[ block ]]\n--!optimize 2", "--!native\r"}) {
+      const Run r = run(directive + body);
+      check(!r.compiled && r.compile_error.find("E_LUAU_SYNTAX") != std::string::npos && r.compile_error.find("directive") != std::string::npos,
+            std::string("a compile directive is refused: ") + directive + " -> " + (r.compiled ? "compiled: " + r.global() : r.compile_error));
+    }
+    for (const char *harmless : {"--!strict", "--!nonstrict", "--!nocheck", "--!nolint", "-- !native", "--! native", "--!Native", "--!optimize2", "local x = 1\n--!native", "R0 = [[\n--!native\n]]"}) {
+      const Run r = run(harmless + body);
+      check(r.compiled && !r.result.ok && r.result.message.find("index nil") != std::string::npos, std::string("an ignored comment stays harmless, and vector stays absent: ") + harmless + " -> " + r.global() + " " + r.compile_error + r.result.message);
+    }
+  }
   // A script's own global of a builtin's name wins, exactly as the globals say: nothing runs "underneath" it.
   expect_value("local real = type type = function() return 'mine' end R = type(1)", "string:mine", "calls follow the globals, not a compiler fastcall");
 
@@ -533,6 +549,72 @@ void limit_rules() {
     }
     check(reached > 1000, "the sweep reaches the host entry points under quotas just above the loaded size (" + std::to_string(reached) + " of " + std::to_string(quotas) + ")");
     check(escaped == 0, "no exception ever leaves the host API at the edge of the quota (" + std::to_string(escaped) + " did)");
+  }
+  // Re-validation of 1557bba, P2: the phase provider looks up the script's callbacks after loading; a quota failure in that lookup (it interns the callback names) left a provider that reported
+  // success, registered NO phase and was therefore never called and never reported. A provider that exists has not faulted and knows its callbacks. The window is a few bytes above the smallest
+  // quota at which loading succeeds, so that quota is searched first (it depends on the build).
+  {
+    luau::HostConfig host;
+    host.capabilities = {"host.log", "overlay.rgba"};
+    unsigned made = 0, silent = 0, refused = 0;
+    for (int count = 1; count <= 80; ++count) {
+      const std::string source = "local k = table.create(" + std::to_string(count) + ") for i = 1, " + std::to_string(count) + " do k[i] = string.format('%07d', i) end G = k function render(f) end";
+      const mod::Package p = package_of({{"scripts/main.luau", source}});
+      const luau::CompileResult c = luau::compile_mod(p);
+      if (!c.ok) continue;
+      const auto limits = [](std::uint64_t quota) {
+        luau::Limits l = deterministic_limits();
+        l.memory_bytes = quota;
+        return l;
+      };
+      std::uint64_t low = 1000, high = 4000000;
+      while (low < high) {
+        const std::uint64_t middle = (low + high) / 2;
+        auto vm = luau::Vm::create(p.identity, limits(middle), host);
+        if (vm && vm->load(c.compiled).ok) high = middle; else low = middle + 1;
+      }
+      for (std::uint64_t quota = low > 8 ? low - 8 : low; quota < low + 200; ++quota) {
+        std::string error;
+        auto provider = luau::PhaseProvider::create(p.identity, c.compiled, limits(quota), host, [](const char *) {}, error);
+        if (!provider) {
+          ++refused;
+          if (error.empty()) ++silent;
+          continue;
+        }
+        ++made;
+        if (provider->fault() != luau::Fault::none || provider->phase_mask() == 0) ++silent;
+      }
+    }
+    check(made > 0 && refused > 0, "the quota sweep crosses the point where the provider can be created (" + std::to_string(made) + " made, " + std::to_string(refused) + " refused)");
+    check(silent == 0, "no provider is created in a faulted or empty state, and every refusal says why (" + std::to_string(silent) + " were)");
+  }
+
+  // Re-validation of 1557bba, P1 (upstream behaviour, also on main): the collector chose its next threshold from wall-clock durations, so identical runs differed: in what a weak table still held,
+  // and, near the quota, in whether the callback faulted. Identical runs of one VM history must be identical.
+  {
+    const auto repeat = [](const std::string &source, int calls, unsigned runs, const char *what) {
+      const mod::Package p = package_of({{"scripts/main.luau", source}});
+      const luau::CompileResult c = luau::compile_mod(p);
+      std::set<std::string> outcomes;
+      for (unsigned n = 0; c.ok && n < runs; ++n) {
+        auto vm = luau::Vm::create(p.identity, deterministic_limits());
+        luau::CallResult r = vm->load(c.compiled);
+        std::uint64_t units = r.units;
+        int done = 0;
+        for (; r.ok && done < calls; ++done) {
+          r = vm->call("tick", static_cast<std::uint64_t>(done + 1), 0);
+          units += r.units;
+        }
+        outcomes.insert(vm->describe_global("R") + " calls=" + std::to_string(done) + " units=" + std::to_string(units) + " fault=" + luau::fault_name(r.fault) + " memory=" + std::to_string(vm->memory_in_use()));
+      }
+      check(c.ok && outcomes.size() == 1, std::string(what) + ": " + std::to_string(runs) + " identical runs gave " + std::to_string(outcomes.size()) + " outcomes, e.g. " + (outcomes.empty() ? "" : *outcomes.begin()));
+    };
+    repeat("local weak = setmetatable({}, {__mode = 'v'}) local n, h = 0, 0\n"
+           "function tick(f) for i = 1, 60 do n = n + 1; weak[n] = {i, i, i} end local c = 0 for _ in pairs(weak) do c = c + 1 end h = (h * 31 + c) % 1000003 R = h end",
+           200, 12, "what a weak table still holds");
+    for (const int size : {20000, 20400, 20700})
+      repeat("local live = {} for i = 1, " + std::to_string(size) + " do live[i] = {i, i, i, i, i, i} end\nfunction tick(f) for i = 1, 2500 do local t = {i, i, i, i, i, i, i, i} end end", 60, 12,
+             "memory faults near the quota");
   }
 
   rule("4-budget");

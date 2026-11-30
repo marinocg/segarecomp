@@ -32,7 +32,8 @@ for ln in (luau / "SHA256SUMS").read_text().splitlines():
 files = {p.relative_to(luau).as_posix() for d in ("Common", "Ast", "Bytecode", "Compiler", "VM") for p in (luau / d).rglob("*") if p.is_file()} | {"LICENSE.txt", "lua_LICENSE.txt"}
 check(set(sums) == files, f"SHA256SUMS lists exactly the vendored files (diff: {sorted(set(sums) ^ files)[:5]})")
 # SHA256SUMS is the ARCHIVE's digests. The only files allowed to differ are these, each with its recorded patched digest, and LOCAL_PATCHES.diff must be exactly their difference.
-PATCHED = {"VM/src/laux.cpp": "e81646a5d870cb029b7f2aae52acc8aa8c4a9646e4b3e336be2b187c79358ed2"}
+PATCHED = {"VM/src/laux.cpp": "e81646a5d870cb029b7f2aae52acc8aa8c4a9646e4b3e336be2b187c79358ed2",
+           "VM/src/lgc.cpp": "0128fbe043e9e2fb5ea07c370166127dee51aa57d13b3db17e8a80521af3bb1a"}
 bad = [n for n in sums if n in files and n not in PATCHED and hashlib.sha256((luau / n).read_bytes()).hexdigest() != sums[n]]
 check(not bad, f"vendored files are unmodified: {bad[:5]}")
 

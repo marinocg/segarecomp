@@ -1245,7 +1245,7 @@ StateResult Vm::save_state() {
   std::string error;
   std::vector<std::uint8_t> blob;
   bool serialized = false;
-  try {   // serialization grows the VM stack (lua_checkstack), which allocates outside any protected call
+  try {   // serialization runs outside any protected call: whatever the VM allocates or raises under it must be caught here
     serialized = lua_type(im->env, -1) != LUA_TNIL ? serialize_value(im->env, -1, 0, blob, error) : (error = "save() returned nil", false);
     lua_settop(im->env, 0);
   } catch (...) {
