@@ -233,6 +233,16 @@ built from), `SEGARECOMP_GAME_TITLE`, and (Genesis) `SEGARECOMP_GENESIS_REGION`.
 window title names the patch. Unchanged: `SEGARECOMP_VIEWER_UNTHROTTLED`, `SEGARECOMP_VIEWER_SLICE`, `SEGARECOMP_VIEWER_MUTE`, the Master System
 `--viewer-*` options including `--viewer-record`.
 
+## Official mod catalog (optional, ADR 0332)
+
+Off by default (**Settings > General > Online mod catalog**). While off, the launcher makes no request for it. When on:
+
+* Open it with **Browse catalog** in Settings or **Official catalog...** on a game's Mods tab. Opening shows the copy saved by your last refresh; the network is used only by **Get / Refresh catalog** and **Download and review**.
+* Each entry says whether one of your games has the **exact image** it was made for (never matched by title), what it changes, whether it contains executable code, and the publisher's own evidence tier and limitations, which Segarecomp does not check.
+* A download is accepted only from the official repository's release assets over HTTPS, with the published size and SHA-256 and a package that agrees with its catalog entry. It then opens the ordinary approval sheet; declining leaves nothing behind.
+* A newer version is a separate package: you approve it again, it starts with its own saves, and the older one stays installed with its saves, so rolling back is selecting it again. Releases are not signed; see [ADR 0332](../decisions/0332-official-catalog-provenance-updates-and-rollback.md) for what that means.
+* Offline, the saved copy stays readable. Downloads need your system's `curl`. The saved copy and temporary downloads live in `catalog-downloads` in the data folder.
+
 ## Operating the launcher with a gamepad only
 
 Every ordinary journey (first-run setup, import, browse, game page, build / cancel / queue, play, Storage, Settings) can be completed with an SDL gamepad and no mouse

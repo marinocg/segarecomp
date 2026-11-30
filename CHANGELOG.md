@@ -7,6 +7,11 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 > Draft for the next release. The version number and the publication are the operator's decision; nothing here has been tagged or published.
 
+### Optional official mod catalog in the launcher (ADR 0332)
+
+* **Settings > General > Online mod catalog** (off by default; off means no request). When on, the catalog page (also reachable from a game's Mods tab) lists the official published packages and says which match your games by exact image digest. A download is HTTPS only, checked for size, SHA-256 and agreement with the package itself, and then goes through the same preview and approval as a file you chose. Nothing installs or updates by itself.
+* Releases are not signed: what that protects against, what it does not, and the update and rollback rules (every version is its own package with its own approval and saves) are in [ADR 0332](docs/decisions/0332-official-catalog-provenance-updates-and-rollback.md). Tested with synthetic fixtures; the commands that download use your system's `curl`.
+
 ### Audio API on the Master System and Sega CD, experimental (ADR 0331)
 
 * Developer preview: Luau and native C11 (ABI 2 minor 6) mods can ask a Master System or Sega CD game for its own sounds through declared work-RAM mappings, with the same calls, faults and replay behaviour as on Genesis ([audio mods](docs/product/audio-mods.md), with synthetic examples for all three platforms). A game or platform without a verified mapping is refused (`E_AUDIO_TARGET`). No raw sound-chip access, volume control, enhanced host audio or mod-set audio. Proven with synthetic fixtures only.
