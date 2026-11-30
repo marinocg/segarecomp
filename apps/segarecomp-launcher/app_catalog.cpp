@@ -92,11 +92,30 @@ void App::open_catalog(const std::string &game_id) {
   catalog_game_ = game_id;
   catalog_only_game_ = !game_id.empty();
   go(Page::catalog);
-  // Opening the page never uses the network: it shows the copy saved by the last refresh, if any.
-  if (settings_.online_catalog && !online_loaded_ && !catalog_job_.valid()) {
-    online_ = remote::load_cached_catalog(catalog_work_dir());
-    online_loaded_ = true;
+  load_saved_catalog();   // opening the page never uses the network
+}
+
+// The copy saved by the last refresh, read once (no network). "No saved copy yet" is not an error to show.
+void App::load_saved_catalog() {
+  if (!settings_.online_catalog || online_loaded_ || catalog_job_.valid()) return;
+  online_ = remote::load_cached_catalog(catalog_work_dir());
+  online_loaded_ = true;
+}
+
+// The official mods a game's Mods tab offers: made for exactly this image, installable here, not installed, not replaced and not older than an installed one;
+// the newest version of each package id. Everything else (superseded, older, other images) stays on the catalog page.
+std::vector<const remote::Entry *> App::catalog_offers(const LibraryEntry &game) const {
+  std::vector<const remote::Entry *> out;
+  if (!settings_.online_catalog || !online_.catalog.ok) return out;
+  for (const auto &e : online_.catalog.entries) {
+    if (remote::match_entry(e, remote::local_image(game)) != remote::Match::compatible) continue;
+    const remote::State state = remote::catalog_state(e, game);
+    if (state != remote::State::not_installed && state != remote::State::update_available) continue;
+    const auto same = std::find_if(out.begin(), out.end(), [&](const remote::Entry *o) { return o->id == e.id; });
+    if (same == out.end()) out.push_back(&e);
+    else if (remote::compare_versions(e.version, (*same)->version) > 0) *same = &e;
   }
+  return out;
 }
 
 void App::close_catalog() {

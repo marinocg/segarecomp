@@ -1843,6 +1843,12 @@ void App::run_script() {
     const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
     if (n < shown.size()) catalog_download(shown[n]->package_identity, catalog_standing(*shown[n]).second);
     else trace("catalog=download_blocked");
+  } else if (cmd == "mod_offer_install") {   // the "Install..." button of the <n>-th installable catalog row of the open game's Mods tab
+    const LibraryEntry *game = catalog_.find_id(detail_id_);
+    const auto offers = game == nullptr ? std::vector<const remote::Entry *>{} : catalog_offers(*game);
+    const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
+    if (n < offers.size()) catalog_download(offers[n]->package_identity, detail_id_);
+    else trace("catalog=download_blocked");
   } else if (cmd == "catalog_cancel") {
     catalog_cancel();
   } else if (cmd == "catalog_search") {
@@ -1874,6 +1880,7 @@ void App::run_script() {
     else if (key == "catalog_state") actual = catalog_state_text();
     else if (key == "catalog_entries") actual = std::to_string(catalog_visible().size());
     else if (key == "catalog_status") { actual.clear(); for (const auto *e : catalog_visible()) actual += (actual.empty() ? "" : ",") + catalog_standing(*e).first; if (actual.empty()) actual = "-"; }
+    else if (key == "mod_offers") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = "-"; if (e != nullptr) { std::string list; for (const auto *o : catalog_offers(*e)) list += (list.empty() ? "" : ",") + o->id; if (!list.empty()) actual = list; } }
     else if (key == "catalog_downloading") actual = download_job_.valid() ? "1" : "0";
     else if (key == "details_scroll") actual = std::to_string(static_cast<int>(std::lround(details_scroll_now_)));
     else if (key == "details_tabs") { actual = details_tabs_text_; }

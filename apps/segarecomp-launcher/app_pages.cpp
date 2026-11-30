@@ -453,7 +453,7 @@ void App::draw_settings(float full_w, float h) {
     {
       bool online = settings_.online_catalog;
       if (toggle(ctx_, "online_catalog", "Online mod catalog (official patches)", &online, ctx_.u(420.0F))) catalog_set_enabled(online);
-      paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Off (default): Segarecomp contacts nothing for mods. On: when you press a button on the catalog page, it reads the official catalog from marinocg.github.io and downloads the package you choose from its GitHub releases (your system's curl, HTTPS only). No game data, names or hashes are sent. Nothing is installed without your approval, and nothing updates by itself.");
+      paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Off (default): Segarecomp contacts nothing for mods. On: a game's Mods tab also lists the official mods you can install on it. When you press a button (there or on the catalog page), it reads the official catalog from marinocg.github.io and downloads the package you choose from its GitHub releases (your system's curl, HTTPS only). No game data, names or hashes are sent. Nothing is installed without your approval, and nothing updates by itself.");
       if (button(ctx_, "open_catalog", "Browse catalog", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::secondary, settings_.online_catalog)) open_catalog({});
     }
     ImGui::Dummy(ImVec2(1, ctx_.u(14.0F)));

@@ -368,6 +368,8 @@ private:
   // ---- SEG-143-T004 (ADR 0332): the optional official catalog (app_catalog.cpp). Off by default; the network is used only on an explicit press. ----
   void open_catalog(const std::string &game_id);   // "" = the whole catalog; opening never uses the network
   void close_catalog();
+  void load_saved_catalog();
+  [[nodiscard]] std::vector<const remote::Entry *> catalog_offers(const LibraryEntry &game) const;   // the Mods tab's installable rows
   void catalog_set_enabled(bool enabled);
   void catalog_refresh();
   void catalog_download(const std::string &package_identity, const std::string &game_id);

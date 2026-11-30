@@ -237,7 +237,8 @@ window title names the patch. Unchanged: `SEGARECOMP_VIEWER_UNTHROTTLED`, `SEGAR
 
 Off by default (**Settings > General > Online mod catalog**). While off, the launcher makes no request for it. When on:
 
-* Open it with **Browse catalog** in Settings or **Official catalog...** on a game's Mods tab. Opening shows the copy saved by your last refresh; the network is used only by **Get / Refresh catalog** and **Download and review**.
+* A game's **Mods** tab lists, after your installed mods, the official mods made for that exact image that you can install (**Available to install**, or **Update available**), each with **Install...**. The list comes from the saved copy; **Refresh catalog** on the same tab fetches a newer one. Superseded and older versions appear only on the catalog page.
+* The whole catalog opens with **Browse catalog** in Settings or **Official catalog...** on a game's Mods tab. Opening shows the copy saved by your last refresh; the network is used only by **Get / Refresh catalog** and **Download and review**.
 * Each entry says whether one of your games has the **exact image** it was made for (never matched by title), what it changes, whether it contains executable code, and the publisher's own evidence tier and limitations, which Segarecomp does not check.
 * A download is accepted only from the official repository's release assets over HTTPS, with the published size and SHA-256 and a package that agrees with its catalog entry. It then opens the ordinary approval sheet; declining leaves nothing behind.
 * A newer version is a separate package: you approve it again, it starts with its own saves, and the older one stays installed with its saves, so rolling back is selecting it again. Releases are not signed; see [ADR 0332](../decisions/0332-official-catalog-provenance-updates-and-rollback.md) for what that means.

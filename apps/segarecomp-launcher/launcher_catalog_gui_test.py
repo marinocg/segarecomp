@@ -52,7 +52,10 @@ def main():
     shots = os.environ.get("CATALOG_SHOTS")
 
     def shot(name):
-        return [f"shot {pathlib.Path(shots) / (name + '.png')}", "frames 3"] if shots else []
+        if not shots:
+            return []
+        scroll = ["scroll_page 330", "frames 6"] if name.startswith("mods-tab") else []   # the Mods list starts below the game header
+        return scroll + [f"shot {pathlib.Path(shots) / (name + '.png')}", "frames 3"]
 
     with tempfile.TemporaryDirectory() as d:
         tmp = pathlib.Path(d)
@@ -119,13 +122,24 @@ def main():
         run("matching", script)
         r.expect(requests() == [URL], f"exactly the official catalog was requested, once: {requests()}")
 
+        # 3b. the game's own Mods tab: the installable official mod is a row of the same list (from the saved copy: no request), the other image's is not
+        before = requests()
+        run("mods tab offers", OPEN + MODS + ["frames 8"] + expect(mod_offers="catalog-fixture-mine", patches=0, modal=0) + shot("mods-tab-offer"))
+        r.expect(requests() == before, f"showing a game's mods uses no network: {requests()}")
+        script = OPEN + MODS + ["mod_offer_install 0", "catalog_wait", "frames 12"] + expect(page="details", details_tab="mods", modal=1, modal_code=1, patches=0) + ["patch_confirm", "frames 20"]
+        script += expect(modal=0, patches=1, mod_offers="-", variant="vanilla", mod_status="installed") + shot("mods-tab-installed") + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"]
+        script += expect(patches=0, mod_offers="catalog-fixture-mine")
+        run("mods tab install", script)
+        run("mods tab off", OPEN + MODS + ["online_catalog 0", "frames 8"] + expect(mod_offers="-") + ["mod_offer_install 0", "frames 6"] + expect(modal=0, catalog_downloading=0) + ["online_catalog 1"])
+        r.expect(leftovers() == [] and not stored.exists(), f"the Mods tab flow leaves nothing behind: {leftovers()}")
+
         # 4. a verified download ALWAYS opens the approval sheet; declining installs and keeps nothing
         script = OPEN + MODS + ["catalog_open game", "frames 6"] + expect(catalog_state="saved", catalog_entries=1)
         script += ["catalog_download 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=1, patches=0) + shot("catalog-approval") + ["key Escape", "frames 12"] + expect(modal=0, patches=0, catalog_status="not_installed")
         trace = run("decline", script)
         r.expect("catalog=download_verified" in trace and "patch=declined_approval" in trace, f"verified, then declined: {trace!r}")
         r.expect(not stored.exists() and leftovers() == [], f"declining stores nothing: {leftovers()}")
-        r.expect(requests()[-1] == entries[0]["asset"]["url"] and len(requests()) == 2, f"the saved copy needs no request; the download is the pinned asset: {requests()}")
+        r.expect(requests() == [URL, entries[0]["asset"]["url"], entries[0]["asset"]["url"]], f"the saved copy needs no request; each download is the pinned asset: {requests()}")
 
         # 5. approving installs exactly those bytes; nothing is selected or built by itself
         script = OPEN + MODS + ["catalog_open game", "catalog_download 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"]

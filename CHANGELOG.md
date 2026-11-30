@@ -9,7 +9,7 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ### Optional official mod catalog in the launcher (ADR 0332)
 
-* **Settings > General > Online mod catalog** (off by default; off means no request). When on, the catalog page (also reachable from a game's Mods tab) lists the official published packages and says which match your games by exact image digest. A download is HTTPS only, checked for size, SHA-256 and agreement with the package itself, and then goes through the same preview and approval as a file you chose. Nothing installs or updates by itself.
+* **Settings > General > Online mod catalog** (off by default; off means no request). When on, each game's Mods tab lists the official mods you can install on it (matched by exact image digest) beside your installed ones, and a catalog page lists every published package. A download is HTTPS only, checked for size, SHA-256 and agreement with the package itself, and then goes through the same preview and approval as a file you chose. Nothing installs or updates by itself.
 * Releases are not signed: what that protects against, what it does not, and the update and rollback rules (every version is its own package with its own approval and saves) are in [ADR 0332](docs/decisions/0332-official-catalog-provenance-updates-and-rollback.md). Tested with synthetic fixtures; the commands that download use your system's `curl`.
 
 ### Audio API on the Master System and Sega CD, experimental (ADR 0331)
