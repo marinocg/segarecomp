@@ -1,5 +1,7 @@
 # Mod determinism, replay, save-state and rewind regression suite (SEG-144-T004)
 
+**Contract.** What this suite supports is the determinism contract of the [Luau trust policy](../architecture/luau-trust-policy.md), section 7: same package, build, host and input from the same start; state kept in `save()`; no weak tables or address-ordered iteration; no `memory` or `watchdog` fault. It does not certify arbitrary scripts or equality across CPU architectures.
+
 The suite is the CTest label `mod-determinism`. It selects suites that also run in the `fast`/`full` tiers; nothing in it is optional or separate. Every fixture is synthetic.
 
 ```sh
@@ -36,7 +38,7 @@ ctest --test-dir build/dev -L '^mod-determinism$' -j 6 --repeat until-fail:3 --o
    * Fails serially too: it is deterministic. Bisect.
    * Fails only under load: look for a **host-time** dependency. A `watchdog` fault or `"nondeterministic":true` in a summary means the host-time backstop fired: the session is not replay-verifiable by contract, and a determinism test must treat it as a failure. Find why a conforming mod ran that long; do not raise the watchdog in the test unless the test is not about it.
    * Fails only on one host: compare the first differing frame digest and committed-write witness (`write_digest`) between hosts. A differing witness with an equal guest means the mod diverged; equal witnesses with a differing picture means the platform did.
-3. For an intermittent `memory` fault in a script, see the trust policy, section 9.2: near the memory quota the pinned collector depends on host time, so this is a known source of non-determinism (open), not something to retry away.
+3. An intermittent `memory` fault in a script is outside the supported determinism contract: near the quota the upstream collector depends on host time, and the session is marked non-deterministic. A determinism fixture must not run near the quota; if one does, fix the fixture, never retry it.
 4. For a script, suspect state outside `save()`: module locals, weak tables, iteration order over table keys (trust policy, sections 3 and 9.2).
 5. For a native provider, suspect uninitialized memory, host pointers in state, or a `load_state` that does not reset everything. Run the build with `SEGARECOMP_SANITIZE=ON`.
 6. Record the cause with the fix and add the case that would have caught it.

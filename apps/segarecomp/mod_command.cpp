@@ -283,7 +283,7 @@ std::string consent_text(const mod::Manifest &m) {
   for (const std::string &c : m.capabilities_optional) caps += (caps.empty() ? "" : ", ") + c + " (optional)";
   if (klass == "luau")
     return "includes scripts that run while you play; they can change gameplay and draw overlays within the capabilities listed (" + (caps.empty() ? std::string("none") : caps) +
-           "); they cannot access your files or network; not a security guarantee";
+           "); they are given no file, network, process or environment functions, but the script engine is restricted, not a security boundary: install only mods you trust";
   return "includes native code that can do anything on your computer; install only from a source you trust";
 }
 

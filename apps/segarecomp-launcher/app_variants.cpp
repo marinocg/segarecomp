@@ -86,6 +86,12 @@ void App::patch_chosen(const std::string &id, const std::string &path) {
     modal_.lines.push_back("Exact package identity (the approval is bound to this): " + preview.info.identity);
     modal_.lines.push_back("Native source SHA-256: " + preview.info.native_sha256);
     modal_.lines.push_back("Approving applies to this exact package only; a changed package must be approved again. There is no blanket or per-author approval. Nothing is compiled or run until you prepare the selected mod. Vanilla is never affected.");
+  } else if (preview.schema3 && preview.mod_trust == "luau") {   // SEG-144-T003: scripts ARE code that runs; confirming this sheet is the player's consent to this exact package
+    std::string caps;
+    for (const std::string &name : preview.info.requires_capabilities) caps += (caps.empty() ? "" : ", ") + name;
+    modal_.lines.push_back("Scripts: this mod includes Luau scripts" + (preview.info.author.empty() ? std::string() : " by " + preview.info.author) +
+                           " that run while you play. They are given no file, network, process or environment functions, but the script engine is restricted, not a security boundary. Install this mod only if you trust its source.");
+    modal_.lines.push_back("Can use: " + (caps.empty() ? std::string("nothing stated") : caps) + ". Package identity " + short_hash(preview.info.identity) + ".");
   } else {
     modal_.lines.push_back("Package identity " + short_hash(preview.info.identity) + ". This package carries no executable code.");
   }

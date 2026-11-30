@@ -59,48 +59,37 @@ The aim is that a sanitizer finding cannot leave a job green. Both sanitizer job
 
 **Verification (intentional failures, local, GCC 13 and Clang 18; none is committed).** With a throwaway program: signed overflow, an out-of-range float cast, a heap overflow and a leak each failed the gate, both directly and from a forked child with discarded output and ignored status; a clean run passed; a recovering build stopped at its first finding. With one signed overflow temporarily put into the `headers` fuzz target, `run_libfuzzer.sh` exited 1, named the target, printed the file and line and kept the input, while the other 13 targets ran. These checks are not part of the passing suite: repeat them after a toolchain change.
 
-## Sanitizer exception (float casts in the vendored VM): needs maintainer acceptance
+## Sanitizer exception (float casts in the vendored VM): temporary, accepted for F26 closure
 
-`float-cast-overflow` is **off** for six vendored files: `VM/src/lapi.cpp`, `lbuflib.cpp`, `lmathlib.cpp`, `lstrlib.cpp`, `ltable.cpp`, `lvmexecute.cpp` (list: `third_party/luau/CMakeLists.txt`). Every other sanitizer check stays on in them, and this check stays on in the rest of the VM (including `lbuiltins.cpp`), the compiler, the parser, the bytecode builder and all project code. It replaces a first version that switched the check off for the whole vendored target while documenting only the table lookup.
+`float-cast-overflow` is **off** for six vendored files: `VM/src/lapi.cpp`, `lbuflib.cpp`, `lmathlib.cpp`, `lstrlib.cpp`, `ltable.cpp`, `lvmexecute.cpp` (list: `third_party/luau/CMakeLists.txt`). Every other sanitizer check stays on in them, and this check stays on everywhere else, including `lbuiltins.cpp`, the compiler, the parser, the bytecode builder and all project code. The maintainer accepted it **temporarily** so that F26 could close; that is a risk acceptance, **not a fix**.
 
-**What is behind it.** Upstream converts script numbers to integers without a range check. Hostile-number probes with the exception removed reported these paths (`lbuiltins.cpp` had about forty more sites; it is no longer reachable, because the host disables the compiler's fastcalls):
-
-| File | Paths reached |
+| File | Operations a script reaches |
 |---|---|
-| `ltable.cpp`, `lvmexecute.cpp` | table get/set with a large or non-finite number key (any script; also a save state's keys) |
+| `ltable.cpp`, `lvmexecute.cpp` | table get/set with a large or non-finite number key (also a save state's keys) |
 | `lapi.cpp` (the `luai_num2int` / `luai_num2unsigned` macros of `lnumutils.h`) | integer arguments of most library functions |
 | `lstrlib.cpp` | `string.format` (`%d %i %c %x %u %o %X`), `string.pack` |
 | `lbuflib.cpp` | `buffer.readbits` / `writebits` offsets |
 | `lmathlib.cpp` | `math.noise` |
 
-The list is what the probes and a source search found; it is not proved complete. A site in any other file fails a sanitizer job that executes it.
+**Coverage lost:** the sanitizer jobs cannot report any float-cast defect in these six files, including one a Luau update introduces. **Limits of the risk statement:** each cast is undefined behaviour in ISO C++ (a compiler may assume the value is in range; optimized builds were not audited). In practice x86-64 yields the integer "indefinite" value and AArch64 saturates, so results can differ between CPU architectures. AddressSanitizer-only runs of hostile-number probes reported no memory error: evidence for those inputs, not a proof. The list is what probes and a source search found; it is not proved complete.
 
-**Limitations of keeping it.**
+## Known upstream findings that are NOT suppressed
 
-* Each of these is undefined behaviour in ISO C++, not only an implementation choice. A compiler may assume the value is in range. This has not been audited site by site.
-* In practice x86-64 yields the integer "indefinite" value and AArch64 saturates, so **results of such calls can differ between CPU architectures**: a determinism limit for scripts that use out-of-range numbers.
-* The sanitizer jobs cannot report a new float-cast defect in these six files, including one an update of Luau introduces.
-* AddressSanitizer-only runs of hostile-number probes (22 scripts here; the independent validation's own probes) reported no memory error. That is evidence for those inputs, not a proof of memory safety.
+Found by probing with every UBSan check (here and by independent validation). **Nothing suppresses them: a sanitizer job that executes one fails.** The jobs are green because no committed test executes them, so **green CI is not evidence that they are absent**. One test input was deliberately kept out for this reason and is named here: a run-time `bit32.extract(x, 1e300, 1)` stops a sanitized run in `lbuiltins.cpp` (the compile step of the same constants is tested and clean).
 
-Fixing it means range-checking the conversions across the six files, a broad fork of the pinned VM; it was not done. **Retaining the exception is the maintainer's decision and is not recorded as accepted.**
-
-## Open sanitizer findings (undefined behaviour in the pinned Luau): not fixed, not suppressed, needs a maintainer decision
-
-Probing with every other UBSan check, here and in the independent validation, found undefined behaviour that no earlier run had executed. **Nothing suppresses these.** A sanitizer job fails if it executes one; the jobs are green because no committed test does, so a green job is not evidence that they are gone. The list is not proved complete.
-
-| File and line (Luau 0.746) | Kind | Script reach | What the value affects (source reading) |
+| File and lines (Luau 0.746) | Kind | Script reach | What the value affects (source reading) |
 |---|---|---|---|
+| `VM/src/lbuiltins.cpp`, about forty sites (first at 220, 438, 611) | out-of-range float casts | fastcalls: `bit32.*`, `buffer.*`, `math.*` and others with extreme numbers | integer results; buffer offsets are then bounds-checked |
+| `VM/src/lbuiltins.cpp` 629, 631, 632, 658, 722, 724, 725, 751 | `field + width` overflow, invalid shift | fastcall `bit32.extract/replace` | integer result only: an invalid width returns a number instead of raising |
 | `VM/src/lbitlib.cpp` 73, 99, 107, 137 | negation of `INT_MIN` | `bit32.lshift/rshift/arshift/lrotate/rrotate`; `bit32.rshift(1, -2147483648)` is enough | integer result only |
 | `VM/src/lbitlib.cpp` 78, 163, 174, 176 | shift count out of range | the same, and `bit32.extract/replace` | integer result only |
-| `VM/src/lbitlib.cpp` 152 | `field + width` overflows, passing the range check | `bit32.extract/replace` with huge arguments | integer result only (then the invalid shift above) |
+| `VM/src/lbitlib.cpp` 152 | `field + width` overflow passes the range check | `bit32.extract/replace` with huge arguments | an invalid width returns a number instead of raising |
 | `VM/src/lbuflib.cpp` 257, 278 | default size `length - offset` overflows | `buffer.copy/fill` with an offset near `INT_MIN` | a size that `isoutofbounds` checks independently (unsigned 64-bit) before the access |
-| `VM/src/ltablib.cpp` 307 | `index - 1` overflows | `table.concat` with an index of `INT_MIN` | a wrapped value fails the array bound test; the checked lookup is used |
-| `VM/src/ltablib.cpp` 645 | `++i` overflows | `table.find` from index 2147483646 (found by the independent validation) | the next lookup index |
-| (closed) `Compiler/src/BuiltinFolding.cpp` 146, 468, 505 and possibly others | casts and shifts while folding constants | only at optimization level 2, which the compile step refuses to be switched to (all three source forms; a first version missed `@native` and this row was then wrong) | not reachable from a package through any form known; not independently re-checked after the last one |
-| `Compiler/src/Compiler.cpp` 1479, 1480 | out-of-range float cast | **at compile time**, from source: a constant `bit32.extract` with a huge or non-finite constant | which instruction is emitted |
-| `Compiler/src/Compiler.cpp` 1482, 1484 | `field + width` overflow and an invalid shift | the same | the emitted constant; the instruction is never run as a fastcall (see above) |
+| `VM/src/ltablib.cpp` 307, 645 | `index - 1`, `++index` overflow | `table.concat` / `table.find` at the `int` limits | a wrapped value fails the array bound test; the checked lookup is used |
 
-No memory access was found to depend on these values without a separate check. The compiler may still assume the overflow cannot happen, and optimized builds were not audited. Results can differ between hosts. **The compiler sites are reachable from package source text inside the trusted compile step (the bounded child), so the `luau-source` fuzz target can reach them and turn the `hardening` job red**; that would be this finding, not a new one. Options for the maintainer: patch these sites (a small change in more vendored files, with the same provenance rule), report them upstream and wait for a release, or accept them as a recorded risk.
+No memory access was found to depend on these values without a separate check. Under the revised contract (trust policy, section 0) they are accepted residual risks, not blockers; a demonstrated memory-safety consequence would be one. **Follow-up** (SEG-144-T007 / F27): take upstream fixes when a Luau update is made; otherwise range-check, and remove the sanitizer exception.
+
+**Closed compiler findings:** `Compiler.cpp` 1479-1484 (casts, overflow and an invalid shift while folding a constant `bit32.extract`, reachable from package source in the compile step) are fixed by local patch 3 and compiled by the sanitized suite. `BuiltinFolding.cpp` runs only at optimization level 2, which source cannot switch on (all three known forms are refused).
 
 ## Findings
 
@@ -108,9 +97,9 @@ No memory access was found to depend on these values without a separate check. T
 |---|---|---|
 | `project` | `mod.toml` accepted a `[[source]]` field of another kind (`cpu` on a ROM edit set); the canonical manifest dropped it, so `mod check` refused with only "the packed manifest differs" | refused by name (`E_FIELD_UNKNOWN`); regression cases in `mod_project_test` |
 | `luau-state` | UndefinedBehaviorSanitizer: the vendored VM casts a number key such as `1e159` to `int` when it looks the key up | one instance of the float-cast exception above |
-| probes after narrowing the exception, and the independent validation | undefined behaviour in `bit32`, `buffer`, `table` and the compiler | open, table above |
-| second and third validations | source could switch on constant folding (header comments, then the `@native` attribute); collector timing comes from the wall clock; a quota fault could leave a phase provider that never ran | all three directive forms refused; collector **open** (a patch was reverted as a regression); provider creation fails (trust policy, section 9.2) |
-| independent validation | the `vector` builtin still ran when the script wrote a global named like the method; near the memory quota a number error object (or state serialization) allocated outside any protected call and **ended the host process** (the second also on `main`) | fastcalls are disabled in the VM host; the host no longer converts error objects after the protected call, and serialization failures are caught; regressions in `luau_adversarial_test` (rules 3-disallowed, 4-memory) |
+| probes after narrowing the exception, and the independent validation | undefined behaviour in `bit32`, `buffer`, `table` and the compiler | compiler sites fixed; VM sites recorded above |
+| second and third validations | source could switch on constant folding (header comments, then the `@native` attribute); collector timing comes from the wall clock; a quota fault could leave a phase provider that never ran | all three directive forms refused; collector left as upstream (unsupported guarantee; memory faults now marked non-deterministic); provider creation fails (trust policy, section 9.2) |
+| independent validation | the `vector` builtin still ran when the script wrote a global named like the method; near the memory quota a number error object (or state serialization) allocated outside any protected call and **ended the host process** (the second also on `main`) | disabled builtins are honored by the compiler (local patch 2); the host no longer converts error objects after the protected call, and serialization failures are caught; regressions in `luau_adversarial_test` (rules 3-disallowed, 4-memory) |
 | `luau-stored` (the first 60 s run after the review corrections; shorter earlier runs had not reached it) | the stored compiled form accepted another encoding of the compiler's output (a script length written `0806`; reading the code showed reordered script entries too). The digest is over the parsed scripts, so no different bytecode could load. Present since the loader was written | `load_stored` accepts only the exact bytes the serializer writes; regression cases in `luau_adversarial_test` (rule 2.1) |
 
 ## Not covered

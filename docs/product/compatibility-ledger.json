@@ -844,7 +844,8 @@
           "refs": [
             "docs/product/mod-ci-platforms.md",
             "docs/testing/mod-determinism.md",
-            "docs/testing/input-security.md"
+            "docs/testing/input-security.md",
+            "docs/architecture/luau-trust-policy.md"
           ]
         }
       ],
@@ -852,7 +853,10 @@
         "played (SDL3 viewer) programs with mods are not tested on macOS or Windows",
         "audio mods are not tested in the played Master System or Sega CD programs",
         "a CD-DA track replacement combined with a main-M68K disc code patch has no integration test",
-        "synthetic inputs only: no claim about any game"
+        "synthetic inputs only: no claim about any game",
+        "Luau mods are restricted scripts for trusted mods, not a security boundary for hostile code; a long library call is not preempted",
+        "replay determinism is claimed only inside the documented contract; near-quota memory faults, weak tables and cross-architecture numerics are outside it",
+        "the launcher parity GUI suites are intermittent on the hosted macOS runner; cause not established"
       ]
     }
   ]

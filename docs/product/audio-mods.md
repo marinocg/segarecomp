@@ -81,6 +81,6 @@ Limits: one mod per Master System or Sega CD audio program; a mod set cannot use
 
 ## Trust, licensing and distribution
 
-* Luau runs in the sandbox with only the declared capabilities. **Native C11 is trusted code, not a sandbox.**
+* Luau scripts run in a restricted environment with only the declared capabilities; it is not a security boundary ([trust policy](../architecture/luau-trust-policy.md)). **Native C11 is trusted code, not a sandbox.**
 * A package that carries audio must state its license. Distribute only audio you have the right to distribute.
 * Never package or publish commercial ROMs, BIOS or disc images, extracted sound banks, original music, or anything from which they can be reconstructed. Builds made from your own images are derived from them: keep them private.
