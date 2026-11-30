@@ -23,8 +23,15 @@ if(WIN32)
 endif()
 
 if(SEGARECOMP_SANITIZE AND NOT MSVC)
-  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
-  add_link_options(-fsanitize=address,undefined)
+  # Every check is NONRECOVERING: the first finding ends the process. float-cast-overflow is named because GCC does not include it in `undefined` (SEG-144-T002); the one bounded exception is
+  # listed per file in third_party/luau/CMakeLists.txt. CI additionally runs through tests/sanitizer_gate.sh.
+  add_compile_options(-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -fno-sanitize-recover=undefined,float-cast-overflow)
+  add_link_options(-fsanitize=address,undefined,float-cast-overflow)
+  # GCC's shared UBSan runtime ignores `log_path` beside ASan and writes to stderr only, so a finding in a child process whose output a test captures would reach no report file. The static runtime
+  # honors it (measured with GCC 13; Clang's runtime is already static).
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    add_link_options(-static-libubsan)
+  endif()
 endif()
 
 if(SEGARECOMP_FUZZ)

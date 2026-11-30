@@ -1,0 +1,15 @@
+--- a/VM/src/laux.cpp
++++ b/VM/src/laux.cpp
+@@ -666,9 +666,9 @@
+     }
+     default:
+     {
+-        const void* ptr = lua_topointer(L, idx);
+-        unsigned long long enc = lua_encodepointer(L, uintptr_t(ptr));
+-        lua_pushfstring(L, "%s: 0x%016llx", luaL_typename(L, idx), enc);
++        // SEGARECOMP local patch (third_party/luau/PIN.txt): upstream renders "<type>: 0x<encoded address>". A host address differs between runs, so no conversion may ever produce one. This
++        // is the one place a value without __tostring becomes text (tostring, string.format("%*"), string interpolation), after the one metamethod lookup that decides it.
++        lua_pushstring(L, luaL_typename(L, idx));
+         break;
+     }
+     }

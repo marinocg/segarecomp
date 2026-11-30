@@ -31,9 +31,43 @@ for ln in (luau / "SHA256SUMS").read_text().splitlines():
     sums[name] = digest
 files = {p.relative_to(luau).as_posix() for d in ("Common", "Ast", "Bytecode", "Compiler", "VM") for p in (luau / d).rglob("*") if p.is_file()} | {"LICENSE.txt", "lua_LICENSE.txt"}
 check(set(sums) == files, f"SHA256SUMS lists exactly the vendored files (diff: {sorted(set(sums) ^ files)[:5]})")
-bad = [n for n in sums if n in files and hashlib.sha256((luau / n).read_bytes()).hexdigest() != sums[n]]
+# SHA256SUMS is the ARCHIVE's digests. The only files allowed to differ are these, each with its recorded patched digest, and LOCAL_PATCHES.diff must be exactly their difference.
+PATCHED = {"VM/src/laux.cpp": "e81646a5d870cb029b7f2aae52acc8aa8c4a9646e4b3e336be2b187c79358ed2"}
+bad = [n for n in sums if n in files and n not in PATCHED and hashlib.sha256((luau / n).read_bytes()).hexdigest() != sums[n]]
 check(not bad, f"vendored files are unmodified: {bad[:5]}")
-own = {"CMakeLists.txt", "PIN.txt", "SHA256SUMS"}
+
+
+def hunks_by_file(diff):
+    """{path: [(old block, new block)]} of a unified diff."""
+    out, path, old, new = {}, None, None, None
+    for line in diff.splitlines(keepends=True):
+        if line.startswith("--- "):
+            old = new = None
+        elif line.startswith("+++ "):
+            path = line[4:].strip()[2:]
+        elif line.startswith("@@"):
+            old, new = [], []
+            out.setdefault(path, []).append((old, new))
+        elif old is not None:
+            if line[0] in " -":
+                old.append(line[1:])
+            if line[0] in " +":
+                new.append(line[1:])
+    return {p: [("".join(o), "".join(n)) for o, n in h] for p, h in out.items()}
+
+
+patches = hunks_by_file((luau / "LOCAL_PATCHES.diff").read_bytes().decode())
+check(set(patches) == set(PATCHED), f"LOCAL_PATCHES.diff patches exactly the recorded files: {sorted(patches)}")
+for name, patched_digest in PATCHED.items():
+    text = (luau / name).read_bytes().decode()
+    check(hashlib.sha256(text.encode()).hexdigest() == patched_digest, f"{name} is the recorded patched file")
+    for old, new in patches.get(name, []):
+        check(text.count(new) == 1, f"{name}: every hunk of the diff is present exactly once")
+        text = text.replace(new, old, 1)
+    check(hashlib.sha256(text.encode()).hexdigest() == sums.get(name), f"{name}: reversing LOCAL_PATCHES.diff gives the archive's file")
+    check(sums.get(name) in pin and patched_digest in pin, f"PIN.txt records both digests of {name}")
+check("0x%016llx" not in (luau / "VM" / "src" / "laux.cpp").read_text(), "no conversion formats a host address")
+own = {"CMakeLists.txt", "PIN.txt", "SHA256SUMS", "LOCAL_PATCHES.diff"}
 extra = sorted(p.name for p in luau.iterdir() if p.is_file() and p.name not in own | {"LICENSE.txt", "lua_LICENSE.txt"})
 check(not extra and sorted(p.name for p in luau.iterdir() if p.is_dir()) == ["Ast", "Bytecode", "Common", "Compiler", "VM"], "only the five retained directories are vendored")
 check(not (luau / "CodeGen").exists() and not any("codegen" in str(p).lower() for p in luau.rglob("*") if p.is_file() and p.suffix in (".cpp", ".h") and "CodeGen" in p.parts), "no CodeGen directory is vendored")

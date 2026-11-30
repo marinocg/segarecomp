@@ -26,7 +26,7 @@ A `.segapatch` package, a `mod.toml` project, a BPS patch, a mod-set definition 
 ## Two runners
 
 * **`fuzz_smoke_test`** (CTest, tiers `fast` and `full`, every CI host): `segarecomp_fuzz <repo> smoke` runs each target's seeds and 300 seeded mutations. It is deterministic and short. It also fails when a target's seeds are all refused, so a format change cannot silently leave a target at its first rejection.
-* **Coverage-guided** (CI job `hardening`, Linux, Clang, AddressSanitizer and UndefinedBehaviorSanitizer): libFuzzer, a bounded time per target. A crash fails the job and uploads the input.
+* **Coverage-guided** (CI job `hardening`, Linux, Clang, AddressSanitizer and UndefinedBehaviorSanitizer): libFuzzer, a bounded time per target. A crash or any sanitizer report fails the job, which uploads the inputs, the full logs and the reports.
 
 ```sh
 CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON
@@ -47,12 +47,65 @@ build/fuzz/tests/fuzz/segarecomp_fuzz "$PWD" replay <target> <crash-file>
 | total expansion, declared 4 GiB entry, stream larger than declared, entries sharing data; `mod.toml` size, key count, array length, integer range; legacy archive size and entry count; set definition size and members; BPS target size before allocation | `input_limits_test` |
 | Luau source and bytecode sizes, state size and depth, VM limits | `luau_adversarial_test` |
 
+## Sanitizer enforcement
+
+A sanitizer finding must never leave a job green. Both sanitizer jobs (`luau-sanitizers`, GCC; `hardening`, Clang) have three independent stops:
+
+1. **Nonrecovering build** (`SEGARECOMP_SANITIZE`): `-fno-sanitize-recover=undefined,float-cast-overflow`. `float-cast-overflow` is named because GCC does not include it in `undefined`: before this was added the GCC job **did not check float casts at all**.
+2. **`halt_on_error=1`, exit status 99**, set by `tests/sanitizer_gate.sh`: ends a recovering build at its first finding too.
+3. **Report files.** The gate sets `log_path` and fails when any report exists, whatever the command's status. This catches a finding in a child process whose failure a test expects or ignores. GCC's shared UBSan runtime ignores `log_path` beside ASan (it writes to stderr only), so GCC sanitizer builds link it statically (`-static-libubsan`). `run_libfuzzer.sh` runs every target under the gate and also searches each full log, including a successful one.
+
+**Verification (intentional failures, local, GCC 13 and Clang 18; none is committed).** With a throwaway program: signed overflow, an out-of-range float cast, a heap overflow and a leak each failed the gate, both directly and from a forked child with discarded output and ignored status; a clean run passed; a recovering build stopped at its first finding. With one signed overflow temporarily put into the `headers` fuzz target, `run_libfuzzer.sh` exited 1, named the target, printed the file and line and kept the input, while the other 13 targets ran. These checks are not part of the passing suite: repeat them after a toolchain change.
+
+## Sanitizer exception (float casts in the vendored VM): needs maintainer acceptance
+
+`float-cast-overflow` is **off** for seven vendored files: `VM/src/lapi.cpp`, `lbuflib.cpp`, `lbuiltins.cpp`, `lmathlib.cpp`, `lstrlib.cpp`, `ltable.cpp`, `lvmexecute.cpp` (list: `third_party/luau/CMakeLists.txt`). Every other sanitizer check stays on in them, and this check stays on in the rest of the VM, the compiler, the parser, the bytecode builder and all project code. It replaces a first version that switched the check off for the whole vendored target while documenting only the table lookup.
+
+**What is behind it.** Upstream converts script numbers to integers without a range check. Hostile-number probes (every library member called directly and indirectly, and the interpreter's index paths) with the exception removed reported more than fifty sites:
+
+| File | Paths reached |
+|---|---|
+| `ltable.cpp`, `lvmexecute.cpp` | table get/set with a large or non-finite number key (any script; also a save state's keys) |
+| `lapi.cpp` (the `luai_num2int` / `luai_num2unsigned` macros of `lnumutils.h`) | integer arguments of most library functions |
+| `lbuiltins.cpp` (about forty sites) | `bit32.*`, `buffer.*` and other fastcalls |
+| `lstrlib.cpp` | `string.format` (`%d %i %c %x %u %o %X`), `string.pack` |
+| `lbuflib.cpp` | `buffer.readbits` / `writebits` offsets |
+| `lmathlib.cpp` | `math.noise` |
+
+The list is what the probes and a source search found; it is not proved complete. A site in any other file fails a sanitizer job.
+
+**Limitations of keeping it.**
+
+* Each of these is undefined behaviour in ISO C++, not only an implementation choice. A compiler may assume the value is in range. This has not been audited site by site.
+* In practice x86-64 yields the integer "indefinite" value and AArch64 saturates, so **results of such calls can differ between CPU architectures**: a determinism limit for scripts that use out-of-range numbers.
+* The sanitizer jobs cannot report a new float-cast defect in these seven files, including one an update of Luau introduces.
+* An AddressSanitizer-only run of the probes (22 hostile scripts, all finished) reported no memory error. That is evidence for those inputs, not a proof of memory safety.
+
+Fixing it means range-checking the conversions across the seven files, a broad fork of the pinned VM; it was not done. **Retaining the exception is the maintainer's decision and is not recorded as accepted.**
+
+## Open sanitizer findings (integer undefined behaviour): not fixed, not suppressed, needs a maintainer decision
+
+Removing the target-wide exception and probing with all other UBSan checks found integer undefined behaviour that no earlier run had executed. **Nothing suppresses these.** A sanitizer job fails if a test reaches one; the jobs are green because no committed test does, so a green job is not evidence that they are gone.
+
+| File and line (Luau 0.746) | Kind | Script reach | What the value affects (source reading) |
+|---|---|---|---|
+| `lbitlib.cpp` 73, 99, 107, 137 | negation of `INT_MIN` | `bit32.lshift/rshift/arshift/lrotate/rrotate`; `bit32.rshift(1, -2147483648)` is enough | integer result only |
+| `lbitlib.cpp` 78, 163, 174, 176 | shift count out of range | the same, and `bit32.extract/replace` | integer result only |
+| `lbitlib.cpp` 152 | `field + width` overflows, passing the range check | `bit32.extract/replace` with huge arguments | integer result only (then the invalid shift above) |
+| `lbuiltins.cpp` 629, 658, 722, 751 | the same `field + width` overflow in the fastcalls | `bit32.extract/replace` | integer result only |
+| `lbuiltins.cpp` 631, 632, 724, 725 | shift count out of range | the same | integer result only |
+| `lbuflib.cpp` 257, 278 | default size `length - offset` overflows | `buffer.copy/fill` with an offset near `INT_MIN` | a size that `isoutofbounds` checks independently (unsigned 64-bit) before the access |
+| `ltablib.cpp` 307 | `index - 1` overflows | `table.concat` with an index of `INT_MIN` | a wrapped value fails the array bound test; the checked lookup is used |
+
+No memory access was found to depend on these values without a separate check, and the AddressSanitizer-only run above includes these calls. The compiler may still assume the overflow cannot happen. As above, results can differ between hosts. Options for the maintainer: patch these sites (a small change in four more vendored files, with the same provenance rule), report them upstream and wait for a release, or accept them as a recorded risk.
+
 ## Findings
 
 | Found by | Finding | Resolution |
 |---|---|---|
 | `project` | `mod.toml` accepted a `[[source]]` field of another kind (`cpu` on a ROM edit set); the canonical manifest dropped it, so `mod check` refused with only "the packed manifest differs" | refused by name (`E_FIELD_UNKNOWN`); regression cases in `mod_project_test` |
-| `luau-state` | UndefinedBehaviorSanitizer: the vendored VM casts a number key such as `1e159` to `int` when it looks the key up. Any script can write such a key | not changed (vendored source stays byte-identical); the cast result is compared with the number before use. That one check is off for the vendored VM only in sanitizer builds. Residual risk: the construct is outside ISO C++ |
+| `luau-state` | UndefinedBehaviorSanitizer: the vendored VM casts a number key such as `1e159` to `int` when it looks the key up | one instance of the float-cast exception above |
+| probes after narrowing the exception | integer undefined behaviour, 20 sites | open, table above |
 
 ## Not covered
 

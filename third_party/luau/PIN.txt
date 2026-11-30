@@ -7,8 +7,19 @@ archive:        https://github.com/luau-lang/luau/archive/refs/tags/0.746.tar.gz
 archive sha256: 5bdfb1fb6f5bbd0af7056ba07f4e91043dd5615a7a9a61ed1498f8f67b991ac1
 license:        MIT (LICENSE.txt, Roblox Corporation) and the Lua license (lua_LICENSE.txt, Lua.org, PUC-Rio)
 
-Retained unmodified from the archive: Common/, Ast/, Bytecode/, Compiler/, VM/, LICENSE.txt, lua_LICENSE.txt.
+Retained from the archive: Common/, Ast/, Bytecode/, Compiler/, VM/, LICENSE.txt, lua_LICENSE.txt. All unmodified except the files named under "Local patches" below.
 Not vendored: CodeGen/ (native code generation / JIT), Analysis/, Config/, Require/, Inliner/, CLI/, bench/, fuzz/, tests/, extern/, tools/ and every other file of the archive.
 Built (see CMakeLists.txt): all .cpp of the retained directories except VM/src/linit.cpp, loslib.cpp, ldblib.cpp and lcorolib.cpp (the `os`, `debug` and `coroutine` libraries and luaL_openlibs).
-No source file was modified: SHA256SUMS lists the digest of every retained file and tests/luau_build_test.py recomputes them. To update: replace the retained directories from the new archive, update this file and tests/luau_build_test.py's expected pin, and re-run the F06 suites.
+SHA256SUMS lists the digest of every retained file AS IT IS IN THE ARCHIVE. LOCAL_PATCHES.diff is the complete difference between the archive and the vendored files: tests/luau_build_test.py
+recomputes every digest, and for a patched file checks its recorded patched digest and that reversing the diff gives back exactly the archive bytes. Any other change fails the test.
+
+Local patches (all in LOCAL_PATCHES.diff):
+  1. VM/src/laux.cpp, luaL_tolstring (SEG-144-T003): a value without __tostring converts to its type name; upstream appends an encoded host address.
+     upstream sha256: 384252f27010ecbe96aa77bed683d361ff923fd91847ceec8a84bab201c50ecc
+     patched  sha256: e81646a5d870cb029b7f2aae52acc8aa8c4a9646e4b3e336be2b187c79358ed2
+     why here: tostring, string.format("%*") and string interpolation all end in this function, which looks the metamethod up and converts with no script code in between. A host wrapper
+     cannot do that: it decides before the first conversion runs, and a __tostring (script code) can then change what a later argument converts to.
+The compiler is unchanged, so the compiler pin and bytecode digests are unchanged. The runtime sources ship with the product and every generated program compiles the patched file.
 Network: none at configure or build time; the sources are in the repository.
+To update: replace the retained directories from the new archive, regenerate SHA256SUMS, re-apply LOCAL_PATCHES.diff (or drop a patch upstream made unnecessary), update the digests here and in
+tests/luau_build_test.py, re-derive the sanitizer exception list in CMakeLists.txt, and re-run the F06 and SEG-144-T003 suites.

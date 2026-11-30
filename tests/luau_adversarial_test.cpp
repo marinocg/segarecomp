@@ -352,6 +352,54 @@ void surface_rules() {
     expect_value("R = string.format('%*', setmetatable({}, {__tostring = function() return 'mine' end}))", "string:mine", "a script's own __tostring still decides");
     expect_value("R = string.format('%*,%*,%*,%*', nil, true, 1.5, 'x') .. string.format(' %5.1f|%%|%-4d|%q', 2.25, 7, 'q')", "string:nil,true,1.5,x   2.2|%|7   |\"q\"", "ordinary formatting is unchanged");
     expect_fault("R = string.format('%d', {})", luau::Fault::error, "a numeric conversion still refuses a table");
+    // ---- metamethod mutation DURING a formatting call (independent review of f38da578, finding 1). A check made before the first conversion says nothing about the later ones: a
+    // __tostring is script code and can change what a later argument converts to. `a`'s conversion runs first, then `b`'s. Every route that formats two values is attacked.
+    {
+      const char *kRoutes[] = {"R = string.format('%*|%*', a, b)", "R = ('%*|%*'):format(a, b)", "local f = string.format R = f('%*|%*', a, b)",
+                               "local s = '%*|%*' R = s:format(a, b)", "R = `{a}|{b}`", "local _, v = pcall(string.format, '%*|%*', a, b) R = v"};
+      // removal: `b` starts WITH a __tostring that `a`'s conversion takes away, in four different ways
+      for (const char *removal : {"rawset(mtb, '__tostring', nil)", "mtb.__tostring = nil", "setmetatable(b, nil)", "setmetatable(b, {})", "table.clear(mtb)"}) {
+        for (const char *route : kRoutes) {
+          const std::string source = std::string("local mtb = { __tostring = function() return 'B' end }\nlocal b = setmetatable({}, mtb)\n") +
+                                     "local a = setmetatable({}, { __tostring = function() " + removal + " return 'A' end })\n" + route;
+          const Run r = run(source);
+          check(r.compiled && r.result.ok && r.global() == "string:A|table",
+                std::string("removed during conversion [") + removal + "] via " + route + " -> " + r.global().substr(0, 120) + " " + r.result.message + r.compile_error);
+        }
+      }
+      // addition: `b` starts without one and `a`'s conversion installs it. The conversions happen in argument order, so the new one decides.
+      for (const char *addition : {"rawset(mtb, '__tostring', function() return 'late' end)", "setmetatable(b, { __tostring = function() return 'late' end })"}) {
+        for (const char *route : kRoutes) {
+          const std::string source = std::string("local mtb = {}\nlocal b = setmetatable({}, mtb)\nlocal a = setmetatable({}, { __tostring = function() ") + addition + " return 'A' end })\n" + route;
+          const Run r = run(source);
+          check(r.compiled && r.result.ok && r.global() == "string:A|late",
+                std::string("added during conversion [") + addition + "] via " + route + " -> " + r.global().substr(0, 120) + " " + r.result.message + r.compile_error);
+        }
+      }
+      // functions have no per-value metatable and buffers cannot be given one: after a mutation they still render as their type
+      expect_value("local mt = { __tostring = function() return 'x' end } local b = setmetatable({}, mt) local a = setmetatable({}, { __tostring = function() mt.__tostring = nil return 'A' end }) "
+                   "R = `{a}|{b}|{math.abs}|{buffer.create(1)}`",
+                   "string:A|table|function|buffer", "a mutation never exposes a later value of any type");
+      // each conversion happens once, in argument order, interleaved with nothing else
+      expect_value("local order = {} local function named(n) return setmetatable({}, { __tostring = function() order[#order + 1] = n return n end }) end "
+                   "local s = string.format('%*,%d,%*,%*', named('one'), 2, named('three'), named('four')) R = s .. ' / ' .. table.concat(order, ' ')",
+                   "string:one,2,three,four / one three four", "custom __tostring runs once per argument, in order");
+      // a numeric conversion between two custom ones, mutated from the first, still refuses a table and never renders it
+      expect_fault("local mtb = { __tostring = function() return 'B' end } local b = setmetatable({}, mtb) local a = setmetatable({}, { __tostring = function() mtb.__tostring = nil return 'A' end }) "
+                   "R = string.format('%*%d', a, b)",
+                   luau::Fault::error, "a numeric conversion after a mutation");
+      // faults and limits inside a conversion are unchanged and deterministic
+      expect_fault("local a = setmetatable({}, { __tostring = function() while true do end end }) R = `{a}{ {} }`", luau::Fault::budget, "a spinning conversion exhausts the budget");
+      expect_fault("local a = setmetatable({}, { __tostring = function() return string.rep('x', 1e9) end }) R = string.format('%*', a)", luau::Fault::memory, "a huge conversion exhausts the quota");
+      expect_fault("local a a = setmetatable({}, { __tostring = function() return `{a}` end }) R = `{a}`", luau::Fault::stack, "a self-formatting conversion is stopped");
+      expect_fault("local a = setmetatable({}, { __tostring = function() return {} end }) R = string.format('%*', a)", luau::Fault::error, "a __tostring must return a string");
+      for (const char *failing : {"local a = setmetatable({}, { __tostring = function() error({}) end }) R = `{a}`",
+                                  "local a = setmetatable({}, { __tostring = {} }) R = `{a}`", "local a = setmetatable({}, { __tostring = 'text' }) R = tostring(a)"}) {
+        const Run first = run(failing), second = run(failing);
+        check(!first.result.ok && first.result.message == second.result.message && first.result.message.find("0x") == std::string::npos,
+              std::string("a broken conversion fails the same way twice, without an address: ") + failing + " -> " + first.result.message);
+      }
+    }
     // An uncaught error value that is not a string must not be rendered with its address in the host diagnostic.
     for (const char *thrown : {"error({})", "error(function() end)", "error(setmetatable({}, {__tostring = function() return `{ {} }` end}))", "error(`{ {} }`)"}) {
       const Run r = run(thrown);

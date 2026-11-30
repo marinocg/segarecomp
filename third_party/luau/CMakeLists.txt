@@ -30,9 +30,12 @@ else()
   target_compile_options(segarecomp_luau PRIVATE -w)
 endif()
 
-# SEG-144-T002/T003: one upstream construct is outside ISO C++ and stays unmodified (docs/testing/input-security.md, residual risks): `luaH_get` and its siblings convert a number key to `int` to ask
-# whether it is an array index (`luai_num2int`), so a key such as 1e159, which any script can write, is an out-of-range float cast. The result is compared back with the number, so only the lookup path
-# depends on it. Only that one check is switched off, and only for the vendored VM.
+# SEG-144-T002/T003, the ONE sanitizer exception (docs/testing/input-security.md, "Sanitizer exception"; it needs the maintainer's acceptance and is not a fix). Upstream converts script numbers to
+# integers without a range check (undefined in ISO C++ when the number is out of range) at more than fifty places in these seven files. Only UBSan's `float-cast-overflow` check is off, only here:
+# every other sanitizer check stays on in these files, and the check stays on in the rest of the VM, the compiler, the parser and all project code. Add a file only with a documented site.
+set(SEGARECOMP_LUAU_FLOAT_CAST_FILES lapi lbuflib lbuiltins lmathlib lstrlib ltable lvmexecute)
 if((SEGARECOMP_SANITIZE OR SEGARECOMP_FUZZ) AND NOT MSVC)
-  target_compile_options(segarecomp_luau PRIVATE -fno-sanitize=float-cast-overflow)
+  foreach(_f ${SEGARECOMP_LUAU_FLOAT_CAST_FILES})
+    set_property(SOURCE "${_luau_root}/VM/src/${_f}.cpp" APPEND PROPERTY COMPILE_OPTIONS -fno-sanitize=float-cast-overflow)
+  endforeach()
 endif()

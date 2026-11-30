@@ -285,12 +285,9 @@ jobs:
       - name: Configure with ASan + UBSan
         run: cmake -S . -B build/luau-san -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSEGARECOMP_WARNINGS_AS_ERRORS=OFF -DBUILD_TESTING=ON -DSEGARECOMP_SANITIZE=ON
       - name: Build the Luau host test and the CLI
-        run: cmake --build build/luau-san --target luau_host_test luau_api_test luau_adversarial_test segarecomp_fuzz input_limits_test segarecomp
-      - name: Luau tests under the sanitizers
-        env:
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=0
-          UBSAN_OPTIONS: print_stacktrace=1
-        run: ctest --test-dir build/luau-san -R '^(luau_host_test|luau_api_test|luau_adversarial_test|mod_luau_test|mod_luau_api_test|fuzz_smoke_test|input_limits_test)$' --no-tests=error --output-on-failure
+        run: cmake --build build/luau-san --target luau_host_test luau_api_test luau_adversarial_test luau_phase_scheduler_test mod_platform_conformance_tests segarecomp_fuzz input_limits_test segarecomp
+      - name: Luau tests under the sanitizers (any sanitizer report fails the job, tests/sanitizer_gate.sh)
+        run: tests/sanitizer_gate.sh "$RUNNER_TEMP/sanitizer-reports" ctest --test-dir build/luau-san -R '^(luau_host_test|luau_api_test|luau_adversarial_test|luau_phase_scheduler_test|mod_platform_conformance_tests|mod_luau_test|mod_luau_api_test|fuzz_smoke_test|input_limits_test)$' --no-tests=error --output-on-failure
 
   hardening:
     # SEG-144-T002/T004. Two bounded checks in one job, to stay inside the 20 concurrent jobs of a free-plan account:
@@ -322,16 +319,16 @@ jobs:
       - name: Build the fuzz binaries
         if: ${{ !cancelled() }}
         run: cmake --build build/fuzz --target segarecomp_libfuzzers
-      - name: Fuzz every target (bounded)
+      - name: Fuzz every target (bounded; any crash or sanitizer report fails the job)
         if: ${{ !cancelled() }}
-        env:
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=0
-          UBSAN_OPTIONS: print_stacktrace=1
         run: tests/fuzz/run_libfuzzer.sh build/fuzz "$RUNNER_TEMP/fuzz" 60
-      - name: Keep crash inputs (synthetic by construction)
+      - name: Keep crash inputs, logs and sanitizer reports (synthetic by construction)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: fuzz-crashes
-          path: ${{ runner.temp }}/fuzz/artifacts
+          name: fuzz-failure
+          path: |
+            ${{ runner.temp }}/fuzz/artifacts
+            ${{ runner.temp }}/fuzz/reports
+            ${{ runner.temp }}/fuzz/*.log
           if-no-files-found: ignore
