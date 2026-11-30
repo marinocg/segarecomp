@@ -74,14 +74,19 @@ struct LocalImage {
 
 enum class Match {
   compatible,
+  unconfirmed,            // the exact image, but the catalog lists a capability this build does not provide and cannot say whether it is required: only the package decides
   other_image,            // not made for this exact image (platform, identity kind or digest differ)
   bios_missing,           // the exact disc, but the entry requires a BIOS that is not available
   unsupported_format,     // a package format, native ABI or capability this build cannot install
   unsupported_platform,   // the exact image, but this build installs no mods for the platform
 };
 [[nodiscard]] const char *match_code(Match match);
-// "" when this build can install packages of the entry's format, ABI and capabilities, else the plain-language reason.
+// "" unless the entry's format, ABI or a capability name definitely rules this build out (then the plain-language reason). For schema 3 a name the shared
+// capability catalogue does not know is definite: the package reader refuses it, required or optional.
 [[nodiscard]] std::string unsupported_format_reason(const Entry &entry);
+// Schema 3, Genesis: the listed capabilities the generated-native route does not serve (shared registry: native_scheduled_capabilities and the adapter table). A schema 3
+// catalog list may hold optional capabilities, which a package installs without, and omits no required one; it does not say which is which.
+[[nodiscard]] std::vector<std::string> unconfirmed_capabilities(const Entry &entry);
 [[nodiscard]] Match match_entry(const Entry &entry, const LocalImage &image);
 
 // ADR 0332 update / rollback state of a catalog entry for one library game.

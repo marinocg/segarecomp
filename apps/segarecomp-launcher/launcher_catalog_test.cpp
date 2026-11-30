@@ -7,6 +7,7 @@
 #include "segarecomp/mod.hpp"
 #include "segarecomp/sha256.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -152,6 +153,19 @@ int main(int argc, char **argv) {
   cd.platform_id = "sega-cd";
   CHECK(rc::match_entry(disc, rc::local_image(cd)) == rc::Match::other_image);   // a library disc has no catalog disc identity
 
+  // ---- schema 3 capabilities against the shared registry: unknown is definitely incompatible; known but unserved cannot be decided from the catalog ----
+  CHECK(rc::unsupported_format_reason(entry).empty() && rc::unconfirmed_capabilities(entry).empty());
+  rc::Entry unknown = entry;
+  unknown.capabilities.push_back("render.holograms");
+  CHECK(!rc::unsupported_format_reason(unknown).empty());
+  CHECK(rc::match_entry(unknown, rc::local_image(game)) == rc::Match::unsupported_format);
+  CHECK(rc::match_entry(unknown, rc::local_image(same_title)) == rc::Match::other_image);   // the image still decides first
+  rc::Entry unsure = entry;
+  unsure.capabilities.push_back("present.transform");   // a known name the Genesis native route does not serve: required would be refused, optional is fine
+  CHECK(rc::unsupported_format_reason(unsure).empty());
+  CHECK(rc::unconfirmed_capabilities(unsure) == std::vector<std::string>{"present.transform"});
+  CHECK(rc::match_entry(unsure, rc::local_image(game)) == rc::Match::unconfirmed);
+
   // ---- update / rollback states ----
   CHECK(rc::catalog_state(entry, game) == rc::State::not_installed);
   LibraryEntry installed = game;
@@ -207,7 +221,8 @@ int main(int argc, char **argv) {
   lie = entry; lie.images[0].sha256 = std::string(64, '4'); CHECK(rejects(lie, "metadata"));
   lie = entry; lie.images.push_back(rc::Image{"extra", std::string(64, '5')}); CHECK(rejects(lie, "metadata"));
   lie = entry; lie.capabilities = {lie.capabilities.front()}; CHECK(lie.capabilities.size() < entry.capabilities.size() ? rejects(lie, "metadata") : true);
-  lie = entry; lie.capabilities.push_back("host.everything"); CHECK(rejects(lie, "metadata"));
+  lie = entry; lie.capabilities.push_back("input.intercept"); CHECK(rejects(lie, "metadata"));   // a known name the package does not declare
+  lie = entry; lie.capabilities.push_back("host.everything"); { const int unfetched = calls; CHECK(rejects(lie, "unsupported") && calls == unfetched); }
   // a file that is not a package at all fails the shared schema validation even with a matching digest
   served.assign(256, 7);
   rc::Entry garbage = entry; garbage.package_size = served.size(); garbage.package_sha256 = segarecomp::sha256_hex(served);
@@ -238,6 +253,55 @@ int main(int argc, char **argv) {
   as_native.id = data_package.manifest.id; as_native.version = data_package.manifest.version; as_native.package_identity = data_package.identity;
   as_native.package_size = data.size(); as_native.package_sha256 = segarecomp::sha256_hex(data);
   CHECK(rejects(as_native, "metadata"));
+
+  // ---- cancellation at the completion boundary: the transfer has fully succeeded when the cancel arrives, and still nothing is published ----
+  served = native;
+  const rc::Transport completes_then_cancels = [&](const std::string &url, const fs::path &out, std::uint64_t max_bytes, rc::Progress &p) {
+    const rc::Fetch result = fake(url, out, max_bytes, p);
+    p.cancel.store(true);
+    return result;
+  };
+  {
+    rc::Progress late;
+    const rc::Download d = rc::download_package(entry, downloads, completes_then_cancels, late);
+    CHECK(!d.ok && d.code == "cancelled" && d.file.empty() && quarantined() == 0U);
+    const std::string newer = document({});
+    served.assign(newer.begin(), newer.end());
+    rc::Progress late_refresh;
+    const rc::CatalogFetch kept = rc::refresh_catalog(work / "cache-cancel", official, completes_then_cancels, late_refresh);
+    CHECK(!kept.catalog.ok && !kept.error.empty() && !fs::exists(work / "cache-cancel" / "index.json") && !fs::exists(work / "cache-cancel" / "index.json.partial"));
+  }
+
+  // ---- the ambiguity is settled by the package: the same two catalog lists, one package declaring the unserved capability optional, one requiring it ----
+  const auto variant = [&](bool required) {
+    segarecomp::mod::Package source = segarecomp::mod::read_package(native);
+    segarecomp::mod::Manifest m = source.manifest;
+    auto &list = required ? m.capabilities : m.capabilities_optional;
+    list.push_back("present.transform");
+    std::sort(list.begin(), list.end());
+    return segarecomp::mod::pack_package(m, source.files);
+  };
+  for (const bool required : {false, true}) {
+    const std::vector<std::uint8_t> bytes = variant(required);
+    const segarecomp::mod::Package p = segarecomp::mod::read_package(bytes);
+    CHECK(p.ok);
+    if (!p.ok) { std::printf("  %s\n", p.rejection.message.c_str()); continue; }
+    rc::Entry v = unsure;
+    v.package_identity = p.identity; v.package_size = bytes.size(); v.package_sha256 = segarecomp::sha256_hex(bytes);
+    CHECK(rc::match_entry(v, rc::local_image(game)) == rc::Match::unconfirmed);
+    served = bytes;
+    const rc::Download d = rc::download_package(v, downloads, fake, progress);
+    CHECK(d.ok);
+    LibraryEntry fresh = game;
+    const PatchPreview checked = preview_patch(fresh, d.file, rom_path);   // the unchanged package-level authority
+    CHECK(checked.ok == !required);
+    if (required) CHECK(!install_patch(fresh, d.file, rom_path, work / "library-required", 1, true).ok && fresh.patches.empty());
+    // an optional capability the catalog leaves out is still accepted (the catalog may omit optional declarations); a required one left out is not
+    rc::Entry omitted = v;
+    omitted.capabilities = entry.capabilities;
+    CHECK(rc::download_package(omitted, downloads, fake, progress).ok == !required);
+    rc::clear_quarantine(downloads);
+  }
 
   // ---- schema 2: the catalog states EXACTLY the capabilities the native code requires ----
   const std::vector<std::uint8_t> legacy = slurp(argv[5]);

@@ -1,6 +1,7 @@
 #include "catalog_client.hpp"
 
 #include "json_lite.hpp"
+#include "segarecomp/luau_api.hpp"
 #include "segarecomp/mod.hpp"
 #include "segarecomp/patch.hpp"
 #include "segarecomp/sha256.hpp"
@@ -426,6 +427,7 @@ LocalImage local_image(const LibraryEntry &entry) {
 const char *match_code(Match match) {
   switch (match) {
     case Match::compatible: return "compatible";
+    case Match::unconfirmed: return "compatibility_unconfirmed";
     case Match::other_image: return "other_image";
     case Match::bios_missing: return "bios_missing";
     case Match::unsupported_format: return "unsupported_format";
@@ -438,7 +440,9 @@ std::string unsupported_format_reason(const Entry &e) {
   if (e.package_size > segarecomp::patch::kMaxPackageBytes) return "the package is larger than this release accepts";
   if (e.schema_version == 3) {
     if (e.native_abi != 2U) return "it needs native mod ABI " + std::to_string(e.native_abi) + ", which this release does not provide";
-    return {};   // schema 3 capability names are validated by the shared package reader after the download
+    for (const auto &c : e.capabilities)
+      if (segarecomp::mod::find_capability(c) == nullptr) return "it declares a capability this release does not know (" + c + ")";
+    return {};   // which known capabilities are REQUIRED only the package says: unconfirmed_capabilities, then the ordinary package validation
   }
   if (e.schema_version != 1 && e.schema_version != 2) return "its package format is not supported by this release";
   if (e.native_abi != 0U && e.native_abi != segarecomp::patch::kNativeAbiVersion) return "it needs native patch ABI " + std::to_string(e.native_abi) + ", which this release does not provide";
@@ -447,13 +451,26 @@ std::string unsupported_format_reason(const Entry &e) {
   return {};
 }
 
+std::vector<std::string> unconfirmed_capabilities(const Entry &e) {
+  std::vector<std::string> out;
+  if (e.schema_version != 3 || e.platform != "genesis") return out;
+  const segarecomp::mod::Adapter *adapter = segarecomp::mod::find_adapter(e.platform);
+  const std::vector<std::string> served = segarecomp::luau::native_scheduled_capabilities();
+  for (const auto &c : e.capabilities) {
+    const segarecomp::mod::CapabilityInfo *info = segarecomp::mod::find_capability(c);
+    if (info == nullptr) continue;   // unsupported_format_reason
+    if (adapter == nullptr || segarecomp::mod::capability_support(*adapter, *info) == segarecomp::mod::Support::unsupported || !contains(served, c)) out.push_back(c);
+  }
+  return out;
+}
+
 Match match_entry(const Entry &e, const LocalImage &image) {
   if (e.platform != image.platform || e.identity_kind != image.identity_kind || !lower_hex(image.digest, 64)) return Match::other_image;
   if (std::none_of(e.images.begin(), e.images.end(), [&](const Image &i) { return i.sha256 == image.digest; })) return Match::other_image;
   if (!unsupported_format_reason(e).empty()) return Match::unsupported_format;
   if (e.identity_kind == "disc-image-identity" && e.bios_requirement == "required" && !image.has_bios) return Match::bios_missing;
   if (e.platform != "genesis") return Match::unsupported_platform;   // the launcher installs mods for Genesis games only (mods_unavailable_reason)
-  return Match::compatible;
+  return unconfirmed_capabilities(e).empty() ? Match::compatible : Match::unconfirmed;
 }
 
 const char *state_code(State state) {
@@ -585,6 +602,7 @@ CatalogFetch refresh_catalog(const fs::path &work_dir, const Policy &policy, con
   CatalogFetch out;
   out.catalog = parse_catalog(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), policy);
   if (!out.catalog.ok) { fs::remove(partial, ec); return keep_saved(out.catalog.error); }
+  if (progress.cancel.load()) { fs::remove(partial, ec); return keep_saved("Cancelled."); }
   fs::rename(partial, work_dir / "index.json", ec);
   if (ec) fs::remove(partial, ec);   // the validated catalog is still used for this session
   return out;
@@ -617,6 +635,8 @@ Download download_package(const Entry &entry, const fs::path &work_dir, const Tr
   if (segarecomp::sha256_hex(bytes) != entry.package_sha256) return discard("digest", "The downloaded file does not match the catalog's SHA-256; it was discarded.");
   std::string code;
   if (const std::string problem = cross_check(entry, bytes, code); !problem.empty()) return discard(code.c_str(), "The download was discarded: " + problem + ".");
+  // Cancellation wins up to the hand-over: a transfer that had completed, or a cancel that arrived while verifying, publishes nothing.
+  if (progress.cancel.load()) return discard("cancelled", "The download was cancelled.");
   fs::rename(partial, final_path, ec);
   if (ec) return discard("storage", "The verified download cannot be stored.");
   out.ok = true;

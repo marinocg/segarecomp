@@ -375,6 +375,8 @@ private:
   void catalog_refresh();
   void catalog_download(const std::string &package_identity, const std::string &game_id);
   void catalog_cancel();
+  void drop_cancelled_download(const std::string &identity);
+  [[nodiscard]] bool catalog_downloading(const std::string &identity) const;   // transferring, or verified and not yet on its approval sheet
   void poll_catalog();
   void draw_catalog(float w, float h);
   [[nodiscard]] std::filesystem::path catalog_work_dir() const;

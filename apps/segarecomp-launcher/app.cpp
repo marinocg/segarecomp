@@ -1849,6 +1849,26 @@ void App::run_script() {
     const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
     if (n < offers.size()) catalog_download(offers[n]->package_identity, detail_id_);
     else trace("catalog=download_blocked");
+  } else if (cmd == "catalog_complete_then") {   // `catalog_complete_then <download|refresh> <cancel|disable|enable|sheet>[,...]`: start it (download = the first offer of the
+    const std::size_t space = arg.find(' ');     // open game), wait for the worker to FINISH, then act in this same step: no poll can have consumed the result
+    if (arg.substr(0, space) == "refresh") catalog_refresh();
+    else if (const LibraryEntry *game = catalog_.find_id(detail_id_)) {
+      const auto offers = catalog_offers(*game);
+      if (!offers.empty()) catalog_download(offers.front()->package_identity, detail_id_);
+    }
+    const bool started = catalog_job_.valid() || download_job_.valid();
+    if (catalog_job_.valid()) catalog_job_.wait();
+    if (download_job_.valid()) download_job_.wait();
+    trace(started ? "catalog=completed_unconsumed" : "catalog=completion_not_started");
+    for (std::string rest = space == std::string::npos ? std::string() : arg.substr(space + 1); !rest.empty();) {
+      const std::size_t cut = rest.find(',');
+      const std::string action = rest.substr(0, cut);
+      rest = cut == std::string::npos ? std::string() : rest.substr(cut + 1);
+      if (action == "cancel") catalog_cancel();
+      else if (action == "disable") catalog_set_enabled(false);
+      else if (action == "enable") catalog_set_enabled(true);
+      else if (action == "sheet") show_message("Test sheet", {"Another sheet is open while the download waits."});
+    }
   } else if (cmd == "catalog_cancel") {
     catalog_cancel();
   } else if (cmd == "catalog_search") {
@@ -1881,6 +1901,7 @@ void App::run_script() {
     else if (key == "catalog_entries") actual = std::to_string(catalog_visible().size());
     else if (key == "catalog_status") { actual.clear(); for (const auto *e : catalog_visible()) actual += (actual.empty() ? "" : ",") + catalog_standing(*e).first; if (actual.empty()) actual = "-"; }
     else if (key == "mod_offers") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = "-"; if (e != nullptr) { std::string list; for (const auto *o : catalog_offers(*e)) list += (list.empty() ? "" : ",") + o->id; if (!list.empty()) actual = list; } }
+    else if (key == "catalog_pending") actual = !download_handover_.empty() ? "1" : "0";
     else if (key == "catalog_downloading") actual = download_job_.valid() ? "1" : "0";
     else if (key == "details_scroll") actual = std::to_string(static_cast<int>(std::lround(details_scroll_now_)));
     else if (key == "details_tabs") { actual = details_tabs_text_; }

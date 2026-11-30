@@ -141,13 +141,57 @@ def main():
         r.expect("catalog=download_failed code=cancelled" in trace and leftovers() == [], f"the row's Cancel cancels: {trace!r}")
         (server / "catalog-fixture-mine.segapatch.hold").unlink()
 
+        # 3c. cancellation at the completion boundary, deterministically: the worker has FINISHED (verified file published) when the player acts, before the UI reads it
+        for label, actions in (("cancel", "cancel"), ("off", "disable"), ("off and on again", "disable,enable")):
+            script = OPEN + MODS + ["frames 8", f"catalog_complete_then download {actions}", "frames 20"] + expect(modal=0, patches=0, variant="vanilla", catalog_pending=0, catalog_downloading=0)
+            trace = run("completed then " + label, script)
+            r.expect("catalog=completed_unconsumed" in trace and not any(l in ("patch=preview_ok", "patch=installed", "catalog=download_verified") for l in trace),
+                     f"completed then {label}: no sheet, no install: {trace!r}")
+            r.expect(leftovers() == [] and not stored.exists(), f"completed then {label}: nothing is left: {leftovers()}")
+            if "disable" in actions and "enable" not in actions:
+                run("on again", OPEN + MODS + ["online_catalog 1"])
+        # ... verified and waiting behind another sheet: Cancel still wins and no approval sheet follows
+        script = OPEN + MODS + ["frames 8", "catalog_complete_then download sheet", "frames 12"] + expect(modal=1, catalog_pending=1) + ["catalog_cancel", "frames 6"] + expect(catalog_pending=0)
+        script += ["key Escape", "frames 20"] + expect(modal=0, patches=0)
+        trace = run("cancel while waiting", script)
+        r.expect("catalog=download_verified" in trace and "catalog=download_failed code=cancelled" in trace and "patch=preview_ok" not in trace and leftovers() == [], f"waiting download cancelled: {trace!r} {leftovers()}")
+        # ... and without a cancel the same boundary opens the ordinary approval sheet (success is preserved)
+        script = OPEN + MODS + ["frames 8", "catalog_complete_then download", "frames 20"] + expect(modal=1, modal_code=1, patches=0) + ["key Escape", "frames 12"] + expect(modal=0, patches=0)
+        trace = run("completed", script)
+        r.expect("patch=preview_ok" in trace and leftovers() == [], f"an uncancelled completion reaches the sheet: {trace!r}")
+        # ... a refresh that had completed before off-and-on is not applied as this session's result
+        script = OPEN + MODS + ["catalog_open game", "catalog_complete_then refresh disable,enable", "frames 20"] + expect(catalog_state="saved")
+        trace = run("refresh completed then off and on", script)
+        r.expect("catalog=refresh_cancelled" in trace and "catalog=refreshed" not in trace, f"the cancelled refresh result is dropped: {trace!r}")
+        # ... and the same while the older cancelled transfer is still finishing
+        (server / "catalog-fixture-mine.segapatch.hold").write_text("")
+        script = OPEN + MODS + ["mod_offer_install 0", "frames 10", "online_catalog 0", "online_catalog 1", "catalog_wait", "frames 20"] + expect(modal=0, patches=0, catalog_pending=0, mod_offers="catalog-fixture-mine")
+        trace = run("off and on during a transfer", script)
+        r.expect("catalog=download_failed code=cancelled" in trace and "patch=preview_ok" not in trace and leftovers() == [], f"old transfer stays cancelled: {trace!r} {leftovers()}")
+        (server / "catalog-fixture-mine.segapatch.hold").unlink()
+
+        # 3d. capability metadata: an unknown name is never installable; a known unserved one is offered only as unconfirmed
+        keep = (server / "index.json").read_text()
+        saved_copy = p.cache / "catalog-downloads" / "index.json"
+        for label, extra, status, offers in (("unknown capability", "render.holograms", "unsupported_format", "-"), ("unserved capability", "present.transform", "compatibility_unconfirmed", "catalog-fixture-mine")):
+            altered = [dict(entries[0], capabilities=entries[0]["capabilities"] + [extra]), entries[1]]
+            (server / "index.json").write_text(json.dumps({"catalog_format": 2, "packages": altered}))
+            script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status=status, mod_offers=offers)
+            script += ["catalog_back", "frames 8"] + shot("mods-tab-" + extra.replace(".", "-"))
+            if status == "unsupported_format":
+                script += ["catalog_open game", "catalog_download 0", "frames 6"] + expect(catalog_downloading=0, modal=0)
+            run(label, script)
+        (server / "index.json").write_text(keep)
+        run("restore the catalog", OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status="not_installed"))
+
         # 4. a verified download ALWAYS opens the approval sheet; declining installs and keeps nothing
+        before_decline = requests()
         script = OPEN + MODS + ["catalog_open game", "frames 6"] + expect(catalog_state="saved", catalog_entries=1)
         script += ["catalog_download 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=1, patches=0) + shot("catalog-approval") + ["key Escape", "frames 12"] + expect(modal=0, patches=0, catalog_status="not_installed")
         trace = run("decline", script)
         r.expect("catalog=download_verified" in trace and "patch=declined_approval" in trace, f"verified, then declined: {trace!r}")
         r.expect(not stored.exists() and leftovers() == [], f"declining stores nothing: {leftovers()}")
-        r.expect(requests() == [URL] + [entries[0]["asset"]["url"]] * 3, f"the saved copy needs no request; each download is the pinned asset: {requests()}")
+        r.expect(requests()[len(before_decline):] == [entries[0]["asset"]["url"]], f"the saved copy needs no request; the download is the pinned asset: {requests()}")
 
         # 5. approving installs exactly those bytes; nothing is selected or built by itself
         script = OPEN + MODS + ["catalog_open game", "catalog_download 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"]

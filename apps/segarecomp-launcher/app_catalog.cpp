@@ -52,6 +52,15 @@ remote::Transport catalog_transport() {
   return remote::curl_transport();
 }
 
+// Whether the player may ask for the download: compatible by the metadata, or only the package can tell (it is then validated before any approval).
+bool downloadable(remote::Match match) { return match == remote::Match::compatible || match == remote::Match::unconfirmed; }
+
+std::string unconfirmed_text(const remote::Entry &entry) {
+  std::string names;
+  for (const auto &c : remote::unconfirmed_capabilities(entry)) names += (names.empty() ? "" : ", ") + c;
+  return "The catalog lists " + names + ", which this release does not provide to a mod. It installs only if the package declares that optional; the downloaded package is checked before you are asked to approve it.";
+}
+
 // Where one catalog entry stands against the player's library: the games holding one of its exact images (never matched by title).
 struct Standing {
   const LibraryEntry *game = nullptr;
@@ -70,6 +79,7 @@ Standing standing_in(const remote::Entry &entry, const LibraryEntry &game) {
 
 std::string standing_code(const Standing &s) {
   if (s.game == nullptr) return "no_match";
+  if (s.match == remote::Match::unconfirmed && s.state == remote::State::installed) return remote::state_code(s.state);
   if (s.match != remote::Match::compatible) return remote::match_code(s.match);
   return remote::state_code(s.state);
 }
@@ -108,7 +118,7 @@ std::vector<const remote::Entry *> App::catalog_offers(const LibraryEntry &game)
   std::vector<const remote::Entry *> out;
   if (!settings_.online_catalog || !online_.catalog.ok) return out;
   for (const auto &e : online_.catalog.entries) {
-    if (remote::match_entry(e, remote::local_image(game)) != remote::Match::compatible) continue;
+    if (!downloadable(remote::match_entry(e, remote::local_image(game)))) continue;
     const remote::State state = remote::catalog_state(e, game);
     if (state != remote::State::not_installed && state != remote::State::update_available) continue;
     const auto same = std::find_if(out.begin(), out.end(), [&](const remote::Entry *o) { return o->id == e.id; });
@@ -139,7 +149,7 @@ void App::catalog_set_enabled(bool enabled) {
 }
 
 void App::catalog_refresh() {
-  if (!catalog_block().empty() || catalog_job_.valid() || download_job_.valid()) { trace("catalog=refresh_blocked"); return; }
+  if (!catalog_block().empty() || catalog_job_.valid() || download_job_.valid() || !download_handover_.empty()) { trace("catalog=refresh_blocked"); return; }
   catalog_progress_.cancel.store(false);
   catalog_progress_.received.store(0);
   catalog_job_ = std::async(std::launch::async, [dir = catalog_work_dir(), transport = catalog_transport(), progress = &catalog_progress_] {
@@ -153,7 +163,7 @@ void App::catalog_download(const std::string &package_identity, const std::strin
   const auto entry = std::find_if(online_.catalog.entries.begin(), online_.catalog.entries.end(), [&](const remote::Entry &e) { return e.package_identity == package_identity; });
   const bool allowed = catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty() && !catalog_.read_only() &&
                        modal_.kind == Modal::Kind::none && game != nullptr && entry != online_.catalog.entries.end() &&
-                       remote::match_entry(*entry, remote::local_image(*game)) == remote::Match::compatible && remote::catalog_state(*entry, *game) != remote::State::installed;
+                       downloadable(remote::match_entry(*entry, remote::local_image(*game))) && remote::catalog_state(*entry, *game) != remote::State::installed;
   if (!allowed) { trace("catalog=download_blocked"); return; }
   download_game_ = game_id;
   download_identity_ = package_identity;
@@ -168,15 +178,28 @@ void App::catalog_download(const std::string &package_identity, const std::strin
   trace("catalog=download_started");
 }
 
+// A cancel holds until the approval sheet has the file: running transfers stop, and a verified file still waiting for its sheet is dropped.
 void App::catalog_cancel() {
-  if (catalog_job_.valid() || download_job_.valid()) catalog_progress_.cancel.store(true);
+  if (catalog_job_.valid() || download_job_.valid() || !download_handover_.empty()) catalog_progress_.cancel.store(true);
+  if (!download_handover_.empty()) drop_cancelled_download(handover_identity_);
+}
+
+void App::drop_cancelled_download(const std::string &identity) {
+  download_handover_.clear();
+  remote::clear_quarantine(catalog_work_dir());
+  catalog_notes_[identity] = "The download was cancelled. Nothing was installed or approved.";
+  trace("catalog=download_failed code=cancelled");
+}
+
+bool App::catalog_downloading(const std::string &identity) const {
+  return (download_job_.valid() && download_identity_ == identity) || (!download_handover_.empty() && handover_identity_ == identity);
 }
 
 void App::poll_catalog() {
   const auto ready = [](const auto &job) { return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
   // A data move (running, or done and waiting for the restart) leaves no place to install into: running transfers stop and a verified file is dropped, never handed over.
   const bool moving = data_move_running() || restart_needed_for_move();
-  if (moving) catalog_cancel();
+  if (moving && (catalog_job_.valid() || download_job_.valid())) catalog_progress_.cancel.store(true);
   const auto drop_for_move = [&](const std::string &identity) {
     catalog_notes_[identity] = "The download was discarded because your data is being moved. Finish the move, restart Segarecomp and download it again. Nothing was installed or approved.";
     remote::clear_quarantine(catalog_work_dir());
@@ -184,7 +207,9 @@ void App::poll_catalog() {
   };
   if (ready(catalog_job_)) {
     remote::CatalogFetch result = catalog_job_.get();
-    if (settings_.online_catalog) {
+    if (catalog_progress_.cancel.load()) {
+      trace("catalog=refresh_cancelled");   // also a result that completed before the cancel (or before off and on again): the screen keeps the saved copy
+    } else if (settings_.online_catalog) {
       online_ = std::move(result);
       online_loaded_ = true;
       trace(!online_.error.empty() ? std::string("catalog=refresh_failed") : std::string("catalog=refreshed"));
@@ -199,6 +224,8 @@ void App::poll_catalog() {
       remote::clear_quarantine(catalog_work_dir());   // turned off after the transfer had finished
     } else if (moving) {
       drop_for_move(download_identity_);
+    } else if (catalog_progress_.cancel.load()) {   // cancelled after the worker had published the verified file (also: off and on again meanwhile)
+      drop_cancelled_download(download_identity_);
     } else {
       download_handover_ = result.file;
       handover_identity_ = download_identity_;
@@ -279,6 +306,7 @@ void App::draw_catalog(float w, float h) {
     if (button(ctx_, "cat_settings", "Open Settings", ImVec2(ctx_.u(160.0F), bh), Style::primary)) { settings_tab_ = 0; go(Page::settings); }
     return;
   }
+  load_saved_catalog();   // e.g. turned on again after a cancelled transfer finished
   ImGui::SameLine(0.0F, ctx_.u(8.0F));
   const std::string block = catalog_block();
   const bool busy = catalog_job_.valid() || download_job_.valid();
@@ -333,6 +361,7 @@ void App::draw_catalog(float w, float h) {
     else if (code == "update_available") { status = "Update available for " + mine + ": you have an older version. This one installs beside it with its own approval and starts with its own saves; the older version and its saves are kept."; tone = col::info; }
     else if (code == "older_than_installed") { status = "Older than the version installed on " + mine + ". Installing it adds it beside that version; no newer save is changed."; tone = col::warn; }
     else if (code == "superseded") { status = "Matches " + mine + ", but the publisher replaced this version with " + e->superseded_by + "."; tone = col::warn; }
+    else if (code == "compatibility_unconfirmed") { status = "Your image matches (" + mine + "), but compatibility is not confirmed. " + unconfirmed_text(*e); tone = col::warn; }
     else if (code == "unsupported_format") { status = "Matches " + mine + ", but this Segarecomp cannot install it: " + remote::unsupported_format_reason(*e) + "."; tone = col::warn; }
     else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis games only."; tone = col::warn; }
     else { status = "Matches " + mine + ", but it also needs a BIOS that is not available."; tone = col::warn; }
@@ -346,11 +375,11 @@ void App::draw_catalog(float w, float h) {
     line(col::dim, "Source commit " + e->source_commit.substr(0, 12) + ", package " + e->package_identity.substr(0, 16) + "...", 11.0F);
     if (const auto note = catalog_notes_.find(e->package_identity); note != catalog_notes_.end()) line(col::err, note->second, 12.0F);
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y + ctx_.u(4.0F)));
-    const bool downloading = download_job_.valid() && download_identity_ == e->package_identity;
-    if (downloading || code == "not_installed" || code == "update_available" || code == "older_than_installed" || code == "superseded") {
+    const bool downloading = catalog_downloading(e->package_identity);
+    if (downloading || code == "compatibility_unconfirmed" || code == "not_installed" || code == "update_available" || code == "older_than_installed" || code == "superseded") {
       // one button identity for both states: focus stays on it while the download runs
       if (button(ctx_, "cat_action", downloading ? "Cancel download" : "Download and review...", ImVec2(ctx_.u(220.0F), bh),
-                 downloading || code == "superseded" || code == "older_than_installed" ? Style::secondary : Style::primary, downloading || (block.empty() && !busy && !catalog_.read_only()))) {
+                 downloading || code == "compatibility_unconfirmed" || code == "superseded" || code == "older_than_installed" ? Style::secondary : Style::primary, downloading || (block.empty() && !busy && !catalog_.read_only()))) {
         if (downloading) catalog_cancel();
         else { download_identity = e->package_identity; download_game = game_id; }
       }

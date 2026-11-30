@@ -966,7 +966,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     bool select_requested = false;
     for (const Row &row : rows) {
       const bool is_sel = row.original ? selected == nullptr : row.patch != nullptr && selected != nullptr && selected->identity == row.patch->identity;
-      const bool downloading = row.offer != nullptr && download_job_.valid() && download_identity_ == row.offer->package_identity;
+      const bool downloading = row.offer != nullptr && catalog_downloading(row.offer->package_identity);
       std::string title, kind_line, target_line, status_label, reason;
       ModTone tone = ModTone::neutral;
       ModStatus st;
@@ -985,8 +985,16 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         status_label = downloading ? "Downloading... " + std::to_string(download_size_ == 0 ? 0 : std::min<std::uint64_t>(100, catalog_progress_.received.load() * 100 / download_size_)) + "%"
                                    : (update ? "Update available - not installed" : "Available to install - not installed");
         tone = ModTone::neutral;
+        const std::vector<std::string> unconfirmed = remote::unconfirmed_capabilities(o);
+        if (!unconfirmed.empty() && !downloading) {   // never advertised as plainly installable
+          std::string names;
+          for (const auto &c : unconfirmed) names += (names.empty() ? "" : ", ") + c;
+          status_label = "Compatibility not confirmed - not installed";
+          tone = ModTone::warn;
+          reason = "The catalog lists " + names + ", which this release does not provide to a mod. It installs only if the package declares that optional; the downloaded package is checked first.";
+        }
         if (const auto note = catalog_notes_.find(o.package_identity); note != catalog_notes_.end() && !downloading) { reason = note->second; tone = ModTone::err; }
-        else if (update) reason = "Installs beside your older version, with its own approval and its own saves.";
+        else if (update && unconfirmed.empty()) reason = "Installs beside your older version, with its own approval and its own saves.";
       } else {
         const InstalledPatch &p = *row.patch;
         st = mod_status_of(entry, info, p);
