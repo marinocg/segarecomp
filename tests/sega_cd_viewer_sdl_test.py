@@ -63,7 +63,7 @@ def run(exe, args, env, timeout=300):
 def main():
     if sys.platform != "linux" or build_driver.find_sdl3() is None:
         print("SKIP: SDL3 or a Linux host is not available")
-        return 0
+        return 77
     with tempfile.TemporaryDirectory(prefix="scd-sdl-") as tmp:
         tmp = pathlib.Path(tmp)
         disc = tmp / "disc"

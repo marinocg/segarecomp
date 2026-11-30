@@ -29,7 +29,7 @@ def main():
     cli, compiler, root, sdl = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve(), sys.argv[4]
     if sys.platform != "linux":
         print("mod_native_viewer_test: skipped (the generated-native build is exercised on Linux)")
-        return 0
+        return 77
     luau_example, native_example = root / "platforms/genesis/sdk/examples/gameplay", root / "platforms/genesis/sdk/examples/gameplay-native"
     spec = importlib.util.spec_from_file_location("fixture_rom", luau_example / "fixture_rom.py")
     fixture = importlib.util.module_from_spec(spec)

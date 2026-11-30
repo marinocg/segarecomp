@@ -78,7 +78,7 @@ def main():
     found = build_driver.find_sdl3() if sys.platform == "linux" else None
     if found is None:
         print("SKIP: mod_scd_viewer_sdl_test needs Linux and SDL3 (SDL3_PREFIX); the SDL3 CI job on Linux runs it")
-        return 0
+        return 77
     with tempfile.TemporaryDirectory(prefix="scd-mod-viewer-") as tmp:
         tmp = pathlib.Path(tmp)
         subprocess.run([sys.executable, str(ROOT / "tools/sega_cd_bios_loader_fixture.py"), "build", "--case", "mod_game", "--out", str(tmp / "fx")], check=True, capture_output=True, text=True)

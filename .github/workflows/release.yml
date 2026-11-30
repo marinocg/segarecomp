@@ -142,7 +142,11 @@ jobs:
           # MSVC toolset is installed any more. Keep the existing Clang route and provision a pinned, compatible LLVM (the check is not silenced). It goes first on PATH, after the MSVC environment.
           choco upgrade llvm --version=22.1.8 -y --no-progress
           echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          # The upgrade can exit 0 and leave another Clang in place (seen on hosted images). Verify the version; reinstall once, then fail rather than build with an unexpected compiler.
+          pinned() { "/c/Program Files/LLVM/bin/clang.exe" --version | head -1 | grep -q "clang version 22\.1\."; }
+          pinned || choco install llvm --version=22.1.8 -y --no-progress --force
           "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
+          pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
 
       - name: Configure
         run: |

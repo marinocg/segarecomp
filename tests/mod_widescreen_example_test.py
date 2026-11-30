@@ -38,7 +38,7 @@ def main():
     cli, flow, compiler, root, sdl = sys.argv[1], sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4]).resolve(), pathlib.Path(sys.argv[5]).resolve()
     if sys.platform != "linux":
         print("mod_widescreen_example_test: skipped (the generated-native viewer build is exercised on Linux)")
-        return 0
+        return 77
     example = root / "platforms/genesis/sdk/examples/widescreen-native"
     spec = importlib.util.spec_from_file_location("fixture_rom", example / "fixture_rom.py")
     fixture = importlib.util.module_from_spec(spec)

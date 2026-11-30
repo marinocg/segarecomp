@@ -507,9 +507,42 @@ void incompatible_state() {
   }
 }
 
+// 5. SEG-144-T004: a bounded soak: a long replay, then a restore at many points. Every restore, into a brand-new session, must reproduce the uninterrupted run's next frames exactly.
+void soak() {
+  constexpr uint64_t kFrames = 600, kEvery = 60, kReplayed = 20;
+  for (const bool luau : {false, true}) {
+    Spec spec;
+    spec.luau = luau;
+    std::vector<std::string> reference;
+    std::vector<std::unique_ptr<Shot>> shots;
+    std::vector<std::size_t> at;   // index into `reference` of the first frame after each save
+    Session a(spec);
+    for (uint64_t mark = kEvery; mark < kFrames; mark += kEvery) {
+      a.run_to(mark, &reference);
+      shots.push_back(std::make_unique<Shot>());
+      check(shots.back()->take(a), std::string(kind_name(spec)) + ": soak capture");
+      at.push_back(reference.size());
+    }
+    a.run_to(kFrames, &reference);
+    check(a.sched->fault.faulted == 0U && reference.size() >= kFrames - 2U, std::string(kind_name(spec)) + ": soak of " + std::to_string(reference.size()) + " frames without a fault");
+    Session fresh(spec);   // one session restored back and forth (rewind order: newest first), then a new one per direction
+    std::size_t matched = 0;
+    for (std::size_t i = shots.size(); i-- > 0;) {
+      check(genesis_snapshot_restore(&fresh.machine, &fresh.id, shots[i]->buf.data, shots[i]->buf.size) == GENESIS_SNAPSHOT_OK, std::string(kind_name(spec)) + ": soak rewind restore");
+      std::vector<std::string> again;
+      fresh.run_to(fresh.rt->virtual_frame_count + kReplayed, &again);
+      const bool same = !again.empty() && at[i] + again.size() <= reference.size() && std::equal(again.begin(), again.end(), reference.begin() + static_cast<std::ptrdiff_t>(at[i]));
+      check(same, std::string(kind_name(spec)) + ": soak segment after save " + std::to_string(i) + " is reproduced");
+      matched += same ? 1U : 0U;
+    }
+    check(matched == shots.size() && matched >= 9U, std::string(kind_name(spec)) + ": every soak segment reproduced (" + std::to_string(matched) + ")");
+  }
+}
+
 }  // namespace
 
 int main() {
+  soak();
   replay_equivalence();
   restore_equivalence();
   sandbox_failure_during_replay();

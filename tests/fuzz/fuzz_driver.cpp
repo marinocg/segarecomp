@@ -1,5 +1,5 @@
 // SEG-144-T002: the bounded, DETERMINISTIC mutation runner of the fuzz targets (every host, no Clang needed). It is not a coverage-guided fuzzer: it replays each target's synthetic seeds and a
-// fixed number of seeded mutations of them, so a CTest run is reproducible and a failure names the target, seed and iteration. The coverage-guided run is fuzz_libfuzzer.cpp (CI job `fuzz`).
+// fixed number of seeded mutations of them, so a CTest run is reproducible and a failure names the target, seed and iteration. The coverage-guided run is fuzz_libfuzzer.cpp (CI job `hardening`).
 //
 //   segarecomp_fuzz <repo-root> smoke [--iterations N] [--seed S] [--target NAME]   seeds must be accepted somewhere in each target; then N mutations per target
 //   segarecomp_fuzz <repo-root> corpus <dir>                                        write the synthetic seed corpus, one directory per target (input of the libFuzzer runs)

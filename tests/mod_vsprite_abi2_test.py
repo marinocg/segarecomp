@@ -107,7 +107,7 @@ def main():
     cli, compiler, root, sdl = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve(), sys.argv[4]
     if sys.platform != "linux":
         print("mod_vsprite_abi2_test: skipped (the generated-native build is exercised on Linux)")
-        return 0
+        return 77
     spec = importlib.util.spec_from_file_location("vsprite_fixture", root / "tests/tools/vsprite_fixture_rom.py")
     fixture = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixture)

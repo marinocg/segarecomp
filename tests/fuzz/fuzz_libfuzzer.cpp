@@ -1,4 +1,4 @@
-// SEG-144-T002: the libFuzzer entry of ONE target (SEGARECOMP_FUZZ_TARGET), built with Clang and -fsanitize=fuzzer,address,undefined when SEGARECOMP_FUZZ=ON (CI job `fuzz`). The repository
+// SEG-144-T002: the libFuzzer entry of ONE target (SEGARECOMP_FUZZ_TARGET), built with Clang and -fsanitize=fuzzer,address,undefined when SEGARECOMP_FUZZ=ON (CI job `hardening`). The repository
 // root comes from $SEGARECOMP_FUZZ_ROOT. The corpus directory given on the command line is filled by `segarecomp_fuzz <root> corpus <dir>` (synthetic seeds only).
 #include "fuzz_targets.hpp"
 

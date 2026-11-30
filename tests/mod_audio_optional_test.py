@@ -14,12 +14,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mod_test_support import Cli, sha, write  # noqa: E402
+from mod_test_support import Cli, sha, write, GAME  # noqa: E402
 from mod_sound_test_support import Programs, distinct, load_fixture  # noqa: E402
-
-if sys.platform == "win32":   # the headless program build is exercised on Linux and macOS (as mod_gameplay_example_test)
-    print("mod_audio_optional_test: skipped (the headless program build is exercised on Linux and macOS)")
-    raise SystemExit(0)
 
 cli = Cli(sys.argv[1])
 SDK, CC, ROOT = Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
@@ -152,8 +148,8 @@ for case, required, optional, mappings, audio, rows in CASES:
         directory = project(f"{case}-{language}", language, required, optional, mappings, send=SEND in audio, read=READ in audio)
         package, identity = pack(directory, language)
         p, out, status = programs.build(f"{case}-{language}", rom, package, identity, language == "native")
-        cli.check(p.returncode == 0 and (out / "game").exists(), f"{what}: the program builds: {status.get('diagnostic')} {status.get('message')}")
-        if not (out / "game").exists():
+        cli.check(p.returncode == 0 and (out / GAME).exists(), f"{what}: the program builds: {status.get('diagnostic')} {status.get('message')}")
+        if not (out / GAME).exists():
             continue
         check_artifacts(what, out, language, status, granted, rows)
         _, lines, _ = programs.run(out, pad=PAD, frames=32)
@@ -187,7 +183,7 @@ for case, required, mappings in (("required-command-unmapped", BASE + [SEND], ""
         directory = project(f"{case}-{language}", language, required, [], mappings, script=luau_script(False, False))
         package, identity = pack(directory, language)
         p, out, status = programs.build(f"{case}-{language}", rom, package, identity, language == "native")
-        cli.check(p.returncode != 0 and status.get("diagnostic") == "E_AUDIO_TARGET" and not (out / "game").exists(), f"{case} ({language}): E_AUDIO_TARGET and no program: {status.get('diagnostic')} {status.get('message')}")
+        cli.check(p.returncode != 0 and status.get("diagnostic") == "E_AUDIO_TARGET" and not (out / GAME).exists(), f"{case} ({language}): E_AUDIO_TARGET and no program: {status.get('diagnostic')} {status.get('message')}")
 
 # ---------------------------------------------------------------- the played programs (SDL3 viewer, dummy drivers, explicit instruction budget)
 if SDL and sys.platform == "linux":

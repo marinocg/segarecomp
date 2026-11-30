@@ -18,7 +18,7 @@ def main():
     test_exe, cli, compiler, root, sdl = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3], pathlib.Path(sys.argv[4]).resolve(), pathlib.Path(sys.argv[5]).resolve()
     if sys.platform != "linux":
         print("launcher_schema3_flow_test: skipped (the generated-native build is exercised on Linux)")
-        return 0
+        return 77
     fixtures = root / "tests/fixtures/mod_scenery"
     spec = importlib.util.spec_from_file_location("scenery_fixture", fixtures / "scenery_fixture_rom.py")
     fixture = importlib.util.module_from_spec(spec)

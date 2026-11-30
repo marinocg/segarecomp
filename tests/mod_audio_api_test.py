@@ -14,12 +14,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mod_test_support import Cli, sha, write  # noqa: E402
+from mod_test_support import Cli, sha, write, GAME  # noqa: E402
 from mod_sound_test_support import PAD, Programs, distinct, load_fixture  # noqa: E402
-
-if sys.platform == "win32":   # the headless program build is exercised on Linux and macOS (as mod_gameplay_example_test)
-    print("mod_audio_api_test: skipped (the headless program build is exercised on Linux and macOS)")
-    raise SystemExit(0)
 
 cli = Cli(sys.argv[1])
 SDK, CC, ROOT = Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
@@ -94,7 +90,7 @@ for name, toml in (
         ("foreign-channel", lambda t: t.replace('id = "sfx"\nkind = "command"', 'id = "voice"\nkind = "command"')),
         ("event-in-z80-ram", lambda t: t.replace('space = "m68k.work_ram"\noffset = 34', 'space = "z80.ram"\noffset = 34'))):
     p, out, status = build_mod(name, project(LUAU, name, toml=toml, script=QUIET))
-    cli.check(p.returncode != 0 and status.get("diagnostic") == "E_AUDIO_TARGET" and not (out / "game").exists(), f"{name}: refused at build with E_AUDIO_TARGET and no program: {status.get('diagnostic')} {p.stdout[-200:]}")
+    cli.check(p.returncode != 0 and status.get("diagnostic") == "E_AUDIO_TARGET" and not (out / GAME).exists(), f"{name}: refused at build with E_AUDIO_TARGET and no program: {status.get('diagnostic')} {p.stdout[-200:]}")
 
 old_minor = project(NATIVE, "old-minor", toml=lambda t: t.replace("minor = 4", "minor = 3"))
 refused("a C11 source using the audio table without abi.minor 4", "E_ABI_MINOR_UNDECLARED", "mod", "build", old_minor, "--out", tmp / "old.segapatch", "--cc", CC, "--sdk-dir", ROOT / "platforms")
@@ -173,8 +169,8 @@ for name, (cause, phase_name, body, c_phase, c_call) in FAULTS.items():
     _, a_out, a_status = build_mod("luau-" + name, project(LUAU, "luau-" + name, toml=toml, script=script))
     _, b_out, b_status = build_mod("native-" + name, project(NATIVE, "native-" + name, toml=toml, script=C_TEMPLATE % (c_phase, c_call)), native=True)
     for language, out, status in (("luau", a_out, a_status), ("native", b_out, b_status)):
-        cli.check((out / "game").exists(), f"{name} ({language}) builds: {status.get('diagnostic')} {status.get('message')}")
-        if not (out / "game").exists():
+        cli.check((out / GAME).exists(), f"{name} ({language}) builds: {status.get('diagnostic')} {status.get('message')}")
+        if not (out / GAME).exists():
             continue
         lines, pcm = observe(out)
         summary, capture = lines["MOD_SUMMARY"][0], lines["CAPTURE_SUMMARY"][0]

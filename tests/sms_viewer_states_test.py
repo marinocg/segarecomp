@@ -54,7 +54,7 @@ def main():
     cli, cc = sys.argv[1], sys.argv[2]
     if sys.platform != "linux" or bridge.find_sdl3() is None:
         print("SKIP: SDL3 or a Linux host is not available (the SDL3 CI job on Linux runs this test)")
-        return 0
+        return 77
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="sms_viewer_states_"))
     exe = build(cli, cc, tmp, "state_counter", "rom_only")
     other = build(cli, cc, tmp, "machine_e2e", "sega")

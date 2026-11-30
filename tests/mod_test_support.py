@@ -3,6 +3,7 @@ The builder shares no code with libs/media/src/mod_*.cpp, so the tests cross-che
 import copy
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import zipfile
@@ -11,6 +12,12 @@ from pathlib import Path
 SRC_IMAGE = b"synthetic-source-image-A"
 SRC_SHA = hashlib.sha256(SRC_IMAGE).hexdigest()   # a86d6042... (schema 3 section 12)
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
+
+# The names `segarecomp build` gives the programs it makes (a cartridge build: `game`; a Sega CD disc build: `program`).
+GAME = "game.exe" if os.name == "nt" else "game"
+PROGRAM = "program.exe" if os.name == "nt" else "program"
+# SEG-144-T001: a test that cannot run on this host exits with this status, which CTest reports as "Skipped" (SKIP_RETURN_CODE, tests/CMakeLists.txt), never as passed.
+SKIP = 77
 
 
 def sha(data):

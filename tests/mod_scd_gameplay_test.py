@@ -20,11 +20,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mod_test_support import Cli, sha  # noqa: E402
-
-if sys.platform == "win32":   # as the Master System lifecycle suite: the generated program with the C++ Luau VM is exercised on the Linux and macOS runners
-    print("mod_scd_gameplay_test: skipped (the headless program build with the Luau VM is exercised on Linux and macOS)")
-    raise SystemExit(0)
+from mod_test_support import Cli, sha, PROGRAM  # noqa: E402
 
 cli = Cli(sys.argv[1])
 EXE, CC, ROOT = cli.exe, sys.argv[2], Path(sys.argv[3]).resolve()
@@ -102,7 +98,7 @@ def disc_build(name, project):
 
 
 def program(build, which="modded"):
-    return build / which / "program"
+    return build / which / PROGRAM
 
 
 def run(build, extra=(), which="modded", disc=None, budget=BUDGET, tag="r"):
@@ -340,7 +336,7 @@ for label, disc_cue, bios_file, code in (("the unpatched original disc", CUE, BI
     (tmp / "other-bios.bin").write_bytes(BIOS.read_bytes()[:-1] + b"\x01")
     direct = subprocess.run(list(map(str, [EXE, "sega-cd", "build", "--cue", disc_cue, "--bios", bios_file, "--output", tmp / "direct", "--runtime-dir", ROOT, "--cc", CC, "--budget", BUILD_BUDGET,
                                            "--variant-identity", "a" * 64, "--mod-package", luau / "mod.segapatch", "--mod-identity", packages["luau"][2]])), capture_output=True, text=True, timeout=600)
-    cli.check(direct.returncode == 3 and "stage=mod" in direct.stdout and code in direct.stdout and not (tmp / "direct/program").exists(), f"a direct build on {label} is refused ({code}): {direct.stdout[-300:]}")
+    cli.check(direct.returncode == 3 and "stage=mod" in direct.stdout and code in direct.stdout and not (tmp / "direct" / PROGRAM).exists(), f"a direct build on {label} is refused ({code}): {direct.stdout[-300:]}")
 check_refused("a memory read without any read capability", "E_LUAU_CAPABILITY", script="function frame_end(frame) sega.mem.read(\"main.work_ram\", 0, 1) end\n")
 missing = example("no-range", mutate=lambda t: t[:t.index("# The ONE byte")] + t[t.index("[state]"):])
 refused("a memory capability without a declared range", "E_RANGE_DECLARATION", "mod", "disc-build", missing, "--out", tmp / "o-range", *BUILD_ARGS)

@@ -21,11 +21,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mod_test_support import Cli, sha, write  # noqa: E402
-
-if sys.platform == "win32":   # the generated-native program build with a C++ Luau VM is exercised on the Linux and macOS runners
-    print("mod_sms_lifecycle_test: skipped (the headless program build is exercised on Linux and macOS)")
-    raise SystemExit(0)
+from mod_test_support import Cli, sha, write, GAME  # noqa: E402
 
 cli = Cli(sys.argv[1])
 EXE = cli.exe
@@ -153,7 +149,7 @@ def run(out, script, frames=40, extra=(), tag="a"):
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     (work / "input.txt").write_text(script)
-    p = subprocess.run([str(out / "game"), "--frames", str(frames), "--cycle-budget", "10000000", "--input", str(work / "input.txt"), "--artifacts", str(work), *extra], text=True,
+    p = subprocess.run([str(out / GAME), "--frames", str(frames), "--cycle-budget", "10000000", "--input", str(work / "input.txt"), "--artifacts", str(work), *extra], text=True,
                        capture_output=True, timeout=120)   # bounded: frames, cycle budget and timeout
     lines = {}
     for line in p.stderr.splitlines():
@@ -172,8 +168,8 @@ luau, lstatus = program("luau", packed, identity)
 native, nstatus = program("native", native_package, native_identity, native=True)
 cli.check("luau" not in vstatus and "native_mod" not in vstatus and lstatus["luau"]["package_identity"] == identity and lstatus["luau"]["bytecode_digest"] == PINNED_BYTECODE
           and nstatus["native_mod"]["package_identity"] == native_identity and nstatus["native_mod"]["abi"] == 2, f"status.json records the verified mod: {lstatus.get('luau')} {nstatus.get('native_mod')}")
-vbytes = (vanilla / "game").read_bytes()
-cli.check(b"lua_newstate" not in vbytes and b"E_MOD_FAULT" not in vbytes and b"lua_newstate" not in (native / "game").read_bytes(), "a Vanilla program links no mod layer and no VM; a native mod program no VM")
+vbytes = (vanilla / GAME).read_bytes()
+cli.check(b"lua_newstate" not in vbytes and b"E_MOD_FAULT" not in vbytes and b"lua_newstate" not in (native / GAME).read_bytes(), "a Vanilla program links no mod layer and no VM; a native mod program no VM")
 
 INPUT = "20 ----1- ------ -\n24 ----12 ------ -\n28 ------ ------ -\n30 ---R-- ------ -\n33 ------ ------ -\n"
 OBSERVE = ("--mod-ram", "16:7")
@@ -314,7 +310,7 @@ def bounded(tag, budget, frames=40, checkpoint=None, load=None, save=True):
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     (work / "input.txt").write_text(INPUT)
-    args = [str(luau / "game"), "--frames", str(frames), "--cycle-budget", str(budget), "--input", str(work / "input.txt"), "--artifacts", str(work)]
+    args = [str(luau / GAME), "--frames", str(frames), "--cycle-budget", str(budget), "--input", str(work / "input.txt"), "--artifacts", str(work)]
     if checkpoint is not None:
         args += ["--mod-checkpoint", str(checkpoint)] + (["--mod-state-save", str(target)] if save else [])
     if load is not None:
@@ -448,7 +444,7 @@ for name, call in (("sprite", 'sega.sprite.add("authored", "above_all", 0, 0, 1,
 
 def build_refused(what, code, package, ident, native_flag=False, image=rom, extra=()):
     p_, out, status = build_program("refused-" + code.lower() + "-" + ident[:6], package, ident, native=native_flag, image=image, extra=extra)
-    cli.check(p_.returncode != 0 and status.get("diagnostic") == code and not (out / "game").exists(), f"{what}: {code}, got {status.get('diagnostic')}")
+    cli.check(p_.returncode != 0 and status.get("diagnostic") == code and not (out / GAME).exists(), f"{what}: {code}, got {status.get('diagnostic')}")
 
 
 no_range_package, no_range_id = pack("no-range", project("no-range", mutate=lambda t: t.split("# The ONE byte")[0] + '[state]\nschema = 1\n\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n'))

@@ -111,6 +111,15 @@ foreach(_e IN LISTS _segarecomp_ci_all_entries)
   endif()
 endforeach()
 
+# SEG-144-T001: a test that cannot run on this host exits 77 and CTest reports it as "Skipped" (listed in the summary as not run), never as passed. One rule for every test of every directory.
+foreach(_t IN LISTS _segarecomp_ci_all_tests)
+  set(_dir_arg)
+  if(NOT "${_dir_of_${_t}}" STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(_dir_arg DIRECTORY "${_dir_of_${_t}}")
+  endif()
+  set_property(TEST ${_t} ${_dir_arg} PROPERTY SKIP_RETURN_CODE 77)
+endforeach()
+
 # Sort key: the cost zero-padded so that a string sort is a numeric sort; the name breaks ties deterministically.
 set(_segarecomp_ci_keys)
 foreach(_t IN LISTS _segarecomp_ci_all_tests)

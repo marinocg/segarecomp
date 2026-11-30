@@ -21,11 +21,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mod_test_support import Cli, sha, write  # noqa: E402
-
-if sys.platform == "win32":   # the generated-native program build (a C++ Luau VM next to the generated C) is exercised on the Linux and macOS runners
-    print("mod_gameplay_example_test: skipped (the headless program build is exercised on Linux and macOS)")
-    raise SystemExit(0)
+from mod_test_support import Cli, sha, write, GAME  # noqa: E402
 
 cli = Cli(sys.argv[1])
 EXE = cli.exe
@@ -111,7 +107,7 @@ mod_p, mod, mod_status = build_program("modded", packed, PINNED_IDENTITY)
 cli.check(van_p.returncode == 0 and mod_p.returncode == 0, f"both programs build: {van_p.stdout[-200:]} {mod_p.stdout[-200:]}")
 cli.check("luau" not in van_status and mod_status["luau"]["package_identity"] == PINNED_IDENTITY and mod_status["luau"]["bytecode_digest"] == PINNED_BYTECODE and mod_status["luau"]["effective_sha256"] == FIXTURE_SHA,
           f"status.json records the verified package, its bytecode and the effective image: {mod_status.get('luau')}")
-cli.check(b"lua_newstate" not in (van / "game").read_bytes(), "a Vanilla program contains no Luau VM")
+cli.check(b"lua_newstate" not in (van / GAME).read_bytes(), "a Vanilla program contains no Luau VM")
 
 PAD = "10:1:0x20,20:1:0x00,30:1:0x08,40:1:0x00"      # C held for frames 10..19, Right held for frames 30..39
 
@@ -123,7 +119,7 @@ def run(out, pad=PAD, frames="64", extra=None, first="1"):
     env = dict(os.environ, SEGARECOMP_CAPTURE_DIR=str(work), SEGARECOMP_CAPTURE_FIRST=first, SEGARECOMP_CAPTURE_COUNT=frames, SEGARECOMP_CAPTURE_SLICE="16", SEGARECOMP_CAPTURE_RAM="16:4",
                SEGARECOMP_PAD_SCRIPT=pad)
     env.update(extra or {})
-    p = subprocess.run([str(out / "game"), "--instruction-budget", "4000000"], text=True, capture_output=True, env=env, timeout=120)   # bounded: explicit budget and timeout
+    p = subprocess.run([str(out / GAME), "--instruction-budget", "4000000"], text=True, capture_output=True, env=env, timeout=120)   # bounded: explicit budget and timeout
     lines = {}
     for line in p.stderr.splitlines():
         tag, _, rest = line.partition(" ")
@@ -228,23 +224,23 @@ no_range = derived("no_range", lambda t: t.split("# The score word")[0])
 nr_pkg = tmp / "no_range.segapatch"
 nr_id = ok("pack without ranges", "mod", "pack", no_range, "--out", nr_pkg)["package_identity"]
 p, out, status = build_program("no_range_program", nr_pkg, nr_id)
-cli.check(p.returncode != 0 and status.get("diagnostic") == "E_RANGE_DECLARATION" and not (out / "game").exists(), f"no declared range: the build is refused and leaves no executable: {status.get('diagnostic')}")
+cli.check(p.returncode != 0 and status.get("diagnostic") == "E_RANGE_DECLARATION" and not (out / GAME).exists(), f"no declared range: the build is refused and leaves no executable: {status.get('diagnostic')}")
 # a range declared for ANOTHER revision does not authorize this image
 other_rev = derived("other_rev", lambda t: t.replace('[[target.revision]]\nlabel = "fixture"', '[[target.revision]]\nlabel = "alt"\nsha256 = "' + "ab" * 32 + '"\n\n[[target.revision]]\nlabel = "fixture"').replace('revision = "fixture"\nspace', 'revision = "alt"\nspace'))
 or_pkg = tmp / "other_rev.segapatch"
 or_id = ok("pack the other-revision mod", "mod", "pack", other_rev, "--out", or_pkg)["package_identity"]
 p, out, status = build_program("other_rev_program", or_pkg, or_id)
-cli.check(p.returncode != 0 and status.get("diagnostic") == "E_RANGE_DECLARATION" and not (out / "game").exists(), f"a range of another revision is refused for this image: {status.get('diagnostic')}")
+cli.check(p.returncode != 0 and status.get("diagnostic") == "E_RANGE_DECLARATION" and not (out / GAME).exists(), f"a range of another revision is refused for this image: {status.get('diagnostic')}")
 # a capability the scheduled path does not host
 frame_ram = derived("frame_ram", lambda t: t.replace('"overlay.rgba", ', '"overlay.rgba", "frame.work_ram", '))
 fr_pkg = tmp / "frame_ram.segapatch"
 fr_id = ok("pack the frame.work_ram mod", "mod", "pack", frame_ram, "--out", fr_pkg)["package_identity"]
 p, out, status = build_program("frame_ram_program", fr_pkg, fr_id)
-cli.check(p.returncode != 0 and status.get("diagnostic") == "E_LIVE_CAPABILITY" and not (out / "game").exists(), f"an unsupported capability is refused: {status.get('diagnostic')}")
+cli.check(p.returncode != 0 and status.get("diagnostic") == "E_LIVE_CAPABILITY" and not (out / GAME).exists(), f"an unsupported capability is refused: {status.get('diagnostic')}")
 # the wrong image
 wrong = write(tmp / "wrong.rom", fixture.make_rom()[:-2] + b"\x00\x00")
 p, out, status = build_program("wrong_image", packed, PINNED_IDENTITY, image=wrong)
-cli.check(p.returncode != 0 and status.get("diagnostic") == "LUAU_IMAGE_MISMATCH" and not (out / "game").exists(), f"another image is refused: {status.get('diagnostic')}")
+cli.check(p.returncode != 0 and status.get("diagnostic") == "LUAU_IMAGE_MISMATCH" and not (out / GAME).exists(), f"another image is refused: {status.get('diagnostic')}")
 
 # the pinned example the public repository publishes is exactly this tree
 cli.check(sorted(str(p.relative_to(EXAMPLE)) for p in EXAMPLE.rglob("*") if p.is_file() and "__pycache__" not in p.parts) == ["README.md", "fixture_rom.py", "mod.toml", "scripts/main.luau", "tests.toml"], "the example tree is the published set of files")

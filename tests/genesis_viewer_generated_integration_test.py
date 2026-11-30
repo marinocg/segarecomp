@@ -36,7 +36,7 @@ def main() -> int:
     sdl3 = _bridge.find_sdl3()
     if sdl3 is None:
         print("SKIP: SDL3 not available")
-        return 0
+        return 77
     emitted = subprocess.run([str(binary), "--emit-general-startup-bridge-irq6-retirement-redirect"],
                              text=True, capture_output=True)
     require(emitted.returncode == 0 and SEED in emitted.stdout, "frontend fixture emitted")

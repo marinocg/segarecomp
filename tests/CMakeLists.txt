@@ -2054,6 +2054,10 @@ add_test(NAME sega_cd_viewer_states_test COMMAND ${Python3_EXECUTABLE}
 set_property(TEST sega_cd_viewer_states_test APPEND PROPERTY LABELS full)
 set_property(TEST sega_cd_viewer_states_test PROPERTY TIMEOUT 1800)
 set_property(TEST sega_cd_viewer_states_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+# SEG-144-T001: with the SDL3 viewer configured, hand the played-program suites that SDL3 (they look it up through SDL3_PREFIX; without it they report themselves Skipped).
+if(SEGARECOMP_ENABLE_SDL3_VIEWER AND _scd_sdl_prefix)
+  set_property(TEST sms_viewer_states_test sms_viewer_mod_test sega_cd_viewer_states_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_sdl_prefix}")
+endif()
 # SEG-131 (ADR 0278): the save-state and rewind screens at the review window sizes (720x520 .. 2560x1440), synthetic art and a fake provider.
 if(TARGET sv_state_gallery)
   add_test(NAME sv_state_gallery_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sv_state_gallery_test.py $<TARGET_FILE:sv_state_gallery>)
@@ -2790,6 +2794,15 @@ set_property(TEST fuzz_smoke_test PROPERTY TIMEOUT 600)
 set_property(TEST fuzz_smoke_test APPEND PROPERTY LABELS full fast)
 add_test(NAME input_limits_test COMMAND input_limits_test)
 set_property(TEST input_limits_test APPEND PROPERTY LABELS full fast)
+
+# SEG-144-T004 (docs/testing/mod-determinism.md): the permanent guest determinism / replay / save-state / rewind regression suite is the CTest label `mod-determinism`. It is a selection of suites that
+# run anyway in the tiers; the CI job `hardening` also runs the label three times in a row. A name listed here that is not a test is a configure error.
+set_property(TEST genesis_mod_state_tests genesis_mod_replay_tests genesis_mod_set_tests luau_phase_scheduler_test sms_mod_scheduler_tests sega_cd_mod_scheduler_tests mod_set_engine_test
+  mod_gameplay_example_test mod_set_build_test mod_set_sms_test mod_sms_lifecycle_test mod_scd_gameplay_test genesis_rewind_test sega_cd_snapshot_test
+  APPEND PROPERTY LABELS mod-determinism)
+if(TEST mod_vsprite_state_test)   # registered only in the SDL3 configuration
+  set_property(TEST mod_vsprite_state_test APPEND PROPERTY LABELS mod-determinism)
+endif()
 
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.

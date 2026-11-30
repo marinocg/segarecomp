@@ -1,7 +1,7 @@
 #pragma once
 
 // SEG-144-T002: the fuzz targets of every parser that reads an untrusted mod input, and of the inputs that reach a compiler. One table serves both runners: the bounded deterministic mutation
-// driver (fuzz_driver.cpp, every host, in CTest) and the libFuzzer binaries (fuzz_libfuzzer.cpp, Clang + ASan/UBSan, CI job `fuzz`). Seeds are SYNTHETIC by construction: they are built
+// driver (fuzz_driver.cpp, every host, in CTest) and the libFuzzer binaries (fuzz_libfuzzer.cpp, Clang + ASan/UBSan, CI job `hardening`). Seeds are SYNTHETIC by construction: they are built
 // in code or from the project's own fabricated SDK example projects; no binary corpus file exists in the repository and no commercial input is ever used.
 
 #include <cstddef>

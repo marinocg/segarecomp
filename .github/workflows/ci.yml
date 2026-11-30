@@ -77,7 +77,11 @@ jobs:
           # any more. Keep the existing Clang route and provision a pinned, compatible LLVM (the check is not silenced). It goes first on PATH, after the MSVC environment.
           choco upgrade llvm --version=22.1.8 -y --no-progress
           echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          # The upgrade can exit 0 and leave another Clang in place (seen on hosted images). Verify the version; reinstall once, then fail rather than build with an unexpected compiler.
+          pinned() { "/c/Program Files/LLVM/bin/clang.exe" --version | head -1 | grep -q "clang version 22\.1\."; }
+          pinned || choco install llvm --version=22.1.8 -y --no-progress --force
           "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
+          pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
       - name: Select Windows compiler
         if: runner.os == 'Windows'
         shell: bash
@@ -169,7 +173,11 @@ jobs:
           # any more. Keep the existing Clang route and provision a pinned, compatible LLVM (the check is not silenced). It goes first on PATH, after the MSVC environment.
           choco upgrade llvm --version=22.1.8 -y --no-progress
           echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          # The upgrade can exit 0 and leave another Clang in place (seen on hosted images). Verify the version; reinstall once, then fail rather than build with an unexpected compiler.
+          pinned() { "/c/Program Files/LLVM/bin/clang.exe" --version | head -1 | grep -q "clang version 22\.1\."; }
+          pinned || choco install llvm --version=22.1.8 -y --no-progress --force
           "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
+          pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
       - name: Cache vcpkg downloads and binaries
         uses: actions/cache@v4
         with:
@@ -196,18 +204,23 @@ jobs:
           cmake -S . -B build/sdl3 -G Ninja -DCMAKE_BUILD_TYPE=Debug \
             -DSEGARECOMP_WARNINGS_AS_ERRORS=ON -DSEGARECOMP_ENABLE_SDL3_VIEWER=ON -DSEGARECOMP_BUILD_LAUNCHER=ON -DBUILD_TESTING=ON $hint
       - name: Build the SDL3 viewer targets (Genesis, Master System) and the consumer launcher
-        run: cmake --build build/sdl3 --target segarecomp_viewer_genesis_sdl3 segarecomp_viewer_sega_cd_sdl3 segarecomp_viewer_master_system_sdl3 segarecomp_viewer_master_system_main_check segarecomp-launcher launcher_policy_test launcher_sms_policy_test launcher_mod_variant_test launcher_schema3_flow_test launcher_mod_set_test launcher_catalog_test library_catalog_test cartridge_recognition_test storage_test launcher_ui_support_test launcher_build_cancel_test older_build_test file_picker_test sv_host_test sv_vsprite_admission_test sv_state_test sv_state_service_test sv_viewer_core_test sv_input_diag_test fake_segarecomp fake_game fake_scd_program launcher_sega_cd_test segarecomp
+        run: cmake --build build/sdl3 --target segarecomp_viewer_genesis_sdl3 segarecomp_viewer_sega_cd_sdl3 segarecomp_viewer_master_system_sdl3 segarecomp_viewer_master_system_main_check segarecomp-launcher launcher_policy_test launcher_sms_policy_test launcher_mod_variant_test launcher_schema3_flow_test launcher_mod_set_test launcher_catalog_test library_catalog_test cartridge_recognition_test storage_test launcher_ui_support_test data_location_test launcher_build_cancel_test older_build_test file_picker_test sv_host_test sv_vsprite_admission_test sv_state_test sv_state_service_test sv_viewer_core_test sv_input_diag_test fake_segarecomp fake_game fake_scd_program launcher_sega_cd_test segarecomp
       - name: Run the launcher AOT-policy test and the SEG-058 library, storage and viewer-host tests (CTest; dummy video driver, no packaging dependency)
         shell: bash
         run: |
           # SDL3 runtime libraries from vcpkg must be findable by the test binary on Windows (a plain test step, never POST_BUILD).
           for d in "$VCPKG_INSTALLATION_ROOT"/installed/*/bin; do [ -d "$d" ] && export PATH="$d:$PATH"; done
-          selection='^(launcher_(sms_)?policy_test|cartridge_recognition_test|launcher_lock_on_[a-z]*_test|launcher_sega_cd(_flow|_gui)?_test|sega_cd_viewer_sdl_test|mod_luau_executable_test|launcher_mod_variant_test|launcher_mod_set_test|launcher_catalog(_gui)?_test|packaging_no_game_content_test|launcher_build_cancel(_gui)?_test|launcher_default_mode_test|older_build_test|file_picker_test|launcher_gamepad_journey_[a-z_]*_narrow_test|launcher_parity_gui_[a-z_]*_narrow_test|library_catalog_test|storage_test|launcher_ui_support_test|sv_host_test|sv_vsprite_admission_test|sv_state_test|sv_state_service_test|sms_viewer_states_test|sms_viewer_mod_test|sega_cd_viewer_states_test|sv_viewer_core_test|sv_input_diag_test|launcher_gui_navigation_test|launcher_audio_gui_test|launcher_input_diagnostics_test|viewer_foundation_layout_test|ci_shard_guard_test)$'
+          selection='^(launcher_(sms_)?policy_test|cartridge_recognition_test|launcher_lock_on_[a-z]*_test|launcher_sega_cd(_flow|_gui)?_test|sega_cd_viewer_sdl_test|mod_luau_executable_test|launcher_mod_variant_test|launcher_mod_set_test|launcher_catalog(_gui)?_test|launcher_patch_gui_test|launcher_mods_gui_test|launcher_data_location(_gui)?_test|packaging_no_game_content_test|launcher_build_cancel(_gui)?_test|launcher_default_mode_test|older_build_test|file_picker_test|launcher_gamepad_journey_[a-z_]*_narrow_test|launcher_parity_gui_[a-z_]*_narrow_test|library_catalog_test|storage_test|launcher_ui_support_test|sv_host_test|sv_vsprite_admission_test|sv_state_test|sv_state_service_test|sms_viewer_states_test|sms_viewer_mod_test|sega_cd_viewer_states_test|sv_viewer_core_test|sv_input_diag_test|launcher_gui_navigation_test|launcher_audio_gui_test|launcher_input_diagnostics_test|viewer_foundation_layout_test|ci_shard_guard_test)$'
           heavy='^(launcher_sega_cd_gui_test|launcher_parity_gui_journey_narrow_test|launcher_parity_gui_persist_narrow_test|launcher_gui_navigation_test)$'
           case "${{ matrix.part || 'all' }}" in
             all)  ctest --test-dir build/sdl3 -j 4 -R "$selection" --no-tests=error --output-on-failure --timeout 1500 ;;
             gui)  ctest --test-dir build/sdl3 -j 4 -R "$heavy" --no-tests=error --output-on-failure --timeout 1500 ;;
-            rest) ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$heavy" --no-tests=error --output-on-failure --timeout 1500 ;;
+            rest)
+              ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$heavy" --no-tests=error --output-on-failure --timeout 1500 | tee rest.log
+              # SEG-144-T001: the played-program state and mod suites must RUN on Linux. They self-skip without SDL3 (exit 77, "Skipped"), which fails this job.
+              for t in sms_viewer_states_test sms_viewer_mod_test sega_cd_viewer_states_test; do
+                grep -Eq "Test +#[0-9]+: $t \.+ +Passed" rest.log || { echo "$t did not run and pass"; exit 1; }
+              done ;;
             f28)
               # F28 acceptance (SEG-138-T010/T011, SEG-140-T008/T009/T010): the generated-native SDL3 viewer suites (dummy video/audio, explicit instruction budgets). All ten (the six F28 suites, SEG-138-T012's hook suite, F16's optional-audio suite and F20's Genesis and Master System mod-set suites) MUST exist and run on Linux:
               # a missing registration or a test that reports itself skipped fails the job, never passes silently.
@@ -273,13 +286,15 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1
         run: ctest --test-dir build/luau-san -R '^(luau_host_test|luau_api_test|luau_adversarial_test|mod_luau_test|mod_luau_api_test|fuzz_smoke_test|input_limits_test)$' --no-tests=error --output-on-failure
 
-  fuzz:
-    # SEG-144-T002 (docs/testing/input-security.md): bounded coverage-guided fuzzing of every reader of untrusted mod input, with ASan + UBSan. Synthetic seeds only, generated by the build.
-    # Only the fuzz binaries are built. 60 s per target keeps the job near 20 minutes.
+  hardening:
+    # SEG-144-T002/T004. Two bounded checks in one job, to stay inside the 20 concurrent jobs of a free-plan account:
+    # (1) the guest determinism / replay / save-state / rewind suite (CTest label `mod-determinism`, docs/testing/mod-determinism.md) three times in a row; every test of the label must run, and one
+    #     failure of one repetition fails the job. Nothing is retried.
+    # (2) coverage-guided fuzzing of every reader of untrusted mod input with ASan + UBSan (docs/testing/input-security.md): synthetic seeds generated by the build, 60 s per target.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    name: Input fuzzing (Linux, Clang)
+    name: Mod determinism and input fuzzing (Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -287,11 +302,22 @@ jobs:
           python-version: "3.12"
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Configure and build
+        run: cmake --preset dev && cmake --build --preset dev -- -k 0
+      - name: Mod determinism suite, three times
+        shell: bash
+        run: |
+          set -o pipefail
+          ctest --test-dir build/dev -L '^mod-determinism$' -j 4 --repeat until-fail:3 --no-tests=error --output-on-failure | tee determinism.log
+          if grep -Eq '\*\*\*Skipped|did not run' determinism.log; then echo "a test of the determinism suite did not run"; exit 1; fi
       - name: Configure with libFuzzer, ASan and UBSan
+        if: ${{ !cancelled() }}
         run: CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON
       - name: Build the fuzz binaries
+        if: ${{ !cancelled() }}
         run: cmake --build build/fuzz --target segarecomp_libfuzzers
       - name: Fuzz every target (bounded)
+        if: ${{ !cancelled() }}
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=0
           UBSAN_OPTIONS: print_stacktrace=1

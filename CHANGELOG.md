@@ -7,6 +7,12 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 > Draft for the next release. The version number and the publication are the operator's decision; nothing here has been tagged or published.
 
+### Modding hardening: two Luau restriction fixes, input fuzzing and wider CI
+
+* **Luau scripts could read a host memory address** through `string.format("%*", value)` and string interpolation (`` `{value}` ``); both now give the type name (a value with its own `__tostring` is unchanged). **`rawlen`, `vector` and `integer` were callable** although removed from the allowed names (the compiler turned the calls into built-in fastcalls); they are now absent. A script that relied on any of these changes behaviour. Residual risks are listed in the [trust policy](docs/architecture/luau-trust-policy.md), section 9.2; the scripts remain restricted, not "safe".
+* `mod.toml`: a `[[source]]` field that belongs to another kind is refused by name (`E_FIELD_UNKNOWN`); before, the whole project was refused with only "the packed manifest differs".
+* Readers of untrusted mod input are fuzzed ([input security](docs/testing/input-security.md)), the mod determinism, replay and rewind tests are one suite ([guide](docs/testing/mod-determinism.md)), and CI now also builds and runs the headless mod programs on Windows. What runs on which host, and what does not: [mod CI platforms](docs/product/mod-ci-platforms.md). A test that cannot run on a host is now reported as Skipped, not Passed.
+
 ### Optional official mod catalog in the launcher (ADR 0332)
 
 * **Settings > General > Online mod catalog** (off by default; off means no request). When on, each game's Mods tab lists the official mods you can install on it (matched by exact image digest) beside your installed ones, and a catalog page lists every published package. A download is HTTPS only, checked for size, SHA-256 and agreement with the package itself, and then goes through the same preview and approval as a file you chose. Nothing installs or updates by itself.

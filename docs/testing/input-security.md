@@ -26,7 +26,7 @@ A `.segapatch` package, a `mod.toml` project, a BPS patch, a mod-set definition 
 ## Two runners
 
 * **`fuzz_smoke_test`** (CTest, tiers `fast` and `full`, every CI host): `segarecomp_fuzz <repo> smoke` runs each target's seeds and 300 seeded mutations. It is deterministic and short. It also fails when a target's seeds are all refused, so a format change cannot silently leave a target at its first rejection.
-* **Coverage-guided** (CI job `fuzz`, Linux, Clang, AddressSanitizer and UndefinedBehaviorSanitizer): libFuzzer, a bounded time per target. A crash fails the job and uploads the input.
+* **Coverage-guided** (CI job `hardening`, Linux, Clang, AddressSanitizer and UndefinedBehaviorSanitizer): libFuzzer, a bounded time per target. A crash fails the job and uploads the input.
 
 ```sh
 CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON
