@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""SEG-143-T003: drives launcher_catalog_test with synthetic schema 3 packages (the real `segarecomp mod pack`) and a LOCAL fixture server.
+
+On Linux and macOS the real system-curl transport is exercised against a local HTTPS server (a throwaway certificate made by openssl for this run; no key is
+stored anywhere) plus a plain HTTP server that the HTTPS one redirects to. Where openssl or a system curl is unavailable the offline cases still run; on Linux
+that is a failure, never a silent skip. Nothing leaves this machine.
+
+usage: launcher_catalog_test.py <launcher_catalog_test> <segarecomp-cli> <source root>
+"""
+import hashlib
+import http.server
+import os
+import pathlib
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+
+from launcher_mods_gui_test import synthetic_rom
+
+
+def serve(routes, context=None):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            try:
+                routes(self)
+            except (BrokenPipeError, ConnectionError, ssl.SSLError):
+                pass
+
+    class Server(http.server.ThreadingHTTPServer):
+        daemon_threads = True
+
+        def handle_error(self, request, client_address):   # the client closing early is what several routes provoke
+            pass
+
+    server = Server(("127.0.0.1", 0), Handler)
+    if context is not None:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def reply(handler, body, announced=None, status=200, headers=()):
+    handler.send_response(status)
+    if announced is not False:
+        handler.send_header("Content-Length", str(len(body) if announced is None else announced))
+    for name, value in headers:
+        handler.send_header(name, value)
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def main():
+    binary, cli, root = sys.argv[1:4]
+    fixtures = pathlib.Path(root) / "tests/fixtures/mod_scenery"
+    with tempfile.TemporaryDirectory() as d:
+        tmp = pathlib.Path(d)
+        rom = synthetic_rom(1)
+        (tmp / "game.md").write_bytes(rom)
+        digest = hashlib.sha256(rom).hexdigest()
+
+        def pack(name, make):
+            project = tmp / name
+            project.mkdir()
+            make(project)
+            out = tmp / (name + ".segapatch")
+            done = subprocess.run([cli, "mod", "pack", str(project), "--out", str(out)], text=True, capture_output=True, timeout=300)
+            assert done.returncode == 0, done.stdout + done.stderr
+            return out
+
+        def native_files(project):
+            (project / "src").mkdir()
+            shutil.copy(fixtures / "provider.c", project / "src/provider.c")
+            (project / "mod.toml").write_text((fixtures / "mod.toml").read_text().replace("@@SHA@@", digest))
+
+        def data_files(project):
+            (project / "edits").mkdir()
+            (project / "edits/main.edits").write_text("fixture u16 0x00001000 0x%02x%02x 0x1234\n" % (rom[0x1000], rom[0x1001]))
+            (project / "mod.toml").write_text('[mod]\nid = "synthetic-data-edit"\nauthor = "segarecomp tests"\nversion = "0.1.0"\nname = "Synthetic data edit"\nlicense = "CC0-1.0"\n\n'
+                                              '[target]\nplatform = "genesis"\n\n[[target.revision]]\nlabel = "fixture"\nsha256 = "%s"\n\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n' % digest)
+
+        native, data = pack("native", native_files), pack("data", data_files)
+        arguments = [binary, str(tmp / "work"), str(native), str(data), str(tmp / "game.md")]
+        servers = []
+        openssl, linux = shutil.which("openssl"), sys.platform.startswith("linux")
+        if os.name != "nt" and openssl:
+            key, cert = tmp / "key.pem", tmp / "cert.pem"
+            subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "2", "-subj", "/CN=127.0.0.1",
+                            "-addext", "subjectAltName=IP:127.0.0.1"], check=True, capture_output=True, timeout=120)
+            body = native.read_bytes()
+            plain = serve(lambda h: reply(h, body))
+            plain_base = "http://127.0.0.1:%d" % plain.server_address[1]
+
+            def routes(h):
+                if h.path == "/ok":
+                    reply(h, body)
+                elif h.path == "/wrong":
+                    reply(h, bytes([body[0] ^ 1]) + body[1:])
+                elif h.path == "/short":
+                    reply(h, body[:-7])
+                elif h.path == "/cut":
+                    reply(h, body[:len(body) // 2], announced=len(body))
+                elif h.path == "/oversized":
+                    reply(h, body + b"x" * 4096)
+                elif h.path == "/endless":
+                    reply(h, body, announced=False)
+                    for _ in range(256):
+                        h.wfile.write(b"x" * 65536)
+                elif h.path == "/redirect-https":
+                    reply(h, b"", status=302, headers=[("Location", "/ok")])
+                elif h.path == "/redirect-http":
+                    reply(h, b"", status=302, headers=[("Location", plain_base + "/ok")])
+                else:
+                    reply(h, b"no", status=404)
+
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+            secure = serve(routes, context)
+            servers = [plain, secure]
+            arguments += ["https://127.0.0.1:%d" % secure.server_address[1], str(cert), plain_base]
+        elif linux:
+            print("launcher_catalog_test: openssl is required on Linux")
+            return 1
+        done = subprocess.run(arguments, text=True, capture_output=True, timeout=600)
+        sys.stdout.write(done.stdout + done.stderr)
+        for server in servers:
+            server.shutdown()
+        if linux and "real HTTPS transport section ran" not in done.stdout:
+            return 1
+        return done.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -449,6 +449,14 @@ void App::draw_settings(float full_w, float h) {
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ctx_.u(28.0F)));
     if (button(ctx_, "recheck", "Re-check", ImVec2(ctx_.u(110.0F), ctx_.u(28.0F)), Style::secondary)) { request_status_refresh(); toast("Checking ROM links..."); }
     ImGui::Dummy(ImVec2(1, ctx_.u(14.0F)));
+    section("ONLINE MOD CATALOG");
+    {
+      bool online = settings_.online_catalog;
+      if (toggle(ctx_, "online_catalog", "Online mod catalog (official patches)", &online, ctx_.u(420.0F))) catalog_set_enabled(online);
+      paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Off (default): Segarecomp contacts nothing for mods. On: when you press a button on the catalog page, it reads the official catalog from marinocg.github.io and downloads the package you choose from its GitHub releases (your system's curl, HTTPS only). No game data, names or hashes are sent. Nothing is installed without your approval, and nothing updates by itself.");
+      if (button(ctx_, "open_catalog", "Browse catalog", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::secondary, settings_.online_catalog)) open_catalog({});
+    }
+    ImGui::Dummy(ImVec2(1, ctx_.u(14.0F)));
     section("PREPARATION");
     paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w, "Adding a game never starts a build by itself: in Add game you choose Add & prepare or Add only each time (a prepared game can always be rebuilt from its page). Your choices for what happens after a build finishes:");
     ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
@@ -761,7 +769,7 @@ void App::draw_settings(float full_w, float h) {
       request_status_refresh();
       toast(added == 0 ? "No new verifiable builds found in the cache." : "Adopted " + std::to_string(added) + " game(s) from the cache.");
     }
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Logs: a build failure is shown on the game's page with its sanitized log (Game > Advanced); every build keeps its build.log inside its folder in the cache (Open cache folder, under Storage & Data). Nothing about you is sent anywhere: the only network use is the optional Libretro cover lookup described under General.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Logs: a build failure is shown on the game's page with its sanitized log (Game > Advanced); every build keeps its build.log inside its folder in the cache (Open cache folder, under Storage & Data). Nothing about you is sent anywhere: the only network use is the optional Libretro cover lookup and the optional online mod catalog described under General.");
   }
 
   section_end();

@@ -909,7 +909,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     const ModStatus sel_status = selected != nullptr ? mod_status_of(entry, info, *selected) : ModStatus{};
     const bool selectable_mod = selected != nullptr && sel_status.code != "needs_approval" && sel_status.code != "incompatible_package_missing";
     if (button(ctx_, "patch_install", "Install mod...", ImVec2(ctx_.u(150.0F), bh), Style::secondary, !(busy_now || info.rom_missing), ctx_.icon("import"))) browse_patch(entry.id());
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Choose a .segapatch package. It is verified against your original game and previewed before anything is installed. Nothing is downloaded.");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Choose a .segapatch package you already have. It is verified against your original game and previewed before anything is installed. Nothing is downloaded.");
     if (selected != nullptr) {
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
       const bool preparing = is_building(entry.id());
@@ -923,6 +923,9 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
       if (button(ctx_, "mods_play", "Play original game", ImVec2(ctx_.u(180.0F), bh), Style::primary, can_play(info), ctx_.icon("play"))) play(entry.id());
     }
+    y = ImGui::GetCursorScreenPos().y + ctx_.u(8.0F);
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));   // SEG-143-T004: the optional official catalog, opened for this game (a disabled catalog page says how to turn it on)
+    if (button(ctx_, "mods_catalog", "Official catalog...", ImVec2(ctx_.u(190.0F), ctx_.u(30.0F)), Style::ghost, true)) { const std::string game_id = entry.id(); open_catalog(game_id); }
     y = ImGui::GetCursorScreenPos().y + ctx_.u(8.0F);
     if (selected != nullptr && needs_prep && selectable_mod) {
       ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));

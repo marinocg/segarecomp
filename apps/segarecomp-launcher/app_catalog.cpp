@@ -1,0 +1,330 @@
+// SEG-143-T004 (ADR 0332): the optional official catalog page. Opt-in (off by default); the network is used only when the player presses "Refresh catalog" or
+// "Download and review". Every rule is catalog_client.cpp's; a verified download goes to the SAME preview and approval sheet as a chosen file
+// (patch_chosen -> patch_install_confirmed -> install_patch). This page installs, approves, selects and builds nothing by itself.
+
+#include "app.hpp"
+
+#include "app_helpers.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+
+namespace fs = std::filesystem;
+using namespace ui;
+
+namespace launcher {
+
+using namespace uih;
+
+namespace {
+
+fs::path from_u8(const std::string &text) { return fs::path(std::u8string(reinterpret_cast<const char8_t *>(text.c_str()))); }
+std::string to_u8(const fs::path &path) { const auto s = path.u8string(); return std::string(reinterpret_cast<const char *>(s.data()), s.size()); }
+
+std::string lower_text(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
+// The test seam: with SEGARECOMP_CATALOG_FIXTURE=<folder> "the server" is that folder (the last URL segment names the file) and every request is appended to
+// <folder>/requests.log; `<file>.hold` keeps a transfer open until it is cancelled. Validation, digests and approval are exactly the product's.
+remote::Transport fixture_transport(fs::path folder) {
+  return [folder = std::move(folder)](const std::string &url, const fs::path &out, std::uint64_t max_bytes, remote::Progress &progress) {
+    { std::ofstream log(folder / "requests.log", std::ios::binary | std::ios::app); log << url << '\n'; }
+    const fs::path source = folder / from_u8(url.substr(url.find_last_of('/') + 1));
+    std::error_code ec;
+    while (fs::exists(fs::path(source).concat(".hold"), ec)) {
+      if (progress.cancel.load()) return remote::Fetch::cancelled;
+      SDL_Delay(10);
+    }
+    const std::uintmax_t size = fs::file_size(source, ec);
+    if (ec) return remote::Fetch::unavailable;
+    if (size > max_bytes) return remote::Fetch::too_large;
+    fs::copy_file(source, out, fs::copy_options::overwrite_existing, ec);
+    progress.received.store(size);
+    return ec ? remote::Fetch::unavailable : remote::Fetch::ok;
+  };
+}
+
+remote::Transport catalog_transport() {
+  if (const char *fixture = SDL_getenv("SEGARECOMP_CATALOG_FIXTURE")) return fixture_transport(from_u8(fixture));
+  return remote::curl_transport();
+}
+
+// Where one catalog entry stands against the player's library: the games holding one of its exact images (never matched by title).
+struct Standing {
+  const LibraryEntry *game = nullptr;
+  remote::Match match = remote::Match::other_image;
+  remote::State state = remote::State::not_installed;
+};
+
+Standing standing_in(const remote::Entry &entry, const LibraryEntry &game) {
+  Standing s;
+  s.match = remote::match_entry(entry, remote::local_image(game));
+  if (s.match == remote::Match::other_image) return s;
+  s.game = &game;
+  s.state = remote::catalog_state(entry, game);
+  return s;
+}
+
+std::string standing_code(const Standing &s) {
+  if (s.game == nullptr) return "no_match";
+  if (s.match != remote::Match::compatible) return remote::match_code(s.match);
+  return remote::state_code(s.state);
+}
+
+}  // namespace
+
+fs::path App::catalog_work_dir() const { return cache_dir_ / "catalog-downloads"; }
+
+std::string App::catalog_block() const {
+  if (!settings_.online_catalog) return "The online catalog is off.";
+  if (data_move_running() || restart_needed_for_move()) return "Finish moving your data (and restart) before using the online catalog.";
+  return {};
+}
+
+void App::open_catalog(const std::string &game_id) {
+  if (page_ != Page::catalog) {
+    catalog_return_ = page_;
+    catalog_return_previous_ = previous_page_;
+  }
+  catalog_game_ = game_id;
+  catalog_only_game_ = !game_id.empty();
+  go(Page::catalog);
+  // Opening the page never uses the network: it shows the copy saved by the last refresh, if any.
+  if (settings_.online_catalog && !online_loaded_ && !catalog_job_.valid()) {
+    online_ = remote::load_cached_catalog(catalog_work_dir());
+    online_loaded_ = true;
+  }
+}
+
+void App::close_catalog() {
+  go(catalog_return_);
+  previous_page_ = catalog_return_previous_;
+}
+
+void App::catalog_set_enabled(bool enabled) {
+  settings_.online_catalog = enabled;
+  save_settings();
+  if (!enabled) {
+    catalog_progress_.cancel.store(true);   // a running transfer stops; nothing else is started while off
+    download_handover_.clear();
+    online_ = {};
+    online_loaded_ = false;
+  }
+  trace(enabled ? "catalog=enabled" : "catalog=disabled");
+}
+
+void App::catalog_refresh() {
+  if (!catalog_block().empty() || catalog_job_.valid() || download_job_.valid()) { trace("catalog=refresh_blocked"); return; }
+  catalog_progress_.cancel.store(false);
+  catalog_progress_.received.store(0);
+  catalog_job_ = std::async(std::launch::async, [dir = catalog_work_dir(), transport = catalog_transport(), progress = &catalog_progress_] {
+    return remote::refresh_catalog(dir, remote::Policy{}, transport, *progress);
+  });
+  trace("catalog=refresh_started");
+}
+
+void App::catalog_download(const std::string &package_identity, const std::string &game_id) {
+  const LibraryEntry *game = catalog_.find_id(game_id);
+  const auto entry = std::find_if(online_.catalog.entries.begin(), online_.catalog.entries.end(), [&](const remote::Entry &e) { return e.package_identity == package_identity; });
+  const bool allowed = catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty() && !catalog_.read_only() &&
+                       modal_.kind == Modal::Kind::none && game != nullptr && entry != online_.catalog.entries.end() &&
+                       remote::match_entry(*entry, remote::local_image(*game)) == remote::Match::compatible && remote::catalog_state(*entry, *game) != remote::State::installed;
+  if (!allowed) { trace("catalog=download_blocked"); return; }
+  download_game_ = game_id;
+  download_identity_ = package_identity;
+  download_size_ = entry->package_size;
+  catalog_notes_.erase(package_identity);
+  catalog_progress_.cancel.store(false);
+  catalog_progress_.received.store(0);
+  remote::clear_quarantine(catalog_work_dir());
+  download_job_ = std::async(std::launch::async, [wanted = *entry, dir = catalog_work_dir(), transport = catalog_transport(), progress = &catalog_progress_] {
+    return remote::download_package(wanted, dir, transport, *progress);
+  });
+  trace("catalog=download_started");
+}
+
+void App::catalog_cancel() {
+  if (catalog_job_.valid() || download_job_.valid()) catalog_progress_.cancel.store(true);
+}
+
+void App::poll_catalog() {
+  const auto ready = [](const auto &job) { return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+  if (ready(catalog_job_)) {
+    remote::CatalogFetch result = catalog_job_.get();
+    if (settings_.online_catalog) {
+      online_ = std::move(result);
+      online_loaded_ = true;
+      trace(!online_.error.empty() ? std::string("catalog=refresh_failed") : std::string("catalog=refreshed"));
+    }
+  }
+  if (ready(download_job_)) {
+    const remote::Download result = download_job_.get();
+    if (!result.ok) {
+      catalog_notes_[download_identity_] = result.error + " Nothing was installed or approved.";
+      trace("catalog=download_failed code=" + result.code);
+    } else if (settings_.online_catalog) {
+      download_handover_ = result.file;
+      trace("catalog=download_verified");
+    }
+    download_identity_.clear();
+  }
+  // The verified file goes to the ordinary approval flow as soon as no other sheet is open.
+  if (!download_handover_.empty() && modal_.kind == Modal::Kind::none && !picker_.open) {
+    const fs::path file = download_handover_;
+    download_handover_.clear();
+    quarantine_in_use_ = true;
+    patch_chosen(download_game_, to_u8(file));
+  }
+  // The sheet is gone (approved and installed, declined, or refused): nothing stays in quarantine. An installed package is the library's own copy.
+  if (quarantine_in_use_ && modal_.kind != Modal::Kind::install_patch) {
+    quarantine_in_use_ = false;
+    remote::clear_quarantine(catalog_work_dir());
+  }
+}
+
+std::string App::catalog_state_text() const {
+  if (!settings_.online_catalog) return "off";
+  if (catalog_job_.valid()) return "refreshing";
+  if (!online_.catalog.ok) return online_.error.empty() ? "empty" : "failed";
+  return !online_.error.empty() ? "offline_saved" : (online_.from_cache ? "saved" : "fresh");
+}
+
+std::vector<const remote::Entry *> App::catalog_visible() const {
+  std::vector<const remote::Entry *> out;
+  if (!settings_.online_catalog) return out;
+  const std::string wanted = lower_text(catalog_search_);
+  const LibraryEntry *only = catalog_only_game_ ? catalog_filter_game() : nullptr;
+  for (const auto &e : online_.catalog.entries) {
+    if (!wanted.empty() && lower_text(e.name + " " + e.id + " " + e.game).find(wanted) == std::string::npos) continue;   // browsing only: never compatibility
+    if (only != nullptr && standing_in(e, *only).game == nullptr) continue;
+    out.push_back(&e);
+  }
+  return out;
+}
+
+const LibraryEntry *App::catalog_filter_game() const {
+  for (const auto &game : catalog_.entries())
+    if (game.id() == catalog_game_) return &game;
+  return nullptr;
+}
+
+// The best standing of an entry: against the filtered game when the page was opened from one, else against every game of the library.
+std::pair<std::string, std::string> App::catalog_standing(const remote::Entry &entry) const {
+  if (const LibraryEntry *game = catalog_filter_game()) {
+    const Standing s = standing_in(entry, *game);
+    return {standing_code(s), s.game == nullptr ? std::string() : game->id()};
+  }
+  Standing best;
+  for (const auto &game : catalog_.entries()) {
+    const Standing s = standing_in(entry, game);
+    if (s.game != nullptr && (best.game == nullptr || s.match == remote::Match::compatible)) best = s;
+    if (best.match == remote::Match::compatible) break;
+  }
+  return {standing_code(best), best.game == nullptr ? std::string() : best.game->id()};
+}
+
+void App::draw_catalog(float w, float h) {
+  (void)h;
+  page_header(ctx_, w, "OFFICIAL MOD CATALOG", "");
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  const auto text = [&](ImU32 color, const std::string &value, float px = 12.0F, ImFont *font = nullptr) { paragraph(ctx_, font != nullptr ? font : ctx_.regular, ctx_.u(px), color, w, value); };
+  const float bh = ctx_.u(32.0F);
+  if (button(ctx_, "cat_back", "Back", ImVec2(ctx_.u(90.0F), bh), Style::ghost)) { close_catalog(); return; }
+  if (!settings_.online_catalog) {
+    ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
+    text(col::text, "The online catalog is off. Segarecomp contacts nothing for it until you turn it on.");
+    text(col::text2, "Turn on \"Online mod catalog\" in Settings > General. You can always install a .segapatch file you already have from a game's Mods tab.");
+    if (button(ctx_, "cat_settings", "Open Settings", ImVec2(ctx_.u(160.0F), bh), Style::primary)) { settings_tab_ = 0; go(Page::settings); }
+    return;
+  }
+  ImGui::SameLine(0.0F, ctx_.u(8.0F));
+  const std::string block = catalog_block();
+  const bool busy = catalog_job_.valid() || download_job_.valid();
+  if (button(ctx_, "cat_refresh", online_.catalog.ok ? "Refresh catalog" : "Get catalog", ImVec2(ctx_.u(170.0F), bh), online_.catalog.ok ? Style::secondary : Style::primary, block.empty() && !busy)) catalog_refresh();
+  if (catalog_job_.valid()) {
+    ImGui::SameLine(0.0F, ctx_.u(8.0F));
+    if (button(ctx_, "cat_cancel_refresh", "Cancel", ImVec2(ctx_.u(100.0F), bh), Style::secondary)) catalog_cancel();
+  }
+  ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
+  text(col::dim, "Nothing is downloaded until you press a button here. Matching happens on this computer by the exact SHA-256 of your game image: no game data, names or hashes are sent. There are no automatic updates.", 11.5F);
+  if (!block.empty()) text(col::warn, block);
+  if (catalog_job_.valid()) text(col::info, "Getting the catalog...");
+  else if (!online_.error.empty()) text(col::warn, online_.error + (online_.catalog.ok ? " Showing the copy saved by your last successful refresh." : ""));
+  else if (online_.catalog.ok) text(col::text2, online_.from_cache ? "Showing the copy saved by your last refresh." : "Catalog refreshed.", 11.5F);
+  else text(col::text2, "No catalog yet. Press Get catalog.");
+  if (!online_.catalog.ok) return;
+  ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
+  input_text(ctx_, "cat_search", catalog_search_, sizeof catalog_search_, std::min(w, ctx_.u(420.0F)), "Search the catalog...");
+  if (const LibraryEntry *game = catalog_game_.empty() ? nullptr : catalog_.find_id(catalog_game_))
+    (void)toggle(ctx_, "cat_only", ("Only mods for " + ellipsize(ctx_.regular, ctx_.u(12.0F), ctx_.u(220.0F), game->title())).c_str(), &catalog_only_game_, std::min(w, ctx_.u(420.0F)));
+  ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
+  const std::vector<const remote::Entry *> shown = catalog_visible();
+  if (shown.empty()) {
+    text(col::text, catalog_search_[0] != '\0' ? "Nothing in the catalog matches that search." : (catalog_only_game_ ? "No mod in the catalog is made for this exact game image. A mod for another revision of the same title is not compatible." : "The catalog lists no packages."));
+    return;
+  }
+  std::string download_identity, download_game;
+  const float pad = ctx_.u(14.0F), inner = w - 2 * pad;
+  for (const remote::Entry *e : shown) {
+    const auto [code, game_id] = catalog_standing(*e);
+    const LibraryEntry *game = game_id.empty() ? nullptr : catalog_.find_id(game_id);
+    ImGui::PushID(e->package_identity.c_str());
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    float y = a.y + ctx_.u(10.0F);
+    const auto line = [&](ImU32 color, const std::string &value, float px = 11.5F, ImFont *font = nullptr) {
+      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+      y += paragraph(ctx_, font != nullptr ? font : ctx_.regular, ctx_.u(px), color, inner, value) + ctx_.u(2.0F);
+    };
+    line(col::text, e->name + "  " + e->version, 13.0F, ctx_.bold);
+    line(col::text2, e->game + " (as named by the publisher)");
+    std::string status;
+    ImU32 tone = col::text2;
+    const std::string mine = game != nullptr ? game->title() : std::string();
+    if (code == "no_match") status = catalog_game_.empty() ? "No game in your library has an exact image this package was made for." : "Not for this game: your image is not one this package was made for.";
+    else if (code == "not_installed") { status = "Matches your game: " + mine + " (exact image)."; tone = col::ok; }
+    else if (code == "installed") { status = "Installed on " + mine + "."; tone = col::ok; }
+    else if (code == "update_available") { status = "Update available for " + mine + ": you have an older version. This one installs beside it with its own approval and starts with its own saves; the older version and its saves are kept."; tone = col::info; }
+    else if (code == "older_than_installed") { status = "Older than the version installed on " + mine + ". Installing it adds it beside that version; no newer save is changed."; tone = col::warn; }
+    else if (code == "superseded") { status = "Matches " + mine + ", but the publisher replaced this version with " + e->superseded_by + "."; tone = col::warn; }
+    else if (code == "unsupported_format") { status = "Matches " + mine + ", but this Segarecomp cannot install it: " + remote::unsupported_format_reason(*e) + "."; tone = col::warn; }
+    else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis games only."; tone = col::warn; }
+    else { status = "Matches " + mine + ", but it also needs a BIOS that is not available."; tone = col::warn; }
+    line(tone, status, 12.0F);
+    if (e->executable_code) line(col::warn, "Executable code: contains C source that runs with the full permissions of your user account (not sandboxed). A matching hash proves the file, not that the code is safe. You approve each exact package before it is installed.");
+    else line(col::text2, "Data only: changes game data, no executable code.");
+    line(col::text2, "What it does: " + e->supported_scope);
+    line(col::text2, "Gameplay: " + e->gameplay);
+    for (const auto &limitation : e->limitations) line(col::dim, "Limitation: " + limitation, 11.0F);
+    line(col::dim, "Evidence (stated by the publisher, not checked by Segarecomp): " + e->evidence_tier + ". License: " + e->license + ". Size: " + std::to_string((e->package_size + 1023) / 1024) + " KB.", 11.0F);
+    line(col::dim, "Source commit " + e->source_commit.substr(0, 12) + ", package " + e->package_identity.substr(0, 16) + "...", 11.0F);
+    if (const auto note = catalog_notes_.find(e->package_identity); note != catalog_notes_.end()) line(col::err, note->second, 12.0F);
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y + ctx_.u(4.0F)));
+    if (download_job_.valid() && download_identity_ == e->package_identity) {
+      if (button(ctx_, "cat_cancel", "Cancel download", ImVec2(ctx_.u(170.0F), bh), Style::secondary)) catalog_cancel();
+      const std::uint64_t got = catalog_progress_.received.load();
+      const ImVec2 bar(a.x + pad + ctx_.u(182.0F), y + ctx_.u(16.0F));
+      progress_bar(ctx_, dl, bar, ImVec2(bar.x + std::max(ctx_.u(60.0F), inner - ctx_.u(190.0F)), bar.y + ctx_.u(8.0F)),
+                   download_size_ == 0 ? 0.0F : static_cast<float>(got) / static_cast<float>(download_size_), col::info);
+      y += bh + ctx_.u(8.0F);
+    } else if (code == "not_installed" || code == "update_available" || code == "older_than_installed" || code == "superseded") {
+      if (button(ctx_, "cat_download", "Download and review...", ImVec2(ctx_.u(220.0F), bh), code == "superseded" || code == "older_than_installed" ? Style::secondary : Style::primary,
+                 block.empty() && !busy && !catalog_.read_only())) { download_identity = e->package_identity; download_game = game_id; }
+      y += bh + ctx_.u(8.0F);
+    }
+    const float end = y + ctx_.u(8.0F);
+    dl->ChannelsSetCurrent(0);
+    card(ctx_, dl, a, ImVec2(a.x + w, end), false, false, rgba(8, 19, 46, 240));
+    dl->ChannelsMerge();
+    ImGui::SetCursorScreenPos(ImVec2(a.x, end + ctx_.u(10.0F)));
+    ImGui::Dummy(ImVec2(w, 0.0F));
+    ImGui::PopID();
+  }
+  if (!download_identity.empty()) catalog_download(download_identity, download_game);
+}
+
+}  // namespace launcher

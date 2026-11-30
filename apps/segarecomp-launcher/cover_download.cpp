@@ -321,25 +321,10 @@ CoverFetch fetch_libretro_cover(const CoverQuery &query, const fs::path &work_di
   return out;
 }
 
-fs::path system_curl() {
-#ifdef _WIN32
-  const char *root = SDL_getenv("SystemRoot");
-  const fs::path candidate = fs::path(root != nullptr ? root : "C:\\Windows") / "System32" / "curl.exe";
-  std::error_code ec;
-  return fs::is_regular_file(candidate, ec) ? candidate : fs::path();
-#else
-  for (const char *candidate : {"/usr/bin/curl", "/bin/curl", "/usr/local/bin/curl", "/opt/homebrew/bin/curl"}) {
-    std::error_code ec;
-    if (fs::is_regular_file(candidate, ec)) return candidate;
-  }
-  return {};
-#endif
-}
-
 HttpGet curl_http_get() {
   return [](const std::string &url, const fs::path &out) -> int {
     if (url.rfind("https://", 0) != 0) return 2;
-    const fs::path curl = system_curl();
+    const fs::path curl = remote::system_curl();
     if (curl.empty()) return 2;
     const auto curl_u8 = curl.u8string(), out_u8 = out.u8string();
     const std::string curl_s(reinterpret_cast<const char *>(curl_u8.data()), curl_u8.size()), out_s(reinterpret_cast<const char *>(out_u8.data()), out_u8.size());

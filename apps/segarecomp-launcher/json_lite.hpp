@@ -39,7 +39,9 @@ struct Value {
 
 // Parses a complete document. Returns nullopt (and a message in `error`) for any malformed or oversized input:
 // trailing garbage, depth over 24, more than 1 MiB of text, invalid escapes or control characters in strings.
-[[nodiscard]] std::optional<Value> parse(std::string_view text, std::string *error = nullptr);
+// `Duplicates::reject` also refuses an object that names a member twice (documents from outside this program; the default keeps the last one).
+enum class Duplicates { keep_last, reject };
+[[nodiscard]] std::optional<Value> parse(std::string_view text, std::string *error = nullptr, Duplicates duplicates = Duplicates::keep_last);
 // Serializes with two-space indentation and a trailing newline. Output is deterministic (member order is insertion order).
 [[nodiscard]] std::string dump(const Value &value);
 

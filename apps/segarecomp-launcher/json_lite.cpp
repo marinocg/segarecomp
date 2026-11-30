@@ -61,6 +61,7 @@ struct Parser {
   std::string_view text;
   std::size_t at = 0;
   std::string error;
+  bool unique_keys = false;
 
   bool fail(const char *message) {
     if (error.empty()) error = std::string(message) + " at byte " + std::to_string(at);
@@ -191,6 +192,7 @@ struct Parser {
         skip();
         if (at >= text.size() || text[at] != ':') return fail("expected ':'");
         ++at;
+        if (unique_keys && out.get(key) != nullptr) return fail("duplicate member name");
         Value member;
         if (!value(member, depth + 1)) return false;
         out.set(std::move(key), std::move(member));
@@ -276,9 +278,9 @@ void dump_into(std::string &out, const Value &v, int indent) {
 
 } // namespace
 
-std::optional<Value> parse(std::string_view text, std::string *error) {
+std::optional<Value> parse(std::string_view text, std::string *error, Duplicates duplicates) {
   if (text.size() > max_text) { if (error) *error = "document too large"; return std::nullopt; }
-  Parser parser{text, 0, {}};
+  Parser parser{text, 0, {}, duplicates == Duplicates::reject};
   // A UTF-8 byte order mark is tolerated.
   if (text.substr(0, 3) == "\xEF\xBB\xBF") parser.at = 3;
   Value root;

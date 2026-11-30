@@ -25,6 +25,7 @@ struct LauncherSettings {
   bool intermediates_choice_made = false;
   std::vector<std::string> preferred_regions = {"USA", "Europe", "Japan"};
   bool provider_opt_in = false;         // reserved: no provider is packaged, the toggle is shown disabled
+  bool online_catalog = false;          // SEG-143-T004 (ADR 0332): the official mod catalog; off by default, and off means no request is ever made for it
 };
 
 [[nodiscard]] LauncherSettings load_launcher_settings(const std::filesystem::path &file);

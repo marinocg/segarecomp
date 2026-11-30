@@ -9,6 +9,8 @@
 //   3. thumbnails.libretro.com first, then the libretro-thumbnails mirror on raw.githubusercontent.com; https only.
 // Transfers use the operating system's curl (Windows 10+, macOS and Linux ship it); nothing is downloaded when it is missing.
 
+#include "catalog_client.hpp"   // launcher::remote::system_curl
+
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -49,8 +51,6 @@ struct CoverFetch {
 
 // The whole lookup (blocking: call it from a worker). `work_dir` holds the listing cache and the downloaded file.
 [[nodiscard]] CoverFetch fetch_libretro_cover(const CoverQuery &query, const std::filesystem::path &work_dir, const HttpGet &get);
-// The system curl, or "" when this machine has none.
-[[nodiscard]] std::filesystem::path system_curl();
 // HttpGet through the system curl: fixed argument list (no shell), https only also across redirects, 2 MiB and 30 s limits.
 [[nodiscard]] HttpGet curl_http_get();
 

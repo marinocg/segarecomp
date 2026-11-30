@@ -25,7 +25,7 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 
 # The launcher's non-UI core (layout, cache identity, `segarecomp build` orchestration, status reading) is a separate target so its
 # policy/cache-identity contract is unit-testable without a window.
-add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp data_location.cpp)
+add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp data_location.cpp catalog_client.cpp)
 target_include_directories(segarecomp_launcher_core PUBLIC .)
 target_link_libraries(segarecomp_launcher_core PUBLIC SDL3::SDL3 segarecomp::media segarecomp::luau_host)
 # Linux only: the glibc the generated programs link against (release default 2.35 = the bundled SDL3's baseline; a developer who built SDL3 on a
@@ -47,7 +47,7 @@ target_compile_definitions(segarecomp_launcher_ui_support PUBLIC
   SEGARECOMP_LAUNCHER_SOURCE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 segarecomp_enable_warnings(segarecomp_launcher_ui_support)
 
-add_executable(segarecomp-launcher WIN32 main.cpp app.cpp app_sega_cd.cpp app_variants.cpp app_picker.cpp app_screens.cpp app_pages.cpp app_data_location.cpp app_details.cpp app_input.cpp app_art.cpp ui_kit.cpp)
+add_executable(segarecomp-launcher WIN32 main.cpp app.cpp app_sega_cd.cpp app_variants.cpp app_picker.cpp app_screens.cpp app_pages.cpp app_data_location.cpp app_details.cpp app_input.cpp app_art.cpp app_catalog.cpp ui_kit.cpp)
 if(WIN32)
   # The executable's own icon (Explorer, taskbar, shortcuts): a resource script embedding packaging/windows/Segarecomp.ico, when a resource compiler exists.
   include(CheckLanguage)
@@ -97,6 +97,21 @@ segarecomp_enable_warnings(launcher_mod_set_test)
 if(BUILD_TESTING)
   add_test(NAME launcher_mod_set_test COMMAND launcher_mod_set_test ${CMAKE_CURRENT_BINARY_DIR}/launcher_mod_set_work)
   set_property(TEST launcher_mod_set_test APPEND PROPERTY LABELS full fast)
+endif()
+
+# SEG-143-T003 (ADR 0332): the official catalog library: strict validation, exact-identity matching, quarantined HTTPS downloads (a local fixture server) and the unchanged approval flow.
+add_executable(launcher_catalog_test launcher_catalog_test.cpp)
+target_link_libraries(launcher_catalog_test PRIVATE segarecomp_launcher_core)
+target_compile_features(launcher_catalog_test PRIVATE cxx_std_20)
+segarecomp_enable_warnings(launcher_catalog_test)
+if(BUILD_TESTING)
+  find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+  add_dependencies(launcher_catalog_test segarecomp)
+  add_test(NAME launcher_catalog_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_catalog_test.py
+    $<TARGET_FILE:launcher_catalog_test> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})
+  set_property(TEST launcher_catalog_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_catalog_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+  set_property(TEST launcher_catalog_test PROPERTY TIMEOUT 900)
 endif()
 
 # SEG-057-T002 (ADR 0119): the Master System Optimized contract of the launcher: product-stated availability, cache separation, the typed
@@ -500,6 +515,12 @@ if(BUILD_TESTING)
   set_property(TEST launcher_schema3_gui_test APPEND PROPERTY LABELS full)
   set_property(TEST launcher_schema3_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST launcher_schema3_gui_test PROPERTY TIMEOUT 900)
+  # SEG-143-T004 (ADR 0332): the opt-in official catalog through the window: off makes no request, matching/mismatch/no-match states, every install through the approval sheet.
+  add_test(NAME launcher_catalog_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_catalog_gui_test.py
+    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})
+  set_property(TEST launcher_catalog_gui_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_catalog_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+  set_property(TEST launcher_catalog_gui_test PROPERTY TIMEOUT 900)
   # SEG-150-T006 (delivery F30): the per-game Mods tab (status vocabulary, declined consent, refusal next step, single selection, blocked switching, platform availability).
   add_test(NAME launcher_mods_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_mods_gui_test.py
     $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})

@@ -175,6 +175,7 @@ void App::draw() {
     case Page::storage: draw_storage(inner_w, ch); break;
     case Page::settings: draw_settings(inner_w, ch); break;
     case Page::data_location: draw_data_location(inner_w, ch); break;
+    case Page::catalog: draw_catalog(inner_w, ch); break;
   }
   ImGui::EndChild();
   ui::zone_capture = false;
@@ -192,6 +193,7 @@ void App::draw() {
     if (page_ == Page::details) close_details();
     else if (page_ == Page::storage) go(storage_return_);
     else if (page_ == Page::data_location) data_move_back();
+    else if (page_ == Page::catalog) close_catalog();
     else if (page_ != Page::library) go(Page::library);
   }
   nav_was_visible_ = ImGui::GetCurrentContext()->NavCursorVisible;
@@ -244,7 +246,8 @@ void App::draw_sidebar(float x, float y, float w, float h) {
   struct Nav { Page page; const char *label; const char *icon; bool primary; };
   constexpr int kNav = 3;
   const Nav items[kNav] = {{Page::library, "Library", "library", false}, {Page::settings, "Settings", "settings", false}, {Page::import_page, "Add game", "import", true}};
-  const Page origin = page_ == Page::details ? (previous_page_ == Page::details ? Page::library : previous_page_) : page_;
+  const Page origin_page = page_ == Page::catalog ? catalog_return_ : page_;
+  const Page origin = origin_page == Page::details ? (previous_page_ == Page::details || previous_page_ == Page::catalog ? Page::library : previous_page_) : origin_page;
   const Page highlighted = origin == Page::storage || origin == Page::data_location ? Page::settings : origin;
   ImGuiID nav_ids[kNav]{};
   ImRect nav_rects[kNav];
