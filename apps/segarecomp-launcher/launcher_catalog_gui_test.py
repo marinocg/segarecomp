@@ -21,7 +21,7 @@ import sys
 import tempfile
 import zipfile
 
-from launcher_mods_gui_test import MODS, OPEN, Profile, Runner, expect, sha, synthetic_rom
+from launcher_mods_gui_test import MODS, OPEN, PAD_OPEN, Profile, Runner, expect, press, seek, sha, synthetic_rom
 
 URL = "https://marinocg.github.io/segarecomp-patches/catalog/index.json"
 REPOSITORY = "https://github.com/marinocg/segarecomp-patches"
@@ -132,6 +132,14 @@ def main():
         run("mods tab install", script)
         run("mods tab off", OPEN + MODS + ["online_catalog 0", "frames 8"] + expect(mod_offers="-") + ["mod_offer_install 0", "frames 6"] + expect(modal=0, catalog_downloading=0) + ["online_catalog 1"])
         r.expect(leftovers() == [] and not stored.exists(), f"the Mods tab flow leaves nothing behind: {leftovers()}")
+        # ... by gamepad, pressing the row's real button: focus stays on it when it turns into Cancel, and pressing again cancels
+        button_id = "mod_offer_" + identity[:16]
+        (server / "catalog-fixture-mine.segapatch.hold").write_text("")
+        script = PAD_OPEN + MODS + ["frames 8"] + seek(button_id) + press("south") + ["frames 20"] + expect(catalog_downloading=1, focus_id=button_id)
+        script += press("south") + ["catalog_wait", "frames 20"] + expect(catalog_downloading=0, modal=0, patches=0, focus_id=button_id)
+        trace = run("mods tab gamepad", script)
+        r.expect("catalog=download_failed code=cancelled" in trace and leftovers() == [], f"the row's Cancel cancels: {trace!r}")
+        (server / "catalog-fixture-mine.segapatch.hold").unlink()
 
         # 4. a verified download ALWAYS opens the approval sheet; declining installs and keeps nothing
         script = OPEN + MODS + ["catalog_open game", "frames 6"] + expect(catalog_state="saved", catalog_entries=1)
@@ -139,7 +147,7 @@ def main():
         trace = run("decline", script)
         r.expect("catalog=download_verified" in trace and "patch=declined_approval" in trace, f"verified, then declined: {trace!r}")
         r.expect(not stored.exists() and leftovers() == [], f"declining stores nothing: {leftovers()}")
-        r.expect(requests() == [URL, entries[0]["asset"]["url"], entries[0]["asset"]["url"]], f"the saved copy needs no request; each download is the pinned asset: {requests()}")
+        r.expect(requests() == [URL] + [entries[0]["asset"]["url"]] * 3, f"the saved copy needs no request; each download is the pinned asset: {requests()}")
 
         # 5. approving installs exactly those bytes; nothing is selected or built by itself
         script = OPEN + MODS + ["catalog_open game", "catalog_download 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"]

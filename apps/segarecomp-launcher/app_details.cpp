@@ -1026,13 +1026,13 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
       float by = r0.y + ctx_.u(12.0F);
       if (row.offer != nullptr) {   // not installed: the one action is the verified download, which ends on the ordinary approval sheet
         ImGui::SetCursorScreenPos(ImVec2(bx, by));
-        if (downloading) {
-          if (button(ctx_, ("mod_offer_cancel_" + tag).c_str(), "Cancel", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary)) catalog_cancel();
-        } else {
-          const bool can = catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty() && !catalog_.read_only() && !busy_now && !info.rom_missing;
-          if (button(ctx_, ("mod_offer_" + tag).c_str(), "Install...", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary, can, ctx_.icon("import"))) pending_install = row.offer->package_identity;
-          if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Download it from the official catalog. It is verified and shown for your approval before anything is installed.");
+        const bool can = downloading || (catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty() && !catalog_.read_only() && !busy_now && !info.rom_missing);
+        // ONE button identity for Install and Cancel, named by the package: gamepad / keyboard focus stays on it while the download runs
+        if (button(ctx_, ("mod_offer_" + row.offer->package_identity.substr(0, 16)).c_str(), downloading ? "Cancel" : "Install...", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary, can, downloading ? nullptr : ctx_.icon("import"))) {
+          if (downloading) catalog_cancel();
+          else pending_install = row.offer->package_identity;
         }
+        if (!downloading && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Download it from the official catalog. It is verified and shown for your approval before anything is installed.");
       } else if (is_sel) {
         ImVec2 sz;
         pill(ctx_, dl, ImVec2(bx, by + ctx_.u(4.0F)), "Selected", col::info, ctx_.icon("check"), ctx_.u(12.0F), &sz);
@@ -1056,10 +1056,16 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     }
     if (select_requested) select_variant(entry.id(), pending_select);
     if (!pending_install.empty()) catalog_download(pending_install, entry.id());
-    if (settings_.online_catalog && (!online_.catalog.ok || !online_.error.empty())) {
-      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), online_.error.empty() ? col::text2 : col::warn, inner,
-                     !online_.error.empty() ? online_.error + (online_.catalog.ok ? " The list shows your saved copy." : "") : std::string("Press Refresh catalog to list the official mods you can install on this game.")) + ctx_.u(6.0F);
+    if (settings_.online_catalog) {   // what the list says about the official catalog: never silent about "no saved copy", a failed refresh or "nothing for this game"
+      std::string note;
+      if (catalog_job_.valid()) note = "Getting the official catalog...";
+      else if (!online_.error.empty()) note = online_.error + (online_.catalog.ok ? " The list shows your saved copy." : "");
+      else if (!online_.catalog.ok) note = "Press Refresh catalog to list the official mods you can install on this game.";
+      else if (offers.empty()) note = "The saved official catalog has no other mod you can install on this exact game.";
+      if (!note.empty()) {
+        ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+        y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), catalog_job_.valid() || online_.error.empty() ? col::text2 : col::warn, inner, note) + ctx_.u(6.0F);
+      }
     }
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     if (entry.patches.empty()) {

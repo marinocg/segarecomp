@@ -346,16 +346,20 @@ void App::draw_catalog(float w, float h) {
     line(col::dim, "Source commit " + e->source_commit.substr(0, 12) + ", package " + e->package_identity.substr(0, 16) + "...", 11.0F);
     if (const auto note = catalog_notes_.find(e->package_identity); note != catalog_notes_.end()) line(col::err, note->second, 12.0F);
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y + ctx_.u(4.0F)));
-    if (download_job_.valid() && download_identity_ == e->package_identity) {
-      if (button(ctx_, "cat_cancel", "Cancel download", ImVec2(ctx_.u(170.0F), bh), Style::secondary)) catalog_cancel();
-      const std::uint64_t got = catalog_progress_.received.load();
-      const ImVec2 bar(a.x + pad + ctx_.u(182.0F), y + ctx_.u(16.0F));
-      progress_bar(ctx_, dl, bar, ImVec2(bar.x + std::max(ctx_.u(60.0F), inner - ctx_.u(190.0F)), bar.y + ctx_.u(8.0F)),
-                   download_size_ == 0 ? 0.0F : static_cast<float>(got) / static_cast<float>(download_size_), col::info);
-      y += bh + ctx_.u(8.0F);
-    } else if (code == "not_installed" || code == "update_available" || code == "older_than_installed" || code == "superseded") {
-      if (button(ctx_, "cat_download", "Download and review...", ImVec2(ctx_.u(220.0F), bh), code == "superseded" || code == "older_than_installed" ? Style::secondary : Style::primary,
-                 block.empty() && !busy && !catalog_.read_only())) { download_identity = e->package_identity; download_game = game_id; }
+    const bool downloading = download_job_.valid() && download_identity_ == e->package_identity;
+    if (downloading || code == "not_installed" || code == "update_available" || code == "older_than_installed" || code == "superseded") {
+      // one button identity for both states: focus stays on it while the download runs
+      if (button(ctx_, "cat_action", downloading ? "Cancel download" : "Download and review...", ImVec2(ctx_.u(220.0F), bh),
+                 downloading || code == "superseded" || code == "older_than_installed" ? Style::secondary : Style::primary, downloading || (block.empty() && !busy && !catalog_.read_only()))) {
+        if (downloading) catalog_cancel();
+        else { download_identity = e->package_identity; download_game = game_id; }
+      }
+      if (downloading) {
+        const std::uint64_t got = catalog_progress_.received.load();
+        const ImVec2 bar(a.x + pad + ctx_.u(232.0F), y + ctx_.u(16.0F));
+        progress_bar(ctx_, dl, bar, ImVec2(bar.x + std::max(ctx_.u(60.0F), inner - ctx_.u(240.0F)), bar.y + ctx_.u(8.0F)),
+                     download_size_ == 0 ? 0.0F : static_cast<float>(got) / static_cast<float>(download_size_), col::info);
+      }
       y += bh + ctx_.u(8.0F);
     }
     const float end = y + ctx_.u(8.0F);
