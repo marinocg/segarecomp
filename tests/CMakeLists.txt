@@ -2778,6 +2778,14 @@ foreach(_t segapatch_native_package_test genesis_patch_provider_build_test genes
   endif()
 endforeach()
 
+# SEG-144-T002: the bounded deterministic run of every untrusted-input fuzz target over its synthetic seeds (tests/fuzz).
+add_subdirectory(fuzz)
+add_test(NAME fuzz_smoke_test COMMAND segarecomp_fuzz ${PROJECT_SOURCE_DIR} smoke --iterations 300 --seed 1)
+set_property(TEST fuzz_smoke_test PROPERTY TIMEOUT 600)
+set_property(TEST fuzz_smoke_test APPEND PROPERTY LABELS full fast)
+add_test(NAME input_limits_test COMMAND input_limits_test)
+set_property(TEST input_limits_test APPEND PROPERTY LABELS full fast)
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)

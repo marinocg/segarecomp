@@ -288,6 +288,17 @@ Project build_project(const std::vector<Section> &sections, FileReader read, voi
       if (++sources > kMaxPayloads) fail("E_PAYLOAD_CAP", "a project declares too many sources");
       Payload p;
       p.kind = text_of(s, "kind"); p.path = text_of(s, "path");
+      // SEG-144-T002: a field that does not belong to the kind is refused here. The canonical manifest drops it, so it used to surface only as the generic "packed manifest differs" refusal.
+      if (p.kind == "bps-image") only(s, {"kind", "path", "target_sha256"});
+      else if (p.kind == "rom-edit-set") only(s, {"kind", "path", "edits"});
+      else if (p.kind == "guest-code" || p.kind == "guest-asm") only(s, {"kind", "path", "cpu"});
+      else if (p.kind == "native-c11" || p.kind == "luau-source") only(s, {"kind", "path", "role"});
+      else if (p.kind == "asset") {
+        const std::string asset_class = text_of(s, "asset_class", false);
+        if (asset_class == "image") only(s, {"kind", "path", "asset_class", "format", "width", "height"});
+        else if (asset_class == "data") only(s, {"kind", "path", "asset_class", "format"});
+        else if (asset_class == "audio") only(s, {"kind", "path", "asset_class", "audio_format", "sample_rate", "channels", "frames", "loop_start", "loop_end"});
+      }
       if (!project_path_ok(p.path)) fail("E_ARCHIVE_PATH", "a source path is not a legal project-relative path");
       const std::size_t limit = source_limit(p.kind);
       const auto bytes = read(context, p.path, limit);

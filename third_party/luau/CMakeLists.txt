@@ -29,3 +29,10 @@ if(MSVC)
 else()
   target_compile_options(segarecomp_luau PRIVATE -w)
 endif()
+
+# SEG-144-T002/T003: one upstream construct is outside ISO C++ and stays unmodified (docs/testing/input-security.md, residual risks): `luaH_get` and its siblings convert a number key to `int` to ask
+# whether it is an array index (`luai_num2int`), so a key such as 1e159, which any script can write, is an out-of-range float cast. The result is compared back with the number, so only the lookup path
+# depends on it. Only that one check is switched off, and only for the vendored VM.
+if((SEGARECOMP_SANITIZE OR SEGARECOMP_FUZZ) AND NOT MSVC)
+  target_compile_options(segarecomp_luau PRIVATE -fno-sanitize=float-cast-overflow)
+endif()
