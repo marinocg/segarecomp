@@ -281,6 +281,12 @@ def window(c, size, segments, extra_env=None):
 
 
 # ---------------------------------------------------------------- stage: journey
+def same_program(recorded):
+    """`recorded` is (path, digest). False, never an exception, when there is no program: the failures are printed at the end, so a crash here would lose the ones that say why."""
+    path, digest = recorded
+    return path is not None and path.is_file() and sha(path.read_bytes()) == digest
+
+
 def stage_journey(r, c, size):
     print(f"-- journey {size}")
     hold = c.dir / "heartbeat"
@@ -321,8 +327,7 @@ def stage_journey(r, c, size):
     trace, parts = window(c, size, failed_build, {"FAKE_BUILD_FAIL": "optimized,sega-cd"})
     r.trace(f"{size} failed build", trace)
     for p in PLATFORMS:
-        # is_file first: when the first build produced no program, the checks recorded above must still be reported (a crash here would lose them)
-        r.ok(programs[p][0] is not None and programs[p][0].is_file() and sha(programs[p][0].read_bytes()) == programs[p][1], f"{p} {size}: the failed build left the previous program in place")
+        r.ok(same_program(programs[p]), f"{p} {size}: the failed build left the previous program in place")
     # 3. a cancelled build: the Cancel button takes the Build slot, nothing partial is left, the previous program stays
     started = pathlib.Path(f"{hold}.started")
     started.unlink(missing_ok=True)
@@ -335,7 +340,7 @@ def stage_journey(r, c, size):
     for p in PLATFORMS:
         building[p] = parse_layout(parts.get(p, []))
         r.ok("build" in building[p] and "play" not in building[p], f"{p} {size}: Cancel takes the Build slot while a build runs: {building[p]}")
-        r.ok(sha(programs[p][0].read_bytes()) == programs[p][1], f"{p} {size}: the cancelled rebuild left the previous program in place")
+        r.ok(same_program(programs[p]), f"{p} {size}: the cancelled rebuild left the previous program in place")
     r.ok(not [x for x in c.leftovers() if x.name.endswith(".partial")], f"{size}: a cancelled build leaves no partial folder: {c.leftovers()}")
     size_before = hold.stat().st_size if hold.exists() else 0
     time.sleep(0.5)
