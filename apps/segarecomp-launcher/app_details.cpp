@@ -909,7 +909,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     const ModStatus sel_status = selected != nullptr ? mod_status_of(entry, info, *selected) : ModStatus{};
     const bool selectable_mod = selected != nullptr && sel_status.code != "needs_approval" && sel_status.code != "incompatible_package_missing";
     if (button(ctx_, "patch_install", "Install mod...", ImVec2(ctx_.u(150.0F), bh), Style::secondary, !(busy_now || info.rom_missing), ctx_.icon("import"))) browse_patch(entry.id());
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Choose a .segapatch package. It is verified against your original game and previewed before anything is installed. Nothing is downloaded.");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Choose a .segapatch package you already have. It is verified against your original game and previewed before anything is installed. Nothing is downloaded.");
     if (selected != nullptr) {
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
       const bool preparing = is_building(entry.id());
@@ -922,6 +922,14 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     } else {
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
       if (button(ctx_, "mods_play", "Play original game", ImVec2(ctx_.u(180.0F), bh), Style::primary, can_play(info), ctx_.icon("play"))) play(entry.id());
+    }
+    y = ImGui::GetCursorScreenPos().y + ctx_.u(8.0F);
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));   // SEG-143-T004: the optional official catalog, opened for this game (a disabled catalog page says how to turn it on)
+    if (button(ctx_, "mods_catalog", "Official catalog...", ImVec2(ctx_.u(190.0F), ctx_.u(30.0F)), Style::ghost, true)) { const std::string game_id = entry.id(); open_catalog(game_id); }
+    if (settings_.online_catalog) {   // the saved copy feeds the list below; only this press (or the catalog page's) asks the network for a newer one
+      load_saved_catalog();
+      ImGui::SameLine(0.0F, ctx_.u(8.0F));
+      if (button(ctx_, "mods_catalog_refresh", catalog_job_.valid() ? "Refreshing..." : "Refresh catalog", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::ghost, catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty())) catalog_refresh();
     }
     y = ImGui::GetCursorScreenPos().y + ctx_.u(8.0F);
     if (selected != nullptr && needs_prep && selectable_mod) {
@@ -948,13 +956,17 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     // ---- the rows: the original game first (always one click away), then every installed mod; exactly one is selected ----
     const float btn_w = ctx_.u(128.0F), gap = ctx_.u(10.0F);
     const float text_w = inner - btn_w - 3 * gap - ctx_.u(8.0F);
-    struct Row { bool original = false; const InstalledPatch *patch = nullptr; std::size_t index = 0; };
+    struct Row { bool original = false; const InstalledPatch *patch = nullptr; std::size_t index = 0; const remote::Entry *offer = nullptr; };   // offer: an official mod that can be installed
     std::vector<Row> rows{Row{true, nullptr, 0}};
     for (std::size_t i = 0; i < entry.patches.size(); ++i) rows.push_back(Row{false, &entry.patches[i], i});
+    const std::vector<const remote::Entry *> offers = catalog_offers(entry);
+    for (std::size_t i = 0; i < offers.size(); ++i) rows.push_back(Row{false, nullptr, i, offers[i]});
+    std::string pending_install;
     std::string pending_select;
     bool select_requested = false;
     for (const Row &row : rows) {
-      const bool is_sel = row.original ? selected == nullptr : selected != nullptr && selected->identity == row.patch->identity;
+      const bool is_sel = row.original ? selected == nullptr : row.patch != nullptr && selected != nullptr && selected->identity == row.patch->identity;
+      const bool downloading = row.offer != nullptr && catalog_downloading(row.offer->package_identity);
       std::string title, kind_line, target_line, status_label, reason;
       ModTone tone = ModTone::neutral;
       ModStatus st;
@@ -964,6 +976,26 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         const bool vanilla_selected_state = is_sel;
         status_label = vanilla_selected_state ? (info.vanilla_ready ? "Selected - Prepared" : "Selected - Needs preparation") : (info.vanilla_ready ? "Prepared" : "Not prepared");
         tone = is_sel ? (info.vanilla_ready ? ModTone::ok : ModTone::warn) : ModTone::neutral;
+      } else if (row.offer != nullptr) {
+        const remote::Entry &o = *row.offer;
+        title = o.name + " " + o.version;
+        kind_line = std::string(o.executable_code ? "Native C source (runs with host-process permissions, not sandboxed)" : "Data only (no executable code)") + " - from the official catalog";
+        target_line = "Target: " + entry.title() + ", exact original image " + (entry.sha256.size() >= 12 ? entry.sha256.substr(0, 12) + "..." : entry.sha256) + ". " + o.supported_scope + " Gameplay: " + o.gameplay;
+        const bool update = remote::catalog_state(o, entry) == remote::State::update_available;
+        status_label = downloading ? "Downloading... " + std::to_string(download_size_ == 0 ? 0 : std::min<std::uint64_t>(100, catalog_progress_.received.load() * 100 / download_size_)) + "%"
+                                   : (update ? "Update available - not installed" : "Available to install - not installed");
+        tone = ModTone::neutral;
+        const std::vector<std::string> unconfirmed = remote::unconfirmed_capabilities(o);
+        if (!unconfirmed.empty() && !downloading) {   // never advertised as plainly installable
+          std::string names;
+          for (const auto &c : unconfirmed) names += (names.empty() ? "" : ", ") + c;
+          status_label = update ? "Update available - compatibility not confirmed" : "Compatibility not confirmed - not installed";
+          tone = ModTone::warn;
+          reason = (update ? std::string("Installs beside your older version, with its own approval and its own saves. ") : std::string()) + "The catalog lists " + names +
+                   ", which this release does not provide to a mod. It installs only if the package declares that optional; the downloaded package is checked first.";
+        }
+        if (const auto note = catalog_notes_.find(o.package_identity); note != catalog_notes_.end() && !downloading) { reason = note->second; tone = ModTone::err; }
+        else if (update && unconfirmed.empty()) reason = "Installs beside your older version, with its own approval and its own saves.";
       } else {
         const InstalledPatch &p = *row.patch;
         st = mod_status_of(entry, info, p);
@@ -1001,7 +1033,16 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
       const float bx = r1.x - gap - btn_w;
       const std::string tag = row.original ? "orig" : std::to_string(row.index);
       float by = r0.y + ctx_.u(12.0F);
-      if (is_sel) {
+      if (row.offer != nullptr) {   // not installed: the one action is the verified download, which ends on the ordinary approval sheet
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        const bool can = downloading || (catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty() && !catalog_.read_only() && !busy_now && !info.rom_missing);
+        // ONE button identity for Install and Cancel, named by the package: gamepad / keyboard focus stays on it while the download runs
+        if (button(ctx_, ("mod_offer_" + row.offer->package_identity.substr(0, 16)).c_str(), downloading ? "Cancel" : "Install...", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary, can, downloading ? nullptr : ctx_.icon("import"))) {
+          if (downloading) catalog_cancel();
+          else pending_install = row.offer->package_identity;
+        }
+        if (!downloading && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Download it from the official catalog. It is verified and shown for your approval before anything is installed.");
+      } else if (is_sel) {
         ImVec2 sz;
         pill(ctx_, dl, ImVec2(bx, by + ctx_.u(4.0F)), "Selected", col::info, ctx_.icon("check"), ctx_.u(12.0F), &sz);
       } else {
@@ -1014,15 +1055,27 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : blocked_state ? "This mod cannot be selected until the problem shown on its row is resolved." : row.original ? "Return to the original game. Your mods stay installed." : "Select this mod. Only one mod is used at a time; it replaces the selected one.");
       }
-      if (!row.original) {
+      if (row.patch != nullptr) {
         ImGui::SetCursorScreenPos(ImVec2(bx, by + ctx_.u(38.0F)));
         if (button(ctx_, ("mod_remove_" + tag).c_str(), "Remove", ImVec2(btn_w, ctx_.u(28.0F)), Style::ghost, block.empty(), ctx_.icon("trash"))) ask_remove_patch(entry, row.patch->identity);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : "Remove this mod's package after a confirmation. The original game and its Vanilla version are untouched.");
       }
-      note_layout(row.original ? "mod_row_original" : "mod_row", r0, r1);
+      note_layout(row.original ? "mod_row_original" : (row.offer != nullptr ? "mod_row_offer" : "mod_row"), r0, r1);
       y += rh + ctx_.u(8.0F);
     }
     if (select_requested) select_variant(entry.id(), pending_select);
+    if (!pending_install.empty()) catalog_download(pending_install, entry.id());
+    if (settings_.online_catalog) {   // what the list says about the official catalog: never silent about "no saved copy", a failed refresh or "nothing for this game"
+      std::string note;
+      if (catalog_job_.valid()) note = "Getting the official catalog...";
+      else if (!online_.error.empty()) note = online_.error + (online_.catalog.ok ? " The list shows your saved copy." : "");
+      else if (!online_.catalog.ok) note = "Press Refresh catalog to list the official mods you can install on this game.";
+      else if (offers.empty()) note = "The saved official catalog has no other mod you can install on this exact game.";
+      if (!note.empty()) {
+        ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+        y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), catalog_job_.valid() || online_.error.empty() ? col::text2 : col::warn, inner, note) + ctx_.u(6.0F);
+      }
+    }
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     if (entry.patches.empty()) {
       y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner, "No mod is installed on this game yet. Install mod verifies a package and shows what it is, who made it and what it needs before anything is added.") + ctx_.u(6.0F);

@@ -7,6 +7,7 @@
 #include "file_picker.hpp"
 #include "launcher_core.hpp"
 #include "launcher_settings.hpp"
+#include "catalog_client.hpp"
 #include "library_catalog.hpp"
 #include "older_build.hpp"
 #include "patch_library.hpp"
@@ -43,7 +44,7 @@ namespace launcher {
 
 // `playable_older`: the current identity has no build, but an executable built by an earlier release is verifiably playable (older_build.hpp).
 enum class GameStatus { not_built, ready, metadata_only, stale, failed, playable_older };
-enum class Page { library, details, import_page, storage, settings, data_location };
+enum class Page { library, details, import_page, storage, settings, data_location, catalog };
 // The Game page's tabs (ordinary view state: nothing about them is stored). Mods exists only for a game that has real content there (Genesis patches).
 enum class DetailsTab { overview = 0, mods = 1, settings = 2, advanced = 3 };
 
@@ -331,6 +332,7 @@ private:
   ui::ZoneEntry storage_header_, storage_first_row_, storage_last_row_, storage_after_;  // Storage: header checkbox, first/last row checkbox, first action button
   ImGuiWindow *settings_body_window_ = nullptr;
   bool settings_narrow_ = false;
+  int settings_body_tab_ = -1;                    // the Settings group the body's scroll position belongs to
   ImGuiID left_pending_id_ = 0;                  // nav id when Left was pressed in the page; unchanged next frame means ImGui found nothing to the left
   bool left_pending_ = false;
   // SEG-069-T004: a sheet (modal or picker) returns keyboard/gamepad focus to the control that opened it.
@@ -364,6 +366,40 @@ private:
   void viewer_settings_changed();
   void reload_viewer_settings();
 
+  // ---- SEG-143-T004 (ADR 0332): the optional official catalog (app_catalog.cpp). Off by default; the network is used only on an explicit press. ----
+  void open_catalog(const std::string &game_id);   // "" = the whole catalog; opening never uses the network
+  void close_catalog();
+  void load_saved_catalog();
+  [[nodiscard]] std::vector<const remote::Entry *> catalog_offers(const LibraryEntry &game) const;   // the Mods tab's installable rows
+  void catalog_set_enabled(bool enabled);
+  void catalog_refresh();
+  void catalog_download(const std::string &package_identity, const std::string &game_id);
+  void catalog_cancel();
+  void drop_cancelled_download(const std::string &identity);
+  [[nodiscard]] bool catalog_downloading(const std::string &identity) const;   // transferring, or verified and not yet on its approval sheet
+  void poll_catalog();
+  void draw_catalog(float w, float h);
+  [[nodiscard]] std::filesystem::path catalog_work_dir() const;
+  [[nodiscard]] std::string catalog_block() const;   // "" = the network may be used now
+  [[nodiscard]] std::string catalog_state_text() const;
+  [[nodiscard]] const LibraryEntry *catalog_filter_game() const;   // the game the page was opened from, or null
+  [[nodiscard]] std::vector<const remote::Entry *> catalog_visible() const;
+  [[nodiscard]] std::pair<std::string, std::string> catalog_standing(const remote::Entry &entry) const;   // {status code, the library game id or ""}
+  remote::CatalogFetch online_;
+  bool online_loaded_ = false;
+  remote::Progress catalog_progress_;   // declared before the jobs: their destructors join workers that use it
+  std::future<remote::CatalogFetch> catalog_job_;
+  std::future<remote::Download> download_job_;
+  std::string download_game_, download_identity_;
+  std::uint64_t download_size_ = 0;
+  std::filesystem::path download_handover_;   // a verified file waiting for the approval sheet
+  std::string handover_identity_;
+  bool quarantine_in_use_ = false;            // the open approval sheet is about the quarantined file
+  std::map<std::string, std::string> catalog_notes_;   // package identity -> why its last download was discarded
+  Page catalog_return_ = Page::library, catalog_return_previous_ = Page::library;
+  std::string catalog_game_;
+  bool catalog_only_game_ = false;
+  char catalog_search_[96] = "";
   // ---- window ----
   SDL_Window *window_ = nullptr;
   SDL_Renderer *renderer_ = nullptr;

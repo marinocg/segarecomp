@@ -384,6 +384,10 @@ void App::shutdown() {
   if (hid_job_.valid()) hid_job_.wait();
   cover_cancel_ = true;
   if (cover_job_.valid()) cover_job_.wait();
+  catalog_progress_.cancel.store(true);
+  if (catalog_job_.valid()) catalog_job_.wait();
+  if (download_job_.valid()) download_job_.wait();
+  if (!cache_dir_.empty()) remote::clear_quarantine(catalog_work_dir());
   trace("shutdown=textures");
   for (auto &entry : cover_cache_)
     if (entry.second != nullptr) SDL_DestroyTexture(entry.second);
@@ -662,7 +666,7 @@ void App::start_cover_download(const std::vector<std::string> &ids, bool silent)
   cover_job_ = std::async(std::launch::async, [work = std::move(work), dir = cache_dir_ / "cover-downloads", covers = covers_dir_, done = &cover_done_, cancel = &cover_cancel_] {
     std::vector<CoverDownload> results;
     const HttpGet get = curl_http_get();
-    const bool have_curl = !system_curl().empty();
+    const bool have_curl = !remote::system_curl().empty();
     for (const auto &[id, item] : work) {
       if (cancel->load()) break;
       CoverDownload r;
@@ -1376,6 +1380,7 @@ void App::update_jobs() {
   poll_maintenance();
   poll_data_move();
   poll_cover_download();
+  poll_catalog();
   if (!cover_job_.valid() && !auto_cover_pending_.empty()) {
     std::vector<std::string> ids;
     ids.swap(auto_cover_pending_);
@@ -1433,6 +1438,7 @@ const char *App::page_name() const {
     case Page::storage: return "storage";
     case Page::settings: return "settings";
     case Page::data_location: return "data_location";
+    case Page::catalog: return "catalog";
   }
   return "?";
 }
@@ -1824,6 +1830,53 @@ void App::run_script() {
     const EffectivePaths ep = effective_paths(layout_);
     if (ep.cache_overridden || ep.library_overridden || ep.saved_location_unavailable) trace("data_move=control_disabled");
     else go(Page::data_location);
+  } else if (cmd == "online_catalog") {      // SEG-143-T004: the Settings > General switch: `online_catalog 0|1`
+    catalog_set_enabled(arg == "1");
+  } else if (cmd == "catalog_open") {        // the "Official catalog" buttons: `catalog_open [game]` (game = the open Game page's game)
+    open_catalog(arg == "game" ? detail_id_ : std::string());
+  } else if (cmd == "catalog_back") {
+    close_catalog();
+  } else if (cmd == "catalog_refresh") {
+    catalog_refresh();
+  } else if (cmd == "catalog_download") {    // the "Download and review" button of the <n>-th shown entry
+    const auto shown = catalog_visible();
+    const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
+    if (n < shown.size()) catalog_download(shown[n]->package_identity, catalog_standing(*shown[n]).second);
+    else trace("catalog=download_blocked");
+  } else if (cmd == "mod_offer_install") {   // the "Install..." button of the <n>-th installable catalog row of the open game's Mods tab
+    const LibraryEntry *game = catalog_.find_id(detail_id_);
+    const auto offers = game == nullptr ? std::vector<const remote::Entry *>{} : catalog_offers(*game);
+    const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
+    if (n < offers.size()) catalog_download(offers[n]->package_identity, detail_id_);
+    else trace("catalog=download_blocked");
+  } else if (cmd == "catalog_complete_then") {   // `catalog_complete_then <download|refresh> <cancel|disable|enable|sheet>[,...]`: start it (download = the first offer of the
+    const std::size_t space = arg.find(' ');     // open game), wait for the worker to FINISH, then act in this same step: no poll can have consumed the result
+    if (arg.substr(0, space) == "refresh") catalog_refresh();
+    else if (const LibraryEntry *game = catalog_.find_id(detail_id_)) {
+      const auto offers = catalog_offers(*game);
+      if (!offers.empty()) catalog_download(offers.front()->package_identity, detail_id_);
+    }
+    const bool started = catalog_job_.valid() || download_job_.valid();
+    if (catalog_job_.valid()) catalog_job_.wait();
+    if (download_job_.valid()) download_job_.wait();
+    trace(started ? "catalog=completed_unconsumed" : "catalog=completion_not_started");
+    for (std::string rest = space == std::string::npos ? std::string() : arg.substr(space + 1); !rest.empty();) {
+      const std::size_t cut = rest.find(',');
+      const std::string action = rest.substr(0, cut);
+      rest = cut == std::string::npos ? std::string() : rest.substr(cut + 1);
+      if (action == "cancel") catalog_cancel();
+      else if (action == "disable") catalog_set_enabled(false);
+      else if (action == "enable") catalog_set_enabled(true);
+      else if (action == "sheet") show_message("Test sheet", {"Another sheet is open while the download waits."});
+    }
+  } else if (cmd == "catalog_cancel") {
+    catalog_cancel();
+  } else if (cmd == "catalog_search") {
+    SDL_strlcpy(catalog_search_, arg.c_str(), sizeof catalog_search_);
+  } else if (cmd == "catalog_only") {        // the "Only mods for this game" switch
+    catalog_only_game_ = arg == "1";
+  } else if (cmd == "catalog_wait") {        // hold the script until no catalog transfer is running or waiting for its sheet
+    if (catalog_job_.valid() || download_job_.valid() || !download_handover_.empty()) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "settings_tab") {
     settings_tab_ = std::clamp(std::atoi(arg.c_str()), 0, 3);
     go(Page::settings);
@@ -1844,6 +1897,12 @@ void App::run_script() {
     else if (key == "focus") actual = focus_label_;
     else if (key == "focus_id") actual = ui::focus_id;
     else if (key == "details_tab") actual = details_tab_ == DetailsTab::mods ? "mods" : details_tab_ == DetailsTab::settings ? "settings" : details_tab_ == DetailsTab::advanced ? "advanced" : "overview";
+    else if (key == "catalog_state") actual = catalog_state_text();
+    else if (key == "catalog_entries") actual = std::to_string(catalog_visible().size());
+    else if (key == "catalog_status") { actual.clear(); for (const auto *e : catalog_visible()) actual += (actual.empty() ? "" : ",") + catalog_standing(*e).first; if (actual.empty()) actual = "-"; }
+    else if (key == "mod_offers") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = "-"; if (e != nullptr) { std::string list; for (const auto *o : catalog_offers(*e)) list += (list.empty() ? "" : ",") + o->id; if (!list.empty()) actual = list; } }
+    else if (key == "catalog_pending") actual = !download_handover_.empty() ? "1" : "0";
+    else if (key == "catalog_downloading") actual = download_job_.valid() ? "1" : "0";
     else if (key == "details_scroll") actual = std::to_string(static_cast<int>(std::lround(details_scroll_now_)));
     else if (key == "details_tabs") { actual = details_tabs_text_; }
     else if (key == "primary_action") { const LibraryEntry *e = detail_id_.empty() ? nullptr : catalog_.find_id(detail_id_); actual = e == nullptr ? "-" : details_primary_label(*e, status_of(detail_id_)); }

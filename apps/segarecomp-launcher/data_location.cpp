@@ -362,7 +362,7 @@ void scan_source(MigrationPlan &plan, std::size_t max_files, const std::atomic<b
           } else plan.left_behind.push_back(u8(rel));
         }
       }
-    } else if (name == "games" || name == "zig-cache" || name == "sega-cd-objects" || name == "cover-downloads") {
+    } else if (name == "games" || name == "zig-cache" || name == "sega-cd-objects" || name == "cover-downloads" || name == "catalog-downloads") {
       if (fs::is_symlink(st) || !fs::is_directory(st)) { plan.left_behind.push_back(name); continue; }
       if (name == "games") {
         for (const auto &g : fs::directory_iterator(top.path(), ec)) {
@@ -370,7 +370,7 @@ void scan_source(MigrationPlan &plan, std::size_t max_files, const std::atomic<b
           if (parse_dir_name(u8(g.path().filename())).valid && fs::is_directory(gst) && !fs::is_symlink(gst)) note_regenerable(plan, g.path(), "builds", cancel);
           else plan.left_behind.push_back("games/" + u8(g.path().filename()));
         }
-      } else note_regenerable(plan, top.path(), name == "cover-downloads" ? "downloads" : "compiler_cache", cancel);
+      } else note_regenerable(plan, top.path(), name == "cover-downloads" || name == "catalog-downloads" ? "downloads" : "compiler_cache", cancel);
     } else {
       plan.left_behind.push_back(name);
     }
@@ -1124,8 +1124,8 @@ CleanupPlan plan_old_root_cleanup(const fs::path &bootstrap_file, const DataEnvi
   if (fs::is_directory(S / "games", ec) && !path_is_link(S / "games"))
     for (const auto &g : fs::directory_iterator(S / "games", ec))
       if (parse_dir_name(u8(g.path().filename())).valid && fs::is_directory(g.symlink_status(ec)) && !path_is_link(g.path())) add_cleanup_dir(plan, g.path(), "builds");
-  for (const char *name : {"zig-cache", "sega-cd-objects", "cover-downloads"})
-    if (fs::is_directory(S / name, ec) && !path_is_link(S / name)) add_cleanup_dir(plan, S / name, std::string(name) == "cover-downloads" ? "downloads" : "compiler_cache");
+  for (const char *name : {"zig-cache", "sega-cd-objects", "cover-downloads", "catalog-downloads"})
+    if (fs::is_directory(S / name, ec) && !path_is_link(S / name)) add_cleanup_dir(plan, S / name, std::string(name) == "cover-downloads" || std::string(name) == "catalog-downloads" ? "downloads" : "compiler_cache");
   if (fs::is_directory(S / "library" / "sega-cd", ec) && !path_is_link(S / "library") && !path_is_link(S / "library" / "sega-cd"))
     for (const auto &g : fs::directory_iterator(S / "library" / "sega-cd", ec))
       if (fs::is_directory(g.symlink_status(ec)) && !path_is_link(g.path()))
