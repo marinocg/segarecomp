@@ -210,7 +210,7 @@ jobs:
         run: |
           # SDL3 runtime libraries from vcpkg must be findable by the test binary on Windows (a plain test step, never POST_BUILD).
           for d in "$VCPKG_INSTALLATION_ROOT"/installed/*/bin; do [ -d "$d" ] && export PATH="$d:$PATH"; done
-          selection='^(launcher_(sms_)?policy_test|cartridge_recognition_test|launcher_lock_on_[a-z]*_test|launcher_sega_cd(_flow|_gui)?_test|sega_cd_viewer_sdl_test|mod_luau_executable_test|launcher_mod_variant_test|launcher_mod_set_test|launcher_catalog(_gui)?_test|launcher_patch_gui_test|launcher_mods_gui_test|launcher_data_location(_gui)?_test|packaging_no_game_content_test|launcher_build_cancel(_gui)?_test|launcher_default_mode_test|older_build_test|file_picker_test|launcher_gamepad_journey_[a-z_]*_narrow_test|launcher_parity_gui_[a-z_]*_narrow_test|library_catalog_test|storage_test|launcher_ui_support_test|sv_host_test|sv_vsprite_admission_test|sv_state_test|sv_state_service_test|sms_viewer_states_test|sms_viewer_mod_test|sega_cd_viewer_states_test|sv_viewer_core_test|sv_input_diag_test|launcher_gui_navigation_test|launcher_audio_gui_test|launcher_input_diagnostics_test|viewer_foundation_layout_test|ci_shard_guard_test)$'
+          selection='^(launcher_(sms_)?policy_test|cartridge_recognition_test|launcher_lock_on_[a-z]*_test|launcher_sega_cd(_flow|_gui)?_test|sega_cd_viewer_sdl_test|mod_luau_executable_test|launcher_mod_variant_test|launcher_mod_set_test|launcher_catalog(_gui)?_test|packaging_no_game_content_test|launcher_build_cancel(_gui)?_test|launcher_default_mode_test|older_build_test|file_picker_test|launcher_gamepad_journey_[a-z_]*_narrow_test|launcher_parity_gui_[a-z_]*_narrow_test|library_catalog_test|storage_test|launcher_ui_support_test|sv_host_test|sv_vsprite_admission_test|sv_state_test|sv_state_service_test|sms_viewer_states_test|sms_viewer_mod_test|sega_cd_viewer_states_test|sv_viewer_core_test|sv_input_diag_test|launcher_gui_navigation_test|launcher_audio_gui_test|launcher_input_diagnostics_test|viewer_foundation_layout_test|ci_shard_guard_test)$'
           heavy='^(launcher_sega_cd_gui_test|launcher_parity_gui_journey_narrow_test|launcher_parity_gui_persist_narrow_test|launcher_gui_navigation_test)$'
           case "${{ matrix.part || 'all' }}" in
             all)  ctest --test-dir build/sdl3 -j 4 -R "$selection" --no-tests=error --output-on-failure --timeout 1500 ;;
@@ -252,7 +252,13 @@ jobs:
               [ "$count" = "5" ] || { echo "expected 5 F32 acceptance tests, found $count"; exit 1; }
               ctest --test-dir build/sdl3 -j 2 -R "$f32" --no-tests=error --output-on-failure --timeout 1800 -V | tee f32.log
               grep -q 'tests passed, 0 tests failed out of 5' f32.log || { echo "the five F32 tests did not all pass"; exit 1; }
-              if grep -Eiq '(mod_[a-z0-9_]+_test): skipped' f32.log; then echo "an F32 test skipped itself"; exit 1; fi ;;
+              if grep -Eiq '(mod_[a-z0-9_]+_test): skipped' f32.log; then echo "an F32 test skipped itself"; exit 1; fi
+              # SEG-144-T001: the patch, mods and data-location launcher suites, in this (shortest) Linux part and two at a time: run four at a time with the rest of the selection, the patch and
+              # data-location GUI suites exceeded their 900 s limit on a 4-core runner. Linux only (docs/product/mod-ci-platforms.md). All four must exist, run and pass.
+              gui='^(launcher_patch_gui_test|launcher_mods_gui_test|launcher_data_location_gui_test|launcher_data_location_test)$'
+              ctest --test-dir build/sdl3 -j 2 -R "$gui" --no-tests=error --output-on-failure | tee launcher-gui.log
+              grep -q 'tests passed, 0 tests failed out of 4' launcher-gui.log || { echo "the four launcher patch/mods/data-location tests did not all pass"; exit 1; }
+              if grep -Eq '\*\*\*Skipped|did not run' launcher-gui.log; then echo "a launcher suite did not run"; exit 1; fi ;;
           esac
       - name: Run the modded Sega CD SDL3 viewer smoke test (ADR 0329; it must run, not skip)
         if: runner.os == 'Linux' && matrix.part == 'rest'

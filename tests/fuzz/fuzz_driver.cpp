@@ -28,7 +28,7 @@ struct Rng {   // xorshift64*: the same sequence on every host
 
 constexpr std::uint32_t kInteresting[] = {0, 1, 2, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0xFFFF, 0x10000, 0xFFFFFF, 0x1000000, 0x7FFFFFFF, 0x80000000U, 0xFFFFFFFFU};
 constexpr const char *kTokens[] = {"\"", "\\", "{", "}", "[", "]", "[[", "]]", ",", ":", "=", "#", "\n", "\r\n", "..", "../", "/", "0x", "4294967296", "99999999999999999999", "null", "true",
-                                   "#include ", "<stdio.h>", "?" "?=", "%:", "while true do end", "string.rep(\"x\", 1e9)", "free ", "org ", "@", "+", "-", "*", "\0\0"};
+                                   "#include ", "<stdio.h>", "?\?=", "%:", "while true do end", "string.rep(\"x\", 1e9)", "free ", "org ", "@", "+", "-", "*", "\0\0"};
 
 Bytes mutate(Rng &rng, const std::vector<Bytes> &seeds, std::size_t max_input) {
   Bytes data = seeds[rng.below(seeds.size())];

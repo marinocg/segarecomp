@@ -321,7 +321,8 @@ def stage_journey(r, c, size):
     trace, parts = window(c, size, failed_build, {"FAKE_BUILD_FAIL": "optimized,sega-cd"})
     r.trace(f"{size} failed build", trace)
     for p in PLATFORMS:
-        r.ok(programs[p][0] is not None and sha(programs[p][0].read_bytes()) == programs[p][1], f"{p} {size}: the failed build left the previous program in place")
+        # is_file first: when the first build produced no program, the checks recorded above must still be reported (a crash here would lose them)
+        r.ok(programs[p][0] is not None and programs[p][0].is_file() and sha(programs[p][0].read_bytes()) == programs[p][1], f"{p} {size}: the failed build left the previous program in place")
     # 3. a cancelled build: the Cancel button takes the Build slot, nothing partial is left, the previous program stays
     started = pathlib.Path(f"{hold}.started")
     started.unlink(missing_ok=True)
