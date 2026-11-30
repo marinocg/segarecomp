@@ -1476,10 +1476,12 @@ struct Compiler
             Constant fc = getConstant(expr->args.data[1]);
             Constant wc = getConstant(expr->args.data[2]);
 
-            int fi = fc.type == Constant::Type_Number ? int(fc.valueNumber) : -1;
-            int wi = wc.type == Constant::Type_Number ? int(wc.valueNumber) : -1;
+            // SEGARECOMP local patch (third_party/luau/PIN.txt): upstream converted any constant to int (undefined when out of range) and tested `fi + wi <= 32`, which overflows and then folded an
+            // invalid width into the unchecked fastcall. Convert only constants inside the valid range and compare without adding. (The runtime library has the same overflow: a recorded residual.)
+            int fi = fc.type == Constant::Type_Number && fc.valueNumber >= 0 && fc.valueNumber <= 32 ? int(fc.valueNumber) : -1;
+            int wi = wc.type == Constant::Type_Number && wc.valueNumber >= 0 && wc.valueNumber <= 32 ? int(wc.valueNumber) : -1;
 
-            if (fi >= 0 && wi > 0 && fi + wi <= 32)
+            if (fi >= 0 && wi > 0 && wi <= 32 - fi)
             {
                 int fwp = fi | ((wi - 1) << 5);
                 int32_t cid = bytecode.addConstantNumber(fwp);

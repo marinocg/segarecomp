@@ -19,7 +19,17 @@ Local patches (all in LOCAL_PATCHES.diff):
      patched  sha256: e81646a5d870cb029b7f2aae52acc8aa8c4a9646e4b3e336be2b187c79358ed2
      why here: tostring, string.format("%*") and string interpolation all end in this function, which looks the metamethod up and converts with no script code in between. A host wrapper
      cannot do that: it decides before the first conversion runs, and a __tostring (script code) can then change what a later argument converts to.
-The compiler is unchanged, so the compiler pin and bytecode digests are unchanged. (The host also never marks an environment safe, so the VM's fastcall table is not executed.) The runtime sources ship with the product and every generated program compiles the patched file.
+  2. Compiler/src/Builtins.cpp (SEG-144-T003): a disabled `library.method` builtin stays disabled whatever the script writes; upstream skipped the entry when a GLOBAL named like the method was
+     written, so `create = 1` re-enabled the fastcall of an absent `vector.create`.
+     upstream sha256: eb2f56f3d2f63205465cd1d2e688817481e5765abbf504a3bff677eb4c622f7c
+     patched  sha256: a63543331b288d2d3459a18b0ab60041a6088d259bd4ef70676da0752296169b
+     why here: the VM runs fastcalls without reading the globals (safe environments, as upstream), so this list is part of the library restriction. The alternative without a patch, no safe
+     environment at all, cost performance and changed budget accounting.
+  3. Compiler/src/Compiler.cpp (SEG-144-T003): the constant `bit32.extract` fold converts only in-range constants and compares without adding. Upstream's cast and `fi + wi` are undefined for
+     hostile constants in the compile step. No change for valid scripts.
+     upstream sha256: c199a8282e43c6b87c5eba3c4c7fbea6fc6e1439f56f38ac564f600e792603d0
+     patched  sha256: 123db62cb8367e2a7e17b4dd738153e706792a1248ec70dd96e13f9eb981a1a5
+The compiler pin is unchanged (same release). Compiled output differs from upstream's only for sources that used a disabled builtin or an invalid constant extract. The runtime sources ship with the product and every generated program compiles the patched file.
 Network: none at configure or build time; the sources are in the repository.
 To update: replace the retained directories from the new archive, regenerate SHA256SUMS, re-apply LOCAL_PATCHES.diff (or drop a patch upstream made unnecessary), update the digests here and in
 tests/luau_build_test.py, re-derive the sanitizer exception list in CMakeLists.txt, and re-run the F06 and SEG-144-T003 suites.

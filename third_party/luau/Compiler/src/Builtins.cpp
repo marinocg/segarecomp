@@ -426,7 +426,9 @@ struct BuiltinVisitor : AstVisitor
                     AstName library = names.getWithType(*ptr, dot - *ptr).first;
                     AstName name = names.get(dot + 1);
 
-                    if (library.value && name.value && getGlobalState(globals, name) == Global::Default)
+                    // SEGARECOMP local patch (third_party/luau/PIN.txt): upstream also asked whether a GLOBAL named like the METHOD was unmodified, so a script writing `create = 1` silently re-enabled a
+                    // disabled `vector.create`. A modified LIBRARY global needs no test here: getBuiltin() already yields no builtin for it.
+                    if (library.value && name.value)
                     {
                         Builtin builtin = Builtin{library, name};
 

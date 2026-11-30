@@ -160,7 +160,7 @@ class Vm {
   // A fault disables the mod for the rest of the VM's life (no pcall can clear it); every later load/call fails with the original fault.
   [[nodiscard]] bool disabled() const;
   [[nodiscard]] Fault fault() const;
-  // A watchdog fault depends on host timing: the session is marked non-deterministic and determinism tests must fail on it.
+  // A watchdog or memory fault depends on host timing: the session is marked non-deterministic and determinism tests must fail on it.
   [[nodiscard]] bool nondeterministic() const;
   [[nodiscard]] std::uint64_t memory_in_use() const;
   // A global as "nil" | "boolean:<v>" | "number:<v>" | "string:<v>" | "<type>"; read-only observation for tests and diagnostics (copy-out).

@@ -53,9 +53,8 @@ SourceCompile compile_source(std::string_view path, std::string_view source) {
     out.diagnostic = std::move(*directive);
     return out;
   }
-  // NOT the restriction itself: that is the VM host never marking an environment safe (luau_vm.cpp), which makes every fastcall fall through to the globals. This list only keeps the compiler from
-  // emitting fastcalls for replaced and removed names; it does nothing for a `library.method` entry when the script writes a global named like the method. It is part of the compiled output,
-  // so it is left as it is.
+  // Part of the restriction: a FASTCALL runs the VM's own C builtin without reading the globals, so every builtin the host removes (rawlen, `vector`, `integer`) or replaces (getmetatable,
+  // tostring, math.random) is listed here. The pinned compiler honors every entry whatever the script writes (local patch, third_party/luau/PIN.txt). All other builtins keep their fastcalls.
   static const char *const disabled_builtins[] = {"getmetatable", "tostring", "math.random", "math.randomseed", "rawlen",
 #define SEGARECOMP_ABSENT(lib) lib ".create", lib ".magnitude", lib ".normalize", lib ".cross", lib ".dot", lib ".floor", lib ".ceil", lib ".abs", lib ".sign", lib ".clamp", lib ".min", lib ".max", \
     lib ".lerp", lib ".add", lib ".sub", lib ".mod", lib ".mul", lib ".div", lib ".idiv", lib ".udiv", lib ".rem", lib ".urem", lib ".neg", lib ".band", lib ".bor", lib ".bxor", lib ".bnot", \

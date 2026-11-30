@@ -60,6 +60,7 @@ constexpr Rule kRules[] = {
     {"7-claims", "user documentation promises only what is tested and never calls Luau safe", nullptr},
 };
 
+std::string g_root;   // the repository root (argv[1])
 std::map<std::string, std::pair<unsigned, unsigned>> g_results;   // rule -> (passed, failed)
 std::string g_rule;
 void rule(const char *id) {
@@ -382,6 +383,51 @@ void surface_rules() {
   // A script's own global of a builtin's name wins, exactly as the globals say: nothing runs "underneath" it.
   expect_value("local real = type type = function() return 'mine' end R = type(1)", "string:mine", "calls follow the globals, not a compiler fastcall");
 
+  // Completeness, read from the pinned compiler's OWN table: fastcalls are on, so every name it can turn into a builtin and that the script environment does not have must stay uncallable. A
+  // compiler update that adds a builtin of an absent library fails here until the disabled list (luau_compile.cpp) covers it.
+  {
+    std::ifstream in(g_root + "/third_party/luau/Compiler/src/Builtins.cpp", std::ios::binary);
+    std::string table((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t begin = table.find("static int getBuiltinFunctionId"), end = table.find("struct BuiltinVisitor");
+    check(begin != std::string::npos && end != std::string::npos && begin < end, "the compiler's builtin table is found");
+    std::set<std::pair<std::string, std::string>> known;   // (library or "", name)
+    std::string library;
+    const auto quoted = [](const std::string &line, std::size_t at) {
+      const std::size_t open = line.find('"', at), close = open == std::string::npos ? open : line.find('"', open + 1);
+      return close == std::string::npos ? std::string() : line.substr(open + 1, close - open - 1);
+    };
+    for (std::size_t at = begin; at < end && at != std::string::npos;) {
+      const std::size_t next = table.find('\n', at);
+      const std::string line = table.substr(at, next - at);
+      at = next == std::string::npos ? next : next + 1;
+      if (const std::size_t o = line.find("builtin.object == \""); o != std::string::npos) library = quoted(line, o);
+      for (std::size_t m = line.find("builtin.method == \""); m != std::string::npos; m = line.find("builtin.method == \"", m + 1)) known.insert({library, quoted(line, m)});
+      for (std::size_t g = line.find("isGlobal(\""); g != std::string::npos; g = line.find("isGlobal(\"", g + 1)) known.insert({"", quoted(line, g)});
+    }
+    unsigned absent = 0;
+    for (const auto &[lib, name] : known) {
+      const std::string probe = lib.empty() ? "R = type(" + name + ")" : "R = if type(" + lib + ") == 'table' then type(" + lib + "." + name + ") else 'nil'";
+      const Run present = run(probe);
+      if (!present.compiled || !present.result.ok || present.global() != "string:nil") continue;
+      ++absent;
+      const std::string expression = lib.empty() ? name : lib + "." + name;
+      const std::string source = "local function never() " + name + " = 1 end local x = 1 local r = " + expression + "(x, x, x) R = typeof(r)";
+      const Run called = run(source);
+      check(called.compiled && !called.result.ok && (called.result.message.find("index nil") != std::string::npos || called.result.message.find("call a nil value") != std::string::npos),
+            "an absent builtin has no fastcall: " + expression + " -> " + called.global() + " " + called.result.message);
+    }
+    check(known.size() > 100 && absent >= 10, "the table was read (" + std::to_string(known.size()) + " builtins, " + std::to_string(absent) + " absent)");
+  }
+  // The compiler folds a constant `bit32.extract` into an unchecked fastcall. Upstream converted any constant to int and added field and width: undefined behaviour INSIDE the compile step, which
+  // package source reaches (and which the sanitized runs of this suite and the `luau-source` fuzz target check). Hostile constants compile cleanly, and ordinary invalid ones still raise at run time.
+  for (const char *hostile : {"1, 2147483647", "2147483647, 2147483647", "2147483646, 4294967295", "1e300, 1", "0, 1e300", "0/0, 1", "-1/0, -2147483648"})
+    check(luau::compile_source("scripts/main.luau", std::string("local x = 5 R = bit32.extract(x, ") + hostile + ")").ok, std::string("hostile extract constants compile: ") + hostile);
+  // At run time only in-range numbers are used: an out-of-range one reaches the upstream casts of the run-time fastcall (lbuiltins.cpp), a known, UNSUPPRESSED finding that stops a sanitized
+  // run (docs/testing/input-security.md, open findings).
+  for (const char *invalid : {"0, 33", "32, 1", "-1, 1", "0, 0"})
+    expect_fault(std::string("local x = 5 R = bit32.extract(x, ") + invalid + ")", luau::Fault::error, std::string("invalid constant extract raises: ") + invalid);
+  expect_value("local x = 0xF0 R = bit32.extract(x, 4, 4) + bit32.extract(x, 7, 1) + bit32.extract(x, 0, 32)", "number:256", "valid constant extracts are unchanged");
+
   rule("3-readonly");
   for (const char *attack : {"string.len = nil", "math.pi = 3", "math.random = nil", "string.format = nil", "table.insert = function() end", "bit32.band = nil", "utf8.char = nil", "buffer.create = nil",
                              "rawset(math, 'pi', 3)", "rawset(string, 'x', 1)", "setmetatable(string, {})", "setmetatable(math, {__index = {}})", "table.clear(math)", "table.insert(string, 1)",
@@ -516,6 +562,13 @@ void limit_rules() {
     check(r.vm->close() == 0, "teardown after a bomb is leak free");
   }
   expect_value("R = 1", "number:1", "the host is healthy after the bombs");
+  {
+    // The collector paces itself by host time (upstream), so a memory fault cannot be replay-certified: the session is marked, as for the watchdog.
+    const Run r = run("local t = {} while true do t[#t + 1] = string.rep('x', 10000) .. #t end");
+    check(!r.result.ok && r.result.fault == luau::Fault::memory && r.vm->nondeterministic(), std::string("a memory fault marks the session non-deterministic: ") + luau::fault_name(r.result.fault));
+    const Run clean = run("error('x')");
+    check(!clean.vm->nondeterministic(), "a script error does not");
+  }
   // Independent validation of 03f9d789, P1: at the edge of the quota, work done by the HOST after the protected call (turning a non-string error object into a message, growing the stack while
   // serializing a state) allocated inside the VM with nothing to catch the failure, and ended the whole process. Sweep the quota byte by byte-steps across every host entry point.
   {
@@ -631,6 +684,9 @@ void limit_rules() {
     }
     check(ran >= 1 && ran < 10 && last.fault == luau::Fault::budget, "the per-frame budget stops repeated callbacks of one frame (" + std::to_string(ran) + " ran)");
   }
+
+  // Fastcalls cost no budget unit (as on main): disabling them made every library call a safepoint and faulted honest loops.
+  expect_value("local s = 0 for i = 1, 60000 do s = s + math.floor(i / 3) end R = s", "number:599990000" , "a math-heavy loop fits the callback budget");
 
   rule("4-depth");
   expect_fault("local function f(n) return 1 + f(n + 1) end f(1)", luau::Fault::stack, "deep recursion");
@@ -846,6 +902,7 @@ void trust_rules(const std::string &root) {
 
 int main(int argc, char **argv) {
   if (argc != 2) { std::fprintf(stderr, "usage: luau_adversarial_test <repo-root>\n"); return 2; }
+  g_root = argv[1];
   compiler_rules();
   surface_rules();
   limit_rules();

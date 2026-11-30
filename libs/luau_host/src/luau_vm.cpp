@@ -101,7 +101,8 @@ void set_fault(VmImpl *im, Fault f, std::string message) {
   if (im->fault != Fault::none) return;
   im->fault = f;
   im->fault_message = std::move(message);
-  if (f == Fault::watchdog) im->nondeterministic = true;
+  // Both depend on host time: the watchdog directly, and a memory fault because the pinned collector paces itself by the clock, so near the quota the same run may or may not fault (trust policy).
+  if (f == Fault::watchdog || f == Fault::memory) im->nondeterministic = true;
 }
 
 [[noreturn]] void raise(lua_State *L, const char *text) { luaL_error(L, "%s", text); }
@@ -241,10 +242,9 @@ void open_library(lua_State *L, lua_CFunction open, const char *name) {
   lua_call(L, 1, 0);
 }
 
-// NO environment is marked "safe" (lua_setsafeenv is never called with true). A safe environment lets the VM skip the globals: the compiler's FASTCALL instructions run the VM's own C builtin and
-// imports use values resolved at load time. With it off, every call goes through what the globals actually hold, so a name that is removed or replaced here is removed or replaced for every
-// script, whatever the compiler emitted. (The compiler's disabled-builtin list is NOT that guarantee: for `library.method` entries it does nothing when the script writes a global named like the
-// method.) Scripts lose a speed optimisation; behaviour and the globals are unchanged.
+// The environments are marked "safe", as upstream's own sandbox does: the VM may then run the compiler's FASTCALL builtins and the imports resolved at load time without reading the globals.
+// That is sound only while every builtin the host removed or replaced is in the compiler's disabled list (luau_compile.cpp), which the pinned compiler honors for every spelling since the local
+// patch in third_party/luau/PIN.txt; `luau_adversarial_test` checks the list against the compiler's own table.
 // The stock luaL_sandbox / luaL_sandboxthread live in linit.cpp, which also opens the disallowed libraries and is therefore not compiled (third_party/luau/CMakeLists.txt); these are their
 // equivalents for the libraries this host opens: every library table, the string metatable and the globals table become read-only, and each mod's thread gets its own globals proxying the frozen ones.
 void freeze_globals(lua_State *L) {
@@ -261,6 +261,7 @@ void freeze_globals(lua_State *L) {
     lua_pop(L, 1);
   }
   lua_setreadonly(L, LUA_GLOBALSINDEX, true);
+  lua_setsafeenv(L, LUA_GLOBALSINDEX, true);
 }
 
 void sandbox_thread(lua_State *L) {
@@ -271,6 +272,7 @@ void sandbox_thread(lua_State *L) {
   lua_setreadonly(L, -1, true);
   lua_setmetatable(L, -2);
   lua_replace(L, LUA_GLOBALSINDEX);
+  lua_setsafeenv(L, LUA_GLOBALSINDEX, true);
 }
 
 void install_host(lua_State *L, VmImpl *im);   // defined below with the bindings
