@@ -390,6 +390,10 @@ void App::draw_settings(float full_w, float h) {
   ui::zone_first = ui::ZoneEntry{};
   ImGui::BeginChild("##settings_body", ImVec2(w_outer + ctx_.u(18.0F), std::max(ctx_.u(120.0F), ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y)), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground);   // minus the spacing after the child: the page itself must not overflow
   settings_body_window_ = ImGui::GetCurrentWindow();
+  if (settings_tab_ != settings_body_tab_) {   // the four groups share one scrolling body: a new group starts at its top, whatever the previous one's height was
+    settings_body_tab_ = settings_tab_;
+    ImGui::SetScrollY(0.0F);
+  }
   if (const char *shot_scroll = SDL_getenv("SEGARECOMP_SHOT_SCROLL")) ImGui::SetScrollY(std::string(shot_scroll) == "middle" ? ImGui::GetScrollMaxY() * 0.5F : ImGui::GetScrollMaxY());  // review aid, never a persisted preference
   dl = ImGui::GetWindowDrawList();
   ImVec2 sec_origin(0, 0);

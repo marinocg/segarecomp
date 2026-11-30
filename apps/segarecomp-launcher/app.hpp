@@ -332,6 +332,7 @@ private:
   ui::ZoneEntry storage_header_, storage_first_row_, storage_last_row_, storage_after_;  // Storage: header checkbox, first/last row checkbox, first action button
   ImGuiWindow *settings_body_window_ = nullptr;
   bool settings_narrow_ = false;
+  int settings_body_tab_ = -1;                    // the Settings group the body's scroll position belongs to
   ImGuiID left_pending_id_ = 0;                  // nav id when Left was pressed in the page; unchanged next frame means ImGui found nothing to the left
   bool left_pending_ = false;
   // SEG-069-T004: a sheet (modal or picker) returns keyboard/gamepad focus to the control that opened it.
