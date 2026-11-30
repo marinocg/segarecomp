@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 
 namespace segarecomp::luau {
 
@@ -45,9 +46,41 @@ std::optional<Diagnostic> compile_directive(std::string_view path, std::string_v
   }
   return std::nullopt;
 }
+
+// The scripts of one mod share ONE environment, but the compiler sees one script at a time: it would run a fastcall or a specialised `ipairs`/`pairs` loop in script B although script A
+// assigns `math`, `type` or `ipairs`. So every global that any script of the mod assigns is passed to the compiler as mutable. These are the three statement forms of the compiler's own value
+// tracker (ValueTracking.cpp); there is no other way to write the environment (no `_G`, `getfenv` or `setfenv`). A script's own assignments take precedence in the compiler, so a
+// single-script mod compiles to the same bytes with or without the list.
+struct AssignedGlobals : Luau::AstVisitor {
+  std::set<std::string> names;
+  void add(const Luau::AstExpr *target) {
+    if (const auto *global = const_cast<Luau::AstExpr *>(target)->as<Luau::AstExprGlobal>()) names.insert(global->name.value);
+  }
+  bool visit(Luau::AstStatAssign *node) override {
+    for (std::size_t i = 0; i < node->vars.size; ++i) add(node->vars.data[i]);
+    return true;
+  }
+  bool visit(Luau::AstStatCompoundAssign *node) override {
+    add(node->var);
+    return true;
+  }
+  bool visit(Luau::AstStatFunction *node) override {
+    add(node->name);
+    return true;
+  }
+};
+void assigned_globals(std::string_view source, std::set<std::string> &out) {
+  Luau::Allocator allocator;
+  Luau::AstNameTable names(allocator);
+  const Luau::ParseResult parsed = Luau::Parser::parse(source.data(), source.size(), names, allocator);
+  if (parsed.root == nullptr) return;   // the compile of this script reports the error
+  AssignedGlobals globals;
+  parsed.root->visit(&globals);
+  out.insert(globals.names.begin(), globals.names.end());
+}
 }  // namespace
 
-SourceCompile compile_source(std::string_view path, std::string_view source) {
+SourceCompile compile_source(std::string_view path, std::string_view source, const std::set<std::string> &shared_globals) {
   SourceCompile out;
   if (std::optional<Diagnostic> directive = compile_directive(path, source)) {
     out.diagnostic = std::move(*directive);
@@ -63,8 +96,12 @@ SourceCompile compile_source(std::string_view path, std::string_view source) {
       SEGARECOMP_ABSENT("vector"), SEGARECOMP_ABSENT("integer"),
 #undef SEGARECOMP_ABSENT
       nullptr};
+  std::vector<const char *> mutable_globals;
+  for (const std::string &name : shared_globals) mutable_globals.push_back(name.c_str());
+  mutable_globals.push_back(nullptr);
   lua_CompileOptions options{};
   options.disabledBuiltins = disabled_builtins;
+  options.mutableGlobals = mutable_globals.data();
   options.optimizationLevel = 1;
   options.debugLevel = 0;
   options.typeInfoLevel = 0;
@@ -108,6 +145,11 @@ CompileResult compile_mod(const mod::Package &package) {
   const auto started = std::chrono::steady_clock::now();
   std::vector<CompiledScript> scripts;
   std::size_t total = 0;
+  std::set<std::string> shared_globals;
+  for (const mod::Payload &p : package.manifest.payloads) {
+    const auto it = package.files.find(p.path);
+    if (p.kind == "luau-source" && it != package.files.end()) assigned_globals({reinterpret_cast<const char *>(it->second.data()), it->second.size()}, shared_globals);
+  }
   for (const mod::Payload &p : package.manifest.payloads) {
     if (p.kind != "luau-source") continue;
     const auto it = package.files.find(p.path);
@@ -116,7 +158,7 @@ CompileResult compile_mod(const mod::Package &package) {
       return r;
     }
     const std::string_view source(reinterpret_cast<const char *>(it->second.data()), it->second.size());
-    SourceCompile c = compile_source(p.path, source);
+    SourceCompile c = compile_source(p.path, source, shared_globals);
     if (!c.ok) {
       r.rejection = {"E_LUAU_SYNTAX", c.diagnostic.text()};
       r.diagnostic = c.diagnostic;

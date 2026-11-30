@@ -63,6 +63,7 @@ struct PackageInfo {
   unsigned native_abi = 0, native_caps = 0;         // the ABI version it was written for and the host capabilities it requires (kCap* mask)
   std::string author, license;                      // manifest metadata shown before the user approves the code
   std::vector<std::string> requires_capabilities;
+  std::vector<std::string> optional_capabilities;   // schema 3: granted too where the platform supports them
   // Optional typed presentation defaults (closed value sets, validated by the parser): applied by the viewer only while this verified Patched variant runs, as a default
   // the user can change. They are never provenance: a patch that prefers Level 3 does not make any frame authored.
   std::string default_widescreen, default_side_style;   // "" = not stated

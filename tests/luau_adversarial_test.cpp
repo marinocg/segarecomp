@@ -39,6 +39,7 @@ constexpr Rule kRules[] = {
     {"3-whitelist", "only the named base functions and library members exist", nullptr},
     {"3-disallowed", "disallowed names are unreachable, including through compiler fastcalls", nullptr},
     {"3-readonly", "libraries and the host table are read-only; the string metatable is unreachable", nullptr},
+    {"3-shared-environment", "the scripts of one mod see each other's current globals and overrides, and loading runs no script code through imports", nullptr},
     {"3-random", "math.random is seeded from identity, frame and callback index; no host RNG or clock", nullptr},
     {"3-address", "no host address is observable, so no run depends on one", nullptr},
     {"3-faults", "a fault disables the mod and pcall cannot clear it", nullptr},
@@ -188,6 +189,31 @@ void expect_callback_fault(const std::string &body, const char *name, luau::Faul
         what + ": got " + std::string(luau::fault_name(c.result.fault)) + " " + c.result.message);
 }
 
+// A mod of several scripts shares one environment. Its scripts load in path order, then `frame_begin` and `frame_end` run for two frames; `R` is what the last reader stored.
+std::string multi_script(const std::map<std::string, std::string> &scripts) {
+  const mod::Package p = package_of(scripts);
+  if (!p.ok) return "package " + p.rejection.code;
+  const luau::CompileResult c = luau::compile_mod(p);
+  if (!c.ok) return "compile " + c.rejection.message;
+  luau::HostConfig host;
+  host.capabilities = kAllCapabilities;
+  auto vm = luau::Vm::create(p.identity, deterministic_limits(), host);
+  const luau::CallResult loaded = vm->load(c.compiled);
+  if (!loaded.ok) return "load " + loaded.message;
+  Fake fake;
+  const luau::HostServices s = services(fake);
+  for (unsigned frame = 1; frame <= 2; ++frame)
+    for (const char *name : {"frame_begin", "frame_end"}) {
+      luau::FrameInput in;
+      in.number = frame;
+      in.services = &s;
+      luau::Output out;
+      const luau::CallResult r = vm->run_callback(name, in, frame, out);
+      if (!r.ok) return "callback " + r.message;
+    }
+  return vm->describe_global("R");
+}
+
 // ---------------------------------------------------------------- section 2: the compiler boundary
 void compiler_rules() {
   rule("2.1");
@@ -288,6 +314,10 @@ void compiler_rules() {
     const std::map<std::string, std::string> scripts{{"scripts/b.luau", "x = `{1}`"}, {"scripts/a.luau", "local t = {} for i = 1, 3 do t[i] = i end"}};
     const luau::CompileResult a = luau::compile_mod(package_of(scripts)), b = luau::compile_mod(package_of(scripts));
     check(a.ok && b.ok && a.compiled.digest() == b.compiled.digest() && a.compiled.serialize() == b.compiled.serialize(), "equal packages compile to equal bytes");
+    // The list of globals assigned across a mod's scripts changes nothing for a mod with one script: its own assignments already tell the compiler.
+    const std::string one = "total = 0 math = math function add(v) total += math.floor(v) for _, x in ipairs({ v }) do total += x end end";
+    const luau::CompileResult single = luau::compile_mod(package_of({{"scripts/main.luau", one}}));
+    check(single.ok && single.compiled.scripts()[0].bytecode == luau::compile_source("scripts/main.luau", one).bytecode, "a single-script mod's bytes do not depend on the shared-global list");
   }
 }
 
@@ -550,6 +580,62 @@ void surface_rules() {
 
 // ---------------------------------------------------------------- section 4: limits
 void limit_rules() {
+  rule("4-memory");
+  {
+    // A restore that hits the quota is a `state` fault (the restore contract) AND marks the session non-deterministic like any memory fault.
+    const mod::Package p = package_of({{"scripts/main.luau", "kept = nil function load(v) kept = v end function save() local t = {} for i = 1, 1500 do t[i] = 'entry ' .. i end return t end"}});
+    const luau::CompileResult c = luau::compile_mod(p);
+    auto source = luau::Vm::create(p.identity, deterministic_limits());
+    (void)source->load(c.compiled);
+    const luau::StateResult saved = source->save_state();
+    unsigned hit = 0, unmarked = 0;
+    for (std::uint64_t quota = 24U << 10U; quota <= (512U << 10U); quota += 512) {
+      luau::Limits l = deterministic_limits();
+      l.memory_bytes = quota;
+      auto vm = luau::Vm::create(p.identity, l);
+      if (!vm || !vm->load(c.compiled).ok) continue;
+      const luau::CallResult r = vm->load_state(saved.blob);
+      if (r.ok || r.message.find("memory") == std::string::npos) continue;
+      ++hit;
+      unmarked += vm->nondeterministic() ? 0U : 1U;
+    }
+    check(saved.ok && hit != 0 && unmarked == 0, "every restore that hits the quota is marked non-deterministic: hit " + std::to_string(hit) + " unmarked " + std::to_string(unmarked));
+  }
+  rule("3-shared-environment");
+  {
+    // Independent validation of 7d14dae (blocker): imports cached at load time and per-script compiler assumptions gave other scripts STALE values. Both load orders are covered by the names.
+    const auto expect = [](const std::map<std::string, std::string> &scripts, const std::string &value, const std::string &what) {
+      const std::string got = multi_script(scripts);
+      check(got == value, what + ": got " + got);
+    };
+    expect({{"scripts/a.luau", "phase = 'boot' score = 0 function frame_begin(f) phase = 'frame' .. f score += 1 end"},
+            {"scripts/b.luau", "function frame_end(f) R = phase .. ' ' .. score end"}}, "string:frame2 2", "a rebound global is read live by another script");
+    expect({{"scripts/a.luau", "state = { hp = 100 } function frame_begin(f) state.hp -= 1 end"},
+            {"scripts/b.luau", "function frame_end(f) local t = state R = state.hp .. ' ' .. t.hp end"}}, "string:98 98", "a table changed in place is read live");
+    expect({{"scripts/a.luau", "config = { speed = { v = 1 } } function frame_begin(f) config = { speed = { v = 10 * f } } end"},
+            {"scripts/b.luau", "function frame_end(f) R = config.speed.v end"}}, "number:20", "a replaced nested table is read live");
+    // A script's own global that has a builtin's name wins in EVERY script, whether the writer loads before or after the user, also for the loop forms the compiler specialises.
+    const std::string writer = "math = { floor = function() return 42 end } type = function() return 'mine' end "
+                               "ipairs = function(t) local done = false return function() if not done then done = true return 1, 'override' end end, t, 0 end "
+                               "pairs = ipairs";
+    const std::string user = "local m = math function frame_end(f) local seen = '' for _, v in ipairs({ 'a', 'b' }) do seen ..= v end for _, v in pairs({ 'c' }) do seen ..= v end "
+                             "R = math.floor(1.5) .. ' ' .. m.floor(1.5) .. ' ' .. type(1) .. ' ' .. seen end";
+    expect({{"scripts/a.luau", writer}, {"scripts/b.luau", user}}, "string:42 42 mine overrideoverride", "an earlier script's override applies");
+    // Here the local `m` was bound before the writer ran, so it correctly still holds the stock library.
+    expect({{"scripts/a.luau", user}, {"scripts/b.luau", writer}}, "string:42 1 mine overrideoverride", "a later script's override applies");
+    expect({{"scripts/a.luau", "function frame_begin(f) if f == 2 then function type() return 'late' end end end"},
+            {"scripts/b.luau", "function frame_end(f) R = type(1) end"}}, "string:late", "an override made inside a callback applies in another script");
+    // A second load into the same VM is a second chunk in the same environment: it reads the current values too.
+    {
+      const mod::Package p = package_of({{"scripts/main.luau", "total = (total_seen and total_seen.n or 0) total_seen = total_seen or { n = 0 } total_seen.n += 1 R = total_seen.n"}});
+      const luau::CompileResult c = luau::compile_mod(p);
+      auto vm = luau::Vm::create(p.identity, deterministic_limits());
+      check(vm->load(c.compiled).ok && vm->load(c.compiled).ok && vm->describe_global("R") == "number:2", "a repeated load sees current values: " + vm->describe_global("R"));
+    }
+    // Loading runs no script code through cached imports (upstream resolved them at load time, outside the instruction budget).
+    expect({{"scripts/a.luau", "calls = 0 trap = setmetatable({}, { __index = function() calls += 1 return nil end })"},
+            {"scripts/b.luau", "local function never() return trap.missing.deeper end function frame_end(f) R = calls end"}}, "number:0", "load runs no __index of dead code");
+  }
   rule("4-memory");
   for (const char *bomb : {"R = string.rep('a', 1e9)", "local x = buffer.create(1e9)", "local t = {} while true do t[#t + 1] = {} end", "local s = 'a' while true do s = s .. s end",
                            "local t = table.create(60000, string.rep('x', 60000)) R = table.concat(t)", "local t = {} for i = 1, 1e9 do t[i] = tostring(i) .. string.rep('y', 200) end",

@@ -91,7 +91,10 @@ void App::patch_chosen(const std::string &id, const std::string &path) {
     for (const std::string &name : preview.info.requires_capabilities) caps += (caps.empty() ? "" : ", ") + name;
     modal_.lines.push_back("Scripts: this mod includes Luau scripts" + (preview.info.author.empty() ? std::string() : " by " + preview.info.author) +
                            " that run while you play. They are given no file, network, process or environment functions, but the script engine is restricted, not a security boundary. Install this mod only if you trust its source.");
-    modal_.lines.push_back("Can use: " + (caps.empty() ? std::string("nothing stated") : caps) + ". Package identity " + short_hash(preview.info.identity) + ".");
+    std::string optional;
+    for (const std::string &name : preview.info.optional_capabilities) optional += (optional.empty() ? "" : ", ") + name;
+    modal_.lines.push_back("Can use: " + (caps.empty() ? std::string("nothing required") : caps) + (optional.empty() ? std::string() : "; also, where available: " + optional) +
+                           ". Package identity " + short_hash(preview.info.identity) + ".");
   } else {
     modal_.lines.push_back("Package identity " + short_hash(preview.info.identity) + ". This package carries no executable code.");
   }

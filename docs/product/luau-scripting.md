@@ -25,6 +25,8 @@ The complete list is [`api.json`](luau/api.json); the type declarations are [`se
 
 Compile rule: `--!optimize`, `--!native` and the `@native` attribute are refused (`--!strict` and other lint directives are fine).
 
+**Several scripts in one mod** share one environment and see each other's current globals. In such a mod each use of a global, `sega.mem.read` included, is looked up when it runs; in a hot loop, bind it once (`local read = sega.mem.read`).
+
 **What to expect.** Luau is for **trusted** mods: it is restricted, and it is **not a security boundary** ([trust policy](../architecture/luau-trust-policy.md), section 0). Install only mods you trust. The instruction budget, memory quota and watchdog are practical limits: one long library call is not interrupted and can stall the game. For replays and save states to be reliable, keep your state in `save()`, do not rely on weak tables or on the order of `pairs` over non-number, non-string keys, and stay well below the memory quota; a `memory` or `watchdog` fault marks the session non-deterministic.
 
 Rules: integers only (a fraction, NaN, infinity or negative size is a `range` fault); coordinates are clamped to the overlay and reported as notes; at most 64 overlay requests per callback; a binding outside its phase is a `phase` fault. Values cross by copy; nothing aliases host memory. There is no guest-memory access, input, clock, file, network or randomness other than the deterministic `math.random`.

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -77,7 +78,8 @@ struct SourceCompile {
   Diagnostic diagnostic;
   std::vector<std::uint8_t> bytecode;
 };
-[[nodiscard]] SourceCompile compile_source(std::string_view path, std::string_view source);
+// `shared_globals`: the globals that any script of the same mod assigns (compile_mod collects them); the compiler then assumes nothing about them.
+[[nodiscard]] SourceCompile compile_source(std::string_view path, std::string_view source, const std::set<std::string> &shared_globals = {});
 // Accepts previously stored compiled bytes ONLY if they are exactly what compile_mod produced for `package`: well-formed, the same package identity, one entry per luau-source payload with the payload's
 // source digest, every bytecode digest recomputed, and the overall digest equal to `expected_digest` (the value recorded at build time, held outside the artifact). Anything else is E_LUAU_COMPILED_MISMATCH.
 [[nodiscard]] CompileResult verify_compiled(const mod::Package &package, std::span<const std::uint8_t> stored, std::string_view expected_digest);
