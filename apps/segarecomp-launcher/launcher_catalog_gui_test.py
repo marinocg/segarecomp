@@ -181,6 +181,10 @@ def main():
             if status == "unsupported_format":
                 script += ["catalog_open game", "catalog_download 0", "frames 6"] + expect(catalog_downloading=0, modal=0)
             run(label, script)
+        # ... and "unconfirmed" never hides that the publisher replaced the version
+        replaced = [dict(entries[0], capabilities=entries[0]["capabilities"] + ["present.transform"], superseded_by=entries[1]["id"] + "@" + entries[1]["version"]), entries[1]]
+        (server / "index.json").write_text(json.dumps({"catalog_format": 2, "packages": replaced}))
+        run("superseded and unconfirmed", OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status="superseded", mod_offers="-"))
         (server / "index.json").write_text(keep)
         run("restore the catalog", OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status="not_installed"))
 

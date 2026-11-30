@@ -79,7 +79,8 @@ Standing standing_in(const remote::Entry &entry, const LibraryEntry &game) {
 
 std::string standing_code(const Standing &s) {
   if (s.game == nullptr) return "no_match";
-  if (s.match == remote::Match::unconfirmed && s.state == remote::State::installed) return remote::state_code(s.state);
+  // "unconfirmed" never hides an update, rollback, supersession or installed state: it is the status of a plain new offer, and is added to every other one.
+  if (s.match == remote::Match::unconfirmed) return s.state == remote::State::not_installed ? remote::match_code(s.match) : remote::state_code(s.state);
   if (s.match != remote::Match::compatible) return remote::match_code(s.match);
   return remote::state_code(s.state);
 }
@@ -208,7 +209,9 @@ void App::poll_catalog() {
   if (ready(catalog_job_)) {
     remote::CatalogFetch result = catalog_job_.get();
     if (catalog_progress_.cancel.load()) {
-      trace("catalog=refresh_cancelled");   // also a result that completed before the cancel (or before off and on again): the screen keeps the saved copy
+      trace("catalog=refresh_cancelled");   // also a result that completed before the cancel (or before off and on again): it is not applied
+      online_loaded_ = false;
+      load_saved_catalog();                 // the screen shows exactly the saved copy there is now
     } else if (settings_.online_catalog) {
       online_ = std::move(result);
       online_loaded_ = true;
@@ -309,7 +312,7 @@ void App::draw_catalog(float w, float h) {
   load_saved_catalog();   // e.g. turned on again after a cancelled transfer finished
   ImGui::SameLine(0.0F, ctx_.u(8.0F));
   const std::string block = catalog_block();
-  const bool busy = catalog_job_.valid() || download_job_.valid();
+  const bool busy = catalog_job_.valid() || download_job_.valid() || !download_handover_.empty();
   if (button(ctx_, "cat_refresh", online_.catalog.ok ? "Refresh catalog" : "Get catalog", ImVec2(ctx_.u(170.0F), bh), online_.catalog.ok ? Style::secondary : Style::primary, block.empty() && !busy)) catalog_refresh();
   if (catalog_job_.valid()) {
     ImGui::SameLine(0.0F, ctx_.u(8.0F));
@@ -366,6 +369,8 @@ void App::draw_catalog(float w, float h) {
     else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis games only."; tone = col::warn; }
     else { status = "Matches " + mine + ", but it also needs a BIOS that is not available."; tone = col::warn; }
     line(tone, status, 12.0F);
+    if (game != nullptr && code != "installed" && code != "compatibility_unconfirmed" && remote::match_entry(*e, remote::local_image(*game)) == remote::Match::unconfirmed)
+      line(col::warn, "Compatibility is not confirmed. " + unconfirmed_text(*e), 12.0F);
     if (e->executable_code) line(col::warn, "Executable code: contains C source that runs with the full permissions of your user account (not sandboxed). A matching hash proves the file, not that the code is safe. You approve each exact package before it is installed.");
     else line(col::text2, "Data only: changes game data, no executable code.");
     line(col::text2, "What it does: " + e->supported_scope);

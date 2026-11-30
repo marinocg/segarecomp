@@ -929,7 +929,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     if (settings_.online_catalog) {   // the saved copy feeds the list below; only this press (or the catalog page's) asks the network for a newer one
       load_saved_catalog();
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
-      if (button(ctx_, "mods_catalog_refresh", catalog_job_.valid() ? "Refreshing..." : "Refresh catalog", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::ghost, catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid())) catalog_refresh();
+      if (button(ctx_, "mods_catalog_refresh", catalog_job_.valid() ? "Refreshing..." : "Refresh catalog", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::ghost, catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty())) catalog_refresh();
     }
     y = ImGui::GetCursorScreenPos().y + ctx_.u(8.0F);
     if (selected != nullptr && needs_prep && selectable_mod) {
@@ -989,9 +989,10 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         if (!unconfirmed.empty() && !downloading) {   // never advertised as plainly installable
           std::string names;
           for (const auto &c : unconfirmed) names += (names.empty() ? "" : ", ") + c;
-          status_label = "Compatibility not confirmed - not installed";
+          status_label = update ? "Update available - compatibility not confirmed" : "Compatibility not confirmed - not installed";
           tone = ModTone::warn;
-          reason = "The catalog lists " + names + ", which this release does not provide to a mod. It installs only if the package declares that optional; the downloaded package is checked first.";
+          reason = (update ? std::string("Installs beside your older version, with its own approval and its own saves. ") : std::string()) + "The catalog lists " + names +
+                   ", which this release does not provide to a mod. It installs only if the package declares that optional; the downloaded package is checked first.";
         }
         if (const auto note = catalog_notes_.find(o.package_identity); note != catalog_notes_.end() && !downloading) { reason = note->second; tone = ModTone::err; }
         else if (update && unconfirmed.empty()) reason = "Installs beside your older version, with its own approval and its own saves.";
