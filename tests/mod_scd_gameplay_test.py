@@ -146,6 +146,7 @@ for kind, source in (("luau", "gameplay"), ("native", "gameplay-native")):
     cli.check((tmp / "lib/mods" / (doc["package_identity"] + ".segapatch")).read_bytes() == packed.read_bytes(), f"{kind}: the installed package is the verified bytes")
     tested = ok(f"test {kind}", "mod", "test", project, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", str(ROOT / "platforms") + "/")
     cli.check([(s["name"], s["passed"]) for s in tested.get("scenarios", [])] == [("run-while-c-held", True), ("walk-without-c", True)], f"{kind}: the hand-derived scenarios pass, checkpoint included: {tested}")
+    cli.check(all(s["observed"].get("nondeterministic") is False for s in tested.get("scenarios", [])), f"{kind}: mod test reports the non-determinism marker: {tested}")
     packages[kind] = (project, packed, doc["package_identity"])
     cli.check((checked["package_identity"], checked["content_digest"]) == PINNED[kind], f"{kind}: pinned identity: {checked['package_identity']} {checked['content_digest']}")
 
@@ -166,6 +167,33 @@ refused("install against another disc", "E_DISC_IDENTITY", "mod", "install", pac
 refused("a cartridge-style install of a disc package", "E_SOURCE_PLATFORM", "mod", "install", packages["luau"][1], "--rom", CUE, "--library", tmp / "lib2")
 refused("`mod apply` would silently drop the runtime mod", "E_DISC_RUNTIME_PAYLOAD", "mod", "apply", packages["luau"][0], "--cue", CUE, "--out", tmp / "o-apply")
 cli.check(not (tmp / "o-apply").exists() and not (tmp / "lib2/mods").exists(), "the refusals write nothing")
+
+# SEG-144-T007: a `load` that exhausts the VM memory quota ONLY in a fresh program (no guest frame has run: restore itself calls save() first, so "never saved" would not tell), so the checkpoint's own
+# round trip passes and a later restore is refused by a host-time-dependent fault
+HOG_ON_FRESH_LOAD = """
+local ran_a_frame = false
+local inner_post_input, inner_load = post_input, load
+function post_input(frame) ran_a_frame = true return inner_post_input(frame) end
+function load(s)
+  if not ran_a_frame then local keep = {} for i = 1, 4096 do keep[i] = buffer.create(1048576) end end
+  inner_load(s)
+end
+"""
+# `mod test` resumes a checkpoint in a FRESH process: the hog's restore is refused there, and the scenario carries the marker of that second run
+hog = example("hog", script=(EXAMPLES / "gameplay/scripts/main.luau").read_text() + HOG_ON_FRESH_LOAD)
+rc, doc, _ = invoke("mod", "test", hog, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", ROOT / "platforms")
+resumed_scenarios = [s for s in (doc or {}).get("scenarios", []) if not s["passed"]]
+cli.check(rc == 1 and resumed_scenarios and all(s["first_divergence"].get("class") == "E_MOD_REFUSED" and s["observed"].get("nondeterministic") is True for s in resumed_scenarios),
+          f"a checkpoint resume refused by a memory fault is marked non-deterministic: {doc}")
+
+# a memory-faulted run that the instruction budget ends before its frames: still a failure (E_RUN_INCOMPLETE), and the marker is read before that refusal
+greedy = example("greedy", script='local keep = {}\nfunction input(frame) end\nfunction render(frame) end\nfunction save() return {} end\nfunction load(s) end\n'
+                 'function post_input(frame) if frame == 30 then for i = 1, 4096 do keep[i] = buffer.create(1048576) end end end\n')
+(greedy / "tests.toml").write_text('[[scenario]]\nname = "greedy-incomplete"\nframes = 64\nbudget = 800000\ntimeout = 120\n', newline="\n")
+rc, doc, _ = invoke("mod", "test", greedy, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", ROOT / "platforms")
+scenario = ((doc or {}).get("scenarios") or [{}])[0]
+cli.check(rc == 1 and scenario.get("passed") is False and scenario.get("first_divergence", {}).get("class") == "E_RUN_INCOMPLETE" and scenario.get("observed", {}).get("nondeterministic") is True,
+          f"an incomplete, memory-faulted Sega CD run is a failure that carries the marker: {doc}")
 
 # ---------------------------------------------------------------- the programs
 luau, ldoc = disc_build("luau", packages["luau"][1])
@@ -246,6 +274,7 @@ damaged.write_bytes(bytes(blob))
 for label, build, file, expected in (("a damaged state", luau, damaged, "E_STATE_REFUSED"), ("another package's state (same patched disc)", native, state, "E_STATE_MOD_MISMATCH")):
     r = run(build, (*OBSERVE, "--mod-state-load", file), tag="refused")
     cli.check(r["rc"] == 30 and r["refusal"] == expected and not r["report"], f"{label} is refused before the guest runs: {r['rc']} {r['refusal']}")
+    cli.check(r["lines"]["MOD_REFUSED"][-1].get("nondeterministic") is False, f"{label}: the refusal is deterministic: {r['lines']['MOD_REFUSED']}")
 
 # ---- a mod that only logs changes nothing in the guest ----
 QUIET = "function frame_end(frame) if frame == 3 then sega.log(\"quiet\") end end\n"

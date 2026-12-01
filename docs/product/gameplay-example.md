@@ -40,7 +40,7 @@ A project file that is never packed (and so never part of the package identity).
 
 CI checks, in a real generated-native program of the fixture: the pinned deterministic package (identity, content digest, bytes, bytecode digest) and its install class; the hand-derived gameplay effect and the independently derived final state; **replay** (the same recorded input reproduces frame digests, RAM, witness and HUD hash); **save/restore** (a state saved mid-run and loaded into a *fresh* program ends identically; corrupted and foreign states are refused); the HUD overlay request; failure isolation (an out-of-range write faults only the mod and the guest ends in the Vanilla state) and every refusal class.
 
-It does **not** show the mod in the played viewer window yet: the SDL3 viewer program keeps the HUD-only seam, so a package that needs memory or input capabilities is refused there (`E_LIVE_CAPABILITY`). The HUD is hashed and listed in the run summary but not composited into the captured VDP frames. Function hooks and native ABI 2 providers are not linked into built programs. See ADR 0300.
+This headless test does **not** show the mod in a played window, and the HUD is hashed and listed in the run summary but not composited into the captured VDP frames. The played viewer program is covered by the next section.
 
 ## Played in the viewer, and the native twin (ADR 0305)
 

@@ -117,6 +117,8 @@ GenesisFrameCaptureResult genesis_frame_capture_run(GenesisRuntime *runtime, Gen
 struct GenesisSessionDigest;
 void genesis_frame_capture_set_session_digest(const struct GenesisSessionDigest *digest);
 int genesis_frame_capture_requested(void);
+/* 1 in a program that links a scheduled mod: its mod is started, driven and reported ONLY by the frame-capture run (frame_capture.c built with -DSEGARECOMP_CAPTURE_MOD). */
+int genesis_frame_capture_drives_mod(void);
 
 /* The environment-driven entry used by every generated-main hook: parses SEGARECOMP_CAPTURE_DIR / _FIRST / _COUNT / _STRIDE /
    _SLICE and the optional SEGARECOMP_PAD_SCRIPT ("<frame>:<player>:<mask>[,...]", mask decimal or 0x-hex), runs

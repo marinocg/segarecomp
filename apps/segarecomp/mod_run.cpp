@@ -220,6 +220,14 @@ std::optional<Refusal> build_program(const RunOptions &o, const fs::path &image,
   return std::nullopt;
 }
 
+// SEG-144-T007: whether the program said a watchdog or memory fault was seen, on its refusal line or its run summary. Every run reader takes it as soon as it has the log, BEFORE any early return
+// (an exit status, an incomplete run): it is diagnostic information about a failure and never changes the verdict.
+bool marked_nondeterministic(const std::string &log) {
+  for (const char *tag : {"MOD_REFUSED", "MOD_SUMMARY"})
+    if (const auto line = line_with(log, tag); line && line->find("\"nondeterministic\":true") != std::string::npos) return true;
+  return false;
+}
+
 struct RunSpec {
   std::uint64_t frames, budget;
   unsigned timeout;
@@ -254,7 +262,10 @@ std::optional<Refusal> run_program(const fs::path &out, const RunSpec &spec, con
   if (rc == kProcessTimedOut) return Refusal{"E_RUN_TIMEOUT", "the program run exceeded its " + std::to_string(spec.timeout) + " second timeout"};
   std::ifstream in(log, std::ios::binary);
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (const auto refused = line_with(text, "MOD_REFUSED")) return Refusal{"E_MOD_REFUSED", "the program refused the mod: " + str_field(*refused, "class")};
+  obs.mod.nondeterministic = marked_nondeterministic(text);
+  if (const auto refused = line_with(text, "MOD_REFUSED")) {
+    return Refusal{"E_MOD_REFUSED", "the program refused the mod: " + str_field(*refused, "class")};
+  }
   // Exit semantics of the capture seam (frame_capture.c): a completed window or an exhausted allowance returns the runner's resource-limit transfer (exit 1), a typed guest stop or guest completion
   // exits 0; 3 (malformed option), 4 (I/O), 5 (mod refused) and anything from a signal (128+) are failures, whatever the program printed before.
   if (rc != 0 && rc != 1) return Refusal{"E_RUN_FAILED", "the program exited with status " + std::to_string(rc) + " (expected 0 or 1)"};
@@ -575,7 +586,10 @@ std::optional<Refusal> run_sms_program(const fs::path &out, const RunSpec &spec,
   if (rc == kProcessTimedOut) return Refusal{"E_RUN_TIMEOUT", "the program run exceeded its " + std::to_string(spec.timeout) + " second timeout"};
   std::ifstream in(log, std::ios::binary);
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (const auto refused = line_with(text, "MOD_REFUSED")) return Refusal{"E_MOD_REFUSED", "the program refused the mod: " + str_field(*refused, "class")};
+  obs.mod.nondeterministic = marked_nondeterministic(text);
+  if (const auto refused = line_with(text, "MOD_REFUSED")) {
+    return Refusal{"E_MOD_REFUSED", "the program refused the mod: " + str_field(*refused, "class")};
+  }
   if (rc == 2) return Refusal{"E_RUN_INCOMPLETE", "the cycle budget ran out before the requested frames (raise the budget or lower frames)"};
   if (rc != 0) return Refusal{"E_RUN_FAILED", "the program exited with status " + std::to_string(rc)};
   const auto artifact_sha = [&](const char *name, std::string &out_sha) {
@@ -824,7 +838,7 @@ struct ScdRun {
   std::string state, work_ram, fault;
   std::vector<std::string> ram_frames;
   std::uint64_t frames = 0;
-  bool faulted = false, checkpoint_ok = false, loaded_ok = false;
+  bool faulted = false, checkpoint_ok = false, loaded_ok = false, nondeterministic = false;
 };
 
 std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &disc_dir, const fs::path &bios, const Scenario &s, const std::vector<std::string> &state_args, const fs::path &log, ScdRun &out) {
@@ -843,7 +857,10 @@ std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &
   if (rc == kProcessTimedOut) return Refusal{"E_RUN_TIMEOUT", "the program run exceeded its " + std::to_string(s.timeout) + " second timeout"};
   std::ifstream in(log, std::ios::binary);
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (const auto refused = line_with(text, "MOD_REFUSED")) return Refusal{"E_MOD_REFUSED", "the program refused: " + str_field(*refused, "class")};
+  out.nondeterministic = marked_nondeterministic(text);
+  if (const auto refused = line_with(text, "MOD_REFUSED")) {
+    return Refusal{"E_MOD_REFUSED", "the program refused: " + str_field(*refused, "class")};
+  }
   // 11 = the frame driver stopped at its barrier (or the budget ran out: told apart by the frames completed); 0 = the guest ran to its end; 10 = a typed guest stop.
   if (rc != 0 && rc != 11) return Refusal{"E_RUN_FAILED", "the program exited with status " + std::to_string(rc)};
   const auto summary = line_with(text, "MOD_SUMMARY");
@@ -851,6 +868,7 @@ std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &
   out.frames = num_field(*summary, "frames_completed");
   if (out.frames < s.frames) return Refusal{"E_RUN_INCOMPLETE", "the run completed " + std::to_string(out.frames) + " of " + std::to_string(s.frames) + " frames (raise the budget or lower the frames)"};
   out.faulted = summary->find("\"faulted\":true") != std::string::npos;
+  out.nondeterministic = summary->find("\"nondeterministic\":true") != std::string::npos;
   out.fault = str_field(*summary, "fault");
   out.state = str_field(*summary, "state_sha256");
   out.work_ram = str_field(*summary, "final_work_ram_sha256");
@@ -921,6 +939,7 @@ int run_scd_test(const RunOptions &o) {
     ScdRun straight;
     std::string failure;
     std::vector<std::string> save;
+    bool nondeterministic = false;   // of any run of this scenario, the fresh-process resume included
     if (s.checkpoint != 0) save = {"--mod-checkpoint", std::to_string(s.checkpoint), "--mod-state-save", state.string()};
     if (const auto r = run_scd_program(program, disc_dir, o.bios, s, save, ws.dir / ("run-" + s.name + ".log"), straight)) failure = "\"class\":\"" + esc(r->code) + "\",\"message\":\"" + esc(r->message) + "\"";
     if (failure.empty() && straight.faulted) failure = "\"field\":\"mod_fault\",\"fault\":\"" + esc(straight.fault) + "\"";
@@ -935,12 +954,14 @@ int run_scd_test(const RunOptions &o) {
         failure = "\"class\":\"" + esc(r->code) + "\",\"message\":\"" + esc(r->message) + "\"";
       else if (!resumed.loaded_ok || straight.state.size() != 64 || resumed.state != straight.state || resumed.work_ram != straight.work_ram)
         failure = "\"field\":\"checkpoint\",\"status\":\"diverged_after_load\"";
+      nondeterministic = resumed.nondeterministic;
     }
+    nondeterministic = nondeterministic || straight.nondeterministic;
     all = all && failure.empty();
     results += std::string(first ? "" : ",") + "{\"name\":\"" + s.name + "\",\"passed\":" + (failure.empty() ? "true" : "false") + ",\"frames\":" + std::to_string(s.frames) + ",\"budget\":" + std::to_string(s.budget) +
                ",\"timeout_seconds\":" + std::to_string(s.timeout);
     if (!failure.empty()) results += ",\"first_divergence\":{" + failure + "}";
-    results += ",\"observed\":{\"final_work_ram_sha256\":\"" + straight.work_ram + "\",\"state_sha256\":\"" + straight.state + "\"";
+    results += ",\"observed\":{\"final_work_ram_sha256\":\"" + straight.work_ram + "\",\"state_sha256\":\"" + straight.state + "\",\"nondeterministic\":" + (nondeterministic ? "true" : "false");
     if (!straight.ram_frames.empty() && !o.aggregate) {
       results += ",\"ram_frames\":[";
       for (std::size_t i = 0; i < straight.ram_frames.size(); ++i) results += (i ? ",\"" : "\"") + straight.ram_frames[i] + "\"";
@@ -1023,6 +1044,7 @@ int run_test(const RunOptions &o) {
     if (!failure.empty()) results += ",\"first_divergence\":{" + failure + "}";
     results += ",\"observed\":{\"final_frame_sha256\":\"" + (obs.digests.empty() ? std::string() : obs.digests.back()) + "\",\"final_work_ram_sha256\":\"" + obs.final_state + "\"";
     if (!obs.pcm.empty()) results += ",\"pcm_sha256\":\"" + obs.pcm + "\"";
+    results += std::string(",\"nondeterministic\":") + (obs.mod.nondeterministic ? "true" : "false");
     results += hooks_json(obs.mod);
     if (!obs.ram_frames.empty() && !o.aggregate) { results += ",\"ram_frames\":["; for (std::size_t i = 0; i < obs.ram_frames.size(); ++i) results += (i ? ",\"" : "\"") + obs.ram_frames[i] + "\""; results += "]"; }
     results += "}}";

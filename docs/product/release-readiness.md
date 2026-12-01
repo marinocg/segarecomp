@@ -1,9 +1,10 @@
 # Release readiness (next release)
 
-Status at SEG-129 (2026-11-07). **No tag has been created and nothing has been published.** Publishing is an operator action; this page is the checklist and the record of what was and was not verified.
+Status at SEG-144-T007 (2026-12-01). Publishing is an operator action; this page is the checklist and the record of what was and was not verified. **This work creates no product tag and publishes no product release.**
 
-* Latest published release: **v0.7.0** (2026-11-01), built from commit `e387909` (SEG-116). Archives: Windows x86_64 zip, Linux x86_64 tar.gz (glibc 2.35+), macOS arm64 zip, `SHA256SUMS.txt`.
-* On `main` since then: SEG-117 to SEG-128 (widescreen, patch packages and SDK, lock-on recognition, RAM-thunk AOT, profiling, throughput, static-first Z80). The draft notes are in the [changelog](../../CHANGELOG.md).
+* Latest published release: **v0.9.1** (2026-11-22, tag at `da82cf0`). Earlier since the last revision of this page: v0.8.0 (2026-11-08; widescreen, patch packages, save states and rewind) and v0.9.0 (2026-11-22; the Genesis modding platform). Archives per release: Windows x86_64 zip, Linux x86_64 tar.gz (glibc 2.35+), macOS arm64 zip, `SHA256SUMS.txt`.
+* **Published v0.9.1 Linux archive, checked on 2026-12-01:** it matches `SHA256SUMS.txt`; the tag's own `packaging/smoke_test.py` passes on the extracted archive (a synthetic image built and run with the bundled toolchain); with the archive's CLI, the tag's Genesis gameplay example passes `mod check`, `build`, `pack`, `test` and `install` (using the host's C compiler for `mod test`). The Windows and macOS archives were **not** re-tested here.
+* **Not in v0.9.1** (on `main` only): Master System and Sega CD mods, the mod audio API, mod sets, the launcher's online catalog, and the later hardening and fixes. Draft notes are in the [changelog](../../CHANGELOG.md).
 * The release workflow derives the version from the tag (`vX.Y.Z`); no source version bump is needed.
 
 ## What the package contains and what was checked
@@ -11,7 +12,7 @@ Status at SEG-129 (2026-11-07). **No tag has been created and nothing has been p
 | Item | Shipped | Verified by |
 | --- | --- | --- |
 | Launcher (`Segarecomp`) and CLI (`bin/segarecomp`) | yes | release workflow package smoke test on each host |
-| Public native patch SDK header `runtime/platforms/genesis/sdk/segarecomp_genesis_patch.h` | yes (new since v0.7.0: not in the v0.7.0 archives) | smoke test requires it |
+| Public native patch SDK header `runtime/platforms/genesis/sdk/segarecomp_genesis_patch.h` | yes (first shipped in v0.8.0) | smoke test requires it |
 | SDK documents, synthetic sample provider and guide (`sdk/`) | yes (added by SEG-129) | smoke test requires them, checks the not-sandboxed statement, and **compiles the packaged sample with the bundled compiler against the packaged header** |
 | Bundled C toolchain (pinned Zig 0.15.2), SDL3 3.4.16, Dear ImGui, libusb (Windows) | yes | existing SDL/dependency checks and smoke build with a scrubbed PATH |
 | Third-party notices and licenses (`licenses/`) | yes | `dependency_check.py` and workflow license checks |
@@ -35,6 +36,7 @@ Status at SEG-129 (2026-11-07). **No tag has been created and nothing has been p
 4. Create and push the tag `vX.Y.Z` (this triggers build, smoke test and publication of archives plus `SHA256SUMS.txt`). The workflow's generic release text is short; replace it with the notes from the changelog
    (`gh release edit vX.Y.Z --notes-file <file>`), keeping the not-sandboxed warning and the "no ROMs included" line.
 5. Verify the published archives against `SHA256SUMS.txt`, smoke-launch one build per host if possible, and record the result.
+   Also run the published-patch smoke test from a build of the released revision (it uses the network and the system `curl`, keeps nothing, and is never run by CI): `build/<tree>/apps/segarecomp-launcher/launcher_catalog_smoke --product-revision "$(git rev-parse HEAD)"`. It must exit 0; record its catalog SHA-256 and per-package results ([public-beta readiness](public-beta-readiness.md) says what it does and does not show).
 6. Do not describe the release as including game-specific widescreen packages; they are distributed separately if at all, and only after their own review.
 
 ## Not done in SEG-129

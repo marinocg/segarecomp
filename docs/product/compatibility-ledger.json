@@ -1,8 +1,8 @@
 {
   "schema": "segarecomp-compatibility-ledger",
   "schema_version": 1,
-  "as_of": "2026-11-30",
-  "latest_release": "v0.7.0",
+  "as_of": "2026-12-01",
+  "latest_release": "v0.9.1",
   "note": "A reporting document, not a runtime authority: it never changes launcher capability detection or build admission. Format and rules: docs/product/compatibility-ledger.md.",
   "platforms": [
     {
@@ -542,7 +542,7 @@
         "sega_cd"
       ],
       "status": "partial",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -569,7 +569,7 @@
         "sega_cd"
       ],
       "status": "partial",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -595,7 +595,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -618,7 +618,7 @@
         "genesis"
       ],
       "status": "implemented",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -641,7 +641,7 @@
         "genesis"
       ],
       "status": "implemented",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -665,7 +665,7 @@
         "genesis"
       ],
       "status": "implemented",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -688,7 +688,7 @@
         "genesis"
       ],
       "status": "implemented",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -712,7 +712,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -735,7 +735,7 @@
         "genesis"
       ],
       "status": "experimental",
-      "released_in": null,
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -760,7 +760,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": "v0.7.0",
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -783,7 +783,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": "v0.7.0",
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -809,7 +809,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": "v0.7.0",
+      "released_in": "v0.9.1",
       "available_on_main": true,
       "evidence": [
         {
@@ -857,7 +857,7 @@
         "Luau mods are restricted scripts for trusted mods, not a security boundary for hostile code; a long library call is not preempted",
         "replay determinism is claimed only inside the documented contract; near-quota memory faults, weak tables and cross-architecture numerics are outside it",
         "the launcher parity GUI suites are intermittent on the hosted macOS runner; cause not established",
-        "some restore-refusal reports and `mod test` results omit the Luau non-deterministic marker, and no replay certification is enforced"
+        "the Luau non-deterministic marker is on run summaries, refused-restore lines and `mod test` results, not on played-viewer messages; no replay certification is enforced"
       ]
     }
   ]

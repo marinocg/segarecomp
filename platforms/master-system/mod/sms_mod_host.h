@@ -35,6 +35,8 @@ int sms_mod_host_compose(const uint8_t *framebuffer, uint32_t height, uint8_t *r
 /* Headless evidence (never used by the viewer): after every finished frame, hash the presented picture; for frames 0..63 also keep its digest and the requested work-RAM samples.
  * `regions` is "<offset>:<length>[,...]" decimal, inside the 8 KiB work RAM, or NULL. Returns 0 on a malformed list. */
 int sms_mod_host_observe(const char *regions);
+/* 1 when any attached Luau mod hit a watchdog or memory fault: the run (or the refusal it caused) depends on host timing and is not replay-verifiable. 0 for native-only programs. */
+int sms_mod_host_nondeterministic(void);
 /* One `MOD_SUMMARY {json}` line. `extra` is "" or further JSON members starting with a comma. */
 void sms_mod_host_summary(FILE *out, const char *extra);
 /* The last presented picture (256 x *height RGB888), or NULL before the first finished frame. */

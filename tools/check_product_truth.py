@@ -324,6 +324,12 @@ def is_test_ref(ref):
     return re.search(r"_test\.(py|cpp|c)$", path.rsplit("/", 1)[-1]) is not None
 
 
+# A run of the public patches repository's own validation: the one kind of evidence outside this repository a row may cite (hosted-catalog checks can only run there). The gate checks the form only; it
+# uses no network and cannot know that the run exists or passed, which is for review.
+EXTERNAL_EVIDENCE = re.compile(r"https://github\.com/marinocg/segarecomp-patches/actions/runs/[0-9]+")
+EXTERNAL_CAPABILITIES = ("public-docs-distribution",)
+
+
 def validate_mod_matrix(matrix, root):
     """The support-level matrix: a row may claim `supported-*` only with cited, existing test evidence."""
     problems = []
@@ -348,7 +354,7 @@ def validate_mod_matrix(matrix, root):
     seen = set()
     for index, row in enumerate(matrix.get("rows", [])):
         owner = f"matrix.rows[{index}]"
-        if not expect_keys(owner, row, ("platform", "capability", "level", "beta_target", "evidence", "existing_tests", "planned_owner"), ("gate",), problems):
+        if not expect_keys(owner, row, ("platform", "capability", "level", "beta_target", "evidence", "existing_tests", "planned_owner"), ("gate", "external_evidence"), problems):
             continue
         key = (row.get("platform"), row.get("capability"))
         owner = f"matrix row {key[0]}/{key[1]}"
@@ -377,7 +383,16 @@ def validate_mod_matrix(matrix, root):
         for ref in tests:
             if not is_test_ref(ref) or not ref_exists(ref, root):
                 problems.append(f"{owner}: existing_tests entry {ref!r} is not an existing test file")
-        if isinstance(level, str) and level.startswith("supported") and not tests:
+        external = row.get("external_evidence", [])
+        if not isinstance(external, list) or any(not isinstance(u, str) or not EXTERNAL_EVIDENCE.fullmatch(u) for u in external) or ("external_evidence" in row and not external):
+            problems.append(f"{owner}: external_evidence must be a non-empty list of patches-repository workflow run URLs")
+            external = []
+        if external and row.get("capability") not in EXTERNAL_CAPABILITIES:
+            problems.append(f"{owner}: external_evidence is only for {', '.join(EXTERNAL_CAPABILITIES)}")
+            external = []
+        if external and level == "unsupported":
+            problems.append(f"{owner}: an unsupported row must not cite passing evidence")
+        if isinstance(level, str) and level.startswith("supported") and not tests and not external:
             problems.append(f"{owner}: level {level!r} requires cited test evidence in existing_tests")
         if level == "unsupported" and tests:
             problems.append(f"{owner}: an unsupported row must not cite passing tests")
@@ -396,7 +411,8 @@ def render_mod_matrix(matrix):
     for capability in matrix["capabilities"]:
         for row in (r for r in matrix["rows"] if r["capability"] == capability["id"]):
             target = row["beta_target"] if row["beta_target"] != MATRIX_GATED else f"spike-gated ({row['gate']})"
-            test = ", ".join(f"`{t}`" for t in row["existing_tests"]) if row["existing_tests"] else f"planned: {row['planned_owner']}"
+            cited = [f"`{t}`" for t in row["existing_tests"]] + [f"[patches run {u.rsplit('/', 1)[1]}]({u})" for u in row.get("external_evidence", [])]
+            test = ", ".join(cited) if cited else f"planned: {row['planned_owner']}"
             lines.append(f"| {caps[row['capability']]} | {names[row['platform']]} | {row['level']} | {target} | {test} |")
     return "\n".join(lines)
 

@@ -1,0 +1,202 @@
+{
+ "schema": "segarecomp-sdk-api-versions",
+ "schema_version": 1,
+ "note": "Append-only version log of the public API lists. Rules: docs/product/sdk-stability.md. Checked by tools/check_api_stability.py.",
+ "lists": [
+  {
+   "id": "luau-api",
+   "tier": "beta",
+   "title": "Luau API (`mod api`) and its type declarations",
+   "sources": [
+    {
+     "path": "docs/product/luau/api.json"
+    },
+    {
+     "path": "docs/product/luau/segarecomp.d.luau"
+    }
+   ],
+   "history": [
+    {
+     "revision": 1,
+     "tier": "beta",
+     "sha256": "511b556cda44512cf07b4f81cd3c44ca8dd354b3911ca6b55301bc4d0ceaae46",
+     "change": "baseline",
+     "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    }
+   ]
+  },
+  {
+   "id": "native-abi-2",
+   "tier": "stable-additive",
+   "title": "Native ABI 2 headers",
+   "sources": [
+    {
+     "path": "platforms/sdk/segarecomp_mod.h"
+    },
+    {
+     "path": "platforms/genesis/sdk/segarecomp_mod_genesis.h"
+    },
+    {
+     "path": "platforms/genesis/sdk/segarecomp_genesis_vsprite.h"
+    },
+    {
+     "path": "platforms/master-system/sdk/segarecomp_mod_sms.h"
+    },
+    {
+     "path": "platforms/sega-cd/sdk/segarecomp_mod_scd.h"
+    }
+   ],
+   "history": [
+    {
+     "revision": 1,
+     "tier": "stable-additive",
+     "sha256": "6a1a49dc3b9ccdacda5456a7b714e585d9f5c9d4b1555a1756ff2a840a57e006",
+     "change": "baseline",
+     "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    }
+   ]
+  },
+  {
+   "id": "native-abi-1",
+   "tier": "deprecated",
+   "title": "Native ABI 1 header",
+   "sources": [
+    {
+     "path": "platforms/genesis/sdk/segarecomp_genesis_patch.h"
+    }
+   ],
+   "history": [
+    {
+     "revision": 1,
+     "tier": "deprecated",
+     "sha256": "8609be1350ddfa6244e61d76979b2b15672834fd98736e61640862218c2b982a",
+     "change": "baseline",
+     "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    }
+   ]
+  },
+  {
+   "id": "package-schema-3",
+   "tier": "stable-additive",
+   "title": "Schema 3 manifest fields and payload kinds",
+   "sources": [
+    {
+     "path": "docs/architecture/segapatch-schema-3.md",
+     "between": [
+      "## 3. Manifest",
+      "## 5. Source identity"
+     ]
+    }
+   ],
+   "history": [
+    {
+     "revision": 1,
+     "tier": "stable-additive",
+     "sha256": "f08f78fbf14cae269901127e783fd0182f473aceadf97887bb20ada8284d5aad",
+     "change": "baseline",
+     "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    }
+   ]
+  },
+  {
+   "id": "capability-catalogue",
+   "tier": "beta",
+   "title": "Capability names and per-platform levels",
+   "sources": [
+    {
+     "path": "libs/media/src/mod_adapter.cpp",
+     "between": [
+      "constexpr std::array<CapabilityInfo",
+      "}  // namespace"
+     ]
+    }
+   ],
+   "history": [
+    {
+     "revision": 1,
+     "tier": "beta",
+     "sha256": "e13359a77e4dce696ec241277d95e10bed6c9e84bc899e04ea2878bc8fe15ed8",
+     "change": "baseline",
+     "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    }
+   ]
+  },
+  {
+   "id": "cli",
+   "tier": "beta",
+   "title": "The printed command-line usage texts (top level, build, patch, mod, mod set, mod disc, sega-cd)",
+   "sources": [
+    {
+     "path": "apps/segarecomp/main.cpp",
+     "between": [
+      "void print_usage(",
+      "[[nodiscard]] std::optional<std::uint64_t> parse_hex"
+     ]
+    },
+    {
+     "path": "apps/segarecomp/build_command.hpp"
+    },
+    {
+     "path": "apps/segarecomp/sega_cd_command.hpp"
+    },
+    {
+     "path": "apps/segarecomp/mod_disc_command.hpp"
+    },
+    {
+     "path": "apps/segarecomp/mod_command.cpp",
+     "between": [
+      "int set_usage() {",
+      "int set_command("
+     ]
+    },
+    {
+     "path": "apps/segarecomp/mod_command.cpp",
+     "between": [
+      "int usage() {\n  std::cerr << \"usage: segarecomp mod init",
+      "int segarecomp_mod_command("
+     ]
+    },
+    {
+     "path": "apps/segarecomp/patch_command.cpp",
+     "lines_containing": "<< \"usage: segarecomp patch"
+    }
+   ],
+   "history": [
+    {
+     "revision": 1,
+     "tier": "beta",
+     "sha256": "bce5d54021eea3bb4bf83f9320d2677541b9fc2130b0bd28fa87151d8d650975",
+     "change": "baseline",
+     "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    }
+   ]
+  },
+  {
+   "id": "catalog-entry-fields",
+   "tier": "stable-additive",
+   "title": "Catalog entry fields the launcher accepts",
+   "sources": [
+    {
+     "path": "apps/segarecomp-launcher/catalog_client.cpp",
+     "between": [
+      "std::set<std::string_view> allowed = {\"id\"",
+      "if (!r.only(allowed))"
+     ]
+    },
+    {
+     "path": "apps/segarecomp-launcher/catalog_client.hpp",
+     "lines_containing": "inline constexpr std::size_t kMax"
+    }
+   ],
+   "history": [
+    {
+     "revision": 1,
+     "tier": "stable-additive",
+     "sha256": "681b23cd55bfdd434ae20468ca02b5da6f8b84f27c748a3fab6cb210da2cd795",
+     "change": "baseline",
+     "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    }
+   ]
+  }
+ ]
+}

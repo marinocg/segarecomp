@@ -99,6 +99,12 @@ if(BUILD_TESTING)
   set_property(TEST launcher_mod_set_test APPEND PROPERTY LABELS full fast)
 endif()
 
+# SEG-144-T007: the opt-in published-catalog smoke command (docs/product/release-readiness.md). A developer/operator tool: never installed, never run against the network by CTest or CI.
+add_executable(launcher_catalog_smoke launcher_catalog_smoke.cpp)
+target_link_libraries(launcher_catalog_smoke PRIVATE segarecomp_launcher_core)
+target_compile_features(launcher_catalog_smoke PRIVATE cxx_std_20)
+segarecomp_enable_warnings(launcher_catalog_smoke)
+
 # SEG-143-T003 (ADR 0332): the official catalog library: strict validation, exact-identity matching, quarantined HTTPS downloads (a local fixture server) and the unchanged approval flow.
 add_executable(launcher_catalog_test launcher_catalog_test.cpp)
 target_link_libraries(launcher_catalog_test PRIVATE segarecomp_launcher_core)
@@ -108,7 +114,8 @@ if(BUILD_TESTING)
   find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
   add_dependencies(launcher_catalog_test segarecomp)
   add_test(NAME launcher_catalog_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_catalog_test.py
-    $<TARGET_FILE:launcher_catalog_test> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})
+    $<TARGET_FILE:launcher_catalog_test> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR} $<TARGET_FILE:launcher_catalog_smoke>)
+  add_dependencies(launcher_catalog_test launcher_catalog_smoke)
   set_property(TEST launcher_catalog_test APPEND PROPERTY LABELS full fast)
   set_property(TEST launcher_catalog_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST launcher_catalog_test PROPERTY TIMEOUT 900)

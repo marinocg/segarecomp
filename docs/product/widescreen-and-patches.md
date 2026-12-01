@@ -3,7 +3,7 @@
 This page is the entry point. Each section links the detailed document. Status of individual games and packages is in the
 [compatibility ledger](compatibility-ledger.json) ([how to read it](compatibility-ledger.md)).
 
-> **Availability.** Everything on this page was merged **after** the latest published release (v0.7.0). It is on `main` and will ship with the next release; it is not in the v0.7.0 archives.
+> **Availability.** Widescreen up to 16:9 and patch packages first shipped in **v0.8.0**; wider aspects and schema 3 mod packages are in **v0.9.1**, the latest published release (2026-11-22). Parts of this page about later work (including the SEG-144-T005 validation) describe `main`.
 > See [release readiness](release-readiness.md).
 
 ## 1. Generic widescreen (built in, no patch needed)
@@ -99,6 +99,8 @@ command-line builds must pass `--mapper lock_on`. Modified, resized or unidentif
 
 ### What 21:9 and 32:9 mean for these packages (F15 classification)
 
+A later [release validation](../architecture/widescreen-aspect-matrix.md#8-release-validation-against-stated-budgets-seg-144-t005-2026-12-01) re-ran one Sonic 1 route against stated time and memory budgets. It changes none of the classifications below.
+
 Four different statements must not be confused; the table in the [aspect matrix](../architecture/widescreen-aspect-matrix.md#5-real-game-classification-seg-140-t006--t007-aggregate-only) and [`widescreen-32x9-classification.json`](widescreen-32x9-classification.json) say which of them was actually shown, per scene class:
 
 1. **Generic 32:9 rendering capability** exists and is tested (planner, producer, host; synthetic and real-game cost aggregates). It shows the VDP's own scenery and the sprites the game already submitted.
@@ -110,7 +112,7 @@ Virtual sprites (ADR 0303, 0306, 0307) do not change this. The viewer now presen
 
 ### Installing a verified patch
 
-See [From install to a patched game](../../README.md#install-a-verified-mod-or-patch-main-only-genesis) in the README for the short walk-through.
+See [From install to a patched game](../../README.md#install-a-verified-mod-or-patch-genesis) in the README for the short walk-through.
 
 ## 4. Writing your own provider
 

@@ -146,6 +146,21 @@ def main():
             built = sh(cmd + ["-c", str(src), "-o", str(obj)])
             assert built.returncode == 0, built.stderr
             objs.append(str(obj))
+        # SEG-144-T007: the unoptimized configuration with libstdc++ assertions. GCC 15 turns them on by default at -O0 (GCC 13 needs the macro, so this runs on every GCC); each is an out-of-line
+        # std:: reference that the C driver link can only resolve through the shim. `mod test` builds Sega CD programs this way (--optimize 0).
+        unoptimized = []
+        for src, lang, flags in ((VENDOR / "ymfm_opn.cpp", cxx, ["-w"]), (VENDOR / "ymfm_adpcm.cpp", cxx, ["-w"]), (VENDOR / "ymfm_ssg.cpp", cxx, ["-w"]),
+                                 (DEVICE / "src/ym2612.cpp", cxx, ["-isystem", str(VENDOR)]), (DEVICE / "src/cxx_runtime_shim.c", cc, ["-std=c11"]),
+                                 (root / "tests/tools/ym2612_driver.c", cc, ["-std=c11"])):
+            obj = tmp / ("o0-" + src.stem + ".o")
+            cmd = [lang, "-O0", "-I", str(DEVICE / "include"), "-I", str(VENDOR), *flags]
+            if lang == cxx:
+                cmd += ["-std=c++14", "-fno-exceptions", "-fno-rtti", "-D_GLIBCXX_ASSERTIONS"]
+            built = sh(cmd + ["-c", str(src), "-o", str(obj)])
+            assert built.returncode == 0, built.stderr
+            unoptimized.append(str(obj))
+        linked = sh([cc, *unoptimized, "-o", str(tmp / "ym_driver_o0")])
+        check(linked.returncode == 0, "the -O0 build with libstdc++ assertions links with the C driver and the shim alone: " + linked.stderr[-600:])
         driver = tmp / "ym_driver"
         linked = sh([cc, *objs, "-o", str(driver)])
         assert linked.returncode == 0, linked.stderr

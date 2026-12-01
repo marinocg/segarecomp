@@ -21,11 +21,10 @@ rom_a = write(tmp / "fixture" / "a.bin", SRC_IMAGE)
 rom_b = write(tmp / "fixture" / "b.bin", ROM_B)
 
 # Pinned digests of the c11-provider template project below (id "tpl", fixture revision A). A change to a template, the manifest writer or the packer changes these on purpose.
-PINNED_IDENTITY = "845ace166357d5fc6faf1c9bfd268a5d68fe7458a07850a9bebfa2116d8915db"
-PINNED_CONTENT = "af196077cfa7d62176a5a8db5ca881d475f0375919e57b5c2e3efdcddb1677ab"
-# SEG-137-T003: a package with Luau adds the trusted compiler's bytecode digest (pinned Luau 0.746, optimization 1, debug 0) as the `luau_bytecode` identity component, so the variant key changed on purpose.
-PINNED_LUAU_DIGEST = "5ff61a46524fd522b406d0479d4c56dbbf3a33e08a8de8ae380df80f66f02f70"
-PINNED_VARIANT_KEY = "e9c12e2f9694974db6cb9d3386bfe130ffa5dec1527e663e61c2a110dc4354b3"
+PINNED_IDENTITY = "f1a9417dca3110acea1e4b0ff4acf3e3538b5346f5225034c024d54a38d3802f"
+PINNED_CONTENT = "959b9595ac26028f04c1bb662c2942eddfc3cf9e544cf19c1893bbf95f5a1d82"
+# SEG-144-T007: the template is native only (it also carried a Luau source, which made it unbuildable), so these changed on purpose and the package has no Luau bytecode component.
+PINNED_VARIANT_KEY = "6e1e3c4e4cc3d204974f274670937a7965f7759417a28e58bdd7017d9088a190"
 
 
 def ok(what, *args, cwd=None):
@@ -52,8 +51,9 @@ def template(name, kind, platform="genesis", sha_hex=SRC_SHA):
 
 # ------------------------------------------------------------------ T004: golden output per subcommand
 proj, init_doc = template("proj", "c11-provider")
-cli.check(init_doc == {"ok": True, "created": ["mod.toml", "scripts/main.luau", "src/provider.c"]}, f"init golden: {init_doc}")
-GOLDEN_FIELDS = '"id":"tpl","version":"0.1.0","name":"tpl","platform":"genesis","source_identity_kind":"cartridge-image","revisions":[{"label":"rev-a","sha256":"%s"}],"trust_class":"native","capabilities":[],"capabilities_optional":[],"abi_native":2,"payloads":{"native":1,"luau":1,"assets":0,"other":0},"rom_edits":0,"symbols":[],"package_identity":"%s","content_digest":"%s"' % (SRC_SHA, PINNED_IDENTITY, PINNED_CONTENT)
+cli.check(init_doc == {"ok": True, "created": ["mod.toml", "src/provider.c"]} and not (proj / "scripts").exists() and "luau" not in (proj / "mod.toml").read_text(),
+          f"init golden: the C11 template is native only: {init_doc}")
+GOLDEN_FIELDS = '"id":"tpl","version":"0.1.0","name":"tpl","platform":"genesis","source_identity_kind":"cartridge-image","revisions":[{"label":"rev-a","sha256":"%s"}],"trust_class":"native","capabilities":[],"capabilities_optional":[],"abi_native":2,"payloads":{"native":1,"luau":0,"assets":0,"other":0},"rom_edits":0,"symbols":[],"package_identity":"%s","content_digest":"%s"' % (SRC_SHA, PINNED_IDENTITY, PINNED_CONTENT)
 
 
 def raw(*args, cwd=None):
@@ -61,9 +61,9 @@ def raw(*args, cwd=None):
 
 
 pkg_a, pkg_b, pkg_c = tmp / "a.segapatch", tmp / "b.segapatch", tmp / "c.segapatch"
-cli.check(raw("mod", "check", proj) == '{"ok":true,' + GOLDEN_FIELDS + ',"package_bytes":1829}\n', "check golden output")
-cli.check(raw("mod", "pack", proj, "--out", pkg_a) == '{"ok":true,' + GOLDEN_FIELDS + ',"package_bytes":1829,"packed":true}\n', "pack golden output")
-cli.check(raw("mod", "build", proj, "--out", pkg_b, "--cc", CC, "--sdk-dir", SDK) == '{"ok":true,' + GOLDEN_FIELDS + ',"package_bytes":1829,"built":true,"luau":{"compiler":"luau-0.746","scripts":1,"bytecode_digest":"%s"}}\n' % PINNED_LUAU_DIGEST, "build golden output")
+cli.check(raw("mod", "check", proj) == '{"ok":true,' + GOLDEN_FIELDS + ',"package_bytes":1528}\n', "check golden output")
+cli.check(raw("mod", "pack", proj, "--out", pkg_a) == '{"ok":true,' + GOLDEN_FIELDS + ',"package_bytes":1528,"packed":true}\n', "pack golden output")
+cli.check(raw("mod", "build", proj, "--out", pkg_b, "--cc", CC, "--sdk-dir", SDK) == '{"ok":true,' + GOLDEN_FIELDS + ',"package_bytes":1528,"built":true}\n', "build golden output")
 cli.check(pkg_a.read_bytes() == pkg_b.read_bytes(), "pack and build emit the identical package")
 inspect_golden = raw("mod", "inspect", pkg_a)
 cli.check(inspect_golden.startswith('{"ok":true,' + GOLDEN_FIELDS + ',"adapter":{"platform":"genesis","source_identity_kind":"cartridge-image"'), "inspect golden prefix")
@@ -153,13 +153,18 @@ def variant_of(identity, rom=rom_a):
 
 
 # each identity component change misses, and the reason NAMES it
-luau_id = edited("v-luau", lambda d: write(d / "scripts" / "main.luau", "-- changed\n"))
+def add_luau(d):
+    write(d / "scripts" / "main.luau", "-- changed\n")
+    write(d / "mod.toml", (d / "mod.toml").read_text() + '\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n')
+
+
+luau_id = edited("v-luau", add_luau)
 rc, doc, _ = variant_of(luau_id)
 cli.check(rc == 0 and doc["cache"] == "miss" and sorted(doc["reasons"]) == ["luau_bytecode", "package_identity", "source_digest"], f"a source change misses naming package_identity + source_digest + luau_bytecode: {doc}")
 cap_id = edited("v-cap", lambda d: write(d / "mod.toml", (d / "mod.toml").read_text() + '\n[capabilities]\nrequired = ["host.log"]\n'))
 rc, doc, _ = variant_of(cap_id)
 cli.check(rc == 0 and doc["cache"] == "miss" and "capabilities" in doc["reasons"] and "package_identity" in doc["reasons"], f"a capability change misses naming capabilities: {doc}")
-rev_id = edited("v-rev", lambda d: write(d / "mod.toml", (d / "mod.toml").read_text().replace('[[source]]\nkind = "luau-source"', f'[[target.revision]]\nlabel = "rev-b"\nsha256 = "{SHA_B}"\n\n[[source]]\nkind = "luau-source"', 1)))
+rev_id = edited("v-rev", lambda d: write(d / "mod.toml", (d / "mod.toml").read_text().replace('[[source]]\nkind = "native-c11"', f'[[target.revision]]\nlabel = "rev-b"\nsha256 = "{SHA_B}"\n\n[[source]]\nkind = "native-c11"', 1)))
 rc, doc, _ = variant_of(rev_id, rom_b)
 cli.check(rc == 0 and doc["cache"] == "miss" and doc["components"]["original_image"] == SHA_B, f"a different original image keys a different variant: {doc}")
 rc, doc2, _ = variant_of(rev_id, rom_a)

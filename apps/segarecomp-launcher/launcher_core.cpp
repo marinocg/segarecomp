@@ -1085,6 +1085,15 @@ bool ScdBuildJob::request_cancel() {
   return true;
 }
 
+namespace {
+// SEG-144-T007: why the build tool did not start (an intermittent failure on a hosted macOS runner did not record it). The same text goes to the launcher's own stderr, so a CI log keeps it.
+std::string build_tool_start_failure(const std::string &error) {
+  const std::string text = "Could not start the Segarecomp build tool" + (error.empty() ? std::string(".") : ": " + error);
+  SDL_Log("%s", text.c_str());
+  return text;
+}
+}  // namespace
+
 std::string ScdBuildJob::message() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return message_;
@@ -1157,11 +1166,12 @@ void ScdBuildJob::run() {
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
   SDL_Process *process = SDL_CreateProcessWithProperties(props);
+  const std::string start_error = process ? std::string() : std::string(SDL_GetError());  // read before any other SDL call can replace it
   SDL_DestroyProperties(props);
   SDL_DestroyEnvironment(environment);
   if (!process) {
     if (cancel_.load()) { finish_cancelled(); return; }
-    set_message("Could not start the Segarecomp build tool.");
+    set_message(build_tool_start_failure(start_error));
     finish(false);
     return;
   }
@@ -1450,11 +1460,12 @@ void BuildJob::run() {
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
   SDL_Process *process = SDL_CreateProcessWithProperties(props);
+  const std::string start_error = process ? std::string() : std::string(SDL_GetError());  // read before any other SDL call can replace it
   SDL_DestroyProperties(props);
   SDL_DestroyEnvironment(environment);
   if (!process) {
     if (cancel_.load()) { finish_cancelled(partial); return; }
-    set_message("Could not start the Segarecomp build tool.");
+    set_message(build_tool_start_failure(start_error));
     finish(false);
     return;
   }

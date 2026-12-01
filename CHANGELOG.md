@@ -3,15 +3,25 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
-## Unreleased (on `main` since v0.7.0, DRAFT release notes)
+## Notes accumulated since v0.7.0 (partly released)
+
+> **What is released:** v0.8.0, v0.9.0 and **v0.9.1** (the latest) were published with their own notes on the [Releases](../../releases) page. Entries below were not split by release afterwards: some shipped in those releases. Not in v0.9.1: the SDK stability policy, the modding hardening, the online mod catalog, the mod audio API, Master System and Sega CD mods and mod sets.
 
 > Draft for the next release. The version number and the publication are the operator's decision; nothing here has been tagged or published.
+
+### SDK stability policy, migrations and public-beta preparation
+
+* The [SDK stability policy](docs/product/sdk-stability.md) says what mod authors can rely on, per interface and per platform, and what only a review rule protects. Public API lists now keep an [append-only version log](docs/product/sdk-api-versions.json); CI fails on a change with no note.
+* New [schema 1/2 to schema 3 migration guide](docs/product/migration-schema-2-to-3.md), run on synthetic images by a test.
+* **Fixed:** with GCC 15, an unoptimized Sega CD build (which `mod test` uses) failed to link the C++ sound core (`std::__glibcxx_assert_fail`).
+* A refused restore and `mod test` results now carry the Luau non-determinism marker. When the launcher cannot start its build tool, the message now says why.
+* [Public-beta readiness](docs/product/public-beta-readiness.md): the checklist and test matrix. **No beta is declared**; the page lists the open gaps.
 
 ### Modding hardening: Luau fixes, a clearer trust statement, input fuzzing and wider CI
 
 * **What Luau mods are:** restricted scripts for **trusted** mods, installed with your consent. They get no file, network, process or environment functions, but the script engine is **not a security boundary**: install only mods you trust. The install sheets say so (the launcher no longer says a script mod "carries no executable code"). See the [trust policy](docs/architecture/luau-trust-policy.md), section 0.
 * **Fixed:** scripts could read a host memory address (`string.format("%*", value)`, string interpolation); `rawlen`, `vector` and `integer` were callable although removed; `--!optimize`, `--!native` and `@native` could bring removed names back and are now refused; a mod could end the whole program with an error near its memory limit (also in earlier builds); a mod whose load barely fit its limit could silently never run; **in a mod with several scripts, one script could keep reading old values** of globals another script had changed or replaced (also in earlier builds; such mods now look globals up when used, so a hot loop should bind `sega.mem.read` to a local). A script that relied on any of these changes behaviour. Budget accounting is as before, and so is the performance of one-script mods. The fixes use three small local patches to the pinned Luau (`third_party/luau/PIN.txt`).
-* **Limits, stated:** a long library call is not interrupted and can stall the game; near its memory limit a script may fault in one run and not in another (run summaries then report it as non-deterministic; a refused restore and `mod test` results do not yet, and the product does not certify replays); weak tables and `pairs` order over table keys are not replay-safe. Known upstream engine findings are listed in [input security](docs/testing/input-security.md).
+* **Limits, stated:** a long library call is not interrupted and can stall the game; near its memory limit a script may fault in one run and not in another (run summaries, refused-restore lines and `mod test` results then report it as non-deterministic; messages in the played viewer do not, and the product does not certify replays); weak tables and `pairs` order over table keys are not replay-safe. Known upstream engine findings are listed in [input security](docs/testing/input-security.md).
 * **Windows:** the SDK mod examples are now checked out with LF line ends. With Git's default `core.autocrlf`, the Genesis, Sega CD and Master System `audio-api` examples arrived with CRLF: edit files were refused and package identities differed. An existing clone needs the files checked out again.
 * `mod.toml`: a `[[source]]` field that belongs to another kind is refused by name (`E_FIELD_UNKNOWN`); before, the whole project was refused with only "the packed manifest differs".
 * Readers of untrusted mod input are fuzzed ([input security](docs/testing/input-security.md), which also lists open undefined-behaviour findings in the upstream Luau VM), the mod determinism, replay and rewind tests are one suite ([guide](docs/testing/mod-determinism.md)), and CI now also builds and runs the headless mod programs on Windows. What runs on which host, and what does not: [mod CI platforms](docs/product/mod-ci-platforms.md). A test that cannot run on a host is now reported as Skipped, not Passed.

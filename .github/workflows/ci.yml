@@ -210,7 +210,7 @@ jobs:
         run: |
           # SDL3 runtime libraries from vcpkg must be findable by the test binary on Windows (a plain test step, never POST_BUILD).
           for d in "$VCPKG_INSTALLATION_ROOT"/installed/*/bin; do [ -d "$d" ] && export PATH="$d:$PATH"; done
-          selection='^(launcher_(sms_)?policy_test|cartridge_recognition_test|launcher_lock_on_[a-z]*_test|launcher_sega_cd(_flow|_gui)?_test|sega_cd_viewer_sdl_test|mod_luau_executable_test|launcher_mod_variant_test|launcher_mod_set_test|launcher_catalog(_gui)?_test|packaging_no_game_content_test|launcher_build_cancel(_gui)?_test|launcher_default_mode_test|older_build_test|file_picker_test|launcher_gamepad_journey_[a-z_]*_narrow_test|launcher_parity_gui_[a-z_]*_narrow_test|library_catalog_test|storage_test|launcher_ui_support_test|sv_host_test|sv_vsprite_admission_test|sv_state_test|sv_state_service_test|sms_viewer_states_test|sms_viewer_mod_test|sega_cd_viewer_states_test|sv_viewer_core_test|sv_input_diag_test|launcher_gui_navigation_test|launcher_audio_gui_test|launcher_input_diagnostics_test|viewer_foundation_layout_test|ci_shard_guard_test)$'
+          selection='^(launcher_(sms_)?policy_test|cartridge_recognition_test|launcher_lock_on_[a-z]*_test|launcher_sega_cd(_flow|_gui)?_test|sega_cd_viewer_sdl_test|mod_luau_executable_test|launcher_mod_variant_test|launcher_mod_set_test|launcher_catalog(_gui)?_test|packaging_no_game_content_test|launcher_build_cancel(_gui)?_test|launcher_default_mode_test|older_build_test|file_picker_test|launcher_gamepad_journey_[a-z_]*_narrow_test|launcher_parity_gui_[a-z_]*_narrow_test|library_catalog_test|storage_test|launcher_ui_support_test|sv_host_test|sv_vsprite_admission_test|sv_state_test|sv_state_service_test|genesis_states_test|sms_viewer_states_test|sms_viewer_mod_test|sega_cd_viewer_states_test|sv_viewer_core_test|sv_input_diag_test|launcher_gui_navigation_test|launcher_audio_gui_test|launcher_input_diagnostics_test|viewer_foundation_layout_test|ci_shard_guard_test)$'
           heavy='^(launcher_sega_cd_gui_test|launcher_parity_gui_journey_narrow_test|launcher_parity_gui_persist_narrow_test|launcher_gui_navigation_test)$'
           case "${{ matrix.part || 'all' }}" in
             all)  ctest --test-dir build/sdl3 -j 4 -R "$selection" --no-tests=error --output-on-failure --timeout 1500 ;;
@@ -218,7 +218,7 @@ jobs:
             rest)
               ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$heavy" --no-tests=error --output-on-failure --timeout 1500 | tee rest.log
               # SEG-144-T001: the played-program state and mod suites must RUN on Linux. They self-skip without SDL3 (exit 77, "Skipped"), which fails this job.
-              for t in sms_viewer_states_test sms_viewer_mod_test sega_cd_viewer_states_test; do
+              for t in genesis_states_test sms_viewer_states_test sms_viewer_mod_test sega_cd_viewer_states_test; do
                 grep -Eq "Test +#[0-9]+: $t \.+ +Passed" rest.log || { echo "$t did not run and pass"; exit 1; }
               done ;;
             f28)
@@ -313,6 +313,17 @@ jobs:
           set -o pipefail
           ctest --test-dir build/dev -L '^mod-determinism$' -j 4 --repeat until-fail:3 --no-tests=error --output-on-failure | tee determinism.log
           if grep -Eq '\*\*\*Skipped|did not run' determinism.log; then echo "a test of the determinism suite did not run"; exit 1; fi
+      # SEG-144-T007: GCC 15 turns libstdc++ assertions on by default at -O0. Programs with the vendored C++ sound core are linked by the C driver plus a small shim, so every std:: symbol that
+      # build needs must come from the shim. The hosted Linux image uses GCC 13; this step builds and links the sound core with the official GCC 15 image.
+      - name: C++ sound core links with the C driver on GCC 15
+        if: ${{ !cancelled() }}
+        run: docker run --rm -v "$PWD:$PWD:ro" -w "$PWD" gcc:15 sh -ec 'gcc -dumpfullversion | grep -E "^15\." && python3 -B tests/genesis_ym2612_device_test.py gcc g++ "$PWD"'
+      # SEG-144-T006 (ADR 0333): on a pull request, entries of the API version log that exist on the base branch must be unchanged (a changed list needs a NEW entry; CTest api_stability_test checks the rest).
+      - name: API version log is append-only
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_REF" && python3 tools/check_api_stability.py --base FETCH_HEAD
       - name: Configure with libFuzzer, ASan and UBSan
         if: ${{ !cancelled() }}
         run: CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON

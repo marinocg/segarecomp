@@ -85,11 +85,22 @@ cli.check(inspect["trust_class"] == "luau" and inspect["capabilities"] == ["host
 
 rc, t, p = cli.run("mod", "test", project, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
 cli.check(rc == 0 and t and t["ok"] is True and all(s["passed"] for s in t["scenarios"]) and len(t["scenarios"]) == 2, f"mod test passes both scenarios: {t}")
+cli.check(all(s["observed"].get("nondeterministic") is False for s in (t or {}).get("scenarios", [])), f"mod test reports the non-determinism marker (false for a clean run): {t}")
 inst = ok("install", "mod", "install", packed, "--rom", rom, "--library", tmp / "lib")
 cli.check(inst["approval_kind"] == "consent" and inst["trust_class"] == "luau" and "memory.write.m68k.work_ram" in inst["install_sheet"], f"install: a Luau-only package needs consent and lists its memory capability: {inst}")
 cli.check((tmp / "lib/mods" / (PINNED_IDENTITY + ".segapatch")).read_bytes() == packed.read_bytes(), "the installed package is the verified bytes")
 var = ok("variant", "mod", "variant", "--library", tmp / "lib", "--identity", PINNED_IDENTITY, "--rom", rom)
 cli.check(var.get("cache") == "miss", f"the first variant is a cache miss: {var.get('cache')}")
+
+# ---------------------------------------------------------------- SEG-144-T007: the unmodified c11-provider template builds into a program (it used to carry a Luau source too, which the build refuses)
+c11 = tmp / "c11-template"
+ok("init the c11-provider template", "mod", "init", c11, "--platform", "genesis", "--id", "tpl-native", "--template", "c11-provider", "--rom-sha256", FIXTURE_SHA)
+c11_pkg = tmp / "c11-template.segapatch"
+c11_id = ok("pack the template", "mod", "pack", c11, "--out", c11_pkg)["package_identity"]
+c11_out = tmp / "c11-program"
+p = subprocess.run([EXE, "build", "--rom", str(rom), "--output", str(c11_out), "--cc", CC, "--runtime-dir", str(SDK / "genesis"), "--optimize", "0", "--runtime-optimize", "1", "--native-package", str(c11_pkg), "--native-identity", c11_id],
+                   text=True, capture_output=True, timeout=900)
+cli.check(p.returncode == 0 and (c11_out / GAME).is_file(), f"the template builds into a program: {p.stdout[-400:]}")
 
 # ---------------------------------------------------------------- the programs
 def build_program(name, package=None, identity=None, image=rom):
@@ -132,6 +143,19 @@ def stop_run(out, extra=None, pad=PAD):
     """Runs to the program's own guest stop (the 90th turn), so every compared state is the program's final state."""
     return run(out, pad=pad, frames="1", extra=extra, first="200")
 
+
+if (c11_out / GAME).is_file():
+    capture = tmp / "c11-capture"
+    capture.mkdir()
+    p = subprocess.run([str(c11_out / GAME), "--instruction-budget", "4000000"], text=True, capture_output=True, env=dict({k: v for k, v in os.environ.items() if not k.startswith("SEGARECOMP_")}, SEGARECOMP_CAPTURE_DIR=str(capture), SEGARECOMP_CAPTURE_FIRST="1", SEGARECOMP_CAPTURE_COUNT="8"), timeout=120)   # exactly the three variables the notice names
+    summary = [json.loads(l.partition(" ")[2]) for l in p.stderr.splitlines() if l.startswith("MOD_SUMMARY ")]
+    cli.check(summary and summary[0]["faulted"] is False and "MOD_NOT_STARTED" not in p.stderr, f"the template's mod runs without a fault: {p.stderr[-400:]}")
+# a plain headless run does NOT start the mod, and says so; the Vanilla program prints nothing of the kind
+env_plain = {k: v for k, v in os.environ.items() if not k.startswith("SEGARECOMP_")}
+plain = subprocess.run([str(mod / GAME), "--instruction-budget", "4000000"], text=True, capture_output=True, env=env_plain, timeout=120)
+cli.check(plain.stderr.count("MOD_NOT_STARTED ") == 1 and "MOD_LOADED" not in plain.stderr and "MOD_SUMMARY" not in plain.stderr, f"a run that does not start the mod says so: {plain.stderr[-400:]}")
+plain = subprocess.run([str(van / GAME), "--instruction-budget", "4000000"], text=True, capture_output=True, env=env_plain, timeout=120)
+cli.check("MOD_NOT_STARTED" not in plain.stderr, f"Vanilla says nothing about mods: {plain.stderr[-300:]}")
 
 # ---------------------------------------------------------------- the gameplay effect, hand-derived
 pv, lv = run(van)
@@ -182,6 +206,42 @@ other_id = ok("pack the other mod", "mod", "pack", other, "--out", other_pkg)["p
 _, o_out, _ = build_program("other", other_pkg, other_id)
 pforeign, lforeign = stop_run(o_out, {"SEGARECOMP_MOD_LOAD": str(state_file)})
 cli.check(lforeign.get("MOD_REFUSED", [{}])[0].get("class") == "E_STATE_RESTORE" and pforeign.returncode == 5, f"another mod's state is refused: {lforeign.get('MOD_REFUSED')}")
+
+# SEG-144-T007: a `load` that exhausts the VM memory quota ONLY in a fresh program (no guest frame has run: restore itself calls save() first, so "never saved" would not tell), so the checkpoint's own
+# round trip passes and a later restore is refused by a host-time-dependent fault
+HOG_ON_FRESH_LOAD = """
+local ran_a_frame = false
+local inner_post_input, inner_load = post_input, load
+function post_input(frame) ran_a_frame = true return inner_post_input(frame) end
+function load(s)
+  if not ran_a_frame then local keep = {} for i = 1, 4096 do keep[i] = buffer.create(1048576) end end
+  inner_load(s)
+end
+"""
+hog = tmp / "hog"
+shutil.copytree(project, hog)
+(hog / "scripts/main.luau").write_text((hog / "scripts/main.luau").read_text() + HOG_ON_FRESH_LOAD)
+hog_pkg = tmp / "hog.segapatch"
+hog_id = ok("pack the memory-hog mod", "mod", "pack", hog, "--out", hog_pkg)["package_identity"]
+_, hog_out, _ = build_program("hog", hog_pkg, hog_id)
+hog_state = tmp / "hog.state"
+_, lhs = stop_run(hog_out, {"SEGARECOMP_MOD_CHECKPOINT": "15", "SEGARECOMP_MOD_SAVE": str(hog_state)})
+cli.check(lhs["MOD_SUMMARY"][0]["roundtrip"]["status"] == "ok" and lhs["MOD_SUMMARY"][0]["nondeterministic"] is False and hog_state.is_file(), f"the hog saves in the program that never needs to allocate: {lhs.get('MOD_SUMMARY')}")
+phog, lh = stop_run(hog_out, {"SEGARECOMP_MOD_LOAD": str(hog_state)})
+cli.check(phog.returncode == 5 and lh.get("MOD_REFUSED", [{}])[0].get("class") == "E_STATE_RESTORE" and lh["MOD_REFUSED"][0].get("nondeterministic") is True,
+          f"a restore refused by a memory fault says the run is not replay-verifiable: {lh.get('MOD_REFUSED')}")
+cli.check(lbad["MOD_REFUSED"][0].get("nondeterministic") is False, f"a corrupted state's refusal is deterministic: {lbad.get('MOD_REFUSED')}")
+# the same marker in `mod test` when a scenario's own run hits the quota
+greedy = tmp / "greedy"
+shutil.copytree(project, greedy)
+(greedy / "scripts/main.luau").write_text('local keep = {}\nfunction post_input(frame) if frame == 3 then for i = 1, 4096 do keep[i] = buffer.create(1048576) end end end\nfunction save() return {} end\nfunction load(s) end\n')
+rc, t, _p = cli.run("mod", "test", greedy, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
+cli.check(rc == 1 and t and t["scenarios"] and all(s["observed"].get("nondeterministic") is True for s in t["scenarios"]), f"mod test carries the marker of a memory-faulted run: {t}")
+# ... also when the same run is refused as INCOMPLETE (the instruction budget ends before the requested frames)
+(greedy / "tests.toml").write_text('[[scenario]]\nname = "greedy-incomplete"\nframes = 64\nbudget = 100000\ntimeout = 60\n')
+rc, t, _p = cli.run("mod", "test", greedy, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
+cli.check(rc == 1 and t and t["scenarios"][0]["passed"] is False and t["scenarios"][0]["first_divergence"].get("class") == "E_RUN_INCOMPLETE" and t["scenarios"][0]["observed"].get("nondeterministic") is True,
+          f"an incomplete, memory-faulted run is a failure that carries the marker: {t}")
 
 # ---------------------------------------------------------------- failure isolation: a write outside the declared range faults the mod, never the guest
 rogue = tmp / "rogue"

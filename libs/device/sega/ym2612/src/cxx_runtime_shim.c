@@ -40,3 +40,9 @@ void _ZSt19__throw_logic_errorPKc(const char *what) { (void)what; abort(); }
 void _ZSt20__throw_out_of_rangePKc(const char *what) { (void)what; abort(); }
 void _ZSt24__throw_out_of_range_fmtPKcz(const char *format, ...) { (void)format; abort(); }
 void _ZSt16__throw_bad_castv(void) { abort(); }
+/* std::__glibcxx_assert_fail(const char *, int, const char *, const char *): GCC 15's libstdc++ enables its container assertions by default in an unoptimized (-O0) build, so std::array and
+ * std::vector indexing in ymfm reaches this one (SEG-144-T007; `mod test` builds with --optimize 0). The assertions stay on: a failed one is a hard stop like the helpers above. */
+void _ZSt21__glibcxx_assert_failPKciS0_S0_(const char *file, int line, const char *function, const char *condition) {
+  (void)file; (void)line; (void)function; (void)condition;
+  abort();
+}

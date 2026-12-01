@@ -40,12 +40,12 @@ For the detailed pipeline, see [the architecture overview](docs/architecture/pip
 segarecomp runs commercial **Genesis / Mega Drive** and **Master System** games, and, experimentally, **Sega CD** games from your own BIOS and disc. Compatibility is not universal: games not listed
 below may reach gameplay, stop at unsupported behavior or fail to build.
 
-**What is in which place.** The latest published release is **v0.7.0** (2026-11-01). Items marked **(main only)** were merged afterwards and are in the source tree and the next release, not in the v0.7.0 archives.
-Per-game evidence and per-feature availability are in the [compatibility ledger](docs/product/compatibility-ledger.md) ([JSON](docs/product/compatibility-ledger.json)); release notes are in the [changelog](CHANGELOG.md).
+**What is in which place.** The latest published release is **v0.9.1** (2026-11-22). It includes widescreen, patch packages, save states and rewind, and **Genesis** mods (schema 3, Luau and C11). **Not in v0.9.1, only on `main`:** Master System and Sega CD mods, the mod audio API, mod sets and the launcher's online mod catalog. A feature being in the tagged source does not mean its archives were tested on every host ([ledger](docs/product/compatibility-ledger.json): `released_in`).
+Per-game evidence and per-feature availability are in the [compatibility ledger](docs/product/compatibility-ledger.md) ([JSON](docs/product/compatibility-ledger.json)); release notes are in the [changelog](CHANGELOG.md). For mod authors: start with the [first-mod tutorial](https://marinocg.github.io/segarecomp-patches/modding/first-mod/) and the [mod projects reference](docs/product/mod-projects.md); then the [SDK stability policy](docs/product/sdk-stability.md) and the [public-beta readiness](docs/product/public-beta-readiness.md) page (no beta is declared).
 
 | Target | What exists today | Important limits |
 | --- | --- | --- |
-| **Genesis / Mega Drive** | Generated-native MC68000 **and Z80**, Genesis runtime, VDP, YM2612/PSG audio, SDL3 viewer, launcher library. Two three-button pads. Compatibility and Optimized build modes. Opt-in static-first Z80 image production in the CLI, `--z80-static 1` **(main only)**, not a guarantee for any title. | No six-button pad. Execution is 60 Hz even for the Europe region. Compatibility is incomplete for titles not listed here. |
+| **Genesis / Mega Drive** | Generated-native MC68000 **and Z80**, Genesis runtime, VDP, YM2612/PSG audio, SDL3 viewer, launcher library. Two three-button pads. Compatibility and Optimized build modes. Opt-in static-first Z80 image production in the CLI, `--z80-static 1`, not a guarantee for any title. | No six-button pad. Execution is 60 Hz even for the Europe region. Compatibility is incomplete for titles not listed here. |
 | **Master System** | Generated-native Z80, C11 runtime, VDP, PSG, controllers with the console Pause button, mapper support (declared explicitly), optional viewer with input recording (`--viewer-record`), launcher library. | The cartridge mapper is declared by you or a sidecar file, never guessed. Compatibility varies by title. |
 | **Sega CD** (experimental) | Authentic BIOS execution (your own BIOS) on generated-native Main and Sub MC68000 plus the main-side Z80; CD-DA, RF5C164 PCM, FM and PSG mixed in the viewer; **persistent internal backup RAM**; launcher import (BIOS + CUE), automatic build (Compatibility or File-first) or a verified prebuilt program; input recording and exact replay. | **Complete CUE-to-play compilation is not claimed.** Code that is generated, decompressed or reached only through input the build never saw stops with a typed stop. FM/PSG output is not reference-checked and the mix level against CD-DA/PCM is not established. No six-button pads or player 2 in the Sega CD viewer. BIOS, disc and programs are yours and never bundled. |
 | **Game Gear** | Planned. | No implementation and no compatibility claim. |
@@ -70,9 +70,9 @@ Many more Genesis titles reach gameplay; they are not claimed here. These exampl
 [platform documentation](platforms/README.md), the [ledger](docs/product/compatibility-ledger.md) for what is unknown or untested, and
 [Sega CD play](docs/product/sega-cd-play.md).
 
-## Native widescreen and game patches **(main only)**
+## Native widescreen and game patches
 
-Everything in this section is merged after v0.7.0 and ships with the next release.
+These features first shipped in v0.8.0; widescreen beyond 16:9 arrived in v0.9.x.
 
 * **Generic widescreen.** In the pause menu, **Widescreen Mode** is *Original*, *Extended Backgrounds* (Level 2: real background scenery beside the picture) or *Enhanced Widescreen* (Level 3: the
   sprites the game already places beside it). **Widescreen Width** goes from 4:3 to 16:9; **Side Presentation** is *Comfort*, *Borders* or *Raw Extension*. Settings are per game and apply live.
@@ -103,7 +103,7 @@ not bundled with any release, results depend on the exact game, revision and pac
 
 More: [widescreen and patches overview](docs/product/widescreen-and-patches.md), [patch packages](docs/product/patch-packages.md), [native ABI migration guide](docs/product/native-abi-migration.md) (ABI 1 is deprecated; new providers use ABI 2), [ABI 1 native patch SDK](docs/product/native-patch-sdk.md).
 
-## Save states and rewind **(main only; Genesis, Master System, Sega CD)**
+## Save states and rewind **(Genesis, Master System, Sega CD)**
 
 ![The rewind screen over Sonic the Hedgehog (Green Hill Zone) with a patched widescreen build: a preview of the selected moment, a timeline of real pictures from the last 42 seconds, NOW at the right](docs/assets/showcase/sonic-1-rewind-screen-16x9.png)
 
@@ -133,7 +133,7 @@ Check the downloaded archive against `SHA256SUMS.txt`.
    **rewind** (**F7**) through the last minute of play (about 43 seconds on Sega CD): see [docs/product/save-states.md](docs/product/save-states.md).
    Master System games need their cartridge mapper declared on the game's page (**Game settings**).
 
-### Install a verified mod or patch **(main only; Genesis)**
+### Install a verified mod or patch **(Genesis)**
 
 1. Open the game's page, choose the **Mods** tab and **Install mod...**, then pick the `.segapatch` file.
 2. The package is verified against the game's exact image before anything is installed; a package for another game or revision is refused. For a native (schema 2 or 3) mod, read the sheet: author, license, source digest and "contains executable source, not sandboxed"; **Cancel** installs and approves nothing.
@@ -172,7 +172,7 @@ An image without compatibility metadata may be labelled **Compatibility unknown*
 - **Controls:** by default arrow keys, Z/X/C for A/B/C and Return for Start (Genesis); Master System uses Z/X for buttons 1/2 and P for the console Pause. **Keys and gamepad buttons can be remapped** on the pause
   menu's **Controls** page (Player 1 and Player 2, fresh-press capture, duplicate-owner warning, restore defaults), and the menu key is rebindable (Esc always works). Genesis is a **three-button** pad; there is no
   six-button X/Y/Z/Mode input. Other in-game keys: **F11** fullscreen, **F12** saves a PNG of the **game picture** (source pixels, not the effects or the widescreen extension) to `Pictures/Segarecomp`,
-  **F5** / **F8** quick save / quick load and **F7** rewind (Genesis, Master System, Sega CD; the Sega CD frame step is **F9**), **F3** cycles the performance overlay **(main only)**. Audio volume and mute are on the Audio page; the output device follows the OS. Controller trouble: Settings > Input Diagnostics.
+  **F5** / **F8** quick save / quick load and **F7** rewind (Genesis, Master System, Sega CD; the Sega CD frame step is **F9**), **F3** cycles the performance overlay. Audio volume and mute are on the Audio page; the output device follows the OS. Controller trouble: Settings > Input Diagnostics.
 - **Recording and replay:** Sega CD sessions can be recorded and replayed exactly from the game's page; the Master System viewer records with `--viewer-record`. The Genesis viewer has no input recording.
 - **Sega CD saves:** the internal backup RAM persists between sessions as protected user data that cleanup, rebuilds and removing the game never delete.
 - **Genesis region:** USA NTSC, Japan NTSC or Europe PAL. This currently changes

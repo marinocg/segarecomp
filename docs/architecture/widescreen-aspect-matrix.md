@@ -178,3 +178,44 @@ Recommended for a post-F15 harness refinement; F15 deliberately builds neither.
 - **B. Virtual-sprite presentation in the widescreen side columns.** Owners: `virtual_sprite.c` (coordinate space), `sv_host.c` and `sv_layout.c` (surface geometry and the planner). Reusable: `sv_geom_plan` and the layered-overlay placement model (anchors, bounds, per-layer rejection). Acceptance tests: sprites straddling the picture edge are drawn into the side at 16:9, 21:9 and 32:9 with the same priority, clip and budget rules; nothing is drawn outside the declared region; the 4:3 output is unchanged. Dependency: A.
 
 SEG-140 must not be described as fully delivered while A is unavailable: its promised live virtual-sprite presentation does not exist yet.
+
+## 8. Release validation against stated budgets (SEG-144-T005, 2026-12-01)
+
+Revision under test: product `main` `3daa429` plus SEG-144-T005 to T007 (which change no renderer or producer code). Baseline: `ec9f0e1`, the change that introduced this matrix. **Both were built and run on the same host in alternation** (Linux x86-64, AMD Ryzen 7 5800X, 16 hardware threads, GCC 13.3, SDL 3 with dummy video and audio, software renderer), so the comparison does not mix hosts. The absolute figures of sections 2 and 5 come from another host and are not compared with these.
+
+**Budgets.** Stated by this validation, with the earlier measurements already known, so they are release thresholds to watch, not independently pre-registered targets. They apply to this host class only.
+
+| # | Budget | Result |
+| --- | --- | --- |
+| B1 | synthetic composed frames at the four aspects equal the committed golden hashes, with the same verdicts | **met**: identical hashes and verdicts on both revisions (32:9 stays `partial`: outside the fixture provider's declared range) |
+| B2 | surfaces fit the single fixed allocation (2,236,416 bytes); nothing is allocated per frame or per aspect | **met**: surface bytes identical per aspect; the checks of section 2 pass |
+| B3 | optimized synthetic producer at 32:9 at most 25% of a 60 Hz frame (4.17 ms) | **met**: 2.248 ms (13.5%) |
+| B4 | real route: 99th percentile of frame work (frame interval minus pacing wait) below 16.7 ms at every aspect | **met**: median at most 9.55 ms (32:9); worst single run 10.10 ms |
+| B5 | real route: peak resident memory below 128 MiB, and 32:9 at most 16 MiB above 4:3 | **met**: 46 to 51 MiB over all runs; the 32:9 median is under 2 MiB above the 4:3 median |
+| B6 | no median more than 10% above the baseline on the same host, unless a recorded behaviour change explains it | **met with one explained exception** (4:3 on the real route, below) |
+
+**Synthetic, optimized build** (medians of 7 alternating runs; `sv_widescreen_matrix_test` host present, `genesis_extension_test` producer):
+
+| Aspect | Host present, baseline / now (ms) | Producer, baseline / now (ms) |
+| --- | --- | --- |
+| 4:3 | 0.515 / 0.521 | none |
+| 16:9 | 0.278 / 0.279 | 0.419 / 0.427 |
+| 21:9 | 0.359 / 0.356 | 0.980 / 0.995 |
+| 32:9 | 0.757 / 0.756 | 2.227 / 2.248 |
+
+**Real route.** One title and scene: Sonic 1 REV00, Green Hill act 1, with the published `sonic1-native-widescreen` 2.0.1 package (SHA-256 `636342c8a44516cc86bed4325c7f75d5721f0b38de8e852e2964a015566a5921`), optimized generated programs, a scripted pad route (Start on the title, then hold right with jumps), `--instruction-budget 45000000`, a 420 s wall limit, about 4,900 frames, paced to 60 Hz. Medians of 3 alternating runs; local legally held image, aggregates only. This is a different route from section 5's, so compare only within this table.
+
+| Aspect | Emulation per frame, baseline / now (ms) | Frame work mean, baseline / now (ms) | Frame work p99, baseline / now (ms) | Process CPU, baseline / now (s) | Peak memory, baseline / now (MiB) |
+| --- | --- | --- | --- | --- | --- |
+| 4:3 | 2.78 / 3.58 | 3.50 / 4.43 | 4.75 / 5.70 | 17.3 / 21.9 | 47.3 / 48.8 |
+| 16:9 | 3.64 / 3.59 | 4.40 / 4.39 | 5.70 / 5.70 | 21.7 / 21.7 | 48.1 / 49.0 |
+| 21:9 | 4.79 / 4.79 | 5.52 / 5.56 | 6.85 / 6.85 | 27.2 / 27.4 | 48.8 / 48.7 |
+| 32:9 | 7.27 / 7.38 | 7.99 / 8.13 | 9.35 / 9.55 | 39.4 / 40.1 | 48.8 / 50.1 |
+
+Guest clock and dispatch counts, provider accept/decline counts at the wide aspects and one deadline missed per run (the same in every run) match between the revisions.
+
+**The 4:3 difference is a fix that costs work.** At 4:3 the baseline never asked the provider for a frame (0 of 4,914 authored). The package moves the status display into the provider's overlay, so in a compared gameplay frame the baseline showed **no score, time, rings or lives at all** at 4:3. The current revision asks the provider (4,080 frames authored; its off-picture scenery is rejected because there are no side columns) and the display is there. The added 0.8 ms of emulation per frame is that work; 4:3 frame work remains about a quarter of the frame budget. The change that fixed it was not isolated. No test pins this case for a schema 2 package; the HUD composition suites cover the ABI 2 and synthetic paths.
+
+**32:9 quality review** (visual inspection by the implementing AI agent, not a human review, of six frames of the route above at 32:9, taken from the composed window and not retained): in those frames the authored scenery filled the whole width, with no blank column, seam or obviously wrong tile visible, and the status display sat at the left edge of the wide picture; non-running screens showed the native picture with the side treatment. **This does not change any classification.** There is no independent reference for the columns beyond 16:9, six frames of one act cannot establish correctness, and the findings of section 5 stand: 32:9 scenery is `authored-unverified`, actors beyond the package's 64 px are not submitted, and no title has established 32:9 gameplay visibility. Other titles, zones and the other published packages were **not re-run** here.
+
+**Limits.** One host, one route, three runs. Windows and macOS timings, a real display or GPU renderer, and Master System and Sega CD widescreen cost were not measured.
