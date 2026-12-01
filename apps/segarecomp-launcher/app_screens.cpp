@@ -998,7 +998,7 @@ void App::draw_modal(float w, float h) {
   const bool install_sheet = modal_.kind == Modal::Kind::install_patch;   // SEG-150-T006: verification facts first, what stays untouched after them, the executable-code warning in the warning tone
   for (const auto &l : body) for (const auto &x : wrap(ctx_.regular, px, inner, l)) msg_lines.push_back(x);
   for (const auto &l : notes) {
-    const ImU32 color = install_sheet ? (l.rfind("Executable code", 0) == 0 ? col::warn : col::text2) : col::dim;
+    const ImU32 color = install_sheet ? (l.rfind("Executable code", 0) == 0 || l.rfind("Scripts:", 0) == 0 ? col::warn : col::text2) : col::dim;
     for (const auto &x : wrap(ctx_.regular, ctx_.u(install_sheet ? 12.0F : 11.5F), inner - ctx_.u(18.0F), l)) note_lines.push_back({x, color});
     if (install_sheet && !note_lines.empty()) note_lines.push_back({std::string(), color});   // an empty line separates the facts
   }

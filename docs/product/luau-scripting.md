@@ -1,6 +1,6 @@
 # Luau scripting for mods (restricted API, developer preview)
 
-A mod can carry Luau scripts (`kind = "luau-source"`). Scripts are **restricted and limited**, not sandboxed or safe: see the [trust policy](../architecture/luau-trust-policy.md), [ADR 0295](../decisions/0295-luau-host-api-static-check-and-fixture-session.md) and [ADR 0296](../decisions/0296-luau-only-mod-executable-integration.md).
+A mod can carry Luau scripts (`kind = "luau-source"`). Scripts are **restricted and limited**, not sandboxed or safe, and meant for mods you trust: see the [trust policy](../architecture/luau-trust-policy.md), [ADR 0295](../decisions/0295-luau-host-api-static-check-and-fixture-session.md) and [ADR 0296](../decisions/0296-luau-only-mod-executable-integration.md).
 
 **Where scripts run.** A Luau-only package is linked into a Genesis program by `segarecomp build --luau-package` (the launcher's executable cache uses the same build): the played program runs `reset()` once and `render(frame)` for every presented frame and draws the overlay your script requests over the picture. That live path grants exactly `host.log` and `overlay.rgba`; a package that requires anything else is refused at build, never run with parts missing. `segarecomp mod session` is a separate, **diagnostic** tool: a synthetic picture, not the Genesis machine, and the only place `sega.frame.value` has values.
 
@@ -23,6 +23,12 @@ The complete list is [`api.json`](luau/api.json); the type declarations are [`se
 | `sega.audio.play_sfx(name)` / `.play_music(name)` / `.stop_music()` / `sega.audio.event(mapping)` | `audio.command.send` / `audio.event.read` | commands: frame-begin, post-input, frame-end; event: frame-end, render | the game's own sound through **declared** mappings only, on Genesis, Master System and Sega CD ([audio mods](audio-mods.md)); an undeclared mapping or name is a fault (`audio-target`, `audio-name`) or a `mod check` error |
 | `sega.input.get(port)` / `sega.input.set(port, buttons)` | `input.read` / `input.intercept` | get: frame-begin, input, post-input; set: input | pad button bits (ports 1 and 2); `set` changes only what the guest reads this frame |
 
+Compile rule: `--!optimize`, `--!native` and the `@native` attribute are refused (`--!strict` and other lint directives are fine).
+
+**Several scripts in one mod** share one environment and see each other's current globals. In such a mod each use of a global, `sega.mem.read` included, is looked up when it runs; in a hot loop, bind it once (`local read = sega.mem.read`).
+
+**What to expect.** Luau is for **trusted** mods: it is restricted, and it is **not a security boundary** ([trust policy](../architecture/luau-trust-policy.md), section 0). Install only mods you trust. The instruction budget, memory quota and watchdog are practical limits: one long library call is not interrupted and can stall the game. For replays and save states to be reliable, keep your state in `save()`, do not rely on weak tables or on the order of `pairs` over non-number, non-string keys, and stay well below the memory quota; a run with a `memory` or `watchdog` fault is not replay-verifiable. Run summaries report this as `nondeterministic`, but a refused restore and `mod test` results do not, and nothing checks it for you ([trust policy](../architecture/luau-trust-policy.md) section 4).
+
 Rules: integers only (a fraction, NaN, infinity or negative size is a `range` fault); coordinates are clamped to the overlay and reported as notes; at most 64 overlay requests per callback; a binding outside its phase is a `phase` fault. Values cross by copy; nothing aliases host memory. There is no guest-memory access, input, clock, file, network or randomness other than the deterministic `math.random`.
 
 Declare every capability you use in `mod.toml` (`[capabilities] required = [...]`). `segarecomp mod check` rejects an undeclared use (`E_LUAU_CAPABILITY`), an unknown name (`E_LUAU_API`) and an argument error it can see statically (`E_LUAU_TYPE`) as `<file>:<line>: <message>`. The check follows direct `sega.a.b` access; the run-time gates also apply to aliases.
@@ -33,7 +39,7 @@ Without `--sdl3-include`, `segarecomp build --luau-package` links the ONE mod sc
 
 ## Faults
 
-A script that errors, runs out of its instruction budget or memory, uses a binding without its capability, passes a bad argument or calls a binding in the wrong phase **faults**: its staged output is discarded, **only that mod** is disabled for the session, and the host carries on. The diagnostic is `E_MOD_FAULT cause=<cause> mod=<id> callback=<name> frame=<n>: <message>`. Causes: `error` (runtime error), `budget`, `stack`, `watchdog` (host timing; the run is marked non-deterministic), `memory`, `capability`, `range`, `phase`, `state`. A syntax error is `E_LUAU_SYNTAX` at `mod build`.
+A script that errors, runs out of its instruction budget or memory, uses a binding without its capability, passes a bad argument or calls a binding in the wrong phase **faults**: its staged output is discarded, **only that mod** is disabled for the session, and the host carries on. The diagnostic is `E_MOD_FAULT cause=<cause> mod=<id> callback=<name> frame=<n>: <message>`. Causes: `error` (runtime error), `budget`, `stack`, `watchdog` (host timing; the run is not replay-verifiable), `memory`, `capability`, `range`, `phase`, `state`. A syntax error is `E_LUAU_SYNTAX` at `mod build`.
 
 ## Editor setup (VS Code with luau-lsp)
 
@@ -65,9 +71,12 @@ segarecomp mod install luau-hud.segapatch --rom fixture.rom --library lib
 segarecomp mod session lib/mods/<package_identity>.segapatch --rom fixture.rom --frames 60 --bmp last.bmp
 ```
 
-`install` classifies the package **Luau-only** (`"approval_kind":"consent"`): no native-code approval is asked, and the install sheet states "includes scripts that run while you play ... not a security guarantee" with the capabilities listed. The example's image is a tiny **runnable** Genesis program written for this repository (`fixture_rom.py`), so the real generated-native program renders genuine VDP frames and the HUD appears on them: `tests/mod_luau_executable_test.py` builds Vanilla and the Luau program, runs both under the SDL3 viewer with an instruction budget, and checks the HUD region of the rendered frame (pinned hash, independent pixel derivation, determinism, script change, fault isolation, refusals). `session` is the isolated **diagnostic** tool (synthetic picture seeded by the image, pinned in `tests/fixtures/mod_luau/hud_session.json`); it is not that proof.
+`install` classifies the package **Luau-only** (`"approval_kind":"consent"`): no native-code approval is asked, and the install sheet states "includes scripts that run while you play ... not a security boundary: install only mods you trust" with the capabilities listed. The example's image is a tiny **runnable** Genesis program written for this repository (`fixture_rom.py`), so the real generated-native program renders genuine VDP frames and the HUD appears on them: `tests/mod_luau_executable_test.py` builds Vanilla and the Luau program, runs both under the SDL3 viewer with an instruction budget, and checks the HUD region of the rendered frame (pinned hash, independent pixel derivation, determinism, script change, fault isolation, refusals). `session` is the isolated **diagnostic** tool (synthetic picture seeded by the image, pinned in `tests/fixtures/mod_luau/hud_session.json`); it is not that proof.
 
 ## Test coverage of the policy categories (SEG-133-T005 section 8)
+
+`luau_adversarial_test` (SEG-144-T003) attacks every rule of the [trust policy](../architecture/luau-trust-policy.md) and prints a pass/fail line per rule. Its findings and the **residual risks** (weak tables, iteration order over table keys, cross-architecture floating point, time spent inside library functions) are in the policy, section 9.2. The suites below cover the categories in more detail.
+
 
 | Category | Test |
 | --- | --- |

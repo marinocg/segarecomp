@@ -51,7 +51,7 @@ def keys(*events):
 def main():
     if sys.platform != "linux" or build_driver.find_sdl3() is None:
         print("SKIP: SDL3 or a Linux host is not available (the SDL3 CI job on Linux runs this test)")
-        return 0
+        return 77
     with tempfile.TemporaryDirectory(prefix="scd-viewer-states-") as tmp:
         tmp = pathlib.Path(tmp)
         subprocess.run([sys.executable, str(ROOT / "tools" / "sega_cd_cdda_fixture.py"), "build", "--out", str(tmp / "fx")], check=True, capture_output=True, text=True)

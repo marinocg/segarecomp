@@ -52,7 +52,7 @@ def main():
     cli, compiler, root, sdl = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve(), sys.argv[4]
     if sys.platform != "linux":
         print("mod_bitmap_abi2_test: skipped (the generated-native viewer build is exercised on Linux)")
-        return 0
+        return 77
     fixtures = root / "tests/fixtures/mod_scenery"
     bdir = root / "tests/fixtures/mod_bitmap"
     spec = importlib.util.spec_from_file_location("scenery_fixture", fixtures / "scenery_fixture_rom.py")

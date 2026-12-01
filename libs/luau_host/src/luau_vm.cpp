@@ -51,6 +51,7 @@ struct VmImpl {
   lua_State *main = nullptr, *env = nullptr;   // `env` is the mod's sandboxed thread (its own globals table)
   std::uint64_t used = 0;
   bool out_of_memory = false;
+  bool chunk_loaded = false;   // a chunk was loaded into the mod environment before: imports may no longer be cached
   bool running = false;
   std::string platform = "genesis";   // ADR 0325: which names and capability rules the bindings follow
   Fault fault = Fault::none;
@@ -101,7 +102,8 @@ void set_fault(VmImpl *im, Fault f, std::string message) {
   if (im->fault != Fault::none) return;
   im->fault = f;
   im->fault_message = std::move(message);
-  if (f == Fault::watchdog) im->nondeterministic = true;
+  // Both depend on host time: the watchdog directly, and a memory fault because the pinned collector paces itself by the clock, so near the quota the same run may or may not fault (trust policy).
+  if (f == Fault::watchdog || f == Fault::memory) im->nondeterministic = true;
 }
 
 [[noreturn]] void raise(lua_State *L, const char *text) { luaL_error(L, "%s", text); }
@@ -164,7 +166,8 @@ int random_arg(lua_State *L, int n) {
   return static_cast<int>(v);
 }
 
-// tostring without host addresses: tables, functions, userdata, buffers and threads render as their type name (unless the user's own __tostring decides).
+// tostring without host addresses: tables, functions, userdata, buffers and threads render as their type name (unless the user's own __tostring decides). The address fallback itself is removed from the
+// pinned VM (third_party/luau/PIN.txt, luaL_tolstring), which is what every other conversion route relies on.
 int safe_tostring(lua_State *L) {
   luaL_checkany(L, 1);
   switch (lua_type(L, 1)) {
@@ -240,6 +243,10 @@ void open_library(lua_State *L, lua_CFunction open, const char *name) {
   lua_call(L, 1, 0);
 }
 
+// The environments are marked "safe", as upstream's own sandbox does: the VM may then run the compiler's FASTCALL builtins without reading the globals. That is sound only while (a) every
+// builtin the host removed or replaced is in the compiler's disabled list (luau_compile.cpp), which the pinned compiler honors for every spelling since the local patch in
+// third_party/luau/PIN.txt (`luau_adversarial_test` checks the list against the compiler's own table), and (b) the compiler is told every global any script of the mod assigns. Imports are
+// cached only for a mod with one script (see Vm::load).
 // The stock luaL_sandbox / luaL_sandboxthread live in linit.cpp, which also opens the disallowed libraries and is therefore not compiled (third_party/luau/CMakeLists.txt); these are their
 // equivalents for the libraries this host opens: every library table, the string metatable and the globals table become read-only, and each mod's thread gets its own globals proxying the frozen ones.
 void freeze_globals(lua_State *L) {
@@ -1005,12 +1012,23 @@ bool deserialize_value(lua_State *L, StateReader &in, unsigned depth) {
 
 CallResult state_fault(VmImpl *im, const std::string &message) {
   set_fault(im, Fault::state, message);
+  if (im->out_of_memory) im->nondeterministic = true;   // a restore or save that hit the quota depends on host timing like any memory fault
   return {false, im->fault, im->fault_message, 0};
 }
 
+// Called after the protected call has returned, so it must not allocate inside the VM: converting a number error object (`error(1.5, 0)`) with lua_tostring does, and at the edge of the quota that
+// allocation failed with nothing to catch it and ended the process (independent validation of 03f9d789, P1). Only an error object that already IS a string is read through the VM.
 std::string bounded_message(lua_State *L) {
-  const char *m = lua_tostring(L, -1);
-  std::string s = m != nullptr ? m : "error";
+  std::string s = "error";
+  if (lua_type(L, -1) == LUA_TSTRING) {
+    std::size_t length = 0;
+    const char *m = lua_tolstring(L, -1, &length);
+    if (m != nullptr) s = m;
+  } else if (lua_type(L, -1) == LUA_TNUMBER) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof buffer, "%.14g", lua_tonumber(L, -1));
+    s = buffer;
+  }
   const std::size_t nl = s.find('\n');
   if (nl != std::string::npos) s.resize(nl);
   if (s.size() > kMaxMessage) s.resize(kMaxMessage);
@@ -1103,7 +1121,16 @@ CallResult Vm::load(const CompiledMod &compiled) {
   last.ok = true;
   for (const CompiledScript &s : compiled.scripts()) {
     const std::string chunk = "=" + s.path;
-    if (luau_load(im->env, chunk.c_str(), reinterpret_cast<const char *>(s.bytecode.data()), s.bytecode.size(), 0) != 0) {
+    // Cached imports (luau_load reads each imported global NOW and later uses see that value) are sound only for upstream's own case: ONE chunk, loaded once into a fresh environment, where only
+    // the frozen globals exist at load time and the compiler does not import what the chunk assigns. The scripts of a larger mod share this environment and change it (upstream's linit.cpp
+    // says safeenv must be false when a thread loads code twice), so for them the environment is unsafe during the load: every GETIMPORT is then a live lookup, and no script `__index` runs
+    // outside the instruction budget. FASTCALL tests the flag when it runs, so it stays fast either way.
+    const bool cache_imports = compiled.scripts().size() == 1 && !im->chunk_loaded;
+    im->chunk_loaded = true;
+    lua_setsafeenv(im->env, LUA_GLOBALSINDEX, cache_imports);
+    const int status = luau_load(im->env, chunk.c_str(), reinterpret_cast<const char *>(s.bytecode.data()), s.bytecode.size(), 0);
+    lua_setsafeenv(im->env, LUA_GLOBALSINDEX, true);
+    if (status != 0) {
       const std::string message = bounded_message(im->env);
       lua_pop(im->env, 1);
       if (im->out_of_memory) set_fault(im, Fault::memory, "memory quota exceeded");
@@ -1231,8 +1258,16 @@ StateResult Vm::save_state() {
   }
   std::string error;
   std::vector<std::uint8_t> blob;
-  const bool serialized = lua_type(im->env, -1) != LUA_TNIL ? serialize_value(im->env, -1, 0, blob, error) : (error = "save() returned nil", false);
-  lua_pop(im->env, 1);
+  bool serialized = false;
+  try {   // serialization runs outside any protected call: whatever the VM allocates or raises under it must be caught here
+    serialized = lua_type(im->env, -1) != LUA_TNIL ? serialize_value(im->env, -1, 0, blob, error) : (error = "save() returned nil", false);
+    lua_settop(im->env, 0);
+  } catch (...) {
+    set_fault(im, Fault::memory, "memory quota exceeded");
+    r.fault = Fault::memory;
+    r.message = im->fault_message;
+    return r;
+  }
   if (!serialized || blob.size() > kStateBytesMax) {
     set_fault(im, Fault::state, serialized ? "state exceeds the size limit" : error);
     r.fault = Fault::state;

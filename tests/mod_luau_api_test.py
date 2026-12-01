@@ -115,7 +115,7 @@ lib = tmp / "lib"
 inst = ok("install", "mod", "install", tmp / "hud.segapatch", "--rom", rom, "--library", lib)
 cli.check(inst["trust_class"] == "luau" and inst["approval_kind"] == "consent" and inst["approved"] is False, f"Luau-only: consent, no native approval: {inst}")
 sheet = inst["install_sheet"]
-cli.check("scripts that run while you play" in sheet and "not a security guarantee" in sheet and "cannot access your files or network" in sheet and "overlay.rgba" in sheet, f"the install sheet states the policy text and the capabilities: {sheet}")
+cli.check("scripts that run while you play" in sheet and "not a security boundary" in sheet and "install only mods you trust" in sheet and "given no file, network, process or environment functions" in sheet and "cannot access" not in sheet and "overlay.rgba" in sheet, f"the install sheet states the policy text and the capabilities: {sheet}")
 cli.check("native code" not in sheet, "the Luau-only sheet is not the native-code approval")
 ident = inst["package_identity"]
 var = ok("variant without any approval", "mod", "variant", "--library", lib, "--identity", ident, "--rom", rom)

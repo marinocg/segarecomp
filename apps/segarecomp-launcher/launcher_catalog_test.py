@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """SEG-143-T003: drives launcher_catalog_test with synthetic schema 3 packages (the real `segarecomp mod pack`) and a LOCAL fixture server.
 
-On Linux and macOS the real system-curl transport is exercised against a local HTTPS server (a throwaway certificate made by openssl for this run; no key is
-stored anywhere) plus a plain HTTP server that the HTTPS one redirects to. Where openssl or a system curl is unavailable the offline cases still run; on Linux
-that is a failure, never a silent skip. Nothing leaves this machine.
+The real system-curl transport is exercised against a local HTTPS server (a throwaway certificate made by openssl for this run; no key is stored anywhere)
+plus a plain HTTP server that the HTTPS one redirects to. On Linux, and in CI on every host (SEG-144-T001), that section is required: a missing openssl or
+curl is a failure, never a silent skip. Elsewhere without openssl only the offline cases run, and the run says so. Nothing leaves this machine.
 
 usage: launcher_catalog_test.py <launcher_catalog_test> <segarecomp-cli> <source root>
 """
@@ -95,8 +95,8 @@ def main():
                          native_caps=["frame.work_ram", "frame.vdp", "scenery.words", "overlay.rgba"], author="segarecomp tests", license_="MIT")
         arguments = [binary, str(tmp / "work"), str(native), str(data), str(tmp / "game.md"), str(legacy)]
         servers = []
-        openssl, linux = shutil.which("openssl"), sys.platform.startswith("linux")
-        if os.name != "nt" and openssl:
+        openssl, required = shutil.which("openssl"), sys.platform.startswith("linux") or os.environ.get("CI") == "true"
+        if openssl:
             key, cert = tmp / "key.pem", tmp / "cert.pem"
             subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "2", "-subj", "/CN=127.0.0.1",
                             "-addext", "subjectAltName=IP:127.0.0.1"], check=True, capture_output=True, timeout=120)
@@ -131,14 +131,16 @@ def main():
             secure = serve(routes, context)
             servers = [plain, secure]
             arguments += ["https://127.0.0.1:%d" % secure.server_address[1], str(cert), plain_base]
-        elif linux:
-            print("launcher_catalog_test: openssl is required on Linux")
+        elif required:
+            print("launcher_catalog_test: openssl is required for the real HTTPS transport section")
             return 1
+        else:
+            print("launcher_catalog_test: openssl is not available: the real HTTPS transport section did NOT run")
         done = subprocess.run(arguments, text=True, capture_output=True, timeout=600)
         sys.stdout.write(done.stdout + done.stderr)
         for server in servers:
             server.shutdown()
-        if linux and "real HTTPS transport section ran" not in done.stdout:
+        if (required or openssl) and "real HTTPS transport section ran" not in done.stdout:
             return 1
         return done.returncode
 

@@ -33,7 +33,7 @@ def main():
     cli, cc = sys.argv[1], sys.argv[2]
     if sys.platform != "linux" or bridge.find_sdl3() is None:
         print("SKIP: SDL3 or a Linux host is not available (the SDL3 CI job on Linux runs this test)")
-        return 0
+        return 77
     include, lib = bridge.find_sdl3()[0][1], bridge.find_sdl3()[1][1]
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="sms_viewer_mod_"))
     example = ROOT / "platforms" / "master-system" / "sdk" / "examples" / "gameplay"

@@ -16,11 +16,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mod_test_support import Cli, sha, write  # noqa: E402
-
-if sys.platform == "win32":   # the generated-native program build (a C++ Luau VM next to the generated C) is exercised on the Linux and macOS runners
-    print("mod_set_build_test: skipped (the headless program build is exercised on Linux and macOS)")
-    raise SystemExit(0)
+from mod_test_support import Cli, sha, write, GAME  # noqa: E402
 
 cli = Cli(sys.argv[1])
 SDK, CC, ROOT = Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
@@ -152,11 +148,11 @@ def built(what, members, rom=ROM_PATH, approve=(), name=None):
 def not_built(what, code, members, rom=ROM_PATH, approve=()):
     args, out = build(what, members, rom, None, approve)
     doc = refused(what, code, *args)
-    cli.check(not (out / "game").exists(), f"{what}: a refused set leaves no executable")
+    cli.check(not (out / GAME).exists(), f"{what}: a refused set leaves no executable")
     return doc
 
 
-def run(out, pad, env_extra=None, frames=40):
+def run(out, pad, env_extra=None, frames=40, budget=20000000):
     frames_dir = out / "frames"
     shutil.rmtree(frames_dir, ignore_errors=True)
     frames_dir.mkdir()
@@ -164,7 +160,7 @@ def run(out, pad, env_extra=None, frames=40):
     env.update({"SEGARECOMP_CAPTURE_DIR": str(frames_dir), "SEGARECOMP_CAPTURE_FIRST": "1", "SEGARECOMP_CAPTURE_COUNT": str(frames), "SEGARECOMP_CAPTURE_SLICE": "16", "SEGARECOMP_CAPTURE_STRIDE": "1",
                 "SEGARECOMP_PAD_SCRIPT": pad, "SEGARECOMP_CAPTURE_RAM": "16:4,64:2,80:2,96:2"})
     env.update(env_extra or {})
-    p = subprocess.run([str(out / "game"), "--instruction-budget", "20000000"], capture_output=True, text=True, env=env, timeout=300)
+    p = subprocess.run([str(out / GAME), "--instruction-budget", str(budget)], capture_output=True, text=True, env=env, timeout=600)
     log = p.stdout + p.stderr
     lines = {}
     for line in log.splitlines():
@@ -174,9 +170,9 @@ def run(out, pad, env_extra=None, frames=40):
     return p.returncode, lines, log
 
 
-def observation(out, pad, env_extra=None, frames=40):
+def observation(out, pad, env_extra=None, frames=40, budget=20000000):
     """(MOD_SET_SUMMARY, CAPTURE_SUMMARY). The capture holds one frame digest and one RAM sample per captured frame, and the final work-RAM digest."""
-    rc, lines, log = run(out, pad, env_extra, frames)
+    rc, lines, log = run(out, pad, env_extra, frames, budget)
     capture = lines.get("CAPTURE_SUMMARY", {})
     cli.check(rc in (0, 1) and "MOD_SET_SUMMARY" in lines and len(capture.get("digests", [])) == int((env_extra or {}).get("SEGARECOMP_CAPTURE_COUNT", frames)), f"the program ran every frame: rc={rc} {log[-1500:]}")
     return lines.get("MOD_SET_SUMMARY", {"members": []}), capture
@@ -269,7 +265,7 @@ profiled_out, profiled_report = tmp / "build-profiled", tmp / "profiled-report.j
 p = subprocess.run([sys.argv[1], "build", "--rom", str(ROM_PATH), "--output", str(profiled_out), "--cc", CC, "--runtime-dir", str(SDK / "genesis"), "--optimize", "0", "--runtime-optimize", "1",
                     "--set-package", str(profiled_package), "--set-identity", profiled_identity, "--performance-report", str(profiled_report)], text=True, capture_output=True, timeout=900)
 report = json.loads(profiled_report.read_text()) if profiled_report.is_file() else {}
-cli.check(p.returncode == 0 and (profiled_out / "game").is_file() and report != {} and not (profiled_out / "compiler-version.tmp").exists() and ROM_PATH.read_bytes() == ROM,
+cli.check(p.returncode == 0 and (profiled_out / GAME).is_file() and report != {} and not (profiled_out / "compiler-version.tmp").exists() and ROM_PATH.read_bytes() == ROM,
           f"a profiled package build succeeds, writes its report and leaves no compiler-version.tmp: rc={p.returncode} {p.stdout[-300:]} {sorted(report)[:6]}")
 
 # ---------------------------------------------------------------- the build never deletes a folder it did not create
@@ -280,19 +276,19 @@ ok("a user folder named set-members is left alone", *args)
 cli.check((victim / "set-members" / "keep.txt").read_bytes() == b"user data" and not list(victim.glob(".set-members-*")), "the user's set-members folder survives and this build's staging is gone")
 write(victim / "input" / "effective.rom", b"a stale generated image of an earlier, interrupted build")
 ok("rebuilding into the same folder reuses its own marked staging and replaces a stale generated image", *args)
-cli.check(not (victim / "input").exists() and (victim / "game").is_file() and ROM_PATH.read_bytes() == ROM, "the generated image is removed again and the original is untouched")
+cli.check(not (victim / "input").exists() and (victim / GAME).is_file() and ROM_PATH.read_bytes() == ROM, "the generated image is removed again and the original is untouched")
 occupied = tmp / "build-occupied"
 write(occupied / "set-mod" / "keep.txt", b"user data")
 args, _ = build("occupied", [watcher], name="occupied")
 refused("a user folder named set-mod is refused, not deleted", "E_SET_ARTIFACT_WRITE", *args)
-cli.check(sorted(p.name for p in (occupied / "set-mod").iterdir()) == ["keep.txt"] and not (occupied / "game").exists(), "the user's set-mod folder is untouched")
+cli.check(sorted(p.name for p in (occupied / "set-mod").iterdir()) == ["keep.txt"] and not (occupied / GAME).exists(), "the user's set-mod folder is untouched")
 
 # one native MOD with an unresolved symbol is an ordinary link failure, not a collision between two mods
 broken = native_mod("broken-link", ASSIST.replace('"assist"', '"broken-link"') + "\nextern int set_missing_symbol(void);\nint set_use_missing(void) { return set_missing_symbol(); }\n",
                     ["input.intercept", "input.read", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x46, 2))
 args, out_x = build("an unresolved symbol", [broken, assist], name="broken-link", approve=(identity(broken), ids["assist"]))
 rc, link_doc, _ = cli.run(*args)
-cli.check(rc == 1 and link_doc and link_doc.get("class") != "E_SET_NATIVE_LINK" and not (out_x / "game").exists(), f"an unresolved symbol is not reported as a collision: {link_doc}")
+cli.check(rc == 1 and link_doc and link_doc.get("class") != "E_SET_NATIVE_LINK" and not (out_x / GAME).exists(), f"an unresolved symbol is not reported as a collision: {link_doc}")
 
 # ---------------------------------------------------------------- state: round trip inside the set; loads only into the same set
 state_file = tmp / "set.state"
@@ -313,6 +309,28 @@ by_t = members_of(base_t)
 cli.check(by_t["watcher"]["write_digest"] != by_t["watcher-twin"]["write_digest"] and {n: m["write_digest"] for n, m in members_of(resumed_t).items()} == {n: m["write_digest"] for n, m in by_t.items()},
           f"two mods with the same saved key keep separate values across save and load: {by_t}")
 
+# ---------------------------------------------------------------- SEG-144-T004: a bounded long-run soak of the composite set: the fixture's whole life (about 90 frames; it then ends by itself, so the 600-frame soak is genesis_mod_replay_tests') sampled every 2nd, three times, with held-input changes throughout,
+# then a state saved at frame 40 and continued in a fresh process must reproduce the uninterrupted run's second half sample for sample
+SOAK_PAD = "0:1:0," + ",".join(f"{at}:1:{C if (at // 23) % 2 else 0}" for at in range(7, 84, 7))
+SOAK = {"SEGARECOMP_CAPTURE_STRIDE": "2", "SEGARECOMP_CAPTURE_COUNT": "44"}
+SOAK_BUDGET = 100000000   # an explicit bound, far above what this fixture needs
+soak_runs = [observation(out, SOAK_PAD, SOAK, budget=SOAK_BUDGET) for _ in range(3)]
+soak_summary, soak_frames = soak_runs[0]
+cli.check(all(summary == soak_summary and same_guest(frames, soak_frames) for summary, frames in soak_runs[1:]), "soak: three whole-life runs of the composite set are identical (summaries, frame digests, RAM samples, final state)")
+soak_by = members_of(soak_summary)
+soak_words = words(soak_frames)
+cli.check(not any(m["faulted"] for m in soak_by.values()) and soak_words[2] > 30 and soak_words[0] == 10 * soak_words[2] and soak_words[3] == soak_words[2] and len(set(soak_frames["ram_frames"])) > 10,
+          f"soak: no mod faults, the three-mod relations still hold after {soak_words[2]} held frames, and the guest kept changing: {soak_words} {soak_by}")
+soak_state = tmp / "soak.state"
+saved_summary, saved_soak = observation(out, SOAK_PAD, {**SOAK, "SEGARECOMP_MOD_CHECKPOINT": "40", "SEGARECOMP_MOD_SAVE": str(soak_state)}, budget=SOAK_BUDGET)
+cli.check(saved_summary["roundtrip"]["status"] == "ok" and same_guest(saved_soak, soak_frames), f"soak: saving at frame 40 does not perturb the run: {saved_summary['roundtrip']}")
+# a restored process numbers its captured frames from the restore point: its frame 10 is frame 49 of the uninterrupted run
+resumed_summary, resumed_soak = observation(out, SOAK_PAD, {"SEGARECOMP_MOD_LOAD": str(soak_state), "SEGARECOMP_CAPTURE_FIRST": "10", "SEGARECOMP_CAPTURE_STRIDE": "2", "SEGARECOMP_CAPTURE_COUNT": "20"}, budget=SOAK_BUDGET)
+cli.check(resumed_soak["ram_frames"] == soak_frames["ram_frames"][24:] and resumed_soak["digests"] == soak_frames["digests"][24:] and resumed_soak["final_work_ram_sha256"] != "" and
+          {n: m["write_digest"] for n, m in members_of(resumed_summary).items()} == {n: m["write_digest"] for n, m in soak_by.items()},
+          f"soak: a fresh process restored at frame 40 reproduces every later sample and every mod's write witness: {len(resumed_soak['digests'])} samples")
+print("mod_set_build_test: soak section ran")
+
 # ---------------------------------------------------------------- headless recordings carry the program's embedded set identity (never the environment's)
 def headless_session(program, image, variable, recording, variant="e" * 64, pad=PAD):
     frames_dir = program / "session-frames"
@@ -321,7 +339,7 @@ def headless_session(program, image, variable, recording, variant="e" * 64, pad=
     env = {k: v for k, v in os.environ.items() if not k.startswith("SEGARECOMP_")}
     env.update({"SEGARECOMP_CAPTURE_DIR": str(frames_dir), "SEGARECOMP_CAPTURE_FIRST": "1", "SEGARECOMP_CAPTURE_COUNT": "30", "SEGARECOMP_CAPTURE_SLICE": "16", "SEGARECOMP_CAPTURE_STRIDE": "1",
                 "SEGARECOMP_PAD_SCRIPT": pad if variable == "SEGARECOMP_RECORD" else "", "SEGARECOMP_ROM_SHA256": image, "SEGARECOMP_SAVE_VARIANT": variant, variable: str(recording)})
-    p = subprocess.run([str(program / "game"), "--instruction-budget", "20000000"], capture_output=True, text=True, env=env, timeout=300)
+    p = subprocess.run([str(program / GAME), "--instruction-budget", "20000000"], capture_output=True, text=True, env=env, timeout=300)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -465,7 +483,7 @@ if sdl is not None and (sdl / "include").is_dir():
             script = tmp / "session-pad.txt"
             script.write_text("40 Q\n")
             env["SEGARECOMP_VIEWER_PAD_SCRIPT"] = str(script)
-        p = subprocess.run([str(program / "game"), "--instruction-budget", "60000000"], capture_output=True, text=True, env=env, timeout=300, cwd=tmp)
+        p = subprocess.run([str(program / GAME), "--instruction-budget", "60000000"], capture_output=True, text=True, env=env, timeout=300, cwd=tmp)
         return p.returncode, p.stderr
 
     args, data_played = build("the played data-only set", [edit, data_two], name="data-ab-viewer")

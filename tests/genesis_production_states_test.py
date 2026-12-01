@@ -82,7 +82,7 @@ def main():
   sdl = pt.bridge.find_sdl3()
   if sdl is None:
     print("SKIP: SDL3 not available")
-    return 0
+    return 77
   sdl_include = sdl[0][1]
   sdl_lib = sdl[1][1]
   with tempfile.TemporaryDirectory(dir=root / "build", prefix="genesis-production-") as t:

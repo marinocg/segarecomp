@@ -5,6 +5,8 @@ project(segarecomp VERSION 0.1.0 LANGUAGES C CXX)
 option(SEGARECOMP_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 # SEG-137-T002: build the Luau host library and its tests with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang only; CI job `luau-sanitizers`).
 option(SEGARECOMP_SANITIZE "Build the Luau VM host with ASan+UBSan" OFF)
+# SEG-144-T002: coverage instrumentation of every translation unit plus the libFuzzer binaries of tests/fuzz (Clang only; use with SEGARECOMP_SANITIZE=ON; CI job `hardening`).
+option(SEGARECOMP_FUZZ "Build the libFuzzer binaries of the untrusted-input parsers" OFF)
 
 if(WIN32)
   # The MSVC CRT flags standard fopen/getenv/etc. as deprecated ("unsafe"); the
@@ -21,8 +23,20 @@ if(WIN32)
 endif()
 
 if(SEGARECOMP_SANITIZE AND NOT MSVC)
-  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
-  add_link_options(-fsanitize=address,undefined)
+  # Every check is NONRECOVERING: the first finding ends the process. float-cast-overflow is named because GCC does not include it in `undefined` (SEG-144-T002); the one bounded exception is
+  # listed per file in third_party/luau/CMakeLists.txt. CI additionally runs through tests/sanitizer_gate.sh.
+  add_compile_options(-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer -fno-sanitize-recover=undefined,float-cast-overflow)
+  add_link_options(-fsanitize=address,undefined,float-cast-overflow)
+  # GCC's shared UBSan runtime ignores `log_path` beside ASan and writes to stderr only, so a finding in a child process whose output a test captures would reach no report file. The static runtime
+  # honors it (measured with GCC 13; Clang's runtime is already static).
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    add_link_options(-static-libubsan)
+  endif()
+endif()
+
+if(SEGARECOMP_FUZZ)
+  add_compile_options(-fsanitize=fuzzer-no-link)
+  add_link_options(-fsanitize=fuzzer-no-link)
 endif()
 
 function(segarecomp_enable_warnings target)

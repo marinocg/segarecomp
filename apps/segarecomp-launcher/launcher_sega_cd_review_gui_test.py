@@ -85,7 +85,7 @@ def inspect(cue, *more):
 def main():
     if sys.platform != "linux":
         print("SKIP: a Linux host is not available")
-        return 0
+        return 77
     with tempfile.TemporaryDirectory(prefix="scd-review-") as tmp:
         tmp = pathlib.Path(tmp)
         usa, eur, jpn = tmp / "bios-usa.bin", tmp / "bios-eur.bin", tmp / "bios-jpn.bin"

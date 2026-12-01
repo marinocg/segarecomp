@@ -77,7 +77,11 @@ jobs:
           # any more. Keep the existing Clang route and provision a pinned, compatible LLVM (the check is not silenced). It goes first on PATH, after the MSVC environment.
           choco upgrade llvm --version=22.1.8 -y --no-progress
           echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          # The upgrade can exit 0 and leave another Clang in place (seen on hosted images). Verify the version; reinstall once, then fail rather than build with an unexpected compiler.
+          pinned() { "/c/Program Files/LLVM/bin/clang.exe" --version | head -1 | grep -q "clang version 22\.1\."; }
+          pinned || choco install llvm --version=22.1.8 -y --no-progress --force
           "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
+          pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
       - name: Select Windows compiler
         if: runner.os == 'Windows'
         shell: bash
@@ -169,7 +173,11 @@ jobs:
           # any more. Keep the existing Clang route and provision a pinned, compatible LLVM (the check is not silenced). It goes first on PATH, after the MSVC environment.
           choco upgrade llvm --version=22.1.8 -y --no-progress
           echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+          # The upgrade can exit 0 and leave another Clang in place (seen on hosted images). Verify the version; reinstall once, then fail rather than build with an unexpected compiler.
+          pinned() { "/c/Program Files/LLVM/bin/clang.exe" --version | head -1 | grep -q "clang version 22\.1\."; }
+          pinned || choco install llvm --version=22.1.8 -y --no-progress --force
           "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
+          pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
       - name: Cache vcpkg downloads and binaries
         uses: actions/cache@v4
         with:
@@ -196,7 +204,7 @@ jobs:
           cmake -S . -B build/sdl3 -G Ninja -DCMAKE_BUILD_TYPE=Debug \
             -DSEGARECOMP_WARNINGS_AS_ERRORS=ON -DSEGARECOMP_ENABLE_SDL3_VIEWER=ON -DSEGARECOMP_BUILD_LAUNCHER=ON -DBUILD_TESTING=ON $hint
       - name: Build the SDL3 viewer targets (Genesis, Master System) and the consumer launcher
-        run: cmake --build build/sdl3 --target segarecomp_viewer_genesis_sdl3 segarecomp_viewer_sega_cd_sdl3 segarecomp_viewer_master_system_sdl3 segarecomp_viewer_master_system_main_check segarecomp-launcher launcher_policy_test launcher_sms_policy_test launcher_mod_variant_test launcher_schema3_flow_test launcher_mod_set_test launcher_catalog_test library_catalog_test cartridge_recognition_test storage_test launcher_ui_support_test launcher_build_cancel_test older_build_test file_picker_test sv_host_test sv_vsprite_admission_test sv_state_test sv_state_service_test sv_viewer_core_test sv_input_diag_test fake_segarecomp fake_game fake_scd_program launcher_sega_cd_test segarecomp
+        run: cmake --build build/sdl3 --target segarecomp_viewer_genesis_sdl3 segarecomp_viewer_sega_cd_sdl3 segarecomp_viewer_master_system_sdl3 segarecomp_viewer_master_system_main_check segarecomp-launcher launcher_policy_test launcher_sms_policy_test launcher_mod_variant_test launcher_schema3_flow_test launcher_mod_set_test launcher_catalog_test library_catalog_test cartridge_recognition_test storage_test launcher_ui_support_test data_location_test launcher_build_cancel_test older_build_test file_picker_test sv_host_test sv_vsprite_admission_test sv_state_test sv_state_service_test sv_viewer_core_test sv_input_diag_test fake_segarecomp fake_game fake_scd_program launcher_sega_cd_test segarecomp
       - name: Run the launcher AOT-policy test and the SEG-058 library, storage and viewer-host tests (CTest; dummy video driver, no packaging dependency)
         shell: bash
         run: |
@@ -207,7 +215,12 @@ jobs:
           case "${{ matrix.part || 'all' }}" in
             all)  ctest --test-dir build/sdl3 -j 4 -R "$selection" --no-tests=error --output-on-failure --timeout 1500 ;;
             gui)  ctest --test-dir build/sdl3 -j 4 -R "$heavy" --no-tests=error --output-on-failure --timeout 1500 ;;
-            rest) ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$heavy" --no-tests=error --output-on-failure --timeout 1500 ;;
+            rest)
+              ctest --test-dir build/sdl3 -j 4 -R "$selection" -E "$heavy" --no-tests=error --output-on-failure --timeout 1500 | tee rest.log
+              # SEG-144-T001: the played-program state and mod suites must RUN on Linux. They self-skip without SDL3 (exit 77, "Skipped"), which fails this job.
+              for t in sms_viewer_states_test sms_viewer_mod_test sega_cd_viewer_states_test; do
+                grep -Eq "Test +#[0-9]+: $t \.+ +Passed" rest.log || { echo "$t did not run and pass"; exit 1; }
+              done ;;
             f28)
               # F28 acceptance (SEG-138-T010/T011, SEG-140-T008/T009/T010): the generated-native SDL3 viewer suites (dummy video/audio, explicit instruction budgets). All ten (the six F28 suites, SEG-138-T012's hook suite, F16's optional-audio suite and F20's Genesis and Master System mod-set suites) MUST exist and run on Linux:
               # a missing registration or a test that reports itself skipped fails the job, never passes silently.
@@ -239,7 +252,13 @@ jobs:
               [ "$count" = "5" ] || { echo "expected 5 F32 acceptance tests, found $count"; exit 1; }
               ctest --test-dir build/sdl3 -j 2 -R "$f32" --no-tests=error --output-on-failure --timeout 1800 -V | tee f32.log
               grep -q 'tests passed, 0 tests failed out of 5' f32.log || { echo "the five F32 tests did not all pass"; exit 1; }
-              if grep -Eiq '(mod_[a-z0-9_]+_test): skipped' f32.log; then echo "an F32 test skipped itself"; exit 1; fi ;;
+              if grep -Eiq '(mod_[a-z0-9_]+_test): skipped' f32.log; then echo "an F32 test skipped itself"; exit 1; fi
+              # SEG-144-T001: the patch, mods and data-location launcher suites, in this (shortest) Linux part and two at a time: run four at a time with the rest of the selection, the patch and
+              # data-location GUI suites exceeded their 900 s limit on a 4-core runner. Linux only (docs/product/mod-ci-platforms.md). All four must exist, run and pass.
+              gui='^(launcher_patch_gui_test|launcher_mods_gui_test|launcher_data_location_gui_test|launcher_data_location_test)$'
+              ctest --test-dir build/sdl3 -j 2 -R "$gui" --no-tests=error --output-on-failure | tee launcher-gui.log
+              grep -q 'tests passed, 0 tests failed out of 4' launcher-gui.log || { echo "the four launcher patch/mods/data-location tests did not all pass"; exit 1; }
+              if grep -Eq '\*\*\*Skipped|did not run' launcher-gui.log; then echo "a launcher suite did not run"; exit 1; fi ;;
           esac
       - name: Run the modded Sega CD SDL3 viewer smoke test (ADR 0329; it must run, not skip)
         if: runner.os == 'Linux' && matrix.part == 'rest'
@@ -266,9 +285,50 @@ jobs:
       - name: Configure with ASan + UBSan
         run: cmake -S . -B build/luau-san -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSEGARECOMP_WARNINGS_AS_ERRORS=OFF -DBUILD_TESTING=ON -DSEGARECOMP_SANITIZE=ON
       - name: Build the Luau host test and the CLI
-        run: cmake --build build/luau-san --target luau_host_test luau_api_test segarecomp
-      - name: Luau tests under the sanitizers
-        env:
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=0
-          UBSAN_OPTIONS: print_stacktrace=1
-        run: ctest --test-dir build/luau-san -R '^(luau_host_test|luau_api_test|mod_luau_test|mod_luau_api_test)$' --no-tests=error --output-on-failure
+        run: cmake --build build/luau-san --target luau_host_test luau_api_test luau_adversarial_test luau_phase_scheduler_test mod_platform_conformance_tests segarecomp_fuzz input_limits_test segarecomp
+      - name: Luau tests under the sanitizers (any sanitizer report fails the job, tests/sanitizer_gate.sh)
+        run: tests/sanitizer_gate.sh "$RUNNER_TEMP/sanitizer-reports" ctest --test-dir build/luau-san -R '^(luau_host_test|luau_api_test|luau_adversarial_test|luau_phase_scheduler_test|mod_platform_conformance_tests|mod_luau_test|mod_luau_api_test|fuzz_smoke_test|input_limits_test)$' --no-tests=error --output-on-failure
+
+  hardening:
+    # SEG-144-T002/T004. Two bounded checks in one job, to stay inside the 20 concurrent jobs of a free-plan account:
+    # (1) the guest determinism / replay / save-state / rewind suite (CTest label `mod-determinism`, docs/testing/mod-determinism.md) three times in a row; every test of the label must run, and one
+    #     failure of one repetition fails the job. Nothing is retried.
+    # (2) coverage-guided fuzzing of every reader of untrusted mod input with ASan + UBSan (docs/testing/input-security.md): synthetic seeds generated by the build, 60 s per target.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: Mod determinism and input fuzzing (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Configure and build
+        run: cmake --preset dev && cmake --build --preset dev -- -k 0
+      - name: Mod determinism suite, three times
+        shell: bash
+        run: |
+          set -o pipefail
+          ctest --test-dir build/dev -L '^mod-determinism$' -j 4 --repeat until-fail:3 --no-tests=error --output-on-failure | tee determinism.log
+          if grep -Eq '\*\*\*Skipped|did not run' determinism.log; then echo "a test of the determinism suite did not run"; exit 1; fi
+      - name: Configure with libFuzzer, ASan and UBSan
+        if: ${{ !cancelled() }}
+        run: CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON
+      - name: Build the fuzz binaries
+        if: ${{ !cancelled() }}
+        run: cmake --build build/fuzz --target segarecomp_libfuzzers
+      - name: Fuzz every target (bounded; any crash or sanitizer report fails the job)
+        if: ${{ !cancelled() }}
+        run: tests/fuzz/run_libfuzzer.sh build/fuzz "$RUNNER_TEMP/fuzz" 60
+      - name: Keep crash inputs, logs and sanitizer reports (synthetic by construction)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failure
+          path: |
+            ${{ runner.temp }}/fuzz/artifacts
+            ${{ runner.temp }}/fuzz/reports
+            ${{ runner.temp }}/fuzz/*.log
+          if-no-files-found: ignore

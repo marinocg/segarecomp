@@ -16,10 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mod_test_support import Cli, sha, write  # noqa: E402
 from mod_sound_test_support import BYTES_PER_FRAME, PAD, Programs, distinct, first_difference, load_fixture  # noqa: E402
 
-if sys.platform == "win32":   # the headless program build is exercised on Linux and macOS (as mod_gameplay_example_test)
-    print("mod_sound_workflow_test: skipped (the headless program build is exercised on Linux and macOS)")
-    raise SystemExit(0)
-
 cli = Cli(sys.argv[1])
 SDK, CC, ROOT = Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
 EXAMPLE = ROOT / "platforms/genesis/sdk/examples/sound"
@@ -75,6 +71,18 @@ def declared_spans(text):
         value = bytes.fromhex(new if parts[1] == "bytes" else new[2:])
         spans.append((offset, length, value))
     return spans
+
+
+# ---------------------------------------------------------------- 0. SEG-144-T001: for every Genesis audio example `mod build` and `mod pack` write the same bytes, twice, on every host
+for name in ("data", "luau", "native"):
+    outputs = []
+    for command in ("pack", "build", "pack"):
+        out = tmp / f"{name}-{command}-{len(outputs)}.segapatch"
+        extra = ("--cc", CC, "--sdk-dir", SDK) if command == "build" else ()
+        rc, doc, p = cli.run("mod", command, EXAMPLE / name, "--out", out, *extra)
+        cli.check(rc == 0 and doc and doc.get("ok") is True and out.is_file(), f"{name}: mod {command}: {doc} {p.stderr[-300:]}")
+        outputs.append(out.read_bytes() if out.is_file() else b"")
+    cli.check(bool(outputs[0]) and len(set(outputs)) == 1, f"{name}: mod build == mod pack, byte for byte: {[sha(o)[:16] for o in outputs]}")
 
 
 # ---------------------------------------------------------------- 1. the example package: exactly the declared bytes change

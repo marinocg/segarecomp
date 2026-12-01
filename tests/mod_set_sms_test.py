@@ -16,11 +16,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mod_test_support import Cli, sha, write  # noqa: E402
-
-if sys.platform == "win32":
-    print("mod_set_sms_test: skipped (the headless program build is exercised on Linux and macOS)")
-    raise SystemExit(0)
+from mod_test_support import Cli, sha, write, GAME  # noqa: E402
 
 cli = Cli(sys.argv[1])
 SDK, CC, ROOT = Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
@@ -110,7 +106,7 @@ def built(what, members, name, approve=(ids["turbo"],)):
 def not_built(what, code, members, name, approve=(ids["turbo"],), rom=ROM_PATH):
     args, out = build_args(members, name, approve, rom)
     doc = refused(what, code, *args)
-    cli.check(not (out / "game").exists(), f"{what}: a refused set leaves no executable")
+    cli.check(not (out / GAME).exists(), f"{what}: a refused set leaves no executable")
     return doc
 
 
@@ -123,7 +119,7 @@ def run(out, extra=(), tag="a"):
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     (work / "input.txt").write_text(INPUT)
-    p = subprocess.run([str(out / "game"), "--frames", "40", "--cycle-budget", "10000000", "--input", str(work / "input.txt"), "--artifacts", str(work), "--mod-ram", "16:7", *extra], text=True, capture_output=True, timeout=120)
+    p = subprocess.run([str(out / GAME), "--frames", "40", "--cycle-budget", "10000000", "--input", str(work / "input.txt"), "--artifacts", str(work), "--mod-ram", "16:7", *extra], text=True, capture_output=True, timeout=120)
     lines = {}
     for line in p.stderr.splitlines():
         key, _, rest = line.partition(" ")
@@ -237,7 +233,7 @@ if sys.platform == "linux" and found is not None:
         env.update(SEGARECOMP_VIEWER_PAD_SCRIPT=str(work / "pad.txt"), SEGARECOMP_VIEWER_STATE_REPORT=str(report))
         if save is not None:
             env["SEGARECOMP_SAVE_DIR"] = str(save)
-        argv = [str(played / "game"), "--viewer-unthrottled", "--viewer-mute", "--viewer-frames", str(frames)]
+        argv = [str(played / GAME), "--viewer-unthrottled", "--viewer-mute", "--viewer-frames", str(frames)]
         if record is not None:
             argv += ["--viewer-record", str(record)]
         p = subprocess.run(argv, text=True, capture_output=True, env=env, timeout=180)
@@ -255,7 +251,7 @@ if sys.platform == "linux" and found is not None:
     p, plain, _, tagged = session(120, "20 2\n", record=record)
     summary = tagged.get("MOD_SET_SUMMARY")
     cli.check(p.returncode == 0 and tagged.get("MOD_SET_LOADED", {}).get("mods") == 2 and summary is not None and not any(m["faulted"] for m in summary["members"]), f"the played program runs the set: {p.returncode} {p.stderr[-800:]}")
-    replay = subprocess.run([str(out_b / "game"), "--frames", "120", "--cycle-budget", "20000000", "--input", str(record)], text=True, capture_output=True, timeout=120)
+    replay = subprocess.run([str(out_b / GAME), "--frames", "120", "--cycle-budget", "20000000", "--input", str(record)], text=True, capture_output=True, timeout=120)
     lines = [json.loads(x.split(" ", 1)[1]) for x in replay.stderr.splitlines() if x.startswith("MOD_SET_SUMMARY ")]
     witness = lambda doc: {m["mod"]: (m["write_digest"], m["committed_writes"]) for m in doc["members"]}   # noqa: E731
     cli.check(bool(lines) and summary is not None and witness(lines[0]) == witness(summary), f"the headless set of the same order replays the played input to the same witnesses: {lines} {summary}")
@@ -283,7 +279,7 @@ if sys.platform == "linux" and found is not None:
                    SEGARECOMP_SAVE_DIR=str(shared), SEGARECOMP_ROM_SHA256=image, SEGARECOMP_SAVE_VARIANT="f" * 64)
         (work / "pad.txt").write_text(script)
         env["SEGARECOMP_VIEWER_PAD_SCRIPT"] = str(work / "pad.txt")
-        p = subprocess.run([str(played_out / "game"), "--viewer-unthrottled", "--viewer-mute", "--viewer-frames", "70"], text=True, capture_output=True, env=env, timeout=180)
+        p = subprocess.run([str(played_out / GAME), "--viewer-unthrottled", "--viewer-mute", "--viewer-frames", "70"], text=True, capture_output=True, env=env, timeout=180)
         return [json.loads(x.split(" ", 1)[1]) for x in p.stderr.splitlines() if x.startswith("VIEWER_STATE ")], p.stderr
 
     events, log = data_session("data-ab", "30 K\n31 -\n")

@@ -18,7 +18,7 @@ def main():
     test_exe, cli, compiler, root, sdl = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3], pathlib.Path(sys.argv[4]).resolve(), pathlib.Path(sys.argv[5]).resolve()
     if sys.platform != "linux":   # the full generated-native build is exercised on the Linux runners (like genesis_patch_provider_build_test)
         print("launcher_mod_variant_test: skipped (the generated-native viewer build is exercised on Linux)")
-        return 0
+        return 77
     spec = importlib.util.spec_from_file_location("fixture_rom", root / "platforms/genesis/sdk/examples/luau-hud/fixture_rom.py")
     fixture = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixture)

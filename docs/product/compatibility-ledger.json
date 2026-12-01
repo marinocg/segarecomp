@@ -1,7 +1,7 @@
 {
   "schema": "segarecomp-compatibility-ledger",
   "schema_version": 1,
-  "as_of": "2026-11-07",
+  "as_of": "2026-11-30",
   "latest_release": "v0.7.0",
   "note": "A reporting document, not a runtime authority: it never changes launcher capability detection or build admission. Format and rules: docs/product/compatibility-ledger.md.",
   "platforms": [
@@ -824,6 +824,40 @@
       "limitations": [
         "Genesis is a three-button pad",
         "physical controller behavior is not validated; Switch 2 controllers are USB only"
+      ]
+    },
+    {
+      "id": "mod_sdk_ci_platforms",
+      "name": "Modding SDK (schema 3 packages, Luau and native C11 mods): CI coverage by host OS",
+      "platforms": [
+        "genesis",
+        "master_system",
+        "sega_cd"
+      ],
+      "status": "experimental",
+      "released_in": null,
+      "available_on_main": true,
+      "evidence": [
+        {
+          "category": "synthetic_implementation_tests",
+          "scope": "packaging, Luau and headless generated-native mod programs on Linux, macOS and Windows; played SDL3 programs with mods on Linux only",
+          "refs": [
+            "docs/product/mod-ci-platforms.md",
+            "docs/testing/mod-determinism.md",
+            "docs/testing/input-security.md",
+            "docs/architecture/luau-trust-policy.md"
+          ]
+        }
+      ],
+      "limitations": [
+        "played (SDL3 viewer) programs with mods are not tested on macOS or Windows",
+        "audio mods are not tested in the played Master System or Sega CD programs",
+        "a CD-DA track replacement combined with a main-M68K disc code patch has no integration test",
+        "synthetic inputs only: no claim about any game",
+        "Luau mods are restricted scripts for trusted mods, not a security boundary for hostile code; a long library call is not preempted",
+        "replay determinism is claimed only inside the documented contract; near-quota memory faults, weak tables and cross-architecture numerics are outside it",
+        "the launcher parity GUI suites are intermittent on the hosted macOS runner; cause not established",
+        "some restore-refusal reports and `mod test` results omit the Luau non-deterministic marker, and no replay certification is enforced"
       ]
     }
   ]

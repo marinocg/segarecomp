@@ -235,7 +235,7 @@ struct SessionResult {
   Fault fault = Fault::none;          // the mod's fault, if it faulted
   std::uint64_t fault_frame = 0;
   std::string diagnostic;             // `E_MOD_FAULT cause=... mod=... callback=... frame=...: ...` (phases section 6.1); empty without a fault
-  bool nondeterministic = false;      // a watchdog fault: the run is not replay-verifiable
+  bool nondeterministic = false;      // a watchdog or memory fault (both depend on host time): the run is not replay-verifiable
   std::uint64_t overlay_frames = 0;   // frames that carried at least one overlay request
   std::uint64_t leaked_bytes = 0;     // allocator bytes still held after teardown (0 = leak free)
 };

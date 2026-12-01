@@ -29,3 +29,13 @@ if(MSVC)
 else()
   target_compile_options(segarecomp_luau PRIVATE -w)
 endif()
+
+# SEG-144-T002/T003, the ONE sanitizer exception (docs/testing/input-security.md, "Sanitizer exception"; it needs the maintainer's acceptance and is not a fix). Upstream converts script numbers to
+# integers without a range check (undefined in ISO C++ when the number is out of range) at many places in these six files. (`lbuiltins.cpp` is NOT here: the host disables fastcalls, so it does not run.) Only UBSan's `float-cast-overflow` check is off, only here:
+# every other sanitizer check stays on in these files, and the check stays on in the rest of the VM, the compiler, the parser and all project code. Add a file only with a documented site.
+set(SEGARECOMP_LUAU_FLOAT_CAST_FILES lapi lbuflib lmathlib lstrlib ltable lvmexecute)
+if((SEGARECOMP_SANITIZE OR SEGARECOMP_FUZZ) AND NOT MSVC)
+  foreach(_f ${SEGARECOMP_LUAU_FLOAT_CAST_FILES})
+    set_property(SOURCE "${_luau_root}/VM/src/${_f}.cpp" APPEND PROPERTY COMPILE_OPTIONS -fno-sanitize=float-cast-overflow)
+  endforeach()
+endif()

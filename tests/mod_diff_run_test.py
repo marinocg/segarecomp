@@ -20,10 +20,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mod_test_support import Cli, sha, write  # noqa: E402
 
-if sys.platform == "win32":   # the generated-native program build (a C++ Luau VM next to the generated C) is exercised on the Linux and macOS runners
-    print("mod_diff_run_test: skipped (the headless program build is exercised on Linux and macOS)")
-    raise SystemExit(0)
-
 cli = Cli(sys.argv[1])
 SDK, CC, ROOT = Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
 EXAMPLE = ROOT / "platforms/genesis/sdk/examples/gameplay"
@@ -168,10 +164,11 @@ cli.check(change["modded"] == 2 * change["vanilla"] and change["vanilla"] >= 1, 
 # ---------------------------------------------------------------- the child's own report is verified: exit status, completeness, the mod's summary
 # A compiler wrapper builds the real programs, then replaces the linked `game` with a script that prints a chosen report, so the verdicts on a crashing or incomplete child are exercised
 # without a flawed product build. The vanilla script is always well formed; the modded one follows FAKE_MODE.
-wrapdir = tmp / "wrap"
-wrapdir.mkdir()
-wrapper = wrapdir / "fake-cc"   # a `*-cc` driver name makes the build derive the C++ driver `fake-c++` (looked up on PATH below)
-wrapper.write_text("""#!%s
+def child_report_verdicts():
+    wrapdir = tmp / "wrap"
+    wrapdir.mkdir()
+    wrapper = wrapdir / "fake-cc"   # a `*-cc` driver name makes the build derive the C++ driver `fake-c++` (looked up on PATH below)
+    wrapper.write_text("""#!%s
 import os, subprocess, sys
 args = sys.argv[1:]
 rc = subprocess.call([("c++" if sys.argv[0].endswith("c++") else %r)] + args)
@@ -189,25 +186,31 @@ if rc == 0 and os.path.basename(out) == "game" and "/modded/" in out + "/" or (r
     os.chmod(out, 0o755)
 sys.exit(rc)
 """ % (sys.executable, CC))
-wrapper.chmod(0o755)
-shutil.copy(wrapper, wrapdir / "fake-c++")
+    wrapper.chmod(0o755)
+    shutil.copy(wrapper, wrapdir / "fake-c++")
 
 
-def fake(mode):
-    os.environ["FAKE_MODE"] = mode
-    saved_path = os.environ["PATH"]
-    os.environ["PATH"] = str(wrapdir) + os.pathsep + saved_path
-    rc, doc, p = cli.run("mod", "diff-run", gp, "--rom", ROM, "--cc", wrapper, "--sdk-dir", SDK, "--frames", "3", "--budget", "1000", "--timeout", "30", "--input", INPUT)
-    del os.environ["FAKE_MODE"]
-    os.environ["PATH"] = saved_path
-    return rc, doc
+    def fake(mode):
+        os.environ["FAKE_MODE"] = mode
+        saved_path = os.environ["PATH"]
+        os.environ["PATH"] = str(wrapdir) + os.pathsep + saved_path
+        rc, doc, p = cli.run("mod", "diff-run", gp, "--rom", ROM, "--cc", wrapper, "--sdk-dir", SDK, "--frames", "3", "--budget", "1000", "--timeout", "30", "--input", INPUT)
+        del os.environ["FAKE_MODE"]
+        os.environ["PATH"] = saved_path
+        return rc, doc
 
 
-rc, doc = fake("good")
-cli.check(rc == 0 and doc and doc["ok"] is True, f"control: a well formed report (exit 1 after a completed window) is accepted: {doc}")
-for mode, why in (("crash", "status 139"), ("exit3", "status 3"), ("short", "the requested 3 frame digests"), ("no_mod", "did not report")):
-    rc, doc = fake(mode)
-    cli.check(rc == 1 and doc and doc["class"] == "E_RUN_FAILED" and why in doc["error"], f"{mode}: a failing or incomplete child is never a successful run: {doc}")
+    rc, doc = fake("good")
+    cli.check(rc == 0 and doc and doc["ok"] is True, f"control: a well formed report (exit 1 after a completed window) is accepted: {doc}")
+    for mode, why in (("crash", "status 139"), ("exit3", "status 3"), ("short", "the requested 3 frame digests"), ("no_mod", "did not report")):
+        rc, doc = fake(mode)
+        cli.check(rc == 1 and doc and doc["class"] == "E_RUN_FAILED" and why in doc["error"], f"{mode}: a failing or incomplete child is never a successful run: {doc}")
+
+
+if sys.platform == "win32":   # the fake compiler and the fake program are POSIX shell and shebang scripts; the real child-report path runs on every host in the sections above and below
+    print("mod_diff_run_test: the fake-child report section is POSIX only")
+else:
+    child_report_verdicts()
 
 # ---------------------------------------------------------------- mod test: declared scenarios, bounded, first divergence on a broken expectation
 rc, t1, p = cli.run("mod", "test", EXAMPLE, "--rom", ROM, "--cc", CC, "--sdk-dir", SDK)
@@ -253,7 +256,7 @@ cli.check(rc == 1 and t7["scenarios"][0]["first_divergence"]["field"] == "pcm", 
 rc, t8, p = cli.run("mod", "test", unbounded, "--rom", ROM, "--cc", CC, "--sdk-dir", SDK)
 cli.check(rc == 1 and t8["class"] == "E_TEST_SYNTAX", f"an unknown key is refused: {t8}")
 # the commands write nothing into the project they were given
-cli.check(sorted(str(p.relative_to(EXAMPLE)) for p in EXAMPLE.rglob("*") if "__pycache__" not in p.parts) == sorted(["README.md", "fixture_rom.py", "mod.toml", "scripts", "scripts/main.luau", "tests.toml"]), "the example directory is untouched")
+cli.check(sorted(p.relative_to(EXAMPLE).as_posix() for p in EXAMPLE.rglob("*") if "__pycache__" not in p.parts) == sorted(["README.md", "fixture_rom.py", "mod.toml", "scripts", "scripts/main.luau", "tests.toml"]), "the example directory is untouched")
 
 shutil.rmtree(tmp, ignore_errors=True)
 cli.done("mod_diff_run_test")

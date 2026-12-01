@@ -138,7 +138,7 @@ def main():
   sdl3 = bridge.find_sdl3()
   if sdl3 is None:
     print("SKIP: SDL3 not available")
-    return 0
+    return 77
   flags = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"]
   with tempfile.TemporaryDirectory(dir=pathlib.Path(root) / "build", prefix="genesis-persist-") as t:
     tmp = pathlib.Path(t)

@@ -107,7 +107,7 @@ def main():
     sdl = sys.argv[4] if len(sys.argv) > 4 else None
     if sys.platform != "linux":
         print("mod_hooks_build_test: skipped (the generated-native build is exercised on Linux)")
-        return 0
+        return 77
     with tempfile.TemporaryDirectory(prefix="segarecomp-hook-build-") as directory:
         tmp = pathlib.Path(directory)
         h = Harness(cli, compiler, root, sdl or "/nonexistent", tmp)

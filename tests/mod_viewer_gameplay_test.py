@@ -33,7 +33,7 @@ def main():
     cli, compiler, root, sdl = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve(), sys.argv[4]
     if sys.platform != "linux":
         print("mod_viewer_gameplay_test: skipped (the generated-native viewer build is exercised on Linux)")
-        return 0
+        return 77
     example = root / "platforms/genesis/sdk/examples/gameplay"
     spec = importlib.util.spec_from_file_location("fixture_rom", example / "fixture_rom.py")
     fixture = importlib.util.module_from_spec(spec)

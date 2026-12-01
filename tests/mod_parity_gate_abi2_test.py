@@ -67,7 +67,7 @@ def main():
     printing = "--print-goldens" in sys.argv
     if sys.platform != "linux":
         print("mod_parity_gate_abi2_test: skipped (the generated-native viewer build is exercised on Linux)")
-        return 0
+        return 77
     fixtures = root / "tests/fixtures/mod_scenery"
     pdir = root / "tests/fixtures/mod_parity"
     bdir = root / "tests/fixtures/mod_bitmap"

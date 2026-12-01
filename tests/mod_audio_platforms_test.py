@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mod_test_support import Cli, sha, write  # noqa: E402
+from mod_test_support import Cli, sha, write, GAME, PROGRAM  # noqa: E402
 
 cli = Cli(sys.argv[1])
 EXE, SDK, CC, ROOT = cli.exe, Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
@@ -135,7 +135,7 @@ class MasterSystem(Platform):
         work.mkdir()
         (work / "input.txt").write_text(self.INPUT)
         observe = ("--mod-ram", "32:3") if modded else ()
-        p = subprocess.run([str(out / "game"), "--frames", str(self.FRAMES), "--cycle-budget", "20000000", "--input", str(work / "input.txt"), "--artifacts", str(work), *observe, *map(str, extra)],
+        p = subprocess.run([str(out / GAME), "--frames", str(self.FRAMES), "--cycle-budget", "20000000", "--input", str(work / "input.txt"), "--artifacts", str(work), *observe, *map(str, extra)],
                            text=True, capture_output=True, timeout=120)   # bounded: frames, cycle budget and timeout
         lines = mod_lines(p.stderr)
         pcm = (work / "audio.pcm").read_bytes() if (work / "audio.pcm").exists() else b""
@@ -194,7 +194,7 @@ class SegaCd(Platform):
         return p, out, status
 
     def run(self, out, tag="a", extra=(), modded=True):
-        program = out / "modded/program" if modded else self.vanilla / "program"
+        program = out / "modded" / PROGRAM if modded else self.vanilla / PROGRAM
         disc = out / "disc" if modded else self.cue.parent
         pcm, report = tmp / f"scd-{tag}.pcm", tmp / f"scd-{tag}.json"
         for f in (pcm, report):
@@ -269,7 +269,7 @@ def refused_before_program(platform, tag, directory, cls, kind="luau"):
     """The build refuses with the stable class and leaves no program behind."""
     p, out, _ = platform.build(tag, directory, kind)
     text = p.stdout + p.stderr + ((out / "status.json").read_text() if (out / "status.json").exists() else "")
-    exe = [out / "game", out / "modded/program"]
+    exe = [out / GAME, out / "modded" / PROGRAM]
     cli.check(p.returncode != 0 and cls in text and not any(f.exists() for f in exe), f"{platform.name} {tag}: refused with {cls} before a program exists: rc={p.returncode} {text[-500:]}")
 
 
@@ -347,13 +347,10 @@ EXAMPLE_ROOTS = {"genesis": ROOT / "platforms/genesis/sdk/examples/sound", "mast
 for name, examples in EXAMPLE_ROOTS.items():
     if ONLY in (None, name):
         portable(name, examples)
-if sys.platform == "win32":   # the headless program builds with the Luau VM are exercised on Linux and macOS (as the other platform lifecycle suites; Genesis: tests/mod_audio_api_test.py)
-    print("mod_audio_platforms_test: program builds skipped on Windows")
-else:
-    MasterSystem.vanilla_needs_build = True
-    SegaCd.vanilla_needs_build = False
-    for name, cls in (("master-system", MasterSystem), ("sega-cd", SegaCd)):
-        if ONLY in (None, name):
-            scenarios(cls())
+MasterSystem.vanilla_needs_build = True
+SegaCd.vanilla_needs_build = False
+for name, cls in (("master-system", MasterSystem), ("sega-cd", SegaCd)):
+    if ONLY in (None, name):
+        scenarios(cls())
 shutil.rmtree(tmp, ignore_errors=True)
 cli.done("mod_audio_platforms_test")
