@@ -170,3 +170,20 @@ Not measured: Windows/macOS, a hardware (non-software) renderer, or a real game;
 ## Benchmarking a change (SEG-126)
 
 `tools/perf_baseline_bench.py` runs the interleaved build / runtime matrices of the SEG-125 reports and compares two result files; `runtime --image LABEL=PATH@ROOT` builds a variant from another checkout so a runtime change can be A/B-measured against `main` with the same CLI, and `equivalence` compares captured frames, the sound summary and the stop class of two programs. Method, baseline and limits: `docs/testing/performance-baseline-seg126.md`.
+
+## Luau multi-script and multi-mod cost (SEG-144-T007, 2026-12-01)
+
+A bounded check of the Luau hardening's effect on real mod shapes, not a benchmark suite. It compares this tree with `593430e` (before that hardening), both **Release** builds, programs built with `--optimize 2 --runtime-optimize 2`, headless, unpaced, on one Linux x86-64 host (AMD Ryzen 7 5800X, GCC 13.3). The image is the gameplay example's synthetic fixture with its turn count raised from 90 to 3,000 (2,999 published frames), a fixed pad script, an explicit instruction budget, 7 alternating runs per case, process CPU time (medians).
+
+Cases: no mod; the **gameplay example** (one script); the **same example split into four scripts** (rules, gameplay, HUD, saved state), whose constants and counter become globals read across scripts, written for this measurement because neither repository has a multi-script mod; and the **four-mod set** built from the existing set-test members (one native, two Luau) plus the gameplay example.
+
+| Case | CPU per frame, `593430e` (ms) | CPU per frame, now (ms) | Callbacks per run |
+| --- | ---: | ---: | --- |
+| no mod | 1.964 | 1.971 | none |
+| gameplay example, one script | 1.987 | 1.971 | 6,002 |
+| same, four scripts | 1.991 | 1.964 | 6,002 |
+| four-mod set | 1.964 | 1.981 | 28,051 |
+
+Run-to-run spread within a case is about 0.02 ms per frame (1%). Every difference above, including mod against no mod, is **inside that noise**: for these mods the callback cost per frame is too small to resolve from whole-program time (at most a few hundredths of a millisecond, under 0.3% of a 60 Hz frame). No regression against the earlier revision is visible, and nothing was optimized. In every case the mod witnesses (callbacks, committed writes, write digests) were identical across repeats and both revisions, no mod faulted or was marked non-deterministic, and the four-script mod ended with the same work RAM as the one-script mod.
+
+**What this does not show.** These mods do little per frame. A script that reads cross-script globals in a hot loop can still pay the cost the hardening introduced (about 45% in an earlier memory-access-only proxy, not repeated here); bind hot functions to a `local` ([changelog](../../CHANGELOG.md)). No game, no viewer, no other host.
