@@ -22,7 +22,7 @@ Each name in the first column is a list in [`sdk-api-versions.json`](sdk-api-ver
 | `native-abi-1` | ABI 1 header | deprecated | not removed until the gate of [ADR 0322](../decisions/0322-abi-1-deprecation-and-removal-gate.md) is met and removal is separately decided | label `abi1-compat` |
 | `luau-api` | functions, capabilities and type declarations | beta | the declarations match the running product | `mod_luau_api_test` |
 | `capability-catalogue` | capability names and levels | beta | a capability a platform lacks refuses the package | `mod_package_test`, `mod_platform_conformance_tests` |
-| `cli` | commands and options | beta | scripts may depend on command and option names, the JSON members `ok` and `class`, and refusal **class** values; message text is never stable | `mod_workflow_test` (the classes it names) |
+| `cli` | the commands and options in the printed usage texts ([what is monitored](#what-the-cli-list-monitors)) | beta | scripts may depend on command and option names, the JSON members `ok` and `class`, and refusal **class** values; message text is never stable | drift of the usage texts: `api_stability_test`; refusal classes: `mod_workflow_test` (the ones it names) |
 | `catalog-entry-fields` | the fields and limits the launcher accepts in the catalog | stable-additive | see [catalog evolution](#catalog-evolution) | `launcher_catalog_test` |
 
 **Legacy packages** (schema 1: ROM change only; schema 2: with ABI 1 native code) are `frozen`: they stay readable with unchanged meaning ([schema 3 section 1](../architecture/segapatch-schema-3.md#1-scope-and-compatibility); checked by `segapatch_package_test` and `segapatch_native_package_test`). They have no list of their own because their format takes no additions.
@@ -31,7 +31,13 @@ Each name in the first column is a list in [`sdk-api-versions.json`](sdk-api-ver
 
 ## What CI enforces, and what it does not
 
-`tools/check_api_stability.py` (CTest `api_stability_test`; on pull requests also with `--base`) fails when a list's text changes without a new log entry, when an earlier entry is edited or dropped (`--base` only), when a `breaking` entry has no migration document or is made on a `frozen` or `deprecated` list, and when the support table below differs from the support matrix. A list is text: renaming a comment in a header also needs an entry (class `clarification`).
+`tools/check_api_stability.py` (CTest `api_stability_test`; on pull requests also with `--base`) fails when a list's text, **source selectors or tier** change without a new log entry, when an earlier entry is edited or dropped (`--base` only), when a `breaking` entry has no migration document or is made on a list that is, or was just before, `frozen` or `deprecated`, and when the support table below differs from the support matrix. A list is text: renaming a comment in a header also needs an entry (class `clarification`).
+
+**Policy amendments.** Changing what a list monitors, or its tier, changes the promise. It needs its own log entry whose note says why, and the same change must update this page. CI makes the entry mandatory; whether the amendment is justified is for review. A list that leaves `frozen` or `deprecated` records that move as its own entry before any breaking change; for the legacy readers and ABI 1 it also needs the decision their ADRs require.
+
+### What the `cli` list monitors
+
+The usage texts the program prints: the top-level usage (which includes developer diagnostic commands), `build`, `patch`, `mod`, `mod set`, `mod disc-*` and `sega-cd`. **Not monitored:** an option a command accepts but no usage text names; the options of built game programs (`--instruction-budget`, the `--mod-*` observation options); the launcher's command line; report members and refusal classes (tests cover the ones they name); and behaviour behind an unchanged usage line.
 
 It **cannot** check that a note is true, that the chosen change class is right, that behaviour behind an unchanged list is unchanged, or that a deprecation window passed. Those are review rules.
 

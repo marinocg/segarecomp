@@ -18,7 +18,8 @@
    "history": [
     {
      "revision": 1,
-     "sha256": "9379799d1b06166340fba5c948dd786c8dc20a853e6b912242b34aed2a504a4a",
+     "tier": "beta",
+     "sha256": "511b556cda44512cf07b4f81cd3c44ca8dd354b3911ca6b55301bc4d0ceaae46",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
     }
@@ -48,7 +49,8 @@
    "history": [
     {
      "revision": 1,
-     "sha256": "fcc823323a62d35cefd7dbae25df5e2c6aaddf38ea4fdab32a24c64399de828c",
+     "tier": "stable-additive",
+     "sha256": "6a1a49dc3b9ccdacda5456a7b714e585d9f5c9d4b1555a1756ff2a840a57e006",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
     }
@@ -66,7 +68,8 @@
    "history": [
     {
      "revision": 1,
-     "sha256": "fcaa4cdac46717edc609b13354922c86da254907d42ae9a7a561361ae6e61cbf",
+     "tier": "deprecated",
+     "sha256": "8609be1350ddfa6244e61d76979b2b15672834fd98736e61640862218c2b982a",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
     }
@@ -88,7 +91,8 @@
    "history": [
     {
      "revision": 1,
-     "sha256": "6fd65b0ca5ff38664f6e0b75e5d1d7061b3743b86b92bc1c9d51c619bfc32133",
+     "tier": "stable-additive",
+     "sha256": "f08f78fbf14cae269901127e783fd0182f473aceadf97887bb20ada8284d5aad",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
     }
@@ -110,7 +114,8 @@
    "history": [
     {
      "revision": 1,
-     "sha256": "b334db0e46b6922ecb4a308e7047261f53b6689078531e78e2d23307bd491de0",
+     "tier": "beta",
+     "sha256": "e13359a77e4dce696ec241277d95e10bed6c9e84bc899e04ea2878bc8fe15ed8",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
     }
@@ -119,24 +124,48 @@
   {
    "id": "cli",
    "tier": "beta",
-   "title": "Command-line commands and options",
+   "title": "The printed command-line usage texts (top level, build, patch, mod, mod set, mod disc, sega-cd)",
    "sources": [
+    {
+     "path": "apps/segarecomp/main.cpp",
+     "between": [
+      "void print_usage(",
+      "[[nodiscard]] std::optional<std::uint64_t> parse_hex"
+     ]
+    },
     {
      "path": "apps/segarecomp/build_command.hpp"
     },
     {
+     "path": "apps/segarecomp/sega_cd_command.hpp"
+    },
+    {
+     "path": "apps/segarecomp/mod_disc_command.hpp"
+    },
+    {
      "path": "apps/segarecomp/mod_command.cpp",
-     "lines_containing": "<< \"usage: segarecomp"
+     "between": [
+      "int set_usage() {",
+      "int set_command("
+     ]
+    },
+    {
+     "path": "apps/segarecomp/mod_command.cpp",
+     "between": [
+      "int usage() {\n  std::cerr << \"usage: segarecomp mod init",
+      "int segarecomp_mod_command("
+     ]
     },
     {
      "path": "apps/segarecomp/patch_command.cpp",
-     "lines_containing": "<< \"usage: segarecomp"
+     "lines_containing": "<< \"usage: segarecomp patch"
     }
    ],
    "history": [
     {
      "revision": 1,
-     "sha256": "8451695661db24b036abec71e518d52a1658052d34836fb366780ed779c009e3",
+     "tier": "beta",
+     "sha256": "bce5d54021eea3bb4bf83f9320d2677541b9fc2130b0bd28fa87151d8d650975",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
     }
@@ -162,7 +191,8 @@
    "history": [
     {
      "revision": 1,
-     "sha256": "a2fbe5e52bb8bc036b7aad271307989ac8ef4e632d493f68fdfd036d01cec869",
+     "tier": "stable-additive",
+     "sha256": "681b23cd55bfdd434ae20468ca02b5da6f8b84f27c748a3fab6cb210da2cd795",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
     }

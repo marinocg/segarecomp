@@ -10,7 +10,7 @@ Outside authors depend on several interfaces with different histories: legacy pa
 ## Decision
 
 1. The [stability policy](../product/sdk-stability.md) assigns each public list a tier and separates what CI checks from review rules. No time-based or long-term support window is promised.
-2. Each list is hashed into an append-only log (`docs/product/sdk-api-versions.json`). `tools/check_api_stability.py` fails on an unrecorded change, on an edited earlier entry (against a base revision), and on a `breaking` entry without a migration document or on a frozen or deprecated list.
+2. Each list (its tier, its source selectors and the selected text) is hashed into an append-only log (`docs/product/sdk-api-versions.json`). Changing a selector or a tier is a policy amendment with its own entry. The `cli` list covers the printed usage texts, not every accepted option. `tools/check_api_stability.py` fails on an unrecorded change, on an edited earlier entry (against a base revision), and on a `breaking` entry without a migration document or on a frozen or deprecated list.
 3. Catalog evolution: **the launcher stays strict**; the publisher takes a new `catalog_format` for any new field, wider limit or changed meaning, unless the oldest launcher it supports already accepts it, and validates against that launcher's rules.
 
 ## Alternatives

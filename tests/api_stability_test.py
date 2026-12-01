@@ -119,6 +119,39 @@ with tempfile.TemporaryDirectory(prefix="api-stability-") as tmp:
     except gate.GateError as error:
         check("takes no breaking change" in str(error), "a deprecated list takes no breaking change (%s)" % error)
     restore()
+    # the definition is guarded like the text: narrowing what is monitored or moving a tier needs its own entry
+    def with_list(name, mutate):
+        doc = json.loads(pristine[gate.VERSIONS])
+        mutate(next(s for s in doc["lists"] if s["id"] == name))
+        (copy / gate.VERSIONS).write_text(json.dumps(doc), encoding="utf-8")
+
+    with_list("luau-api", lambda s: s["sources"].pop())
+    refused(copy, "luau-api: the list changed without a version note", "dropping a monitored source is refused", base="HEAD")
+    with_list("native-abi-2", lambda s: s["sources"].__setitem__(0, dict(s["sources"][0], lines_containing="#define")))
+    refused(copy, "native-abi-2: the list changed without a version note", "narrowing a source selector is refused", base="HEAD")
+    with_list("native-abi-1", lambda s: s.__setitem__("tier", "beta"))
+    refused(copy, "native-abi-1: the list's tier differs from the tier of its newest log entry", "changing a tier without an entry is refused", base="HEAD")
+    # leaving `deprecated` and breaking in one step is refused; the tier change as its own entry is a visible, allowed amendment
+    with_list("native-abi-1", lambda s: s.__setitem__("tier", "beta"))
+    try:
+        gate.record(copy, "native-abi-1", "breaking", "a long enough note for this refused entry", "docs/product/migration-guide-template.md")
+        check(False, "leaving deprecated and breaking in one entry is refused")
+    except gate.GateError as error:
+        check("takes no breaking change" in str(error), "leaving deprecated and breaking in one entry is refused (%s)" % error)
+    gate.record(copy, "native-abi-1", "clarification", "tier amendment recorded by this test as its own entry", None)
+    check(problems(copy, "HEAD") == [], "a tier change recorded as its own entry passes: %s" % problems(copy, "HEAD"))
+    restore()
+    # every line of each monitored CLI usage text counts, not only the first line of a multi-line statement
+    cli = next(s for s in data["lists"] if s["id"] == "cli")
+    monitored = "".join(gate.source_text(ROOT, s) for s in cli["sources"])
+    for needle in ("segarecomp mod init", "segarecomp mod verify-bps", "segarecomp mod set variant", "segarecomp patch apply", "segarecomp sega-cd", "mod disc-build", "genesis-rom-startup", "--keep-work"):
+        check(needle in monitored, "the CLI list monitors the usage line naming '%s'" % needle)
+    mod_command = copy / "apps/segarecomp/mod_command.cpp"
+    text = mod_command.read_text(encoding="utf-8")
+    check(text.count("segarecomp mod verify-bps") == 1, "one usage line names mod verify-bps")
+    mod_command.write_text(text.replace("segarecomp mod verify-bps", "segarecomp mod verify-bps2", 1), encoding="utf-8", newline="\n")
+    refused(copy, "cli: the list changed without a version note", "changing a middle line of the mod usage is refused")
+    restore()
     matrix = json.loads((copy / gate.MATRIX).read_text(encoding="utf-8"))
     matrix["rows"][0]["level"] = "experimental" if matrix["rows"][0]["level"] != "experimental" else "unsupported"
     (copy / gate.MATRIX).write_text(json.dumps(matrix), encoding="utf-8")

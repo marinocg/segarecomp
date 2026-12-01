@@ -4,8 +4,10 @@
 docs/product/sdk-api-versions.json names every public list the policy makes promises about (the Luau API, the native headers, the schema 3 manifest, the capability catalogue, the CLI usage
 and the catalog entry fields) and keeps, per list, an append-only log of {revision, sha256, change, note}. The gate fails when:
 
-  1. a list's current text differs from the sha256 of its newest log entry (a change without a version note);
-  2. a log entry is malformed (revisions 1..n, a known change class, a real note; `breaking` needs an existing migration document and is refused on a frozen or deprecated list);
+  1. a list's current definition (its tier and source selectors) or text differs from the sha256 of its newest log entry (a change without a version note: narrowing what is monitored, or moving a list
+     to another tier, is a policy amendment and needs an entry like any other change);
+  2. a log entry is malformed (revisions 1..n, the tier it was recorded under, a known change class, a real note; `breaking` needs an existing migration document and is refused when the list is,
+     or was just before, frozen or deprecated; the list's tier is its newest entry's tier);
   3. with --base <git ref>: a list was removed, or an entry that exists at <ref> was edited or dropped (a note rewritten in place instead of added);
   4. the support-level table of the policy differs from docs/product/mod-support-matrix.json.
 
@@ -58,6 +60,8 @@ def source_text(root: pathlib.Path, source: dict) -> str:
 
 def digest(root: pathlib.Path, surface: dict) -> str:
     h = hashlib.sha256()
+    # the definition first: the tier and the selectors are part of what a log entry attests (SEG-144-T006)
+    h.update(json.dumps({"tier": surface.get("tier"), "sources": surface["sources"]}, sort_keys=True, separators=(",", ":")).encode() + b"\0")
     for source in surface["sources"]:
         h.update(source["path"].encode() + b"\n" + source_text(root, source).encode() + b"\0")
     return h.hexdigest()
@@ -89,16 +93,23 @@ def check_log(root: pathlib.Path, surface: dict) -> list[str]:
         if entry.get("revision") != number:
             problems.append(f"{where}: revisions count 1, 2, 3 ... without gaps")
         change = entry.get("change")
+        tier = entry.get("tier")
+        if tier not in TIERS:
+            problems.append(f"{where}: the entry records the tier it was made under, one of {TIERS}")
         if change not in CHANGES or (change == "baseline") != (number == 1):
             problems.append(f"{where}: change must be one of {CHANGES[1:]} ('baseline' is the first entry only)")
         if len(str(entry.get("note", "")).strip()) < MIN_NOTE:
             problems.append(f"{where}: the note must say what changed and what a user must do")
         if change == "breaking":
-            if surface.get("tier") in ("frozen", "deprecated"):
-                problems.append(f"{where}: a {surface.get('tier')} list takes no breaking change; changing that rule needs a new decision and a new tier")
+            # the tier before the entry counts too: leaving `frozen` or `deprecated` in the same step as breaking would defeat the rule
+            closed = [t for t in (history[number - 2].get("tier") if number > 1 else None, tier) if t in ("frozen", "deprecated")]
+            if closed:
+                problems.append(f"{where}: a {closed[0]} list takes no breaking change; changing that rule needs a new decision and its own earlier entry under the new tier")
             migration = entry.get("migration")
             if not migration or not (root / migration).is_file():
                 problems.append(f"{where}: a breaking change names an existing migration document")
+    if history[-1].get("tier") != surface.get("tier"):
+        problems.append(f"{name}: the list's tier differs from the tier of its newest log entry; record the tier change as its own entry")
     return problems
 
 
@@ -147,7 +158,7 @@ def run(root: pathlib.Path, base: str | None = None) -> list[str]:
         log = check_log(root, surface)
         problems += log
         if not log and surface["history"][-1].get("sha256") != digest(root, surface):
-            problems.append(f"{surface['id']}: the list changed without a version note. Record it: python3 tools/check_api_stability.py --record {surface['id']} --change <class> --note \"...\" "
+            problems.append(f"{surface['id']}: the list changed without a version note (its text, its source selectors or its tier). Record it: python3 tools/check_api_stability.py --record {surface['id']} --change <class> --note \"...\" "
                             f"(sources: {', '.join(s['path'] for s in surface['sources'])})")
     problems += check_policy(root, data)
     if base is not None:
@@ -167,7 +178,7 @@ def record(root: pathlib.Path, name: str, change: str, note: str, migration: str
     history = surface.setdefault("history", [])
     if history and history[-1]["sha256"] == current:
         raise GateError(f"{name}: unchanged since revision {history[-1]['revision']}")
-    entry = {"revision": len(history) + 1, "sha256": current, "change": change, "note": note}
+    entry = {"revision": len(history) + 1, "tier": surface.get("tier"), "sha256": current, "change": change, "note": note}
     if migration:
         entry["migration"] = migration
     history.append(entry)
