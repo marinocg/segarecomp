@@ -7,8 +7,8 @@ Status at SEG-144-T007 (2026-12-01): **NOT READY. No public beta has been declar
 | # | Gap | What closes it |
 | --- | --- | --- |
 | G1 | **No external onboarding run.** Nobody who did not write the documents has followed the path from install to a released mod, so there is no onboarding friction list. The author-side findings below are not a substitute. | a person outside the work follows [the tutorial](mod-projects.md) on a clean machine and records every point of friction; each is fixed or ticketed |
-| G2 | **The three synthetic examples (Genesis, Master System, Sega CD) are not in the hosted catalog.** The patches repository has no published `v0.4.0` release, and the official catalog's 8 packages (SHA-256 below) do not include them. Install from the hosted catalog with hashes, source revisions and capability declarations is **not verified** on any platform. | publish the release, record the publication so the catalog deploys, then run that repository's `docs/examples-validation.md` runbook, hosted and launcher steps included |
-| G3 | **No release contains this modding work.** The latest published product release is v0.7.0. The release package smoke test was not run for these changes. | [release readiness](release-readiness.md) |
+| G2 | **The hosted-catalog path is only partly verified.** The synthetic examples are published (patches release `v0.4.0`, 2026-12-01) and the repository's hosted validation passed for all three (below). The **browser** download from the site and the **launcher window** steps (turn the catalog on, download, read the approval sheet, approve, build, play) have not been run, and the package pages do not yet link recorded validation evidence | run steps 2 and 3 of the patches repository's `docs/examples-validation.md` runbook with a launcher built from product `main`, record each outcome, and link the evidence |
+| G3 | **No product release contains this modding work.** The latest published product release is v0.7.0. The release package smoke test was not run for these changes. The published examples pin product `main` at `3daa429`, which predates the GCC 15 fix | [release readiness](release-readiness.md) |
 | G4 | **No unconditional independent Luau validation pass** on any revision, and no independent security audit of the engine ([trust policy](../architecture/luau-trust-policy.md) section 9.2). | a maintainer decision to accept it for a beta as stated, or further review |
 | G5 | **The intermittent macOS launcher GUI failure has no established cause.** The launcher now records why its build tool did not start; no failure has been observed since. | a failing hosted run with that text, then a fix |
 | G6 | **Platform coverage gaps** listed below ([mod CI platforms](mod-ci-platforms.md)). | per row |
@@ -29,11 +29,11 @@ A beta announcement or page must not say or imply more than this:
 
 | Test | How to run | Result at this revision |
 | --- | --- | --- |
-| Official catalog and every published package, through the launcher's own parser and downloader | `launcher_catalog_smoke --product-revision "$(git rev-parse HEAD)"` (opt-in, uses the network and the system `curl`; keeps nothing) | **passed** on Linux, 2026-12-01: 8 of 8 packages downloaded, SHA-256 and claims verified, each `compatible` with its exact declared image identity. Catalog SHA-256 `0735f6ac361bc24c0b4b012ccfc143517f1f67157476524fd1a12e5dc095b097` |
+| Official catalog and every published package, through the launcher's own parser and downloader | `launcher_catalog_smoke --product-revision "$(git rev-parse HEAD)"` (opt-in, uses the network and the system `curl`; keeps nothing) | **passed** on Linux, 2026-12-01, product revision `8154e02`: 11 of 11 packages downloaded, SHA-256 and claims verified. For its exact declared image each Genesis package is `compatible`; the Master System and Sega CD examples are `unsupported_platform` (the launcher installs Genesis mods only: use the command line). Catalog SHA-256 `b67bb37d9e0043365ed25dd14684a264440c207495391b7ddd2dc79609be1202` |
 | The same command against a local HTTPS server (good, tampered, empty and missing catalogs) | `launcher_catalog_test` (CI) | passes |
 | Building and playing a published package against its game | needs a legally held image; harness or local only | **not run** for every package. One package (Sonic 1 REV00 widescreen) was built and run for [the 32:9 validation](../architecture/widescreen-aspect-matrix.md) |
-| Hosted-catalog install of the synthetic examples | patches repository runbook | **not run** (G2) |
-| Launcher GUI against the real hosted catalog | by hand | **not run** |
+| Hosted-catalog install of the synthetic examples (command line) | patches repository `hosted-examples` workflow ([run 46665338110](https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110), patches `3c353d3`, product CLI at `3daa429`, hosted Linux) | **passed** for Genesis, Master System and Sega CD: download through the hosted catalog, size and SHA-256, an altered copy refused at the digest check, wrong image refused, install without and with approval, `mod test` (2 scenarios each), build from the installed package, bounded run with the mod unfaulted |
+| Site download in a browser; launcher window against the real hosted catalog | patches runbook, steps 2 and 3, by hand | **not run** (G2) |
 | Release archives | [release workflow](release-readiness.md) | **not run** (G3) |
 
 The catalog smoke test shows that published artifacts match the catalog and can be accepted by this build. It does not show that any package builds, runs or looks right.
@@ -42,15 +42,15 @@ The catalog smoke test shows that published artifacts match the catalog and can 
 
 All steps on project-authored fixtures, Linux, headless built programs. "Passed" means the named suites passed at this revision locally; CI runs the same suites ([hosts](mod-ci-platforms.md)).
 
-| Platform | init, check, build, test, pack, install, variant build | Suites | Install from the hosted catalog | Support level |
+| Platform | init, check, build, test, pack, install, variant build | Suites | Install from the hosted catalog (command line) | Support level |
 | --- | --- | --- | --- | --- |
-| Genesis | passed | `mod_workflow_test` (init), `mod_gameplay_example_test` | **not verified** (G2) | see the matrix; mostly `supported-with-limitations` |
-| Master System | passed | `mod_sms_lifecycle_test` | **not verified** (G2) | see the matrix; mostly `supported-with-limitations` |
-| Sega CD | passed | `mod_scd_gameplay_test` (the project test BIOS and a synthetic disc) | **not verified** (G2) | **experimental**; limits in [Sega CD mods](sega-cd-mods.md) |
+| Genesis | passed | `mod_workflow_test` (init), `mod_gameplay_example_test` | passed (`hosted-examples`, 2026-12-01) | see the matrix; mostly `supported-with-limitations` |
+| Master System | passed | `mod_sms_lifecycle_test` | passed (`hosted-examples`, 2026-12-01) | see the matrix; mostly `supported-with-limitations` |
+| Sega CD | passed | `mod_scd_gameplay_test` (the project test BIOS and a synthetic disc) | passed (`hosted-examples`, 2026-12-01) | **experimental**; limits in [Sega CD mods](sega-cd-mods.md) |
 
 ## Capability matrix
 
-The per-platform, per-capability support level is the [support matrix](mod-support-matrix.md) (repeated in the [stability policy](sdk-stability.md#support-level-per-platform-and-capability)), with the tests behind each row. This page does not raise any level.
+The per-platform, per-capability support level is the [support matrix](mod-support-matrix.md) (repeated in the [stability policy](sdk-stability.md#support-level-per-platform-and-capability)), with the tests behind each row. This page does not raise any level. One pair of rows now lags: *Public docs and patch distribution* still reads `unsupported` for Master System and Sega CD although their synthetic examples are published and passed the hosted command-line validation. That evidence is in the patches repository, and the matrix raises a level only with a test in this repository, so the rows are left as they are for the maintainer to decide.
 
 **Audio.** Guest-native audio is required; each platform is reported as working **only** where a mapped-command test exists for it, on synthetic fixtures: Genesis `supported-with-limitations` (`mod_audio_api_test`), Master System `supported-with-limitations` and Sega CD `experimental` (`mod_audio_platforms_test`). No game has a verified mapping claim here. **Enhanced host audio is optional and gated: unsupported on all platforms, not required for a beta.**
 
@@ -71,12 +71,12 @@ Results are the state of each task when this page was written. "done" means its 
 | SEG-141-T007 | Master System mod sets | done |
 | SEG-143-T001, T002 | catalog pages; immutable artifacts | done (patches) |
 | SEG-143-T005 | publisher provenance, update and rollback | done |
-| SEG-143-T006 | end-to-end public release and installation validation | recorded done on the maintainer's attestation; the hosted steps were **not observed** (G2) |
-| SEG-143-T007 | synthetic examples with hosted-catalog install validation | recorded done on the maintainer's attestation; the examples are **not in the hosted catalog** (G2) |
+| SEG-143-T006 | end-to-end public release and installation validation | recorded done on the maintainer's attestation; the command-line hosted validation was observed afterwards, the browser and launcher-window steps and the evidence links were **not** (G2) |
+| SEG-143-T007 | synthetic examples with hosted-catalog install validation | recorded done on the maintainer's attestation; published and the hosted command-line install observed passing afterwards (2026-12-01) |
 | SEG-144-T001 to T004 | cross-OS integration, fuzzing, Luau adversarial testing, determinism | done, with the limits stated above (G4, G5, G6) |
 | SEG-144-T005 | geometry and renderer performance, memory, 32:9 quality | delivered with this page: [aspect matrix](../architecture/widescreen-aspect-matrix.md) |
 | SEG-144-T006 | stability policy, documentation versioning, migrations | delivered with this page, except the public-site link (G8) |
-| SEG-144-T007 | onboarding, smoke tests, this checklist | **open**: onboarding not run (G1) and publication not verified (G2) |
+| SEG-144-T007 | onboarding, smoke tests, this checklist | **open**: external onboarding not run (G1) |
 | SEG-145-T012 | cross-platform audio tests and examples | done |
 | SEG-145-T014 | audio guide on the public site | done (patches) |
 | SEG-147-T011 | Master System gameplay example and workflow test | done |
