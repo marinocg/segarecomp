@@ -220,6 +220,14 @@ std::optional<Refusal> build_program(const RunOptions &o, const fs::path &image,
   return std::nullopt;
 }
 
+// SEG-144-T007: whether the program said a watchdog or memory fault was seen, on its refusal line or its run summary. Every run reader takes it as soon as it has the log, BEFORE any early return
+// (an exit status, an incomplete run): it is diagnostic information about a failure and never changes the verdict.
+bool marked_nondeterministic(const std::string &log) {
+  for (const char *tag : {"MOD_REFUSED", "MOD_SUMMARY"})
+    if (const auto line = line_with(log, tag); line && line->find("\"nondeterministic\":true") != std::string::npos) return true;
+  return false;
+}
+
 struct RunSpec {
   std::uint64_t frames, budget;
   unsigned timeout;
@@ -254,8 +262,8 @@ std::optional<Refusal> run_program(const fs::path &out, const RunSpec &spec, con
   if (rc == kProcessTimedOut) return Refusal{"E_RUN_TIMEOUT", "the program run exceeded its " + std::to_string(spec.timeout) + " second timeout"};
   std::ifstream in(log, std::ios::binary);
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  obs.mod.nondeterministic = marked_nondeterministic(text);
   if (const auto refused = line_with(text, "MOD_REFUSED")) {
-    obs.mod.nondeterministic = refused->find("\"nondeterministic\":true") != std::string::npos;
     return Refusal{"E_MOD_REFUSED", "the program refused the mod: " + str_field(*refused, "class")};
   }
   // Exit semantics of the capture seam (frame_capture.c): a completed window or an exhausted allowance returns the runner's resource-limit transfer (exit 1), a typed guest stop or guest completion
@@ -578,8 +586,8 @@ std::optional<Refusal> run_sms_program(const fs::path &out, const RunSpec &spec,
   if (rc == kProcessTimedOut) return Refusal{"E_RUN_TIMEOUT", "the program run exceeded its " + std::to_string(spec.timeout) + " second timeout"};
   std::ifstream in(log, std::ios::binary);
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  obs.mod.nondeterministic = marked_nondeterministic(text);
   if (const auto refused = line_with(text, "MOD_REFUSED")) {
-    obs.mod.nondeterministic = refused->find("\"nondeterministic\":true") != std::string::npos;
     return Refusal{"E_MOD_REFUSED", "the program refused the mod: " + str_field(*refused, "class")};
   }
   if (rc == 2) return Refusal{"E_RUN_INCOMPLETE", "the cycle budget ran out before the requested frames (raise the budget or lower frames)"};
@@ -849,8 +857,8 @@ std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &
   if (rc == kProcessTimedOut) return Refusal{"E_RUN_TIMEOUT", "the program run exceeded its " + std::to_string(s.timeout) + " second timeout"};
   std::ifstream in(log, std::ios::binary);
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  out.nondeterministic = marked_nondeterministic(text);
   if (const auto refused = line_with(text, "MOD_REFUSED")) {
-    out.nondeterministic = refused->find("\"nondeterministic\":true") != std::string::npos;
     return Refusal{"E_MOD_REFUSED", "the program refused: " + str_field(*refused, "class")};
   }
   // 11 = the frame driver stopped at its barrier (or the budget ran out: told apart by the frames completed); 0 = the guest ran to its end; 10 = a typed guest stop.

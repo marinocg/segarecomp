@@ -214,6 +214,11 @@ shutil.copytree(project, greedy)
 (greedy / "scripts/main.luau").write_text('local keep = {}\nfunction post_input(frame) if frame == 3 then for i = 1, 4096 do keep[i] = buffer.create(1048576) end end end\nfunction save() return {} end\nfunction load(s) end\n')
 rc, t, _p = cli.run("mod", "test", greedy, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
 cli.check(rc == 1 and t and t["scenarios"] and all(s["observed"].get("nondeterministic") is True for s in t["scenarios"]), f"mod test carries the marker of a memory-faulted run: {t}")
+# ... also when the same run is refused as INCOMPLETE (the instruction budget ends before the requested frames)
+(greedy / "tests.toml").write_text('[[scenario]]\nname = "greedy-incomplete"\nframes = 64\nbudget = 100000\ntimeout = 60\n')
+rc, t, _p = cli.run("mod", "test", greedy, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
+cli.check(rc == 1 and t and t["scenarios"][0]["passed"] is False and t["scenarios"][0]["first_divergence"].get("class") == "E_RUN_INCOMPLETE" and t["scenarios"][0]["observed"].get("nondeterministic") is True,
+          f"an incomplete, memory-faulted run is a failure that carries the marker: {t}")
 
 # ---------------------------------------------------------------- failure isolation: a write outside the declared range faults the mod, never the guest
 rogue = tmp / "rogue"

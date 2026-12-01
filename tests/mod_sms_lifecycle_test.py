@@ -325,6 +325,11 @@ cli.check(cr["lines"]["MOD_REFUSED"][0].get("nondeterministic") is False, f"a co
 greedy = project("greedy", script='local keep = {}\nfunction post_input(frame) if frame == 3 then for i = 1, 4096 do keep[i] = buffer.create(1048576) end end end\nfunction save() return {} end\nfunction load(s) end\n')
 rc, t, _p = cli.run("mod", "test", greedy, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
 cli.check(rc == 1 and t and t.get("scenarios") and all(s["observed"].get("nondeterministic") is True for s in t["scenarios"]), f"mod test carries the marker of a memory-faulted run: {t}")
+# ... also when the cycle budget ends the same run before its frames (the program still printed its summary): the marker is read before that refusal
+write(greedy / "tests.toml", b'[[scenario]]\nname = "greedy-incomplete"\nframes = 40\nbudget = 1194620\ntimeout = 60\n')
+rc, t, _p = cli.run("mod", "test", greedy, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
+cli.check(rc == 1 and t and t["scenarios"][0]["passed"] is False and t["scenarios"][0]["first_divergence"].get("class") == "E_RUN_INCOMPLETE" and t["scenarios"][0]["observed"].get("nondeterministic") is True,
+          f"an incomplete, memory-faulted run is a failure that carries the marker: {t}")
 
 # ---------------------------------------------------------------- the cycle budget is ONE absolute bound, checkpoints and loaded states included
 FRAME_T = 59736   # T-states per frame; a run stops at the first instruction boundary at or after its bound, a few T-states past a frame start

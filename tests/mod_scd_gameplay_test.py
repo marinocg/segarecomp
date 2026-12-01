@@ -186,6 +186,15 @@ resumed_scenarios = [s for s in (doc or {}).get("scenarios", []) if not s["passe
 cli.check(rc == 1 and resumed_scenarios and all(s["first_divergence"].get("class") == "E_MOD_REFUSED" and s["observed"].get("nondeterministic") is True for s in resumed_scenarios),
           f"a checkpoint resume refused by a memory fault is marked non-deterministic: {doc}")
 
+# a memory-faulted run that the instruction budget ends before its frames: still a failure (E_RUN_INCOMPLETE), and the marker is read before that refusal
+greedy = example("greedy", script='local keep = {}\nfunction input(frame) end\nfunction render(frame) end\nfunction save() return {} end\nfunction load(s) end\n'
+                 'function post_input(frame) if frame == 30 then for i = 1, 4096 do keep[i] = buffer.create(1048576) end end end\n')
+(greedy / "tests.toml").write_text('[[scenario]]\nname = "greedy-incomplete"\nframes = 64\nbudget = 800000\ntimeout = 120\n', newline="\n")
+rc, doc, _ = invoke("mod", "test", greedy, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", ROOT / "platforms")
+scenario = ((doc or {}).get("scenarios") or [{}])[0]
+cli.check(rc == 1 and scenario.get("passed") is False and scenario.get("first_divergence", {}).get("class") == "E_RUN_INCOMPLETE" and scenario.get("observed", {}).get("nondeterministic") is True,
+          f"an incomplete, memory-faulted Sega CD run is a failure that carries the marker: {doc}")
+
 # ---------------------------------------------------------------- the programs
 luau, ldoc = disc_build("luau", packages["luau"][1])
 native, ndoc = disc_build("native", packages["native"][0])
