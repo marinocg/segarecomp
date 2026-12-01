@@ -99,6 +99,8 @@ command-line builds must pass `--mapper lock_on`. Modified, resized or unidentif
 
 ### What 21:9 and 32:9 mean for these packages (F15 classification)
 
+A later [release validation](../architecture/widescreen-aspect-matrix.md#8-release-validation-against-stated-budgets-seg-144-t005-2026-12-01) re-ran one Sonic 1 route against stated time and memory budgets. It changes none of the classifications below.
+
 Four different statements must not be confused; the table in the [aspect matrix](../architecture/widescreen-aspect-matrix.md#5-real-game-classification-seg-140-t006--t007-aggregate-only) and [`widescreen-32x9-classification.json`](widescreen-32x9-classification.json) say which of them was actually shown, per scene class:
 
 1. **Generic 32:9 rendering capability** exists and is tested (planner, producer, host; synthetic and real-game cost aggregates). It shows the VDP's own scenery and the sprites the game already submitted.

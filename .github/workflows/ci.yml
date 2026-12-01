@@ -318,6 +318,12 @@ jobs:
       - name: C++ sound core links with the C driver on GCC 15
         if: ${{ !cancelled() }}
         run: docker run --rm -v "$PWD:$PWD:ro" -w "$PWD" gcc:15 sh -ec 'gcc -dumpfullversion | grep -E "^15\." && python3 -B tests/genesis_ym2612_device_test.py gcc g++ "$PWD"'
+      # SEG-144-T006 (ADR 0333): on a pull request, entries of the API version log that exist on the base branch must be unchanged (a changed list needs a NEW entry; CTest api_stability_test checks the rest).
+      - name: API version log is append-only
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_REF" && python3 tools/check_api_stability.py --base FETCH_HEAD
       - name: Configure with libFuzzer, ASan and UBSan
         if: ${{ !cancelled() }}
         run: CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON

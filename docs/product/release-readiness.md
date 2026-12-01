@@ -35,6 +35,7 @@ Status at SEG-129 (2026-11-07). **No tag has been created and nothing has been p
 4. Create and push the tag `vX.Y.Z` (this triggers build, smoke test and publication of archives plus `SHA256SUMS.txt`). The workflow's generic release text is short; replace it with the notes from the changelog
    (`gh release edit vX.Y.Z --notes-file <file>`), keeping the not-sandboxed warning and the "no ROMs included" line.
 5. Verify the published archives against `SHA256SUMS.txt`, smoke-launch one build per host if possible, and record the result.
+   Also run the published-patch smoke test from a build of the released revision (it uses the network and the system `curl`, keeps nothing, and is never run by CI): `build/<tree>/apps/segarecomp-launcher/launcher_catalog_smoke --product-revision "$(git rev-parse HEAD)"`. It must exit 0; record its catalog SHA-256 and per-package results ([public-beta readiness](public-beta-readiness.md) says what it does and does not show).
 6. Do not describe the release as including game-specific widescreen packages; they are distributed separately if at all, and only after their own review.
 
 ## Not done in SEG-129

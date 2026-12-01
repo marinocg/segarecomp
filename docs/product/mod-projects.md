@@ -21,7 +21,7 @@ segarecomp mod test <dir> --rom <original> --cc <compiler> --sdk-dir <platforms-
 segarecomp mod session <dir|package.segapatch> --rom <image> [--frames <n>] [--bmp <file>]   DIAGNOSTIC: run a Luau-only package in the synthetic fixture session (not the Genesis machine)
 ```
 
-Every command prints one JSON object. A refusal is `{"ok":false,"class":"E_...","error":"..."}`; the **class** is stable, the text is not.
+What stays stable across versions is set out in the [stability policy](sdk-stability.md). Every command prints one JSON object. A refusal is `{"ok":false,"class":"E_...","error":"..."}`; the **class** is stable, the text is not.
 
 ## Workflow: init, check, pack, install, approve, variant
 

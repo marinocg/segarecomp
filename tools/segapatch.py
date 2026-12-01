@@ -162,6 +162,8 @@ def create(source: bytes, target: bytes | None, out: Path, *, id_: str, name: st
     payload = bps_create(source, target) if target is not None else None
     if payload is None and native_source is None:
         raise ValueError("a package needs a rom payload and/or a native payload")
+    if native_source is None and (author or license_):
+        raise ValueError("a package without a native payload is schema 1, which records no author or license (the product refuses them)")
     files = [("manifest.json", manifest_bytes(source, target, payload, id_=id_, name=name, version=version, width_max=width_max, presentation_defaults=presentation_defaults,
                                               native=native_source, native_caps=native_caps, author=author, license_=license_))]
     if payload is not None:

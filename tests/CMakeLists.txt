@@ -1081,6 +1081,11 @@ add_test(
   NAME product_truth_test
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/product_truth_test.py
 )
+# SEG-144-T006 (ADR 0333): the API drift gate of the SDK stability policy: this tree passes, and every defect the gate exists to catch is refused (on a temporary copy). Public files only.
+add_test(
+  NAME api_stability_test
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/api_stability_test.py ${PROJECT_SOURCE_DIR}
+)
 # SEG-007-T206 / ADR-0034: structural schema guard for the narrow
 # compat/genesis/<rom-sha256>.json committed-compatibility-metadata
 # surface -- fails the build if a future change widens it beyond the
@@ -1240,7 +1245,7 @@ set(SEGARECOMP_EXTENDED_TESTS ghidra_mcp_smoke_test
 set(SEGARECOMP_FAST_TESTS segarecomp_tests segarecomp_build_command_test moveq_tests direct_flow_tests m68k_timing_tests m68k_dynamic_timing_tests
     genesis_runtime_run_tests genesis_vdp_render_frame_tests genesis_vdp_render_plane_run_differential_tests genesis_raster_display_modes_tests genesis_hint_region_controller_tests genesis_frame_export_tests
     m68k_frontend_rejection_tests genesis_general_startup_cli_test architecture_dependency_test
-    codegen_c11_emitter_ownership_test codegen_c11_translation_units_tests codegen_c11_shard_selection_tests restricted_files_test product_truth_test genesis_viewer_tests sv_perf_test build_profile_test perf_report_test
+    codegen_c11_emitter_ownership_test codegen_c11_translation_units_tests codegen_c11_shard_selection_tests restricted_files_test product_truth_test api_stability_test genesis_viewer_tests sv_perf_test build_profile_test perf_report_test
     cpu_m68k_static_discovery_tests genesis_startup_runtime_c2_test recompiler_fake_cpu_tests recompiler_no_genesis_policy_dependency_test
     genesis_bridge_defaults_test m68k_exception_contract_doc_test
     genesis_execution_coverage_tests reachability_challenger_tests reachability_pc_index_recovery_tests)
@@ -2568,6 +2573,10 @@ set_property(TEST segapatch_package_test APPEND PROPERTY ENVIRONMENT_MODIFICATIO
 add_test(NAME segapatch_native_package_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/segapatch_native_package_test.py $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR}/tools/segapatch.py ${PROJECT_SOURCE_DIR}/docs/product/sdk-sample/provider.c)
 set_property(TEST segapatch_native_package_test APPEND PROPERTY LABELS full fast)
 set_property(TEST segapatch_native_package_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+# SEG-144-T006: the schema 1/2 -> 3 migration guide runs as written on synthetic images (its own manifest blocks).
+add_test(NAME mod_migration_guide_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_migration_guide_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST mod_migration_guide_test APPEND PROPERTY LABELS full fast)
+set_property(TEST mod_migration_guide_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 # SEG-152-T012 (ADR 0322): the ABI 2 SDK sample (the migration guide's worked example, docs/product/sdk-sample/abi2) compiles as strict C11 on every host (`mod build`: compile check and entry-symbol link probe).
 add_test(NAME sdk_sample_abi2_build_test COMMAND $<TARGET_FILE:segarecomp> mod build ${PROJECT_SOURCE_DIR}/docs/product/sdk-sample/abi2 --out ${CMAKE_CURRENT_BINARY_DIR}/sdk_sample_abi2.segapatch
   --cc ${CMAKE_C_COMPILER} --sdk-dir ${PROJECT_SOURCE_DIR}/platforms)
