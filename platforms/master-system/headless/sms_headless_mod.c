@@ -58,7 +58,7 @@ int sms_headless_mod_attach(SmsMachine *machine, SmsPad *pad) {
 }
 
 static SmsHeadlessModStart refused(const char *cls, const char *why) {
-  fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"%s\"}\n", cls, why);
+  fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"%s\",\"nondeterministic\":%s}\n", cls, why, sms_mod_host_nondeterministic() ? "true" : "false");
   return SMS_HEADLESS_MOD_REFUSED;
 }
 

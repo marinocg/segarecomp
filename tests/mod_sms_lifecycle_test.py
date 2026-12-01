@@ -95,6 +95,7 @@ ok("pack from another directory", "mod", "pack", "../../gameplay", "--out", "aga
 cli.check(built.read_bytes() == packed.read_bytes() == (again / "again.segapatch").read_bytes() and sha(packed.read_bytes()) == PINNED_PACKAGE_SHA, f"packaging is deterministic and pinned: {sha(packed.read_bytes())}")
 t = ok("mod test", "mod", "test", main_project, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
 cli.check(len(t.get("scenarios", [])) == 2 and all(s["passed"] for s in t["scenarios"]), f"mod test passes both scenarios: {t}")
+cli.check(all(s["observed"].get("nondeterministic") is False for s in t.get("scenarios", [])), f"mod test reports the non-determinism marker (false for a clean run): {t}")
 inst = ok("install", "mod", "install", packed, "--rom", rom, "--library", tmp / "lib")
 cli.check(inst.get("approval_kind") == "consent" and "memory.write.z80.work_ram" in inst.get("install_sheet", ""), f"install: consent and the listed memory capability: {inst}")
 cli.check((tmp / "lib/mods" / (identity + ".segapatch")).read_bytes() == packed.read_bytes(), "the installed package is the verified bytes")
@@ -298,6 +299,32 @@ changed_program, _ = program("changed", changed_package, changed_id)
 cli.check(changed_id != identity, "a changed script is another identity")
 refused_load("a state of a changed mod identity", changed_program, state)
 refused_load("another package's state (the native twin's) in the Luau program", luau, native_state)
+
+# SEG-144-T007: a `load` that exhausts the VM memory quota ONLY in a fresh program (no guest frame has run: restore itself calls save() first, so "never saved" would not tell), so the checkpoint's own
+# round trip passes and a later restore is refused by a host-time-dependent fault
+HOG_ON_FRESH_LOAD = """
+local ran_a_frame = false
+local inner_post_input, inner_load = post_input, load
+function post_input(frame) ran_a_frame = true return inner_post_input(frame) end
+function load(s)
+  if not ran_a_frame then local keep = {} for i = 1, 4096 do keep[i] = buffer.create(1048576) end end
+  inner_load(s)
+end
+"""
+hog_project = project("hog", script=(EXAMPLES / "gameplay/scripts/main.luau").read_text() + HOG_ON_FRESH_LOAD)
+hog_package, hog_id = pack("hog", hog_project)
+hog_program, _ = program("hog", hog_package, hog_id)
+hog_state = tmp / "hog.state"
+hs = run(hog_program, INPUT, extra=("--mod-checkpoint", "26", "--mod-state-save", str(hog_state)), tag="hsave")
+cli.check(hs["mod"] and hs["mod"]["roundtrip"]["status"] == "ok" and hs["mod"]["nondeterministic"] is False and hog_state.is_file(), f"the hog saves: {hs['mod']}")
+hl = run(hog_program, INPUT, extra=("--mod-state-load", str(hog_state)), tag="hload")
+cli.check(hl["rc"] == 5 and hl["lines"].get("MOD_REFUSED", [{}])[0].get("class") == "E_STATE_RESTORE" and hl["lines"]["MOD_REFUSED"][0].get("nondeterministic") is True,
+          f"a restore refused by a memory fault says the run is not replay-verifiable: {hl['lines'].get('MOD_REFUSED')}")
+cr = run(luau, INPUT, extra=("--mod-state-load", str(tmp / "corrupt.state")), tag="refused-det")
+cli.check(cr["lines"]["MOD_REFUSED"][0].get("nondeterministic") is False, f"a corrupted state's refusal is deterministic: {cr['lines'].get('MOD_REFUSED')}")
+greedy = project("greedy", script='local keep = {}\nfunction post_input(frame) if frame == 3 then for i = 1, 4096 do keep[i] = buffer.create(1048576) end end end\nfunction save() return {} end\nfunction load(s) end\n')
+rc, t, _p = cli.run("mod", "test", greedy, "--rom", rom, "--cc", CC, "--sdk-dir", SDK)
+cli.check(rc == 1 and t and t.get("scenarios") and all(s["observed"].get("nondeterministic") is True for s in t["scenarios"]), f"mod test carries the marker of a memory-faulted run: {t}")
 
 # ---------------------------------------------------------------- the cycle budget is ONE absolute bound, checkpoints and loaded states included
 FRAME_T = 59736   # T-states per frame; a run stops at the first instruction boundary at or after its bound, a few T-states past a frame start

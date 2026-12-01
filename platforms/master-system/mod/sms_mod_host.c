@@ -320,16 +320,32 @@ const uint8_t *sms_mod_host_last_presented(uint32_t *height) {
   return presented_height != 0U ? presented : NULL;
 }
 
+static int member_nondeterministic(uint32_t i) {
+#ifdef SEGARECOMP_SMS_MOD_SET
+  return rows[i].native_entry == NULL && segarecomp_sms_mod_luau_nondeterministic(provider_states[i]);
+#else
+  (void)i;
+  return segarecomp_sms_mod_nondeterministic();
+#endif
+}
+
+int sms_mod_host_nondeterministic(void) {
+  uint32_t i;
+#ifdef SEGARECOMP_SMS_MOD_SET
+  for (i = 0U; i < member_count; ++i)
+    if (member_nondeterministic(i)) return 1;
+  return 0;
+#else
+  i = 0U;
+  return attached && member_nondeterministic(i);
+#endif
+}
+
 /* One mod's report: the fields of a single-mod MOD_SUMMARY that belong to the mod itself. */
 static void put_member(FILE *out, uint32_t i) {
   const SmsModScheduler *s = &schedulers[i];
   uint8_t digest[32];
-  int nondeterministic;
-#ifdef SEGARECOMP_SMS_MOD_SET
-  nondeterministic = rows[i].native_entry == NULL && segarecomp_sms_mod_luau_nondeterministic(provider_states[i]);
-#else
-  nondeterministic = segarecomp_sms_mod_nondeterministic();
-#endif
+  const int nondeterministic = member_nondeterministic(i);
   fprintf(out, "\"mod\":\"%s\",\"faulted\":%s,\"fault\":\"", s->mod_id, s->fault.faulted ? "true" : "false");
   put_json_text(out, s->fault.text, (uint32_t)strlen(s->fault.text));
   sms_mod_write_log_digest(s, digest);

@@ -78,8 +78,11 @@ static void log_sink(void *context, const char *line, uint32_t length) {
   fputs("\"}\n", stderr);
 }
 
+/* SEG-144-T007: every refusal says whether a watchdog or memory fault (host-time dependent) was seen: a restore refusal can come from one. */
+static const char *nondeterministic_text(void) { return segarecomp_scd_mod_nondeterministic() ? "true" : "false"; }
+
 static int refuse(const char *cls) {
-  fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\"}\n", cls);
+  fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"nondeterministic\":%s}\n", cls, nondeterministic_text());
   return 1;
 }
 
@@ -262,7 +265,7 @@ static int verified_capture(ScdMachine *m, ScdSnapshotBuffer *out) {
     const char *why = scd_snapshot_refusal(m);
     fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"", m->mod_state != NULL && m->mod_state->unavailable != NULL && m->mod_state->unavailable(m->mod_state->context) != NULL ? "E_STATE_UNAVAILABLE" : "E_STATE_NOT_CAPTURABLE");
     put_json_text(stderr, why != NULL ? why : scd_snapshot_status_text(st), (uint32_t)strlen(why != NULL ? why : scd_snapshot_status_text(st)));
-    fputs("\"}\n", stderr);
+    fprintf(stderr, "\",\"nondeterministic\":%s}\n", nondeterministic_text());
     return 1;
   }
   if (scd_snapshot_restore(m, out->data, out->size) != SCD_SNAPSHOT_OK || scd_snapshot_capture(m, NULL, &again) != SCD_SNAPSHOT_OK) {
@@ -289,9 +292,9 @@ static int load_state(ScdMachine *m, const char *path) {
   st = scd_snapshot_restore(m, data, size);
   if (st != SCD_SNAPSHOT_OK) {
     load_status = "refused";
-    fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"%s\"}\n",
+    fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"%s\",\"nondeterministic\":%s}\n",
             st == SCD_SNAPSHOT_MOD_MISMATCH ? "E_STATE_MOD_MISMATCH" : st == SCD_SNAPSHOT_MOD_REJECTED ? "E_STATE_MOD_REJECTED" : st == SCD_SNAPSHOT_WRONG_DISC ? "E_STATE_WRONG_DISC" : "E_STATE_REFUSED",
-            scd_snapshot_status_text(st));
+            scd_snapshot_status_text(st), nondeterministic_text());
     return 1;
   }
   load_status = "ok";

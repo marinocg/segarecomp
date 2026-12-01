@@ -439,6 +439,15 @@ extern "C" {
 
 namespace {
 
+// SEG-144-T007: a restore refusal can come from a watchdog or memory fault inside a mod's load, which depends on host timing. The refusal report carries the same marker as MOD_SUMMARY.
+bool any_nondeterministic() {
+#ifdef SEGARECOMP_MOD_HAS_LUAU
+  for (const auto &m : g.members)
+    if (m->luau && m->luau->nondeterministic()) return true;
+#endif
+  return false;
+}
+
 bool refuse_begin(const std::string &cls) {
   g.refused = true; g.refusal = cls;
   std::fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\"}\n", cls.c_str());
@@ -646,7 +655,7 @@ int segarecomp_capture_mod_begin(GenesisRuntime *runtime) {
     const GenesisSnapshotStatus st = bytes.empty() ? GENESIS_SNAPSHOT_TRUNCATED : genesis_snapshot_restore(&machine, &id, bytes.data(), static_cast<std::uint32_t>(bytes.size()));
     if (st != GENESIS_SNAPSHOT_OK) {
       g.refused = true; g.refusal = std::string("E_STATE_RESTORE:") + genesis_snapshot_status_text(st);
-      std::fprintf(stderr, "MOD_REFUSED {\"class\":\"E_STATE_RESTORE\",\"status\":\"%s\"}\n", genesis_snapshot_status_text(st));
+      std::fprintf(stderr, "MOD_REFUSED {\"class\":\"E_STATE_RESTORE\",\"status\":\"%s\",\"nondeterministic\":%s}\n", genesis_snapshot_status_text(st), any_nondeterministic() ? "true" : "false");
       return 1;
     }
     g.loaded = true;
