@@ -55,8 +55,9 @@ def state_events(run):
 def main():
   cli, compiler, root = sys.argv[1:4]
   sdl3 = bridge.find_sdl3()
-  if sdl3 is None:
-    print("SKIP: SDL3 not available")
+  # Linux only, like the other played-program state suites: the viewer link here passes just -lSDL3, which the static SDL3 of the hosted macOS runner cannot satisfy (it needs the Apple frameworks too).
+  if sys.platform != "linux" or sdl3 is None:
+    print("SKIP: SDL3 or a Linux host is not available (the SDL3 CI job on Linux runs this test)")
     return 77
   flags = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"]
   with tempfile.TemporaryDirectory(dir=pathlib.Path(root) / "build", prefix="genesis-states-") as t:
