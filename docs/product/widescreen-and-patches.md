@@ -3,7 +3,7 @@
 This page is the entry point. Each section links the detailed document. Status of individual games and packages is in the
 [compatibility ledger](compatibility-ledger.json) ([how to read it](compatibility-ledger.md)).
 
-> **Availability.** Everything on this page was merged **after** the latest published release (v0.7.0). It is on `main` and will ship with the next release; it is not in the v0.7.0 archives.
+> **Availability.** Widescreen up to 16:9 and patch packages first shipped in **v0.8.0**; wider aspects and schema 3 mod packages are in **v0.9.1**, the latest published release (2026-11-22). Parts of this page about later work (including the SEG-144-T005 validation) describe `main`.
 > See [release readiness](release-readiness.md).
 
 ## 1. Generic widescreen (built in, no patch needed)
@@ -112,7 +112,7 @@ Virtual sprites (ADR 0303, 0306, 0307) do not change this. The viewer now presen
 
 ### Installing a verified patch
 
-See [From install to a patched game](../../README.md#install-a-verified-mod-or-patch-main-only-genesis) in the README for the short walk-through.
+See [From install to a patched game](../../README.md#install-a-verified-mod-or-patch-genesis) in the README for the short walk-through.
 
 ## 4. Writing your own provider
 

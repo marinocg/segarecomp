@@ -86,5 +86,5 @@ Generated from the [support matrix](mod-support-matrix.md), which also names the
 | Multiple-mod composition | supported-with-limitations | supported-with-limitations | unsupported |
 | Save states / rewind with mods | supported-with-limitations | supported-with-limitations | experimental |
 | Developer tooling | supported-with-limitations | unsupported | unsupported |
-| Public docs and patch distribution | supported-with-limitations | unsupported | unsupported |
+| Public docs and patch distribution | supported-with-limitations | supported-with-limitations | experimental |
 <!-- support:end -->

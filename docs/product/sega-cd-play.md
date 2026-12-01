@@ -13,7 +13,7 @@ Two titles are recorded in the [compatibility ledger](compatibility-ledger.json)
 These are **maintainer-reported** playthroughs: the build mode, exact image identity, revision and save workflow were not recorded, and no session recording or independent replay exists, so they are not an independently validated full-game claim.
 The automated evidence is separate and narrower: Sonic CD's boot, title, START presses, first level, timed input, special-stage attract demo and intro are checked frame for frame against an independent reference at pre-registered checkpoints
 (checkpoint evidence, **not** a complete-compatibility claim), and Earthworm Jim has a deterministic scripted START-then-RIGHT route of 20,000 frames without a stop (no reference emulator).
-**The internal backup RAM persists** between sessions (v0.7.0). The viewer's widescreen Level 2/3 applies to Sega CD but is always Partial **(main only)**.
+**The internal backup RAM persists** between sessions (v0.7.0). The viewer's widescreen Level 2/3 applies to Sega CD but is always Partial (released since v0.8.0).
 **Segarecomp can build a program for you from your own BIOS and disc** (the launcher's *Build*, experimental; ADR 0205): it discovers by itself which disc
 spans the console loads into RAM and executes, and compiles them. It can run only the code its build proved to come from the disc (anything else stops with a
 typed stop such as `entry_not_compiled`), so coverage of a given title is partial until the obstacles listed below are removed. A program built elsewhere with

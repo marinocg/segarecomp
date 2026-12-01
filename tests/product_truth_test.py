@@ -226,6 +226,19 @@ class ModMatrixRulesTest(unittest.TestCase):
             matrix_row(m, "sega_cd", "mod-composition")["existing_tests"] = ["tests/segapatch_package_test.py"]
         self.assertRejected(edit, "unsupported row must not cite")
 
+    def test_external_evidence_is_narrow(self):
+        run = "https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110"
+
+        def row(m):
+            return matrix_row(m, "master_system", "public-docs-distribution")
+
+        self.assertEqual(matrix_problems(lambda m: None), [])
+        self.assertRejected(lambda m: row(m).pop("external_evidence"), "requires cited test evidence")
+        for bad in ([], ["https://github.com/someone/else/actions/runs/1"], [run + "/../2"], [run + "?x=1"], ["docs/product/mod-support-matrix.md"], run):
+            self.assertRejected(lambda m, bad=bad: row(m).update(external_evidence=bad), "patches-repository workflow run URLs")
+        self.assertRejected(lambda m: matrix_row(m, "genesis", "package-identity-build").update(external_evidence=[run]), "only for public-docs-distribution")
+        self.assertRejected(lambda m: row(m).update(level="unsupported"), "unsupported row must not cite")
+
     def test_cited_test_must_exist(self):
         def edit(m):
             matrix_row(m, "genesis", "package-identity-build")["existing_tests"] = ["tests/no_such_test.py"]

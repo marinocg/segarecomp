@@ -23,8 +23,13 @@ The plan behind it is the Modding Platform contract set: [gap inventory](../arch
 
 * Every platform x capability pair has exactly one row; levels and targets come from the closed lists above.
 * **A row may claim `supported-and-tested` or `supported-with-limitations` only with cited test evidence**: `existing_tests` must list at least one existing test file, and `evidence` must resolve (a repository path or an ADR). A level is raised in the same change that adds the test.
+* One exception, for `public-docs-distribution` rows only: hosted-catalog validation can run only in the public patches repository, so such a row may cite its workflow runs in `external_evidence` instead of a test here. The gate checks the form of the link, not that the run exists or passed; review does.
 * An `unsupported` row cites no passing test. Every row names its owning test: an existing test file, or the planned task id (`planned_owner`) that will create it.
 * The table below is rendered from the JSON; the gate fails if it differs (`python3 tools/check_product_truth.py --render-matrix` prints the expected text).
+
+## Limits of the published synthetic examples
+
+The *Public docs and patch distribution* rows rest on the patches repository's hosted validation of 2026-12-01 ([run 46665338110](https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110), product CLI at `3daa429`, hosted Linux): download through the hosted catalog, digest checks, install, `mod test`, build and a bounded run, from the **command line**, on synthetic fixtures. **The launcher installs Genesis mods only**: Master System and Sega CD packages are command line only. Sega CD stays experimental.
 
 ## Public-beta test matrix
 
@@ -77,6 +82,6 @@ The plan behind it is the Modding Platform contract set: [gap inventory](../arch
 | Developer tooling | Master System | unsupported | supported-with-limitations | planned: SEG-147-T010 |
 | Developer tooling | Sega CD | unsupported | experimental | planned: SEG-148-T011 |
 | Public docs and patch distribution | Genesis / Mega Drive | supported-with-limitations | supported-with-limitations | `tests/product_truth_test.py` |
-| Public docs and patch distribution | Master System | unsupported | supported-with-limitations | planned: SEG-143-T007 |
-| Public docs and patch distribution | Sega CD | unsupported | experimental | planned: SEG-143-T007 |
+| Public docs and patch distribution | Master System | supported-with-limitations | supported-with-limitations | [patches run 46665338110](https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110) |
+| Public docs and patch distribution | Sega CD | experimental | experimental | [patches run 46665338110](https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110) |
 <!-- matrix:end -->

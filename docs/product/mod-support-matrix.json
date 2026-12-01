@@ -763,23 +763,31 @@
   {
    "platform": "master_system",
    "capability": "public-docs-distribution",
-   "level": "unsupported",
+   "level": "supported-with-limitations",
    "beta_target": "supported-with-limitations",
    "evidence": [
-    "docs/architecture/modding-platform-gap-inventory.md"
+    "docs/product/public-beta-readiness.md",
+    "docs/product/mod-support-matrix.md"
    ],
    "existing_tests": [],
+   "external_evidence": [
+    "https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110"
+   ],
    "planned_owner": "SEG-143-T007"
   },
   {
    "platform": "sega_cd",
    "capability": "public-docs-distribution",
-   "level": "unsupported",
+   "level": "experimental",
    "beta_target": "experimental",
    "evidence": [
-    "docs/architecture/modding-platform-gap-inventory.md"
+    "docs/product/public-beta-readiness.md",
+    "docs/product/mod-support-matrix.md"
    ],
    "existing_tests": [],
+   "external_evidence": [
+    "https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110"
+   ],
    "planned_owner": "SEG-143-T007"
   }
  ]

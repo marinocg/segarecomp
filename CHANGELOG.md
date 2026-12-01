@@ -3,7 +3,9 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
-## Unreleased (on `main` since v0.7.0, DRAFT release notes)
+## Notes accumulated since v0.7.0 (partly released)
+
+> **What is released:** v0.8.0, v0.9.0 and **v0.9.1** (the latest) were published with their own notes on the [Releases](../../releases) page. Entries below were not split by release afterwards: some shipped in those releases. Not in v0.9.1: the SDK stability policy, the modding hardening, the online mod catalog, the mod audio API, Master System and Sega CD mods and mod sets.
 
 > Draft for the next release. The version number and the publication are the operator's decision; nothing here has been tagged or published.
 
