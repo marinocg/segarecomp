@@ -195,7 +195,10 @@ jobs:
           X_VCPKG_ASSET_SOURCES: "x-script,bash ${{ github.workspace }}/.github/scripts/vcpkg_gnu_mirror.sh {url} {dst}"
         run: |
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          "$VCPKG_INSTALLATION_ROOT/vcpkg" install sdl3
+          spec=sdl3
+          # Linux: the feature set every earlier run was validated with. Listing `core` turns the port's default features off. Without this, port version 3.4.20#1 (hosted image 20261129) added alsa, liburing, pipewire, pulseaudio and udev by default; the programs the tests link statically do not carry those libraries, so every generated-program link failed.
+          if [ "$RUNNER_OS" = "Linux" ]; then spec='sdl3[core,dbus,ibus,wayland,x11]'; fi
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "$spec"
       - name: Configure with the SDL3 viewer
         shell: bash
         run: |
