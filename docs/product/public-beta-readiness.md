@@ -6,7 +6,7 @@ Status at SEG-144-T007 (2026-12-01): **NOT READY. No public beta has been declar
 
 | # | Gap | What closes it |
 | --- | --- | --- |
-| G1 | **No external onboarding run.** Nobody who did not write the documents has followed the path from install to a released mod, so there is no onboarding friction list. The author-side findings below are not a substitute. | a person outside the work follows [the tutorial](mod-projects.md) on a clean machine and records every point of friction; each is fixed or ticketed |
+| G1 | **No human outside the work has onboarded.** An **AI agent** that did not write the documents followed them from a clean workspace (below). It is **not** external user testing: it reads source when stuck, does not use a window, and cannot say what confuses a person | the maintainer decides whether the agent run is enough for a beta, or a person follows [the tutorial](https://marinocg.github.io/segarecomp-patches/modding/first-mod/) and records friction |
 | G2 | **The hosted-catalog path is only partly verified.** The synthetic examples are published (patches release `v0.4.0`, 2026-12-01) and the repository's hosted validation passed for all three (below). The **browser** download from the site and the **launcher window** steps (turn the catalog on, download, read the approval sheet, approve, build, play) have not been run, and the package pages do not yet link recorded validation evidence | run steps 2 and 3 of the patches repository's `docs/examples-validation.md` runbook with a launcher built from product `main`, record each outcome, and link the evidence |
 | G3 | **No product release contains this modding work as validated here.** The latest published release is **v0.9.1** (2026-11-22). Its source has the Genesis schema 3, Luau and C11 workflow, and its **Linux** archive passed the package smoke test and a Genesis example workflow on 2026-12-01; Windows and macOS archives were not re-tested. Master System and Sega CD mods, the audio API, mod sets, the online catalog, the F26 hardening and these fixes are **not** in it. The published examples pin product `main` at `3daa429`, which predates the GCC 15 fix | [release readiness](release-readiness.md) |
 | G4 | **No unconditional independent Luau validation pass** on any revision, and no independent security audit of the engine ([trust policy](../architecture/luau-trust-policy.md) section 9.2). | a maintainer decision to accept it for a beta as stated, or further review |
@@ -76,11 +76,32 @@ Results are the state of each task when this page was written. "done" means its 
 | SEG-144-T001 to T004 | cross-OS integration, fuzzing, Luau adversarial testing, determinism | done, with the limits stated above (G4, G5, G6) |
 | SEG-144-T005 | geometry and renderer performance, memory, 32:9 quality | delivered with this page: [aspect matrix](../architecture/widescreen-aspect-matrix.md) |
 | SEG-144-T006 | stability policy, documentation versioning, migrations | delivered with this page, except the public-site link (G8) |
-| SEG-144-T007 | onboarding, smoke tests, this checklist | **open**: external onboarding not run (G1) |
+| SEG-144-T007 | onboarding, smoke tests, this checklist | onboarding run by an AI agent with its friction list (below; not human testing, G1) |
 | SEG-145-T012 | cross-platform audio tests and examples | done |
 | SEG-145-T014 | audio guide on the public site | done (patches) |
 | SEG-147-T011 | Master System gameplay example and workflow test | done |
 | SEG-148-T012 | Sega CD synthetic example and workflow test | done |
+
+## Onboarding run by an AI agent (2026-12-01)
+
+**What it was.** A separate AI agent, with no part in writing the documents and no access to the authors' working copies, followed only public sources (this repository's branch at `88c94b5`, the patches repository at `3c353d3`, the public site, the published v0.9.1 Linux archive) on one Linux host. **It is not a human external-user test.**
+
+**Journey.** Obtain the CLI (pinned-source build; v0.9.1 with workarounds), generate the synthetic fixture, `mod init`, make a change, `check`, `build`, `test`, `pack`: **completed** for the Genesis Luau tutorial. Install and run: completed **with a workaround** (the documented run did not run the mod: finding B1). Release and distribution: a **local rehearsal only** (record, eligibility, source review, release record, guard, repository checks, rebuild, catalog build, and the record-publication command on local files). **Nothing was pushed, drafted or published**, so the GitHub workflow, draft, publication, `verify-release` and Pages steps were not exercised. The rehearsal needed workarounds (B2 to B4), and the corrected package was not rehearsed again. The Master System and Sega CD **published examples** completed check, test, pack, install, build and a bounded run on the pinned CLI.
+
+| # | Severity | Friction | Disposition |
+| --- | --- | --- | --- |
+| B1 | blocker | a plain headless Genesis run does not start the mod, silently; the tutorial and example pages show that run | **partly fixed**: the program now prints `MOD_NOT_STARTED`, and the docs give the working command; the site pages are corrected in the patches follow-up. Driving the mod without a capture is a runtime change: **ticketed** |
+| B2 | blocker | the unmodified `c11-provider` template packed and installed but could not be built into a program (it also declared a Luau source) | **fixed**; regression builds and runs the unmodified template |
+| B3, B4 | blocker, major | the patches `pin` command crashed on that template, then recorded packages the repository rejects | patches follow-up |
+| B5 | major | templates fill in a licence and author without saying so | documented in [mod projects](mod-projects.md) |
+| B6 | major | the contributor publication route is unclear and excludes the tutorial's Luau mod | patches follow-up (documentation) |
+| B7 | major | this repository did not lead a mod author to the tutorial; this page called a reference "the tutorial" | fixed |
+| B8 | major | modding with the published release is undocumented; the archive has no examples or fixture scripts, and `mod test` cannot use its bundled compiler | documented; the packaging and compiler gaps are **ticketed** |
+| B9 | major | two product pages contradicted themselves about built programs | fixed |
+| B10, B17 | minor | tutorial prerequisites incomplete; stale patches README text | patches follow-up |
+| B11 to B16, B18 | minor | shared `/tmp` paths, SDL3 setup and bounded window run, headless HUD explanation, unexplained placeholders, no `tests.toml` in the C11 template, unexplained Master System output, source reading needed | `tests.toml` note added; the rest **ticketed** |
+
+**Not covered by that run:** the launcher or any window, a browser, GitHub workflows and publication, other hosts and compilers, audio, hooks, mod sets, data mods and schema migration, and this repository's test tiers.
 
 ## Author-side findings while preparing this page
 

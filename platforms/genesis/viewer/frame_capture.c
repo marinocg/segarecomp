@@ -293,6 +293,14 @@ static int genesis_capture_ram_parse(const char *text, GenesisCaptureRamRegion *
 
 void genesis_frame_capture_set_session_digest(const struct GenesisSessionDigest *digest) { g_session_digest_host = digest; }
 
+int genesis_frame_capture_drives_mod(void) {
+#ifdef SEGARECOMP_CAPTURE_MOD
+  return 1;
+#else
+  return 0;
+#endif
+}
+
 int genesis_frame_capture_requested(void) {
   return getenv("SEGARECOMP_CAPTURE_DIR") != NULL;
 }

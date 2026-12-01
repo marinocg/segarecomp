@@ -92,6 +92,16 @@ cli.check((tmp / "lib/mods" / (PINNED_IDENTITY + ".segapatch")).read_bytes() == 
 var = ok("variant", "mod", "variant", "--library", tmp / "lib", "--identity", PINNED_IDENTITY, "--rom", rom)
 cli.check(var.get("cache") == "miss", f"the first variant is a cache miss: {var.get('cache')}")
 
+# ---------------------------------------------------------------- SEG-144-T007: the unmodified c11-provider template builds into a program (it used to carry a Luau source too, which the build refuses)
+c11 = tmp / "c11-template"
+ok("init the c11-provider template", "mod", "init", c11, "--platform", "genesis", "--id", "tpl-native", "--template", "c11-provider", "--rom-sha256", FIXTURE_SHA)
+c11_pkg = tmp / "c11-template.segapatch"
+c11_id = ok("pack the template", "mod", "pack", c11, "--out", c11_pkg)["package_identity"]
+c11_out = tmp / "c11-program"
+p = subprocess.run([EXE, "build", "--rom", str(rom), "--output", str(c11_out), "--cc", CC, "--runtime-dir", str(SDK / "genesis"), "--optimize", "0", "--runtime-optimize", "1", "--native-package", str(c11_pkg), "--native-identity", c11_id],
+                   text=True, capture_output=True, timeout=900)
+cli.check(p.returncode == 0 and (c11_out / GAME).is_file(), f"the template builds into a program: {p.stdout[-400:]}")
+
 # ---------------------------------------------------------------- the programs
 def build_program(name, package=None, identity=None, image=rom):
     out = tmp / name
@@ -133,6 +143,19 @@ def stop_run(out, extra=None, pad=PAD):
     """Runs to the program's own guest stop (the 90th turn), so every compared state is the program's final state."""
     return run(out, pad=pad, frames="1", extra=extra, first="200")
 
+
+if (c11_out / GAME).is_file():
+    capture = tmp / "c11-capture"
+    capture.mkdir()
+    p = subprocess.run([str(c11_out / GAME), "--instruction-budget", "4000000"], text=True, capture_output=True, env=dict({k: v for k, v in os.environ.items() if not k.startswith("SEGARECOMP_")}, SEGARECOMP_CAPTURE_DIR=str(capture), SEGARECOMP_CAPTURE_FIRST="1", SEGARECOMP_CAPTURE_COUNT="8"), timeout=120)   # exactly the three variables the notice names
+    summary = [json.loads(l.partition(" ")[2]) for l in p.stderr.splitlines() if l.startswith("MOD_SUMMARY ")]
+    cli.check(summary and summary[0]["faulted"] is False and "MOD_NOT_STARTED" not in p.stderr, f"the template's mod runs without a fault: {p.stderr[-400:]}")
+# a plain headless run does NOT start the mod, and says so; the Vanilla program prints nothing of the kind
+env_plain = {k: v for k, v in os.environ.items() if not k.startswith("SEGARECOMP_")}
+plain = subprocess.run([str(mod / GAME), "--instruction-budget", "4000000"], text=True, capture_output=True, env=env_plain, timeout=120)
+cli.check(plain.stderr.count("MOD_NOT_STARTED ") == 1 and "MOD_LOADED" not in plain.stderr and "MOD_SUMMARY" not in plain.stderr, f"a run that does not start the mod says so: {plain.stderr[-400:]}")
+plain = subprocess.run([str(van / GAME), "--instruction-budget", "4000000"], text=True, capture_output=True, env=env_plain, timeout=120)
+cli.check("MOD_NOT_STARTED" not in plain.stderr, f"Vanilla says nothing about mods: {plain.stderr[-300:]}")
 
 # ---------------------------------------------------------------- the gameplay effect, hand-derived
 pv, lv = run(van)

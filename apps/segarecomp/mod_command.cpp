@@ -1153,6 +1153,9 @@ int segarecomp_mod_command(int argc, char **argv) {
       if (tmpl == "c11-provider" && platform != "genesis") return refuse({"E_PLATFORM_UNKNOWN", "the c11-provider template exists for genesis only"});
     }
     if (tmpl == "c11-provider") {   // a minimal ABI 2 provider: lifecycle only, touches no guest state
+      // SEG-144-T007: a NATIVE-only project. The base text's Luau entry point is removed: one built program takes one runtime, so a project with both packed and installed but could not be built.
+      const std::string luau_source = "[[source]]\nkind = \"luau-source\"\npath = \"scripts/main.luau\"\n";
+      if (const auto at_luau = text.find(luau_source); at_luau != std::string::npos) text.erase(at_luau, luau_source.size());
       text += "\n[[source]]\nkind = \"native-c11\"\npath = \"src/provider.c\"\n";
       std::string head = "[mod]\nid = \"" + id + "\"\n";
       const auto at = text.find(head);
@@ -1166,10 +1169,13 @@ int segarecomp_mod_command(int argc, char **argv) {
     f.write(text.data(), static_cast<std::streamsize>(text.size()));
     if (!f) return refuse({"E_ARCHIVE_ENTRY", "mod.toml cannot be written"});
     f.close();
-    fs::create_directories(fs::path(target) / "scripts", ec);
-    const fs::path script = fs::path(target) / "scripts" / "main.luau";
-    if (!fs::exists(script, ec)) { std::ofstream sf(script, std::ios::binary); if (luau_template) sf << (hud ? kLuauHudScript : kLuauLogScript); else sf << "-- entry point of " << id << "\n"; }
-    std::string created = "\"mod.toml\",\"scripts/main.luau\"";
+    std::string created = "\"mod.toml\"";
+    if (tmpl != "c11-provider") {
+      fs::create_directories(fs::path(target) / "scripts", ec);
+      const fs::path script = fs::path(target) / "scripts" / "main.luau";
+      if (!fs::exists(script, ec)) { std::ofstream sf(script, std::ios::binary); if (luau_template) sf << (hud ? kLuauHudScript : kLuauLogScript); else sf << "-- entry point of " << id << "\n"; }
+      created += ",\"scripts/main.luau\"";
+    }
     if (luau_template) {   // SEG-137-T005: the generated declarations and the editor configuration (VS Code with luau-lsp; nothing is shipped or installed)
       fs::create_directories(fs::path(target) / "types", ec);
       fs::create_directories(fs::path(target) / ".vscode", ec);

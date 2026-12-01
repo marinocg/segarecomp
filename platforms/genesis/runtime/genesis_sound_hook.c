@@ -246,6 +246,10 @@ GenesisControlTransfer genesis_sound_hook_run(GenesisRuntime *runtime, GenesisDi
     genesis_frame_capture_set_session_digest(&session_digest);
   }
 #endif
+  /* SEG-144-T007: a headless program with a scheduled mod runs the UNMODDED game unless a frame capture is requested. Say so: a silent run looks like a mod that works and does nothing. */
+  if (genesis_frame_capture_drives_mod() && !genesis_frame_capture_requested())
+    fputs("MOD_NOT_STARTED {\"reason\":\"a headless program starts its mod only in a frame capture: this run is the game without the mod. Use segarecomp mod test or mod diff-run, or set "
+          "SEGARECOMP_CAPTURE_DIR to a new folder, SEGARECOMP_CAPTURE_FIRST=1 and SEGARECOMP_CAPTURE_COUNT to a frame count from 1 to 64\"}\n", stderr);
   transfer = genesis_frame_capture_requested() ? genesis_frame_capture_run_from_environment(runtime, dispatch, dispatch_allowance)
              : (perf_path != NULL && *perf_path != '\0') ? run_profiled(runtime, dispatch, dispatch_allowance, perf_path)
                                                           : genesis_runtime_run(runtime, dispatch, dispatch_allowance);

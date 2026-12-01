@@ -41,7 +41,7 @@ segarecomp runs commercial **Genesis / Mega Drive** and **Master System** games,
 below may reach gameplay, stop at unsupported behavior or fail to build.
 
 **What is in which place.** The latest published release is **v0.9.1** (2026-11-22). It includes widescreen, patch packages, save states and rewind, and **Genesis** mods (schema 3, Luau and C11). **Not in v0.9.1, only on `main`:** Master System and Sega CD mods, the mod audio API, mod sets and the launcher's online mod catalog. A feature being in the tagged source does not mean its archives were tested on every host ([ledger](docs/product/compatibility-ledger.json): `released_in`).
-Per-game evidence and per-feature availability are in the [compatibility ledger](docs/product/compatibility-ledger.md) ([JSON](docs/product/compatibility-ledger.json)); release notes are in the [changelog](CHANGELOG.md). For mod authors: the [SDK stability policy](docs/product/sdk-stability.md) and the [public-beta readiness](docs/product/public-beta-readiness.md) page (no beta is declared).
+Per-game evidence and per-feature availability are in the [compatibility ledger](docs/product/compatibility-ledger.md) ([JSON](docs/product/compatibility-ledger.json)); release notes are in the [changelog](CHANGELOG.md). For mod authors: start with the [first-mod tutorial](https://marinocg.github.io/segarecomp-patches/modding/first-mod/) and the [mod projects reference](docs/product/mod-projects.md); then the [SDK stability policy](docs/product/sdk-stability.md) and the [public-beta readiness](docs/product/public-beta-readiness.md) page (no beta is declared).
 
 | Target | What exists today | Important limits |
 | --- | --- | --- |

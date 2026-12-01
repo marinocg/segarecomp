@@ -199,6 +199,9 @@ di = ok("install data", "mod", "install", tmp / "data.segapatch", "--rom", rom, 
 cli.check(di["trust_class"] == "data" and di["approval_kind"] == "none" and "no code runs" in di["install_sheet"], f"data class: {di}")
 nat = tmp / "native"
 ok("init native", "mod", "init", nat, "--platform", "genesis", "--id", "nat", "--template", "c11-provider", "--rom-sha256", ROM_SHA)
+(nat / "scripts").mkdir()   # the template is native only (SEG-144-T007): this MIXED native + Luau case adds its Luau source itself
+(nat / "scripts" / "main.luau").write_text("-- entry point\n")
+(nat / "mod.toml").write_text((nat / "mod.toml").read_text() + '\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n')
 ok("pack native", "mod", "pack", nat, "--out", tmp / "nat.segapatch")
 ni = ok("install mixed (native + Luau)", "mod", "install", tmp / "nat.segapatch", "--rom", rom, "--library", tmp / "libn")
 cli.check(ni["trust_class"] == "native" and ni["approval_kind"] == "native" and "native code that can do anything" in ni["install_sheet"], f"native/mixed class needs native approval: {ni}")

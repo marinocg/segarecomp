@@ -34,11 +34,36 @@ segarecomp mod variant --library <dir> --identity <package_identity> --rom <orig
 ```
 
 * **Templates** (`init --template`): `c11-provider` (Genesis; a minimal ABI 2 provider that touches no guest state), `luau` (a restricted-API starter: on Genesis the HUD example script plus `types/segarecomp.d.luau`, `.luaurc` and `.vscode/settings.json` for editors, on other platforms a log-only script; see [Luau scripting](luau-scripting.md)) and `rom-edit` (a commented `edits/main.edits` declared as a `rom-edit-set` source). Without `--rom-sha256` the revision digest is zeros and must be replaced.
+* **Before you publish, replace the template's placeholders** in `mod.toml`: `init` writes `license = "CC0-1.0"` (a real licence grant, so keep it only if you mean it), and the C11 template writes `author = "you"`. Both are recorded in the package. The public catalog accepts only `MIT` or `MPL-2.0` for schema 3 packages.
+* The C11 template declares only its native source, and creates no `tests.toml`: write one ([`tests.toml`](gameplay-example.md#teststoml)) before `mod test`.
 * **`pack` and `build`** produce byte-identical packages from the same project, independent of working directory or location; `build` additionally compiles the native units with the host's strict C11 flags.
 * **`install`** verifies the package against the exact original image (one of the declared revisions) and copies the verified bytes to `<library>/mods/<identity>.segapatch`. It prints `approval_kind` (`none` for data-only, `consent` for Luau-only, `native` for native and mixed packages) and the install sheet text of the package's trust class. `--approve` records the approval of that exact identity; it is required before a package with native code can be turned into a variant and never transfers to another identity (`E_APPROVAL_MISMATCH`, `E_NOT_APPROVED`).
 * **`variant`** computes the single-mod variant key from the original image digest, the effective image digest (the `bps-image` target, else the original), the package identity, the digest of the native and Luau sources, the ABI, the capabilities and (for a package with Luau) the digest of the trusted compiler's bytecode, and prints those components. The compiled Luau is stored with the variant and verified against that digest before every reuse; a modified, truncated or missing artifact is rebuilt from source, never loaded. Equal inputs report `"cache":"hit"`; otherwise `"cache":"miss"` with `reasons` naming the components that changed against the previous build of that mod on that image (`no_previous_build` for the first). A build that fails (for example a broken C11 unit, `E_COMPILE_FAILED`) publishes nothing: earlier variants, the original image, Vanilla builds and saves are never written. Only `<library>/cache/variants` is ever created or changed.
 
-This preview validates, compiles (compile-only) and caches a variant *record*; it builds no executable and does not use the launcher's game build cache; it does not link an ABI 2 provider into a playable Patched program (the runtime is a later milestone), and Schema 1/2 patches in the launcher keep their own identity and saves unchanged.
+`mod variant` validates, compiles (compile-only) and caches a variant *record*: it is **not** the executable and does not use the launcher's game build cache. The program that runs a mod is built by `segarecomp build` ([linking a native package](#linking-a-native-abi-2-package-into-a-program); [Luau scripting](luau-scripting.md)). Schema 1/2 patches in the launcher keep their own identity and saves unchanged.
+
+## Seeing the mod of a headless program
+
+A headless Genesis program built with a scheduled mod (Luau or native ABI 2) starts, drives and reports its mod **only during a frame capture**. A plain `game --instruction-budget N` run is the game **without** the mod; it says so with a `MOD_NOT_STARTED` line on stderr. The supported ways to check a mod are `mod test` and `mod diff-run`, which set the capture up themselves. To run the built program by hand, name a new, empty folder and both frame variables:
+
+```sh
+mkdir capture
+SEGARECOMP_CAPTURE_DIR="$PWD/capture" SEGARECOMP_CAPTURE_FIRST=1 SEGARECOMP_CAPTURE_COUNT=16 \
+  timeout 120 <build folder>/game --instruction-budget 4000000      # always a finite budget and a timeout
+```
+
+Expect `MOD_LOADED` and `MOD_SUMMARY` (`"faulted":false`) on stderr. The run **exits 1** when the requested frames were captured and the program was then stopped: that is the capture's normal status, not a failure. A scripted pad is `SEGARECOMP_PAD_SCRIPT="<frame>:<player>:<mask>,..."`. The played (SDL3) program runs its mod without any of this. The Master System and Sega CD headless programs start their mods in their ordinary bounded runs.
+
+## Modding with the published release (v0.9.1)
+
+v0.9.1 has the **Genesis** mod commands. Checked on **Linux only** (2026-12-01):
+
+* The CLI is `Segarecomp/bin/segarecomp` in the archive; `--sdk-dir` is `Segarecomp/runtime/platforms`.
+* `mod test` and a program build need a C compiler **of your own** (`--cc cc`). Passing the bundled Zig to `mod test --cc` fails (`E_BUILD_FAILED`); the `mod` commands take no extra compiler arguments.
+* The archive does **not** contain the SDK examples or their fixture scripts: take them from the `v0.9.1` source tag (`platforms/genesis/sdk/examples/`).
+* v0.9.1 predates the fixes on `main`, including the two above: its C11 template also declares a Luau source (remove that `[[source]]` block before building a program), and it prints no `MOD_NOT_STARTED` line.
+
+The step-by-step tutorial is on the public site ([first mod](https://marinocg.github.io/segarecomp-patches/modding/first-mod/)). It uses a CLI built from a pinned `main` revision, not the release.
 
 ## `mod.toml`
 
@@ -214,7 +239,7 @@ Only the track's own audio is written: its `INDEX 00` pregap, the other tracks a
 ## Native sources
 
 `native-c11` sources (`.c` and `.h`, at most 64 files, 256 KiB each, 2 MiB total) may include only `<segarecomp_mod.h>`, the platform's own SDK header, `<stdint.h>`, `<stddef.h>` and package files by their package path. Anything else is refused. `mod build` compiles every `.c` unit in path order with
-strict C11 flags the **host** owns (`-std=c11 -Wall -Wextra -pedantic -Werror`) and the SDK headers under `platforms/` (`--sdk-dir`). `mod build` also links all units into a throwaway probe to prove they resolve and export `segarecomp_mod_provider`. This preview checks and packages ABI 2 providers; running them is not part of this release. Luau sources are packaged as source only; `mod check`, `pack` and `build` first check them against the Luau API list (`E_LUAU_API`, `E_LUAU_CAPABILITY`, `E_LUAU_TYPE`, each as `<path>:<line>: <message>`), then `mod build` and `mod variant` compile them with the pinned trusted compiler (Luau 0.746) and fail with `E_LUAU_SYNTAX` on a syntax error, and the build prints the compiler and the bytecode digest (`"luau":{...}`). The bytecode is never packaged, and a package that carries bytecode is rejected (`E_LUAU_BYTECODE`). A Luau-only package runs inside a played Genesis program: `segarecomp build --luau-package` links it (and the launcher's executable cache builds it the same way; [Luau scripting](luau-scripting.md), ADR 0296). `mod session` is a separate diagnostic: a synthetic fixture session, not the Genesis machine (ADR 0295). Note that `mod variant` writes only the F03 metadata record, which is never the executable. Assets are stored as opaque, digest-listed payloads.
+strict C11 flags the **host** owns (`-std=c11 -Wall -Wextra -pedantic -Werror`) and the SDK headers under `platforms/` (`--sdk-dir`). `mod build` also links all units into a throwaway probe to prove they resolve and export `segarecomp_mod_provider`. A checked package runs only in a program that `segarecomp build` links it into ([below](#linking-a-native-abi-2-package-into-a-program)). Luau sources are packaged as source only; `mod check`, `pack` and `build` first check them against the Luau API list (`E_LUAU_API`, `E_LUAU_CAPABILITY`, `E_LUAU_TYPE`, each as `<path>:<line>: <message>`), then `mod build` and `mod variant` compile them with the pinned trusted compiler (Luau 0.746) and fail with `E_LUAU_SYNTAX` on a syntax error, and the build prints the compiler and the bytecode digest (`"luau":{...}`). The bytecode is never packaged, and a package that carries bytecode is rejected (`E_LUAU_BYTECODE`). A Luau-only package runs inside a played Genesis program: `segarecomp build --luau-package` links it (and the launcher's executable cache builds it the same way; [Luau scripting](luau-scripting.md), ADR 0296). `mod session` is a separate diagnostic: a synthetic fixture session, not the Genesis machine (ADR 0295). Note that `mod variant` writes only the F03 metadata record, which is never the executable. Assets are stored as opaque, digest-listed payloads.
 
 ## Support today
 
