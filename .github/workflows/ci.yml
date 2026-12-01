@@ -313,6 +313,11 @@ jobs:
           set -o pipefail
           ctest --test-dir build/dev -L '^mod-determinism$' -j 4 --repeat until-fail:3 --no-tests=error --output-on-failure | tee determinism.log
           if grep -Eq '\*\*\*Skipped|did not run' determinism.log; then echo "a test of the determinism suite did not run"; exit 1; fi
+      # SEG-144-T007: GCC 15 turns libstdc++ assertions on by default at -O0. Programs with the vendored C++ sound core are linked by the C driver plus a small shim, so every std:: symbol that
+      # build needs must come from the shim. The hosted Linux image uses GCC 13; this step builds and links the sound core with the official GCC 15 image.
+      - name: C++ sound core links with the C driver on GCC 15
+        if: ${{ !cancelled() }}
+        run: docker run --rm -v "$PWD:$PWD:ro" -w "$PWD" gcc:15 sh -ec 'gcc -dumpfullversion | grep -E "^15\." && python3 -B tests/genesis_ym2612_device_test.py gcc g++ "$PWD"'
       - name: Configure with libFuzzer, ASan and UBSan
         if: ${{ !cancelled() }}
         run: CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON

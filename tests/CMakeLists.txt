@@ -1510,9 +1510,15 @@ set_property(TEST sega_cd_dma_compare_test APPEND PROPERTY LABELS full fast)
 add_test(NAME sega_cd_pcm_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_pcm_native_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_pcm_native_test APPEND PROPERTY LABELS full fast)
+# CI wall-clock (SEG-144-T007): one CTest entry per independent case group of the script (see its docstring); the union is the whole matrix. As one entry it took 540-600 s on hosted Linux and a slow runner
+# passed the 1500 s limit.
 add_test(NAME sega_cd_bios_bootarea_test COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_bios_bootarea_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
-set_property(TEST sega_cd_bios_bootarea_test APPEND PROPERTY LABELS full fast)
+  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_bios_bootarea_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} handoff)
+add_test(NAME sega_cd_bios_bootarea_guard_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_bios_bootarea_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} guard)
+add_test(NAME sega_cd_bios_bootarea_order_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_bios_bootarea_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} order)
+set_property(TEST sega_cd_bios_bootarea_test sega_cd_bios_bootarea_guard_test sega_cd_bios_bootarea_order_test APPEND PROPERTY LABELS full fast)
 # SEG-064-T005: the BIOS-image profile past the application handoff (a RAM-resident routine, a BIOS service through a mutable thunk,
 # --until-tick, control-flow edges).
 add_test(NAME sega_cd_bios_posthandoff_test COMMAND ${Python3_EXECUTABLE}
