@@ -856,7 +856,8 @@
         "synthetic inputs only: no claim about any game",
         "Luau mods are restricted scripts for trusted mods, not a security boundary for hostile code; a long library call is not preempted",
         "replay determinism is claimed only inside the documented contract; near-quota memory faults, weak tables and cross-architecture numerics are outside it",
-        "the launcher parity GUI suites are intermittent on the hosted macOS runner; cause not established"
+        "the launcher parity GUI suites are intermittent on the hosted macOS runner; cause not established",
+        "some restore-refusal reports and `mod test` results omit the Luau non-deterministic marker, and no replay certification is enforced"
       ]
     }
   ]
