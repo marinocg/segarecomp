@@ -480,6 +480,9 @@ add_test(NAME genesis_divide_by_zero_generated_test COMMAND ${Python3_EXECUTABLE
 add_test(NAME m68k_muldiv_auto_update_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_muldiv_auto_update_generated_test.py
   $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+add_test(NAME genesis_c4_dimension_declaration_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/genesis_c4_dimension_declaration_test.py ${PROJECT_SOURCE_DIR} ${CMAKE_C_COMPILER})
+set_property(TEST genesis_c4_dimension_declaration_test APPEND PROPERTY LABELS full fast)
 add_executable(cpu_m68k_static_discovery_tests cpu_m68k_static_discovery_test.cpp)
 target_link_libraries(cpu_m68k_static_discovery_tests PRIVATE segarecomp::cpu_m68k)
 segarecomp_enable_warnings(cpu_m68k_static_discovery_tests)

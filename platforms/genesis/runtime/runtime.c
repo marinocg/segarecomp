@@ -4059,6 +4059,14 @@ static int genesis_c4_lowering_dimensions_fields(GenesisC4LoweringDimensions dim
   case GENESIS_C4_LOWERING_DIMENSIONS_BIT_SET_MISSING_FACT: *family = "bit_set_missing_fact"; return 1;
   case GENESIS_C4_LOWERING_DIMENSIONS_MULS_AUTO_UPDATE: *family = "muls_auto_update"; return 1;
   case GENESIS_C4_LOWERING_DIMENSIONS_MULS_MISSING_FACT: *family = "muls_missing_fact"; return 1;
+  case GENESIS_C4_LOWERING_DIMENSIONS_MULU_AUTO_UPDATE: *family = "mulu_auto_update"; return 1;
+  case GENESIS_C4_LOWERING_DIMENSIONS_MULU_MISSING_FACT: *family = "mulu_missing_fact"; return 1;
+  case GENESIS_C4_LOWERING_DIMENSIONS_DIVS_AUTO_UPDATE: *family = "divs_auto_update"; return 1;
+  case GENESIS_C4_LOWERING_DIMENSIONS_DIVS_MISSING_FACT: *family = "divs_missing_fact"; return 1;
+  case GENESIS_C4_LOWERING_DIMENSIONS_DIVU_AUTO_UPDATE: *family = "divu_auto_update"; return 1;
+  case GENESIS_C4_LOWERING_DIMENSIONS_DIVU_MISSING_FACT: *family = "divu_missing_fact"; return 1;
+  case GENESIS_C4_LOWERING_DIMENSIONS_ADD_IMMEDIATE_MISSING_FACT: *family = "add_immediate_missing_fact"; return 1;
+  case GENESIS_C4_LOWERING_DIMENSIONS_SHIFT_ROTATE_MEMORY_MISSING_FACT: *family = "shift_rotate_memory_missing_fact"; return 1;
   case GENESIS_C4_LOWERING_DIMENSIONS_NONE: return 0;
   }
   return 0;

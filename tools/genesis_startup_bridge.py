@@ -183,6 +183,15 @@ C4_LOWERING_DIMENSIONS = (
     # schema shape (read-only source, fixed Dn destination).
     {"family": "muls_auto_update"},
     {"family": "muls_missing_fact"},
+    # SEG-153-T004: families the emitter could already name but the runtime header never declared.
+    {"family": "mulu_auto_update"},
+    {"family": "mulu_missing_fact"},
+    {"family": "divs_auto_update"},
+    {"family": "divs_missing_fact"},
+    {"family": "divu_auto_update"},
+    {"family": "divu_missing_fact"},
+    {"family": "add_immediate_missing_fact"},
+    {"family": "shift_rotate_memory_missing_fact"},
 )
 
 
