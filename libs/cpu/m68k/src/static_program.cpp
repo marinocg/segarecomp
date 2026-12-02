@@ -53,7 +53,7 @@ std::vector<Address> return_reachability_successors(
     break;
   case M68kInstructionKind::jmp:
     if (m68k_is_statically_foldable_control_ea(decoded.source_ea)) {
-      out.push_back(m68k_canonical_ea_address(decoded.source_ea));
+      out.push_back(m68k_control_target_address(decoded.source_ea));
     } else if (const auto tier1 = accepted_tier1_by_source.find(addr);
                tier1 != accepted_tier1_by_source.end()) {
       // SEG-007-T190 / ADR-0031 (Stage B): this computed JMP has an

@@ -81,7 +81,7 @@ M68kControlSuccessors m68k_control_successors(const M68kIrOperation &operation) 
   }
   if (operation.kind == M68kIrKind::push_effective_address && m68k_is_statically_foldable_control_ea(operation.source_ea)) {
     out.stacked = M68kStackedContinuationKind::pushed_code_address;
-    out.stacked_address = m68k_canonical_ea_address(operation.source_ea);
+    out.stacked_address = m68k_control_target_address(operation.source_ea);
   }
   return out;
 }
