@@ -1,8 +1,8 @@
 {
   "schema": "segarecomp-compatibility-ledger",
   "schema_version": 1,
-  "as_of": "2026-12-01",
-  "latest_release": "v0.9.1",
+  "as_of": "2026-12-02",
+  "latest_release": "v0.10.0",
   "note": "A reporting document, not a runtime authority: it never changes launcher capability detection or build admission. Format and rules: docs/product/compatibility-ledger.md.",
   "platforms": [
     {
@@ -542,7 +542,7 @@
         "sega_cd"
       ],
       "status": "partial",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -569,7 +569,7 @@
         "sega_cd"
       ],
       "status": "partial",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -595,7 +595,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -618,7 +618,7 @@
         "genesis"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -641,7 +641,7 @@
         "genesis"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -665,7 +665,7 @@
         "genesis"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -688,7 +688,7 @@
         "genesis"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -712,7 +712,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -735,7 +735,7 @@
         "genesis"
       ],
       "status": "experimental",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -760,7 +760,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -783,7 +783,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
@@ -809,7 +809,7 @@
         "sega_cd"
       ],
       "status": "implemented",
-      "released_in": "v0.9.1",
+      "released_in": "v0.10.0",
       "available_on_main": true,
       "evidence": [
         {
