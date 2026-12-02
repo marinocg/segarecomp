@@ -3,11 +3,39 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
+## v0.10.0 (2026-12-02)
+
+A **developer-preview** release that adds platform, audio, mod-set and catalog features on top of v0.9.1 (22 merged pull requests since). Experimental consumer build: download the archive for your platform, extract it, open Segarecomp and drop in a ROM you legally own. **No ROMs, BIOS images or game assets are included.** Verify downloads against `SHA256SUMS.txt`; macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
+
+**Mods run code you install.** Luau scripts and native C11 providers are for **trusted** mods only: the script engine and native code are **not a security boundary**. Install only mods you trust.
+
+### New in this release
+* **Master System mods** (command line; supported with limitations): mod lifecycle, saved state, presentation, typed edits and BPS, Z80 injection, asset replacement, PSG sound mods and a gameplay example.
+* **Sega CD mods** (command line; **experimental**): verified disc edits and main-M68K guest patching, runtime mods with Luau bindings and saved state, CD-DA track replacement and PCM / sound-data modifications.
+* **Audio API** (Luau and C11) for Genesis original-hardware sound mods, Master System and Sega CD.
+* **Ordered mod sets** with verified guest-edit composition and mod relations, running on Genesis and Master System.
+* **Optional official mod catalog in the launcher** with verified downloads and update and rollback rules (Genesis packages only; the launcher does not install Master System or Sega CD mods).
+* **Native SDK ABI 2 parity** work (scenery windows, exact-frame presentation, bounded RGBA bitmaps, ROM range reads, per-row origin deltas) and **ABI 1 deprecation** with a migration guide and an ABI 2 sample.
+* **SDK stability policy**, an API drift gate with a recorded version log, and a **schema 2 to 3 migration guide**.
+
+### Hardening and fixes
+* Luau and mod input hardening: fuzzed readers, an adversarial Luau suite, a determinism regression suite, cross-OS mod coverage, and a clearer trust statement. Non-deterministic faults are reported as such. The documented limits stay: a long library call is not interrupted, and near its memory limit a script may fault in one run and not in another.
+* The C++ sound core links with GCC 15 at `-O0` (Sega CD `mod test` previously failed to link there).
+* Headless Genesis programs run a scheduled mod only inside a frame capture and now say so (`MOD_NOT_STARTED`) instead of running unmodded in silence.
+* The `c11-provider` mod template builds without a Luau script.
+
+### Known limitations
+* Closing the window of a generated Genesis program can make it exit 1 and the launcher report "stopped unexpectedly" when the build recorded an unsupported form (tracked; not new in this release).
+* An intermittent macOS launcher window failure was seen in CI and is unexplained; it did not recur on rerun.
+* Widescreen presentation is validated per package and per scene, up to 32:9 with a conservative classification; no physical-controller, real-display or HiDPI validation is claimed.
+* The onboarding documents were followed by an independent AI agent, not by a human external user.
+* Linux builds need glibc 2.35+. This release does not declare a public beta or general availability.
+
 ## Notes accumulated since v0.7.0 (partly released)
 
-> **What is released:** v0.8.0, v0.9.0 and **v0.9.1** (the latest) were published with their own notes on the [Releases](../../releases) page. Entries below were not split by release afterwards: some shipped in those releases. Not in v0.9.1: the SDK stability policy, the modding hardening, the online mod catalog, the mod audio API, Master System and Sega CD mods and mod sets.
+> **What is released:** v0.8.0, v0.9.0, v0.9.1 and **v0.10.0** (the latest, described above) were published with their own notes on the [Releases](../../releases) page. Entries below were not split by release afterwards: some shipped in v0.8.0 to v0.9.1, and the ones about the SDK stability policy, the modding hardening, the online mod catalog, the mod audio API, Master System and Sega CD mods and mod sets shipped in v0.10.0.
 
-> Draft for the next release. The version number and the publication are the operator's decision; nothing here has been tagged or published.
+> Historical draft notes, kept for detail. The version number and the publication of any later release are the operator's decision.
 
 ### SDK stability policy, migrations and public-beta preparation
 
