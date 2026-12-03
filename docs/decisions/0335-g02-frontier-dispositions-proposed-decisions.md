@@ -20,7 +20,7 @@ Aggregate evidence only: no ROM bytes, addresses, traces or disassembly are reco
 
 **Required evidence before a decision.** For (a): the replay format's determinism and the launcher's ability to supply a route; for (b): the writer shapes in the four images (counts of constructor forms) and a soundness argument; for the modified-copy case: whether a bounded set of mutable windows can be proven.
 
-**G08 update (2026-12-03).** The two experiments this decision required are recorded in ADR 0336 (input-aware preparation: sufficient for a `JMP abs.L` thunk table, not for a constructed routine; conditional go for observation only) and ADR 0337 (the modified copy is a single two-state self-modified opcode word shared by both images: bounded, statically enumerable; a variant mechanism is drafted, not implemented).
+**G08 update (2026-12-03).** The two experiments this decision required are recorded in ADR 0336 (input-aware preparation: sufficient to feed the existing machinery for a `JMP abs.L` thunk table, not for a constructed routine; **no production input-aware preparation is accepted**, the direction is static-first with observation only as an optional fallback) and ADR 0337 (the modified copy is a single two-state self-modified opcode word shared by both images: bounded, statically enumerable; a finite instruction-variant mechanism is drafted, not implemented). Option (a) above is therefore not selected.
 
 ## D2. Static `JSR/JMP (d16,An)` control family
 
