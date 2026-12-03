@@ -13,6 +13,7 @@ namespace fs = std::filesystem;
 namespace {
 std::vector<std::string> plain_arguments(const fs::path &lib) { return {"-L" + lib.string(), "-lSDL3", "-lm"}; }
 
+#ifndef _WIN32
 bool has_shared_sdl3(const fs::path &lib) {
   std::error_code ec;
   for (fs::directory_iterator it(lib, ec), end; !ec && it != end; it.increment(ec)) {
@@ -21,6 +22,7 @@ bool has_shared_sdl3(const fs::path &lib) {
   }
   return false;
 }
+#endif
 }  // namespace
 
 std::vector<std::string> sdl3_link_arguments(const fs::path &lib, const fs::path &scratch) {

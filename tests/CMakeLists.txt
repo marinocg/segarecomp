@@ -491,6 +491,7 @@ set_property(TEST genesis_startup_bridge_sdl3_discovery_test APPEND PROPERTY LAB
 add_executable(cli_sdl3_link_tests cli_sdl3_link_test.cpp ${PROJECT_SOURCE_DIR}/apps/segarecomp/sdl3_link.cpp ${PROJECT_SOURCE_DIR}/apps/segarecomp/process_run.cpp)
 target_include_directories(cli_sdl3_link_tests PRIVATE ${PROJECT_SOURCE_DIR}/apps/segarecomp)
 find_package(Threads REQUIRED)
+target_compile_features(cli_sdl3_link_tests PRIVATE cxx_std_20)   # std::filesystem (AppleClang defaults to an older standard)
 target_link_libraries(cli_sdl3_link_tests PRIVATE Threads::Threads)
 add_test(NAME cli_sdl3_link_test COMMAND cli_sdl3_link_tests)
 set_tests_properties(cli_sdl3_link_test PROPERTIES SKIP_RETURN_CODE 77)
