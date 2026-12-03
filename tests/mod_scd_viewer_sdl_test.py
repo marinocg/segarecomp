@@ -55,8 +55,10 @@ def sdl_arguments(found):
     out = ["--sdl3-include", include, "--sdl3-lib", library]
     for flag in defines:
         out += ["--cc-arg", flag]
-    for flag in others:   # the product adds -L and -lSDL3 to the viewer link itself; --link-arg also reaches the headless link, which has no -L
-        if flag != "-lSDL3":
+    for flag in others:   # the product adds -L, -lSDL3 and a static SDL3's private libraries (its pkg-config file) to the viewer link itself; --link-arg also
+        # reaches the headless link, which has no -L, so no library (-l) flag is forwarded: a static SDL3 whose package file names fribidi made the vanilla
+        # (headless) disc link fail with "cannot find -lfribidi". Only non-library flags (for example an rpath) are forwarded.
+        if not flag.startswith("-l"):
             out += ["--link-arg", flag]
     return out
 
