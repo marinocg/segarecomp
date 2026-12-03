@@ -28,10 +28,22 @@ Aggregate evidence only: no ROM bytes, addresses, traces or disassembly are reco
 
 ## D3. Build-time Z80 observation region for an ambiguous header
 
-**Evidence.** The Wily Wars image carries the bare region letter `E`, which the region policy (`genesis_region_hint`, SEG-055) treats as ambiguous, so the build observes the Z80 images under the default USA console (the status records `observed_region: usa`). Under the Europe region the game uploads a different Z80 image that was never observed and the run stops with `z80_unknown_image`. This is the documented single-region coverage limit, not a Z80 CPU or device defect.
+**Evidence.** The Wily Wars image carries the bare region letter `E`, which the region policy (`genesis_region_hint`, SEG-055) treats as ambiguous, so the build observes the Z80 images under the default USA console (the status records `observed_region: usa`; 2 images). Under the Europe region the game uploads a different Z80 image that was never observed and the run stops with `z80_unknown_image` at about frame 534.
 
-**Option.** An explicit, recorded observation-region build option (and a launcher default for such images), or observation under every region the header admits. Cost: build time and a cache-identity decision.
+**Bounded experiments (same qualified image, same Europe run-time region, temporary local configuration, nothing committed).**
 
-## D4. Comix Zone `incomplete C4 static edge`
+| Experiment | Build observation | Z80 images | Startup route at Europe |
+| --- | --- | --- | --- |
+| Baseline (G01) | usa (header ambiguous) | 2 | `z80_unknown_image` stop at frame 534, silent |
+| A: observation forced to Europe (existing materialization mechanism) | europe | **3** | the frame-534 stop is **passed**; non-silent audio; a **new** `z80_unknown_image` stop at frame 1172 (play route: 622) |
+| B: existing `--z80-static 1` mode | usa | 2 | unchanged stop at frame 534: the static mode does **not** establish the missing image |
 
-A generation-stage completeness gate in the C11 emitter rejects one block. Its observable counts (conditional branch, one direct edge, one fallthrough edge, two recorded edges) looked self-consistent in the diagnosis, so the cause is **not attributed**. No correction is proposed until the gate's failing clause is isolated with an instrumented debug build.
+Conclusion: the region hypothesis is **confirmed in part**: observing under the run-time region establishes one missing image and moves the frontier, so single-region observation is a real cause. It is not the whole cause: a further image appears later than the 600-frame observation window (`kObservationFrames`) and/or on an input-dependent path, so the Wily Wars Z80 coverage is not complete with the region fix alone. `--z80-static 1` is disproven as a remedy for this image.
+
+**Option.** An explicit, recorded observation-region selection (one region, named in the status and part of the Z80 cache identity; the launcher passes the run-time region), evaluated together with the observation-window length for this class. Observing every region is not proposed.
+
+## D4. Comix Zone `incomplete C4 static edge` (attributed and corrected in this delivery)
+
+**Cause.** The block's terminal is a `JSR (abs.W)` to a work-RAM address. Discovery records no call edge (the callee is not admitted), and the emitter completeness gate required one, so the whole program was rejected. The product already repaired the same shape for a direct `JMP` (retain the block, typed pre-effect stop); the `JSR` case had no equivalent.
+
+**Correction.** The same repair for a statically foldable direct `JSR` with no admitted edge (the gate stays strict for everything else; the continuation is never pushed because the stop is pre-effect). Synthetic generated-native test: before the change the program is rejected with the Comix Zone message; after it builds and stops with `known_but_unemitted_target`. On the qualified image the build now passes generation and compilation; the run stops at frame 7 with `unsupported_memory_region` / `return_target_mismatch` (an RTS whose popped target is not in the return set), a new frontier behind the removed rejection that is **not** addressed here.

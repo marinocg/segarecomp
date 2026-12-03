@@ -5137,10 +5137,17 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
     const bool edgeless_direct_jump =
         is_direct_jump && edges_by_source[terminal.source.address.value].empty() &&
         !blocks.contains(effect.direct_target) && !frontier_addresses.contains(effect.direct_target);
+    // SEG-153-T033: the same repair for a statically foldable direct JSR (e.g. a call to a work-RAM address spelled absolute-word,
+    // reproduced on a qualified image) whose discovery recorded no call edge because the callee was not admitted: the block is retained and
+    // the instruction becomes a typed pre-effect stop (the continuation is never pushed), instead of rejecting the whole program.
+    const bool edgeless_direct_call =
+        terminal_operation->kind == M68kIrKind::call_general && !terminal_is_computed_control_ea &&
+        edges_by_source[terminal.source.address.value].empty() &&
+        !blocks.contains(effect.direct_target) && !frontier_addresses.contains(effect.direct_target);
     if ((!edgeless_direct_jump && (is_branch || is_direct_jump) &&
          (direct_count != 1U || fallthrough_count != ((unconditional || is_direct_jump) ? 0U : 1U) ||
                         edges_by_source[terminal.source.address.value].size() != direct_count + fallthrough_count)) ||
-        (is_call && (call_count != 1U || direct_count != 0U || fallthrough_count != 0U || return_count != 0U)) ||
+        (is_call && !edgeless_direct_call && (call_count != 1U || direct_count != 0U || fallthrough_count != 0U || return_count != 0U)) ||
         (is_return && ((!runtime_routed_ownerless_return && return_count == 0U) ||
                        direct_count != 0U || fallthrough_count != 0U || call_count != 0U)) ||
         // SEG-007-T181 / ADR-0027: a fallthrough_continuation edge is valid only
@@ -5200,7 +5207,8 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
         return "/* translation rejected: unaccounted MC68000 instruction timing */\n";
       // A retained statically foldable direct JMP with no admitted edge (target not represented anywhere): reaching it is a
       // typed pre-effect stop at this instruction instead of an untyped dispatcher miss after the jump.
-      if (found->second->kind == M68kIrKind::jump_general && m68k_is_statically_foldable_control_ea(found->second->source_ea) &&
+      if ((found->second->kind == M68kIrKind::jump_general || found->second->kind == M68kIrKind::call_general) &&
+          m68k_is_statically_foldable_control_ea(found->second->source_ea) &&
           edges_by_source[provenance.source.address.value].empty() &&
           !blocks.contains(m68k_operation_effect(*found->second).direct_target) &&
           !frontier_addresses.contains(m68k_operation_effect(*found->second).direct_target)) {
