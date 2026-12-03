@@ -96,8 +96,8 @@ class DimensionDeclarationTest(unittest.TestCase):
 
     def compile_unit(self, header_dir: pathlib.Path):
         emitted = sorted(set(re.findall(r'"(' + PREFIX + r'[A-Z0-9_]+)"', self.frontend)))
-        src = '#include "runtime.h"\nstatic const GenesisC4LoweringDimensions kEmitted[] = {\n' + "".join(f"  {n},\n" for n in emitted) + \
-              "};\nint genesis_t004_count(void) { return (int)(sizeof kEmitted / sizeof kEmitted[0]); }\n"
+        src = '#include "runtime.h"\nconst GenesisC4LoweringDimensions genesis_t004_emitted[] = {  /* external linkage: clang -fsyntax-only warns on an unused static */\n' + "".join(f"  {n},\n" for n in emitted) + \
+              "};\nint genesis_t004_count(void) { return (int)(sizeof genesis_t004_emitted / sizeof genesis_t004_emitted[0]); }\n"
         with tempfile.TemporaryDirectory() as d:
             unit = pathlib.Path(d) / "unit.c"
             unit.write_text(src)
