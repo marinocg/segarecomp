@@ -812,7 +812,7 @@ M68kOperationEffect m68k_operation_effect(const M68kIrOperation &operation) noex
       // This is the decoded-EA-to-Genesis-program-target handoff.  Keep the
       // decoded sign-extended absolute-word value intact on `ea`; only the
       // target consumed by static control flow uses Genesis canonicalization.
-      effect.direct_target = m68k_canonical_ea_address(ea);
+      effect.direct_target = m68k_control_target_address(ea);
     }
     break;
   }

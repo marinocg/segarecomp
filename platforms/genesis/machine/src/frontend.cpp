@@ -2236,7 +2236,7 @@ StaticCallReturnResult discover_m68k_static_call_return(const FrontendProgram &p
     r.instruction_length = call_decoded.provenance.length.value;
     return r;
   }
-  const auto target = m68k_canonical_ea_address(call_decoded.source_ea);
+  const auto target = m68k_control_target_address(call_decoded.source_ea);
   if (const auto failure = validate_m68k_static_call_target(program, target))
     return build_static_call_target_rejection(program, call_decoded, *failure, target);
   if (return_decoded.kind != M68kInstructionKind::rts) {
@@ -6690,7 +6690,7 @@ FrontendResult analyze_startup_profile(const FrontendProgram &program) {
   // Validate the direct call target before the callee address is ever decoded:
   // an invalid target must fail closed on the call instruction's own
   // provenance, not surface as an unrelated decode failure at a bogus PC.
-  const auto call_target = m68k_canonical_ea_address(call_decoded->source_ea);
+  const auto call_target = m68k_control_target_address(call_decoded->source_ea);
   if (const auto failure = validate_m68k_static_call_target(program, call_target))
     return build_static_call_target_rejection(program, *call_decoded, *failure, call_target);
   const M68kProgramAddress callee_target{{}, call_target};

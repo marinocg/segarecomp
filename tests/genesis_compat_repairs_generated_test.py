@@ -153,6 +153,21 @@ def main() -> None:
     edgeless = compile_and_run(compiler, root, out, work, "edgeless_jmp_run")
     assert '"stop_class":"known_but_unemitted_target"' in edgeless.stdout, (edgeless.returncode, edgeless.stdout, edgeless.stderr)
 
+    # SEG-153-T033: the same repair for a statically foldable direct JSR whose callee is outside every mapping (reproduced on a qualified
+    # image as a call to a work-RAM address spelled absolute-word): the old emitter rejected the whole program ("incomplete C4 static edge");
+    # now it builds and reaching the JSR stops pre-effect with the typed known_but_unemitted_target. The taken-BNE path (JMP (A0)) is untouched.
+    code = "4A80" + "6606" + "4EB9" + "00700000" + "4ED0"
+    run, out = emit(cli, build_rom(code, 0x00000200), work, "edgeless_jsr")
+    assert run.returncode == 0 and "translation rejected" not in out.read_text()[:200], run.stderr + run.stdout
+    # Failure atomicity (pre-effect): the typed stop leaves the stack pointer and the continuation slot untouched. The generated main starts A7 at
+    # $00FFFE00 (a JSR would push the continuation to $00FFFDFC); the patch prints the final A7, the four slot bytes and the PC to stderr.
+    observe = lambda t: t.replace("if (genesis_write_requested_full_report(",
+        'fprintf(stderr, "STATE a7=%08X slot=%02X%02X%02X%02X pc=%08X\\n", (unsigned)runtime.a[7], runtime.work_ram[0xFDFC], runtime.work_ram[0xFDFD], '
+        'runtime.work_ram[0xFDFE], runtime.work_ram[0xFDFF], (unsigned)runtime.pc); if (genesis_write_requested_full_report(', 1)
+    edgeless_call = compile_and_run(compiler, root, out, work, "edgeless_jsr_run", observe)
+    assert '"stop_class":"known_but_unemitted_target"' in edgeless_call.stdout, (edgeless_call.returncode, edgeless_call.stdout, edgeless_call.stderr)
+    assert "STATE a7=00FFFE00 slot=00000000 pc=00000204" in edgeless_call.stderr, ("the stop must be pre-effect: A7 unchanged, no continuation pushed, PC at the JSR", edgeless_call.stderr)
+
     # DIVU #0,D0: the division arm is statically dead; an optimizing strict compile must not trip -Wdiv-by-zero, and the
     # guest takes the divide-by-zero exception path.
     run, out = emit(cli, build_rom(DIVU_IMMEDIATE_ZERO + JMP_A0, 0x00000200), work, "divu_zero")

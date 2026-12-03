@@ -17874,7 +17874,9 @@ void general_startup_canonicalizes_absolute_word_control_targets() {
            "JSR absolute-word canonicalizes callee and edge while retaining continuation");
   }
   {
-    const std::vector<std::uint8_t> image{0x4EU, 0xF9U, 0xFFU, 0xFFU, 0x80U, 0x04U};
+    // SEG-153-T005 (ADR 0334): only the sign-extended top-half spelling is canonicalized for a control target; any other nonzero upper byte
+    // stays noncanonical and fails closed exactly as before.
+    const std::vector<std::uint8_t> image{0x4EU, 0xF9U, 0x01U, 0xFFU, 0x80U, 0x04U};
     segarecomp::FrontendProgram program{};
     program.profile = segarecomp::M68kFrontendProfile::general_startup;
     program.image = {"synthetic/SEG-007-T023/jmp-absolute-long-upper", image, image.size()};
@@ -17883,8 +17885,24 @@ void general_startup_canonicalizes_absolute_word_control_targets() {
     const auto result = segarecomp::analyze_m68k_frontend(program);
     const auto *rejected = std::get_if<segarecomp::FrontendRejected>(&result);
     expect(rejected != nullptr && rejected->category == segarecomp::DirectFlowDiagnostic::effective_address_not_24bit &&
-               rejected->direct.target.value == 0xFFFF8004U,
+               rejected->direct.target.value == 0x01FF8004U,
            "absolute-long upper control target remains noncanonical and fails closed");
+  }
+  {
+    // The sign-extended top-half spelling of a JMP target names its 24-bit bus address: $FFFF8000 reaches the instruction's own address.
+    const std::vector<std::uint8_t> image{0x4EU, 0xF9U, 0xFFU, 0xFFU, 0x80U, 0x00U};
+    segarecomp::FrontendProgram program{};
+    program.profile = segarecomp::M68kFrontendProfile::general_startup;
+    program.image = {"synthetic/SEG-153-T005/jmp-absolute-long-top-half", image, image.size()};
+    program.mapping_claims = {{"rom", {{}, 0x00FF8000U}, {{}, 0x00FF8006U}, {0U}, {image.size()}}};
+    program.startup_ingress = segarecomp::M68kStartupIngress{{{}, 0x00FF8000U}, 0x00FF0100U};
+    const auto result = segarecomp::analyze_m68k_frontend(program);
+    const auto *analysis = std::get_if<segarecomp::FrontendAnalysis>(&result);
+    expect(analysis != nullptr && analysis->decoded.front().source_ea.absolute_address == 0xFFFF8000U &&
+               std::any_of(analysis->static_edges.begin(), analysis->static_edges.end(), [](const auto &edge) {
+                 return edge.source_instruction.source.address.value == 0x00FF8000U && edge.target.value == 0x00FF8000U;
+               }),
+           "a sign-extended top-half absolute-long JMP target is admitted: the decoded operand stays raw while the static edge targets its 24-bit bus address");
   }
 }
 
@@ -20214,7 +20232,7 @@ void absolute_word_preserves_decoded_sign_extension_at_the_genesis_bus_seam() {
              segarecomp::m68k_canonical_ea_address(decoded.source_ea) == UINT32_C(0x00FF8000),
          "absolute-word decode retains sign extension while the Genesis bus seam canonicalizes it");
 
-  // Absolute-long: the decoded value stays the raw 32-bit operand and the control-target canonicalization is unchanged; a DATA
+  // Absolute-long: the decoded value stays the raw 32-bit operand (control targets: see ADR 0334 below); a DATA
   // access names the sign-extended top-half spelling's 24-bit bus address (the 68000 drives only A1..A23); any other nonzero
   // upper byte still fails closed.
   const std::vector<std::uint8_t> absolute_long_bytes{0x4AU, 0xB9U, 0xFFU, 0xFFU, 0x80U, 0x00U};
@@ -20237,6 +20255,27 @@ void absolute_word_preserves_decoded_sign_extension_at_the_genesis_bus_seam() {
                  segarecomp::m68k_data_access_ea_address(non_sign_extended.source_ea), non_sign_extended.size) ==
                  segarecomp::DirectFlowDiagnostic::effective_address_not_24bit,
          "any other nonzero absolute-long upper byte still fails closed at the Genesis bus seam");
+
+  // SEG-153-T005 (ADR 0334): a JMP/JSR control target spelled as the sign-extended top-half absolute-long value names the same work-RAM
+  // location for instruction fetch ($FFFF2058 -> $FF2058, the 68000 drives only A1..A23); `m68k_canonical_ea_address` itself and LEA/PEA are
+  // unchanged, and any other nonzero upper byte is still returned raw (rejected downstream).
+  const std::vector<std::uint8_t> jmp_top_half_bytes{0x4EU, 0xF9U, 0xFFU, 0xFFU, 0x20U, 0x58U};
+  const auto jmp_top_half = std::get<segarecomp::M68kDecodedInstruction>(
+      segarecomp::decode_m68k_instruction(jmp_top_half_bytes, source(), segarecomp::M68kDecodeProfile::general_startup));
+  expect(jmp_top_half.kind == segarecomp::M68kInstructionKind::jmp && jmp_top_half.source_ea.absolute_address == UINT32_C(0xFFFF2058) &&
+             segarecomp::m68k_canonical_ea_address(jmp_top_half.source_ea) == UINT32_C(0xFFFF2058) &&
+             segarecomp::m68k_control_target_address(jmp_top_half.source_ea) == UINT32_C(0x00FF2058),
+         "a sign-extended top-half JMP target names its 24-bit bus address for control flow while the canonical value is unchanged");
+  const std::vector<std::uint8_t> jsr_foreign_bytes{0x4EU, 0xB9U, 0x01U, 0xFFU, 0x20U, 0x58U};
+  const auto jsr_foreign = std::get<segarecomp::M68kDecodedInstruction>(
+      segarecomp::decode_m68k_instruction(jsr_foreign_bytes, source(), segarecomp::M68kDecodeProfile::general_startup));
+  expect(segarecomp::m68k_control_target_address(jsr_foreign.source_ea) == UINT32_C(0x01FF2058),
+         "any other nonzero upper byte of a control target is not canonicalized");
+  const std::vector<std::uint8_t> jmp_word_bytes{0x4EU, 0xF8U, 0x80U, 0x00U};
+  const auto jmp_word = std::get<segarecomp::M68kDecodedInstruction>(
+      segarecomp::decode_m68k_instruction(jmp_word_bytes, source(), segarecomp::M68kDecodeProfile::general_startup));
+  expect(segarecomp::m68k_control_target_address(jmp_word.source_ea) == UINT32_C(0x00FF8000),
+         "an absolute-word control target keeps its existing canonicalization");
 }
 
 // SEG-059: IRQ6 delivery to an immutable-ROM AOT trampoline handler requires the handler to be a member of the final compiled-entry

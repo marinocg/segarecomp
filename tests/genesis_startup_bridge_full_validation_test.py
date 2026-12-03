@@ -70,7 +70,7 @@ def main() -> int:
     # Unknown and malformed C4 dimensions must remain fail-closed.
     assert not bridge.valid_sanitized(sanitized({}), digest)
     assert not bridge.valid_sanitized(sanitized({"family": "cmp_auto_update", "extra": "value"}), digest)
-    assert not bridge.valid_sanitized(sanitized({"family": "add_immediate_missing_fact"}), digest)
+    assert not bridge.valid_sanitized(sanitized({"family": "no_such_family_missing_fact"}), digest)
     # A valid full report cannot borrow a different sanitized dimension.
     assert not bridge.valid_full(private, sanitized({"family": "cmpi_auto_update"}), digest)
 

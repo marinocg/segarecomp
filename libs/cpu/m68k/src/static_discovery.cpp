@@ -1918,7 +1918,7 @@ class M68kStaticGraphWalker {
         failure_ = provenance_issue(DirectFlowDiagnostic::reached_unresolved_direct_edge, decoded.provenance);
         return false;
       }
-      const auto target_value = m68k_canonical_ea_address(ea);
+      const auto target_value = m68k_control_target_address(ea);
       // ADR-0011 Decision §1: `m68k_discovery_max_call_frame_depth` is
       // retired as a walker admission gate -- there is no more frame_stack
       // for it to bound.

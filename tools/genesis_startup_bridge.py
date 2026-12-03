@@ -183,6 +183,15 @@ C4_LOWERING_DIMENSIONS = (
     # schema shape (read-only source, fixed Dn destination).
     {"family": "muls_auto_update"},
     {"family": "muls_missing_fact"},
+    # SEG-153-T004: families the emitter could already name but the runtime header never declared.
+    {"family": "mulu_auto_update"},
+    {"family": "mulu_missing_fact"},
+    {"family": "divs_auto_update"},
+    {"family": "divs_missing_fact"},
+    {"family": "divu_auto_update"},
+    {"family": "divu_missing_fact"},
+    {"family": "add_immediate_missing_fact"},
+    {"family": "shift_rotate_memory_missing_fact"},
 )
 
 
@@ -1176,7 +1185,25 @@ def find_sdl3() -> tuple[list[str], list[str]] | None:
             continue
         libdir = base / "lib"
         if any(libdir.glob("libSDL3.*")):
-            return ["-I", str(base / "include")], ["-L", str(libdir), "-Wl,-rpath," + str(libdir), "-lSDL3"]
+            link = ["-L", str(libdir), "-Wl,-rpath," + str(libdir), "-lSDL3"]
+            # SEG-153: a STATIC libSDL3.a (a vcpkg Linux triplet) leaves its private dependencies (for example fribidi) to the final link, which a plain
+            # -lSDL3 misses. When only a static library is installed and it has its own pkg-config file, take the complete list from
+            # `pkg-config --static --libs sdl3`; any problem keeps the plain flags (the first three entries, which callers index, never change).
+            shared = any(libdir.glob("libSDL3.so*")) or any(libdir.glob("libSDL3*.dylib"))
+            pc = libdir / "pkgconfig" / "sdl3.pc"
+            if not shared and pc.is_file() and shutil.which("pkg-config"):
+                env = dict(os.environ, PKG_CONFIG_PATH=str(libdir / "pkgconfig") + os.pathsep + os.environ.get("PKG_CONFIG_PATH", ""))
+                try:
+                    answer = subprocess.run(["pkg-config", "--static", "--libs", "sdl3"], capture_output=True, text=True, env=env, timeout=20)
+                except (subprocess.TimeoutExpired, OSError):
+                    answer = None   # a hung or missing pkg-config keeps the plain flags
+                tokens = answer.stdout.split() if answer is not None else []
+                if answer is not None and answer.returncode == 0 and "-lSDL3" in tokens:
+                    link = link[:3] + tokens
+                    # the vcpkg SDL3 links the installed fribidi statically for its text shaping: add it when its package file does not name it
+                    if "-lfribidi" not in link and (libdir / "libfribidi.a").is_file():
+                        link.append("-lfribidi")
+            return ["-I", str(base / "include")], link
     return None
 
 

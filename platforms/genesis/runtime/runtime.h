@@ -1461,6 +1461,18 @@ typedef enum GenesisC4LoweringDimensions {
    * deferred-address-commit contract either). */
   GENESIS_C4_LOWERING_DIMENSIONS_MULS_AUTO_UPDATE = 72,
   GENESIS_C4_LOWERING_DIMENSIONS_MULS_MISSING_FACT = 73,
+  /* SEG-153-T004: dimensions the C11 emitter already names (frontend.cpp, lowering dimension selection) but this header never
+   * declared, so a generated stop site naming one failed to compile (reproduced: MULU missing-fact). Appended after the existing values so
+   * no existing enumerator identity changes. MULU shares MULS's shape; DIVS/DIVU share the multiply family's retained literals; the last two
+   * are the represented ADD-immediate and memory shift/rotate missing-fact shapes. */
+  GENESIS_C4_LOWERING_DIMENSIONS_MULU_AUTO_UPDATE = 74,
+  GENESIS_C4_LOWERING_DIMENSIONS_MULU_MISSING_FACT = 75,
+  GENESIS_C4_LOWERING_DIMENSIONS_DIVS_AUTO_UPDATE = 76,
+  GENESIS_C4_LOWERING_DIMENSIONS_DIVS_MISSING_FACT = 77,
+  GENESIS_C4_LOWERING_DIMENSIONS_DIVU_AUTO_UPDATE = 78,
+  GENESIS_C4_LOWERING_DIMENSIONS_DIVU_MISSING_FACT = 79,
+  GENESIS_C4_LOWERING_DIMENSIONS_ADD_IMMEDIATE_MISSING_FACT = 80,
+  GENESIS_C4_LOWERING_DIMENSIONS_SHIFT_ROTATE_MEMORY_MISSING_FACT = 81,
 } GenesisC4LoweringDimensions;
 typedef struct GenesisRuntimeStop {
   GenesisStopClass stop_class;
