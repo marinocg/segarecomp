@@ -68,6 +68,19 @@ int main() {
   write(broken / "pkgconfig" / "sdl3.pc", "this is not a pkg-config file\n");
   const auto plain_broken = segarecomp_cli::sdl3_link_arguments(broken, root);
   expect(plain_broken.size() == 3 && plain_broken[1] == "-lSDL3", "an unusable pkg-config answer keeps the plain arguments");
+  // 5. a static SDL3 whose pkg-config file does not name fribidi, with libfribidi.a installed beside it: fribidi is added once.
+  const fs::path fri = root / "fribidi" / "lib";
+  write(fri / "libSDL3.a", "");
+  write(fri / "libfribidi.a", "");
+  write(fri / "pkgconfig" / "sdl3.pc", pc(fri, "-lm"));
+  const auto with_fribidi = segarecomp_cli::sdl3_link_arguments(fri, root);
+  int fribidi_count = 0;
+  for (const auto &a : with_fribidi) fribidi_count += a == "-lfribidi" ? 1 : 0;
+  expect(fribidi_count == 1 && contains(with_fribidi, "-lSDL3"), "a sibling static fribidi is linked exactly once");
+  const auto already = segarecomp_cli::sdl3_link_arguments(stat, root);
+  fribidi_count = 0;
+  for (const auto &a : already) fribidi_count += a == "-lfribidi" ? 1 : 0;
+  expect(fribidi_count == 1, "a dependency the pkg-config file already names is not duplicated");
   fs::remove_all(root);
   if (failures == 0) std::cout << "cli_sdl3_link_test: OK\n";
   return failures == 0 ? 0 : 1;

@@ -46,6 +46,11 @@ def main():
             assert link[:3] == ["-L", str(static / "lib"), "-Wl,-rpath," + str(static / "lib")], link
             assert "-lSDL3" in link and "-lfribidi" in link and "-lm" in link, link
 
+            sibling = prefix(t, "sibling", ["libSDL3.a", "libfribidi.a"], "-lm")
+            os.environ["SDL3_PREFIX"] = str(sibling)
+            _, link = bridge.find_sdl3()
+            assert link.count("-lfribidi") == 1 and "-lSDL3" in link, link
+
             shared = prefix(t, "shared", ["libSDL3.a", "libSDL3.so.0"], "-lfribidi")
             os.environ["SDL3_PREFIX"] = str(shared)
             _, link = bridge.find_sdl3()

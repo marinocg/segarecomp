@@ -52,7 +52,13 @@ std::vector<std::string> sdl3_link_arguments(const fs::path &lib, const fs::path
       return fallback;   // anything unexpected (a diagnostic, a path): do not guess
     }
   }
-  return names_sdl3 ? arguments : fallback;
+  if (!names_sdl3) return fallback;
+  // The vcpkg SDL3 links the installed fribidi statically for its text shaping; if the package's pkg-config file does not name it, add it when the
+  // static library sits next to libSDL3.a (the same folder the build was told to use).
+  bool has_fribidi = false;
+  for (const auto &a : arguments) has_fribidi = has_fribidi || a == "-lfribidi";
+  if (!has_fribidi && fs::is_regular_file(lib / "libfribidi.a", ec)) arguments.push_back("-lfribidi");
+  return arguments;
 #endif
 }
 

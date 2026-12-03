@@ -1197,6 +1197,9 @@ def find_sdl3() -> tuple[list[str], list[str]] | None:
                 tokens = answer.stdout.split()
                 if answer.returncode == 0 and "-lSDL3" in tokens:
                     link = link[:3] + tokens
+                    # the vcpkg SDL3 links the installed fribidi statically for its text shaping: add it when its package file does not name it
+                    if "-lfribidi" not in link and (libdir / "libfribidi.a").is_file():
+                        link.append("-lfribidi")
             return ["-I", str(base / "include")], link
     return None
 
