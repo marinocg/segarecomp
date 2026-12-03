@@ -78,8 +78,8 @@ namespace segarecomp {
 [[nodiscard]] std::uint32_t m68k_canonical_ea_address(const M68kEffectiveAddress &ea) noexcept;
 
 // Bus-visible address of a statically-foldable DATA operand: m68k_canonical_ea_address plus the sign-extended top-half
-// absolute-long spelling ($FFFF8000 -> $FF8000). Never used for JMP/JSR control targets (separately pinned policy) nor for
-// LEA/PEA, whose calculated 32-bit value is `ea.absolute_address`.
+// absolute-long spelling ($FFFF8000 -> $FF8000). Not used for LEA/PEA, whose calculated 32-bit value is `ea.absolute_address`.
+// JMP/JSR control targets use the same predicate through `m68k_control_target_address` (ADR 0334).
 [[nodiscard]] std::uint32_t m68k_data_access_ea_address(const M68kEffectiveAddress &ea) noexcept;
 
 // SEG-153-T005 (ADR 0334, which amends the control-target clause of ADR 0121): the bus-visible address of a statically-foldable CONTROL target (JMP/JSR/BSR, a pushed code address).

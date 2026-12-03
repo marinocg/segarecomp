@@ -17897,9 +17897,12 @@ void general_startup_canonicalizes_absolute_word_control_targets() {
     program.mapping_claims = {{"rom", {{}, 0x00FF8000U}, {{}, 0x00FF8006U}, {0U}, {image.size()}}};
     program.startup_ingress = segarecomp::M68kStartupIngress{{{}, 0x00FF8000U}, 0x00FF0100U};
     const auto result = segarecomp::analyze_m68k_frontend(program);
-    const auto *rejected = std::get_if<segarecomp::FrontendRejected>(&result);
-    expect(rejected == nullptr || rejected->category != segarecomp::DirectFlowDiagnostic::effective_address_not_24bit,
-           "a sign-extended top-half absolute-long control target is no longer rejected as not 24-bit");
+    const auto *analysis = std::get_if<segarecomp::FrontendAnalysis>(&result);
+    expect(analysis != nullptr && analysis->decoded.front().source_ea.absolute_address == 0xFFFF8000U &&
+               std::any_of(analysis->static_edges.begin(), analysis->static_edges.end(), [](const auto &edge) {
+                 return edge.source_instruction.source.address.value == 0x00FF8000U && edge.target.value == 0x00FF8000U;
+               }),
+           "a sign-extended top-half absolute-long JMP target is admitted: the decoded operand stays raw while the static edge targets its 24-bit bus address");
   }
 }
 
@@ -20229,7 +20232,7 @@ void absolute_word_preserves_decoded_sign_extension_at_the_genesis_bus_seam() {
              segarecomp::m68k_canonical_ea_address(decoded.source_ea) == UINT32_C(0x00FF8000),
          "absolute-word decode retains sign extension while the Genesis bus seam canonicalizes it");
 
-  // Absolute-long: the decoded value stays the raw 32-bit operand and the control-target canonicalization is unchanged; a DATA
+  // Absolute-long: the decoded value stays the raw 32-bit operand (control targets: see ADR 0334 below); a DATA
   // access names the sign-extended top-half spelling's 24-bit bus address (the 68000 drives only A1..A23); any other nonzero
   // upper byte still fails closed.
   const std::vector<std::uint8_t> absolute_long_bytes{0x4AU, 0xB9U, 0xFFU, 0xFFU, 0x80U, 0x00U};

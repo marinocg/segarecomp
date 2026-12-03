@@ -25,7 +25,16 @@ byte is returned unchanged and rejected downstream (`effective_address_not_24bit
 
 - A statically spelled top-half control target resolves to the work-RAM execution identity, so the existing alias/thunk preparation can see it; nothing new is
   executed, decoded or admitted at run time and unsupported forms still fail closed.
-- The observable `pc` after such a jump is the 24-bit value; no program in the corpus relies on the upper byte, and the runtime fetch masks it already.
+- **Reference comparison (observable PC and continuation).** The reference cores (Musashi and its Genesis Plus GX derivative: `m68ki_jump` assigns the raw 32-bit
+  operand to PC, `JSR` pushes the raw PC, and only bus accesses are masked with `0x00FFFFFF`) keep the **upper byte** of a jump target in PC: after `JMP $FFFF800A` the reference PC
+  is `$FFFF800A`, the product's is `$00FF800A`. The instruction stream that executes (bus address), the registers, the memory and the pushed continuation are identical
+  (the continuation is derived from the call site's own address, which is 24-bit in a mapped program). The product's established contract already
+  canonicalizes sign-extended control targets to the 24-bit identity (the absolute-word `JSR`/`JMP` canonicalization, pinned since SEG-007-T023, and the work-RAM execution
+  identities of ADR 0049), so this decision extends an existing convention to the absolute-long spelling; the only observable difference is the upper byte of a PC-derived value
+  (`LEA (d16,PC)`, a stacked exception PC, a `JSR` executed from the RAM routine), which cannot influence the bus. Generated-native coverage
+  (`genesis_compat_repairs_generated_differential_test`, JMP and JSR scenarios at `$FF8000`) executes both forms and checks registers, the continuation slot and the RTS return;
+  its optional Musashi comparison (pinned checkout, not available in this workspace) compares the 24-bit PC. LEA/PEA still produce the raw `$FFFF....` value
+  (unchanged scenario) and a non-sign-extended upper byte (`$01FF....`) stays fail-closed for data operands, JMP and JSR (negative cases).
 - Evidence (aggregate): Gunstar Heroes' preparation now finds the work-RAM copy (one 1,008-byte alias); the next frontier is a different mechanism (see the T005
   disposition: self-modified RAM code, `frontier_not_verbatim_copy`), so this decision is necessary and not sufficient for that image.
 

@@ -29,8 +29,8 @@ was found with the ordinary stop diagnostics and none needs a new architecture:
    `m68k_data_access_ea_address` beside `m68k_canonical_ea_address`: an absolute-long operand whose high byte is `$FF` with
    bit 23 set (the sign-extended spelling that absolute-word already yields) names the same A1..A23 location. Static
    data-address validation (discovery, the machine frontend, C3/C4 fact retention and re-verification) and the emitted
-   runtime accesses call this one function, so they cannot disagree. JMP/JSR control targets keep
-   `m68k_canonical_ea_address` (policy unchanged), and any other nonzero high byte stays `effective_address_not_24bit`.
+   runtime accesses call this one function, so they cannot disagree. JMP/JSR control targets originally kept
+   `m68k_canonical_ea_address`; ADR 0334 amends this and applies the same predicate to them through `m68k_control_target_address`, and any other nonzero high byte stays `effective_address_not_24bit`.
 2. The seam defers BYTE reads of `$C00004`/`$C00005` and of `$C00008`-`$C0000F` exactly as it defers the WORD read; every other
    VDP BYTE read stays an unmapped-data frontier.
 3. **HV counter.** The runtime answers it (WORD, or either BYTE lane; V in the high byte, H in the low byte) as a pure

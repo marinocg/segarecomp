@@ -9,7 +9,10 @@ SEGARECOMP_M68K_COMPAT_REPAIRS_MUSASHI_CHECKOUT (or SEGARECOMP_M68K_MULS_WORD_MU
 Covered:
   1. Absolute-long ownership: the decoder keeps the raw 32-bit operand, so LEA/PEA preserve $FFFF8000 architecturally while
      DATA accesses (BTST/MOVE source and destination) reach the 24-bit bus location $FF8xxx. A non-sign-extended high byte
-     and JMP/JSR to an absolute-long control target stay fail-closed, failure-atomically.
+     on a data operand or a JMP/JSR control target stays fail-closed, failure-atomically. (SEG-153-T005 / ADR 0334: a JMP/JSR
+     control target spelled with the sign-extended top-half value is admitted and resolves to its 24-bit bus address; the
+     generated program reaches the same instruction stream, pushes the same continuation, and the reference core's raw 32-bit
+     PC differs only in the upper byte, so the comparison below is on the 24-bit address.)
   2. In-place return-address rewriting (`MOVE.L <src>,(A7)` ... RTS): inline-data skipping, the unchanged `-(A7)` form, ordinary
      JSR/RTS, and the fail-closed cases (uncompiled target, odd target, a non-seed write that must not authorize the RTS).
   3. IRQ6 delivered to an immutable-ROM AOT `MOVE.L #abs,-(A7); RTS` trampoline through the CPU-owned exception entry (frame SR/PC,
@@ -88,6 +91,31 @@ NON_SEED_WRITE = (routine("3F410002" "4E75", None, regs={"d1": 0x0B0E},
                           name="MOVE.W D1,2(A7) is not a seed; RTS keeps the continuation authority"), 0xB18)
 WINDOW_ENDED = (routine("2E89" "588F" "4E75", None, regs={"a1": 0xB0E}, ram=[(0xFF0100, "00000B0E")],
                         name="ADDQ.L #4,A7 ends the proof window; the RTS is an ordinary one"), 0xB18)
+
+
+# SEG-153-T005 (ADR 0334): code placed at $FF8000 so a sign-extended top-half JMP/JSR target ($FFFF800A -> $FF800A) lands inside the program.
+JMP_TOP_HALF = sc(
+    0xFF8000,
+    "7001"                # FF8000 MOVEQ #1,D0
+    "4EF9FFFF800A"        # FF8002 JMP ($FFFF800A).L          -> control continues at $FF800A
+    "7263"                # FF8008 MOVEQ #99,D1               (skipped)
+    "7405"                # FF800A MOVEQ #5,D2
+    "4E70",               # FF800C RESET
+    0xFF800C,
+    name="JMP to a sign-extended top-half absolute-long target",
+)
+JSR_TOP_HALF = sc(
+    0xFF8000,
+    "7001"                # FF8000 MOVEQ #1,D0
+    "4EB9FFFF800E"        # FF8002 JSR ($FFFF800E).L          -> pushes the continuation $FF8008
+    "7202"                # FF8008 MOVEQ #2,D1                (the continuation)
+    "4E70"                # FF800A RESET
+    "4E71"                # FF800C NOP (padding)
+    "7405"                # FF800E MOVEQ #5,D2                (the routine)
+    "4E75",               # FF8010 RTS
+    0xFF800A,
+    name="JSR to a sign-extended top-half absolute-long target and its continuation",
+)
 
 
 def musashi_dir():
@@ -187,8 +215,9 @@ int main(void) {
   m68k_init(); m68k_set_cpu_type(M68K_CPU_TYPE_68000); m68k_pulse_reset();
 %(setup)s
   m68k_set_reg(M68K_REG_PC, UINT32_C(0x%(start)08X));
-  for (step = 0; step < 64 && m68k_get_reg(NULL, M68K_REG_PC) != UINT32_C(0x%(stop)08X); ++step) (void)m68k_execute(1);
-  printf("stop=0 pc=%%08X\n", m68k_get_reg(NULL, M68K_REG_PC));
+  /* the reference core keeps the raw 32-bit PC (it masks only bus accesses); the product's execution identity is the 24-bit address */
+  for (step = 0; step < 64 && (m68k_get_reg(NULL, M68K_REG_PC) & UINT32_C(0x00FFFFFF)) != UINT32_C(0x%(stop)08X); ++step) (void)m68k_execute(1);
+  printf("stop=0 pc=%%08X\n", m68k_get_reg(NULL, M68K_REG_PC) & UINT32_C(0x00FFFFFF));
 %(print)s
   return 0;
 }
@@ -302,11 +331,18 @@ def main():
             assert rows["ram_FF00F0"][offset:offset + 8] == slot, (scn["name"], "the slot the RTS refused to pop", out)
             assert int(rows["d1"], 16) in (0, 0x0B0E), (scn["name"], "nothing after the refused RTS ran", out)
 
+        # 2b. SEG-153-T005 (ADR 0334): sign-extended top-half JMP/JSR control targets resolve to their 24-bit bus address: the program
+        #     reaches the target's instruction stream, the JSR pushes the architectural continuation $FF8008 (24-bit, site-derived),
+        #     and the RTS returns to it. LEA/PEA keep the raw 32-bit value (section 1, unchanged).
+        emitted = differential(JMP_TOP_HALF, "jmp-top-half", {"d0": 1, "d1": 0, "d2": 5, "a7": 0x00FF0100})
+        assert "FFFF800A" not in emitted.upper().replace("00FF800A", ""), "the raw spelling must not survive as a control target"
+        differential(JSR_TOP_HALF, "jsr-top-half", {"d0": 1, "d1": 2, "d2": 5, "a7": 0x00FF0100, "ram": {0xFF00FC: "00FF8008"}})
+
         # 3. absolute-long fail-closed shapes keep their typed whole-program rejection: a non-sign-extended high byte on a data
-        #    operand, and JMP/JSR control targets (a separately pinned policy that the data-access canonicalization never reaches)
+        #    operand and on JMP/JSR control targets (only the sign-extended top-half spelling is canonicalized, ADR 0334)
         for tag, code in {"high-byte-data": "7001" "3039" "01FF8000" "4E70",         # MOVE.W ($01FF8000).L,D0
-                          "jmp-sign-extended": "7001" "4EF9FFFF8000" "4E70",         # JMP ($FFFF8000).L
-                          "jsr-sign-extended": "7001" "4EB9FFFF8000" "4E70"}.items():  # JSR ($FFFF8000).L
+                          "jmp-high-byte": "7001" "4EF901FF8000" "4E70",             # JMP ($01FF8000).L
+                          "jsr-high-byte": "7001" "4EB901FF8000" "4E70"}.items():    # JSR ($01FF8000).L
             refused = subprocess.run([emitter, "--emit-synthetic-aot-source", "00000B00", code], text=True, capture_output=True)
             assert refused.returncode != 0 and refused.stdout == "", (tag, "must not produce a program", refused.stderr)
             assert "rejected: effective_address_not_24bit" in refused.stderr, (tag, refused.stderr)
