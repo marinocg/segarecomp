@@ -1185,7 +1185,19 @@ def find_sdl3() -> tuple[list[str], list[str]] | None:
             continue
         libdir = base / "lib"
         if any(libdir.glob("libSDL3.*")):
-            return ["-I", str(base / "include")], ["-L", str(libdir), "-Wl,-rpath," + str(libdir), "-lSDL3"]
+            link = ["-L", str(libdir), "-Wl,-rpath," + str(libdir), "-lSDL3"]
+            # SEG-153: a STATIC libSDL3.a (a vcpkg Linux triplet) leaves its private dependencies (for example fribidi) to the final link, which a plain
+            # -lSDL3 misses. When only a static library is installed and it has its own pkg-config file, take the complete list from
+            # `pkg-config --static --libs sdl3`; any problem keeps the plain flags (the first three entries, which callers index, never change).
+            shared = any(libdir.glob("libSDL3.so*")) or any(libdir.glob("libSDL3*.dylib"))
+            pc = libdir / "pkgconfig" / "sdl3.pc"
+            if not shared and pc.is_file() and shutil.which("pkg-config"):
+                env = dict(os.environ, PKG_CONFIG_PATH=str(libdir / "pkgconfig") + os.pathsep + os.environ.get("PKG_CONFIG_PATH", ""))
+                answer = subprocess.run(["pkg-config", "--static", "--libs", "sdl3"], capture_output=True, text=True, env=env)
+                tokens = answer.stdout.split()
+                if answer.returncode == 0 and "-lSDL3" in tokens:
+                    link = link[:3] + tokens
+            return ["-I", str(base / "include")], link
     return None
 
 

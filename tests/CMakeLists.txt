@@ -483,6 +483,18 @@ add_test(NAME m68k_muldiv_auto_update_generated_test COMMAND ${Python3_EXECUTABL
 add_test(NAME genesis_c4_dimension_declaration_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_c4_dimension_declaration_test.py ${PROJECT_SOURCE_DIR} ${CMAKE_C_COMPILER})
 set_property(TEST genesis_c4_dimension_declaration_test APPEND PROPERTY LABELS full fast)
+add_test(NAME genesis_startup_bridge_sdl3_discovery_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/genesis_startup_bridge_sdl3_discovery_test.py)
+set_tests_properties(genesis_startup_bridge_sdl3_discovery_test PROPERTIES SKIP_RETURN_CODE 77)
+set_property(TEST genesis_startup_bridge_sdl3_discovery_test APPEND PROPERTY LABELS full fast)
+# SEG-153: the CLI's SDL3 link arguments for a static libSDL3 (private dependencies from its own pkg-config file).
+add_executable(cli_sdl3_link_tests cli_sdl3_link_test.cpp ${PROJECT_SOURCE_DIR}/apps/segarecomp/sdl3_link.cpp ${PROJECT_SOURCE_DIR}/apps/segarecomp/process_run.cpp)
+target_include_directories(cli_sdl3_link_tests PRIVATE ${PROJECT_SOURCE_DIR}/apps/segarecomp)
+find_package(Threads REQUIRED)
+target_link_libraries(cli_sdl3_link_tests PRIVATE Threads::Threads)
+add_test(NAME cli_sdl3_link_test COMMAND cli_sdl3_link_tests)
+set_tests_properties(cli_sdl3_link_test PROPERTIES SKIP_RETURN_CODE 77)
+set_property(TEST cli_sdl3_link_test APPEND PROPERTY LABELS full fast)
 add_executable(cpu_m68k_static_discovery_tests cpu_m68k_static_discovery_test.cpp)
 target_link_libraries(cpu_m68k_static_discovery_tests PRIVATE segarecomp::cpu_m68k)
 segarecomp_enable_warnings(cpu_m68k_static_discovery_tests)

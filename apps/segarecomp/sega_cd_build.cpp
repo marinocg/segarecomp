@@ -8,6 +8,7 @@
 //   - anything else (idle, budget, other stop)  -> the candidate: a confirming pass must reproduce it exactly.
 // No reference emulator, trace, recipe or per-title table is consulted. Every bound is a constant; exhaustion is a typed failure. Progress goes to
 // stdout as `@stage <name> <state>` / `@round <n> <what>` lines and the final `@result`; the outcome is also written to <output>/status.json.
+#include "sdl3_link.hpp"
 #include "sega_cd_command.hpp"
 
 #include <algorithm>
@@ -765,8 +766,17 @@ class Builder {
       c.push_back("@" + rsp.generic_string());
     }
     c.insert(c.end(), {"-o", exe.string()});
+#if !defined(_WIN32)
+    if (with_sdl && !o_.sdl3_lib.empty()) {   // SEG-153: a static libSDL3 brings its private dependencies through its own pkg-config file
+      const auto sdl3 = segarecomp_cli::sdl3_link_arguments(o_.sdl3_lib, exe.parent_path());
+      c.insert(c.end(), sdl3.begin(), sdl3.end());
+    } else if (with_sdl) {
+      c.push_back("-lSDL3");
+    }
+#else
     if (with_sdl && !o_.sdl3_lib.empty()) c.push_back("-L" + o_.sdl3_lib.string());
     if (with_sdl) c.push_back("-lSDL3");
+#endif
 #if !defined(_WIN32)
     c.push_back("-lm");
 #endif

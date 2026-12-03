@@ -8,6 +8,7 @@
 #include "segarecomp/mod_set.hpp"
 #include "build_profile.hpp"
 #include "process_run.hpp"
+#include "sdl3_link.hpp"
 
 #include "segarecomp/machine/master_system/cartridge.hpp"
 #include "segarecomp/machine/genesis/frontend.hpp"
@@ -601,7 +602,7 @@ struct GenesisSoundBuild {
     std::vector<std::string> command = link_driver(options, cxx_link, stdcxx_after_objects);
     command.insert(command.end(), {"-o", executable.string()});
     for (const auto &object : objects) command.push_back(object.string());
-    if (with_sdl) { command.push_back("-L" + options.sdl3_lib->string()); command.push_back("-lSDL3"); command.push_back("-lm"); }
+    if (with_sdl) { const auto sdl3 = segarecomp_cli::sdl3_link_arguments(*options.sdl3_lib, options.output); command.insert(command.end(), sdl3.begin(), sdl3.end()); }
     if (stdcxx_after_objects) command.push_back("-lstdc++");
     command.insert(command.end(), options.link_args.begin(), options.link_args.end());
     const fs::path link_log = object_dir / (executable.filename().string() + ".link.log");
@@ -2794,7 +2795,7 @@ int run_build(Options options) {
     std::vector<std::string> link = link_driver(options, sms_cxx_link, stdcxx_after_objects);
     link.insert(link.end(), {"-o", executable.string()});
     for (const auto &object : objects) link.push_back(object.string());
-    if (play) { link.push_back("-L" + options.sdl3_lib->string()); link.push_back("-lSDL3"); link.push_back("-lm"); }
+    if (play) { const auto sdl3 = segarecomp_cli::sdl3_link_arguments(*options.sdl3_lib, options.output); link.insert(link.end(), sdl3.begin(), sdl3.end()); }
     if (stdcxx_after_objects) link.push_back("-lstdc++");
     link.insert(link.end(), options.link_args.begin(), options.link_args.end());
     const fs::path link_log = object_dir / "link.log";
