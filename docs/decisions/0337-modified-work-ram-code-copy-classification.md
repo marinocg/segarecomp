@@ -9,6 +9,9 @@ Aggregate evidence only: no ROM bytes, addresses, traces, disassembly or opcode 
 
 ## Observation (local and ephemeral)
 
+Reproduction: build the product CLI at `0e0bad3`; build each image with `segarecomp build` (compatibility policy) using a local overlay that logs the alias (execution base, source base, length) the preparation selects; in the headless capture loop (local overlay, never committed) set the runner slice to one dispatch and compare the 1,008-byte span with the cartridge source after every slice, logging only the count of differing bytes, the change windows and the next-fetch address ring; disassemble the span locally with a standard 68000 disassembler to find the stores into it. All raw output stays local.
+
+
 A temporary local overlay in the headless capture loop compared the alias span (the 1,008-byte work-RAM copy found by the build-time preparation, ADR 0334) with its cartridge source after **every single runner dispatch** (slice of one dispatch) up to the typed stop, logging aggregate change records only. The overlay was removed before this record. The generated programs and routes are the G02 head builds (startup route, no input).
 
 | | Gunstar Heroes | Dynamite Headdy |
@@ -24,7 +27,7 @@ A temporary local overlay in the headless capture loop compared the alias span (
 
 **One routine for both games.** The two 1,008-byte sources are the same routine from a shared library/toolchain: they differ in exactly nine bytes, all of them the work-RAM base used in absolute operands (and the jump continuation), nothing else. The modified word has the same span-relative offset, the same two values and the same writer sites in both images.
 
-Limits of the observation: execution cannot continue past the typed stop (the identity guard fails closed on the modified word), so only the first modification is observed dynamically; the full set of values is established statically from the routine's own immediate stores (above). A store into the span from code outside the span (register-indirect) cannot be excluded statically for the whole program; the run-time byte guard remains the authority for that.
+Limits of the observation: execution cannot continue past the typed stop (the identity guard fails closed on the modified word), so only the first modification is observed dynamically; the full set of values is established statically from the routine's own immediate stores (above). The two statically identified alternatives do **not** exclude every possible external writer (any other store into the span, including register-indirect stores from code outside it, cannot be excluded statically); the run-time guard remains the authority and must compare against the exact admitted encodings and refuse every other value.
 
 ## Conclusion
 
@@ -39,8 +42,17 @@ For a verified immutable-copy alias, allow the **per-instruction byte guard** to
 - no interpreter, JIT or runtime decoding: the variants are build-time proven and compiled; an unproven word still stops with the existing typed stop;
 - non-goals: generic RAM-code variants (ADR 0122 stays not adopted), changing the alias identity guard for unproven writes, any title-specific rule (the proof is syntactic and applies to any routine of this shape).
 
-Evidence needed before acceptance: the decoder-validated length equality of the two forms, the interplay with the emitter's per-address variants (units, block-route and linking), and a differential test (a synthetic routine that patches one word between two forms, executed under both variants) plus the two qualified images' startup route past frame 405 / 191. Expected benefit: removes the stop at about frame 405 (Gunstar Heroes) and 191 (Dynamite Headdy); the next frontier is unknown until then.
+Questions to establish **before any implementation** (successor SEG-153-T042), in this order:
+
+1. The exact variant encodings proven by the immediate-store evidence (a finite set, derived syntactically, not from observation alone).
+2. Instruction legality and length: every variant decodes (CPU decoder, build time) to a legal instruction of the same length as the original, with the same instruction boundary.
+3. Semantics, timing and effect footprints (reads, writes, flags, cycles) of each variant, taken from the existing decoder/lifter, not assumed.
+4. Compatibility with static control flow and block ownership (the variants must not change successors, terminators or the block partition, or the proposal is out of scope).
+5. Instruction-boundary and execution-identity validation: the ADR 0049 identity names alias, address and admitted encoding; any other live value stops with the existing typed stop.
+6. How the existing emitter represents the alternatives **without duplicating unrelated code** (only the varying instruction is selected; the remainder of the block is shared).
+
+The mechanism supports only statically established finite instruction variants of one instruction word; it is not a generic mutable executable-image framework. It starts with a **synthetic one-word modification fixture**, proves the narrow mechanism there, and only then applies to the two qualified images (whose expected benefit is removing the stop at about frame 405 and 191; the next frontier is unknown until then).
 
 ## Disposition
 
-Titles stay blocked at their typed stop until a separate task implements and validates the variant mechanism above (or the proposal is rejected). No production behavior changes here.
+Titles stay blocked at their typed stop until a separate bounded feasibility task (SEG-153-T042) establishes the items above and an implementation is accepted (or the proposal is rejected). No production behavior changes here.
