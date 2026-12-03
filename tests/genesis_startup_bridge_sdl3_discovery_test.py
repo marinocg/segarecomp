@@ -51,6 +51,24 @@ def main():
             _, link = bridge.find_sdl3()
             assert link.count("-lfribidi") == 1 and "-lSDL3" in link, link
 
+            # a pkg-config that fails to answer (here: a hang, simulated with a stub on PATH) keeps the plain flags
+            hang = prefix(t, "hang", ["libSDL3.a"], "-lm")
+            stub = pathlib.Path(t) / "stubbin"
+            stub.mkdir()
+            (stub / "pkg-config").write_text("#!/bin/sh\nsleep 60\n")
+            (stub / "pkg-config").chmod(0o755)
+            saved_path, saved_timeout = os.environ["PATH"], bridge.subprocess.run
+            os.environ["PATH"] = str(stub) + os.pathsep + saved_path
+            os.environ["SDL3_PREFIX"] = str(hang)
+            real_run = bridge.subprocess.run
+            bridge.subprocess.run = lambda *a, **k: real_run(*a, **{**k, "timeout": 1})
+            try:
+                _, link = bridge.find_sdl3()
+            finally:
+                bridge.subprocess.run = real_run
+                os.environ["PATH"] = saved_path
+            assert link == ["-L", str(hang / "lib"), "-Wl,-rpath," + str(hang / "lib"), "-lSDL3"], link
+
             shared = prefix(t, "shared", ["libSDL3.a", "libSDL3.so.0"], "-lfribidi")
             os.environ["SDL3_PREFIX"] = str(shared)
             _, link = bridge.find_sdl3()

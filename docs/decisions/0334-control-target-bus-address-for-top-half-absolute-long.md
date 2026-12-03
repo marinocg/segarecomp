@@ -25,18 +25,17 @@ byte is returned unchanged and rejected downstream (`effective_address_not_24bit
 
 - A statically spelled top-half control target resolves to the work-RAM execution identity, so the existing alias/thunk preparation can see it; nothing new is
   executed, decoded or admitted at run time and unsupported forms still fail closed.
-- **Reference comparison (observable PC and continuation).** The reference cores (Musashi and its Genesis Plus GX derivative: `m68ki_jump` assigns the raw 32-bit
-  operand to PC, `JSR` pushes the raw PC, and only bus accesses are masked with `0x00FFFFFF`) keep the **upper byte** of a jump target in PC: after `JMP $FFFF800A` the reference PC
-  is `$FFFF800A`, the product's is `$00FF800A`. The instruction stream that executes (bus address), the registers, the memory and the pushed continuation are identical
-  (the continuation is derived from the call site's own address, which is 24-bit in a mapped program). The product's established contract already
-  canonicalizes sign-extended control targets to the 24-bit identity (the absolute-word `JSR`/`JMP` canonicalization, pinned since SEG-007-T023, and the work-RAM execution
-  identities of ADR 0049), so this decision extends an existing convention to the absolute-long spelling; the only observable difference is the upper byte of a PC-derived value
-  (`LEA (d16,PC)`, a stacked exception PC, a `JSR` executed from the RAM routine), which cannot influence the bus. Generated-native coverage
-  (`genesis_compat_repairs_generated_differential_test`, JMP and JSR scenarios at `$FF8000`) executes both forms and checks registers, the continuation slot and the RTS return;
-  its optional Musashi comparison (pinned checkout, not available in this workspace) compares the 24-bit PC. LEA/PEA still produce the raw `$FFFF....` value
-  (unchanged scenario) and a non-sign-extended upper byte (`$01FF....`) stays fail-closed for data operands, JMP and JSR (negative cases).
-- Evidence (aggregate): Gunstar Heroes' preparation now finds the work-RAM copy (one 1,008-byte alias); the next frontier is a different mechanism (see the T005
-  disposition: self-modified RAM code, `frontier_not_verbatim_copy`), so this decision is necessary and not sufficient for that image.
+- **Deliberate compatibility limitation (raw PC upper byte).** The reference cores (Musashi and its Genesis Plus GX derivative: `m68ki_jump` assigns the raw 32-bit operand to PC, `JSR` pushes the raw PC, and only
+  bus accesses are masked with `0x00FFFFFF`) keep the **upper byte** of a jump target in PC: after `JMP $FFFF800A` the reference PC is `$FFFF800A`; the product's is `$00FF800A`. This decision keeps the product's
+  24-bit execution-identity convention (the absolute-word `JSR`/`JMP` canonicalization pinned since SEG-007-T023 and the work-RAM execution identities of ADR 0049 already behave this way) and does **not** claim
+  full architectural equivalence. A PC-derived value is observable by the guest and can reach arithmetic, comparisons, memory and control flow even though the instruction fetch uses the same bus address: examples are
+  `LEA (d16,PC),An`, a stacked exception PC, and the continuation pushed by a `JSR` that executes from the routine at the canonicalized address (the upper byte is `$00`, not `$FF`). A program that compares such a value
+  with the raw spelling, or stores it and later uses it as a 32-bit quantity, would observe the difference. No program in the authorized corpus is known to do so, but that is an absence of evidence, not a proof;
+  a later counter-example would be a defect of this decision, to be handled by preserving the raw PC alongside the 24-bit identity (a broader PC change that is explicitly out of scope here).
+- **Evidence and what was not executed.** Generated-native coverage (`genesis_compat_repairs_generated_differential_test`, JMP and JSR scenarios at `$FF8000`) executes both forms and checks registers, the continuation
+  slot (derived from the call site's own 24-bit address) and the RTS return; LEA/PEA still produce the raw `$FFFF....` value (unchanged scenario) and a non-sign-extended upper byte (`$01FF....`) stays fail-closed for
+  data operands, JMP and JSR (negative cases). The optional comparison with the **pinned Musashi checkout was not executed**: that checkout is not available in this workspace (the test's oracle path compares the 24-bit PC when
+  the checkout is provided, so even there the raw-PC difference is normalized, not eliminated).
 
 ## Non-goals
 

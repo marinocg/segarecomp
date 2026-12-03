@@ -1193,9 +1193,12 @@ def find_sdl3() -> tuple[list[str], list[str]] | None:
             pc = libdir / "pkgconfig" / "sdl3.pc"
             if not shared and pc.is_file() and shutil.which("pkg-config"):
                 env = dict(os.environ, PKG_CONFIG_PATH=str(libdir / "pkgconfig") + os.pathsep + os.environ.get("PKG_CONFIG_PATH", ""))
-                answer = subprocess.run(["pkg-config", "--static", "--libs", "sdl3"], capture_output=True, text=True, env=env)
-                tokens = answer.stdout.split()
-                if answer.returncode == 0 and "-lSDL3" in tokens:
+                try:
+                    answer = subprocess.run(["pkg-config", "--static", "--libs", "sdl3"], capture_output=True, text=True, env=env, timeout=20)
+                except (subprocess.TimeoutExpired, OSError):
+                    answer = None   # a hung or missing pkg-config keeps the plain flags
+                tokens = answer.stdout.split() if answer is not None else []
+                if answer is not None and answer.returncode == 0 and "-lSDL3" in tokens:
                     link = link[:3] + tokens
                     # the vcpkg SDL3 links the installed fribidi statically for its text shaping: add it when its package file does not name it
                     if "-lfribidi" not in link and (libdir / "libfribidi.a").is_file():

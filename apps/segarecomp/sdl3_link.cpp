@@ -39,7 +39,7 @@ std::vector<std::string> sdl3_link_arguments(const fs::path &lib, const fs::path
   const fs::path log = scratch / "sdl3-pkg-config.log";
   if (run_process({"pkg-config", "--static", "--libs", "sdl3"}, log, {{"PKG_CONFIG_PATH", search}}, 20) != 0) return fallback;
   std::ifstream answer(log);
-  std::vector<std::string> arguments;
+  std::vector<std::string> arguments{"-L" + lib.string()};   // the explicitly selected folder stays the first (primary) link-search location
   bool names_sdl3 = false;
   for (std::string token; answer >> token;) {
     if (token == "-framework") {   // a macOS static link: the framework name is the next token
@@ -49,7 +49,7 @@ std::vector<std::string> sdl3_link_arguments(const fs::path &lib, const fs::path
       arguments.push_back(name);
     } else if (token.rfind("-l", 0) == 0 || token.rfind("-L", 0) == 0 || token.rfind("-Wl,", 0) == 0 || token == "-pthread") {
       names_sdl3 = names_sdl3 || token == "-lSDL3";
-      arguments.push_back(token);
+      if (token != arguments.front()) arguments.push_back(token);
     } else {
       return fallback;   // anything unexpected (a diagnostic, a path): do not guess
     }

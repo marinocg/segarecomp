@@ -49,7 +49,7 @@ int main() {
   write(stat / "pkgconfig" / "sdl3.pc", pc(stat, "-lm -lfribidi -pthread"));
   const auto with_private = segarecomp_cli::sdl3_link_arguments(stat, root);
   expect(contains(with_private, "-lSDL3") && contains(with_private, "-lfribidi") && contains(with_private, "-lm"), "a static SDL3 link names its private dependencies");
-  expect(contains(with_private, "-L" + stat.string()), "the library folder stays on the link line");
+  expect(!with_private.empty() && with_private.front() == "-L" + stat.string(), "the selected library folder is the first link-search location");
   // 2. a shared library next to the static one: the plain arguments (the dynamic library carries its own dependencies).
   const fs::path shared = root / "shared" / "lib";
   write(shared / "libSDL3.a", "");

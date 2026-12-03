@@ -11,8 +11,9 @@ Covered:
      DATA accesses (BTST/MOVE source and destination) reach the 24-bit bus location $FF8xxx. A non-sign-extended high byte
      on a data operand or a JMP/JSR control target stays fail-closed, failure-atomically. (SEG-153-T005 / ADR 0334: a JMP/JSR
      control target spelled with the sign-extended top-half value is admitted and resolves to its 24-bit bus address; the
-     generated program reaches the same instruction stream, pushes the same continuation, and the reference core's raw 32-bit
-     PC differs only in the upper byte, so the comparison below is on the 24-bit address.)
+     generated program reaches the same instruction stream and pushes the same continuation; the reference core keeps the raw 32-bit
+     PC, so the product's PC differs in its upper byte (a deliberate, documented limitation, ADR 0334: not full architectural equivalence) and the
+     optional comparison below is on the 24-bit address.)
   2. In-place return-address rewriting (`MOVE.L <src>,(A7)` ... RTS): inline-data skipping, the unchanged `-(A7)` form, ordinary
      JSR/RTS, and the fail-closed cases (uncompiled target, odd target, a non-seed write that must not authorize the RTS).
   3. IRQ6 delivered to an immutable-ROM AOT `MOVE.L #abs,-(A7); RTS` trampoline through the CPU-owned exception entry (frame SR/PC,
