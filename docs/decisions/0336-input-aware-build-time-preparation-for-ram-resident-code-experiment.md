@@ -69,3 +69,7 @@ For the build-time numbers: the baseline and experiment A of each game were buil
 3. **Accept the fail-closed stop** and document the limit (the status quo).
 
 The successor compares: (A) static producer recognition, (B) bounded batch discovery of a verified thunk table using existing observation evidence, (C) the existing single-frontier preparation as the fallback, and uses the simplest that succeeds. **Batching is not discovery independence:** option B may reduce preparation rounds yet still depend on input-aware observation to find the entries; a successful batch materialization is therefore never treated as proof of route-independent static discovery, and the two properties (rounds saved, route independence) are measured and reported separately.
+
+## G09 update (2026-12-03)
+
+The static-first investigation requested above is recorded in ADR 0338: static producer recognition recovers the whole Flicky thunk table route independently (15 -> 2 preparation rounds, identical production-route digests); Rocket Knight Adventures needs a different mechanism (not closed-producer). Input-aware preparation (SEG-153-T039) is not activated.

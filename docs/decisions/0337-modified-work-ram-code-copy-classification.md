@@ -56,3 +56,7 @@ The mechanism supports only statically established finite instruction variants o
 ## Disposition
 
 Titles stay blocked at their typed stop until a separate bounded feasibility task (SEG-153-T042) establishes the items above and an implementation is accepted (or the proposal is rejected). No production behavior changes here.
+
+## G09 update (2026-12-03)
+
+The feasibility questions listed above are answered in ADR 0339: the narrow finite-variant mechanism is feasible (synthetic fixture and both images), with a minimum acceptance defined for SEG-153-T044.
