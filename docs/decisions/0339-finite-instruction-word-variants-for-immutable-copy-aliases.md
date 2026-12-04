@@ -74,7 +74,7 @@ It was run first on a **synthetic fixture** (a self-contained routine whose stor
 
 ## Addendum A (G09 review): Gunstar Heroes and Dynamite Headdy, entry-site discovery and a corrected small ROM repair (experimental, unqualified)
 
-**Status.** Experimental feasibility evidence for a BPS compatibility repair, kept distinct from the in-product mechanism above. The Capstone-based proof sketch above is **not** an end-to-end generated-native implementation: it never used the product decoder, lifter or emitter. These repairs are **not retained as working, qualified packages** and make no vanilla or original-ROM claim.
+**Status.** Experimental feasibility evidence for a BPS compatibility repair, kept distinct from the in-product mechanism above. The Capstone-based proof sketch above is **not** an end-to-end generated-native implementation: it never used the product decoder, lifter or emitter. These repairs are **experimental and unqualified**: privately retained (operator-authorized, restricted, no redistribution rights) together with their regeneration material, but not qualified, and they make no vanilla or original-ROM claim.
 
 ### What the earlier attempt got wrong
 
@@ -95,7 +95,7 @@ Two ROM copies of the routine, one per state of the varying word: copy A overwri
 | Deep route (about 5,500 frames) | no stop, audio non-silent; gameplay continues | no stop, audio non-silent; stage and boss play |
 | Original frontier | about frame 405 removed | about frame 191 removed |
 
-**Not established.** There is no original-semantics build to compare against (the unmodified image stops at the guard), no reference emulator comparison and no check that the swapped-word mode persists across entries as the original's does; a patched run that "plays" is route evidence only. Whether a small BPS correction is feasible: **yes, feasible for these two images**, but each would need its own qualification (state persistence across entries, the next frontier, behavior against an independent reference) before any claim, and it would still be a modified image. It does not change the decision above: the in-product mechanism (SEG-153-T044) is the way to support the *original* images.
+**Not established: instruction-mode persistence across routine entries.** In the original, the swapped word keeps its last state in the RAM copy between entries unless the copy is made again; the repair enters copy A at every entry, so an entry that the original would have started in the swapped state starts in the move state here, and an exit taken inside copy B is not remembered. Whether the original ever re-enters in the swapped state is unknown; the original-ROM implementation (SEG-153-T044) is the way to establish it. Also: there is no original-semantics build to compare against (the unmodified image stops at the guard), no reference emulator comparison and no check that the swapped-word mode persists across entries as the original's does; a patched run that "plays" is route evidence only. Whether a small BPS correction is feasible: **yes, feasible for these two images**, but each would need its own qualification (state persistence across entries, the next frontier, behavior against an independent reference) before any claim, and it would still be a modified image. It does not change the decision above: the in-product mechanism (SEG-153-T044) is the way to support the *original* images.
 
 ### Refinement of SEG-153-T044
 
