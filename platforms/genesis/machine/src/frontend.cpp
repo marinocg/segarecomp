@@ -6517,6 +6517,74 @@ std::vector<Address> genesis_static_ram_jmp_thunk_candidates(const FrontendProgr
 
 namespace {
 
+// SEG-153-T044: syntactic proof and admission of a FINITE set of alternate encodings of one instruction word inside an immutable-copy alias.
+// Evidence (positive only): constant `MOVE.W #imm,(xxx)` operations of the alias' own decoded instructions whose absolute destination is the
+// first word of another instruction of the same alias. Each alternate must decode (the one existing decoder, build time) to an instruction of
+// the SAME length whose extension words are unchanged, lift and pass the same immutable-ROM AOT safety predicate as the primary, and neither the
+// primary nor any alternate may transfer control (so successors, terminators and the block partition are unchanged). Bounded: at most
+// `genesis_alias_variant_max_alternates` alternates per address and `genesis_alias_variant_max_addresses` varying addresses per alias; an address
+// that exceeds a bound or fails any check keeps its ordinary single-encoding entry (never partially admitted). The run-time guard remains the authority:
+// it compares the live bytes with the exact admitted encodings and refuses every other value. The store evidence is never a proof that no other
+// writer exists and never an ordering proof.
+constexpr std::size_t genesis_alias_variant_max_alternates = 3U;
+constexpr std::size_t genesis_alias_variant_max_addresses = 8U;
+
+bool genesis_operation_only_advances(const M68kIrOperation &operation) {
+  const auto effect = m68k_operation_effect(operation);
+  return effect.pc == M68kPcEffectKind::advance && effect.stack == M68kStackEffectKind::none;
+}
+
+void populate_alias_instruction_variants(std::map<Address, FrontendAnalysis::ImmutableRomAotEntry> &entries,
+                                         std::span<const std::uint8_t> claim_bytes, std::uint32_t source_offset,
+                                         std::uint32_t execution_base, std::uint32_t alias_length, const MappingClaim &claim,
+                                         std::uint32_t source_base, bool return_target_authority_available) {
+  (void)claim; (void)source_base;
+  std::map<std::uint32_t, std::set<std::uint16_t>> stored;   // varying execution address -> immediate words stored by code of this alias
+  for (std::uint32_t offset = 0U; offset < alias_length; offset += 2U) {
+    const auto found = entries.find(execution_base + offset);
+    if (found == entries.end() || !found->second.execution_alias || found->second.ram_jmp_live_operand) continue;
+    const auto &operation = found->second.operation;
+    if (operation.kind != M68kIrKind::write_move || operation.size != M68kMemoryAccessWidth::word || operation.source_ea.mode != M68kEaMode::immediate) continue;
+    const auto destination = genesis_absolute_destination_offset(operation.destination_ea);
+    if (!destination) continue;
+    const std::uint32_t target = UINT32_C(0x00FF0000) | *destination;
+    if (target < execution_base || target + 2U > execution_base + alias_length || (target & 1U) != 0U) continue;
+    stored[target].insert(static_cast<std::uint16_t>(operation.source_ea.immediate_value & 0xFFFFU));
+  }
+  std::size_t admitted_addresses = 0U;
+  for (const auto &[target, immediates] : stored) {
+    const auto primary = entries.find(target);
+    if (primary == entries.end() || !primary->second.execution_alias || primary->second.ram_jmp_live_operand || primary->second.decoded.raw_bytes.size() < 2U) continue;
+    const auto &decoded_primary = primary->second.decoded;
+    const std::size_t length = decoded_primary.raw_bytes.size();
+    if (!genesis_operation_only_advances(primary->second.operation)) continue;
+    const std::uint16_t primary_word = static_cast<std::uint16_t>((decoded_primary.raw_bytes[0] << 8U) | decoded_primary.raw_bytes[1]);
+    std::vector<FrontendAnalysis::ImmutableRomAotEntry::Variant> alternates;
+    bool eligible = true;
+    for (const std::uint16_t immediate : immediates) {
+      if (immediate == primary_word) continue;                                  // the copied encoding is the primary
+      const std::uint64_t local = static_cast<std::uint64_t>(source_offset) + (target - execution_base);
+      if (local + length > claim_bytes.size()) { eligible = false; break; }
+      std::vector<std::uint8_t> patched(claim_bytes.begin(), claim_bytes.end());
+      patched[local] = static_cast<std::uint8_t>(immediate >> 8U);
+      patched[local + 1U] = static_cast<std::uint8_t>(immediate);
+      DecodeSource source{CpuVariant::mc68000, {TargetAddressSpace::m68k_program, target}, MoveqImageOffset{local}};
+      auto decoded_result = decode_m68k_instruction(patched, source, M68kDecodeProfile::general_startup);
+      auto *decoded = std::get_if<M68kDecodedInstruction>(&decoded_result);
+      // The same length and the same extension words: only the primary word varies.
+      if (decoded == nullptr || decoded->provenance.length.value != length || decoded->raw_bytes.size() != length ||
+          !std::equal(decoded->raw_bytes.begin() + 2, decoded->raw_bytes.end(), decoded_primary.raw_bytes.begin() + 2)) { eligible = false; break; }
+      decoded->provenance.source.image_offset = decoded_primary.provenance.source.image_offset;
+      auto operation = lift_m68k_instruction(*decoded);
+      if (!m68k_operation_is_immutable_rom_aot_safe(operation, return_target_authority_available) || !genesis_operation_only_advances(operation)) { eligible = false; break; }
+      alternates.push_back({*decoded, std::move(operation)});
+    }
+    if (!eligible || alternates.empty() || alternates.size() > genesis_alias_variant_max_alternates || admitted_addresses >= genesis_alias_variant_max_addresses) continue;
+    primary->second.variants = std::move(alternates);
+    ++admitted_addresses;
+  }
+}
+
 bool populate_immutable_rom_aot_entries(const FrontendProgram &program,
                                         FrontendAnalysis &analysis) {
   std::map<Address, FrontendAnalysis::ImmutableRomAotEntry> entries;
@@ -6632,6 +6700,9 @@ bool populate_immutable_rom_aot_entries(const FrontendProgram &program,
              !same_ir(found->second.operation, candidate.operation)))
           return false;
       }
+      // SEG-153-T044: finite instruction-word variants of this alias (see ImmutableRomAotEntry::Variant).
+      populate_alias_instruction_variants(entries, claim_bytes, image.source->offset, execution_base, alias_length, claim, source_base,
+                                          return_target_authority_available);
     }
   }
   // ADR 0271: statically established work-RAM `JMP (xxx).L` thunks with a live operand. The CPU-owned decoder verifies the exact form

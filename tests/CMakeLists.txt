@@ -1947,6 +1947,11 @@ add_test(NAME genesis_static_ram_jmp_thunk_constructor_generated_test COMMAND ${
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST genesis_static_ram_jmp_thunk_constructor_generated_test APPEND PROPERTY LABELS full fast)
 set_property(TEST genesis_static_ram_jmp_thunk_constructor_generated_test PROPERTY TIMEOUT 600)
+# SEG-153-T044 (ADR 0340): finite instruction-word variants of an immutable-copy alias through the product decoder, lifter and emitter.
+add_test(NAME genesis_alias_instruction_variant_generated_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genesis_alias_instruction_variant_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST genesis_alias_instruction_variant_generated_test APPEND PROPERTY LABELS full fast)
+set_property(TEST genesis_alias_instruction_variant_generated_test PROPERTY TIMEOUT 600)
 add_test(NAME m68k_ram_jmp_live_operand_musashi_differential_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_ram_jmp_live_operand_musashi_differential_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER})
 set_property(TEST m68k_ram_jmp_live_operand_musashi_differential_test APPEND PROPERTY LABELS full)

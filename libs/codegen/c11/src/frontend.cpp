@@ -2144,6 +2144,30 @@ validated_immutable_rom_aot_entries(const FrontendAnalysis &analysis) {
         selected->image_begin.value != entry.source_mapping.image_begin.value ||
         selected->image_end.value != entry.source_mapping.image_end.value)
       return std::nullopt;
+    // SEG-153-T044: alternate encodings of this one instruction word (immutable-copy alias only). Every alternate must be the same
+    // instruction span (same address and length, extension words unchanged), independently decoded and lifted, complete in emission,
+    // timing-accounted and advance-only (no control transfer or stack effect: successors, terminators and the block partition are
+    // unchanged), with a distinct primary word, within the fixed bound. Anything else rejects the whole program (fail closed).
+    if (!entry.variants.empty()) {
+      const auto primary_span = entry.decoded.provenance.length.value;
+      if (!entry.execution_alias || entry.ram_jmp_live_operand || entry.variants.size() > 3U || entry.decoded.raw_bytes.size() < 2U) return std::nullopt;
+      const auto primary_effect = m68k_operation_effect(entry.operation);
+      if (primary_effect.pc != M68kPcEffectKind::advance || primary_effect.stack != M68kStackEffectKind::none) return std::nullopt;
+      std::set<std::uint16_t> words{static_cast<std::uint16_t>((entry.decoded.raw_bytes[0] << 8U) | entry.decoded.raw_bytes[1])};
+      for (const auto &variant : entry.variants) {
+        const auto &d = variant.decoded;
+        if (d.provenance.source.address.value != address || d.provenance.length.value != primary_span || d.raw_bytes.size() != primary_span ||
+            !std::equal(d.raw_bytes.begin() + 2, d.raw_bytes.end(), entry.decoded.raw_bytes.begin() + 2) ||
+            !words.insert(static_cast<std::uint16_t>((d.raw_bytes[0] << 8U) | d.raw_bytes[1])).second)
+          return std::nullopt;
+        const auto effect = m68k_operation_effect(variant.operation);
+        if (effect.pc != M68kPcEffectKind::advance || effect.stack != M68kStackEffectKind::none ||
+            !m68k_operation_is_immutable_rom_aot_safe(variant.operation, return_target_authority_available) ||
+            !(m68k_operation_has_complete_c_emission(variant.operation) || immutable_rom_aot_routed_only_emission_is_complete(variant.operation)) ||
+            !independently_decoded_and_lifted(d, variant.operation) || !m68k_retirement_cycle_expression(variant.operation))
+          return std::nullopt;
+      }
+    }
     const auto [found, inserted] = result.emplace(address, &entry);
     if (!inserted && (!same_decoded(found->second->decoded, entry.decoded) ||
                       !same_ir(found->second->operation, entry.operation)))
@@ -2231,49 +2255,20 @@ std::optional<std::map<Address, std::vector<Address>>> immutable_rom_aot_unrepre
   return result;
 }
 
-std::string emit_immutable_rom_aot_body(const FrontendAnalysis::ImmutableRomAotEntry &entry,
+// SEG-153-T044: the body of one exact encoding of an immutable-ROM AOT entry (locals, lowering, unrepresented-exact-PC handling and the
+// terminal retirement; every path returns). Split out unchanged so that an entry with alternate encodings emits one such body per admitted
+// encoding, each taken from the one existing lowering with its own operation (its own effects, flags, bus accesses and timing).
+std::string emit_immutable_rom_aot_core(const FrontendAnalysis::ImmutableRomAotEntry &entry,
                                           const std::vector<std::uint32_t> &runtime_return_targets,
                                           const std::vector<std::uint32_t> &unrepresented_exact_pcs,
                                           const std::vector<std::uint32_t> &indirect_candidate_targets,
                                           bool use_shared_compiled_entry_lookup,
-                                          std::string_view owner_entry_label,
                                           const AotBodyFactoring &factoring) {
   const auto address = entry.decoded.provenance.source.address.value;
   const auto cycle_expression = m68k_retirement_cycle_expression(entry.operation);
   if (!cycle_expression)
     return "/* translation rejected: immutable-ROM AOT timing is unaccounted */\n";
   std::ostringstream out;
-  // SEG-022-T008: an owner-grouped entry is a labelled block inside a shared owner function; the
-  // block body (locals, lowering, retirement, every return) is exactly the standalone function body.
-  if (!factoring.source_symbol.empty()) {
-    // Inner body only (the caller owns the header and the closing brace).
-  } else if (factoring.bare_block)
-    out << "{\n";
-  else if (owner_entry_label.empty())
-    out << "static GenesisControlTransfer genesis_aot_" << std::uppercase << std::hex
-        << std::setw(8) << std::setfill('0') << address << "(GenesisRuntime *runtime) {\n";
-  else
-    out << owner_entry_label << ": {\n";
-  out << "  uint32_t pc = runtime->pc;\n";
-  // SEG-021-T041 / ADR 0049: the runtime byte-identity guard of an immutable-copy alias identity. It compares
-  // exactly this instruction's own immutable bytes against the work-RAM bytes at its execution address (identity
-  // comparison only -- nothing in RAM is ever decoded) before any effect of the body. A mismatch, whether from a
-  // copy that never happened or a later write, fails closed with the existing typed unemitted-target stop.
-  if (entry.execution_alias) {
-    out << "  if (";
-    // ADR 0271: a live-operand RAM JMP guards only its structural bytes (the opcode word); the operand is read live by the body.
-    const std::size_t guarded_bytes = entry.ram_jmp_live_operand ? 2U : entry.decoded.raw_bytes.size();
-    for (std::size_t index = 0; index < guarded_bytes; ++index) {
-      if (index != 0U) out << " || ";
-      out << "runtime->work_ram[UINT32_C(" << std::dec << (address - UINT32_C(0x00FF0000) + index)
-          << ")] != UINT8_C(" << hex(entry.decoded.raw_bytes[index], 2) << ")";
-    }
-    out << ") return genesis_static_stop(GENESIS_STOP_KNOWN_BUT_UNEMITTED_TARGET, "
-           "GENESIS_DIAG_KNOWN_BUT_UNEMITTED_TARGET, "
-        << (factoring.source_symbol.empty() ? genesis_m68k_runtime_c_emitter().instruction_source(entry.operation)
-                                            : std::string(factoring.source_symbol))
-        << ", 0U, UINT32_C(0), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ);\n";
-  }
   if (entry.operation.kind == M68kIrKind::dbcc_loop)
     out << "  uint8_t m68k_dbcc_took_branch = 0U;\n";
   const bool scc_dynamic_timing = entry.operation.kind == M68kIrKind::set_conditional &&
@@ -2381,9 +2376,92 @@ std::string emit_immutable_rom_aot_body(const FrontendAnalysis::ImmutableRomAotE
   out << "  return " << retire_call_open(address, entry.decoded.provenance.length.value, entry.operation.kind);
   out << *cycle_expression;
   out << ", runtime->pc);\n";
+  return out.str();
+}
+
+std::string emit_immutable_rom_aot_body(const FrontendAnalysis::ImmutableRomAotEntry &entry,
+                                          const std::vector<std::uint32_t> &runtime_return_targets,
+                                          const std::vector<std::uint32_t> &unrepresented_exact_pcs,
+                                          const std::vector<std::uint32_t> &indirect_candidate_targets,
+                                          bool use_shared_compiled_entry_lookup,
+                                          std::string_view owner_entry_label,
+                                          const AotBodyFactoring &factoring) {
+  const auto address = entry.decoded.provenance.source.address.value;
+  const auto cycle_expression = m68k_retirement_cycle_expression(entry.operation);
+  if (!cycle_expression)
+    return "/* translation rejected: immutable-ROM AOT timing is unaccounted */\n";
+  std::ostringstream out;
+  // SEG-022-T008: an owner-grouped entry is a labelled block inside a shared owner function; the
+  // block body (locals, lowering, retirement, every return) is exactly the standalone function body.
+  if (!factoring.source_symbol.empty()) {
+    // Inner body only (the caller owns the header and the closing brace).
+  } else if (factoring.bare_block)
+    out << "{\n";
+  else if (owner_entry_label.empty())
+    out << "static GenesisControlTransfer genesis_aot_" << std::uppercase << std::hex
+        << std::setw(8) << std::setfill('0') << address << "(GenesisRuntime *runtime) {\n";
+  else
+    out << owner_entry_label << ": {\n";
+  out << "  uint32_t pc = runtime->pc;\n";
+  // SEG-021-T041 / ADR 0049: the runtime byte-identity guard of an immutable-copy alias identity. It compares
+  // exactly this instruction's own immutable bytes against the work-RAM bytes at its execution address (identity
+  // comparison only -- nothing in RAM is ever decoded) before any effect of the body. A mismatch, whether from a
+  // copy that never happened or a later write, fails closed with the existing typed unemitted-target stop.
+  // SEG-153-T044: an entry with alternate encodings admits exactly its primary and its proven alternates; every other live value is
+  // refused by the same stop. Each admitted encoding gets its own complete body below (no run-time decoding of any kind).
+  const auto byte_match_condition = [&](const FrontendAnalysis::ImmutableRomAotEntry::Variant *variant, bool negate) {
+    const auto &raw = variant == nullptr ? entry.decoded.raw_bytes : variant->decoded.raw_bytes;
+    // ADR 0271: a live-operand RAM JMP guards only its structural bytes (the opcode word); the operand is read live by the body.
+    const std::size_t guarded_bytes = entry.ram_jmp_live_operand ? 2U : raw.size();
+    std::ostringstream condition;
+    for (std::size_t index = 0; index < guarded_bytes; ++index) {
+      if (index != 0U) condition << (negate ? " || " : " && ");
+      condition << "runtime->work_ram[UINT32_C(" << std::dec << (address - UINT32_C(0x00FF0000) + index) << ")] "
+                << (negate ? "!=" : "==") << " UINT8_C(" << hex(raw[index], 2) << ")";
+    }
+    return condition.str();
+  };
+  const auto guard_stop = [&]() {
+    std::ostringstream stop;
+    stop << "genesis_static_stop(GENESIS_STOP_KNOWN_BUT_UNEMITTED_TARGET, "
+            "GENESIS_DIAG_KNOWN_BUT_UNEMITTED_TARGET, "
+         << (factoring.source_symbol.empty() ? genesis_m68k_runtime_c_emitter().instruction_source(entry.operation)
+                                             : std::string(factoring.source_symbol))
+         << ", 0U, UINT32_C(0), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ)";
+    return stop.str();
+  };
+  if (!entry.execution_alias || entry.variants.empty()) {
+    if (entry.execution_alias) out << "  if (" << byte_match_condition(nullptr, true) << ") return " << guard_stop() << ";\n";
+    auto core = emit_immutable_rom_aot_core(entry, runtime_return_targets, unrepresented_exact_pcs, indirect_candidate_targets,
+                                            use_shared_compiled_entry_lookup, factoring);
+    if (core.starts_with("/* translation rejected")) return core;
+    out << core;
+  } else {
+    // The primary encoding and each alternate: one complete body per admitted encoding, selected by the exact live bytes.
+    {
+      auto core = emit_immutable_rom_aot_core(entry, runtime_return_targets, unrepresented_exact_pcs, indirect_candidate_targets,
+                                              use_shared_compiled_entry_lookup, factoring);
+      if (core.starts_with("/* translation rejected")) return core;
+      out << "  if (" << byte_match_condition(nullptr, false) << ") {\n" << core << "  }\n";
+    }
+    for (const auto &variant : entry.variants) {
+      FrontendAnalysis::ImmutableRomAotEntry alternate = entry;
+      alternate.decoded = variant.decoded;
+      alternate.operation = variant.operation;
+      alternate.variants.clear();
+      AotBodyFactoring alternate_factoring = factoring;
+      alternate_factoring.source_symbol = {};            // inline provenance literal: the alternate's own primary word
+      auto core = emit_immutable_rom_aot_core(alternate, runtime_return_targets, unrepresented_exact_pcs, indirect_candidate_targets,
+                                              use_shared_compiled_entry_lookup, alternate_factoring);
+      if (core.starts_with("/* translation rejected")) return core;
+      out << "  if (" << byte_match_condition(&variant, false) << ") {\n" << core << "  }\n";
+    }
+    out << "  return " << guard_stop() << ";\n";
+  }
   if (factoring.source_symbol.empty()) out << "}\n";
   return out.str();
 }
+
 } // namespace
 
 // SEG-007-T142 correction: one per-operation gap-shape classifier, shared
