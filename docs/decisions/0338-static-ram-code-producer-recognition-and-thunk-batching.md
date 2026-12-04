@@ -94,23 +94,64 @@ No production behavior change; no interpreter, JIT or runtime opcode decoding; A
 4. Apply the negative cases by editing a private copy of the image (constructor opcode, count, entry, destination, source) and re-running the evaluator and V.
 5. For Rocket Knight Adventures, attach a debugger to the route build's stop (the stop function's runtime and next-PC arguments) and set a write watchpoint on the first byte of the routine slot to list its writers.
 
-## Addendum: the same two titles through the modding SDK (ROM-patch route; experiment, no product change)
+## Addendum A (G09 review): BPS compatibility repairs for Flicky and Rocket Knight Adventures (USA), through the existing schema 3 data-only route
 
-Question: can Flicky and Rocket Knight Adventures be made to run past their typed stops **without any product change**, by shipping a ROM patch through the existing SDK (`segapatch` package with a BPS target), so that the unmodified product builds the patched image? Local, ephemeral experiment; the patched images, deltas and scripts stay local. Aggregate results only.
+**Status of this section.** Experimental compatibility-repair evidence. It is **not** implemented production support, **not** original-ROM equivalence and **not** a vanilla compatibility-ledger claim. The two repaired images are *experimentally qualified compatibility variants*: modified executable images, built by the unmodified product from a data-only package, for the exact images named. Aggregate evidence only; the packages are retained privately and are not published (see "Custody").
 
-| | Flicky | Rocket Knight Adventures (USA image) |
+### Workflow actually used
+
+Each repair is a schema 3 mod project with exactly one `bps-image` source (no native source, no Luau, no runtime capability), made with the existing `segarecomp mod` commands and built with `segarecomp build --rom <original> --data-package <package> --data-identity <identity>` (SEG-143-T008). The earlier experiment's legacy schema 2 packages carried the SDK sample native provider only because the legacy packager requires a native payload; that was unnecessary and is superseded. No product change was needed.
+
+| Check | Flicky (JUE) | Rocket Knight Adventures (USA) |
 | --- | --- | --- |
-| Patch class | a static ROM copy of the 58-entry thunk table in existing ROM padding; every absolute-short call site into the RAM table (89) and the three interrupt vectors that pointed into it retargeted in place (same instruction sizes); the one runtime store into the table neutralized; header checksum recomputed (the boot code verifies it) | the single call site class that jumps to the four-byte RAM routine (5 sites) retargeted to a ROM stub in existing padding that selects, by comparing the live RAM routine word with the six same-family shift forms, the equivalent shift and returns; the stub preserves every other register |
-| Image size | unchanged | unchanged |
-| Build by the unmodified product (no seeding, no route, shipped 600-frame pass) | OK; **1 preparation round** (the verbatim alias only), **0 thunk rounds** (15 for the unmodified image) | OK; 0 preparation rounds |
-| Production routes (play 2,400 frames, deep about 5,500 frames) | no stop on either route; real gameplay frames (checked visually); audio non-silent | **the stop at about frame 1,251 is gone**; no stop on either route; the first stage is played (score and lives change; pause screen reached on the deep route); audio non-silent |
-| SDK packaging | `segapatch create` accepts the patched image as the BPS target only together with a native-source payload (a BPS-only package is schema 1 and is refused: no author or license); the reference reader applies the package to the original image and reproduces the patched image **byte for byte** | same route (not repeated) |
-| Frame digests vs the static-seeded build (T041) | differ, as expected: the call no longer pays the RAM thunk's extra jump, so timing shifts | n/a |
+| `mod check` | trust class `data`, no capabilities, one payload | same |
+| Install sheet / approval | "modifies the game image; no code runs", `approval_kind` none | same |
+| Deterministic packaging | two `mod pack` runs byte-identical | same |
+| Source identity | exactly one declared revision (the original image's SHA-256) | same (USA image only) |
+| Effective image | derived by the build from the original; **byte-identical to the experiment image** (SHA-256 equal) | same |
+| Wrong revision | `E_IMAGE_MISMATCH` (also for a different game's image) | `E_IMAGE_MISMATCH` for the Europe image and for Flicky's |
+| Modified package (one payload byte flipped) | refused (`E_PAYLOAD_DIGEST` / "payload SHA-256 differs from the manifest") | same |
+| Wrong package identity | refused ("changed after it was selected") | same |
+| `mod variant` | miss then hit; the variant key names original image, effective image and package identity | same |
+| Build through `--data-package` (original ROM as input) | OK: the program's ROM identity equals the effective image; **1 preparation round (the verbatim alias only), 0 thunk rounds** | OK; 0 preparation rounds |
+| Vanilla isolation | the vanilla build of the same ROM is unchanged (original identity, 15 rounds, 14 thunks); the original image file is never written; only `<library>/mods` and the variant cache are created | not repeated (same mechanism) |
 
-Findings:
+Launcher installation was exercised through the CLI commands the launcher uses (`mod install`, `mod variant`); the launcher UI itself was not driven (no display session).
 
-1. **The SDK can carry the fix, but only as a ROM patch.** The Luau mod API can read and write work RAM and the pad but cannot add executable code, and the native provider interface is read-only for the guest; neither can clear a typed unemitted-target stop. A BPS target changes what the game executes, so it is the only SDK route that works, and it is a game-specific modified image (not a general mechanism). The full `--patch-package` viewer build was not run locally (the SDL3 development files are not installed here); the generated-native build of the effective image, which is the same bytes, was.
-2. **Image identity matters.** The Europe and USA Rocket Knight Adventures images differ; the first attempt used the wrong one and "worked" as a stuck logo screen. Every patch must be derived from the exact declared image.
-3. **Integrity checks.** Flicky's boot code verifies the header checksum over the declared range; a patched image must recompute it (Gunstar Heroes and Dynamite Headdy below verify checksums too, over different ranges).
-4. **No image growth is needed**: each patch fits existing ROM padding and keeps the size and the header range. (Early attempts that appended space showed bad results, but those were confounded by a wrong image and a script defect, so growth itself was not shown to be harmful or safe.)
-5. **Relation to the recommendation.** The ROM patches are equivalent to what option A materializes (a static thunk table; a closed variant family) but they move the proof out of the product and into a per-title artifact, and they change timing. They do not replace the product mechanism recommended above; they show the same two stops are removable without product code when a patch package is acceptable.
+### Flicky: what the neutralized write is, and what the patch does
+
+The earlier experiment neutralized one runtime store and changed timing; that is corrected: **the original store is kept** (a harmless write into the now-unused RAM slot), so the instruction stream is unchanged. The repair only (a) places a static copy of the 58-entry thunk table in existing ROM padding, (b) retargets the 89 absolute-short call sites and the three interrupt vectors that referenced the RAM table, and (c) recomputes the header checksum that the boot code verifies.
+
+- **Purpose of the write.** The table is produced with a default `rte` handler in every slot; the program's start code (before the interrupt mask is lowered) stores the real level-6 (vertical interrupt) handler into one slot. The other two interrupt levels keep the `rte` default. The ROM table encodes the post-start value of that slot.
+- **Single destination, established dynamically.** On the original-semantics (static-seeded, G09) build, hardware write watchpoints over that entry (two aligned 8-byte windows) during the 5,504-frame deep route logged writes **only during boot** (the table producer, then the one start store) and none afterwards; whole-table RAM snapshots at frames 300, 420, 900, 2,400 and 5,504 equal the patch's static table byte for byte. The static scan finds exactly one direct absolute writer into the table range. Indirect writers cannot be excluded statically, so this is route evidence, not a proof, and the patch does not claim the destination is constant for every possible play path.
+- **Residual difference.** Between program entry and the start store, an interrupt would reach `rte` in the original and the real handler in the repair; interrupts are masked throughout that window (the boot code sets the mask before the first store and the start code lowers it only afterwards).
+- **Behavior against the original-semantics build.** With a fine input-application slice (1,024 dispatches), the play route and the deep route (direction input, progression, pause) give **identical frame digests at all 22 + 22 sampled frames** between the static-seeded original and the repair (the first 16 sampled frames, before any input, are identical with the default slice too). With the default slice (65,536 dispatches, about 5 to 6 frames) the same scripted inputs land at different guest times because the repair executes about 2.6% fewer dispatches per frame, and the screens then differ in 128 to 282 pixels (chick positions), with the same screen, round, pause and progression: this is input-timing granularity of the capture seam, not a game divergence (shown by the fine-slice rerun). An independent full reference emulator was **not** run for Flicky (only a CPU core is available locally); the comparison is against the static-seeded original in the same product.
+- **Not claimed:** original-ROM architectural equivalence, equivalence on play paths outside the exercised routes, or support for any other revision.
+
+### Rocket Knight Adventures (USA): the stub, operation level and routes
+
+The repair is a ROM-resident stub (existing padding) that replaces the five `JSR` sites to the four-byte RAM routine. It saves the condition codes, compares the **whole live four-byte routine** with each admitted form, and for an admitted shift form drops the saved codes and executes the same shift instruction itself; the bare-return form restores the codes and returns; **any other live contents restore the codes and jump to the RAM routine itself**, so an unadmitted value behaves exactly like the original program (and, in the product, takes the existing typed stop). Nothing is decoded at run time.
+
+- **Operation-level reference.** The stub and the original routine were compared on an independent 68000 core (the Genesis Plus GX Musashi-derived core, local ignored tooling, built only as a CPU test harness): 7 admitted forms and 8 unadmitted contents, 400 random contexts each (random D0-D7, A0-A6 and X/N/Z/V/C), 6,000 cases: **0 differences** in every data and address register, the full status register including X, the stack pointer, the return flow and all memory outside the stub and scratch stack words.
+- **Unadmitted encodings.** With all six shift records in the ROM mutated to an unadmitted shift, the product's program stops at frame 1,251 with the existing typed stop (the original frontier): the unadmitted value neither executes an arbitrary default nor appears to succeed.
+- **Callers.** Five redirected callers; per-caller coverage: three of the five callers are exercised by the play and deep routes (leaving any one of them on the original RAM call restores the original typed stop at about frame 1,232); the other two are not reached by either route and rest on the operation-level equivalence and their identical call form only
+- **Real routes.** Play route (2,400 frames) and deep route (about 5,500 frames): no stop, non-silent audio, first stage played (score and lives change, pause reached).
+- **Limits.** USA image only (the Europe image is a different ROM and is not qualified); the stub is a ROM-resident dispatcher for a family of seven known forms, not an equivalent of the original mechanism; no independent whole-system reference was run.
+
+### Production design constraints for SEG-153-T043 (replaces the evaluator-first reading above)
+
+The offline whole-ROM concrete evaluator was a research instrument. It is **not** promoted into production, and its aligned whole-image candidate scan is not a design input. Investigation of existing owners shows a narrower path:
+
+1. **ADR 0271 already admits static work-RAM `JMP (xxx).L` thunks with a live operand** from a *reachable constant `MOVE.W #$4EF9,(xxx)` store*, guarded at run time on the opcode word only, with the operand read live. Flicky's table constructor differs only in that the store is a post-incrementing store inside a counted loop. Because the operand is live, a slot whose operand changes later (the one-store case measured above) needs **no writer model**.
+2. The pieces the extension needs exist: finite-address proofs (ADR 0009, 0030: constant `LEA` into the address registers), per-invocation finite counted-loop completion (ADR 0016, 0035), immutable in-cartridge offset-table finite values (ADR 0022, with the loop bound and the table in the immutable image), and the materialized RAM-thunk path (ADR 0097 amendment, 0270, 0271). ADR 0277 (Z80 static-first production) is a precedent for a *narrow, closed recognizer* of a counted constant copy loop with typed refusal of everything else.
+3. **Production target:** a narrow constructor recognizer for the counted store-and-copy shape, producing the slot set for the existing ADR 0271 path, so route-independent Flicky discovery needs **at most two preparation rounds** (alias, then nothing), with the exact instruction-byte guards and admission authority unchanged.
+4. **Not in scope:** a new evaluator, symbolic execution, an aligned whole-ROM candidate scan, raised ceilings, input-aware preparation. If investigation in T043 shows a bounded evaluator is genuinely required, it must first establish **global deterministic analysis limits (instruction, step, byte and wall budgets with typed exhaustion), provenance for every admitted slot (the producer's address and the reachability it was found through), and a measured build cost** on the corpus, before implementation.
+5. The offline measurements above (2 or 1 rounds, identical production-route digests, reproducible output) remain the acceptance targets, not a design.
+
+### Disposition of related records (recorded in the harness backlog)
+
+SEG-153-T039 (input-aware preparation) is unnecessary for the demonstrated mechanism; SEG-153-T036 (`(d16,An)` call tables) stays conditional on actual RAM-thunk support from T043; Rocket Knight's larger executable-slot mechanism (a parameterized copier into a reused slot) is **not** defined: the evidence supports a small ROM repair for the seven-form family, not a product mechanism, and defining one needs evidence that a product title requires it.
+
+### Custody
+
+The two packages are retained **only** in the private harness repository under the operator-authorized exception recorded there (restricted, commercial-derived deltas; never published, never added to a public catalogue or mirror, no redistribution rights implied). No ROM, patched full image, routine dump or trace is committed anywhere.

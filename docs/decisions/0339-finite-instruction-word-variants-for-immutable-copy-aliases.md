@@ -72,17 +72,33 @@ It was run first on a **synthetic fixture** (a self-contained routine whose stor
 2. Run the sketch: derive the immediate-store destinations in the span, check decode/length/boundary of each encoding, classify control flow, and exercise the guard model with a third value and an unrelated word. Run it first on the synthetic fixture and its non-provable twin.
 3. Compare the destination operand with the alias base of each image to confirm each derives its own variant word.
 
-## Addendum: Gunstar Heroes and Dynamite Headdy through the modding SDK (ROM-patch route; experiment, partial)
+## Addendum A (G09 review): Gunstar Heroes and Dynamite Headdy, entry-site discovery and a corrected small ROM repair (experimental, unqualified)
 
-Question: can the two images run past their typed stops by a ROM patch (SDK BPS route) that removes the self-modification, with no product change? Local, ephemeral experiment; aggregate results only.
+**Status.** Experimental feasibility evidence for a BPS compatibility repair, kept distinct from the in-product mechanism above. The Capstone-based proof sketch above is **not** an end-to-end generated-native implementation: it never used the product decoder, lifter or emitter. These repairs are **not retained as working, qualified packages** and make no vanilla or original-ROM claim.
 
-**Patch design (both images).** Two ROM copies of the routine, one per state of the varying word. In each copy the four stores that swap the word become a jump to the same offset in the *other* copy; the compare of the word becomes a condition-code set that is constant per copy; the copy's own entry jump points at itself. Copy A overwrites the ROM source span in place (the RAM copy is no longer executed); copy B uses existing ROM padding. Header checksums were recomputed (Gunstar Heroes: over the declared range; **Dynamite Headdy: over the first 384 KiB**, discovered from its boot code, because its header field does not match the declared range). A deliberately invalid checksum, and any write into Headdy's checked range without recomputing it, produce the same solid failure screen in both images. The patches keep the image size (copy A overwrites the source span, copy B uses existing padding).
+### What the earlier attempt got wrong
 
-**Result: not achieved.** Callers must be redirected to copy A, and this is where the experiment stops:
+The earlier repair retargeted every absolute reference to the routine's RAM base by instruction pattern. That region is also a data buffer (map and tile buffers; in Dynamite Headdy a double-buffer pointer variable), so the retargets redirected buffer uses into ROM and the images stopped early (typed `unsupported_memory_region` at about frames 357 and 2,051). Broad absolute-address and `LEA` replacement is **abandoned**.
 
-- The routine's RAM base is **also used as a data buffer** (map and tile buffers; in Headdy a double-buffer pointer variable that alternates between two buffers). Retargeting every absolute reference to the base, by instruction pattern, redirects buffer uses into ROM: Gunstar Heroes then stops earlier (about frame 357, `unsupported_memory_region`), and Dynamite Headdy runs its opening demo past the old stop (about frame 2,400, non-silent audio, checked visually) but stops at about frame 2,051 on the deep route with the same typed stop.
-- Retargeting only `lea` sites (Gunstar) also fails at about frame 357; the `lea` sites are buffer uses too.
-- The real code entry into the RAM copy was not found by static pattern (no absolute call, jump or 24-bit pointer to the routine exists outside the routine itself). It needs dynamic call-site identification (for example the stack or the instruction ring at the guard's stop), per call site.
-- The Headdy opening-demo result must therefore **not be read as the routine working**: the redirected pointer is a data buffer, so the routine may simply not have run in that window.
+### Entry-site discovery (bounded debugger experiment)
 
-**What this adds to the feasibility.** The variant structure itself (two same-length states of one word, per-copy constant compare) is expressible as two code copies without self-modification, which is what an emitted per-entry variant selection (above) does inside the product with the existing emitter; the ROM-patch route cannot do it without per-title call-site reverse engineering. This supports the decision above (GO for the narrow in-product mechanism, T044) and the "honest limits": the qualified images' next frontier is unknown until T044 runs.
+Stopping the alias-prepared Gunstar Heroes program at the guard and reading the 68000 stack from the runtime object shows the routine is entered **once**, by a `BSR` in ROM to the routine's own **in-span trampoline** (the span's ROM source contains a jump to the RAM copy's entry), not by any absolute call into RAM. Dynamite Headdy has the same static layout (the same in-span trampoline and no absolute call into the RAM copy); its entry was **not** confirmed from a stack at its guard. So the code entry is a single site per image, and it is already inside the span that the repair rewrites.
+
+### Corrected small repair (no caller retargeting)
+
+Two ROM copies of the routine, one per state of the varying word: copy A overwrites the ROM source span in place (the RAM copy is still made but no longer entered); copy B uses existing ROM padding. In each copy the four stores that swap the word become a jump to the same offset in the other copy, the compare of the word becomes a condition-code set that is constant per copy, and copy A's trampoline jumps to copy A's own entry. **No other byte outside the two copies and the header checksum is changed**; the image size is unchanged. Checksums: Gunstar Heroes over the declared range; Dynamite Headdy over the first 384 KiB (its boot check, discovered from the code).
+
+| | Gunstar Heroes | Dynamite Headdy |
+| --- | --- | --- |
+| Build (unmodified product) | OK, 0 preparation rounds | OK, 0 preparation rounds |
+| Play route (2,400 frames) | no stop, audio non-silent; real gameplay frame (enemies, effects) | no stop, audio non-silent; opening demo plays |
+| Deep route (about 5,500 frames) | no stop, audio non-silent; gameplay continues | no stop, audio non-silent; stage and boss play |
+| Original frontier | about frame 405 removed | about frame 191 removed |
+
+**Not established.** There is no original-semantics build to compare against (the unmodified image stops at the guard), no reference emulator comparison and no check that the swapped-word mode persists across entries as the original's does; a patched run that "plays" is route evidence only. Whether a small BPS correction is feasible: **yes, feasible for these two images**, but each would need its own qualification (state persistence across entries, the next frontier, behavior against an independent reference) before any claim, and it would still be a modified image. It does not change the decision above: the in-product mechanism (SEG-153-T044) is the way to support the *original* images.
+
+### Refinement of SEG-153-T044
+
+- **First implementation gate: the actual product decoder, lifter and emitter**, on a synthetic generated-native fixture, before any commercial image.
+- Require exact admitted encoding sets (a fixed small bound); full instruction identity and instruction-boundary checks; **variant-specific semantics, effects, bus accesses and timing taken from the product tables**; unchanged control-flow ownership and block partition; refusal of every unknown encoding with the existing typed stop; no duplication of unrelated code (only the one varying instruction has per-variant bodies); no runtime opcode decoding, interpreter or JIT; no generic mutable executable-image framework.
+- Only after that gate passes, test Gunstar Heroes and Dynamite Headdy; the corrected repairs above are a comparison point for the next frontier, not a substitute for the gate.
