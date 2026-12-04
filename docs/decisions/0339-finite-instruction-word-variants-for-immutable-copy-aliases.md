@@ -71,3 +71,18 @@ It was run first on a **synthetic fixture** (a self-contained routine whose stor
 1. Extract the routine span from the build's alias record (execution base, source base, length) for each image from the cartridge image.
 2. Run the sketch: derive the immediate-store destinations in the span, check decode/length/boundary of each encoding, classify control flow, and exercise the guard model with a third value and an unrelated word. Run it first on the synthetic fixture and its non-provable twin.
 3. Compare the destination operand with the alias base of each image to confirm each derives its own variant word.
+
+## Addendum: Gunstar Heroes and Dynamite Headdy through the modding SDK (ROM-patch route; experiment, partial)
+
+Question: can the two images run past their typed stops by a ROM patch (SDK BPS route) that removes the self-modification, with no product change? Local, ephemeral experiment; aggregate results only.
+
+**Patch design (both images).** Two ROM copies of the routine, one per state of the varying word. In each copy the four stores that swap the word become a jump to the same offset in the *other* copy; the compare of the word becomes a condition-code set that is constant per copy; the copy's own entry jump points at itself. Copy A overwrites the ROM source span in place (the RAM copy is no longer executed); copy B uses existing ROM padding. Header checksums were recomputed (Gunstar Heroes: over the declared range; **Dynamite Headdy: over the first 384 KiB**, discovered from its boot code, because its header field does not match the declared range). A deliberately invalid checksum, and any write into Headdy's checked range without recomputing it, produce the same solid failure screen in both images. The patches keep the image size (copy A overwrites the source span, copy B uses existing padding).
+
+**Result: not achieved.** Callers must be redirected to copy A, and this is where the experiment stops:
+
+- The routine's RAM base is **also used as a data buffer** (map and tile buffers; in Headdy a double-buffer pointer variable that alternates between two buffers). Retargeting every absolute reference to the base, by instruction pattern, redirects buffer uses into ROM: Gunstar Heroes then stops earlier (about frame 357, `unsupported_memory_region`), and Dynamite Headdy runs its opening demo past the old stop (about frame 2,400, non-silent audio, checked visually) but stops at about frame 2,051 on the deep route with the same typed stop.
+- Retargeting only `lea` sites (Gunstar) also fails at about frame 357; the `lea` sites are buffer uses too.
+- The real code entry into the RAM copy was not found by static pattern (no absolute call, jump or 24-bit pointer to the routine exists outside the routine itself). It needs dynamic call-site identification (for example the stack or the instruction ring at the guard's stop), per call site.
+- The Headdy opening-demo result must therefore **not be read as the routine working**: the redirected pointer is a data buffer, so the routine may simply not have run in that window.
+
+**What this adds to the feasibility.** The variant structure itself (two same-length states of one word, per-copy constant compare) is expressible as two code copies without self-modification, which is what an emitted per-entry variant selection (above) does inside the product with the existing emitter; the ROM-patch route cannot do it without per-title call-site reverse engineering. This supports the decision above (GO for the narrow in-product mechanism, T044) and the "honest limits": the qualified images' next frontier is unknown until T044 runs.

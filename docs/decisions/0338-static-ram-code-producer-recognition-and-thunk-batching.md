@@ -93,3 +93,24 @@ No production behavior change; no interpreter, JIT or runtime opcode decoding; A
 3. Build twice with the seeded list (input-free); compare `status.json` rounds and the generated-source digests; run the play and deep routes through the compat driver and compare the frame/audio digests against the route-observed build.
 4. Apply the negative cases by editing a private copy of the image (constructor opcode, count, entry, destination, source) and re-running the evaluator and V.
 5. For Rocket Knight Adventures, attach a debugger to the route build's stop (the stop function's runtime and next-PC arguments) and set a write watchpoint on the first byte of the routine slot to list its writers.
+
+## Addendum: the same two titles through the modding SDK (ROM-patch route; experiment, no product change)
+
+Question: can Flicky and Rocket Knight Adventures be made to run past their typed stops **without any product change**, by shipping a ROM patch through the existing SDK (`segapatch` package with a BPS target), so that the unmodified product builds the patched image? Local, ephemeral experiment; the patched images, deltas and scripts stay local. Aggregate results only.
+
+| | Flicky | Rocket Knight Adventures (USA image) |
+| --- | --- | --- |
+| Patch class | a static ROM copy of the 58-entry thunk table in existing ROM padding; every absolute-short call site into the RAM table (89) and the three interrupt vectors that pointed into it retargeted in place (same instruction sizes); the one runtime store into the table neutralized; header checksum recomputed (the boot code verifies it) | the single call site class that jumps to the four-byte RAM routine (5 sites) retargeted to a ROM stub in existing padding that selects, by comparing the live RAM routine word with the six same-family shift forms, the equivalent shift and returns; the stub preserves every other register |
+| Image size | unchanged | unchanged |
+| Build by the unmodified product (no seeding, no route, shipped 600-frame pass) | OK; **1 preparation round** (the verbatim alias only), **0 thunk rounds** (15 for the unmodified image) | OK; 0 preparation rounds |
+| Production routes (play 2,400 frames, deep about 5,500 frames) | no stop on either route; real gameplay frames (checked visually); audio non-silent | **the stop at about frame 1,251 is gone**; no stop on either route; the first stage is played (score and lives change; pause screen reached on the deep route); audio non-silent |
+| SDK packaging | `segapatch create` accepts the patched image as the BPS target only together with a native-source payload (a BPS-only package is schema 1 and is refused: no author or license); the reference reader applies the package to the original image and reproduces the patched image **byte for byte** | same route (not repeated) |
+| Frame digests vs the static-seeded build (T041) | differ, as expected: the call no longer pays the RAM thunk's extra jump, so timing shifts | n/a |
+
+Findings:
+
+1. **The SDK can carry the fix, but only as a ROM patch.** The Luau mod API can read and write work RAM and the pad but cannot add executable code, and the native provider interface is read-only for the guest; neither can clear a typed unemitted-target stop. A BPS target changes what the game executes, so it is the only SDK route that works, and it is a game-specific modified image (not a general mechanism). The full `--patch-package` viewer build was not run locally (the SDL3 development files are not installed here); the generated-native build of the effective image, which is the same bytes, was.
+2. **Image identity matters.** The Europe and USA Rocket Knight Adventures images differ; the first attempt used the wrong one and "worked" as a stuck logo screen. Every patch must be derived from the exact declared image.
+3. **Integrity checks.** Flicky's boot code verifies the header checksum over the declared range; a patched image must recompute it (Gunstar Heroes and Dynamite Headdy below verify checksums too, over different ranges).
+4. **No image growth is needed**: each patch fits existing ROM padding and keeps the size and the header range. (Early attempts that appended space showed bad results, but those were confounded by a wrong image and a script defect, so growth itself was not shown to be harmful or safe.)
+5. **Relation to the recommendation.** The ROM patches are equivalent to what option A materializes (a static thunk table; a closed variant family) but they move the proof out of the product and into a per-title artifact, and they change timing. They do not replace the product mechanism recommended above; they show the same two stops are removable without product code when a patch package is acceptable.
