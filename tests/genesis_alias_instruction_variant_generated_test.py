@@ -38,7 +38,7 @@ def words(rom, at, *values):
     return at
 
 
-def routine(base, stores, varying=MOVE_L, trailer=(0x4E71, 0x4E75)):
+def routine(base, stores, varying=MOVE_L, trailer=(0x4E71, 0x4E75), extra_words=()):
     """The copied routine: MOVE.L #$F0F0F0F0,D2 ; LEA $FF3000.L,A6 ; stores ; <varying word> ; NOP ; RTS. Returns (bytes, offset of the varying word)."""
     code = [0x243C, 0xF0F0, 0xF0F0, 0x4DF9, 0x00FF, 0x3000]
     word_offset = 2 * len(code) + 10 * len(stores)
@@ -49,7 +49,7 @@ def routine(base, stores, varying=MOVE_L, trailer=(0x4E71, 0x4E75)):
             code += [0x33FC, store[0], 0x00FF, store[1] & 0xFFFF, 0x4E71]
         else:
             code += [0x33FC, store, 0x00FF, (base + word_offset) & 0xFFFF, 0x4E71]
-    code += [varying] + list(trailer)
+    code += [varying] + list(extra_words) + list(trailer)
     data = b"".join(struct.pack(">H", w) for w in code)
     return data, word_offset
 
@@ -190,6 +190,145 @@ int main(void) {
 '''
 
 
+EXEC_HARNESS = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdio.h>
+#include "runtime.h"
+#define main generated_bridge_main
+#include "generated.c"
+#undef main
+
+#define BASE UINT32_C(@BASE@)
+#define WORD UINT32_C(@WORD@)
+#define SRCLEN @LEN@
+static const uint8_t routine_bytes[SRCLEN] = { @BYTES@ };
+static GenesisRuntime fresh(uint32_t pc) {
+  GenesisRuntime r = {0};
+  r.pc = pc; r.a[7] = UINT32_C(0x00FFFE00); r.sr = UINT16_C(0x2710);
+  memcpy(&r.work_ram[BASE - UINT32_C(0x00FF0000)], routine_bytes, SRCLEN);
+  r.d[2] = UINT32_C(0xF0F0F0F0); r.a[6] = UINT32_C(0x00FF3000);
+  r.work_ram[0x3000] = 0x0F; r.work_ram[0x3001] = 0xF0; r.work_ram[0x3002] = 0x0F; r.work_ram[0x3003] = 0xF0;
+  return r;
+}
+static uint16_t live_word(const GenesisRuntime *r) { return (uint16_t)((r->work_ram[WORD - UINT32_C(0x00FF0000)] << 8) | r->work_ram[WORD - UINT32_C(0x00FF0000) + 1U]); }
+static uint32_t dest_long(const GenesisRuntime *r) {
+  return ((uint32_t)r->work_ram[0x3000] << 24) | ((uint32_t)r->work_ram[0x3001] << 16) | ((uint32_t)r->work_ram[0x3002] << 8) | r->work_ram[0x3003];
+}
+/* guest instructions only: dispatch entry after entry until the program counter reaches `target` */
+static void run_to(GenesisRuntime *r, uint32_t target) {
+  for (unsigned n = 0; r->pc != target; ++n) {
+    GenesisControlTransfer t = genesis_bridge_dispatch(r);
+    assert(n < 64U && t.kind == GENESIS_CONTINUE_AT_PC);
+  }
+}
+static void execute_word(GenesisRuntime *r) {
+  GenesisControlTransfer t = genesis_bridge_dispatch(r);
+  assert(t.kind == GENESIS_CONTINUE_AT_PC && r->pc == WORD + 2U);
+}
+static void reset_operands(GenesisRuntime *r) {
+  r->pc = WORD; r->d[2] = UINT32_C(0xF0F0F0F0); r->a[6] = UINT32_C(0x00FF3000);
+  r->work_ram[0x3000] = 0x0F; r->work_ram[0x3001] = 0xF0; r->work_ram[0x3002] = 0x0F; r->work_ram[0x3003] = 0xF0;
+}
+
+int main(void) {
+  GenesisRuntime r;
+  /* Guest stores switch the word: setup, store of the alternate (+0xC), store of the copied encoding (+0x16), the word. */
+  r = fresh(BASE);
+  assert(live_word(&r) == @MOVE@);                       /* the copied encoding */
+  run_to(&r, @STORE1@);                                   /* the setup instructions, by guest execution */
+  run_to(&r, @STORE2@);                                   /* the guest store of the alternate executes (and the padding NOP after it) */
+  assert(live_word(&r) == @AND@);                         /* the guest store changed the word */
+  r.pc = WORD;                                            /* enter at the word, skipping the restoring store */
+  execute_word(&r);                                       /* the alternate runs with its own semantics */
+  assert(dest_long(&r) == UINT32_C(0x00F000F0) && r.a[6] == UINT32_C(0x00FF3004));
+  /* persistence across repeated routine entries: re-enter at the word several times with no store in between */
+  for (unsigned i = 0; i < 3; ++i) {
+    reset_operands(&r); execute_word(&r);
+    assert(live_word(&r) == @AND@ && dest_long(&r) == UINT32_C(0x00F000F0));
+  }
+  /* the guest store that restores the copied encoding, then the primary runs, and it persists too */
+  r.pc = @STORE2@; run_to(&r, WORD);
+  assert(live_word(&r) == @MOVE@);
+  for (unsigned i = 0; i < 3; ++i) {
+    reset_operands(&r); execute_word(&r);
+    assert(live_word(&r) == @MOVE@ && dest_long(&r) == UINT32_C(0xF0F0F0F0));
+  }
+  /* an unknown encoding stored by the guest (a value the proof never admitted) takes the failure-atomic stop: nothing of the instruction commits */
+  GenesisRuntime before;
+  reset_operands(&r);
+  r.work_ram[WORD - UINT32_C(0x00FF0000)] = 0x4E; r.work_ram[WORD - UINT32_C(0x00FF0000) + 1U] = 0x71;
+  before = r;
+  GenesisControlTransfer t = genesis_bridge_dispatch(&r);
+  assert(t.kind == GENESIS_STOP && t.stop.stop_class == GENESIS_STOP_KNOWN_BUT_UNEMITTED_TARGET);
+  assert(r.pc == before.pc && r.sr == before.sr && memcmp(r.d, before.d, sizeof r.d) == 0 && memcmp(r.a, before.a, sizeof r.a) == 0);
+  assert(memcmp(r.work_ram, before.work_ram, sizeof r.work_ram) == 0 && r.scheduler.master_ticks == before.scheduler.master_ticks);
+  return 0;
+}
+'''
+
+MULTIWORD_HARNESS = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+#include "runtime.h"
+#define main generated_bridge_main
+#include "generated.c"
+#undef main
+
+#define BASE UINT32_C(@BASE@)
+#define WORD UINT32_C(@WORD@)            /* the multiword instruction: MOVE.L #imm,D2 (primary) or MOVE.L #imm,D3 (alternate) */
+#define SRCLEN @LEN@
+static const uint8_t routine_bytes[SRCLEN] = { @BYTES@ };
+static GenesisRuntime fresh(uint16_t first_word) {
+  GenesisRuntime r = {0};
+  r.pc = WORD; r.a[7] = UINT32_C(0x00FFFE00); r.sr = UINT16_C(0x2710);
+  memcpy(&r.work_ram[BASE - UINT32_C(0x00FF0000)], routine_bytes, SRCLEN);
+  r.work_ram[WORD - UINT32_C(0x00FF0000)] = (uint8_t)(first_word >> 8); r.work_ram[WORD - UINT32_C(0x00FF0000) + 1U] = (uint8_t)first_word;
+  return r;
+}
+int main(void) {
+  GenesisRuntime r, before; GenesisControlTransfer t;
+  /* each admitted encoding: the same six-byte span, the same extension words, its own destination register */
+  r = fresh(0x243CU); t = genesis_bridge_dispatch(&r);
+  assert(t.kind == GENESIS_CONTINUE_AT_PC && r.pc == WORD + 6U && r.d[2] == UINT32_C(0xF0F0F0F0) && r.d[3] == 0U);
+  r = fresh(0x263CU); t = genesis_bridge_dispatch(&r);
+  assert(t.kind == GENESIS_CONTINUE_AT_PC && r.pc == WORD + 6U && r.d[3] == UINT32_C(0xF0F0F0F0) && r.d[2] == 0U);
+  /* corrupting any bit of the extension words (the four immediate bytes) with either admitted primary word refuses before any effect */
+  const uint16_t primaries[] = {0x243CU, 0x263CU};
+  for (unsigned p = 0; p < 2; ++p)
+    for (unsigned bit = 0; bit < 32; ++bit) {
+      r = fresh(primaries[p]); r.work_ram[WORD - UINT32_C(0x00FF0000) + 2U + (bit >> 3U)] ^= (uint8_t)(1U << (bit & 7U)); before = r;
+      t = genesis_bridge_dispatch(&r);
+      assert(t.kind == GENESIS_STOP && t.stop.stop_class == GENESIS_STOP_KNOWN_BUT_UNEMITTED_TARGET);
+      assert(r.pc == before.pc && memcmp(r.d, before.d, sizeof r.d) == 0 && memcmp(r.work_ram, before.work_ram, sizeof r.work_ram) == 0);
+    }
+  /* an unrelated first word with intact extension words is refused as well */
+  r = fresh(0x283CU); before = r; t = genesis_bridge_dispatch(&r);
+  assert(t.kind == GENESIS_STOP && r.pc == before.pc);
+  return 0;
+}
+'''
+
+
+def render_exec(base, word_offset, data, store1, store2):
+    out = EXEC_HARNESS
+    for key, value in {"@BASE@": f"0x{base:08X}", "@WORD@": f"0x{base + word_offset:08X}", "@LEN@": str(len(data)),
+                       "@BYTES@": ", ".join(f"0x{b:02X}" for b in data), "@MOVE@": f"0x{MOVE_L:04X}", "@AND@": f"0x{AND_L:04X}",
+                       "@STORE1@": f"UINT32_C(0x{base + store1:08X})", "@STORE2@": f"UINT32_C(0x{base + store2:08X})"}.items():
+        out = out.replace(key, value)
+    return out
+
+
+def render_multiword(base, word_offset, data):
+    out = MULTIWORD_HARNESS
+    for key, value in {"@BASE@": f"0x{base:08X}", "@WORD@": f"0x{base + word_offset:08X}", "@LEN@": str(len(data)),
+                       "@BYTES@": ", ".join(f"0x{b:02X}" for b in data)}.items():
+        out = out.replace(key, value)
+    return out
+
+
 def render(harness, base, word_offset, data, refused, move=MOVE_L, and_=AND_L):
     replace = {"@BASE@": f"0x{base:08X}", "@WORD@": f"0x{base + word_offset:08X}", "@LEN@": str(len(data)),
                "@BYTES@": ", ".join(f"0x{b:02X}" for b in data), "@MOVE@": f"0x{move:04X}", "@AND@": f"0x{and_:04X}",
@@ -271,6 +410,33 @@ def main():
         assert two.returncode == 0 and alias_entry_count(two.stdout, BASE_A + word_a) == 2 and alias_entry_count(two.stdout, BASE_B + word_b) == 2
         ran = compile_and_run(root, compiler, work, "run_second", two.stdout, render(HARNESS, BASE_B, word_b, data_b, refused))
         assert ran.returncode == 0, (ran.stdout, ran.stderr)
+
+        # E: guest stores switch the word; each result executes; the selection persists across repeated entries; an unknown stored value stops atomically.
+        data_e, word_e = routine(BASE_A, [AND_L, MOVE_L])      # stores at +0xC (alternate) and +0x16 (restore); the word follows both
+        out = emit(cli, work, "exec", image([(SRC_A, data_e)]), [(BASE_A, SRC_A, len(data_e))])
+        assert out.returncode == 0 and alias_entry_count(out.stdout, BASE_A + word_e) == 2
+        ran = compile_and_run(root, compiler, work, "run_exec", out.stdout, render_exec(BASE_A, word_e, data_e, 0x0C, 0x16))
+        assert ran.returncode == 0, (ran.stdout, ran.stderr)
+
+        # M: a supported multiword variant (six-byte MOVE.L #imm,Dn): the extension words are unchanged; corrupting them refuses.
+        data_m, word_m = routine(BASE_A, [0x263C, 0x243C], varying=0x243C, extra_words=(0xF0F0, 0xF0F0))
+        out = emit(cli, work, "multiword", image([(SRC_A, data_m)]), [(BASE_A, SRC_A, len(data_m))])
+        assert out.returncode == 0 and alias_entry_count(out.stdout, BASE_A + word_m) == 2, out.stderr
+        ran = compile_and_run(root, compiler, work, "run_multiword", out.stdout, render_multiword(BASE_A, word_m, data_m))
+        assert ran.returncode == 0, (ran.stdout, ran.stderr)
+
+        # B: the per-alias bound on varying addresses: nine words each with a stored alternate admit exactly eight, in ascending address order.
+        nine = 9
+        code = [0x243C, 0xF0F0, 0xF0F0, 0x4DF9, 0x00FF, 0x3000]
+        first_word = 12 + 10 * nine
+        for k in range(nine):
+            code += [0x33FC, AND_L, 0x00FF, (BASE_A + first_word + 2 * k) & 0xFFFF, 0x4E71]
+        code += [MOVE_L] * nine + [0x4E71, 0x4E75]
+        data_b9 = b"".join(struct.pack(">H", w) for w in code)
+        out = emit(cli, work, "nine_words", image([(SRC_A, data_b9)]), [(BASE_A, SRC_A, len(data_b9))])
+        assert out.returncode == 0 and not out.stdout.startswith("/* translation rejected"), out.stderr
+        bodies = [alias_entry_count(out.stdout, BASE_A + first_word + 2 * k) for k in range(nine)]
+        assert bodies == [2] * 8 + [1], bodies
     print("genesis_alias_instruction_variant_generated_test: OK")
 
 

@@ -613,6 +613,8 @@ add_test(NAME genesis_pea_static_return_generated_test COMMAND ${Python3_EXECUTA
 add_test(NAME genesis_immutable_copy_alias_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_immutable_copy_alias_generated_test.py
   $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+# SEG-153-T044: the strict codegen validation of admitted variant records.
+add_test(NAME genesis_alias_instruction_variant_records_test COMMAND m68k_pipeline_tests --check-immutable-copy-alias-variant-records)
 add_test(NAME genesis_immutable_rom_aot_return_from_subroutine_and_bit_clear_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_immutable_rom_aot_return_from_subroutine_and_bit_clear_generated_test.py
   $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})

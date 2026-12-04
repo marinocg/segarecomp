@@ -2144,10 +2144,11 @@ validated_immutable_rom_aot_entries(const FrontendAnalysis &analysis) {
         selected->image_begin.value != entry.source_mapping.image_begin.value ||
         selected->image_end.value != entry.source_mapping.image_end.value)
       return std::nullopt;
-    // SEG-153-T044: alternate encodings of this one instruction word (immutable-copy alias only). Every alternate must be the same
-    // instruction span (same address and length, extension words unchanged), independently decoded and lifted, complete in emission,
-    // timing-accounted and advance-only (no control transfer or stack effect: successors, terminators and the block partition are
-    // unchanged), with a distinct primary word, within the fixed bound. Anything else rejects the whole program (fail closed).
+    // SEG-153-T044: alternate encodings of this one instruction word (immutable-copy alias only). The CONSISTENCY of an admitted variant record is
+    // strict: same address and length, extension words unchanged, independently decoded and lifted, safe, advance-only (no control transfer or
+    // stack effect), a distinct primary word, within the fixed bound; a malformed or inconsistent record rejects the whole program (fail closed).
+    // CAPABILITY (complete C emission, accounted timing) is not a consistency property: an alternate that cannot be emitted makes the emitter keep
+    // the ordinary single-encoding entry (see `immutable_rom_aot_variants_emittable`), never a translation failure of an otherwise valid program.
     if (!entry.variants.empty()) {
       const auto primary_span = entry.decoded.provenance.length.value;
       if (!entry.execution_alias || entry.ram_jmp_live_operand || entry.variants.size() > 3U || entry.decoded.raw_bytes.size() < 2U) return std::nullopt;
@@ -2163,8 +2164,7 @@ validated_immutable_rom_aot_entries(const FrontendAnalysis &analysis) {
         const auto effect = m68k_operation_effect(variant.operation);
         if (effect.pc != M68kPcEffectKind::advance || effect.stack != M68kStackEffectKind::none ||
             !m68k_operation_is_immutable_rom_aot_safe(variant.operation, return_target_authority_available) ||
-            !(m68k_operation_has_complete_c_emission(variant.operation) || immutable_rom_aot_routed_only_emission_is_complete(variant.operation)) ||
-            !independently_decoded_and_lifted(d, variant.operation) || !m68k_retirement_cycle_expression(variant.operation))
+            !independently_decoded_and_lifted(d, variant.operation))
           return std::nullopt;
       }
     }
@@ -2253,6 +2253,17 @@ std::optional<std::map<Address, std::vector<Address>>> immutable_rom_aot_unrepre
       return std::nullopt;
   }
   return result;
+}
+
+// SEG-153-T044: whether every admitted alternate of an entry can actually be emitted (complete C emission under the routed context and accounted
+// timing). When any cannot, the entry keeps its ordinary single exact-byte guard: the primary encoding is unaffected and nothing fails.
+bool immutable_rom_aot_variants_emittable(const FrontendAnalysis::ImmutableRomAotEntry &entry) {
+  for (const auto &variant : entry.variants) {
+    const bool complete = m68k_operation_has_complete_c_emission(variant.operation) ||
+                          immutable_rom_aot_routed_only_emission_is_complete(variant.operation);
+    if (!complete || !m68k_retirement_cycle_expression(variant.operation)) return false;
+  }
+  return true;
 }
 
 // SEG-153-T044: the body of one exact encoding of an immutable-ROM AOT entry (locals, lowering, unrepresented-exact-PC handling and the
@@ -2430,7 +2441,7 @@ std::string emit_immutable_rom_aot_body(const FrontendAnalysis::ImmutableRomAotE
          << ", 0U, UINT32_C(0), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ)";
     return stop.str();
   };
-  if (!entry.execution_alias || entry.variants.empty()) {
+  if (!entry.execution_alias || entry.variants.empty() || !immutable_rom_aot_variants_emittable(entry)) {
     if (entry.execution_alias) out << "  if (" << byte_match_condition(nullptr, true) << ") return " << guard_stop() << ";\n";
     auto core = emit_immutable_rom_aot_core(entry, runtime_return_targets, unrepresented_exact_pcs, indirect_candidate_targets,
                                             use_shared_compiled_entry_lookup, factoring);
