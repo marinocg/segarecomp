@@ -437,7 +437,7 @@ struct FrontendAnalysis { M68kFrontendProfile profile{M68kFrontendProfile::direc
     // and `operation` above are the primary (copied) encoding. The run-time guard admits exactly the primary and these alternates and
     // refuses every other live value; nothing in RAM is decoded at run time. Empty for every non-variant entry (all existing output unchanged).
     struct Variant { M68kDecodedInstruction decoded; M68kIrOperation operation; };
-    std::vector<Variant> variants;
+    std::vector<Variant> variants{};
   };
   // Independent executable identities. Provenance lives in `decoded` and
   // `operation`; `source_mapping` preserves the unique immutable byte owner.
