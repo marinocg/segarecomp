@@ -94,7 +94,7 @@ int main(void) {
   assert(t.kind == GENESIS_CONTINUE_AT_PC && t.next_pc == UINT32_C(0x00000410));
   assert(r.scheduler.master_ticks - before.scheduler.master_ticks == ticks);
   /* M: a runtime base that is not the proven one: the target is not an admitted candidate, so the typed stop with nothing committed. */
-  const uint32_t other[] = {@BASE@U + 2U, @BASE@U + 0x100U, 0U, UINT32_C(0x00FF0000), UINT32_C(0xFFFFFFFF)};
+  const uint32_t other[] = {@OTHERS@};
   for (unsigned i = 0; i < sizeof other / sizeof other[0]; ++i) {
     r = fresh(SITE, other[i]); before = r;
     t = genesis_bridge_dispatch(&r);
@@ -113,8 +113,14 @@ int main(void) {
 '''
 
 
-def render(base_value, is_call, ref):
-    out = HARNESS
+# Run-time bases that are not admitted. The Tier-1 candidate list is exact; the Tier-2 guard asks the compiled-entry authority (an immutable-ROM AOT
+# image owns more than the statically called entries), so its refusals are RAM, wrapped, or unmapped effective addresses.
+TIER1_OTHERS = "@BASE@U + 2U, @BASE@U + 0x100U, 0U, UINT32_C(0x00FF0000), UINT32_C(0xFFFFFFFF)"
+TIER2_OTHERS = "UINT32_C(0x00FF0000) - 0x10U, UINT32_C(0xFFFFFFFF), UINT32_C(0x00FFFC10), UINT32_C(0x01000400), UINT32_C(0x7FFF0400), UINT32_C(0x00200000)"
+
+
+def render(base_value, is_call, ref, others=TIER1_OTHERS):
+    out = HARNESS.replace("@OTHERS@", others)
     for key, value in {"@BASE@": f"0x{base_value:08X}", "@IS_CALL@": "1" if is_call else "0", "@REF@": f"0x{ref:X}"}.items():
         out = out.replace(key, value)
     return out
@@ -156,6 +162,36 @@ def main():
             # R/M: run-time semantics, timing and the base-mismatch refusal through the generated program.
             ran = run_generated(root, compiler, work, "run_" + name, first.stdout, render(base_value, is_call, ref))
             assert ran.returncode == 0, (name, ran.stdout, ran.stderr)
+
+        # T2: no static proof (the base is loaded from RAM): the Tier-2 fact and the compiled-entry membership guard decide at run time. The admitted base
+        # reaches the callee exactly as the proven form does (continuation, identical timing, JMP pushes nothing); any other effective address, including a
+        # 32-bit sum that wraps past the 24-bit bus, stops typed before any effect.
+        tier2 = {
+            "jsr_runtime_base": ([0x2A78, 0xFF00, 0x4EAD, 0x0010] + FRONTIER, CALLEE_CODE, 0x0400, True, REF_CALL),
+            "jsr_runtime_negative": ([0x2A78, 0xFF00, 0x4EAD, 0xFF10] + FRONTIER, CALLEE_CODE, 0x0500, True, REF_CALL),
+            "jmp_runtime_base": ([0x2A78, 0xFF00, 0x4EED, 0x0010], JMP_CALLEE_CODE, 0x0400, False, REF_JMP),
+        }
+        for name, (code, callee, base_value, is_call, ref) in tier2.items():
+            out = emit(cli, work, name, rom(code, callee))
+            assert out.returncode == 0 and not out.stdout.startswith("/* translation rejected"), (name, out.stderr[:200])
+            assert candidates(out.stdout, site) == [], name
+            assert "runtime->a[5] + (int32_t)(int16_t)" in out.stdout and "GENESIS_DIAG_TIER2_COMPUTED_TARGET_NOT_EMITTED" in out.stdout, name
+            ran = run_generated(root, compiler, work, "run_t2_" + name, out.stdout, render(base_value, is_call, ref, TIER2_OTHERS))
+            assert ran.returncode == 0, (name, ran.stdout, ran.stderr)
+
+        # B: a proven base whose sum leaves the 24-bit space (wrap or underflow) is never a candidate; the site stays fail-closed.
+        bounds = {
+            "wrap_above": [0x2A7C, 0x00FF, 0xFC10, 0x4EAD, 0x0800] + FRONTIER,     # MOVEA.L #$00FFFC10,A5 ; JSR ($0800,A5): sum $01000410
+            "underflow": [0x2A7C, 0x0000, 0x0010, 0x4EAD, 0xFF00] + FRONTIER,     # MOVEA.L #$10,A5 ; JSR (-$100,A5): sum -$F0
+        }
+        for name, code in bounds.items():
+            out = emit(cli, work, "bound_" + name, rom(code))
+            assert out.returncode == 0 and not out.stdout.startswith("/* translation rejected"), (name, out.stderr[:200])
+            assert all(candidates(out.stdout, a) == [] for a in range(0x200, 0x220, 2)), name
+
+        # A7: the stack pointer is excluded from the finite-An proof and from the Tier-2 shape; generation is refused (fail-closed), nothing lowered.
+        out = emit(cli, work, "a7", rom([0x4EAF, 0x0010] + FRONTIER))
+        assert out.returncode != 0 and "rejected" in out.stderr + out.stdout and "runtime->a[7] + (int32_t)(int16_t)" not in out.stdout
 
         # N: no candidate (the finite-base proof is refused); the Tier-2 frontier remains.
         negatives = {
