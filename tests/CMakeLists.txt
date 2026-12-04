@@ -1942,6 +1942,11 @@ add_test(NAME genesis_static_ram_jmp_thunk_generated_test COMMAND ${Python3_EXEC
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST genesis_static_ram_jmp_thunk_generated_test APPEND PROPERTY LABELS full fast)
 set_property(TEST genesis_static_ram_jmp_thunk_generated_test PROPERTY TIMEOUT 600)
+# SEG-153-T043 (ADR 0338): counted-constructor recognition extending the ADR 0271 static producer.
+add_test(NAME genesis_static_ram_jmp_thunk_constructor_generated_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genesis_static_ram_jmp_thunk_constructor_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST genesis_static_ram_jmp_thunk_constructor_generated_test APPEND PROPERTY LABELS full fast)
+set_property(TEST genesis_static_ram_jmp_thunk_constructor_generated_test PROPERTY TIMEOUT 600)
 add_test(NAME m68k_ram_jmp_live_operand_musashi_differential_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_ram_jmp_live_operand_musashi_differential_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER})
 set_property(TEST m68k_ram_jmp_live_operand_musashi_differential_test APPEND PROPERTY LABELS full)
