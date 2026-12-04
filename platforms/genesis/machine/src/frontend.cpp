@@ -6342,7 +6342,154 @@ constexpr std::uint16_t genesis_jmp_absolute_long_opcode = 0x4EF9U;
 constexpr std::uint32_t genesis_ram_jmp_long_length = 6U;
 
 // The candidate execution addresses: immutable interrupt-vector targets in work RAM that carry a statically evidenced `JMP (xxx).L`.
-std::vector<Address> genesis_static_ram_jmp_thunk_candidates(const FrontendAnalysis &analysis) {
+// SEG-153-T043 (ADR 0338 production constraints): the counted-constructor extension of the ADR 0271 static producer. Positive evidence only.
+// A work-RAM `JMP (xxx).L` thunk TABLE is built by one reachable, closed loop shape in the cartridge's own discovered instructions:
+//   LEA  <const>, As      ; the immutable table (absolute or PC-relative constant)
+//   LEA  <const>, Ad      ; the work-RAM destination (absolute constant)
+//   MOVE.W (As)+, Dc      ; the loop count (an immutable word); the table words follow
+//   L: MOVE.W #$4EF9,(Ad)+ ; MOVEQ #0,Dt ; MOVE.W (As)+,Dt ; MOVE.L Dt,(Ad)+ ; DBRA Dc,L
+// Each iteration constructs one six-byte slot (opcode word, then a zero-extended operand taken from the table). This function admits
+// only the OPCODE word evidence: the operand stays live exactly as in ADR 0271 (a slot rewritten later needs no writer model), and the
+// run-time whole-opcode-word guard stays authoritative. It is a recognizer of ONE closed shape over already-discovered instructions,
+// not an evaluator and not a scan: its work is bounded by the discovered instruction count and by `genesis_thunk_constructor_max_slots`.
+// Anything else (a different loop shape, a non-constant register, an extra instruction in the prologue, a destination outside work RAM,
+// an odd destination, a count that would run past the work RAM or the table past the image) yields nothing.
+constexpr std::uint32_t genesis_thunk_constructor_max_slots = 256U;
+
+std::optional<std::uint32_t> genesis_constant_address_of_lea(const M68kIrOperation &operation, std::uint8_t &destination_register) {
+  if (operation.kind != M68kIrKind::load_effective_address || operation.destination_ea.mode != M68kEaMode::address_register) return std::nullopt;
+  destination_register = operation.destination_ea.reg;
+  const auto &ea = operation.source_ea;
+  if (ea.mode == M68kEaMode::absolute_word || ea.mode == M68kEaMode::absolute_long) return ea.absolute_address & UINT32_C(0x00FFFFFF);
+  if (ea.mode == M68kEaMode::pc_disp16) return (ea.pc_base_address + static_cast<std::uint32_t>(static_cast<std::int32_t>(ea.displacement))) & UINT32_C(0x00FFFFFF);
+  return std::nullopt;
+}
+
+std::optional<std::uint16_t> genesis_immutable_rom_word(const FrontendProgram &program, std::uint32_t address) {
+  const auto owners = claims(program.mapping_claims, address);
+  if (owners.size() != 1U || owners.front()->name != "raw_cartridge_rom" || !structurally_valid_mapping_claim(*owners.front()) || (address & 1U) != 0U)
+    return std::nullopt;
+  const auto &claim = *owners.front();
+  if (static_cast<std::uint64_t>(address) + 2U > claim.target_end.value) return std::nullopt;
+  const std::uint64_t image_offset = claim.image_begin.value + (static_cast<std::uint64_t>(address) - claim.target_begin.value);
+  if (image_offset + 2U > claim.image_end.value || image_offset + 2U > program.image.bytes.size()) return std::nullopt;
+  return static_cast<std::uint16_t>((static_cast<std::uint16_t>(program.image.bytes[image_offset]) << 8U) | program.image.bytes[image_offset + 1U]);
+}
+
+std::vector<Address> genesis_static_ram_jmp_thunk_constructor_slots(const FrontendProgram &program, const FrontendAnalysis &analysis) {
+  std::map<Address, const M68kIrOperation *> by_address;
+  std::set<Address> ambiguous;
+  for (const auto &operation : analysis.ir) {
+    const Address at = operation.provenance.source.address.value;
+    if (!by_address.emplace(at, &operation).second) ambiguous.insert(at);   // two different lifts at one address: never evidence
+  }
+  const auto at = [&](Address address) -> const M68kIrOperation * {
+    const auto found = by_address.find(address);
+    return found == by_address.end() || ambiguous.contains(address) ? nullptr : found->second;
+  };
+  const auto next = [&](const M68kIrOperation &operation) { return operation.provenance.source.address.value + static_cast<Address>(operation.provenance.length.value); };
+  // Small locally derived indexes, built once per call (O(n log n) in the discovered operations): the operation ending at an address (the
+  // predecessor), the direct control-transfer targets, and the absolute-destination writes. Nothing here is a general analysis framework.
+  std::map<Address, const M68kIrOperation *> by_end;
+  std::set<Address> ambiguous_end;
+  std::vector<std::pair<Address, const M68kIrOperation *>> direct_targets;      // (target, the transferring operation), sorted
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> absolute_writes;         // (work-RAM offset, extent in bytes), sorted
+  for (const auto &operation : analysis.ir) {
+    const Address end = next(operation);
+    if (!by_end.emplace(end, &operation).second) ambiguous_end.insert(end);
+    if (operation.kind == M68kIrKind::general_branch || operation.kind == M68kIrKind::bsr_call || operation.kind == M68kIrKind::dbcc_loop)
+      direct_targets.emplace_back(m68k_branch_target(operation.provenance.source.address.value, static_cast<std::int32_t>(static_cast<std::int16_t>(operation.source_ea.immediate_value))), &operation);
+    else if ((operation.kind == M68kIrKind::jump_general || operation.kind == M68kIrKind::call_general) &&
+             (operation.source_ea.mode == M68kEaMode::absolute_word || operation.source_ea.mode == M68kEaMode::absolute_long))
+      direct_targets.emplace_back(operation.source_ea.absolute_address & UINT32_C(0x00FFFFFF), &operation);
+    if (const auto offset = genesis_absolute_destination_offset(operation.destination_ea)) absolute_writes.emplace_back(*offset, genesis_write_extent(operation));
+  }
+  std::sort(direct_targets.begin(), direct_targets.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
+  std::sort(absolute_writes.begin(), absolute_writes.end());
+  const auto predecessor = [&](Address address) -> const M68kIrOperation * {
+    const auto found = by_end.find(address);
+    if (found == by_end.end() || ambiguous_end.contains(address) || ambiguous.contains(found->second->provenance.source.address.value)) return nullptr;
+    return found->second;
+  };
+  std::set<Address> slots;
+  for (const auto &store : analysis.ir) {
+    if (store.kind != M68kIrKind::write_move || store.size != M68kMemoryAccessWidth::word || store.source_ea.mode != M68kEaMode::immediate ||
+        (store.source_ea.immediate_value & 0xFFFFU) != genesis_jmp_absolute_long_opcode || store.destination_ea.mode != M68kEaMode::address_postinc)
+      continue;
+    const Address loop = store.provenance.source.address.value;
+    if (ambiguous.contains(loop)) continue;
+    const std::uint8_t dest_reg = store.destination_ea.reg;
+    // The closed loop body.
+    const auto *i1 = at(next(store));
+    if (i1 == nullptr || i1->kind != M68kIrKind::write_moveq || i1->operand != 0) continue;
+    const auto *i2 = i1 == nullptr ? nullptr : at(next(*i1));
+    if (i2 == nullptr || i2->kind != M68kIrKind::write_move || i2->size != M68kMemoryAccessWidth::word || i2->source_ea.mode != M68kEaMode::address_postinc ||
+        i2->destination_ea.mode != M68kEaMode::data_register || i2->destination_ea.reg != static_cast<std::uint8_t>(i1->destination))
+      continue;
+    const std::uint8_t source_reg = i2->source_ea.reg;
+    const auto *i3 = at(next(*i2));
+    if (i3 == nullptr || i3->kind != M68kIrKind::write_move || i3->size != M68kMemoryAccessWidth::long_word || i3->source_ea.mode != M68kEaMode::data_register ||
+        i3->source_ea.reg != static_cast<std::uint8_t>(i1->destination) || i3->destination_ea.mode != M68kEaMode::address_postinc || i3->destination_ea.reg != dest_reg)
+      continue;
+    const auto *i4 = at(next(*i3));
+    if (i4 == nullptr || i4->kind != M68kIrKind::dbcc_loop || i4->condition != M68kCondition::never || i4->destination_ea.mode != M68kEaMode::data_register ||
+        m68k_branch_target(i4->provenance.source.address.value, static_cast<std::int32_t>(static_cast<std::int16_t>(i4->source_ea.immediate_value))) != loop)
+      continue;
+    const std::uint8_t count_reg = i4->destination_ea.reg;
+    if (source_reg == dest_reg || count_reg == static_cast<std::uint8_t>(i1->destination)) continue;
+    // The closed prologue: exactly the three instructions contiguous before the loop, the count load last. Walk back from the loop head.
+    const M68kIrOperation *count_load = predecessor(loop);
+    if (count_load == nullptr || count_load->kind != M68kIrKind::write_move || count_load->size != M68kMemoryAccessWidth::word ||
+        count_load->source_ea.mode != M68kEaMode::address_postinc || count_load->source_ea.reg != source_reg ||
+        count_load->destination_ea.mode != M68kEaMode::data_register || count_load->destination_ea.reg != count_reg)
+      continue;
+    const M68kIrOperation *middle = predecessor(count_load->provenance.source.address.value);
+    if (middle == nullptr) continue;
+    const M68kIrOperation *first = predecessor(middle->provenance.source.address.value);
+    if (first == nullptr) continue;
+    std::uint8_t reg_a = 0U, reg_b = 0U;
+    const auto value_a = genesis_constant_address_of_lea(*first, reg_a);
+    const auto value_b = genesis_constant_address_of_lea(*middle, reg_b);
+    if (!value_a || !value_b || reg_a == reg_b) continue;
+    std::uint32_t table = 0U, destination = 0U;
+    if (reg_a == source_reg && reg_b == dest_reg) { table = *value_a; destination = *value_b; }
+    else if (reg_a == dest_reg && reg_b == source_reg) { table = *value_b; destination = *value_a; }
+    else continue;
+    // No other direct control transfer may enter the prologue or the loop body except the loop's own back edge (the sequence is entered by falling through).
+    bool foreign_entry = false;
+    const Address region_begin = first->provenance.source.address.value, region_end = next(*i4);
+    for (auto target = std::upper_bound(direct_targets.begin(), direct_targets.end(), region_begin, [](Address value, const auto &entry) { return value < entry.first; });
+         target != direct_targets.end() && target->first < region_end; ++target)
+      if (target->second != i4) foreign_entry = true;                     // anything but the loop's own back edge
+    if (foreign_entry) continue;
+    // Constants and bounds. The count word is an immutable ROM word read at the table address; the table words follow it.
+    if (destination < UINT32_C(0x00E00000) || (destination & 1U) != 0U) continue;
+    const std::uint32_t base = UINT32_C(0x00FF0000) | (destination & UINT32_C(0xFFFF));
+    const auto count_word = genesis_immutable_rom_word(program, table);
+    if (!count_word) continue;
+    const std::uint32_t entries = static_cast<std::uint32_t>(*count_word) + 1U;     // DBRA runs count+1 iterations
+    if (entries == 0U || entries > genesis_thunk_constructor_max_slots) continue;
+    if (static_cast<std::uint64_t>(base) + static_cast<std::uint64_t>(entries) * genesis_ram_jmp_long_length > genesis_alias_work_ram_end) continue;
+    bool table_in_image = true;
+    for (std::uint32_t word = 1U; word <= entries && table_in_image; ++word) table_in_image = genesis_immutable_rom_word(program, table + 2U * word).has_value();
+    if (!table_in_image) continue;
+    for (std::uint32_t slot = 0U; slot < entries; ++slot) slots.insert(base + slot * genesis_ram_jmp_long_length);
+  }
+  // A slot whose opcode word is named by any other reachable absolute-destination operation is ambiguous (the ADR 0271 conflict rule); its operand is never examined.
+  std::vector<Address> result;
+  for (const Address slot : slots) {
+    const std::uint32_t offset = slot & UINT32_C(0xFFFF);
+    bool conflict = false;
+    // Writes are sorted by offset and no write extends past 64 bytes (MOVEM, 16 registers of 4 bytes): only offsets in [slot - 63, slot + 2) can overlap.
+    for (auto write = std::lower_bound(absolute_writes.begin(), absolute_writes.end(), std::make_pair(offset >= 63U ? offset - 63U : 0U, std::uint32_t{0}));
+         write != absolute_writes.end() && write->first < offset + 2U; ++write)
+      if (genesis_ranges_overlap(write->first, write->second, offset, 2U)) { conflict = true; break; }
+    if (!conflict) result.push_back(slot);
+  }
+  return result;
+}
+
+std::vector<Address> genesis_static_ram_jmp_thunk_candidates(const FrontendProgram &program, const FrontendAnalysis &analysis) {
   std::set<Address> roots;
   if (analysis.irq6_vector_in_work_ram) roots.insert(analysis.irq6_vector_ram_entry);
   if (analysis.hint_vector_in_work_ram) roots.insert(analysis.hint_vector_ram_entry);
@@ -6370,12 +6517,90 @@ std::vector<Address> genesis_static_ram_jmp_thunk_candidates(const FrontendAnaly
     }
     if (opcode_store && operand_store && !conflict) result.push_back(root);
   }
+  for (const Address slot : genesis_static_ram_jmp_thunk_constructor_slots(program, analysis))
+    if (std::find(result.begin(), result.end(), slot) == result.end()) result.push_back(slot);
+  std::sort(result.begin(), result.end());
   return result;
 }
 
 }  // namespace
 
 namespace {
+
+// SEG-153-T044: syntactic proof and admission of a FINITE set of alternate encodings of one instruction word inside an immutable-copy alias.
+// Evidence (positive only): constant `MOVE.W #imm,(xxx)` operations of the alias' own decoded instructions whose absolute destination is the
+// first word of another instruction of the same alias. Each alternate must decode (the one existing decoder, build time) to an instruction of
+// the SAME length whose extension words are unchanged, lift and pass the same immutable-ROM AOT safety predicate as the primary, and neither the
+// primary nor any alternate may transfer control (so successors, terminators and the block partition are unchanged). Bounded: at most
+// `genesis_alias_variant_max_alternates` alternates per address and `genesis_alias_variant_max_addresses` varying addresses per alias; an address
+// that exceeds a bound or fails any check keeps its ordinary single-encoding entry (never partially admitted). The run-time guard remains the authority:
+// it compares the live bytes with the exact admitted encodings and refuses every other value. The store evidence is never a proof that no other
+// writer exists and never an ordering proof.
+constexpr std::size_t genesis_alias_variant_max_alternates = 3U;
+constexpr std::size_t genesis_alias_variant_max_addresses = 8U;
+
+bool genesis_operation_only_advances(const M68kIrOperation &operation) {
+  const auto effect = m68k_operation_effect(operation);
+  return effect.pc == M68kPcEffectKind::advance && effect.stack == M68kStackEffectKind::none;
+}
+
+void populate_alias_instruction_variants(std::map<Address, FrontendAnalysis::ImmutableRomAotEntry> &entries,
+                                         std::span<const std::uint8_t> claim_bytes, std::uint32_t source_offset,
+                                         std::uint32_t execution_base, std::uint32_t alias_length, const MappingClaim &claim,
+                                         std::uint32_t source_base, bool return_target_authority_available) {
+  (void)claim; (void)source_base;
+  std::map<std::uint32_t, std::set<std::uint16_t>> stored;   // varying execution address -> immediate words stored by code of this alias
+  for (std::uint32_t offset = 0U; offset < alias_length; offset += 2U) {
+    const auto found = entries.find(execution_base + offset);
+    if (found == entries.end() || !found->second.execution_alias || found->second.ram_jmp_live_operand) continue;
+    const auto &operation = found->second.operation;
+    if (operation.kind != M68kIrKind::write_move || operation.size != M68kMemoryAccessWidth::word || operation.source_ea.mode != M68kEaMode::immediate) continue;
+    const auto destination = genesis_absolute_destination_offset(operation.destination_ea);
+    if (!destination) continue;
+    const std::uint32_t target = UINT32_C(0x00FF0000) | *destination;
+    if (target < execution_base || target + 2U > execution_base + alias_length || (target & 1U) != 0U) continue;
+    stored[target].insert(static_cast<std::uint16_t>(operation.source_ea.immediate_value & 0xFFFFU));
+  }
+  // Deterministic order (ascending address). Cheap structural bounds are applied BEFORE any decode or lift: an over-limit candidate set
+  // never costs a decode, and processing stops as soon as the per-alias address bound is reached (later candidates keep their ordinary entry).
+  constexpr std::size_t max_window = 12U;                       // the longest M68K instruction is 10 bytes; a fixed scratch window, no buffer copy
+  std::size_t admitted_addresses = 0U;
+  for (const auto &[target, immediates] : stored) {
+    if (admitted_addresses >= genesis_alias_variant_max_addresses) break;
+    const auto primary = entries.find(target);
+    if (primary == entries.end() || !primary->second.execution_alias || primary->second.ram_jmp_live_operand || primary->second.decoded.raw_bytes.size() < 2U) continue;
+    const auto &decoded_primary = primary->second.decoded;
+    const std::size_t length = decoded_primary.raw_bytes.size();
+    const std::uint16_t primary_word = static_cast<std::uint16_t>((decoded_primary.raw_bytes[0] << 8U) | decoded_primary.raw_bytes[1]);
+    const std::size_t distinct_alternates = immediates.size() - (immediates.contains(primary_word) ? 1U : 0U);
+    if (distinct_alternates == 0U || distinct_alternates > genesis_alias_variant_max_alternates) continue;   // over the bound: nothing is decoded
+    if (!genesis_operation_only_advances(primary->second.operation)) continue;
+    const std::uint64_t local = static_cast<std::uint64_t>(source_offset) + (target - execution_base);
+    if (local + length > claim_bytes.size() || length > max_window) continue;
+    std::vector<FrontendAnalysis::ImmutableRomAotEntry::Variant> alternates;
+    bool eligible = true;
+    for (const std::uint16_t immediate : immediates) {
+      if (immediate == primary_word) continue;                                  // the copied encoding is the primary
+      std::array<std::uint8_t, max_window> window{};                           // the instruction's own bytes with only the primary word replaced
+      std::copy_n(claim_bytes.begin() + static_cast<std::ptrdiff_t>(local), std::min<std::size_t>(max_window, claim_bytes.size() - local), window.begin());
+      window[0] = static_cast<std::uint8_t>(immediate >> 8U);
+      window[1] = static_cast<std::uint8_t>(immediate);
+      DecodeSource source{CpuVariant::mc68000, {TargetAddressSpace::m68k_program, target}, MoveqImageOffset{0U}};
+      auto decoded_result = decode_m68k_instruction(std::span<const std::uint8_t>(window), source, M68kDecodeProfile::general_startup);
+      auto *decoded = std::get_if<M68kDecodedInstruction>(&decoded_result);
+      // The same length and the same extension words: only the primary word varies.
+      if (decoded == nullptr || decoded->provenance.length.value != length || decoded->raw_bytes.size() != length ||
+          !std::equal(decoded->raw_bytes.begin() + 2, decoded->raw_bytes.end(), decoded_primary.raw_bytes.begin() + 2)) { eligible = false; break; }
+      decoded->provenance.source.image_offset = decoded_primary.provenance.source.image_offset;   // provenance stays that of the primary's source span
+      auto operation = lift_m68k_instruction(*decoded);
+      if (!m68k_operation_is_immutable_rom_aot_safe(operation, return_target_authority_available) || !genesis_operation_only_advances(operation)) { eligible = false; break; }
+      alternates.push_back({*decoded, std::move(operation)});
+    }
+    if (!eligible || alternates.empty()) continue;                            // any failed requirement keeps the single-encoding entry
+    primary->second.variants = std::move(alternates);
+    ++admitted_addresses;
+  }
+}
 
 bool populate_immutable_rom_aot_entries(const FrontendProgram &program,
                                         FrontendAnalysis &analysis) {
@@ -6492,12 +6717,15 @@ bool populate_immutable_rom_aot_entries(const FrontendProgram &program,
              !same_ir(found->second.operation, candidate.operation)))
           return false;
       }
+      // SEG-153-T044: finite instruction-word variants of this alias (see ImmutableRomAotEntry::Variant).
+      populate_alias_instruction_variants(entries, claim_bytes, image.source->offset, execution_base, alias_length, claim, source_base,
+                                          return_target_authority_available);
     }
   }
   // ADR 0271: statically established work-RAM `JMP (xxx).L` thunks with a live operand. The CPU-owned decoder verifies the exact form
   // from a representative window (zero operand); the entry guards only the opcode word at run time. An address that an existing
   // identity (alias or other entry) already overlaps acquires no static entry, so no existing authority is replaced or duplicated.
-  for (const Address execution : genesis_static_ram_jmp_thunk_candidates(analysis)) {
+  for (const Address execution : genesis_static_ram_jmp_thunk_candidates(program, analysis)) {
     bool overlapped = false;  // exact interval test; the longest M68K instruction is 10 bytes, so no overlapping entry starts earlier than execution - 10
     for (auto other = entries.lower_bound(execution >= 10U ? execution - 10U : 0U); other != entries.end() && other->first < execution + genesis_ram_jmp_long_length; ++other)
       overlapped = overlapped || static_cast<std::uint64_t>(other->first) + other->second.decoded.provenance.length.value > execution;

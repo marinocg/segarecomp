@@ -431,6 +431,13 @@ struct FrontendAnalysis { M68kFrontendProfile profile{M68kFrontendProfile::direc
     // representative (zero) operand that is never a fixed successor, never a guard byte and never an exact-PC obligation.
     // Such an entry is also `execution_alias` (a RAM-keyed identity, mandatory for admission) but is not `materialized_ram_thunk`.
     bool ram_jmp_live_operand{false};
+    // SEG-153-T044 (ADR 0339/0340): the finite set of ALTERNATE exact encodings of THIS one instruction word of an immutable-copy alias,
+    // proven syntactically by constant `MOVE.W #imm,(xxx)` stores executed by code inside the same alias to this address. Each alternate
+    // is the same instruction span (same length, same extension words) decoded and lifted by the one existing decoder/lifter; `decoded`
+    // and `operation` above are the primary (copied) encoding. The run-time guard admits exactly the primary and these alternates and
+    // refuses every other live value; nothing in RAM is decoded at run time. Empty for every non-variant entry (all existing output unchanged).
+    struct Variant { M68kDecodedInstruction decoded; M68kIrOperation operation; };
+    std::vector<Variant> variants{};
   };
   // Independent executable identities. Provenance lives in `decoded` and
   // `operation`; `source_mapping` preserves the unique immutable byte owner.

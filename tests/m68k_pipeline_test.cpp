@@ -10432,6 +10432,61 @@ int check_immutable_copy_alias_validation() {
   return 0;
 }
 
+// SEG-153-T044 (ADR 0340): the codegen entry validator is STRICT about the consistency of an admitted variant record. A well-formed record emits both
+// encodings; a malformed one (wrong address, different length, a repeated primary word, more than the bound, a control transfer) rejects the program.
+int check_immutable_copy_alias_variant_records() {
+  using namespace segarecomp;
+  using namespace immutable_copy_alias_fixture;
+  auto program = program_with();
+  if (!apply_genesis_immutable_rom_aot(program)) return 4;
+  if (!apply_genesis_immutable_copy_alias(program, execution_base, base + source_offset, routine_length)) return 7;
+  const auto result = analyze_m68k_frontend(program);
+  const auto *partial = std::get_if<FrontendPartialProgram>(&result);
+  if (partial == nullptr) return 5;
+  const std::uint32_t nop_address = execution_base + 0x0AU;                 // the routine's NOP: a two-byte, advance-only primary
+  const auto find_nop = [&](FrontendPartialProgram &p) -> FrontendAnalysis::ImmutableRomAotEntry * {
+    for (auto &entry : p.accepted_prefix.immutable_rom_aot_entries)
+      if (entry.execution_alias && entry.decoded.provenance.source.address.value == nop_address) return &entry;
+    return nullptr;
+  };
+  const auto variant_of = [&](std::vector<std::uint8_t> bytes, std::uint32_t address) -> std::optional<FrontendAnalysis::ImmutableRomAotEntry::Variant> {
+    DecodeSource source{CpuVariant::mc68000, {TargetAddressSpace::m68k_program, address}, MoveqImageOffset{0U}};
+    auto decoded_result = decode_m68k_instruction(bytes, source, M68kDecodeProfile::general_startup);
+    auto *decoded = std::get_if<M68kDecodedInstruction>(&decoded_result);
+    if (decoded == nullptr) return std::nullopt;
+    auto operation = lift_m68k_instruction(*decoded);
+    return FrontendAnalysis::ImmutableRomAotEntry::Variant{*decoded, std::move(operation)};
+  };
+  const auto emit_with = [&](const std::vector<FrontendAnalysis::ImmutableRomAotEntry::Variant> &variants) {
+    FrontendPartialProgram copy = *partial;
+    auto *nop = find_nop(copy);
+    if (nop == nullptr) return std::string("no-nop");
+    nop->variants = variants;
+    return expand_entry_rows(emit_m68k_general_startup_runtime_c(copy));
+  };
+  const auto rejected = [](const std::string &text) { return text.starts_with("/* translation rejected"); };
+  const auto tst = variant_of({0x4AU, 0x40U}, nop_address);                    // TST.W D0
+  const auto clr = variant_of({0x42U, 0x40U}, nop_address);                    // CLR.W D0
+  const auto swap = variant_of({0x48U, 0x40U}, nop_address);                   // SWAP D0
+  const auto neg = variant_of({0x44U, 0x40U}, nop_address);                    // NEG.W D0
+  const auto bra = variant_of({0x60U, 0x04U}, nop_address);                    // BRA.S: a control transfer
+  const auto wide = variant_of({0x30U, 0x3CU, 0x12U, 0x34U}, nop_address);     // MOVE.W #$1234,D0: a four-byte instruction
+  if (!tst || !clr || !swap || !neg || !bra || !wide) return 30;
+  const auto good = emit_with({*tst});
+  if (rejected(good) || good == "no-nop" || good.find("UINT8_C(0x4A)") == std::string::npos) return 31;       // both encodings guarded and emitted
+  auto wrong_address = *tst;
+  wrong_address.decoded.provenance.source.address.value += 2U;
+  wrong_address.operation.provenance.source.address.value += 2U;
+  if (!rejected(emit_with({wrong_address}))) return 32;                        // not the same instruction address
+  if (!rejected(emit_with({*wide}))) return 33;                                // a different length
+  if (!rejected(emit_with({*bra}))) return 34;                                 // a control transfer is never advance-only
+  if (!rejected(emit_with({*tst, *tst}))) return 35;                           // a repeated word
+  if (!rejected(emit_with({*tst, *clr, *swap, *neg}))) return 36;              // more than three alternates
+  if (rejected(emit_with({*tst, *clr, *swap}))) return 37;                     // exactly the bound is accepted
+  return 0;
+}
+
+
 // SEG-021-T041 / ADR 0049: synthetic fixture for the statically-foldable PEA return authority (a manual call
 // `PEA next; BRA callee` whose callee RTS returns to the pushed address, which no JSR continuation names).
 namespace pea_static_return_fixture {
@@ -31352,6 +31407,8 @@ int main(int argc, char **argv) {
     return emit_immutable_copy_alias_source(false);
   if (argc == 2 && std::string_view(argv[1]) == "--check-immutable-copy-alias-validation")
     return check_immutable_copy_alias_validation();
+  if (argc == 2 && std::string_view(argv[1]) == "--check-immutable-copy-alias-variant-records")
+    return check_immutable_copy_alias_variant_records();
   if (argc == 2 && std::string_view(argv[1]) == "--emit-general-arithmetic-memory-operand-aot")
     return emit_general_arithmetic_memory_operand_aot_source();
   if ((argc == 3 || argc == 4) && std::string_view(argv[1]) == "--emit-aot-factoring" &&
