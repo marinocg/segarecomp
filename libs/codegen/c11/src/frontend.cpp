@@ -1317,7 +1317,10 @@ std::optional<std::string> build_tier2_computed_control_function(
   // plain runtime register read/compare, not a static finite-value
   // proof with a bounded-domain restriction to honor.
   const bool is_index8 = ea.mode == M68kEaMode::address_index8;
-  if (!is_pc_index8 && !is_reg_indirect && !is_index8) return std::nullopt;
+  // SEG-153-T036 (ADR 0341): `JMP/JSR (d16,An)`: the runtime EA is the base register plus the sign-extended displacement (the same
+  // formula `m68k_emit_runtime_ea_address` computes for the shape); no Tier-1 candidate list is needed for the Tier-2 membership guard.
+  const bool is_disp16 = ea.mode == M68kEaMode::address_disp16 && ea.reg < 7U;
+  if (!is_pc_index8 && !is_reg_indirect && !is_index8 && !is_disp16) return std::nullopt;
   std::string ea_expr;
   if (is_pc_index8) {
     const auto base = static_cast<std::uint32_t>(static_cast<std::int64_t>(ea.pc_base_address) +
@@ -1340,6 +1343,8 @@ std::optional<std::string> build_tier2_computed_control_function(
       ea_build << "(int32_t)(int16_t)(uint16_t)" << index_expr;
     ea_build << " + (int32_t)(int8_t)" << static_cast<int>(ea.displacement) << ")";
     ea_expr = ea_build.str();
+  } else if (is_disp16) {
+    ea_expr = std::string("(uint32_t)(runtime->a[") + std::to_string(static_cast<unsigned>(ea.reg)) + "] + (int32_t)(int16_t)" + std::to_string(static_cast<int>(ea.displacement)) + ")";
   } else {
     ea_expr = std::string("runtime->a[") + std::to_string(static_cast<unsigned>(ea.reg)) + "]";
   }
@@ -4231,6 +4236,7 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
     const auto &block_terminal_ea = terminal_decoded_it->second->source_ea;
     const bool block_terminal_is_computed_control_ea =
         block_terminal_ea.mode == M68kEaMode::pc_index8 ||
+        block_terminal_ea.mode == M68kEaMode::address_disp16 ||   // SEG-153-T036 (ADR 0341)
         (block_terminal_ea.mode == M68kEaMode::address_indirect && block_terminal_ea.displacement == 0 &&
          block_terminal_ea.extension_words == 0U);
     if (!block_terminal_is_computed_control_ea) continue;
@@ -4952,6 +4958,7 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
     const auto &tsea = terminal_decoded->source_ea;
     const bool terminal_is_computed_control_ea =
         tsea.mode == M68kEaMode::pc_index8 ||
+        tsea.mode == M68kEaMode::address_disp16 ||               // SEG-153-T036 (ADR 0341): a Tier-1 proven d16(An) terminal
         (tsea.mode == M68kEaMode::address_indirect && tsea.displacement == 0 && tsea.extension_words == 0U);
     const bool is_indirect_call = terminal_operation->kind == M68kIrKind::call_general &&
                                    terminal_is_computed_control_ea;

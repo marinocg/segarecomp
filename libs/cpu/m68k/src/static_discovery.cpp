@@ -1905,6 +1905,11 @@ class M68kStaticGraphWalker {
         // finite An code-address set.
         if (ea.mode == M68kEaMode::address_indirect && ea.displacement == 0 && ea.extension_words == 0U)
           return process_indirect_control_an(addr, decoded);
+        // SEG-153-T036 (ADR 0341): `JMP (d16,An)` / `JSR (d16,An)`. The same finite-An proof (the existing lattice with its callee
+        // register-write footprints) gives the candidate set `An + sign_extend(d16)`; a site the proof cannot establish records the Tier-2
+        // fact and keeps the fail-closed frontier, exactly like the pure `(An)` form. Emission (the CPU-owned runtime EA and the membership
+        // check against the compiled-entry authority before any side effect) already exists for this shape (SEG-021-T034).
+        if (ea.mode == M68kEaMode::address_disp16) return process_indirect_control_an(addr, decoded);
         // SEG-021-T011: `JMP (d8,An,Xn)` / `JSR (d8,An,Xn)` -- the last
         // Motorola control-addressing mode this project admits for JMP/JSR
         // (`m68k_ea_jsr_jmp_control_modes`). This shape's runtime target
@@ -2390,7 +2395,8 @@ class M68kStaticGraphWalker {
   [[nodiscard]] bool compute_indirect_target_set_an(Address addr, const M68kDecodedInstruction &decoded,
                                                      M68kIndirectTargetEaSet &out) const {
     const auto &ea = decoded.source_ea;
-    if (ea.mode != M68kEaMode::address_indirect || ea.displacement != 0 || ea.extension_words != 0U) return false;
+    const bool disp16 = ea.mode == M68kEaMode::address_disp16;     // SEG-153-T036: the base register plus the signed 16-bit displacement
+    if (!disp16 && (ea.mode != M68kEaMode::address_indirect || ea.displacement != 0 || ea.extension_words != 0U)) return false;
     // SEG-007-T178 correction: A7/SP is excluded from the finite-An Tier-1
     // proof (see `m68k_an_finite_proof_eligible`); `JMP (A7)` / `JSR (A7)`
     // therefore stay fail-closed here regardless of any lattice state.
@@ -2404,7 +2410,9 @@ class M68kStaticGraphWalker {
     raw_candidates.reserve(an_state.addrs.size());
     for (const auto member : an_state.addrs) {
       if ((member & UINT32_C(0xFF000000)) != 0U) return false;  // non-24-bit EA
-      raw_candidates.push_back(member);
+      // The CPU-owned effective address: the 32-bit base plus the sign-extended 16-bit displacement, taken on the 24-bit program bus.
+      raw_candidates.push_back(disp16 ? (member + static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(ea.displacement)))) & UINT32_C(0x00FFFFFF)
+                                      : member);
     }
     std::sort(raw_candidates.begin(), raw_candidates.end());
     raw_candidates.erase(std::unique(raw_candidates.begin(), raw_candidates.end()), raw_candidates.end());
