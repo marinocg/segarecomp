@@ -22,18 +22,71 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: CI scope and documentation checks
+    runs-on: ubuntu-24.04
+    outputs:
+      coverage: ${{ steps.scope.outputs.coverage }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Test the CI scope selector
+        run: python3 .github/scripts/ci_scope_test.py
+      - name: Classify the complete change
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          coverage=full
+          if [[ "$EVENT" == pull_request ]]; then
+            # The checked-out merge result must belong to this exact base and head.
+            if [[ "$(git rev-parse --verify HEAD^1 2>/dev/null)" == "$BASE" &&
+                  "$(git rev-parse --verify HEAD^2 2>/dev/null)" == "$PR_HEAD" &&
+                  -n "$BASE" && -n "$PR_HEAD" ]]; then
+              coverage=$(python3 .github/scripts/ci_scope.py "$BASE")
+            fi
+          elif [[ "$EVENT" == push && "$GITHUB_REF" == refs/heads/main &&
+                  "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            # On a multi-commit push the old tip can be outside the shallow checkout.
+            if git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE"; then
+              coverage=$(python3 .github/scripts/ci_scope.py "$BASE")
+            fi
+          fi
+          if [[ "$coverage" != documentation ]]; then coverage=full; fi
+          echo "coverage=$coverage" >> "$GITHUB_OUTPUT"
+          echo "Validation scope: $coverage"
+      - name: Validate documentation and policy
+        if: steps.scope.outputs.coverage == 'documentation'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PYTHONUTF8: '1'
+        shell: bash
+        run: |
+          python3 tests/restricted_files_test.py
+          python3 tests/product_truth_test.py
+          python3 tests/api_stability_test.py "$PWD"
+          if [[ "$EVENT" == pull_request ]]; then
+            python3 tools/check_api_stability.py --base "$BASE"
+          fi
+
   build-test:
     # Save Actions quota: draft PRs do not run the matrix (pushes to main always do).
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: scope
+    if: needs.scope.outputs.coverage == 'full'
     # Wall-clock: every job builds once and runs one deterministic, cost-balanced selection of the hermetic tests' shards (`shard-N` CTest
     # labels, tests/ci_shards.cmake): job `j/J` of a host runs the shards j, j+J, j+2J, ... of the 36. A stride (not a consecutive range) because
     # the cost balance fills the lowest-numbered shards with the heaviest tests first. The union of the shards is the `full` tier (which
     # contains `fast`); the guard test `ci_shard_guard_test` (in `fast` and `full`) fails if a test has no shard, a shard is over budget, or a
     # host's jobs below do not cover the 36 shards exactly once.
-    # Job count per host is chosen against two hosted-runner limits that a measured run exposed: a free-plan account runs at most 20 jobs at
-    # once (the 21st waits for a free runner) and at most 5 of them on macOS, so a run is sized to fit: 6 Linux + 5 Windows + 4 macOS shard jobs
-    # and 4 viewer jobs = 19, leaving one slot; a pull request that also triggers packaging (3 more jobs) queues the surplus briefly. Sized by replaying the
-    # measured per-test durations of five complete runs through a 20-slot scheduler: 21+ jobs cost ~5 min, 19 cost ~0.2 min more than 20 but queue less.
+    # Four macOS shard jobs leave the fifth macOS slot for the viewer. The total
+    # also includes seven viewer jobs and the Linux hardening jobs, so some jobs
+    # can queue on accounts with a 20-job concurrency limit.
     name: ${{ matrix.name }} job ${{ matrix.job }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -117,13 +170,14 @@ jobs:
 
   sdl3-viewer:
     # Save Actions quota: draft PRs do not run the matrix (pushes to main always do).
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: scope
+    if: needs.scope.outputs.coverage == 'full'
     # The optional SDL3 presenter must configure and build on every host; SDL3 is
     # provisioned through vcpkg (preinstalled on hosted runners), never vendored.
     # The viewer/launcher suites were the longest single job on Linux (~19 min: the four GUI journeys alone are ~8 min each under contention).
     # Linux therefore runs them in two parts: `gui` is those four tests, `rest` is the same selection minus them (ctest -E), so the union is
     # exactly the original selection and a mistyped `gui` name can only run extra tests, never drop one. Windows (~17 min) and macOS (~13 min)
-    # stay one job each: the run is sized to the 20 concurrent jobs (5 on macOS) of a free-plan account, see build-test.
+    # stay one job each. See build-test for the macOS slot budget.
     name: SDL3 viewer (${{ matrix.name }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -178,27 +232,38 @@ jobs:
           pinned || choco install llvm --version=22.1.8 -y --no-progress --force
           "/c/Program Files/LLVM/bin/clang.exe" --version | head -1
           pinned || { echo "LLVM 22.1 is not installed"; exit 1; }
+      - name: Identify the vcpkg toolchain
+        id: vcpkg
+        shell: bash
+        run: |
+          root="$VCPKG_INSTALLATION_ROOT"
+          identity=$( { git -C "$root" rev-parse --verify HEAD 2>/dev/null || "$root/vcpkg" version; } | git hash-object --stdin )
+          spec=sdl3
+          if [[ "$RUNNER_OS" == Linux ]]; then spec='sdl3[core,dbus,ibus,wayland,x11]'; fi
+          echo "spec=$spec" >> "$GITHUB_OUTPUT"
+          echo "identity=$identity-${ImageVersion:-unknown}-$(printf '%s' "$spec" | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
       - name: Cache vcpkg downloads and binaries
         uses: actions/cache@v4
         with:
           path: |
             ${{ runner.temp }}/vcpkg-binary-cache
-            ${{ runner.os == 'Windows' && 'C:/vcpkg/downloads' || '/usr/local/share/vcpkg/downloads' }}
-          key: vcpkg-sdl3-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml', '.github/scripts/vcpkg_gnu_mirror.sh') }}
-          restore-keys: vcpkg-sdl3-${{ runner.os }}-
+            ${{ runner.temp }}/vcpkg-downloads
+          # vcpkg still verifies source hashes and checks the package ABI on restore.
+          key: vcpkg-sdl3-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.vcpkg.outputs.identity }}
       - name: Install SDL3 (macOS/Linux/Windows via vcpkg)
         shell: bash
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-binary-cache
+          VCPKG_DOWNLOADS: ${{ runner.temp }}/vcpkg-downloads
+          SDL3_VCPKG_SPEC: ${{ steps.vcpkg.outputs.spec }}
           # GNU hosts (ftp.gnu.org / ftpmirror.gnu.org) are occasionally unreachable; try other mirrors first.
           # vcpkg still verifies every SHA-512 and falls back to the original URL.
           X_VCPKG_ASSET_SOURCES: "x-script,bash ${{ github.workspace }}/.github/scripts/vcpkg_gnu_mirror.sh {url} {dst}"
         run: |
-          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          spec=sdl3
-          # Linux: the feature set every earlier run was validated with. Listing `core` turns the port's default features off. Without this, port version 3.4.20#1 (hosted image 20261129) added alsa, liburing, pipewire, pulseaudio and udev by default; the programs the tests link statically do not carry those libraries, so every generated-program link failed.
-          if [ "$RUNNER_OS" = "Linux" ]; then spec='sdl3[core,dbus,ibus,wayland,x11]'; fi
-          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "$spec"
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$VCPKG_DOWNLOADS"
+          # The Linux spec lists core to disable defaults. The generated static
+          # programs do not link the additional Linux dependencies in the defaults.
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "$SDL3_VCPKG_SPEC"
       - name: Configure with the SDL3 viewer
         shell: bash
         run: |
@@ -274,7 +339,8 @@ jobs:
   luau-sanitizers:
     # SEG-137-T002/T004 (ADR 0294/0295): the Luau host (restricted VM, trusted compile step, host API, state seam, adversarial corpus) under AddressSanitizer + UndefinedBehaviorSanitizer, incl. leak detection: teardown must be leak free and the memory,
     # budget, stack and fault paths must not touch freed or invalid memory. Linux only; builds just the Luau test and the CLI the Python Luau tests drive.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: scope
+    if: needs.scope.outputs.coverage == 'full'
     name: Luau sanitizers (Linux)
     runs-on: ubuntu-24.04
     steps:
@@ -292,13 +358,11 @@ jobs:
       - name: Luau tests under the sanitizers (any sanitizer report fails the job, tests/sanitizer_gate.sh)
         run: tests/sanitizer_gate.sh "$RUNNER_TEMP/sanitizer-reports" ctest --test-dir build/luau-san -R '^(luau_host_test|luau_api_test|luau_adversarial_test|luau_phase_scheduler_test|mod_platform_conformance_tests|mod_luau_test|mod_luau_api_test|fuzz_smoke_test|input_limits_test)$' --no-tests=error --output-on-failure
 
-  hardening:
-    # SEG-144-T002/T004. Two bounded checks in one job, to stay inside the 20 concurrent jobs of a free-plan account:
-    # (1) the guest determinism / replay / save-state / rewind suite (CTest label `mod-determinism`, docs/testing/mod-determinism.md) three times in a row; every test of the label must run, and one
-    #     failure of one repetition fails the job. Nothing is retried.
-    # (2) coverage-guided fuzzing of every reader of untrusted mod input with ASan + UBSan (docs/testing/input-security.md): synthetic seeds generated by the build, 60 s per target.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    name: Mod determinism and input fuzzing (Linux)
+  determinism:
+    # Preserve the three consecutive executions per test and the no-skip check.
+    needs: scope
+    if: needs.scope.outputs.coverage == 'full'
+    name: Mod determinism (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -325,16 +389,28 @@ jobs:
       - name: API version log is append-only
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_REF" && python3 tools/check_api_stability.py --base FETCH_HEAD
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA" && python3 tools/check_api_stability.py --base FETCH_HEAD
+  fuzz:
+    # Independent of the determinism suite. Keep all targets, time budgets,
+    # sanitizer reporting and crash artifacts on the critical path to green.
+    needs: scope
+    if: needs.scope.outputs.coverage == 'full'
+    name: Input fuzzing (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Configure with libFuzzer, ASan and UBSan
-        if: ${{ !cancelled() }}
         run: CC=clang CXX=clang++ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSEGARECOMP_FUZZ=ON -DSEGARECOMP_SANITIZE=ON -DBUILD_TESTING=ON
       - name: Build the fuzz binaries
-        if: ${{ !cancelled() }}
         run: cmake --build build/fuzz --target segarecomp_libfuzzers
       - name: Fuzz every target (bounded; any crash or sanitizer report fails the job)
-        if: ${{ !cancelled() }}
         run: tests/fuzz/run_libfuzzer.sh build/fuzz "$RUNNER_TEMP/fuzz" 60
       - name: Keep crash inputs, logs and sanitizer reports (synthetic by construction)
         if: failure()
