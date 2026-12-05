@@ -9,6 +9,7 @@ deterministic; a saved state restores only with the same set; another mapper or 
 usage: mod_set_sms_test.py <segarecomp-cli> <platforms-dir> <C compiler> <repo-root> [<SDL3 prefix>]"""
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -138,78 +139,79 @@ def game(r):
 GUEST = ("state.sha256", "ram.bin", "vram.bin", "frames.txt", "framebuffer.bin", "audio.sha256")
 guest = lambda r: {n: r["read"](n) for n in GUEST}   # noqa: E731
 
-# ---------------------------------------------------------------- composition refusals, shared with Genesis
-doc = not_built("overlapping bank-qualified edits", "E_SET_EDIT_OVERLAP", [edit, edit_mod("tail-edit-two", 0x11)], "overlap")
-cli.check(doc.get("violations", [{}])[0].get("mods") == ["tail-edit", "tail-edit-two"] and "bank 1" in doc.get("error", ""), f"both mods and the bank are named: {doc}")
-other_rom = bytearray(ROM)
-other_rom[0x6100] ^= 1
-not_built("another source image", "E_SET_SOURCE", [edit, runner], "source", rom=write(tmp / "other.sms", bytes(other_rom)))
-mapper = edit_mod("mapper-edit", 0x22, at=0x6004)
-write(mapper / "mod.toml", manifest("mapper-edit", '\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n', mapper="sega"))
-rc, doc, p = cli.run(*build_args([edit, mapper], "mapper")[0])
-cli.check(rc == 1 and doc and doc.get("class") in ("E_SET_SOURCE", "E_MAPPER_UNSUPPORTED"), f"another mapper declaration is rejected: {doc}")
-hooked = tmp / "hooked"
-shutil.copytree(turbo, hooked)
-write(hooked / "mod.toml", (turbo / "mod.toml").read_text().replace('id = "turbo"', 'id = "hooked"') + '\n[[symbol]]\nname = "fn"\nrevision = "fixture"\naddress = "0x00000100"\nprovenance = "verified"\n\n[[hook]]\nid = "watch"\nsymbol = "fn"\nmode = "before"\nreads = ["a"]\n')
-rc, doc, p = cli.run(*build_args([hooked, edit], "hooked", approve=())[0])
-cli.check(rc == 1 and doc and str(doc.get("class", "")).startswith("E_HOOK"), f"a Master System hook declaration is rejected: {doc}")
+def check_headless():
+    # ---------------------------------------------------------------- composition refusals, shared with Genesis
+    doc = not_built("overlapping bank-qualified edits", "E_SET_EDIT_OVERLAP", [edit, edit_mod("tail-edit-two", 0x11)], "overlap")
+    cli.check(doc.get("violations", [{}])[0].get("mods") == ["tail-edit", "tail-edit-two"] and "bank 1" in doc.get("error", ""), f"both mods and the bank are named: {doc}")
+    other_rom = bytearray(ROM)
+    other_rom[0x6100] ^= 1
+    not_built("another source image", "E_SET_SOURCE", [edit, runner], "source", rom=write(tmp / "other.sms", bytes(other_rom)))
+    mapper = edit_mod("mapper-edit", 0x22, at=0x6004)
+    write(mapper / "mod.toml", manifest("mapper-edit", '\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n', mapper="sega"))
+    rc, doc, p = cli.run(*build_args([edit, mapper], "mapper")[0])
+    cli.check(rc == 1 and doc and doc.get("class") in ("E_SET_SOURCE", "E_MAPPER_UNSUPPORTED"), f"another mapper declaration is rejected: {doc}")
+    hooked = tmp / "hooked"
+    shutil.copytree(turbo, hooked)
+    write(hooked / "mod.toml", (turbo / "mod.toml").read_text().replace('id = "turbo"', 'id = "hooked"') + '\n[[symbol]]\nname = "fn"\nrevision = "fixture"\naddress = "0x00000100"\nprovenance = "verified"\n\n[[hook]]\nid = "watch"\nsymbol = "fn"\nmode = "before"\nreads = ["a"]\n')
+    rc, doc, p = cli.run(*build_args([hooked, edit], "hooked", approve=())[0])
+    cli.check(rc == 1 and doc and str(doc.get("class", "")).startswith("E_HOOK"), f"a Master System hook declaration is rejected: {doc}")
 
-# ---------------------------------------------------------------- the composite program
-doc_a, out_a = built("turbo first", [turbo, runner, edit], "a")
-doc_b, out_b = built("turbo second", [runner, turbo, edit], "b")
-doc_c, out_c = built("without the edit", [turbo, runner], "c")
-cli.check(len({doc_a.get("set_identity"), doc_b.get("set_identity"), doc_c.get("set_identity")}) == 3, "membership and order change the composite identity")
-cli.check(doc_a.get("effective_sha256") == doc_b.get("effective_sha256") != doc_c.get("effective_sha256"), "order keeps the image; membership with an edit changes it")
-applied = ok("apply", "mod", "set", "apply", turbo, runner, edit, "--rom", ROM_PATH, "--out", tmp / "composed.sms")
-cli.check(applied["effective_sha256"] == doc_a.get("effective_sha256") and (tmp / "composed.sms").read_bytes()[EDIT_AT] == 0x5A, "the program is compiled from the composed image")
+    # ---------------------------------------------------------------- the composite program
+    doc_a, out_a = built("turbo first", [turbo, runner, edit], "a")
+    doc_b, out_b = built("turbo second", [runner, turbo, edit], "b")
+    doc_c, out_c = built("without the edit", [turbo, runner], "c")
+    cli.check(len({doc_a.get("set_identity"), doc_b.get("set_identity"), doc_c.get("set_identity")}) == 3, "membership and order change the composite identity")
+    cli.check(doc_a.get("effective_sha256") == doc_b.get("effective_sha256") != doc_c.get("effective_sha256"), "order keeps the image; membership with an edit changes it")
+    applied = ok("apply", "mod", "set", "apply", turbo, runner, edit, "--rom", ROM_PATH, "--out", tmp / "composed.sms")
+    cli.check(applied["effective_sha256"] == doc_a.get("effective_sha256") and (tmp / "composed.sms").read_bytes()[EDIT_AT] == 0x5A, "the program is compiled from the composed image")
 
-library = tmp / "library"
-save_args = ["mod", "set", "save", "--library", library, "--name", "sms-set"]
-for project in (turbo, runner, edit):
-    package = tmp / f"{project.name}.segapatch"
-    ok("pack", "mod", "pack", project, "--out", package)
-    approve = ("--approve", ids["turbo"]) if project == turbo else ()
-    save_args += ["--identity", ok("install", "mod", "install", package, "--rom", ROM_PATH, "--library", library, *approve)["package_identity"]]
-ok("save", *save_args)
-first_variant = ok("variant", "mod", "set", "variant", "--library", library, "--name", "sms-set", "--rom", ROM_PATH, "--cc", CC, "--sdk-dir", SDK)
-again = ok("variant again", "mod", "set", "variant", "--library", library, "--name", "sms-set", "--rom", ROM_PATH, "--cc", CC, "--sdk-dir", SDK)
-cli.check(first_variant["variant_key"] == doc_a.get("set_identity") and again["cache"] == "hit", f"the program's identity is the variant key and the same set reuses it: {first_variant['variant_key']} {again['cache']}")
-stored_out = tmp / "build-stored"
-stored = ok("build a stored set (library approvals)", "mod", "set", "build", "--library", library, "--name", "sms-set", "--rom", ROM_PATH, "--out", stored_out, "--cc", CC, "--sdk-dir", SDK, "--optimize", "0")
-cli.check(stored.get("set_identity") == doc_a.get("set_identity"), "a stored set builds the same variant")
+    library = tmp / "library"
+    save_args = ["mod", "set", "save", "--library", library, "--name", "sms-set"]
+    for project in (turbo, runner, edit):
+        package = tmp / f"{project.name}.segapatch"
+        ok("pack", "mod", "pack", project, "--out", package)
+        approve = ("--approve", ids["turbo"]) if project == turbo else ()
+        save_args += ["--identity", ok("install", "mod", "install", package, "--rom", ROM_PATH, "--library", library, *approve)["package_identity"]]
+    ok("save", *save_args)
+    first_variant = ok("variant", "mod", "set", "variant", "--library", library, "--name", "sms-set", "--rom", ROM_PATH, "--cc", CC, "--sdk-dir", SDK)
+    again = ok("variant again", "mod", "set", "variant", "--library", library, "--name", "sms-set", "--rom", ROM_PATH, "--cc", CC, "--sdk-dir", SDK)
+    cli.check(first_variant["variant_key"] == doc_a.get("set_identity") and again["cache"] == "hit", f"the program's identity is the variant key and the same set reuses it: {first_variant['variant_key']} {again['cache']}")
+    stored_out = tmp / "build-stored"
+    stored = ok("build a stored set (library approvals)", "mod", "set", "build", "--library", library, "--name", "sms-set", "--rom", ROM_PATH, "--out", stored_out, "--cc", CC, "--sdk-dir", SDK, "--optimize", "0")
+    cli.check(stored.get("set_identity") == doc_a.get("set_identity"), "a stored set builds the same variant")
 
-a, a2, b = run(out_a), run(out_a, tag="replay"), run(out_b)
-cli.check(a["rc"] == 0 and b["rc"] == 0 and a["summary"] and b["summary"], f"both programs run: {a['rc']} {b['rc']} {a['log'][-800:]}")
-cli.check(a["summary"] == a2["summary"] and guest(a) == guest(a2), "replay is deterministic")
-cli.check([m["mod"] for m in a["summary"]["members"]] == ["turbo", "sms-runner-example"] and not any(m["faulted"] for m in a["summary"]["members"]), f"set order and no fault: {a['summary']['members']}")
-# ten held frames; the example turns button 2 into Right at speed 3
-cli.check(game(a) == (10, 30), f"turbo first: the game scores 10 and runs 30: {game(a)}")
-cli.check(game(b) == (0, 30), f"turbo second: button 2 was already consumed: {game(b)}")
-cli.check(a["summary"]["active_frames"] > 0, "the drawing mod's presentation is composed")
+    a, a2, b = run(out_a), run(out_a, tag="replay"), run(out_b)
+    cli.check(a["rc"] == 0 and b["rc"] == 0 and a["summary"] and b["summary"], f"both programs run: {a['rc']} {b['rc']} {a['log'][-800:]}")
+    cli.check(a["summary"] == a2["summary"] and guest(a) == guest(a2), "replay is deterministic")
+    cli.check([m["mod"] for m in a["summary"]["members"]] == ["turbo", "sms-runner-example"] and not any(m["faulted"] for m in a["summary"]["members"]), f"set order and no fault: {a['summary']['members']}")
+    # ten held frames; the example turns button 2 into Right at speed 3
+    cli.check(game(a) == (10, 30), f"turbo first: the game scores 10 and runs 30: {game(a)}")
+    cli.check(game(b) == (0, 30), f"turbo second: button 2 was already consumed: {game(b)}")
+    cli.check(a["summary"]["active_frames"] > 0, "the drawing mod's presentation is composed")
 
-# ---------------------------------------------------------------- state: same set only
-state = tmp / "set.state"
-saved = run(out_a, extra=("--mod-checkpoint", "25", "--mod-state-save", str(state)), tag="save")
-cli.check(saved["rc"] == 0 and saved["summary"]["roundtrip"]["status"] == "ok" and guest(saved) == guest(a) and state.is_file(), f"the whole set round-trips mid-run: {saved['summary'] and saved['summary'].get('roundtrip')} {saved['log'][-500:]}")
-loaded = run(out_a, extra=("--mod-state-load", str(state)), tag="load")
-cli.check(loaded["rc"] == 0 and game(loaded) == (10, 30) and {m["mod"]: m["write_digest"] for m in loaded["summary"]["members"]} == {m["mod"]: m["write_digest"] for m in a["summary"]["members"]}, f"a fresh program resumes the set: {loaded['log'][-500:]}")
-for label, other in (("another order", out_b), ("another membership", out_c)):
-    r = run(other, extra=("--mod-state-load", str(state)), tag="foreign")
-    cli.check(r["rc"] == 5 and r["lines"].get("MOD_REFUSED", {}).get("class") == "E_STATE_RESTORE", f"a state of {label} is refused: {r['rc']} {r['lines'].get('MOD_REFUSED')}")
+    # ---------------------------------------------------------------- state: same set only
+    state = tmp / "set.state"
+    saved = run(out_a, extra=("--mod-checkpoint", "25", "--mod-state-save", str(state)), tag="save")
+    cli.check(saved["rc"] == 0 and saved["summary"]["roundtrip"]["status"] == "ok" and guest(saved) == guest(a) and state.is_file(), f"the whole set round-trips mid-run: {saved['summary'] and saved['summary'].get('roundtrip')} {saved['log'][-500:]}")
+    loaded = run(out_a, extra=("--mod-state-load", str(state)), tag="load")
+    cli.check(loaded["rc"] == 0 and game(loaded) == (10, 30) and {m["mod"]: m["write_digest"] for m in loaded["summary"]["members"]} == {m["mod"]: m["write_digest"] for m in a["summary"]["members"]}, f"a fresh program resumes the set: {loaded['log'][-500:]}")
+    for label, other in (("another order", out_b), ("another membership", out_c)):
+        r = run(other, extra=("--mod-state-load", str(state)), tag="foreign")
+        cli.check(r["rc"] == 5 and r["lines"].get("MOD_REFUSED", {}).get("class") == "E_STATE_RESTORE", f"a state of {label} is refused: {r['rc']} {r['lines'].get('MOD_REFUSED')}")
 
-# ---------------------------------------------------------------- failure isolation
-faulty = tmp / "faulty"
-write(faulty / "scripts" / "main.luau", b'function frame_end(f: number)\n  if f == 22 then sega.mem.write("z80.work_ram", 256, 1, 1) end\nend\n')
-write(faulty / "mod.toml", manifest("faulty", '\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n\n[capabilities]\nrequired = ["memory.write.z80.work_ram"]\n\n[[memory]]\nrevision = "fixture"\nspace = "z80.work_ram"\noffset = 32\nlength = 1\naccess = "write"\n'))
-_, out_f = built("with a faulting mod", [turbo, faulty, runner, edit], "faulty")
-f = run(out_f)
-members = {m["mod"]: m for m in (f["summary"] or {"members": []})["members"]}
-cli.check(f["rc"] == 0 and members.get("faulty", {}).get("faulted") and "mod=faulty" in members["faulty"]["fault"] and not members["turbo"]["faulted"] and not members["sms-runner-example"]["faulted"], f"only the faulting mod is disabled: {members}")
-cli.check(game(f) == (10, 30) and guest(f) == guest(a), "the guest equals the set without the faulting mod")
+    # ---------------------------------------------------------------- failure isolation
+    faulty = tmp / "faulty"
+    write(faulty / "scripts" / "main.luau", b'function frame_end(f: number)\n  if f == 22 then sega.mem.write("z80.work_ram", 256, 1, 1) end\nend\n')
+    write(faulty / "mod.toml", manifest("faulty", '\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n\n[capabilities]\nrequired = ["memory.write.z80.work_ram"]\n\n[[memory]]\nrevision = "fixture"\nspace = "z80.work_ram"\noffset = 32\nlength = 1\naccess = "write"\n'))
+    _, out_f = built("with a faulting mod", [turbo, faulty, runner, edit], "faulty")
+    f = run(out_f)
+    members = {m["mod"]: m for m in (f["summary"] or {"members": []})["members"]}
+    cli.check(f["rc"] == 0 and members.get("faulty", {}).get("faulted") and "mod=faulty" in members["faulty"]["fault"] and not members["turbo"]["faulted"] and not members["sms-runner-example"]["faulted"], f"only the faulting mod is disabled: {members}")
+    cli.check(game(f) == (10, 30) and guest(f) == guest(a), "the guest equals the set without the faulting mod")
+    return out_b
+
 
 # ---------------------------------------------------------------- the played SDL3 program (Linux with SDL3, as sms_viewer_mod_test): live input, replay by the headless set, save and load
-import os  # noqa: E402
-
 sys.path.insert(0, str(ROOT / "tools"))
 import genesis_startup_bridge as bridge  # noqa: E402
 
@@ -217,7 +219,15 @@ given = Path(sys.argv[5]) if len(sys.argv) > 5 else None
 found = (str(given / "include"), str(given / "lib")) if given is not None and (given / "include").is_dir() else None
 if found is None and bridge.find_sdl3() is not None:
     found = (bridge.find_sdl3()[0][1], bridge.find_sdl3()[1][1])
-if sys.platform == "linux" and found is not None:
+viewer_only = os.environ.get("SEGARECOMP_TEST_SMS_MOD_SET_VIEWER_ONLY") == "1"
+viewer_available = sys.platform == "linux" and found is not None
+if viewer_only and not viewer_available:
+    raise SystemExit("The Master System mod-set viewer test requires SDL3 on Linux")
+if viewer_only:
+    _, out_b = built("the headless set for replay", [runner, turbo, edit], "b")
+else:
+    out_b = check_headless()
+if viewer_available:
     include, lib = found
     args, played = build_args([turbo, runner, edit], "played", (ids["turbo"],))
     doc_play = ok("the played set builds", *args, "--sdl3-include", include, "--sdl3-lib", lib)
