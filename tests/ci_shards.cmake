@@ -69,6 +69,18 @@ set(SEGARECOMP_CI_TEST_COSTS
   segarecomp_aot_model_lifecycle_test=30 genesis_startup_runtime_c4_test=28 genesis_z80_build_pipeline_region_test=28 genesis_z80_machine_test=28
   genesis_hint_raster_reference_test=27 sega_cd_overlay_test=26 sega_cd_bios_profile_test=24)
 
+# Run 47501053571: updated costs for the suites that dominated the host
+# shards. Viewer CI uses explicit test selections and retains its own costs.
+if(NOT SEGARECOMP_ENABLE_SDL3_VIEWER)
+  list(APPEND SEGARECOMP_CI_TEST_COSTS
+    mod_scd_gameplay_test=290 mod_scd_gameplay_workflow_test=220 mod_scd_gameplay_faults_test=220
+    mod_diff_run_test=520 mod_audio_api_test=375 mod_audio_platforms_sega_cd_test=340
+    genesis_native_gems_build_test=600 mod_sound_workflow_test=395 mod_sms_lifecycle_test=380
+    mod_disc_cdda_test=225 mod_set_build_test=200 mod_set_sms_test=100 mod_gameplay_example_test=215
+    sega_cd_static_boot_test=450 sega_cd_static_boot_headers_test=395 sega_cd_main_z80_test=295 genesis_z80_static_first_build_equivalence_test=480
+    sega_cd_snapshot_test=240 m68k_pipeline_tests=415 mod_disc_code_test=145)
+endif()
+
 # The guard runs inside the shard it is assigned to (it only lists tests, so it is cheap) and must exist before the partition below.
 add_test(NAME ci_shard_guard_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ci_shard_guard_test.py
   ${CMAKE_CTEST_COMMAND} ${CMAKE_BINARY_DIR} ${PROJECT_SOURCE_DIR} ${SEGARECOMP_CI_SHARD_COUNT}

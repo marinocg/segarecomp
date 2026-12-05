@@ -6,7 +6,7 @@ The suite is the CTest label `mod-determinism`. It selects suites that also run 
 
 ```sh
 ctest --test-dir build/dev -L '^mod-determinism$' -j 6 --output-on-failure
-ctest --test-dir build/dev -L '^mod-determinism$' -j 6 --repeat until-fail:3 --output-on-failure   # what CI's `hardening` job runs
+ctest --test-dir build/dev -L '^mod-determinism$' -j 6 --repeat until-fail:3 --output-on-failure   # same repeats as the Mod determinism CI job
 ```
 
 ## What covers what
@@ -21,7 +21,7 @@ ctest --test-dir build/dev -L '^mod-determinism$' -j 6 --repeat until-fail:3 --o
 | **soak**, built multi-mod program: the synthetic fixture's whole life three times, then a mid-run state continued in a fresh process, sample for sample (the fixture ends by itself after about 90 frames; the long run is the row above) | `mod_set_build_test` |
 | Master System scheduler state, restore, rewind | `sms_mod_scheduler_tests`, `mod_sms_lifecycle_test` |
 | Master System mod-set composition: deterministic set, state bound to the set | `mod_set_sms_test` |
-| Sega CD scheduler state, restore, rewind, replay | `sega_cd_mod_scheduler_tests`, `mod_scd_gameplay_test` |
+| Sega CD scheduler state, restore, rewind, replay | `sega_cd_mod_scheduler_tests`, `mod_scd_gameplay_test`, `mod_scd_gameplay_workflow_test`, `mod_scd_gameplay_faults_test` |
 | Sega CD multi-mod sets are **rejected** (`E_SET_PLATFORM_UNSUPPORTED`) | `mod_set_engine_test` |
 | the developer workflow's replay on Genesis | `mod_gameplay_example_test` |
 | platform state codecs under the mod rows | `genesis_rewind_test`, `sega_cd_snapshot_test` |
