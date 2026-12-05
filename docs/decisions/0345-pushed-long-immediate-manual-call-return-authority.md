@@ -48,6 +48,8 @@ and the runtime check are unchanged:
 
 `genesis_pushed_immediate_return_generated_test` (project-authored images, production `emit-general-startup-bridge-c
 --immutable-rom-aot` route, strict C11, deterministic): the manual call returns to the pushed address with SP net unchanged and
-an ordinary `JSR`/`RTS` is unchanged; a non-code immediate, a non-A7 store followed by an A7 switch, a register-sourced push and the
+an ordinary `JSR`/`RTS` is unchanged; a non-code immediate (an odd value, and an aligned even value beyond the image that is not an emitted identity), a non-A7 store followed by an A7 switch, a register-sourced push and the
 in-place `(A7)` form each stop with `return_target_mismatch`, the `RTS` uncommitted, A7 at the unpopped slot and the
 pushed-address code not run. The test fails before this change at the manual call (`return_target_mismatch`).
+
+Scope: the extension applies exactly where the `PEA` rule applies (the immutable-ROM AOT identity set, `aot_entries`); the non-AOT execution contract is not widened.
