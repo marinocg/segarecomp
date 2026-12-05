@@ -223,11 +223,13 @@ def main():
     # --- table shape and manifest consistency (static, no oracle) -------------------------------
     ids = [r["id"] for r in table["rows"]]
     check(ids == sorted(ids) and len(ids) == len(set(ids)), "table rows must be unique and sorted")
-    a = [mc.expand_row(r, table, forms) for r in table["rows"]]
-    b = [mc.expand_row(r, table, forms) for r in table["rows"]]
-    check(a == b and sum(map(len, a)) > 50000, "vector expansion must be deterministic and non-trivial")
-    for vectors in a:
+    vector_count = 0
+    for row in table["rows"]:
+        vectors = mc.expand_row(row, table, forms)
+        check(vectors == mc.expand_row(row, table, forms), "vector expansion must be deterministic: " + row["id"])
         check(all(len(v["mem"]) <= 2 for v in vectors), "bounded memory seeds")
+        vector_count += len(vectors)
+    check(vector_count > 50000, "vector expansion must be non-trivial")
     manifest = json.loads(mc.MANIFEST.read_text(encoding="utf-8"))
     declared = mc.declared_words(table, forms)
     for aspect, key in mc.MANIFEST_KEYS.items():
