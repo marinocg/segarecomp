@@ -11,6 +11,7 @@ DOC_CHECK_FILES = {
     b"CONTRIBUTING.md",
     # Reporting inputs audited against the product documentation checks.
     b"docs/product/compatibility-ledger.json",
+    b"docs/product/compatibility-ledger.md",
     b"docs/product/mod-projects.md",
     b"docs/product/public-beta-readiness.md",
     b"docs/product/release-readiness.md",
