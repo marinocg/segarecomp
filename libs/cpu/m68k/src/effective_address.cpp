@@ -15,6 +15,8 @@ bool m68k_is_supported_computed_control_ea(const M68kEffectiveAddress &ea) noexc
   // computed control-transfer target for this predicate's purpose (multi-
   // root aggregation supersession correctness).
   if (ea.mode == M68kEaMode::pc_index8 || ea.mode == M68kEaMode::address_index8) return true;
+  // SEG-153-T036 (ADR 0341): `d16(An)` joins the supported computed control-EA shapes (finite-An Tier-1 proof, else the Tier-2 fact).
+  if (ea.mode == M68kEaMode::address_disp16) return true;
   return ea.mode == M68kEaMode::address_indirect && ea.displacement == 0 && ea.extension_words == 0U;
 }
 

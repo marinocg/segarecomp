@@ -1954,6 +1954,11 @@ add_test(NAME genesis_alias_instruction_variant_generated_test COMMAND ${Python3
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST genesis_alias_instruction_variant_generated_test APPEND PROPERTY LABELS full fast)
 set_property(TEST genesis_alias_instruction_variant_generated_test PROPERTY TIMEOUT 600)
+# SEG-153-T036 (ADR 0341/0342): JSR/JMP (d16,An) static control targets through the finite-An proof and the runtime membership guard.
+add_test(NAME genesis_d16_an_control_target_generated_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genesis_d16_an_control_target_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST genesis_d16_an_control_target_generated_test APPEND PROPERTY LABELS full fast)
+set_property(TEST genesis_d16_an_control_target_generated_test PROPERTY TIMEOUT 600)
 add_test(NAME m68k_ram_jmp_live_operand_musashi_differential_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_ram_jmp_live_operand_musashi_differential_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER})
 set_property(TEST m68k_ram_jmp_live_operand_musashi_differential_test APPEND PROPERTY LABELS full)

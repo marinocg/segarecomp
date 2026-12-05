@@ -4478,6 +4478,7 @@ FrontendResult discover_m68k_general_startup(const FrontendProgram &program) {
             const auto &terminal_ea = terminal_decoded->second.source_ea;
             const bool terminal_is_computed_control_ea =
                 terminal_ea.mode == M68kEaMode::pc_index8 ||
+                terminal_ea.mode == M68kEaMode::address_disp16 ||   // SEG-153-T036 (ADR 0341)
                 (terminal_ea.mode == M68kEaMode::address_indirect && terminal_ea.displacement == 0 &&
                  terminal_ea.extension_words == 0U);
             if (terminal_is_computed_control_ea) {
