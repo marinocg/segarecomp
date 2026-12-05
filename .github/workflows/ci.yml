@@ -75,30 +75,64 @@ jobs:
             python3 tools/check_api_stability.py --base "$BASE"
           fi
 
-  build-test:
-    # Save Actions quota: draft PRs do not run the matrix (pushes to main always do).
+  linux-dev-build:
     needs: scope
     if: needs.scope.outputs.coverage == 'full'
-    # Wall-clock: every job builds once and runs one deterministic, cost-balanced selection of the hermetic tests' shards (`shard-N` CTest
-    # labels, tests/ci_shards.cmake): job `j/J` of a host runs the shards j, j+J, j+2J, ... of the 36. A stride (not a consecutive range) because
-    # the cost balance fills the lowest-numbered shards with the heaviest tests first. The union of the shards is the `full` tier (which
-    # contains `fast`); the guard test `ci_shard_guard_test` (in `fast` and `full`) fails if a test has no shard, a shard is over budget, or a
-    # host's jobs below do not cover the 36 shards exactly once.
-    # Four macOS shard jobs leave the fifth macOS slot for the viewer. The total
-    # also includes seven viewer jobs and the Linux hardening jobs, so some jobs
-    # can queue on accounts with a 20-job concurrency limit.
+    name: Build Linux headless test binaries
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.bundle.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-dev-build
+      - name: Build
+        run: cmake --build --preset dev -- -k 0
+      - name: Package Linux dev binaries
+        id: bundle
+        run: |
+          bash .github/scripts/package-linux-dev-build.sh "$RUNNER_TEMP/linux-dev-binaries"
+          echo "name=linux-dev-binaries-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: ${{ runner.temp }}/linux-dev-binaries/
+          if-no-files-found: error
+          compression-level: 0
+
+  linux-test:
+    needs: linux-dev-build
+    name: Linux (GCC + Ninja) job ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: linux, job: "1/6" }
+          - { host: linux, job: "2/6" }
+          - { host: linux, job: "3/6" }
+          - { host: linux, job: "4/6" }
+          - { host: linux, job: "5/6" }
+          - { host: linux, job: "6/6" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-dev-build
+        with:
+          artifact: ${{ needs.linux-dev-build.outputs.artifact }}
+      - name: Hermetic tests (job ${{ matrix.job }}, shards j, j+J, ... of 36)
+        shell: bash
+        run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}'
+
+  build-test:
+    needs: scope
+    if: needs.scope.outputs.coverage == 'full'
+    # Every host covers all 36 CTest shards exactly once. Four macOS shard jobs
+    # leave the fifth macOS slot for the viewer. See ci_shard_guard_test.py.
     name: ${{ matrix.name }} job ${{ matrix.job }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "Linux (GCC + Ninja)", os: ubuntu-24.04, host: linux, job: "1/6" }
-          - { name: "Linux (GCC + Ninja)", os: ubuntu-24.04, host: linux, job: "2/6" }
-          - { name: "Linux (GCC + Ninja)", os: ubuntu-24.04, host: linux, job: "3/6" }
-          - { name: "Linux (GCC + Ninja)", os: ubuntu-24.04, host: linux, job: "4/6" }
-          - { name: "Linux (GCC + Ninja)", os: ubuntu-24.04, host: linux, job: "5/6" }
-          - { name: "Linux (GCC + Ninja)", os: ubuntu-24.04, host: linux, job: "6/6" }
           - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "1/5" }
           - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "2/5" }
           - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "3/5" }
@@ -116,9 +150,6 @@ jobs:
       - name: Install Ninja (macOS)
         if: runner.os == 'macOS'
         run: brew install ninja
-      - name: Install Ninja (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Windows MSVC environment (for the LLVM/Clang route)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -154,19 +185,8 @@ jobs:
       - name: Build
         run: cmake --build --preset dev -- -k 0
       - name: Hermetic tests (job ${{ matrix.job }}, shards j, j+J, ... of 36)
-        # Run without the developer preset's stop-on-failure so CI reports every failing test of the job. The shard labels cover
-        # `fast` and `full` together (`fast` is a subset of `full`), so no test runs twice and none is skipped.
         shell: bash
-        run: |
-          job="${{ matrix.job }}"
-          labels="^shard-($(seq -s '|' "${job%/*}" "${job#*/}" 36))$"
-          echo "ctest label selection: $labels"
-          # SEG-152-T012 (ADR 0322): this job's ABI 2 parity suites run first, then everything else of the same selection, ABI 1 compatibility suites (label abi1-compat) included. Both are mandatory:
-          # the two invocations are a partition of the selection, and the second runs even if the first failed. A job may hold no ABI 2 suite, so only the second requires at least one test.
-          status=0
-          ctest --test-dir build/dev -L "$labels" -L '^abi2-parity$' -j 4 --output-on-failure || status=1
-          ctest --test-dir build/dev -L "$labels" -LE '^abi2-parity$' -j 4 --output-on-failure --no-tests=error || status=1
-          exit "$status"
+        run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}'
 
   sdl3-viewer:
     # Save Actions quota: draft PRs do not run the matrix (pushes to main always do).
@@ -360,20 +380,15 @@ jobs:
 
   determinism:
     # Preserve the three consecutive executions per test and the no-skip check.
-    needs: scope
-    if: needs.scope.outputs.coverage == 'full'
+    needs: linux-dev-build
     name: Mod determinism (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/linux-dev-build
         with:
-          python-version: "3.12"
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Build the determinism suite
-        run: cmake --preset dev && cmake --build --preset dev --target segarecomp_mod_determinism_tests -- -k 0
+          artifact: ${{ needs.linux-dev-build.outputs.artifact }}
       - name: Mod determinism suite, three times
         shell: bash
         run: |
