@@ -447,6 +447,26 @@ M68kRegisterState m68k_apply_finite_value_transfer(const M68kRegisterState &in, 
         M68kAnValueState{true, {m68k_canonical_ea_address(decoded.source_ea) & UINT32_C(0x00FFFFFF)}};
     return out;
   }
+  // SEG-153-T046 (ADR 0343): `MOVEA.L (xxx).W,An`, a longword pointer stored in the owned immutable cartridge image. The same bounded read the
+  // ADR-0022 producer uses owns the proof (one covering mapping claim, all four bytes, no overlap); anything else (RAM or device space, an
+  // ownership boundary, an unmapped or ambiguous address) folds the register to `unknown`. The value is the big-endian longword; it must be a
+  // 24-bit even address (the consumer additionally requires a compiled code entry and keeps the run-time membership guard).
+  if (decoded.kind == M68kInstructionKind::movea && decoded.size == M68kMemoryAccessWidth::long_word &&
+      decoded.source_ea.mode == M68kEaMode::absolute_word && decoded.destination_ea.mode == M68kEaMode::address_register &&
+      m68k_an_finite_proof_eligible(decoded.destination_ea.reg)) {
+    const auto reg = decoded.destination_ea.reg;
+    out.an[reg] = M68kAnValueState{};
+    if (environment == nullptr) return out;
+    const auto source = decoded.source_ea.absolute_address & UINT32_C(0x00FFFFFF);  // sign-extended word, taken on the 24-bit bus
+    if ((source & 1U) != 0U) return out;                                              // an odd longword read is an address error
+    const auto block = environment->read_immutable_cartridge_bytes({TargetAddressSpace::m68k_program, source}, 4U);
+    if (!block || block->bytes.size() != 4U) return out;
+    const auto value = (static_cast<std::uint32_t>(block->bytes[0]) << 24) | (static_cast<std::uint32_t>(block->bytes[1]) << 16) |
+                       (static_cast<std::uint32_t>(block->bytes[2]) << 8) | static_cast<std::uint32_t>(block->bytes[3]);
+    if ((value & UINT32_C(0xFF000000)) != 0U || (value & 1U) != 0U) return out;
+    out.an[reg] = M68kAnValueState{true, {value}};
+    return out;
+  }
   if (decoded.kind == M68kInstructionKind::adda &&
       decoded.size == M68kMemoryAccessWidth::word &&
       decoded.source_ea.mode == M68kEaMode::immediate &&

@@ -2856,3 +2856,8 @@ endif()
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)
 
+# SEG-153-T046 (ADR 0343): `MOVEA.L (abs).W,An ; JSR/JMP (An)` through an immutable cartridge longword pointer (finite-An proof + runtime membership guard).
+add_test(NAME genesis_immutable_rom_pointer_control_target_generated_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genesis_immutable_rom_pointer_control_target_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST genesis_immutable_rom_pointer_control_target_generated_test APPEND PROPERTY LABELS full fast)
+set_property(TEST genesis_immutable_rom_pointer_control_target_generated_test PROPERTY TIMEOUT 600)
