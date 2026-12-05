@@ -4909,6 +4909,22 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
     if (emitted_code_addresses.contains(pea_ea.absolute_address))
       runtime_return_target_set.insert(pea_ea.absolute_address);
   }
+  // SEG-153-T048 / ADR 0345: `MOVE.L #imm,-(A7)` pushes exactly the long `PEA imm` pushes, so the manual call
+  // `MOVE.L #continuation,-(A7); JMP/BRA callee` has the same return authority as the PEA form above: the immediate is a
+  // statically known value of the same class as a call continuation, admitted to the whole-program return set only when it
+  // is itself a final emitted code address, and the RTS still pops the real stack slot. Exactly the A7 pre-decrement push of a
+  // long immediate: a store through any other pointer (a stack built elsewhere and switched to), the in-place `(A7)` form, a
+  // register source, and any other width contribute nothing.
+  for (const auto &[aot_address, aot_entry] : *aot_entries) {
+    (void)aot_address;
+    const auto &push = aot_entry->operation;
+    if (push.kind != M68kIrKind::write_move || push.size != M68kMemoryAccessWidth::long_word ||
+        push.destination_ea.mode != M68kEaMode::address_predec || push.destination_ea.reg != 7U ||
+        push.source_ea.mode != M68kEaMode::immediate)
+      continue;
+    if (emitted_code_addresses.contains(push.source_ea.immediate_value))
+      runtime_return_target_set.insert(push.source_ea.immediate_value);
+  }
   // SEG-074-T002 / ADR 0158 (opt-in): the whole-program return-target set is emitted ONCE as a sorted table plus a
   // binary-search membership function; every RTS (ordinary block and AOT body) then tests `!member(popped)` instead of
   // spelling the whole set as an inline `!=` chain. The set is the unchanged `runtime_return_target_set`; the stop,
