@@ -44,7 +44,8 @@ class ScopeTest(unittest.TestCase):
 
     def test_release_documentation(self):
         Path("docs/product").mkdir(parents=True)
-        for name in ("compatibility-ledger.json", "mod-projects.md",
+        Path("README.md").write_text("changed", encoding="utf-8")
+        for name in ("compatibility-ledger.json", "compatibility-ledger.md", "mod-projects.md",
                      "public-beta-readiness.md", "release-readiness.md"):
             Path("docs/product", name).touch()
         self.commit()
