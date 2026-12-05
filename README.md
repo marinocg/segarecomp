@@ -62,6 +62,7 @@ These are games that were actually run through segarecomp. The **kind of evidenc
 | --- | --- | --- | --- |
 | Genesis | Sonic the Hedgehog | completed (beatable start to finish) | maintainer-reported |
 | Genesis | Sonic the Hedgehog 2, Sonic the Hedgehog 3, Streets of Rage, Streets of Rage 3 | fully playable (completion not claimed) | maintainer-reported |
+| Genesis | Shinobi III, Gunstar Heroes, Thunder Force IV (Japan), Aladdin, Flicky, Dynamite Headdy, Beyond Oasis | gameplay reached on bounded scripted routes (not playable or completed) | automated routes with verified player input; see the [ledger](docs/product/compatibility-ledger.md#genesis-games-qualified-by-scripted-routes) for images, modes and limits |
 | Master System | Sonic the Hedgehog, Sonic the Hedgehog 2, Wonder Boy III: The Dragon's Trap, Alex Kidd in Miracle World | run well (completion not claimed) | maintainer-reported |
 | Sega CD | Sonic CD (USA) | completed, **including the special stages** | maintainer-reported; in addition its boot, title, START presses, first level, timed input, special-stage attract demo and intro are checked frame for frame against an independent reference at pre-registered checkpoints |
 | Sega CD | Earthworm Jim Special Edition | completed | maintainer-reported; in addition a deterministic scripted START-then-RIGHT route of 20,000 frames runs without a stop (no reference emulator was available) |
