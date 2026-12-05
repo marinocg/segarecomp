@@ -147,7 +147,7 @@ def main():
         assert "GENESIS_DIAG_TIER2_COMPUTED_TARGET_NOT_EMITTED" not in out.stdout
 
         # O: ownership. Only the cartridge image is immutable-constant storage: the same code and pointer mapped inside the cartridge window yields the
-        # candidate, mapped over the work-RAM address range it yields none (the owner requires the `raw_cartridge_rom` claim below the Z80/I-O space).
+        # candidate, mapped over the work-RAM address range it yields none (the owner requires the claim below the Z80/I-O space).
         for name, base, expected_targets in (("cartridge_window", 0x4000, [0x4410]), ("work_ram_range", 0xFFC000, [])):
             image = bytearray(0x4000)
             for at, values in {0x200: LOAD[:1] + [(base + POINTER_AT) & 0xFFFF, JSR_A2] + d16.FRONTIER,

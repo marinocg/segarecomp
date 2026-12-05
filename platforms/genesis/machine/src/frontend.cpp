@@ -1315,10 +1315,10 @@ class M68kGeneralStartupEnvironment final : public M68kStaticDiscoveryEnvironmen
     if (covering == nullptr) return std::nullopt;
     const auto &claim = *covering;
     if (!structurally_valid_mapping_claim(claim)) return std::nullopt;
-    // SEG-153-T046 (ADR 0343): the claim must be the cartridge image itself: the one `raw_cartridge_rom` claim every Genesis program builder
-    // creates, lying wholly below the Z80/I-O/VDP/work-RAM space. A bridge image mapped over RAM or device addresses is therefore never an
+    // SEG-153-T046 (ADR 0343): the claim must lie wholly inside the cartridge window, below the Z80/I-O/VDP/work-RAM space. The Genesis program
+    // builders create the cartridge image as the claim; a bridge image mapped over RAM or device addresses (`--mapping-base`) is therefore never an
     // immutable-constant source for any producer (this owner serves the ADR 0022 table producer and the ADR 0343 pointer producer alike).
-    if (claim.name != "raw_cartridge_rom" || claim.target_end.value > SEGARECOMP_GENESIS_Z80_RAM_WINDOW_BEGIN) return std::nullopt;
+    if (claim.target_end.value > SEGARECOMP_GENESIS_Z80_RAM_WINDOW_BEGIN) return std::nullopt;
     // The single overlapping claim must completely cover `[base, end)`.
     if (base.value < claim.target_begin.value || end > claim.target_end.value) return std::nullopt;
     const auto local = static_cast<std::uint64_t>(base.value) - claim.target_begin.value;
