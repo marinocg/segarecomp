@@ -207,7 +207,9 @@ def end_to_end(cli, cc):
     with tempfile.TemporaryDirectory(dir=build, prefix="oracle-bench-") as tmp:
         work = pathlib.Path(tmp) / "work"
         out = pathlib.Path(tmp) / "out.json"
-        argv = ["fixture", "--cli", cli, "--cc", cc, "--opt", "O0", "--frames", "2", "--timeout", "600", "--work", str(work), "--jobs", "2"]
+        # The throughput sample is a developer benchmark. This test asserts
+        # cold compilation, warm cache hits and the separate bounded runtime check.
+        argv = ["fixture", "--cli", cli, "--cc", cc, "--opt", "O0", "--frames", "2", "--timeout", "600", "--work", str(work), "--jobs", "2", "--perf-budget", "0"]
         old = sys.stdout
         with open(out, "w") as f:
             sys.stdout = f

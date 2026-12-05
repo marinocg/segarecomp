@@ -12,8 +12,9 @@ profile tag; the product offers the main boot area and the sub boot program from
   ip_patched / ip_trailing                             a byte rewritten before the call: no wrong instruction retires; a partial placement is harmless
   emitter                                              a `static-boot:` admission is recomputed from the BIOS and the disc: wrong offset/base/length/cpu/digest, malformed,
                                                        duplicate, unverified BIOS, other header form, a changed disc are refused
-usage: sega_cd_static_boot_test.py <segarecomp> <c-compiler> <source-root>
+usage: sega_cd_static_boot_test.py <segarecomp> <c-compiler> <source-root> [all|headers|admission]
 """
+import argparse
 import json
 import os
 import pathlib
@@ -22,7 +23,13 @@ import subprocess
 import sys
 import tempfile
 
-SEGARECOMP, CC, ROOT = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+parser.add_argument("segarecomp")
+parser.add_argument("compiler")
+parser.add_argument("root", type=pathlib.Path)
+parser.add_argument("part", choices=("all", "headers", "admission"), default="all", nargs="?")
+args = parser.parse_args()
+SEGARECOMP, CC, ROOT = args.segarecomp, args.compiler, args.root.resolve()
 FIXTURE = ROOT / "tools" / "sega_cd_bios_boot_contract_fixture.py"
 EXE = ".exe" if os.name == "nt" else ""
 failures = []
@@ -80,7 +87,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="scd-static-boot-") as tmp:
         tmp = pathlib.Path(tmp)
         cases = {}
-        for name in ("contract", "ip_short", "sp_long", "sp_moved", "form_ok"):
+        # The adversarial admission cases need the original contract build
+        # for their cache-invalidation witness. The other four fixtures stand alone.
+        names = []
+        if args.part != "headers":
+            names.append("contract")
+        if args.part != "admission":
+            names.extend(("ip_short", "sp_long", "sp_moved", "form_ok"))
+        for name in names:
             c = cases[name] = Case(tmp, name)
             rc, found = c.contract()
             images = [(i["cpu"], i["offset"], i["base"], i["length"]) for i in found["images"]]
@@ -103,6 +117,10 @@ def main():
             check(all(rep[k] == rep_b[k] for k in KEYS), "%s: static and observed builds end in the identical machine state (program identities differ: no pass identity)" % name)
             out2, st2 = c.build("static2", jobs=2)
             check(st2["program_identity"] == st["program_identity"], "%s: identical program identity across builds and job counts" % name)
+
+        if args.part == "headers":
+            print("%d failures" % len(failures))
+            return 1 if failures else 0
 
         # ---- the emitter recomputes the proof ------------------------------------------------------------------------------------------------------------------------
         c = cases["contract"]

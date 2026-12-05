@@ -34,8 +34,11 @@ Tiers are CTest labels: `fast` (representative subset), `full` (all hermetic tes
 
 ## Pull requests
 
-Use one focused branch and pull request per change; do not develop directly on `main`. CI (CMake/CTest
-on macOS, Linux and Windows) must pass; it needs nothing beyond this repository.
+Use one focused branch and pull request per change. CI validates product changes with CMake/CTest
+on macOS, Linux and Windows. Audited prose and isolated documentation-checker changes run the
+documentation and policy checks without building the product. CI evaluates the complete diff.
+Code, runnable documentation, deletions, and changes outside the audited paths use the full matrix.
+Release workflows run the full matrix.
 
 ## Hardware behavior and design
 
