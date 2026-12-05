@@ -44,7 +44,7 @@ def build(rom_bytes, out, *extra, runtime=None, compiler=None):
     rom = out.parent / (out.name + ".md")
     rom.write_bytes(rom_bytes)
     command = [cli, "build", "--rom", str(rom), "--output", str(out), "--cc", compiler or cc, "--cxx", cxx, "--runtime-dir", str(runtime or root / "platforms" / "genesis"),
-               "--optimize", "0", "--runtime-optimize", "1", *extra]
+               "--optimize", "0", "--runtime-optimize", "1", "--jobs", "1", *extra]
     done = subprocess.run(command, text=True, capture_output=True, timeout=1800)
     status = json.loads((out / "status.json").read_text()) if (out / "status.json").exists() else {}
     return done, status
@@ -78,7 +78,9 @@ def main():
                 "multi_gems": (multi, ("--sound-driver", "gems")), "multi_alt": (multi, ("--z80-alternatives", "1")),
                 "smc_original": (smc, ("--sound-driver", "original")), "smc_krisalis": (smc, ("--sound-driver", "krisalis")), "multi_krisalis": (multi, ("--sound-driver", "krisalis")),
                 "dyn": (dyn, ()), "dyn_original": (dyn, ("--sound-driver", "original"))}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        # The pool owns parallelism here. Each build uses one worker so the
+        # compiler processes do not multiply while CTest runs other suites.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             futures = {name: pool.submit(build, rom, tmp / name, *extra) for name, (rom, extra) in jobs.items()}
             results = {name: f.result() for name, f in futures.items()}
 

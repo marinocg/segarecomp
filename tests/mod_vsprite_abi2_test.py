@@ -214,9 +214,16 @@ required = [{", ".join('"%s"' % c for c in caps)}]
              "limit", "presentation", "32:9", "raw", "wide_layers_classes", None),
             ("wide_comfort", [sp(x=-4, y=150, tile=1), sp(x=316, y=170, tile=2)], "limit", "presentation", "32:9", "comfort", "wide_straddle", None),
         ]
+        # Viewer settings can differ even when both generated providers are identical.
+        programs = {}
         for name, sprites, budget, space, ratio, style, abi1_case, rejection in matrix:
-            luau, _ = h.luau_program(rom, image_sha, "luau-" + name, lua_for(sprites, budget, space=space if space == "presentation" else None), True)
-            native = abi2_program("abi2-" + name, c_source(sprites, budget, space))
+            lua = lua_for(sprites, budget, space=space if space == "presentation" else None)
+            native_source = c_source(sprites, budget, space)
+            key = (lua, native_source)
+            if key not in programs:
+                luau, _ = h.luau_program(rom, image_sha, "luau-" + name, lua, True)
+                programs[key] = (luau, abi2_program("abi2-" + name, native_source))
+            luau, native = programs[key]
             results = {}
             for route, program, case in (("abi1", abi1_plain, abi1_case), ("luau", luau, None), ("abi2", native, None)):
                 bmp, rep, _ = play(program, f"{route}-{name}", ratio, style, case, side if ratio else 0)
