@@ -883,6 +883,10 @@ add_test(NAME genesis_cartridge_sram_test COMMAND genesis_cartridge_sram_test)
 add_test(NAME genesis_cartridge_sram_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_cartridge_sram_generated_test.py
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+# SEG-153-T010 / ADR 0344: cartridge bank registers $A130F3-$A130FF accept only the identity page (generated-native, project-authored ROMs).
+add_test(NAME genesis_cartridge_bank_register_generated_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/genesis_cartridge_bank_register_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 # SEG-068-T006 / ADR 0136: header-declared serial EEPROM (X24C01 profile), generated-native protocol coverage.
 add_test(NAME genesis_cartridge_eeprom_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_cartridge_eeprom_generated_test.py

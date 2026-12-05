@@ -104,6 +104,11 @@ M68kGenesisDeviceRoutingResult m68k_route_genesis_device_access(const M68kMemory
   if (request.direction == M68kMemoryAccessDirection::write && request.width == M68kMemoryAccessWidth::byte &&
       segarecomp_genesis_idle_control_register(request.address.value) != 0)
     return M68kDeviceRoutedAccess{request.direction};
+  // SEG-153-T010: a BYTE write to a cartridge bank register ($A130F3-$A130FF, odd); the runtime owner admits only the identity
+  // page number and refuses any remap, the static seam only defers the shape.
+  if (request.direction == M68kMemoryAccessDirection::write && request.width == M68kMemoryAccessWidth::byte &&
+      segarecomp_genesis_mapper_bank_register(request.address.value) != 0)
+    return M68kDeviceRoutedAccess{request.direction};
   // SEG-007-T121: the controller-I/O GPIO-register WRITE-direction selector
   // family (DATA1..DATA3 / CTRL1..CTRL3, BYTE width only; the runtime-reached
   // form is a CTRL3 $A1000D BYTE write). The runtime device

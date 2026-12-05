@@ -1308,6 +1308,7 @@ typedef enum GenesisDiagnosticCategory {
   GENESIS_DIAG_UNSUPPORTED_REGION_TIMING = 65, /* SEG-055: an unknown / non-selectable console region name or profile (PAL is selectable; it runs on the 60 Hz schedule) */
   GENESIS_DIAG_HINT_HANDLER_NOT_INSTALLED = 66, /* SEG-055: an enabled H-interrupt fired but no handler was resolved at build time (unadmittable/RAM-resident vector slot) */
   GENESIS_DIAG_Z80_NATIVE_DRIVER_FAULT = 67,    /* ADR 0291: a verified native sound-driver replacement met an operation outside its verified subset; it is inert for the run (sound fault, not a stop) */
+  GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_BANK_REMAP = 68, /* SEG-153-T010 (ADR 0344): a cartridge bank register ($A130F3-$A130FF) write of a page other than its identity page */
 } GenesisDiagnosticCategory;
 
 typedef struct GenesisProvenance {

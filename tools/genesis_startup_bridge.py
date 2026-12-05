@@ -37,6 +37,8 @@ STOP_DIAGNOSTIC_PAIRS = {
         "z80_view_unmapped_access", "z80_bank_target_unsupported", "genesis_68k_z80_area_without_bus",
         # ADR 0098: header-declared cartridge SRAM outcomes.
         "unsupported_cartridge_sram_layout", "unsupported_cartridge_sram_access",
+        # SEG-153-T010 (ADR 0344): a cartridge bank register write that would remap a window.
+        "unsupported_cartridge_bank_remap",
     },
     # SEG-032-T005 (ADR 0072): typed fail-closed outcomes of the generated-native Z80.
     "unsupported_z80_execution": {

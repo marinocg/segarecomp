@@ -1743,6 +1743,13 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
     *stop_out = genesis_access_stop(GENESIS_STOP_UNSUPPORTED_DEVICE_ACCESS, GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_SRAM_ACCESS);
     return GENESIS_ACCESS_FAIL;
   }
+  if (direction == GENESIS_ACCESS_WRITE && width == GENESIS_ACCESS_BYTE && segarecomp_genesis_mapper_bank_register(address) != 0) {
+    /* SEG-153-T010 (ADR 0344): the identity page number leaves the linear cartridge mapping unchanged (no state); any other
+       value would remap a 512 KiB window, which is not modelled, so it is a typed refusal. Nothing is mutated. */
+    if (segarecomp_genesis_mapper_bank_write_identity(address, (uint32_t)width, *value) != 0) return GENESIS_ACCESS_OK;
+    *stop_out = genesis_access_stop(GENESIS_STOP_UNSUPPORTED_DEVICE_ACCESS, GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_BANK_REMAP);
+    return GENESIS_ACCESS_FAIL;
+  }
   if (direction == GENESIS_ACCESS_WRITE && segarecomp_genesis_idle_control_register(address) != 0 &&
       segarecomp_genesis_idle_control_write_admitted(address, (uint32_t)width, *value) != 0) {
     return GENESIS_ACCESS_OK; /* idle-state control register written with its idle value: no state to change */
@@ -3894,6 +3901,7 @@ static const char *genesis_diagnostic_name(GenesisDiagnosticCategory value) {
   case GENESIS_DIAG_IRQ6_VECTOR_IN_WORK_RAM: return "irq6_vector_in_work_ram";
   case GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_SRAM_LAYOUT: return "unsupported_cartridge_sram_layout";
   case GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_SRAM_ACCESS: return "unsupported_cartridge_sram_access";
+  case GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_BANK_REMAP: return "unsupported_cartridge_bank_remap";
   case GENESIS_DIAG_UNSUPPORTED_REGION_TIMING: return "unsupported_region_timing";
   case GENESIS_DIAG_HINT_HANDLER_NOT_INSTALLED: return "hint_handler_not_installed";
   case GENESIS_DIAG_Z80_NATIVE_DRIVER_FAULT: return "z80_native_driver_fault";
@@ -3918,7 +3926,8 @@ static int genesis_valid_stop_pair(GenesisStopClass stop_class,
            category == GENESIS_DIAG_Z80_VIEW_UNMAPPED_ACCESS || category == GENESIS_DIAG_Z80_BANK_TARGET_UNSUPPORTED ||
            category == GENESIS_DIAG_68K_Z80_AREA_WITHOUT_BUS ||
            category == GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_SRAM_LAYOUT ||
-           category == GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_SRAM_ACCESS;
+           category == GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_SRAM_ACCESS ||
+           category == GENESIS_DIAG_UNSUPPORTED_CARTRIDGE_BANK_REMAP;
   case GENESIS_STOP_UNSUPPORTED_Z80_EXECUTION:
     return category == GENESIS_DIAG_Z80_UNKNOWN_IMAGE || category == GENESIS_DIAG_Z80_CODE_MISMATCH ||
            category == GENESIS_DIAG_Z80_NO_OWNER || category == GENESIS_DIAG_Z80_MUTABLE_CODE ||
