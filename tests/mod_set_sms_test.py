@@ -219,7 +219,7 @@ given = Path(sys.argv[5]) if len(sys.argv) > 5 else None
 found = (str(given / "include"), str(given / "lib")) if given is not None and (given / "include").is_dir() else None
 if found is None and bridge.find_sdl3() is not None:
     found = (bridge.find_sdl3()[0][1], bridge.find_sdl3()[1][1])
-viewer_only = os.environ.get("SEGARECOMP_TEST_SMS_MOD_SET_VIEWER_ONLY") == "1"
+viewer_only = os.environ.get("SEGARECOMP_TEST_MOD_SET_VIEWER_ONLY") == "1"
 viewer_available = sys.platform == "linux" and found is not None
 if viewer_only and not viewer_available:
     raise SystemExit("The Master System mod-set viewer test requires SDL3 on Linux")
