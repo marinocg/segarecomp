@@ -384,8 +384,23 @@ jobs:
     name: Mod determinism (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    env:
+      CCACHE_COMPILERCHECK: content
     steps:
       - uses: actions/checkout@v4
+      - name: Cache repeated Luau VM compilations within this job
+        shell: bash
+        run: |
+          if ! command -v ccache >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ccache
+          fi
+          drivers="$RUNNER_TEMP/determinism-compilers"
+          mkdir -p "$drivers"
+          install -m 755 .github/scripts/determinism-compiler.sh "$drivers/c++"
+          ln -s c++ "$drivers/cc"
+          echo "CC=$drivers/cc" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/determinism-ccache" >> "$GITHUB_ENV"
       - uses: ./.github/actions/linux-dev-build
         with:
           artifact: ${{ needs.linux-dev-build.outputs.artifact }}
@@ -395,6 +410,9 @@ jobs:
           set -o pipefail
           ctest --test-dir build/dev -L '^mod-determinism$' -j 4 --repeat until-fail:3 --no-tests=error --output-on-failure | tee determinism.log
           if grep -Eq '\*\*\*Skipped|did not run' determinism.log; then echo "a test of the determinism suite did not run"; exit 1; fi
+      - name: Report determinism compiler-cache statistics
+        if: ${{ !cancelled() }}
+        run: ccache --show-stats
       # SEG-144-T007: GCC 15 turns libstdc++ assertions on by default at -O0. Programs with the vendored C++ sound core are linked by the C driver plus a small shim, so every std:: symbol that
       # build needs must come from the shim. The hosted Linux image uses GCC 13; this step builds and links the sound core with the official GCC 15 image.
       - name: C++ sound core links with the C driver on GCC 15
