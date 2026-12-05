@@ -1,7 +1,7 @@
 {
   "schema": "segarecomp-compatibility-ledger",
   "schema_version": 1,
-  "as_of": "2026-12-02",
+  "as_of": "2026-12-05",
   "latest_release": "v0.10.0",
   "note": "A reporting document, not a runtime authority: it never changes launcher capability detection or build admission. Format and rules: docs/product/compatibility-ledger.md.",
   "platforms": [
@@ -24,7 +24,8 @@
         "execution is 60 Hz; the Europe PAL region choice changes the version register only",
         "the viewer has no Genesis input recording or replay (headless pad scripts exist for development)",
         "compatibility is incomplete: unlisted games may stop with a typed unsupported-behavior diagnostic or fail to build",
-        "a state is loaded only by the same game image, version, region and state-format version (Master System and Sega CD have their own states, below)"
+        "a state is loaded only by the same game image, version, region and state-format version (Master System and Sega CD have their own states, below)",
+        "the eight Genesis games added by SEG-153 (listed in games[]) were evaluated only by bounded deterministic scripted routes: seven are recorded at gameplay and one (The Lion King) at title, and none of those eight is claimed playable or completed; this does not change the earlier Genesis entries, whose maintainer-reported evidence stands as recorded"
       ],
       "evidence": [
         "platforms/genesis/README.md",
@@ -32,7 +33,8 @@
         "docs/architecture/genesis-z80-audio-contract.md",
         "ADR 0277",
         "docs/product/save-states.md",
-        "ADR 0278"
+        "ADR 0278",
+        "docs/product/compatibility-ledger.md"
       ]
     },
     {
@@ -433,6 +435,249 @@
         "independent reproduction of the full game",
         "FM/PSG audio quality against a reference",
         "other regions and revisions"
+      ]
+    },
+    {
+      "id": "genesis-shinobi-iii",
+      "platform": "genesis",
+      "title": "Shinobi III: Return of the Ninja Master",
+      "edition": "USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic frame-keyed scripted route on the original DAT-matched image, Compatibility build (effective region USA) at product revision 40df754e7feca60542b897598791a3d272c5004b; the route was judged by inspected frames (a started game, not an attract demonstration), a no-input control run, and an identical replay of frame and audio digests: boot, title, menu, round card and the first stage; the character moves, jumps and attacks with the world responding (the control stands still); 2,473 frames without a stop, non-silent audio with no sound fault; the Optimized build runs the same route with identical frames and audio; in scripted viewer runs, quick load and rewind each restored the expected control-frame digest (the final frame matched a control run that never made the intervening movement, and differed from a run that did not restore) and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. A bounded route, not a playthrough.",
+          "refs": [
+            "PR #271",
+            "docs/product/compatibility-ledger.md"
+          ]
+        }
+      ],
+      "build_mode": "compatibility",
+      "input": "original",
+      "blockers": [],
+      "untested": [
+        "the Optimized build beyond the observed route",
+        "completion and long play (no playthrough is claimed)",
+        "other revisions and regions (only the exact image named in the entry was run)",
+        "second-player and six-button input",
+        "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
+      ]
+    },
+    {
+      "id": "genesis-gunstar-heroes",
+      "platform": "genesis",
+      "title": "Gunstar Heroes",
+      "edition": "USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic frame-keyed scripted route on the original DAT-matched image, Compatibility build (effective region USA) at product revision 40df754e7feca60542b897598791a3d272c5004b; the route was judged by inspected frames (a started game, not an attract demonstration), a no-input control run, and an identical replay of frame and audio digests: boot, title, player and weapon select, stage select and the first stage; the player moves and fires and takes enemy damage (the control stands still); 3,555 frames without a stop; in scripted viewer runs, quick load and rewind each restored the expected control-frame digest (the final frame matched a control run that never made the intervening movement, and differed from a run that did not restore) and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. The Compatibility build only: the Z80 sound driver is isolated at build (audio status degraded), so the audio heard is not the game's full soundtrack. A bounded route, not a playthrough.",
+          "refs": [
+            "PR #271",
+            "PR #274",
+            "docs/product/compatibility-ledger.md"
+          ]
+        }
+      ],
+      "build_mode": "compatibility",
+      "input": "original",
+      "blockers": [
+        "audio status degraded: the Z80 sound driver is not running (structural code mismatch at build)",
+        "the Optimized build stops before the game starts with a typed unresolved-indirect-target diagnostic"
+      ],
+      "untested": [
+        "Optimized mode (stops before the game starts)",
+        "completion and long play (no playthrough is claimed)",
+        "other revisions and regions (only the exact image named in the entry was run)",
+        "second-player and six-button input",
+        "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
+      ]
+    },
+    {
+      "id": "genesis-thunder-force-iv-japan",
+      "platform": "genesis",
+      "title": "Thunder Force IV",
+      "edition": "Japan (the DAT-matched Japan image; region set to Japan)",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic frame-keyed scripted route on the original DAT-matched image, Compatibility build (effective region Japan) at product revision 40df754e7feca60542b897598791a3d272c5004b; the route was judged by inspected frames (a started game, not an attract demonstration), a no-input control run, and an identical replay of frame and audio digests: logos, stage-select map and the first stage; the ship moves and fires, the score rises and the terrain scrolls (the control ship sits still and is destroyed); 2,702 frames without a stop, non-silent audio with no sound fault; the Optimized build runs the same route with identical frames and audio; in scripted viewer runs, quick load and rewind each restored the expected control-frame digest (the final frame matched a control run that never made the intervening movement, and differed from a run that did not restore) and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. A bounded route, not a playthrough.",
+          "refs": [
+            "PR #271",
+            "docs/product/compatibility-ledger.md"
+          ]
+        }
+      ],
+      "build_mode": "compatibility",
+      "input": "original",
+      "blockers": [],
+      "untested": [
+        "other regions and the unidentified US image (not run)",
+        "the Optimized build beyond the observed route",
+        "completion and long play (no playthrough is claimed)",
+        "other revisions and regions (only the exact image named in the entry was run)",
+        "second-player and six-button input",
+        "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
+      ]
+    },
+    {
+      "id": "genesis-aladdin",
+      "platform": "genesis",
+      "title": "Aladdin",
+      "edition": "USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic frame-keyed scripted route on the original DAT-matched image, Compatibility build (effective region USA) at product revision 40df754e7feca60542b897598791a3d272c5004b; the route was judged by inspected frames (a started game, not an attract demonstration), a no-input control run, and an identical replay of frame and audio digests: logo, title, instruction and story screens (skipped), and the first level; Aladdin runs, jumps, fights and collects apples (the control stands idle); 5,953 frames without a stop, non-silent audio from the native sound driver with no sound fault; the Optimized build runs the same route with identical frames and audio; in scripted viewer runs, quick load and rewind each restored the expected control-frame digest (the final frame matched a control run that never made the intervening movement, and differed from a run that did not restore) and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. A bounded route, not a playthrough.",
+          "refs": [
+            "PR #271",
+            "docs/product/compatibility-ledger.md"
+          ]
+        }
+      ],
+      "build_mode": "compatibility",
+      "input": "original",
+      "blockers": [],
+      "untested": [
+        "the Optimized build beyond the observed route",
+        "completion and long play (no playthrough is claimed)",
+        "other revisions and regions (only the exact image named in the entry was run)",
+        "second-player and six-button input",
+        "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
+      ]
+    },
+    {
+      "id": "genesis-the-lion-king",
+      "platform": "genesis",
+      "title": "The Lion King",
+      "edition": "USA, Europe, Japan",
+      "execution_level": "title",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic scripted route on the original DAT-matched image, Compatibility build (effective region USA) at product revision 40df754e7feca60542b897598791a3d272c5004b: boot, the title screen and the title-screen attract demonstration (which plays by itself and is NOT gameplay evidence); starting a game from the title reaches the level card and the first frames of the first level, then the generated program stops with a typed unresolved-indirect-target diagnostic about 120 frames later, in both Compatibility and Optimized builds. An independent reference plays the level.",
+          "refs": [
+            "PR #271",
+            "docs/product/compatibility-ledger.md"
+          ]
+        }
+      ],
+      "build_mode": "compatibility",
+      "input": "original",
+      "blockers": [
+        "a started game stops with a typed unresolved-indirect-target diagnostic about 120 frames into the first level (Compatibility and Optimized builds)"
+      ],
+      "untested": [
+        "any player-controlled gameplay (not reachable)",
+        "completion and long play (no playthrough is claimed)",
+        "other revisions and regions (only the exact image named in the entry was run)",
+        "second-player and six-button input",
+        "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
+      ]
+    },
+    {
+      "id": "genesis-flicky",
+      "platform": "genesis",
+      "title": "Flicky",
+      "edition": "USA, Europe",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic frame-keyed scripted route on the original DAT-matched image, Compatibility build (effective region USA) at product revision 40df754e7feca60542b897598791a3d272c5004b; the route was judged by inspected frames (a started game, not an attract demonstration), a no-input control run, and an identical replay of frame and audio digests: logo, title, instruction screen and the first round; Flicky moves and the round scrolls while the cat chases (the control stays at the exit); 2,792 frames without a stop, non-silent audio with no sound fault; the Optimized build runs the same route with identical frames and audio; in scripted viewer runs, quick load and rewind each restored the expected control-frame digest (the final frame matched a control run that never made the intervening movement, and differed from a run that did not restore) and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. A bounded route, not a playthrough.",
+          "refs": [
+            "PR #271",
+            "PR #274",
+            "docs/product/compatibility-ledger.md"
+          ]
+        }
+      ],
+      "build_mode": "compatibility",
+      "input": "original",
+      "blockers": [],
+      "untested": [
+        "the Optimized build beyond the observed route",
+        "completion and long play (no playthrough is claimed)",
+        "other revisions and regions (only the exact image named in the entry was run)",
+        "second-player and six-button input",
+        "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
+      ]
+    },
+    {
+      "id": "genesis-dynamite-headdy",
+      "platform": "genesis",
+      "title": "Dynamite Headdy",
+      "edition": "USA, Europe",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic frame-keyed scripted route on the original DAT-matched image, Compatibility build (effective region USA) at product revision 40df754e7feca60542b897598791a3d272c5004b; the route was judged by inspected frames (a started game, not an attract demonstration), a no-input control run, and an identical replay of frame and audio digests: logos, title, menu, the opening demonstration (skipped at a specific moment) and the first scene, whose camera and boss sequence advance on their own in the reference as well; a small player sprite responds to input; 5,225 route frames without a stop, non-silent audio; in scripted viewer runs, quick load and rewind each restored the expected control-frame digest (the final frame matched a control run that never made the intervening movement, and differed from a run that did not restore) and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. The Compatibility build only: the Z80 sound driver is isolated at build (audio status degraded). A bounded route, not a playthrough.",
+          "refs": [
+            "PR #274",
+            "docs/product/compatibility-ledger.md"
+          ]
+        }
+      ],
+      "build_mode": "compatibility",
+      "input": "original",
+      "blockers": [
+        "the first scene stops with a typed codegen-lowering-gap diagnostic at about frame 6,590",
+        "skipping the opening demonstration at one specific moment stops with a typed unsupported-VDP-device-access diagnostic",
+        "audio status degraded: the Z80 sound driver is not running",
+        "the Optimized build stops before the game starts with a typed unresolved-indirect-target diagnostic"
+      ],
+      "untested": [
+        "Optimized mode (stops before the game starts)",
+        "controlled play beyond the first scene",
+        "completion and long play (no playthrough is claimed)",
+        "other revisions and regions (only the exact image named in the entry was run)",
+        "second-player and six-button input",
+        "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
+      ]
+    },
+    {
+      "id": "genesis-beyond-oasis",
+      "platform": "genesis",
+      "title": "Beyond Oasis",
+      "edition": "USA",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic frame-keyed scripted route on the original DAT-matched image, Compatibility build (effective region USA) at product revision 40df754e7feca60542b897598791a3d272c5004b; the route was judged by inspected frames (a started game, not an attract demonstration), a no-input control run, and an identical replay of frame and audio digests: title, save-slot screen, name entry, cutscenes and the first area; the player walks, attacks and opens the ring menu (the control stands still); 12,003 frames without a stop, non-silent audio with no sound fault, identical on replay; the Optimized build runs the same route with identical frames and audio; in scripted viewer runs, quick load and rewind each restored the expected control-frame digest (the final frame matched a control run that never made the intervening movement, and differed from a run that did not restore) and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. Persistence: the game's own SAVE command wrote the battery SRAM, the viewer committed it at a clean shutdown, and after a restart the game's slot screen showed the saved slot; this is functional persistence of one bounded new-game save, not byte-identity with the reference and not a persistence claim for other save locations. A bounded route, not a playthrough.",
+          "refs": [
+            "PR #278",
+            "PR #280",
+            "ADR 0345",
+            "docs/product/compatibility-ledger.md"
+          ]
+        },
+        {
+          "category": "reference_comparison",
+          "scope": "the same image and the same inputs in an independent reference (Mednafen 1.29.0) save as the generated program does: the SAVE command needs a two-step confirmation in both, and both write about 1.2 thousand of the 8,192 battery bytes (1,194 and 1,198); the two saves differ at 32 byte positions that form two mirrored sets in the game's two redundant copies of the slot record; most corresponding positions also vary between two saves of the generated program taken at different play times, which is consistent with run-dependent fields, but individual fields were not identified and the differences are not conclusively attributed; checkpoint evidence only, not a frame-for-frame comparison",
+          "refs": [
+            "ADR 0278",
+            "docs/product/compatibility-ledger.md"
+          ]
+        }
+      ],
+      "build_mode": "compatibility",
+      "input": "original",
+      "blockers": [
+        "five transient wrong-palette frames are shown when the opening cutscene is skipped (not seen in the reference recordings; unattributed)"
+      ],
+      "untested": [
+        "other save locations and saves after real progression",
+        "Copy and Delete of save slots",
+        "completion and long play (no playthrough is claimed)",
+        "other revisions and regions (only the exact image named in the entry was run)",
+        "second-player and six-button input",
+        "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
       ]
     }
   ],
