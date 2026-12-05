@@ -128,6 +128,30 @@ static inline int segarecomp_genesis_idle_control_register(uint32_t address) {
          address == SEGARECOMP_GENESIS_MAPPER_SRAM_CONTROL_REGISTER;
 }
 
+/* SEG-153-T010 (ADR 0344): the Sega/SSF-style cartridge bank registers $A130F3, $A130F5, ..., $A130FF (odd bytes; Plutiedev
+ * "SSF2 mapper"; Genesis Plus GX `mapper_ssf2_w`).  Register $A130F(1+2k), k = 1..7, selects which 512 KiB ROM page appears in the
+ * 512 KiB window at $080000*k; page k at window k is the power-on (identity) mapping, so a BYTE write whose value is k leaves the
+ * linear mapping this machine models unchanged and is accepted without state.  Any other value would remap a window to a
+ * different page, which this machine does not model: a typed refusal.  $A130F1 stays the SRAM control register above. */
+#define SEGARECOMP_GENESIS_MAPPER_BANK_REGISTER_FIRST UINT32_C(0x00A130F3)
+#define SEGARECOMP_GENESIS_MAPPER_BANK_REGISTER_LAST UINT32_C(0x00A130FF)
+
+static inline int segarecomp_genesis_mapper_bank_register(uint32_t address) {
+  return address >= SEGARECOMP_GENESIS_MAPPER_BANK_REGISTER_FIRST && address <= SEGARECOMP_GENESIS_MAPPER_BANK_REGISTER_LAST &&
+         (address & UINT32_C(1)) != 0U;
+}
+
+/* The window (page) a bank register controls: 1..7 for $A130F3..$A130FF; 0 when the address is not a bank register. */
+static inline uint32_t segarecomp_genesis_mapper_bank_register_page(uint32_t address) {
+  return segarecomp_genesis_mapper_bank_register(address) != 0 ? (address - UINT32_C(0x00A130F1)) / UINT32_C(2) : UINT32_C(0);
+}
+
+/* A BYTE write of the identity page number (the only mapping modelled). */
+static inline int segarecomp_genesis_mapper_bank_write_identity(uint32_t address, uint32_t width_bytes, uint32_t value) {
+  return width_bytes == UINT32_C(1) && segarecomp_genesis_mapper_bank_register(address) != 0 &&
+         (value & UINT32_C(0xFF)) == segarecomp_genesis_mapper_bank_register_page(address);
+}
+
 /* Standard header-declared cartridge SRAM (ADR 0098).  A ROM whose header declares extra memory ("RA", type byte, $20, start,
  * end; plutiedev "ROM header reference") with a supported 8-bit byte-lane layout owns one bounded, in-memory SRAM extent
  * [start, end] (inclusive, both ends on the lane's parity) inside the $200000-$3FFFFF cartridge window.  The extent holds
