@@ -2,7 +2,13 @@
 set -euo pipefail
 
 job=$1
-labels="^shard-($(seq -s '|' "${job%/*}" "${job#*/}" 36))$"
+if (( $# == 2 )); then
+  shards=$2
+  [[ "$shards" =~ ^[0-9]+(\|[0-9]+)*$ ]] || { echo "Invalid explicit shard list: $shards" >&2; exit 1; }
+else
+  shards=$(seq -s '|' "${job%/*}" "${job#*/}" 36)
+fi
+labels="^shard-($shards)$"
 echo "ctest label selection: $labels"
 
 # SEG-152-T012 (ADR 0322): run ABI 2 parity first, then the rest of the same
