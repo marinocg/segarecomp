@@ -54,6 +54,36 @@ class ScopeTest(unittest.TestCase):
         self.commit()
         self.assertEqual(scope(self.base), "full")
 
+    def test_standalone_python_and_test_only_changes(self):
+        paths = ("tools/analysis_hints_path.py", "tests/analysis_hints_path_tool_test.py",
+                 "tools/compat_genesis_schema.py", "tests/compat_genesis_schema_test.py",
+                 "tests/perf_report_test.py")
+        for name in paths:
+            path = Path(name)
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("original", encoding="utf-8")
+        base = self.commit()
+        for name in paths:
+            before = git("rev-parse", "HEAD")
+            Path(name).write_text("replacement", encoding="utf-8")
+            self.commit()
+            self.assertEqual(scope(before), "python", name)
+        self.assertEqual(scope(base), "python")
+        Path("tools/perf_report.py").touch()
+        self.commit()
+        self.assertEqual(scope(base), "full")
+
+    def test_mixed_documentation_and_python_uses_full_ci(self):
+        Path("tests").mkdir()
+        path = Path("tests/perf_report_test.py")
+        path.touch()
+        base = self.commit()
+        self.assertEqual(scope(self.base), "full")  # an added test needs full CI
+        path.write_text("replacement", encoding="utf-8")
+        Path("README.md").write_text("changed", encoding="utf-8")
+        self.commit()
+        self.assertEqual(scope(base), "full")
+
     def test_diff_includes_earlier_commits(self):
         Path("CMakeLists.txt").touch()
         self.commit()

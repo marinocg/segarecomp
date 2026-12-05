@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,7 +45,7 @@ class AnalysisHintsPathToolTest(unittest.TestCase):
             rom_bytes = b"synthetic-non-commercial-fixture-bytes"
             rom_path.write_bytes(rom_bytes)
             result = subprocess.run(
-                ["python3", str(PROJECT_ROOT / "tools" / "analysis_hints_path.py"), "--rom", str(rom_path)],
+                [sys.executable, str(PROJECT_ROOT / "tools" / "analysis_hints_path.py"), "--rom", str(rom_path)],
                 check=True, text=True, capture_output=True, cwd=str(PROJECT_ROOT),
             )
             expected_digest = hashlib.sha256(rom_bytes).hexdigest()
@@ -55,7 +56,7 @@ class AnalysisHintsPathToolTest(unittest.TestCase):
 
     def test_cli_fails_closed_for_a_missing_rom(self) -> None:
         result = subprocess.run(
-            ["python3", str(PROJECT_ROOT / "tools" / "analysis_hints_path.py"), "--rom",
+            [sys.executable, str(PROJECT_ROOT / "tools" / "analysis_hints_path.py"), "--rom",
              "/nonexistent/does-not-exist.md"],
             text=True, capture_output=True, cwd=str(PROJECT_ROOT),
         )
@@ -80,7 +81,7 @@ class AnalysisHintsPathWorktreeTest(unittest.TestCase):
             "print(m.main_worktree_root())" % (cwd / "tools" / "analysis_hints_path.py")
         )
         result = subprocess.run(
-            ["python3", "-c", script], check=True, text=True, capture_output=True, cwd=str(cwd)
+            [sys.executable, "-c", script], check=True, text=True, capture_output=True, cwd=str(cwd)
         )
         return result.stdout.strip()
 
