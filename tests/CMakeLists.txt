@@ -1959,6 +1959,11 @@ add_test(NAME genesis_d16_an_control_target_generated_test COMMAND ${Python3_EXE
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST genesis_d16_an_control_target_generated_test APPEND PROPERTY LABELS full fast)
 set_property(TEST genesis_d16_an_control_target_generated_test PROPERTY TIMEOUT 600)
+# SEG-153-T046 (ADR 0343): `MOVEA.L (abs).W,An ; JSR/JMP (An)` through an immutable cartridge longword pointer (finite-An proof + runtime membership guard).
+add_test(NAME genesis_immutable_rom_pointer_control_target_generated_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genesis_immutable_rom_pointer_control_target_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST genesis_immutable_rom_pointer_control_target_generated_test APPEND PROPERTY LABELS full fast)
+set_property(TEST genesis_immutable_rom_pointer_control_target_generated_test PROPERTY TIMEOUT 600)
 add_test(NAME m68k_ram_jmp_live_operand_musashi_differential_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_ram_jmp_live_operand_musashi_differential_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER})
 set_property(TEST m68k_ram_jmp_live_operand_musashi_differential_test APPEND PROPERTY LABELS full)
@@ -2856,8 +2861,3 @@ endif()
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)
 
-# SEG-153-T046 (ADR 0343): `MOVEA.L (abs).W,An ; JSR/JMP (An)` through an immutable cartridge longword pointer (finite-An proof + runtime membership guard).
-add_test(NAME genesis_immutable_rom_pointer_control_target_generated_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genesis_immutable_rom_pointer_control_target_generated_test.py
-  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
-set_property(TEST genesis_immutable_rom_pointer_control_target_generated_test APPEND PROPERTY LABELS full fast)
-set_property(TEST genesis_immutable_rom_pointer_control_target_generated_test PROPERTY TIMEOUT 600)
