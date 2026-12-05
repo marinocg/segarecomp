@@ -20,6 +20,7 @@ import genesis_cartridge_sram_generated_test as sram  # noqa: E402
 MISMATCH = ("unsupported_memory_region", "return_target_mismatch")
 STACK = 0x00FFFE00        # the initial SP of the synthetic image
 OTHER_STACK = 0x00FF8000  # a work-RAM block used as a second stack
+UNREPRESENTED = 0x00001000  # even, aligned, and beyond the 0x400-byte synthetic image: never an emitted code identity
 
 
 def assemble(items):
@@ -47,6 +48,10 @@ def long_with(opcode, name, add=0):  # <opcode> <label address + add>
 
 def push_imm(name, add=0):    # MOVE.L #label,-(A7)
   return long_with("2F3C", name, add)
+
+
+def push_imm_literal(value):  # MOVE.L #value,-(A7) with an absolute immediate
+  return f"2F3C{value:08X}"
 
 
 def store_imm_ind(name):      # MOVE.L #label,(A7)
@@ -126,6 +131,9 @@ def main() -> None:
     refusals = {
         # the immediate is not a code address (odd, so never an instruction boundary)
         "non_code_immediate": (first_call() + [push_imm("cont", 1), jmp("callee")] + tail(), STACK - 4),
+        # an EVEN immediate (aligned, as an instruction address would be) that lies beyond the image, so no final emitted
+        # identity exists there: only emitted identities may become return targets
+        "unrepresented_even_immediate": (first_call() + [push_imm_literal(UNREPRESENTED), jmp("callee")] + tail(), STACK - 4),
         # a code address stored through a non-A7 pointer and then A7 switched to it (SEG-153-T038/T040, not this correction)
         "non_a7_store_then_switch": (first_call() + [sram.movea_l_imm(1, OTHER_STACK), store_imm_predec_a1("cont"), A1_TO_A7, jmp("callee")]
                                      + tail(), OTHER_STACK - 4),
