@@ -42,6 +42,18 @@ class ScopeTest(unittest.TestCase):
         self.commit()
         self.assertEqual(scope(self.base), "documentation")
 
+    def test_release_documentation(self):
+        Path("docs/product").mkdir(parents=True)
+        for name in ("compatibility-ledger.json", "mod-projects.md",
+                     "public-beta-readiness.md", "release-readiness.md"):
+            Path("docs/product", name).touch()
+        self.commit()
+        self.assertEqual(scope(self.base), "documentation")
+        Path("tests").mkdir()
+        Path("tests/CMakeLists.txt").touch()
+        self.commit()
+        self.assertEqual(scope(self.base), "full")
+
     def test_diff_includes_earlier_commits(self):
         Path("CMakeLists.txt").touch()
         self.commit()

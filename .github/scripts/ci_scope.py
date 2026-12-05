@@ -9,6 +9,11 @@ DOC_CHECK_FILES = {
     b"README.md",
     b"CHANGELOG.md",
     b"CONTRIBUTING.md",
+    # Reporting inputs audited against the product documentation checks.
+    b"docs/product/compatibility-ledger.json",
+    b"docs/product/mod-projects.md",
+    b"docs/product/public-beta-readiness.md",
+    b"docs/product/release-readiness.md",
     b"tools/check_product_truth.py",
     b"tools/check_api_stability.py",
     b"tests/product_truth_test.py",

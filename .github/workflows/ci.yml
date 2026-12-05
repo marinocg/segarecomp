@@ -315,8 +315,8 @@ jobs:
               f28='^(mod_viewer_gameplay_test|mod_native_viewer_test|mod_vsprite_viewer_test|mod_vsprite_wide_test|mod_vsprite_abi2_test|mod_f28_integration_test|mod_hooks_build_test|mod_audio_optional_test|mod_set_build_test|mod_set_sms_test)$'
               count=$(ctest --test-dir build/sdl3 -N -R "$f28" | sed -n 's/^Total Tests: //p')
               [ "$count" = "10" ] || { echo "expected 10 F28/T012/F16/F20 acceptance tests, found $count"; exit 1; }
-              # The headless Master System cases run in the full matrix and determinism suite.
-              SEGARECOMP_TEST_SMS_MOD_SET_VIEWER_ONLY=1 ctest --test-dir build/sdl3 -j 2 -R "$f28" --no-tests=error --output-on-failure --timeout 1500 -V | tee f28.log
+              # The headless mod-set cases run in the full matrix and determinism suite.
+              SEGARECOMP_TEST_MOD_SET_VIEWER_ONLY=1 ctest --test-dir build/sdl3 -j 2 -R "$f28" --no-tests=error --output-on-failure --timeout 1500 -V | tee f28.log
               grep -q 'tests passed, 0 tests failed out of 10' f28.log || { echo "the ten F28/T012/F16/F20 tests did not all pass"; exit 1; }
               grep -q 'mod_set_sms_test: SDL3 viewer section ran' f28.log || { echo "the SDL3 section of mod_set_sms_test did not run"; exit 1; }
               grep -q 'mod_set_build_test: SDL3 battery SRAM section ran' f28.log || { echo "the SDL3 battery SRAM section of mod_set_build_test did not run"; exit 1; }
@@ -379,12 +379,16 @@ jobs:
       - name: Luau tests under the sanitizers (any sanitizer report fails the job, tests/sanitizer_gate.sh)
         run: tests/sanitizer_gate.sh "$RUNNER_TEMP/sanitizer-reports" ctest --test-dir build/luau-san -R '^(luau_host_test|luau_api_test|luau_adversarial_test|luau_phase_scheduler_test|mod_platform_conformance_tests|mod_luau_test|mod_luau_api_test|fuzz_smoke_test|input_limits_test)$' --no-tests=error --output-on-failure
 
-  determinism:
+  determinism-tests:
     # Preserve the three consecutive executions per test and the no-skip check.
     needs: linux-dev-build
-    name: Mod determinism (Linux)
+    name: Mod determinism (Linux, ${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [main, replay]
     env:
       CCACHE_COMPILERCHECK: content
     steps:
@@ -407,9 +411,21 @@ jobs:
           artifact: ${{ needs.linux-dev-build.outputs.artifact }}
       - name: Mod determinism suite, three times
         shell: bash
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
           set -o pipefail
-          ctest --test-dir build/dev -L '^mod-determinism$' -j 4 --repeat until-fail:3 --no-tests=error --output-on-failure | tee determinism.log
+          # Complement the measured group so future labelled tests always run.
+          replay='^(sega_cd_snapshot_test|mod_scd_gameplay_workflow_test|mod_scd_gameplay_faults_test|mod_gameplay_example_test)$'
+          selection=(--test-dir build/dev -L '^mod-determinism$')
+          if [[ "$GROUP" == replay ]]; then
+            selection+=(-R "$replay")
+            count=$(ctest "${selection[@]}" -N | sed -n 's/^Total Tests: //p')
+            [[ "$count" == 4 ]] || { echo "expected four labelled replay tests, found $count"; exit 1; }
+          else
+            selection+=(-E "$replay")
+          fi
+          ctest "${selection[@]}" -j 4 --repeat until-fail:3 --no-tests=error --output-on-failure | tee determinism.log
           if grep -Eq '\*\*\*Skipped|did not run' determinism.log; then echo "a test of the determinism suite did not run"; exit 1; fi
       - name: Report determinism compiler-cache statistics
         if: ${{ !cancelled() }}
@@ -417,14 +433,26 @@ jobs:
       # SEG-144-T007: GCC 15 turns libstdc++ assertions on by default at -O0. Programs with the vendored C++ sound core are linked by the C driver plus a small shim, so every std:: symbol that
       # build needs must come from the shim. The hosted Linux image uses GCC 13; this step builds and links the sound core with the official GCC 15 image.
       - name: C++ sound core links with the C driver on GCC 15
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.group == 'main' }}
         run: docker run --rm -v "$PWD:$PWD:ro" -w "$PWD" gcc:15 sh -ec 'gcc -dumpfullversion | grep -E "^15\." && python3 -B tests/genesis_ym2612_device_test.py gcc g++ "$PWD"'
       # SEG-144-T006 (ADR 0333): on a pull request, entries of the API version log that exist on the base branch must be unchanged (a changed list needs a NEW entry; CTest api_stability_test checks the rest).
       - name: API version log is append-only
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && matrix.group == 'main' && github.event_name == 'pull_request' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: git fetch --no-tags --depth=1 origin "$BASE_SHA" && python3 tools/check_api_stability.py --base FETCH_HEAD
+  determinism:
+    # Preserve one status check whose success covers every determinism job.
+    needs: [scope, determinism-tests]
+    if: ${{ !cancelled() && needs.scope.outputs.coverage == 'full' }}
+    name: Mod determinism (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require both determinism groups to pass
+        env:
+          RESULT: ${{ needs.determinism-tests.result }}
+        run: test "$RESULT" = success
+
   fuzz:
     # Independent of the determinism suite. Keep all targets, time budgets,
     # sanitizer reporting and crash artifacts on the critical path to green.
