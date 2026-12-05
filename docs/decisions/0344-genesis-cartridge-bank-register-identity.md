@@ -25,6 +25,8 @@ and reads are unchanged (the existing unmapped-data stop), as is `$A130F1`. The 
 shared by the translation-time routing gate (which only defers the shape) and the generated runtime (which checks the value). There
 is no per-title code, no state, no mapper plugin.
 
+Invariant: image ingest rejects ROMs above the 4 MiB linear window before runtime, so accepting the identity page cannot hide an unmodelled bank; if that size limit is ever lifted, this decision must be revisited.
+
 Real bank remapping (an image larger than the linear window, or a non-identity page) is **not** implemented here; it requires its own
 decision with evidence of a title that selects a non-identity page.
 
