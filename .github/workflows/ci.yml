@@ -372,8 +372,8 @@ jobs:
           python-version: "3.12"
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure and build
-        run: cmake --preset dev && cmake --build --preset dev -- -k 0
+      - name: Build the determinism suite
+        run: cmake --preset dev && cmake --build --preset dev --target segarecomp_mod_determinism_tests -- -k 0
       - name: Mod determinism suite, three times
         shell: bash
         run: |
