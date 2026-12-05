@@ -883,6 +883,10 @@ add_test(NAME genesis_cartridge_sram_test COMMAND genesis_cartridge_sram_test)
 add_test(NAME genesis_cartridge_sram_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_cartridge_sram_generated_test.py
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+# SEG-153-T048 / ADR 0345: `MOVE.L #imm,-(A7)` manual-call return authority (production emit route, project-authored images, strict C11).
+add_test(NAME genesis_pushed_immediate_return_generated_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/genesis_pushed_immediate_return_generated_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 # SEG-153-T010 / ADR 0344: cartridge bank registers $A130F3-$A130FF accept only the identity page (generated-native, project-authored ROMs).
 add_test(NAME genesis_cartridge_bank_register_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_cartridge_bank_register_generated_test.py
