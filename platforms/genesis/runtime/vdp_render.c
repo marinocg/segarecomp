@@ -1637,7 +1637,9 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
         {
           const GenesisVdpCandidatePixel *spr = sprites ? &sprite_row[left ? i : (size_t)left_cols + width + i] : &none;
           uint8_t winner_class = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
-          if (genesis_ext_sprite_wins(&a, &b, spr)) ++sprite_pixels;
+          /* a shadow/highlight operator pixel is never drawn, so it is not a visible sprite pixel (ADR 0347) */
+          if (genesis_ext_sprite_wins(&a, &b, spr) &&
+              !(genesis_vdp_shadow_highlight_enabled(line->registers) && spr->palette == 3U && spr->index >= 14U)) ++sprite_pixels;
           index = genesis_vdp_select_pixel(&a, &b, spr, backdrop, genesis_vdp_shadow_highlight_enabled(line->registers), &winner_class);
           if (classes_row != NULL) classes_row[left ? (size_t)i : (size_t)left_cols + width + i] = winner_class;   /* ADR 0312: the class of the very candidate that gave this pixel its colour */
         }

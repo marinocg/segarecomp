@@ -372,8 +372,8 @@ private:
   void open_catalog(const std::string &game_id);   // "" = the whole catalog; opening uses no network unless catalog_initial_fetch applies
   void close_catalog();
   void load_saved_catalog();
-  void catalog_initial_fetch();
-  void restore_launcher_defaults();   // the confirmed Settings > Restore launcher defaults   // the bounded first retrieval: at most once per session, only without a usable saved copy
+  void catalog_initial_fetch();   // the bounded first retrieval: at most once per session, only without a usable saved copy
+  void restore_launcher_defaults();   // the confirmed Settings > Restore launcher defaults
   [[nodiscard]] std::vector<const remote::Entry *> catalog_offers(const LibraryEntry &game) const;   // the Mods tab's installable rows
   void catalog_set_enabled(bool enabled);
   void catalog_refresh();

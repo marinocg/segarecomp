@@ -339,7 +339,7 @@ void App::draw_catalog(float w, float h) {
     if (button(ctx_, "cat_cancel_refresh", "Cancel", ImVec2(ctx_.u(100.0F), bh), Style::secondary)) catalog_cancel();
   }
   ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
-  text(col::dim, "Nothing is downloaded until you press a button here. Matching happens on this computer by the exact SHA-256 of your game image: no game data, names or hashes are sent. There are no automatic updates.", 11.5F);
+  text(col::dim, "Without a saved copy the catalog list itself is fetched once when you open this page or a Mods tab; otherwise it, and every mod package, is downloaded only when you press a button. Matching happens on this computer by the exact SHA-256 of your game image: no game data, names or hashes are sent. There are no automatic updates.", 11.5F);
   if (!block.empty()) text(col::warn, block);
   if (catalog_job_.valid()) text(col::info, "Getting the catalog...");
   else if (!online_.error.empty()) text(col::warn, online_.error + (online_.catalog.ok ? " Showing the copy saved by your last successful refresh." : " The catalog is unavailable: press Get catalog to try again."));
