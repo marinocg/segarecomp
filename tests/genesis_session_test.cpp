@@ -80,12 +80,14 @@ std::vector<unsigned char> machine_bytes(const GenesisRuntime &r) {
   std::memcpy(bytes.data(), &r, sizeof r);
   auto *c = reinterpret_cast<GenesisRuntime *>(bytes.data());
   c->pad1 = c->pad2 = c->mod_pad_active = c->mod_pad1 = c->mod_pad2 = c->host_yield_request = 0U;
+  c->pad1_staged = c->pad2_staged = c->pad_staged = 0U;   // SEG-153-T056: the staged host sample is host input too
   c->frame_hooks = nullptr;
   return bytes;
 }
 
 // Records `frames` guest frames with mid-frame host pads at `slice`, then stops ON the next boundary ("Stop recording"). Returns the machine exactly where the recording ended.
-std::vector<unsigned char> record_session(const std::string &file, uint32_t slice, uint64_t frames, uint32_t seed, uint64_t *end_frame, bool host_pads = true) {
+// staged: the host stages its samples (the viewer since SEG-153-T056) instead of writing the physical pads mid-frame.
+std::vector<unsigned char> record_session(const std::string &file, uint32_t slice, uint64_t frames, uint32_t seed, uint64_t *end_frame, bool host_pads = true, bool staged = false) {
   char error[320];
   set_env("SEGARECOMP_ROM_SHA256", kImage);
   set_env("SEGARECOMP_SAVE_VARIANT", nullptr);
@@ -100,8 +102,8 @@ std::vector<unsigned char> record_session(const std::string &file, uint32_t slic
   while (!s.done) {
     if (host_pads) {
       n = n * 1103515245U + 12345U;
-      rec->pad1 = static_cast<uint8_t>((n >> 16) & ((n >> 24) & 1U ? 0xFFU : 0U));
-      rec->pad2 = static_cast<uint8_t>((n >> 8) & ((n >> 20) & 1U ? 0x3FU : 0U));
+      const uint8_t a = static_cast<uint8_t>((n >> 16) & ((n >> 24) & 1U ? 0xFFU : 0U)), b = static_cast<uint8_t>((n >> 8) & ((n >> 20) & 1U ? 0x3FU : 0U));
+      if (staged) { genesis_runtime_stage_pad1(rec.get(), a); genesis_runtime_stage_pad2(rec.get(), b); } else { rec->pad1 = a; rec->pad2 = b; }
     }
     if (!requested && rec->virtual_frame_count >= frames) { requested = true; check(genesis_session_request_end(&s) == 0, "stop recording is accepted"); }
     (void)genesis_runtime_run(rec.get(), folding_dispatch, slice);
@@ -116,7 +118,7 @@ std::vector<unsigned char> record_session(const std::string &file, uint32_t slic
 }
 
 // Replays at `slice`; returns the machine at the moment the runner yielded.
-std::vector<unsigned char> replay_session(const std::string &file, uint32_t slice, bool host_pads, uint64_t *frame, uint32_t *checked = nullptr) {
+std::vector<unsigned char> replay_session(const std::string &file, uint32_t slice, bool host_pads, uint64_t *frame, uint32_t *checked = nullptr, bool staged = false) {
   char error[320];
   set_env("SEGARECOMP_RECORD", nullptr);
   set_env("SEGARECOMP_REPLAY", file.c_str());
@@ -127,7 +129,11 @@ std::vector<unsigned char> replay_session(const std::string &file, uint32_t slic
   uint32_t n = 77U;
   uint64_t dispatches = 0U;
   while (!t.done && dispatches < 100000000U) {
-    if (host_pads) { n = n * 1103515245U + 12345U; rp->pad1 = static_cast<uint8_t>(n >> 16); rp->pad2 = static_cast<uint8_t>(n >> 8); }
+    if (host_pads) {
+      n = n * 1103515245U + 12345U;
+      if (staged) { genesis_runtime_stage_pad1(rp.get(), static_cast<uint8_t>(n >> 16)); genesis_runtime_stage_pad2(rp.get(), static_cast<uint8_t>(n >> 8)); }
+      else { rp->pad1 = static_cast<uint8_t>(n >> 16); rp->pad2 = static_cast<uint8_t>(n >> 8); }
+    }
     const auto transfer = genesis_runtime_run(rp.get(), folding_dispatch, slice);
     dispatches += transfer.runner_dispatch_count;
   }
@@ -158,6 +164,24 @@ void record_then_replay_reproduces_the_whole_machine_at_the_end_boundary() {
       check(frame == end_frame, "the replay ends at the recorded frame");
       check(checked >= 3U, "every checkpoint was compared");
       check(replayed == recorded, ("the machine at the end boundary is byte-identical to the recorded run's, at slice " + std::to_string(slice) + (host_pads ? " with host pads" : "")).c_str());
+    }
+  }
+  std::remove(file.c_str());
+}
+
+// SEG-153-T056: a staging host (the viewer) records and replays deterministically: a recording made with staged samples at one slicing replays byte-identically at other slicings,
+// with or without (staged) host input during the replay, and the recorded pads are exactly the ones the guest saw.
+void staged_host_record_then_replay() {
+  const std::string file = temp("staged.rec");
+  uint64_t end_frame = 0U;
+  const auto recorded = record_session(file, 977U, 700U, 5U, &end_frame, true, true);
+  check(end_frame >= 700U && end_frame < 720U, "the staged recording ended at the first boundary after the stop request");
+  for (const uint32_t slice : {1U, 500U, 7919U, 65536U}) {
+    for (const bool staged_pads : {false, true}) {
+      uint64_t frame = 0U;
+      const auto replayed = replay_session(file, slice, staged_pads, &frame, nullptr, true);
+      check(frame == end_frame && replayed == recorded,
+            ("a staged-host recording replays byte-identically at slice " + std::to_string(slice) + (staged_pads ? " with staged host pads" : "")).c_str());
     }
   }
   std::remove(file.c_str());
@@ -371,6 +395,7 @@ void divergence_between_the_last_checkpoint_and_the_end_is_detected() {
 
 int main() {
   record_then_replay_reproduces_the_whole_machine_at_the_end_boundary();
+  staged_host_record_then_replay();
   identity_and_flags();
   divergence_is_reported_at_the_checkpoint();
   an_unfinished_recording_is_refused();

@@ -428,6 +428,59 @@ void input_interception() {
   check(g_pad_seen[0].second == 0x7FU - 0x08U, "a faulted callback's staged input is discarded");
 }
 
+// ---- SEG-153-T056: a staging host (the viewer) feeds Vanilla and a scheduled mod host identically ----
+// The host stages a frame-keyed script (value chosen from the frame it sees when it polls) before every slice; the runtime commits the latest sample at each onset and
+// ends the slice there. The guest must read the same pad at every instruction in Vanilla and with a no-op provider, for every slice size, and the provider's
+// `input` phase must see exactly the sample the guest then reads for the whole frame.
+uint8_t staged_script(uint64_t frame, int port) {
+  if (port == 1) return frame >= 2U && frame < 4U ? static_cast<uint8_t>(GENESIS_PAD_RIGHT) : 0U;
+  return frame == 3U ? static_cast<uint8_t>(GENESIS_PAD_DOWN) : 0U;
+}
+void run_frames_staged(GenesisRuntime &r, uint64_t frames, uint32_t slice) {
+  for (uint32_t slices = 0; r.virtual_frame_count < frames; ++slices) {
+    if (slices > 40000U) { check(false, "run_frames_staged: no progress"); return; }
+    genesis_runtime_stage_pad1(&r, staged_script(r.virtual_frame_count, 1));
+    genesis_runtime_stage_pad2(&r, staged_script(r.virtual_frame_count, 2));
+    const GenesisControlTransfer t = genesis_runtime_run(&r, synthetic_dispatch, slice);
+    if (t.kind != GENESIS_RUNNER_RESOURCE_LIMIT) { check(false, "the synthetic program stopped unexpectedly"); return; }
+  }
+}
+void staged_host_input_is_frame_aligned() {
+  auto vanilla_heap = std::make_unique<GenesisRuntime>();
+  GenesisRuntime &vanilla = *vanilla_heap;
+  setup(vanilla);
+  run_frames_staged(vanilla, 6U, 997U);
+  const std::string base = guest_digest(vanilla);
+  const auto seen_vanilla = g_pad_seen;
+  const uint8_t released = 0x7FU;
+  uint8_t seen[6] = {0, 0, 0, 0, 0, 0};
+  for (const auto &p : seen_vanilla) if (p.first < 6U) seen[p.first] = p.second;
+  check(seen[2] == released && seen[3] == released - 0x08U && seen[4] == released - 0x08U && seen[5] == released, "a press the host sees in frames 2..3 is read by the guest in frames 3..4");
+  for (const uint32_t slice : {101U, 997U, 50021U}) {
+    auto v_heap = std::make_unique<GenesisRuntime>();
+    setup(*v_heap);
+    run_frames_staged(*v_heap, 6U, slice);
+    check(guest_digest(*v_heap) == base && g_pad_seen == seen_vanilla, "Vanilla with a staging host is identical at slice " + std::to_string(slice));
+    for (const uint32_t mask : {kAllPhases, bit(SEGA_MOD_PHASE_RENDER)}) {
+      Harness h;
+      h.init(mask);
+      run_frames_staged(h.rt, 6U, slice);
+      check(guest_digest(h.rt) == base && g_pad_seen == seen_vanilla, "a no-op provider (mask " + std::to_string(mask) + ") with a staging host is bit-identical to Vanilla at slice " + std::to_string(slice));
+    }
+  }
+  // the provider's input phase consumes the committed sample of the frame it opens
+  for (const uint64_t frame : {2U, 3U}) {
+    Harness h;
+    h.init(kAllPhases);
+    g_probe.script.phase = SEGA_MOD_PHASE_INPUT;
+    g_probe.script.frame = frame;
+    g_probe.script.ops = {{Op::input_get, 0, 1, 0, 0}, {Op::input_get, 0, 2, 0, 0}};
+    run_frames_staged(h.rt, 5U, 997U);
+    check(g_probe.values.size() == 2U && g_probe.values[0] == (frame == 3U ? GENESIS_PAD_RIGHT : 0U) && g_probe.values[1] == 0U,
+          "the input phase of frame " + std::to_string(frame) + " sees the sample committed at its onset (both ports)");
+  }
+}
+
 // ---- T002: bounded, endian-aware, capability-scoped work-RAM access ----
 void wram_endianness_and_staging() {
   Harness h;
@@ -884,6 +937,7 @@ void rom_read_service() {
 
 #define STEP(fn) do { std::printf("STEP " #fn "\n"); std::fflush(stdout); fn(); } while (0)
 int main() {
+  STEP(staged_host_input_is_frame_aligned);
   STEP(phase_order_and_zero_guest_time);
   STEP(phase_registration);
   STEP(render_phase_is_read_only);

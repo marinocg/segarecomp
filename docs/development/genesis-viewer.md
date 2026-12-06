@@ -54,8 +54,13 @@ cannot tell a clean quit from a budget stop or a typed stop (all exit 0), which 
 
 Fixed maps. Player 1: arrow keys = D-pad, Z = A, X = B, C = C, Return = Start. Player 2: I/K/J/L = Up/Down/Left/Right,
 U = A, O = B, P = C, Right Shift = Start. Escape and window close quit.
-Each pad mask is polled once per host slice and injected with `genesis_runtime_set_pad1` / `genesis_runtime_set_pad2`; both ports are
-independent three-button pads on DATA1/DATA2 and are host input, not part of device checkpoints or divergence digests.
+Each pad mask is polled once per host slice and staged with `genesis_runtime_stage_pad1` / `genesis_runtime_stage_pad2` (SEG-153-T056, ADR 0346): the runtime
+commits the latest staged sample at the next virtual-frame onset, before the next frame's opening phases (a mod `input` phase, a session stamp), and ends the
+slice there so the viewer polls at least once per frame. The guest therefore sees a pad change only at a frame boundary, at the same instruction whatever the
+slice size (`SEGARECOMP_VIEWER_SLICE`) and whether a scheduled mod host is present; a sample taken during frame F is read from frame F + 1 on (at most one
+frame of latency; a game that reads its pad in the VBlank handler sees it at the same point as before). Input held at power-on is read from the first
+instruction. Both ports are independent three-button pads on DATA1/DATA2 and are host input, not part of device checkpoints or divergence digests; a state
+restore or rewind keeps the live host input and the next onset commits the host's current sample.
 
 ## Console region (SEG-055)
 

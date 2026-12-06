@@ -880,6 +880,13 @@ typedef struct GenesisRuntime {
   uint8_t mod_pad_active;
   uint8_t mod_pad1;
   uint8_t mod_pad2;
+  /* SEG-153-T056: the host's latest pad sample, staged by genesis_runtime_stage_pad1/2 and committed to pad1/pad2 at every virtual-frame onset (and at once at power-on). The guest therefore sees host
+     input change only at frame boundaries, at the same guest instant in every build and with every host slice size. While any port is staged, each onset also sets host_yield_request, so a staging host
+     samples at least once per frame. Bit 0: pad1 is host-staged, bit 1: pad2 (sticky; a direct genesis_runtime_set_pad1/2 clears its bit). Host input like pad1/pad2: never serialized, kept live across a
+     state restore or rewind (the next onset commits the host's current sample). */
+  uint8_t pad1_staged;
+  uint8_t pad2_staged;
+  uint8_t pad_staged;
   /* SEG-055: the configured console region (SegarecompGenesisRegionProfile in controller_io_contract.h; 0 == USA NTSC,
      the historical default of every zero-initialized runtime). Guest-visible through the version register only; fixed
      for the whole run (set once before the first step, by the host or from SEGARECOMP_GENESIS_REGION by the runner).
@@ -1710,6 +1717,9 @@ void genesis_cartridge_sram_install(GenesisRuntime *runtime, const GenesisCartri
 void genesis_runtime_set_pad1(GenesisRuntime *runtime, uint8_t mask);
 /* SEG-055: Player 2 input (GENESIS_PAD_* mask); port 2 reads released when never set. */
 void genesis_runtime_set_pad2(GenesisRuntime *runtime, uint8_t mask);
+/* SEG-153-T056: stage a host pad sample; it becomes the guest-visible pad at the next virtual-frame onset (at once before the guest has run). A host that samples between runner slices (the viewer) uses these. */
+void genesis_runtime_stage_pad1(GenesisRuntime *runtime, uint8_t mask);
+void genesis_runtime_stage_pad2(GenesisRuntime *runtime, uint8_t mask);
 
 /* SEG-055: console region selection. `profile` is a SegarecompGenesisRegionProfile value (0 USA NTSC, 1 Japan NTSC,
  * 2 Europe PAL). Returns 0, or -1 (unchanged) for an unknown profile or once the guest has started executing. The PAL

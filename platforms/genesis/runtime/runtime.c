@@ -3070,6 +3070,13 @@ static int genesis_irq6_scheduler_and_admit(GenesisRuntime *runtime, uint32_t m6
     /* SEG-138-T001: `frame-end` of the frame that just ended runs on this dispatch boundary, before the render snapshot (mod-execution-phases.md section 2). */
     if (runtime->frame_hooks != 0 && runtime->frame_hooks->frame_end != 0) runtime->frame_hooks->frame_end(runtime->frame_hooks->ctx, runtime);
     ++runtime->virtual_frame_count;
+    /* SEG-153-T056: a staging host's latest pad samples take effect here, at the onset, before the next frame's opening phases (the mod `input` phase, a session stamp) sample them; then the
+       current runner slice ends right after this dispatch, so the host samples again at the start of every frame whatever its slice size (a resumable slice end: no guest-visible effect). */
+    if (runtime->pad_staged != 0U) {
+      if ((runtime->pad_staged & 1U) != 0U) runtime->pad1 = runtime->pad1_staged;
+      if ((runtime->pad_staged & 2U) != 0U) runtime->pad2 = runtime->pad2_staged;
+      runtime->host_yield_request = 1U;
+    }
     genesis_publish_live_frame(runtime);
     genesis_compat_snapshot(runtime);
     /* SEG-138-T001: `render` (from copies, outside guest time) and the next frame's opening phases, after the snapshot. */
@@ -3454,14 +3461,32 @@ GenesisControlTransfer genesis_runtime_retire_m68k_instruction_at_before_stop(
  * (headless/automated execution is full-speed by construction); see
  * tests/genesis_runtime_run_no_wallclock_test.cpp.
  */
+/* Immediate: the guest reads `mask` from the next access on (tests, the frame-capture pad script with its documented slice resolution, the Sega CD bridge). It also ends staging for this port. */
 void genesis_runtime_set_pad1(GenesisRuntime *runtime, uint8_t mask) {
-  if (runtime != NULL) runtime->pad1 = mask;
+  if (runtime != NULL) { runtime->pad1 = mask; runtime->pad_staged &= (uint8_t)~1U; }
 }
 
 /* SEG-055: the second controller port (DATA2/CTRL2, $A10005/$A1000B), independent of port 1. */
 void genesis_runtime_set_pad2(GenesisRuntime *runtime, uint8_t mask) {
-  if (runtime != NULL) runtime->pad2 = mask;
+  if (runtime != NULL) { runtime->pad2 = mask; runtime->pad_staged &= (uint8_t)~2U; }
 }
+
+/* SEG-153-T056: a host that samples its input between runner slices (the viewer) stages it here; the runtime commits the latest staged sample at the next virtual-frame onset (see GenesisRuntime::pad_staged),
+   so the guest never sees host input change inside a frame and a change lands at the same guest instant whatever the slice size or the build. Power-on (no guest time has elapsed) is frame 0's boundary:
+   a sample staged then is committed at once, before the start hooks sample frame 0. */
+static void genesis_runtime_stage_pad(GenesisRuntime *runtime, unsigned port, uint8_t mask) {
+  const uint8_t bit = (uint8_t)(1U << port);
+  if (runtime == NULL) return;
+  if (port == 0U) runtime->pad1_staged = mask; else runtime->pad2_staged = mask;
+  runtime->pad_staged |= bit;
+  if (runtime->scheduler.master_ticks == 0U && runtime->virtual_frame_count == 0U) {
+    if (port == 0U) runtime->pad1 = mask; else runtime->pad2 = mask;
+  }
+}
+
+void genesis_runtime_stage_pad1(GenesisRuntime *runtime, uint8_t mask) { genesis_runtime_stage_pad(runtime, 0U, mask); }
+
+void genesis_runtime_stage_pad2(GenesisRuntime *runtime, uint8_t mask) { genesis_runtime_stage_pad(runtime, 1U, mask); }
 
 void genesis_cartridge_sram_install(GenesisRuntime *runtime, const GenesisCartridgeSramConfig *config, uint8_t *storage) {
   uint32_t index;

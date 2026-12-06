@@ -144,8 +144,9 @@ GenesisViewerResult genesis_viewer_run(GenesisRuntime *runtime, GenesisDispatchF
       paced_boundaries = runtime->virtual_frame_count;
       presented_seq = obs->sequence;
     }
-    genesis_runtime_set_pad1(runtime, host->pad1 != NULL ? host->pad1(host->ctx) : 0U);
-    genesis_runtime_set_pad2(runtime, host->pad2 != NULL ? host->pad2(host->ctx) : 0U);
+    /* SEG-153-T056: staged, committed at the next frame onset: input timing does not depend on where this slice ends inside a guest frame */
+    genesis_runtime_stage_pad1(runtime, host->pad1 != NULL ? host->pad1(host->ctx) : 0U);
+    genesis_runtime_stage_pad2(runtime, host->pad2 != NULL ? host->pad2(host->ctx) : 0U);
     uint64_t remaining = total_dispatch_allowance - r.dispatches;
     if (remaining == 0) return finish(r, GENESIS_VIEWER_RUNNER_EXHAUSTED);
     uint32_t slice = remaining < options->slice_dispatches ? (uint32_t)remaining
