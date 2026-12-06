@@ -239,8 +239,8 @@ On by default, for new and existing installations. **Settings > General > Online
 `launcher-settings.json`) and while off the launcher makes no request for it. **Restore launcher defaults** turns it on again. The setting of earlier releases
 (`online_catalog`, opt-in) is no longer read or written. When on:
 
-* A game with such an official mod is marked quietly: a small violet **Mod available** tag on its library card or row, and on its game page an **Official mod available**
-  tag, a dot on the **Mods** tab and a note on the Overview's Mods row. The marks come from the saved copy (showing them uses no network) and disappear once the mod is
+* A game with such an official mod (or an update to an installed one) is marked quietly: a small violet **Mod available** tag on its library card or row, and on its game page an **Official mod available**
+  tag, a dot on the **Mods** tab and a note on the Overview's Mods row. The marks come from the saved copy (showing them uses no network) and disappear once that version is
   installed or the catalog is turned off.
 * A game's **Mods** tab lists, after your installed mods, the official mods made for that exact image that you can install (**Available to install**, or **Update available**), each with **Install...**. The list comes from the saved copy; **Refresh catalog** on the same tab fetches a newer one. Superseded and older versions appear only on the catalog page.
 * The whole catalog opens with **Browse catalog** in Settings or **Official catalog...** on a game's Mods tab.

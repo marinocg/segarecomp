@@ -159,10 +159,16 @@ std::size_t App::catalog_offer_count(const LibraryEntry &game) const {
 
 // SEG-153-T059: the library's quiet "there is an official mod for this game" mark: a small violet dot and a short word on a dark chip. Violet is used for nothing
 // else, so it never reads as a build/health status; the colour always travels with the text.
+static std::string offer_tag_text(std::size_t count) { return count == 1 ? "Mod available" : std::to_string(count) + " mods available"; }
+
+float App::offer_tag_width(std::size_t count, float px) const {
+  return ctx_.u(8.0F) + px * 0.84F + ctx_.u(5.0F) + text_width(ctx_.bold, px, offer_tag_text(count).c_str()) + ctx_.u(7.0F);
+}
+
 float App::draw_offer_tag(ImDrawList *dl, ImVec2 pos, std::size_t count, float px, bool on_cover) {
   const ImU32 accent = rgba(190, 160, 255);
-  const std::string text = count == 1 ? "Mod available" : std::to_string(count) + " mods available";
-  const float dot = px * 0.42F, w = ctx_.u(8.0F) + dot * 2.0F + ctx_.u(5.0F) + text_width(ctx_.bold, px, text.c_str()) + ctx_.u(7.0F), h = px + ctx_.u(7.0F);
+  const std::string text = offer_tag_text(count);
+  const float dot = px * 0.42F, w = offer_tag_width(count, px), h = px + ctx_.u(7.0F);
   const ImVec2 b(pos.x + w, pos.y + h);
   dl->AddRectFilled(pos, b, on_cover ? rgba(8, 14, 34, 215) : rgba(36, 26, 70, 150), ctx_.u(4.0F));
   dl->AddRect(pos, b, rgba(190, 160, 255, 110), ctx_.u(4.0F), 0, std::max(1.0F, ctx_.u(1.0F)));

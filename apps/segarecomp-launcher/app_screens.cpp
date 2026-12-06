@@ -539,7 +539,7 @@ void App::draw_card(const LibraryEntry &entry, float x, float y, float w, float 
     if (entry.favorite) icon_image(dl, ctx_.icon("star"), ImVec2(b.x - pad - ctx_.u(14.0F), y + ctx_.u(6.0F)), ctx_.u(14.0F), col::warn);
     float platform_w = available;
     if (const std::size_t offers = catalog_offer_count(entry); offers != 0U && !select_mode_) {   // SEG-153-T059: the quiet official-mod mark, right of the platform
-      const float tag_px = ctx_.u(10.0F), tag_w = ctx_.u(26.0F) + text_width(ctx_.bold, tag_px, offers == 1 ? "Mod available" : "9 mods available");
+      const float tag_px = ctx_.u(10.0F), tag_w = offer_tag_width(offers, tag_px);
       if (available - tag_w > ctx_.u(60.0F)) { draw_offer_tag(dl, ImVec2(b.x - pad - tag_w, y + ctx_.u(22.0F)), offers, tag_px, false); platform_w = available - tag_w - ctx_.u(6.0F); }
     }
     draw_text(dl, ctx_.regular, ctx_.u(11.5F), col::info, ImVec2(tx, y + ctx_.u(24.0F)), ellipsize(ctx_.regular, ctx_.u(11.5F), platform_w, platform_region(entry)).c_str());
@@ -569,7 +569,7 @@ void App::draw_card(const LibraryEntry &entry, float x, float y, float w, float 
   const float cw = w - 2 * pad, chh = cw / kCoverAspect;
   const ImVec2 ca(x + pad, y + pad), cb(x + pad + cw, y + pad + chh);
   draw_cover(dl, entry, ca, cb, ctx_.u(4.0F), info.runnable() ? IM_COL32_WHITE : rgba(196, 204, 228));
-  if (const std::size_t offers = catalog_offer_count(entry); offers != 0U && !select_mode_)   // SEG-153-T059: the quiet official-mod mark on the cover corner
+  if (const std::size_t offers = catalog_offer_count(entry); offers != 0U && !select_mode_ && offer_tag_width(offers, ctx_.u(10.5F)) <= cw - ctx_.u(12.0F))   // SEG-153-T059: the quiet official-mod mark on the cover corner (only when it fits)
     draw_offer_tag(dl, ImVec2(ca.x + ctx_.u(6.0F), cb.y - ctx_.u(6.0F) - ctx_.u(10.5F) - ctx_.u(7.0F)), offers, ctx_.u(10.5F), true);
   if (entry.favorite || pointer_over || focused) {
     const float fs_ = ctx_.u(24.0F);
@@ -654,7 +654,7 @@ void App::draw_list_row(const LibraryEntry &entry, float w, float h) {
   if (entry.favorite) icon_image(dl, ctx_.icon("star"), ImVec2(x + std::min(title_w - ctx_.u(16.0F), text_width(ctx_.bold, px, entry.title().c_str()) + ctx_.u(6.0F)), a.y + h * 0.5F - px * 1.1F), ctx_.u(14.0F), col::warn);
   {
     const std::size_t offers = select_mode_ ? 0U : catalog_offer_count(entry);   // SEG-153-T059: the quiet official-mod mark after the platform
-    const float tag_px = ctx_.u(10.0F), tag_w = offers == 0U ? 0.0F : ctx_.u(26.0F) + text_width(ctx_.bold, tag_px, offers == 1 ? "Mod available" : "9 mods available");
+    const float tag_px = ctx_.u(10.0F), tag_w = offers == 0U ? 0.0F : offer_tag_width(offers, tag_px);
     const bool tag_fits = offers != 0U && title_w - tag_w > ctx_.u(70.0F);
     const std::string platform = ellipsize(ctx_.regular, spx, tag_fits ? title_w - tag_w - ctx_.u(8.0F) : title_w, platform_region(entry));
     draw_text(dl, ctx_.regular, spx, col::info, ImVec2(x, a.y + h * 0.5F + ctx_.u(3.0F)), platform.c_str());
