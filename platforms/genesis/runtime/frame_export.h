@@ -55,9 +55,10 @@ typedef enum GenesisFrameExportStatus {
    * produced artifact. No output was produced. This is an artifact-validity
    * failure, never a filesystem/write failure. */
   GENESIS_FRAME_EXPORT_STATUS_ARTIFACT_NOT_POPULATED = 2,
-  /* `frame->pixels` contains at least one CRAM entry index
-   * >= GENESIS_VDP_CRAM_ENTRY_COUNT (64), which
-   * `genesis_vdp_decode_cram_entry` already rejects as out of range. Treated
+  /* `frame->pixels` contains at least one invalid pixel byte (a CRAM
+   * entry index with both intensity bits 7-6 set; shadowed/highlighted
+   * pixels are valid, SEG-153-T057), which
+   * `genesis_vdp_frame_row_rgb888` rejects. Treated
    * as an invalid/incomplete artifact, distinct from a filesystem/write
    * failure; the destination stream/file may already contain a partially
    * written (and therefore incomplete/unusable) header and/or prior pixel

@@ -1120,10 +1120,54 @@ int genesis_vdp_produce_frame(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
  *   horizontal-interrupt handler); line L is displayed with the state present when scanline L began. Source: GTO1
  *   H-interrupt chapter; Genesis Plus GX `system_frame_gen` (`render_line(line)` before the line's CPU slice).
  *
- * Out of scope here (still ignored, unchanged from earlier checkpoints): shadow/highlight, the sprite X = 0 mask,
+ * Out of scope here (still ignored, unchanged from earlier checkpoints): the sprite X = 0 mask,
  * the display-disable bit, sprite collision/overflow status flags, mid-frame VRAM changes (VRAM is sampled at the
- * frame boundary), 30-cell (V30) height and the single-field interlace mode.
+ * frame boundary), 30-cell (V30) height and the single-field interlace mode. Shadow/highlight: see SEG-153-T057 below.
  */
+
+/*
+ * SEG-153-T057 (ADR 0347): shadow/highlight mode, in the one shared pixel selector (native row composer, the Level 2/3
+ * extension, `genesis_vdp_compose_pixel`; Sega CD reuses the same producer).
+ *
+ * Public hardware evidence (cross-corroborated; the implementation derives from these rules, not from either source's code):
+ * - Register #12 bit 3 (STE) enables it. It is read per scanline from the line's own register file, so a raster change
+ *   applies from the next line like every other register.
+ * - Plane/backdrop intensity: when Plane A (or the Window) or Plane B has its priority bit set at the pixel -- including
+ *   where that plane's pixel is transparent -- the pixel is normal; when both are low priority it is shadowed. The backdrop
+ *   follows the same rule. The visible plane/backdrop pixel itself is the normal six-layer choice.
+ * - Sprite operators: a sprite pixel of palette line 3, colour 14 (CRAM entry 62) is the highlight operator and colour 15
+ *   (entry 63) the shadow operator. Neither is drawn; the plane/backdrop pixel beneath is shown instead, one step brighter
+ *   (shadow -> normal, normal -> highlight) or shadowed (normal or shadow -> shadow). An operator still occupies its sprite
+ *   pixel (it hides later sprites in link order) and, like any low-priority sprite, has no effect under an opaque
+ *   high-priority plane pixel.
+ * - A visible (non-operator) sprite pixel is normal when the sprite or either plane has priority, otherwise shadowed;
+ *   colour 14 of palette lines 0-2 is never shadowed.
+ * - Output levels: per 3-bit channel c, shadow = c, normal = 2c, highlight = c + 7 on the 0-14 scale.
+ * Sources: Plutiedev "Shadow & highlight" <https://plutiedev.com/shadow-highlight> (operator colours, "if any layer is high
+ * priority: no change", transparent plane pixels counting, colour 14 never darker, brighter + darker = normal); Genesis Plus
+ * GX `core/vdp_render.c` (`make_lut_bg_ste`, `make_lut_bgobj_ste`, `palette_init`: normal xxx0, shadow 0xxx, highlight
+ * 1xxx - 1). The left-column mask (register #0 bit 5) shows the backdrop at normal intensity (Genesis Plus GX `render_line`).
+ *
+ * Representation: a frame pixel byte is the CRAM entry (bits 5-0) plus the intensity (bits 7-6: 00 normal, 01 shadow,
+ * 10 highlight, 11 invalid). A normal pixel is the plain CRAM index, so every artifact and digest of a frame without
+ * shadow/highlight is byte-identical to before. RGB conversion (`genesis_vdp_frame_row_rgb888`, `genesis_vdp_decode_pixel`)
+ * maps level L to L * 255 / 14, which for every normal level equals the existing c * 255 / 7 policy.
+ */
+#define GENESIS_VDP_REG12_STE_BIT 0x08U
+#define GENESIS_VDP_PIXEL_INDEX_MASK 0x3FU
+#define GENESIS_VDP_PIXEL_SHADOW 0x40U
+#define GENESIS_VDP_PIXEL_HIGHLIGHT 0x80U
+#define GENESIS_VDP_PIXEL_INTENSITY_MASK 0xC0U
+#define GENESIS_VDP_STE_HIGHLIGHT_OPERATOR 62U /* palette line 3, colour 14 */
+#define GENESIS_VDP_STE_SHADOW_OPERATOR 63U    /* palette line 3, colour 15 */
+
+/* Nonzero when register #12 enables shadow/highlight (0 for NULL). */
+int genesis_vdp_shadow_highlight_enabled(const uint16_t registers[GENESIS_VDP_REGISTER_COUNT]);
+/* A CRAM word at an intensity (0, GENESIS_VDP_PIXEL_SHADOW or GENESIS_VDP_PIXEL_HIGHLIGHT); 0 equals genesis_vdp_decode_cram_word. */
+GenesisRgb888 genesis_vdp_decode_cram_word_intensity(uint16_t raw_word, unsigned intensity);
+/* Decodes one frame pixel byte (CRAM index | intensity) against a CRAM image. Returns 0, or a negative value for NULL or an
+ * invalid byte (both intensity bits set, or above 0xFF); `*color_out` is unmodified on failure. */
+int genesis_vdp_decode_pixel(const uint8_t cram[GENESIS_VDP_CRAM_BYTES], unsigned pixel, GenesisRgb888 *color_out);
 
 /* The geometry a register file selects. */
 typedef struct GenesisVdpDisplayGeometry {

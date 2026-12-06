@@ -80,6 +80,8 @@ typedef struct GenesisTransactionEvidence {
 /*
  * SEG-055: the frame artifact now carries its own geometry and, when CRAM changed during active display, one
  * palette per distinct scanline state.  `pixels` holds `width * height` CRAM indices (row stride == width).
+ * SEG-153-T057: with shadow/highlight a pixel byte also carries its intensity in bits 7-6 (01 shadow, 10 highlight;
+ * see GENESIS_VDP_PIXEL_SHADOW in vdp_render.h); a normal pixel is the plain CRAM index, so normal frames are unchanged.
  * A zero-initialized artifact (width == height == 0, palette_count <= 1, every row_palette entry 0) IS the legacy
  * 320x224 single-palette artifact, so every earlier producer, digest and consumer keeps its meaning:
  *   - `palette_snapshot` is palette slot 0 (the palette of the first row);
