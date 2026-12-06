@@ -2008,6 +2008,8 @@ void App::run_script() {
     else if (key == "library_size") actual = std::to_string(catalog_.entries().size());
     else if (key == "health_notice") actual = health_notice_text_.empty() ? "-" : health_notice_text_;
     else if (key == "states_clipped") actual = std::to_string(states_clipped_);
+    else if (key == "offer_marks") actual = std::to_string(offer_marks_);
+    else if (key == "offer_pill") actual = offer_pill_ ? "1" : "0";
     else if (key == "toasts") actual = toast_shown_ > 0 ? "1" : "0";
     else if (key == "toasts_shown") actual = std::to_string(toast_shown_);
     else if (key == "toasts_hidden") actual = static_cast<int>(toasts_.size()) > toast_shown_ ? "some" : "none";   // waiting for room

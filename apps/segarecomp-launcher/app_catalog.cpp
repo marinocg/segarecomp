@@ -148,6 +148,31 @@ std::vector<const remote::Entry *> App::catalog_offers(const LibraryEntry &game)
   return out;
 }
 
+std::size_t App::catalog_offer_count(const LibraryEntry &game) const {
+  if (!catalog_enabled() || !online_.catalog.ok) return 0;
+  const auto cached = offer_counts_.find(game.id());
+  if (cached != offer_counts_.end()) return cached->second;
+  const std::size_t n = catalog_offers(game).size();
+  offer_counts_.emplace(game.id(), n);
+  return n;
+}
+
+// SEG-153-T059: the library's quiet "there is an official mod for this game" mark: a small violet dot and a short word on a dark chip. Violet is used for nothing
+// else, so it never reads as a build/health status; the colour always travels with the text.
+float App::draw_offer_tag(ImDrawList *dl, ImVec2 pos, std::size_t count, float px, bool on_cover) {
+  const ImU32 accent = rgba(190, 160, 255);
+  const std::string text = count == 1 ? "Mod available" : std::to_string(count) + " mods available";
+  const float dot = px * 0.42F, w = ctx_.u(8.0F) + dot * 2.0F + ctx_.u(5.0F) + text_width(ctx_.bold, px, text.c_str()) + ctx_.u(7.0F), h = px + ctx_.u(7.0F);
+  const ImVec2 b(pos.x + w, pos.y + h);
+  dl->AddRectFilled(pos, b, on_cover ? rgba(8, 14, 34, 215) : rgba(36, 26, 70, 150), ctx_.u(4.0F));
+  dl->AddRect(pos, b, rgba(190, 160, 255, 110), ctx_.u(4.0F), 0, std::max(1.0F, ctx_.u(1.0F)));
+  dl->AddCircleFilled(ImVec2(pos.x + ctx_.u(8.0F) + dot, pos.y + h * 0.5F), dot, accent);
+  draw_text(dl, ctx_.bold, px, accent, ImVec2(pos.x + ctx_.u(8.0F) + dot * 2.0F + ctx_.u(5.0F), pos.y + (h - px) * 0.5F - px * 0.08F), text.c_str());
+  if (ImGui::IsMouseHoveringRect(pos, b)) tooltip(ctx_, count == 1 ? "An official mod made for your exact game image can be installed from this game's Mods tab." : "Official mods made for your exact game image can be installed from this game's Mods tab.");
+  ++offer_marks_;
+  return w;
+}
+
 void App::close_catalog() {
   go(catalog_return_);
   previous_page_ = catalog_return_previous_;

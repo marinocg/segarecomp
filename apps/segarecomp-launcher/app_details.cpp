@@ -285,6 +285,14 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
       const char *rom_text = entry.rom_path_unknown ? "Game file location not recorded" : "Game file missing";
       if (p.x + text_width(ctx_.bold, ctx_.u(12.0F), rom_text) + ctx_.u(40.0F) > x0 + tw) { p.x = x0; p.y += size.y + ctx_.u(6.0F); }
       pill(ctx_, dl, p, rom_text, col::warn, ctx_.icon("warning"), ctx_.u(12.0F), &size);
+      p.x += size.x + ctx_.u(8.0F);
+    }
+    if (const std::size_t offers = details_has_mods(entry) ? catalog_offer_count(entry) : 0U; offers != 0U) {   // SEG-153-T059: there is an official mod for this exact image
+      const std::string text = offers == 1 ? "Official mod available" : std::to_string(offers) + " official mods available";
+      if (p.x + text_width(ctx_.bold, ctx_.u(12.0F), text.c_str()) + ctx_.u(40.0F) > x0 + tw) { p.x = x0; p.y += size.y + ctx_.u(6.0F); }
+      pill(ctx_, dl, p, text.c_str(), rgba(190, 160, 255), ctx_.icon("import"), ctx_.u(12.0F), &size);
+      if (ImGui::IsMouseHoveringRect(p, ImVec2(p.x + size.x, p.y + size.y))) tooltip(ctx_, "Made for your exact game image. Install it from the Mods tab; nothing is downloaded or installed until you choose to.");
+      offer_pill_ = true;
     }
     y = p.y + size.y + ctx_.u(10.0F);
   }
@@ -1482,6 +1490,8 @@ void App::draw_details_tabs(const LibraryEntry &entry, float w) {
     if (hov && !on) dl->AddRectFilled(a, b, col::panel_hover, ctx_.u(4.0F));
     draw_text(dl, ctx_.bold, px, on ? col::text : (t.tab == DetailsTab::advanced ? col::dim : col::text2), ImVec2(a.x + ctx_.u(14.0F), a.y + (th - px) * 0.5F - ctx_.u(2.0F)), t.label);
     if (on) dl->AddRectFilled(ImVec2(a.x + ctx_.u(6.0F), b.y - ctx_.u(3.0F)), ImVec2(b.x - ctx_.u(6.0F), b.y), col::btn_top, ctx_.u(1.5F));
+    if (t.tab == DetailsTab::mods && catalog_offer_count(entry) != 0U)   // SEG-153-T059: a small violet dot: an official mod is waiting in this tab
+      dl->AddCircleFilled(ImVec2(b.x - ctx_.u(8.0F), a.y + ctx_.u(10.0F)), ctx_.u(3.0F), rgba(190, 160, 255));
     if (foc) focus_ring(ctx_, dl, a, b);
     if (pressed) set_details_tab(t.tab);
     details_tabs_text_ += (details_tabs_text_.empty() ? "" : ",") + std::string(details_tab_name(t.tab));
@@ -1604,7 +1614,12 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
     const std::string sub = !unavailable.empty() ? std::string("Not available for this platform: mods are for Genesis games only.")
                             : entry.patches.empty() ? std::string("No mod installed  -  original game selected. Install one from a .segapatch package.")
                                                     : std::to_string(entry.patches.size()) + (entry.patches.size() == 1 ? " mod installed" : " mods installed") + "  -  " + (sel == nullptr ? "original game selected" : "mod selected: " + sel->name);
-    if (link_row(ctx_, "ov_mods", "Mods", sub, w, &focus_label_)) set_details_tab(DetailsTab::mods);
+    std::string sub_line = sub;
+    if (const std::size_t offers = unavailable.empty() ? catalog_offer_count(entry) : 0U; offers != 0U) {
+      const std::string available = offers == 1 ? "1 official mod available to install" : std::to_string(offers) + " official mods available to install";
+      sub_line = entry.patches.empty() ? "No mod installed  -  " + available : sub + "  -  " + available;
+    }
+    if (link_row(ctx_, "ov_mods", "Mods", sub_line, w, &focus_label_)) set_details_tab(DetailsTab::mods);
   }
   {
     std::string sub = selected_mode_label(entry) + " mode";
@@ -1674,6 +1689,7 @@ float App::draw_display_audio_card(const LibraryEntry &entry, float w) {
 }
 
 void App::draw_details(float w, float h) {
+  load_saved_catalog();   // SEG-153-T059: the saved catalog feeds the "official mod available" marks (no network)
   LibraryEntry *entry = catalog_.find_id(detail_id_);
   if (entry == nullptr) { page_ = Page::library; return; }
   const StatusInfo info = status_of(detail_id_);

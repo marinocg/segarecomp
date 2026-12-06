@@ -174,6 +174,19 @@ def main():
         before = requests()
         run("mods tab offers", OPEN + MODS + ["frames 8"] + expect(mod_offers="catalog-fixture-mine", patches=0, modal=0) + shot("mods-tab-offer"))
         r.expect(requests() == before, f"showing a game's mods uses no network: {requests()}")
+        # 3b'. SEG-153-T059: the installable official mod is marked, quietly, in the library (compact card, list row, large grid card) and on the game page (pill, Mods
+        #      tab dot, Overview line), from the saved copy and without any request; the marks follow installation and the catalog switch
+        before = requests()
+        script = ["frames 10"] + expect(page="library", offer_marks=1) + shot("library-offer-compact") + ["view list", "frames 8"] + expect(offer_marks=1) + shot("library-offer-list")
+        script += ["view grid", "frames 4"] + OPEN + expect(offer_pill=1) + shot("details-offer")
+        run("offer marks", script)
+        run("offer marks, large grid", ["frames 10"] + expect(page="library", offer_marks=1) + shot("library-offer-grid"), {"SEGARECOMP_SHOT_SIZE": "1280x800"})
+        script = OPEN + MODS + ["mod_offer_install 0", "catalog_wait", "frames 12", "patch_confirm", "frames 20"] + expect(patches=1, offer_pill=0) + ["page library", "frames 8"] + expect(offer_marks=0)
+        script += OPEN + MODS + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"] + expect(patches=0, offer_pill=1) + ["page library", "frames 8"] + expect(offer_marks=1)
+        script += ["online_catalog 0", "frames 6"] + expect(offer_marks=0) + ["online_catalog 1", "frames 6"] + expect(offer_marks=1)
+        run("offer marks follow state", script)
+        r.expect(requests()[len(before):] == [entries[0]["asset"]["url"]] and leftovers() == [] and not stored.exists(),
+                 f"the marks use no request (the one request is the chosen download): {requests()[len(before):]}")
         script = OPEN + MODS + ["mod_offer_install 0", "catalog_wait", "frames 12"] + expect(page="details", details_tab="mods", modal=1, modal_code=1, patches=0) + ["patch_confirm", "frames 20"]
         script += expect(modal=0, patches=1, mod_offers="-", variant="vanilla", mod_status="installed") + shot("mods-tab-installed") + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"]
         script += expect(patches=0, mod_offers="catalog-fixture-mine")
