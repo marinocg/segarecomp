@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""SEG-143-T004 (ADR 0332): the optional official catalog through the real launcher window (SDL dummy video, software renderer). Synthetic identities only.
+"""SEG-143-T004 (ADR 0332), SEG-153-T058 (ADR 0348): the official catalog through the real launcher window (SDL dummy video, software renderer). Synthetic identities only.
 
 SEGARECOMP_CATALOG_FIXTURE replaces the TRANSPORT only: the folder is "the server" and every request the launcher makes for the catalog is appended to its
 requests.log. Parsing, matching, digests, package validation and approval are the product's. Nothing here touches a network.
-  off        the default: the page says so, nothing is listed, refresh and download are refused and NOT ONE request is made (also after turning it on, until a button is pressed)
+  default    SEG-153-T058 (ADR 0348): ON for fresh and legacy profiles; one automatic first retrieval without a saved copy, never repeated; the explicit
+             opt-out is stored, survives restarts and makes NOT ONE request; re-enabling and Restore launcher defaults turn it on; failure is shown and retried by a press
   states     fresh / saved / offline_saved; matching by exact image; no-match and mismatch (a same-titled package for another image never matches); search and the per-game filter
   approval   every verified download opens the ordinary approval sheet: declining installs nothing; approving installs; quarantine is left empty either way
   failure    a wrong digest, a missing asset, a cancel and turning the catalog off mid-download install nothing
@@ -98,34 +99,94 @@ def main():
             r.check(name, script, trace)
             return trace
 
-        # 1. OFF (the default): nothing listed, every action refused, no request at all
+        settings = p.lib / "launcher-settings.json"
+
+        # 1. ON by default (SEG-153-T058, ADR 0348): a fresh profile that never visits Settings gets the official mods in the game's Mods tab through ONE automatic
+        #    first retrieval, and the profile gains no catalog key
+        script = OPEN + MODS + ["catalog_wait", "frames 12"] + expect(page="details", details_tab="mods", catalog_state="fresh", mod_offers="catalog-fixture-mine")
+        trace = run("on by default", script)
+        r.expect("catalog=initial_refresh" in trace and requests() == [URL], f"one automatic first retrieval of exactly the official catalog: {requests()} {trace!r}")
+        r.expect(not settings.exists() or "online_catalog" not in settings.read_text(), "a fresh profile stores no catalog setting")
+        # ... a restart with the saved copy: offers and the browser work offline, without any automatic request (no repeat, no storm)
+        script = OPEN + MODS + ["frames 12"] + expect(mod_offers="catalog-fixture-mine") + ["catalog_open game", "frames 12"] + expect(page="catalog", catalog_state="saved", catalog_entries=1)
+        trace = run("saved copy, no repeat", script)
+        r.expect("catalog=initial_refresh" not in trace and requests() == [URL], f"a saved copy is used without a request: {requests()}")
+
+        # 2. the explicit opt-out: stored, survives a restart, and nothing is requested or downloaded while off (also with no saved copy at all)
+        run("disable", OPEN + MODS + ["online_catalog 0", "frames 6"] + expect(catalog_state="off", mod_offers="-"))
+        r.expect('"online_catalog_disabled": true' in settings.read_text() and '"online_catalog":' not in settings.read_text(), f"the opt-out is stored: {settings.read_text()}")
         script = OPEN + MODS + ["catalog_open game", "frames 6"] + expect(page="catalog", catalog_state="off", catalog_entries=0) + shot("catalog-off")
         script += ["catalog_refresh", "catalog_download 0", "frames 10"] + expect(catalog_state="off", modal=0, catalog_downloading=0) + ["catalog_back", "frames 6"] + expect(page="details", details_tab="mods")
         script += ["settings_tab 0", "frames 10", "catalog_open", "frames 6"] + expect(catalog_state="off")
-        trace = run("off", script)
-        r.expect(requests() == [], f"the catalog is off: no request is made: {requests()}")
+        trace = run("off after restart", script)
+        r.expect(requests() == [URL], f"the catalog is off: no request is made: {requests()}")
         r.expect("catalog=refresh_blocked" in trace and "catalog=download_blocked" in trace, f"both actions are refused while off: {trace!r}")
-        settings = p.lib / "launcher-settings.json"
-        r.expect(not settings.exists() or "online_catalog" not in settings.read_text(), "an untouched profile does not gain the setting")
+        # ... re-enabling restores access (and drops the stored opt-out); a restart keeps it on
+        run("re-enable", OPEN + MODS + ["online_catalog 1", "frames 8"] + expect(catalog_state="saved", mod_offers="catalog-fixture-mine"))
+        r.expect("online_catalog" not in settings.read_text(), f"re-enabling removes the opt-out: {settings.read_text()}")
+        run("on after restart", OPEN + MODS + ["frames 8"] + expect(catalog_state="saved", mod_offers="catalog-fixture-mine"))
+        # ... Restore launcher defaults turns it back on
+        run("disable again", OPEN + MODS + ["online_catalog 0", "frames 4"] + expect(catalog_state="off"))
+        trace = run("restore defaults", OPEN + MODS + ["settings_restore", "frames 8"] + expect(catalog_state="saved", mod_offers="catalog-fixture-mine"))
+        r.expect("catalog=enabled" in trace and "online_catalog" not in settings.read_text(), f"restoring the defaults enables the catalog: {settings.read_text()}")
+        r.expect(requests() == [URL], f"none of these used the network: {requests()}")
 
-        # 2. turning it ON and opening the page still makes no request; only the button does
-        script = OPEN + MODS + ["online_catalog 1", "catalog_open game", "frames 20"] + expect(catalog_state="empty", catalog_entries=0)
-        run("enabled", script)
-        r.expect(requests() == [], f"enabling and opening use no network: {requests()}")
-        r.expect('"online_catalog": true' in settings.read_text(), "the opt-in is stored")
+        # 2b. legacy profiles: the SEG-143-T004 key never decides (false, true or absent are all ON); the explicit opt-out with no saved copy requests nothing
+        for label, legacy in (("legacy off", {"online_catalog": False}), ("legacy on", {"online_catalog": True}), ("legacy without key", {})):
+            lp = Profile(tmp, "l" + str(len(label)) + label[-2:].strip(), exe, fake_cli, fake_game, synthetic_rom(1), "game0.md")
+            lp.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
+            (lp.lib / "launcher-settings.json").write_text(json.dumps(dict({"schema": 1, "view": "list"}, **legacy)))
+            before = requests()
+            script = OPEN + MODS + ["catalog_wait", "frames 12"] + expect(catalog_state="fresh", mod_offers="catalog-fixture-mine") + ["quit"]
+            r.check(label, script, lp.run(script))
+            r.expect(requests()[len(before):] == [URL], f"{label}: enabled, one first retrieval: {requests()[len(before):]}")
+        op = Profile(tmp, "optout", exe, fake_cli, fake_game, synthetic_rom(1), "game0.md")
+        op.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
+        (op.lib / "launcher-settings.json").write_text(json.dumps({"schema": 1, "online_catalog": True, "online_catalog_disabled": True}))
+        before = requests()
+        script = OPEN + MODS + ["frames 12", "catalog_open game", "frames 12"] + expect(catalog_state="off", catalog_entries=0, mod_offers="-") + ["quit"]
+        r.check("explicit opt-out, no saved copy", script, op.run(script))
+        r.expect(requests() == before, f"explicitly disabled: no request at all: {requests()[len(before):]}")
+
+        # 2c. a failed first retrieval is reported (never a silently empty marketplace), is not retried by itself, and an explicit press retries
+        fp = Profile(tmp, "fail", exe, fake_cli, fake_game, synthetic_rom(1), "game0.md")
+        fp.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
+        (server / "index.json.fail-once").write_text("")
+        before = requests()
+        script = OPEN + MODS + ["catalog_wait", "frames 12"] + expect(catalog_state="failed", mod_offers="-") + shot("mods-tab-catalog-failed")
+        script += ["catalog_open game", "frames 30"] + expect(page="catalog", catalog_state="failed", catalog_entries=0) + shot("catalog-failed")
+        script += ["catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_state="fresh", catalog_entries=1) + ["catalog_back", "frames 8"] + expect(mod_offers="catalog-fixture-mine") + ["quit"]
+        trace = fp.run(script)
+        r.check("failed first retrieval and explicit retry", script, trace)
+        r.expect(requests()[len(before):] == [URL, URL] and "catalog=refresh_failed" in trace and trace.count("catalog=initial_refresh") == 1,
+                 f"one failed automatic attempt, no retry loop, one explicit retry: {requests()[len(before):]} {trace!r}")
 
         # 3. refresh: the per-game view holds only the exact-image match; the same-titled other image is a mismatch and never matches
         script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_state="fresh", catalog_entries=1, catalog_status="not_installed") + shot("catalog-match")
         script += ["catalog_only 0", "frames 6"] + expect(catalog_entries=2, catalog_status="not_installed,no_match")
         script += ["catalog_download 1", "frames 6"] + expect(catalog_downloading=0, modal=0)
         script += ["catalog_search FIXTURE-OTHER", "frames 6"] + expect(catalog_entries=1, catalog_status="no_match") + ["catalog_search zzz", "frames 6"] + expect(catalog_entries=0)
+        before = requests()
         run("matching", script)
-        r.expect(requests() == [URL], f"exactly the official catalog was requested, once: {requests()}")
+        r.expect(requests()[len(before):] == [URL], f"exactly the official catalog was requested, once: {requests()}")
 
         # 3b. the game's own Mods tab: the installable official mod is a row of the same list (from the saved copy: no request), the other image's is not
         before = requests()
         run("mods tab offers", OPEN + MODS + ["frames 8"] + expect(mod_offers="catalog-fixture-mine", patches=0, modal=0) + shot("mods-tab-offer"))
         r.expect(requests() == before, f"showing a game's mods uses no network: {requests()}")
+        # 3b'. SEG-153-T059: the installable official mod is marked, quietly, in the library (compact card, list row, large grid card) and on the game page (pill, Mods
+        #      tab dot, Overview line), from the saved copy and without any request; the marks follow installation and the catalog switch
+        before = requests()
+        script = ["frames 10"] + expect(page="library", offer_marks=1) + shot("library-offer-compact") + ["view list", "frames 8"] + expect(offer_marks=1) + shot("library-offer-list")
+        script += ["view grid", "frames 4"] + OPEN + expect(offer_pill=1) + shot("details-offer")
+        run("offer marks", script)
+        run("offer marks, large grid", ["frames 10"] + expect(page="library", offer_marks=1) + shot("library-offer-grid"), {"SEGARECOMP_SHOT_SIZE": "1280x800"})
+        script = OPEN + MODS + ["mod_offer_install 0", "catalog_wait", "frames 12", "patch_confirm", "frames 20"] + expect(patches=1, offer_pill=0) + ["page library", "frames 8"] + expect(offer_marks=0)
+        script += OPEN + MODS + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"] + expect(patches=0, offer_pill=1) + ["page library", "frames 8"] + expect(offer_marks=1)
+        script += ["online_catalog 0", "frames 6"] + expect(offer_marks=0) + ["online_catalog 1", "frames 6"] + expect(offer_marks=1)
+        run("offer marks follow state", script)
+        r.expect(requests()[len(before):] == [entries[0]["asset"]["url"]] and leftovers() == [] and not stored.exists(),
+                 f"the marks use no request (the one request is the chosen download): {requests()[len(before):]}")
         script = OPEN + MODS + ["mod_offer_install 0", "catalog_wait", "frames 12"] + expect(page="details", details_tab="mods", modal=1, modal_code=1, patches=0) + ["patch_confirm", "frames 20"]
         script += expect(modal=0, patches=1, mod_offers="-", variant="vanilla", mod_status="installed") + shot("mods-tab-installed") + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"]
         script += expect(patches=0, mod_offers="catalog-fixture-mine")

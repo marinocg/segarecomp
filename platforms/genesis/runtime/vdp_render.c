@@ -76,6 +76,38 @@ int genesis_vdp_decode_cram_entry(const uint8_t cram[GENESIS_VDP_CRAM_BYTES], un
   return 0;
 }
 
+/* SEG-153-T057: one 0-14 output level (shadow c, normal 2c, highlight c + 7 of a 3-bit channel c) on the same linear
+ * scale as genesis_vdp_scale_3bit_channel (level * 255 / 14 == c * 255 / 7 for every normal level). */
+static uint8_t genesis_vdp_scale_level(unsigned level) { return (uint8_t)(level * 255U / 14U); }
+
+static uint8_t genesis_vdp_intensity_channel(uint8_t value3, unsigned intensity) {
+  const unsigned c = (unsigned)(value3 & 0x07U);
+  if (intensity == GENESIS_VDP_PIXEL_SHADOW) return genesis_vdp_scale_level(c);
+  if (intensity == GENESIS_VDP_PIXEL_HIGHLIGHT) return genesis_vdp_scale_level(c + 7U);
+  return genesis_vdp_scale_level(2U * c);
+}
+
+GenesisRgb888 genesis_vdp_decode_cram_word_intensity(uint16_t raw_word, unsigned intensity) {
+  GenesisRgb888 color;
+  color.r = genesis_vdp_intensity_channel((uint8_t)((raw_word >> 1) & 0x07U), intensity);
+  color.g = genesis_vdp_intensity_channel((uint8_t)((raw_word >> 5) & 0x07U), intensity);
+  color.b = genesis_vdp_intensity_channel((uint8_t)((raw_word >> 9) & 0x07U), intensity);
+  return color;
+}
+
+int genesis_vdp_shadow_highlight_enabled(const uint16_t registers[GENESIS_VDP_REGISTER_COUNT]) {
+  return registers != NULL && (registers[12] & GENESIS_VDP_REG12_STE_BIT) != 0U;
+}
+
+int genesis_vdp_decode_pixel(const uint8_t cram[GENESIS_VDP_CRAM_BYTES], unsigned pixel, GenesisRgb888 *color_out) {
+  const unsigned intensity = pixel & GENESIS_VDP_PIXEL_INTENSITY_MASK;
+  const unsigned index = pixel & GENESIS_VDP_PIXEL_INDEX_MASK;
+  if (cram == NULL || color_out == NULL || pixel > 0xFFU || intensity == GENESIS_VDP_PIXEL_INTENSITY_MASK) return -1;
+  if (intensity == 0U) return genesis_vdp_decode_cram_entry(cram, index, color_out);
+  *color_out = genesis_vdp_decode_cram_word_intensity((uint16_t)(((uint16_t)cram[index * 2U] << 8) | (uint16_t)cram[index * 2U + 1U]), intensity);
+  return 0;
+}
+
 /* --- SEG-007-T049 checkpoint C2 (generalized by SEG-055): plane/nametable addressing and bound
  * scrolling behavior. See vdp_render.h for the cited public sources. --- */
 
@@ -944,6 +976,48 @@ static inline unsigned genesis_vdp_select_cram_index(const GenesisVdpCandidatePi
   return backdrop;
 }
 
+/* SEG-153-T057: the same six-layer selection with shadow/highlight enabled (register #12 bit 3); returns the pixel byte
+ * (CRAM index | intensity, see GENESIS_VDP_PIXEL_SHADOW in vdp_render.h). The rules are cited there. */
+static inline unsigned genesis_vdp_select_pixel_ste(const GenesisVdpCandidatePixel *plane_a, const GenesisVdpCandidatePixel *plane_b,
+                                                    const GenesisVdpCandidatePixel *sprite, unsigned backdrop, uint8_t *layer_out) {
+  const GenesisVdpCandidatePixel *plane = NULL;
+  /* the planes' priority bits count even where their pixels are transparent */
+  const unsigned plane_intensity = (plane_a->priority || plane_b->priority) ? 0U : GENESIS_VDP_PIXEL_SHADOW;
+  unsigned plane_index = backdrop;
+  uint8_t plane_layer = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
+  if (plane_a->opaque && plane_a->priority) plane = plane_a;
+  else if (plane_b->opaque && plane_b->priority) plane = plane_b;
+  else if (plane_a->opaque) plane = plane_a;
+  else if (plane_b->opaque) plane = plane_b;
+  if (plane != NULL) {
+    plane_index = genesis_vdp_cram_index(plane->palette, plane->index);
+    plane_layer = plane->priority ? (uint8_t)GENESIS_VDP_LAYER_HIGH : (uint8_t)GENESIS_VDP_LAYER_LOW;
+  }
+  if (sprite->opaque && (sprite->priority || plane == NULL || !plane->priority)) {
+    const unsigned sprite_index = genesis_vdp_cram_index(sprite->palette, sprite->index);
+    if (sprite_index == GENESIS_VDP_STE_HIGHLIGHT_OPERATOR) {   /* not drawn: the pixel beneath goes one step brighter */
+      if (layer_out != NULL) *layer_out = plane_layer;
+      return plane_index | (plane_intensity == GENESIS_VDP_PIXEL_SHADOW ? 0U : GENESIS_VDP_PIXEL_HIGHLIGHT);
+    }
+    if (sprite_index == GENESIS_VDP_STE_SHADOW_OPERATOR) {      /* not drawn: the pixel beneath is shadowed (never twice) */
+      if (layer_out != NULL) *layer_out = plane_layer;
+      return plane_index | GENESIS_VDP_PIXEL_SHADOW;
+    }
+    if (layer_out != NULL) *layer_out = sprite->priority ? (uint8_t)GENESIS_VDP_LAYER_HIGH : (uint8_t)GENESIS_VDP_LAYER_LOW;
+    /* colour 14 of palette lines 0-2 is never shadowed; otherwise a sprite is shadowed only when it and both planes are low */
+    if (sprite->priority || sprite->index == 14U) return sprite_index;
+    return sprite_index | plane_intensity;
+  }
+  if (layer_out != NULL) *layer_out = plane_layer;
+  return plane_index | plane_intensity;
+}
+
+static inline unsigned genesis_vdp_select_pixel(const GenesisVdpCandidatePixel *plane_a, const GenesisVdpCandidatePixel *plane_b,
+                                                       const GenesisVdpCandidatePixel *sprite, unsigned backdrop, int ste, uint8_t *layer_out) {
+  if (ste) return genesis_vdp_select_pixel_ste(plane_a, plane_b, sprite, backdrop, layer_out);
+  return genesis_vdp_select_cram_index(plane_a, plane_b, sprite, backdrop, layer_out);
+}
+
 /* SEG-126 (ADR 0274): the plane A/B pixel of the native row composer, evaluated per nametable CELL instead of per pixel. The nametable entry, its decode and the
  * start address of the tile row change only when the plane column crosses a cell boundary (or the 2-cell vertical-scroll group changes), so they are fetched once
  * per run; every pixel then costs one pattern-byte read. The result for each pixel is the one `genesis_vdp_plane_candidate` computes (same wrap, flip, mask and
@@ -1026,6 +1100,7 @@ GENESIS_VDP_HOT void genesis_vdp_render_row_impl(const GenesisVdpRenderContext *
   GenesisVdpRowPlane plane_a_state;
   GenesisVdpRowPlane plane_b_state;
   const unsigned width = ctx->geometry.width;
+  const int ste = genesis_vdp_shadow_highlight_enabled(line->registers);   /* per line: a raster change applies from the next line */
   unsigned backdrop = 0U;
   (void)genesis_vdp_backdrop_cram_index(line->registers, &backdrop);
   genesis_vdp_prepare_row_plane(ctx, line, GENESIS_VDP_PLANE_A, row, &plane_a_state);
@@ -1039,7 +1114,7 @@ GENESIS_VDP_HOT void genesis_vdp_render_row_impl(const GenesisVdpRenderContext *
     GenesisVdpCandidatePixel plane_a;
     GenesisVdpCandidatePixel plane_b;
     if ((line->registers[0] & GENESIS_VDP_REG0_LEFT_BLANK_BIT) != 0U && x < GENESIS_VDP_TILE_WIDTH) {
-      pixels_out[x] = (uint8_t)backdrop; /* left 8 pixels masked to the backdrop color */
+      pixels_out[x] = (uint8_t)backdrop; /* left 8 pixels masked to the backdrop color (normal intensity also with shadow/highlight) */
       if (layers_out != NULL) layers_out[x] = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
       continue;
     }
@@ -1050,7 +1125,7 @@ GENESIS_VDP_HOT void genesis_vdp_render_row_impl(const GenesisVdpRenderContext *
       plane_a = genesis_vdp_plane_run_pixel(ctx, &run_a, x, row);
     }
     plane_b = genesis_vdp_plane_run_pixel(ctx, &run_b, x, row);
-    pixels_out[x] = (uint8_t)genesis_vdp_select_cram_index(&plane_a, &plane_b, &sprites[x], backdrop, layers_out != NULL ? &layers_out[x] : NULL);
+    pixels_out[x] = (uint8_t)genesis_vdp_select_pixel(&plane_a, &plane_b, &sprites[x], backdrop, ste, layers_out != NULL ? &layers_out[x] : NULL);
   }
 }
 
@@ -1080,7 +1155,7 @@ int genesis_vdp_compose_pixel(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
   }
   ctx.vram = vram;
   genesis_vdp_render_row(&ctx, &line, screen_y, row_pixels);
-  return genesis_vdp_decode_cram_entry(cram, row_pixels[screen_x], color_out);
+  return genesis_vdp_decode_pixel(cram, row_pixels[screen_x], color_out);
 }
 
 /* --- SEG-007-T049 checkpoint C5 (generalized by SEG-055): deterministic frame output. See
@@ -1562,11 +1637,13 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
         {
           const GenesisVdpCandidatePixel *spr = sprites ? &sprite_row[left ? i : (size_t)left_cols + width + i] : &none;
           uint8_t winner_class = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
-          if (genesis_ext_sprite_wins(&a, &b, spr)) ++sprite_pixels;
-          index = genesis_vdp_select_cram_index(&a, &b, spr, backdrop, &winner_class);
+          /* a shadow/highlight operator pixel is never drawn, so it is not a visible sprite pixel (ADR 0347) */
+          if (genesis_ext_sprite_wins(&a, &b, spr) &&
+              !(genesis_vdp_shadow_highlight_enabled(line->registers) && spr->palette == 3U && spr->index >= 14U)) ++sprite_pixels;
+          index = genesis_vdp_select_pixel(&a, &b, spr, backdrop, genesis_vdp_shadow_highlight_enabled(line->registers), &winner_class);
           if (classes_row != NULL) classes_row[left ? (size_t)i : (size_t)left_cols + width + i] = winner_class;   /* ADR 0312: the class of the very candidate that gave this pixel its colour */
         }
-        if (genesis_vdp_decode_cram_entry(line->cram, index, &color) != 0) {
+        if (genesis_vdp_decode_pixel(line->cram, index, &color) != 0) {
           genesis_ext_unavailable(out, GENESIS_EXT_REASON_NATIVE_GEOMETRY);
           return -1;
         }
@@ -1698,7 +1775,18 @@ int genesis_vdp_frame_row_rgb888(const GenesisFrameArtifact *frame, unsigned row
   for (unsigned x = 0U; x < width; ++x) {
     const unsigned index = pixels[x];
     if (index >= GENESIS_VDP_CRAM_ENTRY_COUNT) {
-      return -1;
+      /* SEG-153-T057: a shadowed or highlighted pixel (intensity in bits 7-6; both set is invalid) */
+      const unsigned intensity = index & GENESIS_VDP_PIXEL_INTENSITY_MASK;
+      const unsigned entry = index & GENESIS_VDP_PIXEL_INDEX_MASK;
+      GenesisRgb888 color;
+      if (intensity == GENESIS_VDP_PIXEL_INTENSITY_MASK) {
+        return -1;
+      }
+      color = genesis_vdp_decode_cram_word_intensity((uint16_t)(((uint16_t)palette[entry * 2U] << 8) | (uint16_t)palette[entry * 2U + 1U]), intensity);
+      rgb_out[x * 3U] = color.r;
+      rgb_out[x * 3U + 1U] = color.g;
+      rgb_out[x * 3U + 2U] = color.b;
+      continue;
     }
     rgb_out[x * 3U] = lut[index * 3U];
     rgb_out[x * 3U + 1U] = lut[index * 3U + 1U];

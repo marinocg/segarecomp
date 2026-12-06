@@ -28,12 +28,14 @@ std::string lower_text(std::string s) {
 }
 
 // The test seam: with SEGARECOMP_CATALOG_FIXTURE=<folder> "the server" is that folder (the last URL segment names the file) and every request is appended to
-// <folder>/requests.log; `<file>.hold` keeps a transfer open until it is cancelled. Validation, digests and approval are exactly the product's.
+// <folder>/requests.log; `<file>.hold` keeps a transfer open until it is cancelled; `<file>.fail-once` (SEG-153-T058) makes the next request for it fail as
+// unavailable and is consumed. Validation, digests and approval are exactly the product's.
 remote::Transport fixture_transport(fs::path folder) {
   return [folder = std::move(folder)](const std::string &url, const fs::path &out, std::uint64_t max_bytes, remote::Progress &progress) {
     { std::ofstream log(folder / "requests.log", std::ios::binary | std::ios::app); log << url << '\n'; }
     const fs::path source = folder / from_u8(url.substr(url.find_last_of('/') + 1));
     std::error_code ec;
+    if (fs::remove(fs::path(source).concat(".fail-once"), ec)) return remote::Fetch::unavailable;
     while (fs::exists(fs::path(source).concat(".hold"), ec)) {
       if (progress.cancel.load()) return remote::Fetch::cancelled;
       SDL_Delay(10);
@@ -90,7 +92,7 @@ std::string standing_code(const Standing &s) {
 fs::path App::catalog_work_dir() const { return cache_dir_ / "catalog-downloads"; }
 
 std::string App::catalog_block() const {
-  if (!settings_.online_catalog) return "The online catalog is off.";
+  if (!catalog_enabled()) return "The online catalog is off.";
   if (data_move_running() || restart_needed_for_move()) return "Finish moving your data (and restart) before using the online catalog.";
   return {};
 }
@@ -103,12 +105,29 @@ void App::open_catalog(const std::string &game_id) {
   catalog_game_ = game_id;
   catalog_only_game_ = !game_id.empty();
   go(Page::catalog);
-  load_saved_catalog();   // opening the page never uses the network
+  load_saved_catalog();
+  catalog_initial_fetch();   // no usable saved copy yet: the one automatic first retrieval of this session
+}
+
+// SEG-153-T058 (ADR 0348): with the catalog on by default, a player who has never pressed Refresh still sees the official mods: entering a game's Mods tab or the
+// catalog page without a usable saved copy starts ONE ordinary refresh (same transport, progress, cancellation, cache and error reporting). It is attempted at most
+// once per session whatever its outcome (no retry loop): a failure is shown, and Refresh / Get catalog retries explicitly. Never while off, blocked or busy.
+void App::catalog_initial_fetch() {
+  if (catalog_auto_attempted_ || !catalog_enabled() || !online_loaded_ || online_.catalog.ok) return;
+  if (!catalog_block().empty() || catalog_job_.valid() || download_job_.valid() || !download_handover_.empty()) return;
+  catalog_auto_attempted_ = true;
+  // like the automatic cover lookup: automation (GUI scripts, screenshots, autoplay) never reaches the real network by itself; only the catalog test seam may answer
+  if (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") == nullptr && (!script_.empty() || autoplay_ || !shot_path_.empty())) {
+    trace("catalog=initial_refresh_skipped reason=automation");
+    return;
+  }
+  trace("catalog=initial_refresh");
+  catalog_refresh();
 }
 
 // The copy saved by the last refresh, read once (no network). "No saved copy yet" is not an error to show.
 void App::load_saved_catalog() {
-  if (!settings_.online_catalog || online_loaded_ || catalog_job_.valid()) return;
+  if (!catalog_enabled() || online_loaded_ || catalog_job_.valid()) return;
   online_ = remote::load_cached_catalog(catalog_work_dir());
   online_loaded_ = true;
 }
@@ -117,7 +136,7 @@ void App::load_saved_catalog() {
 // the newest version of each package id. Everything else (superseded, older, other images) stays on the catalog page.
 std::vector<const remote::Entry *> App::catalog_offers(const LibraryEntry &game) const {
   std::vector<const remote::Entry *> out;
-  if (!settings_.online_catalog || !online_.catalog.ok) return out;
+  if (!catalog_enabled() || !online_.catalog.ok) return out;
   for (const auto &e : online_.catalog.entries) {
     if (!downloadable(remote::match_entry(e, remote::local_image(game)))) continue;
     const remote::State state = remote::catalog_state(e, game);
@@ -129,13 +148,44 @@ std::vector<const remote::Entry *> App::catalog_offers(const LibraryEntry &game)
   return out;
 }
 
+std::size_t App::catalog_offer_count(const LibraryEntry &game) const {
+  if (!catalog_enabled() || !online_.catalog.ok) return 0;
+  const auto cached = offer_counts_.find(game.id());
+  if (cached != offer_counts_.end()) return cached->second;
+  const std::size_t n = catalog_offers(game).size();
+  offer_counts_.emplace(game.id(), n);
+  return n;
+}
+
+// SEG-153-T059: the library's quiet "there is an official mod for this game" mark: a small violet dot and a short word on a dark chip. Violet is used for nothing
+// else, so it never reads as a build/health status; the colour always travels with the text.
+static std::string offer_tag_text(std::size_t count) { return count == 1 ? "Mod available" : std::to_string(count) + " mods available"; }
+
+float App::offer_tag_width(std::size_t count, float px) const {
+  return ctx_.u(8.0F) + px * 0.84F + ctx_.u(5.0F) + text_width(ctx_.bold, px, offer_tag_text(count).c_str()) + ctx_.u(7.0F);
+}
+
+float App::draw_offer_tag(ImDrawList *dl, ImVec2 pos, std::size_t count, float px, bool on_cover) {
+  const ImU32 accent = rgba(190, 160, 255);
+  const std::string text = offer_tag_text(count);
+  const float dot = px * 0.42F, w = offer_tag_width(count, px), h = px + ctx_.u(7.0F);
+  const ImVec2 b(pos.x + w, pos.y + h);
+  dl->AddRectFilled(pos, b, on_cover ? rgba(8, 14, 34, 215) : rgba(36, 26, 70, 150), ctx_.u(4.0F));
+  dl->AddRect(pos, b, rgba(190, 160, 255, 110), ctx_.u(4.0F), 0, std::max(1.0F, ctx_.u(1.0F)));
+  dl->AddCircleFilled(ImVec2(pos.x + ctx_.u(8.0F) + dot, pos.y + h * 0.5F), dot, accent);
+  draw_text(dl, ctx_.bold, px, accent, ImVec2(pos.x + ctx_.u(8.0F) + dot * 2.0F + ctx_.u(5.0F), pos.y + (h - px) * 0.5F - px * 0.08F), text.c_str());
+  if (ImGui::IsMouseHoveringRect(pos, b)) tooltip(ctx_, count == 1 ? "An official mod made for your exact game image can be installed from this game's Mods tab." : "Official mods made for your exact game image can be installed from this game's Mods tab.");
+  ++offer_marks_;
+  return w;
+}
+
 void App::close_catalog() {
   go(catalog_return_);
   previous_page_ = catalog_return_previous_;
 }
 
 void App::catalog_set_enabled(bool enabled) {
-  settings_.online_catalog = enabled;
+  settings_.online_catalog_disabled = !enabled;   // the explicit opt-out is stored; enabling removes it (missing = on)
   save_settings();
   if (!enabled) {
     catalog_progress_.cancel.store(true);   // a running transfer stops; nothing else is started while off
@@ -212,7 +262,7 @@ void App::poll_catalog() {
       trace("catalog=refresh_cancelled");   // also a result that completed before the cancel (or before off and on again): it is not applied
       online_loaded_ = false;
       load_saved_catalog();                 // the screen shows exactly the saved copy there is now
-    } else if (settings_.online_catalog) {
+    } else if (catalog_enabled()) {
       online_ = std::move(result);
       online_loaded_ = true;
       trace(!online_.error.empty() ? std::string("catalog=refresh_failed") : std::string("catalog=refreshed"));
@@ -223,7 +273,7 @@ void App::poll_catalog() {
     if (!result.ok) {
       catalog_notes_[download_identity_] = result.error + " Nothing was installed or approved.";
       trace("catalog=download_failed code=" + result.code);
-    } else if (!settings_.online_catalog) {
+    } else if (!catalog_enabled()) {
       remote::clear_quarantine(catalog_work_dir());   // turned off after the transfer had finished
     } else if (moving) {
       drop_for_move(download_identity_);
@@ -255,7 +305,7 @@ void App::poll_catalog() {
 }
 
 std::string App::catalog_state_text() const {
-  if (!settings_.online_catalog) return "off";
+  if (!catalog_enabled()) return "off";
   if (catalog_job_.valid()) return "refreshing";
   if (!online_.catalog.ok) return online_.error.empty() ? "empty" : "failed";
   return !online_.error.empty() ? "offline_saved" : (online_.from_cache ? "saved" : "fresh");
@@ -263,7 +313,7 @@ std::string App::catalog_state_text() const {
 
 std::vector<const remote::Entry *> App::catalog_visible() const {
   std::vector<const remote::Entry *> out;
-  if (!settings_.online_catalog) return out;
+  if (!catalog_enabled()) return out;
   const std::string wanted = lower_text(catalog_search_);
   const LibraryEntry *only = catalog_only_game_ ? catalog_filter_game() : nullptr;
   for (const auto &e : online_.catalog.entries) {
@@ -302,14 +352,15 @@ void App::draw_catalog(float w, float h) {
   const auto text = [&](ImU32 color, const std::string &value, float px = 12.0F, ImFont *font = nullptr) { paragraph(ctx_, font != nullptr ? font : ctx_.regular, ctx_.u(px), color, w, value); };
   const float bh = ctx_.u(32.0F);
   if (button(ctx_, "cat_back", "Back", ImVec2(ctx_.u(90.0F), bh), Style::ghost)) { close_catalog(); return; }
-  if (!settings_.online_catalog) {
+  if (!catalog_enabled()) {
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
-    text(col::text, "The online catalog is off. Segarecomp contacts nothing for it until you turn it on.");
-    text(col::text2, "Turn on \"Online mod catalog\" in Settings > General. You can always install a .segapatch file you already have from a game's Mods tab.");
+    text(col::text, "You turned the online catalog off. Segarecomp contacts nothing for it until you turn it on again.");
+    text(col::text2, "Turn \"Online mod catalog\" back on in Settings > General. You can always install a .segapatch file you already have from a game's Mods tab.");
     if (button(ctx_, "cat_settings", "Open Settings", ImVec2(ctx_.u(160.0F), bh), Style::primary)) { settings_tab_ = 0; go(Page::settings); }
     return;
   }
   load_saved_catalog();   // e.g. turned on again after a cancelled transfer finished
+  catalog_initial_fetch();
   ImGui::SameLine(0.0F, ctx_.u(8.0F));
   const std::string block = catalog_block();
   const bool busy = catalog_job_.valid() || download_job_.valid() || !download_handover_.empty();
@@ -319,10 +370,10 @@ void App::draw_catalog(float w, float h) {
     if (button(ctx_, "cat_cancel_refresh", "Cancel", ImVec2(ctx_.u(100.0F), bh), Style::secondary)) catalog_cancel();
   }
   ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
-  text(col::dim, "Nothing is downloaded until you press a button here. Matching happens on this computer by the exact SHA-256 of your game image: no game data, names or hashes are sent. There are no automatic updates.", 11.5F);
+  text(col::dim, "Without a saved copy the catalog list itself is fetched once when you open this page or a Mods tab; otherwise it, and every mod package, is downloaded only when you press a button. Matching happens on this computer by the exact SHA-256 of your game image: no game data, names or hashes are sent. There are no automatic updates.", 11.5F);
   if (!block.empty()) text(col::warn, block);
   if (catalog_job_.valid()) text(col::info, "Getting the catalog...");
-  else if (!online_.error.empty()) text(col::warn, online_.error + (online_.catalog.ok ? " Showing the copy saved by your last successful refresh." : ""));
+  else if (!online_.error.empty()) text(col::warn, online_.error + (online_.catalog.ok ? " Showing the copy saved by your last successful refresh." : " The catalog is unavailable: press Get catalog to try again."));
   else if (online_.catalog.ok) text(col::text2, online_.from_cache ? "Showing the copy saved by your last refresh." : "Catalog refreshed.", 11.5F);
   else text(col::text2, "No catalog yet. Press Get catalog.");
   if (!online_.catalog.ok) return;

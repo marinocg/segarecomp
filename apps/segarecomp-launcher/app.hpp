@@ -34,6 +34,7 @@ extern "C" {
 #include <memory>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -366,11 +367,19 @@ private:
   void viewer_settings_changed();
   void reload_viewer_settings();
 
-  // ---- SEG-143-T004 (ADR 0332): the optional official catalog (app_catalog.cpp). Off by default; the network is used only on an explicit press. ----
-  void open_catalog(const std::string &game_id);   // "" = the whole catalog; opening never uses the network
+  // ---- SEG-143-T004 (ADR 0332), SEG-153-T058 (ADR 0348): the official catalog (app_catalog.cpp). On by default unless the Settings opt-out is stored; the network is
+  // used on an explicit press, plus ONE automatic first retrieval per session when there is no usable saved copy and the player opens a Mods tab or the catalog page. ----
+  [[nodiscard]] bool catalog_enabled() const { return !settings_.online_catalog_disabled; }
+  void open_catalog(const std::string &game_id);   // "" = the whole catalog; opening uses no network unless catalog_initial_fetch applies
   void close_catalog();
   void load_saved_catalog();
+  void catalog_initial_fetch();   // the bounded first retrieval: at most once per session, only without a usable saved copy
+  void restore_launcher_defaults();   // the confirmed Settings > Restore launcher defaults
   [[nodiscard]] std::vector<const remote::Entry *> catalog_offers(const LibraryEntry &game) const;   // the Mods tab's installable rows
+  // SEG-153-T059: how many of those rows a game has (cached per frame; 0 while the catalog is off or has no saved copy), and the small library tag that says so.
+  [[nodiscard]] std::size_t catalog_offer_count(const LibraryEntry &game) const;
+  [[nodiscard]] float offer_tag_width(std::size_t count, float px) const;   // the exact width draw_offer_tag will use
+  float draw_offer_tag(ImDrawList *dl, ImVec2 pos, std::size_t count, float px, bool on_cover);   // returns its width; counts toward offer_marks_
   void catalog_set_enabled(bool enabled);
   void catalog_refresh();
   void catalog_download(const std::string &package_identity, const std::string &game_id);
@@ -387,6 +396,7 @@ private:
   [[nodiscard]] std::pair<std::string, std::string> catalog_standing(const remote::Entry &entry) const;   // {status code, the library game id or ""}
   remote::CatalogFetch online_;
   bool online_loaded_ = false;
+  bool catalog_auto_attempted_ = false;   // the automatic first retrieval has been started (or deliberately skipped) this session: never again
   remote::Progress catalog_progress_;   // declared before the jobs: their destructors join workers that use it
   std::future<remote::CatalogFetch> catalog_job_;
   std::future<remote::Download> download_job_;
@@ -662,6 +672,9 @@ private:
   struct Toast { std::string text; bool error; Uint64 duration; Uint64 shown_at; };   // shown_at == 0: still waiting for room, not aging
   std::vector<Toast> toasts_;
   int states_clipped_ = 0;   // test seam: state labels of library cards / rows cut by an ellipsis in the last frame (must be 0)
+  int offer_marks_ = 0;        // test seam (SEG-153-T059): library offer tags drawn in the last frame
+  bool offer_pill_ = false;    // test seam: the game page showed its "official mod available" pill in the last frame
+  mutable std::unordered_map<std::string, std::size_t> offer_counts_;   // per-frame cache of catalog_offer_count
   int toast_shown_ = 0, toast_overlap_ = 0;   // test seam: toasts drawn this frame, and how many button rectangles they cover (must be 0)
   std::vector<std::string> deferred_paths_;
   // ---- automation (review/test aids, not user features) ----

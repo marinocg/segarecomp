@@ -98,6 +98,9 @@ void App::draw() {
   ui::menu_log.clear();
   ui::button_rects.clear();
   states_clipped_ = 0;
+  offer_marks_ = 0;
+  offer_pill_ = false;
+  offer_counts_.clear();
   refresh_health();
   health_notice_text_.clear();
   health_pending_text_.clear();
@@ -534,7 +537,12 @@ void App::draw_card(const LibraryEntry &entry, float x, float y, float w, float 
     const float btn_w = ctx_.u(104.0F), btn_h = ctx_.u(26.0F), btn_y = y + h - ctx_.u(6.0F) - btn_h;
     draw_text(dl, ctx_.bold, ctx_.u(13.5F), col::text, ImVec2(tx, y + ctx_.u(6.0F)), ellipsize(ctx_.bold, ctx_.u(13.5F), available - (entry.favorite ? ctx_.u(18.0F) : 0.0F), entry.title()).c_str());
     if (entry.favorite) icon_image(dl, ctx_.icon("star"), ImVec2(b.x - pad - ctx_.u(14.0F), y + ctx_.u(6.0F)), ctx_.u(14.0F), col::warn);
-    draw_text(dl, ctx_.regular, ctx_.u(11.5F), col::info, ImVec2(tx, y + ctx_.u(24.0F)), ellipsize(ctx_.regular, ctx_.u(11.5F), available, platform_region(entry)).c_str());
+    float platform_w = available;
+    if (const std::size_t offers = catalog_offer_count(entry); offers != 0U && !select_mode_) {   // SEG-153-T059: the quiet official-mod mark, right of the platform
+      const float tag_px = ctx_.u(10.0F), tag_w = offer_tag_width(offers, tag_px);
+      if (available - tag_w > ctx_.u(60.0F)) { draw_offer_tag(dl, ImVec2(b.x - pad - tag_w, y + ctx_.u(22.0F)), offers, tag_px, false); platform_w = available - tag_w - ctx_.u(6.0F); }
+    }
+    draw_text(dl, ctx_.regular, ctx_.u(11.5F), col::info, ImVec2(tx, y + ctx_.u(24.0F)), ellipsize(ctx_.regular, ctx_.u(11.5F), platform_w, platform_region(entry)).c_str());
     const Badge short_badge = badge_for(entry, info);
     const float state_y = y + ctx_.u(40.0F);
     if (short_badge.spinner) spinner(ctx_, dl, ImVec2(tx + ctx_.u(5.0F), state_y + ctx_.u(7.0F)), ctx_.u(4.5F), short_badge.color);
@@ -561,6 +569,8 @@ void App::draw_card(const LibraryEntry &entry, float x, float y, float w, float 
   const float cw = w - 2 * pad, chh = cw / kCoverAspect;
   const ImVec2 ca(x + pad, y + pad), cb(x + pad + cw, y + pad + chh);
   draw_cover(dl, entry, ca, cb, ctx_.u(4.0F), info.runnable() ? IM_COL32_WHITE : rgba(196, 204, 228));
+  if (const std::size_t offers = catalog_offer_count(entry); offers != 0U && !select_mode_ && offer_tag_width(offers, ctx_.u(10.5F)) <= cw - ctx_.u(12.0F))   // SEG-153-T059: the quiet official-mod mark on the cover corner (only when it fits)
+    draw_offer_tag(dl, ImVec2(ca.x + ctx_.u(6.0F), cb.y - ctx_.u(6.0F) - ctx_.u(10.5F) - ctx_.u(7.0F)), offers, ctx_.u(10.5F), true);
   if (entry.favorite || pointer_over || focused) {
     const float fs_ = ctx_.u(24.0F);
     ImGui::SetCursorScreenPos(ImVec2(cb.x - fs_ - ctx_.u(5.0F), ca.y + ctx_.u(5.0F)));
@@ -642,7 +652,14 @@ void App::draw_list_row(const LibraryEntry &entry, float w, float h) {
   const float title_w = std::clamp(title_room, ctx_.u(80.0F), std::max(ctx_.u(120.0F), w * (wide_row ? 0.32F : 0.38F)));
   draw_text(dl, ctx_.bold, px, col::text, ImVec2(x, a.y + h * 0.5F - px * 1.1F), ellipsize(ctx_.bold, px, title_w - (entry.favorite ? ctx_.u(20.0F) : 0.0F), entry.title()).c_str());
   if (entry.favorite) icon_image(dl, ctx_.icon("star"), ImVec2(x + std::min(title_w - ctx_.u(16.0F), text_width(ctx_.bold, px, entry.title().c_str()) + ctx_.u(6.0F)), a.y + h * 0.5F - px * 1.1F), ctx_.u(14.0F), col::warn);
-  draw_text(dl, ctx_.regular, spx, col::info, ImVec2(x, a.y + h * 0.5F + ctx_.u(3.0F)), ellipsize(ctx_.regular, spx, title_w, platform_region(entry)).c_str());
+  {
+    const std::size_t offers = select_mode_ ? 0U : catalog_offer_count(entry);   // SEG-153-T059: the quiet official-mod mark after the platform
+    const float tag_px = ctx_.u(10.0F), tag_w = offers == 0U ? 0.0F : offer_tag_width(offers, tag_px);
+    const bool tag_fits = offers != 0U && title_w - tag_w > ctx_.u(70.0F);
+    const std::string platform = ellipsize(ctx_.regular, spx, tag_fits ? title_w - tag_w - ctx_.u(8.0F) : title_w, platform_region(entry));
+    draw_text(dl, ctx_.regular, spx, col::info, ImVec2(x, a.y + h * 0.5F + ctx_.u(3.0F)), platform.c_str());
+    if (tag_fits) draw_offer_tag(dl, ImVec2(x + text_width(ctx_.regular, spx, platform.c_str()) + ctx_.u(8.0F), a.y + h * 0.5F + ctx_.u(1.0F)), offers, tag_px, false);
+  }
   x += title_w + pad;
   if (row_badge.spinner) spinner(ctx_, dl, ImVec2(x + ctx_.u(5.0F), a.y + h * 0.5F), ctx_.u(5.0F), sc);
   else tone_mark(ctx_, dl, ImVec2(x + ctx_.u(6.0F), a.y + h * 0.5F), ctx_.u(12.0F), sc);
@@ -778,6 +795,7 @@ void App::draw_health_notice(float w) {
 }
 
 void App::draw_library(float w, float h) {
+  load_saved_catalog();   // SEG-153-T059: the saved official catalog feeds the offer marks; this never uses the network (only a Mods tab or the catalog page may, ADR 0348)
   const auto &all = catalog_.entries();
   const bool welcome = all.empty() && welcome_armed_ && !welcome_dismissed_;
   if (!welcome) page_header(ctx_, w, "LIBRARY HOME", "Browse, search and manage your recompiled games.");   // the welcome card carries its own title
@@ -1126,17 +1144,23 @@ void App::draw_modal(float w, float h) {
     } else if (m.kind == Modal::Kind::remove_patch) {
       patch_remove_confirmed(m);
     } else if (m.kind == Modal::Kind::restore_defaults) {
-      const bool legacy_marker = settings_.intermediates_choice_made;
-      if (settings_.online_catalog) catalog_set_enabled(false);   // the default is off: running catalog transfers stop too
-      settings_ = default_launcher_settings();
-      settings_.intermediates_choice_made = legacy_marker;  // a legacy record of an earlier release's question: preserved verbatim, never read
-      save_settings();
-      toast("Launcher preferences restored.");
+      restore_launcher_defaults();
     }
   } else if (cancel) {
     if (modal_.kind == Modal::Kind::install_patch) trace(modal_.code_bearing ? "patch=declined_approval" : "patch=declined");   // nothing was installed or approved
     modal_ = Modal{};
   }
+}
+
+// The confirmed "Restore launcher defaults" (Settings). ADR 0348: the default has the official catalog ON (no opt-out stored), so a restore turns it back on.
+void App::restore_launcher_defaults() {
+  const bool legacy_marker = settings_.intermediates_choice_made;
+  const bool catalog_was_off = !catalog_enabled();
+  settings_ = default_launcher_settings();
+  settings_.intermediates_choice_made = legacy_marker;  // a legacy record of an earlier release's question: preserved verbatim, never read
+  save_settings();
+  if (catalog_was_off) trace("catalog=enabled");
+  toast("Launcher preferences restored.");
 }
 
 } // namespace launcher

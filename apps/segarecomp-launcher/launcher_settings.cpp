@@ -26,7 +26,7 @@ LauncherSettings load_launcher_settings(const fs::path &file) {
   for (const char *known : {"last_played", "title", "last_built", "added", "size"})
     if (sort == known) s.sort = sort;
   s.compact = root->flag("compact");
-  s.online_catalog = root->flag("online_catalog", false);
+  s.online_catalog_disabled = root->flag("online_catalog_disabled", false);   // the legacy "online_catalog" key is ignored (ADR 0348)
   s.adopt_cache_on_start = root->flag("adopt_cache_on_start", true);
   s.keep_old_artifacts = root->flag("keep_old_artifacts", false);
   s.intermediates_choice_made = root->flag("intermediates_choice_made", true);  // an existing file without the member predates the question
@@ -50,7 +50,7 @@ bool save_launcher_settings(const LauncherSettings &s, const fs::path &file) {
   root.set("view", json::Value::make_string(s.view));
   root.set("sort", json::Value::make_string(s.sort));
   root.set("compact", json::Value::make_bool(s.compact));
-  if (s.online_catalog) root.set("online_catalog", json::Value::make_bool(true));   // written only when on: an untouched profile keeps its bytes
+  if (s.online_catalog_disabled) root.set("online_catalog_disabled", json::Value::make_bool(true));   // written only for the opt-out; a legacy "online_catalog" key is dropped
   root.set("adopt_cache_on_start", json::Value::make_bool(s.adopt_cache_on_start));
   root.set("keep_old_artifacts", json::Value::make_bool(s.keep_old_artifacts));
   root.set("intermediates_choice_made", json::Value::make_bool(s.intermediates_choice_made));

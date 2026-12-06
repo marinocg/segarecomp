@@ -793,10 +793,10 @@ void test_row_rgb888_matches_per_pixel_decode() {
   frame->palette_count = 1U;
   for (unsigned b = 0; b < GENESIS_VDP_CRAM_BYTES; ++b) frame->palette_snapshot[b] = (uint8_t)(b * 7U);
   for (unsigned x = 0; x < 256U; ++x) frame->pixels[x] = (uint8_t)(x % 64U);
-  frame->pixels[100] = 64U;
+  frame->pixels[100] = 0xC0U;   // SEG-153-T057: both intensity bits set (64..191 are shadowed/highlighted entries)
   uint8_t out[GENESIS_FRAME_MAX_WIDTH * 3U];
   std::memset(out, 0xEE, sizeof(out));
-  check(genesis_vdp_frame_row_rgb888(frame.get(), 0, out) == -1, "pixel index >= 64 is rejected");
+  check(genesis_vdp_frame_row_rgb888(frame.get(), 0, out) == -1, "a pixel byte with both intensity bits is rejected");
   check(out[99U * 3U + 2U] != 0xEE && out[100U * 3U] == 0xEE, "an out-of-range index stops the row exactly at the bad pixel");
   check(genesis_vdp_frame_row_rgb888(frame.get(), 224U, out) == -1, "row beyond the artifact height is rejected");
   check(genesis_vdp_frame_row_rgb888(nullptr, 0, out) == -1 && genesis_vdp_frame_row_rgb888(frame.get(), 1, nullptr) == -1, "NULL frame / output rejected");
