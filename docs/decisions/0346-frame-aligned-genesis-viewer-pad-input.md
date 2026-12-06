@@ -48,5 +48,10 @@ existing capture digest without a demonstrated consumer. A capture that needs fr
 - Regression: `genesis_viewer_tests` (per-instruction pad reads on both ports identical at slices 3 to 5000, with and without frame
   hooks and extra mid-frame slice ends; press/release and one-frame presses; frame 0; staging semantics), `genesis_mod_scheduler_tests`
   (a staging host gives Vanilla and a no-op provider bit-identical guests at three slice sizes, and the `input` phase sees the
-  committed sample), `genesis_session_tests` (a staging-host recording replays byte-identically at four slice sizes). Each fails with
-  the previous immediate application.
+  committed sample), `genesis_session_tests` (a staging-host recording replays byte-identically at four slice sizes). The viewer and
+  mod-scheduler tests fail with the previous immediate application (and the viewer tests also without the onset yield or the
+  power-on commit); the session test is a regression and determinism guard only, since the session adapter already latched the
+  pad per frame (ADR 0316).
+- A host yield requested at an onset whose dispatch ends in a terminal stop stays pending, so the next `genesis_runtime_run` returns
+  at once with no dispatch; this is the existing behaviour of the session adapter's yield and harmless (the viewer exits on a
+  terminal result).
