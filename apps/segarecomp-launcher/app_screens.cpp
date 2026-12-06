@@ -1126,17 +1126,23 @@ void App::draw_modal(float w, float h) {
     } else if (m.kind == Modal::Kind::remove_patch) {
       patch_remove_confirmed(m);
     } else if (m.kind == Modal::Kind::restore_defaults) {
-      const bool legacy_marker = settings_.intermediates_choice_made;
-      if (settings_.online_catalog) catalog_set_enabled(false);   // the default is off: running catalog transfers stop too
-      settings_ = default_launcher_settings();
-      settings_.intermediates_choice_made = legacy_marker;  // a legacy record of an earlier release's question: preserved verbatim, never read
-      save_settings();
-      toast("Launcher preferences restored.");
+      restore_launcher_defaults();
     }
   } else if (cancel) {
     if (modal_.kind == Modal::Kind::install_patch) trace(modal_.code_bearing ? "patch=declined_approval" : "patch=declined");   // nothing was installed or approved
     modal_ = Modal{};
   }
+}
+
+// The confirmed "Restore launcher defaults" (Settings). ADR 0348: the default has the official catalog ON (no opt-out stored), so a restore turns it back on.
+void App::restore_launcher_defaults() {
+  const bool legacy_marker = settings_.intermediates_choice_made;
+  const bool catalog_was_off = !catalog_enabled();
+  settings_ = default_launcher_settings();
+  settings_.intermediates_choice_made = legacy_marker;  // a legacy record of an earlier release's question: preserved verbatim, never read
+  save_settings();
+  if (catalog_was_off) trace("catalog=enabled");
+  toast("Launcher preferences restored.");
 }
 
 } // namespace launcher

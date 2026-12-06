@@ -1830,8 +1830,10 @@ void App::run_script() {
     const EffectivePaths ep = effective_paths(layout_);
     if (ep.cache_overridden || ep.library_overridden || ep.saved_location_unavailable) trace("data_move=control_disabled");
     else go(Page::data_location);
-  } else if (cmd == "online_catalog") {      // SEG-143-T004: the Settings > General switch: `online_catalog 0|1`
+  } else if (cmd == "online_catalog") {      // SEG-143-T004, SEG-153-T058: the Settings > General switch: `online_catalog 0|1` (0 stores the opt-out)
     catalog_set_enabled(arg == "1");
+  } else if (cmd == "settings_restore") {   // SEG-153-T058: "Restore launcher defaults" and its confirmation
+    restore_launcher_defaults();
   } else if (cmd == "catalog_open") {        // the "Official catalog" buttons: `catalog_open [game]` (game = the open Game page's game)
     open_catalog(arg == "game" ? detail_id_ : std::string());
   } else if (cmd == "catalog_back") {

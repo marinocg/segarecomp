@@ -25,7 +25,9 @@ struct LauncherSettings {
   bool intermediates_choice_made = false;
   std::vector<std::string> preferred_regions = {"USA", "Europe", "Japan"};
   bool provider_opt_in = false;         // reserved: no provider is packaged, the toggle is shown disabled
-  bool online_catalog = false;          // SEG-143-T004 (ADR 0332): the official mod catalog; off by default, and off means no request is ever made for it
+  // SEG-153-T058 (ADR 0348 supersedes ADR 0332's opt-in): the official mod catalog is ON by default. Only this explicit opt-out (Settings > General) turns it
+  // off, and off means no request is ever made for it. Missing or false = on. The legacy SEG-143-T004 `online_catalog` key is neither read nor written.
+  bool online_catalog_disabled = false;
 };
 
 [[nodiscard]] LauncherSettings load_launcher_settings(const std::filesystem::path &file);

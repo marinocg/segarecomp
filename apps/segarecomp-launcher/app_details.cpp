@@ -926,8 +926,9 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     y = ImGui::GetCursorScreenPos().y + ctx_.u(8.0F);
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));   // SEG-143-T004: the optional official catalog, opened for this game (a disabled catalog page says how to turn it on)
     if (button(ctx_, "mods_catalog", "Official catalog...", ImVec2(ctx_.u(190.0F), ctx_.u(30.0F)), Style::ghost, true)) { const std::string game_id = entry.id(); open_catalog(game_id); }
-    if (settings_.online_catalog) {   // the saved copy feeds the list below; only this press (or the catalog page's) asks the network for a newer one
+    if (catalog_enabled()) {   // the saved copy feeds the list below; without one, the session's single automatic first retrieval (ADR 0348); otherwise only a press asks for a newer one
       load_saved_catalog();
+      catalog_initial_fetch();
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
       if (button(ctx_, "mods_catalog_refresh", catalog_job_.valid() ? "Refreshing..." : "Refresh catalog", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::ghost, catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty())) catalog_refresh();
     }
@@ -1065,10 +1066,10 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     }
     if (select_requested) select_variant(entry.id(), pending_select);
     if (!pending_install.empty()) catalog_download(pending_install, entry.id());
-    if (settings_.online_catalog) {   // what the list says about the official catalog: never silent about "no saved copy", a failed refresh or "nothing for this game"
+    if (catalog_enabled()) {   // what the list says about the official catalog: never silent about "no saved copy", a failed refresh or "nothing for this game"
       std::string note;
       if (catalog_job_.valid()) note = "Getting the official catalog...";
-      else if (!online_.error.empty()) note = online_.error + (online_.catalog.ok ? " The list shows your saved copy." : "");
+      else if (!online_.error.empty()) note = online_.error + (online_.catalog.ok ? " The list shows your saved copy." : " The official mods cannot be listed until the catalog is retrieved: press Refresh catalog to try again.");
       else if (!online_.catalog.ok) note = "Press Refresh catalog to list the official mods you can install on this game.";
       else if (offers.empty()) note = "The saved official catalog has no other mod you can install on this exact game.";
       if (!note.empty()) {

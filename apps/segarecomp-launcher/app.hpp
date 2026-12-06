@@ -366,10 +366,14 @@ private:
   void viewer_settings_changed();
   void reload_viewer_settings();
 
-  // ---- SEG-143-T004 (ADR 0332): the optional official catalog (app_catalog.cpp). Off by default; the network is used only on an explicit press. ----
-  void open_catalog(const std::string &game_id);   // "" = the whole catalog; opening never uses the network
+  // ---- SEG-143-T004 (ADR 0332), SEG-153-T058 (ADR 0348): the official catalog (app_catalog.cpp). On by default unless the Settings opt-out is stored; the network is
+  // used on an explicit press, plus ONE automatic first retrieval per session when there is no usable saved copy and the player opens a Mods tab or the catalog page. ----
+  [[nodiscard]] bool catalog_enabled() const { return !settings_.online_catalog_disabled; }
+  void open_catalog(const std::string &game_id);   // "" = the whole catalog; opening uses no network unless catalog_initial_fetch applies
   void close_catalog();
   void load_saved_catalog();
+  void catalog_initial_fetch();
+  void restore_launcher_defaults();   // the confirmed Settings > Restore launcher defaults   // the bounded first retrieval: at most once per session, only without a usable saved copy
   [[nodiscard]] std::vector<const remote::Entry *> catalog_offers(const LibraryEntry &game) const;   // the Mods tab's installable rows
   void catalog_set_enabled(bool enabled);
   void catalog_refresh();
@@ -387,6 +391,7 @@ private:
   [[nodiscard]] std::pair<std::string, std::string> catalog_standing(const remote::Entry &entry) const;   // {status code, the library game id or ""}
   remote::CatalogFetch online_;
   bool online_loaded_ = false;
+  bool catalog_auto_attempted_ = false;   // the automatic first retrieval has been started (or deliberately skipped) this session: never again
   remote::Progress catalog_progress_;   // declared before the jobs: their destructors join workers that use it
   std::future<remote::CatalogFetch> catalog_job_;
   std::future<remote::Download> download_job_;

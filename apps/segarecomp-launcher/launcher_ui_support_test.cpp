@@ -274,6 +274,33 @@ int run_tests() {
     expect(save_launcher_settings(keep, file) && load_launcher_settings(file).keep_old_artifacts, "keep_old_artifacts round trips");
     spit(file, "{\"keep_old_artifacts\":\"yes\"}");
     expect(!load_launcher_settings(file).keep_old_artifacts, "a non-boolean keep_old_artifacts falls back to off");
+    // SEG-153-T058 (ADR 0348): the official catalog is on unless the explicit opt-out is stored; the legacy SEG-143-T004 key never decides.
+    expect(!load_launcher_settings(dir / "library" / "missing.json").online_catalog_disabled && !default_launcher_settings().online_catalog_disabled, "fresh profile: catalog on");
+    spit(file, "{\"view\":\"grid\"}");
+    expect(!load_launcher_settings(file).online_catalog_disabled, "legacy profile without any catalog key: on");
+    spit(file, "{\"view\":\"grid\",\"online_catalog\":false}");
+    expect(!load_launcher_settings(file).online_catalog_disabled, "legacy online_catalog false: on");
+    spit(file, "{\"view\":\"grid\",\"online_catalog\":true}");
+    expect(!load_launcher_settings(file).online_catalog_disabled, "legacy online_catalog true: on");
+    spit(file, "{\"view\":\"grid\",\"online_catalog_disabled\":false}");
+    expect(!load_launcher_settings(file).online_catalog_disabled, "explicit online_catalog_disabled false: on");
+    spit(file, "{\"view\":\"grid\",\"online_catalog\":true,\"online_catalog_disabled\":true}");
+    expect(load_launcher_settings(file).online_catalog_disabled, "explicit opt-out: off (whatever the legacy key says)");
+    spit(file, "{\"online_catalog_disabled\":\"yes\"}");
+    expect(!load_launcher_settings(file).online_catalog_disabled, "a non-boolean opt-out is ignored (on)");
+    {
+      LauncherSettings off = load_launcher_settings(file);
+      off.online_catalog_disabled = true;
+      expect(save_launcher_settings(off, file) && load_launcher_settings(file).online_catalog_disabled, "the opt-out round trips (disable, restart: off)");
+      off.online_catalog_disabled = false;
+      expect(save_launcher_settings(off, file) && !load_launcher_settings(file).online_catalog_disabled, "re-enabling round trips (restart: on)");
+      spit(file, "{\"view\":\"list\",\"online_catalog\":true}");
+      LauncherSettings legacy = load_launcher_settings(file);
+      expect(save_launcher_settings(legacy, file), "save a legacy profile");
+      const std::string text = slurp(file);
+      expect(text.find("\"online_catalog\"") == std::string::npos && text.find("online_catalog_disabled") == std::string::npos && load_launcher_settings(file).view == "list",
+             "the legacy key is retired on the next save; an enabled profile stores no catalog key; other settings are kept");
+    }
     // SEG-069-T003: the first-run intermediates question. A missing file is a new profile (not answered); a file written before the marker existed counts as answered.
     expect(!load_launcher_settings(dir / "library" / "missing.json").intermediates_choice_made, "a missing settings file has not answered the first-run question");
     spit(file, "{\"view\":\"grid\",\"cleanup_mode\":\"keep_last_n\"}");

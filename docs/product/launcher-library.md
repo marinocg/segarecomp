@@ -233,16 +233,21 @@ built from), `SEGARECOMP_GAME_TITLE`, and (Genesis) `SEGARECOMP_GENESIS_REGION`.
 window title names the patch. Unchanged: `SEGARECOMP_VIEWER_UNTHROTTLED`, `SEGARECOMP_VIEWER_SLICE`, `SEGARECOMP_VIEWER_MUTE`, the Master System
 `--viewer-*` options including `--viewer-record`.
 
-## Official mod catalog (optional, ADR 0332)
+## Official mod catalog (ADR 0332, default on since ADR 0348)
 
-Off by default (**Settings > General > Online mod catalog**). While off, the launcher makes no request for it. When on:
+On by default, for new and existing installations. **Settings > General > Online mod catalog** turns it off; that choice is stored (`online_catalog_disabled` in
+`launcher-settings.json`) and while off the launcher makes no request for it. **Restore launcher defaults** turns it on again. The setting of earlier releases
+(`online_catalog`, opt-in) is no longer read or written. When on:
 
 * A game's **Mods** tab lists, after your installed mods, the official mods made for that exact image that you can install (**Available to install**, or **Update available**), each with **Install...**. The list comes from the saved copy; **Refresh catalog** on the same tab fetches a newer one. Superseded and older versions appear only on the catalog page.
-* The whole catalog opens with **Browse catalog** in Settings or **Official catalog...** on a game's Mods tab. Opening shows the copy saved by your last refresh; the network is used only by **Get / Refresh catalog** and **Download and review**.
+* The whole catalog opens with **Browse catalog** in Settings or **Official catalog...** on a game's Mods tab.
+* Without a saved copy, opening a game's Mods tab or the catalog page retrieves the catalog **once per launcher session** (with the same progress, Cancel and error
+  messages as **Refresh catalog**). If that fails, the tab and the page say so; nothing retries by itself, and **Refresh / Get catalog** tries again. Otherwise the network
+  is used only by **Get / Refresh catalog** and **Download and review**. Being on never downloads, installs, approves, builds or updates a mod by itself.
 * Each entry says whether one of your games has the **exact image** it was made for (never matched by title), what it changes, whether it contains executable code, and the publisher's own evidence tier and limitations, which Segarecomp does not check.
 * A download is accepted only from the official repository's release assets over HTTPS, with the published size and SHA-256 and a package that agrees with its catalog entry. It then opens the ordinary approval sheet; declining leaves nothing behind.
 * **Compatibility not confirmed** means the entry lists a capability this release does not provide to a mod and the catalog cannot say whether the mod needs it. The downloaded package decides; if it needs it, it is refused before approval and nothing is installed.
-* **Cancel** (or turning the catalog off) applies until the approval screen opens: a download that had just finished is discarded too.
+* **Cancel** (or turning the catalog off, which also stops a running catalog retrieval) applies until the approval screen opens: a download that had just finished is discarded too.
 * A newer version is a separate package: you approve it again, it starts with its own saves, and the older one stays installed with its saves, so rolling back is selecting it again. Releases are not signed; see [ADR 0332](../decisions/0332-official-catalog-provenance-updates-and-rollback.md) for what that means.
 * Offline, the saved copy stays readable. Downloads need your system's `curl`. The saved copy and temporary downloads live in `catalog-downloads` in the data folder.
 
