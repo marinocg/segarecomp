@@ -258,13 +258,20 @@ void test_boundary_max_valid_palette_index() {
   std::fclose(stream);
 }
 
-// 8. Adversarial boundary: exactly one-past-the-maximum valid palette index
-// (GENESIS_VDP_CRAM_ENTRY_COUNT == 64) is rejected as an invalid palette
-// index, distinct from an I/O failure.
+// 8. Adversarial boundary. SEG-153-T057 (ADR 0347): bits 7-6 carry the shadow/highlight intensity, so 64 (shadowed entry 0)
+// is now valid; the first invalid byte is 0xC0 (both intensity bits), rejected as an invalid palette index, distinct from an
+// I/O failure.
 void test_invalid_palette_index_just_over_boundary() {
   GenesisFrameArtifact frame;
   make_populated_artifact(&frame);
   frame.pixels[0] = (uint8_t)GENESIS_VDP_CRAM_ENTRY_COUNT;
+  {
+    FILE *ok_stream = std::tmpfile();
+    check(ok_stream != NULL && genesis_frame_export_ppm_to_stream(&frame, ok_stream) == GENESIS_FRAME_EXPORT_STATUS_OK,
+          "test_invalid_palette_index_just_over_boundary: 64 (shadowed entry 0) is valid");
+    if (ok_stream != NULL) std::fclose(ok_stream);
+  }
+  frame.pixels[0] = (uint8_t)GENESIS_VDP_PIXEL_INTENSITY_MASK;
   FILE *stream = std::tmpfile();
   check(stream != NULL, "test_invalid_palette_index_just_over_boundary: tmpfile");
   GenesisFrameExportStatus status = genesis_frame_export_ppm_to_stream(&frame, stream);
