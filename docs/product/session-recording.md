@@ -89,7 +89,7 @@ profile - work RAM, guest time and frame counter only; checkpoints are enforced 
 to the end but is reported **NOT VERIFIED** (`\"outcome\":\"complete_unverified\"`, `checkpoints_checked` 0): it is never presented as a deterministic reproduction. A divergence is `failed` (exit 6).
 
 **Evidence.** `genesis_session_tests` shows the whole runtime state at the end boundary is byte-identical between the recorded run (random mid-frame host pads, one slicing) and replays at
-slices 1, 500, 7919 and 65536, with and without host pads; `genesis_session_machine_tests` shows the same under the whole-machine digest, including around a real input-intercepting mod
+slices 1, 500, 7919 and 65536, with and without host pads, and the same for a recording made with a staging host (the viewer's frame-aligned input, SEG-153-T056); `genesis_session_machine_tests` shows the same under the whole-machine digest, including around a real input-intercepting mod
 scheduler, and that a single flipped VRAM bit is caught by the power-on checkpoint.
 
 ## Privacy
