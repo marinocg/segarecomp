@@ -567,7 +567,7 @@
         },
         {
           "category": "automated_gameplay_route",
-          "scope": "re-qualification on 2026-12-07 at product revision 7efce40d5c0d0eb657f18251bd15d188e17e36f1 (after ADR 0349, PR #285) on the original DAT-matched image, Compatibility build (effective region USA): START at the title, then a frame-keyed route that walks and jumps through the opening of the first level; 9,850 frames without a stop, non-silent audio with no sound fault (native Krisalis driver, audio status supported). The route was judged by inspected frames (a started game with player control, not an attract demonstration), a no-input control run (53 of 54 sampled frames differ; the player stands idle and the idle animations that previously stopped the game play normally) and an identical replay of frame and audio digests. The Optimized build gives identical frames and audio on the route. In scripted viewer runs, quick load and rewind each restored the expected control-frame digest and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. The route stops making progress at a rock face that needs a climb (an independent reference behaves the same with the same input), so the end of the first level was not reached. A bounded route, not a playthrough.",
+          "scope": "re-qualification on 2026-12-07 at product revision 7efce40d5c0d0eb657f18251bd15d188e17e36f1 (after ADR 0349, PR #285) on the original DAT-matched image, Compatibility build (effective region USA): START at the title, then a frame-keyed route that walks and jumps through the opening of the first level; 9,850 frames without a stop, non-silent audio with no sound fault (native Krisalis driver, audio status supported). The route was judged by inspected frames (a started game with player control, not an attract demonstration), a no-input control run (53 of 54 sampled frames differ; the player stands idle and the idle animations that previously stopped the game play normally) and an identical replay of frame and audio digests. The Optimized build gives identical frames and audio on the route. In scripted viewer runs, quick load and rewind each restored the expected control-frame digest and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. The route stops making progress at a rock face that needs a climb (an independent reference, run under SEG-153-T050 with comparable input, stops at the same place), so the end of the first level was not reached. A bounded route, not a playthrough.",
           "refs": [
             "PR #285",
             "ADR 0349",
@@ -579,7 +579,7 @@
       "input": "original",
       "blockers": [],
       "untested": [
-        "the end of the first level and later levels by natural progression (the bounded route stops at the first climb; a later level was reached only through the game's own level selector, which is not natural progression)",
+        "the end of the first level and later levels by natural progression (the bounded route stops at the first climb; a later level was reached only through the game's own level selector, which is not natural progression; SEG-153-T050, PR #285)",
         "completion and long play (no playthrough is claimed)",
         "other revisions and regions (only the exact image named in the entry was run)",
         "second-player and six-button input",
