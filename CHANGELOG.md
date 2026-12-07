@@ -3,6 +3,29 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
+## v0.11.0 (2026-12-07)
+
+A **developer-preview** release on top of v0.10.0 (14 merged pull requests since). Experimental consumer build: download the archive for your platform, extract it, open Segarecomp and drop in a ROM you legally own. **No ROMs, BIOS images or game assets are included.** Verify downloads against `SHA256SUMS.txt`; macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
+
+**Mods run code you install.** Luau scripts and native C11 providers are for **trusted** mods only: the script engine and native code are **not a security boundary**. Install only mods you trust.
+
+### New in this release
+* **Frame-aligned Genesis controller input** (ADR 0346). The played Genesis program now delivers a controller press to the game at a guest frame boundary, independent of how the host slices execution. Before, the frame at which a press arrived could depend on host timing, so the same inputs could give different results, and a mod that only reads input could change what the game saw.
+* **Genesis VDP shadow/highlight rendering** (ADR 0347). Games that darken or brighten parts of the picture with the VDP's shadow/highlight mode are now drawn with the correct intensities. Frames that do not use the mode are byte-identical to v0.10.0.
+* **Official mod catalog on by default** (ADR 0348, replaces ADR 0332 decision 5). The launcher retrieves the official catalog once per session the first time you open a Mods tab or the catalog page, and only when it has no usable saved copy. **Settings > General** still turns it off; while it is off, the launcher makes no request. Downloading and installing still need your explicit action, and every integrity and approval rule of v0.10.0 still applies.
+* **Mod availability indicators.** In the library, a small **Mod available** tag marks a game for which the catalog offers a compatible official mod that you have not installed. The game page shows an **Official mod available** pill and a dot on its Mods tab. The marks come from the saved catalog only, so showing them makes no network request. They disappear once the mod is installed, and while the catalog is off.
+* **Expanded Genesis gameplay qualification.** Seven more Genesis games reach gameplay on bounded, scripted, replayed routes with their original images: Shinobi III (USA), Gunstar Heroes (USA), Thunder Force IV (Japan), Aladdin (USA), Flicky (USA, Europe), Dynamite Headdy (USA, Europe; first scene only) and Beyond Oasis (USA, with working battery saves). The Lion King reaches its title screen only. None of these games is claimed playable to completion. Details and evidence tiers are in the [compatibility ledger](docs/product/compatibility-ledger.md).
+* **Generic Genesis correctness work** behind those results: more 68000 control-flow forms resolved statically and checked at run time, narrow support for code the game copies into RAM, identity-only Sega/SSF bank registers, and generated-code fixes.
+
+### Enhanced reference mods
+The **Beyond Oasis Enhanced** and **Shinobi III Enhanced** reference mods (`beyond-oasis-enhanced@0.1.0`, `shinobi-iii-enhanced@0.1.0`) are distributed separately through [segarecomp-patches](https://github.com/marinocg/segarecomp-patches) and are not part of this download. **They require Segarecomp v0.11.0 or later.** v0.10.0 can read their catalog entries and install them, but it plays them without frame-aligned input and without shadow/highlight, so they do not run as documented there.
+
+### Known limitations
+* Closing the window of a generated Genesis program can make it exit 1, and the launcher then reports "stopped unexpectedly", when the build recorded an unsupported form (tracked; not new in this release).
+* An intermittent macOS launcher window failure seen in CI is still unexplained.
+* Widescreen presentation is validated per package and per scene with a conservative classification. No physical-controller, real-display or HiDPI validation is claimed.
+* Linux builds need glibc 2.35+. This release does not declare a public beta or general availability.
+
 ## v0.10.0 (2026-12-02)
 
 A **developer-preview** release that adds platform, audio, mod-set and catalog features on top of v0.9.1 (22 merged pull requests since). Experimental consumer build: download the archive for your platform, extract it, open Segarecomp and drop in a ROM you legally own. **No ROMs, BIOS images or game assets are included.** Verify downloads against `SHA256SUMS.txt`; macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
@@ -33,7 +56,7 @@ A **developer-preview** release that adds platform, audio, mod-set and catalog f
 
 ## Notes accumulated since v0.7.0 (partly released)
 
-> **What is released:** v0.8.0, v0.9.0, v0.9.1 and **v0.10.0** (the latest, described above) were published with their own notes on the [Releases](../../releases) page. Entries below were not split by release afterwards: some shipped in v0.8.0 to v0.9.1, and the ones about the SDK stability policy, the modding hardening, the online mod catalog, the mod audio API, Master System and Sega CD mods and mod sets shipped in v0.10.0.
+> **What is released:** v0.8.0, v0.9.0, v0.9.1, v0.10.0 and **v0.11.0** (the latest, described above) were published with their own notes on the [Releases](../../releases) page. Entries below were not split by release afterwards: some shipped in v0.8.0 to v0.9.1, and the ones about the SDK stability policy, the modding hardening, the online mod catalog, the mod audio API, Master System and Sega CD mods and mod sets shipped in v0.10.0.
 
 > Historical draft notes, kept for detail. The version number and the publication of any later release are the operator's decision.
 
