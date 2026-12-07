@@ -5,7 +5,7 @@
   stays a draft. Section 8.5 lists the three missing capabilities that would each need separate architecture approval.
 - Tasks: SEG-153-T038 (feasibility, sections 1-7), SEG-153-T061 (bounded refinement and decision, section 8).
 - Resolves: ADR 0335 D5 (the evidence it asked for, and a decision).
-- Would amend, if approved: ADR 0011 (whole-program return set: its "only proven continuation addresses are members" property no
+- First proposal (section 7) would have amended, if approved: ADR 0011 (whole-program return set: its "only proven continuation addresses are members" property no
   longer holds for R2'); ADR 0121 section 5 (a block-route RTS gains authority beyond its static continuation for R3); **the
   SEG-153-T038 contract itself**: the non-goal "no admission of code-address immediates as global return targets" and scope item 4
   "never a global set of immediates" (R2' admits a bounded global class), and scope item 4 "only values stored by the dominating
@@ -152,7 +152,6 @@ output, fail-before/pass-after.
 
 The operator did not approve the R2' and R3 departures below (2026-12-07). The text is kept as the record of the first proposal.
 
-
 - **R1 + R2' + R3: conditional go.** It requires operator approval of the ADR 0011 / ADR 0121 section 5 amendments and of the
   T038-contract departures in R2' (bounded global class) and R3 (displacement pairing instead of same-region dominance). Until approved, SEG-153-T040 stays a draft and Comix Zone stays at its frame-7 frontier.
 - **R4: no-go under current limits.** It would need an ADR 0030 amendment that is not proposed here.
@@ -185,11 +184,12 @@ starts from), never committed. Results are aggregate.
 - **Existing analyses see almost none of it.** Only 1 of the 10 calls is a direct-call edge of the canonical static graph, and its
   entry argument is proven finite there. The other 9 are in code that the static walk does not reach (immutable-ROM AOT identities
   only); the finite-register analysis runs on the canonical graph, so it has no state for them.
-- **The record-field store has no proven state.** Neither of the two `MOVE.L Ar,d_e(Am)` entry stores is reached by the static
-  walk. The creation body continues after a heap allocator that returns with `RTE` (it pushes the status register and restores it
-  on return, an exception return used as a subroutine return). The existing walk and the callee-footprint proof do not model a
-  subroutine that returns this way, so the continuation, the frame construction, the publication and the entry store are all
-  outside the proven region. The same holds for the event-construction site.
+- **The record-field store has no proven state.** Neither of the two `MOVE.L Ar,d_e(Am)` entry stores, nor the event-construction
+  site, has a state in the canonical finite-register analysis. This holds even though one creation call is a canonical edge with a
+  proven entry argument. The cause is **unattributed** (not re-measured within this bounded refinement). The allocator's `RTE`
+  return is not the cause: the static walk queues a call continuation independently of the callee's return instruction, the
+  finite-register continuation uses the callee footprint (which stops at `RTE` as at `RTS`), and only return-edge synthesis
+  (`return_to_continuation`, return-set membership) is limited to `RTS`.
 - Therefore ENTRY is not derivable from existing facts, even partially, in a way that links a call-site constant to the record field
   that the computed resume later reads. A dedicated query over "already-proven incoming edges" has 1 edge to work with, and no
   proven path from that edge to the store.
@@ -220,14 +220,17 @@ narrow per-site exit rule is therefore not available. The remaining options are 
 
 No authority rule could be justified by static proof, so no prototype rule was implemented and no synthetic positive case could be
 honest. The negative catalogue of section 6 stands for any future proposal and should be extended with: a scheduler list shared by
-different record roles at equal field offsets; a creation routine whose continuation follows an `RTE`-returning callee; a creation
+different record roles at equal field offsets; a creation routine whose continuation follows an `RTE`-returning callee (a return-edge-synthesis and return-set case, not a
+walk-coverage case); a creation
 call outside the canonical static graph. The original-image frontier on `main` is unchanged: the frame-7 stop (measured).
 
 ### 8.5 Missing capabilities (each would need architecture approval)
 
-1. **Parameter flow into a record field across an `RTE`-returning allocator**, for creation calls that exist only as AOT
-   identities. This needs a finite-register analysis over AOT-only identities seeded at block-local call-site constants, plus a
-   callee-footprint rule for subroutines that return with `RTE`. It is a new analysis scope, not a budget change.
+1. **Parameter flow into a record field for creation calls that exist only as AOT identities.** This needs a finite-register
+   analysis whose scope includes AOT-only identities, seeded at block-local call-site constants. It is a new analysis scope, not a
+   budget change. An `RTE`-returning callee is already handled by the existing continuation walk and footprint proof; only the
+   `RTS`-based return-edge synthesis would need extending if return-set membership were required. Why the one canonical creation
+   edge does not yield a store state is unattributed and would have to be resolved first.
 2. **Heap/list shape association** between an allocation and insertion site and a list-traversal load, so that a resumed record
    can be shown to be a created task record. This is excluded by current policy.
 3. **Routine ownership from computed task entries** (depends on 1), so that task-exit authority can be scoped per site.
@@ -240,4 +243,3 @@ frontier is not proposed. SEG-153-T040 stays a draft pending the operator's deci
 missing capabilities as separate architecture tasks. Comix Zone stays at its frame-7 frontier on `main`. A data-only BPS
 experiment remains possible as a separately labelled modified-image result, but it is not proposed here and could not substitute
 for vanilla compatibility.
-
