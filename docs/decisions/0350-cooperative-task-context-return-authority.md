@@ -206,8 +206,8 @@ starts from), never committed. Results are aggregate.
   a list with a given head, traversal of the same head. No existing fact covers this, and adding it would be a heap/list shape
   analysis, excluded by policy (no universal pointer analysis).
 - **Collision measured in this image:** of the scheduler's 3 list heads, 2 are heads the creation variants insert into. The third
-  list is also walked by a separate dispatcher that calls each node's field-12 function pointer directly; the creation records use
-  field 12 for the task entry. Records of different roles therefore share field offsets and reach the same scheduler code, so
+  list is also walked by a separate dispatcher that calls a function pointer stored in each node directly, at the same field offset at which the
+  creation records keep the task entry. Records of different roles therefore share field offsets and reach the same scheduler code, so
   displacement pairing would conflate them. Equal offsets are not record identity; this was confirmed rather than assumed.
 
 ### 8.3 Task-exit scope
