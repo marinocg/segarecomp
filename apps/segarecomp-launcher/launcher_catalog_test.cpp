@@ -74,6 +74,17 @@ static std::string document(const std::vector<Value> &entries, int format = 2) {
   root.set("packages", std::move(packages));
   return json::dump(root);
 }
+static void erase(Value &object, const std::string &key) {
+  for (std::size_t i = 0; i < object.keys.size(); ++i)
+    if (object.keys[i] == key) { object.keys.erase(object.keys.begin() + static_cast<std::ptrdiff_t>(i)); object.items.erase(object.items.begin() + static_cast<std::ptrdiff_t>(i)); return; }
+}
+// ADR 0351: the honest catalog_format 3 entry of a data-only schema 3 package: no executable code, no native ABI, no capabilities.
+static Value data_entry(const std::vector<std::uint8_t> &bytes, const rc::Policy &policy) {
+  Value e = mod_entry(bytes, policy);
+  e.set("trust", S("data-only")); e.set("executable_code", B(false));
+  erase(e, "native_abi"); erase(e, "capabilities");
+  return e;
+}
 static std::string replaced(std::string text, const std::string &from, const std::string &to) {
   const auto at = text.find(from);
   if (at == std::string::npos) { std::printf("FAIL: fixture text '%s' not found\n", from.c_str()); ++failures; return text; }
@@ -97,7 +108,8 @@ int main(int argc, char **argv) {
   CHECK(refused("not json"));
   CHECK(refused(good + "x"));
   CHECK(refused(std::string(rc::kMaxCatalogBytes + 1, ' ')));
-  CHECK(refused(replaced(good, "\"catalog_format\": 2", "\"catalog_format\": 3")));
+  CHECK(refused(replaced(good, "\"catalog_format\": 2", "\"catalog_format\": 4")));
+  CHECK(refused(replaced(good, "\"catalog_format\": 2", "\"catalog_format\": 0")));
   CHECK(refused(replaced(good, "\"catalog_format\": 2", "\"catalog_format\": 1")));          // format 1 has no schema 3 entry
   CHECK(refused(replaced(good, "\"packages\"", "\"extra\": 1, \"packages\"")));
   CHECK(refused(replaced(good, "\"license\": \"MIT\"", "\"license\": \"MIT\", \"surprise\": 1")));
@@ -319,6 +331,131 @@ int main(int argc, char **argv) {
   rc::Entry hidden = two; hidden.capabilities.clear(); CHECK(rejects(hidden, "metadata"));
   hidden = two; hidden.capabilities = {"overlay.rgba"}; CHECK(rejects(hidden, "metadata"));
   hidden = two; hidden.executable_code = false; hidden.native_abi = 0; hidden.capabilities.clear(); CHECK(rejects(hidden, "metadata"));
+
+  // ---- ADR 0351: catalog_format 3 (minimum_product_version, data-only schema 3 entries); formats 1 and 2 unchanged ----
+  CHECK(std::string(official.catalog_url) == "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json");
+  CHECK(std::string(rc::kLegacyCatalogUrl) == "https://marinocg.github.io/segarecomp-patches/catalog/index.json");
+  {
+    const std::string native3 = document({mod_entry(native, official)}, 3);
+    const rc::Catalog c3 = rc::parse_catalog(native3);
+    CHECK(c3.ok && c3.entries.size() == 1U && c3.entries[0].minimum_product_version.empty());
+    CHECK(rc::match_entry(c3.entries[0], rc::local_image(game), "0.0.1") == rc::Match::compatible);   // missing minimum: every product, even an unknown one
+    CHECK(rc::match_entry(c3.entries[0], rc::local_image(game), "dev") == rc::Match::compatible);
+    // native schema 3 rules are unchanged in format 3
+    CHECK(refused(replaced(native3, "\"trusted-native-source\"", "\"data-only\"")));
+    CHECK(refused(replaced(native3, "\"native_abi\": 2", "\"native_abi\": 1")));
+    CHECK(refused(replaced(native3, "\"executable_code\": true", "\"executable_code\": false")));
+    Value no_caps = mod_entry(native, official); erase(no_caps, "capabilities");
+    CHECK(refused(document({no_caps}, 3)));
+    // the field sets per schema are unchanged: a schema 3 entry never takes a schema 1/2 field, in any format; a schema 2 entry reads the same in formats 2 and 3
+    for (const int f : {2, 3}) {
+      Value legacy_field = mod_entry(native, official); legacy_field.set("region", S("USA"));
+      CHECK(refused(document({legacy_field}, f)));
+    }
+    Value two_entry = mod_entry(native, official);
+    two_entry.set("schema_version", I(2)); two_entry.set("native_abi", I(1)); erase(two_entry, "images");
+    two_entry.set("revision", S("fixture")); two_entry.set("region", S("USA")); two_entry.set("source_image_sha256", S(std::string(64, '6')));
+    two_entry.set("patched_image_sha256", S(std::string(64, '7'))); two_entry.set("bps_sha256", S(std::string(64, '8')));
+    const rc::Catalog two2 = rc::parse_catalog(document({two_entry}, 2)), two3 = rc::parse_catalog(document({two_entry}, 3));
+    CHECK(two2.ok && two3.ok && two2.entries.size() == 1U && two3.entries.size() == 1U);
+    if (two2.ok && two3.ok) CHECK(two2.entries[0].images[0].sha256 == two3.entries[0].images[0].sha256 && two2.entries[0].patched_image_sha256 == two3.entries[0].patched_image_sha256);
+    if (!two2.ok) std::printf("  %s\n", two2.error.c_str());
+    two_entry.set("minimum_product_version", S("0.11.0"));
+    CHECK(rc::parse_catalog(document({two_entry}, 3)).ok && refused(document({two_entry}, 2)));
+    // the requirement: a plain release version, format 3 only
+    Value wants = mod_entry(native, official);
+    wants.set("minimum_product_version", S("0.11.0"));
+    const rc::Catalog with_minimum = rc::parse_catalog(document({wants}, 3));
+    CHECK(with_minimum.ok && with_minimum.entries.size() == 1U && with_minimum.entries[0].minimum_product_version == "0.11.0");
+    CHECK(refused(document({wants}, 2)));   // a format 1/2 document with the new field is refused as before (unknown field)
+    CHECK(refused(document({wants}, 1)));
+    for (const char *bad : {"0.11", "v0.11.0", ">=0.11.0", "^0.11.0", "0.11.0-rc.1", "0.11.0+build", "01.0.0", "0.11.0 ", "0.11.0.0", "latest", ""}) {
+      wants.set("minimum_product_version", S(bad));
+      if (!refused(document({wants}, 3))) { std::printf("  accepted minimum '%s'\n", bad); ++failures; }
+    }
+    wants.set("minimum_product_version", I(11));
+    CHECK(refused(document({wants}, 3)));
+    wants.set("minimum_product_version", Value{});
+    CHECK(refused(document({wants}, 3)));
+  }
+  // the version gate: SemVer precedence on the running version, numeric ordering, a pre-release below its release, build metadata ignored, unknown never newer
+  CHECK(rc::product_meets("", "dev") && rc::product_meets("", "0.1.0"));
+  CHECK(!rc::product_meets("0.11.0", "0.10.0") && rc::product_meets("0.11.0", "0.11.0") && rc::product_meets("0.11.0", "0.12.0") && rc::product_meets("0.11.0", "1.0.0"));
+  CHECK(rc::product_meets("0.9.0", "0.10.0") && rc::product_meets("0.10.0", "0.11.0") && !rc::product_meets("0.10.0", "0.9.0") && !rc::product_meets("0.11.0", "0.9.0"));
+  CHECK(rc::product_meets("0.99.0", "1.0.0") && !rc::product_meets("1.0.0", "0.99.0") && !rc::product_meets("0.11.1", "0.11.0"));
+  CHECK(!rc::product_meets("0.11.0", "0.11.0-rc.1") && !rc::product_meets("0.11.0", "0.11.0-rc.1+abc") && rc::product_meets("0.10.0", "0.11.0-rc.1"));
+  CHECK(rc::product_meets("0.11.0", "0.11.0+build.7") && rc::product_meets("0.11.0", "0.11.1-alpha"));
+  for (const char *unknown : {"dev", "", "0.11", "v0.11.0", "0.11.0+", "0.11.0-", "0.11.0+a..b", "0.11.0 ", "99999999999.0.0", "0.1.0-x/y"})
+    if (rc::product_meets("0.0.1", unknown)) { std::printf("  unknown running version '%s' was compared\n", unknown); ++failures; }
+  CHECK(!rc::product_meets("0.11.0-rc.1", "1.0.0") && !rc::product_meets("v1.0.0", "2.0.0"));   // a malformed requirement is never met
+  {
+    rc::Entry gated = entry;
+    gated.minimum_product_version = "0.11.0";
+    CHECK(rc::requires_update_reason(gated, "0.10.0") == "it needs Segarecomp 0.11.0 or newer; this is 0.10.0");
+    CHECK(rc::requires_update_reason(gated, "dev") == "it needs Segarecomp 0.11.0 or newer; this build's version (dev) cannot be compared");
+    CHECK(rc::requires_update_reason(gated, "0.11.0").empty() && rc::requires_update_reason(entry, "dev").empty());
+    CHECK(rc::match_entry(gated, rc::local_image(game), "0.10.0") == rc::Match::requires_update);
+    CHECK(rc::match_entry(gated, rc::local_image(game), "0.11.0-rc.2") == rc::Match::requires_update);
+    CHECK(rc::match_entry(gated, rc::local_image(game), "dev") == rc::Match::requires_update);
+    CHECK(rc::match_entry(gated, rc::local_image(game), "0.11.0") == rc::Match::compatible);
+    CHECK(rc::match_entry(gated, rc::local_image(game), "0.12.0+linux") == rc::Match::compatible);
+    CHECK(rc::match_entry(gated, rc::local_image(same_title), "0.10.0") == rc::Match::other_image);   // the image still decides first
+    CHECK(std::string(rc::match_code(rc::Match::requires_update)) == "requires_update");
+    rc::Entry gated_future = future;
+    gated_future.minimum_product_version = "9.0.0";
+    CHECK(rc::match_entry(gated_future, rc::local_image(game), "1.0.0") == rc::Match::requires_update);   // before the format/ABI check
+    CHECK(rc::match_entry(gated_future, rc::local_image(game), "9.0.0") == rc::Match::unsupported_format);
+  }
+  // a data-only schema 3 entry: parses only in format 3, matches, cross-checks and installs without a code approval
+  {
+    const std::string data3 = document({data_entry(data, official)}, 3);
+    const rc::Catalog dc = rc::parse_catalog(data3);
+    CHECK(dc.ok && dc.entries.size() == 1U);
+    if (!dc.ok) std::printf("  %s\n", dc.error.c_str());
+    CHECK(refused(document({data_entry(data, official)}, 2)));   // never in a format 1/2 document
+    Value with_null = data_entry(data, official); with_null.set("native_abi", Value{}); with_null.set("capabilities", list({}));
+    CHECK(rc::parse_catalog(document({with_null}, 3)).ok);
+    Value bad = data_entry(data, official); bad.set("native_abi", I(2)); CHECK(refused(document({bad}, 3)));    // no fabricated ABI
+    bad = data_entry(data, official); bad.set("native_abi", I(1)); CHECK(refused(document({bad}, 3)));
+    bad = data_entry(data, official); bad.set("executable_code", B(true)); CHECK(refused(document({bad}, 3)));
+    bad = data_entry(data, official); bad.set("trust", S("trusted-native-source")); CHECK(refused(document({bad}, 3)));
+    if (dc.ok) {
+      const rc::Entry d = dc.entries.front();
+      CHECK(d.trust == "data-only" && !d.executable_code && d.native_abi == 0U && d.capabilities.empty());
+      CHECK(rc::unsupported_format_reason(d).empty() && rc::unconfirmed_capabilities(d).empty());
+      CHECK(rc::match_entry(d, rc::local_image(game), "0.0.1") == rc::Match::compatible);
+      CHECK(rc::match_entry(d, rc::local_image(same_title), "0.0.1") == rc::Match::other_image);
+      served = data;
+      const rc::Download got = rc::download_package(d, downloads, fake, progress);
+      CHECK(got.ok);
+      if (!got.ok) std::printf("  %s\n", got.error.c_str());
+      LibraryEntry plain = game;
+      const PatchPreview pv = preview_patch(plain, got.file, rom_path);
+      CHECK(pv.ok && !pv.info.has_native && pv.mod_trust == "data" && pv.info.identity == d.package_identity);
+      const PatchInstall installed_data = install_patch(plain, got.file, rom_path, work / "library-data", 1, false);   // no native-code approval exists or is needed
+      CHECK(installed_data.ok && plain.patches.size() == 1U && !plain.patches[0].has_native() && plain.patches[0].mod_trust == "data");
+      CHECK(rc::catalog_state(d, plain) == rc::State::installed);
+      rc::clear_quarantine(downloads);
+      // identity, images and version lies are refused for data entries too
+      rc::Entry lie_d = d; lie_d.package_identity = std::string(64, '3'); CHECK(rejects(lie_d, "metadata"));
+      lie_d = d; lie_d.images[0].sha256 = std::string(64, '4'); CHECK(rejects(lie_d, "metadata"));
+      lie_d = d; lie_d.version = "9.9.9"; CHECK(rejects(lie_d, "metadata"));
+      // trust mismatch, both ways: a native package behind a data-only entry, and (above, `as_native`) a data package behind a native entry
+      served = native;
+      rc::Entry native_as_data = d;
+      native_as_data.id = entry.id; native_as_data.version = entry.version; native_as_data.package_identity = entry.package_identity;
+      native_as_data.package_size = native.size(); native_as_data.package_sha256 = segarecomp::sha256_hex(native);
+      CHECK(rejects(native_as_data, "metadata"));
+      native_as_data.capabilities = entry.capabilities; CHECK(rejects(native_as_data, "metadata"));
+      served = data;
+      rc::Entry data_as_native = entry;
+      data_as_native.id = d.id; data_as_native.version = d.version; data_as_native.package_identity = d.package_identity;
+      data_as_native.package_size = d.package_size; data_as_native.package_sha256 = d.package_sha256; data_as_native.images = d.images;
+      CHECK(rejects(data_as_native, "metadata"));
+    }
+  }
+  // determinism: the same document always yields the same entries
+  CHECK(rc::parse_catalog(good).entries.size() == parsed.entries.size() && rc::parse_catalog(good).entries[0].package_identity == parsed.entries[0].package_identity);
 
   // ---- refresh: only a downloaded AND valid catalog replaces the saved copy; offline keeps it ----
   const fs::path cache = work / "cache";

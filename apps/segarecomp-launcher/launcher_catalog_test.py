@@ -173,16 +173,18 @@ def main():
 
             for path, entries in (("/catalog.json", [entry("v1.0.0")]), ("/tampered.json", [entry("v1.0.1")]), ("/empty.json", [])):
                 catalogs[path] = json.dumps({"catalog_format": 2, "packages": entries}).encode()
+            # ADR 0351: a format-3 document whose entry needs a newer Segarecomp than this build: reported as requires_update, still downloaded and verified
+            catalogs["/index-3.json"] = json.dumps({"catalog_format": 3, "packages": [dict(entry("v1.0.0"), minimum_product_version="999.0.0")]}).encode()
             scratch = tmp / "scratch"
             scratch.mkdir()
-            for path, code, expected in (("/catalog.json", 0, "verified"), ("/tampered.json", 1, "digest"), ("/empty.json", 1, None), ("/missing.json", 1, None)):
+            for path, code, expected in (("/catalog.json", 0, "verified"), ("/index-3.json", 0, "verified"), ("/tampered.json", 1, "digest"), ("/empty.json", 1, None), ("/missing.json", 1, None)):
                 run = subprocess.run([smoke, "--product-revision", "test-revision", "--catalog-url", base + path, "--repository", repository, "--ca-file", str(cert)],
                                      text=True, capture_output=True, timeout=300, env=dict(os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch)))
                 report = json.loads(run.stdout) if run.stdout.strip() else {}
                 rows = report.get("packages", [])
                 good = run.returncode == code and report.get("ok") is (code == 0) and report.get("product_revision") == "test-revision" and not list(scratch.iterdir())
                 if expected is not None:
-                    good = good and [r["download"] for r in rows] == [expected] and rows[0]["match"] == ["compatible"] and len(report.get("catalog_sha256", "")) == 64
+                    good = good and [r["download"] for r in rows] == [expected] and rows[0]["match"] == (["requires_update"] if path == "/index-3.json" else ["compatible"]) and len(report.get("catalog_sha256", "")) == 64
                 else:
                     good = good and not rows and bool(report.get("error"))
                 if not good:
