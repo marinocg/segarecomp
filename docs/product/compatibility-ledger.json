@@ -25,7 +25,7 @@
         "the viewer has no Genesis input recording or replay (headless pad scripts exist for development)",
         "compatibility is incomplete: unlisted games may stop with a typed unsupported-behavior diagnostic or fail to build",
         "a state is loaded only by the same game image, version, region and state-format version (Master System and Sega CD have their own states, below)",
-        "the eight Genesis games added by SEG-153 (listed in games[]) were evaluated only by bounded deterministic scripted routes: seven are recorded at gameplay and one (The Lion King) at title, and none of those eight is claimed playable or completed; this does not change the earlier Genesis entries, whose maintainer-reported evidence stands as recorded"
+        "the eight Genesis games added by SEG-153 (listed in games[]) were evaluated only by bounded deterministic scripted routes: all eight are recorded at gameplay (The Lion King was at title until its re-qualification on 2026-12-07 at revision 7efce40d5c0d0eb657f18251bd15d188e17e36f1, after ADR 0349), and none of those eight is claimed playable or completed; this does not change the earlier Genesis entries, whose maintainer-reported evidence stands as recorded"
       ],
       "evidence": [
         "platforms/genesis/README.md",
@@ -555,7 +555,7 @@
       "platform": "genesis",
       "title": "The Lion King",
       "edition": "USA, Europe, Japan",
-      "execution_level": "title",
+      "execution_level": "gameplay",
       "evidence": [
         {
           "category": "automated_gameplay_route",
@@ -564,15 +564,22 @@
             "PR #271",
             "docs/product/compatibility-ledger.md"
           ]
+        },
+        {
+          "category": "automated_gameplay_route",
+          "scope": "re-qualification on 2026-12-07 at product revision 7efce40d5c0d0eb657f18251bd15d188e17e36f1 (after ADR 0349, PR #285) on the original DAT-matched image, Compatibility build (effective region USA): START at the title, then a frame-keyed route that walks and jumps through the opening of the first level; 9,850 frames without a stop, non-silent audio with no sound fault (native Krisalis driver, audio status supported). The route was judged by inspected frames (a started game with player control, not an attract demonstration), a no-input control run (53 of 54 sampled frames differ; the player stands idle and the idle animations that previously stopped the game play normally) and an identical replay of frame and audio digests. The Optimized build gives identical frames and audio on the route. In scripted viewer runs, quick load and rewind each restored the expected control-frame digest and the window closed cleanly; this is an observable restoration check, not a proof of full machine-state equivalence. The route stops making progress at a rock face that needs a climb (an independent reference, run under SEG-153-T050 with comparable input, stops at the same place), so the end of the first level was not reached. A bounded route, not a playthrough.",
+          "refs": [
+            "PR #285",
+            "ADR 0349",
+            "docs/product/compatibility-ledger.md"
+          ]
         }
       ],
       "build_mode": "compatibility",
       "input": "original",
-      "blockers": [
-        "a started game stops with a typed unresolved-indirect-target diagnostic about 120 frames into the first level (Compatibility and Optimized builds)"
-      ],
+      "blockers": [],
       "untested": [
-        "any player-controlled gameplay (not reachable)",
+        "the end of the first level and later levels by natural progression (the bounded route stops at the first climb; a later level was reached only through the game's own level selector, which is not natural progression; SEG-153-T050, PR #285)",
         "completion and long play (no playthrough is claimed)",
         "other revisions and regions (only the exact image named in the entry was run)",
         "second-player and six-button input",
