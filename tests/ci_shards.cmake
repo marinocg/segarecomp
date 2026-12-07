@@ -17,7 +17,8 @@
 #
 # 2026-11 re-measurement (PR #216): see the entries marked below. The budget is unchanged: it is the estimate of what a shard may cost, not something to move when a test is added.
 #
-# Shard count: the shards are the unit of balance, not of scheduling. A CI job runs a strided selection of them (job j/J runs shards j, j+J, ... in ci.yml), so
+# Shard count: the shards are the unit of balance, not of scheduling. Linux jobs use explicit groups in ci.yml; Windows and macOS jobs run
+# shards j, j+J, ... out of their J jobs. Thus
 # the number of jobs per host is a workflow decision: a free-plan account runs at most 20 jobs at once and 5 on macOS, and each job costs 2-3.5 min of checkout/setup/build (more on Windows). 36 shards of ~520 s each allow
 # 6 x 6 (Linux), 5 x 7-8 (Windows) and 4 x 9 (macOS) with selections that carry equal estimated cost. The budget below is per shard (it was 2800 for
 # the earlier six shards of 2400 s): a job's estimate is the sum of its shards.
@@ -68,6 +69,18 @@ set(SEGARECOMP_CI_TEST_COSTS
   z80_live_alternatives_test=37 sega_cd_disc_to_frame_test=34 genesis_ml_gen2_identity_mutation_test=31 genesis_compat_driver_test=30
   segarecomp_aot_model_lifecycle_test=30 genesis_startup_runtime_c4_test=28 genesis_z80_build_pipeline_region_test=28 genesis_z80_machine_test=28
   genesis_hint_raster_reference_test=27 sega_cd_overlay_test=26 sega_cd_bios_profile_test=24)
+
+# Run 47501053571: updated costs for the suites that dominated the host
+# shards. Viewer CI uses explicit test selections and retains its own costs.
+if(NOT SEGARECOMP_ENABLE_SDL3_VIEWER)
+  list(APPEND SEGARECOMP_CI_TEST_COSTS
+    mod_scd_gameplay_test=290 mod_scd_gameplay_workflow_test=220 mod_scd_gameplay_faults_test=220
+    mod_diff_run_test=520 mod_audio_api_test=375 mod_audio_platforms_sega_cd_test=340
+    genesis_native_gems_build_test=600 mod_sound_workflow_test=395 mod_sms_lifecycle_test=380
+    mod_disc_cdda_test=225 mod_set_build_test=200 mod_set_sms_test=100 mod_gameplay_example_test=215
+    sega_cd_static_boot_test=450 sega_cd_static_boot_headers_test=395 sega_cd_main_z80_test=295 genesis_z80_static_first_build_equivalence_test=480
+    sega_cd_snapshot_test=240 m68k_pipeline_tests=415 mod_disc_code_test=145)
+endif()
 
 # The guard runs inside the shard it is assigned to (it only lists tests, so it is cheap) and must exist before the partition below.
 add_test(NAME ci_shard_guard_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ci_shard_guard_test.py

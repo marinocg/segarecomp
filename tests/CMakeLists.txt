@@ -1594,8 +1594,10 @@ add_test(NAME sega_cd_static_producer_test COMMAND ${Python3_EXECUTABLE}
 set_property(TEST sega_cd_static_producer_test APPEND PROPERTY LABELS full fast)
 # SEG-113 (ADR 0257): static BIOS boot-image admission in the product build (rounds, differential against the observed build, emitter recomputation, disagreement).
 add_test(NAME sega_cd_static_boot_test COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_static_boot_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
-set_property(TEST sega_cd_static_boot_test APPEND PROPERTY LABELS full fast)
+  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_static_boot_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} admission)
+add_test(NAME sega_cd_static_boot_headers_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_static_boot_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} headers)
+set_property(TEST sega_cd_static_boot_test sega_cd_static_boot_headers_test APPEND PROPERTY LABELS full fast)
 add_test(NAME sega_cd_main_z80_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_main_z80_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_main_z80_test APPEND PROPERTY LABELS full fast)
@@ -2694,11 +2696,19 @@ segarecomp_enable_warnings(sega_cd_mod_scheduler_tests)
 add_test(NAME sega_cd_mod_scheduler_tests COMMAND sega_cd_mod_scheduler_tests)
 set_tests_properties(sega_cd_mod_scheduler_tests PROPERTIES TIMEOUT 300)
 set_property(TEST sega_cd_mod_scheduler_tests APPEND PROPERTY LABELS full fast)
-# SEG-148-T012 (ADR 0329): the synthetic Sega CD example mod end to end (project-authored BIOS and disc; no console BIOS or commercial data).
-add_test(NAME mod_scd_gameplay_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_scd_gameplay_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
-set_property(TEST mod_scd_gameplay_test PROPERTY TIMEOUT 1500)
-set_property(TEST mod_scd_gameplay_test APPEND PROPERTY LABELS full fast)
-set_property(TEST mod_scd_gameplay_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+# SEG-148-T012 (ADR 0329): independent slices of the synthetic Sega CD mod
+# acceptance test. Each slice creates its own disc, builds real programs and
+# participates in both the normal matrix and the three-repeat determinism gate.
+add_test(NAME mod_scd_gameplay_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_scd_gameplay_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} gameplay)
+foreach(_part workflow faults)
+  add_test(NAME mod_scd_gameplay_${_part}_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_scd_gameplay_test.py
+    $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} ${_part})
+endforeach()
+set(_scd_mod_tests mod_scd_gameplay_test mod_scd_gameplay_workflow_test mod_scd_gameplay_faults_test)
+set_tests_properties(${_scd_mod_tests} PROPERTIES TIMEOUT 1500 PROCESSORS 2)
+set_property(TEST ${_scd_mod_tests} APPEND PROPERTY LABELS full fast)
+set_property(TEST ${_scd_mod_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 # ADR 0329: `sega-cd build` never creates, truncates or removes anything when an input is one of its outputs (paths, equivalent spellings and links).
 add_test(NAME sega_cd_build_inputs_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_build_inputs_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_build_inputs_test PROPERTY TIMEOUT 900)
@@ -2863,9 +2873,9 @@ add_test(NAME input_limits_test COMMAND input_limits_test)
 set_property(TEST input_limits_test APPEND PROPERTY LABELS full fast)
 
 # SEG-144-T004 (docs/testing/mod-determinism.md): the permanent guest determinism / replay / save-state / rewind regression suite is the CTest label `mod-determinism`. It is a selection of suites that
-# run anyway in the tiers; the CI job `hardening` also runs the label three times in a row. A name listed here that is not a test is a configure error.
+# run anyway in the tiers; CI also runs the label three times in a row. A name listed here that is not a test is a configure error.
 set_property(TEST genesis_mod_state_tests genesis_mod_replay_tests genesis_mod_set_tests luau_phase_scheduler_test sms_mod_scheduler_tests sega_cd_mod_scheduler_tests mod_set_engine_test
-  mod_gameplay_example_test mod_set_build_test mod_set_sms_test mod_sms_lifecycle_test mod_scd_gameplay_test genesis_rewind_test sega_cd_snapshot_test
+  mod_gameplay_example_test mod_set_build_test mod_set_sms_test mod_sms_lifecycle_test ${_scd_mod_tests} genesis_rewind_test sega_cd_snapshot_test
   APPEND PROPERTY LABELS mod-determinism)
 if(TEST mod_vsprite_state_test)   # registered only in the SDL3 configuration
   set_property(TEST mod_vsprite_state_test APPEND PROPERTY LABELS mod-determinism)

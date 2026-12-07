@@ -195,142 +195,6 @@ def members_of(summary):
 PAD = f"0:1:0,5:1:{C},25:1:0"
 ids = {name: identity(p) for name, p in (("assist", assist), ("watcher", watcher), ("hud", hud), ("edit", edit))}
 
-# ---------------------------------------------------------------- refusals before a compiler runs
-not_built("native without approval", "E_NOT_APPROVED", [hud, assist])
-not_built("two drawing mods", "E_SET_PRESENTATION_CONFLICT", [hud, luau_mod("second-hud", 'function render(f: number) sega.overlay.rect(0,0,1,1,0xFFFFFFFF) end\n', ["overlay.rgba"])])
-audio = luau_mod("audio-mod", 'function frame_end(f: number) sega.audio.event("now") end\n', ["audio.event.read"],
-                 '\n[[audio.mapping]]\nid = "now"\nkind = "event"\nspace = "m68k.work_ram"\noffset = 112\nwidth = 1\n\n[[audio.mapping.value]]\nname = "idle"\nvalue = 0\n')
-bad_overlap = tmp / "edit-two"
-write(bad_overlap / "edits" / "main.edits", f"fixture u16 0x{EDIT_AT:08x} 0x{ROM[EDIT_AT:].hex()} 0x1111\n".encode())
-write(bad_overlap / "mod.toml", manifest("tail-edit-two", ROM, '\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n'))
-doc = not_built("overlapping edits", "E_SET_EDIT_OVERLAP", [edit, bad_overlap])
-cli.check(doc.get("violations", [{}])[0].get("mods") == ["tail-edit", "tail-edit-two"], f"the build diagnostic names both mods: {doc}")
-not_built("one mod twice", "E_SET_DUPLICATE_MOD", [watcher, watcher])
-not_built("the audio API in a set", "E_SET_AUDIO_UNSUPPORTED", [watcher, audio])
-clash = native_mod("clash", ASSIST.replace('"assist"', '"clash"') + "\nint set_clash_symbol(void) { return 1; }\n", ["input.intercept", "input.read", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x42, 2))
-clash_two = native_mod("clash-two", ASSIST + "\nint set_clash_symbol(void) { return 2; }\n", ["input.intercept", "input.read", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x44, 2))
-collision = not_built("colliding native symbols", "E_SET_NATIVE_LINK", [clash, clash_two], approve=(identity(clash), identity(clash_two)))
-cli.check(collision.get("error") == "The mod set program could not be linked: two native mods may define the same external symbol (see build.log).", f"the pinned link diagnostic: {collision.get('error')}")
-
-# ---------------------------------------------------------------- the composite program: Luau HUD + native + typed edit + Luau gameplay
-order = [hud, assist, watcher, edit]
-doc, out = built("the composite set", order, approve=(ids["assist"],))
-status = json.loads((out / "status.json").read_text())
-cli.check([m["id"] for m in status.get("mod_set", {}).get("members", [])] == ["gameplay-example", "assist", "watcher", "tail-edit"] and doc.get("running") == 3, f"status names every member in order: {status.get('mod_set')}")
-want = bytearray(ROM)
-want[EDIT_AT:] = b"\x5a\xc3"
-cli.check(doc.get("effective_sha256") != sha(ROM), "the typed edit is in the image the program was compiled from")
-composed = ok("apply", "mod", "set", "apply", *order, "--rom", ROM_PATH, "--out", tmp / "composed.bin")
-cli.check(composed["effective_sha256"] == doc.get("effective_sha256"), "the built image is exactly the composed image")
-
-# the same key as `mod set variant` over installed packages
-library = tmp / "library"
-packages = []
-for project in order:
-    package = tmp / f"{project.name}.segapatch"
-    ok("pack", "mod", "pack", project, "--out", package)
-    approve = ("--approve", ids["assist"]) if project == assist else ()
-    packages.append(ok("install", "mod", "install", package, "--rom", ROM_PATH, "--library", library, *approve)["package_identity"])
-save_args = ["mod", "set", "save", "--library", library, "--name", "composite"]
-for p in packages:
-    save_args += ["--identity", p]
-ok("save", *save_args)
-variant = ok("variant", "mod", "set", "variant", "--library", library, "--name", "composite", "--rom", ROM_PATH, "--cc", CC, "--sdk-dir", SDK)
-cli.check(variant["variant_key"] == doc.get("set_identity"), f"the program's identity is the variant key: {variant['variant_key']} {doc.get('set_identity')}")
-
-first, first_frames = observation(out, PAD)
-second, second_frames = observation(out, PAD)
-cli.check(first == second and same_guest(first_frames, second_frames), "the composite program is deterministic (summaries, frame digests, RAM samples, final state)")
-by = members_of(first)
-cli.check(first.get("set_identity") == doc.get("set_identity") and list(by) == ["gameplay-example", "assist", "watcher"] and not any(m["faulted"] for m in by.values()), f"three running mods, none faulted: {first}")
-# C is held for guest frames 5..24. The HUD mod adds 10 to the score per such frame, assist counts the same frames, and watcher counts the frames whose FINAL pad has the Right that only assist adds.
-score, position, assisted, watched, _ = words(first_frames)
-cli.check(15 <= assisted <= 20 and score == 10 * assisted and watched == assisted, f"hand-derived relations of the three mods: score={score} assisted={assisted} watched={watched}")
-cli.check(position > 0, f"the guest itself read the Right button a mod added: position={position}")
-cli.check(all(by[n]["committed_writes"] == assisted for n in by), f"every mod wrote once per held frame: {[(n, by[n]['committed_writes']) for n in by]}")
-idle, idle_frames = observation(out, "0:1:0")
-cli.check(all(m["committed_writes"] == 0 for m in idle["members"]) and words(idle_frames)[:4] == [0, 0, 0, 0], f"without C no mod writes and the guest does not move: {words(idle_frames)}")
-cli.check(by["gameplay-example"]["overlay_ops"] > 0 and by["assist"]["overlay_ops"] == 0, "only the drawing mod has an overlay")
-
-# another order: post-input shows every mod the composed pad, so this set's guest is the same although it is a different variant
-doc_rev, out_rev = built("reordered set", [watcher, assist, hud, edit], approve=(ids["assist"],))
-cli.check(doc_rev.get("set_identity") != doc.get("set_identity") and doc_rev.get("effective_sha256") == doc.get("effective_sha256"), "another order is another variant of the same image")
-reordered, reordered_frames = observation(out_rev, PAD)
-cli.check([m["mod"] for m in reordered["members"]] == ["watcher", "assist", "gameplay-example"] and reordered_frames.get("final_work_ram_sha256") == first_frames.get("final_work_ram_sha256"), f"the reordered set reaches the same guest state: {reordered}")
-
-# ---------------------------------------------------------------- performance reporting still works on a package build (its compiler-version.tmp is a guarded output, written and removed as before)
-profiled_package = tmp / "profiled-member.segapatch"
-profiled_identity = ok("pack the profiled member", "mod", "pack", edit, "--out", profiled_package)["package_identity"]
-profiled_out, profiled_report = tmp / "build-profiled", tmp / "profiled-report.json"
-p = subprocess.run([sys.argv[1], "build", "--rom", str(ROM_PATH), "--output", str(profiled_out), "--cc", CC, "--runtime-dir", str(SDK / "genesis"), "--optimize", "0", "--runtime-optimize", "1",
-                    "--set-package", str(profiled_package), "--set-identity", profiled_identity, "--performance-report", str(profiled_report)], text=True, capture_output=True, timeout=900)
-report = json.loads(profiled_report.read_text()) if profiled_report.is_file() else {}
-cli.check(p.returncode == 0 and (profiled_out / GAME).is_file() and report != {} and not (profiled_out / "compiler-version.tmp").exists() and ROM_PATH.read_bytes() == ROM,
-          f"a profiled package build succeeds, writes its report and leaves no compiler-version.tmp: rc={p.returncode} {p.stdout[-300:]} {sorted(report)[:6]}")
-
-# ---------------------------------------------------------------- the build never deletes a folder it did not create
-victim = tmp / "build-keeps-user-files"
-write(victim / "set-members" / "keep.txt", b"user data")
-args, _ = build("keeps user files", [watcher], name="keeps-user-files")
-ok("a user folder named set-members is left alone", *args)
-cli.check((victim / "set-members" / "keep.txt").read_bytes() == b"user data" and not list(victim.glob(".set-members-*")), "the user's set-members folder survives and this build's staging is gone")
-write(victim / "input" / "effective.rom", b"a stale generated image of an earlier, interrupted build")
-ok("rebuilding into the same folder reuses its own marked staging and replaces a stale generated image", *args)
-cli.check(not (victim / "input").exists() and (victim / GAME).is_file() and ROM_PATH.read_bytes() == ROM, "the generated image is removed again and the original is untouched")
-occupied = tmp / "build-occupied"
-write(occupied / "set-mod" / "keep.txt", b"user data")
-args, _ = build("occupied", [watcher], name="occupied")
-refused("a user folder named set-mod is refused, not deleted", "E_SET_ARTIFACT_WRITE", *args)
-cli.check(sorted(p.name for p in (occupied / "set-mod").iterdir()) == ["keep.txt"] and not (occupied / GAME).exists(), "the user's set-mod folder is untouched")
-
-# one native MOD with an unresolved symbol is an ordinary link failure, not a collision between two mods
-broken = native_mod("broken-link", ASSIST.replace('"assist"', '"broken-link"') + "\nextern int set_missing_symbol(void);\nint set_use_missing(void) { return set_missing_symbol(); }\n",
-                    ["input.intercept", "input.read", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x46, 2))
-args, out_x = build("an unresolved symbol", [broken, assist], name="broken-link", approve=(identity(broken), ids["assist"]))
-rc, link_doc, _ = cli.run(*args)
-cli.check(rc == 1 and link_doc and link_doc.get("class") != "E_SET_NATIVE_LINK" and not (out_x / GAME).exists(), f"an unresolved symbol is not reported as a collision: {link_doc}")
-
-# ---------------------------------------------------------------- state: round trip inside the set; loads only into the same set
-state_file = tmp / "set.state"
-saved, saved_frames = observation(out, PAD, {"SEGARECOMP_MOD_CHECKPOINT": "12", "SEGARECOMP_MOD_SAVE": str(state_file)})
-cli.check(saved["roundtrip"]["status"] == "ok" and members_of(saved) == by and same_guest(saved_frames, first_frames) and state_file.is_file(), f"the whole set round-trips mid-run with an unchanged continuation: {saved['roundtrip']}")
-loaded, loaded_frames = observation(out, PAD, {"SEGARECOMP_MOD_LOAD": str(state_file), "SEGARECOMP_CAPTURE_FIRST": "20", "SEGARECOMP_CAPTURE_COUNT": "10"})
-cli.check(loaded["loaded_state_sha256"] != "" and {n: m["write_digest"] for n, m in members_of(loaded).items()} == {n: m["write_digest"] for n, m in by.items()} and words(loaded_frames)[0] <= score,
-          f"a fresh process loads the state and every mod's replay witness ends where the uninterrupted run's does: {loaded}")
-rc, lines, log = run(out_rev, PAD, {"SEGARECOMP_MOD_LOAD": str(state_file)})
-cli.check(rc == 5 and lines.get("MOD_REFUSED", {}).get("class") == "E_STATE_RESTORE", f"a state of the other order is refused: rc={rc} {lines.get('MOD_REFUSED')} {log[-300:]}")
-
-doc_t, out_t = built("two mods with one state key", [assist, watcher, twin], approve=(ids["assist"],), name="same-key")
-base_t, base_frames = observation(out_t, PAD)
-twin_state = tmp / "twin.state"
-observation(out_t, PAD, {"SEGARECOMP_MOD_CHECKPOINT": "12", "SEGARECOMP_MOD_SAVE": str(twin_state)})
-resumed_t, resumed_frames = observation(out_t, PAD, {"SEGARECOMP_MOD_LOAD": str(twin_state), "SEGARECOMP_CAPTURE_FIRST": "20", "SEGARECOMP_CAPTURE_COUNT": "10"})
-by_t = members_of(base_t)
-cli.check(by_t["watcher"]["write_digest"] != by_t["watcher-twin"]["write_digest"] and {n: m["write_digest"] for n, m in members_of(resumed_t).items()} == {n: m["write_digest"] for n, m in by_t.items()},
-          f"two mods with the same saved key keep separate values across save and load: {by_t}")
-
-# ---------------------------------------------------------------- SEG-144-T004: a bounded long-run soak of the composite set: the fixture's whole life (about 90 frames; it then ends by itself, so the 600-frame soak is genesis_mod_replay_tests') sampled every 2nd, three times, with held-input changes throughout,
-# then a state saved at frame 40 and continued in a fresh process must reproduce the uninterrupted run's second half sample for sample
-SOAK_PAD = "0:1:0," + ",".join(f"{at}:1:{C if (at // 23) % 2 else 0}" for at in range(7, 84, 7))
-SOAK = {"SEGARECOMP_CAPTURE_STRIDE": "2", "SEGARECOMP_CAPTURE_COUNT": "44"}
-SOAK_BUDGET = 100000000   # an explicit bound, far above what this fixture needs
-soak_runs = [observation(out, SOAK_PAD, SOAK, budget=SOAK_BUDGET) for _ in range(3)]
-soak_summary, soak_frames = soak_runs[0]
-cli.check(all(summary == soak_summary and same_guest(frames, soak_frames) for summary, frames in soak_runs[1:]), "soak: three whole-life runs of the composite set are identical (summaries, frame digests, RAM samples, final state)")
-soak_by = members_of(soak_summary)
-soak_words = words(soak_frames)
-cli.check(not any(m["faulted"] for m in soak_by.values()) and soak_words[2] > 30 and soak_words[0] == 10 * soak_words[2] and soak_words[3] == soak_words[2] and len(set(soak_frames["ram_frames"])) > 10,
-          f"soak: no mod faults, the three-mod relations still hold after {soak_words[2]} held frames, and the guest kept changing: {soak_words} {soak_by}")
-soak_state = tmp / "soak.state"
-saved_summary, saved_soak = observation(out, SOAK_PAD, {**SOAK, "SEGARECOMP_MOD_CHECKPOINT": "40", "SEGARECOMP_MOD_SAVE": str(soak_state)}, budget=SOAK_BUDGET)
-cli.check(saved_summary["roundtrip"]["status"] == "ok" and same_guest(saved_soak, soak_frames), f"soak: saving at frame 40 does not perturb the run: {saved_summary['roundtrip']}")
-# a restored process numbers its captured frames from the restore point: its frame 10 is frame 49 of the uninterrupted run
-resumed_summary, resumed_soak = observation(out, SOAK_PAD, {"SEGARECOMP_MOD_LOAD": str(soak_state), "SEGARECOMP_CAPTURE_FIRST": "10", "SEGARECOMP_CAPTURE_STRIDE": "2", "SEGARECOMP_CAPTURE_COUNT": "20"}, budget=SOAK_BUDGET)
-cli.check(resumed_soak["ram_frames"] == soak_frames["ram_frames"][24:] and resumed_soak["digests"] == soak_frames["digests"][24:] and resumed_soak["final_work_ram_sha256"] != "" and
-          {n: m["write_digest"] for n, m in members_of(resumed_summary).items()} == {n: m["write_digest"] for n, m in soak_by.items()},
-          f"soak: a fresh process restored at frame 40 reproduces every later sample and every mod's write witness: {len(resumed_soak['digests'])} samples")
-print("mod_set_build_test: soak section ran")
-
 # ---------------------------------------------------------------- headless recordings carry the program's embedded set identity (never the environment's)
 def headless_session(program, image, variable, recording, variant="e" * 64, pad=PAD):
     frames_dir = program / "session-frames"
@@ -360,78 +224,228 @@ def check_headless_sessions(label, program, other_programs, identity, image):
     return recording
 
 
-_, out_c = built("a set with another membership", [assist, watcher, edit], approve=(ids["assist"],), name="membership")
-image_sha = doc.get("effective_sha256", "")
-set_recording = check_headless_sessions("provider set", out, [("another order", out_rev), ("another membership", out_c)], doc.get("set_identity", ""), image_sha)
+sdl = Path(sys.argv[5]) if len(sys.argv) > 5 else None
+viewer_available = sdl is not None and (sdl / "include").is_dir()
+viewer_only = os.environ.get("SEGARECOMP_TEST_MOD_SET_VIEWER_ONLY") == "1"
+if viewer_only and not viewer_available:
+    raise SystemExit("The Genesis mod-set viewer test requires SDL3")
 
+order = [hud, assist, watcher, edit]
 data_two = tmp / "edit-second"
 write(data_two / "edits" / "main.edits", f"fixture u16 0x{EDIT_AT - 2:08x} 0x{ROM[EDIT_AT - 2:EDIT_AT].hex()} 0x1357\n".encode())
 write(data_two / "mod.toml", manifest("second-edit", ROM, '\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n'))
-doc_data, out_data = built("a data-only set", [edit, data_two], name="data-ab")
-doc_data_rev, out_data_rev = built("the data-only set reordered", [data_two, edit], name="data-ba")
-_, out_data_one = built("a data-only set with another membership of the same kind", [edit], name="data-one")
-cli.check(doc_data.get("running") == 0 and doc_data.get("effective_sha256") == doc_data_rev.get("effective_sha256") and doc_data.get("set_identity") != doc_data_rev.get("set_identity"), "two data-only sets of one image")
-data_recording = check_headless_sessions("data-only set", out_data, [("another order", out_data_rev)], doc_data.get("set_identity", ""), doc_data.get("effective_sha256", ""))
 
-# ---------------------------------------------------------------- failure isolation in the built program
-FAULTY = """local n = 0
-function frame_end(frame: number)
-  n = n + 1
-  if n == 8 then sega.mem.write("m68k.work_ram", 0x7000, 2, 1) end
-end
-"""
-faulty = luau_mod("faulty", FAULTY, ["memory.write.m68k.work_ram"], memory(0x60, 2))
-doc_f, out_f = built("a set with a faulting mod", [hud, assist, faulty, watcher, edit], approve=(ids["assist"],))
-with_fault, fault_frames = observation(out_f, PAD)
-by_f = members_of(with_fault)
-cli.check(by_f["faulty"]["faulted"] and "mod=faulty" in by_f["faulty"]["fault"] and by_f["faulty"]["committed_writes"] == 0, f"the faulting mod is disabled with its own diagnostic: {by_f['faulty']}")
-cli.check(all(by_f[n]["write_digest"] == by[n]["write_digest"] and not by_f[n]["faulted"] for n in by) and same_guest(fault_frames, first_frames), "the other mods and the guest behave exactly as without it")
+if viewer_only:
+    doc, out = built("the composite set", order, approve=(ids["assist"],))
+    image_sha = doc.get("effective_sha256", "")
+    set_recording = check_headless_sessions("provider set", out, [], doc.get("set_identity", ""), image_sha)
+    doc_data, out_data = built("a data-only set", [edit, data_two], name="data-ab")
+    data_recording = check_headless_sessions("data-only set", out_data, [], doc_data.get("set_identity", ""), doc_data.get("effective_sha256", ""))
+else:
+    # ---------------------------------------------------------------- refusals before a compiler runs
+    not_built("native without approval", "E_NOT_APPROVED", [hud, assist])
+    not_built("two drawing mods", "E_SET_PRESENTATION_CONFLICT", [hud, luau_mod("second-hud", 'function render(f: number) sega.overlay.rect(0,0,1,1,0xFFFFFFFF) end\n', ["overlay.rgba"])])
+    audio = luau_mod("audio-mod", 'function frame_end(f: number) sega.audio.event("now") end\n', ["audio.event.read"],
+                     '\n[[audio.mapping]]\nid = "now"\nkind = "event"\nspace = "m68k.work_ram"\noffset = 112\nwidth = 1\n\n[[audio.mapping.value]]\nname = "idle"\nvalue = 0\n')
+    bad_overlap = tmp / "edit-two"
+    write(bad_overlap / "edits" / "main.edits", f"fixture u16 0x{EDIT_AT:08x} 0x{ROM[EDIT_AT:].hex()} 0x1111\n".encode())
+    write(bad_overlap / "mod.toml", manifest("tail-edit-two", ROM, '\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n'))
+    doc = not_built("overlapping edits", "E_SET_EDIT_OVERLAP", [edit, bad_overlap])
+    cli.check(doc.get("violations", [{}])[0].get("mods") == ["tail-edit", "tail-edit-two"], f"the build diagnostic names both mods: {doc}")
+    not_built("one mod twice", "E_SET_DUPLICATE_MOD", [watcher, watcher])
+    not_built("the audio API in a set", "E_SET_AUDIO_UNSUPPORTED", [watcher, audio])
+    clash = native_mod("clash", ASSIST.replace('"assist"', '"clash"') + "\nint set_clash_symbol(void) { return 1; }\n", ["input.intercept", "input.read", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x42, 2))
+    clash_two = native_mod("clash-two", ASSIST + "\nint set_clash_symbol(void) { return 2; }\n", ["input.intercept", "input.read", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x44, 2))
+    collision = not_built("colliding native symbols", "E_SET_NATIVE_LINK", [clash, clash_two], approve=(identity(clash), identity(clash_two)))
+    cli.check(collision.get("error") == "The mod set program could not be linked: two native mods may define the same external symbol (see build.log).", f"the pinned link diagnostic: {collision.get('error')}")
 
-# ---------------------------------------------------------------- shared hooks of two native mods, in set order; a shared replacement is refused at build
-HOOKED = PROVIDER % {"name": "%(name)s", "hook": "provider_hook", "globals": "static uint32_t total;", "body": """static void provider_phase(void *state, const SegaModHost *host) { (void)state; if (host->phase == SEGA_MOD_PHASE_RESET) total = 0U; }
-static int provider_hook(void *state, const SegaModHost *host, uint32_t id) {
-  uint32_t v = 0U;
-  (void)state; (void)id;
-  if (total < 3U) {
-    ++total;
-    if (host->read(SEGA_GEN_SPACE_M68K_WORK_RAM, 0x60U, 2U, &v) == SEGA_MOD_OK) (void)host->write(SEGA_GEN_SPACE_M68K_WORK_RAM, 0x60U, 2U, (v * 10U + DIGIT) & 0xFFFFU);
-  }
-  return 0;
-}"""}
+    # ---------------------------------------------------------------- the composite program: Luau HUD + native + typed edit + Luau gameplay
+    doc, out = built("the composite set", order, approve=(ids["assist"],))
+    status = json.loads((out / "status.json").read_text())
+    cli.check([m["id"] for m in status.get("mod_set", {}).get("members", [])] == ["gameplay-example", "assist", "watcher", "tail-edit"] and doc.get("running") == 3, f"status names every member in order: {status.get('mod_set')}")
+    want = bytearray(ROM)
+    want[EDIT_AT:] = b"\x5a\xc3"
+    cli.check(doc.get("effective_sha256") != sha(ROM), "the typed edit is in the image the program was compiled from")
+    composed = ok("apply", "mod", "set", "apply", *order, "--rom", ROM_PATH, "--out", tmp / "composed.bin")
+    cli.check(composed["effective_sha256"] == doc.get("effective_sha256"), "the built image is exactly the composed image")
+
+    # the same key as `mod set variant` over installed packages
+    library = tmp / "library"
+    packages = []
+    for project in order:
+        package = tmp / f"{project.name}.segapatch"
+        ok("pack", "mod", "pack", project, "--out", package)
+        approve = ("--approve", ids["assist"]) if project == assist else ()
+        packages.append(ok("install", "mod", "install", package, "--rom", ROM_PATH, "--library", library, *approve)["package_identity"])
+    save_args = ["mod", "set", "save", "--library", library, "--name", "composite"]
+    for p in packages:
+        save_args += ["--identity", p]
+    ok("save", *save_args)
+    variant = ok("variant", "mod", "set", "variant", "--library", library, "--name", "composite", "--rom", ROM_PATH, "--cc", CC, "--sdk-dir", SDK)
+    cli.check(variant["variant_key"] == doc.get("set_identity"), f"the program's identity is the variant key: {variant['variant_key']} {doc.get('set_identity')}")
+
+    first, first_frames = observation(out, PAD)
+    second, second_frames = observation(out, PAD)
+    cli.check(first == second and same_guest(first_frames, second_frames), "the composite program is deterministic (summaries, frame digests, RAM samples, final state)")
+    by = members_of(first)
+    cli.check(first.get("set_identity") == doc.get("set_identity") and list(by) == ["gameplay-example", "assist", "watcher"] and not any(m["faulted"] for m in by.values()), f"three running mods, none faulted: {first}")
+    # C is held for guest frames 5..24. The HUD mod adds 10 to the score per such frame, assist counts the same frames, and watcher counts the frames whose FINAL pad has the Right that only assist adds.
+    score, position, assisted, watched, _ = words(first_frames)
+    cli.check(15 <= assisted <= 20 and score == 10 * assisted and watched == assisted, f"hand-derived relations of the three mods: score={score} assisted={assisted} watched={watched}")
+    cli.check(position > 0, f"the guest itself read the Right button a mod added: position={position}")
+    cli.check(all(by[n]["committed_writes"] == assisted for n in by), f"every mod wrote once per held frame: {[(n, by[n]['committed_writes']) for n in by]}")
+    idle, idle_frames = observation(out, "0:1:0")
+    cli.check(all(m["committed_writes"] == 0 for m in idle["members"]) and words(idle_frames)[:4] == [0, 0, 0, 0], f"without C no mod writes and the guest does not move: {words(idle_frames)}")
+    cli.check(by["gameplay-example"]["overlay_ops"] > 0 and by["assist"]["overlay_ops"] == 0, "only the drawing mod has an overlay")
+
+    # another order: post-input shows every mod the composed pad, so this set's guest is the same although it is a different variant
+    doc_rev, out_rev = built("reordered set", [watcher, assist, hud, edit], approve=(ids["assist"],))
+    cli.check(doc_rev.get("set_identity") != doc.get("set_identity") and doc_rev.get("effective_sha256") == doc.get("effective_sha256"), "another order is another variant of the same image")
+    reordered, reordered_frames = observation(out_rev, PAD)
+    cli.check([m["mod"] for m in reordered["members"]] == ["watcher", "assist", "gameplay-example"] and reordered_frames.get("final_work_ram_sha256") == first_frames.get("final_work_ram_sha256"), f"the reordered set reaches the same guest state: {reordered}")
+
+    # ---------------------------------------------------------------- performance reporting still works on a package build (its compiler-version.tmp is a guarded output, written and removed as before)
+    profiled_package = tmp / "profiled-member.segapatch"
+    profiled_identity = ok("pack the profiled member", "mod", "pack", edit, "--out", profiled_package)["package_identity"]
+    profiled_out, profiled_report = tmp / "build-profiled", tmp / "profiled-report.json"
+    p = subprocess.run([sys.argv[1], "build", "--rom", str(ROM_PATH), "--output", str(profiled_out), "--cc", CC, "--runtime-dir", str(SDK / "genesis"), "--optimize", "0", "--runtime-optimize", "1",
+                        "--set-package", str(profiled_package), "--set-identity", profiled_identity, "--performance-report", str(profiled_report)], text=True, capture_output=True, timeout=900)
+    report = json.loads(profiled_report.read_text()) if profiled_report.is_file() else {}
+    cli.check(p.returncode == 0 and (profiled_out / GAME).is_file() and report != {} and not (profiled_out / "compiler-version.tmp").exists() and ROM_PATH.read_bytes() == ROM,
+              f"a profiled package build succeeds, writes its report and leaves no compiler-version.tmp: rc={p.returncode} {p.stdout[-300:]} {sorted(report)[:6]}")
+
+    # ---------------------------------------------------------------- the build never deletes a folder it did not create
+    victim = tmp / "build-keeps-user-files"
+    write(victim / "set-members" / "keep.txt", b"user data")
+    args, _ = build("keeps user files", [watcher], name="keeps-user-files")
+    ok("a user folder named set-members is left alone", *args)
+    cli.check((victim / "set-members" / "keep.txt").read_bytes() == b"user data" and not list(victim.glob(".set-members-*")), "the user's set-members folder survives and this build's staging is gone")
+    write(victim / "input" / "effective.rom", b"a stale generated image of an earlier, interrupted build")
+    ok("rebuilding into the same folder reuses its own marked staging and replaces a stale generated image", *args)
+    cli.check(not (victim / "input").exists() and (victim / GAME).is_file() and ROM_PATH.read_bytes() == ROM, "the generated image is removed again and the original is untouched")
+    occupied = tmp / "build-occupied"
+    write(occupied / "set-mod" / "keep.txt", b"user data")
+    args, _ = build("occupied", [watcher], name="occupied")
+    refused("a user folder named set-mod is refused, not deleted", "E_SET_ARTIFACT_WRITE", *args)
+    cli.check(sorted(p.name for p in (occupied / "set-mod").iterdir()) == ["keep.txt"] and not (occupied / GAME).exists(), "the user's set-mod folder is untouched")
+
+    # one native MOD with an unresolved symbol is an ordinary link failure, not a collision between two mods
+    broken = native_mod("broken-link", ASSIST.replace('"assist"', '"broken-link"') + "\nextern int set_missing_symbol(void);\nint set_use_missing(void) { return set_missing_symbol(); }\n",
+                        ["input.intercept", "input.read", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x46, 2))
+    args, out_x = build("an unresolved symbol", [broken, assist], name="broken-link", approve=(identity(broken), ids["assist"]))
+    rc, link_doc, _ = cli.run(*args)
+    cli.check(rc == 1 and link_doc and link_doc.get("class") != "E_SET_NATIVE_LINK" and not (out_x / GAME).exists(), f"an unresolved symbol is not reported as a collision: {link_doc}")
+
+    # ---------------------------------------------------------------- state: round trip inside the set; loads only into the same set
+    state_file = tmp / "set.state"
+    saved, saved_frames = observation(out, PAD, {"SEGARECOMP_MOD_CHECKPOINT": "12", "SEGARECOMP_MOD_SAVE": str(state_file)})
+    cli.check(saved["roundtrip"]["status"] == "ok" and members_of(saved) == by and same_guest(saved_frames, first_frames) and state_file.is_file(), f"the whole set round-trips mid-run with an unchanged continuation: {saved['roundtrip']}")
+    loaded, loaded_frames = observation(out, PAD, {"SEGARECOMP_MOD_LOAD": str(state_file), "SEGARECOMP_CAPTURE_FIRST": "20", "SEGARECOMP_CAPTURE_COUNT": "10"})
+    cli.check(loaded["loaded_state_sha256"] != "" and {n: m["write_digest"] for n, m in members_of(loaded).items()} == {n: m["write_digest"] for n, m in by.items()} and words(loaded_frames)[0] <= score,
+              f"a fresh process loads the state and every mod's replay witness ends where the uninterrupted run's does: {loaded}")
+    rc, lines, log = run(out_rev, PAD, {"SEGARECOMP_MOD_LOAD": str(state_file)})
+    cli.check(rc == 5 and lines.get("MOD_REFUSED", {}).get("class") == "E_STATE_RESTORE", f"a state of the other order is refused: rc={rc} {lines.get('MOD_REFUSED')} {log[-300:]}")
+
+    doc_t, out_t = built("two mods with one state key", [assist, watcher, twin], approve=(ids["assist"],), name="same-key")
+    base_t, base_frames = observation(out_t, PAD)
+    twin_state = tmp / "twin.state"
+    observation(out_t, PAD, {"SEGARECOMP_MOD_CHECKPOINT": "12", "SEGARECOMP_MOD_SAVE": str(twin_state)})
+    resumed_t, resumed_frames = observation(out_t, PAD, {"SEGARECOMP_MOD_LOAD": str(twin_state), "SEGARECOMP_CAPTURE_FIRST": "20", "SEGARECOMP_CAPTURE_COUNT": "10"})
+    by_t = members_of(base_t)
+    cli.check(by_t["watcher"]["write_digest"] != by_t["watcher-twin"]["write_digest"] and {n: m["write_digest"] for n, m in members_of(resumed_t).items()} == {n: m["write_digest"] for n, m in by_t.items()},
+              f"two mods with the same saved key keep separate values across save and load: {by_t}")
+
+    # ---------------------------------------------------------------- SEG-144-T004: a bounded long-run soak of the composite set: the fixture's whole life (about 90 frames; it then ends by itself, so the 600-frame soak is genesis_mod_replay_tests') sampled every 2nd, three times, with held-input changes throughout,
+    # then a state saved at frame 40 and continued in a fresh process must reproduce the uninterrupted run's second half sample for sample
+    SOAK_PAD = "0:1:0," + ",".join(f"{at}:1:{C if (at // 23) % 2 else 0}" for at in range(7, 84, 7))
+    SOAK = {"SEGARECOMP_CAPTURE_STRIDE": "2", "SEGARECOMP_CAPTURE_COUNT": "44"}
+    SOAK_BUDGET = 100000000   # an explicit bound, far above what this fixture needs
+    soak_runs = [observation(out, SOAK_PAD, SOAK, budget=SOAK_BUDGET) for _ in range(3)]
+    soak_summary, soak_frames = soak_runs[0]
+    cli.check(all(summary == soak_summary and same_guest(frames, soak_frames) for summary, frames in soak_runs[1:]), "soak: three whole-life runs of the composite set are identical (summaries, frame digests, RAM samples, final state)")
+    soak_by = members_of(soak_summary)
+    soak_words = words(soak_frames)
+    cli.check(not any(m["faulted"] for m in soak_by.values()) and soak_words[2] > 30 and soak_words[0] == 10 * soak_words[2] and soak_words[3] == soak_words[2] and len(set(soak_frames["ram_frames"])) > 10,
+              f"soak: no mod faults, the three-mod relations still hold after {soak_words[2]} held frames, and the guest kept changing: {soak_words} {soak_by}")
+    soak_state = tmp / "soak.state"
+    saved_summary, saved_soak = observation(out, SOAK_PAD, {**SOAK, "SEGARECOMP_MOD_CHECKPOINT": "40", "SEGARECOMP_MOD_SAVE": str(soak_state)}, budget=SOAK_BUDGET)
+    cli.check(saved_summary["roundtrip"]["status"] == "ok" and same_guest(saved_soak, soak_frames), f"soak: saving at frame 40 does not perturb the run: {saved_summary['roundtrip']}")
+    # a restored process numbers its captured frames from the restore point: its frame 10 is frame 49 of the uninterrupted run
+    resumed_summary, resumed_soak = observation(out, SOAK_PAD, {"SEGARECOMP_MOD_LOAD": str(soak_state), "SEGARECOMP_CAPTURE_FIRST": "10", "SEGARECOMP_CAPTURE_STRIDE": "2", "SEGARECOMP_CAPTURE_COUNT": "20"}, budget=SOAK_BUDGET)
+    cli.check(resumed_soak["ram_frames"] == soak_frames["ram_frames"][24:] and resumed_soak["digests"] == soak_frames["digests"][24:] and resumed_soak["final_work_ram_sha256"] != "" and
+              {n: m["write_digest"] for n, m in members_of(resumed_summary).items()} == {n: m["write_digest"] for n, m in soak_by.items()},
+              f"soak: a fresh process restored at frame 40 reproduces every later sample and every mod's write witness: {len(resumed_soak['digests'])} samples")
+    print("mod_set_build_test: soak section ran")
+
+    _, out_c = built("a set with another membership", [assist, watcher, edit], approve=(ids["assist"],), name="membership")
+    image_sha = doc.get("effective_sha256", "")
+    set_recording = check_headless_sessions("provider set", out, [("another order", out_rev), ("another membership", out_c)], doc.get("set_identity", ""), image_sha)
+
+    doc_data, out_data = built("a data-only set", [edit, data_two], name="data-ab")
+    doc_data_rev, out_data_rev = built("the data-only set reordered", [data_two, edit], name="data-ba")
+    _, out_data_one = built("a data-only set with another membership of the same kind", [edit], name="data-one")
+    cli.check(doc_data.get("running") == 0 and doc_data.get("effective_sha256") == doc_data_rev.get("effective_sha256") and doc_data.get("set_identity") != doc_data_rev.get("set_identity"), "two data-only sets of one image")
+    data_recording = check_headless_sessions("data-only set", out_data, [("another order", out_data_rev)], doc_data.get("set_identity", ""), doc_data.get("effective_sha256", ""))
+
+    # ---------------------------------------------------------------- failure isolation in the built program
+    FAULTY = """local n = 0
+    function frame_end(frame: number)
+      n = n + 1
+      if n == 8 then sega.mem.write("m68k.work_ram", 0x7000, 2, 1) end
+    end
+    """
+    faulty = luau_mod("faulty", FAULTY, ["memory.write.m68k.work_ram"], memory(0x60, 2))
+    doc_f, out_f = built("a set with a faulting mod", [hud, assist, faulty, watcher, edit], approve=(ids["assist"],))
+    with_fault, fault_frames = observation(out_f, PAD)
+    by_f = members_of(with_fault)
+    cli.check(by_f["faulty"]["faulted"] and "mod=faulty" in by_f["faulty"]["fault"] and by_f["faulty"]["committed_writes"] == 0, f"the faulting mod is disabled with its own diagnostic: {by_f['faulty']}")
+    cli.check(all(by_f[n]["write_digest"] == by[n]["write_digest"] and not by_f[n]["faulted"] for n in by) and same_guest(fault_frames, first_frames), "the other mods and the guest behave exactly as without it")
+
+    # ---------------------------------------------------------------- shared hooks of two native mods, in set order; a shared replacement is refused at build
+    HOOKED = PROVIDER % {"name": "%(name)s", "hook": "provider_hook", "globals": "static uint32_t total;", "body": """static void provider_phase(void *state, const SegaModHost *host) { (void)state; if (host->phase == SEGA_MOD_PHASE_RESET) total = 0U; }
+    static int provider_hook(void *state, const SegaModHost *host, uint32_t id) {
+      uint32_t v = 0U;
+      (void)state; (void)id;
+      if (total < 3U) {
+        ++total;
+        if (host->read(SEGA_GEN_SPACE_M68K_WORK_RAM, 0x60U, 2U, &v) == SEGA_MOD_OK) (void)host->write(SEGA_GEN_SPACE_M68K_WORK_RAM, 0x60U, 2U, (v * 10U + DIGIT) & 0xFFFFU);
+      }
+      return 0;
+    }"""}
 
 
-def hook_declaration(mode):
-    return (f'\n[[symbol]]\nname = "bump"\nrevision = "fixture"\naddress = "0x{hook_fixture.BUMP_ADDRESS:08x}"\nprovenance = "verified"\n'
-            + f'\n[[hook]]\nid = "bump"\nsymbol = "bump"\nmode = "{mode}"\nreads = ["d0"]\n' + ('writes = ["d0", "ccr"]\ncost = 24\n' if mode == "replace" else ""))
+    def hook_declaration(mode):
+        return (f'\n[[symbol]]\nname = "bump"\nrevision = "fixture"\naddress = "0x{hook_fixture.BUMP_ADDRESS:08x}"\nprovenance = "verified"\n'
+                + f'\n[[hook]]\nid = "bump"\nsymbol = "bump"\nmode = "{mode}"\nreads = ["d0"]\n' + ('writes = ["d0", "ccr"]\ncost = 24\n' if mode == "replace" else ""))
 
 
-def hooked(mod_id, digit, mode="before"):
-    source = HOOKED.replace("%(name)s", mod_id).replace("DIGIT", f"{digit}U")
-    return native_mod(mod_id, source, ["hook.function", "memory.read.m68k.work_ram", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x60, 2, "read-write") + hook_declaration(mode), image=HOOK_ROM)
+    def hooked(mod_id, digit, mode="before"):
+        source = HOOKED.replace("%(name)s", mod_id).replace("DIGIT", f"{digit}U")
+        return native_mod(mod_id, source, ["hook.function", "memory.read.m68k.work_ram", "memory.write.m68k.work_ram", "state.mod"], "\n[state]\nschema = 1\n" + memory(0x60, 2, "read-write") + hook_declaration(mode), image=HOOK_ROM)
 
 
-one, two = hooked("hook-one", 1), hooked("hook-two", 2)
-approvals = (identity(one), identity(two))
-for members, digits in (([one, two], (1, 2)), ([two, one], (2, 1))):
-    expected = 0
-    for _ in range(3):   # each mod appends its digit on its first three calls; the shared word records the interleaving
-        for digit in digits:
-            expected = (expected * 10 + digit) & 0xFFFF
-    doc_h, out_h = built("shared hooks " + members[0].name, members, rom=HOOK_ROM_PATH, approve=approvals, name="hooks-" + members[0].name)
-    summary, frames_h = observation(out_h, "0:1:0")
-    hooks = members_of(summary)
-    cli.check(list(hooks) == [m.name for m in members] and all(m["hooks"]["entry"] > 3 and not m["faulted"] and m["committed_writes"] == 3 for m in hooks.values()), f"both mods receive the shared hook: {summary}")
-    cli.check(words(frames_h)[4] == expected, f"the shared word shows the dispatch order {[m.name for m in members]}: expected 0x{expected:04x}, got 0x{words(frames_h)[4]:04x}")
-not_built("a shared replacement", "E_SET_HOOK_OWNER", [one, hooked("hook-swap", 3, "replace")], rom=HOOK_ROM_PATH, approve=(approvals[0], identity(tmp / "hook-swap")))
-mixed = hooked("hook-after", 4, "after")
-doc_m, out_m = built("a before and an after mod on one function", [one, mixed], rom=HOOK_ROM_PATH, approve=(approvals[0], identity(mixed)))
-mixed_summary, _ = observation(out_m, "0:1:0")
-mixed_by = members_of(mixed_summary)
-cli.check(mixed_by["hook-one"]["hooks"]["entry"] > 0 and mixed_by["hook-one"]["hooks"]["exit"] == 0 and mixed_by["hook-after"]["hooks"]["entry"] == 0 and mixed_by["hook-after"]["hooks"]["exit"] > 0, f"each mod receives only the phase it declared: {mixed_summary}")
+    one, two = hooked("hook-one", 1), hooked("hook-two", 2)
+    approvals = (identity(one), identity(two))
+    for members, digits in (([one, two], (1, 2)), ([two, one], (2, 1))):
+        expected = 0
+        for _ in range(3):   # each mod appends its digit on its first three calls; the shared word records the interleaving
+            for digit in digits:
+                expected = (expected * 10 + digit) & 0xFFFF
+        doc_h, out_h = built("shared hooks " + members[0].name, members, rom=HOOK_ROM_PATH, approve=approvals, name="hooks-" + members[0].name)
+        summary, frames_h = observation(out_h, "0:1:0")
+        hooks = members_of(summary)
+        cli.check(list(hooks) == [m.name for m in members] and all(m["hooks"]["entry"] > 3 and not m["faulted"] and m["committed_writes"] == 3 for m in hooks.values()), f"both mods receive the shared hook: {summary}")
+        cli.check(words(frames_h)[4] == expected, f"the shared word shows the dispatch order {[m.name for m in members]}: expected 0x{expected:04x}, got 0x{words(frames_h)[4]:04x}")
+    not_built("a shared replacement", "E_SET_HOOK_OWNER", [one, hooked("hook-swap", 3, "replace")], rom=HOOK_ROM_PATH, approve=(approvals[0], identity(tmp / "hook-swap")))
+    mixed = hooked("hook-after", 4, "after")
+    doc_m, out_m = built("a before and an after mod on one function", [one, mixed], rom=HOOK_ROM_PATH, approve=(approvals[0], identity(mixed)))
+    mixed_summary, _ = observation(out_m, "0:1:0")
+    mixed_by = members_of(mixed_summary)
+    cli.check(mixed_by["hook-one"]["hooks"]["entry"] > 0 and mixed_by["hook-one"]["hooks"]["exit"] == 0 and mixed_by["hook-after"]["hooks"]["entry"] == 0 and mixed_by["hook-after"]["hooks"]["exit"] > 0, f"each mod receives only the phase it declared: {mixed_summary}")
+
 
 # ---------------------------------------------------------------- the played SDL3 program links the same set (optional 5th argument: the SDL3 prefix)
-sdl = Path(sys.argv[5]) if len(sys.argv) > 5 else None
-if sdl is not None and (sdl / "include").is_dir():
+if viewer_available:
     from viewer_mod_support import Harness  # noqa: E402
     h = Harness(sys.argv[1], CC, ROOT, sdl, tmp)
     vanilla = h.build(ROM_PATH, tmp / "vanilla-viewer")
