@@ -17,8 +17,8 @@
 #
 # 2026-11 re-measurement (PR #216): see the entries marked below. The budget is unchanged: it is the estimate of what a shard may cost, not something to move when a test is added.
 #
-# Shard count: the shards are the unit of balance, not of scheduling. Each CI job runs an explicit group of shards in ci.yml, balanced on
-# measured per-host timings, so
+# Shard count: the shards are the unit of balance, not of scheduling. Linux jobs use explicit groups in ci.yml; Windows and macOS jobs run
+# shards j, j+J, ... out of their J jobs. Thus
 # the number of jobs per host is a workflow decision: a free-plan account runs at most 20 jobs at once and 5 on macOS, and each job costs 2-3.5 min of checkout/setup/build (more on Windows). 36 shards of ~520 s each allow
 # 6 x 6 (Linux), 5 x 7-8 (Windows) and 4 x 9 (macOS) with selections that carry equal estimated cost. The budget below is per shard (it was 2800 for
 # the earlier six shards of 2400 s): a job's estimate is the sum of its shards.
