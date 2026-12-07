@@ -26,7 +26,8 @@ reference plays on.
 
 Every runtime-EA computed `JMP`/`JSR` (register-indirect, displacement, indexed, PC-indexed; shared compiled-entry lookup and
 proven candidate sets alike) forms its target as `EA & 0x00FFFFFF` before the membership check, exactly as ADR 0271 already
-does for the live work-RAM `JMP`. The membership check, the JSR continuation push and the new PC all use that 24-bit address.
+does for the live work-RAM `JMP`. The membership check and the new PC use that 24-bit address; the JSR pushes its own static continuation, only after the
+membership check succeeds.
 
 - The source register is not modified (only the program counter is the 24-bit address).
 - The generated program already models the PC as a 24-bit address everywhere else: every pushed continuation, every static
