@@ -119,7 +119,7 @@ layout's entry stores. **Under the current analysis ENTRY is empty on this image
 selects tracked contexts only for unresolved `JMP`/`JSR (An)` sites, and entry stores are not query sites. The
 context-insensitive walk merges callers whose entry is not block-local, which makes the value unknown. And the tracked-context
 budget (4) is below the 8 provable callers. Making ENTRY non-empty would need an ADR 0030 amendment: either a new query-site class
-with its own budget, or a larger budget. A larger budget is excluded by policy (section 5: no ceiling is added; T038 non-goals), and sharing the existing budget could regress
+with its own budget, or a larger budget. A larger budget is excluded (section 5: no ceiling is added; the M153 "no raised ceilings" constraint), and sharing the existing budget could regress
 existing `JMP (An)` proofs. A partial ENTRY would be sound (unproven entries still stop, typed), but which entries are covered
 would depend on address order, not on program need. R4 is therefore a **no-go under current limits**. It is recorded for a later,
 separate decision. R4's ENTRY proof is whole-program, not block-local.
