@@ -1,9 +1,9 @@
 # ADR 0350: Return authority for cooperative task contexts (feasibility)
 
-- Status: **Proposed.** Decision in section 7: a *conditional go* for a narrow subset (R1 + R2' + R3), which needs operator
-  approval of the contract changes in section 5, and a *no-go* under current limits for the computed event resume (R4). Nothing in
-  this ADR is implemented; the implementation is SEG-153-T040, activated only after approval.
-- Task: SEG-153-T038.
+- Status: **Proposed; decision: no-go under the current architecture** (section 8, SEG-153-T061). The operator did not approve
+  the R2' and R3 contract departures of the first decision (section 7, kept for the record). Nothing is implemented; SEG-153-T040
+  stays a draft. Section 8.5 lists the three missing capabilities that would each need separate architecture approval.
+- Tasks: SEG-153-T038 (feasibility, sections 1-7), SEG-153-T061 (bounded refinement and decision, section 8).
 - Resolves: ADR 0335 D5 (the evidence it asked for, and a decision).
 - Would amend, if approved: ADR 0011 (whole-program return set: its "only proven continuation addresses are members" property no
   longer holds for R2'); ADR 0121 section 5 (a block-route RTS gains authority beyond its static continuation for R3); **the
@@ -148,7 +148,10 @@ Positive cases: creation then first resume; resume after a saved-register pop; U
 an ordinary `RTS` (R2'); an ordinary `JSR`/`RTS` unchanged. Compatibility and Optimized emission paths, strict C11, deterministic
 output, fail-before/pass-after.
 
-## 7. Decision
+## 7. First decision (SEG-153-T038; superseded by section 8)
+
+The operator did not approve the R2' and R3 departures below (2026-12-07). The text is kept as the record of the first proposal.
+
 
 - **R1 + R2' + R3: conditional go.** It requires operator approval of the ADR 0011 / ADR 0121 section 5 amendments and of the
   T038-contract departures in R2' (bounded global class) and R3 (displacement pairing instead of same-region dominance). Until approved, SEG-153-T040 stays a draft and Comix Zone stays at its frame-7 frontier.
@@ -163,3 +166,78 @@ output, fail-before/pass-after.
 - **Alternatives** if the operator declines: approve nothing (Comix Zone stays at frame 7); approve only R1 + R3 without R2'
   (needs only the ADR 0121 section 5 amendment and the R3 departure; no ADR 0011 amendment; predicted stop at frame 645). A bounded data-only BPS experiment could test the remaining route on a modified image, but it
   would be a separate modified-image result and never vanilla compatibility.
+
+## 8. Bounded refinement and decision (SEG-153-T061)
+
+The refinement asked for one mechanism that justifies the initial resume, the computed event resume and task exit together, built
+only from existing analyses. It must not pair records by equal field offsets, and must not grant authority merely because an
+instruction shape matches. A partial rule that only moves the stop from frame 7 to the event frontier is not acceptable. The probes
+below were local and read-only, limited to the creation routines, their incoming calls, frame publication, the scheduler resume
+and task-exit paths. They used a temporary dump of the existing whole-program finite-register analysis (the same base walk ADR 0030
+starts from), never committed. Results are aggregate.
+
+### 8.1 Entry-argument provability (the input to R4)
+
+- Raw direct calls into the creation variants: 10 (from section 3). In 8 the entry register is set by a block-local
+  `LEA d16(PC),An` immediately before the call. In the other 2 it is set by an absolute `LEA` earlier in the same routine, with only
+  a call to a lookup helper in between (the helper compares the record's entry field with that register and does not write it).
+  Locally, then, each of the 10 entry arguments is a constant.
+- **Existing analyses see almost none of it.** Only 1 of the 10 calls is a direct-call edge of the canonical static graph, and its
+  entry argument is proven finite there. The other 9 are in code that the static walk does not reach (immutable-ROM AOT identities
+  only); the finite-register analysis runs on the canonical graph, so it has no state for them.
+- **The record-field store has no proven state.** Neither of the two `MOVE.L Ar,d_e(Am)` entry stores is reached by the static
+  walk. The creation body continues after a heap allocator that returns with `RTE` (it pushes the status register and restores it
+  on return, an exception return used as a subroutine return). The existing walk and the callee-footprint proof do not model a
+  subroutine that returns this way, so the continuation, the frame construction, the publication and the entry store are all
+  outside the proven region. The same holds for the event-construction site.
+- Therefore ENTRY is not derivable from existing facts, even partially, in a way that links a call-site constant to the record field
+  that the computed resume later reads. A dedicated query over "already-proven incoming edges" has 1 edge to work with, and no
+  proven path from that edge to the store.
+
+### 8.2 Record association (the link R3 lacked)
+
+- **Origin of the record base and frame pointer (traced):** the creation routine obtains the record from a dynamic heap allocator
+  and derives the frame pointer from it in the same block (the frame sits at the top of the same allocation). It then links the
+  record into a list whose head is a static RAM address chosen by the creation variant.
+- **The scheduler** is a routine called with a static list head (6 callers, each with a block-local absolute `LEA`; 3 distinct
+  heads). It walks the list by following each node's link field, and the resume loads A7 from the current node. At the resume load
+  the existing analysis has no finite record base (unknown).
+- The only static relation between a resumed node and a created record is therefore heap and list shape: allocation, insertion into
+  a list with a given head, traversal of the same head. No existing fact covers this, and adding it would be a heap/list shape
+  analysis, excluded by policy (no universal pointer analysis).
+- **Collision measured in this image:** of the scheduler's 3 list heads, 2 are heads the creation variants insert into. The third
+  list is also walked by a separate dispatcher that calls each node's field-12 function pointer directly; the creation records use
+  field 12 for the task entry. Records of different roles therefore share field offsets and reach the same scheduler code, so
+  displacement pairing would conflate them. Equal offsets are not record identity; this was confirmed rather than assumed.
+
+### 8.3 Task-exit scope
+
+Task routines are entered only through the start trampoline's computed `JMP (An)` from the record's entry field. Restricting EXIT
+authority to the top-level `RTS` of those routines needs the routine entries (8.1) and their ownership; neither is established. A
+narrow per-site exit rule is therefore not available. The remaining options are the rejected global admission (R2') or nothing.
+
+### 8.4 Synthetic experiment and original image
+
+No authority rule could be justified by static proof, so no prototype rule was implemented and no synthetic positive case could be
+honest. The negative catalogue of section 6 stands for any future proposal and should be extended with: a scheduler list shared by
+different record roles at equal field offsets; a creation routine whose continuation follows an `RTE`-returning callee; a creation
+call outside the canonical static graph. The original-image frontier on `main` is unchanged: the frame-7 stop (measured).
+
+### 8.5 Missing capabilities (each would need architecture approval)
+
+1. **Parameter flow into a record field across an `RTE`-returning allocator**, for creation calls that exist only as AOT
+   identities. This needs a finite-register analysis over AOT-only identities seeded at block-local call-site constants, plus a
+   callee-footprint rule for subroutines that return with `RTE`. It is a new analysis scope, not a budget change.
+2. **Heap/list shape association** between an allocation and insertion site and a list-traversal load, so that a resumed record
+   can be shown to be a created task record. This is excluded by current policy.
+3. **Routine ownership from computed task entries** (depends on 1), so that task-exit authority can be scoped per site.
+
+### 8.6 Decision
+
+**No-go** for SEG-153-T040 under the current architecture. Without 8.5 (1) and (2), no compliant rule clears the frame-7 stop
+without either displacement pairing or global authority, both rejected. A rule that clears frames 7 and 645 but not the event
+frontier is not proposed. SEG-153-T040 stays a draft pending the operator's decision: cancel it (`no_go`), or approve work on the
+missing capabilities as separate architecture tasks. Comix Zone stays at its frame-7 frontier on `main`. A data-only BPS
+experiment remains possible as a separately labelled modified-image result, but it is not proposed here and could not substitute
+for vanilla compatibility.
+
