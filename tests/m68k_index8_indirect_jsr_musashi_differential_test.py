@@ -17,6 +17,13 @@ goes straight to the existing Tier-2/ADR-0024/ADR-0025 generalization
 (runtime EA computation + `EmittedCodeAddressSet` membership guard), the same
 mechanism already validated for `(d8,PC,Xn)` and pure `(An)` by
 `m68k_indirect_control_musashi_differential_test.py`.
+
+SEG-153-T050 / ADR 0349: two more runs, a base whose high byte carries data
+(A0 = 0xFA000DFC) and a 24-bit wrap (A0 = 0x00FFFFFC, D0.W = 0x0E00, sum
+0x01000E00). The comparison uses the program-bus PC (PC & 0x00FFFFFF) on both
+sides: the generated program keeps a 24-bit PC, Musashi keeps the high byte in
+its 32-bit PC register (the limitation ADR 0349 records). A0 is unchanged on
+both sides.
 """
 import os
 import pathlib
@@ -43,16 +50,16 @@ static unsigned int read8(unsigned int a) { if (a >= UINT32_C(0x00000E00) && a <
 unsigned int m68k_read_memory_8(unsigned int a) { return read8(a); } unsigned int m68k_read_memory_16(unsigned int a) { return (read8(a)<<8U)|read8(a+1U); } unsigned int m68k_read_memory_32(unsigned int a) { return (m68k_read_memory_16(a)<<16U)|m68k_read_memory_16(a+2U); }
 unsigned int m68k_read_immediate_16(unsigned int a) { return m68k_read_memory_16(a); } unsigned int m68k_read_immediate_32(unsigned int a) { return m68k_read_memory_32(a); } unsigned int m68k_read_pcrelative_8(unsigned int a) { return read8(a); } unsigned int m68k_read_pcrelative_16(unsigned int a) { return m68k_read_memory_16(a); } unsigned int m68k_read_pcrelative_32(unsigned int a) { return m68k_read_memory_32(a); } unsigned int m68k_read_disassembler_8(unsigned int a) { return read8(a); } unsigned int m68k_read_disassembler_16(unsigned int a) { return m68k_read_memory_16(a); } unsigned int m68k_read_disassembler_32(unsigned int a) { return m68k_read_memory_32(a); }
 void m68k_write_memory_8(unsigned int a,unsigned int v) { if(a>=RAM_BEGIN&&a<RAM_BEGIN+UINT32_C(0x10000)) ram[a-RAM_BEGIN]=(uint8_t)v; } void m68k_write_memory_16(unsigned int a,unsigned int v) { m68k_write_memory_8(a,v>>8U);m68k_write_memory_8(a+1U,v); } void m68k_write_memory_32(unsigned int a,unsigned int v) { m68k_write_memory_16(a,v>>16U);m68k_write_memory_16(a+2U,v); } void m68k_write_memory_32_pd(unsigned int a,unsigned int v) { m68k_write_memory_32(a,v); }
-static void run(uint32_t a0, uint32_t d0) { m68k_init();m68k_set_cpu_type(M68K_CPU_TYPE_68000);m68k_pulse_reset();memset(ram,0,sizeof(ram));m68k_set_reg(M68K_REG_A0,a0);m68k_set_reg(M68K_REG_D0,d0);m68k_set_reg(M68K_REG_A7,UINT32_C(0x00FF0100));m68k_set_reg(M68K_REG_SR,UINT32_C(0x2700));m68k_set_reg(M68K_REG_PC,UINT32_C(0x00000E00));(void)m68k_execute(64);printf("%08X %08X %02X%02X%02X%02X\n",m68k_get_reg(NULL,M68K_REG_PC),m68k_get_reg(NULL,M68K_REG_A7),ram[0xfc],ram[0xfd],ram[0xfe],ram[0xff]); }
-int main(void) { run(UINT32_C(0x00000DFC), 0U); run(UINT32_C(0x00000E06), 0U); return 0; }
+static void run(uint32_t a0, uint32_t d0) { m68k_init();m68k_set_cpu_type(M68K_CPU_TYPE_68000);m68k_pulse_reset();memset(ram,0,sizeof(ram));m68k_set_reg(M68K_REG_A0,a0);m68k_set_reg(M68K_REG_D0,d0);m68k_set_reg(M68K_REG_A7,UINT32_C(0x00FF0100));m68k_set_reg(M68K_REG_SR,UINT32_C(0x2700));m68k_set_reg(M68K_REG_PC,UINT32_C(0x00000E00));(void)m68k_execute(64);printf("%08X %08X %08X %02X%02X%02X%02X\n",m68k_get_reg(NULL,M68K_REG_PC)&0x00FFFFFFU,m68k_get_reg(NULL,M68K_REG_A0),m68k_get_reg(NULL,M68K_REG_A7),ram[0xfc],ram[0xfd],ram[0xfe],ram[0xff]); }
+int main(void) { run(UINT32_C(0x00000DFC), 0U); run(UINT32_C(0x00000E06), 0U); run(UINT32_C(0xFA000DFC), 0U); run(UINT32_C(0x00FFFFFC), UINT32_C(0x0E00)); return 0; }
 '''
 
 ACTUAL_SOURCE = r'''#include <stdint.h>
 #include <stdio.h>
 #include "runtime.h"
 #include "generated.c"
-static void run(uint32_t a0, uint32_t d0) { GenesisRuntime r={0}; GenesisControlTransfer t; r.pc=UINT32_C(0x00000E00);r.a[7]=UINT32_C(0x00FF0100);r.a[0]=a0;r.d[0]=d0;t=genesis_bridge_dispatch(&r);if(t.kind!=GENESIS_CONTINUE_AT_PC)return;r.pc=t.next_pc;printf("%08X %08X %02X%02X%02X%02X\n",r.pc,r.a[7],r.work_ram[0xfc],r.work_ram[0xfd],r.work_ram[0xfe],r.work_ram[0xff]); }
-int main(void) { run(UINT32_C(0x00000DFC), 0U); run(UINT32_C(0x00000E06), 0U); return 0; }
+static void run(uint32_t a0, uint32_t d0) { GenesisRuntime r={0}; GenesisControlTransfer t; r.pc=UINT32_C(0x00000E00);r.a[7]=UINT32_C(0x00FF0100);r.a[0]=a0;r.d[0]=d0;t=genesis_bridge_dispatch(&r);if(t.kind!=GENESIS_CONTINUE_AT_PC)return;r.pc=t.next_pc;printf("%08X %08X %08X %02X%02X%02X%02X\n",r.pc&0x00FFFFFFU,r.a[0],r.a[7],r.work_ram[0xfc],r.work_ram[0xfd],r.work_ram[0xfe],r.work_ram[0xff]); }
+int main(void) { run(UINT32_C(0x00000DFC), 0U); run(UINT32_C(0x00000E06), 0U); run(UINT32_C(0xFA000DFC), 0U); run(UINT32_C(0x00FFFFFC), UINT32_C(0x0E00)); return 0; }
 '''
 
 
