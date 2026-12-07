@@ -3420,17 +3420,22 @@ std::string emit_m68k_operation_c(const M68kIrOperation &operation, std::string_
       const auto base = static_cast<std::uint32_t>(static_cast<std::int64_t>(ea.pc_base_address) +
                                                      static_cast<std::int64_t>(ea.displacement));
       const auto index_expr = std::string(data_registers) + "[" + std::to_string(static_cast<unsigned>(ea.index_reg)) + "]";
+      // SEG-153-T050 / ADR 0349: the MC68000 drives only A1-A23, so a computed JMP/JSR target is the 24-bit program-bus
+      // address of the register/EA value (the ADR 0271 live-RAM JMP rule, applied to every runtime-EA control transfer). A
+      // value whose high byte carries data (e.g. a script opcode stored in the top byte of a callback long) therefore names
+      // the same code as its low 24 bits; membership, the call push and the PC all use the masked address. A value whose low
+      // 24 bits are not a compiled entry keeps the unchanged typed unresolved-indirect stop.
       if (is_an_indirect_control)
         output << "{ const uint32_t m68k_indirect_ea = " << memory->address_registers << "["
-               << static_cast<unsigned>(ea.reg) << "];\n";
+               << static_cast<unsigned>(ea.reg) << "] & UINT32_C(0x00FFFFFF);\n";
       else if (is_helper_ea_control) {
         const auto runtime = m68k_emit_runtime_ea_address(ea, M68kMemoryAccessWidth::long_word,
                                                           memory->address_registers, data_registers);
         if (runtime.address_expr.empty() || !runtime.prelude.empty() || !runtime.postlude.empty()) break;
-        output << "{ const uint32_t m68k_indirect_ea = " << runtime.address_expr << ";\n";
+        output << "{ const uint32_t m68k_indirect_ea = " << runtime.address_expr << " & UINT32_C(0x00FFFFFF);\n";
       } else
-        output << "{ const uint32_t m68k_indirect_ea = UINT32_C(0x" << hex(base, 8)
-             << ") + (uint32_t)(int32_t)(int16_t)(uint16_t)(" << index_expr << ");\n";
+        output << "{ const uint32_t m68k_indirect_ea = (UINT32_C(0x" << hex(base, 8)
+             << ") + (uint32_t)(int32_t)(int16_t)(uint16_t)(" << index_expr << ")) & UINT32_C(0x00FFFFFF);\n";
       if (shared_lookup)
         output << "  if (" << memory->compiled_entry_lookup_symbol << "(m68k_indirect_ea) == NULL) "
                << emit_runtime(*memory).unresolved_indirect_stop(*memory);

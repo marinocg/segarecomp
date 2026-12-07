@@ -18,7 +18,9 @@ unresolved-indirect-target stop otherwise. This executes the generated C:
     decrements A7 once; an unrepresented target and an unwritable stack both
     fail closed with A7, memory and PC unchanged;
   - JMP d16(An) (excluded in T033) is admitted since SEG-021-T034;
-  - no runtime opcode fetch/decode in the generated bodies.
+  - no runtime opcode fetch/decode in the generated bodies;
+  - SEG-153-T050 / ADR 0349: the target is the 24-bit program-bus address of the
+    register value, so a data-tagged high byte reaches the same compiled code.
 """
 import pathlib
 import subprocess
@@ -118,6 +120,39 @@ int main(void) {
   runtime.a[3] = UINT32_C(0x00000FF0);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_CONTINUE_AT_PC && transfer.next_pc == UINT32_C(0x00001000));
+
+  /* SEG-153-T050 / ADR 0349: the 68000 drives only A1-A23. A register whose high byte carries data (a script opcode
+     in the top byte of a callback long) names the code at its low 24 bits; the register itself is not modified. */
+  runtime = at(UINT32_C(0x0000100C));
+  runtime.a[4] = UINT32_C(0xFA001008);
+  runtime.a[7] = UINT32_C(0x00FF0100);
+  transfer = genesis_bridge_dispatch(&runtime);
+  assert(transfer.kind == GENESIS_CONTINUE_AT_PC && transfer.next_pc == UINT32_C(0x00001008));
+  assert(runtime.pc == UINT32_C(0x00001008) && runtime.a[4] == UINT32_C(0xFA001008));
+  assert(runtime.a[7] == UINT32_C(0x00FF00FC));
+  assert(runtime.work_ram[0x00FC] == 0x00U && runtime.work_ram[0x00FD] == 0x00U &&
+         runtime.work_ram[0x00FE] == 0x10U && runtime.work_ram[0x00FF] == 0x0EU);
+
+  runtime = at(UINT32_C(0x0000100A));
+  runtime.a[3] = UINT32_C(0xFF00100E);
+  transfer = genesis_bridge_dispatch(&runtime);
+  assert(transfer.kind == GENESIS_CONTINUE_AT_PC && transfer.next_pc == UINT32_C(0x0000100E));
+
+  /* Tagged high byte, low 24 bits not a compiled entry: the unchanged typed stop, failure-atomic. */
+  runtime = at(UINT32_C(0x0000100C));
+  runtime.a[4] = UINT32_C(0xFA001014);
+  runtime.a[7] = UINT32_C(0x00FF0100);
+  transfer = genesis_bridge_dispatch(&runtime);
+  assert(transfer.kind == GENESIS_STOP);
+  assert(transfer.stop.stop_class == GENESIS_STOP_UNRESOLVED_INDIRECT_TARGET);
+  assert(runtime.pc == UINT32_C(0x0000100C) && runtime.a[7] == UINT32_C(0x00FF0100));
+  assert_ram_clear(&runtime);
+
+  /* The displacement form masks the computed EA as well. */
+  runtime = at(UINT32_C(0x00001012));
+  runtime.a[3] = UINT32_C(0x80000FF0);
+  transfer = genesis_bridge_dispatch(&runtime);
+  assert(transfer.kind == GENESIS_CONTINUE_AT_PC && transfer.next_pc == UINT32_C(0x00001000));
   return 0;
 }
 '''
@@ -137,11 +172,11 @@ def main():
     for excluded in ("00001014",):
         assert f"genesis_aot_{excluded}(" not in source, excluded
     jmp = body_of(source, "0000100A")
-    assert "m68k_indirect_ea = runtime->a[3];" in jmp
+    assert "m68k_indirect_ea = runtime->a[3] & UINT32_C(0x00FFFFFF);" in jmp
     assert jmp.count("genesis_compiled_entry_lookup(m68k_indirect_ea) == NULL") == 1
     assert "genesis_route_access" not in jmp  # no opcode fetch, no memory access at all
     jsr = body_of(source, "0000100C")
-    assert "m68k_indirect_ea = runtime->a[4];" in jsr
+    assert "m68k_indirect_ea = runtime->a[4] & UINT32_C(0x00FFFFFF);" in jsr
     # The only routed access in JSR is the continuation push (a write), never an opcode fetch,
     # and the membership check precedes it.
     assert jsr.count("genesis_route_access(") == 1

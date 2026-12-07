@@ -1253,7 +1253,8 @@ std::string emit_m68k_compiled_address_existence_check(const std::string &array_
                                                          bool use_shared_compiled_entry_lookup) {
   std::ostringstream out;
   if (use_shared_compiled_entry_lookup) {
-    out << function_header << "  { const uint32_t m68k_indirect_ea = " << ea_expr << ";\n"
+    // SEG-153-T050 / ADR 0349: the 24-bit program-bus address of the computed target (see m68k.cpp's runtime-EA control).
+    out << function_header << "  { const uint32_t m68k_indirect_ea = (" << ea_expr << ") & UINT32_C(0x00FFFFFF);\n"
         << "    if (genesis_compiled_entry_lookup(m68k_indirect_ea) == NULL)\n"
         << "      return " << fail_stop << ";\n";
     return out.str();
@@ -1270,7 +1271,7 @@ std::string emit_m68k_compiled_address_existence_check(const std::string &array_
   // `0xFFFFFFFF`, so membership always and correctly evaluates false without
   // ever compiling an illegal empty initializer.
   if (emitted_code_addresses.empty()) out << "UINT32_C(0xFFFFFFFF)";
-  out << "};\n" << function_header << "  { const uint32_t m68k_indirect_ea = " << ea_expr << ";\n"
+  out << "};\n" << function_header << "  { const uint32_t m68k_indirect_ea = (" << ea_expr << ") & UINT32_C(0x00FFFFFF);\n"
       << "    if (!m68k_emitted_code_address_member(" << array_name << ", (uint32_t)(sizeof(" << array_name
       << ") / sizeof(" << array_name << "[0])), m68k_indirect_ea))\n"
       << "      return " << fail_stop << ";\n";

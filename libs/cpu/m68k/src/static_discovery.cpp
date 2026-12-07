@@ -2430,8 +2430,9 @@ class M68kStaticGraphWalker {
     raw_candidates.reserve(an_state.addrs.size());
     for (const auto member : an_state.addrs) {
       if ((member & UINT32_C(0xFF000000)) != 0U) return false;  // non-24-bit EA
-      // The CPU-owned effective address: base plus the sign-extended 16-bit displacement. The run-time guard compares the exact 32-bit sum, so a
-      // sum that leaves the 24-bit code space (wrap or underflow) is never a candidate: the site stays fail-closed instead of disagreeing with it.
+      // The CPU-owned effective address: base plus the sign-extended 16-bit displacement. A sum that leaves the 24-bit code space (wrap or
+      // underflow) is never a static candidate; at run time the guard compares the 24-bit program-bus address (ADR 0349), so such a site stays
+      // fail-closed unless its masked target is a compiled entry.
       if (disp16) {
         const auto sum = static_cast<std::int64_t>(member) + static_cast<std::int64_t>(static_cast<std::int16_t>(ea.displacement));
         if (sum < 0 || sum > INT64_C(0x00FFFFFF)) return false;

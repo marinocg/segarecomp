@@ -114,9 +114,11 @@ int main(void) {
 
 
 # Run-time bases that are not admitted. The Tier-1 candidate list is exact; the Tier-2 guard asks the compiled-entry authority (an immutable-ROM AOT
-# image owns more than the statically called entries), so its refusals are RAM, wrapped, or unmapped effective addresses.
+# image owns more than the statically called entries), so its refusals are RAM or unmapped effective addresses (judged on the low 24 bits:
+# 0x7FFF0400 + 0x10 is the work-RAM address 0xFF0410). A 32-bit sum whose low 24 bits name the
+# callee is NOT a refusal: the 68000 drives only A1-A23, so it reaches the callee (SEG-153-T050 / ADR 0349, the tagged-base runs below).
 TIER1_OTHERS = "@BASE@U + 2U, @BASE@U + 0x100U, 0U, UINT32_C(0x00FF0000), UINT32_C(0xFFFFFFFF)"
-TIER2_OTHERS = "UINT32_C(0x00FF0000) - 0x10U, UINT32_C(0xFFFFFFFF), UINT32_C(0x00FFFC10), UINT32_C(0x01000400), UINT32_C(0x7FFF0400), UINT32_C(0x00200000)"
+TIER2_OTHERS = "UINT32_C(0x00FF0000) - 0x10U, UINT32_C(0xFFFFFFFF), UINT32_C(0x00FFFC10), UINT32_C(0x7FFF0400), UINT32_C(0x00200000)"
 
 
 def render(base_value, is_call, ref, others=TIER1_OTHERS):
@@ -164,8 +166,8 @@ def main():
             assert ran.returncode == 0, (name, ran.stdout, ran.stderr)
 
         # T2: no static proof (the base is loaded from RAM): the Tier-2 fact and the compiled-entry membership guard decide at run time. The admitted base
-        # reaches the callee exactly as the proven form does (continuation, identical timing, JMP pushes nothing); any other effective address, including a
-        # 32-bit sum that wraps past the 24-bit bus, stops typed before any effect.
+        # reaches the callee exactly as the proven form does (continuation, identical timing, JMP pushes nothing); any other effective address stops typed before
+        # any effect; a 32-bit sum whose low 24 bits name the callee reaches it (ADR 0349).
         tier2 = {
             "jsr_runtime_base": ([0x2A78, 0xFF00, 0x4EAD, 0x0010] + FRONTIER, CALLEE_CODE, 0x0400, True, REF_CALL),
             "jsr_runtime_negative": ([0x2A78, 0xFF00, 0x4EAD, 0xFF10] + FRONTIER, CALLEE_CODE, 0x0500, True, REF_CALL),
@@ -178,6 +180,11 @@ def main():
             assert "runtime->a[5] + (int32_t)(int16_t)" in out.stdout and "GENESIS_DIAG_TIER2_COMPUTED_TARGET_NOT_EMITTED" in out.stdout, name
             ran = run_generated(root, compiler, work, "run_t2_" + name, out.stdout, render(base_value, is_call, ref, TIER2_OTHERS))
             assert ran.returncode == 0, (name, ran.stdout, ran.stderr)
+            # SEG-153-T050 / ADR 0349: a base with a data-tagged high byte reaches the same callee (identical continuation and timing).
+            for tag in (0x01000000, 0xFA000000):
+                ran = run_generated(root, compiler, work, f"run_t2_tag_{tag:08X}_" + name, out.stdout,
+                                    render(base_value + tag, is_call, ref, TIER2_OTHERS))
+                assert ran.returncode == 0, (name, hex(tag), ran.stdout, ran.stderr)
 
         # B: a proven base whose sum leaves the 24-bit space (wrap or underflow) is never a candidate; the site stays fail-closed.
         bounds = {
