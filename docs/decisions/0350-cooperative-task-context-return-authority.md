@@ -7,8 +7,10 @@
 - Resolves: ADR 0335 D5 (the evidence it asked for, and a decision).
 - Would amend, if approved: ADR 0011 (whole-program return set: its "only proven continuation addresses are members" property no
   longer holds for R2'); ADR 0121 section 5 (a block-route RTS gains authority beyond its static continuation for R3); **the
-  SEG-153-T038 contract itself** (non-goal "no admission of code-address immediates as global return targets" and scope item 4
-  "never a global set of immediates": R2' admits a bounded global class, see section 5). R4 would additionally need an ADR 0030
+  SEG-153-T038 contract itself**: the non-goal "no admission of code-address immediates as global return targets" and scope item 4
+  "never a global set of immediates" (R2' admits a bounded global class), and scope item 4 "only values stored by the dominating
+  pushes of the same stack region to that RTS" together with item 3's dominance question (R3 pairs by decoded-code displacement;
+  no dominance or same-region proof is established). R4 would additionally need an ADR 0030
   amendment (section 5) and is not proposed for approval now.
 - Unchanged: ADR 0048 (push-then-RTS window), ADR 0049 (`PEA`), ADR 0345 (`MOVE.L #imm,-(A7)`). R3 is a new window kind keyed to
   the RTS identity, not part of ADR 0048.
@@ -30,7 +32,7 @@ reaches it:
    computation in the same block. It pushes two code addresses with `MOVE.L #imm,-(An)`: first the task-exit routine (deepest slot),
    then a start trampoline. It pushes one saved register, then in the same block stores the frame pointer into the record
    (`MOVE.L An,d_sp(Am)`) and the task entry into another field (`MOVE.L Ar,d_e(Am)`).
-2. **Task resume.** The scheduler stores the record pointer to memory, loads `MOVEA.L d_sp(Am),A7` (the same displacement as the
+2. **Task resume.** In one block, the scheduler stores the record pointer to absolute memory, loads `MOVEA.L d_sp(Am),A7` (the same displacement as the
    publication), pops one saved register into an address register and executes `RTS`. This is the frame-7 stop; the popped value is
    the start trampoline from shape 1.
 3. **USP resume.** A second scheduler exit loads A7 with `MOVE USP,A7`, pops and returns. The popped value is the continuation of
@@ -39,7 +41,7 @@ reaches it:
 4. **Event delivery.** The scheduler writes a *computed* resume address into a task's frame: `MOVEQ #k,Dn; ADD.L d_e(Am),Dn` with
    a small fixed constant k, then `MOVE.L Dn,-(Aj)` and the publication `MOVE.L Aj,d_sp(Am)`. The address is the task entry plus
    k, and no static constant names it. The next shape-2 resume pops it; on the measured route that resume is the first-panel stop
-   (about frame 2,025, with shapes 1 and 2 admitted by the withdrawn broad rules). On the measured Compatibility build that address
+   (about frame 2,025, measured with only the withdrawn global-immediate rule admitted). On the measured Compatibility build that address
    is a compiled identity; whether it is one in general depends on the build's identity set (no new roots are proposed).
 5. **Task exit.** A task's top-level routine ends with an ordinary `RTS`, which pops the task-exit address from shape 1. This is
    the stop at about frame 645 when only a shape-2 rule is admitted.
@@ -89,12 +91,15 @@ sets: EXIT = the first immediate pushed (deepest slot), and RESUME = the other i
 
 **R3 - Context-switch RTS (static recognition, block-local; displacement pairing).** An `RTS` is a context-switch RTS when its own
 block contains, in order:
-(a) a store of the base register to memory (`MOVE.L Ak,<absolute or Am-relative memory>`; the scheduler shape 2 does this);
+(a) a store of Ak to memory (absolute or register-relative), with Ak not rewritten between that store and (b); the scheduler
+shape 2 does this;
 (b) `MOVEA.L d_sp(Ak),A7`, where d_sp equals the publication displacement of some R1 layout; Ak ≠ A7;
 (c) only long pops into **data or address registers** (`MOVEA.L (A7)+,An`, `MOVE.L (A7)+,Dn`), up to the RTS. Nothing else is
 allowed: no other A7 write, no push, no call, no branch, no store through A7. `MOVEM (A7)+` is not covered and stays fail-closed.
 The link from the load to the layout is **decoded-code displacement pairing, gated by the existence of an R1 frame block and by the
-base-register store**. It is not proof that Ak addresses the same record type. The bound on a wrong pairing is the authority
+base-register store**. It is not proof that Ak addresses the same record type.
+No dominance relation between the R1 pushes and the R3 load, and no same-stack-region proof, is established. R3 therefore departs
+from T038 scope item 4's same-region dominance requirement; approving R3 means approving that departure. The bound on a wrong pairing is the authority
 granted, which is a finite set (below), never the compiled-entry set. Authority at a context-switch RTS:
 **return set ∪ RESUME(d_sp) ∪ EXIT(d_sp)**.
 
@@ -114,7 +119,7 @@ layout's entry stores. **Under the current analysis ENTRY is empty on this image
 selects tracked contexts only for unresolved `JMP`/`JSR (An)` sites, and entry stores are not query sites. The
 context-insensitive walk merges callers whose entry is not block-local, which makes the value unknown. And the tracked-context
 budget (4) is below the 8 provable callers. Making ENTRY non-empty would need an ADR 0030 amendment: either a new query-site class
-with its own budget, or a larger budget. A larger budget is excluded by policy, and sharing the existing budget could regress
+with its own budget, or a larger budget. A larger budget is excluded by policy (section 5: no ceiling is added; T038 non-goals), and sharing the existing budget could regress
 existing `JMP (An)` proofs. A partial ENTRY would be sound (unproven entries still stop, typed), but which entries are covered
 would depend on address order, not on program need. R4 is therefore a **no-go under current limits**. It is recorded for a later,
 separate decision. R4's ENTRY proof is whole-program, not block-local.
@@ -146,7 +151,7 @@ output, fail-before/pass-after.
 ## 7. Decision
 
 - **R1 + R2' + R3: conditional go.** It requires operator approval of the ADR 0011 / ADR 0121 section 5 amendments and of the
-  T038-contract departure in R2'. Until approved, SEG-153-T040 stays a draft and Comix Zone stays at its frame-7 frontier.
+  T038-contract departures in R2' (bounded global class) and R3 (displacement pairing instead of same-region dominance). Until approved, SEG-153-T040 stays a draft and Comix Zone stays at its frame-7 frontier.
 - **R4: no-go under current limits.** It would need an ADR 0030 amendment that is not proposed here.
 - **Predicted, not measured, reach if R1 + R2' + R3 are approved:** the frame-7 and frame-645 stops clear (each matches a shape
   those rules admit). The game would then reach the opening panels and stop at the first event delivery (about frame 2,025 on the
@@ -156,5 +161,5 @@ output, fail-before/pass-after.
   also receive. R3's pairing is by displacement, so a wrong pairing adds RESUME/EXIT values (never all compiled code) at an
   unrelated RTS. Everything rests on one image. Amending ADR 0121 section 5 sets a precedent for block-route RTS authority.
 - **Alternatives** if the operator declines: approve nothing (Comix Zone stays at frame 7); approve only R1 + R3 without R2'
-  (predicted stop at frame 645). A bounded data-only BPS experiment could test the remaining route on a modified image, but it
+  (needs only the ADR 0121 section 5 amendment and the R3 departure; no ADR 0011 amendment; predicted stop at frame 645). A bounded data-only BPS experiment could test the remaining route on a modified image, but it
   would be a separate modified-image result and never vanilla compatibility.
