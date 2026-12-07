@@ -156,21 +156,24 @@ jobs:
     if: needs.scope.outputs.coverage == 'full'
     # Every host covers all 36 CTest shards exactly once. Four macOS shard jobs
     # leave the fifth macOS slot for the viewer. See ci_shard_guard_test.py.
+    # Groups balance median per-test timings of runs 47575698003, 47562029078,
+    # 47702928570 and 47695848976 (modelled slowest job: macOS 26.0 -> 21.0 min,
+    # Windows 19.6 -> 17.9 min against the earlier strided j, j+J, ... selection).
     name: ${{ matrix.name }} job ${{ matrix.job }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "1/5" }
-          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "2/5" }
-          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "3/5" }
-          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "4/5" }
-          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "5/5" }
-          - { name: "macOS (AppleClang + Ninja)", os: macos-latest, host: macos, job: "1/4" }
-          - { name: "macOS (AppleClang + Ninja)", os: macos-latest, host: macos, job: "2/4" }
-          - { name: "macOS (AppleClang + Ninja)", os: macos-latest, host: macos, job: "3/4" }
-          - { name: "macOS (AppleClang + Ninja)", os: macos-latest, host: macos, job: "4/4" }
+          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "1/5", shards: "1|2|6|11|16|17|19|21|35" }
+          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "2/5", shards: "5|7|24|25|28|31|34" }
+          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "3/5", shards: "3|8|10|18|27|30|36" }
+          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "4/5", shards: "4|9|13|22|32|33" }
+          - { name: "Windows (LLVM/Clang + Ninja)", os: windows-latest, host: windows, job: "5/5", shards: "12|14|15|20|23|26|29" }
+          - { name: "macOS (AppleClang + Ninja)", os: macos-latest, host: macos, job: "1/4", shards: "1|12|14|17|20|23|32|33|34|35" }
+          - { name: "macOS (AppleClang + Ninja)", os: macos-latest, host: macos, job: "2/4", shards: "2|4|5|24|25|26|29|31|36" }
+          - { name: "macOS (AppleClang + Ninja)", os: macos-latest, host: macos, job: "3/4", shards: "3|7|9|10|18|21|22|27|28" }
+          - { name: "macOS (AppleClang + Ninja)", os: macos-latest, host: macos, job: "4/4", shards: "6|8|11|13|15|16|19|30" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -213,9 +216,11 @@ jobs:
         run: cmake --preset dev
       - name: Build
         run: cmake --build --preset dev -- -k 0
-      - name: Hermetic tests (job ${{ matrix.job }}, shards j, j+J, ... of 36)
+      - name: Hermetic tests (job ${{ matrix.job }})
         shell: bash
-        run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}'
+        env:
+          SHARDS: ${{ matrix.shards }}
+        run: bash .github/scripts/run-ci-shard.sh '${{ matrix.job }}' "$SHARDS"
 
   sdl3-viewer:
     # Save Actions quota: draft PRs do not run the matrix (pushes to main always do).

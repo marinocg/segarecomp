@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-job=$1
-if (( $# == 2 )); then
-  shards=$2
-  [[ "$shards" =~ ^[0-9]+(\|[0-9]+)*$ ]] || { echo "Invalid explicit shard list: $shards" >&2; exit 1; }
-else
-  shards=$(seq -s '|' "${job%/*}" "${job#*/}" 36)
-fi
+# Usage: run-ci-shard.sh <job j/J> <shard list "a|b|...">. ci_shard_guard_test.py
+# checks that each host's lists in ci.yml select every shard exactly once.
+(( $# == 2 )) || { echo "usage: $0 <job> <shards>" >&2; exit 1; }
+shards=$2
+[[ "$shards" =~ ^[0-9]+(\|[0-9]+)*$ ]] || { echo "Invalid explicit shard list for job $1: $shards" >&2; exit 1; }
 labels="^shard-($shards)$"
 echo "ctest label selection: $labels"
 

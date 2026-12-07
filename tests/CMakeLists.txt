@@ -2877,8 +2877,6 @@ set_property(TEST input_limits_test APPEND PROPERTY LABELS full fast)
 set_property(TEST genesis_mod_state_tests genesis_mod_replay_tests genesis_mod_set_tests luau_phase_scheduler_test sms_mod_scheduler_tests sega_cd_mod_scheduler_tests mod_set_engine_test
   mod_gameplay_example_test mod_set_build_test mod_set_sms_test mod_sms_lifecycle_test ${_scd_mod_tests} genesis_rewind_test sega_cd_snapshot_test
   APPEND PROPERTY LABELS mod-determinism)
-add_custom_target(segarecomp_mod_determinism_tests DEPENDS segarecomp genesis_z80_registry_emitter genesis_mod_state_tests genesis_mod_replay_tests
-  genesis_mod_set_tests luau_phase_scheduler_test sms_mod_scheduler_tests sega_cd_mod_scheduler_tests mod_set_engine_test)
 if(TEST mod_vsprite_state_test)   # registered only in the SDL3 configuration
   set_property(TEST mod_vsprite_state_test APPEND PROPERTY LABELS mod-determinism)
 endif()

@@ -11,7 +11,7 @@ this guard fails only when that mechanism is bypassed or the estimated cost no l
   * every test labelled `full` carries exactly one `shard-N` label, N in 1..count, and nothing else carries a shard label;
   * `fast` is a subset of `full`; every test has a tier label (`full` or `extended`) except the documented exceptions;
   * the estimated cost of each shard (the CTest COST property) is within the budget and no single test is above the per-test limit;
-  * for each host (linux, macos, windows) the CI workflow runs jobs that together select every shard 1..count exactly once,
+  * for each host (linux, macos, windows) the CI workflow runs jobs j/J with explicit shard lists that together select every shard 1..count exactly once,
     and macOS runs at most 4 shard jobs (its concurrency limit is 5 including the SDL3 viewer).
 """
 import json
@@ -62,19 +62,14 @@ def main():
         check(bool(names), "shard-%d is empty" % n)
         check(cost[n] <= BUDGET, "shard-%d estimated cost %.0f s exceeds the %.0f s budget" % (n, cost[n], BUDGET))
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    # Linux groups are explicit. Windows and macOS retain the strided partition.
+    # Every job lists its shards explicitly (groups balanced on measured per-host timings).
     jobs = {}
     for host, j, total, explicit in re.findall(
         r'host:\s*(\w+),\s*job:\s*"([0-9]+)/([0-9]+)"\s*(?:,\s*shards:\s*"([0-9|]*)")?\s*}', workflow
     ):
         j, total = int(j), int(total)
-        if host == "linux":
-            selection = [int(n) for n in explicit.split("|") if n]
-            check(bool(re.fullmatch(r"[0-9]+(?:\|[0-9]+)*", explicit)), "Linux job %s needs an explicit shard list" % j)
-        else:
-            check(not explicit, "%s job %s must use strided shards" % (host, j))
-            selection = list(range(j, COUNT + 1, total)) if total else []
-        jobs.setdefault(host, []).append((j, total, selection))
+        check(bool(re.fullmatch(r"[0-9]+(?:\|[0-9]+)*", explicit)), "%s job %s needs an explicit shard list" % (host, j))
+        jobs.setdefault(host, []).append((j, total, [int(n) for n in explicit.split("|") if n]))
     check(sorted(jobs) == ["linux", "macos", "windows"], "the .github/workflows/ci.yml build-test matrix must list jobs for linux, macos and windows (has %s)" % sorted(jobs))
     for host, entries in sorted(jobs.items()):
         total = entries[0][1]
