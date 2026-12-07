@@ -43,6 +43,12 @@ does for the live work-RAM `JMP`. The membership check, the JSR continuation pus
   `JSR (A4)` with A4 = `0xFA001008` reaches `0x1008`, pushes the 24-bit continuation and leaves A4 unchanged; `JMP (A3)` with a
   tagged high byte reaches its target; `JMP (16,A3)` masks the computed EA; a tagged value whose low 24 bits are not compiled
   stops atomically. The tagged cases stop with `unresolved_indirect_target` on the previous emitter.
+- `m68k_index8_indirect_jsr_musashi_differential_test` (pinned Musashi `313ebf1`): a tagged base (`A0 = 0xFA000DFC`) and a
+  24-bit wrap (`A0 = 0x00FFFFFC`, `D0.W = 0x0E00`) give the same program-bus PC, A0, A7 and pushed continuation as the reference;
+  the comparison is on `PC & 0x00FFFFFF` because Musashi keeps the high byte in its 32-bit PC register (the limitation in section 3).
+  Fails on the previous emitter (the generated program stops).
+- `genesis_d16_an_control_target_generated_test`: tagged A5 bases whose low 24 bits name the callee reach it with identical
+  continuation and timing; bases whose low 24 bits are work RAM or unmapped still stop.
 - Original image (aggregate): before, the START route stops about 120 frames into level 1 (idle player) and the level-select
   route stops at the start of level 2, both with this class; after, both routes run their full windows with player-visible
   play, non-silent audio and no sound fault.
