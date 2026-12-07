@@ -5680,7 +5680,7 @@ void general_startup_resolves_an_an_indirect_jmp_through_its_proven_single_targe
   expect(first.find("static const uint32_t m68k_indirect_targets_00000B06[] = {UINT32_C(0x00000B0C)};") !=
              std::string::npos,
          "the emitted candidate array carries exactly the proven single target");
-  expect(first.find("const uint32_t m68k_indirect_ea = runtime->a[0];") != std::string::npos,
+  expect(first.find("const uint32_t m68k_indirect_ea = runtime->a[0] & UINT32_C(0x00FFFFFF);") != std::string::npos,
          "the runtime EA is the architectural An value itself, with no base/index arithmetic");
   expect(first.find("m68k_indirect_target_member(m68k_indirect_targets_00000B06,") != std::string::npos,
          "generated C checks the runtime EA against the proven set through the shared membership guard");
@@ -5931,7 +5931,7 @@ void general_startup_resolves_an_an_indirect_jsr_through_its_proven_candidate_wi
   expect(first.find("static const uint32_t m68k_indirect_targets_00000B06[] = {UINT32_C(0x00000B0C)};") !=
              std::string::npos,
          "the emitted JSR candidate array carries exactly the proven target");
-  expect(first.find("const uint32_t m68k_indirect_ea = runtime->a[0];") != std::string::npos,
+  expect(first.find("const uint32_t m68k_indirect_ea = runtime->a[0] & UINT32_C(0x00FFFFFF);") != std::string::npos,
          "the JSR runtime EA is the architectural An value itself");
   expect(first.find("GENESIS_STOP_UNRESOLVED_INDIRECT_TARGET, GENESIS_DIAG_REACHED_UNRESOLVED_DIRECT_EDGE") !=
              std::string::npos,
@@ -6523,7 +6523,7 @@ void t179_pure_an_indirect_tier2_computed_target_inside_emitted_set_dispatches()
   const auto array_name = "genesis_emitted_code_addresses_" + suffix.str();
   expect(emitted.find(array_name + "[] = {UINT32_C(0x00000B00), UINT32_C(0x00000B06)};") != std::string::npos,
          "the emitted code address set is the sorted, deduplicated union of the reset entry and the candidate");
-  expect(emitted.find("const uint32_t m68k_indirect_ea = runtime->a[0];") != std::string::npos,
+  expect(emitted.find("const uint32_t m68k_indirect_ea = (runtime->a[0]) & UINT32_C(0x00FFFFFF);") != std::string::npos,
          "the Tier-2 runtime EA for a pure (An) site is the architectural An value itself, no arithmetic");
   expect(emitted.find("m68k_emitted_code_address_member(" + array_name) != std::string::npos &&
              emitted.find("transfer.next_pc = m68k_indirect_ea;") != std::string::npos,
@@ -8444,15 +8444,15 @@ void jmp_an_relative_aot_admission_and_dispatch_are_bounded() {
                body.find("genesis_compiled_entry_lookup(m68k_indirect_ea) == NULL") != std::string::npos,
            what);
   };
-  check(jmp_index_an, "m68k_indirect_ea = (uint32_t)(runtime->a[3] + (int32_t)(int16_t)(uint16_t)runtime->d[1] + (int32_t)(int8_t)4);",
+  check(jmp_index_an, "m68k_indirect_ea = (uint32_t)(runtime->a[3] + (int32_t)(int16_t)(uint16_t)runtime->d[1] + (int32_t)(int8_t)4) & UINT32_C(0x00FFFFFF);",
         "JMP (d8,An,Dn.W) uses the shared runtime-EA helper formula");
-  check(jsr_index_long_an, "m68k_indirect_ea = (uint32_t)(runtime->a[4] + (int32_t)runtime->a[2] + (int32_t)(int8_t)-2);",
+  check(jsr_index_long_an, "m68k_indirect_ea = (uint32_t)(runtime->a[4] + (int32_t)runtime->a[2] + (int32_t)(int8_t)-2) & UINT32_C(0x00FFFFFF);",
         "JSR (d8,An,An.L) uses the shared runtime-EA helper formula");
-  check(jmp_disp_an, "m68k_indirect_ea = (uint32_t)(runtime->a[5] + (int32_t)(int16_t)16);",
+  check(jmp_disp_an, "m68k_indirect_ea = (uint32_t)(runtime->a[5] + (int32_t)(int16_t)16) & UINT32_C(0x00FFFFFF);",
         "JMP d16(An) uses the shared runtime-EA helper formula");
-  check(jsr_disp_an, "m68k_indirect_ea = (uint32_t)(runtime->a[6] + (int32_t)(int16_t)-8);",
+  check(jsr_disp_an, "m68k_indirect_ea = (uint32_t)(runtime->a[6] + (int32_t)(int16_t)-8) & UINT32_C(0x00FFFFFF);",
         "JSR d16(An) uses the shared runtime-EA helper formula");
-  check(jmp_pc_index_long, "m68k_indirect_ea = (uint32_t)(UINT32_C(0x0000101E) + (int32_t)runtime->d[2] + (int32_t)(int8_t)0);",
+  check(jmp_pc_index_long, "m68k_indirect_ea = (uint32_t)(UINT32_C(0x0000101E) + (int32_t)runtime->d[2] + (int32_t)(int8_t)0) & UINT32_C(0x00FFFFFF);",
         "JMP (d8,PC,Dn.L) uses the shared runtime-EA helper formula");
   const auto jmp_body = aot_function_effective_body(emitted, hex_of(jmp_index_an));
   expect(jmp_body.find("genesis_route_access") == std::string::npos,
@@ -8488,13 +8488,13 @@ void jmp_an_indirect_aot_admission_and_dispatch_are_bounded() {
     return text.str();
   };
   const auto jmp_body = aot_function_effective_body(emitted, hex_of(jmp_an));
-  expect(!jmp_body.empty() && jmp_body.find("m68k_indirect_ea = runtime->a[3];") != std::string::npos &&
+  expect(!jmp_body.empty() && jmp_body.find("m68k_indirect_ea = runtime->a[3] & UINT32_C(0x00FFFFFF);") != std::string::npos &&
              jmp_body.find("genesis_compiled_entry_lookup(m68k_indirect_ea) == NULL") != std::string::npos &&
              jmp_body.find("genesis_route_access") == std::string::npos,
          "JMP (A3) AOT body reuses the shared runtime-EA/compiled-entry membership lowering with no memory "
          "access or opcode fetch");
   const auto jsr_body = aot_function_effective_body(emitted, hex_of(jsr_an));
-  expect(!jsr_body.empty() && jsr_body.find("m68k_indirect_ea = runtime->a[4];") != std::string::npos &&
+  expect(!jsr_body.empty() && jsr_body.find("m68k_indirect_ea = runtime->a[4] & UINT32_C(0x00FFFFFF);") != std::string::npos &&
              jsr_body.find("genesis_compiled_entry_lookup(m68k_indirect_ea) == NULL") != std::string::npos &&
              jsr_body.find("genesis_compiled_entry_lookup(m68k_indirect_ea) == NULL") <
                  jsr_body.find("genesis_route_access"),
