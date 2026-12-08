@@ -101,6 +101,18 @@ int main(int argc, char **argv) {
   if (r != nullptr) std::fclose(r);
   check(launcher::open_private_file(dir / "missing.bin", launcher::FileMode::read) == nullptr, "a missing file is not opened");
 
+  // 1b. write_private_file: exact bytes, an empty write creates an empty file, an unopenable path is refused.
+  const std::string text = "library text\n";
+  check(launcher::write_private_file(dir / "w.txt", text.data(), text.size()), "write_private_file writes a file");
+  std::FILE *back = launcher::open_private_file(dir / "w.txt", launcher::FileMode::read);
+  std::string read_back(text.size() + 1, '\0');
+  const std::size_t n = back != nullptr ? std::fread(read_back.data(), 1, read_back.size(), back) : 0;
+  if (back != nullptr) std::fclose(back);
+  check(n == text.size() && read_back.compare(0, n, text) == 0, "write_private_file writes exactly the bytes given");
+  check(launcher::write_private_file(dir / "empty.txt", nullptr, 0) && fs::is_regular_file(dir / "empty.txt") && fs::file_size(dir / "empty.txt") == 0,
+        "an empty write creates an empty file");
+  check(!launcher::write_private_file(dir / "no-such-dir" / "x.txt", text.data(), text.size()), "a file in a missing folder is refused");
+
   // 2. The reported flow: the verified download is moved into place while a child the launcher started meanwhile is still running.
   check(rename_while_child_runs(dir, self, "private.segapatch", open_private_write), "a private file is renamed while a child started during its write is running");
 

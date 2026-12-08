@@ -22,7 +22,7 @@ std::FILE *open_private_file(const std::filesystem::path &path, FileMode mode) {
   return _wfopen(path.c_str(), mode == FileMode::read ? L"rbN" : L"wbN");
 #else
   const int flags = mode == FileMode::read ? (O_RDONLY | O_CLOEXEC) : (O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC);
-  const int fd = ::open(path.c_str(), flags, 0644);
+  const int fd = ::open(path.c_str(), flags, 0666);   // the umask applies, as for std::ofstream
   if (fd < 0) return nullptr;
   std::FILE *file = ::fdopen(fd, mode == FileMode::read ? "rb" : "wb");
   if (file == nullptr) ::close(fd);

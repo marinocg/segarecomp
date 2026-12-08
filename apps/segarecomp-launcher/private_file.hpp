@@ -1,6 +1,7 @@
 #pragma once
 // Files the launcher opens through this helper are never inherited by a process it starts (SEG-153-T071). The launcher's own downloads and
-// its write-then-rename files (library, data location, Sega CD saves, catalog check copy, cover listing cache) use it.
+// its write-then-rename files (library, settings, data location, installed patches and mod sets, imported ROMs, build metadata,
+// Sega CD saves, catalog check copy, cover listing cache) use it.
 //
 // SDL3 starts Windows child processes with bInheritHandles = TRUE, and the C runtime opens files with inheritable handles by default. A file
 // that is open while ANY child starts (a build, a cover or package download, a tool) is then also held open by that child, and Windows

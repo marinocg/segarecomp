@@ -282,7 +282,7 @@ CoverFetch fetch_libretro_cover(const CoverQuery &query, const fs::path &work_di
     if (!listing.empty()) {
       std::string text;
       for (const auto &name : listing) text += name + '\n';
-      launcher::write_private_file(cache, text.data(), text.size());   // a cache: a failed write only means the listing is fetched again
+      if (!launcher::write_private_file(cache, text.data(), text.size())) fs::remove(cache, ec);   // a cache: a failed write leaves none, so the listing is fetched again
     }
   }
 

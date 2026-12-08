@@ -1,4 +1,5 @@
 #include "patch_library.hpp"
+#include "private_file.hpp"
 
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/mod.hpp"
@@ -174,11 +175,8 @@ ModSet store_mod_set(const LibraryEntry &entry, const std::string &name, const s
   fs::create_directories(file.parent_path(), ec);
   fs::remove(temp, ec);
   {
-    std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
     const std::string text = segarecomp::mod::serialize_set_definition(parsed.definition);
-    stream.write(text.data(), static_cast<std::streamsize>(text.size()));
-    stream.flush();
-    if (!stream) { stream.close(); fs::remove(temp, ec); return refused_set("The mod set cannot be stored in the library."); }
+    if (!launcher::write_private_file(temp, text.data(), text.size())) { fs::remove(temp, ec); return refused_set("The mod set cannot be stored in the library."); }
   }
   fs::rename(temp, file, ec);
   if (ec) { fs::remove(temp, ec); return refused_set("The mod set cannot be stored in the library."); }
@@ -328,10 +326,7 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
   const fs::path temp = dir / (checked.info.identity + ".segapatch.partial");
   fs::remove(temp, ec);
   {
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    out.flush();
-    if (!out) { out.close(); fs::remove(temp, ec); result.error = "The patch cannot be stored in the library."; return result; }
+    if (!launcher::write_private_file(temp, bytes.data(), bytes.size())) { fs::remove(temp, ec); result.error = "The patch cannot be stored in the library."; return result; }
   }
   fs::rename(temp, final_path, ec);
   if (ec) { fs::remove(temp, ec); result.error = "The patch cannot be stored in the library."; return result; }

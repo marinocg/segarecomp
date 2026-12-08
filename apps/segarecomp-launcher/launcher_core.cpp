@@ -1,4 +1,5 @@
 #include "launcher_core.hpp"
+#include "private_file.hpp"
 
 #include "data_location.hpp"
 #include "cartridge_recognition.hpp"
@@ -1523,7 +1524,7 @@ void BuildJob::run() {
   if (cancel_.load()) { finish_cancelled(partial); return; }
   const bool ok = publish;
   if (ok) {
-    std::ofstream meta(partial / "metadata.json", std::ios::binary);
+    std::ostringstream meta;   // written through a non-inheritable handle below: the partial directory is renamed into place (SEG-153-T071)
     meta << "{\"rom_sha256\":\"" << rom_.sha256 << "\",\"title\":\"" << json_safe(rom_.title)
          << "\",\"segarecomp_version\":\"" SEGARECOMP_LAUNCHER_VERSION "\",\"platform\":\""
          << (sms ? "master-system" : "genesis") << "\",";
@@ -1552,7 +1553,10 @@ void BuildJob::run() {
            << "\",\"luau_bytecode_digest\":\"" << digest << "\",\"luau_label\":\"" << json_safe(rom_.luau_label) << "\",";
     }
     meta << "\"host\":\"" << host_description() << "\",\"toolchain\":\"zig " SEGARECOMP_ZIG_VERSION "\",\"rom_path\":\"referenced, not copied\"}\n";
-    meta.close();
+    {
+      const std::string text = meta.str();
+      launcher::write_private_file(partial / "metadata.json", text.data(), text.size());   // unchecked, as before
+    }
     fs::remove_all(partial / "input", ec);  // the materialized patched image is derivative game data: it never outlives the build
     fs::remove_all(entry_, ec);
     fs::rename(partial, entry_, ec);
