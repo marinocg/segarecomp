@@ -134,6 +134,7 @@ struct ReviewItem {
   bool sega_cd = false;   // SEG-150-T005: a disc (.cue); `scd` holds its verdict and BIOS step. Without a verified BIOS it is needs_choice but NOT addable (the BIOS is part of its identity).
   ScdReview scd;
   std::string prepare_blocked;   // why Add & prepare is unavailable for this item although it can be added ("" = none)
+  bool with_mod = true;          // an official mod for this exact image is offered in the review: set it up with the game (the player may untick it)
   [[nodiscard]] bool selectable() const { return verdict == Verdict::valid || (verdict == Verdict::needs_choice && !sega_cd); }
   [[nodiscard]] bool preparable() const { return verdict == Verdict::valid && prepare_blocked.empty(); }
 };
@@ -368,7 +369,8 @@ private:
   void reload_viewer_settings();
 
   // ---- SEG-143-T004 (ADR 0332), SEG-153-T058 (ADR 0348): the official catalog (app_catalog.cpp). On by default unless the Settings opt-out is stored; the network is
-  // used on an explicit press, plus ONE automatic first retrieval per session when there is no usable saved copy and the player opens a Mods tab or the catalog page. ----
+  // used on an explicit press, plus ONE automatic first retrieval per session when there is no usable saved copy and the player opens a Mods tab or the catalog page,
+  // or (ADR 0352) when an Add game review lists a Genesis game, saved copy or not. ----
   [[nodiscard]] bool catalog_enabled() const { return !settings_.online_catalog_disabled; }
   void open_catalog(const std::string &game_id);   // "" = the whole catalog; opening uses no network unless catalog_initial_fetch applies
   void close_catalog();
@@ -376,6 +378,13 @@ private:
   void catalog_initial_fetch();   // the bounded first retrieval: at most once per session, only without a usable saved copy
   void restore_launcher_defaults();   // the confirmed Settings > Restore launcher defaults
   [[nodiscard]] std::vector<const remote::Entry *> catalog_offers(const LibraryEntry &game) const;   // the Mods tab's installable rows
+  // The Add game review: the catalog is brought up to date once per session as soon as a review opens, so a game is offered its official mod before it is added;
+  // the review's newest offer for a not-yet-added file (nullptr = none, or the item cannot take a mod).
+  void catalog_review_fetch();
+  [[nodiscard]] const remote::Entry *review_offer(const ReviewItem &item) const;
+  // A game added with "Prepare with mod": its offered package is downloaded and goes through the ordinary approval sheet; once installed it is selected and (Add &
+  // prepare) prepared. Declined, refused or failed: the original game is prepared instead when that was asked. One at a time, after the running transfer.
+  void advance_mod_follow();
   // SEG-153-T059: how many of those rows a game has (cached per frame; 0 while the catalog is off or has no saved copy), and the small library tag that says so.
   [[nodiscard]] std::size_t catalog_offer_count(const LibraryEntry &game) const;
   [[nodiscard]] float offer_tag_width(std::size_t count, float px) const;   // the exact width draw_offer_tag will use
@@ -397,6 +406,10 @@ private:
   remote::CatalogFetch online_;
   bool online_loaded_ = false;
   bool catalog_auto_attempted_ = false;   // the automatic first retrieval has been started (or deliberately skipped) this session: never again
+  bool catalog_review_attempted_ = false; // the Add game review has brought the catalog up to date (or deliberately skipped it) this session
+  struct ModFollow { std::string game, identity; bool prepare = false; };
+  std::vector<ModFollow> mod_follow_;      // waiting, in the order the games were added
+  ModFollow mod_follow_active_;            // the one being downloaded / approved (game "" = none)
   remote::Progress catalog_progress_;   // declared before the jobs: their destructors join workers that use it
   std::future<remote::CatalogFetch> catalog_job_;
   std::future<remote::Download> download_job_;

@@ -797,6 +797,7 @@ void App::poll_import() {
   trace("import=reviewed total=" + std::to_string(review_.size()) + " valid=" + std::to_string(review_count(ReviewItem::Verdict::valid, false)) + " needs_choice=" + std::to_string(review_count(ReviewItem::Verdict::needs_choice, false)) +
         " duplicate=" + std::to_string(review_count(ReviewItem::Verdict::duplicate, false)) + " invalid=" + std::to_string(review_count(ReviewItem::Verdict::invalid, false)));
   trace("import=summary " + review_summary());   // test seam: the sentence the review shows
+  catalog_review_fetch();   // the official mods for these games are known before they are added
   if (!deferred_paths_.empty()) { auto next = std::move(deferred_paths_); deferred_paths_.clear(); start_import(std::move(next)); }
 }
 
@@ -834,6 +835,9 @@ void App::commit_review(bool prepare) {
   if (review_count(ReviewItem::Verdict::valid, true) + review_count(ReviewItem::Verdict::needs_choice, true) == 0) return;
   if (prepare && review_preparable_count() == 0) return;
   std::vector<std::string> added_ids, prepare_ids;
+  std::size_t with_mod = 0;
+  // a game added "with mod" while the catalog is still being fetched has its offer decided when the list arrives (the review showed that it was looking)
+  const bool offers_pending = catalog_enabled() && catalog_job_.valid();
   std::vector<ReviewItem> kept;   // a Sega CD item whose BIOS or disc no longer verifies stays in the review with its new state
   int skipped = 0;
   for (ReviewItem &item : review_) {
@@ -847,7 +851,14 @@ void App::commit_review(bool prepare) {
     if (result.entry == nullptr) { toast("Could not add " + item.title + ": " + result.error, true); ++skipped; continue; }
     if (const std::string cover = existing_cover_for(covers_dir_, item.rom.sha256); !cover.empty()) result.entry->cover = cover;
     added_ids.push_back(result.entry->id());
-    if (item.verdict == ReviewItem::Verdict::valid) prepare_ids.push_back(result.entry->id());
+    const remote::Entry *offer = review_offer(item);
+    if (item.with_mod && item.verdict == ReviewItem::Verdict::valid && item.rom.platform_id == "genesis" && (offer != nullptr || offers_pending)) {
+      // its official mod is set up first (download, the ordinary approval sheet, select); it is prepared after that, or as the original game when it is not installed
+      mod_follow_.push_back({result.entry->id(), offer != nullptr ? offer->package_identity : std::string(), prepare});
+      ++with_mod;
+    } else if (item.verdict == ReviewItem::Verdict::valid) {
+      prepare_ids.push_back(result.entry->id());
+    }
   }
   const int total = static_cast<int>(review_.size());
   const std::string first_added = added_ids.empty() ? std::string() : added_ids.front();
@@ -862,6 +873,7 @@ void App::commit_review(bool prepare) {
   if (!saved) unsaved_games_ += static_cast<int>(added_ids.size());
   if (!saved && !added_ids.empty()) {   // the truthful outcome only: nothing is claimed as added, nothing starts, the standing notice explains the next step
     trace("import=not_saved added=" + std::to_string(added_ids.size()));
+    mod_follow_.clear();   // nothing starts for games that are not saved
     if (review_.empty()) go(Page::library);
     toast("Could not save the library, so " + std::to_string(added_ids.size()) + (added_ids.size() == 1 ? " game" : " games") + " will be lost when you close Segarecomp.", true);
     trace("import=save_error " + save_error);
@@ -871,6 +883,7 @@ void App::commit_review(bool prepare) {
   if (skipped > 0) note += ", " + std::to_string(skipped) + " skipped";
   if (!kept.empty()) note += ", " + std::to_string(kept.size()) + " need attention";
   if (prepare && !prepare_ids.empty()) note += "; preparing " + std::to_string(prepare_ids.size());
+  if (with_mod > 0) note += "; " + std::string(with_mod == 1 ? "1 official mod" : std::to_string(with_mod) + " official mods") + " to approve";
   if (review_.empty()) go(Page::library);
   toast(note + ".", !kept.empty() && added_ids.empty());
   if (prepare) request_prepare(prepare_ids);
@@ -1701,6 +1714,9 @@ void App::run_script() {
   } else if (cmd == "review_toggle") {  // flip the selection of review item <n> (selectable items only)
     const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
     if (n < review_.size() && review_[n].selectable()) review_[n].selected = !review_[n].selected;
+  } else if (cmd == "review_mod_toggle") {  // flip "Prepare with its official mod" of review item <n>
+    const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
+    if (n < review_.size()) review_[n].with_mod = !review_[n].with_mod;
   } else if (cmd == "review_add") {      // the Add only button
     commit_review(false);
   } else if (cmd == "review_prepare") {  // the Add & prepare button
@@ -2021,6 +2037,8 @@ void App::run_script() {
     else if (key == "toast_text") { actual = "-"; if (!toasts_.empty()) actual = toasts_.back().text.substr(0, 40); }
     else if (key == "welcome") actual = page_ == Page::library && catalog_.entries().empty() && welcome_armed_ && !welcome_dismissed_ ? "1" : "0";
     else if (key == "review") { actual.clear(); for (const auto &i : review_) actual += (actual.empty() ? "" : ",") + std::string(verdict_name(i.verdict)); if (actual.empty()) actual = "-"; }
+    else if (key == "review_mod") { actual.clear(); for (const auto &i : review_) { const remote::Entry *o = review_offer(i); actual += (actual.empty() ? "" : ",") + (o == nullptr ? std::string("-") : o->id + (i.with_mod ? "" : ":off")); } if (actual.empty()) actual = "-"; }
+    else if (key == "mod_follow") actual = std::to_string(mod_follow_.size() + (mod_follow_active_.game.empty() ? 0U : 1U));
     else if (key == "review_selected") actual = std::to_string(std::count_if(review_.begin(), review_.end(), [](const ReviewItem &i) { return i.selected; }));
     else if (key == "main_action") { const auto vis = visible_entries(); actual = vis.empty() ? "-" : main_action_label(*vis.front(), status_of(vis.front()->id())); }
     else if (key == "queue") actual = std::to_string(build_queue_.size());

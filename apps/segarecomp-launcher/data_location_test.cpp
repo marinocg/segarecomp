@@ -218,6 +218,26 @@ void test_env_override_refusal() {
   fs::remove_all(w.base);
 }
 
+// A data folder with nothing in it yet (no game added, nothing saved) can still be relocated: the plan is accepted with no items, nothing is copied, and the new
+// (empty) folder becomes the data location at the next start. Only regenerable content in the old folder makes no difference.
+void test_empty_source_can_be_relocated() {
+  const World w = make_world("empty");
+  fs::remove_all(w.S);
+  fs::create_directories(w.S / "library");
+  spit(w.S / "zig-cache" / "z" / "o", std::string(20, 'z'));
+  const Snapshot old_before = snapshot(w.S);
+  const MigrationPlan plan = build_migration_plan(options_for(w));
+  expect(plan.ok() && plan.items.empty() && plan.durable_bytes == 0, "an empty data folder plans a move with nothing to copy");
+  BusyGuard busy;
+  const MigrationResult r = run_migration(options_for(w), busy);
+  expect(r.ok() && r.files == 0, "an empty data folder is relocated (" + r.reason + " " + r.detail + ")");
+  const Bootstrap boot = read_bootstrap(w.bootstrap);
+  expect(boot.state == BootstrapState::valid && (boot.root == w.D || fs::equivalent(boot.root, w.D)), "the new folder is the data location at the next start");
+  expect(fs::is_directory(w.D) && snapshot(w.S) == old_before, "the new folder exists and the old one is unchanged");
+  expect(!busy.any_activity(), "the maintenance guard is released");
+  fs::remove_all(w.base);
+}
+
 void test_success_restart_and_cleanup() {
   const World w = make_world("success");
   const Snapshot old_before = snapshot(w.S);
@@ -1178,6 +1198,7 @@ int main() {
   test_env_override_refusal();
   test_saved_location_unavailable_refusal();
   test_cleanup_verifies_new_copy_and_rollback_links();
+  test_empty_source_can_be_relocated();
   test_success_restart_and_cleanup();
   test_cleanup_refusals();
   test_destination_refusals();

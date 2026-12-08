@@ -795,7 +795,7 @@ void App::draw_health_notice(float w) {
 }
 
 void App::draw_library(float w, float h) {
-  load_saved_catalog();   // SEG-153-T059: the saved official catalog feeds the offer marks; this never uses the network (only a Mods tab or the catalog page may, ADR 0348)
+  load_saved_catalog();   // SEG-153-T059: the saved official catalog feeds the offer marks; this never uses the network (only a Mods tab, the catalog page or an Add game review may, ADRs 0348 and 0352)
   const auto &all = catalog_.entries();
   const bool welcome = all.empty() && welcome_armed_ && !welcome_dismissed_;
   if (!welcome) page_header(ctx_, w, "LIBRARY HOME", "Browse, search and manage your recompiled games.");   // the welcome card carries its own title

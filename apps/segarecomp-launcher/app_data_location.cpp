@@ -474,28 +474,37 @@ void App::draw_data_location(float w, float h) {
       }
       if (plan.ok()) {
         card_begin("CONFIRM");
-        text(col::text, "Copies " + count_and_bytes(plan.items.size(), plan.durable_bytes) + " of your data. Needs " + format_bytes(plan.required_bytes) + " free; " + format_bytes(plan.available_bytes) + " is available. Details below.", 12.5F);
-        text(col::ok, "Your current data is kept; nothing is deleted automatically. If anything fails or you cancel, you keep using the current location.");
-        text(col::text2, "The new location is used from the next time Segarecomp starts. Afterwards you can choose to clean up the previous location; Segarecomp never does it by itself.", 11.5F);
+        // An empty data folder (nothing added or saved yet) can be changed too: nothing is copied, the new folder is simply used from the next start.
+        if (plan.items.empty()) text(col::text, "There is no data to copy yet: Segarecomp starts using the new folder as it is. " + format_bytes(plan.available_bytes) + " is available there.", 12.5F);
+        else text(col::text, "Copies " + count_and_bytes(plan.items.size(), plan.durable_bytes) + " of your data. Needs " + format_bytes(plan.required_bytes) + " free; " + format_bytes(plan.available_bytes) + " is available. Details below.", 12.5F);
+        const bool nothing_to_copy = plan.items.empty();
+        if (nothing_to_copy) {
+          text(col::text2, "The new location is used from the next time Segarecomp starts. Nothing in the current folder is changed or deleted.", 11.5F);
+        } else {
+          text(col::ok, "Your current data is kept; nothing is deleted automatically. If anything fails or you cancel, you keep using the current location.");
+          text(col::text2, "The new location is used from the next time Segarecomp starts. Afterwards you can choose to clean up the previous location; Segarecomp never does it by itself.", 11.5F);
+        }
         if (busy_now) text(col::warn, "A game, a preparation, an import or a cleanup is running. Finish or cancel it first.", 11.5F);
         gap(4.0F);
         row_begin();
         if (row_button("dm_cancel_plan", "Cancel", Style::secondary)) { data_move_back(); card_end(); return; }
         note_move_focus_default();   // Cancel is the default: a stray Enter or A cannot start a move
-        if (row_button("dm_confirm", "Move my data", Style::primary, !busy_now && !plan.items.empty())) data_move_confirm();
+        if (row_button("dm_confirm", plan.items.empty() ? "Use this folder" : "Move my data", Style::primary, !busy_now)) data_move_confirm();
         if (row_button("dm_choose", "Choose another folder", Style::ghost, true, "folder")) data_move_choose_folder();
         card_end();
       }
       if (plan.ok() || !plan.items.empty() || plan.durable_bytes > 0) {
-        card_begin("WHAT WILL MOVE");
-        if (plan.items.empty()) text(col::text2, "No data was found in the current folder.");
-        for (const auto &a : plan.areas) {
-          if (a.cls != ItemClass::durable) continue;
-          kv(area_title(a.area), count_and_bytes(a.entries, a.bytes));
+        const bool empty_source = plan.items.empty() && plan.durable_bytes == 0;   // nothing to copy: no copy or space details, only what stays behind
+        if (!empty_source) {
+          card_begin("WHAT WILL MOVE");
+          for (const auto &a : plan.areas) {
+            if (a.cls != ItemClass::durable) continue;
+            kv(area_title(a.area), count_and_bytes(a.entries, a.bytes));
+          }
+          gap(2.0F);
+          kv("Total copied", count_and_bytes(plan.items.size(), plan.durable_bytes), col::ok);
+          card_end();
         }
-        gap(2.0F);
-        kv("Total copied", count_and_bytes(plan.items.size(), plan.durable_bytes), col::ok);
-        card_end();
         card_begin("WHAT DOES NOT MOVE");
         for (const auto &a : plan.areas) {
           if (a.cls != ItemClass::regenerable) continue;
@@ -510,11 +519,13 @@ void App::draw_data_location(float w, float h) {
         }
         kv("Your game files", "ROM, BIOS and disc files you added stay where they are and are not touched", col::text2);
         card_end();
-        card_begin("SPACE");
-        kv("Needed", format_bytes(plan.required_bytes) + " (your data plus a safety margin)");
-        const bool short_space = plan.available_bytes < plan.required_bytes;
-        kv("Available", format_bytes(plan.available_bytes), short_space ? col::err : col::ok);
-        card_end();
+        if (!empty_source) {
+          card_begin("SPACE");
+          kv("Needed", format_bytes(plan.required_bytes) + " (your data plus a safety margin)");
+          const bool short_space = plan.available_bytes < plan.required_bytes;
+          kv("Available", format_bytes(plan.available_bytes), short_space ? col::err : col::ok);
+          card_end();
+        }
       }
       break;
     }
