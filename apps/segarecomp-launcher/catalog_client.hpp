@@ -1,7 +1,8 @@
 #pragma once
 
 // SEG-143-T003 (ADR 0332): the official patch catalog, without any UI. Four separate steps, none of which ever executes anything:
-//   1. parse_catalog: strict, bounded validation of catalog/index.json (catalog_format 1 or 2);
+//   1. parse_catalog: strict, bounded validation of the catalog document (catalog_format 1, 2 or 3; ADR 0351: format 3 adds minimum_product_version and data-only
+//      schema 3 entries and is published as catalog/index-3.json beside the unchanged legacy catalog/index.json);
 //   2. match_entry:   compatibility by the EXACT image identity of the declared kind and the package format/ABI this build can install (never by title);
 //   3. download_package: HTTPS only (also across redirects) into a quarantine folder, exact size and SHA-256, then the shared libs/media package
 //      validation and a cross-check of the catalog's claims against the package's own manifest;
@@ -24,7 +25,10 @@ inline constexpr std::size_t kMaxCatalogBytes = 1U << 20U;
 inline constexpr std::size_t kMaxCatalogEntries = 512;
 inline constexpr std::size_t kMaxTextBytes = 4096;      // any one string of an entry
 inline constexpr std::size_t kMaxListItems = 64;        // limitations, capabilities, images
-inline constexpr const char *kOfficialCatalogUrl = "https://marinocg.github.io/segarecomp-patches/catalog/index.json";
+// ADR 0351: this release reads the versioned format-3 document. The legacy format-1/2 document stays published for older launchers and is still accepted when
+// read (a saved copy, or a policy that names it); there is no automatic fallback to it (the transport cannot tell "not found" from any other failure).
+inline constexpr const char *kOfficialCatalogUrl = "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json";
+inline constexpr const char *kLegacyCatalogUrl = "https://marinocg.github.io/segarecomp-patches/catalog/index.json";
 inline constexpr const char *kOfficialRepository = "https://github.com/marinocg/segarecomp-patches";
 
 // What is trusted: where the catalog is read from and the ONE repository whose releases may be downloaded. Only tests use another policy.
@@ -53,6 +57,7 @@ struct Entry {
   std::string release, url;              // the pinned release asset
   std::string source_repository, source_commit;
   std::string superseded_by;             // "<id>@<version>" or ""
+  std::string minimum_product_version;   // catalog_format 3 only: "MAJOR.MINOR.PATCH" or "" (no requirement)
 };
 
 struct Catalog {
@@ -79,6 +84,7 @@ enum class Match {
   bios_missing,           // the exact disc, but the entry requires a BIOS that is not available
   unsupported_format,     // a package format, native ABI or capability this build cannot install
   unsupported_platform,   // the exact image, but this build installs no mods for the platform
+  requires_update,        // the exact image, but the entry needs a newer Segarecomp than this one (or this build's version cannot be compared): never offered or downloaded
 };
 [[nodiscard]] const char *match_code(Match match);
 // "" unless the entry's format, ABI or a capability name definitely rules this build out (then the plain-language reason). For schema 3 a name the shared
@@ -87,7 +93,15 @@ enum class Match {
 // Schema 3, Genesis: the listed capabilities the generated-native route does not serve (shared registry: native_scheduled_capabilities and the adapter table). A schema 3
 // catalog list may hold optional capabilities, which a package installs without, and omits no required one; it does not say which is which.
 [[nodiscard]] std::vector<std::string> unconfirmed_capabilities(const Entry &entry);
-[[nodiscard]] Match match_entry(const Entry &entry, const LocalImage &image);
+// The version of this Segarecomp (SEGARECOMP_LAUNCHER_VERSION). A development build reports the CMake project version unless the release version is configured.
+[[nodiscard]] const char *running_product_version();
+// ADR 0351: whether a product of version `running` (MAJOR.MINOR.PATCH[-prerelease][+build], SemVer precedence, build metadata ignored) meets `minimum`
+// (MAJOR.MINOR.PATCH or "" = no requirement). A running version that does not parse (e.g. "dev") is unknown and never meets a requirement.
+[[nodiscard]] bool product_meets(const std::string &minimum, std::string_view running);
+// "" when `running` meets the entry's minimum_product_version; else the plain-language reason (e.g. "it needs Segarecomp 0.11.0 or newer; this is 0.10.0").
+[[nodiscard]] std::string requires_update_reason(const Entry &entry, std::string_view running = running_product_version());
+// Order: the exact image, then the product version, then the package format/ABI/capabilities, BIOS and platform. `running` is injectable for tests.
+[[nodiscard]] Match match_entry(const Entry &entry, const LocalImage &image, std::string_view running = running_product_version());
 
 // ADR 0332 update / rollback state of a catalog entry for one library game.
 enum class State {

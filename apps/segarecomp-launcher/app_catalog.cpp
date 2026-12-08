@@ -54,7 +54,8 @@ remote::Transport catalog_transport() {
   return remote::curl_transport();
 }
 
-// Whether the player may ask for the download: compatible by the metadata, or only the package can tell (it is then validated before any approval).
+// Whether the player may ask for the download: compatible by the metadata, or only the package can tell (it is then validated before any approval). ADR 0351: an entry
+// that needs a newer Segarecomp (requires_update) is never downloadable, so it is never offered, marked as available, picked as the newest offer or fetched.
 bool downloadable(remote::Match match) { return match == remote::Match::compatible || match == remote::Match::unconfirmed; }
 
 std::string unconfirmed_text(const remote::Entry &entry) {
@@ -83,6 +84,8 @@ std::string standing_code(const Standing &s) {
   if (s.game == nullptr) return "no_match";
   // "unconfirmed" never hides an update, rollback, supersession or installed state: it is the status of a plain new offer, and is added to every other one.
   if (s.match == remote::Match::unconfirmed) return s.state == remote::State::not_installed ? remote::match_code(s.match) : remote::state_code(s.state);
+  // ADR 0351: a package already installed (e.g. from a file) stays "installed": the minimum gates only the official offer and download.
+  if (s.match == remote::Match::requires_update && s.state == remote::State::installed) return remote::state_code(s.state);
   if (s.match != remote::Match::compatible) return remote::match_code(s.match);
   return remote::state_code(s.state);
 }
@@ -417,11 +420,13 @@ void App::draw_catalog(float w, float h) {
     else if (code == "superseded") { status = "Matches " + mine + ", but the publisher replaced this version with " + e->superseded_by + "."; tone = col::warn; }
     else if (code == "compatibility_unconfirmed") { status = "Your image matches (" + mine + "), but compatibility is not confirmed. " + unconfirmed_text(*e); tone = col::warn; }
     else if (code == "unsupported_format") { status = "Matches " + mine + ", but this Segarecomp cannot install it: " + remote::unsupported_format_reason(*e) + "."; tone = col::warn; }
+    else if (code == "requires_update") { status = "Matches " + mine + ", but this Segarecomp cannot install it from the catalog: " + remote::requires_update_reason(*e) + ". Update Segarecomp first."; tone = col::warn; }
     else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis games only."; tone = col::warn; }
     else { status = "Matches " + mine + ", but it also needs a BIOS that is not available."; tone = col::warn; }
     line(tone, status, 12.0F);
     if (game != nullptr && code != "installed" && code != "compatibility_unconfirmed" && remote::match_entry(*e, remote::local_image(*game)) == remote::Match::unconfirmed)
       line(col::warn, "Compatibility is not confirmed. " + unconfirmed_text(*e), 12.0F);
+    if (!e->minimum_product_version.empty()) line(col::dim, "Needs Segarecomp " + e->minimum_product_version + " or newer.", 11.0F);
     if (e->executable_code) line(col::warn, "Executable code: contains C source that runs with the full permissions of your user account (not sandboxed). A matching hash proves the file, not that the code is safe. You approve each exact package before it is installed.");
     else line(col::text2, "Data only: changes game data, no executable code.");
     line(col::text2, "What it does: " + e->supported_scope);

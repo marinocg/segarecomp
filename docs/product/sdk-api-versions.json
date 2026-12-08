@@ -195,6 +195,13 @@
      "sha256": "681b23cd55bfdd434ae20468ca02b5da6f8b84f27c748a3fab6cb210da2cd795",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    },
+    {
+     "revision": 2,
+     "tier": "stable-additive",
+     "sha256": "fbb626e3a05d522b43983c66692332f33dcfcbe767c2827e03c12ef34ba13872",
+     "change": "additive",
+     "note": "SEG-153-T065 (ADR 0351): catalog_format 3 (catalog/index-3.json) adds the optional per-entry field minimum_product_version (plain MAJOR.MINOR.PATCH) and data-only schema 3 entries. Formats 1 and 2 accept exactly the same fields as before; a publisher keeps the format-2 catalog/index.json free of format-3-only fields for older launchers."
     }
    ]
   }

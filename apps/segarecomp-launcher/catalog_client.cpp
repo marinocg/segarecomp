@@ -62,6 +62,25 @@ bool semver(const std::string &s) {
   return true;
 }
 
+// The plain release version a catalog_format 3 entry may require: MAJOR.MINOR.PATCH, nothing else (no 'v', no pre-release, no build metadata, no operator).
+bool release_version(const std::string &s) {
+  std::size_t at = 0;
+  return s.size() <= 32 && core_version(s, at) && at == s.size();
+}
+
+// A running product version: MAJOR.MINOR.PATCH[-prerelease][+build]. Returns the part SemVer precedence compares (build metadata dropped), or "" when it does not parse.
+std::string comparable_running_version(std::string_view running) {
+  std::string s(running);
+  if (s.size() > 128) return {};
+  if (const auto plus = s.find('+'); plus != std::string::npos) {
+    const std::string build = s.substr(plus + 1);
+    if (build.empty() || build.front() == '.' || build.back() == '.' || build.find("..") != std::string::npos) return {};
+    if (!std::all_of(build.begin(), build.end(), [](char c) { return digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '.'; })) return {};
+    s.resize(plus);
+  }
+  return semver(s) ? s : std::string();
+}
+
 // Well-formed UTF-8 without control characters: catalog text is drawn in the launcher, so it can never forge a line or hide one.
 bool clean_text(const std::string &s) {
   for (std::size_t i = 0; i < s.size();) {
@@ -164,6 +183,7 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   if (mod) allowed.insert("images");
   else allowed.insert({"revision", "region", "source_image_sha256", "patched_image_sha256", "bps_sha256", "native_source_sha256", "default_widescreen", "default_side_style",
                        "widescreen_width_max", "license_declared_in_package"});
+  if (format >= 3) allowed.insert("minimum_product_version");   // ADR 0351: a format 1/2 document with it is refused as an unknown field
   if (!r.only(allowed)) return r.error;
 
   e.id = r.text("id");
@@ -189,6 +209,7 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   if (const json::Value *abi = value.get("native_abi"); abi != nullptr && abi->kind != json::Value::Kind::null)
     e.native_abi = static_cast<unsigned>(r.integer("native_abi", 1, 2));
   if (value.get("superseded_by") != nullptr) e.superseded_by = r.text("superseded_by");
+  if (value.get("minimum_product_version") != nullptr) e.minimum_product_version = r.text("minimum_product_version");
   if (value.get("source_path") != nullptr || mod) (void)r.text("source_path");
   if (mod) {
     if (const json::Value *images = r.need("images"); images != nullptr) {
@@ -249,6 +270,7 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
 
   if (!slug(e.id)) return "'id' is not a package id";
   if (!semver(e.version)) return "'version' is not a version";
+  if (value.get("minimum_product_version") != nullptr && !release_version(e.minimum_product_version)) return "'minimum_product_version' is not a plain release version (MAJOR.MINOR.PATCH)";
   {
     std::size_t at = 1;
     if (e.release.empty() || e.release[0] != 'v' || !core_version(e.release, at) || at != e.release.size()) return "'release' is not a release tag";
@@ -260,7 +282,11 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   if (e.url.rfind("https://", 0) != 0) return "the asset URL is not HTTPS";
   const bool native = e.trust == "trusted-native-source";
   if (mod) {
-    if (!native || !e.executable_code || e.native_abi != 2U || e.capabilities.empty()) return "a schema 3 entry is trusted native source with native ABI 2 and its capabilities";
+    // ADR 0351: format 3 may also list a data-only schema 3 package: no executable code, no native ABI (absent or null, never fabricated), capabilities optional.
+    const bool data_only = format >= 3 && e.trust == "data-only" && !e.executable_code && e.native_abi == 0U;
+    if (!data_only && (!native || !e.executable_code || e.native_abi != 2U || e.capabilities.empty()))
+      return format >= 3 ? "a schema 3 entry is either trusted native source with native ABI 2 and its capabilities, or data-only without executable code or a native ABI"
+                         : "a schema 3 entry is trusted native source with native ABI 2 and its capabilities";
   } else {
     if (native != (e.schema_version == 2) || native != e.executable_code) return "trust, schema_version and executable_code disagree";
     if (native != (e.native_abi != 0U)) return "native_abi disagrees with the trust class";
@@ -320,7 +346,11 @@ std::string cross_check(const Entry &e, const std::vector<std::uint8_t> &bytes, 
     const segarecomp::mod::Manifest &m = p.manifest;
     if (p.identity != e.package_identity) return "the package identity differs from the catalog's";
     if (m.id != e.id || m.version != e.version || m.platform != e.platform) return "the package's id, version or platform differs from the catalog's";
-    if (segarecomp::mod::trust_class(m) != "native" || m.abi_native != e.native_abi) return "the package's trust class or native ABI differs from the catalog's";
+    // ADR 0351: the entry's trust class must be the package's: a native package is never accepted for a data-only entry, nor a data (or Luau) package for a native one.
+    const std::string trust = segarecomp::mod::trust_class(m);
+    const bool agrees = e.trust == "data-only" ? (trust == "data" && !e.executable_code && e.native_abi == 0U)
+                                               : (e.trust == "trusted-native-source" && trust == "native" && m.abi_native == e.native_abi);
+    if (!agrees) return "the package's trust class or native ABI differs from the catalog's";
     std::vector<std::string> targets, listed;
     if (m.source_kind == "disc-image") targets = {m.disc_identity};
     else for (const auto &revision : m.revisions) targets.push_back(revision.sha256);
@@ -358,7 +388,7 @@ Catalog parse_catalog(std::string_view text, const Policy &policy) {
   if (!root->is_object() || root->keys.size() != 2U) return refused("it is not a catalog document");
   const json::Value *format = root->get("catalog_format");
   if (format == nullptr || format->kind != json::Value::Kind::integer) return refused("it has no catalog_format");
-  if (format->integer != 1 && format->integer != 2) return refused("its format is newer than this release reads; update Segarecomp");
+  if (format->integer < 1 || format->integer > 3) return refused("its format is newer than this release reads; update Segarecomp");
   const json::Value *packages = root->get("packages");
   if (packages == nullptr || !packages->is_array() || packages->items.size() > kMaxCatalogEntries) return refused("its package list is missing or too long");
   Catalog out;
@@ -432,6 +462,7 @@ const char *match_code(Match match) {
     case Match::bios_missing: return "bios_missing";
     case Match::unsupported_format: return "unsupported_format";
     case Match::unsupported_platform: return "unsupported_platform";
+    case Match::requires_update: return "requires_update";
   }
   return "other_image";
 }
@@ -439,7 +470,8 @@ const char *match_code(Match match) {
 std::string unsupported_format_reason(const Entry &e) {
   if (e.package_size > segarecomp::patch::kMaxPackageBytes) return "the package is larger than this release accepts";
   if (e.schema_version == 3) {
-    if (e.native_abi != 2U) return "it needs native mod ABI " + std::to_string(e.native_abi) + ", which this release does not provide";
+    const bool data_only = e.trust == "data-only" && !e.executable_code;   // ADR 0351: no native ABI requirement
+    if (data_only ? e.native_abi != 0U : e.native_abi != 2U) return "it needs native mod ABI " + std::to_string(e.native_abi) + ", which this release does not provide";
     for (const auto &c : e.capabilities)
       if (segarecomp::mod::find_capability(c) == nullptr) return "it declares a capability this release does not know (" + c + ")";
     return {};   // which known capabilities are REQUIRED only the package says: unconfirmed_capabilities, then the ordinary package validation
@@ -464,9 +496,32 @@ std::vector<std::string> unconfirmed_capabilities(const Entry &e) {
   return out;
 }
 
-Match match_entry(const Entry &e, const LocalImage &image) {
+const char *running_product_version() {
+#ifdef SEGARECOMP_LAUNCHER_VERSION
+  return SEGARECOMP_LAUNCHER_VERSION;
+#else
+  return "dev";
+#endif
+}
+
+bool product_meets(const std::string &minimum, std::string_view running) {
+  if (minimum.empty()) return true;   // no requirement: every product (the pre-ADR 0351 behaviour)
+  if (!release_version(minimum)) return false;
+  const std::string version = comparable_running_version(running);
+  return !version.empty() && compare_versions(version, minimum) >= 0;   // a pre-release precedes its release; unknown is never newer
+}
+
+std::string requires_update_reason(const Entry &e, std::string_view running) {
+  if (product_meets(e.minimum_product_version, running)) return {};
+  const std::string shown = clean_text(std::string(running)) && !running.empty() && running.size() <= 64 ? std::string(running) : std::string("unknown");
+  if (comparable_running_version(running).empty()) return "it needs Segarecomp " + e.minimum_product_version + " or newer; this build's version (" + shown + ") cannot be compared";
+  return "it needs Segarecomp " + e.minimum_product_version + " or newer; this is " + shown;
+}
+
+Match match_entry(const Entry &e, const LocalImage &image, std::string_view running) {
   if (e.platform != image.platform || e.identity_kind != image.identity_kind || !lower_hex(image.digest, 64)) return Match::other_image;
   if (std::none_of(e.images.begin(), e.images.end(), [&](const Image &i) { return i.sha256 == image.digest; })) return Match::other_image;
+  if (!product_meets(e.minimum_product_version, running)) return Match::requires_update;
   if (!unsupported_format_reason(e).empty()) return Match::unsupported_format;
   if (e.identity_kind == "disc-image-identity" && e.bios_requirement == "required" && !image.has_bios) return Match::bios_missing;
   if (e.platform != "genesis") return Match::unsupported_platform;   // the launcher installs mods for Genesis games only (mods_unavailable_reason)

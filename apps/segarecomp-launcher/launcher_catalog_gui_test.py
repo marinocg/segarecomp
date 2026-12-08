@@ -6,6 +6,8 @@ requests.log. Parsing, matching, digests, package validation and approval are th
   default    SEG-153-T058 (ADR 0348): ON for fresh and legacy profiles; one automatic first retrieval without a saved copy, never repeated; the explicit
              opt-out is stored, survives restarts and makes NOT ONE request; re-enabling and Restore launcher defaults turn it on; failure is shown and retried by a press
   states     fresh / saved / offline_saved; matching by exact image; no-match and mismatch (a same-titled package for another image never matches); search and the per-game filter
+  format 3   ADR 0351: an entry needing a newer Segarecomp is visible with its reason but never offered, marked or downloaded; a data-only schema 3 offer
+             installs without a code approval
   approval   every verified download opens the ordinary approval sheet: declining installs nothing; approving installs; quarantine is left empty either way
   failure    a wrong digest, a missing asset, a cancel and turning the catalog off mid-download install nothing
 
@@ -24,7 +26,8 @@ import zipfile
 
 from launcher_mods_gui_test import MODS, OPEN, PAD_OPEN, Profile, Runner, expect, press, seek, sha, synthetic_rom
 
-URL = "https://marinocg.github.io/segarecomp-patches/catalog/index.json"
+URL = "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json"   # ADR 0351: the versioned format-3 document
+INDEX = URL.rsplit("/", 1)[1]                                                 # its name on the fixture "server"
 REPOSITORY = "https://github.com/marinocg/segarecomp-patches"
 
 
@@ -37,7 +40,7 @@ def entry_for(package, game):
     return {
         "id": m["id"], "version": m["version"], "name": m["name"], "platform": "genesis", "source_identity_kind": "cartridge-image-sha256", "bios_requirement": "none",
         "game": game, "game_path": "patches/genesis/synthetic", "source_path": "patches/genesis/synthetic/one", "release": "v1.0.0", "schema_version": 3, "native_abi": 2,
-        "capabilities": m["capabilities"], "trust": "trusted-native-source", "executable_code": True, "package_sha256": sha(data), "package_size": len(data),
+        "capabilities": m.get("capabilities", []), "trust": "trusted-native-source", "executable_code": True, "package_sha256": sha(data), "package_size": len(data),
         "package_identity": sha(manifest_bytes), "images": [{"label": r["label"], "sha256": r["sha256"]} for r in revisions], "license": "MIT",
         "evidence_tier": "synthetic-only", "gameplay": "Unchanged", "supported_scope": "A synthetic fixture mod for the launcher tests.",
         "limitations": ["Synthetic only: no real game is involved."],
@@ -89,7 +92,7 @@ def main():
         entries = [entry_for(mine, "MODSTEST"), entry_for(other, "MODSTEST")]
         identity = entries[0]["package_identity"]
         index = json.dumps({"catalog_format": 2, "packages": entries}, indent=1)
-        (server / "index.json").write_text(index)
+        (server / INDEX).write_text(index)
         shutil.copy(mine, server / "catalog-fixture-mine.segapatch")
         stored = p.lib / "patches" / f"{identity}.segapatch"
 
@@ -151,7 +154,7 @@ def main():
         # 2c. a failed first retrieval is reported (never a silently empty marketplace), is not retried by itself, and an explicit press retries
         fp = Profile(tmp, "fail", exe, fake_cli, fake_game, synthetic_rom(1), "game0.md")
         fp.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
-        (server / "index.json.fail-once").write_text("")
+        (server / (INDEX + ".fail-once")).write_text("")
         before = requests()
         script = OPEN + MODS + ["catalog_wait", "frames 12"] + expect(catalog_state="failed", mod_offers="-") + shot("mods-tab-catalog-failed")
         script += ["catalog_open game", "frames 30"] + expect(page="catalog", catalog_state="failed", catalog_entries=0) + shot("catalog-failed")
@@ -232,11 +235,11 @@ def main():
         (server / "catalog-fixture-mine.segapatch.hold").unlink()
 
         # 3d. capability metadata: an unknown name is never installable; a known unserved one is offered only as unconfirmed
-        keep = (server / "index.json").read_text()
+        keep = (server / INDEX).read_text()
         saved_copy = p.cache / "catalog-downloads" / "index.json"
         for label, extra, status, offers in (("unknown capability", "render.holograms", "unsupported_format", "-"), ("unserved capability", "present.transform", "compatibility_unconfirmed", "catalog-fixture-mine")):
             altered = [dict(entries[0], capabilities=entries[0]["capabilities"] + [extra]), entries[1]]
-            (server / "index.json").write_text(json.dumps({"catalog_format": 2, "packages": altered}))
+            (server / INDEX).write_text(json.dumps({"catalog_format": 2, "packages": altered}))
             script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status=status, mod_offers=offers)
             script += ["catalog_back", "frames 8"] + shot("mods-tab-" + extra.replace(".", "-"))
             if status == "unsupported_format":
@@ -244,9 +247,47 @@ def main():
             run(label, script)
         # ... and "unconfirmed" never hides that the publisher replaced the version
         replaced = [dict(entries[0], capabilities=entries[0]["capabilities"] + ["present.transform"], superseded_by=entries[1]["id"] + "@" + entries[1]["version"]), entries[1]]
-        (server / "index.json").write_text(json.dumps({"catalog_format": 2, "packages": replaced}))
+        (server / INDEX).write_text(json.dumps({"catalog_format": 2, "packages": replaced}))
         run("superseded and unconfirmed", OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status="superseded", mod_offers="-"))
-        (server / "index.json").write_text(keep)
+        # 3e. ADR 0351 (catalog_format 3): an entry that needs a newer Segarecomp stays visible on the catalog page with its reason, but it is never offered, marked,
+        #     picked as the newest version or downloaded; the older entry of the same package id that this build meets is offered instead
+        newer = dict(entries[0], version="9.0.0", release="v9.0.0", minimum_product_version="999.0.0", package_sha256="c" * 64, package_identity="d" * 64,
+                     asset=dict(entries[0]["asset"], url=entries[0]["asset"]["url"].replace("/v1.0.0/", "/v9.0.0/")))
+        (server / INDEX).write_text(json.dumps({"catalog_format": 3, "packages": [newer]}))
+        before = requests()
+        script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_entries=1, catalog_status="requires_update", mod_offers="-")
+        script += shot("catalog-requires-update") + ["catalog_download 0", "frames 6"] + expect(catalog_downloading=0, modal=0)
+        script += ["catalog_back", "frames 6", "mod_offer_install 0", "frames 6"] + expect(modal=0, catalog_downloading=0, patches=0) + ["page library", "frames 8"] + expect(offer_marks=0)
+        trace = run("requires update", script)
+        r.expect(requests()[len(before):] == [URL] and "catalog=download_blocked" in trace and leftovers() == [], f"a too-new entry is never downloaded: {requests()[len(before):]} {trace!r}")
+        (server / INDEX).write_text(json.dumps({"catalog_format": 3, "packages": [newer, entries[0], entries[1]]}))
+        before = requests()
+        script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_entries=2, catalog_status="requires_update,not_installed")
+        script += ["catalog_back", "frames 6"] + expect(mod_offers="catalog-fixture-mine") + ["page library", "frames 8"] + expect(offer_marks=1)
+        script += OPEN + MODS + ["mod_offer_install 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=1, patches=0) + ["key Escape", "frames 12"] + expect(modal=0, patches=0)
+        trace = run("requires update beside an older version", script)
+        r.expect(requests()[len(before):] == [URL, entries[0]["asset"]["url"]] and leftovers() == [], f"the offer is the version this build meets: {requests()[len(before):]}")
+        # ... a data-only schema 3 entry (format 3 only) is offered and installs through the ordinary sheet WITHOUT a native-code approval
+        data_project = tmp / "data-mod"
+        (data_project / "edits").mkdir(parents=True)
+        (data_project / "edits/main.edits").write_bytes(b"fixture u16 0x00001000 0x%02x%02x 0x1234\n" % (p.source[0x1000], p.source[0x1001]))
+        (data_project / "mod.toml").write_text('[mod]\nid = "catalog-fixture-data"\nauthor = "segarecomp tests"\nversion = "0.1.0"\nname = "Synthetic data edit"\nlicense = "CC0-1.0"\n\n'
+                                              '[target]\nplatform = "genesis"\n\n[[target.revision]]\nlabel = "fixture"\nsha256 = "%s"\n\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n' % sha(p.source))
+        data_package = tmp / "data-mod.segapatch"
+        done = subprocess.run([real_cli, "mod", "pack", str(data_project), "--out", str(data_package)], text=True, capture_output=True, timeout=300)
+        assert done.returncode == 0, done.stdout + done.stderr
+        data_entry = dict(entry_for(data_package, "MODSTEST"), trust="data-only", executable_code=False, capabilities=[])
+        del data_entry["native_abi"]
+        shutil.copy(data_package, server / "catalog-fixture-data.segapatch")
+        (server / INDEX).write_text(json.dumps({"catalog_format": 3, "packages": [data_entry]}))
+        before = requests()
+        script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_entries=1, catalog_status="not_installed") + shot("catalog-data-only")
+        script += ["catalog_back", "frames 6"] + expect(mod_offers="catalog-fixture-data") + ["mod_offer_install 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=0, patches=0)
+        script += ["patch_confirm", "frames 20"] + expect(modal=0, patches=1, mod_offers="-") + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"] + expect(patches=0)
+        trace = run("data-only offer", script)
+        r.expect(requests()[len(before):] == [URL, data_entry["asset"]["url"]] and "patch=installed" in trace and leftovers() == [], f"a data-only offer installs: {requests()[len(before):]} {trace!r}")
+        (server / "catalog-fixture-data.segapatch").unlink()
+        (server / INDEX).write_text(keep)
         run("restore the catalog", OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status="not_installed"))
 
         # 4. a verified download ALWAYS opens the approval sheet; declining installs and keeps nothing
@@ -269,7 +310,7 @@ def main():
         run("remove", OPEN + MODS + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"] + expect(patches=0))
 
         # 6. offline: the saved copy stays usable and says why; a failed asset or a wrong digest installs nothing
-        (server / "index.json").unlink()
+        (server / INDEX).unlink()
         good = (server / "catalog-fixture-mine.segapatch").read_bytes()
         (server / "catalog-fixture-mine.segapatch").write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
         script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_state="offline_saved", catalog_entries=1) + shot("catalog-offline")
@@ -298,7 +339,7 @@ def main():
         if sys.platform.startswith("linux"):
             mover = Profile(tmp, "mv", exe, fake_cli, fake_game, p.source, "game0.md")
             mover.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
-            (server / "index.json").write_text(index)
+            (server / INDEX).write_text(index)
             destination = tmp / "moved-data"
             destination.mkdir()
             for key in ("SEGARECOMP_CACHE_DIR", "SEGARECOMP_LIBRARY_DIR"):
@@ -322,7 +363,7 @@ def main():
         # 8. no match: a library without any listed image; the whole catalog says so for every entry, the per-game view is empty
         q = Profile(tmp, "n", exe, fake_cli, fake_game, synthetic_rom(3), "game0.md")
         q.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
-        (server / "index.json").write_text(index)
+        (server / INDEX).write_text(index)
         script = OPEN + MODS + ["online_catalog 1", "catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_state="fresh", catalog_entries=0) + shot("catalog-no-match")
         script += ["catalog_only 0", "frames 6"] + expect(catalog_entries=2, catalog_status="no_match,no_match") + ["catalog_download 0", "frames 6"] + expect(catalog_downloading=0, modal=0, patches=0) + ["quit"]
         r.check("no match", script, q.run(script))
@@ -330,7 +371,7 @@ def main():
         # 9. a refused (invalid) catalog is never shown: with no saved copy the page reports the failure
         fresh = Profile(tmp, "bad", exe, fake_cli, fake_game, synthetic_rom(1), "game0.md")
         fresh.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
-        (server / "index.json").write_text(index.replace('"license": "MIT"', '"license": "MIT", "surprise": 1', 1))
+        (server / INDEX).write_text(index.replace('"license": "MIT"', '"license": "MIT", "surprise": 1', 1))
         script = OPEN + MODS + ["online_catalog 1", "catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_state="failed", catalog_entries=0) + ["quit"]
         r.check("refused catalog", script, fresh.run(script))
 

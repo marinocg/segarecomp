@@ -101,6 +101,7 @@ int main(int argc, char **argv) {
     for (const rc::Image &image : entry.images) {
       const rc::Match match = rc::match_entry(entry, rc::LocalImage{entry.platform, entry.identity_kind, image.sha256, true});
       matches.push(S(rc::match_code(match)));
+      // ADR 0351: requires_update (the build under test is older than the entry's minimum_product_version) is reported, and the package is still verified
       matched = matched && match != rc::Match::other_image && match != rc::Match::unsupported_format && match != rc::Match::bios_missing;
     }
     const bool other_refused = rc::match_entry(entry, rc::LocalImage{entry.platform, entry.identity_kind, std::string(64, '0'), true}) != rc::Match::compatible;
