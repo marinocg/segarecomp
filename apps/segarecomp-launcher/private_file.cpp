@@ -1,6 +1,12 @@
 #include "private_file.hpp"
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <io.h>
 #include <windows.h>
 #else
@@ -22,6 +28,15 @@ std::FILE *open_private_file(const std::filesystem::path &path, FileMode mode) {
   if (file == nullptr) ::close(fd);
   return file;
 #endif
+}
+
+bool write_private_file(const std::filesystem::path &path, const void *data, std::size_t size) {
+  std::FILE *file = open_private_file(path, FileMode::write_truncate);
+  if (file == nullptr) return false;
+  bool ok = size == 0 || std::fwrite(data, 1, size, file) == size;
+  if (std::fflush(file) != 0) ok = false;
+  if (std::fclose(file) != 0) ok = false;
+  return ok;
 }
 
 bool file_inheritable(std::FILE *file) {

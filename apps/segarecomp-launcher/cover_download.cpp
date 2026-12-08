@@ -1,4 +1,5 @@
 #include "cover_download.hpp"
+#include "private_file.hpp"
 
 #include "covers.hpp"
 
@@ -279,8 +280,9 @@ CoverFetch fetch_libretro_cover(const CoverQuery &query, const fs::path &work_di
     if (get("https://thumbnails.libretro.com/" + percent_encode(system) + "/Named_Boxarts/", page) == 0) listing = parse_libretro_listing(read_text(page));
     fs::remove(page, ec);
     if (!listing.empty()) {
-      std::ofstream file(cache, std::ios::binary | std::ios::trunc);
-      for (const auto &name : listing) file << name << '\n';
+      std::string text;
+      for (const auto &name : listing) text += name + '\n';
+      launcher::write_private_file(cache, text.data(), text.size());   // a cache: a failed write only means the listing is fetched again
     }
   }
 
