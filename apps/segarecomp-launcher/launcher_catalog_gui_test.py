@@ -3,6 +3,8 @@
 
 SEGARECOMP_CATALOG_FIXTURE replaces the TRANSPORT only: the folder is "the server" and every request the launcher makes for the catalog is appended to its
 requests.log. Parsing, matching, digests, package validation and approval are the product's. Nothing here touches a network.
+  add game   the Add game review fetches the catalog list once and offers the exact image's official mod before the game is added; "Add & prepare" with it
+             ticked downloads it, asks for approval, selects it and prepares the modded version; unticked or declined, the original game is prepared
   default    SEG-153-T058 (ADR 0348): ON for fresh and legacy profiles; one automatic first retrieval without a saved copy, never repeated; the explicit
              opt-out is stored, survives restarts and makes NOT ONE request; re-enabling and Restore launcher defaults turn it on; failure is shown and retried by a press
   states     fresh / saved / offline_saved; matching by exact image; no-match and mismatch (a same-titled package for another image never matches); search and the per-game filter
@@ -163,6 +165,38 @@ def main():
         r.check("failed first retrieval and explicit retry", script, trace)
         r.expect(requests()[len(before):] == [URL, URL] and "catalog=refresh_failed" in trace and trace.count("catalog=initial_refresh") == 1,
                  f"one failed automatic attempt, no retry loop, one explicit retry: {requests()[len(before):]} {trace!r}")
+
+        # 2d. Add game: the official mod is offered in the review itself, before the game is added (the catalog list is brought up to date once when the review
+        #     opens), and "Add & prepare" sets the game up WITH it: download, the ordinary approval sheet, select, then the modded version is prepared.
+        #     Unticked, or declined at the sheet, the original game is prepared instead; the offer stays in the Mods tab.
+        def add_game(label, steps):
+            ap = Profile(tmp, "add" + str(len(label)) + label[:3], exe, fake_cli, fake_game, synthetic_rom(3), "game0.md")
+            ap.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
+            newcomer = ap.dir / "newcomer.md"
+            newcomer.write_bytes(p.source)
+            before = requests()
+            script = ["frames 10", f"import_files {newcomer}", "wait_import", "catalog_wait", "frames 8"] + expect(page="import", review="valid")
+            script += steps + ["wait_idle", "frames 6"] + expect(mod_follow=0) + ["quit"]
+            trace = ap.run(script)
+            r.check(label, script, trace)
+            builds = [line.split() for line in ap.args_log.read_text().splitlines()] if ap.args_log.exists() else []
+            return trace, requests()[len(before):], builds
+
+        def modded(builds):   # the arguments of the one preparation: exactly the offered (approved) native package, or the original game
+            return len(builds) == 1 and "--native-identity" in builds[0] and builds[0][builds[0].index("--native-identity") + 1] == identity
+
+        def original(builds):
+            return len(builds) == 1 and "--native-package" not in builds[0]
+
+        trace, made, builds = add_game("add with mod", expect(review_mod="catalog-fixture-mine") + shot("add-review-offer") + ["review_prepare", "frames 6", "catalog_wait", "frames 12"]
+                               + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"])
+        r.expect("catalog=review_refresh" in trace and made == [URL, entries[0]["asset"]["url"]], f"the review fetches the catalog list; adding downloads the offered mod: {made} {trace!r}")
+        r.expect("mod_follow=selected" in trace and modded(builds), f"approved: the mod is selected and the modded version is the one prepared: {builds} {trace!r}")
+        trace, made, builds = add_game("add without mod", expect(review_mod="catalog-fixture-mine") + ["review_mod_toggle 0", "frames 4"] + expect(review_mod="catalog-fixture-mine:off")
+                               + ["review_prepare", "frames 10"])
+        r.expect(made == [URL] and original(builds) and "patch=preview_ok" not in trace, f"unticked: no download, the original is prepared: {made} {builds} {trace!r}")
+        trace, made, builds = add_game("add with mod, declined", ["review_prepare", "frames 6", "catalog_wait", "frames 12"] + expect(modal=1) + ["key Escape", "frames 12"])
+        r.expect("mod_follow=fallback reason=not_installed" in trace and original(builds) and leftovers() == [], f"declined: nothing installed, the original is prepared: {builds} {trace!r}")
 
         # 3. refresh: the per-game view holds only the exact-image match; the same-titled other image is a mismatch and never matches
         script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_state="fresh", catalog_entries=1, catalog_status="not_installed") + shot("catalog-match")

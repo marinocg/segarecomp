@@ -40,6 +40,8 @@ void App::draw_review(float w) {
   paragraph(ctx_, ctx_.bold, ctx_.u(13.0F), col::text, w, review_summary());
   paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, w,
             "Add & prepare builds a playable version on this computer, one game at a time (several minutes each); you can cancel at any time. Add only keeps the game in your library to prepare later. Nothing starts playing by itself, and your original files are never changed.");
+  if (std::any_of(review_.begin(), review_.end(), [&](const ReviewItem &i) { return review_offer(i) != nullptr; }))
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), rgba(190, 160, 255), w, "A game with an official mod is set up with it: you approve the mod first. Untick it to add the original only; the mod stays in the game's Mods tab.");
   if (std::any_of(review_.begin(), review_.end(), [](const ReviewItem &i) { return i.sega_cd; }))
     paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::warn, w, "Sega CD support is experimental: a successful preparation does not mean the whole game is playable. Your BIOS and disc are only referenced by path, never copied, uploaded or shipped.");
   ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
@@ -72,7 +74,11 @@ void App::draw_review(float w) {
       shown = std::min<std::size_t>(item.scd.options.size(), 4U);
     }
     const float bios_h = bios_step ? ctx_.u(10.0F) + static_cast<float>(note_lines.size()) * ctx_.u(15.0F) + static_cast<float>(shown) * row_h + ctx_.u(40.0F) : 0.0F;
-    const float rh = ctx_.u(34.0F) + static_cast<float>(lines.size()) * ctx_.u(15.0F) + bios_h;
+    // the official mod for this exact image (or that one is being looked for): offered from the first moment, set up with the game unless unticked
+    const remote::Entry *offer = review_offer(item);
+    const bool looking = offer == nullptr && catalog_job_.valid() && catalog_review_attempted_ && item.verdict == ReviewItem::Verdict::valid && !item.sega_cd && item.rom.platform_id == "genesis";
+    const float mod_h = offer != nullptr ? ctx_.u(62.0F) : (looking ? ctx_.u(20.0F) : 0.0F);
+    const float rh = ctx_.u(34.0F) + static_cast<float>(lines.size()) * ctx_.u(15.0F) + bios_h + mod_h;
     card(ctx_, dl, a, ImVec2(a.x + w, a.y + rh));
     ImGui::PushID(static_cast<int>(i));
     if (item.selectable()) {
@@ -87,6 +93,27 @@ void App::draw_review(float w) {
     draw_text(dl, ctx_.bold, ctx_.u(11.5F), color, ImVec2(a.x + text_x + text_w - verdict_w, a.y + ctx_.u(9.0F)), verdict_text);
     float ly = a.y + ctx_.u(29.0F);
     for (const auto &l : lines) { draw_text(dl, ctx_.regular, ctx_.u(11.5F), col::text2, ImVec2(a.x + text_x, ly), l.c_str()); ly += ctx_.u(15.0F); }
+    if (offer != nullptr) {
+      // a small inset in the official-mod violet (the same accent as the library's "Mod available" mark, used for nothing else): the offer, its tick and what approving means
+      const ImVec2 p0(a.x + text_x - ctx_.u(8.0F), ly + ctx_.u(5.0F)), p1(a.x + w - ctx_.u(14.0F), ly + ctx_.u(57.0F));
+      dl->AddRectFilled(p0, p1, rgba(36, 26, 70, 150), ctx_.u(6.0F));
+      dl->AddRect(p0, p1, rgba(190, 160, 255, 110), ctx_.u(6.0F), 0, std::max(1.0F, ctx_.u(1.0F)));
+      const char *tag = "OFFICIAL MOD";
+      const float tag_px = ctx_.u(10.5F), tag_w = text_width(ctx_.bold, tag_px, tag), dot = ctx_.u(3.5F);
+      const float tag_x = p1.x - ctx_.u(10.0F) - tag_w;
+      dl->AddCircleFilled(ImVec2(tag_x - ctx_.u(6.0F) - dot, p0.y + ctx_.u(16.0F)), dot, rgba(190, 160, 255));
+      draw_text(dl, ctx_.bold, tag_px, rgba(190, 160, 255), ImVec2(tag_x, p0.y + ctx_.u(10.0F)), tag);
+      ImGui::SetCursorScreenPos(ImVec2(p0.x + ctx_.u(10.0F), p0.y + ctx_.u(6.0F)));
+      const float label_w = tag_x - ctx_.u(24.0F) - (p0.x + ctx_.u(10.0F)) - ctx_.u(26.0F);
+      const std::string label = ellipsize(ctx_.regular, ctx_.u(13.0F), label_w, "Set it up with " + offer->name + " " + offer->version);
+      checkbox(ctx_, "with_mod", label.c_str(), &item.with_mod);
+      const std::string note = offer->executable_code ? "Contains C source code. You approve this exact package before it is installed." : "Data only, no code. You review it before it is installed.";
+      draw_text(dl, ctx_.regular, ctx_.u(11.0F), col::text2, ImVec2(p0.x + ctx_.u(36.0F), p0.y + ctx_.u(32.0F)), ellipsize(ctx_.regular, ctx_.u(11.0F), p1.x - p0.x - ctx_.u(46.0F), note).c_str());
+      ly += ctx_.u(62.0F);
+    } else if (looking) {
+      draw_text(dl, ctx_.regular, ctx_.u(11.5F), col::info, ImVec2(a.x + text_x, ly + ctx_.u(2.0F)), "Looking for an official mod for this game...");
+      ly += ctx_.u(18.0F);
+    }
     if (!item.entry_id.empty()) {
       ImGui::SetCursorScreenPos(ImVec2(a.x + w - btn_w - ctx_.u(10.0F), a.y + ctx_.u(8.0F)));
       if (button(ctx_, "open", "Open", ImVec2(btn_w, ctx_.u(28.0F)), Style::secondary)) open_details(item.entry_id);

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <utility>
 
 namespace fs = std::filesystem;
 using namespace ui;
@@ -126,6 +127,76 @@ void App::catalog_initial_fetch() {
   }
   trace("catalog=initial_refresh");
   catalog_refresh();
+}
+
+// Mods are the point of adding a game: as soon as the Add game review shows a file that can take one (a Genesis cartridge), the catalog list is brought up to date
+// ONCE per session (an ordinary refresh: same transport, progress, cancellation, cache and error reporting), even when a saved copy exists, so the review can offer
+// the game's official mod before it is added. Only the catalog list is fetched; no package is downloaded until the player adds the game with the mod.
+void App::catalog_review_fetch() {
+  if (catalog_review_attempted_ || !catalog_enabled()) return;
+  if (std::none_of(review_.begin(), review_.end(), [](const ReviewItem &i) { return i.verdict == ReviewItem::Verdict::valid && !i.sega_cd && i.rom.platform_id == "genesis"; })) return;
+  load_saved_catalog();
+  if (!catalog_block().empty() || catalog_job_.valid() || download_job_.valid() || !download_handover_.empty()) return;   // a later review tries again
+  catalog_review_attempted_ = true;
+  catalog_auto_attempted_ = true;   // this is also the session's automatic first retrieval
+  if (online_.catalog.ok && !online_.from_cache && online_.error.empty()) return;   // already fetched this session
+  if (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") == nullptr && (!script_.empty() || autoplay_ || !shot_path_.empty())) {
+    trace("catalog=review_refresh_skipped reason=automation");
+    return;
+  }
+  trace("catalog=review_refresh");
+  catalog_refresh();
+}
+
+// The official mod the review offers for a file that is not in the library yet: made for exactly this image, compatible (an "unconfirmed" entry is left to the
+// Mods tab, where the player decides knowingly), not replaced by its publisher; the newest version of the first such package.
+const remote::Entry *App::review_offer(const ReviewItem &item) const {
+  if (!catalog_enabled() || !online_.catalog.ok || item.sega_cd || item.verdict != ReviewItem::Verdict::valid || item.rom.platform_id != "genesis") return nullptr;
+  const remote::LocalImage image{item.rom.platform_id, "cartridge-image-sha256", item.rom.sha256, false};
+  const remote::Entry *best = nullptr;
+  for (const auto &e : online_.catalog.entries) {
+    if (remote::match_entry(e, image) != remote::Match::compatible || !e.superseded_by.empty()) continue;
+    if (best == nullptr) best = &e;
+    else if (e.id == best->id && remote::compare_versions(e.version, best->version) > 0) best = &e;
+  }
+  return best;
+}
+
+void App::advance_mod_follow() {
+  const auto fallback = [&](const ModFollow &f, const char *why) {
+    trace(std::string("mod_follow=fallback reason=") + why);
+    if (f.prepare && catalog_.find_id(f.game) != nullptr) request_prepare({f.game});   // the original game is still prepared, as asked
+  };
+  if (!mod_follow_active_.game.empty()) {
+    if (download_job_.valid() || !download_handover_.empty() || quarantine_in_use_ || modal_.kind == Modal::Kind::install_patch) return;   // downloading or awaiting approval
+    const ModFollow f = std::exchange(mod_follow_active_, ModFollow{});
+    const LibraryEntry *game = catalog_.find_id(f.game);
+    if (game == nullptr || game->find_patch(f.identity) == nullptr) { fallback(f, "not_installed"); return; }   // declined, refused or failed: nothing was installed
+    select_variant(f.game, f.identity);
+    trace("mod_follow=selected");
+    if (f.prepare) request_prepare({f.game});
+    return;
+  }
+  if (mod_follow_.empty()) return;
+  if (!catalog_enabled() || !catalog_block().empty() || catalog_.read_only()) {
+    for (const ModFollow &f : std::exchange(mod_follow_, {})) fallback(f, "catalog_unavailable");
+    return;
+  }
+  if (catalog_job_.valid() || download_job_.valid() || !download_handover_.empty() || quarantine_in_use_ || modal_.kind != Modal::Kind::none || picker_.open || maintenance_active()) return;
+  ModFollow f = mod_follow_.front();
+  mod_follow_.erase(mod_follow_.begin());
+  const LibraryEntry *game = catalog_.find_id(f.game);
+  if (game == nullptr) return;
+  if (f.identity.empty()) {   // added while the catalog was still being fetched: the offer is decided now, by the same rule as the review
+    const auto offers = catalog_offers(*game);
+    const auto it = std::find_if(offers.begin(), offers.end(), [&](const remote::Entry *e) { return remote::match_entry(*e, remote::local_image(*game)) == remote::Match::compatible && e->superseded_by.empty(); });
+    if (it == offers.end()) { fallback(f, "no_offer"); return; }
+    f.identity = (*it)->package_identity;
+  }
+  catalog_download(f.identity, f.game);
+  if (!catalog_downloading(f.identity)) { fallback(f, "download_blocked"); return; }
+  mod_follow_active_ = f;
+  trace("mod_follow=download_started");
 }
 
 // The copy saved by the last refresh, read once (no network). "No saved copy yet" is not an error to show.
@@ -305,6 +376,7 @@ void App::poll_catalog() {
     quarantine_in_use_ = false;
     remote::clear_quarantine(catalog_work_dir());
   }
+  advance_mod_follow();
 }
 
 std::string App::catalog_state_text() const {
@@ -373,7 +445,7 @@ void App::draw_catalog(float w, float h) {
     if (button(ctx_, "cat_cancel_refresh", "Cancel", ImVec2(ctx_.u(100.0F), bh), Style::secondary)) catalog_cancel();
   }
   ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
-  text(col::dim, "Without a saved copy the catalog list itself is fetched once when you open this page or a Mods tab; otherwise it, and every mod package, is downloaded only when you press a button. Matching happens on this computer by the exact SHA-256 of your game image: no game data, names or hashes are sent. There are no automatic updates.", 11.5F);
+  text(col::dim, "The catalog list is fetched once when you add a game, and once without a saved copy when you open this page or a Mods tab; otherwise it, and every mod package, is downloaded only when you press a button. Matching happens on this computer by the exact SHA-256 of your game image: no game data, names or hashes are sent. There are no automatic updates.", 11.5F);
   if (!block.empty()) text(col::warn, block);
   if (catalog_job_.valid()) text(col::info, "Getting the catalog...");
   else if (!online_.error.empty()) text(col::warn, online_.error + (online_.catalog.ok ? " Showing the copy saved by your last successful refresh." : " The catalog is unavailable: press Get catalog to try again."));

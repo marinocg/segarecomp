@@ -24,7 +24,10 @@ A fresh profile (no settings, library or viewer-settings file) is welcomed with 
 * **Add game** - drag and drop, or *Choose files* (several files, plain ROMs, `.zip` archives or a Sega CD `.cue`; a controller opens a built-in, root-confined chooser). Nothing is added at
   once: every file is inspected first and listed in a **review** with its verdict (*Valid*, *Needs a choice*, *Already in library*, *Cannot be added*), the reason and the next step.
   Then you decide: **Add & prepare (N)** adds the selected games and queues one preparation each (one at a time, cancellable, nothing starts playing by itself) or **Add only (N)** keeps
-  them in the library to prepare later; **Cancel** discards the review. ROM files are added by reference: never copied, moved, modified or uploaded; files are de-duplicated by SHA-256
+  them in the library to prepare later; **Cancel** discards the review. **Official mod in the review** ([ADR 0352](../decisions/0352-official-mod-offered-in-the-add-game-review.md)): when the official
+  catalog is on, the review brings the catalog list up to date once per session and a Genesis game whose exact image has an official mod shows **Set it up with the official mod: <name> <version>**,
+  ticked. Adding it then downloads that package and opens the ordinary approval sheet; approved, the mod is selected and (**Add & prepare**) the modded version is prepared. Unticked,
+  declined or failed, the original game is added (and prepared) as usual and the mod stays in its Mods tab. ROM files are added by reference: never copied, moved, modified or uploaded; files are de-duplicated by SHA-256
   (the same game elsewhere only adds a tracked location). **Zipped ROMs**: a `.zip` holding exactly one `.md/.bin/.gen/.smd/.sms`
   (stored or deflate, CRC-checked; no zip64 or encryption) is unpacked once into `<library>/roms/<sha256>.<ext>` and that copy is what the library tracks and builds; the archive is only
   read. Decoding writes into a buffer of exactly the declared size (at most 16 MiB) and stops if the stream would exceed it; an existing copy is reused only when its own SHA-256 matches its name;
@@ -107,7 +110,7 @@ separate; Settings > Advanced shows both. Nothing is deleted at start-up, on imp
 The data folder can be relocated from **Settings > Storage & Data > Change data location** (core contract: [ADR 0317](../decisions/0317-launcher-data-location-and-migration.md)): choose an empty folder, read the plan (exactly which
 durable files are copied and how many bytes, what is not copied, the free space needed), confirm, and watch the real phases (Check, Copy, Library, Verify, Switch) with **Cancel move** until the final switch. A one-line pointer file `Segarecomp-data-location.json` beside the
 default folder names the active one, absent means the defaults above, and `SEGARECOMP_CACHE_DIR` / `SEGARECOMP_LIBRARY_DIR` always win and refuse a move (the button says why). Durable data (library, settings, covers, saves,
-recordings, mods) is copied, verified and switched atomically; builds and caches are not moved (those games are prepared again), nothing is removed from the previous folder
+recordings, mods) is copied, verified and switched atomically (a data folder with nothing in it yet can be changed too: **Use this folder** copies nothing and switches); builds and caches are not moved (those games are prepared again), nothing is removed from the previous folder
 automatically, and its cleanup is a separate explicit step (*Clean up the previous location*, regenerable data by default, migrated copies unchanged since the move only when you ask). The new location is used from the next start;
 a crash or restart mid-move is recovered at the next start with a notice, and the previous location stays in use until the switch.
 
@@ -244,6 +247,8 @@ On by default, for new and existing installations. **Settings > General > Online
   installed or the catalog is turned off.
 * A game's **Mods** tab lists, after your installed mods, the official mods made for that exact image that you can install (**Available to install**, or **Update available**), each with **Install...**. The list comes from the saved copy; **Refresh catalog** on the same tab fetches a newer one. Superseded and older versions appear only on the catalog page.
 * The whole catalog opens with **Browse catalog** in Settings or **Official catalog...** on a game's Mods tab.
+* An **Add game** review with a Genesis game retrieves the catalog list once per launcher session, even with a saved copy, so the review can offer the game's official mod
+  before it is added (ADR 0352).
 * Without a saved copy, opening a game's Mods tab or the catalog page retrieves the catalog **once per launcher session** (with the same progress, Cancel and error
   messages as **Refresh catalog**). If that fails, the tab and the page say so; nothing retries by itself, and **Refresh / Get catalog** tries again. Otherwise the network
   is used only by **Get / Refresh catalog** and **Download and review**. Being on never downloads, installs, approves, builds or updates a mod by itself.
