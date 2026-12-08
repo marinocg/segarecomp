@@ -1,4 +1,5 @@
 #include "sega_cd.hpp"
+#include "private_file.hpp"
 
 #include "json_lite.hpp"
 #include "launcher_core.hpp"
@@ -501,10 +502,7 @@ bool write_file_atomic(const fs::path &path, const std::vector<std::uint8_t> &by
   fs::create_directories(path.parent_path(), ec);
   const fs::path tmp = fs::path(path).concat(".tmp");
   {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    out.flush();
-    if (!out) { fs::remove(tmp, ec); return false; }
+    if (!launcher::write_private_file(tmp, bytes.data(), bytes.size())) { fs::remove(tmp, ec); return false; }
   }
   fs::rename(tmp, path, ec);
   if (ec) { fs::remove(tmp, ec); return false; }

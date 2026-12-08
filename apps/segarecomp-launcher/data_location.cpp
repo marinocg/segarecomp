@@ -1,4 +1,5 @@
 #include "data_location.hpp"
+#include "private_file.hpp"
 
 #include "json_lite.hpp"
 #include "library_catalog.hpp"
@@ -56,10 +57,7 @@ bool write_text_atomic(const fs::path &file, const std::string &text, std::strin
   fs::create_directories(file.parent_path(), ec);
   const fs::path tmp = fs::path(file).concat(".tmp");
   {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    out.flush();
-    if (!out) { fs::remove(tmp, ec); if (error) *error = "cannot write " + u8(tmp); return false; }
+    if (!launcher::write_private_file(tmp, text.data(), text.size())) { fs::remove(tmp, ec); if (error) *error = "cannot write " + u8(tmp); return false; }
   }
   fs::rename(tmp, file, ec);
   if (ec) { fs::remove(tmp, ec); if (error) *error = "cannot replace " + u8(file) + ": " + ec.message(); return false; }
@@ -1040,9 +1038,7 @@ CatalogCheck check_destination_catalog(const fs::path &dest_root, const fs::path
   struct Cleanup { fs::path p; ~Cleanup() { std::error_code e; fs::remove_all(p, e); } } cleanup{tmp};
   if (ec) { r.why = "cannot examine the new catalog"; return r; }
   {
-    std::ofstream out(tmp / "library.json", std::ios::binary | std::ios::trunc);
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    if (!out.flush()) { r.why = "cannot examine the new catalog"; return r; }
+    if (!launcher::write_private_file(tmp / "library.json", text.data(), text.size())) { r.why = "cannot examine the new catalog"; return r; }
   }
   Catalog catalog(tmp / "library.json");
   if (catalog.load() != CatalogLoad::loaded) { r.why = "the new catalog is not a readable library catalog"; return r; }

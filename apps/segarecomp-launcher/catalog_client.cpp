@@ -1,6 +1,7 @@
 #include "catalog_client.hpp"
 
 #include "json_lite.hpp"
+#include "private_file.hpp"
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/mod.hpp"
 #include "segarecomp/patch.hpp"
@@ -10,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <set>
 #include <system_error>
 
@@ -315,8 +315,12 @@ bool read_file(const fs::path &file, std::size_t limit, std::vector<std::uint8_t
   const std::uintmax_t size = fs::file_size(file, ec);
   if (ec || size > limit) return false;
   bytes.resize(static_cast<std::size_t>(size));
-  std::ifstream in(file, std::ios::binary);
-  return static_cast<bool>(in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())));
+  // Never inherited by a process started meanwhile (SEG-153-T071): on Windows that would keep the file open and block its rename.
+  std::FILE *in = launcher::open_private_file(file, launcher::FileMode::read);
+  if (in == nullptr) return false;
+  const bool ok = std::fread(bytes.data(), 1, bytes.size(), in) == bytes.size();
+  std::fclose(in);
+  return ok;
 }
 
 // A real directory (never a link someone put there).
@@ -583,8 +587,11 @@ Transport curl_transport(fs::path ca_file) {
     argv.push_back("--url");
     argv.push_back(url.c_str());
     argv.push_back(nullptr);
-    std::ofstream file(out, std::ios::binary | std::ios::trunc);
-    if (!file) return Fetch::unavailable;
+    // The partial file must not be inherited by any process started while it is open (this curl, or a build or cover download the
+    // launcher starts meanwhile): on Windows an inherited handle keeps it open and the verified download could not be moved into place (SEG-153-T071).
+    std::FILE *file = launcher::open_private_file(out, launcher::FileMode::write_truncate);
+    if (file == nullptr) return Fetch::unavailable;
+    bool write_ok = true;
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, static_cast<void *>(argv.data()));
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
@@ -609,19 +616,19 @@ Transport curl_transport(fs::path ca_file) {
         total += n;
         if (total > max_bytes) { result = Fetch::too_large; stopped = true; break; }
         progress.received.store(total);
-        if (!file.write(buffer.data(), static_cast<std::streamsize>(n))) { stopped = true; break; }
+        if (std::fwrite(buffer.data(), 1, n, file) != n) { write_ok = false; stopped = true; break; }
       }
       if (stopped || stream == nullptr) SDL_KillProcess(process, true);
       int exit_code = -1;
       SDL_WaitProcess(process, true, &exit_code);
       SDL_DestroyProcess(process);
-      file.flush();
+      if (std::fflush(file) != 0) write_ok = false;
       if (!stopped && stream != nullptr) {
-        if (exit_code == 0 && file) result = Fetch::ok;
+        if (exit_code == 0 && write_ok) result = Fetch::ok;
         else if (exit_code == 63) result = Fetch::too_large;   // curl: --max-filesize exceeded
       }
     }
-    file.close();
+    if (std::fclose(file) != 0 && result == Fetch::ok) result = Fetch::unavailable;
     if (result != Fetch::ok) fs::remove(out, ec);
     return result;
   };

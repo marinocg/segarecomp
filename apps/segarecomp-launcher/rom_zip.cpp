@@ -1,4 +1,5 @@
 #include "rom_zip.hpp"
+#include "private_file.hpp"
 
 #include "segarecomp/sha256.hpp"
 
@@ -155,11 +156,8 @@ ZipRom extract_zip_rom(const fs::path &zip, const fs::path &roms_dir) {
   if (fs::exists(fs::symlink_status(temp, ec)) && !fs::is_regular_file(fs::symlink_status(temp, ec))) fs::remove(temp, ec);  // a stray link: removed, never followed
   bool written = false;
   {
-    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
     const std::size_t amount = g_fail_writes_for_tests ? rom.size() / 2 : rom.size();
-    written = file.write(reinterpret_cast<const char *>(rom.data()), static_cast<std::streamsize>(amount)) && !g_fail_writes_for_tests;
-    file.close();
-    written = written && !file.fail();
+    written = launcher::write_private_file(temp, rom.data(), amount) && !g_fail_writes_for_tests;
   }
   if (!written || file_sha256(temp) != digest) { fs::remove(temp, ec); out.error = "the ROM could not be written to the library folder"; return out; }
   fs::rename(temp, target, ec);

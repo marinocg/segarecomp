@@ -25,7 +25,7 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 
 # The launcher's non-UI core (layout, cache identity, `segarecomp build` orchestration, status reading) is a separate target so its
 # policy/cache-identity contract is unit-testable without a window.
-add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp data_location.cpp catalog_client.cpp)
+add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp data_location.cpp catalog_client.cpp private_file.cpp)
 target_include_directories(segarecomp_launcher_core PUBLIC .)
 target_link_libraries(segarecomp_launcher_core PUBLIC SDL3::SDL3 segarecomp::media segarecomp::luau_host)
 # Linux only: the glibc the generated programs link against (release default 2.35 = the bundled SDL3's baseline; a developer who built SDL3 on a
@@ -104,6 +104,18 @@ add_executable(launcher_catalog_smoke launcher_catalog_smoke.cpp)
 target_link_libraries(launcher_catalog_smoke PRIVATE segarecomp_launcher_core)
 target_compile_features(launcher_catalog_smoke PRIVATE cxx_std_20)
 segarecomp_enable_warnings(launcher_catalog_smoke)
+
+# SEG-153-T071: files the launcher opens are never inherited by a child process (Windows: an inherited handle blocked the rename of a
+# verified catalog download while the Add game flow's cover download ran). The test starts a child of its own through SDL's process API.
+add_executable(launcher_private_file_test launcher_private_file_test.cpp)
+target_link_libraries(launcher_private_file_test PRIVATE segarecomp_launcher_core)
+target_compile_features(launcher_private_file_test PRIVATE cxx_std_20)
+segarecomp_enable_warnings(launcher_private_file_test)
+if(BUILD_TESTING)
+  add_test(NAME launcher_private_file_test COMMAND launcher_private_file_test)
+  set_property(TEST launcher_private_file_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_private_file_test PROPERTY TIMEOUT 120)
+endif()
 
 # SEG-143-T003 (ADR 0332): the official catalog library: strict validation, exact-identity matching, quarantined HTTPS downloads (a local fixture server) and the unchanged approval flow.
 add_executable(launcher_catalog_test launcher_catalog_test.cpp)

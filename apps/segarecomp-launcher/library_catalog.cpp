@@ -1,4 +1,5 @@
 #include "segarecomp/luau_api.hpp"
+#include "private_file.hpp"
 #include "library_catalog.hpp"
 
 #include "json_lite.hpp"
@@ -387,10 +388,7 @@ bool Catalog::save(std::string *error) {
   fs::create_directories(file_.parent_path(), ec);
   const fs::path tmp = fs::path(file_).concat(".tmp");
   {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    out.flush();
-    if (!out) { if (error) *error = "cannot write " + utf8_of(tmp); fs::remove(tmp, ec); return false; }
+    if (!launcher::write_private_file(tmp, text.data(), text.size())) { if (error) *error = "cannot write " + utf8_of(tmp); fs::remove(tmp, ec); return false; }
   }
   if (fs::is_regular_file(file_, ec)) fs::copy_file(file_, fs::path(file_).concat(".bak"), fs::copy_options::overwrite_existing, ec);
   fs::rename(tmp, file_, ec);

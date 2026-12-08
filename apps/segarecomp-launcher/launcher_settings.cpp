@@ -1,4 +1,5 @@
 #include "launcher_settings.hpp"
+#include "private_file.hpp"
 
 #include "json_lite.hpp"
 
@@ -65,10 +66,7 @@ bool save_launcher_settings(const LauncherSettings &s, const fs::path &file) {
   fs::create_directories(file.parent_path(), ec);
   const fs::path tmp = fs::path(file).concat(".tmp");
   {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    out.flush();
-    if (!out) { fs::remove(tmp, ec); return false; }
+    if (!launcher::write_private_file(tmp, text.data(), text.size())) { fs::remove(tmp, ec); return false; }
   }
   fs::rename(tmp, file, ec);
   if (ec) { fs::remove(tmp, ec); return false; }
