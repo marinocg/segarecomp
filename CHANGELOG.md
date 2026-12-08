@@ -3,6 +3,30 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
+## v0.12.0 (2026-12-09)
+
+A **developer-preview** release on top of v0.11.0 (7 merged pull requests since). Experimental consumer build: download the archive for your platform, extract it, open Segarecomp and drop in a ROM you legally own. **No ROMs, BIOS images or game assets are included.** Verify downloads against `SHA256SUMS.txt`. The macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
+
+**Mods run code you install.** Luau scripts and native C11 providers are for **trusted** mods only: neither the script engine nor native code is **a security boundary**. Install only mods you trust.
+
+### New in this release
+* **Official mods in the Add game review** (ADR 0352). When you add a Genesis game that has a compatible official mod, the review offers it before the game is added, ticked by default. **Add & prepare** downloads the mod, shows the ordinary approval sheet and, once you approve it, prepares the modded version. If the mod is unticked, declined or fails to install, the original game is prepared as before. An empty data folder can now be changed without moving data.
+* **Catalog format 3** (ADR 0351). The launcher reads the official catalog's format-3 document. An entry can declare the oldest Segarecomp release it needs (`minimum_product_version`). An entry that needs a newer release is shown as needing an update and is never downloaded. **Data-only mods** (typed ROM edits and small guest-assembly patches, no executable code) are listed and install with no code approval. Earlier releases keep reading the unchanged format-2 document.
+* **The Lion King reaches gameplay.** A computed `JMP`/`JSR` target is now the 24-bit program-bus address the 68000 actually uses (ADR 0349), so The Lion King (USA, Europe, Japan) plays the opening of level 1 on a bounded, scripted, replayed route in Compatibility and Optimized modes. A full playthrough is not claimed. Details are in the [compatibility ledger](docs/product/compatibility-ledger.md).
+
+### Fixes
+* **Windows: an official mod chosen in the Add game review could fail with "The verified download cannot be stored"**, and only the original game was prepared. Files the launcher writes are no longer inherited by the programs it starts, so a download that is still running in the background no longer blocks moving the verified mod into place. The same fix covers the library, settings, installed mods, mod sets, imported ROMs and Sega CD saves.
+
+### Official mods (distributed separately)
+Mods are published through [segarecomp-patches](https://github.com/marinocg/segarecomp-patches) and are not part of this download. **To find a mod that declares a minimum version in the launcher's catalog, you need this release or later.** v0.11.0 reads only the format-2 catalog, which lists none of them.
+
+### Known limitations
+* Manual installation of a mod file does not check its minimum product version. Only the catalog enforces it.
+* Closing the window of a generated Genesis program can make it exit 1, and the launcher then reports "stopped unexpectedly", when the build recorded an unsupported form. This is tracked and is not new in this release.
+* An intermittent macOS launcher failure to start the build tool, seen in CI, is still unexplained.
+* Widescreen presentation is validated per package and per scene with a conservative classification. No physical-controller, real-display or HiDPI validation is claimed.
+* Linux builds need glibc 2.35+. This release does not declare a public beta or general availability.
+
 ## v0.11.0 (2026-12-07)
 
 A **developer-preview** release on top of v0.10.0 (14 merged pull requests since). Experimental consumer build: download the archive for your platform, extract it, open Segarecomp and drop in a ROM you legally own. **No ROMs, BIOS images or game assets are included.** Verify downloads against `SHA256SUMS.txt`; macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
