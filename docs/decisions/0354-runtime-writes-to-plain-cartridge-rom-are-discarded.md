@@ -25,19 +25,24 @@ this repository already discards and counts writes to an ignored area under the 
 
 ## 3. Decision
 
-1. A runtime (computed-address) data write in $000000-$3FFFFF that is not answered by an earlier owner (header-declared SRAM or EEPROM per ADR 0098/0136,
+1. A runtime (computed-address) data or stack write lying wholly in $000000-$3FFFFF that is not answered by an earlier owner (header-declared SRAM or EEPROM per ADR 0098/0136,
    whose own typed stops are unchanged) is **discarded**: no state changes, execution continues.
 2. The earlier checks keep their order and their typed stops: a non-24-bit effective address, an odd word/long address, an unsupported SRAM layout or an
-   invalid SRAM/EEPROM access still stop exactly as before. A failed access remains atomic.
+   invalid SRAM/EEPROM access still stop exactly as before. A long write that straddles the end of the window ($3FFFFE) keeps the fail-closed
+   `rom_write_prohibited` stop. A failed access remains atomic. Exception frames are unaffected (their stack extent is validated against work RAM).
 3. Each discard increments `GenesisRuntime.rom_writes_discarded`, reported as `rom_writes_discarded` in `RUNTIME_NOTES` (printed when it is non-zero). The
    counter is diagnostic only: guest semantics never read it and it is not part of any serialization (save states, rewind).
 4. A runtime read of the cartridge window that reaches the router without an owner is unchanged (`internal_dispatch_inconsistency`); so is an instruction that
-   reads its operand before writing it (for example CLR, which reads first on the MC68000).
+   reads its operand before writing it (for example CLR, which reads first on the MC68000) when that read has no owner. When the address lies in an
+   owned (proven) cartridge-data region (ADR 0006), the read succeeds and the write is now discarded, which is what the hardware does.
 5. Build-time classification is unchanged: a constant absolute operand that stores into the image is still rejected statically (`rom_write_prohibited`,
    frontend/address-space resolution). Widening it is a separate decision if a title needs it.
 
 ## 4. Consequences
 
+- Cartridge hardware the image does not declare (SRAM/EEPROM without a header declaration, J-Cart-style ports, an undeclared lock-on SRAM) is no longer
+  stopped at its first write: the write vanishes, and the first stop, if any, is a later read reported as `internal_dispatch_inconsistency` (or nothing
+  stops when the ROM covers that address). A non-zero `rom_writes_discarded` is the signal to look for undeclared cartridge hardware.
 - The fail-closed signal for a wrong pointer into ROM becomes a counter. A recompiler defect that produced such a pointer would no longer stop the program by
   itself; `RUNTIME_NOTES.rom_writes_discarded` makes it visible in every report.
 - Tests that used a ROM write as their failing write now use the unmapped $800000 window (`genesis_startup_runtime_c4_test` failure-ordering harnesses);

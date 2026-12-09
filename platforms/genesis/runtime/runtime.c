@@ -1702,9 +1702,9 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
        docs/decisions/0006-generic-cartridge-data-region-ownership.md. This
        never reads the original ROM file (only a compiled array the
        generated program itself embeds), never fetches/decodes an
-       instruction, and applies to reads only: every write and every
-       address outside every proven region remains exactly as fail-closed
-       as before this widening. */
+       instruction, and applies to reads only: every address outside every
+       proven region remains exactly as fail-closed as before this widening
+       (writes: see ADR 0354 below -- discarded like the hardware). */
     if (direction == GENESIS_ACCESS_READ) {
       for (region_index = 0U; region_index < runtime->owned_region_count; ++region_index) {
         const GenesisOwnedCartridgeRegion *region = &runtime->owned_regions[region_index];
@@ -1729,14 +1729,17 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
     }
     /* SEG-153-T074 (ADR 0354): the cartridge window has no write path outside the owners above (SRAM/EEPROM extent,
        answered before this point); a MC68000 data write there is ignored by the hardware. A runtime (computed-address)
-       write is therefore discarded and counted, with no effect on any guest-visible state. The width/alignment/24-bit
-       checks above still precede it, so an odd word/long write keeps its typed stop. */
-    if (direction == GENESIS_ACCESS_WRITE) {
+       write (data or stack) is therefore discarded and counted, with no effect on any guest-visible state. The
+       width/alignment/24-bit checks above still precede it, so an odd word/long write keeps its typed stop; a write that
+       straddles the end of the window ($400000) keeps the fail-closed ROM-write stop. */
+    if (direction == GENESIS_ACCESS_WRITE && byte_count <= UINT32_C(0x00400000) - address) {
       ++runtime->rom_writes_discarded;
       return GENESIS_ACCESS_OK;
     }
-    *stop_out = genesis_access_stop(GENESIS_STOP_INTERNAL_DISPATCH_INCONSISTENCY,
-                                    GENESIS_DIAG_INTERNAL_DISPATCH_INCONSISTENCY);
+    *stop_out = genesis_access_stop(direction == GENESIS_ACCESS_WRITE ? GENESIS_STOP_UNSUPPORTED_MEMORY_REGION
+                                                                       : GENESIS_STOP_INTERNAL_DISPATCH_INCONSISTENCY,
+                                    direction == GENESIS_ACCESS_WRITE ? GENESIS_DIAG_ROM_WRITE_PROHIBITED
+                                                                     : GENESIS_DIAG_INTERNAL_DISPATCH_INCONSISTENCY);
     return GENESIS_ACCESS_FAIL;
   }
   if (address == SEGARECOMP_GENESIS_MAPPER_SRAM_CONTROL_REGISTER && runtime->cartridge_sram != 0 &&
