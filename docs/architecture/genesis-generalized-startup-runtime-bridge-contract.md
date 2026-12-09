@@ -991,6 +991,8 @@ fail-closed, unchanged:
   (SEG-153-T074):** a runtime write wholly inside $000000-$3FFFFF that no SRAM/EEPROM owner answers is
   discarded and counted (`RUNTIME_NOTES.rom_writes_discarded`), as the hardware ignores it; a write that
   straddles $400000 keeps `GENESIS_DIAG_ROM_WRITE_PROHIBITED`; build-time classification is unchanged.
+  `SEGARECOMP_GENESIS_ROM_WRITES=strict` (or `genesis_runtime_set_rom_write_strict`) restores the fail-closed
+  result above for diagnosis (ADR 0354 §3.5).
 
 Every routed access is width/direction/address-checked before mutation; a `GENESIS_ACCESS_FAIL` result
 mutates nothing and populates `*stop_out` per §2/§2.1/§5.
