@@ -1734,8 +1734,8 @@ void genesis_runtime_stage_pad2(GenesisRuntime *runtime, uint8_t mask);
  * profile is accepted and executes: it only changes the version-register value the guest reads (0xE0); the machine still runs
  * the 60 Hz NTSC schedule (50 Hz timing is not implemented), see segarecomp_genesis_region_runtime_hz / _hardware_hz. */
 int genesis_runtime_set_region(GenesisRuntime *runtime, unsigned profile);
-/* SEG-055: applies the run configuration the runner owns (the console region from SEGARECOMP_GENESIS_REGION unless the host set one,
-   SEGARECOMP_GENESIS_HINT and SEGARECOMP_GENESIS_ROM_WRITES) exactly once before the first guest step, and refuses a non-selectable (unknown) region. Returns 0, or 1 with
+/* SEG-055: applies the run configuration the runner owns (the console region from SEGARECOMP_GENESIS_REGION,
+   SEGARECOMP_GENESIS_HINT and SEGARECOMP_GENESIS_ROM_WRITES; none of the three is read when the host already set the region) exactly once before the first guest step, and refuses a non-selectable (unknown) region. Returns 0, or 1 with
    `*refusal` set to the typed stop. Every program that steps the runtime without genesis_runtime_run (the build-time materialization
    pass) calls it so that it observes the same console the product will run. */
 int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfer *refusal);

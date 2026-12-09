@@ -39,7 +39,11 @@ this repository already discards and counts writes to an ignored area under the 
    `genesis_runtime_set_rom_write_strict`), chosen once before the first guest step like `SEGARECOMP_GENESIS_HINT=strict`, restores the
    pre-ADR-0354 behaviour: every such write stops fail-closed with `unsupported_memory_region` / `rom_write_prohibited` and its usual
    stop provenance (the instruction that made the write, in the private full report). Unset or any other value is the default hardware
-   behaviour. The policy is a run configuration: it changes no generated code and is never serialized. Use it when a run reports a
+   behaviour. The policy is a run configuration: it changes no emitted code and is never serialized. Like `SEGARECOMP_GENESIS_HINT`, the
+   variable is read in `genesis_runtime_configure_run` together with the region, so (a) it is not read when a host already chose the region
+   through `genesis_runtime_set_region` (no production host does), (b) when set it overrides a host's earlier non-strict choice, and (c) it is
+   inherited by the build-time materialization pass of `segarecomp build`, whose observation then stops at such a write: export it only for a
+   diagnostic run, not around a build. Use it when a run reports a
    non-zero `rom_writes_discarded` and the cause must be found: an original-program write (as in The Lion King), a recompiler defect
    producing a wrong pointer, or undeclared cartridge hardware.
 6. Build-time classification is unchanged: a constant absolute operand that stores into the image is still rejected statically (`rom_write_prohibited`,
