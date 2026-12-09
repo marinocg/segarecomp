@@ -70,11 +70,13 @@ def main() -> int:
         sanitized, full, source = run(driver, binary, compiler, composite, root, work, "attached", True)
         assert full["runtime"]["d"][0] == "0x41544348", full["runtime"]["d"]  # "ATCH"
         assert "cartridge_empty_upper_slot" not in source
-        # Negative: a write into the empty slot is not a device: it fails closed (the slot is read-only).
+        # A write into the empty slot is not a device: the cartridge window ignores it like the hardware (ADR 0354), and the
+        # slot still reads the documented empty value afterwards (the slot is read-only).
         writer = work / "writer.bin"
-        writer.write_bytes(image(0x200000, LEA_A1(SLOT + 0x100) + MOVE_L_D0_TO_A1 + RESET))
+        writer.write_bytes(image(0x200000, LEA_A1(SLOT + 0x100) + MOVE_L_D0_TO_A1 + MOVE_L_A1_POSTINC_D0 + RESET))
         sanitized, full, source = run(driver, binary, compiler, writer, root, work, "write", True)
-        assert sanitized["stop_class"] == "unsupported_memory_region", sanitized
+        assert sanitized["stop_class"] == "unsupported_cpu_form", sanitized  # the trailing RESET
+        assert full["runtime"]["d"][0] == "0xffffffff", full["runtime"]["d"]
         # Negative: the declaration needs a 2 MiB base (optionally + a 2 MiB attached cartridge).
         odd = work / "odd.bin"
         odd.write_bytes(image(0x100000, read_slot))
