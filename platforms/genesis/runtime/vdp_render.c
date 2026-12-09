@@ -1563,8 +1563,10 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   /* ADR 0353: a TOP band is the run of rows from the first one on which the window plane owns every column (a full-width status bar at the top, drawn over Plane B). The window is fixed to the screen, so
    * when the picture is placed asymmetrically the band is recomposed below: its window pixels at the centre of the planned total (the column a centred picture would have), Plane B and the sprites at the
    * placement, so the HUD never moves with the camera while the scenery behind it stays continuous with the rows below. A centred picture needs nothing (its native rows already are that). A window that
-   * covers the whole picture is not a band. */
-  if (placement_shift != 0) {
+   * covers the whole picture is not a band. A frame whose provider can submit virtual sprites keeps the band at the placement: the compositor draws those over the native picture at the
+   * placement, which a centred window would contradict on the band rows. */
+  if (placement_shift != 0 && !(target->vsprite_set != NULL && (target->compat_components & GENESIS_COMPAT_SPRITES) != 0U && (target->compat_caps & GENESIS_CAP_OVERLAY_RGBA) != 0U &&
+                                (compat_accepted & GENESIS_COMPAT_HUD) != 0U && target->overlay_rgba != NULL)) {
     while (top_rows < height) {
       const GenesisRasterLine *tl = &raster->lines[geometry.im2 ? top_rows / 2U : top_rows];
       unsigned x;
@@ -1576,6 +1578,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
     if (top_rows + hud_rows > height) top_rows = 0U;
   }
   for (unsigned row = 0U; row < height; ++row) {
+    GenesisVdpCandidatePixel band_b[GENESIS_EXT_MAX_WIDTH];   /* ADR 0353: this band row's Plane B candidates beside the picture, as answered below (a provider's word or the generic sample) */
     const int hud_row = row >= height - hud_rows;
     const unsigned field_line = geometry.im2 ? row / 2U : row;
     const GenesisRasterLine *line = &raster->lines[field_line];
@@ -1650,6 +1653,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
             b = genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, gb, row);
           }
         }
+        if (row < top_rows) band_b[left ? i : (size_t)left_cols + width + i] = b;
         {
           const GenesisVdpCandidatePixel *spr = sprites ? &sprite_row[left ? i : (size_t)left_cols + width + i] : &none;
           uint8_t winner_class = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
@@ -1695,7 +1699,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
         } else {
           const unsigned gb = plane_b.per_column ? (x < 0 ? 0U : (x >= (int64_t)width ? (groups != 0U ? groups - 1U : 0U) : (unsigned)(x / 16))) : 0U;
           a = windowed ? genesis_vdp_fetch_cell_pixel(&ctx, genesis_vdp_window_entry(&ctx, line->registers, (unsigned)wx, row), (unsigned)wx % GENESIS_VDP_TILE_WIDTH, row % geometry.cell_height) : none;
-          b = genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, gb, row);
+          b = inside ? genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, gb, row) : band_b[X];   /* beside the picture: the word the provider answered for this cell, never a second generic sample */
           spr = (inside || sprites) ? &band_sprites[X] : &none;   /* beside the picture only when the sprite level is produced */
           index = genesis_vdp_select_pixel(&a, &b, spr, backdrop, ste, &winner_class);
         }

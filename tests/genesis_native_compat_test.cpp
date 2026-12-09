@@ -9,6 +9,7 @@
 #include "runtime.h"
 #include "segarecomp/patch.hpp"
 #include "vdp_render.h"
+#include "virtual_sprite.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -339,6 +340,52 @@ void top_window_band() {
       }
     std::snprintf(what, sizeof what, "top band %d/%d: window at the centre, scenery and sprites at the placement, every other row the placed crop", left, 78 - left);
     checkf(bad == 0 && window_px > 0, what, (long)bad);
+  }
+  {   // a provider's own Plane B words beside the picture survive the recomposition: the band rows are those of the same frame without its window (same provider words, same placement),
+      // with the centred window's opaque tiles laid over them. The provider answers every cell with a solid word (tile 5, low priority), which the generic sample never gives.
+    for (int left : {0, 20, 78}) {
+      GenesisFrameExtension wx{}; attach(wx);
+      g_mock = Mock{}; g_mock.vram = with.vram.data(); g_mock.placement = left;
+      const Out o = produce(with, wx, kSide);
+      GenesisFrameExtension nx{}; attach(nx);
+      g_mock = Mock{}; g_mock.vram = without.vram.data(); g_mock.placement = left;
+      const Out r = produce(without, nx, kSide);
+      char what[160];
+      std::snprintf(what, sizeof what, "top band %d with provider words: both produced and placed, the band reported", left);
+      check(o.rc == 0 && r.rc == 0 && o.res.shift == left - (int)kSide && o.res.top_band_rows == kBand && r.res.top_band_rows == 0, what);
+      if (o.rc != 0 || r.rc != 0) continue;
+      unsigned bad = 0, beside = 0;
+      for (unsigned r0 = 0; r0 < kBand; ++r0)
+        for (unsigned X = 0; X < W + 2 * kSide; ++X) {
+          uint8_t want[3];
+          std::memcpy(want, &r.surface[(size_t)r0 * r.res.pitch + (size_t)X * 3], 3);
+          const int wx0 = (int)X - (int)kSide;
+          if (wx0 >= 0 && wx0 < (int)W && ((unsigned)wx0 / 8 + r0 / 8) % 3 == 0) {
+            const unsigned cx = (unsigned)wx0 / 8;
+            genesis_native_compat_host()->cram_rgb(with.raster->lines[r0].cram, (1u + cx % 2u) * 16u + (cx % 2u ? 11u : 9u), want);
+          } else if (wx0 >= 0 && wx0 < (int)W && (X < (unsigned)left || X >= (unsigned)left + W)) {
+            ++beside;
+          }
+          if (std::memcmp(want, &o.surface[(size_t)r0 * o.res.pitch + (size_t)X * 3], 3) != 0) {
+            if (bad == 0) std::printf("  top band %d words: first mismatch row %u column %u\n", left, r0, X);
+            ++bad;
+          }
+        }
+      std::snprintf(what, sizeof what, "top band %d with provider words: the provider's Plane B words are kept beside the picture under the centred window", left);
+      checkf(bad == 0 && (left == (int)kSide || beside > 0), what, (long)bad);
+    }
+  }
+  {   // a provider that can submit virtual sprites keeps the band at the placement (the compositor draws them over the native picture there): nothing is recomposed
+    static GenesisVirtualSpriteSet set;
+    GenesisFrameExtension ext{}; attach(ext);
+    ext.compat_components |= GENESIS_COMPAT_SPRITES; ext.vsprite_set = &set;
+    g_mock = Mock{}; g_mock.vram = with.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD | GENESIS_COMPAT_SPRITES; g_mock.placement = 0;
+    const Out o = produce(with, ext, kSide);
+    GenesisFrameExtension px{}; attach(px);
+    g_mock = Mock{}; g_mock.vram = with.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD; g_mock.placement = 0;
+    const Out band = produce(with, px, kSide);
+    check(o.rc == 0 && o.res.shift == -(int)kSide && o.res.top_band_rows == 0 && band.res.top_band_rows == kBand,
+          "top band with a virtual-sprite provider: placed, not recomposed (the same frame without that path is)");
   }
   {   // centred: nothing is recomposed, the band is not reported and the surface is the plain production
     GenesisFrameExtension ext{}; attach(ext);
