@@ -1033,6 +1033,10 @@ typedef struct GenesisRuntime {
      Results never depend on the cadence: every interaction with Z80-domain state synchronizes first (contract section 10). */
   uint64_t z80_synced_ticks;
   uint32_t z80_sync_quantum;
+  /* SEG-153-T074 (ADR 0354): runtime data writes that landed in plain cartridge ROM and were discarded, as the hardware
+     ignores them. Diagnostic only (reported in RUNTIME_NOTES); never part of any serialization and never read by guest
+     semantics. */
+  uint64_t rom_writes_discarded;
 } GenesisRuntime;
 
 /* SEG-026-T001: optional, measurement-only, host-owned complete execution-PC coverage.
