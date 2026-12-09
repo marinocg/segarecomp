@@ -212,10 +212,10 @@ int main(void) {
     assert(runtime.a[2] == 0x1008 && runtime.sr == 0x2714 && runtime.rom_writes_discarded == 1U);
     DEFAULT_ROM(0x0F12, 0x2700); runtime.a[3] = 0x1004;  /* CLR.L (A3)+ */
     step(&runtime, 0x0F14, 20);
-    assert(runtime.a[3] == 0x1008 && runtime.sr == 0x2704 && runtime.rom_writes_discarded >= 1U);
+    assert(runtime.a[3] == 0x1008 && runtime.sr == 0x2704 && runtime.rom_writes_discarded == 1U);
     DEFAULT_ROM(0x0F14, 0x2700); runtime.a[4] = 0x0FF8;  /* CLR.L (16,A4) */
     step(&runtime, 0x0F18, 24);
-    assert(runtime.a[4] == 0x0FF8 && runtime.sr == 0x2704 && runtime.rom_writes_discarded >= 1U);
+    assert(runtime.a[4] == 0x0FF8 && runtime.sr == 0x2704 && runtime.rom_writes_discarded == 1U);
     DEFAULT_ROM(0x0F1A, 0x2700); runtime.a[7] = 0x100E;  /* CLR.B (A7)+: byte step two */
     step_to_end(&runtime, 0x0F1C, 12);
     assert(runtime.a[7] == 0x1010 && runtime.sr == 0x2704 && runtime.rom_writes_discarded == 1U);
