@@ -57,7 +57,7 @@ A5 completely unchanged, and either a forced routed-READ or a forced routed-
 WRITE failure leaves every architectural register/work RAM/SR/PC untouched.
 """
 
-# SEG-153-T074 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# SEG-153-T079 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
 # policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
 # is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
@@ -142,6 +142,21 @@ int main(void) {
   assert(runtime.a[5] == UINT32_C(0x00000000));
   assert(runtime.sr == UINT16_C(0x0000));
   assert(runtime.pc == UINT32_C(0x00000C18));
+
+  /* ADR 0354 default policy: the same store into the cartridge window is discarded and counted, and the instruction retires exactly
+     like its work-RAM form (next PC, CCR, registers, cycles); work RAM is untouched. */
+  {
+    GenesisRuntime ram = (GenesisRuntime){.rom_write_strict = 1U};
+    ram.pc = UINT32_C(0x00000C18); ram.a[5] = UINT32_C(0x00FF0010); ram.d[0] = UINT32_C(0x000000CD);
+    assert(genesis_bridge_dispatch(&ram).kind == GENESIS_CONTINUE_AT_PC);
+    runtime = (GenesisRuntime){0};
+    runtime.pc = UINT32_C(0x00000C18); runtime.a[5] = UINT32_C(0x00000000); runtime.d[0] = UINT32_C(0x000000CD);
+    transfer = genesis_bridge_dispatch(&runtime);
+    assert(transfer.kind == GENESIS_CONTINUE_AT_PC && transfer.next_pc == UINT32_C(0x00000C1C) && runtime.pc == ram.pc);
+    assert(runtime.sr == UINT16_C(0x0008) && runtime.d[0] == UINT32_C(0x000000CD) && runtime.a[5] == UINT32_C(0x00000000));
+    assert(runtime.scheduler.master_ticks == ram.scheduler.master_ticks && runtime.rom_writes_discarded == 1U);
+    for (unsigned i = 0U; i < sizeof(runtime.work_ram); ++i) assert(runtime.work_ram[i] == 0U);
+  }
 
   /* Third-iteration read-only admission: BTST #0,(A5). Success: A5 points
      into work RAM whose bit 0 is clear, so Z is set; BTST never mutates any

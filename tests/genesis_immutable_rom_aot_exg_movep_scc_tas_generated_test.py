@@ -8,7 +8,7 @@ MOVEP byte striding and preserved odd bytes, the Scc byte value for a true and a
 upper register bits, the A7 byte step of two, TAS N/Z/V/C and bit 7, published retirement cycles (Scc Dn 4 false / 6 true)
 and routed-stop atomicity.
 """
-# SEG-153-T074 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# SEG-153-T079 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
 # policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
 # is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib

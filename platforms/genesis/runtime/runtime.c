@@ -1646,7 +1646,10 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
   if (address < UINT32_C(0x00400000)) {
     /* ADR 0098: the header-declared cartridge SRAM extent overlays the ROM; the SRAM owner answers every access that touches
        it, in both directions, before the immutable-ROM paths below. Everything outside the extent is unchanged. */
-    if (runtime->cartridge_sram != 0 && address >= SEGARECOMP_GENESIS_CARTRIDGE_SRAM_WINDOW_BEGIN) {
+    /* ADR 0354: the guard admits every access that OVERLAPS the window (a word/long starting below $200000 can reach the
+       extent); the width-aware classifier decides whether it touches the declared extent. */
+    if (runtime->cartridge_sram != 0 &&
+        (uint64_t)address + byte_count > (uint64_t)SEGARECOMP_GENESIS_CARTRIDGE_SRAM_WINDOW_BEGIN) {
       const GenesisCartridgeSramConfig *sram = runtime->cartridge_sram;
       const int sram_class = segarecomp_genesis_cartridge_sram_classify(sram->start, sram->end, sram->lane_odd, address,
                                                                         byte_count);
@@ -1727,7 +1730,7 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
         return GENESIS_ACCESS_OK;
       }
     }
-    /* SEG-153-T074 (ADR 0354): the cartridge window has no write path outside the owners above (SRAM/EEPROM extent,
+    /* SEG-153-T079 (ADR 0354): the cartridge window has no write path outside the owners above (SRAM/EEPROM extent,
        answered before this point); a MC68000 data write there is ignored by the hardware. A runtime (computed-address)
        write (data or stack) is therefore discarded and counted, with no effect on any guest-visible state. The
        width/alignment/24-bit checks above still precede it, so an odd word/long write keeps its typed stop; a write that
@@ -3590,6 +3593,14 @@ int genesis_runtime_set_region(GenesisRuntime *runtime, unsigned profile) {
 }
 
 int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfer *refusal) {
+  /* ADR 0354: the strict cartridge-ROM write policy (diagnosis/qualification) is read once per run, independently of how the
+     region was chosen, so a host region selection never disables it. `strict` only ever enables the policy (unset or any other
+     value leaves the default or the host's own genesis_runtime_set_rom_write_strict choice). */
+  if (!runtime->rom_write_policy_configured) {
+    const char *rom_write_policy = getenv("SEGARECOMP_GENESIS_ROM_WRITES");
+    if (rom_write_policy != 0 && genesis_region_name_equals(rom_write_policy, "strict")) runtime->rom_write_strict = 1U;
+    runtime->rom_write_policy_configured = 1U;
+  }
   /* SEG-055: the console region is chosen exactly once, before the first guest step -- by the host through
      genesis_runtime_set_region, else from SEGARECOMP_GENESIS_REGION (unset/empty/"auto" == the default USA NTSC console)
      -- and is then fixed for the whole run. An unrecognized name (or a non-selectable profile) is refused. The PAL profile is
@@ -3598,10 +3609,7 @@ int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfe
   if (!runtime->region_configured) {
     const char *name = getenv("SEGARECOMP_GENESIS_REGION");
     const char *hint_policy = getenv("SEGARECOMP_GENESIS_HINT");
-    const char *rom_write_policy = getenv("SEGARECOMP_GENESIS_ROM_WRITES");
     if (hint_policy != 0 && genesis_region_name_equals(hint_policy, "strict")) runtime->raster.hint_strict = 1U;
-    /* ADR 0354: the strict cartridge-ROM write policy (diagnosis/qualification); unset or any other value keeps the default. */
-    if (rom_write_policy != 0 && genesis_region_name_equals(rom_write_policy, "strict")) runtime->rom_write_strict = 1U;
     unsigned profile = (unsigned)SEGARECOMP_GENESIS_REGION_USA_NTSC;
     runtime->region_configured = 1U;
     if (name != 0 && name[0] != '\0' && genesis_region_name_equals(name, "auto") == 0) {

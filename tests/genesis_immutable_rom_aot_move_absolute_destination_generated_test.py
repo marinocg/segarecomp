@@ -29,7 +29,7 @@ uses for the write_move family, that:
     aliasing hazard to prove excluded here.
 """
 
-# SEG-153-T074 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# SEG-153-T079 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
 # policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
 # is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib

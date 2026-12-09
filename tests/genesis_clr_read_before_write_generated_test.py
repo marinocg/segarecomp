@@ -17,7 +17,7 @@ CLR touching no device, published retirement cycles, and failure ordering agains
   * write failure after a successful read: an owned read-only cartridge region -- the stop is the WRITE, no An commit,
     PC/CCR unchanged, region intact.
 """
-# SEG-153-T074 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# SEG-153-T079 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
 # policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
 # is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
@@ -195,6 +195,32 @@ int main(void) {
     WITH_ROM(0x0F1A, 0x2708); runtime.a[7] = 0x100E;  /* CLR.B (A7)+ */
     expect_stop(&runtime, GENESIS_ACCESS_WRITE, 0x100EU);
     assert(runtime.pc == 0x0F1A && runtime.a[7] == 0x100E && runtime.sr == 0x2708);
+    /* ADR 0354 default policy: the same instructions on the same owned ROM retire exactly like their work-RAM forms above
+       (next PC, cycles, CCR, one auto-update commit, A7 byte step two), the write is discarded and counted, the ROM is intact. */
+#define DEFAULT_ROM(pc_, sr_) WITH_ROM(pc_, sr_); runtime.rom_write_strict = 0U
+    DEFAULT_ROM(0x0F0A, 0x271B); runtime.a[0] = 0x1004;  /* CLR.B (A0)+ */
+    step(&runtime, 0x0F0C, 12);
+    assert(runtime.a[0] == 0x1005 && runtime.sr == 0x2714 && runtime.rom_writes_discarded == 1U);
+    DEFAULT_ROM(0x0F0C, 0x2708); runtime.a[7] = 0x1006;  /* CLR.B -(A7): byte step two */
+    step(&runtime, 0x0F0E, 14);
+    assert(runtime.a[7] == 0x1004 && runtime.sr == 0x2704 && runtime.rom_writes_discarded == 1U);
+    DEFAULT_ROM(0x0F0E, 0x2700); runtime.a[1] = 0x1008;  /* CLR.W (A1) */
+    step(&runtime, 0x0F10, 12);
+    assert(runtime.a[1] == 0x1008 && runtime.sr == 0x2704 && runtime.rom_writes_discarded == 1U);
+    DEFAULT_ROM(0x0F10, 0x271F); runtime.a[2] = 0x100A;  /* CLR.W -(A2) */
+    step(&runtime, 0x0F12, 14);
+    assert(runtime.a[2] == 0x1008 && runtime.sr == 0x2714 && runtime.rom_writes_discarded == 1U);
+    DEFAULT_ROM(0x0F12, 0x2700); runtime.a[3] = 0x1004;  /* CLR.L (A3)+ */
+    step(&runtime, 0x0F14, 20);
+    assert(runtime.a[3] == 0x1008 && runtime.sr == 0x2704 && runtime.rom_writes_discarded >= 1U);
+    DEFAULT_ROM(0x0F14, 0x2700); runtime.a[4] = 0x0FF8;  /* CLR.L (16,A4) */
+    step(&runtime, 0x0F18, 24);
+    assert(runtime.a[4] == 0x0FF8 && runtime.sr == 0x2704 && runtime.rom_writes_discarded >= 1U);
+    DEFAULT_ROM(0x0F1A, 0x2700); runtime.a[7] = 0x100E;  /* CLR.B (A7)+: byte step two */
+    step_to_end(&runtime, 0x0F1C, 12);
+    assert(runtime.a[7] == 0x1010 && runtime.sr == 0x2704 && runtime.rom_writes_discarded == 1U);
+    for (unsigned i = 0; i < sizeof runtime.work_ram; ++i) assert(runtime.work_ram[i] == 0x5A);
+#undef DEFAULT_ROM
 #undef WITH_ROM
     for (unsigned i = 0; i < 16U; ++i) assert(rom_bytes[i] == (uint8_t)(0x10U + i));
   }

@@ -27,7 +27,7 @@ int main(void) {
   assert(stop.diagnostic_category == GENESIS_DIAG_EFFECTIVE_ADDRESS_NOT_24BIT && memcmp(&runtime, &before, sizeof(runtime)) == 0 && value == UINT32_C(0xFFFFFFFF));
   assert(genesis_route_access(&runtime, UINT32_C(0x00FF0001), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL);
   assert(stop.diagnostic_category == GENESIS_DIAG_ODD_EFFECTIVE_ADDRESS && memcmp(&runtime, &before, sizeof(runtime)) == 0 && value == UINT32_C(0xFFFFFFFF));
-  /* SEG-153-T074 (ADR 0354): a runtime write to plain cartridge ROM is discarded like the hardware: only the diagnostic counter
+  /* SEG-153-T079 (ADR 0354): a runtime write to plain cartridge ROM is discarded like the hardware: only the diagnostic counter
      changes; an odd word write there keeps its typed alignment stop. */
   assert(genesis_route_access(&runtime, UINT32_C(0x00000000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
   assert(runtime.rom_writes_discarded == 1U && value == UINT32_C(0xFFFFFFFF));
@@ -430,7 +430,7 @@ int main(void) {
 
   /* Failure-ordering: A0 points into the unmapped $800000 window, so the
      routed BYTE access fails before the deferred commit is ever reached
-     (SEG-153-T074: a cartridge-ROM write is discarded like the hardware, so
+     (SEG-153-T079: a cartridge-ROM write is discarded like the hardware, so
      the failing region is an unmapped one). A0 and SR must both remain
      completely unmodified -- no partial decrement, no partial CCR update. */
   memset(&runtime, 0, sizeof(runtime));
@@ -471,7 +471,7 @@ int main(void) {
 
   /* Failure-ordering: A0 points into the unmapped $800000 window; the routed
      WORD access fails before the deferred commit, so A0 and SR are both
-     untouched (SEG-153-T074: no longer the ROM window, whose writes are
+     untouched (SEG-153-T079: no longer the ROM window, whose writes are
      discarded like the hardware). */
   memset(&runtime, 0, sizeof(runtime));
   runtime.pc = UINT32_C(0x00000B00);
@@ -516,7 +516,7 @@ int main(void) {
 
   /* Failure-ordering: A7-4 lands in the unmapped $800000 window, so the
      routed LONG write fails before the deferred A7 commit is ever reached
-     (SEG-153-T074: a cartridge-ROM write is now discarded like the hardware,
+     (SEG-153-T079: a cartridge-ROM write is now discarded like the hardware,
      so the failing region is an unmapped one). A7, A0, and PC must all
      remain completely unmodified, and no byte of work_ram is touched. */
   memset(&runtime, 0, sizeof(runtime));

@@ -1,6 +1,6 @@
 # ADR 0354: Runtime writes to plain cartridge ROM are discarded, as on the hardware
 
-- Status: Accepted (SEG-153-T074). Amends the runtime half of the `rom_write_prohibited` rule (genesis-generalized-startup-runtime-bridge contract,
+- Status: Accepted (SEG-153-T079). Amends the runtime half of the `rom_write_prohibited` rule (genesis-generalized-startup-runtime-bridge contract,
   diagnostic 26) and the "a write there is the ordinary ROM-write stop" sentences of ADR 0098 (hidden SRAM extent, cartridges without a supported SRAM
   descriptor). Build-time classification of constant absolute operands is unchanged.
 - Operator decision: hardware behaviour is the reference ("if that's the behaviour of a real Genesis then that's ok").
@@ -26,7 +26,9 @@ this repository already discards and counts writes to an ignored area under the 
 ## 3. Decision
 
 1. A runtime (computed-address) data or stack write lying wholly in $000000-$3FFFFF that is not answered by an earlier owner (header-declared SRAM or EEPROM per ADR 0098/0136,
-   whose own typed stops are unchanged) is **discarded**: no state changes, execution continues.
+   whose own typed stops are unchanged) is **discarded**: no state changes, execution continues. A declared owner answers every access that
+   overlaps its extent, including a word or long that starts below $200000 (the width-aware ADR 0098 classifier decides), so such an access
+   keeps its typed device stop and is never discarded as a ROM write.
 2. The earlier checks keep their order and their typed stops: a non-24-bit effective address, an odd word/long address, an unsupported SRAM layout or an
    invalid SRAM/EEPROM access still stop exactly as before. A long write that straddles the end of the window ($3FFFFE) keeps the fail-closed
    `rom_write_prohibited` stop. A failed access remains atomic. Exception frames are unaffected (their stack extent is validated against work RAM).
@@ -39,9 +41,10 @@ this repository already discards and counts writes to an ignored area under the 
    `genesis_runtime_set_rom_write_strict`), chosen once before the first guest step like `SEGARECOMP_GENESIS_HINT=strict`, restores the
    pre-ADR-0354 behaviour: every such write stops fail-closed with `unsupported_memory_region` / `rom_write_prohibited` and its usual
    stop provenance (the instruction that made the write, in the private full report). Unset or any other value is the default hardware
-   behaviour. The policy is a run configuration: it changes no emitted code and is never serialized. Like `SEGARECOMP_GENESIS_HINT`, the
-   variable is read in `genesis_runtime_configure_run` together with the region, so (a) it is not read when a host already chose the region
-   through `genesis_runtime_set_region` (no production host does), (b) when set it overrides a host's earlier non-strict choice, and (c) it is
+   behaviour. The policy is a run configuration: it changes no emitted code and is never serialized. The variable is read once per run
+   by `genesis_runtime_configure_run` under its own marker (`rom_write_policy_configured`, never serialized), independently of the region, so
+   an explicit host region selection never disables it; `strict` only enables the policy (it overrides a host's earlier non-strict choice, and
+   any other value leaves the host's choice or the default). A state restored within the run keeps the live policy. The variable is also
    inherited by the build-time materialization pass of `segarecomp build`, whose observation then stops at such a write: export it only for a
    diagnostic run, not around a build. Use it when a run reports a
    non-zero `rom_writes_discarded` and the cause must be found: an original-program write (as in The Lion King), a recompiler defect
