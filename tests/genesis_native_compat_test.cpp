@@ -414,6 +414,7 @@ void top_window_band_oracle() {
   {   // the bounded fallback for a provider that can submit virtual sprites: nothing is recomposed, so at every placement the band rows are the window at its NATIVE position over the placed
       // scenery, exactly the window-as-Plane-A scene with Plane A unscrolled (left = side) at the same placement; the winner classes the compositor reads describe that same composition
     static GenesisVirtualSpriteSet set;
+    for (unsigned accept : {GENESIS_COMPAT_HUD | GENESIS_COMPAT_SPRITES, GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_SPRITES})   // per provider, not per frame: a frame without the HUD component keeps the same layout
     for (int left : {0, 20, 38, 40, 78}) {
       const size_t cap = (size_t)(320 + 2 * kBandSide) * 224;
       std::vector<uint8_t> c_v(cap, 0xEE), c_r(cap, 0xEE);
@@ -422,13 +423,13 @@ void top_window_band_oracle() {
       band_scene(ref_sc, plain, false, (int)kBandSide);
       GenesisFrameExtension ext{}; attach(ext); ext.classes = c_v.data(); ext.classes_capacity = cap;
       ext.compat_components |= GENESIS_COMPAT_SPRITES; ext.vsprite_set = &set;
-      g_mock = Mock{}; g_mock.vram = sc.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD | GENESIS_COMPAT_SPRITES; g_mock.placement = left;
+      g_mock = Mock{}; g_mock.vram = sc.vram.data(); g_mock.accept = accept; g_mock.placement = left;
       const Out o = produce(sc, ext, kBandSide);
       GenesisFrameExtension rx{}; attach(rx); rx.classes = c_r.data(); rx.classes_capacity = cap;
-      g_mock = Mock{}; g_mock.vram = ref_sc.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD; g_mock.placement = left;
+      g_mock = Mock{}; g_mock.vram = ref_sc.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD | (accept & GENESIS_COMPAT_SCENERY); g_mock.placement = left;
       const Out r = produce(ref_sc, rx, kBandSide);
       char what[200];
-      std::snprintf(what, sizeof what, "band oracle, virtual-sprite provider %d/%d: no band; the window at its native position over the placed scenery, pixels and classes", left, 78 - left);
+      std::snprintf(what, sizeof what, "band oracle, virtual-sprite provider %d/%d, accepted %#x: no band; the window at its native position over the placed scenery, pixels and classes", left, 78 - left, accept);
       check(o.rc == 0 && r.rc == 0 && o.res.shift == left - (int)kBandSide && o.res.top_band_rows == 0 && r.res.top_band_rows == 0 && o.surface == r.surface && c_v == c_r &&
                 o.res.sprite_pixels == r.res.sprite_pixels, what);
     }

@@ -1563,9 +1563,10 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   /* ADR 0353: a TOP band is the run of rows from the first one on which the window plane owns every column. This is a geometric policy (the window's content is never inspected): the window is fixed
    * to the screen, so when the picture is placed asymmetrically the band is recomposed below with its window pixels at the centre of the planned total (the column a centred picture would have) and
    * Plane B and the sprites at the placement. A centred picture needs nothing (its native rows already are that). A window that covers the whole picture is not a band. Bounded fallback (rule 5): a
-   * frame whose provider can submit virtual sprites keeps the window at the placement, because the compositor draws them over the native picture and its classes, window included. */
+   * provider that can submit virtual sprites keeps the window at the placement, because the compositor draws them over the native picture and its classes, window included. It is decided on
+   * the adapter and its capabilities, never on what one frame accepted, so the HUD does not move between frames. */
   if (placement_shift != 0 && !(target->vsprite_set != NULL && (target->compat_components & GENESIS_COMPAT_SPRITES) != 0U && (target->compat_caps & GENESIS_CAP_OVERLAY_RGBA) != 0U &&
-                                (compat_accepted & GENESIS_COMPAT_HUD) != 0U && target->overlay_rgba != NULL)) {
+                                target->overlay_rgba != NULL)) {
     while (top_rows < height) {
       const GenesisRasterLine *tl = &raster->lines[geometry.im2 ? top_rows / 2U : top_rows];
       unsigned x;
