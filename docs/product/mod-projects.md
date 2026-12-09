@@ -54,9 +54,9 @@ SEGARECOMP_CAPTURE_DIR="$PWD/capture" SEGARECOMP_CAPTURE_FIRST=1 SEGARECOMP_CAPT
 
 Expect `MOD_LOADED` and `MOD_SUMMARY` (`"faulted":false`) on stderr. The run **exits 1** when the requested frames were captured and the program was then stopped: that is the capture's normal status, not a failure. A scripted pad is `SEGARECOMP_PAD_SCRIPT="<frame>:<player>:<mask>,..."`. The played (SDL3) program runs its mod without any of this. The Master System and Sega CD headless programs start their mods in their ordinary bounded runs.
 
-## Modding with a published release (v0.11.0, v0.10.0 and v0.9.1)
+## Modding with a published release (v0.12.0, v0.11.0, v0.10.0 and v0.9.1)
 
-v0.11.0 (2026-12-07) and v0.10.0 (2026-12-02) contain every fix listed below, and the public first-mod tutorial passes with the Linux archive's CLI of each. The notes after the next paragraph were written for **v0.9.1**, which has the **Genesis** mod commands only. Checked on **Linux only** (2026-12-01):
+v0.12.0 (2026-12-09), v0.11.0 (2026-12-07) and v0.10.0 (2026-12-02) contain every fix listed below, and the public first-mod tutorial passes with the Linux archive's CLI of each. The notes after the next paragraph were written for **v0.9.1**, which has the **Genesis** mod commands only. Checked on **Linux only** (2026-12-01):
 
 * The CLI is `Segarecomp/bin/segarecomp` in the archive; `--sdk-dir` is `Segarecomp/runtime/platforms`.
 * `mod test` and a program build need a C compiler **of your own** (`--cc cc`). Passing the bundled Zig to `mod test --cc` fails (`E_BUILD_FAILED`); the `mod` commands take no extra compiler arguments.
