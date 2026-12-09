@@ -17,6 +17,9 @@ CLR touching no device, published retirement cycles, and failure ordering agains
   * write failure after a successful read: an owned read-only cartridge region -- the stop is the WRITE, no An commit,
     PC/CCR unchanged, region intact.
 """
+# SEG-153-T074 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
+# is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
 import re
 import subprocess
@@ -32,7 +35,7 @@ HARNESS = r'''
 #include "generated.c"
 static uint64_t cycles_of(const GenesisRuntime *runtime) { return runtime->scheduler.master_ticks / GENESIS_M68K_CYCLE_MASTER_TICKS; }
 static GenesisRuntime fresh(uint32_t pc, uint16_t sr) {
-  GenesisRuntime runtime = (GenesisRuntime){0};
+  GenesisRuntime runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = pc; runtime.sr = sr;
   memset(runtime.work_ram, 0x5A, sizeof runtime.work_ram);
   return runtime;
@@ -206,7 +209,7 @@ C4_HARNESS = r'''
 #include "runtime.h"
 #include "generated.c"
 static GenesisRuntime fresh(void) {
-  GenesisRuntime runtime = (GenesisRuntime){0};
+  GenesisRuntime runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = 0x0B00; runtime.sr = 0x271B; runtime.d[3] = 0xDEADBEEF;
   runtime.a[0] = 0x00FF0100; runtime.a[2] = 0x00FF0200; runtime.a[3] = 0x00FF0600; runtime.a[7] = 0x00FF0400;
   memset(runtime.work_ram, 0x5A, sizeof runtime.work_ram);
@@ -252,6 +255,13 @@ int main(void) {
     assert(transfer.kind == GENESIS_STOP && transfer.stop.provenance.access_direction == GENESIS_ACCESS_WRITE &&
            transfer.stop.provenance.access_address == 0x1004U);
     assert(runtime.pc == 0x0B06 && runtime.a[2] == 0x1004 && runtime.a[7] == 0x00FF03FE && rom_bytes[4] == 0x14);
+    /* ADR 0354 default policy: the same read succeeds and the write is discarded like the hardware (counted, no stop at it). */
+    runtime = fresh(); runtime.rom_write_strict = 0U; runtime.owned_regions = &region; runtime.owned_region_count = 1U;
+    runtime.a[2] = 0x1004;
+    do { transfer = genesis_bridge_dispatch(&runtime); } while (transfer.kind == GENESIS_CONTINUE_AT_PC);
+    assert(runtime.rom_writes_discarded == 1U && rom_bytes[4] == 0x14);
+    assert(!(transfer.kind == GENESIS_STOP && transfer.stop.provenance.has_access &&
+             transfer.stop.provenance.access_direction == GENESIS_ACCESS_WRITE && transfer.stop.provenance.access_address == 0x1004U));
   }
   return 0;
 }

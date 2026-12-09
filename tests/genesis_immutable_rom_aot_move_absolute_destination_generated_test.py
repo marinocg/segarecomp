@@ -29,6 +29,9 @@ uses for the write_move family, that:
     aliasing hazard to prove excluded here.
 """
 
+# SEG-153-T074 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
+# is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
 import subprocess
 import sys
@@ -47,7 +50,7 @@ int main(void) {
 
   /* MOVE.B D0,(0x00FF0070).L. Success: the absolute destination lies inside
      work RAM, which genesis_route_access always resolves generically. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C30);
   runtime.d[0] = UINT32_C(0x000000CD);
   transfer = genesis_bridge_dispatch(&runtime);
@@ -64,7 +67,7 @@ int main(void) {
      access always fails closed on (no owned region is ever wired there),
      so genesis_route_access fails closed before any architectural state is
      touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C3C);
   runtime.d[0] = UINT32_C(0x000000CD);
   transfer = genesis_bridge_dispatch(&runtime);
@@ -74,7 +77,7 @@ int main(void) {
   assert(runtime.pc == UINT32_C(0x00000C3C));
 
   /* MOVE.B (A4)+,(0x00FF0080).L. Success: A4 points into work RAM. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C36);
   runtime.a[4] = UINT32_C(0x00FF0090);
   runtime.work_ram[0x90] = UINT8_C(0x42);
@@ -92,7 +95,7 @@ int main(void) {
      address, so genesis_route_access fails closed on the source access
      before any architectural state (including A4 itself, work RAM, or SR)
      is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C36);
   runtime.a[4] = UINT32_C(0x00000000);
   transfer = genesis_bridge_dispatch(&runtime);
