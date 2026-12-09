@@ -1731,8 +1731,9 @@ static GenesisAccessResultKind genesis_route_access_unrecorded(GenesisRuntime *r
        answered before this point); a MC68000 data write there is ignored by the hardware. A runtime (computed-address)
        write (data or stack) is therefore discarded and counted, with no effect on any guest-visible state. The
        width/alignment/24-bit checks above still precede it, so an odd word/long write keeps its typed stop; a write that
-       straddles the end of the window ($400000) keeps the fail-closed ROM-write stop. */
-    if (direction == GENESIS_ACCESS_WRITE && byte_count <= UINT32_C(0x00400000) - address) {
+       straddles the end of the window ($400000) keeps the fail-closed ROM-write stop, and so does every such write under the
+       strict policy (SEGARECOMP_GENESIS_ROM_WRITES=strict). */
+    if (direction == GENESIS_ACCESS_WRITE && runtime->rom_write_strict == 0U && byte_count <= UINT32_C(0x00400000) - address) {
       ++runtime->rom_writes_discarded;
       return GENESIS_ACCESS_OK;
     }
@@ -3557,6 +3558,12 @@ int genesis_runtime_set_hint_strict(GenesisRuntime *runtime, unsigned strict) {
   return 0;
 }
 
+int genesis_runtime_set_rom_write_strict(GenesisRuntime *runtime, unsigned strict) {
+  if (runtime == 0 || runtime->scheduler.master_ticks != 0U) return -1;
+  runtime->rom_write_strict = strict != 0U ? 1U : 0U;
+  return 0;
+}
+
 void genesis_runtime_write_notes(const GenesisRuntime *runtime, uint64_t frame_render_rejections,
                                  uint64_t vram_journal_overflows, FILE *stream) {
   if (runtime == 0 || stream == 0) return;
@@ -3591,7 +3598,10 @@ int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfe
   if (!runtime->region_configured) {
     const char *name = getenv("SEGARECOMP_GENESIS_REGION");
     const char *hint_policy = getenv("SEGARECOMP_GENESIS_HINT");
+    const char *rom_write_policy = getenv("SEGARECOMP_GENESIS_ROM_WRITES");
     if (hint_policy != 0 && genesis_region_name_equals(hint_policy, "strict")) runtime->raster.hint_strict = 1U;
+    /* ADR 0354: the strict cartridge-ROM write policy (diagnosis/qualification); unset or any other value keeps the default. */
+    if (rom_write_policy != 0 && genesis_region_name_equals(rom_write_policy, "strict")) runtime->rom_write_strict = 1U;
     unsigned profile = (unsigned)SEGARECOMP_GENESIS_REGION_USA_NTSC;
     runtime->region_configured = 1U;
     if (name != 0 && name[0] != '\0' && genesis_region_name_equals(name, "auto") == 0) {

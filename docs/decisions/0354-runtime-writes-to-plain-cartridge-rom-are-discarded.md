@@ -35,7 +35,14 @@ this repository already discards and counts writes to an ignored area under the 
 4. A runtime read of the cartridge window that reaches the router without an owner is unchanged (`internal_dispatch_inconsistency`); so is an instruction that
    reads its operand before writing it (for example CLR, which reads first on the MC68000) when that read has no owner. When the address lies in an
    owned (proven) cartridge-data region (ADR 0006), the read succeeds and the write is now discarded, which is what the hardware does.
-5. Build-time classification is unchanged: a constant absolute operand that stores into the image is still rejected statically (`rom_write_prohibited`,
+5. **Strict policy (diagnosis and qualification).** `SEGARECOMP_GENESIS_ROM_WRITES=strict` (case-insensitive; or the host API
+   `genesis_runtime_set_rom_write_strict`), chosen once before the first guest step like `SEGARECOMP_GENESIS_HINT=strict`, restores the
+   pre-ADR-0354 behaviour: every such write stops fail-closed with `unsupported_memory_region` / `rom_write_prohibited` and its usual
+   stop provenance (the instruction that made the write, in the private full report). Unset or any other value is the default hardware
+   behaviour. The policy is a run configuration: it changes no generated code and is never serialized. Use it when a run reports a
+   non-zero `rom_writes_discarded` and the cause must be found: an original-program write (as in The Lion King), a recompiler defect
+   producing a wrong pointer, or undeclared cartridge hardware.
+6. Build-time classification is unchanged: a constant absolute operand that stores into the image is still rejected statically (`rom_write_prohibited`,
    frontend/address-space resolution). Widening it is a separate decision if a title needs it.
 
 ## 4. Consequences
@@ -44,7 +51,8 @@ this repository already discards and counts writes to an ignored area under the 
   stopped at its first write: the write vanishes, and the first stop, if any, is a later read reported as `internal_dispatch_inconsistency` (or nothing
   stops when the ROM covers that address). A non-zero `rom_writes_discarded` is the signal to look for undeclared cartridge hardware.
 - The fail-closed signal for a wrong pointer into ROM becomes a counter. A recompiler defect that produced such a pointer would no longer stop the program by
-  itself; `RUNTIME_NOTES.rom_writes_discarded` makes it visible in every report.
+  itself; `RUNTIME_NOTES.rom_writes_discarded` makes it visible in every report, and the strict policy (§3.5) turns it back into a
+  stop with provenance on demand. A non-zero count alone is not a defect signal (original programs can write into ROM).
 - Tests that used a ROM write as their failing write now use the unmapped $800000 window (`genesis_startup_runtime_c4_test` failure-ordering harnesses);
   `genesis_cartridge_sram_generated_test` and `genesis_lock_on_cartridge_test` assert the discard (neither SRAM nor ROM nor the empty lock-on slot changes).
 - No per-title code, no discovery or emitter change.
