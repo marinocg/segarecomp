@@ -38,6 +38,17 @@ int main(void) {
   /* The last whole word of the window is still an ordinary discarded write. */
   assert(genesis_route_access(&runtime, UINT32_C(0x003FFFFE), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK && runtime.rom_writes_discarded == 1U);
   runtime.rom_writes_discarded = 0U;
+  /* The strict policy (ADR 0354) restores the fail-closed stop, atomically and without counting; it is chosen before the first
+     guest step only. */
+  assert(genesis_runtime_set_rom_write_strict(&runtime, 1U) == 0 && runtime.rom_write_strict == 1U);
+  before = runtime;
+  assert(genesis_route_access(&runtime, UINT32_C(0x00000000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL && stop.stop_class == GENESIS_STOP_UNSUPPORTED_MEMORY_REGION && stop.diagnostic_category == GENESIS_DIAG_ROM_WRITE_PROHIBITED);
+  assert(runtime.rom_writes_discarded == 0U && memcmp(&runtime, &before, sizeof(runtime)) == 0);
+  assert(genesis_runtime_set_rom_write_strict(&runtime, 0U) == 0 && runtime.rom_write_strict == 0U);
+  runtime.scheduler.master_ticks = 1U;
+  assert(genesis_runtime_set_rom_write_strict(&runtime, 1U) == -1 && runtime.rom_write_strict == 0U);
+  runtime.scheduler.master_ticks = 0U;
+  before = runtime;
   assert(genesis_route_access(&runtime, UINT32_C(0x00000000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_INTERNAL_DISPATCH_INCONSISTENCY);
   assert(genesis_route_access(&runtime, UINT32_C(0x00A10000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL && stop.stop_class == GENESIS_STOP_UNSUPPORTED_DEVICE_ACCESS && stop.diagnostic_category == GENESIS_DIAG_UNSUPPORTED_DEVICE_REGION_CONTROLLER_IO);
   runtime.pc = UINT32_C(0x00000B00); runtime.work_ram[0] = 0xFF;

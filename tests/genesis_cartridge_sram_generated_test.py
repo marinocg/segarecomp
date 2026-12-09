@@ -12,6 +12,7 @@ unsupported widths, lanes, control values, 16-bit and EEPROM headers; and the un
 import base64
 import hashlib
 import json
+import os
 import pathlib
 import struct
 import subprocess
@@ -72,7 +73,7 @@ def emit(cli, rom, work, name, aot=True):
   return out_path
 
 
-def run_program(compiler, root, source, work, name, budget=3000):
+def run_program(compiler, root, source, work, name, budget=3000, env=None):
   runtime_dir = pathlib.Path(root) / "platforms/genesis/runtime"
   program = work / name
   build = subprocess.run(
@@ -81,7 +82,7 @@ def run_program(compiler, root, source, work, name, budget=3000):
   assert build.returncode == 0, build.stderr
   report = work / f"{name}.full.json"
   run = subprocess.run([str(program), "--instruction-budget", str(budget), "--full-report-path", str(report)],
-                       text=True, capture_output=True)
+                       text=True, capture_output=True, env=None if env is None else {**os.environ, **env})
   sanitized = json.loads(run.stdout)
   full = json.loads(report.read_text()) if report.exists() else None
   return sanitized, full
@@ -95,12 +96,12 @@ def ram(full):
   return base64.b64decode(full["runtime"]["work_ram_base64"])
 
 
-def exercise(cli, compiler, root, work, name, rom, budget=3000):
+def exercise(cli, compiler, root, work, name, rom, budget=3000, env=None):
   # A ROM that reaches into the $200000 window is megabytes long: the whole-ROM AOT universe would compile all of it, so only
   # the reachable code is emitted for those images.
   source = emit(cli, rom, work, name, aot=len(rom) <= 0x10000)
-  first = run_program(compiler, root, source, work, name, budget)
-  second = run_program(compiler, root, source, work, name + "_again", budget)
+  first = run_program(compiler, root, source, work, name, budget, env)
+  second = run_program(compiler, root, source, work, name + "_again", budget, env)
   assert first == second, "the run must be deterministic"
   return source, first[0], first[1]
 
@@ -193,6 +194,12 @@ def main() -> None:
     assert stop(sanitized) == ("unresolved_indirect_target", "reached_unresolved_direct_edge"), sanitized
     d = regs(full)
     assert d[1] & 0xFF == 0x3C and d[2] & 0xFF == 0xFF, ("a discarded ROM write changes neither the ROM nor the SRAM", d)
+    # The strict policy (SEGARECOMP_GENESIS_ROM_WRITES=strict, ADR 0354) restores the fail-closed stop at the same write.
+    _, sanitized, full = exercise(cli, compiler, root, work, "hidden_write_strict",
+                                  build_rom(hidden_write, size=0x200400, header=(0xB8, 0x20, SRAM_START, SRAM_END),
+                                            rom_bytes=ODD_ROM_BYTES), env={"SEGARECOMP_GENESIS_ROM_WRITES": "strict"})
+    assert stop(sanitized) == ("unsupported_memory_region", "rom_write_prohibited"), sanitized
+    assert regs(full)[1] & 0xFF == 0, "the strict stop precedes the next instruction"
 
     # 4. Fail-closed forms on a supported odd-lane SRAM: typed cartridge SRAM diagnostics, never rom_write_prohibited.
     cases = {
