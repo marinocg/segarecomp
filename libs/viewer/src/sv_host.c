@@ -220,6 +220,11 @@ static int hud_band_y0(const SvHost *h, const ExtView *v) {
   if (h->ext_side <= 0 || h->ext_hud_rows <= 0 || h->ext_hud_rows > h->last_h || v->vl + v->vr <= 0) return -1;
   return h->last_h - h->ext_hud_rows;
 }
+/* ADR 0353: the top rows the producer recomposed (a centred window-plane HUD over placed scenery) are shown from the surface, across its whole width, whenever the whole surface is shown. Returns their count. */
+static int top_band_rows(const SvHost *h, const ExtView *v) {
+  if (h->ext_side <= 0 || h->ext_top_rows <= 0 || h->ext_top_rows > h->last_h || v->vl + v->vr != 2 * h->ext_side || v->left - v->vl != 0) return 0;
+  return h->ext_top_rows;
+}
 void sv_host_draw_picture(SvHost *h, float x, float y, float w, float hh) {
   SvRect r;
   SDL_FRect d;
@@ -1053,6 +1058,7 @@ static int legacy_overlay_rect(const SvHost *h, const ExtView *v, int hgt, int *
 static const uint8_t *overlay_bg(const SvHost *h, SvSideTreatment t, const ExtView *v, int w, int hgt, int tx, int ty) {
   static const uint8_t backdrop[3] = {0, 0, 0};
   const int band_y0 = hud_band_y0(h, v);
+  if (ty < top_band_rows(h, v)) return h->ext_raw + ((size_t)ty * (size_t)v->tex_w + (size_t)tx) * 3u;   /* ADR 0353 */
   if (band_y0 >= 0 && ty >= band_y0)   /* ADR 0318: the HUD band: the picture row at the centre column, the backdrop beside it */
     return (tx >= h->ext_side && tx < h->ext_side + w) ? h->last_rgb + ((size_t)ty * (size_t)w + (size_t)(tx - h->ext_side)) * 3u : backdrop;
   if (tx < v->left) return (t == SV_TREAT_PASSTHROUGH || v->vl <= 0) ? h->ext_raw + ((size_t)ty * (size_t)v->tex_w + (size_t)tx) * 3u
@@ -1147,6 +1153,14 @@ static int draw_overlays(SvHost *h, SvSideTreatment t, const ExtView *v, int w, 
 
 /* ADR 0318: draws the window-plane HUD band into the frame texture: over every visible column of the band's rows the backdrop (black), then the native-width picture row at the centre of the planned total
  * (texture column ext_side). Done after the picture and the side treatment, so the band is the same in Raw, Comfort and Borders and a picture placed anywhere above it cannot move it. Returns 1 on success. */
+static int apply_top_band(SvHost *h, const ExtView *v) {
+  const int rows = top_band_rows(h, v);
+  SDL_Rect r;
+  if (rows <= 0) return 1;
+  r.x = 0; r.y = 0; r.w = v->tex_w; r.h = rows;
+  return SDL_UpdateTexture(h->frame_tex, &r, h->ext_raw, v->tex_w * 3) ? 1 : 0;
+}
+
 static int apply_hud_band(SvHost *h, const ExtView *v) {
   const int y0 = hud_band_y0(h, v);
   const int w = h->last_w, rows = h->last_h - (y0 < 0 ? 0 : y0);
@@ -1209,6 +1223,7 @@ static int upload_picture(SvHost *h) {
   }
   if (!SDL_UpdateTexture(h->frame_tex, &centre, h->last_rgb, w * 3)) return 0; /* the native pixels always come from the native picture */
   if (!apply_hud_band(h, &v)) return 0;
+  if (!apply_top_band(h, &v)) return 0;
   if (!draw_overlays(h, t, &v, w, hgt)) return 0;
   h->side_applied = t;
   return 1;
@@ -1333,6 +1348,7 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
   h->ext_side = side;
   h->ext_shift = ext != NULL ? ext->shift : 0;   /* ADR 0315 (validated with the surface; 0 without one) */
   h->ext_hud_rows = ext != NULL ? ext->hud_rows : 0;   /* ADR 0318 (validated with the surface; 0 without one) */
+  h->ext_top_rows = ext != NULL ? ext->top_rows : 0;   /* ADR 0353 (validated with the surface; 0 without one) */
   h->ovl_w = h->ovl_h = 0;
   if (ovl != NULL && ovl->overlay_rgba != NULL && ovl->overlay_w > 0 && ovl->overlay_w <= SV_OVERLAY_MAX && ovl->overlay_h > 0 && ovl->overlay_h <= SV_OVERLAY_MAX) {
     memcpy(h->ovl_rgba, ovl->overlay_rgba, (size_t)ovl->overlay_w * (size_t)ovl->overlay_h * 4u);

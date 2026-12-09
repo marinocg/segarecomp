@@ -103,6 +103,9 @@ typedef struct SvExtendedSurface {
   /* W04 (ADR 0318): the bottom `hud_rows` rows are a window-plane HUD band (0 = none; 0 <= hud_rows <= height). Whenever the extension is shown, the presenter draws those rows as the native-width picture row
    * centred in the planned total (column `side`) with the backdrop (black) on both sides, whatever the picture's placement above the band. */
   int hud_rows;
+  /* ADR 0353: the top `top_rows` rows were recomposed by the producer for the placed picture (a window-plane HUD kept at the centre, the scenery at the placement): whenever the whole surface is shown, the
+   * presenter draws those rows from the surface across its full width instead of the native picture and the side treatment. 0 = none (zero-initialised); 0 <= top_rows, top_rows + hud_rows <= height. */
+  int top_rows;
 } SvExtendedSurface;
 typedef enum SvActorStage {
   SV_ACT_NONE = 0,       /* no virtual-sprite contribution */
