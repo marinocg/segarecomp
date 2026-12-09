@@ -40,6 +40,10 @@ static void pure_surface_check(void) {
   e.hud_rows = NH; CHECK(sv_extended_surface_check(&e, NW, NH, 5, 320) == SV_EXT_OK, "a band as tall as the picture is valid");
   e.hud_rows = NH + 1; CHECK(sv_extended_surface_check(&e, NW, NH, 5, 320) == SV_EXT_GEOMETRY, "a band taller than the picture is rejected");
   e.hud_rows = -1; CHECK(sv_extended_surface_check(&e, NW, NH, 5, 320) == SV_EXT_GEOMETRY, "a negative band is rejected");
+  e.hud_rows = BAND; e.top_rows = NH - BAND; CHECK(sv_extended_surface_check(&e, NW, NH, 5, 320) == SV_EXT_OK, "ADR 0353: a top band that meets the bottom one is valid");
+  e.top_rows = NH - BAND + 1; CHECK(sv_extended_surface_check(&e, NW, NH, 5, 320) == SV_EXT_GEOMETRY, "ADR 0353: a top band overlapping the bottom one is rejected");
+  e.top_rows = -1; CHECK(sv_extended_surface_check(&e, NW, NH, 5, 320) == SV_EXT_GEOMETRY, "ADR 0353: a negative top band is rejected");
+  e.top_rows = 0; e.hud_rows = 0;
 }
 
 /* what the surface holds at column x when the picture starts at `left` and the band rows are `rows` (the producer's output: the band keeps the picture at `left`, the margins are the extension's) */
@@ -284,6 +288,33 @@ static void through_host(void) {
       SDL_DestroySurface(o);
     }
   }
+  /* ---- ADR 0353: a top band recomposed by the producer is shown from the surface across the whole total, in every side style; the rows below keep the native picture at its placement ---- */
+  for (st = 0; st < 3; ++st)
+    for (k = 0; k < 2; ++k) {
+      static const int tl[2] = {0, 70};
+      const int side = 39, total = 78, wide = NW + total, left = tl[k], top = 40;
+      SvExtendedSurface e;
+      SDL_Surface *o;
+      int wrong_top = 0, wrong_below = 0;
+      char label[160];
+      build(total, left);
+      for (y = 0; y < top; ++y) for (x = 0; x < wide; ++x) ext_px(x, y, g_surface + ((size_t)y * (size_t)wide + (size_t)x) * 3u);   /* the band: producer pixels in every column */
+      configure(h, r169, styles[st], wide);
+      memset(&e, 0, sizeof e);
+      ++seq;
+      e.rgb24 = g_surface; e.size = sizeof g_surface; e.width = wide; e.height = NH; e.pitch = wide * 3; e.side = side; e.shift = left - side; e.sequence = seq;
+      e.mode = SV_WIDESCREEN_EXTENDED_BACKGROUNDS; e.status = SV_WS_PARTIAL; e.source = SV_EXTSRC_GENERIC; e.top_rows = top;
+      CHECK(sv_host_present_extended(h, g_native, NW, NH, NW * 3, seq, &e) == 0, "a surface with a top band is accepted");
+      o = shoot(h);
+      if (o == NULL) { CHECK(0, "capture"); continue; }
+      for (y = 0; y < top; ++y) for (x = 0; x < wide; ++x) { uint8_t want[3]; ext_px(x, y, want); if (!read_is(o, x, y, want)) ++wrong_top; }
+      for (y = top; y < NH; ++y) for (x = 0; x < NW; ++x) { uint8_t want[3]; native_px(x, y, want); if (!read_is(o, left + x, y, want)) ++wrong_below; }
+      snprintf(label, sizeof label, "top band, %s, left %d: the band rows are the producer's surface in every column", style_name[st], left);
+      CHECK(wrong_top == 0, label);
+      snprintf(label, sizeof label, "top band, %s, left %d: below the band the native picture is at the placement", style_name[st], left);
+      CHECK(wrong_below == 0, label);
+      SDL_DestroySurface(o);
+    }
   sv_host_close(h);
 }
 

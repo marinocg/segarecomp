@@ -287,6 +287,77 @@ void asymmetric_placement() {
   }
 }
 
+// ---- ADR 0353: a full-width window band at the top stays at the centre of the planned total while the picture is placed ------------------------------------------------
+// Independent reference: Plane A is transparent everywhere, so the frame without its window is Plane B + sprites; that frame produced symmetrically with a large side and cropped is the placed
+// scenery. Every band pixel must be the window tile's colour where the centred window is opaque (all window tiles are high priority, all sprites low), else that crop; every other pixel the crop.
+void top_window_band() {
+  constexpr unsigned kSide = 39, kBig = 2 * kSide, kBand = 40;
+  Scene with, without;
+  for (Scene *sc : {&with, &without}) {
+    build_scene(*sc, 31);
+    for (uint32_t i = 0; i < 0x2000; ++i) sc->vram[0xC000 + i] = 0;   // Plane A transparent
+    put_sprite(*sc, 0, -12, 10, 4, 3, 6, false, false);   // low-priority sprites crossing the band rows and both picture edges
+    put_sprite(*sc, 1, 300, 24, 4, 2, 7, false, false);
+    put_sprite(*sc, 2, 150, 60, 2, 2, 8, false, true);
+  }
+  // the window: 5 cell rows at the top (register 18 = 5), table at 0xD000 (register 3 = 0x34, H40); tile words: every third cell opaque (solid tile 9 or 11, palette line 1 or 2), all high priority
+  for (unsigned cy = 0; cy < 5; ++cy)
+    for (unsigned cx = 0; cx < 40; ++cx) {
+      const unsigned w = (cx + cy) % 3 == 0 ? (0x8000u | ((1u + cx % 2u) << 13) | (cx % 2u ? 11u : 9u)) : 0u;
+      with.vram[0xD000 + (cy * 64 + cx) * 2] = (uint8_t)(w >> 8);
+      with.vram[0xD000 + (cy * 64 + cx) * 2 + 1] = (uint8_t)w;
+    }
+  for (auto &line : with.raster->lines) line.registers[18] = 5;
+  std::memcpy(with.raster->vram_start, with.vram.data(), GENESIS_VDP_VRAM_BYTES);
+  g_mock = Mock{}; g_mock.vram = without.vram.data();
+  GenesisFrameExtension refx{};
+  const Out ref = produce(without, refx, kBig);
+  check(ref.rc == 0 && ref.res.top_band_rows == 0, "top band: the reference (no window, centred) is produced and has no band");
+  const unsigned W = ref.res.native_w, H = ref.res.native_h;
+  for (int left : {0, 1, 20, 38, 40, 77, 78}) {
+    GenesisFrameExtension ext{}; attach(ext);
+    g_mock = Mock{}; g_mock.vram = with.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD; g_mock.placement = left;
+    const Out o = produce(with, ext, kSide);
+    char what[160];
+    std::snprintf(what, sizeof what, "top band %d/%d: produced, placed, the 40 band rows reported", left, 78 - left);
+    check(o.rc == 0 && o.res.shift == left - (int)kSide && o.res.top_band_rows == kBand, what);
+    if (o.rc != 0) continue;
+    unsigned bad = 0, window_px = 0;
+    for (unsigned r = 0; r < H; ++r)
+      for (unsigned X = 0; X < W + 2 * kSide; ++X) {
+        uint8_t want[3];
+        std::memcpy(want, &ref.surface[(size_t)r * ref.res.pitch + (size_t)(kBig - (unsigned)left + X) * 3], 3);
+        const int wx = (int)X - (int)kSide;
+        if (r < kBand && wx >= 0 && wx < (int)W) {
+          const unsigned cx = (unsigned)wx / 8, cy = r / 8;
+          if ((cx + cy) % 3 == 0) { genesis_native_compat_host()->cram_rgb(with.raster->lines[r].cram, (1u + cx % 2u) * 16u + (cx % 2u ? 11u : 9u), want); ++window_px; }
+        }
+        if (std::memcmp(want, &o.surface[(size_t)r * o.res.pitch + (size_t)X * 3], 3) != 0) {
+          if (bad == 0) std::printf("  top band %d: first mismatch row %u column %u\n", left, r, X);
+          ++bad;
+        }
+      }
+    std::snprintf(what, sizeof what, "top band %d/%d: window at the centre, scenery and sprites at the placement, every other row the placed crop", left, 78 - left);
+    checkf(bad == 0 && window_px > 0, what, (long)bad);
+  }
+  {   // centred: nothing is recomposed, the band is not reported and the surface is the plain production
+    GenesisFrameExtension ext{}; attach(ext);
+    g_mock = Mock{}; g_mock.vram = with.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD; g_mock.placement = (int)kSide;
+    const Out o = produce(with, ext, kSide);
+    GenesisFrameExtension cx{}; g_mock = Mock{}; g_mock.vram = with.vram.data();
+    const Out plain = produce(with, cx, kSide);
+    check(o.rc == 0 && o.res.shift == 0 && o.res.top_band_rows == 0 && o.surface == plain.surface, "top band centred: not reported, byte for byte the plain production");
+  }
+  {   // a window over the whole picture is not a band
+    Scene full; build_scene(full, 31);
+    for (auto &line : full.raster->lines) line.registers[18] = 0x1F;
+    GenesisFrameExtension ext{}; attach(ext);
+    g_mock = Mock{}; g_mock.vram = full.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD; g_mock.placement = 0;
+    const Out o = produce(full, ext, kSide);
+    check(o.rc == 0 && o.res.top_band_rows == 0, "a window covering the whole picture is not a top band");
+  }
+}
+
 // SEG-152-T002 (ADR 0320 decision 4): what ABI 1 does today for a frame without a VRAM journal. The provider is STILL called and its HUD is STILL delivered; it receives the producer's own
 // end-of-frame VRAM (not the frame-start copy `raster->vram_start`), and only the authored-scenery credit is withheld (GENESIS_EXT_FLAG_NO_VRAM_JOURNAL). The exact-frame contract must therefore not decline
 // such a frame wholesale: it hands the same host-owned VRAM with an explicit "not frame-start" marker.
@@ -648,6 +719,7 @@ int main() {
   generic_hook();
   non_journaled_frame();
   asymmetric_placement();
+  top_window_band();
   runtime_snapshot();
   sdk_contract();
   if (failures != 0) { std::printf("genesis_native_compat_test: %d failure(s)\n", failures); return 1; }
