@@ -1453,6 +1453,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   uint8_t authored_rows[(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U] = {0};
   uint16_t authored_row_count = 0U;
   unsigned hud_rows = 0U;
+  unsigned top_rows = 0U;   /* ADR 0353 */
   uint16_t compat_overlay_w = 0U, compat_overlay_h = 0U, compat_overlay_fx = 0U, compat_overlay_fy = 0U;
   uint32_t compat_layer_count = 0U, compat_layer_bad = 0U;
   GenesisCompatLayer compat_layers[GENESIS_COMPAT_LAYERS_MAX] = {{0}};
@@ -1559,7 +1560,25 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
     if (!genesis_vdp_window_covers(hl->registers, &geometry, 0U, r) || !genesis_vdp_window_covers(hl->registers, &geometry, width - 1U, r)) break;
     ++hud_rows;
   }
+  /* ADR 0353: a TOP band is the run of rows from the first one on which the window plane owns every column. This is a geometric policy (the window's content is never inspected): the window is fixed
+   * to the screen, so when the picture is placed asymmetrically the band is recomposed below with its window pixels at the centre of the planned total (the column a centred picture would have) and
+   * Plane B and the sprites at the placement. A centred picture needs nothing (its native rows already are that). A window that covers the whole picture is not a band. Bounded fallback (rule 5): a
+   * provider that can submit virtual sprites keeps the window at the placement, because the compositor draws them over the native picture and its classes, window included. It is decided on
+   * the adapter and its capabilities, never on what one frame accepted, so the HUD does not move between frames. */
+  if (placement_shift != 0 && !(target->vsprite_set != NULL && (target->compat_components & GENESIS_COMPAT_SPRITES) != 0U && (target->compat_caps & GENESIS_CAP_OVERLAY_RGBA) != 0U &&
+                                target->overlay_rgba != NULL)) {
+    while (top_rows < height) {
+      const GenesisRasterLine *tl = &raster->lines[geometry.im2 ? top_rows / 2U : top_rows];
+      unsigned x;
+      for (x = 0U; x < width; x += 8U)
+        if (!genesis_vdp_window_covers(tl->registers, &geometry, x, top_rows)) break;
+      if (x < width || !genesis_vdp_window_covers(tl->registers, &geometry, width - 1U, top_rows)) break;
+      ++top_rows;
+    }
+    if (top_rows + hud_rows > height) top_rows = 0U;
+  }
   for (unsigned row = 0U; row < height; ++row) {
+    GenesisVdpCandidatePixel band_b[GENESIS_EXT_MAX_WIDTH];   /* ADR 0353: this band row's Plane B candidates beside the picture, as answered below (a provider's word or the generic sample) */
     const int hud_row = row >= height - hud_rows;
     const unsigned field_line = geometry.im2 ? row / 2U : row;
     const GenesisRasterLine *line = &raster->lines[field_line];
@@ -1634,11 +1653,12 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
             b = genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, gb, row);
           }
         }
+        if (row < top_rows) band_b[left ? i : (size_t)left_cols + width + i] = b;
         {
           const GenesisVdpCandidatePixel *spr = sprites ? &sprite_row[left ? i : (size_t)left_cols + width + i] : &none;
           uint8_t winner_class = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
           /* a shadow/highlight operator pixel is never drawn, so it is not a visible sprite pixel (ADR 0347) */
-          if (genesis_ext_sprite_wins(&a, &b, spr) &&
+          if (row >= top_rows && genesis_ext_sprite_wins(&a, &b, spr) &&   /* a band row is counted where it is recomposed (below) */
               !(genesis_vdp_shadow_highlight_enabled(line->registers) && spr->palette == 3U && spr->index >= 14U)) ++sprite_pixels;
           index = genesis_vdp_select_pixel(&a, &b, spr, backdrop, genesis_vdp_shadow_highlight_enabled(line->registers), &winner_class);
           if (classes_row != NULL) classes_row[left ? (size_t)i : (size_t)left_cols + width + i] = winner_class;   /* ADR 0312: the class of the very candidate that gave this pixel its colour */
@@ -1654,6 +1674,52 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
       }
     }
     if ((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && compat_faults == faults_before && compat_words != words_before && !row_window_edge && row < GENESIS_FRAME_MAX_HEIGHT) { authored_rows[row >> 3U] |= (uint8_t)(1U << (row & 7U)); ++authored_row_count; }
+    if (row < top_rows) {
+      /* ADR 0353: recompose the whole surface row. Surface column X shows the placed picture's screen column X - left_cols (Plane B, sprites) and the centred window's screen column X - side.
+       * Every input is the one the rest of the frame uses: inside the picture Plane B is the native VRAM plane (as the native picture has it); beside it, the candidate resolved above for that very
+       * cell (a provider's word, a frame-start VRAM answer or the generic sample: never resolved twice); the sprites are the row's sprite layer (built once when the sprite level is produced). A column
+       * the window does not reach has no Plane A, as above (the window owns both edges). The sprite accounting of a band row is done here, on the pixels actually shown. */
+      const unsigned total = width + 2U * side;
+      const int ste = genesis_vdp_shadow_highlight_enabled(line->registers);
+      const int left_blank = (line->registers[0] & GENESIS_VDP_REG0_LEFT_BLANK_BIT) != 0U;
+      GenesisVdpCandidatePixel band_sprites[GENESIS_EXT_MAX_WIDTH];
+      const GenesisVdpCandidatePixel *row_sprites = sprite_row;
+      if (!sprites) {   /* the sprite level is not produced: the band's picture columns still need the native sprites */
+        if (genesis_vdp_build_sprite_row(&ctx, line, row, -(int)left_cols, total, band_sprites) != 0) memset(band_sprites, 0, sizeof band_sprites);
+        row_sprites = band_sprites;
+      }
+      for (unsigned X = 0U; X < total; ++X) {
+        const int64_t x = (int64_t)X - (int64_t)left_cols;
+        const int64_t wx = (int64_t)X - (int64_t)side;
+        const int inside = x >= 0 && x < (int64_t)width;
+        const int windowed = wx >= 0 && wx < (int64_t)width;
+        GenesisVdpCandidatePixel a, b, none;
+        const GenesisVdpCandidatePixel *spr;
+        GenesisRgb888 color;
+        unsigned index;
+        uint8_t winner_class = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
+        memset(&none, 0, sizeof(none));
+        if (inside && left_blank && x < (int64_t)GENESIS_VDP_TILE_WIDTH) {
+          index = backdrop;
+        } else {
+          const unsigned gb = plane_b.per_column ? (unsigned)(x / 16) : 0U;
+          a = windowed ? genesis_vdp_fetch_cell_pixel(&ctx, genesis_vdp_window_entry(&ctx, line->registers, (unsigned)wx, row), (unsigned)wx % GENESIS_VDP_TILE_WIDTH, row % geometry.cell_height) : none;
+          b = inside ? genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, gb, row) : band_b[X];
+          spr = (inside || sprites) ? &row_sprites[X] : &none;   /* beside the picture only when the sprite level is produced */
+          if (!inside && genesis_ext_sprite_wins(&a, &b, spr) && !(ste && spr->palette == 3U && spr->index >= 14U)) ++sprite_pixels;
+          index = genesis_vdp_select_pixel(&a, &b, spr, backdrop, ste, &winner_class);
+        }
+        if (genesis_vdp_decode_pixel(line->cram, index, &color) != 0) {
+          genesis_ext_unavailable(out, GENESIS_EXT_REASON_NATIVE_GEOMETRY);
+          return -1;
+        }
+        {
+          uint8_t *px = dst + (size_t)X * 3U;
+          px[0] = color.r; px[1] = color.g; px[2] = color.b;
+        }
+        if (classes_row != NULL && !inside) classes_row[X] = winner_class;
+      }
+    }
   }
   if (sprites) flags |= GENESIS_EXT_FLAG_SPRITES_BEST_EFFORT;
   /* SEG-124: the provider's HUD overlay (a separate layer the host draws after side treatment; it never enters the extension surface). SEG-140-T004: plus its positioned layers. */
@@ -1711,6 +1777,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   }
   memset(out, 0, sizeof(*out));
   out->hud_rows = (uint16_t)hud_rows;
+  out->top_band_rows = (uint16_t)top_rows;
   out->status = flags == 0U ? GENESIS_EXT_AVAILABLE : GENESIS_EXT_PARTIAL;
   out->flags = flags;
   out->mode = (uint8_t)(sprites ? GENESIS_EXT_MODE_SPRITES : GENESIS_EXT_MODE_BACKGROUNDS);
