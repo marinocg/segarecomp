@@ -315,6 +315,52 @@ static void through_host(void) {
       CHECK(wrong_below == 0, label);
       SDL_DestroySurface(o);
     }
+  /* ---- ADR 0353: switching widescreen -> Original -> widescreen never shows a stale top band: Original (restyled at once, then a native frame) is the native picture on every row; the next
+   * extended surface without a top band shows the native picture at its placement on the former band rows ---- */
+  {
+    const int side = 39, total = 78, wide = NW + total, top = 40;
+    SvExtendedSurface e;
+    SvSettings s;
+    SDL_Surface *o;
+    int wrong_restyle = 0, wrong_native = 0, wrong_back = 0;
+    build(total, 0);
+    for (y = 0; y < top; ++y) for (x = 0; x < wide; ++x) ext_px(x, y, g_surface + ((size_t)y * wide + (size_t)x) * 3u);
+    configure(h, r169, SV_SIDE_RAW, wide);
+    memset(&e, 0, sizeof e);
+    ++seq;
+    e.rgb24 = g_surface; e.size = sizeof g_surface; e.width = wide; e.height = NH; e.pitch = wide * 3; e.side = side; e.shift = -side; e.sequence = seq;
+    e.mode = SV_WIDESCREEN_EXTENDED_BACKGROUNDS; e.status = SV_WS_PARTIAL; e.source = SV_EXTSRC_GENERIC; e.top_rows = top;
+    CHECK(sv_host_present_extended(h, g_native, NW, NH, NW * 3, seq, &e) == 0, "switching: the widescreen frame with a top band is accepted");
+    s = *sv_host_settings(h);
+    s.video.widescreen = SV_WIDESCREEN_ORIGINAL;
+    sv_host_apply_settings(h, &s);
+    SDL_SetWindowSize(h->window, NW * 2, NH * 2);
+    sv_host_restyle(h);
+    o = shoot(h);
+    if (o != NULL) {
+      const int ox = (o->w / 2 - NW) / 2;
+      for (y = 0; y < NH; ++y) for (x = 0; x < NW; ++x) { uint8_t want[3]; native_px(x, y, want); if (!read_is(o, ox + x, y, want)) ++wrong_restyle; }
+      SDL_DestroySurface(o);
+    }
+    CHECK(wrong_restyle == 0, "switching: Original, restyled before any new frame, shows the native picture on every row (no top band)");
+    CHECK(sv_host_present(h, g_native, NW, NH, NW * 3) == 0, "switching: a native frame under Original");
+    o = shoot(h);
+    if (o != NULL) {
+      const int ox = (o->w / 2 - NW) / 2;
+      for (y = 0; y < NH; ++y) for (x = 0; x < NW; ++x) { uint8_t want[3]; native_px(x, y, want); if (!read_is(o, ox + x, y, want)) ++wrong_native; }
+      SDL_DestroySurface(o);
+    }
+    CHECK(wrong_native == 0, "switching: a native frame under Original is the native picture on every row");
+    build(total, 0);
+    configure(h, r169, SV_SIDE_RAW, wide);
+    CHECK(present(h, side, -side, 0, &seq) == 0, "switching back: a widescreen frame without a top band is accepted");
+    o = shoot(h);
+    if (o != NULL) {
+      for (y = 0; y < top; ++y) for (x = 0; x < NW; ++x) { uint8_t want[3]; native_px(x, y, want); if (!read_is(o, x, y, want)) ++wrong_back; }
+      SDL_DestroySurface(o);
+    }
+    CHECK(wrong_back == 0, "switching back: the former band rows show the native picture at its placement (nothing kept from the earlier band)");
+  }
   sv_host_close(h);
 }
 

@@ -104,8 +104,8 @@ typedef struct GenesisExtensionResult {
   /* W04 (ADR 0318): the number of rows at the bottom of the picture on which the window plane owns BOTH picture edges (a window-plane status bar / HUD band); 0 = none. On those rows the producer leaves the
    * columns beside the picture as the backdrop (no Plane A or Plane B), and the presenter keeps the band's native-width picture centred in the planned total whatever the picture's placement. */
   uint16_t hud_rows;
-  /* ADR 0353: the number of rows at the TOP of the picture that the producer recomposed for a placed picture (a window plane that owns every column of those rows, the status bar of a game such as
-   * Streets of Rage 2, kept at the centre of the planned total while the planes and sprites follow the placement). 0 = none: always 0 for a centred picture, where the native rows are already that. The presenter
+  /* ADR 0353: the number of rows at the TOP of the picture that the producer recomposed for a placed picture (a window plane that owns every column of those rows, kept at the centre of the planned total
+   * while Plane B and the sprites follow the placement; ADR 0353 rule 2). 0 = none: always 0 for a centred picture, where the native rows are already that. The presenter
    * shows these rows from the surface, across its whole width, instead of the native picture. */
   uint16_t top_band_rows;
   uint8_t authored_rows[(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U];

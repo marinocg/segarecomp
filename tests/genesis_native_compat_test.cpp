@@ -125,6 +125,12 @@ int mock_word(void *state, unsigned plane, unsigned row, int x, int hscroll, int
   if (m->word_mode == 4 && plane == 1) return 3;
   if (m->word_mode == 5) return GENESIS_COMPAT_WORD_GENERIC;                  // both planes generic: no authored word at all
   if (m->word_mode == 6 && plane == 0) return GENESIS_COMPAT_WORD_GENERIC;    // plane A generic, plane B answers
+  if (m->word_mode == 9) {   // ADR 0353: plane A generic; plane B answers an authored word that depends on the cell and is unrelated to VRAM (priority, palette and solid tile all vary)
+    if (plane == 0) return GENESIS_COMPAT_WORD_GENERIC;
+    const unsigned cx = (unsigned)(x + 4096) / 8U, cy = (unsigned)((int)row + vscroll + 4096) / 8U;
+    *word = (uint16_t)(((cx + cy) % 2U) << 15 | ((cx / 2U + cy) % 4U) << 13 | (1U + (cx * 7U + cy * 3U) % 15U));
+    return 1;
+  }
   if (m->word_mode == 8 && row < 100U) return GENESIS_COMPAT_WORD_GENERIC;    // generic on the first 100 rows, answers below                               never "generic"
   if (m->word_mode == 2 || m->word_mode == 3 || m->word_mode == 4 || m->word_mode == 6 || m->word_mode == 8) {
     const unsigned px = (unsigned)(x - hscroll) & 511U, py = (unsigned)((int)row + vscroll) & 255U;
@@ -187,9 +193,9 @@ void attach(GenesisFrameExtension &ext, bool valid = true) {
 // ---- ADR 0315: the asymmetric placement of the picture inside the planned total ------------------------------------------------------------
 // The reference is INDEPENDENT of the placement code: the same frame produced symmetrically with a side large enough to hold either margin (no provider), cropped. The asymmetric
 // surface must equal that crop pixel for pixel, class for class, for every placement, with sprites crossing both picture edges.
-void put_sprite(Scene &sc, unsigned index, int x, int y, unsigned cells_w, unsigned cells_h, unsigned tile, bool high, bool last) {
+void put_sprite(Scene &sc, unsigned index, int x, int y, unsigned cells_w, unsigned cells_h, unsigned tile, bool high, bool last, unsigned palette = 0) {
   uint8_t *e = &sc.vram[0xF800 + index * 8];
-  const unsigned yy = (unsigned)(y + 128) & 0x3FF, xx = (unsigned)(x + 128) & 0x1FF, attr = ((high ? 1u : 0u) << 15) | (tile & 0x7FF);
+  const unsigned yy = (unsigned)(y + 128) & 0x3FF, xx = (unsigned)(x + 128) & 0x1FF, attr = ((high ? 1u : 0u) << 15) | ((palette & 3u) << 13) | (tile & 0x7FF);
   e[0] = (uint8_t)(yy >> 8); e[1] = (uint8_t)yy; e[2] = (uint8_t)(((cells_w - 1) << 2) | (cells_h - 1)); e[3] = last ? 0 : (uint8_t)(index + 1);
   e[4] = (uint8_t)(attr >> 8); e[5] = (uint8_t)attr; e[6] = (uint8_t)(xx >> 8); e[7] = (uint8_t)xx;
   std::memcpy(sc.raster->vram_start, sc.vram.data(), GENESIS_VDP_VRAM_BYTES);
@@ -285,6 +291,159 @@ void asymmetric_placement() {
     GenesisFrameExtension ext{}; attach(ext); g_mock = Mock{}; g_mock.vram = sc.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD; g_mock.placement = 60;
     const Out o = produce(sc, ext, 10);
     check(o.rc == 0 && o.res.side == 10 && o.res.shift == 0, "a placement larger than the CURRENT plan's total is the centred layout");
+  }
+}
+
+// ---- ADR 0353, an independent oracle for the top band. A window that owns every column of a line IS that line's Plane A: the VDP draws it in Plane A's place, with its own priority bit, under the
+// same sprite, Plane B, shadow/highlight and left-column rules. So the expected frame of a band placed at `left` is the same scene WITHOUT the window, whose Plane A shows the window's tiles on the band
+// lines, scrolled so that surface column X shows window column X - side (the centred position), produced centred with a side large enough for every placement and cropped at the placement. Nothing in
+// the expectation comes from the band code: it is the ordinary producer on an ordinary Plane A scene.
+struct BandVariant { const char *name; bool ste, left_blank, authored_b, bottom; };
+constexpr unsigned kBandSide = 39, kBandBig = 78, kBandRows = 40, kBottomRows = 24;
+
+void band_scene(Scene &sc, const BandVariant &v, bool window, int ref_left) {
+  build_scene(sc, 57);
+  Lcg rnd(91);
+  std::vector<uint16_t> win(40 * 8);   // 5 top rows, 3 bottom rows; mixed priority and palette, a third transparent
+  for (auto &w : win) w = (uint16_t)((rnd.below(2) << 15) | (rnd.below(4) << 13) | (rnd.below(3) == 0 ? 0u : 1u + rnd.below(15)));
+  auto put_word = [&sc](uint32_t a, uint16_t w) { sc.vram[a] = (uint8_t)(w >> 8); sc.vram[a + 1] = (uint8_t)w; };
+  if (window) {
+    for (unsigned cy = 0; cy < 5; ++cy)
+      for (unsigned cx = 0; cx < 40; ++cx) put_word(0xD000 + (cy * 64 + cx) * 2, win[cy * 40 + cx]);
+  } else {   // lines 0..39 show Plane A cell rows 4..8 (vertical scroll 32): the window's tiles in plane columns 0..39, nothing in 40..63; those lines scroll Plane A by side - left
+    for (unsigned cy = 0; cy < 5; ++cy)
+      for (unsigned cx = 0; cx < 64; ++cx) put_word(0xC000 + ((cy + 4) * 64 + cx) * 2, cx < 40 ? win[cy * 40 + cx] : 0);
+    const int h = (int)kBandSide - ref_left;
+    for (unsigned l = 0; l < kBandRows; ++l) put_word(0xFC00 + l * 4, (uint16_t)(h & 0x3FF));
+  }
+  if (v.bottom)   // a bottom window band (lines 200..223) in both scenes: the ADR 0318 band, unchanged by the top one
+    for (unsigned cy = 25; cy < 28; ++cy)
+      for (unsigned cx = 0; cx < 40; ++cx) put_word(0xD000 + (cy * 64 + cx) * 2, win[(cy - 20) * 40 + cx]);
+  put_sprite(sc, 0, -20, 6, 4, 3, 3, false, false);       // crosses the left picture edge on band rows, low priority
+  put_sprite(sc, 1, 300, 20, 4, 4, 4, true, false);       // crosses the right edge and the band's last row, high priority
+  put_sprite(sc, 2, 150, 30, 3, 2, 6, true, false);       // inside the picture across the band boundary, high
+  put_sprite(sc, 3, 100, 0, 2, 2, 7, false, false);       // inside, low
+  put_sprite(sc, 4, 350, 8, 2, 2, 8, false, false);       // wholly in the right margin
+  put_sprite(sc, 5, -60, 12, 2, 2, 5, true, false);       // wholly in the left margin, high
+  put_sprite(sc, 6, 200, 10, 2, 1, 14, false, false, 3);  // palette 3 entries 14 / 15: the highlight and shadow operators when shadow/highlight is on
+  put_sprite(sc, 7, -6, 26, 2, 1, 14, true, false, 3);    // the same operators across the left edge, high
+  put_sprite(sc, 8, 3, 2, 1, 2, 9, false, true);          // in the leftmost 8 columns (blanked when the left column is)
+  for (auto &line : sc.raster->lines) {
+    if (v.ste) line.registers[12] |= 0x08;
+    if (v.left_blank) line.registers[0] |= 0x20;
+  }
+  for (unsigned l = 0; l < 224; ++l) sc.raster->lines[l].registers[18] = (uint16_t)(v.bottom && l >= 200 ? 0x80 | 25 : (window ? 5 : 0));
+  std::memcpy(sc.raster->vram_start, sc.vram.data(), GENESIS_VDP_VRAM_BYTES);
+}
+
+// One placement of one variant against the oracle: every pixel of every row, and the winner class of every extension column. Returns the number of mismatches.
+unsigned band_against_oracle(const BandVariant &v, int left) {
+  const size_t cap = (size_t)(320 + 2 * kBandBig) * 224;
+  std::vector<uint8_t> ref_cls(cap, 0xEE), cls(cap, 0xEE);
+  Scene ref_sc, sc;
+  band_scene(ref_sc, v, false, left);
+  band_scene(sc, v, true, left);
+  GenesisFrameExtension rx{}; rx.classes = ref_cls.data(); rx.classes_capacity = cap;
+  if (v.authored_b) attach(rx);
+  g_mock = Mock{}; g_mock.vram = ref_sc.vram.data(); g_mock.word_mode = 9;
+  const Out ref = produce(ref_sc, rx, kBandBig);
+  GenesisFrameExtension ext{}; attach(ext); ext.classes = cls.data(); ext.classes_capacity = cap;
+  g_mock = Mock{}; g_mock.vram = sc.vram.data(); g_mock.word_mode = 9; g_mock.placement = left;
+  g_mock.accept = v.authored_b ? (GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_HUD) : GENESIS_COMPAT_HUD;
+  const Out o = produce(sc, ext, kBandSide);
+  char what[200];
+  std::snprintf(what, sizeof what, "band oracle %s %d/%d: produced, placed, the bands reported", v.name, left, 78 - left);
+  const bool shape = ref.rc == 0 && o.rc == 0 && ref.res.top_band_rows == 0 && o.res.shift == left - (int)kBandSide &&
+                     o.res.top_band_rows == (left == (int)kBandSide ? 0u : kBandRows) && o.res.hud_rows == (v.bottom ? kBottomRows : 0u) && ref.res.hud_rows == o.res.hud_rows;
+  check(shape, what);
+  if (!shape) return 1;
+  const unsigned W = o.res.native_w, H = o.res.native_h, T = W + 2 * kBandSide;
+  unsigned bad = 0, bad_cls = 0;
+  for (unsigned r = 0; r < H; ++r)
+    for (unsigned X = 0; X < T; ++X) {
+      const uint8_t *want = &ref.surface[(size_t)r * ref.res.pitch + (size_t)(kBandBig - (unsigned)left + X) * 3];
+      if (std::memcmp(want, &o.surface[(size_t)r * o.res.pitch + (size_t)X * 3], 3) != 0) {
+        if (bad == 0) std::printf("  band oracle %s %d: first pixel mismatch row %u column %u\n", v.name, left, r, X);
+        ++bad;
+      }
+      const bool margin = X < (unsigned)left || X >= (unsigned)left + W;
+      if (margin && cls[(size_t)r * T + X] != ref_cls[(size_t)r * (W + 2 * kBandBig) + kBandBig - (unsigned)left + X]) {
+        if (bad_cls == 0) std::printf("  band oracle %s %d: first class mismatch row %u column %u\n", v.name, left, r, X);
+        ++bad_cls;
+      }
+    }
+  {   // the sprite accounting: the oracle scene produced at the SAME placement (no window, so no band: the ordinary per-column path) shows the same surface and counts the same visible sprite
+      // pixels beside the picture (shadow/highlight operators excluded) as the recomposed band
+    GenesisFrameExtension px{}; attach(px);
+    g_mock = Mock{}; g_mock.vram = ref_sc.vram.data(); g_mock.word_mode = 9; g_mock.placement = left;
+    g_mock.accept = v.authored_b ? (GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_HUD) : GENESIS_COMPAT_HUD;
+    const Out placed = produce(ref_sc, px, kBandSide);
+    std::snprintf(what, sizeof what, "band oracle %s %d/%d: the same surface and sprite-pixel count as the window-as-Plane-A scene at the same placement", v.name, left, 78 - left);
+    checkf(placed.rc == 0 && placed.res.top_band_rows == 0 && placed.surface == o.surface && placed.res.sprite_pixels == o.res.sprite_pixels && o.res.sprite_pixels > 0, what,
+           (long)o.res.sprite_pixels, (long)placed.res.sprite_pixels);
+  }
+  std::snprintf(what, sizeof what, "band oracle %s %d/%d: every pixel equals the window-as-Plane-A frame cropped at the placement", v.name, left, 78 - left);
+  checkf(bad == 0, what, (long)bad);
+  std::snprintf(what, sizeof what, "band oracle %s %d/%d: every extension winner class equals the oracle's", v.name, left, 78 - left);
+  checkf(bad_cls == 0, what, (long)bad_cls);
+  return bad + bad_cls;
+}
+
+void top_window_band_oracle() {
+  const BandVariant plain{"plain", false, false, false, false};
+  for (int left = 0; left <= 78; ++left) band_against_oracle(plain, left);   // every legal placement of the 16:9 total, centred included
+  const BandVariant variants[] = {{"shadow/highlight", true, false, false, false}, {"left column blank", false, true, false, false},
+                                  {"authored plane B", false, false, true, false}, {"with a bottom band", false, false, false, true},
+                                  {"everything", true, true, true, true}};
+  for (const BandVariant &v : variants)
+    for (int left : {0, 1, 8, 20, 38, 39, 40, 70, 77, 78}) band_against_oracle(v, left);
+  {   // the authored words really differ from the VRAM sample beside the picture on the band rows (otherwise the authored variant would prove nothing)
+    Scene sc;
+    band_scene(sc, variants[2], true, 0);
+    GenesisFrameExtension a{}; attach(a);
+    g_mock = Mock{}; g_mock.vram = sc.vram.data(); g_mock.word_mode = 9; g_mock.placement = 0;
+    const Out authored = produce(sc, a, kBandSide);
+    GenesisFrameExtension g{}; attach(g);
+    g_mock = Mock{}; g_mock.vram = sc.vram.data(); g_mock.word_mode = 9; g_mock.placement = 0; g_mock.accept = GENESIS_COMPAT_HUD;
+    const Out generic = produce(sc, g, kBandSide);
+    unsigned differ = 0;
+    for (unsigned r = 0; authored.rc == 0 && generic.rc == 0 && r < kBandRows; ++r)
+      differ += std::memcmp(&authored.surface[(size_t)r * authored.res.pitch + 320 * 3], &generic.surface[(size_t)r * generic.res.pitch + 320 * 3], 78 * 3) != 0;
+    checkf(differ > 0, "band oracle: the authored Plane B words differ from the generic sample on the band rows beside the picture", (long)differ);
+  }
+  {   // the bounded fallback for a provider that can submit virtual sprites: nothing is recomposed, so at every placement the band rows are the window at its NATIVE position over the placed
+      // scenery, exactly the window-as-Plane-A scene with Plane A unscrolled (left = side) at the same placement; the winner classes the compositor reads describe that same composition
+    static GenesisVirtualSpriteSet set;
+    for (int left : {0, 20, 38, 40, 78}) {
+      const size_t cap = (size_t)(320 + 2 * kBandSide) * 224;
+      std::vector<uint8_t> c_v(cap, 0xEE), c_r(cap, 0xEE);
+      Scene sc, ref_sc;
+      band_scene(sc, plain, true, 0);
+      band_scene(ref_sc, plain, false, (int)kBandSide);
+      GenesisFrameExtension ext{}; attach(ext); ext.classes = c_v.data(); ext.classes_capacity = cap;
+      ext.compat_components |= GENESIS_COMPAT_SPRITES; ext.vsprite_set = &set;
+      g_mock = Mock{}; g_mock.vram = sc.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD | GENESIS_COMPAT_SPRITES; g_mock.placement = left;
+      const Out o = produce(sc, ext, kBandSide);
+      GenesisFrameExtension rx{}; attach(rx); rx.classes = c_r.data(); rx.classes_capacity = cap;
+      g_mock = Mock{}; g_mock.vram = ref_sc.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD; g_mock.placement = left;
+      const Out r = produce(ref_sc, rx, kBandSide);
+      char what[200];
+      std::snprintf(what, sizeof what, "band oracle, virtual-sprite provider %d/%d: no band; the window at its native position over the placed scenery, pixels and classes", left, 78 - left);
+      check(o.rc == 0 && r.rc == 0 && o.res.shift == left - (int)kBandSide && o.res.top_band_rows == 0 && r.res.top_band_rows == 0 && o.surface == r.surface && c_v == c_r &&
+                o.res.sprite_pixels == r.res.sprite_pixels, what);
+    }
+  }
+  {   // a window that owns only part of the top rows is not a band: the picture is only placed. The window is the union of the vertical (register 18) and horizontal (register 17) regions, so
+      // a partial-width window on the top lines is a horizontal region there (the left 20 cells, or the cells from 20 to the right edge) with no vertical one.
+    for (uint16_t r17 : {(uint16_t)0x0A, (uint16_t)0x8A}) {
+      Scene sc;
+      band_scene(sc, plain, true, 0);
+      for (unsigned l = 0; l < 224; ++l) { sc.raster->lines[l].registers[18] = 0; sc.raster->lines[l].registers[17] = l < kBandRows ? r17 : 0; }
+      GenesisFrameExtension ext{}; attach(ext);
+      g_mock = Mock{}; g_mock.vram = sc.vram.data(); g_mock.accept = GENESIS_COMPAT_HUD; g_mock.placement = 0;
+      const Out o = produce(sc, ext, kBandSide);
+      check(o.rc == 0 && o.res.shift == -(int)kBandSide && o.res.top_band_rows == 0, r17 == 0x0A ? "a left partial-width top window is not a band" : "a right partial-width top window is not a band");
+    }
   }
 }
 
@@ -767,6 +926,7 @@ int main() {
   non_journaled_frame();
   asymmetric_placement();
   top_window_band();
+  top_window_band_oracle();
   runtime_snapshot();
   sdk_contract();
   if (failures != 0) { std::printf("genesis_native_compat_test: %d failure(s)\n", failures); return 1; }
