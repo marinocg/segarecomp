@@ -9,6 +9,9 @@ computed effective address, PC advances only after the write succeeds) and
 fail-closed atomicity (a ROM-window push target leaves A7, every register,
 and PC completely unmodified, with no partial write).
 """
+# SEG-153-T074 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
+# is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
 import subprocess
 import sys
@@ -24,7 +27,7 @@ int main(void) {
   GenesisRuntime runtime;
   GenesisControlTransfer transfer;
   /* Success: PEA (0,A5) with A5 in work RAM, A7 also in work RAM. */
-  runtime = (GenesisRuntime){0}; runtime.pc = UINT32_C(0x00000F08);
+  runtime = (GenesisRuntime){.rom_write_strict = 1U}; runtime.pc = UINT32_C(0x00000F08);
   runtime.a[5] = UINT32_C(0x00FF0080); runtime.a[7] = UINT32_C(0x00FF0100);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_STOP && runtime.pc == UINT32_C(0x00000F0C));
@@ -37,7 +40,7 @@ int main(void) {
      routed LONG write fails before the deferred A7 commit is ever reached.
      A7, A5, and PC must all remain completely unmodified, and no byte of
      work_ram is touched. */
-  runtime = (GenesisRuntime){0}; runtime.pc = UINT32_C(0x00000F08);
+  runtime = (GenesisRuntime){.rom_write_strict = 1U}; runtime.pc = UINT32_C(0x00000F08);
   runtime.a[5] = UINT32_C(0x00FF0090); runtime.a[7] = UINT32_C(0x00000100);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_STOP && runtime.pc == UINT32_C(0x00000F08));

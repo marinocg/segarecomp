@@ -57,6 +57,9 @@ A5 completely unchanged, and either a forced routed-READ or a forced routed-
 WRITE failure leaves every architectural register/work RAM/SR/PC untouched.
 """
 
+# SEG-153-T074 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
+# is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
 import subprocess
 import sys
@@ -75,7 +78,7 @@ int main(void) {
 
   /* Success: A4 points into work RAM, which genesis_route_access always
      resolves generically with no owned-region wiring required. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C16);
   runtime.a[4] = UINT32_C(0x00FF0000);
   runtime.d[0] = UINT32_C(0xDEADBEEF);
@@ -96,7 +99,7 @@ int main(void) {
      address (the harness never wires runtime.owned_regions), so
      genesis_route_access fails closed before any architectural state is
      touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C16);
   runtime.a[4] = UINT32_C(0x00000000);
   runtime.d[0] = UINT32_C(0x12345678);
@@ -112,7 +115,7 @@ int main(void) {
      work RAM. d16(An) never mutates its own address register, so A5 and D0
      (the source) are both unchanged; only the routed write side effect
      (work_ram) and PC/SR change. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C18);
   runtime.a[5] = UINT32_C(0x00FF0010);
   runtime.d[0] = UINT32_C(0x000000CD);
@@ -129,7 +132,7 @@ int main(void) {
   /* Forced routed-write failure: A5 points at an unregistered cartridge
      address, so genesis_route_access fails closed before any architectural
      state (including work RAM) is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C18);
   runtime.a[5] = UINT32_C(0x00000000);
   runtime.d[0] = UINT32_C(0x000000CD);
@@ -144,7 +147,7 @@ int main(void) {
      into work RAM whose bit 0 is clear, so Z is set; BTST never mutates any
      register (not even the tested one -- there is none, since the bit
      number is a static immediate). */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C1C);
   runtime.a[5] = UINT32_C(0x00FF0020);
   runtime.work_ram[0x20] = UINT8_C(0x00);
@@ -157,7 +160,7 @@ int main(void) {
 
   /* Forced routed-read failure: A5 points at an unregistered cartridge
      address, so genesis_route_access fails closed before SR is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C1C);
   runtime.a[5] = UINT32_C(0x00000000);
   transfer = genesis_bridge_dispatch(&runtime);
@@ -169,7 +172,7 @@ int main(void) {
   /* Fourth-iteration admission: MOVEA.L (0,A6),A1. Success: A6 points into
      work RAM. MOVEA never touches condition codes and its d16(An) source
      never mutates A6. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C20);
   runtime.a[6] = UINT32_C(0x00FF0030);
   runtime.work_ram[0x30] = UINT8_C(0x11);
@@ -185,7 +188,7 @@ int main(void) {
 
   /* Forced routed-read failure: A6 points at an unregistered cartridge
      address, so genesis_route_access fails closed before A1 is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C20);
   runtime.a[6] = UINT32_C(0x00000000);
   runtime.a[1] = UINT32_C(0xCAFEBABE);
@@ -200,7 +203,7 @@ int main(void) {
      RAM whose value is nonzero and negative as a byte, so N is set and Z
      is clear; TST never mutates any register, including its own
      non-mutating d16(An) source register. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C24);
   runtime.a[6] = UINT32_C(0x00FF0040);
   runtime.work_ram[0x40] = UINT8_C(0x80);
@@ -212,7 +215,7 @@ int main(void) {
 
   /* Forced routed-read failure: A6 points at an unregistered cartridge
      address, so genesis_route_access fails closed before SR is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C24);
   runtime.a[6] = UINT32_C(0x00000000);
   transfer = genesis_bridge_dispatch(&runtime);
@@ -224,7 +227,7 @@ int main(void) {
   /* Sixth-iteration admission (SEG-007-T246): MOVE.B (A4)+,(0,A5), a
      memory-to-memory MOVE on two DISTINCT address registers. Success: both
      A4 and A5 point into work RAM. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C28);
   runtime.a[4] = UINT32_C(0x00FF0050);
   runtime.a[5] = UINT32_C(0x00FF0060);
@@ -244,7 +247,7 @@ int main(void) {
      address, so genesis_route_access fails closed on the source access
      before any architectural state (including A4 itself, A5, work RAM, or
      SR) is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C28);
   runtime.a[4] = UINT32_C(0x00000000);
   runtime.a[5] = UINT32_C(0x00FF0060);
@@ -263,7 +266,7 @@ int main(void) {
      though its own routed read already succeeded, exactly matching the
      established "both accesses succeed before either register writeback"
      no-partial-mutation discipline. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C28);
   runtime.a[4] = UINT32_C(0x00FF0050);
   runtime.a[5] = UINT32_C(0x00000000);
@@ -281,7 +284,7 @@ int main(void) {
      Success: both A4 and A5 point into work RAM. Unlike the sixth-
      iteration's mutating (A4)+ source, plain (A4) never auto-increments, so
      A4 is completely unchanged too -- not just A5. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C42);
   runtime.a[4] = UINT32_C(0x00FF0050);
   runtime.a[5] = UINT32_C(0x00FF0060);
@@ -300,7 +303,7 @@ int main(void) {
      address, so genesis_route_access fails closed on the source access
      before any architectural state (including A5, work RAM, or SR) is
      touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C42);
   runtime.a[4] = UINT32_C(0x00000000);
   runtime.a[5] = UINT32_C(0x00FF0060);
@@ -318,7 +321,7 @@ int main(void) {
      mutates its address register in this shape, there is no deferred
      commit to prove uncommitted -- this instead proves the routed write
      itself is the only side effect, and it never partially applies. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C42);
   runtime.a[4] = UINT32_C(0x00FF0050);
   runtime.a[5] = UINT32_C(0x00000000);
