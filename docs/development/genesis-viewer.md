@@ -74,7 +74,8 @@ else Europe; a lone `E` is ambiguous and keeps `usa`); an explicit choice always
 (50 Hz timing is not implemented); the bridge prints a notice and `RUNTIME_NOTES` carries `runtime_hz` 60 / `hardware_hz` 50. Cartridges with a region lockout
 (for example a Japan-only image) show their own lockout screen under a console they reject -- a normal guest outcome, not an emulator error;
 select `--region japan` for such an image. The bridge prints a `REGION_PROFILE {...}` line to stderr when `--region` is given, and the capture/viewer builds print one `RUNTIME_NOTES {...}` line
-(region, undelivered H-interrupts, rejected frames, VRAM-journal overflows, runtime_hz/hardware_hz) only when something notable happened.
+(region, undelivered H-interrupts, rejected frames, VRAM-journal overflows, runtime_hz/hardware_hz, and `rom_writes_discarded`: writes to plain cartridge ROM ignored like the
+hardware, ADR 0354) only when something notable happened.
 
 H-interrupts (VDP register #0 bit 4) are now delivered when the cartridge's handler could be compiled. A handler that cannot be compiled -- for example one the game builds in work RAM at run time -- is
 counted as `hint_undelivered` and the program continues (the behavior of every earlier build, now visible); `SEGARECOMP_GENESIS_HINT=strict` stops fail-closed with `hint_handler_not_installed` instead.

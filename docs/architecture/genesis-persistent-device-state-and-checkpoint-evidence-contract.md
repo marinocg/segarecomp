@@ -28,7 +28,7 @@ It consumes only already-committed evidence:
   GenesisRuntimeStop *stop_out)` are unchanged by this contract.
 - `tools/genesis_startup_bridge_runtime.c`'s current, already-implemented `genesis_route_access`
   behavior: it recognizes synthetic work RAM (`0x00FF0000` through `0x01000000`, exclusive, width-
-  aware), ROM (`< 0x00400000`, write-prohibited, `GENESIS_DIAG_ROM_WRITE_PROHIBITED`), and exactly one
+  aware), ROM (`< 0x00400000`, write-prohibited, `GENESIS_DIAG_ROM_WRITE_PROHIBITED`; at run time discarded since ADR 0354), and exactly one
   device region, `genesis_is_device` (`0x00A10000 <= address < 0x00A10020`), routed through
   `genesis_controller_io_access`, which recognizes exactly two folded-constant selectors — the SEG-007-
   T020/T021 CTRL1-then-CTRL2 LONG read at `0x00A10008` and the SEG-007-T038 CTRL3 WORD read at

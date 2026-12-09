@@ -33,6 +33,11 @@ int main(void) {
   assert(runtime.rom_writes_discarded == 1U && value == UINT32_C(0xFFFFFFFF));
   runtime.rom_writes_discarded = 0U; assert(memcmp(&runtime, &before, sizeof(runtime)) == 0);
   assert(genesis_route_access(&runtime, UINT32_C(0x00000001), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_ODD_EFFECTIVE_ADDRESS && runtime.rom_writes_discarded == 0U);
+  /* A long write straddling the end of the cartridge window keeps the fail-closed ROM-write stop and changes nothing. */
+  assert(genesis_route_access(&runtime, UINT32_C(0x003FFFFE), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_ROM_WRITE_PROHIBITED && memcmp(&runtime, &before, sizeof(runtime)) == 0);
+  /* The last whole word of the window is still an ordinary discarded write. */
+  assert(genesis_route_access(&runtime, UINT32_C(0x003FFFFE), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK && runtime.rom_writes_discarded == 1U);
+  runtime.rom_writes_discarded = 0U;
   assert(genesis_route_access(&runtime, UINT32_C(0x00000000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_INTERNAL_DISPATCH_INCONSISTENCY);
   assert(genesis_route_access(&runtime, UINT32_C(0x00A10000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL && stop.stop_class == GENESIS_STOP_UNSUPPORTED_DEVICE_ACCESS && stop.diagnostic_category == GENESIS_DIAG_UNSUPPORTED_DEVICE_REGION_CONTROLLER_IO);
   runtime.pc = UINT32_C(0x00000B00); runtime.work_ram[0] = 0xFF;
