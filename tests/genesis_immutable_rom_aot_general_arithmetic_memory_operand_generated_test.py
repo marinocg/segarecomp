@@ -43,6 +43,9 @@ forms dispatch as independent immutable-ROM AOT identities:
     PC are all left completely uncommitted.
 """
 
+# SEG-153-T079 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
+# is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
 import subprocess
 import sys
@@ -63,7 +66,7 @@ int main(void) {
      is 0x05, D1 is 0x03, so the result is 0x08 (no carry, no overflow,
      positive, nonzero -- every CCR bit clears). Neither D1 nor A5
      mutates. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E08);
   runtime.a[5] = UINT32_C(0x00FF0070);
   runtime.d[1] = UINT32_C(0x00000003);
@@ -79,7 +82,7 @@ int main(void) {
   /* ADD.B D1,(0,A5): a negative-result addition sets N. 0x7F + 0x7F =
      0xFE: N set, an unsigned/sign overflow (V) since two positives sum to
      a negative byte, no unsigned carry (C clear). */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E08);
   runtime.a[5] = UINT32_C(0x00FF0074);
   runtime.d[1] = UINT32_C(0x0000007F);
@@ -93,7 +96,7 @@ int main(void) {
   /* ADD.B D1,(0,A5): forced routed-read failure. A5 points at an
      unregistered cartridge address, so genesis_route_access fails closed
      before the write, SR, D1, or A5 is ever touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E08);
   runtime.a[5] = UINT32_C(0x00000000);
   runtime.d[1] = UINT32_C(0x00000003);
@@ -107,7 +110,7 @@ int main(void) {
   /* CMP.B (0,A6),D2: success, equal operands set Z. A6 points into work
      RAM; the addressed byte and D2 are both 0x05, so the compare result is
      zero. Neither the addressed byte, A6, nor D2 mutates. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E0C);
   runtime.a[6] = UINT32_C(0x00FF0080);
   runtime.d[2] = UINT32_C(0x00000005);
@@ -122,7 +125,7 @@ int main(void) {
 
   /* CMP.B (0,A6),D2: a borrow (source > destination) sets C; the byte
      result is negative, setting N too. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E0C);
   runtime.a[6] = UINT32_C(0x00FF0084);
   runtime.d[2] = UINT32_C(0x00000001);
@@ -135,7 +138,7 @@ int main(void) {
   /* CMP.B (0,A6),D2: forced routed-read failure. A6 points at an
      unregistered cartridge address, so genesis_route_access fails closed
      before SR, D2, or A6 is ever touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E0C);
   runtime.a[6] = UINT32_C(0x00000000);
   runtime.d[2] = UINT32_C(0x00000005);
@@ -150,7 +153,7 @@ int main(void) {
      a zero index, so the effective address is exactly A6 + 4. Both the
      addressed byte and D3 are 0x05, so the compare result is zero. Neither
      the addressed byte, A6, D0, nor D3 mutates. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E10);
   runtime.a[6] = UINT32_C(0x00FF0090);
   runtime.d[0] = UINT32_C(0x00000000);
@@ -167,7 +170,7 @@ int main(void) {
 
   /* CMP.B (4,A6,D0.W),D3: a nonzero index moves the effective address as
      expected -- A6 + sign_extend(D0.W) + 4. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E10);
   runtime.a[6] = UINT32_C(0x00FF0090);
   runtime.d[0] = UINT32_C(0x00000002);
@@ -182,7 +185,7 @@ int main(void) {
   /* CMP.B (4,A6,D0.W),D3: forced routed-read failure. A6 points at an
      unregistered cartridge address, so genesis_route_access fails closed
      before SR, D0, D3, or A6 is ever touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E10);
   runtime.a[6] = UINT32_C(0x00000000);
   runtime.d[0] = UINT32_C(0x00000000);
@@ -201,7 +204,7 @@ int main(void) {
      from an accidental full clear. After execution the addressed word is
      zero, A4 is unmutated, and SR is exactly X|Z (0x14): N=0,Z=1,V=0,C=0,
      X preserved. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E14);
   runtime.a[4] = UINT32_C(0x00FF00A0);
   runtime.sr = UINT16_C(0x001F);
@@ -218,7 +221,7 @@ int main(void) {
   /* CLR.W (0,A4): forced routed-write failure. A4 points at an unregistered
      cartridge address, so genesis_route_access fails closed before the
      addressed memory, A4, SR, or PC is ever touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E14);
   runtime.a[4] = UINT32_C(0x00000000);
   runtime.sr = UINT16_C(0x001F);
@@ -231,7 +234,7 @@ int main(void) {
   /* MOVE.B (0,A0),(0,A5): success. A0 and A5 point into (distinct) work
      RAM; the source byte is negative (0x85), so N is set and Z is clear;
      V/C are always cleared, X is preserved. Neither A0 nor A5 mutates. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E18);
   runtime.a[0] = UINT32_C(0x00FF00B0);
   runtime.a[5] = UINT32_C(0x00FF00C0);
@@ -249,7 +252,7 @@ int main(void) {
   assert(runtime.a[5] == UINT32_C(0x00FF00C0));
 
   /* MOVE.B (0,A0),(0,A5): a zero source byte sets Z instead. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E18);
   runtime.a[0] = UINT32_C(0x00FF00B4);
   runtime.a[5] = UINT32_C(0x00FF00C4);
@@ -265,7 +268,7 @@ int main(void) {
   /* MOVE.B (0,A0),(0,A5): forced routed-read failure. A0 points at an
      unregistered cartridge address, so genesis_route_access fails closed
      before the write, A5's memory, SR, A0, or A5 is ever touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E18);
   runtime.a[0] = UINT32_C(0x00000000);
   runtime.a[5] = UINT32_C(0x00FF00C8);
@@ -282,7 +285,7 @@ int main(void) {
      RAM (the read succeeds), but A5 points at an unregistered cartridge
      address, so genesis_route_access fails closed on the write before the
      destination memory, A0, A5, SR, or PC is ever touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000E18);
   runtime.a[0] = UINT32_C(0x00FF00CC);
   runtime.a[5] = UINT32_C(0x00000000);

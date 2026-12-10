@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Strict-C11 generated-native NEG.B d16(An) immutable-ROM AOT proof."""
+# SEG-153-T079 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
+# is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
 import subprocess
 import sys
@@ -18,7 +21,7 @@ int main(void) {
     { UINT32_C(0x00000100), UINT32_C(0x00000101), read_only_byte, UINT32_C(1) }
   };
   /* Successful routed read then write: 0 - 1 is 0xff, with N/C/X set. */
-  runtime = (GenesisRuntime){0}; runtime.pc = UINT32_C(0x00000F08);
+  runtime = (GenesisRuntime){.rom_write_strict = 1U}; runtime.pc = UINT32_C(0x00000F08);
   runtime.a[5] = UINT32_C(0x00FF0070); runtime.sr = UINT16_C(0x0010);
   runtime.work_ram[0x70] = UINT8_C(1);
   transfer = genesis_bridge_dispatch(&runtime);
@@ -27,14 +30,14 @@ int main(void) {
   assert(runtime.work_ram[0x70] == UINT8_C(0xff));
   assert(runtime.a[5] == UINT32_C(0x00FF0070) && runtime.sr == UINT16_C(0x0019));
   /* Zero proves Z and NEG's carry-derived X clearing separately. */
-  runtime = (GenesisRuntime){0}; runtime.pc = UINT32_C(0x00000F08);
+  runtime = (GenesisRuntime){.rom_write_strict = 1U}; runtime.pc = UINT32_C(0x00000F08);
   runtime.a[5] = UINT32_C(0x00FF0074); runtime.sr = UINT16_C(0x0010);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_STOP && runtime.sr == UINT16_C(0x0004));
   assert(transfer.stop.stop_class == GENESIS_STOP_KNOWN_BUT_UNEMITTED_TARGET);
   assert(runtime.a[5] == UINT32_C(0x00FF0074));
   /* The signed minimum stays negative and proves V together with N/C/X. */
-  runtime = (GenesisRuntime){0}; runtime.pc = UINT32_C(0x00000F08);
+  runtime = (GenesisRuntime){.rom_write_strict = 1U}; runtime.pc = UINT32_C(0x00000F08);
   runtime.a[5] = UINT32_C(0x00FF0078); runtime.sr = UINT16_C(0x0010);
   runtime.work_ram[0x78] = UINT8_C(0x80);
   transfer = genesis_bridge_dispatch(&runtime);
@@ -42,7 +45,7 @@ int main(void) {
   assert(transfer.stop.stop_class == GENESIS_STOP_KNOWN_BUT_UNEMITTED_TARGET);
   assert(runtime.sr == UINT16_C(0x001B) && runtime.a[5] == UINT32_C(0x00FF0078));
   /* An unrouted address fails the read: neither write nor architectural commit occurs. */
-  runtime = (GenesisRuntime){0}; runtime.pc = UINT32_C(0x00000F08);
+  runtime = (GenesisRuntime){.rom_write_strict = 1U}; runtime.pc = UINT32_C(0x00000F08);
   runtime.a[5] = UINT32_C(0); runtime.sr = UINT16_C(0x0010);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_STOP && runtime.pc == UINT32_C(0x00000F08));
@@ -50,7 +53,7 @@ int main(void) {
   /* A generated immutable cartridge-data region admits the routed read but
      prohibits the following write. The routing contract keeps CCR, PC, An,
      and immutable backing storage uncommitted. */
-  runtime = (GenesisRuntime){0}; runtime.pc = UINT32_C(0x00000F08);
+  runtime = (GenesisRuntime){.rom_write_strict = 1U}; runtime.pc = UINT32_C(0x00000F08);
   runtime.a[5] = UINT32_C(0x00000100); runtime.sr = UINT16_C(0x0010);
   runtime.owned_regions = read_only_region; runtime.owned_region_count = UINT32_C(1);
   transfer = genesis_bridge_dispatch(&runtime);

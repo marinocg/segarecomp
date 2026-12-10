@@ -47,7 +47,7 @@ updates two bits of state (zero at power on: ROM visible, writable). Any other v
 the ADR 0097 idle policy unchanged (BYTE write with bit 0 clear). The register is *not* generalised to lock-on: the other bits remain undefined.
 
 **ROM/SRAM overlay.** The extent is visible when bit 0 is set, or always when the loaded ROM ends at or below `start` (nothing lies beneath it).
-Otherwise the extent is plain cartridge ROM (every width, immutable; a store is the ordinary `rom_write_prohibited`). Statically, any absolute
+Otherwise the extent is plain cartridge ROM (every width, immutable; a store is the ordinary `rom_write_prohibited`; amended by ADR 0354: at run time such a store is discarded like the hardware, statically it is still rejected). Statically, any absolute
 operand that touches the extent is a value-free `routed_device` fact (never an immutable ROM fold, never `rom_write_prohibited`), and the C4 fact
 validators accept a fact naming the extent only in that form; register-indirect, indexed and other runtime-computed accesses already
 reach `genesis_route_access`. The runtime checks the extent before the owned-ROM-region paths (ADR 0006) and before the ROM mirror, so nothing

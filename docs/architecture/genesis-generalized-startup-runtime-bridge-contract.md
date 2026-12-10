@@ -244,7 +244,8 @@ It consumes only already-committed evidence:
   representation kind, and no restructuring of `genesis_dispatch` was introduced. Restated as unchanged:
   the generated program never reads the original source ROM file/image at runtime under any revision,
   never fetches or decodes an instruction at runtime under any revision, a ROM write remains
-  unconditionally `GENESIS_DIAG_ROM_WRITE_PROHIBITED`, and every read outside every proven region/window
+  unconditionally `GENESIS_DIAG_ROM_WRITE_PROHIBITED` (superseded at run time by ADR 0354: a runtime write
+  wholly inside the cartridge window is discarded and counted like the hardware), and every read outside every proven region/window
   remains exactly as fail-closed as before this revision. No other element of §1-§14 changed in kind.
 
 ## 1. Partial-program representation
@@ -986,7 +987,12 @@ fail-closed, unchanged:
   ROM **write** reached at runtime always returns `GENESIS_ACCESS_FAIL` with `diagnostic_category =
   GENESIS_DIAG_ROM_WRITE_PROHIBITED`, unconditionally, matching every earlier route's ROM-write
   behavior; this is a legitimate, expected fail-closed result (ROM is never writable under any ROM-
-  ownership option), not a generator defect, and ADR 0006 changes nothing about it.
+  ownership option), not a generator defect, and ADR 0006 changes nothing about it. **Amended by ADR 0354
+  (SEG-153-T079):** a runtime write wholly inside $000000-$3FFFFF that no SRAM/EEPROM owner answers is
+  discarded and counted (`RUNTIME_NOTES.rom_writes_discarded`), as the hardware ignores it; a write that
+  straddles $400000 keeps `GENESIS_DIAG_ROM_WRITE_PROHIBITED`; build-time classification is unchanged.
+  `SEGARECOMP_GENESIS_ROM_WRITES=strict` (or `genesis_runtime_set_rom_write_strict`) restores the fail-closed
+  result above for diagnosis (ADR 0354 §3.5).
 
 Every routed access is width/direction/address-checked before mutation; a `GENESIS_ACCESS_FAIL` result
 mutates nothing and populates `*stop_out` per §2/§2.1/§5.

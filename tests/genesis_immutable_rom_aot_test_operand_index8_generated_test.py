@@ -39,6 +39,9 @@ register/work RAM/SR/PC completely uncommitted (the write is never even
 reached).
 """
 
+# SEG-153-T079 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
+# is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
 import subprocess
 import sys
@@ -59,7 +62,7 @@ int main(void) {
      word-size index register) contributes a zero index so the effective
      address is exactly A6 + 4. The tested byte is negative, so N is set and
      Z is clear; V/C are always cleared by TST's shared CCR contract. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C46);
   runtime.a[6] = UINT32_C(0x00FF0070);
   runtime.d[0] = UINT32_C(0x00000000);
@@ -77,7 +80,7 @@ int main(void) {
 
   /* A nonzero, non-negative index moves the effective address as expected:
      A6 + sign_extend(D0.W) + 4. The tested byte is zero, so Z is set. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C46);
   runtime.a[6] = UINT32_C(0x00FF0070);
   runtime.d[0] = UINT32_C(0x00000002);
@@ -93,7 +96,7 @@ int main(void) {
 
   /* SEG-021-T019: the architecturally illegal PC-relative TST word at 0xC4A raises vector 4 with its own address
      stacked; without an installed vector-4 handler it stops fail-closed with nothing changed. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C4A); runtime.sr = UINT16_C(0x2704); runtime.a[7] = UINT32_C(0x00FF0100);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_STOP && transfer.stop.stop_class == GENESIS_STOP_UNSUPPORTED_CPU_EXCEPTION &&
@@ -108,7 +111,7 @@ int main(void) {
 
   /* Forced routed-read failure: A6 points at an unregistered cartridge
      address, so genesis_route_access fails closed before SR is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C46);
   runtime.a[6] = UINT32_C(0x00000000);
   runtime.d[0] = UINT32_C(0x00000000);
@@ -124,7 +127,7 @@ int main(void) {
      contributes a zero index, so the effective address is exactly A5 + 4.
      0x99 is a negative byte, so exactly the N bit is set; neither A5 nor D0
      mutates. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C4E);
   runtime.a[5] = UINT32_C(0x00FF0080);
   runtime.d[0] = UINT32_C(0x00000000);
@@ -141,7 +144,7 @@ int main(void) {
   /* Forced routed-write failure: A5 points at an unregistered cartridge
      address, so genesis_route_access fails closed before any architectural
      state (including work RAM) is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C4E);
   runtime.a[5] = UINT32_C(0x00000000);
   runtime.d[0] = UINT32_C(0x00000000);
@@ -159,7 +162,7 @@ int main(void) {
      into work RAM; D0 contributes a zero index, so the effective address is
      exactly A5 + 4. 5 - 1 = 4: no borrow, no overflow, result positive and
      nonzero, so every CCR bit clears. Neither A5 nor D0 mutates. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C52);
   runtime.a[5] = UINT32_C(0x00FF0090);
   runtime.d[0] = UINT32_C(0x00000000);
@@ -176,7 +179,7 @@ int main(void) {
      address, so genesis_route_access fails closed on the read before any
      architectural state (including work RAM, SR, or the never-reached
      write) is touched. */
-  runtime = (GenesisRuntime){0};
+  runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = UINT32_C(0x00000C52);
   runtime.a[5] = UINT32_C(0x00000000);
   runtime.d[0] = UINT32_C(0x00000000);

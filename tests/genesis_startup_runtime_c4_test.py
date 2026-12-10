@@ -27,7 +27,28 @@ int main(void) {
   assert(stop.diagnostic_category == GENESIS_DIAG_EFFECTIVE_ADDRESS_NOT_24BIT && memcmp(&runtime, &before, sizeof(runtime)) == 0 && value == UINT32_C(0xFFFFFFFF));
   assert(genesis_route_access(&runtime, UINT32_C(0x00FF0001), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL);
   assert(stop.diagnostic_category == GENESIS_DIAG_ODD_EFFECTIVE_ADDRESS && memcmp(&runtime, &before, sizeof(runtime)) == 0 && value == UINT32_C(0xFFFFFFFF));
-  assert(genesis_route_access(&runtime, UINT32_C(0x00000000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_ROM_WRITE_PROHIBITED);
+  /* SEG-153-T079 (ADR 0354): a runtime write to plain cartridge ROM is discarded like the hardware: only the diagnostic counter
+     changes; an odd word write there keeps its typed alignment stop. */
+  assert(genesis_route_access(&runtime, UINT32_C(0x00000000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+  assert(runtime.rom_writes_discarded == 1U && value == UINT32_C(0xFFFFFFFF));
+  runtime.rom_writes_discarded = 0U; assert(memcmp(&runtime, &before, sizeof(runtime)) == 0);
+  assert(genesis_route_access(&runtime, UINT32_C(0x00000001), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_ODD_EFFECTIVE_ADDRESS && runtime.rom_writes_discarded == 0U);
+  /* A long write straddling the end of the cartridge window keeps the fail-closed ROM-write stop and changes nothing. */
+  assert(genesis_route_access(&runtime, UINT32_C(0x003FFFFE), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_ROM_WRITE_PROHIBITED && memcmp(&runtime, &before, sizeof(runtime)) == 0);
+  /* The last whole word of the window is still an ordinary discarded write. */
+  assert(genesis_route_access(&runtime, UINT32_C(0x003FFFFE), GENESIS_ACCESS_WORD, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK && runtime.rom_writes_discarded == 1U);
+  runtime.rom_writes_discarded = 0U;
+  /* The strict policy (ADR 0354) restores the fail-closed stop, atomically and without counting; it is chosen before the first
+     guest step only. */
+  assert(genesis_runtime_set_rom_write_strict(&runtime, 1U) == 0 && runtime.rom_write_strict == 1U);
+  before = runtime;
+  assert(genesis_route_access(&runtime, UINT32_C(0x00000000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL && stop.stop_class == GENESIS_STOP_UNSUPPORTED_MEMORY_REGION && stop.diagnostic_category == GENESIS_DIAG_ROM_WRITE_PROHIBITED);
+  assert(runtime.rom_writes_discarded == 0U && memcmp(&runtime, &before, sizeof(runtime)) == 0);
+  assert(genesis_runtime_set_rom_write_strict(&runtime, 0U) == 0 && runtime.rom_write_strict == 0U);
+  runtime.scheduler.master_ticks = 1U;
+  assert(genesis_runtime_set_rom_write_strict(&runtime, 1U) == -1 && runtime.rom_write_strict == 0U);
+  runtime.scheduler.master_ticks = 0U;
+  before = runtime;
   assert(genesis_route_access(&runtime, UINT32_C(0x00000000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL && stop.diagnostic_category == GENESIS_DIAG_INTERNAL_DISPATCH_INCONSISTENCY);
   assert(genesis_route_access(&runtime, UINT32_C(0x00A10000), GENESIS_ACCESS_LONG, GENESIS_ACCESS_READ, &value, &stop) == GENESIS_ACCESS_FAIL && stop.stop_class == GENESIS_STOP_UNSUPPORTED_DEVICE_ACCESS && stop.diagnostic_category == GENESIS_DIAG_UNSUPPORTED_DEVICE_REGION_CONTROLLER_IO);
   runtime.pc = UINT32_C(0x00000B00); runtime.work_ram[0] = 0xFF;
@@ -407,17 +428,18 @@ int main(void) {
   assert(runtime.work_ram[0x20] == 0U);
   assert(runtime.sr == UINT16_C(0xA5F4));  /* N=0,Z=1,V=0,C=0, X (bit4) unaffected */
 
-  /* Failure-ordering: A0 points into the ROM window (< 0x00400000), so the
-     routed BYTE write fails (ROM writes are unconditionally prohibited)
-     before the deferred commit is ever reached. A0 and SR must both remain
+  /* Failure-ordering: A0 points into the unmapped $800000 window, so the
+     routed BYTE access fails before the deferred commit is ever reached
+     (SEG-153-T079: a cartridge-ROM write is discarded like the hardware, so
+     the failing region is an unmapped one). A0 and SR must both remain
      completely unmodified -- no partial decrement, no partial CCR update. */
   memset(&runtime, 0, sizeof(runtime));
   runtime.pc = UINT32_C(0x00000B00);
   runtime.sr = UINT16_C(0x2700);
-  runtime.a[0] = UINT32_C(0x00000100);
+  runtime.a[0] = UINT32_C(0x00800101);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_STOP && transfer.stop.stop_class != GENESIS_STOP_UNSUPPORTED_CPU_FORM);
-  assert(runtime.a[0] == UINT32_C(0x00000100));
+  assert(runtime.a[0] == UINT32_C(0x00800101));
   assert(runtime.sr == UINT16_C(0x2700));
   return 0;
 }
@@ -447,15 +469,17 @@ int main(void) {
   assert(runtime.a[0] == UINT32_C(0x00FF0022));  /* committed exactly once, to the incremented address */
   assert(runtime.sr == UINT16_C(0xA5F4));
 
-  /* Failure-ordering: A0 points into the ROM window; the routed WORD write
-     fails before the deferred commit, so A0 and SR are both untouched. */
+  /* Failure-ordering: A0 points into the unmapped $800000 window; the routed
+     WORD access fails before the deferred commit, so A0 and SR are both
+     untouched (SEG-153-T079: no longer the ROM window, whose writes are
+     discarded like the hardware). */
   memset(&runtime, 0, sizeof(runtime));
   runtime.pc = UINT32_C(0x00000B00);
   runtime.sr = UINT16_C(0x2700);
-  runtime.a[0] = UINT32_C(0x00000100);
+  runtime.a[0] = UINT32_C(0x00800100);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_STOP && transfer.stop.stop_class != GENESIS_STOP_UNSUPPORTED_CPU_FORM);
-  assert(runtime.a[0] == UINT32_C(0x00000100));
+  assert(runtime.a[0] == UINT32_C(0x00800100));
   assert(runtime.sr == UINT16_C(0x2700));
   return 0;
 }
@@ -490,18 +514,19 @@ int main(void) {
   assert(runtime.work_ram[0x00FC] == 0x00U && runtime.work_ram[0x00FD] == 0xFFU &&
          runtime.work_ram[0x00FE] == 0x12U && runtime.work_ram[0x00FF] == 0x34U);
 
-  /* Failure-ordering: A7-4 lands in the ROM window (< 0x00400000), so the
-     routed LONG write fails (ROM writes are unconditionally prohibited)
-     before the deferred A7 commit is ever reached. A7, A0, and PC must all
+  /* Failure-ordering: A7-4 lands in the unmapped $800000 window, so the
+     routed LONG write fails before the deferred A7 commit is ever reached
+     (SEG-153-T079: a cartridge-ROM write is now discarded like the hardware,
+     so the failing region is an unmapped one). A7, A0, and PC must all
      remain completely unmodified, and no byte of work_ram is touched. */
   memset(&runtime, 0, sizeof(runtime));
   runtime.pc = UINT32_C(0x00000B00);
   runtime.a[0] = UINT32_C(0x00FF2000);
-  runtime.a[7] = UINT32_C(0x00000100);
+  runtime.a[7] = UINT32_C(0x00800104);
   transfer = genesis_bridge_dispatch(&runtime);
   assert(transfer.kind == GENESIS_STOP && transfer.stop.stop_class != GENESIS_STOP_UNSUPPORTED_CPU_FORM);
   assert(runtime.pc == UINT32_C(0x00000B00));
-  assert(runtime.a[7] == UINT32_C(0x00000100));
+  assert(runtime.a[7] == UINT32_C(0x00800104));
   assert(runtime.a[0] == UINT32_C(0x00FF2000));
   {
     unsigned i;

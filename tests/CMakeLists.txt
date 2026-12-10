@@ -889,6 +889,10 @@ add_test(NAME genesis_cartridge_sram_test COMMAND genesis_cartridge_sram_test)
 add_test(NAME genesis_cartridge_sram_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_cartridge_sram_generated_test.py
   $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+# ADR 0354: cartridge-window write policy (discard / strict), cartridge-device boundaries, RUNTIME_NOTES, configuration and restore.
+add_test(NAME genesis_rom_write_policy_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/genesis_rom_write_policy_test.py ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST genesis_rom_write_policy_test APPEND PROPERTY LABELS full fast)
 # SEG-153-T048 / ADR 0345: `MOVE.L #imm,-(A7)` manual-call return authority (production emit route, project-authored images, strict C11).
 add_test(NAME genesis_pushed_immediate_return_generated_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/genesis_pushed_immediate_return_generated_test.py

@@ -1033,6 +1033,17 @@ typedef struct GenesisRuntime {
      Results never depend on the cadence: every interaction with Z80-domain state synchronizes first (contract section 10). */
   uint64_t z80_synced_ticks;
   uint32_t z80_sync_quantum;
+  /* SEG-153-T079 (ADR 0354): runtime data writes that landed in plain cartridge ROM and were discarded, as the hardware
+     ignores them. Diagnostic only (reported in RUNTIME_NOTES); never part of any serialization and never read by guest
+     semantics. */
+  uint64_t rom_writes_discarded;
+  /* SEG-153-T079 (ADR 0354): 1 = strict policy: such a write stops fail-closed with rom_write_prohibited (the pre-ADR-0354
+     behaviour), for qualification and diagnosis. Chosen once before the first guest step (genesis_runtime_set_rom_write_strict
+     or SEGARECOMP_GENESIS_ROM_WRITES=strict); a run configuration, never part of any serialization. */
+  uint8_t rom_write_strict;
+  /* 1 once genesis_runtime_configure_run has read SEGARECOMP_GENESIS_ROM_WRITES for this run (independent of the region);
+     never serialized, so a state restored within the run keeps the live policy. */
+  uint8_t rom_write_policy_configured;
 } GenesisRuntime;
 
 /* SEG-026-T001: optional, measurement-only, host-owned complete execution-PC coverage.
@@ -1726,8 +1737,9 @@ void genesis_runtime_stage_pad2(GenesisRuntime *runtime, uint8_t mask);
  * profile is accepted and executes: it only changes the version-register value the guest reads (0xE0); the machine still runs
  * the 60 Hz NTSC schedule (50 Hz timing is not implemented), see segarecomp_genesis_region_runtime_hz / _hardware_hz. */
 int genesis_runtime_set_region(GenesisRuntime *runtime, unsigned profile);
-/* SEG-055: applies the run configuration the runner owns (the console region from SEGARECOMP_GENESIS_REGION unless the host set one,
-   and SEGARECOMP_GENESIS_HINT) exactly once before the first guest step, and refuses a non-selectable (unknown) region. Returns 0, or 1 with
+/* SEG-055: applies the run configuration the runner owns (the console region from SEGARECOMP_GENESIS_REGION and
+   SEGARECOMP_GENESIS_HINT, neither read when the host already set the region; and, independently of the region,
+   SEGARECOMP_GENESIS_ROM_WRITES=strict, ADR 0354) exactly once before the first guest step, and refuses a non-selectable (unknown) region. Returns 0, or 1 with
    `*refusal` set to the typed stop. Every program that steps the runtime without genesis_runtime_run (the build-time materialization
    pass) calls it so that it observes the same console the product will run. */
 int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfer *refusal);
@@ -1735,6 +1747,11 @@ int genesis_runtime_configure_run(GenesisRuntime *runtime, GenesisControlTransfe
  * (the default) the request is counted in raster.hint_undelivered and dropped. Same once-before-the-first-step rule as the
  * region; also selectable with SEGARECOMP_GENESIS_HINT=strict|skip. Returns 0, or -1 once the guest has started. */
 int genesis_runtime_set_hint_strict(GenesisRuntime *runtime, unsigned strict);
+/* SEG-153-T079 (ADR 0354): cartridge-ROM write policy: strict != 0 stops a runtime write to plain cartridge ROM fail-closed with
+ * rom_write_prohibited; otherwise (the default, the hardware behaviour) it is discarded and counted in rom_writes_discarded. Same
+ * once-before-the-first-step rule as the region; also selectable with SEGARECOMP_GENESIS_ROM_WRITES=strict. Returns 0, or -1 once
+ * the guest has started. */
+int genesis_runtime_set_rom_write_strict(GenesisRuntime *runtime, unsigned strict);
 /* SEG-055: writes one `RUNTIME_NOTES {...}` line to `stream` when the run used a non-default console region, dropped
  * H-interrupts or rejected frames (nothing otherwise), so a host can surface what the run could not honor. The line states both
  * `runtime_hz` (what this machine executed, always 60) and `hardware_hz` (what that region's real console runs: 50 for Europe PAL),

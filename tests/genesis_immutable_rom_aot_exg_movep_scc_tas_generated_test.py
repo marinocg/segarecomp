@@ -8,6 +8,9 @@ MOVEP byte striding and preserved odd bytes, the Scc byte value for a true and a
 upper register bits, the A7 byte step of two, TAS N/Z/V/C and bit 7, published retirement cycles (Scc Dn 4 false / 6 true)
 and routed-stop atomicity.
 """
+# SEG-153-T079 (ADR 0354): the forced routed-write failures below write into the cartridge window, which the default runtime
+# policy now discards like the hardware. Every harness runtime therefore selects the strict policy (rom_write_strict = 1), which
+# is exactly the previous fail-closed rom_write_prohibited path; success cases never write into the cartridge window.
 import pathlib
 import re
 import subprocess
@@ -23,7 +26,7 @@ HARNESS = r'''
 #include "generated.c"
 static uint64_t cycles_of(const GenesisRuntime *runtime) { return runtime->scheduler.master_ticks / GENESIS_M68K_CYCLE_MASTER_TICKS; }
 static GenesisRuntime fresh(uint32_t pc, uint16_t sr) {
-  GenesisRuntime runtime = (GenesisRuntime){0};
+  GenesisRuntime runtime = (GenesisRuntime){.rom_write_strict = 1U};
   runtime.pc = pc; runtime.sr = sr;
   return runtime;
 }
@@ -267,7 +270,7 @@ C4_HARNESS = r'''
 #include "runtime.h"
 #include "generated.c"
 int main(void) {
-  GenesisRuntime runtime = (GenesisRuntime){0};
+  GenesisRuntime runtime = (GenesisRuntime){.rom_write_strict = 1U};
   GenesisControlTransfer transfer;
   runtime.pc = 0x0B00; runtime.sr = 0x2704;
   runtime.d[1] = 0xAABB1234; runtime.d[2] = 0x12345600; runtime.d[3] = 0x12345600;
