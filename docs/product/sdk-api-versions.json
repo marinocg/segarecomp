@@ -60,6 +60,13 @@
      "sha256": "77485276fe3c0b0a1e6eb3dd3f8a39b8ddb1ebbb54ac7929ab4552d69f68b039",
      "change": "additive",
      "note": "ABI 2 minor 7 (SEG-147-T013, ADR 0355): SegaMasterSystemFeatures appends widescreen (SegaSmsWidescreenApi) and frame (SegaSmsFrameView); new SMS scenery, virtual sprite and layer constants. Append-only; sources declaring abi.minor < 7 see placeholders."
+    },
+    {
+     "revision": 3,
+     "tier": "stable-additive",
+     "sha256": "85a5357146415e931a6cdd506a93d23d5098f0ae5001807c1c0c234843e013ba",
+     "change": "additive",
+     "note": "SEG-147-T013 (ADR 0356): Master System SEGA_SMS_SPACE_Z80_ROM, SEGA_SMS_ROM_READS_MAX and SEGA_SMS_ROM_READ_BYTES_MAX (ABI minor 7, unreleased); frame view VRAM wording for the line-exact journal"
     }
    ]
   },
@@ -132,6 +139,13 @@
      "sha256": "3e919a0e6b1243d1cf95df51e914c21c06a0e75451ceb4c6f23bba9b2a229648",
      "change": "additive",
      "note": "scenery.words becomes experimental on the Master System (SEG-147-T013, ADR 0355; native only)."
+    },
+    {
+     "revision": 3,
+     "tier": "beta",
+     "sha256": "6f6aa0910f6e7d78ad2acb9e4f6383be2c58c3d12ea4bbf3995635d5afd3966c",
+     "change": "additive",
+     "note": "SEG-147-T013 (ADR 0356): memory.read.z80.rom (Master System, experimental, native only, ABI minor 7)"
     }
    ]
   },

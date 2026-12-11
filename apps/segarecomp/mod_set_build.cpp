@@ -183,9 +183,9 @@ SetBuild prepare_mod_set(const std::vector<fs::path> &packages, const std::vecto
       if (revision.sha256 == out.original_sha256) label = revision.label;
     r.ranges = mod::memory_for_revision(p.manifest, label);
     for (const auto &range : r.ranges)
-      if (range.space == "m68k.rom" && static_cast<std::uint64_t>(range.offset) + range.length > out.image.size())
-        return refused(out, "E_MEMORY_RANGE", "the mod " + named(p) + " declares an m68k.rom range outside the composed image");
-    const std::vector<const char *> spaces = out.platform == "master-system" ? std::vector<const char *>{"z80.work_ram", "z80.cart_ram"} : std::vector<const char *>{"m68k.work_ram"};
+      if ((range.space == "m68k.rom" || range.space == "z80.rom") && static_cast<std::uint64_t>(range.offset) + range.length > out.image.size())
+        return refused(out, "E_MEMORY_RANGE", "the mod " + named(p) + " declares an " + range.space + " range outside the composed image");
+    const std::vector<const char *> spaces = out.platform == "master-system" ? std::vector<const char *>{"z80.work_ram", "z80.cart_ram", "z80.rom"} : std::vector<const char *>{"m68k.work_ram"};
     for (const char *space : spaces) {   // a memory capability alone never authorizes an offset
       bool reads = false, writes = false;
       for (const auto &range : r.ranges)
@@ -267,7 +267,7 @@ std::string set_artifact_source(const SetBuild &set) {
     }
     c << "static const unsigned long ranges_" << n << "[][4] = {";
     for (const auto &range : r.ranges) {
-      const unsigned space = sms ? (range.space == "z80.cart_ram" ? 2U : 1U) : (range.space == "m68k.rom" ? 2U : 1U);   // SegaSmsSpace / SegaGenesisSpace
+      const unsigned space = sms ? (range.space == "z80.cart_ram" ? 2U : range.space == "z80.rom" ? 3U : 1U) : (range.space == "m68k.rom" ? 2U : 1U);   // SegaSmsSpace / SegaGenesisSpace
       c << "\n  {" << space << "UL, " << range.offset << "UL, " << range.length << "UL, " << (range.access == "read" ? 1 : range.access == "write" ? 2 : 3) << "UL},";
     }
     c << "\n  {0, 0, 0, 0}};\n";

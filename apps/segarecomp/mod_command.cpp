@@ -115,14 +115,14 @@ std::string package_json(const mod::Manifest &m, const std::string &identity, co
     std::string list;
     std::map<std::string, std::uint64_t> totals;
     for (const mod::MemoryRange &r : m.memory) {
-      if (r.space != "m68k.rom") continue;
+      if (r.space != "m68k.rom" && r.space != "z80.rom") continue;   // ADR 0356: the Master System space, same shape
       list += std::string(list.empty() ? "" : ",") + "{\"revision\":\"" + esc(r.revision) + "\",\"offset\":" + std::to_string(r.offset) + ",\"length\":" + std::to_string(r.length) + "}";
       totals[r.revision] += r.length;
     }
     if (!list.empty()) {
       std::string t;
       for (const auto &e : totals) t += std::string(t.empty() ? "" : ",") + "{\"revision\":\"" + esc(e.first) + "\",\"bytes\":" + std::to_string(e.second) + "}";
-      rom_read = ",\"rom_read\":{\"ranges\":[" + list + "],\"totals\":[" + t + "],\"limit_bytes\":4096}";
+      rom_read = ",\"rom_read\":{\"ranges\":[" + list + "],\"totals\":[" + t + "],\"limit_bytes\":" + std::string(m.platform == "master-system" ? "32768" : "4096") + "}";
     }
   }
   std::string relations;   // ADR 0326: shown only when declared, so every other inspect output is unchanged

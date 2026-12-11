@@ -43,7 +43,7 @@ struct FrameScript {
   unsigned scene = FW_SCENE_LEVEL_H;
   std::uint32_t camx = 0, camy = 0, floorx = 0;
   unsigned facing = 0, streamed = 1;
-  bool vram_poke = false, vscroll_lock = false, extra_split = false;
+  bool vram_poke = false, vram_poke_used = false, vram_poke_twice = false, vram_poke_flood = false, vram_poke_sprite = false, vscroll_lock = false, extra_split = false;
   std::array<Actor, FW_ACTORS> actors{};
 };
 
@@ -60,7 +60,11 @@ FrameScript script(std::uint64_t f) {
     s.floorx = 2 * s.camx + 5;
     s.facing = f % 3 == 1 ? 1 : 0;
     s.streamed = f < 7 ? 0 : 1;   // frames 5 and 6 see world columns >= 64 in the right extension before the game streamed their patterns: the provider pools them
-    s.vram_poke = f == 12;
+    s.vram_poke = f == 12;          // a pattern no presented column uses: the frame is still served
+    s.vram_poke_used = f == 9;      // the world's patterns, rewritten once at line 100: served, each line with the bytes the VDP drew it with
+    s.vram_poke_twice = f == 10;    // rewritten at line 60 and back at line 120: served, lines 60..119 with the rewritten bytes
+    s.vram_poke_flood = f == 2;     // more rewrites of the world's patterns than the journal holds: refused
+    s.vram_poke_sprite = f == 11;   // the journal filled by unused patterns, then an outside actor's pattern rewritten: its verified sprite is refused, the scenery is served
     s.vscroll_lock = f == 14;
     s.extra_split = f == 15;
     if (f == 16) { s.camx = 10; s.floorx = 30; }   // the left extension leaves the world: no truthful answer exists
@@ -225,10 +229,20 @@ struct Rig {
       if (line == FW_FLOOR_LINE) v->reg[8] = static_cast<std::uint8_t>((256U - (s.floorx & 255U)) & 255U);
       if (line == 50 && s.extra_split) v->reg[8] = static_cast<std::uint8_t>(v->reg[8] + 3U);
       if (line == 100 && s.vram_poke) v->vram[300U * 32U] ^= 0x5AU;   // a pattern write during the active display
+      if ((line == 100 && s.vram_poke_used) || ((line == 60 || line == 120) && s.vram_poke_twice))
+        for (unsigned p = 1; p < 57; ++p) v->vram[p * 32U + 5U] ^= 0x5AU;
+      if (s.vram_poke_flood && line >= 1 && line <= 6)
+        for (unsigned p = 1; p < 57; ++p) v->vram[p * 32U + line] ^= 0x5AU;   // 6 x 56 unit changes: past the journal's records
+      if (s.vram_poke_sprite && line >= 1 && line <= 3)
+        for (unsigned p = 300; p < 400; ++p) v->vram[p * 32U + line] ^= 0x5AU;   // 300 changes of patterns nothing presents
+      if (s.vram_poke_sprite && line == 50) v->vram[(FW_SPRITE_BASE + 1U) * 32U + 9U] ^= 0x5AU;
     }
   }
+  std::vector<SmsModRange> ranges;   // ADR 0356 tests: declared ranges handed to the scheduler
   std::string attach(std::uint64_t caps, const SegaModProvider *provider, void **pstate_out, std::uint32_t phases = bit(SEGA_MOD_PHASE_RESET) | bit(SEGA_MOD_PHASE_RENDER) | bit(SEGA_MOD_PHASE_FRAME_END)) {
     SmsModConfig c{};
+    c.ranges = ranges.empty() ? nullptr : ranges.data();
+    c.range_count = static_cast<std::uint32_t>(ranges.size());
     c.mod_id = "wide";
     c.identity_sha256[0] = 0x42;
     c.provider = provider;
@@ -310,7 +324,9 @@ Expect model(std::uint64_t f, std::uint32_t side) {
       unsigned row = static_cast<unsigned>(wy) & 7U, col = static_cast<unsigned>(wx - fdiv8(wx) * 8);
       if (word & 0x400U) row = 7U - row;
       if (word & 0x200U) col = 7U - col;
-      const unsigned idx = fw_art(word & 0x1FFU, row, col);
+      unsigned idx = fw_art(word & 0x1FFU, row, col);
+      if (((s.vram_poke_used && y >= 100U) || (s.vram_poke_twice && y >= 60U && y < 120U)) && (word & 0x1FFU) >= 1U && (word & 0x1FFU) < 57U && row == 1U)
+        idx ^= ((0x5AU >> (7U - col)) & 1U) << 1U;   // byte 5 = row 1, plane 1
       const std::size_t at = static_cast<std::size_t>(y) * e.width + static_cast<std::size_t>(x + static_cast<std::int32_t>(e.left));
       e.cram[at] = (word & 0x800U) ? kP1[idx] : p0[idx];
       front[at] = (word & 0x1000U) && idx != 0U;
@@ -399,7 +415,7 @@ void test_native_identity_and_model() {
             tag + "the menu is declined (scenery and sprites), presented centred, its HUD kept");
       continue;
     }
-    if (s.vram_poke) { check(!res.scenery_served && res.scenery_reason == SMS_WIDE_VRAM_UNSTABLE && res.width == 256U, tag + "a VRAM write during the active display refuses the scenery"); continue; }
+    if (s.vram_poke_flood) { check(!res.scenery_served && res.scenery_reason == SMS_WIDE_VRAM_UNSTABLE && res.width == 256U, tag + "more rewrites of used patterns than the journal records refuse the scenery"); continue; }
     if (s.vscroll_lock) { check(!res.scenery_served && res.scenery_reason == SMS_WIDE_VSCROLL_LOCK, tag + "the vertical-scroll lock refuses the scenery"); continue; }
     if (s.extra_split) {
       check(!res.scenery_served && res.scenery_reason == SMS_WIDE_DECLINED && res.decline_reason == SEGA_SMS_REASON_BAD_SCROLL, tag + "a raster split the provider does not model is declined as BAD_SCROLL");
@@ -413,6 +429,10 @@ void test_native_identity_and_model() {
     }
     check(res.scenery_served && res.scenery_reason == SMS_WIDE_OK, tag + "scenery served (" + sms_wide_reason_name(res.scenery_reason) + ")");
     if (!res.scenery_served) continue;
+    if (s.vram_poke_sprite) {
+      check(res.sprite_reason == SMS_WIDE_VRAM_UNSTABLE && !res.sprites_served && res.vs_verified_left + res.vs_verified_right == 0U, tag + "an actor pattern whose rewrite the journal could not record refuses the verified sprites (the scenery is still served)");
+      continue;
+    }
     ++served;
     check(res.width == e.width && res.left == e.left && res.right == e.right && res.height == e.height, tag + "geometry: the planned margin and the provider's placement");
     check(std::string(res.scene) == (s.scene == FW_SCENE_LEVEL_H ? "level_h" : "level_v"), tag + "scene token");
@@ -662,9 +682,119 @@ void test_composer_paths() {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// ADR 0356: `z80.rom` reads. Byte offsets into the machine's own cartridge image, render phase only, inside one declared range, width 1/2 little-endian, bounded per callback, never writable.
+struct RomProbe {
+  int mode;
+  std::vector<std::uint32_t> got;
+  int status = SEGA_MOD_OK;
+};
+void rom_probe_phase(void *state, const SegaModHost *h) {
+  RomProbe &p = *static_cast<RomProbe *>(state);
+  std::uint32_t v = 0;
+  if (p.mode == 4 && h->phase == SEGA_MOD_PHASE_FRAME_END && h->frame == 1U) { p.status = h->read(SEGA_SMS_SPACE_Z80_ROM, 0x110U, 1U, &v); return; }   // outside render
+  if (p.mode == 5 && h->phase == SEGA_MOD_PHASE_FRAME_END && h->frame == 1U) { p.status = h->write(SEGA_SMS_SPACE_Z80_ROM, 0x100U, 1U, 1U); return; }   // a write phase: still read-only
+  if (h->phase != SEGA_MOD_PHASE_RENDER || h->frame != 1U) return;
+  switch (p.mode) {
+    case 0:   // reads at both ends of each range, both widths
+      for (const std::uint32_t at : {0x100U, 0x13FU, 0x7FF0U, 0x7FFEU}) { h->read(SEGA_SMS_SPACE_Z80_ROM, at, 1U, &v); p.got.push_back(v); }
+      h->read(SEGA_SMS_SPACE_Z80_ROM, 0x13EU, 2U, &v); p.got.push_back(v);
+      p.status = h->read(SEGA_SMS_SPACE_Z80_ROM, 0x7FFEU, 2U, &v); p.got.push_back(v);
+      break;
+    case 1: p.status = h->read(SEGA_SMS_SPACE_Z80_ROM, 0x13FU, 2U, &v); break;   // straddles the end of a range
+    case 2: p.status = h->read(SEGA_SMS_SPACE_Z80_ROM, 0x100U, 4U, &v); break;   // width 4 does not exist on this platform
+    case 3:
+      for (unsigned i = 0; i <= SEGA_SMS_ROM_READS_MAX; ++i)
+        if ((p.status = h->read(SEGA_SMS_SPACE_Z80_ROM, 0x100U + (i & 63U), 1U, &v)) != SEGA_MOD_OK) return;
+      break;
+    case 6: p.status = h->read(SEGA_SMS_SPACE_Z80_ROM, 0x0FFU, 1U, &v); break;   // just before a range
+    case 7:   // the byte budget with width-2 reads: 4096 reads of 2 bytes exceed 8192 bytes only at the last read
+      for (unsigned i = 0; i <= SEGA_SMS_ROM_READ_BYTES_MAX / 2U; ++i)
+        if ((p.status = h->read(SEGA_SMS_SPACE_Z80_ROM, 0x100U + (i & 31U) * 2U, 2U, &v)) != SEGA_MOD_OK) return;
+      break;
+    default: break;
+  }
+}
+
+void test_rom_reads() {
+  constexpr std::uint32_t kRead = 1U, kWrite = 2U, kRom = SEGA_SMS_SPACE_Z80_ROM;
+  constexpr std::uint64_t kCaps = cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_FRAME_WORK_RAM);
+  const auto rom_byte = [](std::uint32_t at) { return static_cast<std::uint8_t>((at * 7U + 3U) ^ (at >> 8)); };
+  SegaModProvider provider{};
+  provider.size = sizeof provider;
+  provider.abi_major = SEGA_MOD_ABI_MAJOR;
+  provider.required_minor = 7;
+  provider.platform = SEGA_MOD_PLATFORM_MASTER_SYSTEM;
+  provider.name = "rom-probe";
+  provider.implementation_version = 1;
+  provider.phase = rom_probe_phase;
+  const auto rig = [&](Rig &r, std::vector<SmsModRange> ranges) {
+    for (std::uint32_t i = 0; i < r.rom.size(); ++i) r.rom[i] = rom_byte(i);
+    r.ranges = std::move(ranges);
+  };
+  const std::vector<SmsModRange> good = {{kRom, 0x100U, 64U, kRead}, {kRom, 0x7FF0U, 16U, kRead}};
+  {
+    Rig r;
+    rig(r, good);
+    RomProbe probe{0, {}, SEGA_MOD_OK};
+    void *st = &probe;
+    check(r.attach(kCaps, &provider, &st).empty(), "rom probe attach");
+    r.start(false);
+    r.run(3);
+    const std::vector<std::uint32_t> want = {rom_byte(0x100U), rom_byte(0x13FU), rom_byte(0x7FF0U), rom_byte(0x7FFEU), static_cast<std::uint32_t>(rom_byte(0x13EU) | (rom_byte(0x13FU) << 8)),
+                                             static_cast<std::uint32_t>(rom_byte(0x7FFEU) | (rom_byte(0x7FFFU) << 8))};
+    check(r.sched->fault.faulted == 0U && probe.status == SEGA_MOD_OK && probe.got == want, std::string("z80.rom reads return the image's bytes, little-endian: ") + r.sched->fault.text);
+  }
+  const char *cause[] = {nullptr, "range", "range", "budget", "phase", "readonly", "range", "budget"};
+  for (int mode = 1; mode < 8; ++mode) {
+    Rig r;
+    rig(r, good);
+    RomProbe probe{mode, {}, SEGA_MOD_OK};
+    void *st = &probe;
+    check(r.attach(kCaps | cap(SEGA_MOD_CAP_MEMORY_WRITE), &provider, &st).empty(), "rom probe attach " + std::to_string(mode));
+    r.start(false);
+    r.run(3);
+    check(probe.status != SEGA_MOD_OK && r.sched->disabled == 1 && std::string(r.sched->fault.cause) == cause[mode],
+          "z80.rom refusal mode " + std::to_string(mode) + " faults as " + cause[mode] + ": " + r.sched->fault.text);
+  }
+  {
+    Rig r;
+    rig(r, good);
+    RomProbe probe{0, {}, SEGA_MOD_OK};
+    void *st = &probe;
+    check(r.attach(cap(SEGA_MOD_CAP_FRAME_WORK_RAM), &provider, &st) == "E_RANGE_DECLARATION", "a readable z80.rom range without memory.read is refused at attach");
+  }
+  const std::vector<std::vector<SmsModRange>> bad = {
+      {{kRom, 0x100U, 64U, kRead | kWrite}},                                  // the cartridge image is never writable
+      {{kRom, 0x7FF0U, 17U, kRead}},                                          // past the end of the image
+      {{kRom, 0U, 0U, kRead}},                                                // empty
+  };
+  for (std::size_t i = 0; i < bad.size(); ++i) {
+    Rig r;
+    rig(r, bad[i]);
+    RomProbe probe{0, {}, SEGA_MOD_OK};
+    void *st = &probe;
+    check(r.attach(kCaps | cap(SEGA_MOD_CAP_MEMORY_WRITE), &provider, &st) == "E_RANGE_DECLARATION", "a malformed z80.rom range is refused at attach (" + std::to_string(i) + ")");
+  }
+  {   // the 32 KiB declared total (here a 64 KiB image so the bound, not the image, decides)
+    Rig r;
+    r.rom.assign(0x10000, 0);
+    sms_machine_init(r.machine.get(), r.rom.data(), static_cast<std::uint32_t>(r.rom.size()), SMS_MAPPER_SEGA);
+    sms_vdp_install(r.machine.get(), r.vdp.get());
+    sms_pad_attach(r.machine.get(), &r.pad);
+    r.ranges = {{kRom, 0U, 0x4000U, kRead}, {kRom, 0x8000U, 0x4001U, kRead}};
+    RomProbe probe{0, {}, SEGA_MOD_OK};
+    void *st = &probe;
+    check(r.attach(kCaps, &provider, &st) == "E_RANGE_DECLARATION", "more than 32768 declared z80.rom bytes are refused at attach");
+    r.ranges = {{kRom, 0U, 0x4000U, kRead}, {kRom, 0x8000U, 0x4000U, kRead}};
+    check(r.attach(kCaps, &provider, &st).empty(), "exactly 32768 declared z80.rom bytes attach");
+  }
+}
+
 }  // namespace
 
 int main() {
+  test_rom_reads();
   test_native_identity_and_model();
   test_restore_and_aspect();
   test_refusals();

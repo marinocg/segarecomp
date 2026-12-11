@@ -2675,6 +2675,11 @@ add_test(NAME mod_sms_lifecycle_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRE
 set_property(TEST mod_sms_lifecycle_test APPEND PROPERTY LABELS full)
 set_property(TEST mod_sms_lifecycle_test PROPERTY TIMEOUT 1500)
 set_property(TEST mod_sms_lifecycle_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+# SEG-147-T013 (ADR 0356): z80.rom reads of declared effective-image ranges by a native provider, on the fabricated cartridge.
+add_test(NAME mod_sms_rom_read_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_sms_rom_read_test.py $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR}/platforms ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST mod_sms_rom_read_test APPEND PROPERTY LABELS full)
+set_property(TEST mod_sms_rom_read_test PROPERTY TIMEOUT 1500)
+set_property(TEST mod_sms_rom_read_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 # SEG-145-T004: original-hardware PSG sound mods of the synthetic cartridge: typed data edits and an admitted driver patch, compared by the PCM artifact.
 add_test(NAME mod_sms_sound_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_sms_sound_test.py $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR}/platforms ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST mod_sms_sound_test APPEND PROPERTY LABELS full)

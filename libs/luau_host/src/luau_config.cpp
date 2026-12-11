@@ -127,7 +127,7 @@ HostConfig scheduled_host_config(const mod::Manifest &manifest) { return restric
 namespace {
 const std::vector<std::string> kSmsScheduled = {"host.log",        "overlay.rgba",   "present.transform", "frame.work_ram", "frame.sms" "_vdp", "memory.read.z80.work_ram", "memory.read.z80.cart_ram",
                                                 "memory.write.z80.work_ram", "input.read", "input.intercept", "state.mod", "audio.command.send", "audio.event.read",
-                                                "scenery.words"};   // SEG-147-T013 (ADR 0355): native only (the catalogue has no Luau binding; a Luau package declaring it is inconsistent)
+                                                "scenery.words", "memory.read.z80.rom"};   // SEG-147-T013 (ADR 0355, 0356): native only (the catalogue has no Luau binding; a Luau package declaring them is inconsistent)
 }
 
 std::optional<mod::Rejection> sms_scheduled_support(const mod::Package &package, bool native) {

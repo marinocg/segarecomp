@@ -63,6 +63,47 @@ static uint8_t wide_rgb[SMS_WIDE_MAX_BYTES];
 static SmsWideResult wide_last;
 static SmsSha256 wide_stream;
 static uint64_t wide_frames, wide_scenery_frames, wide_reason_counts[16], wide_vs_verified, wide_vs_authored, wide_spill;
+/* Per scene token (the provider's coverage claim): frames, served frames, scenery reasons and provider decline reasons. Bounded: tokens past the table are counted under "(more)". */
+#define WIDE_SCENES_MAX 48U
+typedef struct WideScene {
+  char id[33];
+  uint64_t frames, served, reasons[16], declines[8];
+} WideScene;
+static WideScene wide_scenes[WIDE_SCENES_MAX];
+static uint32_t wide_scene_count;
+static void wide_scene_count_frame(const SmsWideResult *r) {
+  const char *id = r->scene[0] != '\0' ? r->scene : "(none)";
+  WideScene *e = NULL;
+  uint32_t i;
+  for (i = 0U; i < wide_scene_count && e == NULL; ++i)
+    if (strcmp(wide_scenes[i].id, id) == 0) e = &wide_scenes[i];
+  if (e == NULL && wide_scene_count + 1U < WIDE_SCENES_MAX) {
+    e = &wide_scenes[wide_scene_count++];
+    memset(e, 0, sizeof *e);
+    (void)snprintf(e->id, sizeof e->id, "%s", id);
+  } else if (e == NULL) {
+    for (i = 0U; i < wide_scene_count && e == NULL; ++i)
+      if (strcmp(wide_scenes[i].id, "(more)") == 0) e = &wide_scenes[i];
+    if (e == NULL) {
+      e = &wide_scenes[wide_scene_count++];
+      memset(e, 0, sizeof *e);
+      (void)snprintf(e->id, sizeof e->id, "(more)");
+    }
+  }
+  ++e->frames;
+  if (r->scenery_served) ++e->served;
+  ++e->reasons[(unsigned)r->scenery_reason & 15U];
+  if (r->scenery_reason == SMS_WIDE_DECLINED) ++e->declines[r->decline_reason & 7U];
+}
+static const char *decline_name(uint32_t reason) {
+  switch (reason) {
+    case SEGA_SMS_REASON_UNSUPPORTED_SCENE: return "unsupported_scene";
+    case SEGA_SMS_REASON_BAD_STATE: return "bad_state";
+    case SEGA_SMS_REASON_BAD_SCROLL: return "bad_scroll";
+    case SEGA_SMS_REASON_MISMATCH: return "mismatch";
+    default: return "other";
+  }
+}
 
 static int hex_digit(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
 
@@ -121,6 +162,7 @@ static void frame_done(void *context, uint64_t frame) {
     ++wide_frames;
     if (wide_last.scenery_served) ++wide_scenery_frames;
     ++wide_reason_counts[(unsigned)wide_last.scenery_reason & 15U];
+    wide_scene_count_frame(&wide_last);
     wide_vs_verified += wide_last.vs_verified_picture + wide_last.vs_verified_left + wide_last.vs_verified_right;
     wide_vs_authored += wide_last.vs_authored_picture + wide_last.vs_authored_left + wide_last.vs_authored_right;
     wide_spill += wide_last.hardware_spill_pixels;
@@ -288,6 +330,7 @@ int sms_mod_host_attach(SmsMachine *machine, SmsPad *pad, SmsVdp *vdp, SmsRender
 #endif
   sms_sha256_init(&stream);
   sms_sha256_init(&wide_stream);
+  wide_scene_count = 0U;
   if (strstr(rows[lead].capabilities, "frame.sms_vdp") != NULL && draws_wide(rows[lead].capabilities)) { /* SEG-147-T013: only an authored widescreen mod pays for the journal */
     memset(&journal, 0, sizeof journal);
     renderer->journal = &journal;
@@ -545,7 +588,21 @@ void sms_mod_host_summary(FILE *out, const char *extra) {
               (unsigned long long)wide_vs_authored, (unsigned long long)wide_spill);
       for (r = 0U, i = 0U; r < 16U; ++r)
         if (wide_reason_counts[r] != 0U) fprintf(out, "%s\"%s\":%llu", i++ != 0U ? "," : "", sms_wide_reason_name((SmsWideReason)r), (unsigned long long)wide_reason_counts[r]);
-      fputs("}}", out);
+      fputs("},\"scenes\":[", out);
+      for (i = 0U; i < wide_scene_count; ++i) {
+        const WideScene *e = &wide_scenes[i];
+        uint32_t n = 0U;
+        fprintf(out, "%s{\"scene\":\"", i != 0U ? "," : "");
+        put_json_text(out, e->id, (uint32_t)strlen(e->id));
+        fprintf(out, "\",\"frames\":%llu,\"served\":%llu,\"reasons\":{", (unsigned long long)e->frames, (unsigned long long)e->served);
+        for (r = 0U; r < 16U; ++r)
+          if (e->reasons[r] != 0U) fprintf(out, "%s\"%s\":%llu", n++ != 0U ? "," : "", sms_wide_reason_name((SmsWideReason)r), (unsigned long long)e->reasons[r]);
+        fputs("},\"declines\":{", out);
+        for (r = 0U, n = 0U; r < 8U; ++r)
+          if (e->declines[r] != 0U) fprintf(out, "%s\"%s\":%llu", n++ != 0U ? "," : "", decline_name(r), (unsigned long long)e->declines[r]);
+        fputs("}}", out);
+      }
+      fputs("]}", out);
     }
   }
   fprintf(out, "%s}\n", extra);

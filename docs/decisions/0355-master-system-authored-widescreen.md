@@ -15,8 +15,9 @@ changing what the guest executes or the native picture, and without a second ren
 1. **Exact-frame raster journal (runtime).** `SmsRenderer` gains an optional `SmsRasterJournal *` (NULL by default: the renderer is byte-for-byte the native one). When attached it records, from the
    line pass it already performs, per active line: R0, R1, the horizontal scroll the line used (0 under the R0 bit 6 lock), the frame's latched vertical scroll, the backdrop, the line's CRAM, the
    background-priority mask, the sprite colours under the left-column blank and the hardware-sprite spill 8 columns left and 16 right (first opaque pixel in SAT order wins, as natively). At the last
-   active line it publishes the frame (double buffered) with VRAM and the registers at that line, and `vram_stable` = VRAM equals VRAM at line 0. A frame is published only when every line was
-   journaled. The planned per-side margin is latched at line 0 from the host's request (192 and 224 lines separately). Native output, digest and sprite flags are unchanged (tested).
+   active line it publishes the frame (double buffered) with VRAM and the registers at that line. VRAM is tracked line-exactly: the frame keeps VRAM at line 0, and each active line compares VRAM with
+   the previous line and records every changed 32-byte unit (one pattern, or 16 name-table words) with the line it first applies to and its bytes, in a bounded per-frame log (256 entries; a unit
+   changed after the log is full is marked unstable). `vram_stable` = no unit changed during the active display. A frame is published only when every line was journaled. The planned per-side margin is latched at line 0 from the host's request (192 and 224 lines separately). Native output, digest and sprite flags are unchanged (tested).
 2. **ABI minor 7 (append-only).** `SegaMasterSystemFeatures` appends `widescreen` (`SegaSmsWidescreenApi *`, non-NULL when `overlay.rgba` or `scenery.words` is granted) and `frame`
    (`SegaSmsFrameView *`, only inside `render`, only with `frame.sms_vdp`, only when the journal published exactly the frame being described). Sources declaring `abi.minor < 7` see placeholder members
    (`E_ABI_MINOR_UNDECLARED`). Capability ids are reused: `scenery.words` (5) becomes `experimental` on the Master System; `overlay.rgba` (6) gates sprites and layers; `frame.sms_vdp` (4) the frame view.
@@ -24,7 +25,8 @@ changing what the guest executes or the native picture, and without a second ren
    column x of line L up at plane x = x - hscroll(L), plane y = L + vscroll; words are Mode 4 name-table words plus `POOL` (pattern from the provider's per-frame 512-pattern pool) and `UNAVAILABLE`
    (a truthful "I do not know this cell"). Colours always come from the line's journaled CRAM, so raster palette effects keep working. The left-column blank (R0 bit 5) is filled from the same windows.
 4. **All or nothing per frame (fail closed).** The composer serves a frame's scenery only if every planned outside pixel and every blanked pixel is answered, the presentation and the journal describe
-   exactly the presented frame (`sequence` = `frames_completed`), VRAM was stable, no displayed line has the vertical-scroll lock, the provider's placement was computed for the frame's own margin, no
+   exactly the presented frame (`sequence` = `frames_completed`), every pattern a served pixel reads is known on its line (the bytes in effect on that line, from the change log; a unit marked
+   unstable refuses), no displayed line has the vertical-scroll lock, the provider's placement was computed for the frame's own margin, no
    legacy picture offset is active and the provider did not decline scenery. Otherwise nothing authored is used and a stable reason is reported (`stale`, `no_frame`, `no_plan`, `no_window`,
    `missing_cell`, `unavailable_cell`, `pool_pattern`, `vscroll_lock`, `vram_unstable`, `placement`, `declined`); the viewer then presents its generic surface, never a partial world.
 5. **Virtual sprites** (`vsprite_add`, at most 128): `VERIFIED` actors are drawn only from the frame's own journaled VRAM and CRAM (a pool pattern claimed as verified is a range fault);

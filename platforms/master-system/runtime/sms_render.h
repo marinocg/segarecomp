@@ -125,14 +125,28 @@ typedef struct SmsRasterLine {
   uint8_t mask_sprite[8];        /* sprite colour index 1..15 the line selected at x = 0..7 before the left-column blank (0 = none) */
   uint8_t spill_left[SMS_JOURNAL_SPILL_LEFT], spill_right[SMS_JOURNAL_SPILL_RIGHT]; /* sprite colour index at x = -8..-1 and 256..271 (0 = none) */
 } SmsRasterLine;
+#define SMS_RASTER_UNIT_CHANGED 1u
+#define SMS_RASTER_UNIT_UNSTABLE 2u
+#define SMS_RASTER_CHANGES_MAX 256u
+typedef struct SmsRasterChange {
+  uint16_t unit;
+  uint16_t line;
+  uint8_t bytes[32];
+} SmsRasterChange;
 typedef struct SmsRasterFrame {
   uint64_t sequence; /* SmsRenderer::frames_completed after this frame: the identity of the native frame */
   uint64_t frame;    /* VDP frame number of its last active line */
   uint32_t height;   /* 192 or 224 */
   uint32_t side;     /* the host's per-side plan latched at line 0 (0 = none) */
-  uint8_t vram_stable;
+  uint8_t vram_stable; /* no VRAM byte changed between line 0 and the last active line, as seen at every line */
   uint8_t registers[SMS_VDP_REGISTERS];
-  uint8_t vram[SMS_VDP_VRAM_SIZE]; /* at the last active line */
+  uint8_t vram[SMS_VDP_VRAM_SIZE];       /* at the last active line */
+  uint8_t vram_first[SMS_VDP_VRAM_SIZE]; /* at line 0 */
+  /* Every change of a 32-byte VRAM unit (pattern u) seen between two active lines, in line order: from `line` on, the VDP drew `bytes`. A unit whose changes did not fit is SMS_RASTER_UNIT_UNSTABLE in
+   * `unit_state` (no record describes every line); SMS_RASTER_UNIT_CHANGED marks a unit with records; 0 = the same bytes on every line. */
+  SmsRasterChange changes[SMS_RASTER_CHANGES_MAX];
+  uint32_t change_count;
+  uint8_t unit_state[SMS_VDP_VRAM_SIZE / 32u];
   SmsRasterLine lines[SMS_FB_MAX_HEIGHT];
 } SmsRasterFrame;
 typedef struct SmsRasterJournal {
@@ -141,7 +155,7 @@ typedef struct SmsRasterJournal {
   uint8_t published_valid;                     /* frames[published] is a complete frame (cleared by sms_raster_journal_invalidate) */
   uint32_t published;
   uint32_t lines_done;
-  uint8_t vram_line0[SMS_VDP_VRAM_SIZE];
+  uint8_t vram_prev[SMS_VDP_VRAM_SIZE]; /* VRAM as the previous line drew it */
   SmsRasterFrame frames[2];
 } SmsRasterJournal;
 /* Forgets every published frame (machine reset, state restore, rewind): nothing recorded before is ever offered again. */

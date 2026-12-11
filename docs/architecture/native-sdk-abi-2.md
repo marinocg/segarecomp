@@ -214,7 +214,8 @@ The ABI 2 host already serves ABI 2 output through the ABI 1 producer; what ABI 
 `SegaMasterSystemFeatures` appends `render` (`const SegaSmsRenderApi *`: `overlay_rect`, `overlay_text`, `sprite_pattern`, `sprite_colors`, `sprite_add` under `overlay.rgba`; `palette_color`, `scroll` under
 `present.transform`; non-NULL when either was granted) and `vdp` (`const SegaSmsVdpView *`, non-NULL only inside `render` with `frame.sms_vdp`). All requests are presentation only; the header documents the
 limits and the composition order. Guest memory: `host->read` / `write` with `SegaSmsSpace`, width 1 or 2, little-endian, no alignment rule (`z80.work_ram` read/write, `z80.cart_ram` read only, declared
-ranges; `render` reads the `frame.work_ram` copy). Luau reaches the same table and services.
+ranges; `render` reads the `frame.work_ram` copy). ABI minor 7 (ADR 0356) adds `SEGA_SMS_SPACE_Z80_ROM` under `memory.read.z80.rom`: byte offsets into the revision's effective image, `render` only,
+inside one declared `z80.rom` range (at most 32 KiB declared per revision, `SEGA_SMS_ROM_READS_MAX` reads and `SEGA_SMS_ROM_READ_BYTES_MAX` bytes per callback). Luau reaches the same table and services.
 
 ABI minor **6** (SEG-145-T013, ADR [0331](../decisions/0331-audio-api-on-master-system-and-sega-cd.md)) appends `audio` (`const SegaModAudioApi *`, non-NULL exactly when `audio.command.send` or `audio.event.read` was granted) to `SegaMasterSystemFeatures` and to the Sega CD table `SegaCdFeatures`. Declare `abi.minor = 6` and `required_minor = 6`; the member is absent for a source that declares less (`E_ABI_MINOR_UNDECLARED`).
 

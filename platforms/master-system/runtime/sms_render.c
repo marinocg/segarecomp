@@ -60,11 +60,32 @@ static void journal_begin_frame(SmsRasterJournal *j, const SmsVdp *v, unsigned h
   f->height = height;
   f->side = height == 224u ? j->request_side_224 : j->request_side_192;
   j->lines_done = 0u;
-  memcpy(j->vram_line0, v->vram, sizeof j->vram_line0);
+  memcpy(f->vram_first, v->vram, sizeof f->vram_first);
+  memcpy(j->vram_prev, v->vram, sizeof j->vram_prev);
+  memset(f->unit_state, 0, sizeof f->unit_state);
+  f->change_count = 0u;
 }
 
 static SmsRasterLine *journal_line(SmsRasterJournal *j, const SmsVdp *v, unsigned line, unsigned hscroll, unsigned vscroll, uint8_t backdrop) {
-  SmsRasterLine *l = &j->frames[j->writing & 1u].lines[line];
+  SmsRasterFrame *f = &j->frames[j->writing & 1u];
+  SmsRasterLine *l = &f->lines[line];
+  if (line != 0u && memcmp(j->vram_prev, v->vram, sizeof j->vram_prev) != 0) { /* VRAM written since the previous line: which units, and from which line */
+    unsigned u;
+    for (u = 0u; u < SMS_VDP_VRAM_SIZE / 32u; ++u)
+      if (memcmp(&j->vram_prev[u * 32u], &v->vram[u * 32u], 32u) != 0) {
+        memcpy(&j->vram_prev[u * 32u], &v->vram[u * 32u], 32u);
+        if (f->unit_state[u] == SMS_RASTER_UNIT_UNSTABLE) continue;
+        if (f->change_count == SMS_RASTER_CHANGES_MAX) {
+          f->unit_state[u] = SMS_RASTER_UNIT_UNSTABLE;
+          continue;
+        }
+        f->changes[f->change_count].unit = (uint16_t)u;
+        f->changes[f->change_count].line = (uint16_t)line;
+        memcpy(f->changes[f->change_count].bytes, &v->vram[u * 32u], 32u);
+        ++f->change_count;
+        f->unit_state[u] = SMS_RASTER_UNIT_CHANGED;
+      }
+  }
   memset(l, 0, sizeof *l);
   l->r0 = v->reg[0];
   l->r1 = v->reg[1];
@@ -89,7 +110,12 @@ static void journal_finish_frame(SmsRenderer *r) {
   f->frame = r->vdp->frame;
   memcpy(f->vram, r->vdp->vram, sizeof f->vram);
   memcpy(f->registers, r->vdp->reg, sizeof f->registers);
-  f->vram_stable = (uint8_t)(memcmp(j->vram_line0, f->vram, sizeof f->vram) == 0);
+  {
+    unsigned u;
+    f->vram_stable = 1u;
+    for (u = 0u; u < SMS_VDP_VRAM_SIZE / 32u; ++u)
+      if (f->unit_state[u] != 0u) f->vram_stable = 0u;
+  }
   j->published = j->writing & 1u;
   j->published_valid = 1u;
   j->writing = (j->writing + 1u) & 1u;

@@ -118,6 +118,7 @@ typedef struct SmsModScheduler {
   SmsModFault fault;
   uint8_t render_ram[SMS_RAM_SIZE];
   uint8_t render_ram_valid;
+  uint32_t rom_reads, rom_read_bytes; /* ADR 0356: z80.rom reads of the current callback */
   uint8_t view_vram[SMS_VDP_VRAM_SIZE], view_cram[SMS_VDP_CRAM_SIZE], view_registers[SMS_VDP_REGISTERS];
   SegaSmsVdpView view;
   SmsModPresentation staged_presentation, presentation; /* `presentation`: the committed output of the last successful render */

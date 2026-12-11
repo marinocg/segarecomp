@@ -1986,7 +1986,10 @@ std::optional<SmsModRefusal> prepare_sms_mod(Options &options, Log &log, const s
   const std::vector<segarecomp::mod::MemoryRange> ranges = segarecomp::mod::memory_for_revision(package.manifest, label);
   const segarecomp::luau::HostConfig host = segarecomp::luau::sms_scheduled_host_config(package.manifest);
   const auto granted = [&](const std::string &name) { return std::find(host.capabilities.begin(), host.capabilities.end(), name) != host.capabilities.end(); };
-  for (const char *space : {"z80.work_ram", "z80.cart_ram"}) {   // a memory capability alone never authorizes an offset
+  for (const auto &r : ranges)   // ADR 0356: z80.rom offsets are bytes of the EFFECTIVE image the program is compiled from
+    if (r.space == "z80.rom" && static_cast<std::uint64_t>(r.offset) + r.length > effective.image.size())
+      return SmsModRefusal{"A declared z80.rom range lies outside the effective image of revision " + label + ".", "E_MEMORY_RANGE"};
+  for (const char *space : {"z80.work_ram", "z80.cart_ram", "z80.rom"}) {   // a memory capability alone never authorizes an offset
     bool reads = false, writes = false;
     for (const auto &r : ranges)
       if (r.space == space) { reads = reads || r.access != "write"; writes = writes || r.access != "read"; }
@@ -2043,7 +2046,7 @@ std::optional<SmsModRefusal> prepare_sms_mod(Options &options, Log &log, const s
   c << "const unsigned long long segarecomp_sms_mod_caps_required[2] = {" << required[0] << "ULL, " << required[1] << "ULL}, segarecomp_sms_mod_caps_optional[2] = {" << optional[0] << "ULL, " << optional[1] << "ULL};\n";
   c << "const unsigned long segarecomp_sms_mod_state_schema = " << package.manifest.state_schema << "UL;\n";
   c << "const unsigned long segarecomp_sms_mod_range_count = " << ranges.size() << "UL;\nconst unsigned long segarecomp_sms_mod_ranges[][4] = {";
-  for (const auto &r : ranges) c << "\n  {" << (r.space == "z80.cart_ram" ? 2 : 1) << "UL, " << r.offset << "UL, " << r.length << "UL, " << (r.access == "read" ? 1 : r.access == "write" ? 2 : 3) << "UL},";
+  for (const auto &r : ranges) c << "\n  {" << (r.space == "z80.cart_ram" ? 2 : r.space == "z80.rom" ? 3 : 1) << "UL, " << r.offset << "UL, " << r.length << "UL, " << (r.access == "read" ? 1 : r.access == "write" ? 2 : 3) << "UL},";
   c << "\n  {0, 0, 0, 0}};\n";
   c << segarecomp_cli::scheduled_audio_rows(package.manifest, host.capabilities, "segarecomp_sms_mod", 1U);   // 1 = SEGA_SMS_SPACE_Z80_WORK_RAM
   if (native) {   // a native provider is called in every phase (it switches on host->phase)

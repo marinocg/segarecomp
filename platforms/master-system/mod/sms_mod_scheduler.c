@@ -80,6 +80,23 @@ static int in_declared_range(const SmsModScheduler *s, uint32_t space, uint32_t 
 }
 
 static uint32_t space_bytes(uint32_t space) { return space == SEGA_SMS_SPACE_Z80_WORK_RAM ? SMS_RAM_SIZE : space == SEGA_SMS_SPACE_Z80_CART_RAM ? SMS_CART_RAM_SIZE : 0U; }
+#define SMS_MOD_ROM_BUDGET_BYTES 32768U /* ADR 0356: the declared z80.rom total of one revision (mod_memory.cpp enforces it at the reader too) */
+
+/* ADR 0356: a z80.rom read. Byte offsets into the machine's own (effective) cartridge image, which is immutable: no time, banking or guest state is involved. Render phase only, inside ONE declared range,
+ * width 1 or 2 little-endian, bounded per callback. Check order: capability, phase, width, range, budget. */
+static int service_rom_read(SmsModScheduler *s, uint32_t offset, uint32_t width, uint32_t *value) {
+  uint32_t i, result = 0U;
+  if (!granted(s, SEGA_MOD_CAP_MEMORY_READ)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if (s->phase != SEGA_MOD_PHASE_RENDER) return violation(s, SEGA_MOD_E_PHASE);
+  if (value == NULL || (width != 1U && width != 2U)) return violation(s, SEGA_MOD_E_RANGE);
+  if ((uint64_t)offset + width > s->machine->mem.rom_size || !in_declared_range(s, SEGA_SMS_SPACE_Z80_ROM, offset, width, SMS_MOD_ACCESS_READ)) return violation(s, SEGA_MOD_E_RANGE);
+  if (s->rom_reads >= SEGA_SMS_ROM_READS_MAX || s->rom_read_bytes + width > SEGA_SMS_ROM_READ_BYTES_MAX) return violation(s, SEGA_MOD_E_BUDGET);
+  ++s->rom_reads;
+  s->rom_read_bytes += width;
+  for (i = 0U; i < width; ++i) result |= (uint32_t)s->machine->mem.rom[offset + i] << (8U * i);
+  *value = result;
+  return SEGA_MOD_OK;
+}
 
 /* Live memory with this callback's staged writes applied in order. */
 static uint8_t byte_at(const SmsModScheduler *s, uint32_t space, uint32_t offset) {
@@ -97,6 +114,7 @@ static int service_read(uint32_t space, uint32_t offset, uint32_t width, uint32_
   uint32_t i, result = 0U;
   int render;
   if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (space == SEGA_SMS_SPACE_Z80_ROM) return service_rom_read(s, offset, width, value);
   render = s->phase == SEGA_MOD_PHASE_RENDER;
   if (render ? !granted(s, SEGA_MOD_CAP_FRAME_WORK_RAM) : !granted(s, SEGA_MOD_CAP_MEMORY_READ)) return violation(s, SEGA_MOD_E_CAPABILITY);
   if (!render && (READ_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
@@ -127,7 +145,7 @@ static int service_write(uint32_t space, uint32_t offset, uint32_t width, uint32
   if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
   if (!granted(s, SEGA_MOD_CAP_MEMORY_WRITE)) return violation(s, SEGA_MOD_E_CAPABILITY);
   if ((WRITE_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
-  if (space == SEGA_SMS_SPACE_Z80_CART_RAM) return violation(s, SEGA_MOD_E_READONLY); /* persistent saves are not a mod-writable surface */
+  if (space == SEGA_SMS_SPACE_Z80_CART_RAM || space == SEGA_SMS_SPACE_Z80_ROM) return violation(s, SEGA_MOD_E_READONLY); /* persistent saves and the cartridge image are not mod-writable surfaces */
   if (space != SEGA_SMS_SPACE_Z80_WORK_RAM) return violation(s, SEGA_MOD_E_SPACE);
   if ((width != 1U && width != 2U) || value >> (8U * width) != 0U) return violation(s, SEGA_MOD_E_RANGE);
   if ((uint64_t)offset + width > SMS_RAM_SIZE || !in_declared_range(s, space, offset, width, SMS_MOD_ACCESS_WRITE)) return violation(s, SEGA_MOD_E_RANGE);
@@ -430,6 +448,7 @@ static void begin_callback(SmsModScheduler *s, uint32_t phase, uint64_t frame) {
   s->staged_count = 0U;
   s->staged_bytes = 0U;
   s->staged_log_count = 0U;
+  s->rom_reads = s->rom_read_bytes = 0U;
   s->staged_pad_set[0] = s->staged_pad_set[1] = 0U;
   s->fault_status = SEGA_MOD_OK;
   s->external_cause = NULL;
@@ -643,12 +662,22 @@ int sms_mod_scheduler_attach(SmsModScheduler *s, SmsMachine *machine, SmsPad *pa
     *rejection = "E_RANGE_DECLARATION";
     return 1;
   }
+  {
+    uint64_t rom_total = 0U;
+    for (i = 0U; i < config->range_count; ++i)
+      if (config->ranges[i].space == SEGA_SMS_SPACE_Z80_ROM) rom_total += config->ranges[i].length;
+    if (rom_total > SMS_MOD_ROM_BUDGET_BYTES) {
+      *rejection = "E_RANGE_DECLARATION";
+      return 1;
+    }
+  }
   for (i = 0U; i < config->range_count; ++i) {
     const SmsModRange *r = &config->ranges[i];
-    const uint32_t bytes = space_bytes(r->space);
+    const uint32_t bytes = r->space == SEGA_SMS_SPACE_Z80_ROM ? machine->mem.rom_size : space_bytes(r->space); /* ADR 0356: the effective image */
     /* mapper awareness: only the Sega mapper has cartridge RAM, and cartridge RAM is never mod-writable */
     if (bytes == 0U || r->length == 0U || (uint64_t)r->offset + r->length > bytes || r->modes == 0U || (r->modes & ~(SMS_MOD_ACCESS_READ | SMS_MOD_ACCESS_WRITE)) != 0U ||
-        (r->space == SEGA_SMS_SPACE_Z80_CART_RAM && (r->modes != SMS_MOD_ACCESS_READ || machine->mem.family != SMS_MAPPER_SEGA)) ||
+        ((r->space == SEGA_SMS_SPACE_Z80_CART_RAM || r->space == SEGA_SMS_SPACE_Z80_ROM) && r->modes != SMS_MOD_ACCESS_READ) ||
+        (r->space == SEGA_SMS_SPACE_Z80_CART_RAM && machine->mem.family != SMS_MAPPER_SEGA) ||
         ((r->modes & SMS_MOD_ACCESS_READ) != 0U && !granted(s, SEGA_MOD_CAP_MEMORY_READ)) || ((r->modes & SMS_MOD_ACCESS_WRITE) != 0U && !granted(s, SEGA_MOD_CAP_MEMORY_WRITE))) {
       *rejection = "E_RANGE_DECLARATION";
       return 1;

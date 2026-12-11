@@ -40,6 +40,20 @@ static int32_t window_word(const SmsModPresentation *p, int32_t cx, int32_t cy) 
   return -1;
 }
 
+/* The 32 bytes the VDP drew pattern `pattern` with on line `y`: the journal's last change of that unit at or before `y`, else its line-0 bytes; NULL when its changes did not fit the journal (no record
+ * describes every line). Only the patterns actually read are consulted, so a write elsewhere (sprite table, unused patterns) never matters. */
+static const uint8_t *pattern_bytes(const SmsRasterFrame *f, uint32_t pattern, uint32_t y) {
+  const uint32_t unit = pattern & 511U;
+  const uint8_t *bytes = &f->vram_first[unit * 32U];
+  uint32_t i;
+  if (f->unit_state[unit] == 0U) return &f->vram[unit * 32U];
+  if (f->unit_state[unit] == SMS_RASTER_UNIT_UNSTABLE) return NULL;
+  for (i = 0U; i < f->change_count && f->changes[i].line <= y; ++i)
+    if (f->changes[i].unit == unit) bytes = f->changes[i].bytes;
+  return bytes;
+}
+static unsigned bytes_pixel(const uint8_t *p, unsigned row, unsigned col) { return sms_mode4_pattern_pixel(p, 0U, row, col); } /* pattern 0 of a 32-byte buffer */
+
 /* One background pixel at screen column x (any integer) of line `y` from the windows: 0 on success with the colour and priority, else the failure. */
 static SmsWideReason scenery_pixel(const SmsModPresentation *p, const SmsRasterFrame *f, uint32_t y, int32_t x, uint8_t *colour, uint8_t *front) {
   const SmsRasterLine *l = &f->lines[y];
@@ -58,7 +72,9 @@ static SmsWideReason scenery_pixel(const SmsModPresentation *p, const SmsRasterF
     if (((p->scenery_set[pattern >> 3] >> (pattern & 7U)) & 1U) == 0U) return SMS_WIDE_POOL_PATTERN;
     index = sms_packed_pattern_pixel(&p->scenery_patterns[pattern * 32U], row, col);
   } else {
-    index = sms_mode4_pattern_pixel(f->vram, pattern, row, col);
+    const uint8_t *bytes = pattern_bytes(f, pattern, y);
+    if (bytes == NULL) return SMS_WIDE_VRAM_UNSTABLE;
+    index = bytes_pixel(bytes, row, col);
   }
   *colour = (uint8_t)(l->cram[((word & SEGA_SMS_CELL_PALETTE) != 0U ? 16U : 0U) + index] & 63U);
   *front = (uint8_t)((word & SEGA_SMS_CELL_PRIORITY) != 0U && index != 0U);
@@ -120,8 +136,14 @@ static SmsWideReason build_scenery(const SmsModPresentation *p, const SmsRasterF
 /* Virtual sprites over the surface (columns -left .. 256 + right - 1 of the picture's coordinates). */
 static SmsWideReason draw_vsprites(const SmsModPresentation *p, const SmsRasterFrame *f, uint32_t height, uint32_t left, uint32_t right, int served, SmsWideResult *res) {
   uint32_t i;
-  for (i = 0U; i < p->vsprite_count; ++i) /* art read from VRAM (every verified actor) needs this frame's own journal: otherwise the whole set is refused before anything is drawn */
-    if (p->vsprites[i].source == SEGA_SMS_VSPRITE_VRAM && f == NULL) return SMS_WIDE_UNVERIFIED;
+  for (i = 0U; i < p->vsprite_count; ++i) { /* art read from VRAM (every verified actor) needs this frame's own journal and patterns unchanged all frame: otherwise the whole set is refused before anything is drawn */
+    const SegaSmsVirtualSprite *s = &p->vsprites[i];
+    uint32_t c;
+    if (s->source != SEGA_SMS_VSPRITE_VRAM) continue;
+    if (f == NULL) return SMS_WIDE_UNVERIFIED;
+    for (c = 0U; c < s->width_cells * s->height_cells; ++c)
+      if (f->unit_state[(s->tile + c) & 511U] == SMS_RASTER_UNIT_UNSTABLE) return SMS_WIDE_VRAM_UNSTABLE;
+  }
   for (i = 0U; i < p->vsprite_count; ++i) {
     const SegaSmsVirtualSprite *s = &p->vsprites[i];
     const int32_t pw = 8 * (int32_t)s->width_cells, ph = 8 * (int32_t)s->height_cells;
@@ -139,7 +161,7 @@ static SmsWideReason draw_vsprites(const SmsModPresentation *p, const SmsRasterF
         if (sx < -(int32_t)left || sx >= (int32_t)(SMS_FB_WIDTH + right)) continue;
         if (inside && (s->flags & SEGA_SMS_VSPRITE_OUTSIDE_ONLY) != 0U) continue;
         if (!inside && !served) continue; /* no world there to draw over: nothing outside unless the scenery is genuine */
-        index = s->source == SEGA_SMS_VSPRITE_VRAM ? sms_mode4_pattern_pixel(f->vram, pattern, (unsigned)ty & 7U, (unsigned)tx & 7U)
+        index = s->source == SEGA_SMS_VSPRITE_VRAM ? bytes_pixel(pattern_bytes(f, pattern, (uint32_t)sy), (unsigned)ty & 7U, (unsigned)tx & 7U)
                                                    : sms_packed_pattern_pixel(&p->patterns[pattern * 32U], (unsigned)ty & 7U, (unsigned)tx & 7U);
         if (index == 0U) continue;
         col = (int32_t)left + sx;
@@ -193,7 +215,6 @@ int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence,
     else if (side == 0U) res->scenery_reason = SMS_WIDE_NO_PLAN;
     else if (p->window_count == 0U) res->scenery_reason = SMS_WIDE_NO_WINDOW;
     else if (p->has_placement && p->margin_px != side) res->scenery_reason = SMS_WIDE_PLACEMENT;
-    else if (!f->vram_stable) res->scenery_reason = SMS_WIDE_VRAM_UNSTABLE;
     else {
       left = p->has_placement ? p->left_px : side;
       right = 2U * side - left;

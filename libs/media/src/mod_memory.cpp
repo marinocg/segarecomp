@@ -10,6 +10,7 @@ namespace {
 constexpr std::uint64_t kGenesisWorkRamBytes = 65536;
 constexpr std::uint64_t kRomBudgetBytes = 4096;   // ADR 0321: sum of one revision's m68k.rom read ranges
 constexpr std::uint64_t kSmsWorkRamBytes = 8192, kSmsCartRamBytes = 32768;
+constexpr std::uint64_t kSmsRomBudgetBytes = 32768;   // ADR 0356: sum of one revision's z80.rom read ranges (a generic bound: two 16 KiB banks)
 // ADR 0329: the Sega CD spaces a mod may declare (mod-platform-adapters.md section 3.3); only main work RAM is writable.
 struct ScdSpace { std::string_view name; std::uint64_t bytes; };
 constexpr ScdSpace kScdSpaces[] = {{"main.work_ram", 65536}, {"main.word_ram", 262144}, {"sub.prg_ram", 524288}, {"gate.comm", 34}};
@@ -27,22 +28,22 @@ std::optional<Rejection> check_memory(const Manifest &m) {
     const bool scd = m.platform == "sega-cd";
     if (!scd && m.platform != "genesis" && m.platform != "master-system") return Rejection{"E_MEMORY_SPACE", "memory ranges are implemented for the Genesis, Master System and Sega CD adapters only"};
     const bool sms = m.platform == "master-system";
-    const bool rom = !sms && !scd && r.space == "m68k.rom";
+    const bool rom = (!sms && !scd && r.space == "m68k.rom") || (sms && r.space == "z80.rom");   // ADR 0321 / 0356
     const ScdSpace *scd_space = nullptr;
     for (const ScdSpace &s : kScdSpaces)
       if (scd && r.space == s.name) scd_space = &s;
     if (scd && scd_space == nullptr) return Rejection{"E_MEMORY_SPACE", "the memory space \"" + r.space + "\" is not accessible to a mod on this platform (only main.work_ram, main.word_ram, sub.prg_ram and gate.comm)"};
     const bool cart = sms && r.space == "z80.cart_ram";
-    if (sms && r.space != "z80.work_ram" && !cart) return Rejection{"E_MEMORY_SPACE", "the memory space \"" + r.space + "\" is not accessible to a mod on this platform (only z80.work_ram and z80.cart_ram)"};
+    if (sms && r.space != "z80.work_ram" && !cart && !rom) return Rejection{"E_MEMORY_SPACE", "the memory space \"" + r.space + "\" is not accessible to a mod on this platform (only z80.work_ram, z80.cart_ram and z80.rom)"};
     if (!sms && !scd && r.space != "m68k.work_ram" && !rom) return Rejection{"E_MEMORY_SPACE", "the memory space \"" + r.space + "\" is not accessible to a mod on this platform (only m68k.work_ram and m68k.rom)"};
     if (std::none_of(std::begin(kMemoryAccess), std::end(kMemoryAccess), [&](std::string_view a) { return a == r.access; })) return Rejection{"E_MEMORY_ACCESS", "memory access must be read, write or read-write"};
     if (scd) {
       if (r.access != "read" && r.space != "main.work_ram") return Rejection{"E_MEMORY_ACCESS", "a " + r.space + " range is read-only (access = read); main.work_ram is the only mod-writable space"};
       if (r.length == 0 || static_cast<std::uint64_t>(r.offset) + r.length > scd_space->bytes) return Rejection{"E_MEMORY_RANGE", "a memory range must be non-empty and lie inside " + r.space};
-    } else if (rom) {   // ADR 0321: offsets are byte offsets into the revision's effective image, read-only, build-time materialised
-      if (r.access != "read") return Rejection{"E_MEMORY_ACCESS", "an m68k.rom range is read-only (access = read)"};
-      if (r.revision.empty()) return Rejection{"E_MEMORY_REVISION", "an m68k.rom range names its revision (offsets are revision-specific)"};
-      if (r.length == 0) return Rejection{"E_MEMORY_RANGE", "an m68k.rom range must be non-empty"};
+    } else if (rom) {   // ADR 0321 / 0356: offsets are byte offsets into the revision's effective image, read-only
+      if (r.access != "read") return Rejection{"E_MEMORY_ACCESS", "an " + r.space + " range is read-only (access = read)"};
+      if (r.revision.empty()) return Rejection{"E_MEMORY_REVISION", "an " + r.space + " range names its revision (offsets are revision-specific)"};
+      if (r.length == 0) return Rejection{"E_MEMORY_RANGE", "an " + r.space + " range must be non-empty"};
     } else if (cart) {   // ADR 0325: mapper-aware and read-only: only the Sega mapper has cartridge RAM, and writing it would alter the game's saves
       if (r.access != "read") return Rejection{"E_MEMORY_ACCESS", "a z80.cart_ram range is read-only (access = read)"};
       if (r.length == 0 || static_cast<std::uint64_t>(r.offset) + r.length > kSmsCartRamBytes) return Rejection{"E_MEMORY_RANGE", "a memory range must be non-empty and lie inside z80.cart_ram (32 KiB)"};
@@ -57,9 +58,10 @@ std::optional<Rejection> check_memory(const Manifest &m) {
     if (write && !has_cap(m, "memory.write." + r.space)) return Rejection{"E_CAPABILITY_INCONSISTENT", "a writable memory range needs the memory.write." + r.space + " capability"};
     if (rom) {
       std::uint64_t total = 0;
+      const std::uint64_t budget = sms ? kSmsRomBudgetBytes : kRomBudgetBytes;
       for (std::size_t j = 0; j < m.memory.size(); ++j)   // the revision's whole declared total, so the diagnostic states the actual figure
-        if (m.memory[j].space == "m68k.rom" && m.memory[j].revision == r.revision) total += m.memory[j].length;
-      if (total > kRomBudgetBytes) return Rejection{"E_MEMORY_ROM_BUDGET", "the m68k.rom ranges of revision \"" + r.revision + "\" declare " + std::to_string(total) + " bytes in total; the limit is " + std::to_string(kRomBudgetBytes) + " bytes"};
+        if (m.memory[j].space == r.space && m.memory[j].revision == r.revision) total += m.memory[j].length;
+      if (total > budget) return Rejection{"E_MEMORY_ROM_BUDGET", "the " + r.space + " ranges of revision \"" + r.revision + "\" declare " + std::to_string(total) + " bytes in total; the limit is " + std::to_string(budget) + " bytes"};
     }
     for (std::size_t j = 0; j < i; ++j)
       if (m.memory[j] == r) return Rejection{"E_MEMORY_DUPLICATE", "a memory range is declared twice"};

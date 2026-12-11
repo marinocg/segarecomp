@@ -15,8 +15,12 @@
 
 typedef enum SegaSmsSpace {
   SEGA_SMS_SPACE_Z80_WORK_RAM = 1, /* 8 KiB; the $E000 mirror is the same space; the only mod-writable space */
-  SEGA_SMS_SPACE_Z80_CART_RAM      /* 32 KiB, read only */
+  SEGA_SMS_SPACE_Z80_CART_RAM,     /* 32 KiB, read only */
+  SEGA_SMS_SPACE_Z80_ROM           /* ABI minor 7 (ADR 0356): byte offsets into the revision's effective cartridge image (not Z80 addresses: banking plays no part), read only, `render` phase only,
+                                    * inside ONE manifest-declared `z80.rom` range (capability memory.read.z80.rom); at most SEGA_SMS_ROM_READS_MAX reads and SEGA_SMS_ROM_READ_BYTES_MAX bytes per callback */
 } SegaSmsSpace;
+#define SEGA_SMS_ROM_READS_MAX 4096U
+#define SEGA_SMS_ROM_READ_BYTES_MAX 8192U
 
 typedef enum SegaSmsMapper { SEGA_SMS_MAPPER_SEGA = 1, SEGA_SMS_MAPPER_ROM_ONLY = 2 } SegaSmsMapper; /* declared in the manifest, never inferred */
 
@@ -76,7 +80,7 @@ typedef struct SegaSmsVdpView {
  *
  * The exact-frame view. Non-NULL only inside `render` of a provider granted frame.sms_vdp, and only when the host journaled that frame from its first active line (otherwise NULL: present nothing authored).
  * Per line: the horizontal scroll the line was rendered with (0 on lines 0..15 under the R0 bit 6 lock), the frame's latched vertical scroll, R0, R1 and the line's CRAM. `vram` is VRAM at the frame's LAST
- * ACTIVE LINE (before the guest's vertical-blank updates for the next frame); SEGA_SMS_FRAME_VRAM_STABLE says it equals VRAM at line 0 (no pattern or name-table write during the active display). `work_ram`
+ * ACTIVE LINE (before the guest's vertical-blank updates for the next frame); SEGA_SMS_FRAME_VRAM_STABLE says it equals VRAM at line 0 (no pattern or name-table write during the active display; without it, cells the game rewrote mid-frame may differ from what earlier lines showed, and the host composes each line from the patterns in effect on that line). `work_ram`
  * is the work RAM copy taken after frame-end (frame.work_ram; NULL without it). A host-owned copy, valid only during the callback. */
 #define SEGA_SMS_FRAME_VRAM_STABLE 1U
 #define SEGA_SMS_LINE_DISPLAY 1U      /* R1 display enable */
