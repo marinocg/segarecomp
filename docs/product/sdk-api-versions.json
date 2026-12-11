@@ -57,16 +57,16 @@
     {
      "revision": 2,
      "tier": "stable-additive",
-     "sha256": "77485276fe3c0b0a1e6eb3dd3f8a39b8ddb1ebbb54ac7929ab4552d69f68b039",
+     "sha256": "fb57cd1c283acd6a34b835d10827272b709b9bda2c5b64722c9251c533abacce",
      "change": "additive",
-     "note": "ABI 2 minor 7 (SEG-147-T013, ADR 0355): SegaMasterSystemFeatures appends widescreen (SegaSmsWidescreenApi) and frame (SegaSmsFrameView); new SMS scenery, virtual sprite and layer constants. Append-only; sources declaring abi.minor < 7 see placeholders."
+     "note": "SEG-153-T085 (ADR 0355): ABI minor 7 appends SegaGenesisFeatures::asset (the package's own declared data assets, installed as files and loaded on demand) and ::rumble (output.rumble), with minor-gated placeholders; SEGA_MOD_CAP_OUTPUT_RUMBLE = 17; statuses SEGA_MOD_E_ASSET_UNDECLARED / _MISSING / _CORRUPT (11..13)."
     },
     {
      "revision": 3,
      "tier": "stable-additive",
-     "sha256": "85a5357146415e931a6cdd506a93d23d5098f0ae5001807c1c0c234843e013ba",
+     "sha256": "47b1d85f5a005559ec77f7d18724a766cc1b6bae61f7216a3d9ff5fe0c4313cb",
      "change": "additive",
-     "note": "SEG-147-T013 (ADR 0356): Master System SEGA_SMS_SPACE_Z80_ROM, SEGA_SMS_ROM_READS_MAX and SEGA_SMS_ROM_READ_BYTES_MAX (ABI minor 7, unreleased); frame view VRAM wording for the line-exact journal"
+     "note": "SEG-147-T013 (ADR 0356/0357, shared unreleased ABI minor 7 with ADR 0355): SegaMasterSystemFeatures appends widescreen (SegaSmsWidescreenApi) and frame (SegaSmsFrameView); SMS scenery, virtual sprite and layer constants; SEGA_SMS_SPACE_Z80_ROM, SEGA_SMS_ROM_READS_MAX, SEGA_SMS_ROM_READ_BYTES_MAX. Append-only; sources declaring abi.minor < 7 see placeholders."
     }
    ]
   },
@@ -136,16 +136,16 @@
     {
      "revision": 2,
      "tier": "beta",
-     "sha256": "3e919a0e6b1243d1cf95df51e914c21c06a0e75451ceb4c6f23bba9b2a229648",
+     "sha256": "36723321b3691565dbe933dde04bb60391c211fda92a4677b9e0d6e3c42027e2",
      "change": "additive",
-     "note": "scenery.words becomes experimental on the Master System (SEG-147-T013, ADR 0355; native only)."
+     "note": "SEG-153-T085 (ADR 0355): output.rumble (id 17), Genesis experimental: presentation-only gamepad rumble requests."
     },
     {
      "revision": 3,
      "tier": "beta",
-     "sha256": "6f6aa0910f6e7d78ad2acb9e4f6383be2c58c3d12ea4bbf3995635d5afd3966c",
+     "sha256": "bc498f5c87a5ef065d85b81c1f8eaf6dfb9902cfc96e59b43ccb422492232796",
      "change": "additive",
-     "note": "SEG-147-T013 (ADR 0356): memory.read.z80.rom (Master System, experimental, native only, ABI minor 7)"
+     "note": "SEG-147-T013 (ADR 0356/0357): scenery.words becomes experimental on the Master System; memory.read.z80.rom (Master System, experimental, native only, ABI minor 7)."
     }
    ]
   },

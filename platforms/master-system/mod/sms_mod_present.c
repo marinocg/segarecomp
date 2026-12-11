@@ -42,7 +42,7 @@ int sms_mod_present_has_widescreen(const SmsModPresentation *p) {
   return 0;
 }
 
-/* ---- SEG-147-T013 (ADR 0355): authored widescreen requests. Every rule here is an argument rule; a violation is SEGA_MOD_E_RANGE or SEGA_MOD_E_BUDGET (a fault of the callback). ---- */
+/* ---- SEG-147-T013 (ADR 0356): authored widescreen requests. Every rule here is an argument rule; a violation is SEGA_MOD_E_RANGE or SEGA_MOD_E_BUDGET (a fault of the callback). ---- */
 int sms_mod_present_scenery_window(SmsModPresentation *p, int32_t cell_x0, int32_t cell_y0, uint32_t cols, uint32_t rows, const uint16_t *words) {
   SmsModWindow *w;
   uint32_t i, n;

@@ -16,7 +16,7 @@
 typedef enum SegaSmsSpace {
   SEGA_SMS_SPACE_Z80_WORK_RAM = 1, /* 8 KiB; the $E000 mirror is the same space; the only mod-writable space */
   SEGA_SMS_SPACE_Z80_CART_RAM,     /* 32 KiB, read only */
-  SEGA_SMS_SPACE_Z80_ROM           /* ABI minor 7 (ADR 0356): byte offsets into the revision's effective cartridge image (not Z80 addresses: banking plays no part), read only, `render` phase only,
+  SEGA_SMS_SPACE_Z80_ROM           /* ABI minor 7 (ADR 0357): byte offsets into the revision's effective cartridge image (not Z80 addresses: banking plays no part), read only, `render` phase only,
                                     * inside ONE manifest-declared `z80.rom` range (capability memory.read.z80.rom); at most SEGA_SMS_ROM_READS_MAX reads and SEGA_SMS_ROM_READ_BYTES_MAX bytes per callback */
 } SegaSmsSpace;
 #define SEGA_SMS_ROM_READS_MAX 4096U
@@ -72,7 +72,7 @@ typedef struct SegaSmsVdpView {
   uint32_t sprite_table, sprite_pattern_base, sprite_height; /* height 8 or 16 (before zoom) */
 } SegaSmsVdpView;
 
-/* ---- SEG-147-T013 (ABI minor 7, ADR 0355): AUTHORED widescreen -------------------------------------------------------------------------------------------------------------------------------------------
+/* ---- SEG-147-T013 (ABI minor 7, ADR 0356): AUTHORED widescreen -------------------------------------------------------------------------------------------------------------------------------------------
  * The host plans, from the user's display aspect and the active height (the shared rational planner), a TOTAL of 2 * `side` extra presented columns for a frame; the provider may place the native picture inside
  * that total (`view_left`) and supply the world those columns show. Everything here is PRESENTATION ONLY: nothing can write VRAM, CRAM, a register, the sprite table or any other guest state, and the native
  * 256-pixel frame, its digest and the sprite flags are those of Vanilla. All output of one render callback is staged and committed with the callback, bound to exactly the frame `SegaSmsFrameView` describes
@@ -188,7 +188,7 @@ typedef struct SegaMasterSystemFeatures {
 #else
   const SegaModAudioApi *audio;
 #endif
-  /* Appended by SEG-147-T013 (ABI minor 7, ADR 0355; declare abi.minor = 7 and required_minor = 7, and read them only when `size` covers them). `widescreen` is non-NULL exactly when overlay.rgba or
+  /* Appended by SEG-147-T013 (ABI minor 7, ADR 0356; declare abi.minor = 7 and required_minor = 7, and read them only when `size` covers them). `widescreen` is non-NULL exactly when overlay.rgba or
    * scenery.words was granted; `frame` only inside `render` (see SegaSmsFrameView). */
 #if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 7)
   const void *e_abi_minor_7_required_widescreen;

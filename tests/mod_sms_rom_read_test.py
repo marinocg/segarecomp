@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SEG-147-T013 (ADR 0356): a Master System native provider reads manifest-declared `z80.rom` ranges of the EFFECTIVE cartridge image in `render`. FABRICATED inputs only (the gameplay example's fixture
+"""SEG-147-T013 (ADR 0357): a Master System native provider reads manifest-declared `z80.rom` ranges of the EFFECTIVE cartridge image in `render`. FABRICATED inputs only (the gameplay example's fixture
 cartridge, platforms/master-system/sdk/examples/gameplay/fixture_rom.py; no commercial image).
 
 Proves, on the REAL generated-native program (bounded by --frames, a cycle budget and a timeout): (1) widths 1 and 2 little-endian return the fixture image's bytes at byte offsets that are NOT Z80
@@ -28,7 +28,7 @@ image = fixture.build()
 rom = write(tmp / "runner.sms", image)
 IMAGE_SHA = sha(image)
 
-PROVIDER = r'''/* Synthetic z80.rom read probe (SEG-147-T013, ADR 0356). */
+PROVIDER = r'''/* Synthetic z80.rom read probe (SEG-147-T013, ADR 0357). */
 #include <segarecomp_mod_sms.h>
 
 static int done;

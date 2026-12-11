@@ -1,4 +1,4 @@
-// SEG-147-T013 (ADR 0355): synthetic acceptance of Master System AUTHORED widescreen, end to end below the program drivers: the real machine, VDP, renderer, exact-frame raster journal, mod scheduler,
+// SEG-147-T013 (ADR 0356): synthetic acceptance of Master System AUTHORED widescreen, end to end below the program drivers: the real machine, VDP, renderer, exact-frame raster journal, mod scheduler,
 // the shipped example provider (platforms/master-system/sdk/examples/widescreen-native) and the one composer, over a project-authored fixture game wider than the 32-column name table.
 //
 // The fixture game is scripted per frame from the VDP line hook (the conformance CPU only lets guest time pass): it streams its world into the wrapped name table exactly as an SMS game does, splits the
@@ -238,7 +238,7 @@ struct Rig {
       if (s.vram_poke_sprite && line == 50) v->vram[(FW_SPRITE_BASE + 1U) * 32U + 9U] ^= 0x5AU;
     }
   }
-  std::vector<SmsModRange> ranges;   // ADR 0356 tests: declared ranges handed to the scheduler
+  std::vector<SmsModRange> ranges;   // ADR 0357 tests: declared ranges handed to the scheduler
   std::string attach(std::uint64_t caps, const SegaModProvider *provider, void **pstate_out, std::uint32_t phases = bit(SEGA_MOD_PHASE_RESET) | bit(SEGA_MOD_PHASE_RENDER) | bit(SEGA_MOD_PHASE_FRAME_END)) {
     SmsModConfig c{};
     c.ranges = ranges.empty() ? nullptr : ranges.data();
@@ -683,7 +683,7 @@ void test_composer_paths() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-// ADR 0356: `z80.rom` reads. Byte offsets into the machine's own cartridge image, render phase only, inside one declared range, width 1/2 little-endian, bounded per callback, never writable.
+// ADR 0357: `z80.rom` reads. Byte offsets into the machine's own cartridge image, render phase only, inside one declared range, width 1/2 little-endian, bounded per callback, never writable.
 struct RomProbe {
   int mode;
   std::vector<std::uint32_t> got;

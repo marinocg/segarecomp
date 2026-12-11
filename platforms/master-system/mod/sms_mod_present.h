@@ -27,7 +27,7 @@ typedef struct SmsModSprite {
   uint16_t tile;
 } SmsModSprite;
 
-/* SEG-147-T013 (ADR 0355): the authored widescreen part of one frame's presentation (SegaSmsWidescreenApi). Bounded, preallocated, validated at submission. */
+/* SEG-147-T013 (ADR 0356): the authored widescreen part of one frame's presentation (SegaSmsWidescreenApi). Bounded, preallocated, validated at submission. */
 #define SMS_MOD_LAYERS_MAX 4U
 #define SMS_MOD_LAYER_SIDE_MAX 128U
 #define SMS_MOD_LAYER_PIXELS 32768U

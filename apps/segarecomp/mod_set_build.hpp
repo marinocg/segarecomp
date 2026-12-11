@@ -52,6 +52,12 @@ struct SetBuild {
 [[nodiscard]] bool stage_set_sources(SetBuild &set, const std::filesystem::path &dir);
 // The generated member table of the console's program (platforms/<console> declares the row type).
 [[nodiscard]] std::string set_artifact_source(const SetBuild &set);
+// SEG-153-T085 (ADR 0355): a package's declared `asset` payloads of class `data`, in manifest order, are installed as separate resource files under <output>/mod-assets/<member_dir>/<payload path>
+// (never compiled). data_asset_rows returns the descriptor row initializers `{"<path>", "mod-assets/<member_dir>/<path>", <size>UL, "<sha256>"},` (empty = none) and their count;
+// write_data_assets writes the verified bytes; stage_set_assets rebuilds <output>/mod-assets for every native member of a Genesis set (m<package index>).
+[[nodiscard]] std::string data_asset_rows(const segarecomp::mod::Package &package, const std::string &member_dir, std::size_t &count);
+[[nodiscard]] bool write_data_assets(const segarecomp::mod::Package &package, const std::filesystem::path &output, const std::string &member_dir);
+[[nodiscard]] bool stage_set_assets(const SetBuild &set, const std::filesystem::path &output);
 // `,"mod_set":{...}` for status.json.
 [[nodiscard]] std::string set_status_json(const SetBuild &set);
 

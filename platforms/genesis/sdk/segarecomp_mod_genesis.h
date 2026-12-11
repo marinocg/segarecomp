@@ -172,6 +172,22 @@ typedef struct SegaGenesisFeatures {
 #else
   const SegaModAudioApi *audio;
 #endif
+  /* Appended by SEG-153-T085 (ABI minor 7, ADR 0355; declare abi.minor = 7 and required_minor = 7, and read them only when `size` covers them). */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 7)
+  const void *e_abi_minor_7_required_asset;
+  const void *e_abi_minor_7_required_rumble;
+#else
+  /* The package's OWN declared `asset` payloads of class `data` (opaque blobs: art, tables). They are installed beside the program as separate resource files (never compiled into it) and loaded
+   * on the FIRST request for that path: the bytes are read once, checked against the size and SHA-256 of the approved package, and kept until the session ends (the pointer stays valid and the
+   * bytes never change; later requests do not touch the disk). Returns SEGA_MOD_OK, SEGA_MOD_E_RANGE (NULL arguments), SEGA_MOD_E_ASSET_UNDECLARED (no such payload path in this package),
+   * SEGA_MOD_E_ASSET_MISSING, SEGA_MOD_E_ASSET_CORRUPT or SEGA_MOD_E_BUDGET (the program's loaded-asset bound); a failure is remembered for the session, is never a fault and is reported once by
+   * the host. Only this package's declared paths resolve: the path is a lookup key, never a file name. Any phase, no capability. NULL when the package declares no data asset. */
+  int (*asset)(const char *path, const uint8_t **data, uint32_t *size);
+  /* output.rumble: requests a rumble of the gamepad of `port` (1 or 2): `low` / `high` are the low- and high-frequency motor strengths (0..65535), `duration_ms` 0..2000 (0 stops). Staged and
+   * committed with the callback (the latest request per port wins); the host drives the player's gamepad only when the player enabled rumble and the pad supports it, and never feeds anything back:
+   * it is presentation-only output, not guest state, not saved, and a request is not an error when nothing rumbles. Out-of-range arguments are a range fault. NULL unless output.rumble was granted. */
+  int (*rumble)(uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
+#endif
 } SegaGenesisFeatures;
 
 #endif /* SEGARECOMP_MOD_GENESIS_H */

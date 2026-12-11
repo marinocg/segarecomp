@@ -22,7 +22,7 @@ void sms_sdl3_viewer_host(SmsSdl3Viewer *viewer, SmsViewerHost *host);
  * extension is then not used for that frame); 0 leaves the viewer's own picture exactly as it was. It receives only the finished framebuffer. NULL detaches. */
 typedef int (*SmsSdl3Composer)(const uint8_t *framebuffer, uint32_t height, uint8_t *rgb);
 void sms_sdl3_viewer_set_composer(SmsSdl3Viewer *viewer, SmsSdl3Composer composer);
-/* SEG-147-T013 (ADR 0355): an AUTHORED widescreen composer (a scheduled mod's, sms_mod_host_wide_surface) and its margin planner (sms_mod_host_set_plan). Once per guest frame the viewer plans the per-side margin from the
+/* SEG-147-T013 (ADR 0356): an AUTHORED widescreen composer (a scheduled mod's, sms_mod_host_wide_surface) and its margin planner (sms_mod_host_set_plan). Once per guest frame the viewer plans the per-side margin from the
  * saved Widescreen Mode and aspect with the shared planner (0 in Original) and hands it to `plan`; every presented frame is first offered to `wide`: 1 = an authored surface to present, 2 = a composed picture and
  * layers without genuine scenery (the viewer adds its own generic extension, reported as such), 0 = nothing authored. Requires sms_sdl3_viewer_attach_extension (the frame identity). NULL detaches. */
 struct SvExtendedSurface;

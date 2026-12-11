@@ -32,7 +32,7 @@ void sms_mod_host_identity(uint8_t source_sha256[32], uint8_t variant_sha256[32]
  * Vanilla picture: no render output, an empty one, or a faulted mod. */
 int sms_mod_host_compose(const uint8_t *framebuffer, uint32_t height, uint8_t *rgb);
 
-/* SEG-147-T013 (ADR 0355): authored widescreen. When the drawing mod was granted frame.sms_vdp the host owns an exact-frame raster journal attached to the renderer (otherwise there is none and the renderer is
+/* SEG-147-T013 (ADR 0356): authored widescreen. When the drawing mod was granted frame.sms_vdp the host owns an exact-frame raster journal attached to the renderer (otherwise there is none and the renderer is
  * the unchanged native one). `sms_mod_host_journal` returns it (NULL = none) so a driver can re-attach it after a renderer re-initialisation; `sms_mod_host_set_plan` sets the per-side margin the host plans
  * for 192- and 224-line frames (0 = Original), between guest frames only. */
 SmsRasterJournal *sms_mod_host_journal(void);

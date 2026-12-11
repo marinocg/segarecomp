@@ -110,6 +110,7 @@ typedef struct SvSettings {
   int menu_key;      /* scancode of the pause-menu key; Escape always works too */
   SvBindings bind[SV_SYSTEM_COUNT];
   char pad_name[64]; /* preferred gamepad name for Player 1, empty = first connected */
+  int rumble;        /* SEG-153-T085: 1 = a mod's rumble requests drive the gamepads (default), 0 = never */
   int ratio_rejected; /* SEG-139: transient, never saved: 1 when the loaded file held a video.widescreen_ratio that is not a valid 4:3..32:9 ratio and was ignored (the legacy width applies); cleared when the user picks an aspect */
 } SvSettings;
 

@@ -80,9 +80,9 @@ static int in_declared_range(const SmsModScheduler *s, uint32_t space, uint32_t 
 }
 
 static uint32_t space_bytes(uint32_t space) { return space == SEGA_SMS_SPACE_Z80_WORK_RAM ? SMS_RAM_SIZE : space == SEGA_SMS_SPACE_Z80_CART_RAM ? SMS_CART_RAM_SIZE : 0U; }
-#define SMS_MOD_ROM_BUDGET_BYTES 32768U /* ADR 0356: the declared z80.rom total of one revision (mod_memory.cpp enforces it at the reader too) */
+#define SMS_MOD_ROM_BUDGET_BYTES 32768U /* ADR 0357: the declared z80.rom total of one revision (mod_memory.cpp enforces it at the reader too) */
 
-/* ADR 0356: a z80.rom read. Byte offsets into the machine's own (effective) cartridge image, which is immutable: no time, banking or guest state is involved. Render phase only, inside ONE declared range,
+/* ADR 0357: a z80.rom read. Byte offsets into the machine's own (effective) cartridge image, which is immutable: no time, banking or guest state is involved. Render phase only, inside ONE declared range,
  * width 1 or 2 little-endian, bounded per callback. Check order: capability, phase, width, range, budget. */
 static int service_rom_read(SmsModScheduler *s, uint32_t offset, uint32_t width, uint32_t *value) {
   uint32_t i, result = 0U;
@@ -335,7 +335,7 @@ static int api_sprite(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t til
   RENDER_CALL(SEGA_MOD_CAP_OVERLAY_RGBA, sms_mod_present_sprite_add(&s->staged_presentation, x, y, w, h, tile, flags));
 }
 
-/* ---- SEG-147-T013 (ADR 0355): the authored widescreen table. scenery.words for the scenery, overlay.rgba for sprites and layers, either for the view and the claims. ---- */
+/* ---- SEG-147-T013 (ADR 0356): the authored widescreen table. scenery.words for the scenery, overlay.rgba for sprites and layers, either for the view and the claims. ---- */
 static int wide_gate(unsigned a, unsigned b, SmsModScheduler **out) {
   SmsModScheduler *s = g_current;
   if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
@@ -673,7 +673,7 @@ int sms_mod_scheduler_attach(SmsModScheduler *s, SmsMachine *machine, SmsPad *pa
   }
   for (i = 0U; i < config->range_count; ++i) {
     const SmsModRange *r = &config->ranges[i];
-    const uint32_t bytes = r->space == SEGA_SMS_SPACE_Z80_ROM ? machine->mem.rom_size : space_bytes(r->space); /* ADR 0356: the effective image */
+    const uint32_t bytes = r->space == SEGA_SMS_SPACE_Z80_ROM ? machine->mem.rom_size : space_bytes(r->space); /* ADR 0357: the effective image */
     /* mapper awareness: only the Sega mapper has cartridge RAM, and cartridge RAM is never mod-writable */
     if (bytes == 0U || r->length == 0U || (uint64_t)r->offset + r->length > bytes || r->modes == 0U || (r->modes & ~(SMS_MOD_ACCESS_READ | SMS_MOD_ACCESS_WRITE)) != 0U ||
         ((r->space == SEGA_SMS_SPACE_Z80_CART_RAM || r->space == SEGA_SMS_SPACE_Z80_ROM) && r->modes != SMS_MOD_ACCESS_READ) ||

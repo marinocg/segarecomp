@@ -14,7 +14,7 @@
 #include <stdint.h>
 
 #define SEGA_MOD_ABI_MAJOR 2U
-#define SEGA_MOD_ABI_MINOR 7U /* a host with a larger minor accepts a provider requiring a smaller or equal minor. Minor 1 (ADR 0320, SEG-152-T003): the exact-frame view and VDP helpers of the Genesis table; minor 2 (SEG-152-T007): SegaGenesisRenderApi::scenery_generic_rows; minor 3 (SEG-152-T017): SegaGenesisRenderApi::scenery_row_origin; minor 4 (SEG-145-T008): the audio API (SegaModAudioApi, SegaGenesisFeatures::audio) and the two audio status values; minor 5 (SEG-147-T004/T006): the Master System render API and VDP view (SegaMasterSystemFeatures::render, ::vdp) and the present.transform capability; minor 6 (SEG-145-T013): the audio API on the Master System and Sega CD (SegaMasterSystemFeatures::audio, SegaCdFeatures::audio); minor 7 (SEG-147-T013): the Master System authored widescreen table and exact-frame view (SegaMasterSystemFeatures::widescreen, ::frame) */
+#define SEGA_MOD_ABI_MINOR 7U /* a host with a larger minor accepts a provider requiring a smaller or equal minor. Minor 1 (ADR 0320, SEG-152-T003): the exact-frame view and VDP helpers of the Genesis table; minor 2 (SEG-152-T007): SegaGenesisRenderApi::scenery_generic_rows; minor 3 (SEG-152-T017): SegaGenesisRenderApi::scenery_row_origin; minor 4 (SEG-145-T008): the audio API (SegaModAudioApi, SegaGenesisFeatures::audio) and the two audio status values; minor 5 (SEG-147-T004/T006): the Master System render API and VDP view (SegaMasterSystemFeatures::render, ::vdp) and the present.transform capability; minor 6 (SEG-145-T013): the audio API on the Master System and Sega CD (SegaMasterSystemFeatures::audio, SegaCdFeatures::audio); minor 7 (SEG-153-T085, ADR 0355): the package's own data assets (SegaGenesisFeatures::asset) and gamepad rumble (SegaGenesisFeatures::rumble, the output.rumble capability); in the same unreleased minor 7 (SEG-147-T013, ADR 0356/0357): the Master System authored widescreen table and exact-frame view (SegaMasterSystemFeatures::widescreen, ::frame) and the z80.rom read space */
 
 #if defined(SEGA_MOD_TARGET_ABI_MAJOR) && (SEGA_MOD_TARGET_ABI_MAJOR != SEGA_MOD_ABI_MAJOR)
 #error "E_ABI_HEADER_MISMATCH: the manifest abi.native differs from SEGA_MOD_ABI_MAJOR of this header"
@@ -58,7 +58,10 @@ typedef enum SegaModStatus {
   SEGA_MOD_E_BUDGET = 7,
   SEGA_MOD_E_PHASE = 8,
   SEGA_MOD_E_AUDIO_TARGET = 9, /* minor 4: the call has no verified interface: the manifest declares no mapping for it */
-  SEGA_MOD_E_AUDIO_NAME = 10   /* minor 4: the name is not one of the declared mapping's values */
+  SEGA_MOD_E_AUDIO_NAME = 10,  /* minor 4: the name is not one of the declared mapping's values */
+  SEGA_MOD_E_ASSET_UNDECLARED = 11, /* minor 7: the package declares no data asset with this payload path */
+  SEGA_MOD_E_ASSET_MISSING = 12,    /* minor 7: the declared asset's installed resource file is absent or unreadable */
+  SEGA_MOD_E_ASSET_CORRUPT = 13     /* minor 7: the installed resource does not match the approved package (size or SHA-256) */
 } SegaModStatus;
 
 /* Capability ids (ABI 2 section 4; append-only; 0 and unlisted ids are reserved). `granted` is a bitset indexed by id. */
@@ -78,7 +81,8 @@ enum {
   SEGA_MOD_CAP_AUDIO_EVENT_READ = 13,
   SEGA_MOD_CAP_AUDIO_COMMAND_SEND = 14,
   SEGA_MOD_CAP_AUDIO_HOST_PLAY = 15,
-  SEGA_MOD_CAP_PRESENT_TRANSFORM = 16 /* minor 5: presentation-only palette mapping and picture offset */
+  SEGA_MOD_CAP_PRESENT_TRANSFORM = 16, /* minor 5: presentation-only palette mapping and picture offset */
+  SEGA_MOD_CAP_OUTPUT_RUMBLE = 17      /* minor 7: gamepad rumble requests (presentation-only output, never guest state) */
 };
 
 /* SEG-145-T008 (ABI minor 4, docs/architecture/modding-audio-architecture.md section 10): the cross-platform audio API. It knows no sound chip, driver or id: every call resolves a NAME through a mapping the

@@ -96,14 +96,14 @@ std::optional<mod::Rejection> native_scheduled_support(const mod::Package &packa
   bool has_native = false;
   for (const mod::Payload &p : m.payloads) has_native = has_native || p.kind == "native-c11";
   if (!has_native) return mod::Rejection{"E_LIVE_TRUST", "the package has no native-c11 source"};
-  for (const mod::Payload &p : m.payloads)   // nothing the program does not use may be silently dropped: the native units and the data that make the effective image
-    if (p.kind != "native-c11" && p.kind != "rom-edit-set" && p.kind != "guest-code" && p.kind != "guest-asm" && p.kind != "bps-image")
+  for (const mod::Payload &p : m.payloads)   // nothing the program does not use may be silently dropped: the native units, the data that make the effective image and (SEG-153-T085, ADR 0355) the data assets the provider reads
+    if (p.kind != "native-c11" && p.kind != "rom-edit-set" && p.kind != "guest-code" && p.kind != "guest-asm" && p.kind != "bps-image" && !(p.kind == "asset" && p.asset_class == "data"))
       return mod::Rejection{"E_LIVE_PAYLOAD", "the payload " + p.path + " (" + p.kind + ") is not used by the scheduled path; remove it or use a package without it"};
   if (auto r = mod::check_audio_interface(m)) return r;
   const std::vector<std::string> live = native_scheduled_capabilities();
   for (const std::string &c : m.capabilities)
     if (std::find(live.begin(), live.end(), c) == live.end())
-      return mod::Rejection{"E_LIVE_CAPABILITY", "the capability " + c + " is not supported by the scheduled path (supported: host.log, overlay.rgba, scenery.words, frame.work_ram, memory.read/write.m68k.work_ram, memory.read.m68k.rom, input.read, input.intercept, state.mod, hook.function, audio.command.send, audio.event.read)"};
+      return mod::Rejection{"E_LIVE_CAPABILITY", "the capability " + c + " is not supported by the scheduled path (supported: host.log, overlay.rgba, scenery.words, frame.work_ram, memory.read/write.m68k.work_ram, memory.read.m68k.rom, input.read, input.intercept, state.mod, hook.function, audio.command.send, audio.event.read, output.rumble)"};
   if (m.has_hooks && std::find(m.capabilities.begin(), m.capabilities.end(), "hook.function") == m.capabilities.end())
     return mod::Rejection{"E_LIVE_CAPABILITY", "a package with function hooks must require hook.function"};
   return std::nullopt;
@@ -116,6 +116,7 @@ std::vector<std::string> native_scheduled_capabilities() {
   caps.push_back("frame.work_ram");   // W04 gap B: the render-phase copy of end-of-frame work RAM; it is what binds a game-art virtual-sprite set to its frame epoch (mod_capture.cpp)
   caps.push_back("scenery.words");   // SEG-140-T011: authored offscreen scenery through the typed render feature
   caps.push_back("memory.read.m68k.rom");   // SEG-152-T018 (ADR 0321): declared effective-image ranges, render phase only
+  caps.push_back("output.rumble");   // SEG-153-T085 (ADR 0355): presentation-only gamepad rumble requests
   caps.push_back("frame.vdp");   // SEG-152-T003 (ADR 0320): REQUIRED-only; selects the exact-frame render callback at the producer seam (the package layer refuses an optional declaration)
   return caps;
 }
@@ -127,7 +128,7 @@ HostConfig scheduled_host_config(const mod::Manifest &manifest) { return restric
 namespace {
 const std::vector<std::string> kSmsScheduled = {"host.log",        "overlay.rgba",   "present.transform", "frame.work_ram", "frame.sms" "_vdp", "memory.read.z80.work_ram", "memory.read.z80.cart_ram",
                                                 "memory.write.z80.work_ram", "input.read", "input.intercept", "state.mod", "audio.command.send", "audio.event.read",
-                                                "scenery.words", "memory.read.z80.rom"};   // SEG-147-T013 (ADR 0355, 0356): native only (the catalogue has no Luau binding; a Luau package declaring them is inconsistent)
+                                                "scenery.words", "memory.read.z80.rom"};   // SEG-147-T013 (ADR 0356, 0357): native only (the catalogue has no Luau binding; a Luau package declaring them is inconsistent)
 }
 
 std::optional<mod::Rejection> sms_scheduled_support(const mod::Package &package, bool native) {

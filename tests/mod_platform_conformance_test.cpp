@@ -69,7 +69,7 @@ std::vector<Row> make_rows() {
     r.declared_capabilities = {
         {"host.log", "experimental"}, {"frame.work_ram", "supported-with-limitations"}, {"frame.vdp", "supported-with-limitations"}, {"scenery.words", "supported-with-limitations"},
         {"overlay.rgba", "supported-with-limitations"}, {"memory.read.m68k.work_ram", "experimental"}, {"memory.read.m68k.rom", "experimental"}, {"memory.write.m68k.work_ram", "experimental"}, {"input.read", "experimental"},
-        {"input.intercept", "experimental"}, {"hook.function", "experimental"}, {"state.mod", "experimental"}, {"audio.event.read", "experimental"}, {"audio.command.send", "experimental"}};
+        {"input.intercept", "experimental"}, {"hook.function", "experimental"}, {"state.mod", "experimental"}, {"audio.event.read", "experimental"}, {"audio.command.send", "experimental"}, {"output.rumble", "experimental"}};
     rows.push_back(r);
   }
   {   // Master System (SEG-147-T004/T005/T006, ADR 0325): lifecycle, typed access, input, mod state and (SEG-145-T013) the audio-command mapping pass on its own scheduler.
@@ -80,8 +80,8 @@ std::vector<Row> make_rows() {
                           "present.transform"})
       r.declared_capabilities[c] = "supported-with-limitations";
     r.declared_capabilities["audio.command.send"] = r.declared_capabilities["audio.event.read"] = "experimental";
-    r.declared_capabilities["scenery.words"] = "experimental";   // SEG-147-T013 (ADR 0355): authored widescreen scenery (native only)
-    r.declared_capabilities["memory.read.z80.rom"] = "experimental";   // SEG-147-T013 (ADR 0356): declared cartridge ranges, render phase (native only)
+    r.declared_capabilities["scenery.words"] = "experimental";   // SEG-147-T013 (ADR 0356): authored widescreen scenery (native only)
+    r.declared_capabilities["memory.read.z80.rom"] = "experimental";   // SEG-147-T013 (ADR 0357): declared cartridge ranges, render phase (native only)
     rows.push_back(r);
   }
   {   // Sega CD (SEG-148-T005..T007, ADR 0329): lifecycle, named-space typed access, input, mod state and (SEG-145-T013) the audio-command mapping pass on its own scheduler (experimental).

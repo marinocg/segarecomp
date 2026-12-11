@@ -1,4 +1,4 @@
-# ADR 0355: Master System authored widescreen (exact-frame raster journal, provider scenery, virtual sprites, positioned layers)
+# ADR 0356: Master System authored widescreen (exact-frame raster journal, provider scenery, virtual sprites, positioned layers)
 
 - Status: Accepted (SEG-147-T013). Extends ADR 0325 (Master System scheduled mods), the SEG-120/121 generic Master System extension (ADR 0213/0219 family; unchanged), the shared viewer geometry and
   overlay contracts (`sv_geom_plan`, `sv_overlay_plan2`) and ABI 2 (append-only: minor 7).
@@ -21,6 +21,12 @@ changing what the guest executes or the native picture, and without a second ren
 2. **ABI minor 7 (append-only).** `SegaMasterSystemFeatures` appends `widescreen` (`SegaSmsWidescreenApi *`, non-NULL when `overlay.rgba` or `scenery.words` is granted) and `frame`
    (`SegaSmsFrameView *`, only inside `render`, only with `frame.sms_vdp`, only when the journal published exactly the frame being described). Sources declaring `abi.minor < 7` see placeholder members
    (`E_ABI_MINOR_UNDECLARED`). Capability ids are reused: `scenery.words` (5) becomes `experimental` on the Master System; `overlay.rgba` (6) gates sprites and layers; `frame.sms_vdp` (4) the frame view.
+   **Shared unreleased minor.** ABI minor 7 is not in any release yet (the last release, v0.12.0, ships minor 6), and [ADR 0355](0355-native-mod-data-assets-and-gamepad-rumble.md)
+   (SEG-153-T085) appends the Genesis `asset` and `rumble` members in the same minor. The two sets of changes stay in one minor 7 on purpose: each is append-only to a
+   different platform table (`SegaGenesisFeatures`, `SegaMasterSystemFeatures`), neither changes a common declaration other than the `SEGA_MOD_ABI_MINOR` comment and the
+   distinct new enum values (`SEGA_MOD_CAP_OUTPUT_RUMBLE` = 17, the status values 11..13; `SEGA_SMS_SPACE_Z80_ROM` in the Master System space enum), and a provider
+   declaring `abi.minor = 7` on one platform sees no member of the other. `sdk-api-versions.json` records them as successive revisions of `native-abi-2` and
+   `capability-catalogue`. Once a release ships minor 7, later additions need minor 8.
 3. **Provider scenery in unwrapped plane coordinates.** `scenery_window(cell_x0, cell_y0, cols, rows, words)` (at most 2 windows, 4096 words) answers plane cells where the host looks an outside
    column x of line L up at plane x = x - hscroll(L), plane y = L + vscroll; words are Mode 4 name-table words plus `POOL` (pattern from the provider's per-frame 512-pattern pool) and `UNAVAILABLE`
    (a truthful "I do not know this cell"). Colours always come from the line's journaled CRAM, so raster palette effects keep working. The left-column blank (R0 bit 5) is filled from the same windows.

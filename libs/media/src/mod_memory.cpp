@@ -10,7 +10,7 @@ namespace {
 constexpr std::uint64_t kGenesisWorkRamBytes = 65536;
 constexpr std::uint64_t kRomBudgetBytes = 4096;   // ADR 0321: sum of one revision's m68k.rom read ranges
 constexpr std::uint64_t kSmsWorkRamBytes = 8192, kSmsCartRamBytes = 32768;
-constexpr std::uint64_t kSmsRomBudgetBytes = 32768;   // ADR 0356: sum of one revision's z80.rom read ranges (a generic bound: two 16 KiB banks)
+constexpr std::uint64_t kSmsRomBudgetBytes = 32768;   // ADR 0357: sum of one revision's z80.rom read ranges (a generic bound: two 16 KiB banks)
 // ADR 0329: the Sega CD spaces a mod may declare (mod-platform-adapters.md section 3.3); only main work RAM is writable.
 struct ScdSpace { std::string_view name; std::uint64_t bytes; };
 constexpr ScdSpace kScdSpaces[] = {{"main.work_ram", 65536}, {"main.word_ram", 262144}, {"sub.prg_ram", 524288}, {"gate.comm", 34}};
@@ -28,7 +28,7 @@ std::optional<Rejection> check_memory(const Manifest &m) {
     const bool scd = m.platform == "sega-cd";
     if (!scd && m.platform != "genesis" && m.platform != "master-system") return Rejection{"E_MEMORY_SPACE", "memory ranges are implemented for the Genesis, Master System and Sega CD adapters only"};
     const bool sms = m.platform == "master-system";
-    const bool rom = (!sms && !scd && r.space == "m68k.rom") || (sms && r.space == "z80.rom");   // ADR 0321 / 0356
+    const bool rom = (!sms && !scd && r.space == "m68k.rom") || (sms && r.space == "z80.rom");   // ADR 0321 / 0357
     const ScdSpace *scd_space = nullptr;
     for (const ScdSpace &s : kScdSpaces)
       if (scd && r.space == s.name) scd_space = &s;
@@ -40,7 +40,7 @@ std::optional<Rejection> check_memory(const Manifest &m) {
     if (scd) {
       if (r.access != "read" && r.space != "main.work_ram") return Rejection{"E_MEMORY_ACCESS", "a " + r.space + " range is read-only (access = read); main.work_ram is the only mod-writable space"};
       if (r.length == 0 || static_cast<std::uint64_t>(r.offset) + r.length > scd_space->bytes) return Rejection{"E_MEMORY_RANGE", "a memory range must be non-empty and lie inside " + r.space};
-    } else if (rom) {   // ADR 0321 / 0356: offsets are byte offsets into the revision's effective image, read-only
+    } else if (rom) {   // ADR 0321 / 0357: offsets are byte offsets into the revision's effective image, read-only
       if (r.access != "read") return Rejection{"E_MEMORY_ACCESS", "an " + r.space + " range is read-only (access = read)"};
       if (r.revision.empty()) return Rejection{"E_MEMORY_REVISION", "an " + r.space + " range names its revision (offsets are revision-specific)"};
       if (r.length == 0) return Rejection{"E_MEMORY_RANGE", "an " + r.space + " range must be non-empty"};

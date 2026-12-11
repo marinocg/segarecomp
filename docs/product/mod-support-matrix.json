@@ -516,7 +516,7 @@
    "level": "experimental",
    "beta_target": "unsupported",
    "evidence": [
-    "docs/decisions/0355-master-system-authored-widescreen.md",
+    "docs/decisions/0356-master-system-authored-widescreen.md",
     "docs/product/master-system-mods.md",
     "docs/product/widescreen-and-patches.md",
     "docs/architecture/modding-platform-gap-inventory.md"

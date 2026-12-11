@@ -40,6 +40,10 @@
 int segarecomp_capture_mod_begin(GenesisRuntime *runtime);
 void segarecomp_capture_mod_end(GenesisRuntime *runtime);
 const GenesisSnapshotModState *segarecomp_scheduled_mod_snapshot(void);
+void segarecomp_mod_set_rumble_target(void (*target)(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms), void *ctx);
+
+/* SEG-153-T085 (ADR 0355): a mod's committed rumble request drives the gamepad of that player (the host honours the player's rumble setting). */
+static void viewer_rumble(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
 #endif
 
 GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisDispatchFunction dispatch,
@@ -58,6 +62,13 @@ static GenesisViewerHost g_host;                 /* the final host table (the ba
 static int g_discontinuity;
 static GenesisViewerState *g_state;              /* SEG-131: slot files and the rewind timeline of this session */
 static GenesisRasterCapture g_raster_capture; /* SEG-055: host-owned per-scanline capture buffer */
+
+#ifdef SEGARECOMP_MOD_VIEWER
+static void viewer_rumble(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms) {
+  (void)ctx;
+  if (g_sdl != NULL) (void)sv_host_rumble(genesis_sdl3_viewer_sv_host(g_sdl), (int)port - 1, (uint16_t)low, (uint16_t)high, duration_ms);
+}
+#endif
 
 #ifdef SEGARECOMP_GENESIS_SOUND
 /* SEG-032-T009 (ADR 0075): after each slice the viewer drains what the mixer already produced into the host sink. The mixer is fed by
@@ -371,6 +382,7 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
 #ifdef SEGARECOMP_MOD_VIEWER
   /* The scheduler attaches before the first guest instruction; a mod it refuses stops the program (a program never runs with part of its mod missing), exactly like the headless program. */
   if (segarecomp_capture_mod_begin(runtime) != 0) exit(5);
+  segarecomp_mod_set_rumble_target(viewer_rumble, NULL);
 #endif
   {  /* SEG-146-T006: installed after the scheduler (it wraps a scheduler's hooks) and before the first guest instruction: power-on recording / replay */
     char session_error[320];
@@ -541,6 +553,8 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
     if (g_session.message[0] != '\0') fprintf(stderr, "session: %s\n", g_session.message);
   }
 #ifdef SEGARECOMP_MOD_VIEWER
+  segarecomp_mod_set_rumble_target(NULL, NULL);
+  if (g_sdl != NULL) sv_host_rumble_stop(genesis_sdl3_viewer_sv_host(g_sdl));
   segarecomp_capture_mod_end(runtime);
 #endif
   genesis_runtime_write_notes(runtime, g_raster_capture.render_rejections, g_raster_capture.vram_journal_overflows, stderr);

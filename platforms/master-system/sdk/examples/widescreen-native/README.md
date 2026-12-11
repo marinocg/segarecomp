@@ -1,6 +1,6 @@
 # Master System authored widescreen example, native C11
 
-A complete, presentation-only widescreen provider for a synthetic fixture game (SEG-147-T013, [ADR 0355](../../../../../docs/decisions/0355-master-system-authored-widescreen.md)). It is the
+A complete, presentation-only widescreen provider for a synthetic fixture game (SEG-147-T013, [ADR 0356](../../../../../docs/decisions/0356-master-system-authored-widescreen.md)). It is the
 template for widening a real Master System game: everything game-specific lives in the provider and its level-data decoder (here `fixture_world.h`), never in the product.
 
 `tests/sms_widescreen_test.cpp` compiles this provider unchanged, runs the fixture game on the real machine, VDP, renderer and mod scheduler, and compares every presented outside column with an

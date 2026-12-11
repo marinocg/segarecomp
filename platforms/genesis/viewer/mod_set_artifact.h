@@ -18,6 +18,15 @@ typedef struct SegarecompModBindingRow {
   unsigned long reads;     /* the register slots this member may read there */
 } SegarecompModBindingRow;
 
+/* SEG-153-T085 (ADR 0355): one declared `data` asset of a member: its payload path (the lookup key), the installed resource file relative to the program's folder, and the size and SHA-256
+ * of the approved package's bytes (the bytes themselves are never compiled in). */
+typedef struct SegarecompModAssetRow {
+  const char *path;
+  const char *file;
+  unsigned long size;
+  const char *sha256;
+} SegarecompModAssetRow;
+
 typedef struct SegarecompModMemberRow {
   const char *id, *identity, *capabilities;
   unsigned long long required[2], optional[2];
@@ -32,6 +41,8 @@ typedef struct SegarecompModMemberRow {
   unsigned long luau_memory_bytes, luau_budget_units;
   unsigned long hook_count, hook_phases;
   const SegarecompModBindingRow *hooks;
+  unsigned long asset_count;            /* SEG-153-T085: the member's data assets (0 / NULL = none) */
+  const SegarecompModAssetRow *assets;
 } SegarecompModMemberRow;
 
 extern const char segarecomp_mod_set_identity[]; /* the composite identity (64 hex) */

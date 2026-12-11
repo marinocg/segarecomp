@@ -2,7 +2,7 @@
 #define SEGARECOMP_MASTER_SYSTEM_SMS_MOD_WIDESCREEN_H
 
 /*
- * SEG-147-T013 (ADR 0355): the ONE authored widescreen composer of the Master System. It turns a mod's committed presentation (scenery windows, placement, virtual sprites) and the exact-frame raster
+ * SEG-147-T013 (ADR 0356): the ONE authored widescreen composer of the Master System. It turns a mod's committed presentation (scenery windows, placement, virtual sprites) and the exact-frame raster
  * journal of the native frame being presented into a presented surface of `left + 256 + right` columns. It reads only: the finished framebuffer, the published SmsRasterFrame and the presentation. It never
  * touches a machine, VRAM, CRAM, a register, a digest or a save state, so Vanilla guest execution and the native framebuffer cannot depend on it.
  *

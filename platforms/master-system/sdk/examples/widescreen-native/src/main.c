@@ -1,4 +1,4 @@
-/* Master System authored widescreen example, native C11 (SEG-147-T013, ADR 0355). A presentation-only provider that widens the synthetic fixture game (fixture_world.h) the way a real patch widens a
+/* Master System authored widescreen example, native C11 (SEG-147-T013, ADR 0356). A presentation-only provider that widens the synthetic fixture game (fixture_world.h) the way a real patch widens a
  * game: it reads the game's camera and actors from work RAM, reads the exact frame's per-line scroll from the frame view, and answers every planned outside column from the game's own LEVEL DATA (never
  * from the wrapped name table). Patterns the frame's VRAM holds are referenced; patterns the game has not streamed yet are decoded into the scenery pool. A cell the world does not have is marked
  * UNAVAILABLE (the host then refuses the frame's scenery instead of inventing it), a scene it does not understand is declined, and a scroll it cannot explain is declined as BAD_SCROLL / MISMATCH.

@@ -246,6 +246,7 @@ static void build_controls(SvHost *h, SvPage *p) {
                                               : "Left/Right: keyboard or gamepad column. Enter: press the new input. Backspace while listening clears it.");
   }
   add_slider(p, I_DEADZONE, "Stick dead zone", h->settings.deadzone, 5, 60, 5, "%", "Analog stick travel ignored before a direction registers.");
+  add_toggle(p, I_RUMBLE, "Rumble", h->settings.rumble, "Lets a mod that offers rumble vibrate the gamepad. Off: nothing ever rumbles. A mod may also have its own switch.");
   item = sv_page_add(p, SV_ITEM_BINDING, I_MENUKEY, "Menu key");
   if (item != NULL) { sv_item_set_text(item, key_name(h->settings.menu_key)); sv_item_set_text2(item, "Back"); sv_item_set_hint(item, "Opens this menu. Esc and the gamepad Back button always work as fallbacks."); }
   item = sv_page_add(p, SV_ITEM_BUTTON, I_CTRL_DEFAULTS, "Restore defaults");
@@ -792,7 +793,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
           }
           case PAGE_CONFIRM_CONTROLS:
             sv_bindings_defaults(&h->settings, h->cfg.system);
-            h->settings.deadzone = 25; h->settings.menu_key = SV_KEY_ESCAPE; h->settings.pad_name[0] = '\0';
+            h->settings.deadzone = 25; h->settings.rumble = 1; h->settings.menu_key = SV_KEY_ESCAPE; h->settings.pad_name[0] = '\0';
             sv_host_mark_dirty(h); sv_host_toast(h, "Controls restored to defaults");
             sv_menu_pop(&h->menu); sv_pages_rebuild(h);
             break;
@@ -892,6 +893,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_PLAYER: h->bind_player = ev.value; break;
     case I_PAD: h->settings.pad_name[0] = '\0'; if (ev.value >= 1 && ev.value <= h->pad_count) snprintf(h->settings.pad_name, sizeof h->settings.pad_name, "%s", h->pads[ev.value - 1].name); break;
     case I_DEADZONE: h->settings.deadzone = ev.value; break;
+    case I_RUMBLE: h->settings.rumble = ev.value; if (!ev.value) sv_host_rumble_stop(h); break;
     default: return;
   }
   sv_settings_sanitize(&h->settings);

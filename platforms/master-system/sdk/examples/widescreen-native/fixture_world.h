@@ -1,4 +1,4 @@
-/* The synthetic widescreen fixture's LEVEL DATA (SEG-147-T013, ADR 0355): a project-authored world wider than the Mode 4 name table, used two ways and owned by neither:
+/* The synthetic widescreen fixture's LEVEL DATA (SEG-147-T013, ADR 0356): a project-authored world wider than the Mode 4 name table, used two ways and owned by neither:
  *   - by the fixture game (tests/sms_widescreen_test.cpp), which streams it into the 32-column name table exactly as an SMS game streams its level, and
  *   - by the example provider (main.c), as the read-only level data a real provider would decode from the cartridge.
  * Only data lives here: no scroll, flip, palette or priority rule; those are the VDP's (native picture), the host's (authored columns) and the test's own reference model.

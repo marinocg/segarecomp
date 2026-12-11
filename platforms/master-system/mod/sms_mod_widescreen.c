@@ -1,4 +1,4 @@
-/* SEG-147-T013 (ADR 0355): see sms_mod_widescreen.h. Strict C11; static storage only; no clock, no allocation. Pattern decoding is the renderer's own (sms_mode4_pattern_pixel). */
+/* SEG-147-T013 (ADR 0356): see sms_mod_widescreen.h. Strict C11; static storage only; no clock, no allocation. Pattern decoding is the renderer's own (sms_mode4_pattern_pixel). */
 #include "sms_mod_widescreen.h"
 
 #include <string.h>

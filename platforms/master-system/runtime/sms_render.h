@@ -105,7 +105,7 @@ typedef struct SmsExtension {
   uint64_t unsupported_frames; /* frames that began in an unsupported display mode while an extension was requested */
 } SmsExtension;
 
-/* ---- SEG-147-T013 (ADR 0355): optional exact-frame raster journal for AUTHORED widescreen presentation -------------------
+/* ---- SEG-147-T013 (ADR 0356): optional exact-frame raster journal for AUTHORED widescreen presentation -------------------
  * A second optional output of the same line hook, written only while `SmsRenderer::journal` is non-NULL (NULL = the unchanged native renderer; the
  * journal never enters SmsFrameRecord, a digest, the sprite flags or any serialization). For every active line it records what that line was rendered
  * WITH (effective horizontal scroll, latched vertical scroll, R0/R1, backdrop, the line's CRAM), the native background priority mask, the hardware
@@ -162,7 +162,7 @@ typedef struct SmsRasterJournal {
 void sms_raster_journal_invalidate(SmsRasterJournal *journal);
 /* The last complete frame, or NULL. */
 const SmsRasterFrame *sms_raster_journal_frame(const SmsRasterJournal *journal);
-/* Pure Mode 4 helpers shared by the native renderer and the authored composer (one decoder, ADR 0355). Colour index 0..15 of pixel (`row`, `col`) of
+/* Pure Mode 4 helpers shared by the native renderer and the authored composer (one decoder, ADR 0356). Colour index 0..15 of pixel (`row`, `col`) of
  * `pattern` in `vram` (planar, 32 bytes per pattern, index masked to the 16 KiB), and of the same pixel in a packed pool pattern (4 bytes per row, high
  * nibble = left pixel). */
 unsigned sms_mode4_pattern_pixel(const uint8_t *vram, unsigned pattern, unsigned row, unsigned col);

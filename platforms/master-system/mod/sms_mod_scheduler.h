@@ -118,7 +118,7 @@ typedef struct SmsModScheduler {
   SmsModFault fault;
   uint8_t render_ram[SMS_RAM_SIZE];
   uint8_t render_ram_valid;
-  uint32_t rom_reads, rom_read_bytes; /* ADR 0356: z80.rom reads of the current callback */
+  uint32_t rom_reads, rom_read_bytes; /* ADR 0357: z80.rom reads of the current callback */
   uint8_t view_vram[SMS_VDP_VRAM_SIZE], view_cram[SMS_VDP_CRAM_SIZE], view_registers[SMS_VDP_REGISTERS];
   SegaSmsVdpView view;
   SmsModPresentation staged_presentation, presentation; /* `presentation`: the committed output of the last successful render */
@@ -132,7 +132,7 @@ typedef struct SmsModScheduler {
   uint32_t audio_count;
   uint32_t audio_observed[SMS_MOD_AUDIO_ENTRIES_MAX]; /* `render`: the value each event row's location held after frame-end (copied only when audio.event.read is granted) */
   uint8_t audio_observed_valid;
-  /* ---- SEG-147-T013 (ADR 0355): authored widescreen ---- */
+  /* ---- SEG-147-T013 (ADR 0356): authored widescreen ---- */
   SegaSmsWidescreenApi widescreen_api;
   SmsRasterJournal *journal;            /* the renderer's exact-frame journal (NULL = none: the frame view is never offered) */
   SegaSmsFrameView frame_view;

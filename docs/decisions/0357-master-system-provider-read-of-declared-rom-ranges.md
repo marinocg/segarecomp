@@ -1,7 +1,7 @@
-# ADR 0356: Master System provider read of declared ROM ranges (`z80.rom`)
+# ADR 0357: Master System provider read of declared ROM ranges (`z80.rom`)
 
-- Status: accepted (SEG-147-T013). The Master System counterpart of [ADR 0321](0321-provider-read-of-declared-rom-ranges.md) (Genesis `m68k.rom`), for the authored widescreen of [ADR 0355](0355-master-system-authored-widescreen.md).
-- Scope: ABI 2 minor 7 (the minor ADR 0355 introduces; no separate bump). One appended enum value (`SEGA_SMS_SPACE_Z80_ROM`), one catalogue row (`memory.read.z80.rom`, id 7 like every memory read). No write access, no live-phase read, no Luau binding, no game-specific product code.
+- Status: accepted (SEG-147-T013). The Master System counterpart of [ADR 0321](0321-provider-read-of-declared-rom-ranges.md) (Genesis `m68k.rom`), for the authored widescreen of [ADR 0356](0356-master-system-authored-widescreen.md).
+- Scope: ABI 2 minor 7 (the shared unreleased minor of ADR 0355 and ADR 0356; no separate bump). One appended enum value (`SEGA_SMS_SPACE_Z80_ROM`), one catalogue row (`memory.read.z80.rom`, id 7 like every memory read). No write access, no live-phase read, no Luau binding, no game-specific product code.
 
 ## Context
 
