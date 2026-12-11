@@ -53,6 +53,13 @@
      "sha256": "6a1a49dc3b9ccdacda5456a7b714e585d9f5c9d4b1555a1756ff2a840a57e006",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    },
+    {
+     "revision": 2,
+     "tier": "stable-additive",
+     "sha256": "5de0253413587ec40859b5172969dfc8db5c9d1ff2519dfb40a68b644cd67dc3",
+     "change": "additive",
+     "note": "SEG-153-T085 (ADR 0355): ABI minor 7 appends SegaGenesisFeatures::asset (the package's own data assets) and ::rumble (output.rumble), with minor-gated placeholders; SEGA_MOD_CAP_OUTPUT_RUMBLE = 17."
     }
    ]
   },
@@ -118,6 +125,13 @@
      "sha256": "e13359a77e4dce696ec241277d95e10bed6c9e84bc899e04ea2878bc8fe15ed8",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    },
+    {
+     "revision": 2,
+     "tier": "beta",
+     "sha256": "36723321b3691565dbe933dde04bb60391c211fda92a4677b9e0d6e3c42027e2",
+     "change": "additive",
+     "note": "SEG-153-T085 (ADR 0355): output.rumble (id 17), Genesis experimental: presentation-only gamepad rumble requests."
     }
    ]
   },
