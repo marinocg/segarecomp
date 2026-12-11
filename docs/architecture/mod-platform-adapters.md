@@ -61,14 +61,14 @@ Bank-aware resolution: a mod never decodes the mapper at runtime. Packages targe
 | Space | Owner | Phases | R/W/H | Endian / width | Rule |
 |---|---|---|---|---|---|
 | `main.work_ram` (64 KiB, repeats through `$E00000-$FFFFFF`) | main M68K | as Genesis `m68k.work_ram` | R yes; W yes if `memory.write.main.work_ram`; H main-M68K sites only | big-endian; 8/16/32 | the only mod-writable Sega CD space |
-| `main.word_ram` (2M mode `$200000-$23FFFF`; 1M mode `$200000-$21FFFF` bank) | current owner (`RET`/`DMNA`, section 6) | read only while main is the owner at that phase boundary | R conditional; W no | big-endian | non-owner access completes nowhere (open bus / ignored): a mod access when not owner is a **diagnosed denial**, not a stall |
+| `main.word_ram` (2M mode `$200000-$23FFFF`; 1M mode `$200000-$21FFFF` bank) | current owner (`RET`/`DMNA`, section 6) | read only while main is the owner at that phase boundary; in `render` (with `frame.word_ram`, native only) from a copy of the declared ranges taken at the onset | R conditional; W no | big-endian | non-owner access completes nowhere (open bus / ignored): a mod access when not owner is a **diagnosed denial**, not a stall; a `render` read of a byte main did not own when the copy was taken is `E_NOT_OWNER` without a fault (ADR [0358](../decisions/0358-sega-cd-authored-widescreen-through-the-genesis-presentation-producer.md)) |
 | `sub.prg_ram` (512 KiB; 128 KiB main window) | sub M68K, main via bank window | read-only when the main window is open | R conditional; W no; H sub sites unsupported until SEG-148-T013 | big-endian | write protect and window gating per contract section 3/4 |
 | `sub.word_ram` | current owner | not accessible | no | - | owner rules as `main.word_ram` |
 | `sub.backup_ram` (8 KiB, odd byte lane) | sub | none | no | byte | persistent saves |
 | `gate.comm` (34 bytes: the two flags `$A1200E-$A1200F`, command words `$A12010-$A1201F`, status words `$A12020-$A1202F`) | Gate Array | frame phases | R yes; W no | big-endian | read only (amended by ADR [0329](../decisions/0329-sega-cd-runtime-mods.md)) |
 | `pcm.ram`, CD subsystem registers, every other Gate Array register | devices | none | no | - | not a mod surface; CD-DA/PCM governed by the audio contract |
 | `z80.ram` | main-side Z80 | none | no (unsupported, ADR 0329) | byte | not accessible until a rule for conflicting Z80 access is established |
-| `vdp.*` | VDP | `render` read-only | R copy | - | as Genesis |
+| `vdp.*` | VDP | `render` read-only | R copy | - | as Genesis (native providers: the shared Genesis presentation adapter; a presented frame is VRAM-journaled on the Sega CD timeline, ADR 0358) |
 | `disc` | image | build time | build-time edits only (layout-preserving) | sector-based | [sega-cd-mod-sources.md](sega-cd-mod-sources.md) |
 
 Module and overlay state: Sega CD code is disc-loaded (contract section 15). A hook or edit site is resolved **by verified symbol or site per source identity** at build time; the

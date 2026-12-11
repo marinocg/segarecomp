@@ -2729,7 +2729,7 @@ target_include_directories(mod_render_parity_tests PRIVATE ${PROJECT_SOURCE_DIR}
 target_link_libraries(mod_render_parity_tests PRIVATE segarecomp::luau_host segarecomp::runtime_genesis_mod segarecomp::runtime_sega_cd_mod segarecomp::runtime_genesis_vsprite segarecomp::viewer_core
   segarecomp::runtime_genesis)
 target_compile_features(mod_render_parity_tests PRIVATE cxx_std_20)
-foreach(_ws_case sega_cd ordinary capability minor6 vanilla)
+foreach(_ws_case sega_cd ordinary capability minor6 vanilla journal bound word_ram)
   add_test(NAME mod_render_parity_${_ws_case}_tests COMMAND mod_render_parity_tests ${_ws_case})
   set_tests_properties(mod_render_parity_${_ws_case}_tests PROPERTIES TIMEOUT 300)
   set_property(TEST mod_render_parity_${_ws_case}_tests APPEND PROPERTY LABELS full fast)

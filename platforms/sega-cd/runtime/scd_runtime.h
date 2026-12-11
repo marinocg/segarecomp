@@ -923,6 +923,13 @@ struct GenesisFrameExtension;
 int scd_vdp_present_set_extension(ScdMachine *m, struct GenesisFrameExtension *extension);
 /* SEG-148-T015: the attached presentation-only target (NULL = none). */
 struct GenesisFrameExtension *scd_vdp_present_extension(const ScdMachine *m);
+/* SEG-148-T015 (ADR 0358): the active-display VRAM journal of the presented frames, kept only while presenting to a target carrying a mod's compatibility table (GenesisFrameExtension::compat): every VRAM
+ * byte written between the frame's line 0 and its onset, attributed to the scan line of its effect on the Sega CD timeline. The native frame never uses it; the extension and the exact-frame view do.
+ * `scd_vdp_present_journal`: 1 when the frame presented last had a journal (then *bytes = its active-display VRAM byte writes), 0 when it had none (not journaled, overflow, the first frame after a restore).
+ * `scd_vdp_present_frame_start_vram`: the journal's frame-start VRAM (the `vram` a journaled frame hands to its provider). `scd_vdp_present_journal_overflows`: frames whose journal overflowed. */
+int scd_vdp_present_journal(const ScdMachine *m, uint32_t *bytes);
+const uint8_t *scd_vdp_present_frame_start_vram(const ScdMachine *m);
+uint64_t scd_vdp_present_journal_overflows(const ScdMachine *m);
 void scd_vdp_present_counts(const ScdMachine *m, uint64_t *rendered, uint64_t *skipped, uint64_t *rejected);
 /* SEG-132 (ADR 0279): the snapshot's view of the main-side Genesis device host (scd_vdp.c owns the type). `scd_vdp_host_access` hands out the live device host (a GenesisRuntime), the
  * frame-in-progress raster samples and the line-0 VRAM copy as raw memory (the snapshot codec stages copies and commits with memcpy: no pointer inside them is ever changed) and copies

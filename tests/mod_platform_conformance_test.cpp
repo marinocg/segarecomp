@@ -87,7 +87,7 @@ std::vector<Row> make_rows() {
     r.platform = "sega-cd";
     for (const char *s : kScenarios) r.expect[s] = "pass";
     for (const char *c : {"host.log", "frame.work_ram", "memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm", "memory.write.main.work_ram", "input.read",
-                          "input.intercept", "state.mod", "audio.command.send", "audio.event.read", "overlay.rgba", "scenery.words", "frame.vdp"})   // SEG-148-T015: the shared Genesis VDP presentation (native providers)
+                          "input.intercept", "state.mod", "audio.command.send", "audio.event.read", "overlay.rgba", "scenery.words", "frame.vdp", "frame.word_ram"})   // SEG-148-T015: the shared Genesis VDP presentation (native providers; frame.word_ram ADR 0358)
       r.declared_capabilities[c] = "experimental";
     rows.push_back(r);
   }

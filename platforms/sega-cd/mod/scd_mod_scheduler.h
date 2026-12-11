@@ -14,7 +14,8 @@
  * Without a scheduler attached (ScdMachine::frame_hooks == NULL) the machine is exactly what it was.
  *
  * SEG-148-T015: a provider granted overlay.rgba / scenery.words / frame.vdp draws through the shared Genesis VDP presentation adapter (the config's render API); an exact-frame provider (it REQUIRES frame.vdp) has its
- * render callback run at the presentation seam of the onset instead of the onset's render phase.
+ * render callback run at the presentation seam of the onset instead of the onset's render phase. A provider granted frame.word_ram reads its declared main Word RAM ranges in `render` from a host copy taken
+ * at the same point as the work-RAM render copy (after the onset's frame-end), and only the bytes the main processor owned then (ADR 0358).
  *
  * Strict C11, no allocation outside state restore, no wall clock, no host RNG. One scheduler per process (the ABI 2 service functions carry no context pointer). One mod: Sega CD mod sets are
  * SEG-141-T008.
@@ -39,6 +40,8 @@ extern "C" {
 #define SCD_MOD_RANGES_MAX 16U
 #define SCD_MOD_ACCESS_READ 1U
 #define SCD_MOD_ACCESS_WRITE 2U
+/* SEG-148-T015 (ADR 0358): the most main Word RAM a provider granted frame.word_ram may declare for reading (the sum of its main.word_ram read ranges): a level's live data, never a whole bank. */
+#define SCD_MOD_WORD_SNAPSHOT_MAX 65536U
 
 /* SEG-145-T013 (ADR 0331): the declared audio interface of this mod, one flat row per (mapping, value). `space` is explicit and must be the writable work RAM (main.work_ram): the resolver serves no other space. */
 #define SCD_MOD_AUDIO_ENTRIES_MAX 128U
@@ -87,13 +90,15 @@ typedef struct ScdModConfig {
 } ScdModConfig;
 
 /* SEG-148-T015: the completed frame handed to an exact-frame provider (one that REQUIRES frame.vdp) at the presentation seam. Every pointer is read during the call only and is COPIED into scheduler-owned
- * buffers. `work_ram` is the main work RAM copied after this onset's frame-end (NULL = none or frame.work_ram not granted); `vram` is the VDP's VRAM at the onset (there is no VRAM journal). */
+ * buffers. `work_ram` is the main work RAM copied after this onset's frame-end (NULL = none or frame.work_ram not granted); `vram` is the VRAM when the frame's line 0 began when `flags` carries
+ * SEGA_GEN_FRAME_VRAM_FRAME_START (a journaled frame), otherwise the VDP's VRAM at the onset. */
 typedef struct ScdModExactFrame {
   const uint8_t *work_ram;
   const uint8_t *vram;
   const SegaGenesisFrameLine *lines;
   uint32_t line_count;
   uint32_t width, height, side, requested;
+  uint32_t flags; /* SEGA_GEN_FRAME_VRAM_FRAME_START or 0 */
 } ScdModExactFrame;
 
 typedef struct ScdModFault {
@@ -148,6 +153,15 @@ typedef struct ScdModScheduler {
   SegaGenesisFrameView view;
   uint8_t view_vram[GENESIS_VDP_VRAM_BYTES];
   SegaGenesisFrameLine view_lines[SEGA_GEN_FRAME_MAX_LINES];
+  /* ---- the frame-coherent Word RAM copy of `render` (SEG-148-T015, ADR 0358; frame.word_ram; fixed buffer, no per-frame allocation) ----
+   * Taken at every onset right after frame-end (the point of the work-RAM render copy): each declared main.word_ram read range i is copied to word_snap[word_snap_base[i]...], ONLY the bytes the main processor
+   * owned at that boundary (word_snap_mode keeps the Word RAM mode of that instant: the ownership rule of every later read). Bound to frame `word_snap_frame`; never saved; a restore drops it. */
+  uint8_t word_snap[SCD_MOD_WORD_SNAPSHOT_MAX];
+  uint32_t word_snap_base[SCD_MOD_RANGES_MAX];
+  uint32_t word_snap_mode;
+  uint64_t word_snap_frame;
+  uint8_t word_snap_valid;
+  uint64_t word_snaps, word_snaps_unowned; /* copies taken; of those, copies in which some declared byte was not main's (diagnostics) */
 } ScdModScheduler;
 
 /* The capabilities this scheduler can grant (bitset by catalogue id). */

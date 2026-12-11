@@ -72,6 +72,9 @@ struct Presented {
   const GenesisVirtualSpriteSet *set = nullptr;    // SEG-140-T010: the native route's committed set (owned by the adapter, valid until the next render callback)
   int fallback_x = 0, fallback_y = 0;
   bool fixed = false, have = false, have_sprites = false, have_set = false, scenery = false, left_ok = false;
+  // SEG-148-T015 (view_bound): the components bound to the view the callback declared, and whether a cell of the served scenery went unanswered during production (the view is then withdrawn after all)
+  std::uint32_t bound = 0;
+  bool scenery_failed = false;
 };
 
 using SceneryWindow = scenery::Window;
@@ -101,6 +104,8 @@ struct State {
   // ADR 0315: the frame-bound asymmetric placement. `margin` is the per-side margin the provider saw when it chose `left_px`; -1 = none declared.
   std::int64_t staged_left_px = -1, visible_left_px = -1;
   std::uint32_t staged_left_margin = 0, visible_left_margin = 0;
+  // SEG-148-T015 (ABI minor 7, view_bound): HUD / SPRITES components laid out for the callback's declared view, committed with it; withdrawn whenever the host withdraws that view for the frame.
+  std::uint32_t staged_bound = 0, visible_bound = 0;
   Presented p;
 };
 
@@ -286,6 +291,14 @@ inline int api_view_left(std::uint32_t left_px, std::uint32_t margin_px) {
   state().staged_left_margin = margin_px;   // the margin the provider computed for, not the one the host happens to show at the call
   return SEGA_MOD_OK;
 }
+// SEG-148-T015 (ABI minor 7, ADR 0358): the HUD and/or virtual sprites of this callback were laid out for its declared view (placement and/or scenery); see prepare() for the withdrawal.
+inline int api_view_bound(std::uint32_t components) {
+  if (!in_render()) return refused_phase();
+  const std::uint32_t known = SEGA_GEN_COMPONENT_HUD | SEGA_GEN_COMPONENT_SPRITES;
+  if (components == 0U || (components & ~known) != 0U) { fault("range"); return SEGA_MOD_E_RANGE; }
+  state().staged_bound |= components;
+  return SEGA_MOD_OK;
+}
 
 // SEG-152-T004 (ADR 0320 decision 5): the typed helper table re-exports the host's existing functions; there is no second VDP interpretation here.
 inline const SegaGenesisVdpHelpers *vdp_helpers() {
@@ -309,7 +322,8 @@ static_assert(sizeof(SegaGenesisFrameLine) == sizeof(GenesisCompatLine) && offse
 
 inline const SegaGenesisRenderApi *render_api() {
   static const SegaGenesisRenderApi table = {sizeof(SegaGenesisRenderApi), api_overlay_layer, api_overlay_target, api_overlay_rect, api_overlay_text, api_scene, api_virtual_sprites, api_scenery_window, api_view_margin, api_view_left,
-                                             {nullptr, nullptr, nullptr, nullptr}, api_overlay_bitmap, api_overlay_layer_bitmap, api_overlay_layer_clip, api_overlay_fallback, api_decline, api_scenery_generic_rows, api_scenery_row_origin};
+                                             {nullptr, nullptr, nullptr, nullptr}, api_overlay_bitmap, api_overlay_layer_bitmap, api_overlay_layer_clip, api_overlay_fallback, api_decline, api_scenery_generic_rows, api_scenery_row_origin,
+                                             api_view_bound};
   return &table;
 }
 
@@ -323,6 +337,7 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
     for (auto &plane_windows : g.visible_scenery) for (SceneryWindow &w : plane_windows) w = SceneryWindow{};   // nothing of an earlier frame survives the start of a render callback
     for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_row_mask[plane] = scenery::RowMask{}; g.visible_row_mask[plane] = scenery::RowMask{}; g.staged_row_origin[plane] = scenery::RowOrigin{}; g.visible_row_origin[plane] = scenery::RowOrigin{}; g.staged_row_origin_submitted[plane] = false; g.staged_row_mask_submitted[plane] = false; }
     g.staged_left_px = g.visible_left_px = -1;
+    g.staged_bound = g.visible_bound = 0U;
   }
   g.phase_entry(provider_state, host);
   if (render && g.bind.callback_ok()) {
@@ -339,9 +354,11 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
     g.visible_scenery_frame = host->frame;
     g.visible_left_px = g.staged_left_px;
     g.visible_left_margin = g.staged_left_margin;
+    g.visible_bound = g.staged_bound;
   }
   if (render) {
     g.staged_left_px = -1;
+    g.staged_bound = 0U;
     g.staged = luau::Output{}; g.have_staged_set = false;
     for (auto &plane_windows : g.staged_scenery) for (SceneryWindow &w : plane_windows) w = SceneryWindow{};
     for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_row_mask[plane] = scenery::RowMask{}; g.staged_row_mask_submitted[plane] = false; g.staged_row_origin[plane] = scenery::RowOrigin{}; g.staged_row_origin_submitted[plane] = false; }
@@ -359,6 +376,8 @@ inline void prepare(void *, const GenesisCompatFrame *frame, GenesisCompatDecisi
   p.have_set = false;
   p.scenery = false;
   p.left_ok = false;
+  p.bound = 0U;
+  p.scenery_failed = false;
   g.exact_served = false;
   if ((frame->requested & (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY)) == 0) return;
   if (g.bind.usable == nullptr || !g.bind.usable()) {   // a faulted mod presents nothing; the guest and the picture go on
@@ -408,15 +427,23 @@ inline void prepare(void *, const GenesisCompatFrame *frame, GenesisCompatDecisi
   if (!current) declined = 0U;   // a refusal belongs to the frame of the callback that made it: the same epoch guard as the windows and the placement (a skipped callback, restore, rewind or any discontinuity drops it)
   // SEG-152-T006: components the provider refused for this frame (never a fault): their output is discarded, the generic path serves them
   if ((declined & GENESIS_COMPAT_SCENERY) != 0U) { p.scenery = false; accepted &= ~static_cast<unsigned>(GENESIS_COMPAT_SCENERY); }
+  // SEG-148-T015 (view_bound, ADR 0358): components the callback bound to its declared view go with that view. The view is withdrawn for this frame when the callback is not the frame's own, when its
+  // placement is not served (another margin, out of range, Original, a wholly declined frame), or when it submitted scenery (windows or generic rows) that is not served. A failed cell during production
+  // withdraws it too (hud(), which the producer calls after every scenery_word). Unbound components are untouched.
+  const bool had_scenery = g.visible_scenery[0][0].present || g.visible_scenery[1][0].present || g.visible_row_mask[0].any || g.visible_row_mask[1].any;
+  const bool view_withdrawn = !current || (g.visible_left_px >= 0 && (!p.left_ok || declined == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_SPRITES))) || (had_scenery && !p.scenery);
+  const std::uint32_t withdrawn = view_withdrawn ? g.visible_bound : 0U;   // only the native route can bind (a script route never calls api_view_bound: visible_bound stays 0)
+  p.bound = view_withdrawn ? 0U : g.visible_bound;                         // still bound to a view that is served so far: withdrawn by hud() if a scenery cell fails during production
+  p.scenery_failed = false;
   if ((frame->requested & GENESIS_COMPAT_HUD) != 0U) {
     const RenderView &view = view_now;
     static const std::vector<luau::OverlayOp> no_ops;
-    const bool hud_declined = (declined & GENESIS_COMPAT_HUD) != 0U;   // a declined HUD presents no overlay or layer; the virtual sprites are the SPRITES component's and are declined separately
+    const bool hud_declined = ((declined | withdrawn) & GENESIS_COMPAT_HUD) != 0U;   // a declined HUD presents no overlay or layer; the virtual sprites are the SPRITES component's and are declined separately
     const std::vector<luau::OverlayOp> &ops = hud_declined ? no_ops : *view.ops;
-    p.have_sprites = view.sprites->total > 0 && (declined & GENESIS_COMPAT_SPRITES) == 0U;
+    p.have_sprites = view.sprites->total > 0 && ((declined | withdrawn) & GENESIS_COMPAT_SPRITES) == 0U;
     if (p.have_sprites) p.sprites = *view.sprites;
     p.set = view.set;
-    p.have_set = view.set != nullptr && view.set->count > 0 && (declined & GENESIS_COMPAT_SPRITES) == 0U;
+    p.have_set = view.set != nullptr && view.set->count > 0 && ((declined | withdrawn) & GENESIS_COMPAT_SPRITES) == 0U;
     if (p.have_set && frame->work_ram != nullptr) {   // W04 gap B (a provider without frame.work_ram has no snapshot: the compositor then rejects game art as UNVERIFIED_STATE, as before): a set naming the game's own art must belong to THIS frame's epoch; otherwise the whole set is dropped (a stale submission, a restore, a rewind or a skipped callback never draws game art)
       bool verified = false;
       for (std::uint32_t i = 0; i < view.set->count && i < GENESIS_VSPRITE_MAX; ++i) verified = verified || view.set->sprites[i].provenance == GENESIS_VSPRITE_GAME_STATE_VERIFIED;
@@ -448,11 +475,15 @@ inline void prepare(void *, const GenesisCompatFrame *frame, GenesisCompatDecisi
 inline int scenery_word(void *, unsigned plane, unsigned row, int x, int hscroll, int vscroll, uint16_t *word) {
   State &g = state();
   if (!g.p.scenery || plane > 1U || word == nullptr) return 0;
-  return scenery::answer(g.visible_row_mask[plane], g.visible_scenery[plane], static_cast<int>(row), x, hscroll, vscroll, word, GENESIS_COMPAT_WORD_VDP_START, GENESIS_COMPAT_WORD_GENERIC, &g.visible_row_origin[plane]);   // SEG-152-T017: the per-row origin delta; SEG-152-T007: a marked screen row is the VDP's own word as a provider word (honoured only on this adapter's trusted attach); ADR 0314: a plane without a window is left to the generic extension
+  const int answer = scenery::answer(g.visible_row_mask[plane], g.visible_scenery[plane], static_cast<int>(row), x, hscroll, vscroll, word, GENESIS_COMPAT_WORD_VDP_START, GENESIS_COMPAT_WORD_GENERIC, &g.visible_row_origin[plane]);
+  if (answer == 0) g.p.scenery_failed = true;   // SEG-148-T015: an unanswered cell withdraws the frame's authored scenery claim, and with it the components bound to the view (hud())
+  return answer;   // SEG-152-T017: the per-row origin delta; SEG-152-T007: a marked screen row is the VDP's own word as a provider word (honoured only on this adapter's trusted attach); ADR 0314: a plane without a window is left to the generic extension
 }
 inline int hud(void *, GenesisCompatOverlay *out) {
   Presented &p = state().p;
-  const int hud_drawn = luau::pack_hud(p.have, p.fixed, p.image, p.layers, out, p.fallback_x, p.fallback_y);
+  const std::uint32_t withdrawn = p.scenery_failed ? p.bound : 0U;   // SEG-148-T015 (view_bound): the scenery the view was built for failed during production
+  const int hud_drawn = (withdrawn & GENESIS_COMPAT_HUD) == 0U ? luau::pack_hud(p.have, p.fixed, p.image, p.layers, out, p.fallback_x, p.fallback_y) : 0;
+  if ((withdrawn & GENESIS_COMPAT_SPRITES) != 0U) return hud_drawn != 0 ? 1 : 0;
   bool sprites = p.have_sprites && luau::pack_sprites(p.sprites, out->vsprites);
   if (p.have_set && out->vsprites != nullptr) {   // the native route's set is already the shared transport: copied as submitted
     std::memcpy(out->vsprites, p.set, sizeof *out->vsprites);

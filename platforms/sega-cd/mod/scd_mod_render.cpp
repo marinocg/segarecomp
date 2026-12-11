@@ -34,6 +34,8 @@ int bind_present(const ra::ExactFrame &f) {
   ef.lines = f.lines;
   ef.line_count = f.line_count;
   ef.width = f.width; ef.height = f.height; ef.side = f.side; ef.requested = f.requested;
+  // a journaled frame hands out the journal's frame-start VRAM (the producer's frame->vram), any other the onset's VRAM: never claimed as frame-start
+  ef.flags = f.vram != nullptr && f.vram == scd_vdp_present_frame_start_vram(g_scheduler->machine) ? SEGA_GEN_FRAME_VRAM_FRAME_START : 0U;
   return scd_mod_scheduler_present(g_scheduler, &ef);
 }
 // The ordinary render callback of guest frame N runs at the onset that ends frame N, before that onset's presentation; the frame presented there is onset N + 1 (ScdMachine::vdp_frames once the onset was
@@ -54,6 +56,8 @@ constexpr std::size_t kRecordedFramesMax = 256U;
 struct Recorded {
   std::uint64_t onset = 0;
   GenesisExtensionResult result{};
+  bool journal = false;              // SEG-148-T015: the frame had a VRAM journal
+  std::uint32_t journal_bytes = 0;   // its active-display VRAM byte writes
 };
 struct Headless {
   bool attached = false;
@@ -194,6 +198,7 @@ void scd_mod_render_headless_collect(ScdMachine *machine) {
   Recorded rec;
   rec.onset = onset;
   rec.result = r;
+  rec.journal = scd_vdp_present_journal(machine, &rec.journal_bytes) != 0;
   const bool produced = r.sequence == onset && (r.status == GENESIS_EXT_AVAILABLE || r.status == GENESIS_EXT_PARTIAL);
   if (!produced) rec.result.status = r.sequence == onset ? r.status : static_cast<std::uint8_t>(GENESIS_EXT_NONE);
   if (h->frames.size() < kRecordedFramesMax) h->frames.push_back(rec);
@@ -208,17 +213,24 @@ void scd_mod_render_headless_collect(ScdMachine *machine) {
 void scd_mod_render_summary(FILE *out) {
   const Headless *h = g_headless;
   if (h == nullptr) return;
-  std::fprintf(out, ",\"present\":{\"margin\":%u,\"exact_calls\":%llu,\"frames\":[", static_cast<unsigned>(h->margin), static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->exact_calls : 0U));
+  // SEG-148-T015: the VRAM journal per frame ("active_vram_writes": active-display VRAM byte writes, null when the frame had no journal), the overflows, and the Word RAM copies of frame.word_ram
+  unsigned long long active_total = 0U;
+  for (const Recorded &f : h->frames) active_total += f.journal ? f.journal_bytes : 0U;
+  std::fprintf(out, ",\"present\":{\"margin\":%u,\"exact_calls\":%llu,\"active_vram_writes_total\":%llu,\"journal_overflows\":%llu,\"word_ram_snapshots\":%llu,\"word_ram_snapshots_unowned\":%llu,\"frames\":[",
+               static_cast<unsigned>(h->margin), static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->exact_calls : 0U), active_total,
+               static_cast<unsigned long long>(g_scheduler != nullptr && g_scheduler->machine != nullptr ? scd_vdp_present_journal_overflows(g_scheduler->machine) : 0U),
+               static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->word_snaps : 0U), static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->word_snaps_unowned : 0U));
   for (std::size_t i = 0; i < h->frames.size(); ++i) {
     const GenesisExtensionResult &r = h->frames[i].result;
     char scene[GENESIS_COMPAT_SCENE_MAX + 1] = {};
     std::memcpy(scene, r.scene, GENESIS_COMPAT_SCENE_MAX);   // a validated token ([a-z0-9_-]) or empty
     std::fprintf(out, "%s{\"onset\":%llu,\"status\":%u,\"reason\":%u,\"flags\":%u,\"side\":%u,\"width\":%u,\"height\":%u,\"shift\":%d,\"compat_accepted\":%u,\"compat_reason\":%u,\"authored\":%u,\"scene\":\"%s\","
-                      "\"overlay\":[%u,%u],\"layers\":%u,\"vsprite\":{\"status\":%u,\"reason\":%u,\"commands\":%u,\"authored\":%u,\"verified\":%u}}",
+                      "\"overlay\":[%u,%u],\"layers\":%u,\"vsprite\":{\"status\":%u,\"reason\":%u,\"commands\":%u,\"authored\":%u,\"verified\":%u},\"authored_rows\":%u,\"active_vram_writes\":%s}",
                  i != 0U ? "," : "", static_cast<unsigned long long>(h->frames[i].onset), static_cast<unsigned>(r.status), static_cast<unsigned>(r.reason), static_cast<unsigned>(r.flags), static_cast<unsigned>(r.side),
                  static_cast<unsigned>(r.native_w), static_cast<unsigned>(r.native_h), static_cast<int>(r.shift), static_cast<unsigned>(r.compat_accepted), static_cast<unsigned>(r.compat_reason),
                  static_cast<unsigned>(r.authored), scene, static_cast<unsigned>(r.overlay_w), static_cast<unsigned>(r.overlay_h), static_cast<unsigned>(r.layer_count), static_cast<unsigned>(r.vsprite.status),
-                 static_cast<unsigned>(r.vsprite.reason), static_cast<unsigned>(r.vsprite.commands), static_cast<unsigned>(r.vsprite.pixels_authored), static_cast<unsigned>(r.vsprite.pixels_verified));
+                 static_cast<unsigned>(r.vsprite.reason), static_cast<unsigned>(r.vsprite.commands), static_cast<unsigned>(r.vsprite.pixels_authored), static_cast<unsigned>(r.vsprite.pixels_verified),
+                 static_cast<unsigned>(r.authored_row_count), h->frames[i].journal ? std::to_string(h->frames[i].journal_bytes).c_str() : "null");
   }
   std::fputs("]}", out);
 }

@@ -159,8 +159,8 @@ const std::vector<std::string> kScdScheduled = {"host.log", "frame.work_ram", "m
                                                 "memory.write.main.work_ram", "input.read", "input.intercept", "state.mod", "audio.command.send",
                                                 "audio.event.read"};
 // SEG-148-T015: a NATIVE Sega CD provider also draws through the shared Genesis VDP presentation adapter (the Sega CD video is the Genesis VDP). frame.vdp stays required-only (the package layer refuses an
-// optional declaration). A Luau script has no Sega CD presentation binding yet: these stay refused for it.
-const std::vector<std::string> kScdNativePresentation = {"overlay.rgba", "scenery.words", "frame.vdp"};
+// optional declaration). A Luau script has no Sega CD presentation binding yet: these stay refused for it. frame.word_ram (ADR 0358): the render-phase Word RAM copy, native providers only as well.
+const std::vector<std::string> kScdNativePresentation = {"overlay.rgba", "scenery.words", "frame.vdp", "frame.word_ram"};
 std::vector<std::string> scd_served(const mod::Manifest &m) {
   std::vector<std::string> served = kScdScheduled;
   if (std::any_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return p.kind == "native-c11"; })) served.insert(served.end(), kScdNativePresentation.begin(), kScdNativePresentation.end());
@@ -194,6 +194,14 @@ std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package)
       if (std::none_of(m.memory.begin(), m.memory.end(), [&](const mod::MemoryRange &r) { return r.space == space && (write ? r.access != "read" : r.access != "write"); }))
         return mod::Rejection{"E_RANGE_DECLARATION", "the package declares a memory capability but no memory range with that access: " + c};
     }
+  // SEG-148-T015 (ADR 0358): frame.word_ram copies the declared main.word_ram read ranges at every onset: at least one, at most 65536 bytes in all (the scheduler refuses the same at attach)
+  const std::vector<std::string> granted = restricted_config(m, served).capabilities;
+  if (std::find(granted.begin(), granted.end(), "frame.word_ram") != granted.end()) {
+    std::uint64_t total = 0;
+    for (const mod::MemoryRange &r : m.memory)
+      if (r.space == "main.word_ram" && r.access != "write") total += r.length;
+    if (total == 0U || total > 65536U) return mod::Rejection{"E_WORD_RAM_SNAPSHOT_RANGE", "frame.word_ram needs main.word_ram read ranges of 1 to 65536 bytes in all (declared " + std::to_string(total) + ")"};
+  }
   return std::nullopt;
 }
 

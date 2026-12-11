@@ -92,6 +92,23 @@ rumble: port 1 or 2, strengths 0..65535, 0..2000 ms (0 stops); staged per port (
 not fault, out-of-range arguments are a range fault. The played program drives the player's pad only while the viewer's Rumble setting is on; the request
 never enters guest state, the write witness or a saved state. In a set the members share each port by last writer wins: a stop is forwarded only from the member whose request is the latest (ADR 0355). Both entries need `abi.minor = 7`.
 
+### 3.1b Sega CD presentation, `view_bound` and `frame.word_ram` (minor 7, SEG-148-T015, [ADR 0358](../decisions/0358-sega-cd-authored-widescreen-through-the-genesis-presentation-producer.md))
+
+`SegaCdFeatures` appends `render`, `frame` and `vdp`: the Genesis VDP render API, exact-frame view and helpers (`segarecomp_mod_genesis_vdp.h`, shared by both tables), served by the ONE
+presentation adapter (`platforms/genesis/viewer/mod_render_adapter.hpp`) to native providers only. A frame presented to a mod's target is journaled on the Sega CD timeline (every active-display VRAM
+byte write at the scan line of its effect: data-port FIFO slot, 68K->VDP DMA from any source including Word RAM, fill; VRAM copy is refused by the Sega CD VDP host), so its view carries
+`SEGA_GEN_FRAME_VRAM_FRAME_START` and the producer may claim authored scenery; an overflowing journal, or the first frame after a restore (the restore lands at the barrier that ends that frame's
+active display, and the journal is presentation state no snapshot holds), presents without one (`NO_VRAM_JOURNAL`, nothing authored).
+
+`SegaGenesisRenderApi::view_bound(components)` (both tables; appended after `scenery_row_origin`) is OPT-IN atomic staging: the HUD and/or SPRITES output of the callback is declared as laid out for the
+callback's view (its `view_left` placement and/or its scenery). Whenever the host withdraws that view for the frame (a placement for another margin or out of range, a stale callback, a declined or unserved
+scenery including an unanswered cell, Original) it withdraws the bound components with it. Unbound output keeps the documented independent behaviour, so a provider that never calls it is unchanged.
+
+`frame.word_ram` (id 18): in `render`, `host->read(SEGA_SCD_SPACE_MAIN_WORD_RAM, ...)` reads a copy of the declared ranges taken right after the onset's `frame-end` (the point of the work-RAM render copy);
+bytes the main CPU did not own then (2M: Word RAM not returned to main; 1M: outside main's bank), or a frame without a copy (after a restore, before the next onset), return `SEGA_MOD_E_NOT_OWNER`
+WITHOUT a fault so the provider can decline the frame (`SEGA_GEN_REASON_UNSUPPORTED_SCENE`): graphics-ASIC (stamp) output is never claimed. Without the grant a `render` Word RAM read keeps the space fault.
+No device, ownership, flag, DMA, interrupt or schedule is touched; the copy is a fixed 64 KiB scheduler buffer (no per-frame allocation).
+
 ### 3.2 Declared ROM ranges (SEG-152-T018, ADR 0321)
 
 `memory.read.m68k.rom` (capability id 7, the existing memory-read id; no header, struct, enum or minor change) lets a native provider read bytes of the machine's EFFECTIVE cartridge image through `host->read(SEGA_GEN_SPACE_M68K_ROM, offset, width, &value)`.
@@ -125,6 +142,7 @@ Legality by phase uses the phase names of [mod-execution-phases.md](mod-executio
 | 15 | `audio.host.play` | reserved | O | reserved | unsupported until SEG-145-T009 GO | none |
 | 16 | `present.transform` | `render` | O (palette mapping and picture offset of the presented frame only) | none | S (minor 5, [ADR 0325](../decisions/0325-master-system-mod-lifecycle-state-presentation-and-psg-sound-mods.md)) | `sega.present.color` / `.scroll` |
 | 17 | `output.rumble` | any callback phase | O (gamepad rumble requests, presentation only; minor 7, [ADR 0355](../decisions/0355-native-mod-data-assets-and-gamepad-rumble.md)) | none | G | none |
+| 18 | `frame.word_ram` | `render` | R (copy of the declared `main.word_ram` read ranges taken at the vertical-blank onset, only bytes the main CPU owned then; minor 7, [ADR 0358](../decisions/0358-sega-cd-authored-widescreen-through-the-genesis-presentation-producer.md)) | none; needs `memory.read.main.word_ram` ranges of 1 to 65536 bytes in all (`E_WORD_RAM_SNAPSHOT_RANGE` at build and attach) | C (native providers only) | not bound |
 
 A platform that does not support a capability fails closed ([schema 3](segapatch-schema-3.md) section 6); a capability may be supported at different [support levels](mod-platform-adapters.md) per platform.
 

@@ -75,6 +75,20 @@ typedef struct ScdVdpHost {
   /* SEG-119 (ADR 0262): the viewer's optional presentation-only extension target (frame_extension.h). Host-side only: never serialized, hashed or
    * read by guest semantics. NULL = absent = exactly the unextended behaviour (no extension code runs). */
   GenesisFrameExtension *extension;
+  /* SEG-148-T015 (ADR 0358): the active-display VRAM journal of a presented frame, kept ONLY while presenting to a target with a mod's compatibility table (a Vanilla presentation never opens it). The
+   * Genesis structures and journal function are reused unchanged: `journal` is the device host's `live_raster` while open, so every VRAM byte the host writes (CPU data port, 68K->VDP DMA from any source,
+   * fill) is appended by genesis_raster_journal_vram; this unit then re-attributes the bytes of each access to the scan line of their effect on the Sega CD timeline (the data-port FIFO slot, the DMA / fill
+   * slot model) and drops the effects that land after the onset (vertical blank). Opened at line 0 (journal.frame.vram_start = the VRAM then), closed at the onset. The native frame never uses it
+   * (it keeps rendering from the onset VRAM: unchanged); the extension producer and the exact-frame view do. Host-side only: never serialized or hashed; a restore drops it (that frame presents
+   * without a journal). */
+  GenesisRasterCapture journal;
+  uint64_t journal_line0;      /* tick at which the journaled frame's line 0 began */
+  uint64_t journal_onset;      /* the onset that ends it */
+  uint8_t jw_words, jw_fill, jw_dma; /* the access being routed: data-port words (their effect times below), a fill, a 68K->VDP DMA */
+  uint64_t jw_eff[2];          /* effect of each data-port word, master clocks since the frame origin */
+  uint64_t jw_fill_start, jw_dma_start; /* ticks */
+  uint8_t journal_last_valid;  /* the frame presented last had a journal */
+  uint32_t journal_last_bytes; /* its active-display VRAM byte writes */
 } ScdVdpHost;
 
 #define SCD_HINT_FRAME_LINES GENESIS_NTSC_LINES_PER_FRAME
@@ -142,6 +156,9 @@ void scd_vdp_host_set_fields(ScdMachine *m, const ScdVdpHostFields *fields) {
   h->capture_line_tick = fields->capture_line_tick;
   h->dma_armed = fields->dma_armed;
   h->present_ready = 0U;   /* a completed frame awaiting presentation belongs to the abandoned future */
+  h->journal.frame.has_vram_journal = 0U; /* SEG-148-T015: so does the journal of the frame in progress */
+  h->journal.frame.vram_write_count = 0U;
+  h->host.live_raster = NULL;
 }
 
 void scd_vdp_release(ScdMachine *m) {
@@ -357,7 +374,7 @@ static uint64_t scd_frame_mclk(const ScdMachine *m, uint64_t t) { return (t + SC
 
 /* One data-port word write (GPGX vdp_68k_data_w_m5, restricted writes during the active display): the FIFO entry's read-out slot, and
  * the stall of the processor when all four entries are in use (added to the instruction's `main_extra_ticks`). */
-static void scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const GenesisRuntime *host) {
+static uint64_t scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const GenesisRuntime *host) {
   const uint16_t *r = host->devices.vdp.registers;
   uint64_t cycles = scd_frame_mclk(m, m->now + m->main_extra_ticks);
   const uint64_t line_base = (scd_frame_mclk(m, m->now) / 3420U) * 3420U; /* GPGX mcycles_vdp: the line of the instruction's start */
@@ -365,7 +382,7 @@ static void scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const GenesisR
   const uint32_t code = host->devices.vdp.data_port_transfer_code;
   const uint32_t byte_access = (code & 0x06U) ? 0U : 1U;
   uint32_t slot = 0U;
-  if (cycles < SCD_VDP_BLANK_LINES * 3420U || !(r[1] & 0x40U)) return; /* vertical blank or display disabled: unrestricted */
+  if (cycles < SCD_VDP_BLANK_LINES * 3420U || !(r[1] & 0x40U)) return cycles; /* vertical blank or display disabled: unrestricted */
   if (cycles < h->fifo_cycles[(h->fifo_idx + 3U) & 3U]) {
     if (cycles < h->fifo_cycles[h->fifo_idx]) { /* all four entries in use: the processor waits for the oldest to be processed */
       const uint64_t resume = (((uint64_t)h->fifo_cycles[h->fifo_idx] + 6U) / 7U) * 7U;
@@ -377,6 +394,7 @@ static void scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const GenesisR
   while (cycles >= timing[slot]) slot++;
   h->fifo_cycles[h->fifo_idx] = (uint32_t)(line_base + timing[slot + byte_access]);
   h->fifo_idx = (h->fifo_idx + 1U) & 3U;
+  return line_base + timing[slot + byte_access]; /* SEG-148-T015: the slot at which the word reaches the VDP (the journal's effect time) */
 }
 
 /* GPGX vdp_dma_update for a DMA fill started at tick `start` with `length` bytes: the tick at which the transfer ends. */
@@ -414,7 +432,7 @@ static uint64_t scd_vdp_fill_end(const ScdMachine *m, const GenesisRuntime *host
   return frame_start + (frames * frame_lines * line + cyc) * SCD_MASTER_TICK_TICKS;
 }
 
-static int scd_vdp_access_inner(ScdMachine *m, uint32_t address, uint32_t width, int is_write, uint32_t *value, uint32_t pc) {
+static int scd_vdp_access_core(ScdMachine *m, uint32_t address, uint32_t width, int is_write, uint32_t *value, uint32_t pc) {
   GenesisRuntime *host = scd_host(m);
   GenesisRuntimeStop stop = {0};
   uint32_t routed = is_write ? *value : 0U;
@@ -427,10 +445,15 @@ static int scd_vdp_access_inner(ScdMachine *m, uint32_t address, uint32_t width,
     ScdVdpHost *const h = (ScdVdpHost *)host;
     const int fill = host->devices.vdp.dma.phase == GENESIS_VDP_DMA_BUSY && host->devices.vdp.dma.kind == GENESIS_VDP_DMA_VRAM_FILL;
     uint32_t words = width == 4U ? 2U : 1U;
-    while (words-- != 0U) scd_vdp_fifo_word_write(m, h, host);
+    while (words-- != 0U) {
+      const uint64_t effect = scd_vdp_fifo_word_write(m, h, host);
+      if (h->jw_words < 2U) h->jw_eff[h->jw_words++] = effect;
+    }
     if (fill) {
       fill_length = (host->devices.vdp.registers[19] & 0xFFU) | ((host->devices.vdp.registers[20] & 0xFFU) << 8);
       if (fill_length == 0U) fill_length = 0x10000U;
+      h->jw_fill = 1U;
+      h->jw_fill_start = m->now + m->main_extra_ticks; /* scd_vdp_fill_end's start */
     }
   }
   if (m->bios != NULL) {
@@ -449,6 +472,10 @@ static int scd_vdp_access_inner(ScdMachine *m, uint32_t address, uint32_t width,
       if (second != UINT32_MAX) {
         uint32_t lag = 0U;
         if (scd_vdp_dma_prepare(m, host, (uint16_t)first, (uint16_t)second, pc, &lag) != 0) return 1;
+        if (((ScdVdpHost *)host)->dma_armed) { /* SEG-148-T015: the journal spreads the transfer's words by the slot model from here */
+          ((ScdVdpHost *)host)->jw_dma = 1U;
+          ((ScdVdpHost *)host)->jw_dma_start = m->now;
+        }
         if (lag != 0U) { /* the destination advances past the skipped first word (the command's address, rewritten) */
           const uint32_t addr = ((first & 0x3FFFU) | ((second & 3U) << 14)), moved = (addr + host->devices.vdp.registers[15]) & 0xFFFFU;
           const uint32_t nfirst = (first & 0xC000U) | (moved & 0x3FFFU), nsecond = (second & ~3U) | ((moved >> 14) & 3U);
@@ -502,6 +529,97 @@ static int scd_vdp_access_inner(ScdMachine *m, uint32_t address, uint32_t width,
   scd_vdp_dma_registers_done(host);
   if (m->bios != NULL && !is_write) scd_log(m, 0x42U, address, routed); /* the observed value is part of the device history */
   return 0;
+}
+
+/* ---- SEG-148-T015 (ADR 0358): the presentation's VRAM journal ------------------------------------------------------------------ */
+
+#define SCD_JOURNAL_DROP 0xFFU /* an effect after the onset: vertical blank, not journaled */
+
+/* The display line during which an effect at `mclk` master clocks after the frame origin (the previous onset) occurs, or SCD_JOURNAL_DROP when it is at or after the onset that ends the frame. */
+static uint8_t scd_journal_line(const ScdVdpHost *h, uint64_t mclk) {
+  const uint64_t tick = h->journal_onset - SCD_FRAME_TICKS + mclk * SCD_MASTER_TICK_TICKS;
+  uint64_t line;
+  if (tick >= h->journal_onset) return SCD_JOURNAL_DROP;
+  line = tick > h->journal_line0 ? (tick - h->journal_line0) / SCD_LINE_TICKS : 0U;
+  return line < GENESIS_RASTER_MAX_LINES ? (uint8_t)line : SCD_JOURNAL_DROP;
+}
+
+/* Attributes entries [e, end) of the journal, `per_unit` entries per transfer unit, to the lines in which the units complete under the slot model of scd_vdp_dma_end (`dma`: a VRAM word per two slots)
+ * or scd_vdp_fill_end (a byte per slot), starting `cyc` master clocks after the frame origin. Every unit of a window completes inside that window's line. */
+static void scd_journal_spread(ScdVdpHost *h, uint32_t e, uint32_t end, uint32_t per_unit, uint64_t cyc, int dma) {
+  static const uint32_t timing[2][2] = {{16U, 18U}, {166U, 204U}};
+  const uint32_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE, frame_lines = GENESIS_NTSC_LINES_PER_FRAME;
+  const uint16_t *r = h->host.devices.vdp.registers;
+  const uint32_t h40 = r[12] & 1U, display = (r[1] & 0x40U) != 0U;
+  GenesisRasterVramWrite *w = h->journal.frame.vram_writes;
+  while (e < end) {
+    const uint32_t l = (uint32_t)(cyc / line);
+    const int vblank = l < SCD_VDP_BLANK_LINES;
+    const uint32_t rate = timing[vblank || !display][h40] >> (dma ? 1U : 0U);
+    const uint64_t window_end = vblank ? (uint64_t)SCD_VDP_BLANK_LINES * line : (uint64_t)(l + 1U) * line;
+    const uint64_t cap = ((window_end - cyc) * rate) / line * per_unit;
+    const uint8_t at = cyc >= (uint64_t)frame_lines * line ? (uint8_t)SCD_JOURNAL_DROP : scd_journal_line(h, cyc);
+    uint64_t k;
+    for (k = 0U; k < cap && e < end; ++k) w[e++].line = at;
+    cyc = window_end;
+    if (cyc >= 2U * (uint64_t)frame_lines * line) break; /* far past the onset: everything left is dropped below */
+  }
+  while (e < end) w[e++].line = (uint8_t)SCD_JOURNAL_DROP;
+}
+
+/* After one routed access: the bytes it journaled (entries from `before`) get the line of their effect; effects after the onset are removed; lines stay non-decreasing (the renderer applies the journal
+ * in order). */
+static void scd_journal_attribute(ScdMachine *m, ScdVdpHost *h, uint32_t before) {
+  GenesisRasterFrameState *f = &h->journal.frame;
+  const uint32_t count = f->vram_write_count;
+  const uint64_t issue = scd_frame_mclk(m, m->now);
+  uint32_t e, kept = before;
+  uint8_t floor_line = before != 0U ? f->vram_writes[before - 1U].line : 0U;
+  if (!f->has_vram_journal || count <= before) return;
+  if (h->jw_dma) {
+    scd_journal_spread(h, before, count, 2U, scd_frame_mclk(m, h->jw_dma_start), 1);
+  } else if (h->jw_fill) {
+    const uint64_t start = scd_frame_mclk(m, h->jw_fill_start);
+    const uint32_t l0 = (uint32_t)(start / GENESIS_NTSC_MASTER_TICKS_PER_LINE);
+    static const uint32_t timing[2][2] = {{16U, 18U}, {166U, 204U}};
+    const uint16_t *r = h->host.devices.vdp.registers;
+    const uint32_t rate0 = timing[(l0 < SCD_VDP_BLANK_LINES) || !(r[1] & 0x40U)][r[12] & 1U];
+    const uint8_t first = scd_journal_line(h, h->jw_words != 0U ? h->jw_eff[0] : issue);
+    for (e = before; e < count && e < before + 2U; ++e) f->vram_writes[e].line = first; /* the data-port write that starts the fill */
+    if (count > before + 2U) scd_journal_spread(h, before + 2U, count, 1U, start + 2U * (GENESIS_NTSC_MASTER_TICKS_PER_LINE / rate0), 0);
+  } else {
+    for (e = before; e < count; ++e) {
+      const uint32_t word = (e - before) / 2U;
+      f->vram_writes[e].line = scd_journal_line(h, word < h->jw_words ? h->jw_eff[word] : issue);
+    }
+  }
+  for (e = before; e < count; ++e) {
+    GenesisRasterVramWrite w = f->vram_writes[e];
+    if (w.line == SCD_JOURNAL_DROP) continue;
+    if (w.line < floor_line) w.line = floor_line;
+    floor_line = w.line;
+    f->vram_writes[kept++] = w;
+  }
+  f->vram_write_count = (uint16_t)kept;
+}
+
+/* Every VDP access: routed unchanged; when the journal is open, the VRAM bytes it wrote are attributed to the line of their effect. The device host's raster counter (unused on the Sega CD and saved
+ * with the device) is only lent to genesis_raster_journal_vram for the call and put back. */
+static int scd_vdp_access_inner(ScdMachine *m, uint32_t address, uint32_t width, int is_write, uint32_t *value, uint32_t pc) {
+  ScdVdpHost *h = (ScdVdpHost *)m->vdp_host;
+  uint64_t saved_line;
+  uint32_t before;
+  int rc;
+  if (h->host.live_raster != &h->journal || !h->journal.frame.has_vram_journal) return scd_vdp_access_core(m, address, width, is_write, value, pc);
+  before = h->journal.frame.vram_write_count;
+  h->jw_words = h->jw_fill = h->jw_dma = 0U;
+  saved_line = h->host.raster.last_line;
+  h->host.raster.last_line = m->now > h->journal_line0 ? (m->now - h->journal_line0) / SCD_LINE_TICKS : 0U;
+  if (h->host.raster.last_line >= GENESIS_RASTER_MAX_LINES) h->host.raster.last_line = GENESIS_RASTER_MAX_LINES - 1U; /* still before the onset: the bytes are re-attributed below */
+  rc = scd_vdp_access_core(m, address, width, is_write, value, pc);
+  h->host.raster.last_line = saved_line;
+  scd_journal_attribute(m, h, before);
+  return rc;
 }
 
 /* GPGX's open bus (core/mem68k.c m68k_read_bus_8/16): a read nothing answers returns the instruction-stream word at the processor's
@@ -690,7 +808,20 @@ static void scd_capture_line(ScdMachine *m) {
   memcpy(line->registers, vdp->registers, sizeof line->registers);
   memcpy(line->cram, vdp->cram, sizeof line->cram);
   memcpy(line->vsram, vdp->vsram, sizeof line->vsram);
-  if (h->capture_line == 0) memcpy(h->vram_line0, vdp->vram, sizeof h->vram_line0);
+  if (h->capture_line == 0) {
+    memcpy(h->vram_line0, vdp->vram, sizeof h->vram_line0);
+    /* SEG-148-T015: open the presentation's VRAM journal (only for a mod's compatibility target: a Vanilla presentation is unchanged) */
+    h->journal.frame.has_vram_journal = 0U;
+    h->host.live_raster = NULL;
+    if (h->present && h->extension != NULL && h->extension->compat != NULL) {
+      memcpy(h->journal.frame.vram_start, vdp->vram, sizeof h->journal.frame.vram_start);
+      h->journal.frame.vram_write_count = 0U;
+      h->journal.frame.has_vram_journal = 1U;
+      h->journal_line0 = h->capture_line_tick;
+      h->journal_onset = m->vdp_onset;
+      h->host.live_raster = &h->journal;
+    }
+  }
   h->capture_line += 1;
   h->capture_lines_done += 1U;
   h->capture_line_tick += SCD_LINE_TICKS;
@@ -790,6 +921,13 @@ void scd_vdp_present_counts(const ScdMachine *m, uint64_t *rendered, uint64_t *s
  * (the capture path's rule). A frame whose first lines were not sampled (the power-on run-in) is skipped, never approximated. */
 static void scd_present_frame(ScdMachine *m, ScdVdpHost *h) {
   const GenesisVdpState *vdp = &h->host.devices.vdp;
+  /* SEG-148-T015: the frame's journal, when it was open for the whole active display of THIS frame and never overflowed */
+  const int journaled = h->host.live_raster == &h->journal && h->journal.frame.has_vram_journal != 0U && h->journal_onset + SCD_FRAME_TICKS == m->vdp_onset;
+  const GenesisRasterFrameState *ext_raster = &h->raster;
+  h->journal.frame.has_vram_journal = 0U; /* closed: writes from the onset on belong to the vertical blank (they are in the next line-0 image) */
+  h->host.live_raster = NULL;
+  h->journal_last_valid = 0U;
+  h->journal_last_bytes = 0U;
   if (h->capture_lines_done != GENESIS_RASTER_MAX_LINES) {
     h->present_skipped += 1U;
     return;
@@ -802,17 +940,24 @@ static void scd_present_frame(ScdMachine *m, ScdVdpHost *h) {
   h->present_rendered += 1U;
   h->present_ready = 1U;
   h->present_onset = m->vdp_frames;
+  if (journaled) { /* SEG-148-T015: the extension's input is the same sampled per-line state plus the journal (frame-start VRAM and the active-display writes) */
+    memcpy(h->journal.frame.lines, h->raster.lines, sizeof h->journal.frame.lines);
+    h->journal.frame.has_vram_journal = 1U;
+    h->journal_last_valid = 1U;
+    h->journal_last_bytes = h->journal.frame.vram_write_count;
+    ext_raster = &h->journal.frame;
+  }
   /* SEG-119: the presentation-only extension, produced right after the native frame composed successfully while the VRAM and the per-line state
-   * are still the frame's (the same inputs the native render just used; nothing runs between). The raster state has no VRAM journal here, so the
-   * producer truthfully reports PARTIAL (NO_VRAM_JOURNAL): it samples the frame's final VRAM and never invents mid-frame history. The result is
-   * stamped with this frame's identity (the onset number that scd_vdp_present_take returns), so a consumer can never pair it with another frame.
-   * It reads the artifact and writes only the adapter's own surface and result. */
+   * are still the frame's (the same inputs the native render just used; nothing runs between). Without a journal (a Vanilla presentation, an overflow, the
+   * first frame after a restore) the producer truthfully reports PARTIAL (NO_VRAM_JOURNAL): it samples the frame's final VRAM and never invents mid-frame
+   * history. The result is stamped with this frame's identity (the onset number that scd_vdp_present_take returns), so a consumer can never pair it with another
+   * frame. It reads the artifact and writes only the adapter's own surface and result. */
   if (h->extension != NULL) {
     GenesisExtensionResult result;
     /* SEG-148-T015 (the Genesis runtime's rule, runtime.c genesis_run_frame_extension): a compatibility provider may use the work-RAM copy only when it was taken for THIS presentation (the mod layer copies
      * the main work RAM after the onset's frame-end and stamps it with the onset number this frame carries). No provider, no copy: nothing changes. */
     h->extension->compat_ram_valid = (uint8_t)(h->extension->compat_ram != NULL && h->extension->compat_ram_stamp != 0U && h->extension->compat_ram_stamp == h->present_onset);
-    genesis_frame_extension_run(h->extension, vdp->vram, &h->raster, &h->frame, &result);
+    genesis_frame_extension_run(h->extension, vdp->vram, ext_raster, &h->frame, &result);
     result.sequence = h->present_onset;
     h->extension->result = result;
     if (result.status == GENESIS_EXT_AVAILABLE || result.status == GENESIS_EXT_PARTIAL) {
@@ -821,6 +966,23 @@ static void scd_present_frame(ScdMachine *m, ScdVdpHost *h) {
       ++h->extension->failed;
     }
   }
+  h->journal.frame.has_vram_journal = 0U;
+}
+
+int scd_vdp_present_journal(const ScdMachine *m, uint32_t *bytes) {
+  const ScdVdpHost *h = (const ScdVdpHost *)m->vdp_host;
+  if (bytes != NULL) *bytes = h != NULL ? h->journal_last_bytes : 0U;
+  return h != NULL && h->journal_last_valid ? 1 : 0;
+}
+
+const uint8_t *scd_vdp_present_frame_start_vram(const ScdMachine *m) {
+  const ScdVdpHost *h = (const ScdVdpHost *)m->vdp_host;
+  return h != NULL ? h->journal.frame.vram_start : NULL;
+}
+
+uint64_t scd_vdp_present_journal_overflows(const ScdMachine *m) {
+  const ScdVdpHost *h = (const ScdVdpHost *)m->vdp_host;
+  return h != NULL ? h->journal.vram_journal_overflows : 0U;
 }
 
 void scd_vdp_capture_report(const ScdMachine *m, FILE *out) {

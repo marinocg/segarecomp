@@ -5,12 +5,17 @@
  *   - one MOD_AUTHORED virtual sprite (presentation space, above everything) of one cell at picture x = -16, y = 8: authored pattern 1, every pixel colour 5 of authored palette line 1 ($00E0);
  *   - a fixed 8 x 8 overlay rectangle at (0, 0) whose colour is (0xFF, work RAM byte $10 of the view, 0x00, 0xFF): the frame's own work-RAM copy, visible in the picture;
  *   - the scene token "wide" and (mode 1) a placement for a margin that is not the frame's.
+ * Modes 4-8 (SEG-148-T015, ABI minor 7): 4 = mode 1 with the HUD and the sprites bound to the view (view_bound); 5 = the normal frame with both bound; 6 = mode 1 with only the HUD bound;
+ * 7 = (Sega CD) the HUD's blue channel is the low byte of main Word RAM word $100 read from the frame's Word RAM copy (frame.word_ram); when that copy is not main's (a scene whose Word RAM belongs to
+ * the graphics side) the provider declines the whole frame as UNSUPPORTED_SCENE instead of drawing anything; 8 = mode 7 reading $20000 (outside main's 1M bank).
  * Strict C11, the package SDK allowlist only (no libc header). */
 typedef struct WidescreenState {
   unsigned calls, views, overlay_status, scenery_status;
   uint64_t last_frame;
   uint32_t last_side, last_flags, last_requested, margin_seen;
-  int mode; /* 0 normal; 1 declare the placement for another margin; 2 draw without asking for the view (ordinary route); 3 only overlay_rect (the capability probe) */
+  int mode; /* 0 normal; 1 declare the placement for another margin; 2 draw without asking for the view (ordinary route); 3 only overlay_rect (the capability probe); 4-8 see above */
+  int word_status;     /* modes 7/8: the status of the Word RAM read */
+  uint32_t word_value; /* and its value */
 } WidescreenState;
 WidescreenState WS_STATE;
 
@@ -45,7 +50,19 @@ static void ws_phase(void *state, const SegaModHost *host) {
     if (host->read(1U, 0x10U, 1U, &value) == SEGA_MOD_OK) ram10 = (uint8_t)value; /* the render-phase work-RAM copy (space 1 is the work RAM on both platforms) */
   }
   (void)f->render->view_margin(&WS_STATE.margin_seen);
-  WS_STATE.overlay_status = (unsigned)f->render->overlay_rect(0, 0, 8, 8, 0xFF0000FFU | ((uint32_t)ram10 << 16U));
+  {
+    uint32_t blue = 0U;
+    if (WS_STATE.mode == 7 || WS_STATE.mode == 8) {
+      WS_STATE.word_value = 0U;
+      WS_STATE.word_status = host->read(2U, WS_STATE.mode == 7 ? 0x100U : 0x20000U, 2U, &WS_STATE.word_value);
+      if (WS_STATE.word_status != SEGA_MOD_OK) { /* not main's Word RAM at this frame: nothing of this frame is drawn */
+        (void)f->render->decline(SEGA_GEN_COMPONENT_HUD | SEGA_GEN_COMPONENT_SCENERY | SEGA_GEN_COMPONENT_SPRITES, SEGA_GEN_REASON_UNSUPPORTED_SCENE);
+        return;
+      }
+      blue = WS_STATE.word_value & 0xFFU;
+    }
+    WS_STATE.overlay_status = (unsigned)f->render->overlay_rect(0, 0, 8, 8, 0xFF0000FFU | ((uint32_t)ram10 << 16U) | (blue << 8U));
+  }
   (void)f->render->scene("wide", 4U);
   x0 = (side + 7U) / 8U + 1U;              /* whole cells left of the picture, plus one */
   cols = 40U + 2U * x0;
@@ -74,7 +91,12 @@ static void ws_phase(void *state, const SegaModHost *host) {
   for (c = 0U; c < 32U; ++c) ws_set.authored_vram[32U + c] = 0x55U;     /* pattern 1: every pixel colour 5 */
   ws_set.authored_cram[2U * 21U] = 0x00U; ws_set.authored_cram[2U * 21U + 1U] = 0xE0U; /* line 1 colour 5 = $00E0: green 7 */
   (void)f->render->virtual_sprites(&ws_set);
-  if (side > 0U) (void)f->render->view_left(WS_STATE.mode == 1 ? side : side, WS_STATE.mode == 1 ? side + 8U : side);
+  {
+    const int wrong = WS_STATE.mode == 1 || WS_STATE.mode == 4 || WS_STATE.mode == 6;
+    if (side > 0U) (void)f->render->view_left(side, wrong ? side + 8U : side);
+    if (WS_STATE.mode == 4 || WS_STATE.mode == 5) (void)f->render->view_bound(SEGA_GEN_COMPONENT_HUD | SEGA_GEN_COMPONENT_SPRITES);
+    if (WS_STATE.mode == 6) (void)f->render->view_bound(SEGA_GEN_COMPONENT_HUD);
+  }
 }
 
 static const SegaModProvider ws_provider = {sizeof(SegaModProvider), SEGA_MOD_ABI_MAJOR, 7U, SEGA_MOD_PLATFORM, "synthetic-widescreen-artist", 1U, NULL, ws_phase, NULL, NULL, NULL,

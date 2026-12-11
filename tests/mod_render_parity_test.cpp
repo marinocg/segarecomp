@@ -10,6 +10,11 @@
 //   capability     overlay / scenery / frame.vdp without the adapter or without the grant: refused or a capability fault; an optional frame.vdp is inconsistent.
 //   minor6         a provider built for ABI 2 minor 6 still builds (placeholders) and runs.
 //   vanilla        the native frame and the guest state are those of the same machine without a mod.
+//   journal        (ADR 0358) the active-display VRAM journal of the Sega CD presentation: a write-then-restore is journaled while the endpoint comparison sees nothing, a 68K->VDP DMA is spread over
+//                  the lines of the slot model, a vertical-blank write is not journaled, an overflow leaves the frame without a journal, and the native frames equal those of an unmodded machine.
+//   bound          view_bound: the HUD and sprites bound to a placement go with it (Sega CD composed pixels and one Genesis frame); unbound output stays.
+//   word_ram       frame.word_ram: the render-phase Word RAM copy (its value is the one at frame-end), unavailability when the graphics side owns Word RAM (a stamp scene: the provider declines and
+//                  the frame presents natively, truthfully reported), 1M main bank, the declaration limits.
 // No ROM, BIOS, disc or commercial byte; no SDL; no wall clock.
 #include "sega_cd_mod_rig.hpp"
 
@@ -27,6 +32,8 @@ typedef struct WidescreenState {
   uint64_t last_frame;
   uint32_t last_side, last_flags, last_requested, margin_seen;
   int mode;
+  int word_status;
+  uint32_t word_value;
 } WidescreenState;
 extern WidescreenState g_widescreen_scd, g_widescreen_gen;
 extern unsigned g_scd_minor6_calls, g_scd_minor6_audio_null, g_scd_minor6_placeholders_null;
@@ -34,6 +41,7 @@ extern unsigned g_scd_minor6_calls, g_scd_minor6_audio_null, g_scd_minor6_placeh
 
 #include <array>
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -160,7 +168,7 @@ struct Session {
     config.phase_mask = kAllPhases;
     config.required[0] = required;
     config.optional[0] = optional;
-    config.frame_done = frame_done;
+    if (config.frame_done == nullptr) config.frame_done = frame_done;
     config.frame_done_context = machine.m.get();
     if (adapter) scd_mod_render_prepare(sched.get(), &config);
     const char *why = "";
@@ -192,12 +200,16 @@ void sega_cd_and_parity() {
   check(rendered == 3U && g_widescreen_scd.calls == rendered && s->sched->exact_calls == rendered && g_widescreen_scd.views == rendered,
         "exactly one exact-frame callback per presented frame and never the onset's ordinary render (" + std::to_string(g_widescreen_scd.calls) + " calls, " + std::to_string(rendered) + " frames)");
   const GenesisExtensionResult r = t->ext.result;
-  check(r.sequence == 4U && r.status == GENESIS_EXT_PARTIAL && (r.flags & GENESIS_EXT_FLAG_NO_VRAM_JOURNAL) != 0U && r.side == kSide && r.native_w == 320U && r.native_h == 224U && r.shift == 0,
-        "the frame of onset 4 is produced Partial (no VRAM journal), 32 columns per side");
-  check(r.compat_accepted == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY) && std::string(r.scene) == "wide" && r.authored == 0U, "HUD and scenery accepted, the scene token served; not authored without a journal");
-  check(g_widescreen_scd.last_side == kSide && g_widescreen_scd.margin_seen == kSide && g_widescreen_scd.last_flags == 0U && g_widescreen_scd.last_requested == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_SPRITES) &&
-            g_widescreen_scd.last_frame == 3U,
-        "the view: this frame's side, no frame-start VRAM, the requested components; host->frame = the frame whose frame-end ran at the onset");
+  // ADR 0358: a frame presented to a mod's target is journaled: no NO_VRAM_JOURNAL caveat (Level 3 stays Partial: SPRITES_BEST_EFFORT), and the scenery can be claimed authored
+  check(r.sequence == 4U && r.status == GENESIS_EXT_PARTIAL && (r.flags & GENESIS_EXT_FLAG_NO_VRAM_JOURNAL) == 0U && r.side == kSide && r.native_w == 320U && r.native_h == 224U && r.shift == 0,
+        "the frame of onset 4 is produced Partial (Level 3) WITH a VRAM journal, 32 columns per side (flags " + std::to_string(r.flags) + ")");
+  check(r.compat_accepted == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY) && std::string(r.scene) == "wide" && r.authored == 1U && r.authored_row_count == 224U,
+        "HUD and scenery accepted, the scene token served; authored on every row with a journal");
+  uint32_t journal_bytes = 1U;
+  check(scd_vdp_present_journal(m, &journal_bytes) == 1 && journal_bytes == 0U, "the frame had a journal and no active-display VRAM write (this synthetic guest writes none)");
+  check(g_widescreen_scd.last_side == kSide && g_widescreen_scd.margin_seen == kSide && g_widescreen_scd.last_flags == SEGA_GEN_FRAME_VRAM_FRAME_START &&
+            g_widescreen_scd.last_requested == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_SPRITES) && g_widescreen_scd.last_frame == 3U,
+        "the view: this frame's side, the frame-start VRAM of a journaled frame, the requested components; host->frame = the frame whose frame-end ran at the onset");
   // side columns: plane A answered by the window (tile 2 left, tile 3 right), the picture is the backdrop
   const auto c2 = rgb_of(kCram2), c3 = rgb_of(kCram3), c0 = rgb_of(kCram0);
   bool left = true, right = true;
@@ -350,6 +362,307 @@ void vanilla() {
   scd_vdp_present_set_extension(s->machine.m.get(), nullptr);
 }
 
+// ---- SEG-148-T015 (ADR 0358): the VRAM journal ----
+constexpr uint64_t kLineTicks = static_cast<uint64_t>(GENESIS_NTSC_MASTER_TICKS_PER_LINE) * 500000U;
+constexpr uint64_t kOnsetTicks = static_cast<uint64_t>(GENESIS_NTSC_VBLANK_ONSET_TICK) * 500000U;
+// The display line the machine is in (line 0 of the frame that ends at the next onset begins kOnsetTicks before it), or -1 during the vertical blank.
+int display_line(const ScdMachine *m) {
+  const uint64_t line0 = m->vdp_onset - kOnsetTicks;
+  return m->now >= line0 ? static_cast<int>((m->now - line0) / kLineTicks) : -1;
+}
+uint32_t vdp_write(ScdMachine *m, uint32_t address, uint32_t width, uint32_t value) { return static_cast<uint32_t>(scd_vdp_access(m, address, width, 1, &value, 0x200U)); }
+struct JournalPlan {
+  bool restore_done = false, restore_back = false, dma_done = false, blank_done = false, overflow_done = false;
+  int restore_line = -1, restore_back_line = -1, dma_line = -1;
+  uint64_t dma_now = 0, dma_line0 = 0;
+};
+JournalPlan g_plan;
+// The synthetic main of the journal case: the usual counter, plus VDP writes at chosen lines of chosen frames (the frame that ends at onset N is "frame N" here).
+int journal_main(ScdMachine *m) {
+  const uint64_t frame = m->vdp_frames + 1U;
+  const int line = display_line(m);
+  if (frame == 5U && !g_plan.restore_done && line >= 40) {          // tile 0, row 0: a visible change, then put back in the same frame
+    vdp_write(m, 0xC00004U, 4U, 0x40000000U);                         // VRAM write, address 0
+    vdp_write(m, 0xC00000U, 2U, 0x2222U);
+    g_plan.restore_done = true; g_plan.restore_line = line;
+  } else if (frame == 5U && g_plan.restore_done && !g_plan.restore_back && line >= 120) {
+    vdp_write(m, 0xC00004U, 4U, 0x40000000U);
+    vdp_write(m, 0xC00000U, 2U, 0x0000U);
+    g_plan.restore_back = true; g_plan.restore_back_line = line;
+  } else if (frame == 6U && !g_plan.dma_done && line >= 60) {      // 40 words work RAM $FF8000 -> VRAM $1000 during the active display
+    for (unsigned i = 0; i < 80U; ++i) m->work_ram[0x8000U + i] = static_cast<uint8_t>(0x40U + i);
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);   // DMA enable
+    vdp_write(m, 0xC00004U, 2U, 0x8F02U);   // auto-increment 2 (set_vdp writes the register file, not the port)
+    vdp_write(m, 0xC00004U, 2U, 0x9328U); vdp_write(m, 0xC00004U, 2U, 0x9400U);
+    vdp_write(m, 0xC00004U, 2U, 0x9500U); vdp_write(m, 0xC00004U, 2U, 0x96C0U); vdp_write(m, 0xC00004U, 2U, 0x977FU);
+    g_plan.dma_now = m->now; g_plan.dma_line0 = m->vdp_onset - kOnsetTicks; g_plan.dma_line = line;
+    vdp_write(m, 0xC00004U, 4U, 0x50000080U);   // VRAM $1000 with DMA
+    vdp_write(m, 0xC00004U, 2U, 0x8144U);
+    g_plan.dma_done = true;
+  } else if (frame == 7U && !g_plan.blank_done && line < 0) {      // the vertical blank before frame 7's line 0
+    vdp_write(m, 0xC00004U, 4U, 0x42000000U);
+    vdp_write(m, 0xC00000U, 2U, 0x1234U);
+    g_plan.blank_done = true;
+  } else if (frame == 8U && !g_plan.overflow_done && line >= 10) { // 4200 words: more bytes than the journal holds
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);
+    vdp_write(m, 0xC00004U, 2U, 0x9368U); vdp_write(m, 0xC00004U, 2U, 0x9410U);   // $1068 words
+    vdp_write(m, 0xC00004U, 2U, 0x9500U); vdp_write(m, 0xC00004U, 2U, 0x9680U); vdp_write(m, 0xC00004U, 2U, 0x977FU);   // $FF0000
+    vdp_write(m, 0xC00004U, 4U, 0x60000080U);   // VRAM $2000 with DMA
+    vdp_write(m, 0xC00004U, 2U, 0x8144U);
+    g_plan.overflow_done = true;
+  }
+  return scd_rig::synthetic_main(m);
+}
+
+std::string capture_report(const ScdMachine *m) {
+  std::FILE *f = std::tmpfile();
+  if (f == nullptr) return "";
+  scd_vdp_capture_report(m, f);
+  std::rewind(f);
+  std::string text;
+  char buf[512];
+  for (std::size_t n; (n = std::fread(buf, 1U, sizeof buf, f)) != 0U;) text.append(buf, n);
+  std::fclose(f);
+  return text;
+}
+
+void journal() {
+  // an unmodded machine with the same guest: its native frames are the reference
+  g_plan = JournalPlan{};
+  scd_rig::Machine plain;
+  check(plain.init(), "plain machine");
+  set_vdp(plain.m.get());
+  plain.program.processors[SCD_MAIN].dispatch = journal_main;
+  check(scd_vdp_present_enable(plain.m.get()) == 0, "plain presentation");
+  std::map<uint64_t, std::array<uint8_t, sizeof(GenesisFrameArtifact::frame_digest)>> native;
+  for (uint64_t onset = 3; onset <= 9U; ++onset) {
+    check(plain.run_to_barrier(onset), "plain frame " + std::to_string(onset));
+    uint64_t at = 0;
+    const GenesisFrameArtifact *f = scd_vdp_present_take(plain.m.get(), &at);
+    if (f != nullptr && at == onset) std::memcpy(native[onset].data(), f->frame_digest, sizeof f->frame_digest);
+    uint32_t bytes = 0;
+    check(scd_vdp_present_journal(plain.m.get(), &bytes) == 0, "a Vanilla presentation opens no journal (onset " + std::to_string(onset) + ")");
+  }
+  const JournalPlan plain_plan = g_plan;
+
+  g_plan = JournalPlan{};
+  g_widescreen_scd = WidescreenState{};
+  auto s = std::make_unique<Session>();
+  check(s->init(widescreen_scd_provider(nullptr), kExactCaps, 0U, true), "the exact-frame provider attaches: " + s->rejection);
+  ScdMachine *m = s->machine.m.get();
+  s->machine.program.processors[SCD_MAIN].dispatch = journal_main;
+  check(scd_mod_render_attached(m) == 0, "attached");
+  auto t = std::make_unique<Target>();
+  t->attach(m->mod_present_compat, m->mod_present_caps);
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("segarecomp-journal-" + std::to_string(reinterpret_cast<uintptr_t>(t.get())));
+  std::filesystem::create_directories(dir);
+  const std::string dir_text = dir.string();   // the capture keeps the pointer for the session
+  check(scd_vdp_present_enable(m) == 0 && scd_vdp_present_set_extension(m, &t->ext) == 0 && scd_vdp_capture_request(m, 5U, dir_text.c_str()) == 0, "presentation and a capture of frame 5");
+  std::map<uint64_t, uint32_t> bytes;
+  std::map<uint64_t, int> journaled;
+  std::map<uint64_t, GenesisExtensionResult> results;
+  std::unique_ptr<GenesisRasterFrameState> dma_raster = std::make_unique<GenesisRasterFrameState>();
+  for (uint64_t onset = 3; onset <= 9U; ++onset) {
+    check(s->machine.run_to_barrier(onset), "frame " + std::to_string(onset));
+    uint64_t at = 0;
+    const GenesisFrameArtifact *f = scd_vdp_present_take(m, &at);
+    check(f != nullptr && at == onset && native.count(onset) == 1U && std::memcmp(native[onset].data(), f->frame_digest, sizeof f->frame_digest) == 0,
+          "the native frame of onset " + std::to_string(onset) + " is byte-identical to the unmodded machine's (the native render never uses the journal)");
+    journaled[onset] = scd_vdp_present_journal(m, &bytes[onset]);
+    results[onset] = t->ext.result;
+    if (onset == 6U) std::memcpy(dma_raster.get(), t->raster.get(), sizeof *dma_raster);   // the producer's raster input of frame 6 (the compositor ran: the provider submits a sprite)
+  }
+  check(plain_plan.restore_line == g_plan.restore_line && plain_plan.dma_line == g_plan.dma_line, "both guests wrote at the same lines");
+  // write-then-restore: 2 + 2 bytes journaled, the endpoint comparison sees no change
+  const std::string report = capture_report(m);
+  check(journaled[5] == 1 && bytes[5] == 4U, "frame 5: a journal with the four bytes written during the active display (" + std::to_string(bytes[5]) + ")");
+  check(report.find("\"onset\":5,\"status\":\"written\"") != std::string::npos && report.find("\"vram_display_changes\":0") != std::string::npos,
+        "the endpoint comparison of the same frame reports no change (the bytes were put back): " + report.substr(0, 200));
+  check((results[5].flags & GENESIS_EXT_FLAG_NO_VRAM_JOURNAL) == 0U, "frame 5 is produced with its journal");
+  // the DMA: 80 bytes, each word on the line the slot model completes it (H40 active display: 18 slots per line, a VRAM word per two)
+  check(journaled[6] == 1 && bytes[6] == 80U && dma_raster->has_vram_journal == 1U && dma_raster->vram_write_count == 80U, "frame 6: the 40-word DMA is 80 journaled bytes (" + std::to_string(bytes[6]) + ")");
+  {
+    const uint64_t pos = ((g_plan.dma_now - g_plan.dma_line0) / 500000U) % GENESIS_NTSC_MASTER_TICKS_PER_LINE;   // master clocks into the issue line
+    const uint64_t first = ((GENESIS_NTSC_MASTER_TICKS_PER_LINE - pos) * 9U) / GENESIS_NTSC_MASTER_TICKS_PER_LINE;   // words that complete in the issue line
+    bool lines_ok = true;
+    std::string seen;
+    for (uint32_t j = 0; j < 40U; ++j) {
+      const uint32_t expect = static_cast<uint32_t>(g_plan.dma_line) + (j < first ? 0U : 1U + static_cast<uint32_t>((j - first) / 9U));
+      for (uint32_t b = 0; b < 2U; ++b) {
+        const GenesisRasterVramWrite &w = dma_raster->vram_writes[2U * j + b];
+        if (!(w.line == expect && w.address == 0x1000U + 2U * j + b && w.value == 0x40U + 2U * j + b) && lines_ok) seen += "[entry " + std::to_string(2U * j + b) + ": line " + std::to_string(w.line) + " address " + std::to_string(w.address) + " value " + std::to_string(w.value) + "] ";
+        lines_ok = lines_ok && w.line == expect && w.address == 0x1000U + 2U * j + b && w.value == 0x40U + 2U * j + b;
+      }
+      if (j % 9U == 0U) seen += std::to_string(dma_raster->vram_writes[2U * j].line) + "/" + std::to_string(expect) + " ";
+    }
+    check(lines_ok && dma_raster->vram_writes[79].line > dma_raster->vram_writes[0].line, "every DMA word is journaled at the line it completes on (issue line " + std::to_string(g_plan.dma_line) + "): " + seen);
+  }
+  check(journaled[7] == 1 && bytes[7] == 0U, "frame 7: the vertical-blank write is not journaled (it is in the line-0 image)");
+  check(journaled[8] == 0 && (results[8].flags & GENESIS_EXT_FLAG_NO_VRAM_JOURNAL) != 0U && results[8].authored == 0U && scd_vdp_present_journal_overflows(m) == 1U,
+        "frame 8: the overflowing journal is abandoned: Partial (no VRAM journal), not authored");
+  check(journaled[9] == 1, "frame 9 is journaled again");
+  check(g_widescreen_scd.last_flags == SEGA_GEN_FRAME_VRAM_FRAME_START && s->sched->fault.faulted == 0U, "the exact-frame view of a journaled frame is its frame-start VRAM; no fault");
+  scd_vdp_present_set_extension(m, nullptr);
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
+// ---- SEG-148-T015: view_bound ----
+void bound() {
+  g_widescreen_scd = WidescreenState{};
+  auto s = std::make_unique<Session>();
+  check(s->init(widescreen_scd_provider(nullptr), kExactCaps, 0U, true), "attach: " + s->rejection);
+  ScdMachine *m = s->machine.m.get();
+  check(scd_mod_render_attached(m) == 0, "attached");
+  auto t = std::make_unique<Target>();
+  t->attach(m->mod_present_compat, m->mod_present_caps);
+  check(scd_vdp_present_enable(m) == 0 && scd_vdp_present_set_extension(m, &t->ext) == 0, "presentation");
+  const auto c2 = rgb_of(kCram2), c0 = rgb_of(kCram0), green = rgb_of(0x00E0U);
+  const auto sprite_drawn = [&](const std::vector<uint8_t> &rgb) { return equal_rgb(t->pixel(rgb, kSide - 16U, 8U), green) && equal_rgb(t->pixel(rgb, kSide - 9U, 15U), green); };
+  // 5: both bound, the view is served: everything is drawn
+  g_widescreen_scd.mode = 5;
+  check(s->machine.run_to_barrier(4U), "frames run");
+  GenesisExtensionResult r = t->ext.result;
+  check(r.compat_accepted == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY) && r.overlay_w > 0U && r.vsprite.status == GENESIS_VSPRITE_STATUS_COMPOSED && sprite_drawn(t->composed) &&
+            equal_rgb(t->pixel(t->composed, 0U, 0U), c2), "bound output with its view served: HUD, sprite and scenery are drawn");
+  // 4: both bound to a placement made for another margin: the placement, the windows, the HUD and the sprite are withdrawn together
+  g_widescreen_scd.mode = 4;
+  t->composes = 0;
+  check(s->machine.run_to_barrier(5U), "frame 5");
+  r = t->ext.result;
+  check(r.sequence == 5U && r.compat_accepted == 0U && r.overlay_w == 0U && r.vsprite.status == 0U && t->composes == 0U && r.shift == 0 && r.authored == 0U,
+        "a withdrawn view withdraws the bound HUD and sprite: no HUD erase, no sprite against the centred geometry (accepted " + std::to_string(r.compat_accepted) + ")");
+  check(equal_rgb(t->pixel(t->surface, kSide - 16U, 8U), c0) && equal_rgb(t->pixel(t->surface, 0U, 0U), c0), "the presented columns are the generic extension: no sprite pixel where it would have been");
+  // 6: only the HUD bound: it goes; the unbound sprite stays (the documented independent behaviour)
+  g_widescreen_scd.mode = 6;
+  check(s->machine.run_to_barrier(6U), "frame 6");
+  r = t->ext.result;
+  check(r.overlay_w == 0U && r.vsprite.status == GENESIS_VSPRITE_STATUS_COMPOSED && sprite_drawn(t->composed) && equal_rgb(t->pixel(t->composed, 0U, 0U), c0),
+        "an unbound sprite stays over the generic columns while the bound HUD is withdrawn");
+  // 1: nothing bound (the pre-minor-7 behaviour): the HUD and the sprite stay
+  g_widescreen_scd.mode = 1;
+  check(s->machine.run_to_barrier(7U), "frame 7");
+  r = t->ext.result;
+  check(r.overlay_w > 0U && r.vsprite.status == GENESIS_VSPRITE_STATUS_COMPOSED && r.compat_accepted == GENESIS_COMPAT_HUD, "a provider that binds nothing behaves exactly as before");
+  // Original: a bound view is never shown there, so the bound output is withdrawn; an unbound HUD would stay (frame 5 of sega_cd_and_parity)
+  g_widescreen_scd.mode = 5;
+  t->original();
+  check(s->machine.run_to_barrier(8U), "frame 8");
+  r = t->ext.result;
+  check(r.overlay_w == 0U && r.compat_accepted == 0U, "Original: the HUD bound to the widescreen view is withdrawn");
+  check(s->sched->fault.faulted == 0U, std::string("no fault: ") + s->sched->fault.text);
+
+  // one Genesis frame: the same provider through the Genesis scheduled-mod host, view_bound with a wrong margin
+  t->wide();
+  check(s->machine.run_to_barrier(9U) && t->composes > 0U, "a Sega CD frame to replay");
+  {
+    std::unique_ptr<GenesisRuntime> rt{new GenesisRuntime};
+    std::memset(static_cast<void *>(rt.get()), 0, sizeof *rt);
+    rt->pc = 0x200U; rt->sr = 0x2700U;
+    auto capture = std::make_unique<GenesisRasterCapture>();
+    std::memset(static_cast<void *>(capture.get()), 0, sizeof *capture);
+    auto g = std::make_unique<Target>();
+    void *state = nullptr;
+    g->attach(segarecomp_patch_provider(&state), m->mod_present_caps);
+    capture->extension = &g->ext;
+    rt->live_raster = capture.get();
+    check(segarecomp_capture_mod_begin(rt.get()) == 0, "Genesis attach");
+    std::memcpy(g->compat_ram.data(), t->work_ram.data(), g->compat_ram.size());
+    g->ext.compat_ram_valid = 1U;
+    for (const int mode : {5, 4}) {
+      g_widescreen_gen = WidescreenState{};
+      g_widescreen_gen.mode = mode;
+      g->composes = 0;
+      GenesisExtensionResult r2{};
+      genesis_frame_extension_run(&g->ext, t->vram.data(), t->raster.get(), t->native.get(), &r2);
+      g->ext.result = r2;   // pixel() reads the surface geometry from the published result
+      if (mode == 5)
+        check(r2.overlay_w > 0U && r2.vsprite.status == GENESIS_VSPRITE_STATUS_COMPOSED && equal_rgb(g->pixel(g->composed, kSide - 16U, 8U), green), "Genesis: bound output with its view served is drawn (overlay " + std::to_string(r2.overlay_w) + ", vsprite " + std::to_string(r2.vsprite.status) + ", accepted " + std::to_string(r2.compat_accepted) + ", calls " + std::to_string(g_widescreen_gen.calls) + ", status " + std::to_string(r2.status) + ")");
+      else
+        check(r2.overlay_w == 0U && r2.vsprite.status == 0U && g->composes == 0U && r2.compat_accepted == 0U && equal_rgb(g->pixel(g->surface, kSide - 16U, 8U), c0),
+              "Genesis: the same withdrawal (no HUD, no sprite, generic columns)");
+    }
+    segarecomp_capture_mod_end(rt.get());
+  }
+  scd_vdp_present_set_extension(m, nullptr);
+}
+
+// ---- SEG-148-T015: frame.word_ram ----
+std::map<uint64_t, uint32_t> g_word100;
+void word_frame_done(void *context, uint64_t frame) {
+  ScdMachine *m = static_cast<ScdMachine *>(context);
+  scd_mod_render_frame_done(m, frame);
+  g_ram10[frame] = m->work_ram[0x10];
+  g_word100[frame] = (static_cast<uint32_t>(m->word_ram[0x100]) << 8) | m->word_ram[0x101];
+}
+int word_main(ScdMachine *m) {   // the "game" changes its Word RAM data every step (a live table): only the frame-end value may reach the provider
+  m->word_ram[0x101] = static_cast<uint8_t>(m->word_ram[0x101] + 3U);
+  return scd_rig::synthetic_main(m);
+}
+
+void word_ram() {
+  const ScdModRange ranges[2] = {{SEGA_SCD_SPACE_MAIN_WORD_RAM, 0x100U, 16U, SCD_MOD_ACCESS_READ}, {SEGA_SCD_SPACE_MAIN_WORD_RAM, 0x20000U, 2U, SCD_MOD_ACCESS_READ}};
+  const uint64_t caps = kExactCaps | cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_FRAME_WORD_RAM);
+  const auto session = [&](const ScdModRange *r, uint32_t n, uint64_t required) {
+    auto s = std::make_unique<Session>();
+    s->config.ranges = r;
+    s->config.range_count = n;
+    s->config.memory_spaces_read = 1U << SEGA_SCD_SPACE_MAIN_WORD_RAM;
+    s->config.frame_done = word_frame_done;
+    (void)s->init(widescreen_scd_provider(nullptr), required, 0U, true);
+    return s;
+  };
+  {   // the declaration limits
+    const ScdModRange big[2] = {{SEGA_SCD_SPACE_MAIN_WORD_RAM, 0U, 0x8000U, SCD_MOD_ACCESS_READ}, {SEGA_SCD_SPACE_MAIN_WORD_RAM, 0x10000U, 0x8001U, SCD_MOD_ACCESS_READ}};
+    check(session(big, 2U, caps)->rejection == "E_WORD_RAM_SNAPSHOT_RANGE", "more than 64 KiB of declared Word RAM is refused at attach");
+    check(session(nullptr, 0U, caps)->rejection == "E_WORD_RAM_SNAPSHOT_RANGE", "frame.word_ram without a Word RAM range is refused at attach");
+    const ScdModRange exact[1] = {{SEGA_SCD_SPACE_MAIN_WORD_RAM, 0U, 0x10000U, SCD_MOD_ACCESS_READ}};
+    check(session(exact, 1U, caps)->rejection.empty(), "exactly 64 KiB is accepted");
+  }
+  g_widescreen_scd = WidescreenState{};
+  g_widescreen_scd.mode = 7;
+  g_ram10.clear();
+  g_word100.clear();
+  auto s = session(ranges, 2U, caps);
+  check(s->rejection.empty(), "the Word RAM provider attaches: " + s->rejection);
+  ScdMachine *m = s->machine.m.get();
+  s->machine.program.processors[SCD_MAIN].dispatch = word_main;
+  m->ga.mode = SCD_MODE_RET;   // 2M, the main processor holds Word RAM (an ordinary stage)
+  check(scd_mod_render_attached(m) == 0, "attached");
+  auto t = std::make_unique<Target>();
+  t->attach(m->mod_present_compat, m->mod_present_caps);
+  check(scd_vdp_present_enable(m) == 0 && scd_vdp_present_set_extension(m, &t->ext) == 0, "presentation");
+  bool coherent = true;
+  for (uint64_t onset = 3; onset <= 5U; ++onset) {
+    check(s->machine.run_to_barrier(onset), "frame " + std::to_string(onset));
+    coherent = coherent && g_widescreen_scd.word_status == SEGA_MOD_OK && g_widescreen_scd.word_value == g_word100[onset - 1U] && t->overlay[2] == (g_word100[onset - 1U] & 0xFFU);
+  }
+  check(coherent && g_word100[3] != g_word100[4], "the provider reads the Word RAM of its frame's end (the HUD carries it), never the live value (" + std::to_string(g_widescreen_scd.word_value) + ")");
+  check(s->sched->word_snaps == 5U && s->sched->word_snaps_unowned == 0U, "one copy per onset, all owned (" + std::to_string(s->sched->word_snaps) + ")");
+  // a stamp scene: the graphics side holds Word RAM (2M, returned to the sub). The read is unavailable (not a fault) and the provider declines: the frame is the native composition, reported truthfully
+  m->ga.mode = 0U;
+  check(s->machine.run_to_barrier(6U), "frame 6");
+  GenesisExtensionResult r = t->ext.result;
+  check(g_widescreen_scd.word_status == SEGA_MOD_E_NOT_OWNER && s->sched->fault.faulted == 0U && s->sched->disabled == 0U, "unowned Word RAM is SEGA_MOD_E_NOT_OWNER without a fault");
+  check(r.sequence == 6U && r.compat_accepted == 0U && r.compat_reason == GENESIS_COMPAT_UNSUPPORTED_SCENE && r.authored == 0U && r.authored_row_count == 0U && r.overlay_w == 0U && r.vsprite.status == 0U &&
+            r.scene[0] == '\0',
+        "the declined stamp frame claims nothing authored: no scenery, HUD, sprite or scene; the reason is the provider's UNSUPPORTED_SCENE");
+  check(equal_rgb(t->pixel(t->surface, 0U, 0U), rgb_of(kCram0)) && equal_rgb(t->pixel(t->surface, kSide + 160U, 100U), rgb_of(kCram0)), "the presented picture is the native composition with the generic columns");
+  check(s->sched->word_snaps_unowned == 1U, "the copy of that onset is counted as not owned");
+  // 1M: main's bank is readable (through main's own view), the other is not
+  m->ga.mode = SCD_MODE_1M;
+  check(s->machine.run_to_barrier(7U) && g_widescreen_scd.word_status == SEGA_MOD_OK, "1M: main's bank is read");
+  const uint32_t at = scd_word_ram_main_bank_physical(m, 0x100U);
+  check(g_widescreen_scd.word_value == ((static_cast<uint32_t>(m->word_ram[at]) << 8) | m->word_ram[at + 1U]), "through main's view of its bank");
+  g_widescreen_scd.mode = 8;
+  check(s->machine.run_to_barrier(8U) && g_widescreen_scd.word_status == SEGA_MOD_E_NOT_OWNER && t->ext.result.compat_reason == GENESIS_COMPAT_UNSUPPORTED_SCENE && s->sched->fault.faulted == 0U,
+        "1M: an offset outside main's bank is unavailable, not a fault");
+  m->ga.mode = SCD_MODE_RET;
+  g_widescreen_scd.mode = 7;
+  check(s->machine.run_to_barrier(9U) && t->ext.result.compat_accepted == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY), "the next owned frame is drawn again");
+  scd_vdp_present_set_extension(m, nullptr);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -359,6 +672,9 @@ int main(int argc, char **argv) {
   if (only.empty() || only == "capability") capability();
   if (only.empty() || only == "minor6") minor6();
   if (only.empty() || only == "vanilla") vanilla();
+  if (only.empty() || only == "journal") journal();
+  if (only.empty() || only == "bound") bound();
+  if (only.empty() || only == "word_ram") word_ram();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

@@ -62,10 +62,10 @@ The *Public docs and patch distribution* rows rest on the patches repository's h
 | Asset authoring | Sega CD | experimental | supported-with-limitations | `tests/mod_disc_edit_test.py` |
 | Graphics and HUD | Genesis / Mega Drive | supported-with-limitations | supported-and-tested | `tests/genesis_native_compat_viewer_sdl_test.c`, `tests/mod_vsprite_viewer_test.py`, `tests/mod_vsprite_wide_test.py`, `tests/mod_vsprite_abi2_test.py` |
 | Graphics and HUD | Master System | supported-with-limitations | supported-with-limitations | `tests/mod_sms_lifecycle_test.py`, `tests/sms_mod_scheduler_test.cpp` |
-| Graphics and HUD | Sega CD | unsupported | experimental | planned: SEG-148-T009 |
+| Graphics and HUD | Sega CD | experimental | experimental | `tests/mod_scd_widescreen_test.py`, `tests/mod_render_parity_test.cpp` |
 | Widescreen presentation (4:3 to 32:9 geometry; coverage is per package and per scene) | Genesis / Mega Drive | supported-with-limitations | supported-with-limitations | `tests/genesis_extension_test.cpp`, `tests/mod_vsprite_wide_test.py` |
 | Widescreen presentation (4:3 to 32:9 geometry; coverage is per package and per scene) | Master System | experimental | unsupported | planned: SEG-147-T009 |
-| Widescreen presentation (4:3 to 32:9 geometry; coverage is per package and per scene) | Sega CD | experimental | unsupported | planned: SEG-148-T010 |
+| Widescreen presentation (4:3 to 32:9 geometry; coverage is per package and per scene) | Sega CD | experimental | unsupported | `tests/mod_scd_widescreen_test.py`, `tests/mod_render_parity_test.cpp` |
 | Guest-native audio | Genesis / Mega Drive | supported-with-limitations | supported-and-tested | `tests/mod_sound_workflow_test.py`, `tests/mod_audio_api_test.py`, `tests/genesis_mod_audio_test.cpp` |
 | Guest-native audio | Master System | supported-with-limitations | supported-with-limitations | `tests/mod_audio_platforms_test.py`, `tests/sms_mod_scheduler_test.cpp`, `tests/mod_sms_sound_test.py` |
 | Guest-native audio | Sega CD | experimental | experimental | `tests/mod_audio_platforms_test.py`, `tests/sega_cd_mod_scheduler_test.cpp`, `tests/mod_disc_cdda_test.py`, `tests/mod_disc_sound_test.py` |

@@ -46,7 +46,7 @@ typedef struct SegaGenesisRenderApi {
    * reinterprets columns made for another view. A placement lives for one frame and needs only the render API. `left_px` above 1344 or `margin_px` above 672 is a range fault (the absolute bounds of two maximum margins and of one). Replaces the third and
    * fourth reserved slots: size and the others are unchanged. */
   int (*view_margin)(uint32_t *margin_px);
-  int (*view_left)(uint32_t left_px, uint32_t margin_px);
+  int (*view_left)(uint32_t left_px, uint32_t margin_px); /* minor 7: see view_bound for output that must be withdrawn with the placement */
   void *reserved[4];                          /* NULL */
   /* Appended by SEG-152-T005/T006 (ABI minor 1, ADR 0320 decisions 6 and 7; a provider reads these only when `size` covers them and its manifest declares abi.minor >= 1). */
 #if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 1)
@@ -93,6 +93,18 @@ typedef struct SegaGenesisRenderApi {
   int (*scenery_row_origin)(uint32_t plane, const int16_t *delta_cells, uint32_t rows, uint32_t bytes);
 #endif
 #endif
+#endif
+  /* Appended by SEG-148-T015 (ABI minor 7, ADR 0358; declare abi.minor = 7 and required_minor = 7, and read it only when `size` covers it). On the Genesis and the Sega CD tables alike. */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 7)
+  void *e_abi_minor_7_required_render; /* a source that declares abi.minor < 7 does not see view_bound */
+#else
+  /* Atomic staging of view-dependent output. Legal only inside a `render` callback; needs only the render API. Declares that this callback's `components` (SEGA_GEN_COMPONENT_HUD and/or
+   * SEGA_GEN_COMPONENT_SPRITES; anything else, or 0, is a range fault) were laid out for the view this callback declared: its `view_left` placement and/or its scenery windows / generic rows. Whenever the host
+   * withdraws that view for the frame it produces (a placement computed for another margin or out of range, a callback that is not the frame's own: skipped, restore, rewind; a declined or unserved scenery,
+   * including a cell the windows do not answer; Original, where nothing beside the picture is shown), it withdraws the bound components with it: no HUD and no virtual sprite drawn against another geometry.
+   * Unbound components keep the documented independent behaviour. Calls accumulate (union) within one callback; the declaration is committed with the callback's other output and lives for one frame.
+   * A provider that never calls it behaves exactly as before. */
+  int (*view_bound)(uint32_t components);
 #endif
 } SegaGenesisRenderApi;
 

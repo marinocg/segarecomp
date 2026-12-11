@@ -70,6 +70,13 @@
      "sha256": "b14e8a10c87073b135fd560ddbf7005d2d76f9c27896001e8b239f218caf2008",
      "change": "additive",
      "note": "SEG-148-T015 (ABI 2 minor 7, unreleased): SegaCdFeatures gains render, frame and vdp (the Genesis VDP render API, exact-frame view and VDP helpers; placeholders for abi.minor < 7). The Genesis render API, frame view and helper types moved unchanged into the new shared header segarecomp_mod_genesis_vdp.h, which segarecomp_mod_genesis.h and segarecomp_mod_scd.h include (no member, order or meaning changed; a Sega CD provider is compiled with platforms/genesis/sdk on its include path). Nothing for an existing provider to do."
+    },
+    {
+     "revision": 4,
+     "tier": "stable-additive",
+     "sha256": "6a2d9770cb219f24b10557d1f2e0b424fe3d056e32b5d117b7112d761dcc039d",
+     "change": "additive",
+     "note": "SEG-148-T015 (ADR 0358, ABI 2 minor 7, unreleased): SegaGenesisRenderApi appends view_bound (opt-in atomic staging: HUD / SPRITES output bound to the callback's declared view is withdrawn with it; minor-gated placeholder), on the Genesis and Sega CD tables alike; SEGA_MOD_CAP_FRAME_WORD_RAM = 18 (Sega CD render reads of declared main Word RAM ranges from a frame-coherent copy; unavailable bytes return SEGA_MOD_E_NOT_OWNER without a fault); a journaled Sega CD frame view carries SEGA_GEN_FRAME_VRAM_FRAME_START. Nothing for an existing provider to do."
     }
    ]
   },
@@ -149,6 +156,13 @@
      "sha256": "edf4ca45d5a91edaec720c76d43e5d6f84f9dead59ecf777c6dee90efd64ee11",
      "change": "additive",
      "note": "SEG-148-T015: overlay.rgba, scenery.words and frame.vdp become experimental on the Sega CD for native ABI 2 providers (the shared Genesis VDP presentation adapter); frame.vdp stays required-only. Luau Sega CD packages still cannot declare them."
+    },
+    {
+     "revision": 4,
+     "tier": "beta",
+     "sha256": "a54c8c2ebce7e40d5c379b99fcec38749006102bb3313c66014903daa1317d02",
+     "change": "additive",
+     "note": "SEG-148-T015 (ADR 0358): frame.word_ram (id 18), Sega CD experimental, native ABI 2 providers only: render-phase reads of the declared main.word_ram read ranges (1 to 65536 bytes in all, with memory.read.main.word_ram) from a copy taken at the vertical-blank onset, only bytes the main processor owned then. Unsupported on the Genesis and Master System; Luau Sega CD packages cannot declare it."
     }
    ]
   },
