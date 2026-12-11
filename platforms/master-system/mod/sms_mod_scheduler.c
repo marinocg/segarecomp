@@ -386,12 +386,13 @@ static const SegaSmsFrameView *build_frame_view(SmsModScheduler *s, uint64_t fra
   s->frame_view.width = SMS_FB_WIDTH;
   s->frame_view.height = f->height;
   s->frame_view.side = f->side <= SEGA_SMS_MARGIN_MAX ? f->side : 0U;
-  s->frame_view.flags = f->vram_stable ? SEGA_SMS_FRAME_VRAM_STABLE : 0U;
+  s->frame_view.flags = (f->vram_stable ? SEGA_SMS_FRAME_VRAM_STABLE : 0U) | (f->regs_stable ? SEGA_SMS_FRAME_REGISTERS_STABLE : 0U);
   s->frame_view.requested = (granted(s, SEGA_MOD_CAP_OVERLAY_RGBA) ? (SEGA_SMS_COMPONENT_HUD | SEGA_SMS_COMPONENT_SPRITES) : 0U) |
                             (granted(s, SEGA_MOD_CAP_SCENERY_WORDS) && s->frame_view.side != 0U ? SEGA_SMS_COMPONENT_SCENERY : 0U);
   s->frame_view.sequence = f->sequence;
   s->frame_view.vram = f->vram;
   s->frame_view.registers = f->registers;
+  s->frame_view.vram_units = f->unit_state;
   for (i = 0U; i < f->height; ++i) {
     const SmsRasterLine *l = &f->lines[i];
     SegaSmsFrameLine *o = &s->frame_lines[i];

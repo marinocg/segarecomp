@@ -62,7 +62,7 @@ static int journal_attached;
 static uint8_t wide_rgb[SMS_WIDE_MAX_BYTES];
 static SmsWideResult wide_last;
 static SmsSha256 wide_stream;
-static uint64_t wide_frames, wide_scenery_frames, wide_reason_counts[16], wide_vs_verified, wide_vs_authored, wide_spill;
+static uint64_t wide_frames, wide_scenery_frames, wide_reason_counts[16], wide_vs_verified, wide_vs_authored, wide_spill, wide_pool_pixels, wide_hud_frames, wide_layers_dropped, wide_sprite_frames;
 /* Per scene token (the provider's coverage claim): frames, served frames, scenery reasons and provider decline reasons. Bounded: tokens past the table are counted under "(more)". */
 #define WIDE_SCENES_MAX 48U
 typedef struct WideScene {
@@ -166,6 +166,10 @@ static void frame_done(void *context, uint64_t frame) {
     wide_vs_verified += wide_last.vs_verified_picture + wide_last.vs_verified_left + wide_last.vs_verified_right;
     wide_vs_authored += wide_last.vs_authored_picture + wide_last.vs_authored_left + wide_last.vs_authored_right;
     wide_spill += wide_last.hardware_spill_pixels;
+    wide_pool_pixels += wide_last.scenery_pool_pixels;
+    if (wide_last.hud_served) ++wide_hud_frames;
+    wide_layers_dropped += wide_last.layers_dropped;
+    if (wide_last.vs_verified_picture + wide_last.vs_verified_left + wide_last.vs_verified_right + wide_last.vs_authored_picture + wide_last.vs_authored_left + wide_last.vs_authored_right != 0U) ++wide_sprite_frames;
     sms_sha256_update_u64(&wide_stream, frame);
     sms_sha256_update_u32(&wide_stream, wide_last.width);
     sms_sha256_update(&wide_stream, wide_rgb, (size_t)wide_last.width * height * 3U);
@@ -331,7 +335,9 @@ int sms_mod_host_attach(SmsMachine *machine, SmsPad *pad, SmsVdp *vdp, SmsRender
   sms_sha256_init(&stream);
   sms_sha256_init(&wide_stream);
   wide_scene_count = 0U;
-  if (strstr(rows[lead].capabilities, "frame.sms_vdp") != NULL && draws_wide(rows[lead].capabilities)) { /* SEG-147-T013: only an authored widescreen mod pays for the journal */
+  if (strstr(rows[lead].capabilities, "frame.sms_vdp") != NULL && draws_wide(rows[lead].capabilities) && configs[lead].provider != NULL && configs[lead].provider->required_minor >= 7U) {
+    /* SEG-147-T013: only an authored widescreen mod pays for the journal: a native provider built for ABI minor 7 or later (an older package, or a Luau script, cannot reach the widescreen API:
+     * it keeps the legacy presentation path, scroll included, with no journal cost) */
     memset(&journal, 0, sizeof journal);
     renderer->journal = &journal;
     journal_attached = 1;
@@ -398,7 +404,7 @@ int sms_mod_host_compose_wide(const uint8_t *framebuffer, uint32_t height, uint6
     return 0;
   }
   drew = sms_mod_widescreen_compose(p, p_sequence, journal_attached ? sms_raster_journal_frame(&journal) : NULL, framebuffer, height, sequence, rgb, res);
-  *layer_count = sms_mod_widescreen_layers(p, p_sequence, sequence, layers);
+  *layer_count = sms_mod_widescreen_layers(p, p_sequence, sequence, res->scenery_served, layers);
   return drew || *layer_count != 0;
 }
 
@@ -420,14 +426,15 @@ int sms_mod_host_wide_surface(const uint8_t *framebuffer, uint32_t height, uint6
     const uint32_t verified = res.vs_verified_picture + res.vs_verified_left + res.vs_verified_right, authored = res.vs_authored_picture + res.vs_authored_left + res.vs_authored_right;
     if (verified + authored != 0U) { /* the compositor's own drawn-pixel report; provenance 1 only when every drawn actor pixel came from this frame's own VRAM */
       out->actor_stage = SV_ACT_COMPOSED;
-      out->actor_provenance = authored == 0U ? 1U : 2U;
-      out->actor_state_verified = (uint8_t)(authored == 0U);
-      out->actor_pixels_verified = verified;
-      out->actor_pixels_authored = authored;
-      out->actor_left_verified = res.vs_verified_left;
-      out->actor_left_authored = res.vs_authored_left;
-      out->actor_right_verified = res.vs_verified_right;
-      out->actor_right_authored = res.vs_authored_right;
+      /* The host checks only the ART of a VERIFIED sprite (this frame's VRAM); it never verifies that the actor exists, sits where it is drawn or takes part in gameplay. In the shared vocabulary that
+       * is provider-asserted (provenance 2), never game-state verified (provenance 1, which requires a verified guest-state snapshot): every drawn pixel is reported as authored. */
+      out->actor_provenance = 2U;
+      out->actor_state_verified = 0U;
+      out->actor_pixels_verified = 0U;
+      out->actor_pixels_authored = verified + authored;
+      out->actor_left_verified = out->actor_right_verified = 0U;
+      out->actor_left_authored = res.vs_verified_left + res.vs_authored_left;
+      out->actor_right_authored = res.vs_verified_right + res.vs_authored_right;
       out->actor_picture = native_rgb;
     }
   }
@@ -584,8 +591,12 @@ void sms_mod_host_summary(FILE *out, const char *extra) {
       fprintf(out, "\",\"last\":{\"width\":%u,\"height\":%u,\"left\":%u,\"right\":%u,\"side\":%u,\"scenery\":\"%s\",\"sprites\":\"%s\",\"scene\":\"", (unsigned)wide_last.width,
               (unsigned)wide_last.height, (unsigned)wide_last.left, (unsigned)wide_last.right, (unsigned)wide_last.side, sms_wide_reason_name(wide_last.scenery_reason), sms_wide_reason_name(wide_last.sprite_reason));
       put_json_text(out, wide_last.scene, (uint32_t)strlen(wide_last.scene));
-      fprintf(out, "\"},\"verified_actor_pixels\":%llu,\"authored_sprite_pixels\":%llu,\"hardware_spill_pixels\":%llu,\"reasons\":{", (unsigned long long)wide_vs_verified,
-              (unsigned long long)wide_vs_authored, (unsigned long long)wide_spill);
+      /* Delivered output only: sprite pixels actually drawn, by what the host checked (vram_art: the art is this frame's VRAM; the actor itself is provider-asserted, never game-state verified),
+       * HUD frames with at least one composed layer, geometry-dependent layers dropped with an unserved scenery, scenery pixels drawn from provider-owned patterns. `reasons` counts every frame's scenery
+       * result: `declined` is the provider's own decline (its reasons per scene under `declines`), every other non-`ok` reason is a host rejection. */
+      fprintf(out, "\"},\"sprite_frames\":%llu,\"vram_art_sprite_pixels\":%llu,\"authored_sprite_pixels\":%llu,\"actor_state\":\"provider_asserted\",\"hardware_spill_pixels\":%llu,\"scenery_pool_pixels\":%llu,\"hud_frames\":%llu,\"layers_dropped_with_scenery\":%llu,\"reasons\":{",
+              (unsigned long long)wide_sprite_frames, (unsigned long long)wide_vs_verified, (unsigned long long)wide_vs_authored, (unsigned long long)wide_spill, (unsigned long long)wide_pool_pixels,
+              (unsigned long long)wide_hud_frames, (unsigned long long)wide_layers_dropped);
       for (r = 0U, i = 0U; r < 16U; ++r)
         if (wide_reason_counts[r] != 0U) fprintf(out, "%s\"%s\":%llu", i++ != 0U ? "," : "", sms_wide_reason_name((SmsWideReason)r), (unsigned long long)wide_reason_counts[r]);
       fputs("},\"scenes\":[", out);

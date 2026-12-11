@@ -98,7 +98,7 @@ int sms_mod_present_vsprite(SmsModPresentation *p, const SegaSmsVirtualSprite *v
 
 int sms_mod_present_layer(SmsModPresentation *p, uint32_t index, uint32_t anchor, uint32_t reference, int32_t dx, int32_t dy, uint32_t w, uint32_t h, uint32_t z) {
   SmsModLayer *l;
-  if (index < 1U || index > SMS_MOD_LAYERS_MAX || anchor > 8U || reference > 1U || z > 3U || w < 1U || w > SMS_MOD_LAYER_SIDE_MAX || h < 1U || h > SMS_MOD_LAYER_SIDE_MAX || dx < -2048 || dx > 2048 ||
+  if (index < 1U || index > SMS_MOD_LAYERS_MAX || anchor > 8U || reference > 1U || (z & ~SEGA_SMS_LAYER_WITH_SCENERY) > 3U || w < 1U || w > SMS_MOD_LAYER_SIDE_MAX || h < 1U || h > SMS_MOD_LAYER_SIDE_MAX || dx < -2048 || dx > 2048 ||
       dy < -2048 || dy > 2048 || p->layers[index].declared)
     return SEGA_MOD_E_RANGE;
   if (p->layer_pixels_used + w * h > SMS_MOD_LAYER_PIXELS) return SEGA_MOD_E_BUDGET;
@@ -106,7 +106,8 @@ int sms_mod_present_layer(SmsModPresentation *p, uint32_t index, uint32_t anchor
   l->declared = 1U;
   l->anchor = anchor;
   l->reference = reference;
-  l->z = z;
+  l->z = z & 3U;
+  l->with_scenery = (uint8_t)((z & SEGA_SMS_LAYER_WITH_SCENERY) != 0U);
   l->w = w;
   l->h = h;
   l->dx = dx;

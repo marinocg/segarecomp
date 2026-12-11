@@ -64,7 +64,7 @@ Add `--sdl3-include` and `--sdl3-lib` for the played program. A headless program
 
 * **Authored widescreen** (experimental, native C11 only, `abi.minor = 7`; ADR 0356): with `frame.sms_vdp`, `scenery.words` and `overlay.rgba` a provider answers the world beyond the 256-pixel
   picture from the game's own level data (`scenery_window`, `scenery_pattern`), adds actors beyond the edges (`vsprite_add`: `VERIFIED` from the frame's own VRAM, or `AUTHORED`), places the picture
-  (`view_margin`, `view_left`) and draws positioned HUD layers (`overlay_layer`, `overlay_bitmap`). The frame view gives each line's scroll and CRAM. A frame is widened only when every planned column is
+  (`view_margin`, `view_left`) and draws positioned HUD layers (`overlay_layer`, `overlay_bitmap`; a layer whose `z` carries `SEGA_SMS_LAYER_WITH_SCENERY`, such as a HUD moved into the margin, is shown only on frames whose scenery is served). The frame view gives each line's scroll and CRAM, VRAM at the last active line, `SEGA_SMS_FRAME_VRAM_STABLE` / `SEGA_SMS_FRAME_REGISTERS_STABLE` and `vram_units` (which 32-byte units the game wrote during the display: check the units you read before trusting `vram`). A frame is widened only when every planned column is
   answered; otherwise the viewer shows its generic picture and the summary names the reason. A complete example: [`widescreen-native`](../../platforms/master-system/sdk/examples/widescreen-native).
   Headless: `--mod-aspect 16:9` (or `16:9:square`).
 * **Cartridge tables in `render`** (experimental, native C11 only, `abi.minor = 7`; ADR 0357): `memory.read.z80.rom` with `[[memory]]` ranges of space `z80.rom` (byte offsets into the revision's

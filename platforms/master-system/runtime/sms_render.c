@@ -61,6 +61,8 @@ static void journal_begin_frame(SmsRasterJournal *j, const SmsVdp *v, unsigned h
   f->side = height == 224u ? j->request_side_224 : j->request_side_192;
   j->lines_done = 0u;
   memcpy(f->vram_first, v->vram, sizeof f->vram_first);
+  memcpy(f->regs_first, v->reg, sizeof f->regs_first);
+  f->regs_stable = 1u;
   memcpy(j->vram_prev, v->vram, sizeof j->vram_prev);
   memset(f->unit_state, 0, sizeof f->unit_state);
   f->change_count = 0u;
@@ -86,6 +88,7 @@ static SmsRasterLine *journal_line(SmsRasterJournal *j, const SmsVdp *v, unsigne
         f->unit_state[u] = SMS_RASTER_UNIT_CHANGED;
       }
   }
+  if (v->reg[2] != f->regs_first[2] || v->reg[5] != f->regs_first[5] || v->reg[6] != f->regs_first[6] || v->reg[10] != f->regs_first[10]) f->regs_stable = 0u;
   memset(l, 0, sizeof *l);
   l->r0 = v->reg[0];
   l->r1 = v->reg[1];

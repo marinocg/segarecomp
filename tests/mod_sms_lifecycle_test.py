@@ -257,6 +257,48 @@ blended = tuple((c0 * 128 + c1 * 127 + 127) // 255 for c0, c1 in zip((255, 0, 0)
 cli.check(pixel(200, 100) == blended and pixel(204, 100) == (0x12, 0x34, 0x56), f"overlay: straight alpha over the transformed picture: {pixel(200, 100)} vs {blended}")
 cli.check(pixel(8, 8) == (0x12, 0x34, 0x56), "the render-phase VDP copy reads the guest's real CRAM (not the presentation override)")
 
+cli.check("widescreen" not in p["mod"], "an older-ABI script mod with frame.sms_vdp + overlay.rgba pays no raster-journal cost (no authored widescreen evidence, no journal)")
+
+# SEG-147-T013 F: the same legacy presentation from native C11 providers built for ABI minor 6 (before the authored widescreen) and minor 7 (with it, unused): the legacy scroll, palette remap,
+# authored sprites and overlay are presented bit for bit as the script's; only the minor 7 provider attaches the exact-frame journal, and the new composer neither drops nor alters its legacy scroll.
+PRESENT_NATIVE = r"""#include <segarecomp_mod_sms.h>
+static void phase(void *state, const SegaModHost *host) {
+  const SegaMasterSystemFeatures *f = (const SegaMasterSystemFeatures *)host->platform_features;
+  static const uint8_t colours[16] = {0x00U, 0x03U, 0x0CU};
+  static const uint8_t pattern[32] = {0x12U};
+  const SegaSmsRenderApi *r;
+  (void)state;
+  if (host->phase != SEGA_MOD_PHASE_RENDER || f == 0 || f->render == 0) return;
+  r = f->render;
+  (void)r->palette_color(0x30U, 0x123456U);
+  (void)r->scroll(3, 2);
+  (void)r->sprite_colors(colours);
+  (void)r->sprite_pattern(0U, pattern);
+  (void)r->sprite_add(100, 50, 1U, 1U, 0U, 0U);
+  (void)r->sprite_add(120, 50, 1U, 1U, 0U, 3U);
+  (void)r->overlay_rect(200, 100, 4, 4, 0xff000080U);
+}
+static const SegaModProvider provider = {sizeof(SegaModProvider), SEGA_MOD_ABI_MAJOR, MINOR, SEGA_MOD_PLATFORM, "legacy-present", 1U, 0, phase, 0, 0, 0, {0}};
+const SegaModProvider *segarecomp_mod_provider(void **state_out) {
+  if (state_out != 0) *state_out = 0;
+  return &provider;
+}
+"""
+for minor in (6, 7):
+    def native_only(t, minor=minor):
+        t = t.replace('minor = 5', f'minor = {minor}').replace('required = ["frame.work_ram", "host.log", "input.intercept", "input.read", "memory.write.z80.work_ram", "overlay.rgba", "present.transform", "state.mod"]',
+                                                               'required = ["frame.sms_vdp", "overlay.rgba", "present.transform"]')
+        return t.split("# The ONE byte")[0] + '[[source]]\nkind = "native-c11"\npath = "src/main.c"\n'
+    legacy_package, legacy_id = pack(f"legacy{minor}", project(f"legacy{minor}", EXAMPLES / "gameplay-native", mutate=native_only, native=PRESENT_NATIVE.replace("MINOR", f"{minor}U")))
+    legacy_program, _ = program(f"legacy{minor}", legacy_package, legacy_id, native=True)
+    lp = run(legacy_program, INPUT, extra=OBSERVE)
+    cli.check(lp["rc"] == 0 and lp["mod"]["faulted"] is False, f"the minor {minor} legacy provider runs: {lp['mod']}")
+    cli.check(guest(lp) == guest(v), f"minor {minor}: the guest is bit-identical to Vanilla")
+    cli.check(lp["read"]("presented.rgb") == picture, f"minor {minor}: the legacy scroll, palette remap, authored sprites and overlay are presented exactly as the script's")
+    cli.check(("widescreen" in lp["mod"]) == (minor >= 7), f"minor {minor}: the journal is attached only for a provider built for minor 7 or later")
+    if minor >= 7:
+        cli.check(lp["mod"]["widescreen"]["scenery_frames"] == 0, "minor 7 without scenery: no frame is presented as authored widescreen")
+
 empty_package, empty_id = pack("empty", project("empty", mutate=only, script="function render(frame) end\n"))
 empty_program, _ = program("empty", empty_package, empty_id)
 e = run(empty_program, INPUT, extra=OBSERVE)

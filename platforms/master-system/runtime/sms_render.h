@@ -139,6 +139,8 @@ typedef struct SmsRasterFrame {
   uint32_t height;   /* 192 or 224 */
   uint32_t side;     /* the host's per-side plan latched at line 0 (0 = none) */
   uint8_t vram_stable; /* no VRAM byte changed between line 0 and the last active line, as seen at every line */
+  uint8_t regs_stable; /* R2 (name table), R5 (sprite table), R6 (sprite patterns) and R10 never differed from their line-0 values on any active line */
+  uint8_t regs_first[SMS_VDP_REGISTERS]; /* the registers line 0 was drawn with */
   uint8_t registers[SMS_VDP_REGISTERS];
   uint8_t vram[SMS_VDP_VRAM_SIZE];       /* at the last active line */
   uint8_t vram_first[SMS_VDP_VRAM_SIZE]; /* at line 0 */

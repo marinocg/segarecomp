@@ -122,6 +122,7 @@ struct Rig {
   std::vector<std::uint8_t> sprite_flags;
   SegaModProvider custom{};
   void *provider_state = nullptr;
+  void (*extra)(SmsVdp *v, std::uint32_t line, std::uint64_t f) = nullptr;   // a test's own writes on top of the game's
 
   Rig() {
     std::memset(vdp.get(), 0, sizeof(SmsVdp));
@@ -237,6 +238,7 @@ struct Rig {
         for (unsigned p = 300; p < 400; ++p) v->vram[p * 32U + line] ^= 0x5AU;   // 300 changes of patterns nothing presents
       if (s.vram_poke_sprite && line == 50) v->vram[(FW_SPRITE_BASE + 1U) * 32U + 9U] ^= 0x5AU;
     }
+    if (extra != nullptr) extra(v, line, f);
   }
   std::vector<SmsModRange> ranges;   // ADR 0357 tests: declared ranges handed to the scheduler
   std::string attach(std::uint64_t caps, const SegaModProvider *provider, void **pstate_out, std::uint32_t phases = bit(SEGA_MOD_PHASE_RESET) | bit(SEGA_MOD_PHASE_RENDER) | bit(SEGA_MOD_PHASE_FRAME_END)) {
@@ -483,7 +485,7 @@ void test_native_identity_and_model() {
     SmsWideResult res{};
     (void)again.compose(rgb, res);
     SvOverlayLayer layers[SMS_MOD_LAYERS_MAX];
-    const int n = sms_mod_widescreen_layers(sms_mod_scheduler_presentation(again.sched.get()), sms_mod_scheduler_presentation_sequence(again.sched.get()), again.renderer->frames_completed, layers);
+    const int n = sms_mod_widescreen_layers(sms_mod_scheduler_presentation(again.sched.get()), sms_mod_scheduler_presentation_sequence(again.sched.get()), again.renderer->frames_completed, res.scenery_served, layers);
     sms_mod_widescreen_blend_layers(layers, n, rgb.data(), &res);
     const std::uint8_t *corner = &rgb[(2U * res.width + 2U) * 3U];
     check(n == 1 && res.scenery_served && corner[0] == 255 && corner[1] == 255 && corner[2] == 255, "the HUD layer is drawn at the presented surface's top-left corner");
@@ -491,7 +493,7 @@ void test_native_identity_and_model() {
     SmsWideResult stale{};
     (void)again.compose(rgb, stale, 1);
     check(!stale.scenery_served && stale.scenery_reason == SMS_WIDE_STALE && stale.width == 256U &&
-              sms_mod_widescreen_layers(sms_mod_scheduler_presentation(again.sched.get()), sms_mod_scheduler_presentation_sequence(again.sched.get()), again.renderer->frames_completed + 1U, layers) == 0,
+              sms_mod_widescreen_layers(sms_mod_scheduler_presentation(again.sched.get()), sms_mod_scheduler_presentation_sequence(again.sched.get()), again.renderer->frames_completed + 1U, 1, layers) == 0,
           "a presentation never describes another frame (stale)");
   }
 }
@@ -683,6 +685,127 @@ void test_composer_paths() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// SEGA_SMS_LAYER_WITH_SCENERY: geometry-dependent layers (a HUD moved into the margin and the cover of its native place) are composed only with the frame's served scenery; independent layers are kept
+// over whatever geometry the frame gets. Asserted on the composed pixels: each layer is a solid 8 x 8 block of a colour no Mode 4 palette can produce.
+void test_dependent_layers() {
+  void *pstate = nullptr;
+  Rig r;
+  check(r.attach(kWideCaps, segarecomp_mod_provider(&pstate), &pstate).empty(), "attach");
+  r.journal->request_side_192 = 48;
+  r.start(true);
+  r.run(7);
+  const auto base = std::make_unique<SmsModPresentation>(*sms_mod_scheduler_presentation(r.sched.get()));
+  const std::uint64_t seq = sms_mod_scheduler_presentation_sequence(r.sched.get());
+  const SmsRasterFrame *frame = sms_raster_journal_frame(r.journal.get());
+  struct Block { std::uint32_t index, anchor, reference, z; std::int32_t dx, dy; std::uint8_t rgb[3]; };
+  const Block blocks[3] = {{1, 0, 0, SEGA_SMS_LAYER_WITH_SCENERY, 16, 4, {201, 7, 9}},     // cover of the native HUD place (picture-anchored, dependent)
+                           {2, 0, 1, 1U | SEGA_SMS_LAYER_WITH_SCENERY, 4, 4, {7, 201, 13}}, // the moved HUD (surface-anchored, dependent)
+                           {3, 2, 0, 2, -12, 4, {9, 9, 203}}};                               // an independent overlay on the picture
+  const auto with_layers = [&](const SmsModPresentation &from) {
+    auto q = std::make_unique<SmsModPresentation>(from);
+    std::memset(q->layers, 0, sizeof q->layers);   // only this test's layers
+    q->layer_pixels_used = 0;
+    for (const Block &b : blocks) {
+      std::uint8_t px[8 * 8 * 4];
+      for (int i = 0; i < 64; ++i) { px[i * 4] = b.rgb[0]; px[i * 4 + 1] = b.rgb[1]; px[i * 4 + 2] = b.rgb[2]; px[i * 4 + 3] = 255; }
+      check(sms_mod_present_layer(q.get(), b.index, b.anchor, b.reference, b.dx, b.dy, 8, 8, b.z) == SEGA_MOD_OK, "layer " + std::to_string(b.index));
+      check(sms_mod_present_bitmap(q.get(), b.index, 0, 0, 8, 8, px, 32) == SEGA_MOD_OK, "bitmap " + std::to_string(b.index));
+    }
+    return q;
+  };
+  std::vector<std::uint8_t> rgb(SMS_WIDE_MAX_BYTES), plain(SMS_WIDE_MAX_BYTES);
+  SmsWideResult res{}, res_plain{};
+  // Composes `q` against `fr` (bound to `frame_seq`), blends its layers as the host does, and counts the pixels of each block's colour; the rest must equal the same composition without layers.
+  const auto run = [&](const SmsModPresentation &q, const SmsRasterFrame *fr, std::uint64_t frame_seq, std::array<unsigned, 3> &count) {
+    (void)sms_mod_widescreen_compose(&q, seq, fr, r.renderer->last, r.renderer->last_height, frame_seq, rgb.data(), &res);
+    auto bare = std::make_unique<SmsModPresentation>(q);
+    std::memset(bare->layers, 0, sizeof bare->layers);
+    (void)sms_mod_widescreen_compose(bare.get(), seq, fr, r.renderer->last, r.renderer->last_height, frame_seq, plain.data(), &res_plain);
+    SvOverlayLayer layers[SMS_MOD_LAYERS_MAX];
+    const int n = sms_mod_widescreen_layers(&q, seq, frame_seq, res.scenery_served, layers);
+    sms_mod_widescreen_blend_layers(layers, n, rgb.data(), &res);
+    count = {0, 0, 0};
+    unsigned other = 0;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(res.width) * res.height; ++i) {
+      const std::uint8_t *c = &rgb[i * 3];
+      bool hit = false;
+      for (std::size_t b = 0; b < 3; ++b)
+        if (c[0] == blocks[b].rgb[0] && c[1] == blocks[b].rgb[1] && c[2] == blocks[b].rgb[2]) { ++count[b]; hit = true; }
+      if (!hit && std::memcmp(c, &plain[i * 3], 3) != 0) ++other;
+    }
+    check(res.width == res_plain.width && other == 0U, "no pixel outside the layers changes (" + std::to_string(other) + ")");
+  };
+  std::array<unsigned, 3> c{};
+  const auto served = with_layers(*base);
+  run(*served, frame, seq, c);
+  check(res.scenery_served && c[0] == 64U && c[1] == 64U && c[2] == 64U && res.layers_composed == 3U && res.layers_dropped == 0U && res.hud_served,
+        "served scenery: the cover, the moved HUD and the independent overlay are all composed");
+  // every way the scenery is not served drops exactly the two dependent layers and keeps the independent one, on the plain picture
+  const auto expect_dropped = [&](const char *name, SmsWideReason reason, const SmsModPresentation &q, const SmsRasterFrame *fr) {
+    run(q, fr, seq, c);
+    check(!res.scenery_served && res.scenery_reason == reason && res.width == 256U && c[0] == 0U && c[1] == 0U && c[2] == 64U && res.layers_dropped == 2U && res.layers_composed == 1U && res.hud_served,
+          std::string(name) + ": dependent layers dropped, the independent overlay kept (" + sms_wide_reason_name(res.scenery_reason) + " " + std::to_string(c[0]) + "/" + std::to_string(c[1]) + "/" +
+              std::to_string(c[2]) + ")");
+  };
+  {
+    auto q = with_layers(*base);
+    q->window_count = 1;
+    expect_dropped("missing cell", SMS_WIDE_MISSING_CELL, *q, frame);
+  }
+  {
+    auto q = with_layers(*base);
+    for (unsigned i = 0; i < q->window_words_used; ++i) q->window_words[i] = static_cast<std::uint16_t>(q->window_words[i] | SEGA_SMS_CELL_UNAVAILABLE);
+    expect_dropped("unavailable cell", SMS_WIDE_UNAVAILABLE_CELL, *q, frame);
+  }
+  {
+    auto f2 = std::make_unique<SmsRasterFrame>(*frame);
+    std::memset(f2->unit_state, SMS_RASTER_UNIT_UNSTABLE, sizeof f2->unit_state);
+    auto q = with_layers(*base);
+    for (unsigned i = 0; i < q->window_words_used; ++i) q->window_words[i] = static_cast<std::uint16_t>(q->window_words[i] & ~SEGA_SMS_CELL_POOL);   // every cell from the frame's VRAM
+    expect_dropped("unstable pattern", SMS_WIDE_VRAM_UNSTABLE, *q, f2.get());
+  }
+  {
+    auto f2 = std::make_unique<SmsRasterFrame>(*frame);
+    f2->lines[100].flags = static_cast<std::uint8_t>(f2->lines[100].flags | SMS_RASTER_VSCROLL_LOCK);
+    expect_dropped("vertical-scroll lock", SMS_WIDE_VSCROLL_LOCK, *served, f2.get());
+  }
+  {
+    auto f2 = std::make_unique<SmsRasterFrame>(*frame);
+    f2->sequence = seq + 1U;   // the journal describes another frame than the presented one
+    expect_dropped("stale frame", SMS_WIDE_STALE, *served, f2.get());
+  }
+  {
+    auto q = with_layers(*base);
+    q->has_placement = 1;
+    q->left_px = 40;
+    q->margin_px = 48;
+    auto f2 = std::make_unique<SmsRasterFrame>(*frame);
+    f2->side = 64;   // the host planned another margin for this frame (aspect change)
+    expect_dropped("aspect change", SMS_WIDE_PLACEMENT, *q, f2.get());
+  }
+  {
+    auto q = with_layers(*base);
+    q->has_scroll = 1;   // a legacy picture offset cannot be combined with authored columns
+    q->dx = 3;
+    expect_dropped("invalid placement", SMS_WIDE_PLACEMENT, *q, frame);
+  }
+  {
+    auto q = with_layers(*base);
+    q->declined = SEGA_SMS_COMPONENT_SCENERY;
+    q->decline_reason = SEGA_SMS_REASON_MISMATCH;
+    expect_dropped("scenery declined by the provider (independent HUD overlay kept)", SMS_WIDE_DECLINED, *q, frame);
+  }
+  {
+    auto q = with_layers(*base);
+    q->declined = SEGA_SMS_COMPONENT_HUD;   // the provider declined its HUD: no layer at all, the scenery is still served
+    run(*q, frame, seq, c);
+    check(res.scenery_served && c[0] + c[1] + c[2] == 0U && !res.hud_served && res.layers_composed == 0U, "HUD declined: no layer composed, scenery served");
+  }
+  run(*served, frame, seq + 1U, c);   // a presentation of another frame (restore, rewind, skipped callback) composes nothing of the mod
+  check(!res.scenery_served && res.scenery_reason == SMS_WIDE_STALE && c[0] + c[1] + c[2] == 0U, "a presentation bound to another frame composes no layer");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // ADR 0357: `z80.rom` reads. Byte offsets into the machine's own cartridge image, render phase only, inside one declared range, width 1/2 little-endian, bounded per callback, never writable.
 struct RomProbe {
   int mode;
@@ -791,6 +914,62 @@ void test_rom_reads() {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// SEG-147-T013 B: the exact-frame view states which sources every line was drawn from: SEGA_SMS_FRAME_VRAM_STABLE, SEGA_SMS_FRAME_REGISTERS_STABLE and the per-unit `vram_units`.
+struct ViewRecord { std::uint32_t flags = 0; std::vector<std::uint8_t> units; bool seen = false; };
+std::array<ViewRecord, 16> g_views;
+void view_probe_phase(void *, const SegaModHost *h) {
+  const auto *f = static_cast<const SegaMasterSystemFeatures *>(h->platform_features);
+  if (h->phase != SEGA_MOD_PHASE_RENDER || f == nullptr || f->frame == nullptr || f->frame->sequence == 0U || f->frame->sequence > g_views.size()) return;
+  ViewRecord &r = g_views[f->frame->sequence - 1U];
+  r.seen = true;
+  r.flags = f->frame->flags;
+  r.units.assign(f->frame->vram_units, f->frame->vram_units + 512);
+}
+void stability_writes(SmsVdp *v, std::uint32_t line, std::uint64_t f) {
+  switch (f) {
+    case 0: if (line == 80) v->vram[400U * 32U + 3U] ^= 0x5AU; break;                                   // an unrelated pattern streamed during the display
+    case 1: if (line == 50) v->reg[2] = 0xFD; if (line == 51) v->reg[2] = 0xFF; break;                  // the name-table base moved for one line, then back
+    case 3: if (line == 80) v->vram[0x3800U + 10U * 64U + 6U] ^= 0x01U; break;                          // a name-table word changed during the display
+    case 4: if (line == 80) v->vram[0x3F00U + 0x80U] ^= 0x10U; break;                                   // a sprite table entry (x) changed
+    case 7: if (line == 80) v->reg[6] ^= 0x04U; if (line == 120) v->reg[6] ^= 0x04U; break;            // the sprite pattern base switched and back
+    case 8: if (line == 80) v->cram[3] ^= 0x15U; break;                                                 // palette only
+    case 13: if (line == 60 || line == 120) v->vram[0x3800U + 12U * 64U + 8U] ^= 0x40U; break;         // a name-table word changed and restored: the final bytes equal the first
+    default: break;
+  }
+}
+void test_frame_view_stability() {
+  SegaModProvider provider{};
+  provider.size = sizeof provider;
+  provider.abi_major = SEGA_MOD_ABI_MAJOR;
+  provider.required_minor = 7;
+  provider.platform = SEGA_MOD_PLATFORM_MASTER_SYSTEM;
+  provider.name = "view-probe";
+  provider.implementation_version = 1;
+  provider.phase = view_probe_phase;
+  void *st = nullptr;
+  Rig r;
+  for (ViewRecord &v : g_views) v = ViewRecord{};
+  check(r.attach(kWideCaps, &provider, &st).empty(), "attach the view probe");
+  r.journal->request_side_192 = 48;
+  r.start(true);
+  r.extra = stability_writes;
+  r.run(15);
+  const auto changed = [](const ViewRecord &v) { std::vector<unsigned> u; for (unsigned i = 0; i < v.units.size(); ++i) if (v.units[i] != 0U) u.push_back(i); return u; };
+  const unsigned nt = 0x3800U / 32U;
+  for (unsigned f : {0U, 1U, 3U, 4U, 7U, 8U, 13U}) check(g_views[f].seen && g_views[f].units.size() == 512U, "frame " + std::to_string(f) + " is described");
+  check(changed(g_views[0]) == std::vector<unsigned>{400U} && (g_views[0].flags & SEGA_SMS_FRAME_VRAM_STABLE) == 0U && (g_views[0].flags & SEGA_SMS_FRAME_REGISTERS_STABLE) != 0U,
+        "an unrelated pattern write marks only its unit (VRAM not stable, registers stable)");
+  check((g_views[1].flags & SEGA_SMS_FRAME_REGISTERS_STABLE) == 0U && (g_views[1].flags & SEGA_SMS_FRAME_VRAM_STABLE) != 0U, "a name-table base changed for one line (even back) clears REGISTERS_STABLE");
+  check(changed(g_views[3]) == std::vector<unsigned>{nt + 10U * 2U} && (g_views[3].flags & SEGA_SMS_FRAME_VRAM_STABLE) == 0U, "a name-table word written mid-frame marks exactly its unit");
+  check(changed(g_views[4]) == std::vector<unsigned>{0x3F80U / 32U}, "a sprite table write marks the sprite table unit");
+  check((g_views[7].flags & SEGA_SMS_FRAME_REGISTERS_STABLE) == 0U, "the sprite pattern base switched mid-frame and back clears REGISTERS_STABLE");
+  check(g_views[8].flags == (SEGA_SMS_FRAME_VRAM_STABLE | SEGA_SMS_FRAME_REGISTERS_STABLE) && changed(g_views[8]).empty(), "a palette-only change keeps both flags (colours are per line)");
+  check(changed(g_views[13]) == std::vector<unsigned>{nt + 12U * 2U} && (g_views[13].flags & SEGA_SMS_FRAME_VRAM_STABLE) == 0U, "a unit written and restored to its first bytes is still marked");
+  check(g_views[2].seen && g_views[2].flags != 0U, "frame 2 (the script's flood) is described too");
+  check(g_views[5].seen && g_views[5].flags == (SEGA_SMS_FRAME_VRAM_STABLE | SEGA_SMS_FRAME_REGISTERS_STABLE) && changed(g_views[5]).empty(), "an untouched frame: both flags, no unit");
+}
+
 }  // namespace
 
 int main() {
@@ -799,6 +978,8 @@ int main() {
   test_restore_and_aspect();
   test_refusals();
   test_composer_paths();
+  test_dependent_layers();
+  test_frame_view_stability();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

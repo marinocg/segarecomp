@@ -17,9 +17,12 @@ changing what the guest executes or the native picture, and without a second ren
    background-priority mask, the sprite colours under the left-column blank and the hardware-sprite spill 8 columns left and 16 right (first opaque pixel in SAT order wins, as natively). At the last
    active line it publishes the frame (double buffered) with VRAM and the registers at that line. VRAM is tracked line-exactly: the frame keeps VRAM at line 0, and each active line compares VRAM with
    the previous line and records every changed 32-byte unit (one pattern, or 16 name-table words) with the line it first applies to and its bytes, in a bounded per-frame log (256 entries; a unit
-   changed after the log is full is marked unstable). `vram_stable` = no unit changed during the active display. A frame is published only when every line was journaled. The planned per-side margin is latched at line 0 from the host's request (192 and 224 lines separately). Native output, digest and sprite flags are unchanged (tested).
+   changed after the log is full is marked unstable). `vram_stable` = no unit changed during the active display (a unit written and restored to its first bytes still counts as changed); `regs_stable` = R2 (name table), R5 (sprite table), R6 (sprite pattern base) and R10 held their line-0 values on every active line. A frame is published only when every line was journaled. The planned per-side margin is latched at line 0 from the host's request (192 and 224 lines separately). Native output, digest and sprite flags are unchanged (tested).
 2. **ABI minor 7 (append-only).** `SegaMasterSystemFeatures` appends `widescreen` (`SegaSmsWidescreenApi *`, non-NULL when `overlay.rgba` or `scenery.words` is granted) and `frame`
-   (`SegaSmsFrameView *`, only inside `render`, only with `frame.sms_vdp`, only when the journal published exactly the frame being described). Sources declaring `abi.minor < 7` see placeholder members
+   (`SegaSmsFrameView *`, only inside `render`, only with `frame.sms_vdp`, only when the journal published exactly the frame being described). The view's `vram` is VRAM at the last active line;
+   its `flags` carry `SEGA_SMS_FRAME_VRAM_STABLE` and `SEGA_SMS_FRAME_REGISTERS_STABLE`, and `vram_units` (512 bytes, one per 32-byte unit) says which units were written during the display.
+   That is the one finer read-only helper: a provider that reads only its name table, its sprite table and the patterns it inspects checks those units instead of refusing every frame in which
+   the game streamed unrelated patterns (measured on a real game: a quarter of its frames). The change log itself, per-line VRAM and per-pixel callbacks are not exposed. Sources declaring `abi.minor < 7` see placeholder members
    (`E_ABI_MINOR_UNDECLARED`). Capability ids are reused: `scenery.words` (5) becomes `experimental` on the Master System; `overlay.rgba` (6) gates sprites and layers; `frame.sms_vdp` (4) the frame view.
    **Shared unreleased minor.** ABI minor 7 is not in any release yet (the last release, v0.12.0, ships minor 6), and [ADR 0355](0355-native-mod-data-assets-and-gamepad-rumble.md)
    (SEG-153-T085) appends the Genesis `asset` and `rumble` members in the same minor. The two sets of changes stay in one minor 7 on purpose: each is append-only to a
@@ -40,6 +43,15 @@ changing what the guest executes or the native picture, and without a second ren
    scenery). Outside the picture a sprite is drawn only when the scenery is served.
 6. **Placement and layers.** `view_margin` returns the frame's planned margin; `view_left(left, margin)` places the picture asymmetrically. Up to 4 positioned RGBA layers (`overlay_layer`,
    `overlay_bitmap`) use the shared anchor model and `sv_overlay_plan2`, anchored to the picture or the presented surface. `decline(components, reason)` and `scene(id)` are accounting, not faults.
+   A layer is independent unless its `z` carries `SEGA_SMS_LAYER_WITH_SCENERY`. A flagged layer belongs to the callback's authored geometry: it is composed only when the frame's scenery is served with
+   that callback's windows and placement. Whenever the scenery is not served (provider decline or any host rejection: missing or unavailable cell, unstable pattern, vertical-scroll lock, stale frame,
+   aspect change, legacy picture offset), every flagged layer is dropped together with the scenery. The host's fallback then shows the native picture with the independent layers only. A HUD that a
+   provider moves into the margin and the cover of its native place are one such operation: composing either against other geometry would erase or duplicate the game's own HUD. The summary reports
+   `hud_frames` (frames with at least one composed layer) and `layers_dropped_with_scenery`. Provenance is reported separately for art and for gameplay state: `vram_art_sprite_pixels`
+   (pixels of `VERIFIED` sprites, whose art the host checked against the frame's VRAM), `authored_sprite_pixels`, `actor_state: "provider_asserted"` (the host never verifies that an actor exists or
+   where it is), `hardware_spill_pixels`, `scenery_pool_pixels` (scenery pixels drawn from provider-owned patterns), `sprite_frames` (frames with a composed virtual sprite), and `reasons` per
+   host rejection next to the provider's own declines. A declined component drops that component's staged output: scenery windows and placement (with the flagged
+   layers), virtual sprites, or every layer (`HUD`).
 7. **One composer, one presenter.** `sms_mod_widescreen_compose` (platform mod library) builds the surface; the SDL3 viewer presents it as an `SvExtendedSurface` with source `AUTHORED` through the
    existing shared host (`sv_geom_resolve_production`); headless `--mod-aspect N:M[:square]` plans with `sv_geom_plan` and writes a `presented_wide.rgb` artifact and a `widescreen` summary.
 8. **Lifecycle.** Output is staged per callback and committed only by a callback that did not fault; a restore, reset, rewind or aspect change invalidates the journal and the bound sequence, so the next

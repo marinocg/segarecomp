@@ -6,6 +6,7 @@
 /* Working surfaces in CRAM-value space (6-bit colours), then converted once. `front`: 1 where a background pixel has priority and a non-zero colour (it hides a BEHIND sprite). */
 static uint8_t g_cram[SMS_FB_MAX_HEIGHT][SMS_WIDE_MAX_WIDTH];
 static uint8_t g_front[SMS_FB_MAX_HEIGHT][SMS_WIDE_MAX_WIDTH];
+static uint32_t g_pool_pixels; /* scenery pixels drawn from the provider's own pattern pool (not the frame's VRAM) */
 
 const char *sms_wide_reason_name(SmsWideReason reason) {
   switch (reason) {
@@ -71,6 +72,7 @@ static SmsWideReason scenery_pixel(const SmsModPresentation *p, const SmsRasterF
   if ((word & SEGA_SMS_CELL_POOL) != 0U) {
     if (((p->scenery_set[pattern >> 3] >> (pattern & 7U)) & 1U) == 0U) return SMS_WIDE_POOL_PATTERN;
     index = sms_packed_pattern_pixel(&p->scenery_patterns[pattern * 32U], row, col);
+    ++g_pool_pixels;
   } else {
     const uint8_t *bytes = pattern_bytes(f, pattern, y);
     if (bytes == NULL) return SMS_WIDE_VRAM_UNSTABLE;
@@ -85,6 +87,7 @@ static SmsWideReason scenery_pixel(const SmsModPresentation *p, const SmsRasterF
 static SmsWideReason build_scenery(const SmsModPresentation *p, const SmsRasterFrame *f, uint32_t height, uint32_t left, uint32_t right, SmsWideResult *res) {
   uint32_t y;
   int32_t x;
+  g_pool_pixels = 0U;
   for (y = 0U; y < height; ++y) {
     const SmsRasterLine *l = &f->lines[y];
     const int32_t base = (int32_t)left; /* surface column of screen x = 0 */
@@ -206,7 +209,6 @@ int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence,
     memcpy(res->scene, p->scene, sizeof res->scene);
     res->declined = p->declined;
     res->decline_reason = p->decline_reason;
-    res->hud_served = (uint8_t)((p->declined & SEGA_SMS_COMPONENT_HUD) == 0U);
     /* ---- scenery ---- */
     if ((p->declined & SEGA_SMS_COMPONENT_SCENERY) != 0U) res->scenery_reason = SMS_WIDE_DECLINED;
     else if (p->has_scroll) res->scenery_reason = SMS_WIDE_PLACEMENT; /* a legacy picture offset would detach the picture from its world columns */
@@ -221,10 +223,21 @@ int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence,
       res->scenery_reason = build_scenery(p, f, height, left, right, res);
       if (res->scenery_reason != SMS_WIDE_OK) {
         left = right = 0U;
-        res->scenery_pixels = res->hardware_spill_pixels = 0U;
+        res->scenery_pixels = res->hardware_spill_pixels = res->scenery_pool_pixels = 0U;
+      } else {
+        res->scenery_pool_pixels = g_pool_pixels;
       }
     }
     res->scenery_served = (uint8_t)(res->scenery_reason == SMS_WIDE_OK);
+    if ((p->declined & SEGA_SMS_COMPONENT_HUD) == 0U) {
+      uint32_t i;
+      for (i = 1U; i <= SMS_MOD_LAYERS_MAX; ++i) {
+        if (!p->layers[i].declared) continue;
+        if (p->layers[i].with_scenery && !res->scenery_served) ++res->layers_dropped;
+        else ++res->layers_composed;
+      }
+    }
+    res->hud_served = (uint8_t)(res->layers_composed != 0U);
   }
   res->left = left;
   res->right = right;
@@ -263,14 +276,14 @@ int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence,
   return drew;
 }
 
-int sms_mod_widescreen_layers(const SmsModPresentation *p, uint64_t p_sequence, uint64_t sequence, SvOverlayLayer out[SMS_MOD_LAYERS_MAX]) {
+int sms_mod_widescreen_layers(const SmsModPresentation *p, uint64_t p_sequence, uint64_t sequence, int scenery_served, SvOverlayLayer out[SMS_MOD_LAYERS_MAX]) {
   uint32_t i;
   int n = 0;
   if (!bound(p, p_sequence, sequence) || (p->declined & SEGA_SMS_COMPONENT_HUD) != 0U) return 0;
   for (i = 1U; i <= SMS_MOD_LAYERS_MAX; ++i) {
     const SmsModLayer *l = &p->layers[i];
     SvOverlayLayer *o;
-    if (!l->declared) continue;
+    if (!l->declared || (l->with_scenery && !scenery_served)) continue;
     o = &out[n++];
     memset(o, 0, sizeof *o);
     o->rgba = &p->layer_rgba[(size_t)l->first * 4U];

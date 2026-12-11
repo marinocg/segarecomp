@@ -24,7 +24,7 @@ constexpr Support U = Support::unsupported, E = Support::experimental, L = Suppo
 // Capability table (native-sdk-abi-2.md section 4). Master System gained its scheduled-mod services with ADR 0325 (`supported-with-limitations`). Genesis keeps the four ABI 1 names at `supported-with-limitations` (they run today). The ABI 2 services are declarable on Genesis
 // (`experimental`) while their runtime lands in M05; function hooks and host audio are gated. Sega CD serves its scheduled-mod slice since ADR 0329 (`experimental`: lifecycle, named memory spaces with
 // main work RAM the only writable one, input, mod state, host.log); everything else is `unsupported` until its task raises it, and a package that needs it is rejected, never ignored.
-constexpr std::array<CapabilityInfo, 27> kCapabilities = {{
+constexpr std::array<CapabilityInfo, 28> kCapabilities = {{
     {"host.log", 1, {E, L, E}, true},
     {"frame.work_ram", 2, {L, L, E}, true},
     {"frame.vdp", 3, {L, U, U}, true},

@@ -52,13 +52,16 @@ typedef struct SmsWideResult {
   uint8_t scenery_served;    /* 1: the extension columns are genuine provider-answered world cells */
   SmsWideReason scenery_reason;
   uint32_t scenery_pixels;   /* produced outside pixels (and masked-column pixels) answered by windows */
+  uint32_t scenery_pool_pixels; /* of those, pixels whose pattern is provider-owned art (SEGA_SMS_CELL_POOL), not the frame's VRAM */
   uint32_t hardware_spill_pixels;
   uint8_t sprites_served;
   SmsWideReason sprite_reason;
-  uint32_t vs_verified_picture, vs_verified_left, vs_verified_right;
+  uint32_t vs_verified_picture, vs_verified_left, vs_verified_right; /* drawn pixels of SEGA_SMS_ACTOR_VERIFIED sprites: the ART is checked to be this frame's VRAM; the actor's existence and
+                                                                      * position are the provider's claim (the host never verifies gameplay state) */
   uint32_t vs_authored_picture, vs_authored_left, vs_authored_right;
   uint32_t declined, decline_reason;
-  uint8_t hud_served;
+  uint8_t hud_served;        /* 1: at least one overlay layer of the frame is composed (independent, or geometry-dependent with served scenery) */
+  uint32_t layers_composed, layers_dropped; /* declared layers composed; SEGA_SMS_LAYER_WITH_SCENERY layers dropped because the scenery was not served */
   char scene[SMS_MOD_SCENE_BYTES + 1U];
 } SmsWideResult;
 
@@ -67,8 +70,9 @@ typedef struct SmsWideResult {
  * the surface differs from the plain native picture (anything authored was drawn or the scenery was served), else 0 (the caller presents Vanilla). */
 int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence, const SmsRasterFrame *frame, const uint8_t *framebuffer, uint32_t height, uint64_t sequence, uint8_t *rgb,
                                SmsWideResult *out);
-/* The shared overlay layers of the presentation (index order 1..4), borrowing its pixels; 0 when there are none, the presentation is not bound to `sequence`, or HUD was declined. */
-int sms_mod_widescreen_layers(const SmsModPresentation *p, uint64_t p_sequence, uint64_t sequence, SvOverlayLayer out[SMS_MOD_LAYERS_MAX]);
+/* The shared overlay layers of the presentation (index order 1..4), borrowing its pixels; 0 when there are none, the presentation is not bound to `sequence`, or HUD was declined. A layer declared with
+ * SEGA_SMS_LAYER_WITH_SCENERY is returned only when `scenery_served` (the frame's compose result) is 1: geometry-dependent output is never composed against other geometry. */
+int sms_mod_widescreen_layers(const SmsModPresentation *p, uint64_t p_sequence, uint64_t sequence, int scenery_served, SvOverlayLayer out[SMS_MOD_LAYERS_MAX]);
 /* Headless evidence: blends the layers over a composed surface exactly as the shared host plans them for a view of `left` + 256 + `right` visible columns. */
 void sms_mod_widescreen_blend_layers(const SvOverlayLayer *layers, int count, uint8_t *rgb, const SmsWideResult *res);
 

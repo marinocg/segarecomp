@@ -39,6 +39,7 @@ typedef struct SmsModWindow {
 } SmsModWindow;
 typedef struct SmsModLayer {
   uint8_t declared;
+  uint8_t with_scenery; /* SEGA_SMS_LAYER_WITH_SCENERY: composed only when the frame's scenery is served */
   uint32_t anchor, reference, z, w, h, first; /* `first`: the layer's first pixel in `layer_rgba` (pixels) */
   int32_t dx, dy;
 } SmsModLayer;

@@ -83,6 +83,8 @@ typedef struct SegaSmsVdpView {
  * ACTIVE LINE (before the guest's vertical-blank updates for the next frame); SEGA_SMS_FRAME_VRAM_STABLE says it equals VRAM at line 0 (no pattern or name-table write during the active display; without it, cells the game rewrote mid-frame may differ from what earlier lines showed, and the host composes each line from the patterns in effect on that line). `work_ram`
  * is the work RAM copy taken after frame-end (frame.work_ram; NULL without it). A host-owned copy, valid only during the callback. */
 #define SEGA_SMS_FRAME_VRAM_STABLE 1U
+#define SEGA_SMS_FRAME_REGISTERS_STABLE 2U /* R2 (name table base), R5 (sprite table base), R6 (sprite pattern base) and R10 had the same value on every active line: `registers` describes every line
+                                            * for them (R0 and R1 are per line in `lines`); without it a provider reading the name table or the sprite table through `registers` must not trust them */
 #define SEGA_SMS_LINE_DISPLAY 1U      /* R1 display enable */
 #define SEGA_SMS_LINE_LEFT_BLANK 2U   /* R0 bit 5: columns 0..7 blanked (the host fills them from scenery when the frame is served) */
 #define SEGA_SMS_LINE_VSCROLL_LOCK 4U /* R0 bit 7: columns 24..31 unscrolled vertically: a served frame never has it on a line */
@@ -102,6 +104,9 @@ typedef struct SegaSmsFrameView {
   const uint8_t *registers;/* 16 bytes, at the last active line */
   const SegaSmsFrameLine *lines; /* `height` lines */
   const uint8_t *work_ram; /* 8192 bytes or NULL */
+  const uint8_t *vram_units; /* 512 bytes, one per 32-byte VRAM unit u (bytes 32u..32u+31; pattern u): 0 = every active line was drawn with the bytes `vram` holds there; non-zero = the unit was
+                              * written during the active display (even back to its first bytes): `vram` does not describe every line there. A provider that reads only some units (its name table, the
+                              * sprite table, the patterns it inspects) checks those units instead of refusing every frame without SEGA_SMS_FRAME_VRAM_STABLE. */
   uint32_t reserved[8];
 } SegaSmsFrameView;
 
@@ -130,7 +135,8 @@ typedef struct SegaSmsFrameView {
 
 /* A virtual sprite over the WHOLE planned surface. (x, y) are presented pixels relative to the native picture's top-left (negative x = left of the picture). 1..4 x 1..4 cells, patterns row-major from `tile`.
  * source: SEGA_SMS_VSPRITE_VRAM (patterns of this frame's VRAM, 0..511, colours from the line's sprite palette CRAM 16..31) or SEGA_SMS_VSPRITE_POOL (the sprite pattern pool and sprite_colors).
- * provenance: SEGA_SMS_ACTOR_VERIFIED (a game actor whose art is read from this frame's VRAM: requires source VRAM and the exact-frame view) or SEGA_SMS_ACTOR_AUTHORED (anything the mod made: decoration).
+ * provenance: SEGA_SMS_ACTOR_VERIFIED (the provider states it draws a game actor; the host checks only that the ART is this frame's VRAM: it requires source VRAM and the exact-frame view, and the actor's
+ * existence, position and role in gameplay remain the provider's claim, reported as provider-asserted, never game-state verified) or SEGA_SMS_ACTOR_AUTHORED (anything the mod made: decoration).
  * flags: SEGA_SMS_SPRITE_HFLIP / VFLIP, SEGA_SMS_VSPRITE_OUTSIDE_ONLY (draw only outside columns 0..255: the actor's hardware sprite already shows the inside, so nothing is drawn twice), SEGA_SMS_VSPRITE_BEHIND
  * (hidden by background pixels with priority and a non-zero colour, as the VDP hides its sprites). Colour index 0 is transparent. Virtual sprites never touch the sprite table, the overflow/collision flags or timing. */
 #define SEGA_SMS_VSPRITE_VRAM 1U
@@ -140,6 +146,7 @@ typedef struct SegaSmsFrameView {
 #define SEGA_SMS_VSPRITE_OUTSIDE_ONLY 4U
 #define SEGA_SMS_VSPRITE_BEHIND 8U
 #define SEGA_SMS_VSPRITES_MAX 128U
+#define SEGA_SMS_LAYER_WITH_SCENERY 0x100U /* overlay_layer `z` flag: the layer is composed only with this frame's served scenery */
 typedef struct SegaSmsVirtualSprite {
   int32_t x, y;
   uint32_t width_cells, height_cells, tile;
@@ -164,7 +171,11 @@ typedef struct SegaSmsWidescreenApi {
   /* overlay.rgba. One virtual sprite (at most SEGA_SMS_VSPRITES_MAX per callback, budget fault beyond). */
   int (*vsprite_add)(const SegaSmsVirtualSprite *sprite);
   /* overlay.rgba. Positioned layer 1..4 of w x h (1..128 each, at most 32768 pixels for all layers), anchored to the picture (reference 0) or the presented surface (1) with the shared anchor order
-   * top_left=0 .. bottom_right=8, offset (dx, dy), draw order z 0..3. The host positions it for the frame's visible geometry (centred or placed). */
+   * top_left=0 .. bottom_right=8, offset (dx, dy), draw order z 0..3. The host positions it for the frame's visible geometry (centred or placed).
+   * A layer is INDEPENDENT (valid over the native picture under whatever geometry the host presents, including its generic fallback) unless `z` also carries SEGA_SMS_LAYER_WITH_SCENERY: then it belongs
+   * to this callback's authored geometry (for example a HUD moved into the margin together with the cover of its native place) and is composed only when the frame's scenery is served with this callback's
+   * windows and placement. When the scenery is not served (declined by the provider or rejected by the host for any reason) every such layer of the frame is dropped with it, never composed against
+   * other geometry; independent layers are kept. */
   int (*overlay_layer)(uint32_t index, uint32_t anchor, uint32_t reference, int32_t dx, int32_t dy, uint32_t w, uint32_t h, uint32_t z);
   /* overlay.rgba. Copies w x h RGBA8 (R,G,B,A straight alpha; stride >= 4 * w) into layer `index` at (x, y), replacing the bytes; clipped to the layer. At most 8 bitmaps per callback. */
   int (*overlay_bitmap)(uint32_t index, int32_t x, int32_t y, uint32_t w, uint32_t h, const uint8_t *rgba, uint32_t stride_bytes);
