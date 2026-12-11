@@ -62,6 +62,12 @@ Add `--sdl3-include` and `--sdl3-lib` for the played program. A headless program
 * **Faults** (an undeclared range, a write outside the legal phases, a bad request, an exhausted budget) discard that callback's effects, disable only the mod and print one `E_MOD_FAULT cause=... phase=...
   frame=...` line. Luau and C11 report the same cause.
 
+* **Authored widescreen** (experimental, native C11 only, `abi.minor = 7`; ADR 0355): with `frame.sms_vdp`, `scenery.words` and `overlay.rgba` a provider answers the world beyond the 256-pixel
+  picture from the game's own level data (`scenery_window`, `scenery_pattern`), adds actors beyond the edges (`vsprite_add`: `VERIFIED` from the frame's own VRAM, or `AUTHORED`), places the picture
+  (`view_margin`, `view_left`) and draws positioned HUD layers (`overlay_layer`, `overlay_bitmap`). The frame view gives each line's scroll and CRAM. A frame is widened only when every planned column is
+  answered; otherwise the viewer shows its generic picture and the summary names the reason. A complete example: [`widescreen-native`](../../platforms/master-system/sdk/examples/widescreen-native).
+  Headless: `--mod-aspect 16:9` (or `16:9:square`).
+
 Native C11 providers include `segarecomp_mod_sms.h` only (strict C11, `<stddef.h>` and `<stdint.h>`); they are trusted code, **not** sandboxed.
 
 ## Sound

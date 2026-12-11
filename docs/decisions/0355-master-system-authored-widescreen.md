@@ -1,0 +1,46 @@
+# ADR 0355: Master System authored widescreen (exact-frame raster journal, provider scenery, virtual sprites, positioned layers)
+
+- Status: Accepted (SEG-147-T013). Extends ADR 0325 (Master System scheduled mods), the SEG-120/121 generic Master System extension (ADR 0213/0219 family; unchanged), the shared viewer geometry and
+  overlay contracts (`sv_geom_plan`, `sv_overlay_plan2`) and ABI 2 (append-only: minor 7).
+- Scope: Master System Mode 4 only. Game Gear and Sega CD are not affected.
+
+## 1. Question
+
+The generic Master System extension (SEG-120/121) can only repeat the 32-column name table: whatever lies beyond the picture is the wrapped table, so a widened picture shows the left of the level
+again on the right. A game-authored widescreen presentation needs the world the game itself would stream next, the actors beyond the edges and a HUD that moves to the widened edges, without
+changing what the guest executes or the native picture, and without a second rendering framework.
+
+## 2. Decision
+
+1. **Exact-frame raster journal (runtime).** `SmsRenderer` gains an optional `SmsRasterJournal *` (NULL by default: the renderer is byte-for-byte the native one). When attached it records, from the
+   line pass it already performs, per active line: R0, R1, the horizontal scroll the line used (0 under the R0 bit 6 lock), the frame's latched vertical scroll, the backdrop, the line's CRAM, the
+   background-priority mask, the sprite colours under the left-column blank and the hardware-sprite spill 8 columns left and 16 right (first opaque pixel in SAT order wins, as natively). At the last
+   active line it publishes the frame (double buffered) with VRAM and the registers at that line, and `vram_stable` = VRAM equals VRAM at line 0. A frame is published only when every line was
+   journaled. The planned per-side margin is latched at line 0 from the host's request (192 and 224 lines separately). Native output, digest and sprite flags are unchanged (tested).
+2. **ABI minor 7 (append-only).** `SegaMasterSystemFeatures` appends `widescreen` (`SegaSmsWidescreenApi *`, non-NULL when `overlay.rgba` or `scenery.words` is granted) and `frame`
+   (`SegaSmsFrameView *`, only inside `render`, only with `frame.sms_vdp`, only when the journal published exactly the frame being described). Sources declaring `abi.minor < 7` see placeholder members
+   (`E_ABI_MINOR_UNDECLARED`). Capability ids are reused: `scenery.words` (5) becomes `experimental` on the Master System; `overlay.rgba` (6) gates sprites and layers; `frame.sms_vdp` (4) the frame view.
+3. **Provider scenery in unwrapped plane coordinates.** `scenery_window(cell_x0, cell_y0, cols, rows, words)` (at most 2 windows, 4096 words) answers plane cells where the host looks an outside
+   column x of line L up at plane x = x - hscroll(L), plane y = L + vscroll; words are Mode 4 name-table words plus `POOL` (pattern from the provider's per-frame 512-pattern pool) and `UNAVAILABLE`
+   (a truthful "I do not know this cell"). Colours always come from the line's journaled CRAM, so raster palette effects keep working. The left-column blank (R0 bit 5) is filled from the same windows.
+4. **All or nothing per frame (fail closed).** The composer serves a frame's scenery only if every planned outside pixel and every blanked pixel is answered, the presentation and the journal describe
+   exactly the presented frame (`sequence` = `frames_completed`), VRAM was stable, no displayed line has the vertical-scroll lock, the provider's placement was computed for the frame's own margin, no
+   legacy picture offset is active and the provider did not decline scenery. Otherwise nothing authored is used and a stable reason is reported (`stale`, `no_frame`, `no_plan`, `no_window`,
+   `missing_cell`, `unavailable_cell`, `pool_pattern`, `vscroll_lock`, `vram_unstable`, `placement`, `declined`); the viewer then presents its generic surface, never a partial world.
+5. **Virtual sprites** (`vsprite_add`, at most 128): `VERIFIED` actors are drawn only from the frame's own journaled VRAM and CRAM (a pool pattern claimed as verified is a range fault);
+   `AUTHORED` ones from the mod's pool. `OUTSIDE_ONLY` prevents double drawing where the hardware already drew; `BEHIND` honours background priority (inside from the journal, outside from the served
+   scenery). Outside the picture a sprite is drawn only when the scenery is served.
+6. **Placement and layers.** `view_margin` returns the frame's planned margin; `view_left(left, margin)` places the picture asymmetrically. Up to 4 positioned RGBA layers (`overlay_layer`,
+   `overlay_bitmap`) use the shared anchor model and `sv_overlay_plan2`, anchored to the picture or the presented surface. `decline(components, reason)` and `scene(id)` are accounting, not faults.
+7. **One composer, one presenter.** `sms_mod_widescreen_compose` (platform mod library) builds the surface; the SDL3 viewer presents it as an `SvExtendedSurface` with source `AUTHORED` through the
+   existing shared host (`sv_geom_resolve_production`); headless `--mod-aspect N:M[:square]` plans with `sv_geom_plan` and writes a `presented_wide.rgb` artifact and a `widescreen` summary.
+8. **Lifecycle.** Output is staged per callback and committed only by a callback that did not fault; a restore, reset, rewind or aspect change invalidates the journal and the bound sequence, so the next
+   presented frame carries nothing from another timeline.
+
+## 3. Consequences
+
+- No Master System game behaviour, address or table enters the product: game knowledge lives in the provider (a separate package).
+- Luau has no binding for the widescreen table in this delivery (native C11 only, like `scenery.words` on the Genesis).
+- The synthetic acceptance test (`tests/sms_widescreen_test.cpp`) and the SDK example (`platforms/master-system/sdk/examples/widescreen-native`) are the evidence; no commercial game is claimed.
+- Limits: one journal per program (the lead drawing mod); line-split vertical scroll, mid-frame VRAM streaming and the R0 bit 7 lock are refused rather than modelled; 8x16 and zoomed sprites spill
+  through the journal only for hardware sprites (virtual sprites are 1..4 x 1..4 cells of 8x8).

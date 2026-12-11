@@ -105,6 +105,55 @@ typedef struct SmsExtension {
   uint64_t unsupported_frames; /* frames that began in an unsupported display mode while an extension was requested */
 } SmsExtension;
 
+/* ---- SEG-147-T013 (ADR 0355): optional exact-frame raster journal for AUTHORED widescreen presentation -------------------
+ * A second optional output of the same line hook, written only while `SmsRenderer::journal` is non-NULL (NULL = the unchanged native renderer; the
+ * journal never enters SmsFrameRecord, a digest, the sprite flags or any serialization). For every active line it records what that line was rendered
+ * WITH (effective horizontal scroll, latched vertical scroll, R0/R1, backdrop, the line's CRAM), the native background priority mask, the hardware
+ * sprite colours the line selected just outside the picture (-8..-1, 256..271) and under the left-column blank (0..7); at the last active line it
+ * snapshots VRAM and the registers and states whether VRAM was identical at line 0 (`vram_stable`). Nothing is reconstructed: an authored host composer
+ * (platforms/master-system/mod/sms_mod_widescreen.c) reads the published frame to decode provider-named cells with exactly this frame's raster state. */
+#define SMS_JOURNAL_SPILL_LEFT 8u
+#define SMS_JOURNAL_SPILL_RIGHT 16u
+#define SMS_RASTER_DISPLAY 0x01u      /* R1 display enable was set on the line */
+#define SMS_RASTER_LEFT_BLANK 0x02u   /* R0 bit 5: columns 0..7 were blanked to the backdrop */
+#define SMS_RASTER_VSCROLL_LOCK 0x04u /* R0 bit 7: columns 24..31 ignore the vertical scroll */
+typedef struct SmsRasterLine {
+  uint8_t r0, r1, hscroll, vscroll; /* hscroll: the value the line used (0 under the R0 bit 6 lock on lines 0..15); vscroll: the frame's latched R9 */
+  uint8_t backdrop, flags, reserved[2]; /* backdrop: the 6-bit colour of the line */
+  uint8_t cram[32];
+  uint8_t bg_front[32];          /* bit (x & 7) of byte x >> 3: the native background pixel x has priority and a non-zero colour (it hides sprites) */
+  uint8_t mask_sprite[8];        /* sprite colour index 1..15 the line selected at x = 0..7 before the left-column blank (0 = none) */
+  uint8_t spill_left[SMS_JOURNAL_SPILL_LEFT], spill_right[SMS_JOURNAL_SPILL_RIGHT]; /* sprite colour index at x = -8..-1 and 256..271 (0 = none) */
+} SmsRasterLine;
+typedef struct SmsRasterFrame {
+  uint64_t sequence; /* SmsRenderer::frames_completed after this frame: the identity of the native frame */
+  uint64_t frame;    /* VDP frame number of its last active line */
+  uint32_t height;   /* 192 or 224 */
+  uint32_t side;     /* the host's per-side plan latched at line 0 (0 = none) */
+  uint8_t vram_stable;
+  uint8_t registers[SMS_VDP_REGISTERS];
+  uint8_t vram[SMS_VDP_VRAM_SIZE]; /* at the last active line */
+  SmsRasterLine lines[SMS_FB_MAX_HEIGHT];
+} SmsRasterFrame;
+typedef struct SmsRasterJournal {
+  uint32_t request_side_192, request_side_224; /* host plan, written between guest frames only (latched at line 0, like SmsExtension) */
+  uint32_t writing;                            /* index of the frame in production */
+  uint8_t published_valid;                     /* frames[published] is a complete frame (cleared by sms_raster_journal_invalidate) */
+  uint32_t published;
+  uint32_t lines_done;
+  uint8_t vram_line0[SMS_VDP_VRAM_SIZE];
+  SmsRasterFrame frames[2];
+} SmsRasterJournal;
+/* Forgets every published frame (machine reset, state restore, rewind): nothing recorded before is ever offered again. */
+void sms_raster_journal_invalidate(SmsRasterJournal *journal);
+/* The last complete frame, or NULL. */
+const SmsRasterFrame *sms_raster_journal_frame(const SmsRasterJournal *journal);
+/* Pure Mode 4 helpers shared by the native renderer and the authored composer (one decoder, ADR 0355). Colour index 0..15 of pixel (`row`, `col`) of
+ * `pattern` in `vram` (planar, 32 bytes per pattern, index masked to the 16 KiB), and of the same pixel in a packed pool pattern (4 bytes per row, high
+ * nibble = left pixel). */
+unsigned sms_mode4_pattern_pixel(const uint8_t *vram, unsigned pattern, unsigned row, unsigned col);
+unsigned sms_packed_pattern_pixel(const uint8_t rows[32], unsigned row, unsigned col);
+
 /* Clears producer state and the published result; keeps the host request. */
 void sms_extension_reset(SmsExtension *ext);
 const char *sms_ext_class_name(SmsExtClass cls);
@@ -113,6 +162,7 @@ const char *sms_ext_reason_name(SmsExtReason reason);
 typedef struct SmsRenderer {
   SmsVdp *vdp; /* receives the sprite flags */
   SmsExtension *ext; /* optional presentation-only extension target (NULL = none); never serialized */
+  SmsRasterJournal *journal; /* SEG-147-T013: optional exact-frame raster journal (NULL = none); never serialized */
   uint8_t pixels[SMS_FB_MAX_BYTES];
   uint8_t last[SMS_FB_MAX_BYTES];
   uint32_t height;      /* height of the frame in progress (latched at line 0) */

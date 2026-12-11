@@ -516,11 +516,15 @@
    "level": "experimental",
    "beta_target": "unsupported",
    "evidence": [
+    "docs/decisions/0355-master-system-authored-widescreen.md",
+    "docs/product/master-system-mods.md",
     "docs/product/widescreen-and-patches.md",
     "docs/architecture/modding-platform-gap-inventory.md"
    ],
-   "existing_tests": [],
-   "planned_owner": "SEG-147-T009"
+   "existing_tests": [
+    "tests/sms_widescreen_test.cpp"
+   ],
+   "planned_owner": "SEG-147-T013"
   },
   {
    "platform": "sega_cd",

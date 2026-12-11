@@ -35,6 +35,8 @@ struct SmsSdl3Viewer {
   uint64_t polls;
   SvWidescreenSupport l3_support; /* SEG-121: whether the latest Level 3 request produced the sprite spill (never Available) */
   SmsSdl3Composer composer; /* SEG-147-T006: a scheduled mod's presentation, or NULL */
+  SmsSdl3WideComposer wide;  /* SEG-147-T013: a scheduled mod's authored widescreen, or NULL */
+  SmsSdl3WidePlan wide_plan;
 };
 
 #define EXT_SURFACE_W (SMS_FB_WIDTH + 2u * SMS_EXT_MAX_SIDE)
@@ -132,6 +134,15 @@ static int sdl_poll(void *ctx, SmsViewerInput *in) {
     v->ext.request_side_192 = on ? (uint32_t)sv_layout_extension_side((int)SMS_FB_WIDTH, 192, video->aspect) : 0u;
     v->ext.request_side_224 = on ? (uint32_t)sv_layout_extension_side((int)SMS_FB_WIDTH, 224, video->aspect) : 0u;
   }
+  if (v->wide_plan != NULL) { /* SEG-147-T013: the authored margin from the shared planner (the exact ratio when set, else the legacy 16:9 rule), sampled between guest frames */
+    const SvVideoSettings *video = &sv_host_settings(v->host)->video;
+    int s192 = 0, s224 = 0;
+    if (video->widescreen != SV_WIDESCREEN_ORIGINAL) {
+      if (sv_geom_resolve_production(video, (int)SMS_FB_WIDTH, 192, &s192) != SV_GEOM_OK) s192 = 0;
+      if (sv_geom_resolve_production(video, (int)SMS_FB_WIDTH, 224, &s224) != SV_GEOM_OK) s224 = 0;
+    }
+    v->wide_plan((uint32_t)s192, (uint32_t)s224);
+  }
   in->p1 = pad_of(s.pad[0]);
   in->p2 = pad_of(s.pad[1]);
   in->pause = (uint8_t)((s.pad[0] & SV_ACTION_BIT(SV_ACT_PAUSE)) != 0);
@@ -193,6 +204,13 @@ void sms_sdl3_viewer_set_composer(SmsSdl3Viewer *viewer, SmsSdl3Composer compose
   if (viewer != NULL) viewer->composer = composer;
 }
 
+void sms_sdl3_viewer_set_wide(SmsSdl3Viewer *viewer, SmsSdl3WideComposer wide, SmsSdl3WidePlan plan) {
+  if (viewer == NULL) return;
+  viewer->wide = wide;
+  viewer->wide_plan = plan;
+  if (plan != NULL && wide == NULL) plan(0u, 0u);
+}
+
 static int sdl_present(void *ctx, const uint8_t *fb, uint32_t height) {
   SmsSdl3Viewer *v = (SmsSdl3Viewer *)ctx;
   static uint8_t rgb[SMS_FB_WIDTH * SMS_FB_MAX_HEIGHT * 3];
@@ -200,6 +218,21 @@ static int sdl_present(void *ctx, const uint8_t *fb, uint32_t height) {
   if (height == 0u || height > SMS_FB_MAX_HEIGHT) return -1;
   for (i = 0; i < SMS_FB_WIDTH * height; ++i) put_rgb(&rgb[i * 3u], fb[i]);
   v->frames++;
+  if (v->wide != NULL && v->ext_attached) { /* SEG-147-T013: the authored widescreen presentation of exactly this frame */
+    SvExtendedSurface authored;
+    const int kind = v->wide(fb, height, *v->sequence, rgb, &authored);
+    if (kind == 1) return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &authored);
+    if (kind == 2) {
+      SvExtendedSurface generic;
+      if (build_extension(v, rgb, height, &generic) && generic.rgb24 != NULL) { /* the viewer's own (wrapped, Partial) extension, with the mod's layers and actor report: never called authored */
+        generic.layers = authored.layers;
+        generic.layer_count = authored.layer_count;
+        return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &generic);
+      }
+      authored.actor_stage = 0u; /* a picture-only surface: its sprite pixels are already in `rgb` */
+      return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &authored);
+    }
+  }
   if (v->composer != NULL && v->composer(fb, height, rgb) != 0) /* the mod's presented picture replaces ours for this frame; a declined frame leaves `rgb` as converted above */
     return sv_host_present(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3);
   /* The picture is 256 x 192 or 256 x 224 lines; the shared presenter fits the active height with the right aspect. */

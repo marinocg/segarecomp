@@ -13,7 +13,7 @@
 
 SmsRenderer *sms_headless_renderer(void); /* sms_devices_vdp.c */
 
-static const char *ram_regions, *save_path, *load_path;
+static const char *ram_regions, *save_path, *load_path, *aspect_text;
 static uint64_t checkpoint;
 static int have_checkpoint;
 static char extra[256];
@@ -32,6 +32,7 @@ int sms_headless_mod_option(int argc, char **argv, int *index) {
   if (strcmp(arg, "--mod-ram") == 0) ram_regions = value;
   else if (strcmp(arg, "--mod-state-save") == 0) save_path = value;
   else if (strcmp(arg, "--mod-state-load") == 0) load_path = value;
+  else if (strcmp(arg, "--mod-aspect") == 0) aspect_text = value; /* SEG-147-T013: "N:M" or "N:M:square" (the shared planner; default TV 4:3 pixels) */
   else if (strcmp(arg, "--mod-checkpoint") == 0) {
     char *end = NULL;
     unsigned long long v;
@@ -53,6 +54,16 @@ int sms_headless_mod_attach(SmsMachine *machine, SmsPad *pad) {
   if (!sms_mod_host_observe(ram_regions)) {
     fputs("MOD_REFUSED {\"class\":\"E_REGION\"}\n", stderr);
     return 1;
+  }
+  if (aspect_text != NULL) { /* SEG-147-T013: plan the authored margin exactly as the viewer does, for both active heights (the mod host owns the shared planner) */
+    char line[160];
+    const int rc = sms_mod_host_plan_aspect(aspect_text, line, sizeof line);
+    if (rc == 1) return fputs("MOD_REFUSED {\"class\":\"E_ASPECT\"}\n", stderr), 1;
+    if (rc == 2) {
+      fputs("MOD_REFUSED {\"class\":\"E_WIDESCREEN_UNAVAILABLE\",\"reason\":\"the mod is not an authored widescreen mod (frame.sms_vdp with overlay.rgba or scenery.words)\"}\n", stderr);
+      return 1;
+    }
+    fprintf(stderr, "MOD_WIDESCREEN_PLAN %s\n", line);
   }
   return 0;
 }
@@ -163,6 +174,17 @@ int sms_headless_mod_finish(const char *artifacts) {
   if (f == NULL) return 0;
   sms_mod_host_summary(f, extra);
   ok &= fclose(f) == 0;
+  {
+    uint32_t wide_w = 0u, wide_h = 0u;
+    const uint8_t *wide = sms_mod_host_last_wide(&wide_w, &wide_h);
+    if (wide != NULL) { /* SEG-147-T013: the last authored surface (dimensions in mod.json "widescreen.last") */
+      if (snprintf(path, sizeof path, "%s/presented_wide.rgb", artifacts) >= (int)sizeof path) return 0;
+      f = fopen(path, "wb");
+      if (f == NULL) return 0;
+      ok &= fwrite(wide, 1, (size_t)wide_w * wide_h * 3u, f) == (size_t)wide_w * wide_h * 3u;
+      ok &= fclose(f) == 0;
+    }
+  }
   if (rgb != NULL) {
     if (snprintf(path, sizeof path, "%s/presented.rgb", artifacts) >= (int)sizeof path) return 0;
     f = fopen(path, "wb");

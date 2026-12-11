@@ -229,6 +229,7 @@ int main(int argc, char **argv) {
   }
 #if defined(SEGARECOMP_SMS_MOD)
   if (sms_mod_host_attach(&rig.machine, &rig.pad, &rig.vdp, &rig.renderer) != 0) return 5;
+  rig.journal = sms_mod_host_journal(); /* SEG-147-T013: an authored widescreen mod's journal rides every rig reset (NULL otherwise) */
   sms_viewer_rig_reset(&rig); /* the mod's session starts with the machine's */
 #endif
   viewer = sms_sdl3_viewer_open("segarecomp Master System", (int)options.scale, !options.mute);
@@ -239,6 +240,8 @@ int main(int argc, char **argv) {
   sms_sdl3_viewer_attach_extension(viewer, &rig); /* Level 2 (presentation only); a failure leaves the viewer Original */
 #if defined(SEGARECOMP_SMS_MOD)
   sms_sdl3_viewer_set_composer(viewer, sms_mod_host_compose);
+  if (sms_mod_host_journal() != NULL) /* SEG-147-T013: an authored widescreen mod: the viewer plans its margin and presents its surface */
+    sms_sdl3_viewer_set_wide(viewer, sms_mod_host_wide_surface, sms_mod_host_set_plan);
 #endif
   sms_sdl3_viewer_host(viewer, &host);
   sms_pacer_init(&g_pacer, options.unthrottled);
