@@ -40,11 +40,15 @@ layer) offers `SDL_RumbleGamepad` on every supported controller.
    and it is committed only when the callback does not fault; an out-of-range argument is a range fault. The scheduler hands committed requests to the
    host adapter (`GenesisModConfig::rumble_sink`); nothing is fed back, nothing enters guest state, the write witness or a saved state.
 5. **The player decides.** The played program forwards a request to the gamepad assigned to that player only while the viewer setting `input.rumble`
-   (Controls page: "Rumble", on by default) is on; switching it off stops every pad at once, and opening the pause menu or ending the session stops
-   them too. A pad that cannot rumble ignores the request. A headless program counts requests (`rumble_requests` in `MOD_SUMMARY` /
+   (Controls page: "Rumble", on by default) is on; switching it off stops every pad at once. A rumble is also stopped when the pause menu opens, a gamepad
+   connects or disconnects (the player-to-pad assignment may change), the session ends, and, by the scheduler for the ports the mod left running, on a
+   game reset, a state load or rewind, a mod fault and detach. Requests last at most 2 s, so nothing outlives a lost stop for long. A pad that cannot
+   rumble ignores the request. A headless program counts requests (`rumble_requests` in `MOD_SUMMARY` /
    `MOD_SET_SUMMARY`) and drives nothing. A mod may add its own switch (the Lion King package does, in its pause menu).
 6. **Minor gate.** Both entries need `abi.minor = 7`. A source compiled for an older minor sees two placeholder pointers with the same layout; using the
-   members there fails with `E_ABI_MINOR_UNDECLARED`, as for earlier minors.
+   members there fails with `E_ABI_MINOR_UNDECLARED`, as for earlier minors. Capability admission does not depend on the declared minor (as for the
+   minor 4 audio capabilities): a package of an older minor that declares `output.rumble` is admitted and runs, but only a minor 7 source can reach the
+   entry. A widescreen package should declare `output.rumble` optional: a host without it then grants nothing and the entry stays NULL.
 
 ## 3. Consequences
 

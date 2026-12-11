@@ -419,7 +419,18 @@ static void begin_callback(GenesisModScheduler *s, uint32_t phase, uint64_t fram
   g_current = s;
 }
 
+/* SEG-153-T085: stops a rumble the mod may have left running (presentation only: nothing in the guest or the mod changes). */
+static void rumble_cancel(GenesisModScheduler *s) {
+  uint32_t i;
+  for (i = 0; i < 2U; ++i)
+    if (s->rumble_live[i]) {
+      s->rumble_live[i] = 0U;
+      if (s->config.rumble_sink != NULL) s->config.rumble_sink(s->config.rumble_ctx, i + 1U, 0U, 0U, 0U);
+    }
+}
+
 static void record_fault(GenesisModScheduler *s, const char *cause) {
+  rumble_cancel(s);
   s->disabled = 1U;
   s->fault.faulted = 1U;
   s->fault.cause = cause;
@@ -497,6 +508,7 @@ static void finish_callback(GenesisModScheduler *s, int provider_failed) {
   for (i = 0; i < 2U; ++i)
     if (s->staged_rumble_set[i]) {
       ++s->rumble_requests;
+      s->rumble_live[i] = (s->staged_rumble[i][0] != 0U || s->staged_rumble[i][1] != 0U) && s->staged_rumble[i][2] != 0U ? 1U : 0U;
       if (s->config.rumble_sink != NULL) s->config.rumble_sink(s->config.rumble_ctx, i + 1U, s->staged_rumble[i][0], s->staged_rumble[i][1], s->staged_rumble[i][2]);
     }
 }
@@ -529,6 +541,7 @@ static void open_frame(GenesisModScheduler *s, GenesisRuntime *rt) {
 }
 
 static void reset_session(GenesisModScheduler *s, GenesisRuntime *rt) {
+  rumble_cancel(s);
   s->started = 1U;
   if (s->config.provider->init != NULL) {
     int failed;
@@ -893,6 +906,7 @@ int genesis_mod_scheduler_attach(GenesisModScheduler *s, GenesisRuntime *rt, con
 
 void genesis_mod_scheduler_detach(GenesisModScheduler *s) {
   if (s == NULL || s->runtime == NULL) return;
+  rumble_cancel(s);
   if (s->runtime->frame_hooks == &s->hooks) s->runtime->frame_hooks = NULL;
   if (s->runtime->function_hooks == &s->function_hooks) s->runtime->function_hooks = NULL;
   s->runtime->mod_pad_active = 0U;
@@ -1108,6 +1122,7 @@ static int state_apply(void *ctx, void *staged) {
   uint8_t *prior;
   uint32_t prior_len = 0U;
   int have_prior = 0, ok;
+  rumble_cancel(s);   /* a restored moment (a loaded state, a rewind) never inherits a running rumble */
   if (!granted(s, SEGA_MOD_CAP_STATE_MOD) || st->disabled != 0U) return 0;
   prior = (uint8_t *)malloc(GENESIS_SNAPSHOT_MOD_BLOB_MAX);
   if (prior == NULL) return 1;
@@ -1534,6 +1549,7 @@ static int set_state_apply(void *ctx, void *staged) {
   uint32_t prior_len[GENESIS_MOD_SET_MEMBERS_MAX] = {0U};
   uint32_t i, j;
   int failed = 0;
+  for (i = 0; i < set->count; ++i) rumble_cancel(set->members[i]);
   for (i = 0; !failed && i < set->count; ++i) { /* the blobs of the running members, taken before any of them changes */
     GenesisModScheduler *s = set->members[i];
     if (!granted(s, SEGA_MOD_CAP_STATE_MOD) || s->disabled) continue;

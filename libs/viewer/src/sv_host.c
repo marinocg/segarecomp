@@ -284,6 +284,7 @@ static void pad_open(SvHost *h, SDL_JoystickID id) {
   h->pads[h->pad_count].id = id;
   snprintf(h->pads[h->pad_count].name, sizeof h->pads[0].name, "%s", dev->name[0] != '\0' ? dev->name : "Gamepad");
   h->pad_count++;
+  sv_host_rumble_stop(h);   /* SEG-153-T085: the player-to-pad assignment may have changed: no pad keeps another player's rumble */
 }
 
 static void pad_close(SvHost *h, SDL_JoystickID id) { /* the diagnostics close the SDL handle when the device vanishes */
@@ -292,6 +293,7 @@ static void pad_close(SvHost *h, SDL_JoystickID id) { /* the diagnostics close t
     if (h->pads[i].id != id) continue;
     memmove(&h->pads[i], &h->pads[i + 1], (size_t)(h->pad_count - i - 1) * sizeof h->pads[0]);
     h->pad_count--;
+    sv_host_rumble_stop(h);   /* SEG-153-T085: the assignment changed */
     return;
   }
 }

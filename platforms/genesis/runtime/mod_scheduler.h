@@ -183,6 +183,7 @@ typedef struct GenesisModScheduler {
   uint8_t staged_pad[2], staged_pad_set[2];
   uint32_t staged_rumble[2][3]; uint8_t staged_rumble_set[2]; /* SEG-153-T085: the latest rumble request per port of the callback in flight (low, high, duration_ms) */
   uint64_t rumble_requests; /* committed rumble requests (diagnostics) */
+  uint8_t rumble_live[2];   /* a committed non-zero request may still be running on that port: reset, state restore, fault and detach send a stop */
   GenesisModStagedWrite staged[GENESIS_MOD_WRITE_OPS_MAX];
   uint32_t staged_count, staged_bytes;
   uint32_t rom_reads, rom_read_bytes; /* ROM read budget of the callback in flight */

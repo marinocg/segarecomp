@@ -210,6 +210,23 @@ void rumble() {
     r.frames(2);
     check(!r.faulted() && r.sched->rumble_requests >= 1U && r.committed.empty(), "a headless program counts requests and drives nothing");
   }
+  {   // a fault and a detach stop a rumble the mod left running; a stop request clears it (nothing to cancel)
+    Rig r;
+    r.body = [&](const SegaModHost *host, const SegaGenesisFeatures *f) {
+      if (host->frame == 1U) (void)f->rumble(1U, 1000U, 2000U, 1500U);
+      if (host->frame == 3U) (void)f->rumble(9U, 0U, 0U, 0U);   // a range fault
+    };
+    check(r.attach(kRumble, 0U), "attaches: " + r.rejection);
+    r.frames(5);
+    check(r.faulted() && r.committed.size() == 2U && r.committed[1].port == 1U && r.committed[1].low == 0U && r.committed[1].high == 0U && r.committed[1].ms == 0U,
+          "the fault stops the rumble left running on port 1");
+    Rig d;
+    d.body = [&](const SegaModHost *host, const SegaGenesisFeatures *f) { if (host->frame == 1U) { (void)f->rumble(2U, 5U, 5U, 800U); (void)f->rumble(1U, 0U, 0U, 0U); } };
+    check(d.attach(kRumble, 0U), "attaches: " + d.rejection);
+    d.frames(3);
+    genesis_mod_scheduler_detach(d.sched.get());
+    check(d.committed.size() == 3U && d.committed[2].port == 2U && d.committed[2].ms == 0U, "detaching stops only the port still rumbling (port 1 was already stopped)");
+  }
   const struct { Request q; const char *what; } bad[] = {
       {{0U, 1U, 1U, 1U}, "port 0"}, {{3U, 1U, 1U, 1U}, "port 3"}, {{1U, 65536U, 0U, 1U}, "low above 65535"}, {{1U, 0U, 65536U, 1U}, "high above 65535"}, {{1U, 1U, 1U, 2001U}, "a duration above 2000 ms"}};
   for (const auto &b : bad) {

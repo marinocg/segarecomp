@@ -226,6 +226,11 @@ old, _, _ = single("old", project("asset-old", rumble=False, assets=(), minor=0,
 old_logs, old_lines, _ = run(old)
 cli.check("O:init" in old_logs and old_lines.get("MOD_SUMMARY", {}).get("faulted") is False, f"an ABI 2 minor 0 package builds and runs ({old_logs})")
 
+# admission under an older minor: output.rumble is admitted (as the audio capabilities are), but only a minor 7 source can reach the entry
+old_rumble, _, _ = single("old-rumble", project("asset-old-rumble", rumble=False, assets=(), minor=3, source=OLD, caps=["host.log", "output.rumble"]))
+or_logs, or_lines, _ = run(old_rumble)
+cli.check("O:init" in or_logs and or_lines.get("MOD_SUMMARY", {}).get("rumble_requests") == 0, f"a minor 3 package that declares output.rumble builds and runs without rumbling ({or_logs})")
+
 # (7) unsupported asset class / Luau with a data asset: fail closed
 img_pkg, img_id = packed(project("asset-image", rumble=False, assets=("art",), asset_class="image"))
 rc, img_out, _, _ = build("image", img_pkg, img_id)
