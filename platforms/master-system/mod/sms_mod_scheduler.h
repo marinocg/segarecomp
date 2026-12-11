@@ -131,6 +131,13 @@ typedef struct SmsModScheduler {
   uint32_t audio_count;
   uint32_t audio_observed[SMS_MOD_AUDIO_ENTRIES_MAX]; /* `render`: the value each event row's location held after frame-end (copied only when audio.event.read is granted) */
   uint8_t audio_observed_valid;
+  /* ---- SEG-147-T013 (ADR 0355): authored widescreen ---- */
+  SegaSmsWidescreenApi widescreen_api;
+  SmsRasterJournal *journal;            /* the renderer's exact-frame journal (NULL = none: the frame view is never offered) */
+  SegaSmsFrameView frame_view;
+  SegaSmsFrameLine frame_lines[SMS_FB_MAX_HEIGHT];
+  uint64_t staged_sequence;             /* the journal sequence the render callback in flight describes (0 = none) */
+  uint64_t presentation_sequence;       /* the one the committed presentation describes */
 } SmsModScheduler;
 
 /* The capability ids this host implements (bitset by id). */
@@ -140,6 +147,11 @@ void sms_mod_scheduler_supported(uint64_t out[2]);
  * session over). `vdp` may be NULL (then a required frame.sms_vdp is refused). Returns 0, or non-zero with `*rejection` a stable class. */
 int sms_mod_scheduler_attach(SmsModScheduler *s, SmsMachine *machine, SmsPad *pad, const SmsVdp *vdp, const SmsModConfig *config, const char **rejection);
 void sms_mod_scheduler_detach(SmsModScheduler *s);
+
+/* SEG-147-T013: gives the scheduler the renderer's exact-frame journal (call after attach; NULL detaches). The journal is invalidated on every machine reset and state restore. */
+void sms_mod_scheduler_set_journal(SmsModScheduler *s, SmsRasterJournal *journal);
+/* The journal sequence (SmsRasterFrame::sequence) the committed presentation describes; 0 when it describes no journaled frame. A composer serves it only for the frame with exactly that sequence. */
+uint64_t sms_mod_scheduler_presentation_sequence(const SmsModScheduler *s);
 
 /* The presentation committed by the last successful `render`, or NULL (not rendered, faulted, restored, reset): composing NULL is the Vanilla picture. */
 const SmsModPresentation *sms_mod_scheduler_presentation(const SmsModScheduler *s);

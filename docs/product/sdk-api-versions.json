@@ -53,6 +53,13 @@
      "sha256": "6a1a49dc3b9ccdacda5456a7b714e585d9f5c9d4b1555a1756ff2a840a57e006",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    },
+    {
+     "revision": 2,
+     "tier": "stable-additive",
+     "sha256": "77485276fe3c0b0a1e6eb3dd3f8a39b8ddb1ebbb54ac7929ab4552d69f68b039",
+     "change": "additive",
+     "note": "ABI 2 minor 7 (SEG-147-T013, ADR 0355): SegaMasterSystemFeatures appends widescreen (SegaSmsWidescreenApi) and frame (SegaSmsFrameView); new SMS scenery, virtual sprite and layer constants. Append-only; sources declaring abi.minor < 7 see placeholders."
     }
    ]
   },
@@ -118,6 +125,13 @@
      "sha256": "e13359a77e4dce696ec241277d95e10bed6c9e84bc899e04ea2878bc8fe15ed8",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    },
+    {
+     "revision": 2,
+     "tier": "beta",
+     "sha256": "3e919a0e6b1243d1cf95df51e914c21c06a0e75451ceb4c6f23bba9b2a229648",
+     "change": "additive",
+     "note": "scenery.words becomes experimental on the Master System (SEG-147-T013, ADR 0355; native only)."
     }
    ]
   },

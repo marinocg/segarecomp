@@ -32,6 +32,25 @@ void sms_mod_host_identity(uint8_t source_sha256[32], uint8_t variant_sha256[32]
  * Vanilla picture: no render output, an empty one, or a faulted mod. */
 int sms_mod_host_compose(const uint8_t *framebuffer, uint32_t height, uint8_t *rgb);
 
+/* SEG-147-T013 (ADR 0355): authored widescreen. When the drawing mod was granted frame.sms_vdp the host owns an exact-frame raster journal attached to the renderer (otherwise there is none and the renderer is
+ * the unchanged native one). `sms_mod_host_journal` returns it (NULL = none) so a driver can re-attach it after a renderer re-initialisation; `sms_mod_host_set_plan` sets the per-side margin the host plans
+ * for 192- and 224-line frames (0 = Original), between guest frames only. */
+SmsRasterJournal *sms_mod_host_journal(void);
+void sms_mod_host_set_plan(uint32_t side_192, uint32_t side_224);
+/* Plans both margins from "N:M" (TV 4:3 pixels) or "N:M:square" with the shared planner and sets them. 0 = planned (`json` gets the plan object), 1 = malformed or unplannable aspect, 2 = no journal
+ * (the mod is not an authored widescreen mod). */
+int sms_mod_host_plan_aspect(const char *text, char *json, size_t json_size);
+/* Composes the authored widescreen surface of the presented frame (`sequence` = SmsRenderer::frames_completed after it). Writes res->width x height RGB888 into `rgb` (SMS_WIDE_MAX_BYTES) and fills `res`
+ * and up to 4 overlay layers (borrowing the committed presentation's pixels, valid until the next frame). Returns 1 when something authored is to be presented, 0 for the Vanilla picture. */
+struct SmsWideResult;
+struct SvOverlayLayer;
+int sms_mod_host_compose_wide(const uint8_t *framebuffer, uint32_t height, uint64_t sequence, uint8_t *rgb, struct SmsWideResult *res, struct SvOverlayLayer *layers, int *layer_count);
+
+/* The viewer's authored presentation of the frame: 0 = nothing authored (present as before); 1 = `out` is an AUTHORED extended surface (genuine scenery served) and `native_rgb` (256 x height) the picture;
+ * 2 = no genuine scenery: `native_rgb` holds the composed picture and `out` only the layers and the actor report (status Partial, no side) for the caller to attach to its own generic surface or offer as is. */
+struct SvExtendedSurface;
+int sms_mod_host_wide_surface(const uint8_t *framebuffer, uint32_t height, uint64_t sequence, uint8_t *native_rgb, struct SvExtendedSurface *out);
+
 /* Headless evidence (never used by the viewer): after every finished frame, hash the presented picture; for frames 0..63 also keep its digest and the requested work-RAM samples.
  * `regions` is "<offset>:<length>[,...]" decimal, inside the 8 KiB work RAM, or NULL. Returns 0 on a malformed list. */
 int sms_mod_host_observe(const char *regions);
@@ -39,6 +58,8 @@ int sms_mod_host_observe(const char *regions);
 int sms_mod_host_nondeterministic(void);
 /* One `MOD_SUMMARY {json}` line. `extra` is "" or further JSON members starting with a comma. */
 void sms_mod_host_summary(FILE *out, const char *extra);
+/* SEG-147-T013: the last composed authored surface (*width x *height RGB888, layers included), or NULL without a journal. */
+const uint8_t *sms_mod_host_last_wide(uint32_t *width, uint32_t *height);
 /* The last presented picture (256 x *height RGB888), or NULL before the first finished frame. */
 const uint8_t *sms_mod_host_last_presented(uint32_t *height);
 

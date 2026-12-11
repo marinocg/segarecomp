@@ -1,0 +1,678 @@
+// SEG-147-T013 (ADR 0355): synthetic acceptance of Master System AUTHORED widescreen, end to end below the program drivers: the real machine, VDP, renderer, exact-frame raster journal, mod scheduler,
+// the shipped example provider (platforms/master-system/sdk/examples/widescreen-native) and the one composer, over a project-authored fixture game wider than the 32-column name table.
+//
+// The fixture game is scripted per frame from the VDP line hook (the conformance CPU only lets guest time pass): it streams its world into the wrapped name table exactly as an SMS game does, splits the
+// horizontal scroll for a floor band, swaps palette 0 at a water line, blanks the left column, moves hardware sprites across both picture edges, switches 192/224-line modes and goes to a menu. Every
+// presented outside column is then compared against an INDEPENDENT reference model computed from the level data alone (never from VRAM, the journal or the composer), and every failure path must refuse
+// the whole frame's scenery with its stable reason. The native picture, its digest and the sprite flags must be byte-identical to a run without any mod or journal. Synthetic data only.
+#include "sms_mod_scheduler.h"
+#include "sms_mod_widescreen.h"
+#include "sms_psg.h"
+#include "sms_render.h"
+#include "sms_snapshot.h"
+
+#include "fixture_world.h"
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+extern "C" const SegaModProvider *widescreen_example_provider(void **state_out);   // the example provider, compiled into this test unchanged (entry renamed)
+#define segarecomp_mod_provider widescreen_example_provider
+namespace {
+
+int failures = 0;
+void check(bool value, const std::string &message) {
+  if (!value) {
+    std::printf("FAIL: %s\n", message.c_str());
+    ++failures;
+  }
+}
+constexpr std::uint64_t cap(unsigned id) { return std::uint64_t{1} << id; }
+constexpr std::uint32_t bit(std::uint32_t phase) { return 1U << phase; }
+constexpr std::uint64_t kWideCaps = cap(SEGA_MOD_CAP_FRAME_SMS_VDP) | cap(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap(SEGA_MOD_CAP_OVERLAY_RGBA) | cap(SEGA_MOD_CAP_SCENERY_WORDS);
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// The fixture game's script: everything is a pure function of the frame index.
+struct Actor { std::int32_t x, y; std::uint8_t active, tile; };
+struct FrameScript {
+  unsigned scene = FW_SCENE_LEVEL_H;
+  std::uint32_t camx = 0, camy = 0, floorx = 0;
+  unsigned facing = 0, streamed = 1;
+  bool vram_poke = false, vscroll_lock = false, extra_split = false;
+  std::array<Actor, FW_ACTORS> actors{};
+};
+
+constexpr unsigned kFrames = 30;
+constexpr std::uint8_t kP0[16] = {0x00, 0x03, 0x0C, 0x30, 0x0F, 0x33, 0x3C, 0x15, 0x2A, 0x05, 0x14, 0x11, 0x22, 0x07, 0x1D, 0x3F};
+constexpr std::uint8_t kWater[16] = {0x10, 0x20, 0x30, 0x34, 0x24, 0x38, 0x39, 0x25, 0x35, 0x21, 0x31, 0x3A, 0x26, 0x36, 0x2D, 0x3E};
+constexpr std::uint8_t kP1[16] = {0x01, 0x3F, 0x30, 0x0C, 0x03, 0x2B, 0x17, 0x1B, 0x06, 0x19, 0x29, 0x0D, 0x37, 0x2F, 0x1F, 0x13};
+
+FrameScript script(std::uint64_t f) {
+  FrameScript s;
+  if (f < 17) {
+    s.scene = FW_SCENE_LEVEL_H;
+    s.camx = 180 + 13 * static_cast<std::uint32_t>(f);
+    s.floorx = 2 * s.camx + 5;
+    s.facing = f % 3 == 1 ? 1 : 0;
+    s.streamed = f < 7 ? 0 : 1;   // frames 5 and 6 see world columns >= 64 in the right extension before the game streamed their patterns: the provider pools them
+    s.vram_poke = f == 12;
+    s.vscroll_lock = f == 14;
+    s.extra_split = f == 15;
+    if (f == 16) { s.camx = 10; s.floorx = 30; }   // the left extension leaves the world: no truthful answer exists
+  } else if (f < 24) {
+    s.scene = FW_SCENE_LEVEL_V;
+    s.camx = 300 + 7 * static_cast<std::uint32_t>(f);
+    s.camy = 40 + 9 * static_cast<std::uint32_t>(f);
+    s.facing = f % 2;
+  } else if (f < 26) {
+    s.scene = FW_SCENE_MENU;
+  } else {
+    s.scene = FW_SCENE_LEVEL_H;
+    s.camx = 260 + 3 * static_cast<std::uint32_t>(f);
+    s.floorx = s.camx + 77;
+    s.facing = 1;
+  }
+  if (s.scene != FW_SCENE_MENU) {
+    const std::int32_t cx = static_cast<std::int32_t>(s.camx), cy = static_cast<std::int32_t>(s.camy), k = static_cast<std::int32_t>(f % 5);
+    s.actors[0] = {cx + 250 - k, cy + 40 + k, 1, 0};   // a hardware sprite spilling past the right edge
+    s.actors[1] = {cx - 20 + k, cy + 70, 1, 1};        // left of the picture: a VERIFIED virtual sprite
+    s.actors[2] = {cx + 256 + 9 + k, cy + 100, 1, 2};  // right of the picture
+    s.actors[3] = {cx + 3, cy + 120, 1, 3};            // a hardware sprite under the left-column blank
+  }
+  return s;
+}
+
+std::uint8_t art_plane_byte(unsigned pattern, unsigned row, unsigned plane) {
+  std::uint8_t b = 0;
+  for (unsigned col = 0; col < 8; ++col) b = static_cast<std::uint8_t>(b | (((fw_art(pattern, row, col) >> plane) & 1U) << (7U - col)));
+  return b;
+}
+void put_pattern(SmsVdp *v, unsigned pattern) {
+  for (unsigned row = 0; row < 8; ++row)
+    for (unsigned plane = 0; plane < 4; ++plane) v->vram[(pattern * 32U + row * 4U + plane) & 0x3FFFU] = art_plane_byte(pattern, row, plane);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// A machine running the fixture game, with or without the mod.
+struct Rig {
+  std::vector<std::uint8_t> rom = std::vector<std::uint8_t>(0x8000, 0);
+  std::unique_ptr<SmsMachine> machine = std::make_unique<SmsMachine>();
+  std::unique_ptr<SmsVdp> vdp = std::make_unique<SmsVdp>();
+  std::unique_ptr<SmsRenderer> renderer = std::make_unique<SmsRenderer>();
+  std::unique_ptr<SmsPsg> psg = std::make_unique<SmsPsg>();
+  std::unique_ptr<SmsModScheduler> sched = std::make_unique<SmsModScheduler>();
+  std::unique_ptr<SmsRasterJournal> journal = std::make_unique<SmsRasterJournal>();
+  SmsPad pad{};
+  SmsModState state{};
+  SmsSnapshotMachine snapshot{};
+  SmsSnapshotIdentity id{};
+  SmsVdpLineHook render_hook = nullptr;
+  void *render_context = nullptr;
+  bool attached = false;
+  std::vector<std::array<std::uint8_t, 32>> native_sha;
+  std::vector<std::uint8_t> sprite_flags;
+  SegaModProvider custom{};
+  void *provider_state = nullptr;
+
+  Rig() {
+    std::memset(vdp.get(), 0, sizeof(SmsVdp));
+    std::memset(journal.get(), 0, sizeof(SmsRasterJournal));
+    sms_machine_init(machine.get(), rom.data(), static_cast<std::uint32_t>(rom.size()), SMS_MAPPER_ROM_ONLY);
+    sms_vdp_install(machine.get(), vdp.get());
+    sms_renderer_init(renderer.get(), vdp.get(), nullptr, 0);
+    sms_renderer_attach(renderer.get());
+    sms_psg_attach(psg.get(), machine.get(), nullptr, nullptr);
+    sms_pad_attach(machine.get(), &pad);
+    id.source_sha256[0] = 0x5A;
+    snapshot = {machine.get(), vdp.get(), renderer.get(), psg.get(), &pad, 0, nullptr};
+  }
+  static void game_hook(void *context, const SmsVdp *, std::uint32_t line, std::uint64_t cycles) {
+    Rig &r = *static_cast<Rig *>(context);
+    r.game_line(line);
+    r.render_hook(r.render_context, r.vdp.get(), line, cycles);
+    if (line + 1U == r.renderer->height) r.frame_finished();
+  }
+  void frame_finished() {
+    if (renderer->frames_completed != native_sha.size() + 1U) return;
+    std::array<std::uint8_t, 32> d{};
+    sms_renderer_last_sha256(renderer.get(), d.data());
+    native_sha.push_back(d);
+    sprite_flags.push_back(static_cast<std::uint8_t>(vdp->sprite_overflow | (vdp->sprite_collision << 1U)));
+  }
+  // The game: what it does on line `line` of the frame being rendered (its index is the renderer's completed-frame count, so a restore rewinds it too).
+  void game_line(std::uint32_t line) {
+    const std::uint64_t f = renderer->frames_completed;
+    const FrameScript s = script(f);
+    SmsVdp *v = vdp.get();
+    if (line == 0) {
+      const bool tall = s.scene == FW_SCENE_LEVEL_V;
+      v->reg[0] = static_cast<std::uint8_t>(0x06U | (s.scene != FW_SCENE_MENU ? 0x20U : 0U) | (s.vscroll_lock ? 0x80U : 0U));
+      v->reg[1] = static_cast<std::uint8_t>(0x40U | (tall ? 0x10U : 0U));
+      v->reg[2] = 0xFF;
+      v->reg[5] = 0xFF;
+      v->reg[6] = 0xFF;
+      v->reg[7] = 0x00;
+      v->reg[8] = static_cast<std::uint8_t>((256U - (s.camx & 255U)) & 255U);
+      v->reg[9] = static_cast<std::uint8_t>(tall ? (s.camy & 255U) : (s.camy % 224U));
+      std::memcpy(v->cram, kP0, 16);
+      std::memcpy(v->cram + 16, kP1, 16);
+      for (unsigned p = 1; p < 57; ++p) put_pattern(v, p);
+      for (unsigned p = 0; p < FW_STREAM_COUNT; ++p) {
+        if (s.streamed) put_pattern(v, FW_STREAM_BASE + p);
+        else std::memset(&v->vram[(FW_STREAM_BASE + p) * 32U], 0, 32);
+      }
+      for (unsigned p = 0; p < 4; ++p) put_pattern(v, FW_SPRITE_BASE + p);
+      // stream the world into the wrapped name table
+      if (s.scene != FW_SCENE_MENU) {
+        const unsigned rows = tall ? 32U : 24U;
+        const std::uint32_t nt = tall ? 0x3700U : 0x3800U;
+        for (unsigned row = 0; row < rows; ++row)
+          for (unsigned col = 0; col < 32; ++col) {
+            const bool floor = !tall && row >= FW_FLOOR_LINE / 8U;
+            const std::int32_t cam_cell = static_cast<std::int32_t>((floor ? s.floorx : s.camx) / 8U) + 1;
+            const std::int32_t wx = cam_cell + static_cast<std::int32_t>((col - static_cast<unsigned>(cam_cell) % 32U + 32U) % 32U);
+            const std::int32_t first_row = static_cast<std::int32_t>(s.camy / 8U);
+            const std::int32_t wy = tall ? first_row + static_cast<std::int32_t>((row - static_cast<unsigned>(first_row) % 32U + 32U) % 32U) : static_cast<std::int32_t>(row);
+            std::uint32_t word = fw_cell(floor ? 1U : 0U, wx, wy);
+            if (word == 0xFFFFU) word = 0;
+            v->vram[nt + row * 64U + col * 2U] = static_cast<std::uint8_t>(word);
+            v->vram[nt + row * 64U + col * 2U + 1U] = static_cast<std::uint8_t>(word >> 8U);
+          }
+      } else {
+        std::memset(&v->vram[0x3800], 0, 0x600);
+      }
+      // the hardware sprites: actors whose screen x is inside the picture
+      const std::uint32_t sat = 0x3F00U;
+      unsigned n = 0;
+      for (const Actor &a : s.actors) {
+        const std::int32_t sx = a.x - static_cast<std::int32_t>(s.camx), sy = a.y - static_cast<std::int32_t>(s.camy);
+        if (!a.active || sx < 0 || sx >= 256) continue;
+        v->vram[sat + n] = static_cast<std::uint8_t>(sy - 1);
+        v->vram[sat + 0x80U + 2U * n] = static_cast<std::uint8_t>(sx);
+        v->vram[sat + 0x81U + 2U * n] = a.tile;
+        ++n;
+      }
+      for (unsigned i = n; i < 64; ++i) v->vram[sat + i] = tall ? 0xE0 : 0xD0;
+      // the game's RAM: what the provider reads
+      std::uint8_t *ram = machine->mem.ram;
+      std::memset(ram, 0, FW_RAM_BYTES);
+      ram[FW_RAM_CAMX] = static_cast<std::uint8_t>(s.camx);
+      ram[FW_RAM_CAMX + 1] = static_cast<std::uint8_t>(s.camx >> 8U);
+      ram[FW_RAM_CAMY] = static_cast<std::uint8_t>(s.camy);
+      ram[FW_RAM_CAMY + 1] = static_cast<std::uint8_t>(s.camy >> 8U);
+      ram[FW_RAM_SCENE] = static_cast<std::uint8_t>(s.scene);
+      ram[FW_RAM_STREAMED] = static_cast<std::uint8_t>(s.streamed);
+      ram[FW_RAM_FLOORX] = static_cast<std::uint8_t>(s.floorx);
+      ram[FW_RAM_FLOORX + 1] = static_cast<std::uint8_t>(s.floorx >> 8U);
+      ram[FW_RAM_FACING] = static_cast<std::uint8_t>(s.facing);
+      for (unsigned i = 0; i < FW_ACTORS; ++i) {
+        std::uint8_t *a = &ram[FW_RAM_ACTORS + i * FW_ACTOR_BYTES];
+        a[0] = static_cast<std::uint8_t>(s.actors[i].x);
+        a[1] = static_cast<std::uint8_t>(s.actors[i].x >> 8);
+        a[2] = static_cast<std::uint8_t>(s.actors[i].y);
+        a[3] = static_cast<std::uint8_t>(s.actors[i].y >> 8);
+        a[4] = s.actors[i].active;
+        a[5] = s.actors[i].tile;
+      }
+    }
+    if (s.scene == FW_SCENE_LEVEL_H) {
+      if (line == FW_WATER_LINE) std::memcpy(v->cram, kWater, 16);
+      if (line == FW_FLOOR_LINE) v->reg[8] = static_cast<std::uint8_t>((256U - (s.floorx & 255U)) & 255U);
+      if (line == 50 && s.extra_split) v->reg[8] = static_cast<std::uint8_t>(v->reg[8] + 3U);
+      if (line == 100 && s.vram_poke) v->vram[300U * 32U] ^= 0x5AU;   // a pattern write during the active display
+    }
+  }
+  std::string attach(std::uint64_t caps, const SegaModProvider *provider, void **pstate_out, std::uint32_t phases = bit(SEGA_MOD_PHASE_RESET) | bit(SEGA_MOD_PHASE_RENDER) | bit(SEGA_MOD_PHASE_FRAME_END)) {
+    SmsModConfig c{};
+    c.mod_id = "wide";
+    c.identity_sha256[0] = 0x42;
+    c.provider = provider;
+    c.provider_state = *pstate_out;
+    c.phase_mask = phases;
+    c.required[0] = caps;
+    const char *why = "";
+    if (sms_mod_scheduler_attach(sched.get(), machine.get(), &pad, vdp.get(), &c, &why) != 0) return why;
+    sms_mod_scheduler_state(sched.get(), &state);
+    snapshot.mod = &state;
+    attached = true;
+    return "";
+  }
+  void start(bool with_journal) {
+    sms_renderer_init(renderer.get(), vdp.get(), nullptr, 0);
+    sms_renderer_attach(renderer.get());
+    render_hook = vdp->line_hook;
+    render_context = vdp->line_hook_context;
+    vdp->line_hook = game_hook;
+    vdp->line_hook_context = this;
+    sms_machine_reset(machine.get());
+    vdp->reg[0] = 0x26;
+    vdp->reg[1] = 0x40;
+    if (with_journal) {
+      renderer->journal = journal.get();
+      if (attached) sms_mod_scheduler_set_journal(sched.get(), journal.get());
+    }
+  }
+  void run(std::uint64_t frame) {
+    const SmsStop stop = sms_run_until_frame(machine.get(), frame);
+    sms_psg_sync(psg.get(), stop.cycles);
+  }
+  // The authored surface of the last finished frame.
+  int compose(std::vector<std::uint8_t> &rgb, SmsWideResult &res, std::uint64_t sequence_offset = 0) {
+    rgb.assign(SMS_WIDE_MAX_BYTES, 0);
+    const SmsModPresentation *p = attached ? sms_mod_scheduler_presentation(sched.get()) : nullptr;
+    return sms_mod_widescreen_compose(p, sms_mod_scheduler_presentation_sequence(sched.get()), sms_raster_journal_frame(journal.get()), renderer->last, renderer->last_height,
+                                      renderer->frames_completed + sequence_offset, rgb.data(), &res);
+  }
+  std::vector<std::uint8_t> capture() {
+    SmsSnapshotBuffer b{nullptr, 0};
+    (void)sms_snapshot_capture(&snapshot, &id, nullptr, &b);
+    std::vector<std::uint8_t> out(b.data, b.data + b.size);
+    sms_snapshot_buffer_free(&b);
+    return out;
+  }
+  SmsSnapshotStatus restore(const std::vector<std::uint8_t> &bytes) { return sms_snapshot_restore(&snapshot, &id, bytes.data(), bytes.size()); }
+  ~Rig() { if (attached) sms_mod_scheduler_detach(sched.get()); }
+};
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// The independent reference model: the expected 6-bit colour of an extension (or blanked) pixel, from the level data and the script only.
+struct Expect {
+  bool answerable = true;
+  std::vector<std::uint8_t> cram;   // width x height, 255 = the native picture's own pixel
+  std::uint32_t width = 0, left = 0, right = 0, height = 0;
+};
+
+std::int32_t fdiv8(std::int32_t v) { return v >= 0 ? v / 8 : -((-v + 7) / 8); }
+
+Expect model(std::uint64_t f, std::uint32_t side) {
+  const FrameScript s = script(f);
+  Expect e;
+  const bool tall = s.scene == FW_SCENE_LEVEL_V;
+  e.height = tall ? 224U : 192U;
+  e.left = s.facing ? side / 2U : side;
+  e.right = 2U * side - e.left;
+  e.width = 256U + e.left + e.right;
+  e.cram.assign(static_cast<std::size_t>(e.width) * e.height, 255);
+  std::vector<std::uint8_t> front(e.cram.size(), 0);
+  for (std::uint32_t y = 0; y < e.height; ++y) {
+    const bool floor = !tall && y >= FW_FLOOR_LINE;
+    const std::uint8_t *p0 = (!tall && y >= FW_WATER_LINE) ? kWater : kP0;
+    for (std::int32_t x = -static_cast<std::int32_t>(e.left); x < static_cast<std::int32_t>(256U + e.right); ++x) {
+      if (x >= 8 && x < 256) continue;   // the VDP's own picture (every level line has the left-column blank)
+      const std::int32_t wx = x + static_cast<std::int32_t>(floor ? s.floorx : s.camx), wy = static_cast<std::int32_t>(y + s.camy);
+      const std::uint32_t word = fw_cell(floor ? 1U : 0U, fdiv8(wx), wy / 8);
+      if (word == 0xFFFFU) { e.answerable = false; continue; }
+      unsigned row = static_cast<unsigned>(wy) & 7U, col = static_cast<unsigned>(wx - fdiv8(wx) * 8);
+      if (word & 0x400U) row = 7U - row;
+      if (word & 0x200U) col = 7U - col;
+      const unsigned idx = fw_art(word & 0x1FFU, row, col);
+      const std::size_t at = static_cast<std::size_t>(y) * e.width + static_cast<std::size_t>(x + static_cast<std::int32_t>(e.left));
+      e.cram[at] = (word & 0x800U) ? kP1[idx] : p0[idx];
+      front[at] = (word & 0x1000U) && idx != 0U;
+    }
+  }
+  // sprites: the hardware ones (spill right, and under the blank), then the virtual ones outside the picture; first opaque hardware sprite in SAT order wins, behind priority scenery
+  std::vector<std::uint8_t> hw(e.cram.size(), 0);
+  for (const Actor &a : s.actors) {
+    const std::int32_t sx = a.x - static_cast<std::int32_t>(s.camx), sy = a.y - static_cast<std::int32_t>(s.camy);
+    if (!a.active) continue;
+    const bool hardware = sx >= 0 && sx < 256;
+    for (std::int32_t yy = 0; yy < 8; ++yy)
+      for (std::int32_t xx = 0; xx < 8; ++xx) {
+        const std::int32_t px = sx + xx, py = sy + yy;
+        if (py < 0 || py >= static_cast<std::int32_t>(e.height) || px < -static_cast<std::int32_t>(e.left) || px >= static_cast<std::int32_t>(256U + e.right)) continue;
+        if (px >= 8 && px < 256) continue;
+        if (!hardware && px >= 0 && px < 256) continue;   // OUTSIDE_ONLY
+        const unsigned idx = fw_art(FW_SPRITE_BASE + a.tile, static_cast<unsigned>(yy), static_cast<unsigned>(xx));
+        if (idx == 0) continue;
+        const std::size_t at = static_cast<std::size_t>(py) * e.width + static_cast<std::size_t>(px + static_cast<std::int32_t>(e.left));
+        if (hardware) {
+          if (hw[at] || front[at]) continue;
+          hw[at] = 1;
+        }
+        e.cram[at] = kP1[idx];
+      }
+  }
+  return e;
+}
+
+std::uint32_t side_for(unsigned height) { return height == 224U ? 56U : 48U; }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+struct RunLog {
+  std::vector<SmsWideResult> results;
+  std::vector<std::vector<std::uint8_t>> surfaces;
+  std::vector<std::vector<std::uint8_t>> native;   // the finished native frame (CRAM values) each surface extends
+};
+
+RunLog run_with_mod(Rig &r) {
+  RunLog log;
+  r.journal->request_side_192 = side_for(192);
+  r.journal->request_side_224 = side_for(224);
+  r.start(true);
+  for (unsigned f = 1; f <= kFrames; ++f) {
+    r.run(f);
+    std::vector<std::uint8_t> rgb;
+    SmsWideResult res{};
+    (void)r.compose(rgb, res);
+    rgb.resize(static_cast<std::size_t>(res.width) * res.height * 3U);
+    log.results.push_back(res);
+    log.surfaces.push_back(rgb);
+    log.native.emplace_back(r.renderer->last, r.renderer->last + static_cast<std::size_t>(256U) * r.renderer->last_height);
+  }
+  return log;
+}
+
+void test_native_identity_and_model() {
+  Rig plain;
+  plain.start(false);
+  for (unsigned f = 1; f <= kFrames; ++f) plain.run(f);
+  std::uint8_t plain_digest[32];
+  sms_machine_digest(plain.machine.get(), plain_digest);
+
+  void *pstate = nullptr;
+  const SegaModProvider *provider = segarecomp_mod_provider(&pstate);
+  Rig wide;
+  check(wide.attach(kWideCaps, provider, &pstate).empty(), "the example provider attaches with frame.sms_vdp, frame.work_ram, overlay.rgba, scenery.words");
+  const RunLog log = run_with_mod(wide);
+  std::uint8_t wide_digest[32];
+  sms_machine_digest(wide.machine.get(), wide_digest);
+  check(plain.native_sha.size() == kFrames && plain.native_sha == wide.native_sha, "every native frame is byte-identical with and without the mod and the journal");
+  check(plain.sprite_flags == wide.sprite_flags, "the sprite overflow/collision flags are those of Vanilla");
+  check(std::memcmp(plain_digest, wide_digest, 32) == 0, "the machine digest is that of Vanilla (presentation only)");
+  check(wide.sched->fault.faulted == 0U, std::string("the provider never faults: ") + wide.sched->fault.text);
+
+  unsigned served = 0, pooled_frames = 0, wrapped_differs = 0;
+  for (unsigned i = 0; i < kFrames; ++i) {
+    const std::uint64_t f = i;   // frame index of the i-th finished frame
+    const FrameScript s = script(f);
+    const SmsWideResult &res = log.results[i];
+    const std::string tag = "frame " + std::to_string(f) + ": ";
+    check(res.sequence == f + 1U, tag + "the surface describes exactly the finished frame");
+    if (s.scene == FW_SCENE_MENU) {
+      check(!res.scenery_served && res.scenery_reason == SMS_WIDE_DECLINED && res.decline_reason == SEGA_SMS_REASON_UNSUPPORTED_SCENE && std::string(res.scene) == "menu" && res.hud_served && res.width == 256U,
+            tag + "the menu is declined (scenery and sprites), presented centred, its HUD kept");
+      continue;
+    }
+    if (s.vram_poke) { check(!res.scenery_served && res.scenery_reason == SMS_WIDE_VRAM_UNSTABLE && res.width == 256U, tag + "a VRAM write during the active display refuses the scenery"); continue; }
+    if (s.vscroll_lock) { check(!res.scenery_served && res.scenery_reason == SMS_WIDE_VSCROLL_LOCK, tag + "the vertical-scroll lock refuses the scenery"); continue; }
+    if (s.extra_split) {
+      check(!res.scenery_served && res.scenery_reason == SMS_WIDE_DECLINED && res.decline_reason == SEGA_SMS_REASON_BAD_SCROLL, tag + "a raster split the provider does not model is declined as BAD_SCROLL");
+      continue;
+    }
+    const Expect e = model(f, side_for(res.height));
+    if (!e.answerable) {
+      check(!res.scenery_served && res.scenery_reason == SMS_WIDE_UNAVAILABLE_CELL && res.width == 256U && res.vs_verified_left + res.vs_verified_right == 0U,
+            tag + "a cell outside the world refuses the whole frame's scenery (no partial column, nothing drawn outside)");
+      continue;
+    }
+    check(res.scenery_served && res.scenery_reason == SMS_WIDE_OK, tag + "scenery served (" + sms_wide_reason_name(res.scenery_reason) + ")");
+    if (!res.scenery_served) continue;
+    ++served;
+    check(res.width == e.width && res.left == e.left && res.right == e.right && res.height == e.height, tag + "geometry: the planned margin and the provider's placement");
+    check(std::string(res.scene) == (s.scene == FW_SCENE_LEVEL_H ? "level_h" : "level_v"), tag + "scene token");
+    // compare every pixel: authored columns against the model, the picture against the native frame
+    unsigned bad = 0, wrapped = 0;
+    for (std::uint32_t y = 0; y < res.height; ++y)
+      for (std::uint32_t x = 0; x < res.width; ++x) {
+        const std::size_t at = static_cast<std::size_t>(y) * res.width + x;
+        const std::uint8_t want_cram = e.cram[at] != 255 ? e.cram[at] : log.native[i][y * 256U + (x - res.left)];
+        const std::uint32_t want = sms_render_rgb888(want_cram);
+        const std::uint8_t *got = &log.surfaces[i][at * 3U];
+        if (got[0] != static_cast<std::uint8_t>(want >> 16U) || got[1] != static_cast<std::uint8_t>(want >> 8U) || got[2] != static_cast<std::uint8_t>(want)) ++bad;
+        // the wrapped name table would repeat the picture's left part on the right: count the right-side pixels where the world differs from that repetition
+        if (x >= res.left + 256U && e.cram[at] != 255) {
+          const std::uint32_t wrap_x = (x - res.left - 256U) & 255U;
+          if (log.native[i][y * 256U + wrap_x] != e.cram[at]) ++wrapped;
+        }
+      }
+    check(bad == 0U, tag + std::to_string(bad) + " presented pixels differ from the reference model");
+    if (wrapped != 0U) ++wrapped_differs;
+    if (!s.streamed && res.right != 0U && s.camx + 256U + res.right > static_cast<std::uint32_t>(FW_STREAM_FROM) * 8U) ++pooled_frames;
+    check(res.hardware_spill_pixels > 0U, tag + "hardware sprites spilling past the right edge and under the blank are presented");
+    check(res.vs_verified_left > 0U && res.vs_verified_right > 0U && res.vs_verified_picture == 0U, tag + "actors beyond both edges are VERIFIED virtual sprites drawn outside the picture only");
+    check(res.vs_authored_left + res.vs_authored_right + res.vs_authored_picture == 0U, tag + "no AUTHORED decoration is claimed");
+  }
+  check(served >= 18U, "most frames are genuinely served (" + std::to_string(served) + ")");
+  check(pooled_frames >= 1U, "a frame needed patterns the game had not streamed: served from the provider's pool");
+  check(wrapped_differs == served, "the right extension is the world, never the wrapped name table");
+  // a 224-line frame, a placed (asymmetric) one and a centred one were all served
+  bool tall = false, placed = false, centred = false;
+  for (const SmsWideResult &res : log.results) {
+    tall = tall || (res.scenery_served && res.height == 224U);
+    placed = placed || (res.scenery_served && res.left != res.right);
+    centred = centred || (res.scenery_served && res.left == res.right);
+  }
+  check(tall && placed && centred, "224-line, placed and centred frames are served");
+
+  // determinism: the same script gives the same surfaces
+  void *pstate2 = nullptr;
+  Rig again;
+  check(again.attach(kWideCaps, segarecomp_mod_provider(&pstate2), &pstate2).empty(), "second attach");
+  const RunLog log2 = run_with_mod(again);
+  check(log2.surfaces == log.surfaces, "the authored surfaces are deterministic");
+
+  // HUD: the shared layers, anchored to the presented surface, follow the widened edge
+  {
+    std::vector<std::uint8_t> rgb;
+    SmsWideResult res{};
+    (void)again.compose(rgb, res);
+    SvOverlayLayer layers[SMS_MOD_LAYERS_MAX];
+    const int n = sms_mod_widescreen_layers(sms_mod_scheduler_presentation(again.sched.get()), sms_mod_scheduler_presentation_sequence(again.sched.get()), again.renderer->frames_completed, layers);
+    sms_mod_widescreen_blend_layers(layers, n, rgb.data(), &res);
+    const std::uint8_t *corner = &rgb[(2U * res.width + 2U) * 3U];
+    check(n == 1 && res.scenery_served && corner[0] == 255 && corner[1] == 255 && corner[2] == 255, "the HUD layer is drawn at the presented surface's top-left corner");
+    // stale: the same presentation is not bound to another frame
+    SmsWideResult stale{};
+    (void)again.compose(rgb, stale, 1);
+    check(!stale.scenery_served && stale.scenery_reason == SMS_WIDE_STALE && stale.width == 256U &&
+              sms_mod_widescreen_layers(sms_mod_scheduler_presentation(again.sched.get()), sms_mod_scheduler_presentation_sequence(again.sched.get()), again.renderer->frames_completed + 1U, layers) == 0,
+          "a presentation never describes another frame (stale)");
+  }
+}
+
+void test_restore_and_aspect() {
+  void *pstate = nullptr;
+  Rig r;
+  check(r.attach(kWideCaps, segarecomp_mod_provider(&pstate), &pstate).empty(), "attach");
+  r.journal->request_side_192 = 48;
+  r.journal->request_side_224 = 56;
+  r.start(true);
+  r.run(4);
+  const std::vector<std::uint8_t> snap = r.capture();
+  r.run(8);
+  std::vector<std::uint8_t> rgb;
+  SmsWideResult res{};
+  (void)r.compose(rgb, res);
+  check(res.scenery_served, "served before the restore");
+  check(r.restore(snap) == SMS_SNAPSHOT_OK, "restore");
+  (void)r.compose(rgb, res);
+  check(!res.scenery_served && res.width == 256U, "right after a restore nothing authored of another timeline is presented");
+  r.run(6);
+  (void)r.compose(rgb, res);
+  check(res.scenery_served && res.sequence == 6U, "the next finished frame is served again");
+  // an aspect change between frames: the next frame is planned and described for the new margin
+  r.journal->request_side_192 = 32;
+  r.run(9);   // frames 6 (already started: still 48), 7 and 8
+  (void)r.compose(rgb, res);
+  const Expect e = model(8, 32);
+  check(res.scenery_served && res.side == 32U && res.width == e.width && res.left == e.left, "an aspect change re-plans the next frame; the provider follows the frame's own margin");
+  // Original: no margin, nothing to widen, still the HUD
+  r.journal->request_side_192 = 0;   // the plan of a frame is latched at its first active line: the frame already started keeps its margin
+  r.run(11);
+  (void)r.compose(rgb, res);
+  check(!res.scenery_served && res.scenery_reason == SMS_WIDE_NO_PLAN && res.width == 256U && res.hud_served, std::string("Original: no plan, the picture and HUD only: ") + sms_wide_reason_name(res.scenery_reason) + " w=" + std::to_string(res.width) + " hud=" + std::to_string(res.hud_served));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Capability, phase and budget refusals of the widescreen table.
+struct Probe { int mode = 0; };
+void probe_phase(void *state, const SegaModHost *h) {
+  const Probe &p = *static_cast<Probe *>(state);
+  const auto *f = static_cast<const SegaMasterSystemFeatures *>(h->platform_features);
+  if (f == nullptr || f->widescreen == nullptr) return;
+  if (p.mode == 0 && h->phase == SEGA_MOD_PHASE_FRAME_END) (void)f->widescreen->scene("x", 1);
+  if (p.mode == 1 && h->phase == SEGA_MOD_PHASE_RENDER) {
+    SegaSmsVirtualSprite s{0, 0, 1, 1, 0, SEGA_SMS_VSPRITE_POOL, SEGA_SMS_ACTOR_AUTHORED, 0};
+    for (unsigned i = 0; i <= SEGA_SMS_VSPRITES_MAX; ++i)
+      if (f->widescreen->vsprite_add(&s) != SEGA_MOD_OK) return;
+  }
+  if (p.mode == 2 && h->phase == SEGA_MOD_PHASE_RENDER) {
+    SegaSmsVirtualSprite s{0, 0, 1, 1, 0, SEGA_SMS_VSPRITE_POOL, SEGA_SMS_ACTOR_VERIFIED, 0};   // mod-made art claimed as a verified actor
+    (void)f->widescreen->vsprite_add(&s);
+  }
+}
+
+void test_refusals() {
+  {
+    void *pstate = nullptr;
+    Rig r;
+    check(r.attach(kWideCaps & ~cap(SEGA_MOD_CAP_SCENERY_WORDS), segarecomp_mod_provider(&pstate), &pstate).empty(), "attach without scenery.words");
+    r.journal->request_side_192 = 48;
+    r.start(true);
+    r.run(3);
+    check(r.sched->disabled == 1 && std::string(r.sched->fault.cause) == "capability", std::string("a scenery window without scenery.words is a capability fault: ") + r.sched->fault.text);
+    std::vector<std::uint8_t> rgb;
+    SmsWideResult res{};
+    check(r.compose(rgb, res) == 0 && !res.scenery_served, "a faulted provider presents nothing authored");
+  }
+  {
+    void *pstate = nullptr;
+    Rig r;
+    check(r.attach(kWideCaps & ~cap(SEGA_MOD_CAP_FRAME_SMS_VDP), segarecomp_mod_provider(&pstate), &pstate).empty(), "attach without frame.sms_vdp");
+    r.start(false);   // the host attaches no journal without frame.sms_vdp
+    r.run(3);
+    std::vector<std::uint8_t> rgb;
+    SmsWideResult res{};
+    (void)r.compose(rgb, res);
+    check(r.sched->fault.faulted == 0U && !res.scenery_served && res.width == 256U, "without the exact frame the provider presents no world");
+  }
+  const char *expect[] = {"phase", "budget", "range"};
+  for (int mode = 0; mode < 3; ++mode) {
+    Probe probe{mode};
+    SegaModProvider provider{};
+    provider.size = sizeof provider;
+    provider.abi_major = SEGA_MOD_ABI_MAJOR;
+    provider.required_minor = 7;
+    provider.platform = SEGA_MOD_PLATFORM_MASTER_SYSTEM;
+    provider.name = "probe";
+    provider.implementation_version = 1;
+    provider.phase = probe_phase;
+    Rig r;
+    void *probe_state = &probe;
+    check(r.attach(kWideCaps, &provider, &probe_state).empty(), "probe attach");
+    r.start(true);
+    r.run(3);
+    check(r.sched->disabled == 1 && std::string(r.sched->fault.cause) == expect[mode], std::string("probe fault: ") + r.sched->fault.text);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// The composer's own refusals on a real journaled frame and its committed presentation.
+void test_composer_paths() {
+  void *pstate = nullptr;
+  Rig r;
+  check(r.attach(kWideCaps, segarecomp_mod_provider(&pstate), &pstate).empty(), "attach");
+  r.journal->request_side_192 = 48;
+  r.start(true);
+  r.run(7);   // frame 6 is described: the not-yet-streamed patterns came from the pool
+  const auto p = std::make_unique<SmsModPresentation>(*sms_mod_scheduler_presentation(r.sched.get()));
+  const std::uint64_t seq = sms_mod_scheduler_presentation_sequence(r.sched.get());
+  const SmsRasterFrame *frame = sms_raster_journal_frame(r.journal.get());
+  std::vector<std::uint8_t> rgb(SMS_WIDE_MAX_BYTES);
+  SmsWideResult res{};
+  const auto compose = [&](const SmsModPresentation *q, const SmsRasterFrame *fr) { return sms_mod_widescreen_compose(q, seq, fr, r.renderer->last, r.renderer->last_height, seq, rgb.data(), &res); };
+  check(compose(p.get(), frame) == 1 && res.scenery_served && p->window_count == 2U, "baseline: served with two windows (the scroll bands)");
+  bool pooled = false;
+  for (unsigned i = 0; i < p->window_words_used; ++i) pooled = pooled || (p->window_words[i] & SEGA_SMS_CELL_POOL) != 0U;
+  check(pooled, "the baseline frame used pool patterns");
+  {
+    auto q = std::make_unique<SmsModPresentation>(*p);
+    q->window_count = 1;
+    (void)compose(q.get(), frame);
+    check(!res.scenery_served && res.scenery_reason == SMS_WIDE_MISSING_CELL && res.width == 256U, "a band without a window: missing cell, nothing served");
+  }
+  {
+    auto q = std::make_unique<SmsModPresentation>(*p);
+    std::memset(q->scenery_set, 0, sizeof q->scenery_set);
+    (void)compose(q.get(), frame);
+    check(!res.scenery_served && res.scenery_reason == SMS_WIDE_POOL_PATTERN, "a pool cell whose pattern was not submitted this frame is unanswered");
+  }
+  {
+    auto q = std::make_unique<SmsModPresentation>(*p);
+    q->has_placement = 1;
+    q->left_px = 10;
+    q->margin_px = 40;
+    (void)compose(q.get(), frame);
+    check(!res.scenery_served && res.scenery_reason == SMS_WIDE_PLACEMENT, "a placement computed for another margin is refused");
+    q->has_placement = 0;
+    q->has_scroll = 1;
+    q->dx = 3;
+    (void)compose(q.get(), frame);
+    check(!res.scenery_served && res.scenery_reason == SMS_WIDE_PLACEMENT, "a legacy picture offset detaches the picture from its world: refused");
+  }
+  (void)compose(p.get(), nullptr);
+  check(!res.scenery_served && res.scenery_reason == SMS_WIDE_NO_FRAME && (p->vsprite_count == 0U || res.sprite_reason == SMS_WIDE_UNVERIFIED), "no journaled frame: no scenery, verified actors refused");
+  {
+    auto f2 = std::make_unique<SmsRasterFrame>(*frame);
+    f2->side = 0;
+    (void)compose(p.get(), f2.get());
+    check(!res.scenery_served && res.scenery_reason == SMS_WIDE_NO_PLAN, "no planned margin: nothing to serve");
+  }
+  // BEHIND: an authored pool sprite behind priority scenery in the left extension is hidden exactly where the scenery has priority and colour
+  {
+    auto q = std::make_unique<SmsModPresentation>(*p);
+    q->vsprite_count = 0;
+    std::uint8_t solid[32];
+    std::memset(solid, 0x11, sizeof solid);
+    check(sms_mod_present_sprite_pattern(q.get(), 0, solid) == SEGA_MOD_OK, "pool pattern");
+    const std::uint8_t colours[16] = {0, 0x2A};
+    check(sms_mod_present_sprite_colors(q.get(), colours) == SEGA_MOD_OK, "pool colours");
+    unsigned drawn[2] = {0, 0};
+    for (int behind = 0; behind < 2; ++behind) {
+      q->vsprite_count = 0;
+      for (std::int32_t y = 0; y < 152; y += 8) {
+        SegaSmsVirtualSprite s{-48, y, 1, 1, 0, SEGA_SMS_VSPRITE_POOL, SEGA_SMS_ACTOR_AUTHORED, behind ? SEGA_SMS_VSPRITE_BEHIND : 0U};
+        for (std::int32_t x = -48; x < 0; x += 8) {
+          s.x = x;
+          check(sms_mod_present_vsprite(q.get(), &s) == SEGA_MOD_OK, "vsprite");
+        }
+      }
+      (void)compose(q.get(), frame);
+      drawn[behind] = res.vs_authored_left;
+    }
+    // the model's front pixels in the left extension, lines 0..151
+    unsigned front = 0;
+    const FrameScript s = script(6);
+    for (std::int32_t y = 0; y < 152; ++y)
+      for (std::int32_t x = -48; x < 0; ++x) {
+        const std::int32_t wx = x + static_cast<std::int32_t>(s.camx);
+        const std::uint32_t word = fw_cell(0, fdiv8(wx), y / 8);
+        unsigned row = static_cast<unsigned>(y) & 7U, col = static_cast<unsigned>(wx - fdiv8(wx) * 8);
+        if (word & 0x400U) row = 7U - row;
+        if (word & 0x200U) col = 7U - col;
+        if ((word & 0x1000U) && fw_art(word & 0x1FFU, row, col) != 0U) ++front;
+      }
+    check(drawn[0] == 48U * 152U && drawn[1] == drawn[0] - front && front > 0U, "BEHIND hides an authored sprite exactly under the priority scenery (" + std::to_string(drawn[0]) + " " + std::to_string(drawn[1]) + " front " + std::to_string(front) + ")");
+  }
+}
+
+}  // namespace
+
+int main() {
+  test_native_identity_and_model();
+  test_restore_and_aspect();
+  test_refusals();
+  test_composer_paths();
+  if (failures != 0) {
+    std::printf("%d failure(s)\n", failures);
+    return 1;
+  }
+  std::printf("ok\n");
+  return 0;
+}

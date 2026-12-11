@@ -32,10 +32,67 @@ void sms_renderer_attach(SmsRenderer *r) {
 }
 
 /* 4bpp planar row of a pattern: colour index 0-15 of pixel `col` (0 = leftmost) */
-static unsigned pattern_pixel(const uint8_t *vram, unsigned pattern, unsigned row, unsigned col) {
+unsigned sms_mode4_pattern_pixel(const uint8_t *vram, unsigned pattern, unsigned row, unsigned col) {
   const uint8_t *p = &vram[((pattern * 32u) + row * 4u) & (SMS_VDP_VRAM_SIZE - 1u)];
   const unsigned bit = 7u - col;
   return ((p[0] >> bit) & 1u) | (((p[1] >> bit) & 1u) << 1) | (((p[2] >> bit) & 1u) << 2) | (((p[3] >> bit) & 1u) << 3);
+}
+#define pattern_pixel sms_mode4_pattern_pixel
+
+unsigned sms_packed_pattern_pixel(const uint8_t rows[32], unsigned row, unsigned col) {
+  const uint8_t pair = rows[(row & 7u) * 4u + ((col & 7u) >> 1)];
+  return (col & 1u) == 0u ? (unsigned)(pair >> 4) : (unsigned)(pair & 15u);
+}
+
+/* ---- SEG-147-T013: the exact-frame raster journal (see sms_render.h); it only reads what the line pass already computed ---- */
+void sms_raster_journal_invalidate(SmsRasterJournal *j) {
+  if (j == NULL) return;
+  j->published_valid = 0u;
+  j->lines_done = 0u;
+}
+
+const SmsRasterFrame *sms_raster_journal_frame(const SmsRasterJournal *j) {
+  return j != NULL && j->published_valid ? &j->frames[j->published & 1u] : NULL;
+}
+
+static void journal_begin_frame(SmsRasterJournal *j, const SmsVdp *v, unsigned height) {
+  SmsRasterFrame *f = &j->frames[j->writing & 1u];
+  f->height = height;
+  f->side = height == 224u ? j->request_side_224 : j->request_side_192;
+  j->lines_done = 0u;
+  memcpy(j->vram_line0, v->vram, sizeof j->vram_line0);
+}
+
+static SmsRasterLine *journal_line(SmsRasterJournal *j, const SmsVdp *v, unsigned line, unsigned hscroll, unsigned vscroll, uint8_t backdrop) {
+  SmsRasterLine *l = &j->frames[j->writing & 1u].lines[line];
+  memset(l, 0, sizeof *l);
+  l->r0 = v->reg[0];
+  l->r1 = v->reg[1];
+  l->hscroll = (uint8_t)hscroll;
+  l->vscroll = (uint8_t)vscroll;
+  l->backdrop = backdrop;
+  l->flags = (uint8_t)(((v->reg[1] & 0x40u) != 0u ? SMS_RASTER_DISPLAY : 0u) | ((v->reg[0] & 0x20u) != 0u ? SMS_RASTER_LEFT_BLANK : 0u) |
+                       ((v->reg[0] & 0x80u) != 0u ? SMS_RASTER_VSCROLL_LOCK : 0u));
+  memcpy(l->cram, v->cram, sizeof l->cram);
+  ++j->lines_done;
+  return l;
+}
+
+static void journal_finish_frame(SmsRenderer *r) {
+  SmsRasterJournal *j = r->journal;
+  SmsRasterFrame *f = &j->frames[j->writing & 1u];
+  if (j->lines_done != r->height) { /* a frame not seen from line 0 is never published */
+    j->published_valid = 0u;
+    return;
+  }
+  f->sequence = r->frames_completed;
+  f->frame = r->vdp->frame;
+  memcpy(f->vram, r->vdp->vram, sizeof f->vram);
+  memcpy(f->registers, r->vdp->reg, sizeof f->registers);
+  f->vram_stable = (uint8_t)(memcmp(j->vram_line0, f->vram, sizeof f->vram) == 0);
+  j->published = j->writing & 1u;
+  j->published_valid = 1u;
+  j->writing = (j->writing + 1u) & 1u;
 }
 
 typedef struct SpriteHit {
@@ -188,6 +245,7 @@ static void finish_frame(SmsRenderer *r) {
     ++r->record_dropped;
   }
   if (r->ext != NULL) ext_finish_frame(r);
+  if (r->journal != NULL) journal_finish_frame(r);
 }
 
 void sms_render_line(SmsRenderer *r, const SmsVdp *v, uint32_t line, uint64_t frame) {
@@ -209,6 +267,7 @@ void sms_render_line(SmsRenderer *r, const SmsVdp *v, uint32_t line, uint64_t fr
     r->vscroll = v->reg[9];
     r->in_frame = 1u;
     if (r->ext != NULL) ext_begin_frame(r->ext, r->height);
+    if (r->journal != NULL) journal_begin_frame(r->journal, v, r->height);
   }
   if (!r->in_frame || line >= r->height) return;
   out = &r->pixels[line * SMS_FB_WIDTH];
@@ -216,15 +275,18 @@ void sms_render_line(SmsRenderer *r, const SmsVdp *v, uint32_t line, uint64_t fr
     const uint8_t backdrop = (uint8_t)(v->cram[16u + (v->reg[7] & 15u)] & 0x3Fu);
     const int ext_on = r->ext != NULL && r->ext->side != 0u;
     int ext_line_ok = 0;
+    SmsRasterLine *jl = NULL; /* SEG-147-T013: this line's journal entry (NULL = no journal) */
     if ((r1 & R1_DISPLAY) == 0u) {
       memset(out, backdrop, SMS_FB_WIDTH);
       if (ext_on) ext_emit_line(r->ext, v, line, r0, NULL, NULL, backdrop);
+      if (r->journal != NULL) (void)journal_line(r->journal, v, line, v->reg[8], r->vscroll, backdrop);
     } else {
       /* ---- background ---- */
       const int tall = r->height == 224u;
       const unsigned name_base = tall ? (((v->reg[2] & 0x0Cu) << 10) | 0x700u) : ((v->reg[2] & 0x0Eu) << 10);
       const unsigned hscroll = ((r0 & R0_HSCROLL_LOCK) != 0u && line < 16u) ? 0u : v->reg[8];
       const unsigned fine = hscroll & 7u;
+      if (r->journal != NULL) jl = journal_line(r->journal, v, line, hscroll, r->vscroll, backdrop);
       for (x = 0; x < SMS_FB_WIDTH; ++x) {
         const unsigned screen_col = x >> 3;
         unsigned vs = ((r0 & R0_VSCROLL_LOCK) != 0u && screen_col >= 24u) ? 0u : r->vscroll;
@@ -254,6 +316,9 @@ void sms_render_line(SmsRenderer *r, const SmsVdp *v, uint32_t line, uint64_t fr
         bg_pal[x] = (uint8_t)((entry >> 11) & 1u);
       }
       if (ext_on) ext_line_ok = ext_emit_line(r->ext, v, line, r0, bg_color, bg_pal, backdrop);
+      if (jl != NULL)
+        for (x = 0; x < SMS_FB_WIDTH; ++x)
+          if (bg_prio[x] != 0u && bg_color[x] != 0u && bg_pal[x] != 255u) jl->bg_front[x >> 3] = (uint8_t)(jl->bg_front[x >> 3] | (1u << (x & 7u)));
       /* ---- sprites ---- */
       memset(spr_color, 0, sizeof spr_color);
       memset(spill_left, 0, sizeof spill_left);
@@ -294,6 +359,11 @@ void sms_render_line(SmsRenderer *r, const SmsVdp *v, uint32_t line, uint64_t fr
               const int dx = sx + (int)px;
               unsigned color;
               if (dx < 0 || dx > 255) {
+                if (jl != NULL && dx >= -(int)SMS_JOURNAL_SPILL_LEFT && dx < 256 + (int)SMS_JOURNAL_SPILL_RIGHT) { /* SEG-147-T013: the same selected hit, first opaque wins */
+                  uint8_t *slot = dx < 0 ? &jl->spill_left[dx + (int)SMS_JOURNAL_SPILL_LEFT] : &jl->spill_right[dx - 256];
+                  color = pattern_pixel(v->vram, t, row & 7u, px / zoom);
+                  if (color != 0u && *slot == 0u) *slot = (uint8_t)color;
+                }
                 /* SEG-121: the few columns just outside the picture, from the same selected hit; never part of the native frame or the flags */
                 if (ext_line_ok && r->ext->sprites && ((dx < 0 && dx >= -(int)SMS_EXT_SPILL_LEFT) || (dx > 255 && dx <= 255 + (int)SMS_EXT_SPILL_RIGHT))) {
                   uint8_t *slot = dx < 0 ? &spill_left[dx + (int)SMS_EXT_SPILL_LEFT] : &spill_right[dx - 256];
@@ -310,6 +380,7 @@ void sms_render_line(SmsRenderer *r, const SmsVdp *v, uint32_t line, uint64_t fr
           }
         }
         sms_vdp_set_sprite_flags(r->vdp, overflow, collision);
+        if (jl != NULL) memcpy(jl->mask_sprite, spr_color, sizeof jl->mask_sprite);
         if (ext_line_ok && r->ext->sprites) ext_spill_sprites(r->ext, v, line, bg_color, bg_prio, bg_pal, spill_left, spill_right);
       }
       /* ---- compose ---- */

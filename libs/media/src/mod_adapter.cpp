@@ -29,7 +29,7 @@ constexpr std::array<CapabilityInfo, 26> kCapabilities = {{
     {"frame.work_ram", 2, {L, L, E}, true},
     {"frame.vdp", 3, {L, U, U}, true},
     {"frame.sms" "_vdp", 4, {U, L, U}, true},   // the ABI 2 catalogue name (data only); split so the SMS dependency gate sees no product identifier in generic code
-    {"scenery.words", 5, {L, U, U}, false},
+    {"scenery.words", 5, {L, E, U}, false},   // SEG-147-T013 (ADR 0355): Master System authored widescreen scenery (native only)
     {"overlay.rgba", 6, {L, L, U}, true},
     {"memory.read.m68k.work_ram", 7, {E, U, U}, true},
     {"memory.read.m68k.rom", 7, {E, U, U}, true},   // ADR 0321: build-time materialised effective-image ranges, render phase only
