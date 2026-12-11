@@ -635,8 +635,9 @@ void test_composer_paths() {
     q->has_placement = 0;
     q->has_scroll = 1;
     q->dx = 3;
-    (void)compose(q.get(), frame);
-    check(!res.scenery_served && res.scenery_reason == SMS_WIDE_PLACEMENT, "a legacy picture offset detaches the picture from its world: refused");
+    q->has_overlay = 1;   // with an overlay, palette or sprites too, the wide path must not draw an unscrolled picture (the legacy composer owns it)
+    check(compose(q.get(), frame) == 0, "a legacy picture offset: the wide composer draws nothing");
+    check(!res.scenery_served && res.scenery_reason == SMS_WIDE_PLACEMENT && res.sprite_reason == SMS_WIDE_PLACEMENT, "a legacy picture offset detaches the picture from its world: refused");
   }
   (void)compose(p.get(), nullptr);
   check(!res.scenery_served && res.scenery_reason == SMS_WIDE_NO_FRAME && (p->vsprite_count == 0U || res.sprite_reason == SMS_WIDE_UNVERIFIED), "no journaled frame: no scenery, verified actors refused");
@@ -785,9 +786,13 @@ void test_dependent_layers() {
   }
   {
     auto q = with_layers(*base);
-    q->has_scroll = 1;   // a legacy picture offset cannot be combined with authored columns
+    q->has_scroll = 1;   // a legacy picture offset cannot be combined with authored columns: the legacy composer owns the whole picture
     q->dx = 3;
-    expect_dropped("invalid placement", SMS_WIDE_PLACEMENT, *q, frame);
+    run(*q, frame, seq, c);
+    check(!res.scenery_served && res.scenery_reason == SMS_WIDE_PLACEMENT && res.layers_composed == 0U && !res.hud_served,
+          "legacy picture offset: nothing widened or layered by the wide path");
+    SvOverlayLayer none[SMS_MOD_LAYERS_MAX];
+    check(sms_mod_widescreen_layers(q.get(), seq, seq, 0, none) == 0, "legacy picture offset: no layer reaches the viewer (the legacy composer keeps the overlay and the scroll)");
   }
   {
     auto q = with_layers(*base);

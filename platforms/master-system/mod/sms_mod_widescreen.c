@@ -209,6 +209,10 @@ int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence,
     memcpy(res->scene, p->scene, sizeof res->scene);
     res->declined = p->declined;
     res->decline_reason = p->decline_reason;
+    if (p->has_scroll) { /* a legacy picture offset: the legacy composer owns the whole picture (scroll, palette, sprites, overlay); nothing is widened */
+      res->scenery_reason = res->sprite_reason = SMS_WIDE_PLACEMENT;
+      return 0;
+    }
     /* ---- scenery ---- */
     if ((p->declined & SEGA_SMS_COMPONENT_SCENERY) != 0U) res->scenery_reason = SMS_WIDE_DECLINED;
     else if (p->has_scroll) res->scenery_reason = SMS_WIDE_PLACEMENT; /* a legacy picture offset would detach the picture from its world columns */
@@ -279,7 +283,7 @@ int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence,
 int sms_mod_widescreen_layers(const SmsModPresentation *p, uint64_t p_sequence, uint64_t sequence, int scenery_served, SvOverlayLayer out[SMS_MOD_LAYERS_MAX]) {
   uint32_t i;
   int n = 0;
-  if (!bound(p, p_sequence, sequence) || (p->declined & SEGA_SMS_COMPONENT_HUD) != 0U) return 0;
+  if (!bound(p, p_sequence, sequence) || p->has_scroll || (p->declined & SEGA_SMS_COMPONENT_HUD) != 0U) return 0; /* a legacy picture offset: the legacy composer owns the picture */
   for (i = 1U; i <= SMS_MOD_LAYERS_MAX; ++i) {
     const SmsModLayer *l = &p->layers[i];
     SvOverlayLayer *o;
