@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""SEG-148-T015: Sega CD authored widescreen end to end with FABRICATED inputs only: the project-authored BIOS image and disc of tools/sega_cd_bios_loader_fixture.py case `mod_widescreen` (a scene whose
+VDP state is known: H40, CRAM colours 2 and 3, patterns 2 and 3, every name-table word 0) and a native ABI 2 provider package built from tests/fixtures/mod_sdk/widescreen_artist{_scd.c,.h}.
+
+`mod disc-build` makes the real programs; the modded program (the ONE Sega CD scheduler + the shared Genesis VDP presentation adapter) is run headlessly with `--mod-margin` / `--mod-present-dir`,
+every run bounded by an instruction budget and a timeout. Proves:
+  (1) the presented wide surface: the left columns are CRAM colour 2 and the right columns colour 3 (the provider's scenery window), the picture is the backdrop, the virtual sprite's 8 x 8 pixels at
+      presentation x -16..-9 are the authored colour, and the HUD is served, all against values computed here from the fixture's VDP state and the documented colour scaling (c * 255 / 7);
+  (2) the extension result reported per presented frame (Partial without a VRAM journal, HUD + scenery accepted, the scene token, the sprite composed) and one exact-frame callback per produced frame;
+  (3) presenting changes nothing of the guest: the run with and without the presentation ends in the same work RAM and canonical state;
+  (4) the presentation options are refused fail-closed (out of range, without frames, on a Vanilla program).
+usage: mod_scd_widescreen_test.py <segarecomp-cli> <C compiler> <repo-root>"""
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mod_test_support import Cli, sha, PROGRAM  # noqa: E402
+
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+parser.add_argument("cli")
+parser.add_argument("compiler")
+parser.add_argument("root", type=Path)
+args = parser.parse_args()
+cli = Cli(args.cli)
+CC, ROOT = args.compiler, args.root.resolve()
+sys.path.insert(0, str(ROOT / "tools"))
+import sega_cd_disc_oracle as oracle  # noqa: E402
+
+tmp = Path(tempfile.mkdtemp(prefix="segarecomp-scd-wide-"))
+subprocess.run([sys.executable, str(ROOT / "tools/sega_cd_bios_loader_fixture.py"), "build", "--case", "mod_widescreen", "--out", str(tmp / "fx")], check=True, capture_output=True, text=True)
+truth = json.loads((tmp / "fx/expected.json").read_text())
+CUE, BIOS = tmp / "fx/disc/disc.cue", tmp / "fx/bios.bin"
+DISC_IDENTITY = oracle.read_disc(CUE)["identity"]
+cli.check(sha(BIOS.read_bytes()) == truth["rom_sha256"], "the fixture BIOS is the one the fixture describes")
+BUDGET, BUILD_BUDGET, FRAMES, MARGIN = "20000000", "3000000", 40, 32
+CRAM = {int(k): v for k, v in truth["widescreen"]["cram"].items()}
+WIDTH, HEIGHT = truth["widescreen"]["width"], truth["widescreen"]["height"]
+
+FIXTURES = ROOT / "tests/fixtures/mod_sdk"
+project = tmp / "project"
+project.mkdir()
+shutil.copy(FIXTURES / "widescreen_artist_scd.c", project / "main.c")
+shutil.copy(FIXTURES / "widescreen_artist.h", project / "widescreen_artist.h")
+(project / "mod.toml").write_text(f'''[mod]
+author = "segarecomp tests"
+id = "scd-widescreen-test"
+version = "1.0.0"
+name = "Sega CD widescreen presentation test"
+license = "CC0-1.0"
+
+[target]
+platform = "sega-cd"
+disc_identity = "{DISC_IDENTITY}"
+
+[bios]
+requirement = "digest"
+sha256s = ["{truth["rom_sha256"]}"]
+
+[abi]
+native = 2
+minor = 7
+
+[capabilities]
+required = ["frame.vdp", "frame.work_ram", "overlay.rgba", "scenery.words"]
+
+[[source]]
+kind = "native-c11"
+path = "main.c"
+
+[[source]]
+kind = "native-c11"
+path = "widescreen_artist.h"
+''', newline="\n")
+
+
+def invoke(*argv):
+    p = subprocess.run([cli.exe, *map(str, argv)], capture_output=True, text=True, timeout=1500)
+    try:
+        doc = json.loads(p.stdout) if p.stdout.strip() else None
+    except ValueError:
+        doc = None
+    return p.returncode, doc, p
+
+
+rc, checked, p = invoke("mod", "check", project)
+cli.check(rc == 0 and checked and checked.get("ok") is True and checked.get("trust_class") == "native", f"the native Sega CD presentation package checks: {checked} {p.stderr[-300:]}")
+out = tmp / "build"
+rc, doc, p = invoke("mod", "disc-build", project, "--out", out, "--cue", CUE, "--bios", BIOS, "--runtime-dir", ROOT, "--cc", CC, "--budget", BUILD_BUDGET, "--optimize", "0", "--jobs", "2",
+                    "--cache-dir", tmp / "objects")
+if not (rc == 0 and doc and doc.get("ok") is True):
+    for log in ("vanilla.log", "modded.log"):
+        if (out / log).exists():
+            print((out / log).read_text()[-3000:])
+    cli.check(False, f"mod disc-build: rc={rc} {doc} {p.stderr[-600:]}")
+    cli.done("mod_scd_widescreen_test")
+
+
+def run(which="modded", extra=(), tag="r"):
+    report = tmp / f"report-{tag}.json"
+    report.unlink(missing_ok=True)
+    disc = out / "disc" if which == "modded" else CUE.parent
+    p = subprocess.run([str(out / which / PROGRAM), "--disc-dir", str(disc), "--bios", str(BIOS), "--instruction-budget", BUDGET, "--report", str(report), *map(str, extra)],
+                       capture_output=True, text=True, timeout=300)   # bounded: instruction budget and timeout
+    lines = {}
+    for line in p.stderr.splitlines():
+        key, _, rest = line.partition(" ")
+        if key.startswith("MOD_"):
+            lines.setdefault(key, []).append(json.loads(rest))
+    return {"rc": p.returncode, "mod": (lines.get("MOD_SUMMARY") or [None])[-1], "report": report.read_text().strip() if report.exists() else "", "refusal": (lines.get("MOD_REFUSED") or [{}])[-1].get("class"), "stderr": p.stderr[-600:]}
+
+
+def level(c):
+    return c * 255 // 7
+
+
+def rgb(word):
+    """The documented 3-bit channel scaling of a CRAM word 0000 BBB0 GGG0 RRR0."""
+    return (level((word >> 1) & 7), level((word >> 5) & 7), level((word >> 9) & 7))
+
+
+shots = tmp / "shots"
+shots.mkdir()
+wide = run(extra=("--mod-frames", FRAMES, "--mod-margin", MARGIN, "--mod-present-dir", shots), tag="wide")
+plain = run(extra=("--mod-frames", FRAMES), tag="plain")
+cli.check(wide["rc"] == 11 and plain["rc"] == 11 and wide["mod"] and plain["mod"], f"both runs end at their frame barrier: {wide['rc']} {plain['rc']} {wide['stderr']} {plain['stderr']}")
+present = (wide["mod"] or {}).get("present") or {}
+frames = present.get("frames") or []
+produced = [f for f in frames if f["status"] in (2, 3)]
+cli.check(present.get("margin") == MARGIN and len(produced) >= 10, f"the headless presentation produced frames: {present.get('margin')} {len(produced)} of {len(frames)}")
+cli.check(present.get("exact_calls") == len(produced), f"one exact-frame callback per produced frame: {present.get('exact_calls')} vs {len(produced)}")
+last = produced[-1] if produced else {}
+cli.check(last.get("status") == 2 and (last.get("flags", 0) & 0x04) != 0 and last.get("side") == MARGIN and last.get("width") == WIDTH and last.get("height") == HEIGHT and last.get("shift") == 0,
+          f"the last frame is Partial (no VRAM journal), {MARGIN} columns per side, H40: {last}")
+cli.check(last.get("compat_accepted") == 3 and last.get("scene") == "wide" and last.get("authored") == 0 and last.get("overlay", [0, 0])[0] > 0,
+          f"HUD and scenery accepted, the scene served, not authored without a journal: {last}")
+cli.check(last.get("vsprite", {}).get("status") == 1 and last["vsprite"].get("authored") == 64, f"the virtual sprite composed its 64 authored pixels: {last.get('vsprite')}")
+
+surface_path = shots / f"present_{last.get('onset')}.rgb"
+total = WIDTH + 2 * MARGIN
+data = surface_path.read_bytes() if surface_path.exists() else b""
+cli.check(len(data) == total * HEIGHT * 3, f"the presented surface file has the planned geometry: {surface_path.name} {len(data)}")
+
+
+def px(x, y):
+    at = (y * total + x) * 3
+    return tuple(data[at:at + 3]) if len(data) >= at + 3 else None
+
+
+sprite = {(x, y) for x in range(MARGIN - 16, MARGIN - 8) for y in range(8, 16)}
+left = [(x, y) for y in range(0, HEIGHT, 11) for x in range(0, MARGIN, 3) if (x, y) not in sprite]
+right = [(x, y) for y in range(0, HEIGHT, 11) for x in range(MARGIN + WIDTH, total, 3)]
+bad_left = [(x, y, px(x, y)) for (x, y) in left if px(x, y) != rgb(CRAM[2])]
+bad_right = [(x, y, px(x, y)) for (x, y) in right if px(x, y) != rgb(CRAM[3])]
+cli.check(not bad_left and not bad_right, f"left columns are CRAM colour 2 {rgb(CRAM[2])}, right columns colour 3 {rgb(CRAM[3])}: {bad_left[:3]} {bad_right[:3]}")
+cli.check(all(px(x, y) == (0, level(7), 0) for (x, y) in sprite), f"the sprite's pixels are the authored colour $00E0: {px(MARGIN - 16, 8)}")
+cli.check(px(MARGIN + WIDTH // 2, HEIGHT // 2) == rgb(0), "the picture is the backdrop")
+hud = (shots / f"hud_{last.get('onset')}.rgba").read_bytes() if (shots / f"hud_{last.get('onset')}.rgba").exists() else b""
+cli.check(len(hud) >= 4 and hud[0] == 0xFF and hud[2] == 0x00 and hud[3] == 0xFF, f"the HUD's first pixel is the provider's rectangle: {hud[:4].hex()}")
+
+# The canonical state is NOT compared: it carries the mod's own callback counter (an exact-frame callback runs only for a presented frame) and the presentation switch; the guest is the whole run report.
+cli.check(wide["mod"] and plain["mod"] and wide["mod"].get("final_work_ram_sha256") == plain["mod"].get("final_work_ram_sha256") and wide["report"] and wide["report"] == plain["report"],
+          "presenting changes nothing of the guest: the same work RAM and the identical run report (clocks, both processors, devices, every memory digest) with and without the presentation")
+cli.check(not wide["mod"].get("faulted") and "present" not in plain["mod"], f"no fault; a run without --mod-margin reports no presentation: {wide['mod'].get('fault')}")
+
+bad = run(extra=("--mod-frames", FRAMES, "--mod-margin", 4), tag="bad-margin")
+cli.check(bad["rc"] == 29 and bad["refusal"] == "E_PRESENT_UNAVAILABLE", f"a margin below 8 is refused before the guest runs: {bad['rc']} {bad['refusal']}")
+cli.check(run(extra=("--mod-margin", MARGIN), tag="no-frames")["rc"] == 2, "--mod-margin needs --mod-frames")
+cli.check(run(extra=("--mod-frames", FRAMES, "--mod-present-dir", shots), tag="no-margin")["rc"] == 2, "--mod-present-dir needs --mod-margin")
+cli.check(run(which="vanilla", extra=("--mod-margin", MARGIN), tag="vanilla")["rc"] == 2, "a Vanilla program has no presentation option (it links nothing of the mod layer)")
+if not cli.failures:
+    shutil.rmtree(tmp, ignore_errors=True)
+cli.done("mod_scd_widescreen_test")

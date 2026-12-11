@@ -197,6 +197,7 @@ int compile_natives(const mod::Package &pkg, const std::string &cc, const fs::pa
   base.push_back("-DSEGA_MOD_TARGET_ABI_MAJOR=" + std::to_string(m.abi_native) + "U");
   base.push_back("-DSEGA_MOD_TARGET_ABI_MINOR=" + std::to_string(m.abi_minor) + "U");   // ADR 0320 decision 10: the manifest's declared minimum minor selects which members of the header the source sees
   for (const fs::path &inc : {sdk_root / "sdk", sdk_root / std::string(m.platform) / "sdk", work / "src"}) { base.push_back("-I"); base.push_back(inc.string()); }
+  if (m.platform == "sega-cd") { base.push_back("-I"); base.push_back((sdk_root / "genesis" / "sdk").string()); }   // SEG-148-T015: the Sega CD header includes the shared Genesis VDP types (segarecomp_mod_genesis_vdp.h)
   const fs::path log = work / "compile.log";
   const auto fail_with = [&](const std::string &where, bool link) {
     std::ifstream in(log);
@@ -1212,6 +1213,11 @@ int segarecomp_mod_command(int argc, char **argv) {
     bool native = false;
     for (const mod::Payload &p : m.payloads) native = native || p.kind == "native-c11";
     if (const std::vector<luau::AnalysisIssue> issues = luau::analyze_mod(c.reread); !issues.empty()) return refuse_analysis(issues);
+    // SEG-148-T015: the Sega CD serves overlay.rgba, scenery.words and frame.vdp to NATIVE providers only (the shared Genesis VDP presentation adapter); a script package that requires one is refused here,
+    // as it was before the capability existed on the platform, never first at install or build.
+    if (m.platform == "sega-cd" && !native)
+      for (const std::string &cap : m.capabilities)
+        if (cap == "overlay.rgba" || cap == "scenery.words" || cap == "frame.vdp") return refuse({"E_CAPABILITY_UNSUPPORTED", "the capability " + cap + " is served to native Sega CD providers only"});
     if ((sub == "pack" || sub == "build") && !roms.empty() && !out.empty())
       if (const auto g = output_clobbers_input(out, roms)) return refuse(*g);
     std::string luau_json;

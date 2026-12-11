@@ -766,6 +766,11 @@ int scd_vdp_present_set_extension(ScdMachine *m, GenesisFrameExtension *extensio
   return 0;
 }
 
+GenesisFrameExtension *scd_vdp_present_extension(const ScdMachine *m) {
+  const ScdVdpHost *h = (const ScdVdpHost *)m->vdp_host;
+  return h != NULL ? h->extension : NULL;
+}
+
 const GenesisFrameArtifact *scd_vdp_present_take(ScdMachine *m, uint64_t *onset) {
   ScdVdpHost *h = (ScdVdpHost *)m->vdp_host;
   if (h == NULL || !h->present_ready) return NULL;
@@ -804,6 +809,9 @@ static void scd_present_frame(ScdMachine *m, ScdVdpHost *h) {
    * It reads the artifact and writes only the adapter's own surface and result. */
   if (h->extension != NULL) {
     GenesisExtensionResult result;
+    /* SEG-148-T015 (the Genesis runtime's rule, runtime.c genesis_run_frame_extension): a compatibility provider may use the work-RAM copy only when it was taken for THIS presentation (the mod layer copies
+     * the main work RAM after the onset's frame-end and stamps it with the onset number this frame carries). No provider, no copy: nothing changes. */
+    h->extension->compat_ram_valid = (uint8_t)(h->extension->compat_ram != NULL && h->extension->compat_ram_stamp != 0U && h->extension->compat_ram_stamp == h->present_onset);
     genesis_frame_extension_run(h->extension, vdp->vram, &h->raster, &h->frame, &result);
     result.sequence = h->present_onset;
     h->extension->result = result;

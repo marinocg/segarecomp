@@ -28,7 +28,8 @@ struct ScdModOptions {
 struct ScdModBuild {
   bool ok = false;
   std::string cls, message;              // a refusal
-  bool luau = false;                     // the program links the Luau VM: C++ driver, no freestanding C++ runtime shim
+  bool luau = false;                     // the program links the Luau VM
+  bool cxx = false;                      // the program links C++ units (the Luau VM, or SEG-148-T015 the presentation adapter): C++ driver, no freestanding C++ runtime shim
   std::vector<ScdModUnit> units;         // artifact, provider (native units or the VM and its adapter)
   std::vector<std::string> c_flags;      // for the runtime's own C units of a mod program (scd_main.c, the mod layer, the save-state codec)
   std::vector<std::filesystem::path> c_sources;       // the mod layer units compiled with c_flags

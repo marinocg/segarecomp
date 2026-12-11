@@ -22,7 +22,7 @@ static uint64_t cap_bit(unsigned id) { return UINT64_C(1) << (id % 64U); }
 void scd_mod_scheduler_supported(uint64_t out[2]) {
   out[0] = cap_bit(SEGA_MOD_CAP_HOST_LOG) | cap_bit(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap_bit(SEGA_MOD_CAP_MEMORY_READ) | cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) |
            cap_bit(SEGA_MOD_CAP_STATE_MOD) | cap_bit(SEGA_MOD_CAP_INPUT_INTERCEPT) | cap_bit(SEGA_MOD_CAP_AUDIO_COMMAND_SEND) |
-           cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ);
+           cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_SCENERY_WORDS) | cap_bit(SEGA_MOD_CAP_FRAME_VDP); /* the last three need the presentation adapter (attach) */
   out[1] = 0;
 }
 
@@ -257,14 +257,14 @@ static int service_audio_event(const char *mapping, char name_out[SEGA_MOD_AUDIO
 }
 
 /* `render` observes a copy: the declared event locations only, taken after frame-end. */
-static void observe_audio(ScdModScheduler *s) {
+static void observe_audio(ScdModScheduler *s, const uint8_t *ram) {
   uint32_t i, k;
   s->audio_observed_valid = 0U;
-  if (!granted(s, SEGA_MOD_CAP_AUDIO_EVENT_READ)) return;
+  if (!granted(s, SEGA_MOD_CAP_AUDIO_EVENT_READ) || ram == NULL) return;
   for (i = 0U; i < s->audio_count; ++i) {
     uint32_t value = 0U;
     if (s->audio[i].kind != SCD_MOD_AUDIO_EVENT) continue;
-    for (k = 0U; k < s->audio[i].width; ++k) value = (value << 8U) | s->machine->work_ram[s->audio[i].offset + k];
+    for (k = 0U; k < s->audio[i].width; ++k) value = (value << 8U) | ram[s->audio[i].offset + k];
     s->audio_observed[i] = value;
   }
   s->audio_observed_valid = 1U;
@@ -452,7 +452,7 @@ static void run_render(ScdModScheduler *s, uint64_t frame) {
     memcpy(s->render_ram, s->machine->work_ram, SCD_WORK_RAM_BYTES);
     s->render_ram_valid = 1U;
   }
-  observe_audio(s);
+  observe_audio(s, s->machine->work_ram);
   run_phase(s, SEGA_MOD_PHASE_RENDER, frame);
   s->render_ram_valid = 0U;
   s->audio_observed_valid = 0U;
@@ -495,13 +495,46 @@ static void hook_onset(void *context, ScdMachine *m) {
   if (s->onset_done == m->vdp_onset) return; /* other device events share the onset's tick */
   s->onset_done = m->vdp_onset;
   run_phase(s, SEGA_MOD_PHASE_FRAME_END, ending);
-  run_render(s, ending);
+  if (!s->exact_frame) run_render(s, ending); /* an exact-frame provider's render runs at the presentation seam instead (scd_mod_scheduler_present) */
   if (s->config.frame_done != NULL) s->config.frame_done(s->config.frame_done_context, ending);
   s->previous_final[0] = s->final_pad[0];
   s->previous_final[1] = s->final_pad[1];
   run_phase(s, SEGA_MOD_PHASE_FRAME_BEGIN, ending + 1U);
   scd_input_advance(m, m->vdp_onset); /* the onset's input sample, applied by the machine's own rule */
   run_input_phases(s, ending + 1U);
+}
+
+int scd_mod_scheduler_present(ScdModScheduler *s, const ScdModExactFrame *f) {
+  uint32_t lines;
+  if (s == NULL || f == NULL || !s->exact_frame || s->disabled || s->machine == NULL || s->in_callback || (s->config.phase_mask & PHASE_BIT(SEGA_MOD_PHASE_RENDER)) == 0U) return 0;
+  if (f->vram == NULL || (f->line_count != 0U && f->lines == NULL) || s->machine->vdp_frames == 0U) return 0;
+  lines = f->line_count < SEGA_GEN_FRAME_MAX_LINES ? f->line_count : SEGA_GEN_FRAME_MAX_LINES;
+  s->render_ram_valid = 0U;
+  if (granted(s, SEGA_MOD_CAP_FRAME_WORK_RAM) && f->work_ram != NULL) { /* the copy taken after this onset's frame-end, re-copied so the provider can never alias the producer's buffer */
+    memcpy(s->render_ram, f->work_ram, SCD_WORK_RAM_BYTES);
+    s->render_ram_valid = 1U;
+  }
+  memcpy(s->view_vram, f->vram, sizeof s->view_vram);
+  if (lines != 0U) memcpy(s->view_lines, f->lines, (size_t)lines * sizeof(SegaGenesisFrameLine));
+  memset(&s->view, 0, sizeof s->view);
+  s->view.size = (uint32_t)sizeof s->view;
+  s->view.width = f->width;
+  s->view.height = f->height;
+  s->view.side = f->side;
+  s->view.requested = f->requested;
+  s->view.work_ram = s->render_ram_valid ? s->render_ram : NULL;
+  s->view.flags = 0U; /* no Sega CD frame has a VRAM journal: the VRAM is the onset's, never a frame-start snapshot */
+  s->view.vram = s->view_vram;
+  s->view.lines = s->view_lines;
+  s->view.line_count = lines;
+  s->features.frame = &s->view;
+  ++s->exact_calls;
+  observe_audio(s, f->work_ram);
+  run_phase(s, SEGA_MOD_PHASE_RENDER, s->machine->vdp_frames - 1U); /* the frame whose frame-end ran at this onset */
+  s->audio_observed_valid = 0U;
+  s->features.frame = NULL;
+  s->render_ram_valid = 0U;
+  return s->disabled ? 0 : 1;
 }
 
 /* ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -749,6 +782,8 @@ int scd_mod_scheduler_attach(ScdModScheduler *s, ScdMachine *machine, const ScdM
   s->config = *config;
   memcpy(s->mod_id, config->mod_id, id_length);
   scd_mod_scheduler_supported(supported);
+  if (config->render_api == NULL) supported[0] &= ~(cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_SCENERY_WORDS) | cap_bit(SEGA_MOD_CAP_FRAME_VDP)); /* no presentation adapter linked */
+  if (config->vdp_helpers == NULL) supported[0] &= ~cap_bit(SEGA_MOD_CAP_FRAME_VDP); /* a granted frame.vdp promises the view AND the helper table */
   s->host.size = (uint32_t)sizeof(SegaModHost);
   s->host.abi_major = SEGA_MOD_ABI_MAJOR;
   s->host.abi_minor = SEGA_MOD_ABI_MINOR;
@@ -766,6 +801,15 @@ int scd_mod_scheduler_attach(ScdModScheduler *s, ScdMachine *machine, const ScdM
     return 1;
   }
   if (config->phase_mask == 0U || (config->phase_mask & ~VALID_PHASES) != 0U) {
+    *rejection = "E_PHASE_UNSUPPORTED";
+    return 1;
+  }
+  s->exact_frame = (uint8_t)((config->required[0] & cap_bit(SEGA_MOD_CAP_FRAME_VDP)) != 0U); /* ADR 0320 decision 2: frame.vdp is required-only and selects the exact-frame callback */
+  if ((config->optional[0] & cap_bit(SEGA_MOD_CAP_FRAME_VDP)) != 0U) {
+    *rejection = "E_CAPABILITY_INCONSISTENT";
+    return 1;
+  }
+  if (s->exact_frame && (config->phase_mask & PHASE_BIT(SEGA_MOD_PHASE_RENDER)) == 0U) { /* an exact-frame provider is its render callback */
     *rejection = "E_PHASE_UNSUPPORTED";
     return 1;
   }
@@ -814,6 +858,9 @@ int scd_mod_scheduler_attach(ScdModScheduler *s, ScdMachine *machine, const ScdM
   s->audio_api.stop_music = service_audio_stop;
   s->audio_api.read_event = service_audio_event;
   s->features.audio = granted(s, SEGA_MOD_CAP_AUDIO_COMMAND_SEND) || granted(s, SEGA_MOD_CAP_AUDIO_EVENT_READ) ? &s->audio_api : NULL;
+  s->features.render = granted(s, SEGA_MOD_CAP_OVERLAY_RGBA) || granted(s, SEGA_MOD_CAP_SCENERY_WORDS) ? config->render_api : NULL; /* scenery.words is render output too */
+  s->features.frame = NULL;                                                                                                       /* only inside an exact-frame callback */
+  s->features.vdp = granted(s, SEGA_MOD_CAP_FRAME_VDP) ? config->vdp_helpers : NULL;
   s->features.size = (uint32_t)sizeof(SegaCdFeatures);
   s->features.work_ram_bytes = SCD_WORK_RAM_BYTES;
   s->features.word_ram_bytes = SCD_WORD_RAM_BYTES;

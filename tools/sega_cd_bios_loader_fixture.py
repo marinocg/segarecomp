@@ -41,6 +41,9 @@ Cases (each builds its own image and disc):
   sound_banks  SEG-145-T007 (ADR 0330): sound DATA on the disc. The sub loads an RF5C164 sample bank (block 60), a Z80 sound table (block 61) and a SUB module (block 50, which it runs); it
                writes the bank into PCM wave RAM through the chip's bank window and plays it on channel 0. The main processor then copies the table from Word RAM into Z80 RAM, loads a
                project-authored Z80 driver (from the BIOS image) that sends every table byte to the PSG and stores the table's sum, and reports that sum
+  mod_widescreen  SEG-148-T015: a per-frame scene with KNOWN plane content, the target of the widescreen presentation tests: the main module (run from Word RAM like `mod_game`) sets the VDP to
+               H40 (plane A $C000, plane B $E000, sprites $F000, horizontal scroll $FC00, 64 x 32 planes), writes CRAM colours 2 ($0246) and 3 ($0A42) and patterns 2 and 3 (every pixel colour 2,
+               resp. 3), leaves every name-table word 0 (the picture is the backdrop, CRAM 0) and counts GAME_LENGTH frames in GAME_FRAMES
   main_decoded SEG-148-T003: the main processor's module XOR-decodes 64 of its own loaded bytes into main Work RAM and runs them there (a main-side produced image: no disc bytes)
 
 usage: sega_cd_bios_loader_fixture.py build --case NAME --out DIR   ->   DIR/bios.bin, DIR/disc/{disc.cue,track01.bin}, DIR/expected.json
@@ -72,7 +75,7 @@ FIRST_MODULE_LBA = 40
 BLOB_AT = 0x1000
 CASES = ("direct", "siblings", "duplicates", "overlay", "late_flip", "generated", "transformed", "undelivered",
          "relocated", "relocated_short", "relocated_patched", "relocated_duplicate",
-         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks")
+         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks", "mod_widescreen")
 IP_ROM = 0x3800              # SEG-112: the IP's copy in the fixture BIOS ROM (the real BIOS reads it from the disc's system area)
 IP_FRAG_AT = 0x100           # the fragment's offset inside the IP image
 PRODUCED_LEN = 64
@@ -211,6 +214,43 @@ def game_module():
     m.rts()
     code = m.assemble()
     rng = random.Random(57)
+    return bytes(code + bytes(rng.randrange(1, 256) for _ in range(4096 - len(code))))
+
+
+# SEG-148-T015: the scene of the widescreen presentation tests (`mod_widescreen`). Only the VDP state below is known to the tests; every value is invented.
+VDP_DATA_PORT = 0xC00000
+WIDESCREEN_REGISTERS = (0x8004, 0x8144, 0x8230, 0x8407, 0x8578, 0x8700, 0x8B00, 0x8C81, 0x8D3F, 0x8F02, 0x9001)
+WIDESCREEN_CRAM = {2: 0x0246, 3: 0x0A42}
+
+
+def widescreen_module():
+    m = F.Asm(WORD_RAM_MAIN)
+    for word in WIDESCREEN_REGISTERS:
+        m.move("w", F.imm(word), F.absl(VDP_CTRL_PORT))
+    m.move("w", F.imm(0xC004), F.absl(VDP_CTRL_PORT))               # CRAM write, address 4 (colour 2)
+    m.move("w", F.imm(0x0000), F.absl(VDP_CTRL_PORT))
+    m.move("w", F.imm(WIDESCREEN_CRAM[2]), F.absl(VDP_DATA_PORT))
+    m.move("w", F.imm(WIDESCREEN_CRAM[3]), F.absl(VDP_DATA_PORT))
+    m.move("w", F.imm(0x4040), F.absl(VDP_CTRL_PORT))               # VRAM write, address $0040 (pattern 2, then pattern 3)
+    m.move("w", F.imm(0x0000), F.absl(VDP_CTRL_PORT))
+    for word in (0x2222,) * 16 + (0x3333,) * 16:
+        m.move("w", F.imm(word), F.absl(VDP_DATA_PORT))
+    m.clr("w", F.absl(GAME_FRAMES))
+    m.move("w", F.imm(GAME_LENGTH - 1), F.d(6))
+    m.label("frame")
+    m.label("blank_over")
+    m.move("w", F.absl(VDP_CTRL_PORT), F.d(0))
+    m.btst(3, F.d(0))
+    m.bcc("ne", "blank_over")
+    m.label("blank")
+    m.move("w", F.absl(VDP_CTRL_PORT), F.d(0))
+    m.btst(3, F.d(0))
+    m.bcc("eq", "blank")
+    m.quick("add", "w", 1, F.absl(GAME_FRAMES))
+    m.dbra(6, "frame")
+    m.rts()
+    code = m.assemble()
+    rng = random.Random(59)
     return bytes(code + bytes(rng.randrange(1, 256) for _ in range(4096 - len(code))))
 
 
@@ -749,6 +789,13 @@ def plan(case):
                          "speed_cell": GAME_SPEED & 0xFFFF, "seen_cell": GAME_SEEN & 0xFFFF, "step_cell": GAME_STEP & 0xFFFF, "score_cell": GAME_SCORE & 0xFFFF}
         truth["markers"] = [0, 0, 0]
         truth["main_marker"] = 0xA001
+    elif case == "mod_widescreen":
+        put(L, widescreen_module())
+        sub.load(L, 2, 0)
+        truth["extents"] = [{"processor": "main", "offset": L * 2048, "base": WORD_RAM_MAIN, "length": 4096}]
+        truth["widescreen"] = {"cram": {str(k): v for k, v in WIDESCREEN_CRAM.items()}, "width": 320, "height": 224, "frames_cell": GAME_FRAMES & 0xFFFF, "length": GAME_LENGTH}
+        truth["markers"] = [0, 0, 0]
+        truth["main_marker"] = 0xA001
     elif case == "mod_audio":
         put(L, audio_game_module())
         sub.load(L, 2, 0)
@@ -829,7 +876,7 @@ def build(case, out):
     for v in range(2, 64):
         struct.pack_into(">I", rom, 4 * v, FAULT)
     rom[0x100:0x120] = b"SEGA BIOS-IMAGE LOADER FIXTURE  "
-    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game", "mod_audio"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
+    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game", "mod_audio", "mod_widescreen"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
     rom[MAIN:MAIN + len(main)] = main
     fault = F.Asm(FAULT)
     fault.move("w", F.imm(0xDEAD), F.absl(RESULT + 0xF0))

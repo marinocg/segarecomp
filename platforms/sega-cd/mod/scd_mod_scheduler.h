@@ -13,6 +13,9 @@
  * discarded, the mod is disabled for the rest of the session, one `E_MOD_FAULT` line is emitted and the guest continues unmodified. A read never synchronises or advances a device.
  * Without a scheduler attached (ScdMachine::frame_hooks == NULL) the machine is exactly what it was.
  *
+ * SEG-148-T015: a provider granted overlay.rgba / scenery.words / frame.vdp draws through the shared Genesis VDP presentation adapter (the config's render API); an exact-frame provider (it REQUIRES frame.vdp) has its
+ * render callback run at the presentation seam of the onset instead of the onset's render phase.
+ *
  * Strict C11, no allocation outside state restore, no wall clock, no host RNG. One scheduler per process (the ABI 2 service functions carry no context pointer). One mod: Sega CD mod sets are
  * SEG-141-T008.
  */
@@ -77,7 +80,21 @@ typedef struct ScdModConfig {
   void *frame_done_context;
   const ScdModAudioEntry *audio; /* the declared audio mappings (copied at attach); NULL/0 = no verified audio interface */
   uint32_t audio_count;
+  /* SEG-148-T015 (ABI minor 7): the presentation adapter's render API and the host's pure VDP helpers (platforms/genesis/viewer/mod_render_adapter.hpp, linked by a program whose mod draws). NULL = the
+   * program has no presentation adapter: overlay.rgba, scenery.words and frame.vdp are then not grantable (a required one is refused with E_CAPABILITY_UNSUPPORTED, an optional one is not granted). */
+  const SegaGenesisRenderApi *render_api;
+  const SegaGenesisVdpHelpers *vdp_helpers;
 } ScdModConfig;
+
+/* SEG-148-T015: the completed frame handed to an exact-frame provider (one that REQUIRES frame.vdp) at the presentation seam. Every pointer is read during the call only and is COPIED into scheduler-owned
+ * buffers. `work_ram` is the main work RAM copied after this onset's frame-end (NULL = none or frame.work_ram not granted); `vram` is the VDP's VRAM at the onset (there is no VRAM journal). */
+typedef struct ScdModExactFrame {
+  const uint8_t *work_ram;
+  const uint8_t *vram;
+  const SegaGenesisFrameLine *lines;
+  uint32_t line_count;
+  uint32_t width, height, side, requested;
+} ScdModExactFrame;
 
 typedef struct ScdModFault {
   uint32_t faulted, phase;
@@ -125,7 +142,12 @@ typedef struct ScdModScheduler {
   uint32_t audio_count;
   uint32_t audio_observed[SCD_MOD_AUDIO_ENTRIES_MAX]; /* `render`: the value each event row's location held after frame-end (copied only when audio.event.read is granted) */
   uint8_t audio_observed_valid;
-
+  /* ---- the exact-frame provider (SEG-148-T015; fixed buffers, no per-frame allocation) ---- */
+  uint8_t exact_frame;   /* the provider requires frame.vdp: its render callback runs at the presentation seam only (scd_mod_scheduler_present) */
+  uint64_t exact_calls;  /* exact-frame callbacks delivered */
+  SegaGenesisFrameView view;
+  uint8_t view_vram[GENESIS_VDP_VRAM_BYTES];
+  SegaGenesisFrameLine view_lines[SEGA_GEN_FRAME_MAX_LINES];
 } ScdModScheduler;
 
 /* The capabilities this scheduler can grant (bitset by catalogue id). */
@@ -137,6 +159,11 @@ uint32_t scd_mod_space_bytes(uint32_t space);
 /* Attaches to a BIOS-image-profile machine before its first run. Returns 0, or 1 with a stable class in *rejection. */
 int scd_mod_scheduler_attach(ScdModScheduler *scheduler, ScdMachine *machine, const ScdModConfig *config, const char **rejection);
 void scd_mod_scheduler_detach(ScdModScheduler *scheduler);
+
+/* SEG-148-T015: runs the exact-frame `render` callback of an exact-frame provider for the frame presented at the onset just processed: `render` with host->frame = the frame whose frame-end ran at that onset,
+ * SegaCdFeatures::frame pointing at a scheduler-owned copy of `frame` for the duration of the callback only. Reads guest state only through the copies; changes nothing of the machine. Returns 1 when the
+ * callback ran without a fault, 0 otherwise (not an exact-frame provider, disabled, no render phase, bad input or a fault). The ordinary onset `render` never runs for such a provider. */
+int scd_mod_scheduler_present(ScdModScheduler *scheduler, const ScdModExactFrame *frame);
 
 /* The Luau adapter reports a script fault the scheduler did not see (a script error, budget, memory, stack or watchdog fault). Only meaningful inside a callback. */
 void scd_mod_fault_current(const char *cause);
