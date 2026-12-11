@@ -45,7 +45,9 @@ changing what the guest executes or the native picture, and without a second ren
    `overlay_bitmap`) use the shared anchor model and `sv_overlay_plan2`, anchored to the picture or the presented surface. `decline(components, reason)` and `scene(id)` are accounting, not faults.
    A layer is independent unless its `z` carries `SEGA_SMS_LAYER_WITH_SCENERY`. A flagged layer belongs to the callback's authored geometry: it is composed only when the frame's scenery is served with
    that callback's windows and placement. Whenever the scenery is not served (provider decline or any host rejection: missing or unavailable cell, unstable pattern, vertical-scroll lock, stale frame,
-   aspect change, legacy picture offset), every flagged layer is dropped together with the scenery. The host's fallback then shows the native picture with the independent layers only. A HUD that a
+   aspect change), every flagged layer is dropped together with the scenery. The host's fallback then shows the native picture with the independent layers only. A legacy picture offset
+   (`present.transform` scroll) is the exception: the widened path then draws nothing and plans no layer, so the legacy composer keeps the whole picture (offset, palette, sprites and overlay) in
+   the headless runner and the viewer alike. A HUD that a
    provider moves into the margin and the cover of its native place are one such operation: composing either against other geometry would erase or duplicate the game's own HUD. The summary reports
    `hud_frames` (frames with at least one composed layer) and `layers_dropped_with_scenery`. Provenance is reported separately for art and for gameplay state: `vram_art_sprite_pixels`
    (pixels of `VERIFIED` sprites, whose art the host checked against the frame's VRAM), `authored_sprite_pixels`, `actor_state: "provider_asserted"` (the host never verifies that an actor exists or
