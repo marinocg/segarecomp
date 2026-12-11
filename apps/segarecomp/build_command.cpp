@@ -2818,6 +2818,8 @@ int run_build(Options options) {
     if (stdcxx_after_objects) link.push_back("-lstdc++");
 #if !defined(_WIN32)
     if (sms_needs_libm && !play) link.push_back("-lm");
+#else
+    (void)sms_needs_libm;   // the Windows C runtime carries <math.h>: no separate libm
 #endif
     link.insert(link.end(), options.link_args.begin(), options.link_args.end());
     const fs::path link_log = object_dir / "link.log";
