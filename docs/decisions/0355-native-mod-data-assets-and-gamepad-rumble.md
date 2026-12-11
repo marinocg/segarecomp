@@ -43,7 +43,10 @@ layer) offers `SDL_RumbleGamepad` on every supported controller.
    (Controls page: "Rumble", on by default) is on; switching it off stops every pad at once. A rumble is also stopped when the pause menu opens, a gamepad
    connects or disconnects (the player-to-pad assignment may change), the session ends, and, by the scheduler for the ports the mod left running, on a
    game reset, a state load or rewind, a mod fault and detach. Requests last at most 2 s, so nothing outlives a lost stop for long. A pad that cannot
-   rumble ignores the request. A headless program counts requests (`rumble_requests` in `MOD_SUMMARY` /
+   rumble ignores the request. **Several mods, one port: last writer wins.** The members of a set share each controller port; the member that committed the
+   latest non-zero request owns the port, a later request from any member replaces it (no mixing), and a stop (a zero request, including the scheduler's
+   cancellation on reset, state load, rewind, fault or detach) is forwarded only from the current owner. So stopping one member's earlier rumble never cuts
+   another member's newer one; ignored stops are counted (`rumble_output` in `MOD_SET_SUMMARY`). A headless program counts requests (`rumble_requests` in `MOD_SUMMARY` /
    `MOD_SET_SUMMARY`) and drives nothing. A mod may add its own switch (the Lion King package does, in its pause menu).
 6. **Minor gate.** Both entries need `abi.minor = 7`. A source compiled for an older minor sees two placeholder pointers with the same layout; using the
    members there fails with `E_ABI_MINOR_UNDECLARED`, as for earlier minors. Capability admission does not depend on the declared minor (as for the

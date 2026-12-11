@@ -200,7 +200,23 @@ std::string json_escaped(const std::string &text) {
 void (*g_rumble_target)(void *ctx, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms) = nullptr;
 void *g_rumble_target_ctx = nullptr;
 
-void rumble_sink(void *, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms) {
+// One controller port is shared by every member of a set: last writer wins. The member that committed the latest non-zero request owns the port; a stop (a zero request,
+// including the scheduler's own cancellation on reset, state load, rewind, fault or detach) is forwarded only from the owner, so stopping one member's earlier rumble never cuts
+// another member's newer one. No mixing: the latest request replaces the previous one on the pad.
+const Member *g_rumble_owner[2] = {nullptr, nullptr};
+std::uint64_t g_rumble_forwarded = 0, g_rumble_ignored_stops = 0;
+
+void rumble_sink(void *ctx, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms) {
+  const Member *m = static_cast<const Member *>(ctx);
+  if (port < 1U || port > 2U) return;
+  const Member *&owner = g_rumble_owner[port - 1U];
+  if ((low == 0U && high == 0U) || duration_ms == 0U) {
+    if (owner != nullptr && owner != m) { ++g_rumble_ignored_stops; return; }
+    owner = nullptr;
+  } else {
+    owner = m;
+  }
+  ++g_rumble_forwarded;
   if (g_rumble_target != nullptr) g_rumble_target(g_rumble_target_ctx, port, low, high, duration_ms);
 }
 
@@ -679,6 +695,7 @@ bool configure(Member &m, bool lead, GenesisModConfig &c) {
   c.state_schema = static_cast<std::uint32_t>(m.row.state_schema);
   c.log_sink = log_sink;
   c.rumble_sink = rumble_sink;
+  c.rumble_ctx = &m;
   m.assets.clear();
   for (unsigned long i = 0; i < m.row.asset_count && m.row.assets != nullptr; ++i) m.assets.push_back(GenesisModAsset{m.row.assets[i].path});
   m.loaded.assign(m.assets.size(), Member::LoadedAsset{});
@@ -1020,7 +1037,8 @@ void segarecomp_capture_mod_end(GenesisRuntime *runtime) {
 #ifdef SEGARECOMP_MOD_SET
   std::string members;
   for (const auto &m : g.members) members += std::string(members.empty() ? "{" : ",{") + member_summary(*m, m.get() == g.lead) + hook_summary(*m) + "}";
-  std::fprintf(stderr, "MOD_SET_SUMMARY {\"set_identity\":\"%s\",\"members\":[%s],%s}\n", segarecomp_mod_set_identity, members.c_str(), state);
+  std::fprintf(stderr, "MOD_SET_SUMMARY {\"set_identity\":\"%s\",\"members\":[%s],\"rumble_output\":{\"forwarded\":%llu,\"ignored_stops\":%llu},%s}\n", segarecomp_mod_set_identity, members.c_str(),
+               static_cast<unsigned long long>(g_rumble_forwarded), static_cast<unsigned long long>(g_rumble_ignored_stops), state);
   genesis_mod_set_detach(g.set.get());
 #else
   std::fprintf(stderr, "MOD_SUMMARY {%s,%s%s}\n", member_summary(*g.lead, true).c_str(), state, hook_summary(*g.lead).c_str());

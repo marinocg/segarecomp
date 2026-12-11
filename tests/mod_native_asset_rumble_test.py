@@ -7,7 +7,8 @@ single-mod build and a set resolve them, two set members declaring the same path
 read (its file may even be absent), a program without assets loads nothing; (4) a missing or modified installed file is ASSET_MISSING / ASSET_CORRUPT with one MOD_ASSET diagnostic, an undeclared
 path is ASSET_UNDECLARED, the guest runs on; (5) the installed program works after its whole folder is moved; (6) an asset-only package change keeps every compiled input except the small
 descriptor unit (the generated game C and the provider objects are byte-identical), while the package identity changes and the old approval is refused; (7) older-ABI packages still build and
-run; image assets and Luau packages with a data asset still fail closed; (8) committed rumble is counted and guest-neutral; (9) the minor gate. Prints the build time and executable size.
+run; image assets and Luau packages with a data asset still fail closed; (8) committed rumble is counted and guest-neutral; (9) the minor gate; (10) a set shares each controller port by
+last writer wins: a stop (a member's cancellation on fault) is forwarded only from the member that made the latest request. Prints the build time and executable size.
 usage: mod_native_asset_rumble_test.py <segarecomp-cli> <platforms-dir> <C compiler> <repo-root>"""
 import hashlib
 import importlib.util
@@ -273,6 +274,35 @@ set_logs, set_lines, _ = run(set_out)
 cli.check(set_logs.count(ok_line("A", ART)) == 1 and set_logs.count(ok_line("A", ART2)) == 1, f"the same payload path resolves to each member's own bytes ({set_logs})")
 members = {m.get("mod"): m for m in set_lines.get("MOD_SET_SUMMARY", {}).get("members", [])}
 cli.check(members.get("set-one", {}).get("rumble_requests") == 6 and members.get("set-two", {}).get("rumble_requests") == 0, f"per-member rumble counts: {members}")
+
+# (10) one controller port shared by two members: last writer wins, a stop only from the port's owner
+OWNER = r"""#include <segarecomp_mod_genesis.h>
+static int provider_init(void *state, const SegaModHost *host) { (void)state; (void)host; return 0; }
+static void provider_phase(void *state, const SegaModHost *host) {
+  const SegaGenesisFeatures *f = (const SegaGenesisFeatures *)host->platform_features;
+  (void)state;
+  if (host->phase != SEGA_MOD_PHASE_FRAME_END || f->rumble == NULL) return;
+  if (host->frame == START) (void)f->rumble(1U, LOW, LOW, 1500U);
+  if (FAULT && host->frame == 8U) (void)f->rumble(9U, 1U, 1U, 1U);   /* a range fault: the scheduler cancels this member's running rumble */
+}
+static const SegaModProvider provider = { sizeof(SegaModProvider), SEGA_MOD_ABI_MAJOR, 7U, SEGA_MOD_PLATFORM, "NAME", 1U, provider_init, provider_phase, NULL, NULL, NULL, {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL} };
+const SegaModProvider *segarecomp_mod_provider(void **state_out) { if (state_out != NULL) *state_out = NULL; return &provider; }
+"""
+
+
+def owner_set(name, b_start):
+    pa, ia = packed(project("own-a-" + name, assets=(), caps=["output.rumble"], source=OWNER.replace("NAME", "own-a").replace("START", "4U").replace("LOW", "1000U").replace("FAULT", "1")))
+    pb, ib = packed(project("own-b-" + name, assets=(), caps=["output.rumble"], source=OWNER.replace("NAME", "own-b").replace("START", f"{b_start}U").replace("LOW", "2000U").replace("FAULT", "0")))
+    out = tmp / ("build-own-" + name)
+    ok(f"owner set {name} builds", "mod", "set", "build", pa, pb, "--rom", ROM_PATH, "--out", out, "--cc", CC, "--sdk-dir", SDK, "--optimize", "0", "--runtime-optimize", "1", "--approve", ia, "--approve", ib)
+    return run(out)[1].get("MOD_SET_SUMMARY", {})
+
+
+later = owner_set("later", 6)   # B rumbles after A: B owns the port when A's fault cancels A's rumble
+cli.check(later.get("rumble_output") == {"forwarded": 2, "ignored_stops": 1}, f"a member's cancellation does not cut another member's newer rumble: {later.get('rumble_output')}")
+cli.check([m.get("faulted") for m in later.get("members", [])] == [True, False], f"member A faulted, B did not: {later.get('members')}")
+earlier = owner_set("earlier", 3)   # B rumbled first: A owns the port, its cancellation is forwarded
+cli.check(earlier.get("rumble_output") == {"forwarded": 3, "ignored_stops": 0}, f"the owner's cancellation is forwarded: {earlier.get('rumble_output')}")
 
 # (9) the minor gate
 rc, doc, _ = cli.run("mod", "build", project("asset-minor6", minor=6), "--out", tmp / "minor6.segapatch", "--cc", CC, "--sdk-dir", SDK)

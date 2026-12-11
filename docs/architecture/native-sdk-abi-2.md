@@ -90,7 +90,7 @@ the program ends; statuses `SEGA_MOD_E_ASSET_UNDECLARED` / `_MISSING` / `_CORRUP
 arguments), never a fault; any phase including `init`, no capability; NULL when the package declares no data asset. `SegaGenesisFeatures::rumble(port, low, high, duration_ms)` (`output.rumble`) requests gamepad
 rumble: port 1 or 2, strengths 0..65535, 0..2000 ms (0 stops); staged per port (the latest request of a callback wins), committed with a callback that did
 not fault, out-of-range arguments are a range fault. The played program drives the player's pad only while the viewer's Rumble setting is on; the request
-never enters guest state, the write witness or a saved state. Both entries need `abi.minor = 7`.
+never enters guest state, the write witness or a saved state. In a set the members share each port by last writer wins: a stop is forwarded only from the member whose request is the latest (ADR 0355). Both entries need `abi.minor = 7`.
 
 ### 3.2 Declared ROM ranges (SEG-152-T018, ADR 0321)
 
