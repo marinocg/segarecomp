@@ -136,7 +136,7 @@ the exact scope, reclaimable bytes, what stays and what cannot be undone.
 
 | Action | Deletes | Keeps |
 |---|---|---|
-| Remove build intermediates | `generated.c`, `generated/`, `generated-z80/`, `obj/` of the selected games' builds | executable (still playable), `status.json`, `metadata.json`, `build.log`, library data |
+| Remove build intermediates | `generated.c`, `generated/`, `generated-z80/`, `obj/` of the selected games' builds | executable (still playable), `mod-assets/` (a mod's installed data assets, ADR 0355: part of the program), `status.json`, `metadata.json`, `build.log`, library data |
 | Remove old builds | builds of earlier releases/options of the selected games | their current build |
 | Keep metadata only | every build folder of the selected games (executable included) | the library entry, ROM reference, history, cover, settings; the game shows "Rebuild to play" |
 | Clean failed / abandoned builds | verified `*.failed` / `*.partial` folders (optionally keeping `build.log` + `status.json`) | every finished build |
@@ -221,7 +221,8 @@ Full-window picture, no permanent UI. **Esc** or the gamepad **Back** button ope
   aperture mask and slight curvature), **CRT Arcade** (stronger everything). Editing a slider makes the preset *Custom*.
 * **Controls**: Player 1 and Player 2 (both consoles), keyboard and SDL3 gamepad bindings, gamepad hot-plug, device choice, analog dead zone (the left
   stick doubles as the D-pad), conflict handling (a duplicate binding moves from its previous owner and says so), reserved keys (Esc, F-keys, the menu
-  key), a rebindable menu key (Esc always works), restore defaults. The listener waits for a *fresh* press: the press that activated it is ignored.
+  key), a rebindable menu key (Esc always works), Rumble (on by default: a mod that offers rumble may vibrate the assigned gamepad, ADR 0355; off
+  silences every pad), restore defaults. The listener waits for a *fresh* press: the press that activated it is ignored.
   Held inputs are released when the window loses focus and when the menu opens or closes.
 * Menu button: **Back/Select** (Nintendo "-"), **Home/Guide** or **Esc** opens the menu. **Start** ("+") is a game button (Genesis Start / Master System Pause), so it does not open the menu. Nintendo controllers show their printed labels in the cues (South is the Nintendo B, East the A).
 * Hotkeys: F5 quick save, F8 quick load and F7 rewind (Genesis, Master System and Sega CD; reserved, never bindable to a game button; the Sega CD frame step is F9), F11 / Alt+Enter fullscreen, F12 screenshot (the game picture only, PNG, in `Pictures/Segarecomp` or `SEGARECOMP_SCREENSHOT_DIR`).

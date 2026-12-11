@@ -145,6 +145,11 @@ int sv_host_quick_load(SvHost *host);
 /* Transient on-screen message (screenshot saved, binding changed, ...). */
 void sv_host_toast(SvHost *host, const char *text);
 const SvSettings *sv_host_settings(const SvHost *host);
+/* SEG-153-T085 (ADR 0355): rumbles the gamepad assigned to `player` (0 or 1): low/high-frequency motor strengths 0..65535 for duration_ms (0 stops). Presentation-only: nothing
+ * happens when the player switched rumble off (settings.rumble), no pad is assigned or the pad cannot rumble. Returns 1 when a pad accepted the request. */
+int sv_host_rumble(SvHost *host, int player, uint16_t low, uint16_t high, uint32_t duration_ms);
+/* Stops every pad's rumble (rumble switched off, menu opened, session end). */
+void sv_host_rumble_stop(SvHost *host);
 /* Widescreen. REQUESTED is `sv_host_settings(host)->video.widescreen` (the saved preference, kept even when unsupported); CAPABILITY is what
  * the platform reports per level; EFFECTIVE is the fallback Level 3 -> Level 2 -> Original of the two. None of them is visible to the guest. */
 void sv_host_widescreen_caps(const SvHost *host, SvWidescreenCaps *out);

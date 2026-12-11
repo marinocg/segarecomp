@@ -47,7 +47,7 @@ inline constexpr std::size_t kMaxDiscArchiveBytes = kMaxDiscPackageBytes + (1U <
 inline constexpr std::size_t kMaxBiosDigests = 8;
 inline constexpr std::uint64_t kMaxDiscOffset = 0x7FFFFFFFU;   // the manifest's integer limit; every CD image lies below it
 inline constexpr unsigned kNativeAbiMajor = 2;
-inline constexpr unsigned kNativeAbiMinor = 6;   // ADR 0320 decision 10: equals SEGA_MOD_ABI_MINOR; a manifest `abi.minor` above it is E_ABI_MINOR_TOO_NEW
+inline constexpr unsigned kNativeAbiMinor = 7;   // ADR 0320 decision 10: equals SEGA_MOD_ABI_MINOR; a manifest `abi.minor` above it is E_ABI_MINOR_TOO_NEW
 
 // ---- platform adapters (ADR 0280): a table of capability sets, never a class hierarchy ----
 enum class Support { unsupported, experimental, supported_with_limitations, supported_and_tested };

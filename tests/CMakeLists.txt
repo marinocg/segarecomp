@@ -2748,6 +2748,12 @@ add_test(NAME mod_set_build_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_S
 set_property(TEST mod_set_build_test APPEND PROPERTY LABELS full)   # many generated-native builds: CI full tier and --focus, not the local fast preset
 set_property(TEST mod_set_build_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 set_property(TEST mod_set_build_test PROPERTY TIMEOUT 1500)
+# SEG-153-T085 (ADR 0355): data assets and rumble requests of a native provider, in built single-mod and set programs
+add_test(NAME mod_native_asset_rumble_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_native_asset_rumble_test.py $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR}/platforms ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST mod_native_asset_rumble_test APPEND PROPERTY LABELS full)   # generated-native builds: CI full tier and --focus, not the local fast preset
+set_property(TEST mod_native_asset_rumble_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+set_property(TEST mod_native_asset_rumble_test PROPERTY TIMEOUT 1500)
+set_property(TEST mod_native_asset_rumble_test PROPERTY SKIP_RETURN_CODE 77)
 # SEG-141-T007 (ADR 0327): built Master System mod sets on the shared engine and set dispatcher; the played section needs SDL3.
 add_test(NAME mod_set_sms_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_set_sms_test.py $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR}/platforms ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} ${_scd_sdl_prefix})
 set_property(TEST mod_set_sms_test APPEND PROPERTY LABELS full)
@@ -2766,6 +2772,13 @@ target_compile_features(genesis_mod_audio_tests PRIVATE cxx_std_20)
 segarecomp_enable_warnings(genesis_mod_audio_tests)
 add_test(NAME genesis_mod_audio_tests COMMAND genesis_mod_audio_tests)
 set_tests_properties(genesis_mod_audio_tests PROPERTIES TIMEOUT 300)
+# SEG-153-T085 (ADR 0355): the ABI minor 7 data-asset and rumble services of the Genesis scheduler
+add_executable(genesis_mod_asset_rumble_tests genesis_mod_asset_rumble_test.cpp ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c)
+target_link_libraries(genesis_mod_asset_rumble_tests PRIVATE segarecomp::runtime_genesis_mod segarecomp::runtime_genesis)
+target_compile_features(genesis_mod_asset_rumble_tests PRIVATE cxx_std_20)
+segarecomp_enable_warnings(genesis_mod_asset_rumble_tests)
+add_test(NAME genesis_mod_asset_rumble_tests COMMAND genesis_mod_asset_rumble_tests)
+set_tests_properties(genesis_mod_asset_rumble_tests PROPERTIES TIMEOUT 300)
 add_executable(sound_gate_test sound_gate_test.cpp ${PROJECT_SOURCE_DIR}/apps/segarecomp/sound_gate.cpp)
 target_include_directories(sound_gate_test PRIVATE ${PROJECT_SOURCE_DIR}/apps/segarecomp ${PROJECT_SOURCE_DIR}/libs/media/src)
 target_link_libraries(sound_gate_test PRIVATE segarecomp::media)
@@ -2844,7 +2857,7 @@ add_test(NAME luau_build_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOUR
 add_test(NAME luau_host_golden_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/luau_host_golden_test.py)
 add_test(NAME mod_luau_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_luau_test.py $<TARGET_FILE:segarecomp>)
 add_test(NAME mod_luau_api_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_luau_api_test.py $<TARGET_FILE:segarecomp>)
-foreach(_luau_test luau_phase_scheduler_test genesis_mod_scheduler_tests genesis_mod_set_tests genesis_mod_exact_frame_tests genesis_mod_vdp_helper_tests genesis_mod_exact_frame_cost genesis_mod_exact_adapter_tests genesis_mod_bitmap_tests genesis_mod_refusal_tests genesis_mod_refusal_epoch_tests genesis_mod_capability_isolation_tests genesis_mod_scenery_rows_tests genesis_mod_scenery_rows_epoch_tests genesis_mod_scenery_rows_capability_tests genesis_mod_scenery_rows_phase_tests genesis_mod_scenery_rows_phase_ungranted_tests genesis_mod_scenery_origin_tests genesis_mod_scenery_origin_epoch_tests genesis_mod_scenery_origin_capability_tests genesis_mod_scenery_origin_phase_tests genesis_mod_scenery_origin_phase_ungranted_tests genesis_mod_state_tests genesis_mod_replay_tests genesis_mod_audio_tests mod_platform_conformance_tests luau_host_test luau_api_test luau_adversarial_test luau_build_test luau_host_golden_test mod_luau_test mod_luau_api_test)
+foreach(_luau_test luau_phase_scheduler_test genesis_mod_scheduler_tests genesis_mod_set_tests genesis_mod_exact_frame_tests genesis_mod_vdp_helper_tests genesis_mod_exact_frame_cost genesis_mod_exact_adapter_tests genesis_mod_bitmap_tests genesis_mod_refusal_tests genesis_mod_refusal_epoch_tests genesis_mod_capability_isolation_tests genesis_mod_scenery_rows_tests genesis_mod_scenery_rows_epoch_tests genesis_mod_scenery_rows_capability_tests genesis_mod_scenery_rows_phase_tests genesis_mod_scenery_rows_phase_ungranted_tests genesis_mod_scenery_origin_tests genesis_mod_scenery_origin_epoch_tests genesis_mod_scenery_origin_capability_tests genesis_mod_scenery_origin_phase_tests genesis_mod_scenery_origin_phase_ungranted_tests genesis_mod_state_tests genesis_mod_replay_tests genesis_mod_audio_tests genesis_mod_asset_rumble_tests mod_platform_conformance_tests luau_host_test luau_api_test luau_adversarial_test luau_build_test luau_host_golden_test mod_luau_test mod_luau_api_test)
   set_property(TEST ${_luau_test} APPEND PROPERTY LABELS full fast)
   set_property(TEST ${_luau_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 endforeach()

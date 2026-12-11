@@ -22,8 +22,9 @@ at the adapter's next sampling point. Esc always remains reachable.
   byte-exact at integer scale. Screenshots save the source game pixels, not the
   effect/menu image, to Pictures/Segarecomp or the configured screenshot directory.
 * **Controls:** keyboard/gamepad binding columns, fresh-press listener, timeout,
-  clear/cancel, duplicate-owner warning, restore confirmation, stick dead zone
-  and connected-device selection. Tests exercise real SDL virtual setter events,
+  clear/cancel, duplicate-owner warning, restore confirmation, stick dead zone,
+  the Rumble switch (`input.rumble`, on by default: whether a mod's rumble requests,
+  ADR 0355, may vibrate the gamepad; off stops every pad at once) and connected-device selection. Tests exercise real SDL virtual setter events,
   not hand-invented gamepad events. The current Genesis adapter supports two
   three-button ports (the original kit's older port-2 limitation is superseded by
   the existing runtime seam); no six-button X/Y/Z/Mode claims are made.

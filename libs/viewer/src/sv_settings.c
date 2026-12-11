@@ -80,6 +80,7 @@ void sv_settings_defaults(SvSettings *s) {
   sv_video_defaults(&s->video);
   s->audio.volume = 100;
   s->deadzone = 25;
+  s->rumble = 1;
   s->menu_key = SV_KEY_ESCAPE;
   sv_bindings_defaults(s, SV_SYSTEM_GENESIS);
   sv_bindings_defaults(s, SV_SYSTEM_SMS);
@@ -111,6 +112,7 @@ void sv_settings_sanitize(SvSettings *s) {
   s->audio.volume = clampi(s->audio.volume, 0, 100);
   s->audio.muted = s->audio.muted != 0;
   s->deadzone = clampi(s->deadzone, 5, 60);
+  s->rumble = s->rumble != 0;
   if (s->menu_key <= 0 || s->menu_key >= 512) s->menu_key = SV_KEY_ESCAPE;
   s->pad_name[sizeof s->pad_name - 1u] = '\0';
   for (sys = 0; sys < SV_SYSTEM_COUNT; ++sys)
@@ -209,6 +211,7 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "audio.volume") == 0) s->audio.volume = v;
   else if (strcmp(key, "audio.muted") == 0) s->audio.muted = v;
   else if (strcmp(key, "input.deadzone") == 0) s->deadzone = v;
+  else if (strcmp(key, "input.rumble") == 0) s->rumble = v;
   else if (strcmp(key, "input.menu_key") == 0) s->menu_key = v;
   else if (match_binding(key, &sys, &player, &action, &is_pad)) { if (is_pad) s->bind[sys].pad[player][action] = v; else s->bind[sys].key[player][action] = v; }
   else return 0;
@@ -252,7 +255,7 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   EMIT("video.widescreen_side_style=%s\n", side_style_keys[(unsigned)s->video.widescreen_side_style < SV_SIDE_COUNT ? s->video.widescreen_side_style : SV_SIDE_COMFORT]);
   EMIT("video.widescreen_width=%d\n", s->video.widescreen_width);
   if (sv_ratio_valid(s->video.widescreen_ratio)) { char r_[24]; EMIT("video.widescreen_ratio=%s\n", sv_ratio_format(s->video.widescreen_ratio, r_, sizeof r_)); } /* SEG-139: written only when set, so existing files stay byte-identical and a previous release ignores the unknown key */
-  EMIT("audio.volume=%d\naudio.muted=%d\ninput.deadzone=%d\ninput.menu_key=%d\n", s->audio.volume, s->audio.muted, s->deadzone, s->menu_key);
+  EMIT("audio.volume=%d\naudio.muted=%d\ninput.deadzone=%d\ninput.rumble=%d\ninput.menu_key=%d\n", s->audio.volume, s->audio.muted, s->deadzone, s->rumble, s->menu_key);
   if (s->pad_name[0] != '\0') EMIT("pad_name=%s\n", s->pad_name);
   for (sys = 0; sys < SV_SYSTEM_COUNT; ++sys)
     for (p = 0; p < SV_PLAYERS; ++p)

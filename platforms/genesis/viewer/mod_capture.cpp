@@ -35,6 +35,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,6 +44,16 @@ extern "C" {
 #include <memory>
 #include <string>
 #include <vector>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#else
+#include <unistd.h>
+#endif
 
 extern "C" {
 #ifndef SEGARECOMP_MOD_SET
@@ -77,6 +88,11 @@ struct segarecomp_mod_audio_row { const char *mapping; const char *name; unsigne
 extern const unsigned long segarecomp_mod_audio_count;
 extern const segarecomp_mod_audio_row segarecomp_mod_audio[];
 #endif
+#if defined(SEGARECOMP_MOD_ASSETS) && !defined(SEGARECOMP_MOD_SET)
+// SEG-153-T085 (ADR 0355): the package's declared data assets. Only a program built from a package that declares one defines and compiles these.
+extern const unsigned long segarecomp_mod_asset_count;
+extern const SegarecompModAssetRow segarecomp_mod_assets[];
+#endif
 #ifdef SEGARECOMP_MOD_HOOKS
 #ifndef SEGARECOMP_MOD_SET
 // SEG-138-T012 (ADR 0308): the function hooks of the built program: the artifact's bindings (generated site id, the hook id the provider is called with), the hook phases it registers, and the generated site table.
@@ -103,6 +119,9 @@ struct Member {
   GenesisModRange ranges[GENESIS_MOD_RANGES_MAX]{};
   GenesisModHookBinding bindings[GENESIS_MOD_HOOKS_MAX]{};   // SEG-138-T012: must outlive the scheduler
   GenesisModHookScope scopes[GENESIS_MOD_HOOKS_MAX]{};
+  std::vector<GenesisModAsset> assets;   // SEG-153-T085: must outlive the scheduler (not copied at attach)
+  struct LoadedAsset { int status = -1; std::vector<std::uint8_t> bytes; };   // -1 = not requested yet; the bytes live until the program ends (the pointer handed out stays valid)
+  std::vector<LoadedAsset> loaded;
   bool native() const { return row.native_entry != nullptr; }
 };
 
@@ -175,6 +194,30 @@ std::string json_escaped(const std::string &text) {
     out += (static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7E) ? '?' : c;
   }
   return out;
+}
+
+// SEG-153-T085 (ADR 0355): where committed rumble requests go. The played program registers the SDL host; a headless program has none (requests are counted, never acted on).
+void (*g_rumble_target)(void *ctx, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms) = nullptr;
+void *g_rumble_target_ctx = nullptr;
+
+// One controller port is shared by every member of a set: last writer wins. The member that committed the latest non-zero request owns the port; a stop (a zero request,
+// including the scheduler's own cancellation on reset, state load, rewind, fault or detach) is forwarded only from the owner, so stopping one member's earlier rumble never cuts
+// another member's newer one. No mixing: the latest request replaces the previous one on the pad.
+const Member *g_rumble_owner[2] = {nullptr, nullptr};
+std::uint64_t g_rumble_forwarded = 0, g_rumble_ignored_stops = 0;
+
+void rumble_sink(void *ctx, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms) {
+  const Member *m = static_cast<const Member *>(ctx);
+  if (port < 1U || port > 2U) return;
+  const Member *&owner = g_rumble_owner[port - 1U];
+  if ((low == 0U && high == 0U) || duration_ms == 0U) {
+    if (owner != nullptr && owner != m) { ++g_rumble_ignored_stops; return; }
+    owner = nullptr;
+  } else {
+    owner = m;
+  }
+  ++g_rumble_forwarded;
+  if (g_rumble_target != nullptr) g_rumble_target(g_rumble_target_ctx, port, low, high, duration_ms);
 }
 
 void log_sink(void *, const char *line, std::uint32_t length) {
@@ -466,6 +509,10 @@ std::vector<SegarecompModMemberRow> artifact_rows() {
   row.optional[0] = segarecomp_mod_caps_optional[0]; row.optional[1] = segarecomp_mod_caps_optional[1];
   row.native_entry = segarecomp_mod_provider;
   row.rom_data = segarecomp_mod_rom_data;
+#ifdef SEGARECOMP_MOD_ASSETS
+  row.asset_count = segarecomp_mod_asset_count;
+  row.assets = segarecomp_mod_assets;
+#endif
 #else
   row.id = segarecomp_luau_mod_id; row.identity = segarecomp_luau_identity; row.capabilities = segarecomp_luau_capabilities;
   row.luau_artifact = segarecomp_luau_artifact; row.luau_artifact_size = segarecomp_luau_artifact_size; row.luau_bytecode_digest = segarecomp_luau_bytecode_digest;
@@ -476,6 +523,67 @@ std::vector<SegarecompModMemberRow> artifact_rows() {
   row.ranges = segarecomp_mod_ranges;
   return {row};
 #endif
+}
+
+// SEG-153-T085 (ADR 0355): the installed data assets. A declared asset is read from <program folder>/<row.file> on its FIRST request only, checked against the approved package's size and
+// SHA-256, and kept for the rest of the run; a failure is remembered (never retried per frame) and reported once. Nothing is read for a program or member that requests nothing.
+constexpr std::uint64_t kAssetBytesMax = 64ULL * 1024ULL * 1024ULL;   // all loaded assets of the program together
+std::uint64_t g_asset_bytes = 0;
+
+std::filesystem::path program_folder() {
+  static std::filesystem::path folder;
+  static bool known = false;
+  if (known) return folder;
+  known = true;
+  std::error_code ec;
+#if defined(_WIN32)
+  std::wstring buffer(32768, L'\0');
+  const DWORD n = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+  if (n != 0 && n < buffer.size()) folder = std::filesystem::path(buffer.substr(0, n)).parent_path();
+#elif defined(__APPLE__)
+  std::uint32_t size = 0;
+  (void)_NSGetExecutablePath(nullptr, &size);
+  std::string buffer(size, '\0');
+  if (size != 0 && _NSGetExecutablePath(buffer.data(), &size) == 0) folder = std::filesystem::weakly_canonical(std::filesystem::path(buffer.c_str()), ec).parent_path();
+#else
+  folder = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
+#endif
+  if (ec) folder.clear();
+  return folder;
+}
+
+void report_asset(const Member &m, std::uint32_t index, const char *status) {
+  std::fprintf(stderr, "MOD_ASSET {\"mod\":\"%s\",\"path\":\"%s\",\"status\":\"%s\"}\n", m.row.id, json_escaped(m.row.assets[index].path).c_str(), status);
+}
+
+int load_asset(void *ctx, std::uint32_t index, const std::uint8_t **data, std::uint32_t *size) {
+  Member &m = *static_cast<Member *>(ctx);
+  if (index >= m.loaded.size()) return SEGA_MOD_E_ASSET_UNDECLARED;
+  Member::LoadedAsset &a = m.loaded[index];
+  if (a.status < 0) {
+    const SegarecompModAssetRow &row = m.row.assets[index];
+    const std::filesystem::path folder = program_folder();
+    std::error_code ec;
+    const std::filesystem::path file = folder / std::filesystem::path(row.file);
+    const std::uintmax_t on_disk = folder.empty() ? 0 : std::filesystem::file_size(file, ec);
+    if (folder.empty() || ec) a.status = SEGA_MOD_E_ASSET_MISSING;
+    else if (on_disk != row.size || row.size > 0xFFFFFFFFULL) a.status = SEGA_MOD_E_ASSET_CORRUPT;
+    else if (g_asset_bytes + row.size > kAssetBytesMax) a.status = SEGA_MOD_E_BUDGET;
+    else {
+      std::ifstream in(file, std::ios::binary);
+      a.bytes.resize(static_cast<std::size_t>(row.size));
+      if (!in || !in.read(reinterpret_cast<char *>(a.bytes.data()), static_cast<std::streamsize>(a.bytes.size()))) a.status = SEGA_MOD_E_ASSET_MISSING;
+      else if (sha256_hex(std::span<const std::uint8_t>(a.bytes.data(), a.bytes.size())) != row.sha256) a.status = SEGA_MOD_E_ASSET_CORRUPT;
+      else a.status = SEGA_MOD_OK;
+      if (a.status != SEGA_MOD_OK) std::vector<std::uint8_t>().swap(a.bytes);
+    }
+    if (a.status == SEGA_MOD_OK) g_asset_bytes += a.bytes.size();
+    else report_asset(m, index, a.status == SEGA_MOD_E_ASSET_MISSING ? "missing" : a.status == SEGA_MOD_E_ASSET_CORRUPT ? "corrupt" : "budget");
+  }
+  if (a.status != SEGA_MOD_OK) return a.status;
+  *data = a.bytes.data();
+  *size = static_cast<std::uint32_t>(a.bytes.size());
+  return SEGA_MOD_OK;
 }
 
 // Loads one member's provider and fills its scheduler configuration. False = refused (reported).
@@ -586,6 +694,15 @@ bool configure(Member &m, bool lead, GenesisModConfig &c) {
 #endif
   c.state_schema = static_cast<std::uint32_t>(m.row.state_schema);
   c.log_sink = log_sink;
+  c.rumble_sink = rumble_sink;
+  c.rumble_ctx = &m;
+  m.assets.clear();
+  for (unsigned long i = 0; i < m.row.asset_count && m.row.assets != nullptr; ++i) m.assets.push_back(GenesisModAsset{m.row.assets[i].path});
+  m.loaded.assign(m.assets.size(), Member::LoadedAsset{});
+  c.assets = m.assets.empty() ? nullptr : m.assets.data();
+  c.asset_load = load_asset;
+  c.asset_ctx = &m;
+  c.asset_count = static_cast<std::uint32_t>(m.row.asset_count);   // a count above the bound is refused by the scheduler (E_ASSET_TABLE), never truncated
   hex_bytes(m.row.identity, c.identity_sha256);
   return true;
 }
@@ -598,6 +715,12 @@ bool draws(const SegarecompModMemberRow &row) {
 }  // namespace
 
 extern "C" {
+
+// SEG-153-T085 (ADR 0355): the played program routes committed rumble requests (port 1/2, strengths, duration) to its host; NULL detaches.
+void segarecomp_mod_set_rumble_target(void (*target)(void *ctx, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms), void *ctx) {
+  g_rumble_target = target;
+  g_rumble_target_ctx = ctx;
+}
 
 // 0 = the mods are attached; nonzero = refused (the program must not run a half-configured mod: the caller exits).
 int segarecomp_capture_mod_begin(GenesisRuntime *runtime) {
@@ -881,9 +1004,9 @@ std::string member_summary(const Member &m, bool lead) {
   nondeterministic = m.luau && m.luau->nondeterministic();
 #endif
   char text[1024];
-  std::snprintf(text, sizeof text, "\"mod\":\"%s\",\"faulted\":%s,\"fault\":\"%s\",\"callbacks\":%llu,\"committed_writes\":%llu,\"write_digest\":\"%s\",\"overlay_ops\":%llu,\"overlay_sha256\":\"%s\",\"nondeterministic\":%s",
+  std::snprintf(text, sizeof text, "\"mod\":\"%s\",\"faulted\":%s,\"fault\":\"%s\",\"callbacks\":%llu,\"committed_writes\":%llu,\"write_digest\":\"%s\",\"overlay_ops\":%llu,\"overlay_sha256\":\"%s\",\"nondeterministic\":%s,\"rumble_requests\":%llu,\"asset_loads\":%llu",
                 m.row.id, s.fault.faulted != 0U ? "true" : "false", s.fault.faulted != 0U ? json_escaped(s.fault.text).c_str() : "", static_cast<unsigned long long>(s.callbacks_run),
-                static_cast<unsigned long long>(s.write_total), hex(digest, 32).c_str(), static_cast<unsigned long long>(op_count), overlay_hex.c_str(), nondeterministic ? "true" : "false");
+                static_cast<unsigned long long>(s.write_total), hex(digest, 32).c_str(), static_cast<unsigned long long>(op_count), overlay_hex.c_str(), nondeterministic ? "true" : "false", static_cast<unsigned long long>(s.rumble_requests), static_cast<unsigned long long>(std::count_if(m.loaded.begin(), m.loaded.end(), [](const Member::LoadedAsset &a) { return a.status == SEGA_MOD_OK; })));
   return text;
 }
 // SEG-138-T012: the hook counters (callbacks delivered by phase, and the loud non-altering skips: abandoned, unproven caller, frame stack full); only a hooked mod reports them
@@ -914,7 +1037,8 @@ void segarecomp_capture_mod_end(GenesisRuntime *runtime) {
 #ifdef SEGARECOMP_MOD_SET
   std::string members;
   for (const auto &m : g.members) members += std::string(members.empty() ? "{" : ",{") + member_summary(*m, m.get() == g.lead) + hook_summary(*m) + "}";
-  std::fprintf(stderr, "MOD_SET_SUMMARY {\"set_identity\":\"%s\",\"members\":[%s],%s}\n", segarecomp_mod_set_identity, members.c_str(), state);
+  std::fprintf(stderr, "MOD_SET_SUMMARY {\"set_identity\":\"%s\",\"members\":[%s],\"rumble_output\":{\"forwarded\":%llu,\"ignored_stops\":%llu},%s}\n", segarecomp_mod_set_identity, members.c_str(),
+               static_cast<unsigned long long>(g_rumble_forwarded), static_cast<unsigned long long>(g_rumble_ignored_stops), state);
   genesis_mod_set_detach(g.set.get());
 #else
   std::fprintf(stderr, "MOD_SUMMARY {%s,%s%s}\n", member_summary(*g.lead, true).c_str(), state, hook_summary(*g.lead).c_str());

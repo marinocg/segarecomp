@@ -30,11 +30,12 @@ void settings_tests() {
   SvSettings s = defaults();
   check(s.video.preset == SV_CRT_PIXEL_PERFECT && s.video.scanlines == 0 && s.video.brightness == 100 && !s.video.fullscreen, "defaults are the untouched picture");
   check(s.menu_key == SV_KEY_ESCAPE, "the menu key defaults to Escape");
+  check(s.rumble == 1, "SEG-153-T085: rumble defaults to on");
   check(s.bind[SV_SYSTEM_GENESIS].key[0][SV_ACT_START] == SV_KEY_RETURN && s.bind[SV_SYSTEM_SMS].key[0][SV_ACT_PAUSE] == SV_KEY_P, "default maps: Genesis Start, SMS Pause");
 
   // round trip
   s.video.fullscreen = 1; s.video.scale = SV_SCALE_INTEGER; s.video.aspect = SV_ASPECT_4_3; sv_apply_crt_preset(&s.video, SV_CRT_CLASSIC);
-  s.audio.volume = 35; s.audio.muted = 1; s.deadzone = 40; s.video.window_w = 900; s.video.window_h = 700;
+  s.audio.volume = 35; s.audio.muted = 1; s.deadzone = 40; s.rumble = 0; s.video.window_w = 900; s.video.window_h = 700;
   std::snprintf(s.pad_name, sizeof s.pad_name, "Fictional Pad");
   s.bind[SV_SYSTEM_SMS].key[0][SV_ACT_BUTTON1] = 20;
   char text[8192];
@@ -44,7 +45,7 @@ void settings_tests() {
   const size_t recognised = sv_settings_parse(&t, text, n);
   check(recognised > 40, "every written key is recognised");
   check(t.video.fullscreen == 1 && t.video.scale == SV_SCALE_INTEGER && t.video.aspect == SV_ASPECT_4_3 && t.video.preset == SV_CRT_CLASSIC && t.video.scanlines == s.video.scanlines &&
-            t.video.mask == s.video.mask && t.video.curvature == s.video.curvature && t.video.window_w == 900 && t.audio.volume == 35 && t.audio.muted == 1 && t.deadzone == 40 &&
+            t.video.mask == s.video.mask && t.video.curvature == s.video.curvature && t.video.window_w == 900 && t.audio.volume == 35 && t.audio.muted == 1 && t.deadzone == 40 && t.rumble == 0 &&
             std::strcmp(t.pad_name, "Fictional Pad") == 0 && t.bind[SV_SYSTEM_SMS].key[0][SV_ACT_BUTTON1] == 20,
         "settings survive a text round trip");
   char tiny[16];
@@ -53,7 +54,7 @@ void settings_tests() {
   // hostile / damaged input
   SvSettings d = defaults();
   const char *bad = "video.scanlines=999999\nvideo.brightness=-5\naudio.volume=abc\n=\nnonsense\nbind.genesis.p1.key.up=99999\nbind.genesis.p9.key.up=4\nvideo.preset=77\ninput.deadzone=1\n"
-                    "bind.sms.p2.key.pause=40\ninput.menu_key=0\nvideo.window_w=3\n";
+                    "bind.sms.p2.key.pause=40\ninput.menu_key=0\nvideo.window_w=3\ninput.rumble=7\n";
   sv_settings_parse(&d, bad, std::strlen(bad));
   check(d.video.scanlines == 0 || d.video.scanlines == 100, "out-of-range scanlines are rejected or clamped");
   check(d.video.brightness == 50, "brightness clamps to its range");
@@ -64,6 +65,7 @@ void settings_tests() {
   check(d.bind[SV_SYSTEM_SMS].key[1][SV_ACT_PAUSE] == 0, "the Pause button exists only for Player 1");
   check(d.menu_key == SV_KEY_ESCAPE, "an invalid menu key restores Escape (the menu stays reachable)");
   check(d.video.window_w == 0, "an absurd window size is dropped");
+  check(d.rumble == 1, "a non-boolean rumble value is normalised to on");
   SvSettings big = defaults();
   std::string huge(100000, 'x');
   check(sv_settings_parse(&big, huge.data(), huge.size()) == 0, "oversized junk is bounded and ignored");
