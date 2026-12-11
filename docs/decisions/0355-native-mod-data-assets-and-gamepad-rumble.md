@@ -16,26 +16,41 @@ layer) offers `SDL_RumbleGamepad` on every supported controller.
 
 ## 2. Decision
 
-1. **Data assets.** `SegaGenesisFeatures::asset(path, &data, &size)` returns the bytes of the package's OWN declared `asset` payload of class `data` whose
-   payload path is `path`. The bytes are exactly the verified payload (the build embeds them as a generated C table: `native_artifact.c` for a single
-   mod, the member's rows of `mod_set_artifact.c` for a set), read-only and valid for the whole session. An unknown path or a NULL argument returns
-   `SEGA_MOD_E_RANGE` and is not a fault. Any phase, including `init`; no capability (a package reads only its own data, which its identity already
-   covers). The entry is NULL when the package declares no data asset. Image and audio assets keep their own (future) routes and are still refused.
-2. **Rumble.** `output.rumble` (id 17, presentation output) grants `SegaGenesisFeatures::rumble(port, low, high, duration_ms)`: port 1 or 2, motor
+1. **Data assets are runtime resources, not source.** `SegaGenesisFeatures::asset(path, &data, &size)` returns the bytes of the package's OWN declared `asset` payload of
+   class `data` whose payload path is `path`. The asset stays a declared, digest-verified member of the `.segapatch`; the build installs its verified bytes as a separate file of the
+   built program, `<output>/mod-assets/m<i>/<payload path>` (`m0` for a single mod, `m<package index>` for a set member), and the generated C holds only a descriptor per asset
+   (payload path, installed file relative to the program's folder, size, SHA-256). No asset byte is compiled, linked or translated into C. The installed program (the launcher's
+   variant folder is the build output) stays self-contained and relocatable: files are resolved against the running executable's own folder, never the working directory, the
+   source repository, the network or the harness.
+2. **On demand, verified, cached, bounded.** Nothing is read at start or at provider init. The first request for a path loads that one file, checks its size and SHA-256 against
+   the descriptor (so the files must be the approved package's), and keeps the bytes until the program ends: the returned pointer stays valid and unchanged, later requests do not
+   touch the disk. A failure is remembered (never retried per frame) and reported once (`MOD_ASSET {"mod","path","status"}`). Statuses: `SEGA_MOD_E_ASSET_UNDECLARED` (11: not a
+   declared payload path of THIS package; the path is a lookup key among the descriptors, never a file name, so traversal or another member's files cannot resolve),
+   `SEGA_MOD_E_ASSET_MISSING` (12), `SEGA_MOD_E_ASSET_CORRUPT` (13: size or digest differs), `SEGA_MOD_E_BUDGET` (all loaded assets of a program together exceed 64 MiB),
+   `SEGA_MOD_E_RANGE` (NULL arguments). None is a fault. Each set member has its own descriptors and folder, so members are isolated even when they declare the same path. Any
+   phase including `init`; no capability. The entry is NULL when the package declares no data asset (and such a program carries no asset code path at run time). The scheduler
+   does no file I/O: it matches the path and calls the adapter's loader. The trust model is unchanged: native provider code is executable and not sandboxed; the asset API only
+   ensures that the host itself serves nothing but the package's own verified files.
+3. **Identities.** The package identity covers the asset bytes (they are payloads), so an asset change is a new identity that needs its own approval. An asset-only change alters
+   only the descriptor unit of the build: the generated game C and the provider objects are byte-identical (built into the same folder). The product has no cross-build object
+   cache, so every build still compiles everything; nothing else is reused or weakened. Image and audio assets keep their own (future) routes and are still refused
+   (`E_LIVE_PAYLOAD`), as are data assets of Luau packages and of other platforms.
+4. **Rumble.** `output.rumble` (id 17, presentation output) grants `SegaGenesisFeatures::rumble(port, low, high, duration_ms)`: port 1 or 2, motor
    strengths 0..65535, a duration 0..2000 ms (0 stops). The request is staged like every other effect: the latest request per port of a callback wins,
    and it is committed only when the callback does not fault; an out-of-range argument is a range fault. The scheduler hands committed requests to the
    host adapter (`GenesisModConfig::rumble_sink`); nothing is fed back, nothing enters guest state, the write witness or a saved state.
-3. **The player decides.** The played program forwards a request to the gamepad assigned to that player only while the viewer setting `input.rumble`
+5. **The player decides.** The played program forwards a request to the gamepad assigned to that player only while the viewer setting `input.rumble`
    (Controls page: "Rumble", on by default) is on; switching it off stops every pad at once, and opening the pause menu or ending the session stops
    them too. A pad that cannot rumble ignores the request. A headless program counts requests (`rumble_requests` in `MOD_SUMMARY` /
    `MOD_SET_SUMMARY`) and drives nothing. A mod may add its own switch (the Lion King package does, in its pause menu).
-4. **Minor gate.** Both entries need `abi.minor = 7`. A source compiled for an older minor sees two placeholder pointers with the same layout; using the
+6. **Minor gate.** Both entries need `abi.minor = 7`. A source compiled for an older minor sees two placeholder pointers with the same layout; using the
    members there fails with `E_ABI_MINOR_UNDECLARED`, as for earlier minors.
 
 ## 3. Consequences
 
-- Art and tables move out of compiled C: they are verified payloads with their own digest, outside the native source caps. The generated table makes
-  the program self-contained (no file is read at run time), so replay, rewind and the headless capture see the same bytes.
+- Art and tables move out of compiled C: they are verified payloads with their own digest, outside the native source caps, installed as files and read only when a provider asks.
+  The bytes a run sees are the approved package's exactly (verified on load), so replay, rewind and the headless capture see the same bytes; a provider must not keep asset-derived
+  data in its saved state (a decoded cache is presentation state).
 - Rumble is presentation only, like an overlay: two runs of the same inputs produce the same guest state with or without a pad, with rumble on or off.
   `tests/mod_native_asset_rumble_test.py` checks this on built programs.
 - The Master System and Sega CD tables are unchanged (no asset or rumble entry); adding them later is another append.

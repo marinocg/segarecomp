@@ -1279,13 +1279,16 @@ bool write_native_artifact(Options &options, const segarecomp::mod::Package &pac
   for (const auto &binding : options.hook_bindings) c << "\n  {\"" << binding.first << "\", " << binding.second << "UL},";
   c << "\n  {0, 0}};\n";
   write_audio_rows(options, c, manifest, granted);
-  {   // SEG-153-T085 (ADR 0355): the package's declared data assets, served by SegaGenesisFeatures::asset
+  {   // SEG-153-T085 (ADR 0355): the package's declared data assets, served by SegaGenesisFeatures::asset: installed as files under <output>/mod-assets/m0/, described here (never embedded)
     std::size_t count = 0;
-    const std::string rows = segarecomp_cli::data_asset_rows(c, package, "segarecomp_mod_asset", count);
+    std::error_code ec;
+    fs::remove_all(options.output / "mod-assets", ec);
+    if (ec || !segarecomp_cli::write_data_assets(package, options.output, "m0")) return false;
+    const std::string rows = segarecomp_cli::data_asset_rows(package, "m0", count);
     options.mod_assets = count != 0;
     if (count != 0)
-      c << "struct segarecomp_mod_asset_row { const char *path; const unsigned char *data; unsigned long size; };\nconst unsigned long segarecomp_mod_asset_count = " << count
-        << "UL;\nconst struct segarecomp_mod_asset_row segarecomp_mod_assets[] = {" << rows << "\n  {0, 0, 0}};\n";
+      c << "struct segarecomp_mod_asset_row { const char *path, *file; unsigned long size; const char *sha256; };\nconst unsigned long segarecomp_mod_asset_count = " << count
+        << "UL;\nconst struct segarecomp_mod_asset_row segarecomp_mod_assets[] = {" << rows << "\n  {0, 0, 0, 0}};\n";
   }
   options.luau_artifact_source = options.native_mod_dir / "native_artifact.c";
   std::ofstream out(options.luau_artifact_source, std::ios::binary | std::ios::trunc);
@@ -2113,6 +2116,8 @@ std::optional<SmsModRefusal> prepare_set_route(Options &options, Log &log, const
   const fs::path dir = options.output / "set-mod";
   if (!segarecomp_cli::stage_set_sources(set, dir))
     return SmsModRefusal{"The native sources could not be staged: the output folder may already hold a set-mod folder this build did not create (it is never deleted), or it cannot be written.", "E_SET_ARTIFACT_WRITE"};
+  if (!segarecomp_cli::stage_set_assets(set, options.output))   // SEG-153-T085 (ADR 0355): the members' data assets, installed beside the program
+    return SmsModRefusal{"The mods' data assets could not be installed in the output folder.", "E_SET_ARTIFACT_WRITE"};
   options.mod_set = true;
   options.set_units.clear();
   options.native_mod_units.clear();

@@ -177,9 +177,11 @@ typedef struct SegaGenesisFeatures {
   const void *e_abi_minor_7_required_asset;
   const void *e_abi_minor_7_required_rumble;
 #else
-  /* The package's OWN declared `asset` payloads of class `data` (opaque blobs: art, tables), embedded in the program at build time. Writes the bytes and size of the asset whose payload path is `path`
-   * (for example "assets/art.bin") and returns SEGA_MOD_OK, or SEGA_MOD_E_RANGE for an unknown path or NULL arguments (not a fault: a lookup may fail). The bytes are read-only, stay valid for the
-   * whole session and are the declared, digest-checked payload exactly. Any phase, no capability (the package reads only its own data). NULL when the package declares no data asset. */
+  /* The package's OWN declared `asset` payloads of class `data` (opaque blobs: art, tables). They are installed beside the program as separate resource files (never compiled into it) and loaded
+   * on the FIRST request for that path: the bytes are read once, checked against the size and SHA-256 of the approved package, and kept until the session ends (the pointer stays valid and the
+   * bytes never change; later requests do not touch the disk). Returns SEGA_MOD_OK, SEGA_MOD_E_RANGE (NULL arguments), SEGA_MOD_E_ASSET_UNDECLARED (no such payload path in this package),
+   * SEGA_MOD_E_ASSET_MISSING, SEGA_MOD_E_ASSET_CORRUPT or SEGA_MOD_E_BUDGET (the program's loaded-asset bound); a failure is remembered for the session, is never a fault and is reported once by
+   * the host. Only this package's declared paths resolve: the path is a lookup key, never a file name. Any phase, no capability. NULL when the package declares no data asset. */
   int (*asset)(const char *path, const uint8_t **data, uint32_t *size);
   /* output.rumble: requests a rumble of the gamepad of `port` (1 or 2): `low` / `high` are the low- and high-frequency motor strengths (0..65535), `duration_ms` 0..2000 (0 stops). Staged and
    * committed with the callback (the latest request per port wins); the host drives the player's gamepad only when the player enabled rumble and the pad supports it, and never feeds anything back:

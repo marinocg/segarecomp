@@ -1,4 +1,5 @@
-// SEG-153-T085 (ADR 0355): the two ABI minor 7 services of the Genesis mod scheduler in isolation: SegaGenesisFeatures::asset (the package's own data assets, by payload path) and
+// SEG-153-T085 (ADR 0355): the two ABI minor 7 services of the Genesis mod scheduler in isolation: SegaGenesisFeatures::asset (the package's own data assets, by payload path, through the
+// adapter's on-demand loader: the scheduler does no file I/O) and
 // SegaGenesisFeatures::rumble (output.rumble: staged per port, the latest request of a callback wins, committed only with a callback that did not fault, presentation-only).
 // A native ABI 2 provider on a project-authored synthetic program; no ROM, no clock.
 #include "mod_scheduler.h"
@@ -42,6 +43,10 @@ struct Rig {
   std::function<void(const SegaModHost *, const SegaGenesisFeatures *)> body;
   std::function<int(const SegaModHost *, const SegaGenesisFeatures *)> init_body;
   std::vector<GenesisModAsset> assets;
+  std::vector<std::vector<uint8_t>> bytes;   // what the fake loader serves per declared index (empty = missing)
+  std::vector<int> loader_status;            // per index: SEGA_MOD_OK unless set
+  std::vector<uint32_t> loader_calls;
+  bool with_loader = true;
   std::vector<Request> committed;
   std::string rejection;
   static void phase(void *state, const SegaModHost *host) {
@@ -51,6 +56,16 @@ struct Rig {
   static int init(void *state, const SegaModHost *host) {
     auto *r = static_cast<Rig *>(state);
     return r->init_body ? r->init_body(host, static_cast<const SegaGenesisFeatures *>(host->platform_features)) : 0;
+  }
+  static int load(void *ctx, uint32_t index, const uint8_t **d, uint32_t *n) {
+    auto *r = static_cast<Rig *>(ctx);
+    if (index >= r->assets.size()) return SEGA_MOD_E_ASSET_UNDECLARED;
+    if (r->loader_calls.size() < r->assets.size()) r->loader_calls.resize(r->assets.size());
+    ++r->loader_calls[index];
+    if (index < r->loader_status.size() && r->loader_status[index] != SEGA_MOD_OK) return r->loader_status[index];
+    *d = r->bytes[index].data();
+    *n = static_cast<uint32_t>(r->bytes[index].size());
+    return SEGA_MOD_OK;
   }
   static void sink(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t ms) { static_cast<Rig *>(ctx)->committed.push_back({port, low, high, ms}); }
   bool attach(uint64_t required, uint64_t optional, bool with_sink = true, uint32_t phases = bit(SEGA_MOD_PHASE_FRAME_BEGIN), uint32_t asset_count_override = UINT32_MAX) {
@@ -75,6 +90,10 @@ struct Rig {
     c.optional[0] = optional;
     c.assets = assets.empty() ? nullptr : assets.data();
     c.asset_count = asset_count_override != UINT32_MAX ? asset_count_override : static_cast<uint32_t>(assets.size());
+    if (with_loader) {
+      c.asset_load = Rig::load;
+      c.asset_ctx = this;
+    }
     if (with_sink) {
       c.rumble_sink = Rig::sink;
       c.rumble_ctx = this;
@@ -108,12 +127,18 @@ void features_table() {
 
 void assets() {
   Rig r;
-  r.assets = {{"assets/art.bin", kArt, sizeof kArt}, {"assets/table.bin", kTable, sizeof kTable}};
-  int init_status = -1, phase_status = -1, missing = -1, null_args = -1;
+  r.assets = {{"assets/art.bin"}, {"assets/table.bin"}, {"assets/gone.bin"}, {"assets/bad.bin"}};
+  r.bytes = {std::vector<uint8_t>(kArt, kArt + sizeof kArt), std::vector<uint8_t>(kTable, kTable + sizeof kTable), {}, {}};
+  r.loader_status = {SEGA_MOD_OK, SEGA_MOD_OK, SEGA_MOD_E_ASSET_MISSING, SEGA_MOD_E_ASSET_CORRUPT};
+  int init_status = -1, phase_status = -1, missing = -1, null_args = -1, gone = -1, bad = -1;
   const uint8_t *init_data = nullptr, *phase_data = nullptr;
   uint32_t init_size = 0, phase_size = 0;
   r.init_body = [&](const SegaModHost *, const SegaGenesisFeatures *f) {
     init_status = f->asset != nullptr ? f->asset("assets/art.bin", &init_data, &init_size) : -2;
+    const uint8_t *d = nullptr;
+    uint32_t n = 0;
+    gone = f->asset("assets/gone.bin", &d, &n);
+    bad = f->asset("assets/bad.bin", &d, &n);
     return 0;
   };
   r.body = [&](const SegaModHost *, const SegaGenesisFeatures *f) {
@@ -121,21 +146,30 @@ void assets() {
     uint32_t n = 0;
     phase_status = f->asset("assets/table.bin", &phase_data, &phase_size);
     missing = f->asset("assets/none.bin", &d, &n);
+    (void)f->asset("../assets/art.bin", &d, &n);   // a path is a lookup key: nothing outside the declarations resolves
     null_args = f->asset(nullptr, &d, &n) == SEGA_MOD_E_RANGE && f->asset("assets/art.bin", nullptr, &n) == SEGA_MOD_E_RANGE && f->asset("assets/art.bin", &d, nullptr) == SEGA_MOD_E_RANGE;
   };
   check(r.attach(0U, 0U), "a mod with two data assets attaches without any capability: " + r.rejection);
   r.frames(2);
-  check(init_status == SEGA_MOD_OK && init_data == kArt && init_size == sizeof kArt, "init reads an asset: the declared bytes themselves and their size");
-  check(phase_status == SEGA_MOD_OK && phase_data == kTable && phase_size == 1U, "a phase callback reads another asset by its payload path");
-  check(missing == SEGA_MOD_E_RANGE, "an unknown path is SEGA_MOD_E_RANGE");
+  check(init_status == SEGA_MOD_OK && init_data == r.bytes[0].data() && init_size == sizeof kArt, "init reads an asset: the loader's bytes and size");
+  check(phase_status == SEGA_MOD_OK && phase_data == r.bytes[1].data() && phase_size == 1U, "a phase callback reads another asset by its payload path");
+  check(missing == SEGA_MOD_E_ASSET_UNDECLARED, "an undeclared path is SEGA_MOD_E_ASSET_UNDECLARED");
+  check(gone == SEGA_MOD_E_ASSET_MISSING && bad == SEGA_MOD_E_ASSET_CORRUPT, "the loader's missing / corrupt statuses reach the provider unchanged");
+  check(r.loader_calls.size() == 4U && r.loader_calls[0] == 1U && r.loader_calls[1] >= 1U, "only requested indices reach the loader, and only on request");
   check(null_args == 1, "NULL arguments are SEGA_MOD_E_RANGE");
   check(!r.faulted(), "a failed lookup is a status, never a fault");
 
   Rig over;
-  over.assets = {{"a", kArt, 1}};
+  over.assets = {{"a"}};
+  over.bytes = {{1}};
   check(!over.attach(0U, 0U, true, bit(SEGA_MOD_PHASE_FRAME_BEGIN), GENESIS_MOD_ASSETS_MAX + 1U) && over.rejection == "E_ASSET_TABLE", "more than the schema's asset count is refused: " + over.rejection);
   Rig null_table;
   check(!null_table.attach(0U, 0U, true, bit(SEGA_MOD_PHASE_FRAME_BEGIN), 2U) && null_table.rejection == "E_ASSET_TABLE", "a count without a table is refused: " + null_table.rejection);
+  Rig no_loader;
+  no_loader.assets = {{"a"}};
+  no_loader.bytes = {{1}};
+  no_loader.with_loader = false;
+  check(!no_loader.attach(0U, 0U) && no_loader.rejection == "E_ASSET_TABLE", "declared assets without a loader are refused: " + no_loader.rejection);
 }
 
 void rumble() {

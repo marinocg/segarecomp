@@ -136,7 +136,7 @@ the exact scope, reclaimable bytes, what stays and what cannot be undone.
 
 | Action | Deletes | Keeps |
 |---|---|---|
-| Remove build intermediates | `generated.c`, `generated/`, `generated-z80/`, `obj/` of the selected games' builds | executable (still playable), `status.json`, `metadata.json`, `build.log`, library data |
+| Remove build intermediates | `generated.c`, `generated/`, `generated-z80/`, `obj/` of the selected games' builds | executable (still playable), `mod-assets/` (a mod's installed data assets, ADR 0355: part of the program), `status.json`, `metadata.json`, `build.log`, library data |
 | Remove old builds | builds of earlier releases/options of the selected games | their current build |
 | Keep metadata only | every build folder of the selected games (executable included) | the library entry, ROM reference, history, cover, settings; the game shows "Rebuild to play" |
 | Clean failed / abandoned builds | verified `*.failed` / `*.partial` folders (optionally keeping `build.log` + `status.json`) | every finished build |

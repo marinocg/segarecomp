@@ -58,7 +58,10 @@ typedef enum SegaModStatus {
   SEGA_MOD_E_BUDGET = 7,
   SEGA_MOD_E_PHASE = 8,
   SEGA_MOD_E_AUDIO_TARGET = 9, /* minor 4: the call has no verified interface: the manifest declares no mapping for it */
-  SEGA_MOD_E_AUDIO_NAME = 10   /* minor 4: the name is not one of the declared mapping's values */
+  SEGA_MOD_E_AUDIO_NAME = 10,  /* minor 4: the name is not one of the declared mapping's values */
+  SEGA_MOD_E_ASSET_UNDECLARED = 11, /* minor 7: the package declares no data asset with this payload path */
+  SEGA_MOD_E_ASSET_MISSING = 12,    /* minor 7: the declared asset's installed resource file is absent or unreadable */
+  SEGA_MOD_E_ASSET_CORRUPT = 13     /* minor 7: the installed resource does not match the approved package (size or SHA-256) */
 } SegaModStatus;
 
 /* Capability ids (ABI 2 section 4; append-only; 0 and unlisted ids are reserved). `granted` is a bitset indexed by id. */

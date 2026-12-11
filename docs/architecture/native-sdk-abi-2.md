@@ -84,9 +84,10 @@ append-only, mirroring [adapter](mod-platform-adapters.md) space names.
 
 ### 3.1a Data assets and rumble (minor 7, SEG-153-T085, [ADR 0355](../decisions/0355-native-mod-data-assets-and-gamepad-rumble.md))
 
-`SegaGenesisFeatures::asset(path, &data, &size)` serves the package's own declared `asset` payloads of class `data` by payload path: the verified bytes,
-embedded in the program at build time, read-only for the session; any phase including `init`, no capability; an unknown path is `SEGA_MOD_E_RANGE`, not a
-fault; NULL when the package declares no data asset. `SegaGenesisFeatures::rumble(port, low, high, duration_ms)` (`output.rumble`) requests gamepad
+`SegaGenesisFeatures::asset(path, &data, &size)` serves the package's own declared `asset` payloads of class `data` by payload path. The build installs them as files beside the
+program (`mod-assets/m<i>/<payload path>`; the generated C holds only descriptors: path, file, size, SHA-256); the first request loads and verifies that one file and keeps it until
+the program ends; statuses `SEGA_MOD_E_ASSET_UNDECLARED` / `_MISSING` / `_CORRUPT`, `SEGA_MOD_E_BUDGET` (64 MiB of loaded assets per program) and `SEGA_MOD_E_RANGE` (NULL
+arguments), never a fault; any phase including `init`, no capability; NULL when the package declares no data asset. `SegaGenesisFeatures::rumble(port, low, high, duration_ms)` (`output.rumble`) requests gamepad
 rumble: port 1 or 2, strengths 0..65535, 0..2000 ms (0 stops); staged per port (the latest request of a callback wins), committed with a callback that did
 not fault, out-of-range arguments are a range fault. The played program drives the player's pad only while the viewer's Rumble setting is on; the request
 never enters guest state, the write witness or a saved state. Both entries need `abi.minor = 7`.

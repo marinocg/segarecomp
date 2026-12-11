@@ -61,12 +61,13 @@ typedef struct GenesisModRange {
 typedef void (*GenesisModLogSink)(void *ctx, const char *line, uint32_t length);
 /* SEG-153-T085 (ADR 0355): a committed rumble request of the mod (port 1 or 2; strengths 0..65535; duration_ms 0..2000, 0 = stop). Presentation-only: the adapter drives the player's gamepad or ignores it. */
 typedef void (*GenesisModRumbleSink)(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
-/* SEG-153-T085 (ADR 0355): one declared `data` asset of the package, embedded in the program: its payload path and its bytes (read-only, alive for the session). */
+/* SEG-153-T085 (ADR 0355): one declared `data` asset of the package (its payload path). Its bytes are an installed resource file the adapter's loader reads on demand. */
 typedef struct GenesisModAsset {
   const char *path;
-  const uint8_t *data;
-  uint32_t size;
 } GenesisModAsset;
+/* Loads declared asset `index` on demand: returns a SegaModStatus (OK, ASSET_MISSING, ASSET_CORRUPT, BUDGET) and, on OK, bytes that stay valid and unchanged until the session ends. The loader
+ * caches: a second call for the same index returns the same result without touching the disk. */
+typedef int (*GenesisModAssetLoader)(void *ctx, uint32_t index, const uint8_t **data, uint32_t *size);
 #define GENESIS_MOD_ASSETS_MAX 128U   /* the schema's asset count limit */
 #define GENESIS_MOD_RUMBLE_MS_MAX 2000U
 
@@ -108,8 +109,10 @@ typedef struct GenesisModConfig {
   const SegaGenesisVdpHelpers *vdp_helpers; /* SEG-152-T004 (ADR 0320 decision 5): the host's pure VDP helpers (the ABI 1 GenesisCompatHost functions); published as SegaGenesisFeatures::vdp only when frame.vdp is granted; NULL = none */
   const GenesisModAudioEntry *audio; /* SEG-145-T008: the declared audio mappings (copied at attach); NULL/0 = no verified audio interface */
   uint32_t audio_count;
-  const GenesisModAsset *assets; /* SEG-153-T085: the package's declared data assets (the array and the bytes must outlive the session; not copied); NULL/0 = none (SegaGenesisFeatures::asset is then NULL) */
+  const GenesisModAsset *assets; /* SEG-153-T085: the package's declared data assets (the array must outlive the session; not copied); NULL/0 = none (SegaGenesisFeatures::asset is then NULL) */
   uint32_t asset_count;
+  GenesisModAssetLoader asset_load; /* required when asset_count != 0 */
+  void *asset_ctx;
   GenesisModRumbleSink rumble_sink; /* SEG-153-T085: committed rumble requests; NULL = discarded (headless programs) */
   void *rumble_ctx;
 } GenesisModConfig;

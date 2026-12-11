@@ -38,7 +38,7 @@ std::optional<std::string> build_output_conflict(const fs::path &output, const s
       if (fs::exists(file, exists_error) && fs::equivalent(file, input, same_error) && !same_error)
         return "the build output " + file.lexically_relative(output).generic_string() + " is the same file as an input; refusing to overwrite or remove it";
     }
-    for (const char *tree : {"obj", "generated", "generated-z80", "set-mod", "sms-mod", "native-mod", "native", "luau", "hooks"}) {
+    for (const char *tree : {"obj", "generated", "generated-z80", "set-mod", "sms-mod", "native-mod", "native", "luau", "hooks", "mod-assets"}) {
       std::error_code tree_error;
       if (fs::exists(output / tree, tree_error) && lies_inside(input, output / tree))
         return std::string("an input lies inside the build folder ") + tree + ", which the build replaces; use another output folder or move the input";

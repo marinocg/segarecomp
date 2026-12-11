@@ -57,9 +57,9 @@
     {
      "revision": 2,
      "tier": "stable-additive",
-     "sha256": "5de0253413587ec40859b5172969dfc8db5c9d1ff2519dfb40a68b644cd67dc3",
+     "sha256": "fb57cd1c283acd6a34b835d10827272b709b9bda2c5b64722c9251c533abacce",
      "change": "additive",
-     "note": "SEG-153-T085 (ADR 0355): ABI minor 7 appends SegaGenesisFeatures::asset (the package's own data assets) and ::rumble (output.rumble), with minor-gated placeholders; SEGA_MOD_CAP_OUTPUT_RUMBLE = 17."
+     "note": "SEG-153-T085 (ADR 0355): ABI minor 7 appends SegaGenesisFeatures::asset (the package's own declared data assets, installed as files and loaded on demand) and ::rumble (output.rumble), with minor-gated placeholders; SEGA_MOD_CAP_OUTPUT_RUMBLE = 17; statuses SEGA_MOD_E_ASSET_UNDECLARED / _MISSING / _CORRUPT (11..13)."
     }
    ]
   },

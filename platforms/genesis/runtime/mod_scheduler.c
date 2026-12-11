@@ -341,18 +341,25 @@ static const char *attach_audio(GenesisModScheduler *s, const GenesisModConfig *
   return NULL;
 }
 
-/* SEG-153-T085 (ADR 0355): the package's own data assets, by payload path. A failed lookup is a status, never a fault. */
+/* SEG-153-T085 (ADR 0355): the package's own data assets, by payload path (a lookup key among THIS mod's declarations, never a file name). The adapter's loader reads, verifies and
+ * caches the installed resource on the first request. A failed lookup is a status, never a fault. */
 static int service_asset(const char *path, const uint8_t **data, uint32_t *size) {
   const GenesisModScheduler *s = g_current;
   uint32_t i;
   if (s == NULL || path == NULL || data == NULL || size == NULL) return SEGA_MOD_E_RANGE;
+  *data = NULL;
+  *size = 0U;
   for (i = 0; i < s->config.asset_count; ++i)
     if (s->config.assets[i].path != NULL && strcmp(s->config.assets[i].path, path) == 0) {
-      *data = s->config.assets[i].data;
-      *size = s->config.assets[i].size;
+      const uint8_t *d = NULL;
+      uint32_t n = 0U;
+      const int status = s->config.asset_load(s->config.asset_ctx, i, &d, &n);
+      if (status != SEGA_MOD_OK) return status;
+      *data = d;
+      *size = n;
       return SEGA_MOD_OK;
     }
-  return SEGA_MOD_E_RANGE;
+  return SEGA_MOD_E_ASSET_UNDECLARED;
 }
 
 /* SEG-153-T085 (ADR 0355): output.rumble. Staged per port (the latest request of the callback wins) and committed with the callback. */
@@ -839,7 +846,7 @@ int genesis_mod_scheduler_attach(GenesisModScheduler *s, GenesisRuntime *rt, con
   s->audio_api.stop_music = service_audio_stop;
   s->audio_api.read_event = service_audio_event;
   s->features.audio = granted(s, SEGA_MOD_CAP_AUDIO_COMMAND_SEND) || granted(s, SEGA_MOD_CAP_AUDIO_EVENT_READ) ? &s->audio_api : NULL;
-  if (config->asset_count > GENESIS_MOD_ASSETS_MAX || (config->asset_count != 0U && config->assets == NULL)) {
+  if (config->asset_count > GENESIS_MOD_ASSETS_MAX || (config->asset_count != 0U && (config->assets == NULL || config->asset_load == NULL))) {
     *rejection = "E_ASSET_TABLE";
     return 1;
   }

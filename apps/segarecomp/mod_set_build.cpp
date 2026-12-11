@@ -245,33 +245,48 @@ bool stage_set_sources(SetBuild &set, const fs::path &dir) {
   return true;
 }
 
-std::string data_asset_rows(std::ostream &c, const mod::Package &package, const std::string &prefix, std::size_t &count) {
+std::string data_asset_rows(const mod::Package &package, const std::string &member_dir, std::size_t &count) {
   std::ostringstream rows;
   count = 0;
   for (const auto &payload : package.manifest.payloads) {
     if (payload.kind != "asset" || payload.asset_class != "data") continue;
     const auto found = package.files.find(payload.path);
     if (found == package.files.end()) continue;   // unreachable: a verified package holds every declared payload
-    const std::string name = prefix + "_" + std::to_string(count);
-    std::string text;
-    text.reserve(found->second.size() * 4U + 64U);
-    text += "static const unsigned char " + name + "[] = {";
-    for (std::size_t i = 0; i < found->second.size(); ++i) {
-      if (i % 32 == 0) text += "\n  ";
-      text += std::to_string(static_cast<unsigned>(found->second[i]));
-      text += ',';
-    }
-    text += "0};\n";
-    c << text;
     std::string path;
     for (const char ch : payload.path) {   // a verified payload path is plain printable ASCII; quotes and backslashes are escaped all the same
       if (ch == '"' || ch == '\\') path += '\\';
       path += ch;
     }
-    rows << "\n  {\"" << path << "\", " << name << ", " << found->second.size() << "UL},";
+    rows << "\n  {\"" << path << "\", \"mod-assets/" << member_dir << "/" << path << "\", " << found->second.size() << "UL, \"" << segarecomp::sha256_hex(found->second) << "\"},";
     ++count;
   }
   return rows.str();
+}
+
+bool write_data_assets(const mod::Package &package, const fs::path &output, const std::string &member_dir) {
+  for (const auto &payload : package.manifest.payloads) {
+    if (payload.kind != "asset" || payload.asset_class != "data") continue;
+    const auto found = package.files.find(payload.path);
+    if (found == package.files.end() || payload.path.empty() || payload.path.front() == '/' || payload.path.find("..") != std::string::npos || payload.path.find('\\') != std::string::npos) return false;
+    std::error_code ec;
+    const fs::path at = output / "mod-assets" / member_dir / fs::path(payload.path);
+    fs::create_directories(at.parent_path(), ec);
+    std::ofstream out(at, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char *>(found->second.data()), static_cast<std::streamsize>(found->second.size()));
+    out.close();
+    if (ec || !out) return false;
+  }
+  return true;
+}
+
+bool stage_set_assets(const SetBuild &set, const fs::path &output) {
+  std::error_code ec;
+  fs::remove_all(output / "mod-assets", ec);   // rebuilt from the verified packages by every build (output_guard.cpp keeps inputs out of it)
+  if (ec) return false;
+  if (set.platform == "master-system") return true;
+  for (const SetRuntimeMember &r : set.runtime)
+    if (r.native && !write_data_assets(set.packages[r.index], output, "m" + std::to_string(r.index))) return false;
+  return true;
 }
 
 std::string set_artifact_source(const SetBuild &set) {
@@ -328,8 +343,8 @@ std::string set_artifact_source(const SetBuild &set) {
     }
     std::string assets = "0";
     std::size_t asset_count = 0;
-    if (!sms && r.native) {   // SEG-153-T085 (ADR 0355): a native member's own data assets
-      const std::string asset_rows = data_asset_rows(c, p, "asset_" + n, asset_count);
+    if (!sms && r.native) {   // SEG-153-T085 (ADR 0355): a native member's own data assets: descriptors only, the bytes are the installed files under mod-assets/m<n>/
+      const std::string asset_rows = data_asset_rows(p, "m" + n, asset_count);
       if (asset_count != 0) {
         c << "static const SegarecompModAssetRow assets_" << n << "[] = {" << asset_rows << "\n};\n";
         assets = "assets_" + n;
