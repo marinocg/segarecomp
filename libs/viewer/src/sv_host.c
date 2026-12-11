@@ -1006,6 +1006,25 @@ void sv_host_set_audio(SvHost *h, SDL_AudioStream *stream) {
 
 const SvSettings *sv_host_settings(const SvHost *h) { return &h->settings; }
 
+int sv_host_rumble(SvHost *h, int player, uint16_t low, uint16_t high, uint32_t duration_ms) {
+  SDL_Gamepad *pad;
+  int slot;
+  if (h == NULL || !h->settings.rumble || (player != 0 && player != 1)) return 0;
+  slot = sv_host_pad_assigned(h, player);
+  if (slot < 0) return 0;
+  pad = sv_diag_gamepad(h->diag, h->pads[slot].id);
+  return pad != NULL && SDL_RumbleGamepad(pad, low, high, duration_ms) ? 1 : 0;
+}
+
+void sv_host_rumble_stop(SvHost *h) {
+  int i;
+  if (h == NULL) return;
+  for (i = 0; i < h->pad_count; ++i) {
+    SDL_Gamepad *pad = sv_diag_gamepad(h->diag, h->pads[i].id);
+    if (pad != NULL) (void)SDL_RumbleGamepad(pad, 0, 0, 0);
+  }
+}
+
 void sv_host_widescreen_caps(const SvHost *h, SvWidescreenCaps *out) {
   if (out == NULL) return;
   memset(out, 0, sizeof *out); /* nothing reported == Unavailable */
@@ -1728,6 +1747,7 @@ static void run_menu(SvHost *h) {
   SDL_Event e;
   int stick_dir_x = 0, stick_dir_y = 0, iteration = 0;
   h->menu_open = 1;
+  sv_host_rumble_stop(h);   /* SEG-153-T085: a paused game never keeps a pad rumbling */
   sv_host_release_inputs(h);
   if (h->audio != NULL) { SDL_PauseAudioStreamDevice(h->audio); SDL_ClearAudioStream(h->audio); }
   sv_pages_open_main(h);

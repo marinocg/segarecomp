@@ -52,6 +52,9 @@ struct SetBuild {
 [[nodiscard]] bool stage_set_sources(SetBuild &set, const std::filesystem::path &dir);
 // The generated member table of the console's program (platforms/<console> declares the row type).
 [[nodiscard]] std::string set_artifact_source(const SetBuild &set);
+// SEG-153-T085 (ADR 0355): the C definitions of a package's declared `asset` payloads of class `data`, in manifest order: one static byte array per asset (named
+// <prefix>_<k>) written to `c`, and the row initializers `{"<path>", <array>, <size>UL},` returned (empty = the package declares none). `count` receives the number of rows.
+[[nodiscard]] std::string data_asset_rows(std::ostream &c, const segarecomp::mod::Package &package, const std::string &prefix, std::size_t &count);
 // `,"mod_set":{...}` for status.json.
 [[nodiscard]] std::string set_status_json(const SetBuild &set);
 

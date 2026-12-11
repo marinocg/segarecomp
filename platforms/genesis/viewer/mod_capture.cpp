@@ -77,6 +77,11 @@ struct segarecomp_mod_audio_row { const char *mapping; const char *name; unsigne
 extern const unsigned long segarecomp_mod_audio_count;
 extern const segarecomp_mod_audio_row segarecomp_mod_audio[];
 #endif
+#if defined(SEGARECOMP_MOD_ASSETS) && !defined(SEGARECOMP_MOD_SET)
+// SEG-153-T085 (ADR 0355): the package's declared data assets. Only a program built from a package that declares one defines and compiles these.
+extern const unsigned long segarecomp_mod_asset_count;
+extern const SegarecompModAssetRow segarecomp_mod_assets[];
+#endif
 #ifdef SEGARECOMP_MOD_HOOKS
 #ifndef SEGARECOMP_MOD_SET
 // SEG-138-T012 (ADR 0308): the function hooks of the built program: the artifact's bindings (generated site id, the hook id the provider is called with), the hook phases it registers, and the generated site table.
@@ -103,6 +108,7 @@ struct Member {
   GenesisModRange ranges[GENESIS_MOD_RANGES_MAX]{};
   GenesisModHookBinding bindings[GENESIS_MOD_HOOKS_MAX]{};   // SEG-138-T012: must outlive the scheduler
   GenesisModHookScope scopes[GENESIS_MOD_HOOKS_MAX]{};
+  std::vector<GenesisModAsset> assets;   // SEG-153-T085: must outlive the scheduler (not copied at attach)
   bool native() const { return row.native_entry != nullptr; }
 };
 
@@ -175,6 +181,14 @@ std::string json_escaped(const std::string &text) {
     out += (static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) > 0x7E) ? '?' : c;
   }
   return out;
+}
+
+// SEG-153-T085 (ADR 0355): where committed rumble requests go. The played program registers the SDL host; a headless program has none (requests are counted, never acted on).
+void (*g_rumble_target)(void *ctx, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms) = nullptr;
+void *g_rumble_target_ctx = nullptr;
+
+void rumble_sink(void *, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms) {
+  if (g_rumble_target != nullptr) g_rumble_target(g_rumble_target_ctx, port, low, high, duration_ms);
 }
 
 void log_sink(void *, const char *line, std::uint32_t length) {
@@ -466,6 +480,10 @@ std::vector<SegarecompModMemberRow> artifact_rows() {
   row.optional[0] = segarecomp_mod_caps_optional[0]; row.optional[1] = segarecomp_mod_caps_optional[1];
   row.native_entry = segarecomp_mod_provider;
   row.rom_data = segarecomp_mod_rom_data;
+#ifdef SEGARECOMP_MOD_ASSETS
+  row.asset_count = segarecomp_mod_asset_count;
+  row.assets = segarecomp_mod_assets;
+#endif
 #else
   row.id = segarecomp_luau_mod_id; row.identity = segarecomp_luau_identity; row.capabilities = segarecomp_luau_capabilities;
   row.luau_artifact = segarecomp_luau_artifact; row.luau_artifact_size = segarecomp_luau_artifact_size; row.luau_bytecode_digest = segarecomp_luau_bytecode_digest;
@@ -586,6 +604,12 @@ bool configure(Member &m, bool lead, GenesisModConfig &c) {
 #endif
   c.state_schema = static_cast<std::uint32_t>(m.row.state_schema);
   c.log_sink = log_sink;
+  c.rumble_sink = rumble_sink;
+  m.assets.clear();
+  for (unsigned long i = 0; i < m.row.asset_count && m.row.assets != nullptr; ++i)
+    m.assets.push_back(GenesisModAsset{m.row.assets[i].path, m.row.assets[i].data, static_cast<std::uint32_t>(m.row.assets[i].size)});
+  c.assets = m.assets.empty() ? nullptr : m.assets.data();
+  c.asset_count = static_cast<std::uint32_t>(m.row.asset_count);   // a count above the bound is refused by the scheduler (E_ASSET_TABLE), never truncated
   hex_bytes(m.row.identity, c.identity_sha256);
   return true;
 }
@@ -598,6 +622,12 @@ bool draws(const SegarecompModMemberRow &row) {
 }  // namespace
 
 extern "C" {
+
+// SEG-153-T085 (ADR 0355): the played program routes committed rumble requests (port 1/2, strengths, duration) to its host; NULL detaches.
+void segarecomp_mod_set_rumble_target(void (*target)(void *ctx, std::uint32_t port, std::uint32_t low, std::uint32_t high, std::uint32_t duration_ms), void *ctx) {
+  g_rumble_target = target;
+  g_rumble_target_ctx = ctx;
+}
 
 // 0 = the mods are attached; nonzero = refused (the program must not run a half-configured mod: the caller exits).
 int segarecomp_capture_mod_begin(GenesisRuntime *runtime) {
@@ -881,9 +911,9 @@ std::string member_summary(const Member &m, bool lead) {
   nondeterministic = m.luau && m.luau->nondeterministic();
 #endif
   char text[1024];
-  std::snprintf(text, sizeof text, "\"mod\":\"%s\",\"faulted\":%s,\"fault\":\"%s\",\"callbacks\":%llu,\"committed_writes\":%llu,\"write_digest\":\"%s\",\"overlay_ops\":%llu,\"overlay_sha256\":\"%s\",\"nondeterministic\":%s",
+  std::snprintf(text, sizeof text, "\"mod\":\"%s\",\"faulted\":%s,\"fault\":\"%s\",\"callbacks\":%llu,\"committed_writes\":%llu,\"write_digest\":\"%s\",\"overlay_ops\":%llu,\"overlay_sha256\":\"%s\",\"nondeterministic\":%s,\"rumble_requests\":%llu",
                 m.row.id, s.fault.faulted != 0U ? "true" : "false", s.fault.faulted != 0U ? json_escaped(s.fault.text).c_str() : "", static_cast<unsigned long long>(s.callbacks_run),
-                static_cast<unsigned long long>(s.write_total), hex(digest, 32).c_str(), static_cast<unsigned long long>(op_count), overlay_hex.c_str(), nondeterministic ? "true" : "false");
+                static_cast<unsigned long long>(s.write_total), hex(digest, 32).c_str(), static_cast<unsigned long long>(op_count), overlay_hex.c_str(), nondeterministic ? "true" : "false", static_cast<unsigned long long>(s.rumble_requests));
   return text;
 }
 // SEG-138-T012: the hook counters (callbacks delivered by phase, and the loud non-altering skips: abandoned, unproven caller, frame stack full); only a hooked mod reports them

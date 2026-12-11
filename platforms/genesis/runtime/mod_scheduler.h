@@ -59,6 +59,16 @@ typedef struct GenesisModRange {
 } GenesisModRange;
 
 typedef void (*GenesisModLogSink)(void *ctx, const char *line, uint32_t length);
+/* SEG-153-T085 (ADR 0355): a committed rumble request of the mod (port 1 or 2; strengths 0..65535; duration_ms 0..2000, 0 = stop). Presentation-only: the adapter drives the player's gamepad or ignores it. */
+typedef void (*GenesisModRumbleSink)(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
+/* SEG-153-T085 (ADR 0355): one declared `data` asset of the package, embedded in the program: its payload path and its bytes (read-only, alive for the session). */
+typedef struct GenesisModAsset {
+  const char *path;
+  const uint8_t *data;
+  uint32_t size;
+} GenesisModAsset;
+#define GENESIS_MOD_ASSETS_MAX 128U   /* the schema's asset count limit */
+#define GENESIS_MOD_RUMBLE_MS_MAX 2000U
 
 /* A hook site the mod implements: the generated site `id` (GenesisHookSiteInfo::id) and the `hook_id` the provider's `hook` entry is called with. A site no binding names is not this mod's. */
 typedef struct GenesisModHookBinding {
@@ -98,6 +108,10 @@ typedef struct GenesisModConfig {
   const SegaGenesisVdpHelpers *vdp_helpers; /* SEG-152-T004 (ADR 0320 decision 5): the host's pure VDP helpers (the ABI 1 GenesisCompatHost functions); published as SegaGenesisFeatures::vdp only when frame.vdp is granted; NULL = none */
   const GenesisModAudioEntry *audio; /* SEG-145-T008: the declared audio mappings (copied at attach); NULL/0 = no verified audio interface */
   uint32_t audio_count;
+  const GenesisModAsset *assets; /* SEG-153-T085: the package's declared data assets (the array and the bytes must outlive the session; not copied); NULL/0 = none (SegaGenesisFeatures::asset is then NULL) */
+  uint32_t asset_count;
+  GenesisModRumbleSink rumble_sink; /* SEG-153-T085: committed rumble requests; NULL = discarded (headless programs) */
+  void *rumble_ctx;
 } GenesisModConfig;
 
 /* ADR 0320 (SEG-152-T003): the producer's data of one produced frame, handed to an exact-frame provider (one that REQUIRES frame.vdp). Every pointer is read during the call only and is COPIED into scheduler-owned buffers
@@ -164,6 +178,8 @@ typedef struct GenesisModScheduler {
   uint32_t phase;
   uint64_t frame;
   uint8_t staged_pad[2], staged_pad_set[2];
+  uint32_t staged_rumble[2][3]; uint8_t staged_rumble_set[2]; /* SEG-153-T085: the latest rumble request per port of the callback in flight (low, high, duration_ms) */
+  uint64_t rumble_requests; /* committed rumble requests (diagnostics) */
   GenesisModStagedWrite staged[GENESIS_MOD_WRITE_OPS_MAX];
   uint32_t staged_count, staged_bytes;
   uint32_t rom_reads, rom_read_bytes; /* ROM read budget of the callback in flight */

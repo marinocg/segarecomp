@@ -190,6 +190,7 @@ struct Options {
   bool sms_mod = false;              // SEG-147-T004 (ADR 0325): a Master System program with a scheduled mod (Luau or native)
   bool sms_mod_native = false;
   std::string sms_mod_status;        // its status.json member
+  bool mod_assets = false;           // SEG-153-T085: the native artifact declares data asset rows (the scheduled-mod seam is compiled with SEGARECOMP_MOD_ASSETS)
   bool mod_audio = false;            // SEG-145-T008: the artifact declares audio mapping rows (the scheduled-mod seam is compiled with SEGARECOMP_MOD_AUDIO)
   // SEG-125 (ADR 0273): write a versioned build performance report here (empty = profiling off: no collector is enabled and nothing changes).
   fs::path performance_report;
@@ -1240,7 +1241,7 @@ bool write_luau_artifact(Options &options, const std::vector<std::uint8_t> &stor
 
 // SEG-138-T011 (ADR 0305): `native_artifact.c`, the constants the native scheduled-mod seam needs (the Luau artifact's counterpart without scripts): identity, capabilities (names and the required/optional bitsets by catalogue id),
 // state schema and the declared ranges of the exact source revision.
-bool write_native_artifact(Options &options, const segarecomp::mod::Manifest &manifest, const std::vector<std::string> &granted, const std::vector<segarecomp::mod::MemoryRange> &ranges,
+bool write_native_artifact(Options &options, const segarecomp::mod::Package &package, const segarecomp::mod::Manifest &manifest, const std::vector<std::string> &granted, const std::vector<segarecomp::mod::MemoryRange> &ranges,
                            const std::vector<std::uint8_t> &effective_image) {
   std::error_code ec;
   fs::create_directories(options.native_mod_dir, ec);
@@ -1278,6 +1279,14 @@ bool write_native_artifact(Options &options, const segarecomp::mod::Manifest &ma
   for (const auto &binding : options.hook_bindings) c << "\n  {\"" << binding.first << "\", " << binding.second << "UL},";
   c << "\n  {0, 0}};\n";
   write_audio_rows(options, c, manifest, granted);
+  {   // SEG-153-T085 (ADR 0355): the package's declared data assets, served by SegaGenesisFeatures::asset
+    std::size_t count = 0;
+    const std::string rows = segarecomp_cli::data_asset_rows(c, package, "segarecomp_mod_asset", count);
+    options.mod_assets = count != 0;
+    if (count != 0)
+      c << "struct segarecomp_mod_asset_row { const char *path; const unsigned char *data; unsigned long size; };\nconst unsigned long segarecomp_mod_asset_count = " << count
+        << "UL;\nconst struct segarecomp_mod_asset_row segarecomp_mod_assets[] = {" << rows << "\n  {0, 0, 0}};\n";
+  }
   options.luau_artifact_source = options.native_mod_dir / "native_artifact.c";
   std::ofstream out(options.luau_artifact_source, std::ios::binary | std::ios::trunc);
   out << c.str();
@@ -1418,7 +1427,7 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
       if (build.play) continue;   // the viewer foundation already links them
       add(final_only, build.root / "libs" / "viewer" / "src" / name, std::string("sv-") + name, {"-I", (build.root / "libs" / "viewer" / "src").string()});
     }
-    add(final_only, build.viewer / "mod_capture.cpp", "mod-native-host", [&] { auto f = flags; f.insert(f.end(), {"-DSEGARECOMP_MOD_NATIVE=1", "-I", build.runtime.string(), "-I", build.viewer.string()}); if (!extra_define.empty()) f.push_back(extra_define); if (!options.hook_plan_file.empty()) f.push_back("-DSEGARECOMP_MOD_HOOKS=1"); if (options.mod_audio) f.push_back("-DSEGARECOMP_MOD_AUDIO=1"); return f; }(), true);
+    add(final_only, build.viewer / "mod_capture.cpp", "mod-native-host", [&] { auto f = flags; f.insert(f.end(), {"-DSEGARECOMP_MOD_NATIVE=1", "-I", build.runtime.string(), "-I", build.viewer.string()}); if (!extra_define.empty()) f.push_back(extra_define); if (!options.hook_plan_file.empty()) f.push_back("-DSEGARECOMP_MOD_HOOKS=1"); if (options.mod_audio) f.push_back("-DSEGARECOMP_MOD_AUDIO=1"); if (options.mod_assets) f.push_back("-DSEGARECOMP_MOD_ASSETS=1"); return f; }(), true);
     add(final_only, build.runtime / "mod_scheduler.c", "mod-scheduler", {"-I", (options.runtime_dir / "sdk").string(), "-I", (build.root / "platforms" / "sdk").string()});
     if (!build.play) add(final_only, build.runtime / "genesis_snapshot.c", "genesis-snapshot", {"-DSEGARECOMP_GENESIS_SOUND"});
     add(final_only, options.luau_artifact_source, "mod-native-artifact");
@@ -1486,7 +1495,7 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
       const std::vector<std::string> flags = add_luau_runtime();
       add(final_only, build.root / "libs" / "luau_host" / "src" / "luau_phase_provider.cpp", "luau-phase-provider", flags, true);
       add(final_only, build.root / "libs" / "media" / "src" / "mod_adapter.cpp", "luau-mod-adapter", flags, true);
-      add(final_only, build.viewer / "mod_capture.cpp", "mod-viewer", [&] { auto f = flags; f.insert(f.end(), {"-DSEGARECOMP_MOD_VIEWER=1", "-I", build.runtime.string(), "-I", build.viewer.string(), "-I", (options.runtime_dir / "sdk").string()}); if (options.mod_audio) f.push_back("-DSEGARECOMP_MOD_AUDIO=1"); return f; }(), true);
+      add(final_only, build.viewer / "mod_capture.cpp", "mod-viewer", [&] { auto f = flags; f.insert(f.end(), {"-DSEGARECOMP_MOD_VIEWER=1", "-I", build.runtime.string(), "-I", build.viewer.string(), "-I", (options.runtime_dir / "sdk").string()}); if (options.mod_audio) f.push_back("-DSEGARECOMP_MOD_AUDIO=1"); if (options.mod_assets) f.push_back("-DSEGARECOMP_MOD_ASSETS=1"); return f; }(), true);
       add(final_only, build.runtime / "mod_scheduler.c", "mod-scheduler", {"-I", (options.runtime_dir / "sdk").string(), "-I", (build.root / "platforms" / "sdk").string()});
       add(final_only, options.luau_artifact_source, "luau-artifact");
       add(final_only, build.viewer / "viewer_main_hook.c", "viewer-main-hook", seam_flags({"-DSEGARECOMP_GENESIS_SOUND", "-DSEGARECOMP_NATIVE_PROVIDER_CAPS=" + std::string(options.native_scenery ? (options.native_frame_state ? "13U" : "12U") : (options.native_frame_state ? "9U" : "8U")), "-DSEGARECOMP_MOD_VIEWER=1", "-I", (options.runtime_dir / "sdk").string(), "-I", (build.root / "platforms" / "sdk").string()}));
@@ -1530,7 +1539,7 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
       add(final_only, build.root / "libs" / "media" / "src" / "mod_adapter.cpp", "luau-mod-adapter", flags, true);   // the capability catalogue the phase adapter consults
       for (const char *name : {"sv_font.c", "sv_font_data.c"})   // the overlay text font (the rasterizer's only viewer dependency)
         add(final_only, build.root / "libs" / "viewer" / "src" / name, std::string("sv-") + name, {"-I", (build.root / "libs" / "viewer" / "src").string()});
-      add(final_only, build.viewer / "mod_capture.cpp", "mod-capture", [&] { auto f = flags; f.insert(f.end(), {"-I", build.runtime.string(), "-I", build.viewer.string()}); if (options.mod_audio) f.push_back("-DSEGARECOMP_MOD_AUDIO=1"); return f; }(), true);
+      add(final_only, build.viewer / "mod_capture.cpp", "mod-capture", [&] { auto f = flags; f.insert(f.end(), {"-I", build.runtime.string(), "-I", build.viewer.string()}); if (options.mod_audio) f.push_back("-DSEGARECOMP_MOD_AUDIO=1"); if (options.mod_assets) f.push_back("-DSEGARECOMP_MOD_ASSETS=1"); return f; }(), true);
       add(final_only, build.runtime / "mod_scheduler.c", "mod-scheduler", {"-I", (options.runtime_dir / "sdk").string(), "-I", (build.root / "platforms" / "sdk").string()});
       add(final_only, build.runtime / "genesis_snapshot.c", "genesis-snapshot", {"-DSEGARECOMP_GENESIS_SOUND"});
       add(final_only, options.luau_artifact_source, "luau-artifact");
@@ -2287,7 +2296,7 @@ int run_build(Options options) {
         if (stage_ec || !staged) return fail(options, log, original_sha, "analyze", 1, "The native sources could not be staged.", "NATIVE_ARTIFACT_WRITE");
         options.native_mod_units.emplace_back(at, segarecomp::sha256_hex(found->second));
       }
-      if (!write_native_artifact(options, package.manifest, granted_caps, ranges, effective.image)) return fail(options, log, original_sha, "analyze", 1, "The native artifact could not be written.", "NATIVE_ARTIFACT_WRITE");
+      if (!write_native_artifact(options, package, package.manifest, granted_caps, ranges, effective.image)) return fail(options, log, original_sha, "analyze", 1, "The native artifact could not be written.", "NATIVE_ARTIFACT_WRITE");
       const fs::path input = options.output / "input";
       std::error_code input_ec;
       fs::create_directories(input, input_ec);

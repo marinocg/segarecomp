@@ -27,7 +27,7 @@ void genesis_mod_scheduler_supported(uint64_t out[2]) {
   out[0] = cap_bit(SEGA_MOD_CAP_HOST_LOG) | cap_bit(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap_bit(SEGA_MOD_CAP_MEMORY_READ) | cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) |
            cap_bit(SEGA_MOD_CAP_INPUT_INTERCEPT) | cap_bit(SEGA_MOD_CAP_HOOK_FUNCTION) | cap_bit(SEGA_MOD_CAP_STATE_MOD) |
            cap_bit(SEGA_MOD_CAP_AUDIO_COMMAND_SEND) | cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ) |
-           cap_bit(SEGA_MOD_CAP_SCENERY_WORDS) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_FRAME_VDP); /* frame.vdp (ADR 0320): REQUIRED-only, it selects the exact-frame callback; scenery.words (SEG-140-T011) is output of the same kind: */ /* presentation output of `render`: collected by the provider adapter and presented by the host, not a scheduler service */
+           cap_bit(SEGA_MOD_CAP_SCENERY_WORDS) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_FRAME_VDP) | cap_bit(SEGA_MOD_CAP_OUTPUT_RUMBLE);   /* output.rumble: SEG-153-T085 (ADR 0355) */ /* frame.vdp (ADR 0320): REQUIRED-only, it selects the exact-frame callback; scenery.words (SEG-140-T011) is output of the same kind: */ /* presentation output of `render`: collected by the provider adapter and presented by the host, not a scheduler service */
   out[1] = 0;
 }
 
@@ -341,6 +341,33 @@ static const char *attach_audio(GenesisModScheduler *s, const GenesisModConfig *
   return NULL;
 }
 
+/* SEG-153-T085 (ADR 0355): the package's own data assets, by payload path. A failed lookup is a status, never a fault. */
+static int service_asset(const char *path, const uint8_t **data, uint32_t *size) {
+  const GenesisModScheduler *s = g_current;
+  uint32_t i;
+  if (s == NULL || path == NULL || data == NULL || size == NULL) return SEGA_MOD_E_RANGE;
+  for (i = 0; i < s->config.asset_count; ++i)
+    if (s->config.assets[i].path != NULL && strcmp(s->config.assets[i].path, path) == 0) {
+      *data = s->config.assets[i].data;
+      *size = s->config.assets[i].size;
+      return SEGA_MOD_OK;
+    }
+  return SEGA_MOD_E_RANGE;
+}
+
+/* SEG-153-T085 (ADR 0355): output.rumble. Staged per port (the latest request of the callback wins) and committed with the callback. */
+static int service_rumble(uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms) {
+  GenesisModScheduler *s = g_current;
+  if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (!granted(s, SEGA_MOD_CAP_OUTPUT_RUMBLE)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if ((port != 1U && port != 2U) || low > 65535U || high > 65535U || duration_ms > GENESIS_MOD_RUMBLE_MS_MAX) return violation(s, SEGA_MOD_E_RANGE);
+  s->staged_rumble[port - 1U][0] = low;
+  s->staged_rumble[port - 1U][1] = high;
+  s->staged_rumble[port - 1U][2] = duration_ms;
+  s->staged_rumble_set[port - 1U] = 1U;
+  return SEGA_MOD_OK;
+}
+
 static void service_log(const char *ascii, uint32_t length) {
   GenesisModScheduler *s = g_current;
   uint32_t i;
@@ -378,6 +405,7 @@ static void begin_callback(GenesisModScheduler *s, uint32_t phase, uint64_t fram
   s->staged_reg_set = 0U;
   if ((HOOK_PHASES & PHASE_BIT(phase)) == 0U) s->hook_site = NULL;
   s->staged_pad_set[0] = s->staged_pad_set[1] = 0U;
+  s->staged_rumble_set[0] = s->staged_rumble_set[1] = 0U;
   s->fault_status = SEGA_MOD_OK;
   s->external_cause = NULL;
   s->in_callback = 1U;
@@ -459,6 +487,11 @@ static void finish_callback(GenesisModScheduler *s, int provider_failed) {
   for (i = 0; i < 2U; ++i)
     if (s->staged_pad_set[i]) s->final_pad[i] = s->staged_pad[i];
   for (i = 0; i < s->staged_log_count; ++i) emit(s, s->staged_log[i], (uint32_t)strlen(s->staged_log[i]));
+  for (i = 0; i < 2U; ++i)
+    if (s->staged_rumble_set[i]) {
+      ++s->rumble_requests;
+      if (s->config.rumble_sink != NULL) s->config.rumble_sink(s->config.rumble_ctx, i + 1U, s->staged_rumble[i][0], s->staged_rumble[i][1], s->staged_rumble[i][2]);
+    }
 }
 
 static void run_phase(GenesisModScheduler *s, uint32_t phase, uint64_t frame) {
@@ -806,6 +839,12 @@ int genesis_mod_scheduler_attach(GenesisModScheduler *s, GenesisRuntime *rt, con
   s->audio_api.stop_music = service_audio_stop;
   s->audio_api.read_event = service_audio_event;
   s->features.audio = granted(s, SEGA_MOD_CAP_AUDIO_COMMAND_SEND) || granted(s, SEGA_MOD_CAP_AUDIO_EVENT_READ) ? &s->audio_api : NULL;
+  if (config->asset_count > GENESIS_MOD_ASSETS_MAX || (config->asset_count != 0U && config->assets == NULL)) {
+    *rejection = "E_ASSET_TABLE";
+    return 1;
+  }
+  s->features.asset = config->asset_count != 0U ? service_asset : NULL;   /* SEG-153-T085 (ADR 0355) */
+  s->features.rumble = granted(s, SEGA_MOD_CAP_OUTPUT_RUMBLE) ? service_rumble : NULL;
   s->host.platform_features = &s->features;
   s->host.platform_features_size = (uint32_t)sizeof(SegaGenesisFeatures);
   s->host.log = service_log;

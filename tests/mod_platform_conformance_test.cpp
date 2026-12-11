@@ -69,7 +69,7 @@ std::vector<Row> make_rows() {
     r.declared_capabilities = {
         {"host.log", "experimental"}, {"frame.work_ram", "supported-with-limitations"}, {"frame.vdp", "supported-with-limitations"}, {"scenery.words", "supported-with-limitations"},
         {"overlay.rgba", "supported-with-limitations"}, {"memory.read.m68k.work_ram", "experimental"}, {"memory.read.m68k.rom", "experimental"}, {"memory.write.m68k.work_ram", "experimental"}, {"input.read", "experimental"},
-        {"input.intercept", "experimental"}, {"hook.function", "experimental"}, {"state.mod", "experimental"}, {"audio.event.read", "experimental"}, {"audio.command.send", "experimental"}};
+        {"input.intercept", "experimental"}, {"hook.function", "experimental"}, {"state.mod", "experimental"}, {"audio.event.read", "experimental"}, {"audio.command.send", "experimental"}, {"output.rumble", "experimental"}};
     rows.push_back(r);
   }
   {   // Master System (SEG-147-T004/T005/T006, ADR 0325): lifecycle, typed access, input, mod state and (SEG-145-T013) the audio-command mapping pass on its own scheduler.

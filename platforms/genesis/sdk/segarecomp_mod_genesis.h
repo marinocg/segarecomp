@@ -172,6 +172,20 @@ typedef struct SegaGenesisFeatures {
 #else
   const SegaModAudioApi *audio;
 #endif
+  /* Appended by SEG-153-T085 (ABI minor 7, ADR 0355; declare abi.minor = 7 and required_minor = 7, and read them only when `size` covers them). */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 7)
+  const void *e_abi_minor_7_required_asset;
+  const void *e_abi_minor_7_required_rumble;
+#else
+  /* The package's OWN declared `asset` payloads of class `data` (opaque blobs: art, tables), embedded in the program at build time. Writes the bytes and size of the asset whose payload path is `path`
+   * (for example "assets/art.bin") and returns SEGA_MOD_OK, or SEGA_MOD_E_RANGE for an unknown path or NULL arguments (not a fault: a lookup may fail). The bytes are read-only, stay valid for the
+   * whole session and are the declared, digest-checked payload exactly. Any phase, no capability (the package reads only its own data). NULL when the package declares no data asset. */
+  int (*asset)(const char *path, const uint8_t **data, uint32_t *size);
+  /* output.rumble: requests a rumble of the gamepad of `port` (1 or 2): `low` / `high` are the low- and high-frequency motor strengths (0..65535), `duration_ms` 0..2000 (0 stops). Staged and
+   * committed with the callback (the latest request per port wins); the host drives the player's gamepad only when the player enabled rumble and the pad supports it, and never feeds anything back:
+   * it is presentation-only output, not guest state, not saved, and a request is not an error when nothing rumbles. Out-of-range arguments are a range fault. NULL unless output.rumble was granted. */
+  int (*rumble)(uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
+#endif
 } SegaGenesisFeatures;
 
 #endif /* SEGARECOMP_MOD_GENESIS_H */

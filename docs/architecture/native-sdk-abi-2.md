@@ -82,6 +82,15 @@ append-only, mirroring [adapter](mod-platform-adapters.md) space names.
 
 `view_margin(&margin)` and `view_left(left_px, margin_px)` (ADR [0315](../decisions/0315-asymmetric-widescreen-viewport.md); the third and fourth reserved slots; render phase only; they need the render table, i.e. either grant) are the asymmetric-viewport seam. `view_margin` writes the per-side margin (source pixels) of the host's most recent extension that is presented: 0 in Original (a verified-HUD package makes the producer run there, but nothing of it is shown), at 4:3, after a failed production and before the first one; it is read from the runtime's own per-frame publication, never cached. `view_left` declares, for the frame the callback describes, that `left_px` of the planned `2 * margin_px` extra columns lie left of the picture and the rest right of it (0 = picture at the left edge of the view, `margin_px` = centred); `margin_px` is the margin the placement and the scenery windows built for it were computed for. The provider supplies a placement, never dimensions: the host validates it against the plan the frame is produced with, serves it only for the frame it was declared for (the same N + 2 epoch as a scenery window; restore, rewind, load and a skipped callback discard it) and only if `margin_px` is the margin that frame is produced with; when it is not, the placement AND the scenery windows of that callback are both withheld (the scenery is the generic extension; HUD and sprite contributions are independent of the view and stay), and the centred layout is presented. A `left_px` above 1344 or a `margin_px` above 672 is a range fault of the callback. A provider that wants its scenery to cover the placed view sizes its windows from `left_px` and the margin it learnt.
 
+### 3.1a Data assets and rumble (minor 7, SEG-153-T085, [ADR 0355](../decisions/0355-native-mod-data-assets-and-gamepad-rumble.md))
+
+`SegaGenesisFeatures::asset(path, &data, &size)` serves the package's own declared `asset` payloads of class `data` by payload path: the verified bytes,
+embedded in the program at build time, read-only for the session; any phase including `init`, no capability; an unknown path is `SEGA_MOD_E_RANGE`, not a
+fault; NULL when the package declares no data asset. `SegaGenesisFeatures::rumble(port, low, high, duration_ms)` (`output.rumble`) requests gamepad
+rumble: port 1 or 2, strengths 0..65535, 0..2000 ms (0 stops); staged per port (the latest request of a callback wins), committed with a callback that did
+not fault, out-of-range arguments are a range fault. The played program drives the player's pad only while the viewer's Rumble setting is on; the request
+never enters guest state, the write witness or a saved state. Both entries need `abi.minor = 7`.
+
 ### 3.2 Declared ROM ranges (SEG-152-T018, ADR 0321)
 
 `memory.read.m68k.rom` (capability id 7, the existing memory-read id; no header, struct, enum or minor change) lets a native provider read bytes of the machine's EFFECTIVE cartridge image through `host->read(SEGA_GEN_SPACE_M68K_ROM, offset, width, &value)`.
@@ -114,6 +123,7 @@ Legality by phase uses the phase names of [mod-execution-phases.md](mod-executio
 | 14 | `audio.command.send` | `frame-begin`, `post-input`, `hook-entry`, `hook-exit`, `frame-end` | W (declared command mailbox in work RAM, a declared mapping) | changes guest behavior | per audio contract | `sega.audio.play_sfx` / `.play_music` / `.stop_music` |
 | 15 | `audio.host.play` | reserved | O | reserved | unsupported until SEG-145-T009 GO | none |
 | 16 | `present.transform` | `render` | O (palette mapping and picture offset of the presented frame only) | none | S (minor 5, [ADR 0325](../decisions/0325-master-system-mod-lifecycle-state-presentation-and-psg-sound-mods.md)) | `sega.present.color` / `.scroll` |
+| 17 | `output.rumble` | any callback phase | O (gamepad rumble requests, presentation only; minor 7, [ADR 0355](../decisions/0355-native-mod-data-assets-and-gamepad-rumble.md)) | none | G | none |
 
 A platform that does not support a capability fails closed ([schema 3](segapatch-schema-3.md) section 6); a capability may be supported at different [support levels](mod-platform-adapters.md) per platform.
 
