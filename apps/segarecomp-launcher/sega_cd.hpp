@@ -67,6 +67,10 @@ enum class Refusal {
   disc_file_size_mismatch,
   disc_file_changed,       // SHA-256 differs
   unsupported_build,       // this installation cannot build Sega CD games (its Sega CD runtime sources are missing)
+  // SEG-148-T016 (ADR 0359): the selected mod itself. None of these ever falls back to the original game.
+  mod_package_missing,     // the installed package file is gone
+  mod_package_changed,     // the stored package is no longer the package that was installed and approved
+  mod_not_approved,        // it carries native code this user has not approved
 };
 [[nodiscard]] const char *code(Refusal r);
 [[nodiscard]] std::string message(Refusal r, const std::string &detail = {});
@@ -136,6 +140,9 @@ struct EntryRecord {
   bool file_first = false;
   std::string program_built_mode;
   std::string program_file_first_inventory;
+  // SEG-148-T016: the canonical disc identity (segarecomp.disc.v1) of the CUE's layout and every track file, measured from the opened disc ("" = not measured yet). Only a key for matching mod
+  // packages and catalog entries: installing a mod opens and hashes the disc again. Written only when set.
+  std::string disc_identity;
 };
 // The selected mode as a stable code ("compatibility" | "file_first" | "optimized"), and its setter (an unknown code selects Compatibility). A record that
 // somehow holds both flags (hand-edited) reads as Optimized, the choice that existed first.
@@ -270,6 +277,7 @@ struct DiscInspection {
   std::string cue_sha256;
   std::string title;                  // from the CUE file name
   std::string region;                 // as the disc's own header declares it ("" when unknown)
+  std::string disc_identity;          // ready: the canonical disc identity (segarecomp.disc.v1)
 };
 [[nodiscard]] DiscInspection inspect_disc(const std::filesystem::path &cue, const std::atomic<bool> *cancel = nullptr);
 

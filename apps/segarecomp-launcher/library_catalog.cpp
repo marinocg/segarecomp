@@ -39,6 +39,31 @@ std::string clamp_text(std::string text, std::size_t max) {
   return text;
 }
 
+// The measured disc files and the program of a Sega CD record (Vanilla's or, SEG-148-T016, a mod's own).
+void scd_program_to_json(json::Value &o, const scd::EntryRecord &r) {
+  json::Value files = json::Value::make_array();
+  for (const auto &f : r.disc_files) {
+    json::Value file = json::Value::make_object();
+    file.set("name", json::Value::make_string(f.name));
+    file.set("size", json::Value::make_int(static_cast<long long>(f.size)));
+    file.set("sha256", json::Value::make_string(f.sha256));
+    files.push(std::move(file));
+  }
+  o.set("disc_files", std::move(files));
+  o.set("disc_verified", json::Value::make_bool(r.disc_verified));
+  json::Value program = json::Value::make_object();
+  program.set("path", json::Value::make_string(r.program.path));
+  program.set("size", json::Value::make_int(static_cast<long long>(r.program.size)));
+  program.set("mtime", json::Value::make_int(r.program.mtime));
+  program.set("sha256", json::Value::make_string(r.program.sha256));
+  program.set("program_identity", json::Value::make_string(r.program.program_identity));
+  program.set("disc_identity", json::Value::make_string(r.program.disc_identity));
+  program.set("runtime_abi", json::Value::make_int(r.program.runtime_abi));
+  program.set("viewer", json::Value::make_bool(r.program.viewer));
+  program.set("verified_at", json::Value::make_int(r.program.verified_at));
+  o.set("program", std::move(program));
+}
+
 json::Value to_json(const LibraryEntry &e) {
   json::Value v = json::Value::make_object();
   v.set("platform", json::Value::make_string(e.platform_id));
@@ -104,6 +129,22 @@ json::Value to_json(const LibraryEntry &e) {
       if (!p.side_style.empty()) o.set("side_style", json::Value::make_string(p.side_style));
       o.set("installed_at", json::Value::make_int(p.installed_at));
       o.set("build_key", json::Value::make_string(p.build_key));
+      if (e.platform_id == "sega-cd") {   // SEG-148-T016 (schema 4)
+        const scd::EntryRecord &r = p.sega_cd;
+        json::Value scd_o = json::Value::make_object();
+        scd_o.set("edits_disc", json::Value::make_bool(p.edits_disc));
+        if (!r.cue_path.empty()) {
+          scd_o.set("cue_path", json::Value::make_string(r.cue_path));
+          scd_o.set("cue_size", json::Value::make_int(static_cast<long long>(r.cue_size)));
+          scd_o.set("cue_sha256", json::Value::make_string(r.cue_sha256));
+        }
+        scd_program_to_json(scd_o, r);
+        scd_o.set("last_stop", json::Value::make_string(r.last_stop));
+        if (r.program_experimental) scd_o.set("program_experimental", json::Value::make_bool(true));
+        if (!r.program_built_mode.empty()) scd_o.set("program_built_mode", json::Value::make_string(r.program_built_mode));
+        if (!r.program_file_first_inventory.empty()) scd_o.set("program_file_first_inventory", json::Value::make_string(r.program_file_first_inventory));
+        o.set("sega_cd", std::move(scd_o));
+      }
       list.push(std::move(o));
     }
     v.set("patches", std::move(list));
@@ -119,39 +160,55 @@ json::Value to_json(const LibraryEntry &e) {
     o.set("cue_path", json::Value::make_string(r.cue_path));
     o.set("cue_size", json::Value::make_int(static_cast<long long>(r.cue_size)));
     o.set("cue_sha256", json::Value::make_string(r.cue_sha256));
-    json::Value files = json::Value::make_array();
-    for (const auto &f : r.disc_files) {
-      json::Value file = json::Value::make_object();
-      file.set("name", json::Value::make_string(f.name));
-      file.set("size", json::Value::make_int(static_cast<long long>(f.size)));
-      file.set("sha256", json::Value::make_string(f.sha256));
-      files.push(std::move(file));
-    }
-    o.set("disc_files", std::move(files));
-    o.set("disc_verified", json::Value::make_bool(r.disc_verified));
-    json::Value program = json::Value::make_object();
-    program.set("path", json::Value::make_string(r.program.path));
-    program.set("size", json::Value::make_int(static_cast<long long>(r.program.size)));
-    program.set("mtime", json::Value::make_int(r.program.mtime));
-    program.set("sha256", json::Value::make_string(r.program.sha256));
-    program.set("program_identity", json::Value::make_string(r.program.program_identity));
-    program.set("disc_identity", json::Value::make_string(r.program.disc_identity));
-    program.set("runtime_abi", json::Value::make_int(r.program.runtime_abi));
-    program.set("viewer", json::Value::make_bool(r.program.viewer));
-    program.set("verified_at", json::Value::make_int(r.program.verified_at));
-    o.set("program", std::move(program));
+    scd_program_to_json(o, r);
     o.set("last_stop", json::Value::make_string(r.last_stop));
     if (r.experimental_m3) o.set("experimental_m3", json::Value::make_bool(true));          // SEG-097-T003: absent unless chosen, so older records are byte-identical
     if (r.program_experimental) o.set("program_experimental", json::Value::make_bool(true));
     if (r.file_first && !r.experimental_m3) o.set("file_first", json::Value::make_bool(true));                                   // SEG-103-T007: absent unless chosen
     if (!r.program_built_mode.empty()) o.set("program_built_mode", json::Value::make_string(r.program_built_mode));
     if (!r.program_file_first_inventory.empty()) o.set("program_file_first_inventory", json::Value::make_string(r.program_file_first_inventory));
+    if (!r.disc_identity.empty()) o.set("disc_identity", json::Value::make_string(r.disc_identity));   // SEG-148-T016: absent until measured
     v.set("sega_cd", std::move(o));
   }
   return v;
 }
 
 std::uint64_t size_field(const json::Value &v, std::string_view key) { return static_cast<std::uint64_t>(std::max(0LL, v.num(key))); }
+
+// The program half of a Sega CD record: the measured disc files, the program, how it was built and its last typed stop.
+void scd_program_from_json(const json::Value &o, scd::EntryRecord &r) {
+  if (const json::Value *files = o.get("disc_files"); files != nullptr && files->is_array())
+    for (const auto &f : files->items) {
+      if (!f.is_object() || r.disc_files.size() >= scd::max_disc_files) continue;
+      scd::FileFact fact;
+      fact.name = clamp_text(f.str("name"), 255);
+      fact.size = size_field(f, "size");
+      fact.sha256 = f.str("sha256");
+      if (fact.name.empty() || fact.name.find_first_of("/\\:") != std::string::npos || !is_hex_digest(fact.sha256, 64)) { r.disc_files.clear(); break; }
+      r.disc_files.push_back(std::move(fact));
+    }
+  r.disc_verified = o.flag("disc_verified") && !r.disc_files.empty();
+  if (const json::Value *p = o.get("program"); p != nullptr && p->is_object() && !p->str("path").empty()) {
+    r.program.path = clamp_text(p->str("path"), 4096);
+    r.program.size = size_field(*p, "size");
+    r.program.mtime = p->num("mtime");   // a file clock whose epoch is not the Unix epoch yields a negative stamp (libstdc++ before GCC 14): it must round-trip, or every reopened launcher reads a built program as changed
+    r.program.sha256 = p->str("sha256");
+    r.program.program_identity = p->str("program_identity");
+    r.program.disc_identity = p->str("disc_identity");
+    r.program.runtime_abi = static_cast<int>(std::clamp(p->num("runtime_abi"), 0LL, 1000LL));
+    r.program.viewer = p->flag("viewer");
+    r.program.verified_at = std::max(0LL, p->num("verified_at"));
+    if (!is_hex_digest(r.program.sha256, 64) || !is_hex_digest(r.program.program_identity, 64) || !is_hex_digest(r.program.disc_identity, 64)) r.program = scd::ProgramRecord{};
+  }
+  r.last_stop = clamp_text(o.str("last_stop"), 64);
+  r.program_experimental = o.flag("program_experimental");
+  {
+    const std::string built = clamp_text(o.str("program_built_mode"), 16), inventory = clamp_text(o.str("program_file_first_inventory"), 16);
+    if (built == "compatibility" || built == "file_first" || built == "optimized") r.program_built_mode = built;   // anything else reads as unknown
+    if (r.program_built_mode.empty() && r.program_experimental) r.program_built_mode = "optimized";   // an earlier release recorded only this flag: its meaning is kept
+    if (r.program_built_mode == "file_first" && (inventory == "complete" || inventory == "incomplete")) r.program_file_first_inventory = inventory;
+  }
+}
 
 // A Sega CD record is accepted only when its identity is self-consistent: the entry key must be the identity of the stored BIOS and CUE digests
 // (a hand-edited or damaged record is dropped, never half-trusted). Paths are references; nothing else about the files is kept.
@@ -167,39 +224,11 @@ bool sega_cd_from_json(const json::Value *o, LibraryEntry &e) {
   r.cue_size = size_field(*o, "cue_size");
   r.cue_sha256 = o->str("cue_sha256");
   if (!is_hex_digest(r.bios_sha256, 64) || !is_hex_digest(r.cue_sha256, 64) || scd::entry_identity(r.bios_sha256, r.cue_sha256) != e.sha256) return false;
-  if (const json::Value *files = o->get("disc_files"); files != nullptr && files->is_array())
-    for (const auto &f : files->items) {
-      if (!f.is_object() || r.disc_files.size() >= scd::max_disc_files) continue;
-      scd::FileFact fact;
-      fact.name = clamp_text(f.str("name"), 255);
-      fact.size = size_field(f, "size");
-      fact.sha256 = f.str("sha256");
-      if (fact.name.empty() || fact.name.find_first_of("/\\:") != std::string::npos || !is_hex_digest(fact.sha256, 64)) { r.disc_files.clear(); break; }
-      r.disc_files.push_back(std::move(fact));
-    }
-  r.disc_verified = o->flag("disc_verified") && !r.disc_files.empty();
-  if (const json::Value *p = o->get("program"); p != nullptr && p->is_object() && !p->str("path").empty()) {
-    r.program.path = clamp_text(p->str("path"), 4096);
-    r.program.size = size_field(*p, "size");
-    r.program.mtime = p->num("mtime");   // a file clock whose epoch is not the Unix epoch yields a negative stamp (libstdc++ before GCC 14): it must round-trip, or every reopened launcher reads a built program as changed
-    r.program.sha256 = p->str("sha256");
-    r.program.program_identity = p->str("program_identity");
-    r.program.disc_identity = p->str("disc_identity");
-    r.program.runtime_abi = static_cast<int>(std::clamp(p->num("runtime_abi"), 0LL, 1000LL));
-    r.program.viewer = p->flag("viewer");
-    r.program.verified_at = std::max(0LL, p->num("verified_at"));
-    if (!is_hex_digest(r.program.sha256, 64) || !is_hex_digest(r.program.program_identity, 64) || !is_hex_digest(r.program.disc_identity, 64)) r.program = scd::ProgramRecord{};
-  }
-  r.last_stop = clamp_text(o->str("last_stop"), 64);
+  scd_program_from_json(*o, r);
   r.experimental_m3 = o->flag("experimental_m3");
-  r.program_experimental = o->flag("program_experimental");
   r.file_first = o->flag("file_first") && !r.experimental_m3;   // never both: the earlier-existing Optimized choice wins a hand-edited conflict
-  {
-    const std::string built = clamp_text(o->str("program_built_mode"), 16), inventory = clamp_text(o->str("program_file_first_inventory"), 16);
-    if (built == "compatibility" || built == "file_first" || built == "optimized") r.program_built_mode = built;   // anything else reads as unknown
-    if (r.program_built_mode.empty() && r.program_experimental) r.program_built_mode = "optimized";   // an earlier release recorded only this flag: its meaning is kept
-    if (r.program_built_mode == "file_first" && (inventory == "complete" || inventory == "incomplete")) r.program_file_first_inventory = inventory;
-  }
+  r.disc_identity = o->str("disc_identity");
+  if (!is_hex_digest(r.disc_identity, 64)) r.disc_identity.clear();
   e.sega_cd = std::move(r);
   if (e.rom_paths.empty() && !e.sega_cd.cue_path.empty()) e.rom_paths.push_back(e.sega_cd.cue_path);
   return true;
@@ -266,7 +295,7 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
       e.builds.push_back(r);
     }
   if (e.builds.size() > Catalog::max_builds) e.builds.erase(e.builds.begin(), e.builds.end() - static_cast<std::ptrdiff_t>(Catalog::max_builds));
-  if (const json::Value *patches = v.get("patches"); patches != nullptr && patches->is_array() && e.platform_id == "genesis")
+  if (const json::Value *patches = v.get("patches"); patches != nullptr && patches->is_array() && (e.platform_id == "genesis" || e.platform_id == "sega-cd"))
     for (const auto &p : patches->items) {
       if (!p.is_object() || e.patches.size() >= Catalog::max_patches) continue;
       InstalledPatch ip;
@@ -299,6 +328,18 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
       if (ip.side_style != "comfort" && ip.side_style != "borders" && ip.side_style != "raw") ip.side_style.clear();
       ip.build_key = p.str("build_key");
       if (!is_hex_digest(ip.build_key, 32)) ip.build_key.clear();
+      if (e.platform_id == "sega-cd") {   // SEG-148-T016: a mod's own program, or none; a damaged program record reads as "not built", never as the original game's
+        const json::Value *scd_o = p.get("sega_cd");
+        if (!ip.schema3 || scd_o == nullptr || !scd_o->is_object()) continue;
+        ip.edits_disc = scd_o->flag("edits_disc");
+        scd_program_from_json(*scd_o, ip.sega_cd);
+        if (ip.edits_disc) {
+          ip.sega_cd.cue_path = clamp_text(scd_o->str("cue_path"), 4096);
+          ip.sega_cd.cue_size = size_field(*scd_o, "cue_size");
+          ip.sega_cd.cue_sha256 = scd_o->str("cue_sha256");
+          if (ip.sega_cd.cue_path.empty() || !is_hex_digest(ip.sega_cd.cue_sha256, 64)) ip.sega_cd = scd::EntryRecord{};   // without its patched disc there is nothing to play
+        }
+      }
       e.patches.push_back(std::move(ip));
     }
   e.selected_variant = v.str("selected_variant");
@@ -379,7 +420,8 @@ bool Catalog::save(std::string *error) {
   json::Value root = json::Value::make_object();
   const bool has_sega_cd = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return e.platform_id == "sega-cd"; });
   const bool has_patches = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return !e.patches.empty(); });
-  root.set("schema", json::Value::make_int(has_patches ? 3 : (has_sega_cd ? 2 : 1)));  // schema 1 stays byte-compatible for every library without a Sega CD game or patch
+  const bool has_scd_mods = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return e.platform_id == "sega-cd" && !e.patches.empty(); });
+  root.set("schema", json::Value::make_int(has_scd_mods ? 4 : has_patches ? 3 : (has_sega_cd ? 2 : 1)));  // schema 1 stays byte-compatible for every library without a Sega CD game or patch
   json::Value games = json::Value::make_array();
   for (const auto &e : entries_) games.push(to_json(e));
   root.set("games", std::move(games));
@@ -478,7 +520,9 @@ Catalog::ImportResult Catalog::import_sega_cd(const scd::EntryRecord &record, co
   const bool keep_choice = entry->sega_cd.experimental_m3;  // the build option is the user's choice for this game; adding it again keeps it
   const bool keep_file_first = entry->sega_cd.file_first;
   const std::string keep_built_mode = entry->sega_cd.program_built_mode, keep_inventory = entry->sega_cd.program_file_first_inventory;
+  const std::string keep_disc_identity = entry->sega_cd.disc_identity;   // the same CUE digest (it is part of the entry identity)
   entry->sega_cd = record;
+  if (entry->sega_cd.disc_identity.empty()) entry->sega_cd.disc_identity = keep_disc_identity;
   entry->sega_cd.experimental_m3 = keep_choice;
   entry->sega_cd.file_first = keep_file_first;
   if (record.program.path.empty()) {
@@ -662,6 +706,46 @@ std::size_t Catalog::migrate_cache(const fs::path &cache_root, long long now) {
     record_build(*entry, record);
   }
   return added;
+}
+
+scd::EntryRecord LibraryEntry::scd_record(const std::string &variant) const {
+  if (variant.empty()) return sega_cd;
+  const InstalledPatch *mod = find_patch(variant);
+  scd::EntryRecord r;
+  if (mod == nullptr) return r;   // an unknown variant has no inputs and no program: it is refused, never replaced
+  r = mod->sega_cd;
+  r.identity_version = sega_cd.identity_version;
+  r.bios_path = sega_cd.bios_path;
+  r.bios_size = sega_cd.bios_size;
+  r.bios_sha256 = sega_cd.bios_sha256;
+  if (!mod->edits_disc || r.cue_path.empty()) {
+    r.cue_path = sega_cd.cue_path;
+    r.cue_size = sega_cd.cue_size;
+    r.cue_sha256 = sega_cd.cue_sha256;
+  }
+  r.experimental_m3 = sega_cd.experimental_m3;
+  r.file_first = sega_cd.file_first;
+  r.disc_identity = sega_cd.disc_identity;
+  return r;
+}
+
+void LibraryEntry::store_scd_record(const std::string &variant, const scd::EntryRecord &record) {
+  if (variant.empty()) { sega_cd = record; return; }
+  InstalledPatch *mod = find_patch(variant);
+  if (mod == nullptr) return;
+  mod->sega_cd = record;
+  scd::EntryRecord &r = mod->sega_cd;
+  r.bios_path.clear();
+  r.bios_size = 0;
+  r.bios_sha256.clear();
+  if (!mod->edits_disc) { r.cue_path.clear(); r.cue_size = 0; r.cue_sha256.clear(); }
+  r.experimental_m3 = r.file_first = false;
+  r.disc_identity.clear();
+}
+
+std::filesystem::path scd_variant_dir(const std::filesystem::path &library_root, const LibraryEntry &entry, const std::string &variant) {
+  const std::filesystem::path game = library_root / "sega-cd" / entry.sha256.substr(0, 16);
+  return variant.empty() ? game : game / "variants" / variant.substr(0, 32);
 }
 
 std::filesystem::path patch_package_path(const std::string &identity) { return library_root() / "patches" / (identity + ".segapatch"); }

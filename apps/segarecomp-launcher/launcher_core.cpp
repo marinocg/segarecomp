@@ -11,6 +11,7 @@
 #include "segarecomp/rom.hpp"
 #include "segarecomp/patch.hpp"
 #include "segarecomp/mod.hpp"
+#include "segarecomp/mod_disc.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
@@ -1105,7 +1106,46 @@ std::string ScdBuildJob::summary() const {
   return summary_;
 }
 
-fs::path ScdBuildJob::program() const { return ok_.load() ? scd_build_program(request_.out_dir) : fs::path{}; }
+fs::path ScdBuildJob::program() const { return ok_.load() ? scd_build_program(request_.edits_disc ? request_.out_dir / "modded" : request_.out_dir) : fs::path{}; }
+
+fs::path ScdBuildJob::patched_cue() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return ok_.load() ? patched_cue_ : fs::path{};
+}
+
+fs::path ScdBuildJob::log_file(bool failed) const {
+  const fs::path dir = request_.out_dir.parent_path() / (request_.out_dir.filename().string() + (failed ? ".failed" : ".partial"));
+  if (!request_.edits_disc) return dir / "build.log";
+  std::error_code ec;
+  return fs::is_regular_file(dir / "modded.log", ec) ? dir / "modded.log" : dir / "vanilla.log";
+}
+
+namespace {
+// SEG-148-T016: the lines a child process appended to a log file since the last call (`segarecomp mod disc-build` writes each half's `sega-cd build` output there).
+struct LogTail {
+  fs::path file;
+  std::uintmax_t offset = 0;
+  std::string pending;
+  template <typename Handler> void poll(const Handler &handle) {
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(file, ec);
+    if (ec || size <= offset) return;
+    std::ifstream in(file, std::ios::binary);
+    in.seekg(static_cast<std::streamoff>(offset));
+    char buffer[4096];
+    while (in.read(buffer, sizeof buffer), in.gcount() > 0) {
+      pending.append(buffer, static_cast<std::size_t>(in.gcount()));
+      offset += static_cast<std::uintmax_t>(in.gcount());
+      for (std::size_t nl; (nl = pending.find('\n')) != std::string::npos; pending.erase(0, nl + 1)) {
+        std::string line = pending.substr(0, nl);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        handle(line);
+      }
+      if (pending.size() > 65536U) pending.clear();   // an endless line carries no progress
+    }
+  }
+};
+}  // namespace
 
 void ScdBuildJob::run() {
   const auto set_message = [this](const std::string &text) {
@@ -1135,13 +1175,31 @@ void ScdBuildJob::run() {
 
   // The build pass runs the console as the launcher will: from a new console's formatted, empty internal backup RAM (a BIOS with an unformatted one stops at its
   // backup manager instead of starting the disc) and with no controller input (the build does not invent input).
+  // SEG-148-T016: what is built is the approved package of this identity, or nothing. The copy the build reads is checked again by the build itself (--mod-identity / the disc-build record).
+  std::string variant_key;
+  if (!request_.package.empty()) {
+    if (request_.edits_disc && request_.mode == ScdBuildMode::optimized) {
+      set_message("The experimental Optimized build is not available for a mod that edits the disc. Choose Compatibility or File-first for this game, then prepare the mod again.");
+      finish(false);
+      return;
+    }
+    const segarecomp::mod::Package package = segarecomp::mod::read_package_file(request_.package);
+    if (!package.ok || package.identity != request_.package_identity) { set_message(scd::message(package.ok || fs::exists(request_.package, ec) ? scd::Refusal::mod_package_changed : scd::Refusal::mod_package_missing)); finish(false); return; }
+    const scd::Digest bios = scd::hash_file(request_.bios, scd::max_bios_bytes);
+    if (!bios.ok) { set_message(scd::message(scd::Refusal::bios_unreadable)); finish(false); return; }
+    variant_key = segarecomp::mod::disc_variant_key(package, package.manifest.disc_identity, package.manifest.disc_identity, bios.sha256);   // only used for a package that leaves the disc unchanged
+  }
+
   const fs::path backup_ram = request_.out_dir.parent_path() / "build-backup-ram.bin";
   if (!scd::write_pristine_backup_ram(backup_ram)) { set_message("Cannot prepare the backup RAM image for the build."); finish(false); return; }
   const fs::path objects = cache_root() / "sega-cd-objects";
-  std::vector<std::string> args{utf8(layout_.cli), "sega-cd", "build", "--cue", utf8(request_.cue), "--bios", utf8(request_.bios), "--output", utf8(partial),
-                                "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(),
+  std::vector<std::string> args{utf8(layout_.cli)};
+  if (request_.edits_disc) args.insert(args.end(), {"mod", "disc-build", utf8(request_.package), "--cue", utf8(request_.cue), "--bios", utf8(request_.bios), "--out", utf8(partial)});
+  else args.insert(args.end(), {"sega-cd", "build", "--cue", utf8(request_.cue), "--bios", utf8(request_.bios), "--output", utf8(partial)});
+  if (!request_.edits_disc && !request_.package.empty()) args.insert(args.end(), {"--mod-package", utf8(request_.package), "--mod-identity", request_.package_identity, "--variant-identity", variant_key});
+  args.insert(args.end(), {     "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(),
                                 "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1", "--cache-dir", utf8(objects), "--backup-ram", utf8(backup_ram),
-                                "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
+                                "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)});
 #if defined(_WIN32)
   args.insert(args.end(), {"--link-arg", "-Wl,--stack,8388608"});
 #else
@@ -1152,6 +1210,8 @@ void ScdBuildJob::run() {
     std::istringstream words(extra);
     for (std::string word; words >> word;) args.push_back(word);
   }
+  // `mod disc-build` has no default instruction budget for its two builds; the launcher gives it the one `sega-cd build` uses by itself.
+  if (request_.edits_disc && std::find(args.begin(), args.end(), "--budget") == args.end()) args.insert(args.end(), {"--budget", scd_build_default_budget});
   std::vector<const char *> argv;
   for (const auto &arg : args) argv.push_back(arg.c_str());
   argv.push_back(nullptr);
@@ -1205,16 +1265,30 @@ void ScdBuildJob::run() {
       result_line = at == std::string::npos ? "The build failed." : line.substr(at + 8);
     }
   };
+  // A disc-edit build prints one JSON object at its end; its progress is in the logs of its two halves, the original disc (whose build proves which bytes may be patched) and the patched copy.
+  LogTail original_half{partial / "vanilla.log", 0, {}}, modded_half{partial / "modded.log", 0, {}};
+  std::string disc_build_result;
+  const auto poll_logs = [&] {
+    const auto labelled = [&](const char *half) {
+      return [&, half](const std::string &line) {
+        handle_line(line);
+        if (line.rfind("@round ", 0) == 0) set_message(std::string(half) + ", discovery round " + std::to_string(round_.load()));
+      };
+    };
+    original_half.poll(labelled("Step 1 of 2: checking the original disc"));
+    modded_half.poll(labelled("Step 2 of 2: building the modded disc copy"));
+  };
   while (output && !cancel_.load()) {
     const std::size_t got = SDL_ReadIO(output, buffer, sizeof(buffer));
     if (got == 0) {
-      if (SDL_GetIOStatus(output) == SDL_IO_STATUS_NOT_READY) { SDL_Delay(15); continue; }
+      if (SDL_GetIOStatus(output) == SDL_IO_STATUS_NOT_READY) { if (request_.edits_disc) poll_logs(); SDL_Delay(15); continue; }
       break;
     }
     pending.append(buffer, got);
     for (std::size_t nl; (nl = pending.find('\n')) != std::string::npos;) {
       std::string line = pending.substr(0, nl);
       if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (request_.edits_disc && line.rfind("{\"ok\":", 0) == 0) disc_build_result = line;
       handle_line(line);
       pending.erase(0, nl + 1);
     }
@@ -1224,15 +1298,28 @@ void ScdBuildJob::run() {
   SDL_WaitProcess(process, true, &exit_code);
   tree_.release();
   SDL_DestroyProcess(process);
+  if (request_.edits_disc && !cancel_.load()) poll_logs();
 
   bool publish = false;
+  const fs::path program_dir = request_.edits_disc ? partial / "modded" : partial;
+  fs::path patched_cue;
   std::string status_text;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!cancel_.load()) {
       publishing_ = true;
-      status_text = read_all(partial / "status.json");
-      publish = exit_code == 0 && status_text.find("\"status\":\"ok\"") != std::string::npos && fs::exists(scd_build_program(partial), ec);
+      status_text = read_all(program_dir / "status.json");
+      publish = exit_code == 0 && status_text.find("\"status\":\"ok\"") != std::string::npos && fs::exists(scd_build_program(program_dir), ec);
+      if (publish && !request_.package.empty()) {   // the product's own record must name this package: a build of anything else is never published as this mod
+        if (request_.edits_disc) {
+          const auto record = json::parse(read_all(partial / "disc-mod.json"));
+          patched_cue = request_.out_dir / "disc" / request_.cue.filename();   // the copy keeps the CUE's name
+          publish = record && record->is_object() && record->str("package_identity") == request_.package_identity && fs::is_regular_file(partial / "disc" / request_.cue.filename(), ec);
+        } else {
+          publish = status_text.find("\"mod\":{\"package_identity\":\"" + request_.package_identity + "\"") != std::string::npos;
+        }
+        if (!publish) result_line = "The product did not report a build of this mod package.";
+      }
       if (publish && request_.mode == ScdBuildMode::file_first && !read_scd_file_first_report(status_text).present) {
         // SEG-103-T007: a file-first request is never published as file-first on the strength of the request: the product's structured inventory must say so.
         publish = false;
@@ -1277,7 +1364,10 @@ void ScdBuildJob::run() {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       summary_ = text;
+      patched_cue_ = patched_cue;
     }
+    // The build of the ORIGINAL disc inside a disc-edit build is evidence only: it is never played (Vanilla has its own), so it is not kept.
+    if (request_.edits_disc) { fs::remove_all(partial / "vanilla", ec); ec.clear(); }
     // Publish without ever losing the previous build: move it aside, move the new one in, and put the old one back if that fails.
     const fs::path aside = request_.out_dir.parent_path() / (request_.out_dir.filename().string() + ".old");
     fs::remove_all(aside, ec);
@@ -1301,6 +1391,13 @@ void ScdBuildJob::run() {
   const fs::path failed = request_.out_dir.parent_path() / (request_.out_dir.filename().string() + ".failed");
   fs::remove_all(failed, ec);
   fs::rename(partial, failed, ec);
+  if (request_.edits_disc) {   // only the logs of a failed attempt are kept: no copy of the disc, no program
+    for (const char *part : {"vanilla", "disc", "modded"}) { std::error_code part_ec; fs::remove_all(failed / part, part_ec); }
+    if (const auto refusal = json::parse(disc_build_result); refusal && refusal->is_object() && !refusal->str("error").empty()) {
+      const std::string code = refusal->str("class");
+      if (code != "E_DISC_BUILD" || result_line.empty()) result_line = "The mod cannot be built for this disc: " + refusal->str("error") + " (" + code + ").";
+    }
+  }
   std::string failure = result_line.empty() ? "The build failed unexpectedly." : result_line;
   if (request_.mode == ScdBuildMode::file_first)   // SEG-103-T007: no silent fallback; the user decides whether to try Compatibility
   {

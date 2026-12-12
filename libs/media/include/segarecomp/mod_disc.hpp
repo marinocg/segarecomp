@@ -73,6 +73,10 @@ struct DiscMaterialized {
 };
 [[nodiscard]] DiscMaterialized materialize_disc(const DiscPlan &plan, const DiscImage &original, const std::filesystem::path &original_cue, const std::filesystem::path &out);
 
+// The identity of one Modded Sega CD build (`sega-cd build --variant-identity`): SHA-256 of the serialized components original_disc, effective_disc, bios, package_identity, content_digest and
+// payloads. `effective_identity` is the original's for a package that writes no disc byte. One recipe for `segarecomp mod disc-build` and the launcher (ADR 0328/0359).
+[[nodiscard]] std::string disc_variant_key(const Package &package, const std::string &original_identity, const std::string &effective_identity, const std::string &bios_sha256);
+
 // ---- code eligibility (SEG-148-T003) ----
 // What a Sega CD build proved: executable extents that are exact copies of track-1 disc bytes (`origin` boot | static | resolved), and the destinations of executable images that are NOT disc
 // bytes (made or observed in RAM). Only the first kind makes a byte patchable.

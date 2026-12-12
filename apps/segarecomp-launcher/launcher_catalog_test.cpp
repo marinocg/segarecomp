@@ -158,12 +158,20 @@ int main(int argc, char **argv) {
   disc.platform = "sega-cd";
   disc.identity_kind = "disc-image-identity";
   disc.bios_requirement = "required";
+  CHECK(rc::match_entry(disc, rc::LocalImage{"sega-cd", "disc-image-identity", game.sha256, true}) == rc::Match::unconfirmed);   // a name the Sega CD route does not serve cannot be decided from the catalog
+  disc.capabilities = {"input.read"};
   CHECK(rc::match_entry(disc, rc::LocalImage{"sega-cd", "cartridge-image-sha256", game.sha256, true}) == rc::Match::other_image);   // the identity KIND must match
   CHECK(rc::match_entry(disc, rc::LocalImage{"sega-cd", "disc-image-identity", game.sha256, false}) == rc::Match::bios_missing);
-  CHECK(rc::match_entry(disc, rc::LocalImage{"sega-cd", "disc-image-identity", game.sha256, true}) == rc::Match::unsupported_platform);
+  CHECK(rc::match_entry(disc, rc::LocalImage{"sega-cd", "disc-image-identity", game.sha256, true}) == rc::Match::compatible);   // SEG-148-T016
   LibraryEntry cd = game;
   cd.platform_id = "sega-cd";
-  CHECK(rc::match_entry(disc, rc::local_image(cd)) == rc::Match::other_image);   // a library disc has no catalog disc identity
+  CHECK(rc::match_entry(disc, rc::local_image(cd)) == rc::Match::other_image);   // a disc whose canonical identity is not measured yet matches nothing
+  cd.sega_cd.disc_identity = game.sha256;
+  CHECK(rc::match_entry(disc, rc::local_image(cd)) == rc::Match::bios_missing);
+  cd.sega_cd.bios_sha256 = std::string(64, '5');
+  CHECK(rc::match_entry(disc, rc::local_image(cd)) == rc::Match::compatible);
+  cd.sega_cd.disc_identity = std::string(64, '1');
+  CHECK(rc::match_entry(disc, rc::local_image(cd)) == rc::Match::other_image);   // another revision of the same title
 
   // ---- schema 3 capabilities against the shared registry: unknown is definitely incompatible; known but unserved cannot be decided from the catalog ----
   CHECK(rc::unsupported_format_reason(entry).empty() && rc::unconfirmed_capabilities(entry).empty());
@@ -251,6 +259,8 @@ int main(int argc, char **argv) {
   CHECK(target.patches.empty() && !fs::exists(library));
   const PatchPreview preview = preview_patch(target, ok.file, rom_path);
   CHECK(preview.ok && preview.info.has_native && preview.info.identity == entry.package_identity);
+  const PatchInstall changed = install_patch(target, ok.file, rom_path, library, 1, true, std::string(64, 'f'));   // SEG-148-T016: the file is no longer the package the user was shown
+  CHECK(!changed.ok && target.patches.empty() && changed.error.find("changed after it was verified") != std::string::npos);
   const PatchInstall unapproved = install_patch(target, ok.file, rom_path, library, 1, false);
   CHECK(!unapproved.ok && target.patches.empty());
   const PatchInstall approved = install_patch(target, ok.file, rom_path, library, 1, true);

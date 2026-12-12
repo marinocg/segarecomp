@@ -365,14 +365,15 @@ void App::poll_catalog() {
     drop_for_move(handover_identity_);
   }
   // The verified file goes to the ordinary approval flow as soon as no other sheet is open.
-  if (!download_handover_.empty() && !maintenance_active() && modal_.kind == Modal::Kind::none && !picker_.open) {
+  if (!download_handover_.empty() && !scd_mod_job_.valid() && !maintenance_active() && modal_.kind == Modal::Kind::none && !picker_.open) {
     const fs::path file = download_handover_;
     download_handover_.clear();
     quarantine_in_use_ = true;
     patch_chosen(download_game_, to_u8(file));
   }
+  // A Sega CD package is verified and installed by a worker (the whole disc is hashed): the file stays in quarantine until that is over, too.
   // The sheet is gone (approved and installed, declined, or refused): nothing stays in quarantine. An installed package is the library's own copy.
-  if (quarantine_in_use_ && modal_.kind != Modal::Kind::install_patch) {
+  if (quarantine_in_use_ && modal_.kind != Modal::Kind::install_patch && !scd_mod_job_.valid()) {
     quarantine_in_use_ = false;
     remote::clear_quarantine(catalog_work_dir());
   }
@@ -482,9 +483,9 @@ void App::draw_catalog(float w, float h) {
     ImU32 tone = col::text2;
     const std::string mine = game != nullptr ? game->title() : std::string();
     const LibraryEntry *filter = catalog_filter_game();
-    if (code == "no_match" && e->platform == "sega-cd") status = "Sega CD discs cannot be matched against the catalog in this release, and the launcher installs mods for Genesis games only.";
-    else if (code == "no_match" && filter != nullptr && filter->platform_id == "sega-cd") status = "Not available: the launcher installs no mods for Sega CD games.";
-    else if (code == "no_match") status = catalog_game_.empty() ? "No game in your library has an exact image this package was made for." : "Not for this game: your image is not one this package was made for.";
+    const bool scd_pending = e->platform == "sega-cd" && std::any_of(catalog_.entries().begin(), catalog_.entries().end(), [&](const LibraryEntry &g) { return scd_identity_pending(g) && (filter == nullptr || filter->id() == g.id()); });
+    if (code == "no_match" && scd_pending) status = "Checking the exact identity of your Sega CD discs; this takes a moment.";
+    else if (code == "no_match") status = catalog_game_.empty() ? (e->platform == "sega-cd" ? "No game in your library has the exact disc this package was made for." : "No game in your library has an exact image this package was made for.") : "Not for this game: your image is not one this package was made for.";
     else if (code == "not_installed") { status = "Matches your game: " + mine + " (exact image)."; tone = col::ok; }
     else if (code == "installed") { status = "Installed on " + mine + "."; tone = col::ok; }
     else if (code == "update_available") { status = "Update available for " + mine + ": you have an older version. This one installs beside it with its own approval and starts with its own saves; the older version and its saves are kept."; tone = col::info; }
@@ -493,7 +494,7 @@ void App::draw_catalog(float w, float h) {
     else if (code == "compatibility_unconfirmed") { status = "Your image matches (" + mine + "), but compatibility is not confirmed. " + unconfirmed_text(*e); tone = col::warn; }
     else if (code == "unsupported_format") { status = "Matches " + mine + ", but this Segarecomp cannot install it: " + remote::unsupported_format_reason(*e) + "."; tone = col::warn; }
     else if (code == "requires_update") { status = "Matches " + mine + ", but this Segarecomp cannot install it from the catalog: " + remote::requires_update_reason(*e) + ". Update Segarecomp first."; tone = col::warn; }
-    else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis games only."; tone = col::warn; }
+    else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis and Sega CD games only."; tone = col::warn; }
     else { status = "Matches " + mine + ", but it also needs a BIOS that is not available."; tone = col::warn; }
     line(tone, status, 12.0F);
     if (game != nullptr && code != "installed" && code != "compatibility_unconfirmed" && remote::match_entry(*e, remote::local_image(*game)) == remote::Match::unconfirmed)

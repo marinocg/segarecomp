@@ -77,7 +77,7 @@ Runnable twins (Luau and C11) on synthetic programs with invented drivers:
 | Master System | [`platforms/master-system/sdk/examples/audio-api`](../../platforms/master-system/sdk/examples/audio-api/README.md) |
 | Sega CD | [`platforms/sega-cd/sdk/examples/audio-api`](../../platforms/sega-cd/sdk/examples/audio-api/README.md) |
 
-Limits: one mod per Master System or Sega CD audio program; a mod set cannot use the audio API (`E_SET_AUDIO_UNSUPPORTED`); the launcher installs no Master System or Sega CD mod.
+Limits: one mod per Master System or Sega CD audio program; a mod set cannot use the audio API (`E_SET_AUDIO_UNSUPPORTED`); the launcher installs no Master System mod.
 
 ## Trust, licensing and distribution
 

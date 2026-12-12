@@ -57,7 +57,7 @@ A program with a mod writes one more section, `MODSTATE` (package identity, stat
 
 ## Limits
 
-Experimental; synthetic evidence only. The launcher does not install or play Sega CD mods. No overlay, HUD or presentation (SEG-148-T009), no widescreen claim (SEG-148-T010), no hooks (SEG-148-T004/T008), no sub or Z80 patching (SEG-148-T013), no mod sets, no audio. Writes outside main work RAM are not a proven slice. A native provider is trusted code, not a sandbox. The Luau build is exercised in CI on Linux and macOS: the end-to-end suite skips Windows, as the Master System one does (assigned to SEG-144, F26). The SDL3 viewer with a mod is exercised on Linux only, and the on-screen text that explains why states are unavailable is not asserted.
+Experimental; synthetic evidence only. The launcher does not install or play Sega CD mods (later: ADR 0359). No overlay, HUD or presentation (SEG-148-T009), no widescreen claim (SEG-148-T010), no hooks (SEG-148-T004/T008), no sub or Z80 patching (SEG-148-T013), no mod sets, no audio. Writes outside main work RAM are not a proven slice. A native provider is trusted code, not a sandbox. The Luau build is exercised in CI on Linux and macOS: the end-to-end suite skips Windows, as the Master System one does (assigned to SEG-144, F26). The SDL3 viewer with a mod is exercised on Linux only, and the on-screen text that explains why states are unavailable is not asserted.
 
 ## Evidence
 

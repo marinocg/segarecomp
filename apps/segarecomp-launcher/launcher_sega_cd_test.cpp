@@ -7,6 +7,7 @@
 #include "json_lite.hpp"
 #include "launcher_core.hpp"
 #include "library_catalog.hpp"
+#include "patch_library.hpp"
 #include "sega_cd.hpp"
 
 #include "segarecomp/sha256.hpp"
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -557,7 +559,7 @@ void test_catalog(const fs::path &base, const fs::path &fake) {
     expect(g.load() == CatalogLoad::loaded && g.entries().size() == 2, "a Sega CD record with an unknown identity layout is dropped");
     // a library from a newer release stays read-only
     text = slurp(file);
-    text.replace(text.find("\"schema\": 2"), 11, "\"schema\": 4");  // one past the newest schema this release writes (3: a library with an installed patch)
+    text.replace(text.find("\"schema\": 2"), 11, "\"schema\": 5");  // one past the newest schema this release writes (4: a library with a Sega CD mod)
     spit(base / "cat" / "newer.json", text);
     Catalog n(base / "cat" / "newer.json");
     expect(n.load() == CatalogLoad::read_only_newer && n.read_only() && !n.save(), "a newer schema is opened read-only");
@@ -575,6 +577,70 @@ void test_catalog(const fs::path &base, const fs::path &fake) {
 
 // SEG-097-T003 (ADR 0208): the EXPERIMENTAL Sega CD policy at the launcher - an explicit choice that is off by default, passed to the product as its own
 // option, read back from the product's own report, and persisted without touching any record that never chose it.
+// SEG-148-T016 (ADR 0359): the records of a game's mods and the gate every launch passes. The packages here are only names: verification of real ones is launcher_sega_cd_mods_gui_test.
+void test_mod_variants(const fs::path &base, const fs::path &fake) {
+  Fixture f(base, fake, "modfx");
+  scd::ImportResult imp;
+  const scd::EntryRecord rec = imported(f, &imp);
+  const fs::path lib = base / "modlib", file = lib / "library.json";
+  const std::string plain(64, 'a'), disc_edit(64, 'b'), identity(64, 'd');
+  Catalog c(file);
+  c.load();
+  LibraryEntry *e = c.import_sega_cd(rec, imp.title, 1800000000).entry;
+  expect(e != nullptr, "the game is added");
+  if (e == nullptr) return;
+  e->sega_cd.disc_identity = identity;
+  expect(c.save() && slurp(file).find("\"schema\": 2") != std::string::npos, "a Sega CD game without a mod keeps schema 2");
+  for (const std::string &id : {plain, disc_edit}) {
+    InstalledPatch p;
+    p.identity = id; p.id = "fixture"; p.name = "Fixture"; p.version = "1.0.0"; p.author = "tests"; p.schema3 = true;
+    p.target_sha256 = p.effective_sha256 = identity;
+    p.mod_trust = "native"; p.native_abi = 2; p.native_source_sha256 = std::string(64, 'c'); p.native_approved = 1800000001;
+    p.edits_disc = id == disc_edit;
+    e->patches.push_back(p);
+  }
+  // Vanilla is ready; neither mod is, and no record of theirs shows Vanilla's program
+  expect(scd_variant_status(*e, "", lib).state == scd::State::ready, "Vanilla is ready");
+  expect(e->scd_record(plain).program.path.empty() && e->scd_record(disc_edit).program.path.empty() && e->scd_record(std::string(64, 'e')).program.path.empty() && e->scd_record(std::string(64, 'e')).cue_path.empty(), "a mod without a build has no program, an unknown one not even a disc");
+  expect(scd_variant_status(*e, plain, lib).refusal == scd::Refusal::mod_package_missing, "a mod whose package file is gone is refused");
+  for (const std::string &id : {plain, disc_edit}) spit(lib / "patches" / (id + ".segapatch"), "not a package");
+  expect(scd_variant_status(*e, plain, lib).refusal == scd::Refusal::program_missing, "an installed mod without a build needs one");
+  expect(prepare_scd_variant_launch(*e, plain, lib).status.state != scd::State::ready, "a mod without a build is not launched, although Vanilla is ready");
+  // a program of its own: only the mod's record changes
+  scd::EntryRecord built = e->scd_record(plain);
+  built.program = rec.program; built.disc_files = rec.disc_files; built.disc_verified = true; built.last_stop = "clean";
+  e->store_scd_record(plain, built);
+  built = e->scd_record(disc_edit);
+  built.program = rec.program; built.disc_files = rec.disc_files; built.disc_verified = true;
+  built.cue_path = u8(scd_variant_dir(lib, *e, disc_edit) / "build" / "disc" / "Game.cue"); built.cue_size = 1; built.cue_sha256 = std::string(64, '4');
+  e->store_scd_record(disc_edit, built);
+  expect(e->scd_record(plain).cue_path == rec.cue_path && e->scd_record(disc_edit).cue_path == built.cue_path && e->sega_cd.cue_path == rec.cue_path, "only a mod that edits the disc runs from its own copy");
+  expect(scd_variant_status(*e, disc_edit, lib).refusal == scd::Refusal::program_file_missing, "a missing patched copy means the mod must be prepared again");
+  expect(prepare_scd_variant_launch(*e, plain, lib).status.refusal == scd::Refusal::mod_package_changed, "a stored file that is not the approved package is refused before anything runs");
+  e->find_patch(plain)->native_approved = 0;
+  expect(scd_variant_status(*e, plain, lib).refusal == scd::Refusal::mod_not_approved && check_installed_scd_mod(*e, plain, lib) == scd::Refusal::mod_not_approved, "an approval that is missing from the record blocks the mod");
+  e->find_patch(plain)->native_approved = 1800000001;
+  // separate folders
+  const std::set<fs::path> folders{scd_variant_dir(lib, *e, ""), scd_variant_dir(lib, *e, plain), scd_variant_dir(lib, *e, disc_edit)};
+  expect(folders.size() == 3 && scd_variant_dir(lib, *e, "") == lib / "sega-cd" / e->sha256.substr(0, 16), "every variant has its own folder, and Vanilla's is the one it always had");
+  // the catalog round trip (schema 4) and the way back
+  expect(c.save() && slurp(file).find("\"schema\": 4") != std::string::npos, "a library with a Sega CD mod is schema 4");
+  Catalog d(file);
+  d.load();
+  LibraryEntry *r = d.find("sega-cd", e->sha256);
+  expect(r != nullptr && r->patches.size() == 2 && r->sega_cd.disc_identity == identity && r->sega_cd.program.sha256 == rec.program.sha256, "the mods and the measured identity reload");
+  if (r == nullptr || r->patches.size() != 2) return;
+  expect(!r->patches[0].edits_disc && r->patches[1].edits_disc && r->patches[0].sega_cd.last_stop == "clean" && r->scd_record(plain).program.sha256 == rec.program.sha256 && r->scd_record(disc_edit).cue_path == built.cue_path,
+         "each mod's own record reloads");
+  const std::string saved = slurp(file);
+  expect(d.save() && slurp(file) == saved, "the saved library is stable");
+  // removing one mod leaves the game, the other mod and a package file another game still uses
+  std::string error;
+  expect(remove_patch(*r, plain, lib, &error, true) && r->patches.size() == 1 && fs::exists(lib / "patches" / (plain + ".segapatch")), "a shared package file stays");
+  expect(remove_patch(*r, disc_edit, lib, &error) && r->patches.empty() && !fs::exists(lib / "patches" / (disc_edit + ".segapatch")) && r->sega_cd.program.sha256 == rec.program.sha256, "removal deletes the package and keeps Vanilla's program");
+  expect(d.save() && slurp(file).find("\"schema\": 2") != std::string::npos, "without a mod the library is schema 2 again");
+}
+
 void test_experimental_policy(const fs::path &base, const fs::path &fake) {
   expect(scd_build_policy_arguments(ScdBuildMode::compatibility).empty(), "policy: Compatibility passes no policy option to the product (the legacy command)");
   expect((scd_build_policy_arguments(ScdBuildMode::optimized) == std::vector<std::string>{"--aot-policy", "optimized", "--aot-model", "gen2"}), "policy: the experimental choice is the product's own option, nothing else");
@@ -834,6 +900,7 @@ int main(int argc, char **argv) {
   test_backup_ram(base);
   test_backup_persistence(base, fake);
   test_catalog(base, fake);
+  test_mod_variants(base, fake);
   test_experimental_policy(base, fake);
   test_review_core(base);
   std::cout << failures << " failures\n";

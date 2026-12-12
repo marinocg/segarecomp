@@ -168,6 +168,12 @@ std::vector<std::string> scd_served(const mod::Manifest &m) {
 }
 }
 
+std::vector<std::string> scd_native_scheduled_capabilities() {
+  std::vector<std::string> served = kScdScheduled;
+  served.insert(served.end(), kScdNativePresentation.begin(), kScdNativePresentation.end());
+  return served;
+}
+
 std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package) {
   const mod::Manifest &m = package.manifest;
   if (m.platform != "sega-cd") return mod::Rejection{"E_LIVE_PLATFORM", "this route builds Sega CD programs"};

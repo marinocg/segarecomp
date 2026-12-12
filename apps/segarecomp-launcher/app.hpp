@@ -268,6 +268,8 @@ private:
   void browse_patch(const std::string &id);
   void patch_chosen(const std::string &id, const std::string &path);   // the file chooser's result: verify, then ask
   void patch_install_from_sheet(const Modal &sheet);   // the ONE install path of the confirm button and of the scripted patch_confirm: the approval is the sheet's own code_bearing flag
+  void show_patch_preview(const std::string &id, const std::string &path, const PatchPreview &preview);   // the sheet (or the refusal) for a verified package
+  void finish_patch_install(const std::string &id, const PatchInstall &result);
   void patch_install_confirmed(const std::string &id, const std::string &package, bool trust_native);
   void select_variant(const std::string &id, const std::string &identity);   // "" = Vanilla
   void ask_remove_patch(const LibraryEntry &entry, const std::string &identity);
@@ -622,6 +624,21 @@ private:
   [[nodiscard]] std::filesystem::path session_dir(const LibraryEntry &entry) const;
   [[nodiscard]] std::vector<std::filesystem::path> session_recordings(const LibraryEntry &entry) const;
   float draw_session_recordings(LibraryEntry &entry, const StatusInfo &info, float w);
+  // SEG-148-T016 (ADR 0359): the mods of a Sega CD game. Verifying or installing one hashes the whole disc, so both run on one worker with a copy of the entry; the result is merged here. Each job below
+  // remembers the variant it was started for ("" = Vanilla), so its result can only reach that variant.
+  struct ScdModResult { std::string id, package; bool install = false; PatchPreview preview; PatchInstall installed; LibraryEntry entry; };
+  std::future<ScdModResult> scd_mod_job_;
+  std::string scd_mod_target_;
+  void scd_start_mod_job(const LibraryEntry &entry, const std::string &package, bool install, bool trust_native);
+  void scd_poll_mod();
+  std::string scd_build_variant_, scd_import_variant_, scd_launch_variant_, game_scd_variant_;
+  // The canonical disc identity of a game added by an earlier release is measured once, in the background, when the catalog or the game's Mods tab needs it (one disc at a time, at most once per session).
+  struct ScdIdentified { std::string id, cue_sha256, disc_identity; };
+  std::future<ScdIdentified> scd_identify_job_;
+  std::atomic<bool> scd_identify_cancel_{false};
+  std::set<std::string> scd_identify_tried_;
+  [[nodiscard]] bool scd_identity_pending(const LibraryEntry &entry) const;
+  void scd_poll_identify();
   bool game_is_scd_ = false;
   scd::RunOptions game_scd_options_;
   std::string game_scd_note_;
@@ -642,8 +659,9 @@ private:
   // The fields of the shared Details cards that only a Sega CD game has (BIOS, disc, program, build mode, save data), drawn into the same card slots.
   [[nodiscard]] std::string scd_save_summary(const LibraryEntry &entry) const;
   void scd_browse(const std::string &purpose, const std::string &id);
+  bool scd_import_blocked(const std::string &id);
   void scd_dialog_result(const std::string &purpose, const std::string &id, const std::vector<std::string> &paths);
-  void scd_start_import(const std::string &target_id, const std::filesystem::path &bios, const std::filesystem::path &cue, const std::filesystem::path &program);
+  void scd_start_import(const std::string &target_id, const std::filesystem::path &bios, const std::filesystem::path &cue, const std::filesystem::path &program, const std::string &variant);
   void scd_poll();
   // mode: 0 live (records when "Record this session" is on), 1 replay <path> in the viewer, 2 replay <path> without a window (fast)
   void scd_play(const std::string &id, int mode = 0, const std::filesystem::path &script = {});

@@ -351,10 +351,16 @@ private:
 // removes the attempt's own folder; a finished build is never replaced by a cancelled or failed attempt. Poll from the UI thread.
 // SEG-103-T007: the three build choices. One value, so file-first and Optimized (mutually exclusive in the product CLI) cannot be combined.
 enum class ScdBuildMode { compatibility, file_first, optimized };
+inline constexpr const char *scd_build_default_budget = "300000000";   // the default --budget of `segarecomp sega-cd build` (a build pass is always bounded)
 [[nodiscard]] const char *scd_build_mode_code(ScdBuildMode mode);   // "compatibility" | "file_first" | "optimized"
 struct ScdBuildRequest {
   std::filesystem::path bios, cue, out_dir;   // out_dir receives program-viewer[.exe], program[.exe], status.json, build.log
   ScdBuildMode mode = ScdBuildMode::compatibility;   // the next build's choice: Compatibility unless the user chose file-first or the EXPERIMENTAL Optimized (ADR 0208)
+  // SEG-148-T016 (ADR 0359): the Modded build of an installed mod package ("" = Vanilla). A package that edits the disc is built by `segarecomp mod disc-build` (the program and the patched copy of the
+  // disc lie in out_dir/modded and out_dir/disc); any other by the ordinary `sega-cd build` on the user's own disc with the mod linked in. The caller has checked the user's approval.
+  std::filesystem::path package;
+  std::string package_identity;
+  bool edits_disc = false;
 };
 // The product options that request the mode (empty for Compatibility; `--file-first structural`; `--aot-policy optimized --aot-model gen2`). The launcher knows no
 // model, threshold, compatibility rule or inventory logic.
@@ -402,6 +408,9 @@ public:
   [[nodiscard]] std::string built_mode() const;                       // SEG-103-T007: the EFFECTIVE mode of the published build (scd_effective_build_mode), "" before success
   [[nodiscard]] ScdFileFirstReport file_first_report() const;         // the product's file_first inventory of the published build (present = false otherwise)
   [[nodiscard]] std::filesystem::path program() const;   // the viewer program of a successful build
+  [[nodiscard]] std::filesystem::path patched_cue() const;   // SEG-148-T016: the CUE of the patched copy the program plays (empty: it plays the user's disc)
+  // The build log to show: of the running attempt, or (`failed`) of the attempt that failed. A disc-edit build has one log per half (the original disc, then the patched copy).
+  [[nodiscard]] std::filesystem::path log_file(bool failed) const;
   [[nodiscard]] const std::filesystem::path &out_dir() const { return request_.out_dir; }
   void wait();
 
@@ -422,6 +431,7 @@ private:
   ProcessTree tree_;
   mutable std::mutex mutex_;
   std::string message_, summary_;
+  std::filesystem::path patched_cue_;      // guarded by mutex_
   std::thread thread_;
 };
 // The viewer program name inside a build folder.

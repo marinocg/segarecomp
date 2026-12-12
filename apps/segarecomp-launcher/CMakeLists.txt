@@ -28,6 +28,8 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp data_location.cpp catalog_client.cpp private_file.cpp)
 target_include_directories(segarecomp_launcher_core PUBLIC .)
 target_link_libraries(segarecomp_launcher_core PUBLIC SDL3::SDL3 segarecomp::media segarecomp::luau_host)
+# SEG-148-T016 (ADR 0359): the BIOS-requirement check of a Sega CD mod is the product's own (boot_contract), not a launcher copy.
+target_link_libraries(segarecomp_launcher_core PRIVATE segarecomp::machine_sega_cd)
 # Linux only: the glibc the generated programs link against (release default 2.35 = the bundled SDL3's baseline; a developer who built SDL3 on a
 # newer distribution overrides it so a locally staged package links).
 set(SEGARECOMP_ZIG_GLIBC "2.35" CACHE STRING "Linux glibc version the generated programs target")
@@ -377,6 +379,12 @@ if(BUILD_TESTING AND SEGARECOMP_ENABLE_SDL3_VIEWER)
   set_property(TEST launcher_sega_cd_gui_test APPEND PROPERTY LABELS full fast)
   set_property(TEST launcher_sega_cd_gui_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_flow_sdl_prefix}")
   set_property(TEST launcher_sega_cd_gui_test PROPERTY TIMEOUT 900)
+  # SEG-148-T016 (ADR 0359): mods of a Sega CD game in the real window: refusals, approval, failed and cancelled builds, play, isolation, update, rollback, removal, catalog.
+  add_test(NAME launcher_sega_cd_mods_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_sega_cd_mods_gui_test.py
+    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+  set_property(TEST launcher_sega_cd_mods_gui_test APPEND PROPERTY LABELS full)
+  set_property(TEST launcher_sega_cd_mods_gui_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_flow_sdl_prefix}")
+  set_property(TEST launcher_sega_cd_mods_gui_test PROPERTY TIMEOUT 2400)
   add_dependencies(launcher_sega_cd_test segarecomp-launcher)
   set_property(TEST launcher_sega_cd_flow_test APPEND PROPERTY LABELS full fast)
   set_property(TEST launcher_sega_cd_flow_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_flow_sdl_prefix}")

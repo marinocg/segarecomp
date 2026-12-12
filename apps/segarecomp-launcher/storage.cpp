@@ -210,6 +210,17 @@ void scan_console_saves(StorageReport &report, const Catalog &catalog, const fs:
 // SEG-109-T004 (ADR 0253): the Sega CD games' folders under <library>/sega-cd/<id16>/. The generated build folders become ordinary BuildDirUsage rows of the
 // owning entry (so every report, rail and plan treats them like a native game's build); the loose generated files are only counted; the player's own
 // data (backup RAM, input recordings, SEG-132 save states) is measured into EntryUsage::user_data and nothing else.
+// The mod folders of one Sega CD game (SEG-148-T016): real directories named by 32 hex digits, sorted; anything else there is not the launcher's.
+std::vector<std::string> scd_variant_folders(const fs::path &game) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  if (!is_dir_real(game / "variants")) return out;
+  for (fs::directory_iterator it(game / "variants", fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && out.size() < 256; it.increment(ec))
+    if (const std::string name = utf8_of(it->path().filename()); is_hex_digest(name, 32) && is_dir_real(it->path())) out.push_back(name);
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 void scan_sega_cd_games(StorageReport &report, const Catalog &catalog, const fs::path &library_root, const std::atomic<bool> *cancel) {
   for (std::size_t i = 0; i < catalog.entries().size() && i < report.entries.size(); ++i) {
     const LibraryEntry &entry = catalog.entries()[i];
@@ -219,26 +230,34 @@ void scan_sega_cd_games(StorageReport &report, const Catalog &catalog, const fs:
     const fs::path folder = library_root / "sega-cd" / id16;
     if (!is_dir_real(folder)) continue;
     EntryUsage &usage = report.entries[i];
-    struct Spec { const char *name; DirKind kind; };
-    for (const Spec &spec : {Spec{"build", DirKind::current}, Spec{"build.partial", DirKind::partial}, Spec{"build.failed", DirKind::failed}}) {
-      BuildDirUsage dir;
-      dir.name = spec.name;
-      dir.path = folder / spec.name;
-      if (!is_dir_real(dir.path)) continue;
-      dir.kind = spec.kind;
-      dir.owner_id = usage.id;
-      dir.busy_key = "scd-" + id16;
-      std::error_code ec;
-      dir.valid_build = spec.kind == DirKind::current && (fs::is_regular_file(dir.path / "program-viewer", ec) || fs::is_regular_file(dir.path / "program-viewer.exe", ec));
-      measure_build_dir(dir, cancel);
-      if (dir.kind != DirKind::current) report.failed_partial += dir.use.total();
-      usage.total.add(dir.use);
-      usage.dirs.push_back(std::move(dir));
+    // SEG-148-T016: the original game's folder, then every mod's own folder (`variants/<first 32 hex of the package identity>`): the same build folders, the same protected player data. The build of a
+    // mod that is no longer installed is a superseded build of this game; its saves, states and recordings stay user data like everyone else's.
+    struct VariantDir { fs::path dir; std::string label; bool current; };
+    std::vector<VariantDir> variants{{folder, {}, true}};
+    for (const std::string &name : scd_variant_folders(folder))
+      variants.push_back({folder / "variants" / name, " (mod " + name.substr(0, 8) + ")", std::any_of(entry.patches.begin(), entry.patches.end(), [&](const InstalledPatch &p) { return p.identity.substr(0, 32) == name; })});
+    for (const VariantDir &variant : variants) {
+      struct Spec { const char *name; DirKind kind; };
+      for (const Spec &spec : {Spec{"build", variant.current ? DirKind::current : DirKind::superseded}, Spec{"build.partial", DirKind::partial}, Spec{"build.failed", DirKind::failed}}) {
+        BuildDirUsage dir;
+        dir.name = spec.name + variant.label;
+        dir.path = variant.dir / spec.name;
+        if (!is_dir_real(dir.path)) continue;
+        dir.kind = spec.kind;
+        dir.owner_id = usage.id;
+        dir.busy_key = "scd-" + id16;
+        std::error_code ec;
+        for (const char *program : {"program-viewer", "program-viewer.exe", "modded/program-viewer", "modded/program-viewer.exe"}) dir.valid_build = dir.valid_build || (spec.kind == DirKind::current && fs::is_regular_file(dir.path / program, ec));
+        measure_build_dir(dir, cancel);
+        if (dir.kind == DirKind::partial || dir.kind == DirKind::failed) report.failed_partial += dir.use.total();
+        usage.total.add(dir.use);
+        usage.dirs.push_back(std::move(dir));
+      }
+      // Loose generated files of the folder: counted (logs / other), not removable here.
+      for (const char *name : {"run.log", "last-report.json"}) usage.total.logs += measure_path(variant.dir / name);
+      for (const char *name : {"build-backup-ram.bin", "replay-backup-ram.bin", "backup-ram.next"}) usage.total.other += measure_path(variant.dir / name);
+      for (const char *name : {"backup-ram.bin", "backup-ram.bin.prev", "recordings", "states"}) usage.user_data += measure_path(variant.dir / name);   // SEG-132: save states are the player's data too
     }
-    // Loose generated files of the game's folder: counted (logs / other), not removable here.
-    for (const char *name : {"run.log", "last-report.json"}) usage.total.logs += measure_path(folder / name);
-    for (const char *name : {"build-backup-ram.bin", "replay-backup-ram.bin", "backup-ram.next"}) usage.total.other += measure_path(folder / name);
-    usage.user_data = measure_path(folder / "backup-ram.bin") + measure_path(folder / "backup-ram.bin.prev") + measure_path(folder / "recordings") + measure_path(folder / "states");   // SEG-132: save states are the player's data too
   }
   // Folders of games no longer in the library: their generated build folders stay visible (as unlinked rows) so they can still be reclaimed; their user data
   // is left alone and unreported.
@@ -253,8 +272,11 @@ void scan_sega_cd_games(StorageReport &report, const Catalog &catalog, const fs:
     if (cancel != nullptr && cancel->load()) return;
     const std::string id16 = utf8_of(it->path().filename());
     if (!is_hex_digest(id16, 16) || owned.count(id16) != 0 || !is_dir_real(it->path())) continue;
-    struct Spec { const char *name; DirKind kind; };
-    for (const Spec &spec : {Spec{"build", DirKind::unlinked}, Spec{"build.partial", DirKind::partial}, Spec{"build.failed", DirKind::failed}}) {
+    struct Spec { std::string name; DirKind kind; };
+    std::vector<Spec> specs{{"build", DirKind::unlinked}, {"build.partial", DirKind::partial}, {"build.failed", DirKind::failed}};
+    for (const std::string &name : scd_variant_folders(it->path()))
+      for (std::size_t k = 0; k < 3; ++k) specs.push_back({"variants/" + name + "/" + specs[k].name, specs[k].kind});
+    for (const Spec &spec : specs) {
       BuildDirUsage dir;
       dir.name = spec.name;
       dir.path = it->path() / spec.name;
@@ -463,7 +485,7 @@ Plan plan_failed_partial(const StorageReport &report, bool keep_diagnostics, con
     std::error_code ec;  // keep build.log and status.json of a failed build, remove the rest
     for (fs::directory_iterator it(d.path, ec), end; !ec && it != end; it.increment(ec)) {
       const std::string name = utf8_of(it->path().filename());
-      if (name == "build.log" || name == "status.json") continue;
+      if (name == "build.log" || name == "status.json" || name == "vanilla.log" || name == "modded.log") continue;
       std::error_code sec;
       const auto status = it->symlink_status(sec);
       if (sec || (status.type() != fs::file_type::regular && status.type() != fs::file_type::directory)) continue;
@@ -571,11 +593,13 @@ bool item_shape_allowed(const fs::path &relative) {
 bool library_item_shape_allowed(const fs::path &relative) {
   std::vector<std::string> parts;
   for (const auto &p : relative) parts.push_back(utf8_of(p));
-  if (parts.size() < 3 || parts.size() > 4) return false;
+  // SEG-148-T016: the same folders of one mod, `sega-cd/<id16>/variants/<32 hex>/build...`
+  const std::size_t at = parts.size() > 3 && parts[2] == "variants" && is_hex_digest(parts[3], 32) ? 4U : 2U;
+  if (parts.size() < at + 1U || parts.size() > at + 2U) return false;
   for (const auto &p : parts)
     if (p.empty() || p == "." || p == "..") return false;
   if (parts[0] != "sega-cd" || !is_hex_digest(parts[1], 16)) return false;
-  return parts[2] == "build" || parts[2] == "build.partial" || parts[2] == "build.failed";
+  return parts[at] == "build" || parts[at] == "build.partial" || parts[at] == "build.failed";
 }
 
 // The parent of `root` is resolved (macOS /tmp and the like); `root` itself and every descendant are opened without following links.

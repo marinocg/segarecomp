@@ -350,6 +350,26 @@ void scan_source(MigrationPlan &plan, std::size_t max_files, const std::atomic<b
                 const fs::path prel = grel / pname;
                 if (fs::is_symlink(pst)) { plan.refusals.push_back({MigrationRefusal::source_symlink, "a link inside the data root is never followed: " + u8(prel)}); continue; }
                 if (fs::is_directory(pst) && scd_build_name(pname)) { note_regenerable(plan, part.path(), "builds", cancel); continue; }
+                if (fs::is_directory(pst) && pname == "variants") {   // SEG-148-T016: one folder per mod, with the same two classes of content as the game's own
+                  for (const auto &variant : fs::directory_iterator(part.path(), ec)) {
+                    const fs::file_status vst = variant.symlink_status(ec);
+                    const fs::path vrel = prel / variant.path().filename();
+                    if (fs::is_symlink(vst)) { plan.refusals.push_back({MigrationRefusal::source_symlink, "a link inside the data root is never followed: " + u8(vrel)}); continue; }
+                    if (!fs::is_directory(vst)) { plan.left_behind.push_back(u8(vrel)); continue; }
+                    for (const auto &piece : fs::directory_iterator(variant.path(), ec)) {
+                      const std::string cname = u8(piece.path().filename());
+                      const fs::file_status cst = piece.symlink_status(ec);
+                      const fs::path crel = vrel / cname;
+                      if (fs::is_symlink(cst)) { plan.refusals.push_back({MigrationRefusal::source_symlink, "a link inside the data root is never followed: " + u8(crel)}); continue; }
+                      if (fs::is_directory(cst)) { if (scd_build_name(cname)) note_regenerable(plan, piece.path(), "builds", cancel); else scan_durable_tree(plan, piece.path(), crel, "sega_cd_data", max_files, cancel); continue; }
+                      if (!fs::is_regular_file(cst)) { plan.refusals.push_back({MigrationRefusal::source_unsupported_entry, "not a regular file: " + u8(crel)}); continue; }
+                      const auto csz = fs::file_size(piece.path(), ec);
+                      plan.items.push_back({crel, ec ? 0 : csz, "sega_cd_data"});
+                      add_area(plan, "sega_cd_data", ItemClass::durable, ec ? 0 : csz, 1);
+                    }
+                  }
+                  continue;
+                }
                 if (fs::is_directory(pst)) { scan_durable_tree(plan, part.path(), prel, "sega_cd_data", max_files, cancel); continue; }
                 if (!fs::is_regular_file(pst)) { plan.refusals.push_back({MigrationRefusal::source_unsupported_entry, "not a regular file: " + u8(prel)}); continue; }
                 const auto sz = fs::file_size(part.path(), ec);
@@ -722,6 +742,8 @@ RebaseOutcome rebase_catalog(const fs::path &source, const fs::path &dest, const
         if (const auto rel = managed_rel(program, inside)) { program = u8(dest / from_u8(*rel)); ++r.rebased; ++changes; r.rebased_files.push_back(from_u8(program)); }
         else if (inside) { entry.sega_cd.program = scd::ProgramRecord{}; ++r.cleared; ++changes; }   // lived in a regenerable build folder: rebuild
       }
+      for (InstalledPatch &mod : entry.patches)   // SEG-148-T016: a mod's program and patched disc copy always live in its build folder
+        if (!mod.sega_cd.program.path.empty() || !mod.sega_cd.cue_path.empty()) { mod.sega_cd = scd::EntryRecord{}; ++r.cleared; ++changes; }
     }
   }
   if (changes == 0) return r;
@@ -1059,6 +1081,7 @@ CatalogCheck check_destination_catalog(const fs::path &dest_root, const fs::path
     for (const auto &path : e.rom_paths) classify(path, problem);
     if (e.platform_id == "sega-cd") { classify(e.sega_cd.bios_path, problem); classify(e.sega_cd.cue_path, problem); classify(e.sega_cd.program.path, problem); }
     if (!e.cover.empty() && !fs::is_regular_file(lib / "covers" / from_u8(e.cover), ec) && problem.empty()) problem = "a cover it names is missing: " + e.cover;
+    for (const auto &patch : e.patches) { classify(patch.sega_cd.cue_path, problem); classify(patch.sega_cd.program.path, problem); }   // SEG-148-T016
     for (const auto &patch : e.patches)
       if (!fs::is_regular_file(lib / "patches" / from_u8(patch.identity + ".segapatch"), ec) && problem.empty()) problem = "an installed patch package it names is missing";
   }
@@ -1124,9 +1147,15 @@ CleanupPlan plan_old_root_cleanup(const fs::path &bootstrap_file, const DataEnvi
     if (fs::is_directory(S / name, ec) && !path_is_link(S / name)) add_cleanup_dir(plan, S / name, std::string(name) == "cover-downloads" || std::string(name) == "catalog-downloads" ? "downloads" : "compiler_cache");
   if (fs::is_directory(S / "library" / "sega-cd", ec) && !path_is_link(S / "library") && !path_is_link(S / "library" / "sega-cd"))
     for (const auto &g : fs::directory_iterator(S / "library" / "sega-cd", ec))
-      if (fs::is_directory(g.symlink_status(ec)) && !path_is_link(g.path()))
-        for (const char *build : {"build", "build.partial", "build.failed"})
-          if (fs::is_directory(g.path() / build, ec) && !path_is_link(g.path() / build)) add_cleanup_dir(plan, g.path() / build, "builds");
+      if (fs::is_directory(g.symlink_status(ec)) && !path_is_link(g.path())) {
+        std::vector<fs::path> folders{g.path()};   // the game's own folder, then one per mod (SEG-148-T016)
+        if (fs::is_directory(g.path() / "variants", ec) && !path_is_link(g.path() / "variants"))
+          for (const auto &v : fs::directory_iterator(g.path() / "variants", ec))
+            if (fs::is_directory(v.symlink_status(ec)) && !path_is_link(v.path())) folders.push_back(v.path());
+        for (const fs::path &folder : folders)
+          for (const char *build : {"build", "build.partial", "build.failed"})
+            if (fs::is_directory(folder / build, ec) && !path_is_link(folder / build)) add_cleanup_dir(plan, folder / build, "builds");
+      }
   if (include_copies) {
     std::vector<ManifestEntry> manifest;
     if (!read_manifest(bootstrap_file, j.id, manifest)) { plan.kept.push_back("the manifest is unreadable; no migrated copy is offered"); }

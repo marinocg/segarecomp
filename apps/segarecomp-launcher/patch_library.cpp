@@ -2,7 +2,9 @@
 #include "private_file.hpp"
 
 #include "segarecomp/luau_api.hpp"
+#include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/mod.hpp"
+#include "segarecomp/mod_disc.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <map>
@@ -29,6 +31,64 @@ bool read_bounded(const fs::path &path, std::size_t limit, std::vector<std::uint
 
 std::string refusal_for(const std::string &error) { return "This patch cannot be installed: " + error + "."; }
 
+bool has_runtime_payload(const segarecomp::mod::Manifest &m) {
+  return std::any_of(m.payloads.begin(), m.payloads.end(), [](const segarecomp::mod::Payload &p) { return p.kind == "native-c11" || p.kind == "luau-source"; });
+}
+
+std::string short_digest(const std::string &digest) { return digest.size() > 12U ? digest.substr(0, 12) + "..." : digest; }
+
+fs::path utf8_path(const std::string &text) { return fs::path(std::u8string(reinterpret_cast<const char8_t *>(text.c_str()))); }
+
+// SEG-148-T016: the Sega CD branch of the one verification routine. The launcher adds no rule: support, the BIOS requirement and the edit plan are the checks `segarecomp mod disc-build` makes, here
+// made before anything is installed, so an incompatible package is refused with its reason instead of failing a long build. Code eligibility is proven only by the build itself (ADR 0328).
+void verify_disc_mod(const LibraryEntry &entry, const segarecomp::mod::Package &mp, const fs::path &cue, PatchPreview &out) {
+  const segarecomp::mod::Manifest &m = mp.manifest;
+  const char *const wrong_disc = "This mod was made for a different disc or revision. It is only applied to the exact original disc it was made for, never to a similar one.";
+  if (!entry.sega_cd.disc_identity.empty() && entry.sega_cd.disc_identity != m.disc_identity) { out.error = wrong_disc; return; }   // a measured identity already answers; nothing is hashed again
+  if (const auto r = segarecomp::mod::check_standalone(m)) { out.error = refusal_for(r->message); return; }
+  if (has_runtime_payload(m))
+    if (const auto r = segarecomp::luau::scd_scheduled_support(mp)) { out.error = refusal_for(r->message); return; }
+  const scd::Digest sheet = scd::hash_file(cue, scd::max_cue_bytes);
+  if (!sheet.ok) { out.error = "The original disc is needed to verify the mod, and its CUE file cannot be read."; return; }
+  if (sheet.sha256 != entry.sega_cd.cue_sha256) { out.error = "The disc at its recorded location is no longer the original disc in the library; the mod was not verified."; return; }
+  const segarecomp::mod::DiscOpened disc = segarecomp::mod::open_disc(cue);
+  if (!disc.disc) { out.error = "The original disc is needed to verify the mod, and it cannot be read (" + disc.rejection.message + ")."; return; }
+  out.disc_identity = disc.disc->identity();
+  if (out.disc_identity != m.disc_identity) {
+    out.error = entry.sega_cd.disc_identity.empty() ? wrong_disc : "The disc at its recorded location is no longer the original disc in the library; the mod was not verified.";
+    return;
+  }
+  std::vector<std::uint8_t> bios;
+  std::string error;
+  if (!read_bounded(utf8_path(entry.sega_cd.bios_path), scd::max_bios_bytes, bios, error)) { out.error = "The game's BIOS is needed to verify the mod, and it cannot be read (" + error + ")."; return; }
+  if (segarecomp::sha256_hex(bios) != entry.sega_cd.bios_sha256) { out.error = "The BIOS at its recorded location is no longer the one this game was added with; the mod was not verified."; return; }
+  if (segarecomp::machine::sega_cd::check_mod_bios(m, bios, *disc.disc)) {
+    const std::string region = scd::bios_region_of_image(bios);
+    std::string needs;
+    if (m.bios_requirement == "digest") for (const std::string &digest : m.bios_sha256s) needs += (needs.empty() ? "a BIOS with SHA-256 " : " or ") + short_digest(digest);
+    else needs = "the BIOS profile \"" + m.bios_class + "\"";
+    out.error = "This mod needs a different BIOS than this game uses: it requires " + needs + ", and this game uses the BIOS " + short_digest(entry.sega_cd.bios_sha256) + " (" + (region.empty() ? std::string("region not stated") : region) +
+                "). Add the same disc with a BIOS the mod supports as a separate game, then install the mod there.";
+    return;
+  }
+  out.edits_disc = mod_edits_disc(m);
+  if (out.edits_disc)
+    if (const segarecomp::mod::DiscPlan plan = segarecomp::mod::plan_disc_patch(m, mp.files, *disc.disc); !plan.ok) { out.error = refusal_for(plan.rejection.message); return; }
+  out.fits_game = true;
+  out.effective_sha256 = out.disc_identity;
+  if (out.mod_trust == "native") {
+    out.info.has_native = true;
+    out.info.native_abi = m.abi_native;
+    for (const auto &payload : m.payloads) if (payload.kind == "native-c11") { out.info.native_file = payload.path; out.info.native_sha256 = payload.sha256; break; }
+    if (out.info.native_sha256.empty()) { out.error = refusal_for("the package has no native source"); return; }
+  }
+  const PresentationDefaults defaults = mod_presentation_defaults(m);
+  out.info.default_widescreen = defaults.widescreen;
+  out.info.default_side_style = defaults.side_style;
+  out.already_installed = entry.find_patch(mp.identity) != nullptr;
+  out.ok = true;
+}
+
 // SEG-143-T008: the schema 3 branch of the one verification routine (Luau, native ABI 2 and data-only packages; the build route per class is the launcher core's).
 PatchPreview verify_mod(const LibraryEntry &entry, const segarecomp::mod::Package &mp, const fs::path &original_rom, std::vector<std::uint8_t> bytes, std::vector<std::uint8_t> *package_bytes) {
   PatchPreview out;
@@ -39,7 +99,11 @@ PatchPreview verify_mod(const LibraryEntry &entry, const segarecomp::mod::Packag
   out.info.id = m.id; out.info.version = m.version; out.info.name = m.name; out.info.platform = m.platform; out.info.author = m.author; out.info.license = m.license; out.info.identity = mp.identity; out.info.purpose = m.purpose; out.info.requires_capabilities = m.capabilities; out.info.optional_capabilities = m.capabilities_optional;
   out.mod_trust = segarecomp::mod::trust_class(m);
   if (entry.platform_id != m.platform) { out.error = refusal_for("it is for a different platform than this game"); return out; }
-  if (m.platform == "sega-cd") { out.error = refusal_for("mods are played for Genesis games only"); return out; }   // ADR 0328: a disc package has no cartridge revision
+  if (m.platform == "sega-cd") {
+    verify_disc_mod(entry, mp, original_rom, out);
+    if (out.ok && package_bytes != nullptr) *package_bytes = std::move(bytes);
+    return out;
+  }
   bool names_revision = false;
   for (const auto &revision : m.revisions) names_revision = names_revision || revision.sha256 == entry.sha256;
   if (!names_revision) {
@@ -47,7 +111,7 @@ PatchPreview verify_mod(const LibraryEntry &entry, const segarecomp::mod::Packag
     return out;
   }
   out.fits_game = true;
-  if (m.platform != "genesis") { out.error = refusal_for("mods are played for Genesis games only"); return out; }
+  if (m.platform != "genesis") { out.error = refusal_for("mods are played for Genesis and Sega CD games only"); return out; }
   const std::optional<segarecomp::mod::Rejection> unsupported = out.mod_trust == "data" ? std::nullopt : out.mod_trust == "native" ? segarecomp::luau::native_scheduled_support(mp) : (segarecomp::luau::live_support(mp) ? segarecomp::luau::scheduled_support(mp) : std::nullopt);
   if (unsupported) { out.error = refusal_for(unsupported->message); return out; }
   std::vector<std::uint8_t> rom;
@@ -81,7 +145,9 @@ PatchPreview verify(const LibraryEntry &entry, const fs::path &package, const fs
   PatchPreview out;
   std::vector<std::uint8_t> bytes;
   std::string error;
-  if (!read_bounded(package, segarecomp::patch::kMaxPackageBytes, bytes, error)) { out.error = refusal_for("the package " + error); return out; }
+  // A Sega CD package may replace audio tracks, so it has the disc package's own (larger) bound; the archive reader bounds every entry by its kind.
+  const std::size_t limit = entry.platform_id == "sega-cd" ? segarecomp::mod::kMaxDiscArchiveBytes : std::size_t{segarecomp::patch::kMaxPackageBytes};
+  if (!read_bounded(package, limit, bytes, error)) { out.error = refusal_for("the package " + error); return out; }
   segarecomp::patch::Package pkg = segarecomp::patch::read_package(bytes);
   if (!pkg.ok) {   // SEG-143-T008: not a schema 1/2 package: a schema 3 mod package goes through the shared libs/media validation, never a launcher rule
     const segarecomp::mod::Package mp = segarecomp::mod::read_package(bytes);
@@ -123,6 +189,7 @@ ModSet refused_set(std::string error) {
 // The one verification of a launcher mod set: installed members, unchanged stored packages, the exact original, then the shared composition.
 ModSet verify_mod_set(const LibraryEntry &entry, const segarecomp::mod::SetDefinition &definition, const fs::path &original_rom, const fs::path &library_root) {
   if (const std::string unavailable = mods_unavailable_reason(entry.platform_id); !unavailable.empty()) return refused_set(unavailable);
+  if (entry.platform_id != "genesis") return refused_set("Mods of this console cannot be combined yet. Use one mod at a time.");
   if (definition.platform != entry.platform_id) return refused_set("This mod set is for a different platform than this game.");
   std::vector<segarecomp::mod::Package> packages;
   for (const std::string &identity : definition.members) {
@@ -196,12 +263,13 @@ ModSet load_mod_set(const LibraryEntry &entry, const std::string &name, const fs
 std::string patch_label(const InstalledPatch &patch) { return patch.name + (patch.version.empty() ? std::string() : " " + patch.version); }
 
 std::string mods_unavailable_reason(const std::string &platform_id) {
-  if (platform_id == "genesis") return {};
-  const char *name = platform_id == "master-system" ? "Master System" : platform_id == "sega-cd" ? "Sega CD" : "this kind of";
-  return std::string("Mods are available for Genesis / Mega Drive games only. This is a ") + name + " game, so a mod package cannot be installed or played here. Nothing about this game is affected.";
+  if (platform_id == "genesis" || platform_id == "sega-cd") return {};   // SEG-148-T016: Sega CD (experimental)
+  const char *name = platform_id == "master-system" ? "Master System" : "this kind of";
+  return std::string("Mods are available for Genesis / Mega Drive and Sega CD games only. This is a ") + name + " game, so a mod package cannot be installed or played here. Nothing about this game is affected.";
 }
 
 std::string mod_kind_label(const InstalledPatch &patch) {
+  if (patch.edits_disc) return patch.has_native() ? "Native C source (runs with host-process permissions, not sandboxed) and edits to a copy of the disc" : patch.mod_trust == "luau" ? "Luau script and edits to a copy of the disc" : "Edits to a copy of the disc";
   if (patch.has_native()) return "Native C source (runs with host-process permissions, not sandboxed)";
   if (patch.schema3) return patch.mod_trust == "luau" ? "Luau script" : "ROM data edits";
   return "Patched game image";
@@ -218,7 +286,11 @@ std::string mod_capabilities_label(const InstalledPatch &patch) {
 std::string mod_refusal_next_step(const std::string &refusal) {
   const auto has = [&](const char *part) { return refusal.find(part) != std::string::npos; };
   if (has("different game or revision")) return "Choose the package made for this exact game and revision. A mod is never applied to a similar image.";
-  if (has("different platform") || has("Genesis games only") || has("Genesis / Mega Drive games only")) return "Choose a package made for this platform. Mods are available for Genesis games only.";
+  if (has("different disc or revision")) return "Choose the package made for this exact disc and revision. A mod is never applied to a similar disc.";
+  if (has("needs a different BIOS")) return "Add this disc again with a BIOS the mod supports (it becomes a separate game with its own saves), or ask the mod's author for a package for your BIOS.";
+  if (has("BIOS")) return "Locate the original BIOS (Game > Advanced > Locate BIOS), then choose the package again.";
+  if (has("original disc")) return "Locate the original disc (Game > Advanced > Locate disc), then choose the package again.";
+  if (has("different platform") || has("games only")) return "Choose a package made for this platform. Mods are available for Genesis and Sega CD games.";
   if (has("original game file is needed") || has("no longer the original")) return "Find the original game file (Game > Advanced > Find game file), then choose the package again.";
   if (has("changed after it was verified")) return "Nothing was installed. Choose the package again so it is verified as it is now.";
   if (has("executable code")) return "Choose the package again and approve it, or leave it uninstalled.";
@@ -303,14 +375,16 @@ std::string prepare_variant_launch(LibraryEntry &entry, RomView &view, bool *rec
 
 PatchPreview preview_patch(const LibraryEntry &entry, const fs::path &package, const fs::path &original_rom) { return verify(entry, package, original_rom, nullptr); }
 
-PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const fs::path &original_rom, const fs::path &library_root, long long now, bool trust_native) {
+PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const fs::path &original_rom, const fs::path &library_root, long long now, bool trust_native, const std::string &expected_identity) {
   PatchInstall result;
   std::vector<std::uint8_t> bytes;
   const PatchPreview checked = verify(entry, package, original_rom, &bytes);
   if (!checked.ok) { result.error = checked.error; return result; }
   result.identity = checked.info.identity;
+  if (!expected_identity.empty() && result.identity != expected_identity) { result.error = "The package changed after it was verified; it was not installed. Choose it again."; return result; }
   if (checked.info.has_native && !trust_native) { result.error = "This patch contains executable code. It is installed only after you approve it."; return result; }
-  if (entry.platform_id != "genesis") { result.error = "Patches are supported for Genesis / Mega Drive games only."; return result; }
+  if (entry.platform_id != "genesis" && !(entry.platform_id == "sega-cd" && checked.schema3)) { result.error = "Mods are supported for Genesis / Mega Drive and Sega CD games only."; return result; }
+  if (!checked.disc_identity.empty()) entry.sega_cd.disc_identity = checked.disc_identity;
   if (InstalledPatch *existing = const_cast<InstalledPatch *>(entry.find_patch(checked.info.identity)); existing != nullptr) {   // the identical package
     if (existing->has_native() && trust_native && !existing->native_approved) { existing->native_approved = true; result.added = true; }   // an unapproved record is approved by the user's explicit action
     if (existing->schema3) { existing->widescreen = checked.info.default_widescreen; existing->side_style = checked.info.default_side_style; }   // the verified package decides its presentation defaults; a stale record is refreshed in place
@@ -339,6 +413,7 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
   p.schema3 = checked.schema3;
   p.mod_trust = checked.mod_trust;
   p.effective_sha256 = checked.effective_sha256;
+  p.edits_disc = checked.edits_disc;
   if (checked.info.has_native) {
     p.native_source_sha256 = checked.info.native_sha256;
     p.native_abi = checked.info.native_abi;
@@ -357,19 +432,87 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
   return result;
 }
 
-bool remove_patch(LibraryEntry &entry, const std::string &identity, const fs::path &library_root, std::string *error) {
+bool remove_patch(LibraryEntry &entry, const std::string &identity, const fs::path &library_root, std::string *error, bool keep_package_file) {
   const auto it = std::find_if(entry.patches.begin(), entry.patches.end(), [&](const InstalledPatch &p) { return p.identity == identity; });
   if (it == entry.patches.end()) { if (error) *error = "That patch is not installed."; return false; }
   if (entry.selected_variant == identity) entry.selected_variant.clear();
   entry.patches.erase(it);
   // Only the exact installed copy, only a plain file inside <library>/patches (never a link, never a path built from anything but the digest).
-  if (identity.size() == 64U && is_hex_digest(identity, 64)) {
+  if (!keep_package_file && identity.size() == 64U && is_hex_digest(identity, 64)) {
     const fs::path file = library_root / "patches" / (identity + ".segapatch");
     std::error_code ec;
     const auto status = fs::symlink_status(file, ec);
     if (!ec && status.type() == fs::file_type::regular) fs::remove(file, ec);
   }
   return true;
+}
+
+bool mod_edits_disc(const segarecomp::mod::Manifest &manifest) {
+  return std::any_of(manifest.payloads.begin(), manifest.payloads.end(), [](const segarecomp::mod::Payload &p) { return segarecomp::mod::is_disc_kind(p.kind) || p.kind == "guest-asm"; });
+}
+
+namespace {
+scd::Status scd_refused(scd::State state, scd::Refusal refusal) {
+  scd::Status s;
+  s.state = state;
+  s.refusal = refusal;
+  s.bios_ok = true;
+  return s;
+}
+
+// A damaged patched copy is a stale build (Prepare makes a new one), never a problem of the user's own disc.
+scd::Status patched_copy_status(const scd::Status &status) {
+  switch (status.refusal) {
+    case scd::Refusal::cue_missing: case scd::Refusal::cue_changed: case scd::Refusal::disc_file_missing: case scd::Refusal::disc_file_size_mismatch: case scd::Refusal::disc_file_changed:
+      return scd_refused(scd::State::stale, scd::Refusal::program_changed);
+    default: return status;
+  }
+}
+}  // namespace
+
+scd::Status scd_variant_status(const LibraryEntry &entry, const std::string &variant, const fs::path &library_root) {
+  if (variant.empty()) return scd::quick_status(entry.sega_cd);
+  const InstalledPatch *mod = entry.find_patch(variant);
+  std::error_code ec;
+  if (mod == nullptr) return scd_refused(scd::State::stale, scd::Refusal::mod_package_missing);
+  scd::EntryRecord inputs = entry.sega_cd;   // the user's own BIOS and disc: what every build of the mod starts from
+  inputs.program = scd::ProgramRecord{};
+  const scd::Status input_status = scd::quick_status(inputs);
+  if (input_status.refusal != scd::Refusal::program_missing) return input_status;
+  if (fs::symlink_status(library_root / "patches" / (variant + ".segapatch"), ec).type() != fs::file_type::regular) return scd_refused(scd::State::stale, scd::Refusal::mod_package_missing);
+  if (mod->has_native() && !mod->native_approved) return scd_refused(scd::State::stale, scd::Refusal::mod_not_approved);
+  const scd::EntryRecord record = entry.scd_record(variant);
+  if (record.program.path.empty()) return input_status;
+  if (mod->edits_disc && !fs::is_regular_file(utf8_path(record.cue_path), ec)) return scd_refused(scd::State::stale, scd::Refusal::program_file_missing);   // the patched copy goes with its build folder: prepare again
+  scd::Status status = scd::quick_status(record);
+  return mod->edits_disc ? patched_copy_status(status) : status;
+}
+
+scd::Refusal check_installed_scd_mod(const LibraryEntry &entry, const std::string &variant, const fs::path &library_root, segarecomp::mod::Package *package) {
+  const InstalledPatch *mod = entry.find_patch(variant);
+  const fs::path file = library_root / "patches" / (variant + ".segapatch");
+  std::error_code ec;
+  if (mod == nullptr || !is_hex_digest(variant, 64) || fs::symlink_status(file, ec).type() != fs::file_type::regular) return scd::Refusal::mod_package_missing;
+  if (mod->has_native() && !mod->native_approved) return scd::Refusal::mod_not_approved;
+  segarecomp::mod::Package read = segarecomp::mod::read_package_file(file);
+  // The record decides nothing the package says otherwise: identity, target disc, trust class and whether it edits the disc are the verified package's own.
+  if (!read.ok || read.identity != variant || read.manifest.platform != "sega-cd" || read.manifest.disc_identity != mod->effective_sha256 || segarecomp::mod::trust_class(read.manifest) != mod->mod_trust ||
+      mod_edits_disc(read.manifest) != mod->edits_disc || (mod->mod_trust == "native") != mod->has_native())
+    return scd::Refusal::mod_package_changed;
+  if (package != nullptr) *package = std::move(read);
+  return scd::Refusal::none;
+}
+
+scd::Plan prepare_scd_variant_launch(const LibraryEntry &entry, const std::string &variant, const fs::path &library_root, std::atomic<std::uint64_t> *done, const std::atomic<bool> *cancel) {
+  if (!variant.empty()) {
+    scd::Plan refused;
+    refused.status = scd_variant_status(entry, variant, library_root);
+    if (refused.status.state != scd::State::ready && refused.status.refusal != scd::Refusal::program_changed) return refused;   // program_changed: the file hash below is the authority, not its time stamp
+    if (const scd::Refusal mod = check_installed_scd_mod(entry, variant, library_root); mod != scd::Refusal::none) { refused.status = scd_refused(scd::State::stale, mod); return refused; }
+  }
+  scd::Plan plan = scd::prepare_launch(entry.scd_record(variant), false, done, cancel);
+  if (const InstalledPatch *mod = entry.find_patch(variant); mod != nullptr && mod->edits_disc) plan.status = patched_copy_status(plan.status);
+  return plan;
 }
 
 }  // namespace launcher

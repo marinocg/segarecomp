@@ -40,16 +40,24 @@ ModStatus App::mod_status_of(const LibraryEntry &entry, const StatusInfo &info, 
 
 std::string App::mod_switch_block(const LibraryEntry &entry) const {
   if (catalog_.read_only()) return "This library was written by a newer Segarecomp, so mods cannot be changed here.";
-  if (is_building(entry.id()) || is_queued(entry.id()) || game_ != nullptr || maintenance_active()) return "Wait for the running preparation or game to finish before switching version or removing a mod.";
+  if (scd_mod_job_.valid()) return "Wait for the running mod check to finish before switching version or removing a mod.";
+  if (is_building(entry.id()) || is_queued(entry.id()) || game_ != nullptr || maintenance_active() || (entry.platform_id == "sega-cd" && (scd_launch_job_.valid() || scd_import_job_.valid()))) return "Wait for the running preparation or game to finish before switching version or removing a mod.";
   return {};
 }
 
 void App::patch_chosen(const std::string &id, const std::string &path) {
   LibraryEntry *entry = catalog_.find_id(id);
-  if (entry == nullptr || entry->platform_id != "genesis") return;
+  if (entry == nullptr || (entry->platform_id != "genesis" && entry->platform_id != "sega-cd")) return;
   if (catalog_.read_only()) { show_message("The library is read-only", {"This library was written by a newer Segarecomp, so patches cannot be installed or changed here."}); return; }
-  const fs::path rom = usable_rom_path(*entry);
-  const PatchPreview preview = preview_patch(*entry, from_u8(path), rom);
+  if (entry->platform_id == "sega-cd") { scd_start_mod_job(*entry, path, false, false); return; }   // the whole disc is hashed: on a worker, then the same sheet
+  show_patch_preview(id, path, preview_patch(*entry, from_u8(path), usable_rom_path(*entry)));
+}
+
+// The verification result of a chosen package: the refusal, or the install / approval sheet.
+void App::show_patch_preview(const std::string &id, const std::string &path, const PatchPreview &preview) {
+  const LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr) return;
+  const bool disc = entry->platform_id == "sega-cd";
   if (!preview.ok) {
     refuse_patch(id, preview.error);
     trace("patch=refused");
@@ -63,14 +71,17 @@ void App::patch_chosen(const std::string &id, const std::string &path) {
   modal_.title = "Install " + preview.info.name + " " + preview.info.version + "?";
   modal_.ids = {id};
   modal_.target = preview.info.identity;
-  const std::string kind = preview.schema3 ? (preview.mod_trust == "native" ? "Schema 3 mod with native C source" : preview.mod_trust == "luau" ? "Schema 3 mod with a Luau script" : "Schema 3 mod with ROM data edits")
+  const std::string kind = preview.schema3 ? (preview.mod_trust == "native" ? "Schema 3 mod with native C source" : preview.mod_trust == "luau" ? "Schema 3 mod with a Luau script" : disc ? "Schema 3 mod with disc edits" : "Schema 3 mod with ROM data edits")
                                             : (preview.info.has_native ? (preview.info.has_rom ? "Patch package with a patched image and native C source" : "Patch package with native C source") : "Patch package with a patched image");
   const std::string range = preview.info.widescreen_width_max < 0 ? std::string("not stated by the author") : "up to " + std::to_string(preview.info.widescreen_width_max) + " on the Widescreen Width scale";
   // 1. the verification result comes BEFORE any consent: what was checked, and that nothing is installed yet
-  modal_.lines = {"Verified: this package is made for the exact original image of this game (SHA-256 match) and every payload checked out. Nothing is installed yet.",
+  modal_.lines = {disc ? "Verified: this package is made for this exact disc (canonical disc identity match), it accepts this game's BIOS and every payload checked out. Nothing is installed yet."
+                       : "Verified: this package is made for the exact original image of this game (SHA-256 match) and every payload checked out. Nothing is installed yet.",
                   "Package: " + preview.info.name + ", version " + preview.info.version + ", author " + (preview.info.author.empty() ? std::string("not stated") : preview.info.author) + (preview.info.license.empty() ? std::string() : " (" + preview.info.license + ")") + ".",
-                  "Target: " + entry->title() + ", original image " + (entry->sha256.size() >= 12 ? entry->sha256.substr(0, 12) + "..." : entry->sha256) + ". Kind: " + kind + ".",
+                  "Target: " + entry->title() + (disc ? ", disc identity " + short_hash(preview.disc_identity) : ", original image " + (entry->sha256.size() >= 12 ? entry->sha256.substr(0, 12) + "..." : entry->sha256)) + ". Kind: " + kind + ".",
                   std::string(preview.already_installed ? "This exact package is already installed on this game." : "Purpose: " + (preview.info.purpose.empty() ? std::string("not stated") : preview.info.purpose) + (preview.schema3 ? std::string() : ". Validated width: " + range) + ".")};
+  if (disc) modal_.lines.push_back(preview.edits_disc ? "Disc edits: preparing this mod makes a patched COPY of your disc in this game's library folder (it needs about the size of the disc) and plays that copy. Your own disc and BIOS files are only read."
+                                                      : "No disc edits: the modded version plays from your own disc, which is only read.");
   if (preview.info.has_native) {   // SEG-124 (ADR 0267): this package CARRIES EXECUTABLE SOURCE; the sheet is the user's approval of its exact identity
     std::string caps;
     for (const auto &c : {std::pair<unsigned, const char *>{segarecomp::patch::kCapFrameWorkRam, "work RAM snapshot"}, {segarecomp::patch::kCapFrameVdp, "VDP state"},
@@ -104,14 +115,11 @@ void App::patch_chosen(const std::string &id, const std::string &path) {
 void App::patch_install_confirmed(const std::string &id, const std::string &package, bool trust_native) {
   LibraryEntry *entry = catalog_.find_id(id);
   if (entry == nullptr || catalog_.read_only()) return;
-  const PatchInstall result = install_patch(*entry, from_u8(package), usable_rom_path(*entry), library_dir_, now_seconds(), trust_native);
-  if (result.ok && !patch_expected_identity_.empty() && result.identity != patch_expected_identity_) {
-    // the file changed between the preview and the confirmation: what would be installed is not what was shown
-    if (result.added) { std::string ignored; (void)remove_patch(*entry, result.identity, library_dir_, &ignored); }
-    refuse_patch(id, "The package changed after it was verified; it was not installed. Choose it again.");
-    show_message("This mod cannot be installed", {patch_notices_[id], "Next step: " + mod_refusal_next_step(patch_notices_[id]), "Nothing was installed or approved."});
-    return;
-  }
+  if (entry->platform_id == "sega-cd") { scd_start_mod_job(*entry, package, true, trust_native); return; }
+  finish_patch_install(id, install_patch(*entry, from_u8(package), usable_rom_path(*entry), library_dir_, now_seconds(), trust_native, patch_expected_identity_));
+}
+
+void App::finish_patch_install(const std::string &id, const PatchInstall &result) {
   if (!result.ok) {
     refuse_patch(id, result.error);
     trace("patch=install_failed");
@@ -131,6 +139,13 @@ void App::select_variant(const std::string &id, const std::string &identity) {
   if (entry == nullptr || entry->selected_variant == identity || catalog_.read_only()) return;
   if (!identity.empty() && entry->find_patch(identity) == nullptr) return;   // only an installed patch can be selected
   if (is_building(id) || is_queued(id) || (game_ && game_id_ == id)) { toast("Wait for the running build or game to finish before switching version.", true); return; }
+  if (entry->platform_id == "sega-cd") {
+    if (scd_launch_job_.valid() || scd_import_job_.valid()) { toast("Wait for the running check to finish before switching version.", true); return; }
+    failures_.erase(id);   // what the last run or build of one version said is never shown for another
+    diagnostics_.erase(id);
+    scd_last_outcome_.erase(id);
+    scd_build_notes_.erase(id);
+  }
   const InstalledPatch *before = entry->selected_patch();
   const std::string from = before == nullptr ? std::string() : patch_label(*before);
   entry->selected_variant = identity;
@@ -159,16 +174,36 @@ void App::patch_remove_confirmed(const Modal &sheet) {
   LibraryEntry *entry = catalog_.find_id(sheet.ids.front());
   if (entry == nullptr || catalog_.read_only()) return;
   if (is_building(entry->id()) || is_queued(entry->id()) || (game_ && game_id_ == entry->id())) { toast("Wait for the running build or game to finish first.", true); return; }
+  if (entry->platform_id == "sega-cd") {
+    if (const std::string block = mod_switch_block(*entry); !block.empty()) { toast(block, true); return; }
+  }
   // The build folder of the patched variant, remembered before the record disappears: only this one folder can be offered for deletion.
   fs::path built_dir;
-  if (sheet.delete_cache) {
+  std::vector<PlanItem> scd_builds;   // SEG-148-T016: only this mod's generated build folders; its saves, states and recordings stay, like everything of Vanilla
+  if (sheet.delete_cache && entry->platform_id == "sega-cd") {
+    std::error_code ec;
+    for (const char *name : {"build", "build.failed"}) {
+      const fs::path dir = scd_variant_dir(library_dir_, *entry, sheet.target) / name;
+      if (fs::is_directory(fs::symlink_status(dir, ec))) scd_builds.push_back(PlanItem{dir, 0, true});
+    }
+  } else if (sheet.delete_cache) {
     const RomView variant = view_for_variant(*entry, sheet.target);
     built_dir = entry_dir(variant, layout_);
   }
   std::string error;
-  if (!remove_patch(*entry, sheet.target, library_dir_, &error)) { show_message("The mod could not be removed", {error}); return; }
+  // The same disc can be in the library with another BIOS: its installed copy of this package is the same file and stays.
+  const bool shared = std::any_of(catalog_.entries().begin(), catalog_.entries().end(), [&](const LibraryEntry &o) { return &o != entry && o.find_patch(sheet.target) != nullptr; });
+  if (!remove_patch(*entry, sheet.target, library_dir_, &error, shared)) { show_message("The mod could not be removed", {error}); return; }
   patch_refused_.erase(entry->id());
   patch_notices_[entry->id()] = "Mod removed. The original game and its Vanilla version are unchanged.";
+  if (entry->platform_id == "sega-cd") { failures_.erase(entry->id()); diagnostics_.erase(entry->id()); scd_last_outcome_.erase(entry->id()); scd_build_notes_.erase(entry->id()); }
+  if (!scd_builds.empty()) {
+    Plan plan;
+    plan.kind = PlanKind::superseded;
+    plan.entry_ids = {entry->id()};
+    plan.items = std::move(scd_builds);
+    run_plan(plan);
+  }
   if (!built_dir.empty()) {
     const std::string key = u8s(built_dir.filename());
     entry->builds.erase(std::remove_if(entry->builds.begin(), entry->builds.end(), [&](const BuildRecord &b) { return b.key == key && !b.variant.empty(); }), entry->builds.end());
