@@ -383,7 +383,9 @@ static int get_cdd(SvcReader *r, ScdMachine *s) {
   REQ(s->disc != NULL && d->index <= s->disc->track_count);
   REQ(d->lba >= -(int32_t)(1 << 20) && d->lba < (int32_t)(1 << 22));
   REQ(d->anchor <= s->now && d->grid_line0 < TICKS_LIMIT / SCD_LINE_TICKS_MACHINE);
-  REQ(d->next_tick == 0U || near_tick(d->next_tick, s->now, 8U));
+  /* The drive tick is scheduled only while the drive is active (the gate and CDC sections it depends on are already read). An idle drive keeps the time of its last tick, however long ago, and recomputes
+   * it when it becomes active again: a past value is then legitimate, a far future one never is. */
+  REQ(d->next_tick == 0U || near_tick(d->next_tick, s->now, 8U) || (!scd_cdd_active(s) && d->next_tick < s->now));
   return 1;
 }
 

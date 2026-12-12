@@ -349,6 +349,11 @@ def main():
             code, zsave = session(z, ["6 snap 1", "6 dump 1 %s" % (tmp / "z.scd"), "%d quit" % (frames + 40)], 0, tmp, "zsave")
             code, zload = session(z, ["3 slurp 1 %s" % (tmp / "z.scd"), "4 restore 1", "%d quit" % (frames + 40)], 0, tmp, "zload")
             consistent(zload, zref, "z80+audio: a state saved in one process reproduces the reference run in another")
+            # the drive is idle by now and its last tick is more than 8 frames old: such a state must load, not be refused as impossible
+            code, _ = session(z, ["12 snap 1", "12 dump 1 %s" % (tmp / "zidle.scd"), "%d quit" % (frames + 40)], 0, tmp, "zidlesave")
+            code, zidle = session(z, ["3 slurp 1 %s" % (tmp / "zidle.scd"), "4 restore 1", "%d quit" % (frames + 40)], 0, tmp, "zidleload")
+            check(zidle is not None and zidle["S"] and all(" ok" in x for x in zidle["S"]), "z80+audio: a state saved long after the drive went idle loads (%s)" % (zidle["S"] if zidle else None))
+            consistent(zidle, zref, "z80+audio: a state saved with an idle drive reproduces the reference run")
             zsz = (tmp / "z.scd").stat().st_size
             print("      measured: one Sega CD snapshot with the Z80, YM2612, PSG and mixer is %d bytes" % zsz)
             # the Z80 state is bound into the build contract: a state of the Z80 build is not accepted by the build without it, and vice versa
