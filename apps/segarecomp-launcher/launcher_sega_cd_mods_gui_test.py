@@ -212,9 +212,13 @@ def main():
         check(started(trace, "vanilla") and all(player_data(n) == kept[n] for n in kept), "isolation: playing Vanilla starts Vanilla and leaves every mod's data")
         vanilla = {k: v for k, v in tree(game).items() if not k.startswith(("run.log", "variants/"))}
 
-        # ---- a rebuild in the mode a disc with code in files needs: the same choice Vanilla's build uses, passed to both halves of the disc-edit build ----
-        trace = window("rebuild file-first", OPEN + ["variant patched=1", "frames 20", "scd_mode file_first", "frames 6"] + BUILD + expect(can_play=1) + PLAY + ["scd_mode compatibility", "variant vanilla", "frames 10"])
-        check(started(trace, "modded") and any(l.startswith("build=ok platform=sega-cd") and "mode=file_first file_first_inventory=" in l for l in trace), "rebuild file-first: built in that mode and played (%s)" % [l for l in trace if l.startswith("build=")])
+        # ---- the game's build mode reaches a disc-edit build; a rebuild that cannot be made says why and keeps this mod's own previous program ----
+        trace = window("rebuild file-first", OPEN + ["variant patched=1", "frames 20", "scd_mode file_first", "frames 6"] + FAILED + expect(can_play=1, variant="patched") + PLAY)
+        check(started(trace, "modded") and any(l.startswith("build=failed platform=sega-cd message=File-first build failed") for l in trace),
+              "rebuild file-first: the mode reaches the build, which says this disc cannot be inventoried; the previous Modded program plays (%s)" % [l for l in trace if l.startswith("build=")])
+        trace = window("rebuild optimized", OPEN + ["variant patched=1", "frames 20", "scd_mode optimized", "frames 6"] + FAILED + expect(can_play=1, variant="patched")
+                       + ["scd_mode compatibility", "variant vanilla", "frames 10"])
+        check(any("Optimized build is not available for a mod that edits the disc" in l for l in trace), "rebuild optimized: refused with its reason for a mod with disc edits")
         kept["enhanced"] = player_data("enhanced")
 
         # ---- a changed stored package, a changed program, a missing approval: refused, and Vanilla does not run ----

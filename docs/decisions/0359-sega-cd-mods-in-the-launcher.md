@@ -13,7 +13,7 @@ A Sega CD game in the library is identified by its BIOS and CUE digests, and its
    the edit plan against the real disc. The whole-disc hash runs on a worker. The measured identity is kept in the library record; an older entry is measured in the background, and until then the catalog offers it nothing.
 2. **Build route by content.** A package that writes disc bytes is built by `mod disc-build`, without changing that pipeline; it plays from the patched copy, and the evidence build of the original disc is deleted before the build is published.
    A package that writes none is built from the user's own disc with `--mod-package`, `--mod-identity` and the same variant key `disc-build` computes (`disc_variant_key`): the program is already bound to disc, BIOS and package, so a copy would prove nothing.
-   A build is published only when the product's own record names the approved package. *Optimized* is refused for disc edits, because `disc-build` has no such policy.
+   A build is published only when the product's own record names the approved package. *Optimized* is refused for disc edits, because `disc-build` has no such policy; the other build modes are the game's choice and reach both halves. A failed or cancelled rebuild keeps the mod's own previous program, which stays playable.
 3. **A folder per variant.** Vanilla keeps its folder. A mod owns `variants/<first 32 hex of the package identity>` below it, with the same names inside. Builds there are ordinary storage; backup RAM, states and recordings are protected player data
    and survive the removal of the mod. A new version of a mod is another package, so it starts with its own saves.
 4. **A record per variant.** Each installed mod holds its own program record. Every status, launch and replay takes the selected variant's record; a mod without a program has none, and no path reads Vanilla's instead. Before a launch the stored package is read and verified again and its approval checked.
@@ -27,4 +27,9 @@ A Sega CD game in the library is identified by its BIOS and CUE digests, and its
 
 ## Evidence
 
-Synthetic only: `launcher_sega_cd_mods_gui_test` (real window, real builds, real viewer, dummy drivers; Linux), `launcher_sega_cd_test`, `launcher_catalog_test`, `storage_test`, `data_location_test`.
+Synthetic only, Linux, dummy video and audio drivers:
+
+- `launcher_sega_cd_mods_gui_test` (real window, real builds, real SDL3 viewer): refusal for another disc and another BIOS, approval and its refusal, failed and cancelled builds, build and play of a presentation-only, a native disc-edit and a Luau mod, save isolation, refusal of a changed package, changed program and missing approval, update, rollback, removal, and catalog install.
+- `launcher_sega_cd_test` (variant records, library schema, removal), `launcher_catalog_test` (matching by disc identity and BIOS), `storage_test`, `data_location_test`.
+
+Not exercised: Windows and macOS (the window suite skips itself), a disc edit that the build rejects as ineligible, the picture a mod's presentation draws from the launcher, a catalog update offer for a Sega CD mod.
