@@ -257,6 +257,7 @@ blended = tuple((c0 * 128 + c1 * 127 + 127) // 255 for c0, c1 in zip((255, 0, 0)
 cli.check(pixel(200, 100) == blended and pixel(204, 100) == (0x12, 0x34, 0x56), f"overlay: straight alpha over the transformed picture: {pixel(200, 100)} vs {blended}")
 cli.check(pixel(8, 8) == (0x12, 0x34, 0x56), "the render-phase VDP copy reads the guest's real CRAM (not the presentation override)")
 
+cli.check(p["read"]("widescreen.trace") is None, "no per-frame widescreen trace without the journal")
 cli.check("widescreen" not in p["mod"], "an older-ABI script mod with frame.sms_vdp + overlay.rgba pays no raster-journal cost (no authored widescreen evidence, no journal)")
 
 # SEG-147-T013 F: the same legacy presentation from native C11 providers built for ABI minor 6 (before the authored widescreen) and minor 7 (with it, unused): the legacy scroll, palette remap,
@@ -296,8 +297,17 @@ for minor in (6, 7):
     cli.check(guest(lp) == guest(v), f"minor {minor}: the guest is bit-identical to Vanilla")
     cli.check(lp["read"]("presented.rgb") == picture, f"minor {minor}: the legacy scroll, palette remap, authored sprites and overlay are presented exactly as the script's")
     cli.check(("widescreen" in lp["mod"]) == (minor >= 7), f"minor {minor}: the journal is attached only for a provider built for minor 7 or later")
+    trace = lp["read"]("widescreen.trace")
+    cli.check((trace is not None) == (minor >= 7), f"minor {minor}: the per-frame widescreen.trace exists only with the journal")
     if minor >= 7:
         cli.check(lp["mod"]["widescreen"]["scenery_frames"] == 0, "minor 7 without scenery: no frame is presented as authored widescreen")
+        rows = trace.decode().splitlines()
+        counts = {}
+        for row in rows[:-1]:
+            seq, reason, left, width, hud = row.split()
+            counts[reason] = counts.get(reason, 0) + 1
+            cli.check(reason != "ok" and left == "0", f"minor 7 legacy scroll: no frame is served or widened: {row}")
+        cli.check(rows[-1] == "dropped 0" and counts == lp["mod"]["widescreen"]["reasons"], f"widescreen.trace matches the summary: {counts} vs {lp['mod']['widescreen']['reasons']}")
 
 empty_package, empty_id = pack("empty", project("empty", mutate=only, script="function render(frame) end\n"))
 empty_program, _ = program("empty", empty_package, empty_id)

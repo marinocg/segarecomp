@@ -33,6 +33,7 @@ struct SmsSdl3Viewer {
   size_t script_count, script_next;
   uint16_t script_pad;
   uint64_t polls;
+  uint8_t wide_served; /* ADR 0356: the latest presented frame's authored scenery was served */
   SvWidescreenSupport l3_support; /* SEG-121: whether the latest Level 3 request produced the sprite spill (never Available) */
   SmsSdl3Composer composer; /* SEG-147-T006: a scheduled mod's presentation, or NULL */
   SmsSdl3WideComposer wide;  /* SEG-147-T013: a scheduled mod's authored widescreen, or NULL */
@@ -42,6 +43,8 @@ struct SmsSdl3Viewer {
 #define EXT_SURFACE_W (SMS_FB_WIDTH + 2u * SMS_EXT_MAX_SIDE)
 static uint8_t g_ext_rgb[EXT_SURFACE_W * SMS_FB_MAX_HEIGHT * 3u];
 static const char k_wrapped_note[] = "Background repeats existing scenery; this does not reveal more of the game world.";
+static const char k_authored_note[] = "Authored scenery from the installed package; scenes it does not describe show the original picture.";
+static const char k_authored_fallback_note[] = "The installed package does not describe this scene: the original picture is shown.";
 static const char k_sprite_note[] = "Background repeats existing scenery. Only sprites crossing the screen edges can extend; this does not expand the game world.";
 
 static uint64_t sdl_now(void *ctx) { (void)ctx; return SDL_GetTicksNS(); }
@@ -221,22 +224,19 @@ static int sdl_present(void *ctx, const uint8_t *fb, uint32_t height) {
   if (v->wide != NULL && v->ext_attached) { /* SEG-147-T013: the authored widescreen presentation of exactly this frame */
     SvExtendedSurface authored;
     const int kind = v->wide(fb, height, *v->sequence, rgb, &authored);
+    v->wide_served = kind == 1;
     if (kind == 1) return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &authored);
+    /* ADR 0356 (fallback contract): an authored package's frame without served scenery (declined by the provider or rejected by the host) is the NATIVE picture, presented as Original with only the
+     * layers the host kept (independent ones: every scenery-dependent layer was dropped with the scenery). The viewer's own generic wrapped extension never stands in for it, under any side style. */
     if (kind == 2) {
-      SvExtendedSurface generic;
-      if (build_extension(v, rgb, height, &generic) && generic.rgb24 != NULL) { /* the viewer's own (wrapped, Partial) extension, with the mod's layers and actor report: never called authored */
-        generic.layers = authored.layers;
-        generic.layer_count = authored.layer_count;
-        return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &generic);
-      }
       authored.actor_stage = 0u; /* a picture-only surface: its sprite pixels are already in `rgb` */
       return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &authored);
     }
   }
   if (v->composer != NULL && v->composer(fb, height, rgb) != 0) /* the mod's presented picture replaces ours for this frame; a declined frame leaves `rgb` as converted above */
     return sv_host_present(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3);
-  /* The picture is 256 x 192 or 256 x 224 lines; the shared presenter fits the active height with the right aspect. */
-  if (v->ext_attached) {
+  /* The picture is 256 x 192 or 256 x 224 lines; the shared presenter fits the active height with the right aspect. The generic extension serves games without an authored composer only. */
+  if (v->ext_attached && v->wide == NULL) {
     SvExtendedSurface surface;
     if (build_extension(v, rgb, height, &surface))
       return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &surface);
@@ -247,6 +247,13 @@ static int sdl_present(void *ctx, const uint8_t *fb, uint32_t height) {
 /* What the producer last achieved. Master System Level 2 can be at best Partial (the name table wraps); Level 3 adds only the sprites that cross the screen edges, also at best Partial. */
 static void sdl_widescreen_caps(void *ctx, SvWidescreenCaps *out) {
   const SmsSdl3Viewer *v = (const SmsSdl3Viewer *)ctx;
+  if (v->wide != NULL) { /* ADR 0356: an authored package. Scenery is its own, served frame by frame (Partial: unsupported frames show the original picture); it offers no Level 3 and no generic repetition */
+    out->extended = v->ext_attached ? SV_WS_PARTIAL : SV_WS_UNAVAILABLE;
+    out->enhanced = SV_WS_UNAVAILABLE;
+    out->partial_note = v->wide_served ? k_authored_note : k_authored_fallback_note;
+    out->enhanced_note = NULL;
+    return;
+  }
   out->extended = v->ext_attached ? v->l2_support : SV_WS_UNAVAILABLE;
   out->enhanced = v->ext_attached && v->l2_support != SV_WS_UNAVAILABLE ? v->l3_support : SV_WS_UNAVAILABLE;
   out->partial_note = k_wrapped_note;

@@ -60,6 +60,15 @@ int sms_mod_host_nondeterministic(void);
 void sms_mod_host_summary(FILE *out, const char *extra);
 /* SEG-147-T013: the last composed authored surface (*width x *height RGB888, layers included), or NULL without a journal. */
 const uint8_t *sms_mod_host_last_wide(uint32_t *width, uint32_t *height);
+/* Headless evidence (SEG-147-T013): one record per composed authored frame, in order (bounded; frames past the bound are counted in *dropped, never silently lost). Each record is the frame's
+ * identity, the host's scenery decision (SmsWideReason; 0 = served), the produced surface's left columns and width, and whether a layer was composed. NULL without a journal. */
+typedef struct SmsModWideTrace {
+  uint64_t sequence;
+  uint8_t scenery_reason, hud_served;
+  uint16_t left, width;
+} SmsModWideTrace;
+#define SMS_MOD_WIDE_TRACE_MAX 262144U
+const SmsModWideTrace *sms_mod_host_wide_trace(uint32_t *count, uint64_t *dropped);
 /* The last presented picture (256 x *height RGB888), or NULL before the first finished frame. */
 const uint8_t *sms_mod_host_last_presented(uint32_t *height);
 

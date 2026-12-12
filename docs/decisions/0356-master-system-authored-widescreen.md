@@ -37,7 +37,8 @@ changing what the guest executes or the native picture, and without a second ren
    exactly the presented frame (`sequence` = `frames_completed`), every pattern a served pixel reads is known on its line (the bytes in effect on that line, from the change log; a unit marked
    unstable refuses), no displayed line has the vertical-scroll lock, the provider's placement was computed for the frame's own margin, no
    legacy picture offset is active and the provider did not decline scenery. Otherwise nothing authored is used and a stable reason is reported (`stale`, `no_frame`, `no_plan`, `no_window`,
-   `missing_cell`, `unavailable_cell`, `pool_pattern`, `vscroll_lock`, `vram_unstable`, `placement`, `declined`); the viewer then presents its generic surface, never a partial world.
+   `missing_cell`, `unavailable_cell`, `pool_pattern`, `vscroll_lock`, `vram_unstable`, `placement`, `declined`); the frame is then presented as the native picture, never a partial world
+   (see the fallback contract in decision 7).
 5. **Virtual sprites** (`vsprite_add`, at most 128): `VERIFIED` actors are drawn only from the frame's own journaled VRAM and CRAM (a pool pattern claimed as verified is a range fault);
    `AUTHORED` ones from the mod's pool. `OUTSIDE_ONLY` prevents double drawing where the hardware already drew; `BEHIND` honours background priority (inside from the journal, outside from the served
    scenery). Outside the picture a sprite is drawn only when the scenery is served.
@@ -56,6 +57,13 @@ changing what the guest executes or the native picture, and without a second ren
    layers), virtual sprites, or every layer (`HUD`).
 7. **One composer, one presenter.** `sms_mod_widescreen_compose` (platform mod library) builds the surface; the SDL3 viewer presents it as an `SvExtendedSurface` with source `AUTHORED` through the
    existing shared host (`sv_geom_resolve_production`); headless `--mod-aspect N:M[:square]` plans with `sv_geom_plan` and writes a `presented_wide.rgb` artifact and a `widescreen` summary.
+   **Fallback contract.** With an authored composer attached (a mod with the raster journal), a frame without served scenery is the NATIVE picture, presented as Original with only the
+   independent layers: the SDL3 viewer never substitutes its own generic wrapped extension (SEG-120/121) for an authored package, under any side style (Comfort, Borders or Raw), and its widescreen
+   capability reports Level 2 Partial with an authored wording (scenes the package does not describe show the original picture) and no Level 3. A package may therefore state that unsupported
+   scenes keep the original presentation. The generic extension is unchanged for games without an authored composer (unmodded games and mods without the journal). Side styles apply only to served
+   authored frames (Comfort and Raw pass the authored columns through; Borders replaces them).
+   The headless runner also writes `widescreen.trace` (one line per presented frame: sequence, the host's scenery reason, the picture's left column, the surface width and whether a layer was composed;
+   then `dropped N`, bounded at 262,144 rows): per-frame admission evidence for external qualification tools, which cannot observe the host's verdict from inside the provider.
 8. **Lifecycle.** Output is staged per callback and committed only by a callback that did not fault; a restore, reset, rewind or aspect change invalidates the journal and the bound sequence, so the next
    presented frame carries nothing from another timeline.
 

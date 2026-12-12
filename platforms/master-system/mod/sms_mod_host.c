@@ -61,6 +61,9 @@ static SmsRasterJournal journal;
 static int journal_attached;
 static uint8_t wide_rgb[SMS_WIDE_MAX_BYTES];
 static SmsWideResult wide_last;
+static SmsModWideTrace wide_trace[SMS_MOD_WIDE_TRACE_MAX];
+static uint32_t wide_trace_count;
+static uint64_t wide_trace_dropped;
 static SmsSha256 wide_stream;
 static uint64_t wide_frames, wide_scenery_frames, wide_reason_counts[16], wide_vs_verified, wide_vs_authored, wide_spill, wide_pool_pixels, wide_hud_frames, wide_layers_dropped, wide_sprite_frames;
 /* Per scene token (the provider's coverage claim): frames, served frames, scenery reasons and provider decline reasons. Bounded: tokens past the table are counted under "(more)". */
@@ -160,6 +163,16 @@ static void frame_done(void *context, uint64_t frame) {
     (void)sms_mod_host_compose_wide(frame_renderer->last, height, frame_renderer->frames_completed, wide_rgb, &wide_last, layers, &count);
     sms_mod_widescreen_blend_layers(layers, count, wide_rgb, &wide_last);
     ++wide_frames;
+    if (wide_trace_count < SMS_MOD_WIDE_TRACE_MAX) {
+      SmsModWideTrace *t = &wide_trace[wide_trace_count++];
+      t->sequence = wide_last.sequence;
+      t->scenery_reason = (uint8_t)wide_last.scenery_reason;
+      t->hud_served = wide_last.hud_served;
+      t->left = (uint16_t)wide_last.left;
+      t->width = (uint16_t)wide_last.width;
+    } else {
+      ++wide_trace_dropped;
+    }
     if (wide_last.scenery_served) ++wide_scenery_frames;
     ++wide_reason_counts[(unsigned)wide_last.scenery_reason & 15U];
     wide_scene_count_frame(&wide_last);
@@ -335,6 +348,8 @@ int sms_mod_host_attach(SmsMachine *machine, SmsPad *pad, SmsVdp *vdp, SmsRender
   sms_sha256_init(&stream);
   sms_sha256_init(&wide_stream);
   wide_scene_count = 0U;
+  wide_trace_count = 0U;
+  wide_trace_dropped = 0U;
   if (strstr(rows[lead].capabilities, "frame.sms_vdp") != NULL && draws_wide(rows[lead].capabilities) && configs[lead].provider != NULL && configs[lead].provider->required_minor >= 7U) {
     /* SEG-147-T013: only an authored widescreen mod pays for the journal: a native provider built for ABI minor 7 or later (an older package, or a Luau script, cannot reach the widescreen API:
      * it keeps the legacy presentation path, scroll included, with no journal cost) */
@@ -451,7 +466,7 @@ int sms_mod_host_wide_surface(const uint8_t *framebuffer, uint32_t height, uint6
     out->source = SV_EXTSRC_AUTHORED;
     return 1;
   }
-  /* nothing genuine outside the picture: the picture (and the layers) only; the caller may still offer its own generic extension, reported as such */
+  /* nothing genuine outside the picture: the picture (and the independent layers) only, presented as Original (the viewer never substitutes its generic extension, ADR 0356) */
   out->rgb24 = native_rgb;
   out->size = (size_t)SMS_FB_WIDTH * height * 3U;
   out->width = (int)SMS_FB_WIDTH;
@@ -490,6 +505,12 @@ int sms_mod_host_observe(const char *list) {
   }
   observing = 1;
   return 1;
+}
+
+const SmsModWideTrace *sms_mod_host_wide_trace(uint32_t *count, uint64_t *dropped) {
+  *count = wide_trace_count;
+  *dropped = wide_trace_dropped;
+  return journal_attached ? wide_trace : NULL;
 }
 
 const uint8_t *sms_mod_host_last_wide(uint32_t *width, uint32_t *height) {

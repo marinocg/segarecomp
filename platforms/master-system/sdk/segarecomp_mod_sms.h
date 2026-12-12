@@ -172,7 +172,7 @@ typedef struct SegaSmsWidescreenApi {
   int (*vsprite_add)(const SegaSmsVirtualSprite *sprite);
   /* overlay.rgba. Positioned layer 1..4 of w x h (1..128 each, at most 32768 pixels for all layers), anchored to the picture (reference 0) or the presented surface (1) with the shared anchor order
    * top_left=0 .. bottom_right=8, offset (dx, dy), draw order z 0..3. The host positions it for the frame's visible geometry (centred or placed).
-   * A layer is INDEPENDENT (valid over the native picture under whatever geometry the host presents, including its generic fallback) unless `z` also carries SEGA_SMS_LAYER_WITH_SCENERY: then it belongs
+   * A layer is INDEPENDENT (valid over the native picture under whatever geometry the host presents, including the native-picture fallback) unless `z` also carries SEGA_SMS_LAYER_WITH_SCENERY: then it belongs
    * to this callback's authored geometry (for example a HUD moved into the margin together with the cover of its native place) and is composed only when the frame's scenery is served with this callback's
    * windows and placement. When the scenery is not served (declined by the provider or rejected by the host for any reason) every such layer of the frame is dropped with it, never composed against
    * other geometry; independent layers are kept. */

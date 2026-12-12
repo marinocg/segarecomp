@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "sms_mod_host.h"
+#include "sms_mod_widescreen.h"
 #include "sms_render.h"
 #include "sms_snapshot.h"
 #include "sms_vdp.h"
@@ -182,6 +183,21 @@ int sms_headless_mod_finish(const char *artifacts) {
       f = fopen(path, "wb");
       if (f == NULL) return 0;
       ok &= fwrite(wide, 1, (size_t)wide_w * wide_h * 3u, f) == (size_t)wide_w * wide_h * 3u;
+      ok &= fclose(f) == 0;
+    }
+  }
+  {
+    uint32_t n = 0u, i;
+    uint64_t dropped = 0u;
+    const SmsModWideTrace *t = sms_mod_host_wide_trace(&n, &dropped);
+    if (t != NULL) { /* SEG-147-T013: the host's per-frame authored-scenery decision: "<sequence> <reason> <left> <width> <hud>", then "dropped <n>" */
+      if (snprintf(path, sizeof path, "%s/widescreen.trace", artifacts) >= (int)sizeof path) return 0;
+      f = fopen(path, "wb");
+      if (f == NULL) return 0;
+      for (i = 0u; i < n; ++i)
+        ok &= fprintf(f, "%llu %s %u %u %u\n", (unsigned long long)t[i].sequence, sms_wide_reason_name((SmsWideReason)t[i].scenery_reason), (unsigned)t[i].left, (unsigned)t[i].width,
+                      (unsigned)t[i].hud_served) > 0;
+      ok &= fprintf(f, "dropped %llu\n", (unsigned long long)dropped) > 0;
       ok &= fclose(f) == 0;
     }
   }

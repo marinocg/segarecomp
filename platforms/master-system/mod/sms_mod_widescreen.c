@@ -215,7 +215,6 @@ int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence,
     }
     /* ---- scenery ---- */
     if ((p->declined & SEGA_SMS_COMPONENT_SCENERY) != 0U) res->scenery_reason = SMS_WIDE_DECLINED;
-    else if (p->has_scroll) res->scenery_reason = SMS_WIDE_PLACEMENT; /* a legacy picture offset would detach the picture from its world columns */
     else if (frame == NULL) res->scenery_reason = SMS_WIDE_NO_FRAME;
     else if (f == NULL) res->scenery_reason = SMS_WIDE_STALE;
     else if (side == 0U) res->scenery_reason = SMS_WIDE_NO_PLAN;
@@ -256,7 +255,6 @@ int sms_mod_widescreen_compose(const SmsModPresentation *p, uint64_t p_sequence,
   /* ---- virtual sprites ---- */
   if (is_bound) {
     if ((p->declined & SEGA_SMS_COMPONENT_SPRITES) != 0U) res->sprite_reason = SMS_WIDE_DECLINED;
-    else if (p->has_scroll) res->sprite_reason = SMS_WIDE_PLACEMENT;
     else if (p->vsprite_count == 0U) res->sprite_reason = SMS_WIDE_OK;
     else res->sprite_reason = draw_vsprites(p, f, height, left, right, res->scenery_served, res);
     res->sprites_served = (uint8_t)(res->sprite_reason == SMS_WIDE_OK && p->vsprite_count != 0U);
