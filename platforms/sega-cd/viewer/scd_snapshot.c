@@ -115,7 +115,11 @@ static void z80_view(ScdMachine *m, ScdZ80SnapshotView *view, int *have) {
   if (ops == NULL || ops->snapshot_parts == NULL || ops->snapshot_parts(m, view) != 0) view->refuse = "the main-side Z80 cannot be saved by this build";
 }
 
-const char *scd_snapshot_refusal(const ScdMachine *machine) {
+/* `restoring`: the machine is about to be REPLACED by a state rather than captured. A requested diagnostic frame capture is a pure observer of the timeline it runs on (its line sampling is part of the
+ * state), so a state may replace a machine whose captures are all still pending: each is then taken on the restored timeline at its onset (one whose frame began before the state's barrier reports
+ * `lines_incomplete`, one at or before it stays `pending`). It is never saved (a capture in progress is not part of a state), and a restore over a capture already taken is refused: that capture would
+ * describe a timeline the restore abandons. */
+static const char *machine_refusal(const ScdMachine *machine, int restoring) {
   ScdZ80SnapshotView view;
   int have;
   ScdMachine *m = (ScdMachine *)machine;   /* z80_view only reads */
@@ -135,7 +139,8 @@ const char *scd_snapshot_refusal(const ScdMachine *machine) {
   if (m->sub_wait_request != 0U) return "the machine is inside an instruction";
   if (m->input != NULL && (!m->input->live || m->input->recording || m->input->next != m->input->count)) return "input is scripted or being recorded";
   if (scd_vdp_host_access(m, &host, &host_bytes, &raster, &raster_bytes, &line0, &line0_bytes, &fields) != 0) return "the video device host is missing";
-  if (fields.capture_count != 0U) return "a diagnostic frame capture is requested";
+  if (!restoring && fields.capture_count != 0U) return "a diagnostic frame capture is requested";
+  if (restoring && fields.capture_taken != 0U) return "a diagnostic frame capture was already taken on the timeline a restore would abandon";
   if (fields.dma_armed != 0U) return "the machine is inside a video transfer";
   z80_view(m, &view, &have);
   if (have) {
@@ -148,6 +153,9 @@ const char *scd_snapshot_refusal(const ScdMachine *machine) {
   }
   return NULL;
 }
+
+const char *scd_snapshot_refusal(const ScdMachine *machine) { return machine_refusal(machine, 0); }
+const char *scd_snapshot_restore_refusal(const ScdMachine *machine) { return machine_refusal(machine, 1); }
 
 static void sha_str(const char *tag, const char *text, uint8_t out[32]) {
   GenesisSha256 sha;
@@ -375,7 +383,9 @@ static int get_cdd(SvcReader *r, ScdMachine *s) {
   REQ(s->disc != NULL && d->index <= s->disc->track_count);
   REQ(d->lba >= -(int32_t)(1 << 20) && d->lba < (int32_t)(1 << 22));
   REQ(d->anchor <= s->now && d->grid_line0 < TICKS_LIMIT / SCD_LINE_TICKS_MACHINE);
-  REQ(d->next_tick == 0U || near_tick(d->next_tick, s->now, 8U));
+  /* The drive tick is scheduled only while the drive is active (the gate and CDC sections it depends on are already read). An idle drive keeps the time of its last tick, however long ago, and recomputes
+   * it when it becomes active again: a past value is then legitimate, a far future one never is. */
+  REQ(d->next_tick == 0U || near_tick(d->next_tick, s->now, 8U) || (!scd_cdd_active(s) && d->next_tick < s->now));
   return 1;
 }
 
@@ -1084,7 +1094,7 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
   status = parse_container(data, size, &info, views);
   if (info_out != NULL) *info_out = info;
   if (status != SCD_SNAPSHOT_OK) return status;
-  if (scd_snapshot_refusal(machine) != NULL) return SCD_SNAPSHOT_NOT_CAPTURABLE;   /* the running machine must itself be one a state can replace */
+  if (machine_refusal(machine, 1) != NULL) return SCD_SNAPSHOT_NOT_CAPTURABLE;   /* the running machine must itself be one a state can replace */
   sha_str(k_disc_tag, machine->program->disc.identity, disc);
   sha_str(k_bios_tag, machine->authentic->bios_sha256, bios);
   if (memcmp(info.disc_sha256, disc, 32U) != 0 || memcmp(info.bios_sha256, bios, 32U) != 0) return SCD_SNAPSHOT_WRONG_DISC;

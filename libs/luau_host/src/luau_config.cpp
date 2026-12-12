@@ -158,6 +158,14 @@ namespace {
 const std::vector<std::string> kScdScheduled = {"host.log", "frame.work_ram", "memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm",
                                                 "memory.write.main.work_ram", "input.read", "input.intercept", "state.mod", "audio.command.send",
                                                 "audio.event.read"};
+// SEG-148-T015: a NATIVE Sega CD provider also draws through the shared Genesis VDP presentation adapter (the Sega CD video is the Genesis VDP). frame.vdp stays required-only (the package layer refuses an
+// optional declaration). A Luau script has no Sega CD presentation binding yet: these stay refused for it. frame.word_ram (ADR 0358): the render-phase Word RAM copy, native providers only as well.
+const std::vector<std::string> kScdNativePresentation = {"overlay.rgba", "scenery.words", "frame.vdp", "frame.word_ram"};
+std::vector<std::string> scd_served(const mod::Manifest &m) {
+  std::vector<std::string> served = kScdScheduled;
+  if (std::any_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return p.kind == "native-c11"; })) served.insert(served.end(), kScdNativePresentation.begin(), kScdNativePresentation.end());
+  return served;
+}
 }
 
 std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package) {
@@ -175,20 +183,29 @@ std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package)
   if (!native && m.abi_native != 0) return mod::Rejection{"E_LIVE_ABI", "a native ABI 2 provider does not run here"};
   if (m.has_hooks) return mod::Rejection{"E_HOOK_CPU_UNSUPPORTED", "function hooks have no Sega CD implementation"};
   if (auto r = mod::check_audio_interface(m)) return r;
+  const std::vector<std::string> served = scd_served(m);
   for (const std::string &c : m.capabilities)
-    if (std::find(kScdScheduled.begin(), kScdScheduled.end(), c) == kScdScheduled.end())
+    if (std::find(served.begin(), served.end(), c) == served.end())
       return mod::Rejection{"E_LIVE_CAPABILITY", "the capability " + c + " is not supported by the Sega CD scheduled path"};
-  for (const std::string &c : restricted_config(m, kScdScheduled).capabilities)   // a memory capability alone never authorizes an offset
+  for (const std::string &c : restricted_config(m, served).capabilities)   // a memory capability alone never authorizes an offset
     for (const auto &[prefix, write] : {std::pair<std::string_view, bool>{"memory.read.", false}, std::pair<std::string_view, bool>{"memory.write.", true}}) {
       if (c.rfind(prefix, 0) != 0) continue;
       const std::string space = c.substr(prefix.size());
       if (std::none_of(m.memory.begin(), m.memory.end(), [&](const mod::MemoryRange &r) { return r.space == space && (write ? r.access != "read" : r.access != "write"); }))
         return mod::Rejection{"E_RANGE_DECLARATION", "the package declares a memory capability but no memory range with that access: " + c};
     }
+  // SEG-148-T015 (ADR 0358): frame.word_ram copies the declared main.word_ram read ranges at every onset: at least one, at most 65536 bytes in all (the scheduler refuses the same at attach)
+  const std::vector<std::string> granted = restricted_config(m, served).capabilities;
+  if (std::find(granted.begin(), granted.end(), "frame.word_ram") != granted.end()) {
+    std::uint64_t total = 0;
+    for (const mod::MemoryRange &r : m.memory)
+      if (r.space == "main.word_ram" && r.access != "write") total += r.length;
+    if (total == 0U || total > 65536U) return mod::Rejection{"E_WORD_RAM_SNAPSHOT_RANGE", "frame.word_ram needs main.word_ram read ranges of 1 to 65536 bytes in all (declared " + std::to_string(total) + ")"};
+  }
   return std::nullopt;
 }
 
-HostConfig scd_scheduled_host_config(const mod::Manifest &manifest) { return restricted_config(manifest, kScdScheduled); }
+HostConfig scd_scheduled_host_config(const mod::Manifest &manifest) { return restricted_config(manifest, scd_served(manifest)); }
 
 HostConfig live_host_config(const mod::Manifest &manifest) {
   HostConfig h = host_config_for(manifest);

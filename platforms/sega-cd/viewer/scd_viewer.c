@@ -42,6 +42,7 @@ typedef struct ScdSdlHost {
    * presented (the onset number the driver hands over), which the adapter compares with the stamp the machine put on the extension result. */
   GenesisFrameExtension *extension;
   uint64_t frame_sequence;
+  int compat_attached; /* SEG-148-T015: the drawing mod's presentation adapter is attached to `extension` (once) */
   /* SEG-104 (ADR 0244): the CD-DA stream. The machine hands over one drive sector at a time (scd_live.h `audio`); the frames wait here
    * until the end of the video frame and are then presented under the Genesis audio policy (queue limit, underrun, mute counters). A one-way
    * flow: nothing here is read by the machine, and a frame that does not fit is counted and dropped, never waited for. */
@@ -252,7 +253,16 @@ static int sdl_present(void *ctx, const struct GenesisFrameArtifact *frame, uint
   return h->host.present(h->host.ctx, frame);
 }
 
-static GenesisFrameExtension *sdl_extension(void *ctx) { return ((ScdSdlHost *)ctx)->extension; }
+/* SEG-148-T015: a program whose mod draws publishes the shared Genesis VDP presentation adapter on the machine; it is attached to the viewer's target exactly as the Genesis viewer attaches a scheduled
+ * mod (the trusted scheduled-mod attach). A program without one (every Vanilla program) has none, and nothing changes. */
+static GenesisFrameExtension *sdl_extension(void *ctx) {
+  ScdSdlHost *h = (ScdSdlHost *)ctx;
+  if (!h->compat_attached && h->extension != NULL && h->machine != NULL && h->machine->mod_present_compat != NULL) {
+    h->compat_attached = 1;
+    if (genesis_sdl3_viewer_attach_scheduled_mod_compat(h->sdl, h->extension, h->machine->mod_present_compat, NULL, h->machine->mod_present_caps) != 0) fprintf(stderr, "viewer: the mod's presentation could not be attached\n");
+  }
+  return h->extension;
+}
 
 static void flush_cdda(ScdSdlHost *h, int force) {
   if (h->pending_frames == 0U) {

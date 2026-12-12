@@ -153,7 +153,7 @@ struct Options {
 // The `sega-cd build` options a disc build forwards: host tools and the machine's inputs. Deliberately absent: `--emit-arg` (hand-admitted extents are never evidence), every option that turns a
 // proof source off (`--static-boot`, `--static-discovery`, which would weaken the refusals), and the test-only controls (`--boot-fixture-profiles`, `--pass-set`, `--viewer-host-source`).
 constexpr std::string_view kForwarded[] = {"--jobs", "--cache-dir", "--cc-arg", "--cxx", "--cxx-arg", "--link-arg", "--pass-timeout", "--optimize", "--viewer", "--sdl3-include", "--sdl3-lib",
-                                           "--input-script", "--backup-ram", "--until-tick"};
+                                           "--input-script", "--backup-ram", "--until-tick", "--file-first", "--file-first-max-bytes", "--file-first-max-offsets"};   // file-first: a disc whose code is loaded from files
 
 bool parse(int argc, char **argv, Options &o, const std::string &sub) {
   for (int i = 3; i < argc; ++i) {

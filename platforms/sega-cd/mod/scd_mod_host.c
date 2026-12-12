@@ -6,6 +6,9 @@
 
 #include "scd_mod_scheduler.h"
 #include "scd_snapshot.h"
+#ifdef SEGARECOMP_SCD_MOD_RENDER /* SEG-148-T015: the mod draws: the shared Genesis VDP presentation adapter is linked */
+#include "scd_mod_render.h"
+#endif
 
 /* The build's generated artifact. */
 extern const char segarecomp_scd_mod_identity[];     /* package identity, 64 hex */
@@ -31,9 +34,9 @@ typedef struct Region { uint32_t offset, length; } Region;
 typedef struct PadEntry { uint32_t frame; uint8_t mask; } PadEntry;
 
 static struct {
-  uint32_t frames, checkpoint, rewind_at, rewind_run;
-  int have_frames, have_checkpoint, have_rewind, have_pad, have_ram, invalid;
-  const char *save_path, *load_path;
+  uint32_t frames, checkpoint, rewind_at, rewind_run, margin;
+  int have_frames, have_checkpoint, have_rewind, have_pad, have_ram, have_margin, invalid;
+  const char *save_path, *load_path, *present_dir;
   PadEntry pad[PAD_ENTRIES_MAX];
   uint32_t pad_count;
   Region regions[SCD_MOD_OBSERVE_REGIONS];
@@ -162,6 +165,16 @@ int scd_mod_host_option(const char *name, const char *value) {
     opt.load_path = value;
     return 1;
   }
+#ifdef SEGARECOMP_SCD_MOD_RENDER
+  if (strcmp(name, "--mod-margin") == 0 && !opt.have_margin) { /* SEG-148-T015: the headless presentation's per-side margin (0 = Original) */
+    opt.have_margin = 1;
+    return parse_whole(value, 672U, &opt.margin) ? 1 : -1;
+  }
+  if (strcmp(name, "--mod-present-dir") == 0 && opt.present_dir == NULL) {
+    opt.present_dir = value;
+    return 1;
+  }
+#endif
   if (strcmp(name, "--mod-rewind") == 0 && !opt.have_rewind) {
     const char *p = value;
     opt.have_rewind = 1;
@@ -171,18 +184,22 @@ int scd_mod_host_option(const char *name, const char *value) {
 }
 
 int scd_mod_host_frame_driven(void) {
+  if (opt.present_dir != NULL && !opt.have_margin) return -1;
   if (opt.have_frames) {
     if ((opt.save_path != NULL) != (opt.have_checkpoint != 0)) return -1;
     if ((opt.have_checkpoint && opt.checkpoint > opt.frames) || (opt.have_rewind && (opt.rewind_at > opt.frames || opt.rewind_run > FRAMES_MAX - opt.rewind_at))) return -1;
     return 1;
   }
-  return opt.have_pad || opt.have_checkpoint || opt.have_rewind || opt.save_path != NULL || opt.load_path != NULL ? -1 : 0;
+  return opt.have_pad || opt.have_checkpoint || opt.have_rewind || opt.have_margin || opt.save_path != NULL || opt.load_path != NULL ? -1 : 0;
 }
 
 static void frame_done(void *context, uint64_t frame) {
   const ScdMachine *m = (const ScdMachine *)context;
   uint32_t i, at = 0U;
   frames_completed = frame + 1U;
+#ifdef SEGARECOMP_SCD_MOD_RENDER
+  scd_mod_render_frame_done((ScdMachine *)context, frame); /* the presentation's work-RAM copy: after this onset's frame-end */
+#endif
   if (frame >= SCD_MOD_OBSERVE_FRAMES) return;
   for (i = 0U; i < opt.region_count; ++i) {
     memcpy(&samples[frame][at], &m->work_ram[opt.regions[i].offset], opt.regions[i].length);
@@ -250,8 +267,15 @@ int scd_mod_host_attach(ScdMachine *machine) {
   config.audio_count = load_audio(audio);
   config.frame_done = frame_done;
   config.frame_done_context = machine;
+#ifdef SEGARECOMP_SCD_MOD_RENDER
+  scd_mod_render_prepare(&scheduler, &config);
+#endif
   if (scd_mod_scheduler_attach(&scheduler, machine, &config, &rejection) != 0) return refuse(rejection);
   attached = 1;
+#ifdef SEGARECOMP_SCD_MOD_RENDER
+  if (scd_mod_render_attached(machine) != 0 && opt.have_margin) return refuse("E_PRESENT_UNAVAILABLE"); /* a headless presentation was asked of a mod that draws nothing */
+  if (opt.have_margin && scd_mod_render_headless(machine, opt.margin, opt.present_dir) != 0) return refuse("E_PRESENT_UNAVAILABLE");
+#endif
   fprintf(stderr, "MOD_LOADED {\"mod\":\"%s\",\"package_identity\":\"%s\",\"capabilities\":\"%s\",\"ranges\":%lu}\n", scheduler.mod_id, segarecomp_scd_mod_identity, segarecomp_scd_mod_capabilities,
           segarecomp_scd_mod_range_count);
   return 0;
@@ -291,10 +315,12 @@ static int load_state(ScdMachine *m, const char *path) {
   fclose(f);
   st = scd_snapshot_restore(m, data, size);
   if (st != SCD_SNAPSHOT_OK) {
+    const char *why = st == SCD_SNAPSHOT_NOT_CAPTURABLE ? scd_snapshot_restore_refusal(m) : NULL; /* the configuration that cannot take a state, named */
     load_status = "refused";
-    fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"%s\",\"nondeterministic\":%s}\n",
-            st == SCD_SNAPSHOT_MOD_MISMATCH ? "E_STATE_MOD_MISMATCH" : st == SCD_SNAPSHOT_MOD_REJECTED ? "E_STATE_MOD_REJECTED" : st == SCD_SNAPSHOT_WRONG_DISC ? "E_STATE_WRONG_DISC" : "E_STATE_REFUSED",
-            scd_snapshot_status_text(st), nondeterministic_text());
+    fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"",
+            st == SCD_SNAPSHOT_MOD_MISMATCH ? "E_STATE_MOD_MISMATCH" : st == SCD_SNAPSHOT_MOD_REJECTED ? "E_STATE_MOD_REJECTED" : st == SCD_SNAPSHOT_WRONG_DISC ? "E_STATE_WRONG_DISC" : "E_STATE_REFUSED");
+    put_json_text(stderr, why != NULL ? why : scd_snapshot_status_text(st), (uint32_t)strlen(why != NULL ? why : scd_snapshot_status_text(st)));
+    fprintf(stderr, "\",\"nondeterministic\":%s}\n", nondeterministic_text());
     return 1;
   }
   load_status = "ok";
@@ -371,6 +397,9 @@ int scd_mod_host_drive(ScdMachine *m, ScdRunResult *result) {
       }
     }
     *result = advance_frame(m);
+#ifdef SEGARECOMP_SCD_MOD_RENDER
+    scd_mod_render_headless_collect(m); /* the frame presented at the onset just run (a restore drops an awaiting one) */
+#endif
   }
   if ((opt.save_path != NULL && !saved) || (opt.have_rewind && !rewound)) {
     (void)refuse("E_RUN_INCOMPLETE"); /* a requested state operation the run never reached is not a success */
@@ -416,6 +445,9 @@ void scd_mod_host_finish(ScdMachine *m, FILE *out) {
     }
     fputc(']', out);
   }
+#ifdef SEGARECOMP_SCD_MOD_RENDER
+  scd_mod_render_summary(out);
+#endif
   fputs("}\n", out);
   scd_mod_scheduler_detach(&scheduler);
   attached = 0;

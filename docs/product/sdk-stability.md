@@ -80,7 +80,7 @@ Generated from the [support matrix](mod-support-matrix.md), which also names the
 | Memory access | supported-with-limitations | supported-with-limitations | experimental |
 | Function hooks | supported-with-limitations | unsupported | unsupported |
 | Asset authoring | experimental | supported-with-limitations | experimental |
-| Graphics and HUD | supported-with-limitations | supported-with-limitations | unsupported |
+| Graphics and HUD | supported-with-limitations | supported-with-limitations | experimental |
 | Widescreen presentation (4:3 to 32:9 geometry; coverage is per package and per scene) | supported-with-limitations | experimental | experimental |
 | Guest-native audio | supported-with-limitations | supported-with-limitations | experimental |
 | Enhanced audio | unsupported | unsupported | unsupported |

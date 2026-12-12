@@ -212,7 +212,7 @@ class ModMatrixRulesTest(unittest.TestCase):
 
     def test_supported_without_test_evidence_fails(self):
         def edit(m):
-            row = matrix_row(m, "sega_cd", "graphics-hud")
+            row = matrix_row(m, "sega_cd", "function-hooks")   # a row without test evidence (Sega CD graphics-hud has cited tests since SEG-148-T015)
             row["level"] = "supported-with-limitations"
         self.assertRejected(edit, "requires cited test evidence")
 

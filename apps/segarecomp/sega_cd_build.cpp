@@ -385,7 +385,7 @@ class Builder {
       all.insert(all.end(), z80_objects_.begin(), z80_objects_.end());
       std::error_code ec;
       fs::remove(exe, ec);
-      if (run_process(link_command(all, exe, false, mod_.luau), o_.output / "link-mod.log", {}, 600) != 0) return fail({"mod", "linking the mod program failed: " + read_text(o_.output / "link-mod.log", 2048)});
+      if (run_process(link_command(all, exe, false, mod_.cxx), o_.output / "link-mod.log", {}, 600) != 0) return fail({"mod", "linking the mod program failed: " + read_text(o_.output / "link-mod.log", 2048)});
       stage("mod", "done");
     }
     std::string viewer_path;
@@ -562,7 +562,7 @@ class Builder {
       for (const auto &a : o_.cxx_args) material += "cxxarg " + a + "\n";
     }
     std::vector<fs::path> files;
-    for (const char *rel : {"platforms/sega-cd/runtime", "platforms/sega-cd/viewer", "platforms/sega-cd/mod", "platforms/sega-cd/sdk", "platforms/sdk", "platforms/genesis/runtime", "platforms/genesis/viewer", "platforms/genesis/machine/include", "libs/cpu/m68k/include",
+    for (const char *rel : {"platforms/sega-cd/runtime", "platforms/sega-cd/viewer", "platforms/sega-cd/mod", "platforms/sega-cd/sdk", "platforms/sdk", "platforms/genesis/sdk", "platforms/genesis/runtime", "platforms/genesis/viewer", "platforms/genesis/machine/include", "libs/cpu/m68k/include",
                             "libs/device/sega/genesis/include", "libs/codegen/c11/include", "libs/viewer/include", "libs/viewer/src",
                             "libs/device/sega/psg/include", "libs/device/sega/ym2612/include"}) {
       std::error_code ec;
@@ -704,7 +704,7 @@ class Builder {
     std::vector<fs::path> runtime = runtime_sources(), main_unit{o_.runtime_dir / "platforms/sega-cd/runtime/scd_main.c"};
     const auto drop = [&](const char *name) { runtime.erase(std::remove_if(runtime.begin(), runtime.end(), [&](const fs::path &s) { return s.filename() == name; }), runtime.end()); };
     drop("scd_main.c");
-    if (mod_.luau) drop("cxx_runtime_shim.c");
+    if (mod_.cxx) drop("cxx_runtime_shim.c");
     unsigned rebuilt = 0;
     std::vector<fs::path> main_objects, codec_objects;
     if (const auto f = objects_for(runtime, {}, false, mod_runtime_objects_, rebuilt)) return f;
@@ -886,7 +886,7 @@ class Builder {
     all.insert(all.end(), rt_objects.begin(), rt_objects.end());
     all.insert(all.end(), z80_objects_.begin(), z80_objects_.end());
     all.insert(all.end(), viewer_objects.begin(), viewer_objects.end());
-    if (run_process(link_command(all, viewer, !host, mod_.ok && mod_.luau), o_.output / "link-viewer.log", {}, 600) != 0) return Failure{"viewer", "linking the viewer failed: " + read_text(o_.output / "link-viewer.log", 2048)};
+    if (run_process(link_command(all, viewer, !host, mod_.ok && mod_.cxx), o_.output / "link-viewer.log", {}, 600) != 0) return Failure{"viewer", "linking the viewer failed: " + read_text(o_.output / "link-viewer.log", 2048)};
     return std::nullopt;
   }
 

@@ -2700,6 +2700,46 @@ segarecomp_enable_warnings(sega_cd_mod_scheduler_tests)
 add_test(NAME sega_cd_mod_scheduler_tests COMMAND sega_cd_mod_scheduler_tests)
 set_tests_properties(sega_cd_mod_scheduler_tests PROPERTIES TIMEOUT 300)
 set_property(TEST sega_cd_mod_scheduler_tests APPEND PROPERTY LABELS full fast)
+# SEG-148-T015: the ONE Genesis VDP presentation adapter (platforms/genesis/viewer/mod_render_adapter.hpp) through the Sega CD mod host and the real Sega CD presentation seam, and the same frame through the
+# Genesis scheduled-mod host (mod_capture.cpp as a played native program compiles it): independently computed side-column, sprite and HUD pixels, Genesis/Sega CD parity, the ordinary route, capability
+# refusals, a minor-6 provider and the unchanged native frame. The synthetic provider is compiled once per platform from one source.
+foreach(_ws_platform gen scd)
+  add_library(widescreen_artist_${_ws_platform} OBJECT fixtures/mod_sdk/widescreen_artist_${_ws_platform}.c)
+  set_target_properties(widescreen_artist_${_ws_platform} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_include_directories(widescreen_artist_${_ws_platform} PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sdk ${PROJECT_SOURCE_DIR}/platforms/genesis/sdk ${PROJECT_SOURCE_DIR}/platforms/sega-cd/sdk)
+  if(NOT MSVC)
+    target_compile_options(widescreen_artist_${_ws_platform} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+endforeach()
+target_compile_definitions(widescreen_artist_gen PRIVATE SEGA_MOD_TARGET_PLATFORM=1 SEGA_MOD_TARGET_ABI_MAJOR=2U SEGA_MOD_TARGET_ABI_MINOR=7U)
+target_compile_definitions(widescreen_artist_scd PRIVATE SEGA_MOD_TARGET_PLATFORM=3 SEGA_MOD_TARGET_ABI_MAJOR=2U SEGA_MOD_TARGET_ABI_MINOR=7U WS_ENTRY=widescreen_scd_provider)
+add_library(scd_minor6_provider OBJECT fixtures/mod_sdk/scd_minor6_provider.c)
+set_target_properties(scd_minor6_provider PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_include_directories(scd_minor6_provider PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sdk ${PROJECT_SOURCE_DIR}/platforms/genesis/sdk ${PROJECT_SOURCE_DIR}/platforms/sega-cd/sdk)
+target_compile_definitions(scd_minor6_provider PRIVATE SEGA_MOD_TARGET_PLATFORM=3 SEGA_MOD_TARGET_ABI_MAJOR=2U SEGA_MOD_TARGET_ABI_MINOR=6U)
+if(NOT MSVC)
+  target_compile_options(scd_minor6_provider PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_executable(mod_render_parity_tests mod_render_parity_test.cpp fixtures/mod_sdk/widescreen_artist_artifact.c
+  ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer/mod_capture.cpp ${PROJECT_SOURCE_DIR}/platforms/sega-cd/mod/scd_mod_render.cpp
+  $<TARGET_OBJECTS:widescreen_artist_gen> $<TARGET_OBJECTS:widescreen_artist_scd> $<TARGET_OBJECTS:scd_minor6_provider>
+  ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c ${PROJECT_SOURCE_DIR}/platforms/sega-cd/viewer/scd_snapshot.c)
+target_include_directories(mod_render_parity_tests PRIVATE ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer ${PROJECT_SOURCE_DIR}/libs/viewer/include ${PROJECT_SOURCE_DIR}/platforms/sega-cd/viewer
+  ${PROJECT_SOURCE_DIR}/platforms/sega-cd/mod)
+target_link_libraries(mod_render_parity_tests PRIVATE segarecomp::luau_host segarecomp::runtime_genesis_mod segarecomp::runtime_sega_cd_mod segarecomp::runtime_genesis_vsprite segarecomp::viewer_core
+  segarecomp::runtime_genesis)
+target_compile_features(mod_render_parity_tests PRIVATE cxx_std_20)
+foreach(_ws_case sega_cd ordinary capability minor6 vanilla journal bound word_ram)
+  add_test(NAME mod_render_parity_${_ws_case}_tests COMMAND mod_render_parity_tests ${_ws_case})
+  set_tests_properties(mod_render_parity_${_ws_case}_tests PROPERTIES TIMEOUT 300)
+  set_property(TEST mod_render_parity_${_ws_case}_tests APPEND PROPERTY LABELS full fast)
+endforeach()
+# SEG-148-T015: the same presentation end to end: a native package built by `mod disc-build` against the `mod_widescreen` fixture disc, run headlessly with --mod-margin / --mod-present-dir; the wide
+# surface's side columns, sprite and HUD against values computed from the fixture's VDP state, the per-frame extension result, the guest unchanged, the options fail closed.
+add_test(NAME mod_scd_widescreen_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_scd_widescreen_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_tests_properties(mod_scd_widescreen_test PROPERTIES TIMEOUT 1500 PROCESSORS 2)
+set_property(TEST mod_scd_widescreen_test APPEND PROPERTY LABELS full fast)
+set_property(TEST mod_scd_widescreen_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 # SEG-148-T012 (ADR 0329): independent slices of the synthetic Sega CD mod
 # acceptance test. Each slice creates its own disc, builds real programs and
 # participates in both the normal matrix and the three-repeat determinism gate.

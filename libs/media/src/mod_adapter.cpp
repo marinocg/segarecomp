@@ -23,14 +23,14 @@ constexpr Support U = Support::unsupported, E = Support::experimental, L = Suppo
 
 // Capability table (native-sdk-abi-2.md section 4). Master System gained its scheduled-mod services with ADR 0325 (`supported-with-limitations`). Genesis keeps the four ABI 1 names at `supported-with-limitations` (they run today). The ABI 2 services are declarable on Genesis
 // (`experimental`) while their runtime lands in M05; function hooks and host audio are gated. Sega CD serves its scheduled-mod slice since ADR 0329 (`experimental`: lifecycle, named memory spaces with
-// main work RAM the only writable one, input, mod state, host.log); everything else is `unsupported` until its task raises it, and a package that needs it is rejected, never ignored.
-constexpr std::array<CapabilityInfo, 27> kCapabilities = {{
+// main work RAM the only writable one, input, mod state, host.log; SEG-148-T015: a native provider's overlay.rgba, scenery.words and frame.vdp through the shared Genesis VDP presentation adapter, and frame.word_ram); everything else is `unsupported` until its task raises it, and a package that needs it is rejected, never ignored.
+constexpr std::array<CapabilityInfo, 28> kCapabilities = {{
     {"host.log", 1, {E, L, E}, true},
     {"frame.work_ram", 2, {L, L, E}, true},
-    {"frame.vdp", 3, {L, U, U}, true},
+    {"frame.vdp", 3, {L, U, E}, true},
     {"frame.sms" "_vdp", 4, {U, L, U}, true},   // the ABI 2 catalogue name (data only); split so the SMS dependency gate sees no product identifier in generic code
-    {"scenery.words", 5, {L, U, U}, false},
-    {"overlay.rgba", 6, {L, L, U}, true},
+    {"scenery.words", 5, {L, U, E}, false},
+    {"overlay.rgba", 6, {L, L, E}, true},
     {"memory.read.m68k.work_ram", 7, {E, U, U}, true},
     {"memory.read.m68k.rom", 7, {E, U, U}, true},   // ADR 0321: build-time materialised effective-image ranges, render phase only
     {"memory.read.z80.ram", 7, {U, U, U}, true},
@@ -52,6 +52,7 @@ constexpr std::array<CapabilityInfo, 27> kCapabilities = {{
     {"audio.host.play", 15, {U, U, U}, false},
     {"present.transform", 16, {U, L, U}, true},   // ADR 0325: presentation-only palette mapping and picture offset
     {"output.rumble", 17, {E, U, U}, true},   // ADR 0355: gamepad rumble requests (presentation-only output)
+    {"frame.word_ram", 18, {U, U, E}, true},  // ADR 0358: Sega CD `render` reads of the declared main Word RAM ranges from a frame-coherent host copy (native providers)
 }};
 
 }  // namespace

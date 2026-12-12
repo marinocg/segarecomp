@@ -297,6 +297,18 @@ def main():
             code, _, _ = cli("disc-build", good, "--out", tmp / "o-option", *disc_args, option, "0")
             check(code == 2 and not (tmp / "o-option").exists(), "`%s` is not accepted" % option)
 
+        # SEG-148-T015: the file-first options of `sega-cd build` (a disc whose code the game loads from files) are forwarded to the builds (the same option list feeds the build of the original
+        # and of the patched disc). An option this command did not accept is its own usage error (exit 2) before any build; a forwarded one is judged by the build of the original: this fixture
+        # disc has no ISO9660 file system, so file-first compilation fails there and names its stage; a limit the generator refuses stops the build before that stage.
+        for n, (extra, limit_refused) in enumerate(((("--file-first-max-bytes", "65536", "--file-first-max-offsets", "4096"), False), (("--file-first-max-bytes", "1"), True),
+                                                    (("--file-first-max-offsets", "x"), True))):
+            out_dir = tmp / ("o-filefirst%d" % n)
+            result = cli("disc-build", good, "--out", out_dir, *disc_args, "--file-first", "structural", *extra)
+            refused(result, "E_DISC_BUILD", "`--file-first structural %s` is forwarded to the build of the original" % " ".join(extra))
+            log = (out_dir / "vanilla.log").read_text(errors="replace") if (out_dir / "vanilla.log").exists() else ""
+            check("@result failed stage=generate" in log and ('"stage":"file_first"' in log) != limit_refused,
+                  "`%s` reached the generator (%s): %s" % (" ".join(extra), "refused limit" if limit_refused else "file-first ran", log[-300:]))
+
         # A required other mod is never silently absent.
         needy = mods.project(edits=[(p["data_offset"], (0x5678).to_bytes(2, "big"), {})])
         with open(needy / "mod.toml", "a") as f:

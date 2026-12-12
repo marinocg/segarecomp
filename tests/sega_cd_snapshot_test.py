@@ -208,6 +208,24 @@ def main():
         consistent(b, ref, "a separate process loaded the state and reproduced the reference run")
         check(b is not None and 12 in b["H"] and len(b["H"][12]) >= 1 and max(b["H"]) >= FRAMES - 20, "the loading process ran on past the loaded frame")
 
+        # ---- SEG-148-T015: a diagnostic frame capture is a pure observer. A state replaces a machine whose requested captures are all pending and each capture is then taken on the restored
+        # timeline (equal to the uninterrupted run's); once a capture was taken, a restore is refused (it would describe the abandoned timeline) and the run goes on unchanged. ----
+        def captures(tag, plan, onset):
+            capdir, report = tmp / (tag + "-cap"), tmp / (tag + "-report.json")
+            capdir.mkdir()
+            code, obs = session(prog, plan, 400, tmp, tag, extra=("--capture-onset", str(onset), "--capture-dir", str(capdir), "--report", str(report)))
+            caps = json.loads(report.read_text()).get("frame_captures") if report.exists() else None
+            return obs, caps, capdir
+
+        _, ref_caps, ref_dir = captures("cap-ref", ["30 quit"], 20)
+        obs, load_caps, load_dir = captures("cap-load", ["3 slurp 1 %s" % dump, "4 restore 1", "30 quit"], 20)
+        check(obs is not None and any(x.endswith("restore 1 ok") for x in obs["S"]) and ref_caps and ref_caps[0]["status"] == "written" and load_caps == ref_caps and
+              (load_dir / "canon_20.bin").read_bytes() == (ref_dir / "canon_20.bin").read_bytes(),
+              "a state restores into a machine whose capture is pending; the capture equals the uninterrupted run's: %s %s %s" % (obs["S"] if obs else None, load_caps, ref_caps))
+        obs, taken_caps, _ = captures("cap-taken", ["3 slurp 1 %s" % dump, "8 restore 1", "12 quit"], 4)
+        check(obs is not None and any("restore 1 the game is in a state that cannot be saved" in x for x in obs["S"]) and taken_caps and taken_caps[0]["status"] == "written" and max(obs["H"]) >= 11,
+              "a restore over a capture already taken is refused and the run goes on: %s %s" % (obs["S"] if obs else None, taken_caps))
+
         # ---- the PCM sample grid: states at many guest-frame phases (CD-DA/PCM mixing on) restore; far-behind or ahead counts are refused atomically ----
         # runtime grid (scd_pcm_run): events at origin + k x period; `samples` = ceil((tick - origin) / period) at the last synchronisation, period = 384 line-locked sub cycles
         PERIOD = 384 * 2148241
@@ -331,6 +349,11 @@ def main():
             code, zsave = session(z, ["6 snap 1", "6 dump 1 %s" % (tmp / "z.scd"), "%d quit" % (frames + 40)], 0, tmp, "zsave")
             code, zload = session(z, ["3 slurp 1 %s" % (tmp / "z.scd"), "4 restore 1", "%d quit" % (frames + 40)], 0, tmp, "zload")
             consistent(zload, zref, "z80+audio: a state saved in one process reproduces the reference run in another")
+            # the drive is idle by now and its last tick is more than 8 frames old: such a state must load, not be refused as impossible
+            code, _ = session(z, ["12 snap 1", "12 dump 1 %s" % (tmp / "zidle.scd"), "%d quit" % (frames + 40)], 0, tmp, "zidlesave")
+            code, zidle = session(z, ["3 slurp 1 %s" % (tmp / "zidle.scd"), "4 restore 1", "%d quit" % (frames + 40)], 0, tmp, "zidleload")
+            check(zidle is not None and zidle["S"] and all(" ok" in x for x in zidle["S"]), "z80+audio: a state saved long after the drive went idle loads (%s)" % (zidle["S"] if zidle else None))
+            consistent(zidle, zref, "z80+audio: a state saved with an idle drive reproduces the reference run")
             zsz = (tmp / "z.scd").stat().st_size
             print("      measured: one Sega CD snapshot with the Z80, YM2612, PSG and mixer is %d bytes" % zsz)
             # the Z80 state is bound into the build contract: a state of the Z80 build is not accepted by the build without it, and vice versa
