@@ -944,7 +944,8 @@ typedef struct ScdVdpHostFields {
   uint8_t dma_armed;
   uint8_t present;
   uint8_t present_ready;
-  uint32_t capture_count;      /* diagnostic frame captures requested (a snapshot refuses a machine that has any) */
+  uint32_t capture_count;      /* diagnostic frame captures requested (a snapshot capture refuses a machine that has any) */
+  uint32_t capture_taken;      /* of those, the captures no longer pending (a restore refuses a machine that has any: they would describe an abandoned timeline) */
 } ScdVdpHostFields;
 int scd_vdp_host_access(ScdMachine *m, void **host, size_t *host_bytes, void **raster, size_t *raster_bytes, void **vram_line0, size_t *line0_bytes, ScdVdpHostFields *fields);
 void scd_vdp_host_set_fields(ScdMachine *m, const ScdVdpHostFields *fields);

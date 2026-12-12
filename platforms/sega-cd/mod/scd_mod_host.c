@@ -315,10 +315,12 @@ static int load_state(ScdMachine *m, const char *path) {
   fclose(f);
   st = scd_snapshot_restore(m, data, size);
   if (st != SCD_SNAPSHOT_OK) {
+    const char *why = st == SCD_SNAPSHOT_NOT_CAPTURABLE ? scd_snapshot_restore_refusal(m) : NULL; /* the configuration that cannot take a state, named */
     load_status = "refused";
-    fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"%s\",\"nondeterministic\":%s}\n",
-            st == SCD_SNAPSHOT_MOD_MISMATCH ? "E_STATE_MOD_MISMATCH" : st == SCD_SNAPSHOT_MOD_REJECTED ? "E_STATE_MOD_REJECTED" : st == SCD_SNAPSHOT_WRONG_DISC ? "E_STATE_WRONG_DISC" : "E_STATE_REFUSED",
-            scd_snapshot_status_text(st), nondeterministic_text());
+    fprintf(stderr, "MOD_REFUSED {\"class\":\"%s\",\"reason\":\"",
+            st == SCD_SNAPSHOT_MOD_MISMATCH ? "E_STATE_MOD_MISMATCH" : st == SCD_SNAPSHOT_MOD_REJECTED ? "E_STATE_MOD_REJECTED" : st == SCD_SNAPSHOT_WRONG_DISC ? "E_STATE_WRONG_DISC" : "E_STATE_REFUSED");
+    put_json_text(stderr, why != NULL ? why : scd_snapshot_status_text(st), (uint32_t)strlen(why != NULL ? why : scd_snapshot_status_text(st)));
+    fprintf(stderr, "\",\"nondeterministic\":%s}\n", nondeterministic_text());
     return 1;
   }
   load_status = "ok";

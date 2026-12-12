@@ -53,6 +53,7 @@ ra::Binding sega_cd_binding() {
 
 // ---- the headless presentation target ----
 constexpr std::size_t kRecordedFramesMax = 256U;
+constexpr std::size_t kScenesMax = 64U;
 struct Recorded {
   std::uint64_t onset = 0;
   GenesisExtensionResult result{};
@@ -74,7 +75,18 @@ struct Headless {
   std::unique_ptr<GenesisFrameArtifact> scratch = std::make_unique<GenesisFrameArtifact>();
   std::vector<std::uint8_t> composed = std::vector<std::uint8_t>(GENESIS_EXT_SURFACE_BYTES);
   bool composed_valid = false;
-  std::vector<Recorded> frames;
+  std::vector<Recorded> frames;   // the first kRecordedFramesMax presented frames, in order
+  // Whole-run aggregates of every presented frame (never truncated; a rewind's replayed frames are presented, and counted, again). Fixed size: no growth per frame.
+  std::uint64_t presented = 0, by_status[4] = {}, authored = 0, served[3] = {}, declined = 0, decline_reasons[8] = {};
+  std::uint64_t journal_frames = 0, active_frames = 0, active_total = 0, active_max = 0;
+  struct Scene {
+    char token[GENESIS_COMPAT_SCENE_MAX + 1] = {};
+    std::uint64_t frames = 0, declines = 0;
+  };
+  std::array<Scene, kScenesMax> scenes{};
+  std::size_t scene_count = 0;
+  std::uint64_t scenes_untracked = 0;   // frames whose scene token arrived after kScenesMax distinct ones
+  FILE *jsonl = nullptr;                // <dir>/present.jsonl: one line per presented frame, streamed
 };
 Headless *g_headless = nullptr;
 
@@ -113,6 +125,59 @@ int headless_compose(void *ctx, const GenesisVirtualSpriteSet *set, unsigned hos
   out->rows_over_sprite_limit = report.rows_over_sprite_limit;
   out->rows_over_cell_budget = report.rows_over_cell_budget;
   return 0;
+}
+
+// One presented frame as a compact JSON object (the `frames` entries of MOD_SUMMARY and the lines of present.jsonl).
+void write_frame(FILE *out, const Recorded &f) {
+  const GenesisExtensionResult &r = f.result;
+  char scene[GENESIS_COMPAT_SCENE_MAX + 1] = {};
+  std::memcpy(scene, r.scene, GENESIS_COMPAT_SCENE_MAX);   // a validated token ([a-z0-9_-]) or empty
+  std::fprintf(out, "{\"onset\":%llu,\"status\":%u,\"reason\":%u,\"flags\":%u,\"side\":%u,\"width\":%u,\"height\":%u,\"shift\":%d,\"compat_accepted\":%u,\"compat_reason\":%u,\"authored\":%u,\"scene\":\"%s\","
+                    "\"overlay\":[%u,%u],\"layers\":%u,\"vsprite\":{\"status\":%u,\"reason\":%u,\"commands\":%u,\"authored\":%u,\"verified\":%u},\"authored_rows\":%u,\"active_vram_writes\":%s}",
+               static_cast<unsigned long long>(f.onset), static_cast<unsigned>(r.status), static_cast<unsigned>(r.reason), static_cast<unsigned>(r.flags), static_cast<unsigned>(r.side),
+               static_cast<unsigned>(r.native_w), static_cast<unsigned>(r.native_h), static_cast<int>(r.shift), static_cast<unsigned>(r.compat_accepted), static_cast<unsigned>(r.compat_reason),
+               static_cast<unsigned>(r.authored), scene, static_cast<unsigned>(r.overlay_w), static_cast<unsigned>(r.overlay_h), static_cast<unsigned>(r.layer_count), static_cast<unsigned>(r.vsprite.status),
+               static_cast<unsigned>(r.vsprite.reason), static_cast<unsigned>(r.vsprite.commands), static_cast<unsigned>(r.vsprite.pixels_authored), static_cast<unsigned>(r.vsprite.pixels_verified),
+               static_cast<unsigned>(r.authored_row_count), f.journal ? std::to_string(f.journal_bytes).c_str() : "null");
+}
+
+// Adds one presented frame to the whole-run aggregates. `current`: the extension result is this frame's own (a provider's contribution is counted only then).
+void count_frame(Headless &h, const Recorded &f, bool current) {
+  const GenesisExtensionResult &r = f.result;
+  ++h.presented;
+  ++h.by_status[r.status < 4U ? r.status : 0U];
+  if (f.journal) {
+    ++h.journal_frames;
+    h.active_total += f.journal_bytes;
+    if (f.journal_bytes != 0U) ++h.active_frames;
+    if (f.journal_bytes > h.active_max) h.active_max = f.journal_bytes;
+  }
+  if (!current) return;
+  const bool produced = r.status == GENESIS_EXT_AVAILABLE || r.status == GENESIS_EXT_PARTIAL;
+  if (produced && r.authored != 0U) ++h.authored;
+  if (produced) {
+    if ((r.compat_accepted & GENESIS_COMPAT_HUD) != 0U) ++h.served[0];
+    if ((r.compat_accepted & GENESIS_COMPAT_SCENERY) != 0U) ++h.served[1];
+    if ((r.compat_accepted & GENESIS_COMPAT_SPRITES) != 0U) ++h.served[2];
+  }
+  const bool declined = r.compat_reason != 0U;
+  if (declined) {
+    ++h.declined;
+    ++h.decline_reasons[r.compat_reason < 7U ? r.compat_reason : 7U];
+  }
+  char token[GENESIS_COMPAT_SCENE_MAX + 1] = {};
+  std::memcpy(token, r.scene, GENESIS_COMPAT_SCENE_MAX);
+  std::size_t i = 0;
+  while (i < h.scene_count && std::strcmp(h.scenes[i].token, token) != 0) ++i;
+  if (i == h.scene_count) {
+    if (h.scene_count == kScenesMax) {
+      ++h.scenes_untracked;
+      return;
+    }
+    std::memcpy(h.scenes[h.scene_count++].token, token, sizeof token);
+  }
+  ++h.scenes[i].frames;
+  if (declined) ++h.scenes[i].declines;
 }
 
 void write_file(const std::string &path, const std::uint8_t *data, std::size_t size) {
@@ -158,6 +223,7 @@ int scd_mod_render_headless(ScdMachine *machine, std::uint32_t margin, const cha
   h->attached = true;
   h->margin = margin;
   h->dir = dir != nullptr ? dir : "";
+  if (!h->dir.empty() && (h->jsonl = std::fopen((h->dir + "/present.jsonl").c_str(), "wb")) == nullptr) return 1;   // fail closed: the requested per-frame record cannot be written
   GenesisFrameExtension &e = h->ext;
   std::memset(&e, 0, sizeof e);
   e.producer = genesis_vdp_produce_extension;
@@ -202,6 +268,11 @@ void scd_mod_render_headless_collect(ScdMachine *machine) {
   const bool produced = r.sequence == onset && (r.status == GENESIS_EXT_AVAILABLE || r.status == GENESIS_EXT_PARTIAL);
   if (!produced) rec.result.status = r.sequence == onset ? r.status : static_cast<std::uint8_t>(GENESIS_EXT_NONE);
   if (h->frames.size() < kRecordedFramesMax) h->frames.push_back(rec);
+  count_frame(*h, rec, r.sequence == onset);
+  if (h->jsonl != nullptr) {
+    write_frame(h->jsonl, rec);
+    std::fputc('\n', h->jsonl);
+  }
   if (h->dir.empty() || !produced) return;
   const std::size_t width = static_cast<std::size_t>(r.native_w) + 2U * r.side, bytes = width * r.native_h * 3U;
   const bool sprites = h->composed_valid && r.vsprite.status == GENESIS_VSPRITE_STATUS_COMPOSED;
@@ -211,28 +282,37 @@ void scd_mod_render_headless_collect(ScdMachine *machine) {
 }
 
 void scd_mod_render_summary(FILE *out) {
-  const Headless *h = g_headless;
+  Headless *h = g_headless;
   if (h == nullptr) return;
+  const char *record = "none";   // present.jsonl: not requested / complete / a write failed (never silently truncated)
+  if (h->jsonl != nullptr) {
+    const bool bad = std::ferror(h->jsonl) != 0;
+    record = std::fclose(h->jsonl) != 0 || bad ? "failed" : "ok";
+    h->jsonl = nullptr;
+  }
   // SEG-148-T015: the VRAM journal per frame ("active_vram_writes": active-display VRAM byte writes, null when the frame had no journal), the overflows, and the Word RAM copies of frame.word_ram
-  unsigned long long active_total = 0U;
-  for (const Recorded &f : h->frames) active_total += f.journal ? f.journal_bytes : 0U;
   std::fprintf(out, ",\"present\":{\"margin\":%u,\"exact_calls\":%llu,\"active_vram_writes_total\":%llu,\"journal_overflows\":%llu,\"word_ram_snapshots\":%llu,\"word_ram_snapshots_unowned\":%llu,\"frames\":[",
-               static_cast<unsigned>(h->margin), static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->exact_calls : 0U), active_total,
+               static_cast<unsigned>(h->margin), static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->exact_calls : 0U), static_cast<unsigned long long>(h->active_total),
                static_cast<unsigned long long>(g_scheduler != nullptr && g_scheduler->machine != nullptr ? scd_vdp_present_journal_overflows(g_scheduler->machine) : 0U),
                static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->word_snaps : 0U), static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->word_snaps_unowned : 0U));
   for (std::size_t i = 0; i < h->frames.size(); ++i) {
-    const GenesisExtensionResult &r = h->frames[i].result;
-    char scene[GENESIS_COMPAT_SCENE_MAX + 1] = {};
-    std::memcpy(scene, r.scene, GENESIS_COMPAT_SCENE_MAX);   // a validated token ([a-z0-9_-]) or empty
-    std::fprintf(out, "%s{\"onset\":%llu,\"status\":%u,\"reason\":%u,\"flags\":%u,\"side\":%u,\"width\":%u,\"height\":%u,\"shift\":%d,\"compat_accepted\":%u,\"compat_reason\":%u,\"authored\":%u,\"scene\":\"%s\","
-                      "\"overlay\":[%u,%u],\"layers\":%u,\"vsprite\":{\"status\":%u,\"reason\":%u,\"commands\":%u,\"authored\":%u,\"verified\":%u},\"authored_rows\":%u,\"active_vram_writes\":%s}",
-                 i != 0U ? "," : "", static_cast<unsigned long long>(h->frames[i].onset), static_cast<unsigned>(r.status), static_cast<unsigned>(r.reason), static_cast<unsigned>(r.flags), static_cast<unsigned>(r.side),
-                 static_cast<unsigned>(r.native_w), static_cast<unsigned>(r.native_h), static_cast<int>(r.shift), static_cast<unsigned>(r.compat_accepted), static_cast<unsigned>(r.compat_reason),
-                 static_cast<unsigned>(r.authored), scene, static_cast<unsigned>(r.overlay_w), static_cast<unsigned>(r.overlay_h), static_cast<unsigned>(r.layer_count), static_cast<unsigned>(r.vsprite.status),
-                 static_cast<unsigned>(r.vsprite.reason), static_cast<unsigned>(r.vsprite.commands), static_cast<unsigned>(r.vsprite.pixels_authored), static_cast<unsigned>(r.vsprite.pixels_verified),
-                 static_cast<unsigned>(r.authored_row_count), h->frames[i].journal ? std::to_string(h->frames[i].journal_bytes).c_str() : "null");
+    if (i != 0U) std::fputc(',', out);
+    write_frame(out, h->frames[i]);
   }
-  std::fputs("]}", out);
+  // The whole-run aggregates (every presented frame, whatever the length of `frames`).
+  const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
+  std::fprintf(out, "],\"frames_recorded_max\":%llu,\"totals\":{\"presented\":%llu,\"status\":{\"none\":%llu,\"unavailable\":%llu,\"partial\":%llu,\"available\":%llu},\"authored\":%llu,"
+                    "\"served\":{\"hud\":%llu,\"scenery\":%llu,\"sprites\":%llu},\"declined\":%llu,\"decline_reasons\":{\"stale_state\":%llu,\"unsupported_scene\":%llu,\"bad_state\":%llu,"
+                    "\"bad_scroll\":%llu,\"fault\":%llu,\"mismatch\":%llu,\"other\":%llu},\"journal\":{\"frames\":%llu,\"frames_with_active_writes\":%llu,\"active_writes_total\":%llu,\"active_writes_max\":%llu,"
+                    "\"overflows\":%llu},\"word_ram_snapshots\":{\"owned\":%llu,\"unowned\":%llu},\"scenes\":[",
+               u(kRecordedFramesMax), u(h->presented), u(h->by_status[0]), u(h->by_status[1]), u(h->by_status[2]), u(h->by_status[3]), u(h->authored), u(h->served[0]), u(h->served[1]), u(h->served[2]),
+               u(h->declined), u(h->decline_reasons[1]), u(h->decline_reasons[2]), u(h->decline_reasons[3]), u(h->decline_reasons[4]), u(h->decline_reasons[5]), u(h->decline_reasons[6]), u(h->decline_reasons[7]),
+               u(h->journal_frames), u(h->active_frames), u(h->active_total), u(h->active_max),
+               u(g_scheduler != nullptr && g_scheduler->machine != nullptr ? scd_vdp_present_journal_overflows(g_scheduler->machine) : 0U),
+               u(g_scheduler != nullptr ? g_scheduler->word_snaps - g_scheduler->word_snaps_unowned : 0U), u(g_scheduler != nullptr ? g_scheduler->word_snaps_unowned : 0U));
+  for (std::size_t i = 0; i < h->scene_count; ++i)
+    std::fprintf(out, "%s{\"scene\":\"%s\",\"frames\":%llu,\"declines\":%llu}", i != 0U ? "," : "", h->scenes[i].token, u(h->scenes[i].frames), u(h->scenes[i].declines));
+  std::fprintf(out, "],\"scenes_untracked\":%llu},\"present_record\":\"%s\"}", u(h->scenes_untracked), record);
 }
 
 }  // extern "C"

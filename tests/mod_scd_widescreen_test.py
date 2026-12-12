@@ -104,11 +104,11 @@ if not (rc == 0 and doc and doc.get("ok") is True):
     cli.done("mod_scd_widescreen_test")
 
 
-def run(which="modded", extra=(), tag="r"):
+def run(which="modded", extra=(), tag="r", budget=BUDGET):
     report = tmp / f"report-{tag}.json"
     report.unlink(missing_ok=True)
     disc = out / "disc" if which == "modded" else CUE.parent
-    p = subprocess.run([str(out / which / PROGRAM), "--disc-dir", str(disc), "--bios", str(BIOS), "--instruction-budget", BUDGET, "--report", str(report), *map(str, extra)],
+    p = subprocess.run([str(out / which / PROGRAM), "--disc-dir", str(disc), "--bios", str(BIOS), "--instruction-budget", str(budget), "--report", str(report), *map(str, extra)],
                        capture_output=True, text=True, timeout=300)   # bounded: instruction budget and timeout
     lines = {}
     for line in p.stderr.splitlines():
@@ -169,6 +169,53 @@ cli.check(px(MARGIN + WIDTH // 2, HEIGHT // 2) == rgb(0), "the picture is the ba
 hud = (shots / f"hud_{last.get('onset')}.rgba").read_bytes() if (shots / f"hud_{last.get('onset')}.rgba").exists() else b""
 cli.check(len(hud) >= 4 and hud[0] == 0xFF and hud[2] == 0x00 and hud[3] == 0xFF, f"the HUD's first pixel is the provider's rectangle: {hud[:4].hex()}")
 
+
+
+def jsonl(path):
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else None
+
+
+def totals_of(records):
+    """The whole-run aggregates recomputed from per-frame records (every frame of this fixture is the current one: its scene, decline and served components are its own)."""
+    produced_records = [f for f in records if f["status"] in (2, 3)]
+    journaled = [f["active_vram_writes"] for f in records if f.get("active_vram_writes") is not None]
+    return {"presented": len(records), "status": {name: sum(1 for f in records if f["status"] == k) for k, name in enumerate(("none", "unavailable", "partial", "available"))},
+            "authored": sum(1 for f in produced_records if f["authored"] == 1),
+            "served": {name: sum(1 for f in produced_records if f["compat_accepted"] & bit) for name, bit in (("hud", 1), ("scenery", 2), ("sprites", 4))},
+            "declined": sum(1 for f in records if f["compat_reason"] != 0),
+            "journal_frames": len(journaled), "active_frames": sum(1 for n in journaled if n), "active_total": sum(journaled), "active_max": max(journaled, default=0)}
+
+
+def check_totals(name, summary, records):
+    t = summary.get("totals") or {}
+    j = t.get("journal") or {}
+    want = totals_of(records)
+    got = {"presented": t.get("presented"), "status": t.get("status"), "authored": t.get("authored"), "served": t.get("served"), "declined": t.get("declined"),
+           "journal_frames": j.get("frames"), "active_frames": j.get("frames_with_active_writes"), "active_total": j.get("active_writes_total"), "active_max": j.get("active_writes_max")}
+    scenes = t.get("scenes") or []
+    cli.check(got == want and sum(t.get("decline_reasons", {}).values()) == t.get("declined") and sum(x["frames"] for x in scenes) + t.get("scenes_untracked", -1) == len(records) and
+              any(x["scene"] == "wide" for x in scenes) and j.get("overflows") == summary.get("journal_overflows") and j.get("active_writes_total") == summary.get("active_vram_writes_total") and
+              (t.get("word_ram_snapshots") or {}).get("unowned") == summary.get("word_ram_snapshots_unowned") and
+              sum((t.get("word_ram_snapshots") or {}).values()) == summary.get("word_ram_snapshots"), f"{name}: the whole-run aggregates equal the per-frame records: {got} vs {want} {scenes}")
+
+
+# SEG-148-T015: present.jsonl holds one line per presented frame, the same object as the summary's `frames` entry; `totals` aggregates every presented frame.
+cli.check(jsonl(shots / "present.jsonl") == frames and present.get("frames_recorded_max") == 256 and present.get("present_record") == "ok", f"present.jsonl is the per-frame record of the run: {len(jsonl(shots / 'present.jsonl') or [])} {len(frames)}")
+check_totals("a 40-frame run", present, frames)
+# A run that presents more frames than the summary's bounded list (the fixture game idles after about 240 frames, so a rewind replays 100 of them): `frames` keeps the first 256,
+# present.jsonl and the aggregates cover every presented frame, the replayed ones included.
+LONG, LONG_REWIND = 200, "20:100"
+long_dir = tmp / "shots-long"
+long_dir.mkdir()
+long_run = run(extra=("--mod-frames", LONG, "--mod-margin", MARGIN, "--mod-present-dir", long_dir, "--mod-rewind", LONG_REWIND), tag="long", budget=int(BUDGET) * 10)
+long_present = (long_run["mod"] or {}).get("present") or {}
+long_lines = jsonl(long_dir / "present.jsonl") or []
+cli.check(long_run["rc"] == 11 and (long_run["mod"] or {}).get("rewind") == "ok" and len(long_present.get("frames") or []) == 256 and len(long_lines) > 256 and
+          long_lines[:256] == long_present.get("frames"),
+          f"{len(long_lines)} presented frames: the summary lists the first 256, present.jsonl every one: {long_run['rc']} {len(long_present.get('frames') or [])} {long_run['stderr']}")
+check_totals(f"{len(long_lines)} presented frames", long_present, long_lines)
+shutil.rmtree(long_dir, ignore_errors=True)
+
 # The canonical state is NOT compared: it carries the mod's own callback counter (an exact-frame callback runs only for a presented frame) and the presentation switch; the guest is the whole run report.
 cli.check(wide["mod"] and plain["mod"] and wide["mod"].get("final_work_ram_sha256") == plain["mod"].get("final_work_ram_sha256") and wide["report"] and wide["report"] == plain["report"],
           "presenting changes nothing of the guest: the same work RAM and the identical run report (clocks, both processors, devices, every memory digest) with and without the presentation")
@@ -176,6 +223,8 @@ cli.check(not wide["mod"].get("faulted") and "present" not in plain["mod"], f"no
 
 bad = run(extra=("--mod-frames", FRAMES, "--mod-margin", 4), tag="bad-margin")
 cli.check(bad["rc"] == 29 and bad["refusal"] == "E_PRESENT_UNAVAILABLE", f"a margin below 8 is refused before the guest runs: {bad['rc']} {bad['refusal']}")
+bad = run(extra=("--mod-frames", FRAMES, "--mod-margin", MARGIN, "--mod-present-dir", tmp / "missing-dir"), tag="bad-dir")
+cli.check(bad["rc"] == 29 and bad["refusal"] == "E_PRESENT_UNAVAILABLE", f"a presentation folder that cannot be written is refused before the guest runs: {bad['rc']} {bad['refusal']}")
 cli.check(run(extra=("--mod-margin", MARGIN), tag="no-frames")["rc"] == 2, "--mod-margin needs --mod-frames")
 cli.check(run(extra=("--mod-frames", FRAMES, "--mod-present-dir", shots), tag="no-margin")["rc"] == 2, "--mod-present-dir needs --mod-margin")
 cli.check(run(which="vanilla", extra=("--mod-margin", MARGIN), tag="vanilla")["rc"] == 2, "a Vanilla program has no presentation option (it links nothing of the mod layer)")
@@ -216,6 +265,42 @@ loaded = run(extra=("--mod-frames", FRAMES, "--mod-margin", MARGIN, "--mod-prese
 got = same_frames("--mod-state-load", loaded, load_dir, CHECKPOINT + 1)
 cli.check(min(got, default=0) == CHECKPOINT + 1 and got.get(CHECKPOINT + 1, {}).get("compat_accepted") == 3 and got.get(CHECKPOINT + 2, {}).get("authored") == 1,
           f"the first frame after the load is presented from the restored machine (recomputed: HUD and scenery accepted), the next one is journaled again: {got.get(CHECKPOINT + 1)}")
+# SEG-148-T015: a diagnostic frame capture is a pure observer, so a state loads into a capturing run (every capture still pending). Each requested capture is then taken on the restored timeline
+# and equals the uninterrupted run's capture of that onset.
+captures = ("--capture-onset", CHECKPOINT + 1, "--capture-onset", CHECKPOINT + 4)
+(tmp / "cap-ref").mkdir()
+(tmp / "cap-load").mkdir()
+cap_ref = run(extra=("--mod-frames", FRAMES, "--mod-margin", MARGIN, *captures, "--capture-dir", tmp / "cap-ref"), tag="cap-ref")
+cap_load = run(extra=("--mod-frames", FRAMES, "--mod-margin", MARGIN, *captures, "--capture-dir", tmp / "cap-load", "--mod-state-load", saved_state), tag="cap-load")
+
+
+def frame_captures(res):
+    try:
+        return json.loads(res["report"]).get("frame_captures")
+    except ValueError:
+        return None
+
+
+ref_caps, load_caps = frame_captures(cap_ref), frame_captures(cap_load)
+cli.check(cap_load["rc"] == 11 and (cap_load["mod"] or {}).get("state_load") == "ok" and ref_caps and [c["status"] for c in ref_caps] == ["written", "written"] and load_caps == ref_caps and
+          all((tmp / "cap-load" / f"canon_{c['onset']}.bin").read_bytes() == (tmp / "cap-ref" / f"canon_{c['onset']}.bin").read_bytes() for c in ref_caps),
+          f"a state loads into a run with --capture-onset; its captures equal the uninterrupted run's: {cap_load['refusal']} {load_caps} {ref_caps}")
+
+
+def leaves(value, path=""):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield from leaves(inner, f"{path}.{key}" if path else key)
+    else:
+        yield path, value
+
+
+# The run report's statistics count what THIS process ran, so they differ after a state load; everything else in it is the machine's state and is equal
+# (docs/architecture/sms-sega-cd-save-states-inventory.md, "Consequence for the run report").
+SESSION_COUNTERS = {"sub_interrupts_taken", "main_interrupts_taken", "hint_latched", "cdd.delivered"}
+ref_report, load_report = (dict(leaves(json.loads(r["report"]))) if r["report"] else {} for r in (cap_ref, cap_load))
+differing = {key for key in ref_report.keys() | load_report.keys() if ref_report.get(key) != load_report.get(key)}
+cli.check(ref_report and load_report and "cdd.delivered" in differing and differing <= SESSION_COUNTERS, f"only session counters of the run report differ after a state load: {sorted(differing - SESSION_COUNTERS)}")
 rewind_dir = tmp / "shots-rewind"
 rewind_dir.mkdir()
 rewound = run(extra=("--mod-frames", FRAMES, "--mod-margin", MARGIN, "--mod-present-dir", rewind_dir, "--mod-rewind", f"{CHECKPOINT}:{REWIND_RUN}"), tag="rewind")

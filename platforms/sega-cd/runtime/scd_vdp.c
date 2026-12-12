@@ -142,6 +142,10 @@ int scd_vdp_host_access(ScdMachine *m, void **host, size_t *host_bytes, void **r
   fields->present = h->present;
   fields->present_ready = h->present_ready;
   fields->capture_count = h->capture_count;
+  {
+    uint32_t i;
+    for (i = 0U; i < h->capture_count; ++i) fields->capture_taken += h->captures[i].status != 0U ? 1U : 0U;
+  }
   return 0;
 }
 

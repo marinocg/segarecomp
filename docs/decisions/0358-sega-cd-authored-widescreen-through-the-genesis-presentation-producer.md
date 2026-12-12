@@ -54,6 +54,12 @@ widescreen (ADR 0309, 0315, 0320). Sega CD mods could not use any of it. The san
    token is claimed. The coverage vocabulary (Available / Partial, reasons, `authored`) is the Genesis one, unchanged.
 7. **Native only.** Luau Sega CD packages cannot declare `overlay.rgba`, `scenery.words`, `frame.vdp` or `frame.word_ram` (refused, never ignored); a Luau
    binding is later work. The launcher does not present Sega CD mods; the headless `--mod-margin` route and the viewer seam are the proof surface.
+8. **Headless observation of a whole run.** `MOD_SUMMARY.present.frames` stays bounded (the first 256 presented frames); `present.totals` aggregates EVERY presented frame: result status,
+   authored, served components, declines by reason and by scene token (up to 64 distinct tokens, the rest counted in `scenes_untracked`), journal (frames with active-display writes, total and
+   largest byte counts, overflows) and Word RAM copies (owned / with a byte main did not own). `active_vram_writes_total` covers the whole run too. `--mod-present-dir` also streams `present.jsonl`, one
+   `frames` object per presented frame; if it cannot be created the run is refused, a later write failure is reported as `"present_record":"failed"`. Frames replayed by a rewind are presented, and
+   counted, again. A state load accepts a requested `--capture-onset` (a pure observer) while no capture was taken yet; a capture whose frame began before the loaded barrier without line sampling
+   reports `lines_incomplete`. Saving or rewinding with a requested capture stays refused.
 
 ## 3. Evidence
 

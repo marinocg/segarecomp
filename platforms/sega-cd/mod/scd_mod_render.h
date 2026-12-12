@@ -35,11 +35,12 @@ void scd_mod_render_frame_done(ScdMachine *machine, uint64_t frame);
 /* ---- the headless observation of tests and tools (the program's `--mod-margin` / `--mod-present-dir`) ---- */
 /* Attaches a presentation target with a fixed per-side margin (0 = Original: nothing of the extension is shown, the provider's HUD and in-picture sprites are still served) and enables presentation.
  * `dir` (may be NULL) receives one file per presented frame: present_<onset>.rgb (RGB24, (width + 2 * side) x height; with virtual sprites composed when they drew) and hud_<onset>.rgba (the fixed overlay,
- * overlay_w x overlay_h RGBA) when there is one. Returns 0, or 1 when the margin is out of range. */
+ * overlay_w x overlay_h RGBA) when there is one, and present.jsonl (one JSON line per presented frame, streamed). Returns 0, or 1 when the margin is out of range or present.jsonl cannot be created. */
 int scd_mod_render_headless(ScdMachine *machine, uint32_t margin, const char *dir);
 /* After every run slice of the headless driver: records the frame presented since the previous call (if any). */
 void scd_mod_render_headless_collect(ScdMachine *machine);
-/* Appends `,"present":{...}` (the margin, the exact-frame callbacks, one entry per recorded frame) to MOD_SUMMARY. Nothing when no headless target was attached. */
+/* Appends `,"present":{...}` (the margin, the exact-frame callbacks, one entry per recorded frame (the first 256), and `totals`: the whole-run aggregates of every presented frame) to MOD_SUMMARY.
+ * Nothing when no headless target was attached. */
 void scd_mod_render_summary(FILE *out);
 
 #ifdef __cplusplus
