@@ -2019,7 +2019,7 @@ std::optional<SmsModRefusal> prepare_sms_mod(Options &options, Log &log, const s
   }
   options.sms_mod = true;
   options.sms_mod_native = native;
-  options.geometry_declaration = segarecomp::mod::geometry_declaration_text(package.manifest);   // SEG-147-T016: compiled into the played viewer below (the Genesis rule, ADR 0302); never read from the environment
+  options.geometry_declaration = segarecomp::mod::geometry_declaration_text(package.manifest);   // SEG-147-T016: compiled into the played viewer below (the Genesis rule, ADR 0302); the environment cannot loosen it
   options.native_abi_minor = package.manifest.abi_minor;
   const std::string identity = native ? options.native_identity : options.luau_identity;
   const fs::path dir = options.output / "sms-mod";

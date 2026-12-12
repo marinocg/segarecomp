@@ -313,6 +313,39 @@ int main(void) {
     sms_sdl3_viewer_close(viewer);
     remove(script);
   }
+
+  /* SEG-147-T016: the package's [geometry] declaration is enforced by the shared host on the Master System as on the Genesis. This test program is built without a compiled-in declaration, so the
+     development override supplies it (a played SMS mod build compiles the verified package's declaration in, and the environment cannot loosen it). Inside the declared range the authored surface is
+     shown; outside it only the native picture is presented (no authored margins, no layer) with the status saying so; back inside, the authored surface returns. */
+  {
+    SDL_setenv_unsafe("SEGARECOMP_PATCH_GEOMETRY", "max=16:9", 1);
+    viewer = sms_sdl3_viewer_open("sms authored geometry test", 2, 0);
+    SDL_unsetenv_unsafe("SEGARECOMP_PATCH_GEOMETRY");
+    if (viewer == NULL) { printf("FAIL: the declared-geometry viewer opens\n"); return 1; }
+    h = sms_sdl3_viewer_sv_host(viewer);
+    CHECK(sms_sdl3_viewer_attach_extension(viewer, &rig) == 0, "geometry: extension attaches");
+    sms_sdl3_viewer_host(viewer, &host);
+    sms_pacer_init(&pacer, 1);
+    sms_sdl3_viewer_set_wide(viewer, fake_wide, fake_plan);
+    fake_mode = FAKE_SERVE; fake_layer = 1;
+    set_video(SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 16, 9);
+    step(3);
+    expect("declared max 16:9, requested 16:9", 1, 1, 1);
+    set_video(SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 21, 9);
+    step(3);
+    expect("declared max 16:9, requested 21:9 (outside: native picture only)", 0, 0, 0);
+    {
+      char note[512];
+      sv_host_geometry_note(h, note, sizeof note);
+      CHECK(sv_host_geometry_fallback(h) == 1, "geometry: the host reports the declared-range fallback");
+      CHECK(strstr(note, "to 16:9") != NULL && strstr(note, "only the native picture is shown") != NULL, "geometry: the status names the declared range and the native-picture fallback");
+    }
+    set_video(SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 16, 9);
+    step(3);
+    expect("declared max 16:9, back to 16:9", 1, 1, 1);
+    CHECK(sv_host_geometry_fallback(h) == 0, "geometry: back inside the range, no fallback");
+    sms_sdl3_viewer_close(viewer);
+  }
   remove(file);
   if (failures != 0) { printf("sms_viewer_authored_sdl_test: %d failure(s)\n", failures); return 1; }
   printf("sms_viewer_authored_sdl_test: ok\n");
