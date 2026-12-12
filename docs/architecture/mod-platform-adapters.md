@@ -47,7 +47,7 @@ Columns: **Owner** (the single party allowed to mutate the space), **Phases** (w
 
 | Space | Owner | Phases | R/W/H | Endian / width | Rule |
 |---|---|---|---|---|---|
-| `z80.rom` (mapper-resolved) | image | none at runtime | build time only; hook sites resolved by verified (bank, offset) per source identity | little-endian; 8/16 | the mapper family is declared, never inferred (section 4.1); ROM is immutable |
+| `z80.rom` (mapper-resolved) | image | build time; `render` reads (ABI minor 7, ADR 0357) | build time: hook sites resolved by verified (bank, offset) per source identity; runtime: R in `render` with `memory.read.z80.rom`, byte offsets into the effective image inside one declared range (at most 32 KiB per revision; 4096 reads / 8192 bytes per callback); W no | little-endian; 8/16 | the mapper family is declared, never inferred (section 4.1); ROM is immutable; banking plays no part in a runtime read |
 | `z80.work_ram` (8 KiB at `$C000`, mirror at `$E000`) | Z80 | read in every phase (`render`: copy only); write as Genesis `m68k.work_ram` | R yes; W yes if `memory.write.z80.work_ram`; H n/a | little-endian; 8/16 | the mirror is one space; a mod addresses the 8 KiB once |
 | `z80.cart_ram` (32 KiB, slot 2 when `$FFFC` bit 3 set) | Z80 | read in the phases above | R yes; W **no** this milestone | 8 | persistent saves: writes would alter game saves |
 | `vdp.vram`, `vdp.cram` | VDP | `render` read-only | R copy; W no | - | presentation only |

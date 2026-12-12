@@ -1998,7 +1998,10 @@ std::optional<SmsModRefusal> prepare_sms_mod(Options &options, Log &log, const s
   const std::vector<segarecomp::mod::MemoryRange> ranges = segarecomp::mod::memory_for_revision(package.manifest, label);
   const segarecomp::luau::HostConfig host = segarecomp::luau::sms_scheduled_host_config(package.manifest);
   const auto granted = [&](const std::string &name) { return std::find(host.capabilities.begin(), host.capabilities.end(), name) != host.capabilities.end(); };
-  for (const char *space : {"z80.work_ram", "z80.cart_ram"}) {   // a memory capability alone never authorizes an offset
+  for (const auto &r : ranges)   // ADR 0357: z80.rom offsets are bytes of the EFFECTIVE image the program is compiled from
+    if (r.space == "z80.rom" && static_cast<std::uint64_t>(r.offset) + r.length > effective.image.size())
+      return SmsModRefusal{"A declared z80.rom range lies outside the effective image of revision " + label + ".", "E_MEMORY_RANGE"};
+  for (const char *space : {"z80.work_ram", "z80.cart_ram", "z80.rom"}) {   // a memory capability alone never authorizes an offset
     bool reads = false, writes = false;
     for (const auto &r : ranges)
       if (r.space == space) { reads = reads || r.access != "write"; writes = writes || r.access != "read"; }
@@ -2055,7 +2058,7 @@ std::optional<SmsModRefusal> prepare_sms_mod(Options &options, Log &log, const s
   c << "const unsigned long long segarecomp_sms_mod_caps_required[2] = {" << required[0] << "ULL, " << required[1] << "ULL}, segarecomp_sms_mod_caps_optional[2] = {" << optional[0] << "ULL, " << optional[1] << "ULL};\n";
   c << "const unsigned long segarecomp_sms_mod_state_schema = " << package.manifest.state_schema << "UL;\n";
   c << "const unsigned long segarecomp_sms_mod_range_count = " << ranges.size() << "UL;\nconst unsigned long segarecomp_sms_mod_ranges[][4] = {";
-  for (const auto &r : ranges) c << "\n  {" << (r.space == "z80.cart_ram" ? 2 : 1) << "UL, " << r.offset << "UL, " << r.length << "UL, " << (r.access == "read" ? 1 : r.access == "write" ? 2 : 3) << "UL},";
+  for (const auto &r : ranges) c << "\n  {" << (r.space == "z80.cart_ram" ? 2 : r.space == "z80.rom" ? 3 : 1) << "UL, " << r.offset << "UL, " << r.length << "UL, " << (r.access == "read" ? 1 : r.access == "write" ? 2 : 3) << "UL},";
   c << "\n  {0, 0, 0, 0}};\n";
   c << segarecomp_cli::scheduled_audio_rows(package.manifest, host.capabilities, "segarecomp_sms_mod", 1U);   // 1 = SEGA_SMS_SPACE_Z80_WORK_RAM
   if (native) {   // a native provider is called in every phase (it switches on host->phase)
@@ -2643,6 +2646,7 @@ int run_build(Options options) {
     };
     std::vector<Unit> compile;
     bool sms_cxx_link = false;
+    bool sms_needs_libm = false;
     if (target == Target::master_system) {
       // SMS link set (T008 headless / T009 viewer recipes): generated units + runtime + PSG device, then either the
       // headless driver and its VDP/audio wiring or the viewer core, its SDL3 adapter and its `main`. The platform
@@ -2676,13 +2680,14 @@ int run_build(Options options) {
         const fs::path viewer_lib = root / "libs" / "viewer", sdk = options.runtime_dir / "sdk", core_sdk = root / "platforms" / "sdk";
         const fs::path mod_dir = options.runtime_dir / "mod";
         base.insert(base.end(), {"-DSEGARECOMP_SMS_MOD=1", "-I", mod_dir.string(), "-I", sdk.string(), "-I", core_sdk.string(), "-I", (viewer_lib / "include").string(), "-I", (viewer_lib / "src").string(), "-I", viewer.string()});
-        for (const char *name : {"sms_mod_scheduler.c", "sms_mod_present.c", "sms_mod_host.c"}) compile.push_back({mod_dir / name, {}});
+        for (const char *name : {"sms_mod_scheduler.c", "sms_mod_present.c", "sms_mod_widescreen.c", "sms_mod_host.c"}) compile.push_back({mod_dir / name, {}});
         compile.push_back({options.mod_set ? options.set_artifact : options.native_mod_dir / "sms_mod_artifact.c", {}});
         if (options.mod_set) base.push_back("-DSEGARECOMP_SMS_MOD_SET=1");
         if (!play) {   // the viewer foundation already links the font and the viewer the snapshot codec
           compile.push_back({options.runtime_dir / "headless" / "sms_headless_mod.c", {}});
           compile.push_back({viewer / "sms_snapshot.c", {}});
-          for (const char *name : {"sv_font.c", "sv_font_data.c"}) compile.push_back({viewer_lib / "src" / name, {}});
+          for (const char *name : {"sv_font.c", "sv_font_data.c", "sv_settings.c", "sv_layout.c"}) compile.push_back({viewer_lib / "src" / name, {}});   // SEG-147-T013: the shared planner and overlay placement
+          sms_needs_libm = true;   // the shared planner uses <math.h>
         }
         if (options.mod_set)   // ADR 0327: every native member's units, each with its own ABI minor, include path and renamed entry symbol; the Luau VM below is always linked into a set program
           for (const auto &unit : options.set_units) {
@@ -2811,6 +2816,11 @@ int run_build(Options options) {
     for (const auto &object : objects) link.push_back(object.string());
     if (play) { const auto sdl3 = segarecomp_cli::sdl3_link_arguments(*options.sdl3_lib, options.output); link.insert(link.end(), sdl3.begin(), sdl3.end()); }
     if (stdcxx_after_objects) link.push_back("-lstdc++");
+#if !defined(_WIN32)
+    if (sms_needs_libm && !play) link.push_back("-lm");
+#else
+    (void)sms_needs_libm;   // the Windows C runtime carries <math.h>: no separate libm
+#endif
     link.insert(link.end(), options.link_args.begin(), options.link_args.end());
     const fs::path link_log = object_dir / "link.log";
     segarecomp_cli::ProcessUsage link_usage;

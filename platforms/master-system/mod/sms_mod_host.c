@@ -6,6 +6,7 @@
 
 #include "sms_mod_scheduler.h"
 #include "sms_mod_set_artifact.h"
+#include "sms_mod_widescreen.h"
 
 /* The build's generated artifact. */
 #ifdef SEGARECOMP_SMS_MOD_SET
@@ -55,6 +56,57 @@ static uint64_t presented_frames, active_frames;
 static uint8_t presented[SMS_MOD_RGB_MAX_BYTES];
 static uint32_t presented_height;
 static uint8_t overlay_frame[SMS_MOD_RGB_MAX_BYTES];
+/* SEG-147-T013: the exact-frame journal (only for a drawing mod granted frame.sms_vdp) and the headless evidence of the authored surface */
+static SmsRasterJournal journal;
+static int journal_attached;
+static uint8_t wide_rgb[SMS_WIDE_MAX_BYTES];
+static SmsWideResult wide_last;
+static SmsModWideTrace wide_trace[SMS_MOD_WIDE_TRACE_MAX];
+static uint32_t wide_trace_count;
+static uint64_t wide_trace_dropped;
+static SmsSha256 wide_stream;
+static uint64_t wide_frames, wide_scenery_frames, wide_reason_counts[16], wide_vs_verified, wide_vs_authored, wide_spill, wide_pool_pixels, wide_hud_frames, wide_layers_dropped, wide_sprite_frames;
+/* Per scene token (the provider's coverage claim): frames, served frames, scenery reasons and provider decline reasons. Bounded: tokens past the table are counted under "(more)". */
+#define WIDE_SCENES_MAX 48U
+typedef struct WideScene {
+  char id[33];
+  uint64_t frames, served, reasons[16], declines[8];
+} WideScene;
+static WideScene wide_scenes[WIDE_SCENES_MAX];
+static uint32_t wide_scene_count;
+static void wide_scene_count_frame(const SmsWideResult *r) {
+  const char *id = r->scene[0] != '\0' ? r->scene : "(none)";
+  WideScene *e = NULL;
+  uint32_t i;
+  for (i = 0U; i < wide_scene_count && e == NULL; ++i)
+    if (strcmp(wide_scenes[i].id, id) == 0) e = &wide_scenes[i];
+  if (e == NULL && wide_scene_count + 1U < WIDE_SCENES_MAX) {
+    e = &wide_scenes[wide_scene_count++];
+    memset(e, 0, sizeof *e);
+    (void)snprintf(e->id, sizeof e->id, "%s", id);
+  } else if (e == NULL) {
+    for (i = 0U; i < wide_scene_count && e == NULL; ++i)
+      if (strcmp(wide_scenes[i].id, "(more)") == 0) e = &wide_scenes[i];
+    if (e == NULL) {
+      e = &wide_scenes[wide_scene_count++];
+      memset(e, 0, sizeof *e);
+      (void)snprintf(e->id, sizeof e->id, "(more)");
+    }
+  }
+  ++e->frames;
+  if (r->scenery_served) ++e->served;
+  ++e->reasons[(unsigned)r->scenery_reason & 15U];
+  if (r->scenery_reason == SMS_WIDE_DECLINED) ++e->declines[r->decline_reason & 7U];
+}
+static const char *decline_name(uint32_t reason) {
+  switch (reason) {
+    case SEGA_SMS_REASON_UNSUPPORTED_SCENE: return "unsupported_scene";
+    case SEGA_SMS_REASON_BAD_STATE: return "bad_state";
+    case SEGA_SMS_REASON_BAD_SCROLL: return "bad_scroll";
+    case SEGA_SMS_REASON_MISMATCH: return "mismatch";
+    default: return "other";
+  }
+}
 
 static int hex_digit(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
 
@@ -105,6 +157,36 @@ static void frame_done(void *context, uint64_t frame) {
   }
   height = frame_renderer->last_height;
   memset(sha_digest, 0, sizeof sha_digest);
+  if (journal_attached && height != 0U) { /* SEG-147-T013: the authored surface of the same frame, with its layers as the shared host plans them */
+    SvOverlayLayer layers[SMS_MOD_LAYERS_MAX];
+    int count = 0;
+    (void)sms_mod_host_compose_wide(frame_renderer->last, height, frame_renderer->frames_completed, wide_rgb, &wide_last, layers, &count);
+    sms_mod_widescreen_blend_layers(layers, count, wide_rgb, &wide_last);
+    ++wide_frames;
+    if (wide_trace_count < SMS_MOD_WIDE_TRACE_MAX) {
+      SmsModWideTrace *t = &wide_trace[wide_trace_count++];
+      t->sequence = wide_last.sequence;
+      t->scenery_reason = (uint8_t)wide_last.scenery_reason;
+      t->hud_served = wide_last.hud_served;
+      t->left = (uint16_t)wide_last.left;
+      t->width = (uint16_t)wide_last.width;
+    } else {
+      ++wide_trace_dropped;
+    }
+    if (wide_last.scenery_served) ++wide_scenery_frames;
+    ++wide_reason_counts[(unsigned)wide_last.scenery_reason & 15U];
+    wide_scene_count_frame(&wide_last);
+    wide_vs_verified += wide_last.vs_verified_picture + wide_last.vs_verified_left + wide_last.vs_verified_right;
+    wide_vs_authored += wide_last.vs_authored_picture + wide_last.vs_authored_left + wide_last.vs_authored_right;
+    wide_spill += wide_last.hardware_spill_pixels;
+    wide_pool_pixels += wide_last.scenery_pool_pixels;
+    if (wide_last.hud_served) ++wide_hud_frames;
+    wide_layers_dropped += wide_last.layers_dropped;
+    if (wide_last.vs_verified_picture + wide_last.vs_verified_left + wide_last.vs_verified_right + wide_last.vs_authored_picture + wide_last.vs_authored_left + wide_last.vs_authored_right != 0U) ++wide_sprite_frames;
+    sms_sha256_update_u64(&wide_stream, frame);
+    sms_sha256_update_u32(&wide_stream, wide_last.width);
+    sms_sha256_update(&wide_stream, wide_rgb, (size_t)wide_last.width * height * 3U);
+  }
   if (height != 0U) {
     p = sms_mod_scheduler_presentation(&schedulers[lead]);
     if (p != NULL && !sms_mod_present_is_empty(p)) ++active_frames;
@@ -149,7 +231,10 @@ static uint32_t load_audio(SmsModAudioEntry *out) {
 
 #endif
 
-static int draws(const char *capabilities) { return strstr(capabilities, "overlay.rgba") != NULL || strstr(capabilities, "present.transform") != NULL; }
+static int draws(const char *capabilities) {
+  return strstr(capabilities, "overlay.rgba") != NULL || strstr(capabilities, "present.transform") != NULL || strstr(capabilities, "scenery.words") != NULL;
+}
+static int draws_wide(const char *capabilities) { return strstr(capabilities, "overlay.rgba") != NULL || strstr(capabilities, "scenery.words") != NULL; }
 
 static int load_rows(void) {
 #ifdef SEGARECOMP_SMS_MOD_SET
@@ -261,6 +346,18 @@ int sms_mod_host_attach(SmsMachine *machine, SmsPad *pad, SmsVdp *vdp, SmsRender
   sms_mod_scheduler_state(&schedulers[0], &state);
 #endif
   sms_sha256_init(&stream);
+  sms_sha256_init(&wide_stream);
+  wide_scene_count = 0U;
+  wide_trace_count = 0U;
+  wide_trace_dropped = 0U;
+  if (strstr(rows[lead].capabilities, "frame.sms_vdp") != NULL && draws_wide(rows[lead].capabilities) && configs[lead].provider != NULL && configs[lead].provider->required_minor >= 7U) {
+    /* SEG-147-T013: only an authored widescreen mod pays for the journal: a native provider built for ABI minor 7 or later (an older package, or a Luau script, cannot reach the widescreen API:
+     * it keeps the legacy presentation path, scroll included, with no journal cost) */
+    memset(&journal, 0, sizeof journal);
+    renderer->journal = &journal;
+    journal_attached = 1;
+    for (i = 0U; i < member_count; ++i) sms_mod_scheduler_set_journal(&schedulers[i], i == lead ? &journal : NULL);
+  }
   attached = 1;
   for (i = 0U; i < member_count; ++i)
     fprintf(stderr, "MOD_LOADED {\"mod\":\"%s\",\"package_identity\":\"%s\",\"capabilities\":\"%s\",\"ranges\":%lu}\n", schedulers[i].mod_id, rows[i].identity, rows[i].capabilities, rows[i].range_count);
@@ -283,6 +380,101 @@ int sms_mod_host_compose(const uint8_t *framebuffer, uint32_t height, uint8_t *r
   sms_mod_present_compose(p, framebuffer, height, overlay_frame);
   memcpy(rgb, overlay_frame, (size_t)SMS_FB_WIDTH * height * 3U);
   return 1;
+}
+
+SmsRasterJournal *sms_mod_host_journal(void) { return journal_attached ? &journal : NULL; }
+
+int sms_mod_host_plan_aspect(const char *text, char *json, size_t json_size) {
+  char ratio[32];
+  const char *square = text != NULL ? strstr(text, ":square") : NULL;
+  const size_t n = text == NULL ? 0u : square != NULL ? (size_t)(square - text) : strlen(text);
+  SvDisplayRatio target;
+  SvGeomPlan p192, p224;
+  const SvAspect pixels = square != NULL ? SV_ASPECT_ORIGINAL : SV_ASPECT_4_3;
+  if (n == 0u || n >= sizeof ratio || (square != NULL && strcmp(square, ":square") != 0)) return 1;
+  memcpy(ratio, text, n);
+  ratio[n] = '\0';
+  if (sv_ratio_parse(ratio, &target) != 0 || sv_geom_plan((int)SMS_FB_WIDTH, 192, pixels, target, &p192) != SV_GEOM_OK || sv_geom_plan((int)SMS_FB_WIDTH, 224, pixels, target, &p224) != SV_GEOM_OK)
+    return 1;
+  if (sms_mod_host_journal() == NULL) return 2;
+  sms_mod_host_set_plan((uint32_t)p192.side, (uint32_t)p224.side);
+  if (json != NULL && json_size != 0u)
+    (void)snprintf(json, json_size, "{\"aspect\":\"%s\",\"pixels\":\"%s\",\"side_192\":%d,\"side_224\":%d}", ratio, square != NULL ? "square" : "4:3", p192.side, p224.side);
+  return 0;
+}
+
+void sms_mod_host_set_plan(uint32_t side_192, uint32_t side_224) {
+  journal.request_side_192 = side_192 <= SEGA_SMS_MARGIN_MAX ? side_192 : 0U;
+  journal.request_side_224 = side_224 <= SEGA_SMS_MARGIN_MAX ? side_224 : 0U;
+}
+
+int sms_mod_host_compose_wide(const uint8_t *framebuffer, uint32_t height, uint64_t sequence, uint8_t *rgb, SmsWideResult *res, SvOverlayLayer *layers, int *layer_count) {
+  const SmsModScheduler *s = &schedulers[lead];
+  const SmsModPresentation *p = attached ? sms_mod_scheduler_presentation(s) : NULL;
+  const uint64_t p_sequence = sms_mod_scheduler_presentation_sequence(s);
+  int drew;
+  *layer_count = 0;
+  if (framebuffer == NULL || height == 0U || height > SEGA_SMS_SCREEN_MAX_HEIGHT) {
+    memset(res, 0, sizeof *res);
+    return 0;
+  }
+  drew = sms_mod_widescreen_compose(p, p_sequence, journal_attached ? sms_raster_journal_frame(&journal) : NULL, framebuffer, height, sequence, rgb, res);
+  *layer_count = sms_mod_widescreen_layers(p, p_sequence, sequence, res->scenery_served, layers);
+  return drew || *layer_count != 0;
+}
+
+int sms_mod_host_wide_surface(const uint8_t *framebuffer, uint32_t height, uint64_t sequence, uint8_t *native_rgb, SvExtendedSurface *out) {
+  static SvOverlayLayer layers[SMS_MOD_LAYERS_MAX];
+  static SmsWideResult res;
+  int count = 0, drew;
+  uint32_t y;
+  memset(out, 0, sizeof *out);
+  if (!journal_attached) return 0;
+  drew = sms_mod_host_compose_wide(framebuffer, height, sequence, wide_rgb, &res, layers, &count);
+  wide_last = res;
+  if (!drew) return 0;
+  for (y = 0U; y < height; ++y) memcpy(&native_rgb[(size_t)y * SMS_FB_WIDTH * 3U], &wide_rgb[((size_t)y * res.width + res.left) * 3U], (size_t)SMS_FB_WIDTH * 3U);
+  out->sequence = sequence;
+  out->layers = count != 0 ? layers : NULL;
+  out->layer_count = count;
+  {
+    const uint32_t verified = res.vs_verified_picture + res.vs_verified_left + res.vs_verified_right, authored = res.vs_authored_picture + res.vs_authored_left + res.vs_authored_right;
+    if (verified + authored != 0U) { /* the compositor's own drawn-pixel report; provenance 1 only when every drawn actor pixel came from this frame's own VRAM */
+      out->actor_stage = SV_ACT_COMPOSED;
+      /* The host checks only the ART of a VERIFIED sprite (this frame's VRAM); it never verifies that the actor exists, sits where it is drawn or takes part in gameplay. In the shared vocabulary that
+       * is provider-asserted (provenance 2), never game-state verified (provenance 1, which requires a verified guest-state snapshot): every drawn pixel is reported as authored. */
+      out->actor_provenance = 2U;
+      out->actor_state_verified = 0U;
+      out->actor_pixels_verified = 0U;
+      out->actor_pixels_authored = verified + authored;
+      out->actor_left_verified = out->actor_right_verified = 0U;
+      out->actor_left_authored = res.vs_verified_left + res.vs_authored_left;
+      out->actor_right_authored = res.vs_verified_right + res.vs_authored_right;
+      out->actor_picture = native_rgb;
+    }
+  }
+  if (res.scenery_served) { /* genuine provider-answered world columns: the AUTHORED surface, placed as the provider asked */
+    out->rgb24 = wide_rgb;
+    out->size = (size_t)res.width * height * 3U;
+    out->width = (int)res.width;
+    out->height = (int)height;
+    out->pitch = (int)res.width * 3;
+    out->side = (int)res.side;
+    out->shift = (int)res.left - (int)res.side;
+    out->mode = SV_WIDESCREEN_EXTENDED_BACKGROUNDS;
+    out->status = SV_WS_AVAILABLE;
+    out->source = SV_EXTSRC_AUTHORED;
+    return 1;
+  }
+  /* nothing genuine outside the picture: the picture (and the independent layers) only, presented as Original (the viewer never substitutes its generic extension, ADR 0356) */
+  out->rgb24 = native_rgb;
+  out->size = (size_t)SMS_FB_WIDTH * height * 3U;
+  out->width = (int)SMS_FB_WIDTH;
+  out->height = (int)height;
+  out->pitch = (int)SMS_FB_WIDTH * 3;
+  out->mode = SV_WIDESCREEN_ORIGINAL;
+  out->status = SV_WS_PARTIAL;
+  return 2;
 }
 
 static int parse_number(const char **at, uint32_t *out) {
@@ -313,6 +505,18 @@ int sms_mod_host_observe(const char *list) {
   }
   observing = 1;
   return 1;
+}
+
+const SmsModWideTrace *sms_mod_host_wide_trace(uint32_t *count, uint64_t *dropped) {
+  *count = wide_trace_count;
+  *dropped = wide_trace_dropped;
+  return journal_attached ? wide_trace : NULL;
+}
+
+const uint8_t *sms_mod_host_last_wide(uint32_t *width, uint32_t *height) {
+  *width = wide_last.width;
+  *height = wide_last.height;
+  return journal_attached && wide_last.width != 0U ? wide_rgb : NULL;
 }
 
 const uint8_t *sms_mod_host_last_presented(uint32_t *height) {
@@ -399,6 +603,39 @@ void sms_mod_host_summary(FILE *out, const char *extra) {
       fputc('"', out);
     }
     fputc(']', out);
+    if (journal_attached) { /* SEG-147-T013: the authored widescreen evidence (stream of every composed surface, per-reason frame counts, the last surface) */
+      uint32_t r;
+      sha = wide_stream;
+      sms_sha256_final(&sha, digest);
+      fprintf(out, ",\"widescreen\":{\"frames\":%llu,\"scenery_frames\":%llu,\"stream_sha256\":\"", (unsigned long long)wide_frames, (unsigned long long)wide_scenery_frames);
+      put_hex(out, digest, 32U);
+      fprintf(out, "\",\"last\":{\"width\":%u,\"height\":%u,\"left\":%u,\"right\":%u,\"side\":%u,\"scenery\":\"%s\",\"sprites\":\"%s\",\"scene\":\"", (unsigned)wide_last.width,
+              (unsigned)wide_last.height, (unsigned)wide_last.left, (unsigned)wide_last.right, (unsigned)wide_last.side, sms_wide_reason_name(wide_last.scenery_reason), sms_wide_reason_name(wide_last.sprite_reason));
+      put_json_text(out, wide_last.scene, (uint32_t)strlen(wide_last.scene));
+      /* Delivered output only: sprite pixels actually drawn, by what the host checked (vram_art: the art is this frame's VRAM; the actor itself is provider-asserted, never game-state verified),
+       * HUD frames with at least one composed layer, geometry-dependent layers dropped with an unserved scenery, scenery pixels drawn from provider-owned patterns. `reasons` counts every frame's scenery
+       * result: `declined` is the provider's own decline (its reasons per scene under `declines`), every other non-`ok` reason is a host rejection. */
+      fprintf(out, "\"},\"sprite_frames\":%llu,\"vram_art_sprite_pixels\":%llu,\"authored_sprite_pixels\":%llu,\"actor_state\":\"provider_asserted\",\"hardware_spill_pixels\":%llu,\"scenery_pool_pixels\":%llu,\"hud_frames\":%llu,\"layers_dropped_with_scenery\":%llu,\"reasons\":{",
+              (unsigned long long)wide_sprite_frames, (unsigned long long)wide_vs_verified, (unsigned long long)wide_vs_authored, (unsigned long long)wide_spill, (unsigned long long)wide_pool_pixels,
+              (unsigned long long)wide_hud_frames, (unsigned long long)wide_layers_dropped);
+      for (r = 0U, i = 0U; r < 16U; ++r)
+        if (wide_reason_counts[r] != 0U) fprintf(out, "%s\"%s\":%llu", i++ != 0U ? "," : "", sms_wide_reason_name((SmsWideReason)r), (unsigned long long)wide_reason_counts[r]);
+      fputs("},\"scenes\":[", out);
+      for (i = 0U; i < wide_scene_count; ++i) {
+        const WideScene *e = &wide_scenes[i];
+        uint32_t n = 0U;
+        fprintf(out, "%s{\"scene\":\"", i != 0U ? "," : "");
+        put_json_text(out, e->id, (uint32_t)strlen(e->id));
+        fprintf(out, "\",\"frames\":%llu,\"served\":%llu,\"reasons\":{", (unsigned long long)e->frames, (unsigned long long)e->served);
+        for (r = 0U; r < 16U; ++r)
+          if (e->reasons[r] != 0U) fprintf(out, "%s\"%s\":%llu", n++ != 0U ? "," : "", sms_wide_reason_name((SmsWideReason)r), (unsigned long long)e->reasons[r]);
+        fputs("},\"declines\":{", out);
+        for (r = 0U, n = 0U; r < 8U; ++r)
+          if (e->declines[r] != 0U) fprintf(out, "%s\"%s\":%llu", n++ != 0U ? "," : "", decline_name(r), (unsigned long long)e->declines[r]);
+        fputs("}}", out);
+      }
+      fputs("]}", out);
+    }
   }
   fprintf(out, "%s}\n", extra);
 }

@@ -24,18 +24,19 @@ constexpr Support U = Support::unsupported, E = Support::experimental, L = Suppo
 // Capability table (native-sdk-abi-2.md section 4). Master System gained its scheduled-mod services with ADR 0325 (`supported-with-limitations`). Genesis keeps the four ABI 1 names at `supported-with-limitations` (they run today). The ABI 2 services are declarable on Genesis
 // (`experimental`) while their runtime lands in M05; function hooks and host audio are gated. Sega CD serves its scheduled-mod slice since ADR 0329 (`experimental`: lifecycle, named memory spaces with
 // main work RAM the only writable one, input, mod state, host.log); everything else is `unsupported` until its task raises it, and a package that needs it is rejected, never ignored.
-constexpr std::array<CapabilityInfo, 27> kCapabilities = {{
+constexpr std::array<CapabilityInfo, 28> kCapabilities = {{
     {"host.log", 1, {E, L, E}, true},
     {"frame.work_ram", 2, {L, L, E}, true},
     {"frame.vdp", 3, {L, U, U}, true},
     {"frame.sms" "_vdp", 4, {U, L, U}, true},   // the ABI 2 catalogue name (data only); split so the SMS dependency gate sees no product identifier in generic code
-    {"scenery.words", 5, {L, U, U}, false},
+    {"scenery.words", 5, {L, E, U}, false},   // SEG-147-T013 (ADR 0356): Master System authored widescreen scenery (native only)
     {"overlay.rgba", 6, {L, L, U}, true},
     {"memory.read.m68k.work_ram", 7, {E, U, U}, true},
     {"memory.read.m68k.rom", 7, {E, U, U}, true},   // ADR 0321: build-time materialised effective-image ranges, render phase only
     {"memory.read.z80.ram", 7, {U, U, U}, true},
     {"memory.read.z80.work_ram", 7, {U, L, U}, true},
     {"memory.read.z80.cart_ram", 7, {U, L, U}, true},
+    {"memory.read.z80.rom", 7, {U, E, U}, false},   // ADR 0357: the Master System effective image, declared ranges, render phase only (native only)
     {"memory.read.main.work_ram", 7, {U, U, E}, true},
     {"memory.read.main.word_ram", 7, {U, U, E}, true},
     {"memory.read.sub.prg_ram", 7, {U, U, E}, true},

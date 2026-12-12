@@ -29,17 +29,22 @@ struct SmsSdl3Viewer {
    * commands K quick save, M quick load, Y rewind two moments and confirm, Z browse three moments back and cancel, Q quit) replaces player 1's sampled input from that poll
    * (one poll = one guest frame) on. The commands run at the frame barrier exactly as F5 / F8 / F7 do, and Y / Z queue real key events consumed by the real surface loop.
    * Unset in every shipped use. */
-  struct { uint64_t poll; uint16_t actions; uint8_t commands; } script[1024];
+  struct { uint64_t poll; uint16_t actions; uint8_t commands; char menu[24]; } script[1024]; /* menu: optional menu keys (automation), see load_pad_script */
   size_t script_count, script_next;
   uint16_t script_pad;
   uint64_t polls;
+  uint8_t wide_served; /* ADR 0356: the latest presented frame's authored scenery was served */
   SvWidescreenSupport l3_support; /* SEG-121: whether the latest Level 3 request produced the sprite spill (never Available) */
   SmsSdl3Composer composer; /* SEG-147-T006: a scheduled mod's presentation, or NULL */
+  SmsSdl3WideComposer wide;  /* SEG-147-T013: a scheduled mod's authored widescreen, or NULL */
+  SmsSdl3WidePlan wide_plan;
 };
 
 #define EXT_SURFACE_W (SMS_FB_WIDTH + 2u * SMS_EXT_MAX_SIDE)
 static uint8_t g_ext_rgb[EXT_SURFACE_W * SMS_FB_MAX_HEIGHT * 3u];
 static const char k_wrapped_note[] = "Background repeats existing scenery; this does not reveal more of the game world.";
+static const char k_authored_note[] = "Authored scenery from the installed package; scenes it does not describe show the original picture.";
+static const char k_authored_fallback_note[] = "The installed package does not describe this scene: the original picture is shown.";
 static const char k_sprite_note[] = "Background repeats existing scenery. Only sprites crossing the screen edges can extend; this does not expand the game world.";
 
 static uint64_t sdl_now(void *ctx) { (void)ctx; return SDL_GetTicksNS(); }
@@ -77,11 +82,12 @@ static void load_pad_script(SmsSdl3Viewer *v) {
   if (f == NULL) return;
   while (v->script_count < sizeof v->script / sizeof v->script[0] && fgets(text, sizeof text, f) != NULL) {
     unsigned long long poll = 0U;
-    char keys[32] = "";
+    char keys[32] = "", menu[24] = "";
     uint16_t actions = 0U;
     uint8_t commands = 0U;
     const char *k;
-    if (sscanf(text, "%llu %31s", &poll, keys) != 2) continue;
+    /* "<poll> <pad and command letters> [<menu keys>]": the optional third field presses real keys, in order, at that barrier: e Escape, u d l r arrows, a Return (others ignored) */
+    if (sscanf(text, "%llu %31s %23s", &poll, keys, menu) < 2) continue;
     for (k = keys; *k != '\0'; ++k) {
       switch (*k) {
         case 'U': actions |= SV_ACTION_BIT(SV_ACT_UP); break;
@@ -102,6 +108,7 @@ static void load_pad_script(SmsSdl3Viewer *v) {
     v->script[v->script_count].poll = (uint64_t)poll;
     v->script[v->script_count].actions = actions;
     v->script[v->script_count].commands = commands;
+    memcpy(v->script[v->script_count].menu, menu, sizeof menu);
     v->script_count += 1U;
   }
   fclose(f);
@@ -115,6 +122,17 @@ static int sdl_poll(void *ctx, SmsViewerInput *in) {
   while (v->script_next < v->script_count && v->script[v->script_next].poll <= v->polls) {   /* the automation seam: commands run once, at this barrier */
     const uint8_t commands = v->script[v->script_next].commands;
     v->script_pad = v->script[v->script_next].actions;
+    { const char *m;
+      for (m = v->script[v->script_next].menu; *m != '\0'; ++m)
+        switch (*m) {
+          case 'e': push_script_key(SDL_SCANCODE_ESCAPE); break;
+          case 'u': push_script_key(SDL_SCANCODE_UP); break;
+          case 'd': push_script_key(SDL_SCANCODE_DOWN); break;
+          case 'l': push_script_key(SDL_SCANCODE_LEFT); break;
+          case 'r': push_script_key(SDL_SCANCODE_RIGHT); break;
+          case 'a': push_script_key(SDL_SCANCODE_RETURN); break;
+          default: break;
+        } }
     if ((commands & CMD_SAVE) != 0U) (void)sv_host_quick_save(v->host);
     if ((commands & CMD_LOAD) != 0U) (void)sv_host_quick_load(v->host);
     if ((commands & CMD_REWIND_YES) != 0U) { push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_RETURN); (void)sv_host_open_rewind(v->host); }
@@ -131,6 +149,15 @@ static int sdl_poll(void *ctx, SmsViewerInput *in) {
     v->plan_aspect = video->aspect;
     v->ext.request_side_192 = on ? (uint32_t)sv_layout_extension_side((int)SMS_FB_WIDTH, 192, video->aspect) : 0u;
     v->ext.request_side_224 = on ? (uint32_t)sv_layout_extension_side((int)SMS_FB_WIDTH, 224, video->aspect) : 0u;
+  }
+  if (v->wide_plan != NULL) { /* SEG-147-T013: the authored margin from the shared planner (the exact ratio when set, else the legacy 16:9 rule), sampled between guest frames */
+    const SvVideoSettings *video = &sv_host_settings(v->host)->video;
+    int s192 = 0, s224 = 0;
+    if (video->widescreen != SV_WIDESCREEN_ORIGINAL) {
+      if (sv_geom_resolve_production(video, (int)SMS_FB_WIDTH, 192, &s192) != SV_GEOM_OK) s192 = 0;
+      if (sv_geom_resolve_production(video, (int)SMS_FB_WIDTH, 224, &s224) != SV_GEOM_OK) s224 = 0;
+    }
+    v->wide_plan((uint32_t)s192, (uint32_t)s224);
   }
   in->p1 = pad_of(s.pad[0]);
   in->p2 = pad_of(s.pad[1]);
@@ -193,6 +220,13 @@ void sms_sdl3_viewer_set_composer(SmsSdl3Viewer *viewer, SmsSdl3Composer compose
   if (viewer != NULL) viewer->composer = composer;
 }
 
+void sms_sdl3_viewer_set_wide(SmsSdl3Viewer *viewer, SmsSdl3WideComposer wide, SmsSdl3WidePlan plan) {
+  if (viewer == NULL) return;
+  viewer->wide = wide;
+  viewer->wide_plan = plan;
+  if (plan != NULL && wide == NULL) plan(0u, 0u);
+}
+
 static int sdl_present(void *ctx, const uint8_t *fb, uint32_t height) {
   SmsSdl3Viewer *v = (SmsSdl3Viewer *)ctx;
   static uint8_t rgb[SMS_FB_WIDTH * SMS_FB_MAX_HEIGHT * 3];
@@ -200,10 +234,22 @@ static int sdl_present(void *ctx, const uint8_t *fb, uint32_t height) {
   if (height == 0u || height > SMS_FB_MAX_HEIGHT) return -1;
   for (i = 0; i < SMS_FB_WIDTH * height; ++i) put_rgb(&rgb[i * 3u], fb[i]);
   v->frames++;
+  if (v->wide != NULL && v->ext_attached) { /* SEG-147-T013: the authored widescreen presentation of exactly this frame */
+    SvExtendedSurface authored;
+    const int kind = v->wide(fb, height, *v->sequence, rgb, &authored);
+    v->wide_served = kind == 1;
+    if (kind == 1) return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &authored);
+    /* ADR 0356 (fallback contract): an authored package's frame without served scenery (declined by the provider or rejected by the host) is the NATIVE picture, presented as Original with only the
+     * layers the host kept (independent ones: every scenery-dependent layer was dropped with the scenery). The viewer's own generic wrapped extension never stands in for it, under any side style. */
+    if (kind == 2) {
+      authored.actor_stage = 0u; /* a picture-only surface: its sprite pixels are already in `rgb` */
+      return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &authored);
+    }
+  }
   if (v->composer != NULL && v->composer(fb, height, rgb) != 0) /* the mod's presented picture replaces ours for this frame; a declined frame leaves `rgb` as converted above */
     return sv_host_present(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3);
-  /* The picture is 256 x 192 or 256 x 224 lines; the shared presenter fits the active height with the right aspect. */
-  if (v->ext_attached) {
+  /* The picture is 256 x 192 or 256 x 224 lines; the shared presenter fits the active height with the right aspect. The generic extension serves games without an authored composer only. */
+  if (v->ext_attached && v->wide == NULL) {
     SvExtendedSurface surface;
     if (build_extension(v, rgb, height, &surface))
       return sv_host_present_extended(v->host, rgb, (int)SMS_FB_WIDTH, (int)height, (int)SMS_FB_WIDTH * 3, *v->sequence, &surface);
@@ -214,6 +260,13 @@ static int sdl_present(void *ctx, const uint8_t *fb, uint32_t height) {
 /* What the producer last achieved. Master System Level 2 can be at best Partial (the name table wraps); Level 3 adds only the sprites that cross the screen edges, also at best Partial. */
 static void sdl_widescreen_caps(void *ctx, SvWidescreenCaps *out) {
   const SmsSdl3Viewer *v = (const SmsSdl3Viewer *)ctx;
+  if (v->wide != NULL) { /* ADR 0356: an authored package. Scenery is its own, served frame by frame (Partial: unsupported frames show the original picture); it offers no Level 3 and no generic repetition */
+    out->extended = v->ext_attached ? SV_WS_PARTIAL : SV_WS_UNAVAILABLE;
+    out->enhanced = SV_WS_UNAVAILABLE;
+    out->partial_note = v->wide_served ? k_authored_note : k_authored_fallback_note;
+    out->enhanced_note = NULL;
+    return;
+  }
   out->extended = v->ext_attached ? v->l2_support : SV_WS_UNAVAILABLE;
   out->enhanced = v->ext_attached && v->l2_support != SV_WS_UNAVAILABLE ? v->l3_support : SV_WS_UNAVAILABLE;
   out->partial_note = k_wrapped_note;
