@@ -302,7 +302,7 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
       e.builds.push_back(r);
     }
   if (e.builds.size() > Catalog::max_builds) e.builds.erase(e.builds.begin(), e.builds.end() - static_cast<std::ptrdiff_t>(Catalog::max_builds));
-  if (const json::Value *patches = v.get("patches"); patches != nullptr && patches->is_array() && (e.platform_id == "genesis" || e.platform_id == "sega-cd"))
+  if (const json::Value *patches = v.get("patches"); patches != nullptr && patches->is_array() && (e.platform_id == "genesis" || e.platform_id == "sega-cd" || e.platform_id == "master-system"))
     for (const auto &p : patches->items) {
       if (!p.is_object() || e.patches.size() >= Catalog::max_patches) continue;
       InstalledPatch ip;
@@ -335,6 +335,7 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
       if (ip.side_style != "comfort" && ip.side_style != "borders" && ip.side_style != "raw") ip.side_style.clear();
       ip.build_key = p.str("build_key");
       if (!is_hex_digest(ip.build_key, 32)) ip.build_key.clear();
+      if (e.platform_id == "master-system" && !ip.schema3) continue;   // SEG-147-T016: a Master System game holds schema 3 mods only (no schema 1/2 patch route exists for it)
       if (e.platform_id == "sega-cd") {   // SEG-148-T016: a mod's own program, or none; a damaged program record reads as "not built", never as the original game's
         const json::Value *scd_o = p.get("sega_cd");
         if (!ip.schema3 || scd_o == nullptr || !scd_o->is_object()) continue;
@@ -770,7 +771,7 @@ std::filesystem::path patch_package_path(const std::string &identity) { return l
 
 RomView view_for_variant(const LibraryEntry &entry, const std::string &identity) {
   RomView view = view_from_entry_vanilla(entry);
-  if (const InstalledPatch *p = entry.find_patch(identity); p != nullptr && p->schema3 && entry.platform_id == "genesis") {
+  if (const InstalledPatch *p = entry.find_patch(identity); p != nullptr && p->schema3 && (entry.platform_id == "genesis" || entry.platform_id == "master-system")) {   // SEG-147-T016: a Master System mod builds through the same --native/--luau/--data-package route (the CLI selects ADR 0325's scheduler by the package's platform)
     // SEG-143-T008: a schema 3 mod is never a patch variant: the build derives its effective image itself (`segarecomp build --luau-package|--native-package`), approval is per package identity.
     view.luau_identity = p->identity;
     view.luau_package = patch_package_path(p->identity);

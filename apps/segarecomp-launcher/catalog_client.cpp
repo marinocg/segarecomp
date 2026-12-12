@@ -528,7 +528,7 @@ Match match_entry(const Entry &e, const LocalImage &image, std::string_view runn
   if (!product_meets(e.minimum_product_version, running)) return Match::requires_update;
   if (!unsupported_format_reason(e).empty()) return Match::unsupported_format;
   if (e.identity_kind == "disc-image-identity" && e.bios_requirement == "required" && !image.has_bios) return Match::bios_missing;
-  if (e.platform != "genesis" && e.platform != "sega-cd") return Match::unsupported_platform;   // mods_unavailable_reason
+  if (e.platform != "genesis" && e.platform != "sega-cd" && e.platform != "master-system") return Match::unsupported_platform;   // mods_unavailable_reason (SEG-147-T016: Master System schema 3 mods)
   return unconfirmed_capabilities(e).empty() ? Match::compatible : Match::unconfirmed;
 }
 

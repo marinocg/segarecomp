@@ -2,6 +2,7 @@
 #include "private_file.hpp"
 
 #include "segarecomp/luau_api.hpp"
+#include "segarecomp/machine/master_system/z80_guest_admission.hpp"
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/mod.hpp"
 #include "segarecomp/mod_disc.hpp"
@@ -105,14 +106,23 @@ PatchPreview verify_mod(const LibraryEntry &entry, const segarecomp::mod::Packag
     return out;
   }
   bool names_revision = false;
-  for (const auto &revision : m.revisions) names_revision = names_revision || revision.sha256 == entry.sha256;
+  const segarecomp::mod::Revision *named = nullptr;
+  for (const auto &revision : m.revisions) if (revision.sha256 == entry.sha256 && named == nullptr) named = &revision;
+  names_revision = named != nullptr;
   if (!names_revision) {
     out.error = "This mod was made for a different game or revision. It is only applied to the exact original image it was made for, never to a similar one.";
     return out;
   }
   out.fits_game = true;
-  if (m.platform != "genesis") { out.error = refusal_for("mods are played for Genesis and Sega CD games only"); return out; }
-  const std::optional<segarecomp::mod::Rejection> unsupported = out.mod_trust == "data" ? std::nullopt : out.mod_trust == "native" ? segarecomp::luau::native_scheduled_support(mp) : (segarecomp::luau::live_support(mp) ? segarecomp::luau::scheduled_support(mp) : std::nullopt);
+  const bool sms = m.platform == "master-system";
+  if (sms && !named->mapper.empty()) {   // SEG-147-T016: a Master System mod is for an exact image AND the cartridge hardware it declares; the game's own declaration must be that mapper (never guessed for it)
+    if (entry.mapper.empty()) { out.error = "This mod is for the " + named->mapper + " mapper. Choose this game's mapper on its page first; nothing was installed."; return out; }
+    if (entry.mapper != named->mapper) { out.error = "This mod is for the " + named->mapper + " mapper, and this game is declared with the " + entry.mapper + " mapper. Nothing was installed."; return out; }
+  }   // SEG-147-T016: Master System mods take the product's own scheduled-support and Z80 guest-admission rules (ADR 0325), the ones `segarecomp build` applies
+  if (m.platform != "genesis" && !sms) { out.error = refusal_for("mods are played for Genesis, Master System and Sega CD games only"); return out; }
+  const std::optional<segarecomp::mod::Rejection> unsupported = out.mod_trust == "data" ? std::nullopt
+                                                              : sms ? segarecomp::luau::sms_scheduled_support(mp, out.mod_trust == "native")
+                                                              : out.mod_trust == "native" ? segarecomp::luau::native_scheduled_support(mp) : (segarecomp::luau::live_support(mp) ? segarecomp::luau::scheduled_support(mp) : std::nullopt);
   if (unsupported) { out.error = refusal_for(unsupported->message); return out; }
   std::vector<std::uint8_t> rom;
   std::string error;
@@ -120,7 +130,7 @@ PatchPreview verify_mod(const LibraryEntry &entry, const segarecomp::mod::Packag
     out.error = "The original game file is needed to verify the mod, and it cannot be read" + (error.empty() ? std::string(".") : " (" + error + ").");
     return out;
   }
-  const segarecomp::mod::EffectiveImage effective = segarecomp::mod::effective_image(mp, rom);
+  const segarecomp::mod::EffectiveImage effective = sms ? segarecomp::mod::effective_image(mp, rom, &segarecomp::machine::master_system::admit_z80_guest) : segarecomp::mod::effective_image(mp, rom);
   if (!effective.ok) { out.error = refusal_for(effective.rejection.message); return out; }
   if (effective.original_sha256 != entry.sha256) { out.error = "The game file at its recorded location is no longer the original game in the library; the mod was not verified."; return out; }
   out.effective_sha256 = effective.effective_sha256;
@@ -263,9 +273,8 @@ ModSet load_mod_set(const LibraryEntry &entry, const std::string &name, const fs
 std::string patch_label(const InstalledPatch &patch) { return patch.name + (patch.version.empty() ? std::string() : " " + patch.version); }
 
 std::string mods_unavailable_reason(const std::string &platform_id) {
-  if (platform_id == "genesis" || platform_id == "sega-cd") return {};   // SEG-148-T016: Sega CD (experimental)
-  const char *name = platform_id == "master-system" ? "Master System" : "this kind of";
-  return std::string("Mods are available for Genesis / Mega Drive and Sega CD games only. This is a ") + name + " game, so a mod package cannot be installed or played here. Nothing about this game is affected.";
+  if (platform_id == "genesis" || platform_id == "sega-cd" || platform_id == "master-system") return {};   // SEG-148-T016: Sega CD (experimental); SEG-147-T016: Master System schema 3 mods
+  return "Mods are available for Genesis / Mega Drive, Master System and Sega CD games only, so a mod package cannot be installed or played for this game. Nothing about this game is affected.";
 }
 
 std::string mod_kind_label(const InstalledPatch &patch) {
@@ -383,7 +392,7 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
   result.identity = checked.info.identity;
   if (!expected_identity.empty() && result.identity != expected_identity) { result.error = "The package changed after it was verified; it was not installed. Choose it again."; return result; }
   if (checked.info.has_native && !trust_native) { result.error = "This patch contains executable code. It is installed only after you approve it."; return result; }
-  if (entry.platform_id != "genesis" && !(entry.platform_id == "sega-cd" && checked.schema3)) { result.error = "Mods are supported for Genesis / Mega Drive and Sega CD games only."; return result; }
+  if (entry.platform_id != "genesis" && !((entry.platform_id == "sega-cd" || entry.platform_id == "master-system") && checked.schema3)) { result.error = "Mods are supported for Genesis / Mega Drive games, and schema 3 mods for Master System and Sega CD games."; return result; }
   if (!checked.disc_identity.empty()) entry.sega_cd.disc_identity = checked.disc_identity;
   if (InstalledPatch *existing = const_cast<InstalledPatch *>(entry.find_patch(checked.info.identity)); existing != nullptr) {   // the identical package
     if (existing->has_native() && trust_native && !existing->native_approved) { existing->native_approved = true; result.added = true; }   // an unapproved record is approved by the user's explicit action

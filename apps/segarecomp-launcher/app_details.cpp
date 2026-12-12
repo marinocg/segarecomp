@@ -917,7 +917,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner, unavailable) + ctx_.u(6.0F);
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-    y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Mod packages are verified and played for Genesis and Sega CD games only; Master System games keep their own preparation and play flow on the Overview.") + ctx_.u(4.0F);
+    y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Mod packages are verified and played for Genesis / Mega Drive, Master System and Sega CD games only.") + ctx_.u(4.0F);
   } else {
     if (selected != nullptr) { header_state = "Mod selected: " + selected->name; header_color = col::info; }
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
@@ -1630,7 +1630,7 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
   if (details_has_mods(entry)) {
     const InstalledPatch *sel = entry.selected_patch();
     const std::string unavailable = mods_unavailable_reason(entry.platform_id);
-    const std::string sub = !unavailable.empty() ? std::string("Not available for this platform: mods are for Genesis and Sega CD games only.")
+    const std::string sub = !unavailable.empty() ? std::string("Not available for this platform: mods are for Genesis, Master System and Sega CD games only.")
                             : entry.patches.empty() ? std::string("No mod installed  -  original game selected. Install one from a .segapatch package.")
                                                     : std::to_string(entry.patches.size()) + (entry.patches.size() == 1 ? " mod installed" : " mods installed") + "  -  " + (sel == nullptr ? "original game selected" : "mod selected: " + sel->name);
     std::string sub_line = sub;

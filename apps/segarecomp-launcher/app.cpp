@@ -71,7 +71,7 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
     info.entry = entry_dir(view, layout);
     info.key = u8s(info.entry.filename());
     info.variant = view.variant_id();
-    if (e.platform_id == "genesis") {  // SEG-122: every variant's build state, whichever is selected
+    if (e.platform_id == "genesis" || e.platform_id == "master-system") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
       info.vanilla_ready = entry_ready_for(entry_dir(view_for_variant(e, std::string()), layout), view_for_variant(e, std::string()), layout);
       for (const auto &p : e.patches) {
         const RomView pv = view_for_variant(e, p.identity);

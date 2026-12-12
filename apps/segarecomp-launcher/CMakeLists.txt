@@ -30,6 +30,8 @@ target_include_directories(segarecomp_launcher_core PUBLIC .)
 target_link_libraries(segarecomp_launcher_core PUBLIC SDL3::SDL3 segarecomp::media segarecomp::luau_host)
 # SEG-148-T016 (ADR 0359): the BIOS-requirement check of a Sega CD mod is the product's own (boot_contract), not a launcher copy.
 target_link_libraries(segarecomp_launcher_core PRIVATE segarecomp::machine_sega_cd)
+# SEG-147-T016: a Master System mod's Z80 guest code is admitted by the product's own rule (the one `segarecomp build` applies), not a launcher copy.
+target_link_libraries(segarecomp_launcher_core PRIVATE segarecomp::machine_master_system)
 # Linux only: the glibc the generated programs link against (release default 2.35 = the bundled SDL3's baseline; a developer who built SDL3 on a
 # newer distribution overrides it so a locally staged package links).
 set(SEGARECOMP_ZIG_GLIBC "2.35" CACHE STRING "Linux glibc version the generated programs target")

@@ -8,7 +8,8 @@ Every check reads the window's own trace and the files on disk, never pixels:
   decline     with a gamepad the native approval sheet opens with focus on Cancel; South declines: nothing is installed or approved, no build starts; approving installs
   refusal     a package for another game revision keeps its typed refusal with a next step, installs nothing
   blocked     while a preparation runs, switching and removing are blocked with a reason (mod_switch=blocked) and the selection does not change
-  platform    a Master System game has a Mods tab that says plainly mods are not available for its platform; nothing can be installed there
+  platform    SEG-147-T016: a Master System game takes schema 3 mods: a mod for another mapper and a Genesis package are refused; an approved native package is prepared with
+              the game's mapper, plays with its own save data, and is removed with Vanilla byte-identical
 The real `segarecomp mod pack` makes the packages. MODS_SHOTS=<dir> additionally writes the review captures (sizes in MODS_SIZES, default 1080x740,720x520).
 
 usage: launcher_mods_gui_test.py <Segarecomp> <fake_segarecomp> <fake_game> <segarecomp-cli> <source root>
@@ -253,10 +254,61 @@ def main():
         r.check("uninstall", script, p.run(script))
         r.expect(not stored_native.exists() and (vdir / ("game" + EXE_SUFFIX)).read_bytes() == vexe, "the package is gone and the Vanilla program is untouched")
 
-        # 9. a platform that does not admit mods says so and installs nothing
+        # 9. SEG-147-T016: a Master System game takes schema 3 mods through the same lifecycle: exact image AND declared mapper, approval by identity, prepare, play
+        #    with its own save data, back to Vanilla (byte-identical), remove. The package is the SDK's native example retargeted at this synthetic image, with a [geometry] claim.
         q = Profile(tmp, "sms", exe, fake_cli, fake_game, sms_rom(), "game0.sms")
-        script = OPEN + MODS + expect(mods_available=0, patches=0, details_tabs="overview,mods,settings,advanced") + [f"patch_pick {native}", "frames 12"] + expect(modal=0, patches=0) + ["quit"]
-        r.check("platform", script, q.run(script))
+        sms_example = root / "platforms/master-system/sdk/examples/gameplay-native"
+
+        def sms_native_files(project):
+            shutil.copytree(sms_example, project, dirs_exist_ok=True, ignore=shutil.ignore_patterns("README.md"))
+            toml = project / "mod.toml"
+            text = toml.read_text()
+            declared = text.split('sha256 = "', 1)[1].split('"', 1)[0]
+            toml.write_text(text.replace(declared, sha(q.source)) + '\n[geometry]\naspect_max = "16:9"\n')
+
+        sms_native = pack("sms-native", sms_native_files)
+        sms_id = manifest_identity(sms_native)
+        sms_catalog = q.lib / "library.json"
+
+        def sms_mapper(mapper):
+            doc = json.loads(sms_catalog.read_text())
+            for e in doc.get("entries", doc.get("games", [])):
+                e["mapper"] = mapper
+            sms_catalog.write_text(json.dumps(doc))
+
+        # a mod for another cartridge hardware than the game's declaration is refused before any approval
+        sms_mapper("sega")
+        script = OPEN + MODS + expect(mods_available=1, patches=0) + [f"patch_pick {sms_native}", "frames 12"] + expect(modal=1, refusal=1, patch_notice="This mod is ") + ["key Escape", "frames 6"] + expect(modal=0, patches=0) + ["quit"]
+        r.check("sms mapper refusal", script, q.run(script))
+        # a Genesis package is refused on a Master System game (another platform)
+        sms_mapper("rom_only")
+        script = OPEN + MODS + [f"patch_pick {native}", "frames 12"] + expect(refusal=1) + ["key Escape", "frames 6"] + expect(modal=0, patches=0) + ["quit"]
+        r.check("sms platform refusal", script, q.run(script))
+        # Vanilla first: the reference the mod must leave untouched
+        script = OPEN + ["build", "wait_idle", "frames 40"] + expect(build_outcome="ok", status="Ready", variant="vanilla") + ["quit"]
+        r.check("sms vanilla", script, q.run(script))
+        svdir = q.builds()[0]
+        svexe, svmeta = (svdir / ("game" + EXE_SUFFIX)).read_bytes(), (svdir / "metadata.json").read_text()
+        # approval by exact identity installs it; prepare builds it through the --native-package route with the game's mapper; play runs THAT program with the mod's own save data
+        script = OPEN + MODS + [f"patch_pick {sms_native}", "frames 14"] + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"] + expect(modal=0, patches=1, mod_status="installed", variant="vanilla")
+        script += ["variant patched", "frames 10", "build", "wait_idle", "frames 40"] + expect(build_outcome="ok", mod_status="selected_prepared", can_play=1)
+        script += ["play", "wait_idle", "frames 20", "quit"]
+        session_log = q.dir / "session.log"
+        r.check("sms install, prepare, play", script, q.run(script, {"FAKE_GAME_SESSION_LOG": str(session_log), "FAKE_GAME_ENV_LOG": str(q.dir / "env.log")}))
+        args = q.args_log.read_text().splitlines()[-1].split()
+        r.expect("--native-package" in args and args[args.index("--native-identity") + 1] == sms_id and args[args.index("--mapper") + 1] == "rom_only",
+                 f"the Master System mod is prepared from exactly the approved package, with the game's declared mapper: {args}")
+        stored = q.lib / "patches" / f"{sms_id}.segapatch"
+        r.expect(stored.is_file() and sha(stored.read_bytes()) == sha(sms_native.read_bytes()), "the stored copy is byte-for-byte the verified Master System package")
+        sessions = session_log.read_text() if session_log.exists() else ""
+        r.expect(f"/mods/{sms_id}" in sessions.replace("\\", "/") and "master-system" in sessions, f"the mod plays with its own protected save data, never Vanilla's: {sessions!r}")
+        env_log = (q.dir / "env.log").read_text() if (q.dir / "env.log").exists() else ""
+        r.expect(f"patch={sms_id}" in env_log, f"the played program is told the selected mod's identity: {env_log!r}")
+        # back to Vanilla, then remove: Vanilla is byte-identical and stays playable
+        script = OPEN + MODS + ["variant vanilla", "frames 10"] + expect(variant="vanilla", mod_status="installed_prepared", can_play=1)
+        script += ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"] + expect(patches=0, variant="vanilla", can_play=1) + ["quit"]
+        r.check("sms remove", script, q.run(script))
+        r.expect(not stored.exists() and (svdir / ("game" + EXE_SUFFIX)).read_bytes() == svexe and (svdir / "metadata.json").read_text() == svmeta, "the Master System package is gone and Vanilla is untouched")
 
         # review captures (only with MODS_SHOTS): the states a person reviews; each is taken with the Mods tab scrolled to its top edge (the identity header scrolls away)
         if shots:
