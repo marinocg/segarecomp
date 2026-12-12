@@ -74,6 +74,13 @@
      "sha256": "bedb8cc94925f976b2c31a9ffc11007dabc20bcb501ab886c660ef3173f26706",
      "change": "additive",
      "note": "SEG-147-T013: Master System frame view gains vram_units and SEGA_SMS_FRAME_REGISTERS_STABLE; overlay layers gain SEGA_SMS_LAYER_WITH_SCENERY (unreleased minor 7, append-only)"
+    },
+    {
+     "revision": 5,
+     "tier": "stable-additive",
+     "sha256": "7c4e0c55a7e2d0f2c53ffb3338156e58e217f22a24599e0bed81397becfc2538",
+     "change": "clarification",
+     "note": "Comment only: the Master System authored widescreen hook documents that a declined or rejected frame shows the native picture (the fallback contract of ADR 0356). No declaration changed; nothing to do for a package."
     }
    ]
   },

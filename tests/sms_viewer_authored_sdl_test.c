@@ -165,12 +165,12 @@ static void expect(const char *name, int side_shown, int auth_shown, int layer_s
 int main(void) {
   SvHost *h;
   SvWidescreenCaps caps;
-  const char *tmp = SDL_getenv("TMPDIR") ? SDL_getenv("TMPDIR") : "/tmp";
-  char file[600];
+  char tmp[400], file[600];
   uint32_t acc0, rej0, acc1, rej1, tex, side_169, i;
   static const SvSideStyle styles[3] = {SV_SIDE_COMFORT, SV_SIDE_BORDERS, SV_SIDE_RAW};
   static const char *const style_names[3] = {"Comfort", "Borders", "Raw"};
   SmsError e;
+  snprintf(tmp, sizeof tmp, "%s", SDL_getenv("TMPDIR") != NULL ? SDL_getenv("TMPDIR") : "/tmp"); /* copied: later setenv calls may move the environment */
   snprintf(file, sizeof file, "%s/sms_authored_sdl_%d.cfg", tmp, (int)SDL_GetTicks());
   remove(file);
   SDL_setenv_unsafe("SDL_VIDEODRIVER", "dummy", 1);
@@ -271,6 +271,48 @@ int main(void) {
   expect("Original with an authored package", 0, 0, 1);
 
   sms_sdl3_viewer_close(viewer);
+
+  /* the real pause menu, driven by queued key presses through the pad-script seam: each line's keys follow Escape into the menu
+     (none may be dropped by the host's own event service), and the menu's choices reach the next guest frame */
+  {
+    char script[600];
+    FILE *f;
+    SmsViewerResult r;
+    uint32_t resets = 0u;
+    snprintf(script, sizeof script, "%s/sms_authored_sdl_%d.pad", tmp, (int)SDL_GetTicks());
+    f = fopen(script, "w");
+    CHECK(f != NULL, "the pad script is written");
+    if (f != NULL) {
+      /* Esc, up x6 (Resume wraps to Quit, then System .. Quick Settings), Return; down x5 to Widescreen Aspect, Right (16:9 -> 21:9); Esc Esc */
+      fputs("2 - euuuuuuadddddree\n", f);
+      /* Quick Settings again; down x3 to Widescreen Mode, Left (Extended -> Original) */
+      fputs("5 - euuuuuuadddlee\n", f);
+      /* System; down to Reset Game, Return; the confirmation starts on No: up to Yes, Return */
+      fputs("8 - euuadaua\n", f);
+      fclose(f);
+    }
+    SDL_setenv_unsafe("SEGARECOMP_VIEWER_PAD_SCRIPT", script, 1);
+    viewer = sms_sdl3_viewer_open("sms authored menu test", 2, 0);
+    SDL_unsetenv_unsafe("SEGARECOMP_VIEWER_PAD_SCRIPT");
+    if (viewer == NULL) { printf("FAIL: the scripted viewer opens\n"); return 1; }
+    h = sms_sdl3_viewer_sv_host(viewer);
+    CHECK(sms_sdl3_viewer_attach_extension(viewer, &rig) == 0, "scripted: extension attaches");
+    sms_sdl3_viewer_host(viewer, &host);
+    sms_pacer_init(&pacer, 1); /* this viewer's clock starts afresh */
+    sms_sdl3_viewer_set_wide(viewer, fake_wide, fake_plan);
+    fake_mode = FAKE_SERVE; fake_layer = 0;
+    set_video(SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 16, 9);
+    for (i = 0; i < 4u; ++i) { r = sms_viewer_run(&rig, &host, &pacer, 1); CHECK(r.outcome == SMS_VIEWER_FRAME_LIMIT, "scripted: one guest frame"); resets += r.resets; }
+    CHECK(sv_host_settings(h)->video.widescreen_ratio.num == 21 && sv_host_settings(h)->video.widescreen_ratio.den == 9, "menu: Widescreen Aspect moved from 16:9 to 21:9");
+    CHECK(sv_host_settings(h)->video.widescreen == SV_WIDESCREEN_EXTENDED_BACKGROUNDS && plan_192 > side_169, "menu: still Extended, the 21:9 margin is planned");
+    for (i = 0; i < 3u; ++i) { r = sms_viewer_run(&rig, &host, &pacer, 1); CHECK(r.outcome == SMS_VIEWER_FRAME_LIMIT, "scripted: one guest frame"); resets += r.resets; }
+    CHECK(sv_host_settings(h)->video.widescreen == SV_WIDESCREEN_ORIGINAL && plan_192 == 0u, "menu: Widescreen Mode back to Original, nothing planned");
+    CHECK(resets == 0u, "no reset before it is confirmed");
+    for (i = 0; i < 3u; ++i) { r = sms_viewer_run(&rig, &host, &pacer, 1); CHECK(r.outcome == SMS_VIEWER_FRAME_LIMIT, "scripted: one guest frame"); resets += r.resets; }
+    CHECK(resets == 1u, "menu: System > Reset Game > Yes resets the machine once");
+    sms_sdl3_viewer_close(viewer);
+    remove(script);
+  }
   remove(file);
   if (failures != 0) { printf("sms_viewer_authored_sdl_test: %d failure(s)\n", failures); return 1; }
   printf("sms_viewer_authored_sdl_test: ok\n");
