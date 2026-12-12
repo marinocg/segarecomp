@@ -2056,7 +2056,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
     common_event(h, &e);
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
       const int sc = (int)e.key.scancode;
-      if (is_menu_key(h, sc)) open_menu = 1;
+      if (is_menu_key(h, sc)) { open_menu = 1; break; }   /* the events queued after it belong to the menu (run_menu reads them), never dropped here */
       else if (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT) != 0)) {
         if (sc == SDL_SCANCODE_RETURN) { h->key_held[sc] = 0; h->key_latch[sc] = 0; }
         sv_host_toggle_fullscreen(h);

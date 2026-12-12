@@ -1,0 +1,31 @@
+[mod]
+id = "sms-widescreen-native"
+author = "segarecomp examples"
+version = "1.0.0"
+name = "SMS authored widescreen example, native C11"
+license = "CC0-1.0"
+
+[target]
+platform = "master-system"
+
+# The synthetic fixture cartridge (32 KiB of zero bytes; the fixture game itself is driven by tests/sms_widescreen_test.cpp).
+[[target.revision]]
+label = "fixture"
+sha256 = "c35020473aed1b4642cd726cad727b63fff2824ad68cedd7ffb73c7cbd890479"
+mapper = "rom_only"
+
+[abi]
+native = 2
+minor = 7
+
+# Presentation only: no memory.write, no input, no present.transform (a picture offset would detach the picture from its world columns).
+[capabilities]
+required = ["frame.sms_vdp", "frame.work_ram", "overlay.rgba", "scenery.words"]
+
+[[source]]
+kind = "native-c11"
+path = "src/main.c"
+
+[[source]]
+kind = "native-c11"
+path = "fixture_world.h"

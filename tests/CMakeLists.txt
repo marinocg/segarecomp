@@ -1767,6 +1767,16 @@ if(SEGARECOMP_ENABLE_SDL3_VIEWER)
   set_property(TEST sms_viewer_extension_sdl_test APPEND PROPERTY LABELS full fast)
   set_property(TEST sms_viewer_extension_sdl_test PROPERTY TIMEOUT 240)
 endif()
+# SEG-147-T013 (ADR 0356): the fallback contract of an authored widescreen composer in the real SDL3 Master System viewer.
+if(SEGARECOMP_ENABLE_SDL3_VIEWER)
+  add_executable(sms_viewer_authored_sdl_test sms_viewer_authored_sdl_test.c)
+  target_link_libraries(sms_viewer_authored_sdl_test PRIVATE segarecomp_viewer_master_system_sdl3)
+  set_target_properties(sms_viewer_authored_sdl_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  segarecomp_enable_warnings(sms_viewer_authored_sdl_test)
+  add_test(NAME sms_viewer_authored_sdl_test COMMAND sms_viewer_authored_sdl_test)
+  set_property(TEST sms_viewer_authored_sdl_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST sms_viewer_authored_sdl_test PROPERTY TIMEOUT 240)
+endif()
 # SEG-119 (ADR 0262): Sega CD Level 2 in the real Sega CD viewer callbacks over the real SDL3 adapter (device-level machine, independent of the Genesis test).
 if(SEGARECOMP_ENABLE_SDL3_VIEWER)
   add_executable(sega_cd_viewer_extension_sdl_test sega_cd_viewer_extension_sdl_test.c)
@@ -2675,6 +2685,11 @@ add_test(NAME mod_sms_lifecycle_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRE
 set_property(TEST mod_sms_lifecycle_test APPEND PROPERTY LABELS full)
 set_property(TEST mod_sms_lifecycle_test PROPERTY TIMEOUT 1500)
 set_property(TEST mod_sms_lifecycle_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+# SEG-147-T013 (ADR 0357): z80.rom reads of declared effective-image ranges by a native provider, on the fabricated cartridge.
+add_test(NAME mod_sms_rom_read_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_sms_rom_read_test.py $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR}/platforms ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST mod_sms_rom_read_test APPEND PROPERTY LABELS full)
+set_property(TEST mod_sms_rom_read_test PROPERTY TIMEOUT 1500)
+set_property(TEST mod_sms_rom_read_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 # SEG-145-T004: original-hardware PSG sound mods of the synthetic cartridge: typed data edits and an admitted driver patch, compared by the PCM artifact.
 add_test(NAME mod_sms_sound_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_sms_sound_test.py $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR}/platforms ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST mod_sms_sound_test APPEND PROPERTY LABELS full)
@@ -2821,6 +2836,17 @@ segarecomp_enable_warnings(sms_mod_scheduler_tests)
 add_test(NAME sms_mod_scheduler_tests COMMAND sms_mod_scheduler_tests)
 set_tests_properties(sms_mod_scheduler_tests PROPERTIES TIMEOUT 300)
 set_property(TEST sms_mod_scheduler_tests APPEND PROPERTY LABELS full fast)
+# SEG-147-T013 (ADR 0356): synthetic acceptance of Master System authored widescreen (journal, scheduler, the shipped example provider and the one composer against an independent reference model).
+add_executable(sms_widescreen_tests sms_widescreen_test.cpp mod_platform_conformance_sms_cpu.c ${PROJECT_SOURCE_DIR}/platforms/master-system/sdk/examples/widescreen-native/src/main.c)
+target_include_directories(sms_widescreen_tests PRIVATE ${PROJECT_SOURCE_DIR}/platforms/master-system/sdk/examples/widescreen-native)
+# the example compiled unchanged, its entry renamed as the build renames set members
+set_source_files_properties(${PROJECT_SOURCE_DIR}/platforms/master-system/sdk/examples/widescreen-native/src/main.c PROPERTIES COMPILE_DEFINITIONS "segarecomp_mod_provider=widescreen_example_provider;SEGA_MOD_TARGET_ABI_MINOR=7U")
+target_link_libraries(sms_widescreen_tests PRIVATE segarecomp::runtime_master_system_mod segarecomp::viewer_master_system segarecomp::media)
+target_compile_features(sms_widescreen_tests PRIVATE cxx_std_20)
+segarecomp_enable_warnings(sms_widescreen_tests)
+add_test(NAME sms_widescreen_tests COMMAND sms_widescreen_tests)
+set_tests_properties(sms_widescreen_tests PROPERTIES TIMEOUT 300)
+set_property(TEST sms_widescreen_tests APPEND PROPERTY LABELS full fast)
 
 # SEG-145-T013 / T012 (ADR 0331): the audio API on the Master System and Sega CD in real generated-native programs of synthetic fixtures (deterministic PCM, Luau == C11, replay and states, fail-closed
 # refusals). Generated-native builds: CI full tier and --focus.
@@ -2891,7 +2917,7 @@ set_property(TEST input_limits_test APPEND PROPERTY LABELS full fast)
 
 # SEG-144-T004 (docs/testing/mod-determinism.md): the permanent guest determinism / replay / save-state / rewind regression suite is the CTest label `mod-determinism`. It is a selection of suites that
 # run anyway in the tiers; CI also runs the label three times in a row. A name listed here that is not a test is a configure error.
-set_property(TEST genesis_mod_state_tests genesis_mod_replay_tests genesis_mod_set_tests luau_phase_scheduler_test sms_mod_scheduler_tests sega_cd_mod_scheduler_tests mod_set_engine_test
+set_property(TEST genesis_mod_state_tests genesis_mod_replay_tests genesis_mod_set_tests luau_phase_scheduler_test sms_mod_scheduler_tests sms_widescreen_tests sega_cd_mod_scheduler_tests mod_set_engine_test
   mod_gameplay_example_test mod_set_build_test mod_set_sms_test mod_sms_lifecycle_test ${_scd_mod_tests} genesis_rewind_test sega_cd_snapshot_test
   APPEND PROPERTY LABELS mod-determinism)
 if(TEST mod_vsprite_state_test)   # registered only in the SDL3 configuration

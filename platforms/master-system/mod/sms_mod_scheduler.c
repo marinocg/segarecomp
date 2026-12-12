@@ -22,7 +22,8 @@ static uint64_t cap_bit(unsigned id) { return UINT64_C(1) << (id % 64U); }
 void sms_mod_scheduler_supported(uint64_t out[2]) {
   out[0] = cap_bit(SEGA_MOD_CAP_HOST_LOG) | cap_bit(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap_bit(SEGA_MOD_CAP_FRAME_SMS_VDP) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_MEMORY_READ) |
            cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) | cap_bit(SEGA_MOD_CAP_INPUT_INTERCEPT) | cap_bit(SEGA_MOD_CAP_STATE_MOD) |
-           cap_bit(SEGA_MOD_CAP_AUDIO_COMMAND_SEND) | cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ) | cap_bit(SEGA_MOD_CAP_PRESENT_TRANSFORM);
+           cap_bit(SEGA_MOD_CAP_AUDIO_COMMAND_SEND) | cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ) | cap_bit(SEGA_MOD_CAP_PRESENT_TRANSFORM) |
+           cap_bit(SEGA_MOD_CAP_SCENERY_WORDS); /* SEG-147-T013: authored scenery windows */
   out[1] = 0;
 }
 
@@ -79,6 +80,23 @@ static int in_declared_range(const SmsModScheduler *s, uint32_t space, uint32_t 
 }
 
 static uint32_t space_bytes(uint32_t space) { return space == SEGA_SMS_SPACE_Z80_WORK_RAM ? SMS_RAM_SIZE : space == SEGA_SMS_SPACE_Z80_CART_RAM ? SMS_CART_RAM_SIZE : 0U; }
+#define SMS_MOD_ROM_BUDGET_BYTES 32768U /* ADR 0357: the declared z80.rom total of one revision (mod_memory.cpp enforces it at the reader too) */
+
+/* ADR 0357: a z80.rom read. Byte offsets into the machine's own (effective) cartridge image, which is immutable: no time, banking or guest state is involved. Render phase only, inside ONE declared range,
+ * width 1 or 2 little-endian, bounded per callback. Check order: capability, phase, width, range, budget. */
+static int service_rom_read(SmsModScheduler *s, uint32_t offset, uint32_t width, uint32_t *value) {
+  uint32_t i, result = 0U;
+  if (!granted(s, SEGA_MOD_CAP_MEMORY_READ)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if (s->phase != SEGA_MOD_PHASE_RENDER) return violation(s, SEGA_MOD_E_PHASE);
+  if (value == NULL || (width != 1U && width != 2U)) return violation(s, SEGA_MOD_E_RANGE);
+  if ((uint64_t)offset + width > s->machine->mem.rom_size || !in_declared_range(s, SEGA_SMS_SPACE_Z80_ROM, offset, width, SMS_MOD_ACCESS_READ)) return violation(s, SEGA_MOD_E_RANGE);
+  if (s->rom_reads >= SEGA_SMS_ROM_READS_MAX || s->rom_read_bytes + width > SEGA_SMS_ROM_READ_BYTES_MAX) return violation(s, SEGA_MOD_E_BUDGET);
+  ++s->rom_reads;
+  s->rom_read_bytes += width;
+  for (i = 0U; i < width; ++i) result |= (uint32_t)s->machine->mem.rom[offset + i] << (8U * i);
+  *value = result;
+  return SEGA_MOD_OK;
+}
 
 /* Live memory with this callback's staged writes applied in order. */
 static uint8_t byte_at(const SmsModScheduler *s, uint32_t space, uint32_t offset) {
@@ -96,6 +114,7 @@ static int service_read(uint32_t space, uint32_t offset, uint32_t width, uint32_
   uint32_t i, result = 0U;
   int render;
   if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (space == SEGA_SMS_SPACE_Z80_ROM) return service_rom_read(s, offset, width, value);
   render = s->phase == SEGA_MOD_PHASE_RENDER;
   if (render ? !granted(s, SEGA_MOD_CAP_FRAME_WORK_RAM) : !granted(s, SEGA_MOD_CAP_MEMORY_READ)) return violation(s, SEGA_MOD_E_CAPABILITY);
   if (!render && (READ_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
@@ -126,7 +145,7 @@ static int service_write(uint32_t space, uint32_t offset, uint32_t width, uint32
   if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
   if (!granted(s, SEGA_MOD_CAP_MEMORY_WRITE)) return violation(s, SEGA_MOD_E_CAPABILITY);
   if ((WRITE_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
-  if (space == SEGA_SMS_SPACE_Z80_CART_RAM) return violation(s, SEGA_MOD_E_READONLY); /* persistent saves are not a mod-writable surface */
+  if (space == SEGA_SMS_SPACE_Z80_CART_RAM || space == SEGA_SMS_SPACE_Z80_ROM) return violation(s, SEGA_MOD_E_READONLY); /* persistent saves and the cartridge image are not mod-writable surfaces */
   if (space != SEGA_SMS_SPACE_Z80_WORK_RAM) return violation(s, SEGA_MOD_E_SPACE);
   if ((width != 1U && width != 2U) || value >> (8U * width) != 0U) return violation(s, SEGA_MOD_E_RANGE);
   if ((uint64_t)offset + width > SMS_RAM_SIZE || !in_declared_range(s, space, offset, width, SMS_MOD_ACCESS_WRITE)) return violation(s, SEGA_MOD_E_RANGE);
@@ -316,6 +335,90 @@ static int api_sprite(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t til
   RENDER_CALL(SEGA_MOD_CAP_OVERLAY_RGBA, sms_mod_present_sprite_add(&s->staged_presentation, x, y, w, h, tile, flags));
 }
 
+/* ---- SEG-147-T013 (ADR 0356): the authored widescreen table. scenery.words for the scenery, overlay.rgba for sprites and layers, either for the view and the claims. ---- */
+static int wide_gate(unsigned a, unsigned b, SmsModScheduler **out) {
+  SmsModScheduler *s = g_current;
+  if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (!granted(s, a) && !granted(s, b)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if (s->phase != SEGA_MOD_PHASE_RENDER) return violation(s, SEGA_MOD_E_PHASE);
+  *out = s;
+  return SEGA_MOD_OK;
+}
+#define WIDE_CALL(a, b, call)                          \
+  do {                                                 \
+    SmsModScheduler *s = NULL;                         \
+    int status = wide_gate((a), (b), &s);              \
+    if (status != SEGA_MOD_OK) return status;          \
+    status = (call);                                   \
+    return status == SEGA_MOD_OK ? status : violation(s, status); \
+  } while (0)
+#define SCN SEGA_MOD_CAP_SCENERY_WORDS
+#define OVL SEGA_MOD_CAP_OVERLAY_RGBA
+static int api_window(int32_t x0, int32_t y0, uint32_t c, uint32_t r, const uint16_t *w) { WIDE_CALL(SCN, SCN, sms_mod_present_scenery_window(&s->staged_presentation, x0, y0, c, r, w)); }
+static int api_scenery_pattern(uint32_t i, const uint8_t rows[32]) { WIDE_CALL(SCN, SCN, sms_mod_present_scenery_pattern(&s->staged_presentation, i, rows)); }
+static int view_margin_of(SmsModScheduler *s, uint32_t *m) {
+  if (m == NULL) return SEGA_MOD_E_RANGE;
+  *m = s->features.frame != NULL ? s->frame_view.side : 0U;
+  return SEGA_MOD_OK;
+}
+static int api_view_margin(uint32_t *m) { WIDE_CALL(SCN, OVL, view_margin_of(s, m)); }
+static int api_view_left(uint32_t l, uint32_t m) { WIDE_CALL(SCN, OVL, sms_mod_present_view_left(&s->staged_presentation, l, m)); }
+static int api_vsprite(const SegaSmsVirtualSprite *v) { WIDE_CALL(OVL, OVL, sms_mod_present_vsprite(&s->staged_presentation, v)); }
+static int api_layer(uint32_t i, uint32_t a, uint32_t r, int32_t dx, int32_t dy, uint32_t w, uint32_t h, uint32_t z) { WIDE_CALL(OVL, OVL, sms_mod_present_layer(&s->staged_presentation, i, a, r, dx, dy, w, h, z)); }
+static int api_bitmap(uint32_t i, int32_t x, int32_t y, uint32_t w, uint32_t h, const uint8_t *rgba, uint32_t stride) { WIDE_CALL(OVL, OVL, sms_mod_present_bitmap(&s->staged_presentation, i, x, y, w, h, rgba, stride)); }
+static int api_decline(uint32_t c, uint32_t r) { WIDE_CALL(SCN, OVL, sms_mod_present_decline(&s->staged_presentation, c, r)); }
+static int api_scene(const char *id, uint32_t n) { WIDE_CALL(SCN, OVL, sms_mod_present_scene(&s->staged_presentation, id, n)); }
+#undef SCN
+#undef OVL
+
+_Static_assert(SMS_RASTER_DISPLAY == SEGA_SMS_LINE_DISPLAY && SMS_RASTER_LEFT_BLANK == SEGA_SMS_LINE_LEFT_BLANK && SMS_RASTER_VSCROLL_LOCK == SEGA_SMS_LINE_VSCROLL_LOCK, "line flags");
+
+/* The exact-frame view of `frame`, when the journal published exactly that frame (the frame being described); NULL otherwise. */
+static const SegaSmsFrameView *build_frame_view(SmsModScheduler *s, uint64_t frame) {
+  const SmsRasterFrame *f;
+  uint32_t i;
+  s->staged_sequence = 0U;
+  if (!granted(s, SEGA_MOD_CAP_FRAME_SMS_VDP) || s->journal == NULL) return NULL;
+  f = sms_raster_journal_frame(s->journal);
+  if (f == NULL || f->frame != frame || f->height == 0U || f->height > SMS_FB_MAX_HEIGHT) return NULL;
+  memset(&s->frame_view, 0, sizeof s->frame_view);
+  s->frame_view.size = (uint32_t)sizeof s->frame_view;
+  s->frame_view.width = SMS_FB_WIDTH;
+  s->frame_view.height = f->height;
+  s->frame_view.side = f->side <= SEGA_SMS_MARGIN_MAX ? f->side : 0U;
+  s->frame_view.flags = (f->vram_stable ? SEGA_SMS_FRAME_VRAM_STABLE : 0U) | (f->regs_stable ? SEGA_SMS_FRAME_REGISTERS_STABLE : 0U);
+  s->frame_view.requested = (granted(s, SEGA_MOD_CAP_OVERLAY_RGBA) ? (SEGA_SMS_COMPONENT_HUD | SEGA_SMS_COMPONENT_SPRITES) : 0U) |
+                            (granted(s, SEGA_MOD_CAP_SCENERY_WORDS) && s->frame_view.side != 0U ? SEGA_SMS_COMPONENT_SCENERY : 0U);
+  s->frame_view.sequence = f->sequence;
+  s->frame_view.vram = f->vram;
+  s->frame_view.registers = f->registers;
+  s->frame_view.vram_units = f->unit_state;
+  for (i = 0U; i < f->height; ++i) {
+    const SmsRasterLine *l = &f->lines[i];
+    SegaSmsFrameLine *o = &s->frame_lines[i];
+    o->r0 = l->r0;
+    o->r1 = l->r1;
+    o->hscroll = l->hscroll;
+    o->vscroll = l->vscroll;
+    o->backdrop = l->backdrop;
+    o->flags = l->flags;
+    o->reserved[0] = o->reserved[1] = 0U;
+    memcpy(o->cram, l->cram, sizeof o->cram);
+  }
+  s->frame_view.lines = s->frame_lines;
+  s->frame_view.work_ram = s->render_ram_valid ? s->render_ram : NULL;
+  s->staged_sequence = f->sequence;
+  return &s->frame_view;
+}
+
+void sms_mod_scheduler_set_journal(SmsModScheduler *s, SmsRasterJournal *journal) {
+  if (s == NULL) return;
+  s->journal = journal;
+  sms_raster_journal_invalidate(journal);
+}
+
+uint64_t sms_mod_scheduler_presentation_sequence(const SmsModScheduler *s) { return s != NULL && s->presentation_valid && !s->disabled ? s->presentation_sequence : 0U; }
+
 /* ---- callback lifecycle ---- */
 static void emit(const SmsModScheduler *s, const char *line) {
   if (s->config.log_sink != NULL) s->config.log_sink(s->config.log_context, line, (uint32_t)strlen(line));
@@ -346,6 +449,7 @@ static void begin_callback(SmsModScheduler *s, uint32_t phase, uint64_t frame) {
   s->staged_count = 0U;
   s->staged_bytes = 0U;
   s->staged_log_count = 0U;
+  s->rom_reads = s->rom_read_bytes = 0U;
   s->staged_pad_set[0] = s->staged_pad_set[1] = 0U;
   s->fault_status = SEGA_MOD_OK;
   s->external_cause = NULL;
@@ -413,15 +517,18 @@ static void run_render(SmsModScheduler *s, uint64_t frame) {
     s->view.sprite_height = (s->view_registers[1] & 0x02U) != 0U ? 16U : 8U;
     s->features.vdp = &s->view;
   }
+  s->features.frame = build_frame_view(s, frame);
   observe_audio(s);
   run_phase(s, SEGA_MOD_PHASE_RENDER, frame);
   s->features.vdp = NULL;
+  s->features.frame = NULL;
   s->render_ram_valid = 0U;
   s->audio_observed_valid = 0U;
   if (!s->disabled) { /* committed only by a callback that did not fault */
     memcpy(&s->presentation, &s->staged_presentation, sizeof s->presentation);
     s->presentation_valid = 1U;
     s->presentation_frame = frame;
+    s->presentation_sequence = s->staged_sequence; /* bound to exactly the journaled frame it described (0 = none) */
   }
 }
 
@@ -474,6 +581,8 @@ static void hook_sampled(void *context, SmsMachine *machine, uint64_t frame) {
 static void forget_session(SmsModScheduler *s) {
   s->started = 0U;
   s->presentation_valid = 0U;
+  s->presentation_sequence = 0U;
+  sms_raster_journal_invalidate(s->journal); /* nothing journaled before the reset is ever offered or presented again */
   /* the replay witness describes the run since the last reset, as the viewer's input recording does */
   sms_sha256_init(&s->write_stream);
   s->write_total = 0U;
@@ -554,12 +663,22 @@ int sms_mod_scheduler_attach(SmsModScheduler *s, SmsMachine *machine, SmsPad *pa
     *rejection = "E_RANGE_DECLARATION";
     return 1;
   }
+  {
+    uint64_t rom_total = 0U;
+    for (i = 0U; i < config->range_count; ++i)
+      if (config->ranges[i].space == SEGA_SMS_SPACE_Z80_ROM) rom_total += config->ranges[i].length;
+    if (rom_total > SMS_MOD_ROM_BUDGET_BYTES) {
+      *rejection = "E_RANGE_DECLARATION";
+      return 1;
+    }
+  }
   for (i = 0U; i < config->range_count; ++i) {
     const SmsModRange *r = &config->ranges[i];
-    const uint32_t bytes = space_bytes(r->space);
+    const uint32_t bytes = r->space == SEGA_SMS_SPACE_Z80_ROM ? machine->mem.rom_size : space_bytes(r->space); /* ADR 0357: the effective image */
     /* mapper awareness: only the Sega mapper has cartridge RAM, and cartridge RAM is never mod-writable */
     if (bytes == 0U || r->length == 0U || (uint64_t)r->offset + r->length > bytes || r->modes == 0U || (r->modes & ~(SMS_MOD_ACCESS_READ | SMS_MOD_ACCESS_WRITE)) != 0U ||
-        (r->space == SEGA_SMS_SPACE_Z80_CART_RAM && (r->modes != SMS_MOD_ACCESS_READ || machine->mem.family != SMS_MAPPER_SEGA)) ||
+        ((r->space == SEGA_SMS_SPACE_Z80_CART_RAM || r->space == SEGA_SMS_SPACE_Z80_ROM) && r->modes != SMS_MOD_ACCESS_READ) ||
+        (r->space == SEGA_SMS_SPACE_Z80_CART_RAM && machine->mem.family != SMS_MAPPER_SEGA) ||
         ((r->modes & SMS_MOD_ACCESS_READ) != 0U && !granted(s, SEGA_MOD_CAP_MEMORY_READ)) || ((r->modes & SMS_MOD_ACCESS_WRITE) != 0U && !granted(s, SEGA_MOD_CAP_MEMORY_WRITE))) {
       *rejection = "E_RANGE_DECLARATION";
       return 1;
@@ -576,6 +695,16 @@ int sms_mod_scheduler_attach(SmsModScheduler *s, SmsMachine *machine, SmsPad *pa
   s->render_api.sprite_pattern = api_pattern;
   s->render_api.sprite_colors = api_colors;
   s->render_api.sprite_add = api_sprite;
+  s->widescreen_api.size = (uint32_t)sizeof(SegaSmsWidescreenApi);
+  s->widescreen_api.scenery_window = api_window;
+  s->widescreen_api.scenery_pattern = api_scenery_pattern;
+  s->widescreen_api.view_margin = api_view_margin;
+  s->widescreen_api.view_left = api_view_left;
+  s->widescreen_api.vsprite_add = api_vsprite;
+  s->widescreen_api.overlay_layer = api_layer;
+  s->widescreen_api.overlay_bitmap = api_bitmap;
+  s->widescreen_api.decline = api_decline;
+  s->widescreen_api.scene = api_scene;
   {
     const char *audio_rejection = attach_audio(s, config);
     if (audio_rejection != NULL) {
@@ -597,6 +726,8 @@ int sms_mod_scheduler_attach(SmsModScheduler *s, SmsMachine *machine, SmsPad *pa
   s->features.cram_bytes = SMS_VDP_CRAM_SIZE;
   s->features.mapper = machine->mem.family == SMS_MAPPER_SEGA ? SEGA_SMS_MAPPER_SEGA : SEGA_SMS_MAPPER_ROM_ONLY;
   s->features.render = granted(s, SEGA_MOD_CAP_OVERLAY_RGBA) || granted(s, SEGA_MOD_CAP_PRESENT_TRANSFORM) ? &s->render_api : NULL;
+  s->features.widescreen = granted(s, SEGA_MOD_CAP_OVERLAY_RGBA) || granted(s, SEGA_MOD_CAP_SCENERY_WORDS) ? &s->widescreen_api : NULL;
+  s->features.frame = NULL;
   s->host.platform_features = &s->features;
   s->host.platform_features_size = (uint32_t)sizeof(SegaMasterSystemFeatures);
   s->host.log = service_log;
@@ -795,6 +926,8 @@ static void state_commit(void *context, void *staged, SmsMachine *machine, SmsPa
   s->write_stream = st->stream;
   s->write_total = st->write_total;
   s->presentation_valid = 0U;
+  s->presentation_sequence = 0U;
+  sms_raster_journal_invalidate(s->journal); /* SEG-147-T013: a restore or rewind never presents the abandoned future's frame */
   s->render_ram_valid = 0U;
   s->intercepting = st->intercepting;
   s->guest_input.p1 = st->guest[0];

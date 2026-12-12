@@ -22,6 +22,14 @@ void sms_sdl3_viewer_host(SmsSdl3Viewer *viewer, SmsViewerHost *host);
  * extension is then not used for that frame); 0 leaves the viewer's own picture exactly as it was. It receives only the finished framebuffer. NULL detaches. */
 typedef int (*SmsSdl3Composer)(const uint8_t *framebuffer, uint32_t height, uint8_t *rgb);
 void sms_sdl3_viewer_set_composer(SmsSdl3Viewer *viewer, SmsSdl3Composer composer);
+/* SEG-147-T013 (ADR 0356): an AUTHORED widescreen composer (a scheduled mod's, sms_mod_host_wide_surface) and its margin planner (sms_mod_host_set_plan). Once per guest frame the viewer plans the per-side margin from the
+ * saved Widescreen Mode and aspect with the shared planner (0 in Original) and hands it to `plan`; every presented frame is first offered to `wide`: 1 = an authored surface to present, 2 = a composed picture and
+ * layers without genuine scenery (presented as the native picture, Original), 0 = nothing authored (the native picture). With an authored composer attached the viewer never presents its own generic
+ * wrapped extension: a frame without served scenery is the original picture (ADR 0356 fallback contract). Requires sms_sdl3_viewer_attach_extension (the frame identity). NULL detaches. */
+struct SvExtendedSurface;
+typedef int (*SmsSdl3WideComposer)(const uint8_t *framebuffer, uint32_t height, uint64_t sequence, uint8_t *native_rgb, struct SvExtendedSurface *out);
+typedef void (*SmsSdl3WidePlan)(uint32_t side_192, uint32_t side_224);
+void sms_sdl3_viewer_set_wide(SmsSdl3Viewer *viewer, SmsSdl3WideComposer wide, SmsSdl3WidePlan plan);
 /* SEG-125 (ADR 0273): attaches the performance collector (sv_perf.h) to the shared host; NULL detaches. Presentation-side observation only. */
 struct SvPerf;
 void sms_sdl3_viewer_set_perf(SmsSdl3Viewer *viewer, struct SvPerf *perf);
