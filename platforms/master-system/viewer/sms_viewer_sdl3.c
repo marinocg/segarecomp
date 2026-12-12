@@ -29,7 +29,7 @@ struct SmsSdl3Viewer {
    * commands K quick save, M quick load, Y rewind two moments and confirm, Z browse three moments back and cancel, Q quit) replaces player 1's sampled input from that poll
    * (one poll = one guest frame) on. The commands run at the frame barrier exactly as F5 / F8 / F7 do, and Y / Z queue real key events consumed by the real surface loop.
    * Unset in every shipped use. */
-  struct { uint64_t poll; uint16_t actions; uint8_t commands; } script[1024];
+  struct { uint64_t poll; uint16_t actions; uint8_t commands; char menu[24]; } script[1024]; /* menu: optional menu keys (automation), see load_pad_script */
   size_t script_count, script_next;
   uint16_t script_pad;
   uint64_t polls;
@@ -82,11 +82,12 @@ static void load_pad_script(SmsSdl3Viewer *v) {
   if (f == NULL) return;
   while (v->script_count < sizeof v->script / sizeof v->script[0] && fgets(text, sizeof text, f) != NULL) {
     unsigned long long poll = 0U;
-    char keys[32] = "";
+    char keys[32] = "", menu[24] = "";
     uint16_t actions = 0U;
     uint8_t commands = 0U;
     const char *k;
-    if (sscanf(text, "%llu %31s", &poll, keys) != 2) continue;
+    /* "<poll> <pad and command letters> [<menu keys>]": the optional third field presses real keys, in order, at that barrier: e Escape, u d l r arrows, a Return (others ignored) */
+    if (sscanf(text, "%llu %31s %23s", &poll, keys, menu) < 2) continue;
     for (k = keys; *k != '\0'; ++k) {
       switch (*k) {
         case 'U': actions |= SV_ACTION_BIT(SV_ACT_UP); break;
@@ -107,6 +108,7 @@ static void load_pad_script(SmsSdl3Viewer *v) {
     v->script[v->script_count].poll = (uint64_t)poll;
     v->script[v->script_count].actions = actions;
     v->script[v->script_count].commands = commands;
+    memcpy(v->script[v->script_count].menu, menu, sizeof menu);
     v->script_count += 1U;
   }
   fclose(f);
@@ -120,6 +122,17 @@ static int sdl_poll(void *ctx, SmsViewerInput *in) {
   while (v->script_next < v->script_count && v->script[v->script_next].poll <= v->polls) {   /* the automation seam: commands run once, at this barrier */
     const uint8_t commands = v->script[v->script_next].commands;
     v->script_pad = v->script[v->script_next].actions;
+    { const char *m;
+      for (m = v->script[v->script_next].menu; *m != '\0'; ++m)
+        switch (*m) {
+          case 'e': push_script_key(SDL_SCANCODE_ESCAPE); break;
+          case 'u': push_script_key(SDL_SCANCODE_UP); break;
+          case 'd': push_script_key(SDL_SCANCODE_DOWN); break;
+          case 'l': push_script_key(SDL_SCANCODE_LEFT); break;
+          case 'r': push_script_key(SDL_SCANCODE_RIGHT); break;
+          case 'a': push_script_key(SDL_SCANCODE_RETURN); break;
+          default: break;
+        } }
     if ((commands & CMD_SAVE) != 0U) (void)sv_host_quick_save(v->host);
     if ((commands & CMD_LOAD) != 0U) (void)sv_host_quick_load(v->host);
     if ((commands & CMD_REWIND_YES) != 0U) { push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_LEFT); push_script_key(SDL_SCANCODE_RETURN); (void)sv_host_open_rewind(v->host); }

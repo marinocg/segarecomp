@@ -47,7 +47,8 @@ The viewer hook (`viewer_main_hook.c`) reads, besides the existing `SEGARECOMP_*
 directory there is no persistence and no slot states; rewind (in memory only) still works. `SEGARECOMP_REWIND=0`, `SEGARECOMP_REWIND_BUDGET_MB`, `SEGARECOMP_REWIND_INTERVAL_MS` and `SEGARECOMP_REWIND_TARGET_MS`
 bound or disable rewind. Each state operation prints one `VIEWER_STATE {...}` line and each persistence step one `VIEWER_PERSIST {...}` line to stderr (what happened, never any state content); the launcher reads
 the latter from the run log. Automation: `SEGARECOMP_VIEWER_PAD_SCRIPT` lines may also press `K` (quick save), `M` (quick load), `Y` (open rewind, go back two moments, confirm) and `Z` (browse three
-back, cancel); they feed the real hotkey / key-event paths at the snapshot barrier. Only a session ended by the player (`window_closed`) commits the cartridge memory; the generated program's exit status
+back, cancel); they feed the real hotkey / key-event paths at the snapshot barrier. The Master System viewer also takes an optional third field of menu keys pressed in order at that barrier
+(`e` Escape, `u` `d` `l` `r` arrows, `a` Return), so a scripted session can drive the real menu (settings, reset). Only a session ended by the player (`window_closed`) commits the cartridge memory; the generated program's exit status
 cannot tell a clean quit from a budget stop or a typed stop (all exit 0), which is why the viewer decides.
 
 ## Keyboard input (SEG-011-T004, SEG-055)
