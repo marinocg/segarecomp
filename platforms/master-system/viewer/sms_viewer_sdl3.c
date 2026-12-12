@@ -312,14 +312,14 @@ SmsSdl3Viewer *sms_sdl3_viewer_open(const char *title, int scale, int want_audio
   cfg.rom_sha256 = sha != NULL && strlen(sha) == 64u ? sha : NULL;
   cfg.platform_id = "master-system"; /* SEG-123: per-game widescreen profile namespace */
   cfg.profile_id = profile != NULL && strlen(profile) == 64u ? profile : cfg.rom_sha256;   /* SEG-122: the explicit identity wins over the image digest (same precedence as the other viewers) */
-  /* SEG-147-T016: the launcher's selected-mod presentation defaults (validated by the host; the lot is ignored when one value is invalid), as in the Genesis viewer */
+  /* SEG-147-T016: the launcher's selected-mod presentation defaults (validated by the host; the lot is ignored when one value is invalid), as in the other viewers */
   cfg.patch_id = SDL_getenv("SEGARECOMP_PATCH_ID");
   cfg.patch_widescreen = SDL_getenv("SEGARECOMP_PATCH_WIDESCREEN");
   cfg.patch_side_style = SDL_getenv("SEGARECOMP_PATCH_SIDE_STYLE");
 #ifdef SEGARECOMP_GEOMETRY_DECLARATION
   cfg.geometry_declaration = SEGARECOMP_GEOMETRY_DECLARATION; /* SEG-147-T016: compiled in by the build from the verified package's [geometry]; the environment cannot loosen it */
 #else
-  cfg.geometry_declaration = SDL_getenv("SEGARECOMP_PATCH_GEOMETRY"); /* development override for a program built without a declaration (the Genesis rule) */
+  cfg.geometry_declaration = SDL_getenv("SEGARECOMP_PATCH_GEOMETRY"); /* development override for a program built without a declaration (ADR 0302) */
 #endif
   cfg.widescreen_caps = sdl_widescreen_caps;
   cfg.widescreen_ctx = v;
