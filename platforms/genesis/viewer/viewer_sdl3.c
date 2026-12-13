@@ -295,6 +295,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
               surface.actor_right_authored = r->vsprite.pixels_right_authored;
               if (drawn > 0U) surface.actor_picture = g_vsprite_rgb;
               if (drawn > 0U && surface.native_picture != NULL) surface.native_picture = g_vsprite_rgb;   /* composed over the picture without the suppressed sprites */
+              if (g_vsprite_wide_valid != 0U && surface.native_picture != NULL) surface.unreplaced_rgb24 = surface.rgb24;   /* SEG-148-T015: shown if the replacement is withdrawn */
               if (g_vsprite_wide_valid != 0U) surface.rgb24 = g_vsprite_wide;   /* the extension columns THIS frame will show carry the sprites (composed over the surface that is displayed) */
             } else {
               surface.actor_stage = (uint8_t)SV_ACT_REJECTED;
@@ -318,7 +319,9 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
         }
       }
       sv_host_set_scene(v->host, v->ext.compat != NULL && r->sequence == sequence && r->compat_accepted != 0U ? r->scene : ""); /* SEG-139-T004: the provider's own scene name for THIS frame, never inferred */
-      return sv_host_present_extended(v->host, rgb, (int)width, (int)height, (int)(width * 3U), sequence, &surface);
+      const int rc = sv_host_present_extended(v->host, rgb, (int)width, (int)height, (int)(width * 3U), sequence, &surface);
+      if (surface.overlay_rgba != NULL && sv_host_replacement_withheld(v->host) != 0) v->compat_stats.hud_frames -= 1U;   /* SEG-148-T015: a withdrawn HUD was not served */
+      return rc;
     }
   }
   return sv_host_present(v->host, rgb, (int)width, (int)height, (int)(width * 3U));

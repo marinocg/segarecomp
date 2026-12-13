@@ -579,6 +579,7 @@ static int get_dynamic(SvcReader *r, ScdMachine *s) {
       /* lo / hi are GUEST addresses clamped to one executable region of the processor (main work RAM at $FF0000, Word RAM at $200000, PRG-window mirrors; sub PRG RAM windows), so they are bounded by the 24-bit
        * space and one region's width -- not by the image length -- and inside the image's own extent at `base`. */
       REQ(!r->error && b->image < p->image_count && b->lo < b->hi && b->hi <= 0x01000000U && b->hi - b->lo <= 0x100000U && b->run_lo <= b->run_hi && b->stale <= 1U);
+      REQ(scd_dynamic_binding_permitted(&p->images[b->image], k, b->base));   /* ADR 0361: a saved binding obeys the same restriction as a new one */
       REQ(b->lo >= b->base && (uint64_t)b->hi <= (uint64_t)b->base + p->images[b->image].length);
       REQ(b->granule_first == (b->lo >> SCD_DYN_GRANULE_SHIFT) && b->order <= s->dyn.order);
     }

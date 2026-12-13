@@ -76,6 +76,127 @@ def keys(*events):
     return "\n".join(out) + "\n"
 
 
+def read_bmp(path):
+    data = pathlib.Path(path).read_bytes()
+    offset = int.from_bytes(data[10:14], "little")
+    width, height = int.from_bytes(data[18:22], "little", signed=True), int.from_bytes(data[22:26], "little", signed=True)
+    bpp = int.from_bytes(data[28:30], "little")
+    assert data[:2] == b"BM" and bpp in (24, 32), (bpp, data[:2])
+    step = bpp // 8
+    stride = (width * step + 3) & ~3
+    rows = []
+    for y in range(abs(height)):
+        src = (abs(height) - 1 - y) if height > 0 else y
+        raw = data[offset + src * stride: offset + src * stride + width * step]
+        rows.append([(raw[x * step + 2], raw[x * step + 1], raw[x * step]) for x in range(width)])
+    return rows
+
+
+def presentation(found, tmp):
+    """SEG-148-T015: the headless artifacts of a presented frame are what the REAL viewer window shows. A game sprite that the provider's HUD replaces is suppressed in both. (What the window alone withdraws because a view cannot show it
+    whole is covered at the host level: libs/viewer/test/sv_vsprite_admission_test.c.) Headless files: present_<n>.rgb = the wide surface as produced (scenery, the picture without the suppressed
+    sprites, virtual sprites composed); hud_<n>.rgba = the fixed overlay, not composited; positioned layers have no headless file; the final picture exists only in the window."""
+    fx = tmp / "wide-fx"
+    subprocess.run([sys.executable, str(ROOT / "tools/sega_cd_bios_loader_fixture.py"), "build", "--case", "mod_widescreen_hud", "--out", str(fx)], check=True, capture_output=True, text=True)
+    truth = json.loads((fx / "expected.json").read_text())
+    project = tmp / "wide-project"
+    project.mkdir()
+    source = ROOT / "tests/fixtures/mod_sdk"
+    shutil.copy(source / "widescreen_artist_scd.c", project / "main.c")
+    header = (source / "widescreen_artist.h").read_text()
+    changed = header.replace("WidescreenState WS_STATE;\n", "WidescreenState WS_STATE = {.suppress_count = 1U};   /* names sprite-table entry 0 */\n")
+    check(changed != header, "the provider names the game's sprite")
+    (project / "widescreen_artist.h").write_text(changed, newline="\n")
+    sys.path.insert(0, str(ROOT / "tests"))
+    import sega_cd_disc_oracle as oracle
+    identity = oracle.read_disc(fx / "disc/disc.cue")["identity"]
+    (project / "mod.toml").write_text(
+        '[mod]\nauthor = "segarecomp tests"\nid = "scd-wide-hud"\nversion = "1.0.0"\nname = "sdl presentation"\nlicense = "CC0-1.0"\n\n[target]\nplatform = "sega-cd"\ndisc_identity = "%s"\n\n[bios]\nrequirement = "digest"\n'
+        'sha256s = ["%s"]\n\n[abi]\nnative = 2\nminor = 7\n\n[capabilities]\nrequired = ["frame.vdp", "frame.work_ram", "overlay.rgba", "scenery.words"]\n\n[[source]]\nkind = "native-c11"\npath = "main.c"\n\n'
+        '[[source]]\nkind = "native-c11"\npath = "widescreen_artist.h"\n' % (identity, truth["rom_sha256"]), newline="\n")
+    out = tmp / "wide-build"
+    p = subprocess.run([SEGARECOMP, "mod", "disc-build", str(project), "--cue", str(fx / "disc/disc.cue"), "--bios", str(fx / "bios.bin"), "--out", str(out), "--runtime-dir", str(ROOT), "--cc", CC,
+                        "--budget", "3000000", "--optimize", "0", "--cache-dir", str(tmp / "objects"), "--viewer", "1", *sdl_arguments(found)], capture_output=True, text=True, timeout=1500)
+    ok = p.returncode == 0 and (out / "modded/program-viewer").is_file()
+    check(ok, "the widescreen presentation program and its viewer build" + ("" if ok else ": " + p.stdout[-600:] + p.stderr[-600:]))
+    if not ok:
+        return
+    width, height, side, hx, hy = 320, 224, 39, *truth["widescreen"]["hud_sprite"]   # 39 = the planned columns per side of 16:9 for 320 x 224
+    total = width + 2 * side
+    shots = tmp / "wide-shots"
+    shots.mkdir()
+    r = subprocess.run([str(out / "modded/program"), "--disc-dir", str(out / "disc"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET, "--mod-frames", "40", "--mod-margin", str(side),
+                        "--mod-present-dir", str(shots)], capture_output=True, text=True, timeout=300)
+    records = [json.loads(line) for line in (shots / "present.jsonl").read_text().splitlines()]
+    last = records[-1]
+    ow, oh = last["overlay"]
+    check(r.returncode == 11 and last["sprites_suppressed"] == 1 and last["side"] == side and ow >= 8 and oh >= 8, f"headless: the sprite is suppressed and the HUD served: {last} {r.stderr[-300:]}")
+    surface = (shots / f"present_{last['onset']}.rgb").read_bytes()
+    hud = (shots / f"hud_{last['onset']}.rgba").read_bytes()
+
+    def headless(x, y):   # the documented composition: the surface, then the fixed overlay at the left edge of the visible surface
+        if x < ow and y < oh and hud[(y * ow + x) * 4 + 3] == 255:
+            return tuple(hud[(y * ow + x) * 4:(y * ow + x) * 4 + 3])
+        return tuple(surface[(y * total + x) * 3:(y * total + x) * 3 + 3])
+
+    def window(style, tag, mode="enhanced_gameplay"):
+        cfg, cap, script = tmp / (tag + ".cfg"), tmp / (tag + "-cap"), tmp / (tag + ".keys")
+        cap.mkdir()
+        cfg.write_text("video.widescreen=%s\nvideo.widescreen_side_style=%s\nvideo.widescreen_ratio=16:9\nvideo.scale=1\nvideo.aspect=0\n" % (mode, style), newline="\n")
+        script.write_text(keys((60, "quit")))
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", SEGARECOMP_VIEWER_UNTHROTTLED="1", SEGARECOMP_VIEWER_NO_STOP_SCREEN="1", SEGARECOMP_VIEWER_SETTINGS=str(cfg),
+                   SEGARECOMP_VIEWER_KEY_SCRIPT=str(script), SEGARECOMP_VIEWER_CAPTURE_DIR=str(cap), SEGARECOMP_VIEWER_CAPTURE_FRAMES="40")
+        v = subprocess.run([str(out / "modded/program-viewer"), "--disc-dir", str(out / "disc"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET],
+                           capture_output=True, text=True, timeout=300, env=env)   # bounded: instruction budget, scripted quit and timeout
+        shot = cap / "frame-40.bmp"
+        check(v.returncode == 0 and shot.is_file(), f"{tag}: the viewer captured a frame: rc={v.returncode} {v.stderr[-600:]}")
+        if not shot.is_file():
+            return None
+        rows = read_bmp(shot)
+        shown = total if mode != "original" else width
+        scale = min(len(rows[0]) // shown, len(rows) // height)
+        left, top = (len(rows[0]) - shown * scale) // 2, (len(rows) - height * scale) // 2
+        check(scale >= 1, f"{tag}: the window holds the whole picture at an integer scale: {len(rows[0])}x{len(rows)}")
+        if scale < 1:
+            return None
+        return lambda x, y: rows[top + y * scale + scale // 2][left + x * scale + scale // 2]
+
+    raw = window("raw", "raw")
+    if raw is None:
+        return
+    # every 3rd column and 5th row, and the HUD, sprite and virtual-sprite cells whole; the host's once-per-run notice lies at the top right
+    points = {(x, y) for x in range(0, total, 3) for y in range(0, height, 5)}
+    points |= {(x, y) for x in range(8) for y in range(8)} | {(side + hx + i, hy + j) for i in range(8) for j in range(8)} | {(side - 16 + i, 8 + j) for i in range(8) for j in range(8)}
+    points = sorted(q for q in points if not (q[0] >= total // 2 and q[1] < 40))
+    differing = [(q, headless(*q), raw(*q)) for q in points if headless(*q) != raw(*q)]
+    check(not differing, f"Raw: the window shows the headless surface and HUD, pixel for pixel ({len(points)} points): {differing[:4]}")
+    sprite_colour = tuple(headless(2, 100))   # the scenery's left colour is pattern 2's: the game's sprite would show it
+    check(raw(side + hx + 3, hy + 3) != sprite_colour, "the window does not show the game's sprite")
+    # Original: the picture alone, the HUD inside it where the provider put it, the game's sprite still replaced: what `--mod-margin 0` records
+    zero = tmp / "wide-shots-original"
+    zero.mkdir()
+    subprocess.run([str(out / "modded/program"), "--disc-dir", str(out / "disc"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET, "--mod-frames", "40", "--mod-margin", "0",
+                    "--mod-present-dir", str(zero)], capture_output=True, text=True, timeout=300)
+    last = json.loads((zero / "present.jsonl").read_text().splitlines()[-1])
+    side, total = last["side"], width + 2 * last["side"]
+    surface = (zero / f"present_{last['onset']}.rgb").read_bytes()
+    hud = (zero / f"hud_{last['onset']}.rgba").read_bytes()
+    ow, oh = last["overlay"]
+    original = window("raw", "original", "original")
+    if original is None:
+        return
+
+    def picture(x, y):
+        if x < ow and y < oh and hud[(y * ow + x) * 4 + 3] == 255:
+            return tuple(hud[(y * ow + x) * 4:(y * ow + x) * 4 + 3])
+        return tuple(surface[(y * total + side + x) * 3:(y * total + side + x) * 3 + 3])
+
+    points = {(x, y) for x in range(0, width, 3) for y in range(0, height, 5)} | {(x, y) for x in range(8) for y in range(8)} | {(hx + i, hy + j) for i in range(8) for j in range(8)}
+    points = sorted(q for q in points if not (q[0] >= width // 2 and q[1] < 40))
+    differing = [(q, picture(*q), original(*q)) for q in points if picture(*q) != original(*q)]
+    check(last["sprites_suppressed"] == 1 and not differing, f"Original: the window shows the headless picture and HUD ({len(points)} points): {last['sprites_suppressed']} {differing[:4]}")
+
+
 def main():
     found = build_driver.find_sdl3() if sys.platform == "linux" else None
     if found is None:
@@ -178,6 +299,8 @@ def main():
         check(not [e for e in r["events"] if e["status"] == "ok"] and not (nostate / "states/quick.sgstate").exists(), f"F5, F8 and rewind succeed at nothing and no state is written: {r['events']}")
         check(r["rewind"].get("captures") == 0 and r["rewind"].get("restores") == 0 and r["report"] is not None and r["report"]["canonical_sha256"] == "",
               f"the viewer holds no rewind moment and no state of this session can be captured: {r['rewind']}")
+
+        presentation(found, tmp)
 
     print("mod_scd_viewer_sdl_test: SDL3 viewer section ran")
     print("%d failure(s)" % len(failures))

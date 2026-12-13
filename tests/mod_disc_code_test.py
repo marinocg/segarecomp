@@ -14,6 +14,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+
+try:
+    import resource
+except ImportError:   # not on Windows
+    resource = None
 
 SEGARECOMP, CC, ROOT = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
 sys.path.insert(0, str(ROOT / "tools"))
@@ -256,6 +262,119 @@ def file_first_named_limit(tmp):
         check((done.returncode == 2) == usage and done.returncode != 0, "%d named files: %s: rc %d %s" % (count, "usage" if usage else "accepted by the argument reader", done.returncode, done.stderr[-300:]))
 
 
+def disc_with_files(fx, out, files):
+    """A copy of the fixture disc whose ISO9660 root (rewritten past the end of the track) also names `files` = {name: (lba or None, bytes)}; None = append. Returns (cue, {name: (offset, length)})."""
+    shutil.copytree(fx / "disc", out)
+    track = bytearray((out / "track01.bin").read_bytes())
+    pvd = 16 * 2048
+    old_root = int.from_bytes(track[pvd + 158:pvd + 162], "little")
+    records, at = {}, old_root * 2048
+    while track[at]:
+        n = track[at + 32]
+        name = bytes(track[at + 33:at + 33 + n])
+        if name not in (b"\x00", b"\x01"):
+            records[name.decode()] = (int.from_bytes(track[at + 2:at + 6], "little"), int.from_bytes(track[at + 10:at + 14], "little"))
+        at += track[at]
+    for name, (lba, data) in files.items():
+        if lba is None:
+            lba = len(track) // 2048
+            track += bytes(-(-len(data) // 2048) * 2048)
+        track[lba * 2048:lba * 2048 + len(data)] = data
+        records[name] = (lba, len(data))
+    root = len(track) // 2048
+    sectors = [bytearray()]
+    for name, lba, size in [(b"\x00", root, 0), (b"\x01", root, 0)] + [(n.encode(), *records[n]) for n in sorted(records)]:
+        rec = F.iso_record(name, lba, size, directory=name in (b"\x00", b"\x01"))
+        if len(sectors[-1]) + len(rec) > 2048:
+            sectors.append(bytearray())
+        sectors[-1] += rec
+    size = 2048 * len(sectors)
+    for dot in (0, sectors[0][0]):   # "." and ".." state the root's length
+        sectors[0][dot + 10:dot + 18] = F.iso_both32(size)
+    for sector in sectors:
+        track += bytes(sector).ljust(2048, b"\x00")
+    track[pvd + 80:pvd + 88] = F.iso_both32(len(track) // 2048)
+    track[pvd + 156:pvd + 190] = F.iso_record(b"\x00", root, size, directory=True)
+    (out / "track01.bin").write_bytes(bytes(track))
+    return out / "disc.cue", {n: (lba * 2048, length) for n, (lba, length) in records.items()}
+
+
+def emit_file_first(tmp, cue, bios, extra):
+    done = subprocess.run([SEGARECOMP, "sega-cd", "emit", "--cue", str(cue), "--bios", str(bios), "--out", str(tmp / "emit.c"), "--file-first", "structural", "--partition-window", "65536", *extra], capture_output=True, text=True, timeout=1800)
+    try:
+        return done.returncode, json.loads(done.stdout)
+    except json.JSONDecodeError:
+        return done.returncode, {"error": done.stdout[-300:] + done.stderr[-300:]}
+
+
+def file_first_levels(tmp, cache):
+    """ADR 0361: "the file compiled" is what a build proves. It does not prove that the patched instruction has a body (the run stops, typed), nor that the patched bytes are ever executed (a patch of
+    data that happens to compile builds and changes nothing)."""
+    fx, truth = fixture(tmp, "main_file")
+    p = truth["patch"]
+    module, base = p["module_offset"], p["main_base"]
+    mods = Mod(tmp, fx)
+    disc_args = ["--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin", "--runtime-dir", ROOT, "--cc", CC, "--budget", BUDGET, "--jobs", "4", "--cache-dir", cache, "--file-first", "structural"]
+    for name, at, value, label in (("illegal", p["sled_at"], b"\x4a\xfc", "a patch that leaves the flow with no body"), ("data", p["free_at"], b"\x4e\x75", "a patch of bytes the program never executes")):
+        fields = {"iso_file": "/STAGE.BIN;1", "code_cpu": "main", "load_address": "0x%x" % (base + at), "original": mods.track[module + at:module + at + 2]}
+        # the flow with no body: the build's pass ends before the module runs (one that reaches it proves the bytes by a disc extent instead, and the two builds then disagree: refused)
+        args = [a if a != BUDGET else "2000" for a in disc_args] if name == "illegal" else disc_args
+        code, doc, err = cli("disc-build", mods.project(edits=[(at, value, fields)]), "--out", tmp / ("levels-" + name), *args)
+        check(code == 0 and doc.get("ok") is True and doc.get("file_first_patched") == 1, "%s is admitted by the file's compilation alone: %s %s" % (label, doc, err[-600:]))
+        result = cli("disc-diff-run", tmp / ("levels-" + name), "--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin", "--budget", BUDGET, "--timeout", "120")
+        if name == "illegal":
+            refused(result, "E_DISC_RUN", "the run of " + label, "typed stop")
+        else:   # only the memory that holds the changed bytes differs
+            old, new = (json.loads((tmp / ("levels-" + name) / (v + "-report.json")).read_text()) for v in ("vanilla", "modded"))
+            check(result[0] == 0 and old["result_block"] == new["result_block"] and new["dynamic"]["binds_main"] == 1, "the run of %s computes what the Vanilla run computes: %s" % (label, result[1]))
+
+
+def file_first_identical_files(tmp):
+    """Two files with the same bytes at different extents share one image; the binding restriction is placed by the position of the patched file."""
+    fx, truth = fixture(tmp, "main_twin")
+    module = truth["patch"]["module_offset"]
+    cue, bios, base = fx / "disc" / "disc.cue", fx / "bios.bin", truth["patch"]["main_base"]
+    track = (fx / "disc" / "track01.bin").read_bytes()
+    twin, stage = 30 * 2048, module
+    size = 4096
+    check(track[twin:twin + size] == track[stage:stage + size] and twin < stage, "the fixture's two files are identical, the copy first")
+    code, doc = emit_file_first(tmp, cue, bios, ["--file-first-witness", "%d:%d" % (twin, size), "--file-first-witness", "%d:%d" % (stage, size)])
+    w = doc.get("file_first", {}).get("witness", [])
+    check(code == 0 and doc["file_first"]["duplicate_files"] == 1 and [(f["offset"], f["sha256"]) for f in w] == [(twin, sha(track[twin:twin + size])), (stage, sha(track[stage:stage + size]))],
+          "each extent is reported with its own identity, one compiled image: %s %s" % (code, doc.get("error", w)))
+    code, doc = emit_file_first(tmp, cue, bios, ["--file-first-bind", "%d:%d:%d" % (twin, size, base)])
+    check(code == 0, "the first of two identical files can be bound (the restriction then covers the other's bytes too): %s %s" % (code, doc.get("error", "")))
+    code, doc = emit_file_first(tmp, cue, bios, ["--file-first-bind", "%d:%d:%d" % (stage, size, base)])
+    check(code != 0 and doc.get("error") == "patched_file_not_compiled", "a file whose bytes an earlier file also holds cannot be bound at its own position: refused, never bound to the wrong one: %s %s" % (code, doc))
+
+
+def file_first_many_files(tmp):
+    """A disc with a program per stage: 256 named files (past the former 64) are compiled and reported one by one; more are refused by the argument reader (file_first_named_limit)."""
+    fx, truth = fixture(tmp, "main_file")
+    stage = truth["patch"]["module_offset"]
+    programs = {}
+    for i in range(255):
+        a = F.Asm(0x200000)
+        a.move("w", F.imm(0x1000 + i), F.absl(0xFFC000))
+        a.rts()
+        programs["P%03d.BIN;1" % i] = (None, a.assemble().ljust(2048, b"\x00"))
+    cue, where = disc_with_files(fx, tmp / "many", programs)
+    track = (tmp / "many" / "track01.bin").read_bytes()
+    spans = [where[n] for n in sorted(where)]
+    check(len(spans) == 256 and (stage, 4096) in spans, "256 files on the disc")
+    args = [a for o, n in spans for a in ("--file-first-witness", "%d:%d" % (o, n))]
+    started = time.monotonic()
+    code, doc = emit_file_first(tmp, cue, fx / "bios.bin", args)
+    seconds = time.monotonic() - started
+    w = doc.get("file_first", {}).get("witness", [])
+    check(code == 0 and [(f["offset"], f["length"], f["sha256"]) for f in w] == [(o, n, sha(track[o:o + n])) for o, n in spans] and all(f["compiled"] > 0 for f in w),
+          "256 named files compile, each reported with its identity: %s %s" % (code, doc.get("error", len(w))))
+    peak = "not measured on this host"
+    if resource is not None:
+        peak = "%d MiB peak of any child so far" % (resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // (1024 * 1024 if sys.platform == "darwin" else 1024))
+    print("note  emit of 256 named files: %.1f s, %s, %d bytes of C" % (seconds, peak, doc.get("c_bytes", 0)))
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="scd-modcode-") as tmp:
         tmp = pathlib.Path(tmp)
@@ -447,6 +566,11 @@ def main():
         file_first_large_file(tmp, cache)
         file_first_twin_file(tmp, cache)
         file_first_named_limit(tmp)
+        for sub in ("levels", "identical", "many"):
+            (tmp / sub).mkdir()
+        file_first_levels(tmp / "levels", cache)
+        file_first_identical_files(tmp / "identical")
+        file_first_many_files(tmp / "many")
     return finish()
 
 

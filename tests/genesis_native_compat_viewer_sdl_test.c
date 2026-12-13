@@ -354,6 +354,16 @@ int main(void) {
     sv_host_toast(host, ""); a = sv_host_capture_output(host);
     CHECK(a != NULL && g.ext->result.sprites_suppressed == 0 && count_colour(a, 0, 0, a->w, a->h, 0, 0, 255) == 64 * k * k, "without an accepted HUD the sprite stays");
     if (a != NULL) SDL_DestroySurface(a);
+    /* the replacement is atomic: one layer the producer cannot transport brings the game's sprite back AND takes the HUD overlay and the good layers away (never the HUD twice) */
+    mock.accept = GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_HUD;
+    mock.layer_mode = 1;
+    for (i = 0; i < 2; ++i) CHECK(run_frame(&g) == 0, "frame with a bad layer");
+    sv_host_toast(host, ""); a = sv_host_capture_output(host);
+    CHECK(a != NULL && g.ext->result.sprites_suppressed == 0 && count_colour(a, 0, 0, a->w, a->h, 0, 0, 255) == 64 * k * k, "a bad layer: the game's sprite is in the window");
+    CHECK(a != NULL && count_colour(a, 0, 0, a->w, a->h, 10, 200, 233) == 0 && count_colour(a, 0, 0, a->w, a->h, LAYER_A_RGB_R, 10, 10) == 0 && count_colour(a, 0, 0, a->w, a->h, 10, 10, LAYER_C_RGB_B) == 0,
+          "a bad layer: nothing of the replacement is drawn");
+    if (a != NULL) SDL_DestroySurface(a);
+    mock.layer_mode = 0;
     mock.suppress = 0;
   }
 

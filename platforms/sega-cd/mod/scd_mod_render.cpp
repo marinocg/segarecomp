@@ -156,9 +156,10 @@ void count_frame(Headless &h, const Recorded &f, bool current) {
   const bool produced = r.status == GENESIS_EXT_AVAILABLE || r.status == GENESIS_EXT_PARTIAL;
   if (produced && r.authored != 0U) ++h.authored;
   if (produced) {
-    if ((r.compat_accepted & GENESIS_COMPAT_HUD) != 0U) ++h.served[0];
+    // SEG-148-T015: a replacement withdrawn whole (ADR 0360) served no HUD and no sprites
+    if (r.replacement_withdrawn == 0U && (r.compat_accepted & GENESIS_COMPAT_HUD) != 0U) ++h.served[0];
     if ((r.compat_accepted & GENESIS_COMPAT_SCENERY) != 0U) ++h.served[1];
-    if ((r.compat_accepted & GENESIS_COMPAT_SPRITES) != 0U) ++h.served[2];
+    if (r.replacement_withdrawn == 0U && (r.compat_accepted & GENESIS_COMPAT_SPRITES) != 0U) ++h.served[2];
   }
   const bool declined = r.compat_reason != 0U;
   if (declined) {
@@ -291,9 +292,10 @@ void scd_mod_render_summary(FILE *out) {
     h->jsonl = nullptr;
   }
   // SEG-148-T015: the VRAM journal per frame ("active_vram_writes": active-display VRAM byte writes, null when the frame had no journal), the overflows, and the Word RAM copies of frame.word_ram
-  std::fprintf(out, ",\"present\":{\"margin\":%u,\"exact_calls\":%llu,\"active_vram_writes_total\":%llu,\"journal_overflows\":%llu,\"word_ram_snapshots\":%llu,\"word_ram_snapshots_unowned\":%llu,\"frames\":[",
+  std::fprintf(out, ",\"present\":{\"margin\":%u,\"exact_calls\":%llu,\"active_vram_writes_total\":%llu,\"journal_overflows\":%llu,\"journal_declines\":%llu,\"word_ram_snapshots\":%llu,\"word_ram_snapshots_unowned\":%llu,\"frames\":[",
                static_cast<unsigned>(h->margin), static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->exact_calls : 0U), static_cast<unsigned long long>(h->active_total),
                static_cast<unsigned long long>(g_scheduler != nullptr && g_scheduler->machine != nullptr ? scd_vdp_present_journal_overflows(g_scheduler->machine) : 0U),
+               static_cast<unsigned long long>(g_scheduler != nullptr && g_scheduler->machine != nullptr ? scd_vdp_present_journal_declines(g_scheduler->machine) : 0U),
                static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->word_snaps : 0U), static_cast<unsigned long long>(g_scheduler != nullptr ? g_scheduler->word_snaps_unowned : 0U));
   for (std::size_t i = 0; i < h->frames.size(); ++i) {
     if (i != 0U) std::fputc(',', out);

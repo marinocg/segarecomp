@@ -1398,7 +1398,7 @@ const uint8_t *genesis_vdp_frame_row_cram(const GenesisFrameArtifact *frame, uns
 /* --- SEG-148-T015 (ADR 0360): presentation-side sprite suppression (frame_extension.h). --- */
 static uint8_t g_suppress_request[GENESIS_SPRITE_SUPPRESS_BYTES];   /* what the adapter asked for, for the frame being produced */
 static uint8_t g_suppress_applied[GENESIS_SPRITE_SUPPRESS_BYTES];   /* what the last production left out */
-static int g_suppress_requested, g_suppress_active;
+static int g_suppress_requested, g_suppress_active, g_suppress_voided;
 static GenesisFrameArtifact g_suppressed_native;
 
 void genesis_vdp_sprite_suppress_set(const uint8_t mask[GENESIS_SPRITE_SUPPRESS_BYTES]) {
@@ -1406,7 +1406,12 @@ void genesis_vdp_sprite_suppress_set(const uint8_t mask[GENESIS_SPRITE_SUPPRESS_
   if (mask != NULL)
     for (unsigned i = 0U; i < GENESIS_SPRITE_SUPPRESS_BYTES; ++i) any |= mask[i];
   g_suppress_requested = any != 0U;
+  g_suppress_voided = 0;
   if (g_suppress_requested) memcpy(g_suppress_request, mask, sizeof g_suppress_request);
+}
+
+void genesis_vdp_sprite_suppress_void(void) {
+  if (g_suppress_requested) g_suppress_voided = 1;
 }
 
 const GenesisFrameArtifact *genesis_vdp_sprite_suppressed_native(void) { return g_suppress_active ? &g_suppressed_native : NULL; }
@@ -1489,6 +1494,9 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   GenesisVirtualSpriteOutcome vsprite_outcome;   /* SEG-140-T008: filled only when a set was submitted */
   int vsprite_submitted = 0;
   memset(&vsprite_outcome, 0, sizeof vsprite_outcome);
+  int replacement_void = 0;   /* SEG-148-T015: survives the one extra pass */
+  GenesisVirtualSpriteOutcome rejected_outcome;
+  memset(&rejected_outcome, 0, sizeof rejected_outcome);
   GenesisVdpCandidatePixel sprite_row[GENESIS_EXT_MAX_WIDTH]; /* Level 3: the row's sprite layer over columns -side .. width + side - 1 */
   g_suppress_active = 0;
   if (out == NULL) return -1;
@@ -1610,7 +1618,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   }
   /* SEG-148-T015 (ADR 0360): entries the adapter named are left out of the whole presented picture (native area, columns beside it, band rows, the composition of virtual sprites), never of the guest's own
    * artifact. They go together with the HUD the provider draws: without an accepted HUD component nothing is suppressed, and if that output turns out not to be delivered the frame is produced again without it. */
-  if (g_suppress_requested && (compat_accepted & GENESIS_COMPAT_HUD) != 0U && target->overlay_rgba != NULL) {
+  if (g_suppress_requested && !g_suppress_voided && (compat_accepted & GENESIS_COMPAT_HUD) != 0U && target->overlay_rgba != NULL) {
     memcpy(g_suppress_applied, g_suppress_request, sizeof g_suppress_applied);
     g_suppress_active = genesis_vdp_render_frame(vram, raster, NULL, &g_suppressed_native, 0, NULL, g_suppress_applied) == 0 &&
                         GENESIS_FRAME_ARTIFACT_WIDTH(&g_suppressed_native) == width && GENESIS_FRAME_ARTIFACT_HEIGHT(&g_suppressed_native) == height;
@@ -1793,6 +1801,7 @@ produce_rows:
         overlay.vsprites = target->vsprite_set;
       }
       drew = target->compat->hud != NULL && target->compat->hud(target->compat_state, &overlay) != 0;
+      if (replacement_void) drew = 0;   /* SEG-148-T015: the game's sprites are showing: none of what replaces them */
       vsprite_submitted = drew && overlay.vsprites != NULL && overlay.vsprites->count > 0U;
       if (!drew || overlay.width == 0U || overlay.height == 0U || overlay.width > GENESIS_COMPAT_OVERLAY_MAX_W || overlay.height > GENESIS_COMPAT_OVERLAY_MAX_H) {
         overlay.width = 0U;
@@ -1827,16 +1836,24 @@ produce_rows:
     }
     vsprite_outcome.state_verified = (host_flags & GENESIS_VSPRITE_HOST_STATE_VERIFIED) != 0U ? 1U : 0U;
   }
-  /* SEG-148-T015: never hide the game's HUD without drawing its replacement: withdrawn by the adapter (hud()), a set the compositor did not compose, a layer image the host cannot read, or nothing drawn at all
-   * (one more pass, without suppression; prepare() is not run again). */
-  if (g_suppress_active) {
+  /* SEG-148-T015: the game's sprites and what replaces them are one group. Entries were named but stay (withdrawn by the adapter, a set the compositor did not compose, a layer image the host cannot read):
+   * nothing of the replacement is delivered, or the HUD would be shown twice. Nothing drawn at all: the sprites stay. Either way one more pass without suppression; prepare() is not run again. */
+  if (!replacement_void && (g_suppress_requested || g_suppress_voided)) {
     const uint32_t composed = vsprite_outcome.status == (uint8_t)GENESIS_VSPRITE_STATUS_COMPOSED ? vsprite_outcome.pixels_authored + vsprite_outcome.pixels_verified : 0U;
-    if (!g_suppress_requested || compat_layer_bad != 0U || (vsprite_submitted && vsprite_outcome.status != (uint8_t)GENESIS_VSPRITE_STATUS_COMPOSED) ||
-        (compat_overlay_w == 0U && compat_layer_count == 0U && composed == 0U)) {
+    const int rejected = vsprite_submitted && vsprite_outcome.status != (uint8_t)GENESIS_VSPRITE_STATUS_COMPOSED;
+    if (!g_suppress_active || g_suppress_voided || !g_suppress_requested || compat_layer_bad != 0U || rejected) {
+      replacement_void = 1;
+      if (rejected) rejected_outcome = vsprite_outcome;   /* the diagnostic is kept */
       g_suppress_active = 0;
       goto produce_rows;
     }
+    if (compat_overlay_w == 0U && compat_layer_count == 0U && composed == 0U && g_suppress_active) {
+      g_suppress_active = 0;
+      g_suppress_requested = 0;
+      goto produce_rows;
+    }
   }
+  if (replacement_void && rejected_outcome.status != 0U) vsprite_outcome = rejected_outcome;
   memset(out, 0, sizeof(*out));
   if (g_suppress_active)
     for (unsigned i = 0U; i < GENESIS_SPRITE_SUPPRESS_ENTRIES; ++i) out->sprites_suppressed = (uint8_t)(out->sprites_suppressed + ((g_suppress_applied[i >> 3U] >> (i & 7U)) & 1U));
@@ -1848,6 +1865,7 @@ produce_rows:
   out->sprite_reason = sprite_reason;
   out->sprite_pixels = sprite_pixels;
   out->compat_accepted = (uint8_t)compat_accepted;
+  out->replacement_withdrawn = (uint8_t)replacement_void;
   memcpy(out->scene, compat_scene, sizeof out->scene);
   out->compat_reason = compat_faults != 0U ? (uint8_t)GENESIS_COMPAT_FAULT : compat_reason;
   /* Authored provenance: scenery came from the provider on every off-screen cell AND nothing degraded the frame. The sprite layer is whatever the game submitted (Level 3 stays Partial). */
@@ -1860,7 +1878,7 @@ produce_rows:
   out->layer_count = (uint8_t)compat_layer_count;
   out->layer_bad = (uint8_t)compat_layer_bad;
   memcpy(out->layers, compat_layers, sizeof out->layers);
-  if (vsprite_submitted) out->vsprite = vsprite_outcome;
+  if (vsprite_submitted || vsprite_outcome.status != 0U) out->vsprite = vsprite_outcome;
   out->native_w = (uint16_t)width;
   out->native_h = (uint16_t)height;
   out->side = (uint16_t)side;

@@ -761,6 +761,9 @@ void scd_dynamic_note_view_change(ScdMachine *m);
 void scd_dynamic_register(const ScdDynamicProgram *program);
 /* SEG-132: the registered program (NULL when none): immutable build facts a snapshot binds into its identity. */
 const ScdDynamicProgram *scd_dynamic_registered_program(const ScdMachine *m);
+/* ADR 0361: may `cpu` hold a binding of `image` with byte 0 at `base`? An image that carries a declared main-CPU patch only for the main processor at its declared base. Both the search and the restore of a
+ * saved binding ask this. */
+int scd_dynamic_binding_permitted(const ScdDynamicImage *image, uint32_t cpu, uint32_t base);
 void scd_dynamic_attach(ScdMachine *m);
 void scd_dynamic_release(ScdMachine *m);
 void scd_dynamic_report(const ScdMachine *m, FILE *out);
@@ -932,6 +935,8 @@ struct GenesisFrameExtension *scd_vdp_present_extension(const ScdMachine *m);
 int scd_vdp_present_journal(const ScdMachine *m, uint32_t *bytes);
 const uint8_t *scd_vdp_present_frame_start_vram(const ScdMachine *m);
 uint64_t scd_vdp_present_journal_overflows(const ScdMachine *m);
+/* Frames whose journal was declined because an effect's line could not be represented (a transfer of the vertical blank still running at line 0; an effect before the end of an earlier DMA or fill). */
+uint64_t scd_vdp_present_journal_declines(const ScdMachine *m);
 void scd_vdp_present_counts(const ScdMachine *m, uint64_t *rendered, uint64_t *skipped, uint64_t *rejected);
 /* SEG-132 (ADR 0279): the snapshot's view of the main-side Genesis device host (scd_vdp.c owns the type). `scd_vdp_host_access` hands out the live device host (a GenesisRuntime), the
  * frame-in-progress raster samples and the line-0 VRAM copy as raw memory (the snapshot codec stages copies and commits with memcpy: no pointer inside them is ever changed) and copies

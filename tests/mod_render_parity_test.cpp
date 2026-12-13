@@ -379,6 +379,9 @@ struct JournalPlan {
   bool restore_done = false, restore_back = false, dma_done = false, blank_done = false, overflow_done = false;
   int restore_line = -1, restore_back_line = -1, dma_line = -1;
   uint64_t dma_now = 0, dma_line0 = 0;
+  // the effect-time cases (frames 10 to 15)
+  bool fill_done = false, burst_done = false, spill_done = false, late_done = false, word_done = false, lone_done = false, copy_armed = false, copy_done = false;
+  int fill_line = -1, burst_line = -1, late_line = -1, copy_status = -1;
 };
 JournalPlan g_plan;
 // The synthetic main of the journal case: the usual counter, plus VDP writes at chosen lines of chosen frames (the frame that ends at onset N is "frame N" here).
@@ -414,6 +417,60 @@ int journal_main(ScdMachine *m) {
     vdp_write(m, 0xC00004U, 4U, 0x60000080U);   // VRAM $2000 with DMA
     vdp_write(m, 0xC00004U, 2U, 0x8144U);
     g_plan.overflow_done = true;
+  } else if (frame == 10U && !g_plan.fill_done && line >= 60) {   // a long VRAM fill (it runs while the processor goes on), then a CPU write elsewhere before it has finished
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);
+    vdp_write(m, 0xC00004U, 2U, 0x9300U); vdp_write(m, 0xC00004U, 2U, 0x9402U); vdp_write(m, 0xC00004U, 2U, 0x9780U);   // $200 bytes, fill
+    vdp_write(m, 0xC00004U, 4U, 0x60000080U);   // VRAM $2000 with DMA
+    vdp_write(m, 0xC00000U, 2U, 0x5A00U);       // the fill starts
+    vdp_write(m, 0xC00004U, 4U, 0x40000001U);   // VRAM $4000
+    vdp_write(m, 0xC00000U, 2U, 0x7777U);
+    vdp_write(m, 0xC00004U, 2U, 0x8144U);
+    g_plan.fill_done = true; g_plan.fill_line = line;
+  } else if (frame == 11U && !g_plan.burst_done && line >= 50) {   // the data port's FIFO: eight words back to back, the same address twice over, then a DMA behind them (all in hardware order)
+    vdp_write(m, 0xC00004U, 4U, 0x40000000U);
+    for (unsigned i = 0; i < 8U; ++i) {
+      if (i == 4U) vdp_write(m, 0xC00004U, 4U, 0x40000000U);
+      vdp_write(m, 0xC00000U, 2U, 0x1000U + i);
+    }
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);
+    vdp_write(m, 0xC00004U, 2U, 0x9304U); vdp_write(m, 0xC00004U, 2U, 0x9400U);
+    vdp_write(m, 0xC00004U, 2U, 0x9500U); vdp_write(m, 0xC00004U, 2U, 0x96C0U); vdp_write(m, 0xC00004U, 2U, 0x977FU);
+    vdp_write(m, 0xC00004U, 4U, 0x50000080U);   // VRAM $1000, 4 words
+    vdp_write(m, 0xC00004U, 2U, 0x8144U);
+    g_plan.burst_done = true; g_plan.burst_line = line;
+  } else if (frame == 12U && !g_plan.spill_done && line < 0 && m->now + 3U * kLineTicks >= m->vdp_onset - kOnsetTicks) {   // a DMA from the last lines of the vertical blank into the active display
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);
+    vdp_write(m, 0xC00004U, 2U, 0x93F4U); vdp_write(m, 0xC00004U, 2U, 0x9401U);   // 500 words
+    vdp_write(m, 0xC00004U, 2U, 0x9500U); vdp_write(m, 0xC00004U, 2U, 0x96C0U); vdp_write(m, 0xC00004U, 2U, 0x977FU);
+    vdp_write(m, 0xC00004U, 4U, 0x60000080U);
+    vdp_write(m, 0xC00004U, 2U, 0x8144U);
+    g_plan.spill_done = true;
+  } else if (frame == 13U && !g_plan.late_done && line >= 215) {   // a DMA that runs past the onset: what lands after it is not history of this frame
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);
+    vdp_write(m, 0xC00004U, 2U, 0x93C8U); vdp_write(m, 0xC00004U, 2U, 0x9400U);   // 200 words
+    vdp_write(m, 0xC00004U, 2U, 0x9500U); vdp_write(m, 0xC00004U, 2U, 0x96C0U); vdp_write(m, 0xC00004U, 2U, 0x977FU);
+    vdp_write(m, 0xC00004U, 4U, 0x60000080U);
+    vdp_write(m, 0xC00004U, 2U, 0x8144U);
+    g_plan.late_done = true; g_plan.late_line = line;
+  } else if (frame == 14U && !g_plan.word_done && line >= 60) {   // 4 words from main's Word RAM ($200000)
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);
+    vdp_write(m, 0xC00004U, 2U, 0x9304U); vdp_write(m, 0xC00004U, 2U, 0x9400U);
+    vdp_write(m, 0xC00004U, 2U, 0x9500U); vdp_write(m, 0xC00004U, 2U, 0x9600U); vdp_write(m, 0xC00004U, 2U, 0x9710U);
+    vdp_write(m, 0xC00004U, 4U, 0x50000080U);
+    vdp_write(m, 0xC00004U, 2U, 0x8144U);
+    g_plan.word_done = true;
+  } else if (frame == 15U && !g_plan.lone_done && line >= 60) {   // a fill with nothing behind it: its bytes are placed on the lines they are written
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);
+    vdp_write(m, 0xC00004U, 2U, 0x9300U); vdp_write(m, 0xC00004U, 2U, 0x9401U); vdp_write(m, 0xC00004U, 2U, 0x9780U);   // $100 bytes
+    vdp_write(m, 0xC00004U, 4U, 0x60000080U);
+    vdp_write(m, 0xC00000U, 2U, 0x3300U);
+    vdp_write(m, 0xC00004U, 2U, 0x8144U);
+    g_plan.lone_done = true;
+  } else if (g_plan.copy_armed && !g_plan.copy_done && line >= 60) {   // VRAM copy is not modelled: a typed stop, never a journaled effect
+    vdp_write(m, 0xC00004U, 2U, 0x8154U);
+    vdp_write(m, 0xC00004U, 2U, 0x9304U); vdp_write(m, 0xC00004U, 2U, 0x9400U); vdp_write(m, 0xC00004U, 2U, 0x97C0U);
+    g_plan.copy_status = static_cast<int>(vdp_write(m, 0xC00004U, 4U, 0x500000C0U));
+    g_plan.copy_done = true;
   }
   return scd_rig::synthetic_main(m);
 }
@@ -439,7 +496,7 @@ void journal() {
   plain.program.processors[SCD_MAIN].dispatch = journal_main;
   check(scd_vdp_present_enable(plain.m.get()) == 0, "plain presentation");
   std::map<uint64_t, std::array<uint8_t, sizeof(GenesisFrameArtifact::frame_digest)>> native;
-  for (uint64_t onset = 3; onset <= 9U; ++onset) {
+  for (uint64_t onset = 3; onset <= 15U; ++onset) {
     check(plain.run_to_barrier(onset), "plain frame " + std::to_string(onset));
     uint64_t at = 0;
     const GenesisFrameArtifact *f = scd_vdp_present_take(plain.m.get(), &at);
@@ -466,7 +523,8 @@ void journal() {
   std::map<uint64_t, int> journaled;
   std::map<uint64_t, GenesisExtensionResult> results;
   std::unique_ptr<GenesisRasterFrameState> dma_raster = std::make_unique<GenesisRasterFrameState>();
-  for (uint64_t onset = 3; onset <= 9U; ++onset) {
+  std::unique_ptr<GenesisRasterFrameState> burst_raster = std::make_unique<GenesisRasterFrameState>(), late_raster = std::make_unique<GenesisRasterFrameState>(), lone_raster = std::make_unique<GenesisRasterFrameState>();
+  for (uint64_t onset = 3; onset <= 15U; ++onset) {
     check(s->machine.run_to_barrier(onset), "frame " + std::to_string(onset));
     uint64_t at = 0;
     const GenesisFrameArtifact *f = scd_vdp_present_take(m, &at);
@@ -475,6 +533,9 @@ void journal() {
     journaled[onset] = scd_vdp_present_journal(m, &bytes[onset]);
     results[onset] = t->ext.result;
     if (onset == 6U) std::memcpy(dma_raster.get(), t->raster.get(), sizeof *dma_raster);   // the producer's raster input of frame 6 (the compositor ran: the provider submits a sprite)
+    if (onset == 11U) std::memcpy(burst_raster.get(), t->raster.get(), sizeof *burst_raster);
+    if (onset == 15U) std::memcpy(lone_raster.get(), t->raster.get(), sizeof *lone_raster);
+    if (onset == 13U) std::memcpy(late_raster.get(), t->raster.get(), sizeof *late_raster);
   }
   check(plain_plan.restore_line == g_plan.restore_line && plain_plan.dma_line == g_plan.dma_line, "both guests wrote at the same lines");
   // write-then-restore: 2 + 2 bytes journaled, the endpoint comparison sees no change
@@ -505,6 +566,32 @@ void journal() {
   check(journaled[8] == 0 && (results[8].flags & GENESIS_EXT_FLAG_NO_VRAM_JOURNAL) != 0U && results[8].authored == 0U && scd_vdp_present_journal_overflows(m) == 1U,
         "frame 8: the overflowing journal is abandoned: Partial (no VRAM journal), not authored");
   check(journaled[9] == 1, "frame 9 is journaled again");
+  // an effect the line-ordered journal cannot place is never moved to a later line and served as history: the frame has no journal
+  check(g_plan.fill_done && journaled[10] == 0 && (results[10].flags & GENESIS_EXT_FLAG_NO_VRAM_JOURNAL) != 0U && results[10].authored == 0U,
+        "frame 10: a CPU write before a running fill has finished is misordered: the frame is declined (journal " + std::to_string(journaled[10]) + ")");
+  check(journaled[11] == 1 && bytes[11] == 24U && burst_raster->vram_write_count == 24U, "frame 11: eight FIFO words and the DMA behind them, journaled again (" + std::to_string(bytes[11]) + ")");
+  {
+    bool ordered = true;
+    for (uint32_t e = 1; e < burst_raster->vram_write_count; ++e) ordered = ordered && burst_raster->vram_writes[e].line >= burst_raster->vram_writes[e - 1U].line;
+    check(ordered && burst_raster->vram_writes[0].line >= g_plan.burst_line && burst_raster->vram_writes[8].address == 0U && burst_raster->vram_writes[8].value == 0x10U && burst_raster->vram_writes[9].value == 0x04U,
+          "FIFO effects in order; a second write to the same address is its own entry");
+  }
+  check(g_plan.spill_done && journaled[12] == 0 && (results[12].flags & GENESIS_EXT_FLAG_NO_VRAM_JOURNAL) != 0U && results[12].authored == 0U,
+        "frame 12: a vertical-blank DMA still running at line 0 is already in the line-0 image: declined, not presented as history (journal " + std::to_string(journaled[12]) + ")");
+  check(g_plan.late_done && journaled[13] == 1 && bytes[13] > 0U && bytes[13] < 400U && late_raster->vram_writes[0].line >= g_plan.late_line,
+        "frame 13: a DMA running past the onset is journaled only up to it (" + std::to_string(bytes[13]) + " of 400 bytes)");
+  check(g_plan.word_done && journaled[14] == 1 && bytes[14] == 6U,   // a Word RAM source arrives one bus cycle late: the first of the 4 words is not written
+        "frame 14: the next frame is journaled; the Word RAM DMA's three written words are 6 bytes (" + std::to_string(bytes[14]) + ")");
+  check(g_plan.lone_done && journaled[15] == 1 && bytes[15] >= 0x100U && lone_raster->vram_writes[lone_raster->vram_write_count - 1U].line > lone_raster->vram_writes[0].line,
+        "frame 15: a fill alone is journaled over several lines (" + std::to_string(bytes[15]) + " bytes)");
+  check(scd_vdp_present_journal_declines(m) == 2U, "two declined frames are counted (" + std::to_string(scd_vdp_present_journal_declines(m)) + ")");
+  {
+    const GenesisVdpState &a = static_cast<GenesisRuntime *>(m->vdp_host)->devices.vdp, &b = static_cast<GenesisRuntime *>(plain.m->vdp_host)->devices.vdp;
+    check(std::memcmp(a.vram, b.vram, sizeof a.vram) == 0 && m->now == plain.m->now, "guest VRAM and time are the unmodded machine's");
+  }
+  g_plan.copy_armed = true;
+  (void)s->machine.run_to_barrier(m->vdp_frames + 2U);
+  check(g_plan.copy_done && g_plan.copy_status != 0, "a VRAM copy stays a typed stop");
   check(g_widescreen_scd.last_flags == SEGA_GEN_FRAME_VRAM_FRAME_START && s->sched->fault.faulted == 0U, "the exact-frame view of a journaled frame is its frame-start VRAM; no fault");
   scd_vdp_present_set_extension(m, nullptr);
   std::error_code ec;
@@ -694,6 +781,16 @@ void suppress() {
         "a scenery cell that fails during production withdraws the bound HUD and, with it, the suppression (" + std::to_string(r.sprites_suppressed) + ")");
   r = run(12, true);
   check(r.vsprite.status == GENESIS_VSPRITE_STATUS_REJECTED && r.sprites_suppressed == 0U && at(t->surface, 16, 16) == c4, "a rejected virtual-sprite set withdraws the suppression");
+  // atomic replacement: whenever the game's sprites come back, nothing that replaced them is delivered (the HUD would be shown twice)
+  check(r.overlay_w == 0U && r.layer_count == 0U, "a rejected virtual-sprite set withdraws the whole replacement, the overlay included");
+  r = run(14, true);
+  check(r.sprites_suppressed == 0U && r.overlay_w == 0U && r.vsprite.status == 0U && at(t->surface, 16, 16) == c4, "declined virtual sprites withdraw the whole replacement");
+  r = run(15, true);
+  check(r.sprites_suppressed == 0U && r.overlay_w == 0U && r.vsprite.status == 0U && at(t->surface, 16, 16) == c4, "sprites withdrawn with their view (during production) withdraw the whole replacement");
+  r = run(10, true);
+  check(r.vsprite.status == 0U, "a declined HUD with suppression named delivers none of the replacement");
+  r = run(12, false);
+  check(r.overlay_w > 0U && r.vsprite.status == GENESIS_VSPRITE_STATUS_REJECTED, "without a suppression the components stay independent");
   r = run(13, true);
   check(r.overlay_w == 0U && r.vsprite.status == GENESIS_VSPRITE_STATUS_COMPOSED && r.sprites_suppressed == 4U && at(t->composed, 16, 16) == c0 && at(t->composed, -16, 8) == green,
         "virtual sprites alone are a replacement");
