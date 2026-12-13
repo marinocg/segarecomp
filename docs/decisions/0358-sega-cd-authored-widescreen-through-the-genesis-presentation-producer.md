@@ -30,6 +30,10 @@ widescreen (ADR 0309, 0315, 0320). Sega CD mods could not use any of it. The san
    `genesis_raster_journal_vram` records every VRAM byte (data port, 68K->VDP DMA from any source including Word RAM, fill). The Sega CD unit re-attributes each
    access's bytes to the scan line of their EFFECT on the Sega CD timeline (the data-port FIFO slot; the DMA / fill slot model already used for their end
    ticks) and drops effects at or after the onset (vertical blank: they are in the next line-0 image). VRAM copy stays refused by the Sega CD VDP host.
+   An effect is placed on the line on which the byte becomes visible, not when the host's memory changes. What a line-ordered journal cannot represent is never moved to another line and served as history: the
+   frame has no journal (counted, `journal_declines`) when a DMA or fill of the vertical blank is still running as line 0 begins (the line-0 image already holds its later bytes), or when an effect falls before
+   the end of a DMA or fill already journaled (a data-port write while a fill runs). A word queued behind the data port's FIFO, including a transfer behind it, is the hardware's own order and is kept. Effects
+   after the onset are not part of the frame. VRAM copy stays a typed stop, so it has no effect to place.
    Overflow abandons the journal for the frame (`NO_VRAM_JOURNAL`, nothing authored). The native frame keeps rendering from the onset VRAM (byte-identical);
    the extension and the exact-frame view use the frame-start VRAM (`SEGA_GEN_FRAME_VRAM_FRAME_START`) and the line-exact journal. The journal is host-side
    presentation state: never saved or hashed. A restore lands at the barrier that ends a frame's active display, so the first frame presented after a state
@@ -60,6 +64,19 @@ widescreen (ADR 0309, 0315, 0320). Sega CD mods could not use any of it. The san
    `frames` object per presented frame; if it cannot be created the run is refused, a later write failure is reported as `"present_record":"failed"`. Frames replayed by a rewind are presented, and
    counted, again. A state load accepts a requested `--capture-onset` (a pure observer) while no capture was taken yet; a capture whose frame began before the loaded barrier without line sampling
    reports `lines_incomplete`. Saving or rewinding with a requested capture stays refused.
+9. **What each captured artifact is.** There is one producer and one window; the headless route records the producer's output and does not imitate the window (no second renderer).
+
+   | artifact | what it is | what it is not |
+   |---|---|---|
+   | `--capture-onset` (`canon_<n>.bin`, `vdp_<n>.bin`, ...) | the guest's own frame and device state: the native picture, sprites included | any presentation |
+   | `present_<n>.rgb` | the produced wide surface, `(width + 2 * side) x height`: scenery beside the picture; the picture, without the suppressed sprites when `sprites_suppressed` > 0; the virtual sprites composed over it when `vsprite.status` is composed | the raw scenery on its own when virtual sprites were composed; the overlay or the layers |
+   | `hud_<n>.rgba` | the fixed overlay alone (`overlay` = its size, with transparency) | placed or blended on the surface |
+   | positioned layers | no headless file (`layers` = how many were submitted) | |
+   | `present.jsonl` `sprites_suppressed`, `replacement_withdrawn` | what the PRODUCER did | the window's verdict, which also depends on the view (ADR 0360 rule 5) |
+   | viewer captures (`SEGARECOMP_VIEWER_CAPTURE_DIR` / `_FRAMES`, BMP) | the final picture of the real window: side style, overlay, layers, replacement or the game's own sprites, scaling, CRT | a per-component record |
+
+   `tests/mod_scd_viewer_sdl_test.py` holds the two together in the real SDL viewer: in Raw the window equals `present_<n>.rgb` with `hud_<n>.rgba` at the left edge, in Original it equals the
+   `--mod-margin 0` picture with the overlay inside it, in both without the replaced game sprite.
 
 ## 3. Evidence
 

@@ -105,6 +105,13 @@
      "sha256": "ed8ee92873fec89c906098050f9162a0edaa223da36c639382ddd8d35b161816",
      "change": "clarification",
      "note": "SEG-148-T015: suppress_sprites comment states that the window shows the game's own picture, sprites included, whenever it cannot show the whole replacement (ADR 0360); no declaration or layout changed"
+    },
+    {
+     "revision": 9,
+     "tier": "stable-additive",
+     "sha256": "152189624a370261d639fcdac2b5056a95db7da86e16296621718d8d9b4eb056",
+     "change": "clarification",
+     "note": "SEG-148-T015: suppress_sprites comment states that the named entries and the callback's overlay, layers and virtual sprites are one group (all delivered or none) and that a virtual sprite in a column a view does not have is clipped uncounted (ADR 0360); no declaration or layout changed"
     }
    ]
   },

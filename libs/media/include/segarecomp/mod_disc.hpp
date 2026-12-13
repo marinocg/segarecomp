@@ -103,7 +103,7 @@ struct DiscEvidence {
   std::vector<DiscDynamic> dynamic;
   std::vector<DiscFileImage> files{};
 };
-// A patched file that is eligible through its file-first image: the program may run it only on the main CPU with the file's first byte at `base`.
+// A patched file admitted through its file-first image (ADR 0361: the file compiled, which proves neither where it runs nor that the patch executes): the program may run it only on the main CPU with the file's first byte at `base`.
 struct DiscFileBind {
   std::uint64_t offset = 0, length = 0;
   std::uint32_t base = 0;
@@ -115,7 +115,7 @@ struct DiscFileBind {
 // Every planned write against the evidence. A write overlapping a proven sub-CPU extent is `unsupported_code_class:sub_m68k`; an UNDECLARED write over a proven main extent is
 // `:undeclared_code`; a declared main patch needs one proven main extent that holds all its bytes and places the first at its load address (`:dynamic` when that address is only reached by a
 // non-disc image, else `:not_disc_proven`); an injected @symbol's module context must match the evidence (`:unrecognized_module`). `disc` resolves ISO9660 module paths.
-// ADR 0361: a declared patch of a named ISO9660 file that no extent proves is also eligible when the evidence has a file-first image of exactly that file whose digest is the file's on `disc`, and the
+// ADR 0361: a declared patch of a named ISO9660 file that no extent proves is also admitted when the evidence has a file-first image of exactly that file whose digest is the file's on `disc`, and the
 // patched range lies in main executable RAM (Word RAM or work RAM). Those files are reported in `binds`: the caller must build the patched program with them (without `binds` this route is not taken).
 [[nodiscard]] std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const DiscImage &disc, const DiscEvidence &evidence, std::vector<DiscFileBind> *binds = nullptr);
 

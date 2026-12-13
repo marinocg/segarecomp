@@ -110,10 +110,11 @@ typedef struct SegaGenesisRenderApi {
    * describes; calls accumulate. Those entries are not drawn in the presented picture, neither in the native area nor beside it, and everything behind them (other sprites, planes, priority, shadow/highlight)
    * is composed as the VDP would without their pixels. Nothing else changes: guest memory, VDP status and collision flags are untouched, a suppressed sprite still counts against the per-line sprite and cell
    * limits, and the guest's own frame (digests, captures, save states) is the same. A number beyond the current table (H32 holds 64) names nothing.
-   * The suppression goes with the HUD component and never stands alone: it applies only to the frame of this callback and only while that callback's drawn output (overlay, layers, virtual sprites) is delivered.
-   * It is withdrawn when the callback submits no drawing, declines the HUD, has its HUD or sprites withdrawn (view_bound), or its virtual-sprite set is rejected or draws nothing. The window also shows the
-   * game's own picture, sprites included, whenever it cannot show the whole replacement (a layer it cannot place, overlay or virtual-sprite pixels outside the view or in a side column the side style, width or
-   * HUD band replaces): keep the replacement inside the picture. */
+   * The named entries and this callback's drawn output (overlay, layers, virtual sprites) are one group: either the sprites are left out and all of that output is delivered, or the sprites stay and
+   * NONE of that output is delivered (never a HUD twice). The sprites stay when the callback draws nothing, declines the HUD or the sprites, is withdrawn (view_bound), its virtual-sprite set is
+   * rejected or a layer cannot be transported, and whenever the window cannot show the whole replacement (a layer it cannot place, overlay or virtual-sprite pixels outside the view or in a side
+   * column the side style, width or HUD band replaces): keep the replacement inside the picture. A virtual sprite in a column the frame's view does not have (side 0) is clipped uncounted: do not put a
+   * replacement there. */
   int (*suppress_sprites)(const uint8_t *entries, uint32_t count);
 #endif
 } SegaGenesisRenderApi;

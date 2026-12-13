@@ -309,6 +309,158 @@ static void replacement_must_be_visible(void) {
   }
 }
 
+/* SEG-148-T015 (ADR 0360): the replacement is atomic in the final pixels. Whenever the window shows the game's own picture (sprites included), nothing that replaces them is drawn: not the fixed
+ * overlay (magenta), not a positioned layer (green), not the virtual sprites in a side column (cyan), so no HUD appears twice and no partial replacement is credited as served. */
+#define SIDE_169 ((398 - W) / 2)
+static uint8_t g_mag[16 * 8 * 4], g_grn[8 * 8 * 4], g_bare[(W + 2 * SIDE_MAX) * H * 3], g_vsp[(W + 2 * SIDE_MAX) * H * 3];
+typedef struct Seen { long overlay, layer, side, supp, native; } Seen;
+static Seen seen(SvHost *h) {
+  Seen n = {0, 0, 0, 0, 0};
+  SDL_Surface *s;
+  int x, y;
+  sv_host_toast(h, "");
+  s = sv_host_capture_output(h);
+  if (s == NULL) { n.overlay = n.layer = n.side = n.supp = n.native = -1; return n; }
+  for (y = 0; y < s->h; ++y)
+    for (x = 0; x < s->w; ++x) {
+      uint8_t r = 0, gg = 0, b = 0, a = 0;
+      (void)SDL_ReadSurfacePixel(s, x, y, &r, &gg, &b, &a);
+      if (r == 255 && gg == 0 && b == 255) ++n.overlay;
+      else if (r == 0 && gg == 255 && b == 0) ++n.layer;
+      else if (r == 0 && gg == 255 && b == 255) ++n.side;
+    }
+  { uint8_t r = 0, gg = 0, b = 0, a = 0;
+    (void)SDL_ReadSurfacePixel(s, s->w / 2, s->h / 2, &r, &gg, &b, &a);
+    n.supp = r == 120 && gg == 120; n.native = r == 70 && gg == 70; }
+  SDL_DestroySurface(s);
+  return n;
+}
+static SvOverlayLayer g_two[2];
+static SvExtendedSurface atomic_surface(uint64_t seq, int layers) {
+  SvExtendedSurface e = supp_surface(seq);
+  e.overlay_rgba = g_mag; e.overlay_w = 16; e.overlay_h = 8; e.overlay_fx = 4; e.overlay_fy = 4;
+  if (layers > 0) { e.layers = g_two; e.layer_count = layers; }
+  return e;
+}
+#define SERVED(n) ((n).overlay > 0 && (n).supp)
+#define RESTORED(n) ((n).overlay == 0 && (n).layer == 0 && (n).side == 0 && (n).native)
+static Seen present_one(SvHost *h, const SvExtendedSurface *e) {
+  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, e->sequence, e) == 0, "atomic frame presented");
+  return seen(h);
+}
+static void apply_mode(SvHost *h, SvWidescreenMode mode, SvSideStyle style, int num, int den) {
+  SvSettings s = *sv_host_settings(h);
+  s.video.widescreen = mode; s.video.widescreen_side_style = style; s.video.widescreen_ratio.num = num; s.video.widescreen_ratio.den = den;
+  sv_host_apply_settings(h, &s);
+  sv_host_restyle(h);
+}
+static void replacement_is_atomic(void) {
+  SvExtendedSurface e;
+  SvHost *h;
+  Seen n;
+  size_t i;
+  int x, y;
+  uint64_t seq = 400;
+  for (i = 0; i < 16u * 8u; ++i) { g_mag[i * 4] = 255; g_mag[i * 4 + 1] = 0; g_mag[i * 4 + 2] = 255; g_mag[i * 4 + 3] = 255; }
+  for (i = 0; i < 8u * 8u; ++i) { g_grn[i * 4] = 0; g_grn[i * 4 + 1] = 255; g_grn[i * 4 + 2] = 0; g_grn[i * 4 + 3] = 255; }
+  memset(g_two, 0, sizeof g_two);
+  g_two[0].rgba = g_grn; g_two[0].w = 8; g_two[0].h = 8; g_two[0].anchor = 0; g_two[0].dy = 40;
+  g_two[1] = g_two[0]; g_two[1].dx = -4000;
+
+  /* served: every part placed */
+  e = atomic_surface(++seq, 1);
+  for (i = 0; i < 2; ++i) {
+    h = supp_host(i == 0 ? SV_SIDE_COMFORT : SV_SIDE_BORDERS);
+    n = present_one(h, &e);
+    CHECK(SERVED(n) && n.layer > 0, "Comfort / Borders: the whole replacement is shown");
+    sv_host_close(h);
+  }
+  /* partial layer rejection: the fixed overlay and the good layer are withdrawn with the sprites restored */
+  e = atomic_surface(++seq, 2);
+  h = supp_host(SV_SIDE_COMFORT);
+  n = present_one(h, &e);
+  CHECK(RESTORED(n), "one rejected layer of two: no overlay, no layer, the game's picture");
+  CHECK(jnum(json_of(h), "\"hud\":{", "presented") == 0, "a withdrawn HUD is not counted as presented");
+  { uint32_t rejected = 0; int index = -1, reason = 0; sv_host_overlay_diag(h, &rejected, &index, &reason); CHECK(rejected == 1u && index == 1, "the rejected layer is still reported"); }
+  sv_host_close(h);
+  /* clipped fixed overlay (inside the picture, no side) */
+  e = atomic_surface(++seq, 1); e.side = 0; e.width = W; e.pitch = W * 3; e.overlay_fx = W - 8;
+  h = supp_host(SV_SIDE_COMFORT);
+  n = present_one(h, &e);
+  CHECK(RESTORED(n), "a clipped overlay: nothing of the replacement, the game's picture");
+  sv_host_close(h);
+
+  /* virtual sprites in the side columns: g_vsp is the surface with them (cyan), g_bare the same surface without */
+  for (y = 0; y < H; ++y)
+    for (x = 0; x < W + 2 * SIDE_169; ++x) {
+      uint8_t *bare = g_bare + ((size_t)y * (W + 2 * SIDE_169) + (size_t)x) * 3u, *v = g_vsp + ((size_t)y * (W + 2 * SIDE_169) + (size_t)x) * 3u;
+      memcpy(bare, g_ext, 3u); memcpy(v, g_ext, 3u);
+      if (y < 8 && (x < 8 || x >= W + 2 * SIDE_169 - 8)) { v[0] = 0; v[1] = 255; v[2] = 255; }
+    }
+  e = atomic_surface(++seq, 0); side_sprites(&e, 0, 16); e.rgb24 = g_vsp; e.size = sizeof g_vsp; e.unreplaced_rgb24 = g_bare;
+  h = supp_host(SV_SIDE_RAW);
+  n = present_one(h, &e);
+  CHECK(SERVED(n) && n.side > 0, "Raw: overlay, side sprites and the picture without the game's sprites");
+  /* paused restyle and aspect change re-judge the retained frame, both ways */
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_COMFORT, 16, 9); n = seen(h); CHECK(RESTORED(n), "restyle to Comfort: the whole replacement is withdrawn");
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_BORDERS, 16, 9); n = seen(h); CHECK(RESTORED(n), "restyle to Borders: withdrawn");
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 16, 9); n = seen(h); CHECK(SERVED(n) && n.side > 0, "back to Raw: served again");
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 3, 2); n = seen(h); CHECK(RESTORED(n), "a narrower aspect cuts the side sprites: nothing of the replacement, no half sprite");
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 4, 3); n = seen(h); CHECK(RESTORED(n), "4:3: nothing of the replacement");
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 16, 9); n = seen(h); CHECK(SERVED(n) && n.side > 0, "16:9 again");
+  /* reset / rewind: the next frame carries no surface; nothing of the retained replacement survives, also after a restyle */
+  CHECK(sv_host_present(h, g_native, W, H, W * 3) == 0, "plain frame");
+  n = seen(h); CHECK(RESTORED(n), "a plain frame after reset or rewind shows nothing of the replacement");
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_COMFORT, 16, 9); n = seen(h); CHECK(RESTORED(n), "nor after a restyle");
+  sv_host_close(h);
+  /* HUD band, uncredited set, rejected set, unplaced layer: the side sprites go with the rest */
+  for (i = 0; i < 4; ++i) {
+    e = atomic_surface(++seq, i == 3 ? 2 : 0); side_sprites(&e, i == 1 ? 16u : 0u, i == 1 ? 0u : 16u); e.rgb24 = g_vsp; e.size = sizeof g_vsp; e.unreplaced_rgb24 = g_bare;
+    if (i == 0) e.hud_rows = 32;
+    if (i == 1) { e.actor_provenance = 1; e.actor_state_verified = 0; }
+    if (i == 2) { side_sprites(&e, 0, 0); e.actor_stage = SV_ACT_REJECTED; }
+    h = supp_host(SV_SIDE_RAW);
+    n = present_one(h, &e);
+    CHECK(RESTORED(n), i == 0 ? "HUD band: withdrawn" : i == 1 ? "uncredited set: withdrawn" : i == 2 ? "rejected set: withdrawn" : "unplaced layer: side sprites withdrawn too");
+    CHECK(vsn(json_of(h), "presented") <= 0 && jnum(json_of(h), "\"hud\":{", "presented") == 0, "a withdrawn replacement is not credited");
+    sv_host_close(h);
+  }
+  /* asymmetric placement (view_left): the surface is shown whole or not at all */
+  e = atomic_surface(++seq, 0); e.shift = -8; side_sprites(&e, 0, 16); e.rgb24 = g_vsp; e.size = sizeof g_vsp; e.unreplaced_rgb24 = g_bare;
+  h = supp_host(SV_SIDE_RAW);
+  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, e.sequence, &e) == 0, "asymmetric frame");
+  n = seen(h); CHECK(n.overlay > 0 && n.side > 0, "asymmetric, shown whole: served");
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 3, 2); n = seen(h); CHECK(RESTORED(n), "asymmetric under a narrower aspect: withdrawn");
+  sv_host_close(h);
+  /* Original: the overlay is drawn inside the picture; side sprites cannot be shown, so then nothing of the replacement is */
+  e = atomic_surface(++seq, 1);
+  h = supp_host(SV_SIDE_COMFORT); apply_mode(h, SV_WIDESCREEN_ORIGINAL, SV_SIDE_COMFORT, 16, 9);
+  n = present_one(h, &e); CHECK(SERVED(n) && n.layer > 0, "Original: the replacement inside the picture");
+  e = atomic_surface(++seq, 0); side_sprites(&e, 0, 16); e.rgb24 = g_vsp; e.size = sizeof g_vsp; e.unreplaced_rgb24 = g_bare;
+  n = present_one(h, &e); CHECK(RESTORED(n), "Original with side sprites: withdrawn");
+  /* geometry rejection and a stale surface: the game's picture alone */
+  apply_mode(h, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 16, 9);
+  e = atomic_surface(++seq, 1); e.width += 2;
+  n = present_one(h, &e); CHECK(SERVED(n) || RESTORED(n), "a structurally refused surface: the replacement whole or not at all");
+  e = atomic_surface(++seq, 1);
+  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, seq + 1u, &e) == 0, "stale frame"); n = seen(h); CHECK(RESTORED(n), "a stale surface: nothing of the replacement");
+  sv_host_close(h);
+  /* outside the package's declared range */
+  {
+    SvHost *narrow = open_host("max=16:9;scene=a:actors+hud");
+    sv_host_set_scene(narrow, "a");
+    apply_mode(narrow, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_RAW, 21, 9);
+    e = atomic_surface(++seq, 1);
+    n = present_one(narrow, &e); CHECK(RESTORED(n), "outside the declared range: nothing of the replacement");
+    sv_host_close(narrow);
+  }
+  /* a surface that replaces nothing keeps its overlay rules (clipped is still drawn) */
+  e = atomic_surface(++seq, 1); e.native_picture = NULL; e.side = 0; e.width = W; e.pitch = W * 3; e.overlay_fx = W - 8;
+  h = supp_host(SV_SIDE_COMFORT);
+  n = present_one(h, &e); CHECK(n.overlay > 0, "no suppression: the clipped overlay is drawn as before");
+  sv_host_close(h);
+}
+
 int main(void) {
   static const Case cases[] = {
     /* name                         level num den surf stale pitch geom decl                          L  R  composed */
@@ -359,6 +511,7 @@ int main(void) {
   hud_band_credit();
   unpresented_is_silent();
   replacement_must_be_visible();
+  replacement_is_atomic();
   if (failures != 0) { printf("%d failure(s)\n", failures); return 1; }
   printf("sv_vsprite_admission_test: ok\n");
   return 0;

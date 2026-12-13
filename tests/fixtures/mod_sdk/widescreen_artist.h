@@ -10,7 +10,7 @@
  * the graphics side) the provider declines the whole frame as UNSUPPORTED_SCENE instead of drawing anything; 8 = mode 7 reading $20000 (outside main's 1M bank).
  * Sprite suppression (ADR 0360): when `suppress_count` is non-zero the callback names those entries with suppress_sprites (after its drawing). Modes 9-13 use it: 9 = only the suppression, nothing drawn;
  * 10 = the normal frame but the HUD declined; 11 = HUD bound to the view and a window too narrow for the margin (a cell goes unanswered during production); 12 = a virtual-sprite set the compositor rejects;
- * 13 = the virtual sprite is the only drawing.
+ * 13 = the virtual sprite is the only drawing; 14 = the normal frame but the SPRITES declined; 15 = as 11 with only the SPRITES bound to the view.
  * Strict C11, the package SDK allowlist only (no libc header). */
 typedef struct WidescreenState {
   unsigned calls, views, overlay_status, scenery_status;
@@ -77,7 +77,7 @@ static void ws_phase(void *state, const SegaModHost *host) {
   x0 = (side + 7U) / 8U + 1U;              /* whole cells left of the picture, plus one */
   cols = 40U + 2U * x0;
   if (cols > 128U) cols = 128U;
-  if (WS_STATE.mode == 11) {   /* only the picture's own cells: every column beside the picture is unanswered */
+  if (WS_STATE.mode == 11 || WS_STATE.mode == 15) {   /* only the picture's own cells: every column beside the picture is unanswered */
     x0 = 0U;
     cols = 40U;
   }
@@ -113,6 +113,8 @@ static void ws_phase(void *state, const SegaModHost *host) {
     if (WS_STATE.mode == 6 || WS_STATE.mode == 11) (void)f->render->view_bound(SEGA_GEN_COMPONENT_HUD);
   }
   if (WS_STATE.mode == 10) (void)f->render->decline(SEGA_GEN_COMPONENT_HUD, SEGA_GEN_REASON_UNSUPPORTED_SCENE);
+  if (WS_STATE.mode == 14) (void)f->render->decline(SEGA_GEN_COMPONENT_SPRITES, SEGA_GEN_REASON_UNSUPPORTED_SCENE);
+  if (WS_STATE.mode == 15) (void)f->render->view_bound(SEGA_GEN_COMPONENT_SPRITES);
   if (WS_STATE.suppress_count != 0U) WS_STATE.suppress_status = f->render->suppress_sprites(WS_STATE.suppress, WS_STATE.suppress_count);
 }
 

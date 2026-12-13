@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SEG-148-T016 (ADR 0359): the PICTURE of a Sega CD widescreen mod launched from the real launcher window (dummy video and audio drivers, software renderer, scripted), real product builds, real SDL3 viewer.
 
-Synthetic disc and test BIOS only (`mod_widescreen_hud` of tools/sega_cd_bios_loader_fixture.py: a backdrop picture with one game sprite) and a native package built from the project's own artist provider
+Synthetic disc and test BIOS only (`mod_launcher_hud` of tools/sega_cd_bios_loader_fixture.py: a backdrop picture with one game sprite) and a native package built from the project's own artist provider
 (tests/fixtures/mod_sdk/widescreen_artist.h) that declares a geometry of at most 16:9 and suppresses that sprite. Every assertion reads the pixels of the frame the viewer composed for its window:
   wide      the package's own defaults (the global settings stay Original) show 16:9: extra columns with the provider's two colours, its HUD and virtual sprite, the game sprite suppressed
   ratio     at 21:9, outside the declared range, only the native picture is shown: no provider pixel, the game sprite restored
@@ -75,7 +75,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="scd-picture-gui-") as tmp:
         tmp = pathlib.Path(tmp)
         fx = tmp / "fx"
-        subprocess.run([sys.executable, str(ROOT / "tools/sega_cd_bios_loader_fixture.py"), "build", "--case", "mod_widescreen_hud", "--out", str(fx)], check=True, capture_output=True)
+        subprocess.run([sys.executable, str(ROOT / "tools/sega_cd_bios_loader_fixture.py"), "build", "--case", "mod_launcher_hud", "--out", str(fx)], check=True, capture_output=True)
         truth = json.loads((fx / "expected.json").read_text())
         bios, cue = fx / "bios.bin", fx / "disc/disc.cue"
         left_colour, right_colour = (rgb(truth["widescreen"]["cram"][k]) for k in ("2", "3"))

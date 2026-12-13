@@ -480,7 +480,10 @@ inline void prepare(void *, const GenesisCompatFrame *frame, GenesisCompatDecisi
       // SEG-148-T015: the suppression belongs to the HUD that replaces the sprites, to exactly the frame of its callback (entry numbers mean nothing for another frame), and to all of that callback's
       // drawn output: a declined or withdrawn HUD, or virtual sprites that are not served, leave the game's own sprites in the picture.
       const bool sprites_withheld = (view.sprites->total > 0 && !p.have_sprites) || (view.set != nullptr && view.set->count > 0 && !p.have_set);
-      if (current && !hud_declined && !sprites_withheld) genesis_vdp_sprite_suppress_set(g.visible_suppress);
+      if (current) {
+        genesis_vdp_sprite_suppress_set(g.visible_suppress);
+        if (hud_declined || sprites_withheld) genesis_vdp_sprite_suppress_void();
+      }
     }
   }
   out->accepted = accepted;
@@ -503,7 +506,7 @@ inline int hud(void *, GenesisCompatOverlay *out) {
   Presented &p = state().p;
   const std::uint32_t withdrawn = p.scenery_failed ? p.bound : 0U;   // SEG-148-T015 (view_bound): the scenery the view was built for failed during production
   const int hud_drawn = (withdrawn & GENESIS_COMPAT_HUD) == 0U ? luau::pack_hud(p.have, p.fixed, p.image, p.layers, out, p.fallback_x, p.fallback_y) : 0;
-  if (withdrawn != 0U || (out->layer_rgba != nullptr && out->layer_count != p.layers.size())) genesis_vdp_sprite_suppress_set(nullptr);   // SEG-148-T015: part of the replacement is not delivered
+  if (withdrawn != 0U || (out->layer_rgba != nullptr ? out->layer_count != p.layers.size() : !p.layers.empty())) genesis_vdp_sprite_suppress_void();   // SEG-148-T015: part of the replacement is not delivered
   if ((withdrawn & GENESIS_COMPAT_SPRITES) != 0U) return hud_drawn != 0 ? 1 : 0;
   bool sprites = p.have_sprites && luau::pack_sprites(p.sprites, out->vsprites);
   if (p.have_set && out->vsprites != nullptr) {   // the native route's set is already the shared transport: copied as submitted

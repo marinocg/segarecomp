@@ -52,7 +52,9 @@ typedef enum SvListenKind { SV_LISTEN_NONE = 0, SV_LISTEN_KEY, SV_LISTEN_PAD, SV
 
 #define SV_CAPTURE_MAX 96  /* SEG-122: bounded list of automation-capture frames */
 typedef struct SvReplacement {
-  const uint8_t *picture;                    /* w * h * 3, tightly packed: the frame without the replaced sprites */
+  int declared;                              /* the surface names a replacement: its overlay, layers and virtual sprites are shown only together with `picture` */
+  const uint8_t *picture;                    /* w * h * 3, tightly packed: the frame without the replaced sprites; NULL when the replacement cannot be whole */
+  const uint8_t *unreplaced;                 /* the wide surface without the virtual sprites (NULL: it carries none); read during the present call only */
   int overlay, layers;                       /* the surface offered a fixed HUD overlay / positioned layers */
   uint32_t picture_px, left_px, right_px;    /* virtual-sprite pixels by region */
   int need_l, need_r;                        /* extension columns the producer made left / right of the picture */
@@ -80,7 +82,10 @@ struct SvHost {
   int cov_fallback;            /* the last extended frame was outside the declared range and used the generic presentation */
   /* SEG-123: host-owned buffers allocated once at open (never per frame): the retained RAW accepted extension (so a style change in the paused menu is
    * applied at once and Raw is exact), the two treated side strips and the pure helper's scratch. */
-  uint8_t *ext_raw;            /* (max_w + 2*SV_EXT_MAX_SIDE) x max_h RGB24, tightly packed at (last_w + 2*ext_side) * 3 */
+  uint8_t *ext_raw;            /* (max_w + 2*SV_EXT_MAX_SIDE) x max_h RGB24, tightly packed at (last_w + 2*ext_side) * 3: points at ext_full or ext_bare, chosen by upload_picture */
+  uint8_t *ext_full, *ext_bare; /* SEG-148-T015: the surface as produced, and the same without this frame's virtual sprites (shown while the replacement is withdrawn) */
+  int ext_bare_valid;
+  struct SvFrameAccount *account_next;   /* coverage of the frame being presented, booked once upload_picture knows what is shown */
   uint8_t *side_buf;           /* left strip then right strip, each ext_side x last_h RGB24 */
   uint8_t ext_rows[(SV_SIDE_MAX_ROWS + 7) / 8]; /* W04: row provenance of the retained generic surface (bit y), valid when ext_row_count > 0 */
   int ext_row_count;           /* rows set in ext_rows; 0 = none */
@@ -114,9 +119,9 @@ struct SvHost {
   uint8_t *last_rgb;           /* the last presented picture (tightly packed RGB24): points at plain_rgb or repl_rgb, chosen by upload_picture */
   /* SEG-148-T015 (ADR 0360): the game's own picture, and the one without the sprites a HUD replaces; the second is shown only while the whole replacement is visible (re-judged on every upload) */
   uint8_t *plain_rgb, *repl_rgb;
-  SvReplacement repl;          /* what the retained repl_rgb depends on; repl.picture == NULL: there is none */
+  SvReplacement repl;          /* what the retained repl_rgb depends on; repl.declared == 0: the surface replaces nothing */
   const SvReplacement *repl_next;   /* handed to the next present_frame */
-  int repl_withheld;           /* repl_rgb exists but the current view cannot show all of its replacement */
+  int repl_withheld;           /* a replacement was declared but the current view cannot show all of it: none of it is drawn and the game's own picture is shown */
   int last_w, last_h;
   uint64_t frames_presented;
   SvCrtState crt, crt_preview;   /* CRT working textures: the picture, and the Video page's live preview */

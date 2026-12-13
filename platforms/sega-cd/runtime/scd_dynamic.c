@@ -256,6 +256,10 @@ typedef struct ScdDynamicCandidate {
   uint32_t image, base, run_lo, run_hi;
 } ScdDynamicCandidate;
 
+int scd_dynamic_binding_permitted(const ScdDynamicImage *image, uint32_t cpu, uint32_t base) {
+  return image->main_base == 0U || (cpu == SCD_MAIN && base == image->main_base);
+}
+
 /* One anchor position: search the delivered candidate images for the exact copy of the 32 live bytes at `anchor_at`, extend it, and keep the longest run that
  * contains `pc`. Returns 0 (*out filled), or a SCD_DYN_REFUSE_* class; *short_run is set when a run existed but was shorter than the minimum. */
 static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, uint32_t anchor_at, ScdDynamicCandidate *out, uint32_t *ambiguous_image, int *short_run,
@@ -317,7 +321,7 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
       }
       run = hi_i - lo_i;
       if (pc_off < lo_i || pc_off >= hi_i) continue; /* the run must contain PC's source offset (an anchor before PC may stop short of it) */
-      if (img->main_base != 0U && (cpu != SCD_MAIN || pc - pc_off != img->main_base)) {   /* ADR 0361: a patched file runs only where its patch was declared */
+      if (!scd_dynamic_binding_permitted(img, cpu, pc - pc_off)) {   /* ADR 0361: a patched file runs only where its patch was declared */
         if (run >= SCD_DYN_MIN_RUN) *restricted = 1;
         continue;
       }

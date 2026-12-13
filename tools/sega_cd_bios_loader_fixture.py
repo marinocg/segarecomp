@@ -41,10 +41,11 @@ Cases (each builds its own image and disc):
   sound_banks  SEG-145-T007 (ADR 0330): sound DATA on the disc. The sub loads an RF5C164 sample bank (block 60), a Z80 sound table (block 61) and a SUB module (block 50, which it runs); it
                writes the bank into PCM wave RAM through the chip's bank window and plays it on channel 0. The main processor then copies the table from Word RAM into Z80 RAM, loads a
                project-authored Z80 driver (from the BIOS image) that sends every table byte to the PSG and stores the table's sum, and reports that sum
+  mod_widescreen_hud  SEG-148-T015: `mod_widescreen` with one game sprite in the picture (the HUD a presentation replaces)
   mod_widescreen  SEG-148-T015: a per-frame scene with KNOWN plane content, the target of the widescreen presentation tests: the main module (run from Word RAM like `mod_game`) sets the VDP to
                H40 (plane A $C000, plane B $E000, sprites $F000, horizontal scroll $FC00, 64 x 32 planes), writes CRAM colours 2 ($0246) and 3 ($0A42) and patterns 2 and 3 (every pixel colour 2,
                resp. 3), leaves every name-table word 0 (the picture is the backdrop, CRAM 0) and counts GAME_LENGTH frames in GAME_FRAMES
-  mod_widescreen_hud  SEG-148-T016: `mod_widescreen` with one 8 x 8 game sprite of pattern 3 at picture (160, 96), what a presentation suppresses and a fallback shows again
+  mod_launcher_hud    SEG-148-T016: `mod_widescreen` with one 8 x 8 game sprite of pattern 3 at picture (160, 96), what a presentation suppresses and a fallback shows again
   main_file    SEG-148-T015: `main_patch` with an ISO9660 volume naming the main module "STAGE.BIN;1" (the file-first disc-patching target)
   main_bigfile SEG-148-T015: `main_patch` on a longer data track whose ISO9660 volume names "STAGE.BIN;1" from the main module over 576 KiB: larger than any file-first image
   main_twin    SEG-148-T015: `main_file` with a second, earlier file "COPY.BIN;1" holding the same bytes as "STAGE.BIN;1" (file-first compiles one image for both)
@@ -82,7 +83,7 @@ FIRST_MODULE_LBA = 40
 BLOB_AT = 0x1000
 CASES = ("direct", "siblings", "duplicates", "overlay", "late_flip", "generated", "transformed", "undelivered",
          "relocated", "relocated_short", "relocated_patched", "relocated_duplicate",
-         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks", "mod_widescreen", "mod_widescreen_hud", "main_file",
+         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks", "mod_widescreen", "mod_widescreen_hud", "mod_launcher_hud", "main_file",
          "main_bigfile", "main_twin")
 IP_ROM = 0x3800              # SEG-112: the IP's copy in the fixture BIOS ROM (the real BIOS reads it from the disc's system area)
 IP_FRAG_AT = 0x100           # the fragment's offset inside the IP image
@@ -229,7 +230,10 @@ def game_module():
 VDP_DATA_PORT = 0xC00000
 WIDESCREEN_REGISTERS = (0x8004, 0x8144, 0x8230, 0x8407, 0x8578, 0x8700, 0x8B00, 0x8C81, 0x8D3F, 0x8F02, 0x9001)
 WIDESCREEN_CRAM = {2: 0x0246, 3: 0x0A42}
-WIDESCREEN_HUD = (160, 96)   # `mod_widescreen_hud`: the picture position of its one sprite
+WIDESCREEN_HUD = (160, 96)   # `mod_launcher_hud`: the picture position of its one sprite
+
+
+WIDESCREEN_HUD_SPRITE = (100, 100)     # case `mod_widescreen_hud`: picture position of the game's one 8 x 8 "HUD" sprite (pattern 2), sprite-table entry 0
 
 
 def widescreen_module(hud=False):
@@ -244,10 +248,15 @@ def widescreen_module(hud=False):
     m.move("w", F.imm(0x0000), F.absl(VDP_CTRL_PORT))
     for word in (0x2222,) * 16 + (0x3333,) * 16:
         m.move("w", F.imm(word), F.absl(VDP_DATA_PORT))
-    if hud:                                                         # one 8 x 8 game sprite (pattern 3) inside the picture: the "game HUD" a presentation suppresses
+    if hud == "launcher":                                                         # one 8 x 8 game sprite (pattern 3) inside the picture: the "game HUD" a presentation suppresses
         m.move("w", F.imm(0x7000), F.absl(VDP_CTRL_PORT))           # VRAM write, address $F000 (the sprite table, entry 0)
         m.move("w", F.imm(0x0003), F.absl(VDP_CTRL_PORT))
         for word in (128 + WIDESCREEN_HUD[1], 0x0000, 0x0003, 128 + WIDESCREEN_HUD[0]):
+            m.move("w", F.imm(word), F.absl(VDP_DATA_PORT))
+    if hud == "viewer":   # the sprite table of register #5 ($F000): y, size/link, attribute (priority, pattern 2), x
+        m.move("w", F.imm(0x7000), F.absl(VDP_CTRL_PORT))           # VRAM write, address $F000
+        m.move("w", F.imm(0x0003), F.absl(VDP_CTRL_PORT))
+        for word in (128 + WIDESCREEN_HUD_SPRITE[1], 0x0000, 0x8002, 128 + WIDESCREEN_HUD_SPRITE[0]):
             m.move("w", F.imm(word), F.absl(VDP_DATA_PORT))
     m.clr("w", F.absl(GAME_FRAMES))
     m.move("w", F.imm(GAME_LENGTH - 1), F.d(6))
@@ -811,12 +820,12 @@ def plan(case):
                          "speed_cell": GAME_SPEED & 0xFFFF, "seen_cell": GAME_SEEN & 0xFFFF, "step_cell": GAME_STEP & 0xFFFF, "score_cell": GAME_SCORE & 0xFFFF}
         truth["markers"] = [0, 0, 0]
         truth["main_marker"] = 0xA001
-    elif case in ("mod_widescreen", "mod_widescreen_hud"):
-        put(L, widescreen_module(hud=case == "mod_widescreen_hud"))
+    elif case in ("mod_widescreen", "mod_widescreen_hud", "mod_launcher_hud"):
+        put(L, widescreen_module(hud={"mod_widescreen_hud": "viewer", "mod_launcher_hud": "launcher"}.get(case)))
         sub.load(L, 2, 0)
         truth["extents"] = [{"processor": "main", "offset": L * 2048, "base": WORD_RAM_MAIN, "length": 4096}]
         truth["widescreen"] = {"cram": {str(k): v for k, v in WIDESCREEN_CRAM.items()}, "width": 320, "height": 224, "frames_cell": GAME_FRAMES & 0xFFFF, "length": GAME_LENGTH,
-                               "hud_sprite": list(WIDESCREEN_HUD) if case == "mod_widescreen_hud" else None}
+                               "hud_sprite": {"mod_widescreen_hud": list(WIDESCREEN_HUD_SPRITE), "mod_launcher_hud": list(WIDESCREEN_HUD)}.get(case)}
         truth["markers"] = [0, 0, 0]
         truth["main_marker"] = 0xA001
     elif case == "mod_audio":
@@ -923,7 +932,7 @@ def build(case, out):
     for v in range(2, 64):
         struct.pack_into(">I", rom, 4 * v, FAULT)
     rom[0x100:0x120] = b"SEGA BIOS-IMAGE LOADER FIXTURE  "
-    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_file", "main_bigfile", "main_twin", "main_patch", "main_decoded", "mod_game", "mod_audio", "mod_widescreen", "mod_widescreen_hud"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
+    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_file", "main_bigfile", "main_twin", "main_patch", "main_decoded", "mod_game", "mod_audio", "mod_widescreen", "mod_widescreen_hud", "mod_launcher_hud"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
     rom[MAIN:MAIN + len(main)] = main
     fault = F.Asm(FAULT)
     fault.move("w", F.imm(0xDEAD), F.absl(RESULT + 0xF0))
