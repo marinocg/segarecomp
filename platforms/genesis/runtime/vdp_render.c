@@ -1484,8 +1484,12 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   uint8_t compat_reason = 0U;
   uint32_t compat_faults = 0U;
   uint32_t compat_words = 0U;   /* ADR 0314: cells the provider actually answered with a word (a plane left to the generic extension answers none) */
+  uint32_t compat_approximate_words = 0U;   /* SEG-148-T019: cells answered with a word the provider marked approximate (presented, never counted in compat_words) */
   uint8_t authored_rows[(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U] = {0};
   uint16_t authored_row_count = 0U;
+  uint8_t plane_authored_rows[2][(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U];   /* SEG-148-T019: the row provenance per plane, and the rows that presented approximate words */
+  uint8_t approximate_rows[2][(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U];
+  uint16_t plane_authored_row_count[2], approximate_row_count[2];
   unsigned hud_rows = 0U;
   unsigned top_rows = 0U;   /* ADR 0353 */
   uint16_t compat_overlay_w = 0U, compat_overlay_h = 0U, compat_overlay_fx = 0U, compat_overlay_fy = 0U;
@@ -1629,9 +1633,13 @@ produce_rows:
   applied = 0U;
   if (journaled) memcpy(work_vram, raster->vram_start, sizeof(work_vram));
   sprite_pixels = 0U;
-  compat_faults = compat_words = 0U;
+  compat_faults = compat_words = compat_approximate_words = 0U;
   memset(authored_rows, 0, sizeof authored_rows);
   authored_row_count = 0U;
+  memset(plane_authored_rows, 0, sizeof plane_authored_rows);
+  memset(approximate_rows, 0, sizeof approximate_rows);
+  memset(plane_authored_row_count, 0, sizeof plane_authored_row_count);
+  memset(approximate_row_count, 0, sizeof approximate_row_count);
   compat_overlay_w = compat_overlay_h = compat_overlay_fx = compat_overlay_fy = 0U;
   compat_layer_count = compat_layer_bad = 0U;
   memset(compat_layers, 0, sizeof compat_layers);
@@ -1647,7 +1655,7 @@ produce_rows:
     GenesisVdpRowPlane plane_a, plane_b;
     unsigned backdrop = 0U;
     const uint32_t faults_before = compat_faults;
-    const uint32_t words_before = compat_words;
+    uint32_t exact_words[2] = {0U, 0U}, approximate_words[2] = {0U, 0U};   /* SEG-148-T019: provider words of this row, per plane */
     int row_window_edge = 0;
     if (journaled) {
       while (applied < raster->vram_write_count && (unsigned)raster->vram_writes[applied].line < field_line) {
@@ -1684,12 +1692,17 @@ produce_rows:
         } else {
           const unsigned ga = plane_a.per_column ? group : 0U;
           uint16_t word = 0U;
-          const int answer = (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U ? target->compat->scenery_word(target->compat_state, 0U, row, (int)x, (int)plane_a.hscroll, (int)plane_a.vscroll[ga], &word) : 0;
+          int answer = (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U ? target->compat->scenery_word(target->compat_state, 0U, row, (int)x, (int)plane_a.hscroll, (int)plane_a.vscroll[ga], &word) : 0;
+          uint32_t *count = &exact_words[0];
+          if (target->compat_private_words != 0U && answer > 0 && (answer & GENESIS_COMPAT_WORD_APPROXIMATE) != 0) {   /* SEG-148-T019: presented, never credited */
+            const int plain = answer & ~GENESIS_COMPAT_WORD_APPROXIMATE;
+            if (plain == 1 || plain == GENESIS_COMPAT_WORD_VDP_START) { answer = plain; count = &approximate_words[0]; }
+          }
           if (answer == GENESIS_COMPAT_WORD_VDP_START && target->compat_private_words != 0U && (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U) {   /* SEG-152-T007: the ABI 1 own_plane answer (a credited provider word) */
-            ++compat_words;
+            ++*count;
             a = genesis_vdp_plane_candidate_from_word(&ctx, &plane_a, x, ga, row, genesis_vdp_plane_nametable_word(frame_start_vram, &ctx, &plane_a, x, ga, row));
           } else if (answer == 1) {
-            ++compat_words;
+            ++*count;
             a = genesis_vdp_plane_candidate_from_word(&ctx, &plane_a, x, ga, row, word);
           } else {
             if ((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && answer != GENESIS_COMPAT_WORD_GENERIC) ++compat_faults;   /* ADR 0314: a plane left to the generic extension is not a failure */
@@ -1701,12 +1714,17 @@ produce_rows:
         } else {
           const unsigned gb = plane_b.per_column ? group : 0U;
           uint16_t word = 0U;
-          const int answer = (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U ? target->compat->scenery_word(target->compat_state, 1U, row, (int)x, (int)plane_b.hscroll, (int)plane_b.vscroll[gb], &word) : 0;
+          int answer = (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U ? target->compat->scenery_word(target->compat_state, 1U, row, (int)x, (int)plane_b.hscroll, (int)plane_b.vscroll[gb], &word) : 0;
+          uint32_t *count = &exact_words[1];
+          if (target->compat_private_words != 0U && answer > 0 && (answer & GENESIS_COMPAT_WORD_APPROXIMATE) != 0) {   /* SEG-148-T019: presented, never credited */
+            const int plain = answer & ~GENESIS_COMPAT_WORD_APPROXIMATE;
+            if (plain == 1 || plain == GENESIS_COMPAT_WORD_VDP_START) { answer = plain; count = &approximate_words[1]; }
+          }
           if (answer == GENESIS_COMPAT_WORD_VDP_START && target->compat_private_words != 0U && (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U) {   /* SEG-152-T007: the ABI 1 own_plane answer (a credited provider word) */
-            ++compat_words;
+            ++*count;
             b = genesis_vdp_plane_candidate_from_word(&ctx, &plane_b, x, gb, row, genesis_vdp_plane_nametable_word(frame_start_vram, &ctx, &plane_b, x, gb, row));
           } else if (answer == 1) {
-            ++compat_words;
+            ++*count;
             b = genesis_vdp_plane_candidate_from_word(&ctx, &plane_b, x, gb, row, word);
           } else {
             if ((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && answer != GENESIS_COMPAT_WORD_GENERIC) ++compat_faults;   /* ADR 0314: a plane left to the generic extension is not a failure */
@@ -1733,7 +1751,15 @@ produce_rows:
         }
       }
     }
-    if ((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && compat_faults == faults_before && compat_words != words_before && !row_window_edge && row < GENESIS_FRAME_MAX_HEIGHT) { authored_rows[row >> 3U] |= (uint8_t)(1U << (row & 7U)); ++authored_row_count; }
+    compat_words += exact_words[0] + exact_words[1];
+    for (unsigned p = 0U; p < 2U; ++p) {
+      const uint8_t bit = (uint8_t)(1U << (row & 7U));
+      compat_approximate_words += approximate_words[p];
+      if (row >= GENESIS_FRAME_MAX_HEIGHT) continue;
+      if (approximate_words[p] != 0U) { approximate_rows[p][row >> 3U] |= bit; ++approximate_row_count[p]; }
+      if ((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && compat_faults == faults_before && exact_words[p] != 0U && !row_window_edge) { plane_authored_rows[p][row >> 3U] |= bit; ++plane_authored_row_count[p]; }
+    }
+    if ((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && compat_faults == faults_before && exact_words[0] + exact_words[1] != 0U && !row_window_edge && row < GENESIS_FRAME_MAX_HEIGHT) { authored_rows[row >> 3U] |= (uint8_t)(1U << (row & 7U)); ++authored_row_count; }
     if (row < top_rows) {
       /* ADR 0353: recompose the whole surface row. Surface column X shows the placed picture's screen column X - left_cols (Plane B, sprites) and the centred window's screen column X - side.
        * Every input is the one the rest of the frame uses: inside the picture Plane B is the native VRAM plane (as the native picture has it); beside it, the candidate resolved above for that very
@@ -1869,8 +1895,12 @@ produce_rows:
   memcpy(out->scene, compat_scene, sizeof out->scene);
   out->compat_reason = compat_faults != 0U ? (uint8_t)GENESIS_COMPAT_FAULT : compat_reason;
   /* Authored provenance: scenery came from the provider on every off-screen cell AND nothing degraded the frame. The sprite layer is whatever the game submitted (Level 3 stays Partial). */
-  out->authored = (uint8_t)((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && compat_faults == 0U && compat_words != 0U && (flags & (GENESIS_EXT_FLAG_WINDOW_EDGE | GENESIS_EXT_FLAG_COLUMN_VSCROLL | GENESIS_EXT_FLAG_NO_VRAM_JOURNAL)) == 0U);
-  if ((flags & (GENESIS_EXT_FLAG_COLUMN_VSCROLL | GENESIS_EXT_FLAG_NO_VRAM_JOURNAL)) == 0U) { memcpy(out->authored_rows, authored_rows, sizeof out->authored_rows); out->authored_row_count = authored_row_count; }
+  out->authored = (uint8_t)((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && compat_faults == 0U && compat_words != 0U && compat_approximate_words == 0U && (flags & (GENESIS_EXT_FLAG_WINDOW_EDGE | GENESIS_EXT_FLAG_COLUMN_VSCROLL | GENESIS_EXT_FLAG_NO_VRAM_JOURNAL)) == 0U);
+  if ((flags & (GENESIS_EXT_FLAG_COLUMN_VSCROLL | GENESIS_EXT_FLAG_NO_VRAM_JOURNAL)) == 0U) { memcpy(out->authored_rows, authored_rows, sizeof out->authored_rows); out->authored_row_count = authored_row_count;
+    memcpy(out->plane_authored_rows, plane_authored_rows, sizeof out->plane_authored_rows);
+    memcpy(out->plane_authored_row_count, plane_authored_row_count, sizeof out->plane_authored_row_count); }
+  memcpy(out->approximate_rows, approximate_rows, sizeof out->approximate_rows);
+  memcpy(out->approximate_row_count, approximate_row_count, sizeof out->approximate_row_count);
   out->overlay_w = compat_overlay_w;
   out->overlay_h = compat_overlay_h;
   out->overlay_fx = compat_overlay_fx;

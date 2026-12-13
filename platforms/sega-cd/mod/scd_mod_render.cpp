@@ -77,7 +77,7 @@ struct Headless {
   bool composed_valid = false;
   std::vector<Recorded> frames;   // the first kRecordedFramesMax presented frames, in order
   // Whole-run aggregates of every presented frame (never truncated; a rewind's replayed frames are presented, and counted, again). Fixed size: no growth per frame.
-  std::uint64_t presented = 0, by_status[4] = {}, authored = 0, served[3] = {}, declined = 0, decline_reasons[8] = {};
+  std::uint64_t presented = 0, by_status[4] = {}, authored = 0, approximate = 0, served[3] = {}, declined = 0, decline_reasons[8] = {};
   std::uint64_t journal_frames = 0, active_frames = 0, active_total = 0, active_max = 0;
   struct Scene {
     char token[GENESIS_COMPAT_SCENE_MAX + 1] = {};
@@ -133,12 +133,13 @@ void write_frame(FILE *out, const Recorded &f) {
   char scene[GENESIS_COMPAT_SCENE_MAX + 1] = {};
   std::memcpy(scene, r.scene, GENESIS_COMPAT_SCENE_MAX);   // a validated token ([a-z0-9_-]) or empty
   std::fprintf(out, "{\"onset\":%llu,\"status\":%u,\"reason\":%u,\"flags\":%u,\"side\":%u,\"width\":%u,\"height\":%u,\"shift\":%d,\"compat_accepted\":%u,\"compat_reason\":%u,\"authored\":%u,\"scene\":\"%s\","
-                    "\"overlay\":[%u,%u],\"layers\":%u,\"vsprite\":{\"status\":%u,\"reason\":%u,\"commands\":%u,\"authored\":%u,\"verified\":%u},\"authored_rows\":%u,\"sprites_suppressed\":%u,\"active_vram_writes\":%s}",
+                    "\"overlay\":[%u,%u],\"layers\":%u,\"vsprite\":{\"status\":%u,\"reason\":%u,\"commands\":%u,\"authored\":%u,\"verified\":%u},\"authored_rows\":%u,\"plane_authored_rows\":[%u,%u],\"approximate_rows\":[%u,%u],\"sprites_suppressed\":%u,\"active_vram_writes\":%s}",
                static_cast<unsigned long long>(f.onset), static_cast<unsigned>(r.status), static_cast<unsigned>(r.reason), static_cast<unsigned>(r.flags), static_cast<unsigned>(r.side),
                static_cast<unsigned>(r.native_w), static_cast<unsigned>(r.native_h), static_cast<int>(r.shift), static_cast<unsigned>(r.compat_accepted), static_cast<unsigned>(r.compat_reason),
                static_cast<unsigned>(r.authored), scene, static_cast<unsigned>(r.overlay_w), static_cast<unsigned>(r.overlay_h), static_cast<unsigned>(r.layer_count), static_cast<unsigned>(r.vsprite.status),
                static_cast<unsigned>(r.vsprite.reason), static_cast<unsigned>(r.vsprite.commands), static_cast<unsigned>(r.vsprite.pixels_authored), static_cast<unsigned>(r.vsprite.pixels_verified),
-               static_cast<unsigned>(r.authored_row_count), static_cast<unsigned>(r.sprites_suppressed), f.journal ? std::to_string(f.journal_bytes).c_str() : "null");
+               static_cast<unsigned>(r.authored_row_count), static_cast<unsigned>(r.plane_authored_row_count[0]),
+               static_cast<unsigned>(r.plane_authored_row_count[1]), static_cast<unsigned>(r.approximate_row_count[0]), static_cast<unsigned>(r.approximate_row_count[1]), static_cast<unsigned>(r.sprites_suppressed), f.journal ? std::to_string(f.journal_bytes).c_str() : "null");
 }
 
 // Adds one presented frame to the whole-run aggregates. `current`: the extension result is this frame's own (a provider's contribution is counted only then).
@@ -155,6 +156,7 @@ void count_frame(Headless &h, const Recorded &f, bool current) {
   if (!current) return;
   const bool produced = r.status == GENESIS_EXT_AVAILABLE || r.status == GENESIS_EXT_PARTIAL;
   if (produced && r.authored != 0U) ++h.authored;
+  if (produced && r.approximate_row_count[0] + r.approximate_row_count[1] != 0) ++h.approximate;   // SEG-148-T019: frames that presented approximate scenery
   if (produced) {
     // SEG-148-T015: a replacement withdrawn whole (ADR 0360) served no HUD and no sprites
     if (r.replacement_withdrawn == 0U && (r.compat_accepted & GENESIS_COMPAT_HUD) != 0U) ++h.served[0];
@@ -303,11 +305,11 @@ void scd_mod_render_summary(FILE *out) {
   }
   // The whole-run aggregates (every presented frame, whatever the length of `frames`).
   const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
-  std::fprintf(out, "],\"frames_recorded_max\":%llu,\"totals\":{\"presented\":%llu,\"status\":{\"none\":%llu,\"unavailable\":%llu,\"partial\":%llu,\"available\":%llu},\"authored\":%llu,"
+  std::fprintf(out, "],\"frames_recorded_max\":%llu,\"totals\":{\"presented\":%llu,\"status\":{\"none\":%llu,\"unavailable\":%llu,\"partial\":%llu,\"available\":%llu},\"authored\":%llu,\"approximate\":%llu,"
                     "\"served\":{\"hud\":%llu,\"scenery\":%llu,\"sprites\":%llu},\"declined\":%llu,\"decline_reasons\":{\"stale_state\":%llu,\"unsupported_scene\":%llu,\"bad_state\":%llu,"
                     "\"bad_scroll\":%llu,\"fault\":%llu,\"mismatch\":%llu,\"other\":%llu},\"journal\":{\"frames\":%llu,\"frames_with_active_writes\":%llu,\"active_writes_total\":%llu,\"active_writes_max\":%llu,"
                     "\"overflows\":%llu},\"word_ram_snapshots\":{\"owned\":%llu,\"unowned\":%llu},\"scenes\":[",
-               u(kRecordedFramesMax), u(h->presented), u(h->by_status[0]), u(h->by_status[1]), u(h->by_status[2]), u(h->by_status[3]), u(h->authored), u(h->served[0]), u(h->served[1]), u(h->served[2]),
+               u(kRecordedFramesMax), u(h->presented), u(h->by_status[0]), u(h->by_status[1]), u(h->by_status[2]), u(h->by_status[3]), u(h->authored), u(h->approximate), u(h->served[0]), u(h->served[1]), u(h->served[2]),
                u(h->declined), u(h->decline_reasons[1]), u(h->decline_reasons[2]), u(h->decline_reasons[3]), u(h->decline_reasons[4]), u(h->decline_reasons[5]), u(h->decline_reasons[6]), u(h->decline_reasons[7]),
                u(h->journal_frames), u(h->active_frames), u(h->active_total), u(h->active_max),
                u(g_scheduler != nullptr && g_scheduler->machine != nullptr ? scd_vdp_present_journal_overflows(g_scheduler->machine) : 0U),

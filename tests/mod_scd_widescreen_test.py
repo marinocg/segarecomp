@@ -145,6 +145,8 @@ cli.check(last.get("compat_accepted") == 3 and last.get("scene") == "wide" and l
 cli.check(all(isinstance(f.get("active_vram_writes"), int) for f in produced) and last.get("active_vram_writes") == 0 and present.get("journal_overflows") == 0 and
           present.get("active_vram_writes_total") == sum(f["active_vram_writes"] for f in frames if f.get("active_vram_writes") is not None),
           f"every produced frame reports its journal: the game loop writes no VRAM during the active display; no overflow: {present.get('active_vram_writes_total')} {present.get('journal_overflows')}")
+cli.check(last.get("plane_authored_rows") == [HEIGHT, 0] and all(f.get("approximate_rows") == [0, 0] for f in frames) and (present.get("totals") or {}).get("approximate") == 0,
+          f"SEG-148-T019: per-plane row credit (the provider has only a plane A window) and no approximate scenery reported: {last} {present.get('totals')}")
 cli.check(last.get("vsprite", {}).get("status") == 1 and last["vsprite"].get("authored") == 64, f"the virtual sprite composed its 64 authored pixels: {last.get('vsprite')}")
 
 surface_path = shots / f"present_{last.get('onset')}.rgb"
@@ -237,7 +239,7 @@ def by_onset(frame_list):
 
 def unjournaled(record):
     """The record of the same frame presented without a VRAM journal: the NO_VRAM_JOURNAL caveat, nothing claimed authored, no write count."""
-    return dict(record, flags=record["flags"] | 0x04, authored=0, authored_rows=0, active_vram_writes=None)
+    return dict(record, flags=record["flags"] | 0x04, authored=0, authored_rows=0, plane_authored_rows=[0, 0], active_vram_writes=None)
 
 
 def same_frames(name, res, shots_dir, first):

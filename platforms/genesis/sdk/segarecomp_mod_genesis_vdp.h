@@ -96,7 +96,7 @@ typedef struct SegaGenesisRenderApi {
 #endif
   /* Appended by SEG-148-T015 (ABI minor 7, ADR 0358; declare abi.minor = 7 and required_minor = 7, and read it only when `size` covers it). On the Genesis and the Sega CD tables alike. */
 #if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 7)
-  void *e_abi_minor_7_required_render[2]; /* a source that declares abi.minor < 7 does not see view_bound or suppress_sprites */
+  void *e_abi_minor_7_required_render[3]; /* a source that declares abi.minor < 7 does not see view_bound, suppress_sprites or scenery_approximate */
 #else
   /* Atomic staging of view-dependent output. Legal only inside a `render` callback; needs only the render API. Declares that this callback's `components` (SEGA_GEN_COMPONENT_HUD and/or
    * SEGA_GEN_COMPONENT_SPRITES; anything else, or 0, is a range fault) were laid out for the view this callback declared: its `view_left` placement and/or its scenery windows / generic rows. Whenever the host
@@ -116,6 +116,14 @@ typedef struct SegaGenesisRenderApi {
    * column the side style, width or HUD band replaces): keep the replacement inside the picture. A virtual sprite in a column the frame's view does not have (side 0) is clipped uncounted: do not put a
    * replacement there. */
   int (*suppress_sprites)(const uint8_t *entries, uint32_t count);
+  /* Marks rows of ONE plane whose answers are an APPROXIMATION (for example a repeated background where the true content is not known). Available only when `scenery.words` was granted (otherwise
+   * SEGA_MOD_E_CAPABILITY, a fault of the callback); legal only inside a `render` callback. `plane`, `mask`, `rows` and `mask_bytes` have the layout and limits of scenery_generic_rows (produced SCREEN rows, LSB
+   * first, 1..448 rows, mask_bytes == (rows + 7) / 8, zero padding; a violation or a second submission for the same plane in one callback is a range fault; the mask is copied).
+   * The words are presented exactly as without the mark (a window's word, or the VDP's own word of a generic row); only the credit changes: on a marked row that plane's cells are never counted as authored,
+   * so the plane earns no authored credit for the row and a frame that presents at least one marked word is not authored as a whole. The other plane keeps its own credit (a row with exact words of the other
+   * plane stays an authored row). It is not a fault or a refusal, and it hides none: a cell the windows do not answer still fails. A mark alone serves nothing, and a row whose plane is left to the generic
+   * extension (no window) is unaffected. Committed with the callback's other output and bound to exactly the frame it described. A provider that never calls it behaves exactly as before. */
+  int (*scenery_approximate)(uint32_t plane, const uint8_t *mask, uint32_t rows, uint32_t mask_bytes);
 #endif
 } SegaGenesisRenderApi;
 

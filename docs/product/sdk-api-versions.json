@@ -112,6 +112,13 @@
      "sha256": "152189624a370261d639fcdac2b5056a95db7da86e16296621718d8d9b4eb056",
      "change": "clarification",
      "note": "SEG-148-T015: suppress_sprites comment states that the named entries and the callback's overlay, layers and virtual sprites are one group (all delivered or none) and that a virtual sprite in a column a view does not have is clipped uncounted (ADR 0360); no declaration or layout changed"
+    },
+    {
+     "revision": 10,
+     "tier": "stable-additive",
+     "sha256": "d996a021d90e6bca801cd4a891349899e0033c3849216327b0266c89242f7940",
+     "change": "additive",
+     "note": "SEG-148-T019 (ADR 0362, shared unreleased ABI 2 minor 7): SegaGenesisRenderApi appends scenery_approximate (per-plane, per-row mark: words presented, not credited as authored) on the Genesis and Sega CD tables. Append-only; sources declaring abi.minor < 7 see a placeholder; nothing for an existing provider to do."
     }
    ]
   },
