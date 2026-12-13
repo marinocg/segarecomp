@@ -85,7 +85,7 @@ static int op_validate(void *ctx, const uint8_t *data, size_t size, SvStateInfo 
   ScdSnapshotInfo i;
   const ScdSnapshotStatus st = scd_snapshot_validate(s->cfg.machine, data, size, &i);
   if (st != SCD_SNAPSHOT_OK) {
-    const char *reason = st == SCD_SNAPSHOT_NOT_CAPTURABLE ? scd_snapshot_refusal(s->cfg.machine) : NULL;
+    const char *reason = st == SCD_SNAPSHOT_NOT_CAPTURABLE ? scd_snapshot_restore_refusal(s->cfg.machine) : NULL;
     set_text(why, cap, reason != NULL ? reason : scd_snapshot_status_text(st));
     return -1;
   }

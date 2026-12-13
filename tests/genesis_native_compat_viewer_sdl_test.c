@@ -88,7 +88,7 @@ static void set_mode(Rig *g, SvWidescreenMode m, SvSideStyle style, int width) {
 }
 
 /* ---- the mock provider ---- */
-typedef struct Mock { unsigned accept; uint8_t reason; unsigned prepared; int layer_mode; int no_fixed; } Mock;
+typedef struct Mock { unsigned accept; uint8_t reason; unsigned prepared; int layer_mode; int no_fixed; int suppress; } Mock;
 /* layer modes (SEG-140-T004): 0 none; 1 valid A, bad offset, valid C; 2 nine submitted (four descriptors, all valid); 3 every descriptor has a bad offset */
 enum { LAYER_A_RGB_R = 200, LAYER_C_RGB_B = 200 };
 static void mock_prepare(void *state, const GenesisCompatFrame *f, GenesisCompatDecision *out) {
@@ -96,6 +96,10 @@ static void mock_prepare(void *state, const GenesisCompatFrame *f, GenesisCompat
   ++m->prepared;
   out->accepted = m->accept & f->requested;
   out->reason = m->reason;
+  if (m->suppress != 0) {   /* SEG-148-T015: the scheduled adapter's host-private channel, named from prepare: sprite-table entry 0 */
+    static const uint8_t mask[GENESIS_SPRITE_SUPPRESS_BYTES] = {1U};
+    genesis_vdp_sprite_suppress_set(mask);
+  }
 }
 static int mock_word(void *state, unsigned plane, unsigned row, int x, int hscroll, int vscroll, uint16_t *word) {
   (void)state; (void)row; (void)x; (void)hscroll; (void)vscroll;
@@ -319,6 +323,49 @@ int main(void) {
   sv_host_toast(host, ""); a = sv_host_capture_output(host);
   CHECK(a != NULL && count_colour(a, 0, 0, a->w, a->h, 10, 200, 233) > 0, "HUD only: the overlay is drawn");
   if (a != NULL) SDL_DestroySurface(a);
+
+  /* SEG-148-T015 (ADR 0360): a suppressed game sprite leaves the PRESENTED native area (the guest's frame keeps it), only together with the HUD */
+  {
+    uint8_t *vram = g.r->devices.vdp.vram;
+    memset(&vram[3 * 32], 0x33, 32);
+    put_be16(g.r->devices.vdp.cram, 3 * 2, 7 << 9);                       /* index 3: blue */
+    put_be16(vram, 0xF800, 128 + 100); put_be16(vram, 0xF802, 0); put_be16(vram, 0xF804, 0x8003U); put_be16(vram, 0xF806, 128 + 100);   /* entry 0: one high-priority cell at (100, 100) */
+    set_mode(&g, SV_WIDESCREEN_ENHANCED_GAMEPLAY, SV_SIDE_RAW, 100);
+    mock.accept = GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_HUD;
+    for (i = 0; i < 2; ++i) CHECK(run_frame(&g) == 0, "sprite frame");
+    sv_host_toast(host, ""); a = sv_host_capture_output(host);
+    CHECK(a != NULL && g.ext->result.sprites_suppressed == 0 && count_colour(a, 0, 0, a->w, a->h, 0, 0, 255) == 64 * k * k, "the game's sprite is in the presented picture");
+    if (a != NULL) SDL_DestroySurface(a);
+    mock.suppress = 1;
+    CHECK(run_frame(&g) == 0, "suppressed frame");
+    sv_host_toast(host, ""); a = sv_host_capture_output(host);
+    CHECK(a != NULL && g.ext->result.sprites_suppressed == 1 && count_colour(a, 0, 0, a->w, a->h, 0, 0, 255) == 0 && count_colour(a, 0, 0, a->w, a->h, 10, 200, 233) > 0,
+          "suppressed: no pixel of the sprite in the window, the HUD overlay drawn");
+    if (a != NULL) SDL_DestroySurface(a);
+    CHECK(g.frame->pixels[100 * 320 + 100] == 3U, "the guest's own frame artifact keeps the sprite");
+    set_mode(&g, SV_WIDESCREEN_ORIGINAL, SV_SIDE_COMFORT, 100);
+    CHECK(run_frame(&g) == 0, "suppressed frame in Original");
+    sv_host_toast(host, ""); a = sv_host_capture_output(host);
+    CHECK(a != NULL && g.ext->result.sprites_suppressed == 1 && count_colour(a, 0, 0, a->w, a->h, 0, 0, 255) == 0 && count_colour(a, 0, 0, a->w, a->h, 10, 200, 233) > 0, "Original: the same");
+    if (a != NULL) SDL_DestroySurface(a);
+    set_mode(&g, SV_WIDESCREEN_ENHANCED_GAMEPLAY, SV_SIDE_RAW, 100);
+    mock.accept = GENESIS_COMPAT_SCENERY;   /* no HUD component: nothing is suppressed */
+    for (i = 0; i < 2; ++i) CHECK(run_frame(&g) == 0, "frame without a HUD");
+    sv_host_toast(host, ""); a = sv_host_capture_output(host);
+    CHECK(a != NULL && g.ext->result.sprites_suppressed == 0 && count_colour(a, 0, 0, a->w, a->h, 0, 0, 255) == 64 * k * k, "without an accepted HUD the sprite stays");
+    if (a != NULL) SDL_DestroySurface(a);
+    /* the replacement is atomic: one layer the producer cannot transport brings the game's sprite back AND takes the HUD overlay and the good layers away (never the HUD twice) */
+    mock.accept = GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_HUD;
+    mock.layer_mode = 1;
+    for (i = 0; i < 2; ++i) CHECK(run_frame(&g) == 0, "frame with a bad layer");
+    sv_host_toast(host, ""); a = sv_host_capture_output(host);
+    CHECK(a != NULL && g.ext->result.sprites_suppressed == 0 && count_colour(a, 0, 0, a->w, a->h, 0, 0, 255) == 64 * k * k, "a bad layer: the game's sprite is in the window");
+    CHECK(a != NULL && count_colour(a, 0, 0, a->w, a->h, 10, 200, 233) == 0 && count_colour(a, 0, 0, a->w, a->h, LAYER_A_RGB_R, 10, 10) == 0 && count_colour(a, 0, 0, a->w, a->h, 10, 10, LAYER_C_RGB_B) == 0,
+          "a bad layer: nothing of the replacement is drawn");
+    if (a != NULL) SDL_DestroySurface(a);
+    mock.layer_mode = 0;
+    mock.suppress = 0;
+  }
 
   genesis_sdl3_viewer_native_compat_stats(g.viewer, &stats);
   CHECK(stats.frames >= 8 && stats.authored >= 2 && stats.hud_frames >= 4 && stats.declined[GENESIS_COMPAT_STALE_STATE] >= 1 && stats.declined[GENESIS_COMPAT_UNSUPPORTED_SCENE] >= 3,

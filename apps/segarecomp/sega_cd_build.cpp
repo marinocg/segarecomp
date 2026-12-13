@@ -76,6 +76,7 @@ struct Options {
   std::vector<std::string> emit_args;   // tests only: extra arguments forwarded to every `emit` (e.g. a manual `--disc-image` extent that shadows an address)
   std::string file_first;   // SEG-100 (ADR 0221): "" = off, else the candidate policy (all|structural) of the file-first dynamic images
   std::string file_first_max_bytes, file_first_max_offsets;
+  std::vector<std::pair<std::string, std::string>> file_first_files;   // SEG-148-T015 (`mod disc-build`): --file-first-witness / --file-first-bind, forwarded to every emission
   bool boot_fixtures = false;     // SEG-113, tests only: `--boot-fixture-profiles 1` lets a tagged project fixture BIOS match (an assumed, unverified contract); never set by the product
   bool z80_audio = true;          // SEG-115 (ADR 0259): `--z80-audio 0` is the control: no YM2612/PSG devices (as M18: their accesses are accepted and discarded)
   bool z80_alternatives = true;   // SEG-115 (ADR 0259): `--z80-alternatives 0` is the control: the plain RAM guard (no alternative forms)
@@ -385,7 +386,7 @@ class Builder {
       all.insert(all.end(), z80_objects_.begin(), z80_objects_.end());
       std::error_code ec;
       fs::remove(exe, ec);
-      if (run_process(link_command(all, exe, false, mod_.luau), o_.output / "link-mod.log", {}, 600) != 0) return fail({"mod", "linking the mod program failed: " + read_text(o_.output / "link-mod.log", 2048)});
+      if (run_process(link_command(all, exe, false, mod_.cxx), o_.output / "link-mod.log", {}, 600) != 0) return fail({"mod", "linking the mod program failed: " + read_text(o_.output / "link-mod.log", 2048)});
       stage("mod", "done");
     }
     std::string viewer_path;
@@ -428,6 +429,12 @@ class Builder {
     add(boot_extents_, boot_contradictions_ != 0U ? "boot_contradicted" : "boot");   // a contradicted boot contract never authorizes a patch
     add(static_extents_, "static");
     add(extents_, "resolved");
+    // SEG-148-T015 (ADR 0361): the files the final emission states it compiled as file-first images (only those asked for), for `mod disc-build`
+    const std::string witness = "\"witness\":[";
+    if (const auto at = file_first_json_.find(witness); at != std::string::npos) {
+      const auto end = file_first_json_.find(']', at);
+      if (end != std::string::npos) out += "],\"files\":[" + file_first_json_.substr(at + witness.size(), end - at - witness.size());
+    }
     out += "],\"dynamic\":[";
     first = true;
     const auto dynamic = [&](const std::string &cpu, std::uint64_t base, std::uint64_t length, const char *kind) {
@@ -562,7 +569,7 @@ class Builder {
       for (const auto &a : o_.cxx_args) material += "cxxarg " + a + "\n";
     }
     std::vector<fs::path> files;
-    for (const char *rel : {"platforms/sega-cd/runtime", "platforms/sega-cd/viewer", "platforms/sega-cd/mod", "platforms/sega-cd/sdk", "platforms/sdk", "platforms/genesis/runtime", "platforms/genesis/viewer", "platforms/genesis/machine/include", "libs/cpu/m68k/include",
+    for (const char *rel : {"platforms/sega-cd/runtime", "platforms/sega-cd/viewer", "platforms/sega-cd/mod", "platforms/sega-cd/sdk", "platforms/sdk", "platforms/genesis/sdk", "platforms/genesis/runtime", "platforms/genesis/viewer", "platforms/genesis/machine/include", "libs/cpu/m68k/include",
                             "libs/device/sega/genesis/include", "libs/codegen/c11/include", "libs/viewer/include", "libs/viewer/src",
                             "libs/device/sega/psg/include", "libs/device/sega/ym2612/include"}) {
       std::error_code ec;
@@ -704,7 +711,7 @@ class Builder {
     std::vector<fs::path> runtime = runtime_sources(), main_unit{o_.runtime_dir / "platforms/sega-cd/runtime/scd_main.c"};
     const auto drop = [&](const char *name) { runtime.erase(std::remove_if(runtime.begin(), runtime.end(), [&](const fs::path &s) { return s.filename() == name; }), runtime.end()); };
     drop("scd_main.c");
-    if (mod_.luau) drop("cxx_runtime_shim.c");
+    if (mod_.cxx) drop("cxx_runtime_shim.c");
     unsigned rebuilt = 0;
     std::vector<fs::path> main_objects, codec_objects;
     if (const auto f = objects_for(runtime, {}, false, mod_runtime_objects_, rebuilt)) return f;
@@ -795,6 +802,7 @@ class Builder {
       cmd.insert(cmd.end(), {"--file-first", o_.file_first});
       if (!o_.file_first_max_bytes.empty()) cmd.insert(cmd.end(), {"--file-first-max-bytes", o_.file_first_max_bytes});
       if (!o_.file_first_max_offsets.empty()) cmd.insert(cmd.end(), {"--file-first-max-offsets", o_.file_first_max_offsets});
+      for (const auto &[key, value] : o_.file_first_files) cmd.insert(cmd.end(), {key, value});
       if (o_.jobs != 0U) cmd.insert(cmd.end(), {"--jobs", std::to_string(o_.jobs)});
     }
     for (const auto &a : admits) { cmd.push_back("--admit"); cmd.push_back(a); }
@@ -886,7 +894,7 @@ class Builder {
     all.insert(all.end(), rt_objects.begin(), rt_objects.end());
     all.insert(all.end(), z80_objects_.begin(), z80_objects_.end());
     all.insert(all.end(), viewer_objects.begin(), viewer_objects.end());
-    if (run_process(link_command(all, viewer, !host, mod_.ok && mod_.luau), o_.output / "link-viewer.log", {}, 600) != 0) return Failure{"viewer", "linking the viewer failed: " + read_text(o_.output / "link-viewer.log", 2048)};
+    if (run_process(link_command(all, viewer, !host, mod_.ok && mod_.cxx), o_.output / "link-viewer.log", {}, 600) != 0) return Failure{"viewer", "linking the viewer failed: " + read_text(o_.output / "link-viewer.log", 2048)};
     return std::nullopt;
   }
 
@@ -1385,6 +1393,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     else if (key == "--keep-passes" && (value == "0" || value == "1")) o.keep_passes = value == "1";   // SEG-111: diagnostics/tests
     else if (key == "--file-first-max-bytes") o.file_first_max_bytes = value;
     else if (key == "--file-first-max-offsets") o.file_first_max_offsets = value;
+    else if (key == "--file-first-witness" || key == "--file-first-bind") o.file_first_files.emplace_back(std::string(key), value);
     else if (key == "--aot-scope" && value == "all-images") o.aot_all_images = true;   // historical M1 scope, evidence only
     else {
       std::cerr << "usage:\n" << segarecomp_sega_cd_usage;
@@ -1392,7 +1401,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     }
   }
   if (!have_cue || !have_bios || !have_output || !have_runtime || o.cc.empty() || o.budget == 0 || (argc - 3) % 2 != 0 ||
-      ((o.aot_model_given || o.aot_all_images) && o.aot_policy != "optimized") || (!o.file_first.empty() && o.aot_policy == "optimized") ||
+      ((o.aot_model_given || o.aot_all_images) && o.aot_policy != "optimized") || (!o.file_first.empty() && o.aot_policy == "optimized") || (!o.file_first_files.empty() && o.file_first.empty()) ||
       o.mod_package.empty() != o.mod_identity.empty() || (!o.mod_package.empty() && o.variant_identity.empty())) {   // a mod program is always a bound variant
     std::cerr << "usage:\n" << segarecomp_sega_cd_usage;
     return 2;

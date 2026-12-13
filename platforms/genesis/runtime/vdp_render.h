@@ -1252,6 +1252,10 @@ int genesis_vdp_produce_frame_aux(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
                                   GenesisFrameArtifact *frame_out, GenesisVdpFrameAux *aux_out);
 int genesis_vdp_produce_frame_raster_aux(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
                                          GenesisFrameArtifact *frame_out, GenesisVdpFrameAux *aux_out);
+/* SEG-148-T015 (ADR 0360): the auxiliary render of the picture the running production presents: genesis_vdp_produce_frame_raster_aux, except that the sprite-table entries suppressed for this frame are not
+ * drawn (they still use their place in the line limits). For a `vsprite_compose` callback only; with nothing suppressed it is exactly that function. */
+int genesis_vdp_produce_frame_raster_presented_aux(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
+                                                   GenesisFrameArtifact *frame_out, GenesisVdpFrameAux *aux_out);
 
 /*
  * Decodes a whole sprite-shaped pattern block (`width_cells` x `height_cells`, flips, 4 bpp column-major cell order, palette line, interlace-2 cell height) to RGBA8,

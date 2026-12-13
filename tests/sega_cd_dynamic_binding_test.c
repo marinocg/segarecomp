@@ -435,6 +435,35 @@ int main(void) {
     }
   }
 
+  /* ---- SEG-148-T015 (ADR 0361): an image that carries a declared main-CPU patch ---- */
+  images[0].main_base = 0xFF2000U;
+  reset_machine();
+  deliver_image(0);
+  put(SCD_SUB, 0x10000U, img[0], 3000U);
+  check(dispatch(SCD_SUB, 0x10040U) != 0 && calls == 0U && stop_class() == SCD_STOP_ENTRY_NOT_COMPILED && machine->dyn.refused[SCD_DYN_REFUSE_PATCH_BINDING] == 1U && active_bindings(SCD_SUB) == 0U,
+        "a patched image is never bound by the sub processor: typed refusal, nothing runs");
+  put(SCD_MAIN, 0xFF4000U, img[0], 3000U);
+  check(dispatch(SCD_MAIN, 0xFF4100U) != 0 && calls == 0U && machine->dyn.refused[SCD_DYN_REFUSE_PATCH_BINDING] == 2U && active_bindings(SCD_MAIN) == 0U,
+        "nor by the main processor at another address than the declared one");
+  put(SCD_MAIN, 0xFF2000U, img[0], 3000U);
+  check(dispatch(SCD_MAIN, 0xFF2100U) == 0 && calls == 1U && binding_at(SCD_MAIN, 0xFF2100U) != NULL && binding_at(SCD_MAIN, 0xFF2100U)->base == 0xFF2000U, "the main processor at the declared base runs it");
+  /* another module at the same address (an overlay) binds as usual on either processor; the patched one is bound again when its bytes come back */
+  reset_machine();
+  deliver_image(0);
+  deliver_image(1);
+  put(SCD_MAIN, 0xFF2000U, img[1], 2048U);
+  check(dispatch(SCD_MAIN, 0xFF2100U) == 0 && binding_at(SCD_MAIN, 0xFF2100U)->image == 1U, "another module at the declared address is not restricted");
+  put(SCD_SUB, 0x10000U, img[1], 2048U);
+  check(dispatch(SCD_SUB, 0x10040U) == 0 && binding_at(SCD_SUB, 0x10040U)->image == 1U, "nor on the sub processor");
+  put(SCD_MAIN, 0xFF2000U, img[0], 3000U);
+  scd_dynamic_note_write(machine, SCD_MEMORY_WORK, 0x2000U, 3000U);
+  check(dispatch(SCD_MAIN, 0xFF2100U) == 0 && binding_at(SCD_MAIN, 0xFF2100U)->image == 0U, "the patched module loaded over it binds there again");
+  /* what a restored state may hold is what the search may install */
+  check(scd_dynamic_binding_permitted(&images[0], SCD_MAIN, 0xFF2000U) && !scd_dynamic_binding_permitted(&images[0], SCD_SUB, 0xFF2000U) && !scd_dynamic_binding_permitted(&images[0], SCD_MAIN, 0xFF4000U) &&
+            scd_dynamic_binding_permitted(&images[1], SCD_SUB, 0x10000U),
+        "the restriction a saved binding is judged by: the declared processor and base only");
+  images[0].main_base = 0U;
+
   scd_machine_release(machine);
   scd_disc_close(&disc);
   free(machine);

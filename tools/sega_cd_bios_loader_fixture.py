@@ -41,6 +41,13 @@ Cases (each builds its own image and disc):
   sound_banks  SEG-145-T007 (ADR 0330): sound DATA on the disc. The sub loads an RF5C164 sample bank (block 60), a Z80 sound table (block 61) and a SUB module (block 50, which it runs); it
                writes the bank into PCM wave RAM through the chip's bank window and plays it on channel 0. The main processor then copies the table from Word RAM into Z80 RAM, loads a
                project-authored Z80 driver (from the BIOS image) that sends every table byte to the PSG and stores the table's sum, and reports that sum
+  mod_widescreen_hud  SEG-148-T015: `mod_widescreen` with one game sprite in the picture (the HUD a presentation replaces)
+  mod_widescreen  SEG-148-T015: a per-frame scene with KNOWN plane content, the target of the widescreen presentation tests: the main module (run from Word RAM like `mod_game`) sets the VDP to
+               H40 (plane A $C000, plane B $E000, sprites $F000, horizontal scroll $FC00, 64 x 32 planes), writes CRAM colours 2 ($0246) and 3 ($0A42) and patterns 2 and 3 (every pixel colour 2,
+               resp. 3), leaves every name-table word 0 (the picture is the backdrop, CRAM 0) and counts GAME_LENGTH frames in GAME_FRAMES
+  main_file    SEG-148-T015: `main_patch` with an ISO9660 volume naming the main module "STAGE.BIN;1" (the file-first disc-patching target)
+  main_bigfile SEG-148-T015: `main_patch` on a longer data track whose ISO9660 volume names "STAGE.BIN;1" from the main module over 576 KiB: larger than any file-first image
+  main_twin    SEG-148-T015: `main_file` with a second, earlier file "COPY.BIN;1" holding the same bytes as "STAGE.BIN;1" (file-first compiles one image for both)
   main_decoded SEG-148-T003: the main processor's module XOR-decodes 64 of its own loaded bytes into main Work RAM and runs them there (a main-side produced image: no disc bytes)
 
 usage: sega_cd_bios_loader_fixture.py build --case NAME --out DIR   ->   DIR/bios.bin, DIR/disc/{disc.cue,track01.bin}, DIR/expected.json
@@ -68,11 +75,15 @@ SUB_SSP = 0x2000
 SUB_ENTRY = 0x0100
 WORD_RAM_SUB = 0x080000
 TRACK1_SECTORS = 160
+BIG_FILE_BYTES = 0x90000       # case `main_bigfile`: one file larger than the 512 KiB an image may have
+BIG_FILE_SECTORS = 336
+TWIN_LBA = 30                  # case `main_twin`: where the identical copy lies
 FIRST_MODULE_LBA = 40
 BLOB_AT = 0x1000
 CASES = ("direct", "siblings", "duplicates", "overlay", "late_flip", "generated", "transformed", "undelivered",
          "relocated", "relocated_short", "relocated_patched", "relocated_duplicate",
-         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks")
+         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks", "mod_widescreen", "mod_widescreen_hud", "main_file",
+         "main_bigfile", "main_twin")
 IP_ROM = 0x3800              # SEG-112: the IP's copy in the fixture BIOS ROM (the real BIOS reads it from the disc's system area)
 IP_FRAG_AT = 0x100           # the fragment's offset inside the IP image
 PRODUCED_LEN = 64
@@ -211,6 +222,51 @@ def game_module():
     m.rts()
     code = m.assemble()
     rng = random.Random(57)
+    return bytes(code + bytes(rng.randrange(1, 256) for _ in range(4096 - len(code))))
+
+
+# SEG-148-T015: the scene of the widescreen presentation tests (`mod_widescreen`). Only the VDP state below is known to the tests; every value is invented.
+VDP_DATA_PORT = 0xC00000
+WIDESCREEN_REGISTERS = (0x8004, 0x8144, 0x8230, 0x8407, 0x8578, 0x8700, 0x8B00, 0x8C81, 0x8D3F, 0x8F02, 0x9001)
+WIDESCREEN_CRAM = {2: 0x0246, 3: 0x0A42}
+
+
+WIDESCREEN_HUD_SPRITE = (100, 100)     # case `mod_widescreen_hud`: picture position of the game's one 8 x 8 "HUD" sprite (pattern 2), sprite-table entry 0
+
+
+def widescreen_module(hud=False):
+    m = F.Asm(WORD_RAM_MAIN)
+    for word in WIDESCREEN_REGISTERS:
+        m.move("w", F.imm(word), F.absl(VDP_CTRL_PORT))
+    m.move("w", F.imm(0xC004), F.absl(VDP_CTRL_PORT))               # CRAM write, address 4 (colour 2)
+    m.move("w", F.imm(0x0000), F.absl(VDP_CTRL_PORT))
+    m.move("w", F.imm(WIDESCREEN_CRAM[2]), F.absl(VDP_DATA_PORT))
+    m.move("w", F.imm(WIDESCREEN_CRAM[3]), F.absl(VDP_DATA_PORT))
+    m.move("w", F.imm(0x4040), F.absl(VDP_CTRL_PORT))               # VRAM write, address $0040 (pattern 2, then pattern 3)
+    m.move("w", F.imm(0x0000), F.absl(VDP_CTRL_PORT))
+    for word in (0x2222,) * 16 + (0x3333,) * 16:
+        m.move("w", F.imm(word), F.absl(VDP_DATA_PORT))
+    if hud:   # the sprite table of register #5 ($F000): y, size/link, attribute (priority, pattern 2), x
+        m.move("w", F.imm(0x7000), F.absl(VDP_CTRL_PORT))           # VRAM write, address $F000
+        m.move("w", F.imm(0x0003), F.absl(VDP_CTRL_PORT))
+        for word in (128 + WIDESCREEN_HUD_SPRITE[1], 0x0000, 0x8002, 128 + WIDESCREEN_HUD_SPRITE[0]):
+            m.move("w", F.imm(word), F.absl(VDP_DATA_PORT))
+    m.clr("w", F.absl(GAME_FRAMES))
+    m.move("w", F.imm(GAME_LENGTH - 1), F.d(6))
+    m.label("frame")
+    m.label("blank_over")
+    m.move("w", F.absl(VDP_CTRL_PORT), F.d(0))
+    m.btst(3, F.d(0))
+    m.bcc("ne", "blank_over")
+    m.label("blank")
+    m.move("w", F.absl(VDP_CTRL_PORT), F.d(0))
+    m.btst(3, F.d(0))
+    m.bcc("eq", "blank")
+    m.quick("add", "w", 1, F.absl(GAME_FRAMES))
+    m.dbra(6, "frame")
+    m.rts()
+    code = m.assemble()
+    rng = random.Random(59)
     return bytes(code + bytes(rng.randrange(1, 256) for _ in range(4096 - len(code))))
 
 
@@ -721,7 +777,7 @@ def plan(case):
         truth["static_fragment"] = fragment.hex()
         truth["markers"] = [0, 0, 0]
         truth["main_marker"] = 0xA001
-    elif case == "main_patch":
+    elif case in ("main_patch", "main_file", "main_bigfile", "main_twin"):
         module = main_patch_module()
         sub_module = module_bytes(base + 0x2000, MARK, 0xA001, 24, 2048, 54)
         data = bytes([PATCH_DATA_WORD >> 8, PATCH_DATA_WORD & 0xFF]) + bytes(random.Random(55).randrange(256) for _ in range(2046))
@@ -738,6 +794,14 @@ def plan(case):
                           "sub_offset": PATCH_SUB_LBA * 2048, "sub_base": base + 0x2000, "data_offset": PATCH_DATA_LBA * 2048, "data_word": PATCH_DATA_WORD, "main_mark": MAIN_MARK}
         truth["markers"] = [0xA001, 0, 0]
         truth["main_marker"] = 0xA001
+        if case == "main_file":   # SEG-148-T015: the same program on a disc with an ISO9660 volume naming the main module
+            blocks.update(iso_sectors({"STAGE.BIN;1": (L, len(module))}))
+        elif case == "main_twin":
+            put(TWIN_LBA, module)
+            blocks.update(iso_sectors({"COPY.BIN;1": (TWIN_LBA, len(module)), "STAGE.BIN;1": (L, len(module))}))
+        elif case == "main_bigfile":
+            truth["track1_sectors"] = BIG_FILE_SECTORS
+            blocks.update(iso_sectors({"STAGE.BIN;1": (L, BIG_FILE_BYTES)}, BIG_FILE_SECTORS))
     elif case == "mod_game":
         data = bytes([GAME_STEP_VALUE >> 8, GAME_STEP_VALUE & 0xFF]) + bytes(random.Random(58).randrange(256) for _ in range(2046))
         put(L, game_module())
@@ -747,6 +811,13 @@ def plan(case):
         truth["extents"] = [{"processor": "main", "offset": L * 2048, "base": WORD_RAM_MAIN, "length": 4096}]
         truth["game"] = {"step_offset": PATCH_DATA_LBA * 2048, "step": GAME_STEP_VALUE, "length": GAME_LENGTH, "frames_cell": GAME_FRAMES & 0xFFFF, "position_cell": GAME_POSITION & 0xFFFF,
                          "speed_cell": GAME_SPEED & 0xFFFF, "seen_cell": GAME_SEEN & 0xFFFF, "step_cell": GAME_STEP & 0xFFFF, "score_cell": GAME_SCORE & 0xFFFF}
+        truth["markers"] = [0, 0, 0]
+        truth["main_marker"] = 0xA001
+    elif case in ("mod_widescreen", "mod_widescreen_hud"):
+        put(L, widescreen_module(hud=case == "mod_widescreen_hud"))
+        sub.load(L, 2, 0)
+        truth["extents"] = [{"processor": "main", "offset": L * 2048, "base": WORD_RAM_MAIN, "length": 4096}]
+        truth["widescreen"] = {"hud_sprite": list(WIDESCREEN_HUD_SPRITE), "cram": {str(k): v for k, v in WIDESCREEN_CRAM.items()}, "width": 320, "height": 224, "frames_cell": GAME_FRAMES & 0xFFFF, "length": GAME_LENGTH}
         truth["markers"] = [0, 0, 0]
         truth["main_marker"] = 0xA001
     elif case == "mod_audio":
@@ -799,11 +870,35 @@ def plan(case):
     return sub, blocks, truth
 
 
-def build_disc(out, blocks, ip=bytes(64)):
+def iso_sectors(files, sectors=TRACK1_SECTORS):
+    """A minimal ISO9660 volume (PVD 16, terminator 17, a flat root 18) naming `files` ({identifier: (lba, size)}). The program never reads it; the file-first build does (case `main_file`)."""
+    pvd = bytearray(2048)
+    pvd[0], pvd[1:6], pvd[6] = 1, b"CD001", 1
+    pvd[8:40] = b"SEGARECOMP".ljust(32)
+    pvd[40:72] = b"SEGARECOMP_LOADERFIX".ljust(32)
+    pvd[80:88] = F.iso_both32(sectors)
+    pvd[120:124] = F.iso_both16(1)
+    pvd[124:128] = F.iso_both16(1)
+    pvd[128:132] = F.iso_both16(2048)
+    pvd[156:190] = F.iso_record(b"\x00", 18, 2048, directory=True)
+    pvd[190:318] = b" " * 128
+    pvd[881] = 1
+    term = bytearray(2048)
+    term[0], term[1:6], term[6] = 255, b"CD001", 1
+    root = bytearray()
+    root += F.iso_record(b"\x00", 18, 2048, directory=True)
+    root += F.iso_record(b"\x01", 18, 2048, directory=True)
+    for name, (lba, size) in files.items():
+        root += F.iso_record(name.encode(), lba, size)
+    assert len(root) <= 2048
+    return {16: bytes(pvd), 17: bytes(term), 18: bytes(root.ljust(2048, b"\x00"))}
+
+
+def build_disc(out, blocks, ip=bytes(64), sectors=TRACK1_SECTORS):
     area, _ = F.system_area(ip, bytes(64), "LOADERFIX")
     users = []
     rng = random.Random(0x7003)
-    for lba in range(TRACK1_SECTORS):
+    for lba in range(sectors):
         if lba < 16:
             users.append(area[lba * 2048:(lba + 1) * 2048])
         elif lba in blocks:
@@ -829,7 +924,7 @@ def build(case, out):
     for v in range(2, 64):
         struct.pack_into(">I", rom, 4 * v, FAULT)
     rom[0x100:0x120] = b"SEGA BIOS-IMAGE LOADER FIXTURE  "
-    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game", "mod_audio"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
+    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_file", "main_bigfile", "main_twin", "main_patch", "main_decoded", "mod_game", "mod_audio", "mod_widescreen", "mod_widescreen_hud"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
     rom[MAIN:MAIN + len(main)] = main
     fault = F.Asm(FAULT)
     fault.move("w", F.imm(0xDEAD), F.absl(RESULT + 0xF0))
@@ -845,8 +940,9 @@ def build(case, out):
         assert IP_ROM + len(ip) <= ROM_SIZE and SUB_SRC + sub_len <= IP_ROM
         rom[IP_ROM:IP_ROM + len(ip)] = ip
     (out / "bios.bin").write_bytes(bytes(rom))
-    build_disc(out / "disc", blocks, ip or bytes(64))
-    truth.update({"case": case, "rom_sha256": hashlib.sha256(bytes(rom)).hexdigest(), "sub_length": sub_len, "track1_sectors": TRACK1_SECTORS})
+    sectors = truth.get("track1_sectors", TRACK1_SECTORS)
+    build_disc(out / "disc", blocks, ip or bytes(64), sectors)
+    truth.update({"case": case, "rom_sha256": hashlib.sha256(bytes(rom)).hexdigest(), "sub_length": sub_len, "track1_sectors": sectors})
     (out / "expected.json").write_text(json.dumps(truth, indent=1, sort_keys=True) + "\n")
     return truth
 

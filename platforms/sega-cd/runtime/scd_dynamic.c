@@ -256,10 +256,14 @@ typedef struct ScdDynamicCandidate {
   uint32_t image, base, run_lo, run_hi;
 } ScdDynamicCandidate;
 
+int scd_dynamic_binding_permitted(const ScdDynamicImage *image, uint32_t cpu, uint32_t base) {
+  return image->main_base == 0U || (cpu == SCD_MAIN && base == image->main_base);
+}
+
 /* One anchor position: search the delivered candidate images for the exact copy of the 32 live bytes at `anchor_at`, extend it, and keep the longest run that
  * contains `pc`. Returns 0 (*out filled), or a SCD_DYN_REFUSE_* class; *short_run is set when a run existed but was shorter than the minimum. */
 static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, uint32_t anchor_at, ScdDynamicCandidate *out, uint32_t *ambiguous_image, int *short_run,
-                                      int *any_delivered) {
+                                      int *any_delivered, int *restricted) {
   const ScdDynamicProgram *p = scd_dyn_program(m);
   uint8_t anchor[SCD_DYN_ANCHOR_BYTES];
   uint32_t i, img_index, occurrences = 0U, best_len = 0U, ties = 0U, tied_images[8], rlo, rhi;
@@ -317,6 +321,10 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
       }
       run = hi_i - lo_i;
       if (pc_off < lo_i || pc_off >= hi_i) continue; /* the run must contain PC's source offset (an anchor before PC may stop short of it) */
+      if (!scd_dynamic_binding_permitted(img, cpu, pc - pc_off)) {   /* ADR 0361: a patched file runs only where its patch was declared */
+        if (run >= SCD_DYN_MIN_RUN) *restricted = 1;
+        continue;
+      }
       if (run > best_len) {
         best_len = run;
         ties = 1U;
@@ -352,7 +360,7 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
  * the 32 and the 64 bytes before it (a run that contains the PC identifies the image just as well). Returns 0 (*out filled) or a SCD_DYN_REFUSE_* class. */
 static uint32_t scd_dyn_search(ScdMachine *m, uint32_t cpu, uint32_t pc, ScdDynamicCandidate *out, uint32_t *ambiguous_image) {
   static const uint32_t back[3] = {0U, SCD_DYN_ANCHOR_BYTES, 2U * SCD_DYN_ANCHOR_BYTES};
-  int short_run = 0, any_delivered = 0;
+  int short_run = 0, any_delivered = 0, restricted = 0;
   uint32_t k;
   if ((pc & 1U) != 0U || scd_code_byte(m, cpu, pc) == NULL) return SCD_DYN_REFUSE_NOT_EXECUTABLE;
   if (m->delivered_overflow) return SCD_DYN_REFUSE_LEDGER_OVERFLOW;
@@ -371,11 +379,12 @@ static uint32_t scd_dyn_search(ScdMachine *m, uint32_t cpu, uint32_t pc, ScdDyna
       }
       if (!ok) continue;
     }
-    reason = scd_dyn_search_anchor(m, cpu, pc, anchor_at, out, ambiguous_image, &short_run, &any_delivered);
+    reason = scd_dyn_search_anchor(m, cpu, pc, anchor_at, out, ambiguous_image, &short_run, &any_delivered, &restricted);
     if (reason == SCD_DYN_REFUSE_NONE || reason == SCD_DYN_REFUSE_DISC_UNREADABLE) return reason;
     if (reason == SCD_DYN_REFUSE_AMBIGUOUS && k == 0U) return reason;   /* an anchor before the PC that is too common to identify anything is just not used */
   }
   if (!any_delivered) return SCD_DYN_REFUSE_NO_DELIVERY;
+  if (restricted) return SCD_DYN_REFUSE_PATCH_BINDING;
   return short_run ? SCD_DYN_REFUSE_TOO_SHORT : SCD_DYN_REFUSE_NO_SOURCE;
 }
 
@@ -569,7 +578,7 @@ static uint32_t scd_dyn_popcount(const uint8_t *bits, uint32_t bytes) {
 
 void scd_dynamic_report(const ScdMachine *m, FILE *out) {
   static const char *const names[SCD_DYN_REFUSE_COUNT] = {"none", "not_executable", "ledger_overflow", "no_delivery", "no_source", "too_short",
-                                                          "ambiguous", "body_not_compiled", "disc_unreadable", "instruction_differs"};
+                                                          "ambiguous", "body_not_compiled", "disc_unreadable", "instruction_differs", "patch_binding"};
   const ScdDynamicProgram *p = scd_dyn_program(m);
   const ScdDynamicState *d = &m->dyn;
   uint32_t cpu, k, i, first;

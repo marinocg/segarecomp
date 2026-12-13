@@ -147,8 +147,11 @@ ScdModBuild prepare_scd_mod(const ScdModOptions &o) {
   if (!write_file(dir / "scd_mod_artifact.c", artifact.data(), artifact.size())) return fail("E_ARTIFACT_WRITE", "the mod artifact cannot be written");
 
   const fs::path &rt = o.runtime_dir;
-  const fs::path mod_dir = rt / "platforms/sega-cd/mod", sdk = rt / "platforms/sega-cd/sdk", core_sdk = rt / "platforms/sdk";
-  b.c_flags = {"-DSEGARECOMP_SCD_MOD=1", "-I" + mod_dir.string(), "-I" + (rt / "platforms/sega-cd/viewer").string(), "-I" + sdk.string(), "-I" + core_sdk.string(), "-I" + (rt / "libs/viewer/include").string()};
+  const fs::path mod_dir = rt / "platforms/sega-cd/mod", sdk = rt / "platforms/sega-cd/sdk", core_sdk = rt / "platforms/sdk", genesis_sdk = rt / "platforms/genesis/sdk";
+  // SEG-148-T015: a mod granted a presentation capability draws through the shared Genesis VDP presentation adapter (scd_mod_render.cpp); every other mod program links none of it.
+  const bool draws = granted("overlay.rgba") || granted("scenery.words") || granted("frame.vdp");
+  b.c_flags = {"-DSEGARECOMP_SCD_MOD=1", "-I" + mod_dir.string(), "-I" + (rt / "platforms/sega-cd/viewer").string(), "-I" + sdk.string(), "-I" + core_sdk.string(), "-I" + genesis_sdk.string(), "-I" + (rt / "libs/viewer/include").string()};
+  if (draws) b.c_flags.push_back("-DSEGARECOMP_SCD_MOD_RENDER=1");
   b.c_sources = {mod_dir / "scd_mod_scheduler.c", mod_dir / "scd_mod_host.c"};
   b.codec_sources = {rt / "platforms/sega-cd/viewer/scd_snapshot.c", rt / "platforms/genesis/runtime/genesis_snapshot.c"};
 
@@ -166,11 +169,29 @@ ScdModBuild prepare_scd_mod(const ScdModOptions &o) {
     for (const std::string_view flag : mod::kNativeCompileFlags)
       if (flag != "-c") isolated.emplace_back(flag);
     isolated.insert(isolated.end(), {"-O" + o.optimize, "-DSEGA_MOD_TARGET_PLATFORM=3", "-DSEGA_MOD_TARGET_ABI_MAJOR=2U", "-DSEGA_MOD_TARGET_ABI_MINOR=" + std::to_string(package.manifest.abi_minor) + "U", "-I", sdk.string(),
-                                     "-I", core_sdk.string(), "-I", (dir / "src").string()});
+                                     "-I", core_sdk.string(), "-I", genesis_sdk.string(), "-I", (dir / "src").string()});   // SEG-148-T015: the Sega CD header includes the shared Genesis VDP types
     for (const auto &[path, digest] : b.staged)
       if (path.extension() == ".c") b.units.push_back({path, isolated, digest});
+    if (draws) {   // the adapter (C++20), the overlay rules and rasterizer it shares with every Genesis mod program (luau_api.cpp, no VM), the font they draw with and the virtual-sprite compositor of the headless target
+      b.cxx = true;
+      const fs::path luau = rt / "third_party" / "luau", lhost = rt / "libs" / "luau_host" / "src", media = rt / "libs" / "media";
+      std::vector<std::string> flags{o.cxx};
+      flags.insert(flags.end(), o.cxx_args.begin(), o.cxx_args.end());
+      flags.insert(flags.end(), {"-std=c++20", "-fexceptions", "-frtti", "-w", "-O" + o.optimize, "-DSEGARECOMP_LUAU_CODEGEN=0", "-DSEGARECOMP_LUAU_PIN=\"" + std::string(luau::compiler_pin()) + "\"",
+                                 "-I", (luau / "Common" / "include").string(), "-I", (luau / "Ast" / "include").string(), "-I", (luau / "Bytecode" / "include").string(), "-I", (luau / "Compiler" / "include").string(),
+                                 "-I", (luau / "VM" / "include").string(), "-I", (rt / "libs" / "luau_host" / "include").string(), "-I", lhost.string(), "-I", (media / "include").string(),
+                                 "-I", (rt / "libs" / "core" / "include").string(), "-I", (rt / "libs" / "viewer" / "include").string(), "-I", sdk.string(), "-I", core_sdk.string(), "-I", genesis_sdk.string(),
+                                 "-I", mod_dir.string(), "-I", (rt / "platforms" / "sega-cd" / "runtime").string(), "-I", (rt / "platforms" / "genesis" / "runtime").string(),
+                                 "-I", (rt / "platforms" / "genesis" / "viewer").string(), "-I", (rt / "libs" / "codegen" / "c11" / "include").string()});
+      b.units.push_back({mod_dir / "scd_mod_render.cpp", flags, {}});
+      for (const char *name : {"luau_api.cpp"}) b.units.push_back({lhost / name, flags, {}});
+      b.units.push_back({media / "src" / "sha256.cpp", flags, {}});
+      for (const char *name : {"sv_font.c", "sv_font_data.c"}) b.units.push_back({rt / "libs" / "viewer" / "src" / name, c_command({"-I" + (rt / "libs/viewer/include").string(), "-I" + (rt / "libs/viewer/src").string()}), {}, true});
+      b.units.push_back({rt / "platforms" / "genesis" / "runtime" / "virtual_sprite.c", c_command({"-I" + (rt / "platforms/genesis/runtime").string(), "-I" + genesis_sdk.string(), "-I" + (rt / "libs/codegen/c11/include").string()}), {}, true});
+    }
   } else {   // the Luau VM, its host API, the phase adapter and the Sega CD provider: C++20 with exceptions
     b.luau = true;
+    b.cxx = true;
     const fs::path luau = rt / "third_party" / "luau", lhost = rt / "libs" / "luau_host" / "src", media = rt / "libs" / "media";
     std::vector<std::string> flags{o.cxx};
     flags.insert(flags.end(), o.cxx_args.begin(), o.cxx_args.end());

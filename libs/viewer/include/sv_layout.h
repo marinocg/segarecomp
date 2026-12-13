@@ -106,6 +106,14 @@ typedef struct SvExtendedSurface {
   /* ADR 0353: the top `top_rows` rows were recomposed by the producer for the placed picture (a window-plane HUD kept at the centre, the scenery at the placement): whenever the whole surface is shown, the
    * presenter draws those rows from the surface across its full width instead of the native picture and the side treatment. 0 = none (zero-initialised); 0 <= top_rows, top_rows + hud_rows <= height. */
   int top_rows;
+  /* SEG-148-T015 (ADR 0360): the picture to present INSTEAD of the native one (RGB24, w * h * 3, tightly packed): the same frame without the game sprites whose replacement this surface's overlay, layers or
+   * composed virtual sprites draw. Shown (also in Original) only while ALL of that replacement is visible: opaque overlay pixels inside the visible columns, every layer placed, virtual sprites credited and no side-column
+   * pixel in a view that replaces, narrows or bands that side; otherwise, and for a stale or out-of-range surface, the native picture, sprites included, and NONE of the overlay, layers or virtual
+   * sprites. NULL (zero-initialised) = the native picture. */
+  const uint8_t *native_picture;
+  /* SEG-148-T015 (ADR 0360): only with `native_picture`: the surface rgb24 without this frame's virtual sprites (same size, pitch and geometry), shown in its place while the replacement is withdrawn, so
+   * that no part of it stays in a side column. NULL = rgb24 carries no virtual sprites. */
+  const uint8_t *unreplaced_rgb24;
 } SvExtendedSurface;
 typedef enum SvActorStage {
   SV_ACT_NONE = 0,       /* no virtual-sprite contribution */

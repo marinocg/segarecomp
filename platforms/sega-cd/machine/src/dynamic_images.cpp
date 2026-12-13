@@ -88,7 +88,9 @@ std::string dynamic_images_identity(const std::vector<DynamicImageSpec> &images,
   id << "dynamic.v1 " << policy << "\n";
   for (const auto &image : images) {
     const std::string mask = image.candidate.empty() ? std::string("all") : sha256_hex(image.candidate);
-    id << image.track_offset << " " << sha256_hex(image.bytes) << " " << mask << "\n";
+    id << image.track_offset << " " << sha256_hex(image.bytes) << " " << mask;
+    if (image.main_base != 0U) id << " main_base=" << image.main_base;   // absent for every unrestricted image: their identity is unchanged
+    id << "\n";
   }
   const std::string text = id.str();
   return sha256_hex(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(text.data()), text.size()));
@@ -275,9 +277,9 @@ DynamicEmission emit_dynamic_images(const DiscImage &disc, const std::vector<Dyn
   decl << "};\nstatic const ScdDynamicImage scd_dyn_images[] = {\n";
   for (const std::size_t i : shipped) {
     const auto &st = stats[i];
-    decl << "  {" << st.id << "U, " << track.first_lba + st.track_offset / kDiscUserBytes << "U, " << st.length << "U, \"" << st.sha256 << "\", scd_dyn_map" << st.id << "},\n";
+    decl << "  {" << st.id << "U, " << track.first_lba + st.track_offset / kDiscUserBytes << "U, " << st.length << "U, \"" << st.sha256 << "\", scd_dyn_map" << st.id << ", " << images[i].main_base << "U},\n";
   }
-  if (shipped.empty()) decl << "  {0U, 0U, 0U, \"\", NULL}\n";
+  if (shipped.empty()) decl << "  {0U, 0U, 0U, \"\", NULL, 0U}\n";
   std::uint64_t shipped_bytes = 0;
   for (const std::size_t i : shipped) shipped_bytes += stats[i].length;
   decl << "};\nstatic const ScdDynamicProgram scd_dynamic_program = {scd_dyn_images, " << shipped.size() << "U, scd_dyn_slice_table, " << kDynamicBodySliceSize << "U, "

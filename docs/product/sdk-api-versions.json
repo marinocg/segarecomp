@@ -37,6 +37,9 @@
      "path": "platforms/genesis/sdk/segarecomp_mod_genesis.h"
     },
     {
+     "path": "platforms/genesis/sdk/segarecomp_mod_genesis_vdp.h"
+    },
+    {
      "path": "platforms/genesis/sdk/segarecomp_genesis_vsprite.h"
     },
     {
@@ -81,6 +84,34 @@
      "sha256": "7c4e0c55a7e2d0f2c53ffb3338156e58e217f22a24599e0bed81397becfc2538",
      "change": "clarification",
      "note": "Comment only: the Master System authored widescreen hook documents that a declined or rejected frame shows the native picture (the fallback contract of ADR 0356). No declaration changed; nothing to do for a package."
+    },
+    {
+     "revision": 6,
+     "tier": "stable-additive",
+     "sha256": "b48fd5dc3c21dcbf6b35cfdc808a898c112a0f3a555a7ea3243d04ca28ae058d",
+     "change": "additive",
+     "note": "SEG-148-T015 (ADR 0358, shared unreleased ABI 2 minor 7): SegaCdFeatures gains render, frame and vdp (the Genesis VDP render API, exact-frame view and VDP helpers; placeholders for abi.minor < 7). The Genesis render API, frame view and helper types moved unchanged into the new shared header segarecomp_mod_genesis_vdp.h, included by segarecomp_mod_genesis.h and segarecomp_mod_scd.h (a Sega CD provider is compiled with platforms/genesis/sdk on its include path). SegaGenesisRenderApi appends view_bound (opt-in atomic staging); SEGA_MOD_CAP_FRAME_WORD_RAM = 18 (Sega CD render reads of declared main Word RAM ranges from a frame-coherent copy); a journaled Sega CD frame view carries SEGA_GEN_FRAME_VRAM_FRAME_START. Append-only; nothing for an existing provider to do."
+    },
+    {
+     "revision": 7,
+     "tier": "stable-additive",
+     "sha256": "990e33f2b00b48b8c717e59463c1b38fc9f878b04ce93c897d80e9f7dabd15f0",
+     "change": "additive",
+     "note": "SEG-148-T015 (ADR 0360, shared unreleased ABI 2 minor 7): SegaGenesisRenderApi appends suppress_sprites (presentation-only suppression of named game sprite-table entries, atomic with the HUD of the same callback) on the Genesis and Sega CD tables; SEGA_GEN_SUPPRESS_SPRITES_MAX. Append-only; nothing for an existing provider to do."
+    },
+    {
+     "revision": 8,
+     "tier": "stable-additive",
+     "sha256": "ed8ee92873fec89c906098050f9162a0edaa223da36c639382ddd8d35b161816",
+     "change": "clarification",
+     "note": "SEG-148-T015: suppress_sprites comment states that the window shows the game's own picture, sprites included, whenever it cannot show the whole replacement (ADR 0360); no declaration or layout changed"
+    },
+    {
+     "revision": 9,
+     "tier": "stable-additive",
+     "sha256": "152189624a370261d639fcdac2b5056a95db7da86e16296621718d8d9b4eb056",
+     "change": "clarification",
+     "note": "SEG-148-T015: suppress_sprites comment states that the named entries and the callback's overlay, layers and virtual sprites are one group (all delivered or none) and that a virtual sprite in a column a view does not have is clipped uncounted (ADR 0360); no declaration or layout changed"
     }
    ]
   },
@@ -167,6 +198,13 @@
      "sha256": "3c4b4e0d98b25a3be21c69dc9acb63a052500c48c14c0c553864d5a6d56b8599",
      "change": "additive",
      "note": "Merge of SEG-153-T085 (output.rumble) and SEG-147-T013 (memory.read.z80.rom): the shared unreleased minor 7 table holds both entries"
+    },
+    {
+     "revision": 5,
+     "tier": "beta",
+     "sha256": "d8c7d0d4fd50d429e13b66ad12682a05caafc89e0fb00f133e57e0e260cc4044",
+     "change": "additive",
+     "note": "SEG-148-T015 (ADR 0358): overlay.rgba, scenery.words and frame.vdp become experimental on the Sega CD for native ABI 2 providers (frame.vdp stays required-only); frame.word_ram (id 18), Sega CD experimental, native providers only: render-phase reads of the declared main.word_ram ranges from a copy taken at the vertical-blank onset. Luau Sega CD packages cannot declare them."
     }
    ]
   },

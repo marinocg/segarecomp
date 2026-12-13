@@ -158,6 +158,8 @@ platforms = {"genesis": ("genesis", "segarecomp_mod_genesis.h", "SegaGenesisFeat
              "sega-cd": ("sega-cd", "segarecomp_mod_scd.h", "SegaCdFeatures", 3, "provider_scd.c")}
 for platform, (directory, header, features, pid, provider) in platforms.items():
     inc = ["-I", f"{PLATFORMS}/sdk", "-I", f"{PLATFORMS}/{directory}/sdk"]
+    if platform == "sega-cd":   # SEG-148-T015: the Sega CD header includes the shared Genesis VDP types (`mod build` adds the same include path)
+        inc += ["-I", f"{PLATFORMS}/genesis/sdk"]
     hc = tmp / f"hdr-{pid}.c"
     hc.write_text(f"#include <{header}>\nint main(void) {{ {features} f; return (int)sizeof f - (int)sizeof f; }}\n")
     r = subprocess.run([CC, *STRICT, "-Wconversion", "-Wshadow", "-DSEGA_MOD_TARGET_PLATFORM=%d" % pid, "-DSEGA_MOD_TARGET_ABI_MAJOR=2U", *inc, "-c", str(hc), "-o", str(tmp / f"hdr-{pid}.o")], capture_output=True, text=True)

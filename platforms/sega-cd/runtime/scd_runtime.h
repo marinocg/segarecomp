@@ -326,6 +326,7 @@ typedef struct ScdDynamicImage {
   uint32_t length;            /* bytes */
   const char *sha256;         /* lowercase hex of the bytes (verified against the disc when the program was built) */
   const uint32_t *body_map;   /* per even source offset: 1-based index into the processor's body table, 0 = no compiled body */
+  uint32_t main_base;         /* SEG-148-T015 (ADR 0361): 0 = any processor, any base. Else the file carries a declared main-CPU code patch: only the main CPU may bind it, only with byte 0 at this address */
 } ScdDynamicImage;
 
 typedef struct ScdDynamicProgram {
@@ -365,6 +366,7 @@ enum {
   SCD_DYN_REFUSE_BODY_NOT_COMPILED,/* bound, but the image has no precompiled body at this source offset */
   SCD_DYN_REFUSE_DISC_UNREADABLE,
   SCD_DYN_REFUSE_INSTRUCTION_DIFFERS, /* bound, but the live bytes of the instruction at the PC are not the image's: the instruction is not the image's */
+  SCD_DYN_REFUSE_PATCH_BINDING,    /* the only image that explains the bytes carries a main-CPU patch and this processor / base is not the declared one (ADR 0361) */
   SCD_DYN_REFUSE_COUNT
 };
 
@@ -685,6 +687,10 @@ typedef struct ScdMachine {
   const struct ScdFrameHooks *frame_hooks; /* the mod phase scheduler's two dispatch boundaries */
   const uint8_t *pad_intercept;           /* two bytes: what the guest reads on ports 1 and 2 instead of the physical pads, while a mod intercepts input */
   const struct ScdModState *mod_state;    /* SEG-148-T007: the codec of the save state's MODSTATE section (scd_mod_state.h) */
+  /* SEG-148-T015: published by the mod layer of a program whose mod draws (platforms/sega-cd/mod/scd_mod_render.h): the compatibility table of the shared Genesis VDP presentation adapter and its
+   * GENESIS_CAP_* grants, for the presentation target the viewer attaches. Host-side only: never serialized, hashed or read by guest semantics. NULL / 0 in every other program. */
+  const struct GenesisNativeCompat *mod_present_compat;
+  unsigned mod_present_caps;
 } ScdMachine;
 
 /* SEG-148-T005 (ADR 0329, docs/architecture/mod-execution-phases.md). Both run between instructions, take zero guest time and never advance the guest clock. */
@@ -755,6 +761,9 @@ void scd_dynamic_note_view_change(ScdMachine *m);
 void scd_dynamic_register(const ScdDynamicProgram *program);
 /* SEG-132: the registered program (NULL when none): immutable build facts a snapshot binds into its identity. */
 const ScdDynamicProgram *scd_dynamic_registered_program(const ScdMachine *m);
+/* ADR 0361: may `cpu` hold a binding of `image` with byte 0 at `base`? An image that carries a declared main-CPU patch only for the main processor at its declared base. Both the search and the restore of a
+ * saved binding ask this. */
+int scd_dynamic_binding_permitted(const ScdDynamicImage *image, uint32_t cpu, uint32_t base);
 void scd_dynamic_attach(ScdMachine *m);
 void scd_dynamic_release(ScdMachine *m);
 void scd_dynamic_report(const ScdMachine *m, FILE *out);
@@ -917,6 +926,17 @@ const struct GenesisFrameArtifact *scd_vdp_present_take(ScdMachine *m, uint64_t 
  * -1 when the machine has no VDP host. */
 struct GenesisFrameExtension;
 int scd_vdp_present_set_extension(ScdMachine *m, struct GenesisFrameExtension *extension);
+/* SEG-148-T015: the attached presentation-only target (NULL = none). */
+struct GenesisFrameExtension *scd_vdp_present_extension(const ScdMachine *m);
+/* SEG-148-T015 (ADR 0358): the active-display VRAM journal of the presented frames, kept only while presenting to a target carrying a mod's compatibility table (GenesisFrameExtension::compat): every VRAM
+ * byte written between the frame's line 0 and its onset, attributed to the scan line of its effect on the Sega CD timeline. The native frame never uses it; the extension and the exact-frame view do.
+ * `scd_vdp_present_journal`: 1 when the frame presented last had a journal (then *bytes = its active-display VRAM byte writes), 0 when it had none (not journaled, overflow, the first frame after a restore).
+ * `scd_vdp_present_frame_start_vram`: the journal's frame-start VRAM (the `vram` a journaled frame hands to its provider). `scd_vdp_present_journal_overflows`: frames whose journal overflowed. */
+int scd_vdp_present_journal(const ScdMachine *m, uint32_t *bytes);
+const uint8_t *scd_vdp_present_frame_start_vram(const ScdMachine *m);
+uint64_t scd_vdp_present_journal_overflows(const ScdMachine *m);
+/* Frames whose journal was declined because an effect's line could not be represented (a transfer of the vertical blank still running at line 0; an effect before the end of an earlier DMA or fill). */
+uint64_t scd_vdp_present_journal_declines(const ScdMachine *m);
 void scd_vdp_present_counts(const ScdMachine *m, uint64_t *rendered, uint64_t *skipped, uint64_t *rejected);
 /* SEG-132 (ADR 0279): the snapshot's view of the main-side Genesis device host (scd_vdp.c owns the type). `scd_vdp_host_access` hands out the live device host (a GenesisRuntime), the
  * frame-in-progress raster samples and the line-0 VRAM copy as raw memory (the snapshot codec stages copies and commits with memcpy: no pointer inside them is ever changed) and copies
@@ -931,7 +951,8 @@ typedef struct ScdVdpHostFields {
   uint8_t dma_armed;
   uint8_t present;
   uint8_t present_ready;
-  uint32_t capture_count;      /* diagnostic frame captures requested (a snapshot refuses a machine that has any) */
+  uint32_t capture_count;      /* diagnostic frame captures requested (a snapshot capture refuses a machine that has any) */
+  uint32_t capture_taken;      /* of those, the captures no longer pending (a restore refuses a machine that has any: they would describe an abandoned timeline) */
 } ScdVdpHostFields;
 int scd_vdp_host_access(ScdMachine *m, void **host, size_t *host_bytes, void **raster, size_t *raster_bytes, void **vram_line0, size_t *line0_bytes, ScdVdpHostFields *fields);
 void scd_vdp_host_set_fields(ScdMachine *m, const ScdVdpHostFields *fields);

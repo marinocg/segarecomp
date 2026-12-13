@@ -1,4 +1,4 @@
-/* segarecomp_mod_scd.h -- ABI 2 Sega CD feature table (docs/architecture/native-sdk-abi-2.md section 3; ADR 0329). EXPERIMENTAL.
+/* segarecomp_mod_scd.h -- ABI 2 Sega CD feature table (docs/architecture/native-sdk-abi-2.md section 3; ADR 0329, ADR 0358). EXPERIMENTAL.
  *
  * Phases reset, frame-begin, input, post-input, frame-end and render run on the main processor's timeline at the vertical-blank onset: both processors are stopped between instructions, strictly before the
  * onset and its input sample, and a callback takes no guest time. Order at an onset: frame-end(N), render(N), frame-begin(N+1), [the input of frame N+1 is applied], input(N+1), post-input(N+1). There are no
@@ -6,13 +6,21 @@
  *
  * Guest memory: `host->read` / `host->write` with a SegaCdSpace, width 1, 2 or 4 BYTES, BIG-ENDIAN, 2 and 4 byte accesses even-aligned, inside a manifest-declared range. The space is always named. Only
  * main work RAM is writable. A space the main processor does not own at that boundary is refused with SEGA_MOD_E_NOT_OWNER (a fault); nothing is ever read through another owner, and a read never
- * synchronises or perturbs a device. In `render` the only read is main work RAM, from the copy taken after frame-end (capability frame.work_ram).
+ * synchronises or perturbs a device. In `render` the reads are copies taken after frame-end, never live memory: main work RAM (capability frame.work_ram) and, with frame.word_ram (minor 7, ADR 0358), the
+ * main Word RAM ranges the manifest declares for reading (`[[memory]] space = "main.word_ram"`, at most 65536 bytes in all; a larger or empty declaration is refused at build and attach). The Word RAM copy
+ * is taken at the same onset and point as the work-RAM copy and holds ONLY the bytes the main processor owned then (2M: owned while main holds Word RAM; 1M: main's bank). A `render` read of a byte that
+ * main did not own at that point, or of a frame without a copy (after a restore, before the next onset), returns SEGA_MOD_E_NOT_OWNER and is NOT a fault there (the provider declines what it cannot
+ * draw); every other violation of that read (capability, range, alignment) is a fault as everywhere. Outside `render` main Word RAM keeps the live, owner-checked rule above.
  *
- * Input: `host->input_get` / `host->input_set`, ports 1 and 2, the eight pad bits SEGA_SCD_BUTTON_*. */
+ * Input: `host->input_get` / `host->input_set`, ports 1 and 2, the eight pad bits SEGA_SCD_BUTTON_*.
+ *
+ * Presentation (minor 7, SEG-148-T015): SegaCdFeatures::render / ::frame / ::vdp, the Genesis VDP types of segarecomp_mod_genesis_vdp.h. */
 #ifndef SEGARECOMP_MOD_SCD_H
 #define SEGARECOMP_MOD_SCD_H
 
 #include <segarecomp_mod.h>
+
+#include "segarecomp_mod_genesis_vdp.h" /* SEG-148-T015: the Sega CD's video is the Genesis VDP: the SAME render API, exact-frame view and VDP helpers as the Genesis table (no Genesis memory space) */
 
 #define SEGA_MOD_PLATFORM SEGA_MOD_PLATFORM_SEGA_CD
 #if defined(SEGA_MOD_TARGET_PLATFORM) && (SEGA_MOD_TARGET_PLATFORM != SEGA_MOD_PLATFORM_ID_SEGA_CD)
@@ -47,6 +55,25 @@ typedef struct SegaCdFeatures {
   const void *e_abi_minor_6_required_audio;
 #else
   const SegaModAudioApi *audio;
+#endif
+  /* Appended by SEG-148-T015 (ABI minor 7; declare abi.minor = 7 and required_minor = 7, and read them only when `size` covers them). The Genesis VDP's render output and exact-frame view, with the
+   * semantics documented in segarecomp_mod_genesis_vdp.h:
+   *   render  non-NULL exactly when overlay.rgba or scenery.words was granted (each output call still checks its own grant). Calls are legal only inside `render`.
+   *   frame   non-NULL only inside the exact-frame `render` callback of a provider that REQUIRES frame.vdp: it runs once per presented frame at the presentation seam of the vertical-blank onset
+   *           that completes the frame (never also at the ordinary render time). `work_ram` is the main work RAM copied after this onset's frame-end (NULL unless frame.work_ram was granted), `vram`
+   *           and `lines` are copies of the completed frame's VRAM and per-line registers, CRAM and VSRAM. A presented frame is journaled (ADR 0358: every active-display VRAM write at the
+   *           line of its effect on the Sega CD timeline): then `flags` carries SEGA_GEN_FRAME_VRAM_FRAME_START and `vram` is the VRAM when line 0 began; a frame without a journal (an
+   *           overflow, the first frame after a restore) has `flags` 0 and the onset's VRAM. Nothing of Word RAM, PRG RAM or the sub processor is in the view (Word RAM: frame.word_ram and `host->read`).
+   *   vdp     non-NULL exactly when frame.vdp was granted.
+   * An ordinary (not exact-frame) provider's render callback runs at the onset's render phase; its output belongs to the frame presented at that same onset. */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 7)
+  const void *e_abi_minor_7_required_render;
+  const void *e_abi_minor_7_required_frame;
+  const void *e_abi_minor_7_required_vdp;
+#else
+  const SegaGenesisRenderApi *render;
+  const SegaGenesisFrameView *frame;
+  const SegaGenesisVdpHelpers *vdp;
 #endif
 } SegaCdFeatures;
 

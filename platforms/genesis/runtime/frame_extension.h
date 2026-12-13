@@ -88,7 +88,7 @@ typedef struct GenesisExtensionResult {
   uint16_t side;       /* planned extension width in source pixels on EACH side; surface width = native_w + 2 * side, always */
   int16_t shift;       /* ADR 0315: the native picture starts at surface column `side + shift`: left columns = side + shift, right columns = side - shift (0 = centred; -side = nothing on the left, +side = nothing on the right) */
   uint8_t sprite_reason; /* a Level 3 request served as Level 2: GENESIS_EXT_REASON_SPRITE_STATE; else 0 */
-  uint8_t reserved;
+  uint8_t sprites_suppressed; /* SEG-148-T015 (ADR 0360): game sprite-table entries named by the provider and left out of this frame's presented picture (0 = none: the native area is the native picture) */
   uint32_t pitch;      /* bytes per surface row */
   uint32_t sprite_pixels; /* Level 3: visible sprite pixels in the extra columns of this frame (0 = none placed there; not a failure) */
   /* SEG-124 (ADR 0267): what a verified native compatibility provider contributed to THIS frame. All zero without a provider or when it declined the frame. */
@@ -117,7 +117,20 @@ typedef struct GenesisExtensionResult {
   char scene[GENESIS_COMPAT_SCENE_MAX + 1]; /* SEG-139-T004: the scene name the provider reported for this frame ("" = none); only valid tokens are ever copied here */
   /* SEG-140-T008 (ADR 0306): the virtual-sprite contribution of THIS frame, from the adapter's compositor (the F14 compositor). All zero when the provider submitted no commands (the common case). */
   GenesisVirtualSpriteOutcome vsprite;
+  uint8_t replacement_withdrawn; /* SEG-148-T015 (ADR 0360): entries were named but could not be left out: the provider's overlay, layers and virtual sprites were not delivered either */
 } GenesisExtensionResult;
+
+/* SEG-148-T015 (ADR 0360): presentation-side suppression of the game's own sprites. A HOST-PRIVATE channel (no ABI 1 provider has it): the trusted scheduled-mod adapter names sprite-table entries of the frame the
+ * producer is producing from inside the compatibility table's `prepare`, and voids them from `prepare` or `hud` when part of the output that replaces them is not delivered. The producer clears the request before
+ * `prepare`, so nothing survives a frame. Bit i of byte i / 8 names SAT entry i. One producer and one drawing mod per process, one thread. */
+#define GENESIS_SPRITE_SUPPRESS_ENTRIES 80U
+#define GENESIS_SPRITE_SUPPRESS_BYTES 10U
+void genesis_vdp_sprite_suppress_set(const uint8_t mask[GENESIS_SPRITE_SUPPRESS_BYTES]);
+/* The named entries cannot be replaced whole for this frame: they stay in the picture and NOTHING of their replacement (overlay, layers, virtual sprites) is delivered. No effect without a request. */
+void genesis_vdp_sprite_suppress_void(void);
+/* The picture the producer built its surface around when entries were suppressed (valid only for a result with sprites_suppressed != 0, until the next production): the frame rendered by the same code as the
+ * native artifact with those entries not drawn. NULL when the last production suppressed nothing. */
+const GenesisFrameArtifact *genesis_vdp_sprite_suppressed_native(void);
 
 struct GenesisFrameExtension;
 /* Fills `out` (status, reason, flags, geometry, pitch) and writes the surface; returns 0 for AVAILABLE/PARTIAL, nonzero for UNAVAILABLE. */

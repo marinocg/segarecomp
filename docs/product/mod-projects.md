@@ -196,7 +196,7 @@ segarecomp mod disc-diff-run <build-dir> --cue <original.cue> --bios <image> --b
 
 `disc-diff-run` first checks that the CUE, the patched disc and the BIOS are the ones the build recorded, and compares only runs that finished (`idle`) or used up their budget (`budget_exhausted`); a typed stop or a refused or failed run is an error (`E_DISC_RUN`), not a difference.
 
-`disc-build` builds the original disc, checks your writes against what that build proved, writes the patched disc under `<new-dir>/disc` and builds it as its own variant. It accepts the host and machine options of `sega-cd build` (`--jobs`, `--cache-dir`, `--viewer`, ...), never `--emit-arg` or an option that turns off a proof source.
+`disc-build` builds the original disc, checks your writes against what that build proved, writes the patched disc under `<new-dir>/disc` and builds it as its own variant. It accepts the host and machine options of `sega-cd build` (`--jobs`, `--cache-dir`, `--viewer`, `--backup-ram`, `--file-first` with `--file-first-max-bytes` / `--file-first-max-offsets`, ...) and passes them to both builds, never `--emit-arg` or an option that turns off a proof source.
 
 ### Patching main-CPU code
 

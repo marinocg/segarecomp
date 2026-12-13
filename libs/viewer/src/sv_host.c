@@ -955,17 +955,21 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   SDL_SetWindowMinimumSize(h->window, cfg->picture_w / 2 > 160 ? cfg->picture_w / 2 : 160, cfg->picture_h / 2 > 120 ? cfg->picture_h / 2 : 120);
   h->renderer = SDL_CreateRenderer(h->window, NULL);
   if (h->renderer == NULL) { SDL_DestroyWindow(h->window); sv_diag_destroy(h->diag); SDL_Quit(); free(h); return NULL; }
-  h->last_rgb = (uint8_t *)malloc((size_t)(cfg->max_w > 0 ? cfg->max_w : 320) * (size_t)(cfg->max_h > 0 ? cfg->max_h : 240) * 3u);
-  if (h->last_rgb == NULL) { sv_host_close(h); return NULL; }
+  h->plain_rgb = (uint8_t *)malloc((size_t)(cfg->max_w > 0 ? cfg->max_w : 320) * (size_t)(cfg->max_h > 0 ? cfg->max_h : 240) * 3u);
+  h->repl_rgb = (uint8_t *)malloc((size_t)(cfg->max_w > 0 ? cfg->max_w : 320) * (size_t)(cfg->max_h > 0 ? cfg->max_h : 240) * 3u);
+  h->last_rgb = h->plain_rgb;
+  if (h->plain_rgb == NULL || h->repl_rgb == NULL) { sv_host_close(h); return NULL; }
   {
     const size_t mw = (size_t)(cfg->max_w > 0 ? cfg->max_w : 320), mh = (size_t)(cfg->max_h > 0 ? cfg->max_h : 240);
-    h->ext_raw = (uint8_t *)malloc((mw + 2u * SV_EXT_MAX_SIDE) * mh * 3u);
+    h->ext_full = (uint8_t *)malloc((mw + 2u * SV_EXT_MAX_SIDE) * mh * 3u);
+    h->ext_bare = (uint8_t *)malloc((mw + 2u * SV_EXT_MAX_SIDE) * mh * 3u);
+    h->ext_raw = h->ext_full;
     h->side_buf_cap = 2u * SV_EXT_MAX_SIDE * mh * 3u;
     h->side_buf = (uint8_t *)malloc(h->side_buf_cap);
     h->side_scratch = malloc(sv_side_scratch_bytes((int)mh) > 0 ? sv_side_scratch_bytes((int)mh) : 1u);
     h->lay_scratch = (uint8_t *)malloc((mw + 2u * SV_EXT_MAX_SIDE) * mh * 3u);
     h->lay_last_index = -1;
-    if (h->ext_raw == NULL || h->side_buf == NULL || h->side_scratch == NULL || h->lay_scratch == NULL) { sv_host_close(h); return NULL; }
+    if (h->ext_full == NULL || h->ext_bare == NULL || h->side_buf == NULL || h->side_scratch == NULL || h->lay_scratch == NULL) { sv_host_close(h); return NULL; }
   }
   sv_host_apply_video(h);
   capture_parse(h);
@@ -992,8 +996,10 @@ void sv_host_close(SvHost *h) {
   { int k; for (k = 0; k < h->icon_count; ++k) if (h->icons[k] != NULL) SDL_DestroyTexture(h->icons[k]); }
   if (h->renderer != NULL) SDL_DestroyRenderer(h->renderer);
   if (h->window != NULL) SDL_DestroyWindow(h->window);
-  free(h->last_rgb);
-  free(h->ext_raw);
+  free(h->plain_rgb);
+  free(h->repl_rgb);
+  free(h->ext_full);
+  free(h->ext_bare);
   free(h->lay_scratch);
   free(h->side_buf);
   free(h->side_scratch);
@@ -1079,8 +1085,9 @@ static int legacy_overlay_rect(const SvHost *h, const ExtView *v, int hgt, int *
 static const uint8_t *overlay_bg(const SvHost *h, SvSideTreatment t, const ExtView *v, int w, int hgt, int tx, int ty) {
   static const uint8_t backdrop[3] = {0, 0, 0};
   const int band_y0 = hud_band_y0(h, v);
-  if (ty < top_band_rows(h, v)) return h->ext_raw + ((size_t)ty * (size_t)v->tex_w + (size_t)tx) * 3u;   /* ADR 0353 */
-  if (band_y0 >= 0 && ty >= band_y0)   /* ADR 0318: the HUD band: the picture row at the centre column, the backdrop beside it */
+  const int top = top_band_rows(h, v);
+  if (ty < top && !h->repl_withheld) return h->ext_raw + ((size_t)ty * (size_t)v->tex_w + (size_t)tx) * 3u;   /* ADR 0353 */
+  if (ty < top || (band_y0 >= 0 && ty >= band_y0))   /* ADR 0318: the HUD band: the picture row at the centre column, the backdrop beside it */
     return (tx >= h->ext_side && tx < h->ext_side + w) ? h->last_rgb + ((size_t)ty * (size_t)w + (size_t)(tx - h->ext_side)) * 3u : backdrop;
   if (tx < v->left) return (t == SV_TREAT_PASSTHROUGH || v->vl <= 0) ? h->ext_raw + ((size_t)ty * (size_t)v->tex_w + (size_t)tx) * 3u
                                                                      : h->side_buf + ((size_t)ty * (size_t)v->vl + (size_t)(tx - (v->left - v->vl))) * 3u;
@@ -1128,7 +1135,7 @@ static int draw_layers(SvHost *h, SvSideTreatment t, const ExtView *v, int w, in
       h->lay_toasted = 1;
     } else if (n == 0) h->lay_toasted = 0;
   }
-  if (plan.placed == 0) return 1;
+  if (plan.placed == 0 || h->repl_withheld) return 1;   /* SEG-148-T015: rejections above are still counted; nothing of a withdrawn replacement is drawn */
   for (k = 0; k < plan.placed; ++k) {
     const SvOverlayPlacement *p = &plan.place[k];
     if (p->x < x0) x0 = p->x;
@@ -1168,27 +1175,31 @@ static int draw_layers(SvHost *h, SvSideTreatment t, const ExtView *v, int w, in
 }
 
 static int draw_overlays(SvHost *h, SvSideTreatment t, const ExtView *v, int w, int hgt) {
-  if (!draw_overlay(h, t, v, w, hgt)) return 0;
+  if (!h->repl_withheld && !draw_overlay(h, t, v, w, hgt)) return 0;   /* SEG-148-T015: the game's own HUD is showing: what replaces it is not drawn over it */
   return draw_layers(h, t, v, w, hgt);
 }
 
 /* ADR 0318: draws the window-plane HUD band into the frame texture: over every visible column of the band's rows the backdrop (black), then the native-width picture row at the centre of the planned total
  * (texture column ext_side). Done after the picture and the side treatment, so the band is the same in Raw, Comfort and Borders and a picture placed anywhere above it cannot move it. Returns 1 on success. */
+static int apply_native_band(SvHost *h, const ExtView *v, int y0, int rows);
 static int apply_top_band(SvHost *h, const ExtView *v) {
   const int rows = top_band_rows(h, v);
   SDL_Rect r;
   if (rows <= 0) return 1;
+  if (h->repl_withheld) return apply_native_band(h, v, 0, rows);   /* SEG-148-T015: the recomposed rows lack the replaced sprites: the game's own rows, centred, instead */
   r.x = 0; r.y = 0; r.w = v->tex_w; r.h = rows;
   return SDL_UpdateTexture(h->frame_tex, &r, h->ext_raw, v->tex_w * 3) ? 1 : 0;
 }
 
 static int apply_hud_band(SvHost *h, const ExtView *v) {
   const int y0 = hud_band_y0(h, v);
-  const int w = h->last_w, rows = h->last_h - (y0 < 0 ? 0 : y0);
+  return y0 < 0 ? 1 : apply_native_band(h, v, y0, h->last_h - y0);
+}
+static int apply_native_band(SvHost *h, const ExtView *v, int y0, int rows) {
+  const int w = h->last_w;
   SDL_Rect r;
   void *px = NULL;
   int pitch = 0, j;
-  if (y0 < 0) return 1;
   r.x = v->left - v->vl; r.y = y0; r.w = v->vl + w + v->vr; r.h = rows;
   if (h->ext_side < r.x || h->ext_side + w > r.x + r.w) return 1;   /* unreachable for validated geometry: the centre lies inside the visible columns */
   if (!SDL_LockTexture(h->frame_tex, &r, &px, &pitch)) return 0;
@@ -1199,6 +1210,49 @@ static int apply_hud_band(SvHost *h, const ExtView *v) {
   }
   SDL_UnlockTexture(h->frame_tex);
   return 1;
+}
+
+/* SEG-148-T015 (ADR 0360): whether every part of the replacement the game's sprites were left out for is visible in the view about to be built: the fixed overlay's opaque pixels inside the visible
+ * columns, every positioned layer placed, and no virtual-sprite pixel in an extension column the view does not show exactly as produced (the compositor counts them per side, not per place). */
+static int replacement_visible(const SvHost *h, SvSideTreatment t, const ExtView *v) {
+  const SvReplacement *r = &h->repl;
+  const int w = h->last_w, hgt = h->last_h;
+  int anything = r->picture_px > 0u;
+  if (r->left_px > 0u || r->right_px > 0u) {
+    if (t != SV_TREAT_PASSTHROUGH || hud_band_y0(h, v) >= 0) return 0;
+    if (r->left_px > 0u && (v->vl <= 0 || v->vl < r->need_l)) return 0;
+    if (r->right_px > 0u && (v->vr <= 0 || v->vr < r->need_r)) return 0;
+    anything = 1;
+  }
+  if (r->overlay) {
+    int ox = 0, oy = 0, cw = 0, ch = 0, i, j;
+    const int drawn = legacy_overlay_rect(h, v, hgt, &ox, &oy, &cw, &ch);
+    if (h->ovl_w <= 0 || h->ovl_h <= 0) return 0;
+    for (j = 0; j < h->ovl_h; ++j)
+      for (i = 0; i < h->ovl_w; ++i) {
+        if (h->ovl_rgba[((size_t)j * (size_t)h->ovl_w + (size_t)i) * 4u + 3u] == 0u) continue;
+        if (!drawn || i >= cw || j >= ch || ox + i < v->left - v->vl || ox + i >= v->left + w + v->vr) return 0;
+        anything = 1;
+      }
+  }
+  if (r->layers) {
+    SvOverlayPlan plan;
+    if (h->lay_count <= 0 || h->lay_overflow > 0) return 0;
+    sv_overlay_plan2(h->lay, h->lay_count, w, hgt, v->vl, v->vr, &plan);
+    if (plan.rejected > 0) return 0;
+    if (plan.placed > 0) anything = 1;
+  }
+  return anything;
+}
+/* Chooses, for this upload, the whole replacement (picture without the replaced sprites, the surface with the virtual sprites, overlay and layers) or none of it. */
+static void select_picture(SvHost *h, SvSideTreatment t, const ExtView *v) {
+  h->last_rgb = h->plain_rgb;
+  h->ext_raw = h->ext_full;
+  h->repl_withheld = 0;
+  if (!h->repl.declared) return;
+  if (h->repl.picture != NULL && replacement_visible(h, t, v)) { h->last_rgb = h->repl_rgb; return; }
+  h->repl_withheld = 1;
+  if (h->ext_bare_valid) h->ext_raw = h->ext_bare;
 }
 
 /* SEG-123: builds the frame texture from the retained native picture (+ retained raw extension). Deterministic in (style, source, native pixels, raw
@@ -1212,16 +1266,18 @@ static int upload_picture(SvHost *h) {
   if (side <= 0) {
     v.left = v.vl = v.vr = 0; v.tex_w = w;
     h->side_applied = SV_TREAT_PASSTHROUGH;
+    select_picture(h, SV_TREAT_PASSTHROUGH, &v);
     if (!SDL_UpdateTexture(h->frame_tex, NULL, h->last_rgb, w * 3)) return 0;
     return draw_overlays(h, SV_TREAT_PASSTHROUGH, &v, w, hgt);
   }
   t = sv_side_treatment(h->settings.video.widescreen_side_style, h->ext_source);
   h->side_blocked = 0;
   host_view(h, &v);
+  select_picture(h, t, &v);
   if (t != SV_TREAT_PASSTHROUGH && v.vl + v.vr > 0 &&
       (hgt > SV_SIDE_MAX_ROWS || (size_t)(v.vl + v.vr) * (size_t)hgt * 3u > h->side_buf_cap ||
        sv_side_fill2(t, h->last_rgb, w, hgt, w * 3, v.vl, v.vr, h->side_buf, h->side_buf + (size_t)v.vl * (size_t)hgt * 3u, h->side_scratch) != 0))
-    { h->side_blocked = 1; t = SV_TREAT_PASSTHROUGH; v.vl = v.vr = 0; } /* unreachable for validated geometry; fail closed: no side is shown rather than the raw extension */
+    { h->side_blocked = 1; t = SV_TREAT_PASSTHROUGH; v.vl = v.vr = 0; select_picture(h, t, &v); } /* unreachable for validated geometry; fail closed: no side is shown rather than the raw extension */
   centre.x = v.left; centre.y = 0; centre.w = w; centre.h = hgt;
   if (t == SV_TREAT_PASSTHROUGH) {
     if (!SDL_UpdateTexture(h->frame_tex, NULL, h->ext_raw, v.tex_w * 3)) return 0;
@@ -1275,6 +1331,7 @@ int sv_host_patch_defaults_active(const SvHost *h) { return h != NULL && h->patc
 int sv_host_profile_active(const SvHost *h) { return h != NULL && h->profile_path[0] != '\0'; }
 const char *sv_host_profile_path(const SvHost *h) { return h != NULL && h->profile_path[0] != '\0' ? h->profile_path : NULL; }
 SvSideTreatment sv_host_side_treatment(const SvHost *h) { return h != NULL ? h->side_applied : SV_TREAT_PASSTHROUGH; }
+int sv_host_replacement_withheld(const SvHost *h) { return h != NULL ? h->repl_withheld : 0; }
 int sv_host_authored_rows(const SvHost *h) { return h != NULL && h->ext_side > 0 && h->side_applied == SV_TREAT_COMFORT ? h->side_rows_applied : 0; }
 SvExtSource sv_host_extension_source(const SvHost *h) { return h != NULL && h->ext_side > 0 ? h->ext_source : SV_EXTSRC_GENERIC; }
 
@@ -1354,6 +1411,28 @@ static void capture_if_requested(SvHost *h) {
     }
 }
 
+/* The coverage of one offered frame. It is booked after the upload: a replacement withdrawn there (SEG-148-T015) delivered no HUD and no actors, whatever the surface offered. */
+typedef struct SvFrameAccount {
+  SvDisplayRatio req;
+  const SvExtendedSurface *ext;
+  unsigned offered, accepted, reasons;
+  int picture, left, right;   /* the virtual-sprite regions credited */
+} SvFrameAccount;
+static void note_reason_transition(SvHost *h);
+static void account_frame(SvHost *h) {
+  SvFrameAccount *a = h->account_next;
+  if (a == NULL) return;
+  h->account_next = NULL;
+  if (h->repl_withheld) {
+    if ((a->accepted & SV_COV_BIT(SV_COV_ACTORS)) != 0) a->reasons |= SV_REJ_BIT(SV_REJ_VSPRITE_UNPRESENTED);
+    a->accepted &= ~(unsigned)(SV_COV_BIT(SV_COV_HUD) | SV_COV_BIT(SV_COV_ACTORS));
+    a->picture = a->left = a->right = 0;
+  }
+  (void)sv_cov_frame_ex(&h->cov, a->req, h->cov_scene[0] != '\0' ? h->cov_scene : NULL, a->offered, a->accepted, a->reasons, a->ext->actor_reject);
+  sv_cov_vsprite(&h->cov, a->ext, a->picture, a->left, a->right);
+  note_reason_transition(h);
+}
+
 static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, const SvExtendedSurface *ext, const SvExtendedSurface *ovl) {
   int y;
   const Uint64 now = SDL_GetTicksNS();
@@ -1363,7 +1442,25 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
   if (h->frame_tex == NULL) return -1;
   /* the native picture and (when accepted) a private copy of the extension are retained first: the texture is then built from them by upload_picture,
    * the same code that re-applies the side style at once when it changes in the paused menu */
-  for (y = 0; y < hgt; ++y) memcpy(h->last_rgb + (size_t)y * (size_t)w * 3u, rgb + (size_t)y * (size_t)pitch, (size_t)w * 3u);
+  for (y = 0; y < hgt; ++y) memcpy(h->plain_rgb + (size_t)y * (size_t)w * 3u, rgb + (size_t)y * (size_t)pitch, (size_t)w * 3u);
+  h->last_rgb = h->plain_rgb;
+  memset(&h->repl, 0, sizeof h->repl);
+  h->ext_bare_valid = 0;
+  h->ext_raw = h->ext_full;
+  if (h->repl_next != NULL && h->repl_next->declared) {
+    h->repl = *h->repl_next;
+    if (h->repl.picture != NULL) {
+      memcpy(h->repl_rgb, h->repl.picture, (size_t)w * (size_t)hgt * 3u);
+      h->repl.picture = h->repl_rgb;
+    }
+    if (ext != NULL && h->repl.unreplaced != NULL) {
+      const size_t row = (size_t)(w + 2 * side) * 3u;
+      for (y = 0; y < hgt; ++y) memcpy(h->ext_bare + (size_t)y * row, h->repl.unreplaced + (size_t)y * (size_t)ext->pitch, row);
+      h->ext_bare_valid = 1;
+    }
+    h->repl.unreplaced = NULL;   /* the caller's storage: copied above */
+  }
+  h->repl_next = NULL;
   h->last_w = w;
   h->last_h = hgt;
   h->ext_side = side;
@@ -1419,6 +1516,7 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
     sv_perf_span_end(h->perf, SV_SPAN_TEXTURE_UPLOAD, t_upload);
     if (!uploaded) return -1;
   }
+  account_frame(h);
   h->frames_presented++;
   if (h->frames_presented == 1) { /* first picture: say once how to reach the pause menu (the keys that actually open it); shown beside any other toast */
     const char *custom = h->settings.menu_key > 0 && h->settings.menu_key != SV_KEY_ESCAPE ? SDL_GetScancodeName((SDL_Scancode)h->settings.menu_key) : NULL;
@@ -1447,6 +1545,8 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
 static int present_frame(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, const SvExtendedSurface *ext, const SvExtendedSurface *ovl) {
   const uint64_t t0 = sv_perf_span_begin(h->perf);
   const int rc = present_frame_impl(h, rgb, w, hgt, pitch, ext, ovl);
+  h->repl_next = NULL;   /* one frame's: never read after its caller's storage is gone */
+  account_frame(h);      /* a frame that failed before its upload is still accounted, once */
   sv_perf_span_end(h->perf, SV_SPAN_PRESENT, t0);
   if (rc == 0 && h->perf != NULL && h->perf->active) ++h->perf->frames_presented;
   return rc;
@@ -1576,6 +1676,7 @@ int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int 
   }
   /* SEG-140-T005 (review): a rejected planner verdict refuses the whole extension presentation, so nothing the provider supplied (columns, HUD, virtual-sprite contribution) is shown or counted */
   const int geom_ok = h->geom_status == SV_GEOM_OK;
+  int pic_pitch = pitch;
   /* SEG-140-T008 (review): a picture-region virtual-sprite contribution rides on the extension surface's admission verdict too (ADR 0304 decision 3b). The verdict is the one above (geometry, size, pitch, identity);
    * the only relaxation is Original, where nothing is asked for, the viewer always hands over its surface and a native-only presentation is the normal case: there the surface must still be structurally valid. */
   int picture_admitted = 0;
@@ -1592,6 +1693,20 @@ int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int 
     note_reason_transition(h);
   }
   const uint8_t *pic = rgb;   /* the picture shown: the native one unless a credited virtual-sprite picture replaces it */
+  /* SEG-148-T015 (ADR 0360): the frame without the game sprites this surface's HUD replaces. It is only a candidate: upload_picture shows it while the whole replacement is visible, else `rgb` */
+  SvReplacement repl;
+  memset(&repl, 0, sizeof repl);
+  SvFrameAccount account;
+  memset(&account, 0, sizeof account);
+  if (offered && geom_ok && ext->native_picture != NULL) {
+    repl.declared = 1;
+    repl.picture = ext->native_picture;
+    repl.unreplaced = ext->unreplaced_rgb24;
+    repl.overlay = ext->overlay_rgba != NULL && ext->overlay_w > 0 && ext->overlay_h > 0;
+    repl.layers = ext->layer_count > 0;
+    repl.need_l = ext->side + ext->shift;
+    repl.need_r = ext->side - ext->shift;
+  }
   if (offered) {
     /* SEG-139-T004: only what the host ACCEPTED counts as delivered (a surface the checks refuse, or one older than the requested level, delivers nothing). SEG-140-T005 adds the offered/accepted/presented
      * split and the reasons. ACTORS are credited only through an explicit virtual-sprite signal (sv_actor_signal): a set the compositor COMPOSED, with a verified snapshot when it reads the game's art. A
@@ -1617,6 +1732,7 @@ int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int 
       if (geom_ok && ext->overlay_w > 0 && ext->overlay_w <= SV_OVERLAY_MAX && ext->overlay_h > 0 && ext->overlay_h <= SV_OVERLAY_MAX) acc |= SV_COV_BIT(SV_COV_HUD);
     }
     sv_actor_signal(ext, &a_off, &a_acc, &a_why);
+    const int actor_signal = a_acc != 0u;
     if (a_acc != 0u && vs_total > 0u) {
       /* SEG-140-T008: a set the real compositor drew. Its picture pixels are presented through the picture the host shows (they do not depend on the extension surface), its extension-column pixels only
        * when the surface itself was accepted. Nothing is credited when no region that holds pixels was actually presented. */
@@ -1642,10 +1758,23 @@ int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int 
       else if (chk == SV_EXT_GEOMETRY || chk == SV_EXT_PITCH || chk == SV_EXT_SIZE) why |= SV_REJ_BIT(SV_REJ_INVALID_SURFACE);
     }
     if (h->geom_status != SV_GEOM_OK) why |= SV_REJ_BIT(SV_REJ_OVER_DECLARED);
-    const int in_range = sv_cov_frame_ex(&h->cov, req, h->cov_scene[0] != '\0' ? h->cov_scene : NULL, off, acc, why, ext->actor_reject);
-    sv_cov_vsprite(&h->cov, ext, a_acc != 0u && in_range && vs_picture, a_acc != 0u && in_range && vs_left, a_acc != 0u && in_range && vs_right);
-    if (a_acc != 0u && in_range && vs_picture && ext->actor_picture != NULL) pic = ext->actor_picture;   /* only a CREDITED composed picture is shown; every refusal below presents the native picture */
+    const int in_range = sv_geomdecl_in_range(&h->cov.decl, req);   /* sv_cov_frame_ex's own verdict, needed before the frame is booked */
+    const int cred_picture = a_acc != 0u && in_range && vs_picture, cred_left = a_acc != 0u && in_range && vs_left, cred_right = a_acc != 0u && in_range && vs_right;
+    if (cred_picture && ext->actor_picture != NULL) {   /* only a CREDITED composed picture is shown; every refusal below presents the native picture */
+      if (repl.picture != NULL) repl.picture = ext->actor_picture;
+      else pic = ext->actor_picture;
+    }
+    if (repl.picture != NULL && ext->actor_stage == SV_ACT_REJECTED) repl.picture = NULL;   /* part of the replacement does not exist */
+    if (repl.picture != NULL && vs_total > 0u) {
+      const uint32_t l = ext->actor_left_verified + ext->actor_left_authored, r = ext->actor_right_verified + ext->actor_right_authored;
+      const uint32_t p = vs_total > l + r ? vs_total - l - r : 0u;
+      if (!actor_signal || (p > 0u && !cred_picture)) repl.picture = NULL;   /* a drawn pixel the host refuses to present: the replacement is not whole */
+      else { repl.picture_px = p; repl.left_px = l; repl.right_px = r; }
+    }
+    account.req = req; account.ext = ext; account.offered = off; account.accepted = acc; account.reasons = why;
+    account.picture = cred_picture; account.left = cred_left; account.right = cred_right;
     if (!in_range) {
+
       /* outside the declared range: nothing the provider supplied may be shown (the surface mixes its own columns, which Raw would pass through untouched), so only the native
        * picture is presented, with a visible diagnostic once per entry. */
       char lo[24], hi[24], text[96];
@@ -1658,21 +1787,24 @@ int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int 
       }
       h->cov_fallback = 1;
       h->cov_reason_notified = SV_REJ_OVER_DECLARED;
+      (void)sv_cov_frame_ex(&h->cov, req, h->cov_scene[0] != '\0' ? h->cov_scene : NULL, off, acc, why, account.ext->actor_reject);
+      sv_cov_vsprite(&h->cov, account.ext, 0, 0, 0);
       return present_frame(h, rgb, w, hgt, pitch, NULL, NULL);
     }
-    note_reason_transition(h);
+    h->account_next = &account;
     h->cov_fallback = 0;
   }
+  h->repl_next = &repl;
   if (ext != NULL) {
     if (accepted) {
       if (h->ext_accepted != UINT32_MAX) h->ext_accepted++;
-      return present_frame(h, pic, w, hgt, pitch, ext, ext);
+      return present_frame(h, pic, w, hgt, pic_pitch, ext, ext);
     }
     /* An UNAVAILABLE surface that was not even requested is the normal Original case; anything else offered and refused is a rejection. */
     if (ext->status != SV_WS_UNAVAILABLE && (ext->overlay_rgba == NULL || (int)ext->mode <= (int)h->settings.video.widescreen) && h->ext_rejected != UINT32_MAX) h->ext_rejected++;   /* a surface that only carries the HUD in Original is expected, not a refusal */
   }
   /* the extension is not shown (Original, a stale surface, a refusal): the overlay of a surface that is otherwise about THIS frame is still the HUD that replaces the game's own */
-  return present_frame(h, pic, w, hgt, pitch, NULL, offered && geom_ok ? ext : NULL);
+  return present_frame(h, pic, w, hgt, pic_pitch, NULL, offered && geom_ok ? ext : NULL);
 }
 
 void sv_host_overlay_diag(const SvHost *h, uint32_t *rejected, int *last_index, int *last_reason) {

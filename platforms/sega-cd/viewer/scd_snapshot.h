@@ -64,6 +64,9 @@ const char *scd_snapshot_status_text(ScdSnapshotStatus status);
 /* NULL when the machine can be snapshotted; otherwise the reason (a build pass, a diagnostic observer, a scripted or recorded input, a latched stop, the Z80 without its sound
  * devices, ...). Cheap; used for the provider's availability text and by capture itself. */
 const char *scd_snapshot_refusal(const ScdMachine *machine);
+/* The same for a machine a state would REPLACE (restore / validate return SCD_SNAPSHOT_NOT_CAPTURABLE exactly when this is not NULL). It differs in one rule: a requested diagnostic frame capture
+ * (a pure observer whose line sampling is part of the state) does not refuse a restore while every capture is still pending; one already taken does (it would describe the abandoned timeline). */
+const char *scd_snapshot_restore_refusal(const ScdMachine *machine);
 
 typedef struct ScdSnapshotThumbnail {
   uint16_t width, height;

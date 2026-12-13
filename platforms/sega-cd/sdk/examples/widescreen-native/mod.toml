@@ -1,0 +1,35 @@
+[mod]
+author = "segarecomp examples"
+id = "scd-widescreen-example-native"
+version = "1.0.0"
+name = "Sega CD widescreen example, native C11"
+license = "CC0-1.0"
+
+# The project-authored test disc `mod_widescreen` (tools/sega_cd_bios_loader_fixture.py), never a commercial disc.
+[target]
+platform = "sega-cd"
+disc_identity = "37af326b59229a85c8b4c0bf9575c06e8e1520855e0773c6af6b04394a50ff5a"
+
+# The BIOS is a requirement, never packaged. This is the project-authored test BIOS of the fixture, not a console BIOS.
+[bios]
+requirement = "digest"
+sha256s = ["d8fbae460769c7a054ae5d48dadc1563a2597249eaed5b7f97b6b3ba85a9350d"]
+
+# ABI 2 minor 7: the Genesis VDP render API and exact-frame view on the Sega CD, view_bound and frame.word_ram (ADR 0358).
+[abi]
+native = 2
+minor = 7
+
+[capabilities]
+required = ["frame.vdp", "frame.word_ram", "memory.read.main.word_ram", "overlay.rgba", "scenery.words"]
+
+# frame.word_ram copies ONLY the declared main.word_ram read ranges at every vertical-blank onset (at most 65536 bytes in all): here the first word of the game's module.
+[[memory]]
+space = "main.word_ram"
+offset = 0
+length = 2
+access = "read"
+
+[[source]]
+kind = "native-c11"
+path = "src/main.c"

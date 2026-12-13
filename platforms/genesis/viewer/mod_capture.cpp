@@ -11,7 +11,7 @@
 // after that guest frame; the run then continues, so equal final digests with and without it prove the restore lost nothing.
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/sha256.hpp"
-#include "mod_scenery_window.hpp"
+#include "mod_render_adapter.hpp"   // SEG-148-T015: the render-output adapter shared with the Sega CD mod host (render API, staging, the compatibility table)
 // SEG-141-T003 (ADR 0327): a program with several mods (SEGARECOMP_MOD_SET) links both provider kinds; a single-mod program links exactly the one it carries.
 #if defined(SEGARECOMP_MOD_NATIVE) || defined(SEGARECOMP_MOD_SET)
 #define SEGARECOMP_MOD_HAS_NATIVE 1
@@ -21,9 +21,6 @@
 #include "segarecomp/luau_phase_provider.hpp"
 #endif
 
-#ifdef SEGARECOMP_MOD_VIEWER
-#include "luau_hud_pack.hpp"   // SEG-138-T010: the viewer presents the scheduled mod's render output through the existing compatibility seam
-#endif
 
 extern "C" {
 #include "frame_capture.h"
@@ -133,33 +130,7 @@ struct Mod {
 #ifdef SEGARECOMP_MOD_HAS_LUAU
   luau::PhaseProvider *provider = nullptr;   // the lead's script provider; null when the lead is native
 #endif
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-  void (*native_phase_entry)(void *, const SegaModHost *) = nullptr;
-  luau::Output staged, visible;              // the render callback in flight / the last committed render output
-  int target = 0;
-  // SEG-140-T010: the typed virtual_sprites feature submits a whole GenesisVirtualSpriteSet (the one transport every route ends in); staged during the callback, committed with the overlay when it did not fault
-  std::unique_ptr<GenesisVirtualSpriteSet> staged_set, visible_set;
-  bool have_staged_set = false, have_visible_set = false;
-  // W04 gap B: the epoch of the committed virtual-sprite set. A set that depicts the game's own art (GAME_STATE_VERIFIED) is bound to the guest frame whose end-of-frame work-RAM copy the render callback ran against: it is
-  // served only for the frame the runtime produces two guest frames later, and only when the snapshot that frame's producer sees is byte-identical (FNV-1a 64) to that copy.
-  std::uint64_t visible_set_frame = 0, visible_set_digest = 0;
-  bool visible_set_digest_valid = false;
-  // SEG-140-T011 (ADR 0309): the typed scenery_window feature. One bounded name-table window per plane, staged during the render callback, committed with it, bound to the one frame it was rendered for.
-  using SceneryWindow = segarecomp::scenery::Window;   // mod_scenery_window.hpp: the limits and the lookup shared with the ABI 1 / ABI 2 parity harness
-  SceneryWindow staged_scenery[2][2], visible_scenery[2][2];   // [plane][window]: ADR 0313, up to two windows per plane (the playfield rows and a split-scroll band can need disjoint cell ranges)
-  // SEG-152-T007 (ADR 0320 decision 8 addendum): the per-plane per-row generic mask, staged / committed / cleared exactly like the windows (2 x 56 bytes staged + 2 x 56 visible; no provider pointer is retained).
-  segarecomp::scenery::RowMask staged_row_mask[2], visible_row_mask[2];
-  segarecomp::scenery::RowOrigin staged_row_origin[2], visible_row_origin[2];   // SEG-152-T017
-  bool staged_row_origin_submitted[2] = {false, false};
-  bool staged_row_mask_submitted[2] = {false, false};   // at most one submission per plane per callback
-  std::uint64_t visible_scenery_frame = 0;   // the guest frame whose render callback committed `visible_scenery` (and the ADR 0315 placement below: they are committed together)
-  // ADR 0315: the frame-bound asymmetric placement. `margin` is the per-side margin the provider saw when it chose `left_px`; -1 = none declared.
-  bool exact_served = false;                  // ADR 0320: the committed output was produced by THIS prepare() call (an exact-frame provider); it is never carried to another frame
-  std::uint32_t exact_side = 0;               // the per-side margin of the frame an exact-frame callback is running for (== SegaGenesisFrameView::side, so view_margin and the view agree)
-  bool exact_running = false;
-  std::int64_t staged_left_px = -1, visible_left_px = -1;
-  std::uint32_t staged_left_margin = 0, visible_left_margin = 0;
-#endif
+  void (*native_phase_entry)(void *, const SegaModHost *) = nullptr;   // the drawing mod's own `phase` (render_adapter::wrapped_phase calls it)
   GenesisModScheduler *scheduler = nullptr;   // the lead's
   GenesisSnapshotModState snapshot{};
   GenesisModAudioEntry audio[GENESIS_MOD_AUDIO_ENTRIES_MAX]{};
@@ -244,241 +215,52 @@ void snapshot_identity(GenesisSnapshotIdentity &id) {
 }
 
 
-// The last committed render output of the attached mod, whichever route produced it.
-struct RenderView {
-  const std::vector<luau::OverlayOp> *ops;
-  const std::vector<luau::OverlayLayerDecl> *layers;
-  const std::string *scene;
-  const luau::SpriteSubmission *sprites;
-  const GenesisVirtualSpriteSet *set;   // SEG-140-T010: the native route's submission, already in the shared transport (null for the Luau route and when none was submitted)
-  int fallback_x, fallback_y;           // SEG-152-T005: the fixed overlay's ABI 1 fallback position (native route only; 0 for Luau)
-  std::uint32_t declined, decline_reason;   // SEG-152-T006: the non-fault decline of the committed callback (native route only)
-};
-RenderView render_view() {
+namespace ra = segarecomp::render_adapter;
+
+// SEG-148-T015: the Genesis scheduler as the shared render adapter sees it (mod_render_adapter.hpp). Every rule of the adapter is unchanged; only these accessors are this host's.
+bool bind_in_render() { return g.scheduler != nullptr && g.scheduler->in_callback != 0U && g.scheduler->phase == SEGA_MOD_PHASE_RENDER; }
+void bind_fault(const char *cause) { genesis_mod_fault_current(cause); }
+bool bind_granted(unsigned capability) { return g.scheduler != nullptr && sega_mod_is_granted(&g.scheduler->host, capability); }
+bool bind_callback_ok() { return g.scheduler->fault_status == SEGA_MOD_OK && g.scheduler->external_cause == nullptr; }
+bool bind_usable() { return g.attached && g.scheduler->fault.faulted == 0U && g.scheduler->disabled == 0U; }
+bool bind_exact() { return g.scheduler != nullptr && g.scheduler->exact_frame != 0U; }
+int bind_present(const ra::ExactFrame &f) {
+  const GenesisRasterCapture *raster = g.scheduler->runtime != nullptr ? g.scheduler->runtime->live_raster : nullptr;
+  GenesisModExactFrame ef{};
+  ef.work_ram = f.work_ram;
+  ef.vram = f.vram;
+  ef.lines = f.lines;
+  ef.line_count = f.line_count;
+  ef.width = f.width; ef.height = f.height; ef.side = f.side; ef.requested = f.requested;
+  ef.vram_frame_start = raster != nullptr && f.vram != nullptr && f.vram == raster->frame.vram_start ? 1U : 0U;   // a journaled frame hands out the frame-start VRAM, any other the producer's end-of-frame image
+  return genesis_mod_scheduler_present(g.scheduler, &ef);
+}
+// The render callback of guest frame N runs right after frame N ended; the host produces the frame that callback describes when the runtime counts N + 2 (the producer sees the work-RAM snapshot taken one onset
+// earlier, as for every route).
+bool bind_epoch_current(std::uint64_t frame) { return g.scheduler->runtime != nullptr && frame + 2U == g.scheduler->runtime->virtual_frame_count; }
+const std::uint8_t *bind_render_copy() { return g.scheduler->render_copy_valid != 0U ? g.scheduler->render_copy : nullptr; }
+const GenesisFrameExtension *bind_target() {
+  return g.scheduler != nullptr && g.scheduler->runtime != nullptr && g.scheduler->runtime->live_raster != nullptr ? g.scheduler->runtime->live_raster->extension : nullptr;
+}
+bool bind_script_view(ra::RenderView &v) {
 #ifdef SEGARECOMP_MOD_HAS_LUAU
-  if (g.provider != nullptr) return {&g.provider->overlay(), &g.provider->layers(), &g.provider->scene(), &g.provider->sprites(), nullptr, 0, 0, 0U, 0U};
+  if (g.provider != nullptr) {
+    v = ra::RenderView{};
+    v.ops = &g.provider->overlay(); v.layers = &g.provider->layers(); v.scene = &g.provider->scene(); v.sprites = &g.provider->sprites();
+    return true;
+  }
 #endif
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-  return {&g.visible.overlay, &g.visible.layers, &g.visible.scene, &g.visible.sprites, g.have_visible_set ? g.visible_set.get() : nullptr, g.visible.fallback_x, g.visible.fallback_y, g.visible.declined, g.visible.decline_reason};
-#else
-  std::abort();   // a Luau-only program always has a script provider here
-#endif
+  (void)v;
+  return false;
 }
-
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-// ---- SEG-138-T011: the typed ABI 2 render API (SegaGenesisRenderApi). The rules are luau_api.cpp's (shared with the Luau bindings); a refusal is a fault of the callback with the scheduler's stable cause. ----
-bool in_render() { return g.scheduler != nullptr && g.scheduler->in_callback != 0U && g.scheduler->phase == SEGA_MOD_PHASE_RENDER; }
-int refused_phase() { genesis_mod_fault_current("phase"); return SEGA_MOD_E_PHASE; }
-// The render table is published for overlay.rgba OR scenery.words (a scenery-only provider needs scenery_window), so every overlay/HUD output call checks its own grant: a scenery-only provider cannot draw a HUD through
-// the shared table. Returns 0 when the call may proceed, else the status (phase is checked first, as everywhere).
-int overlay_gate() {
-  if (!in_render()) return refused_phase();
-  if (!sega_mod_is_granted(&g.scheduler->host, SEGA_MOD_CAP_OVERLAY_RGBA)) { genesis_mod_fault_current("capability"); return SEGA_MOD_E_CAPABILITY; }
-  return SEGA_MOD_OK;
+ra::Binding genesis_binding() {
+  ra::Binding b;
+  b.in_render = bind_in_render; b.fault = bind_fault; b.granted = bind_granted; b.callback_ok = bind_callback_ok; b.usable = bind_usable; b.exact = bind_exact; b.present = bind_present;
+  b.epoch_current = bind_epoch_current; b.render_copy = bind_render_copy; b.target = bind_target; b.script_view = bind_script_view;
+  return b;
 }
-int answer(const luau::OverlayCall &r) {
-  if (r.status == luau::OverlayCall::Status::ok) return SEGA_MOD_OK;
-  const bool budget = r.status == luau::OverlayCall::Status::budget;
-  genesis_mod_fault_current(budget ? "budget" : "range");
-  return budget ? SEGA_MOD_E_BUDGET : SEGA_MOD_E_RANGE;
-}
-int api_overlay_layer(std::uint32_t index, std::uint32_t anchor, std::uint32_t reference, std::int32_t dx, std::int32_t dy, std::uint32_t w, std::uint32_t h, std::uint32_t z) {
-  if (const int gate = overlay_gate(); gate != SEGA_MOD_OK) return gate;
-  luau::OverlayLayerDecl d;
-  d.index = static_cast<int>(index > 1000U ? 1000U : index);
-  d.anchor = static_cast<int>(anchor > 1000U ? 1000U : anchor);
-  d.reference = static_cast<int>(reference > 1000U ? 1000U : reference);
-  d.dx = dx;
-  d.dy = dy;
-  d.w = static_cast<int>(w > 100000U ? 100000U : w);
-  d.h = static_cast<int>(h > 100000U ? 100000U : h);
-  d.z = static_cast<int>(z > 1000U ? 1000U : z);
-  return answer(luau::overlay_declare_layer(g.staged, d));
-}
-int api_overlay_target(std::uint32_t index) { const int gate = overlay_gate(); return gate != SEGA_MOD_OK ? gate : answer(luau::overlay_select_target(g.staged, g.target, index)); }
-int api_overlay_rect(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h, std::uint32_t rgba) {
-  const int gate = overlay_gate();
-  return gate != SEGA_MOD_OK ? gate : answer(luau::overlay_rect(g.staged, g.target, x, y, w, h, rgba));
-}
-int api_overlay_text(std::int32_t x, std::int32_t y, const char *ascii, std::uint32_t len, std::uint32_t rgba) {
-  if (const int gate = overlay_gate(); gate != SEGA_MOD_OK) return gate;
-  if (ascii == nullptr && len != 0U) { genesis_mod_fault_current("range"); return SEGA_MOD_E_RANGE; }
-  return answer(luau::overlay_text(g.staged, g.target, x, y, std::string_view(ascii != nullptr ? ascii : "", len), rgba));
-}
-// SEG-152-T005 (ADR 0320 decision 6): the bounded RGBA bitmap calls: validation, clamping, budgets and notes are luau_api.cpp's (one implementation for the staged output the one compositor consumes).
-int api_overlay_bitmap(std::int32_t x, std::int32_t y, std::uint32_t w, std::uint32_t h, const std::uint8_t *rgba, std::uint32_t stride_bytes) {
-  const int gate = overlay_gate();
-  return gate != SEGA_MOD_OK ? gate : answer(luau::overlay_bitmap(g.staged, g.target, x, y, w, h, rgba, stride_bytes));
-}
-int api_overlay_layer_bitmap(std::uint32_t index, std::uint32_t anchor, std::uint32_t reference, std::int32_t dx, std::int32_t dy, std::uint32_t w, std::uint32_t h, std::uint32_t z) {
-  if (const int gate = overlay_gate(); gate != SEGA_MOD_OK) return gate;
-  luau::OverlayLayerDecl d;
-  d.index = static_cast<int>(index > 1000U ? 1000U : index);
-  d.anchor = static_cast<int>(anchor > 1000U ? 1000U : anchor);
-  d.reference = static_cast<int>(reference > 1000U ? 1000U : reference);
-  d.dx = dx;
-  d.dy = dy;
-  d.w = static_cast<int>(w > 100000U ? 100000U : w);
-  d.h = static_cast<int>(h > 100000U ? 100000U : h);
-  d.z = static_cast<int>(z > 1000U ? 1000U : z);
-  return answer(luau::overlay_declare_bitmap_layer(g.staged, d));
-}
-int api_overlay_layer_clip(std::uint32_t index, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) {
-  const int gate = overlay_gate();
-  return gate != SEGA_MOD_OK ? gate : answer(luau::overlay_layer_clip(g.staged, index, x, y, w, h));
-}
-int api_overlay_fallback(std::uint32_t x, std::uint32_t y) { const int gate = overlay_gate(); return gate != SEGA_MOD_OK ? gate : answer(luau::overlay_fallback(g.staged, x, y)); }
-// SEG-152-T006 (ADR 0320 decision 7): a refusal is not a fault. The provider-selectable reasons are the ABI 1 provider-owned vocabulary; STALE_STATE and FAULT are host-originated (a provider must not impersonate them).
-int api_decline(std::uint32_t components, std::uint32_t reason) {
-  if (!in_render()) return refused_phase();
-  const std::uint32_t known = SEGA_GEN_COMPONENT_HUD | SEGA_GEN_COMPONENT_SCENERY | SEGA_GEN_COMPONENT_SPRITES;
-  const bool selectable = reason == SEGA_GEN_REASON_UNSUPPORTED_SCENE || reason == SEGA_GEN_REASON_BAD_STATE || reason == SEGA_GEN_REASON_BAD_SCROLL || reason == SEGA_GEN_REASON_MISMATCH;
-  if (components == 0U || (components & ~known) != 0U || !selectable) { genesis_mod_fault_current("range"); return SEGA_MOD_E_RANGE; }
-  if (g.staged.declined == 0U) g.staged.decline_reason = reason;   // the first reason wins; the components accumulate
-  g.staged.declined |= components;
-  return SEGA_MOD_OK;
-}
-int api_scene(const char *id, std::uint32_t len) {
-  if (!in_render()) return refused_phase();
-  if (id == nullptr) { genesis_mod_fault_current("range"); return SEGA_MOD_E_RANGE; }
-  return answer(luau::overlay_scene(g.staged, std::string_view(id, len)));
-}
-int api_virtual_sprites(const GenesisVirtualSpriteSet *set) {
-  if (const int gate = overlay_gate(); gate != SEGA_MOD_OK) return gate;   // documented as needing overlay.rgba
-  if (set == nullptr || g.have_staged_set) { genesis_mod_fault_current("range"); return SEGA_MOD_E_RANGE; }   // one set per callback, and a set is required
-  if (!g.staged_set) g.staged_set = std::make_unique<GenesisVirtualSpriteSet>();
-  std::memcpy(g.staged_set.get(), set, sizeof *set);
-  g.have_staged_set = true;
-  return SEGA_MOD_OK;
-}
-std::uint64_t fnv1a64(const std::uint8_t *data, std::size_t n) {
-  std::uint64_t h = 14695981039346656037ULL;
-  for (std::size_t i = 0; i < n; ++i) { h ^= data[i]; h *= 1099511628211ULL; }
-  return h;
-}
-int api_scenery_window(std::uint32_t plane, std::int32_t cell_x0, std::int32_t cell_y0, std::uint32_t cols, std::uint32_t rows, const std::uint16_t *words) {
-  if (!in_render()) return refused_phase();
-  if (!sega_mod_is_granted(&g.scheduler->host, SEGA_MOD_CAP_SCENERY_WORDS)) { genesis_mod_fault_current("capability"); return SEGA_MOD_E_CAPABILITY; }
-  if (!segarecomp::scenery::submission_in_range(plane, cell_x0, cell_y0, cols, rows, words, plane < 2U && g.staged_scenery[plane][0].present && g.staged_scenery[plane][1].present)) {
-    genesis_mod_fault_current("range");   // one window per plane per callback, inside the declared bounds
-    return SEGA_MOD_E_RANGE;
-  }
-  Mod::SceneryWindow &w = g.staged_scenery[plane][g.staged_scenery[plane][0].present ? 1U : 0U];   // the first free slot of the plane; a third window was refused above (range fault)
-  w.present = true;
-  w.x0 = cell_x0;
-  w.y0 = cell_y0;
-  w.cols = cols;
-  w.rows = rows;
-  w.words.assign(words, words + static_cast<std::size_t>(cols) * rows);
-  return SEGA_MOD_OK;
-}
-// SEG-152-T007: marks screen rows of one plane as answered by the VDP's own plane as a provider word (ABI 1 own_plane). Needs `scenery.words`, like scenery_window; validated before anything is staged.
-int api_scenery_generic_rows(std::uint32_t plane, const std::uint8_t *mask, std::uint32_t rows, std::uint32_t mask_bytes) {
-  if (!in_render()) return refused_phase();
-  if (!sega_mod_is_granted(&g.scheduler->host, SEGA_MOD_CAP_SCENERY_WORDS)) { genesis_mod_fault_current("capability"); return SEGA_MOD_E_CAPABILITY; }
-  if (!segarecomp::scenery::mask_in_range(plane, mask, rows, mask_bytes) || g.staged_row_mask_submitted[plane]) {
-    genesis_mod_fault_current("range");
-    return SEGA_MOD_E_RANGE;
-  }
-  segarecomp::scenery::mask_store(g.staged_row_mask[plane], mask, mask_bytes);
-  g.staged_row_mask_submitted[plane] = true;
-  return SEGA_MOD_OK;
-}
-// SEG-152-T017 (ABI minor 3): per-row world-origin delta in whole plane cells (see mod_scenery_window.hpp). Needs `scenery.words`; validated before anything is staged; one submission per plane per callback.
-int api_scenery_row_origin(std::uint32_t plane, const std::int16_t *delta_cells, std::uint32_t rows, std::uint32_t bytes) {
-  if (!in_render()) return refused_phase();
-  if (!sega_mod_is_granted(&g.scheduler->host, SEGA_MOD_CAP_SCENERY_WORDS)) { genesis_mod_fault_current("capability"); return SEGA_MOD_E_CAPABILITY; }
-  if (!segarecomp::scenery::origin_in_range(plane, delta_cells, rows, bytes) || g.staged_row_origin_submitted[plane]) {
-    genesis_mod_fault_current("range");
-    return SEGA_MOD_E_RANGE;
-  }
-  segarecomp::scenery::origin_store(g.staged_row_origin[plane], delta_cells, rows);
-  g.staged_row_origin_submitted[plane] = true;
-  return SEGA_MOD_OK;
-}
-// ADR 0315: the per-side margin of the host's most recently PUBLISHED extension result, read from the runtime's own publication (never cached): zero for Original, 4:3, a failed production or before the first one,
-// because the runtime publishes a result (status NONE / UNAVAILABLE, side 0) for every frame, including the ones that return before prepare().
-std::uint32_t current_margin() {
-  if (g.scheduler == nullptr || g.scheduler->runtime == nullptr || g.scheduler->runtime->live_raster == nullptr || g.scheduler->runtime->live_raster->extension == nullptr) return 0U;
-  const GenesisExtensionResult &r = g.scheduler->runtime->live_raster->extension->result;
-  const GenesisFrameExtension *ext = g.scheduler->runtime->live_raster->extension;
-  return ext->extension_shown != 0U && (r.status == GENESIS_EXT_AVAILABLE || r.status == GENESIS_EXT_PARTIAL) ? r.side : 0U;
-}
-int api_view_margin(std::uint32_t *margin_px) {
-  if (!in_render()) return refused_phase();
-  if (margin_px == nullptr) { genesis_mod_fault_current("range"); return SEGA_MOD_E_RANGE; }
-  *margin_px = g.exact_running ? g.exact_side : current_margin();   // inside an exact-frame callback the margin is the one of the frame being produced
-  return SEGA_MOD_OK;
-}
-int api_view_left(std::uint32_t left_px, std::uint32_t margin_px) {
-  if (!in_render()) return refused_phase();
-  if (left_px > 2U * 672U || margin_px > 672U) { genesis_mod_fault_current("range"); return SEGA_MOD_E_RANGE; }   // 672 = SV_EXT_MAX_SIDE; whether it fits the planned total is the host's validation at production
-  g.staged_left_px = static_cast<std::int64_t>(left_px);
-  g.staged_left_margin = margin_px;   // the margin the provider computed for, not the one the host happens to show at the call
-  return SEGA_MOD_OK;
-}
-#ifdef SEGARECOMP_MOD_VIEWER
-// SEG-152-T004 (ADR 0320 decision 5): the typed helper table re-exports the host's existing functions; there is no second VDP interpretation here.
-extern "C" const GenesisCompatHost *genesis_native_compat_host(void);
-SegaGenesisVdpHelpers make_vdp_helpers() {
-  const GenesisCompatHost *h = genesis_native_compat_host();
-  SegaGenesisVdpHelpers t{};
-  t.size = sizeof t;
-  t.read_hscroll = h->read_hscroll;
-  t.read_vscroll = h->read_vscroll;
-  t.vscroll_is_per_column = h->vscroll_is_per_column;
-  t.cram_rgb = h->cram_rgb;
-  return t;
-}
-const SegaGenesisVdpHelpers g_vdp_helpers = make_vdp_helpers();
-static_assert(SEGA_GEN_COMPONENT_HUD == GENESIS_COMPAT_HUD && SEGA_GEN_COMPONENT_SCENERY == GENESIS_COMPAT_SCENERY && SEGA_GEN_COMPONENT_SPRITES == GENESIS_COMPAT_SPRITES &&
-              SEGA_GEN_REASON_UNSUPPORTED_SCENE == GENESIS_COMPAT_UNSUPPORTED_SCENE && SEGA_GEN_REASON_BAD_STATE == GENESIS_COMPAT_BAD_STATE && SEGA_GEN_REASON_BAD_SCROLL == GENESIS_COMPAT_BAD_SCROLL &&
-              SEGA_GEN_REASON_MISMATCH == GENESIS_COMPAT_MISMATCH, "the ABI 2 component and reason values are the ABI 1 ones");
-static_assert(sizeof(SegaGenesisFrameLine) == sizeof(GenesisCompatLine) && offsetof(SegaGenesisFrameLine, cram) == offsetof(GenesisCompatLine, cram) && offsetof(SegaGenesisFrameLine, vsram) == offsetof(GenesisCompatLine, vsram),
-              "the ABI 2 frame line has the layout of the ABI 1 compat line");
-#endif
-SegaGenesisRenderApi g_render_api = {sizeof(SegaGenesisRenderApi), api_overlay_layer, api_overlay_target, api_overlay_rect, api_overlay_text, api_scene, api_virtual_sprites, api_scenery_window, api_view_margin, api_view_left, {nullptr, nullptr, nullptr, nullptr},
-                                   api_overlay_bitmap, api_overlay_layer_bitmap, api_overlay_layer_clip, api_overlay_fallback, api_decline, api_scenery_generic_rows, api_scenery_row_origin};
-
-// The provider's `phase` entry, wrapped: a render callback starts from an empty staging area, and what it staged becomes visible only if the callback finished without a fault (a faulted callback leaves nothing).
-void wrapped_phase(void *state, const SegaModHost *host) {
-  const bool render = host->phase == SEGA_MOD_PHASE_RENDER;
-  if (render) {
-    g.staged = luau::Output{}; g.target = 0; g.visible = luau::Output{}; g.have_staged_set = false; g.have_visible_set = false;
-    for (auto &plane_windows : g.staged_scenery) for (Mod::SceneryWindow &w : plane_windows) w = Mod::SceneryWindow{};
-    for (auto &plane_windows : g.visible_scenery) for (Mod::SceneryWindow &w : plane_windows) w = Mod::SceneryWindow{};   // nothing of an earlier frame survives the start of a render callback
-    for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_row_mask[plane] = segarecomp::scenery::RowMask{}; g.visible_row_mask[plane] = segarecomp::scenery::RowMask{}; g.staged_row_origin[plane] = segarecomp::scenery::RowOrigin{}; g.visible_row_origin[plane] = segarecomp::scenery::RowOrigin{}; g.staged_row_origin_submitted[plane] = false; g.staged_row_mask_submitted[plane] = false; }
-    g.staged_left_px = g.visible_left_px = -1;
-  }
-  g.native_phase_entry(state, host);
-  if (render && g.scheduler->fault_status == SEGA_MOD_OK && g.scheduler->external_cause == nullptr) {
-    g.visible = std::move(g.staged);
-    if (g.have_staged_set) {
-      std::swap(g.visible_set, g.staged_set); g.have_visible_set = true;
-      g.visible_set_frame = host->frame;
-      g.visible_set_digest_valid = g.scheduler->render_copy_valid != 0U;
-      g.visible_set_digest = g.visible_set_digest_valid ? fnv1a64(g.scheduler->render_copy, GENESIS_MOD_WORK_RAM_BYTES) : 0U;
-    }
-    for (unsigned plane = 0; plane < 2U; ++plane) for (unsigned k = 0; k < 2U; ++k) std::swap(g.visible_scenery[plane][k], g.staged_scenery[plane][k]);
-    for (unsigned plane = 0; plane < 2U; ++plane) { std::swap(g.visible_row_mask[plane], g.staged_row_mask[plane]); std::swap(g.visible_row_origin[plane], g.staged_row_origin[plane]); }
-    g.visible_scenery_frame = host->frame;
-    g.visible_left_px = g.staged_left_px;
-    g.visible_left_margin = g.staged_left_margin;
-  }
-  if (render) {
-    g.staged_left_px = -1;
-    g.staged = luau::Output{}; g.have_staged_set = false;
-    for (auto &plane_windows : g.staged_scenery) for (Mod::SceneryWindow &w : plane_windows) w = Mod::SceneryWindow{};
-    for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_row_mask[plane] = segarecomp::scenery::RowMask{}; g.staged_row_mask_submitted[plane] = false; g.staged_row_origin[plane] = segarecomp::scenery::RowOrigin{}; g.staged_row_origin_submitted[plane] = false; }
-  }
-}
-#endif
 
 }  // namespace
-
-extern "C" {
-
-}  // extern "C"
 
 namespace {
 
@@ -598,8 +380,8 @@ bool configure(Member &m, bool lead, GenesisModConfig &c) {
     std::memcpy(&m.native_table, native, native->size < sizeof m.native_table ? native->size : sizeof m.native_table);   // a table smaller than the ABI's is refused by the scheduler's negotiation (E_ABI_TABLE_SIZE), never read past
     if (lead) {   // only the drawing mod stages render output; the others have no render API (no presentation capability)
       g.native_phase_entry = native->phase;
-      m.native_table.phase = wrapped_phase;
-      c.render_api = &g_render_api;
+      m.native_table.phase = ra::wrapped_phase;
+      c.render_api = ra::render_api();
     }
     c.provider = &m.native_table;
     c.provider_state = native_state;
@@ -607,7 +389,7 @@ bool configure(Member &m, bool lead, GenesisModConfig &c) {
     c.required[0] = m.row.required[0]; c.required[1] = m.row.required[1];
     c.optional[0] = m.row.optional[0]; c.optional[1] = m.row.optional[1];
 #ifdef SEGARECOMP_MOD_VIEWER
-    c.vdp_helpers = &g_vdp_helpers;   // SEG-152-T004: the host's own pure VDP functions (ABI 1 GenesisCompatHost), re-exported through the ABI 2 Genesis table
+    c.vdp_helpers = ra::vdp_helpers();   // SEG-152-T004: the host's own pure VDP functions (ABI 1 GenesisCompatHost), re-exported through the ABI 2 Genesis table
 #endif
 #else
     return refuse_begin("E_PROVIDER_ENTRY");
@@ -744,6 +526,7 @@ int segarecomp_capture_mod_begin(GenesisRuntime *runtime) {
 #ifdef SEGARECOMP_MOD_HAS_LUAU
   g.provider = g.lead->luau.get();
 #endif
+  ra::bind(genesis_binding(), g.native_phase_entry);
   const char *why = "";
 #ifdef SEGARECOMP_MOD_SET
   std::uint8_t identity[32];
@@ -808,147 +591,9 @@ const GenesisSnapshotModState *segarecomp_scheduled_mod_snapshot(void) { return 
 #ifdef SEGARECOMP_MOD_VIEWER
 // SEG-138-T010: the compatibility table that presents the mod's render output.
 
-namespace {
-struct Presented {
-  luau::OverlayImage image;
-  luau::RasterizedLayers layers;
-  luau::SpriteSubmission sprites;   // SEG-140-T008: the virtual sprites committed by the last successful render callback
-  const GenesisVirtualSpriteSet *set = nullptr;   // SEG-140-T010: the native route's committed set (owned by the adapter, valid until the next render callback)
-  int fallback_x = 0, fallback_y = 0;   // SEG-152-T005: the committed callback's fixed-overlay fallback position
-  bool fixed = false, have = false, have_sprites = false, have_set = false, scenery = false, left_ok = false;
-} p;
-
-void prepare(void *, const GenesisCompatFrame *frame, GenesisCompatDecision *out) {
-  out->accepted = 0;
-  out->reason = GENESIS_COMPAT_OK;
-  p.have = false;
-  p.have_sprites = false;
-  p.have_set = false;
-  p.scenery = false;
-  p.left_ok = false;
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-  g.exact_served = false;
-#endif
-  if ((frame->requested & (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY)) == 0) return;
-  if (!g.attached || g.scheduler->fault.faulted != 0U || g.scheduler->disabled != 0U) {   // a faulted mod presents nothing; the guest and the picture go on
-    out->reason = GENESIS_COMPAT_FAULT;
-    return;
-  }
-  unsigned accepted = 0;
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-  // ADR 0320 (SEG-152-T003): an exact-frame provider (it required frame.vdp) has its `render` callback run HERE, once per produced frame, with an immutable copy of this frame's data. What it stages is consumed by this very
-  // call: there is no epoch to bind, so nothing of another frame can be served. An ordinary provider is untouched (its callback ran after the previous snapshot; the epoch rules below apply).
-  const bool exact = g.scheduler->exact_frame != 0U;
-  std::uint32_t eff_side = frame->side;
-  g.exact_served = false;
-  if (exact) {
-    const GenesisRasterCapture *raster = g.scheduler->runtime != nullptr ? g.scheduler->runtime->live_raster : nullptr;
-    const GenesisFrameExtension *ext = raster != nullptr ? raster->extension : nullptr;
-    eff_side = ext == nullptr || ext->extension_shown != 0U ? frame->side : 0U;   // Original and exact 4:3 show no extension: the view reports side 0 (ADR 0315)
-    GenesisModExactFrame ef{};
-    ef.work_ram = frame->work_ram;
-    ef.vram = frame->vram;
-    ef.lines = reinterpret_cast<const SegaGenesisFrameLine *>(frame->lines);
-    ef.line_count = frame->line_count;
-    ef.width = frame->width; ef.height = frame->height; ef.side = eff_side; ef.requested = frame->requested;
-    ef.vram_frame_start = raster != nullptr && frame->vram != nullptr && frame->vram == raster->frame.vram_start ? 1U : 0U;   // a journaled frame hands out the frame-start VRAM, any other the producer's end-of-frame image
-    g.exact_side = eff_side;
-    g.exact_running = true;
-    const int ran = genesis_mod_scheduler_present(g.scheduler, &ef);
-    g.exact_running = false;
-    if (!ran) {
-      if (g.scheduler->disabled != 0U || g.scheduler->fault.faulted != 0U) out->reason = GENESIS_COMPAT_FAULT;   // a genuine callback fault: nothing staged is served
-      return;
-    }
-    g.exact_served = true;
-  }
-  // SEG-140-T011: a window belongs to exactly one produced frame. The render callback of guest frame N runs right after frame N ended; the host produces the frame that callback describes when the runtime counts N + 2
-  // (the producer sees the work-RAM snapshot taken one onset earlier, as for every route). A window committed for any other frame (a rewind, a load, a skipped callback), or none, is never served.
-  const bool current = g.exact_served || (!exact && g.scheduler->runtime != nullptr && g.visible_scenery_frame + 2U == g.scheduler->runtime->virtual_frame_count);
-  // ADR 0315: framing is a render-API feature of its own, independent of scenery: a provider with generic scenery can request a placement without claiming authored scenery. It is served only for the frame it was
-  // declared for (the same epoch), only when it was computed for the margin this frame is produced with, and only inside the planned total; anything else is the centred layout.
-  const bool declared = current && g.visible_left_px >= 0;
-  p.left_ok = declared && eff_side > 0U && g.visible_left_margin == eff_side && g.visible_left_px <= 2 * static_cast<std::int64_t>(eff_side);
-  if ((frame->requested & GENESIS_COMPAT_SCENERY) != 0U) {
-    p.scenery = current && (g.visible_scenery[0][0].present || g.visible_scenery[1][0].present || g.visible_row_mask[0].any || g.visible_row_mask[1].any);   // ADR 0314: a frame is served when at least one plane has a window (an empty plane is a window of blank cells); a plane without one is left to the generic extension
-    if (p.scenery) accepted |= GENESIS_COMPAT_SCENERY;
-    // The windows of a callback that declared a placement were built for THAT view: when the placement is not valid for this frame's geometry they are not served either (they would answer the wrong
-    // cells), so the scenery falls back to the generic extension. The HUD and sprite contributions are independent of the view and stay accepted. A provider that declared no placement is untouched.
-    if (declared && !p.left_ok && p.scenery) { p.scenery = false; accepted &= ~static_cast<unsigned>(GENESIS_COMPAT_SCENERY); }
-  }
-#endif
-  const RenderView view_now = render_view();
-  std::uint32_t declined = view_now.declined;
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-  if (!current) declined = 0U;   // a refusal belongs to the frame of the callback that made it: the same epoch guard as the windows and the placement (a skipped callback, restore, rewind or any discontinuity drops it)
-#endif   // SEG-152-T006: components the provider refused for this frame (never a fault): their output is discarded, the generic path serves them
-  if ((declined & GENESIS_COMPAT_SCENERY) != 0U) { p.scenery = false; accepted &= ~static_cast<unsigned>(GENESIS_COMPAT_SCENERY); }
-  if ((frame->requested & GENESIS_COMPAT_HUD) != 0U) {
-    const RenderView view = view_now;
-    static const std::vector<luau::OverlayOp> no_ops;
-    const bool hud_declined = (declined & GENESIS_COMPAT_HUD) != 0U;   // a declined HUD presents no overlay or layer; the virtual sprites are the SPRITES component's and are declined separately
-    const std::vector<luau::OverlayOp> &ops = hud_declined ? no_ops : *view.ops;
-    p.have_sprites = view.sprites->total > 0 && (declined & GENESIS_COMPAT_SPRITES) == 0U;
-    if (p.have_sprites) p.sprites = *view.sprites;
-    p.set = view.set;
-    p.have_set = view.set != nullptr && view.set->count > 0 && (declined & GENESIS_COMPAT_SPRITES) == 0U;
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-    if (p.have_set && frame->work_ram != nullptr) {   // W04 gap B (a provider without frame.work_ram has no snapshot: the compositor then rejects game art as UNVERIFIED_STATE, as before): a set naming the game's own art must belong to THIS frame's epoch; otherwise the whole set is dropped (a stale submission, a restore, a rewind or a skipped callback never draws game art)
-      bool verified = false;
-      for (std::uint32_t i = 0; i < view.set->count && i < GENESIS_VSPRITE_MAX; ++i) verified = verified || view.set->sprites[i].provenance == GENESIS_VSPRITE_GAME_STATE_VERIFIED;
-      const bool epoch = g.exact_served ? g.visible_set_digest_valid && fnv1a64(frame->work_ram, GENESIS_MOD_WORK_RAM_BYTES) == g.visible_set_digest   // exact frame: the copy the callback ran against is this frame's own
-                                        : g.scheduler->runtime != nullptr && g.visible_set_frame + 2U == g.scheduler->runtime->virtual_frame_count && g.visible_set_digest_valid && frame->work_ram != nullptr &&
-                         fnv1a64(frame->work_ram, GENESIS_MOD_WORK_RAM_BYTES) == g.visible_set_digest;
-      if (verified && !epoch) p.have_set = false;
-    }
-#endif
-    if (!ops.empty() || p.have_sprites || p.have_set) {
-      p.image = luau::rasterize_overlay(ops);
-      p.fixed = false;
-      for (const luau::OverlayOp &op : ops) p.fixed = p.fixed || op.layer == 0;
-      p.layers.clear();
-      if (!hud_declined) for (const luau::OverlayLayerDecl &d : *view.layers) p.layers.emplace_back(d, luau::rasterize_layer(d, ops));
-      p.fallback_x = view.fallback_x;
-      p.fallback_y = view.fallback_y;
-      p.have = true;
-      accepted |= GENESIS_COMPAT_HUD;
-    }
-  }
-  out->accepted = accepted;
-  if (accepted == 0U && declined != 0U) out->reason = static_cast<std::uint8_t>(view_now.decline_reason);   // SEG-152-T006: the provider's diagnostic, reported exactly as an ABI 1 decline (a host reason is never provider-selectable)
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-  if (declined == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_SPRITES)) p.left_ok = false;   // a wholly declined frame is generic: no placement either
-  if (p.left_ok) { out->left_px = static_cast<std::int32_t>(g.visible_left_px); out->has_left_px = 1U; }   // with the verdict OK even when no component is accepted (ADR 0315)
-#endif
-  if (accepted == 0U) return;
-  const std::string &scene = *render_view().scene;
-  if (!scene.empty() && scene.size() <= GENESIS_COMPAT_SCENE_MAX) std::memcpy(out->scene, scene.c_str(), scene.size() + 1U);
-}
-// SEG-140-T011: answers only from the committed window of the frame `prepare` accepted; a cell outside it is a failed answer (the host then withdraws the frame's authored-scenery claim), never a guess.
-int scenery_word(void *, unsigned plane, unsigned row, int x, int hscroll, int vscroll, uint16_t *word) {
-#ifdef SEGARECOMP_MOD_HAS_NATIVE
-  if (!p.scenery || plane > 1U || word == nullptr) return 0;
-  return segarecomp::scenery::answer(g.visible_row_mask[plane], g.visible_scenery[plane], static_cast<int>(row), x, hscroll, vscroll, word, GENESIS_COMPAT_WORD_VDP_START, GENESIS_COMPAT_WORD_GENERIC, &g.visible_row_origin[plane]);   // SEG-152-T017: the per-row origin delta; SEG-152-T007: a marked screen row is the VDP's own word as a provider word (honoured only on this adapter's trusted attach); ADR 0314: a plane without a window is left to the generic extension
-#else
-  (void)plane; (void)row; (void)x; (void)hscroll; (void)vscroll; (void)word;
-  return 0;
-#endif
-}
-int hud(void *, GenesisCompatOverlay *out) {
-  const int hud_drawn = luau::pack_hud(p.have, p.fixed, p.image, p.layers, out, p.fallback_x, p.fallback_y);
-  bool sprites = p.have_sprites && luau::pack_sprites(p.sprites, out->vsprites);
-  if (p.have_set && out->vsprites != nullptr) {   // the native route's set is already the shared transport: copied as submitted
-    std::memcpy(out->vsprites, p.set, sizeof *out->vsprites);
-    sprites = true;
-  }
-  return hud_drawn != 0 || sprites ? 1 : 0;
-}
-const GenesisNativeCompat kTable = {GENESIS_NATIVE_COMPAT_ABI, "scheduled-mod-host", 1, GENESIS_COMPAT_HUD | GENESIS_COMPAT_SPRITES | GENESIS_COMPAT_SCENERY, prepare, scenery_word, hud};
-}  // namespace
-
 const GenesisNativeCompat *segarecomp_patch_provider(void **state_out) {
   *state_out = nullptr;
-  return &kTable;
+  return ra::compat_table();
 }
 #endif
 
@@ -992,7 +637,7 @@ std::string member_summary(const Member &m, bool lead) {
   std::size_t op_count = 0;
   std::string overlay_hex;
   if (lead) {
-    const RenderView view = render_view();
+    const ra::RenderView view = ra::render_view();
     op_count = view.ops->size();
     if (op_count != 0U) {
       const luau::OverlayImage image = luau::rasterize_overlay(*view.ops);

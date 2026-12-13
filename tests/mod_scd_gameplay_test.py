@@ -377,7 +377,7 @@ def check_gameplay(packages):
         refused(label, code, "mod", "check", example("refuse-%d" % len(list(tmp.glob("refuse-*"))), source, mutate=mutate, script=script))
 
 
-    check_refused("an overlay capability (SEG-148-T009 has not run)", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"host.log", ', '"host.log", "overlay.rgba", '))
+    check_refused("an overlay capability of a Luau package (the Sega CD presentation is native-only, SEG-148-T015)", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"host.log", ', '"host.log", "overlay.rgba", '))
     check_refused("function hooks", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"host.log", ', '"hook.function", "host.log", '))
     check_refused("a Z80 RAM read capability", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"input.read", ', '"input.read", "memory.read.z80.ram", '))
     check_refused("an undeclared space in a memory range", "E_MEMORY_SPACE", lambda t: t.replace('space = "main.work_ram"', 'space = "sub.word_ram"'))

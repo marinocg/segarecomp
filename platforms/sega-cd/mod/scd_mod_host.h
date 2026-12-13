@@ -13,6 +13,10 @@
  *   --mod-checkpoint N --mod-state-save FILE   capture at the barrier after N finished frames, verify the round trip, write the state
  *   --mod-state-load FILE       restore before running
  *   --mod-rewind N:K            capture in memory after N finished frames, run K more, restore, and continue: the rewind path of the same codec
+ *   --mod-margin N              SEG-148-T015, a program whose mod draws: present every frame headlessly through the shared Genesis VDP presentation adapter with a per-side margin of N source pixels
+ *                               (8..672; 0 = Original) and report each presented frame's extension result in MOD_SUMMARY (`present`). Needs --mod-frames.
+ *   --mod-present-dir DIR       with --mod-margin: also write present_<onset>.rgb (RGB24, (width + 2 * margin) x height) and hud_<onset>.rgba for every presented frame, and present.jsonl: one line per
+ *                               presented frame (the object of a `present.frames` entry), never truncated. `present.frames` keeps the first 256 frames; `present.totals` aggregates every one.
  * One `MOD_SUMMARY {json}` line goes to stderr.
  */
 #include <stdio.h>
