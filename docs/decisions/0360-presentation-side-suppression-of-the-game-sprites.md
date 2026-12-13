@@ -22,17 +22,27 @@ disc it is a different, larger operation). The requirement is presentation only.
 4. **Atomic with the replacement.** The suppression belongs to the HUD component of the same callback and frame. It is not applied without an accepted HUD
    (nothing drawn, declined, `view_bound` withdrawal, stale callback), when virtual sprites of the callback are not served, and it is withdrawn after
    production (the frame is produced again without it, `prepare` not being re-run) when a scenery cell failure withdraws the bound HUD, the virtual-sprite set
-   is rejected, a layer image cannot be transported, or nothing was drawn. The one case the host cannot take back is a positioned layer the presenter itself
-   cannot place in the window (reported per layer, as for every layer).
-5. The request travels on a host-private channel (`genesis_vdp_sprite_suppress_set`): the ABI 1 provider interface is unchanged. The presented picture
-   reaches the window as `SvExtendedSurface::native_picture`, shown exactly when the surface's HUD is (also in Original).
-6. Luau packages have no binding for it (they cannot name it, so nothing is silently ignored); a binding is later work.
+   is rejected, a layer image cannot be transported, or nothing was drawn.
+5. **Visible in the window.** "Drawn" by the producer is not yet "shown": the window presenter may replace, narrow or reject parts of it. The window therefore
+   keeps both pictures and, on every upload (also a style change on the paused frame), shows the one without the sprites only while the whole replacement is
+   visible: every opaque pixel of the fixed overlay inside the visible columns (and at least something drawn), every positioned layer placed, the
+   virtual-sprite set credited, and a set with pixels in a side column only while that side is shown exactly as produced (Raw or an authored surface, full
+   produced width, no window-plane HUD band: the pixels are counted per side, not per place). Otherwise the game's own picture is shown, sprites included
+   (virtual sprites composed over the suppressed picture are then not shown or counted in the picture), and recomposed top-band rows are replaced by the
+   game's own rows. The judgement is per frame and conservative: the host does not know which part of a replacement stands for which entry. So a package whose
+   set also draws margin actors keeps the game's sprites under Comfort and Borders on a non-authored surface.
+   One residue: the side columns of a surface were produced without the named entries, so where they are still shown in that fallback, a part of a named sprite
+   lying outside the native picture (never visible in the game's own picture) is absent there.
+6. The request travels on a host-private channel (`genesis_vdp_sprite_suppress_set`): the ABI 1 provider interface is unchanged. The presented picture
+   reaches the window as `SvExtendedSurface::native_picture`, shown under rule 5 (also in Original).
+7. Luau packages have no binding for it (they cannot name it, so nothing is silently ignored); a binding is later work.
 
 ## 3. Evidence
 
 `tests/mod_render_parity_test.cpp`, case `suppress` (a hand-built sprite table: overlap, priority over a plane, a sprite across the left edge in picture and
 margin, the 21st sprite of a line staying dropped, every withdrawal, range faults, Original, the ordinary route, identical output through the Sega CD and the
-Genesis scheduled-mod hosts, VRAM and native artifact unchanged) and `tests/genesis_native_compat_viewer_sdl_test.c` (the real SDL viewer window, Genesis).
+Genesis scheduled-mod hosts, VRAM and native artifact unchanged) `tests/genesis_native_compat_viewer_sdl_test.c` (the real SDL viewer window, Genesis) and `libs/viewer/test/sv_vsprite_admission_test.c` (rule 5: side styles,
+HUD and top bands, restyle, uncredited set, unplaceable layer, clipped or transparent overlay).
 Synthetic data only.
 
 ## 4. Consequences

@@ -106,8 +106,8 @@ scenery including an unanswered cell, Original) it withdraws the bound component
 
 `SegaGenesisRenderApi::suppress_sprites(entries, count)` (both tables, [ADR 0360](../decisions/0360-presentation-side-suppression-of-the-game-sprites.md); appended after `view_bound`; needs `overlay.rgba`)
 names sprite-attribute-table entries of the described frame that are not drawn in the PRESENTED picture (native area and columns beside it), so a package can redraw the game's HUD elsewhere. Sprite line
-limits, guest memory, status and the guest's frame artifact are unchanged. It applies only together with that callback's delivered HUD output and is withdrawn whenever any of it is not (never a hidden HUD
-without its replacement). Entry numbers 0-79, 1-80 per call, calls accumulate; anything else is a range fault. Luau has no binding.
+limits, guest memory, status and the guest's frame artifact are unchanged. It applies only together with that callback's delivered HUD output and is withdrawn whenever any of it is not; the window also falls back to the game's own
+picture while it cannot show the whole replacement (ADR 0360 rule 5): never a hidden HUD without its replacement. Entry numbers 0-79, 1-80 per call, calls accumulate; anything else is a range fault. Luau has no binding.
 
 `frame.word_ram` (id 18): in `render`, `host->read(SEGA_SCD_SPACE_MAIN_WORD_RAM, ...)` reads a copy of the declared ranges taken right after the onset's `frame-end` (the point of the work-RAM render copy);
 bytes the main CPU did not own then (2M: Word RAM not returned to main; 1M: outside main's bank), or a frame without a copy (after a restore, before the next onset), return `SEGA_MOD_E_NOT_OWNER`

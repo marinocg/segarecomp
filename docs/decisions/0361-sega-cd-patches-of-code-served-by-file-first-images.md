@@ -39,7 +39,13 @@ and data-over-proven-code refusals are unchanged. Injected `guest-asm` blocks do
 
 - The evidence says the file compiled, not that the patched bytes are code, or that the game loads the file, or that it uses this copy of it: if the game reads
   another file with the old bytes, it runs that file.
-- A file the policy does not compile (oversize, filtered out, over budget, or byte-identical to another file) is refused.
+- A file of which no compiled image holds the bytes (larger than 512 KiB or the `--file-first-max-bytes` limit, no structure, over budget) is not eligible by
+  this route; only a disc extent can then prove the patch. A file larger than 512 KiB is not even asked about.
+- The witness of rule 4 matches length and digest, not the position: a file with a byte-identical twin is eligible through the one image compiled for both
+  (identical bytes compile identically). The binding restriction is placed by position, so if the PATCHED bytes equal an earlier file's, no image is compiled
+  at the patched file's position and the patched build is refused.
+- Both builds must prove a patch the same way: when a disc extent proves it in the original build, the patched build is not asked about the file, and it is
+  refused if no extent proves the patched bytes there.
 - The restriction covers the whole file: a game that also runs parts of it on the sub CPU or at a second base stops with the typed refusal.
 - A data edit of a file-first file is still judged only against proven extents (ADR 0328's limit is unchanged).
 

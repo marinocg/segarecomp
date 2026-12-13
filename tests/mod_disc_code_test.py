@@ -219,6 +219,33 @@ def file_first_patch(tmp, cache):
             "E_DISC_ISO_FILE", "a file the disc does not have")
 
 
+def file_first_large_file(tmp, cache):
+    """A named file larger than any file-first image (512 KiB): --file-first neither compiles nor asks about it, and a patch a disc extent proves builds as without the option."""
+    fx, truth = fixture(tmp, "main_bigfile")
+    p = truth["patch"]
+    module, base = p["module_offset"], p["main_base"]
+    mods = Mod(tmp, fx)
+    disc_args = ["--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin", "--runtime-dir", ROOT, "--cc", CC, "--budget", BUDGET, "--jobs", "4", "--cache-dir", cache]
+    named = {"iso_file": "/STAGE.BIN;1", "code_cpu": "main", "load_address": "0x%x" % (base + 2), "original": mods.track[module + 2:module + 4]}
+    project = mods.project(edits=[(2, (0xB007).to_bytes(2, "big"), named)])
+    for name, extra in (("big-plain", []), ("big-ff", ["--file-first", "structural"])):
+        code, doc, err = cli("disc-build", project, "--out", tmp / name, *disc_args, *extra)
+        check(code == 0 and doc.get("ok") is True and doc.get("file_first_patched") == 0, "an extent-proven patch of a 576 KiB named file builds (%s): %s %s" % (name, doc, err[-600:]))
+
+
+def file_first_twin_file(tmp, cache):
+    """ADR 0361: the original disc's witness is by length and digest, so a file whose bytes another file also has is eligible; its patched bytes are its own image. The budget ends before the module runs, so
+    no disc extent proves it and this route decides."""
+    fx, truth = fixture(tmp, "main_twin")
+    p = truth["patch"]
+    module, base, mark = p["module_offset"], p["main_base"], p["main_mark"]
+    mods = Mod(tmp, fx)
+    named = {"iso_file": "/STAGE.BIN;1", "code_cpu": "main", "load_address": "0x%x" % (base + 2), "original": mods.track[module + 2:module + 4]}
+    code, doc, err = cli("disc-build", mods.project(edits=[(2, (0xB007).to_bytes(2, "big"), named)]), "--out", tmp / "twin", "--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin",
+                         "--runtime-dir", ROOT, "--cc", CC, "--budget", "2000", "--jobs", "4", "--cache-dir", cache, "--file-first", "structural")
+    check(code == 0 and doc.get("ok") is True and doc.get("file_first_patched") == 1, "a patched file with an identical twin is eligible through the twin's image: %s %s" % (doc, err[-600:]))
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="scd-modcode-") as tmp:
         tmp = pathlib.Path(tmp)
@@ -407,6 +434,8 @@ def main():
         check(code == 2, "an explicit instruction budget is required")
         refused(cli("session", good, "--rom", fx / "bios.bin"), "E_SOURCE_PLATFORM", "a cartridge command on a disc package")
         file_first_patch(tmp, cache)
+        file_first_large_file(tmp, cache)
+        file_first_twin_file(tmp, cache)
     return finish()
 
 

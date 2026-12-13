@@ -98,6 +98,13 @@
      "sha256": "990e33f2b00b48b8c717e59463c1b38fc9f878b04ce93c897d80e9f7dabd15f0",
      "change": "additive",
      "note": "SEG-148-T015 (ADR 0360, shared unreleased ABI 2 minor 7): SegaGenesisRenderApi appends suppress_sprites (presentation-only suppression of named game sprite-table entries, atomic with the HUD of the same callback) on the Genesis and Sega CD tables; SEGA_GEN_SUPPRESS_SPRITES_MAX. Append-only; nothing for an existing provider to do."
+    },
+    {
+     "revision": 8,
+     "tier": "stable-additive",
+     "sha256": "ed8ee92873fec89c906098050f9162a0edaa223da36c639382ddd8d35b161816",
+     "change": "clarification",
+     "note": "SEG-148-T015: suppress_sprites comment states that the window shows the game's own picture, sprites included, whenever it cannot show the whole replacement (ADR 0360); no declaration or layout changed"
     }
    ]
   },

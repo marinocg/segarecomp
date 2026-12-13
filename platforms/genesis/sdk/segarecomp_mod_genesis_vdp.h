@@ -111,8 +111,9 @@ typedef struct SegaGenesisRenderApi {
    * is composed as the VDP would without their pixels. Nothing else changes: guest memory, VDP status and collision flags are untouched, a suppressed sprite still counts against the per-line sprite and cell
    * limits, and the guest's own frame (digests, captures, save states) is the same. A number beyond the current table (H32 holds 64) names nothing.
    * The suppression goes with the HUD component and never stands alone: it applies only to the frame of this callback and only while that callback's drawn output (overlay, layers, virtual sprites) is delivered.
-   * It is withdrawn when the callback submits no drawing, declines the HUD, has its HUD or sprites withdrawn (view_bound), or its virtual-sprite set is rejected or draws nothing. A layer the presentation
-   * itself cannot place (outside the window) is reported by the presenter and does not withdraw it: keep the replacement inside the picture. */
+   * It is withdrawn when the callback submits no drawing, declines the HUD, has its HUD or sprites withdrawn (view_bound), or its virtual-sprite set is rejected or draws nothing. The window also shows the
+   * game's own picture, sprites included, whenever it cannot show the whole replacement (a layer it cannot place, overlay or virtual-sprite pixels outside the view or in a side column the side style, width or
+   * HUD band replaces): keep the replacement inside the picture. */
   int (*suppress_sprites)(const uint8_t *entries, uint32_t count);
 #endif
 } SegaGenesisRenderApi;

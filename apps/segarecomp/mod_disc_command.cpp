@@ -10,6 +10,7 @@
 #include "segarecomp/luau_api.hpp"
 #include "process_run.hpp"
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
+#include "segarecomp/machine/sega_cd/dynamic_images.hpp"
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/mod_set.hpp"
 #include "segarecomp/sha256.hpp"
@@ -302,6 +303,8 @@ int disc_build(Options o) {
     if (const auto r = mod::disc_code_files(opened.plan, opened.original, named)) return refuse(*r);
   const auto file_text = [](const mod::DiscFileBind &b, bool bind) { return std::to_string(b.offset) + ":" + std::to_string(b.length) + (bind ? ":" + std::to_string(b.base) : std::string()); };
   std::vector<std::string> witness;
+  // a file larger than any image can be is never compiled, so it is not asked about: only a disc extent can prove a patch of it
+  named.erase(std::remove_if(named.begin(), named.end(), [](const mod::DiscFileBind &b) { return b.length > scd::kDynamicMaxImageBytes; }), named.end());
   for (const auto &b : named) witness.insert(witness.end(), {"--file-first-witness", file_text(b, false)});
   if (run_build(o, o.cue, vanilla, cache, {}, out / "vanilla.log", witness) != 0) return refuse({"E_DISC_BUILD", "the build of the original disc failed (vanilla.log)"});
   std::string vanilla_program, modded_program;
