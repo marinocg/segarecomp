@@ -11,6 +11,7 @@
 #include "process_run.hpp"
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/machine/sega_cd/dynamic_images.hpp"
+#include "segarecomp/machine/sega_cd/file_first.hpp"
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/mod_set.hpp"
 #include "segarecomp/sha256.hpp"
@@ -295,6 +296,7 @@ int disc_build(Options o) {
   std::vector<std::string> witness;
   // a file larger than any image can be is never compiled, so it is not asked about: only a disc extent can prove a patch of it
   named.erase(std::remove_if(named.begin(), named.end(), [](const mod::DiscFileBind &b) { return b.length > scd::kDynamicMaxImageBytes; }), named.end());
+  if (named.size() > scd::kFileFirstNamedMax) return refuse({"E_DISC_BUILD", "the edits name " + std::to_string(named.size()) + " stage files; one build takes at most " + std::to_string(scd::kFileFirstNamedMax)});
   for (const auto &b : named) witness.insert(witness.end(), {"--file-first-witness", file_text(b, false)});
   if (run_build(o, o.cue, vanilla, cache, {}, out / "vanilla.log", witness) != 0) return refuse({"E_DISC_BUILD", "the build of the original disc failed (vanilla.log)"});
   std::string vanilla_program, modded_program;
