@@ -5,7 +5,7 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
-* **Approximate scenery is reported as such** (ADR 0362, native ABI 2 minor 7). A widescreen provider can mark rows of one plane whose content is an approximation: they are shown, but not credited as authored for that plane.
+* **Approximate scenery is reported as such** (ADR 0362, native ABI 2 minor 7). A widescreen provider can mark rows of one plane whose content is an approximation: they are shown, but not credited as authored for that plane, and a frame showing any of them is not reported as authored.
 
 ## v0.12.0 (2026-12-09)
 
