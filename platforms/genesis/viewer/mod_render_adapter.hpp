@@ -106,6 +106,8 @@ struct State {
   std::uint32_t staged_left_margin = 0, visible_left_margin = 0;
   // SEG-148-T015 (ABI minor 7, view_bound): HUD / SPRITES components laid out for the callback's declared view, committed with it; withdrawn whenever the host withdraws that view for the frame.
   std::uint32_t staged_bound = 0, visible_bound = 0;
+  // SEG-148-T015 (ADR 0360): the game sprite-table entries the callback asked to leave out of the presented picture (bit per entry), committed with its output.
+  std::uint8_t staged_suppress[GENESIS_SPRITE_SUPPRESS_BYTES] = {}, visible_suppress[GENESIS_SPRITE_SUPPRESS_BYTES] = {};
   Presented p;
 };
 
@@ -300,6 +302,16 @@ inline int api_view_bound(std::uint32_t components) {
   return SEGA_MOD_OK;
 }
 
+// SEG-148-T015 (ABI minor 7, ADR 0360): names sprite-table entries of the presented frame that are not drawn in the presented picture. Output only, like the HUD it belongs to: needs overlay.rgba.
+inline int api_suppress_sprites(const std::uint8_t *entries, std::uint32_t count) {
+  if (const int gate = overlay_gate(); gate != SEGA_MOD_OK) return gate;
+  bool valid = entries != nullptr && count >= 1U && count <= GENESIS_SPRITE_SUPPRESS_ENTRIES;
+  for (std::uint32_t i = 0; valid && i < count; ++i) valid = entries[i] < GENESIS_SPRITE_SUPPRESS_ENTRIES;
+  if (!valid) { fault("range"); return SEGA_MOD_E_RANGE; }
+  for (std::uint32_t i = 0; i < count; ++i) state().staged_suppress[entries[i] >> 3U] |= static_cast<std::uint8_t>(1U << (entries[i] & 7U));
+  return SEGA_MOD_OK;
+}
+
 // SEG-152-T004 (ADR 0320 decision 5): the typed helper table re-exports the host's existing functions; there is no second VDP interpretation here.
 inline const SegaGenesisVdpHelpers *vdp_helpers() {
   static const SegaGenesisVdpHelpers table = [] {
@@ -323,7 +335,7 @@ static_assert(sizeof(SegaGenesisFrameLine) == sizeof(GenesisCompatLine) && offse
 inline const SegaGenesisRenderApi *render_api() {
   static const SegaGenesisRenderApi table = {sizeof(SegaGenesisRenderApi), api_overlay_layer, api_overlay_target, api_overlay_rect, api_overlay_text, api_scene, api_virtual_sprites, api_scenery_window, api_view_margin, api_view_left,
                                              {nullptr, nullptr, nullptr, nullptr}, api_overlay_bitmap, api_overlay_layer_bitmap, api_overlay_layer_clip, api_overlay_fallback, api_decline, api_scenery_generic_rows, api_scenery_row_origin,
-                                             api_view_bound};
+                                             api_view_bound, api_suppress_sprites};
   return &table;
 }
 
@@ -338,6 +350,8 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
     for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_row_mask[plane] = scenery::RowMask{}; g.visible_row_mask[plane] = scenery::RowMask{}; g.staged_row_origin[plane] = scenery::RowOrigin{}; g.visible_row_origin[plane] = scenery::RowOrigin{}; g.staged_row_origin_submitted[plane] = false; g.staged_row_mask_submitted[plane] = false; }
     g.staged_left_px = g.visible_left_px = -1;
     g.staged_bound = g.visible_bound = 0U;
+    std::memset(g.staged_suppress, 0, sizeof g.staged_suppress);
+    std::memset(g.visible_suppress, 0, sizeof g.visible_suppress);
   }
   g.phase_entry(provider_state, host);
   if (render && g.bind.callback_ok()) {
@@ -355,10 +369,12 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
     g.visible_left_px = g.staged_left_px;
     g.visible_left_margin = g.staged_left_margin;
     g.visible_bound = g.staged_bound;
+    std::memcpy(g.visible_suppress, g.staged_suppress, sizeof g.visible_suppress);
   }
   if (render) {
     g.staged_left_px = -1;
     g.staged_bound = 0U;
+    std::memset(g.staged_suppress, 0, sizeof g.staged_suppress);
     g.staged = luau::Output{}; g.have_staged_set = false;
     for (auto &plane_windows : g.staged_scenery) for (SceneryWindow &w : plane_windows) w = SceneryWindow{};
     for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_row_mask[plane] = scenery::RowMask{}; g.staged_row_mask_submitted[plane] = false; g.staged_row_origin[plane] = scenery::RowOrigin{}; g.staged_row_origin_submitted[plane] = false; }
@@ -461,6 +477,10 @@ inline void prepare(void *, const GenesisCompatFrame *frame, GenesisCompatDecisi
       p.fallback_y = view.fallback_y;
       p.have = true;
       accepted |= GENESIS_COMPAT_HUD;
+      // SEG-148-T015: the suppression belongs to the HUD that replaces the sprites, to exactly the frame of its callback (entry numbers mean nothing for another frame), and to all of that callback's
+      // drawn output: a declined or withdrawn HUD, or virtual sprites that are not served, leave the game's own sprites in the picture.
+      const bool sprites_withheld = (view.sprites->total > 0 && !p.have_sprites) || (view.set != nullptr && view.set->count > 0 && !p.have_set);
+      if (current && !hud_declined && !sprites_withheld) genesis_vdp_sprite_suppress_set(g.visible_suppress);
     }
   }
   out->accepted = accepted;
@@ -483,6 +503,7 @@ inline int hud(void *, GenesisCompatOverlay *out) {
   Presented &p = state().p;
   const std::uint32_t withdrawn = p.scenery_failed ? p.bound : 0U;   // SEG-148-T015 (view_bound): the scenery the view was built for failed during production
   const int hud_drawn = (withdrawn & GENESIS_COMPAT_HUD) == 0U ? luau::pack_hud(p.have, p.fixed, p.image, p.layers, out, p.fallback_x, p.fallback_y) : 0;
+  if (withdrawn != 0U || (out->layer_rgba != nullptr && out->layer_count != p.layers.size())) genesis_vdp_sprite_suppress_set(nullptr);   // SEG-148-T015: part of the replacement is not delivered
   if ((withdrawn & GENESIS_COMPAT_SPRITES) != 0U) return hud_drawn != 0 ? 1 : 0;
   bool sprites = p.have_sprites && luau::pack_sprites(p.sprites, out->vsprites);
   if (p.have_set && out->vsprites != nullptr) {   // the native route's set is already the shared transport: copied as submitted

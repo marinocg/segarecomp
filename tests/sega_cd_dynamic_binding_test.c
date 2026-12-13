@@ -435,6 +435,20 @@ int main(void) {
     }
   }
 
+  /* ---- SEG-148-T015 (ADR 0361): an image that carries a declared main-CPU patch ---- */
+  images[0].main_base = 0xFF2000U;
+  reset_machine();
+  deliver_image(0);
+  put(SCD_SUB, 0x10000U, img[0], 3000U);
+  check(dispatch(SCD_SUB, 0x10040U) != 0 && calls == 0U && stop_class() == SCD_STOP_ENTRY_NOT_COMPILED && machine->dyn.refused[SCD_DYN_REFUSE_PATCH_BINDING] == 1U && active_bindings(SCD_SUB) == 0U,
+        "a patched image is never bound by the sub processor: typed refusal, nothing runs");
+  put(SCD_MAIN, 0xFF4000U, img[0], 3000U);
+  check(dispatch(SCD_MAIN, 0xFF4100U) != 0 && calls == 0U && machine->dyn.refused[SCD_DYN_REFUSE_PATCH_BINDING] == 2U && active_bindings(SCD_MAIN) == 0U,
+        "nor by the main processor at another address than the declared one");
+  put(SCD_MAIN, 0xFF2000U, img[0], 3000U);
+  check(dispatch(SCD_MAIN, 0xFF2100U) == 0 && calls == 1U && binding_at(SCD_MAIN, 0xFF2100U) != NULL && binding_at(SCD_MAIN, 0xFF2100U)->base == 0xFF2000U, "the main processor at the declared base runs it");
+  images[0].main_base = 0U;
+
   scd_machine_release(machine);
   scd_disc_close(&disc);
   free(machine);

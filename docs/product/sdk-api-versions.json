@@ -91,6 +91,13 @@
      "sha256": "b48fd5dc3c21dcbf6b35cfdc808a898c112a0f3a555a7ea3243d04ca28ae058d",
      "change": "additive",
      "note": "SEG-148-T015 (ADR 0358, shared unreleased ABI 2 minor 7): SegaCdFeatures gains render, frame and vdp (the Genesis VDP render API, exact-frame view and VDP helpers; placeholders for abi.minor < 7). The Genesis render API, frame view and helper types moved unchanged into the new shared header segarecomp_mod_genesis_vdp.h, included by segarecomp_mod_genesis.h and segarecomp_mod_scd.h (a Sega CD provider is compiled with platforms/genesis/sdk on its include path). SegaGenesisRenderApi appends view_bound (opt-in atomic staging); SEGA_MOD_CAP_FRAME_WORD_RAM = 18 (Sega CD render reads of declared main Word RAM ranges from a frame-coherent copy); a journaled Sega CD frame view carries SEGA_GEN_FRAME_VRAM_FRAME_START. Append-only; nothing for an existing provider to do."
+    },
+    {
+     "revision": 7,
+     "tier": "stable-additive",
+     "sha256": "990e33f2b00b48b8c717e59463c1b38fc9f878b04ce93c897d80e9f7dabd15f0",
+     "change": "additive",
+     "note": "SEG-148-T015 (ADR 0360, shared unreleased ABI 2 minor 7): SegaGenesisRenderApi appends suppress_sprites (presentation-only suppression of named game sprite-table entries, atomic with the HUD of the same callback) on the Genesis and Sega CD tables; SEGA_GEN_SUPPRESS_SPRITES_MAX. Append-only; nothing for an existing provider to do."
     }
    ]
   },

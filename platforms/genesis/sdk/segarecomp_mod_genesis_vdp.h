@@ -96,7 +96,7 @@ typedef struct SegaGenesisRenderApi {
 #endif
   /* Appended by SEG-148-T015 (ABI minor 7, ADR 0358; declare abi.minor = 7 and required_minor = 7, and read it only when `size` covers it). On the Genesis and the Sega CD tables alike. */
 #if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 7)
-  void *e_abi_minor_7_required_render; /* a source that declares abi.minor < 7 does not see view_bound */
+  void *e_abi_minor_7_required_render[2]; /* a source that declares abi.minor < 7 does not see view_bound or suppress_sprites */
 #else
   /* Atomic staging of view-dependent output. Legal only inside a `render` callback; needs only the render API. Declares that this callback's `components` (SEGA_GEN_COMPONENT_HUD and/or
    * SEGA_GEN_COMPONENT_SPRITES; anything else, or 0, is a range fault) were laid out for the view this callback declared: its `view_left` placement and/or its scenery windows / generic rows. Whenever the host
@@ -105,10 +105,20 @@ typedef struct SegaGenesisRenderApi {
    * Unbound components keep the documented independent behaviour. Calls accumulate (union) within one callback; the declaration is committed with the callback's other output and lives for one frame.
    * A provider that never calls it behaves exactly as before. */
   int (*view_bound)(uint32_t components);
+  /* Suppression of the game's own sprites in the PRESENTED picture, so that what they show (a HUD) can be drawn elsewhere. Legal only inside a `render` callback; needs overlay.rgba. `entries` names `count`
+   * (1..SEGA_GEN_SUPPRESS_SPRITES_MAX) sprite-attribute-table entry numbers (0 = the table's first entry, each below SEGA_GEN_SUPPRESS_SPRITES_MAX; anything else is a range fault) of the frame this callback
+   * describes; calls accumulate. Those entries are not drawn in the presented picture, neither in the native area nor beside it, and everything behind them (other sprites, planes, priority, shadow/highlight)
+   * is composed as the VDP would without their pixels. Nothing else changes: guest memory, VDP status and collision flags are untouched, a suppressed sprite still counts against the per-line sprite and cell
+   * limits, and the guest's own frame (digests, captures, save states) is the same. A number beyond the current table (H32 holds 64) names nothing.
+   * The suppression goes with the HUD component and never stands alone: it applies only to the frame of this callback and only while that callback's drawn output (overlay, layers, virtual sprites) is delivered.
+   * It is withdrawn when the callback submits no drawing, declines the HUD, has its HUD or sprites withdrawn (view_bound), or its virtual-sprite set is rejected or draws nothing. A layer the presentation
+   * itself cannot place (outside the window) is reported by the presenter and does not withdraw it: keep the replacement inside the picture. */
+  int (*suppress_sprites)(const uint8_t *entries, uint32_t count);
 #endif
 } SegaGenesisRenderApi;
 
 /* ADR 0320 decisions 6/7 (the values of the host's GENESIS_COMPAT_* so `requested` and the reasons of an ABI 1 provider carry over unchanged). */
+#define SEGA_GEN_SUPPRESS_SPRITES_MAX 80U /* SegaGenesisRenderApi::suppress_sprites (minor 7) */
 #define SEGA_GEN_COMPONENT_HUD 1U      /* the fixed overlay, layers and virtual sprites' overlay carrier: output of overlay_* */
 #define SEGA_GEN_COMPONENT_SCENERY 2U  /* scenery windows */
 #define SEGA_GEN_COMPONENT_SPRITES 4U  /* virtual sprites */

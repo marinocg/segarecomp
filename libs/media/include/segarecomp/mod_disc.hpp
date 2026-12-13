@@ -32,6 +32,7 @@ struct DiscSpan {
   std::uint32_t address = 0;
   bool code = false;
   std::string origin;   // "edit <payload path>" | "injected block (guest-asm line N)"
+  std::string iso_file{};   // the ISO9660 path the edit was declared against ("" = a raw disc range or an injected block)
 };
 
 struct DiscPlan {
@@ -87,13 +88,31 @@ struct DiscDynamic {
   std::uint32_t base = 0;
   std::uint64_t length = 0;
 };
+// A file of the disc the build compiled as a file-first image (ADR 0221, ADR 0361): the bytes at [offset, offset + length) of track 1 user data, `compiled` source offsets with a native body.
+struct DiscFileImage {
+  std::uint64_t offset = 0, length = 0;
+  std::string sha256;
+  std::uint64_t compiled = 0;
+};
 struct DiscEvidence {
   std::vector<DiscProof> proofs;
   std::vector<DiscDynamic> dynamic;
+  std::vector<DiscFileImage> files{};
 };
+// A patched file that is eligible through its file-first image: the program may run it only on the main CPU with the file's first byte at `base`.
+struct DiscFileBind {
+  std::uint64_t offset = 0, length = 0;
+  std::uint32_t base = 0;
+  bool operator==(const DiscFileBind &) const = default;
+};
+// The files the plan's code patches name (`iso_file`), with the base each declaration implies (load address minus the offset in the file). One base per file: two patches that place one file
+// differently are refused (`unsupported_code_class:not_disc_proven`). Files whose base cannot be a main-CPU address of byte 0 are omitted.
+[[nodiscard]] std::optional<Rejection> disc_code_files(const DiscPlan &plan, const DiscImage &disc, std::vector<DiscFileBind> &out);
 // Every planned write against the evidence. A write overlapping a proven sub-CPU extent is `unsupported_code_class:sub_m68k`; an UNDECLARED write over a proven main extent is
 // `:undeclared_code`; a declared main patch needs one proven main extent that holds all its bytes and places the first at its load address (`:dynamic` when that address is only reached by a
 // non-disc image, else `:not_disc_proven`); an injected @symbol's module context must match the evidence (`:unrecognized_module`). `disc` resolves ISO9660 module paths.
-[[nodiscard]] std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const DiscImage &disc, const DiscEvidence &evidence);
+// ADR 0361: a declared patch of a named ISO9660 file that no extent proves is also eligible when the evidence has a file-first image of exactly that file whose digest is the file's on `disc`, and the
+// patched range lies in main executable RAM (Word RAM or work RAM). Those files are reported in `binds`: the caller must build the patched program with them (without `binds` this route is not taken).
+[[nodiscard]] std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const DiscImage &disc, const DiscEvidence &evidence, std::vector<DiscFileBind> *binds = nullptr);
 
 }  // namespace segarecomp::mod

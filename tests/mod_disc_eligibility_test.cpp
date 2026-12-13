@@ -37,6 +37,18 @@ int main() {
   expect(DiscSpan{0x400, 4, 0xFFA000, true, "patch"}, {{boot}, {{"main", "produced", 0xFFA000, 64}}}, "unsupported_code_class:dynamic", "an address only a produced image reaches");
   expect(DiscSpan{0x400, 4, 0xFFA000, true, "patch"}, {{boot}, {{"sub", "produced", 0xFFA000, 64}}}, "unsupported_code_class:not_disc_proven", "a sub dynamic image says nothing about main");
   expect(DiscSpan{0x11FE, 4, 0xFF0FFE, true, "patch"}, {{boot}, {}}, "unsupported_code_class:not_disc_proven", "a patch that leaves the proven extent");
+  // ADR 0361, on a span that names no file: the file-first route does not exist, with or without a `binds` output (the route over real files is tests/mod_disc_code_test.py)
+  {
+    DiscPlan plan;
+    plan.ok = true;
+    plan.spans = {code};
+    std::vector<DiscFileBind> binds;
+    const auto r = check_disc_eligibility(plan, segarecomp::DiscImage{}, DiscEvidence{{}, {}, {{0x0, 0x1000, "00", 8}}}, &binds);
+    if (!r || r->code != "unsupported_code_class:not_disc_proven" || !binds.empty()) {
+      std::printf("FAIL a file image is not evidence for a span that names no file\n");
+      ++failures;
+    }
+  }
   std::printf("%d failures\n", failures);
   return failures == 0 ? 0 : 1;
 }

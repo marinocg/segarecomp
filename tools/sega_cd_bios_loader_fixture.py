@@ -44,6 +44,7 @@ Cases (each builds its own image and disc):
   mod_widescreen  SEG-148-T015: a per-frame scene with KNOWN plane content, the target of the widescreen presentation tests: the main module (run from Word RAM like `mod_game`) sets the VDP to
                H40 (plane A $C000, plane B $E000, sprites $F000, horizontal scroll $FC00, 64 x 32 planes), writes CRAM colours 2 ($0246) and 3 ($0A42) and patterns 2 and 3 (every pixel colour 2,
                resp. 3), leaves every name-table word 0 (the picture is the backdrop, CRAM 0) and counts GAME_LENGTH frames in GAME_FRAMES
+  main_file    SEG-148-T015: `main_patch` with an ISO9660 volume naming the main module "STAGE.BIN;1" (the file-first disc-patching target)
   main_decoded SEG-148-T003: the main processor's module XOR-decodes 64 of its own loaded bytes into main Work RAM and runs them there (a main-side produced image: no disc bytes)
 
 usage: sega_cd_bios_loader_fixture.py build --case NAME --out DIR   ->   DIR/bios.bin, DIR/disc/{disc.cue,track01.bin}, DIR/expected.json
@@ -75,7 +76,7 @@ FIRST_MODULE_LBA = 40
 BLOB_AT = 0x1000
 CASES = ("direct", "siblings", "duplicates", "overlay", "late_flip", "generated", "transformed", "undelivered",
          "relocated", "relocated_short", "relocated_patched", "relocated_duplicate",
-         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks", "mod_widescreen")
+         "decoded", "decoded_add", "decoded_partial", "decoded_patched", "decoded_volatile", "decoded_large", "decoded_corrupt", "decoded_input", "relocated_staged", "relocated_main", "jump_unwritten", "static_copy", "static_xor", "static_add", "static_sub", "main_patch", "main_decoded", "mod_game", "mod_audio", "sound_banks", "mod_widescreen", "main_file")
 IP_ROM = 0x3800              # SEG-112: the IP's copy in the fixture BIOS ROM (the real BIOS reads it from the disc's system area)
 IP_FRAG_AT = 0x100           # the fragment's offset inside the IP image
 PRODUCED_LEN = 64
@@ -761,7 +762,7 @@ def plan(case):
         truth["static_fragment"] = fragment.hex()
         truth["markers"] = [0, 0, 0]
         truth["main_marker"] = 0xA001
-    elif case == "main_patch":
+    elif case in ("main_patch", "main_file"):
         module = main_patch_module()
         sub_module = module_bytes(base + 0x2000, MARK, 0xA001, 24, 2048, 54)
         data = bytes([PATCH_DATA_WORD >> 8, PATCH_DATA_WORD & 0xFF]) + bytes(random.Random(55).randrange(256) for _ in range(2046))
@@ -778,6 +779,8 @@ def plan(case):
                           "sub_offset": PATCH_SUB_LBA * 2048, "sub_base": base + 0x2000, "data_offset": PATCH_DATA_LBA * 2048, "data_word": PATCH_DATA_WORD, "main_mark": MAIN_MARK}
         truth["markers"] = [0xA001, 0, 0]
         truth["main_marker"] = 0xA001
+        if case == "main_file":   # SEG-148-T015: the same program on a disc with an ISO9660 volume naming the main module
+            blocks.update(iso_sectors({"STAGE.BIN;1": (L, len(module))}))
     elif case == "mod_game":
         data = bytes([GAME_STEP_VALUE >> 8, GAME_STEP_VALUE & 0xFF]) + bytes(random.Random(58).randrange(256) for _ in range(2046))
         put(L, game_module())
@@ -846,6 +849,30 @@ def plan(case):
     return sub, blocks, truth
 
 
+def iso_sectors(files):
+    """A minimal ISO9660 volume (PVD 16, terminator 17, a flat root 18) naming `files` ({identifier: (lba, size)}). The program never reads it; the file-first build does (case `main_file`)."""
+    pvd = bytearray(2048)
+    pvd[0], pvd[1:6], pvd[6] = 1, b"CD001", 1
+    pvd[8:40] = b"SEGARECOMP".ljust(32)
+    pvd[40:72] = b"SEGARECOMP_LOADERFIX".ljust(32)
+    pvd[80:88] = F.iso_both32(TRACK1_SECTORS)
+    pvd[120:124] = F.iso_both16(1)
+    pvd[124:128] = F.iso_both16(1)
+    pvd[128:132] = F.iso_both16(2048)
+    pvd[156:190] = F.iso_record(b"\x00", 18, 2048, directory=True)
+    pvd[190:318] = b" " * 128
+    pvd[881] = 1
+    term = bytearray(2048)
+    term[0], term[1:6], term[6] = 255, b"CD001", 1
+    root = bytearray()
+    root += F.iso_record(b"\x00", 18, 2048, directory=True)
+    root += F.iso_record(b"\x01", 18, 2048, directory=True)
+    for name, (lba, size) in files.items():
+        root += F.iso_record(name.encode(), lba, size)
+    assert len(root) <= 2048
+    return {16: bytes(pvd), 17: bytes(term), 18: bytes(root.ljust(2048, b"\x00"))}
+
+
 def build_disc(out, blocks, ip=bytes(64)):
     area, _ = F.system_area(ip, bytes(64), "LOADERFIX")
     users = []
@@ -876,7 +903,7 @@ def build(case, out):
     for v in range(2, 64):
         struct.pack_into(">I", rom, 4 * v, FAULT)
     rom[0x100:0x120] = b"SEGA BIOS-IMAGE LOADER FIXTURE  "
-    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_patch", "main_decoded", "mod_game", "mod_audio", "mod_widescreen"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
+    main = main_program(sub_len, run_word_ram=case in ("relocated_main", "main_file", "main_patch", "main_decoded", "mod_game", "mod_audio", "mod_widescreen"), ip_len=len(ip) if ip else 0, sound=case == "sound_banks")
     rom[MAIN:MAIN + len(main)] = main
     fault = F.Asm(FAULT)
     fault.move("w", F.imm(0xDEAD), F.absl(RESULT + 0xF0))

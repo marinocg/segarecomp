@@ -1576,6 +1576,7 @@ int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int 
   }
   /* SEG-140-T005 (review): a rejected planner verdict refuses the whole extension presentation, so nothing the provider supplied (columns, HUD, virtual-sprite contribution) is shown or counted */
   const int geom_ok = h->geom_status == SV_GEOM_OK;
+  int pic_pitch = pitch;
   /* SEG-140-T008 (review): a picture-region virtual-sprite contribution rides on the extension surface's admission verdict too (ADR 0304 decision 3b). The verdict is the one above (geometry, size, pitch, identity);
    * the only relaxation is Original, where nothing is asked for, the viewer always hands over its surface and a native-only presentation is the normal case: there the surface must still be structurally valid. */
   int picture_admitted = 0;
@@ -1592,6 +1593,8 @@ int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int 
     note_reason_transition(h);
   }
   const uint8_t *pic = rgb;   /* the picture shown: the native one unless a credited virtual-sprite picture replaces it */
+  /* SEG-148-T015: the frame without the game sprites this surface's HUD replaces, shown exactly when that HUD is (the fallbacks below that drop the HUD present `rgb`) */
+  if (offered && geom_ok && ext->native_picture != NULL) { pic = ext->native_picture; pic_pitch = w * 3; }
   if (offered) {
     /* SEG-139-T004: only what the host ACCEPTED counts as delivered (a surface the checks refuse, or one older than the requested level, delivers nothing). SEG-140-T005 adds the offered/accepted/presented
      * split and the reasons. ACTORS are credited only through an explicit virtual-sprite signal (sv_actor_signal): a set the compositor COMPOSED, with a verified snapshot when it reads the game's art. A
@@ -1666,13 +1669,13 @@ int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int 
   if (ext != NULL) {
     if (accepted) {
       if (h->ext_accepted != UINT32_MAX) h->ext_accepted++;
-      return present_frame(h, pic, w, hgt, pitch, ext, ext);
+      return present_frame(h, pic, w, hgt, pic_pitch, ext, ext);
     }
     /* An UNAVAILABLE surface that was not even requested is the normal Original case; anything else offered and refused is a rejection. */
     if (ext->status != SV_WS_UNAVAILABLE && (ext->overlay_rgba == NULL || (int)ext->mode <= (int)h->settings.video.widescreen) && h->ext_rejected != UINT32_MAX) h->ext_rejected++;   /* a surface that only carries the HUD in Original is expected, not a refusal */
   }
   /* the extension is not shown (Original, a stale surface, a refusal): the overlay of a surface that is otherwise about THIS frame is still the HUD that replaces the game's own */
-  return present_frame(h, pic, w, hgt, pitch, NULL, offered && geom_ok ? ext : NULL);
+  return present_frame(h, pic, w, hgt, pic_pitch, NULL, offered && geom_ok ? ext : NULL);
 }
 
 void sv_host_overlay_diag(const SvHost *h, uint32_t *rejected, int *last_index, int *last_reason) {

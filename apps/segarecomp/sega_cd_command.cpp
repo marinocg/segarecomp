@@ -358,6 +358,9 @@ struct FileFirstRequest {
   bool enabled = false;
   scd::FileFirstPolicy policy = scd::FileFirstPolicy::structural;
   scd::FileFirstLimits limits;
+  // SEG-148-T015 (ADR 0361), used by `mod disc-build` only: files (track-1 byte offset, length) whose compiled image the report states, and, for a patched disc, the base the main CPU may bind them at (0 = only report).
+  struct File { std::uint32_t offset, length, main_base; };
+  std::vector<File> files;
 };
 
 // SEG-112 (ADR 0256): the generation-time producer proofs of a disc, computed once per process. A pure function of the disc's boot area.
@@ -553,6 +556,12 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
   if (file_first.enabled) {  // SEG-100: the candidate files are chosen from the verified disc by the generic policy, compiled before launch, bound at run time
     selection = scd::select_file_first_images(disc, file_first.policy, file_first.limits);
     if (selection.enumeration != scd::FileCandidateError::none) return bad("file_first", scd::file_candidate_error_name(selection.enumeration));
+    for (const auto &f : file_first.files) {
+      if (f.main_base == 0U) continue;
+      const auto found = std::find_if(selection.images.begin(), selection.images.end(), [&](const scd::DynamicImageSpec &s) { return s.track_offset == f.offset && s.bytes.size() == f.length; });
+      if (found == selection.images.end()) return bad("file_first", "patched_file_not_compiled");   // oversize, filtered out, over budget, or the same bytes as another file
+      found->main_base = f.main_base;
+    }
     inputs.dynamic_images = std::move(selection.images);
     inputs.dynamic_policy = selection.policy;
   }
@@ -621,7 +630,29 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
            << ",\"candidate_offsets\":" << d.candidate_offsets << ",\"compiled_offsets\":" << d.compiled_offsets << ",\"unique_encodings\":" << d.unique_encodings
            << ",\"bodies\":" << d.bodies << ",\"refused_encodings\":" << d.refused << ",\"refused_reasons\":{";
     for (std::size_t r = 0; r < d.refused_reasons.size(); ++r) report << (r ? "," : "") << "\"" << d.refused_reasons[r].first << "\":" << d.refused_reasons[r].second;
-    report << "},\"body_units\":" << d.body_units << ",\"body_text_bytes\":" << d.body_text_bytes << ",\"map_text_bytes\":" << d.map_text_bytes << "}";
+    report << "},\"body_units\":" << d.body_units << ",\"body_text_bytes\":" << d.body_text_bytes << ",\"map_text_bytes\":" << d.map_text_bytes;
+    if (!file_first.files.empty()) {   // SEG-148-T015: for each asked file, the compiled image whose bytes are the file's (read here, from the disc this program was built from)
+      report << ",\"witness\":[";
+      bool first = true;
+      for (const auto &f : file_first.files) {
+        std::vector<std::uint8_t> bytes;
+        std::array<std::uint8_t, segarecomp::kDiscUserBytes> block{};
+        const auto &track = disc.tracks().front();
+        for (std::uint64_t at = f.offset; bytes.size() < f.length; at += block.size()) {
+          if (disc.read_user_data(track.first_lba + static_cast<std::uint32_t>(at / block.size()), block) != segarecomp::DiscError::none) break;
+          bytes.insert(bytes.end(), block.begin(), block.end());
+        }
+        if (bytes.size() < f.length) continue;
+        bytes.resize(f.length);
+        const std::string sha = segarecomp::sha256_hex(bytes);
+        const auto image = std::find_if(d.images.begin(), d.images.end(), [&](const scd::DynamicImageStats &s) { return s.length == f.length && s.sha256 == sha && s.compiled_offsets != 0U; });
+        if (image == d.images.end()) continue;
+        report << (first ? "" : ",") << "{\"offset\":" << f.offset << ",\"length\":" << f.length << ",\"sha256\":\"" << sha << "\",\"compiled\":" << image->compiled_offsets << "}";
+        first = false;
+      }
+      report << "]";
+    }
+    report << "}";
   }
   report << ",\"aot_policy\":" << segarecomp_app::sega_cd_aot_policy_json(aot, emission.admission);
   report << "}\n";
@@ -653,6 +684,22 @@ int emit(int argc, char **argv) {
       const auto v = parse_u32(argv[++i]);
       if (!v) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
       file_first.limits.max_candidate_offsets = *v;
+    } else if ((arg == "--file-first-witness" || arg == "--file-first-bind") && i + 1 < argc) {   // SEG-148-T015 (ADR 0361): <offset>:<length>[:<base>], decimal
+      const std::string value = argv[++i];
+      std::vector<std::uint32_t> part;
+      std::size_t from = 0;
+      for (std::size_t to = 0; to != std::string::npos; from = to + 1U) {
+        to = value.find(':', from);
+        const auto v = parse_u32(value.substr(from, to == std::string::npos ? std::string::npos : to - from));
+        if (!v) break;
+        part.push_back(*v);
+      }
+      const bool bind = arg == "--file-first-bind";
+      if (part.size() != (bind ? 3U : 2U) || part[0] % segarecomp::kDiscUserBytes != 0U || part[1] < 2U || part[1] > scd::kDynamicMaxImageBytes || (bind && (part[2] == 0U || (part[2] & 1U) != 0U || part[2] > 0xFFFFFFU)) || file_first.files.size() >= 64U) {
+        std::cerr << "usage:\n" << segarecomp_sega_cd_usage;
+        return 2;
+      }
+      file_first.files.push_back({part[0], part[1], bind ? part[2] : 0U});
     } else if (arg == "--jobs" && i + 1 < argc) {
       const auto v = parse_u32(argv[++i]);
       if (!v || *v == 0U || *v > 64U) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
@@ -696,7 +743,7 @@ int emit(int argc, char **argv) {
       return 2;
     }
   }
-  if (!cue || !out_path || (!bios && (!copies.empty() || !admits.empty() || !disc_images.empty() || application_entry || partition_window || file_first.enabled)) || (bios && modules) || (bios && emit_options.position_independent) || !segarecomp_app::sega_cd_aot_options_valid(aot)) {
+  if (!cue || !out_path || (!bios && (!copies.empty() || !admits.empty() || !disc_images.empty() || application_entry || partition_window || file_first.enabled)) || (bios && modules) || (bios && emit_options.position_independent) || (!file_first.files.empty() && !file_first.enabled) || !segarecomp_app::sega_cd_aot_options_valid(aot)) {
     std::cerr << "usage:\n" << segarecomp_sega_cd_usage;
     return 2;
   }
