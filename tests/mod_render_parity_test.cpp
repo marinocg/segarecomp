@@ -13,6 +13,7 @@
 //   journal        (ADR 0358) the active-display VRAM journal of the Sega CD presentation: a write-then-restore is journaled while the endpoint comparison sees nothing, a 68K->VDP DMA is spread over
 //                  the lines of the slot model, a vertical-blank write is not journaled, an overflow leaves the frame without a journal, and the native frames equal those of an unmodded machine.
 //   bound          view_bound: the HUD and sprites bound to a placement go with it (Sega CD composed pixels and one Genesis frame); unbound output stays.
+//   suppress       (ADR 0360) suppress_sprites: named sprite-table entries leave the presented picture and margins only; overlap, priority, limits, every withdrawal, range faults, Genesis parity.
 //   word_ram       frame.word_ram: the render-phase Word RAM copy (its value is the one at frame-end), unavailability when the graphics side owns Word RAM (a stamp scene: the provider declines and
 //                  the frame presents natively, truthfully reported), 1M main bank, the declaration limits.
 // No ROM, BIOS, disc or commercial byte; no SDL; no wall clock.
@@ -34,6 +35,9 @@ typedef struct WidescreenState {
   int mode;
   int word_status;
   uint32_t word_value;
+  uint32_t suppress_count;
+  uint8_t suppress[4];
+  int suppress_status;
 } WidescreenState;
 extern WidescreenState g_widescreen_scd, g_widescreen_gen;
 extern unsigned g_scd_minor6_calls, g_scd_minor6_audio_null, g_scd_minor6_placeholders_null;
@@ -115,7 +119,7 @@ struct Target {
     std::memcpy(t->vram.data(), vram_in, t->vram.size());
     std::memcpy(t->native.get(), native_in, sizeof *t->native);
     if (t->ext.compat_ram != nullptr) std::memcpy(t->work_ram.data(), t->ext.compat_ram, t->work_ram.size());
-    if (genesis_vdp_produce_frame_raster_aux(vram_in, raster_in, t->scratch.get(), t->aux.get()) != 0) return -1;
+    if (genesis_vdp_produce_frame_raster_presented_aux(vram_in, raster_in, t->scratch.get(), t->aux.get()) != 0) return -1;
     GenesisVirtualSpriteSurface target{};
     target.rgb = surface_in; target.side = side; target.visible = t->ext.extension_shown != 0U ? side : 0U; target.layer = classes_in; target.shift = shift;
     GenesisVirtualSpriteReport report{};
@@ -587,6 +591,192 @@ void bound() {
   scd_vdp_present_set_extension(m, nullptr);
 }
 
+// ---- SEG-148-T015 (ADR 0360): presentation-side suppression of the game's own sprites ----
+constexpr uint16_t kCram4 = 0x000EU, kCram5 = 0x0E00U;
+// A hand-built sprite table at $F000 (H40). Entries: 0 high priority over 1 (which it overlaps by 4 columns); 2 across the left edge of the picture; 3 low priority over a plane-B cell; 4..24 are 21 sprites on
+// one line (the 21st, entry 24, is beyond the H40 limit of 20 and never drawn).
+void set_sprites(ScdMachine *m) {
+  GenesisVdpState &v = static_cast<GenesisRuntime *>(m->vdp_host)->devices.vdp;
+  std::memset(&v.vram[0x80], 0x44, 32U);
+  std::memset(&v.vram[0xA0], 0x55, 32U);
+  v.cram[8] = static_cast<uint8_t>(kCram4 >> 8); v.cram[9] = static_cast<uint8_t>(kCram4);
+  v.cram[10] = static_cast<uint8_t>(kCram5 >> 8); v.cram[11] = static_cast<uint8_t>(kCram5);
+  v.vram[0xE000U + (8U * 64U + 8U) * 2U + 1U] = 0x03U;   // plane B cell (8, 8): tile 3
+  const auto put = [&](unsigned i, int x, int y, unsigned tile, unsigned priority, unsigned link) {
+    uint8_t *e = &v.vram[0xF000U + 8U * i];
+    const unsigned yy = static_cast<unsigned>(y + 128), xx = static_cast<unsigned>(x + 128), attr = (priority << 15) | tile;
+    e[0] = static_cast<uint8_t>(yy >> 8); e[1] = static_cast<uint8_t>(yy); e[2] = 0U; e[3] = static_cast<uint8_t>(link);
+    e[4] = static_cast<uint8_t>(attr >> 8); e[5] = static_cast<uint8_t>(attr); e[6] = static_cast<uint8_t>(xx >> 8); e[7] = static_cast<uint8_t>(xx);
+  };
+  put(0U, 16, 16, 4U, 1U, 1U);
+  put(1U, 20, 16, 5U, 0U, 2U);
+  put(2U, -4, 40, 4U, 1U, 3U);
+  put(3U, 64, 64, 4U, 0U, 4U);
+  for (unsigned k = 0; k < 20U; ++k) put(4U + k, 8 + 8 * static_cast<int>(k), 100, 4U, 1U, 5U + k);
+  put(24U, 200, 100, 4U, 1U, 0U);
+}
+void set_suppress(WidescreenState &w) {
+  w.suppress_count = 4U;
+  w.suppress[0] = 0U; w.suppress[1] = 2U; w.suppress[2] = 3U; w.suppress[3] = 5U;
+}
+
+void suppress() {
+  g_widescreen_scd = WidescreenState{};
+  auto s = std::make_unique<Session>();
+  check(s->init(widescreen_scd_provider(nullptr), kExactCaps, 0U, true), "attach: " + s->rejection);
+  ScdMachine *m = s->machine.m.get();
+  set_sprites(m);
+  check(scd_mod_render_attached(m) == 0, "attached");
+  auto t = std::make_unique<Target>();
+  t->attach(m->mod_present_compat, m->mod_present_caps);
+  check(scd_vdp_present_enable(m) == 0 && scd_vdp_present_set_extension(m, &t->ext) == 0, "presentation");
+  const auto c0 = rgb_of(kCram0), c2 = rgb_of(kCram2), c3 = rgb_of(kCram3), c4 = rgb_of(kCram4), c5 = rgb_of(kCram5), green = rgb_of(0x00E0U);
+  const auto at = [&](const std::vector<uint8_t> &rgb, int x, unsigned y) { return t->pixel(rgb, static_cast<unsigned>(static_cast<int>(t->ext.result.side) + x), y); };
+  // the picture and the margin as the game draws them (also what a frame with no suppression must show)
+  const auto untouched = [&](const std::vector<uint8_t> &rgb) {
+    return at(rgb, 16, 16) == c4 && at(rgb, 23, 16) == c4 && at(rgb, 24, 16) == c5 && at(rgb, 0, 40) == c4 && at(rgb, -4, 40) == c4 && at(rgb, 64, 64) == c4 && at(rgb, 16, 100) == c4 && at(rgb, 8, 100) == c4 &&
+           at(rgb, 200, 100) == c0;
+  };
+  const auto suppressed = [&](const std::vector<uint8_t> &rgb) {
+    return at(rgb, 16, 16) == c0 && at(rgb, 19, 16) == c0 && at(rgb, 20, 16) == c5 && at(rgb, 23, 16) == c5 &&   // the sprite behind the suppressed one shows
+           at(rgb, 0, 40) == c0 && at(rgb, -4, 40) == c2 &&                                                      // native area and margin alike: backdrop, the authored scenery
+           at(rgb, 64, 64) == c3 &&                                                                              // the plane behind a low sprite
+           at(rgb, 16, 100) == c0 && at(rgb, 8, 100) == c4 && at(rgb, 24, 100) == c4 &&                          // only the named entry of the line
+           at(rgb, 200, 100) == c0;   // the 21st sprite of the line stays beyond the limit: a suppressed sprite still counts
+  };
+  uint64_t onset = 3U;
+  const auto run = [&](int mode, bool names) {
+    g_widescreen_scd.mode = mode;
+    g_widescreen_scd.suppress_count = 0U;
+    if (names) set_suppress(g_widescreen_scd);
+    check(s->machine.run_to_barrier(++onset), "frame " + std::to_string(onset));
+    check(t->ext.result.sequence == onset, "published");
+    return t->ext.result;
+  };
+  GenesisExtensionResult r = run(0, false);
+  check(r.sprites_suppressed == 0U && untouched(t->surface) && genesis_vdp_sprite_suppressed_native() == nullptr, "unused: the game's sprites are in the picture and the margin");
+
+  uint8_t vram_before[GENESIS_VDP_VRAM_BYTES];
+  const GenesisVdpState &vdp = static_cast<GenesisRuntime *>(m->vdp_host)->devices.vdp;
+  std::memcpy(vram_before, vdp.vram, sizeof vram_before);
+  r = run(0, true);
+  check(g_widescreen_scd.suppress_status == SEGA_MOD_OK && r.sprites_suppressed == 4U && r.overlay_w > 0U, "four entries suppressed with the HUD drawn (" + std::to_string(r.sprites_suppressed) + ")");
+  check(suppressed(t->surface), "native area and margin without the named sprites; pixels behind composed; limits unchanged; (16,16) " + text(at(t->surface, 16, 16)) + " margin " + text(at(t->surface, -4, 40)));
+  check(suppressed(t->composed) && at(t->composed, -16, 8) == green, "the virtual sprites are composed over the same picture");
+  check(std::memcmp(vram_before, vdp.vram, sizeof vram_before) == 0, "guest VRAM (the sprite table) is not written");
+  {   // the guest's own picture still has the sprites
+    uint64_t taken = 0;
+    const GenesisFrameArtifact *native = scd_vdp_present_take(m, &taken);
+    check(native != nullptr && taken == onset && native->pixels[16U * 320U + 16U] == 4U && native->pixels[64U * 320U + 64U] == 4U, "the native frame artifact is the game's own");
+    // independent oracle: the same frame with the named entries moved off the screen (y = 0 -> line -128), rendered by the ordinary renderer: identical indices (no line limit is involved in moving them
+    // except on line 100, checked above)
+    const GenesisFrameArtifact *presented = genesis_vdp_sprite_suppressed_native();
+    auto raster = std::make_unique<GenesisRasterFrameState>(*t->raster);
+    std::vector<uint8_t> vram = t->vram;
+    for (const unsigned entry : {0U, 2U, 3U}) {
+      std::memset(&vram[0xF000U + 8U * entry], 0, 2U);
+      std::memset(&raster->vram_start[0xF000U + 8U * entry], 0, 2U);
+    }
+    auto oracle = std::make_unique<GenesisFrameArtifact>();
+    check(presented != nullptr && genesis_vdp_produce_frame_raster(vram.data(), raster.get(), oracle.get()) == 0, "oracle render");
+    bool same = presented != nullptr;
+    for (unsigned y = 0; same && y < 90U; ++y) same = std::memcmp(&presented->pixels[y * 320U], &oracle->pixels[y * 320U], 320U) == 0;
+    check(same, "lines 0-89 of the presented picture equal the frame without those sprites");
+  }
+
+  r = run(4, true);
+  check(r.sprites_suppressed == 0U && r.overlay_w == 0U && untouched(t->surface) && at(t->surface, 16, 16) == c4 && at(t->surface, -4, 40) == c4,
+        "view_bound withdrawal of the HUD withdraws the suppression: the game's HUD sprites stay");
+  r = run(10, true);
+  check(r.sprites_suppressed == 0U && r.overlay_w == 0U && at(t->surface, 16, 16) == c4, "a declined HUD withdraws the suppression");
+  r = run(11, true);
+  check(r.sprites_suppressed == 0U && r.overlay_w == 0U && at(t->surface, 16, 16) == c4 && at(t->surface, 64, 64) == c4 && at(t->surface, -4, 40) == c4 && genesis_vdp_sprite_suppressed_native() == nullptr,
+        "a scenery cell that fails during production withdraws the bound HUD and, with it, the suppression (" + std::to_string(r.sprites_suppressed) + ")");
+  r = run(12, true);
+  check(r.vsprite.status == GENESIS_VSPRITE_STATUS_REJECTED && r.sprites_suppressed == 0U && at(t->surface, 16, 16) == c4, "a rejected virtual-sprite set withdraws the suppression");
+  r = run(13, true);
+  check(r.overlay_w == 0U && r.vsprite.status == GENESIS_VSPRITE_STATUS_COMPOSED && r.sprites_suppressed == 4U && at(t->composed, 16, 16) == c0 && at(t->composed, -16, 8) == green,
+        "virtual sprites alone are a replacement");
+  r = run(9, true);
+  check(r.compat_accepted == 0U && r.sprites_suppressed == 0U && at(t->surface, 16, 16) == c4, "naming entries without drawing anything hides nothing");
+  t->original();
+  r = run(0, true);
+  check(r.sprites_suppressed == 4U && r.overlay_w > 0U && at(t->surface, 16, 16) == c0 && at(t->surface, 20, 16) == c5, "Original: the HUD is drawn inside the picture and the sprites it replaces are not");
+  t->wide();
+  r = run(0, false);
+  check(r.sprites_suppressed == 0U && untouched(t->surface), "the request lives for one frame");
+  check(s->sched->fault.faulted == 0U, std::string("no fault: ") + s->sched->fault.text);
+
+  // the same frame through the Genesis scheduled-mod host: identical presentation
+  r = run(0, true);
+  check(t->composes > 0U, "captured");
+  {
+    uint64_t taken = 0;
+    const GenesisFrameArtifact *native = scd_vdp_present_take(m, &taken);
+    auto original = std::make_unique<GenesisFrameArtifact>(*native);
+    std::unique_ptr<GenesisRuntime> rt{new GenesisRuntime};
+    std::memset(static_cast<void *>(rt.get()), 0, sizeof *rt);
+    rt->pc = 0x200U; rt->sr = 0x2700U;
+    auto capture = std::make_unique<GenesisRasterCapture>();
+    std::memset(static_cast<void *>(capture.get()), 0, sizeof *capture);
+    auto g = std::make_unique<Target>();
+    void *state = nullptr;
+    g->attach(segarecomp_patch_provider(&state), m->mod_present_caps);
+    capture->extension = &g->ext;
+    rt->live_raster = capture.get();
+    check(segarecomp_capture_mod_begin(rt.get()) == 0, "Genesis attach");
+    std::memcpy(g->compat_ram.data(), t->work_ram.data(), g->compat_ram.size());
+    g->ext.compat_ram_valid = 1U;
+    g_widescreen_gen = WidescreenState{};
+    set_suppress(g_widescreen_gen);
+    GenesisExtensionResult r2{};
+    genesis_frame_extension_run(&g->ext, t->vram.data(), t->raster.get(), original.get(), &r2);
+    g->ext.result = r2;
+    const std::size_t bytes = (320U + 2U * kSide) * 224U * 3U;
+    check(r2.sprites_suppressed == 4U && std::memcmp(t->surface.data(), g->surface.data(), bytes) == 0 && std::memcmp(t->composed.data(), g->composed.data(), bytes) == 0,
+          "Genesis: the identical surface without the named sprites (" + std::to_string(r2.sprites_suppressed) + ")");
+    segarecomp_capture_mod_end(rt.get());
+  }
+  scd_vdp_present_set_extension(m, nullptr);
+
+  // an ordinary (not exact-frame) provider names entries for the frame its callback describes
+  {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.mode = 2;
+    set_suppress(g_widescreen_scd);
+    auto o = std::make_unique<Session>();
+    check(o->init(widescreen_scd_provider(nullptr), cap(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap(SEGA_MOD_CAP_SCENERY_WORDS) | cap(SEGA_MOD_CAP_OVERLAY_RGBA), 0U, true), "ordinary attach: " + o->rejection);
+    set_sprites(o->machine.m.get());
+    auto u = std::make_unique<Target>();
+    check(scd_mod_render_attached(o->machine.m.get()) == 0, "attached");
+    u->attach(o->machine.m->mod_present_compat, o->machine.m->mod_present_caps);
+    check(scd_vdp_present_enable(o->machine.m.get()) == 0 && scd_vdp_present_set_extension(o->machine.m.get(), &u->ext) == 0 && o->machine.run_to_barrier(5U), "frames");
+    check(u->ext.result.sprites_suppressed == 4U && u->pixel(u->surface, kSide + 16U, 16U) == c0, "served with the ordinary route");
+    scd_vdp_present_set_extension(o->machine.m.get(), nullptr);
+  }
+
+  // negative: an entry number beyond the table and an empty list are range faults of the callback; nothing is suppressed
+  for (const bool empty : {false, true}) {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.mode = empty ? 9 : 0;
+    if (!empty) {
+      set_suppress(g_widescreen_scd);
+      g_widescreen_scd.suppress[1] = 80U;
+    }
+    auto o = std::make_unique<Session>();
+    check(o->init(widescreen_scd_provider(nullptr), kExactCaps, 0U, true), "attach: " + o->rejection);
+    set_sprites(o->machine.m.get());
+    auto u = std::make_unique<Target>();
+    check(scd_mod_render_attached(o->machine.m.get()) == 0, "attached");
+    u->attach(o->machine.m->mod_present_compat, o->machine.m->mod_present_caps);
+    check(scd_vdp_present_enable(o->machine.m.get()) == 0 && scd_vdp_present_set_extension(o->machine.m.get(), &u->ext) == 0 && o->machine.run_to_barrier(4U), "frames");
+    check(g_widescreen_scd.suppress_status == SEGA_MOD_E_RANGE && o->sched->fault.faulted == 1U && std::string(o->sched->fault.cause) == "range" && u->ext.result.sprites_suppressed == 0U &&
+              u->pixel(u->surface, kSide + 16U, 16U) == c4,
+          std::string(empty ? "an empty list" : "entry 80") + " is a range fault; the game's sprites stay");
+    scd_vdp_present_set_extension(o->machine.m.get(), nullptr);
+  }
+}
+
 // ---- SEG-148-T015: frame.word_ram ----
 std::map<uint64_t, uint32_t> g_word100;
 void word_frame_done(void *context, uint64_t frame) {
@@ -675,6 +865,7 @@ int main(int argc, char **argv) {
   if (only.empty() || only == "journal") journal();
   if (only.empty() || only == "bound") bound();
   if (only.empty() || only == "word_ram") word_ram();
+  if (only.empty() || only == "suppress") suppress();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

@@ -326,6 +326,7 @@ typedef struct ScdDynamicImage {
   uint32_t length;            /* bytes */
   const char *sha256;         /* lowercase hex of the bytes (verified against the disc when the program was built) */
   const uint32_t *body_map;   /* per even source offset: 1-based index into the processor's body table, 0 = no compiled body */
+  uint32_t main_base;         /* SEG-148-T015 (ADR 0361): 0 = any processor, any base. Else the file carries a declared main-CPU code patch: only the main CPU may bind it, only with byte 0 at this address */
 } ScdDynamicImage;
 
 typedef struct ScdDynamicProgram {
@@ -365,6 +366,7 @@ enum {
   SCD_DYN_REFUSE_BODY_NOT_COMPILED,/* bound, but the image has no precompiled body at this source offset */
   SCD_DYN_REFUSE_DISC_UNREADABLE,
   SCD_DYN_REFUSE_INSTRUCTION_DIFFERS, /* bound, but the live bytes of the instruction at the PC are not the image's: the instruction is not the image's */
+  SCD_DYN_REFUSE_PATCH_BINDING,    /* the only image that explains the bytes carries a main-CPU patch and this processor / base is not the declared one (ADR 0361) */
   SCD_DYN_REFUSE_COUNT
 };
 

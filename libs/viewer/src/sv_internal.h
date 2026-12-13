@@ -51,6 +51,13 @@ typedef struct SvCrtState {
 typedef enum SvListenKind { SV_LISTEN_NONE = 0, SV_LISTEN_KEY, SV_LISTEN_PAD, SV_LISTEN_MENU_KEY } SvListenKind;
 
 #define SV_CAPTURE_MAX 96  /* SEG-122: bounded list of automation-capture frames */
+typedef struct SvReplacement {
+  const uint8_t *picture;                    /* w * h * 3, tightly packed: the frame without the replaced sprites */
+  int overlay, layers;                       /* the surface offered a fixed HUD overlay / positioned layers */
+  uint32_t picture_px, left_px, right_px;    /* virtual-sprite pixels by region */
+  int need_l, need_r;                        /* extension columns the producer made left / right of the picture */
+} SvReplacement;
+
 struct SvHost {
   SvHostConfig cfg;
   SvSettings settings;
@@ -104,7 +111,12 @@ struct SvHost {
   SvVideoSettings profile_ws;  /* the three fields as last loaded/saved for this game */
   int side_blocked;            /* the treatment could not be built: show no side (fail closed) */
   SvSideTreatment side_applied;   /* what the last uploaded frame shows at the sides (PASSTHROUGH when there is no extension) */
-  uint8_t *last_rgb;           /* copy of the last presented picture (tightly packed RGB24) */
+  uint8_t *last_rgb;           /* the last presented picture (tightly packed RGB24): points at plain_rgb or repl_rgb, chosen by upload_picture */
+  /* SEG-148-T015 (ADR 0360): the game's own picture, and the one without the sprites a HUD replaces; the second is shown only while the whole replacement is visible (re-judged on every upload) */
+  uint8_t *plain_rgb, *repl_rgb;
+  SvReplacement repl;          /* what the retained repl_rgb depends on; repl.picture == NULL: there is none */
+  const SvReplacement *repl_next;   /* handed to the next present_frame */
+  int repl_withheld;           /* repl_rgb exists but the current view cannot show all of its replacement */
   int last_w, last_h;
   uint64_t frames_presented;
   SvCrtState crt, crt_preview;   /* CRT working textures: the picture, and the Video page's live preview */

@@ -160,6 +160,92 @@ def differential_inputs(tmp, fx, mods, build, p):
     refused(cli("disc-diff-run", tmp / "stops", "--cue", cue, "--bios", bios, "--budget", BUDGET, "--timeout", "120"), "E_DISC_RUN", "a Patched run that ends in a typed stop", "typed stop")
 
 
+def word(report, address):
+    at = 2 * (address - 0xFFC000)
+    return int(report["result_block"][at:at + 4], 16)
+
+
+def file_first_patch(tmp, cache):
+    """SEG-148-T015 (ADR 0361): a declared main patch of a NAMED ISO9660 file whose code no disc extent proves, because the build serves it from a file-first image."""
+    fx, truth = fixture(tmp, "main_file")
+    p = truth["patch"]
+    module, base, mark = p["module_offset"], p["main_base"], p["main_mark"]
+    mods = Mod(tmp, fx)
+    disc_args = ["--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin", "--runtime-dir", ROOT, "--cc", CC, "--budget", BUDGET, "--jobs", "4", "--cache-dir", cache]
+    named = {"iso_file": "/STAGE.BIN;1", "code_cpu": "main", "load_address": "0x%x" % (base + 2), "original": mods.track[module + 2:module + 4]}
+    project = mods.project(edits=[(2, (0xB007).to_bytes(2, "big"), named)])
+
+    # the build pass of this command never reaches the module (its budget ends first): without file-first nothing proves the file's bytes, refused exactly as before
+    short = [a if a != BUDGET else "2000" for a in disc_args]
+    refused(cli("disc-build", project, "--out", tmp / "ff-off", *short), "unsupported_code_class:not_disc_proven", "a named file the build never reaches, without --file-first")
+    code, doc, err = cli("disc-build", project, "--out", tmp / "ff-unreached", *short, "--file-first", "structural")
+    check(code == 0 and doc.get("ok") is True and doc.get("file_first_patched") == 1, "the same file is eligible as a file-first image although no pass ever executed it: %s %s" % (doc, err[-800:]))
+
+    code, doc, err = cli("disc-build", project, "--out", tmp / "ff", *disc_args, "--file-first", "structural")
+    check(code == 0 and doc.get("ok") is True and doc.get("code_patched") is True and doc.get("file_first_patched") == 1, "the patch of a file-first stage file builds: %s %s" % (doc, err[-800:]))
+    if not doc.get("ok"):
+        return
+    before = json.loads((tmp / "ff" / "vanilla" / "status.json").read_text())
+    after = json.loads((tmp / "ff" / "modded" / "status.json").read_text())
+    check(not [e for e in before["disc_sources"]["extents"] if e["cpu"] == "main"] and not [e for e in after["disc_sources"]["extents"] if e["cpu"] == "main"],
+          "no disc extent proves the main module: it is served by the file-first image only")
+    patched_disc = (tmp / "ff" / "disc" / "track01.bin").read_bytes()
+    check([(f["offset"], f["length"], f["sha256"]) for f in before["disc_sources"]["files"]] == [(module, 4096, sha(mods.track[module:module + 4096]))]
+          and [(f["offset"], f["length"], f["sha256"]) for f in after["disc_sources"]["files"]] == [(module, 4096, sha(patched_disc[module:module + 4096]))]
+          and after["disc_sources"]["files"][0]["compiled"] > 0, "each build states the file it compiled, with the digest of the bytes on its own disc")
+    code, diff, err = cli("disc-diff-run", tmp / "ff", "--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin", "--budget", BUDGET, "--timeout", "120")
+    check(code == 0 and diff.get("identical") is False and (diff.get("vanilla_result"), diff.get("modded_result")) == ("idle", "idle"), "both programs run to the end and differ: %s %s" % (diff, err[-300:]))
+    old = json.loads((tmp / "ff" / "vanilla-report.json").read_text())
+    new = json.loads((tmp / "ff" / "modded-report.json").read_text())
+    check((word(old, mark), word(new, mark)) == (0xA001, 0xB007) and new["dynamic"]["binds_main"] == 1 and new["dynamic"]["binds_sub"] == 0 and new["dynamic"]["bindings"][0]["base"] == base,
+          "the patched instruction runs at run time, from the image bound by the main processor at the declared base")
+
+    # the Vanilla identity is the one of a plain file-first build: asking about files changes no program
+    plain = subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(fx / "disc" / "disc.cue"), "--bios", str(fx / "bios.bin"), "--output", str(tmp / "ff-plain"), "--runtime-dir", str(ROOT),
+                            "--cc", CC, "--budget", BUDGET, "--jobs", "4", "--cache-dir", str(cache), "--file-first", "structural"], capture_output=True, text=True, timeout=1800)
+    identity = json.loads((tmp / "ff-plain" / "status.json").read_text()).get("program_identity") if plain.returncode == 0 else None
+    check(identity is not None and identity == before["program_identity"] != after["program_identity"], "Vanilla identity unchanged; the Patched program has its own")
+
+    # a wrong declared address never runs stale or unchecked code: the patched image is refused elsewhere, and the build is not accepted as proven
+    wrong = mods.project(edits=[(2, (0xB007).to_bytes(2, "big"), dict(named, load_address="0x%x" % (base + 0x1002)))])
+    result = cli("disc-build", wrong, "--out", tmp / "ff-wrong", *disc_args, "--file-first", "structural")
+    refused(result, "unsupported_code_class:not_disc_proven", "a file patch declared at an address the program does not load it to")
+    check(not (tmp / "ff-wrong" / "modded").exists() and not (tmp / "ff-wrong" / "disc").exists(), "no patched disc or program is kept")
+
+    # the refusals of the other classes are unchanged for a named file, and a file the disc does not have is refused
+    refused(cli("disc-build", mods.project(edits=[(2, (0xB007).to_bytes(2, "big"), dict(named, load_address="0x%x" % (base + 3)))]), "--out", tmp / "ff-odd", *disc_args, "--file-first", "structural"),
+            "unsupported_code_class:not_disc_proven", "an odd base")
+    refused(cli("disc-build", mods.project(edits=[(2, (0xB007).to_bytes(2, "big"), dict(named, iso_file="/NOPE.BIN;1"))]), "--out", tmp / "ff-nofile", *disc_args, "--file-first", "structural"),
+            "E_DISC_ISO_FILE", "a file the disc does not have")
+
+
+def file_first_large_file(tmp, cache):
+    """A named file larger than any file-first image (512 KiB): --file-first neither compiles nor asks about it, and a patch a disc extent proves builds as without the option."""
+    fx, truth = fixture(tmp, "main_bigfile")
+    p = truth["patch"]
+    module, base = p["module_offset"], p["main_base"]
+    mods = Mod(tmp, fx)
+    disc_args = ["--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin", "--runtime-dir", ROOT, "--cc", CC, "--budget", BUDGET, "--jobs", "4", "--cache-dir", cache]
+    named = {"iso_file": "/STAGE.BIN;1", "code_cpu": "main", "load_address": "0x%x" % (base + 2), "original": mods.track[module + 2:module + 4]}
+    project = mods.project(edits=[(2, (0xB007).to_bytes(2, "big"), named)])
+    for name, extra in (("big-plain", []), ("big-ff", ["--file-first", "structural"])):
+        code, doc, err = cli("disc-build", project, "--out", tmp / name, *disc_args, *extra)
+        check(code == 0 and doc.get("ok") is True and doc.get("file_first_patched") == 0, "an extent-proven patch of a 576 KiB named file builds (%s): %s %s" % (name, doc, err[-600:]))
+
+
+def file_first_twin_file(tmp, cache):
+    """ADR 0361: the original disc's witness is by length and digest, so a file whose bytes another file also has is eligible; its patched bytes are its own image. The budget ends before the module runs, so
+    no disc extent proves it and this route decides."""
+    fx, truth = fixture(tmp, "main_twin")
+    p = truth["patch"]
+    module, base, mark = p["module_offset"], p["main_base"], p["main_mark"]
+    mods = Mod(tmp, fx)
+    named = {"iso_file": "/STAGE.BIN;1", "code_cpu": "main", "load_address": "0x%x" % (base + 2), "original": mods.track[module + 2:module + 4]}
+    code, doc, err = cli("disc-build", mods.project(edits=[(2, (0xB007).to_bytes(2, "big"), named)]), "--out", tmp / "twin", "--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin",
+                         "--runtime-dir", ROOT, "--cc", CC, "--budget", "2000", "--jobs", "4", "--cache-dir", cache, "--file-first", "structural")
+    check(code == 0 and doc.get("ok") is True and doc.get("file_first_patched") == 1, "a patched file with an identical twin is eligible through the twin's image: %s %s" % (doc, err[-600:]))
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="scd-modcode-") as tmp:
         tmp = pathlib.Path(tmp)
@@ -347,6 +433,9 @@ def main():
         code, _, _ = cli("disc-build", good, "--out", tmp / "o-nobudget", "--cue", fx / "disc" / "disc.cue", "--bios", fx / "bios.bin", "--runtime-dir", ROOT, "--cc", CC)
         check(code == 2, "an explicit instruction budget is required")
         refused(cli("session", good, "--rom", fx / "bios.bin"), "E_SOURCE_PLATFORM", "a cartridge command on a disc package")
+        file_first_patch(tmp, cache)
+        file_first_large_file(tmp, cache)
+        file_first_twin_file(tmp, cache)
     return finish()
 
 

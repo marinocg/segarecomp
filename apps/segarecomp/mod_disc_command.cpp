@@ -10,6 +10,7 @@
 #include "segarecomp/luau_api.hpp"
 #include "process_run.hpp"
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
+#include "segarecomp/machine/sega_cd/dynamic_images.hpp"
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/mod_set.hpp"
 #include "segarecomp/sha256.hpp"
@@ -233,6 +234,9 @@ std::optional<mod::DiscEvidence> build_evidence(const fs::path &build_dir, std::
     out.proofs.push_back({text(v, "cpu"), text(v, "origin"), number(v, "offset"), number(v, "length"), static_cast<std::uint32_t>(number(v, "base"))});
   for (const auto &v : dynamic->items)
     out.dynamic.push_back({text(v, "cpu"), text(v, "kind"), static_cast<std::uint32_t>(number(v, "base")), number(v, "length")});
+  if (const auto *files = root.find("files"))   // ADR 0361: present only for a file-first build that was asked about files
+    for (const auto &v : files->items)
+      out.files.push_back({number(v, "offset"), number(v, "length"), text(v, "sha256"), number(v, "compiled")});
   return out;
 }
 
@@ -246,6 +250,8 @@ int run_build(const Options &o, const fs::path &cue, const fs::path &output, con
   argv.insert(argv.end(), runtime_mod.begin(), runtime_mod.end());
   return run_process(argv, log);
 }
+
+constexpr const char *kFileEvidence = "unsupported_code_class:not_disc_proven";
 
 int disc_build(Options o) {
   if (o.cue.empty() || o.bios.empty() || o.out.empty() || o.runtime_dir.empty() || o.cc.empty() || o.budget.empty()) return usage();
@@ -280,11 +286,22 @@ int disc_build(Options o) {
   if (!fs::is_directory(out, ec)) return refuse({"E_DISC_OUTPUT", "the build folder cannot be created"});
   const fs::path vanilla = out / "vanilla", modded = out / "modded", disc_dir = out / "disc", cache = out / "objects";
 
-  if (run_build(o, o.cue, vanilla, cache, {}, out / "vanilla.log") != 0) return refuse({"E_DISC_BUILD", "the build of the original disc failed (vanilla.log)"});
+  // ADR 0361: with --file-first, both builds are asked which of the patched files they compiled as images (and the patched build binds them); without it that route does not exist
+  const bool file_first = std::any_of(o.build.begin(), o.build.end(), [](const auto &e) { return e.first == "--file-first"; });
+  std::vector<mod::DiscFileBind> named;
+  if (file_first)
+    if (const auto r = mod::disc_code_files(opened.plan, opened.original, named)) return refuse(*r);
+  const auto file_text = [](const mod::DiscFileBind &b, bool bind) { return std::to_string(b.offset) + ":" + std::to_string(b.length) + (bind ? ":" + std::to_string(b.base) : std::string()); };
+  std::vector<std::string> witness;
+  // a file larger than any image can be is never compiled, so it is not asked about: only a disc extent can prove a patch of it
+  named.erase(std::remove_if(named.begin(), named.end(), [](const mod::DiscFileBind &b) { return b.length > scd::kDynamicMaxImageBytes; }), named.end());
+  for (const auto &b : named) witness.insert(witness.end(), {"--file-first-witness", file_text(b, false)});
+  if (run_build(o, o.cue, vanilla, cache, {}, out / "vanilla.log", witness) != 0) return refuse({"E_DISC_BUILD", "the build of the original disc failed (vanilla.log)"});
   std::string vanilla_program, modded_program;
   const auto evidence = build_evidence(vanilla, vanilla_program);
   if (!evidence) return refuse({"E_DISC_BUILD", "the build of the original disc reports no disc-source evidence"});
-  if (const auto r = mod::check_disc_eligibility(opened.plan, opened.original, *evidence)) return refuse(*r);
+  std::vector<mod::DiscFileBind> binds;
+  if (const auto r = mod::check_disc_eligibility(opened.plan, opened.original, *evidence, file_first ? &binds : nullptr)) return refuse(*r);
 
   const mod::DiscMaterialized made = mod::materialize_disc(opened.plan, opened.original, o.cue, disc_dir);
   if (!made.ok) return refuse(made.rejection);
@@ -302,16 +319,20 @@ int disc_build(Options o) {
     if (!archive.flush()) return discard({"E_DISC_OUTPUT", "the package cannot be written into the build folder"});
     runtime_mod = {"--mod-package", (out / "mod.segapatch").string(), "--mod-identity", opened.package.identity};
   }
-  if (run_build(o, made.cue, modded, cache, key, out / "modded.log", runtime_mod) != 0) return discard({"E_DISC_BUILD", "the build of the patched disc failed (modded.log)"});
+  std::vector<std::string> extra = runtime_mod;
+  for (const auto &b : binds) extra.insert(extra.end(), {"--file-first-bind", file_text(b, true)});   // the patched program runs these files only where their patch was declared
+  if (run_build(o, made.cue, modded, cache, key, out / "modded.log", extra) != 0) return discard({"E_DISC_BUILD", "the build of the patched disc failed (modded.log)"});
   const auto after = build_evidence(modded, modded_program);
   if (!after) return discard({"E_DISC_BUILD", "the build of the patched disc reports no disc-source evidence"});
   const mod::DiscOpened patched = mod::open_disc(made.cue);
   if (!patched.disc || patched.disc->identity() != made.effective_identity) return discard({"E_DISC_IDENTITY", "the patched disc changed during its build"});
-  if (const auto r = mod::check_disc_eligibility(opened.plan, *patched.disc, *after)) return discard({r->code, "in the build of the patched disc: " + r->message});
+  std::vector<mod::DiscFileBind> binds_after;
+  if (const auto r = mod::check_disc_eligibility(opened.plan, *patched.disc, *after, file_first ? &binds_after : nullptr)) return discard({r->code, "in the build of the patched disc: " + r->message});
+  if (binds_after != binds) return discard({kFileEvidence, "the build of the patched disc does not prove the patched files the way the original's did"});
 
   std::ostringstream record;
   record << "{\"ok\":true," << plan_json(opened) << ",\"effective_disc_identity\":\"" << made.effective_identity << "\",\"code_patched\":" << (opened.plan.has_code() ? "true" : "false")
-         << ",\"runtime_mod\":" << (has_runtime_payload(opened.package.manifest) ? "true" : "false") << ",\"bios_sha256\":\"" << bios_sha << "\",\"package_identity\":\"" << opened.package.identity << "\",\"variant_key\":\"" << key << "\",\"vanilla_program\":\"vanilla/" << esc(vanilla_program)
+         << ",\"file_first_patched\":" << binds.size() << ",\"runtime_mod\":" << (has_runtime_payload(opened.package.manifest) ? "true" : "false") << ",\"bios_sha256\":\"" << bios_sha << "\",\"package_identity\":\"" << opened.package.identity << "\",\"variant_key\":\"" << key << "\",\"vanilla_program\":\"vanilla/" << esc(vanilla_program)
          << "\",\"modded_program\":\"modded/" << esc(modded_program) << "\",\"patched_cue\":\"disc/" << esc(made.cue.filename().string()) << "\"}\n";
   std::ofstream file(out / "disc-mod.json", std::ios::binary | std::ios::trunc);
   file << record.str();

@@ -214,6 +214,101 @@ static void unpresented_is_silent(void) {
   sv_host_close(h);
 }
 
+/* SEG-148-T015 (ADR 0360): a picture without the game's sprites (g_supp) is shown only while the whole replacement is visible; otherwise the game's own picture (g_native). Read at the picture's centre. */
+static uint8_t g_supp[W * H * 3], g_rgba[64 * 64 * 4], g_layer[8 * 8 * 4];
+static int red_at(SvHost *h, int top) {   /* top: a pixel in the picture's first rows (the top band) instead of its centre */
+  SDL_Surface *s;
+  uint8_t r = 0, gg = 0, b = 0, a = 0;
+  sv_host_toast(h, "");
+  s = sv_host_capture_output(h);
+  if (s == NULL) return -1;
+  (void)SDL_ReadSurfacePixel(s, s->w / 2, top ? s->h / 2 - H + 3 : s->h / 2, &r, &gg, &b, &a);
+  SDL_DestroySurface(s);
+  return r;
+}
+static SvExtendedSurface supp_surface(uint64_t seq) {
+  SvExtendedSurface e;
+  const int side = side_for(16, 9);
+  memset(&e, 0, sizeof e);
+  e.rgb24 = g_ext; e.size = sizeof g_ext; e.width = W + 2 * side; e.height = H; e.pitch = (W + 2 * side) * 3; e.side = side; e.sequence = seq;
+  e.mode = SV_WIDESCREEN_EXTENDED_BACKGROUNDS; e.status = SV_WS_PARTIAL; e.source = SV_EXTSRC_GENERIC; e.native_picture = g_supp;
+  return e;
+}
+static SvHost *supp_host(SvSideStyle style) {
+  SvHost *h = open_host("max=32:9;scene=a:actors+hud");
+  SvSettings s = *sv_host_settings(h);
+  s.video.widescreen = SV_WIDESCREEN_EXTENDED_BACKGROUNDS; s.video.widescreen_side_style = style; s.video.widescreen_width = 100;
+  s.video.widescreen_ratio.num = 16; s.video.widescreen_ratio.den = 9; s.video.aspect = SV_ASPECT_ORIGINAL; s.video.scale = SV_SCALE_INTEGER;
+  sv_host_apply_settings(h, &s);
+  sv_host_set_scene(h, "a");
+  return h;
+}
+static int shown(SvSideStyle style, const SvExtendedSurface *proto) {
+  SvHost *h = supp_host(style);
+  SvExtendedSurface e = *proto;
+  int red;
+  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, e.sequence, &e) == 0, "replacement frame presented");
+  red = red_at(h, 0);
+  sv_host_close(h);
+  return red;
+}
+static void side_sprites(SvExtendedSurface *e, uint32_t picture, uint32_t side) {
+  e->actor_stage = SV_ACT_COMPOSED; e->actor_provenance = 2; e->actor_pixels_authored = picture + 2u * side; e->actor_left_authored = side; e->actor_right_authored = side; e->actor_picture = g_supp;
+}
+static void replacement_must_be_visible(void) {
+  SvExtendedSurface e;
+  SvHost *h;
+  size_t i;
+  memset(g_supp, 120, sizeof g_supp);
+  /* virtual sprites in the side columns only */
+  e = supp_surface(300); side_sprites(&e, 0, 16);
+  CHECK(shown(SV_SIDE_RAW, &e) == 120, "side replacement, Raw: the columns are shown, so the game's sprites are left out");
+  CHECK(shown(SV_SIDE_COMFORT, &e) == 70, "side replacement, Comfort: the columns are replaced, so the game's sprites stay");
+  CHECK(shown(SV_SIDE_BORDERS, &e) == 70, "side replacement, Borders: the game's sprites stay");
+  e.hud_rows = 32;
+  CHECK(shown(SV_SIDE_RAW, &e) == 70, "side replacement under a HUD band: not provably visible");
+  /* a style change while paused re-judges the retained frame */
+  e = supp_surface(301); side_sprites(&e, 8, 16);
+  h = supp_host(SV_SIDE_RAW);
+  CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, 301, &e) == 0 && red_at(h, 0) == 120, "restyle: shown under Raw");
+  for (i = 0; i < 2; ++i) {
+    SvSettings s = *sv_host_settings(h);
+    s.video.widescreen_side_style = i == 0 ? SV_SIDE_COMFORT : SV_SIDE_RAW;
+    sv_host_apply_settings(h, &s);
+    sv_host_restyle(h);
+    CHECK(red_at(h, 0) == (i == 0 ? 70 : 120), i == 0 ? "restyle to Comfort: the game's sprites come back" : "restyle back to Raw: left out again");
+  }
+  sv_host_close(h);
+  /* a picture virtual sprite the host refuses to present */
+  e = supp_surface(302); side_sprites(&e, 16, 0); e.actor_provenance = 1; e.actor_state_verified = 0;
+  CHECK(shown(SV_SIDE_RAW, &e) == 70, "an uncredited set: the game's picture");
+  /* fixed overlay: an opaque pixel inside the view keeps the replacement, nothing opaque (or nothing inside) does not */
+  memset(g_rgba, 0, sizeof g_rgba);
+  e = supp_surface(303); e.overlay_rgba = g_rgba; e.overlay_w = 64; e.overlay_h = 64;
+  CHECK(shown(SV_SIDE_COMFORT, &e) == 70, "a fully transparent overlay replaces nothing");
+  g_rgba[3] = 255;
+  CHECK(shown(SV_SIDE_COMFORT, &e) == 120, "a drawn overlay at the edge of the visible surface");
+  e.side = 0; e.width = W; e.pitch = W * 3; e.overlay_fx = W - 8; g_rgba[(32 * 4) + 3] = 255;
+  CHECK(shown(SV_SIDE_COMFORT, &e) == 70, "an overlay partly outside the presented picture");
+  /* a layer the window presenter cannot place */
+  memset(g_layer, 255, sizeof g_layer);
+  {
+    SvOverlayLayer layer[2];
+    memset(layer, 0, sizeof layer);
+    layer[0].rgba = g_layer; layer[0].w = 8; layer[0].h = 8;
+    layer[1] = layer[0];
+    e = supp_surface(304); e.layers = layer; e.layer_count = 1;
+    CHECK(shown(SV_SIDE_COMFORT, &e) == 120, "a placed layer");
+    e.layer_count = 2; layer[1].dx = -4000;
+    CHECK(shown(SV_SIDE_COMFORT, &e) == 70, "one layer of two rejected by the presenter");
+    /* the recomposed top band comes from the surface without the sprites: while withheld, the game's own rows are shown */
+    e.top_rows = 8;
+    h = supp_host(SV_SIDE_RAW);
+    CHECK(sv_host_present_extended(h, g_native, W, H, W * 3, 304, &e) == 0 && red_at(h, 1) == 70, "withheld: the top band is the game's own rows");
+    sv_host_close(h);
+  }
+}
+
 int main(void) {
   static const Case cases[] = {
     /* name                         level num den surf stale pitch geom decl                          L  R  composed */
@@ -263,6 +358,7 @@ int main(void) {
   partial_rows_counters();
   hud_band_credit();
   unpresented_is_silent();
+  replacement_must_be_visible();
   if (failures != 0) { printf("%d failure(s)\n", failures); return 1; }
   printf("sv_vsprite_admission_test: ok\n");
   return 0;

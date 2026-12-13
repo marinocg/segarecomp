@@ -123,7 +123,7 @@ def main():
         rom = tmp / "vsprite.rom"
         rom.write_bytes(image)
         image_sha = sha(image)
-        header = (root / "platforms/genesis/sdk/segarecomp_mod_genesis.h").read_text()
+        header = (root / "platforms/genesis/sdk/segarecomp_mod_genesis.h").read_text() + (root / "platforms/genesis/sdk/segarecomp_mod_genesis_vdp.h").read_text()   # SEG-148-T015: the render table lives in the shared VDP header the Genesis header includes
         check("virtual_sprites" in header and "SegaGenesisRenderApi" in header and "segarecomp_genesis_vsprite.h" in header, "the typed feature is part of the published ABI 2 Genesis header (the render table)")
         check(h.build(rom, tmp / "vanilla").returncode == 0, "Vanilla builds")
 

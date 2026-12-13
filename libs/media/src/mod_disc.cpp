@@ -182,7 +182,7 @@ void apply_edit(const Payload &p, const std::vector<std::uint8_t> &payload, cons
     plan.writes.push_back({pieces[i].file, pieces[i].offset, {value.begin() + static_cast<std::ptrdiff_t>(done), value.begin() + static_cast<std::ptrdiff_t>(done + pieces[i].length)}});
     done += pieces[i].length;
   }
-  for (const auto &run : runs) plan.spans.push_back({run.first, run.second, p.load_address, code, "edit " + p.path});
+  for (const auto &run : runs) plan.spans.push_back({run.first, run.second, p.load_address, code, "edit " + p.path, p.iso_file});
   plan.bytes_written += p.disc_length;
   ++plan.edits_applied;
 }
@@ -298,7 +298,7 @@ void inject(const Manifest &m, const std::map<std::string, std::vector<std::uint
       plan.writes.push_back({piece.file, piece.offset, {b.bytes.begin() + static_cast<std::ptrdiff_t>(done), b.bytes.begin() + static_cast<std::ptrdiff_t>(done + piece.length)}});
       done += piece.length;
     }
-    plan.spans.push_back({b.image_offset, b.bytes.size(), b.address, true, "injected block (guest-asm line " + std::to_string(b.line) + ")"});
+    plan.spans.push_back({b.image_offset, b.bytes.size(), b.address, true, "injected block (guest-asm line " + std::to_string(b.line) + ")", {}});
     plan.bytes_written += b.bytes.size();
     ++plan.blocks_injected;
   }
@@ -599,7 +599,53 @@ DiscMaterialized materialize_disc(const DiscPlan &plan, const DiscImage &origina
   return result;
 }
 
-std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const DiscImage &disc, const DiscEvidence &evidence) {
+namespace {
+
+// The file a code span was declared against, as a bind candidate: false when the span names none or its declaration cannot place the file in main executable RAM.
+bool file_bind_of(const DiscImage &disc, const DiscSpan &s, DiscFileBind &out) {
+  if (!s.code || s.iso_file.empty()) return false;
+  const Iso9660Extent e = iso_extent(disc, s.iso_file, "E_DISC_ISO_FILE");
+  const std::uint64_t first = static_cast<std::uint64_t>(e.block) * kDiscUserBytes;
+  if (s.offset < first || s.offset + s.length > first + e.size) return false;
+  const std::uint64_t in_file = s.offset - first, end = static_cast<std::uint64_t>(s.address) + s.length;
+  const bool work = s.address >= 0xFF0000U && end <= 0x1000000U, word = s.address >= 0x200000U && end <= 0x240000U;
+  if ((!work && !word) || s.address < in_file + 2U || ((s.address - in_file) & 1U) != 0U) return false;
+  out = {first, e.size, static_cast<std::uint32_t>(s.address - in_file)};
+  return true;
+}
+
+std::string disc_range_sha256(const DiscImage &disc, std::uint64_t offset, std::uint64_t length) {
+  const DiscTrack &t = data_track_one(disc, "E_DISC_ISO_FILE");
+  std::vector<std::uint8_t> bytes;
+  std::array<std::uint8_t, kDiscUserBytes> block{};
+  for (std::uint64_t at = offset; bytes.size() < length; at += kDiscUserBytes) {
+    if (disc.read_user_data(t.first_lba + static_cast<std::uint32_t>(at / kDiscUserBytes), block) != DiscError::none) return {};
+    bytes.insert(bytes.end(), block.begin(), block.end());
+  }
+  bytes.resize(static_cast<std::size_t>(length));
+  return sha256_hex(bytes);
+}
+
+}  // namespace
+
+std::optional<Rejection> disc_code_files(const DiscPlan &plan, const DiscImage &disc, std::vector<DiscFileBind> &out) {
+  out.clear();
+  try {
+    for (const DiscSpan &s : plan.spans) {
+      DiscFileBind b;
+      if (!file_bind_of(disc, s, b)) continue;
+      const auto same = std::find_if(out.begin(), out.end(), [&](const DiscFileBind &o) { return o.offset == b.offset; });
+      if (same == out.end()) out.push_back(b);
+      else if (same->base != b.base) return Rejection{kNotProven, s.origin + ": the patches of " + s.iso_file + " place the file at different addresses"};
+    }
+  } catch (const Fail &f) {
+    return Rejection{f.code, f.message};
+  }
+  return std::nullopt;
+}
+
+std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const DiscImage &disc, const DiscEvidence &evidence, std::vector<DiscFileBind> *binds) {
+  if (binds != nullptr) binds->clear();
   const auto overlaps = [](const DiscProof &p, const DiscSpan &s) { return p.offset < s.offset + s.length && s.offset < p.offset + p.length; };
   for (const DiscSpan &s : plan.spans) {
     for (const DiscProof &p : evidence.proofs)
@@ -613,6 +659,25 @@ std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const Disc
       return p.cpu == "main" && p.origin != "boot_contradicted" && s.offset >= p.offset && s.offset + s.length <= p.offset + p.length && p.base + (s.offset - p.offset) == s.address;
     });
     if (proven) continue;
+    // ADR 0361: the file the patch names is compiled, from the bytes it has on this disc, as a file-first image. Never when an extent proves these bytes run somewhere else than declared.
+    if (binds != nullptr && std::none_of(evidence.proofs.begin(), evidence.proofs.end(), [&](const DiscProof &p) { return p.cpu == "main" && overlaps(p, s); })) {
+      try {
+        DiscFileBind b;
+        if (file_bind_of(disc, s, b)) {
+          const std::string digest = disc_range_sha256(disc, b.offset, b.length);
+          const bool compiled = std::any_of(evidence.files.begin(), evidence.files.end(),
+                                            [&](const DiscFileImage &f) { return f.offset == b.offset && f.length == b.length && f.compiled != 0U && !digest.empty() && f.sha256 == digest; });
+          if (compiled) {
+            const auto same = std::find_if(binds->begin(), binds->end(), [&](const DiscFileBind &o) { return o.offset == b.offset; });
+            if (same == binds->end()) binds->push_back(b);
+            else if (same->base != b.base) return Rejection{kNotProven, s.origin + ": the patches of " + s.iso_file + " place the file at different addresses"};
+            continue;
+          }
+        }
+      } catch (const Fail &f) {
+        return Rejection{f.code, f.message};
+      }
+    }
     for (const DiscDynamic &d : evidence.dynamic)
       if (d.cpu == "main" && s.address < d.base + d.length && d.base < s.address + s.length)
         return Rejection{kDynamic, s.origin + " targets code that is made or observed in RAM at run time, not copied from the disc; it cannot be patched"};

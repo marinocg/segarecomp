@@ -98,6 +98,8 @@ void sms_viewer_rig_reset(SmsViewerRig *rig) {
   sms_renderer_init(&rig->renderer, &rig->vdp, rig->records, SMS_VIEWER_FRAME_RECORDS);
   sms_renderer_attach(&rig->renderer);
   rig->renderer.ext = rig->extension;
+  rig->renderer.journal = rig->journal;
+  sms_raster_journal_invalidate(rig->journal);
   sms_extension_reset(rig->extension);
   sn76489_ring_clear(&rig->ring);
   rig->event_count = 0;

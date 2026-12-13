@@ -52,6 +52,8 @@ layer) offers `SDL_RumbleGamepad` on every supported controller.
    members there fails with `E_ABI_MINOR_UNDECLARED`, as for earlier minors. Capability admission does not depend on the declared minor (as for the
    minor 4 audio capabilities): a package of an older minor that declares `output.rumble` is admitted and runs, but only a minor 7 source can reach the
    entry. A widescreen package should declare `output.rumble` optional: a host without it then grants nothing and the entry stays NULL.
+   Minor 7 is unreleased and shared with the Master System authored widescreen and `z80.rom` reads ([ADR 0356](0356-master-system-authored-widescreen.md),
+   [ADR 0357](0357-master-system-provider-read-of-declared-rom-ranges.md)); each change is append-only to its own platform table (ADR 0356 decision 2).
 
 ## 3. Consequences
 

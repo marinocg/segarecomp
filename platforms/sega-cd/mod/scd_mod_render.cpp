@@ -102,7 +102,7 @@ int headless_compose(void *ctx, const GenesisVirtualSpriteSet *set, unsigned hos
   Headless *h = static_cast<Headless *>(ctx);
   GenesisVirtualSpriteReport report{};
   h->composed_valid = false;
-  if (genesis_vdp_produce_frame_raster_aux(vram, raster, h->scratch.get(), h->aux.get()) != 0) return -1;
+  if (genesis_vdp_produce_frame_raster_presented_aux(vram, raster, h->scratch.get(), h->aux.get()) != 0) return -1;
   GenesisVirtualSpriteSurface target{};
   target.rgb = surface;
   target.side = side;
@@ -133,12 +133,12 @@ void write_frame(FILE *out, const Recorded &f) {
   char scene[GENESIS_COMPAT_SCENE_MAX + 1] = {};
   std::memcpy(scene, r.scene, GENESIS_COMPAT_SCENE_MAX);   // a validated token ([a-z0-9_-]) or empty
   std::fprintf(out, "{\"onset\":%llu,\"status\":%u,\"reason\":%u,\"flags\":%u,\"side\":%u,\"width\":%u,\"height\":%u,\"shift\":%d,\"compat_accepted\":%u,\"compat_reason\":%u,\"authored\":%u,\"scene\":\"%s\","
-                    "\"overlay\":[%u,%u],\"layers\":%u,\"vsprite\":{\"status\":%u,\"reason\":%u,\"commands\":%u,\"authored\":%u,\"verified\":%u},\"authored_rows\":%u,\"active_vram_writes\":%s}",
+                    "\"overlay\":[%u,%u],\"layers\":%u,\"vsprite\":{\"status\":%u,\"reason\":%u,\"commands\":%u,\"authored\":%u,\"verified\":%u},\"authored_rows\":%u,\"sprites_suppressed\":%u,\"active_vram_writes\":%s}",
                static_cast<unsigned long long>(f.onset), static_cast<unsigned>(r.status), static_cast<unsigned>(r.reason), static_cast<unsigned>(r.flags), static_cast<unsigned>(r.side),
                static_cast<unsigned>(r.native_w), static_cast<unsigned>(r.native_h), static_cast<int>(r.shift), static_cast<unsigned>(r.compat_accepted), static_cast<unsigned>(r.compat_reason),
                static_cast<unsigned>(r.authored), scene, static_cast<unsigned>(r.overlay_w), static_cast<unsigned>(r.overlay_h), static_cast<unsigned>(r.layer_count), static_cast<unsigned>(r.vsprite.status),
                static_cast<unsigned>(r.vsprite.reason), static_cast<unsigned>(r.vsprite.commands), static_cast<unsigned>(r.vsprite.pixels_authored), static_cast<unsigned>(r.vsprite.pixels_verified),
-               static_cast<unsigned>(r.authored_row_count), f.journal ? std::to_string(f.journal_bytes).c_str() : "null");
+               static_cast<unsigned>(r.authored_row_count), static_cast<unsigned>(r.sprites_suppressed), f.journal ? std::to_string(f.journal_bytes).c_str() : "null");
 }
 
 // Adds one presented frame to the whole-run aggregates. `current`: the extension result is this frame's own (a provider's contribution is counted only then).

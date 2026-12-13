@@ -52,6 +52,7 @@ static GenesisVdpFrameAux g_vsprite_aux;
 static GenesisFrameArtifact g_vsprite_scratch;
 static uint8_t g_vsprite_rgb[GENESIS_FRAME_MAX_WIDTH * GENESIS_FRAME_MAX_HEIGHT * 3U];   /* the composed native picture */
 static uint8_t g_vsprite_wide[GENESIS_EXT_SURFACE_BYTES];                               /* the composed extension surface (picture and presented columns), SEG-140-T009 */
+static uint8_t g_presented_native[GENESIS_FRAME_MAX_WIDTH * GENESIS_FRAME_MAX_HEIGHT * 3U];   /* SEG-148-T015: the picture without the suppressed game sprites (tight rows), when not composed with virtual sprites */
 static uint8_t g_vsprite_wide_valid;                                                     /* the wide buffer holds THIS frame's composition (extension pixels were drawn) */
 
 /* SEG-140-T008 (ADR 0306): the adapter's compositor, called by the producer for a frame whose provider submitted at least one command, while the frame's raster state and VRAM are valid. It runs the VDP's
@@ -76,7 +77,7 @@ static int viewer_vsprite_compose(void *ctx, const GenesisVirtualSpriteSet *set,
   target.side = side;
   target.visible = visible;
   target.layer = classes;   /* ADR 0312: NULL unless the producer recorded this frame's classes */
-  if (genesis_vdp_produce_frame_raster_aux(vram, raster, &g_vsprite_scratch, &g_vsprite_aux) != 0) return -1;
+  if (genesis_vdp_produce_frame_raster_presented_aux(vram, raster, &g_vsprite_scratch, &g_vsprite_aux) != 0) return -1;
   if (side > 0U && surface != NULL) {   /* the composition keeps the extension's layout; the native picture is its centre */
     if (genesis_virtual_sprites_compose_wide(set, host_flags, vram, native, &g_vsprite_aux, &target, g_vsprite_wide, sizeof g_vsprite_wide, &report) != 0) return -1;
     for (unsigned row = 0U; row < height; ++row) memcpy(&g_vsprite_rgb[(size_t)row * width * 3U], &g_vsprite_wide[((size_t)row * (width + 2U * side) + (size_t)((int)side + shift)) * 3U], (size_t)width * 3U);
@@ -264,6 +265,12 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
          * mismatch) and a frame the provider did not accept at all still deliver nothing. */
         if (r->compat_accepted != 0U && r->compat_reason == (uint8_t)GENESIS_COMPAT_FAULT) v->compat_stats.declined[GENESIS_COMPAT_FAULT] += 1U;   /* still counted, so the scenery failures stay observable */
         if (r->compat_accepted != 0U && (r->compat_reason == 0U || r->compat_reason == (uint8_t)GENESIS_COMPAT_FAULT)) {
+          if (r->sprites_suppressed != 0U) {   /* SEG-148-T015: the native area without the game sprites the provider's HUD replaces; a composed virtual-sprite picture (below) replaces this one */
+            const GenesisFrameArtifact *presented = genesis_vdp_sprite_suppressed_native();
+            int built = presented != NULL;
+            for (unsigned y = 0U; built && y < r->native_h; ++y) built = genesis_vdp_frame_row_rgb888(presented, y, g_presented_native + (size_t)y * r->native_w * 3U) == 0;
+            if (built) surface.native_picture = g_presented_native;
+          }
           if (r->authored) { surface.source = SV_EXTSRC_AUTHORED; v->compat_stats.authored += 1U; }
           else if (r->authored_row_count > 0U) { surface.authored_rows = r->authored_rows; surface.authored_row_count = (int)r->authored_row_count; }   /* W04: row provenance of a partial frame */
           if (r->overlay_w > 0U && r->overlay_h > 0U && r->overlay_w <= GENESIS_COMPAT_OVERLAY_MAX_W && r->overlay_h <= GENESIS_COMPAT_OVERLAY_MAX_H) {
@@ -287,6 +294,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
               surface.actor_right_verified = r->vsprite.pixels_right_verified;
               surface.actor_right_authored = r->vsprite.pixels_right_authored;
               if (drawn > 0U) surface.actor_picture = g_vsprite_rgb;
+              if (drawn > 0U && surface.native_picture != NULL) surface.native_picture = g_vsprite_rgb;   /* composed over the picture without the suppressed sprites */
               if (g_vsprite_wide_valid != 0U) surface.rgb24 = g_vsprite_wide;   /* the extension columns THIS frame will show carry the sprites (composed over the surface that is displayed) */
             } else {
               surface.actor_stage = (uint8_t)SV_ACT_REJECTED;

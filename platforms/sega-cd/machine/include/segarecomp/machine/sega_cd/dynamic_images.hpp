@@ -32,6 +32,7 @@ struct DynamicImageSpec {
   std::uint32_t track_offset{};          // byte offset in the logical user data of track 1; a multiple of 2048
   std::vector<std::uint8_t> bytes;       // the extent as read from the disc (<= kDynamicMaxImageBytes)
   std::vector<std::uint8_t> candidate;   // per even offset (index offset / 2): 1 = compile; empty = every even offset
+  std::uint32_t main_base{};             // SEG-148-T015 (ADR 0361): non-zero: a patched file: only the main CPU may bind it, only at this base
 };
 
 enum class DynamicError : std::uint8_t {

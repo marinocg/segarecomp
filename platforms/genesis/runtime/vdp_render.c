@@ -717,6 +717,7 @@ int genesis_vdp_backdrop_cram_index(const uint16_t registers[GENESIS_VDP_REGISTE
 typedef struct GenesisVdpRenderContext {
   const uint8_t *vram;
   GenesisVdpDisplayGeometry geometry;
+  const uint8_t *suppress;   /* SEG-148-T015: presentation only: GENESIS_SPRITE_SUPPRESS_BYTES, or NULL (every render of the guest's own picture) */
 } GenesisVdpRenderContext;
 
 /* Validates everything a row needs that could otherwise fail mid-frame (so rendering itself is infallible): display
@@ -888,7 +889,7 @@ static GenesisVdpCandidatePixel genesis_vdp_plane_candidate_from_word(const Gene
 /* SEG-140-T003: the per-line SAT walk (link order, per-line limit, overflow stop) shared by the row composer and the budget accounting, so the number a
  * diagnostic reports is by construction the number the VDP evaluates. Writes up to 20 selected entries; returns -1 only when the SAT base cannot be decoded. */
 static int genesis_vdp_select_row_sprites(const GenesisVdpRenderContext *ctx, const GenesisRasterLine *line, unsigned row,
-                                          GenesisVdpSpriteEntry selected[20], unsigned *selected_count_out) {
+                                          GenesisVdpSpriteEntry selected[20], uint8_t selected_entry[20], unsigned *selected_count_out) {
   const unsigned max_sprites = ctx->geometry.h40 ? GENESIS_VDP_SAT_H40_MAX_SPRITES : GENESIS_VDP_SAT_H32_MAX_SPRITES;
   const unsigned per_line_limit = ctx->geometry.h40 ? 20U : 16U;
   unsigned selected_count = 0U;
@@ -909,6 +910,7 @@ static int genesis_vdp_select_row_sprites(const GenesisVdpRenderContext *ctx, co
     bottom = top + (int64_t)entry.height_cells * (int64_t)ctx->geometry.cell_height;
     if ((int64_t)row >= top && (int64_t)row < bottom) {
       if (selected_count == per_line_limit) break; /* sprite overflow: the rest of the list is not drawn */
+      if (selected_entry != NULL) selected_entry[selected_count] = (uint8_t)current;
       selected[selected_count++] = entry;
     }
     if (entry.link == 0U || entry.link >= max_sprites) break;
@@ -924,8 +926,9 @@ static int genesis_vdp_build_sprite_row(const GenesisVdpRenderContext *ctx, cons
   GenesisVdpSpriteEntry selected[20];
   unsigned selected_count = 0U;
   unsigned cell_budget = cell_budget_start;
+  uint8_t entry_of[20];
   memset(out, 0, (size_t)span * sizeof(out[0]));
-  if (genesis_vdp_select_row_sprites(ctx, line, row, selected, &selected_count) != 0) return -1;
+  if (genesis_vdp_select_row_sprites(ctx, line, row, selected, entry_of, &selected_count) != 0) return -1;
   for (unsigned s = 0U; s < selected_count && cell_budget != 0U; ++s) {
     const GenesisVdpSpriteEntry *sprite = &selected[s];
     const unsigned width_px = sprite->width_cells * GENESIS_VDP_TILE_WIDTH;
@@ -934,6 +937,8 @@ static int genesis_vdp_build_sprite_row(const GenesisVdpRenderContext *ctx, cons
     unsigned local_y = (unsigned)((int64_t)row - sprite->y);
     unsigned mirrored_y = sprite->v_flip ? (height_px - 1U - local_y) : local_y;
     cell_budget -= drawn_cells;
+    /* SEG-148-T015: a suppressed entry is evaluated exactly as before (it used its place in the line's sprite limit and its cells of the budget); only its pixels are not written */
+    if (ctx->suppress != NULL && (ctx->suppress[entry_of[s] >> 3U] & (1U << (entry_of[s] & 7U))) != 0U) continue;
     for (unsigned local_x = 0U; local_x < drawn_cells * GENESIS_VDP_TILE_WIDTH; ++local_x) {
       const int64_t screen_x = (int64_t)sprite->x + (int64_t)local_x - (int64_t)x_origin;
       unsigned mirrored_x;
@@ -1142,7 +1147,7 @@ int genesis_vdp_compose_pixel(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
     return -1;
   }
   GenesisRasterLine line;
-  GenesisVdpRenderContext ctx;
+  GenesisVdpRenderContext ctx = {0};
   uint8_t row_pixels[GENESIS_FRAME_MAX_WIDTH];
   memcpy(line.registers, registers, sizeof(line.registers));
   memcpy(line.cram, cram, sizeof(line.cram));
@@ -1199,8 +1204,8 @@ void genesis_vdp_frame_digest(const GenesisFrameArtifact *frame, uint8_t digest_
  * Validation happens entirely up front, so a failure leaves `*frame_out` untouched and a success is never partial. */
 static int genesis_vdp_render_frame(const uint8_t *vram, const GenesisRasterFrameState *raster,
                                     const GenesisRasterLine *uniform, GenesisFrameArtifact *frame_out, int with_digest,
-                                    GenesisVdpFrameAux *aux) {
-  GenesisVdpRenderContext ctx;
+                                    GenesisVdpFrameAux *aux, const uint8_t *suppress) {
+  GenesisVdpRenderContext ctx = {0};
   GenesisVdpDisplayGeometry first;
   unsigned slot_of_line[GENESIS_RASTER_MAX_LINES];
   uint8_t work_vram[GENESIS_VDP_VRAM_BYTES];
@@ -1219,6 +1224,7 @@ static int genesis_vdp_render_frame(const uint8_t *vram, const GenesisRasterFram
   }
   ctx.vram = vram;
   ctx.geometry = first;
+  ctx.suppress = suppress;
   if (journaled) {
     /* VRAM as of line 0; the journal is replayed as the rows advance (a write made during field line k is visible from
        line k + 1 on). */
@@ -1266,7 +1272,7 @@ static int genesis_vdp_render_frame(const uint8_t *vram, const GenesisRasterFram
       unsigned cells = 0U;
       genesis_vdp_render_row_impl(&ctx, line, row, &frame_out->pixels[(size_t)row * first.width], &aux->layer[(size_t)row * first.width]);
       /* the budget the VDP itself evaluates for this line (the SAME selection the row composer used) */
-      if (genesis_vdp_select_row_sprites(&ctx, line, row, selected, &count) != 0) count = 0U;
+      if (genesis_vdp_select_row_sprites(&ctx, line, row, selected, NULL, &count) != 0) count = 0U;
       for (unsigned i = 0U; i < count; ++i) cells += selected[i].width_cells;
       aux->row_hw_sprites[row] = (uint8_t)count;
       aux->row_hw_cells[row] = (uint8_t)cells;
@@ -1303,7 +1309,7 @@ int genesis_vdp_produce_frame_raster(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
   if (vram == NULL || raster == NULL || frame_out == NULL) {
     return -1;
   }
-  return genesis_vdp_render_frame(vram, raster, NULL, frame_out, 1, NULL);
+  return genesis_vdp_render_frame(vram, raster, NULL, frame_out, 1, NULL, NULL);
 }
 
 int genesis_vdp_produce_frame_raster_undigested(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
@@ -1311,7 +1317,7 @@ int genesis_vdp_produce_frame_raster_undigested(const uint8_t vram[GENESIS_VDP_V
   if (vram == NULL || raster == NULL || frame_out == NULL) {
     return -1;
   }
-  return genesis_vdp_render_frame(vram, raster, NULL, frame_out, 0, NULL);
+  return genesis_vdp_render_frame(vram, raster, NULL, frame_out, 0, NULL, NULL);
 }
 
 int genesis_vdp_produce_frame(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
@@ -1326,7 +1332,7 @@ int genesis_vdp_produce_frame(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
   memcpy(uniform.registers, registers, sizeof(uniform.registers));
   memcpy(uniform.cram, cram, sizeof(uniform.cram));
   memcpy(uniform.vsram, vsram, sizeof(uniform.vsram));
-  return genesis_vdp_render_frame(vram, NULL, &uniform, frame_out, 1, NULL);
+  return genesis_vdp_render_frame(vram, NULL, &uniform, frame_out, 1, NULL, NULL);
 }
 
 static const uint8_t *genesis_vdp_frame_row_palette(const GenesisFrameArtifact *frame, unsigned row);
@@ -1342,14 +1348,14 @@ int genesis_vdp_produce_frame_aux(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   memcpy(uniform.cram, cram, sizeof(uniform.cram));
   memcpy(uniform.vsram, vsram, sizeof(uniform.vsram));
   memset(aux_out, 0, sizeof(*aux_out));
-  return genesis_vdp_render_frame(vram, NULL, &uniform, frame_out, 1, aux_out);
+  return genesis_vdp_render_frame(vram, NULL, &uniform, frame_out, 1, aux_out, NULL);
 }
 
 int genesis_vdp_produce_frame_raster_aux(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
                                          GenesisFrameArtifact *frame_out, GenesisVdpFrameAux *aux_out) {
   if (vram == NULL || raster == NULL || frame_out == NULL || aux_out == NULL) return -1;
   memset(aux_out, 0, sizeof(*aux_out));
-  return genesis_vdp_render_frame(vram, raster, NULL, frame_out, 0, aux_out);
+  return genesis_vdp_render_frame(vram, raster, NULL, frame_out, 0, aux_out, NULL);
 }
 
 int genesis_vdp_decode_sprite_rgba(const GenesisVdpSpriteEntry *sprite, const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
@@ -1387,6 +1393,29 @@ int genesis_vdp_decode_sprite_rgba(const GenesisVdpSpriteEntry *sprite, const ui
 
 const uint8_t *genesis_vdp_frame_row_cram(const GenesisFrameArtifact *frame, unsigned row) {
   return frame == NULL ? NULL : genesis_vdp_frame_row_palette(frame, row);
+}
+
+/* --- SEG-148-T015 (ADR 0360): presentation-side sprite suppression (frame_extension.h). --- */
+static uint8_t g_suppress_request[GENESIS_SPRITE_SUPPRESS_BYTES];   /* what the adapter asked for, for the frame being produced */
+static uint8_t g_suppress_applied[GENESIS_SPRITE_SUPPRESS_BYTES];   /* what the last production left out */
+static int g_suppress_requested, g_suppress_active;
+static GenesisFrameArtifact g_suppressed_native;
+
+void genesis_vdp_sprite_suppress_set(const uint8_t mask[GENESIS_SPRITE_SUPPRESS_BYTES]) {
+  uint8_t any = 0U;
+  if (mask != NULL)
+    for (unsigned i = 0U; i < GENESIS_SPRITE_SUPPRESS_BYTES; ++i) any |= mask[i];
+  g_suppress_requested = any != 0U;
+  if (g_suppress_requested) memcpy(g_suppress_request, mask, sizeof g_suppress_request);
+}
+
+const GenesisFrameArtifact *genesis_vdp_sprite_suppressed_native(void) { return g_suppress_active ? &g_suppressed_native : NULL; }
+
+int genesis_vdp_produce_frame_raster_presented_aux(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
+                                                   GenesisFrameArtifact *frame_out, GenesisVdpFrameAux *aux_out) {
+  if (vram == NULL || raster == NULL || frame_out == NULL || aux_out == NULL) return -1;
+  memset(aux_out, 0, sizeof(*aux_out));
+  return genesis_vdp_render_frame(vram, raster, NULL, frame_out, 0, aux_out, g_suppress_active ? g_suppress_applied : NULL);
 }
 
 /* --- SEG-118 (ADR 0262): Level 2 extended backgrounds. Presentation only: reads the same raster state/VRAM journal the native render used and the
@@ -1432,7 +1461,7 @@ static int genesis_ext_sprite_wins(const GenesisVdpCandidatePixel *a, const Gene
 int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
                                   const GenesisFrameArtifact *native, const GenesisFrameExtension *target,
                                   GenesisExtensionResult *out) {
-  GenesisVdpRenderContext ctx;
+  GenesisVdpRenderContext ctx = {0};
   GenesisVdpDisplayGeometry geometry;
   uint8_t work_vram[GENESIS_VDP_VRAM_BYTES];
   unsigned side = 0U, applied = 0U, width, height, groups;
@@ -1461,6 +1490,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   int vsprite_submitted = 0;
   memset(&vsprite_outcome, 0, sizeof vsprite_outcome);
   GenesisVdpCandidatePixel sprite_row[GENESIS_EXT_MAX_WIDTH]; /* Level 3: the row's sprite layer over columns -side .. width + side - 1 */
+  g_suppress_active = 0;
   if (out == NULL) return -1;
   if (vram == NULL || raster == NULL || native == NULL || target == NULL || target->pixels == NULL) {
     if (out != NULL) genesis_ext_unavailable(out, GENESIS_EXT_REASON_INVALID_REQUEST);
@@ -1525,6 +1555,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
       cf.width = width;
       cf.height = height;
       cf.side = side;
+      genesis_vdp_sprite_suppress_set(NULL);   /* SEG-148-T015: a request lives for one production */
       target->compat->prepare(target->compat_state, &cf, &decision);
       compat_accepted = decision.accepted & cf.requested;
       compat_reason = compat_accepted != 0U ? (uint8_t)GENESIS_COMPAT_OK : decision.reason;
@@ -1577,6 +1608,27 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
     }
     if (top_rows + hud_rows > height) top_rows = 0U;
   }
+  /* SEG-148-T015 (ADR 0360): entries the adapter named are left out of the whole presented picture (native area, columns beside it, band rows, the composition of virtual sprites), never of the guest's own
+   * artifact. They go together with the HUD the provider draws: without an accepted HUD component nothing is suppressed, and if that output turns out not to be delivered the frame is produced again without it. */
+  if (g_suppress_requested && (compat_accepted & GENESIS_COMPAT_HUD) != 0U && target->overlay_rgba != NULL) {
+    memcpy(g_suppress_applied, g_suppress_request, sizeof g_suppress_applied);
+    g_suppress_active = genesis_vdp_render_frame(vram, raster, NULL, &g_suppressed_native, 0, NULL, g_suppress_applied) == 0 &&
+                        GENESIS_FRAME_ARTIFACT_WIDTH(&g_suppressed_native) == width && GENESIS_FRAME_ARTIFACT_HEIGHT(&g_suppressed_native) == height;
+  }
+produce_rows:
+  ctx.suppress = g_suppress_active ? g_suppress_applied : NULL;
+  flags = journaled ? 0U : (uint8_t)GENESIS_EXT_FLAG_NO_VRAM_JOURNAL;
+  applied = 0U;
+  if (journaled) memcpy(work_vram, raster->vram_start, sizeof(work_vram));
+  sprite_pixels = 0U;
+  compat_faults = compat_words = 0U;
+  memset(authored_rows, 0, sizeof authored_rows);
+  authored_row_count = 0U;
+  compat_overlay_w = compat_overlay_h = compat_overlay_fx = compat_overlay_fy = 0U;
+  compat_layer_count = compat_layer_bad = 0U;
+  memset(compat_layers, 0, sizeof compat_layers);
+  memset(&vsprite_outcome, 0, sizeof vsprite_outcome);
+  vsprite_submitted = 0;
   for (unsigned row = 0U; row < height; ++row) {
     GenesisVdpCandidatePixel band_b[GENESIS_EXT_MAX_WIDTH];   /* ADR 0353: this band row's Plane B candidates beside the picture, as answered below (a provider's word or the generic sample) */
     const int hud_row = row >= height - hud_rows;
@@ -1601,7 +1653,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
     if (sprites) (void)genesis_vdp_build_sprite_row(&ctx, line, row, -(int)left_cols, width + 2U * side, sprite_row); /* pre-checked: cannot fail */
     if (genesis_ext_vscroll_differs(&plane_a, groups) || genesis_ext_vscroll_differs(&plane_b, groups)) flags |= GENESIS_EXT_FLAG_COLUMN_VSCROLL;
     /* The native centre is copied verbatim from the finished artifact (the host also re-uploads it from the native picture). */
-    if (genesis_vdp_frame_row_rgb888(native, row, dst + (size_t)left_cols * 3U) != 0) {
+    if (genesis_vdp_frame_row_rgb888(g_suppress_active ? &g_suppressed_native : native, row, dst + (size_t)left_cols * 3U) != 0) {
       genesis_ext_unavailable(out, GENESIS_EXT_REASON_NATIVE_GEOMETRY);
       return -1;
     }
@@ -1768,14 +1820,26 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
    * rules, the original budget accounting), now, while the frame's raster state and VRAM are valid. Zero commands: none of this runs. */
   if (vsprite_submitted) {
     const unsigned host_flags = ((target->compat_caps & GENESIS_CAP_FRAME_WORK_RAM) != 0U && target->compat_ram_valid ? GENESIS_VSPRITE_HOST_STATE_VERIFIED : 0U) | (sprites ? GENESIS_VSPRITE_HOST_EXT_SPRITES : 0U);
-    if (target->vsprite_compose == NULL || target->vsprite_compose(target->vsprite_ctx, target->vsprite_set, host_flags, vram, raster, native, target->pixels, classes_ok ? target->classes : NULL, side, placement_shift, &vsprite_outcome) != 0) {
+    if (target->vsprite_compose == NULL || target->vsprite_compose(target->vsprite_ctx, target->vsprite_set, host_flags, vram, raster, g_suppress_active ? &g_suppressed_native : native, target->pixels, classes_ok ? target->classes : NULL, side, placement_shift, &vsprite_outcome) != 0) {
       memset(&vsprite_outcome, 0, sizeof vsprite_outcome);
       vsprite_outcome.status = (uint8_t)GENESIS_VSPRITE_STATUS_REJECTED;
       vsprite_outcome.reason = (uint8_t)GENESIS_VSPRITE_REJ_ARGUMENTS;
     }
     vsprite_outcome.state_verified = (host_flags & GENESIS_VSPRITE_HOST_STATE_VERIFIED) != 0U ? 1U : 0U;
   }
+  /* SEG-148-T015: never hide the game's HUD without drawing its replacement: withdrawn by the adapter (hud()), a set the compositor did not compose, a layer image the host cannot read, or nothing drawn at all
+   * (one more pass, without suppression; prepare() is not run again). */
+  if (g_suppress_active) {
+    const uint32_t composed = vsprite_outcome.status == (uint8_t)GENESIS_VSPRITE_STATUS_COMPOSED ? vsprite_outcome.pixels_authored + vsprite_outcome.pixels_verified : 0U;
+    if (!g_suppress_requested || compat_layer_bad != 0U || (vsprite_submitted && vsprite_outcome.status != (uint8_t)GENESIS_VSPRITE_STATUS_COMPOSED) ||
+        (compat_overlay_w == 0U && compat_layer_count == 0U && composed == 0U)) {
+      g_suppress_active = 0;
+      goto produce_rows;
+    }
+  }
   memset(out, 0, sizeof(*out));
+  if (g_suppress_active)
+    for (unsigned i = 0U; i < GENESIS_SPRITE_SUPPRESS_ENTRIES; ++i) out->sprites_suppressed = (uint8_t)(out->sprites_suppressed + ((g_suppress_applied[i >> 3U] >> (i & 7U)) & 1U));
   out->hud_rows = (uint16_t)hud_rows;
   out->top_band_rows = (uint16_t)top_rows;
   out->status = flags == 0U ? GENESIS_EXT_AVAILABLE : GENESIS_EXT_PARTIAL;
