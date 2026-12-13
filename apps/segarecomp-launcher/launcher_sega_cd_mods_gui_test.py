@@ -121,8 +121,6 @@ def main():
         server = tmp / "server"
         server.mkdir()
         base = {"SEGARECOMP_HOME": str(home), "SEGARECOMP_SCD_BUILD_ARGS": "--budget 3000000", "SEGARECOMP_VIEWER_KEY_SCRIPT": str(keys), "SEGARECOMP_CATALOG_FIXTURE": str(server)}
-        settings = tmp / "viewer.cfg"
-        settings.write_text("")   # replaced by the viewer's own first write; compared around the removal below
         lib = tmp / "m"
 
         def window(name, steps, **extra):
@@ -181,7 +179,12 @@ def main():
         check(not any(l.startswith("scd=run_started") for l in trace) and "compiling" in failure, "failed build with disc edits: the same (%s)" % failure[:300])
         leftover = sorted(p.name for p in (game / "variants" / ids["enhanced"][:32] / "build.failed").iterdir())
         check(leftover and all(n.endswith((".log", ".json")) for n in leftover), "failed build with disc edits: only its logs are kept, no copy of the disc (%s)" % leftover)
-        trace = window("cancelled build", OPEN + ["build", "frames 30"] + expect(scd_building=1) + ["cancel_build", "wait_scd", "frames 10"] + expect(scd_building=0, can_play=0, variant="patched"))
+        # The cancel must land while the build runs: every compiler call of this build first waits 20 s (on a fast host the fixture otherwise finishes within the 30 frames before the cancel)
+        slow_cc = tmp / "slow-zig"
+        slow_cc.write_text('#!/bin/sh\nsleep 20\nexec "%s" "$@"\n' % (home / "toolchain" / "zig"))
+        slow_cc.chmod(0o755)
+        trace = window("cancelled build", OPEN + ["build", "frames 30"] + expect(scd_building=1) + ["cancel_build", "wait_scd", "frames 10"] + expect(scd_building=0, can_play=0, variant="patched"),
+                       SEGARECOMP_SCD_BUILD_ARGS="--budget 3000000 --cc " + str(slow_cc))
         check("build=cancelled platform=sega-cd" in "\n".join(trace), "cancelled build: the trace shows it")
         vanilla_intact("after a failed and a cancelled Modded build")
 
@@ -231,11 +234,47 @@ def main():
         blocked("changed package", "mod_package_changed")
         stored("present").write_bytes(good)
         program = variant_dir("present") / "build/program-viewer"
-        good = program.read_bytes()
+        good, stamp = program.read_bytes(), program.stat()
+
+        def restore_program():   # the same bytes and time stamp: the next step sees the program exactly as it was built
+            program.write_bytes(good)
+            os.utime(program, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
         program.write_bytes(good + b"\0")
         trace = window("changed program", OPEN + ["variant patched", "frames 20", "play", "frames 4", "wait_scd", "frames 20"] + expect(playing=0, can_play=0, scd_refusal="program_changed"))
         check(not any(l.startswith("scd=run_started") for l in trace), "changed program: nothing was started")
-        program.write_bytes(good)
+        # SEG-148-T016: any other program in this mod's place is the same refusal: the original game's, another mod's, or one of the same size
+        for label, other in (("the original game's program", game / "build/program-viewer"), ("another mod's program", variant_dir("enhanced") / "build/modded/program-viewer"), ("a same-size changed program", None)):
+            program.write_bytes(other.read_bytes() if other else good[:-1] + bytes([good[-1] ^ 1]))
+            trace = window(label, OPEN + ["variant patched", "frames 20", "play", "frames 4", "wait_scd", "frames 20"] + expect(playing=0, scd_refusal="program_changed"))
+            check(not any(l.startswith("scd=run_started") for l in trace), "%s: nothing was started" % label)
+        restore_program()
+
+        def flipped(path, label, index, variant_steps):
+            """One byte of an input differs (same size) while the selected variant is played: the run is refused, by the launcher or by the program itself, and the original game never runs instead."""
+            good = path.read_bytes()
+            at = len(good) // 2 if index is None else index
+            path.write_bytes(good[:at] + bytes([good[at] ^ 1]) + good[at + 1:])
+            try:
+                trace = window(label, OPEN + variant_steps + ["play", "frames 4", "wait_scd", "wait_play_end", "frames 20"] + expect(playing=0))
+            finally:
+                path.write_bytes(good)
+            return trace
+
+        trace = flipped(bios, "changed BIOS", None, ["variant patched", "frames 20"] + expect(can_play=0, scd_refusal="bios_changed"))
+        check(not any(l.startswith("scd=run_started") for l in trace), "changed BIOS: nothing was started")
+        for label, track, steps, saves in (("same-size changed patched disc", sorted((variant_dir("enhanced") / "build/disc").glob("*.bin"))[0], ["variant patched=1", "frames 20"], "enhanced"),
+                                           ("same-size changed disc track", sorted((fixture / "disc").glob("*.bin"))[0], ["variant patched", "frames 20"], "present")):
+            trace = flipped(track, label, None, steps)
+            exits = [l for l in trace if l.startswith("scd=run_exited")]
+            check(started(trace, "modded") and exits and not any("code=0" in l for l in exits),
+                  "%s: the mod's program refuses the disc itself, and the original game never runs instead (%s)" % (label, [l for l in trace if l.startswith("scd=run")]))
+            check(player_data(saves) == kept[saves], "%s: the mod's saves are unchanged" % label)
+
+        # SEG-148-T016: cancelling the rebuild of a prepared mod keeps that mod's own previous program
+        trace = window("cancelled rebuild", OPEN + ["variant patched", "frames 20", "build", "frames 30"] + expect(scd_building=1) + ["cancel_build", "wait_scd", "frames 10"] + expect(scd_building=0, can_play=1, variant="patched") + PLAY,
+                       SEGARECOMP_SCD_BUILD_ARGS="--budget 3000000 --cc " + str(slow_cc))
+        check("build=cancelled platform=sega-cd" in "\n".join(trace) and started(trace, "modded"), "cancelled rebuild: the previous Modded program plays")
+        kept["present"] = player_data("present")
         library = lib / "library.json"
         good = library.read_text()
         doc = json.loads(good)
@@ -248,16 +287,23 @@ def main():
         library.write_text(good)
 
         # ---- update and rollback ----
-        window("update", OPEN + install(present2) + expect(modal=1, modal_code=1) + CONFIRM + expect(patches=4) + ["variant patched=3", "frames 20"] + expect(variant="patched", can_play=0) + BUILD + expect(can_play=1))
+        before = player_data("present")
+        window("update", OPEN + install(present2) + expect(modal=1, modal_code=1) + CONFIRM + expect(patches=4) + ["variant patched=3", "frames 20"] + expect(variant="patched", can_play=0)
+               # SEG-148-T016: the selection cannot move while a build runs: one operation keeps the identity it was started with
+               + ["build", "frames 6"] + expect(scd_building=1) + ["variant vanilla", "frames 6"] + expect(variant="patched") + ["wait_scd", "frames 20"] + expect(scd_building=0, variant="patched", can_play=1))
+        check((variant_dir("present2") / "build/program-viewer").is_file() and player_data("present") == before, "update: the build went to the mod it was started for")
         trace = window("rollback", OPEN + ["variant patched", "frames 20", "build", "frames 6", "wait_scd", "frames 20"] + expect(can_play=1) + PLAY)
         check(started(trace, "modded") and ids["present"] in (variant_dir("present") / "run.log").read_text(errors="replace"), "rollback: the previous version plays again")
         kept["present"] = player_data("present")
 
         # ---- removal ----
-        before = sha(settings) if settings.exists() else None
+        settings = lib / "viewer-settings.cfg"   # the file the launcher hands to every viewer it starts
+        if not settings.exists():
+            settings.write_text("video.scanlines=0\n")
+        before = sha(settings)
         window("remove", OPEN + ["patch_remove 0", "frames 10"] + expect(modal=1) + ["patch_confirm delete", "wait_idle", "frames 20"] + expect(modal=0, patches=3, variant="vanilla", can_play=1))
         check(not stored("present").exists() and not (variant_dir("present") / "build").exists(), "remove: the package and its build are gone")
-        check((sha(settings) if settings.exists() else None) == before and player_data("present") == kept["present"], "remove: presentation settings and the mod's own saves are kept")
+        check(settings.exists() and sha(settings) == before and player_data("present") == kept["present"], "remove: presentation settings and the mod's own saves are kept")
         check(all(tree(game).get(k) == v for k, v in vanilla.items() if k != "last-report.json"), "remove: Vanilla's program and data are unchanged")
         check(all((variant_dir(n) / "build").is_dir() for n in ("enhanced", "script", "present2")), "remove: the other mods stay prepared")
 

@@ -882,7 +882,19 @@ class Builder {
     }
     std::vector<fs::path> viewer_objects, rt_objects;
     unsigned rebuilt = 0;
+    // SEG-148-T016 (ADR 0359): the mod package's geometry claim is compiled into the SDL3 viewer adapter, exactly as `segarecomp build` does (ADR 0302): the environment cannot loosen it.
+    fs::path declared_adapter;
+    if (!host && mod_.ok && !mod_.geometry_declaration.empty()) {
+      declared_adapter = rt / "platforms/genesis/viewer/viewer_sdl3.c";
+      viewer_sources.erase(std::remove(viewer_sources.begin(), viewer_sources.end(), declared_adapter), viewer_sources.end());
+    }
     if (const auto f = objects_for(viewer_sources, {}, true, viewer_objects, rebuilt)) return f;
+    if (!declared_adapter.empty()) {
+      fs::path object;
+      bool compiled = false;
+      if (const auto f = object_for(declared_adapter, {"-DSEGARECOMP_GEOMETRY_DECLARATION=\"" + mod_.geometry_declaration + "\""}, true, object, compiled)) return f;
+      viewer_objects.push_back(object);
+    }
     if (mod_.ok) rt_objects = mod_runtime_objects_;   // ADR 0329: the viewer of a mod program links the same mod layer as the headless one
     else if (const auto f = runtime_objects(rt_objects)) return f;
     std::vector<fs::path> all(unit_objects_.begin(), unit_objects_.end() - 1);

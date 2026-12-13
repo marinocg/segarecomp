@@ -362,6 +362,10 @@ struct ScdBuildRequest {
   std::string package_identity;
   bool edits_disc = false;
 };
+// SEG-148-T016: what a build may be PUBLISHED on. status.json is read as JSON (its layout carries no meaning): a document that does not parse, names a member twice
+// or is larger than 16 MiB says nothing. `mod_package_identity` is the top-level `mod.package_identity` the product records for the package it linked ("" = none).
+struct ScdBuildStatus { bool ok = false, file_first = false; std::string mod_package_identity; };
+[[nodiscard]] ScdBuildStatus read_scd_build_status(const std::string &status_text);
 // The product options that request the mode (empty for Compatibility; `--file-first structural`; `--aot-policy optimized --aot-model gen2`). The launcher knows no
 // model, threshold, compatibility rule or inventory logic.
 [[nodiscard]] std::vector<std::string> scd_build_policy_arguments(ScdBuildMode mode);

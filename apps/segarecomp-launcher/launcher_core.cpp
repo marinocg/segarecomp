@@ -976,6 +976,17 @@ std::string scd_json_field(const std::string &object, const std::string &key) {
 }
 } // namespace
 
+ScdBuildStatus read_scd_build_status(const std::string &status_text) {
+  ScdBuildStatus out;
+  const auto root = json::parse(status_text, nullptr, json::Duplicates::reject, 16U << 20U);
+  if (!root || !root->is_object()) return out;
+  out.ok = root->str("status") == "ok";
+  const json::Value *inventory = root->get("file_first");
+  out.file_first = inventory != nullptr && inventory->is_object();
+  if (const json::Value *mod = root->get("mod"); mod != nullptr) out.mod_package_identity = mod->str("package_identity");
+  return out;
+}
+
 ScdFileFirstReport read_scd_file_first_report(const std::string &status_text) {
   ScdFileFirstReport out;
   const std::string object = scd_json_object(status_text, "file_first");
@@ -1309,18 +1320,20 @@ void ScdBuildJob::run() {
     if (!cancel_.load()) {
       publishing_ = true;
       status_text = read_all(program_dir / "status.json");
-      publish = exit_code == 0 && status_text.find("\"status\":\"ok\"") != std::string::npos && fs::exists(scd_build_program(program_dir), ec);
+      const ScdBuildStatus built = read_scd_build_status(status_text);
+      publish = exit_code == 0 && built.ok && fs::exists(scd_build_program(program_dir), ec);
       if (publish && !request_.package.empty()) {   // the product's own record must name this package: a build of anything else is never published as this mod
         if (request_.edits_disc) {
           const auto record = json::parse(read_all(partial / "disc-mod.json"));
           patched_cue = request_.out_dir / "disc" / request_.cue.filename();   // the copy keeps the CUE's name
-          publish = record && record->is_object() && record->str("package_identity") == request_.package_identity && fs::is_regular_file(partial / "disc" / request_.cue.filename(), ec);
+          publish = record && record->is_object() && record->str("package_identity") == request_.package_identity && fs::is_regular_file(partial / "disc" / request_.cue.filename(), ec) &&
+                    (!record->flag("runtime_mod") || built.mod_package_identity == request_.package_identity);
         } else {
-          publish = status_text.find("\"mod\":{\"package_identity\":\"" + request_.package_identity + "\"") != std::string::npos;
+          publish = built.mod_package_identity == request_.package_identity;
         }
         if (!publish) result_line = "The product did not report a build of this mod package.";
       }
-      if (publish && request_.mode == ScdBuildMode::file_first && !read_scd_file_first_report(status_text).present) {
+      if (publish && request_.mode == ScdBuildMode::file_first && !built.file_first) {
         // SEG-103-T007: a file-first request is never published as file-first on the strength of the request: the product's structured inventory must say so.
         publish = false;
         result_line = "File-first was requested but the product did not report a file-first inventory for this disc, so the program was not accepted as file-first.";

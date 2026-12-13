@@ -216,8 +216,10 @@ ScdModBuild prepare_scd_mod(const ScdModOptions &o) {
     for (const char *name : {"sv_font.c", "sv_font_data.c"}) b.units.push_back({rt / "libs" / "viewer" / "src" / name, c_command({"-I" + (rt / "libs/viewer/include").string(), "-I" + (rt / "libs/viewer/src").string()}), {}, true});
     b.units.push_back({mod_dir / "scd_mod_luau.cpp", flags, {}});
   }
+  b.geometry_declaration = mod::geometry_declaration_text(package.manifest);   // from the same verified manifest as the provider (ADR 0302: canonical ratios, tokens and components only)
   b.status_json = "{\"package_identity\":\"" + o.identity + "\",\"runtime\":\"" + (native ? "native-c11" : "luau-source") + "\",\"capabilities\":\"" + names + "\"" +
-                  (native ? std::string(",\"abi\":2") : ",\"bytecode_digest\":\"" + compiled.compiled.digest() + "\",\"compiler\":\"luau-" + std::string(luau::compiler_pin()) + "\"") + "}";
+                  (native ? std::string(",\"abi\":2") : ",\"bytecode_digest\":\"" + compiled.compiled.digest() + "\",\"compiler\":\"luau-" + std::string(luau::compiler_pin()) + "\"") +
+                  (b.geometry_declaration.empty() ? std::string() : ",\"geometry_declaration\":\"" + b.geometry_declaration + "\"") + "}";
   b.ok = true;
   return b;
 }

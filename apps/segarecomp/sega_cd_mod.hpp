@@ -36,6 +36,7 @@ struct ScdModBuild {
   std::vector<std::filesystem::path> codec_sources;   // the save-state codec, also compiled with c_flags; the viewer already links it
   std::vector<std::pair<std::filesystem::path, std::string>> staged;   // every staged native file and its verified digest
   std::string status_json;               // the status.json `mod` object
+  std::string geometry_declaration;      // SEG-139-T004 (ADR 0302): the verified package's geometry claim, compiled into the SDL3 viewer; "" = none declared
 };
 
 [[nodiscard]] ScdModBuild prepare_scd_mod(const ScdModOptions &options);
