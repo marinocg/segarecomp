@@ -80,6 +80,8 @@ std::vector<Row> make_rows() {
                           "present.transform"})
       r.declared_capabilities[c] = "supported-with-limitations";
     r.declared_capabilities["audio.command.send"] = r.declared_capabilities["audio.event.read"] = "experimental";
+    r.declared_capabilities["scenery.words"] = "experimental";   // SEG-147-T013 (ADR 0356): authored widescreen scenery (native only)
+    r.declared_capabilities["memory.read.z80.rom"] = "experimental";   // SEG-147-T013 (ADR 0357): declared cartridge ranges, render phase (native only)
     rows.push_back(r);
   }
   {   // Sega CD (SEG-148-T005..T007, ADR 0329): lifecycle, named-space typed access, input, mod state and (SEG-145-T013) the audio-command mapping pass on its own scheduler (experimental).

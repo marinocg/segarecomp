@@ -48,6 +48,7 @@ typedef struct SmsViewerRig {
   uint32_t event_count;
   SmsInputState recorded; /* the last recorded input state */
   uint64_t presented; /* SEG-132: the renderer's frames_completed value that was last handed to the host's present callback (host-side bookkeeping, never serialized; a restore sets it to UINT64_MAX so the next frame is always presented) */
+  SmsRasterJournal *journal; /* SEG-147-T013: optional exact-frame raster journal (an authored widescreen mod's), re-attached to the renderer by every reset like `extension` (never serialized) */
   SmsExtension *extension; /* SEG-120: optional presentation-only Level 2 target, re-attached to the renderer by every reset (never serialized); sms_viewer_rig_init leaves it alone, so a rig must start zero-initialized (static) or have it set */
 } SmsViewerRig;
 

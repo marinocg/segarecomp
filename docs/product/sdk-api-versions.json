@@ -67,16 +67,30 @@
     {
      "revision": 3,
      "tier": "stable-additive",
-     "sha256": "b14e8a10c87073b135fd560ddbf7005d2d76f9c27896001e8b239f218caf2008",
+     "sha256": "47b1d85f5a005559ec77f7d18724a766cc1b6bae61f7216a3d9ff5fe0c4313cb",
      "change": "additive",
-     "note": "SEG-148-T015 (ABI 2 minor 7, unreleased): SegaCdFeatures gains render, frame and vdp (the Genesis VDP render API, exact-frame view and VDP helpers; placeholders for abi.minor < 7). The Genesis render API, frame view and helper types moved unchanged into the new shared header segarecomp_mod_genesis_vdp.h, which segarecomp_mod_genesis.h and segarecomp_mod_scd.h include (no member, order or meaning changed; a Sega CD provider is compiled with platforms/genesis/sdk on its include path). Nothing for an existing provider to do."
+     "note": "SEG-147-T013 (ADR 0356/0357, shared unreleased ABI minor 7 with ADR 0355): SegaMasterSystemFeatures appends widescreen (SegaSmsWidescreenApi) and frame (SegaSmsFrameView); SMS scenery, virtual sprite and layer constants; SEGA_SMS_SPACE_Z80_ROM, SEGA_SMS_ROM_READS_MAX, SEGA_SMS_ROM_READ_BYTES_MAX. Append-only; sources declaring abi.minor < 7 see placeholders."
     },
     {
      "revision": 4,
      "tier": "stable-additive",
-     "sha256": "6a2d9770cb219f24b10557d1f2e0b424fe3d056e32b5d117b7112d761dcc039d",
+     "sha256": "bedb8cc94925f976b2c31a9ffc11007dabc20bcb501ab886c660ef3173f26706",
      "change": "additive",
-     "note": "SEG-148-T015 (ADR 0358, ABI 2 minor 7, unreleased): SegaGenesisRenderApi appends view_bound (opt-in atomic staging: HUD / SPRITES output bound to the callback's declared view is withdrawn with it; minor-gated placeholder), on the Genesis and Sega CD tables alike; SEGA_MOD_CAP_FRAME_WORD_RAM = 18 (Sega CD render reads of declared main Word RAM ranges from a frame-coherent copy; unavailable bytes return SEGA_MOD_E_NOT_OWNER without a fault); a journaled Sega CD frame view carries SEGA_GEN_FRAME_VRAM_FRAME_START. Nothing for an existing provider to do."
+     "note": "SEG-147-T013: Master System frame view gains vram_units and SEGA_SMS_FRAME_REGISTERS_STABLE; overlay layers gain SEGA_SMS_LAYER_WITH_SCENERY (unreleased minor 7, append-only)"
+    },
+    {
+     "revision": 5,
+     "tier": "stable-additive",
+     "sha256": "7c4e0c55a7e2d0f2c53ffb3338156e58e217f22a24599e0bed81397becfc2538",
+     "change": "clarification",
+     "note": "Comment only: the Master System authored widescreen hook documents that a declined or rejected frame shows the native picture (the fallback contract of ADR 0356). No declaration changed; nothing to do for a package."
+    },
+    {
+     "revision": 6,
+     "tier": "stable-additive",
+     "sha256": "b48fd5dc3c21dcbf6b35cfdc808a898c112a0f3a555a7ea3243d04ca28ae058d",
+     "change": "additive",
+     "note": "SEG-148-T015 (ADR 0358, shared unreleased ABI 2 minor 7): SegaCdFeatures gains render, frame and vdp (the Genesis VDP render API, exact-frame view and VDP helpers; placeholders for abi.minor < 7). The Genesis render API, frame view and helper types moved unchanged into the new shared header segarecomp_mod_genesis_vdp.h, included by segarecomp_mod_genesis.h and segarecomp_mod_scd.h (a Sega CD provider is compiled with platforms/genesis/sdk on its include path). SegaGenesisRenderApi appends view_bound (opt-in atomic staging); SEGA_MOD_CAP_FRAME_WORD_RAM = 18 (Sega CD render reads of declared main Word RAM ranges from a frame-coherent copy); a journaled Sega CD frame view carries SEGA_GEN_FRAME_VRAM_FRAME_START. Append-only; nothing for an existing provider to do."
     }
    ]
   },
@@ -153,16 +167,23 @@
     {
      "revision": 3,
      "tier": "beta",
-     "sha256": "edf4ca45d5a91edaec720c76d43e5d6f84f9dead59ecf777c6dee90efd64ee11",
+     "sha256": "bc498f5c87a5ef065d85b81c1f8eaf6dfb9902cfc96e59b43ccb422492232796",
      "change": "additive",
-     "note": "SEG-148-T015: overlay.rgba, scenery.words and frame.vdp become experimental on the Sega CD for native ABI 2 providers (the shared Genesis VDP presentation adapter); frame.vdp stays required-only. Luau Sega CD packages still cannot declare them."
+     "note": "SEG-147-T013 (ADR 0356/0357): scenery.words becomes experimental on the Master System; memory.read.z80.rom (Master System, experimental, native only, ABI minor 7)."
     },
     {
      "revision": 4,
      "tier": "beta",
-     "sha256": "a54c8c2ebce7e40d5c379b99fcec38749006102bb3313c66014903daa1317d02",
+     "sha256": "3c4b4e0d98b25a3be21c69dc9acb63a052500c48c14c0c553864d5a6d56b8599",
      "change": "additive",
-     "note": "SEG-148-T015 (ADR 0358): frame.word_ram (id 18), Sega CD experimental, native ABI 2 providers only: render-phase reads of the declared main.word_ram read ranges (1 to 65536 bytes in all, with memory.read.main.word_ram) from a copy taken at the vertical-blank onset, only bytes the main processor owned then. Unsupported on the Genesis and Master System; Luau Sega CD packages cannot declare it."
+     "note": "Merge of SEG-153-T085 (output.rumble) and SEG-147-T013 (memory.read.z80.rom): the shared unreleased minor 7 table holds both entries"
+    },
+    {
+     "revision": 5,
+     "tier": "beta",
+     "sha256": "d8c7d0d4fd50d429e13b66ad12682a05caafc89e0fb00f133e57e0e260cc4044",
+     "change": "additive",
+     "note": "SEG-148-T015 (ADR 0358): overlay.rgba, scenery.words and frame.vdp become experimental on the Sega CD for native ABI 2 providers (frame.vdp stays required-only); frame.word_ram (id 18), Sega CD experimental, native providers only: render-phase reads of the declared main.word_ram ranges from a copy taken at the vertical-blank onset. Luau Sega CD packages cannot declare them."
     }
    ]
   },
