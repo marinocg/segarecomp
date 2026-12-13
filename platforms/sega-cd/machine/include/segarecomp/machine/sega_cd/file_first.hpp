@@ -24,6 +24,9 @@ namespace segarecomp::machine::sega_cd {
 enum class FileFirstPolicy : std::uint8_t { all, structural };
 [[nodiscard]] const char *file_first_policy_name(FileFirstPolicy policy) noexcept;
 
+// The most files one build takes by name (`--file-first-witness` / `--file-first-bind`, ADR 0361). A game with one program per stage names over seventy.
+inline constexpr std::size_t kFileFirstNamedMax = 256U;
+
 struct FileFirstLimits {
   std::uint32_t max_file_bytes{kDynamicMaxImageBytes};   // a larger file cannot be wholly resident in one processor's executable RAM
   std::uint64_t max_candidate_offsets{0};                // 0 = unbounded; otherwise files are admitted in the order below until the budget is full

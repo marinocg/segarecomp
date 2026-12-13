@@ -246,6 +246,16 @@ def file_first_twin_file(tmp, cache):
     check(code == 0 and doc.get("ok") is True and doc.get("file_first_patched") == 1, "a patched file with an identical twin is eligible through the twin's image: %s %s" % (doc, err[-600:]))
 
 
+def file_first_named_limit(tmp):
+    """One build takes up to 256 files by name (a disc with a program per stage names over seventy). The arguments are read before the disc: 2 = usage."""
+    def emit(count):
+        args = [a for i in range(count) for a in ("--file-first-witness", "%d:16" % (i * 2048))]
+        return subprocess.run([SEGARECOMP, "sega-cd", "emit", "--cue", str(tmp / "no.cue"), "--bios", str(tmp / "no.bin"), "--out", str(tmp / "none.c"), "--file-first", "structural", *args], capture_output=True, text=True, timeout=120)
+    for count, usage in ((73, False), (256, False), (257, True)):
+        done = emit(count)
+        check((done.returncode == 2) == usage and done.returncode != 0, "%d named files: %s: rc %d %s" % (count, "usage" if usage else "accepted by the argument reader", done.returncode, done.stderr[-300:]))
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="scd-modcode-") as tmp:
         tmp = pathlib.Path(tmp)
@@ -436,6 +446,7 @@ def main():
         file_first_patch(tmp, cache)
         file_first_large_file(tmp, cache)
         file_first_twin_file(tmp, cache)
+        file_first_named_limit(tmp)
     return finish()
 
 

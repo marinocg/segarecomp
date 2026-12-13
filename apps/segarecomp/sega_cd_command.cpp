@@ -695,7 +695,7 @@ int emit(int argc, char **argv) {
         part.push_back(*v);
       }
       const bool bind = arg == "--file-first-bind";
-      if (part.size() != (bind ? 3U : 2U) || part[0] % segarecomp::kDiscUserBytes != 0U || part[1] < 2U || part[1] > scd::kDynamicMaxImageBytes || (bind && (part[2] == 0U || (part[2] & 1U) != 0U || part[2] > 0xFFFFFFU)) || file_first.files.size() >= 64U) {
+      if (part.size() != (bind ? 3U : 2U) || part[0] % segarecomp::kDiscUserBytes != 0U || part[1] < 2U || part[1] > scd::kDynamicMaxImageBytes || (bind && (part[2] == 0U || (part[2] & 1U) != 0U || part[2] > 0xFFFFFFU)) || file_first.files.size() >= scd::kFileFirstNamedMax) {
         std::cerr << "usage:\n" << segarecomp_sega_cd_usage;
         return 2;
       }

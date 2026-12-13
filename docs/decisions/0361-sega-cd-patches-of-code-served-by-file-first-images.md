@@ -37,6 +37,7 @@ and data-over-proven-code refusals are unchanged. Injected `guest-asm` blocks do
 
 ## 4. Limits
 
+- One build takes at most 256 files by name (a game with one program per stage names over seventy); `disc-build` refuses more with `E_DISC_BUILD`.
 - The evidence says the file compiled, not that the patched bytes are code, or that the game loads the file, or that it uses this copy of it: if the game reads
   another file with the old bytes, it runs that file.
 - A file of which no compiled image holds the bytes (larger than 512 KiB or the `--file-first-max-bytes` limit, no structure, over budget) is not eligible by
