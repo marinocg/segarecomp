@@ -115,4 +115,18 @@ std::string static_boot_admission(const BootContractImage &image) {
          std::to_string(image.length) + ":" + sha256_hex(image.bytes);
 }
 
+std::optional<mod::Rejection> check_mod_bios(const mod::Manifest &manifest, std::span<const std::uint8_t> bios, const DiscImage &disc, std::string *bios_sha256) {
+  const BiosAdmission admitted = admit_bios(bios);
+  if (!admitted.bios) return mod::Rejection{"E_DISC_BIOS", std::string("the BIOS image is not usable: ") + bios_error_name(admitted.error)};
+  if (bios_sha256 != nullptr) *bios_sha256 = admitted.bios->sha256;
+  if (manifest.bios_requirement == "digest") {
+    if (std::find(manifest.bios_sha256s.begin(), manifest.bios_sha256s.end(), admitted.bios->sha256) == manifest.bios_sha256s.end())
+      return mod::Rejection{"E_DISC_BIOS", "the BIOS image is not one of the digests the mod requires"};
+    return std::nullopt;
+  }
+  if (derive_boot_contract(*admitted.bios, disc, BootProfileScope::authentic).profile != manifest.bios_class)
+    return mod::Rejection{"E_DISC_BIOS", "the BIOS image does not match the BIOS profile \"" + manifest.bios_class + "\" the mod requires"};
+  return std::nullopt;
+}
+
 }  // namespace segarecomp::machine::sega_cd

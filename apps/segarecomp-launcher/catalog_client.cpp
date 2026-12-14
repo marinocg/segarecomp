@@ -455,7 +455,7 @@ int compare_versions(const std::string &a, const std::string &b) {
 
 LocalImage local_image(const LibraryEntry &entry) {
   const bool disc = entry.platform_id == "sega-cd";
-  return LocalImage{entry.platform_id, disc ? "disc-image-identity" : "cartridge-image-sha256", disc ? std::string() : entry.sha256, false};
+  return LocalImage{entry.platform_id, disc ? "disc-image-identity" : "cartridge-image-sha256", disc ? entry.sega_cd.disc_identity : entry.sha256, disc && !entry.sega_cd.bios_sha256.empty()};
 }
 
 const char *match_code(Match match) {
@@ -489,9 +489,9 @@ std::string unsupported_format_reason(const Entry &e) {
 
 std::vector<std::string> unconfirmed_capabilities(const Entry &e) {
   std::vector<std::string> out;
-  if (e.schema_version != 3 || e.platform != "genesis") return out;
+  if (e.schema_version != 3 || (e.platform != "genesis" && e.platform != "sega-cd")) return out;
   const segarecomp::mod::Adapter *adapter = segarecomp::mod::find_adapter(e.platform);
-  const std::vector<std::string> served = segarecomp::luau::native_scheduled_capabilities();
+  const std::vector<std::string> served = e.platform == "sega-cd" ? segarecomp::luau::scd_native_scheduled_capabilities() : segarecomp::luau::native_scheduled_capabilities();
   for (const auto &c : e.capabilities) {
     const segarecomp::mod::CapabilityInfo *info = segarecomp::mod::find_capability(c);
     if (info == nullptr) continue;   // unsupported_format_reason
@@ -528,7 +528,7 @@ Match match_entry(const Entry &e, const LocalImage &image, std::string_view runn
   if (!product_meets(e.minimum_product_version, running)) return Match::requires_update;
   if (!unsupported_format_reason(e).empty()) return Match::unsupported_format;
   if (e.identity_kind == "disc-image-identity" && e.bios_requirement == "required" && !image.has_bios) return Match::bios_missing;
-  if (e.platform != "genesis") return Match::unsupported_platform;   // the launcher installs mods for Genesis games only (mods_unavailable_reason)
+  if (e.platform != "genesis" && e.platform != "sega-cd") return Match::unsupported_platform;   // mods_unavailable_reason
   return unconfirmed_capabilities(e).empty() ? Match::compatible : Match::unconfirmed;
 }
 

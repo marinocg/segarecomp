@@ -969,6 +969,8 @@ void App::draw_modal(float w, float h) {
   const bool is_plan = modal_.kind == Modal::Kind::plan;
   std::vector<std::pair<std::string, std::uintmax_t>> cats;
   std::vector<std::string> body = modal_.lines, keeps, notes;
+  const LibraryEntry *sheet_game = modal_.ids.empty() ? nullptr : catalog_.find_id(modal_.ids.front());
+  const std::string original_files = sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? "Your original disc and BIOS files (never modified)" : "Your original ROM file (never modified)";
   std::string subtitle;
   if (is_plan) {
     for (const auto &item : modal_.plan.items) {
@@ -1003,12 +1005,12 @@ void App::draw_modal(float w, float h) {
     subtitle = modal_.code_bearing
                    ? "This mod contains executable C source code. Once you prepare it, it runs with your user account's permissions and is NOT sandboxed. Approve it only if you trust where it came from."
                    : "The package was verified against your original game. Installing it only adds the mod to this game; nothing is prepared or switched yet.";
-    keeps = {"Your original ROM file (never modified)", "The Vanilla build, its settings and its save data", "Your widescreen preferences for this game"};
+    keeps = {original_files, "The Vanilla build, its settings and its save data", "Your widescreen preferences for this game"};
     notes = modal_.lines;   // what was verified, who made it, what it targets and reads, the exact identity
     notes.push_back("The mod is a separate program prepared from this package. Choose Use this mod, then Prepare selected mod, when you want it; Cancel installs and approves nothing.");
   } else if (modal_.kind == Modal::Kind::remove_patch) {
     subtitle = "The mod package is removed from this game. The original game (Vanilla) stays exactly as it is.";
-    keeps = {"Your original ROM file (never modified)", "The Vanilla build and its settings", "Your widescreen preferences, recordings and saves"};
+    keeps = {original_files, "The Vanilla build and its settings", sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? "Your widescreen preferences, and every save, save state and recording (also this mod's own)" : "Your widescreen preferences, recordings and saves"};
   }
   const std::vector<std::string> wrapped_sub = modal_.kind == Modal::Kind::message ? std::vector<std::string>{} : wrap(ctx_.regular, px, inner - ctx_.u(54.0F), subtitle);
   std::vector<std::string> msg_lines;

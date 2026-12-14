@@ -410,7 +410,7 @@ void App::draw_data_location(float w, float h) {
     return;
   }
 
-  const bool busy_now = build_running() || game_ != nullptr || maintenance_running_ || scd_import_job_.valid() || (busy_.any_activity() && !data_move_running());
+  const bool busy_now = build_running() || game_ != nullptr || maintenance_running_ || scd_import_job_.valid() || scd_mod_job_.valid() || (busy_.any_activity() && !data_move_running());
   const MigrationPlan &plan = move_.plan;
 
   switch (move_.stage) {

@@ -23,8 +23,13 @@ struct PatchPreview {
   // SEG-143-T008: set for a schema 3 mod package ("luau" | "native"); `info` then carries what the approval sheet shows (name, author, license, ABI) and `effective_sha256` is the image the build compiles.
   bool schema3 = false;
   std::string mod_trust, effective_sha256;
+  // SEG-148-T016 (ADR 0359): a Sega CD mod. The disc's measured canonical identity, and whether the package writes disc bytes (then the Modded build runs from a verified patched copy of the disc).
+  bool edits_disc = false;
+  std::string disc_identity;
 };
 
+// For a Sega CD game `original_rom` is the disc's CUE sheet: the whole disc is opened and hashed (seconds on a real disc: run it on a worker with a COPY of the entry), the BIOS is measured against the
+// package's declared requirement, and every disc edit is planned against the real disc. Nothing is written and no build is started.
 // Full verification without installing anything: ZIP structure, manifest, payload digest, the exact original bytes, BPS application, patched digest.
 [[nodiscard]] PatchPreview preview_patch(const LibraryEntry &entry, const std::filesystem::path &package, const std::filesystem::path &original_rom);
 
@@ -44,12 +49,26 @@ struct PatchInstall {
 // verified, unchanged record is never rewritten). Returns "" or the plain-language refusal (nothing is modified on a refusal).
 [[nodiscard]] std::string prepare_variant_launch(LibraryEntry &entry, RomView &view, bool *record_changed);
 
+// `expected_identity`, when set, is the identity the user was shown: a file that has become another package since then is refused before anything is stored.
 PatchInstall install_patch(LibraryEntry &entry, const std::filesystem::path &package, const std::filesystem::path &original_rom,
-                           const std::filesystem::path &library_root, long long now, bool trust_native = false);
+                           const std::filesystem::path &library_root, long long now, bool trust_native = false, const std::string &expected_identity = {});
 
 // Removes the record and the installed package file; selects Vanilla if this patch was selected. The original ROM, the Vanilla build, the
 // user's settings and recordings are untouched. Its published build stays in the cache until storage cleanup removes it (it is no longer current).
-bool remove_patch(LibraryEntry &entry, const std::string &identity, const std::filesystem::path &library_root, std::string *error = nullptr);
+// `keep_package_file`: another library game still uses the same installed package (a Sega CD disc added with two BIOS images); only this game's record goes.
+bool remove_patch(LibraryEntry &entry, const std::string &identity, const std::filesystem::path &library_root, std::string *error = nullptr, bool keep_package_file = false);
+
+// ---- SEG-148-T016 (ADR 0359): the variants of one Sega CD game ("" = Vanilla, else an installed mod's identity) ----
+// Does any payload of the package write disc bytes?
+[[nodiscard]] bool mod_edits_disc(const segarecomp::mod::Manifest &manifest);
+// How the variant stands, cheaply (quick_status plus the mod's own gates): the game's BIOS and disc first, then the installed package (present, approved), then THIS variant's program and, for a package that
+// edits the disc, its patched copy. A mod without a usable program is `no_program` or `stale`; the original game's program is never consulted.
+[[nodiscard]] scd::Status scd_variant_status(const LibraryEntry &entry, const std::string &variant, const std::filesystem::path &library_root);
+// The installed package of a mod, read and verified again from scratch: none when it is the approved package of that identity, else the typed refusal. `package` (optional) receives it. Blocking.
+[[nodiscard]] scd::Refusal check_installed_scd_mod(const LibraryEntry &entry, const std::string &variant, const std::filesystem::path &library_root, segarecomp::mod::Package *package = nullptr);
+// scd::prepare_launch for the variant, behind check_installed_scd_mod. Blocking; run it on a worker with a copy of the entry.
+[[nodiscard]] scd::Plan prepare_scd_variant_launch(const LibraryEntry &entry, const std::string &variant, const std::filesystem::path &library_root, std::atomic<std::uint64_t> *done = nullptr,
+                                                   const std::atomic<bool> *cancel = nullptr);
 
 // SEG-141-T001 (ADR 0326): ordered mod sets of one library game. The definition is the SHARED persisted format of segarecomp/mod_set.hpp (the one `segarecomp mod set` reads and writes), stored as
 // `<library_root>/mod-sets/<game sha256>/<name>.modset`; every check is the shared engine. A set is stored only when each member is an installed schema 3 mod of this game whose stored package still

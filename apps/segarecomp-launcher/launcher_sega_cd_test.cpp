@@ -7,8 +7,10 @@
 #include "json_lite.hpp"
 #include "launcher_core.hpp"
 #include "library_catalog.hpp"
+#include "patch_library.hpp"
 #include "sega_cd.hpp"
 
+#include "segarecomp/mod.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <SDL3/SDL.h>
@@ -17,6 +19,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -557,7 +560,7 @@ void test_catalog(const fs::path &base, const fs::path &fake) {
     expect(g.load() == CatalogLoad::loaded && g.entries().size() == 2, "a Sega CD record with an unknown identity layout is dropped");
     // a library from a newer release stays read-only
     text = slurp(file);
-    text.replace(text.find("\"schema\": 2"), 11, "\"schema\": 4");  // one past the newest schema this release writes (3: a library with an installed patch)
+    text.replace(text.find("\"schema\": 2"), 11, "\"schema\": 5");  // one past the newest schema this release writes (4: a library with a Sega CD mod)
     spit(base / "cat" / "newer.json", text);
     Catalog n(base / "cat" / "newer.json");
     expect(n.load() == CatalogLoad::read_only_newer && n.read_only() && !n.save(), "a newer schema is opened read-only");
@@ -575,6 +578,172 @@ void test_catalog(const fs::path &base, const fs::path &fake) {
 
 // SEG-097-T003 (ADR 0208): the EXPERIMENTAL Sega CD policy at the launcher - an explicit choice that is off by default, passed to the product as its own
 // option, read back from the product's own report, and persisted without touching any record that never chose it.
+// SEG-148-T016 (ADR 0359): the records of a game's mods and the gate every launch passes. The packages here are only names: verification of real ones is launcher_sega_cd_mods_gui_test.
+void test_mod_variants(const fs::path &base, const fs::path &fake) {
+  Fixture f(base, fake, "modfx");
+  scd::ImportResult imp;
+  const scd::EntryRecord rec = imported(f, &imp);
+  const fs::path lib = base / "modlib", file = lib / "library.json";
+  const std::string plain(64, 'a'), disc_edit(64, 'b'), identity(64, 'd');
+  Catalog c(file);
+  c.load();
+  LibraryEntry *e = c.import_sega_cd(rec, imp.title, 1800000000).entry;
+  expect(e != nullptr, "the game is added");
+  if (e == nullptr) return;
+  e->sega_cd.disc_identity = identity;
+  expect(c.save() && slurp(file).find("\"schema\": 2") != std::string::npos, "a Sega CD game without a mod keeps schema 2");
+  for (const std::string &id : {plain, disc_edit}) {
+    InstalledPatch p;
+    p.identity = id; p.id = "fixture"; p.name = "Fixture"; p.version = "1.0.0"; p.author = "tests"; p.schema3 = true;
+    p.target_sha256 = p.effective_sha256 = identity;
+    p.mod_trust = "native"; p.native_abi = 2; p.native_source_sha256 = std::string(64, 'c'); p.native_approved = 1800000001;
+    p.edits_disc = id == disc_edit;
+    e->patches.push_back(p);
+  }
+  // Vanilla is ready; neither mod is, and no record of theirs shows Vanilla's program
+  expect(scd_variant_status(*e, "", lib).state == scd::State::ready, "Vanilla is ready");
+  expect(e->scd_record(plain).program.path.empty() && e->scd_record(disc_edit).program.path.empty() && e->scd_record(std::string(64, 'e')).program.path.empty() && e->scd_record(std::string(64, 'e')).cue_path.empty(), "a mod without a build has no program, an unknown one not even a disc");
+  expect(scd_variant_status(*e, plain, lib).refusal == scd::Refusal::mod_package_missing, "a mod whose package file is gone is refused");
+  for (const std::string &id : {plain, disc_edit}) spit(lib / "patches" / (id + ".segapatch"), "not a package");
+  expect(scd_variant_status(*e, plain, lib).refusal == scd::Refusal::program_missing, "an installed mod without a build needs one");
+  expect(prepare_scd_variant_launch(*e, plain, lib).status.state != scd::State::ready, "a mod without a build is not launched, although Vanilla is ready");
+  // a program of its own: only the mod's record changes
+  scd::EntryRecord built = e->scd_record(plain);
+  built.program = rec.program; built.disc_files = rec.disc_files; built.disc_verified = true; built.last_stop = "clean";
+  e->store_scd_record(plain, built);
+  built = e->scd_record(disc_edit);
+  built.program = rec.program; built.disc_files = rec.disc_files; built.disc_verified = true;
+  built.cue_path = u8(scd_variant_dir(lib, *e, disc_edit) / "build" / "disc" / "Game.cue"); built.cue_size = 1; built.cue_sha256 = std::string(64, '4');
+  e->store_scd_record(disc_edit, built);
+  expect(e->scd_record(plain).cue_path == rec.cue_path && e->scd_record(disc_edit).cue_path == built.cue_path && e->sega_cd.cue_path == rec.cue_path, "only a mod that edits the disc runs from its own copy");
+  expect(scd_variant_status(*e, disc_edit, lib).refusal == scd::Refusal::program_file_missing, "a missing patched copy means the mod must be prepared again");
+  expect(prepare_scd_variant_launch(*e, plain, lib).status.refusal == scd::Refusal::mod_package_changed, "a stored file that is not the approved package is refused before anything runs");
+  e->find_patch(plain)->native_approved = 0;
+  expect(scd_variant_status(*e, plain, lib).refusal == scd::Refusal::mod_not_approved && check_installed_scd_mod(*e, plain, lib) == scd::Refusal::mod_not_approved, "an approval that is missing from the record blocks the mod");
+  e->find_patch(plain)->native_approved = 1800000001;
+  // separate folders
+  const std::set<fs::path> folders{scd_variant_dir(lib, *e, ""), scd_variant_dir(lib, *e, plain), scd_variant_dir(lib, *e, disc_edit)};
+  expect(folders.size() == 3 && scd_variant_dir(lib, *e, "") == lib / "sega-cd" / e->sha256.substr(0, 16), "every variant has its own folder, and Vanilla's is the one it always had");
+  // the catalog round trip (schema 4) and the way back
+  expect(c.save() && slurp(file).find("\"schema\": 4") != std::string::npos, "a library with a Sega CD mod is schema 4");
+  Catalog d(file);
+  d.load();
+  LibraryEntry *r = d.find("sega-cd", e->sha256);
+  expect(r != nullptr && r->patches.size() == 2 && r->sega_cd.disc_identity == identity && r->sega_cd.program.sha256 == rec.program.sha256, "the mods and the measured identity reload");
+  if (r == nullptr || r->patches.size() != 2) return;
+  expect(!r->patches[0].edits_disc && r->patches[1].edits_disc && r->patches[0].sega_cd.last_stop == "clean" && r->scd_record(plain).program.sha256 == rec.program.sha256 && r->scd_record(disc_edit).cue_path == built.cue_path,
+         "each mod's own record reloads");
+  const std::string saved = slurp(file);
+  expect(d.save() && slurp(file) == saved, "the saved library is stable");
+  // removing one mod leaves the game, the other mod and a package file another game still uses
+  std::string error;
+  expect(remove_patch(*r, plain, lib, &error, true) && r->patches.size() == 1 && fs::exists(lib / "patches" / (plain + ".segapatch")), "a shared package file stays");
+  expect(remove_patch(*r, disc_edit, lib, &error) && r->patches.empty() && !fs::exists(lib / "patches" / (disc_edit + ".segapatch")) && r->sega_cd.program.sha256 == rec.program.sha256, "removal deletes the package and keeps Vanilla's program");
+  expect(d.save() && slurp(file).find("\"schema\": 2") != std::string::npos, "without a mod the library is schema 2 again");
+}
+
+// SEG-148-T016: the publication facts are read from the parsed document, never from its spelling.
+void test_build_status() {
+  const std::string id(64, 'd'), other(64, 'e');
+  const auto real = read_scd_build_status("{\"status\":\"ok\",\"program\":\"program\",\"file_first\":null,\"mod\":{\"package_identity\":\"" + id + "\",\"runtime\":\"native-c11\",\"abi\":2},\"history\":[]}\n");
+  expect(real.ok && !real.file_first && real.mod_package_identity == id, "status: the product's own compact record names the package");
+  const auto spaced = read_scd_build_status("{\r\n  \"history\": [],\r\n  \"mod\": {\r\n    \"abi\": 2,\r\n    \"package_identity\" : \"" + id + "\"\r\n  },\r\n  \"file_first\": { \"files\": 1 },\r\n  \"status\" : \"ok\"\r\n}\r\n");
+  expect(spaced.ok && spaced.file_first && spaced.mod_package_identity == id, "status: another layout and member order read the same");
+  const auto names = [&](const std::string &text) { return read_scd_build_status(text).mod_package_identity; };
+  expect(names("{\"status\":\"ok\",\"package_identity\":\"" + id + "\"}").empty() && names("{\"status\":\"ok\",\"inventory\":{\"mod\":{\"package_identity\":\"" + id + "\"}}}").empty(),
+         "status: the identity counts only in the top-level mod member");
+  expect(names("{\"status\":\"ok\",\"mod\":{\"identity\":\"" + id + "\"}}").empty() && names("{\"status\":\"ok\",\"mod\":{\"package_identity\":1}}").empty() &&
+             names("{\"status\":\"ok\",\"mod\":\"" + id + "\"}").empty() && names("{\"status\":\"ok\",\"message\":\"\\\"mod\\\":{\\\"package_identity\\\":\\\"" + id + "\\\"\"}").empty() &&
+             names("{\"status\":\"ok\",\"mod\":{\"package_identity\":\"" + other + "\"}}") == other,
+         "status: a wrong field, type, quoted look-alike or another package never names this one");
+  expect(!read_scd_build_status("{\"status\":\"failed\",\"inventory\":{\"status\":\"ok\"}}").ok && !read_scd_build_status("{\"status\":\"ok\"").ok && !read_scd_build_status("").ok &&
+             !read_scd_build_status("{\"status\":\"ok\"} trailing").ok && !read_scd_build_status("{\"status\":\"failed\",\"status\":\"ok\"}").ok,
+         "status: a nested ok, a truncated, padded or doubled document is not a successful build");
+  const std::string large = "{\"status\":\"ok\",\"filler\":\"" + std::string(std::size_t{3} << 20U, 'x') + "\"}";
+  expect(read_scd_build_status(large).ok, "status: a record above the launcher's own 1 MiB limit is still read");
+}
+
+// SEG-148-T016: the asynchronous build and its publication, without a window or a compiler (the product CLI double), on every host: folders with spaces and
+// non-ASCII names, a failed, cancelled or wrongly reporting replacement keeps the previous program, and a mod is published only for the approved package.
+void test_build_job(const fs::path &base, const fs::path &fake_scd, const fs::path &fake_cli) {
+  const fs::path root = base / fs::path(std::u8string(u8"build job \u00e9 \u00fc"));
+  Fixture f(root, fake_scd, "inputs");
+  const fs::path game = root / "game folder", out = game / "build", partial = game / "build.partial";
+  const fs::path plain = base / "job-doubles", args_log = plain / "args.log", status = plain / "status.json", heartbeat = plain / "heartbeat";   // what the doubles read from their environment stays ASCII
+  fs::remove_all(plain);
+  fs::create_directories(plain);
+  Layout layout;
+  layout.root = root; layout.cli = fake_cli; layout.cc = root / "zig"; layout.runtime_root = root / "runtime"; layout.sdl_include = root / "sdl include"; layout.sdl_lib = root / "sdl lib";
+  SDL_setenv_unsafe("SEGARECOMP_CACHE_DIR", u8(plain / "cache").c_str(), 1);
+  SDL_setenv_unsafe("FAKE_SCD_PROGRAM", u8(fake_scd).c_str(), 1);
+  SDL_setenv_unsafe("FAKE_BUILD_ARGS_LOG", u8(args_log).c_str(), 1);
+  const auto builds = [&] { const std::string text = fs::exists(args_log) ? slurp(args_log) : std::string(); return std::count(text.begin(), text.end(), '\n'); };
+  const auto run = [&](const ScdBuildRequest &request) {
+    ScdBuildJob job(request, layout);
+    for (int waited = 0; !job.finished() && waited < 60000; waited += 10) SDL_Delay(10);
+    return std::pair<BuildOutcome, std::string>{job.outcome(), job.message()};
+  };
+  ScdBuildRequest vanilla;
+  vanilla.bios = f.bios; vanilla.cue = f.cue; vanilla.out_dir = out;
+  const auto first = run(vanilla);
+  const fs::path program = scd_build_program(out);
+  expect(first.first == BuildOutcome::succeeded && fs::exists(program) && !fs::exists(partial), "build job: published from a folder with spaces and non-ASCII names (" + first.second + ")");
+  spit(out / "previous.marker", "previous");
+  const auto previous_kept = [&] { return fs::exists(out / "previous.marker") && fs::exists(program) && !fs::exists(partial); };
+
+  SDL_setenv_unsafe("FAKE_BUILD_FAIL", "sega-cd", 1);
+  expect(run(vanilla).first == BuildOutcome::failed && previous_kept() && fs::exists(game / "build.failed" / "build.log"), "build job: a failed replacement keeps the previous build, and only the attempt's log beside it");
+  SDL_unsetenv_unsafe("FAKE_BUILD_FAIL");
+
+  SDL_setenv_unsafe("FAKE_BUILD_HOLD", u8(heartbeat).c_str(), 1);
+  {
+    ScdBuildJob job(vanilla, layout);
+    for (int waited = 0; !fs::exists(fs::path(heartbeat).concat(".started")) && waited < 30000; waited += 10) SDL_Delay(10);   // the build is inside its compile
+    expect(fs::exists(fs::path(heartbeat).concat(".started")) && job.request_cancel(), "build job: a running build accepts a cancel");
+    for (int waited = 0; !job.finished() && waited < 30000; waited += 10) SDL_Delay(10);
+    expect(job.outcome() == BuildOutcome::cancelled && previous_kept(), "build job: a cancelled replacement keeps the previous build and removes its own folder");
+  }
+  SDL_unsetenv_unsafe("FAKE_BUILD_HOLD");
+
+  // ---- a mod: the approved package and nothing else ----
+  const fs::path project = root / "mod project";
+  spit(project / "main.luau", "return {}\n");
+  spit(project / "mod.toml", "[mod]\nauthor = \"tests\"\nid = \"scd-build-job\"\nversion = \"1.0.0\"\nname = \"Build job\"\nlicense = \"CC0-1.0\"\n[target]\nplatform = \"sega-cd\"\ndisc_identity = \"" +
+                               std::string(64, 'a') + "\"\n[bios]\nrequirement = \"digest\"\nsha256s = [\"" + sha(bios_bytes) + "\"]\n[[source]]\nkind = \"luau-source\"\npath = \"main.luau\"\n");
+  const auto loaded = segarecomp::mod::load_project(project);
+  expect(loaded.ok, "build job: the synthetic package packs (" + loaded.rejection.message + ")");
+  if (!loaded.ok) return;
+  const std::vector<std::uint8_t> bytes = segarecomp::mod::pack_package(loaded.manifest, loaded.files);
+  const segarecomp::mod::Package package = segarecomp::mod::read_package(bytes);
+  expect(package.ok, "build job: the synthetic package reads back (" + package.rejection.message + ")");
+  if (!package.ok) return;
+  const fs::path file = root / "patches" / (package.identity + ".segapatch");
+  spit(file, std::string(bytes.begin(), bytes.end()));
+  ScdBuildRequest modded = vanilla;
+  modded.package = file;
+  modded.package_identity = package.identity;
+  SDL_setenv_unsafe("FAKE_SCD_STATUS", u8(status).c_str(), 1);
+  const auto reports = [&](const std::string &text) { spit(status, text); return run(modded); };
+  for (const std::string &wrong : {std::string("{\"status\":\"ok\"}"), "{\"status\":\"ok\",\"mod\":{\"package_identity\":\"" + std::string(64, 'e') + "\"}}",
+                                   "{\"status\":\"ok\",\"package_identity\":\"" + package.identity + "\"}", "{\"status\":\"ok\",\"mod\":{\"package_identity\":\"" + package.identity + "\"}"}) {
+    const auto got = reports(wrong);
+    expect(got.first == BuildOutcome::failed && previous_kept(), "build job: a build that does not report this package is never published as the mod: " + wrong);
+  }
+  const auto named = reports("{\n  \"rounds\" : 1,\n  \"mod\" : { \"runtime\" : \"luau-source\", \"package_identity\" : \"" + package.identity + "\" },\n  \"status\" : \"ok\"\n}\n");
+  expect(named.first == BuildOutcome::succeeded && fs::exists(program) && !fs::exists(out / "previous.marker") && !fs::exists(game / "build.old"),
+         "build job: a successful replacement takes the previous build's place (" + named.second + ")");
+  const auto before = builds();
+  modded.package_identity = std::string(64, 'e');
+  expect(run(modded).first == BuildOutcome::failed, "build job: a stored package that is not the approved one is not built");
+  modded.package_identity = package.identity;
+  fs::remove(file);
+  expect(run(modded).first == BuildOutcome::failed && builds() == before && fs::exists(program), "build job: a missing package is not built, and the product is not even started");
+  SDL_unsetenv_unsafe("FAKE_SCD_STATUS");
+  SDL_unsetenv_unsafe("FAKE_SCD_PROGRAM");
+  SDL_unsetenv_unsafe("FAKE_BUILD_ARGS_LOG");
+  SDL_unsetenv_unsafe("SEGARECOMP_CACHE_DIR");
+}
+
 void test_experimental_policy(const fs::path &base, const fs::path &fake) {
   expect(scd_build_policy_arguments(ScdBuildMode::compatibility).empty(), "policy: Compatibility passes no policy option to the product (the legacy command)");
   expect((scd_build_policy_arguments(ScdBuildMode::optimized) == std::vector<std::string>{"--aot-policy", "optimized", "--aot-model", "gen2"}), "policy: the experimental choice is the product's own option, nothing else");
@@ -819,7 +988,7 @@ void test_review_core(const fs::path &base) {
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc != 2) { std::cerr << "usage: launcher_sega_cd_test <fake_scd_program>\n"; return 2; }
+  if (argc != 3) { std::cerr << "usage: launcher_sega_cd_test <fake_scd_program> <fake_segarecomp>\n"; return 2; }
   const fs::path fake = fs::absolute(argv[1]);
   const fs::path base = fs::temp_directory_path() / "segarecomp_launcher_sega_cd_test";
   fs::remove_all(base);
@@ -834,6 +1003,9 @@ int main(int argc, char **argv) {
   test_backup_ram(base);
   test_backup_persistence(base, fake);
   test_catalog(base, fake);
+  test_mod_variants(base, fake);
+  test_build_status();
+  test_build_job(base, fake, fs::absolute(argv[2]));
   test_experimental_policy(base, fake);
   test_review_core(base);
   std::cout << failures << " failures\n";

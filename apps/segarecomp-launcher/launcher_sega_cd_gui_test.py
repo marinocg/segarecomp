@@ -39,7 +39,7 @@ def add(bios, cue):
             "focus_card 0", "frames 4", "key Return", "frames 8"]
 
 
-def run_window(tmp, name, script, extra_env=None):
+def run_window(tmp, name, script, extra_env=None, timeout=300):
     lib = tmp / name
     lib.mkdir(exist_ok=True)
     script_path, trace_path = tmp / (name + ".script"), tmp / (name + ".trace")
@@ -51,7 +51,7 @@ def run_window(tmp, name, script, extra_env=None):
                SEGARECOMP_GUI_TRACE=str(trace_path))
     env.setdefault("SEGARECOMP_HOME", str(tmp / "no-home"))
     env.update(extra_env or {})
-    subprocess.run([LAUNCHER], env=env, timeout=300, check=True, capture_output=True)
+    subprocess.run([LAUNCHER], env=env, timeout=timeout, check=True, capture_output=True)
     return trace_path.read_text().splitlines() if trace_path.exists() else [], lib
 
 

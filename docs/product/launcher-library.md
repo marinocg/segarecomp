@@ -41,7 +41,7 @@ A fresh profile (no settings, library or viewer-settings file) is welcomed with 
 * **Game page** - a header (cover with a pencil to change it, the editable display name, favorite, platform, ONE state pill, one sentence of what happens next and ONE primary action:
   *Play*, *Prepare & play*, *Prepare*, *Retry*, *Choose mapper*, *Find game file*, *Cancel* or *Unqueue*, with *Prepare again* and **More** beside it) above four tabs:
   * **Overview** - notices, the failure card (*What happened*: the reason, what can be done, *View log*, *Game settings*), and rows that open the other tabs.
-  * **Mods** (Genesis) - the per-game installed mods: *No mod (original game)* and each installed mod with a typed status; exactly one is selected; *Install mod...*, approval of native code, *Use this mod*,
+  * **Mods** (Genesis; Sega CD experimental) - the per-game installed mods: *No mod (original game)* and each installed mod with a typed status; exactly one is selected; *Install mod...*, approval of native code, *Use this mod*,
     *Prepare selected mod*, *Play modded game*, remove. See [patch-packages.md](patch-packages.md) and [mod-projects.md](mod-projects.md). The tab explains itself on platforms without mods.
   * **Game settings** - *Preparation - this game* (mode Compatibility | Optimized; **Optimized is the default**, console region USA / Japan / Europe applied at launch, or for Master System the **cartridge
     mapper**: nothing preselected, never guessed; *Advanced build options*: H-interrupt discovery, cartridge hardware Automatic / Standard / Lock-on), recording, the display and audio note (shared
@@ -99,6 +99,7 @@ Lock-on pass-through automatically, saves that with the library entry, and Game 
 | Built games, logs | `<cache>/games/<id>[.partial|.failed]/` | yes (by plan) |
 | A Sega CD game's generated build | `<library>/sega-cd/<id16>/build[.partial|.failed]/` (`program-viewer`, `status.json`, `build.log`) | yes (the same plans as a native build) |
 | A Sega CD game's **save data** and **input recordings** | `<library>/sega-cd/<id16>/backup-ram.bin`, `recordings/` | **never** (protected user data, see below) |
+| A Sega CD mod's build, and its own save data, states and recordings | `<library>/sega-cd/<id16>/variants/<first 32 hex of the package identity>/`, the same names as above | builds yes, player data **never** |
 | Shared Zig compiler cache and the Sega CD object cache | `<cache>/zig-cache/`, `<cache>/sega-cd-objects/` | yes (Clear shared compiler cache) |
 | Library, covers, ROMs unpacked from zips, launcher + viewer settings, screenshots dir default | `<cache>/library/` (`library.json`, `covers/`, `roms/`, `launcher-settings.json`, `viewer-settings.cfg`) | never |
 | Your ROMs | where they are | never |
@@ -345,7 +346,8 @@ second, separately built version of the same library game. The game stays one li
   published build (Vanilla's or the patch's).
 * **Remove patch** removes the package and its record and selects Vanilla. The original ROM, the Vanilla build, widescreen preferences, recordings and saves are untouched; the
   patched build is deleted only when the sheet's checkbox asks for it (the same validated storage executor, restricted to that one build folder).
-* The library file becomes schema 3 once a game has an installed patch (an earlier release opens it read-only instead of damaging it).
+* The library file becomes schema 3 once a game has an installed patch, and schema 4 once a Sega CD game has one (an earlier release opens it read-only instead of damaging it).
+* A **Sega CD** game uses the same flow with the disc's canonical identity and the BIOS requirement in place of the ROM digest: [Sega CD mods in the launcher](sega-cd-mods.md#in-the-launcher), [ADR 0359](../decisions/0359-sega-cd-mods-in-the-launcher.md).
 * A patch's presentation defaults (for example Level 3 + Raw Extension) apply automatically while its Patched variant runs and only then; installing, selecting or removing a patch never writes a preference file.
 * Installing a BPS-only patch does not make the picture "authored widescreen": the Widescreen mode / width / side style settings apply to both variants unchanged.
 * A schema 2 package (SEG-124, ADR 0267) may carry **executable native source** (`patch-packages.md`, `native-patch-sdk.md`). The install sheet then warns that the patch contains executable C code that is NOT sandboxed, names the author,

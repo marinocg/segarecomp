@@ -97,17 +97,7 @@ std::optional<mod::Rejection> load_disc_package(const fs::path &target, mod::Pac
 std::optional<mod::Rejection> check_bios(const mod::Manifest &m, const fs::path &path, const DiscImage &disc, std::string &sha_out) {
   std::string bytes;
   if (!read_text(path, scd::kBiosWindowBytes, bytes)) return mod::Rejection{"E_DISC_BIOS", "the BIOS image cannot be read"};
-  const std::span<const std::uint8_t> view(reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size());
-  const scd::BiosAdmission admitted = scd::admit_bios(view);
-  if (!admitted.bios) return mod::Rejection{"E_DISC_BIOS", std::string("the BIOS image is not usable: ") + scd::bios_error_name(admitted.error)};
-  sha_out = admitted.bios->sha256;
-  if (m.bios_requirement == "digest") {
-    if (std::find(m.bios_sha256s.begin(), m.bios_sha256s.end(), sha_out) == m.bios_sha256s.end()) return mod::Rejection{"E_DISC_BIOS", "the BIOS image is not one of the digests the mod requires"};
-    return std::nullopt;
-  }
-  const scd::BootContract contract = scd::derive_boot_contract(*admitted.bios, disc, scd::BootProfileScope::authentic);
-  if (contract.profile != m.bios_class) return mod::Rejection{"E_DISC_BIOS", "the BIOS image does not match the BIOS profile \"" + m.bios_class + "\" the mod requires"};
-  return std::nullopt;
+  return scd::check_mod_bios(m, {reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()}, disc, &sha_out);
 }
 
 // `path` (existing or not) is `folder` or lies inside it, links resolved.
@@ -323,15 +313,7 @@ int disc_build(Options o) {
     fs::remove_all(modded, removed);
     return refuse(r);
   };
-  std::string payloads;
-  for (const mod::Payload &p : opened.package.manifest.payloads) payloads += p.path + ":" + p.sha256 + ",";
-  const std::vector<mod::VariantComponent> components = {{"original_disc", opened.original.identity()},
-                                                         {"effective_disc", made.effective_identity},
-                                                         {"bios", bios_sha},
-                                                         {"package_identity", opened.package.identity},
-                                                         {"content_digest", opened.package.content_digest},
-                                                         {"payloads", digest_of(payloads)}};
-  const std::string key = digest_of(mod::serialize_components(components));
+  const std::string key = mod::disc_variant_key(opened.package, opened.original.identity(), made.effective_identity, bios_sha);
   std::vector<std::string> runtime_mod;   // ADR 0329: only the Patched program links the runtime mod; the Vanilla build, whose evidence authorizes the patch, never sees it
   if (has_runtime_payload(opened.package.manifest)) {
     std::ofstream archive(out / "mod.segapatch", std::ios::binary | std::ios::trunc);

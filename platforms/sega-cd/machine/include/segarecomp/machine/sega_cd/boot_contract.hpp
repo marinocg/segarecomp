@@ -13,11 +13,14 @@
 // bytes: the emitter recomputes them from the disc and the BIOS, and every executed instruction is still compared with the live bytes.
 
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "segarecomp/disc.hpp"
 #include "segarecomp/machine/sega_cd/bios_profile.hpp"
+#include "segarecomp/mod.hpp"
 
 namespace segarecomp::machine::sega_cd {
 
@@ -58,6 +61,9 @@ struct BootContract {
 
 // Pure function of the BIOS image and the (verified) disc.
 [[nodiscard]] BootContract derive_boot_contract(const BiosImage &bios, const DiscImage &disc, BootProfileScope scope = BootProfileScope::authentic);
+// A sega-cd mod package's declared BIOS requirement against the user's BIOS image (never packaged): an exact digest, or the runtime BIOS profile the image matches (authentic scope only).
+// The one rule of `segarecomp mod disc-build` / `mod apply --bios` and of the launcher (ADR 0359). `bios_sha256`, when given, receives the digest of an admissible image. E_DISC_BIOS.
+[[nodiscard]] std::optional<mod::Rejection> check_mod_bios(const mod::Manifest &manifest, std::span<const std::uint8_t> bios, const DiscImage &disc, std::string *bios_sha256 = nullptr);
 // `static-boot:<cpu>:<track-1 offset>:<base>:<length>:<sha256 of the bytes>` - the form the emitter recomputes and compares (coordinates are never trusted).
 [[nodiscard]] std::string static_boot_admission(const BootContractImage &image);
 

@@ -175,6 +175,7 @@ struct HostConfig {
 // ADR 0329: the Sega CD scheduled path (`segarecomp sega-cd build --mod-package`): one Luau or one native ABI 2 runtime part, beside the package's disc edits and guest code.
 [[nodiscard]] std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package);
 [[nodiscard]] HostConfig scd_scheduled_host_config(const mod::Manifest &manifest);
+[[nodiscard]] std::vector<std::string> scd_native_scheduled_capabilities();   // everything the path serves a native provider (what a catalog entry may list; SEG-148-T016)
 // The capabilities the package declared that this platform actually grants: required plus the supported optional ones.
 [[nodiscard]] HostConfig host_config_for(const mod::Manifest &manifest);
 

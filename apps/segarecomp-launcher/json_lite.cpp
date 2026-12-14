@@ -54,7 +54,6 @@ Value &Value::push(Value value) {
 
 namespace {
 
-constexpr std::size_t max_text = 1U << 20U;
 constexpr int max_depth = 24;
 
 struct Parser {
@@ -278,8 +277,8 @@ void dump_into(std::string &out, const Value &v, int indent) {
 
 } // namespace
 
-std::optional<Value> parse(std::string_view text, std::string *error, Duplicates duplicates) {
-  if (text.size() > max_text) { if (error) *error = "document too large"; return std::nullopt; }
+std::optional<Value> parse(std::string_view text, std::string *error, Duplicates duplicates, std::size_t max_bytes) {
+  if (text.size() > max_bytes) { if (error) *error = "document too large"; return std::nullopt; }
   Parser parser{text, 0, {}, duplicates == Duplicates::reject};
   // A UTF-8 byte order mark is tolerated.
   if (text.substr(0, 3) == "\xEF\xBB\xBF") parser.at = 3;
