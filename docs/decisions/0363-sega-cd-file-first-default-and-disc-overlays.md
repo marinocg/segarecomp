@@ -1,6 +1,6 @@
 # ADR 0363: Sega CD File-first by default, and patched programs that read the user's disc through an overlay
 
-- Status: Accepted (SEG-148-T020). Amends ADR 0221-0226 (File-first was opt-in), ADR 0328 (the patched disc was kept in the build folder) and ADR 0359.
+- Status: Accepted (SEG-148-T020). Amends ADR 0221-0226 (File-first was opt-in), ADR 0328 (the patched disc was kept in the build folder), ADR 0359 and ADR 0361 (with File-first on by default, `disc-build` admits a file-first code patch without any flag; the eligibility rules are unchanged). A `disc-build` that is killed part-way can leave its temporary disc copy in the build folder; the launcher clears its partial folder.
 
 ## 1. Questions
 
