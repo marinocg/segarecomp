@@ -1081,7 +1081,7 @@ CatalogCheck check_destination_catalog(const fs::path &dest_root, const fs::path
     for (const auto &path : e.rom_paths) classify(path, problem);
     if (e.platform_id == "sega-cd") { classify(e.sega_cd.bios_path, problem); classify(e.sega_cd.cue_path, problem); classify(e.sega_cd.program.path, problem); }
     if (!e.cover.empty() && !fs::is_regular_file(lib / "covers" / from_u8(e.cover), ec) && problem.empty()) problem = "a cover it names is missing: " + e.cover;
-    for (const auto &patch : e.patches) { classify(patch.sega_cd.cue_path, problem); classify(patch.sega_cd.program.path, problem); }   // SEG-148-T016
+    for (const auto &patch : e.patches) { classify(patch.sega_cd.cue_path, problem); classify(patch.sega_cd.program.path, problem); classify(patch.sega_cd.overlay_path, problem); }   // SEG-148-T016
     for (const auto &patch : e.patches)
       if (!fs::is_regular_file(lib / "patches" / from_u8(patch.identity + ".segapatch"), ec) && problem.empty()) problem = "an installed patch package it names is missing";
   }

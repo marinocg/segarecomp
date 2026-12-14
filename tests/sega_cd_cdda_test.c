@@ -403,6 +403,94 @@ static void sink_independence(void) {
         "output enabled or disabled: identical device log, drive position, time, retirement and CDD status");
 }
 
+/* ADR 0363: the sector reader over a disc overlay. The overlay is written here from its documented format; the ranges straddle a sector boundary and the second file. */
+static size_t put_le(uint8_t *out, uint64_t value, unsigned width) {
+  unsigned i;
+  for (i = 0; i < width; ++i) out[i] = (uint8_t)(value >> (8U * i));
+  return width;
+}
+
+static void put_digest(uint8_t *out, const uint8_t *data, size_t n) {
+  GenesisSha256 sha;
+  genesis_sha256_init(&sha);
+  genesis_sha256_update(&sha, data, (uint32_t)n);
+  genesis_sha256_final(&sha, out);
+}
+
+static void write_overlay(const char *name, const uint8_t *body, size_t n) {
+  uint8_t digest[32];
+  FILE *f = fopen(name, "wb");
+  put_digest(digest, body, n);
+  if (f == NULL || fwrite(body, 1U, n, f) != n || fwrite(digest, 1U, 32U, f) != 32U || fclose(f) != 0) exit(1);
+}
+
+static void overlay_reads(void) {
+  static uint8_t patched0[sizeof disc0], patched1[sizeof disc1], body[512], bytes0[64], bytes1[8];
+  static char patched_hex0[65], patched_hex1[65];
+  const size_t at0 = (size_t)(T2 + 1U) * 2352U - 32U, at1 = 100U;
+  int16_t out[1176];
+  size_t n = 0U, ranges;
+  unsigned i;
+  for (i = 0; i < sizeof bytes0; ++i) bytes0[i] = (uint8_t)(0xA0U + i);
+  for (i = 0; i < sizeof bytes1; ++i) bytes1[i] = (uint8_t)(0x50U + i);
+  memcpy(patched0, disc0, sizeof disc0);
+  memcpy(patched1, disc1, sizeof disc1);
+  memcpy(patched0 + at0, bytes0, sizeof bytes0);
+  memcpy(patched1 + at1, bytes1, sizeof bytes1);
+  sha_hex(patched0, sizeof patched0, patched_hex0);
+  sha_hex(patched1, sizeof patched1, patched_hex1);
+  memcpy(body, "SCDOVL1", 8U);
+  n = 8U;
+  n += put_le(body + n, 2U, 4U);
+  n += put_le(body + n, 2U, 4U);
+  n += put_le(body + n, sizeof disc0, 8U);
+  put_digest(body + n, disc0, sizeof disc0);
+  put_digest(body + n + 32U, patched0, sizeof patched0);
+  n += 64U;
+  n += put_le(body + n, sizeof disc1, 8U);
+  put_digest(body + n, disc1, sizeof disc1);
+  put_digest(body + n + 32U, patched1, sizeof patched1);
+  n += 64U;
+  ranges = n;
+  n += put_le(body + n, 0U, 8U);
+  n += put_le(body + n, at0, 8U);
+  n += put_le(body + n, sizeof bytes0, 8U);
+  n += put_le(body + n, 1U, 8U);
+  n += put_le(body + n, at1, 8U);
+  n += put_le(body + n, sizeof bytes1, 8U);
+  memcpy(body + n, bytes0, sizeof bytes0);
+  n += sizeof bytes0;
+  memcpy(body + n, bytes1, sizeof bytes1);
+  n += sizeof bytes1;
+  write_overlay("cdda_test.overlay", body, n);
+  files[0].sha256 = patched_hex0;
+  files[1].sha256 = patched_hex1;
+  scd_disc_close(&disc);
+  check(scd_disc_open(&disc, ".") == SCD_DISC_IDENTITY_MISMATCH, "overlay: the originals alone are not the patched disc");
+  scd_disc_close(&disc);
+  check(scd_disc_open_overlay(&disc, ".", "cdda_test.overlay") == SCD_DISC_OK, "overlay: opens over the originals");
+  for (i = 0; i < 3U; ++i) {
+    const uint32_t lba = T2 + i;
+    int same = 1;
+    uint32_t k;
+    check(scd_disc_read_cdda(&disc, lba, out) == SCD_DISC_OK, "overlay: sector reads");
+    for (k = 0; k < 1176U; ++k)
+      if ((uint16_t)out[k] != (uint16_t)(patched0[lba * 2352U + 2U * k] | (patched0[lba * 2352U + 2U * k + 1U] << 8))) same = 0;
+    check(same, "overlay: a sector is the patched disc's, across the boundary and beyond the range");
+  }
+  /* overlapping (unordered) ranges, with a consistent digest, are refused */
+  put_le(body + ranges + 24U, 0U, 8U);
+  put_le(body + ranges + 32U, at0 + 1U, 8U);
+  write_overlay("cdda_test.overlay", body, n);
+  scd_disc_close(&disc);
+  check(scd_disc_open_overlay(&disc, ".", "cdda_test.overlay") == SCD_DISC_OVERLAY_INVALID, "overlay: overlapping ranges are refused");
+  files[0].sha256 = hex0;
+  files[1].sha256 = hex1;
+  scd_disc_close(&disc);
+  check(scd_disc_open(&disc, ".") == SCD_DISC_OK, "overlay: the originals open again without it");
+  remove("cdda_test.overlay");
+}
+
 static void long_jump(void) {
   /* two minutes of guest time over a looping seek-free play of the last audio sectors is not possible (the disc is short); instead play
    * track 2 repeatedly through many commands: the producer holds one sector, so memory is bounded by construction. */
@@ -430,6 +518,7 @@ int main(void) {
   sink_independence();
   long_jump();
   scd_machine_release(machine);
+  overlay_reads();
   scd_disc_close(&disc);
   free(machine);
   remove(name0);

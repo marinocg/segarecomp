@@ -31,6 +31,7 @@ inline constexpr int supported_runtime_abi = 1;
 inline constexpr std::uintmax_t max_bios_bytes = 0x20000U;           // the program refuses a larger image
 inline constexpr std::uintmax_t max_cue_bytes = 64U * 1024U;         // a CUE sheet is a short text file; only its digest is taken
 inline constexpr std::uintmax_t max_program_bytes = 3ULL << 30U;     // a generated program is far smaller; larger is refused before hashing
+inline constexpr std::uintmax_t max_overlay_bytes = 1ULL << 30U;   // a disc overlay holds the changed bytes only, at most whole replaced tracks
 inline constexpr std::size_t max_disc_files = 8;                     // the runtime's limit
 inline constexpr int identity_version = 1;                           // the entry identity layout below
 
@@ -136,18 +137,27 @@ struct EntryRecord {
   // SEG-103-T007: the file-first (structural) build choice. SELECTED (what the next Build requests) is `experimental_m3` (Optimized), `file_first`, or neither
   // (Compatibility); never both: use select_build_mode. BUILT (what the attached program was actually produced with, from the product's structured status.json,
   // never from the selection) is `program_built_mode`: "" when unknown (an imported or older program: nothing is invented), else "compatibility" | "file_first" |
-  // "optimized"; `program_file_first_inventory` is "complete" | "incomplete" for a file-first program. Written only when set, so older records stay byte-identical.
+  // "optimized"; `program_file_first_inventory` is "complete" | "incomplete" for a file-first program, and "unavailable" for a Compatibility build of a disc whose files could not be listed. Written only when set, so older records stay byte-identical.
   bool file_first = false;
   std::string program_built_mode;
   std::string program_file_first_inventory;
   // SEG-148-T016: the canonical disc identity (segarecomp.disc.v1) of the CUE's layout and every track file, measured from the opened disc ("" = not measured yet). Only a key for matching mod
   // packages and catalog entries: installing a mod opens and hashes the disc again. Written only when set.
   std::string disc_identity;
+  // ADR 0363: File-first is the default build mode (no choice flag set). `compatibility_chosen` records an explicit Compatibility choice. A record of an earlier release has neither: nothing is
+  // rebuilt, its program stays playable and is labelled with how it was built; its next build takes the default. Written only when set.
+  bool compatibility_chosen = false;
+  // ADR 0363: a mod that edits the disc plays the user's own disc with this overlay laid over it (both empty otherwise; an earlier release's build has its own patched disc copy in `cue_path` instead).
+  std::string overlay_path, overlay_sha256;
 };
-// The selected mode as a stable code ("compatibility" | "file_first" | "optimized"), and its setter (an unknown code selects Compatibility). A record that
+// The selected mode as a stable code ("compatibility" | "file_first" | "optimized"; no explicit choice selects "file_first", ADR 0363), and its setter (an explicit choice; an unknown code selects Compatibility). A record that
 // somehow holds both flags (hand-edited) reads as Optimized, the choice that existed first.
 [[nodiscard]] const char *selected_build_mode(const EntryRecord &record);
 void select_build_mode(EntryRecord &record, std::string_view code);
+// True when the user never chose a build mode for this record.
+[[nodiscard]] bool build_mode_is_default(const EntryRecord &record);
+// Whether the attached program is what the selected mode would build. A default File-first build of a disc whose files cannot be listed is made as Compatibility, which then matches.
+[[nodiscard]] bool build_matches_selection(const EntryRecord &record);
 
 // How the entry stands. Order matters for the library badge: the first failing check names the state.
 enum class State {
@@ -179,6 +189,7 @@ struct Status {
 struct Plan {
   Status status;
   std::filesystem::path program, bios, disc_dir;
+  std::filesystem::path overlay;      // --disc-overlay (empty: the disc in disc_dir is read as it is)
   Claims claims;
   long long program_mtime = 0;        // the program file's current modification time: the hash matched, so the caller refreshes the import stamp
 };

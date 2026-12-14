@@ -97,17 +97,18 @@ std::vector<fs::path> App::session_recordings(const LibraryEntry &entry) const {
 
 // ---------------------------------------------------------------- jobs
 
-void App::scd_start_import(const std::string &target_id, const fs::path &bios, const fs::path &cue, const fs::path &program, const std::string &variant) {
+void App::scd_start_import(const std::string &target_id, const fs::path &bios, const fs::path &overlay, const fs::path &program, const std::string &variant, const std::string &overlay_sha) {
   (void)bios;   // a NEW game is added through the Add game review (commit_review); this is only the attach / re-verify of an existing entry
   if (scd_import_job_.valid()) { toast("A Sega CD check is already running.", true); return; }
   const LibraryEntry *existing = target_id.empty() ? nullptr : catalog_.find_id(target_id);
   if (existing == nullptr) return;
   scd::EntryRecord record = existing->scd_record(variant);
-  if (!cue.empty()) {   // SEG-148-T016: a just-built mod that edits the disc is bound to the patched copy it was built from, never to the user's disc
-    const scd::Digest sheet = scd::hash_file(cue, scd::max_cue_bytes);
-    record.cue_path = u8s(cue);
-    record.cue_size = sheet.size;
-    record.cue_sha256 = sheet.sha256;
+  if (!program.empty() && !variant.empty()) {   // ADR 0363: a just-built mod reads the user's own disc; one that edits it does so with the build's overlay over it
+    record.cue_path = existing->sega_cd.cue_path;
+    record.cue_size = existing->sega_cd.cue_size;
+    record.cue_sha256 = existing->sega_cd.cue_sha256;
+    record.overlay_path = overlay.empty() ? std::string() : u8s(overlay);
+    record.overlay_sha256 = overlay.empty() ? std::string() : overlay_sha;
     record.disc_files.clear();
     record.disc_verified = false;
   }
@@ -180,9 +181,10 @@ void App::scd_start_build(const std::string &id) {
     request.package_identity = variant;
     request.edits_disc = mod->edits_disc;
   }
-  {   // SEG-103-T007: the stored selection, exactly; Compatibility unless the user chose file-first or the experimental Optimized for this game
+  {   // SEG-103-T007: the stored selection, exactly; File-first unless the user chose Compatibility or the experimental Optimized for this game (ADR 0363)
     const std::string mode = scd::selected_build_mode(entry->sega_cd);
     request.mode = mode == "file_first" ? ScdBuildMode::file_first : mode == "optimized" ? ScdBuildMode::optimized : ScdBuildMode::compatibility;
+    request.default_mode = scd::build_mode_is_default(entry->sega_cd);
   }
   const ScdBuildMode request_mode = request.mode;
   scd_build_ = std::make_unique<ScdBuildJob>(std::move(request), layout_);
@@ -202,7 +204,9 @@ void App::scd_finish_build() {
   const bool built_experimental = scd_build_->built_experimental();
   const std::string built_mode = scd_build_->built_mode();
   const ScdFileFirstReport inventory = scd_build_->file_first_report();
-  const fs::path program = scd_build_->program(), patched_cue = scd_build_->patched_cue(), failed_log = scd_build_->log_file(true);
+  const fs::path program = scd_build_->program(), overlay = scd_build_->disc_overlay(), failed_log = scd_build_->log_file(true);
+  const std::string overlay_sha = scd_build_->disc_overlay_sha256();
+  const bool no_inventory = scd_build_->file_first_unavailable();
   const std::string id = scd_build_id_, variant = scd_build_variant_;
   busy_.end_build(scd_build_key_);
   scd_build_.reset();
@@ -229,11 +233,11 @@ void App::scd_finish_build() {
   }
   last_build_outcome_ = "ok";
   scd_build_notes_[id] = summary;
-  scd_built_[id] = ScdBuiltInfo{built_experimental, built_mode, built_mode == "file_first" ? (inventory.complete ? "complete" : "incomplete") : ""};
+  scd_built_[id] = ScdBuiltInfo{built_experimental, built_mode, built_mode == "file_first" ? (inventory.complete ? "complete" : "incomplete") : no_inventory ? "unavailable" : ""};
   trace(std::string("build=ok platform=sega-cd policy=") + (built_experimental ? "experimental_optimized" : "compatibility") + " mode=" + built_mode +
-        (built_mode == "file_first" ? std::string(" file_first_inventory=") + (inventory.complete ? "complete" : "incomplete") : std::string()));
+        (built_mode == "file_first" ? std::string(" file_first_inventory=") + (inventory.complete ? "complete" : "incomplete") : no_inventory ? std::string(" file_first_inventory=unavailable") : std::string()));
   // The built program is verified exactly like an imported one: it is bound to this entry's BIOS and disc only if its own statement matches.
-  scd_start_import(id, {}, patched_cue, program, variant);
+  scd_start_import(id, {}, overlay, program, variant, overlay_sha);
 }
 
 void App::scd_poll() {

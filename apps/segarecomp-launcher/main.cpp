@@ -227,11 +227,11 @@ int headless(int argc, char **argv) {
 // 5 the program was refused before launch, 6 the program could not be started.
 int sega_cd_headless(int argc, char **argv) {
   fs::path bios, cue, program, record, replay, report_path;
-  bool windowless = false, build = false, experimental_m3 = false, file_first = false;
+  bool windowless = false, build = false, experimental_m3 = false, file_first = false, compatibility = false;
   for (int i = 2; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--build") build = true;
-    else if (arg == "--aot-policy" && i + 1 < argc && (std::string(argv[i + 1]) == "compatibility" || std::string(argv[i + 1]) == "optimized")) experimental_m3 = std::string(argv[++i]) == "optimized";
+    else if (arg == "--aot-policy" && i + 1 < argc && (std::string(argv[i + 1]) == "compatibility" || std::string(argv[i + 1]) == "optimized")) { experimental_m3 = std::string(argv[++i]) == "optimized"; compatibility = !experimental_m3; }
     else if (arg == "--file-first" && i + 1 < argc && std::string(argv[i + 1]) == "structural") { file_first = true; ++i; }   // SEG-103-T007: the product's own option and its only launcher-supported value
     else if (arg == "--bios" && i + 1 < argc) bios = from_u8(argv[++i]);
     else if (arg == "--cue" && i + 1 < argc) cue = from_u8(argv[++i]);
@@ -240,7 +240,7 @@ int sega_cd_headless(int argc, char **argv) {
     else if (arg == "--replay" && i + 1 < argc) replay = from_u8(argv[++i]);
     else if (arg == "--report" && i + 1 < argc) report_path = from_u8(argv[++i]);
     else if (arg == "--windowless") windowless = true;
-    else { std::fprintf(stderr, "usage: Segarecomp --sega-cd --bios <file> --cue <file> [--program <file> | --build [--file-first structural | --aot-policy <compatibility|optimized>]] [--record <script> | --replay <script>] [--windowless] [--report <file>]\n"); return 2; }
+    else { std::fprintf(stderr, "usage: Segarecomp --sega-cd --bios <file> --cue <file> [--program <file> | --build [--file-first structural | --aot-policy <compatibility|optimized>] (default: the saved choice, else File-first)] [--record <script> | --replay <script>] [--windowless] [--report <file>]\n"); return 2; }
   }
   if (!record.empty() && !replay.empty()) { std::fprintf(stderr, "--record and --replay are exclusive\n"); return 2; }
   if (file_first && experimental_m3) { std::fprintf(stderr, "--file-first and --aot-policy optimized are exclusive\n"); return 2; }   // the product CLI refuses the same pair
@@ -274,7 +274,14 @@ int sega_cd_headless(int argc, char **argv) {
     ScdBuildRequest request;
     request.bios = bios; request.cue = cue;
     request.out_dir = library_root() / "sega-cd" / added.entry->sha256.substr(0, 16) / "build";
-    request.mode = file_first ? ScdBuildMode::file_first : experimental_m3 ? ScdBuildMode::optimized : ScdBuildMode::compatibility;   // the same choice as the window's; Compatibility unless asked
+    // the same choice as the window's (ADR 0363): a flag is an explicit choice, else the game's saved choice, else File-first
+    const char *choice = file_first ? "file_first" : experimental_m3 ? "optimized" : compatibility ? "compatibility" : nullptr;
+    scd::EntryRecord selection = added.entry->sega_cd;
+    if (choice != nullptr) scd::select_build_mode(selection, choice);
+    const std::string selected = scd::selected_build_mode(selection);
+    request.mode = selected == "file_first" ? ScdBuildMode::file_first : selected == "optimized" ? ScdBuildMode::optimized : ScdBuildMode::compatibility;
+    request.default_mode = scd::build_mode_is_default(selection);
+    experimental_m3 = selected == "optimized";
     ScdBuildJob job(request, layout);
     job.wait();
     if (job.outcome() != BuildOutcome::succeeded) { emit("build=failed"); emit("message=" + job.message()); return finish(7); }
@@ -289,13 +296,14 @@ int sega_cd_headless(int argc, char **argv) {
     }
     const scd::ImportResult attached = scd::attach_program(added.entry->sega_cd, job.program());
     if (!attached.program_attached) { emit(std::string("result=refused refusal=") + scd::code(attached.refusal)); return finish(5); }
-    const bool chosen = added.entry->sega_cd.experimental_m3, chosen_file_first = added.entry->sega_cd.file_first;
     added.entry->sega_cd = attached.record;
-    added.entry->sega_cd.experimental_m3 = chosen || experimental_m3;
-    added.entry->sega_cd.file_first = (chosen_file_first || file_first) && !added.entry->sega_cd.experimental_m3;
+    added.entry->sega_cd.experimental_m3 = selection.experimental_m3;
+    added.entry->sega_cd.file_first = selection.file_first;
+    added.entry->sega_cd.compatibility_chosen = selection.compatibility_chosen;
     added.entry->sega_cd.program_experimental = job.built_experimental();
     added.entry->sega_cd.program_built_mode = job.built_mode();
-    added.entry->sega_cd.program_file_first_inventory = job.built_mode() == "file_first" ? (job.file_first_report().complete ? "complete" : "incomplete") : "";
+    added.entry->sega_cd.program_file_first_inventory = job.built_mode() == "file_first" ? (job.file_first_report().complete ? "complete" : "incomplete") : job.file_first_unavailable() ? "unavailable" : "";
+    if (job.file_first_unavailable()) emit("file_first_inventory=unavailable");
     emit("program=verified");
     if (!catalog.save(&save_error)) { emit("result=failed problem=" + save_error); return finish(1); }
   }

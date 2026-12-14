@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 import sega_cd_cdda_fixture as fx  # noqa: E402
 import sega_cd_disc_oracle as oracle  # noqa: E402
+import sega_cd_overlay as overlay  # noqa: E402
 import sega_cd_fixture_disc as F  # noqa: E402
 
 SECTOR = 2352
@@ -335,7 +336,8 @@ def runtime(tmp, projects, fixture):
 
     def run(which, directory, name):
         files = {k: tmp / ("%s.%s" % (name, k)) for k in ("pcm", "log", "json", "mix")}
-        done = subprocess.run([str(tmp / "built" / which / ("program" + exe)), "--disc-dir", str(directory), "--bios", str(bios), "--instruction-budget", RUN_BUDGET,
+        discs = overlay.disc_args(directory[1], disc / "disc.cue") if isinstance(directory, tuple) else ["--disc-dir", str(directory)]   # ("overlay", build): the original disc plus that build's overlay
+        done = subprocess.run([str(tmp / "built" / which / ("program" + exe)), *discs, "--bios", str(bios), "--instruction-budget", RUN_BUDGET,
                                "--set", "main:d6=%d" % FRAMES, "--cdda-pcm", str(files["pcm"]), "--cdda-log", str(files["log"]), "--audio-pcm", str(files["mix"]), "--report", str(files["json"])],
                               capture_output=True, text=True, timeout=900)
         report = json.loads(files["json"].read_text()) if files["json"].exists() else {}
@@ -343,8 +345,10 @@ def runtime(tmp, projects, fixture):
         return done.returncode, report, files
 
     vc, vr, vf = run("vanilla", disc, "vanilla")
-    mc, mr, mf = run("modded", tmp / "built" / "disc", "modded")
-    mc2, mr2, mf2 = run("modded", tmp / "built" / "disc", "modded2")
+    check(not (tmp / "built" / "disc").exists() and (tmp / "built" / "disc-overlay.bin").stat().st_size < len(t2) + 1024, "the replaced track is kept as an overlay, not as a patched disc")
+    patched = overlay.materialize(tmp / "built", disc / "disc.cue", tmp / "patched-copy")
+    mc, mr, mf = run("modded", ("overlay", tmp / "built"), "modded")
+    mc2, mr2, mf2 = run("modded", patched, "modded2")   # the materialized copy: the same run as over the overlay
     check(vc == mc == mc2 == 0 and vr.get("result") == mr.get("result") == "idle", "both programs run to the end (%s %s)" % (vc, mc))
     if not (vc == mc == 0):
         return
@@ -372,8 +376,9 @@ def runtime(tmp, projects, fixture):
           and mf["mix"].stat().st_size == vf["mix"].stat().st_size,
           "playback timing is unchanged: the same video frame, tick and LBA of every run event, the same ticks, counters, sample counts and machine report")
     runtime_part(tmp, projects, disc, bios, t2, want, run)
-    refused_vanilla, report, _ = run("vanilla", tmp / "built" / "disc", "cross")
-    check(refused_vanilla == 20, "the Vanilla program refuses the patched disc (%s)" % refused_vanilla)
+    refused_vanilla, report, _ = run("vanilla", patched, "cross")
+    refused_overlaid, report, _ = run("vanilla", ("overlay", tmp / "built"), "cross1")
+    check(refused_vanilla == 20 and refused_overlaid == 20, "the Vanilla program refuses the patched disc (%s)" % refused_vanilla)
     refused_modded, report, _ = run("modded", disc, "cross2")
     check(refused_modded == 20, "the Patched program refuses the original disc (%s)" % refused_modded)
 
@@ -400,7 +405,7 @@ def runtime_part(tmp, projects, disc, bios, t2, want, run):
         return
     shutil.rmtree(tmp / "built" / "combined", ignore_errors=True)
     shutil.copytree(tmp / "with-script" / "modded", tmp / "built" / "combined")
-    status, report, files = run("combined", tmp / "with-script" / "disc", "combined")
+    status, report, files = run("combined", ("overlay", tmp / "with-script"), "combined")
     check(status == 0 and report.get("result") == "idle" and files["pcm"].read_bytes() == want, "the combined program plays the replacement")
     out = files["output"]
     check("MOD_LOADED " in out and "track replacement mod" in out and '"faulted":false' in out, "and its script ran, unfaulted: %s" % out[-600:])

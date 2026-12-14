@@ -34,6 +34,7 @@ VIEWER_PROGRAM = "program-viewer" + (".exe" if sys.platform == "win32" else "")
 EXE, CC, ROOT = cli.exe, args.compiler, args.root.resolve()
 sys.path.insert(0, str(ROOT / "tools"))
 import sega_cd_disc_oracle as oracle  # noqa: E402
+import sega_cd_overlay as overlay  # noqa: E402
 
 EXAMPLES = ROOT / "platforms/sega-cd/sdk/examples"
 tmp = Path(tempfile.mkdtemp(prefix="segarecomp-scd-mod-"))
@@ -102,6 +103,8 @@ def disc_build(name, project):
             if (out / log).exists():
                 print((out / log).read_text()[-3000:])
         raise SystemExit(f"mod_scd_gameplay_test: {name} did not build")
+    cli.check(not (out / "disc").exists() and (out / "disc-overlay.bin").is_file(), f"disc-build {name} keeps an overlay and no patched disc")
+    overlay.materialize(out, CUE, out / "disc")   # the test's own patched copy: the oracle and the ordinary `sega-cd build` read it; programs run with the overlay
     return out, doc
 
 
@@ -112,8 +115,8 @@ def program(build, which="modded"):
 def run(build, extra=(), which="modded", disc=None, budget=BUDGET, tag="r"):
     report = tmp / f"report-{tag}.json"
     report.unlink(missing_ok=True)
-    disc = disc or (build / "disc" if which == "modded" else CUE.parent)
-    p = subprocess.run([str(program(build, which)), "--disc-dir", str(disc), "--bios", str(BIOS), "--instruction-budget", budget, "--report", str(report), *map(str, extra)],
+    args = ["--disc-dir", str(disc)] if disc else overlay.disc_args(build, CUE, which == "modded")
+    p = subprocess.run([str(program(build, which)), *args, "--bios", str(BIOS), "--instruction-budget", budget, "--report", str(report), *map(str, extra)],
                        capture_output=True, text=True, timeout=300)   # bounded: instruction budget and timeout
     lines = {}
     for line in p.stderr.splitlines():

@@ -939,9 +939,9 @@ const char *scd_build_mode_code(ScdBuildMode mode) {
   }
 }
 
-std::vector<std::string> scd_build_policy_arguments(ScdBuildMode mode) {
+std::vector<std::string> scd_build_policy_arguments(ScdBuildMode mode, bool default_mode) {
   switch (mode) {
-    case ScdBuildMode::file_first: return {"--file-first", "structural"};   // the product's own option, nothing else (never an aot policy)
+    case ScdBuildMode::file_first: return {"--file-first", default_mode ? "auto" : "structural"};   // the product's own option, nothing else (never an aot policy)
     case ScdBuildMode::optimized: return {"--aot-policy", "optimized", "--aot-model", "gen2"};
     default: return {};
   }
@@ -983,6 +983,7 @@ ScdBuildStatus read_scd_build_status(const std::string &status_text) {
   out.ok = root->str("status") == "ok";
   const json::Value *inventory = root->get("file_first");
   out.file_first = inventory != nullptr && inventory->is_object();
+  out.file_first_unavailable = !root->str("file_first_unavailable").empty();
   if (const json::Value *mod = root->get("mod"); mod != nullptr) out.mod_package_identity = mod->str("package_identity");
   return out;
 }
@@ -1119,9 +1120,19 @@ std::string ScdBuildJob::summary() const {
 
 fs::path ScdBuildJob::program() const { return ok_.load() ? scd_build_program(request_.edits_disc ? request_.out_dir / "modded" : request_.out_dir) : fs::path{}; }
 
-fs::path ScdBuildJob::patched_cue() const {
+fs::path ScdBuildJob::disc_overlay() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return ok_.load() ? patched_cue_ : fs::path{};
+  return ok_.load() ? overlay_ : fs::path{};
+}
+
+std::string ScdBuildJob::disc_overlay_sha256() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return ok_.load() ? overlay_sha_ : std::string();
+}
+
+bool ScdBuildJob::file_first_unavailable() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return ok_.load() && file_first_unavailable_;
 }
 
 fs::path ScdBuildJob::log_file(bool failed) const {
@@ -1190,7 +1201,7 @@ void ScdBuildJob::run() {
   std::string variant_key;
   if (!request_.package.empty()) {
     if (request_.edits_disc && request_.mode == ScdBuildMode::optimized) {
-      set_message("The experimental Optimized build is not available for a mod that edits the disc. Choose Compatibility or File-first for this game, then prepare the mod again.");
+      set_message("The experimental Optimized build is not available for a mod that edits the disc. Choose File-first or Compatibility for this game, then prepare the mod again.");
       finish(false);
       return;
     }
@@ -1216,7 +1227,8 @@ void ScdBuildJob::run() {
 #else
   args.insert(args.end(), {"--link-arg", "-Wl,-rpath," + utf8(layout_.sdl_lib)});
 #endif
-  for (const auto &option : scd_build_policy_arguments(request_.mode)) args.push_back(option);
+  for (const auto &option : scd_build_policy_arguments(request_.mode, request_.default_mode)) args.push_back(option);
+  if (request_.edits_disc && request_.mode == ScdBuildMode::compatibility) args.insert(args.end(), {"--file-first", "off"});   // `mod disc-build` is File-first unless told otherwise
   if (const char *extra = SDL_getenv("SEGARECOMP_SCD_BUILD_ARGS")) {  // TEST SEAM (documented in ADR 0205; local environment only, never set by Segarecomp): whitespace-separated extra product-CLI options (budget, host source, ...)
     std::istringstream words(extra);
     for (std::string word; words >> word;) args.push_back(word);
@@ -1287,7 +1299,7 @@ void ScdBuildJob::run() {
       };
     };
     original_half.poll(labelled("Step 1 of 2: checking the original disc"));
-    modded_half.poll(labelled("Step 2 of 2: building the modded disc copy"));
+    modded_half.poll(labelled("Step 2 of 2: building the modded game"));
   };
   while (output && !cancel_.load()) {
     const std::size_t got = SDL_ReadIO(output, buffer, sizeof(buffer));
@@ -1313,8 +1325,9 @@ void ScdBuildJob::run() {
 
   bool publish = false;
   const fs::path program_dir = request_.edits_disc ? partial / "modded" : partial;
-  fs::path patched_cue;
-  std::string status_text;
+  fs::path overlay;
+  std::string overlay_sha, status_text;
+  bool no_inventory = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!cancel_.load()) {
@@ -1325,15 +1338,19 @@ void ScdBuildJob::run() {
       if (publish && !request_.package.empty()) {   // the product's own record must name this package: a build of anything else is never published as this mod
         if (request_.edits_disc) {
           const auto record = json::parse(read_all(partial / "disc-mod.json"));
-          patched_cue = request_.out_dir / "disc" / request_.cue.filename();   // the copy keeps the CUE's name
-          publish = record && record->is_object() && record->str("package_identity") == request_.package_identity && fs::is_regular_file(partial / "disc" / request_.cue.filename(), ec) &&
+          if (record && record->is_object()) overlay_sha = record->str("overlay_sha256");
+          overlay = request_.out_dir / "disc-overlay.bin";
+          no_inventory = record && record->is_object() && record->str("file_first") == "unavailable";
+          const scd::Digest made = scd::hash_file(partial / "disc-overlay.bin", scd::max_overlay_bytes);
+          publish = record && record->is_object() && record->str("package_identity") == request_.package_identity && made.ok && made.sha256 == overlay_sha &&
                     (!record->flag("runtime_mod") || built.mod_package_identity == request_.package_identity);
         } else {
           publish = built.mod_package_identity == request_.package_identity;
         }
         if (!publish) result_line = "The product did not report a build of this mod package.";
       }
-      if (publish && request_.mode == ScdBuildMode::file_first && !built.file_first) {
+      no_inventory = no_inventory || built.file_first_unavailable;
+      if (publish && request_.mode == ScdBuildMode::file_first && !built.file_first && !(request_.default_mode && no_inventory)) {
         // SEG-103-T007: a file-first request is never published as file-first on the strength of the request: the product's structured inventory must say so.
         publish = false;
         result_line = "File-first was requested but the product did not report a file-first inventory for this disc, so the program was not accepted as file-first.";
@@ -1359,8 +1376,10 @@ void ScdBuildJob::run() {
       std::lock_guard<std::mutex> lock(mutex_);
       built_mode_ = scd_effective_build_mode(status_text);
       file_first_ = inventory;
+      file_first_unavailable_ = no_inventory;
     }
-    std::string text = "Built in " + field("rounds") + " round(s). " + scd_policy_sentence(policy) + scd_file_first_sentence(inventory);
+    std::string text = "Built in " + field("rounds") + " round(s). " + scd_policy_sentence(policy) + scd_file_first_sentence(inventory) +
+                       (no_inventory ? "This disc has no file system the product can list, so File-first cannot be used: it was built as Compatibility. " : "");
     const auto frontier = status_text.find("\"frontier\":{");
     if (frontier != std::string::npos) {
       const auto refusal = status_text.find("\"refusal\":\"", frontier);
@@ -1377,7 +1396,8 @@ void ScdBuildJob::run() {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       summary_ = text;
-      patched_cue_ = patched_cue;
+      overlay_ = overlay;
+      overlay_sha_ = overlay_sha;
     }
     // The build of the ORIGINAL disc inside a disc-edit build is evidence only: it is never played (Vanilla has its own), so it is not kept.
     if (request_.edits_disc) { fs::remove_all(partial / "vanilla", ec); ec.clear(); }
@@ -1405,7 +1425,7 @@ void ScdBuildJob::run() {
   fs::remove_all(failed, ec);
   fs::rename(partial, failed, ec);
   if (request_.edits_disc) {   // only the logs of a failed attempt are kept: no copy of the disc, no program
-    for (const char *part : {"vanilla", "disc", "modded"}) { std::error_code part_ec; fs::remove_all(failed / part, part_ec); }
+    for (const char *part : {"vanilla", "disc", "modded", "disc-overlay.bin"}) { std::error_code part_ec; fs::remove_all(failed / part, part_ec); }
     if (const auto refusal = json::parse(disc_build_result); refusal && refusal->is_object() && !refusal->str("error").empty()) {
       const std::string code = refusal->str("class");
       if (code != "E_DISC_BUILD" || result_line.empty()) result_line = "The mod cannot be built for this disc: " + refusal->str("error") + " (" + code + ").";

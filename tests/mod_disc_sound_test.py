@@ -27,6 +27,7 @@ SEGARECOMP, CC, ROOT = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resol
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 import sega_cd_disc_oracle as oracle  # noqa: E402
+import sega_cd_overlay as overlay  # noqa: E402
 from sega_cd_audio_expect import parse_trace, pcm_reference  # noqa: E402
 
 FIXTURE = ROOT / "tools" / "sega_cd_bios_loader_fixture.py"
@@ -126,6 +127,9 @@ def main():
         built = {}
         for name, edits in (("bank", [(bank_at, new_bank, {})]), ("table", [(table_at, new_table, {})])):
             code, doc = cli("disc-build", mods.project(edits=edits), "--out", tmp / name, *build_args, timeout=3000)
+            if code == 0:
+                check(not (tmp / name / "disc").exists() and (tmp / name / "disc-overlay.bin").stat().st_size < 65536, "disc-build keeps an overlay of the changed bytes, no patched disc (%s)" % name)
+                overlay.materialize(tmp / name, cue, tmp / name / "disc")   # the test's own copy, for the independent checks below
             check(code == 0 and doc.get("ok") is True and doc.get("code_patched") is False and doc.get("edits_applied") == 1 and doc.get("effective_disc_identity") != doc.get("original_disc_identity"),
                   "disc-build: the %s edit builds as a data edit under a new identity: %s" % (name, doc))
             built[name] = code == 0
@@ -149,7 +153,7 @@ def main():
         check(bytes.fromhex(vr["result_block"])[sum_at] == sum(old_table) % 256, "Vanilla: the Z80 read the original table")
 
         def modded(name, label, *extra):
-            return run(tmp, tmp / name / "modded" / ("program" + EXE), tmp / name / "disc", bios, label, *extra)
+            return run(tmp, tmp / name / "modded" / ("program" + EXE), disc, bios, label, "--disc-overlay", tmp / name / "disc-overlay.bin", *extra)
 
         bc, br, bmix, btrace = modded("bank", "bank")
         bc2, br2, bmix2, _ = modded("bank", "bank2", "--slice-seed", 7)

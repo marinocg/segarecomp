@@ -828,7 +828,7 @@ ProgramEmission emit_sega_cd_program(const DiscImage &disc, const BootImages &im
   out << "static const ScdProgram scd_program = {\n  {" << image_fields(images.main, images.header.ip, 0) << ",\n   "
       << image_fields(images.sub, images.header.sp, 1) << "},\n"
       << "  {scd_disc_files, " << disc.files().size() << "U, scd_disc_tracks, " << disc.tracks().size() << "U, \"" << disc.identity()
-      << "\", {0}},\n"
+      << "\", {0}, 0},\n"
       << "  UINT32_C(0x" << hex(kMainInitialSsp) << "),\n  \"" << result.program_identity << "\"\n};\n\n";
   if (result.overlay_groups == 0U) {
     out << "int main(int argc, char **argv) { return scd_program_main(&scd_program, argc, argv); }\n";

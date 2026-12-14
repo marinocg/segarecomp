@@ -194,9 +194,9 @@ segarecomp mod disc-build <dir|package> --cue <original.cue> --bios <image> --ou
 segarecomp mod disc-diff-run <build-dir> --cue <original.cue> --bios <image> --budget <instructions> --timeout <seconds>
 ```
 
-`disc-diff-run` first checks that the CUE, the patched disc and the BIOS are the ones the build recorded, and compares only runs that finished (`idle`) or used up their budget (`budget_exhausted`); a typed stop or a refused or failed run is an error (`E_DISC_RUN`), not a difference.
+`disc-diff-run` first checks that the CUE, the disc overlay and the BIOS are the ones the build recorded, and compares only runs that finished (`idle`) or used up their budget (`budget_exhausted`); a typed stop or a refused or failed run is an error (`E_DISC_RUN`), not a difference.
 
-`disc-build` builds the original disc, checks your writes against what that build proved, writes the patched disc under `<new-dir>/disc` and builds it as its own variant. It accepts the host and machine options of `sega-cd build` (`--jobs`, `--cache-dir`, `--viewer`, `--backup-ram`, `--file-first` with `--file-first-max-bytes` / `--file-first-max-offsets`, ...) and passes them to both builds, never `--emit-arg` or an option that turns off a proof source.
+`disc-build` builds the original disc, checks your writes against what that build proved, patches a temporary copy of the disc and builds it as its own variant. The finished folder keeps **no patched disc**: `<new-dir>/disc-overlay.bin` holds only the changed bytes, and the patched program runs with your original disc plus that file (`--disc-dir <original folder> --disc-overlay <new-dir>/disc-overlay.bin`). Use `mod apply` if you want a patched copy (data edits only). Without `--file-first` both builds are File-first where the disc's files can be listed (`--file-first off` opts out; [ADR 0363](../decisions/0363-sega-cd-file-first-default-and-disc-overlays.md)). It accepts the host and machine options of `sega-cd build` (`--jobs`, `--cache-dir`, `--viewer`, `--backup-ram`, `--file-first` with `--file-first-max-bytes` / `--file-first-max-offsets`, ...) and passes them to both builds, never `--emit-arg` or an option that turns off a proof source.
 
 ### Patching main-CPU code
 

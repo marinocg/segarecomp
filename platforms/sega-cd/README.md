@@ -66,7 +66,7 @@ only discover them by running disappear. For any other BIOS or header form nothi
 The build does not invent controller input: it covers the path the console takes from reset with no button pressed. A title that waits for START at its
 first menu is therefore built up to that menu; the program stops with a typed stop (`entry_not_compiled`) when play reaches code the build never ran.
 
-### File-first broad AOT (experimental, opt-in; SEG-100, ADR 0221-0226)
+### File-first broad AOT (SEG-100, ADR 0221-0226; the launcher and `mod disc-build` default, ADR 0363)
 
     segarecomp sega-cd build ... --file-first structural      (or `all`; also `emit ... --partition-window 8192 --file-first ...`)
     segarecomp sega-cd file-survey --cue "<disc.cue>" [--structural]   (counts only: what a disc offers a file-first build)
@@ -76,7 +76,8 @@ When the original game later loads a module wherever its own code puts it, the p
 serves the precompiled bodies for it; every instruction still verifies its own bytes, and anything it cannot identify is the same typed stop as before. The
 static and execution-derived producers keep precedence and remain the fallback; the Compatibility build is the unchanged reference. `status.json` gains
 `file_first` (what was compiled and what was not, typed) and the run report gains a `dynamic` section (bindings, refusals by reason, search cost). The
-launcher's build does not expose the option (adoption is not proposed); it can be passed through the documented `SEGARECOMP_SCD_BUILD_ARGS` seam.
+launcher and `mod disc-build` use it by default; `sega-cd build` itself compiles it only when asked (`--file-first auto` is structural where the disc has a
+readable ISO9660 volume and records `file_first_unavailable` where it has not).
 
 ## Code
 

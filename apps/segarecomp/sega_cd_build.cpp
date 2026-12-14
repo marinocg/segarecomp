@@ -37,6 +37,7 @@
 #include "sega_cd_mod.hpp"
 #include "segarecomp/disc.hpp"
 #include "segarecomp/machine/genesis/z80_images.hpp"
+#include "segarecomp/machine/sega_cd/file_candidates.hpp"
 #include "segarecomp/sha256.hpp"
 
 namespace fs = std::filesystem;
@@ -74,7 +75,7 @@ struct Options {
   bool static_recursion = true;   // SEG-099-T004: follow the proven entries into the modules (0 reproduces the M2 scan)
   std::string static_range = "hull";   // SEG-098-T004: `loaded` admits every loaded byte of a proven module (computed entries beyond the traversed hull), `hull` only the traversed subrange
   std::vector<std::string> emit_args;   // tests only: extra arguments forwarded to every `emit` (e.g. a manual `--disc-image` extent that shadows an address)
-  std::string file_first;   // SEG-100 (ADR 0221): "" = off, else the candidate policy (all|structural) of the file-first dynamic images
+  std::string file_first;   // SEG-100 (ADR 0221): "" = off, else the candidate policy (all|structural) of the file-first dynamic images; `auto` (ADR 0363) is resolved before the first emission
   std::string file_first_max_bytes, file_first_max_offsets;
   std::vector<std::pair<std::string, std::string>> file_first_files;   // SEG-148-T015 (`mod disc-build`): --file-first-witness / --file-first-bind, forwarded to every emission
   bool boot_fixtures = false;     // SEG-113, tests only: `--boot-fixture-profiles 1` lets a tagged project fixture BIOS match (an assumed, unverified contract); never set by the product
@@ -220,6 +221,7 @@ class Builder {
   int run() {
     std::error_code ec;
     if ((o_.main_z80 && o_.z80_audio) || !o_.mod_package.empty()) resolve_cxx(o_);
+    if (o_.file_first == "auto") resolve_file_first();
     fs::create_directories(o_.output, ec);
     if (!fs::is_directory(o_.output)) return fail({"setup", "the output folder cannot be created"});
     log_.open(o_.output / "build.log", std::ios::trunc);
@@ -359,6 +361,19 @@ class Builder {
   }
 
  private:
+  // ADR 0363: `--file-first auto` is structural where the disc's files can be listed. Where they cannot (no readable ISO9660 volume) the build is made without file-first and says so in status.json;
+  // any other failure stays the emission's own typed refusal.
+  void resolve_file_first() {
+    o_.file_first = "structural";
+    const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(o_.cue);
+    if (!disc.disc) return;
+    const auto error = segarecomp::machine::sega_cd::enumerate_file_candidates(*disc.disc).error;
+    if (error == segarecomp::machine::sega_cd::FileCandidateError::none) return;
+    o_.file_first.clear();
+    file_first_unavailable_ = segarecomp::machine::sega_cd::file_candidate_error_name(error);
+    std::cout << "@note file_first_unavailable " << file_first_unavailable_ << std::endl;
+  }
+
   static std::string exe_suffix() {
 #if defined(_WIN32)
     return ".exe";
@@ -401,7 +416,7 @@ class Builder {
     out << "{\"status\":\"ok\",\"program\":\"" << exe.filename().string() << "\",\"viewer_program\":" << (viewer_path.empty() ? "null" : "\"" + viewer_path + "\"")
         << ",\"program_identity\":\"" << program_identity << "\",\"bios_sha256\":\"" << bios_sha_ << "\",\"rounds\":" << rounds << ",\"extents\":[";
     for (std::size_t i = 0; i < extents_.size(); ++i) out << (i ? "," : "") << "\"" << extents_[i] << "\"";
-    out << "],\"static_extents\":" << static_extents_.size() << ",\"static_discovery\":" << static_json_ << ",\"inventory\":" << inventory_json(report) << ",\"final_stop\":" << final_stop_json(report) << ",\"aot_policy\":" << (aot_policy_json_.empty() ? "null" : aot_policy_json_) << ",\"file_first\":" << (file_first_json_.empty() ? "null" : file_first_json_) << ",\"frontier\":" << (frontier_.empty() ? "null" : frontier_)
+    out << "],\"static_extents\":" << static_extents_.size() << ",\"static_discovery\":" << static_json_ << ",\"inventory\":" << inventory_json(report) << ",\"final_stop\":" << final_stop_json(report) << ",\"aot_policy\":" << (aot_policy_json_.empty() ? "null" : aot_policy_json_) << ",\"file_first\":" << (file_first_json_.empty() ? "null" : file_first_json_) << (file_first_unavailable_.empty() ? std::string() : ",\"file_first_unavailable\":\"" + file_first_unavailable_ + "\"") << ",\"frontier\":" << (frontier_.empty() ? "null" : frontier_)
         << ",\"disc_sources\":" << disc_sources_json(admits) << (mod_.ok ? ",\"mod\":" + mod_.status_json : std::string())
         << ",\"reconstruction\":" << reconstruction_json() << ",\"static_boot\":" << static_boot_json() << ",\"z80\":" << z80_json()
         << ",\"result\":\"" << raw_value(report, "result").value_or("") << "\",\"stop\":\"" << stop_class(report)
@@ -1344,6 +1359,7 @@ class Builder {
   std::map<std::string, unsigned> static_refusals_;
   std::string static_json_ = "{\"ran\":false}";
   std::vector<std::string> unit_names_;
+  std::string file_first_unavailable_;   // ADR 0363: why `--file-first auto` built without it ("" = it did not)
   std::string file_first_json_;   // SEG-100: the last emission's file_first object (status.json), or empty
   std::string aot_policy_json_;   // SEG-097-T003: the last emission's machine-readable aot_policy object (status.json)
   std::vector<fs::path> unit_sources_, unit_objects_, runtime_objects_;
@@ -1393,7 +1409,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     else if (key == "--optimize" && (value == "0" || value == "1" || value == "2")) o.optimize = value;
     else if (key == "--aot-policy" && (value == "compatibility" || value == "optimized")) o.aot_policy = value;
     else if (key == "--aot-model" && value == "gen2" && !o.aot_model_given) o.aot_model_given = true;
-    else if (key == "--file-first" && (value == "all" || value == "structural")) o.file_first = value;   // SEG-100 (ADR 0221)
+    else if (key == "--file-first" && (value == "all" || value == "structural" || value == "auto")) o.file_first = value;   // SEG-100 (ADR 0221), `auto` ADR 0363
     else if (key == "--emit-arg") o.emit_args.push_back(value);   // tests only
     else if (key == "--boot-fixture-profiles" && (value == "0" || value == "1")) o.boot_fixtures = value == "1";
     else if (key == "--static-boot" && (value == "0" || value == "1")) o.static_boot = value == "1";

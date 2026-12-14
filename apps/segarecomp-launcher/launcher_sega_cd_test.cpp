@@ -576,6 +576,46 @@ void test_catalog(const fs::path &base, const fs::path &fake) {
   }
 }
 
+// ADR 0363: an explicit Compatibility choice persists, and a mod that edits the disc is bound to the user's disc plus the build's overlay; an earlier release's patched-copy record keeps working.
+void test_default_mode_and_overlay_records(const fs::path &base, const fs::path &fake) {
+  Fixture f(base, fake, "overlayfx");
+  scd::ImportResult imp;
+  const scd::EntryRecord rec = imported(f, &imp);
+  const fs::path lib = base / "overlaylib", file = lib / "library.json";
+  const std::string mod_id(64, 'b'), identity(64, 'd');
+  Catalog c(file);
+  c.load();
+  LibraryEntry *e = c.import_sega_cd(rec, imp.title, 1800000000).entry;
+  expect(e != nullptr, "the game is added");
+  if (e == nullptr) return;
+  e->sega_cd.disc_identity = identity;
+  InstalledPatch p;
+  p.identity = mod_id; p.id = "fixture"; p.name = "Fixture"; p.version = "1.0.0"; p.author = "tests"; p.schema3 = true; p.target_sha256 = p.effective_sha256 = identity;
+  p.mod_trust = "data"; p.edits_disc = true;
+  e->patches.push_back(p);
+  scd::select_build_mode(e->sega_cd, "compatibility");
+  const fs::path overlay = scd_variant_dir(lib, *e, mod_id) / "build" / "disc-overlay.bin";
+  scd::EntryRecord built = e->scd_record(mod_id);
+  built.program = rec.program; built.disc_files = rec.disc_files; built.disc_verified = true;
+  built.overlay_path = u8(overlay); built.overlay_sha256 = std::string(64, '7');
+  e->store_scd_record(mod_id, built);
+  expect(c.save() && slurp(file).find("\"compatibility_chosen\": true") != std::string::npos && slurp(file).find("\"overlay_sha256\"") != std::string::npos, "the choice and the overlay are stored");
+  Catalog d(file);
+  d.load();
+  LibraryEntry *r = d.find("sega-cd", e->sha256);
+  expect(r != nullptr && r->patches.size() == 1, "reload");
+  if (r == nullptr || r->patches.size() != 1) return;
+  const scd::EntryRecord back = r->scd_record(mod_id);
+  expect(std::string(scd::selected_build_mode(r->sega_cd)) == "compatibility" && std::string(scd::selected_build_mode(back)) == "compatibility", "the explicit Compatibility choice is respected after a reload");
+  expect(back.overlay_path == u8(overlay) && back.overlay_sha256 == built.overlay_sha256 && back.cue_path == rec.cue_path && r->patches[0].sega_cd.cue_path.empty(),
+         "a mod that edits the disc reads the user's own disc, with its overlay; no disc copy is recorded");
+  spit(lib / "patches" / (mod_id + ".segapatch"), "x");
+  expect(scd_variant_status(*r, mod_id, lib).refusal == scd::Refusal::program_file_missing, "without its overlay the mod must be prepared again");
+  spit(overlay, "not the recorded overlay");
+  const scd::Plan plan = scd::prepare_launch(back, false);
+  expect(plan.status.state != scd::State::ready && plan.overlay.empty(), "another overlay is never passed to the program");
+}
+
 // SEG-097-T003 (ADR 0208): the EXPERIMENTAL Sega CD policy at the launcher - an explicit choice that is off by default, passed to the product as its own
 // option, read back from the product's own report, and persisted without touching any record that never chose it.
 // SEG-148-T016 (ADR 0359): the records of a game's mods and the gate every launch passes. The packages here are only names: verification of real ones is launcher_sega_cd_mods_gui_test.
@@ -722,6 +762,7 @@ void test_build_job(const fs::path &base, const fs::path &fake_scd, const fs::pa
   ScdBuildRequest modded = vanilla;
   modded.package = file;
   modded.package_identity = package.identity;
+  modded.mode = ScdBuildMode::compatibility;   // the statuses below report no file-first inventory
   SDL_setenv_unsafe("FAKE_SCD_STATUS", u8(status).c_str(), 1);
   const auto reports = [&](const std::string &text) { spit(status, text); return run(modded); };
   for (const std::string &wrong : {std::string("{\"status\":\"ok\"}"), "{\"status\":\"ok\",\"mod\":{\"package_identity\":\"" + std::string(64, 'e') + "\"}}",
@@ -732,6 +773,18 @@ void test_build_job(const fs::path &base, const fs::path &fake_scd, const fs::pa
   const auto named = reports("{\n  \"rounds\" : 1,\n  \"mod\" : { \"runtime\" : \"luau-source\", \"package_identity\" : \"" + package.identity + "\" },\n  \"status\" : \"ok\"\n}\n");
   expect(named.first == BuildOutcome::succeeded && fs::exists(program) && !fs::exists(out / "previous.marker") && !fs::exists(game / "build.old"),
          "build job: a successful replacement takes the previous build's place (" + named.second + ")");
+  {   // ADR 0363: the default File-first of a disc that cannot be listed publishes the Compatibility program and says so; an explicit File-first never does
+    spit(status, "{\"status\":\"ok\",\"file_first\":null,\"file_first_unavailable\":\"iso9660\",\"mod\":{\"package_identity\":\"" + package.identity + "\"}}");
+    ScdBuildRequest defaulted = modded;
+    defaulted.mode = ScdBuildMode::file_first;
+    ScdBuildJob job(defaulted, layout);
+    for (int waited = 0; !job.finished() && waited < 60000; waited += 10) SDL_Delay(10);
+    expect(job.outcome() == BuildOutcome::succeeded && job.file_first_unavailable() && job.built_mode() == "compatibility" && job.summary().find("built as Compatibility") != std::string::npos,
+           "build job: an unchosen File-first that cannot be used publishes Compatibility and says so (" + job.message() + ")");
+    defaulted.default_mode = false;
+    expect(run(defaulted).first == BuildOutcome::failed, "build job: a chosen File-first is never published as Compatibility");
+    spit(out / "previous.marker", "previous");
+  }
   const auto before = builds();
   modded.package_identity = std::string(64, 'e');
   expect(run(modded).first == BuildOutcome::failed, "build job: a stored package that is not the approved one is not built");
@@ -755,7 +808,8 @@ void test_experimental_policy(const fs::path &base, const fs::path &fake) {
     expect(!overlap && std::find(ff.begin(), ff.end(), "--aot-policy") == ff.end() && std::find(op.begin(), op.end(), "--file-first") == op.end(),
            "file-first and Optimized are one choice: no request carries both option families (the product CLI refuses the pair)");
   }
-  expect(ScdBuildRequest{}.mode == ScdBuildMode::compatibility, "policy: a build request is Compatibility unless another mode is chosen");
+  expect(ScdBuildRequest{}.mode == ScdBuildMode::file_first && ScdBuildRequest{}.default_mode, "default: a build request is File-first unless another mode is chosen (ADR 0363)");
+  expect((scd_build_policy_arguments(ScdBuildMode::file_first, true) == std::vector<std::string>{"--file-first", "auto"}), "default: an unchosen File-first asks the product to fall back where the disc cannot be listed");
   const std::string selective =
       "{\"status\":\"ok\",\"aot_policy\":{\"requested\":\"optimized\",\"experimental\":true,\"effective\":\"selective\",\"fallback\":false,\"reason\":\"none\",\"failed_image\":\"\","
       "\"k_sha256\":\"ab\",\"broad_entries\":10439,\"admitted_entries\":9280,\"m3_images\":1,\"m3_broad_entries\":1865,\"m3_admitted_entries\":706,\"images\":[{\"name\":\"bios\",\"broad_entries\":1}]},\"frontier\":null}";
@@ -794,8 +848,19 @@ void test_experimental_policy(const fs::path &base, const fs::path &fake) {
   expect(scd_effective_build_mode(selective) == "optimized" && scd_effective_build_mode(fallback) == "compatibility" && scd_effective_build_mode("{\"status\":\"ok\"}") == "compatibility" &&
              !read_scd_file_first_report("{\"status\":\"ok\",\"file_first\":null}").present && !read_scd_file_first_report("{\"file_first\":{\"files\":1").present,
          "file-first: null, absent or malformed file_first claims nothing; Optimized and fallback read as before");
-  expect(std::string(scd_build_mode_code(ScdBuildMode::file_first)) == "file_first" && std::string(scd::selected_build_mode(scd::EntryRecord{})) == "compatibility",
-         "file-first: stable mode codes; a record is Compatibility unless it chose otherwise");
+  expect(std::string(scd_build_mode_code(ScdBuildMode::file_first)) == "file_first" && std::string(scd::selected_build_mode(scd::EntryRecord{})) == "file_first" && scd::build_mode_is_default(scd::EntryRecord{}),
+         "default: a record without a choice selects File-first");
+  {
+    scd::EntryRecord r;
+    r.program_built_mode = "compatibility";   // a program of an earlier release: nothing says it is what the default builds
+    expect(!scd::build_matches_selection(r), "default: an earlier Compatibility program is not what the default builds");
+    r.program_file_first_inventory = "unavailable";
+    expect(scd::build_matches_selection(r), "default: a Compatibility build of a disc that cannot be listed is what the default builds");
+    scd::select_build_mode(r, "file_first");
+    expect(!scd::build_matches_selection(r), "an explicit File-first is not satisfied by it");
+    scd::select_build_mode(r, "compatibility");
+    expect(scd::build_matches_selection(r) && !scd::build_mode_is_default(r), "an explicit Compatibility is");
+  }
   {
     scd::EntryRecord r;
     scd::select_build_mode(r, "file_first");
@@ -803,7 +868,7 @@ void test_experimental_policy(const fs::path &base, const fs::path &fake) {
     scd::select_build_mode(r, "optimized");
     expect(!r.file_first && r.experimental_m3, "file-first: selecting Optimized clears file-first (never both)");
     scd::select_build_mode(r, "compatibility");
-    expect(!r.file_first && !r.experimental_m3, "file-first: selecting Compatibility clears both");
+    expect(!r.file_first && !r.experimental_m3 && r.compatibility_chosen && std::string(scd::selected_build_mode(r)) == "compatibility", "default: an explicit Compatibility is recorded and kept");
   }
   // persistence: written only when chosen, kept when the game is added again, byte-identical records otherwise
   Fixture f(base, fake, "policyfx");
@@ -815,7 +880,7 @@ void test_experimental_policy(const fs::path &base, const fs::path &fake) {
     Catalog c(file);
     c.load();
     auto added = c.import_sega_cd(rec, "Game", 1800000000);
-    expect(added.entry != nullptr && !added.entry->sega_cd.experimental_m3 && !added.entry->sega_cd.program_experimental, "policy: a new game is Compatibility");
+    expect(added.entry != nullptr && scd::build_mode_is_default(added.entry->sega_cd) && !added.entry->sega_cd.program_experimental, "policy: a new game has no chosen mode (File-first)");
     expect(c.save() && slurp(file).find("experimental") == std::string::npos, "policy: a record that never chose the option is written without the members");
     expect(slurp(file).find("file_first") == std::string::npos && slurp(file).find("program_built_mode") == std::string::npos, "file-first: a record that never chose it is byte-compatible (no new members)");
     added.entry->sega_cd.experimental_m3 = true;
@@ -1004,6 +1069,7 @@ int main(int argc, char **argv) {
   test_backup_persistence(base, fake);
   test_catalog(base, fake);
   test_mod_variants(base, fake);
+  test_default_mode_and_overlay_records(base, fake);
   test_build_status();
   test_build_job(base, fake, fs::absolute(argv[2]));
   test_experimental_policy(base, fake);

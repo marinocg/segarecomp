@@ -628,7 +628,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
   }
   {
     ImGui::SetCursorScreenPos(ImVec2(cx, y));
-    if (scd_game) {   // SEG-097-T003 / SEG-103-T007: Compatibility stays the default; File-first is the recommended broader choice; Optimized is EXPERIMENTAL
+    if (scd_game) {   // SEG-097-T003 / SEG-103-T007: File-first is the default (ADR 0363); Compatibility and the EXPERIMENTAL Optimized are explicit choices
       const std::string selected_code = scd::selected_build_mode(entry.sega_cd);
       int sel = selected_code == "file_first" ? 1 : selected_code == "optimized" ? 2 : 0;
       const bool narrow = inner < ctx_.u(560.0F);   // short labels so no tile title or recommendation is cut off at the narrowest widths
@@ -636,8 +636,8 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
       ImGui::BeginDisabled(busy_now);
       if (option_tiles(ctx_, "scd_policy",
                        narrow ? std::vector<std::string>{"Compatibility", "File-first", "Optimized (exp.)"} : std::vector<std::string>{"Compatibility", "File-first (structural)", "Optimized (experimental)"},
-                       narrow ? std::vector<std::string>{"Run-reached code only.", "Recommended. Adds disc files.", "Model-picked; may omit code."}
-                              : std::vector<std::string>{"Compiles what the build's run reaches. May miss later play.", "Recommended. Also precompiles eligible disc files.", "A model picks the code; may omit code the game needs."},
+                       narrow ? std::vector<std::string>{"Run-reached code only.", "Default. Adds disc files.", "Model-picked; may omit code."}
+                              : std::vector<std::string>{"Compiles what the build's run reaches. May miss later play.", "The default. Also precompiles eligible disc files.", "A model picks the code; may omit code the game needs."},
                        &sel, inner, tile_h, {true, true, true})) {
         scd::select_build_mode(entry.sega_cd, sel == 1 ? "file_first" : sel == 2 ? "optimized" : "compatibility");
         trace(std::string("scd=policy_selected mode=") + scd::selected_build_mode(entry.sega_cd) + (sel == 2 ? " policy=experimental_optimized" : " policy=other"));
@@ -668,7 +668,12 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
     }
     }
   }
-  // what the executable actually is, versus what is selected
+  // what the executable actually is, versus what is selected (the choice is the game's, the program the selected variant's)
+  scd::EntryRecord scd_choice = scd_selected;
+  scd_choice.experimental_m3 = entry.sega_cd.experimental_m3;
+  scd_choice.file_first = entry.sega_cd.file_first;
+  scd_choice.compatibility_chosen = entry.sega_cd.compatibility_chosen;
+  const bool selection_built = scd_game && scd::build_matches_selection(scd_choice);
   {
     const std::string selected = selected_mode_label(entry);
     const std::string other = selected == "Optimized" ? "Compatibility" : "Optimized";
@@ -684,6 +689,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
         text = scd_sel_code == "compatibility" ? "Program ready. How it was built is not recorded (it was imported or built by an earlier release)."
                                                : "Program ready. How it was built is not recorded: Prepare to apply " + selected + ".";
       else if (info.scd.state == scd::State::ready && scd_built_code == scd_sel_code) { text = "Program built with " + selected + ": matches this selection, ready to play."; color = col::ok; icon = "check"; }
+      else if (info.scd.state == scd::State::ready && selection_built) { text = "Program built with Compatibility, because this disc has no file system File-first can list. Ready to play."; color = col::ok; icon = "check"; }
       else if (info.scd.state == scd::State::ready) { text = "The program was built with " + scd_mode_name(scd_built_code) + ". " + selected + " is selected: Prepare again to apply it. Changing the selection does not change the current program."; color = col::warn; icon = "warning"; }
       else if (info.scd.state == scd::State::no_program) text = layout_.scd_build_problem.empty() ? "Not prepared yet. Prepare creates the " + selected + " program, or import a verified prebuilt one under Advanced build options." : scd::message(scd::Refusal::unsupported_build);
       else { text = scd_hint(info); color = col::warn; icon = "warning"; }
@@ -717,7 +723,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
       y += paragraph(ctx_, ctx_.regular, ctx_.u(size), color, ctl_w, text) + ctx_.u(4.0F);
     };
     if (selected_code == "optimized")
-      note(col::warn, "Experimental: the program built this way can stop at an uncompiled entry, and the model has no proven complete coverage on Sega CD games. It applies at the next Build; Compatibility stays the safe choice.");
+      note(col::warn, "Experimental: the program built this way can stop at an uncompiled entry, and the model has no proven complete coverage on Sega CD games. It applies at the next Build.");
     else if (selected_code == "file_first")
       note(col::text2, "File-first compiles the structurally supported instructions of eligible disc files before the game runs; the game's own loads are still verified byte for byte before any of that code runs. "
                        "Files that are oversize, duplicated or without code structure are not covered, and transformed or generated code is never guessed. It applies at the next Build.");
@@ -740,11 +746,15 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
       else if (built == "optimized") {
         note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): the experimental build omitted code the game needed. A full Compatibility rebuild starts the game again from reset.", 12.0F);
         rebuild("scd_rebuild_compat", "Rebuild with Compatibility", "compatibility", "scd=compat_rebuild_after_uncompiled_entry");
+      } else if (scd_selected.program_file_first_inventory == "unavailable") {
+        note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): this disc has no file system File-first can list, so a rebuild will not change it.", 12.0F);
       } else {
         note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): the build only compiled the code its own run reached. Rebuilding with File-first (structural) can precompile eligible disc files; it does not fix transformed or unavailable code.", 12.0F);
         rebuild("scd_rebuild_file_first", "Rebuild with File-first", "file_first", "scd=file_first_rebuild_after_uncompiled_entry");
       }
     }
+    if (const InstalledPatch *mod = entry.find_patch(entry.selected_variant); mod != nullptr && mod->edits_disc && has_program && scd_selected.overlay_path.empty())
+      note(col::text2, "This build was prepared by an earlier release and keeps a full patched copy of the disc. It still plays; Prepare again keeps only the changed data.");
     if (const auto last = scd_build_notes_.find(entry.id()); last != scd_build_notes_.end()) note(col::text, "Last build: " + last->second, 12.0F);
     y += ctx_.u(4.0F);
   }
@@ -863,11 +873,10 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
   note_layout("config", a, ImVec2(a.x + w, a.y + h));
   dl->AddRectFilled(ImVec2(a.x + ctx_.u(1.0F), a.y + ctx_.u(2.0F)), ImVec2(a.x + ctx_.u(4.0F), a.y + h - ctx_.u(2.0F)), col::btn_top, ctx_.u(2.0F));
   {
-    // A Sega CD program is "up to date" only when it was built with the selected mode (an imported program of unknown mode matches Compatibility only).
-    const std::string scd_built = scd_selected.program_built_mode, scd_sel = scd_game ? std::string(scd::selected_build_mode(entry.sega_cd)) : std::string();
-    const bool ready = info.status == GameStatus::ready && (!scd_game || (scd_built.empty() ? scd_sel == "compatibility" : scd_built == scd_sel));
+    // A Sega CD program is "up to date" only when it is what the selection builds (an imported program of unknown mode matches an explicit Compatibility only).
+    const bool ready = info.status == GameStatus::ready && (!scd_game || (scd_choice.program_built_mode.empty() ? scd_choice.compatibility_chosen : selection_built));
     const std::string sel = selected_mode_label(entry);
-    state_dot_text(ctx_, dl, ImVec2(a.x + w - pad, a.y + ctx_.u(13.0F)), ready ? sel + " - up to date" : (info.older.playable ? sel + " - prepare again recommended" : sel + " - not prepared"), ready ? col::ok : col::warn, w * 0.5F);
+    state_dot_text(ctx_, dl, ImVec2(a.x + w - pad, a.y + ctx_.u(13.0F)), ready ? sel + " - up to date" : (info.older.playable ? sel + " - prepare again recommended" : info.status == GameStatus::ready ? sel + " - prepare again to apply" : sel + " - not prepared"), ready ? col::ok : col::warn, w * 0.5F);
   }
   dl->ChannelsMerge();
   if (changed) { save_catalog(); request_status_refresh(); }

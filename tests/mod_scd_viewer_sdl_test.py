@@ -21,6 +21,8 @@ import tempfile
 SEGARECOMP, CC, ROOT = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
 sys.path.insert(0, str(ROOT / "tools"))
 import sega_cd_bios_build as build_driver  # noqa: E402  (find_sdl3: the one SDL3 discovery rule)
+sys.path.insert(0, str(ROOT / "tests"))
+import sega_cd_overlay as overlay  # noqa: E402
 
 EXAMPLE = ROOT / "platforms/sega-cd/sdk/examples/gameplay"
 BUDGET = "400000000"
@@ -125,7 +127,7 @@ def presentation(found, tmp):
     total = width + 2 * side
     shots = tmp / "wide-shots"
     shots.mkdir()
-    r = subprocess.run([str(out / "modded/program"), "--disc-dir", str(out / "disc"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET, "--mod-frames", "40", "--mod-margin", str(side),
+    r = subprocess.run([str(out / "modded/program"), *overlay.disc_args(out, fx / "disc" / "disc.cue"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET, "--mod-frames", "40", "--mod-margin", str(side),
                         "--mod-present-dir", str(shots)], capture_output=True, text=True, timeout=300)
     records = [json.loads(line) for line in (shots / "present.jsonl").read_text().splitlines()]
     last = records[-1]
@@ -146,7 +148,7 @@ def presentation(found, tmp):
         script.write_text(keys((60, "quit")))
         env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", SEGARECOMP_VIEWER_UNTHROTTLED="1", SEGARECOMP_VIEWER_NO_STOP_SCREEN="1", SEGARECOMP_VIEWER_SETTINGS=str(cfg),
                    SEGARECOMP_VIEWER_KEY_SCRIPT=str(script), SEGARECOMP_VIEWER_CAPTURE_DIR=str(cap), SEGARECOMP_VIEWER_CAPTURE_FRAMES="40")
-        v = subprocess.run([str(out / "modded/program-viewer"), "--disc-dir", str(out / "disc"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET],
+        v = subprocess.run([str(out / "modded/program-viewer"), *overlay.disc_args(out, fx / "disc" / "disc.cue"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET],
                            capture_output=True, text=True, timeout=300, env=env)   # bounded: instruction budget, scripted quit and timeout
         shot = cap / "frame-40.bmp"
         check(v.returncode == 0 and shot.is_file(), f"{tag}: the viewer captured a frame: rc={v.returncode} {v.stderr[-600:]}")
@@ -175,7 +177,7 @@ def presentation(found, tmp):
     # Original: the picture alone, the HUD inside it where the provider put it, the game's sprite still replaced: what `--mod-margin 0` records
     zero = tmp / "wide-shots-original"
     zero.mkdir()
-    subprocess.run([str(out / "modded/program"), "--disc-dir", str(out / "disc"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET, "--mod-frames", "40", "--mod-margin", "0",
+    subprocess.run([str(out / "modded/program"), *overlay.disc_args(out, fx / "disc" / "disc.cue"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET, "--mod-frames", "40", "--mod-margin", "0",
                     "--mod-present-dir", str(zero)], capture_output=True, text=True, timeout=300)
     last = json.loads((zero / "present.jsonl").read_text().splitlines()[-1])
     side, total = last["side"], width + 2 * last["side"]
@@ -234,7 +236,7 @@ def main():
             if save is not None:
                 env["SEGARECOMP_SAVE_DIR"] = str(save)
             env.update(env_extra or {})
-            r = subprocess.run([str(build / "modded/program-viewer"), "--disc-dir", str(build / "disc"), "--bios", str(bios), "--instruction-budget", BUDGET, "--mod-ram", "0xc100:10"],
+            r = subprocess.run([str(build / "modded/program-viewer"), *overlay.disc_args(build, cue), "--bios", str(bios), "--instruction-budget", BUDGET, "--mod-ram", "0xc100:10"],
                                capture_output=True, text=True, timeout=300, env=env)   # bounded: instruction budget, scripted quit and timeout
             lines = {}
             for line in r.stderr.splitlines():

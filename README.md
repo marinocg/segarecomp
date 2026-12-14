@@ -150,7 +150,7 @@ Check the downloaded archive against `SHA256SUMS.txt`.
 - **Master System:** **Optimized** is also the default when the launcher's
   bundled product offers it (otherwise the game builds as Compatibility). This
   mode is still experimental. For headless builds, use `--aot-policy optimized`.
-- **Sega CD:** **Compatibility** is the long-established default; **File-first (structural)** compiles more of the disc ahead of time and helps when a title stops at an uncompiled entry after a menu choice.
+- **Sega CD:** **File-first (structural)** is the default: it compiles more of the disc ahead of time than **Compatibility**, which stays selectable. A disc whose files cannot be listed is built as Compatibility and says so.
 
 **Compatibility** is an explicit choice under **Build mode** and remains the
 conservative fallback if an optimized build fails or a game behaves incorrectly.

@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mod_test_support import Cli, sha, write, GAME, PROGRAM  # noqa: E402
+import sega_cd_overlay as overlay  # noqa: E402
 
 cli = Cli(sys.argv[1])
 EXE, SDK, CC, ROOT = cli.exe, Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve()
@@ -195,11 +196,10 @@ class SegaCd(Platform):
 
     def run(self, out, tag="a", extra=(), modded=True):
         program = out / "modded" / PROGRAM if modded else self.vanilla / PROGRAM
-        disc = out / "disc" if modded else self.cue.parent
         pcm, report = tmp / f"scd-{tag}.pcm", tmp / f"scd-{tag}.json"
         for f in (pcm, report):
             f.unlink(missing_ok=True)
-        args = [str(program), "--disc-dir", str(disc), "--bios", str(self.bios), "--instruction-budget", "20000000", "--report", str(report), "--audio-pcm", str(pcm), *map(str, extra)]
+        args = [str(program), *overlay.disc_args(out, self.cue, modded), "--bios", str(self.bios), "--instruction-budget", "20000000", "--report", str(report), "--audio-pcm", str(pcm), *map(str, extra)]
         if modded:
             args += ["--mod-frames", str(self.FRAMES), "--mod-pad", self.PAD, "--mod-ram", "0xc110:3"]
         p = subprocess.run(args, capture_output=True, text=True, timeout=300)   # bounded: instruction budget, frames and timeout

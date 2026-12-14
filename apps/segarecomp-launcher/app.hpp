@@ -661,7 +661,7 @@ private:
   void scd_browse(const std::string &purpose, const std::string &id);
   bool scd_import_blocked(const std::string &id);
   void scd_dialog_result(const std::string &purpose, const std::string &id, const std::vector<std::string> &paths);
-  void scd_start_import(const std::string &target_id, const std::filesystem::path &bios, const std::filesystem::path &cue, const std::filesystem::path &program, const std::string &variant);
+  void scd_start_import(const std::string &target_id, const std::filesystem::path &bios, const std::filesystem::path &overlay, const std::filesystem::path &program, const std::string &variant, const std::string &overlay_sha = {});
   void scd_poll();
   // mode: 0 live (records when "Record this session" is on), 1 replay <path> in the viewer, 2 replay <path> without a window (fast)
   void scd_play(const std::string &id, int mode = 0, const std::filesystem::path &script = {});
