@@ -1,4 +1,4 @@
-# ADR 0360: Master System mods in the launcher, and the package geometry in the Master System player
+# ADR 0364: Master System mods in the launcher, and the package geometry in the Master System player
 
 - Status: Accepted (SEG-147-T016). Extends the launcher's one mod workflow (ADR 0266, 0332, 0352, 0359) to Master System schema 3 packages (ADR 0325, 0356, 0357). No new package, identity, catalog or library format.
 

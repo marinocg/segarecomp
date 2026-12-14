@@ -333,7 +333,7 @@ only on an explicit request (see *Covers and metadata provider*). **SDL_GPU is n
 ## Patches and variants (SEG-122, ADR 0266)
 
 A Genesis game's page has a **Mods** tab (the Patches / Variants flow, per game; the buttons read *Install mod...*, *Use this mod*, *Use original game*, *Prepare selected mod*, *Play modded game*, *Remove*). A patch is an optional, verified `.segapatch` package (format: `docs/product/patch-packages.md`) that adds a
-second, separately built version of the same library game. The game stays one library entry. A Master System game's page has the same tab for schema 3 packages (ADR 0360): a package that names a mapper is installed only on a game declared with that mapper, and a package's `[geometry]` range is compiled into the played program, so outside it only the native picture is shown.
+second, separately built version of the same library game. The game stays one library entry. A Master System game's page has the same tab for schema 3 packages (ADR 0364): a package that names a mapper is installed only on a game declared with that mapper, and a package's `[geometry]` range is compiled into the played program, so outside it only the native picture is shown.
 
 * **Install patch...** opens the file chooser (native dialog, or the built-in picker). The package is verified completely against the game's exact original image before
   anything is installed (ZIP structure, manifest, payload digest, source SHA-256, the delta, the patched image's SHA-256); the sheet shows the name, version, compatibility and
