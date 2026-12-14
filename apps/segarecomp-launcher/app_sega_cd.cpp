@@ -34,6 +34,11 @@ bool inputs_unusable(scd::Refusal refusal) {
   }
 }
 
+// SEG-148-T016: the refusals about the installed package of the selected mod.
+bool mod_unusable(scd::Refusal refusal) {
+  return refusal == scd::Refusal::mod_package_missing || refusal == scd::Refusal::mod_package_changed || refusal == scd::Refusal::mod_not_approved;
+}
+
 // Test hook (like SEGARECOMP_SCD_BUILD_ARGS): hold a check's worker for N ms, polling the cancel flag, so a cancel can be exercised deterministically on a tiny synthetic disc.
 void hold_for_test(const std::atomic<bool> &cancel) {
   int hold_ms = 0;
@@ -50,15 +55,17 @@ std::string App::scd_label(const StatusInfo &info) { return scd::state_label(inf
 std::string App::scd_hint(const StatusInfo &info) const {
   switch (info.scd.state) {
     case scd::State::ready:
-      return "Verified: the BIOS, the disc files and the program match each other (the program is bound to exactly these two files).";
+      return info.variant.empty() ? "Verified: the BIOS, the disc files and the program match each other (the program is bound to exactly these two files)."
+                                  : "Verified: the modded program, the BIOS and the disc it runs from match each other. It is this mod's own program; the original game has another one.";
     case scd::State::no_program:
+      if (!info.variant.empty() && layout_.scd_build_problem.empty()) return "The selected mod has not been prepared yet. Prepare builds its own version on this computer; the original game is never played in its place.";
       return layout_.scd_build_problem.empty() ? std::string("No program yet. Choose Build: Segarecomp compiles one from your BIOS and disc on this computer. You can also import a verified prebuilt program.")
                                                : scd::message(scd::Refusal::unsupported_build);
     default: return scd::message(info.scd.refusal, info.scd.detail);
   }
 }
 
-fs::path App::scd_dir(const LibraryEntry &entry) const { return library_dir_ / "sega-cd" / entry.sha256.substr(0, 16); }
+fs::path App::scd_dir(const LibraryEntry &entry) const { return scd_variant_dir(library_dir_, entry, entry.selected_variant); }   // SEG-148-T016: the selected variant's own folder
 
 std::vector<fs::path> App::scd_recordings(const LibraryEntry &entry) const {
   std::vector<fs::path> out;
@@ -90,12 +97,21 @@ std::vector<fs::path> App::session_recordings(const LibraryEntry &entry) const {
 
 // ---------------------------------------------------------------- jobs
 
-void App::scd_start_import(const std::string &target_id, const fs::path &bios, const fs::path &cue, const fs::path &program) {
-  (void)bios;
-  (void)cue;   // a NEW game is added through the Add game review (commit_review); this is only the attach / re-verify of an existing entry
+void App::scd_start_import(const std::string &target_id, const fs::path &bios, const fs::path &cue, const fs::path &program, const std::string &variant) {
+  (void)bios;   // a NEW game is added through the Add game review (commit_review); this is only the attach / re-verify of an existing entry
   if (scd_import_job_.valid()) { toast("A Sega CD check is already running.", true); return; }
   const LibraryEntry *existing = target_id.empty() ? nullptr : catalog_.find_id(target_id);
   if (existing == nullptr) return;
+  scd::EntryRecord record = existing->scd_record(variant);
+  if (!cue.empty()) {   // SEG-148-T016: a just-built mod that edits the disc is bound to the patched copy it was built from, never to the user's disc
+    const scd::Digest sheet = scd::hash_file(cue, scd::max_cue_bytes);
+    record.cue_path = u8s(cue);
+    record.cue_size = sheet.size;
+    record.cue_sha256 = sheet.sha256;
+    record.disc_files.clear();
+    record.disc_verified = false;
+  }
+  scd_import_variant_ = variant;
   scd_done_ = 0;
   scd_cancel_ = false;
   scd_import_target_ = target_id;
@@ -103,11 +119,10 @@ void App::scd_start_import(const std::string &target_id, const fs::path &bios, c
   std::uint64_t total = 0;
   std::error_code ec;
   const auto size_of = [&](const fs::path &p) { return p.empty() ? std::uint64_t{0} : static_cast<std::uint64_t>(fs::is_regular_file(p, ec) ? fs::file_size(p, ec) : 0); };
-  total = size_of(from_u8(existing->sega_cd.bios_path)) + size_of(from_u8(existing->sega_cd.cue_path)) + size_of(program.empty() ? from_u8(existing->sega_cd.program.path) : program);
-  for (const auto &f : existing->sega_cd.disc_files) total += f.size;
+  total = size_of(from_u8(record.bios_path)) + size_of(from_u8(record.cue_path)) + size_of(program.empty() ? from_u8(record.program.path) : program);
+  for (const auto &f : record.disc_files) total += f.size;
   scd_total_ = total;
   // Re-verify (no program given) or attach a program: both measure everything against the entry's recorded BIOS and CUE.
-  scd::EntryRecord record = existing->sega_cd;
   const fs::path chosen = program.empty() ? from_u8(record.program.path) : program;
   scd_import_job_ = std::async(std::launch::async, [record, chosen, this] {
     hold_for_test(scd_cancel_);
@@ -135,10 +150,18 @@ void App::scd_start_build(const std::string &id) {
     trace("build=refused reason=unsupported_build platform=sega-cd");
     return;
   }
-  if (scd_build_ || game_ || scd_import_job_.valid() || scd_launch_job_.valid()) { toast("Wait for the running game, build or check to finish.", true); return; }
+  if (scd_build_ || game_ || scd_import_job_.valid() || scd_launch_job_.valid() || (scd_mod_job_.valid() && scd_mod_target_ == id)) { toast("Wait for the running game, build or check to finish.", true); return; }
   scd_build_key_ = "scd-" + entry->sha256.substr(0, 16);
   if (!busy_.try_begin_build(scd_build_key_)) { scd_build_key_.clear(); toast("Cleanup is running; try again in a moment.", true); return; }
-  const scd::Status quick = scd::quick_status(entry->sega_cd);
+  const std::string variant = entry->selected_variant;
+  const scd::Status quick = scd_variant_status(*entry, variant, library_dir_);
+  if (mod_unusable(quick.refusal)) {   // SEG-148-T016: the selected mod itself: nothing is built, and nothing else is built in its place
+    busy_.end_build(scd_build_key_);
+    scd_build_key_.clear();
+    show_message("The selected mod cannot be prepared", {scd::message(quick.refusal, quick.detail)});
+    trace(std::string("build=refused reason=") + scd::code(quick.refusal) + " platform=sega-cd");
+    return;
+  }
   if (inputs_unusable(quick.refusal)) {
     busy_.end_build(scd_build_key_);
     scd_build_key_.clear();
@@ -151,7 +174,12 @@ void App::scd_start_build(const std::string &id) {
   ScdBuildRequest request;
   request.bios = from_u8(entry->sega_cd.bios_path);
   request.cue = from_u8(entry->sega_cd.cue_path);
-  request.out_dir = scd_dir(*entry) / "build";
+  request.out_dir = scd_variant_dir(library_dir_, *entry, variant) / "build";
+  if (const InstalledPatch *mod = entry->find_patch(variant); mod != nullptr) {
+    request.package = library_dir_ / "patches" / (variant + ".segapatch");
+    request.package_identity = variant;
+    request.edits_disc = mod->edits_disc;
+  }
   {   // SEG-103-T007: the stored selection, exactly; Compatibility unless the user chose file-first or the experimental Optimized for this game
     const std::string mode = scd::selected_build_mode(entry->sega_cd);
     request.mode = mode == "file_first" ? ScdBuildMode::file_first : mode == "optimized" ? ScdBuildMode::optimized : ScdBuildMode::compatibility;
@@ -159,11 +187,12 @@ void App::scd_start_build(const std::string &id) {
   const ScdBuildMode request_mode = request.mode;
   scd_build_ = std::make_unique<ScdBuildJob>(std::move(request), layout_);
   scd_build_id_ = id;
+  scd_build_variant_ = variant;
   failures_.erase(id);
   diagnostics_.erase(id);
   scd_build_notes_.erase(id);
   scd_built_.erase(id);   // a leftover result of an earlier build whose import was refused must never label another program
-  trace(std::string("build=started platform=sega-cd mode=") + scd_build_mode_code(request_mode));
+  trace(std::string("build=started platform=sega-cd mode=") + scd_build_mode_code(request_mode) + (variant.empty() ? "" : " variant=modded"));
 }
 
 void App::scd_finish_build() {
@@ -173,11 +202,12 @@ void App::scd_finish_build() {
   const bool built_experimental = scd_build_->built_experimental();
   const std::string built_mode = scd_build_->built_mode();
   const ScdFileFirstReport inventory = scd_build_->file_first_report();
-  const fs::path program = scd_build_->program(), out_dir = scd_build_->out_dir();
-  const std::string id = scd_build_id_;
+  const fs::path program = scd_build_->program(), patched_cue = scd_build_->patched_cue(), failed_log = scd_build_->log_file(true);
+  const std::string id = scd_build_id_, variant = scd_build_variant_;
   busy_.end_build(scd_build_key_);
   scd_build_.reset();
   scd_build_id_.clear();
+  scd_build_variant_.clear();
   scd_build_key_.clear();
   if (outcome == BuildOutcome::cancelled) {
     last_build_outcome_ = "cancelled";
@@ -190,7 +220,7 @@ void App::scd_finish_build() {
   if (outcome != BuildOutcome::succeeded) {
     last_build_outcome_ = "failed";
     failures_[id] = message;
-    diagnostics_[id] = read_tail(fs::path(out_dir.parent_path() / (out_dir.filename().string() + ".failed")) / "build.log", 24000);
+    diagnostics_[id] = read_tail(failed_log, 24000);
     trace("build=failed platform=sega-cd message=" + message);
     toast("Build failed: " + message, true);
     request_status_refresh();
@@ -203,15 +233,18 @@ void App::scd_finish_build() {
   trace(std::string("build=ok platform=sega-cd policy=") + (built_experimental ? "experimental_optimized" : "compatibility") + " mode=" + built_mode +
         (built_mode == "file_first" ? std::string(" file_first_inventory=") + (inventory.complete ? "complete" : "incomplete") : std::string()));
   // The built program is verified exactly like an imported one: it is bound to this entry's BIOS and disc only if its own statement matches.
-  scd_start_import(id, {}, {}, program);
+  scd_start_import(id, {}, patched_cue, program, variant);
 }
 
 void App::scd_poll() {
+  scd_poll_mod();
+  scd_poll_identify();
   if (scd_build_ && scd_build_->finished()) scd_finish_build();
   if (scd_import_job_.valid() && scd_import_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     scd::ImportResult result = scd_import_job_.get();
-    const std::string target = scd_import_target_;
+    const std::string target = scd_import_target_, variant = scd_import_variant_;
     scd_import_target_.clear();
+    scd_import_variant_.clear();
     if (scd_cancel_.load() && !result.program_attached) {   // the user cancelled the check: nothing is changed and no refusal is shown for what was only interrupted
       scd_cancel_ = false;
       scd_built_.erase(target);
@@ -221,15 +254,16 @@ void App::scd_poll() {
       return;
     }
     scd_cancel_ = false;
-    if (LibraryEntry *entry = catalog_.find_id(target)) {
+    if (LibraryEntry *entry = catalog_.find_id(target); entry != nullptr && (variant.empty() || entry->find_patch(variant) != nullptr)) {
+      const scd::EntryRecord before = entry->scd_record(variant);
+      // A mod's program is only ever the one this launcher built from the approved package: what "Verify again" finds at its place must be that very file.
+      if (result.program_attached && !variant.empty() && scd_import_reverify_ && result.record.program.sha256 != before.program.sha256) { result = scd::ImportResult{}; result.refusal = scd::Refusal::program_changed; }
       if (result.program_attached) {
-        const bool keep_choice = entry->sega_cd.experimental_m3, keep_file_first = entry->sega_cd.file_first;   // the build choice is the user's; importing a program never changes it
-        const bool same_program = !entry->sega_cd.program.sha256.empty() && entry->sega_cd.program.sha256 == result.record.program.sha256;
-        const bool keep_experimental = entry->sega_cd.program_experimental;
-        const std::string keep_mode = entry->sega_cd.program_built_mode, keep_inventory = entry->sega_cd.program_file_first_inventory;
-        entry->sega_cd = result.record;
-        entry->sega_cd.experimental_m3 = keep_choice;
-        entry->sega_cd.file_first = keep_file_first;
+        const bool same_program = !before.program.sha256.empty() && before.program.sha256 == result.record.program.sha256;
+        scd::EntryRecord after = result.record;
+        after.experimental_m3 = before.experimental_m3;   // the build choice is the user's; importing a program never changes it
+        after.file_first = before.file_first;
+        after.disc_identity = before.disc_identity;
         const auto built = scd_built_.find(target);   // a program the launcher just built carries the product's structured result
         const bool just_built = built != scd_built_.end();
         if (just_built) {
@@ -237,21 +271,20 @@ void App::scd_poll() {
           entry->archived = false;
           // The keep-last-N / soft-limit policies run as after a native build (they only ever remove generated build folders, never a save; see storage.hpp).
           if (settings_.cleanup.mode == "keep_last_n" || settings_.cleanup.mode == "soft_limit") policy_eval_pending_ = true;
-        }
-        if (built != scd_built_.end()) {
-          entry->sega_cd.program_experimental = built->second.experimental;
-          entry->sega_cd.program_built_mode = built->second.mode;
-          entry->sega_cd.program_file_first_inventory = built->second.inventory;
+          after.program_experimental = built->second.experimental;
+          after.program_built_mode = built->second.mode;
+          after.program_file_first_inventory = built->second.inventory;
           scd_built_.erase(built);
         } else if (same_program) {   // verifying the same program again does not forget how it was built
-          entry->sega_cd.program_experimental = keep_experimental;
-          entry->sega_cd.program_built_mode = keep_mode;
-          entry->sega_cd.program_file_first_inventory = keep_inventory;
+          after.program_experimental = before.program_experimental;
+          after.program_built_mode = before.program_built_mode;
+          after.program_file_first_inventory = before.program_file_first_inventory;
         } else {   // an imported different program: how it was built is unknown and is not invented (the earlier program's label must not carry over)
-          entry->sega_cd.program_experimental = false;
-          entry->sega_cd.program_built_mode.clear();
-          entry->sega_cd.program_file_first_inventory.clear();
+          after.program_experimental = false;
+          after.program_built_mode.clear();
+          after.program_file_first_inventory.clear();
         }
+        entry->store_scd_record(variant, after);
         save_catalog();
         request_status_refresh();
         request_scan();
@@ -261,7 +294,9 @@ void App::scd_poll() {
         scd_built_.erase(target);   // the just-built program was refused: its build result describes nothing
         request_scan();
         if (scd_import_reverify_) {  // "Verify again" found a difference: the earlier verification no longer stands
-          entry->sega_cd.disc_verified = false;
+          scd::EntryRecord unverified = before;
+          unverified.disc_verified = false;
+          entry->store_scd_record(variant, unverified);
           save_catalog();
           request_status_refresh();
         }
@@ -272,7 +307,7 @@ void App::scd_poll() {
   }
   if (scd_launch_job_.valid() && scd_launch_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     const scd::Plan plan = scd_launch_job_.get();
-    const std::string id = scd_launch_id_;
+    const std::string id = scd_launch_id_, variant = scd_launch_variant_;
     scd_launch_id_.clear();
     LibraryEntry *entry = catalog_.find_id(id);
     if (entry == nullptr) return;
@@ -283,7 +318,7 @@ void App::scd_poll() {
       request_status_refresh();
       return;
     }
-    if (plan.program_mtime != 0 && plan.program_mtime != entry->sega_cd.program.mtime) { entry->sega_cd.program.mtime = plan.program_mtime; save_catalog(); }
+    if (scd::EntryRecord record = entry->scd_record(variant); plan.program_mtime != 0 && plan.program_mtime != record.program.mtime) { record.program.mtime = plan.program_mtime; entry->store_scd_record(variant, record); save_catalog(); }
     scd_spawn(id, plan);
   }
 }
@@ -291,7 +326,7 @@ void App::scd_poll() {
 void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   LibraryEntry *entry = catalog_.find_id(id);
   if (entry == nullptr || entry->platform_id != "sega-cd") return;
-  if (game_ || scd_launch_job_.valid() || scd_import_job_.valid() || (scd_build_ && scd_build_id_ == id)) { toast("Wait for the running game, build or check to finish.", true); return; }
+  if (game_ || scd_launch_job_.valid() || scd_import_job_.valid() || (scd_build_ && scd_build_id_ == id) || (scd_mod_job_.valid() && scd_mod_target_ == id)) { toast("Wait for the running game, build or check to finish.", true); return; }
   {
     std::error_code ec;
     fs::create_directories(scd_dir(*entry) / "recordings", ec);
@@ -308,14 +343,15 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   scd_launch_options_ = options;
   scd_launch_windowless_ = mode == 2;
   scd_launch_id_ = id;
+  scd_launch_variant_ = entry->selected_variant;
   failures_.erase(id);
   diagnostics_.erase(id);
   scd_last_outcome_.erase(id);
-  scd::EntryRecord record = entry->sega_cd;
   scd_done_ = 0;
   scd_cancel_ = false;
-  scd_launch_job_ = std::async(std::launch::async, [record, this] { return scd::prepare_launch(record, false, &scd_done_, &scd_cancel_); });
-  trace(std::string("scd=play_requested mode=") + (mode == 0 ? (scd_record_ ? "record" : "live") : (mode == 1 ? "replay" : "replay_windowless")));
+  // SEG-148-T016: exactly the selected variant or a typed refusal. A mod that is missing, changed, not approved, not built or out of date never becomes a run of the original game.
+  scd_launch_job_ = std::async(std::launch::async, [snapshot = *entry, variant = scd_launch_variant_, library = library_dir_, this] { return prepare_scd_variant_launch(snapshot, variant, library, &scd_done_, &scd_cancel_); });
+  trace(std::string("scd=play_requested mode=") + (mode == 0 ? (scd_record_ ? "record" : "live") : (mode == 1 ? "replay" : "replay_windowless")) + (scd_launch_variant_.empty() ? "" : " variant=modded"));
 }
 
 bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
@@ -323,6 +359,8 @@ bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
   if (entry == nullptr) return false;
   const std::string key = "scd-" + entry->sha256.substr(0, 16);
   if (!busy_.try_begin_run(key)) { toast("Cleanup is running; try again in a moment.", true); return false; }
+  const std::string variant = scd_launch_variant_;
+  const fs::path run_dir = scd_variant_dir(library_dir_, *entry, variant);
   std::error_code ec;
   fs::remove(scd_launch_options_.report, ec);
   std::vector<std::pair<std::string, std::string>> environment;
@@ -331,12 +369,17 @@ bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
   }
   // SEG-132 (ADR 0279): save states and rewind live in the game's own folder (<game folder>/states/) and are offered only for normal play -- the same sessions that load and persist the
   // player's backup RAM. A replay, a "No window" replay and a recording never receive the folder (and the viewer refuses a scripted or recorded input regardless).
-  if (!scd_launch_options_.backup_ram_out.empty()) environment.emplace_back("SEGARECOMP_SAVE_DIR", scd_dir(*entry).string());
+  if (!scd_launch_options_.backup_ram_out.empty()) environment.emplace_back("SEGARECOMP_SAVE_DIR", run_dir.string());
   if (entry->sha256.size() == 64U) environment.emplace_back("SEGARECOMP_PROFILE_ID", entry->sha256);  // SEG-123: the per-game widescreen profile key (platform sega-cd + this identity)
+  if (const InstalledPatch *mod = entry->find_patch(variant); mod != nullptr) {   // a mod's presentation defaults and its own viewer profile (ADR 0265/0332), exactly as for a Genesis mod
+    environment.emplace_back("SEGARECOMP_PATCH_ID", variant);
+    if (!mod->widescreen.empty()) environment.emplace_back("SEGARECOMP_PATCH_WIDESCREEN", mod->widescreen);
+    if (!mod->side_style.empty()) environment.emplace_back("SEGARECOMP_PATCH_SIDE_STYLE", mod->side_style);
+  }
   RomView view = view_from_entry(*entry);
   view.sha256.clear();  // the entry identity is not a ROM digest: the viewer's System page must not present it as one
   sv_diag_yield_exclusive_devices(diag_);  // a libusb-driven controller can be opened by one process only: free it for the viewer
-  game_ = std::make_unique<GameRun>(view, layout_, plan.program, scd_dir(*entry) / "run.log", scd::run_arguments(plan, scd_launch_options_), environment, true);
+  game_ = std::make_unique<GameRun>(view, layout_, plan.program, run_dir / "run.log", scd::run_arguments(plan, scd_launch_options_), environment, true);
   if (!game_->started()) {
     sv_diag_reclaim_exclusive_devices(diag_);
     busy_.end_run(key);
@@ -350,17 +393,19 @@ bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
   game_is_scd_ = true;
   game_id_ = id;
   game_key_ = key;
-  game_dir_ = scd_dir(*entry);
+  game_dir_ = run_dir;
+  game_scd_variant_ = variant;
   game_scd_options_ = scd_launch_options_;
   game_view_ = view;
   restarted_this_play_ = false;
-  trace(std::string("scd=run_started windowless=") + (scd_launch_windowless_ ? "1" : "0") + " recording=" + (scd_launch_options_.record_to.empty() ? "0" : "1"));
+  trace(std::string("scd=run_started windowless=") + (scd_launch_windowless_ ? "1" : "0") + " recording=" + (scd_launch_options_.record_to.empty() ? "0" : "1") + (variant.empty() ? "" : " variant=modded"));
   return true;
 }
 
 void App::scd_finish_run() {
   const int exit_code = game_->exit_code();
   const std::string id = game_id_;
+  const std::string variant = game_scd_variant_;
   const scd::RunOptions options = game_scd_options_;
   game_.reset();
   sv_diag_reclaim_exclusive_devices(diag_);
@@ -381,7 +426,9 @@ void App::scd_finish_run() {
   LibraryEntry *entry = catalog_.find_id(id);
   if (entry != nullptr) {
     catalog_.record_run(*entry, exit_code, exit_code == 0 ? "clean" : "failed", now_seconds());
-    entry->sega_cd.last_stop = outcome.result == "stopped" ? outcome.stop_class : std::string();
+    scd::EntryRecord record = entry->scd_record(variant);
+    record.last_stop = outcome.result == "stopped" ? outcome.stop_class : std::string();
+    entry->store_scd_record(variant, record);
     save_catalog();
     if (!options.record_to.empty()) {
       std::error_code ec;
@@ -400,7 +447,98 @@ void App::scd_finish_run() {
   request_scan();   // the run may have stored a save: the storage measurements follow
 }
 
+// ---------------------------------------------------------------- mods (SEG-148-T016, ADR 0359)
+
+void App::scd_start_mod_job(const LibraryEntry &entry, const std::string &package, bool install, bool trust_native) {
+  if (scd_mod_job_.valid()) { toast("A mod check is already running.", true); return; }
+  if (data_move_running() || restart_needed_for_move()) { toast("Finish moving your data (and restart) before installing a mod.", true); return; }
+  scd_mod_target_ = entry.id();
+  if (!install) patch_notices_[entry.id()] = "Checking the mod against your disc and BIOS...";
+  patch_refused_.erase(entry.id());
+  scd_mod_job_ = std::async(std::launch::async, [snapshot = entry, package, install, trust_native, expected = patch_expected_identity_, library = library_dir_, now = now_seconds()]() mutable {
+    ScdModResult r;
+    r.id = snapshot.id();
+    r.package = package;
+    r.install = install;
+    const fs::path cue = from_u8(snapshot.sega_cd.cue_path);
+    if (install) r.installed = install_patch(snapshot, from_u8(package), cue, library, now, trust_native, expected);
+    else r.preview = preview_patch(snapshot, from_u8(package), cue);
+    r.entry = std::move(snapshot);
+    return r;
+  });
+  trace(install ? "scd_mod=install_started" : "scd_mod=check_started");
+}
+
+void App::scd_poll_mod() {
+  if (!scd_mod_job_.valid() || scd_mod_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  if (modal_.kind != Modal::Kind::none || picker_.open) return;   // the result opens a sheet or a message: never over another one
+  ScdModResult r = scd_mod_job_.get();
+  scd_mod_target_.clear();
+  LibraryEntry *entry = catalog_.find_id(r.id);
+  if (entry == nullptr) {   // the game was removed meanwhile: a copy stored for it alone goes, too
+    const std::string &identity = r.installed.identity;
+    if (r.install && r.installed.ok && std::none_of(catalog_.entries().begin(), catalog_.entries().end(), [&](const LibraryEntry &o) { return o.find_patch(identity) != nullptr; })) (void)remove_patch(r.entry, identity, library_dir_);
+    return;
+  }
+  const std::string measured = r.install ? r.entry.sega_cd.disc_identity : r.preview.disc_identity;   // a refused package still measured the disc
+  if (!measured.empty() && entry->sega_cd.disc_identity.empty() && entry->sega_cd.cue_sha256 == r.entry.sega_cd.cue_sha256) { entry->sega_cd.disc_identity = measured; save_catalog(); }
+  if (!r.install) {
+    patch_notices_.erase(r.id);
+    show_patch_preview(r.id, r.package, r.preview);
+    return;
+  }
+  if (const InstalledPatch *installed = r.installed.ok ? r.entry.find_patch(r.installed.identity) : nullptr; installed != nullptr) {
+    if (InstalledPatch *existing = entry->find_patch(installed->identity); existing != nullptr) {   // the same package again: only its approval and verified defaults can have changed
+      existing->native_approved = installed->native_approved;
+      existing->widescreen = installed->widescreen;
+      existing->side_style = installed->side_style;
+    } else {
+      entry->patches.push_back(*installed);
+    }
+  }
+  finish_patch_install(r.id, r.installed);
+}
+
+bool App::scd_identity_pending(const LibraryEntry &entry) const {
+  return entry.platform_id == "sega-cd" && entry.sega_cd.disc_identity.empty() && !entry.sega_cd.cue_path.empty() && scd_identify_tried_.count(entry.id() + entry.sega_cd.cue_path) == 0;
+}
+
+void App::scd_poll_identify() {
+  if (scd_identify_job_.valid()) {
+    if (scd_identify_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const ScdIdentified found = scd_identify_job_.get();
+    LibraryEntry *entry = catalog_.find_id(found.id);
+    if (entry != nullptr) scd_identify_tried_.insert(entry->id() + entry->sega_cd.cue_path);
+    if (entry != nullptr && !found.disc_identity.empty() && found.cue_sha256 == entry->sega_cd.cue_sha256 && !catalog_.read_only()) {
+      entry->sega_cd.disc_identity = found.disc_identity;
+      save_catalog();
+    }
+    trace(std::string("scd=identified known=") + (found.disc_identity.empty() ? "0" : "1"));
+    return;
+  }
+  // Only where the answer is shown (the catalog page, or a game's Mods tab), and only while nothing else reads a disc.
+  const bool mods_tab = page_ == Page::details && details_tab_ == DetailsTab::mods;
+  if ((page_ != Page::catalog && !mods_tab) || !catalog_enabled() || catalog_.read_only() || scd_mod_job_.valid() || build_running() || game_ || maintenance_active()) return;
+  for (const LibraryEntry &entry : catalog_.entries()) {
+    if (!scd_identity_pending(entry) || (mods_tab && entry.id() != detail_id_)) continue;
+    scd_identify_job_ = std::async(std::launch::async, [id = entry.id(), cue = from_u8(entry.sega_cd.cue_path), cancel = &scd_identify_cancel_] {
+      const scd::DiscInspection disc = scd::inspect_disc(cue, cancel);
+      return ScdIdentified{id, disc.cue_sha256, disc.disc_identity};
+    });
+    return;
+  }
+}
+
 // ---------------------------------------------------------------- dialogs
+
+// A mod's program is only ever the one built here from the approved package; importing one is for the original game.
+bool App::scd_import_blocked(const std::string &id) {
+  const LibraryEntry *target = catalog_.find_id(id);
+  if (target == nullptr || target->selected_variant.empty()) return false;
+  show_message("This is the modded version", {"Only the program Segarecomp builds from the approved mod package is played as the modded version. Select the original game to import a program for it."});
+  trace("scd=program_refused refusal=modded_variant");
+  return true;
+}
 
 void App::scd_dialog_result(const std::string &purpose, const std::string &id, const std::vector<std::string> &paths) {
   if (paths.empty()) return;
@@ -411,7 +549,10 @@ void App::scd_dialog_result(const std::string &purpose, const std::string &id, c
     for (std::size_t i = 0; i < review_.size(); ++i)
       if (review_[i].sega_cd && review_[i].path == cue) { scd_review_choose_bios(i, from_u8(path), expected); break; }
   }
-  else if (purpose == "scd_attach") scd_start_import(id, {}, {}, from_u8(path));
+  else if (purpose == "scd_attach") {
+    if (scd_import_blocked(id)) return;
+    scd_start_import(id, {}, {}, from_u8(path), {});
+  }
   else if (purpose == "scd_locate_bios" || purpose == "scd_locate_cue") {
     LibraryEntry *entry = catalog_.find_id(id);
     if (entry == nullptr) return;
@@ -643,7 +784,9 @@ bool App::scd_commit_review_item(ReviewItem &item, std::vector<std::string> &add
     trace(std::string("scd=add_refused refusal=") + scd::code(imported.refusal));
     return false;
   }
-  const auto added = catalog_.import_sega_cd(imported.record, imported.title, unix_now());
+  scd::EntryRecord added_record = imported.record;
+  added_record.disc_identity = disc.disc_identity;   // measured just above: the key a mod package or a catalog entry is matched by
+  const auto added = catalog_.import_sega_cd(added_record, imported.title, unix_now());
   if (added.entry == nullptr) { toast("Could not add " + item.title + ": " + added.error, true); return false; }
   scd::BiosProfile profile;
   profile.sha256 = bios.sha256;

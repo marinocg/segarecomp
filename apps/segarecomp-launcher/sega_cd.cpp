@@ -82,6 +82,9 @@ const char *code(Refusal r) {
     case Refusal::disc_file_size_mismatch: return "disc_file_size_mismatch";
     case Refusal::disc_file_changed: return "disc_file_changed";
     case Refusal::unsupported_build: return "unsupported_build";
+    case Refusal::mod_package_missing: return "mod_package_missing";
+    case Refusal::mod_package_changed: return "mod_package_changed";
+    case Refusal::mod_not_approved: return "mod_not_approved";
   }
   return "unknown";
 }
@@ -109,6 +112,9 @@ std::string message(Refusal r, const std::string &detail) {
     case Refusal::disc_file_size_mismatch: text = "A disc file next to the CUE file has a different size than the program expects."; break;
     case Refusal::disc_file_changed: text = "A disc file next to the CUE file is not the one the program was built from (its SHA-256 differs)."; break;
     case Refusal::unsupported_build: text = "This installation of Segarecomp cannot build Sega CD games (its Sega CD runtime is missing). Import a verified program built with the developer procedure, or install a complete release."; break;
+    case Refusal::mod_package_missing: text = "The installed package of the selected mod is missing from the library, so the modded version is neither built nor played. Install the package again, or select the original game."; break;
+    case Refusal::mod_package_changed: text = "The installed package of the selected mod is not the one that was installed and approved, so the modded version is neither built nor played. Remove the mod and install it again, or select the original game."; break;
+    case Refusal::mod_not_approved: text = "The selected mod contains executable code that has not been approved on this computer. Install the package again and approve it, or select the original game."; break;
   }
   if (!detail.empty()) text += " (" + detail + ")";
   return text;
@@ -745,6 +751,7 @@ DiscInspection inspect_disc(const fs::path &cue, const std::atomic<bool> *cancel
     return finish(r, DiscInspection::Verdict::unsupported, code, "This does not look like a Sega CD disc (reason: " + code + ").", "Choose the .cue of a Sega CD disc image.");
   }
   r.region = boot.header->region;
+  r.disc_identity = loaded.disc->identity();
   return finish(r, DiscInspection::Verdict::ready, "ok", std::to_string(r.tracks) + (r.tracks == 1 ? " track" : " tracks") + " in " + std::to_string(names.size()) + (names.size() == 1 ? " file" : " files") + " found: " + join_names(names) + ".", "Ready to add.");
 }
 

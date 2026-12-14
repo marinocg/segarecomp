@@ -79,6 +79,10 @@ World make_world(const std::string &name) {
   spit(L / "sega-cd" / scd_id / "input.rec", "rec\n");
   spit(L / "sega-cd" / scd_id / "build" / "prog", std::string(500, 'p'));
   spit(L / "sega-cd" / scd_id / "build.partial" / "x", "x");
+  spit(L / "sega-cd" / scd_id / "variants" / key32('d') / "backup-ram.bin", std::string(16, 'v'));   // SEG-148-T016: a mod's own save (durable) and build (regenerable)
+  spit(L / "sega-cd" / scd_id / "variants" / key32('d') / "states" / "quick.sgstate", "state\n");
+  spit(L / "sega-cd" / scd_id / "variants" / key32('d') / "build" / "modded" / "program-viewer", std::string(50, 'p'));
+  spit(L / "patches" / (key32('d') + key32('d') + ".segapatch"), "SEGA CD PACKAGE BYTES");
   spit(L / "library.json.bak", "{}\n");
   spit(L / "notes.txt", "user dropped this");
   spit(w.S / "games" / key32('1') / "game", std::string(1000, 'g'));
@@ -107,6 +111,14 @@ World make_world(const std::string &name) {
   c.sega_cd.program.path = pstr(L / "sega-cd" / scd_id / "build" / "prog");
   c.sega_cd.program.size = 500;
   c.sega_cd.program.sha256 = sha64('1'); c.sega_cd.program.program_identity = sha64('2'); c.sega_cd.program.disc_identity = sha64('3');
+  InstalledPatch scd_mod;
+  scd_mod.identity = key32('d') + key32('d'); scd_mod.id = "fixture"; scd_mod.name = "Fixture"; scd_mod.version = "1.0.0"; scd_mod.author = "tests"; scd_mod.schema3 = true; scd_mod.mod_trust = "data";
+  scd_mod.target_sha256 = scd_mod.effective_sha256 = sha64('3'); scd_mod.edits_disc = true;
+  scd_mod.sega_cd.cue_path = pstr(L / "sega-cd" / scd_id / "variants" / key32('d') / "build" / "disc" / "disc.cue");
+  scd_mod.sega_cd.cue_sha256 = sha64('4');
+  scd_mod.sega_cd.program = c.sega_cd.program;
+  scd_mod.sega_cd.program.path = pstr(L / "sega-cd" / scd_id / "variants" / key32('d') / "build" / "modded" / "program-viewer");
+  c.patches = {scd_mod};
   catalog.entries() = {g, m, c};
   std::string error;
   if (!catalog.save(&error)) std::cerr << "fixture catalog: " << error << "\n";
@@ -188,11 +200,13 @@ void test_upgrade_noop_and_plan() {
   expect(area_of["library/sega-cd-bios.json"] == "bios_profiles" && area_of["library/covers/a.png"] == "covers" && area_of["library/roms/extracted.md"] == "managed_roms", "BIOS profile store, covers and managed ROM copies are durable");
   expect(area_of["library/patches/pkg.segapatch"] == "mods" && area_of["library/mod-sets/" + sha64('a') + "/pair.modset"] == "mods" && area_of["library/saves/genesis/" + sha64('a') + "/save.srm"] == "saves" && area_of["library/sessions/genesis/" + scd_id + "/run.session"] == "recordings", "mods, saves and recordings are durable");
   expect(area_of["library/sega-cd/" + scd_id + "/backup.ram"] == "sega_cd_data" && area_of["library/sega-cd/" + scd_id + "/input.rec"] == "sega_cd_data", "Sega CD backup RAM and recordings are durable");
-  expect(area_of.size() == 13, "exactly the durable files are planned (" + std::to_string(area_of.size()) + ")");
+  const std::string mod_dir = "library/sega-cd/" + scd_id + "/variants/" + key32('d');
+  expect(area_of[mod_dir + "/backup-ram.bin"] == "sega_cd_data" && area_of[mod_dir + "/states/quick.sgstate"] == "sega_cd_data" && area_of.count(mod_dir + "/build/modded/program-viewer") == 0, "a Sega CD mod's player data is durable, its build is not planned");
+  expect(area_of.size() == 16, "exactly the durable files are planned (" + std::to_string(area_of.size()) + ")");
   expect(area_of.count("library/sega-cd/" + scd_id + "/build/prog") == 0 && area_of.count("library/library.json.bak") == 0, "builds and the catalog backup are not planned");
   bool games = false, zig = false, scd_objects = false, downloads = false;
   for (const auto &a : plan.areas) if (a.cls == ItemClass::regenerable) { games |= a.area == "builds"; zig |= a.area == "compiler_cache"; downloads |= a.area == "downloads"; scd_objects |= a.area == "catalog_backup"; }
-  expect(games && zig && downloads && scd_objects && plan.regenerable_entries == 7, "builds, compiler cache, downloads and the catalog backup are classed regenerable (entries " + std::to_string(plan.regenerable_entries) + ")");
+  expect(games && zig && downloads && scd_objects && plan.regenerable_entries == 8, "builds, compiler cache, downloads and the catalog backup are classed regenerable (entries " + std::to_string(plan.regenerable_entries) + ")");
   expect(plan.left_behind.size() == 2 && plan.left_behind[0] == "library/notes.txt" && plan.left_behind[1] == "unknown.txt", "unknown files are listed as left behind");
   expect(plan.required_bytes > plan.durable_bytes && plan.durable_bytes > 0, "the space estimate carries a margin");
   expect(snapshot(w.S) == before && !fs::exists(w.D), "planning is read-only");
@@ -245,7 +259,7 @@ void test_success_restart_and_cleanup() {
   BusyGuard busy;
   std::vector<std::string> phases;
   const MigrationResult r = run_migration(options_for(w), busy, nullptr, [&](const MigrationProgress &p) { if (phases.empty() || phases.back() != p.phase) phases.push_back(p.phase); });
-  expect(r.ok() && r.files == 13, "migration completes (" + r.reason + " " + r.detail + ")");
+  expect(r.ok() && r.files == 16, "migration completes (" + r.reason + " " + r.detail + ")");
   expect(phases == std::vector<std::string>({"plan", "copy", "rebase", "verify", "commit", "done"}), "progress reports every phase in order");
   expect(snapshot(w.S) == old_before, "the old root is byte-for-byte unchanged");
   expect(snapshot(w.ext) == ext_before, "external ROM/BIOS files are untouched");
@@ -267,7 +281,8 @@ void test_success_restart_and_cleanup() {
   expect(fs::is_regular_file(w.D / "library" / "roms" / "extracted.md"), "the rebased reference resolves");
   const LibraryEntry *c = moved.find("sega-cd", scd::entry_identity(sha64('e'), sha64('f')));
   expect(c != nullptr && c->sega_cd.program.path.empty() && c->sega_cd.bios_path == pstr(w.ext / "bios.bin") && c->sega_cd.cue_path == pstr(w.ext / "disc.cue"), "a program in a regenerable build folder is cleared, disc/BIOS references untouched");
-  expect(r.rebased_paths == 2 && r.cleared_programs == 1 && r.entries_needing_rebuild == 1, "the result counts rebased references, cleared programs and games needing a rebuild");
+  expect(c != nullptr && c->patches.size() == 1 && c->patches[0].sega_cd.program.path.empty() && c->patches[0].sega_cd.cue_path.empty(), "a Sega CD mod stays installed and needs a new build");
+  expect(r.rebased_paths == 2 && r.cleared_programs == 2 && r.entries_needing_rebuild == 1, "the result counts rebased references, cleared programs and games needing a rebuild");
   Catalog source_catalog(w.S / "library" / "library.json");
   expect(source_catalog.load() == CatalogLoad::loaded && source_catalog.find("genesis", sha64('a'))->rom_paths[1] == pstr(w.S / "library" / "roms" / "extracted.md"), "the old catalog still points at the old root");
 
@@ -291,7 +306,8 @@ void test_success_restart_and_cleanup() {
   expect(plan.eligible, "cleanup is offered after a completed migration");
   std::set<std::string> listed;
   for (const auto &item : plan.items) listed.insert(pstr(item.path.lexically_relative(w.S)));
-  const std::set<std::string> expected = {"games/" + key32('1'), "games/" + key32('2') + ".failed", "zig-cache", "sega-cd-objects", "cover-downloads", "library/sega-cd/" + scd_id + "/build", "library/sega-cd/" + scd_id + "/build.partial"};
+  const std::set<std::string> expected = {"games/" + key32('1'), "games/" + key32('2') + ".failed", "zig-cache", "sega-cd-objects", "cover-downloads", "library/sega-cd/" + scd_id + "/build", "library/sega-cd/" + scd_id + "/build.partial",
+                                           "library/sega-cd/" + scd_id + "/variants/" + key32('d') + "/build"};
   expect(listed == expected, "only regenerable items are listed by default");
   DataEnvironment active; active.cache_dir = pstr(w.S);
   expect(!plan_old_root_cleanup(w.bootstrap, active, false).eligible && plan_old_root_cleanup(w.bootstrap, active, false).reason == "old_root_active", "an old root still in use is never cleaned");

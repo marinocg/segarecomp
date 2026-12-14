@@ -297,7 +297,7 @@ int main() {
     expect(dam.entries().size() == 1 && dam.entries()[0].patches.empty() && dam.entries()[0].selected_variant.empty(), "a damaged patch record is dropped and the game survives");
     // an older release (schema 2) opens the schema 3 file read-only: simulate it with the next schema number
     std::string future = slurp(pfile);
-    future.replace(future.find("\"schema\": 3"), 11, "\"schema\": 4");
+    future.replace(future.find("\"schema\": 3"), 11, "\"schema\": 5");
     spit(dir / "patches" / "future.json", future);
     Catalog fut(dir / "patches" / "future.json");
     expect(fut.load() == CatalogLoad::read_only_newer && !fut.save(), "a newer schema is read-only");
@@ -381,7 +381,7 @@ int main() {
     expect(mod_status(native, in).code == "incompatible_package_missing" && mod_status(native, in).label == "Incompatible" && mod_status(plain, in).code == "incompatible_package_missing", "a missing package file is Incompatible with a typed reason, before every other state");
     expect(mod_kind_label(native).find("not sandboxed") != std::string::npos && mod_kind_label(plain) == "Patched game image", "the kind names native code plainly and a plain patch as a patched image");
     expect(mod_capabilities_label(native) == "work RAM snapshot, VDP state" && mod_capabilities_label(plain).empty(), "capabilities are shown only when the record holds them");
-    expect(mods_unavailable_reason("genesis").empty() && !mods_unavailable_reason("master-system").empty() && !mods_unavailable_reason("sega-cd").empty(), "mods are admitted for Genesis only");
+    expect(mods_unavailable_reason("genesis").empty() && !mods_unavailable_reason("master-system").empty() && mods_unavailable_reason("sega-cd").empty(), "mods are admitted for Genesis and Sega CD (SEG-148-T016)");
     expect(mod_refusal_next_step("This mod was made for a different game or revision. It is only").find("exact game and revision") != std::string::npos && mod_refusal_next_step("something unforeseen").find("Nothing was installed") != std::string::npos, "a refusal gets a next step, an unknown one a generic non-claiming one");
   }
   fs::remove_all(dir);

@@ -12,6 +12,7 @@
 //   FAKE_BUILD_INTERMEDIATES=1  (SEG-069-T003) a successful build also leaves `generated.c` and `obj/` (what the launcher's intermediates cleanup removes)
 //   FAKE_SCD_PROGRAM=<path> / FAKE_SCD_DESCRIBE=<path>  (SEG-109-T005) `sega-cd build`: installs <output>/program-viewer (a copy of the Sega CD program double) and its
 //                         `.describe` statement; FAKE_BUILD_HOLD and FAKE_BUILD_FAIL=sega-cd behave as for a native build.
+//   FAKE_SCD_STATUS=<file>  (SEG-148-T016) `sega-cd build` writes that file as its status.json instead of its own (what a mod build reports, truthfully or not)
 //   FAKE_ROM_LOG=<file>   (SEG-122) one line is appended per `build`: "<size> <FNV-1a 64 of the bytes of --rom>" (what image the build was asked to compile)
 //   FAKE_AUDIO=<json>      (ADR 0291) the `audio_implementation` member the build records; "none" records nothing (an older product). Without it, a
 //                         build records the original-Z80 one; "native" records what a build records after it selected the verified native GEMS replacement by itself. The launcher passes no sound option.
@@ -221,7 +222,10 @@ int main(int argc, char **argv) {
     bool file_first = false;
     for (const auto &arg : args) file_first = file_first || arg == "--file-first";
     // a file-first build reports its inventory in the product's structured status (the launcher never accepts the request alone)
-    std::ofstream(out / "status.json") << "{\"status\":\"ok\",\"rounds\":1"
+    if (!env("FAKE_SCD_STATUS").empty())
+      fs::copy_file(env("FAKE_SCD_STATUS"), out / "status.json", fs::copy_options::overwrite_existing, ec);
+    else
+      std::ofstream(out / "status.json") << "{\"status\":\"ok\",\"rounds\":1"
                                        << (file_first ? ",\"file_first\":{\"policy\":\"structural\",\"complete\":true,\"files\":2,\"images\":2,\"oversize_files\":0,\"no_structure_files\":0,\"duplicate_files\":0,\"compiled_offsets\":4}" : "")
                                        << "}\n";
     std::puts("@stage compile begin\n@stage compile done\n@stage link begin\n@stage link done\n@stage pass begin\n@stage pass done\n@stage confirm begin\n@stage confirm done\n@stage viewer begin\n@stage viewer done");

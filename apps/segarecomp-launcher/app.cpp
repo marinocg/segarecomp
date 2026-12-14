@@ -44,9 +44,10 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
     }
     if (e.platform_id == "sega-cd") {  // SEG-078-T002: no cache entry and no build; the cheap checks of sega_cd.hpp decide
       info.sega_cd = true;
-      info.scd = scd::quick_status(e.sega_cd);
+      info.variant = e.selected_variant;   // SEG-148-T016: the SELECTED variant decides; a mod without a usable program is never ready because the original game is
+      info.scd = scd_variant_status(e, info.variant, library_root());
       info.key = "scd-" + e.sha256.substr(0, 16);
-      info.entry = library_root() / "sega-cd" / e.sha256.substr(0, 16) / "build";   // the build folder (log, status, program), like a native game's entry_dir
+      info.entry = scd_variant_dir(library_root(), e, info.variant) / "build";   // the build folder (log, status, program), like a native game's entry_dir
       info.rom_missing = info.scd.state == scd::State::inputs_not_configured;
       std::error_code scd_ec;
       info.has_failed_dir = fs::is_directory(info.entry.parent_path() / "build.failed", scd_ec);
@@ -54,6 +55,9 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
                     : (info.scd.state == scd::State::inputs_not_configured || info.scd.state == scd::State::no_program) ? GameStatus::not_built : GameStatus::stale;
       // A build removed on purpose by Storage cleanup (archive): the library keeps the game, a new build restores it. Never a save: user data is not part of a build.
       if (e.archived && info.scd.refusal == scd::Refusal::program_file_missing) info.status = GameStatus::metadata_only;
+      if (!info.variant.empty() && info.has_failed_dir && (info.scd.state == scd::State::no_program || info.scd.state == scd::State::stale) && info.status != GameStatus::metadata_only) info.status = GameStatus::failed;
+      info.vanilla_ready = info.variant.empty() ? info.scd.state == scd::State::ready : scd::quick_status(e.sega_cd).state == scd::State::ready;
+      for (const auto &p : e.patches) info.patches.push_back({p.identity, (p.identity == info.variant ? info.scd : scd_variant_status(e, p.identity, library_root())).state == scd::State::ready});
       out[e.id()] = info;
       continue;
     }
@@ -364,6 +368,14 @@ void App::shutdown() {
   if (scan_job_.valid()) scan_job_.wait();
   if (status_job_.valid()) status_job_.wait();
   if (import_job_.valid()) import_job_.wait();
+  scd_identify_cancel_ = true;
+  if (scd_identify_job_.valid()) scd_identify_job_.wait();
+  if (scd_mod_job_.valid()) {   // a finished install is a record and a file: keep both or neither
+    scd_mod_job_.wait();
+    modal_ = Modal{};
+    picker_.open = false;
+    scd_poll_mod();
+  }
   if (maint_job_.valid()) maint_job_.wait();
   // SEG-150-T009: closing during a data move cancels it (honoured until the final switch: the partial copy is rolled back and the current location stays in use; a move already
   // past the switch finishes) and waits for the worker, like every other job. An interrupted process is recovered at the next start by the T008 journal.
@@ -605,6 +617,7 @@ void App::browse_locate(const std::string &id) {
 }
 
 void App::scd_browse(const std::string &purpose, const std::string &id) {
+  if (purpose == "scd_attach" && scd_import_blocked(id)) return;
   if (use_builtin_picker()) { open_picker(purpose, id); return; }
   static const SDL_DialogFileFilter bios_filters[] = {{"BIOS images", "bin;md;rom"}, {"All files", "*"}};
   static const SDL_DialogFileFilter cue_filters[] = {{"CUE sheets", "cue"}, {"All files", "*"}};
@@ -1028,7 +1041,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
 
 fs::path App::build_live_log(const std::string &id) const {
   const auto partial_log = [](const fs::path &entry) { return entry.parent_path() / (u8s(entry.filename()) + ".partial") / "build.log"; };
-  if (scd_build_ && scd_build_id_ == id) return partial_log(scd_build_->out_dir());
+  if (scd_build_ && scd_build_id_ == id) return scd_build_->log_file(false);
   if (job_ && job_id_ == id) return partial_log(job_->entry());
   return {};
 }
@@ -1670,9 +1683,9 @@ void App::run_script() {
   } else if (cmd == "wait_scd_inspect") {  // hold the script until the disc check has finished
     if (scd_inspect_job_.valid()) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "scd_attach") {  // "Import program..." for the open game, with this path
-    if (!detail_id_.empty()) scd_start_import(detail_id_, {}, {}, from_u8(arg));
+    if (!detail_id_.empty()) scd_dialog_result("scd_attach", detail_id_, {arg});
   } else if (cmd == "scd_verify") {  // "Verify again" for the open game
-    if (!detail_id_.empty()) scd_start_import(detail_id_, {}, {}, {});
+    if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr) scd_start_import(detail_id_, {}, {}, {}, e->selected_variant);
   } else if (cmd == "session_record") {  // SEG-146-T006: the Genesis "Record this session" switch
     session_record_ = arg == "on";
   } else if (cmd == "session_variant") {  // SEG-146-T006: "Allow another version" for replays
@@ -1696,7 +1709,7 @@ void App::run_script() {
       if (e->platform_id == "sega-cd") { scd::select_build_mode(e->sega_cd, arg); save_catalog(); trace(std::string("scd=mode_selected mode=") + scd::selected_build_mode(e->sega_cd)); }
     }
   } else if (cmd == "wait_scd") {  // hold the script until no Sega CD check or program is running
-    if (scd_import_job_.valid() || scd_launch_job_.valid() || scd_build_ || game_) { --script_at_; script_wait_ = 2; }
+    if (scd_import_job_.valid() || scd_launch_job_.valid() || scd_build_ || game_ || scd_mod_job_.valid() || scd_identify_job_.valid()) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "wait_play_end") {  // hold the script until no game is running
     if (game_) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "import_files") {  // SEG-150-T003: inspect these files (`;`-separated), exactly as a drop or the chooser's result would

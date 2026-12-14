@@ -51,6 +51,9 @@ by path, never copied, never uploaded and never part of a release.
 4. **Record this session** (the game page, Game settings) writes a small text script of your button presses at exact frame boundaries. **Replay** plays it back in the
    viewer; **No window** replays it as fast as possible and reports the result. A replay reproduces the run exactly. The recording is written when the viewer closes (a crash loses it); sessions you do not record have no length limit, a recording is limited to about 2,000 button changes. "No window" stops by itself two seconds of game time after the last recorded button change.
 
+5. **Mods** (experimental): the game page's Mods tab installs, prepares and plays `.segapatch` mods made for this exact disc, each with its own program, save data, states and
+   recordings. See [Sega CD mods in the launcher](sega-cd-mods.md#in-the-launcher).
+
 ## Remembered BIOS (local profiles)
 
 When a BIOS is used to add a game, the launcher remembers it so the next disc does not ask again - as a **reference, never as trust**. The store is a small JSON file

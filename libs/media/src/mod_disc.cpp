@@ -704,4 +704,12 @@ std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const Disc
   return std::nullopt;
 }
 
+std::string disc_variant_key(const Package &package, const std::string &original_identity, const std::string &effective_identity, const std::string &bios_sha256) {
+  const auto digest = [](const std::string &text) { return sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()}); };
+  std::string payloads;
+  for (const Payload &p : package.manifest.payloads) payloads += p.path + ":" + p.sha256 + ",";
+  return digest(serialize_components({{"original_disc", original_identity}, {"effective_disc", effective_identity}, {"bios", bios_sha256},
+                                      {"package_identity", package.identity}, {"content_digest", package.content_digest}, {"payloads", digest(payloads)}}));
+}
+
 }  // namespace segarecomp::mod

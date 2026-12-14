@@ -44,6 +44,11 @@ struct InstalledPatch {
   // digest of the image the build compiles. The package file and its approval work exactly like a schema 2 native patch (`native_source_sha256` = the native payload digest, `native_approved`).
   bool schema3 = false;
   std::string mod_trust, effective_sha256;
+  // SEG-148-T016 (ADR 0359): Sega CD only. `edits_disc`: the package writes disc bytes, so its Modded build is made from (and plays) a verified patched COPY of the disc; otherwise it runs the
+  // user's own disc. For a Sega CD mod `target_sha256` and `effective_sha256` hold the declared canonical disc identity (the key an installed record is matched by).
+  // `sega_cd` is this variant's own program, patched CUE (edits_disc) and last typed stop; its BIOS fields and the build-mode choice stay empty: they are the game's.
+  bool edits_disc = false;
+  scd::EntryRecord sega_cd;
 };
 
 struct LibraryEntry {
@@ -93,6 +98,12 @@ struct LibraryEntry {
   bool cartridge_unconfirmed = false;
   unsigned cartridge_generation = 0;
 
+  // SEG-148-T016: the Sega CD inputs and program of one variant ("" = Vanilla) as ONE record every check of sega_cd.hpp takes: the game's BIOS and build-mode choice, the disc this variant runs from
+  // (the patched copy once it is built, for a package that edits the disc) and ONLY this variant's program - a mod without one has no program, never the original game's.
+  [[nodiscard]] scd::EntryRecord scd_record(const std::string &variant) const;
+  // Stores what a variant's own record may change (its program, the disc it was verified with, its last stop); the game's BIOS, disc and build-mode choice are never written through it.
+  void store_scd_record(const std::string &variant, const scd::EntryRecord &record);
+
   [[nodiscard]] std::string id() const { return platform_id + ":" + sha256; }
   [[nodiscard]] const std::string &title() const { return display_title.empty() ? detected_title : display_title; }
 };
@@ -121,7 +132,8 @@ class Catalog {
 public:
   // The newest schema this release reads and writes. A library without a Sega CD game is still written as schema 1 (byte-compatible with every earlier
   // release); the first Sega CD game makes it schema 2, which an older release opens read-only instead of damaging (ADR 0204).
-  static constexpr int schema_version = 3;  // 3: a library with an installed patch (SEG-122); older releases open it read-only
+  // 3: a library with an installed patch (SEG-122); 4: one with a Sega CD mod (SEG-148-T016). Older releases open a newer one read-only instead of dropping what they do not know.
+  static constexpr int schema_version = 4;
   static constexpr std::size_t max_entries = 5000, max_paths = 8, max_builds = 16, max_patches = 4;
 
   explicit Catalog(std::filesystem::path file);
@@ -169,6 +181,9 @@ private:
 // The same view forced to a variant (identity "" = Vanilla; an identity that is not installed yields Vanilla).
 [[nodiscard]] RomView view_for_variant(const LibraryEntry &entry, const std::string &identity);
 // The installed copy of a package: `<library_root>/patches/<identity>.segapatch`.
+// SEG-148-T016: the folder of one Sega CD variant: `<library>/sega-cd/<first 16 hex of the entry identity>` for Vanilla (as before), `.../variants/<first 32 hex of the package identity>` for a mod.
+// Everything a variant owns lies in it: build*, backup RAM, save states, recordings, logs. No variant reads or writes another's.
+[[nodiscard]] std::filesystem::path scd_variant_dir(const std::filesystem::path &library_root, const LibraryEntry &entry, const std::string &variant);
 [[nodiscard]] std::filesystem::path patch_package_path(const std::string &identity);
 [[nodiscard]] bool is_hex_digest(const std::string &text, std::size_t length);
 

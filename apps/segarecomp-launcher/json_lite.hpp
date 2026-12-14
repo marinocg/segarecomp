@@ -3,6 +3,7 @@
 // A small strict JSON reader/writer for the launcher's own persistent files (library catalog, launcher settings).
 // Not a general-purpose library: bounded depth and size, UTF-8 strings only, numbers kept as 64-bit integers or doubles.
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -38,10 +39,10 @@ struct Value {
 };
 
 // Parses a complete document. Returns nullopt (and a message in `error`) for any malformed or oversized input:
-// trailing garbage, depth over 24, more than 1 MiB of text, invalid escapes or control characters in strings.
+// trailing garbage, depth over 24, more than `max_bytes` of text (1 MiB unless a caller reads a larger product document), invalid escapes or control characters in strings.
 // `Duplicates::reject` also refuses an object that names a member twice (documents from outside this program; the default keeps the last one).
 enum class Duplicates { keep_last, reject };
-[[nodiscard]] std::optional<Value> parse(std::string_view text, std::string *error = nullptr, Duplicates duplicates = Duplicates::keep_last);
+[[nodiscard]] std::optional<Value> parse(std::string_view text, std::string *error = nullptr, Duplicates duplicates = Duplicates::keep_last, std::size_t max_bytes = 1U << 20U);
 // Serializes with two-space indentation and a trailing newline. Output is deterministic (member order is insertion order).
 [[nodiscard]] std::string dump(const Value &value);
 

@@ -219,7 +219,11 @@ def stage_launcher_package(package, segarecomp, cc, sdl3_prefix):
     (package / "runtime").mkdir()
     (package / "bin" / ("segarecomp" + EXE)).symlink_to(pathlib.Path(segarecomp).resolve())
     zig = package / "toolchain" / "zig"
-    zig.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then exec %s --version; fi\nshift 3\nexec %s "$@"\n' % (shlex_quote(cc), shlex_quote(cc)))
+    driver = pathlib.Path(cc)   # `zig c++` is the C++ driver (a mod program links the C++ runtime with it): clang -> clang++, gcc -> g++, cc -> c++
+    name = driver.name.replace("clang", "clang++") if "clang" in driver.name else driver.name.replace("gcc", "g++") if "gcc" in driver.name else driver.name.replace("cc", "c++")
+    cxx = driver.with_name(name) if driver.parent != pathlib.Path(".") else name
+    zig.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then exec %s --version; fi\nif [ "$1" = "c++" ]; then shift 3; exec %s "$@"; fi\nshift 3\nexec %s "$@"\n'
+                   % (shlex_quote(cc), shlex_quote(cxx), shlex_quote(cc)))
     zig.chmod(0o755)
     (package / "runtime" / "platforms").symlink_to(ROOT / "platforms")
     (package / "runtime" / "libs").symlink_to(ROOT / "libs")

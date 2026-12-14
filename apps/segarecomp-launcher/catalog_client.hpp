@@ -75,7 +75,7 @@ struct LocalImage {
   std::string digest;                    // 64 lowercase hex: the cartridge image SHA-256, or the disc identity (ADR 0287)
   bool has_bios = false;                 // sega-cd: a BIOS is available
 };
-[[nodiscard]] LocalImage local_image(const LibraryEntry &entry);   // a Sega CD library entry has no catalog disc identity: its digest is empty and it matches nothing
+[[nodiscard]] LocalImage local_image(const LibraryEntry &entry);   // Sega CD: the measured canonical disc identity (empty until it is measured: it then matches nothing, scd_identity_pending)
 
 enum class Match {
   compatible,
@@ -90,7 +90,7 @@ enum class Match {
 // "" unless the entry's format, ABI or a capability name definitely rules this build out (then the plain-language reason). For schema 3 a name the shared
 // capability catalogue does not know is definite: the package reader refuses it, required or optional.
 [[nodiscard]] std::string unsupported_format_reason(const Entry &entry);
-// Schema 3, Genesis: the listed capabilities the generated-native route does not serve (shared registry: native_scheduled_capabilities and the adapter table). A schema 3
+// Schema 3, Genesis and Sega CD: the listed capabilities the generated-native route does not serve (shared registry: native_scheduled_capabilities / scd_native_scheduled_capabilities and the adapter table). A schema 3
 // catalog list may hold optional capabilities, which a package installs without, and omits no required one; it does not say which is which.
 [[nodiscard]] std::vector<std::string> unconfirmed_capabilities(const Entry &entry);
 // The version of this Segarecomp (SEGARECOMP_LAUNCHER_VERSION). A development build reports the CMake project version unless the release version is configured.

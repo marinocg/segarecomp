@@ -525,7 +525,45 @@ int main() {
       bg.end_maintenance();
       expect(done.ok() && !fs::exists(folder / "build") && fs::exists(folder / "backup-ram.bin") && fs::exists(folder / "recordings" / "session-1.txt"), "Sega CD: removal deletes the build folders and keeps saves and recordings");
       lay_out();   // the game is no longer in the library: its generated build folders stay reclaimable as unlinked rows, its user data is not reported
+      // SEG-148-T016 (ADR 0359): a mod has the same folders under variants/<32 hex>, with the same protection
+      const std::string mod = std::string(32, 'a'), gone = std::string(32, 'b');
+      const fs::path mdir = folder / "variants" / mod, gdir = folder / "variants" / gone;
+      spit(mdir / "build" / "modded" / viewer, std::string(700, 'x'));
+      spit(mdir / "build" / "disc" / "Game.bin", std::string(900, 'd'));
+      spit(mdir / "build.failed" / "modded.log", std::string(30, 'f'));
+      spit(mdir / "backup-ram.bin", std::string(8192, 'm'));
+      spit(mdir / "states" / "quick.sgstate", std::string(200, 'q'));
+      spit(gdir / "build" / viewer, std::string(10, 'x'));
+      spit(gdir / "recordings" / "session-1.txt", std::string(60, 'r'));
+      spit(folder / "variants" / "not-a-mod" / "build" / viewer, "x");
+      InstalledPatch installed;
+      installed.identity = mod + mod;
+      c.entries()[0].patches = {installed};
+      r = scan_storage(c, cch, lib);
+      const EntryUsage *mu = r.entries.empty() ? nullptr : &r.entries.front();
+      expect(mu != nullptr && mu->dirs.size() == 6 && mu->user_data == 8192 + 300 + 1000 + 8192 + 200 + 60, "Sega CD mods: every mod's build folders and player data are measured");
+      if (mu != nullptr)
+        for (const auto &d : mu->dirs) {
+          if (d.path == mdir / "build") expect(d.kind == DirKind::current && d.valid_build && d.busy_key == "scd-" + id16, "Sega CD mods: an installed mod's build is current");
+          if (d.path == gdir / "build") expect(d.kind == DirKind::superseded, "Sega CD mods: the build of a removed mod is superseded");
+        }
+      const Plan mod_archive = plan_archive(r, {g.id()}, bg);
+      expect(bg.try_begin_maintenance(), "maintenance lock for the mods");
+      const ExecResult mod_done = execute_plan(mod_archive, cch, bg, lib);
+      Plan mod_forged = mod_archive;
+      mod_forged.items = {{mdir / "backup-ram.bin", 8192, false}, {mdir / "states", 200, true}, {mdir, 0, true}, {folder / "variants", 0, true}, {folder / "variants" / "not-a-mod" / "build", 1, true}};
+      const ExecResult mod_refused = execute_plan(mod_forged, cch, bg, lib);
+      bg.end_maintenance();
+      expect(mod_done.ok() && !fs::exists(mdir / "build") && !fs::exists(mdir / "build.failed") && fs::file_size(mdir / "backup-ram.bin") == 8192 && fs::exists(mdir / "states" / "quick.sgstate") && fs::exists(gdir / "recordings" / "session-1.txt"),
+             "Sega CD mods: the archive removes the builds and keeps every mod's player data");
+      expect(mod_refused.removed == 0 && fs::exists(mdir / "backup-ram.bin") && fs::exists(folder / "variants" / "not-a-mod" / "build" / viewer), "Sega CD mods: a forged plan reaches neither saves nor foreign folders");
+      fs::remove_all(folder / "variants");
+      lay_out();
+      spit(mdir / "build" / viewer, "x");
       c.entries().clear();
+      r = scan_storage(c, cch, lib);
+      expect(r.unlinked.size() == 4 && plan_failed_partial(r, false, bg).items.size() == 2, "Sega CD mods: a removed game's mod builds are listed as unlinked");
+      fs::remove_all(folder / "variants");
       r = scan_storage(c, cch, lib);
       expect(r.unlinked.size() == 3 && plan_failed_partial(r, false, bg).items.size() == 2, "Sega CD: the build folders of a removed game are listed as unlinked, only failed/partial ones are offered");
     }

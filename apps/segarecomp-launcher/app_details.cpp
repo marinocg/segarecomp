@@ -195,8 +195,8 @@ void App::draw_game_menu(const std::string &popup_id, const std::string &id, boo
   if (scd_game) {   // SEG-109: the Sega CD game's own extras, beside the shared items
     if (menu_item(ctx_, "m_recordings", "Open recordings folder", nullptr, ctx_.icon("folder"), mw, fs::is_directory(scd_dir(*entry) / "recordings", ec))) SDL_OpenURL(("file://" + u8s(scd_dir(*entry) / "recordings")).c_str());
     const bool scd_busy = scd_import_job_.valid() || scd_launch_job_.valid() || game_ != nullptr || scd_build_ != nullptr;
-    if (menu_item(ctx_, "m_scd_attach", entry->sega_cd.program.path.empty() ? "Import program..." : "Replace program...", "A verified prebuilt viewer program", ctx_.icon("import"), mw, !scd_busy)) scd_browse("scd_attach", id);
-    if (menu_item(ctx_, "m_scd_verify", "Verify again", "Hashes the program and the disc files", ctx_.icon("check"), mw, !scd_busy && !entry->sega_cd.program.path.empty())) scd_start_import(id, {}, {}, {});
+    if (menu_item(ctx_, "m_scd_attach", entry->sega_cd.program.path.empty() ? "Import program..." : "Replace program...", "A verified prebuilt viewer program", ctx_.icon("import"), mw, !scd_busy && entry->selected_variant.empty())) scd_browse("scd_attach", id);
+    if (menu_item(ctx_, "m_scd_verify", "Verify again", "Hashes the program and the disc files", ctx_.icon("check"), mw, !scd_busy && !entry->scd_record(entry->selected_variant).program.path.empty())) scd_start_import(id, {}, {}, {}, entry->selected_variant);
   }
   if (menu_item(ctx_, "m_storage", "Manage storage...", "Cleanup options for this game", ctx_.icon("storage"), mw)) { storage_selected_ = {id}; go(Page::storage); }
   menu_separator(ctx_, mw);
@@ -303,7 +303,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     const std::string mode = selected_mode_label(entry);
     const bool mapper_needed = entry.platform_id == "master-system" && entry.mapper.empty() && entry.mapper_manifest_sha256.empty();
     if (info.sega_cd) {
-      if (is_running) { line = "Running in the viewer. Close its window to return here."; color = col::ok; }
+      if (is_running) { const InstalledPatch *mod = entry.find_patch(game_scd_variant_); line = std::string("Running in the viewer. Close its window to return here.") + (entry.patches.empty() ? std::string() : mod == nullptr ? std::string(" Version: Vanilla.") : " Version: " + patch_label(*mod) + "."); color = col::ok; }
       else if (is_building) { line = "Preparing with " + mode + ". This can take several minutes the first time."; color = col::warn; }
       else if (info.status == GameStatus::metadata_only) { line = "The prepared version was removed on purpose: history, saves and recordings are kept. Prepare it again to play."; color = col::info; }
       else if (scd_launch_job_.valid() && scd_launch_id_ == entry.id()) { line = "Checking the BIOS, the program and the disc files before launch..."; color = col::warn; }
@@ -323,7 +323,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     else if (info.status == GameStatus::failed) { line = "Preparation failed. See what happened below, then Retry."; color = col::err; }
     else if (info.status == GameStatus::stale) { line = info.other_mode_ready ? "No " + mode + " version yet; the other mode's version is still available." : "The stored version is from another release or option set. Prepare to play."; color = col::warn; }
     else { line = "Not prepared yet. Prepare & play makes the native program (" + mode + ") on this computer, then starts the game."; }
-    if (!entry.patches.empty() && !info.sega_cd && !is_running && !is_building) {   // SEG-122: always say which version Play starts
+    if (!entry.patches.empty() && !is_running && !is_building) {   // SEG-122: always say which version Play starts
       const InstalledPatch *sel = entry.selected_patch();
       line += sel == nullptr ? " Play starts the original game." : " Play starts the selected mod.";
     }
@@ -377,7 +377,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     const bool runnable_now = info.sega_cd ? info.scd.state == scd::State::ready : info.runnable();
     const bool queued = is_queued(entry.id());
     // SEG-122: with an installed patch Play becomes a split button even when the selected version is not built: Vanilla stays one chevron away.
-    const bool split = !entry.patches.empty() && !info.sega_cd;
+    const bool split = !entry.patches.empty();
     const bool play_slot = !locate_primary && !mapper_needed && (runnable_now || split);
     const bool prepare_primary = !runnable_now && !locate_primary && !mapper_needed && !queued;   // the "build" slot is the one primary
     const float play_w = std::min(ctx_.u(150.0F), (tw - ctx_.u(16.0F)) * 0.36F), build_w = std::min(ctx_.u(170.0F), (tw - ctx_.u(16.0F)) * 0.40F), more_w = std::min(ctx_.u(96.0F), tw - play_w - build_w - ctx_.u(16.0F));
@@ -542,6 +542,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
   const bool busy_now = is_building(entry.id()) || is_queued(entry.id()) || game_ != nullptr || maintenance_active() ||
                         (scd_game && (scd_import_job_.valid() || scd_launch_job_.valid()));  // other games' builds never lock this game's options
   const bool sms = entry.platform_id == "master-system";
+  const scd::EntryRecord scd_selected = scd_game ? entry.scd_record(entry.selected_variant) : scd::EntryRecord{};   // SEG-148-T016: the program facts below are the selected variant's
   const RomView probe = scd_game ? RomView{} : view_for(entry);
   const float pad = ctx_.u(16.0F), inner = w - 2 * pad;
   const bool side_labels = inner > ctx_.u(470.0F);
@@ -674,7 +675,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
     std::string text;
     ImU32 color = col::text2;
     const char *icon = "info";
-    const std::string scd_sel_code = scd_game ? std::string(scd::selected_build_mode(entry.sega_cd)) : std::string(), scd_built_code = scd_game ? entry.sega_cd.program_built_mode : std::string();
+    const std::string scd_sel_code = scd_game ? std::string(scd::selected_build_mode(entry.sega_cd)) : std::string(), scd_built_code = scd_selected.program_built_mode;
     if (scd_game) {   // the same slot says what the program is, versus what is selected
       if (is_building(entry.id())) { text = "Preparing the " + selected + " program..."; color = col::warn; icon = "reset"; }
       else if (scd_import_job_.valid() && scd_import_target_ == entry.id()) { text = "Verifying: " + format_bytes(scd_done_.load()) + (scd_total_ > 0 ? " of " + format_bytes(scd_total_) : std::string()); color = col::warn; icon = "reset"; }
@@ -709,8 +710,8 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
   }
   // ---- Sega CD: what the selected mode means and what the last run says (the same notes slot the Master System uses for its mapper) ----
   if (scd_game) {
-    const std::string selected_code = scd::selected_build_mode(entry.sega_cd), built = entry.sega_cd.program_built_mode;
-    const bool has_program = !entry.sega_cd.program.path.empty();
+    const std::string selected_code = scd::selected_build_mode(entry.sega_cd), built = scd_selected.program_built_mode;
+    const bool has_program = !scd_selected.program.path.empty();
     const auto note = [&](ImU32 color, const std::string &text, float size = 11.5F) {
       ImGui::SetCursorScreenPos(ImVec2(cx, y));
       y += paragraph(ctx_, ctx_.regular, ctx_.u(size), color, ctl_w, text) + ctx_.u(4.0F);
@@ -721,8 +722,8 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
       note(col::text2, "File-first compiles the structurally supported instructions of eligible disc files before the game runs; the game's own loads are still verified byte for byte before any of that code runs. "
                        "Files that are oversize, duplicated or without code structure are not covered, and transformed or generated code is never guessed. It applies at the next Build.");
     if (has_program && built == "file_first")
-      note(col::text2, std::string("The disc inventory of the current program is ") + (entry.sega_cd.program_file_first_inventory == "complete" ? "complete." : "incomplete (a structurally filtered subset): code outside it still stops at an uncompiled entry."));
-    if (has_program && scd::is_uncompiled_entry_stop(entry.sega_cd.last_stop)) {
+      note(col::text2, std::string("The disc inventory of the current program is ") + (scd_selected.program_file_first_inventory == "complete" ? "complete." : "incomplete (a structurally filtered subset): code outside it still stops at an uncompiled entry."));
+    if (has_program && scd::is_uncompiled_entry_stop(scd_selected.last_stop)) {
       const auto rebuild = [&](const char *id, const char *label, const char *mode_code, const char *trace_line) {
         ImGui::SetCursorScreenPos(ImVec2(cx, y));
         if (button(ctx_, id, label, ImVec2(std::min(ctx_.u(240.0F), ctl_w), ctx_.u(32.0F)), Style::primary, can_build(entry, info), ctx_.icon("reset"))) {
@@ -735,12 +736,12 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
         y += ctx_.u(38.0F);
       };
       if (built == "file_first")
-        note(col::warn, "The last run ended at an uncompiled entry (" + entry.sega_cd.last_stop + ") even with File-first: that code is probably not in an eligible disc file (oversize, duplicated, without structure, transformed or generated at run time), so rebuilding will not change it.", 12.0F);
+        note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + ") even with File-first: that code is probably not in an eligible disc file (oversize, duplicated, without structure, transformed or generated at run time), so rebuilding will not change it.", 12.0F);
       else if (built == "optimized") {
-        note(col::warn, "The last run ended at an uncompiled entry (" + entry.sega_cd.last_stop + "): the experimental build omitted code the game needed. A full Compatibility rebuild starts the game again from reset.", 12.0F);
+        note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): the experimental build omitted code the game needed. A full Compatibility rebuild starts the game again from reset.", 12.0F);
         rebuild("scd_rebuild_compat", "Rebuild with Compatibility", "compatibility", "scd=compat_rebuild_after_uncompiled_entry");
       } else {
-        note(col::warn, "The last run ended at an uncompiled entry (" + entry.sega_cd.last_stop + "): the build only compiled the code its own run reached. Rebuilding with File-first (structural) can precompile eligible disc files; it does not fix transformed or unavailable code.", 12.0F);
+        note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): the build only compiled the code its own run reached. Rebuilding with File-first (structural) can precompile eligible disc files; it does not fix transformed or unavailable code.", 12.0F);
         rebuild("scd_rebuild_file_first", "Rebuild with File-first", "file_first", "scd=file_first_rebuild_after_uncompiled_entry");
       }
     }
@@ -798,7 +799,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
     else dl->AddTriangleFilled(ImVec2(c.x - ctx_.u(3.0F), c.y - ctx_.u(5.0F)), ImVec2(c.x + ctx_.u(4.0F), c.y), ImVec2(c.x - ctx_.u(3.0F), c.y + ctx_.u(5.0F)), col::text2);
     draw_text(dl, ctx_.bold, ctx_.u(12.5F), col::text, ImVec2(ra.x + ctx_.u(24.0F), c.y - ctx_.u(7.5F)), "Advanced build options");
     std::string summary;
-    if (scd_game) summary = entry.sega_cd.program.path.empty() ? "no program imported" : "program: " + file_name_text(entry.sega_cd.program.path);
+    if (scd_game) summary = scd_selected.program.path.empty() ? "no program imported" : "program: " + file_name_text(scd_selected.program.path);
     else if (!sms) summary = std::string(entry.hint_alias_discovery ? "H-int discovery on" : "H-int discovery off") + (entry.mapper.empty() ? "" : ", lock-on cartridge");
     else summary = "none for this console";
     const std::string sum_shown = ellipsize(ctx_.regular, ctx_.u(11.5F), inner * 0.5F, summary);
@@ -808,12 +809,12 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
     y += ctx_.u(32.0F);
     if (show_advanced_) {
       if (scd_game) {   // the verified program: import one built elsewhere, or check the current one again (Locate BIOS / disc: the More menu and the provenance rows)
-        const scd::EntryRecord &r = entry.sega_cd;
+        const scd::EntryRecord &r = scd_selected;
         const bool scd_busy = scd_import_job_.valid() || scd_launch_job_.valid() || game_ != nullptr || scd_build_ != nullptr;
         ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-        if (button(ctx_, "scd_attach", r.program.path.empty() ? "Import program..." : "Replace program...", ImVec2(ctx_.u(180.0F), ctx_.u(32.0F)), Style::secondary, !scd_busy, ctx_.icon("import"))) scd_browse("scd_attach", entry.id());
+        if (button(ctx_, "scd_attach", r.program.path.empty() ? "Import program..." : "Replace program...", ImVec2(ctx_.u(180.0F), ctx_.u(32.0F)), Style::secondary, !scd_busy && entry.selected_variant.empty(), ctx_.icon("import"))) scd_browse("scd_attach", entry.id());
         ImGui::SameLine(0.0F, ctx_.u(8.0F));
-        if (button(ctx_, "scd_verify", "Verify again", ImVec2(ctx_.u(140.0F), ctx_.u(32.0F)), Style::secondary, !scd_busy && !r.program.path.empty(), ctx_.icon("check"))) scd_start_import(entry.id(), {}, {}, {});
+        if (button(ctx_, "scd_verify", "Verify again", ImVec2(ctx_.u(140.0F), ctx_.u(32.0F)), Style::secondary, !scd_busy && !r.program.path.empty(), ctx_.icon("check"))) scd_start_import(entry.id(), {}, {}, {}, entry.selected_variant);
         if (ImGui::IsItemHovered()) tooltip(ctx_, "Hashes the program and every disc file again (takes a few seconds for a full disc).");
         y = ImGui::GetCursorScreenPos().y + ctx_.u(6.0F);
         ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
@@ -863,7 +864,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
   dl->AddRectFilled(ImVec2(a.x + ctx_.u(1.0F), a.y + ctx_.u(2.0F)), ImVec2(a.x + ctx_.u(4.0F), a.y + h - ctx_.u(2.0F)), col::btn_top, ctx_.u(2.0F));
   {
     // A Sega CD program is "up to date" only when it was built with the selected mode (an imported program of unknown mode matches Compatibility only).
-    const std::string scd_built = entry.sega_cd.program_built_mode, scd_sel = scd_game ? std::string(scd::selected_build_mode(entry.sega_cd)) : std::string();
+    const std::string scd_built = scd_selected.program_built_mode, scd_sel = scd_game ? std::string(scd::selected_build_mode(entry.sega_cd)) : std::string();
     const bool ready = info.status == GameStatus::ready && (!scd_game || (scd_built.empty() ? scd_sel == "compatibility" : scd_built == scd_sel));
     const std::string sel = selected_mode_label(entry);
     state_dot_text(ctx_, dl, ImVec2(a.x + w - pad, a.y + ctx_.u(13.0F)), ready ? sel + " - up to date" : (info.older.playable ? sel + " - prepare again recommended" : sel + " - not prepared"), ready ? col::ok : col::warn, w * 0.5F);
@@ -884,7 +885,11 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const ImVec2 a = ImGui::GetCursorScreenPos();
   const float pad = ctx_.u(16.0F), inner = w - 2 * pad;
-  const bool busy_now = is_building(entry.id()) || is_queued(entry.id()) || game_ != nullptr || maintenance_active();
+  const bool disc_game = entry.platform_id == "sega-cd";
+  const bool busy_now = is_building(entry.id()) || is_queued(entry.id()) || game_ != nullptr || maintenance_active() || scd_mod_job_.valid();
+  // what a package must be made for: the exact cartridge image, or the canonical identity of the disc (measured from its files)
+  const std::string target_image = disc_game ? (entry.sega_cd.disc_identity.empty() ? std::string("this exact disc (identity not measured yet)") : "exact disc " + entry.sega_cd.disc_identity.substr(0, 12) + "...")
+                                             : "exact original image " + (entry.sha256.size() >= 12 ? entry.sha256.substr(0, 12) + "..." : entry.sha256);
   const std::string unavailable = mods_unavailable_reason(entry.platform_id);
   dl->ChannelsSplit(2);
   dl->ChannelsSetCurrent(1);
@@ -903,12 +908,16 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner, unavailable) + ctx_.u(6.0F);
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-    y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Mod packages are verified and played for Genesis games only; Master System and Sega CD games keep their own preparation and play flow on the Overview.") + ctx_.u(4.0F);
+    y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Mod packages are verified and played for Genesis and Sega CD games only; Master System games keep their own preparation and play flow on the Overview.") + ctx_.u(4.0F);
   } else {
     if (selected != nullptr) { header_state = "Mod selected: " + selected->name; header_color = col::info; }
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner,
                    "Mods are optional packages (.segapatch) made for this exact game. Each one is verified against your original game before anything is installed, and is prepared as its own separate program. The original game, its program and its save data are never changed.") + ctx_.u(8.0F);
+    if (disc_game) {
+      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y - ctx_.u(4.0F)));
+      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Sega CD mods are experimental. Every mod has its own program, backup RAM, save states and recordings. Checking a package reads your whole disc, which takes a moment.") + ctx_.u(4.0F);
+    }
     const std::string block = mod_switch_block(entry);
     // ---- the actions first, so they are in view without scrolling: Install mod, and for the selected version Prepare selected mod until built, then Play ----
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
@@ -989,7 +998,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         const remote::Entry &o = *row.offer;
         title = o.name + " " + o.version;
         kind_line = std::string(o.executable_code ? "Native C source (runs with host-process permissions, not sandboxed)" : "Data only (no executable code)") + " - from the official catalog";
-        target_line = "Target: " + entry.title() + ", exact original image " + (entry.sha256.size() >= 12 ? entry.sha256.substr(0, 12) + "..." : entry.sha256) + ". " + o.supported_scope + " Gameplay: " + o.gameplay;
+        target_line = "Target: " + entry.title() + ", " + target_image + ". " + o.supported_scope + " Gameplay: " + o.gameplay;
         const bool update = remote::catalog_state(o, entry) == remote::State::update_available;
         status_label = downloading ? "Downloading... " + std::to_string(download_size_ == 0 ? 0 : std::min<std::uint64_t>(100, catalog_progress_.received.load() * 100 / download_size_)) + "%"
                                    : (update ? "Update available - not installed" : "Available to install - not installed");
@@ -1010,7 +1019,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         st = mod_status_of(entry, info, p);
         title = patch_label(p);
         kind_line = mod_kind_label(p) + (p.author.empty() ? std::string(". Author not recorded.") : " - by " + p.author);
-        target_line = "Target: " + entry.title() + ", exact original image " + (entry.sha256.size() >= 12 ? entry.sha256.substr(0, 12) + "..." : entry.sha256) + ". " +
+        target_line = "Target: " + entry.title() + ", " + target_image + ". " +
                       (p.schema3 ? std::string("Schema 3 mod") : std::string("Schema 1/2 patch package")) + ". " +
                       (mod_capabilities_label(p).empty() ? std::string("Capabilities: not recorded here.") : "Reads: " + mod_capabilities_label(p) + ".");
         status_label = st.label;
@@ -1139,8 +1148,9 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
   };
   const long long now = std::time(nullptr);
   const bool scd_game = entry.platform_id == "sega-cd";
+  const scd::EntryRecord scd_selected = scd_game ? entry.scd_record(entry.selected_variant) : scd::EntryRecord{};   // the program rows are the selected variant's; the BIOS and disc rows the game's
   if (scd_game) {   // SEG-109: the Sega CD counterparts of the ROM rows (the BIOS and the disc are the game's inputs), then the program
-    const scd::EntryRecord &r = entry.sega_cd;
+    const scd::EntryRecord &r = scd_selected, &inputs = entry.sega_cd;
     const auto input_file = [&](const char *label, const std::string &path, std::uint64_t size, const std::string &digest, const char *purpose, const char *action_id) {
       std::error_code ec;
       const fs::path file = path_from_text(path);
@@ -1151,8 +1161,8 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
         else scd_browse(purpose, entry.id());
       }
     };
-    input_file("BIOS", r.bios_path, r.bios_size, r.bios_sha256, "scd_locate_bios", "bios_action");
-    input_file("Disc (CUE)", r.cue_path, r.cue_size, r.cue_sha256, "scd_locate_cue", "cue_action");
+    input_file("BIOS", inputs.bios_path, inputs.bios_size, inputs.bios_sha256, "scd_locate_bios", "bios_action");
+    input_file("Disc (CUE)", inputs.cue_path, inputs.cue_size, inputs.cue_sha256, "scd_locate_cue", "cue_action");
     if (row("Game identity", entry.sha256.substr(0, 16) + " ... " + entry.sha256.substr(48), col::text, "Identifies the game: derived from the BIOS and disc digests; the library never matches by name.", "Copy", "copy_sha")) { SDL_SetClipboardText(entry.sha256.c_str()); toast("SHA-256 copied."); }
     // SEG-150-T005: attaching or re-verifying a prebuilt program is reachable right here (Advanced); each is checked against exactly this BIOS and disc and refused with a typed reason otherwise.
     const bool prog_busy = scd_import_job_.valid() || scd_launch_job_.valid() || game_ != nullptr || scd_build_ != nullptr;
@@ -1163,7 +1173,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
       if (row("Program", file_name_text(r.program.path) + "  (" + format_bytes(r.program.size) + ", SHA-256 " + short_hash(r.program.sha256) + ")", col::text, u8s(program.parent_path()), "Replace", "prog_replace") && !prog_busy) scd_browse("scd_attach", entry.id());
       row("Program kind", std::string(r.program.viewer ? "Viewer build (playable)" : "Headless-only build (not playable in the viewer)") + ", runtime contract " + std::to_string(r.program.runtime_abi),
           r.program.viewer && r.program.runtime_abi == scd::supported_runtime_abi ? col::text : col::warn);
-      if (row("Verified", fmt_date(r.program.verified_at), col::text2, "The program's own statement matches your BIOS and disc; it is not signed or compiled by Segarecomp when imported. Verify checks it and every disc file again.", "Verify", "prog_verify") && !prog_busy) scd_start_import(entry.id(), {}, {}, {});
+      if (row("Verified", fmt_date(r.program.verified_at), col::text2, "The program's own statement matches your BIOS and disc; it is not signed or compiled by Segarecomp when imported. Verify checks it and every disc file again.", "Verify", "prog_verify") && !prog_busy) scd_start_import(entry.id(), {}, {}, {}, entry.selected_variant);
     }
   } else {
   if (row("ROM SHA-256", entry.sha256.substr(0, 16) + " ... " + entry.sha256.substr(48), col::text, "Identifies the game: the library never matches by name.", "Copy", "copy_sha")) { SDL_SetClipboardText(entry.sha256.c_str()); toast("SHA-256 copied."); }
@@ -1196,7 +1206,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
     row("Build version", (info.build.version.empty() ? std::string("unknown release") : "Segarecomp " + info.build.version) + (info.build.toolchain.empty() ? std::string() : "  -  " + info.build.toolchain), col::text);
   else row("Build version", info.status == GameStatus::ready ? "unknown (adopted build)" : "no current build", col::text2, std::string("This release: Segarecomp ") + SEGARECOMP_LAUNCHER_VERSION + ", zig " + SEGARECOMP_ZIG_VERSION);
   if (scd_game) {
-    const scd::EntryRecord &r = entry.sega_cd;
+    const scd::EntryRecord &r = scd_selected;
     std::error_code ec;
     const std::string built = r.program_built_mode;
     const std::string inventory = built == "file_first" ? std::string("; disc inventory ") + (r.program_file_first_inventory == "complete" ? "complete" : "incomplete (a structurally filtered subset)") : std::string();
@@ -1245,7 +1255,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
   row("Last run status", entry.last_played_at > 0 ? std::string(run_label(entry.last_run)) : "never played", entry.last_run == "failed" ? col::err : col::text,
       scd_game && scd_last_outcome_.count(entry.id()) != 0 ? scd_last_outcome_.at(entry.id()) : std::string());
   if (scd_game)
-    row("Diagnostics", entry.sega_cd.last_stop.empty() ? std::string("No typed execution stop recorded.") : "Last typed execution stop: " + entry.sega_cd.last_stop + ".", col::text2,
+    row("Diagnostics", scd_selected.last_stop.empty() ? std::string("No typed execution stop recorded.") : "Last typed execution stop: " + scd_selected.last_stop + ".", col::text2,
         info.has_failed_dir ? "A failed build folder with its sanitized log is kept for review." : std::string());
   else
   row("Diagnostics", info.compat_known ? "Experimental analysis metadata for this ROM ships with this release." : "No ROM-specific analysis metadata ships with this release.", col::text2,
@@ -1611,7 +1621,7 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
   if (details_has_mods(entry)) {
     const InstalledPatch *sel = entry.selected_patch();
     const std::string unavailable = mods_unavailable_reason(entry.platform_id);
-    const std::string sub = !unavailable.empty() ? std::string("Not available for this platform: mods are for Genesis games only.")
+    const std::string sub = !unavailable.empty() ? std::string("Not available for this platform: mods are for Genesis and Sega CD games only.")
                             : entry.patches.empty() ? std::string("No mod installed  -  original game selected. Install one from a .segapatch package.")
                                                     : std::to_string(entry.patches.size()) + (entry.patches.size() == 1 ? " mod installed" : " mods installed") + "  -  " + (sel == nullptr ? "original game selected" : "mod selected: " + sel->name);
     std::string sub_line = sub;
