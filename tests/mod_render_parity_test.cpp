@@ -9,6 +9,7 @@
 //   ordinary       an ordinary (not exact-frame) provider on the Sega CD: its output is served for the frame presented at the onset that ran it.
 //   capability     overlay / scenery / frame.vdp without the adapter or without the grant: refused or a capability fault; an optional frame.vdp is inconsistent.
 //   minor6         a provider built for ABI 2 minor 6 still builds (placeholders) and runs.
+//   approximate    (SEG-148-T019, ADR 0362) scenery_approximate per plane and row: pixels unchanged, credit withheld for exactly the marked plane rows, negatives, both hosts.
 //   vanilla        the native frame and the guest state are those of the same machine without a mod.
 //   journal        (ADR 0358) the active-display VRAM journal of the Sega CD presentation: a write-then-restore is journaled while the endpoint comparison sees nothing, a 68K->VDP DMA is spread over
 //                  the lines of the slot model, a vertical-blank write is not journaled, an overflow leaves the frame without a journal, and the native frames equal those of an unmodded machine.
@@ -38,6 +39,8 @@ typedef struct WidescreenState {
   uint32_t suppress_count;
   uint8_t suppress[4];
   int suppress_status;
+  uint32_t both_planes, approx_planes, approx_from[2], approx_to[2], generic_b, approx_probe, approx_rows, approx_bytes, approx_last;
+  int approx_status;
 } WidescreenState;
 extern WidescreenState g_widescreen_scd, g_widescreen_gen;
 extern unsigned g_scd_minor6_calls, g_scd_minor6_audio_null, g_scd_minor6_placeholders_null;
@@ -950,6 +953,200 @@ void word_ram() {
   scd_vdp_present_set_extension(m, nullptr);
 }
 
+// ---- SEG-148-T019 (ADR 0362): scenery_approximate, per plane and per row: the words are presented, the credit is withheld, nothing is a fault ----
+using RowSet = std::array<bool, 224>;
+RowSet rows_of(const uint8_t *bits) {
+  RowSet r{};
+  for (unsigned y = 0; y < 224U; ++y) r[y] = ((bits[y >> 3U] >> (y & 7U)) & 1U) != 0U;
+  return r;
+}
+RowSet rows_outside(unsigned from, unsigned to) {
+  RowSet r{};
+  for (unsigned y = 0; y < 224U; ++y) r[y] = y < from || y >= to;
+  return r;
+}
+RowSet rows_inside(unsigned from, unsigned to) {
+  RowSet r{};
+  for (unsigned y = 0; y < 224U; ++y) r[y] = y >= from && y < to;
+  return r;
+}
+void mark(WidescreenState &w, unsigned plane, unsigned from, unsigned to) {
+  w.approx_planes |= 1U << plane;
+  w.approx_from[plane] = from;
+  w.approx_to[plane] = to;
+}
+struct Presented {
+  std::unique_ptr<Session> s = std::make_unique<Session>();
+  std::unique_ptr<Target> t = std::make_unique<Target>();
+  uint64_t onset = 2;
+  bool start(uint64_t caps) {
+    if (!s->init(widescreen_scd_provider(nullptr), caps, 0U, true) || scd_mod_render_attached(s->machine.m.get()) != 0) return false;
+    t->attach(s->machine.m->mod_present_compat, s->machine.m->mod_present_caps);
+    return scd_vdp_present_enable(s->machine.m.get()) == 0 && scd_vdp_present_set_extension(s->machine.m.get(), &t->ext) == 0;
+  }
+  GenesisExtensionResult next() {
+    ++onset;
+    check(s->machine.run_to_barrier(onset), "frame " + std::to_string(onset));
+    return t->ext.result;
+  }
+  ~Presented() { if (s->machine.m != nullptr) scd_vdp_present_set_extension(s->machine.m.get(), nullptr); }
+};
+
+void approximate() {
+  const auto c2 = rgb_of(kCram2), c3 = rgb_of(kCram3);
+  const std::size_t bytes = (320U + 2U * kSide) * 224U * 3U;
+  const RowSet all = rows_inside(0U, 224U), none{};
+  {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.both_planes = 1U;
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    GenesisExtensionResult r = p.next();
+    check(r.authored == 1U && r.authored_row_count == 224U && r.plane_authored_row_count[0] == 224U && r.plane_authored_row_count[1] == 224U && r.approximate_row_count[0] == 0U && r.approximate_row_count[1] == 0U,
+          "unmarked: authored, every row credited to both planes");
+    const std::vector<uint8_t> exact(p.t->surface.begin(), p.t->surface.begin() + static_cast<std::ptrdiff_t>(bytes));
+    check(equal_rgb(p.t->pixel(p.t->surface, 0U, 60U), c2) && equal_rgb(p.t->pixel(p.t->surface, kSide + 320U, 60U), c3), "the left columns are plane A's word, the right columns plane B's");
+    const auto same_picture = [&]() { return std::memcmp(exact.data(), p.t->surface.data(), bytes) == 0; };
+
+    // one plane, some rows
+    mark(g_widescreen_scd, 1U, 50U, 100U);
+    r = p.next();
+    check(g_widescreen_scd.approx_status == SEGA_MOD_OK && same_picture(), "plane B approximate: the same pixels, the words are presented");
+    check(r.compat_accepted == (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SCENERY) && r.compat_reason == 0U && r.authored == 0U && p.s->sched->fault.faulted == 0U, "served, no fault or decline, the frame is not authored");
+    check(rows_of(r.plane_authored_rows[0]) == all && rows_of(r.plane_authored_rows[1]) == rows_outside(50U, 100U) && r.plane_authored_row_count[0] == 224U && r.plane_authored_row_count[1] == 174U,
+          "credit withheld for exactly plane B's marked rows; plane A keeps all of its own");
+    check(rows_of(r.approximate_rows[0]) == none && rows_of(r.approximate_rows[1]) == rows_inside(50U, 100U) && r.approximate_row_count[1] == 50U, "the approximate rows are reported per plane");
+    check(rows_of(r.authored_rows) == all && r.authored_row_count == 224U, "a row with exact words of the other plane stays an authored row");
+
+    // both planes on overlapping rows: only there is no exact word left
+    mark(g_widescreen_scd, 0U, 60U, 70U);
+    r = p.next();
+    check(same_picture() && r.authored == 0U && rows_of(r.authored_rows) == rows_outside(60U, 70U) && r.authored_row_count == 214U && rows_of(r.plane_authored_rows[0]) == rows_outside(60U, 70U) &&
+              rows_of(r.plane_authored_rows[1]) == rows_outside(50U, 100U),
+          "rows marked on both planes are not authored rows");
+
+    // the mark lives for one frame
+    g_widescreen_scd.approx_planes = 0U;
+    r = p.next();
+    check(same_picture() && r.authored == 1U && r.authored_row_count == 224U && r.approximate_row_count[0] == 0U && r.approximate_row_count[1] == 0U, "the next frame without a mark is authored again");
+
+    // the VDP's own word of a generic row is credited as a provider word; a mark withholds that credit too
+    g_widescreen_scd.generic_b = 1U;
+    r = p.next();
+    const std::vector<uint8_t> generic(p.t->surface.begin(), p.t->surface.begin() + static_cast<std::ptrdiff_t>(bytes));
+    check(r.authored == 1U && r.plane_authored_row_count[1] == 224U, "generic rows are credited (unchanged)");
+    mark(g_widescreen_scd, 1U, 0U, 224U);
+    r = p.next();
+    check(std::memcmp(generic.data(), p.t->surface.data(), bytes) == 0 && r.authored == 0U && r.plane_authored_row_count[1] == 0U && r.approximate_row_count[1] == 224U && r.authored_row_count == 224U &&
+              r.compat_reason == 0U,
+          "approximate generic rows: the same pixels, no plane B credit");
+
+    // the host-private flag is honoured only on the trusted attach: without it a flagged answer is an unanswered cell, never a credited one
+    p.t->ext.compat_private_words = 0U;
+    r = p.next();
+    check(r.compat_reason == GENESIS_COMPAT_FAULT && r.authored == 0U, "no private words: the flagged value is not a word");
+    p.t->ext.compat_private_words = 1U;
+  }
+  {   // the other plane left to the generic extension: exactly the marked rows lose the authored row; a mark on a plane without a window changes nothing
+    g_widescreen_scd = WidescreenState{};
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    mark(g_widescreen_scd, 1U, 0U, 224U);
+    GenesisExtensionResult r = p.next();
+    check(r.authored == 1U && r.authored_row_count == 224U && r.approximate_row_count[1] == 0U, "a mark on a plane without a window has no effect");
+    g_widescreen_scd.approx_planes = 0U;
+    mark(g_widescreen_scd, 0U, 8U, 24U);
+    r = p.next();
+    check(r.authored == 0U && rows_of(r.authored_rows) == rows_outside(8U, 24U) && r.authored_row_count == 208U && equal_rgb(p.t->pixel(p.t->surface, 0U, 10U), c2), "one window, marked rows: not authored rows, still presented");
+    p.t->original();
+    r = p.next();
+    check(r.compat_accepted == GENESIS_COMPAT_HUD && r.approximate_row_count[0] == 0U && r.authored == 0U, "Original: no scenery is asked for, nothing is approximate");
+    p.t->wide();
+    // a mark hides no failure: cells the window does not answer stay a fault
+    g_widescreen_scd.mode = 11;
+    g_widescreen_scd.approx_planes = 0U;
+    mark(g_widescreen_scd, 0U, 0U, 224U);
+    r = p.next();
+    check(r.compat_reason == GENESIS_COMPAT_FAULT && r.authored == 0U && r.authored_row_count == 0U && p.s->sched->fault.faulted == 0U, "an unanswered cell of a marked row still fails");
+  }
+  {   // a mark alone serves nothing
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.mode = 1;   // a wrong-margin placement withdraws the windows; the mark must not stand in for them
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    mark(g_widescreen_scd, 0U, 0U, 224U);
+    const GenesisExtensionResult r = p.next();
+    check(r.compat_accepted == GENESIS_COMPAT_HUD && r.approximate_row_count[0] == 0U, "withdrawn scenery: nothing approximate is presented");
+  }
+  // negatives: range, capability and phase violations fault the callback; nothing is served
+  struct Range { unsigned probe, rows, bytes, last; const char *what; };
+  for (const Range &n : {Range{1U, 0U, 0U, 0U, "NULL mask"}, Range{2U, 0U, 0U, 0U, "plane 2"}, Range{3U, 0U, 0U, 0U, "a second submission for a plane"}, Range{4U, 0U, 0U, 0U, "rows 0"},
+                         Range{4U, 449U, 57U, 0U, "rows 449"}, Range{4U, 224U, 27U, 0U, "short mask_bytes"}, Range{4U, 224U, 29U, 0U, "long mask_bytes"}, Range{4U, 4U, 1U, 0x10U, "a padding bit"}}) {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.approx_probe = n.probe;
+    g_widescreen_scd.approx_rows = n.rows; g_widescreen_scd.approx_bytes = n.bytes; g_widescreen_scd.approx_last = n.last;
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    const GenesisExtensionResult r = p.next();
+    check(g_widescreen_scd.approx_status == SEGA_MOD_E_RANGE && p.s->sched->fault.faulted == 1U && std::string(p.s->sched->fault.cause) == "range" && r.compat_accepted == 0U, std::string("range fault: ") + n.what);
+  }
+  {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.approx_probe = 4U;
+    g_widescreen_scd.approx_rows = 448U; g_widescreen_scd.approx_bytes = 56U;
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    const GenesisExtensionResult r = p.next();
+    check(g_widescreen_scd.approx_status == SEGA_MOD_OK && p.s->sched->fault.faulted == 0U && r.compat_accepted != 0U, "448 rows / 56 bytes are accepted");
+  }
+  {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.approx_probe = 5U;
+    Presented p;
+    check(p.start(cap(SEGA_MOD_CAP_FRAME_VDP) | cap(SEGA_MOD_CAP_OVERLAY_RGBA)), "attach without scenery.words");
+    (void)p.next();
+    check(g_widescreen_scd.approx_status == SEGA_MOD_E_CAPABILITY && p.s->sched->fault.faulted == 1U && std::string(p.s->sched->fault.cause) == "capability", "scenery_approximate needs scenery.words");
+  }
+  {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.approx_probe = 6U;
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    (void)p.next();
+    check(g_widescreen_scd.approx_status == SEGA_MOD_E_PHASE, "scenery_approximate outside render is SEGA_MOD_E_PHASE");
+  }
+  {   // the same marks through the Genesis scheduled-mod host: identical result and surface
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.both_planes = 1U;
+    mark(g_widescreen_scd, 1U, 50U, 100U);
+    mark(g_widescreen_scd, 0U, 60U, 70U);
+    const WidescreenState script = g_widescreen_scd;
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    GenesisExtensionResult r1 = p.next();
+    r1.sequence = 0U;
+    check(p.t->composes > 0U && r1.approximate_row_count[1] == 50U, "a Sega CD frame to replay");
+    std::unique_ptr<GenesisRuntime> rt{new GenesisRuntime};
+    std::memset(static_cast<void *>(rt.get()), 0, sizeof *rt);
+    rt->pc = 0x200U; rt->sr = 0x2700U;
+    auto capture = std::make_unique<GenesisRasterCapture>();
+    std::memset(static_cast<void *>(capture.get()), 0, sizeof *capture);
+    auto g = std::make_unique<Target>();
+    void *state = nullptr;
+    g->attach(segarecomp_patch_provider(&state), p.s->machine.m->mod_present_caps);
+    capture->extension = &g->ext;
+    rt->live_raster = capture.get();
+    g_widescreen_gen = script;
+    check(segarecomp_capture_mod_begin(rt.get()) == 0, "Genesis attach");
+    std::memcpy(g->compat_ram.data(), p.t->work_ram.data(), g->compat_ram.size());
+    g->ext.compat_ram_valid = 1U;
+    GenesisExtensionResult r2{};
+    genesis_frame_extension_run(&g->ext, p.t->vram.data(), p.t->raster.get(), p.t->native.get(), &r2);
+    check(std::memcmp(&r1, &r2, sizeof r1) == 0 && std::memcmp(p.t->surface.data(), g->surface.data(), bytes) == 0, "Genesis: identical per-plane credit, approximate rows and surface");
+    segarecomp_capture_mod_end(rt.get());
+  }
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -963,6 +1160,7 @@ int main(int argc, char **argv) {
   if (only.empty() || only == "bound") bound();
   if (only.empty() || only == "word_ram") word_ram();
   if (only.empty() || only == "suppress") suppress();
+  if (only.empty() || only == "approximate") approximate();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

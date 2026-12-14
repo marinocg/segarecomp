@@ -59,6 +59,9 @@ typedef enum GenesisExtensionReason {
 /* SEG-152-T007 (ADR 0320 decision 8 addendum): a HOST-PRIVATE scenery_word answer, deliberately not in the public ABI 1 SDK header. It asks the producer for the VDP-derived name-table word of the cell read from the frame-start VRAM, counted as a
  * provider-answered word (the exact ABI 1 `own_plane` semantics: return 1 with that word). Valid only when GenesisFrameExtension::compat_private_words is non-zero; otherwise it is an unanswered cell like any unsupported value. */
 #define GENESIS_COMPAT_WORD_VDP_START 3
+/* SEG-148-T019 (ADR 0362): HOST-PRIVATE flag on an answered cell (1 or GENESIS_COMPAT_WORD_VDP_START): the word is presented like any answer, but it is an approximation: its plane earns no authored credit and the
+ * frame is not authored. Honoured only when compat_private_words is non-zero; otherwise the flagged value is an unanswered cell like any unsupported one. */
+#define GENESIS_COMPAT_WORD_APPROXIMATE 0x100
 
 #define GENESIS_EXT_FLAG_WINDOW_EDGE 0x01U     /* the window plane covers a native edge on some rows: Plane A is omitted off-screen on those rows */
 #define GENESIS_EXT_FLAG_COLUMN_VSCROLL 0x02U  /* per-column vertical scroll differs across columns: the nearest edge column's value is used */
@@ -94,7 +97,7 @@ typedef struct GenesisExtensionResult {
   /* SEG-124 (ADR 0267): what a verified native compatibility provider contributed to THIS frame. All zero without a provider or when it declined the frame. */
   uint8_t compat_accepted; /* GENESIS_COMPAT_* components served for this frame */
   uint8_t compat_reason;   /* GenesisCompatReason when a provider was attached but declined (or partially failed) the frame */
-  uint8_t authored;        /* 1 = the provider ANSWERED at least one off-picture cell with a word of its own, no cell was left unanswered (a plane it deliberately left to the generic extension, ADR 0314, answers none and is not a
+  uint8_t authored;        /* (SEG-148-T019: and no word marked approximate was presented) 1 = the provider ANSWERED at least one off-picture cell with a word of its own, no cell was left unanswered (a plane it deliberately left to the generic extension, ADR 0314, answers none and is not a
                             * failure, but earns no credit), AND nothing else degraded the frame: the only case presented as authored. A frame whose every cell is generic, or unanswered, is never authored */
   uint8_t reserved2;
   /* Row-level provenance (W04): bit y is set when output row y's off-picture cells include at least one word the provider actually supplied, none of them was left unanswered, and no window plane owns either picture
@@ -109,6 +112,12 @@ typedef struct GenesisExtensionResult {
    * shows these rows from the surface, across its whole width, instead of the native picture. */
   uint16_t top_band_rows;
   uint8_t authored_rows[(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U];
+  /* SEG-148-T019 (ADR 0362): the same row provenance per plane (0 = A, 1 = B). `authored_rows` is the union of the two `plane_authored_rows`. A plane's bit needs an exact (not approximate) provider word of
+   * that plane on the row, under the row rules above; all zero when `authored_row_count` is withheld for the frame. `approximate_rows` marks the rows on which a word of that plane marked approximate was
+   * presented (whatever the frame's other flags). */
+  uint16_t plane_authored_row_count[2], approximate_row_count[2];
+  uint8_t plane_authored_rows[2][(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U];
+  uint8_t approximate_rows[2][(GENESIS_FRAME_MAX_HEIGHT + 7U) / 8U];
   uint16_t overlay_w, overlay_h; /* HUD overlay in the adapter's overlay buffer (0 = none) */
   uint16_t overlay_fx, overlay_fy; /* where the host draws it inside the native picture when the visible side cannot hold it */
   uint8_t layer_count;             /* SEG-140-T004: positioned/layered overlays the provider SUBMITTED for THIS frame (saturating at 255; only the first GENESIS_COMPAT_LAYERS_MAX descriptors are kept; images are in the adapter's `layer_rgba`; 0 = none) */

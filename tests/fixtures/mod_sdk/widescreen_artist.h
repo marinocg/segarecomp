@@ -11,6 +11,7 @@
  * Sprite suppression (ADR 0360): when `suppress_count` is non-zero the callback names those entries with suppress_sprites (after its drawing). Modes 9-13 use it: 9 = only the suppression, nothing drawn;
  * 10 = the normal frame but the HUD declined; 11 = HUD bound to the view and a window too narrow for the margin (a cell goes unanswered during production); 12 = a virtual-sprite set the compositor rejects;
  * 13 = the virtual sprite is the only drawing; 14 = the normal frame but the SPRITES declined; 15 = as 11 with only the SPRITES bound to the view.
+ * scenery_approximate (SEG-148-T019, ADR 0362) is driven by the both_planes / approx_* / generic_b fields, on top of any mode.
  * Strict C11, the package SDK allowlist only (no libc header). */
 typedef struct WidescreenState {
   unsigned calls, views, overlay_status, scenery_status;
@@ -22,11 +23,25 @@ typedef struct WidescreenState {
   uint32_t suppress_count;
   uint8_t suppress[4];
   int suppress_status;
+  /* SEG-148-T019 (scenery_approximate). `both_planes`: plane A's window holds only the left cells and plane B's only the right cells, so each side of the picture is one plane's word. */
+  uint32_t both_planes;
+  uint32_t approx_planes;                 /* bit p: mark rows approx_from[p] .. approx_to[p] - 1 of plane p */
+  uint32_t approx_from[2], approx_to[2];
+  uint32_t generic_b;                     /* also answer every row of plane B with the VDP's own word (scenery_generic_rows) */
+  uint32_t approx_probe;                  /* 1 NULL mask, 2 plane 2, 3 plane 0 twice, 4 rows approx_rows / mask_bytes approx_bytes / last byte approx_last; 5 only the call (capability probe); 6 the call at frame-end */
+  uint32_t approx_rows, approx_bytes, approx_last;
+  int approx_status;
 } WidescreenState;
 WidescreenState WS_STATE;
 
 static GenesisVirtualSpriteSet ws_set;
 static uint16_t ws_words[64 * 128];
+
+static void ws_mask(uint8_t mask[56], uint32_t from, uint32_t to) {
+  uint32_t i;
+  for (i = 0U; i < 56U; ++i) mask[i] = 0U;
+  for (i = from; i < to && i < 448U; ++i) mask[i >> 3U] |= (uint8_t)(1U << (i & 7U));
+}
 
 static void ws_phase(void *state, const SegaModHost *host) {
   const WsFeatures *f = (const WsFeatures *)host->platform_features;
@@ -34,10 +49,22 @@ static void ws_phase(void *state, const SegaModHost *host) {
   uint32_t side = 0U, cols, c, r, x0;
   uint8_t ram10 = 0U;
   (void)state;
+  if (WS_STATE.approx_probe == 6U && host->phase == SEGA_MOD_PHASE_FRAME_END && f->render != NULL) {
+    uint8_t mask[56];
+    ws_mask(mask, 0U, 8U);
+    WS_STATE.approx_status = f->render->scenery_approximate(0U, mask, 224U, 28U);
+    return;
+  }
   if (host->phase != SEGA_MOD_PHASE_RENDER) return;
   ++WS_STATE.calls;
   WS_STATE.last_frame = host->frame;
   if (f->render == NULL) return;
+  if (WS_STATE.approx_probe == 5U) {
+    uint8_t mask[56];
+    ws_mask(mask, 0U, 8U);
+    WS_STATE.approx_status = f->render->scenery_approximate(0U, mask, 224U, 28U);
+    return;
+  }
   if (WS_STATE.mode == 3) {
     WS_STATE.overlay_status = (unsigned)f->render->overlay_rect(0, 0, 8, 8, 0xFFFFFFFFU); /* no overlay.rgba grant: a capability fault */
     return;
@@ -84,9 +111,40 @@ static void ws_phase(void *state, const SegaModHost *host) {
   for (r = 0U; r < 32U; ++r)
     for (c = 0U; c < cols; ++c) {
       const int32_t cell = (int32_t)c - (int32_t)x0;
-      ws_words[r * cols + c] = (uint16_t)(cell < 0 ? 2U : cell >= 40 ? 3U : 0U);
+      ws_words[r * cols + c] = (uint16_t)(cell < 0 ? 2U : cell >= 40 && WS_STATE.both_planes == 0U ? 3U : 0U);
     }
   WS_STATE.scenery_status = (unsigned)f->render->scenery_window(0U, -(int32_t)x0, 0, cols, 32U, ws_words);
+  if (WS_STATE.both_planes != 0U) {
+    for (r = 0U; r < 32U; ++r)
+      for (c = 0U; c < cols; ++c) ws_words[r * cols + c] = (uint16_t)((int32_t)c - (int32_t)x0 >= 40 ? 3U : 0U);
+    (void)f->render->scenery_window(1U, -(int32_t)x0, 0, cols, 32U, ws_words);
+  }
+  {
+    uint8_t mask[56];
+    uint32_t p;
+    if (WS_STATE.generic_b != 0U) {
+      ws_mask(mask, 0U, 224U);
+      (void)f->render->scenery_generic_rows(1U, mask, 224U, 28U);
+    }
+    for (p = 0U; p < 2U; ++p)
+      if ((WS_STATE.approx_planes & (1U << p)) != 0U) {
+        ws_mask(mask, WS_STATE.approx_from[p], WS_STATE.approx_to[p]);
+        WS_STATE.approx_status = f->render->scenery_approximate(p, mask, 224U, 28U);
+      }
+    if (WS_STATE.approx_probe >= 1U && WS_STATE.approx_probe <= 4U) {
+      ws_mask(mask, 0U, 8U);
+      if (WS_STATE.approx_probe == 1U) WS_STATE.approx_status = f->render->scenery_approximate(0U, NULL, 224U, 28U);
+      if (WS_STATE.approx_probe == 2U) WS_STATE.approx_status = f->render->scenery_approximate(2U, mask, 224U, 28U);
+      if (WS_STATE.approx_probe == 3U) {
+        (void)f->render->scenery_approximate(0U, mask, 224U, 28U);
+        WS_STATE.approx_status = f->render->scenery_approximate(0U, mask, 224U, 28U);
+      }
+      if (WS_STATE.approx_probe == 4U) {
+        if (WS_STATE.approx_bytes >= 1U && WS_STATE.approx_bytes <= 56U) mask[WS_STATE.approx_bytes - 1U] = (uint8_t)WS_STATE.approx_last;
+        WS_STATE.approx_status = f->render->scenery_approximate(0U, mask, WS_STATE.approx_rows, WS_STATE.approx_bytes);
+      }
+    }
+  }
   {
     uint8_t *bytes = (uint8_t *)&ws_set;
     size_t i;

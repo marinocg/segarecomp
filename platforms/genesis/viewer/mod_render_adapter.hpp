@@ -94,6 +94,8 @@ struct State {
   // SEG-140-T011 (ADR 0309/0313): up to two name-table windows per plane, staged during the render callback, committed with it, bound to the one frame it was rendered for.
   SceneryWindow staged_scenery[2][2], visible_scenery[2][2];
   scenery::RowMask staged_row_mask[2], visible_row_mask[2];       // SEG-152-T007
+  scenery::RowMask staged_approximate[2], visible_approximate[2]; // SEG-148-T019
+  bool staged_approximate_submitted[2] = {false, false};
   scenery::RowOrigin staged_row_origin[2], visible_row_origin[2]; // SEG-152-T017
   bool staged_row_origin_submitted[2] = {false, false};
   bool staged_row_mask_submitted[2] = {false, false};   // at most one submission per plane per callback
@@ -259,6 +261,19 @@ inline int api_scenery_generic_rows(std::uint32_t plane, const std::uint8_t *mas
   g.staged_row_mask_submitted[plane] = true;
   return SEGA_MOD_OK;
 }
+// SEG-148-T019 (ABI minor 7, ADR 0362): marks screen rows of one plane whose answers are approximate. Same mask contract as scenery_generic_rows; it changes only the credit (scenery_word), never what is shown.
+inline int api_scenery_approximate(std::uint32_t plane, const std::uint8_t *mask, std::uint32_t rows, std::uint32_t mask_bytes) {
+  if (!in_render()) return refused_phase();
+  if (!granted(SEGA_MOD_CAP_SCENERY_WORDS)) { fault("capability"); return SEGA_MOD_E_CAPABILITY; }
+  State &g = state();
+  if (!scenery::mask_in_range(plane, mask, rows, mask_bytes) || g.staged_approximate_submitted[plane]) {
+    fault("range");
+    return SEGA_MOD_E_RANGE;
+  }
+  scenery::mask_store(g.staged_approximate[plane], mask, mask_bytes);
+  g.staged_approximate_submitted[plane] = true;
+  return SEGA_MOD_OK;
+}
 // SEG-152-T017 (ABI minor 3): per-row world-origin delta in whole plane cells (see mod_scenery_window.hpp). Needs `scenery.words`; validated before anything is staged; one submission per plane per callback.
 inline int api_scenery_row_origin(std::uint32_t plane, const std::int16_t *delta_cells, std::uint32_t rows, std::uint32_t bytes) {
   if (!in_render()) return refused_phase();
@@ -335,7 +350,7 @@ static_assert(sizeof(SegaGenesisFrameLine) == sizeof(GenesisCompatLine) && offse
 inline const SegaGenesisRenderApi *render_api() {
   static const SegaGenesisRenderApi table = {sizeof(SegaGenesisRenderApi), api_overlay_layer, api_overlay_target, api_overlay_rect, api_overlay_text, api_scene, api_virtual_sprites, api_scenery_window, api_view_margin, api_view_left,
                                              {nullptr, nullptr, nullptr, nullptr}, api_overlay_bitmap, api_overlay_layer_bitmap, api_overlay_layer_clip, api_overlay_fallback, api_decline, api_scenery_generic_rows, api_scenery_row_origin,
-                                             api_view_bound, api_suppress_sprites};
+                                             api_view_bound, api_suppress_sprites, api_scenery_approximate};
   return &table;
 }
 
@@ -348,6 +363,7 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
     for (auto &plane_windows : g.staged_scenery) for (SceneryWindow &w : plane_windows) w = SceneryWindow{};
     for (auto &plane_windows : g.visible_scenery) for (SceneryWindow &w : plane_windows) w = SceneryWindow{};   // nothing of an earlier frame survives the start of a render callback
     for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_row_mask[plane] = scenery::RowMask{}; g.visible_row_mask[plane] = scenery::RowMask{}; g.staged_row_origin[plane] = scenery::RowOrigin{}; g.visible_row_origin[plane] = scenery::RowOrigin{}; g.staged_row_origin_submitted[plane] = false; g.staged_row_mask_submitted[plane] = false; }
+    for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_approximate[plane] = scenery::RowMask{}; g.visible_approximate[plane] = scenery::RowMask{}; g.staged_approximate_submitted[plane] = false; }
     g.staged_left_px = g.visible_left_px = -1;
     g.staged_bound = g.visible_bound = 0U;
     std::memset(g.staged_suppress, 0, sizeof g.staged_suppress);
@@ -364,7 +380,7 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
       g.visible_set_digest = copy != nullptr ? fnv1a64(copy, kWorkRamBytes) : 0U;
     }
     for (unsigned plane = 0; plane < 2U; ++plane) for (unsigned k = 0; k < 2U; ++k) std::swap(g.visible_scenery[plane][k], g.staged_scenery[plane][k]);
-    for (unsigned plane = 0; plane < 2U; ++plane) { std::swap(g.visible_row_mask[plane], g.staged_row_mask[plane]); std::swap(g.visible_row_origin[plane], g.staged_row_origin[plane]); }
+    for (unsigned plane = 0; plane < 2U; ++plane) { std::swap(g.visible_row_mask[plane], g.staged_row_mask[plane]); std::swap(g.visible_row_origin[plane], g.staged_row_origin[plane]); std::swap(g.visible_approximate[plane], g.staged_approximate[plane]); }
     g.visible_scenery_frame = host->frame;
     g.visible_left_px = g.staged_left_px;
     g.visible_left_margin = g.staged_left_margin;
@@ -378,6 +394,7 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
     g.staged = luau::Output{}; g.have_staged_set = false;
     for (auto &plane_windows : g.staged_scenery) for (SceneryWindow &w : plane_windows) w = SceneryWindow{};
     for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_row_mask[plane] = scenery::RowMask{}; g.staged_row_mask_submitted[plane] = false; g.staged_row_origin[plane] = scenery::RowOrigin{}; g.staged_row_origin_submitted[plane] = false; }
+    for (unsigned plane = 0; plane < 2U; ++plane) { g.staged_approximate[plane] = scenery::RowMask{}; g.staged_approximate_submitted[plane] = false; }
   }
 }
 
@@ -500,6 +517,8 @@ inline int scenery_word(void *, unsigned plane, unsigned row, int x, int hscroll
   if (!g.p.scenery || plane > 1U || word == nullptr) return 0;
   const int answer = scenery::answer(g.visible_row_mask[plane], g.visible_scenery[plane], static_cast<int>(row), x, hscroll, vscroll, word, GENESIS_COMPAT_WORD_VDP_START, GENESIS_COMPAT_WORD_GENERIC, &g.visible_row_origin[plane]);
   if (answer == 0) g.p.scenery_failed = true;   // SEG-148-T015: an unanswered cell withdraws the frame's authored scenery claim, and with it the components bound to the view (hud())
+  // SEG-148-T019: an answered cell (a window word or the VDP's own word) of a row marked approximate is flagged for the producer; a generic or unanswered cell is what it was
+  if ((answer == 1 || answer == GENESIS_COMPAT_WORD_VDP_START) && scenery::row_generic(g.visible_approximate[plane], row)) return answer | GENESIS_COMPAT_WORD_APPROXIMATE;
   return answer;   // SEG-152-T017: the per-row origin delta; SEG-152-T007: a marked screen row is the VDP's own word as a provider word (honoured only on this adapter's trusted attach); ADR 0314: a plane without a window is left to the generic extension
 }
 inline int hud(void *, GenesisCompatOverlay *out) {

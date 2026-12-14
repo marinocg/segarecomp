@@ -3,6 +3,10 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
+## Unreleased
+
+* **Approximate scenery is reported as such** (ADR 0362, native ABI 2 minor 7). A widescreen provider can mark rows of one plane whose content is an approximation: they are shown, but not credited as authored for that plane, and a frame showing any of them is not reported as authored.
+
 ## v0.12.0 (2026-12-09)
 
 A **developer-preview** release on top of v0.11.0 (7 merged pull requests since). Experimental consumer build: download the archive for your platform, extract it, open Segarecomp and drop in a ROM you legally own. **No ROMs, BIOS images or game assets are included.** Verify downloads against `SHA256SUMS.txt`. The macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
