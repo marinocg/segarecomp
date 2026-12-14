@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 import sega_cd_disc_oracle as oracle  # noqa: E402
 import sega_cd_fixture_disc as F  # noqa: E402
+import sega_cd_overlay as overlay  # noqa: E402
 
 FIXTURE = ROOT / "tools" / "sega_cd_bios_loader_fixture.py"
 BUDGET = "3000000"
@@ -121,18 +122,17 @@ def differential_inputs(tmp, fx, mods, build, p):
     shutil.copytree(fx / "disc", alt)
     (alt / "other.cue").write_text((alt / "disc.cue").read_text().replace("    INDEX 01", "    PREGAP 00:02:00\n    INDEX 01"), newline="\n")
     not_run(lambda: diff(original=alt / "other.cue"), "E_DISC_IDENTITY", "another layout in the same folder as the right files")
-    not_run(lambda: diff(original=good / "disc" / "disc.cue"), "E_DISC_IDENTITY", "the patched disc given as the original")
+    copy = overlay.materialize(good, cue, tmp / "patched-copy")
+    not_run(lambda: diff(original=copy / "disc.cue"), "E_DISC_IDENTITY", "the patched disc given as the original")
 
-    patched = good / "disc" / "track01.bin"
+    patched = good / "disc-overlay.bin"
     saved = patched.read_bytes()
     blob = bytearray(saved)
-    blob[-1] ^= 1
+    blob[-40] ^= 1
     patched.write_bytes(bytes(blob))
-    not_run(diff, "E_DISC_IDENTITY", "a patched disc modified after the build")
-    patched.write_bytes((fx / "disc" / "track01.bin").read_bytes())
-    not_run(diff, "E_DISC_IDENTITY", "the original image in place of the patched disc")
+    not_run(diff, "E_DISC_IDENTITY", "an overlay modified after the build")
     patched.unlink()
-    not_run(diff, "E_DISC_LOAD", "a missing patched disc file")
+    not_run(diff, "E_DISC_IDENTITY", "a missing overlay")
     patched.write_bytes(saved)
 
     other = tmp / "diff-bios.bin"
@@ -166,6 +166,58 @@ def differential_inputs(tmp, fx, mods, build, p):
     refused(cli("disc-diff-run", tmp / "stops", "--cue", cue, "--bios", bios, "--budget", BUDGET, "--timeout", "120"), "E_DISC_RUN", "a Patched run that ends in a typed stop", "typed stop")
 
 
+def no_retained_copy(build, fx, doc):
+    """ADR 0363: a finished build folder holds no patched disc, no generated C and no file the size of a disc track; what play reads beside the user's disc is the overlay."""
+    check(doc.get("disc_overlay") == "disc-overlay.bin" and doc.get("overlay_sha256") == sha((build / "disc-overlay.bin").read_bytes()), "the record names the overlay and its digest")
+    check(not (build / "disc").exists() and not list(build.glob("*/src")) and not list(build.glob("*/pass")) and not list(build.glob("*/confirm")), "no patched disc and no build intermediates are kept")
+    track = (fx / "disc" / "track01.bin").stat().st_size
+    check(not [p for p in build.rglob("*") if p.is_file() and p.suffix in (".bin", ".iso", ".cue") and p.stat().st_size == track], "no file in the build folder is a copy of a track")
+    files, ranges = overlay.read(build / "disc-overlay.bin")
+    size = (build / "disc-overlay.bin").stat().st_size
+    check(sum(len(r[2]) for r in ranges) == doc.get("bytes_written") and size == 16 + 72 * len(files) + 24 * len(ranges) + doc.get("bytes_written") + 32,
+          "the overlay holds exactly the written bytes (%d bytes, %d ranges)" % (size, len(ranges)))
+
+
+def overlay_runs(tmp, fx, build, copy):
+    """The patched program over the user's disc plus the overlay is the patched program over a full patched copy; anything else is refused before the first guest instruction."""
+    suffix = ".exe" if os.name == "nt" else ""
+    program, vanilla = build / "modded" / ("program" + suffix), build / "vanilla" / ("program" + suffix)
+    cue, bios = fx / "disc" / "disc.cue", fx / "bios.bin"
+    good = build / "disc-overlay.bin"
+
+    def run(exe, disc, *extra):
+        report = tmp / "overlay-run.json"
+        report.unlink(missing_ok=True)
+        done = subprocess.run([str(exe), "--disc-dir", str(disc), "--bios", str(bios), "--instruction-budget", BUDGET, "--report", str(report), *map(str, extra)], capture_output=True, text=True, timeout=300)
+        return done.returncode, report.read_text() if report.exists() else "", done.stdout
+
+    over = run(program, cue.parent, "--disc-overlay", good)
+    full = run(program, copy)
+    check(over[0] == full[0] == 0 and over[1] == full[1] and over[1], "the run over the overlay equals the run over the materialized copy (%d %d)" % (over[0], full[0]))
+
+    def refuses(exe, disc, extra, error, label):
+        code, report, out = run(exe, disc, *extra)
+        check(code == 20 and '"error":"%s"' % error in out and not report, "%s is refused: %s %s" % (label, code, out.strip()[:200]))
+
+    refuses(program, cue.parent, (), "disc_identity_mismatch", "the original disc without the overlay")
+    refuses(program, copy, ("--disc-overlay", good), "disc_identity_mismatch", "an already patched disc under the overlay")
+    refuses(vanilla, cue.parent, ("--disc-overlay", good), "disc_overlay_mismatch", "the Vanilla program with the overlay")
+    refuses(program, cue.parent, ("--disc-overlay", tmp / "no-overlay.bin"), "disc_overlay_invalid", "a missing overlay file")
+    blob = good.read_bytes()
+    for label, bad in (("a flipped data byte", blob[:-33] + bytes([blob[-33] ^ 1]) + blob[-32:]), ("a truncated overlay", blob[:-1]), ("an extended overlay", blob + b"\0"), ("an empty overlay", b"")):
+        (tmp / "bad.bin").write_bytes(bad)
+        refuses(program, cue.parent, ("--disc-overlay", tmp / "bad.bin"), "disc_overlay_invalid", label)
+    body = blob[:-33] + bytes([blob[-33] ^ 1])   # a consistent overlay of other bytes: its own digest is right, the disc it makes is not the program's
+    (tmp / "bad.bin").write_bytes(body + hashlib.sha256(body).digest())
+    refuses(program, cue.parent, ("--disc-overlay", tmp / "bad.bin"), "disc_overlay_mismatch", "another overlay with a consistent digest")
+    changed = tmp / "changed-original"
+    shutil.copytree(cue.parent, changed, dirs_exist_ok=True)
+    data = bytearray((changed / "track01.bin").read_bytes())
+    data[-1] ^= 1
+    (changed / "track01.bin").write_bytes(bytes(data))
+    refuses(program, changed, ("--disc-overlay", good), "disc_identity_mismatch", "a changed original disc")
+
+
 def word(report, address):
     at = 2 * (address - 0xFFC000)
     return int(report["result_block"][at:at + 4], 16)
@@ -183,7 +235,9 @@ def file_first_patch(tmp, cache):
 
     # the build pass of this command never reaches the module (its budget ends first): without file-first nothing proves the file's bytes, refused exactly as before
     short = [a if a != BUDGET else "2000" for a in disc_args]
-    refused(cli("disc-build", project, "--out", tmp / "ff-off", *short), "unsupported_code_class:not_disc_proven", "a named file the build never reaches, without --file-first")
+    refused(cli("disc-build", project, "--out", tmp / "ff-off", *short, "--file-first", "off"), "unsupported_code_class:not_disc_proven", "a named file the build never reaches, with --file-first off")
+    code, doc, err = cli("disc-build", project, "--out", tmp / "ff-default", *short)   # ADR 0363: File-first is the default where the disc's files can be listed
+    check(code == 0 and doc.get("file_first") == "structural" and doc.get("file_first_patched") == 1, "without any --file-first option the build is File-first: %s %s" % (doc, err[-600:]))
     code, doc, err = cli("disc-build", project, "--out", tmp / "ff-unreached", *short, "--file-first", "structural")
     check(code == 0 and doc.get("ok") is True and doc.get("file_first_patched") == 1, "the same file is eligible as a file-first image although no pass ever executed it: %s %s" % (doc, err[-800:]))
 
@@ -195,7 +249,7 @@ def file_first_patch(tmp, cache):
     after = json.loads((tmp / "ff" / "modded" / "status.json").read_text())
     check(not [e for e in before["disc_sources"]["extents"] if e["cpu"] == "main"] and not [e for e in after["disc_sources"]["extents"] if e["cpu"] == "main"],
           "no disc extent proves the main module: it is served by the file-first image only")
-    patched_disc = (tmp / "ff" / "disc" / "track01.bin").read_bytes()
+    patched_disc = (overlay.materialize(tmp / "ff", fx / "disc" / "disc.cue", tmp / "ff-copy") / "track01.bin").read_bytes()
     check([(f["offset"], f["length"], f["sha256"]) for f in before["disc_sources"]["files"]] == [(module, 4096, sha(mods.track[module:module + 4096]))]
           and [(f["offset"], f["length"], f["sha256"]) for f in after["disc_sources"]["files"]] == [(module, 4096, sha(patched_disc[module:module + 4096]))]
           and after["disc_sources"]["files"][0]["compiled"] > 0, "each build states the file it compiled, with the digest of the bytes on its own disc")
@@ -425,8 +479,19 @@ def main():
               "a proven main-code patch with bounded injection builds: %s %s" % (doc, err[-500:]))
         if not doc.get("ok"):
             return finish()
-        check(doc["original_disc_identity"] == mods.disc["identity"] and doc["effective_disc_identity"] == oracle.read_disc(tmp / "good" / "disc" / "disc.cue")["identity"] != mods.disc["identity"],
+        built = tmp / "good"
+        copy = overlay.materialize(built, fx / "disc" / "disc.cue", tmp / "good-copy")
+        check(doc["original_disc_identity"] == mods.disc["identity"] and doc["effective_disc_identity"] == oracle.read_disc(copy / "disc.cue")["identity"] != mods.disc["identity"],
               "the patched disc has its own identity (independent oracle)")
+        no_retained_copy(built, fx, doc)
+        # ADR 0363: this disc has no ISO9660 volume, so the default is built without file-first and both the record and `sega-cd build --file-first auto` say so; an explicit structural is still refused (below)
+        check(doc.get("file_first") == "unavailable" and json.loads((built / "modded" / "status.json").read_text()).get("file_first") is None, "a disc without a listable file system: File-first is recorded as unavailable")
+        auto = subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(fx / "disc" / "disc.cue"), "--bios", str(fx / "bios.bin"), "--output", str(tmp / "auto"), "--runtime-dir", str(ROOT), "--cc", CC,
+                               "--budget", BUDGET, "--jobs", "4", "--cache-dir", str(cache), "--file-first", "auto"], capture_output=True, text=True, timeout=1800)
+        status = json.loads((tmp / "auto" / "status.json").read_text())
+        check(auto.returncode == 0 and status.get("file_first") is None and status.get("file_first_unavailable") == "iso9660" and "@note file_first_unavailable iso9660" in auto.stdout,
+              "`--file-first auto` builds such a disc without file-first and says why: %s" % auto.stdout[-300:])
+        overlay_runs(tmp, fx, built, copy)
         vanilla_status = json.loads((tmp / "good" / "vanilla" / "status.json").read_text())
         modded_status = json.loads((tmp / "good" / "modded" / "status.json").read_text())
         check(vanilla_status["program_identity"] != modded_status["program_identity"], "the Patched program has its own identity")
@@ -532,7 +597,7 @@ def main():
 
         # The differential run executes only the two programs a build writes, whatever a folder's record says.
         record = (tmp / "good" / "disc-mod.json").read_text()
-        for old, new in (('"vanilla/program"', '"/bin/true"'), ('"modded/program"', '"modded/../../program"'), ('"disc/disc.cue"', '"disc/../../x.cue"')):
+        for old, new in (('"vanilla/program"', '"/bin/true"'), ('"modded/program"', '"modded/../../program"'), ('"disc-overlay.bin"', '"../disc-overlay.bin"')):
             if old not in record:
                 continue   # the Windows program names carry .exe
             forged = tmp / "forged"

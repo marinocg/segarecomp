@@ -841,8 +841,8 @@ struct ScdRun {
   bool faulted = false, checkpoint_ok = false, loaded_ok = false, nondeterministic = false;
 };
 
-std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &disc_dir, const fs::path &bios, const Scenario &s, const std::vector<std::string> &state_args, const fs::path &log, ScdRun &out) {
-  std::vector<std::string> argv{program.string(), "--disc-dir", disc_dir.string(), "--bios", bios.string(), "--instruction-budget", std::to_string(s.budget), "--mod-frames", std::to_string(s.frames)};
+std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &disc_dir, const fs::path &overlay, const fs::path &bios, const Scenario &s, const std::vector<std::string> &state_args, const fs::path &log, ScdRun &out) {
+  std::vector<std::string> argv{program.string(), "--disc-dir", disc_dir.string(), "--disc-overlay", overlay.string(), "--bios", bios.string(), "--instruction-budget", std::to_string(s.budget), "--mod-frames", std::to_string(s.frames)};
   if (!s.input.empty()) argv.insert(argv.end(), {"--mod-pad", s.input});
   if (!s.ram.empty()) {
     std::string regions;
@@ -929,7 +929,8 @@ int run_scd_test(const RunOptions &o) {
     return refuse({"E_BUILD_FAILED", "the disc build failed: " + str_field(text, "class") + " " + str_field(text, "error")});
   }
   if (record.find("\"runtime_mod\":true") == std::string::npos) return refuse({"E_TEST_SYNTAX", "a Sega CD scenario observes the mod layer: the project needs native or Luau sources (data-only disc mods are compared with `mod disc-diff-run`)"});
-  const fs::path program = build / str_field(record, "modded_program"), disc_dir = (build / str_field(record, "patched_cue")).parent_path();
+  const fs::path program = build / str_field(record, "modded_program"), disc_dir = fs::absolute(o.cue, ec).parent_path();
+  const fs::path overlay = build / "disc-overlay.bin";   // ADR 0363: the patched program reads the user's disc with the build's overlay over it
 
   bool all = true, first = true;
   std::string results = "[";
@@ -941,7 +942,7 @@ int run_scd_test(const RunOptions &o) {
     std::vector<std::string> save;
     bool nondeterministic = false;   // of any run of this scenario, the fresh-process resume included
     if (s.checkpoint != 0) save = {"--mod-checkpoint", std::to_string(s.checkpoint), "--mod-state-save", state.string()};
-    if (const auto r = run_scd_program(program, disc_dir, o.bios, s, save, ws.dir / ("run-" + s.name + ".log"), straight)) failure = "\"class\":\"" + esc(r->code) + "\",\"message\":\"" + esc(r->message) + "\"";
+    if (const auto r = run_scd_program(program, disc_dir, overlay, o.bios, s, save, ws.dir / ("run-" + s.name + ".log"), straight)) failure = "\"class\":\"" + esc(r->code) + "\",\"message\":\"" + esc(r->message) + "\"";
     if (failure.empty() && straight.faulted) failure = "\"field\":\"mod_fault\",\"fault\":\"" + esc(straight.fault) + "\"";
     for (std::size_t i = 0; failure.empty() && i < s.expect_ram_frames.size(); ++i)
       if (i >= straight.ram_frames.size() || straight.ram_frames[i] != s.expect_ram_frames[i])
@@ -950,7 +951,7 @@ int run_scd_test(const RunOptions &o) {
     if (failure.empty() && s.checkpoint != 0) {
       ScdRun resumed;
       if (!straight.checkpoint_ok) failure = "\"field\":\"checkpoint\",\"status\":\"not_saved\"";
-      else if (const auto r = run_scd_program(program, disc_dir, o.bios, s, {"--mod-state-load", state.string()}, ws.dir / ("resume-" + s.name + ".log"), resumed))
+      else if (const auto r = run_scd_program(program, disc_dir, overlay, o.bios, s, {"--mod-state-load", state.string()}, ws.dir / ("resume-" + s.name + ".log"), resumed))
         failure = "\"class\":\"" + esc(r->code) + "\",\"message\":\"" + esc(r->message) + "\"";
       else if (!resumed.loaded_ok || straight.state.size() != 64 || resumed.state != straight.state || resumed.work_ram != straight.work_ram)
         failure = "\"field\":\"checkpoint\",\"status\":\"diverged_after_load\"";

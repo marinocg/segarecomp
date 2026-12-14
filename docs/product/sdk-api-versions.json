@@ -262,6 +262,13 @@
      "sha256": "bce5d54021eea3bb4bf83f9320d2677541b9fc2130b0bd28fa87151d8d650975",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    },
+    {
+     "revision": 2,
+     "tier": "beta",
+     "sha256": "9ecff4474e632cf91b256ab2cb18d775e0cc651c4ee1f9e0f5692035e3233f4f",
+     "change": "additive",
+     "note": "ADR 0363: sega-cd build accepts --file-first auto; mod disc-build takes --file-first auto|structural|all|off and is File-first by default. Sega CD (experimental): a disc build now keeps disc-overlay.bin instead of a patched disc (record field patched_cue is gone); run its program with the original disc and --disc-overlay, or use mod apply for a data-only patched copy."
     }
    ]
   },

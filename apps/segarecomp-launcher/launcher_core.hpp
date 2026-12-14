@@ -355,20 +355,21 @@ inline constexpr const char *scd_build_default_budget = "300000000";   // the de
 [[nodiscard]] const char *scd_build_mode_code(ScdBuildMode mode);   // "compatibility" | "file_first" | "optimized"
 struct ScdBuildRequest {
   std::filesystem::path bios, cue, out_dir;   // out_dir receives program-viewer[.exe], program[.exe], status.json, build.log
-  ScdBuildMode mode = ScdBuildMode::compatibility;   // the next build's choice: Compatibility unless the user chose file-first or the EXPERIMENTAL Optimized (ADR 0208)
+  ScdBuildMode mode = ScdBuildMode::file_first;   // the next build's choice: File-first unless the user chose Compatibility or the EXPERIMENTAL Optimized (ADR 0208, 0363)
+  bool default_mode = true;   // the user chose nothing: a disc whose files cannot be listed is then built as Compatibility (and says so) instead of failing
   // SEG-148-T016 (ADR 0359): the Modded build of an installed mod package ("" = Vanilla). A package that edits the disc is built by `segarecomp mod disc-build` (the program and the patched copy of the
-  // disc lie in out_dir/modded and out_dir/disc); any other by the ordinary `sega-cd build` on the user's own disc with the mod linked in. The caller has checked the user's approval.
+  // disc overlay lie in out_dir/modded and out_dir/disc-overlay.bin); any other by the ordinary `sega-cd build` on the user's own disc with the mod linked in. The caller has checked the user's approval.
   std::filesystem::path package;
   std::string package_identity;
   bool edits_disc = false;
 };
 // SEG-148-T016: what a build may be PUBLISHED on. status.json is read as JSON (its layout carries no meaning): a document that does not parse, names a member twice
 // or is larger than 16 MiB says nothing. `mod_package_identity` is the top-level `mod.package_identity` the product records for the package it linked ("" = none).
-struct ScdBuildStatus { bool ok = false, file_first = false; std::string mod_package_identity; };
+struct ScdBuildStatus { bool ok = false, file_first = false, file_first_unavailable = false; std::string mod_package_identity; };
 [[nodiscard]] ScdBuildStatus read_scd_build_status(const std::string &status_text);
-// The product options that request the mode (empty for Compatibility; `--file-first structural`; `--aot-policy optimized --aot-model gen2`). The launcher knows no
+// The product options that request the mode (empty for Compatibility; `--file-first structural`, or `--file-first auto` for the default, ADR 0363; `--aot-policy optimized --aot-model gen2`). The launcher knows no
 // model, threshold, compatibility rule or inventory logic.
-[[nodiscard]] std::vector<std::string> scd_build_policy_arguments(ScdBuildMode mode);
+[[nodiscard]] std::vector<std::string> scd_build_policy_arguments(ScdBuildMode mode, bool default_mode = false);
 // SEG-103-T007: what the product's final emission says about the file-first inventory (status.json `file_first`, null when the build was not file-first). Read
 // independently of `aot_policy`: a file-first program is built under the Compatibility AOT policy. Counts only; `complete` false is never presented as complete.
 struct ScdFileFirstReport {
@@ -412,7 +413,9 @@ public:
   [[nodiscard]] std::string built_mode() const;                       // SEG-103-T007: the EFFECTIVE mode of the published build (scd_effective_build_mode), "" before success
   [[nodiscard]] ScdFileFirstReport file_first_report() const;         // the product's file_first inventory of the published build (present = false otherwise)
   [[nodiscard]] std::filesystem::path program() const;   // the viewer program of a successful build
-  [[nodiscard]] std::filesystem::path patched_cue() const;   // SEG-148-T016: the CUE of the patched copy the program plays (empty: it plays the user's disc)
+  [[nodiscard]] std::filesystem::path disc_overlay() const;   // ADR 0363: the overlay the program plays over the user's disc (empty: the disc as it is)
+  [[nodiscard]] std::string disc_overlay_sha256() const;
+  [[nodiscard]] bool file_first_unavailable() const;          // the default File-first build was made as Compatibility: the disc's files cannot be listed
   // The build log to show: of the running attempt, or (`failed`) of the attempt that failed. A disc-edit build has one log per half (the original disc, then the patched copy).
   [[nodiscard]] std::filesystem::path log_file(bool failed) const;
   [[nodiscard]] const std::filesystem::path &out_dir() const { return request_.out_dir; }
@@ -435,7 +438,9 @@ private:
   ProcessTree tree_;
   mutable std::mutex mutex_;
   std::string message_, summary_;
-  std::filesystem::path patched_cue_;      // guarded by mutex_
+  std::filesystem::path overlay_;          // guarded by mutex_
+  std::string overlay_sha_;                // guarded by mutex_
+  bool file_first_unavailable_ = false;    // guarded by mutex_
   std::thread thread_;
 };
 // The viewer program name inside a build folder.

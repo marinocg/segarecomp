@@ -3,6 +3,9 @@
 //
 // `disc-build` never trusts an evidence file from the author: it builds the ORIGINAL disc itself, judges every planned write against what that build proved, materializes the patched disc, builds
 // it under the variant identity and judges the writes again against the Patched build's own evidence.
+//
+// ADR 0363: a finished build keeps no patched disc. `disc-overlay.bin` holds the planned byte ranges; the Patched program reads the user's original disc with them laid over it. The materialized copy,
+// the generated C and the pass folders are removed once the build is proven. Without `--file-first` the two builds are File-first where the disc's files can be listed (`off` opts out).
 #include "mod_disc_command.hpp"
 
 #include "mod_set_build.hpp"
@@ -11,6 +14,7 @@
 #include "process_run.hpp"
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/machine/sega_cd/dynamic_images.hpp"
+#include "segarecomp/machine/sega_cd/file_candidates.hpp"
 #include "segarecomp/machine/sega_cd/file_first.hpp"
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/mod_set.hpp"
@@ -24,7 +28,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 namespace segarecomp_cli {
@@ -65,6 +68,20 @@ bool read_text(const fs::path &path, std::uintmax_t limit, std::string &out) {
   text << in.rdbuf();
   out = text.str();
   return static_cast<bool>(in);
+}
+
+// The SHA-256 of a file, streamed (a disc overlay may hold whole tracks); "" when it cannot be read.
+std::string file_digest(const fs::path &path) {
+  std::error_code ec;
+  if (!fs::is_regular_file(path, ec)) return {};
+  std::ifstream in(path, std::ios::binary);
+  Sha256Stream sha;
+  std::vector<char> chunk(1U << 20U);
+  while (in) {
+    in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+    sha.update({reinterpret_cast<const std::uint8_t *>(chunk.data()), static_cast<std::size_t>(in.gcount())});
+  }
+  return in.eof() ? sha.finish_hex() : std::string();
 }
 
 bool has_runtime_payload(const mod::Manifest &m) {
@@ -253,6 +270,7 @@ int run_build(const Options &o, const fs::path &cue, const fs::path &output, con
 }
 
 constexpr const char *kFileEvidence = "unsupported_code_class:not_disc_proven";
+constexpr const char *kOverlayName = "disc-overlay.bin";
 
 int disc_build(Options o) {
   if (o.cue.empty() || o.bios.empty() || o.out.empty() || o.runtime_dir.empty() || o.cc.empty() || o.budget.empty()) return usage();
@@ -286,7 +304,17 @@ int disc_build(Options o) {
   fs::create_directories(out, ec);
   if (!fs::is_directory(out, ec)) return refuse({"E_DISC_OUTPUT", "the build folder cannot be created"});
   const fs::path vanilla = out / "vanilla", modded = out / "modded", disc_dir = out / "disc", cache = out / "objects";
+  // `disc/` exists only while this command runs.
 
+  // ADR 0363: File-first is the default of both builds; `--file-first off` builds as before, and a disc whose files cannot be listed is built without it (recorded as `unavailable`).
+  std::string file_first_mode = "auto";
+  for (auto it = o.build.begin(); it != o.build.end();)
+    if (it->first == "--file-first") {
+      file_first_mode = it->second;
+      it = o.build.erase(it);
+    } else ++it;
+  if (file_first_mode == "auto") file_first_mode = scd::enumerate_file_candidates(opened.original).error == scd::FileCandidateError::none ? "structural" : "unavailable";
+  if (file_first_mode != "off" && file_first_mode != "unavailable") o.build.emplace_back("--file-first", file_first_mode);
   // ADR 0361: with --file-first, both builds are asked which of the patched files they compiled as images (and the patched build binds them); without it that route does not exist
   const bool file_first = std::any_of(o.build.begin(), o.build.end(), [](const auto &e) { return e.first == "--file-first"; });
   std::vector<mod::DiscFileBind> named;
@@ -307,8 +335,10 @@ int disc_build(Options o) {
 
   const mod::DiscMaterialized made = mod::materialize_disc(opened.plan, opened.original, o.cue, disc_dir);
   if (!made.ok) return refuse(made.rejection);
+  const fs::path overlay = out / kOverlayName;
   const auto discard = [&](const mod::Rejection &r) {   // a refused build keeps no derived disc and no program built from it
     std::error_code removed;
+    fs::remove(overlay, removed);
     fs::remove_all(disc_dir, removed);
     fs::remove_all(modded, removed);
     return refuse(r);
@@ -332,13 +362,24 @@ int disc_build(Options o) {
   if (const auto r = mod::check_disc_eligibility(opened.plan, *patched.disc, *after, file_first ? &binds_after : nullptr)) return discard({r->code, "in the build of the patched disc: " + r->message});
   if (binds_after != binds) return discard({kFileEvidence, "the build of the patched disc does not prove the patched files the way the original's did"});
 
+  // ADR 0363: what play needs beside the user's own disc, taken from the verified copy the Patched program was built from and judged against.
+  std::string overlay_sha;
+  if (const auto r = mod::write_disc_overlay(opened.plan, opened.original, *patched.disc, overlay, overlay_sha)) return discard(*r);
+
   std::ostringstream record;
   record << "{\"ok\":true," << plan_json(opened) << ",\"effective_disc_identity\":\"" << made.effective_identity << "\",\"code_patched\":" << (opened.plan.has_code() ? "true" : "false")
          << ",\"file_first_patched\":" << binds.size() << ",\"runtime_mod\":" << (has_runtime_payload(opened.package.manifest) ? "true" : "false") << ",\"bios_sha256\":\"" << bios_sha << "\",\"package_identity\":\"" << opened.package.identity << "\",\"variant_key\":\"" << key << "\",\"vanilla_program\":\"vanilla/" << esc(vanilla_program)
-         << "\",\"modded_program\":\"modded/" << esc(modded_program) << "\",\"patched_cue\":\"disc/" << esc(made.cue.filename().string()) << "\"}\n";
+         << "\",\"modded_program\":\"modded/" << esc(modded_program) << "\",\"file_first\":\"" << file_first_mode << "\",\"disc_overlay\":\"" << kOverlayName << "\",\"overlay_sha256\":\"" << overlay_sha << "\"}\n";
   std::ofstream file(out / "disc-mod.json", std::ios::binary | std::ios::trunc);
   file << record.str();
   if (!file.flush()) return discard({"E_DISC_OUTPUT", "the build record cannot be written"});
+  // The patched copy and the build's intermediates go: play reads the programs, the overlay and the user's disc; `disc-diff-run` the two programs; a rebuild starts in a new folder.
+  std::error_code removed;
+  fs::remove_all(disc_dir, removed);
+  if (removed || fs::exists(disc_dir, removed)) return discard({"E_DISC_OUTPUT", "the patched copy cannot be removed"});
+  for (const fs::path &half : {vanilla, modded})
+    for (const char *name : {"src", "pass", "confirm", "passes", "generated-z80", "scd-mod"}) fs::remove_all(half / name, removed);
+  if (std::none_of(o.build.begin(), o.build.end(), [](const auto &e) { return e.first == "--cache-dir"; })) fs::remove_all(cache, removed);   // only this command's own object cache
   std::cout << record.str();
   return 0;
 }
@@ -411,27 +452,26 @@ int disc_diff(const Options &o) {
     const std::string &program = fields[std::string(which) + "_program"];
     if (program != std::string(which) + "/program" && program != std::string(which) + "/program.exe") return refuse({"E_DISC_BUILD", "the build record names a program this command does not build"});
   }
-  const std::string &cue_field = fields["patched_cue"];
-  if (cue_field.rfind("disc/", 0) != 0 || cue_field.size() <= 5 || cue_field.find_first_of("/\\", 5) != std::string::npos || cue_field.find("..") != std::string::npos)
-    return refuse({"E_DISC_BUILD", "the build record names a patched disc outside the build folder"});
-  // Nothing runs until the supplied inputs ARE the ones this build was made from: the disc reader's own identity of both CUEs (never a folder name) and the BIOS digest.
+  if (fields["disc_overlay"] != kOverlayName)
+    return refuse({"E_DISC_BUILD", "the build record does not name this command's disc overlay (a folder of an earlier release must be built again)"});
+  // Nothing runs until the supplied inputs ARE the ones this build was made from: the disc reader's own identity of the CUE (never a folder name), the overlay's digest and the BIOS digest.
   const auto digest = [](const std::string &v) { return v.size() == 64 && v.find_first_not_of("0123456789abcdef") == std::string::npos; };
-  const std::string original_identity = fields["original_disc_identity"], effective_identity = fields["effective_disc_identity"], bios_digest = fields["bios_sha256"];
-  if (!digest(original_identity) || !digest(effective_identity) || !digest(bios_digest)) return refuse({"E_DISC_BUILD", "the build record does not name the identities of its inputs"});
-  const fs::path original_cue = fs::absolute(o.cue, ec), patched_cue = dir / fields["patched_cue"];
-  for (const auto &[cue, identity, what] : {std::tuple{original_cue, original_identity, "supplied original disc"}, std::tuple{patched_cue, effective_identity, "build's patched disc"}}) {
-    const mod::DiscOpened opened = mod::open_disc(cue);
-    if (!opened.disc) return refuse({opened.rejection.code, std::string("the ") + what + ": " + opened.rejection.message});
-    if (opened.disc->identity() != identity) return refuse({"E_DISC_IDENTITY", std::string("the ") + what + " does not have the identity the build recorded"});
-  }
+  const std::string original_identity = fields["original_disc_identity"], effective_identity = fields["effective_disc_identity"], bios_digest = fields["bios_sha256"], overlay_digest = fields["overlay_sha256"];
+  if (!digest(original_identity) || !digest(effective_identity) || !digest(bios_digest) || !digest(overlay_digest)) return refuse({"E_DISC_BUILD", "the build record does not name the identities of its inputs"});
+  const fs::path original_cue = fs::absolute(o.cue, ec), overlay = dir / kOverlayName;
+  const mod::DiscOpened opened = mod::open_disc(original_cue);
+  if (!opened.disc) return refuse({opened.rejection.code, "the supplied original disc: " + opened.rejection.message});
+  if (opened.disc->identity() != original_identity) return refuse({"E_DISC_IDENTITY", "the supplied original disc does not have the identity the build recorded"});
+  if (file_digest(overlay) != overlay_digest) return refuse({"E_DISC_IDENTITY", "the build's disc overlay is missing or is not the one the build recorded"});
   std::string bios_bytes;
   if (!read_text(o.bios, scd::kBiosWindowBytes, bios_bytes) || digest_of(bios_bytes) != bios_digest) return refuse({"E_DISC_BIOS", "the BIOS image is not the one the build was made with"});
-  const auto run = [&](const char *which, const fs::path &disc_dir, std::string &report) -> std::optional<mod::Rejection> {
+  const auto run = [&](const char *which, bool patched, std::string &report) -> std::optional<mod::Rejection> {
     const fs::path program = dir / fields[std::string(which) + "_program"], out = dir / (std::string(which) + "-report.json"), log = dir / (std::string(which) + "-run.log");
     std::error_code removed;
     fs::remove(out, removed);
-    const int code = run_process({program.string(), "--disc-dir", disc_dir.string(), "--bios", o.bios.string(), "--instruction-budget", o.budget, "--report", out.string()}, log, {},
-                                 static_cast<unsigned>(std::stoul(o.timeout)));
+    std::vector<std::string> argv{program.string(), "--disc-dir", original_cue.parent_path().string(), "--bios", o.bios.string(), "--instruction-budget", o.budget, "--report", out.string()};
+    if (patched) argv.insert(argv.end(), {"--disc-overlay", overlay.string()});
+    const int code = run_process(argv, log, {}, static_cast<unsigned>(std::stoul(o.timeout)));
     const std::string name = std::string(which == std::string_view("vanilla") ? "the Vanilla program" : "the Patched program");
     const auto failed = [&](const std::string &why) { return mod::Rejection{"E_DISC_RUN", name + " " + why + " (" + which + "-run.log)"}; };
     if (code == kProcessTimedOut) return failed("exceeded the timeout");
@@ -446,8 +486,8 @@ int disc_diff(const Options &o) {
     return std::nullopt;
   };
   std::string a, b;
-  if (const auto r = run("vanilla", original_cue.parent_path(), a)) return refuse(*r);
-  if (const auto r = run("modded", patched_cue.parent_path(), b)) return refuse(*r);
+  if (const auto r = run("vanilla", false, a)) return refuse(*r);
+  if (const auto r = run("modded", true, b)) return refuse(*r);
   const auto left = members(a), right = members(b);
   if (left.empty() || right.empty()) return refuse({"E_DISC_RUN", "a program report cannot be read"});
   const auto value = [](const std::string &v) { return v.size() <= 512 ? v : "{\"sha256\":\"" + digest_of(v) + "\"}"; };

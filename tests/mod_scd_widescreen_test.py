@@ -34,6 +34,7 @@ cli = Cli(args.cli)
 CC, ROOT = args.compiler, args.root.resolve()
 sys.path.insert(0, str(ROOT / "tools"))
 import sega_cd_disc_oracle as oracle  # noqa: E402
+import sega_cd_overlay as overlay  # noqa: E402
 
 tmp = Path(tempfile.mkdtemp(prefix="segarecomp-scd-wide-"))
 subprocess.run([sys.executable, str(ROOT / "tools/sega_cd_bios_loader_fixture.py"), "build", "--case", "mod_widescreen", "--out", str(tmp / "fx")], check=True, capture_output=True, text=True)
@@ -107,8 +108,7 @@ if not (rc == 0 and doc and doc.get("ok") is True):
 def run(which="modded", extra=(), tag="r", budget=BUDGET):
     report = tmp / f"report-{tag}.json"
     report.unlink(missing_ok=True)
-    disc = out / "disc" if which == "modded" else CUE.parent
-    p = subprocess.run([str(out / which / PROGRAM), "--disc-dir", str(disc), "--bios", str(BIOS), "--instruction-budget", str(budget), "--report", str(report), *map(str, extra)],
+    p = subprocess.run([str(out / which / PROGRAM), *overlay.disc_args(out, CUE, which == "modded"), "--bios", str(BIOS), "--instruction-budget", str(budget), "--report", str(report), *map(str, extra)],
                        capture_output=True, text=True, timeout=300)   # bounded: instruction budget and timeout
     lines = {}
     for line in p.stderr.splitlines():

@@ -220,7 +220,7 @@ int main(int argc, char **argv) {
     if (!ec && !env("FAKE_SCD_DESCRIBE").empty()) fs::copy_file(env("FAKE_SCD_DESCRIBE"), out / (std::string("program-viewer") + suffix + ".describe"), fs::copy_options::overwrite_existing, ec);
     if (ec) { std::puts("@result failed stage=link message=The fake program could not be installed."); return 1; }
     bool file_first = false;
-    for (const auto &arg : args) file_first = file_first || arg == "--file-first";
+    for (std::size_t i = 0; i < args.size(); ++i) file_first = file_first || (args[i] == "--file-first" && i + 1 < args.size() && args[i + 1] != "off");
     // a file-first build reports its inventory in the product's structured status (the launcher never accepts the request alone)
     if (!env("FAKE_SCD_STATUS").empty())
       fs::copy_file(env("FAKE_SCD_STATUS"), out / "status.json", fs::copy_options::overwrite_existing, ec);

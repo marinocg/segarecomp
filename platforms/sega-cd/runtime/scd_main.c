@@ -594,6 +594,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
   static GenesisFrameArtifact frame;
   ScdDisc disc = program->disc;
   const char *disc_dir = NULL, *report_path = NULL, *frame_path = NULL, *bios_path = NULL, *materialize_dir = NULL;
+  const char *overlay_path = NULL; /* ADR 0363: the patched bytes of a patched program, laid over the user's disc */
   const char *sets[16];
   const char *capture_dir = NULL;
   uint64_t capture_onsets[8];
@@ -621,6 +622,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     const char *value = (int)(i + 1U) < argc ? argv[i + 1U] : NULL;
     if (value == NULL) return 2;
     if (strcmp(flag, "--disc-dir") == 0) disc_dir = value;
+    else if (strcmp(flag, "--disc-overlay") == 0) overlay_path = value;
     else if (strcmp(flag, "--instruction-budget") == 0) {
       if (!scd_parse_u64(value, &budget) || budget == 0U) return 2;
     } else if (strcmp(flag, "--report") == 0) report_path = value;
@@ -668,7 +670,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     return 2;
   }
   {
-    const ScdDiscError error = scd_disc_open(&disc, disc_dir);
+    const ScdDiscError error = scd_disc_open_overlay(&disc, disc_dir, overlay_path);
     if (error != SCD_DISC_OK) {
       printf("{\"result\":\"disc_refused\",\"error\":\"%s\",\"disc_identity\":\"%s\"}\n", scd_disc_error_name(error), program->disc.identity);
       return 20;

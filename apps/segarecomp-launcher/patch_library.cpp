@@ -483,9 +483,11 @@ scd::Status scd_variant_status(const LibraryEntry &entry, const std::string &var
   if (mod->has_native() && !mod->native_approved) return scd_refused(scd::State::stale, scd::Refusal::mod_not_approved);
   const scd::EntryRecord record = entry.scd_record(variant);
   if (record.program.path.empty()) return input_status;
-  if (mod->edits_disc && !fs::is_regular_file(utf8_path(record.cue_path), ec)) return scd_refused(scd::State::stale, scd::Refusal::program_file_missing);   // the patched copy goes with its build folder: prepare again
+  // ADR 0363: a build keeps an overlay over the user's disc; an earlier release's build keeps its own patched copy. Either goes with its build folder: prepare again.
+  const bool copy = mod->edits_disc && record.overlay_path.empty();
+  if (mod->edits_disc && !fs::is_regular_file(utf8_path(copy ? record.cue_path : record.overlay_path), ec)) return scd_refused(scd::State::stale, scd::Refusal::program_file_missing);
   scd::Status status = scd::quick_status(record);
-  return mod->edits_disc ? patched_copy_status(status) : status;
+  return copy ? patched_copy_status(status) : status;
 }
 
 scd::Refusal check_installed_scd_mod(const LibraryEntry &entry, const std::string &variant, const fs::path &library_root, segarecomp::mod::Package *package) {
@@ -511,7 +513,7 @@ scd::Plan prepare_scd_variant_launch(const LibraryEntry &entry, const std::strin
     if (const scd::Refusal mod = check_installed_scd_mod(entry, variant, library_root); mod != scd::Refusal::none) { refused.status = scd_refused(scd::State::stale, mod); return refused; }
   }
   scd::Plan plan = scd::prepare_launch(entry.scd_record(variant), false, done, cancel);
-  if (const InstalledPatch *mod = entry.find_patch(variant); mod != nullptr && mod->edits_disc) plan.status = patched_copy_status(plan.status);
+  if (const InstalledPatch *mod = entry.find_patch(variant); mod != nullptr && mod->edits_disc && entry.scd_record(variant).overlay_path.empty()) plan.status = patched_copy_status(plan.status);
   return plan;
 }
 

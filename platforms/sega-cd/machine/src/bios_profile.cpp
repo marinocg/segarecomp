@@ -749,7 +749,7 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
       << "static const ScdProgram scd_program = {\n  {{scd_p0_entries, " << result.entries[0] << "U, scd_p0_dispatch, UINT32_C(0x"
       << hex(inputs.bios.reset_pc) << "), 0U, 0U, 0U},\n   {scd_p1_entries, " << result.entries[1] << "U, scd_p1_dispatch, 0U, 0U, 0U, 0U}},\n"
       << "  {scd_disc_files, " << disc.files().size() << "U, scd_disc_tracks, " << disc.tracks().size() << "U, \"" << disc.identity()
-      << "\", {0}},\n  UINT32_C(0x" << hex(inputs.bios.reset_ssp) << "),\n  \"" << result.program_identity << "\"" << "" << "\n};\n\n"
+      << "\", {0}, 0},\n  UINT32_C(0x" << hex(inputs.bios.reset_ssp) << "),\n  \"" << result.program_identity << "\"" << "" << "\n};\n\n"
       << (inputs.main_z80 ? "extern const ScdZ80Ops scd_z80_ops;\n" : "")
       << "int main(int argc, char **argv) { " << (dynamic_present ? "scd_dynamic_register(&scd_dynamic_program); " : "")
       << (inputs.main_z80 ? "scd_z80_register(&scd_z80_ops); " : "") << "return scd_program_main_bios(&scd_program, &scd_bios_profile, argc, argv); }\n";

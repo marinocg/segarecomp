@@ -166,7 +166,7 @@ def main():
         env_e = {"SEGARECOMP_HOME": str(package), "SEGARECOMP_SCD_BUILD_ARGS": "--budget 3000000"}
         trace, lib = run_window(tmp, "e", [
             "frames 8", *add(pad / "bios.bin", pad / "disc" / "disc.cue"),
-            "expect page=details", "expect scd_selected_mode=compatibility", "expect scd_built_mode=-",
+            "expect page=details", "expect scd_selected_mode=file_first", "expect scd_built_mode=-", "scd_mode compatibility", "frames 4", "expect scd_selected_mode=compatibility",
             "build", "frames 6", "wait_scd", "frames 20", "expect scd_building=0", "expect scd_built_mode=compatibility", "expect scd_state=Ready to play",
             "scd_mode file_first", "frames 4", "expect scd_selected_mode=file_first", "expect scd_built_mode=compatibility",
             "build", "frames 6", "wait_scd", "frames 20", "expect scd_building=0", "expect scd_selected_mode=file_first", "expect scd_built_mode=file_first", "expect scd_built_inventory=complete",

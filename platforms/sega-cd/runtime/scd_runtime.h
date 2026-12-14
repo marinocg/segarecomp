@@ -187,6 +187,7 @@ typedef struct ScdDisc {
   uint32_t track_count;
   const char *identity;
   void *handles[8];       /* runtime-owned FILE * per file */
+  void *overlay;          /* ADR 0363: runtime-owned disc overlay of a patched program (NULL: the files are read as they are) */
 } ScdDisc;
 
 typedef enum ScdDiscError {
@@ -199,11 +200,16 @@ typedef enum ScdDiscError {
   SCD_DISC_LBA_AUDIO,
   SCD_DISC_RAW_SECTOR_INVALID,
   SCD_DISC_IO,
-  SCD_DISC_CDDA_FORMAT /* SEG-104: the sector is not in a 2,352-byte audio track */
+  SCD_DISC_CDDA_FORMAT,
+  SCD_DISC_OVERLAY_INVALID,  /* ADR 0363: unreadable, malformed or altered overlay */
+  SCD_DISC_OVERLAY_MISMATCH  /* ADR 0363: the overlaid disc is not the disc this program was built for */ /* SEG-104: the sector is not in a 2,352-byte audio track */
 } ScdDiscError;
 
 const char *scd_disc_error_name(ScdDiscError error);
 ScdDiscError scd_disc_open(ScdDisc *disc, const char *directory);
+/* ADR 0363: as scd_disc_open, reading every file of `directory` with the byte ranges of `overlay` (NULL: none) laid over it. Each file must
+ * have the overlay's original digest as stored, and the table's digest with the ranges applied. The files are only read. */
+ScdDiscError scd_disc_open_overlay(ScdDisc *disc, const char *directory, const char *overlay);
 void scd_disc_close(ScdDisc *disc);
 /* One Mode-1 user block by LBA (2048 bytes); raw sectors are checked for sync and header. */
 ScdDiscError scd_disc_read_user_data(ScdDisc *disc, uint32_t lba, uint8_t out[2048]);

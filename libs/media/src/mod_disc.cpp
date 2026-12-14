@@ -523,6 +523,74 @@ std::optional<Rejection> check_disc_layout(const DiscImage &a, const DiscImage &
   return std::nullopt;
 }
 
+std::optional<Rejection> write_disc_overlay(const DiscPlan &plan, const DiscImage &original, const DiscImage &effective, const fs::path &path, std::string &sha256) {
+  const auto bad = [](const char *why) { return std::optional<Rejection>(Rejection{"E_DISC_OUTPUT", why}); };
+  if (!plan.ok || original.files().size() != effective.files().size() || original.files().size() > 8U || plan.writes.size() > 65536U) return bad("the disc overlay cannot describe this patch");
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  Sha256Stream body, whole;
+  const auto put = [&](std::span<const std::uint8_t> bytes) {
+    body.update(bytes);
+    whole.update(bytes);
+    out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  };
+  std::vector<std::uint8_t> table{'S', 'C', 'D', 'O', 'V', 'L', '1', 0};
+  const auto number = [&](std::uint64_t value, unsigned width) {
+    for (unsigned i = 0; i < width; ++i) table.push_back(static_cast<std::uint8_t>(value >> (8U * i)));
+  };
+  const auto digest = [&](const std::string &hex) {
+    const auto nibble = [](char c) { return static_cast<unsigned>(c <= '9' ? c - '0' : c - 'a' + 10); };
+    for (std::size_t i = 0; i + 1 < hex.size(); i += 2) table.push_back(static_cast<std::uint8_t>((nibble(hex[i]) << 4U) | nibble(hex[i + 1])));
+  };
+  number(original.files().size(), 4);
+  number(plan.writes.size(), 4);
+  for (std::size_t i = 0; i < original.files().size(); ++i) {
+    number(original.files()[i].size, 8);
+    digest(original.files()[i].sha256);
+    digest(effective.files()[i].sha256);
+  }
+  for (const DiscWrite &w : plan.writes) {
+    number(w.file, 4);
+    number(0, 4);
+    number(w.offset, 8);
+    number(w.bytes.size(), 8);
+  }
+  put(table);
+  for (const DiscWrite &w : plan.writes) put(w.bytes);
+  table.clear();
+  digest(body.finish_hex());
+  whole.update(table);
+  out.write(reinterpret_cast<const char *>(table.data()), static_cast<std::streamsize>(table.size()));
+  out.close();
+  if (!out) return bad("the disc overlay cannot be written");
+  sha256 = whole.finish_hex();
+  return std::nullopt;
+}
+
+std::optional<std::vector<DiscOverlayFile>> read_disc_overlay_table(const fs::path &path) {
+  std::ifstream in(path, std::ios::binary);
+  std::array<std::uint8_t, 72> bytes{};
+  const auto read = [&](std::size_t n) { return static_cast<bool>(in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(n))); };
+  const auto number = [&](std::size_t at, unsigned width) {
+    std::uint64_t v = 0;
+    for (unsigned i = 0; i < width; ++i) v |= static_cast<std::uint64_t>(bytes[at + i]) << (8U * i);
+    return v;
+  };
+  const auto hex = [&](std::size_t at) {
+    std::string out;
+    for (std::size_t i = at; i < at + 32U; ++i) { out += "0123456789abcdef"[bytes[i] >> 4U]; out += "0123456789abcdef"[bytes[i] & 15U]; }
+    return out;
+  };
+  if (!read(16) || std::string_view(reinterpret_cast<const char *>(bytes.data()), 8) != std::string_view("SCDOVL1\0", 8)) return std::nullopt;
+  const std::uint64_t files = number(8, 4);
+  if (files == 0 || files > 8U) return std::nullopt;
+  std::vector<DiscOverlayFile> out;
+  for (std::uint64_t i = 0; i < files; ++i) {
+    if (!read(72)) return std::nullopt;
+    out.push_back({number(0, 8), hex(8), hex(40)});
+  }
+  return out;
+}
+
 std::optional<Rejection> verify_patched_disc(const DiscPlan &plan, const DiscImage &original, const DiscImage &effective) {
   if (const auto r = check_disc_layout(original, effective)) return r;
   try {

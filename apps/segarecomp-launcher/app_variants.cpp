@@ -80,7 +80,7 @@ void App::show_patch_preview(const std::string &id, const std::string &path, con
                   "Package: " + preview.info.name + ", version " + preview.info.version + ", author " + (preview.info.author.empty() ? std::string("not stated") : preview.info.author) + (preview.info.license.empty() ? std::string() : " (" + preview.info.license + ")") + ".",
                   "Target: " + entry->title() + (disc ? ", disc identity " + short_hash(preview.disc_identity) : ", original image " + (entry->sha256.size() >= 12 ? entry->sha256.substr(0, 12) + "..." : entry->sha256)) + ". Kind: " + kind + ".",
                   std::string(preview.already_installed ? "This exact package is already installed on this game." : "Purpose: " + (preview.info.purpose.empty() ? std::string("not stated") : preview.info.purpose) + (preview.schema3 ? std::string() : ". Validated width: " + range) + ".")};
-  if (disc) modal_.lines.push_back(preview.edits_disc ? "Disc edits: preparing this mod makes a patched COPY of your disc in this game's library folder (it needs about the size of the disc) and plays that copy. Your own disc and BIOS files are only read."
+  if (disc) modal_.lines.push_back(preview.edits_disc ? "Disc edits: preparing this mod keeps only the changed data in this game's library folder and plays your own disc with those changes laid over it (preparing needs space for a temporary copy of the disc). Your own disc and BIOS files are only read."
                                                       : "No disc edits: the modded version plays from your own disc, which is only read.");
   if (preview.info.has_native) {   // SEG-124 (ADR 0267): this package CARRIES EXECUTABLE SOURCE; the sheet is the user's approval of its exact identity
     std::string caps;

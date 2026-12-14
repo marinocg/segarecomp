@@ -74,6 +74,18 @@ struct DiscMaterialized {
 };
 [[nodiscard]] DiscMaterialized materialize_disc(const DiscPlan &plan, const DiscImage &original, const std::filesystem::path &original_cue, const std::filesystem::path &out);
 
+// ---- the disc overlay of a patched program (ADR 0363) ----
+// What a play of a patched build needs besides the user's own disc: the plan's written byte ranges, each file's original and patched SHA-256, and a closing digest (format: platforms/sega-cd/runtime/scd_disc.c,
+// its one consumer). `effective` is the verified materialization of `plan` over `original`. Returns the SHA-256 of the whole overlay file in `sha256`. E_DISC_OUTPUT.
+[[nodiscard]] std::optional<Rejection> write_disc_overlay(const DiscPlan &plan, const DiscImage &original, const DiscImage &effective, const std::filesystem::path &path, std::string &sha256);
+
+// The per-file table of an overlay; nullopt for anything that is not an overlay header. The file's own integrity is its SHA-256 (returned by `write_disc_overlay`) and the program's check.
+struct DiscOverlayFile {
+  std::uint64_t size = 0;
+  std::string original_sha256, patched_sha256;
+};
+[[nodiscard]] std::optional<std::vector<DiscOverlayFile>> read_disc_overlay_table(const std::filesystem::path &path);
+
 // The identity of one Modded Sega CD build (`sega-cd build --variant-identity`): SHA-256 of the serialized components original_disc, effective_disc, bios, package_identity, content_digest and
 // payloads. `effective_identity` is the original's for a package that writes no disc byte. One recipe for `segarecomp mod disc-build` and the launcher (ADR 0328/0359).
 [[nodiscard]] std::string disc_variant_key(const Package &package, const std::string &original_identity, const std::string &effective_identity, const std::string &bios_sha256);

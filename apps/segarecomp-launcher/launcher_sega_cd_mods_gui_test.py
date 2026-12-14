@@ -204,8 +204,10 @@ def main():
             folder = variant_dir(name)
             log = (folder / "run.log").read_text(errors="replace") if (folder / "run.log").exists() else ""
             check("MOD_LOADED" in log and ids[name] in log, "%s: the program loaded exactly this package" % name)
-            patched = folder / "build/disc/disc.cue"
-            check(patched.is_file() == (name != "present") and not (folder / "build/vanilla").exists(), "%s: %s" % (name, "no disc copy for a package without disc edits" if name == "present" else "runs from the verified patched copy"))
+            changed = folder / "build/disc-overlay.bin"
+            track = next((fixture / "disc").glob("*.bin")).stat().st_size
+            check(changed.is_file() == (name != "present") and not (folder / "build/disc").exists() and not (folder / "build/vanilla").exists()
+                  and not [f for f in folder.rglob("*.bin") if f.is_file() and f.stat().st_size == track], "%s: %s" % (name, "no overlay for a package without disc edits" if name == "present" else "keeps an overlay over the user's disc, no patched copy"))
             kept[name] = player_data(name)
             check("backup-ram.bin" in kept[name] and any(k.startswith("states/") for k in kept[name]) and any(k.startswith("recordings/") for k in kept[name]),
                   "%s: its saves, states and recordings are in its own folder (%s)" % (name, sorted(kept[name])))
@@ -262,7 +264,11 @@ def main():
 
         trace = flipped(bios, "changed BIOS", None, ["variant patched", "frames 20"] + expect(can_play=0, scd_refusal="bios_changed"))
         check(not any(l.startswith("scd=run_started") for l in trace), "changed BIOS: nothing was started")
-        for label, track, steps, saves in (("same-size changed patched disc", sorted((variant_dir("enhanced") / "build/disc").glob("*.bin"))[0], ["variant patched=1", "frames 20"], "enhanced"),
+        # ADR 0363: the overlay is the one the build recorded, or nothing starts; a changed disc is refused by the program itself
+        trace = flipped(variant_dir("enhanced") / "build/disc-overlay.bin", "changed disc overlay", None, ["variant patched=1", "frames 20"])
+        check(not any(l.startswith("scd=run_started") for l in trace) and any("program_changed" in l for l in trace), "changed disc overlay: refused before launch, nothing was started (%s)" % [l for l in trace if "refus" in l])
+        check(player_data("enhanced") == kept["enhanced"], "changed disc overlay: the mod's saves are unchanged")
+        for label, track, steps, saves in (("same-size changed disc track under an overlay", sorted((fixture / "disc").glob("*.bin"))[0], ["variant patched=1", "frames 20"], "enhanced"),
                                            ("same-size changed disc track", sorted((fixture / "disc").glob("*.bin"))[0], ["variant patched", "frames 20"], "present")):
             trace = flipped(track, label, None, steps)
             exits = [l for l in trace if l.startswith("scd=run_exited")]

@@ -232,11 +232,11 @@ def main():
             block = bytes.fromhex(report.get("result_block", "")).ljust(16, b"\0")
             return [int.from_bytes(block[2 * i:2 * i + 2], "big") for i in range(8)]
 
-        code, out, err, lib_legacy = launch(tmp, [*pargs, "--build", "--replay", start, "--windowless"], build_env, "lib-ff-legacy")
+        code, out, err, lib_legacy = launch(tmp, [*pargs, "--build", "--aot-policy", "compatibility", "--replay", start, "--windowless"], build_env, "lib-ff-legacy")
         legacy = lines(out)
         legacy_report = json.loads(next((lib_legacy / "sega-cd").glob("*/last-report.json")).read_text())
         check(code == 0 and legacy.get("build") == "ok" and legacy.get("build_mode_requested") == "compatibility" and legacy.get("build_mode_effective") == "compatibility" and "file_first_inventory" not in legacy,
-              "T007 legacy: no option builds the legacy Compatibility program and reports requested = effective = compatibility, no file-first inventory (%s)" % out.replace("\n", " | ")[:300])
+              "T007 legacy: an explicit Compatibility builds the legacy program and reports requested = effective = compatibility, no file-first inventory (%s)" % out.replace("\n", " | ")[:300])
         check(legacy.get("stop") == "entry_not_compiled" and result_words(legacy_report)[:3] == [0, 0, 0],
               "T007 legacy: the same START script stops the legacy program at an uncompiled entry; nothing ran the module and no authority was guessed (%s)" % legacy.get("stop"))
 
@@ -257,8 +257,15 @@ def main():
         check('"file_first": true' in lib_text and '"program_built_mode": "file_first"' in lib_text and '"program_file_first_inventory": "complete"' in lib_text and "experimental_m3" not in lib_text,
               "T007 file-first: the library stores the selection and the built mode (file_first, inventory complete)")
         legacy_text = (lib_legacy / "library.json").read_text()
-        check('"program_built_mode": "compatibility"' in legacy_text and "file_first" not in legacy_text.replace("program_built_mode", ""),
-              "T007 legacy: the library stores the built mode compatibility and no file-first member")
+        check('"program_built_mode": "compatibility"' in legacy_text and '"compatibility_chosen": true' in legacy_text and '"file_first"' not in legacy_text,
+              "T007 legacy: the library stores the built mode compatibility, the explicit choice and no file-first member")
+        # ADR 0363: without an option the game is built File-first; no choice is recorded
+        code, out, err, lib_default = launch(tmp, [*pargs, "--build"], build_env, "lib-ff-default")
+        default_text = (lib_default / "library.json").read_text()
+        check(code == 0 and lines(out).get("build_mode_requested") == "file_first" and lines(out).get("build_mode_effective") == "file_first" and '"program_built_mode": "file_first"' in default_text
+              and '"file_first": true' not in default_text and "compatibility_chosen" not in default_text, "default: an unchosen Sega CD game is built File-first (%s)" % out.replace("\n", " | ")[:300])
+        code, out, err, _ = launch(tmp, [*pargs, "--build"], build_env, "lib-ff-legacy")
+        check(code == 0 and lines(out).get("build_mode_requested") in (None, "compatibility"), "default: the saved explicit Compatibility is kept by a later build (%s)" % out.replace("\n", " | ")[:300])
         prog = next((lib_ff / "sega-cd").glob("*/build/program-viewer"))
         recorded = json.loads((lib_ff / "library.json").read_text())["games"][0]["sega_cd"]["program"]["sha256"]
         check(hashlib.sha256(prog.read_bytes()).hexdigest() == recorded, "T007 file-first: after the replay the stored program is byte-identical to the one verified at attach (nothing is compiled or rewritten at run time)")
@@ -278,7 +285,8 @@ def main():
         check(code == 7 and bad.get("build") == "failed" and "File-first build failed" in bad.get("message", "") and "ISO9660" in bad.get("message", "") and "Compatibility" in bad.get("message", "") and not entry["program"].get("path"),
               "T007 inventory failure: an actionable file-first failure that names the cause and offers Compatibility; no program was substituted or attached (%s)" % bad.get("message", "")[:200])
         code, out, err, lib_noiso2 = launch(tmp, ["--bios", noiso / "bios.bin", "--cue", noiso / "disc" / "disc.cue", "--build"], build_env, "lib-ff-noiso2")
-        check(code == 0 and lines(out).get("build") == "ok" and lines(out).get("build_mode_effective") == "compatibility", "T007 inventory failure: Compatibility is the explicit alternative and builds the same disc")
+        check(code == 0 and lines(out).get("build") == "ok" and lines(out).get("build_mode_effective") == "compatibility" and lines(out).get("file_first_inventory") == "unavailable"
+              and '"program_file_first_inventory": "unavailable"' in (lib_noiso2 / "library.json").read_text(), "default on a disc without ISO9660: built as Compatibility, and it says so (%s)" % out.replace("\n", " | ")[:300])
     print("%d failures" % len(failures))
     return 1 if failures else 0
 

@@ -143,6 +143,10 @@ json::Value to_json(const LibraryEntry &e) {
         if (r.program_experimental) scd_o.set("program_experimental", json::Value::make_bool(true));
         if (!r.program_built_mode.empty()) scd_o.set("program_built_mode", json::Value::make_string(r.program_built_mode));
         if (!r.program_file_first_inventory.empty()) scd_o.set("program_file_first_inventory", json::Value::make_string(r.program_file_first_inventory));
+        if (!r.overlay_path.empty()) {   // ADR 0363: the build's disc overlay instead of a patched copy
+          scd_o.set("overlay_path", json::Value::make_string(r.overlay_path));
+          scd_o.set("overlay_sha256", json::Value::make_string(r.overlay_sha256));
+        }
         o.set("sega_cd", std::move(scd_o));
       }
       list.push(std::move(o));
@@ -165,6 +169,7 @@ json::Value to_json(const LibraryEntry &e) {
     if (r.experimental_m3) o.set("experimental_m3", json::Value::make_bool(true));          // SEG-097-T003: absent unless chosen, so older records are byte-identical
     if (r.program_experimental) o.set("program_experimental", json::Value::make_bool(true));
     if (r.file_first && !r.experimental_m3) o.set("file_first", json::Value::make_bool(true));                                   // SEG-103-T007: absent unless chosen
+    if (r.compatibility_chosen) o.set("compatibility_chosen", json::Value::make_bool(true));                                      // ADR 0363: File-first is the default, so Compatibility is recorded
     if (!r.program_built_mode.empty()) o.set("program_built_mode", json::Value::make_string(r.program_built_mode));
     if (!r.program_file_first_inventory.empty()) o.set("program_file_first_inventory", json::Value::make_string(r.program_file_first_inventory));
     if (!r.disc_identity.empty()) o.set("disc_identity", json::Value::make_string(r.disc_identity));   // SEG-148-T016: absent until measured
@@ -207,6 +212,7 @@ void scd_program_from_json(const json::Value &o, scd::EntryRecord &r) {
     if (built == "compatibility" || built == "file_first" || built == "optimized") r.program_built_mode = built;   // anything else reads as unknown
     if (r.program_built_mode.empty() && r.program_experimental) r.program_built_mode = "optimized";   // an earlier release recorded only this flag: its meaning is kept
     if (r.program_built_mode == "file_first" && (inventory == "complete" || inventory == "incomplete")) r.program_file_first_inventory = inventory;
+    if (r.program_built_mode == "compatibility" && inventory == "unavailable") r.program_file_first_inventory = inventory;
   }
 }
 
@@ -227,6 +233,7 @@ bool sega_cd_from_json(const json::Value *o, LibraryEntry &e) {
   scd_program_from_json(*o, r);
   r.experimental_m3 = o->flag("experimental_m3");
   r.file_first = o->flag("file_first") && !r.experimental_m3;   // never both: the earlier-existing Optimized choice wins a hand-edited conflict
+  r.compatibility_chosen = o->flag("compatibility_chosen") && !r.file_first && !r.experimental_m3;
   r.disc_identity = o->str("disc_identity");
   if (!is_hex_digest(r.disc_identity, 64)) r.disc_identity.clear();
   e.sega_cd = std::move(r);
@@ -337,7 +344,16 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
           ip.sega_cd.cue_path = clamp_text(scd_o->str("cue_path"), 4096);
           ip.sega_cd.cue_size = size_field(*scd_o, "cue_size");
           ip.sega_cd.cue_sha256 = scd_o->str("cue_sha256");
-          if (ip.sega_cd.cue_path.empty() || !is_hex_digest(ip.sega_cd.cue_sha256, 64)) ip.sega_cd = scd::EntryRecord{};   // without its patched disc there is nothing to play
+          ip.sega_cd.overlay_path = clamp_text(scd_o->str("overlay_path"), 4096);
+          ip.sega_cd.overlay_sha256 = scd_o->str("overlay_sha256");
+          if (ip.sega_cd.overlay_path.empty() || !is_hex_digest(ip.sega_cd.overlay_sha256, 64)) {
+            ip.sega_cd.overlay_path.clear();
+            ip.sega_cd.overlay_sha256.clear();
+            if (ip.sega_cd.cue_path.empty() || !is_hex_digest(ip.sega_cd.cue_sha256, 64)) ip.sega_cd = scd::EntryRecord{};   // an earlier release's build: without its patched disc there is nothing to play
+          } else {
+            ip.sega_cd.cue_path.clear();
+            ip.sega_cd.cue_sha256.clear();
+          }
         }
       }
       e.patches.push_back(std::move(ip));
@@ -518,13 +534,14 @@ Catalog::ImportResult Catalog::import_sega_cd(const scd::EntryRecord &record, co
   const std::string keep_stop = entry->sega_cd.last_stop;
   const bool keep_program_experimental = entry->sega_cd.program_experimental;
   const bool keep_choice = entry->sega_cd.experimental_m3;  // the build option is the user's choice for this game; adding it again keeps it
-  const bool keep_file_first = entry->sega_cd.file_first;
+  const bool keep_file_first = entry->sega_cd.file_first, keep_compatibility = entry->sega_cd.compatibility_chosen;
   const std::string keep_built_mode = entry->sega_cd.program_built_mode, keep_inventory = entry->sega_cd.program_file_first_inventory;
   const std::string keep_disc_identity = entry->sega_cd.disc_identity;   // the same CUE digest (it is part of the entry identity)
   entry->sega_cd = record;
   if (entry->sega_cd.disc_identity.empty()) entry->sega_cd.disc_identity = keep_disc_identity;
   entry->sega_cd.experimental_m3 = keep_choice;
   entry->sega_cd.file_first = keep_file_first;
+  entry->sega_cd.compatibility_chosen = keep_compatibility;
   if (record.program.path.empty()) {
     entry->sega_cd.program = keep_program;
     entry->sega_cd.disc_files = keep_files;
@@ -725,6 +742,7 @@ scd::EntryRecord LibraryEntry::scd_record(const std::string &variant) const {
   }
   r.experimental_m3 = sega_cd.experimental_m3;
   r.file_first = sega_cd.file_first;
+  r.compatibility_chosen = sega_cd.compatibility_chosen;
   r.disc_identity = sega_cd.disc_identity;
   return r;
 }
@@ -738,8 +756,8 @@ void LibraryEntry::store_scd_record(const std::string &variant, const scd::Entry
   r.bios_path.clear();
   r.bios_size = 0;
   r.bios_sha256.clear();
-  if (!mod->edits_disc) { r.cue_path.clear(); r.cue_size = 0; r.cue_sha256.clear(); }
-  r.experimental_m3 = r.file_first = false;
+  if (!mod->edits_disc || !r.overlay_path.empty()) { r.cue_path.clear(); r.cue_size = 0; r.cue_sha256.clear(); }   // with an overlay the disc is the user's own
+  r.experimental_m3 = r.file_first = r.compatibility_chosen = false;
   r.disc_identity.clear();
 }
 

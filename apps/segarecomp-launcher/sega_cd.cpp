@@ -5,6 +5,7 @@
 #include "launcher_core.hpp"
 
 #include "segarecomp/disc.hpp"
+#include "segarecomp/mod_disc.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <SDL3/SDL.h>
@@ -122,12 +123,20 @@ std::string message(Refusal r, const std::string &detail) {
 
 const char *selected_build_mode(const EntryRecord &record) {
   if (record.experimental_m3) return "optimized";
-  return record.file_first ? "file_first" : "compatibility";
+  return record.file_first || !record.compatibility_chosen ? "file_first" : "compatibility";
 }
 
 void select_build_mode(EntryRecord &record, std::string_view code) {
   record.experimental_m3 = code == "optimized";
   record.file_first = code == "file_first";
+  record.compatibility_chosen = !record.experimental_m3 && !record.file_first;
+}
+
+bool build_mode_is_default(const EntryRecord &record) { return !record.experimental_m3 && !record.file_first && !record.compatibility_chosen; }
+
+bool build_matches_selection(const EntryRecord &record) {
+  if (record.program_built_mode == selected_build_mode(record)) return true;
+  return build_mode_is_default(record) && record.program_built_mode == "compatibility" && record.program_file_first_inventory == "unavailable";
 }
 
 bool is_uncompiled_entry_stop(std::string_view stop_class) {
@@ -295,6 +304,7 @@ Status quick_status(const EntryRecord &r) {
   if (fs::file_size(program, ec) != r.program.size || mtime_of(program) != r.program.mtime) return fail(State::stale, Refusal::program_changed);
   if (r.program.runtime_abi != supported_runtime_abi) return fail(State::stale, Refusal::program_abi_unsupported);
   if (!r.program.viewer) return fail(State::headless_only, Refusal::program_headless_only);
+  if (!r.overlay_path.empty() && !fs::is_regular_file(from_u8(r.overlay_path), ec)) return fail(State::stale, Refusal::program_file_missing);
   const fs::path dir = disc_dir_of(r);
   for (const auto &f : r.disc_files) {
     const fs::path file = dir / from_u8(f.name);
@@ -308,6 +318,23 @@ Status quick_status(const EntryRecord &r) {
 }
 
 namespace {
+
+// What the files in the user's disc folder must be for a program whose table is `program_files`: that table, or, with a disc overlay (ADR 0363), the originals the recorded overlay turns into it.
+// The overlay is the one the build recorded (its SHA-256); the program lays it over the files and checks both digests again before the first guest instruction.
+Refusal folder_files(const EntryRecord &r, const std::vector<FileFact> &program_files, std::vector<FileFact> &out, const std::atomic<bool> *cancel) {
+  out = program_files;
+  if (r.overlay_path.empty()) return Refusal::none;
+  const Digest d = hash_file(from_u8(r.overlay_path), max_overlay_bytes, nullptr, cancel);
+  if (!d.ok) return d.error == "missing" ? Refusal::program_file_missing : Refusal::program_changed;
+  if (d.sha256 != r.overlay_sha256) return Refusal::program_changed;
+  const auto table = segarecomp::mod::read_disc_overlay_table(from_u8(r.overlay_path));
+  if (!table || table->size() != out.size()) return Refusal::program_changed;
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    if ((*table)[i].size != out[i].size || (*table)[i].patched_sha256 != out[i].sha256) return Refusal::program_disc_mismatch;
+    out[i].sha256 = (*table)[i].original_sha256;
+  }
+  return Refusal::none;
+}
 
 // The claims against the measured files; `Refusal::none` when they agree.
 Refusal check_claims(const Claims &claims, const EntryRecord &r, std::string &detail) {
@@ -349,8 +376,11 @@ Plan prepare_launch(const EntryRecord &r, bool check_disc_digests, std::atomic<s
     return plan;
   }
   // The disc files the program states, measured next to the CUE: sizes always, digests on request (the program re-verifies them again itself).
+  std::vector<FileFact> wanted;
+  if (const Refusal overlay = folder_files(r, plan.claims.disc_files, wanted, cancel); overlay != Refusal::none) { plan.status = fail(State::stale, overlay); return plan; }
+  if (!r.overlay_path.empty()) plan.overlay = from_u8(r.overlay_path);
   std::error_code ec;
-  for (const auto &f : plan.claims.disc_files) {
+  for (const auto &f : wanted) {
     const fs::path file = plan.disc_dir / from_u8(f.name);
     if (!fs::is_regular_file(file, ec)) { plan.status = fail(State::inputs_not_configured, Refusal::disc_file_missing, f.name); return plan; }
     if (fs::file_size(file, ec) != f.size) { plan.status = fail(State::mismatched, Refusal::disc_file_size_mismatch, f.name); return plan; }
@@ -402,7 +432,9 @@ ImportResult verify_program_for(EntryRecord r, const fs::path &program, std::ato
   if (r.disc_verified && !same_table(r.disc_files, claims.disc_files)) { out.refusal = Refusal::program_disc_mismatch; return out; }
   std::error_code ec;
   const fs::path dir = from_u8(r.cue_path).parent_path();
-  for (const auto &f : claims.disc_files) {
+  std::vector<FileFact> wanted;
+  if (const Refusal overlay = folder_files(r, claims.disc_files, wanted, cancel); overlay != Refusal::none) { out.refusal = overlay; return out; }
+  for (const auto &f : wanted) {
     const fs::path file = dir / from_u8(f.name);
     if (!fs::is_regular_file(file, ec)) { out.refusal = Refusal::disc_file_missing; out.detail = f.name; return out; }
     if (fs::file_size(file, ec) != f.size) { out.refusal = Refusal::disc_file_size_mismatch; out.detail = f.name; return out; }
@@ -582,6 +614,7 @@ BackupStatus prepare_backup_ram(RunOptions &options, const fs::path &dir, bool p
 
 std::vector<std::string> run_arguments(const Plan &plan, const RunOptions &o) {
   std::vector<std::string> args{"--disc-dir", u8(plan.disc_dir), "--bios", u8(plan.bios), "--instruction-budget", std::to_string(o.instruction_budget)};
+  if (!plan.overlay.empty()) { args.emplace_back("--disc-overlay"); args.push_back(u8(plan.overlay)); }
   if (!o.backup_ram.empty()) { args.emplace_back("--backup-ram"); args.push_back(u8(o.backup_ram)); }
   if (!o.backup_ram_out.empty() && !o.backup_ram.empty()) { args.emplace_back("--backup-ram-out"); args.push_back(u8(o.backup_ram_out)); }
   if (!o.report.empty()) { args.emplace_back("--report"); args.push_back(u8(o.report)); }

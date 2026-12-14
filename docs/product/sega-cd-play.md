@@ -88,24 +88,28 @@ other game (one build at a time), shows its stages as chips (generate, compile, 
 
 ### Build modes
 
-The game page (Game settings) offers three modes (one at a time; the choice is stored per game and applies at the **next** Build):
+The game page (Game settings) offers three modes (one at a time; the choice is stored per game and applies at the **next** Build). **File-first is the default**
+([ADR 0363](../decisions/0363-sega-cd-file-first-default-and-disc-overlays.md)), for the original game and for mods:
 
 | Mode | What it compiles | Use it when |
 |---|---|---|
-| **Compatibility** (the default of existing games) | the code the build's own no-input run reaches, plus the disc spans that run proves | you want the narrowest, long-established behaviour |
-| **File-first (structural)** (recommended for broader coverage) | Compatibility's code **and** the structurally supported instructions of the eligible files of the disc's ISO9660 volume, before the game runs | a title stops at `entry_not_compiled` after a menu choice, a START press or another transition the build never took |
+| **Compatibility** | the code the build's own no-input run reaches, plus the disc spans that run proves | you want the narrowest, long-established behaviour |
+| **File-first (structural)** (default) | Compatibility's code **and** the structurally supported instructions of the eligible files of the disc's ISO9660 volume, before the game runs | a title stops at `entry_not_compiled` after a menu choice, a START press or another transition the build never took |
 | **Optimized (experimental)** | a frozen model proposes which code to compile; it can omit code the game needs | experiments only |
 
-File-first is the product's `--file-first structural`; headless: `Segarecomp --sega-cd --bios ... --cue ... --build --file-first structural` (exclusive with
-`--aot-policy optimized`, as in the product CLI). It reports `build_mode_requested`, `build_mode_effective` and `file_first_inventory=complete|incomplete`.
+File-first is the product's `--file-first structural`; headless: `Segarecomp --sega-cd --bios ... --cue ... --build` (the saved choice, else File-first;
+`--file-first structural` or `--aot-policy compatibility|optimized` state a choice; File-first and Optimized are exclusive, as in the product CLI). It reports `build_mode_requested`, `build_mode_effective` and `file_first_inventory=complete|incomplete`.
 Files that are oversize, duplicated or without code structure are not compiled, so the inventory is often reported **incomplete**: code outside it still stops at
 an uncompiled entry. Compiled bodies are bound to the game only when the bytes the game itself loads match the disc file exactly (dynamic verified binding);
-nothing is decoded, compiled or guessed at run time. A disc without a readable ISO9660 volume cannot be inventoried: the build fails with that reason and
-nothing is substituted - choose Compatibility explicitly. File-first does **not** add sound and does not guarantee a complete game; code that is generated,
+nothing is decoded, compiled or guessed at run time. A disc without a readable ISO9660 volume cannot be inventoried: a game whose mode you never chose is then
+built as Compatibility, and the build summary and page say so (the product's `--file-first auto`); if you chose File-first yourself the build fails with that
+reason and nothing is substituted. File-first does **not** add sound and does not guarantee a complete game; code that is generated,
 decompressed or transformed at run time stays unsupported.
 
 The page shows the **selected** mode and, separately, how the **current program was built** (read from the build's structured result; a program you imported, or built
-by an earlier release, shows "not recorded" - nothing is invented). Changing the selection never changes an existing program: **Build** again to apply it. When a
+by an earlier release, shows "not recorded" - nothing is invented). Changing the selection never changes an existing program: **Build** again to apply it. A library
+from an earlier release is not rebuilt: its programs keep playing and are labelled with how they were built. That release did not record an explicit
+Compatibility choice, so a game without a stored choice takes File-first at its next Build. When a
 program built with Compatibility ends at an uncompiled entry, the page offers *Rebuild with File-first*.
 
 How it works, in one paragraph: the build runs the console from reset (a new console's empty backup RAM, **no controller input**) and watches which code the CPUs
