@@ -19,7 +19,7 @@
 #include <stdint.h>
 
 #define SCD_NATIVE_ABI_VERSION 1U
-#define SCD_NATIVE_IMPLEMENTATION_VERSION "0.3.0"
+#define SCD_NATIVE_IMPLEMENTATION_VERSION "0.4.0"
 #define SCD_NATIVE_COMPATIBILITY_PROFILE "us-model1"
 #define SCD_NATIVE_MARKER_OPCODE 0x4AFCU
 #define SCD_NATIVE_MARKER_BYTES 4U
@@ -102,6 +102,7 @@ enum {
   SCD_NSVC_S_EXC0,                 /* .. +8: default targets of _ADRERR.._NOCOD1 */
   SCD_NSVC_S_TRAP0 = SCD_NSVC_S_EXC0 + 9, /* .. +15: default targets of _TRAP00.._TRAP15 */
   SCD_NSVC_S_CDCTRN_COPY = SCD_NSVC_S_TRAP0 + 16, /* continuation of _CDBIOS CDCTRN: the next chunk of the host-data transfer (slice 2) */
+  SCD_NSVC_S_BURAM_STEP,           /* continuation of a _BURAM call: its next step (slice 4) */
   SCD_NSVC_S_FIXED_END
 };
 

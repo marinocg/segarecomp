@@ -2973,6 +2973,14 @@ add_test(NAME sega_cd_native_firmware_test COMMAND ${Python3_EXECUTABLE} ${CMAKE
 set_property(TEST sega_cd_native_firmware_test PROPERTY TIMEOUT 1800)
 set_property(TEST sega_cd_native_firmware_test APPEND PROPERTY LABELS full fast)
 
+# SEG-154 slice 4 (ADR 0366 section 2.9): the backup RAM on-media format codec (public-format test vectors, ECC correction, image operations).
+add_executable(sega_cd_bram_codec_test sega_cd_bram_codec_test.c)
+set_target_properties(sega_cd_bram_codec_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_link_libraries(sega_cd_bram_codec_test PRIVATE segarecomp::runtime_sega_cd)
+segarecomp_enable_warnings(sega_cd_bram_codec_test)
+add_test(NAME sega_cd_bram_codec_test COMMAND sega_cd_bram_codec_test)
+set_property(TEST sega_cd_bram_codec_test APPEND PROPERTY LABELS full fast)
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)

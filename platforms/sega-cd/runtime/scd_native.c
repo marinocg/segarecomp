@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "scd_native_abi.h"
+#include "scd_native_bram.h"
 
 /* ---- entries ------------------------------------------------------------------------------------------------------------- */
 
@@ -1091,6 +1092,387 @@ static int scd_native_cdctrn_copy(ScdNativeCtx *x) {
   return cdbios_return(x, 0U);
 }
 
+/* ---- _BURAM: the backup RAM service (slice 4, ADR 0366 section 2.9) -------------------------------------------------------------
+ *
+ * The on-media format is scd_native_bram.c (pure functions). A call runs as continuation steps on SCD_NSVC_S_BURAM_STEP, its progress in
+ * ScdNativeBram: ARGS (the name / parameter table from guest memory), LOAD (the backup RAM through the bus into the call's image, at most 8 blocks
+ * = $200 bytes per step: the footer only for BRMINIT/BRMSTAT, nothing for BRMFORMAT, the whole medium otherwise), WORK (the format operation on
+ * the image), then COPY_IN / COMMIT (BRMWRITE: the caller's data into the image, then the directory entry), COMPARE (BRMVERIFY), COPY_OUT
+ * (BRMREAD data, BRMDIR records), FLUSH (the changed blocks back through the bus, ascending: data, directory, footer; at most 8 blocks per step)
+ * and RETURN (output registers, the result in the carry, other condition codes clear, RTS). Guest buffers are touched only through the bus; a
+ * Word RAM destination is probed before the first write of a step, and every step is idempotent under the Word RAM retry. Without the backup RAM
+ * machine input the first access is the typed stop backup_ram_unsupported: the firmware never pretends a medium exists. */
+#define SCD_NATIVE_BRAM_MEDIA 0xFE0001U              /* media byte i at sub $FE0001 + 2i (odd bytes) */
+#define SCD_NATIVE_BRAM_CHUNK_BLOCKS (SCD_NATIVE_COPY_CHUNK / SCD_BRAM_BLOCK)
+#define SCD_NATIVE_BRAM_SIZE_UNITS 2U                /* BRMINIT D0.W: the medium's size in $1000-byte units */
+#define SCD_NATIVE_BRAM_NESTED 0x0100U               /* class-3 details */
+#define SCD_NATIVE_BRAM_NOT_INITIALIZED 0x0200U
+#define SCD_NATIVE_BRAM_BAD_FLAG 0x0300U             /* | the flag byte */
+#define SCD_NATIVE_BRAM_ZERO_SIZE 0x0400U
+#define SCD_NATIVE_BRAM_STRAY 0x0500U                /* the continuation reached outside its call */
+#define SCD_NATIVE_BRAM_OUT_D0 1U
+#define SCD_NATIVE_BRAM_OUT_D1B 2U
+#define SCD_NATIVE_BRAM_OUT_D1W 4U
+#define SCD_NATIVE_BRAM_OUT_A0 8U
+enum { SCD_NBR_ARGS = 0, SCD_NBR_LOAD, SCD_NBR_WORK, SCD_NBR_COPY_IN, SCD_NBR_COMMIT, SCD_NBR_COMPARE, SCD_NBR_COPY_OUT, SCD_NBR_FLUSH, SCD_NBR_RETURN };
+enum { SCD_BRM_INIT = 0, SCD_BRM_STAT, SCD_BRM_SERCH, SCD_BRM_READ, SCD_BRM_WRITE, SCD_BRM_DEL, SCD_BRM_FORMAT, SCD_BRM_DIR, SCD_BRM_VERIFY };
+
+static ScdBramImage bram_image(ScdNativeBram *b) {
+  ScdBramImage img;
+  img.bytes = b->media;
+  img.dirty = b->dirty;
+  img.blocks = SCD_NATIVE_BRAM_BLOCKS;
+  return img;
+}
+
+static int bram_fault(ScdNativeCtx *x, uint32_t cls, uint32_t selector, uint32_t detail) { return fault(x, cls, SCD_NATIVE_SUB_BURAM, selector, detail); }
+
+/* The _BURAM entry: selector and preconditions, the call's arguments; the work continues on the continuation entry. */
+static int scd_native_buram(ScdNativeCtx *x) {
+  ScdCpu *c = scd_nc(x);
+  ScdNativeBram *b = &x->m->native.bram;
+  const uint32_t fn = c->d[0] & 0xFFFFU;
+  if (fn > SCD_BRM_VERIFY) /* 9 and 10 have no public contract; nothing above 10 is documented */
+    return bram_fault(x, scd_native_selector_documented(SCD_NSVC_S_BURAM, fn) ? SCD_NATIVE_FAULT_UNIMPLEMENTED : SCD_NATIVE_FAULT_UNKNOWN_SELECTOR, fn, 0U);
+  if (b->busy != 0U) return bram_fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, fn, SCD_NATIVE_BRAM_NESTED); /* e.g. from an interrupt during a call */
+  if (fn != SCD_BRM_INIT && b->initialized == 0U) return bram_fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, fn, SCD_NATIVE_BRAM_NOT_INITIALIZED);
+  b->busy = fn + 1U;
+  b->phase = SCD_NBR_ARGS;
+  b->index = 0U;
+  b->carry = 0U;
+  b->out_mask = 0U;
+  b->sp = c->a[7];
+  b->a0 = c->a[0] & UINT32_C(0x00FFFFFF);
+  b->a1 = c->a[1] & UINT32_C(0x00FFFFFF);
+  b->d1 = c->d[1];
+  memset(b->loaded, 0, sizeof b->loaded);
+  memset(b->dirty, 0, sizeof b->dirty);
+  c->pc = scd_native_entry_of(SCD_NSVC_S_BURAM_STEP);
+  return done(x);
+}
+
+static void bram_finish(ScdNativeBram *b, uint32_t carry) {
+  b->carry = carry;
+  b->phase = SCD_NBR_RETURN;
+}
+
+static void bram_out(ScdNativeBram *b, uint32_t mask, uint32_t d0, uint32_t d1, uint32_t a0) {
+  b->out_mask |= mask;
+  if ((mask & SCD_NATIVE_BRAM_OUT_D0) != 0U) b->out_d0 = d0 & 0xFFFFU;
+  if ((mask & (SCD_NATIVE_BRAM_OUT_D1B | SCD_NATIVE_BRAM_OUT_D1W)) != 0U) b->out_d1 = d1 & 0xFFFFU;
+  if ((mask & SCD_NATIVE_BRAM_OUT_A0) != 0U) b->out_a0 = a0;
+}
+
+/* Bytes of caller data per block of a file of `mode`. */
+static uint32_t bram_unit(uint32_t mode) { return mode == SCD_BRAM_MODE_PLAIN ? SCD_BRAM_BLOCK : SCD_BRAM_PROTECTED_PAYLOAD; }
+
+/* The display string BRMINIT / BRMSTAT leave at A1: the footer's 11-byte volume field and a terminating 0 (ADR 0366 2.9: content chosen). */
+static int bram_volume_string(ScdNativeCtx *x, ScdNativeBram *b) {
+  const uint8_t *footer = b->media + SCD_BRAM_BLOCK * (SCD_NATIVE_BRAM_BLOCKS - 1U);
+  uint32_t i;
+  if (cd_probe(x, b->a1, SCD_BRAM_NAME + 1U) != 0) return 1;
+  for (i = 0; i < SCD_BRAM_NAME; ++i)
+    if (wr(x, b->a1 + i, 1U, footer[i]) != 0) return 1;
+  return wr(x, b->a1 + SCD_BRAM_NAME, 1U, 0U);
+}
+
+/* BRMDIR pattern: '*' matches any remainder; otherwise all 11 bytes compare. */
+static int bram_match(const uint8_t pattern[SCD_BRAM_NAME], const uint8_t name[SCD_BRAM_NAME]) {
+  uint32_t i;
+  for (i = 0; i < SCD_BRAM_NAME; ++i) {
+    if (pattern[i] == '*') return 1;
+    if (pattern[i] != name[i]) return 0;
+  }
+  return 1;
+}
+
+static int bram_load(ScdNativeCtx *x, ScdNativeBram *b, uint32_t fn, int *more) {
+  uint32_t first = 0U, blk, i, v = 0U, loaded = 0U;
+  *more = 0;
+  if (fn == SCD_BRM_FORMAT) return 0;
+  if (fn == SCD_BRM_INIT || fn == SCD_BRM_STAT) first = SCD_NATIVE_BRAM_BLOCKS - 1U;
+  for (blk = first; blk < SCD_NATIVE_BRAM_BLOCKS && loaded < SCD_NATIVE_BRAM_CHUNK_BLOCKS; ++blk) {
+    if (b->loaded[blk] != 0U) continue;
+    for (i = 0; i < SCD_BRAM_BLOCK; ++i) {
+      if (rd(x, SCD_NATIVE_BRAM_MEDIA + 2U * (SCD_BRAM_BLOCK * blk + i), 1U, &v) != 0) return 1;
+      b->media[SCD_BRAM_BLOCK * blk + i] = (uint8_t)v;
+    }
+    b->loaded[blk] = 1U;
+    ++loaded;
+  }
+  for (; blk < SCD_NATIVE_BRAM_BLOCKS; ++blk)
+    if (b->loaded[blk] == 0U) *more = 1;
+  if (loaded != 0U) *more = 1; /* this step read: the work runs in the next one */
+  return 0;
+}
+
+static int bram_work(ScdNativeCtx *x, ScdNativeBram *b, uint32_t fn) {
+  ScdBramImage img = bram_image(b);
+  ScdBramEntry e;
+  uint32_t k = 0U, fr = 0U, fi = 0U, i;
+  int r;
+  switch (fn) {
+  case SCD_BRM_INIT: { /* CC: Sega format, D0.W = size; CS: D1.W 1 unformatted / 2 other format (0 no RAM never: no RAM is the typed stop) */
+    const int cls = scd_bram_classify(b->media + SCD_BRAM_BLOCK * (SCD_NATIVE_BRAM_BLOCKS - 1U));
+    b->initialized = 1U;
+    if (cls != SCD_BRAM_FORMATTED) {
+      bram_out(b, SCD_NATIVE_BRAM_OUT_D0 | SCD_NATIVE_BRAM_OUT_D1W, SCD_NATIVE_BRAM_SIZE_UNITS, (uint32_t)cls, 0U);
+      bram_finish(b, 1U);
+      return 0;
+    }
+    if (bram_volume_string(x, b) != 0) return 1;
+    bram_out(b, SCD_NATIVE_BRAM_OUT_D0, SCD_NATIVE_BRAM_SIZE_UNITS, 0U, 0U);
+    bram_finish(b, 0U);
+    return 0;
+  }
+  case SCD_BRM_STAT: /* D0.W free blocks, D1.W files; both -1 when the medium needs formatting */
+    if (scd_bram_counters(&img, &fr, &fi) != SCD_BRAM_OK) {
+      bram_out(b, SCD_NATIVE_BRAM_OUT_D0 | SCD_NATIVE_BRAM_OUT_D1W, 0xFFFFU, 0xFFFFU, 0U);
+    } else {
+      if (bram_volume_string(x, b) != 0) return 1;
+      bram_out(b, SCD_NATIVE_BRAM_OUT_D0 | SCD_NATIVE_BRAM_OUT_D1W, fr, fi, 0U);
+    }
+    bram_finish(b, 0U);
+    return 0;
+  case SCD_BRM_SERCH: /* CC: D0.W blocks, D1.B mode, A0.L = sub address of the file's first data byte */
+    if (scd_bram_find(&img, b->name, &k, &e) != SCD_BRAM_OK) {
+      bram_finish(b, 1U);
+      return 0;
+    }
+    bram_out(b, SCD_NATIVE_BRAM_OUT_D0 | SCD_NATIVE_BRAM_OUT_D1B | SCD_NATIVE_BRAM_OUT_A0, e.size, e.mode, SCD_NATIVE_BRAM_MEDIA + 2U * SCD_BRAM_BLOCK * e.start);
+    bram_finish(b, 0U);
+    return 0;
+  case SCD_BRM_READ: /* every protected block must decode before the first byte reaches the caller */
+    if (scd_bram_find(&img, b->name, &k, &e) != SCD_BRAM_OK) {
+      bram_finish(b, 1U);
+      return 0;
+    }
+    for (i = 0; i < e.size; ++i) {
+      uint8_t payload[SCD_BRAM_BLOCK];
+      if (scd_bram_payload(&img, e.start + i, e.mode, payload) < 0) {
+        bram_finish(b, 1U);
+        return 0;
+      }
+    }
+    b->mode = e.mode;
+    b->found_start = e.start;
+    b->found_size = e.size;
+    bram_out(b, SCD_NATIVE_BRAM_OUT_D0 | SCD_NATIVE_BRAM_OUT_D1B, e.size, e.mode, 0U);
+    b->index = 0U;
+    b->phase = SCD_NBR_COPY_OUT;
+    return 0;
+  case SCD_BRM_WRITE: {
+    int32_t replace = -1;
+    r = scd_bram_admit(&img, b->name, b->size, &replace);
+    if (r != SCD_BRAM_OK) {
+      bram_finish(b, 1U);
+      return 0;
+    }
+    if (replace >= 0 && scd_bram_delete(&img, (uint32_t)replace) != SCD_BRAM_OK) {
+      bram_finish(b, 1U);
+      return 0;
+    }
+    b->start = scd_bram_append_start(&img);
+    b->index = 0U;
+    b->phase = SCD_NBR_COPY_IN;
+    return 0;
+  }
+  case SCD_BRM_DEL:
+    if (scd_bram_find(&img, b->name, &k, &e) != SCD_BRAM_OK || scd_bram_delete(&img, k) != SCD_BRAM_OK) {
+      bram_finish(b, 1U);
+      return 0;
+    }
+    b->carry = 0U;
+    b->phase = SCD_NBR_FLUSH;
+    return 0;
+  case SCD_BRM_FORMAT: /* the footer only; directory and data blocks are left as they are (the counters make them unused) */
+    scd_bram_format_footer(b->media + SCD_BRAM_BLOCK * (SCD_NATIVE_BRAM_BLOCKS - 1U), SCD_NATIVE_BRAM_BLOCKS);
+    b->dirty[SCD_NATIVE_BRAM_BLOCKS - 1U] = 1U;
+    b->carry = 0U;
+    b->phase = SCD_NBR_FLUSH;
+    return 0;
+  case SCD_BRM_DIR:
+    if (scd_bram_check(&img) != SCD_BRAM_OK) {
+      bram_finish(b, 1U);
+      return 0;
+    }
+    b->index = 0U;
+    b->phase = SCD_NBR_COPY_OUT;
+    return 0;
+  case SCD_BRM_VERIFY: /* CS: D0.W 0 not found, -1 mismatch (mode, size or data) */
+    r = scd_bram_find(&img, b->name, &k, &e);
+    if (r != SCD_BRAM_OK) {
+      bram_out(b, SCD_NATIVE_BRAM_OUT_D0, 0U, 0U, 0U);
+      bram_finish(b, 1U);
+      return 0;
+    }
+    if (e.mode != b->mode || e.size != b->size) {
+      bram_out(b, SCD_NATIVE_BRAM_OUT_D0, 0xFFFFU, 0U, 0U);
+      bram_finish(b, 1U);
+      return 0;
+    }
+    b->found_start = e.start;
+    b->index = 0U;
+    b->phase = SCD_NBR_COMPARE;
+    return 0;
+  default:
+    return scd_fail(x->m, x->cpu, SCD_STOP_INTERNAL, x->pc, fn);
+  }
+}
+
+/* BRMDIR: the records (16 bytes: name[11], 0, start_block.w, size_blocks.w) of the matching entries after the `skip` first ones, in directory
+ * order, at most COPY_CHUNK bytes per step; CS when more entries match than the buffer's capacity (D1.W, in entries). */
+static int bram_dir_step(ScdNativeCtx *x, ScdNativeBram *b) {
+  ScdBramImage img = bram_image(b);
+  ScdBramEntry e;
+  const uint32_t skip = b->d1 >> 16, capacity = b->d1 & 0xFFFFU;
+  uint32_t fr = 0U, fi = 0U, k, m = 0U, total = 0U, avail, want, n, i;
+  if (scd_bram_counters(&img, &fr, &fi) != SCD_BRAM_OK) return scd_fail(x->m, x->cpu, SCD_STOP_INTERNAL, x->pc, SCD_BRM_DIR); /* checked in WORK */
+  for (k = 0; k < fi; ++k) {
+    if (scd_bram_entry(&img, k, &e) != SCD_BRAM_OK) return scd_fail(x->m, x->cpu, SCD_STOP_INTERNAL, x->pc, k);
+    total += (uint32_t)bram_match(b->name, e.name);
+  }
+  avail = total > skip ? total - skip : 0U;
+  want = avail < capacity ? avail : capacity;
+  n = want - b->index < SCD_NATIVE_COPY_CHUNK / SCD_BRAM_ENTRY ? want - b->index : SCD_NATIVE_COPY_CHUNK / SCD_BRAM_ENTRY;
+  if (cd_probe(x, b->a1 + SCD_BRAM_ENTRY * b->index, SCD_BRAM_ENTRY * n) != 0) return 1;
+  for (k = 0; k < fi && n != 0U; ++k) {
+    (void)scd_bram_entry(&img, k, &e);
+    if (!bram_match(b->name, e.name)) continue;
+    if (m >= skip + b->index) {
+      uint8_t rec[SCD_BRAM_ENTRY];
+      const uint32_t at = b->a1 + SCD_BRAM_ENTRY * b->index;
+      memcpy(rec, e.name, SCD_BRAM_NAME);
+      rec[11] = 0U;
+      rec[12] = (uint8_t)(e.start >> 8);
+      rec[13] = (uint8_t)e.start;
+      rec[14] = (uint8_t)(e.size >> 8);
+      rec[15] = (uint8_t)e.size;
+      for (i = 0; i < SCD_BRAM_ENTRY; ++i)
+        if (wr(x, at + i, 1U, rec[i]) != 0) return 1;
+      b->index += 1U;
+      n -= 1U;
+    }
+    ++m;
+  }
+  if (b->index >= want) bram_finish(b, avail > capacity ? 1U : 0U);
+  return done(x);
+}
+
+static int scd_native_buram_step(ScdNativeCtx *x) {
+  ScdCpu *c = scd_nc(x);
+  ScdNativeBram *b = &x->m->native.bram;
+  ScdBramImage img = bram_image(b);
+  uint32_t fn, v = 0U, i, n, blk;
+  int more = 0;
+  if (b->busy == 0U || c->a[7] != b->sp) return bram_fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, b->busy != 0U ? b->busy - 1U : 0U, SCD_NATIVE_BRAM_STRAY);
+  fn = b->busy - 1U;
+  switch (b->phase) {
+  case SCD_NBR_ARGS: /* the name (11 bytes) or the 14-byte table {name[11], flag.b, blocks.w} */
+    if (fn == SCD_BRM_SERCH || fn == SCD_BRM_READ || fn == SCD_BRM_WRITE || fn == SCD_BRM_DEL || fn == SCD_BRM_DIR || fn == SCD_BRM_VERIFY) {
+      for (i = 0; i < SCD_BRAM_NAME; ++i) {
+        if (rd(x, b->a0 + i, 1U, &v) != 0) return 1;
+        b->name[i] = (uint8_t)v;
+      }
+      b->name[SCD_BRAM_NAME] = 0U;
+    }
+    if (fn == SCD_BRM_WRITE || fn == SCD_BRM_VERIFY) {
+      uint32_t hi = 0U, lo = 0U;
+      if (rd(x, b->a0 + 11U, 1U, &v) != 0 || rd(x, b->a0 + 12U, 1U, &hi) != 0 || rd(x, b->a0 + 13U, 1U, &lo) != 0) return 1;
+      if (v != SCD_BRAM_MODE_PLAIN && v != SCD_BRAM_MODE_PROTECTED) return bram_fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, fn, SCD_NATIVE_BRAM_BAD_FLAG | v);
+      b->mode = v;
+      b->size = (hi << 8) | lo; /* a block count (the disputed word: ADR 0366 2.9) */
+      if (b->size == 0U) return bram_fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, fn, SCD_NATIVE_BRAM_ZERO_SIZE);
+    }
+    b->phase = SCD_NBR_LOAD;
+    return done(x);
+  case SCD_NBR_LOAD:
+    if (bram_load(x, b, fn, &more) != 0) return 1;
+    if (more) return done(x);
+    b->phase = SCD_NBR_WORK;
+    return done(x);
+  case SCD_NBR_WORK:
+    if (bram_work(x, b, fn) != 0) return 1;
+    return done(x);
+  case SCD_NBR_COPY_IN: { /* BRMWRITE: the caller's data into the image, at most COPY_CHUNK bytes per step */
+    const uint32_t unit = bram_unit(b->mode);
+    for (n = 0; n < SCD_NATIVE_COPY_CHUNK / unit && b->index < b->size; ++n, ++b->index) {
+      uint8_t payload[SCD_BRAM_BLOCK];
+      for (i = 0; i < unit; ++i) {
+        if (rd(x, b->a1 + unit * b->index + i, 1U, &v) != 0) return 1;
+        payload[i] = (uint8_t)v;
+      }
+      scd_bram_store(&img, b->start + b->index, b->mode, payload);
+    }
+    if (b->index >= b->size) b->phase = SCD_NBR_COMMIT;
+    return done(x);
+  }
+  case SCD_NBR_COMMIT:
+    if (scd_bram_append(&img, b->name, b->mode, b->size) != SCD_BRAM_OK) return scd_fail(x->m, x->cpu, SCD_STOP_INTERNAL, x->pc, fn); /* admitted in WORK */
+    b->carry = 0U;
+    b->phase = SCD_NBR_FLUSH;
+    return done(x);
+  case SCD_NBR_COMPARE: { /* BRMVERIFY: the caller's data against the file, at most COPY_CHUNK bytes per step */
+    const uint32_t unit = bram_unit(b->mode);
+    for (n = 0; n < SCD_NATIVE_COPY_CHUNK / unit && b->index < b->size; ++n, ++b->index) {
+      uint8_t payload[SCD_BRAM_BLOCK];
+      if (scd_bram_payload(&img, b->found_start + b->index, b->mode, payload) < 0) {
+        bram_out(b, SCD_NATIVE_BRAM_OUT_D0, 0xFFFFU, 0U, 0U);
+        bram_finish(b, 1U);
+        return done(x);
+      }
+      for (i = 0; i < unit; ++i) {
+        if (rd(x, b->a1 + unit * b->index + i, 1U, &v) != 0) return 1;
+        if ((uint8_t)v != payload[i]) {
+          bram_out(b, SCD_NATIVE_BRAM_OUT_D0, 0xFFFFU, 0U, 0U);
+          bram_finish(b, 1U);
+          return done(x);
+        }
+      }
+    }
+    if (b->index >= b->size) bram_finish(b, 0U);
+    return done(x);
+  }
+  case SCD_NBR_COPY_OUT:
+    if (fn == SCD_BRM_DIR) return bram_dir_step(x, b);
+    { /* BRMREAD: size x $40 (plain) or size x $20 (protected, decoded) bytes to A1, at most COPY_CHUNK bytes per step */
+      const uint32_t unit = bram_unit(b->mode);
+      const uint32_t blocks = b->found_size - b->index < SCD_NATIVE_COPY_CHUNK / unit ? b->found_size - b->index : SCD_NATIVE_COPY_CHUNK / unit;
+      if (cd_probe(x, b->a1 + unit * b->index, unit * blocks) != 0) return 1;
+      for (n = 0; n < blocks; ++n, ++b->index) {
+        uint8_t payload[SCD_BRAM_BLOCK];
+        if (scd_bram_payload(&img, b->found_start + b->index, b->mode, payload) < 0) return scd_fail(x->m, x->cpu, SCD_STOP_INTERNAL, x->pc, fn); /* checked */
+        for (i = 0; i < unit; ++i)
+          if (wr(x, b->a1 + unit * b->index + i, 1U, payload[i]) != 0) return 1;
+      }
+      if (b->index >= b->found_size) bram_finish(b, 0U);
+      return done(x);
+    }
+  case SCD_NBR_FLUSH: /* changed blocks back to the medium, ascending (data, directory, footer), at most COPY_CHUNK bytes per step */
+    for (blk = 0, n = 0; blk < SCD_NATIVE_BRAM_BLOCKS && n < SCD_NATIVE_BRAM_CHUNK_BLOCKS; ++blk) {
+      if (b->dirty[blk] == 0U) continue;
+      for (i = 0; i < SCD_BRAM_BLOCK; ++i)
+        if (wr(x, SCD_NATIVE_BRAM_MEDIA + 2U * (SCD_BRAM_BLOCK * blk + i), 1U, b->media[SCD_BRAM_BLOCK * blk + i]) != 0) return 1;
+      b->dirty[blk] = 0U;
+      ++n;
+    }
+    for (; blk < SCD_NATIVE_BRAM_BLOCKS; ++blk)
+      if (b->dirty[blk] != 0U) return done(x);
+    b->phase = SCD_NBR_RETURN;
+    return done(x);
+  case SCD_NBR_RETURN:
+    if ((b->out_mask & SCD_NATIVE_BRAM_OUT_D0) != 0U) c->d[0] = (c->d[0] & UINT32_C(0xFFFF0000)) | b->out_d0;
+    if ((b->out_mask & SCD_NATIVE_BRAM_OUT_D1W) != 0U) c->d[1] = (c->d[1] & UINT32_C(0xFFFF0000)) | b->out_d1;
+    else if ((b->out_mask & SCD_NATIVE_BRAM_OUT_D1B) != 0U) c->d[1] = (c->d[1] & UINT32_C(0xFFFFFF00)) | (b->out_d1 & 0xFFU);
+    if ((b->out_mask & SCD_NATIVE_BRAM_OUT_A0) != 0U) c->a[0] = b->out_a0;
+    b->busy = 0U;
+    c->sr = (uint16_t)((c->sr & 0xFF00U) | (b->carry & 1U));
+    return rts(x);
+  default:
+    return scd_fail(x->m, x->cpu, SCD_STOP_INTERNAL, x->pc, b->phase);
+  }
+}
+
 static int scd_native_sub_fail_boot(ScdNativeCtx *x, uint32_t result) { return fault(x, SCD_NATIVE_FAULT_BOOT, 0U, 0U, result); }
 
 static int scd_native_sub_reset(ScdNativeCtx *x) {
@@ -1212,11 +1594,11 @@ static int scd_native_sub_step(ScdNativeCtx *x, uint32_t service) {
     return rts(x);
   case SCD_NSVC_S_CDBIOS: return scd_native_cdbios(x);
   case SCD_NSVC_S_CDCTRN_COPY: return scd_native_cdctrn_copy(x);
-  case SCD_NSVC_S_CDBOOT:
-  case SCD_NSVC_S_BURAM: { /* not implemented yet - every call is the typed firmware fault, never a silent success */
+  case SCD_NSVC_S_BURAM: return scd_native_buram(x);
+  case SCD_NSVC_S_BURAM_STEP: return scd_native_buram_step(x);
+  case SCD_NSVC_S_CDBOOT: { /* not implemented yet - every call is the typed firmware fault, never a silent success */
     const uint32_t selector = c->d[0] & 0xFFFFU;
-    const uint32_t entry = service == SCD_NSVC_S_CDBOOT ? SCD_NATIVE_SUB_CDBOOT : SCD_NATIVE_SUB_BURAM;
-    return fault(x, scd_native_selector_documented(service, selector) ? SCD_NATIVE_FAULT_UNIMPLEMENTED : SCD_NATIVE_FAULT_UNKNOWN_SELECTOR, entry, selector, 0U);
+    return fault(x, scd_native_selector_documented(service, selector) ? SCD_NATIVE_FAULT_UNIMPLEMENTED : SCD_NATIVE_FAULT_UNKNOWN_SELECTOR, SCD_NATIVE_SUB_CDBOOT, selector, 0U);
   }
   case SCD_NSVC_S_USERCALL_DEFAULT: return rts(x);
   case SCD_NSVC_S_USERCALL3_ABSENT: return fault(x, SCD_NATIVE_FAULT_UNIMPLEMENTED, SCD_NATIVE_SUB_USERCALL3, 0U, 0U);

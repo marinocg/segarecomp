@@ -4,12 +4,14 @@ The Sega CD / Mega-CD firmware ABI served natively: host C11 in the runtime (`pl
 `scd_native_abi.h`), operating on guest-visible state like the native GEMS driver (ADR 0291). No firmware code exists: nothing is recompiled,
 interpreted or emulated for it; the game's IP, SP and modules are recompiled as always (ADR 0366, contract section 24).
 
-**Status: slice 2 - boot, sub kernel and the CD-BIOS read path.** `segarecomp sega-cd build --cue <disc.cue> --firmware native ...` boots a disc
+**Status: boot, sub kernel and the CD-BIOS read path (slice 2); backup RAM (slice 4).** `segarecomp sega-cd build --cue <disc.cue> --firmware native ...` boots a disc
 with no BIOS file: the main reset and the sub boot load the IP and SP from the disc through the real drive and decoder registers and run both
 processors' application code (usercalls, level-2 processing, `_SETJMPTBL`, `_WAITVSYNC`). The sub kernel's level-4 drive and level-5 CDC processes
 and the CD-ROM / CDC / status subset of `_CDBIOS` (DRVINIT, ROMREAD/ROMREADN/ROMREADE/ROMSEEK, ROMPAUSEON/OFF, MSCSTOP, CDBCHK, CDBSTAT, CDBTOCREAD,
-FDRSET, CDCSTART/CDCSTOP/CDCSTAT/CDCREAD/CDCTRN/CDCACK, LEDSET, CDCSETMODE) serve a game's disc reads (ADR 0366 section 2.8). CD-DA, subcode, CDBOOT,
-backup RAM and boot-ROM library services are not implemented yet: a call is the typed stop `firmware_fault` (class 1 documented-unimplemented,
+FDRSET, CDCSTART/CDCSTOP/CDCSTAT/CDCREAD/CDCTRN/CDCACK, LEDSET, CDCSETMODE) serve a game's disc reads (ADR 0366 section 2.8). Slice 4 adds `_BURAM`
+(BRMINIT, BRMSTAT, BRMSERCH, BRMREAD, BRMWRITE, BRMDEL, BRMFORMAT, BRMDIR, BRMVERIFY) over the public backup RAM on-media format
+(`platforms/sega-cd/runtime/scd_native_bram.c`; the internal 8 KiB medium is the `--backup-ram` machine input; ADR 0366 section 2.9). CD-DA, subcode,
+CDBOOT and boot-ROM library services are not implemented yet: a call is the typed stop `firmware_fault` (class 1 documented-unimplemented,
 class 2 unknown selector, class 3 invalid request).
 
 - `abi/inventory.json`: the firmware ABI inventory (entry points, jump-table slots, selectors of `_CDBIOS`, `_CDBOOT`, `_BURAM`, work areas, boot
