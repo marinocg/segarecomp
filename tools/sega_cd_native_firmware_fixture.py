@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SEG-154-T002 (ADR 0365): project-authored synthetic discs for the native Sega CD firmware. Stdlib only; no BIOS or commercial byte.
+"""SEG-154 (ADR 0366): project-authored synthetic discs for the native Sega CD firmware. Stdlib only; no BIOS or commercial byte.
 
 The disc's IP and SP are written against the documented firmware ABI, not against a BIOS-specific layout: the SP starts with the documented
 module header ("MAIN-SUBCPU", start offset to a jump-offset table of usercall entries), the IP runs at $FF0000.
@@ -8,28 +8,20 @@ Cases:
   boot        IP marks main work RAM, waits for the SP's main routine to publish COMSTAT1 = $5A5A, writes DONE, stops. SP: usercall0 marks PRG
               RAM $8000, usercall1 publishes COMSTAT1 and stops. Expected: both markers, DONE, the firmware placed IP/SP from the disc.
   large_ip    the same with an IP area that spills into sector 1 and the SP at $1000 (the larger-security-block header form).
-  not_bootable  sector 0 lacks the disc identification: the firmware must refuse with FW_BOOT_NOT_BOOTABLE (a firmware fault, no game code runs).
-  bad_sp      the SP descriptor's size is absurd (larger than PRG RAM): FW_BOOT_BAD_HEADER.
-  bad_sp_table  the SP header's start offset points outside the module: FW_BOOT_SP_INVALID.
-  cdbios      (SEG-154-T003/T004) the SP's main routine uses the documented CD-BIOS calls the way a game does: DRVINIT {1,$FF} then CDBCHK until done,
-              CDBTOCREAD track 1, ROMREADN {16, 4} with the CDC destination set to the sub CPU and CDCSTAT / CDCREAD / CDCTRN / CDCACK per
-              block into PRG RAM, CDBCHK until done, FDRSET $0200, CDBSTAT. Expected: the four blocks' user data and headers in PRG RAM, the TOC
-              answer, the CDBSTAT table address, then the handshake.
-  cdrom       (SEG-154-T004) the other CD-ROM / CDC / LED / drive calls: LEDSET, CDCSETMODE $000C, ROMSEEK {20}, ROMREAD {20} for one block, ROMPAUSEON,
-              ROMPAUSEOFF and the next block, ROMREADE {22, 23} for two blocks, CDCSTOP, CDCSTART and one block (whatever the drive delivers next:
-              the caller checks its header), MSCSTOP, CDBSTAT. Expected: blocks 20, 21, 22, 23 and a block whose data matches its own header,
-              the LED mode and the drive stopped in _CDSTAT.
-  kernel      (SEG-154-T003) the kernel's interrupt processing under load: the SP's init installs its own level-3 handler by rewriting the
-              documented _LEVEL3 jump slot ($5F82) and its usercall2 counts level-2 interrupts; main starts the timer (IEN3 added with OR,
-              as documented) and runs the cdbios read sequence while the IP raises IFL2 three times. Expected: 5 timer interrupts through the
-              guest slot, 3 level-2 usercalls, _INT2FLAG counting, and the read data intact (levels 2, 3, 4 and 5 interleave).
-  ring        (SEG-154-T003/T004 validation) DRVINIT {$81, $FF} (auto-play track 1), CDBSTAT after the documented settle, then ROMREAD {16},
-              a stall of many drive ticks without reading (the kernel must hold the drive without losing a block), then 16 blocks.
-  mainlib     (SEG-154-T007) the IP exercises the main boot-ROM library: LOAD_DEFAULT_VDP_REGS, LOAD_VDP_REGS, DISP_ENABLE/DISABLE, CLEAR_VRAM,
-              CLEAR_VSRAM, CLEAR_TABLES (VRAM/VSRAM read back through the VDP), DETECT_CONTROLLER on both ports, READ_JOYPAD twice (with a
-              script holding A on pad 1: hold then hit), CLEAR_COMM, TRIGGER_IFL2 (interrupts masked: the sub's usercall2 count), SET_VBLANK
-              plus VBLANK_WAIT_DEFAULT / VBLANK_WAIT (an IP V-INT handler clears the flags) and the PRNG it advances.
+  not_bootable  sector 0 lacks the disc identification: the firmware must refuse with BOOT_NOT_BOOTABLE (a firmware fault, no game code runs).
+  bad_sp      the SP descriptor's size is absurd (larger than PRG RAM): BOOT_BAD_HEADER.
+  bad_sp_table  the SP header's start offset points outside the module: BOOT_SP_INVALID.
+  kernel      the kernel's interrupt processing: the SP's init installs its own level-3 handler by rewriting the documented _LEVEL3 jump
+              slot ($5F82) and its usercall2 counts level-2 interrupts; main starts the timer (IEN3 added with OR, as documented) while the IP
+              raises IFL2 three times. Expected: 5 timer interrupts through the guest slot, every level 2 (the IP's 3 and the firmware V-INT's)
+              counted by usercall2 and in _INT2FLAG.
+  marker      the SP's init overwrites the first word of the native entry its _WAITVSYNC slot names (a guest write to firmware memory) and calls
+              _WAITVSYNC: the entry is no longer the firmware's, so it must reach the generated dispatch and stop typed (entry_not_compiled).
   bad_selector  the SP's main routine calls _CDBIOS with an undocumented selector ($0001): the typed firmware fault (unknown selector).
+  cdbios, cdrom, ring  (CD-BIOS services) the SP's CD-BIOS sequences (DRVINIT/CDBCHK/CDBTOCREAD/ROMREADN/CDC*, LEDSET/CDCSETMODE/ROMSEEK/...,
+              DRVINIT auto-play + ROMREAD with a long stall). Expectations for the completed services stay in the disc's expect JSON; until the
+              native CD-BIOS exists (SEG-154 slice 2) the first call is the typed firmware fault named in `first_stop`.
+  mainlib     (boot-ROM library) the IP exercises the main boot-ROM library; until it exists (slice 3) the first call is the typed fault in `first_stop`.
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
 """
@@ -48,7 +40,8 @@ SUB_MARK = 0x008000        # PRG RAM marker (SP)
 GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
 SECTORS = 48
 STRIDE = 2336             # CDCTRN advances A0 by the documented $920 bytes per block
-CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "kernel", "ring", "mainlib", "bad_selector")
+CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector")
+WAITVSYNC = 0x5F10
 LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
        "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
        "set_vblank": 0x368}
@@ -338,12 +331,16 @@ def sp_program(bad_table=False, case="boot"):
         code.clr("w", F.absl(COUNT2))
         code.move("w", F.imm(0x4EF9), F.absl(0x5F82))               # _LEVEL3 slot: JMP int3 (the documented way to own a level)
         code.move("l", F.imm("int3"), F.absl(0x5F84))
+    if case == "marker":
+        code.move("l", F.absl(WAITVSYNC + 2), F.a(0))               # the entry the _WAITVSYNC slot names ...
+        code.move("w", F.imm(0x4E71), ("ind", 0))                   # ... gets a guest word over its first word
+        code.jsr(F.absl(WAITVSYNC))
     code.rts()
     code.label("main")
     if case == "kernel":
         code.move("b", F.imm(9), F.absl(GA_SUB + 0x31))             # timer: every 10 x 384 sub cycles
         code.immop("or", "b", 0x08, F.absl(GA_SUB + 0x33))          # IEN3, keeping the kernel's IEN2/IEN4
-    if case in ("cdbios", "kernel"):
+    if case == "cdbios":
         cdbios_main(code)
     if case == "kernel":
         code.label("w3")
@@ -420,8 +417,16 @@ def build(case, out, variant="cooked"):
     mode = "MODE1/2352" if variant == "raw" else "MODE1/2048"
     (out / "disc.cue").write_text('FILE "track01.bin" BINARY\n  TRACK 01 %s\n    INDEX 01 00:00:00\n' % mode, newline="\n")
     expect = {"case": case, "extents": extents, "ip": ip.hex(), "sp": sp.hex(), "result": RESULT, "done": DONE, "sub_mark": SUB_MARK,
-              "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005}.get(case, 1)}
-    if case in ("cdbios", "kernel"):
+              "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005}.get(case, 1),
+              "slots": {"setjmptbl": 0x5F0A, "cdbios": 0x5F22, "usercall0": 0x5F28, "level2": 0x5F7C, "level3": 0x5F82}}
+    first_stop = {"cdbios": ("sub", 0x5F22, 0x0010), "ring": ("sub", 0x5F22, 0x0010), "cdrom": ("sub", 0x5F22, 0x0095),
+                  "mainlib": ("main", LIB["default_vdp"], 0)}
+    if case in first_stop:   # slice 1: the documented service is not implemented yet - the typed firmware fault (class 1), never a silent success
+        cpu, entry, selector = first_stop[case]
+        expect["first_stop"] = {"cpu": cpu, "class": 1, "entry": entry, "selector": selector}
+    if case == "marker":
+        expect["marker"] = {"slot": WAITVSYNC}
+    if case == "cdbios":
         lead = SECTORS + 150
         expect["cdbios"] = {"leadout": [F.bcd(lead // 4500), F.bcd((lead // 75) % 60), F.bcd(lead % 75)], "stride": STRIDE, "buf": BUF, "hdr": HDR, "res": RES, "data": b"".join(user_data(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "headers": b"".join(header(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
@@ -437,7 +442,7 @@ def build(case, out, variant="cooked"):
         expect["ring"] = {"buf": BUF, "hdr": HDR, "res": RES, "ok": 0x600D, "first": RING_FIRST, "count": RING_COUNT, "stride": STRIDE,
                           "data": {str(l): users[l][:2048].hex() for l in range(SECTORS)}, "playing": 0x01}
     if case == "kernel":
-        expect["kernel"] = {"count3": COUNT3, "count2": COUNT2, "timer": 5, "int2": 3, "int2flag": 0x5EA4}
+        expect["kernel"] = {"count3": COUNT3, "count2": COUNT2, "timer": 5, "int2": 3, "int2flag": 0x5EA4, "level2_vector": 0x5F7C}
     if case == "cdrom":
         expect["cdrom"] = {"stride": STRIDE, "paused": 0x05, "buf": BUF, "hdr": HDR, "res": RES, "blocks": [20, 21, 22, 23], "cdstat": 0x5E80, "ok": 0x600D, "led": 5,
                            "data": {str(l): users[l].hex() for l in range(SECTORS)}, "headers": {header(l).hex(): l for l in range(SECTORS)}}

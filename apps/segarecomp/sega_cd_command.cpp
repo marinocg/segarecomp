@@ -382,6 +382,9 @@ std::string static_fragment_admission(const scd::StaticFragment &f) {
   return "static-fragment:" + std::string(scd::processor_name(f.processor)) + ":" + std::to_string(f.base) + ":" + std::to_string(f.length) + ":" + segarecomp::sha256_hex(f.bytes);
 }
 
+// SEG-154 (ADR 0366): the `bios` argument value that stands for `--firmware native` (not a path: no file is read).
+constexpr const char *kNativeFirmware = "\x01native-firmware";
+
 int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios_path, const std::vector<std::string> &copies,
                       const std::vector<std::string> &admits, const std::vector<std::string> &disc_images,
                       std::optional<std::uint32_t> application_entry, const std::string &out_path, std::uint32_t partition_window,
@@ -391,12 +394,16 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
     std::cout << "{\"ok\":false,\"stage\":\"" << stage << "\",\"error\":\"" << error << "\"}\n";
     return 7;
   };
-  const auto bios_bytes = read_file(bios_path, scd::kBiosWindowBytes);
-  if (!bios_bytes) return bad("bios", "bios_unreadable");
-  auto admitted = scd::admit_bios(*bios_bytes);
-  if (!admitted.bios) return bad("bios", scd::bios_error_name(admitted.error));
   scd::BiosProfileInputs inputs;
-  inputs.bios = std::move(*admitted.bios);
+  if (bios_path == kNativeFirmware) {   // SEG-154 (ADR 0366): `--firmware native` - no file, the runtime's native firmware
+    inputs.bios = scd::native_firmware_image();
+  } else {
+    const auto bios_bytes = read_file(bios_path, scd::kBiosWindowBytes);
+    if (!bios_bytes) return bad("bios", "bios_unreadable");
+    auto admitted = scd::admit_bios(*bios_bytes);
+    if (!admitted.bios) return bad("bios", scd::bios_error_name(admitted.error));
+    inputs.bios = std::move(*admitted.bios);
+  }
   for (const auto &text : copies) {
     const auto f = split(text, ':');
     const auto proc = f.size() == 4U ? parse_processor(f[0]) : std::nullopt;
@@ -716,7 +723,8 @@ int emit(int argc, char **argv) {
     else if (arg == "--out" && i + 1 < argc) out_path = argv[++i];
     else if (arg == "--expect-identity" && i + 1 < argc) expected = argv[++i];
     else if (arg == "--modules" && i + 1 < argc) modules = argv[++i];
-    else if (arg == "--bios" && i + 1 < argc) bios = argv[++i];
+    else if (arg == "--bios" && i + 1 < argc && !bios) bios = argv[++i];
+    else if (arg == "--firmware" && i + 1 < argc && !bios && std::string_view(argv[i + 1]) == "native") { bios = kNativeFirmware; ++i; }   // SEG-154 (ADR 0366)
     else if (arg == "--copy-image" && i + 1 < argc) copies.emplace_back(argv[++i]);
     else if (arg == "--disc-image" && i + 1 < argc) disc_images.emplace_back(argv[++i]);
     else if (arg == "--application-entry" && i + 1 < argc && !application_entry) {
@@ -971,21 +979,29 @@ int discover_producers_command(int argc, char **argv) {
 // SEG-113 (ADR 0257): the static BIOS boot-image contract of a BIOS and a disc. Pure function of both; executes nothing.
 int boot_contract_command(int argc, char **argv) {
   std::optional<std::string> cue, bios_path;
+  bool native = false;
   for (int i = 3; i < argc; ++i) {
     const std::string_view arg = argv[i];
     if (arg == "--cue" && i + 1 < argc) cue = argv[++i];
     else if (arg == "--bios" && i + 1 < argc) bios_path = argv[++i];
+    else if (arg == "--firmware" && i + 1 < argc && std::string_view(argv[i + 1]) == "native") { native = true; ++i; }   // SEG-154 (ADR 0366)
     else if (arg == "--boot-fixture-profiles" && i + 1 < argc) g_boot_scope = std::string_view(argv[++i]) == "1" ? scd::BootProfileScope::with_test_fixtures : scd::BootProfileScope::authentic;   // tests only
     else { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
   }
-  if (!cue || !bios_path) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
+  if (!cue || bios_path.has_value() == native) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
   const auto loaded = segarecomp::load_cue_disc(*cue);
   if (!loaded.disc) { std::cout << "{\"ok\":false,\"error\":\"disc_" << segarecomp::disc_error_name(loaded.error) << "\"}\n"; return 8; }
-  const auto bios_bytes = read_file(*bios_path, scd::kBiosWindowBytes);
-  if (!bios_bytes) { std::cout << "{\"ok\":false,\"error\":\"bios_unreadable\"}\n"; return 8; }
-  const auto admitted = scd::admit_bios(*bios_bytes);
-  if (!admitted.bios) { std::cout << "{\"ok\":false,\"error\":\"" << scd::bios_error_name(admitted.error) << "\"}\n"; return 8; }
-  const auto contract = scd::derive_boot_contract(*admitted.bios, *loaded.disc, g_boot_scope);
+  scd::BiosImage firmware;
+  if (native) {
+    firmware = scd::native_firmware_image();
+  } else {
+    const auto bios_bytes = read_file(*bios_path, scd::kBiosWindowBytes);
+    if (!bios_bytes) { std::cout << "{\"ok\":false,\"error\":\"bios_unreadable\"}\n"; return 8; }
+    auto admitted = scd::admit_bios(*bios_bytes);
+    if (!admitted.bios) { std::cout << "{\"ok\":false,\"error\":\"" << scd::bios_error_name(admitted.error) << "\"}\n"; return 8; }
+    firmware = std::move(*admitted.bios);
+  }
+  const auto contract = scd::derive_boot_contract(firmware, *loaded.disc, g_boot_scope);
   std::cout << "{\"ok\":true,\"authority\":\"" << contract.authority << "\",\"profile\":\"" << contract.profile << "\",\"refusal\":\"" << scd::boot_contract_refusal_name(contract.refusal) << "\",\"images\":[";
   for (std::size_t i = 0; i < contract.images.size(); ++i) {
     const auto &image = contract.images[i];

@@ -482,20 +482,6 @@ jobs:
           RESULT: ${{ needs.determinism-tests.result }}
         run: test "$RESULT" = success
 
-  sega-cd-firmware-image:
-    # SEG-154 (ADR 0365): the committed native Sega CD firmware image must be rebuilt byte-identically from its source with the pinned Ubuntu 24.04
-    # m68k cross toolchain. Cheap (no product build); the product itself never needs the cross toolchain.
-    needs: scope
-    name: Native Sega CD firmware image reproducibility (Linux)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the m68k cross toolchain
-        run: sudo apt-get update && sudo apt-get install -y gcc-m68k-linux-gnu binutils-m68k-linux-gnu
-      - name: Rebuild and compare the firmware image
-        run: python3 tools/sega_cd_firmware_build.py check
-
   fuzz:
     # Independent of the determinism suite. Keep all targets, time budgets,
     # sanitizer reporting and crash artifacts on the critical path to green.

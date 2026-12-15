@@ -125,8 +125,8 @@ typedef enum ScdStopClass {
   SCD_STOP_APPLICATION_HANDOFF,        /* the main processor is about to execute its first instruction at the documented IP entry */
   /* SEG-114 (ADR 0258): the main-side Z80 (a program built with Z80 images). `address` carries the typed Genesis diagnostic category. */
   SCD_STOP_Z80_UNSUPPORTED,            /* the Z80 met an image epoch no build pass saw, or another Z80 outcome the machine cannot continue (diagnostics 56-61) */
-  SCD_STOP_FIRMWARE_FAULT,             /* SEG-154 (ADR 0365): the native firmware reached its fault halt (unimplemented entry or selector, invalid request,
-                                          unexpected exception, failed boot); the report's `firmware.fault` carries its record */
+  SCD_STOP_FIRMWARE_FAULT,             /* SEG-154 (ADR 0366): the native firmware met an unimplemented entry or selector, an unknown selector, an
+                                          unexpected exception or a failed boot; the report's `firmware.fault` names cpu, class, entry, selector, detail */
   SCD_STOP_CLASS_COUNT
 } ScdStopClass;
 
@@ -313,13 +313,11 @@ typedef struct ScdAuthentic {
   const ScdMaterializedIdentity *sub_images;
   uint32_t sub_image_count;
   uint32_t ip_entry;              /* SEG-064-T004: the documented IP entry (main work RAM; contract section 9); 0 = no handoff boundary */
-  /* SEG-154 (ADR 0365): the native firmware. 0 for a program compiled from an original BIOS (the fields below are then unused). */
+  /* SEG-154 (ADR 0366): 1 for a native-firmware program (bios_sha256 then holds the native firmware identity, not an image digest; the ROM
+   * shape at main $000000 is built by the runtime, scd_native.c, and no BIOS file is read); 0 for a program compiled from an original BIOS. */
   uint32_t native;
-  uint32_t fault_halt[2];         /* per processor: the firmware's fault-halt instruction; reaching it is the typed stop firmware_fault */
-  uint32_t fault_record[2];       /* per processor: the guest address of the 16-byte fault record */
-  const uint8_t *embedded_image;  /* the project-owned firmware image (distributable), used when no --bios is given */
-  const char *firmware_version;   /* implementation version of the native firmware */
-  const char *firmware_profile;   /* its compatibility profile */
+  const char *firmware_version;   /* native: implementation version of the native firmware; otherwise NULL */
+  const char *firmware_profile;   /* native: its compatibility profile; otherwise NULL */
 } ScdAuthentic;
 
 /* SEG-100 (ADR 0221): file-first dynamic images. A dynamic image is an immutable disc file (a track-1 extent) whose instruction bodies were
@@ -610,6 +608,19 @@ typedef struct ScdMix {
   uint32_t peak;            /* largest absolute PCM-only sample value */
 } ScdMix;
 
+/* SEG-154 (ADR 0366): the native firmware's private control state (scd_native.c). Plain integers only, no pointers, so a snapshot section can
+ * carry it whole; every game-observable firmware state lives in guest memory. All zero (active = 0) for any other program. */
+typedef struct ScdNativeFirmware {
+  uint32_t active;
+  uint32_t main_phase, main_index, main_result;     /* the main bootstrap */
+  uint32_t sub_phase, sub_index;                    /* the sub bootstrap */
+  uint32_t read_phase, read_lba, read_count, read_done, read_offset, read_last_pt;   /* the sub bootstrap's disc read (CDD/CDC registers) */
+  uint64_t read_since;                              /* guest tick of the read's last progress (its timeout origin) */
+  uint32_t sp_address, sp_size, sp_start, boot_blocks;
+  uint32_t fault_cpu, fault_class, fault_entry, fault_selector, fault_detail;   /* the firmware fault of a firmware_fault stop */
+  uint64_t steps[2];                                /* native steps retired per processor (report) */
+} ScdNativeFirmware;
+
 typedef struct ScdMachine {
   ScdCpu cpu[2];
   const ScdProgram *program;
@@ -706,6 +717,7 @@ typedef struct ScdMachine {
    * GENESIS_CAP_* grants, for the presentation target the viewer attaches. Host-side only: never serialized, hashed or read by guest semantics. NULL / 0 in every other program. */
   const struct GenesisNativeCompat *mod_present_compat;
   unsigned mod_present_caps;
+  ScdNativeFirmware native;               /* SEG-154 (ADR 0366): the native firmware's control state (inactive for every other program) */
 } ScdMachine;
 
 /* SEG-148-T005 (ADR 0329, docs/architecture/mod-execution-phases.md). Both run between instructions, take zero guest time and never advance the guest clock. */
@@ -793,6 +805,15 @@ int scd_machine_init_bios(ScdMachine *m, const ScdProgram *program, const ScdAut
                           uint32_t bios_size, uint64_t instruction_budget);
 /* The sub's first runnable transition after a reset (ADR 0142 decision 3): verify live PRG RAM against the admitted images. */
 int scd_sub_runnable_epoch(ScdMachine *m, uint32_t pc);
+/* SEG-154 (ADR 0366, scd_native.c): the native firmware. `scd_native_lookup` is the computed-control authority of the native entries (non-NULL:
+ * (cpu, pc) is a native entry of the ABI table; the scheduler still requires its live marker before it runs the entry). The ROM shape is the
+ * main $000000 image of a native program (SCD_NATIVE_ROM_BYTES bytes). `scd_native_entry_live` answers whether the live bytes at pc are a
+ * native entry's marker (and its service); `scd_native_step` runs that entry's step (0 continue, 1 stop or sub DTACK wait, like a dispatch). */
+const uint32_t *scd_native_lookup(uint32_t cpu, uint32_t pc);
+uint32_t scd_native_rom_build(uint8_t *rom);
+int scd_native_entry_live(const ScdMachine *m, uint32_t cpu, uint32_t pc, uint32_t *service);
+int scd_native_step(ScdMachine *m, uint32_t cpu, uint32_t service);
+int scd_native_sub_epoch(ScdMachine *m, uint32_t pc);
 /* Length of the materialization snapshot of PRG RAM (end of the last non-zero byte, rounded up to 256). */
 uint32_t scd_prg_snapshot_length(const ScdMachine *m);
 ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline);

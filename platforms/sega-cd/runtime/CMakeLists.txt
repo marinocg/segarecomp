@@ -19,6 +19,7 @@ add_library(segarecomp_runtime_sega_cd STATIC
   scd_pcm.c
   scd_reloc.c
   scd_vdp.c
+  scd_native.c
   scd_word_ram.c
 )
 add_library(segarecomp::runtime_sega_cd ALIAS segarecomp_runtime_sega_cd)

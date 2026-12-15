@@ -132,6 +132,7 @@ static const char *machine_refusal(const ScdMachine *machine, int restoring) {
     if (reason != NULL) return reason;
   }
   if (m->bios == NULL || m->authentic == NULL) return "only the BIOS-image profile can be saved";
+  if (m->native.active != 0U) return "the native firmware's state is not saved yet"; /* SEG-154 (ADR 0366): its snapshot section is a later slice */
   if (m->program == NULL || m->program->disc.identity == NULL || m->authentic->bios_sha256 == NULL) return "the disc or BIOS has no verified identity";
   if (m->stop.stop_class != SCD_STOP_NONE) return "the machine is in a typed stop";
   if (m->materialize || m->verify_only || m->capture_kind != 0U || m->reloc != NULL) return "a build pass is running";

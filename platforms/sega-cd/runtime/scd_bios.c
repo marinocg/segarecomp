@@ -34,6 +34,7 @@ int scd_sub_runnable_epoch(ScdMachine *m, uint32_t pc) {
   const uint32_t length = scd_prg_snapshot_length(m);
   char digest[65];
   uint32_t i;
+  if (m->native.active != 0U) return scd_native_sub_epoch(m, pc); /* SEG-154 (ADR 0366): no materialized image exists */
   m->sub_pristine = 0U;
   scd_sha_hex_of(m->prg_ram, length, digest);
   scd_log(m, 0x70U, length, (uint32_t)digest[0]);

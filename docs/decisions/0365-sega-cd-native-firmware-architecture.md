@@ -1,6 +1,6 @@
 # ADR 0365: Sega CD native firmware - a project-owned MC68000 firmware image run through the existing BIOS-image profile
 
-- Status: Accepted (SEG-154-T001, milestone SEG-154 checkpoints B01/B02). Related: ADR 0126-0130 (two processors, overlays, scheduling, disc resources, BIOS profiles),
+- Status: Accepted (SEG-154-T001, milestone SEG-154 checkpoints B01/B02); **section 3.1 (execution mechanism), 3.2 (authoring and toolchain), 3.3 (identity) and 8-10 superseded by ADR 0366** (native C firmware: no firmware image, no MC68000 firmware code). Sections 3.4-3.6 and 4-7 stand as amended there. Related: ADR 0126-0130 (two processors, overlays, scheduling, disc resources, BIOS profiles),
   0142-0145 (BIOS-image profile, sub epoch, sub-side hardware, handoff), 0215 (public CD-service ABI subset), 0257 (static boot images), 0279 (save states),
   0291 / 0318 (native GEMS / Krisalis sound-driver replacements: the precedent for an independently authored replacement of console software).
 - Privacy: no BIOS byte, address of a commercial routine, disassembly or trace appears here. The firmware ABI facts come from public documentation (inventory

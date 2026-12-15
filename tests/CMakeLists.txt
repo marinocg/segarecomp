@@ -2968,10 +2968,7 @@ endif()
 add_test(NAME sega_cd_firmware_report_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_firmware_report_test.py ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_firmware_report_test APPEND PROPERTY LABELS full fast)
 
-# SEG-154-T002 (ADR 0365): the native Sega CD firmware - reproducible image and BIOS-free synthetic boot of both processors.
-add_test(NAME sega_cd_firmware_image_test COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/sega_cd_firmware_build.py check)
-set_property(TEST sega_cd_firmware_image_test PROPERTY SKIP_RETURN_CODE 77)
-set_property(TEST sega_cd_firmware_image_test APPEND PROPERTY LABELS full fast)
+# SEG-154 (ADR 0366): the native Sega CD firmware (host C in the runtime) - BIOS-free synthetic boot of both processors.
 add_test(NAME sega_cd_native_firmware_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_firmware_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_native_firmware_test PROPERTY TIMEOUT 1800)
 set_property(TEST sega_cd_native_firmware_test APPEND PROPERTY LABELS full fast)

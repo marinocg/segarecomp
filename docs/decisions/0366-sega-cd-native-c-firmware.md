@@ -1,0 +1,131 @@
+# ADR 0366: Sega CD native firmware as host C11 - native entries in a recompiled program, no firmware image
+
+- Status: Accepted (SEG-154 slice 1). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
+  (selection without fallback, static knowledge, typed failures) and 4-7 (provenance, discovery, capability measurement, future ROM) stand as amended here.
+- Builds on: ADR 0291 (native GEMS: host C operating on guest-visible state, the precedent), 0142-0145 (BIOS-image profile, sub epoch, handoff), 0257
+  (static boot images). Contract: `docs/architecture/sega-cd-machine-contract.md` section 24. ABI inventory: `platforms/sega-cd/firmware/abi/inventory.json`.
+- Privacy: no BIOS byte, commercial routine address, disassembly or trace appears here; the firmware ABI facts are the inventory's public ones.
+
+## 1. Question
+
+ADR 0365 replaced the proprietary BIOS with a project-authored MC68000 firmware image that a cross toolchain built and the BIOS-image profile then
+recompiled like any BIOS. The operator requirement is that the replacement must fit the description of a recompiler: *no hidden emulator but a native
+program*. A firmware image that the build disassembles, recompiles and executes is firmware code inside the product that is neither the game nor the
+recompiler's output of the game. How is the firmware provided instead?
+
+## 2. Decision
+
+The firmware is **host C11 in the runtime** (`platforms/sega-cd/runtime/scd_native.c`), exactly as the native GEMS driver (ADR 0291): it operates on
+guest-visible state (guest memory, device registers, processor registers) and no firmware instruction exists anywhere - none is recompiled,
+interpreted or emulated. The game's own code (IP, SP and every module) is still statically recompiled; the firmware is the platform the game calls.
+
+### 2.1 Native entries and their marker encoding
+
+The firmware ABI is the documented set of addresses a game can reach: main vectors and the boot-ROM library table at `$280`, the main JMP-slot page
+`$FFFD00-$FFFDB3`, the sub vectors and the documented jump table `$5F0A-$5FFF`. Every documented path ends at a **native entry**: a 4-byte marker
+`$4AFC <service word>` (the MC68000 `ILLEGAL` opcode followed by the service number) in one of three constant runs of a sorted ABI table
+(`scd_native_abi.h`, shared by the C++ emitter and the runtime):
+
+| run | processor | addresses | content |
+| --- | --- | --- | --- |
+| boot-ROM library | main | `$280` + 4n, 73 entries | the documented library entries (`$364` = the logo entry) |
+| main fixed | main | `$400` + 4n | reset, V-INT, continuations, RTE/RTS, unexpected exception, one fault entry per main slot |
+| sub fixed | sub | `$400` + 4n (below `$5E80`) | reset, `_SETJMPTBL`, `_WAITVSYNC`, `_BURAM`/`_CDBOOT`/`_CDBIOS`, usercall defaults, level 2/4/5, RTE, kernel continuations, exception and trap entries |
+
+The main `$000000-$000FFF` window is a **ROM shape** the runtime builds (`scd_native_rom_build`): vectors (reset PC = the native reset entry, SSP
+`$FFFD00`, interrupt vectors through the documented `$FFFD00` slots), an identification header at `$100`, `ILLEGAL` words elsewhere, markers in the
+runs. It contains no code. The sub page (vectors, identification, marker block, the 41 `JMP abs.L` slots) is written into PRG RAM by the native main
+reset through the PRG window, like any data a firmware writes; `$5E80`, `$5EA0`, `$5EA4`, `$5EA6` (status, boot status, `_INT2FLAG`, `_USERMODE`) stay
+free for their documented use.
+
+### 2.2 Lookup authority and the live-marker rule
+
+`scd_native_lookup(cpu, pc)` answers whether `(cpu, pc)` is a native entry of the table. It is a fallback of the generated `pN_lookup` (so operand
+templates, return guards and indirect jumps treat a native entry as a valid target) and of `scd_compiled` (so exception handlers may be native).
+
+The scheduler runs a native step **only when** the program is native, the PC is a table entry **and the live guest bytes at the PC equal that entry's
+marker**. Anything else - a guest that overwrote the marker, an address that is not an entry - reaches the generated dispatch unchanged, which stops
+typed (`entry_not_compiled` / `code_bytes_mismatch`). So a game can never make the firmware run under bytes it wrote, and the firmware never runs code.
+
+The 71 documented slots (30 main, 41 sub) are emitted as **static operand templates** from the ABI table (no build round): the `JMP` opcode is guarded,
+the operand is read live (a game may redirect a slot, which is documented ABI), and its target must be an entry (compiled code or a native entry).
+
+### 2.3 Steps, continuations and RTE
+
+A native step is atomic on the single scheduler: it reads and writes guest memory and devices only through the ordinary bus (`scd_read`/`scd_write`,
+the entry address as provenance PC), changes processor registers as an instruction would, consumes one instruction-budget unit and retires a fixed
+cycle cost. No host thread, host loop over guest time or host clock is involved.
+
+- Longer work (main reset, sub boot, disc reads) is a bounded state machine whose phase lives in `ScdNativeFirmware`; the PC stays on the entry until
+  the machine is done.
+- Waits are guest time: a wait that finds nothing to do retires the wait cost with the PC unchanged, or the processor `STOP`s with its PC on a
+  continuation entry until an interrupt (kernel loop, `_WAITVSYNC`).
+- Calls into guest code push a **continuation entry** as the return address and jump to the documented slot (`_USERCALL0..2`, `_vint_ex`), so the
+  guest's `RTS` lands on native code again. Interrupt handlers (main V-INT, sub level 2) save registers on the guest stack, call the guest routine
+  through its slot with a continuation, restore and `RTE` through the ordinary exception-return path.
+- The sub's Word RAM wait/retry is respected: the scheduler snapshots the processor **and** `ScdNativeFirmware` before a sub step and restores both
+  when the step met a Word RAM wait, so a step is retried whole (every native step performs its guarded access before any side effect it could not
+  repeat, or is idempotent under retry).
+
+### 2.4 Per-step cycle costs
+
+| step | cycles |
+| --- | --- |
+| a step that did work | 20 + 4 x bus accesses (a long access counts 2) |
+| a wait that found nothing to do | 40 |
+| bulk copies | at most `$200` bytes per step |
+| disc read timeout | 600 drive ticks of guest time per block |
+
+These are documented firmware choices, not BIOS timing (section 4).
+
+### 2.5 State placement and identity
+
+Every game-observable firmware state is in guest memory (slots, VDP register cache `$FFFDB4`, V-INT counter `$FFFE27`, `_INT2FLAG`, `_USERMODE`, the
+sub jump table). Private control state is `ScdNativeFirmware` inside `ScdMachine`: plain integers, no pointers, so a later snapshot section can carry it
+whole (slice 3; until then saving a native program is refused).
+
+The program identity hashes `firmware native abi <N> implementation <V> profile <P>` instead of a BIOS digest; status, `--describe` and the report name
+the native firmware (`bios: null`, `firmware.kind = native`, ABI and implementation version, identity digest).
+
+### 2.6 What the build drops
+
+`--firmware native` reads and writes no firmware file. The native program has no `bios` code image, no BIOS copies, no sub epoch image and no epoch
+round; the sub's first runnable transition only checks that the PRG RAM reset vector names the live native reset entry (else
+`materialized_image_unverified`). The static boot contract's native profile (`segarecomp_native_us_model1`, `verified_native`) is selected only by the
+native firmware record, never by a file's bytes. `--firmware native` with `--bios` is refused by the build, the emitter and the program; there is no
+fallback in either direction. The MC68000 sources, linker scripts, committed image, its generator and its CI job are removed.
+
+### 2.7 Typed stops
+
+Every firmware service without an implementation is the existing `firmware_fault` stop, never a silent success. The report's `firmware.fault` names
+`{cpu, class, entry, selector, detail}`:
+
+| class | meaning |
+| --- | --- |
+| 1 | documented but unimplemented (a `_CDBIOS`/`_CDBOOT`/`_BURAM` selector, a boot-ROM library entry, `_USERCALL3` absent, a warm reset) |
+| 2 | unknown selector (not in the documented set) |
+| 3 | invalid request (reserved for the services of later slices) |
+| 4 | unexpected exception (detail = the stacked PC) |
+| 5 | failed boot (detail = the boot result: `$8001` no disc, `$8002` read timeout, `$8003` not bootable, `$8004` bad header, `$8005` bad SP) |
+
+Slice 1 implements the main reset (work RAM clear, slot page, Z80 idle program with the bus released, VDP defaults and cache, sub page, sub release,
+boot handshake, IP copy and entry with SR `$2000`), V-INT (IFL2, frame counter, `_vint_ex`), the sub boot (through the real CDD/CDC registers: drive
+play, decoder, header match, DMA to Word RAM; validation as documented), `_SETJMPTBL`, `_WAITVSYNC`, the kernel usercall loop and level 2. Level 4/5
+handlers only return (IEN4/IEN5 stay off). Every `_CDBIOS`/`_CDBOOT`/`_BURAM` selector and every library entry except the logo entry (which returns:
+unsupported) is a class 1/2 fault until slices 2/3.
+
+## 3. Consequences
+
+- The product contains no firmware code; "the program is the recompiled game plus native platform services" holds literally.
+- A game that executes firmware code as data (copies, checksums, jumps into the middle of a routine) cannot work and stops typed; the documented ABI is
+  the whole contract.
+- Each service is reviewable C next to its contract row and tested with project-authored synthetic discs (`tests/sega_cd_native_firmware_test.py`).
+
+## 4. Risks
+
+- **Timing fidelity versus the BIOS.** Step costs are fixed firmware choices; a game whose behavior depends on exact BIOS instruction timing (busy
+  loops calibrated against a BIOS call, races with the sub kernel) may diverge. Mitigation: costs are documented and deterministic; reference
+  qualification (ADR 0365 section 6) measures divergence per title.
+- **Undocumented entry points.** Games that call undocumented BIOS addresses stop typed (entry not compiled); they are inventoried, not guessed.
+- **Atomic steps.** A native step cannot be interrupted midway; interrupt latency inside long firmware work is coarser than on hardware (bounded by the
+  per-step chunk size).

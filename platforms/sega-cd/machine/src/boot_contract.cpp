@@ -6,7 +6,6 @@
 #include <span>
 
 #include "segarecomp/sha256.hpp"
-#include "scd_firmware_identity.h"
 
 namespace segarecomp::machine::sega_cd {
 
@@ -31,7 +30,7 @@ struct Profile {
   const char *name;
   const char *bios_sha256;      // exact image, or nullptr
   const char *bios_tag;         // exactly kBiosTagBytes characters at kBiosTagOffset, or nullptr (a self-asserted selector for project fixtures, never authority)
-  bool native;                  // SEG-154 (ADR 0365 section 3.5): the project's own firmware image; its placement algorithm is ours and known
+  bool native;                  // SEG-154 (ADR 0366): the native firmware (no image; matched only by BiosImage::native); its placement algorithm is ours and known
   std::uint32_t ip_length;      // bytes the BIOS places from kBootIpTrackOffset at kIpBase
   bool header_exact;            // the disc's IP/SP descriptors must equal the verified form below
   std::uint32_t ip_descriptor_address, ip_descriptor_size, sp_descriptor_address, sp_descriptor_size;
@@ -46,14 +45,18 @@ constexpr Profile kProfiles[] = {
     {"project_fixture_boot_contract_1", nullptr, "SEGA BOOT-CONTRACT FIXTURE 1    ", false, 0x8000U, false, 0U, 0U, 0U, 0U},
     {"project_fixture_boot_contract_2", nullptr, "SEGA BOOT-CONTRACT FIXTURE 2    ", false, 0x4000U, false, 0U, 0U, 0U, 0U},
     // The same contract verified only for one header form (the exact-form logic of the authentic profile, exercised without a commercial BIOS).
-    // The native firmware (platforms/sega-cd/firmware, sub/boot.c): it reads the disc's own descriptors, places [$200, $8200) at $FF0000 and the SP extent at
-    // $6000. Matched by the exact committed image only (any other byte is another image), so a modified image is never trusted by this entry.
-    {"segarecomp_native_us_model1", SCD_FIRMWARE_IMAGE_SHA256, nullptr, true, 0x8000U, false, 0U, 0U, 0U, 0U},
+    // The native firmware (platforms/sega-cd/runtime/scd_native.c, ADR 0366): it reads the disc's own descriptors, places [$200, $8200) at $FF0000 and the SP
+    // extent at $6000. Matched only by the native firmware record (`--firmware native`); no BIOS file, whatever its bytes, is this profile.
+    {"segarecomp_native_us_model1", nullptr, nullptr, true, 0x8000U, false, 0U, 0U, 0U, 0U},
     {"project_fixture_boot_contract_3", nullptr, "SEGA BOOT-CONTRACT FIXTURE 3    ", false, 0x8000U, true, 0x200U, 0x600U, 0x1000U, 0x400U},
 };
 
 const Profile *match_profile(const BiosImage &bios, BootProfileScope scope) {
   for (const auto &p : kProfiles) {
+    if (p.native || bios.native) {
+      if (p.native && bios.native) return &p;
+      continue;
+    }
     if (p.bios_sha256 != nullptr && bios.sha256 == p.bios_sha256) return &p;
     if (p.bios_tag != nullptr && scope == BootProfileScope::with_test_fixtures && std::strlen(p.bios_tag) == kBiosTagBytes && bios.bytes.size() >= kBiosTagOffset + kBiosTagBytes &&
         std::memcmp(bios.bytes.data() + kBiosTagOffset, p.bios_tag, kBiosTagBytes) == 0)

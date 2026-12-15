@@ -59,7 +59,14 @@ struct BiosImage {
   std::string sha256;
   std::uint32_t reset_ssp{};
   std::uint32_t reset_pc{};
+  // SEG-154 (ADR 0366): the native firmware - host C in the runtime, not an image. `bytes` is empty, `sha256` is the firmware identity (a digest of
+  // its ABI and implementation version, never of BIOS bytes), the reset vectors are those of the runtime's ROM shape. Only native_firmware_image() sets it.
+  bool native = false;
 };
+
+// SEG-154 (ADR 0366): the native firmware's identity record for the build (no file is read; nothing proprietary is involved).
+[[nodiscard]] BiosImage native_firmware_image();
+[[nodiscard]] std::string native_firmware_identity();
 
 struct BiosAdmission {
   std::optional<BiosImage> bios;

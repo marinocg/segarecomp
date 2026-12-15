@@ -16,6 +16,7 @@
 #include "scd_runtime.h"
 
 #include "scd_live.h"
+#include "scd_native_abi.h"
 #ifdef SEGARECOMP_SCD_MOD /* SEG-148-T005 (ADR 0329): a program with a mod; a Vanilla program compiles none of this */
 #include "scd_mod_host.h"
 #endif
@@ -169,21 +170,15 @@ static void scd_write_report(FILE *out, const ScdMachine *m, const ScdProgram *p
   if (authentic != NULL) /* SEG-064-T002: BIOS-image profile (absent for synthetic programs: their reports are unchanged) */
     fprintf(out, ",\"bios_profile\":{\"epochs\":%u,\"epoch_image\":%d,\"epoch_tick\":%llu,\"sub_pristine\":%u,\"vblank_onsets\":%llu}", m->epochs,
             m->epoch_image, (unsigned long long)m->epoch_tick, m->sub_pristine, (unsigned long long)m->vdp_frames);
-  if (authentic != NULL && authentic->native != 0U) { /* SEG-154 (ADR 0365): the native firmware's identity and, at a firmware_fault, its record */
-    fprintf(out, ",\"firmware\":{\"kind\":\"native\",\"version\":\"%s\",\"profile\":\"%s\",\"fault\":", authentic->firmware_version, authentic->firmware_profile);
-    if (m->stop.stop_class == SCD_STOP_FIRMWARE_FAULT && m->stop.cpu < 2U) {
-      const uint32_t at = authentic->fault_record[m->stop.cpu];
-      const uint8_t *r = m->stop.cpu == SCD_MAIN ? (at >= UINT32_C(0xFF0000) && at <= UINT32_C(0xFFFFF0) ? &m->work_ram[at & 0xFFFFU] : NULL)
-                                                 : (at <= SCD_PRG_RAM_BYTES - 16U ? &m->prg_ram[at] : NULL);
-      if (r != NULL && r[0] == 0x46U && r[1] == 0x57U)
-        fprintf(out, "{\"cpu\":\"%s\",\"class\":%u,\"entry\":%lu,\"selector\":%u,\"detail\":%lu}", m->stop.cpu == SCD_MAIN ? "main" : "sub", (unsigned)((r[2] << 8) | r[3]),
-                (unsigned long)(((uint32_t)r[4] << 24) | ((uint32_t)r[5] << 16) | ((uint32_t)r[6] << 8) | r[7]), (unsigned)((r[8] << 8) | r[9]),
-                (unsigned long)(((uint32_t)r[12] << 24) | ((uint32_t)r[13] << 16) | ((uint32_t)r[14] << 8) | r[15]));
-      else
-        fprintf(out, "{\"cpu\":\"%s\",\"class\":0}", m->stop.cpu == SCD_MAIN ? "main" : "sub");
-    } else {
+  if (authentic != NULL && authentic->native != 0U) { /* SEG-154 (ADR 0366): the native firmware's identity, its step counts and, at a firmware_fault, the fault */
+    const ScdNativeFirmware *n = &m->native;
+    fprintf(out, ",\"firmware\":{\"kind\":\"native\",\"version\":\"%s\",\"abi_version\":%u,\"profile\":\"%s\",\"steps\":[%llu,%llu],\"fault\":",
+            authentic->firmware_version, SCD_NATIVE_ABI_VERSION, authentic->firmware_profile, (unsigned long long)n->steps[0], (unsigned long long)n->steps[1]);
+    if (m->stop.stop_class == SCD_STOP_FIRMWARE_FAULT)
+      fprintf(out, "{\"cpu\":\"%s\",\"class\":%u,\"entry\":%lu,\"selector\":%u,\"detail\":%lu}", n->fault_cpu == SCD_MAIN ? "main" : "sub",
+              (unsigned)n->fault_class, (unsigned long)n->fault_entry, (unsigned)n->fault_selector, (unsigned long)n->fault_detail);
+    else
       fprintf(out, "null");
-    }
     fprintf(out, "}");
   }
   if (authentic != NULL) { /* SEG-064-T005: per-level interrupt acceptances of the main processor (the sub's are reported above) */
@@ -349,17 +344,17 @@ static const uint8_t *scd_load_bios(const ScdAuthentic *a, const char *path, con
   char digest[65];
   size_t n;
   FILE *f;
-  if (path == NULL && a->native != 0U && a->embedded_image != NULL) { /* SEG-154 (ADR 0365): a native program carries its own firmware */
-    if (a->bios_size > 0x20000U) {
+  if (a->native != 0U) { /* SEG-154 (ADR 0366): a native program reads no BIOS file (and refuses one); its ROM shape is built here */
+    static uint8_t shape[SCD_NATIVE_ROM_BYTES];
+    if (path != NULL) {
+      *error = "bios_not_accepted_by_native_firmware";
+      return NULL;
+    }
+    if (a->bios_size != scd_native_rom_build(shape)) {
       *error = "bios_size_invalid";
       return NULL;
     }
-    scd_sha_hex(a->embedded_image, a->bios_size, digest);
-    if (strcmp(digest, a->bios_sha256) != 0) {
-      *error = "bios_identity_mismatch";
-      return NULL;
-    }
-    return a->embedded_image;
+    return shape;
   }
   if (path == NULL || (f = fopen(path, "rb")) == NULL) {
     *error = "bios_missing";
@@ -594,10 +589,10 @@ static void scd_describe(const ScdProgram *program, const ScdAuthentic *authenti
   printf("{\"describe\":1,\"runtime_abi\":%u,\"profile\":\"%s\",\"viewer\":%s,\"program_identity\":\"%s\",\"disc_identity\":\"%s\",",
          SCD_RUNTIME_ABI, authentic != NULL ? "bios_image" : "synthetic", viewer ? "true" : "false", program->program_identity,
          program->disc.identity);
-  /* SEG-154 (ADR 0365 section 3.3): the discriminated firmware identity. A native program needs no BIOS file (`bios` is null). */
+  /* SEG-154 (ADR 0366): the discriminated firmware identity. A native program needs no BIOS file (`bios` is null). */
   if (authentic != NULL && authentic->native != 0U)
-    printf("\"bios\":null,\"firmware\":{\"kind\":\"native\",\"implementation_version\":\"%s\",\"compatibility_profile\":\"%s\",\"size\":%u,\"sha256\":\"%s\"},",
-           authentic->firmware_version, authentic->firmware_profile, authentic->bios_size, authentic->bios_sha256);
+    printf("\"bios\":null,\"firmware\":{\"kind\":\"native\",\"implementation_version\":\"%s\",\"abi_version\":%u,\"compatibility_profile\":\"%s\",\"identity\":\"%s\"},",
+           authentic->firmware_version, SCD_NATIVE_ABI_VERSION, authentic->firmware_profile, authentic->bios_sha256);
   else if (authentic != NULL)
     printf("\"bios\":{\"size\":%u,\"sha256\":\"%s\"},\"firmware\":{\"kind\":\"original\",\"size\":%u,\"sha256\":\"%s\"},", authentic->bios_size,
            authentic->bios_sha256, authentic->bios_size, authentic->bios_sha256);
