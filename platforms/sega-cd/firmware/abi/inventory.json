@@ -3,9 +3,9 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.0.0",
+  "implementation_version": "0.1.0",
   "abi_version": 1,
-  "state": "research_only"
+  "state": "partial"
  },
  "provenance": "Research role, public documentation and open-source headers only (ADR 0365 section 4). Facts are restated, never copied; no BIOS image, disassembly or trace was consulted. 'single_source' facts from community reverse-engineering notes are treated as hypotheses until a reference observation (SEG-154-T008) confirms them.",
  "sources": [
@@ -199,11 +199,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case boot cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -300,11 +307,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case boot cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "JSR",
    "selector_register": "D0.W"
   },
@@ -326,11 +340,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case boot cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "called_by_system"
   },
   {
@@ -351,11 +372,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case boot cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "called_by_system"
   },
   {
@@ -376,11 +404,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case boot cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "called_by_system"
   },
   {
@@ -675,11 +710,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case boot cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "exception"
   },
   {
@@ -725,11 +767,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case boot cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "exception"
   },
   {
@@ -750,11 +799,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case boot cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "exception"
   },
   {
@@ -3871,11 +3927,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0003",
@@ -4051,11 +4114,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0009",
@@ -4081,11 +4151,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x000a",
@@ -4141,11 +4218,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0011",
@@ -4351,11 +4435,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0018",
@@ -4381,11 +4472,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0019",
@@ -4497,11 +4595,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0021",
@@ -4527,11 +4632,19 @@
    ],
    "status": {
     "documentation": "disputed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware takes the second long as the last sector (manual/CDBIOS.INC reading); the megadev 'count' reading stays disputed until reference validation."
   },
   {
    "id": "sel.cdbios_0x0080",
@@ -4557,11 +4670,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0081",
@@ -4587,11 +4707,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware fills bios_status, led, cdd_status status/report/abs time/first/last/lead-out, volume and header; other cdd_status bytes are 0."
   },
   {
    "id": "sel.cdbios_0x0082",
@@ -4647,11 +4775,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware returns D0 = 0 for a track outside the TOC (the documented 'last read track' fallback is not reproduced)."
   },
   {
    "id": "sel.cdbios_0x0084",
@@ -4707,11 +4843,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0086",
@@ -4767,11 +4910,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0088",
@@ -4826,11 +4976,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x008a",
@@ -4856,11 +5013,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x008b",
@@ -4886,11 +5050,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware prepares the 2,048 user-data bytes (Mode 1) and returns the header in D0."
   },
   {
    "id": "sel.cdbios_0x008c",
@@ -4916,11 +5088,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x008d",
@@ -4946,11 +5125,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x008e",
@@ -5186,11 +5372,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "sel.cdbios_0x0096",
@@ -5922,11 +6115,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "data"
   },
   {
@@ -5969,11 +6169,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "data"
   },
   {
@@ -5994,11 +6201,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "data"
   },
   {
@@ -6922,11 +7136,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ]
   },
   {
    "id": "main.area.ip_area",
@@ -7478,6 +7699,6 @@
   "Exact RAM-cart address decode ranges ($600000-$6FFFFF data vs $600000-$7FFFFF) and ID encoding of official 1 Mbit cart (id 4?) - emulator-only evidence."
  ],
  "blockers": [
-  "No firmware behaviour is implemented yet (SEG-154-T002 onwards)."
+  "Native firmware implements boot, the sub kernel's level-2/4/5 processing and the CD-ROM/CDC/status subset of _CDBIOS (SEG-154-T002..T004); CD-DA, subcode, _CDBOOT, _BURAM and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
  ]
 }

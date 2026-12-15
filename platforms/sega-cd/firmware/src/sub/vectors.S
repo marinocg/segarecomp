@@ -54,6 +54,8 @@ fw_sub_reset:
         move.l  0x18(a1),a0
         adda.l  a1,a0
         jsr     SUB_SETJMPTBL
+        jsr     fw_cd_init                                                | HOCK, IEN4, the initial TOC read (queued)
+        move.w  #0x2000,sr                                                | the drive process runs from here on
         movem.l d0-d7/a0-a6,-(sp)
         jsr     SUB_USERCALL0                                             | user init, before level-2 processing is enabled
         movem.l (sp)+,d0-d7/a0-a6
@@ -111,10 +113,33 @@ fw_sub_spurious:
 fw_usercall_default:
         rts
 
-| Unimplemented services and unexpected exceptions: a fault record, then the fault halt (the runtime reports it).
+| _CDBIOS: D0.W selects; D0-D1/A0-A1 are the documented inputs/outputs/clobbers; every other register is preserved; the carry is the result.
 fw_cdbios_entry:
-        move.w  #0x5F22,d1
-        bra   fw_service_fault
+        movem.l d2-d7/a2-a6,-(sp)
+        movem.l d0-d1/a0-a1,-(sp)                                         | FwRegs on the stack
+        move.l  sp,-(sp)
+        jsr     fw_cdbios                                                 | returns the CCR (bit 0 = carry)
+        addq.l  #4,sp
+        move.w  d0,-(sp)
+        movem.l 2(sp),d0-d1/a0-a1
+        move.w  (sp)+,ccr
+        lea     16(sp),sp
+        movem.l (sp)+,d2-d7/a2-a6
+        rts
+
+| Levels 4 (drive) and 5 (CDC): the kernel's CD processes.
+fw_sub_level4:
+        movem.l d0-d1/a0-a1,-(sp)
+        jsr     fw_cd_level4
+        movem.l (sp)+,d0-d1/a0-a1
+        rte
+fw_sub_level5:
+        movem.l d0-d1/a0-a1,-(sp)
+        jsr     fw_cd_level5
+        movem.l (sp)+,d0-d1/a0-a1
+        rte
+
+| Unimplemented services and unexpected exceptions: a fault record, then the fault halt (the runtime reports it).
 fw_cdboot_entry:
         move.w  #0x5F1C,d1
         bra   fw_service_fault
@@ -187,8 +212,8 @@ fw_sub_fault_halt:
         slot    fw_sub_rte                                                | $5F76 _LEVEL1 (graphics)
         slot    fw_sub_level2                                             | $5F7C _LEVEL2
         slot    fw_sub_rte                                                | $5F82 _LEVEL3 (timer)
-        slot    fw_sub_rte                                                | $5F88 _LEVEL4 (CDD)
-        slot    fw_sub_rte                                                | $5F8E _LEVEL5 (CDC)
+        slot    fw_sub_level4                                             | $5F88 _LEVEL4 (CDD)
+        slot    fw_sub_level5                                             | $5F8E _LEVEL5 (CDC)
         slot    fw_sub_rte                                                | $5F94 _LEVEL6 (subcode)
         slot    fw_sub_rte                                                | $5F9A _LEVEL7
         .irp    n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15

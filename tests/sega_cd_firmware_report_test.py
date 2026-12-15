@@ -76,6 +76,8 @@ mutated(lambda m: m["entry_points"][0].update(address=0x5F22), "numeric address"
 m = copy.deepcopy(inv)
 for s in m["selectors"]:
     s["status"]["implementation"] = "unsupported"
+    s["status"]["validation"] = "not_validated"   # a validation needs an implementation (the inventory now has validated selectors)
+    s["evidence"] = []
     s["reason"] = "test"
 with tempfile.TemporaryDirectory() as tmp:
     p = pathlib.Path(tmp) / "inv.json"
