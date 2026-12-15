@@ -11,6 +11,7 @@ Cases:
   not_bootable  sector 0 lacks the disc identification: the firmware must refuse with BOOT_NOT_BOOTABLE (a firmware fault, no game code runs).
   bad_sp      the SP descriptor's size is absurd (larger than PRG RAM): BOOT_BAD_HEADER.
   bad_sp_table  the SP header's start offset points outside the module: BOOT_SP_INVALID.
+  bad_sp_wrap   the SP start offset is $FFFFFFFE (a wrap-around attempt): BOOT_SP_INVALID.
   kernel      the kernel's interrupt processing: the SP's init installs its own level-3 handler by rewriting the documented _LEVEL3 jump
               slot ($5F82) and its usercall2 counts level-2 interrupts; main starts the timer (IEN3 added with OR, as documented) while the IP
               raises IFL2 three times. Expected: 5 timer interrupts through the guest slot, every level 2 (the IP's 3 and the firmware V-INT's)
@@ -40,7 +41,7 @@ SUB_MARK = 0x008000        # PRG RAM marker (SP)
 GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
 SECTORS = 48
 STRIDE = 2336             # CDCTRN advances A0 by the documented $920 bytes per block
-CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector")
+CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector")
 WAITVSYNC = 0x5F10
 LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
        "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
@@ -321,7 +322,7 @@ def ring_main(code):
     code.label("publish")
 
 
-def sp_program(bad_table=False, case="boot"):
+def sp_program(bad_table=False, case="boot", wrap=False):
     table_offset = 0x20
     code = F.Asm(0x6000 + table_offset + 8)
     code.label("init")
@@ -385,7 +386,7 @@ def sp_program(bad_table=False, case="boot"):
     offsets = [code.labels[k] - base for k in ("init", "main", "int2")] + [0]
     table = b"".join(struct.pack(">H", o) for o in offsets)
     size = table_offset + len(table) + len(body)
-    header = b"MAIN-SUBCPU" + b"\x00" + struct.pack(">HHIII I", 0x0100, 0, 0, size, 0x7FF0 if bad_table else table_offset, 0)
+    header = b"MAIN-SUBCPU" + b"\x00" + struct.pack(">HHIII I", 0x0100, 0, 0, size, (0xFFFFFFFE if wrap else 0x7FF0) if bad_table else table_offset, 0)
     assert len(header) == table_offset
     return header + table + body
 
@@ -403,7 +404,7 @@ def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
     ip = mainlib_ip() if case == "mainlib" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
-    sp = sp_program(bad_table=(case == "bad_sp_table"), case=case)
+    sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)
     if case == "not_bootable":
@@ -417,7 +418,7 @@ def build(case, out, variant="cooked"):
     mode = "MODE1/2352" if variant == "raw" else "MODE1/2048"
     (out / "disc.cue").write_text('FILE "track01.bin" BINARY\n  TRACK 01 %s\n    INDEX 01 00:00:00\n' % mode, newline="\n")
     expect = {"case": case, "extents": extents, "ip": ip.hex(), "sp": sp.hex(), "result": RESULT, "done": DONE, "sub_mark": SUB_MARK,
-              "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005}.get(case, 1),
+              "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005, "bad_sp_wrap": 0x8005}.get(case, 1),
               "slots": {"setjmptbl": 0x5F0A, "cdbios": 0x5F22, "usercall0": 0x5F28, "level2": 0x5F7C, "level3": 0x5F82}}
     first_stop = {"cdbios": ("sub", 0x5F22, 0x0010), "ring": ("sub", 0x5F22, 0x0010), "cdrom": ("sub", 0x5F22, 0x0095),
                   "mainlib": ("main", LIB["default_vdp"], 0)}

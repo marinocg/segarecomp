@@ -129,7 +129,7 @@ with tempfile.TemporaryDirectory() as t:
         r = run(o / st.get("program", "program"), d)
         check(st.get("status") == "ok" and r.get("result") == "idle", f"{case}/{variant}: boots to idle")
 
-    for case in ("not_bootable", "bad_sp", "bad_sp_table"):
+    for case in ("not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap"):
         d, e = build_disc(tmp, case)
         o, done, st = build_program(tmp, d, case)
         r = run(o / st.get("program", "program"), d)

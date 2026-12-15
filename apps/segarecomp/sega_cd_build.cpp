@@ -1399,13 +1399,13 @@ class Builder {
 
 int segarecomp_sega_cd_build(int argc, char **argv) {
   Options o;
-  bool have_cue = false, have_bios = false, have_output = false, have_runtime = false;
+  bool have_cue = false, have_bios = false, have_output = false, have_runtime = false, have_firmware = false;
   for (int i = 3; i + 1 < argc; i += 2) {
     const std::string_view key = argv[i];
     const std::string value = argv[i + 1];
     if (key == "--cue") { o.cue = value; have_cue = true; }
     else if (key == "--bios") { o.bios = value; have_bios = true; }
-    else if (key == "--firmware" && (value == "native" || value == "original")) o.firmware = value;
+    else if (key == "--firmware" && (value == "native" || value == "original") && !have_firmware) { o.firmware = value; have_firmware = true; }   // a repeat is a usage error
     else if (key == "--output") { o.output = value; have_output = true; }
     else if (key == "--runtime-dir") { o.runtime_dir = value; have_runtime = true; }
     else if (key == "--cache-dir") o.cache_dir = value;

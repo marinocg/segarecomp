@@ -111,8 +111,9 @@ Every firmware service without an implementation is the existing `firmware_fault
 Slice 1 implements the main reset (work RAM clear, slot page, Z80 idle program with the bus released, VDP defaults and cache, sub page, sub release,
 boot handshake, IP copy and entry with SR `$2000`), V-INT (IFL2, frame counter, `_vint_ex`), the sub boot (through the real CDD/CDC registers: drive
 play, decoder, header match, DMA to Word RAM; validation as documented), `_SETJMPTBL`, `_WAITVSYNC`, the kernel usercall loop and level 2. Level 4/5
-handlers only return (IEN4/IEN5 stay off). Every `_CDBIOS`/`_CDBOOT`/`_BURAM` selector and every library entry except the logo entry (which returns:
-unsupported) is a class 1/2 fault until slices 2/3.
+handlers are class 1 faults (the firmware leaves IEN4/IEN5 off; a guest that enables them stops typed instead of being silently acknowledged). Every
+`_CDBIOS`/`_CDBOOT`/`_BURAM` selector and every library entry, the logo entry `$364` included (no Sega material is ever shown, so it is `unsupported`
+and stops typed rather than returning as if it had run), is a class 1/2 fault until slices 2/3.
 
 ## 3. Consequences
 

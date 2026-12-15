@@ -389,7 +389,6 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
   if (service >= SCD_NSVC_M_SLOT_FAULT0 && service < SCD_NSVC_M_FIXED_END)
     return unexpected(x, SCD_NATIVE_MAIN_SLOT_PAGE + 6U * (service - SCD_NSVC_M_SLOT_FAULT0));
   if (service >= SCD_NSVC_M_LIB0 && service < SCD_NSVC_M_LIB_END) {
-    if (x->pc == SCD_NATIVE_MAIN_SEGA_LOGO) return rts(x); /* the disc's security block: no Sega material is shown (unsupported, returns) */
     return fault(x, SCD_NATIVE_FAULT_UNIMPLEMENTED, x->pc, 0U, 0U);
   }
   return scd_fail(x->m, x->cpu, SCD_STOP_INTERNAL, x->pc, service);
@@ -583,7 +582,7 @@ static int scd_native_sub_reset(ScdNativeCtx *x) {
     return done(x);
   case SCD_NSB_CHECK_SP: /* the SP header's jump-offset table must lie inside the module */
     if (rd(x, SCD_NATIVE_SUB_SP_BASE + 0x18U, 4U, &v) != 0) return 1;
-    if (v < 0x20U || v + 2U > n->sp_size || (v & 1U) != 0U) return scd_native_sub_fail_boot(x, SCD_NATIVE_BOOT_SP_INVALID);
+    if (v < 0x20U || v > n->sp_size - 2U || (v & 1U) != 0U) /* no wrap: sp_size >= 0x24 is checked earlier */ return scd_native_sub_fail_boot(x, SCD_NATIVE_BOOT_SP_INVALID);
     n->sp_start = v;
     n->sub_phase = SCD_NSB_REPORT;
     return done(x);
@@ -668,8 +667,9 @@ static int scd_native_sub_step(ScdNativeCtx *x, uint32_t service) {
   case SCD_NSVC_S_LEVEL2_RET:
     if (restore_regs(x, 8U, 7U) != 0) return 1;
     return rte(x);
-  case SCD_NSVC_S_LEVEL4: /* slice 1: the drive process is not run (IEN4 stays off); a level 4 that reaches here returns */
-  case SCD_NSVC_S_LEVEL5: /* slice 1: likewise the CDC process (IEN5 stays off) */
+  case SCD_NSVC_S_LEVEL4: /* slice 1: the drive process is not implemented; a guest that enables IEN4 gets a typed stop, never a silent return */
+  case SCD_NSVC_S_LEVEL5: /* slice 1: likewise the CDC process (IEN5) */
+    return fault(x, SCD_NATIVE_FAULT_UNIMPLEMENTED, x->pc, 0U, 0U);
   case SCD_NSVC_S_RTE: return rte(x);
   case SCD_NSVC_S_UNEXPECTED: return unexpected(x, 0U);
   default: break;

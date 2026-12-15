@@ -3445,7 +3445,7 @@
    "tests": [],
    "evidence": [],
    "calling": "JSR",
-   "reason": "The native firmware presents no Sega logo (original artwork and sound are forbidden inputs): the entry returns at once so the disc's security block continues. An independently authored startup presentation is SEG-154-T012."
+   "reason": "The native firmware presents no Sega logo (original artwork and sound are forbidden inputs): a call is a typed firmware fault (class 1), never a silent return. An independently authored startup presentation is SEG-154-T012."
   },
   {
    "id": "main.bios_set_vblank",
@@ -7555,6 +7555,6 @@
   "Exact RAM-cart address decode ranges ($600000-$6FFFFF data vs $600000-$7FFFFF) and ID encoding of official 1 Mbit cart (id 4?) - emulator-only evidence."
  ],
  "blockers": [
-  "Native firmware implements boot, the sub kernel's level-2/4/5 processing and the CD-ROM/CDC/status subset of _CDBIOS (SEG-154-T002..T004); CD-DA, subcode, _CDBOOT, _BURAM and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
+  "Native C firmware slice 1 (ADR 0366) implements main/sub reset, boot through the CDD/CDC registers, _SETJMPTBL, _WAITVSYNC, the kernel usercall loop, level 2 and the main V-INT path. Every _CDBIOS/_CDBOOT/_BURAM selector, the level-4/5 drive and CDC processes and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
  ]
 }
