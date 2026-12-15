@@ -2968,3 +2968,7 @@ endif()
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)
 
+
+# SEG-154-T001 (ADR 0365): the Sega CD firmware ABI inventory and the capability-report generator.
+add_test(NAME sega_cd_firmware_report_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_firmware_report_test.py ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_firmware_report_test APPEND PROPERTY LABELS full fast)
