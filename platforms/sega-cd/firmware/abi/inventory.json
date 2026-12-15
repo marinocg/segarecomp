@@ -731,7 +731,7 @@
    "address": "0x005F82",
    "kind": "vector_slot",
    "description": "Interrupt level 3 jump slot: GA timer.",
-   "notes": "",
+   "notes": "Guest-owned: the kernel routes the vector through the slot; the fixture installs its handler there.",
    "sources": [
     "cdbios_inc",
     "megadev_sub_memmap",
@@ -742,11 +742,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case kernel (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "exception"
   },
   {
@@ -5408,11 +5415,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware: Mode 1 only; bits 2-3 accepted (no error blocks in the drive model); Mode 2 / CD-DA decode is a typed fault (invalid request)."
   },
   {
    "id": "sel.cdbios_0x0097",

@@ -15,10 +15,14 @@ Cases:
               CDBTOCREAD track 1, ROMREADN {16, 4} with the CDC destination set to the sub CPU and CDCSTAT / CDCREAD / CDCTRN / CDCACK per
               block into PRG RAM, CDBCHK until done, FDRSET $0200, CDBSTAT. Expected: the four blocks' user data and headers in PRG RAM, the TOC
               answer, the CDBSTAT table address, then the handshake.
-  cdrom       (SEG-154-T004) the other CD-ROM / CDC / LED / drive calls: LEDSET, ROMSEEK {20}, ROMREAD {20} for one block, ROMPAUSEON,
+  cdrom       (SEG-154-T004) the other CD-ROM / CDC / LED / drive calls: LEDSET, CDCSETMODE $000C, ROMSEEK {20}, ROMREAD {20} for one block, ROMPAUSEON,
               ROMPAUSEOFF and the next block, ROMREADE {22, 23} for two blocks, CDCSTOP, CDCSTART and one block (whatever the drive delivers next:
               the caller checks its header), MSCSTOP, CDBSTAT. Expected: blocks 20, 21, 22, 23 and a block whose data matches its own header,
               the LED mode and the drive stopped in _CDSTAT.
+  kernel      (SEG-154-T003) the kernel's interrupt processing under load: the SP's init installs its own level-3 handler by rewriting the
+              documented _LEVEL3 jump slot ($5F82) and its usercall2 counts level-2 interrupts; main starts the timer (IEN3 added with OR,
+              as documented) and runs the cdbios read sequence while the IP raises IFL2 three times. Expected: 5 timer interrupts through the
+              guest slot, 3 level-2 usercalls, _INT2FLAG counting, and the read data intact (levels 2, 3, 4 and 5 interleave).
   bad_selector  the SP's main routine calls _CDBIOS with an undocumented selector ($0001): the typed firmware fault (unknown selector).
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -37,15 +41,24 @@ DONE = RESULT + 0xFE
 SUB_MARK = 0x008000        # PRG RAM marker (SP)
 GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
 SECTORS = 24
-CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "bad_selector")
+CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "kernel", "bad_selector")
+COUNT3, COUNT2 = 0x008300, 0x008302
 CDBIOS = 0x5F22
 BUF, HDR, PARAM, RES = 0x010000, 0x014000, 0x008100, 0x008200   # PRG RAM: read buffer, headers, request tables, results
 READ_FIRST, READ_COUNT = 16, 4
 
 
-def ip_program(pad):
+def ip_program(pad, ifl2=0):
     m = F.Asm(0xFF0000)
     m.move("w", F.imm(0x1111), F.absl(RESULT))
+    if ifl2:
+        m.move("w", F.imm(ifl2 - 1), F.d(2))
+        m.label("pulse")
+        m.move("b", F.imm(0x01), F.absl(GA_MAIN))                # IFL2: level 2 to the sub
+        m.label("acked")
+        m.btst(0, F.absl(GA_MAIN))
+        m.bcc("ne", "acked")
+        m.dbra(2, "pulse")
     m.label("wait")
     m.immop("cmp", "w", 0x5A5A, F.absl(GA_MAIN + 0x22))      # COMSTAT1
     m.bcc("ne", "wait")
@@ -140,6 +153,8 @@ def request(code, fn, *longs):
 def cdrom_main(code):
     code.move("w", F.imm(0x0005), F.d(1))
     call(code, 0x0095)                                            # LEDSET mode 5
+    code.move("w", F.imm(0x000C), F.d(1))
+    call(code, 0x0096)                                            # CDCSETMODE: Mode 1, deliver error blocks, re-read
     wait_idle(code, "toc")                                        # the kernel's initial TOC read
     code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))               # CDC destination (DD): sub CPU read
     code.lea(F.absl(BUF), 2)
@@ -178,10 +193,25 @@ def sp_program(bad_table=False, case="boot"):
     code = F.Asm(0x6000 + table_offset + 8)
     code.label("init")
     code.move("w", F.imm(0x3333), F.absl(SUB_MARK))
+    if case == "kernel":
+        code.clr("w", F.absl(COUNT3))
+        code.clr("w", F.absl(COUNT2))
+        code.move("w", F.imm(0x4EF9), F.absl(0x5F82))               # _LEVEL3 slot: JMP int3 (the documented way to own a level)
+        code.move("l", F.imm("int3"), F.absl(0x5F84))
     code.rts()
     code.label("main")
-    if case == "cdbios":
+    if case == "kernel":
+        code.move("b", F.imm(9), F.absl(GA_SUB + 0x31))             # timer: every 10 x 384 sub cycles
+        code.immop("or", "b", 0x08, F.absl(GA_SUB + 0x33))          # IEN3, keeping the kernel's IEN2/IEN4
+    if case in ("cdbios", "kernel"):
         cdbios_main(code)
+    if case == "kernel":
+        code.label("w3")
+        code.immop("cmp", "w", 5, F.absl(COUNT3))
+        code.bcc("cs", "w3")
+        code.label("w2")
+        code.immop("cmp", "w", 3, F.absl(COUNT2))
+        code.bcc("cs", "w2")
     if case == "cdrom":
         cdrom_main(code)
     if case == "bad_selector":
@@ -190,7 +220,18 @@ def sp_program(bad_table=False, case="boot"):
     code.move("w", F.imm(0x5A5A), F.absl(GA_SUB + 0x22))     # COMSTAT1
     code.stop(0x2700)
     code.label("int2")
+    if case == "kernel":
+        code.quick("add", "w", 1, F.absl(COUNT2))
     code.rts()
+    if case == "kernel":
+        code.label("int3")
+        code.quick("add", "w", 1, F.absl(COUNT3))
+        code.immop("cmp", "w", 5, F.absl(COUNT3))
+        code.bcc("ne", "int3_done")
+        code.move("b", F.imm(0), F.absl(GA_SUB + 0x31))
+        code.immop("and", "b", 0xF7, F.absl(GA_SUB + 0x33))
+        code.label("int3_done")
+        code.rte()
     body = code.assemble()
     base = 0x6000 + table_offset
     offsets = [code.labels[k] - base for k in ("init", "main", "int2")] + [0]
@@ -213,7 +254,7 @@ def header(lba):
 def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
-    ip = ip_program(0x700 if case == "large_ip" else 0)
+    ip = ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case == "bad_sp_table"), case=case)
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)
@@ -229,11 +270,13 @@ def build(case, out, variant="cooked"):
     (out / "disc.cue").write_text('FILE "track01.bin" BINARY\n  TRACK 01 %s\n    INDEX 01 00:00:00\n' % mode, newline="\n")
     expect = {"case": case, "extents": extents, "ip": ip.hex(), "sp": sp.hex(), "result": RESULT, "done": DONE, "sub_mark": SUB_MARK,
               "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005}.get(case, 1)}
-    if case == "cdbios":
+    if case in ("cdbios", "kernel"):
         expect["cdbios"] = {"buf": BUF, "hdr": HDR, "res": RES, "data": b"".join(user_data(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "headers": b"".join(header(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "toc_track1": (F.bcd(0) << 24) | (F.bcd(2) << 16) | (F.bcd(0) << 8) | F.bcd(1), "track1_data": 0xFF,
                             "cdstat": 0x5E80, "ok": 0x600D}
+    if case == "kernel":
+        expect["kernel"] = {"count3": COUNT3, "count2": COUNT2, "timer": 5, "int2": 3, "int2flag": 0x5EA4}
     if case == "cdrom":
         expect["cdrom"] = {"buf": BUF, "hdr": HDR, "res": RES, "blocks": [20, 21, 22, 23], "cdstat": 0x5E80, "ok": 0x600D, "led": 5,
                            "data": {str(l): users[l].hex() for l in range(SECTORS)}, "headers": {header(l).hex(): l for l in range(SECTORS)}}

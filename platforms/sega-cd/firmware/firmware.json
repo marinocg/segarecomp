@@ -4,12 +4,12 @@
   "implementation_version": "0.1.0",
   "name": "Segarecomp Sega CD firmware",
   "schema": "segarecomp.sega-cd.firmware-image.v1",
-  "sha256": "44a86d4a867f43e6be1b0e46a204237be1795fce0b0619c0ff0a76b067681b85",
+  "sha256": "b1c3a78712c8d23d0ece0f7a278e44a2f6412130bf22ed1f6dd43dbb0a75149d",
   "size": 27648,
   "sub_kernel": {
     "base": 0,
     "rom_offset": 2658,
-    "sha256": "cb948a7aecd72b1e8983091dca709c22f5221aa3d5c3c8962dff1963e9f68b69",
+    "sha256": "0f1c78c6c7a1f38849c96f306690d6f0383e987475fc6970bd62c6f50dfa050d",
     "size": 24576
   },
   "symbols": {
@@ -158,7 +158,7 @@
       "fw_setjmptbl": 704,
       "fw_sub_base": 0,
       "fw_sub_boot": 2346,
-      "fw_sub_bss_end": 22160,
+      "fw_sub_bss_end": 22164,
       "fw_sub_bss_start": 21504,
       "fw_sub_end": 24576,
       "fw_sub_exc_0": 938,
@@ -181,7 +181,7 @@
       "fw_sub_reset": 512,
       "fw_sub_rte": 776,
       "fw_sub_spurious": 778,
-      "fw_sub_text_end": 7282,
+      "fw_sub_text_end": 7322,
       "fw_sub_trap": 1162,
       "fw_sub_trap_0": 992,
       "fw_sub_trap_1": 1002,

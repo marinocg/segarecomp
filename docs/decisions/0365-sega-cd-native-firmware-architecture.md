@@ -137,3 +137,13 @@ Because the firmware is a real MC68000 image driving documented registers, the a
 - Main <-> sub boot handshake is firmware-private (COMSTAT0 result, COMCMD0 acknowledgement); both registers are zero when the application starts.
 - Bugs found by the first synthetic run and fixed before review: usercall offsets are relative to the jump-offset table's start (inventory), and the
   kernel must return Word RAM to main after loading.
+
+## 9. Implementation notes (SEG-154-T003/T004)
+
+- The kernel's CD layer is bookkeeping over the existing devices: queued DRIVE / CD-ROM requests start from the level-4 process (one per drive
+  tick), decoded blocks are taken by the level-5 process, and nothing waits on a host clock. Bounded structures (request queue 4, block ring 6)
+  fail with a typed fault instead of dropping a request.
+- Where the public sources disagree the firmware follows one reading and the inventory records it as disputed (ROMREADE's second long);
+  reference validation (T008) decides.
+- First BIOS-free commercial boot attempts (two locally held US titles, sanitized): both discs boot through the native firmware, the IP and SP are
+  placed and run, and both first stop at an unimplemented main boot-ROM library entry (controller detection). That library is T007's scope.

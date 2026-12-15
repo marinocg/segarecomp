@@ -439,6 +439,12 @@ uint16_t fw_cdbios(FwRegs *r) {
       GA_S_FADER = (uint16_t)((v > 0x3FFU ? 0x3FFU : v) << 4);
     }
     return 0;
+  case 0x0096:                                       /* CDCSETMODE: D1.W bit0 Mode 2, bit1 CD-DA, bit2 deliver error blocks, bit3 re-read */
+    /* The kernel decodes Mode 1 only; the drive model delivers no erroneous block, so bits 2-3 change nothing observable and are recorded.
+     * Mode 2 / CD-DA decoding is not implemented: a typed fault, never a silent Mode-1 read. */
+    if ((r->d1 & 0xFFF3U) != 0U) return fault(FW_FAULT_INVALID_REQUEST, fn, r->d1 & 0xFFFFU);
+    fw_cd.cdc_mode = (uint16_t)r->d1;
+    return 0;
   default:
     return fault(FW_FAULT_UNKNOWN_SELECTOR, fn, 0);
   }

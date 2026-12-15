@@ -1,9 +1,11 @@
 # Segarecomp Sega CD firmware (SEG-154)
 
 An independently authored replacement for the Sega CD / Mega-CD BIOS, executed generated-native through the existing BIOS-image profile
-(ADR 0365). **Status: boot only (SEG-154-T002).** `segarecomp sega-cd build --cue <disc.cue> --firmware native ...` boots a disc with no BIOS file:
-the main bootstrap and the sub kernel load the IP and SP from the disc and run both processors' application code (contract section 24). No CD-BIOS,
-CDBOOT or backup RAM service is implemented yet: a call is the typed stop `firmware_fault`. Commercial games are not expected to run yet.
+(ADR 0365). **Status: boot, sub kernel and CD-ROM services (SEG-154-T002..T004).** `segarecomp sega-cd build --cue <disc.cue> --firmware native ...` boots a disc with no BIOS file:
+the main bootstrap and the sub kernel load the IP and SP from the disc and run both processors' application code (contract section 24). The sub kernel
+runs the drive (level 4) and CDC (level 5) processes and the CD-ROM, CDC, status, LED and fader calls of `_CDBIOS` (contract section 24). CD-DA,
+subcode, CDBOOT, backup RAM and the main boot-ROM library are not implemented yet: a call is the typed stop `firmware_fault`. Commercial discs boot
+through the firmware (IP and SP placed, SP init run) and stop at their first boot-ROM library call.
 
 - `abi/inventory.json`: the firmware ABI inventory (entry points, jump-table slots, selectors of `_CDBIOS`, `_CDBOOT`, `_BURAM`, work areas, boot
   header, backup RAM format), each item with its public sources and its documentation / implementation / validation status.

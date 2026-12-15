@@ -43,6 +43,7 @@ typedef struct {
   uint32_t last_header;
   /* audio level */
   uint16_t volume, master_volume;
+  uint16_t cdc_mode, pad4;
 } FwCd;
 
 extern FwCd fw_cd;

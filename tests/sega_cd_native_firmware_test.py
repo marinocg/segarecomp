@@ -136,6 +136,23 @@ with tempfile.TemporaryDirectory() as t:
         check(st_tab[1] == 0x00 and st_tab[16] == 1 and st_tab[17] == 1 and st_tab[20:23] == bytes([0x00, 0x02, 0x24]) and st_tab[28:32] == headers[-4:],
               f"cdbios/{variant}: _CDSTAT: read complete, tracks 1-1, lead-out 00:02:24, last header ({st_tab.hex()})")
         check(st_tab[24:28] == bytes([0x04, 0x00, 0x20, 0x00]), f"cdbios/{variant}: _CDSTAT volume: master $400, FDRSET $200 (vvvf)")
+    d, e = build_disc(tmp, "kernel")
+    o, done, st = build_program(tmp, d, "kernel")
+    dd = tmp / "dump-kernel"
+    dd.mkdir()
+    program = o / st.get("program", "program")
+    r = run(program, d, "--dump-dir", str(dd))
+    c, k = e["cdbios"], e["kernel"]
+    prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
+    data = bytes.fromhex(c["data"])
+    check(r.get("result") == "idle" and be16(prg, c["res"] + 12) == c["ok"] and prg[c["buf"]:c["buf"] + len(data)] == data,
+          "kernel: the CD-ROM read completes intact while levels 2, 3, 4 and 5 interleave")
+    check(be16(prg, k["count3"]) == k["timer"], f"kernel: 5 timer interrupts reached the handler the guest installed in the _LEVEL3 slot ({be16(prg, k['count3'])})")
+    check(be16(prg, k["count2"]) == k["int2"] and be16(prg, k["int2flag"]) == k["int2"], "kernel: each IFL2 ran usercall2 once and counted in _INT2FLAG")
+    base = run(program, d)
+    for extra in (["--slice-ticks", "123456789011"], ["--slice-seed", "7"]):
+        check(run(program, d, *extra) == base, "kernel: identical report under scheduler partition " + " ".join(extra))
+
     d, e = build_disc(tmp, "cdrom")
     o, done, st = build_program(tmp, d, "cdrom")
     dd = tmp / "dump-cdrom"
