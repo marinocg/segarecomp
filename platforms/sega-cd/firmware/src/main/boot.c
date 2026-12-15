@@ -54,7 +54,10 @@ uint32_t fw_main_boot(void) {
   init_slots();
   FW_REG16(0xA11100UL) = 0x0100;                                       /* Z80: bus requested, held in reset */
   FW_REG16(0xA11200UL) = 0x0000;
-  for (i = 0; i < sizeof vdp_defaults / sizeof vdp_defaults[0]; ++i) VDP_CTRL = vdp_defaults[i];
+  for (i = 0; i < sizeof vdp_defaults / sizeof vdp_defaults[0]; ++i) {
+    VDP_CTRL = vdp_defaults[i];
+    if (((vdp_defaults[i] >> 8) & 0x7FU) <= 18U) FW_REG16(MAIN_VDP_CACHE + 2U * ((vdp_defaults[i] >> 8) & 0x7FU)) = vdp_defaults[i];   /* the library's cache */
+  }
   /* Sub: hold it in reset with the bus requested, place the kernel through the PRG-RAM window (bank 0), give it Word RAM, release it. */
   GA_M_RESET = 0x02;
   GA_M_WP = 0x00;

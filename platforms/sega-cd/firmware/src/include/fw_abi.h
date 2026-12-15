@@ -34,6 +34,7 @@
 #define MAIN_SLOT_END 0xFFFDB4
 #define MAIN_STACK_TOP 0xFFFD00
 #define MAIN_IP_BASE 0xFF0000
+#define MAIN_VDP_CACHE 0xFFFDB4UL /* one word per VDP register 0-18 (the last $8rvv written) */
 #define MAIN_ROM_LIBRARY 0x000280 /* the boot-ROM library: 4-byte entries $280-$3A0 */
 #define MAIN_ROM_LIBRARY_END 0x0003A4
 #define MAIN_ROM_SEGA_LOGO 0x000364 /* called by the disc's own security block */
