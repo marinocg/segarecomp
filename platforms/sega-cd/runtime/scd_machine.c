@@ -779,15 +779,13 @@ ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline) {
       /* A sub access to 2M Word RAM it does not own withholds DTACK: the instruction is abandoned with the processor's registers
        * as they were before it (GPGX s68k_pulse_wait / s68k_clear_wait; memory written earlier in the instruction stays) and
        * retried from its start once the main processor hands Word RAM over. */
-      const ScdCpu before = m->cpu[SCD_SUB];
-      const ScdNativeFirmware native_before = m->native; /* SEG-154: a native step is abandoned and retried like an instruction */
+      const ScdCpu before = m->cpu[SCD_SUB]; /* SEG-154: a native step restores its own firmware state (scd_native_step) */
       if (scd_dispatch_one(m, cpu) != 0) {
         if (m->stop.stop_class != SCD_STOP_NONE || !m->sub_wait_request) {
           if (m->stop.stop_class == SCD_STOP_NONE) scd_fail(m, SCD_SUB, SCD_STOP_INTERNAL, m->cpu[SCD_SUB].pc, 0U);
           return SCD_RUN_STOPPED;
         }
         m->cpu[SCD_SUB] = before;
-        m->native = native_before;
         m->sub_wait_request = 0U;
         m->ga.sub_wait = 1U;
         m->sub_waits += 1U;

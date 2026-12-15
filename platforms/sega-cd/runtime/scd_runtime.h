@@ -610,6 +610,25 @@ typedef struct ScdMix {
 
 /* SEG-154 (ADR 0366): the native firmware's private control state (scd_native.c). Plain integers only, no pointers, so a snapshot section can
  * carry it whole; every game-observable firmware state lives in guest memory. All zero (active = 0) for any other program. */
+/* SEG-154 slice 2 (ADR 0366 section 2.8): the sub kernel's CD layer - what the native _CDBIOS, level-4 drive process and level-5 CDC process
+ * asked of the CDD/CDC devices (bookkeeping only: the devices are reached through their registers, never read directly). Plain integers. */
+#define SCD_NATIVE_CD_QUEUE 4U         /* queued DRIVE / CD-ROM requests (overflow is a typed invalid request, never a silent drop) */
+#define SCD_NATIVE_CD_RING 6U          /* decoded blocks held for the caller */
+#define SCD_NATIVE_CD_MAX_TRACKS 99U
+typedef struct ScdNativeCdRequest {
+  uint32_t fn, a, b;
+} ScdNativeCdRequest;
+typedef struct ScdNativeCd {
+  ScdNativeCdRequest queue[SCD_NATIVE_CD_QUEUE];
+  uint32_t queue_head, queue_count, busy, sent, last_fn, ticks, rs0, rs1, abs_msf;
+  uint32_t toc_phase, toc_valid, toc_track, first_track, last_track, toc_end, leadout;   /* TOC acquisition */
+  uint32_t track_start[SCD_NATIVE_CD_MAX_TRACKS + 1U];
+  uint8_t track_data[SCD_NATIVE_CD_MAX_TRACKS + 1U];
+  uint32_t rom_active, rom_any, rom_held, reading, rom_next, rom_end;                     /* data read (rom_held: 1 ROMPAUSEON, 2 ring hold) */
+  uint32_t ring_head, ring_count, ring_pt[SCD_NATIVE_CD_RING], ring_header[SCD_NATIVE_CD_RING], last_header;
+  uint32_t volume, master_volume, cdc_mode, autoplay, autoplay_track, settle;
+} ScdNativeCd;
+
 typedef struct ScdNativeFirmware {
   uint32_t active;
   uint32_t main_phase, main_index, main_result;     /* the main bootstrap */
@@ -619,6 +638,7 @@ typedef struct ScdNativeFirmware {
   uint32_t sp_address, sp_size, sp_start, boot_blocks;
   uint32_t fault_cpu, fault_class, fault_entry, fault_selector, fault_detail;   /* the firmware fault of a firmware_fault stop */
   uint64_t steps[2];                                /* native steps retired per processor (report) */
+  ScdNativeCd cd;                                   /* the sub kernel's CD layer (slice 2) */
 } ScdNativeFirmware;
 
 typedef struct ScdMachine {

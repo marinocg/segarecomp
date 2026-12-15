@@ -12,14 +12,18 @@ Expectations are hand-derived from the fixture (tools/sega_cd_native_firmware_fi
   - the kernel's interrupt processing (IFL2 from the IP and from the firmware's V-INT, a guest-installed _LEVEL3 handler) is exact;
   - a guest that overwrites a native entry's marker reaches the generated dispatch and stops typed (entry_not_compiled at that entry);
   - an undocumented _CDBIOS selector is the typed fault `unknown selector`;
+  - the CD-BIOS subset (slice 2): the SP's _CDBIOS sequences (cases cdbios cooked/raw, cdrom, ring, and kernel under interleaved levels 2-5) read
+    the disc's blocks through the level-4 drive and level-5 CDC processes, and _CDSTAT / CDBTOCREAD report the fixture's TOC; cdrom and ring are
+    identical under scheduler partitions; the CD layer reaches the drive and decoder only through their registers (no direct device state);
   - reports are identical across repeated runs and under fixed and seeded scheduler partitions; `--describe` names the native firmware;
   - `--firmware native` with a --bios is refused; a BIOS file is never the native boot profile.
-Slice 1 scope: the CD-BIOS (cases cdbios, cdrom, ring) and the main boot-ROM library (case mainlib) are not implemented yet (SEG-154 slices 2/3):
-those cases are EXPECTED to stop at their first call with the typed firmware fault `unimplemented` naming that entry and selector.
+The main boot-ROM library (case mainlib) is not implemented yet (SEG-154 slice 3): that case is EXPECTED to stop at its first call with the typed
+firmware fault `unimplemented` naming that entry.
 usage: sega_cd_native_firmware_test.py <segarecomp> <cc> <source-root>
 """
 import json
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -137,22 +141,27 @@ with tempfile.TemporaryDirectory() as t:
         check(r.get("result") == "stopped" and r.get("stop", {}).get("class") == "firmware_fault" and fault.get("class") == 5 and fault.get("detail") == e["boot_result"]
               and fault.get("cpu") == "sub", f"{case}: typed firmware_fault with boot result {e['boot_result']:#x} ({fault})")
 
-    # The kernel's interrupt processing: level 2 from the IP's IFL2 and from the firmware's V-INT, a guest-owned level-3 slot.
+    # The kernel's interrupt processing under load: level 2 from the IP's IFL2 and from the firmware's V-INT, a guest-owned level-3 slot, and the
+    # cdbios read sequence through levels 4 and 5 at the same time.
     d, e = build_disc(tmp, "kernel")
     o, done, st = build_program(tmp, d, "kernel")
     dd = tmp / "dump-kernel"
     dd.mkdir()
     program = o / st.get("program", "program")
     r = run(program, d, "--dump-dir", str(dd))
-    k = e["kernel"]
+    c, k = e["cdbios"], e["kernel"]
     prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
-    check(r.get("result") == "idle", f"kernel: idle ({r.get('result')}, {r.get('stop')})")
+    data = bytes.fromhex(c["data"])
+    check(r.get("result") == "idle", f"kernel: idle ({r.get('result')}, {r.get('stop')}, {r.get('firmware', {}).get('fault')})")
+    check(be16(prg, c["res"] + 12) == c["ok"] and all(prg[c["buf"] + c["stride"] * i:c["buf"] + c["stride"] * i + 2048] == data[2048 * i:2048 * (i + 1)] for i in range(4)),
+          "kernel: the CD-ROM read completes intact while levels 2, 3, 4 and 5 interleave")
     check(be16(prg, k["count3"]) == k["timer"], f"kernel: 5 timer interrupts reached the handler the guest installed in the _LEVEL3 slot ({be16(prg, k['count3'])})")
     vints = (r.get("main_interrupts_taken") or [0] * 8)[6]   # the firmware's V-INT also raises IFL2 (a V-INT latched during boot fires at IP entry)
     want2 = k["int2"] + vints
-    sub2 = (r.get("sub_interrupts_taken") or [0] * 8)[2] if isinstance(r.get("sub_interrupts_taken"), list) else None
+    sub_taken = r.get("sub_interrupts_taken") if isinstance(r.get("sub_interrupts_taken"), list) else [0] * 8
     check(be16(prg, k["count2"]) == want2 and be16(prg, k["int2flag"]) == want2,
-          f"kernel: each IFL2 (3 from the IP, {vints} from the firmware V-INT) ran usercall2 once and counted in _INT2FLAG ({be16(prg, k['count2'])}, {be16(prg, k['int2flag'])}, sub level 2 taken {sub2})")
+          f"kernel: each IFL2 (3 from the IP, {vints} from the firmware V-INT) ran usercall2 once and counted in _INT2FLAG ({be16(prg, k['count2'])}, {be16(prg, k['int2flag'])}, sub level 2 taken {sub_taken[2]})")
+    check(sub_taken[4] > 0 and sub_taken[5] > 0, f"kernel: the sub took level-4 (drive) and level-5 (CDC) interrupts ({sub_taken})")
     base = run(program, d)
     for extra in (["--slice-ticks", "123456789011"], ["--slice-seed", "7"], ["--slice-seed", "3"], ["--slice-ticks", "1000000000"]):
         check(run(program, d, *extra) == base, "kernel: identical report under scheduler partition " + " ".join(extra))
@@ -175,16 +184,92 @@ with tempfile.TemporaryDirectory() as t:
     fault = r.get("firmware", {}).get("fault") or {}
     check(r.get("stop", {}).get("class") == "firmware_fault" and fault.get("cpu") == "sub" and fault.get("class") == 2 and fault.get("entry") == 0x5F22 and fault.get("selector") == 1,
           f"bad_selector: an undocumented _CDBIOS selector is the typed fault, never a silent success ({fault})")
+    for case in ("bad_request", "cdda_selector"):
+        d, e = build_disc(tmp, case)
+        o, done, st = build_program(tmp, d, case)
+        r = run(o / st.get("program", "program"), d)
+        fault = r.get("firmware", {}).get("fault") or {}
+        check(r.get("stop", {}).get("class") == "firmware_fault" and all(fault.get(key) == e["fault"][key] for key in e["fault"]),
+              f"{case}: the typed _CDBIOS fault {e['fault']} ({fault})")
 
-    # Slice 1: the CD-BIOS and the boot-ROM library are not implemented - each case stops, typed, at its first call (expected; slices 2/3 replace this).
-    for case in ("cdbios", "cdrom", "ring", "mainlib"):
+    # SEG-154 slice 2: the CD-BIOS calls a game's SP makes, through the kernel's level-4 drive and level-5 CDC processes (cooked and raw).
+    for variant in ("cooked", "raw"):
+        d, e = build_disc(tmp, "cdbios", variant)
+        o, done, st = build_program(tmp, d, "cdbios-" + variant)
+        dd = tmp / ("dump-cdbios-" + variant)
+        dd.mkdir()
+        r = run(o / st.get("program", "program"), d, "--dump-dir", str(dd))
+        c = e["cdbios"]
+        prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
+        res = c["res"]
+        data, headers = bytes.fromhex(c["data"]), bytes.fromhex(c["headers"])
+        check(r.get("result") == "idle" and be16(prg, res + 12) == c["ok"],
+              f"cdbios/{variant}: the SP's CD-BIOS sequence completes ({r.get('result')}, {be16(prg, res + 12):#x}, {r.get('firmware', {}).get('fault')})")
+        check(be32(prg, res) == c["toc_track1"] and prg[res + 4] == c["track1_data"], f"cdbios/{variant}: CDBTOCREAD track 1 = 00:02:00, data track")
+        blocks_ok = all(prg[c["buf"] + c["stride"] * i:c["buf"] + c["stride"] * i + 2048] == data[2048 * i:2048 * (i + 1)] for i in range(4))
+        check(blocks_ok, f"cdbios/{variant}: ROMREADN + CDCREAD/CDCTRN/CDCACK delivered the four blocks' user data in order, A0 advancing by $920")
+        check(prg[c["hdr"]:c["hdr"] + len(headers)] == headers, f"cdbios/{variant}: CDCTRN stored each block's header, A1 advancing by 4")
+        st_tab = prg[c["cdstat"]:c["cdstat"] + 32]
+        check(be32(prg, res + 8) == c["cdstat"], f"cdbios/{variant}: CDBSTAT returned the _CDSTAT table address")
+        check(st_tab[1] == 0x00 and st_tab[16] == 1 and st_tab[17] == 1 and st_tab[20:23] == bytes(c["leadout"]) and st_tab[28:32] == headers[-4:],
+              f"cdbios/{variant}: _CDSTAT: read complete, tracks 1-1, lead-out = the disc's end, last header ({st_tab.hex()})")
+        check(st_tab[24:28] == bytes([0x04, 0x00, 0x20, 0x00]), f"cdbios/{variant}: _CDSTAT volume: master $400, FDRSET $200 (vvvf)")
+
+    d, e = build_disc(tmp, "cdrom")
+    o, done, st = build_program(tmp, d, "cdrom")
+    dd = tmp / "dump-cdrom"
+    dd.mkdir()
+    program = o / st.get("program", "program")
+    r = run(program, d, "--dump-dir", str(dd))
+    c = e["cdrom"]
+    prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
+    check(r.get("result") == "idle" and be16(prg, c["res"] + 12) == c["ok"], f"cdrom: the SP's CD-ROM sequence completes ({r.get('result')}, {r.get('firmware', {}).get('fault')})")
+    got = []
+    for i in range(5):
+        lba = c["headers"].get(prg[c["hdr"] + 4 * i:c["hdr"] + 4 * i + 4].hex())
+        got.append(lba)
+        at = c["buf"] + c["stride"] * i
+        check(lba is not None and prg[at:at + 2048].hex() == c["data"][str(lba)], f"cdrom: block {i} data is the disc's block {lba}")
+    check(got[:4] == c["blocks"], f"cdrom: ROMSEEK/ROMREAD, ROMPAUSEON/OFF and ROMREADE delivered blocks {c['blocks']} in order ({got[:4]})")
+    check(got[4] is not None and 15 <= got[4] <= 23, f"cdrom: CDCSTART delivered a block from where the drive was (pre-seek included: {got[4]})")
+    check(prg[c["res"] + 16] == c["paused"], f"cdrom: CDBSTAT reports 'read paused' after ROMPAUSEON ({prg[c['res'] + 16]:#x})")
+    tab = prg[c["cdstat"]:c["cdstat"] + 32]
+    check(tab[0] == 0x00 and be16(tab, 2) == c["led"], f"cdrom: _CDSTAT after MSCSTOP: drive stopped, LED mode {c['led']} ({tab[:4].hex()})")
+    base = run(program, d)
+    for extra in (["--slice-ticks", "1000000000"], ["--slice-ticks", "123456789011"], ["--slice-seed", "1"], ["--slice-seed", "99"]):
+        check(run(program, d, *extra) == base, "cdrom: identical report under scheduler partition " + " ".join(extra))
+
+    d, e = build_disc(tmp, "ring")
+    o, done, st = build_program(tmp, d, "ring")
+    dd = tmp / "dump-ring"
+    dd.mkdir()
+    program = o / st.get("program", "program")
+    r = run(program, d, "--dump-dir", str(dd))
+    g = e["ring"]
+    prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
+    check(r.get("result") == "idle" and be16(prg, g["res"] + 12) == g["ok"], f"ring: 16 blocks read after a long stall ({r.get('result')}, {r.get('firmware', {}).get('fault')})")
+    bad = [g["first"] + i for i in range(g["count"]) if prg[g["buf"] + g["stride"] * i:g["buf"] + g["stride"] * i + 2048].hex() != g["data"][str(g["first"] + i)]]
+    check(not bad, f"ring: the held drive lost or overwrote no block (wrong: {bad})")
+    check(prg[g["res"] + 18] == g["playing"], f"ring: DRVINIT {{$81,$FF}} auto-played track 1 after its settle ({prg[g['res'] + 18]:#x})")
+    base = run(program, d)
+    for extra in (["--slice-ticks", "1000000000"], ["--slice-ticks", "448020000000"], ["--slice-seed", "5"], ["--slice-seed", "42"]):
+        check(run(program, d, *extra) == base, "ring: identical report under scheduler partition " + " ".join(extra))
+
+    # The CD layer is bookkeeping of what it asked the devices: it reaches the drive and the decoder only through their registers (rd/wr), never
+    # through the machine's CDD/CDC/disc state or the device functions.
+    native_src = (ROOT / "platforms" / "sega-cd" / "runtime" / "scd_native.c").read_text()
+    direct = sorted(set(re.findall(r"->(?:cdd|cdc|disc|cdda|ga|pcm)\b|\bscd_(?:cdd|cdc|disc|cdda|ga)_\w+", native_src)))
+    check(not direct, f"the native firmware reads no device model state directly ({direct})")
+
+    # The boot-ROM library is not implemented yet (slice 3): the case stops, typed, at its first call.
+    for case in ("mainlib",):
         d, e = build_disc(tmp, case)
         o, done, st = build_program(tmp, d, case)
         r = run(o / st.get("program", "program"), d)
         fault = r.get("firmware", {}).get("fault") or {}
         want = e["first_stop"]
         check(st.get("status") == "ok" and r.get("stop", {}).get("class") == "firmware_fault" and all(fault.get(key) == want[key] for key in want),
-              f"{case}: expected slice-1 typed stop at the first unimplemented service {want} ({fault})")
+              f"{case}: expected typed stop at the first unimplemented service {want} ({fault})")
 
     bad = subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(disc / "disc.cue"), "--firmware", "native", "--bios", str(disc / "track01.bin"), "--output", str(tmp / "x"),
                           "--runtime-dir", str(ROOT), "--cc", CC, "--budget", BUDGET], capture_output=True, text=True, timeout=60)

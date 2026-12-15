@@ -1,6 +1,6 @@
 # ADR 0366: Sega CD native firmware as host C11 - native entries in a recompiled program, no firmware image
 
-- Status: Accepted (SEG-154 slice 1). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
+- Status: Accepted (SEG-154 slice 1; slice 2 adds section 2.8). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
   (selection without fallback, static knowledge, typed failures) and 4-7 (provenance, discovery, capability measurement, future ROM) stand as amended here.
 - Builds on: ADR 0291 (native GEMS: host C operating on guest-visible state, the precedent), 0142-0145 (BIOS-image profile, sub epoch, handoff), 0257
   (static boot images). Contract: `docs/architecture/sega-cd-machine-contract.md` section 24. ABI inventory: `platforms/sega-cd/firmware/abi/inventory.json`.
@@ -63,7 +63,7 @@ cycle cost. No host thread, host loop over guest time or host clock is involved.
 - Calls into guest code push a **continuation entry** as the return address and jump to the documented slot (`_USERCALL0..2`, `_vint_ex`), so the
   guest's `RTS` lands on native code again. Interrupt handlers (main V-INT, sub level 2) save registers on the guest stack, call the guest routine
   through its slot with a continuation, restore and `RTE` through the ordinary exception-return path.
-- The sub's Word RAM wait/retry is respected: the scheduler snapshots the processor **and** `ScdNativeFirmware` before a sub step and restores both
+- The sub's Word RAM wait/retry is respected: the scheduler snapshots the processor and the native sub step its `ScdNativeFirmware` state; both are restored
   when the step met a Word RAM wait, so a step is retried whole (every native step performs its guarded access before any side effect it could not
   repeat, or is idempotent under retry).
 
@@ -104,16 +104,40 @@ Every firmware service without an implementation is the existing `firmware_fault
 | --- | --- |
 | 1 | documented but unimplemented (a `_CDBIOS`/`_CDBOOT`/`_BURAM` selector, a boot-ROM library entry, `_USERCALL3` absent, a warm reset) |
 | 2 | unknown selector (not in the documented set) |
-| 3 | invalid request (reserved for the services of later slices) |
+| 3 | invalid request (a malformed or unsatisfiable call: queue overflow, DRVINIT/ROMREADN/ROMREADE/FDRSET out of range, CDCSETMODE Mode 2 / CD-DA, odd CDCTRN buffers) |
 | 4 | unexpected exception (detail = the stacked PC) |
 | 5 | failed boot (detail = the boot result: `$8001` no disc, `$8002` read timeout, `$8003` not bootable, `$8004` bad header, `$8005` bad SP) |
 
 Slice 1 implements the main reset (work RAM clear, slot page, Z80 idle program with the bus released, VDP defaults and cache, sub page, sub release,
 boot handshake, IP copy and entry with SR `$2000`), V-INT (IFL2, frame counter, `_vint_ex`), the sub boot (through the real CDD/CDC registers: drive
-play, decoder, header match, DMA to Word RAM; validation as documented), `_SETJMPTBL`, `_WAITVSYNC`, the kernel usercall loop and level 2. Level 4/5
-handlers are class 1 faults (the firmware leaves IEN4/IEN5 off; a guest that enables them stops typed instead of being silently acknowledged). Every
-`_CDBIOS`/`_CDBOOT`/`_BURAM` selector and every library entry, the logo entry `$364` included (no Sega material is ever shown, so it is `unsupported`
-and stops typed rather than returning as if it had run), is a class 1/2 fault until slices 2/3.
+play, decoder, header match, DMA to Word RAM; validation as documented), `_SETJMPTBL`, `_WAITVSYNC`, the kernel usercall loop and level 2.
+
+Slice 2 implements the sub kernel's CD layer (section 2.8): the `_CDBIOS` dispatcher with the CD-ROM / CDC / status subset (`$02`, `$08`, `$09`,
+`$10`, `$17`, `$18`, `$20`, `$21`, `$80`, `$81`, `$83`, `$85`, `$87`, `$89`, `$8A`-`$8D`, `$95`, `$96`), the level-4 drive process and the level-5 CDC
+process; the sub reset enables IEN4 (with HOCK and a queued initial TOC read) before `_USERCALL0`, and a read enables IEN5 while it decodes. Every other
+documented `_CDBIOS` selector (CD-DA play/seek/scan, the fader change, subcode, the test entries) and every `_CDBOOT`/`_BURAM` selector stays a class 1
+fault (class 2 when undocumented); every boot-ROM library entry, the logo entry `$364` included (no Sega material is ever shown, so it is
+`unsupported` and stops typed rather than returning as if it had run), is a class 1 fault until slice 3.
+
+### 2.8 The sub kernel's CD layer (slice 2)
+
+Ported from the project-authored CD layer of ADR 0365 section 9 (superseded firmware image) into host C, with the same observable rules
+(contract section 24):
+
+- **State** is `ScdNativeCd` inside `ScdNativeFirmware`: the request queue (4), the TOC (first/last track, lead-out, per-track start and data flag),
+  the data-read cursor and the ring of decoded blocks (6 entries of buffer pointer and header), volumes. It is bookkeeping of what the firmware asked
+  the devices; the drive, decoder and disc models are never read directly - every observation is a CDD status register or CDC register read.
+- **Level 4** (one atomic step per drive interrupt, then RTE): RS0/RS1 (and the absolute time of a status answer), then exactly one of: the next TOC
+  request, the resume of a held read once the ring drained (CTRL0 `$84`, play from two blocks before the next wanted block), the DRVINIT settle (150
+  ticks; auto-play of startTNO when bit 7), the next queued request, or status request 0.
+- **Level 5** (one atomic step per CDC interrupt, then RTE): DTACK for an ended transfer; a decoded block's pointer and header; the block enters the
+  ring only when it is the next expected one (any data block after CDCSTART); at 3 undelivered blocks the drive pauses and CTRL0 = 0 so no
+  undelivered block is overwritten in the CDC buffer.
+- **`_CDBIOS`** runs as one step and returns with the result in the carry (other condition codes clear), D0-D1/A0-A1 per call and every other register
+  untouched; queued requests are taken by the next level-4 step. CDCTRN moves its `$920` bytes on a continuation entry at most `$200` bytes per step;
+  its progress (words left, A0 at the call) is a frame on the guest stack, not firmware state, so a call from an interrupt handler cannot disturb an
+  interrupted transfer. A step touches a 2M Word RAM destination before reading host data, so a Word RAM wait retries it with no data lost.
+- The firmware state snapshot for the Word RAM retry is taken by the native sub step itself (generated instructions never change it).
 
 ## 3. Consequences
 

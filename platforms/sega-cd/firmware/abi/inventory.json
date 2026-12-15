@@ -3,7 +3,7 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.2.0",
+  "implementation_version": "0.3.0",
   "abi_version": 1,
   "state": "partial"
  },
@@ -296,7 +296,7 @@
    "address": "0x005F22",
    "kind": "jump_table_slot",
    "description": "CD-BIOS entry; function code in D0.W; parameter table ptr in A0.L, other params in D1/A1; regs other than d0/d1/a0/a1 preserved unless used for return.",
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2.",
+   "notes": "SEG-154 slice 2 (ADR 0366): native C dispatcher; the CD-ROM/CDC/status subset is implemented, every other documented selector is a typed class-1 fault, an undocumented one class 2.",
    "sources": [
     "cdbios_inc",
     "megadev_sub_bios",
@@ -307,11 +307,26 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "JSR",
    "selector_register": "D0.W"
   },
@@ -756,7 +771,7 @@
    "address": "0x005F88",
    "kind": "vector_slot",
    "description": "Interrupt level 4 jump slot: CDD - SYSTEM EXCLUSIVE (BIOS runs here, 13.3 ms).",
-   "notes": "Manual 5-4: _level2/_level4/_level5/_level6 must not be changed by applications. SEG-154 slice 1 (ADR 0366): the native handler only returns (RTE); the drive/CDC processes are slice 2.",
+   "notes": "Manual 5-4: _level2/_level4/_level5/_level6 must not be changed by applications. SEG-154 slice 2 (ADR 0366): the native drive process (request queue of 4, TOC acquisition, DRVINIT settle/auto-play, status poll) through the CDD registers only; IEN4 is enabled before _USERCALL0.",
    "sources": [
     "cdbios_inc",
     "megadev_sub_memmap",
@@ -767,11 +782,26 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case kernel (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "exception"
   },
   {
@@ -781,7 +811,7 @@
    "address": "0x005F8E",
    "kind": "vector_slot",
    "description": "Interrupt level 5 jump slot: CDC - SYSTEM EXCLUSIVE.",
-   "notes": "Manual 5-4: _level2/_level4/_level5/_level6 must not be changed by applications. SEG-154 slice 1 (ADR 0366): the native handler only returns (RTE); the drive/CDC processes are slice 2.",
+   "notes": "Manual 5-4: _level2/_level4/_level5/_level6 must not be changed by applications. SEG-154 slice 2 (ADR 0366): the native CDC process (decoded-block ring of 6, hold at 3 with drive pause and CTRL0 = 0, resume when drained) through the CDC registers only; IEN5 while a read decodes.",
    "sources": [
     "cdbios_inc",
     "megadev_sub_memmap",
@@ -792,11 +822,26 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case kernel (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "exception"
   },
   {
@@ -3913,12 +3958,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0003",
@@ -4094,12 +4146,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0009",
@@ -4125,12 +4184,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x000a",
@@ -4186,12 +4252,23 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware: TOC read from the first track to endTNO, busy for 150 drive ticks (2 s) afterwards, then plays startTNO when bit 7 is set (ring fixture checks the playing status); startTNO 0 / >99 or endTNO 0 / >99 (not $FF) is a typed invalid request. SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware: TOC read from the first track to endTNO, busy for 150 drive ticks (2 s) afterwards, then plays startTNO when bit 7 is set (ring fixture checks the playing status); startTNO 0 / >99 or endTNO 0 / >99 (not $FF) is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0011",
@@ -4397,12 +4474,23 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0018",
@@ -4428,12 +4516,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0019",
@@ -4545,12 +4640,23 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "A count of 0 or a sector range that wraps is a typed invalid request. SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case bad_request (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "A count of 0 or a sector range that wraps is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0021",
@@ -4576,12 +4682,19 @@
    ],
    "status": {
     "documentation": "disputed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware takes the second long as the last sector (manual/CDBIOS.INC reading); the megadev 'count' reading stays disputed until reference validation. SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware takes the second long as the last sector (manual/CDBIOS.INC reading); the megadev 'count' reading stays disputed until reference validation. ROMREADE with last < first or last = $FFFFFFFF is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0080",
@@ -4607,12 +4720,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0081",
@@ -4638,12 +4758,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware fills bios_status, led, cdd_status status/report/abs time/first/last/lead-out, volume and header; other cdd_status bytes are 0. First/last track numbers are stored in binary (the layout does not state BCD; reference validation decides). SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware fills bios_status, led, cdd_status status/report/abs time/first/last/lead-out, volume and header; other cdd_status bytes are 0. First/last track numbers are stored in binary (the layout does not state BCD; reference validation decides). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0082",
@@ -4699,12 +4826,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware returns D0 = 0 for a track outside the TOC (the documented 'last read track' fallback is not reproduced). SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware returns D0 = 0 for a track outside the TOC (the documented 'last read track' fallback is not reproduced). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0084",
@@ -4760,12 +4894,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0086",
@@ -4821,12 +4962,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0088",
@@ -4881,12 +5029,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008a",
@@ -4912,12 +5067,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008b",
@@ -4943,12 +5105,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware prepares the $920 (2,336) bytes after the header (the CDCTRN transfer length) for every destination and returns the header in D0. SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware prepares the $920 (2,336) bytes after the header (the CDCTRN transfer length) for every destination and returns the header in D0. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008c",
@@ -4974,12 +5143,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "The host-data transfer moves at most $200 bytes per native step on a continuation entry; its progress (words left, A0 at the call) is kept on the guest stack. Odd A0/A1 is a typed invalid request; DSR falling returns the carry set with A0 unchanged. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008d",
@@ -5005,12 +5181,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008e",
@@ -5246,12 +5429,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0096",
@@ -5276,12 +5466,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware: Mode 1 only; bits 2-3 accepted (no error blocks in the drive model); Mode 2 / CD-DA decode is a typed fault (invalid request). SEG-154 slice 1 (ADR 0366): the native C firmware routes this entry to a typed firmware_fault (class 1 documented-but-unimplemented); the native CD-BIOS is slice 2."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "Native firmware: Mode 1 only; bits 2-3 accepted (no error blocks in the drive model); Mode 2 / CD-DA decode is a typed fault (invalid request). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0097",
@@ -5973,7 +6170,7 @@
    "address": "0x005E80",
    "kind": "status_structure",
    "description": "CD-BIOS status table (32 bytes) rewritten on each CDBSTAT call; CDBSTAT returns its address in A0.",
-   "notes": "SEG-154 slice 1 (ADR 0366): the CD status area is written by the native CD-BIOS (slice 2).",
+   "notes": "SEG-154 slice 2 (ADR 0366): written by the native CDBSTAT (RS0 read live).",
    "sources": [
     "cdbios_inc",
     "megadev_sub_bios",
@@ -5984,11 +6181,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
    "calling": "data"
   },
   {
@@ -6998,12 +7202,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "SEG-154 slice 1 (ADR 0366): the CD status area is written by the native CD-BIOS (slice 2)."
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+    }
+   ],
+   "notes": "SEG-154 slice 2 (ADR 0366): the native CDBSTAT writes bios_status, cdd_status status/report/abs time/first/last/lead-out, volume and header; LEDSET writes led.w; untracked cdd_status bytes are 0."
   },
   {
    "id": "main.area.ip_area",
@@ -7555,6 +7766,6 @@
   "Exact RAM-cart address decode ranges ($600000-$6FFFFF data vs $600000-$7FFFFF) and ID encoding of official 1 Mbit cart (id 4?) - emulator-only evidence."
  ],
  "blockers": [
-  "Native C firmware slice 1 (ADR 0366) implements main/sub reset, boot through the CDD/CDC registers, _SETJMPTBL, _WAITVSYNC, the kernel usercall loop, level 2 and the main V-INT path. Every _CDBIOS/_CDBOOT/_BURAM selector, the level-4/5 drive and CDC processes and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
+  "Native C firmware (ADR 0366) slices 1-2 implement main/sub reset, boot through the CDD/CDC registers, _SETJMPTBL, _WAITVSYNC, the kernel usercall loop, level 2, the main V-INT path, the level-4 drive and level-5 CDC processes and the CD-ROM/CDC/status subset of _CDBIOS. CD-DA and fader-change (FDRCHG) services, subcode, _CDBOOT, _BURAM and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
  ]
 }

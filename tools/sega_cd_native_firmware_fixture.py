@@ -12,16 +12,26 @@ Cases:
   bad_sp      the SP descriptor's size is absurd (larger than PRG RAM): BOOT_BAD_HEADER.
   bad_sp_table  the SP header's start offset points outside the module: BOOT_SP_INVALID.
   bad_sp_wrap   the SP start offset is $FFFFFFFE (a wrap-around attempt): BOOT_SP_INVALID.
-  kernel      the kernel's interrupt processing: the SP's init installs its own level-3 handler by rewriting the documented _LEVEL3 jump
-              slot ($5F82) and its usercall2 counts level-2 interrupts; main starts the timer (IEN3 added with OR, as documented) while the IP
-              raises IFL2 three times. Expected: 5 timer interrupts through the guest slot, every level 2 (the IP's 3 and the firmware V-INT's)
-              counted by usercall2 and in _INT2FLAG.
+  kernel      the kernel's interrupt processing under load: the SP's init installs its own level-3 handler by rewriting the documented
+              _LEVEL3 jump slot ($5F82) and its usercall2 counts level-2 interrupts; main starts the timer (IEN3 added with OR, as documented)
+              and runs the cdbios read sequence while the IP raises IFL2 three times. Expected: 5 timer interrupts through the guest slot,
+              every level 2 (the IP's 3 and the firmware V-INT's) counted by usercall2 and in _INT2FLAG, and the read data intact (levels 2,
+              3, 4 and 5 interleave).
   marker      the SP's init overwrites the first word of the native entry its _WAITVSYNC slot names (a guest write to firmware memory) and calls
               _WAITVSYNC: the entry is no longer the firmware's, so it must reach the generated dispatch and stop typed (entry_not_compiled).
   bad_selector  the SP's main routine calls _CDBIOS with an undocumented selector ($0001): the typed firmware fault (unknown selector).
-  cdbios, cdrom, ring  (CD-BIOS services) the SP's CD-BIOS sequences (DRVINIT/CDBCHK/CDBTOCREAD/ROMREADN/CDC*, LEDSET/CDCSETMODE/ROMSEEK/...,
-              DRVINIT auto-play + ROMREAD with a long stall). Expectations for the completed services stay in the disc's expect JSON; until the
-              native CD-BIOS exists (SEG-154 slice 2) the first call is the typed firmware fault named in `first_stop`.
+  bad_request   the SP calls ROMREADN with a count of 0: the typed firmware fault (invalid request, detail = the count).
+  cdda_selector the SP calls MSCPLAY (documented, CD-DA, not implemented): the typed firmware fault (unimplemented), never a silent success.
+  cdbios      the SP's main routine uses the documented CD-BIOS calls the way a game does: DRVINIT {1,$FF} then CDBCHK until done,
+              CDBTOCREAD track 1, ROMREADN {16, 4} with the CDC destination set to the sub CPU and CDCSTAT / CDCREAD / CDCTRN / CDCACK per
+              block into PRG RAM, CDBCHK until done, FDRSET $0200, CDBSTAT. Expected: the four blocks' user data and headers in PRG RAM, the
+              TOC answer, the CDBSTAT table address, then the handshake.
+  cdrom       the other CD-ROM / CDC / LED / drive calls: LEDSET, CDCSETMODE $000C, ROMSEEK {20}, ROMREAD {20} for one block, ROMPAUSEON,
+              ROMPAUSEOFF and the next block, ROMREADE {22, 23} for two blocks, CDCSTOP, CDCSTART and one block (whatever the drive delivers
+              next: the caller checks its header), MSCSTOP, CDBSTAT. Expected: blocks 20, 21, 22, 23 and a block whose data matches its own
+              header, the LED mode and the drive stopped in _CDSTAT.
+  ring        DRVINIT {$81, $FF} (auto-play track 1), CDBSTAT after the documented settle, then ROMREAD {16}, a stall of many drive ticks
+              without reading (the kernel must hold the drive without losing a block), then 16 blocks.
   mainlib     (boot-ROM library) the IP exercises the main boot-ROM library; until it exists (slice 3) the first call is the typed fault in `first_stop`.
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -41,7 +51,8 @@ SUB_MARK = 0x008000        # PRG RAM marker (SP)
 GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
 SECTORS = 48
 STRIDE = 2336             # CDCTRN advances A0 by the documented $920 bytes per block
-CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector")
+CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
+         "bad_request", "cdda_selector")
 WAITVSYNC = 0x5F10
 LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
        "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
@@ -341,7 +352,7 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     if case == "kernel":
         code.move("b", F.imm(9), F.absl(GA_SUB + 0x31))             # timer: every 10 x 384 sub cycles
         code.immop("or", "b", 0x08, F.absl(GA_SUB + 0x33))          # IEN3, keeping the kernel's IEN2/IEN4
-    if case == "cdbios":
+    if case in ("cdbios", "kernel"):
         cdbios_main(code)
     if case == "kernel":
         code.label("w3")
@@ -356,6 +367,12 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         ring_main(code)
     if case == "bad_selector":
         call(code, 0x0001)
+    if case == "bad_request":
+        request(code, 0x0020, READ_FIRST, 0)                      # ROMREADN with a count of 0
+    if case == "cdda_selector":
+        code.move("w", F.imm(1), F.absl(PARAM))
+        code.lea(F.absl(PARAM), 0)
+        call(code, 0x0011)                                        # MSCPLAY (documented, CD-DA: not implemented)
     code.move("w", F.imm(0x4444), F.absl(SUB_MARK + 2))
     if case == "mainlib":                                        # stay alive with level 2 enabled: usercall2 counts the IP's IFL2s
         code.move("w", F.imm(0x4444), F.absl(GA_SUB + 0x22))
@@ -420,14 +437,13 @@ def build(case, out, variant="cooked"):
     expect = {"case": case, "extents": extents, "ip": ip.hex(), "sp": sp.hex(), "result": RESULT, "done": DONE, "sub_mark": SUB_MARK,
               "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005, "bad_sp_wrap": 0x8005}.get(case, 1),
               "slots": {"setjmptbl": 0x5F0A, "cdbios": 0x5F22, "usercall0": 0x5F28, "level2": 0x5F7C, "level3": 0x5F82}}
-    first_stop = {"cdbios": ("sub", 0x5F22, 0x0010), "ring": ("sub", 0x5F22, 0x0010), "cdrom": ("sub", 0x5F22, 0x0095),
-                  "mainlib": ("main", LIB["default_vdp"], 0)}
-    if case in first_stop:   # slice 1: the documented service is not implemented yet - the typed firmware fault (class 1), never a silent success
+    first_stop = {"mainlib": ("main", LIB["default_vdp"], 0)}
+    if case in first_stop:   # the documented service is not implemented yet - the typed firmware fault (class 1), never a silent success
         cpu, entry, selector = first_stop[case]
         expect["first_stop"] = {"cpu": cpu, "class": 1, "entry": entry, "selector": selector}
     if case == "marker":
         expect["marker"] = {"slot": WAITVSYNC}
-    if case == "cdbios":
+    if case in ("cdbios", "kernel"):
         lead = SECTORS + 150
         expect["cdbios"] = {"leadout": [F.bcd(lead // 4500), F.bcd((lead // 75) % 60), F.bcd(lead % 75)], "stride": STRIDE, "buf": BUF, "hdr": HDR, "res": RES, "data": b"".join(user_data(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "headers": b"".join(header(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
@@ -449,6 +465,10 @@ def build(case, out, variant="cooked"):
                            "data": {str(l): users[l].hex() for l in range(SECTORS)}, "headers": {header(l).hex(): l for l in range(SECTORS)}}
     if case == "bad_selector":
         expect["fault"] = {"cpu": "sub", "class": 2, "entry": CDBIOS, "selector": 1}
+    if case == "bad_request":
+        expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": 0x0020, "detail": 0}
+    if case == "cdda_selector":
+        expect["fault"] = {"cpu": "sub", "class": 1, "entry": CDBIOS, "selector": 0x0011, "detail": 0}
     return expect
 
 
