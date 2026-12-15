@@ -555,6 +555,9 @@ static int scd_native_setjmptbl(ScdNativeCtx *x) {
 #define SCD_NATIVE_CD_DRVINIT_SETTLE 150U  /* drive ticks (2 s) DRVINIT stays busy after its TOC read */
 #define SCD_NATIVE_CD_INTERNAL_TOC 0xFFFFU /* the kernel's own TOC read at start-up */
 #define SCD_NATIVE_CD_OPEN_END 0xFFFFFFFFU
+#define SCD_NATIVE_CD_MSF_SECTORS 449850U /* sectors an MSF address can name: 99:59:74 is LBA 449849 (LBA + 150 never wraps below this) */
+#define SCD_NATIVE_CD_LED_MODES 8U        /* LEDSET modes 0-7 (ready, disc in, access, standby, error, modes 5-7) */
+#define SCD_NATIVE_CDCTRN_FRAME 10U       /* CDCTRN's guest-stack progress frame: {words left.w, ring generation.l, A0 at the call.l} */
 #define SCD_NATIVE_CD_STATUS 0xFF8038U     /* CDD RS0..RS9 */
 #define SCD_NATIVE_GA_IMASK 0xFF8033U
 #define SCD_NATIVE_GA_CDC_MODE 0xFF8004U   /* EDT 7, DSR 6, DD 2-0 */
@@ -589,6 +592,7 @@ static int cd_send(ScdNativeCtx *x, uint32_t command, uint32_t tx3, const uint8_
     for (i = 0; i < 6U; ++i) tx[2U + i] = digits[i];
   if (tx3 != 0U) tx[3] = (uint8_t)tx3;
   x->m->native.cd.sent = command;
+  if (command != 0U) x->m->native.cd.hold_paused = 0U; /* any drive command but a status request replaces the kernel's hold pause */
   return cdd_tx(x, tx);
 }
 
@@ -616,6 +620,23 @@ static void cd_ring_clear(ScdNativeCd *cd) {
   cd->ring_head = 0U;
   cd->ring_count = 0U;
   cd->reading = 0U;
+  cd->ring_gen += 1U; /* an interrupted CDCTRN of a discarded block must not complete */
+}
+
+/* The sector limit (exclusive) a read or seek may reach: the TOC's lead-out once the TOC is read, else the MSF range. */
+static uint32_t cd_sector_limit(const ScdNativeCd *cd) {
+  return cd->toc_valid != 0U && cd->leadout < SCD_NATIVE_CD_MSF_SECTORS ? cd->leadout : SCD_NATIVE_CD_MSF_SECTORS;
+}
+
+/* A CD-ROM request's sector range: ROMREAD / ROMSEEK {sector}, ROMREADN {sector, count >= 1}, ROMREADE {first, last >= first}, all inside the
+ * disc (or the MSF range before the TOC is known). 0 when out of range; *detail names the offending value. */
+static int cd_range_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, uint32_t b, uint32_t *detail) {
+  const uint32_t limit = cd_sector_limit(cd);
+  *detail = fn == 0x0020U ? b : a;
+  if (a >= limit) return 0;
+  if (fn == 0x0020U) return b != 0U && b <= limit - a;
+  if (fn == 0x0021U) return b >= a && b < limit;
+  return 1;
 }
 
 static uint32_t cd_preseek(uint32_t lba) { return lba >= 2U ? lba - 2U : 0U; }
@@ -698,6 +719,7 @@ static int cd_toc_step(ScdNativeCtx *x) {
       cd->track_data[cd->toc_track] = (uint8_t)((rx[6] & 0x08U) != 0U);
       if (cd->toc_track >= cd->last_track || (cd->toc_end != 0xFFU && cd->toc_track >= cd->toc_end)) {
         cd->toc_valid = 1U;
+        cd->toc_read_last = cd->toc_track; /* tracks beyond (DRVINIT's endTNO) were not read: CDBTOCREAD refuses them */
         cd->toc_phase = 0U;
         if (cd->last_fn == 0x0010U) {
           if (cd->autoplay != 0U && (cd->autoplay_track < cd->first_track || cd->autoplay_track > cd->toc_track)) cd->autoplay = 0U;
@@ -717,12 +739,19 @@ static int cd_toc_step(ScdNativeCtx *x) {
 
 static int cd_start_request(ScdNativeCtx *x, const ScdNativeCdRequest *r) {
   ScdNativeCd *cd = &x->m->native.cd;
+  uint32_t detail = 0U;
+  if ((r->fn == 0x0017U || r->fn == 0x0018U || r->fn == 0x0020U || r->fn == 0x0021U) && !cd_range_ok(cd, r->fn, r->a, r->b, &detail))
+    return fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, SCD_NATIVE_SUB_CDBIOS, r->fn, detail); /* re-checked: the TOC may have arrived since */
   cd->busy = 1U;
   cd->last_fn = r->fn;
   switch (r->fn) {
   case SCD_NATIVE_CD_INTERNAL_TOC:
   case 0x0010U: /* DRVINIT {startTNO (bit 7: auto-play), endTNO ($FF: all)} */
     if (cd_rom_stop(x) != 0) return 1;
+    cd->toc_valid = 0U; /* a re-read never mixes with the previous TOC: nothing is answered until it completes */
+    cd->toc_read_last = 0U;
+    memset(cd->track_start, 0, sizeof cd->track_start);
+    memset(cd->track_data, 0, sizeof cd->track_data);
     cd->toc_end = r->b & 0xFFU;
     cd->autoplay = r->fn == 0x0010U && (r->a & 0x80U) != 0U ? 1U : 0U;
     cd->autoplay_track = r->a & 0x7FU;
@@ -736,7 +765,9 @@ static int cd_start_request(ScdNativeCtx *x, const ScdNativeCdRequest *r) {
     if (cd_send(x, 6U, 0U, NULL) != 0 || cdc_write(x, SCD_NCDC_CTRL0, 0x00U) != 0) return 1;
     break;
   case 0x0009U: /* ROMPAUSEOFF */
-    if (cd->rom_active != 0U) {
+    if (cd->rom_active != 0U && cd->ring_count != 0U) {
+      cd->rom_held = 2U; /* undelivered blocks are held: the drive process resumes once they are drained, never over them */
+    } else if (cd->rom_active != 0U) {
       cd->rom_held = 0U;
       if (cdc_write(x, SCD_NCDC_CTRL0, 0x84U) != 0 || cd_play_at(x, 3U, cd_preseek(cd->rom_next)) != 0) return 1;
     }
@@ -826,6 +857,7 @@ static int cd_level5(ScdNativeCtx *x) {
   if (cd->ring_count >= SCD_NATIVE_CD_HOLD_AT) { /* hold: pause the drive and stop writing so no undelivered block is overwritten */
     cd->rom_held = 2U;
     if (cd_send(x, 6U, 0U, NULL) != 0) return 1;
+    cd->hold_paused = 1U; /* the kernel, not the caller, paused the drive: CDCSTART may resume it */
     return cdc_write(x, SCD_NCDC_CTRL0, 0x00U);
   }
   return 0;
@@ -883,12 +915,9 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
       return cdbios_invalid(x, fn, (a << 8) | b);
     return cdbios_queued(x, fn, a, b);
   case 0x0017U: case 0x0018U: /* ROMREAD, ROMSEEK: A0 -> sector.l */
-    if (rd(x, c->a[0], 4U, &a) != 0) return 1;
-    return cdbios_queued(x, fn, a, 0U);
   case 0x0020U: case 0x0021U: /* ROMREADN {sector, count}, ROMREADE {first, last} */
-    if (rd(x, c->a[0], 4U, &a) != 0 || rd(x, c->a[0] + 4U, 4U, &b) != 0) return 1;
-    if (fn == 0x0021U && (b < a || b == UINT32_C(0xFFFFFFFF))) return cdbios_invalid(x, fn, a);
-    if (fn == 0x0020U && (b == 0U || a + b < a)) return cdbios_invalid(x, fn, b);
+    if (rd(x, c->a[0], 4U, &a) != 0 || ((fn == 0x0020U || fn == 0x0021U) && rd(x, c->a[0] + 4U, 4U, &b) != 0)) return 1;
+    if (!cd_range_ok(cd, fn, a, b, &v)) return cdbios_invalid(x, fn, v); /* outside the disc / the MSF range: never an open-ended read */
     return cdbios_queued(x, fn, a, b);
   case 0x0080U: /* CDBCHK: carry set while a request is queued or running */
     return cdbios_return(x, cd->queue_count != 0U || cd->busy != 0U);
@@ -932,11 +961,11 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     c->a[0] = SCD_NATIVE_SUB_CDSTAT;
     return cdbios_return(x, 0U);
   }
-  case 0x0083U: { /* CDBTOCREAD: D1.W track -> D0.L BCD mm:ss:ff:tno, D1.B 0 audio / $FF data; D0 = 0 for a track outside the TOC */
+  case 0x0083U: { /* CDBTOCREAD: D1.W track -> D0.L BCD mm:ss:ff:tno, D1.B 0 audio / $FF data; carry set and D0 = 0 for a track not read */
     const uint32_t track = c->d[1] & 0xFFFFU;
-    if (cd->toc_valid == 0U || track < cd->first_track || track > cd->last_track) {
+    if (cd->toc_valid == 0U || track < cd->first_track || track > cd->toc_read_last) { /* no TOC (or one being re-read), or beyond endTNO */
       c->d[0] = 0U;
-      return cdbios_return(x, 0U);
+      return cdbios_return(x, 1U);
     }
     {
       const uint32_t msf = cd->track_start[track] + 150U;
@@ -958,7 +987,9 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     cd_ring_clear(cd);
     cd->rom_active = 1U;
     cd->rom_any = 1U;
-    cd->rom_held = 0U;
+    /* the kernel's own ring hold paused the drive: the drive process resumes it at its next tick (the ring is empty now); a drive the caller
+     * paused or stopped stays so, and CDCSTAT keeps answering "no block" */
+    cd->rom_held = cd->hold_paused != 0U ? 2U : 0U;
     cd->rom_end = SCD_NATIVE_CD_OPEN_END;
     if (cdc_decode(x, 1) != 0) return 1;
     return cdbios_return(x, 0U);
@@ -977,6 +1008,7 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
         cdc_write(x, SCD_NCDC_DTRG, 0U) != 0)
       return 1;
     cd->reading = 1U;
+    cd->ring_gen += 1U; /* the data stream now carries this block */
     c->d[0] = cd->ring_header[cd->ring_head];
     return cdbios_return(x, 0U);
   }
@@ -985,12 +1017,17 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     if (rd(x, SCD_NATIVE_GA_CDC_MODE, 1U, &v) != 0) return 1;
     if ((v & 0x07U) != SCD_NATIVE_CDC_DEST_SUB) return cdbios_return(x, 1U);
     if (((c->a[0] | c->a[1]) & 1U) != 0U) return cdbios_invalid(x, fn, c->a[0]);
-    /* the transfer's progress lives on the guest stack, not in firmware state: {words left.w, A0 at the call.l} (re-entrant per caller) */
-    if (push32(x, c->a[0]) != 0 || wr(x, c->a[7] - 2U, 2U, SCD_NATIVE_CD_TRANSFER / 2U) != 0) return 1;
+    /* The transfer's progress lives on the guest stack, not in firmware state: {words left.w, ring generation.l, A0 at the call.l}. The data
+     * stream is one per machine: whatever changes it between two copy steps (a CDCREAD / CDCACK / CDCTRN / CDCSTART / CDCSTOP from an interrupt,
+     * a queued read starting at a drive tick) bumps the generation, and this transfer then ends with the carry set (A0 as at the call) instead of
+     * completing with another block's data or header. */
+    cd->ring_gen += 1U;
+    if (push32(x, c->a[0]) != 0 || push32(x, cd->ring_gen) != 0 || wr(x, c->a[7] - 2U, 2U, SCD_NATIVE_CD_TRANSFER / 2U) != 0) return 1;
     c->a[7] -= 2U;
     c->pc = scd_native_entry_of(SCD_NSVC_S_CDCTRN_COPY);
     return done(x);
   case 0x008DU: /* CDCACK: the block is done */
+    cd->ring_gen += 1U;
     if (cd->ring_count != 0U) {
       cd->ring_head = (cd->ring_head + 1U) % SCD_NATIVE_CD_RING;
       cd->ring_count -= 1U;
@@ -998,6 +1035,7 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     cd->reading = 0U;
     return cdbios_return(x, 0U);
   case 0x0095U: /* LEDSET: D1.W mode (the Gate Array's LED byte; recorded in _CDSTAT+2) */
+    if ((c->d[1] & 0xFFFFU) >= SCD_NATIVE_CD_LED_MODES) return cdbios_invalid(x, fn, c->d[1] & 0xFFFFU);
     if (wr(x, 0xFF8000U, 1U, c->d[1] & 0xFFU) != 0 || wr(x, SCD_NATIVE_SUB_CDSTAT + 2U, 2U, c->d[1] & 0xFFFFU) != 0) return 1;
     return cdbios_return(x, 0U);
   case 0x0096U: /* CDCSETMODE: D1.W bit 0 Mode 2, bit 1 CD-DA, bit 2 deliver error blocks, bit 3 re-read */
@@ -1016,15 +1054,20 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
 static int scd_native_cdctrn_copy(ScdNativeCtx *x) {
   ScdCpu *c = scd_nc(x);
   ScdNativeCd *cd = &x->m->native.cd;
-  uint32_t left = 0U, start = 0U, v = 0U, i, n;
-  if (rd(x, c->a[7], 2U, &left) != 0 || rd(x, c->a[7] + 2U, 4U, &start) != 0) return 1;
+  uint32_t left = 0U, gen = 0U, start = 0U, v = 0U, i, n;
+  if (rd(x, c->a[7], 2U, &left) != 0 || rd(x, c->a[7] + 2U, 4U, &gen) != 0 || rd(x, c->a[7] + 6U, 4U, &start) != 0) return 1;
+  if (gen != cd->ring_gen || cd->reading == 0U) { /* the block or the data stream changed underneath: aborted - A0 as at the call, carry set */
+    c->a[0] = start;
+    c->a[7] += SCD_NATIVE_CDCTRN_FRAME;
+    return cdbios_return(x, 1U);
+  }
   n = left < SCD_NATIVE_COPY_CHUNK / 2U ? left : SCD_NATIVE_COPY_CHUNK / 2U;
   if (cd_probe(x, c->a[0], 2U * n) != 0 || (n == left && cd_probe(x, c->a[1], 4U) != 0)) return 1;
   for (i = 0; i < n; ++i) {
     if (rd(x, SCD_NATIVE_GA_CDC_MODE, 1U, &v) != 0) return 1;
     if ((v & 0x40U) == 0U) { /* DSR fell: no data - A0 as at the call, carry set */
       c->a[0] = start;
-      c->a[7] += 6U;
+      c->a[7] += SCD_NATIVE_CDCTRN_FRAME;
       return cdbios_return(x, 1U);
     }
     if (rd(x, 0xFF8008U, 2U, &v) != 0 || wr(x, c->a[0], 2U, v) != 0) return 1;
@@ -1041,7 +1084,7 @@ static int scd_native_cdctrn_copy(ScdNativeCtx *x) {
   }
   c->a[0] = start + SCD_NATIVE_CD_TRANSFER;
   c->a[1] += 4U;
-  c->a[7] += 6U;
+  c->a[7] += SCD_NATIVE_CDCTRN_FRAME;
   return cdbios_return(x, 0U);
 }
 

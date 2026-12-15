@@ -134,14 +134,27 @@ Ported from the project-authored CD layer of ADR 0365 section 9 (superseded firm
   the devices; the drive, decoder and disc models are never read directly - every observation is a CDD status register or CDC register read.
 - **Level 4** (one atomic step per drive interrupt, then RTE): RS0/RS1 (and the absolute time of a status answer), then exactly one of: the next TOC
   request, the resume of a held read once the ring drained (CTRL0 `$84`, play from two blocks before the next wanted block), the DRVINIT settle (150
-  ticks; auto-play of startTNO when bit 7), the next queued request, or status request 0.
+  ticks; auto-play of startTNO when bit 7), the next queued request, or status request 0. ROMPAUSEOFF while undelivered blocks remain does not
+  resume at once: it converts to the same drain-then-resume hold, so the CDC never writes over an undelivered block. A queued ROMREAD / ROMSEEK /
+  ROMREADN / ROMREADE whose sectors leave the disc is re-checked when it starts (the TOC may have been read since it was queued) and is the typed
+  invalid request.
 - **Level 5** (one atomic step per CDC interrupt, then RTE): DTACK for an ended transfer; a decoded block's pointer and header; the block enters the
   ring only when it is the next expected one (any data block after CDCSTART); at 3 undelivered blocks the drive pauses and CTRL0 = 0 so no
-  undelivered block is overwritten in the CDC buffer.
+  undelivered block is overwritten in the CDC buffer. Such a hold is the kernel's, not the caller's: CDCSTART after it (typically after CDCSTOP)
+  resumes the drive at the next level-4 step; a drive the caller paused (ROMPAUSEON) or stopped stays so and CDCSTAT keeps answering "no block".
 - **`_CDBIOS`** runs as one step and returns with the result in the carry (other condition codes clear), D0-D1/A0-A1 per call and every other register
   untouched; queued requests are taken by the next level-4 step. CDCTRN moves its `$920` bytes on a continuation entry at most `$200` bytes per step;
-  its progress (words left, A0 at the call) is a frame on the guest stack, not firmware state, so a call from an interrupt handler cannot disturb an
-  interrupted transfer. A step touches a 2M Word RAM destination before reading host data, so a Word RAM wait retries it with no data lost.
+  its progress (words left, a ring generation, A0 at the call) is a 10-byte frame on the guest stack, not firmware state. The CDC data stream is one
+  per machine, so the guarantee is consistency, not re-entrancy: every change of the prepared block or of the stream between two copy steps (CDCREAD,
+  CDCTRN, CDCACK, CDCSTART or CDCSTOP from an interrupt handler; a queued read started by a drive tick, which clears the ring) bumps the generation,
+  and the interrupted transfer then returns carry set with A0 as at the call (as when DSR falls) - a carry-clear CDCTRN always stored the data and
+  header of the block its CDCREAD prepared. Calls that do not touch the ring (CDBSTAT, CDCSTAT, CDBCHK, ...) nest freely. A step touches a 2M Word RAM
+  destination before reading host data, so a Word RAM wait retries it with no data lost.
+- **Requests are validated, never silently widened**: ROMREAD / ROMSEEK sector, ROMREADN sector + count (count >= 1) and ROMREADE first..last must lie
+  inside the disc (the TOC's lead-out once read, else the MSF range, LBA < 449850, so LBA + 150 never wraps and no request becomes an open-ended
+  read); LEDSET takes modes 0-7; CDBTOCREAD answers only tracks the last completed TOC read covered (carry set, D0 = 0 for a track beyond the disc
+  or DRVINIT's endTNO, or while the TOC is being re-read - a re-read never mixes with the previous TOC). Every refusal of a malformed call is the
+  typed invalid request (class 3), the request queue's overflow included.
 - The firmware state snapshot for the Word RAM retry is taken by the native sub step itself (generated instructions never change it).
 
 ## 3. Consequences

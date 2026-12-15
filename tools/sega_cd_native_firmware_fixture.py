@@ -32,6 +32,24 @@ Cases:
               header, the LED mode and the drive stopped in _CDSTAT.
   ring        DRVINIT {$81, $FF} (auto-play track 1), CDBSTAT after the documented settle, then ROMREAD {16}, a stall of many drive ticks
               without reading (the kernel must hold the drive without losing a block), then 16 blocks.
+  hold_pause  ROMREAD {16}, a stall until the kernel holds the ring (drive paused, three blocks undelivered), ROMPAUSEON, ROMPAUSEOFF, a second
+              stall, then 10 blocks: ROMPAUSEOFF must not resume over the undelivered blocks (blocks 16-25 intact, in order).
+  hold_cdcstart ROMREAD {16}, a stall until the kernel's ring hold pauses the drive, CDCSTOP, CDCSTART: a block must arrive (the kernel's own
+              hold is resumed), never a silent forever-wait.
+  hdr_race    40 trials: ROMREADN {16, 2}, block 16 taken, block 17 prepared (CDCREAD), a ROMREAD {30} queued just after a drive tick, then a
+              growing delay before CDCTRN so the drive tick that starts the read (and clears the ring) lands inside the multi-step copy in some
+              trials. A CDCTRN that returns carry clear must have stored block 17's header; the others return carry set.
+  toc         CDBTOCREAD of a track beyond the disc (carry set, D0 = 0), CDBTOCREAD while a DRVINIT re-read is reading the TOC (carry set),
+              then after it (carry clear, track 1).
+  regs        the register / condition-code contract of the 20 implemented selectors: D2-D7 / A2-A6 sentinels survive every call, the CCR
+              returns with only the carry (set only for the second CDCTRN of one CDCREAD), A0 / A1 as documented.
+  queue_overflow  five ROMSEEK requests back to back: the fifth overflows the 4-entry request queue - the typed invalid request.
+  wram        CDCTRN whose destination crosses from PRG RAM into 2M Word RAM the main CPU has not yet given to the sub: the copy waits and
+              completes intact (A0 advanced by $920).
+  nest        the cdbios sequence while a guest level-3 timer handler calls _CDBIOS (CDBSTAT, CDCSTAT, CDBCHK) at a high rate.
+  bad_range   ROMREAD {1000} on a 48-sector disc (after the TOC read): the typed invalid request (detail 1000), never a silent forever-wait.
+  bad_open    ROMREADN {16, $FFFFFFEF} (sector + count = $FFFFFFFF): the typed invalid request (detail = the count), never an open-ended read.
+  bad_led     LEDSET mode 8 (modes are 0-7): the typed invalid request (detail 8).
   mainlib     (boot-ROM library) the IP exercises the main boot-ROM library; until it exists (slice 3) the first call is the typed fault in `first_stop`.
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -52,7 +70,8 @@ GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
 SECTORS = 48
 STRIDE = 2336             # CDCTRN advances A0 by the documented $920 bytes per block
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
-         "bad_request", "cdda_selector")
+         "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
+         "bad_open", "bad_led")
 WAITVSYNC = 0x5F10
 LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
        "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
@@ -62,6 +81,10 @@ COUNT3, COUNT2 = 0x008300, 0x008302
 CDBIOS = 0x5F22
 BUF, HDR, PARAM, RES = 0x010000, 0x020000, 0x008100, 0x008200   # PRG RAM: read buffer, headers, request tables, results
 READ_FIRST, READ_COUNT = 16, 4
+SNAP = 0x009000            # regs: one 64-byte register snapshot per call
+WRAM_DEST = 0x07FD00       # wram: a CDCTRN destination $300 bytes below 2M Word RAM (sub $080000)
+HDR_TRIALS, HDR_DELAY0, HDR_DELAY_STEP = 40, 15000, 60
+REGS_ORDER = (0x95, 0x96, 0x85, 0x80, 0x10, 0x83, 0x81, 0x18, 0x20, 0x8A, 0x8B, 0x8C, 0x8C, 0x8D, 0x21, 0x17, 0x08, 0x09, 0x89, 0x87, 0x89, 0x02)
 
 
 def ip_program(pad, ifl2=0):
@@ -334,12 +357,275 @@ def ring_main(code):
     code.label("publish")
 
 
+def stall(code, tag, outer=15):
+    """Many drive ticks without taking a block."""
+    code.move("w", F.imm(outer), F.d(6))
+    code.label(tag + "_o")
+    code.move("w", F.imm(0xFFFF), F.d(7))
+    code.label(tag + "_i")
+    code.dbra(7, tag + "_i")
+    code.dbra(6, tag + "_o")
+
+
+def carry_to(code, tag, ea):
+    """Store the carry (1 / 0) as a word at ea (branch first: MOVE clears the carry)."""
+    code.bcc("cs", tag + "_set")
+    code.move("w", F.imm(0), ea)
+    code.bra(tag + "_end")
+    code.label(tag + "_set")
+    code.move("w", F.imm(1), ea)
+    code.label(tag + "_end")
+
+
+def ok_or_fail(code):
+    code.move("w", F.imm(0x600D), F.absl(RES + 12))
+    code.bra("publish")
+    code.label("fail")
+    code.move("w", F.imm(0xBAD0), F.absl(RES + 12))
+    code.label("publish")
+
+
+def hold_pause_main(code):
+    wait_idle(code, "toc0")
+    code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
+    code.lea(F.absl(BUF), 2)
+    code.lea(F.absl(HDR), 3)
+    request(code, 0x0017, RING_FIRST)
+    stall(code, "s1")                                             # the kernel holds the ring: drive paused, blocks undelivered
+    request(code, 0x0008)                                         # ROMPAUSEON
+    wait_idle(code, "wp")
+    request(code, 0x0009)                                         # ROMPAUSEOFF: must not resume over the held blocks
+    wait_idle(code, "wq")
+    stall(code, "s2")
+    code.move("w", F.imm(9), F.d(5))
+    code.label("rblock")
+    read_block(code, "rb")
+    code.dbra(5, "rblock")
+    call(code, 0x0089)
+    ok_or_fail(code)
+
+
+def hold_cdcstart_main(code):
+    wait_idle(code, "toc0")
+    code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
+    request(code, 0x0017, RING_FIRST)
+    stall(code, "s1")                                             # the kernel's ring hold paused the drive
+    call(code, 0x0089)                                            # CDCSTOP
+    call(code, 0x0087)                                            # CDCSTART: the next block, wherever the drive is
+    code.move("w", F.imm(0x7FFF), F.d(5))
+    code.label("st")
+    call(code, 0x008A)
+    code.bcc("cc", "got")
+    code.dbra(5, "st")
+    code.bra("fail")
+    code.label("got")
+    call(code, 0x0089)
+    ok_or_fail(code)
+
+
+def hdr_race_main(code):
+    wait_idle(code, "toc0")
+    code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
+    code.lea(F.absl(HDR), 3)
+    code.move("w", F.imm(HDR_DELAY0), F.d(4))
+    code.move("w", F.imm(HDR_TRIALS), F.d(5))
+    code.label("trial")
+    request(code, 0x0020, 16, 2)
+    code.label("st")
+    call(code, 0x008A)
+    code.bcc("cs", "st")
+    call(code, 0x008B)
+    code.lea(F.absl(BUF + 0x8000), 0)
+    code.lea(F.absl(BUF + 0xA000), 1)
+    call(code, 0x008C)
+    call(code, 0x008D)                                            # block 16 consumed
+    code.label("st2")
+    call(code, 0x008A)
+    code.bcc("cs", "st2")
+    call(code, 0x008B)                                            # block 17 prepared
+    request(code, 0x0018, 0)                                      # ROMSEEK {0}: synchronise with a drive tick
+    wait_idle(code, "sync")
+    request(code, 0x0017, 30)                                     # started (ring cleared) at the next drive tick
+    code.move("w", F.d(4), F.d(7))
+    code.label("dl")
+    code.dbra(7, "dl")
+    code.lea(F.absl(BUF), 0)
+    code.move("l", F.a(3), F.a(1))
+    call(code, 0x008C)
+    code.bcc("cs", "skip")
+    code.move("l", F.a(1), F.a(3))                                # carry clear: header stored, then the trial's delay tag
+    code.move("w", F.d(4), ("ind", 3))
+    code.quick("add", "l", 4, F.a(3))
+    code.label("skip")
+    call(code, 0x008D)
+    call(code, 0x0089)
+    request(code, 0x0002)
+    wait_idle(code, "stp")
+    code.immop("add", "w", HDR_DELAY_STEP, F.d(4))
+    code.dbra(5, "trial")
+    code.move("w", F.imm(0x600D), F.absl(RES + 12))
+
+
+def toc_main(code):
+    wait_idle(code, "toc0")
+    code.move("w", F.imm(2), F.d(1))
+    call(code, 0x0083)                                            # track 2 of a one-track disc
+    carry_to(code, "c0", F.absl(RES + 20))
+    code.move("l", F.d(0), F.absl(RES + 24))
+    code.move("w", F.imm(0x01FF), F.absl(PARAM))
+    code.lea(F.absl(PARAM), 0)
+    call(code, 0x0010)                                            # DRVINIT: the TOC is read again
+    code.label("reading")
+    call(code, 0x0081)
+    code.immop("cmp", "b", 0x20, ("ind", 0))                    # CDBSTAT: reading the TOC
+    code.bcc("ne", "reading")
+    code.move("w", F.imm(1), F.d(1))
+    call(code, 0x0083)                                            # during the re-read: not answered
+    carry_to(code, "c1", F.absl(RES + 28))
+    wait_idle(code, "toc1")
+    code.move("w", F.imm(1), F.d(1))
+    call(code, 0x0083)                                            # after it: track 1
+    carry_to(code, "c2", F.absl(RES + 30))
+    code.move("l", F.d(0), F.absl(RES + 32))
+    code.move("w", F.imm(0x600D), F.absl(RES + 12))
+
+
+def regs_main(code):
+    """Each call with every condition code set beforehand and sentinels in D2-D7 / A2-A6; a snapshot after it (SR first)."""
+    k = [0]
+
+    def snap():
+        base = SNAP + k[0] * 64
+        code.w(0x40F9)                                            # MOVE.W SR,abs.L
+        code.lw(base + 48)
+        for i in range(2, 8):
+            code.move("l", F.d(i), F.absl(base + 4 * (i - 2)))
+        for i in range(2, 8):
+            code.move("l", F.a(i), F.absl(base + 24 + 4 * (i - 2)))
+        code.move("l", F.a(0), F.absl(base + 52))
+        code.move("l", F.a(1), F.absl(base + 56))
+        k[0] += 1
+
+    def c(fn, setup=None):
+        if setup:
+            setup()
+        code.move_sr(0x201F)
+        call(code, fn)
+        snap()
+
+    def req(*longs):
+        def f():
+            for i, v in enumerate(longs):
+                code.move("l", F.imm(v), F.absl(PARAM + 4 * i))
+            code.lea(F.absl(PARAM), 0)
+        return f
+
+    wait_idle(code, "toc0")
+    for i in range(2, 8):
+        code.move("l", F.imm(0x11111111 * i), F.d(i))
+    for i in range(2, 7):
+        code.move("l", F.imm(0x0A0A0000 + i * 0x101), F.a(i))
+    c(0x95, lambda: code.move("w", F.imm(5), F.d(1)))
+    c(0x96, lambda: code.move("w", F.imm(0), F.d(1)))
+    c(0x85, lambda: code.move("w", F.imm(0x200), F.d(1)))
+    c(0x80)
+    c(0x10, lambda: (code.move("w", F.imm(0x01FF), F.absl(PARAM)), code.lea(F.absl(PARAM), 0)))
+    wait_idle(code, "toc1")
+    c(0x83, lambda: code.move("w", F.imm(1), F.d(1)))
+    c(0x81)
+    c(0x18, req(20))
+    wait_idle(code, "w18")
+    c(0x20, req(16, 2))
+    code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
+    code.label("st")
+    code.move_sr(0x201F)
+    call(code, 0x8A)
+    code.bcc("cs", "st")
+    snap()
+    code.label("rd")
+    call(code, 0x8B)
+    code.bcc("cs", "rd")
+    snap()
+    c(0x8C, lambda: (code.lea(F.absl(BUF), 0), code.lea(F.absl(HDR), 1)))
+    c(0x8C, lambda: (code.lea(F.absl(BUF + 0x4000), 0), code.lea(F.absl(HDR + 0x40), 1)))   # the same CDCREAD's transfer is over: carry
+    c(0x8D)
+    c(0x21, req(22, 22))
+    wait_idle(code, "w21")
+    c(0x17, req(24))
+    wait_idle(code, "w17")
+    c(0x08)
+    wait_idle(code, "w08")
+    c(0x09)
+    wait_idle(code, "w09")
+    c(0x89)
+    c(0x87)
+    c(0x89)
+    c(0x02)
+    wait_idle(code, "w02")
+    assert k[0] == len(REGS_ORDER)
+    code.move("w", F.imm(0x600D), F.absl(RES + 12))
+
+
+def wram_main(code):
+    wait_idle(code, "toc0")
+    request(code, 0x0020, 16, 1)
+    code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
+    code.label("st")
+    call(code, 0x008A)
+    code.bcc("cs", "st")
+    call(code, 0x008B)
+    code.move("w", F.imm(0x7777), F.absl(GA_SUB + 0x24))         # COMSTAT2: the main CPU may hand over Word RAM now
+    code.lea(F.absl(WRAM_DEST), 0)
+    code.lea(F.absl(HDR), 1)
+    call(code, 0x008C)
+    code.bcc("cs", "fail")
+    code.move("l", F.a(0), F.absl(RES))
+    code.move("l", F.a(1), F.absl(RES + 4))
+    call(code, 0x008D)
+    ok_or_fail(code)
+
+
+def wram_ip():
+    m = F.Asm(0xFF0000)
+    m.move_sr(0x2700)
+    m.label("w7")
+    m.immop("cmp", "w", 0x7777, F.absl(GA_MAIN + 0x24))
+    m.bcc("ne", "w7")
+    m.move("w", F.imm(0x3FFF), F.d(2))
+    m.label("dl")                                                 # the sub reaches the Word RAM part of the copy first
+    m.dbra(2, "dl")
+    m.move("b", F.imm(0x02), F.absl(GA_MAIN + 0x03))              # DMNA: 2M Word RAM to the sub
+    m.label("wait")
+    m.immop("cmp", "w", 0x5A5A, F.absl(GA_MAIN + 0x22))
+    m.bcc("ne", "wait")
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.stop(0x2700)
+    return m.assemble()
+
+
+NEST_SAVE = 0x008400
+
+
+def nest_handler(code):
+    """The guest's level-3 handler: nested _CDBIOS calls (D0-D1/A0-A1 saved around them), counted."""
+    code.label("int3")
+    for i, r in enumerate((F.d(0), F.d(1), F.a(0), F.a(1))):
+        code.move("l", r, F.absl(NEST_SAVE + 4 * i))
+    call(code, 0x0081)
+    call(code, 0x008A)
+    call(code, 0x0080)
+    for i, r in enumerate((F.d(0), F.d(1), F.a(0), F.a(1))):
+        code.move("l", F.absl(NEST_SAVE + 4 * i), r)
+    code.quick("add", "w", 1, F.absl(COUNT3))
+    code.rte()
+
+
 def sp_program(bad_table=False, case="boot", wrap=False):
     table_offset = 0x20
     code = F.Asm(0x6000 + table_offset + 8)
     code.label("init")
     code.move("w", F.imm(0x3333), F.absl(SUB_MARK))
-    if case == "kernel":
+    if case in ("kernel", "nest"):
         code.clr("w", F.absl(COUNT3))
         code.clr("w", F.absl(COUNT2))
         code.move("w", F.imm(0x4EF9), F.absl(0x5F82))               # _LEVEL3 slot: JMP int3 (the documented way to own a level)
@@ -362,6 +648,29 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         code.label("w2")
         code.immop("cmp", "w", 3, F.absl(COUNT2))
         code.bcc("cs", "w2")
+    if case == "nest":
+        code.move("b", F.imm(1), F.absl(GA_SUB + 0x31))             # timer: every 2 x 384 sub cycles
+        code.immop("or", "b", 0x08, F.absl(GA_SUB + 0x33))
+        cdbios_main(code)
+        code.move("b", F.imm(0), F.absl(GA_SUB + 0x31))
+        code.immop("and", "b", 0xF7, F.absl(GA_SUB + 0x33))
+    mains = {"hold_pause": hold_pause_main, "hold_cdcstart": hold_cdcstart_main, "hdr_race": hdr_race_main, "toc": toc_main, "regs": regs_main,
+             "wram": wram_main}
+    if case in mains:
+        mains[case](code)
+    if case == "queue_overflow":
+        wait_idle(code, "toc0")
+        for _ in range(5):
+            request(code, 0x0018, 20)
+    if case == "bad_range":
+        wait_idle(code, "toc0")
+        request(code, 0x0017, 1000)
+    if case == "bad_open":
+        wait_idle(code, "toc0")
+        request(code, 0x0020, READ_FIRST, 0xFFFFFFFF - READ_FIRST)
+    if case == "bad_led":
+        code.move("w", F.imm(8), F.d(1))
+        call(code, 0x0095)
     if case == "cdrom":
         cdrom_main(code)
     if case == "ring":
@@ -390,6 +699,8 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     if case == "kernel":
         code.quick("add", "w", 1, F.absl(COUNT2))
     code.rts()
+    if case == "nest":
+        nest_handler(code)
     if case == "kernel":
         code.label("int3")
         code.quick("add", "w", 1, F.absl(COUNT3))
@@ -421,7 +732,7 @@ def header(lba):
 def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
-    ip = mainlib_ip() if case == "mainlib" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
+    ip = mainlib_ip() if case == "mainlib" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)
@@ -444,7 +755,7 @@ def build(case, out, variant="cooked"):
         expect["first_stop"] = {"cpu": cpu, "class": 1, "entry": entry, "selector": selector}
     if case == "marker":
         expect["marker"] = {"slot": WAITVSYNC}
-    if case in ("cdbios", "kernel"):
+    if case in ("cdbios", "kernel", "nest"):
         lead = SECTORS + 150
         expect["cdbios"] = {"leadout": [F.bcd(lead // 4500), F.bcd((lead // 75) % 60), F.bcd(lead % 75)], "stride": STRIDE, "buf": BUF, "hdr": HDR, "res": RES, "data": b"".join(user_data(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "headers": b"".join(header(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
@@ -464,6 +775,14 @@ def build(case, out, variant="cooked"):
     if case == "cdrom":
         expect["cdrom"] = {"stride": STRIDE, "paused": 0x05, "buf": BUF, "hdr": HDR, "res": RES, "blocks": [20, 21, 22, 23], "cdstat": 0x5E80, "ok": 0x600D, "led": 5,
                            "data": {str(l): users[l].hex() for l in range(SECTORS)}, "headers": {header(l).hex(): l for l in range(SECTORS)}}
+    if case in ("hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "wram", "nest"):
+        expect["cd"] = {"buf": BUF, "hdr": HDR, "res": RES, "ok": 0x600D, "stride": STRIDE, "first": RING_FIRST, "blocks": 10,
+                        "data": {str(l): users[l][:2048].hex() for l in range(SECTORS)}, "header17": header(17).hex(), "trials": HDR_TRIALS + 1,
+                        "toc_track1": (F.bcd(0) << 24) | (F.bcd(2) << 16) | (F.bcd(0) << 8) | F.bcd(1), "snap": SNAP, "order": list(REGS_ORDER),
+                        "wram_dest": WRAM_DEST, "count3": COUNT3, "cdstat": 0x5E80}
+    faults = {"queue_overflow": (0x0018, 4), "bad_range": (0x0017, 1000), "bad_open": (0x0020, 0xFFFFFFFF - READ_FIRST), "bad_led": (0x0095, 8)}
+    if case in faults:
+        expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": faults[case][0], "detail": faults[case][1]}
     if case == "bad_selector":
         expect["fault"] = {"cpu": "sub", "class": 2, "entry": CDBIOS, "selector": 1}
     if case == "bad_request":

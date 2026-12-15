@@ -4203,7 +4203,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
+   "notes": "ROMPAUSEOFF while undelivered blocks are held converts to the drain-then-resume hold (the drive resumes once the ring is empty; no undelivered block is overwritten). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x000a",
@@ -4497,7 +4497,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
+   "notes": "Sectors outside the disc (the TOC lead-out once read, else the MSF range LBA < 449850) are a typed invalid request, checked at the call and again when the queued request starts. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0018",
@@ -4535,7 +4535,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
+   "notes": "Sectors outside the disc (the TOC lead-out once read, else the MSF range LBA < 449850) are a typed invalid request, checked at the call and again when the queued request starts. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0019",
@@ -4663,7 +4663,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case bad_request (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "A count of 0 or a sector range that wraps is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
+   "notes": "A count of 0, or sector + count beyond the disc (never an open-ended read), is a typed invalid request. Sectors outside the disc (the TOC lead-out once read, else the MSF range LBA < 449850) are a typed invalid request, checked at the call and again when the queued request starts. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0021",
@@ -4701,7 +4701,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "Native firmware takes the second long as the last sector (manual/CDBIOS.INC reading); the megadev 'count' reading stays disputed until reference validation. ROMREADE with last < first or last = $FFFFFFFF is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
+   "notes": "Native firmware takes the second long as the last sector (manual/CDBIOS.INC reading); the megadev 'count' reading stays disputed until reference validation. ROMREADE with last < first is a typed invalid request. Sectors outside the disc (the TOC lead-out once read, else the MSF range LBA < 449850) are a typed invalid request, checked at the call and again when the queued request starts. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
   },
   {
    "id": "sel.cdbios_0x0080",
@@ -4845,7 +4845,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "Native firmware returns D0 = 0 for a track outside the TOC (the documented 'last read track' fallback is not reproduced). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
+   "notes": "Native firmware answers only tracks the last completed TOC read covered: carry set and D0 = 0 for a track outside the TOC, beyond DRVINIT's endTNO, or while the TOC is being re-read (the documented 'last read track' fallback is not reproduced). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0084",
@@ -4981,7 +4981,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
+   "notes": "After the kernel's own ring hold paused the drive (typically CDCSTOP then CDCSTART), the drive process resumes it at the next drive tick; a drive the caller paused or stopped stays so (CDCSTAT answers no block). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0088",
@@ -5162,7 +5162,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "The host-data transfer moves at most $200 bytes per native step on a continuation entry; its progress (words left, A0 at the call) is kept on the guest stack. Odd A0/A1 is a typed invalid request; DSR falling returns the carry set with A0 unchanged. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
+   "notes": "The host-data transfer moves at most $200 bytes per native step on a continuation entry; its progress (words left, a ring generation, A0 at the call) is kept on the guest stack. Any change of the prepared block or the data stream between steps (CDCREAD/CDCTRN/CDCACK/CDCSTART/CDCSTOP from an interrupt, a queued read started by a drive tick) ends it with the carry set and A0 unchanged, as does DSR falling; carry clear always means the prepared block's data and header. Odd A0/A1 is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008d",
@@ -5448,7 +5448,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
+   "notes": "Modes 0-7; any other mode is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0096",
