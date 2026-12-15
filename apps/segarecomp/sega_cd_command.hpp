@@ -26,7 +26,7 @@ inline constexpr const char *segarecomp_sega_cd_usage =
     "       source offset; counts only; a file larger than --max-file-bytes is reported oversize, never dropped)\n"
     "  segarecomp sega-cd resolve-source --cue <disc.cue> --cpu main|sub --pc <address> --region <file> --region-base <address>\n"
     "                                    [--delivered <first-lba>:<count>[,...]] [--delivered-overflow 1]\n"
-    "  segarecomp sega-cd build --cue <disc.cue> --bios <image> --output <dir> --runtime-dir <runtime root> --cc <compiler> [--cc-arg <arg>]...\n"
+    "  segarecomp sega-cd build --cue <disc.cue> (--bios <image> | --firmware native) --output <dir> --runtime-dir <runtime root> --cc <compiler> [--cc-arg <arg>]...\n"
     "                           [--viewer 1 --sdl3-include <dir> --sdl3-lib <dir>] [--cache-dir <dir>] [--jobs <n>] [--budget <instructions>] [--until-tick <t>]\n"
     "                           [--pass-timeout <seconds>] [--keep-passes 0|1] [--reconstruction 0|1] [--static-producers 0|1] [--static-boot 0|1] [--main-z80 0|1] [--z80-audio 0|1] [--z80-alternatives 0|1] [--cxx <compiler> [--cxx-arg <arg>]...] [--input-script <file>] [--backup-ram <file>] [--optimize 0|1|2] [--link-arg <arg>]...\n"
     "                           [--aot-policy compatibility|optimized [--aot-model gen2]]   (SEG-097-T003: `optimized` = EXPERIMENTAL frozen gen2 M3+B35 selective proposal; status.json aot_policy)\n"

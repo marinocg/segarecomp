@@ -3397,12 +3397,13 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
+    "implementation": "unsupported",
     "validation": "not_validated"
    },
    "tests": [],
    "evidence": [],
-   "calling": "JSR"
+   "calling": "JSR",
+   "reason": "The native firmware presents no Sega logo (original artwork and sound are forbidden inputs): the entry returns at once so the disc's security block continues. An independently authored startup presentation is SEG-154-T012."
   },
   {
    "id": "main.bios_set_vblank",

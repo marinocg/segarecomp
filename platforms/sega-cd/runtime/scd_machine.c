@@ -13,7 +13,7 @@ static const char *const scd_stop_names[SCD_STOP_CLASS_COUNT] = {
     "cdc_destination_unsupported", "cdd_command_unsupported", "cd_read_audio_track", "cd_read_failed", "internal", "image_unknown",
     "image_bytes_mismatch", "image_partially_overwritten", "ambiguous_image", "image_entry_not_compiled", "stale_image_selection",
     "materialized_image_unverified", "materialization_captured", "main_device_unsupported", "application_handoff",
-    "z80_unsupported"};
+    "z80_unsupported", "firmware_fault"};
 
 const char *scd_stop_class_name(ScdStopClass stop_class) {
   return (unsigned)stop_class < SCD_STOP_CLASS_COUNT ? scd_stop_names[stop_class] : "unknown";
@@ -761,6 +761,11 @@ ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline) {
     if (cpu == SCD_MAIN && m->bios != NULL && scd_main_refresh_gate(m, ready)) {
       m->main_refresh_hold = 1U; /* the reference executes the fetched instruction before an interrupt becomes visible */
       continue;
+    }
+    /* SEG-154 (ADR 0365): a native-firmware program stops, typed, when a processor reaches the firmware's fault halt (before it executes). */
+    if (m->authentic != NULL && m->authentic->native != 0U && (m->cpu[cpu].pc & UINT32_C(0x00FFFFFF)) == m->authentic->fault_halt[cpu]) {
+      scd_fail(m, cpu, SCD_STOP_FIRMWARE_FAULT, m->cpu[cpu].pc, m->authentic->fault_record[cpu]);
+      return SCD_RUN_STOPPED;
     }
     if (m->instruction_budget == 0U) return SCD_RUN_BUDGET;
     m->instruction_budget -= 1U;

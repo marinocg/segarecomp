@@ -269,6 +269,13 @@
      "sha256": "9ecff4474e632cf91b256ab2cb18d775e0cc651c4ee1f9e0f5692035e3233f4f",
      "change": "additive",
      "note": "ADR 0363: sega-cd build accepts --file-first auto; mod disc-build takes --file-first auto|structural|all|off and is File-first by default. Sega CD (experimental): a disc build now keeps disc-overlay.bin instead of a patched disc (record field patched_cue is gone); run its program with the original disc and --disc-overlay, or use mod apply for a data-only patched copy."
+    },
+    {
+     "revision": 3,
+     "tier": "beta",
+     "sha256": "775b6291e985231361f6245568da6c3e4b1e2bf9e82ef13cf6e0b7d6bde1c560",
+     "change": "additive",
+     "note": "sega-cd build: --firmware native|original (SEG-154, ADR 0365). original (with --bios) stays the default and is unchanged; native builds with the project's own Sega CD firmware and needs no --bios (the two cannot be combined)."
     }
    ]
   },

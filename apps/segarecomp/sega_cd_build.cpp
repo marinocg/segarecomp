@@ -10,6 +10,10 @@
 // stdout as `@stage <name> <state>` / `@round <n> <what>` lines and the final `@result`; the outcome is also written to <output>/status.json.
 #include "sdl3_link.hpp"
 #include "sega_cd_command.hpp"
+#include "scd_firmware_identity.h"   // SEG-154 (ADR 0365): the committed native firmware image identity
+namespace {
+#include "scd_firmware_image.inc"     // the image itself (project-owned): written into the build folder for --firmware native
+}
 
 #include <algorithm>
 #include <array>
@@ -57,6 +61,7 @@ constexpr const char *kViewerFoundation[] = {"sv_settings.c", "sv_layout.c", "sv
 
 struct Options {
   fs::path cue, bios, output, runtime_dir, cache_dir, input_script, backup_ram;
+  std::string firmware = "original";   // SEG-154 (ADR 0365 section 3.4): `native` = the project's own firmware image from the runtime tree; never a fallback
   std::string cc, cxx;
   std::vector<std::string> cc_args, cxx_args, link_args;
   bool cxx_args_given = false;
@@ -238,6 +243,9 @@ class Builder {
     const std::string cue_text = read_text(o_.cue, 1U << 20U);
     if (bios_text.empty() || cue_text.empty()) return fail({"setup", "the BIOS or the CUE file cannot be read"});
     bios_sha_ = sha_of(bios_text);
+    native_ = bios_sha_ == SCD_FIRMWARE_IMAGE_SHA256;   // SEG-154: the identity decides, never the option alone
+    if (o_.firmware == "native" && !native_) return fail({"setup", "the native firmware image in the output folder was altered"});
+    log_ << "firmware: " << (native_ ? "native " SCD_FIRMWARE_IMPLEMENTATION_VERSION : "original") << " sha256 " << bios_sha_ << std::endl;
     if (const auto f = key_base()) return fail(*f);
 
     if (!o_.mod_package.empty()) {   // verified and compiled to bytecode first: a refused package never costs a build
@@ -414,7 +422,7 @@ class Builder {
     }
     std::ostringstream out;
     out << "{\"status\":\"ok\",\"program\":\"" << exe.filename().string() << "\",\"viewer_program\":" << (viewer_path.empty() ? "null" : "\"" + viewer_path + "\"")
-        << ",\"program_identity\":\"" << program_identity << "\",\"bios_sha256\":\"" << bios_sha_ << "\",\"rounds\":" << rounds << ",\"extents\":[";
+        << ",\"program_identity\":\"" << program_identity << "\",\"bios_sha256\":" << (native_ ? std::string("null") : "\"" + bios_sha_ + "\"") << ",\"firmware\":" << firmware_json() << ",\"rounds\":" << rounds << ",\"extents\":[";
     for (std::size_t i = 0; i < extents_.size(); ++i) out << (i ? "," : "") << "\"" << extents_[i] << "\"";
     out << "],\"static_extents\":" << static_extents_.size() << ",\"static_discovery\":" << static_json_ << ",\"inventory\":" << inventory_json(report) << ",\"final_stop\":" << final_stop_json(report) << ",\"aot_policy\":" << (aot_policy_json_.empty() ? "null" : aot_policy_json_) << ",\"file_first\":" << (file_first_json_.empty() ? "null" : file_first_json_) << (file_first_unavailable_.empty() ? std::string() : ",\"file_first_unavailable\":\"" + file_first_unavailable_ + "\"") << ",\"frontier\":" << (frontier_.empty() ? "null" : frontier_)
         << ",\"disc_sources\":" << disc_sources_json(admits) << (mod_.ok ? ",\"mod\":" + mod_.status_json : std::string())
@@ -1342,6 +1350,18 @@ class Builder {
 
   Options o_;
   std::string self_, bios_sha_, key_base_, history_, frontier_;
+  bool native_ = false;
+  // SEG-154 (ADR 0365 section 3.3): the discriminated firmware identity of the program this build produced.
+  std::string firmware_json() const {
+    std::ostringstream f;
+    if (native_)
+      f << "{\"kind\":\"native\",\"implementation_version\":\"" << SCD_FIRMWARE_IMPLEMENTATION_VERSION << "\",\"abi_version\":" << SCD_FIRMWARE_ABI_VERSION
+        << ",\"compatibility_profile\":\"" << SCD_FIRMWARE_COMPATIBILITY_PROFILE << "\",\"hardware_model\":\"model1\",\"region\":\"usa\",\"timing\":\"ntsc\",\"size\":"
+        << SCD_FIRMWARE_IMAGE_SIZE << ",\"sha256\":\"" << bios_sha_ << "\"}";
+    else
+      f << "{\"kind\":\"original\",\"sha256\":\"" << bios_sha_ << "\"}";
+    return f.str();
+  }
   std::ofstream log_;
   std::mutex log_mutex_;
   std::atomic<unsigned> counter_{0};
@@ -1381,6 +1401,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     const std::string value = argv[i + 1];
     if (key == "--cue") { o.cue = value; have_cue = true; }
     else if (key == "--bios") { o.bios = value; have_bios = true; }
+    else if (key == "--firmware" && (value == "native" || value == "original")) o.firmware = value;
     else if (key == "--output") { o.output = value; have_output = true; }
     else if (key == "--runtime-dir") { o.runtime_dir = value; have_runtime = true; }
     else if (key == "--cache-dir") o.cache_dir = value;
@@ -1428,6 +1449,18 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
       return 2;
     }
   }
+  // SEG-154 (ADR 0365): `--firmware native` takes the committed firmware image of the runtime tree and refuses a --bios (no mixing, no fallback);
+  // `--firmware original` (the default while native is not promoted) needs the user's BIOS.
+  bool write_native = false;
+  if (o.firmware == "native" && !have_bios && have_output) {
+    // The image is part of this executable; the build reads it from its own output folder like any firmware file (no runtime-tree or user file).
+    o.bios = o.output / "firmware" / "segarecomp-scd-firmware.bin";
+    write_native = true;
+    have_bios = true;
+  } else if (o.firmware == "native") {
+    std::cerr << "--firmware native takes no --bios: the native firmware needs no BIOS file\n";
+    return 2;
+  }
   if (!have_cue || !have_bios || !have_output || !have_runtime || o.cc.empty() || o.budget == 0 || (argc - 3) % 2 != 0 ||
       ((o.aot_model_given || o.aot_all_images) && o.aot_policy != "optimized") || (!o.file_first.empty() && o.aot_policy == "optimized") || (!o.file_first_files.empty() && o.file_first.empty()) ||
       o.mod_package.empty() != o.mod_identity.empty() || (!o.mod_package.empty() && o.variant_identity.empty())) {   // a mod program is always a bound variant
@@ -1441,6 +1474,16 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
   if (const auto conflict = input_conflict(o)) {   // nothing is written, not even status.json
     std::cout << "@result failed stage=setup class=E_OUTPUT_IS_INPUT message=" << *conflict << std::endl;
     return 3;
+  }
+  if (write_native) {   // after the conflict check: nothing is written for a refused layout
+    std::error_code ec;
+    fs::create_directories(o.bios.parent_path(), ec);
+    std::ofstream image(o.bios, std::ios::binary | std::ios::trunc);
+    image.write(reinterpret_cast<const char *>(scd_firmware_image), static_cast<std::streamsize>(sizeof scd_firmware_image));
+    if (!image) {
+      std::cout << "@result failed stage=setup message=the native firmware image cannot be written to the output folder" << std::endl;
+      return 3;
+    }
   }
   segarecomp_cli::set_self_path(self);   // the bounded Luau compile helper of a mod build is found beside this executable
   Builder builder(std::move(o), self);

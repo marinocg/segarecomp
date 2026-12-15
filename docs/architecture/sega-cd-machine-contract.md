@@ -614,3 +614,19 @@ Optional (`--audio-pcm FILE`, `--audio-digest 1`, and by default in the viewer; 
 | consumers | a sink for mixed chunks of up to 1,024 frames; the headless canonical artifact (S16LE stereo, tick 0, silence included) and digest; the viewer's existing presenter | ADR 0251 |
 
 Not modelled: the analog output stage and its filtering, the RF5C164's relative level against CD-DA on hardware, the CDC-to-PCM-RAM DMA, the relative level of the YM2612/PSG against CD-DA and PCM (summed as the Genesis mixer scales them), the FM/PSG trailing the other sources by two output frames (about 45 microseconds, ADR 0259).
+
+## 24. Native firmware profile (SEG-154, ADR 0365)
+
+The BIOS-image profile (section 16) run with the project's own firmware image (`platforms/sega-cd/firmware`, built reproducibly by
+`tools/sega_cd_firmware_build.py`; no proprietary byte). Nothing in sections 1-23 changes: the native firmware drives the same devices through the
+same registers and executes generated-native like any BIOS image.
+
+| item | rule | tag |
+| --- | --- | --- |
+| selection | `segarecomp sega-cd build --firmware native` (no `--bios`; the image comes from the runtime tree); a program is native exactly when its firmware image is the committed one (SHA-256), never because of an option | C |
+| program | carries the image (project-owned, distributable): it runs without `--bios`; `--describe` reports `bios: null` and `firmware.kind = native` with version, profile, size and SHA-256 | C |
+| boot (main) | reset from the image's vectors, SSP `$FFFD00`; clears work RAM `$FF0000-$FFF6FF`; writes the documented `$FFFD00-$FFFDB3` JMP slots; Z80 bus requested and held in reset; VDP default registers; places the sub kernel in PRG RAM through the bank-0 window with the sub held in reset, gives 2M Word RAM to the sub, releases it; waits for the kernel's boot result (COMSTAT0), acknowledges it, waits for Word RAM, copies `$8000` bytes from Word RAM offset `$200` to `$FF0000` and enters `$FF0000` (SR `$2700`) | C (firmware-private protocol); slot addresses V1/V2 per the inventory |
+| boot (sub kernel) | vectors route through the documented `$5F0A-$5FFF` JMP slots; HOCK on; reads track-1 block 0 (CDD play, CDC decode with header match, DMA to Word RAM), requires `SEGADISCSYSTEM` / `SEGABOOTDISC`, validates the SP descriptor (size `$24`..`$7A000`, no overflow, within 256 KiB of disc), reads the remaining blocks of `[$0, max($8200, SP end))`, copies the SP to `$6000`, validates its jump-offset table, returns Word RAM; installs usercalls (`_SETJMPTBL`, offsets relative to the table start), runs `_USERCALL0` with level 2 disabled, enables `IEN2`, then loops `_USERCALL1` (D0.W = `_USERMODE`) and waits for level-2 processing; level 2 runs `_USERCALL2` | C; header and SP-header layouts V2 (inventory) |
+| static boot contract | profile `segarecomp_native_us_model1`, authority `verified_native`: the IP area `[$200, $8200)` at `$FF0000` and the SP descriptor's extent at `$6000` are admitted before the first emission (byte-guarded per instruction as always) | C |
+| firmware faults | an unimplemented service selector, a boot-ROM library entry without an implementation, an unexpected exception or a failed boot writes a 16-byte record (`'FW'`, class, entry, selector, detail) and reaches the firmware's fault halt; the runtime stops with `firmware_fault` before it executes, and the report's `firmware.fault` carries the record. Boot results: `$8001` no disc, `$8002` read timeout (600 drive ticks per block), `$8003` not bootable, `$8004` bad header, `$8005` bad SP | C |
+| not yet | every `_CDBIOS`, `_CDBOOT` and `_BURAM` selector (typed fault), the boot-ROM library except the logo entry (`$364`, which returns without presenting anything), interrupt levels 1 and 3-7 of the sub (return at once), write protection of the kernel, regions other than US Model 1 | - |

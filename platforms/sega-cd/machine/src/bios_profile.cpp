@@ -12,6 +12,7 @@
 #include "segarecomp/sha256.hpp"
 
 #include "emit_shared.hpp"
+#include "scd_firmware_identity.h"
 
 namespace segarecomp::machine::sega_cd {
 namespace {
@@ -743,9 +744,24 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
     for (const auto *image : epoch_images) out << "  {" << image->bytes.size() << "U, \"" << sha256_hex(image->bytes) << "\"},\n";
     out << "};\n";
   }
+  // SEG-154 (ADR 0365): a program compiled from the project's own firmware image (exact identity) is a native-firmware program: it carries the
+  // image (project-owned, distributable) and stops typed at the firmware's fault halts. Any other image is an original firmware, as before.
+  const bool native_firmware = inputs.bios.sha256 == SCD_FIRMWARE_IMAGE_SHA256;
+  if (native_firmware) {
+    out << "static const uint8_t scd_native_firmware_image[" << rom.size() << "] = {";
+    for (std::size_t i = 0; i < rom.size(); ++i) out << (i % 32U == 0U ? "\n  " : "") << static_cast<unsigned>(rom[i]) << "U,";
+    out << "\n};\n";
+  }
   out << "static const ScdAuthentic scd_bios_profile = {\"" << inputs.bios.sha256 << "\", " << rom.size() << "U, "
       << (epoch_images.empty() ? "NULL" : "scd_sub_images") << ", " << epoch_images.size() << "U, UINT32_C(0x"
-      << hex(inputs.application_entry) << ")};\n"
+      << hex(inputs.application_entry) << "), ";
+  if (native_firmware)
+    out << "1U, {UINT32_C(0x" << hex(SCD_FIRMWARE_MAIN_FAULT_HALT) << "), UINT32_C(0x" << hex(SCD_FIRMWARE_SUB_FAULT_HALT) << ")}, {UINT32_C(0x"
+        << hex(SCD_FIRMWARE_MAIN_FAULT_RECORD) << "), UINT32_C(0x" << hex(SCD_FIRMWARE_SUB_FAULT_RECORD) << ")}, scd_native_firmware_image, \""
+        << SCD_FIRMWARE_IMPLEMENTATION_VERSION << "\", \"" << SCD_FIRMWARE_COMPATIBILITY_PROFILE << "\"};\n";
+  else
+    out << "0U, {0U, 0U}, {0U, 0U}, NULL, NULL, NULL};\n";
+  out
       << "static const ScdProgram scd_program = {\n  {{scd_p0_entries, " << result.entries[0] << "U, scd_p0_dispatch, UINT32_C(0x"
       << hex(inputs.bios.reset_pc) << "), 0U, 0U, 0U},\n   {scd_p1_entries, " << result.entries[1] << "U, scd_p1_dispatch, 0U, 0U, 0U, 0U}},\n"
       << "  {scd_disc_files, " << disc.files().size() << "U, scd_disc_tracks, " << disc.tracks().size() << "U, \"" << disc.identity()

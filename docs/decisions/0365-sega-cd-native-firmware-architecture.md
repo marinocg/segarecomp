@@ -127,3 +127,13 @@ qualification are reported separately. CTest `sega_cd_firmware_report_test`.
 
 Because the firmware is a real MC68000 image driving documented registers, the architecture could later yield a ROM for other emulators or hardware. That is
 **not** a goal: the image is validated only inside Segarecomp's machine model and no claim is made about other environments.
+
+## 8. Implementation notes (SEG-154-T002)
+
+- The mechanism needed **no new generic execution path**: the BIOS-image profile, the static boot contract (a `verified_native` profile keyed on the
+  exact committed image) and the existing build fixed point boot a synthetic disc on both processors. The only runtime additions are Sega CD
+  platform-local: the `firmware_fault` stop class (a native program's fault-halt addresses come from the image manifest), the embedded image, and the
+  firmware identity in reports, `--describe` and `status.json`.
+- Main <-> sub boot handshake is firmware-private (COMSTAT0 result, COMCMD0 acknowledgement); both registers are zero when the application starts.
+- Bugs found by the first synthetic run and fixed before review: usercall offsets are relative to the jump-offset table's start (inventory), and the
+  kernel must return Word RAM to main after loading.

@@ -2968,6 +2968,14 @@ endif()
 add_test(NAME sega_cd_firmware_report_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_firmware_report_test.py ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_firmware_report_test APPEND PROPERTY LABELS full fast)
 
+# SEG-154-T002 (ADR 0365): the native Sega CD firmware - reproducible image and BIOS-free synthetic boot of both processors.
+add_test(NAME sega_cd_firmware_image_test COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/sega_cd_firmware_build.py check)
+set_property(TEST sega_cd_firmware_image_test PROPERTY SKIP_RETURN_CODE 77)
+set_property(TEST sega_cd_firmware_image_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_firmware_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_firmware_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_firmware_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_firmware_test APPEND PROPERTY LABELS full fast)
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)

@@ -125,6 +125,8 @@ typedef enum ScdStopClass {
   SCD_STOP_APPLICATION_HANDOFF,        /* the main processor is about to execute its first instruction at the documented IP entry */
   /* SEG-114 (ADR 0258): the main-side Z80 (a program built with Z80 images). `address` carries the typed Genesis diagnostic category. */
   SCD_STOP_Z80_UNSUPPORTED,            /* the Z80 met an image epoch no build pass saw, or another Z80 outcome the machine cannot continue (diagnostics 56-61) */
+  SCD_STOP_FIRMWARE_FAULT,             /* SEG-154 (ADR 0365): the native firmware reached its fault halt (unimplemented entry or selector, invalid request,
+                                          unexpected exception, failed boot); the report's `firmware.fault` carries its record */
   SCD_STOP_CLASS_COUNT
 } ScdStopClass;
 
@@ -311,6 +313,13 @@ typedef struct ScdAuthentic {
   const ScdMaterializedIdentity *sub_images;
   uint32_t sub_image_count;
   uint32_t ip_entry;              /* SEG-064-T004: the documented IP entry (main work RAM; contract section 9); 0 = no handoff boundary */
+  /* SEG-154 (ADR 0365): the native firmware. 0 for a program compiled from an original BIOS (the fields below are then unused). */
+  uint32_t native;
+  uint32_t fault_halt[2];         /* per processor: the firmware's fault-halt instruction; reaching it is the typed stop firmware_fault */
+  uint32_t fault_record[2];       /* per processor: the guest address of the 16-byte fault record */
+  const uint8_t *embedded_image;  /* the project-owned firmware image (distributable), used when no --bios is given */
+  const char *firmware_version;   /* implementation version of the native firmware */
+  const char *firmware_profile;   /* its compatibility profile */
 } ScdAuthentic;
 
 /* SEG-100 (ADR 0221): file-first dynamic images. A dynamic image is an immutable disc file (a track-1 extent) whose instruction bodies were
