@@ -150,7 +150,10 @@ with tempfile.TemporaryDirectory() as t:
           and all(prg[c["buf"] + c["stride"] * i:c["buf"] + c["stride"] * i + 2048] == data[2048 * i:2048 * (i + 1)] for i in range(4)),
           "kernel: the CD-ROM read completes intact while levels 2, 3, 4 and 5 interleave")
     check(be16(prg, k["count3"]) == k["timer"], f"kernel: 5 timer interrupts reached the handler the guest installed in the _LEVEL3 slot ({be16(prg, k['count3'])})")
-    check(be16(prg, k["count2"]) == k["int2"] and be16(prg, k["int2flag"]) == k["int2"], "kernel: each IFL2 ran usercall2 once and counted in _INT2FLAG")
+    vints = (r.get("main_interrupts_taken") or [0] * 8)[6]   # the firmware's V-INT also raises IFL2 (a V-INT latched during boot fires at IP entry)
+    want2 = k["int2"] + vints
+    check(be16(prg, k["count2"]) == want2 and be16(prg, k["int2flag"]) == want2,
+          f"kernel: each IFL2 (3 from the IP, {vints} from the firmware V-INT) ran usercall2 once and counted in _INT2FLAG ({be16(prg, k['count2'])})")
     base = run(program, d)
     for extra in (["--slice-ticks", "123456789011"], ["--slice-seed", "7"]):
         check(run(program, d, *extra) == base, "kernel: identical report under scheduler partition " + " ".join(extra))
@@ -186,6 +189,31 @@ with tempfile.TemporaryDirectory() as t:
     bad = [g["first"] + i for i in range(g["count"]) if prg[g["buf"] + g["stride"] * i:g["buf"] + g["stride"] * i + 2048].hex() != g["data"][str(g["first"] + i)]]
     check(not bad, f"ring: the held drive lost or overwrote no block (wrong: {bad})")
     check(prg[g["res"] + 18] == g["playing"], f"ring: DRVINIT {{$81,$FF}} auto-played track 1 after its settle ({prg[g['res'] + 18]:#x})")
+
+    # SEG-154-T007: the main boot-ROM library (results read back by the IP; hand-derived expectations in the fixture)
+    d, e = build_disc(tmp, "mainlib")
+    o, done, st = build_program(tmp, d, "mainlib")
+    dd = tmp / "dump-mainlib"
+    dd.mkdir()
+    ml = e["mainlib"]
+    script = tmp / "mainlib-input.txt"
+    script.write_text(ml["script"], newline="\n")
+    r = run(o / st.get("program", "program"), d, "--input-script", str(script), "--dump-dir", str(dd))
+    work = (dd / "work_ram.bin").read_bytes() if (dd / "work_ram.bin").exists() else bytes(0x10000)
+    base = ml["result"] & 0xFFFF
+    names = {"0": "LOAD_DEFAULT_VDP_REGS plane width 128", "1": "LOAD_DEFAULT_VDP_REGS cache", "2": "LOAD_VDP_REGS $8C00", "3": "LOAD_VDP_REGS $8F04",
+             "4": "DISP_ENABLE", "5": "DISP_DISABLE", "6": "CLEAR_VRAM $0000", "7": "CLEAR_VRAM $FFFE", "8": "CLEAR_VRAM -> VSRAM", "9": "CLEAR_TABLES plane A",
+             "10": "CLEAR_TABLES plane B", "11": "CLEAR_TABLES window", "12": "CLEAR_TABLES sprite entry", "13": "CLEAR_TABLES leaves other VRAM",
+             "14": "CLEAR_VSRAM", "15": "DETECT_CONTROLLER port 1 = pad $0D", "16": "DETECT_CONTROLLER port 2 = pad $0D", "17": "READ_JOYPAD A held+hit",
+             "18": "READ_JOYPAD A held, hit cleared", "19": "CLEAR_COMM COMCMD0", "20": "CLEAR_COMM cache", "21": "TRIGGER_IFL2 x2 -> 2 usercall2",
+             "22": "VBLANK_WAIT_DEFAULT flags 3", "23": "VBLANK_WAIT flags from D0"}
+    check(r.get("result") == "idle" and work[ml["done"] & 0xFFFF] == 0xA5, f"mainlib: the IP ran every library call and finished ({r.get('result')})")
+    for k, v in sorted(ml["words"].items(), key=lambda x: int(x[0])):
+        got = be16(work, base + 2 * int(k))
+        check(got == v, f"mainlib: {names[k]} ({got:#x}, expected {v:#x})")
+    check(int.from_bytes(work[base + 0x40:base + 0x44], "big") == ml["a1_after"], "mainlib: LOAD_VDP_REGS leaves A1 after the terminator")
+    check(int.from_bytes(work[base + 0x44:base + 0x48], "big") == ml["vint_target"], "mainlib: SET_VBLANK points the _mlevel6 slot at the handler")
+    check(be16(work, base + 48) != 0, "mainlib: the V-INT wait advanced the PRNG")
 
     d, e = build_disc(tmp, "bad_selector")
     o, done, st = build_program(tmp, d, "bad_selector")

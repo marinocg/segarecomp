@@ -37,13 +37,32 @@
         .word   0x4AFC
         .endr
 
+| Implemented library entries (main/library.S, SEG-154-T007).
+        .equ    HAVE_LIB_6, 1
+        .equ    HAVE_LIB_7, 1
+        .equ    HAVE_LIB_8, 1
+        .equ    HAVE_LIB_9, 1
+        .equ    HAVE_LIB_10, 1
+        .equ    HAVE_LIB_11, 1
+        .equ    HAVE_LIB_12, 1
+        .equ    HAVE_LIB_22, 1
+        .equ    HAVE_LIB_23, 1
+        .equ    HAVE_LIB_33, 1
+        .equ    HAVE_LIB_34, 1
+        .equ    HAVE_LIB_48, 1
+        .equ    HAVE_LIB_56, 1
+        .equ    HAVE_LIB_58, 1
 | $280: the boot-ROM library table. Implemented entries branch to their routine; every other entry is a typed fault naming the entry.
         .section .text.entry,"ax"
         .irp    n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72
         .if     (MAIN_ROM_LIBRARY + 4*\n) == MAIN_ROM_SEGA_LOGO
         bra   fw_main_logo
         .else
+        .ifdef  HAVE_LIB_\n
+        bra.w   fw_lib_impl_\n
+        .else
         bra   fw_lib_\n
+        .endif
         .endif
         .endr
         .irp    n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72
@@ -61,7 +80,8 @@ fw_main_reset:
         lea     MAIN_STACK_TOP,sp
         moveq   #0,d0
         moveq   #0,d1
-        jmp     (a0)
+        move.w  #0x2000,sr                                                 | V-INT unmasked: the default handler drives the sub's level 2 (IFL2)
+        jmp     (a0)                                                       | every frame; discs rely on it during startup (ADR 0365 section 10)
 
 | The disc's own security block calls this entry; the native firmware shows no Sega material and returns (an original presentation is SEG-154-T012).
 fw_main_logo:

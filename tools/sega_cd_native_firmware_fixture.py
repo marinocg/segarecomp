@@ -25,6 +25,10 @@ Cases:
               guest slot, 3 level-2 usercalls, _INT2FLAG counting, and the read data intact (levels 2, 3, 4 and 5 interleave).
   ring        (SEG-154-T003/T004 validation) DRVINIT {$81, $FF} (auto-play track 1), CDBSTAT after the documented settle, then ROMREAD {16},
               a stall of many drive ticks without reading (the kernel must hold the drive without losing a block), then 16 blocks.
+  mainlib     (SEG-154-T007) the IP exercises the main boot-ROM library: LOAD_DEFAULT_VDP_REGS, LOAD_VDP_REGS, DISP_ENABLE/DISABLE, CLEAR_VRAM,
+              CLEAR_VSRAM, CLEAR_TABLES (VRAM/VSRAM read back through the VDP), DETECT_CONTROLLER on both ports, READ_JOYPAD twice (with a
+              script holding A on pad 1: hold then hit), CLEAR_COMM, TRIGGER_IFL2 (interrupts masked: the sub's usercall2 count), SET_VBLANK
+              plus VBLANK_WAIT_DEFAULT / VBLANK_WAIT (an IP V-INT handler clears the flags) and the PRNG it advances.
   bad_selector  the SP's main routine calls _CDBIOS with an undocumented selector ($0001): the typed firmware fault (unknown selector).
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -44,7 +48,10 @@ SUB_MARK = 0x008000        # PRG RAM marker (SP)
 GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
 SECTORS = 48
 STRIDE = 2336             # CDCTRN advances A0 by the documented $920 bytes per block
-CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "kernel", "ring", "bad_selector")
+CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "kernel", "ring", "mainlib", "bad_selector")
+LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
+       "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
+       "set_vblank": 0x368}
 RING_FIRST, RING_COUNT = 16, 16
 COUNT3, COUNT2 = 0x008300, 0x008302
 CDBIOS = 0x5F22
@@ -54,6 +61,8 @@ READ_FIRST, READ_COUNT = 16, 4
 
 def ip_program(pad, ifl2=0):
     m = F.Asm(0xFF0000)
+    if ifl2:
+        m.move_sr(0x2700)                                        # only the explicit IFL2s below (the firmware enters with V-INT unmasked)
     m.move("w", F.imm(0x1111), F.absl(RESULT))
     if ifl2:
         m.move("w", F.imm(ifl2 - 1), F.d(2))
@@ -71,6 +80,98 @@ def ip_program(pad, ifl2=0):
     m.stop(0x2700)
     code = m.assemble()
     return code + bytes(pad)
+
+
+def mainlib_ip():
+    """IP: results are words at RESULT + 2*k (k listed in MAINLIB_RESULTS)."""
+    m = F.Asm(0xFF0000)
+    R = lambda k: F.absl(RESULT + 2 * k)
+    lib = lambda name: m.jsr(F.absl(LIB[name]))
+    vram_read = lambda cmd, k: (m.move("l", F.imm(cmd), F.absl(0xC00004)), m.move("w", F.absl(0xC00000), R(k)))
+    vram_write = lambda cmd, v: (m.move("l", F.imm(cmd), F.absl(0xC00004)), m.move("w", F.imm(v), F.absl(0xC00000)))
+    m.move_sr(0x2700)
+    lib("default_vdp")
+    m.move("w", F.absl(0xFFFE2E), R(0))                           # 0: plane width cache (128)
+    m.move("w", F.absl(0xFFFDB4 + 2 * 0x0C), R(1))                # 1: cached reg $0C ($8C81)
+    m.lea(F.absl(0xFF0F00), 1)
+    m.move("l", F.imm(0x8C008F04), F.absl(0xFF0F00))               # LOAD_VDP_REGS list: $8C00, $8F04, 0
+    m.clr("w", F.absl(0xFF0F04))
+    lib("load_vdp")
+    m.move("l", F.a(1), F.absl(RESULT + 0x40))                    # A1 after the terminator ($FF0F06)
+    m.move("w", F.absl(0xFFFDB4 + 2 * 0x0C), R(2))                # 2: $8C00
+    m.move("w", F.absl(0xFFFDB4 + 2 * 0x0F), R(3))                # 3: $8F04
+    lib("disp_on")
+    m.move("w", F.absl(0xFFFDB4 + 2), R(4))                       # 4: reg 1 with bit 6
+    lib("disp_off")
+    m.move("w", F.absl(0xFFFDB4 + 2), R(5))                       # 5: reg 1 without bit 6
+    # VRAM / VSRAM clears (auto-increment 2 set by CLEAR_VRAM; set it for the writes first)
+    m.move("w", F.imm(0x8F02), F.absl(0xC00004))
+    vram_write(0x40000000, 0x1234); vram_write(0x7FFE0003, 0x4321); vram_write(0x40000010, 0x0077)
+    lib("clear_vram")
+    vram_read(0x00000000, 6); vram_read(0x3FFE0003, 7); vram_read(0x00000010, 8)   # 6-8: VRAM $0000, $FFFE, VSRAM 0 -> 0
+    vram_write(0x40000003, 0x5555); vram_write(0x60000003, 0x5555); vram_write(0x60000002, 0x5555); vram_write(0x78000002, 0x5555)
+    vram_write(0x40000001, 0x6666)                                # VRAM $4000: not a table, must survive
+    lib("clear_tables")
+    vram_read(0x00000003, 9); vram_read(0x20000003, 10); vram_read(0x20000002, 11); vram_read(0x38000002, 12); vram_read(0x00000001, 13)
+    vram_write(0x40020010, 0x0099)
+    lib("clear_vsram")
+    vram_read(0x00020010, 14)                                     # 14: VSRAM word 1 -> 0
+    m.lea(F.absl(0xA10003), 6)
+    lib("detect")
+    m.move("w", F.d(7), R(15))                                    # 15: port 1 type
+    m.lea(F.absl(0xA10005), 6)
+    lib("detect")
+    m.move("w", F.d(7), R(16))                                    # 16: port 2 type
+    lib("read_joypad")
+    m.move("w", F.absl(0xFFFE20), R(17))                          # 17: hold1/hit1 after the first read
+    lib("read_joypad")
+    m.move("w", F.absl(0xFFFE20), R(18))                          # 18: after the second read (hit cleared)
+    m.move("w", F.imm(0x1234), F.absl(GA_MAIN + 0x10))
+    m.move("w", F.imm(0x5678), F.absl(0xFFFDE0))
+    lib("clear_comm")
+    m.move("w", F.absl(GA_MAIN + 0x10), R(19))                    # 19: COMCMD0 -> 0
+    m.move("w", F.absl(0xFFFDE0), R(20))                          # 20: its cache -> 0
+    m.label("sub_ready")                                          # the SP's main publishes $4444 once level 2 is enabled
+    m.immop("cmp", "w", 0x4444, F.absl(GA_MAIN + 0x22))
+    m.bcc("ne", "sub_ready")
+    lib("ifl2")
+    m.label("acked")
+    m.btst(0, F.absl(GA_MAIN))
+    m.bcc("ne", "acked")
+    lib("ifl2")
+    m.label("acked2")
+    m.btst(0, F.absl(GA_MAIN))
+    m.bcc("ne", "acked2")
+    m.label("counted")                                            # the SP mirrors its usercall2 count in COMSTAT2
+    m.immop("cmp", "w", 2, F.absl(GA_MAIN + 0x24))
+    m.bcc("cs", "counted")
+    m.move("w", F.absl(GA_MAIN + 0x24), R(21))                    # 21: 2 level-2 usercalls (V-INT masked)
+    m.lea(F.absl(0), 1)
+    m.move("l", F.imm("vint"), F.d(0))
+    m.move("l", F.d(0), F.a(1))
+    lib("set_vblank")
+    m.move("l", F.absl(0xFFFD08), F.absl(RESULT + 0x44))           # the _mlevel6 target = vint
+    m.clr("w", F.absl(0xFFFE2A))
+    lib("vblank_wait_default")
+    m.move("w", F.absl(RESULT + 0x50), R(22))                     # 22: flags value the handler saw (3)
+    m.moveq(5, 0)
+    lib("vblank_wait")
+    m.move("w", F.absl(RESULT + 0x50), R(23))                     # 23: 5
+    m.move("w", F.absl(0xFFFE2A), R(24))                          # 24: PRNG advanced (non-zero)
+    m.move_sr(0x2700)
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.stop(0x2700)
+    m.label("vint")                                               # the IP's V-INT: record and clear the flags
+    m.move("b", F.absl(0xFFFE26), F.absl(RESULT + 0x51))
+    m.clr("b", F.absl(0xFFFE26))
+    m.rte()
+    image = m.assemble()
+    global MAINLIB_VINT
+    MAINLIB_VINT = m.labels["vint"]
+    return image
+
+
+MAINLIB_VINT = None
 
 
 def call(code, fn):
@@ -258,9 +359,18 @@ def sp_program(bad_table=False, case="boot"):
     if case == "bad_selector":
         call(code, 0x0001)
     code.move("w", F.imm(0x4444), F.absl(SUB_MARK + 2))
+    if case == "mainlib":                                        # stay alive with level 2 enabled: usercall2 counts the IP's IFL2s
+        code.move("w", F.imm(0x4444), F.absl(GA_SUB + 0x22))
+        code.label("alive")
+        code.stop(0x2000)
+        code.immop("cmp", "w", 2, F.absl(GA_SUB + 0x24))
+        code.bcc("cs", "alive")
+        code.stop(0x2700)
     code.move("w", F.imm(0x5A5A), F.absl(GA_SUB + 0x22))     # COMSTAT1
     code.stop(0x2700)
     code.label("int2")
+    if case == "mainlib":
+        code.quick("add", "w", 1, F.absl(GA_SUB + 0x24))            # COMSTAT2: usercall2 count
     if case == "kernel":
         code.quick("add", "w", 1, F.absl(COUNT2))
     code.rts()
@@ -295,7 +405,7 @@ def header(lba):
 def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
-    ip = ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
+    ip = mainlib_ip() if case == "mainlib" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case == "bad_sp_table"), case=case)
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)
@@ -317,6 +427,12 @@ def build(case, out, variant="cooked"):
                             "headers": b"".join(header(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "toc_track1": (F.bcd(0) << 24) | (F.bcd(2) << 16) | (F.bcd(0) << 8) | F.bcd(1), "track1_data": 0xFF,
                             "cdstat": 0x5E80, "ok": 0x600D}
+    if case == "mainlib":
+        expect["mainlib"] = {"result": RESULT, "done": DONE, "script": "segarecomp-input-script 1\n1 1 press A\n",
+                             "words": {"0": 128, "1": 0x8C81, "2": 0x8C00, "3": 0x8F04, "4": 0x8164, "5": 0x8124, "6": 0, "7": 0, "8": 0, "9": 0,
+                                       "10": 0, "11": 0, "12": 0, "13": 0x6666, "14": 0, "15": 0x0D, "16": 0x0D, "17": 0x4040, "18": 0x4000,
+                                       "19": 0, "20": 0, "21": 2, "22": 3, "23": 5},
+                             "a1_after": 0xFF0F06, "vint_target": MAINLIB_VINT}
     if case == "ring":
         expect["ring"] = {"buf": BUF, "hdr": HDR, "res": RES, "ok": 0x600D, "first": RING_FIRST, "count": RING_COUNT, "stride": STRIDE,
                           "data": {str(l): users[l][:2048].hex() for l in range(SECTORS)}, "playing": 0x01}

@@ -52,8 +52,17 @@ uint32_t fw_main_boot(void) {
   uint32_t i;
   for (i = 0; i < 0xF700U; i += 4U) FW_REG32(0xFF0000UL + i) = 0;   /* work RAM below the firmware variables */
   init_slots();
-  FW_REG16(0xA11100UL) = 0x0100;                                       /* Z80: bus requested, held in reset */
-  FW_REG16(0xA11200UL) = 0x0000;
+  /* Z80: left out of reset, running an idle program (DI; HALT) with its bus released, as a disc expects: a bus request is granted only to a
+   * Z80 that is out of reset, and startup code requests the bus before it loads its sound driver. */
+  FW_REG16(0xA11100UL) = 0x0100;                                       /* bus request */
+  FW_REG16(0xA11200UL) = 0x0100;                                       /* out of reset */
+  while ((FW_REG16(0xA11100UL) & 0x0100U) != 0U) {
+  }
+  FW_REG8(0xA00000UL) = 0xF3U;                                         /* DI */
+  FW_REG8(0xA00001UL) = 0x76U;                                         /* HALT */
+  FW_REG16(0xA11200UL) = 0x0000;                                       /* reset pulse: start at 0 */
+  FW_REG16(0xA11200UL) = 0x0100;
+  FW_REG16(0xA11100UL) = 0x0000;                                       /* bus released: the Z80 runs and halts */
   for (i = 0; i < sizeof vdp_defaults / sizeof vdp_defaults[0]; ++i) {
     VDP_CTRL = vdp_defaults[i];
     if (((vdp_defaults[i] >> 8) & 0x7FU) <= 18U) FW_REG16(MAIN_VDP_CACHE + 2U * ((vdp_defaults[i] >> 8) & 0x7FU)) = vdp_defaults[i];   /* the library's cache */

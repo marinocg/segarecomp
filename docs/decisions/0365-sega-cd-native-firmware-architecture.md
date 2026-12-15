@@ -147,3 +147,17 @@ Because the firmware is a real MC68000 image driving documented registers, the a
   reference validation (T008) decides.
 - First BIOS-free commercial boot attempts (two locally held US titles, sanitized): both discs boot through the native firmware, the IP and SP are
   placed and run, and both first stop at an unimplemented main boot-ROM library entry (controller detection). That library is T007's scope.
+
+## 10. Main-side choices backed by runtime evidence (SEG-154-T007)
+
+The interface sources leave the machine state at IP entry undocumented. Two choices follow from what discs observably require (the generated
+run stops otherwise) and are firmware decisions, not copied behaviour:
+
+- The IP is entered with the interrupt mask at 0 (`SR = $2000`): the firmware's V-INT raises the sub's level 2 every frame and startup code
+  waits on sub responses without touching SR. A V-INT latched while the boot ran masked is taken at once.
+- The Z80 is left out of reset with its bus released, running a two-byte idle program of the firmware's own (`DI; HALT`): a bus request is
+  granted only to a Z80 out of reset, and startup code requests the bus before loading its sound driver.
+- `$200-$27F` holds ILLEGAL words and the 73-entry library table is pinned at `$280` by the linker (a regression check covers both).
+
+Library routines are written from interface contracts only (registers, work-RAM effects; the research role's contract file), with disputes
+resolved toward the bios.def.h register contract and recorded per entry in the inventory.
