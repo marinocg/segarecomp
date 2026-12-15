@@ -4131,6 +4131,10 @@
     {
      "kind": "synthetic",
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
     }
    ]
   },
@@ -4168,6 +4172,10 @@
     {
      "kind": "synthetic",
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
     }
    ]
   },
@@ -4235,8 +4243,13 @@
     {
      "kind": "synthetic",
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
     }
-   ]
+   ],
+   "notes": "Native firmware: TOC read from the first track to endTNO, busy for 150 drive ticks (2 s) afterwards, then plays startTNO when bit 7 is set (ring fixture checks the playing status); startTNO 0 / >99 or endTNO 0 / >99 (not $FF) is a typed invalid request."
   },
   {
    "id": "sel.cdbios_0x0011",
@@ -4452,6 +4465,10 @@
     {
      "kind": "synthetic",
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
     }
    ]
   },
@@ -4613,7 +4630,8 @@
      "kind": "synthetic",
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
     }
-   ]
+   ],
+   "notes": "A count of 0 or a sector range that wraps is a typed invalid request."
   },
   {
    "id": "sel.cdbios_0x0021",
@@ -4726,7 +4744,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "Native firmware fills bios_status, led, cdd_status status/report/abs time/first/last/lead-out, volume and header; other cdd_status bytes are 0."
+   "notes": "Native firmware fills bios_status, led, cdd_status status/report/abs time/first/last/lead-out, volume and header; other cdd_status bytes are 0. First/last track numbers are stored in binary (the layout does not state BCD; reference validation decides)."
   },
   {
    "id": "sel.cdbios_0x0082",
@@ -5069,7 +5087,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "Native firmware prepares the 2,048 user-data bytes (Mode 1) and returns the header in D0."
+   "notes": "Native firmware prepares the $920 (2,336) bytes after the header (the CDCTRN transfer length) for every destination and returns the header in D0."
   },
   {
    "id": "sel.cdbios_0x008c",

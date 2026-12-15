@@ -199,9 +199,12 @@ def ring_main(code):
     code.move("w", F.imm(0x81FF), F.absl(PARAM))                 # DRVINIT {$81: auto-play track 1, $FF}
     code.lea(F.absl(PARAM), 0)
     call(code, 0x0010)
-    wait_idle(code, "init")
+    wait_idle(code, "drvinit")
+    code.label("seeking")                                         # auto-play: the drive seeks, then plays
     call(code, 0x0081)
-    code.move("b", ("ind", 0), F.absl(RES + 18))                  # drive status byte after the settle (auto-play: playing)
+    code.move("b", ("ind", 0), F.absl(RES + 18))
+    code.immop("cmp", "b", 0x08, F.absl(RES + 18))
+    code.bcc("eq", "seeking")                  # drive status byte after the settle (auto-play: playing)
     code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
     code.lea(F.absl(BUF), 2)
     code.lea(F.absl(HDR), 3)
