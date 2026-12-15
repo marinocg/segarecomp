@@ -47,7 +47,7 @@ Cases:
               returns with only the carry (set only for the second CDCTRN of one CDCREAD), A0 / A1 as documented.
   queue_overflow  five ROMSEEK requests back to back: the fifth overflows the 4-entry request queue - the typed invalid request.
   wram        CDCTRN whose destination crosses from PRG RAM into 2M Word RAM the main CPU has not yet given to the sub: the copy waits and
-              completes intact (A0 advanced by $920).
+              completes intact (A0 advanced by $800).
   nest        the cdbios sequence while a guest level-3 timer handler calls _CDBIOS (CDBSTAT, CDCSTAT, CDBCHK) at a high rate.
   bad_range   ROMREAD {1000} on a 48-sector disc (after the TOC read): the typed invalid request (detail 1000), never a silent forever-wait.
   bad_open    ROMREADN {16, $FFFFFFEF} (sector + count = $FFFFFFFF): the typed invalid request (detail = the count), never an open-ended read.
@@ -70,7 +70,7 @@ DONE = RESULT + 0xFE
 SUB_MARK = 0x008000        # PRG RAM marker (SP)
 GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
 SECTORS = 48
-STRIDE = 2336             # CDCTRN advances A0 by the documented $920 bytes per block
+STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
          "bad_open", "bad_led", "skip")

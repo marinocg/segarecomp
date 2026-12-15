@@ -5124,7 +5124,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "CDCREAD takes the oldest block out of the buffer (the manual's load sample retries CDCREAD without CDCACK after a header mismatch); CDCACK ends its transfer. Native firmware prepares the $920 (2,336) bytes after the header (the CDCTRN transfer length) for every destination and returns the header in D0. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
+   "notes": "CDCREAD takes the oldest block out of the buffer (the manual's load sample retries CDCREAD without CDCACK after a header mismatch); CDCACK ends its transfer. Native firmware prepares the 2048 user bytes after the header (the CDCTRN transfer length) for every destination and returns the header in D0. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008c",
@@ -5134,7 +5134,7 @@
    "cpu": "sub",
    "description": "Sub-CPU reads one sector from CDC.",
    "inputs": "A0.L dest (2336 bytes), A1.L header dest (4 bytes); dest must be SUB-CPU read",
-   "outputs": "A0+=2336, A1+=4",
+   "outputs": "A0+=$800 (Mode 1 user data; the 2336-byte buffer size is the documented requirement), A1+=4",
    "carry": "CC=ok, CS=fail",
    "clobbers": "d0/d1/a0/a1",
    "memory": "buffers",
@@ -5162,7 +5162,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "The host-data transfer moves at most $200 bytes per native step on a continuation entry; its progress (words left, a ring generation, A0 at the call) is kept on the guest stack. Any change of the prepared block or the data stream between steps (CDCREAD/CDCTRN/CDCACK/CDCSTART/CDCSTOP from an interrupt, a queued read started by a drive tick) ends it with the carry set and A0 unchanged, as does DSR falling; carry clear always means the prepared block's data and header. Odd A0/A1 is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
+   "notes": "Native firmware moves a Mode 1 block's 2048 user bytes and advances A0 by as much: the manual's load sample keeps the returned A0 as the next load pointer (contiguous file loading). The host-data transfer moves at most $200 bytes per native step on a continuation entry; its progress (words left, a ring generation, A0 at the call) is kept on the guest stack. Any change of the prepared block or the data stream between steps (CDCREAD/CDCTRN/CDCACK/CDCSTART/CDCSTOP from an interrupt, a queued read started by a drive tick) ends it with the carry set and A0 unchanged, as does DSR falling; carry clear always means the prepared block's data and header. Odd A0/A1 is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008d",

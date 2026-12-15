@@ -549,7 +549,9 @@ static int scd_native_setjmptbl(ScdNativeCtx *x) {
  * immediate CDB / CDC calls, the result in the carry) and the machine contract (CDD section 8, CDC section 7). The devices are reached only
  * through their registers (rd/wr): ScdNativeCd is bookkeeping of what was asked, never a model of the drive. */
 
-#define SCD_NATIVE_CD_TRANSFER 2336U       /* bytes CDCREAD prepares and CDCTRN moves after the 4-byte header ($920; A0 advances by as much) */
+#define SCD_NATIVE_CD_TRANSFER 2048U       /* bytes CDCREAD prepares and CDCTRN moves after the 4-byte header: a Mode 1 block's user data ($800; A0
+                                            * advances by as much). The manual's 2336-byte figure is the buffer the caller must provide; its load
+                                            * sample keeps the returned A0 as the next load pointer, so a file loads contiguously. */
 #define SCD_NATIVE_CD_HOLD_AT 3U           /* blocks held before the drive pauses: with the 2-block pre-seek and the block in flight at most six
                                               blocks reach the CDC's 16 KiB buffer between two drains, so no undelivered block is overwritten */
 #define SCD_NATIVE_CD_DRVINIT_SETTLE 150U  /* drive ticks (2 s) DRVINIT stays busy after its TOC read */

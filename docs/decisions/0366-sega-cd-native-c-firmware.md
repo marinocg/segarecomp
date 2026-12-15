@@ -146,7 +146,7 @@ Ported from the project-authored CD layer of ADR 0365 section 9 (superseded firm
   load sample calls CDCREAD again after a header mismatch without a CDCACK, so a game skipping unwanted blocks must receive the next block, never the
   same one forever (a locally held commercial title loops exactly this way; slice 2 originally consumed on CDCACK and stalled it).
 - **`_CDBIOS`** runs as one step and returns with the result in the carry (other condition codes clear), D0-D1/A0-A1 per call and every other register
-  untouched; queued requests are taken by the next level-4 step. CDCTRN moves its `$920` bytes on a continuation entry at most `$200` bytes per step;
+  untouched; queued requests are taken by the next level-4 step. CDCTRN moves its `$800` bytes (a Mode 1 block's user data; the manual's 2336 bytes is the buffer the caller provides, and its load sample keeps the returned A0 as the next load pointer) on a continuation entry at most `$200` bytes per step;
   its progress (words left, a ring generation, A0 at the call) is a 10-byte frame on the guest stack, not firmware state. The CDC data stream is one
   per machine, so the guarantee is consistency, not re-entrancy: every change of the prepared block or of the stream between two copy steps (CDCREAD,
   CDCTRN, CDCACK, CDCSTART or CDCSTOP from an interrupt handler; a queued read started by a drive tick, which clears the ring) bumps the generation,
