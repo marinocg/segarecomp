@@ -7,7 +7,12 @@ SECTIONS
 {
   .vectors 0x000000 : { KEEP(*(.vectors)) }
   .header 0x000100 : { KEEP(*(.header)) }
-  .text 0x000200 : { KEEP(*(.text.entry)) *(.text .text.*) *(.rodata .rodata.*) . = ALIGN(2); }
+  /* $200-$27F: nothing is documented there; ILLEGAL words, so a stray call is the illegal-instruction fault, never code. */
+  .lowgap 0x000200 : { KEEP(*(.lowgap)) }
+  ASSERT(SIZEOF(.lowgap) == 0x80, "the $200-$27F guard must be 0x80 bytes")
+  /* The boot-ROM library table must start exactly at $280 (MAIN_ROM_LIBRARY); fw_main_library is its first entry. */
+  .text 0x000280 : { fw_main_library = .; KEEP(*(.text.entry)) *(.text .text.*) *(.rodata .rodata.*) . = ALIGN(2); }
+  ASSERT(fw_main_library == 0x280, "boot-ROM library table is not at $280")
   .payload : { fw_sub_payload = .; KEEP(*(.payload)) fw_sub_payload_end = .; . = ALIGN(2); }
   fw_main_image_end = .;
   ASSERT(fw_main_image_end <= 0x20000, "main firmware image exceeds 128 KiB")

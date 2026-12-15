@@ -73,6 +73,9 @@ with tempfile.TemporaryDirectory() as t:
     describe = json.loads(subprocess.run([str(program), "--describe"], capture_output=True, text=True, timeout=60).stdout)
     written = out / "firmware" / "segarecomp-scd-firmware.bin"
     check(written.exists() and written.read_bytes() == FIRMWARE.read_bytes(), "the build wrote the embedded firmware image (equal to the committed one)")
+    img = FIRMWARE.read_bytes()
+    lib_ok = all(img[a] == 0x60 and img[a + 1] == 0x00 for a in range(0x280, 0x3A4, 4))
+    check(lib_ok and img[0x200:0x280] == b"\x4a\xfc" * 0x40, "image: the 73 boot-ROM library entries are BRA.W at $280-$3A0, $200-$27F are ILLEGAL words")
     check(describe.get("bios") is None and describe.get("firmware", {}).get("kind") == "native", "--describe names the native firmware and no BIOS")
     dump = tmp / "dump"
     dump.mkdir()
