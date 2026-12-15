@@ -3484,13 +3484,20 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "unsupported",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py: every ip_program case calls $364 before writing its first result (tests/sega_cd_native_firmware_test.py boot/kernel)"
+    }
+   ],
    "calling": "JSR",
-   "reason": "The native firmware presents no Sega logo (original artwork and sound are forbidden inputs): a call is a typed firmware fault (class 1), never a silent return. An independently authored startup presentation is SEG-154-T012."
+   "reason": "The native firmware presents no Sega logo (original artwork and sound are forbidden inputs): the native entry is an empty presentation (no frames, registers untouched) that returns, because every disc's security block calls it during boot. An independently authored startup presentation is SEG-154-T012."
   },
   {
    "id": "main.bios_set_vblank",

@@ -389,6 +389,9 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
   if (service >= SCD_NSVC_M_SLOT_FAULT0 && service < SCD_NSVC_M_FIXED_END)
     return unexpected(x, SCD_NATIVE_MAIN_SLOT_PAGE + 6U * (service - SCD_NSVC_M_SLOT_FAULT0));
   if (service >= SCD_NSVC_M_LIB0 && service < SCD_NSVC_M_LIB_END) {
+    /* The startup presentation entry: every disc's security block calls it during boot. The native firmware's presentation shows no Sega
+     * material and takes no frames (ADR 0366 2.7); it returns with the registers untouched. A project-authored presentation is SEG-154-T012. */
+    if (x->pc == SCD_NATIVE_MAIN_SEGA_LOGO) return rts(x);
     return fault(x, SCD_NATIVE_FAULT_UNIMPLEMENTED, x->pc, 0U, 0U);
   }
   return scd_fail(x->m, x->cpu, SCD_STOP_INTERNAL, x->pc, service);

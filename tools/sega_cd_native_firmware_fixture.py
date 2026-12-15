@@ -68,7 +68,8 @@ def ip_program(pad, ifl2=0):
     m = F.Asm(0xFF0000)
     if ifl2:
         m.move_sr(0x2700)                                        # only the explicit IFL2s below (the firmware enters with V-INT unmasked)
-    m.move("w", F.imm(0x1111), F.absl(RESULT))
+    m.jsr(F.absl(0x000364))                                     # the startup presentation entry every disc's security block calls: returns
+    m.move("w", F.imm(0x1111), F.absl(RESULT))                  # (reached only after it returned)
     if ifl2:
         m.move("w", F.imm(ifl2 - 1), F.d(2))
         m.label("pulse")

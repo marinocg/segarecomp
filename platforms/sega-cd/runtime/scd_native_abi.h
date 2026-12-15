@@ -29,7 +29,7 @@
 #define SCD_NATIVE_MAIN_STACK_TOP 0xFFFD00U
 #define SCD_NATIVE_MAIN_LIBRARY 0x000280U        /* boot-ROM library: 73 entries of 4 bytes, $280-$3A3 */
 #define SCD_NATIVE_MAIN_LIBRARY_COUNT 73U
-#define SCD_NATIVE_MAIN_SEGA_LOGO 0x000364U      /* library entry the disc's own security block calls: unsupported, a typed stop (no Sega material) */
+#define SCD_NATIVE_MAIN_SEGA_LOGO 0x000364U      /* startup presentation entry the disc's own security block calls: native, shows no Sega material, returns (ADR 0366 2.7) */
 #define SCD_NATIVE_MAIN_FIXED 0x000400U          /* the main firmware's own entries */
 #define SCD_NATIVE_MAIN_SLOT_PAGE 0xFFFD00U      /* documented main JMP-slot page: 30 slots of 6 bytes, $FFFD00-$FFFDB3 */
 #define SCD_NATIVE_MAIN_SLOT_COUNT 30U

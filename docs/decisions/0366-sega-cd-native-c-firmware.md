@@ -116,8 +116,13 @@ Slice 2 implements the sub kernel's CD layer (section 2.8): the `_CDBIOS` dispat
 `$10`, `$17`, `$18`, `$20`, `$21`, `$80`, `$81`, `$83`, `$85`, `$87`, `$89`, `$8A`-`$8D`, `$95`, `$96`), the level-4 drive process and the level-5 CDC
 process; the sub reset enables IEN4 (with HOCK and a queued initial TOC read) before `_USERCALL0`, and a read enables IEN5 while it decodes. Every other
 documented `_CDBIOS` selector (CD-DA play/seek/scan, the fader change, subcode, the test entries) and every `_CDBOOT`/`_BURAM` selector stays a class 1
-fault (class 2 when undocumented); every boot-ROM library entry, the logo entry `$364` included (no Sega material is ever shown, so it is
-`unsupported` and stops typed rather than returning as if it had run), is a class 1 fault until slice 3.
+fault (class 2 when undocumented); every boot-ROM library entry except the startup presentation entry `$364` is a class 1 fault until slice 3.
+
+Startup presentation (`$364`). Every disc's security block calls this entry during boot (both locally held commercial titles reach it first), so it
+is a required service. The native firmware implements it as an empty presentation: no Sega artwork, sound or text, no frames, registers untouched,
+then a return. This is deliberate, documented behaviour (inventory: `implemented`, `synthetic`), not a stub standing in for unimplemented work; a
+project-authored presentation is SEG-154-T012. The slice-1 review briefly made it a typed stop; the commercial runs showed that blocks every disc at
+boot, so it was restored as this native service.
 
 ### 2.8 The sub kernel's CD layer (slice 2)
 
