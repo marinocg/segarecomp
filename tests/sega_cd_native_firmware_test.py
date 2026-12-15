@@ -286,6 +286,12 @@ with tempfile.TemporaryDirectory() as t:
     bad = [c["first"] + i for i in range(c["blocks"]) if prg[c["buf"] + c["stride"] * i:c["buf"] + c["stride"] * i + 2048].hex() != c["data"][str(c["first"] + i)]]
     check(not bad, f"hold_pause: ROMPAUSEOFF after a ring hold overwrote no undelivered block (wrong: {bad})")
 
+    d, e, program, r, prg, dd = cd_case("skip")
+    c = e["cd"]
+    finished("skip", r, prg, c)
+    got = (prg[c["res"]:c["res"] + 4].hex(), prg[c["res"] + 4:c["res"] + 8].hex())
+    check(got == (c["header16"], c["header17"]), f"skip: a CDCREAD without CDCACK is followed by the next block, not the same one ({got})")
+
     d, e, program, r, prg, dd = cd_case("hold_cdcstart")
     finished("hold_cdcstart", r, prg, e["cd"])
 

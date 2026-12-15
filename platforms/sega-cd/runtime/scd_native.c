@@ -999,7 +999,9 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     return cdbios_return(x, 0U);
   case 0x008AU: /* CDCSTAT: carry clear when a block is ready */
     return cdbios_return(x, cd->ring_count != 0U ? 0U : 1U);
-  case 0x008BU: { /* CDCREAD: prepare the oldest block for the selected destination; D0 = its header */
+  case 0x008BU: { /* CDCREAD: take the oldest block out of the buffer and prepare it for the selected destination; D0 = its header. The manual's
+                   * own load sample retries CDCREAD after a header mismatch without CDCACK, so CDCREAD (not CDCACK) consumes the block; an
+                   * un-acknowledged block is simply replaced by the next CDCREAD. */
     uint32_t pt;
     if (cd->ring_count == 0U) return cdbios_return(x, 1U);
     pt = cd->ring_pt[cd->ring_head];
@@ -1009,7 +1011,10 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
       return 1;
     cd->reading = 1U;
     cd->ring_gen += 1U; /* the data stream now carries this block */
-    c->d[0] = cd->ring_header[cd->ring_head];
+    cd->cur_header = cd->ring_header[cd->ring_head];
+    cd->ring_head = (cd->ring_head + 1U) % SCD_NATIVE_CD_RING;
+    cd->ring_count -= 1U;
+    c->d[0] = cd->cur_header;
     return cdbios_return(x, 0U);
   }
   case 0x008CU: /* CDCTRN: the sub reads the prepared block (A0 data, A1 header); the copy continues on a continuation entry */
@@ -1026,12 +1031,8 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     c->a[7] -= 2U;
     c->pc = scd_native_entry_of(SCD_NSVC_S_CDCTRN_COPY);
     return done(x);
-  case 0x008DU: /* CDCACK: the block is done */
+  case 0x008DU: /* CDCACK: the transfer of the block CDCREAD took is finished */
     cd->ring_gen += 1U;
-    if (cd->ring_count != 0U) {
-      cd->ring_head = (cd->ring_head + 1U) % SCD_NATIVE_CD_RING;
-      cd->ring_count -= 1U;
-    }
     cd->reading = 0U;
     return cdbios_return(x, 0U);
   case 0x0095U: /* LEDSET: D1.W mode (the Gate Array's LED byte; recorded in _CDSTAT+2) */
@@ -1079,7 +1080,7 @@ static int scd_native_cdctrn_copy(ScdNativeCtx *x) {
     return done(x);
   }
   {
-    const uint32_t h = cd->ring_header[cd->ring_head];
+    const uint32_t h = cd->cur_header;
     if (wr(x, c->a[1], 2U, h >> 16) != 0 || wr(x, c->a[1] + 2U, 2U, h & 0xFFFFU) != 0) return 1;
   }
   c->a[0] = start + SCD_NATIVE_CD_TRANSFER;

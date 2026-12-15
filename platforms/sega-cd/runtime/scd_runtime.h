@@ -627,6 +627,7 @@ typedef struct ScdNativeCd {
   uint8_t track_data[SCD_NATIVE_CD_MAX_TRACKS + 1U];
   uint32_t rom_active, rom_any, rom_held, reading, rom_next, rom_end;                     /* data read (rom_held: 1 ROMPAUSEON, 2 ring hold) */
   uint32_t ring_head, ring_count, ring_pt[SCD_NATIVE_CD_RING], ring_header[SCD_NATIVE_CD_RING], last_header;
+  uint32_t cur_header;                                                                    /* header of the block CDCREAD took for transfer */
   uint32_t ring_gen;                                                                      /* bumped by every change of the prepared block / data stream */
   uint32_t hold_paused;                                                                   /* the drive's last command was the kernel's ring-hold pause */
   uint32_t volume, master_volume, cdc_mode, autoplay, autoplay_track, settle;

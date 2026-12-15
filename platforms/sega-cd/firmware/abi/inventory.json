@@ -5124,7 +5124,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "Native firmware prepares the $920 (2,336) bytes after the header (the CDCTRN transfer length) for every destination and returns the header in D0. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
+   "notes": "CDCREAD takes the oldest block out of the buffer (the manual's load sample retries CDCREAD without CDCACK after a header mismatch); CDCACK ends its transfer. Native firmware prepares the $920 (2,336) bytes after the header (the CDCTRN transfer length) for every destination and returns the header in D0. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x008c",

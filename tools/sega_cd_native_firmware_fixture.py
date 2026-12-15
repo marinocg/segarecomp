@@ -34,6 +34,8 @@ Cases:
               without reading (the kernel must hold the drive without losing a block), then 16 blocks.
   hold_pause  ROMREAD {16}, a stall until the kernel holds the ring (drive paused, three blocks undelivered), ROMPAUSEON, ROMPAUSEOFF, a second
               stall, then 10 blocks: ROMPAUSEOFF must not resume over the undelivered blocks (blocks 16-25 intact, in order).
+  skip        ROMREADN {16, 4}; CDCREAD, then CDCREAD again with no CDCACK in between (the manual's load sample does this after a header
+              mismatch): the second must return block 17's header, never block 16 again (CDCREAD consumes the block, CDCACK only ends it).
   hold_cdcstart ROMREAD {16}, a stall until the kernel's ring hold pauses the drive, CDCSTOP, CDCSTART: a block must arrive (the kernel's own
               hold is resumed), never a silent forever-wait.
   hdr_race    40 trials: ROMREADN {16, 2}, block 16 taken, block 17 prepared (CDCREAD), a ROMREAD {30} queued just after a drive tick, then a
@@ -71,7 +73,7 @@ SECTORS = 48
 STRIDE = 2336             # CDCTRN advances A0 by the documented $920 bytes per block
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
-         "bad_open", "bad_led")
+         "bad_open", "bad_led", "skip")
 WAITVSYNC = 0x5F10
 LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
        "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
@@ -405,6 +407,22 @@ def hold_pause_main(code):
     ok_or_fail(code)
 
 
+def skip_main(code):
+    wait_idle(code, "toc0")
+    code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
+    request(code, 0x0020, 16, 4)                                  # ROMREADN {16, 4}
+    for k in range(2):
+        code.label(f"st{k}")
+        call(code, 0x008A)                                        # CDCSTAT
+        code.bcc("cs", f"st{k}")
+        call(code, 0x008B)                                        # CDCREAD (no CDCACK after the first)
+        code.bcc("cs", "fail")
+        code.move("l", F.d(0), F.absl(RES + 4 * k))
+    call(code, 0x008D)                                            # CDCACK
+    call(code, 0x0089)
+    ok_or_fail(code)
+
+
 def hold_cdcstart_main(code):
     wait_idle(code, "toc0")
     code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
@@ -655,7 +673,7 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         code.move("b", F.imm(0), F.absl(GA_SUB + 0x31))
         code.immop("and", "b", 0xF7, F.absl(GA_SUB + 0x33))
     mains = {"hold_pause": hold_pause_main, "hold_cdcstart": hold_cdcstart_main, "hdr_race": hdr_race_main, "toc": toc_main, "regs": regs_main,
-             "wram": wram_main}
+             "wram": wram_main, "skip": skip_main}
     if case in mains:
         mains[case](code)
     if case == "queue_overflow":
@@ -775,9 +793,9 @@ def build(case, out, variant="cooked"):
     if case == "cdrom":
         expect["cdrom"] = {"stride": STRIDE, "paused": 0x05, "buf": BUF, "hdr": HDR, "res": RES, "blocks": [20, 21, 22, 23], "cdstat": 0x5E80, "ok": 0x600D, "led": 5,
                            "data": {str(l): users[l].hex() for l in range(SECTORS)}, "headers": {header(l).hex(): l for l in range(SECTORS)}}
-    if case in ("hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "wram", "nest"):
+    if case in ("hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "wram", "nest", "skip"):
         expect["cd"] = {"buf": BUF, "hdr": HDR, "res": RES, "ok": 0x600D, "stride": STRIDE, "first": RING_FIRST, "blocks": 10,
-                        "data": {str(l): users[l][:2048].hex() for l in range(SECTORS)}, "header17": header(17).hex(), "trials": HDR_TRIALS + 1,
+                        "data": {str(l): users[l][:2048].hex() for l in range(SECTORS)}, "header16": header(16).hex(), "header17": header(17).hex(), "trials": HDR_TRIALS + 1,
                         "toc_track1": (F.bcd(0) << 24) | (F.bcd(2) << 16) | (F.bcd(0) << 8) | F.bcd(1), "snap": SNAP, "order": list(REGS_ORDER),
                         "wram_dest": WRAM_DEST, "count3": COUNT3, "cdstat": 0x5E80}
     faults = {"queue_overflow": (0x0018, 4), "bad_range": (0x0017, 1000), "bad_open": (0x0020, 0xFFFFFFFF - READ_FIRST), "bad_led": (0x0095, 8)}

@@ -142,6 +142,9 @@ Ported from the project-authored CD layer of ADR 0365 section 9 (superseded firm
   ring only when it is the next expected one (any data block after CDCSTART); at 3 undelivered blocks the drive pauses and CTRL0 = 0 so no
   undelivered block is overwritten in the CDC buffer. Such a hold is the kernel's, not the caller's: CDCSTART after it (typically after CDCSTOP)
   resumes the drive at the next level-4 step; a drive the caller paused (ROMPAUSEON) or stopped stays so and CDCSTAT keeps answering "no block".
+- CDCREAD consumes: it takes the oldest decoded block out of the buffer and prepares it; CDCACK only ends that block's transfer. The BIOS manual's own
+  load sample calls CDCREAD again after a header mismatch without a CDCACK, so a game skipping unwanted blocks must receive the next block, never the
+  same one forever (a locally held commercial title loops exactly this way; slice 2 originally consumed on CDCACK and stalled it).
 - **`_CDBIOS`** runs as one step and returns with the result in the carry (other condition codes clear), D0-D1/A0-A1 per call and every other register
   untouched; queued requests are taken by the next level-4 step. CDCTRN moves its `$920` bytes on a continuation entry at most `$200` bytes per step;
   its progress (words left, a ring generation, A0 at the call) is a 10-byte frame on the guest stack, not firmware state. The CDC data stream is one
