@@ -7,8 +7,11 @@
 #define FW_CD_QUEUE 4U            /* queued DRIVE / CD-ROM requests (bounded; overflow is a typed fault, never a silent drop) */
 #define FW_CD_RING 6U             /* decoded blocks held for the caller (the CDC's 16 KiB buffer holds six 2,352-byte blocks) */
 #define FW_CD_MAX_TRACKS 99U
-#define FW_CD_TRANSFER 2048U      /* bytes CDCREAD prepares and CDCTRN moves: the Mode-1 user data (the documented $920 advance is unresolved: inventory) */
-#define FW_CD_TRANSFER_ADVANCE 2048U
+#define FW_CD_TRANSFER 2336U      /* bytes CDCREAD prepares and CDCTRN moves after the 4-byte header ($920, inventory: agreed) */
+#define FW_CD_TRANSFER_ADVANCE 2336U
+#define FW_CD_HOLD_AT 3U          /* blocks held before the drive pauses: with the 2-block pre-seek and the block in flight, at most 6 blocks are
+                                     written to the CDC's 16 KiB buffer between two drains, so no undelivered block is ever overwritten */
+#define FW_CD_DRVINIT_SETTLE 150U /* drive ticks (2 s) DRVINIT stays busy after its TOC read (documented pause) */
 #define FW_CD_INTERNAL_TOC 0xFFFFU
 
 typedef struct {
@@ -44,6 +47,8 @@ typedef struct {
   /* audio level */
   uint16_t volume, master_volume;
   uint16_t cdc_mode, pad4;
+  uint8_t toc_end, autoplay, autoplay_track, pad5;
+  uint16_t settle;
 } FwCd;
 
 extern FwCd fw_cd;

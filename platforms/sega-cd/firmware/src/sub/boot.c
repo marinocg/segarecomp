@@ -39,14 +39,27 @@ uint32_t fw_clock_units(FwClock *c) {
   return c->total;
 }
 
+/* The CDC register address (CDCRS0) is shared, auto-incrementing state: an address/data pair must not be split by the level-5 CDC process
+ * (which leaves the address elsewhere), so every pair runs with levels up to 5 masked. Inside level 5 the mask is already 5. */
+#define FW_MASK5(saved) __asm__ volatile("move.w %%sr,%0\n\tori.w #0x0500,%%sr" : "=d"(saved) : : "memory", "cc")
+#define FW_RESTORE(saved) __asm__ volatile("move.w %0,%%sr" : : "d"(saved) : "memory", "cc")
+
 uint8_t fw_cdc_read(uint8_t reg) {
+  uint16_t sr;
+  uint8_t v;
+  FW_MASK5(sr);
   GA_S_CDCRS0 = reg;
-  return GA_S_CDCRS1;
+  v = GA_S_CDCRS1;
+  FW_RESTORE(sr);
+  return v;
 }
 
 void fw_cdc_write(uint8_t reg, uint8_t value) {
+  uint16_t sr;
+  FW_MASK5(sr);
   GA_S_CDCRS0 = reg;
   GA_S_CDCRS1 = value;
+  FW_RESTORE(sr);
 }
 
 void fw_cdd_command(const uint8_t tx[10]) {

@@ -129,12 +129,13 @@ with tempfile.TemporaryDirectory() as t:
         data, headers = bytes.fromhex(c["data"]), bytes.fromhex(c["headers"])
         check(r.get("result") == "idle" and be16(prg, res + 12) == c["ok"], f"cdbios/{variant}: the SP's CD-BIOS sequence completes ({r.get('result')}, {be16(prg, res + 12):#x})")
         check(int.from_bytes(prg[res:res + 4], "big") == c["toc_track1"] and prg[res + 4] == c["track1_data"], f"cdbios/{variant}: CDBTOCREAD track 1 = 00:02:00, data track")
-        check(prg[c["buf"]:c["buf"] + len(data)] == data, f"cdbios/{variant}: ROMREADN + CDCREAD/CDCTRN/CDCACK delivered the four blocks' user data in order")
+        blocks_ok = all(prg[c["buf"] + c["stride"] * i:c["buf"] + c["stride"] * i + 2048] == data[2048 * i:2048 * (i + 1)] for i in range(4))
+        check(blocks_ok, f"cdbios/{variant}: ROMREADN + CDCREAD/CDCTRN/CDCACK delivered the four blocks' user data in order, A0 advancing by $920")
         check(prg[c["hdr"]:c["hdr"] + len(headers)] == headers, f"cdbios/{variant}: CDCTRN stored each block's header")
         st_tab = prg[c["cdstat"]:c["cdstat"] + 32]
         check(int.from_bytes(prg[res + 8:res + 12], "big") == c["cdstat"], f"cdbios/{variant}: CDBSTAT returned the _CDSTAT table address")
-        check(st_tab[1] == 0x00 and st_tab[16] == 1 and st_tab[17] == 1 and st_tab[20:23] == bytes([0x00, 0x02, 0x24]) and st_tab[28:32] == headers[-4:],
-              f"cdbios/{variant}: _CDSTAT: read complete, tracks 1-1, lead-out 00:02:24, last header ({st_tab.hex()})")
+        check(st_tab[1] == 0x00 and st_tab[16] == 1 and st_tab[17] == 1 and st_tab[20:23] == bytes(c["leadout"]) and st_tab[28:32] == headers[-4:],
+              f"cdbios/{variant}: _CDSTAT: read complete, tracks 1-1, lead-out = the disc's end, last header ({st_tab.hex()})")
         check(st_tab[24:28] == bytes([0x04, 0x00, 0x20, 0x00]), f"cdbios/{variant}: _CDSTAT volume: master $400, FDRSET $200 (vvvf)")
     d, e = build_disc(tmp, "kernel")
     o, done, st = build_program(tmp, d, "kernel")
@@ -145,7 +146,8 @@ with tempfile.TemporaryDirectory() as t:
     c, k = e["cdbios"], e["kernel"]
     prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
     data = bytes.fromhex(c["data"])
-    check(r.get("result") == "idle" and be16(prg, c["res"] + 12) == c["ok"] and prg[c["buf"]:c["buf"] + len(data)] == data,
+    check(r.get("result") == "idle" and be16(prg, c["res"] + 12) == c["ok"]
+          and all(prg[c["buf"] + c["stride"] * i:c["buf"] + c["stride"] * i + 2048] == data[2048 * i:2048 * (i + 1)] for i in range(4)),
           "kernel: the CD-ROM read completes intact while levels 2, 3, 4 and 5 interleave")
     check(be16(prg, k["count3"]) == k["timer"], f"kernel: 5 timer interrupts reached the handler the guest installed in the _LEVEL3 slot ({be16(prg, k['count3'])})")
     check(be16(prg, k["count2"]) == k["int2"] and be16(prg, k["int2flag"]) == k["int2"], "kernel: each IFL2 ran usercall2 once and counted in _INT2FLAG")
@@ -165,11 +167,25 @@ with tempfile.TemporaryDirectory() as t:
     for i in range(5):
         lba = c["headers"].get(prg[c["hdr"] + 4 * i:c["hdr"] + 4 * i + 4].hex())
         got.append(lba)
-        check(lba is not None and prg[c["buf"] + 2048 * i:c["buf"] + 2048 * (i + 1)].hex() == c["data"][str(lba)], f"cdrom: block {i} data is the disc's block {lba}")
+        at = c["buf"] + c["stride"] * i
+        check(lba is not None and prg[at:at + 2048].hex() == c["data"][str(lba)], f"cdrom: block {i} data is the disc's block {lba}")
     check(got[:4] == c["blocks"], f"cdrom: ROMSEEK/ROMREAD, ROMPAUSEON/OFF and ROMREADE delivered blocks {c['blocks']} in order ({got[:4]})")
     check(got[4] is not None and 15 <= got[4] <= 23, f"cdrom: CDCSTART delivered a block from where the drive was (pre-seek included: {got[4]})")
+    check(prg[c["res"] + 16] == c["paused"], f"cdrom: CDBSTAT reports 'read paused' after ROMPAUSEON ({prg[c['res'] + 16]:#x})")
     tab = prg[c["cdstat"]:c["cdstat"] + 32]
     check(tab[0] == 0x00 and be16(tab, 2) == c["led"], f"cdrom: _CDSTAT after MSCSTOP: drive stopped, LED mode {c['led']} ({tab[:4].hex()})")
+
+    d, e = build_disc(tmp, "ring")
+    o, done, st = build_program(tmp, d, "ring")
+    dd = tmp / "dump-ring"
+    dd.mkdir()
+    r = run(o / st.get("program", "program"), d, "--dump-dir", str(dd))
+    g = e["ring"]
+    prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
+    check(r.get("result") == "idle" and be16(prg, g["res"] + 12) == g["ok"], "ring: 16 blocks read after a long stall")
+    bad = [g["first"] + i for i in range(g["count"]) if prg[g["buf"] + g["stride"] * i:g["buf"] + g["stride"] * i + 2048].hex() != g["data"][str(g["first"] + i)]]
+    check(not bad, f"ring: the held drive lost or overwrote no block (wrong: {bad})")
+    check(prg[g["res"] + 18] == g["playing"], f"ring: DRVINIT {{$81,$FF}} auto-played track 1 after its settle ({prg[g['res'] + 18]:#x})")
 
     d, e = build_disc(tmp, "bad_selector")
     o, done, st = build_program(tmp, d, "bad_selector")

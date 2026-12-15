@@ -23,6 +23,8 @@ Cases:
               documented _LEVEL3 jump slot ($5F82) and its usercall2 counts level-2 interrupts; main starts the timer (IEN3 added with OR,
               as documented) and runs the cdbios read sequence while the IP raises IFL2 three times. Expected: 5 timer interrupts through the
               guest slot, 3 level-2 usercalls, _INT2FLAG counting, and the read data intact (levels 2, 3, 4 and 5 interleave).
+  ring        (SEG-154-T003/T004 validation) DRVINIT {$81, $FF} (auto-play track 1), CDBSTAT after the documented settle, then ROMREAD {16},
+              a stall of many drive ticks without reading (the kernel must hold the drive without losing a block), then 16 blocks.
   bad_selector  the SP's main routine calls _CDBIOS with an undocumented selector ($0001): the typed firmware fault (unknown selector).
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -40,11 +42,13 @@ RESULT = 0xFFC000          # main work RAM result block (IP)
 DONE = RESULT + 0xFE
 SUB_MARK = 0x008000        # PRG RAM marker (SP)
 GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
-SECTORS = 24
-CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "kernel", "bad_selector")
+SECTORS = 48
+STRIDE = 2336             # CDCTRN advances A0 by the documented $920 bytes per block
+CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "cdbios", "cdrom", "kernel", "ring", "bad_selector")
+RING_FIRST, RING_COUNT = 16, 16
 COUNT3, COUNT2 = 0x008300, 0x008302
 CDBIOS = 0x5F22
-BUF, HDR, PARAM, RES = 0x010000, 0x014000, 0x008100, 0x008200   # PRG RAM: read buffer, headers, request tables, results
+BUF, HDR, PARAM, RES = 0x010000, 0x020000, 0x008100, 0x008200   # PRG RAM: read buffer, headers, request tables, results
 READ_FIRST, READ_COUNT = 16, 4
 
 
@@ -165,6 +169,9 @@ def cdrom_main(code):
     read_block(code, "b20")
     request(code, 0x0008)                                         # ROMPAUSEON
     wait_idle(code, "pause")
+    call(code, 0x0081)                                            # CDBSTAT while paused: rom status byte
+    code.lea(F.absl(0x5E81), 1)
+    code.move("b", ("ind", 1), F.absl(RES + 16))
     request(code, 0x0009)                                         # ROMPAUSEOFF
     read_block(code, "b21")
     request(code, 0x0021, 22, 23)                                 # ROMREADE 22..23
@@ -181,6 +188,35 @@ def cdrom_main(code):
     wait_idle(code, "stop")
     call(code, 0x0081)                                            # CDBSTAT
     code.move("l", F.a(0), F.absl(RES + 8))
+    code.move("w", F.imm(0x600D), F.absl(RES + 12))
+    code.bra("publish")
+    code.label("fail")
+    code.move("w", F.imm(0xBAD0), F.absl(RES + 12))
+    code.label("publish")
+
+
+def ring_main(code):
+    code.move("w", F.imm(0x81FF), F.absl(PARAM))                 # DRVINIT {$81: auto-play track 1, $FF}
+    code.lea(F.absl(PARAM), 0)
+    call(code, 0x0010)
+    wait_idle(code, "init")
+    call(code, 0x0081)
+    code.move("b", ("ind", 0), F.absl(RES + 18))                  # drive status byte after the settle (auto-play: playing)
+    code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
+    code.lea(F.absl(BUF), 2)
+    code.lea(F.absl(HDR), 3)
+    request(code, 0x0017, RING_FIRST)                             # ROMREAD (continuous)
+    code.move("w", F.imm(15), F.d(6))                             # stall: many drive ticks without taking a block
+    code.label("stall_o")
+    code.move("w", F.imm(0xFFFF), F.d(7))
+    code.label("stall_i")
+    code.dbra(7, "stall_i")
+    code.dbra(6, "stall_o")
+    code.move("w", F.imm(RING_COUNT - 1), F.d(5))
+    code.label("rblock")
+    read_block(code, "rb")
+    code.dbra(5, "rblock")
+    call(code, 0x0089)
     code.move("w", F.imm(0x600D), F.absl(RES + 12))
     code.bra("publish")
     code.label("fail")
@@ -214,6 +250,8 @@ def sp_program(bad_table=False, case="boot"):
         code.bcc("cs", "w2")
     if case == "cdrom":
         cdrom_main(code)
+    if case == "ring":
+        ring_main(code)
     if case == "bad_selector":
         call(code, 0x0001)
     code.move("w", F.imm(0x4444), F.absl(SUB_MARK + 2))
@@ -271,14 +309,18 @@ def build(case, out, variant="cooked"):
     expect = {"case": case, "extents": extents, "ip": ip.hex(), "sp": sp.hex(), "result": RESULT, "done": DONE, "sub_mark": SUB_MARK,
               "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005}.get(case, 1)}
     if case in ("cdbios", "kernel"):
-        expect["cdbios"] = {"buf": BUF, "hdr": HDR, "res": RES, "data": b"".join(user_data(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
+        lead = SECTORS + 150
+        expect["cdbios"] = {"leadout": [F.bcd(lead // 4500), F.bcd((lead // 75) % 60), F.bcd(lead % 75)], "stride": STRIDE, "buf": BUF, "hdr": HDR, "res": RES, "data": b"".join(user_data(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "headers": b"".join(header(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "toc_track1": (F.bcd(0) << 24) | (F.bcd(2) << 16) | (F.bcd(0) << 8) | F.bcd(1), "track1_data": 0xFF,
                             "cdstat": 0x5E80, "ok": 0x600D}
+    if case == "ring":
+        expect["ring"] = {"buf": BUF, "hdr": HDR, "res": RES, "ok": 0x600D, "first": RING_FIRST, "count": RING_COUNT, "stride": STRIDE,
+                          "data": {str(l): users[l][:2048].hex() for l in range(SECTORS)}, "playing": 0x01}
     if case == "kernel":
         expect["kernel"] = {"count3": COUNT3, "count2": COUNT2, "timer": 5, "int2": 3, "int2flag": 0x5EA4}
     if case == "cdrom":
-        expect["cdrom"] = {"buf": BUF, "hdr": HDR, "res": RES, "blocks": [20, 21, 22, 23], "cdstat": 0x5E80, "ok": 0x600D, "led": 5,
+        expect["cdrom"] = {"stride": STRIDE, "paused": 0x05, "buf": BUF, "hdr": HDR, "res": RES, "blocks": [20, 21, 22, 23], "cdstat": 0x5E80, "ok": 0x600D, "led": 5,
                            "data": {str(l): users[l].hex() for l in range(SECTORS)}, "headers": {header(l).hex(): l for l in range(SECTORS)}}
     if case == "bad_selector":
         expect["fault"] = {"cpu": "sub", "class": 2, "entry": CDBIOS, "selector": 1}

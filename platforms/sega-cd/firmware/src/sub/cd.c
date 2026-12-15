@@ -134,10 +134,15 @@ static void toc_step(void) {
     t = (GA_S_CDDSTAT(2) * 10U + GA_S_CDDSTAT(3)) * 4500U + (GA_S_CDDSTAT(4) * 10U + GA_S_CDDSTAT(5)) * 75U + (GA_S_CDDSTAT(6) & 0x07U) * 10U + GA_S_CDDSTAT(7);
     fw_cd.track_start[fw_cd.toc_track] = t >= 150U ? t - 150U : 0U;
     fw_cd.track_data[fw_cd.toc_track] = (GA_S_CDDSTAT(6) & 0x08U) != 0U;
-    if (fw_cd.toc_track >= fw_cd.last_track) {
+    if (fw_cd.toc_track >= fw_cd.last_track || (fw_cd.toc_end != 0xFFU && fw_cd.toc_track >= fw_cd.toc_end)) {
       fw_cd.toc_valid = 1;
       fw_cd.toc_phase = 0;
-      fw_cd.busy = 0;
+      if (fw_cd.last_fn == 0x0010U) {
+        if (fw_cd.autoplay && (fw_cd.autoplay_track < fw_cd.first_track || fw_cd.autoplay_track > fw_cd.toc_track)) fw_cd.autoplay = 0;
+        fw_cd.settle = FW_CD_DRVINIT_SETTLE;   /* busy until the pause ends */
+      } else {
+        fw_cd.busy = 0;
+      }
       return;
     }
     ++fw_cd.toc_track;
@@ -159,8 +164,11 @@ static void start_request(const FwCdRequest *r) {
   fw_cd.last_fn = r->fn;
   switch (r->fn) {
   case FW_CD_INTERNAL_TOC:
-  case 0x0010: /* DRVINIT */
+  case 0x0010: /* DRVINIT {startTNO (bit 7: auto-play), endTNO ($FF: all)} */
     rom_stop();
+    fw_cd.toc_end = (uint8_t)r->b;
+    fw_cd.autoplay = r->fn == 0x0010U && (r->a & 0x80U) != 0U;
+    fw_cd.autoplay_track = (uint8_t)(r->a & 0x7FU);
     fw_cd.toc_phase = 1;
     toc_step();
     return;
@@ -172,11 +180,13 @@ static void start_request(const FwCdRequest *r) {
   case 0x0008: /* ROMPAUSEON */
     if (fw_cd.rom_active) fw_cd.rom_held = 1;
     cdd_send(6, 0, 0);
+    fw_cdc_write(CDC_CTRL0, 0x00U);
     fw_cd.busy = 0;
     return;
   case 0x0009: /* ROMPAUSEOFF */
     if (fw_cd.rom_active) {
       fw_cd.rom_held = 0;
+      fw_cdc_write(CDC_CTRL0, 0x84U);
       cdd_play_at(3, fw_cd.rom_next >= 2U ? fw_cd.rom_next - 2U : 0U);
     }
     fw_cd.busy = 0;
@@ -216,9 +226,17 @@ void fw_cd_level4(void) {
     toc_step();
     return;
   }
-  if (fw_cd.rom_active && fw_cd.rom_held == 2U && fw_cd.ring_count < FW_CD_RING - 1U) {   /* the buffer drained: resume where the read stopped */
+  if (fw_cd.rom_active && fw_cd.rom_held == 2U && fw_cd.ring_count == 0U) {   /* every held block was delivered: resume where the read stopped */
     fw_cd.rom_held = 0;
+    fw_cdc_write(CDC_CTRL0, 0x84U);
     cdd_play_at(3, fw_cd.rom_next >= 2U ? fw_cd.rom_next - 2U : 0U);
+    return;
+  }
+  if (fw_cd.settle != 0U) {   /* DRVINIT's documented pause after the TOC */
+    if (--fw_cd.settle == 0U) {
+      if (fw_cd.autoplay) cdd_play_at(3, fw_cd.track_start[fw_cd.autoplay_track]);
+      fw_cd.busy = 0;
+    }
     return;
   }
   if (fw_cd.queue_count != 0U) {
@@ -256,9 +274,10 @@ void fw_cd_level5(void) {
       fw_cd.rom_active = 0;
       cdd_send(6, 0, 0);
       fw_cdc_write(CDC_CTRL0, 0x00U);
-    } else if (fw_cd.ring_count >= FW_CD_RING - 1U) {   /* full: hold the drive so no undelivered block is overwritten */
+    } else if (fw_cd.ring_count >= FW_CD_HOLD_AT) {   /* hold: pause the drive and stop writing so no undelivered block is overwritten */
       fw_cd.rom_held = 2;
       cdd_send(6, 0, 0);
+      fw_cdc_write(CDC_CTRL0, 0x00U);
     }
   }
 }
@@ -297,12 +316,18 @@ uint16_t fw_cdbios(FwRegs *r) {
   switch (fn) {
   case 0x0002: case 0x0008: case 0x0009:            /* MSCSTOP, ROMPAUSEON, ROMPAUSEOFF */
     return queued(r, 0, 0);
-  case 0x0010:                                       /* DRVINIT: A0 -> {startTNO.b, endTNO.b} */
-    return queued(r, FW_REG8(r->a0), FW_REG8(r->a0 + 1U));
+  case 0x0010: {                                     /* DRVINIT: A0 -> {startTNO.b, endTNO.b} */
+    const uint8_t start = FW_REG8(r->a0), end = FW_REG8(r->a0 + 1U);
+    if ((start & 0x7FU) == 0U || (start & 0x7FU) > FW_CD_MAX_TRACKS || (end != 0xFFU && (end == 0U || end > FW_CD_MAX_TRACKS)))
+      return fault(FW_FAULT_INVALID_REQUEST, fn, ((uint32_t)start << 8) | end);
+    return queued(r, start, end);
+  }
   case 0x0017: case 0x0018:                          /* ROMREAD, ROMSEEK: A0 -> sector.l */
     return queued(r, rd32(r->a0), 0);
   case 0x0020: case 0x0021:                          /* ROMREADN {sector, count}, ROMREADE {first, last} */
     if (fn == 0x0021 && rd32(r->a0 + 4U) < rd32(r->a0)) return fault(FW_FAULT_INVALID_REQUEST, fn, rd32(r->a0));
+    if (fn == 0x0020 && (rd32(r->a0 + 4U) == 0U || rd32(r->a0) + rd32(r->a0 + 4U) < rd32(r->a0)))
+      return fault(FW_FAULT_INVALID_REQUEST, fn, rd32(r->a0 + 4U));
     return queued(r, rd32(r->a0), rd32(r->a0 + 4U));
   case 0x0080:                                       /* CDBCHK: carry set while a request is queued or running */
     return (fw_cd.queue_count != 0U || fw_cd.busy != 0U) ? 1U : 0U;
