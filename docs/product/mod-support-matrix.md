@@ -29,7 +29,7 @@ The plan behind it is the Modding Platform contract set: [gap inventory](../arch
 
 ## Limits of the published synthetic examples
 
-The *Public docs and patch distribution* rows rest on the patches repository's hosted validation of 2026-12-01 ([run 46665338110](https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110), product CLI at `3daa429`, hosted Linux): download through the hosted catalog, digest checks, install, `mod test`, build and a bounded run, from the **command line**, on synthetic fixtures. The launcher installs Genesis mods and, experimentally, Sega CD mods (synthetic evidence: `launcher_sega_cd_mods_gui_test`); Master System packages are command line only. Sega CD stays experimental.
+The *Public docs and patch distribution* rows rest on the patches repository's hosted validation of 2026-12-01 ([run 46665338110](https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110), product CLI at `3daa429`, hosted Linux): download through the hosted catalog, digest checks, install, `mod test`, build and a bounded run, from the **command line**, on synthetic fixtures. The launcher installs Genesis mods and, experimentally, Sega CD mods (synthetic evidence: `launcher_sega_cd_mods_gui_test`) and Master System schema 3 packages (ADR 0364; synthetic evidence: `launcher_mods_gui_test`). Sega CD stays experimental.
 
 ## Public-beta test matrix
 

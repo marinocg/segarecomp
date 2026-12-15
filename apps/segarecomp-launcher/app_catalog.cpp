@@ -494,7 +494,7 @@ void App::draw_catalog(float w, float h) {
     else if (code == "compatibility_unconfirmed") { status = "Your image matches (" + mine + "), but compatibility is not confirmed. " + unconfirmed_text(*e); tone = col::warn; }
     else if (code == "unsupported_format") { status = "Matches " + mine + ", but this Segarecomp cannot install it: " + remote::unsupported_format_reason(*e) + "."; tone = col::warn; }
     else if (code == "requires_update") { status = "Matches " + mine + ", but this Segarecomp cannot install it from the catalog: " + remote::requires_update_reason(*e) + ". Update Segarecomp first."; tone = col::warn; }
-    else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis and Sega CD games only."; tone = col::warn; }
+    else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis, Master System and Sega CD games only."; tone = col::warn; }
     else { status = "Matches " + mine + ", but it also needs a BIOS that is not available."; tone = col::warn; }
     line(tone, status, 12.0F);
     if (game != nullptr && code != "installed" && code != "compatibility_unconfirmed" && remote::match_entry(*e, remote::local_image(*game)) == remote::Match::unconfirmed)

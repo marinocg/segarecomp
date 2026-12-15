@@ -27,5 +27,5 @@ segarecomp build --rom /tmp/runner.sms --output /tmp/out --cc "$CC" --runtime-di
 /tmp/out/game --frames 60 --cycle-budget 4000000
 ```
 
-Add `--sdl3-include` and `--sdl3-lib` to build the played program. The launcher does not install Master System mods yet.
+Add `--sdl3-include` and `--sdl3-lib` to build the played program. The launcher also installs Master System schema 3 packages (ADR 0364).
 The native C11 form of the same mod is [`../gameplay-native`](../gameplay-native). See [Master System mods](../../../../../docs/product/master-system-mods.md).

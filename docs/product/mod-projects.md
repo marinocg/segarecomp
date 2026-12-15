@@ -161,7 +161,7 @@ A data-only Master System package builds into a distinct program with its own ca
 segarecomp build --rom <original> --output <dir> --cc <compiler> --runtime-dir <platforms-dir>/master-system --data-package <package.segapatch> --data-identity <package_identity>
 ```
 
-Asset replacement (tiles, palettes, text, tables) is a mod-owned adapter that turns declared `asset` sources into typed edits; the product ships no universal decoder. See the [asset replacement example](../../platforms/master-system/sdk/examples/asset-replace/README.md). The launcher does not yet install Master System mods.
+Asset replacement (tiles, palettes, text, tables) is a mod-owned adapter that turns declared `asset` sources into typed edits; the product ships no universal decoder. See the [asset replacement example](../../platforms/master-system/sdk/examples/asset-replace/README.md). The launcher installs Master System schema 3 packages (ADR 0364).
 
 ## Sega CD disc mods
 

@@ -47,7 +47,7 @@ std::string App::mod_switch_block(const LibraryEntry &entry) const {
 
 void App::patch_chosen(const std::string &id, const std::string &path) {
   LibraryEntry *entry = catalog_.find_id(id);
-  if (entry == nullptr || (entry->platform_id != "genesis" && entry->platform_id != "sega-cd")) return;
+  if (entry == nullptr || (entry->platform_id != "genesis" && entry->platform_id != "sega-cd" && entry->platform_id != "master-system")) return;
   if (catalog_.read_only()) { show_message("The library is read-only", {"This library was written by a newer Segarecomp, so patches cannot be installed or changed here."}); return; }
   if (entry->platform_id == "sega-cd") { scd_start_mod_job(*entry, path, false, false); return; }   // the whole disc is hashed: on a worker, then the same sheet
   show_patch_preview(id, path, preview_patch(*entry, from_u8(path), usable_rom_path(*entry)));

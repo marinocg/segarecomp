@@ -2019,6 +2019,7 @@ std::optional<SmsModRefusal> prepare_sms_mod(Options &options, Log &log, const s
   }
   options.sms_mod = true;
   options.sms_mod_native = native;
+  options.geometry_declaration = segarecomp::mod::geometry_declaration_text(package.manifest);   // SEG-147-T016: compiled into the played viewer below (the Genesis rule, ADR 0302); the environment cannot loosen it
   options.native_abi_minor = package.manifest.abi_minor;
   const std::string identity = native ? options.native_identity : options.luau_identity;
   const fs::path dir = options.output / "sms-mod";
@@ -2084,7 +2085,8 @@ std::optional<SmsModRefusal> prepare_sms_mod(Options &options, Log &log, const s
   options.mapper = mapper;
   options.sms_mod_status = std::string(",\"") + (native ? "native_mod" : "luau") + "\":{\"package_identity\":\"" + identity + "\",\"original_sha256\":\"" + original_sha + "\",\"effective_sha256\":\"" + effective.effective_sha256 +
                            "\",\"capabilities\":\"" + capability_names + "\"" +
-                           (native ? std::string(",\"abi\":2") : ",\"bytecode_digest\":\"" + options.luau_bytecode_digest + "\",\"compiler\":\"luau-" + std::string(segarecomp::luau::compiler_pin()) + "\"") + "}";
+                           (native ? std::string(",\"abi\":2") : ",\"bytecode_digest\":\"" + options.luau_bytecode_digest + "\",\"compiler\":\"luau-" + std::string(segarecomp::luau::compiler_pin()) + "\"") +
+                           (options.geometry_declaration.empty() ? std::string() : ",\"geometry_declaration\":\"" + options.geometry_declaration + "\"") + "}";   // SEG-147-T016: the claim the played viewer enforces
   log.line("sms mod: package=" + identity + " original_sha256=" + original_sha + " effective_sha256=" + effective.effective_sha256 + " capabilities=" + capability_names);
   return std::nullopt;
 }
@@ -2669,7 +2671,9 @@ int run_build(Options options) {
         base.insert(base.end(), {"-I", viewer.string(), "-I", (viewer_lib / "include").string(), "-I", (viewer_lib / "src").string(), "-I",
                                  options.sdl3_include->string()});
         if (!options.set_save_identity.empty()) base.push_back("-DSEGARECOMP_SET_IDENTITY=\"" + options.set_save_identity + "\"");
-        for (const char *name : {"sms_viewer.c", "sms_snapshot.c", "sms_viewer_state.c", "sms_viewer_sdl3.c", "sms_viewer_main.c"}) compile.push_back({viewer / name, {}});
+        for (const char *name : {"sms_viewer.c", "sms_snapshot.c", "sms_viewer_state.c", "sms_viewer_sdl3.c", "sms_viewer_main.c"})
+          compile.push_back({viewer / name, options.geometry_declaration.empty() || std::string_view(name) != "sms_viewer_sdl3.c" ? std::vector<std::string>{}
+                                                                                                                              : std::vector<std::string>{"-DSEGARECOMP_GEOMETRY_DECLARATION=\"" + options.geometry_declaration + "\""}});   // SEG-147-T016
         // SEG-058 (ADR 0120): the shared SDL3 viewer foundation, compiled with the game exactly like the console adapter above.
         for (const char *name : kViewerFoundationSources) compile.push_back({viewer_lib / "src" / name, {}});
       } else {

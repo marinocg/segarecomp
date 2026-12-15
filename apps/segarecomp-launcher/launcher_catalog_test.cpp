@@ -150,7 +150,12 @@ int main(int argc, char **argv) {
   CHECK(rc::match_entry(entry, rc::local_image(sms)) == rc::Match::other_image);
   rc::Entry other = entry;
   other.platform = "master-system";
-  CHECK(rc::match_entry(other, rc::local_image(sms)) == rc::Match::unsupported_platform);
+  CHECK(rc::match_entry(other, rc::local_image(sms)) == rc::Match::compatible);   // SEG-147-T016: a Master System mod made for this exact image matches
+  rc::Entry gg = other;
+  gg.platform = "game-gear";
+  LibraryEntry gg_game = sms;
+  gg_game.platform_id = "game-gear";
+  CHECK(rc::match_entry(gg, rc::local_image(gg_game)) == rc::Match::unsupported_platform);
   rc::Entry future = entry;
   future.native_abi = 3;
   CHECK(rc::match_entry(future, rc::local_image(game)) == rc::Match::unsupported_format);
