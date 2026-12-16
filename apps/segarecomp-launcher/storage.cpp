@@ -543,7 +543,7 @@ Plan plan_remove_from_library(const StorageReport &report, const std::vector<std
   }
   plan.remains = {"Original ROM files (never touched)", "Cover images in the covers folder", delete_cache ? "Nothing else of these games" : "Their build folders in the cache (unlinked until removed)"};
   plan.notes = {"The library entries, titles, history and settings of these games are deleted."};
-  // SEG-109-T004: a Sega CD game's save data and input recordings are the player's own and are never removed; adding the same BIOS and disc again finds them.
+  // SEG-109-T004: a Sega CD game's save data and input recordings are the player's own and are never removed; adding the same disc with the same BIOS or firmware again finds them.
   std::size_t with_user_data = 0;
   for (const auto &id : plan.entry_ids)
     if (const EntryUsage *entry = report.find(id); entry != nullptr && entry->user_data > 0) ++with_user_data;
@@ -562,7 +562,7 @@ Plan plan_remove_from_library(const StorageReport &report, const std::vector<std
     plan.notes.push_back("Only generated build files can be deleted here; game saves and save states are never deleted by Segarecomp.");
   }
   if (with_user_data > 0) {
-    plan.remains.push_back("Save data, save states and input recordings of " + std::to_string(with_user_data) + (with_user_data == 1 ? " Sega CD game" : " Sega CD games") + " (protected: kept in the library folder; adding the same BIOS and disc again finds them)");
+    plan.remains.push_back("Save data, save states and input recordings of " + std::to_string(with_user_data) + (with_user_data == 1 ? " Sega CD game" : " Sega CD games") + " (protected: kept in the library folder; adding the same disc with the same BIOS or firmware again finds them)");
     plan.notes.push_back("Only generated build files can be deleted here; saves and recordings are never deleted by Segarecomp.");
   }
   return plan;

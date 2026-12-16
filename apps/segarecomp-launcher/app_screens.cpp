@@ -970,7 +970,7 @@ void App::draw_modal(float w, float h) {
   std::vector<std::pair<std::string, std::uintmax_t>> cats;
   std::vector<std::string> body = modal_.lines, keeps, notes;
   const LibraryEntry *sheet_game = modal_.ids.empty() ? nullptr : catalog_.find_id(modal_.ids.front());
-  const std::string original_files = sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? "Your original disc and BIOS files (never modified)" : "Your original ROM file (never modified)";
+  const std::string original_files = sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? (sheet_game->sega_cd.native() ? "Your original disc files (never modified)" : "Your original disc and BIOS files (never modified)") : "Your original ROM file (never modified)";
   std::string subtitle;
   if (is_plan) {
     for (const auto &item : modal_.plan.items) {

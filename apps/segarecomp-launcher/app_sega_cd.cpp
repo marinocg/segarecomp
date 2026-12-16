@@ -461,7 +461,7 @@ void App::scd_start_mod_job(const LibraryEntry &entry, const std::string &packag
   if (scd_mod_job_.valid()) { toast("A mod check is already running.", true); return; }
   if (data_move_running() || restart_needed_for_move()) { toast("Finish moving your data (and restart) before installing a mod.", true); return; }
   scd_mod_target_ = entry.id();
-  if (!install) patch_notices_[entry.id()] = "Checking the mod against your disc and BIOS...";
+  if (!install) patch_notices_[entry.id()] = entry.sega_cd.native() ? "Checking the mod against your disc..." : "Checking the mod against your disc and BIOS...";
   patch_refused_.erase(entry.id());
   scd_mod_job_ = std::async(std::launch::async, [snapshot = entry, package, install, trust_native, expected = patch_expected_identity_, library = library_dir_, now = now_seconds()]() mutable {
     ScdModResult r;

@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <fstream>
 #include <set>
@@ -66,7 +67,13 @@ std::string native_entry_identity(const std::string &cue_sha256) {
   return segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
 }
 
-bool native_firmware_supports_region(const std::string &region) { return region.find('U') != std::string::npos || region.find_first_of("JE") == std::string::npos; }
+bool native_firmware_supports_region(const std::string &region) {
+  if (region.find_first_of("Uu") != std::string::npos) return true;
+  if (region.find_first_of("JEje") != std::string::npos) return false;
+  if (region.size() == 1U && std::isxdigit(static_cast<unsigned char>(region[0])) != 0)   // the header's one-digit form: bit 2 is the USA
+    return (std::stoi(region, nullptr, 16) & 4) != 0;
+  return true;   // the disc names no region
+}
 
 const char *code(Refusal r) {
   switch (r) {

@@ -803,8 +803,8 @@ void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const 
   expect(scd::native_entry_identity(std::string(64, 'b')) == "7942b9ea092565a249d760fed041b5314e382b93ecb49c0b474fae856f8ffaa1", "native: the entry identity is the documented digest");
   expect(scd::native_entry_identity(std::string(64, 'b')) != scd::entry_identity(std::string(64, 'a'), std::string(64, 'b')) && scd::native_entry_identity(std::string(64, 'b')) != scd::entry_identity("", std::string(64, 'b')),
          "native: the same disc with a BIOS is another game");
-  for (const char *region : {"", "U", "JUE", "JU", "4"}) expect(scd::native_firmware_supports_region(region), std::string("native: offered for the disc region '") + region + "'");
-  for (const char *region : {"J", "E", "JE"}) expect(!scd::native_firmware_supports_region(region), std::string("native: not offered for the disc region '") + region + "'");
+  for (const char *region : {"", "U", "JUE", "JU", "u", "4", "F", "C"}) expect(scd::native_firmware_supports_region(region), std::string("native: offered for the disc region '") + region + "'");
+  for (const char *region : {"J", "E", "JE", "j", "e", "1", "8", "9"}) expect(!scd::native_firmware_supports_region(region), std::string("native: not offered for the disc region '") + region + "'");
 
   const std::string with_bios = statement(true, 1, sha(bios_bytes), bios_bytes.size());
   const std::string bios_member = with_bios.substr(with_bios.find("\"bios\":"), with_bios.find("\"disc_files\"") - with_bios.find("\"bios\":"));

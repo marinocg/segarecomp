@@ -415,7 +415,7 @@ std::pair<std::string, std::string> App::catalog_standing(const remote::Entry &e
   Standing best;
   for (const auto &game : catalog_.entries()) {
     const Standing s = standing_in(entry, game);
-    if (s.game != nullptr && (best.game == nullptr || s.match == remote::Match::compatible)) best = s;
+    if (s.game != nullptr && (best.game == nullptr || s.match == remote::Match::compatible || (best.match == remote::Match::bios_missing && s.match != remote::Match::bios_missing))) best = s;
     if (best.match == remote::Match::compatible) break;
   }
   return {standing_code(best), best.game == nullptr ? std::string() : best.game->id()};
