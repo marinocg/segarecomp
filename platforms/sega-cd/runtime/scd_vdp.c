@@ -388,7 +388,7 @@ static uint64_t scd_frame_mclk(const ScdMachine *m, uint64_t t) { return (t + SC
 static uint64_t scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const GenesisRuntime *host) {
   const uint16_t *r = host->devices.vdp.registers;
   uint64_t cycles = scd_frame_mclk(m, m->now + m->main_extra_ticks);
-  const uint64_t line_base = (scd_frame_mclk(m, m->now) / 3420U) * 3420U; /* GPGX mcycles_vdp: the line of the instruction's start */
+  uint64_t line_base = (scd_frame_mclk(m, m->now) / 3420U) * 3420U; /* GPGX mcycles_vdp: the line of the instruction's start */
   const uint32_t *timing = (r[12] & 1U) ? scd_fifo_timing_h40 : scd_fifo_timing_h32;
   const uint32_t code = host->devices.vdp.data_port_transfer_code;
   const uint32_t byte_access = (code & 0x06U) ? 0U : 1U;
@@ -401,6 +401,8 @@ static uint64_t scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const Gene
     }
     cycles = h->fifo_cycles[(h->fifo_idx + 3U) & 3U];
   }
+  /* The slots repeat every line; the tables hold one line and part of the next. An instruction (or a native firmware step) that writes for longer than that goes on from the line it has reached. */
+  while (cycles - line_base >= 3420U) line_base += 3420U;
   cycles -= line_base;
   while (cycles >= timing[slot]) slot++;
   h->fifo_cycles[h->fifo_idx] = (uint32_t)(line_base + timing[slot + byte_access]);

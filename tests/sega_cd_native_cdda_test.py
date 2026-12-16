@@ -10,10 +10,10 @@ Expectations are hand-derived from the fixture's disc layout and the BIOS manual
     MSCSEEK / MSCSEEKT play nothing until MSCPAUSEOFF resumes at the seek target;
   - _CDSTAT (CDBSTAT) reports playing / paused / stopped in bios_status, the song number (BP3), the absolute time of a seek target, the TOC's tracks
     and lead-out, and the fader volume;
-  - FDRCHG ramps the volume by its rate once per drive tick through the fader register ($FF8034: the run log's fader targets), `$0400` sets it at
-    once, and the fader register gets the lower of volume and master volume;
-  - invalid requests are the typed class-3 fault: a track beyond the TOC, the data track, a time beyond the disc, an FDRCHG rate of 0, MSCPAUSEOFF
-    with no music position (the last three close the three sequences, after their results);
+  - FDRCHG ramps the volume by its rate once per drive tick through the fader register ($FF8034: the run log's fader targets), `$0400` takes one
+    tick, and the output is the volume scaled by the master volume;
+  - invalid requests are the typed class-3 fault: a number that is no track number, a time that is none (they close the three sequences, after their
+    results); a track or time the disc does not have is played as the original plays it (ADR 0370);
   - reports (with the CD-DA digest) are identical under four scheduler partitions.
 usage: sega_cd_native_cdda_test.py <segarecomp> <cc> <source-root>
 """
@@ -148,7 +148,7 @@ with tempfile.TemporaryDirectory() as t:
     check(len(rep) >= 1 and rep[-1][1] is not None and rep[-1][1] < lead, f"cdda_repeat: MSCPAUSEON stopped the audio inside a pass ({rep[-1:]})")
     check((r.get("cdda") or {}).get("commands", {}).get("play", 0) >= len(rep) + 1, f"cdda_repeat: each pass is a drive play command ({(r.get('cdda') or {}).get('commands')})")
     check(s[0x20][0] == 0x05 and s[0x20][7] == 3, f"cdda_repeat: _CDSTAT after MSCPAUSEON: paused, song 3 ({s[0x20][:8].hex()})")
-    check(s[0x40][0] == 0x00 and s[0x40][4] == 0x0C, f"cdda_repeat: _CDSTAT at the disc's end: stopped, drive status end ({s[0x40][:8].hex()})")
+    check(s[0x40][0] == 0x05 and s[0x40][4] == 0x0C, f"cdda_repeat: _CDSTAT at the disc's end: at rest, drive status end ({s[0x40][:8].hex()})")
 
     # MSCSEEK / MSCSEEKT, then FDRCHG and the master volume.
     e, c, r, prg, runs, faders, s = positive("cdda_seek_fader")
@@ -160,23 +160,24 @@ with tempfile.TemporaryDirectory() as t:
     check(s[0x40][0] == 0x05 and s[0x40][7] == 3 and list(s[0x40][8:11]) == bcd3(c["abs_seekt"]),
           f"cdda_seek_fader: MSCSEEKT {{00:03:05}}: paused there, song 3 ({s[0x40][:12].hex()})")
     targets = [v for _, v in faders]
-    check(targets == c["fader"], f"cdda_seek_fader: fader register: FDRCHG {{$100, $40}} steps $40 per tick to $100, {{$300, $400}} at once, master $200 ({targets})")
+    check(targets == c["fader"], f"cdda_seek_fader: fader register: FDRCHG {{$100, $40}} steps $40 per tick to $100, {{$300, $400}} in one step, master $200 halves it ({targets})")
     ramp = [tk for tk, _ in faders[:12]]
     deltas = [b - a for a, b in zip(ramp, ramp[1:])]
     check(len(deltas) == 11 and all(abs(dl - CDD_TICK) * 50 < CDD_TICK for dl in deltas),
           f"cdda_seek_fader: one FDRCHG step per drive tick (13.3 ms, within 2%: {[round(dl / CDD_TICK, 3) for dl in deltas]})")
     check(be16(s[0x60], 26) == 0x1000 and s[0x60][0] == 0x01 and be16(s[0x80], 26) == 0x3000,
-          f"cdda_seek_fader: _CDSTAT volume $100 after the ramp (playing), $300 after the immediate change ({s[0x60][24:28].hex()}, {s[0x80][24:28].hex()})")
-    check(be16(s[0xA0], 24) == 0x0200 and be16(s[0xA0], 26) == 0x3000 and (r.get("cdda") or {}).get("fader", {}).get("register") == 0x2000,
-          f"cdda_seek_fader: FDRSET master $200: _CDSTAT master $200, the register gets the lower volume ({s[0xA0][24:28].hex()}, {(r.get('cdda') or {}).get('fader')})")
+          f"cdda_seek_fader: _CDSTAT volume $100 after the ramp (playing), $300 one tick after FDRCHG {{$300, $400}} ({s[0x60][24:28].hex()}, {s[0x80][24:28].hex()})")
+    check(be16(s[0xA0], 24) == 0x0200 and be16(s[0xA0], 26) == 0x1800 and (r.get("cdda") or {}).get("fader", {}).get("register") == 0x1800,
+          f"cdda_seek_fader: FDRSET master $200: _CDSTAT master $200, the output is the volume scaled by it ({s[0xA0][24:28].hex()}, {(r.get('cdda') or {}).get('fader')})")
 
-    for case in ("cdda_bad_track", "cdda_bad_time", "cdda_data_time"):
+    for case, want in (("cdda_bad_track", "from the disc's start: the data track silent, then track 2"), ("cdda_data_time", "from inside the data track: silent, then track 2"), ("cdda_bad_time", "nothing to hear")):
         d, e = build_disc(tmp, case)
         program, st = build_program(tmp, d, case)
-        r = run(program, d)
-        fault = r.get("firmware", {}).get("fault") or {}
-        check(r.get("stop", {}).get("class") == "firmware_fault" and all(fault.get(key) == e["fault"][key] for key in e["fault"]),
-              f"{case}: the typed _CDBIOS fault {e['fault']} ({fault})")
+        log = tmp / (case + ".log")
+        r = run(program, d, "--cdda-log", str(log))
+        runs, _ = parse_log(log.read_text() if log.exists() else "")
+        ok = runs == [] if case == "cdda_bad_time" else runs[:1] == [(48, 68)]
+        check(not (r.get("firmware", {}).get("fault")) and ok, f"{case}: no fault; the drive plays {want} ({runs})")
 
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

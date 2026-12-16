@@ -8,7 +8,7 @@ Cases:
   scan        MSCPLAY {2}; MSCSCANFF for a while, MSCSCANOFF (plays on); MSCPAUSEON; MSCSCANFR from the pause, MSCSCANOFF (paused again). _CDSTAT's first word after each step at RES + 2k.
   standby     CDBPAUSE $1194 (60 s); MSCPLAY {2}, MSCPAUSEON (+$00 status), 62 s later (+$02 status), MSCPAUSEOFF (+$04 status); then CDBPAUSE $1000: the typed invalid request.
   tocwrite    DRVINIT {1, 1}: the TOC of track 1 only; CDBTOCREAD 2 (+$00 carry); CDBTOCWRITE of tracks 2 and 3; CDBTOCREAD 2, 3 (+$04 D0, +$08 D1.B, +$0C D0, +$10 D1.B); MSCPLAY {3} plays; then a
-              table that leaves track 2 out after another DRVINIT {1, 1}: the typed invalid request.
+              table whose track 3 does not come after track 2: the typed invalid request.
   subcode     SCDPQ / SCDPQL / SCDREAD before any code (+$00, +$02, +$04 carries); SCDSTART {2}, MSCPLAYT inside track 2 shortly before track 3's pause; 160 Q codes by SCDPQ at QBUF; SCDPQL at QLAST;
               A0 after a call (+$08); SCDSTAT (+$0C D0, +$10 D1); a stall that fills the queue, SCDSTAT (+$14 D1); SCDSTOP, SCDREAD (+$18 carry).
   cdboot, cdboot_boot   _CDBOOT: CBTINIT; CBTCHKSTAT (+$00 carry, +$02 D0.W); CBTCHKDISC (+$04 carry) twice (+$06 carry); CBTINT per frame until CBTCHKSTAT answers (+$08 D0.W, +$0A calls); the block at BUF.
@@ -254,7 +254,7 @@ def sp_program(case):
         call(code, 0x0084)
     if case == "tocwrite":
         drvinit(code, 1, 1, "w9")
-        code.move("l", F.imm(N.bcd_time(TRACK3) | 3), F.absl(N.PARAM))
+        code.move("l", F.imm(N.bcd_time(TRACK2) | 3), F.absl(N.PARAM))   # track 3 where track 2 starts
         code.move("l", F.imm(0), F.absl(N.PARAM + 4))
         code.lea(F.absl(N.PARAM), 0)
         call(code, 0x0082)

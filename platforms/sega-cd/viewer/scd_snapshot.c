@@ -905,7 +905,7 @@ static void put_mod(SvcWriter *w, const ScdMachine *m, ScdSnapshotStatus *status
 
 /* SEG-154 (ADR 0366 2.12): the native firmware's private state: a section schema, then the fields in the owner's order (scd_native_state_visit). Everything the game can see of
  * the firmware is in guest memory and travels with it. */
-#define NATIVE_SECTION_SCHEMA 2U   /* 2: the restart flag, scan, stand-by, subcode and _CDBOOT, and the subcode buffer (ADR 0368) */
+#define NATIVE_SECTION_SCHEMA 3U   /* 2: the restart flag, scan, stand-by, subcode and _CDBOOT, the subcode buffer (ADR 0368); 3: the drive reports, the LEDs, one request slot (ADR 0370) */
 static void native_put_u32(void *context, uint32_t *v) { svc_w_u32((SvcWriter *)context, *v); }
 static void native_put_u64(void *context, uint64_t *v) { svc_w_u64((SvcWriter *)context, *v); }
 static void native_put_bytes(void *context, uint8_t *data, uint32_t length) { svc_w_bytes((SvcWriter *)context, data, length); }

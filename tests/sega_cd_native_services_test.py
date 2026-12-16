@@ -72,9 +72,9 @@ with tempfile.TemporaryDirectory() as t:
     before, after = lba(be32(prg, res + 8)), lba(be32(prg, res + 12))
     check(0 <= after - before <= 40, f"standby: it plays on from the pause position (LBA {before}, then {after})")
 
-    e, r, prg, work, log, program, disc = case("tocwrite", fault={"cpu": "sub", "class": 3, "selector": 0x82, "detail": 2})
-    check(be16(prg, res) == 1 and be32(prg, res + 4) == e["toc2"] and prg[res + 8] == 0 and be32(prg, res + 12) == e["toc3"] and prg[res + 16] == 0,
-          f"tocwrite: track 2 unknown after DRVINIT {{1, 1}}, both tracks known after CDBTOCWRITE ({be16(prg, res)}, {be32(prg, res + 4):#x}, {be32(prg, res + 12):#x})")
+    e, r, prg, work, log, program, disc = case("tocwrite", fault={"cpu": "sub", "class": 3, "selector": 0x82, "detail": 3})
+    check(be16(prg, res) == 0 and be32(prg, res + 4) == e["toc2"] and prg[res + 8] == 0 and be32(prg, res + 12) == e["toc3"] and prg[res + 16] == 0,
+          f"tocwrite: track 2 still known after DRVINIT {{1, 1}} (the first TOC read had it), both tracks as CDBTOCWRITE wrote them ({be16(prg, res)}, {be32(prg, res + 4):#x}, {be32(prg, res + 12):#x})")
     check(f"start frame" in log and f"lba={e['track3']} " in log, "tocwrite: MSCPLAY {3} plays from the written start")
 
     e, r, prg, work, log, program, disc = case("subcode")
@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as t:
         check(prg[e["buf"]:e["buf"] + 2048].hex() == e["block0"], f"{name}: the caller's buffer holds the disc's first block")
 
     e, r, prg, work, log, program, disc = case("tray", "--tray-close", str(CDD_TICK * 600))
-    check(be16(prg, res) == 0 and be16(prg, res + 2) >> 8 == 0x40 and be16(prg, res + 4) == 1, f"tray: opened (_CDSTAT $40), its TOC forgotten ({be16(prg, res + 2):#x}, {be16(prg, res + 4)})")
+    check(be16(prg, res) == 0 and be16(prg, res + 2) >> 8 in (0x40, 0x85) and be16(prg, res + 4) == 1, f"tray: opened (_CDSTAT $40, or the request not in effect yet), its TOC forgotten ({be16(prg, res + 2):#x}, {be16(prg, res + 4)})")
     check(be16(prg, res + 6) == 4, f"tray: after the user closed it the disc is checked again ({be16(prg, res + 6)})")
     r, prg, work = execute(program, disc, tmp / "dump-tray-open")
     check(be16(prg, res + 0xFC) == 0x600D and be16(prg, res + 0xFE) == 0, f"tray: left open, the program keeps waiting for a disc ({r.get('result')})")

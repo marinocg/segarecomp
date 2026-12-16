@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as t:
     check(r.get("result") == "idle" and be16(prg, g["flag_res"]) == g["ok"],
           f"bram: the SP's _BURAM sequence completes ({r.get('result')}, {r.get('stop')}, {r.get('firmware', {}).get('fault')})")
     recs = bram_records(prg, g)
-    FE = 0xFE0001
+    FE = 0xFE0000          # BRMSERCH answers with the even address
     # (carry, D0.W or None, D1 low byte/word as (mask, value) or None, A0 or None) per call - hand-derived from the format rules
     want = [(1, 2, (0xFFFF, 1), None), (0, None, None, None), (0, 2, None, None), (0, 125, (0xFFFF, 0), None),
             (0, None, None, None), (0, None, None, None), (0, None, None, None), (0, 125 - 2 - 1 - 3 - 1, (0xFFFF, 3), None),

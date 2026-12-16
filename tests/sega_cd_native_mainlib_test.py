@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory() as t:
         post = [be32(work, at + 4 * reg) for reg in range(16)]
         want = list(s["pre"]) + [ml["stack"]]
         for reg, value in s["out"].items():
-            want[int(reg)] = value
+            want[int(reg)] = post[int(reg)] if value is None else value   # None: an output whose value is timing
         diff = [f"{REGS[reg]}={post[reg]:#010x} (expected {want[reg]:#010x})" for reg in range(16) if post[reg] != want[reg]]
         outs = ",".join(REGS[int(reg)] for reg in s["out"]) or "none"
         check(not diff, f"registers of call {i} ${s['entry']:03X} {s['name']}: outputs {outs}, every other register and SP preserved {diff}")
@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory() as t:
         post = [be32(work, at + 4 * reg) for reg in range(16)]
         want = list(s["pre"]) + [ml["stack"]]
         for reg, value in s["out"].items():
-            want[int(reg)] = value
+            want[int(reg)] = post[int(reg)] if value is None else value   # None: an output whose value is timing
         diff = [f"{REGS[reg]}={post[reg]:#010x} (expected {want[reg]:#010x})" for reg in range(16) if post[reg] != want[reg]]
         check(not diff, f"registers of call {i} ${s['entry']:03X} {s['name']}: every register but the outputs preserved {diff}")
     rows = [[int(v, 16) for v in re.findall(r"0x([0-9A-F]{2})", line)] for line in (ROOT / "platforms/sega-cd/runtime/scd_native_font.h").read_text().splitlines() if line.startswith("    {")]
@@ -155,7 +155,7 @@ with tempfile.TemporaryDirectory() as t:
     program, status = build_program(tmp, disc, "mainlib_invalid")
     r = run(program, disc)
     ok, fault = fault_matches(r, expect["fault"])
-    check(status.get("status") == "ok" and ok, f"mainlib_invalid: PRNG_MOD with modulus 0 is the typed invalid request {expect['fault']} ({fault})")
+    check(status.get("status") == "ok" and ok, f"mainlib_invalid: MAP_DECOMP with tile width 0 is the typed invalid request {expect['fault']} ({fault})")
 
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

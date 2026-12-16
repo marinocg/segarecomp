@@ -116,8 +116,8 @@ with tempfile.TemporaryDirectory() as t:
     vints = (r.get("main_interrupts_taken") or [0] * 8)[6]   # the firmware's V-INT also raises IFL2 (a V-INT latched during boot fires at IP entry)
     want2 = k["int2"] + vints
     sub_taken = r.get("sub_interrupts_taken") if isinstance(r.get("sub_interrupts_taken"), list) else [0] * 8
-    check(be16(prg, k["count2"]) == want2 and be16(prg, k["int2flag"]) == want2,
-          f"kernel: each IFL2 (3 from the IP, {vints} from the firmware V-INT) ran usercall2 once and counted in _INT2FLAG ({be16(prg, k['count2'])}, {be16(prg, k['int2flag'])}, sub level 2 taken {sub_taken[2]})")
+    check(be16(prg, k["count2"]) == want2 and be16(prg, k["int2flag"]) == 0,
+          f"kernel: each IFL2 (3 from the IP, {vints} from the firmware V-INT) ran usercall2 once; _INT2FLAG stays 0 ({be16(prg, k['count2'])}, {be16(prg, k['int2flag'])}, sub level 2 taken {sub_taken[2]})")
     check(sub_taken[4] > 0 and sub_taken[5] > 0, f"kernel: the sub took level-4 (drive) and level-5 (CDC) interrupts ({sub_taken})")
     base = run(program, d)
     for extra in (["--slice-ticks", "123456789011"], ["--slice-seed", "7"], ["--slice-seed", "3"], ["--slice-ticks", "1000000000"]):

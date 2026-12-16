@@ -56,9 +56,9 @@ def sweep(tmp, prog, case, window, limit):
     return ref, frames
 
 
-BOOT = "main_phase main_index main_result warm sub_phase sub_index read_phase read_lba read_count read_done read_offset read_last_pt sp_address sp_size sp_start boot_blocks".split()
-DRIVE = ("queue_head queue_count busy sent last_fn ticks rs0 rs1 abs_msf toc_phase toc_valid toc_track first_track last_track toc_end leadout toc_read_last rom_active rom_any rom_held reading rom_next "
-         "rom_end ring_head ring_count last_header cur_header ring_gen hold_paused volume master_volume cdc_mode autoplay autoplay_track settle sent_code msc_active msc_mode msc_track msc_armed msc_poll "
+BOOT = "main_phase main_index main_result warm sub_phase sub_index int2_count read_phase read_lba read_count read_done read_offset read_last_pt sp_address sp_size sp_start boot_blocks".split()
+DRIVE = ("queue_head queue_count busy sent last_fn ticks rs0 rs1 abs_msf rel_msf song report state expect expect_since led_mode led_manual led_ticks led_lit toc_phase toc_valid toc_track first_track last_track toc_end leadout toc_read_last rom_active rom_any rom_held reading rom_next "
+         "rom_end ring_head ring_count last_header cur_header ring_gen hold_paused volume master_volume cdc_mode autoplay autoplay_track sent_code msc_active msc_mode msc_track msc_armed "
          "drive_track fade_target fade_rate scan_paused standby_after pause_ticks standby standby_lba scd_mode scd_head scd_count scd_have_last scd_crc_errors scd_lost cbt_phase cbt_type cbt_buffer "
          "cbt_done").split()
 CALL = "initialized busy phase index carry sp a0 a1 d1 mode size start found_start found_size out_mask out_d0 out_d1 out_a0".split()
@@ -79,7 +79,7 @@ def layout():
         at += n
     words(BOOT)
     at += 8                                                       # read_since
-    words(["q%d_%s" % (j, f) for j in range(4) for f in ("fn", "a", "b")])
+    words(["q%d_%s" % (j, f) for j in range(2) for f in ("fn", "a", "b")])
     words(DRIVE)
     words(["track_start_%d" % j for j in range(100)])
     octets("track_data", 100)
@@ -145,21 +145,24 @@ def main():
         S.consistent(other, ref, "a separate process continues as the reference")
 
         forged(tmp, ring, ref, "ring", base, {
-            "section schema": {"schema": 1}, "unknown bootstrap phase": {"main_phase": 16},
+            "section schema": {"schema": 2}, "unknown bootstrap phase": {"main_phase": 16},
             # the two bootstraps
             "main bootstrap not finished while the game runs": {"main_phase": 12}, "sub bootstrap not finished while the game runs": {"sub_phase": 5},
             "a finished bootstrap with another boot result": {"main_result": 0x8002}, "a boot read that did not finish": {"read_phase": 1}, "blocks that do not follow from the SP": {"boot_blocks": 9},
             "an SP table outside the SP": {"sp_start": 0x7000}, "a copy that stopped short": {"sub_index": 1},
             # the request queue
-            "queue head": {"queue_head": 4}, "a queued selector that is never queued": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x81}, "a queued read outside any disc": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x17, "q0_a": 449850, "q0_b": 0},
-            "a queued play of track 0": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x12, "q0_a": 0, "q0_b": 0}, "busy against what runs": {"busy": 1 - field(base, "busy")}, "a TOC read that is not busy": {"toc_phase": 2, "toc_valid": 0},
+            "queue head": {"queue_head": 2}, "a queued selector that is never queued": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x81}, "a queued read outside any disc": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x17, "q0_a": 449850, "q0_b": 0},
+            "a queued play of track 100": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x12, "q0_a": 100, "q0_b": 0}, "busy against what runs": {"busy": 1 - field(base, "busy")}, "the kernel's own TOC read that is not busy": {"toc_phase": 2, "busy": 0, "last_fn": 0xFFFF},
             # the TOC
-            "a valid TOC while it is read": {"toc_phase": 2, "busy": 1}, "a TOC without tracks": {"first_track": 0}, "a lead-out before the first track": {"leadout": 0}, "a track the TOC does not have": {"track_start_40": 5},
+            "a TOC read for a program that keeps CDBCHK busy": {"toc_phase": 2, "busy": 1}, "a TOC without tracks": {"first_track": 0}, "a lead-out before the first track": {"leadout": 0}, "a track the TOC does not have": {"track_start_40": 5},
             # the data read
             "a hold without a read": {"rom_active": 0, "rom_held": 1}, "more blocks than the hold allows": {"ring_count": 4}, "a ring block without a header": {"ring_count": 1, "ring_head": 0, "ring0_header": 0x00990001},
             "a bounded read past its end": {"rom_active": 1, "rom_any": 0, "rom_held": 0, "rom_next": 20, "rom_end": 18}, "Mode 2 decoding": {"cdc_mode": 1}, "a prepared block without a header": {"reading": 1, "cur_header": 0},
             # music and fader
-            "a repeat of the data track": {"msc_active": 1, "msc_mode": 2, "msc_track": 1}, "a one-track mode without music": {"msc_active": 0, "msc_mode": 1}, "volume": {"volume": 0x401}, "a drive command this layer never sends": {"sent": 5},
+            "a repeat of track 100": {"msc_active": 1, "msc_mode": 2, "msc_track": 100}, "a one-track mode without music": {"msc_active": 0, "msc_mode": 1}, "volume": {"volume": 0x10000}, "a drive command this layer never sends": {"sent": 5},
+            # the status _CDSTAT shows, the LEDs
+            "a drive state that does not exist": {"state": 2}, "LEDs that are not the mode's": {"led_lit": field(base, "led_lit") ^ 1}, "a blink past its period": {"led_ticks": 30}, "a report that does not exist": {"report": 3},
+            "a request with no such end": {"expect": 8},
             # scan, stand-by, subcode, _CDBOOT
             "a stand-by delay outside CDBPAUSE's range": {"standby_after": 100}, "stand-by without music": {"standby": 1, "msc_active": 0}, "a subcode mode that does not exist": {"scd_mode": 4},
             "queued subcode never received": {"scd_count": 1, "scd_have_last": 0}, "a subcode queue past its end": {"scd_head": 8}, "a disc type that does not exist": {"cbt_type": 9},
@@ -175,9 +178,9 @@ def main():
             "the game entered during the boot": {"main_phase": 15, "main_index": 0x8000, "main_result": 1}, "video cleared by a cold start": {"main_phase": 6, "main_index": 0}, "a boot read of another block": {"read_lba": 7}, "a read that has read more than it asked": {"read_done": 600}})
         # ---- inside _BURAM calls: every state of the run that is in a call, then that call's fields contradicted one at a time ----
         bram = programs["bram"]
-        S.session(bram, [line for k in range(2, 37) for line in ("%d snap 1" % k, "%d dump 1 %s" % (k, tmp / ("bram%d.scd" % k)))] + ["38 quit"], 0, tmp, "bramdump")
+        S.session(bram, [line for k in range(2, 43) for line in ("%d snap 1" % k, "%d dump 1 %s" % (k, tmp / ("bram%d.scd" % k)))] + ["44 quit"], 0, tmp, "bramdump")
         inside = {}
-        for k in range(2, 37):
+        for k in range(2, 43):
             path = tmp / ("bram%d.scd" % k)
             if path.exists() and field(path.read_bytes(), "bram_busy"):
                 data = path.read_bytes()

@@ -335,7 +335,7 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
     return done(x);
   case SCD_NMB_VDP:
     for (i = 0; i < 19U; ++i) {
-      const uint32_t word = scd_native_vdp_defaults[i];
+      const uint32_t word = i == 1U && n->warm != 0U ? 0x8124U : scd_native_vdp_defaults[i]; /* a restart clears video memory with the display off */
       if (wr(x, 0xC00004U, 2U, word) != 0 || wr(x, SCD_NATIVE_MAIN_VDP_CACHE + 2U * ((word >> 8) & 0x1FU), 2U, word) != 0) return 1;
     }
     if (wr(x, SCD_NATIVE_MAIN_PLANE_WIDTH, 2U, 0x0080U) != 0) return 1;
@@ -358,7 +358,10 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
     for (i = 0; i < SCD_NATIVE_COPY_CHUNK; i += 2U)
       if (wr(x, 0xC00000U, 2U, 0U) != 0) return 1;
     n->main_index += SCD_NATIVE_COPY_CHUNK;
-    if (n->main_index >= 0x10000U) n->main_phase = SCD_NMB_SUB_HOLD;
+    if (n->main_index >= 0x10000U) {
+      if (wr(x, 0xC00004U, 2U, scd_native_vdp_defaults[1]) != 0 || wr(x, SCD_NATIVE_MAIN_VDP_CACHE + 2U, 2U, scd_native_vdp_defaults[1]) != 0) return 1;
+      n->main_phase = SCD_NMB_SUB_HOLD;
+    }
     return done(x);
   case SCD_NMB_SUB_HOLD: /* the sub held in reset with its bus requested; PRG RAM bank 0 in the window; no write protection */
     if (wr(x, 0xA12001U, 1U, 0x02U) != 0 || wr(x, 0xA12002U, 1U, 0x00U) != 0 || wr(x, 0xA12003U, 1U, 0x00U) != 0) return 1;
@@ -463,7 +466,7 @@ enum {
 #define LIB_MLEVEL6_TARGET 0xFFFD08U
 #define LIB_MLEVEL4_TARGET 0xFFFD0EU
 #define LIB_FRAME_TAG 0x4E4CU            /* second word of a progress frame */
-#define LIB_STEP_WORDS 256U              /* VDP words (or longs / characters / list words, see each entry) one step writes: $200 bytes */
+#define LIB_STEP_WORDS 64U               /* VDP words (or longs / characters / list words, see each entry) one step writes: about seven lines while the display is on */
 
 enum { LIB_MORE = 0, LIB_FINISHED = 1, LIB_SLEEP = 2, LIB_WAIT = 3 };
 #define LIB_PROGRESS 7U                  /* progress longs of a call (a short frame keeps the first two) */
@@ -699,7 +702,7 @@ static int lib_bits(ScdNativeCtx *x, uint32_t base, uint32_t at, uint32_t count,
 }
 
 /* GFX_DECOMP / GFX_DECOMP_RAM (ADR 0369): the community-documented Nemesis format. The first step reads the header and spreads the code table over the documented work area; every
- * later step writes at most 64 rows of eight pixels to the data port (the caller has addressed the VDP) or to A2. p: 0 bit position, 1 rows written, 2 the row being gathered, 3 its nibbles, 4 the row
+ * later step writes at most LIB_STEP_WORDS / 2 rows of eight pixels to the data port (the caller has addressed the VDP) or to A2. p: 0 bit position, 1 rows written, 2 the row being gathered, 3 its nibbles, 4 the row
  * before (XOR mode), 5 pixels left of the current run << 4 | their value, 6 offset of the bit stream. */
 static int lib_nemesis(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
   const uint32_t data = scd_nc(x)->a[1], out = scd_nc(x)->a[2];
@@ -734,7 +737,7 @@ static int lib_nemesis(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]
     p[6] = at;
     return rows == 0U ? LIB_FINISHED : LIB_MORE;
   }
-  while (p[1] < rows && written < 64U) {
+  while (p[1] < rows && written < LIB_STEP_WORDS / 2U) {
     uint32_t run = p[5] >> 4, value = p[5] & 0x0FU;
     if (run == 0U) {
       uint32_t peek = 0U, e = 0U;
@@ -1551,7 +1554,7 @@ static int cd_send(ScdNativeCtx *x, uint32_t command, uint32_t tx3, const uint8_
   if (tx3 != 0U) tx[3] = (uint8_t)tx3;
   x->m->native.cd.sent = command;
   x->m->native.cd.sent_code = tx3;
-  if (command != 0U) x->m->native.cd.hold_paused = 0U; /* any drive command but a status request replaces the kernel's hold pause */
+  if (command != 0U && command != 2U) x->m->native.cd.hold_paused = 0U; /* any drive command but a status request replaces the kernel's hold pause */
   return cdd_tx(x, tx);
 }
 
@@ -1990,7 +1993,7 @@ static int cd_level4(ScdNativeCtx *x) {
     cd->queue_count -= 1U;
     return cd_start_request(x, &r);
   }
-  if (cd->rs0 == 0U || cd->rs0 == 9U) return cd_send(x, 0U, 0U, NULL); /* standing still: the status is all there is */
+  if (cd->rs1 == 0x0FU || cd->rs0 == 0U || cd->rs0 == 9U) return cd_send(x, 0U, 0U, NULL); /* it seeks or stands still: the status alone, until the drive has a position to report */
   cd->report = (cd->report + 1U) % 3U; /* nothing else to do: the next of the three reports */
   return cd_send(x, 2U, cd->report, NULL);
 }
