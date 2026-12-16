@@ -104,7 +104,7 @@ Every firmware service without an implementation is the existing `firmware_fault
 | --- | --- |
 | 1 | documented but unimplemented (a `_CDBIOS`/`_CDBOOT`/`_BURAM` selector, a boot-ROM library entry, `_USERCALL3` absent, a warm reset) |
 | 2 | unknown selector (not in the documented set) |
-| 3 | invalid request (a malformed or unsatisfiable call: queue overflow, DRVINIT/ROMREADN/ROMREADE/FDRSET out of range, CDCSETMODE Mode 2 / CD-DA, odd CDCTRN buffers) |
+| 3 | invalid request (a malformed or unsatisfiable call: queue overflow, DRVINIT/ROMREADN/ROMREADE/FDRSET out of range, CDCSETMODE Mode 2 / CD-DA, odd CDCTRN buffers, a CD-DA track or time outside the disc, an FDRCHG target/rate outside the documented values, MSCPAUSEON/OFF with no music position) |
 | 4 | unexpected exception (detail = the stacked PC) |
 | 5 | failed boot (detail = the boot result: `$8001` no disc, `$8002` read timeout, `$8003` not bootable, `$8004` bad header, `$8005` bad SP) |
 
@@ -116,7 +116,7 @@ Slice 2 implements the sub kernel's CD layer (section 2.8): the `_CDBIOS` dispat
 `$10`, `$17`, `$18`, `$20`, `$21`, `$80`, `$81`, `$83`, `$85`, `$87`, `$89`, `$8A`-`$8D`, `$95`, `$96`), the level-4 drive process and the level-5 CDC
 process; the sub reset enables IEN4 (with HOCK and a queued initial TOC read) before `_USERCALL0`, and a read enables IEN5 while it decodes. Every other
 documented `_CDBIOS` selector (CD-DA play/seek/scan, the fader change, subcode, the test entries) and every `_CDBOOT`/`_BURAM` selector stays a class 1
-fault (class 2 when undocumented); every boot-ROM library entry except the startup presentation entry `$364` is a class 1 fault until slice 3.
+fault (class 2 when undocumented); the CD-DA play/seek/pause selectors and FDRCHG were added afterwards (section 2.9); every boot-ROM library entry except the startup presentation entry `$364` is a class 1 fault until slice 3.
 
 Startup presentation (`$364`). Every disc's security block calls this entry during boot (both locally held commercial titles reach it first), so it
 is a required service. The native firmware implements it as an empty presentation: no Sega artwork, sound or text, no frames, registers untouched,
@@ -159,6 +159,40 @@ Ported from the project-authored CD layer of ADR 0365 section 9 (superseded firm
   or DRVINIT's endTNO, or while the TOC is being re-read - a re-read never mixes with the previous TOC). Every refusal of a malformed call is the
   typed invalid request (class 3), the request queue's overflow included.
 - The firmware state snapshot for the Word RAM retry is taken by the native sub step itself (generated instructions never change it).
+
+### 2.9 CD-DA and the fader change (slice "CD-DA")
+
+The music selectors run through the same queue and level-4 drive process as the CD-ROM requests (section 2.8); the drive is reached only through
+its command / status registers, the audio output is the existing CD-DA path (ADR 0244: what the drive plays, scaled by the `$FF8034` fader).
+
+- **Selectors** (queued, carry clear on acceptance): MSCPLAY `$11` (play from the track's TOC start on through the later tracks - the drive moves on
+  by itself), MSCPLAY1 `$12` (that track once, then pause), MSCPLAYR `$13` (that track repeatedly), MSCPLAYT `$14` (play from a time, on through the
+  later tracks), MSCSEEK `$15` / MSCSEEKT `$16` (seek and pause: drive command 4), MSCSEEK1 `$19` (seek and pause; the play that MSCPAUSEOFF resumes
+  is a once-play), MSCPAUSEON `$03` (drive pause, command 6), MSCPAUSEOFF `$04` (drive resume, command 7). Starting a music request stops a data
+  read's decoder; a data read (ROMREAD*, ROMSEEK), MSCSTOP and DRVINIT end the music position. DRVINIT's auto-play is a continuous music play.
+- **Validation (class 3, detail = the TNO or the time long)**: a TNO must be an audio track of the last completed TOC read (checked at the call when
+  a TOC is known, 1-99 otherwise, and always again when the drive process starts the request); a data track is refused (the manual's TNO is a song
+  number). A time is BCD `mm:ss:ff:00` (the low byte is padding and ignored) with ss < 60, ff < 75, not in the lead-in, and inside the disc (the TOC
+  lead-out, else the MSF range). MSCPAUSEON / MSCPAUSEOFF need a music position when they start (detail 0): pausing a data read is ROMPAUSEON's,
+  and resuming with nothing paused would start the drive at an arbitrary position.
+- **End of a track (once / repeat)**: in a one-track mode the drive process's idle poll alternates the drive's report requests "current track"
+  (command 2, code 2) and "absolute time" (code 0) instead of status request 0. The track counts as ended once the drive, after having reported the
+  track itself, reports another track (the next track's INDEX 00 pregap already carries the next number) or the end of the disc (status `$0C`). A
+  once-play then pauses the drive there (the mode becomes continuous, so MSCPAUSEOFF continues from the pause point); a repeat replays from the
+  track's TOC start. Interpretation: the reported track lags one or two drive ticks, so up to about three sectors after the track's end are under
+  the head before the pause; with a pregap (the usual case) they are silent pregap sectors, which the CD-DA output never plays. The real BIOS's
+  exact end detection is not documented; reference qualification may refine it.
+- **FDRCHG `$86`** (immediate): D1.L = target volume (high word, `$0`-`$400`) : rate (low word, `$1`-`$200`, or `$400` = set at once); anything
+  else is class 3 (detail = D1). The hardware fader has no programmable rate (it moves to the register's value by itself, about 22 us per step),
+  so the ramp is the firmware's: the level-4 drive process moves the volume by `rate` toward the target once per drive tick (13.3 ms, the inventory's
+  "steps per interrupt") and writes `$FF8034` at each step (the lower of volume and master volume, as FDRSET). FDRSET of the volume ends a ramp; a
+  master-volume FDRSET does not.
+- **`_CDSTAT`** additionally reports the song number (BP3) under the last reported absolute time (from the TOC) and the flags (BP15) of that report;
+  bios_status follows the drive status read live (playing `$01`, seeking `$08`, paused `$05`, scanning `$03`; the end of the disc and stop are `$00`).
+  In a one-track mode the absolute time is refreshed every second drive tick.
+- **Not implemented (class 1)**: MSCSCANFF / MSCSCANFR / MSCSCANOFF (the drive model has no scan command: a scan would be an unsupported CDD
+  command stop), CDBPAUSE (no standby mode is modelled: a pause never becomes standby, so MSCPAUSEOFF never re-seeks), CDBTOCWRITE (its terminator
+  value is unresolved), DRVOPEN (no tray model).
 
 ## 3. Consequences
 

@@ -2972,6 +2972,9 @@ set_property(TEST sega_cd_firmware_report_test APPEND PROPERTY LABELS full fast)
 add_test(NAME sega_cd_native_firmware_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_firmware_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_native_firmware_test PROPERTY TIMEOUT 1800)
 set_property(TEST sega_cd_native_firmware_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_cdda_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_cdda_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_cdda_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_cdda_test APPEND PROPERTY LABELS full fast)
 
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.

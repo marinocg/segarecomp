@@ -4003,11 +4003,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_repeat (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: drive pause (CDD command 6); needs a music position when the drive process starts it, else class 3 (a data read pauses with ROMPAUSEON). No standby is modelled (CDBPAUSE is class 1). SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0004",
@@ -4033,11 +4041,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_once cdda_seek_fader (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: drive resume (CDD command 7) from the pause point; needs a music position, else class 3. No standby is modelled, so no re-seek is needed. SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0005",
@@ -4067,7 +4083,8 @@
     "validation": "not_validated"
    },
    "tests": [],
-   "evidence": []
+   "evidence": [],
+   "notes": "Native firmware: not implemented (class 1): the drive model has no scan command (ADR 0366 section 2.9)."
   },
   {
    "id": "sel.cdbios_0x0006",
@@ -4097,7 +4114,8 @@
     "validation": "not_validated"
    },
    "tests": [],
-   "evidence": []
+   "evidence": [],
+   "notes": "Native firmware: not implemented (class 1): the drive model has no scan command (ADR 0366 section 2.9)."
   },
   {
    "id": "sel.cdbios_0x0007",
@@ -4127,7 +4145,8 @@
     "validation": "not_validated"
    },
    "tests": [],
-   "evidence": []
+   "evidence": [],
+   "notes": "Native firmware: not implemented (class 1): the drive model has no scan command (ADR 0366 section 2.9)."
   },
   {
    "id": "sel.cdbios_0x0008",
@@ -4301,11 +4320,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_bad_track (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: plays from the track's TOC start on through the later tracks (the drive moves on by itself). TNO must be an audio track of the TOC, else class 3 (re-checked when the request starts). SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0012",
@@ -4331,11 +4358,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_once cdda_repeat (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: once-play; the drive process polls the drive's current-track report and pauses when the drive reports another track (the next track's pregap) or the disc's end. End detection lags the drive by one or two ticks (firmware interpretation, ADR 0366 section 2.9). SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0013",
@@ -4361,11 +4396,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_repeat (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: repeat; on the end of the track (as MSCPLAY1 detects it) the drive process replays from the track's TOC start. SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0014",
@@ -4391,11 +4434,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_repeat cdda_bad_time (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: BCD mm:ss:ff (low byte padding, ignored); a non-BCD digit, ss >= 60, ff >= 75, the lead-in or a time beyond the disc is class 3. Plays on through later tracks. SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0015",
@@ -4421,11 +4472,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_seek_fader (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: CDD seek (command 4) to the track's TOC start, paused there; TNO validated as MSCPLAY. SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0016",
@@ -4451,11 +4510,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_seek_fader (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: CDD seek to the time (validated as MSCPLAYT), paused there. SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0017",
@@ -4561,11 +4628,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_once (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: seek and pause; the play MSCPAUSEOFF resumes is a once-play (reading of the manual's 'after pausing, plays the song only once'). SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x001e",
@@ -4939,11 +5014,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_cdda_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_seek_fader (tests/sega_cd_native_cdda_test.py)"
+    }
+   ],
+   "notes": "Native firmware: target $0-$400 and rate $1-$200 or $400, else class 3 (detail = D1). The hardware fader has no programmable rate, so the level-4 drive process moves the volume by `rate` once per drive tick (13.3 ms) and writes $FF8034 each step (lower of volume and master); $400 sets at once; FDRSET of the volume ends a ramp. SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0087",
@@ -6177,7 +6260,7 @@
    "address": "0x005E80",
    "kind": "status_structure",
    "description": "CD-BIOS status table (32 bytes) rewritten on each CDBSTAT call; CDBSTAT returns its address in A0.",
-   "notes": "SEG-154 slice 2 (ADR 0366): written by the native CDBSTAT (RS0 read live).",
+   "notes": "SEG-154 slice 2 (ADR 0366): written by the native CDBSTAT (RS0 read live). CD-DA slice: also the song number (BP3, from the last absolute time and the TOC) and BP15 flags of that report; tests also sega_cd_native_cdda_test.",
    "sources": [
     "cdbios_inc",
     "megadev_sub_bios",
@@ -6192,7 +6275,8 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_firmware_test",
+    "sega_cd_native_cdda_test"
    ],
    "evidence": [
     {
@@ -7213,7 +7297,8 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_firmware_test",
+    "sega_cd_native_cdda_test"
    ],
    "evidence": [
     {
@@ -7221,7 +7306,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
     }
    ],
-   "notes": "SEG-154 slice 2 (ADR 0366): the native CDBSTAT writes bios_status, cdd_status status/report/abs time/first/last/lead-out, volume and header; LEDSET writes led.w; untracked cdd_status bytes are 0."
+   "notes": "SEG-154 slice 2 (ADR 0366): the native CDBSTAT writes bios_status, cdd_status status/report/abs time/first/last/lead-out, volume and header; LEDSET writes led.w; untracked cdd_status bytes are 0. CD-DA slice: also the song number (BP3, from the last absolute time and the TOC) and BP15 flags of that report; tests also sega_cd_native_cdda_test."
   },
   {
    "id": "main.area.ip_area",
@@ -7773,6 +7858,6 @@
   "Exact RAM-cart address decode ranges ($600000-$6FFFFF data vs $600000-$7FFFFF) and ID encoding of official 1 Mbit cart (id 4?) - emulator-only evidence."
  ],
  "blockers": [
-  "Native C firmware (ADR 0366) slices 1-2 implement main/sub reset, boot through the CDD/CDC registers, _SETJMPTBL, _WAITVSYNC, the kernel usercall loop, level 2, the main V-INT path, the level-4 drive and level-5 CDC processes and the CD-ROM/CDC/status subset of _CDBIOS. CD-DA and fader-change (FDRCHG) services, subcode, _CDBOOT, _BURAM and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
+  "Native C firmware (ADR 0366) slices 1-2 implement main/sub reset, boot through the CDD/CDC registers, _SETJMPTBL, _WAITVSYNC, the kernel usercall loop, level 2, the main V-INT path, the level-4 drive and level-5 CDC processes and the CD-ROM/CDC/status subset of _CDBIOS, and (slice CD-DA) the CD-DA play/seek/pause selectors and FDRCHG. CD-DA scan, CDBPAUSE, CDBTOCWRITE, DRVOPEN, subcode, _CDBOOT, _BURAM and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
  ]
 }

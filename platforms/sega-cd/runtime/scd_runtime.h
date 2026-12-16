@@ -631,6 +631,9 @@ typedef struct ScdNativeCd {
   uint32_t ring_gen;                                                                      /* bumped by every change of the prepared block / data stream */
   uint32_t hold_paused;                                                                   /* the drive's last command was the kernel's ring-hold pause */
   uint32_t volume, master_volume, cdc_mode, autoplay, autoplay_track, settle;
+  uint32_t sent_code;                                                                     /* TX3 of the last command (a report request's code) */
+  uint32_t msc_active, msc_mode, msc_track, msc_armed, msc_poll, drive_track;             /* CD-DA: music position, one-track mode, drive's track */
+  uint32_t fade_target, fade_rate;                                                        /* FDRCHG: the volume ramp the drive process steps */
 } ScdNativeCd;
 
 typedef struct ScdNativeFirmware {

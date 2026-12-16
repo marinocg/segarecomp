@@ -8,15 +8,18 @@ interpreted or emulated for it; the game's IP, SP and modules are recompiled as 
 with no BIOS file: the main reset and the sub boot load the IP and SP from the disc through the real drive and decoder registers and run both
 processors' application code (usercalls, level-2 processing, `_SETJMPTBL`, `_WAITVSYNC`). The sub kernel's level-4 drive and level-5 CDC processes
 and the CD-ROM / CDC / status subset of `_CDBIOS` (DRVINIT, ROMREAD/ROMREADN/ROMREADE/ROMSEEK, ROMPAUSEON/OFF, MSCSTOP, CDBCHK, CDBSTAT, CDBTOCREAD,
-FDRSET, CDCSTART/CDCSTOP/CDCSTAT/CDCREAD/CDCTRN/CDCACK, LEDSET, CDCSETMODE) serve a game's disc reads (ADR 0366 section 2.8). CD-DA, subcode, CDBOOT,
-backup RAM and boot-ROM library services are not implemented yet: a call is the typed stop `firmware_fault` (class 1 documented-unimplemented,
-class 2 unknown selector, class 3 invalid request).
+FDRSET, CDCSTART/CDCSTOP/CDCSTAT/CDCREAD/CDCTRN/CDCACK, LEDSET, CDCSETMODE) serve a game's disc reads (ADR 0366 section 2.8). The CD-DA
+selectors MSCPLAY, MSCPLAY1, MSCPLAYR, MSCPLAYT, MSCSEEK, MSCSEEK1, MSCSEEKT, MSCPAUSEON/OFF and the fader ramp FDRCHG play a disc's audio tracks
+through the same drive process (ADR 0366 section 2.9). Scan (MSCSCANFF/FR/OFF), subcode, CDBOOT, backup RAM and boot-ROM library
+services are not implemented yet: a call is the typed stop `firmware_fault` (class 1 documented-unimplemented, class 2 unknown selector, class 3
+invalid request).
 
 - `abi/inventory.json`: the firmware ABI inventory (entry points, jump-table slots, selectors of `_CDBIOS`, `_CDBOOT`, `_BURAM`, work areas, boot
   header, backup RAM format), each item with its public sources and its documentation / implementation / validation status.
 - `tools/sega_cd_firmware_report.py check|report`: validates the inventory and produces the capability report (JSON or Markdown). It refuses to count
   a service as implemented without a test, or as validated without evidence.
-- `tools/sega_cd_native_firmware_fixture.py` and `tests/sega_cd_native_firmware_test.py`: project-authored synthetic discs and the behavioural test.
+- `tools/sega_cd_native_firmware_fixture.py`, `tests/sega_cd_native_firmware_test.py` and `tests/sega_cd_native_cdda_test.py` (discs with audio
+  tracks): project-authored synthetic discs and the behavioural tests.
 
 Provenance: public documentation and open-source headers only; no BIOS image, disassembly, decompressed firmware or trace is an input. See ADR 0365
 section 4 for the process and its limits (not a formal clean-room certification).

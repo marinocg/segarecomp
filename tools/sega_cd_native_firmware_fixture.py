@@ -21,7 +21,8 @@ Cases:
               _WAITVSYNC: the entry is no longer the firmware's, so it must reach the generated dispatch and stop typed (entry_not_compiled).
   bad_selector  the SP's main routine calls _CDBIOS with an undocumented selector ($0001): the typed firmware fault (unknown selector).
   bad_request   the SP calls ROMREADN with a count of 0: the typed firmware fault (invalid request, detail = the count).
-  cdda_selector the SP calls MSCPLAY (documented, CD-DA, not implemented): the typed firmware fault (unimplemented), never a silent success.
+  cdda_selector the SP calls MSCSCANFF (documented, CD-DA scan: not implemented - the drive model has no scan command): the typed firmware
+              fault (unimplemented), never a silent success.
   cdbios      the SP's main routine uses the documented CD-BIOS calls the way a game does: DRVINIT {1,$FF} then CDBCHK until done,
               CDBTOCREAD track 1, ROMREADN {16, 4} with the CDC destination set to the sub CPU and CDCSTAT / CDCREAD / CDCTRN / CDCACK per
               block into PRG RAM, CDBCHK until done, FDRSET $0200, CDBSTAT. Expected: the four blocks' user data and headers in PRG RAM, the
@@ -52,6 +53,18 @@ Cases:
   bad_range   ROMREAD {1000} on a 48-sector disc (after the TOC read): the typed invalid request (detail 1000), never a silent forever-wait.
   bad_open    ROMREADN {16, $FFFFFFEF} (sector + count = $FFFFFFFF): the typed invalid request (detail = the count), never an open-ended read.
   bad_led     LEDSET mode 8 (modes are 0-7): the typed invalid request (detail 8).
+  CD-DA cases (disc: data track 1 of 48 sectors, audio track 2 = LBA 48-67, audio track 3 = an in-file INDEX 00 pregap at 68-77 then
+  INDEX 01 at LBA 78-97, lead-out 98; _CDSTAT snapshots of 32 bytes at RES+$20, +$40, +$60, +$80, +$A0):
+  cdda_once   CDBTOCREAD 2 and 3 (D0.L / D1.B at RES+$10 / +$14 and +$18 / +$1C); MSCPLAY1 {2}: playing with song 2 in _CDSTAT (+$20),
+              then paused at its end (+$40); MSCPAUSEOFF continues (through track 3's silent pregap into track 3), MSCSTOP; MSCSEEK1 {3}:
+              paused at track 3 (+$60); MSCPAUSEOFF plays it once and pauses at the disc's end (+$80).
+  cdda_repeat MSCPLAYR {3} for many drive ticks, MSCPAUSEON (+$20), MSCSTOP; MSCPLAYT {00:02:58} (LBA 58) on to the disc's end (+$40).
+  cdda_seek_fader  MSCSEEK {2} (+$20: paused at 00:02:48), MSCSEEKT {00:03:05} (+$40: paused at LBA 80, song 3), MSCPAUSEOFF; FDRCHG
+              {$0100, $0040} until the volume reaches $100 (+$60), FDRCHG {$0300, $0400} (at once, +$80), FDRSET master $0200 (+$A0), MSCSTOP.
+  Each of the three ends, after its results, with one invalid request (the typed class-3 fault): cdda_once MSCSTOP then MSCPAUSEOFF (no
+  music position: refused when the drive process starts it, detail 0), cdda_repeat MSCPLAY1 {1} (the data track is not a song, detail 1),
+  cdda_seek_fader FDRCHG with rate 0 (detail = D1).
+  cdda_bad_track  MSCPLAY {4} on a 3-track disc: class 3 (detail 4).    cdda_bad_time   MSCPLAYT {00:10:00} beyond the disc: class 3.
   mainlib     (boot-ROM library) the IP exercises the main boot-ROM library; until it exists (slice 3) the first call is the typed fault in `first_stop`.
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -73,7 +86,13 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
-         "bad_open", "bad_led", "skip")
+         "bad_open", "bad_led", "skip", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time")
+CDSTAT = 0x5E80
+AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
+AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
+AUDIO3 = AUDIO2 + AUDIO2_N + AUDIO3_PRE            # LBA 78
+LEADOUT = AUDIO3 + AUDIO3_N                        # LBA 98
+AUDIO_CASES = ("cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time")
 WAITVSYNC = 0x5F10
 LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
        "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
@@ -638,6 +657,126 @@ def nest_handler(code):
     code.rte()
 
 
+def bcd_time(lba):
+    """BCD mm:ss:ff:00 of `lba` (+150 frames), the MSCPLAYT / MSCSEEKT table format."""
+    msf = lba + 150
+    return (F.bcd(msf // 4500) << 24) | (F.bcd((msf // 75) % 60) << 16) | (F.bcd(msf % 75) << 8)
+
+
+def request_word(code, fn, value):
+    code.move("w", F.imm(value), F.absl(PARAM))
+    code.lea(F.absl(PARAM), 0)
+    call(code, fn)
+
+
+def wait_cdstat(code, tag, offset, value, size="b"):
+    """CDBSTAT until the _CDSTAT field at `offset` equals `value` (bounded: about 3 x 65536 polls, then `fail`)."""
+    code.move("w", F.imm(3), F.d(4))
+    code.label(tag + "_o")
+    code.move("w", F.imm(0xFFFF), F.d(3))
+    code.label(tag + "_i")
+    call(code, 0x0081)
+    code.immop("cmp", size, value, F.absl(CDSTAT + offset))
+    code.bcc("eq", tag + "_ok")
+    code.dbra(3, tag + "_i")
+    code.dbra(4, tag + "_o")
+    code.bra("fail")
+    code.label(tag + "_ok")
+
+
+def snapshot(code, at):
+    """CDBSTAT, then the 32-byte _CDSTAT table to RES + at."""
+    call(code, 0x0081)
+    for i in range(0, 32, 4):
+        code.move("l", F.absl(CDSTAT + i), F.absl(RES + at + i))
+
+
+def cdda_once_main(code):
+    wait_idle(code, "toc0")
+    for k, track in enumerate((2, 3)):
+        code.move("w", F.imm(track), F.d(1))
+        call(code, 0x0083)                                        # CDBTOCREAD
+        code.move("l", F.d(0), F.absl(RES + 0x10 + 8 * k))
+        code.move("b", F.d(1), F.absl(RES + 0x14 + 8 * k))
+    request_word(code, 0x0012, 2)                                 # MSCPLAY1 {2}
+    wait_idle(code, "w1")
+    wait_cdstat(code, "song2", 7, 2)                              # playing song 2
+    snapshot(code, 0x20)
+    wait_cdstat(code, "end2", 0, 0x05)                            # paused at the end of track 2
+    snapshot(code, 0x40)
+    request(code, 0x0004)                                         # MSCPAUSEOFF: on from the pause point
+    wait_idle(code, "w2")
+    stall(code, "s1", outer=8)
+    request(code, 0x0002)                                         # MSCSTOP
+    wait_idle(code, "w3")
+    request_word(code, 0x0019, 3)                                 # MSCSEEK1 {3}
+    wait_idle(code, "w4")
+    wait_cdstat(code, "seek3", 0, 0x05)
+    wait_cdstat(code, "song3", 10, F.bcd((AUDIO3 + 150) % 75))   # the drive process has read the seek target (frame digits; was 00:03:2x)
+    snapshot(code, 0x60)
+    request(code, 0x0004)                                         # MSCPAUSEOFF: track 3 once
+    wait_idle(code, "w5")
+    wait_cdstat(code, "play3", 0, 0x01)
+    wait_cdstat(code, "end3", 0, 0x05)
+    snapshot(code, 0x80)
+    ok_or_fail(code)
+    request(code, 0x0002)                                         # MSCSTOP ends the music position ...
+    wait_idle(code, "w6")
+    request(code, 0x0004)                                         # ... so MSCPAUSEOFF is the typed invalid request when it starts
+    wait_idle(code, "w7")
+
+
+def cdda_repeat_main(code):
+    wait_idle(code, "toc0")
+    request_word(code, 0x0013, 3)                                 # MSCPLAYR {3}
+    wait_idle(code, "w1")
+    stall(code, "s1", outer=30)                                   # many drive ticks: several passes of track 3
+    request(code, 0x0003)                                         # MSCPAUSEON
+    wait_idle(code, "w2")
+    wait_cdstat(code, "pause", 0, 0x05)
+    snapshot(code, 0x20)
+    request(code, 0x0002)                                         # MSCSTOP
+    wait_idle(code, "w3")
+    request(code, 0x0014, bcd_time(AUDIO2 + 10))                  # MSCPLAYT {00:02:58}
+    wait_idle(code, "w4")
+    wait_cdstat(code, "play", 0, 0x01)
+    wait_cdstat(code, "end", 0, 0x00)                             # on through track 3 to the disc's end
+    snapshot(code, 0x40)
+    ok_or_fail(code)
+    request_word(code, 0x0012, 1)                                 # MSCPLAY1 {1}: the data track is not a song (typed invalid request)
+
+
+def cdda_seek_fader_main(code):
+    wait_idle(code, "toc0")
+    request_word(code, 0x0015, 2)                                 # MSCSEEK {2}
+    wait_idle(code, "w1")
+    wait_cdstat(code, "seek2", 0, 0x05)
+    wait_cdstat(code, "song2", 7, 2)                              # the drive process has read the paused position
+    snapshot(code, 0x20)
+    request(code, 0x0016, bcd_time(80))                           # MSCSEEKT {00:03:05}
+    wait_idle(code, "w2")
+    wait_cdstat(code, "seekt", 10, F.bcd((80 + 150) % 75))        # the absolute time's frame digit pair
+    snapshot(code, 0x40)
+    request(code, 0x0004)                                         # MSCPAUSEOFF
+    wait_idle(code, "w3")
+    wait_cdstat(code, "play", 0, 0x01)
+    code.move("l", F.imm(0x01000040), F.d(1))
+    call(code, 0x0086)                                            # FDRCHG {$0100, $0040}
+    wait_cdstat(code, "fade", 26, 0x1000, "w")                    # volume.w (vvvf) reaches $100
+    snapshot(code, 0x60)
+    code.move("l", F.imm(0x03000400), F.d(1))
+    call(code, 0x0086)                                            # FDRCHG {$0300, $0400}: at once
+    snapshot(code, 0x80)
+    code.move("w", F.imm(0x8200), F.d(1))
+    call(code, 0x0085)                                            # FDRSET master $0200
+    snapshot(code, 0xA0)
+    request(code, 0x0002)                                         # MSCSTOP
+    wait_idle(code, "w4")
+    ok_or_fail(code)
+    code.move("l", F.imm(0x01000000), F.d(1))
+    call(code, 0x0086)                                            # FDRCHG rate 0: the typed invalid request
+
+
 def sp_program(bad_table=False, case="boot", wrap=False):
     table_offset = 0x20
     code = F.Asm(0x6000 + table_offset + 8)
@@ -673,7 +812,7 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         code.move("b", F.imm(0), F.absl(GA_SUB + 0x31))
         code.immop("and", "b", 0xF7, F.absl(GA_SUB + 0x33))
     mains = {"hold_pause": hold_pause_main, "hold_cdcstart": hold_cdcstart_main, "hdr_race": hdr_race_main, "toc": toc_main, "regs": regs_main,
-             "wram": wram_main, "skip": skip_main}
+             "wram": wram_main, "skip": skip_main, "cdda_once": cdda_once_main, "cdda_repeat": cdda_repeat_main, "cdda_seek_fader": cdda_seek_fader_main}
     if case in mains:
         mains[case](code)
     if case == "queue_overflow":
@@ -698,9 +837,14 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     if case == "bad_request":
         request(code, 0x0020, READ_FIRST, 0)                      # ROMREADN with a count of 0
     if case == "cdda_selector":
-        code.move("w", F.imm(1), F.absl(PARAM))
-        code.lea(F.absl(PARAM), 0)
-        call(code, 0x0011)                                        # MSCPLAY (documented, CD-DA: not implemented)
+        wait_idle(code, "toc0")
+        call(code, 0x0005)                                        # MSCSCANFF (documented, CD-DA scan: not implemented)
+    if case in ("cdda_bad_track", "cdda_bad_time"):
+        wait_idle(code, "toc0")
+        if case == "cdda_bad_track":
+            request_word(code, 0x0011, 4)                         # MSCPLAY {4}: the disc has 3 tracks
+        else:
+            request(code, 0x0014, 0x00100000)                     # MSCPLAYT {00:10:00}: beyond the disc
     code.move("w", F.imm(0x4444), F.absl(SUB_MARK + 2))
     if case == "mainlib":                                        # stay alive with level 2 enabled: usercall2 counts the IP's IFL2s
         code.move("w", F.imm(0x4444), F.absl(GA_SUB + 0x22))
@@ -747,6 +891,11 @@ def header(lba):
     return bytes([F.bcd(msf // 4500), F.bcd((msf // 75) % 60), F.bcd(msf % 75), 1])
 
 
+def audio_sector(lba):
+    """A closed-form, non-silent 2352-byte CD-DA sector."""
+    return bytes(((i * 13 + lba * 7 + 1) & 0xFF) for i in range(2352))
+
+
 def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
@@ -763,7 +912,13 @@ def build(case, out, variant="cooked"):
     track = b"".join(F.raw_sector(lba, u) if variant == "raw" else u for lba, u in enumerate(users))
     (out / "track01.bin").write_bytes(track)
     mode = "MODE1/2352" if variant == "raw" else "MODE1/2048"
-    (out / "disc.cue").write_text('FILE "track01.bin" BINARY\n  TRACK 01 %s\n    INDEX 01 00:00:00\n' % mode, newline="\n")
+    cue = 'FILE "track01.bin" BINARY\n  TRACK 01 %s\n    INDEX 01 00:00:00\n' % mode
+    if case in AUDIO_CASES:
+        (out / "track02.bin").write_bytes(b"".join(audio_sector(AUDIO2 + i) for i in range(AUDIO2_N)))
+        (out / "track03.bin").write_bytes(b"\x55" * 2352 * AUDIO3_PRE + b"".join(audio_sector(AUDIO3 + i) for i in range(AUDIO3_N)))
+        cue += 'FILE "track02.bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n'
+        cue += 'FILE "track03.bin" BINARY\n  TRACK 03 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:00:%02d\n' % AUDIO3_PRE
+    (out / "disc.cue").write_text(cue, newline="\n")
     expect = {"case": case, "extents": extents, "ip": ip.hex(), "sp": sp.hex(), "result": RESULT, "done": DONE, "sub_mark": SUB_MARK,
               "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005, "bad_sp_wrap": 0x8005}.get(case, 1),
               "slots": {"setjmptbl": 0x5F0A, "cdbios": 0x5F22, "usercall0": 0x5F28, "level2": 0x5F7C, "level3": 0x5F82}}
@@ -806,7 +961,16 @@ def build(case, out, variant="cooked"):
     if case == "bad_request":
         expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": 0x0020, "detail": 0}
     if case == "cdda_selector":
-        expect["fault"] = {"cpu": "sub", "class": 1, "entry": CDBIOS, "selector": 0x0011, "detail": 0}
+        expect["fault"] = {"cpu": "sub", "class": 1, "entry": CDBIOS, "selector": 0x0005, "detail": 0}
+    cdda_faults = {"cdda_bad_track": (0x0011, 4), "cdda_bad_time": (0x0014, 0x00100000), "cdda_once": (0x0004, 0), "cdda_repeat": (0x0012, 1),
+                   "cdda_seek_fader": (0x0086, 0x01000000)}   # the three sequences end with one invalid request each, after their results
+    if case in cdda_faults:
+        expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": cdda_faults[case][0], "detail": cdda_faults[case][1]}
+    if case in ("cdda_once", "cdda_repeat", "cdda_seek_fader"):
+        expect["cdda"] = {"res": RES, "ok": 0x600D, "track2": AUDIO2, "track2_end": AUDIO2 + AUDIO2_N, "track3": AUDIO3, "leadout": LEADOUT,
+                          "toc2": bcd_time(AUDIO2) | 2, "toc3": bcd_time(AUDIO3) | 3, "playt": AUDIO2 + 10, "seekt": 80,
+                          "abs_track2": bcd_time(AUDIO2) >> 8, "abs_seekt": bcd_time(80) >> 8, "abs_track3": bcd_time(AUDIO3) >> 8, "abs_leadout": bcd_time(LEADOUT) >> 8,
+                          "fader": [0x400 - 0x40 * k for k in range(1, 13)] + [0x300, 0x200]}
     return expect
 
 
