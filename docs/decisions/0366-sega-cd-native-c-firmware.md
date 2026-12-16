@@ -292,9 +292,7 @@ the technical bulletins and the hardware manual; no BIOS image or disassembly is
 - **The frame protocol.** VBLANK_WAIT stores flags in `$FFFE26` and sleeps until a V-INT handler clears them. A program that installed no handler of its
   own would sleep forever, so the native default V-INT handler serves it: when the flags are not 0 it copies the sprite list (bit 0) and the palette
   (update flag), calls `_vint_ex`, reads the pads and clears the flags. With the flags 0 it touches neither the VDP nor the controller ports.
-- **Not implemented (class 1):** the system initializations `$288` and `$28C`, VBLANK_HANDLER `$290` (RTE or RTS return and register
-  rules unresolved), DMA_FILL, the decompressors, the sprite-object entries, the fonts (glyphs must be project-authored), INPUT_REPEAT_DELAY,
-  COMM_SYNC and the COMM helpers, DMA_COPY, the palette fades, DMA_QUEUE, and the entries with no public description.
+- The decompressors, font, VDP fill / copy / queue, fades, input repeat, COMM exchange and VBLANK_HANDLER are ADR 0369, which also lists what stays class 1.
 
 ### 2.12 Snapshots
 

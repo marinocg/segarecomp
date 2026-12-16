@@ -14,13 +14,14 @@ fixture from the public contracts, never from the firmware's code:
     the same result as one long operation, and CLEAR_VRAM with V-INT unmasked - a handler that moves the VDP address between two steps - still
     clears all 32768 VRAM words;
   - every register except the entry's documented outputs is unchanged, and SP is balanced, after every call;
-  - after DONE the IP calls $2EC (documented, not implemented in this slice): the typed firmware fault class 1 naming it; case `mainlib_invalid`
+  - after DONE the IP calls $288 (no usable contract): the typed firmware fault class 1 naming it; case `mainlib_invalid`
     calls PRNG_MOD with a modulus of 0: class 3;
   - the report and the work RAM are identical across repeated runs and under four scheduler partitions.
 usage: sega_cd_native_mainlib_test.py <segarecomp> <cc> <source-root>
 """
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -86,7 +87,7 @@ with tempfile.TemporaryDirectory() as t:
     dump.mkdir()
     r = run(program, disc, "--input-script", str(script), "--dump-dir", str(dump))
     ok, fault = fault_matches(r, expect["fault"])
-    check(ok, f"mainlib: the run ends with the typed class-1 fault of the unimplemented entry $2EC ({r.get('result')}, {fault})")
+    check(ok, f"mainlib: the run ends with the typed class-1 fault of BIOS_INIT ({r.get('result')}, {fault})")
     work = (dump / "work_ram.bin").read_bytes() if (dump / "work_ram.bin").exists() else bytes(0x10000)
     check(work[ml["done"] & 0xFFFF] == 0xA5, "mainlib: the IP made every library call and reached DONE")
     res = ml["res"] & 0xFFFF
@@ -116,6 +117,39 @@ with tempfile.TemporaryDirectory() as t:
         s = run(program, disc, "--input-script", str(script), "--dump-dir", str(pdump), *extra)
         same_ram = (pdump / "work_ram.bin").exists() and (pdump / "work_ram.bin").read_bytes() == work
         check(s == base and same_ram, "mainlib: identical report and work RAM under scheduler partition " + " ".join(extra))
+
+    # ADR 0369: the decompressors, the font, VDP fill / copy / queue, the fades, input repeat, the COMM exchange and VBLANK_HANDLER
+    disc, expect = build_disc(tmp, "mainlib_more")
+    program, status = build_program(tmp, disc, "mainlib_more")
+    ml = expect["mainlib"]
+    dump = tmp / "dump-more"
+    dump.mkdir()
+    r = run(program, disc, "--dump-dir", str(dump))
+    ok, fault = fault_matches(r, expect["fault"])
+    check(status.get("status") == "ok" and ok, f"mainlib_more: the run ends with the typed class-1 fault of BIOS_INIT ({r.get('result')}, {r.get('stop', {}).get('class')}, {fault})")
+    work = (dump / "work_ram.bin").read_bytes() if (dump / "work_ram.bin").exists() else bytes(0x10000)
+    check(work[ml["done"] & 0xFFFF] == 0xA5, "mainlib_more: every call was made")
+    for address, want, label in ml["dumps"]:
+        got = work[address & 0xFFFF:][:len(want) // 2].hex()
+        first = next((i for i in range(0, len(want), 2) if got[i:i + 2] != want[i:i + 2]), None)
+        check(first is None, f"{label}" + ("" if first is None else f" (first difference at byte {first // 2}: {got[first:first + 8]}, expected {want[first:first + 8]})"))
+    for k, want, label in ml["checks"]:
+        got = be16(work, (ml["res"] & 0xFFFF) + 2 * k)
+        check(got == want, f"{label} ({got:#06x}, expected {want:#06x})")
+    for i, s in enumerate(ml["snaps"]):
+        at = (ml["snap"] & 0xFFFF) + 64 * i
+        post = [be32(work, at + 4 * reg) for reg in range(16)]
+        want = list(s["pre"]) + [ml["stack"]]
+        for reg, value in s["out"].items():
+            want[int(reg)] = value
+        diff = [f"{REGS[reg]}={post[reg]:#010x} (expected {want[reg]:#010x})" for reg in range(16) if post[reg] != want[reg]]
+        check(not diff, f"registers of call {i} ${s['entry']:03X} {s['name']}: every register but the outputs preserved {diff}")
+    rows = [[int(v, 16) for v in re.findall(r"0x([0-9A-F]{2})", line)] for line in (ROOT / "platforms/sega-cd/runtime/scd_native_font.h").read_text().splitlines() if line.startswith("    {")]
+    for place, (paper, ink) in zip(ml["font"], ((0, 1), (2, 3))):
+        want = b"".join(bytes(((ink if b >> (7 - x) & 1 else paper) << 4) | (ink if b >> (6 - x) & 1 else paper) for x in (0, 2, 4, 6)) for glyph in rows for b in glyph)
+        check(len(rows) == 96 and work[place & 0xFFFF:][:len(want)] == want, f"LOAD_FONT: 96 characters in colours {paper} and {ink}")
+    for extra in (["--slice-ticks", "123456789011"], ["--slice-seed", "1"]):
+        check(run(program, disc, *extra) == run(program, disc), "mainlib_more: identical report under scheduler partition " + " ".join(extra))
 
     disc, expect = build_disc(tmp, "mainlib_invalid")
     program, status = build_program(tmp, disc, "mainlib_invalid")

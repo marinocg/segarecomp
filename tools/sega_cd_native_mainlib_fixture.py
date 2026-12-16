@@ -13,6 +13,7 @@ firmware's code.
 fault naming it. `mainlib_invalid` calls PRNG_MOD with a modulus of 0 - the typed class-3 fault (detail 0).
 """
 import pathlib
+import struct
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -32,7 +33,8 @@ LIB = {"set_hblank": 0x294, "read_joypad": 0x298, "detect": 0x29C, "clear_vram":
        "load_pal": 0x2E0, "load_pal_update": 0x2E4, "copy_pal": 0x2E8, "gfx_decomp": 0x2EC, "clear_ram": 0x2F8, "vblank_wait": 0x304,
        "vblank_wait_default": 0x308, "copy_sprlist": 0x30C, "set_hblank_wram": 0x314, "disable_hblank": 0x318, "print": 0x31C,
        "load_1bpp": 0x320, "load_stamp_map": 0x334, "prng_mod": 0x338, "prng": 0x33C, "clear_comm": 0x340, "ifl2": 0x360, "set_vblank": 0x368,
-       "load_map_horiz": 0x36C, "to_bcd_byte": 0x37C, "to_bcd": 0x380, "blank_display": 0x384}
+       "gfx_decomp_ram": 0x2F0, "dma_fill": 0x2C0, "load_font": 0x324, "load_font_defaults": 0x328, "input_repeat": 0x32C, "map_decomp": 0x330, "comm_sync": 0x344,
+       "comm_wait": 0x34C, "dma_copy": 0x374, "pal_fadeout": 0x388, "pal_fadein": 0x38C, "set_fadein": 0x390, "dma_queue": 0x394, "vblank_handler": 0x290, "init": 0x288, "load_map_horiz": 0x36C, "to_bcd_byte": 0x37C, "to_bcd": 0x380, "blank_display": 0x384}
 CODES = {"vram_w": 1, "vram_r": 0, "cram_w": 3, "cram_r": 8, "vsram_w": 5, "vsram_r": 4}
 
 
@@ -370,7 +372,7 @@ def mainlib_ip(case="mainlib"):
     m.dbra(2, "orloop")
     b.expect(0, "CLEAR_VRAM with V-INTs between its steps: OR of all 32768 VRAM words is 0", F.d(0))
     m.move("b", F.imm(0xA5), F.absl(DONE))
-    m.jsr(F.absl(LIB["gfx_decomp"]))                              # documented, not in this slice: the typed class-1 fault ends the run
+    m.jsr(F.absl(LIB["init"]))                                    # documented by name, no usable contract: the typed class-1 fault ends the run
     m.label("halt")
     m.bra("halt")
     m.label("vint")
@@ -384,6 +386,254 @@ def mainlib_ip(case="mainlib"):
     out = finish(b)
     out["prng_check"] = k_prng
     out["vint_check"] = k_vints
+    return out
+
+
+class Bits:
+    def __init__(self):
+        self.bits = ""
+
+    def put(self, value, count):
+        self.bits += format(value, "0%db" % count) if count else ""
+
+    def bytes(self):
+        bits = self.bits + "0" * (-len(self.bits) % 8)
+        return bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+
+
+def nemesis_encode(tiles, xor):
+    """Tile data in the publicly documented Nemesis format: a fixed prefix code for the commonest runs, the inline form for the rest. Independent of the firmware's decoder."""
+    rows = [int.from_bytes(tiles[i:i + 4], "big") for i in range(0, len(tiles), 4)]
+    if xor:
+        rows = [r ^ (rows[i - 1] if i else 0) for i, r in enumerate(rows)]
+    nibbles = [(r >> (28 - 4 * k)) & 15 for r in rows for k in range(8)]
+    runs = []
+    for v in nibbles:
+        if runs and runs[-1][0] == v and runs[-1][1] < 8:
+            runs[-1][1] += 1
+        else:
+            runs.append([v, 1])
+    count = {}
+    for v, n in runs:
+        count[(v, n)] = count.get((v, n), 0) + 1
+    common = sorted(count, key=lambda k: (-count[k], k))[:5]
+    codes = {c: code for c, code in zip(common, ((0b0, 1), (0b10, 2), (0b1100, 4), (0b11010, 5), (0b11011110, 8)))}   # prefix-free, none starts with 111111
+    out = bytearray(struct.pack(">H", (0x8000 if xor else 0) | (len(tiles) // 32)))
+    for value in sorted({v for v, _ in codes}):
+        out.append(0x80 | value)
+        for (v, n), (code, length) in sorted(codes.items()):
+            if v == value:
+                out += bytes([((n - 1) << 4) | length, code])
+    out.append(0xFF)
+    stream = Bits()
+    for v, n in runs:
+        if (v, n) in codes:
+            stream.put(*codes[(v, n)])
+        else:
+            stream.put(0b111111, 6)
+            stream.put(n - 1, 3)
+            stream.put(v, 4)
+    return bytes(out) + stream.bytes() + b"\0\0"
+
+
+def enigma_encode(packets, width, mask, increment, common):
+    """Map data in the publicly documented Enigma format; returns the bytes and the words they stand for."""
+    stream, words = Bits(), []
+    flags = [4, 3, 2, 1, 0]
+    def inline(word):
+        for i in flags:
+            if mask >> i & 1:
+                stream.put(word >> (11 + i) & 1, 1)
+        stream.put(word & ((1 << width) - 1), width)
+    for kind, arg in packets:
+        if kind == "inc":
+            stream.put(0b00, 2); stream.put(arg - 1, 4)
+            words += [(increment + k) & 0xFFFF for k in range(arg)]
+            increment += arg
+        elif kind == "common":
+            stream.put(0b01, 2); stream.put(arg - 1, 4)
+            words += [common] * arg
+        else:
+            code = {"same": 0b100, "up": 0b101, "down": 0b110, "each": 0b111}[kind]
+            n, values = (arg[1], [arg[0]]) if kind != "each" else (len(arg), arg)
+            stream.put(code, 3); stream.put(n - 1, 4)
+            for v in values:
+                inline(v)
+            words += list(values) if kind == "each" else [(values[0] + {"same": 0, "up": 1, "down": -1}[kind] * k) & 0xFFFF for k in range(n)]
+    stream.put(0b1111111, 7)
+    return bytes([width, mask]) + struct.pack(">HH", increment - sum(a for k, a in packets if k == "inc"), common) + stream.bytes() + b"\0\0", words
+
+
+def data_words(blob):
+    blob = bytes(blob) + (b"\0" if len(blob) & 1 else b"")
+    return [(blob[i] << 8) | blob[i + 1] for i in range(0, len(blob), 2)]
+
+
+DUMPS = 0xFF8000           # mainlib_more: RAM the test compares whole
+
+
+def mainlib_more_ip():
+    """ADR 0369: the decompressors, the font, VDP fill / copy / queue, fades, input repeat, the COMM exchange and VBLANK_HANDLER."""
+    b = Builder()
+    m = b.m
+    D = lambda i: i
+    A = lambda i: 8 + i
+    dumps, at = [], DUMPS
+    def vram_to_ram(source, count):
+        """`count` words of VRAM to the next dump area."""
+        nonlocal at
+        label = "copy%x" % at
+        m.move("l", F.imm(vdp_cmd("vram_r", source)), F.absl(VDP_CTRL))
+        m.move("l", F.imm(at), F.a(0))
+        m.move("w", F.imm(count - 1), F.d(0))
+        m.label(label)
+        m.move("w", F.absl(VDP_DATA), ("inc", 0))
+        m.dbra(0, label)
+        at += 2 * count
+        return at - 2 * count
+    m.move_sr(0x2700)
+    b.call("default_vdp")
+    # --- Nemesis: plain and XOR mode, to the data port and to RAM
+    tiles = bytearray()
+    for t in range(20):
+        for y in range(8):
+            tiles += bytes([(t * 17 + y) & 0xFF, 0x11 * (t % 16), 0x00 if y & 1 else 0xFF, (y * 3) & 0xFF])
+    for k, xor in enumerate((False, True)):
+        b.table("nem%d" % k, data_words(nemesis_encode(bytes(tiles), xor)))
+        m.move("l", F.imm(vdp_cmd("vram_w", 0x1000 * (k + 1))), F.absl(VDP_CTRL))
+        b.call("gfx_decomp", labels={A(1): "nem%d" % k})
+        dumps.append([vram_to_ram(0x1000 * (k + 1), len(tiles) // 2), bytes(tiles).hex(), "GFX_DECOMP: 20 tiles, " + ("XOR mode" if xor else "plain")])
+    b.call("gfx_decomp_ram", {A(2): at}, labels={A(1): "nem1"})
+    dumps.append([at, bytes(tiles).hex(), "GFX_DECOMP_RAM: 20 tiles, XOR mode"])
+    at += len(tiles)
+    # --- Enigma
+    blob, words = enigma_encode([("inc", 5), ("common", 16), ("same", (0x9005, 3)), ("up", (0x0805, 7)), ("inc", 2), ("down", (0x7045, 9)), ("each", [0xA001, 0x1802, 0x0003, 0xF87F]), ("common", 1)] * 12,
+                                7, 0x1F, 0x0123, 0x2000)
+    b.table("eni", data_words(blob))
+    b.call("map_decomp", {D(0): 0x00000010, A(2): at}, labels={A(1): "eni"})
+    expected = b"".join(struct.pack(">H", (w + 0x10) & 0xFFFF) for w in words)
+    dumps.append([at, expected.hex(), "MAP_DECOMP: every packet kind, D0.W added (%d words)" % len(words)])
+    at += len(expected)
+    # --- the font: all 96 characters, default place and colour; then one colour map at another place
+    m.move("w", F.imm(0x7777), F.absl(0xFFFE2C))
+    b.call("load_font_defaults")
+    b.ram_expect(0xFFFE2C, 0, "LOAD_FONT_DEFAULTS: font tile base 0")
+    font = vram_to_ram(0x0400, 96 * 16)
+    b.call("load_font", {D(0): vdp_cmd("vram_w", 0x8000), D(1): 0x22233233})
+    font2 = vram_to_ram(0x8000, 96 * 16)
+    # --- VDP fill and copy at an auto-increment that is not 2
+    b.table("inc4", [0x8F04, 0x0000])
+    b.call("load_vdp", labels={A(1): "inc4"}, outputs={A(1): ("inc4", 4)})
+    for address in (0xA7FE, 0xB000):
+        b.vdp_write("vram_w", address, 0x1111)
+    b.call("dma_fill", {D(0): vdp_cmd("vram_w", 0xA800), D(1): 0x400, D(2): 0x5678})
+    for address, v in ((0xA7FE, 0x1111), (0xA800, 0x5678), (0xA802, 0x5656), (0xAFFE, 0x5656), (0xB000, 0x1111)):
+        b.vdp_expect("vram_r", address, v, f"DMA_FILL: VRAM ${address:04X}")
+    for i in range(4):
+        b.vdp_write("vram_w", 0x9000 + 2 * i, 0x2000 + i)
+    b.call("dma_copy", {D(0): vdp_cmd("vram_w", 0x9100), D(1): 0x9000, D(2): 8})
+    b.call("dma_copy", {D(0): vdp_cmd("vram_w", 0x9002), D(1): 0x9000, D(2): 6})
+    for address, v in ((0x9100, 0x2000), (0x9106, 0x2003), (0x9002, 0x2000), (0x9006, 0x2000)):
+        b.vdp_expect("vram_r", address, v, f"DMA_COPY: VRAM ${address:04X}" + (" (overlap, upwards)" if address < 0x9100 else ""))
+    b.call("load_vdp", labels={A(1): "inc2"}, outputs={A(1): ("inc2", 4)})
+    b.table("inc2", [0x8F02, 0x0000])
+    # --- the DMA queue: work RAM and Word RAM sources
+    for i in range(6):
+        m.move("w", F.imm(0x3100 + i), F.absl(0xFFD800 + 2 * i))
+        m.move("w", F.imm(0x3200 + i), F.absl(WRAM_SRC + 2 * i))
+    def entry(words_, address, source):
+        cmd = vdp_cmd("vram_w", address)
+        return [words_, cmd >> 16, cmd & 0xFFFF, source >> 16, source & 0xFFFF]
+    b.table("queue", entry(6, 0x9200, 0xFFD800) + entry(6, 0x9300, WRAM_SRC) + entry(1, 0x9400, WRAM_SRC + 2) + [0])
+    b.call("dma_queue", labels={A(1): "queue"}, outputs={A(1): ("queue", 32)})
+    for address, v in ((0x9200, 0x3100), (0x920A, 0x3105), (0x9300, 0x3200), (0x930A, 0x3205), (0x9400, 0x3201)):
+        b.vdp_expect("vram_r", address, v, f"DMA_QUEUE: VRAM ${address:04X}")
+    # --- fades
+    def ccr_z(want, label):
+        m.w(0x40C0)                                               # MOVE SR,D0
+        m.alu("and", "w", F.imm(4), 0)
+        b.expect(want, label, F.d(0))
+    for i, v in enumerate((0x0EEE, 0x0204, 0x0000)):
+        m.move("w", F.imm(v), F.absl(0xFFFBC0 + 2 * i))
+    m.clr("b", F.absl(0xFFFE29))
+    m.move("l", F.imm(0x40), F.d(0)); m.move("l", F.imm(3), F.d(1))
+    m.jsr(F.absl(LIB["pal_fadeout"]))
+    ccr_z(0, "PAL_FADEOUT: Z clear while a colour is left")
+    for i, v in enumerate((0x0CCC, 0x0002, 0x0000)):
+        b.ram_expect(0xFFFBC0 + 2 * i, v, f"PAL_FADEOUT: colour {i} one level darker in each component")
+    b.ram_expect(0xFFFE29, 1, "PAL_FADEOUT: CRAM update requested", "b")
+    for _ in range(6):
+        m.move("l", F.imm(0x40), F.d(0)); m.move("l", F.imm(3), F.d(1))
+        m.jsr(F.absl(LIB["pal_fadeout"]))
+    ccr_z(4, "PAL_FADEOUT: Z set when all are black")
+    b.table("target", [0x4002, 0x0EEE, 0x0204, 0x0060])
+    b.call("set_fadein", labels={A(1): "target"})
+    b.ram_expect(0xFFFE46, 0x4002, "SET_FADEIN_PAL: range"); b.ram_expect(0xFFFE4A, ("target", 2), "SET_FADEIN_PAL: target colours", "l")
+    m.clr("b", F.absl(0xFFFE29))
+    b.call("pal_fadein")
+    for i, v in enumerate((0x0222, 0x0202, 0x0020)):
+        b.ram_expect(0xFFFBC0 + 2 * i, v, f"PAL_FADEIN: colour {i} after one step")
+    b.ram_expect(0xFFFE29, 1, "PAL_FADEIN: CRAM update requested", "b")
+    for _ in range(6):
+        b.call("pal_fadein")
+    for i, v in enumerate((0x0EEE, 0x0204, 0x0060)):
+        b.ram_expect(0xFFFBC0 + 2 * i, v, f"PAL_FADEIN: colour {i} reached its target")
+    b.ram_expect(0xFFFE48, 0, "PAL_FADEIN: the step word is 0 at the end")
+    # --- input repeat: press, hold, release
+    m.clr("w", F.absl(0xFFFE24))
+    def repeat(held, hit):
+        m.move("w", F.imm((held << 8) | hit), F.absl(0xFFFE22))
+        m.move("l", F.imm(0xFFD900), F.a(1)); m.move("l", F.imm(1), F.d(0))
+        m.jsr(F.absl(LIB["input_repeat"]))
+    repeat(0x41, 0x41)
+    b.ram_expect(0xFFD900, 1, "INPUT_REPEAT_DELAY: the direction at the press (button A is not passed)", "b")
+    m.moveq(0, 5); m.moveq(0, 4)
+    m.move("w", F.imm(39), F.d(3))
+    m.label("hold")
+    repeat(0x01, 0x00)
+    m.clr("w", F.d(2)); m.move("b", F.absl(0xFFD900), F.d(2))
+    m.alu("add", "w", F.d(2), 5)                                  # D5: how often the direction came
+    m.dbra(3, "hold")
+    b.expect(6, "INPUT_REPEAT_DELAY: 40 more frames held: after 20 frames, then every 4", F.d(5))
+    repeat(0x00, 0x00)
+    b.ram_expect(0xFFFE25, 0, "INPUT_REPEAT_DELAY: the counter is cleared at the release", "b")
+    # --- the COMM exchange with a sub that echoes bit 1
+    m.label("sub_ready")
+    m.immop("cmp", "w", 0x4444, F.absl(GA_MAIN + 0x22))
+    m.bcc("ne", "sub_ready")
+    for i in range(8):
+        m.move("w", F.imm(0x4100 + i), F.absl(0xFFFDE0 + 2 * i))
+    b.call("comm_sync")
+    b.ram_expect(GA_MAIN + 0x10, 0x4100, "COMM_SYNC: COMCMD0 from its cache"); b.ram_expect(GA_MAIN + 0x1E, 0x4107, "COMM_SYNC: COMCMD7")
+    b.ram_expect(0xFFFDF2, 0x4444, "COMM_SYNC: COMSTAT1 into its cache"); b.ram_expect(0xFFFDDE, 3, "COMM_SYNC: main's flags: bit 0 set, bit 1 toggled", "b")
+    m.immop("or", "b", 0x04, F.absl(GA_MAIN + 0x0E))
+    b.call("comm_wait")
+    b.ram_expect(GA_MAIN + 0x0E, 3, "$34C: main's flag bit 2 cleared once the sub's bit 6 is set", "b")
+    # --- VBLANK_HANDLER as the V-INT target and as a subroutine
+    m.move("l", F.imm("hook"), F.absl(0xFFFDB0))                  # _vint_ex
+    m.clr("w", F.absl(0xFFD902)); m.clr("w", F.absl(0xFFFE26)); m.clr("b", F.absl(0xFFFE28))
+    m.move("w", F.imm(0x0357), F.absl(0xFFF900))
+    b.call("set_vblank", {A(1): LIB["vblank_handler"]})
+    b.call("vblank_wait_default", outputs={D(0): "low3"})
+    m.move_sr(0x2700)
+    b.ram_expect(0xFFFE26, 0, "VBLANK_HANDLER (interrupt): the flags are cleared, the wait ended", "b")
+    b.vdp_expect("vram_r", 0xB800, 0x0357, "VBLANK_HANDLER (interrupt): the sprite list was copied")
+    m.move("w", F.absl(0xFFD902), F.d(4))
+    b.expect(1, "VBLANK_HANDLER (interrupt): the user's hook ran once (flag bit 1)", F.d(4))
+    m.clr("b", F.absl(0xFFFE27))
+    b.call("vblank_handler")
+    b.ram_expect(0xFFFE27, 1, "VBLANK_HANDLER (called): counted one frame and returned", "b")
+    b.ram_expect(0xFFD902, 1, "VBLANK_HANDLER (called): no hook without flag bit 1")
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.jsr(F.absl(LIB["init"]))                                    # documented by name, no usable contract: the typed class-1 fault ends the run
+    m.label("halt")
+    m.bra("halt")
+    m.label("hook")
+    m.quick("add", "w", 1, F.absl(0xFFD902))
+    m.rts()
+    out = finish(b)
+    out.update(dumps=dumps, font=[font, font2], prng_check=-1, vint_check=-1)
+    assert at <= 0xFFC000, hex(at)
     return out
 
 

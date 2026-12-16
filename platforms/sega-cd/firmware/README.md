@@ -13,8 +13,8 @@ selectors MSCPLAY, MSCPLAY1, MSCPLAYR, MSCPLAYT, MSCSEEK, MSCSEEK1, MSCSEEKT, MS
 through the same drive process (ADR 0366 section 2.9). `_BURAM` (BRMINIT, BRMSTAT, BRMSERCH, BRMREAD, BRMWRITE, BRMDEL, BRMFORMAT, BRMDIR,
 BRMVERIFY) works over the public backup RAM on-media format (`platforms/sega-cd/runtime/scd_native_bram.c`; the internal 8 KiB medium is the
 `--backup-ram` machine input; ADR 0366 section 2.10). Scan, stand-by, tray, TOC write, P/Q subcode, `_CDBOOT` 0-5,
-the return to the firmware and a reset of the sub alone are ADR 0368. 41 entries of the main boot-ROM library at `$280` work (ADR 0366 section 2.11). The undocumented selectors and the
-remaining library entries (decompressors, fonts, fades, sprite objects) are not implemented: a call is the typed stop `firmware_fault` (class 1
+the return to the firmware and a reset of the sub alone are ADR 0368. 56 entries of the main boot-ROM library at `$280` work (ADR 0366 section 2.11, ADR 0369). The undocumented selectors and the
+remaining library entries (sprite objects, system initialization, those without any public description) are not implemented: a call is the typed stop `firmware_fault` (class 1
 documented-unimplemented, class 2 unknown selector, class 3 invalid request).
 
 - `abi/inventory.json`: the firmware ABI inventory (entry points, jump-table slots, selectors of `_CDBIOS`, `_CDBOOT`, `_BURAM`, work areas, boot
