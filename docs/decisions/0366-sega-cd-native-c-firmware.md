@@ -255,6 +255,12 @@ math of the MIT `buram` tool, cross-checked byte for byte by independent researc
   model writes is read by the firmware (`tests/sega_cd_bram_codec_test.c`, `tests/sega_cd_native_bram_test.py` cases `bram`, `bram_import`).
   The choices above that differ from `buram` (zeroed vacated slots, the stricter admission) produce images every reader of the format accepts.
 
+- **Reference check** (an authorized US Model 1 BIOS and one locally held title; local evidence only, no image or byte is retained here): after the same
+  unattended run from the same formatted medium, the title's save written through the native firmware equals the one written through the original in every
+  data, directory and footer block. The only difference is the reserved block 0, which the original uses as scratch and the native firmware leaves alone.
+  Each firmware reads the other's medium and leaves the files unchanged. This supports choice 1 (the table word is a block count) and the directory layout
+  for the cases that title uses; the other choices are still unqualified.
+
 ### 2.11 The main boot-ROM library (slice 3)
 
 `$280`-`$3A3` is a table of 73 documented addresses that a game calls with JSR. The contracts come from the public megadev headers and documentation,
