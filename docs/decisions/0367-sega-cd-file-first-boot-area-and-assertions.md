@@ -26,8 +26,8 @@ The causes, from each round's own evidence (none of them the files larger than 5
 
 - **The boot area is a candidate image.** The 16 system sectors (header, IP, SP) are one more dynamic image at track offset 0, under the same filter,
   appended after the files. The run-time rule is unchanged (an exact copy of delivered sectors, at least 64 bytes); when a file and the boot area
-  explain the bytes equally well the file wins, so no binding that worked before becomes ambiguous. The
-  boot area also has its own limit for repetitive anchors. `status.json` reports `boot_area` (`compiled`, `no_structure`, `duplicate`, `over_budget`,
+  explain the bytes equally well the file wins, and the boot area answers only when it identifies the bytes uniquely. When it does not, the result is what
+  the files alone gave, so no binding that worked before becomes ambiguous. `status.json` reports `boot_area` (`compiled`, `no_structure`, `duplicate`, `over_budget`,
   `unreadable`; the last two make the inventory incomplete) and `boot_area_offsets`.
 - **An assertion is code.** A faulting word is a valid end of flow when, and only when, a conditional branch falls through to it and its target is the
   word after it. This is a property of the bytes; any other faulting word remains a defect. It adds 0.04 % and 0.3 % candidate offsets on the two

@@ -280,7 +280,11 @@ def mainlib_ip(case="mainlib"):
     b.table("inc2", [0x8F02, 0x0000])
     b.call("load_vdp", labels={A(1): "inc2"}, outputs={A(1): ("inc2", 4)})
     b.call("clear_ram", {A(0): STACK - 4 - 4 * 257, D(7): 256})     # up to the return address: the call's own progress frame is inside the region
-    b.ram_expect(STACK - 8, 0, "CLEAR_RAM up to the return address (257 longs)", "l")
+    for back in (8, 12, 16):
+        b.ram_expect(STACK - back, 0, f"CLEAR_RAM up to the return address (257 longs): SP-{back - 4}", "l")
+    b.call("clear_ram", {A(0): STACK - 4 - 4 * 130, D(7): 129})
+    for back in (8, 12, 16):
+        b.ram_expect(STACK - back, 0, f"CLEAR_RAM up to the return address (130 longs): SP-{back - 4}", "l")
     # --- arithmetic
     m.move("w", F.imm(1), F.absl(0xFFFE2A))
     b.call("prng")

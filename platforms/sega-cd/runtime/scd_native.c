@@ -793,6 +793,12 @@ static int scd_native_library_step(ScdNativeCtx *x) {
   r = lib_work(x, entry, &p0, &p1);
   if (r < 0) return 1;
   if (r == LIB_FINISHED) {
+    if (entry == LIB_CLEAR_RAM) { /* the part of this frame that lies inside the region is cleared memory, too */
+      const uint32_t first = c->a[0] & UINT32_C(0x00FFFFFF), bytes = 4U * (c->d[7] + 1U);
+      uint32_t i;
+      for (i = 0; i < SCD_NATIVE_MAIN_LIBRARY_FRAME; i += 2U)
+        if ((((c->a[7] + i) & UINT32_C(0x00FFFFFF)) - first) < bytes && wr(x, c->a[7] + i, 2U, 0U) != 0) return 1;
+    }
     c->a[7] += SCD_NATIVE_MAIN_LIBRARY_FRAME;
     return rts(x);
   }
