@@ -21,7 +21,7 @@ implemented yet: a call is the typed stop `firmware_fault` (class 1 documented-u
 - `tools/sega_cd_firmware_report.py check|report`: validates the inventory and produces the capability report (JSON or Markdown). It refuses to count
   a service as implemented without a test, or as validated without evidence.
 - `tools/sega_cd_native_firmware_fixture.py` (with `tools/sega_cd_native_mainlib_fixture.py`) and the tests `sega_cd_native_firmware_test`,
-  `sega_cd_native_cdda_test`, `sega_cd_native_mainlib_test` and `sega_cd_native_file_first_test`: project-authored synthetic discs and the
+  `_cdbios_`, `_cdda_`, `_bram_`, `_mainlib_`, `_file_first_` and `_snapshot_test`: project-authored synthetic discs and the
   behavioural tests.
 
 A native build compiles the disc's files before the first run (file-first, ADR 0367), so a title usually needs one to three build rounds. Use

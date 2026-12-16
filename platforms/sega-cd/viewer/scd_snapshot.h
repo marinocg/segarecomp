@@ -10,6 +10,7 @@
  * latency, the 75 Hz grid), the delivery ledger, the RF5C164 PCM chip and its sample clock, CD-DA continuity and fader, the mixed-audio timeline (queue, clocks, hold value and the
  * not-yet-delivered output), the graphics ASIC operation in progress, the in-memory backup RAM, the live pad, overlay selection, dynamic-image bindings, the main-side Genesis VDP /
  * I-O / Z80 bus and, when attached, the Z80 machine, YM2612, PSG and mixer (through the Genesis section codecs, reused unchanged).
+ * A program with the native firmware (SEG-154, ADR 0366 2.12) adds one section with the firmware's private state.
  *
  * What is NOT serialized: host pointers and callbacks, the immutable BIOS and disc (the verified objects stay attached and their IDENTITY is bound into the file), the program
  * tables, file handles, diagnostic observers and counters, the host-only instruction allowance (a restore never extends a bounded run), and presentation-only state.

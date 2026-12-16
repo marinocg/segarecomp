@@ -259,13 +259,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -323,20 +323,20 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "calling": "JSR",
@@ -798,16 +798,17 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_firmware_test",
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
@@ -838,16 +839,17 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_firmware_test",
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
@@ -4254,12 +4256,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
@@ -4461,12 +4463,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
@@ -4499,12 +4501,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "ROMPAUSEOFF while undelivered blocks are held converts to the drain-then-resume hold (the drive resumes once the ring is empty; no undelivered block is overwritten). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
@@ -4567,16 +4569,16 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Native firmware: TOC read from the first track to endTNO, busy for 150 drive ticks (2 s) afterwards, then plays startTNO when bit 7 is set (ring fixture checks the playing status); startTNO 0 / >99 or endTNO 0 / >99 (not $FF) is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
@@ -4837,16 +4839,16 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case ring (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Sectors outside the disc (the TOC lead-out once read, else the MSF range LBA < 449850) are a typed invalid request, checked at the call and again when the queued request starts. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
@@ -4879,12 +4881,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Sectors outside the disc (the TOC lead-out once read, else the MSF range LBA < 449850) are a typed invalid request, checked at the call and again when the queued request starts. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
@@ -5011,16 +5013,16 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_cdbios_test.py)"
     },
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case bad_request (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case bad_request (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "A count of 0, or sector + count beyond the disc (never an open-ended read), is a typed invalid request. Sectors outside the disc (the TOC lead-out once read, else the MSF range LBA < 449850) are a typed invalid request, checked at the call and again when the queued request starts. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
@@ -5053,12 +5055,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Native firmware takes the second long as the last sector (manual/CDBIOS.INC reading); the megadev 'count' reading stays disputed until reference validation. ROMREADE with last < first is a typed invalid request. Sectors outside the disc (the TOC lead-out once read, else the MSF range LBA < 449850) are a typed invalid request, checked at the call and again when the queued request starts. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c), queued requests run by the level-4 drive process."
@@ -5091,12 +5093,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5129,12 +5131,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Native firmware fills bios_status, led, cdd_status status/report/abs time/first/last/lead-out, volume and header; other cdd_status bytes are 0. First/last track numbers are stored in binary (the layout does not state BCD; reference validation decides). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5197,12 +5199,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Native firmware answers only tracks the last completed TOC read covered: carry set and D0 = 0 for a track outside the TOC, beyond DRVINIT's endTNO, or while the TOC is being re-read (the documented 'last read track' fallback is not reproduced). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5265,12 +5267,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5341,12 +5343,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "After the kernel's own ring hold paused the drive (typically CDCSTOP then CDCSTART), the drive process resumes it at the next drive tick; a drive the caller paused or stopped stays so (CDCSTAT answers no block). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5408,12 +5410,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5446,12 +5448,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5484,12 +5486,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "CDCREAD takes the oldest block out of the buffer (the manual's load sample retries CDCREAD without CDCACK after a header mismatch); CDCACK ends its transfer. Native firmware prepares the 2048 user bytes after the header (the CDCTRN transfer length) for every destination and returns the header in D0. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5522,12 +5524,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Native firmware moves a Mode 1 block's 2048 user bytes and advances A0 by as much: the manual's load sample keeps the returned A0 as the next load pointer (contiguous file loading). The host-data transfer moves at most $200 bytes per native step on a continuation entry; its progress (words left, a ring generation, A0 at the call) is kept on the guest stack. Any change of the prepared block or the data stream between steps (CDCREAD/CDCTRN/CDCACK/CDCSTART/CDCSTOP from an interrupt, a queued read started by a drive tick) ends it with the carry set and A0 unchanged, as does DSR falling; carry clear always means the prepared block's data and header. Odd A0/A1 is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5560,12 +5562,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5808,12 +5810,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Modes 0-7; any other mode is a typed invalid request. SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -5845,12 +5847,12 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test"
+    "sega_cd_native_cdbios_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "Native firmware: Mode 1 only; bits 2-3 accepted (no error blocks in the drive model); Mode 2 / CD-DA decode is a typed fault (invalid request). SEG-154 slice 2 (ADR 0366): native C CD-BIOS (scd_native.c)."
@@ -6238,13 +6240,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6281,13 +6283,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6324,13 +6326,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6368,13 +6370,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6413,13 +6415,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6458,13 +6460,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6502,13 +6504,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6546,13 +6548,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6589,13 +6591,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_bram_test",
     "sega_cd_bram_codec_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_bram_test.py: final image byte-compared with an independent Python model of the public format)"
     },
     {
      "kind": "specification",
@@ -6686,13 +6688,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_cdbios_test",
     "sega_cd_native_cdda_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "calling": "data"
@@ -7708,13 +7710,13 @@
     "validation": "synthetic"
    },
    "tests": [
-    "sega_cd_native_firmware_test",
+    "sega_cd_native_cdbios_test",
     "sega_cd_native_cdda_test"
    ],
    "evidence": [
     {
      "kind": "synthetic",
-     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_firmware_test.py)"
+     "ref": "tools/sega_cd_native_firmware_fixture.py case cdbios cdrom (tests/sega_cd_native_cdbios_test.py)"
     }
    ],
    "notes": "SEG-154 slice 2 (ADR 0366): the native CDBSTAT writes bios_status, cdd_status status/report/abs time/first/last/lead-out, volume and header; LEDSET writes led.w; untracked cdd_status bytes are 0. CD-DA slice: also the song number (BP3, from the last absolute time and the TOC) and BP15 flags of that report; tests also sega_cd_native_cdda_test."
@@ -8244,7 +8246,7 @@
    "gpgx_libretro",
    "buram_tool"
   ],
-  "native_service": "SEG-154 slice 4 (ADR 0366 section 2.10): the native _BURAM implements this format in platforms/sega-cd/runtime/scd_native_bram.c (pure codec, five public test vectors in tests/sega_cd_bram_codec_test.c); an image the firmware writes is byte-compared with an independent Python model of the format and an image the model writes is read by the firmware (tests/sega_cd_native_firmware_test.py)."
+  "native_service": "SEG-154 slice 4 (ADR 0366 section 2.10): the native _BURAM implements this format in platforms/sega-cd/runtime/scd_native_bram.c (pure codec, five public test vectors in tests/sega_cd_bram_codec_test.c); an image the firmware writes is byte-compared with an independent Python model of the format and an image the model writes is read by the firmware (tests/sega_cd_native_bram_test.py)."
  },
  "hardware_conventions": [
   "Sub: after BIOS init, interrupt levels 2 (software V-INT from main) and 4 (CDD) are enabled; levels 5 (CDC) and 6 (subcode) toggled by CD-ROM calls; user code must change $FF8032 mask with bit ops only and never raise SR mask above level 4 while calling BIOS (levels >4 are system-exclusive) [bios_manual 2-1]",

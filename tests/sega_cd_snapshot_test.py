@@ -90,7 +90,8 @@ def session(prog, plan, frames, tmp, tag, extra=()):   # extra: extra program ar
     plan_file.write_text("".join(line + "\n" for line in plan))
     env = dict(os.environ, SCD_SNAP_PLAN=str(plan_file), SCD_SNAP_LOG=str(log))
     set_arg = prog["set"] % frames if "%d" in prog["set"] else prog["set"]
-    r = subprocess.run([str(prog["exe"]), "--disc-dir", str(prog["disc"]), "--bios", str(prog["bios"]), *prog["args"], "--set", set_arg, *extra],
+    bios = ["--bios", str(prog["bios"])] if prog["bios"] is not None else []   # a native-firmware program takes none
+    r = subprocess.run([str(prog["exe"]), "--disc-dir", str(prog["disc"]), *bios, *prog["args"], "--set", set_arg, *extra],
                        capture_output=True, text=True, timeout=900, env=env)
     return r.returncode, parse(log) if log.exists() else None
 

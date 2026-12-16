@@ -15,6 +15,7 @@
  * state) and retried once main hands Word RAM over. */
 #include "scd_runtime.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "scd_native_abi.h"
@@ -2234,4 +2235,77 @@ int scd_native_sub_epoch(ScdMachine *m, uint32_t pc) {
   sub->next += UINT64_C(40) * sub->cycle_ticks;
   scd_log(m, 0x71U, ssp, entry);
   return 0;
+}
+
+/* ---- snapshots (ADR 0366 section 2.12) ------------------------------------------------------------------------------------- */
+
+/* Every execution-affecting field of ScdNativeFirmware, in a fixed order: the snapshot section's layout. Not state: `active` (the program's), the fault
+ * record (a stopped machine is never saved) and the step counters (a report figure). */
+void scd_native_state_visit(ScdNativeFirmware *n, const ScdNativeStateVisitor *v) {
+  ScdNativeCd *cd = &n->cd;
+  ScdNativeBram *b = &n->bram;
+  uint32_t i;
+  uint32_t *const boot[] = {&n->main_phase, &n->main_index, &n->main_result, &n->sub_phase, &n->sub_index, &n->read_phase, &n->read_lba, &n->read_count, &n->read_done,
+                            &n->read_offset, &n->read_last_pt, &n->sp_address, &n->sp_size, &n->sp_start, &n->boot_blocks};
+  uint32_t *const drive[] = {&cd->queue_head, &cd->queue_count, &cd->busy, &cd->sent, &cd->last_fn, &cd->ticks, &cd->rs0, &cd->rs1, &cd->abs_msf, &cd->toc_phase,
+                             &cd->toc_valid, &cd->toc_track, &cd->first_track, &cd->last_track, &cd->toc_end, &cd->leadout, &cd->toc_read_last, &cd->rom_active,
+                             &cd->rom_any, &cd->rom_held, &cd->reading, &cd->rom_next, &cd->rom_end, &cd->ring_head, &cd->ring_count, &cd->last_header, &cd->cur_header,
+                             &cd->ring_gen, &cd->hold_paused, &cd->volume, &cd->master_volume, &cd->cdc_mode, &cd->autoplay, &cd->autoplay_track, &cd->settle,
+                             &cd->sent_code, &cd->msc_active, &cd->msc_mode, &cd->msc_track, &cd->msc_armed, &cd->msc_poll, &cd->drive_track, &cd->fade_target, &cd->fade_rate};
+  uint32_t *const call[] = {&b->initialized, &b->busy, &b->phase, &b->index, &b->carry, &b->sp, &b->a0, &b->a1, &b->d1, &b->mode, &b->size, &b->start, &b->found_start,
+                            &b->found_size, &b->out_mask, &b->out_d0, &b->out_d1, &b->out_a0};
+#if UINTPTR_MAX > 0xFFFFFFFFU
+  /* A new field changes one of these sizes: add it above (or, when it is no state, here). */
+  _Static_assert(sizeof(ScdNativeCd) == sizeof drive / sizeof drive[0] * 4U + sizeof cd->queue + sizeof cd->track_start + sizeof cd->track_data + sizeof cd->ring_pt + sizeof cd->ring_header,
+                 "ScdNativeCd: a field is missing from the snapshot");
+  _Static_assert(sizeof(ScdNativeBram) == sizeof call / sizeof call[0] * 4U + sizeof b->name + sizeof b->loaded + sizeof b->dirty + sizeof b->media,
+                 "ScdNativeBram: a field is missing from the snapshot");
+  _Static_assert(offsetof(ScdNativeFirmware, cd) == 112U && offsetof(ScdNativeFirmware, bram) == 112U + sizeof(ScdNativeCd) && sizeof boot / sizeof boot[0] == 15U,
+                 "ScdNativeFirmware: a field is missing from the snapshot (active, the fault record and steps are not state)");
+#endif
+  for (i = 0; i < sizeof boot / sizeof boot[0]; ++i) v->u32(v->context, boot[i]);
+  v->u64(v->context, &n->read_since);
+  for (i = 0; i < SCD_NATIVE_CD_QUEUE; ++i) {
+    v->u32(v->context, &cd->queue[i].fn);
+    v->u32(v->context, &cd->queue[i].a);
+    v->u32(v->context, &cd->queue[i].b);
+  }
+  for (i = 0; i < sizeof drive / sizeof drive[0]; ++i) v->u32(v->context, drive[i]);
+  for (i = 0; i <= SCD_NATIVE_CD_MAX_TRACKS; ++i) v->u32(v->context, &cd->track_start[i]);
+  v->bytes(v->context, cd->track_data, sizeof cd->track_data);
+  for (i = 0; i < SCD_NATIVE_CD_RING; ++i) {
+    v->u32(v->context, &cd->ring_pt[i]);
+    v->u32(v->context, &cd->ring_header[i]);
+  }
+  for (i = 0; i < sizeof call / sizeof call[0]; ++i) v->u32(v->context, call[i]);
+  v->bytes(v->context, b->name, sizeof b->name);
+  v->bytes(v->context, b->loaded, sizeof b->loaded);
+  v->bytes(v->context, b->dirty, sizeof b->dirty);
+  v->bytes(v->context, b->media, sizeof b->media);
+}
+
+/* A restored state's values: every phase is one the firmware has, every index it uses to address its own tables is inside them, and every volume is one
+ * FDRSET / FDRCHG can set. Guest addresses need no check: they are only ever used through the bus. */
+int scd_native_state_valid(const ScdNativeFirmware *n, uint64_t now) {
+  const ScdNativeCd *cd = &n->cd;
+  const ScdNativeBram *b = &n->bram;
+  uint32_t i;
+  if (n->main_phase > SCD_NMB_DONE || n->sub_phase > SCD_NSB_DONE || n->read_phase > SCD_NRD_DONE) return 0;
+  if ((n->main_index & 1U) != 0U || n->main_index > 0x10000U || n->sp_size > SCD_NATIVE_SP_MAX || n->sub_index > SCD_NATIVE_SP_MAX || n->sp_start > SCD_NATIVE_SP_MAX) return 0;
+  if (n->read_since > now || n->boot_blocks > SCD_WORD_RAM_BYTES / 2048U || n->read_count > SCD_WORD_RAM_BYTES / 2048U || n->read_done > n->read_count) return 0;
+  if (cd->queue_head >= SCD_NATIVE_CD_QUEUE || cd->queue_count > SCD_NATIVE_CD_QUEUE || cd->ring_head >= SCD_NATIVE_CD_RING || cd->ring_count > SCD_NATIVE_CD_RING) return 0;
+  if (cd->toc_phase > 5U || cd->toc_track > SCD_NATIVE_CD_MAX_TRACKS || cd->first_track > SCD_NATIVE_CD_MAX_TRACKS || cd->last_track > SCD_NATIVE_CD_MAX_TRACKS ||
+      cd->toc_read_last > SCD_NATIVE_CD_MAX_TRACKS || cd->autoplay_track > SCD_NATIVE_CD_MAX_TRACKS || cd->msc_track > SCD_NATIVE_CD_MAX_TRACKS)
+    return 0;
+  if (cd->rom_held > 2U || cd->msc_mode > SCD_NATIVE_MSC_REPEAT || cd->volume > 0x400U || cd->master_volume > 0x400U || cd->fade_target > 0x400U || cd->fade_rate > 0x200U) return 0;
+  for (i = 0; i <= SCD_NATIVE_CD_MAX_TRACKS; ++i)
+    if (cd->track_data[i] > 1U) return 0;
+  for (i = 0; i < SCD_NATIVE_CD_RING; ++i)
+    if (cd->ring_pt[i] > 0xFFFFU) return 0;
+  if (b->initialized > 1U || b->busy > SCD_BRM_VERIFY + 1U || b->phase > SCD_NBR_RETURN || b->index > 0xFFFFU || b->size > 0xFFFFU || b->start > SCD_NATIVE_BRAM_BLOCKS ||
+      b->found_start > SCD_NATIVE_BRAM_BLOCKS || b->found_size > SCD_NATIVE_BRAM_BLOCKS)
+    return 0;
+  for (i = 0; i < SCD_NATIVE_BRAM_BLOCKS; ++i)
+    if (b->loaded[i] > 1U || b->dirty[i] > 1U) return 0;
+  return 1;
 }

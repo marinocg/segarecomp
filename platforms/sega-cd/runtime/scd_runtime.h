@@ -851,6 +851,17 @@ int scd_machine_init_bios(ScdMachine *m, const ScdProgram *program, const ScdAut
                           uint32_t bios_size, uint64_t instruction_budget);
 /* The sub's first runnable transition after a reset (ADR 0142 decision 3): verify live PRG RAM against the admitted images. */
 int scd_sub_runnable_epoch(ScdMachine *m, uint32_t pc);
+/* ADR 0366 section 2.12 (scd_native.c): the native firmware's snapshot state. The visitor sees every execution-affecting field in a fixed order (the snapshot
+ * section's layout); `scd_native_state_valid` judges a restored state. */
+typedef struct ScdNativeStateVisitor {
+  void *context;
+  void (*u32)(void *context, uint32_t *value);
+  void (*u64)(void *context, uint64_t *value);
+  void (*bytes)(void *context, uint8_t *data, uint32_t length);
+} ScdNativeStateVisitor;
+void scd_native_state_visit(ScdNativeFirmware *n, const ScdNativeStateVisitor *v);
+int scd_native_state_valid(const ScdNativeFirmware *n, uint64_t now);
+
 /* SEG-154 (ADR 0366, scd_native.c): the native firmware. `scd_native_lookup` is the computed-control authority of the native entries (non-NULL:
  * (cpu, pc) is a native entry of the ABI table; the scheduler still requires its live marker before it runs the entry). The ROM shape is the
  * main $000000 image of a native program (SCD_NATIVE_ROM_BYTES bytes). `scd_native_entry_live` answers whether the live bytes at pc are a

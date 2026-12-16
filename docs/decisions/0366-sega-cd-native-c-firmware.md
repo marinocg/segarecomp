@@ -81,8 +81,8 @@ These are documented firmware choices, not BIOS timing (section 4).
 ### 2.5 State placement and identity
 
 Every game-observable firmware state is in guest memory (slots, VDP register cache `$FFFDB4`, V-INT counter `$FFFE27`, `_INT2FLAG`, `_USERMODE`, the
-sub jump table). Private control state is `ScdNativeFirmware` inside `ScdMachine`: plain integers, no pointers, so a later snapshot section can carry it
-whole (slice 3; until then saving a native program is refused).
+sub jump table). Private control state is `ScdNativeFirmware` inside `ScdMachine`: plain integers, no pointers, so the snapshot section of
+section 2.12 carries it whole.
 
 The program identity hashes `firmware native abi <N> implementation <V> profile <P>` instead of a BIOS digest; status, `--describe` and the report name
 the native firmware (`bios: null`, `firmware.kind = native`, ABI and implementation version, identity digest).
@@ -252,7 +252,7 @@ math of the MIT `buram` tool, cross-checked byte for byte by independent researc
      readers ignore both). Data blocks beyond the end after a delete keep their old bytes.
 - **Interoperability** (release-blocking): the codec reproduces the five public test vectors byte for byte; the native firmware's image after a
   format/write/delete/overwrite sequence equals an independent Python model of the format byte for byte, the model parses it, and an image the
-  model writes is read by the firmware (`tests/sega_cd_bram_codec_test.c`, `tests/sega_cd_native_firmware_test.py` cases `bram`, `bram_import`).
+  model writes is read by the firmware (`tests/sega_cd_bram_codec_test.c`, `tests/sega_cd_native_bram_test.py` cases `bram`, `bram_import`).
   The choices above that differ from `buram` (zeroed vacated slots, the stricter admission) produce images every reader of the format accepts.
 
 ### 2.11 The main boot-ROM library (slice 3)
@@ -285,12 +285,22 @@ the technical bulletins and the hardware manual; no BIOS image or disassembly is
   rules unresolved), DMA_FILL, the decompressors, the sprite-object entries, the fonts (glyphs must be project-authored), INPUT_REPEAT_DELAY,
   COMM_SYNC and the COMM helpers, DMA_COPY, the palette fades, DMA_QUEUE, and the entries with no public description.
 
+### 2.12 Snapshots
+
+A state of a native program (save states, rewind) carries one more section, `NATIVE` (id 20), and the machine flag `$0040` (ADR 0279's container, unchanged
+otherwise; a program with an original BIOS writes exactly the container it wrote before). The section holds a schema word and every execution-affecting
+field of `ScdNativeFirmware` in a fixed order owned by the firmware (`scd_native_state_visit`): the two bootstraps, the CD layer, a `_BURAM` call in
+progress. Not saved: the fault record (a stopped machine is never saved) and the step counters. Compile-time size checks fail the build when a new field
+is not added. A restore stages the section first and refuses phases, table indices, counts or volumes the firmware cannot have
+(`scd_native_state_valid`); guest addresses need no check because they are only used through the bus. The state is bound to the firmware identity (it takes
+the place of the BIOS digest), so a state of another firmware version is refused. Evidence: `sega_cd_native_snapshot_test`.
+
 ## 3. Consequences
 
 - The product contains no firmware code; "the program is the recompiled game plus native platform services" holds literally.
 - A game that executes firmware code as data (copies, checksums, jumps into the middle of a routine) cannot work and stops typed; the documented ABI is
   the whole contract.
-- Each service is reviewable C next to its contract row and tested with project-authored synthetic discs (`tests/sega_cd_native_firmware_test.py`).
+- Each service is reviewable C next to its contract row and tested with project-authored synthetic discs (`tests/sega_cd_native_*_test.py`).
 
 ## 4. Risks
 
