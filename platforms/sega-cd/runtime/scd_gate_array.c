@@ -252,8 +252,8 @@ static int scd_ga_main_access_inner(ScdMachine *m, uint32_t index, uint32_t widt
 
 /* ---- sub side ------------------------------------------------------------------------------------------------------------- */
 
-/* Offsets of devices the profile does not model: font $4C-$57, subcode $100-$1FF. */
-static int scd_ga_sub_unmodelled(uint32_t offset) { return (offset >= 0x4CU && offset < 0x58U) || offset == 0x67U || offset >= 0x100U; }
+/* Offsets of devices the profile does not model: font $4C-$57. */
+static int scd_ga_sub_unmodelled(uint32_t offset) { return (offset >= 0x4CU && offset < 0x58U) || offset == 0x67U || offset >= 0x200U; }
 
 /* SEG-064-T004: the stopwatch ($FF800C, GPGX scd_read_word/scd_write_word case 0x0c; GPGX flags the width "(word access only ?)", so a
  * byte access is not modelled and stops typed). 12 bits, one count per 384 sub cycles (TIMERS_SCYCLES_RATIO) on a free-running grid;
@@ -339,6 +339,10 @@ static int scd_ga_sub_access_inner(ScdMachine *m, uint32_t offset, uint32_t widt
   int plain;
   if (scd_ga_sub_unmodelled(offset)) return scd_ga_unsupported(m, SCD_SUB, 0xFF8000U, offset, width, is_write, pc);
   if (offset == 0x0CU || offset == 0x0DU) return scd_stopwatch_access(m, offset, width, is_write, value, pc);
+  if (offset >= 0x100U) { /* ADR 0368: the subcode buffer */
+    scd_subcode_access(m, offset, width, is_write, value);
+    return 0;
+  }
   if (offset == 0x06U && width == 1U) { /* $FF8006 byte: the LED register as GPGX keeps it ($FF8007 is the CDC data port) */
     if (is_write) m->ga.led = (uint8_t)*value;
     else *value = m->ga.led;

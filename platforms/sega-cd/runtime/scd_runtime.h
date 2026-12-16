@@ -80,6 +80,10 @@ struct GenesisFrameArtifact; /* SEG-078-T001: presented frames (genesis runtime 
 #define SCD_CDD_TOC_STATUS 0x09U   /* GPGX CD_TOC: drive stopped with a disc loaded */
 #define SCD_CDD_PLAY 0x01U
 #define SCD_CDD_SEEK 0x02U
+#define SCD_CDD_SCAN 0x03U          /* ADR 0368: fast forward; SCD_CDD_SCAN_BACK is the same reported status running backwards */
+#define SCD_CDD_SCAN_BACK 0x13U
+#define SCD_CDD_OPEN 0x05U          /* ADR 0368: the tray is open */
+#define SCD_CDD_SCAN_SECTORS 30     /* sectors one drive tick of a scan passes (the reference emulator's speed) */
 #define SCD_CDD_END 0x0CU
 
 typedef enum ScdStopClass {
@@ -501,6 +505,7 @@ typedef struct ScdCdd {
   int64_t grid_acc0;        /* BIOS-image profile: the drive accumulator at the anchor (-12 x the sub cycles already run in that line) */
   uint64_t next_tick;       /* next grid point to process while the drive is active */
   uint64_t delivered;       /* data blocks read while playing */
+  uint64_t tray_close_at;   /* machine input `--tray-close`: the tick at which the user closes an open tray (0 = never); not machine state */
 } ScdCdd;
 
 /* SEG-064-T004 / SEG-102 (ADR 0233): the RF5C164 PCM chip's CPU-visible state (scd_pcm.c): the register file, the 64 KiB wave RAM and,
@@ -615,6 +620,7 @@ typedef struct ScdMix {
 #define SCD_NATIVE_CD_QUEUE 4U         /* queued DRIVE / CD-ROM requests (overflow is a typed invalid request, never a silent drop) */
 #define SCD_NATIVE_CD_RING 6U          /* decoded blocks held for the caller */
 #define SCD_NATIVE_CD_MAX_TRACKS 99U
+#define SCD_NATIVE_SUBCODE_QUEUE 8U    /* Q codes held for SCDPQ (more are lost, counted and reported by SCDSTAT) */
 typedef struct ScdNativeCdRequest {
   uint32_t fn, a, b;
 } ScdNativeCdRequest;
@@ -634,6 +640,12 @@ typedef struct ScdNativeCd {
   uint32_t sent_code;                                                                     /* TX3 of the last command (a report request's code) */
   uint32_t msc_active, msc_mode, msc_track, msc_armed, msc_poll, drive_track;             /* CD-DA: music position, one-track mode, drive's track */
   uint32_t fade_target, fade_rate;                                                        /* FDRCHG: the volume ramp the drive process steps */
+  uint32_t scan_paused;                                                                   /* the running scan started from a pause (MSCSCANOFF pauses again) */
+  uint32_t standby_after, pause_ticks, standby, standby_lba;                              /* CDBPAUSE: ticks of pause until stand-by (0: never); the position to come back to */
+  uint32_t scd_mode, scd_head, scd_count, scd_have_last, scd_crc_errors, scd_lost;        /* subcode: SCDSTART's mode, the queue of Q codes, the error counts of SCDSTAT */
+  uint8_t scd_q[SCD_NATIVE_SUBCODE_QUEUE][12];
+  uint8_t scd_last[12];
+  uint32_t cbt_phase, cbt_type, cbt_buffer, cbt_done;                                     /* _CDBOOT: the request CBTINT works on, the last disc type, the caller's buffer, bytes read */
 } ScdNativeCd;
 
 /* SEG-154 slice 4 (ADR 0366 section 2.10): the _BURAM service. One call runs as a sequence of continuation steps; this is its progress and the
@@ -657,6 +669,7 @@ typedef struct ScdNativeBram {
 typedef struct ScdNativeFirmware {
   uint32_t active;
   uint32_t main_phase, main_index, main_result;     /* the main bootstrap */
+  uint32_t warm;                                    /* this bootstrap is a restart: RAM, video and sound hold what the program left */
   uint32_t sub_phase, sub_index;                    /* the sub bootstrap */
   uint32_t read_phase, read_lba, read_count, read_done, read_offset, read_last_pt;   /* the sub bootstrap's disc read (CDD/CDC registers) */
   uint64_t read_since;                              /* guest tick of the read's last progress (its timeout origin) */
@@ -675,6 +688,7 @@ typedef struct ScdMachine {
   ScdCdd cdd;
   ScdDisc *disc;
   uint8_t prg_ram[SCD_PRG_RAM_BYTES];
+  uint8_t subcode_buffer[128];           /* ADR 0368: the Gate Array's subcode buffer ($FF8100) */
   uint8_t word_ram[SCD_WORD_RAM_BYTES];   /* 2M layout; 1M banks are the word interleave of this array */
   uint8_t work_ram[SCD_WORK_RAM_BYTES];
   void *vdp_host;                         /* GenesisRuntime used only as the VDP device host (scd_vdp.c) */
@@ -851,6 +865,12 @@ int scd_machine_init_bios(ScdMachine *m, const ScdProgram *program, const ScdAut
                           uint32_t bios_size, uint64_t instruction_budget);
 /* The sub's first runnable transition after a reset (ADR 0142 decision 3): verify live PRG RAM against the admitted images. */
 int scd_sub_runnable_epoch(ScdMachine *m, uint32_t pc);
+/* ADR 0368 (scd_subcode.c): the subcode channel of the sector under the head and the Gate Array's subcode buffer. */
+uint16_t scd_subcode_crc(const uint8_t *data, uint32_t length);
+int scd_subcode_q(const ScdDisc *disc, int32_t lba, uint32_t index, uint8_t q[12]);
+void scd_subcode_sector(ScdMachine *m, int32_t lba, uint32_t index);
+void scd_subcode_access(ScdMachine *m, uint32_t offset, uint32_t width, int is_write, uint32_t *value);
+
 /* ADR 0366 section 2.12 (scd_native.c): the native firmware's snapshot state. The visitor sees every execution-affecting field in a fixed order (the snapshot
  * section's layout); `scd_native_state_valid` judges a restored state. */
 typedef struct ScdNativeStateVisitor {

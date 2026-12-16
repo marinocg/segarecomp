@@ -61,7 +61,7 @@ static const uint32_t k_section_max[SEC_LAST + 1] = {
   0U, 512U, 1024U, SCD_PRG_RAM_BYTES, SCD_WORD_RAM_BYTES, SCD_WORK_RAM_BYTES, 1024U, SCD_CDC_BUFFER_BYTES + 2352U + 256U, 256U, 66000U, 256U,
   80000U, SCD_BACKUP_RAM_BYTES + 16U, 128U, 4U + SCD_OVERLAY_MAX_GROUPS * OVERLAY_ENTRY_BYTES, 16U + 2U * SCD_DYN_MAX_BINDINGS * DYN_BIND_BYTES, 8U + SCD_LEDGER_MAX * 8U,
   GENESIS_SNAPSHOT_PART_VDP_MAX + GENESIS_SNAPSHOT_PART_IO_MAX + 512U + RASTER_BYTES + GENESIS_VDP_VRAM_BYTES + 64U, 110000U, MOD_HEADER_BYTES + SCD_MOD_BODY_MAX,
-  4U + sizeof(ScdNativeFirmware)};
+  4U + sizeof(ScdNativeFirmware) + 128U};
 
 static const char k_exec_tag[] = "segarecomp.scd.scdstate.exec.v1";
 static const char k_disc_tag[] = "segarecomp.scd.disc.v1";
@@ -138,6 +138,11 @@ static const char *machine_refusal(const ScdMachine *machine, int restoring) {
   if (m->program == NULL || m->program->disc.identity == NULL || m->authentic->bios_sha256 == NULL) return "the disc or BIOS has no verified identity";
   if (m->stop.stop_class != SCD_STOP_NONE) return "the machine is in a typed stop";
   if (m->materialize || m->verify_only || m->capture_kind != 0U || m->reloc != NULL) return "a build pass is running";
+  if (m->native.active == 0U) {   /* ADR 0368: the subcode buffer travels with the native section only; an original-BIOS state keeps its format, so a machine that used the buffer is not saved */
+    uint32_t i;
+    for (i = 0U; i < sizeof m->subcode_buffer; ++i)
+      if (m->subcode_buffer[i] != 0U) return "the program reads the disc's subcode";
+  }
   if (m->access_trace != NULL || m->write_log != NULL || m->pcm_trace != NULL || m->event_log != NULL || m->coverage != NULL) return "a diagnostic observer is attached";
   if (m->sub_wait_request != 0U) return "the machine is inside an instruction";
   if (m->input != NULL && (!m->input->live || m->input->recording || m->input->next != m->input->count)) return "input is scripted or being recorded";
@@ -900,7 +905,7 @@ static void put_mod(SvcWriter *w, const ScdMachine *m, ScdSnapshotStatus *status
 
 /* SEG-154 (ADR 0366 2.12): the native firmware's private state: a section schema, then the fields in the owner's order (scd_native_state_visit). Everything the game can see of
  * the firmware is in guest memory and travels with it. */
-#define NATIVE_SECTION_SCHEMA 1U
+#define NATIVE_SECTION_SCHEMA 2U   /* 2: the restart flag, scan, stand-by, subcode and _CDBOOT, and the subcode buffer (ADR 0368) */
 static void native_put_u32(void *context, uint32_t *v) { svc_w_u32((SvcWriter *)context, *v); }
 static void native_put_u64(void *context, uint64_t *v) { svc_w_u64((SvcWriter *)context, *v); }
 static void native_put_bytes(void *context, uint8_t *data, uint32_t length) { svc_w_bytes((SvcWriter *)context, data, length); }
@@ -912,12 +917,14 @@ static void put_native(SvcWriter *w, ScdMachine *m) {
   const ScdNativeStateVisitor v = {w, native_put_u32, native_put_u64, native_put_bytes};
   svc_w_u32(w, NATIVE_SECTION_SCHEMA);
   scd_native_state_visit(&m->native, &v);
+  svc_w_bytes(w, m->subcode_buffer, sizeof m->subcode_buffer);
 }
 
 static int get_native(SvcReader *r, ScdMachine *s) {
   const ScdNativeStateVisitor v = {r, native_get_u32, native_get_u64, native_get_bytes};
   REQ(svc_r_u32(r) == NATIVE_SECTION_SCHEMA);
   scd_native_state_visit(&s->native, &v);
+  svc_r_bytes(r, s->subcode_buffer, sizeof s->subcode_buffer);
   REQ(svc_r_done(r));
   if (s->backup_ram_present == 0U && s->native.bram.busy != 0U) {   /* a call that has read blocks of a backup RAM this machine does not have (the section before this one is decoded) */
     uint32_t i;

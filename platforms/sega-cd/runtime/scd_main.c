@@ -637,7 +637,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
   ScdLiveSummary live_summary;
   int live_exit = 0;
   unsigned set_count = 0, i;
-  uint64_t budget = 0U, slice_ticks = 0U, slice_seed = 0U, until_tick = UINT64_MAX;
+  uint64_t budget = 0U, slice_ticks = 0U, slice_seed = 0U, until_tick = UINT64_MAX, tray_close = 0U;
   int have_seed = 0;
   ScdRunResult result;
   char frame_sha[65];
@@ -663,6 +663,9 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
       if (!scd_parse_u64(value, &slice_seed)) return 2;
       have_seed = 1;
     } else if (strcmp(flag, "--set") == 0 && set_count < 16U) sets[set_count++] = value;
+    else if (strcmp(flag, "--tray-close") == 0) { /* ADR 0368: the machine-time instant at which the user closes a tray the program opened */
+      if (!scd_parse_u64(value, &tray_close) || tray_close == 0U) return 2;
+    }
     else if (strcmp(flag, "--until-tick") == 0) { /* SEG-064-T005: end the run at a machine-time instant (result `deadline`) */
       if (!scd_parse_u64(value, &until_tick) || until_tick == 0U) return 2;
     } else if (strcmp(flag, "--capture-onset") == 0) { /* SEG-065-T003: frame capture at a vertical-blank onset count */
@@ -719,6 +722,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
       return 1;
     }
     machine.materialize = materialize_dir != NULL ? 1U : 0U;
+    machine.cdd.tray_close_at = tray_close;
     if (machine.materialize && scd_reloc_attach(&machine) != 0) { /* SEG-111 (ADR 0255): the build pass's bounded write-stream observer */
       scd_disc_close(&disc);
       return 1;
