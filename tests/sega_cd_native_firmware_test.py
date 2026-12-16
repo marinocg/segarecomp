@@ -25,8 +25,7 @@ Expectations are hand-derived from the fixture (tools/sega_cd_native_firmware_fi
     stop backup_ram_unsupported without --backup-ram, and the typed faults (selector 9: class 2; a call before BRMINIT: class 3);
   - reports are identical across repeated runs and under fixed and seeded scheduler partitions; `--describe` names the native firmware;
   - `--firmware native` with a --bios is refused; a BIOS file is never the native boot profile.
-The main boot-ROM library (case mainlib) is not implemented yet (SEG-154 slice 3): that case is EXPECTED to stop at its first call with the typed
-firmware fault `unimplemented` naming that entry.
+The main boot-ROM library (slice 3, cases mainlib / mainlib_invalid) is tested by tests/sega_cd_native_mainlib_test.py.
 usage: sega_cd_native_firmware_test.py <segarecomp> <cc> <source-root>
 """
 import json
@@ -617,16 +616,6 @@ with tempfile.TemporaryDirectory() as t:
     native_src = (ROOT / "platforms" / "sega-cd" / "runtime" / "scd_native.c").read_text()
     direct = sorted(set(re.findall(r"->(?:cdd|cdc|disc|cdda|ga|pcm|backup_ram\w*)\b|\bscd_(?:cdd|cdc|disc|cdda|ga|backup_ram)_\w+", native_src)))
     check(not direct, f"the native firmware reads no device model state directly ({direct})")
-
-    # The boot-ROM library is not implemented yet (slice 3): the case stops, typed, at its first call.
-    for case in ("mainlib",):
-        d, e = build_disc(tmp, case)
-        o, done, st = build_program(tmp, d, case)
-        r = run(o / st.get("program", "program"), d)
-        fault = r.get("firmware", {}).get("fault") or {}
-        want = e["first_stop"]
-        check(st.get("status") == "ok" and r.get("stop", {}).get("class") == "firmware_fault" and all(fault.get(key) == want[key] for key in want),
-              f"{case}: expected typed stop at the first unimplemented service {want} ({fault})")
 
     bad = subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(disc / "disc.cue"), "--firmware", "native", "--bios", str(disc / "track01.bin"), "--output", str(tmp / "x"),
                           "--runtime-dir", str(ROOT), "--cc", CC, "--budget", BUDGET], capture_output=True, text=True, timeout=60)
