@@ -61,8 +61,8 @@ Cases:
   cdda_repeat MSCPLAYR {3} for many drive ticks, MSCPAUSEON (+$20), MSCSTOP; MSCPLAYT {00:02:58} (LBA 58) on to the disc's end (+$40).
   cdda_seek_fader  MSCSEEK {2} (+$20: paused at 00:02:48), MSCSEEKT {00:03:05} (+$40: paused at LBA 80, song 3), MSCPAUSEOFF; FDRCHG
               {$0100, $0040} until the volume reaches $100 (+$60), FDRCHG {$0300, $0400} (at once, +$80), FDRSET master $0200 (+$A0), MSCSTOP.
-  Each of the three ends, after its results, with one invalid request (the typed class-3 fault): cdda_once MSCSTOP then MSCPAUSEOFF (no
-  music position: refused when the drive process starts it, detail 0), cdda_repeat MSCPLAY1 {1} (the data track is not a song, detail 1),
+  Each of the three ends, after its results, with one invalid request (the typed class-3 fault): cdda_once (after MSCSTOP and a MSCPAUSEOFF with no
+  music position, the drive's resume: playing, +$A0) MSCSEEK {1} (the data track, detail 1), cdda_repeat MSCPLAY1 {1} (the data track is not a song, detail 1),
   cdda_seek_fader FDRCHG with rate 0 (detail = D1).
   cdda_bad_track  MSCPAUSEON with nothing playing (accepted: the fault is MSCPLAY's), then MSCPLAY {4} on a 3-track disc: class 3 (detail 4).    cdda_bad_time   MSCPLAYT {00:10:00} beyond the disc: class 3.
   cdda_data_time  MSCPLAYT {00:02:10} (LBA 10, inside the data track): class 3.

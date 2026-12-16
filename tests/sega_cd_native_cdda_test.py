@@ -47,7 +47,7 @@ def build_disc(tmp, case):
 def build_program(tmp, disc, name):
     out = tmp / ("build-" + name)
     subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(disc / "disc.cue"), "--firmware", "native", "--output", str(out), "--runtime-dir", str(ROOT),
-                    "--cc", CC, "--budget", BUDGET], capture_output=True, text=True, timeout=900)
+                    "--cc", CC, "--budget", BUDGET, "--cache-dir", str(tmp / "objects")], capture_output=True, text=True, timeout=900)
     status = json.loads((out / "status.json").read_text()) if (out / "status.json").exists() else {}
     return out / status.get("program", "program"), status
 

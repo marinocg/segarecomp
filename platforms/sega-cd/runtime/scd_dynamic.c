@@ -267,8 +267,10 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
   const ScdDynamicProgram *p = scd_dyn_program(m);
   uint8_t anchor[SCD_DYN_ANCHOR_BYTES];
   uint32_t i, img_index, occurrences = 0U, best_len = 0U, ties = 0U, tied_images[8], rlo, rhi;
-  ScdDynamicCandidate best;
+  uint32_t files_len = 0U, files_ties = 0U;
+  ScdDynamicCandidate best, files;
   memset(&best, 0, sizeof best);
+  files = best;
   if (!scd_dyn_region(cpu, pc, &rlo, &rhi) || anchor_at < rlo || anchor_at + SCD_DYN_ANCHOR_BYTES > rhi) return SCD_DYN_REFUSE_NO_SOURCE;   /* the anchor lies wholly inside PC's memory */
   for (i = 0; i < SCD_DYN_ANCHOR_BYTES; ++i) {
     const uint8_t *live = scd_code_byte(m, cpu, anchor_at + i);
@@ -290,6 +292,13 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
     }
     m->dyn.scans += 1U;
     m->dyn.scan_bytes += img->length;
+    /* ADR 0367: the boot area (always the last image) has its own occurrence count, and a repetitive anchor in it never turns an identified file into an ambiguity */
+    if (img->first_lba == 0U) {
+      files = best;
+      files_len = best_len;
+      files_ties = ties;
+      occurrences = 0U;
+    }
     for (at = 0U; at + SCD_DYN_ANCHOR_BYTES <= img->length; ++at) {
       const uint8_t *hit = (const uint8_t *)memchr(bytes + at, anchor[0], img->length - at - (SCD_DYN_ANCHOR_BYTES - 1U));
       uint32_t lo_i, hi_i, pc_off, run;
@@ -298,6 +307,13 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
       if (memcmp(hit, anchor, SCD_DYN_ANCHOR_BYTES) != 0) continue;
       if (++occurrences > SCD_DYN_MAX_CANDIDATES) {
         free(bytes);
+        bytes = NULL;
+        if (img->first_lba == 0U && files_len >= SCD_DYN_MIN_RUN) {
+          best = files;
+          best_len = files_len;
+          ties = files_ties;
+          break;
+        }
         m->dyn.ambiguity_run = 0U;
         m->dyn.ambiguity_count = occurrences;
         m->dyn.ambiguity_images[0] = img->id;

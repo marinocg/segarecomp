@@ -442,12 +442,21 @@ static uint32_t lib_cmd_at(uint32_t cmd, uint32_t offset) {
 
 static uint32_t lib_vram_write(uint32_t address) { return lib_cmd_at(UINT32_C(0x40000000), address); }
 
-/* The auto-increment the caller's register 15 holds (from the cache), the step a sequence of data-port words advances by. */
+/* The auto-increment a sequence of data-port words advances by: the cached register 15, also written to the VDP, so the address a step computes and the one the
+ * VDP advances to agree even when the program wrote register 15 without the cache (which the library's contract does not allow). */
 static int lib_increment(ScdNativeCtx *x, uint32_t *inc) {
   uint32_t v = 0U;
   if (lib_cache(x, 15U, &v) != 0) return 1;
   *inc = v & 0xFFU;
-  return 0;
+  return wr(x, LIB_VDP_CTRL, 2U, 0x8F00U | *inc);
+}
+
+/* The entries whose layout is fixed (clears, the sprite list, the palette) work at auto-increment 2 and leave the caller's: register 15 is 2 for the step
+ * only, then the cached value again. */
+static int lib_word_steps(ScdNativeCtx *x) { return wr(x, LIB_VDP_CTRL, 2U, 0x8F02U); }
+static int lib_restore_steps(ScdNativeCtx *x) {
+  uint32_t inc = 0U;
+  return lib_increment(x, &inc);
 }
 
 /* 68000 -> VDP DMA of `words` words from `source` to the destination of `cmd` (CD5 added): register 1's DMA enable from the cache for the
@@ -497,8 +506,10 @@ static int lib_rect(ScdNativeCtx *x, uint32_t entry, uint32_t *p) {
   const ScdCpu *c = scd_nc(x);
   const int minus_one = entry == LIB_LOAD_STAMP_MAP;
   const uint32_t width = (c->d[1] & 0xFFFFU) + (minus_one ? 1U : 0U), height = (c->d[2] & 0xFFFFU) + (minus_one ? 1U : 0U);
-  const uint32_t total = width * height;
+  const uint64_t cells = (uint64_t)width * height;
+  const uint32_t total = (uint32_t)cells;
   uint32_t pitch = 0U, inc = 0U, n = 0U;
+  if (cells > 0xFFFFFFFFU) return lib_invalid(x, entry, c->d[1] & 0xFFFFU);
   if (*p >= total) return LIB_FINISHED;
   if (rd(x, LIB_PLANE_WIDTH, 2U, &pitch) != 0 || lib_increment(x, &inc) != 0) return -1;
   while (*p < total && n < LIB_STEP_WORDS) {
@@ -566,13 +577,14 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t *p0, uint32_t *p1)
   case LIB_CLEAR_VRAM: /* auto-increment 2, VRAM $0000-$FFFF in steps of LIB_STEP_WORDS, then the 40 VSRAM words */
     if (*p0 == 0U && lib_vdp_set(x, 0x8F02U) != 0) return -1;
     if (*p0 < 0x8000U) {
-      if (lib_fill_run(x, UINT32_C(0x40000000), 2U, *p0, LIB_STEP_WORDS, 0U) != 0) return -1;
+      if (lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000000), 2U, *p0, LIB_STEP_WORDS, 0U) != 0 || lib_restore_steps(x) != 0) return -1;
       *p0 += LIB_STEP_WORDS;
       return LIB_MORE;
     }
-    return lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 ? -1 : LIB_FINISHED;
-  case LIB_CLEAR_VSRAM: return lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 ? -1 : LIB_FINISHED;
+    return lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 || lib_restore_steps(x) != 0 ? -1 : LIB_FINISHED;
+  case LIB_CLEAR_VSRAM: return lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 || lib_restore_steps(x) != 0 ? -1 : LIB_FINISHED;
   case LIB_CLEAR_TABLES: /* plane A + B $C000-$FFFF, window $A000 (4 KiB), the first sprite entry $B800; p0 = table, p1 = words done */
+    if (lib_word_steps(x) != 0) return -1;
     while (*p0 < 3U) {
       const uint32_t left = lib_tables[*p0][1] - *p1, n = left < LIB_STEP_WORDS ? left : LIB_STEP_WORDS;
       if (lib_fill_run(x, lib_vram_write(lib_tables[*p0][0]), 2U, *p1, n, 0U) != 0) return -1;
@@ -583,6 +595,7 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t *p0, uint32_t *p1)
       }
       if (n == LIB_STEP_WORDS) break;
     }
+    if (lib_restore_steps(x) != 0) return -1;
     return *p0 >= 3U ? LIB_FINISHED : LIB_MORE;
   case LIB_LOAD_DEFAULT_VDP_REGS:
     for (i = 0; i < 15U; ++i)
@@ -640,11 +653,11 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t *p0, uint32_t *p1)
   case LIB_COPY_PAL: /* the palette cache to CRAM (DMA) when the update flag is set; the flag is cleared */
     if (rd(x, LIB_UPDATE_FLAGS, 1U, &v) != 0) return -1;
     if ((v & 0x01U) == 0U) return LIB_FINISHED;
-    if (lib_dma(x, UINT32_C(0xC0000000), LIB_PALETTE_CACHE, 64U) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v & 0xFEU) != 0) return -1;
+    if (lib_word_steps(x) != 0 || lib_dma(x, UINT32_C(0xC0000000), LIB_PALETTE_CACHE, 64U) != 0 || lib_restore_steps(x) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v & 0xFEU) != 0) return -1;
     return LIB_FINISHED;
   case LIB_COPY_SPRLIST: /* the sprite cache to the VRAM sprite table $B800 (DMA) when V-INT flag bit 0 is set */
     if (rd(x, LIB_VINT_FLAGS, 1U, &v) != 0) return -1;
-    if ((v & 0x01U) != 0U && lib_dma(x, lib_vram_write(0xB800U), LIB_SPRITE_CACHE, 0x140U) != 0) return -1;
+    if ((v & 0x01U) != 0U && (lib_word_steps(x) != 0 || lib_dma(x, lib_vram_write(0xB800U), LIB_SPRITE_CACHE, 0x140U) != 0 || lib_restore_steps(x) != 0)) return -1;
     return LIB_FINISHED;
   case LIB_CLEAR_RAM: { /* A0 = start, D7.l = longs - 1; p0 = longs done */
     const uint32_t total = c->d[7] + 1U;
@@ -783,7 +796,8 @@ static int scd_native_library_step(ScdNativeCtx *x) {
     c->a[7] += SCD_NATIVE_MAIN_LIBRARY_FRAME;
     return rts(x);
   }
-  if (wr(x, c->a[7] + 4U, 4U, p0) != 0 || wr(x, c->a[7] + 8U, 4U, p1) != 0) return 1;
+  /* The whole frame again: a CLEAR_RAM whose region ends below the return address has just cleared it. */
+  if (wr(x, c->a[7], 4U, head) != 0 || wr(x, c->a[7] + 4U, 4U, p0) != 0 || wr(x, c->a[7] + 8U, 4U, p1) != 0) return 1;
   if (r == LIB_SLEEP) return sleep_on(x, SCD_NSVC_M_LIB_STEP);
   return done(x);
 }
