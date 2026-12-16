@@ -1442,7 +1442,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     else if (key == "--optimize" && (value == "0" || value == "1" || value == "2")) o.optimize = value;
     else if (key == "--aot-policy" && (value == "compatibility" || value == "optimized")) o.aot_policy = value;
     else if (key == "--aot-model" && value == "gen2" && !o.aot_model_given) o.aot_model_given = true;
-    else if (key == "--file-first" && (value == "all" || value == "structural" || value == "auto")) o.file_first = value;   // SEG-100 (ADR 0221), `auto` ADR 0363
+    else if (key == "--file-first" && (value == "all" || value == "structural" || value == "auto" || value == "off")) o.file_first = value;   // SEG-100 (ADR 0221), `auto` ADR 0363
     else if (key == "--emit-arg") o.emit_args.push_back(value);   // tests only
     else if (key == "--boot-fixture-profiles" && (value == "0" || value == "1")) o.boot_fixtures = value == "1";
     else if (key == "--static-boot" && (value == "0" || value == "1")) o.static_boot = value == "1";
@@ -1469,7 +1469,9 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
       return 2;
     }
     have_bios = true;
+    if (o.file_first.empty() && o.aot_policy != "optimized") o.file_first = "auto";   // ADR 0367: a native build is file-first unless asked otherwise
   }
+  if (o.file_first == "off") o.file_first.clear();
   if (!have_cue || !have_bios || !have_output || !have_runtime || o.cc.empty() || o.budget == 0 || (argc - 3) % 2 != 0 ||
       ((o.aot_model_given || o.aot_all_images) && o.aot_policy != "optimized") || (!o.file_first.empty() && o.aot_policy == "optimized") || (!o.file_first_files.empty() && o.file_first.empty()) ||
       o.mod_package.empty() != o.mod_identity.empty() || (!o.mod_package.empty() && o.variant_identity.empty())) {   // a mod program is always a bound variant

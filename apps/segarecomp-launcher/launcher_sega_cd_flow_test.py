@@ -246,7 +246,7 @@ def main():
         ff_status = json.loads(next((lib_ff / "sega-cd").glob("*")).joinpath("build", "status.json").read_text())
         check(code == 0 and ff.get("build") == "ok" and ff.get("build_mode_requested") == "file_first" and ff.get("build_mode_effective") == "file_first" and ff.get("file_first_inventory", "").startswith("complete"),
               "T007 file-first: --file-first structural reaches the product; requested and effective mode, and the product's inventory status, are reported (%s)" % out.replace("\n", " | ")[:400])
-        check(ff_status["file_first"] and ff_status["file_first"]["policy"].startswith("file_first.v1:structural:") and ff_status["aot_policy"]["requested"] == "compatibility" and ff_status["aot_policy"]["effective"] == "broad",
+        check(ff_status["file_first"] and ff_status["file_first"]["policy"].startswith("file_first.v2:structural:") and ff_status["aot_policy"]["requested"] == "compatibility" and ff_status["aot_policy"]["effective"] == "broad",
               "T007 file-first: status.json carries file_first while its aot_policy stays Compatibility (the two are independent members)")
         check(ff.get("stop") in (None, "") and ff_report["result"] != "stopped" and result_words(ff_report)[2] == 2 and result_words(ff_report)[5] == 0xCCCC,
               "T007 file-first: the same START script runs the module the legacy build could not compile, at both bases the loader chose (result words %s)" % result_words(ff_report))

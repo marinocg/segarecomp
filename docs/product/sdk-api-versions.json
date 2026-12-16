@@ -276,6 +276,13 @@
      "sha256": "9721cfb386ba42fdb5d7da676a7df3ff8c18add8562b0df0e6e4824bd7042f89",
      "change": "additive",
      "note": "sega-cd build, emit and boot-contract: --firmware native (SEG-154, ADR 0366). original (with --bios) stays the default and is unchanged; native builds with the runtime's native C firmware, needs no BIOS file and refuses --bios (the two cannot be combined); a native program refuses --bios at run time."
+    },
+    {
+     "revision": 4,
+     "tier": "beta",
+     "sha256": "b79b85b3625b7673c5486b3fe1f5a064f3d4cad38801da67eb4ec7e669d59a1e",
+     "change": "additive",
+     "note": "ADR 0367: sega-cd build accepts --file-first off; with --firmware native the default is --file-first auto (without it, or with --firmware original, the default is unchanged: no file-first)."
     }
    ]
   },

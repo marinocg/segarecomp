@@ -77,7 +77,7 @@ When the original game later loads a module wherever its own code puts it, the p
 serves the precompiled bodies for it; every instruction still verifies its own bytes, and anything it cannot identify is the same typed stop as before. The
 static and execution-derived producers keep precedence and remain the fallback; the Compatibility build is the unchanged reference. `status.json` gains
 `file_first` (what was compiled and what was not, typed) and the run report gains a `dynamic` section (bindings, refusals by reason, search cost). The
-launcher and `mod disc-build` use it by default; `sega-cd build` itself compiles it only when asked (`--file-first auto` is structural where the disc has a
+launcher and `mod disc-build` use it by default; `sega-cd build` uses it by default with `--firmware native` and only when asked otherwise (`--file-first auto` is structural where the disc has a
 readable ISO9660 volume and records `file_first_unavailable` where it has not).
 
 ## Code

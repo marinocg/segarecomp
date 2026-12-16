@@ -1,6 +1,6 @@
 # ADR 0366: Sega CD native firmware as host C11 - native entries in a recompiled program, no firmware image
 
-- Status: Accepted (SEG-154 slice 1; slice 2 adds section 2.8; slice "CD-DA" adds section 2.9; slice 4 adds section 2.10). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
+- Status: Accepted (SEG-154 slice 1; slice 2 adds section 2.8; slice "CD-DA" adds section 2.9; slice 4 adds section 2.10; slice 3 adds section 2.11; file-first builds: ADR 0367). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
   (selection without fallback, static knowledge, typed failures) and 4-7 (provenance, discovery, capability measurement, future ROM) stand as amended here.
 - Builds on: ADR 0291 (native GEMS: host C operating on guest-visible state, the precedent), 0142-0145 (BIOS-image profile, sub epoch, handoff), 0257
   (static boot images). Contract: `docs/architecture/sega-cd-machine-contract.md` section 24. ABI inventory: `platforms/sega-cd/firmware/abi/inventory.json`.
@@ -104,7 +104,7 @@ Every firmware service without an implementation is the existing `firmware_fault
 | --- | --- |
 | 1 | documented but unimplemented (a `_CDBIOS`/`_CDBOOT`/`_BURAM` selector, a boot-ROM library entry, `_USERCALL3` absent, a warm reset) |
 | 2 | unknown selector (not in the documented set) |
-| 3 | invalid request (a malformed or unsatisfiable call: queue overflow, DRVINIT/ROMREADN/ROMREADE/FDRSET out of range, CDCSETMODE Mode 2 / CD-DA, odd CDCTRN buffers, a CD-DA track or time outside the disc, an FDRCHG target/rate outside the documented values, MSCPAUSEON/OFF with no music position) |
+| 3 | invalid request (a malformed or unsatisfiable call: queue overflow, DRVINIT/ROMREADN/ROMREADE/FDRSET out of range, CDCSETMODE Mode 2 / CD-DA, odd CDCTRN buffers, a CD-DA track or time outside the disc, an FDRCHG target/rate outside the documented values, a malformed library call: section 2.11) |
 | 4 | unexpected exception (detail = the stacked PC) |
 | 5 | failed boot (detail = the boot result: `$8001` no disc, `$8002` read timeout, `$8003` not bootable, `$8004` bad header, `$8005` bad SP) |
 
@@ -116,7 +116,7 @@ Slice 2 implements the sub kernel's CD layer (section 2.8): the `_CDBIOS` dispat
 `$10`, `$17`, `$18`, `$20`, `$21`, `$80`, `$81`, `$83`, `$85`, `$87`, `$89`, `$8A`-`$8D`, `$95`, `$96`), the level-4 drive process and the level-5 CDC
 process; the sub reset enables IEN4 (with HOCK and a queued initial TOC read) before `_USERCALL0`, and a read enables IEN5 while it decodes. Every other
 documented `_CDBIOS` selector (CD-DA play/seek/scan, the fader change, subcode, the test entries) and every `_CDBOOT` selector stays a class 1
-fault (class 2 when undocumented); the CD-DA play/seek/pause selectors and FDRCHG were added afterwards (section 2.10), `_BURAM` in slice 4 (section 2.10); every boot-ROM library entry except the startup presentation entry `$364` is a class 1 fault until slice 3.
+fault (class 2 when undocumented); the CD-DA play/seek/pause selectors and FDRCHG were added afterwards (section 2.10), `_BURAM` in slice 4 (section 2.10); the boot-ROM library is slice 3 (section 2.11).
 
 Startup presentation (`$364`). Every disc's security block calls this entry during boot (both locally held commercial titles reach it first), so it
 is a required service. The native firmware implements it as an empty presentation: no Sega artwork, sound or text, no frames, registers untouched,
@@ -254,6 +254,36 @@ math of the MIT `buram` tool, cross-checked byte for byte by independent researc
   format/write/delete/overwrite sequence equals an independent Python model of the format byte for byte, the model parses it, and an image the
   model writes is read by the firmware (`tests/sega_cd_bram_codec_test.c`, `tests/sega_cd_native_firmware_test.py` cases `bram`, `bram_import`).
   The choices above that differ from `buram` (zeroed vacated slots, the stricter admission) produce images every reader of the format accepts.
+
+### 2.11 The main boot-ROM library (slice 3)
+
+`$280`-`$3A3` is a table of 73 documented addresses that a game calls with JSR. The contracts come from the public megadev headers and documentation,
+the technical bulletins and the hardware manual; no BIOS image or disassembly is a source. 39 entries with a usable contract are native; the others
+(below) stay class 1.
+
+- **Execution.** An entry runs as bounded steps: at most 256 VDP words (or the matching amount of RAM) per step. A call that needs more keeps a 12-byte
+  frame on the guest stack (entry, tag, two progress longs) and continues on one continuation entry, as CDCTRN does; there is no firmware state, so
+  a library call inside an interrupt handler is safe. Every step addresses the VDP afresh, so a handler that moves the VDP address between two steps
+  does not misplace the rest. Word RAM and cartridge-side waits retry a whole step.
+- **Registers.** Only documented outputs change. The documented clobber lists are permissions, not effects: a preserved register is always safe.
+- **VDP state** goes through the register cache `$FFFDB4` as documented; DMA entries enable DMA from the cached register 1 and restore it.
+- **Implemented:** SET_HBLANK, READ_JOYPAD, DETECT_CONTROLLER, CLEAR_VRAM, CLEAR_TABLES, CLEAR_VSRAM, LOAD_DEFAULT_VDP_REGS, LOAD_VDP_REGS, VDP_FILL,
+  VDP_FILL_CLEAR, DMA_FILL_CLEAR, LOAD_MAP, LOAD_MAP_TEMPLATE, PLANE_FILL, DMA_XFER, DMA_XFER_WORD_RAM, VDP_DISP_ENABLE/DISABLE, LOAD_PAL,
+  LOAD_PAL_UPDATE, COPY_PAL, CLEAR_RAM, VBLANK_WAIT, VBLANK_WAIT_DEFAULT, COPY_SPRLIST, SET_HBLANK_WORK_RAM, DISABLE_HBLANK, PRINT, LOAD_1BPP_TILES,
+  LOAD_STAMP_MAP, PRNG_MOD, PRNG, CLEAR_COMM, TRIGGER_IFL2, SET_VBLANK, LOAD_MAP_HORIZ, TO_BCD_BYTE, TO_BCD, BLANK_DISPLAY (and `$364`, section 2.7).
+- **Choices for disputed or undocumented items**, each pending reference qualification:
+  1. Counts: fills, DMA, maps and tiles take a count; LOAD_STAMP_MAP (documented), CLEAR_RAM and the palette record take count - 1.
+  2. The PRNG is our own 16-bit xorshift (7, 9, 8) over `$FFFE2A`, never 0: a game's random sequence differs from the original's.
+  3. DMA_FILL_CLEAR and the VRAM clears write through the data port: the same memory result as a DMA fill at auto-increment 2, without its device time.
+  4. CLEAR_TABLES clears planes A and B (`$C000`-`$FFFF`), the window (`$A000`, 4 KiB) and the first sprite entry. CLEAR_COMM leaves the COMSTAT cache.
+  5. TO_BCD(_BYTE) above 9999 (99), PRNG_MOD 0, an odd or oversized CLEAR_RAM, a palette record past colour 63, and an H-INT handler outside work RAM
+     (SET_HBLANK_WORK_RAM) are class 3.
+- **The frame protocol.** VBLANK_WAIT stores flags in `$FFFE26` and sleeps until a V-INT handler clears them. A program that installed no handler of its
+  own would sleep forever, so the native default V-INT handler serves it: when the flags are not 0 it copies the sprite list (bit 0) and the palette
+  (update flag), calls `_vint_ex`, reads the pads and clears the flags. With the flags 0 it touches neither the VDP nor the controller ports.
+- **Not implemented (class 1):** the system entries `$280`-`$28C` (BIOS user interface, resets), VBLANK_HANDLER `$290` (RTE or RTS return and register
+  rules unresolved), DMA_FILL, the decompressors, the sprite-object entries, the fonts (glyphs must be project-authored), INPUT_REPEAT_DELAY,
+  COMM_SYNC and the COMM helpers, DMA_COPY, the palette fades, DMA_QUEUE, and the entries with no public description.
 
 ## 3. Consequences
 

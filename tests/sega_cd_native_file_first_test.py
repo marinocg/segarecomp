@@ -3,7 +3,7 @@
 (tools/sega_cd_native_firmware_fixture.py case `boot_copy`): the IP copies an 80-byte routine of its own to work RAM and runs it there; the routine
 holds an assertion (a conditional branch over one trap word).
 
-  - without file-first the copy costs a discovery round; with `--file-first auto` the boot area is a candidate image, the copy binds to it at run time,
+  - without file-first the copy costs a discovery round; with file-first (the default of a native build) the boot area is a candidate image, the copy binds to it at run time,
     and the first program is the final one (one round, no extent beyond the boot images);
   - the machine's end state is the same either way;
   - the native entries are looked up before the dynamic images: the firmware's own vectors and continuations never cause an image search;
@@ -54,8 +54,8 @@ with tempfile.TemporaryDirectory() as t:
     disc = tmp / "disc"
     expect = json.loads(subprocess.run([sys.executable, str(FIXTURE), "build", "--case", "boot_copy", "--out", str(disc)], check=True, capture_output=True, text=True).stdout)
     at = expect["result"] & 0xFFFF
-    ff, sff = build(disc, tmp / "ff", tmp / "cache", "--file-first", "auto", "--static-producers", "0", "--reconstruction", "0")
-    ctl, sctl = build(disc, tmp / "ctl", tmp / "cache", "--reconstruction", "0", "--static-producers", "0")
+    ff, sff = build(disc, tmp / "ff", tmp / "cache", "--static-producers", "0", "--reconstruction", "0")
+    ctl, sctl = build(disc, tmp / "ctl", tmp / "cache", "--file-first", "off", "--reconstruction", "0", "--static-producers", "0")
     covers = lambda e: (lambda f: f[0] == "main" and int(f[2]) <= COPY < int(f[2]) + int(f[3]))(e.split(":"))   # main:<track offset>:<base>:<length>
     copied = [e for e in sctl.get("extents", []) if covers(e)]
     check(sctl.get("status") == "ok" and sctl.get("rounds", 0) >= 2 and len(copied) == 1, f"control: without file-first the copied routine is a discovered extent and a build round ({sctl.get('rounds')}, {sctl.get('extents')})")

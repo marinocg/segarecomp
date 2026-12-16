@@ -2238,7 +2238,7 @@
    "address": "0x000294",
    "kind": "rom_routine",
    "description": "@param[in] A1.l Pointer to HBLANK handler subroutine @clobber None",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2248,11 +2248,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2262,7 +2269,7 @@
    "address": "0x000298",
    "kind": "rom_routine",
    "description": "@param[out] [@ref BIOS_JOY1_HIT] @param[out] [@ref BIOS_JOY1_HOLD] @param[out] [@ref BIOS_JOY2_HIT] @param[out] [@ref BIOS_JOY2_HOLD] @clobber d6-d7/a5-a6",
-   "notes": "Native firmware: 3-button pads on both ports; hit = pressed now and not at the previous call. 6-button reads not implemented. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: 3-button pads on both ports; hit = pressed now and not at the previous call. 6-button reads not implemented. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2272,11 +2279,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2286,7 +2300,7 @@
    "address": "0x00029C",
    "kind": "rom_routine",
    "description": "@param[in] a6.l Pointer to joypad data port @param[out] d7.b Controller type",
-   "notes": "Native firmware: Standard 4-bit peripheral ID (TH high/low reads); TH left as output, high. Output register D7 (bios.def.h; the megadev C wrapper reading D6 is not followed). The init-time JOY1/JOY2 type variables are unresolved and not written. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: Standard 4-bit peripheral ID (TH high/low reads); TH left as output, high. Output register D7 (bios.def.h; the megadev C wrapper reading D6 is not followed). The init-time JOY1/JOY2 type variables are unresolved and not written. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2296,11 +2310,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2310,7 +2331,7 @@
    "address": "0x0002A0",
    "kind": "rom_routine",
    "description": "@clobber d0-d3/a6",
-   "notes": "Native firmware: Clears VRAM by data-port writes (no DMA), then VSRAM; sets auto-increment 2 (cached). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: Clears VRAM by data-port writes (no DMA), then VSRAM; sets auto-increment 2 (cached). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2320,11 +2341,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2334,7 +2362,7 @@
    "address": "0x0002A4",
    "kind": "rom_routine",
    "description": "@clobber d0-d3/a6",
-   "notes": "Native firmware: Clears $C000-$FFFF (planes A and B as 64x64), the window $A000-$AFFF and the first sprite entry; the RAM sprite cache is not touched (unresolved). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: Clears $C000-$FFFF (planes A and B as 64x64), the window $A000-$AFFF and the first sprite entry; the RAM sprite cache is not touched (unresolved). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2344,11 +2372,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2358,7 +2393,7 @@
    "address": "0x0002A8",
    "kind": "rom_routine",
    "description": "@clobber d0-d2",
-   "notes": "Native firmware: 40 VSRAM words. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: 40 VSRAM words. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2368,11 +2403,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2382,7 +2424,7 @@
    "address": "0x0002AC",
    "kind": "rom_routine",
    "description": "@clobber d0-d1/a1-a2 @details 0x8004 - HBLANK disabled - 9-bit (standard) color mode 0x8124 - Mega Drive graphics mode - NTSC (is almost certainly set to PAL on such hardware) - VBLANK enabled - Disable display 0x9011 - Plane size: 512x512 cells 0x8B00 - Scroll mode: full screen 0x8C81 - 40 cell (320px) width 0x8328 - Window nametable: 0xA000 0x8230 - Plane A nametable: 0xC000 0x8407 - Plane B nametable: 0xE000 0x855C - Sprite table: 0xB800 0x8D2F - Horiz Scroll table: 0xBC00 0x8700 - Background color 0 0x8A00 - HBLANK scanline count: 0 0x8F02 - Auto-increment 2 0x9100 - Window plane X position: 0 0x9200 - Window plane Y position: 0",
-   "notes": "Native firmware: The documented 15-register list; plane width cache 128. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: The documented 15-register list; plane width cache 128. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2392,11 +2434,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2406,7 +2455,7 @@
    "address": "0x0002B0",
    "kind": "rom_routine",
    "description": "@param[in] A1.l Pointer to register data @clobber d0-d1/a2",
-   "notes": "Native firmware: Registers 0-18 cached; others written only. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: Registers 0-18 cached; others written only. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2416,11 +2465,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2430,7 +2486,7 @@
    "address": "0x0002B4",
    "kind": "rom_routine",
    "description": "@param[in] D0.l Address (vdp_command format) @param[in] D1.w Length (in words) @param[in] D2.w Value @clobber d0-d2",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2440,11 +2496,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2454,7 +2517,7 @@
    "address": "0x0002B8",
    "kind": "rom_routine",
    "description": "@param[in] D0.l Address (vdp_addr) @param[in] D1.w Length (in words) @clobber d0-d2",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2464,11 +2527,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2478,7 +2548,7 @@
    "address": "0x0002BC",
    "kind": "rom_routine",
    "description": "@param[in] D0.l Address (vdp_command format) @param[in] D1.w Length (in words) @clobber d0-d3/a6",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2488,11 +2558,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2526,7 +2603,7 @@
    "address": "0x0002C4",
    "kind": "rom_routine",
    "description": "@param[in] D0.l VRAM Address (vdp_command format) @param[in] D1.w Map width @param[in] D2.w Map height @param[in] A1.l Pointer to map data @clobber d0-d3/a1/a5",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2536,11 +2613,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2550,7 +2634,7 @@
    "address": "0x0002C8",
    "kind": "rom_routine",
    "description": "@brief Fill a region of a nametable with map data @param[in] D0.l VRAM address (vdp_command format) @param[in] D1.w Map width @param[in] D2.w Map height @param[in] D3.w Template @param[in] A1.l Pointer to map data @clobber d0-d3/a1/a5 @details This is very similar to _VDP_LOAD_MAP, however, the input map data is made up of only single bytes. The value is placed in the lower byte of D3, and the word value is placed in the nametable. Since D3 is not cleared beforehand, the upper byte of the word can be set before calling, making it a \"template\" that applies to each tile.",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2560,11 +2644,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2574,7 +2665,7 @@
    "address": "0x0002CC",
    "kind": "rom_routine",
    "description": "@clobber d0-d3/d5/a5",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2584,11 +2675,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2598,7 +2696,7 @@
    "address": "0x0002D0",
    "kind": "rom_routine",
    "description": "@clobber d0-d3/a6",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2608,11 +2706,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2622,7 +2727,7 @@
    "address": "0x0002D4",
    "kind": "rom_routine",
    "description": "@clobber d0-d3/a6",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2632,11 +2737,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2646,7 +2758,7 @@
    "address": "0x0002D8",
    "kind": "rom_routine",
    "description": "@brief Enable VDP output @details Sets bit 6 on VDP reg. #1. The VDP register buffer is updated.",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2656,11 +2768,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2670,7 +2789,7 @@
    "address": "0x0002DC",
    "kind": "rom_routine",
    "description": "@brief Disable VDP output @details Clears bit 6 on VDP reg. #1. The VDP register buffer is updated.",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2680,11 +2799,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2694,7 +2820,7 @@
    "address": "0x0002E0",
    "kind": "rom_routine",
    "description": "@clobber d0",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11). Record count byte = colours - 1 (disputed: the megadev reference text says the number of colours; the struct comment and the safer reading say minus one).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2704,11 +2830,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2718,7 +2851,7 @@
    "address": "0x0002E4",
    "kind": "rom_routine",
    "description": "@clobber d0",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11). Record count byte = colours - 1 (disputed, as $2E0).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2728,11 +2861,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2742,7 +2882,7 @@
    "address": "0x0002E8",
    "kind": "rom_routine",
    "description": "@clobber a4,d4",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2752,11 +2892,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2838,7 +2985,7 @@
    "address": "0x0002F8",
    "kind": "rom_routine",
    "description": "@clobber d6/a6",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11). D7.L = longs - 1 (disputed); at most 256 KiB, even address, else class 3.",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2848,11 +2995,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2910,7 +3064,7 @@
    "address": "0x000304",
    "kind": "rom_routine",
    "description": "@clobber d0",
-   "notes": "Native firmware: Interrupt mask 0 while waiting; the PRNG advance uses an independent generator (the original sequence is undocumented). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: Interrupt mask 0 while waiting; the PRNG advance uses an independent generator (the original sequence is undocumented). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11). Interrupts are enabled (SR $2000); the wait ends when a V-INT handler clears $FFFE26 - the native default handler does, after the library's per-frame work.",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2920,11 +3074,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2934,7 +3095,7 @@
    "address": "0x000308",
    "kind": "rom_routine",
    "description": "@clobber d0",
-   "notes": "Native firmware: As VBLANK_WAIT with flags 3. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: As VBLANK_WAIT with flags 3. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11). As $304 with flags 3.",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2944,11 +3105,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2958,7 +3126,7 @@
    "address": "0x00030C",
    "kind": "rom_routine",
    "description": "@clobber d4/a4",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2968,11 +3136,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3006,7 +3181,7 @@
    "address": "0x000314",
    "kind": "rom_routine",
    "description": "@param[in] A1.l Pointer to HBLANK function",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3016,11 +3191,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3030,7 +3212,7 @@
    "address": "0x000318",
    "kind": "rom_routine",
    "description": "BIOS_DISABLE_HBLANK",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3040,11 +3222,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3054,7 +3243,7 @@
    "address": "0x00031C",
    "kind": "rom_routine",
    "description": "@clobber d1-d2/a5",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3064,11 +3253,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3078,7 +3274,7 @@
    "address": "0x000320",
    "kind": "rom_routine",
    "description": "@brief Load 1bpp graphics into VDP @param[in] A1.l Pointer to 1bpp graphics data @param[in] D0.l VRAM destination (vdp_cmd) @param[in] D1.l Color bit map @param[in] D2.l Tile count @clobber d3-d4/a5 @details The color bit map value is a long that must be in this format: BB'BF'FB'FF Where B and F are indices on the first coloe palette. B represents the back ground color and F the foreground. For example, to have your 1bpp graphics use palette index 2 for the \"main\" color and a blank background (index 0), then put 00022022 in d1.",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3088,11 +3284,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3198,7 +3401,7 @@
    "address": "0x000334",
    "kind": "rom_routine",
    "description": "@brief Load map for a vertically-oriented contiguous group of tiles @param[in] D0.l Destination VRAM address (vdp_addr) @param[in] D1.w Map width - 1 @param[in] D2.w Map height - 1 @param[in] D3.w Initial tile index @clobber d4-d6/a5 @note Uses `plane_width` variable",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3208,11 +3411,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3222,7 +3432,7 @@
    "address": "0x000338",
    "kind": "rom_routine",
    "description": "@clobber d1",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11). The original generator is undocumented: the native one is a 16-bit xorshift; a modulus of 0 is class 3.",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3232,11 +3442,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3246,7 +3463,7 @@
    "address": "0x00033C",
    "kind": "rom_routine",
    "description": "@clobber d0",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11). The original generator is undocumented: the native one is a 16-bit xorshift (7, 9, 8) over $FFFE2A.",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3256,11 +3473,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3270,7 +3494,7 @@
    "address": "0x000340",
    "kind": "rom_routine",
    "description": "@clobber d0/a6",
-   "notes": "Native firmware: Main COMFLAGS byte, COMCMD0-7 and the $FFFDDE-$FFFDEF caches. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: Main COMFLAGS byte, COMCMD0-7 and the $FFFDDE-$FFFDEF caches. SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3280,11 +3504,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3462,7 +3693,7 @@
    "address": "0x000360",
    "kind": "rom_routine",
    "description": "@brief Send INT 2 to Sub CPU @clobber a5",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3472,11 +3703,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3518,7 +3756,7 @@
    "address": "0x000368",
    "kind": "rom_routine",
    "description": "@brief Set a new VBLANK subroutine @param[in] A1.l Pointed to VBLANK subroutinte @note This is relatively useless as a subroutine. It simply moves the adddress into _mlevel6+2. You may as well do the move yourself and skip the stack push/extra cycles from the jsr.",
-   "notes": "Native firmware: Writes the handler address to $FFFD08 (_mlevel6 target). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3.",
+   "notes": "Native firmware: Writes the handler address to $FFFD08 (_mlevel6 target). SEG-154 slice 1 (ADR 0366): the native C firmware's boot-ROM library entry is a typed firmware_fault (class 1); the native library is slice 3. Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3528,11 +3766,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3542,7 +3787,7 @@
    "address": "0x00036C",
    "kind": "rom_routine",
    "description": "@brief Load map for a horizontally-oriented contiguous group of tiles @param[in] D0.l Destination VRAM address (vdp_addr) @param[in] D1.w Map width @param[in] D2.w Map height @param[in] D3.w Initial tile index @clobber d4/a5",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3552,11 +3797,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3638,7 +3890,7 @@
    "address": "0x00037C",
    "kind": "rom_routine",
    "description": "@brief Convert a byte value to BCD @param[in] D1.b Hex value @param[out] D1.b BCD value",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11). Inputs above 99 are class 3 (undocumented).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3648,11 +3900,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3662,7 +3921,7 @@
    "address": "0x000380",
    "kind": "rom_routine",
    "description": "@brief Convert a word value to BCD @param[in] D1.w Hex value @param[out] D1.w BCD value",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11). Inputs above 9999 are class 3 (undocumented).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3672,11 +3931,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -3686,7 +3952,7 @@
    "address": "0x000384",
    "kind": "rom_routine",
    "description": "@brief Blanks the display @details This routine clears palette index 0 (black) and disables VDP output. @note The VDP register cache will be updated",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0366 section 2.11).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3696,11 +3962,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_mainlib_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_mainlib_fixture.py case mainlib (tests/sega_cd_native_mainlib_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -4065,7 +4338,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_once cdda_seek_fader (tests/sega_cd_native_cdda_test.py)"
     }
    ],
-   "notes": "Native firmware: drive resume (CDD command 7) from the pause point; needs a music position, else class 3. No standby is modelled, so no re-seek is needed. SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
+   "notes": "Native firmware: drive resume (CDD command 7) whatever the drive is doing - games issue it with nothing paused; with no music position the drive runs from where it stands. No standby is modelled, so no re-seek is needed. SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0005",
