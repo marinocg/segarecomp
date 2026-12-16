@@ -65,6 +65,7 @@ Cases:
   music position: refused when the drive process starts it, detail 0), cdda_repeat MSCPLAY1 {1} (the data track is not a song, detail 1),
   cdda_seek_fader FDRCHG with rate 0 (detail = D1).
   cdda_bad_track  MSCPAUSEON with nothing playing (accepted: the fault is MSCPLAY's), then MSCPLAY {4} on a 3-track disc: class 3 (detail 4).    cdda_bad_time   MSCPLAYT {00:10:00} beyond the disc: class 3.
+  cdda_data_time  MSCPLAYT {00:02:10} (LBA 10, inside the data track): class 3.
   bram        (_BURAM, slice 4) run with --backup-ram <all-zero 8 KiB image> --backup-ram-out <file>: BRMINIT reports the medium unformatted,
               BRMFORMAT, BRMINIT, BRMSTAT (125 free), BRMWRITE of a plain, a protected and a second plain file, BRMSTAT, BRMSERCH (found and
               missing), BRMREAD of the protected and a plain file, BRMDIR (all, and skip 1 / capacity 1: carry set), BRMVERIFY (match, data
@@ -97,13 +98,13 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
-         "bad_open", "bad_led", "skip", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "bram", "bram_import", "bram_selector", "bram_noinit")
+         "bad_open", "bad_led", "skip", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
 AUDIO3 = AUDIO2 + AUDIO2_N + AUDIO3_PRE            # LBA 78
 LEADOUT = AUDIO3 + AUDIO3_N                        # LBA 98
-AUDIO_CASES = ("cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time")
+AUDIO_CASES = ("cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time")
 WAITVSYNC = 0x5F10
 LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
        "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
@@ -946,12 +947,14 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     if case == "cdda_selector":
         wait_idle(code, "toc0")
         call(code, 0x0005)                                        # MSCSCANFF (documented, CD-DA scan: not implemented)
-    if case in ("cdda_bad_track", "cdda_bad_time"):
+    if case in ("cdda_bad_track", "cdda_bad_time", "cdda_data_time"):
         wait_idle(code, "toc0")
         if case == "cdda_bad_track":
             request(code, 0x0003)                                 # MSCPAUSEON with nothing playing: the drive's pause, never a fault
             wait_idle(code, "pz")
             request_word(code, 0x0011, 4)                         # MSCPLAY {4}: the disc has 3 tracks
+        elif case == "cdda_data_time":
+            request(code, 0x0014, bcd_time(10))                   # MSCPLAYT at LBA 10: inside the data track
         else:
             request(code, 0x0014, 0x00100000)                     # MSCPLAYT {00:10:00}: beyond the disc
     code.move("w", F.imm(0x4444), F.absl(SUB_MARK + 2))
@@ -1073,7 +1076,7 @@ def build(case, out, variant="cooked"):
         expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": 0x0020, "detail": 0}
     if case == "cdda_selector":
         expect["fault"] = {"cpu": "sub", "class": 1, "entry": CDBIOS, "selector": 0x0005, "detail": 0}
-    cdda_faults = {"cdda_bad_track": (0x0011, 4), "cdda_bad_time": (0x0014, 0x00100000), "cdda_once": (0x0004, 0), "cdda_repeat": (0x0012, 1),
+    cdda_faults = {"cdda_bad_track": (0x0011, 4), "cdda_bad_time": (0x0014, 0x00100000), "cdda_data_time": (0x0014, bcd_time(10)), "cdda_once": (0x0004, 0), "cdda_repeat": (0x0012, 1),
                    "cdda_seek_fader": (0x0086, 0x01000000)}   # the three sequences end with one invalid request each, after their results
     if case in cdda_faults:
         expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": cdda_faults[case][0], "detail": cdda_faults[case][1]}

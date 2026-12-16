@@ -168,7 +168,7 @@ with tempfile.TemporaryDirectory() as t:
     check(be16(s[0xA0], 24) == 0x0200 and be16(s[0xA0], 26) == 0x3000 and (r.get("cdda") or {}).get("fader", {}).get("register") == 0x2000,
           f"cdda_seek_fader: FDRSET master $200: _CDSTAT master $200, the register gets the lower volume ({s[0xA0][24:28].hex()}, {(r.get('cdda') or {}).get('fader')})")
 
-    for case in ("cdda_bad_track", "cdda_bad_time"):
+    for case in ("cdda_bad_track", "cdda_bad_time", "cdda_data_time"):
         d, e = build_disc(tmp, case)
         program, st = build_program(tmp, d, case)
         r = run(program, d)

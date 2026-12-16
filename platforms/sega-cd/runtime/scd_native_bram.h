@@ -1,7 +1,7 @@
 #ifndef SEGARECOMP_RUNTIME_SEGA_CD_SCD_NATIVE_BRAM_H
 #define SEGARECOMP_RUNTIME_SEGA_CD_SCD_NATIVE_BRAM_H
 
-/* SEG-154 slice 4 (ADR 0366 section 2.9): the Sega CD backup RAM (BRAM) on-media format - pure C11 functions over byte arrays, no machine state.
+/* SEG-154 slice 4 (ADR 0366 section 2.10): the Sega CD backup RAM (BRAM) on-media format - pure C11 functions over byte arrays, no machine state.
  * The native _BURAM service (scd_native.c) loads the media through the bus into a byte image, runs these functions on it and writes the changed
  * blocks back through the bus.
  *

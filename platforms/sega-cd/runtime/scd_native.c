@@ -783,7 +783,14 @@ static int cd_music_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, int final
     *lba = cd->track_start[a];
     return 1;
   }
-  if (cd_music_time_fn(fn)) return cd_time_lba(a, lba) && *lba < cd_sector_limit(cd);
+  if (cd_music_time_fn(fn)) {
+    uint32_t t, in = 0U;
+    if (!cd_time_lba(a, lba) || *lba >= cd_sector_limit(cd)) return 0;
+    if (cd->toc_valid == 0U) return !final;
+    for (t = cd->first_track; t <= cd->toc_read_last && t <= SCD_NATIVE_CD_MAX_TRACKS; ++t) /* the track holding the time */
+      if (cd->track_start[t] <= *lba) in = t;
+    return in != 0U && cd->track_data[in] == 0U; /* a time inside a data track is not music (as a data track's TNO is not a song) */
+  }
   if (fn == 0x0003U) return 1;               /* MSCPAUSEON: always the drive's pause */
   return !final || cd->msc_active != 0U;     /* MSCPAUSEOFF: resumes a music position */
 }
@@ -1232,7 +1239,7 @@ static int scd_native_cdctrn_copy(ScdNativeCtx *x) {
   return cdbios_return(x, 0U);
 }
 
-/* ---- _BURAM: the backup RAM service (slice 4, ADR 0366 section 2.9) -------------------------------------------------------------
+/* ---- _BURAM: the backup RAM service (slice 4, ADR 0366 section 2.10) -------------------------------------------------------------
  *
  * The on-media format is scd_native_bram.c (pure functions). A call runs as continuation steps on SCD_NSVC_S_BURAM_STEP, its progress in
  * ScdNativeBram: ARGS (the name / parameter table from guest memory), LOAD (the backup RAM through the bus into the call's image, at most 8 blocks
@@ -1306,7 +1313,7 @@ static void bram_out(ScdNativeBram *b, uint32_t mask, uint32_t d0, uint32_t d1, 
 /* Bytes of caller data per block of a file of `mode`. */
 static uint32_t bram_unit(uint32_t mode) { return mode == SCD_BRAM_MODE_PLAIN ? SCD_BRAM_BLOCK : SCD_BRAM_PROTECTED_PAYLOAD; }
 
-/* The display string BRMINIT / BRMSTAT leave at A1: the footer's 11-byte volume field and a terminating 0 (ADR 0366 2.9: content chosen). */
+/* The display string BRMINIT / BRMSTAT leave at A1: the footer's 11-byte volume field and a terminating 0 (ADR 0366 2.10: content chosen). */
 static int bram_volume_string(ScdNativeCtx *x, ScdNativeBram *b) {
   const uint8_t *footer = b->media + SCD_BRAM_BLOCK * (SCD_NATIVE_BRAM_BLOCKS - 1U);
   uint32_t i;
@@ -1521,7 +1528,7 @@ static int scd_native_buram_step(ScdNativeCtx *x) {
       if (rd(x, b->a0 + 11U, 1U, &v) != 0 || rd(x, b->a0 + 12U, 1U, &hi) != 0 || rd(x, b->a0 + 13U, 1U, &lo) != 0) return 1;
       if (v != SCD_BRAM_MODE_PLAIN && v != SCD_BRAM_MODE_PROTECTED) return bram_fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, fn, SCD_NATIVE_BRAM_BAD_FLAG | v);
       b->mode = v;
-      b->size = (hi << 8) | lo; /* a block count (the disputed word: ADR 0366 2.9) */
+      b->size = (hi << 8) | lo; /* a block count (the disputed word: ADR 0366 2.10) */
       if (b->size == 0U) return bram_fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, fn, SCD_NATIVE_BRAM_ZERO_SIZE);
     }
     b->phase = SCD_NBR_LOAD;
@@ -1685,6 +1692,7 @@ static int scd_native_sub_reset(ScdNativeCtx *x) {
   case SCD_NSB_INSTALL: /* the SP's usercalls, then _USERCALL0 (user init) before level-2 processing is enabled */
     c->a[1] = SCD_NATIVE_SUB_SP_BASE;
     c->a[0] = SCD_NATIVE_SUB_SP_BASE + n->sp_start;
+    memset(&n->bram, 0, sizeof n->bram); /* a (re)booted sub program starts without a _BURAM call in progress and must BRMINIT again */
     if (scd_native_setjmptbl(x) != 0 || cd_init(x) != 0) return 1; /* the CD layer (HOCK, initial TOC read, IEN4) before the user's init */
     c->sr = UINT16_C(0x2000);
     n->sub_phase = SCD_NSB_DONE;

@@ -636,7 +636,7 @@ typedef struct ScdNativeCd {
   uint32_t fade_target, fade_rate;                                                        /* FDRCHG: the volume ramp the drive process steps */
 } ScdNativeCd;
 
-/* SEG-154 slice 4 (ADR 0366 section 2.9): the _BURAM service. One call runs as a sequence of continuation steps; this is its progress and the
+/* SEG-154 slice 4 (ADR 0366 section 2.10): the _BURAM service. One call runs as a sequence of continuation steps; this is its progress and the
  * per-call image of the backup RAM it loaded through the bus (`loaded` / `dirty` per 64-byte block). Valid only while `busy`: every call starts
  * with nothing loaded (the guest may have written the medium between calls). Plain integers. */
 #define SCD_NATIVE_BRAM_BYTES 8192U

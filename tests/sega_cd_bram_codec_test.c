@@ -1,4 +1,4 @@
-/* SEG-154 slice 4 (ADR 0366 section 2.9): the backup RAM on-media format codec (platforms/sega-cd/runtime/scd_native_bram.c).
+/* SEG-154 slice 4 (ADR 0366 section 2.10): the backup RAM on-media format codec (platforms/sega-cd/runtime/scd_native_bram.c).
  *
  * The five test vectors are the public-format research vectors (computed from the documented format math and cross-checked byte-for-byte against
  * the MIT `buram` tool): a formatted-empty 8 KiB footer, two protected data blocks, a directory block with one protected entry and one with two

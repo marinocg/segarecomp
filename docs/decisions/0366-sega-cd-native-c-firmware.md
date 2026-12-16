@@ -1,6 +1,6 @@
 # ADR 0366: Sega CD native firmware as host C11 - native entries in a recompiled program, no firmware image
 
-- Status: Accepted (SEG-154 slice 1; slice 2 adds section 2.8; slice 4 adds section 2.9). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
+- Status: Accepted (SEG-154 slice 1; slice 2 adds section 2.8; slice "CD-DA" adds section 2.9; slice 4 adds section 2.10). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
   (selection without fallback, static knowledge, typed failures) and 4-7 (provenance, discovery, capability measurement, future ROM) stand as amended here.
 - Builds on: ADR 0291 (native GEMS: host C operating on guest-visible state, the precedent), 0142-0145 (BIOS-image profile, sub epoch, handoff), 0257
   (static boot images). Contract: `docs/architecture/sega-cd-machine-contract.md` section 24. ABI inventory: `platforms/sega-cd/firmware/abi/inventory.json`.
@@ -116,7 +116,7 @@ Slice 2 implements the sub kernel's CD layer (section 2.8): the `_CDBIOS` dispat
 `$10`, `$17`, `$18`, `$20`, `$21`, `$80`, `$81`, `$83`, `$85`, `$87`, `$89`, `$8A`-`$8D`, `$95`, `$96`), the level-4 drive process and the level-5 CDC
 process; the sub reset enables IEN4 (with HOCK and a queued initial TOC read) before `_USERCALL0`, and a read enables IEN5 while it decodes. Every other
 documented `_CDBIOS` selector (CD-DA play/seek/scan, the fader change, subcode, the test entries) and every `_CDBOOT` selector stays a class 1
-fault (class 2 when undocumented); the CD-DA play/seek/pause selectors and FDRCHG were added afterwards (section 2.9), `_BURAM` in slice 4 (section 2.10); every boot-ROM library entry except the startup presentation entry `$364` is a class 1 fault until slice 3.
+fault (class 2 when undocumented); the CD-DA play/seek/pause selectors and FDRCHG were added afterwards (section 2.10), `_BURAM` in slice 4 (section 2.10); every boot-ROM library entry except the startup presentation entry `$364` is a class 1 fault until slice 3.
 
 Startup presentation (`$364`). Every disc's security block calls this entry during boot (both locally held commercial titles reach it first), so it
 is a required service. The native firmware implements it as an empty presentation: no Sega artwork, sound or text, no frames, registers untouched,
@@ -173,7 +173,8 @@ its command / status registers, the audio output is the existing CD-DA path (ADR
 - **Validation (class 3, detail = the TNO or the time long)**: a TNO must be an audio track of the last completed TOC read (checked at the call when
   a TOC is known, 1-99 otherwise, and always again when the drive process starts the request); a data track is refused (the manual's TNO is a song
   number). A time is BCD `mm:ss:ff:00` (the low byte is padding and ignored) with ss < 60, ff < 75, not in the lead-in, and inside the disc (the TOC
-  lead-out, else the MSF range). MSCPAUSEOFF needs a music position when it starts (detail 0): resuming with nothing paused would start the drive
+  lead-out, else the MSF range) and, once the TOC is known, inside an audio track (a time inside a data track is refused like a data track's TNO).
+  MSCPAUSEOFF needs a music position when it starts (detail 0): resuming with nothing paused would start the drive
   at an arbitrary position. MSCPAUSEON is always the drive's pause command: games issue it to make sure no music plays (a locally held title does so
   with nothing playing; refusing it stopped that title), and a stopped drive simply reports pause.
 - **End of a track (once / repeat)**: in a one-track mode the drive process's idle poll alternates the drive's report requests "current track"
