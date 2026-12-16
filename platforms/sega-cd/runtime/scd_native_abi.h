@@ -111,7 +111,7 @@ enum {
   SCD_NSVC_S_CDBIOS,
   SCD_NSVC_S_USERCALL_DEFAULT,     /* RTS */
   SCD_NSVC_S_USERCALL3_ABSENT,
-  SCD_NSVC_S_LEVEL2,               /* _INT2FLAG += 1, JSR _USERCALL2 */
+  SCD_NSVC_S_LEVEL2,               /* the level-2 tick and the LEDs, JSR _USERCALL2 */
   SCD_NSVC_S_LEVEL2_RET,           /* continuation: RTE */
   SCD_NSVC_S_LEVEL4,
   SCD_NSVC_S_LEVEL5,

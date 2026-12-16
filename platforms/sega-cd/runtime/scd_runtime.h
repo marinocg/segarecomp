@@ -617,7 +617,7 @@ typedef struct ScdMix {
  * carry it whole; every game-observable firmware state lives in guest memory. All zero (active = 0) for any other program. */
 /* SEG-154 slice 2 (ADR 0366 section 2.8): the sub kernel's CD layer - what the native _CDBIOS, level-4 drive process and level-5 CDC process
  * asked of the CDD/CDC devices (bookkeeping only: the devices are reached through their registers, never read directly). Plain integers. */
-#define SCD_NATIVE_CD_QUEUE 4U         /* queued DRIVE / CD-ROM requests (overflow is a typed invalid request, never a silent drop) */
+#define SCD_NATIVE_CD_QUEUE 2U         /* request slots: the one waiting (a newer request takes its place) and, at the start, the kernel's own TOC read */
 #define SCD_NATIVE_CD_RING 6U          /* decoded blocks held for the caller */
 #define SCD_NATIVE_CD_MAX_TRACKS 99U
 #define SCD_NATIVE_SUBCODE_QUEUE 8U    /* Q codes held for SCDPQ (more are lost, counted and reported by SCDSTAT) */
@@ -626,7 +626,10 @@ typedef struct ScdNativeCdRequest {
 } ScdNativeCdRequest;
 typedef struct ScdNativeCd {
   ScdNativeCdRequest queue[SCD_NATIVE_CD_QUEUE];
-  uint32_t queue_head, queue_count, busy, sent, last_fn, ticks, rs0, rs1, abs_msf;
+  uint32_t queue_head, queue_count, busy, sent, last_fn, ticks, rs0, rs1, abs_msf, rel_msf;
+  uint32_t song, report;                                                                  /* RS2-RS3 of the last track report as _CDSTAT has them; the report code asked for next */
+  uint32_t state, expect, expect_since;                                                                 /* the settled drive state (_CDSTAT's first byte) and what the last request must lead to */
+  uint32_t led_mode, led_manual, led_ticks, led_lit;                                      /* LEDSET's mode, or the one the drive state asks for; level-2 ticks into the blink; the LEDs on */
   uint32_t toc_phase, toc_valid, toc_track, first_track, last_track, toc_end, leadout;   /* TOC acquisition */
   uint32_t toc_read_last;                                                                 /* the last track whose start this acquisition read */
   uint32_t track_start[SCD_NATIVE_CD_MAX_TRACKS + 1U];
@@ -636,9 +639,9 @@ typedef struct ScdNativeCd {
   uint32_t cur_header;                                                                    /* header of the block CDCREAD took for transfer */
   uint32_t ring_gen;                                                                      /* bumped by every change of the prepared block / data stream */
   uint32_t hold_paused;                                                                   /* the drive's last command was the kernel's ring-hold pause */
-  uint32_t volume, master_volume, cdc_mode, autoplay, autoplay_track, settle;
+  uint32_t volume, master_volume, cdc_mode, autoplay, autoplay_track;
   uint32_t sent_code;                                                                     /* TX3 of the last command (a report request's code) */
-  uint32_t msc_active, msc_mode, msc_track, msc_armed, msc_poll, drive_track;             /* CD-DA: music position, one-track mode, drive's track */
+  uint32_t msc_active, msc_mode, msc_track, msc_armed, drive_track;             /* CD-DA: music position, one-track mode, drive's track */
   uint32_t fade_target, fade_rate;                                                        /* FDRCHG: the volume ramp the drive process steps */
   uint32_t scan_paused;                                                                   /* the running scan started from a pause (MSCSCANOFF pauses again) */
   uint32_t standby_after, pause_ticks, standby, standby_lba;                              /* CDBPAUSE: ticks of pause until stand-by (0: never); the position to come back to */
@@ -671,6 +674,7 @@ typedef struct ScdNativeFirmware {
   uint32_t main_phase, main_index, main_result;     /* the main bootstrap */
   uint32_t warm;                                    /* this bootstrap is a restart: RAM, video and sound hold what the program left */
   uint32_t sub_phase, sub_index;                    /* the sub bootstrap */
+  uint32_t int2_count;                              /* level-2 processings since the kernel last called _USERCALL1 (16 bits) */
   uint32_t read_phase, read_lba, read_count, read_done, read_offset, read_last_pt;   /* the sub bootstrap's disc read (CDD/CDC registers) */
   uint64_t read_since;                              /* guest tick of the read's last progress (its timeout origin) */
   uint32_t sp_address, sp_size, sp_start, boot_blocks;
