@@ -6,6 +6,8 @@
   (static boot images). Contract: `docs/architecture/sega-cd-machine-contract.md` section 24. ABI inventory: `platforms/sega-cd/firmware/abi/inventory.json`.
 - Privacy: no BIOS byte, commercial routine address, disassembly or trace appears here; the firmware ABI facts are the inventory's public ones.
 
+> **Corrected by ADR 0370** (observed on an original firmware): where a count, register, status word, request rule or default below differs from ADR 0370, ADR 0370 holds.
+
 ## 1. Question
 
 ADR 0365 replaced the proprietary BIOS with a project-authored MC68000 firmware image that a cross toolchain built and the BIOS-image profile then

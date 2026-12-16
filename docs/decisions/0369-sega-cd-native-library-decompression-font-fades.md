@@ -4,6 +4,8 @@
 - Sources: the public megadev headers and notes, the community documentation of the Nemesis and Enigma formats, the technical bulletins' work RAM map and the hardware manual. No BIOS image,
   disassembly or trace; the font is drawn for this project.
 
+> **Corrected by ADR 0370** (observed on an original firmware): where a count, register, status word, request rule or default below differs from ADR 0370, ADR 0370 holds.
+
 ## 1. Added entries
 
 | entry | what it does |

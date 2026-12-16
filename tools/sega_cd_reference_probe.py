@@ -30,6 +30,34 @@ def pattern(address):
     return (address * 0x9E37 + 0x1234) & 0xFFFF
 
 
+class Variant:
+    """An original BIOS to compare with. `<local>/variants.json` describes the operator's images: {name: {"system": directory with bios_CD_<region>.bin, "security": file, "region": "U" | "E" | "J",
+    "press": [frames "from-to" START is held]}}. Without it the US 1.10 one of the documentation. Every variant's probe program lies at the same address: a shorter security block is filled up."""
+    LENGTH = 0x584
+
+    def __init__(self, local, name="us110"):
+        table = json.loads((local / "variants.json").read_text()) if (local / "variants.json").exists() else {}
+        spec = table.get(name) or {"system": "sys", "security": "security-us.bin", "region": "U", "press": ["600-640"]}
+        self.name, self.region = name, spec["region"]
+        self.system, self.press = local / spec["system"], spec["press"]
+        block = (local / spec["security"]).read_bytes()
+        gap = self.LENGTH - len(block)
+        self.prefix = block if gap == 0 else block + struct.pack(">HH", 0x6000, gap - 2) + bytes(gap - 4)   # BRA.W over the filler
+        self.bios = next(self.system.glob("bios_CD_?.bin"))
+
+    def pads(self):
+        return [x for p in self.press for x in ("--pad", p + ":80")]
+
+    def dress(self, cue):
+        """Give a disc that was built with the US block this variant's block and region."""
+        track = cue.parent / "track01.bin"
+        data = bytearray(track.read_bytes())
+        data[0x200:0x200 + self.LENGTH] = self.prefix
+        data[0x1F0:0x1F3] = self.region.ljust(3).encode("ascii")
+        track.write_bytes(data)
+        return cue
+
+
 class Probe:
     """p = Probe(); p.m is the assembler; p.table(name, words); p.call(entry, D0=..., A1="name"); then run()."""
 
@@ -37,7 +65,14 @@ class Probe:
         self.m = m = F.Asm(F.ip_base())
         self.baseline = baseline
         self.tables, self.calls = [], 0
-        m.move_sr(0x2700)
+        m.move_sr(0x2700)                                          # IFL2 for about half a second: not every original has run the sub program's start by now, or raises IFL2 by itself
+        m.move("w", F.imm(39), F.d(1))
+        m.label("settle")
+        m.move("b", F.imm(1), F.absl(0xA12000))
+        m.move("w", F.imm(6000), F.d(0))
+        m.label("settling")
+        m.dbra(0, "settling")
+        m.dbra(1, "settle")
         m.move("w", F.imm(0x8F02), F.absl(VDP_CTRL))
         if vram:
             self.fill(vdp_cmd("vram_w", 0), 0x8000)
@@ -150,19 +185,29 @@ class Result:
         return {k: v for k, v in out.items() if v}
 
 
-def reference(probe, local, tag, frames=1700, pads=(), sub_case="boot", bios="sys", extra=()):
-    out = local / "probe" / tag
-    cue = probe.disc(out, sub_case)
-    args = [str(local / "reference"), str(local / bios), str(local / "save"), str(cue), str(frames), str(out), "--until", "%X=A55A" % (DONE & 0xFFFF), "--pad", "600-640:80"]
+def reference(probe, local, tag, variant, frames=3000, pads=(), sub_case="boot", extra=()):
+    out = local / ("probe-" + variant.name) / tag
+    cue = variant.dress(probe.disc(out, sub_case))
+    args = [str(local / "reference"), str(variant.system), str(local / "save"), str(cue), str(frames), str(out), "--until", "%X=A55A" % (DONE & 0xFFFF), *variant.pads()]
     for p in pads:
         args += ["--pad", p]
     subprocess.run(args + list(extra), check=True, timeout=300, capture_output=True)
     return Result(out, probe.m.labels, probe.calls)
 
 
-def native(probe, local, tag, tool, pads=(), sub_case="boot", budget=60000000, extra=()):
-    """The same disc under the native firmware in our generated program."""
+def native_comm(out):
+    data = (out / "main_comm.bin").read_bytes() if (out / "main_comm.bin").exists() else bytes(18)
+    return [data[0]] + list(struct.unpack(">8H", data[2:18]))
+
+
+def native(probe, local, tag, tool, pads=(), sub_case="boot", budget=60000000, extra=(), reuse=False):
+    """The same program on a US disc under the native firmware in our generated program. `reuse`: the dumps of the last run."""
     out = local / "native" / tag
+    if reuse and (out / "work_ram.bin").exists():
+        probe.disc(out, sub_case)                                  # its labels
+        result = Result(out, probe.m.labels, probe.calls)
+        result.comm, result.report = native_comm(out), {}
+        return result
     cue = probe.disc(out, sub_case)
     for old in list(out.glob("*.bin")):
         if old.name != "track01.bin":
@@ -176,10 +221,7 @@ def native(probe, local, tag, tool, pads=(), sub_case="boot", budget=60000000, e
     done = subprocess.run([str(out / "build" / status.get("program", "program")), "--disc-dir", str(out), "--instruction-budget", str(budget), "--input-script", str(script), "--dump-dir", str(out), *extra],
                           capture_output=True, text=True, timeout=300)
     result = Result(out, probe.m.labels, probe.calls)
-    comm = out / "main_comm.bin"
-    if comm.exists():
-        data = comm.read_bytes()
-        result.comm = [data[0]] + list(struct.unpack(">8H", data[2:18]))
+    result.comm = native_comm(out)
     result.report = json.loads(done.stdout) if done.stdout.startswith("{") else {"raw": done.stdout[-300:] + done.stderr[-300:]}
     return result
 
@@ -191,7 +233,7 @@ def ram_changes(result, base):
     return Result.runs(a, 0xFF0000, lambda o: a[o] != b[o] and not skip(o))
 
 
-def write_results(path, section, rows, local):
+def write_results(path, section, rows, variant):
     """Replace one section of the committed results file: verdicts by case for the firmware version of this source tree and the BIOS used. No difference is spelled out."""
     import hashlib
     import re
@@ -200,8 +242,7 @@ def write_results(path, section, rows, local):
     data = json.loads(path.read_text()) if path.exists() else {}
     if data.get("firmware_version") != version:
         data = {"schema": 1, "firmware_version": version, "sections": {}}                # results of another version say nothing about this one
-    bios = (local / "sys" / "bios_CD_U.bin").read_bytes()
-    data["sections"][section] = {"bios_sha256": hashlib.sha256(bios).hexdigest(), "machine": "Genesis Plus GX", "cases": {r["case"]: r["verdict"] for r in rows}}
+    data["sections"][f"{section}/{variant.name}"] = {"bios_sha256": hashlib.sha256(variant.bios.read_bytes()).hexdigest(), "machine": "Genesis Plus GX", "cases": {r["case"]: r["verdict"] for r in rows}}
     path.write_text(json.dumps(data, indent=1) + "\n")
 
 

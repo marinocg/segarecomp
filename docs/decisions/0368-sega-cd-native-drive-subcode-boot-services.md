@@ -5,6 +5,8 @@
 - Sources: the BIOS manual (`_CDBIOS` $03-$0A, $82-$94; `_CDBOOT`), the technical bulletins, the Red Book's description of the Q channel, and the reference emulator for
   the scan speed and the subcode buffer's addressing. No BIOS image, disassembly or trace.
 
+> **Corrected by ADR 0370** (observed on an original firmware): where a count, register, status word, request rule or default below differs from ADR 0370, ADR 0370 holds.
+
 ## 1. Question
 
 The documented `_CDBIOS` services that were still typed stops need drive commands and a subcode channel the machine did not have; `_CDBOOT` and a second start of either

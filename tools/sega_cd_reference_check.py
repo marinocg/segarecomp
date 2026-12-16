@@ -460,14 +460,14 @@ def changes(result, base, registers):
     return out
 
 
-def run_case(name, local, tool):
+def run_case(name, local, tool, variant, reuse):
     spec, sides = CASES[name], {}
     for side in ("reference", "native"):
         pair = []
         for baseline in (False, True):
             p, tag = build_probe(name, baseline), name + ("-base" if baseline else "")
             sub = spec["sub"]
-            pair.append(P.reference(p, local, tag, sub_case=sub, pads=spec["pads"]) if side == "reference" else P.native(p, local, tag, tool, sub_case=sub))
+            pair.append(P.reference(p, local, tag, variant, sub_case=sub, pads=spec["pads"]) if side == "reference" else P.native(p, local, tag, tool, sub_case=sub, reuse=reuse))
         sides[side] = (pair[0], changes(pair[0], pair[1], pair[0].comm))
     (r, er), (n, en) = sides["reference"], sides["native"]
     touched = er["ram"] | en["ram"]                                # what either side's call changed, by its final value
@@ -498,6 +498,8 @@ def main(argv=None):
     ap.add_argument("--tool", required=True, type=pathlib.Path)
     ap.add_argument("--report", type=pathlib.Path)
     ap.add_argument("--results", type=pathlib.Path, help="the committed results file to update (a run of every case)")
+    ap.add_argument("--variant", default="us110", help="which original BIOS of <local>/variants.json")
+    ap.add_argument("--reuse-native", action="store_true", help="compare with the native dumps of the last run (the native firmware does not depend on the variant)")
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--details", action="store_true", help="print both sides of a difference (local diagnosis only: may show BIOS data)")
     ap.add_argument("case", nargs="*")
@@ -506,10 +508,11 @@ def main(argv=None):
     if unknown:
         ap.error(f"unknown case {unknown}")
     F.IP_PREFIX = (args.local / "security-us.bin").read_bytes()
+    variant = P.Variant(args.local.resolve(), args.variant)
     names = args.case or list(CASES)
     rows = []
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        for row, (er, en, r, n) in pool.map(lambda c: run_case(c, args.local.resolve(), args.tool.resolve()), names):
+        for row, (er, en, r, n) in pool.map(lambda c: run_case(c, args.local.resolve(), args.tool.resolve(), variant, args.reuse_native), names):
             rows.append(row)
             if row["verdict"] != "equal":
                 print(json.dumps(row))
@@ -522,12 +525,12 @@ def main(argv=None):
                 if not n.done:
                     print("    native stop", n.report.get("stop"), n.report.get("firmware", {}).get("fault"))
     count = {v: sum(r["verdict"] == v for r in rows) for v in ("equal", "accepted", "different")}
-    bios = next((args.local / "sys").glob("bios_CD_U.bin")).read_bytes()
+    bios = variant.bios.read_bytes()
     report = {"schema": 1, "reference": {"bios_sha256": hashlib.sha256(bios).hexdigest(), "machine": "Genesis Plus GX"}, "cases": len(rows), "verdicts": count, "results": rows}
     if args.report:
         args.report.write_text(json.dumps(report, indent=1) + "\n")
     if args.results and not args.case:
-        P.write_results(args.results, "library", rows, args.local.resolve())
+        P.write_results(args.results, "library", rows, variant)
     print(json.dumps({"cases": len(rows), **count}))
     return 1 if count["different"] else 0
 

@@ -433,13 +433,15 @@ def compare(reference, native):
     return different
 
 
-def run_reference(cue, local, out, frames, extra=()):
+def run_reference(cue, local, out, variant, frames, extra=()):
     out.mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(local / "reference"), str(local / "sys"), str(local / "save"), str(cue), str(frames), str(out), "--pad", "600-640:80", *extra], check=True, capture_output=True, timeout=900)
+    subprocess.run([str(local / "reference"), str(variant.system), str(local / "save"), str(variant.dress(cue)), str(frames), str(out), *variant.pads(), *extra], check=True, capture_output=True, timeout=900)
 
 
-def run_native(cue, local, out, tool, budget, extra=()):
+def run_native(cue, local, out, tool, budget, extra=(), reuse=False):
     out.mkdir(parents=True, exist_ok=True)
+    if reuse and (out / "prg_ram.bin").exists():
+        return {}
     build = out / "build"
     subprocess.run([str(tool), "sega-cd", "build", "--firmware", "native", "--cue", str(cue), "--output", str(build), "--runtime-dir", str(HERE.parent), "--cc", "cc", "--budget", "3000000",
                     "--cache-dir", str(local / "cache")], capture_output=True, timeout=900)
@@ -449,34 +451,36 @@ def run_native(cue, local, out, tool, budget, extra=()):
     return json.loads(done.stdout)
 
 
-def run_case(name, local, tool):
+def run_case(name, local, tool, variant, reuse):
     sides = []
     for side in ("reference", "native"):
         p = Program()
         CASES[name](p)
-        out = local / "cdbios" / name / side
-        cue = p.disc(local / "cdbios" / name)
+        home = local / ("cdbios-" + variant.name if side == "reference" else "cdbios") / name
+        out = home / side
+        cue = p.disc(home)
         if side == "reference":
-            run_reference(cue, local, out, 5000, ("--until", "%X=A55A" % (DONE_WORD & 0xFFFF)))
+            run_reference(cue, local, out, variant, 5000, ("--until", "%X=A55A" % (DONE_WORD & 0xFFFF)))
         else:
-            report = run_native(cue, local, out, tool, 600000000)
+            report = run_native(cue, local, out, tool, 600000000, reuse=reuse)
             if report.get("stop", {}).get("class") == "firmware_fault":
                 return [("native stops", "", json.dumps(report["firmware"]["fault"]))]
         sides.append(p.records(out))
     return compare(*sides)
 
 
-def run_bram(name, local, tool):
+def run_bram(name, local, tool, variant, reuse):
     """The backup RAM sequences of the native fixture, on a blank medium: results, data and the final medium."""
-    out, images, programs = local / "cdbios" / name, [], []
+    out, home = local / "cdbios" / name, local / ("cdbios-" + variant.name) / name
     expect = N.build(name, out)["bram"]
+    N.build(name, home)
     blank = local / "blank.bram"
     blank.write_bytes(bytes(8192))
     medium = blank if name == "bram" else local / "cdbios" / "bram" / "native" / "medium.bin"
-    run_reference(out / "disc.cue", local, out / "reference", 2500, ("--bram", str(medium)))
-    run_native(out / "disc.cue", local, out / "native", tool, 400000000, ("--backup-ram", str(medium), "--backup-ram-out", str(out / "native" / "medium.bin")))
-    images = [(out / "reference" / "bram.bin").read_bytes(), (out / "native" / "medium.bin").read_bytes()]
-    programs = [(out / s / "prg_ram.bin").read_bytes() for s in ("reference", "native")]
+    run_reference(home / "disc.cue", local, home / "reference", variant, 4000, ("--bram", str(medium)))
+    run_native(out / "disc.cue", local, out / "native", tool, 400000000, ("--backup-ram", str(medium), "--backup-ram-out", str(out / "native" / "medium.bin")), reuse)
+    images = [(home / "reference" / "bram.bin").read_bytes(), (out / "native" / "medium.bin").read_bytes()]
+    programs = [p.read_bytes() for p in (home / "reference" / "prg_ram.bin", out / "native" / "prg_ram.bin")]
     different = []
     named = {2: ("A0",), 3: ("D0", "D1.B"), 1: ("D0", "D1.W"), 0: ("D0",)}
     for k, fn in enumerate(expect["sequence"]):
@@ -512,12 +516,13 @@ SERVICES = {
 }
 
 
-def run_service(name, local, tool):
-    out, programs = local / "cdbios" / ("service-" + name), []
+def run_service(name, local, tool, variant, reuse):
+    out, home = local / "cdbios" / ("service-" + name), local / ("cdbios-" + variant.name) / ("service-" + name)
     S.build(name, out)
-    run_reference(out / "disc.cue", local, out / "reference", 9000 if name == "standby" else 4000)
-    run_native(out / "disc.cue", local, out / "native", tool, 400000000)
-    programs = [(out / s / "prg_ram.bin").read_bytes() for s in ("reference", "native")]
+    S.build(name, home)
+    run_reference(home / "disc.cue", local, home / "reference", variant, 9000 if name == "standby" else 4000)
+    run_native(out / "disc.cue", local, out / "native", tool, 400000000, reuse=reuse)
+    programs = [p.read_bytes() for p in (home / "reference" / "prg_ram.bin", out / "native" / "prg_ram.bin")]
     ranges, block = SERVICES[name]
     different = [(f"{name}: record bytes {a}-{b - 1}", *(p[S.RES + a:S.RES + b].hex() for p in programs)) for a, b in ranges if len({p[S.RES + a:S.RES + b] for p in programs}) != 1]
     if any(p[S.RES + 0xFE:S.RES + 0x100] != b"\x60\x0d" for p in programs):
@@ -536,19 +541,23 @@ def main(argv=None):
     ap.add_argument("--tool", required=True, type=pathlib.Path)
     ap.add_argument("--report", type=pathlib.Path)
     ap.add_argument("--results", type=pathlib.Path, help="the committed results file to update (a run of every case)")
+    ap.add_argument("--variant", default="us110", help="which original BIOS of <local>/variants.json")
+    ap.add_argument("--reuse-native", action="store_true", help="compare with the native dumps of the last run (the native firmware does not depend on the variant)")
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--details", action="store_true", help="print both sides of a difference (local diagnosis only)")
     ap.add_argument("case", nargs="*")
     args = ap.parse_args(argv)
     local, tool = args.local.resolve(), args.tool.resolve()
     F.IP_PREFIX = (local / "security-us.bin").read_bytes()
+    variant = P.Variant(local, args.variant)
+    more = (local, tool, variant, args.reuse_native)
     names = args.case or list(CASES)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        results = dict(zip(names, pool.map(lambda n: run_case(n, local, tool) if n in CASES else None, names)))
+        results = dict(zip(names, pool.map(lambda n: run_case(n, *more) if n in CASES else None, names)))
     for name in (n for n in (args.case or BRAM) if n in BRAM):
-        results[name] = run_bram(name, local, tool)
+        results[name] = run_bram(name, *more)
     for name in (n for n in (args.case or SERVICES) if n in SERVICES):
-        results[name] = run_service(name, local, tool)
+        results[name] = run_service(name, *more)
     rows = [{"case": n, "verdict": "different" if d else "equal", **({"differences": [x[0] for x in d]} if d else {})} for n, d in results.items()]
     for row in rows:
         print(json.dumps(row))
@@ -556,11 +565,11 @@ def main(argv=None):
             for what, a, b in results[row["case"]]:
                 print("   ", what, "\n      reference", a, "\n      native   ", b)
     count = {v: sum(r["verdict"] == v for r in rows) for v in ("equal", "different")}
-    bios = (local / "sys" / "bios_CD_U.bin").read_bytes()
+    bios = variant.bios.read_bytes()
     if args.report:
         args.report.write_text(json.dumps({"schema": 1, "reference": {"bios_sha256": hashlib.sha256(bios).hexdigest(), "machine": "Genesis Plus GX"}, "cases": len(rows), "verdicts": count, "results": rows}, indent=1) + "\n")
     if args.results and not args.case:
-        P.write_results(args.results, "cdbios", rows, args.local.resolve())
+        P.write_results(args.results, "cdbios", rows, variant)
     print(json.dumps({"cases": len(rows), **count}))
     return 1 if count["different"] else 0
 
