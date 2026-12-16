@@ -2975,6 +2975,9 @@ set_property(TEST sega_cd_native_firmware_test APPEND PROPERTY LABELS full fast)
 add_test(NAME sega_cd_native_cdda_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_cdda_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_native_cdda_test PROPERTY TIMEOUT 1800)
 set_property(TEST sega_cd_native_cdda_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_mainlib_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_mainlib_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_mainlib_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_mainlib_test APPEND PROPERTY LABELS full fast)
 
 # SEG-154 slice 4 (ADR 0366 section 2.10): the backup RAM on-media format codec (public-format test vectors, ECC correction, image operations).
 add_executable(sega_cd_bram_codec_test sega_cd_bram_codec_test.c)

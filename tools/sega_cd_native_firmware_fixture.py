@@ -77,7 +77,10 @@ Cases:
               both, BRMSERCH - the native firmware reads an image it did not write.
   bram_selector _BURAM selector 9 (no public contract): the typed fault class 2.
   bram_noinit BRMSTAT before BRMINIT: the typed invalid request (class 3, detail $0200).
-  mainlib     (boot-ROM library) the IP exercises the main boot-ROM library; until it exists (slice 3) the first call is the typed fault in `first_stop`.
+  mainlib     (boot-ROM library, slice 3; tools/sega_cd_native_mainlib_fixture.py) the IP calls the implemented library entries with
+              sentinel registers and a register snapshot after each call, and reads every documented effect back (VDP ports, work RAM, gate
+              array); run with an input script holding A on pad 1. After DONE it calls $2EC (documented, not implemented): class-1 fault.
+  mainlib_invalid  PRNG_MOD with a modulus of 0: the typed invalid request (class 3, detail 0).
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
 """
@@ -89,6 +92,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import sega_cd_fixture_disc as F  # noqa: E402
+import sega_cd_native_mainlib_fixture as ML  # noqa: E402
 
 RESULT = 0xFFC000          # main work RAM result block (IP)
 DONE = RESULT + 0xFE
@@ -98,7 +102,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
-         "bad_open", "bad_led", "skip", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit")
+         "bad_open", "bad_led", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -106,9 +110,6 @@ AUDIO3 = AUDIO2 + AUDIO2_N + AUDIO3_PRE            # LBA 78
 LEADOUT = AUDIO3 + AUDIO3_N                        # LBA 98
 AUDIO_CASES = ("cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time")
 WAITVSYNC = 0x5F10
-LIB = {"vblank_wait": 0x304, "vblank_wait_default": 0x308, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4,
-       "clear_vsram": 0x2A8, "default_vdp": 0x2AC, "load_vdp": 0x2B0, "disp_on": 0x2D8, "disp_off": 0x2DC, "clear_comm": 0x340, "ifl2": 0x360,
-       "set_vblank": 0x368}
 RING_FIRST, RING_COUNT = 16, 16
 COUNT3, COUNT2 = 0x008300, 0x008302
 CDBIOS = 0x5F22
@@ -142,98 +143,6 @@ def ip_program(pad, ifl2=0):
     m.stop(0x2700)
     code = m.assemble()
     return code + bytes(pad)
-
-
-def mainlib_ip():
-    """IP: results are words at RESULT + 2*k (k listed in MAINLIB_RESULTS)."""
-    m = F.Asm(0xFF0000)
-    R = lambda k: F.absl(RESULT + 2 * k)
-    lib = lambda name: m.jsr(F.absl(LIB[name]))
-    vram_read = lambda cmd, k: (m.move("l", F.imm(cmd), F.absl(0xC00004)), m.move("w", F.absl(0xC00000), R(k)))
-    vram_write = lambda cmd, v: (m.move("l", F.imm(cmd), F.absl(0xC00004)), m.move("w", F.imm(v), F.absl(0xC00000)))
-    m.move_sr(0x2700)
-    lib("default_vdp")
-    m.move("w", F.absl(0xFFFE2E), R(0))                           # 0: plane width cache (128)
-    m.move("w", F.absl(0xFFFDB4 + 2 * 0x0C), R(1))                # 1: cached reg $0C ($8C81)
-    m.lea(F.absl(0xFF0F00), 1)
-    m.move("l", F.imm(0x8C008F04), F.absl(0xFF0F00))               # LOAD_VDP_REGS list: $8C00, $8F04, 0
-    m.clr("w", F.absl(0xFF0F04))
-    lib("load_vdp")
-    m.move("l", F.a(1), F.absl(RESULT + 0x40))                    # A1 after the terminator ($FF0F06)
-    m.move("w", F.absl(0xFFFDB4 + 2 * 0x0C), R(2))                # 2: $8C00
-    m.move("w", F.absl(0xFFFDB4 + 2 * 0x0F), R(3))                # 3: $8F04
-    lib("disp_on")
-    m.move("w", F.absl(0xFFFDB4 + 2), R(4))                       # 4: reg 1 with bit 6
-    lib("disp_off")
-    m.move("w", F.absl(0xFFFDB4 + 2), R(5))                       # 5: reg 1 without bit 6
-    # VRAM / VSRAM clears (auto-increment 2 set by CLEAR_VRAM; set it for the writes first)
-    m.move("w", F.imm(0x8F02), F.absl(0xC00004))
-    vram_write(0x40000000, 0x1234); vram_write(0x7FFE0003, 0x4321); vram_write(0x40000010, 0x0077)
-    lib("clear_vram")
-    vram_read(0x00000000, 6); vram_read(0x3FFE0003, 7); vram_read(0x00000010, 8)   # 6-8: VRAM $0000, $FFFE, VSRAM 0 -> 0
-    vram_write(0x40000003, 0x5555); vram_write(0x60000003, 0x5555); vram_write(0x60000002, 0x5555); vram_write(0x78000002, 0x5555)
-    vram_write(0x40000001, 0x6666)                                # VRAM $4000: not a table, must survive
-    lib("clear_tables")
-    vram_read(0x00000003, 9); vram_read(0x20000003, 10); vram_read(0x20000002, 11); vram_read(0x38000002, 12); vram_read(0x00000001, 13)
-    vram_write(0x40020010, 0x0099)
-    lib("clear_vsram")
-    vram_read(0x00020010, 14)                                     # 14: VSRAM word 1 -> 0
-    m.lea(F.absl(0xA10003), 6)
-    lib("detect")
-    m.move("w", F.d(7), R(15))                                    # 15: port 1 type
-    m.lea(F.absl(0xA10005), 6)
-    lib("detect")
-    m.move("w", F.d(7), R(16))                                    # 16: port 2 type
-    lib("read_joypad")
-    m.move("w", F.absl(0xFFFE20), R(17))                          # 17: hold1/hit1 after the first read
-    lib("read_joypad")
-    m.move("w", F.absl(0xFFFE20), R(18))                          # 18: after the second read (hit cleared)
-    m.move("w", F.imm(0x1234), F.absl(GA_MAIN + 0x10))
-    m.move("w", F.imm(0x5678), F.absl(0xFFFDE0))
-    lib("clear_comm")
-    m.move("w", F.absl(GA_MAIN + 0x10), R(19))                    # 19: COMCMD0 -> 0
-    m.move("w", F.absl(0xFFFDE0), R(20))                          # 20: its cache -> 0
-    m.label("sub_ready")                                          # the SP's main publishes $4444 once level 2 is enabled
-    m.immop("cmp", "w", 0x4444, F.absl(GA_MAIN + 0x22))
-    m.bcc("ne", "sub_ready")
-    lib("ifl2")
-    m.label("acked")
-    m.btst(0, F.absl(GA_MAIN))
-    m.bcc("ne", "acked")
-    lib("ifl2")
-    m.label("acked2")
-    m.btst(0, F.absl(GA_MAIN))
-    m.bcc("ne", "acked2")
-    m.label("counted")                                            # the SP mirrors its usercall2 count in COMSTAT2
-    m.immop("cmp", "w", 2, F.absl(GA_MAIN + 0x24))
-    m.bcc("cs", "counted")
-    m.move("w", F.absl(GA_MAIN + 0x24), R(21))                    # 21: 2 level-2 usercalls (V-INT masked)
-    m.lea(F.absl(0), 1)
-    m.move("l", F.imm("vint"), F.d(0))
-    m.move("l", F.d(0), F.a(1))
-    lib("set_vblank")
-    m.move("l", F.absl(0xFFFD08), F.absl(RESULT + 0x44))           # the _mlevel6 target = vint
-    m.clr("w", F.absl(0xFFFE2A))
-    lib("vblank_wait_default")
-    m.move("w", F.absl(RESULT + 0x50), R(22))                     # 22: flags value the handler saw (3)
-    m.moveq(5, 0)
-    lib("vblank_wait")
-    m.move("w", F.absl(RESULT + 0x50), R(23))                     # 23: 5
-    m.move("w", F.absl(0xFFFE2A), R(24))                          # 24: PRNG advanced (non-zero)
-    m.move_sr(0x2700)
-    m.move("b", F.imm(0xA5), F.absl(DONE))
-    m.stop(0x2700)
-    m.label("vint")                                               # the IP's V-INT: record and clear the flags
-    m.move("b", F.absl(0xFFFE26), F.absl(RESULT + 0x51))
-    m.clr("b", F.absl(0xFFFE26))
-    m.rte()
-    image = m.assemble()
-    global MAINLIB_VINT
-    MAINLIB_VINT = m.labels["vint"]
-    return image
-
-
-MAINLIB_VINT = None
 
 
 def call(code, fn):
@@ -964,11 +873,9 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     code.move("w", F.imm(0x4444), F.absl(SUB_MARK + 2))
     if case == "mainlib":                                        # stay alive with level 2 enabled: usercall2 counts the IP's IFL2s
         code.move("w", F.imm(0x4444), F.absl(GA_SUB + 0x22))
-        code.label("alive")
+        code.label("alive")                                      # (forever: a V-INT IFL2 latched before the IP masked V-INT counts too)
         code.stop(0x2000)
-        code.immop("cmp", "w", 2, F.absl(GA_SUB + 0x24))
-        code.bcc("cs", "alive")
-        code.stop(0x2700)
+        code.bra("alive")
     code.move("w", F.imm(0x5A5A), F.absl(GA_SUB + 0x22))     # COMSTAT1
     code.stop(0x2700)
     code.label("int2")
@@ -1017,7 +924,8 @@ def audio_sector(lba):
 def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
-    ip = mainlib_ip() if case == "mainlib" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
+    lib = ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid") else None
+    ip = lib["image"] if lib else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)
@@ -1040,10 +948,6 @@ def build(case, out, variant="cooked"):
     expect = {"case": case, "extents": extents, "ip": ip.hex(), "sp": sp.hex(), "result": RESULT, "done": DONE, "sub_mark": SUB_MARK,
               "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005, "bad_sp_wrap": 0x8005}.get(case, 1),
               "slots": {"setjmptbl": 0x5F0A, "cdbios": 0x5F22, "usercall0": 0x5F28, "level2": 0x5F7C, "level3": 0x5F82}}
-    first_stop = {"mainlib": ("main", LIB["default_vdp"], 0)}
-    if case in first_stop:   # the documented service is not implemented yet - the typed firmware fault (class 1), never a silent success
-        cpu, entry, selector = first_stop[case]
-        expect["first_stop"] = {"cpu": cpu, "class": 1, "entry": entry, "selector": selector}
     if case == "marker":
         expect["marker"] = {"slot": WAITVSYNC}
     if case in ("cdbios", "kernel", "nest"):
@@ -1052,12 +956,13 @@ def build(case, out, variant="cooked"):
                             "headers": b"".join(header(l) for l in range(READ_FIRST, READ_FIRST + READ_COUNT)).hex(),
                             "toc_track1": (F.bcd(0) << 24) | (F.bcd(2) << 16) | (F.bcd(0) << 8) | F.bcd(1), "track1_data": 0xFF,
                             "cdstat": 0x5E80, "ok": 0x600D}
-    if case == "mainlib":
-        expect["mainlib"] = {"result": RESULT, "done": DONE, "script": "segarecomp-input-script 1\n1 1 press A\n",
-                             "words": {"0": 128, "1": 0x8C81, "2": 0x8C00, "3": 0x8F04, "4": 0x8164, "5": 0x8124, "6": 0, "7": 0, "8": 0, "9": 0,
-                                       "10": 0, "11": 0, "12": 0, "13": 0x6666, "14": 0, "15": 0x0D, "16": 0x0D, "17": 0x4040, "18": 0x4000,
-                                       "19": 0, "20": 0, "21": 2, "22": 3, "23": 5},
-                             "a1_after": 0xFF0F06, "vint_target": MAINLIB_VINT}
+    if lib:
+        expect["mainlib"] = {k: v for k, v in lib.items() if k != "image"}
+        expect["mainlib"]["script"] = "segarecomp-input-script 1\n1 1 press A\n"
+    if case == "mainlib":   # after DONE: a documented entry this slice does not implement (Nemesis decompression)
+        expect["fault"] = {"cpu": "main", "class": 1, "entry": ML.LIB["gfx_decomp"], "selector": 0, "detail": 0}
+    if case == "mainlib_invalid":
+        expect["fault"] = {"cpu": "main", "class": 3, "entry": ML.LIB["prng_mod"], "selector": 0, "detail": 0}
     if case == "ring":
         expect["ring"] = {"buf": BUF, "hdr": HDR, "res": RES, "ok": 0x600D, "first": RING_FIRST, "count": RING_COUNT, "stride": STRIDE,
                           "data": {str(l): users[l][:2048].hex() for l in range(SECTORS)}, "playing": 0x01}
