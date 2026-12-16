@@ -85,6 +85,32 @@ static uint8_t img[6][4096];
 static uint32_t img_len[6] = {3000U, 2048U, 3000U, 48U, 4096U, 2048U};
 static uint32_t img_lba[6] = {4U, 10U, 20U, 30U, 40U, 50U};
 
+/* ADR 0367: two small files and the boot area (the first 32 KiB of the track, always the last image). Pieces of five patterns lie in them. */
+#define BOOT_FILE_A 55U
+#define BOOT_FILE_B 57U
+static uint32_t map_boot[0x4000];
+static uint8_t piece[5][200];
+static ScdDynamicImage boot_images[3];
+
+static void place(uint32_t at, uint32_t which, uint32_t n) { memcpy(track + at, piece[which], n); }
+
+static void place_boot_pieces(void) {
+  uint32_t i;
+  for (i = 0; i < 5U; ++i) fill(piece[i], sizeof piece[i], 201U + i);
+  place(BOOT_FILE_A * 2048U + 64U, 0U, 100U); /* 0: a file holds 100 bytes; the boot area holds 120, twice */
+  place(0x3000U, 0U, 120U);
+  place(0x3100U, 0U, 120U);
+  place(BOOT_FILE_A * 2048U + 512U, 1U, 100U); /* 1: a file holds 100 bytes; their first 32 recur 70 times in the boot area */
+  for (i = 0; i < 70U; ++i) place(0x3800U + 64U * i, 1U, 32U);
+  place(0x5900U, 2U, 200U); /* 2: the boot area only */
+  place(BOOT_FILE_A * 2048U + 1024U, 3U, 100U); /* 3: two files hold the same 100 bytes; the boot area holds 120, twice */
+  place(BOOT_FILE_B * 2048U + 1024U, 3U, 100U);
+  place(0x5C00U, 3U, 120U);
+  place(0x5D00U, 3U, 120U);
+  place(BOOT_FILE_A * 2048U + 1536U, 4U, 100U); /* 4: a file and the boot area hold the same 100 bytes */
+  place(0x5E00U, 4U, 100U);
+}
+
 static ScdMachine *machine;
 static ScdDisc disc;
 
@@ -148,6 +174,7 @@ int main(void) {
   }
   memcpy(img[2], img[0], 1024U); /* image 3 shares its first 1024 bytes with image 1 */
   for (i = 0; i < 6U; ++i) memcpy(track + img_lba[i] * 2048U, img[i], img_len[i]);
+  place_boot_pieces();
   f = fopen(name, "wb");
   if (f == NULL || fwrite(track, 1U, sizeof track, f) != sizeof track) {
     printf("FAIL  cannot write the scratch track\n");
@@ -463,6 +490,30 @@ int main(void) {
             scd_dynamic_binding_permitted(&images[1], SCD_SUB, 0x10000U),
         "the restriction a saved binding is judged by: the declared processor and base only");
   images[0].main_base = 0U;
+
+  /* ---- ADR 0367: the boot area answers only when it identifies the bytes uniquely; otherwise the files alone decide ---- */
+  set_map(map_boot, 0x4000U);
+  for (i = 0; i < 3U; ++i) {
+    boot_images[i].id = i + 1U;
+    boot_images[i].first_lba = i == 0U ? BOOT_FILE_A : i == 1U ? BOOT_FILE_B : 0U;
+    boot_images[i].length = i == 2U ? 0x8000U : 2048U;
+    boot_images[i].sha256 = "";
+    boot_images[i].body_map = map_boot;
+  }
+  dynamic_program.images = boot_images;
+  dynamic_program.image_count = 3U;
+  for (i = 0; i < 5U; ++i) {
+    static const char *const labels[5] = {"a file's 100 bytes win over two longer copies in the boot area", "a file wins over 70 short repeats in the boot area",
+                                          "a piece of the boot area alone binds to the boot area", "two equal files stay ambiguous, and the report names the files",
+                                          "a file wins over an equally long piece of the boot area"};
+    int ok;
+    reset_machine();
+    deliver(0U, SECTORS);
+    put(SCD_SUB, 0x20000U, piece[i], sizeof piece[i]);
+    ok = dispatch(SCD_SUB, 0x20000U);
+    if (i == 3U) check(ok != 0 && stop_class() == SCD_STOP_AMBIGUOUS_IMAGE && machine->dyn.ambiguity_count == 2U && machine->dyn.ambiguity_images[0] == 1U && machine->dyn.ambiguity_images[1] == 2U, labels[i]);
+    else check(ok == 0 && binding_at(SCD_SUB, 0x20000U) != NULL && binding_at(SCD_SUB, 0x20000U)->image == (i == 2U ? 2U : 0U), labels[i]);
+  }
 
   scd_machine_release(machine);
   scd_disc_close(&disc);
