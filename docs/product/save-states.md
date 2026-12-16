@@ -21,7 +21,7 @@ choice. **A state is never loaded when a game starts.**
 * **Master System** (generated-native programs started from the launcher): five numbered states plus a quick slot and rewind, with the same menu, keys and defaults. **Cartridge RAM is part of every state but
   is not saved between sessions**: the supported board declarations (the Sega mapper and the plain 32 KiB ROM) cannot tell a battery-backed cartridge from one that simply maps RAM, and a false save is worse than
   none. A state is bound to the cartridge image **and the mapper you declared**: a state of one mapping never loads under another.
-* **Sega CD** (a game started from the launcher with a normal play session): five numbered states plus a quick slot and rewind. A state is bound to the exact **disc**, the exact **BIOS image** and the
+* **Sega CD** (a game started from the launcher with a normal play session): five numbered states plus a quick slot and rewind. A state is bound to the exact **disc**, the exact **BIOS image** (or the exact Segarecomp firmware, for a game without a BIOS) and the
   generated program's executable-image set; the game's internal backup RAM is part of the state **in memory only** and its file lifecycle ([ADR 0252](../decisions/0252-seg-108-m12-persistent-sega-cd-backup-ram.md)) is unchanged
   (see "Sega CD" below).
 * Cartridge memory is supported for the cartridges Segarecomp already emulates: header-declared byte-wide SRAM and the Sega-board X24C01 serial EEPROM (Genesis). No new chip is guessed from a title.

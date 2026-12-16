@@ -560,7 +560,7 @@ void test_catalog(const fs::path &base, const fs::path &fake) {
     expect(g.load() == CatalogLoad::loaded && g.entries().size() == 2, "a Sega CD record with an unknown identity layout is dropped");
     // a library from a newer release stays read-only
     text = slurp(file);
-    text.replace(text.find("\"schema\": 2"), 11, "\"schema\": 5");  // one past the newest schema this release writes (4: a library with a Sega CD mod)
+    text.replace(text.find("\"schema\": 2"), 11, "\"schema\": 6");  // one past the newest schema this release writes (5: a library with a native-firmware Sega CD game)
     spit(base / "cat" / "newer.json", text);
     Catalog n(base / "cat" / "newer.json");
     expect(n.load() == CatalogLoad::read_only_newer && n.read_only() && !n.save(), "a newer schema is opened read-only");
@@ -797,6 +797,170 @@ void test_build_job(const fs::path &base, const fs::path &fake_scd, const fs::pa
   SDL_unsetenv_unsafe("SEGARECOMP_CACHE_DIR");
 }
 
+// SEG-154-T010 (ADR 0366): a Sega CD game on the runtime's native firmware: no BIOS file anywhere - identity, record, claims, launch, build request - and its typed limits.
+void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const fs::path &fake_cli) {
+  // printf 'segarecomp-sega-cd-entry-1\nfirmware native\ncue bbbb...\n' | sha256sum
+  expect(scd::native_entry_identity(std::string(64, 'b')) == "7942b9ea092565a249d760fed041b5314e382b93ecb49c0b474fae856f8ffaa1", "native: the entry identity is the documented digest");
+  expect(scd::native_entry_identity(std::string(64, 'b')) != scd::entry_identity(std::string(64, 'a'), std::string(64, 'b')) && scd::native_entry_identity(std::string(64, 'b')) != scd::entry_identity("", std::string(64, 'b')),
+         "native: the same disc with a BIOS is another game");
+  for (const char *region : {"", "U", "JUE", "JU", "4"}) expect(scd::native_firmware_supports_region(region), std::string("native: offered for the disc region '") + region + "'");
+  for (const char *region : {"J", "E", "JE"}) expect(!scd::native_firmware_supports_region(region), std::string("native: not offered for the disc region '") + region + "'");
+
+  const std::string with_bios = statement(true, 1, sha(bios_bytes), bios_bytes.size());
+  const std::string bios_member = with_bios.substr(with_bios.find("\"bios\":"), with_bios.find("\"disc_files\"") - with_bios.find("\"bios\":"));
+  const auto state_firmware = [&](const std::string &members) { std::string t = with_bios; return t.replace(t.find(bios_member), bios_member.size(), members); };
+  const std::string native_member = "\"firmware\":{\"kind\":\"native\",\"implementation_version\":\"0.1\",\"abi_version\":1,\"compatibility_profile\":\"us-model1\",\"identity\":\"" + std::string(64, '6') + "\"},";
+  const std::string native_statement = state_firmware("\"bios\":null," + native_member);
+  {
+    const scd::Claims c = scd::parse_claims(native_statement);
+    expect(c.refusal == scd::Refusal::none && c.native_firmware && c.bios_sha256.empty() && c.bios_size == 0 && c.disc_files.size() == 2, "native claims: a native statement names no BIOS (" + c.detail + ")");
+    const scd::Claims original = scd::parse_claims(state_firmware(bios_member + "\"firmware\":{\"kind\":\"original\",\"size\":1,\"sha256\":\"" + std::string(64, 'a') + "\"},"));
+    expect(original.refusal == scd::Refusal::none && !original.native_firmware && original.bios_sha256 == sha(bios_bytes), "native claims: kind original is a BIOS program");
+    const auto bad = [&](const std::string &members, const std::string &why) { expect(scd::parse_claims(state_firmware(members)).refusal == scd::Refusal::program_unverifiable, "native claims, unverifiable: " + why); };
+    bad(bios_member + native_member, "native and a BIOS at once");
+    bad("\"bios\":null,", "a BIOS-image program with neither");
+    bad("\"bios\":null,\"firmware\":{\"kind\":\"native\",\"identity\":\"xyz\"},", "a malformed firmware identity");
+    bad("\"bios\":null,\"firmware\":{\"kind\":\"other\"},", "an unknown firmware kind");
+    bad("\"bios\":null,\"firmware\":\"native\",", "a firmware member that is not an object");
+    bad("\"bios\":null,\"firmware\":{\"kind\":\"original\",\"size\":1,\"sha256\":\"" + std::string(64, 'a') + "\"},", "kind original without a BIOS");
+    std::string synthetic = native_statement;
+    synthetic.replace(synthetic.find("\"bios_image\""), 12, "\"synthetic\"");
+    expect(scd::parse_claims(synthetic).refusal == scd::Refusal::program_unverifiable, "native claims: a synthetic-profile program has no console firmware");
+  }
+
+  Fixture f(base, fake_scd, "nativefx");
+  fs::remove(f.bios);   // there is no BIOS on this computer
+  f.describe(native_statement);
+  scd::ImportRequest request;
+  request.cue = f.cue; request.program = f.program; request.native_firmware = true;
+  const scd::ImportResult res = scd::import_entry(request);
+  const scd::EntryRecord rec = res.record;
+  expect(res.refusal == scd::Refusal::none && res.program_attached && rec.native() && rec.bios_path.empty() && rec.bios_sha256.empty() && rec.bios_size == 0 && rec.disc_verified,
+         "native import: the disc and the program are verified without a BIOS (" + std::string(scd::code(res.refusal)) + " " + res.detail + ")");
+  scd::ImportRequest both = request;
+  both.bios = f.cue;
+  expect(scd::import_entry(both).refusal == scd::Refusal::inputs_missing, "native import: a BIOS and the native firmware are never mixed");
+  expect(scd::quick_status(rec).state == scd::State::ready, "native status: ready with no BIOS file");
+  const scd::Plan plan = scd::prepare_launch(rec, true);
+  expect(plan.status.state == scd::State::ready && plan.bios.empty(), "native launch: prepared without a BIOS");
+  scd::RunOptions options;
+  options.report = base / "native-report.json";
+  const auto args = scd::run_arguments(plan, options);
+  expect(args.size() == 6 && args[0] == "--disc-dir" && args[2] == "--instruction-budget" && args[4] == "--report" && std::find(args.begin(), args.end(), "--bios") == args.end(), "native launch: the command line has a finite budget and no --bios");
+  {   // the same disc rules
+    const fs::path track = f.dir / "disc" / "Game (Track 2).bin";
+    std::string other = track2;
+    other[7] = '!';
+    spit(track, other);
+    expect(scd::prepare_launch(rec, true).status.refusal == scd::Refusal::disc_file_changed, "native launch: a changed disc file is refused as for a BIOS game");
+    fs::remove(track);
+    expect(scd::quick_status(rec).refusal == scd::Refusal::disc_file_missing, "native status: a missing disc file is reported as for a BIOS game");
+    spit(track, track2);
+  }
+  {   // the wrong kind of program, both ways
+    f.describe(with_bios);
+    const scd::Plan mixed = scd::prepare_launch(rec, false);
+    expect(mixed.status.refusal == scd::Refusal::program_bios_mismatch && mixed.status.state == scd::State::mismatched && scd::message(mixed.status.refusal, mixed.status.detail).find("needs a BIOS image") != std::string::npos,
+           "native: a program built with a BIOS is refused, and the message says why");
+    expect(scd::import_entry(request).refusal == scd::Refusal::program_bios_mismatch, "native import: a program built with a BIOS is refused");
+    Fixture g(base, fake_scd, "nativeother");
+    const scd::EntryRecord bios_record = imported(g);
+    g.describe(native_statement);
+    const scd::ImportResult attached = scd::attach_program(bios_record, g.program);
+    expect(!attached.program_attached && attached.refusal == scd::Refusal::program_bios_mismatch && attached.detail.find("Segarecomp firmware") != std::string::npos, "native: a native program is refused for a game with a BIOS");
+    f.describe(native_statement);
+  }
+
+  // ---- the library record ----
+  const fs::path lib = base / "nativelib", file = lib / "library.json";
+  fs::remove_all(lib);
+  Catalog c(file);
+  c.load();
+  LibraryEntry *e = c.import_sega_cd(rec, res.title, 1800000000).entry;
+  expect(e != nullptr && e->sha256 == scd::native_entry_identity(rec.cue_sha256), "native catalog: added under its own identity");
+  if (e == nullptr) return;
+  e->sega_cd.compatibility_chosen = true;   // so the round trip below has a choice to keep
+  expect(c.save(), "native catalog: saves");
+  const std::string text = slurp(file);
+  expect(text.find("\"schema\": 5") != std::string::npos && text.find("\"firmware\": \"native\"") != std::string::npos && text.find("bios") == std::string::npos, "native catalog: schema 5, the firmware member and no BIOS member");
+  {
+    Catalog d(file);
+    expect(d.load() == CatalogLoad::loaded && d.entries().size() == 1 && d.entries()[0].sega_cd.native() && d.entries()[0].sega_cd.bios_path.empty() && d.entries()[0].sega_cd.compatibility_chosen &&
+               scd::quick_status(d.entries()[0].sega_cd).state == scd::State::ready && d.save() && slurp(file) == text, "native catalog: the record round-trips byte for byte");
+    spit(f.bios, bios_bytes);
+    const auto with = d.import_sega_cd(scd::import_entry({f.bios, f.cue, {}}).record, "Game", 5);
+    expect(with.added && d.entries().size() == 2 && !with.entry->sega_cd.native(), "native catalog: the same disc with a BIOS is added beside it");
+    const std::string bios_text = [&] { (void)d.remove("sega-cd:" + e->sha256); (void)d.save(); return slurp(file); }();
+    expect(bios_text.find("\"schema\": 2") != std::string::npos && bios_text.find("firmware") == std::string::npos, "native catalog: without the native game the library is schema 2 with no new member");
+  }
+  const auto dropped = [&](const std::string &from, const std::string &to, const std::string &what) {
+    std::string t = text;
+    if (t.find(from) == std::string::npos) { expect(false, "native catalog: fixture text for " + what); return; }
+    spit(lib / "damaged.json", t.replace(t.find(from), from.size(), to));
+    Catalog d(lib / "damaged.json");
+    expect(d.load() == CatalogLoad::loaded && d.entries().empty(), "native catalog: dropped: " + what);
+  };
+  dropped("\"firmware\": \"native\"", "\"firmware\": \"other\"", "an unknown firmware value");
+  dropped("\"firmware\": \"native\"", "\"firmware\": \"\"", "an empty firmware value");
+  dropped("\"firmware\": \"native\"", "\"firmware\": 1", "a firmware value that is not text");
+  dropped("\"firmware\": \"native\"", "\"firmware\": \"native\", \"bios_sha256\": \"" + std::string(64, 'a') + "\"", "a native record that also carries a BIOS digest");
+  dropped("\"firmware\": \"native\"", "\"firmware\": \"native\", \"bios_path\": \"/bios.bin\"", "a native record that also carries a BIOS path");
+  dropped(rec.cue_sha256, std::string(64, '3'), "a native record whose key is not its identity");
+  scd::EntryRecord mixed_record = rec;
+  mixed_record.bios_sha256 = std::string(64, 'a');
+  expect(c.import_sega_cd(mixed_record, "x", 1).entry == nullptr, "native catalog: a record with both is never stored");
+
+  // ---- the build request, and mods refused before anything starts ----
+  const fs::path plain = base / "native-doubles", args_log = plain / "args.log";
+  fs::remove_all(plain);
+  fs::create_directories(plain);
+  Layout layout;
+  layout.root = plain; layout.cli = fake_cli; layout.cc = plain / "zig"; layout.runtime_root = plain / "runtime"; layout.sdl_include = plain / "include"; layout.sdl_lib = plain / "lib";
+  SDL_setenv_unsafe("SEGARECOMP_CACHE_DIR", u8(plain / "cache").c_str(), 1);
+  SDL_setenv_unsafe("FAKE_SCD_PROGRAM", u8(fake_scd).c_str(), 1);
+  SDL_setenv_unsafe("FAKE_BUILD_ARGS_LOG", u8(args_log).c_str(), 1);
+  const auto run = [&](const ScdBuildRequest &r) {
+    fs::remove(args_log);
+    ScdBuildJob job(r, layout);
+    for (int waited = 0; !job.finished() && waited < 60000; waited += 10) SDL_Delay(10);
+    return std::pair<BuildOutcome, std::string>{job.outcome(), job.message()};
+  };
+  const auto logged = [&] { return fs::exists(args_log) ? slurp(args_log) : std::string(); };
+  ScdBuildRequest build;
+  build.native_firmware = true; build.cue = f.cue; build.out_dir = plain / "game" / "build";
+  const auto built = run(build);
+  expect(built.first == BuildOutcome::succeeded && logged().find(" --firmware native ") != std::string::npos && logged().find("--bios") == std::string::npos && logged().find(" --file-first auto") != std::string::npos,
+         "native build: --firmware native instead of --bios, File-first by default (" + built.second + ") " + logged());
+  build.mode = ScdBuildMode::compatibility; build.default_mode = false;
+  expect(run(build).first == BuildOutcome::succeeded && logged().find(" --file-first off") != std::string::npos, "native build: an explicit Compatibility turns the product's native File-first default off");
+  for (const bool edits : {false, true}) {
+    build.package = plain / "mod.segapatch"; build.package_identity = std::string(64, 'd'); build.edits_disc = edits;
+    const auto refused = run(build);
+    expect(refused.first == BuildOutcome::failed && logged().empty() && refused.second.find("Mods do not work with the Segarecomp firmware yet") != std::string::npos, "native build: a mod is refused before the product starts (" + refused.second + ")");
+  }
+  SDL_unsetenv_unsafe("FAKE_SCD_PROGRAM");
+  SDL_unsetenv_unsafe("FAKE_BUILD_ARGS_LOG");
+  SDL_unsetenv_unsafe("SEGARECOMP_CACHE_DIR");
+  {   // a package is refused when it is chosen, and a hand-edited record with a mod never runs or builds it
+    spit(plain / "mod" / "main.luau", "return {}\n");
+    spit(plain / "mod" / "mod.toml", "[mod]\nauthor = \"tests\"\nid = \"native-mod\"\nversion = \"1.0.0\"\nname = \"Native mod\"\nlicense = \"CC0-1.0\"\n[target]\nplatform = \"sega-cd\"\ndisc_identity = \"" +
+                                         std::string(64, 'a') + "\"\n[bios]\nrequirement = \"digest\"\nsha256s = [\"" + sha(bios_bytes) + "\"]\n[[source]]\nkind = \"luau-source\"\npath = \"main.luau\"\n");
+    const auto loaded = segarecomp::mod::load_project(plain / "mod");
+    expect(loaded.ok, "native mod: the synthetic package packs (" + loaded.rejection.message + ")");
+    const std::vector<std::uint8_t> bytes = segarecomp::mod::pack_package(loaded.manifest, loaded.files);
+    spit(plain / "mod.segapatch", std::string(bytes.begin(), bytes.end()));
+    const PatchPreview preview = preview_patch(*e, plain / "mod.segapatch", f.cue);
+    expect(!preview.ok && preview.error.find("Mods do not work with the Segarecomp firmware yet") != std::string::npos, "native mod: choosing a package says it is not supported yet (" + preview.error + ")");
+    InstalledPatch p;
+    p.identity = std::string(64, 'd');
+    e->patches.push_back(p);
+    expect(scd_variant_status(*e, p.identity, lib).refusal == scd::Refusal::native_mod_unsupported && prepare_scd_variant_launch(*e, p.identity, lib).status.refusal == scd::Refusal::native_mod_unsupported,
+           "native mod: an installed one is neither built nor played");
+  }
+  fs::remove(f.cue);
+  expect(scd::quick_status(rec).refusal == scd::Refusal::cue_missing, "native status: a moved disc asks for the disc, never for a BIOS");
+}
+
 void test_experimental_policy(const fs::path &base, const fs::path &fake) {
   expect(scd_build_policy_arguments(ScdBuildMode::compatibility).empty(), "policy: Compatibility passes no policy option to the product (the legacy command)");
   expect((scd_build_policy_arguments(ScdBuildMode::optimized) == std::vector<std::string>{"--aot-policy", "optimized", "--aot-model", "gen2"}), "policy: the experimental choice is the product's own option, nothing else");
@@ -817,7 +981,7 @@ void test_experimental_policy(const fs::path &base, const fs::path &fake) {
   expect(sel.present && sel.requested == "optimized" && sel.effective == "selective" && !sel.fallback && sel.broad_entries == 10439 && sel.admitted_entries == 9280 && sel.m3_images == 1 && sel.m3_admitted_entries == 706,
          "policy: the product's aot_policy member is read (requested, effective, no fallback, counts)");
   expect(scd_policy_sentence(sel).find("706 of the 1865") != std::string::npos && scd_policy_sentence(sel).find("Experimental") != std::string::npos &&
-             scd_policy_sentence(sel).find("uncompiled entry") != std::string::npos && scd_policy_sentence(sel).find("BIOS and the game's boot code stay fully compiled") != std::string::npos,
+             scd_policy_sentence(sel).find("uncompiled entry") != std::string::npos && scd_policy_sentence(sel).find("console firmware and the game's boot code stay fully compiled") != std::string::npos,
          "policy: the summary says it is experimental, how much it compiled, and that it can stop at an uncompiled entry");
   const std::string fallback =
       "{\"aot_policy\":{\"requested\":\"optimized\",\"experimental\":true,\"effective\":\"broad\",\"fallback\":true,\"reason\":\"rom_size\",\"failed_image\":\"main:bios\","
@@ -1072,6 +1236,7 @@ int main(int argc, char **argv) {
   test_default_mode_and_overlay_records(base, fake);
   test_build_status();
   test_build_job(base, fake, fs::absolute(argv[2]));
+  test_native_firmware(base, fake, fs::absolute(argv[2]));
   test_experimental_policy(base, fake);
   test_review_core(base);
   std::cout << failures << " failures\n";

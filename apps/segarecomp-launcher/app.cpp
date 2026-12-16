@@ -826,7 +826,7 @@ std::string App::review_summary() const {
   std::string text = std::to_string(add + choice) + " selected to add";
   if (add + choice > 0) text += ": " + std::to_string(prep) + " can be prepared" + (choice > 0 ? ", " + std::to_string(choice) + (choice == 1 ? " needs" : " need") + " a choice first (added, not prepared)" : std::string()) + (add - prep > 0 ? ", " + std::to_string(add - prep) + " can only be added here" : std::string());
   text += ".";
-  if (bios > 0) text += " " + std::to_string(bios) + (bios == 1 ? " disc needs" : " discs need") + " your BIOS before it can be added.";
+  if (bios > 0) text += " " + std::to_string(bios) + (bios == 1 ? " disc needs" : " discs need") + " a BIOS choice before it can be added.";
   if (dup > 0) text += " " + std::to_string(dup) + " already in your library (skipped).";
   if (bad > 0) text += " " + std::to_string(bad) + " cannot be added.";
   return text;
@@ -1670,6 +1670,8 @@ void App::run_script() {
   } else if (cmd == "review_use_profile") {  // `<n> <k>`: use the k-th remembered BIOS for review item n (measured again first)
     const std::size_t sp = arg.find(' ');
     if (sp != std::string::npos) scd_review_use_profile(static_cast<std::size_t>(std::atoi(arg.c_str())), static_cast<std::size_t>(std::atoi(arg.c_str() + sp + 1)));
+  } else if (cmd == "review_use_native") {  // SEG-154-T010: `<n>`: the Segarecomp firmware row's Use button of review item n
+    scd_review_use_native(static_cast<std::size_t>(std::atoi(arg.c_str())));
   } else if (cmd == "review_locate_profile") {  // `<n> <k> <path>`: locate the k-th remembered BIOS at this path (it must be the same file)
     std::size_t sp = arg.find(' '), sp2 = sp == std::string::npos ? sp : arg.find(' ', sp + 1);
     if (sp2 != std::string::npos) {
@@ -1970,7 +1972,7 @@ void App::run_script() {
       const bool item = n < review_.size() && review_[n].sega_cd;
       if (!item) actual = "-";
       else if (key[7] == 'd') actual = review_[n].scd.disc.reason;   // review_disc: the typed reason of the disc check
-      else if (key[7] == 'b') actual = review_[n].scd.chosen ? "chosen:" + (review_[n].scd.bios_region.empty() ? std::string("unknown") : review_[n].scd.bios_region) : "none";   // review_bios
+      else if (key[7] == 'b') actual = review_[n].scd.native ? "native" : review_[n].scd.chosen ? "chosen:" + (review_[n].scd.bios_region.empty() ? std::string("unknown") : review_[n].scd.bios_region) : "none";   // review_bios
       else {   // review_options: the remembered BIOS profiles and their measured state, e.g. ok,bios_missing
         for (const auto &o : review_[n].scd.options) actual += (actual.empty() ? "" : ",") + std::string(scd::bios_check_code(o.state));
         if (actual.empty()) actual = "-";

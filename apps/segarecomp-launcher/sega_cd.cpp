@@ -61,6 +61,13 @@ std::string entry_identity(const std::string &bios_sha256, const std::string &cu
   return segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
 }
 
+std::string native_entry_identity(const std::string &cue_sha256) {
+  const std::string text = "segarecomp-sega-cd-entry-1\nfirmware native\ncue " + cue_sha256 + "\n";
+  return segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
+}
+
+bool native_firmware_supports_region(const std::string &region) { return region.find('U') != std::string::npos || region.find_first_of("JE") == std::string::npos; }
+
 const char *code(Refusal r) {
   switch (r) {
     case Refusal::none: return "none";
@@ -86,6 +93,8 @@ const char *code(Refusal r) {
     case Refusal::mod_package_missing: return "mod_package_missing";
     case Refusal::mod_package_changed: return "mod_package_changed";
     case Refusal::mod_not_approved: return "mod_not_approved";
+    case Refusal::native_region_unsupported: return "native_region_unsupported";
+    case Refusal::native_mod_unsupported: return "native_mod_unsupported";
   }
   return "unknown";
 }
@@ -94,7 +103,7 @@ std::string message(Refusal r, const std::string &detail) {
   std::string text;
   switch (r) {
     case Refusal::none: return {};
-    case Refusal::inputs_missing: text = "Choose the BIOS image and the disc (CUE) for this game."; break;
+    case Refusal::inputs_missing: text = "Choose the disc (CUE) for this game and what it runs with: your BIOS image or the Segarecomp firmware."; break;
     case Refusal::bios_missing: text = "The BIOS file is not at its recorded location. Choose it again."; break;
     case Refusal::bios_unreadable: text = "The BIOS file could not be read."; break;
     case Refusal::bios_too_large: text = "That file is too large to be a Sega CD BIOS image (the limit is 128 KiB)."; break;
@@ -107,7 +116,7 @@ std::string message(Refusal r, const std::string &detail) {
     case Refusal::program_unverifiable: text = "The program could not describe itself, so it cannot be verified (it may be an older build). Rebuild it with the current developer procedure."; break;
     case Refusal::program_abi_unsupported: text = "The program was built for a different runtime contract than this Segarecomp speaks (stale build). Rebuild it with the current developer procedure."; break;
     case Refusal::program_headless_only: text = "This program is a headless build and cannot be played in the viewer. Build it with --viewer."; break;
-    case Refusal::program_bios_mismatch: text = "The program was built for a different BIOS image than the one chosen for this game."; break;
+    case Refusal::program_bios_mismatch: text = "The program was built for a different BIOS image or console firmware than the one this game uses."; break;
     case Refusal::program_disc_mismatch: text = "The program was built for a different disc than the one this game uses."; break;
     case Refusal::disc_file_missing: text = "A disc file the program needs was not found next to the CUE file."; break;
     case Refusal::disc_file_size_mismatch: text = "A disc file next to the CUE file has a different size than the program expects."; break;
@@ -116,6 +125,8 @@ std::string message(Refusal r, const std::string &detail) {
     case Refusal::mod_package_missing: text = "The installed package of the selected mod is missing from the library, so the modded version is neither built nor played. Install the package again, or select the original game."; break;
     case Refusal::mod_package_changed: text = "The installed package of the selected mod is not the one that was installed and approved, so the modded version is neither built nor played. Remove the mod and install it again, or select the original game."; break;
     case Refusal::mod_not_approved: text = "The selected mod contains executable code that has not been approved on this computer. Install the package again and approve it, or select the original game."; break;
+    case Refusal::native_region_unsupported: text = "The Segarecomp firmware supports US discs only for now. Use your own BIOS image for this disc."; break;
+    case Refusal::native_mod_unsupported: text = "Mods do not work with the Segarecomp firmware yet. Add the same disc with your own BIOS image (it is a separate game) and install the mod there."; break;
   }
   if (!detail.empty()) text += " (" + detail + ")";
   return text;
@@ -214,7 +225,16 @@ Claims parse_claims(const std::string &text) {
   c.disc_identity = root->str("disc_identity");
   if (c.runtime_abi <= 0 || (c.profile != "bios_image" && c.profile != "synthetic") || !hex_digest(c.program_identity) || !hex_digest(c.disc_identity))
     return unverifiable("missing or malformed identity");
-  if (const json::Value *bios = root->get("bios"); bios != nullptr && bios->is_object()) {
+  const json::Value *firmware = root->get("firmware");   // absent in programs older than ADR 0366: those name their BIOS only
+  if (firmware != nullptr) {
+    const std::string kind = firmware->is_object() ? firmware->str("kind") : std::string();
+    if (kind != "native" && kind != "original") return unverifiable("unknown firmware statement");
+    c.native_firmware = kind == "native";
+  }
+  const json::Value *bios = root->get("bios");
+  if (c.native_firmware) {
+    if (c.profile != "bios_image" || !hex_digest(firmware->str("identity")) || (bios != nullptr && bios->kind != json::Value::Kind::null)) return unverifiable("malformed firmware statement");
+  } else if (bios != nullptr && bios->is_object()) {
     c.bios_size = static_cast<std::uint64_t>(std::max(0LL, bios->num("size")));
     c.bios_sha256 = bios->str("sha256");
     if (!hex_digest(c.bios_sha256) || c.bios_size == 0 || c.bios_size > max_bios_bytes) return unverifiable("malformed BIOS statement");
@@ -287,12 +307,14 @@ Claims describe_program(const fs::path &program, unsigned timeout_ms) {
 // ---- status ----
 
 Status quick_status(const EntryRecord &r) {
-  if (r.bios_path.empty() || r.cue_path.empty()) return fail(State::inputs_not_configured, Refusal::inputs_missing);
+  if ((!r.native() && r.bios_path.empty()) || r.cue_path.empty()) return fail(State::inputs_not_configured, Refusal::inputs_missing);
   std::error_code ec;
-  const fs::path bios = from_u8(r.bios_path), cue = from_u8(r.cue_path);
-  const Digest b = hash_file(bios, max_bios_bytes);
-  if (!b.ok) return fail(State::inputs_not_configured, b.error == "missing" ? Refusal::bios_missing : b.error == "too_large" ? Refusal::bios_too_large : Refusal::bios_unreadable);
-  if (b.size != r.bios_size || b.sha256 != r.bios_sha256) return fail(State::mismatched, Refusal::bios_changed);
+  const fs::path cue = from_u8(r.cue_path);
+  if (!r.native()) {   // the native firmware is part of the program: there is no file to measure
+    const Digest b = hash_file(from_u8(r.bios_path), max_bios_bytes);
+    if (!b.ok) return fail(State::inputs_not_configured, b.error == "missing" ? Refusal::bios_missing : b.error == "too_large" ? Refusal::bios_too_large : Refusal::bios_unreadable);
+    if (b.size != r.bios_size || b.sha256 != r.bios_sha256) return fail(State::mismatched, Refusal::bios_changed);
+  }
   const Digest c = hash_file(cue, max_cue_bytes);
   if (!c.ok) return fail(State::inputs_not_configured, c.error == "missing" ? Refusal::cue_missing : Refusal::cue_changed);
   if (c.sha256 != r.cue_sha256) return fail(State::mismatched, Refusal::cue_changed);
@@ -342,6 +364,10 @@ Refusal check_claims(const Claims &claims, const EntryRecord &r, std::string &de
   if (claims.runtime_abi != supported_runtime_abi) { detail = "runtime contract " + std::to_string(claims.runtime_abi); return Refusal::program_abi_unsupported; }
   if (claims.profile != "bios_image") { detail = "not a BIOS-image program"; return Refusal::program_bios_mismatch; }
   if (!claims.viewer) return Refusal::program_headless_only;
+  if (claims.native_firmware != r.native()) {
+    detail = r.native() ? "it needs a BIOS image, and this game uses the Segarecomp firmware" : "it was built with the Segarecomp firmware, and this game uses your BIOS image";
+    return Refusal::program_bios_mismatch;
+  }
   if (claims.bios_sha256 != r.bios_sha256 || claims.bios_size != r.bios_size) return Refusal::program_bios_mismatch;
   return Refusal::none;
 }
@@ -355,7 +381,7 @@ Plan prepare_launch(const EntryRecord &r, bool check_disc_digests, std::atomic<s
   const bool stamp_only = plan.status.state == State::stale && plan.status.refusal == Refusal::program_changed;
   if (plan.status.state != State::ready && !stamp_only) return plan;
   plan.program = from_u8(r.program.path);
-  plan.bios = from_u8(r.bios_path);
+  if (!r.native()) plan.bios = from_u8(r.bios_path);
   plan.disc_dir = disc_dir_of(r);
   const Digest p = hash_file(plan.program, max_program_bytes, done, cancel);
   if (!p.ok) { plan.status = fail(State::stale, p.error == "missing" ? Refusal::program_file_missing : Refusal::program_changed, p.error); return plan; }
@@ -461,12 +487,14 @@ ImportResult verify_program_for(EntryRecord r, const fs::path &program, std::ato
 } // namespace
 
 ImportResult import_entry(const ImportRequest &request, std::atomic<std::uint64_t> *done, const std::atomic<bool> *cancel) {
-  if (request.bios.empty() || request.cue.empty()) return refuse(Refusal::inputs_missing);
+  if (request.bios.empty() != request.native_firmware || request.cue.empty()) return refuse(Refusal::inputs_missing);   // exactly one of a BIOS image and the native firmware
   EntryRecord r;
-  const Digest b = hash_file(request.bios, max_bios_bytes, done, cancel);
-  if (!b.ok) return refuse(b.error == "missing" ? Refusal::bios_missing : b.error == "too_large" ? Refusal::bios_too_large : Refusal::bios_unreadable);
+  Digest b;
+  if (!request.native_firmware) b = hash_file(request.bios, max_bios_bytes, done, cancel);
+  if (!request.native_firmware && !b.ok) return refuse(b.error == "missing" ? Refusal::bios_missing : b.error == "too_large" ? Refusal::bios_too_large : Refusal::bios_unreadable);
   const Digest c = hash_file(request.cue, max_cue_bytes, done, cancel);
   if (!c.ok) return refuse(c.error == "too_large" ? Refusal::cue_changed : Refusal::cue_missing, c.error == "too_large" ? "that is not a CUE sheet (too large)" : std::string());
+  if (request.native_firmware) r.firmware = "native";
   r.bios_path = u8(request.bios);
   r.bios_size = b.size;
   r.bios_sha256 = b.sha256;
@@ -613,7 +641,10 @@ BackupStatus prepare_backup_ram(RunOptions &options, const fs::path &dir, bool p
 }
 
 std::vector<std::string> run_arguments(const Plan &plan, const RunOptions &o) {
-  std::vector<std::string> args{"--disc-dir", u8(plan.disc_dir), "--bios", u8(plan.bios), "--instruction-budget", std::to_string(o.instruction_budget)};
+  std::vector<std::string> args{"--disc-dir", u8(plan.disc_dir)};
+  if (!plan.bios.empty()) { args.emplace_back("--bios"); args.push_back(u8(plan.bios)); }   // a native-firmware program refuses the option
+  args.emplace_back("--instruction-budget");
+  args.push_back(std::to_string(o.instruction_budget));
   if (!plan.overlay.empty()) { args.emplace_back("--disc-overlay"); args.push_back(u8(plan.overlay)); }
   if (!o.backup_ram.empty()) { args.emplace_back("--backup-ram"); args.push_back(u8(o.backup_ram)); }
   if (!o.backup_ram_out.empty() && !o.backup_ram.empty()) { args.emplace_back("--backup-ram-out"); args.push_back(u8(o.backup_ram_out)); }

@@ -297,7 +297,7 @@ int main() {
     expect(dam.entries().size() == 1 && dam.entries()[0].patches.empty() && dam.entries()[0].selected_variant.empty(), "a damaged patch record is dropped and the game survives");
     // an older release (schema 2) opens the schema 3 file read-only: simulate it with the next schema number
     std::string future = slurp(pfile);
-    future.replace(future.find("\"schema\": 3"), 11, "\"schema\": 5");
+    future.replace(future.find("\"schema\": 3"), 11, "\"schema\": " + std::to_string(Catalog::schema_version + 1));
     spit(dir / "patches" / "future.json", future);
     Catalog fut(dir / "patches" / "future.json");
     expect(fut.load() == CatalogLoad::read_only_newer && !fut.save(), "a newer schema is read-only");

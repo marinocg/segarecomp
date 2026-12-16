@@ -2,12 +2,13 @@
 """SEG-150-T005: a Sega CD disc in the ONE Add game review, on the real window (dummy video driver, scripted; the GUI commands are the actions the buttons run).
 
 Synthetic only: a project-authored fixture disc (tools/sega_cd_fixture_disc.py) and BIOS doubles (a few hundred bytes with a Genesis-style header that only
-names a region). Covers: a complete disc versus missing tracks and unsupported layouts (typed reasons), no BIOS -> a request (nothing is addable), a verified BIOS
+names a region). Covers: a complete disc versus missing tracks and unsupported layouts (typed reasons), no BIOS -> the native firmware is preselected for a US disc and a BIOS is requested
+for any other (nothing is addable), switching between the two, adding / preparing / playing with no BIOS (product and program doubles), a verified BIOS
 remembered as a local profile (identity + location, never trust), reuse only after revalidation, moved / changed / different BIOS files with their explicit state
 and next action, several remembered BIOS (the user chooses, nothing is guessed), a BIOS that changes between choosing and adding, cancelling the disc check, and
 that a duplicate never replaces anything (the game's save data and recordings stay byte for byte).
 
-usage: launcher_sega_cd_review_gui_test.py <Segarecomp> <source-root>
+usage: launcher_sega_cd_review_gui_test.py <Segarecomp> <source-root> <fake_segarecomp> <fake_scd_program>
 """
 import hashlib
 import json
@@ -18,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-LAUNCHER, ROOT = sys.argv[1], pathlib.Path(sys.argv[2]).resolve()
+LAUNCHER, ROOT, FAKE_CLI, FAKE_SCD = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3], sys.argv[4]
 failures = []
 
 
@@ -37,12 +38,29 @@ def bios_bytes(region, tag):
     return bytes(image)
 
 
-def build_disc(directory, variant="cooked", note=""):
+def build_disc(directory, variant="cooked", note="", region=""):
     subprocess.run([sys.executable, str(ROOT / "tools" / "sega_cd_fixture_disc.py"), "build", "--fixture", "comm", "--variant", variant, "--out", str(directory)], check=True, capture_output=True)
     if note:   # a different CUE sheet (so a different game) over the same tracks
         cue = directory / "disc.cue"
         cue.write_text(cue.read_text() + "REM %s\n" % note)
+    if region:   # the disc header's own region field ($1F0 of the first 2,048-byte sector)
+        track = bytearray((directory / "track01.bin").read_bytes())
+        assert track[0x1F0:0x1F3] == b"U  "
+        track[0x1F0:0x1F3] = region.ljust(3).encode()
+        (directory / "track01.bin").write_bytes(track)
     return directory / "disc.cue"
+
+
+def installation(root):
+    """A launcher installation whose product CLI is the double (no compiler, no disc run)."""
+    for rel in ("toolchain/zig", "runtime/platforms/genesis/runtime/runtime.c", "runtime/platforms/genesis/viewer/viewer_sdl3.c", "runtime/platforms/genesis/runtime/vdp_render.c",
+                "runtime/platforms/master-system/viewer/sms_viewer_sdl3.c", "runtime/platforms/sega-cd/runtime/scd_main.c", "runtime/platforms/sega-cd/viewer/scd_viewer.c",
+                "runtime/libs/viewer/src/sv_host.c", "runtime/libs/viewer/src/sv_input_diag.c", "sdl3/include/SDL3/SDL.h", "sdl3/lib/libSDL3.so.0"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("x")
+    (root / "bin").mkdir()
+    shutil.copy(FAKE_CLI, root / "bin" / "segarecomp")
+    return root
 
 
 class Window:
@@ -97,19 +115,28 @@ def main():
         cue3 = build_disc(tmp / "disc3", note="third")
         cue4 = build_disc(tmp / "disc4", note="fourth")
 
-        # ---- A: a complete disc, no remembered BIOS: the review asks for the user's own BIOS; nothing is addable until one is chosen ----
+        # ---- A0: no remembered BIOS and a disc that is not a US disc: the native firmware is not offered; nothing is addable until a BIOS is chosen ----
+        w0 = Window(tmp, "a0")
+        cue_j = build_disc(tmp / "discj", note="japan", region="J")
+        t = w0.run(inspect(cue_j, "expect page=import", "expect review=needs_choice", "expect review_disc.0=ok", "expect review_bios.0=none", "expect review_options.0=-", "expect review_selected=0",
+                           "review_use_native 0", "frames 2", "expect review_bios.0=none", "review_add", "review_prepare", "frames 4", "expect review=needs_choice", "expect page=import",
+                           "review_bios 0 %s" % jpn, "frames 2", "expect review_bios.0=chosen:Japan", "expect review=valid", "quit"))
+        held(t, "A0: a Japanese disc without a BIOS -> a request (nothing addable, nothing added), the US firmware is refused, the user's BIOS makes it addable")
+        check("scd=native_refused reason=native_region_unsupported" in "\n".join(t) and w0.games() == [], "A0: the refusal is the typed region class; nothing was added")
+
+        # ---- A: a complete US disc, no remembered BIOS: the native firmware is preselected; the user's own BIOS is one choice away and both ways back work ----
         w = Window(tmp, "a")
-        t = w.run(inspect(cue1, "expect page=import", "expect review=needs_choice", "expect review_disc.0=ok", "expect review_bios.0=none", "expect review_options.0=-", "expect review_selected=0",
-                          "review_add", "review_prepare", "frames 4", "expect review=needs_choice", "expect page=import",
-                          "review_bios 0 %s" % (tmp / "missing.bin"), "frames 2", "expect review_bios.0=none",
+        t = w.run(inspect(cue1, "expect page=import", "expect review=valid", "expect review_disc.0=ok", "expect review_bios.0=native", "expect review_options.0=-", "expect review_selected=1",
+                          "review_bios 0 %s" % (tmp / "missing.bin"), "frames 2", "expect review_bios.0=native",
+                          "review_bios 0 %s" % usa, "frames 4", "expect review_bios.0=chosen:USA", "review_use_native 0", "frames 4", "expect review=valid", "expect review_bios.0=native",
                           "review_bios 0 %s" % usa, "frames 4", "expect review=valid", "expect review_bios.0=chosen:USA", "expect review_selected=1", "expect scd_profiles=0",
                           "review_add", "frames 8", "expect page=library", "expect scd_profiles=1", "quit"))
-        held(t, "A: no BIOS -> a request (nothing addable, nothing added); a missing file is refused; the verified BIOS makes it addable")
+        held(t, "A: no BIOS -> the native firmware is preselected; a missing BIOS file is refused; switching to a verified BIOS and back works; the BIOS chosen last is used")
         text = "\n".join(t)
         check("scd=inspected total=1 cancelled=0" in text and "scd=bios_refused reason=bios_missing" in text and "scd=bios_chosen region=USA via=choose" in text and "scd=added program=none new=1 region=USA" in text,
               "A: the trace shows the disc check, the refused file, the chosen BIOS and the add")
         games = w.games()
-        check(len(games) == 1 and games[0]["platform"] == "sega-cd", "A: exactly one Sega CD game was added (and only after the BIOS was verified)")
+        check(len(games) == 1 and games[0]["platform"] == "sega-cd", "A: exactly one Sega CD game was added (with the BIOS that was chosen)")
         profiles = w.profiles()
         check(len(profiles) == 1 and profiles[0]["sha256"] == hashlib.sha256(usa.read_bytes()).hexdigest() and profiles[0]["region"] == "USA" and pathlib.Path(profiles[0]["path"]) == usa and set(profiles[0]) == {"sha256", "size", "region", "path", "verified_at"},
               "A: the BIOS is remembered as a local profile: verified identity (SHA-256), region and location only - no trust flag")
@@ -142,8 +169,9 @@ def main():
         (game_dir / "recordings" / "session-1.txt").write_text("1 down Right\n")
         before = {p.name: p.read_bytes() for p in (game_dir / "backup-ram.bin", game_dir / "recordings" / "session-1.txt")}
         catalog_before = (wa.lib / "library.json").read_bytes()
-        t = wa.run(inspect(cue1, "expect review_bios.0=chosen:USA", "expect review=duplicate", "expect review_selected=0", "review_add", "review_prepare", "frames 6", "quit"))
-        held(t, "C: the same BIOS and disc again is 'already in your library'")
+        t = wa.run(inspect(cue1, "expect review_bios.0=chosen:USA", "expect review=duplicate", "expect review_selected=0", "review_add", "review_prepare", "frames 6",
+                           "review_use_native 0", "frames 4", "expect review_bios.0=native", "expect review=valid", "expect review_selected=1", "quit"))
+        held(t, "C: the same BIOS and disc again is 'already in your library'; the same disc with the native firmware is another game, one choice away")
         check((wa.lib / "library.json").read_bytes() == catalog_before and all((game_dir / n).read_bytes() == b for n, b in (("backup-ram.bin", before["backup-ram.bin"]),)) and
               (game_dir / "recordings" / "session-1.txt").read_bytes() == before["session-1.txt"], "C: a duplicate changes nothing: the library file, the backup RAM and the recording are byte for byte the same")
 
@@ -229,6 +257,28 @@ def main():
         t = wj.run(open_game + ["scd_attach %s" % eur, "frames 3", "scd_cancel", "wait_scd", "frames 6", "expect modal=0", "expect scd_state=No program yet (can be built)", "quit"], {"SEGARECOMP_SCD_CHECK_HOLD_MS": "5000"})
         held(t, "J: cancelling a running program check ends it quietly (no refusal sheet) and the window stays responsive")
         check("scd=verify_cancelled" in "\n".join(t) and (wj.lib / "library.json").read_bytes() == before, "J: the cancelled check changed nothing in the library")
+
+        # ---- K: no BIOS anywhere: add, prepare, play a US disc with the native firmware (product and program doubles) ----
+        wk = Window(tmp, "k")
+        statement, args_log, run_log = tmp / "native.describe", tmp / "build-args.txt", tmp / "run-args.txt"
+        sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()   # noqa: E731
+        files = [{"name": n, "size": (tmp / "disc1" / n).stat().st_size, "sha256": sha(tmp / "disc1" / n)} for n in ("track01.bin", "track02.bin")]
+        statement.write_text(json.dumps({"describe": 1, "runtime_abi": 1, "profile": "bios_image", "viewer": True, "program_identity": "7" * 64, "disc_identity": "8" * 64, "bios": None,
+                                         "firmware": {"kind": "native", "implementation_version": "0.1", "abi_version": 1, "compatibility_profile": "us-model1", "identity": "6" * 64}, "disc_files": files}))
+        env = {"SEGARECOMP_HOME": str(installation(tmp / "install")), "FAKE_BUILD_ARGS_LOG": str(args_log), "FAKE_SCD_PROGRAM": FAKE_SCD, "FAKE_SCD_DESCRIBE": str(statement), "FAKE_SCD_ARGS": str(run_log),
+               "SEGARECOMP_VIEWER_SETTINGS": str(tmp / "viewer.cfg")}
+        open_card = ["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details"]
+        t = wk.run(inspect(cue1, "expect review=valid", "expect review_bios.0=native", "review_prepare", "frames 8", "wait_idle", "wait_scd", "frames 8", "expect build_outcome=ok", "expect page=library", "expect scd_profiles=0",
+                           *open_card, "expect scd_state=Ready to play", "expect scd_refusal=none", "expect can_play=1", "play", "frames 6", "wait_play_end", "frames 10", "expect playing=0", "quit"), env)
+        held(t, "K: with no BIOS the disc is added, prepared, verified and played")
+        text = "\n".join(t)
+        check("scd=added program=none new=1 firmware=native" in text and "scd=run_exited code=0" in text, "K: the trace shows the native add and a clean run")
+        build_args, run_args = args_log.read_text(), run_log.read_text()
+        check(" --firmware native " in build_args and "--bios" not in build_args and "--bios" not in run_args and "--instruction-budget" in run_args, "K: neither the build nor the run names a BIOS")
+        record = wk.games()[0]["sega_cd"]
+        check(record.get("firmware") == "native" and not [k for k in record if k.startswith("bios")] and wk.profiles() == [], "K: the record says native and holds no BIOS field; no BIOS is remembered")
+        t = wk.run(inspect(cue1, "expect review_bios.0=native", "expect review=duplicate", "review_bios 0 %s" % moved, "frames 4", "expect review_bios.0=chosen:USA", "expect review=valid", "quit"), env)
+        held(t, "K: the same disc again is already in the library; with a BIOS it is another game that can still be added")
     print("%d failures" % len(failures))
     return 1 if failures else 0
 

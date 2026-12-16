@@ -158,9 +158,13 @@ json::Value to_json(const LibraryEntry &e) {
     const scd::EntryRecord &r = e.sega_cd;
     json::Value o = json::Value::make_object();
     o.set("identity_version", json::Value::make_int(r.identity_version));
-    o.set("bios_path", json::Value::make_string(r.bios_path));
-    o.set("bios_size", json::Value::make_int(static_cast<long long>(r.bios_size)));
-    o.set("bios_sha256", json::Value::make_string(r.bios_sha256));
+    if (r.native()) {   // SEG-154-T010 (schema 5): no BIOS member at all
+      o.set("firmware", json::Value::make_string(r.firmware));
+    } else {
+      o.set("bios_path", json::Value::make_string(r.bios_path));
+      o.set("bios_size", json::Value::make_int(static_cast<long long>(r.bios_size)));
+      o.set("bios_sha256", json::Value::make_string(r.bios_sha256));
+    }
     o.set("cue_path", json::Value::make_string(r.cue_path));
     o.set("cue_size", json::Value::make_int(static_cast<long long>(r.cue_size)));
     o.set("cue_sha256", json::Value::make_string(r.cue_sha256));
@@ -216,20 +220,37 @@ void scd_program_from_json(const json::Value &o, scd::EntryRecord &r) {
   }
 }
 
-// A Sega CD record is accepted only when its identity is self-consistent: the entry key must be the identity of the stored BIOS and CUE digests
+// The identity of a record's inputs; false when the record is neither a disc with a BIOS image nor a disc with the native firmware (which carries no BIOS field).
+bool sega_cd_identity(const scd::EntryRecord &r, std::string &identity) {
+  if (!is_hex_digest(r.cue_sha256, 64)) return false;
+  if (r.native()) {
+    if (!r.bios_path.empty() || r.bios_size != 0 || !r.bios_sha256.empty()) return false;
+    identity = scd::native_entry_identity(r.cue_sha256);
+    return true;
+  }
+  if (!r.firmware.empty() || !is_hex_digest(r.bios_sha256, 64)) return false;
+  identity = scd::entry_identity(r.bios_sha256, r.cue_sha256);
+  return true;
+}
+
+// A Sega CD record is accepted only when its identity is self-consistent: the entry key must be the identity of the stored BIOS (or firmware) and CUE digests
 // (a hand-edited or damaged record is dropped, never half-trusted). Paths are references; nothing else about the files is kept.
 bool sega_cd_from_json(const json::Value *o, LibraryEntry &e) {
   if (o == nullptr || !o->is_object()) return false;
   scd::EntryRecord r;
   r.identity_version = static_cast<int>(o->num("identity_version", 0));
   if (r.identity_version != scd::identity_version) return false;  // an unknown identity layout is not guessed at
+  if (o->get("firmware") != nullptr) {   // SEG-154-T010: "native" is the only stored value, and such a record names no BIOS
+    if (o->str("firmware") != "native" || o->get("bios_path") != nullptr || o->get("bios_size") != nullptr || o->get("bios_sha256") != nullptr) return false;
+    r.firmware = "native";
+  }
   r.bios_path = clamp_text(o->str("bios_path"), 4096);
   r.bios_size = size_field(*o, "bios_size");
   r.bios_sha256 = o->str("bios_sha256");
   r.cue_path = clamp_text(o->str("cue_path"), 4096);
   r.cue_size = size_field(*o, "cue_size");
   r.cue_sha256 = o->str("cue_sha256");
-  if (!is_hex_digest(r.bios_sha256, 64) || !is_hex_digest(r.cue_sha256, 64) || scd::entry_identity(r.bios_sha256, r.cue_sha256) != e.sha256) return false;
+  if (std::string identity; !sega_cd_identity(r, identity) || identity != e.sha256) return false;
   scd_program_from_json(*o, r);
   r.experimental_m3 = o->flag("experimental_m3");
   r.file_first = o->flag("file_first") && !r.experimental_m3;   // never both: the earlier-existing Optimized choice wins a hand-edited conflict
@@ -438,7 +459,8 @@ bool Catalog::save(std::string *error) {
   const bool has_sega_cd = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return e.platform_id == "sega-cd"; });
   const bool has_patches = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return !e.patches.empty(); });
   const bool has_scd_mods = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return e.platform_id == "sega-cd" && !e.patches.empty(); });
-  root.set("schema", json::Value::make_int(has_scd_mods ? 4 : has_patches ? 3 : (has_sega_cd ? 2 : 1)));  // schema 1 stays byte-compatible for every library without a Sega CD game or patch
+  const bool has_native_firmware = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return e.platform_id == "sega-cd" && e.sega_cd.native(); });
+  root.set("schema", json::Value::make_int(has_native_firmware ? 5 : has_scd_mods ? 4 : has_patches ? 3 : (has_sega_cd ? 2 : 1)));  // schema 1 stays byte-compatible for every library without a Sega CD game or patch
   json::Value games = json::Value::make_array();
   for (const auto &e : entries_) games.push(to_json(e));
   root.set("games", std::move(games));
@@ -508,11 +530,11 @@ Catalog::ImportResult Catalog::import_rom(const RomView &rom, long long now) {
 Catalog::ImportResult Catalog::import_sega_cd(const scd::EntryRecord &record, const std::string &title, long long now) {
   ImportResult result;
   if (read_only_) { result.error = "The library is read-only."; return result; }
-  if (!is_hex_digest(record.bios_sha256, 64) || !is_hex_digest(record.cue_sha256, 64) || record.bios_path.empty() || record.cue_path.empty()) {
-    result.error = "A Sega CD game needs a BIOS image and a disc (CUE).";
+  std::string id_digest;
+  if (!sega_cd_identity(record, id_digest) || (!record.native() && record.bios_path.empty()) || record.cue_path.empty()) {
+    result.error = "A Sega CD game needs a disc (CUE) and either a BIOS image or the Segarecomp firmware.";
     return result;
   }
-  const std::string id_digest = scd::entry_identity(record.bios_sha256, record.cue_sha256);
   LibraryEntry *entry = find("sega-cd", id_digest);
   if (entry == nullptr) {
     if (entries_.size() >= max_entries) { result.error = "The library is full."; return result; }
@@ -733,6 +755,7 @@ scd::EntryRecord LibraryEntry::scd_record(const std::string &variant) const {
   if (mod == nullptr) return r;   // an unknown variant has no inputs and no program: it is refused, never replaced
   r = mod->sega_cd;
   r.identity_version = sega_cd.identity_version;
+  r.firmware = sega_cd.firmware;
   r.bios_path = sega_cd.bios_path;
   r.bios_size = sega_cd.bios_size;
   r.bios_sha256 = sega_cd.bios_sha256;
@@ -754,6 +777,7 @@ void LibraryEntry::store_scd_record(const std::string &variant, const scd::Entry
   if (mod == nullptr) return;
   mod->sega_cd = record;
   scd::EntryRecord &r = mod->sega_cd;
+  r.firmware.clear();
   r.bios_path.clear();
   r.bios_size = 0;
   r.bios_sha256.clear();

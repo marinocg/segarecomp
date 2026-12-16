@@ -6,7 +6,7 @@ machine contract: [sega-cd-machine-contract.md](../architecture/sega-cd-machine-
 
 ## Status in one paragraph
 
-Segarecomp can run a **generated-native Sega CD program** (a program compiled ahead of time from your own BIOS image and disc) in the same window as Genesis and Master System games, with live CD music (CD-DA), a deterministic
+Segarecomp can run a **generated-native Sega CD program** (a program compiled ahead of time from your own disc and BIOS image, or from the disc alone with the experimental [Segarecomp firmware](#playing-without-a-bios-experimental)) in the same window as Genesis and Master System games, with live CD music (CD-DA), a deterministic
 stream of the console's **PCM sound effects** (RF5C164) and the **FM and PSG** sound the main-side Z80 driver produces, all mixed on one timeline and delivered to the audio device. The CD-DA/PCM mix is checked against an independent reference
 where one exists; the FM/PSG output is **not reference-checked, not verified by listening, and its level against CD-DA/PCM is not established**.
 Two titles are recorded in the [compatibility ledger](compatibility-ledger.json): **Sonic CD (USA)** and **Earthworm Jim Special Edition** were each **completed by the maintainer** (Sonic CD including its special stages).
@@ -14,7 +14,7 @@ These are **maintainer-reported** playthroughs: the build mode, exact image iden
 The automated evidence is separate and narrower: Sonic CD's boot, title, START presses, first level, timed input, special-stage attract demo and intro are checked frame for frame against an independent reference at pre-registered checkpoints
 (checkpoint evidence, **not** a complete-compatibility claim), and Earthworm Jim has a deterministic scripted START-then-RIGHT route of 20,000 frames without a stop (no reference emulator).
 **The internal backup RAM persists** between sessions (v0.7.0). The viewer's widescreen Level 2/3 applies to Sega CD but is always Partial (released since v0.8.0).
-**Segarecomp can build a program for you from your own BIOS and disc** (the launcher's *Build*, experimental; ADR 0205): it discovers by itself which disc
+**Segarecomp can build a program for you from your own BIOS and disc** (the launcher's *Build*, experimental; ADR 0205; a BIOS is not needed for a US disc, see [below](#playing-without-a-bios-experimental)): it discovers by itself which disc
 spans the console loads into RAM and executes, and compiles them. It can run only the code its build proved to come from the disc (anything else stops with a
 typed stop such as `entry_not_compiled`), so coverage of a given title is partial until the obstacles listed below are removed. A program built elsewhere with
 the developer procedure can still be imported. Everything is yours: the BIOS, the disc and the program are referenced
@@ -26,12 +26,13 @@ by path, never copied, never uploaded and never part of a release.
    the **review** (nothing is added yet) with the disc's verdict: how many tracks and which files were found, or which track files are missing (named, never a
    path), or - for a layout outside what Segarecomp reads - the product's own typed reason and what to do. The disc is checked by the project's one CUE parser:
    `FILE "name" BINARY`, tracks `MODE1/2048`, `MODE1/2352` or `AUDIO`, every file beside the CUE, at most eight files, and a Sega CD boot header on track 1.
-   Then the review asks for **your own BIOS image** (a file chooser; Segarecomp neither includes nor downloads one). **Add & prepare** adds the game and builds a
+   Then the review shows what the game runs with: **your own BIOS image** (a file chooser; Segarecomp neither includes nor downloads one) or, for a US disc, the
+   **Segarecomp firmware** (no BIOS needed, experimental; preselected when no BIOS is remembered). **Add & prepare** adds the game and builds a
    playable program on this computer (one build at a time, cancellable); **Add only** keeps it in the library to prepare later. A prebuilt program built with the
    developer procedure is attached afterwards: **Game > Advanced > Program > Import / Replace** (or the More menu), and **Verify** re-checks it. Sega CD support
    is experimental: a successful preparation does not mean the whole game is playable.
    (Headless: `Segarecomp --sega-cd ...` is unchanged.)
-2. The launcher stores only paths, sizes and SHA-256 values. It measures the BIOS and CUE, runs `<program> --describe`, compares the program's claims with
+2. The launcher stores only paths, sizes and SHA-256 values. It measures the CUE (and the BIOS, when the game uses one), runs `<program> --describe`, compares the program's claims with
    your files and checks every disc file the program names. States you can see:
 
    | State | Meaning |
@@ -40,8 +41,8 @@ by path, never copied, never uploaded and never part of a release.
    | No program yet (can be built) | nothing to run yet; choose **Build**, or import a verified program |
    | Headless-only build | the program has no viewer; rebuild it with `--viewer` |
    | Stale program | the file changed since it was verified, or it speaks another runtime contract (older build) |
-   | Mismatched | the program was built for another BIOS or disc, or a file changed |
-   | Ready to play | the BIOS, the disc files and the program match each other |
+   | Mismatched | the program was built for another BIOS, for the Segarecomp firmware instead of a BIOS (or the reverse) or for another disc, or a file changed |
+   | Ready to play | the BIOS (when one is used), the disc files and the program match each other |
    | Running | the viewer is open |
    | Typed execution stop | the program stopped on a documented condition (the class is shown) |
 
@@ -53,6 +54,28 @@ by path, never copied, never uploaded and never part of a release.
 
 5. **Mods** (experimental): the game page's Mods tab installs, prepares and plays `.segapatch` mods made for this exact disc, each with its own program, save data, states and
    recordings. See [Sega CD mods in the launcher](sega-cd-mods.md#in-the-launcher).
+
+## Playing without a BIOS (experimental)
+
+A US disc can be added, prepared and played with **no BIOS file**. The program is then built with the **Segarecomp firmware**, the project's own replacement for the
+console's BIOS services ([ADR 0366](../decisions/0366-sega-cd-native-c-firmware.md), [ADR 0367](../decisions/0367-sega-cd-file-first-boot-area-and-assertions.md)). It contains
+no BIOS code and nothing is downloaded.
+
+1. **Add game**: choose or drop the disc's `.cue`. When no BIOS is remembered, *Segarecomp firmware (no BIOS needed, experimental)* is already selected; otherwise
+   press **Use** on that row. **Choose BIOS...** switches back to your own image. The choice is shown before anything is added and never changes by itself.
+2. **Add & prepare**, then **Play**, as for any other Sega CD game.
+
+Without a window: `Segarecomp --sega-cd --firmware native --cue disc.cue --build` (`--firmware native` and `--bios` are exclusive).
+
+What to know:
+
+* **Experimental.** A successful preparation does not mean the whole game is playable. A firmware service that is not implemented stops the program with a typed stop
+  (`firmware_fault`) instead of guessing.
+* **US discs only.** The choice is offered when the disc's own header includes the US region or names none; a Japanese or European disc needs your own BIOS image.
+* **No mods yet.** Neither mods with disc edits nor runtime mods can be used with it; the launcher says so and starts nothing. Add the same disc with your BIOS to use a mod.
+* **Another game than the same disc with a BIOS.** Both can be in the library, each with its own program, saves, states and recordings. A program built for one is refused
+  for the other (*Mismatched*).
+* A library that holds such a game is written as schema 5: an earlier release opens it read-only instead of dropping the game.
 
 ## Remembered BIOS (local profiles)
 
@@ -74,15 +97,15 @@ Rules at every use (the review, Add, and the game's later checks):
 * One verified BIOS whose header region does not contradict the disc's is offered as the choice. **Several** verified BIOS, or one whose region contradicts the disc, are
   never chosen for the user: each is listed with its state and **Use**.
 * The BIOS is measured once more when **Add** runs; a file that changed between choosing and adding is refused and the row asks again.
-* A Sega CD game's identity is its BIOS and CUE digests: the same disc with another BIOS is another game. A game's saves, recordings and states live in the game's folder and are never touched by
+* A Sega CD game's identity is its BIOS (or the Segarecomp firmware choice) and CUE digests: the same disc with another BIOS, or without one, is another game. A game's saves, recordings and states live in the game's folder and are never touched by
   adding, preparing, replacing a program or removing a profile.
 
 ## Building a program (Build)
 
-**Prepare** (the game page, or `Segarecomp --sega-cd --bios ... --cue ... --build` without a window) runs `segarecomp sega-cd build` with the compiler bundled in the
+**Prepare** (the game page, or `Segarecomp --sega-cd --bios ... --cue ... --build` without a window; `--firmware native` takes the place of `--bios ...`) runs `segarecomp sega-cd build` with the compiler bundled in the
 release. Several minutes the first time (a real disc compiles tens of millions of lines of generated C; later builds reuse the compiled objects), cancellable
 at any time (the whole tool tree is stopped and the attempt's files are removed; an earlier finished build is kept). The built program is then verified like an
-imported one (it must state that it was built for exactly your BIOS and disc). A Sega CD build uses the launcher's one build flow: it joins the same queue as every
+imported one (it must state that it was built for exactly your disc and your BIOS or the Segarecomp firmware). A Sega CD build uses the launcher's one build flow: it joins the same queue as every
 other game (one build at a time), shows its stages as chips (generate, compile, link, discovery pass, confirm, viewer) with a live log, **Cancel build** (or
 **Unqueue**) sits where a native build's does, and a previous successful program is kept when a build fails or is cancelled (the new program is bound to the game only after it is verified against your BIOS and disc).
 
@@ -122,12 +145,13 @@ In Compatibility mode no button is pressed, so a title that waits for START is c
 
 ## What "verified" does and does not mean
 
-Verified: the BIOS and CUE files are the ones the game was added with; the program file is unchanged since import; the program states that it was built
-for exactly this BIOS and these disc files, and each of those files has the stated size and SHA-256; it is a viewer build of the runtime contract this
+Verified: the CUE file (and the BIOS, when the game uses one) is the one the game was added with; the program file is unchanged since import; the program states that it was built
+for exactly this BIOS (or the Segarecomp firmware) and these disc files, and each of those files has the stated size and SHA-256; it is a viewer build of the runtime contract this
 launcher speaks. **Not verified**: that the program is a faithful translation of the disc (nothing signs it) - the launcher only runs programs you chose.
 
 ## Not supported
 
+* **Without a BIOS:** Japanese and European discs, and mods (see [Playing without a BIOS](#playing-without-a-bios-experimental)).
 * **Audio validation:** the main-side Z80 driver executes and the shared YM2612/PSG are mixed in since SEG-115 (ADR 0259), but that output is not reference-checked, not verified by listening, its level against CD-DA/PCM is not established, and it trails the other sources by two output frames. The RF5C164 PCM output is a deterministic 44.1 kHz zero-order-hold conversion, not a model of the analog output stage. CD-DA tracks other than 2,352-byte BIN audio (compressed or WAV-backed tracks) are not supported.
 * **Saves:** only the **internal** backup RAM (8 KiB per game) is persisted, stored by the launcher as protected user data (ADR 0252). A RAM cartridge is not supported. Whether a given title's own save workflow works end to end is not claimed.
 * **Complete compilation of every title:** code that is generated or decompressed at run time, code reached only after input the build never saw, computed jump destinations the build never observed and any code region a program's build did not admit stop with a typed stop. Automatic discovery and File-first compilation are bounded by what the build observed and by ISO9660 files of at most 512 KiB each.

@@ -6,6 +6,9 @@
 // compiler; see ScdBuildJob in launcher_core.hpp) or IMPORTED from a developer build (platforms/sega-cd/README.md). Both paths end in the same
 // verification below: a built program is imported through `attach_program` like any other, so it is bound to exactly these two files.
 //
+// SEG-154-T010 (ADR 0366): an entry can use the runtime's native firmware instead of a BIOS image (`firmware` "native"): no BIOS file is named, measured or passed, and its
+// program must state `firmware.kind` native. Everything about the disc and the program below is the same.
+//
 // What the launcher can verify - and nothing more is claimed:
 //   * the BIOS image: size (<= 128 KiB) and SHA-256, measured here;
 //   * the disc: the program's own table names every disc file with its size and SHA-256; those files are looked up NEXT TO the CUE sheet (the CUE is
@@ -45,6 +48,10 @@ struct FileFact {
 // (platform "sega-cd"), so a different BIOS or a different CUE sheet is a different game; the disc files and the program are bound to the entry, not
 // part of its identity.
 [[nodiscard]] std::string entry_identity(const std::string &bios_sha256, const std::string &cue_sha256);
+// SEG-154-T010: the identity of an entry that uses the native firmware: SHA-256 of "segarecomp-sega-cd-entry-1\nfirmware native\ncue <cue sha256>\n" (another game than the same disc with a BIOS).
+[[nodiscard]] std::string native_entry_identity(const std::string &cue_sha256);
+// The native firmware is a US console. `region` is the disc header's own region field: true when it is unknown (names none of J, U, E) or includes U.
+[[nodiscard]] bool native_firmware_supports_region(const std::string &region);
 
 // Why a launch or an import is refused. Every class has a stable code (`code()`) and a plain-language line (`message()`).
 enum class Refusal {
@@ -62,7 +69,7 @@ enum class Refusal {
   program_unverifiable,    // `--describe` could not be run or did not answer a well-formed statement
   program_abi_unsupported, // built for another runtime contract
   program_headless_only,   // not a viewer variant
-  program_bios_mismatch,   // built for another BIOS image
+  program_bios_mismatch,   // built for another BIOS image, or for the native firmware instead of a BIOS (or the reverse)
   program_disc_mismatch,   // built for another disc (no table file matches)
   disc_file_missing,
   disc_file_size_mismatch,
@@ -72,6 +79,9 @@ enum class Refusal {
   mod_package_missing,     // the installed package file is gone
   mod_package_changed,     // the stored package is no longer the package that was installed and approved
   mod_not_approved,        // it carries native code this user has not approved
+  // SEG-154-T010: the limits of the native firmware
+  native_region_unsupported, // the disc is not a US disc
+  native_mod_unsupported,    // mods cannot be built with it yet
 };
 [[nodiscard]] const char *code(Refusal r);
 [[nodiscard]] std::string message(Refusal r, const std::string &detail = {});
@@ -87,6 +97,7 @@ struct Claims {
   std::string disc_identity;
   std::uint64_t bios_size = 0;
   std::string bios_sha256;
+  bool native_firmware = false;       // `firmware.kind` is native: the program has no BIOS (and refuses one)
   std::vector<FileFact> disc_files;
 };
 // Parses the one-line statement. Strict: unknown shapes, missing members, oversized text, non-hex digests, path-like file names, more than
@@ -120,6 +131,8 @@ struct ProgramRecord {
 // Everything the library stores about a Sega CD entry.
 struct EntryRecord {
   int identity_version = scd::identity_version;
+  std::string firmware;               // SEG-154-T010: "" = the user's BIOS image below; "native" = the runtime's native firmware (then no BIOS field is set). Written only when "native".
+  [[nodiscard]] bool native() const { return firmware == "native"; }
   std::string bios_path;              // UTF-8 reference
   std::uint64_t bios_size = 0;
   std::string bios_sha256;
@@ -188,7 +201,7 @@ struct Status {
 // the disc files' sizes (and digests when `check_disc_digests`). Blocking (seconds on a disc); run it on a worker.
 struct Plan {
   Status status;
-  std::filesystem::path program, bios, disc_dir;
+  std::filesystem::path program, bios, disc_dir;   // bios is empty for the native firmware
   std::filesystem::path overlay;      // --disc-overlay (empty: the disc in disc_dir is read as it is)
   Claims claims;
   long long program_mtime = 0;        // the program file's current modification time: the hash matched, so the caller refreshes the import stamp
@@ -199,6 +212,7 @@ struct Plan {
 // ---- import ----
 struct ImportRequest {
   std::filesystem::path bios, cue, program;   // program may be empty (the entry is created without one)
+  bool native_firmware = false;               // the native firmware instead of `bios`, which must then be empty
 };
 struct ImportResult {
   Refusal refusal = Refusal::none;
@@ -215,7 +229,7 @@ struct ImportResult {
                                           const std::atomic<bool> *cancel = nullptr);
 
 // ---- running ----
-// The command line of a verified program: --disc-dir, --bios, --instruction-budget, --report and the recording / replay choice. The budget is
+// The command line of a verified program: --disc-dir, --bios (never for the native firmware), --instruction-budget, --report and the recording / replay choice. The budget is
 // large but finite (a viewer session is bounded by the user; the program never runs unbounded).
 struct RunOptions {
   std::filesystem::path backup_ram;    // --backup-ram: the formatted, empty internal backup RAM image (see ensure_backup_ram)

@@ -36,7 +36,7 @@ bool inputs_unusable(scd::Refusal refusal) {
 
 // SEG-148-T016: the refusals about the installed package of the selected mod.
 bool mod_unusable(scd::Refusal refusal) {
-  return refusal == scd::Refusal::mod_package_missing || refusal == scd::Refusal::mod_package_changed || refusal == scd::Refusal::mod_not_approved;
+  return refusal == scd::Refusal::native_mod_unsupported || refusal == scd::Refusal::mod_package_missing || refusal == scd::Refusal::mod_package_changed || refusal == scd::Refusal::mod_not_approved;
 }
 
 // Test hook (like SEGARECOMP_SCD_BUILD_ARGS): hold a check's worker for N ms, polling the cancel flag, so a cancel can be exercised deterministically on a tiny synthetic disc.
@@ -52,14 +52,16 @@ void hold_for_test(const std::atomic<bool> &cancel) {
 
 std::string App::scd_label(const StatusInfo &info) { return scd::state_label(info.scd.state); }
 
-std::string App::scd_hint(const StatusInfo &info) const {
+std::string App::scd_hint(const LibraryEntry &entry, const StatusInfo &info) const {
+  const bool native = entry.sega_cd.native();
   switch (info.scd.state) {
     case scd::State::ready:
+      if (native) return "Verified: the disc files and the program match each other (the program uses the Segarecomp firmware and needs no BIOS).";
       return info.variant.empty() ? "Verified: the BIOS, the disc files and the program match each other (the program is bound to exactly these two files)."
                                   : "Verified: the modded program, the BIOS and the disc it runs from match each other. It is this mod's own program; the original game has another one.";
     case scd::State::no_program:
       if (!info.variant.empty() && layout_.scd_build_problem.empty()) return "The selected mod has not been prepared yet. Prepare builds its own version on this computer; the original game is never played in its place.";
-      return layout_.scd_build_problem.empty() ? std::string("No program yet. Choose Build: Segarecomp compiles one from your BIOS and disc on this computer. You can also import a verified prebuilt program.")
+      return layout_.scd_build_problem.empty() ? std::string("No program yet. Choose Build: Segarecomp compiles one from your " + std::string(native ? "disc" : "BIOS and disc") + " on this computer. You can also import a verified prebuilt program.")
                                                : scd::message(scd::Refusal::unsupported_build);
     default: return scd::message(info.scd.refusal, info.scd.detail);
   }
@@ -139,7 +141,7 @@ bool App::scd_can_build(const LibraryEntry &entry, const StatusInfo &info) const
   // running/queued build and a running or starting game refuse it.
   if (is_building(entry.id()) || is_queued(entry.id()) || game_ || scd_launch_job_.valid()) return false;
   if (inputs_unusable(info.scd.refusal)) return false;   // the inputs must be in place; a program problem (missing, mismatched, stale) is what a build fixes
-  return !entry.sega_cd.bios_path.empty() && !entry.sega_cd.cue_path.empty();
+  return (entry.sega_cd.native() || !entry.sega_cd.bios_path.empty()) && !entry.sega_cd.cue_path.empty();
 }
 
 void App::scd_start_build(const std::string &id) {
@@ -166,7 +168,8 @@ void App::scd_start_build(const std::string &id) {
   if (inputs_unusable(quick.refusal)) {
     busy_.end_build(scd_build_key_);
     scd_build_key_.clear();
-    show_message("The BIOS or the disc is not available", {scd::message(quick.refusal, quick.detail), "Locate the file first; the build reads both."});
+    if (entry->sega_cd.native()) show_message("The disc is not available", {scd::message(quick.refusal, quick.detail), "Locate the file first; the build reads it."});
+    else show_message("The BIOS or the disc is not available", {scd::message(quick.refusal, quick.detail), "Locate the file first; the build reads both."});
     trace(std::string("build=refused reason=") + scd::code(quick.refusal) + " platform=sega-cd");
     return;
   }
@@ -174,6 +177,7 @@ void App::scd_start_build(const std::string &id) {
   fs::create_directories(scd_dir(*entry), ec);
   ScdBuildRequest request;
   request.bios = from_u8(entry->sega_cd.bios_path);
+  request.native_firmware = entry->sega_cd.native();
   request.cue = from_u8(entry->sega_cd.cue_path);
   request.out_dir = scd_variant_dir(library_dir_, *entry, variant) / "build";
   if (const InstalledPatch *mod = entry->find_patch(variant); mod != nullptr) {
@@ -643,24 +647,36 @@ static void scd_refresh_review(ReviewItem &item, const std::function<const Libra
   }
   item.message = "Sega CD disc: " + r.disc.detail;
   if (r.chosen) {
-    const std::string identity = scd::entry_identity(r.bios_sha256, r.disc.cue_sha256);
+    const std::string identity = r.native ? scd::native_entry_identity(r.disc.cue_sha256) : scd::entry_identity(r.bios_sha256, r.disc.cue_sha256);
     if (const LibraryEntry *existing = find_identity(identity); existing != nullptr) {
       item.verdict = ReviewItem::Verdict::duplicate;
       item.entry_id = existing->id();
       item.title = existing->title();
-      item.message = "Already in your library (same BIOS and disc). Nothing is added or replaced; its saves and recordings stay as they are.";
+      item.message = std::string(r.native ? "Already in your library (same disc, with the Segarecomp firmware)." : "Already in your library (same BIOS and disc).") + " Nothing is added or replaced; its saves and recordings stay as they are.";
       item.next_action = "Open the game.";
       item.selected = false;
       return;
     }
     item.verdict = ReviewItem::Verdict::valid;
     item.selected = true;
-    item.next_action = "Ready to add with the BIOS below. Add & prepare compiles a playable version from your BIOS and disc on this computer (experimental); Add only keeps it in your library.";
+    if (r.native) item.next_action = "Ready to add without a BIOS. Add & prepare compiles a playable version from your disc on this computer (experimental); Add only keeps it in your library.";
+    else item.next_action = "Ready to add with the BIOS below. Add & prepare compiles a playable version from your BIOS and disc on this computer (experimental); Add only keeps it in your library.";
     return;
   }
   item.verdict = ReviewItem::Verdict::needs_choice;
   item.selected = false;
-  item.next_action = "A Sega CD game needs your own BIOS image. Choose it below; nothing is added until you do.";
+  item.next_action = scd::native_firmware_supports_region(r.disc.region) ? "Choose your own BIOS image or the Segarecomp firmware below; nothing is added until you do."
+                                                                         : "This disc needs your own BIOS image. Choose it below; nothing is added until you do.";
+}
+
+// SEG-154-T010 (ADR 0366): the native firmware is this item's choice; no BIOS file takes part.
+static void use_native_firmware(ScdReview &r) {
+  r.chosen = r.native = true;
+  r.bios_path.clear();
+  r.bios_sha256.clear();
+  r.bios_region.clear();
+  r.note_error = false;
+  r.note = "Using the Segarecomp firmware: no BIOS file is needed. It is experimental: US discs only, and mods do not work with it yet. Choose your own BIOS image below if you have one and the game does not run.";
 }
 
 void App::poll_scd_inspect() {
@@ -703,6 +719,10 @@ void App::poll_scd_inspect() {
         item.scd.note_error = true;
       } else {
         item.scd.note = "No BIOS is remembered yet. Choose your own Sega CD BIOS image (Segarecomp does not include or download one).";
+        if (scd::native_firmware_supports_region(item.scd.disc.region)) {   // SEG-154-T010: without a BIOS the disc can still be added right away; the choice stays visible and changeable
+          use_native_firmware(item.scd);
+          scd_refresh_review(item, find_identity);
+        }
       }
     } else {
       scd_refresh_review(item, find_identity);
@@ -730,6 +750,7 @@ void App::scd_review_choose_bios(std::size_t index, const fs::path &file, const 
     return;
   }
   r.chosen = true;
+  r.native = false;
   r.bios_path = u8s(file);
   r.bios_sha256 = check.sha256;
   r.bios_region = check.region;
@@ -748,16 +769,31 @@ void App::scd_review_use_profile(std::size_t index, std::size_t option) {
   scd_review_choose_bios(index, from_u8(profile.path), profile.sha256);
 }
 
+void App::scd_review_use_native(std::size_t index) {
+  if (index >= review_.size() || !review_[index].sega_cd || review_[index].scd.disc.verdict != scd::DiscInspection::Verdict::ready) return;
+  ReviewItem &item = review_[index];
+  if (!scd::native_firmware_supports_region(item.scd.disc.region)) {
+    item.scd.note = scd::message(scd::Refusal::native_region_unsupported);
+    item.scd.note_error = true;
+    trace(std::string("scd=native_refused reason=") + scd::code(scd::Refusal::native_region_unsupported));
+    return;
+  }
+  use_native_firmware(item.scd);
+  scd_refresh_review(item, [this](const std::string &identity) { return catalog_.find("sega-cd", identity); });
+  trace("scd=native_chosen");
+}
+
 void App::scd_remember_bios(const scd::BiosProfile &profile) {
   scd::remember_bios_profile(bios_profiles_, profile);
   if (!scd::save_bios_profiles(bios_profiles_, bios_profiles_file_)) toast("The BIOS could not be remembered (settings folder not writable).", true);
 }
 
-// Add / Add & prepare of one Sega CD review item. Everything is measured again NOW (the files may have changed since the review): the BIOS, the CUE and the track files.
+// Add / Add & prepare of one Sega CD review item. Everything is measured again NOW (the files may have changed since the review): the BIOS (none for the native firmware), the CUE and the track files.
 bool App::scd_commit_review_item(ReviewItem &item, std::vector<std::string> &added_ids, std::vector<std::string> &prepare_ids) {
   ScdReview &r = item.scd;
-  const scd::BiosCheck bios = scd::check_bios_file(from_u8(r.bios_path), r.bios_sha256);
-  if (bios.state != scd::BiosCheckState::ok) {
+  scd::BiosCheck bios;
+  if (!r.native) bios = scd::check_bios_file(from_u8(r.bios_path), r.bios_sha256);
+  if (!r.native && bios.state != scd::BiosCheckState::ok) {
     r.chosen = false;
     r.note = std::string(bios.state == scd::BiosCheckState::changed ? "The BIOS changed after you chose it. " : "") + scd::bios_check_message(bios.state) + " Choose the BIOS again.";
     r.note_error = true;
@@ -776,11 +812,22 @@ bool App::scd_commit_review_item(ReviewItem &item, std::vector<std::string> &add
     trace(std::string("scd=add_refused refusal=") + disc.reason);
     return false;
   }
+  if (r.native && !scd::native_firmware_supports_region(disc.region)) {   // the track files changed under the same CUE sheet
+    r.disc = disc;
+    r.chosen = r.native = false;
+    r.note = scd::message(scd::Refusal::native_region_unsupported);
+    r.note_error = true;
+    item.verdict = ReviewItem::Verdict::needs_choice;
+    item.selected = false;
+    trace(std::string("scd=add_refused refusal=") + scd::code(scd::Refusal::native_region_unsupported));
+    return false;
+  }
   scd::ImportRequest request;
   request.bios = from_u8(r.bios_path);
+  request.native_firmware = r.native;
   request.cue = from_u8(item.path);
   const scd::ImportResult imported = scd::import_entry(request);   // measures the BIOS and the CUE once more and builds the record (no program: that is Game > Advanced)
-  if (imported.record.bios_sha256.empty() || imported.record.cue_sha256.empty()) {
+  if (imported.record.cue_sha256.empty()) {   // measured last: without it the BIOS or the CUE was refused
     r.note = scd::message(imported.refusal, imported.detail);
     r.note_error = true;
     item.verdict = ReviewItem::Verdict::needs_choice;
@@ -792,16 +839,18 @@ bool App::scd_commit_review_item(ReviewItem &item, std::vector<std::string> &add
   added_record.disc_identity = disc.disc_identity;   // measured just above: the key a mod package or a catalog entry is matched by
   const auto added = catalog_.import_sega_cd(added_record, imported.title, unix_now());
   if (added.entry == nullptr) { toast("Could not add " + item.title + ": " + added.error, true); return false; }
-  scd::BiosProfile profile;
-  profile.sha256 = bios.sha256;
-  profile.size = bios.size;
-  profile.region = bios.region;
-  profile.path = r.bios_path;
-  profile.verified_at = unix_now();
-  scd_remember_bios(profile);
+  if (!r.native) {
+    scd::BiosProfile profile;
+    profile.sha256 = bios.sha256;
+    profile.size = bios.size;
+    profile.region = bios.region;
+    profile.path = r.bios_path;
+    profile.verified_at = unix_now();
+    scd_remember_bios(profile);
+  }
   added_ids.push_back(added.entry->id());
   if (item.preparable()) prepare_ids.push_back(added.entry->id());
-  trace(std::string("scd=added program=none new=") + (added.added ? "1" : "0") + " region=" + (bios.region.empty() ? "unknown" : bios.region));
+  trace(std::string("scd=added program=none new=") + (added.added ? "1" : "0") + (r.native ? " firmware=native" : " region=" + (bios.region.empty() ? "unknown" : bios.region)));
   return true;
 }
 

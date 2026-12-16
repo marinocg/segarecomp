@@ -107,7 +107,7 @@ inline std::string rom_extension_pattern(const char *separator, const char *pref
   return out;
 }
 
-// SEG-150-T005: what the review adds for a Sega CD disc (.cue): the disc verdict and the BIOS that will be used (never chosen silently).
+// SEG-150-T005: what the review adds for a Sega CD disc (.cue): the disc verdict and the BIOS or native firmware that will be used (shown, and changeable, before anything is added).
 struct ScdReviewBios {
   scd::BiosProfile profile;             // a remembered profile
   scd::BiosCheckState state = scd::BiosCheckState::missing;   // measured at inspection (and again when it is used): ok / missing / changed ...
@@ -116,7 +116,8 @@ struct ScdReviewBios {
 struct ScdReview {
   scd::DiscInspection disc;
   std::vector<ScdReviewBios> options;   // remembered BIOS profiles, revalidated
-  bool chosen = false;                  // a BIOS has been chosen and measured
+  bool chosen = false;                  // a BIOS has been chosen and measured, or the native firmware is chosen
+  bool native = false;                  // SEG-154-T010: the choice is the native firmware (then no BIOS is named below)
   std::string bios_path, bios_sha256, bios_region;
   std::string note;                     // what the BIOS step says (request, ambiguity, refusal)
   bool note_error = false;
@@ -131,7 +132,7 @@ struct ReviewItem {
   std::string entry_id;   // duplicate: the existing entry
   RomView rom;
   bool selected = false;  // valid / needs_choice items start selected
-  bool sega_cd = false;   // SEG-150-T005: a disc (.cue); `scd` holds its verdict and BIOS step. Without a verified BIOS it is needs_choice but NOT addable (the BIOS is part of its identity).
+  bool sega_cd = false;   // SEG-150-T005: a disc (.cue); `scd` holds its verdict and BIOS step. Without a verified BIOS or the native firmware it is needs_choice but NOT addable (that choice is part of its identity).
   ScdReview scd;
   std::string prepare_blocked;   // why Add & prepare is unavailable for this item although it can be added ("" = none)
   bool with_mod = true;          // an official mod for this exact image is offered in the review: set it up with the game (the player may untick it)
@@ -604,6 +605,7 @@ private:
   void poll_scd_inspect();
   void scd_review_choose_bios(std::size_t item, const std::filesystem::path &file, const std::string &expected_sha256);
   void scd_review_use_profile(std::size_t item, std::size_t option);
+  void scd_review_use_native(std::size_t item);   // SEG-154-T010: the native firmware instead of a BIOS (US or unknown-region discs only)
   bool scd_commit_review_item(ReviewItem &item, std::vector<std::string> &added_ids, std::vector<std::string> &prepare_ids);
   void scd_remember_bios(const scd::BiosProfile &profile);
   std::future<scd::ImportResult> scd_import_job_;      // import / attach / re-verify on a worker (hashing a disc takes seconds)
@@ -668,7 +670,7 @@ private:
   bool scd_spawn(const std::string &id, const scd::Plan &plan);
   void scd_finish_run();
   [[nodiscard]] static std::string scd_label(const StatusInfo &info);
-  [[nodiscard]] std::string scd_hint(const StatusInfo &info) const;
+  [[nodiscard]] std::string scd_hint(const LibraryEntry &entry, const StatusInfo &info) const;
   // ---- import ----
   std::future<std::vector<std::pair<std::string, RomView>>> import_job_;
   std::atomic<int> import_done_{0};

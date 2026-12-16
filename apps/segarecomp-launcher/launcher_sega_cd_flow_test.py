@@ -8,7 +8,7 @@ The launcher is run without a window (`Segarecomp --sega-cd ...`: the same core 
 Checked: the program is verified against the BIOS and the disc before it starts; the viewer opens, the arrow keys reach the pad, closing the window
 is "Closed", the recording replays to the identical report; a mismatched BIOS, a missing disc file, a headless-only build, a program that cannot state
 itself (an older build), a changed program and an absent program are typed refusals; the automatic build is the typed unsupported state; a typed
-execution stop is reported with its class.
+execution stop is reported with its class. SEG-154-T010: a disc without any BIOS file is added, built with the native firmware and played; mixing the two is refused.
 
 Skipped (exit 0) without SDL3 or off Linux.
 
@@ -251,8 +251,8 @@ def main():
         check(ff.get("stop") in (None, "") and ff_report["result"] != "stopped" and result_words(ff_report)[2] == 2 and result_words(ff_report)[5] == 0xCCCC,
               "T007 file-first: the same START script runs the module the legacy build could not compile, at both bases the loader chose (result words %s)" % result_words(ff_report))
         dyn = ff_report["dynamic"]
-        check(dyn["binds"] == 2 and dyn["refusals"] == {} and dyn["retired"] > 0 and dyn["last_refusal"] == "none",
-              "T007 file-first: execution used verified dynamic binding (2 bindings, no refusal) of precompiled bodies")
+        check(dyn["binds"] == 3 and len({b["image"] for b in dyn["bindings"]}) == 2 and dyn["refusals"] == {} and dyn["retired"] > 0 and dyn["last_refusal"] == "none",
+              "T007 file-first: execution used verified dynamic binding of precompiled bodies (the boot-area image once, ADR 0367, and the module at two bases; no refusal)")
         lib_text = (lib_ff / "library.json").read_text()
         check('"file_first": true' in lib_text and '"program_built_mode": "file_first"' in lib_text and '"program_file_first_inventory": "complete"' in lib_text and "experimental_m3" not in lib_text,
               "T007 file-first: the library stores the selection and the built mode (file_first, inventory complete)")
@@ -287,6 +287,39 @@ def main():
         code, out, err, lib_noiso2 = launch(tmp, ["--bios", noiso / "bios.bin", "--cue", noiso / "disc" / "disc.cue", "--build"], build_env, "lib-ff-noiso2")
         check(code == 0 and lines(out).get("build") == "ok" and lines(out).get("build_mode_effective") == "compatibility" and lines(out).get("file_first_inventory") == "unavailable"
               and '"program_file_first_inventory": "unavailable"' in (lib_noiso2 / "library.json").read_text(), "default on a disc without ISO9660: built as Compatibility, and it says so (%s)" % out.replace("\n", " | ")[:300])
+
+        # ---- SEG-154-T010 (ADR 0366): no BIOS file at all. A project-authored disc written against the documented firmware ABI is added, built with the native firmware, verified and
+        # played in the SDL3 viewer. ----
+        nodisc = tmp / "native" / "disc"
+        subprocess.run([sys.executable, str(ROOT / "tools" / "sega_cd_native_firmware_fixture.py"), "build", "--case", "boot", "--out", str(nodisc)], check=True, capture_output=True)
+        native = ["--firmware", "native", "--cue", nodisc / "disc.cue"]
+        code, out, err, lib_native = launch(tmp, [*native, "--build"], env, "lib-native")
+        got = lines(out)
+        check(code == 0 and got.get("build") == "ok" and "\nprogram=verified\n" in out and got.get("state") == "Ready to play" and got.get("run", "").startswith("exited code=0") and got.get("outcome") == "Closed.",
+              "native firmware: the disc alone is built, verified, opened in the viewer and closed (%s)" % (out + err).replace("\n", " | ")[:500])
+        entry = json.loads((lib_native / "library.json").read_text())["games"][0]
+        digest = hashlib.sha256((nodisc / "disc.cue").read_bytes()).hexdigest()
+        check(entry["sega_cd"].get("firmware") == "native" and not [k for k in entry["sega_cd"] if k.startswith("bios")]
+              and entry["sha256"] == hashlib.sha256(("segarecomp-sega-cd-entry-1\nfirmware native\ncue %s\n" % digest).encode()).hexdigest(), "native firmware: the library entry has its documented identity and no BIOS field")
+        native_dir = next((lib_native / "sega-cd").glob("*"))
+        native_report = json.loads((native_dir / "last-report.json").read_text())
+        native_status = json.loads((native_dir / "build" / "status.json").read_text())
+        check(native_status["firmware"]["kind"] == "native" and native_status["bios_sha256"] is None and native_report["firmware"]["fault"] is None and all(n > 0 for n in native_report["firmware"]["steps"]),
+              "native firmware: both processors ran native firmware steps without a fault")
+        native_program = native_dir / "build" / "program-viewer"
+        code, out, err, _ = launch(tmp, ["--bios", bios, "--cue", nodisc / "disc.cue", "--program", native_program], name="lib-native-mixed")
+        check(code == 5 and lines(out).get("program", "").startswith("refused program_bios_mismatch"), "native firmware: its program is refused for a game with a BIOS")
+        code, out, err, _ = launch(tmp, ["--firmware", "native", "--cue", cue, "--program", viewer], name="lib-native-mixed2")
+        check(code == 5 and lines(out).get("program", "").startswith("refused program_bios_mismatch"), "native firmware: a program built with a BIOS is refused for a game without one")
+        code, out, err, _ = launch(tmp, [*native, "--bios", bios], name="lib-native-both")
+        check(code == 2 and "exclusive" in err, "native firmware: --bios and --firmware native are a usage error")
+        japan = tmp / "native" / "japan"
+        shutil.copytree(nodisc, japan)
+        track = bytearray((japan / "track01.bin").read_bytes())
+        track[0x1F0:0x1F3] = b"J  "
+        (japan / "track01.bin").write_bytes(track)
+        code, out, err, lib_japan = launch(tmp, ["--firmware", "native", "--cue", japan / "disc.cue", "--build"], env, "lib-native-japan")
+        check(code == 3 and "refusal=native_region_unsupported" in out and not (lib_japan / "library.json").exists(), "native firmware: a Japanese disc is refused before anything is added or built")
     print("%d failures" % len(failures))
     return 1 if failures else 0
 

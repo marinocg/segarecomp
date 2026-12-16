@@ -992,7 +992,7 @@ void App::draw_modal(float w, float h) {
     const bool any_scd = std::any_of(modal_.ids.begin(), modal_.ids.end(), [&](const std::string &id) { const LibraryEntry *e = catalog_.find_id(id); return e != nullptr && e->platform_id == "sega-cd"; });
     if (any_scd) {
       keeps.push_back("A Sega CD game's BIOS and disc files (referenced, never copied or deleted)");
-      keeps.push_back("Save data and input recordings of Sega CD games (kept in the library folder; adding the same BIOS and disc again finds them)");
+      keeps.push_back("Save data and input recordings of Sega CD games (kept in the library folder; adding the same disc with the same BIOS or firmware choice again finds them)");
       notes.push_back("Only generated build files can be deleted with a game; its saves and recordings are never deleted by Segarecomp.");
     }
   } else if (modal_.kind == Modal::Kind::clear_library) {
