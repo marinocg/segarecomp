@@ -85,6 +85,8 @@ static void scd_put_2digits(uint8_t *at, uint32_t v) {
 uint32_t scd_native_rom_build(uint8_t *rom) {
   static const char id[] = "SEGARECOMP MEGA-CD FIRMWARE     (C)SEGARECOMP   NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       "
                            "NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       FW 00.00-ABI 00 ";
+  /* bus, address, illegal, zero divide, CHK, TRAPV, privilege, trace, line A, line F: the order observed on the original (ADR 0370); bus error and trace by their neighbours */
+  static const uint8_t error_slot[10] = {1U, 1U, 1U, 2U, 0U, 3U, 6U, 7U, 4U, 5U};
   const uint32_t rte = scd_native_entry_of(SCD_NSVC_M_RTE), unexpected = scd_native_entry_of(SCD_NSVC_M_UNEXPECTED);
   uint32_t v, i;
   for (i = 0; i < SCD_NATIVE_ROM_BYTES; i += 2U) {
@@ -95,11 +97,7 @@ uint32_t scd_native_rom_build(uint8_t *rom) {
     uint32_t target = unexpected;
     if (v == 0U) target = SCD_NATIVE_MAIN_STACK_TOP;
     else if (v == 1U) target = scd_native_entry_of(SCD_NSVC_M_RESET);
-    else if (v >= 2U && v <= 5U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 6U * (v - 2U);         /* bus, address, illegal, zero divide */
-    else if (v == 6U || v == 7U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 24U;                   /* CHK, TRAPV */
-    else if (v == 8U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 42U;                              /* privilege */
-    else if (v == 9U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 48U;                              /* trace */
-    else if (v == 10U || v == 11U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 30U + 6U * (v - 10U); /* line A, line F */
+    else if (v >= 2U && v <= 11U) target = SCD_NATIVE_MAIN_CHKERR_SLOT + 6U * error_slot[v - 2U];
     else if (v == 24U) target = rte;                                                           /* spurious */
     else if (v == 26U) target = SCD_NATIVE_MAIN_LEVEL2_SLOT;
     else if (v == 28U) target = UINT32_C(0xFFFFFFFF); /* level 4: the Gate Array's H-INT vector register answers (contract section 16) */
@@ -2289,8 +2287,12 @@ static int scd_native_cdboot(ScdNativeCtx *x) {
     return cdbios_return(x, 0U);
   case 0x0003U: /* CBTOPENSTAT */
     return cdbios_return(x, cd->cbt_phase == SCD_NBT_OPEN ? 1U : 0U);
-  case 0x0004U: /* CBTCHKDISC: A0 -> $800 bytes */
-    if (cd->cbt_phase != SCD_NBT_IDLE) return cdbios_return(x, 1U);
+  case 0x0004U: /* CBTCHKDISC: A0 -> $800 bytes; a check already running starts again (observed, ADR 0370) */
+    if (cd->cbt_phase == SCD_NBT_OPEN) return cdbios_return(x, 1U);
+    if (cd->cbt_phase >= SCD_NBT_READ) {
+      if (cd_rom_stop(x) != 0) return 1;
+      cd_ring_clear(cd);
+    }
     if ((c->a[0] & 1U) != 0U) return fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, SCD_NATIVE_SUB_CDBOOT, fn, c->a[0]);
     cd->cbt_buffer = c->a[0] & UINT32_C(0x00FFFFFF);
     cd->cbt_type = SCD_NBT_TYPE_NOT_READY;
@@ -2794,7 +2796,7 @@ static int bram_dir_step(ScdNativeCtx *x, ScdNativeBram *b) {
       uint8_t rec[SCD_BRAM_ENTRY];
       const uint32_t at = b->a1 + SCD_BRAM_ENTRY * b->index;
       memcpy(rec, e.name, SCD_BRAM_NAME);
-      rec[11] = 0U;
+      rec[11] = (uint8_t)e.mode; /* $00 plain, $FF protected, as the original answers (the manual says 0) */
       rec[12] = (uint8_t)(e.start >> 8);
       rec[13] = (uint8_t)e.start;
       rec[14] = (uint8_t)(e.size >> 8);

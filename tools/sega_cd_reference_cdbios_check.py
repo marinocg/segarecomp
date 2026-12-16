@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reference conformance of the native Sega CD firmware's sub side: _CDBIOS and _BURAM (SEG-154-T008, docs/testing/sega-cd-native-firmware-reference.md).
 
-    sega_cd_reference_cdbios_check.py --local <ignored directory> --tool <segarecomp> [--report <json>] [--jobs N] [case ...]
+    sega_cd_reference_cdbios_check.py --local <ignored directory> --tool <segarecomp> [--report <json>] [--results <json>] [--jobs N] [case ...]
 
 Every case is a project-written sub program: calls, waits in level-2 ticks, and traces that store _CDSTAT (with _BOOTSTAT) once per tick. The same disc runs under the operator's original BIOS on the
 independent emulator and under the native firmware.
@@ -29,6 +29,7 @@ sys.path.insert(0, str(HERE))
 import sega_cd_fixture_disc as F  # noqa: E402
 import sega_cd_native_firmware_fixture as N  # noqa: E402
 import sega_cd_native_services_fixture as S  # noqa: E402
+import sega_cd_reference_probe as P  # noqa: E402
 
 LOG, RECORD, DATA, HEADERS = 0x020000, 64, 0x030000, 0x040000
 WAITVSYNC, CDBIOS, CDSTAT = 0x5F10, 0x5F22, 0x5E80
@@ -486,6 +487,9 @@ def run_bram(name, local, tool):
         for key in ("C",) + (named.get(fn, ()) if not rows[0]["C"] else ()):
             if rows[0][key] != rows[1][key]:
                 different.append((f"call {k} (selector {fn}): {key}", hex(rows[0][key]), hex(rows[1][key])))
+    for at in expect["dirbuf"]:                                    # BRMDIR: {name, protection, start block, blocks} per file
+        if programs[0][at:at + 32] != programs[1][at:at + 32]:
+            different.append((f"directory buffer {at:x}", programs[0][at:at + 32].hex(), programs[1][at:at + 32].hex()))
     for at in expect["rbuf"]:
         if programs[0][at:at + 128] != programs[1][at:at + 128]:
             different.append((f"read buffer {at:x}", "", ""))
@@ -498,6 +502,31 @@ def run_bram(name, local, tool):
     return different
 
 
+# sequences of tools/sega_cd_native_services_fixture.py: the byte ranges of its records both sides must agree on, and whether the disc block it copied is compared
+SERVICES = {
+    "scan": (((0, 8),), False),                                    # scanning, playing, scanning, paused again
+    "standby": (((0, 6), (8, 16)), False),                         # CDBPAUSE: at rest after 60 s, then on from the same position
+    "tocwrite": (((0, 2), (4, 9), (12, 17)), False),
+    "cdboot": (((0, 10),), True),                                  # _CDBOOT: the answers and the disc type, not how many CBTINT calls it took
+    "cdboot_boot": (((0, 10),), True),
+}
+
+
+def run_service(name, local, tool):
+    out, programs = local / "cdbios" / ("service-" + name), []
+    S.build(name, out)
+    run_reference(out / "disc.cue", local, out / "reference", 9000 if name == "standby" else 4000)
+    run_native(out / "disc.cue", local, out / "native", tool, 400000000)
+    programs = [(out / s / "prg_ram.bin").read_bytes() for s in ("reference", "native")]
+    ranges, block = SERVICES[name]
+    different = [(f"{name}: record bytes {a}-{b - 1}", *(p[S.RES + a:S.RES + b].hex() for p in programs)) for a, b in ranges if len({p[S.RES + a:S.RES + b] for p in programs}) != 1]
+    if any(p[S.RES + 0xFE:S.RES + 0x100] != b"\x60\x0d" for p in programs):
+        different.append((f"{name}: the sequence does not complete", "", ""))
+    if block and programs[0][S.BUF:S.BUF + 2048] != programs[1][S.BUF:S.BUF + 2048]:
+        different.append((f"{name}: the disc block", "", ""))
+    return different
+
+
 BRAM = ("bram", "bram_mutate")
 
 
@@ -506,6 +535,7 @@ def main(argv=None):
     ap.add_argument("--local", required=True, type=pathlib.Path)
     ap.add_argument("--tool", required=True, type=pathlib.Path)
     ap.add_argument("--report", type=pathlib.Path)
+    ap.add_argument("--results", type=pathlib.Path, help="the committed results file to update (a run of every case)")
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--details", action="store_true", help="print both sides of a difference (local diagnosis only)")
     ap.add_argument("case", nargs="*")
@@ -517,6 +547,8 @@ def main(argv=None):
         results = dict(zip(names, pool.map(lambda n: run_case(n, local, tool) if n in CASES else None, names)))
     for name in (n for n in (args.case or BRAM) if n in BRAM):
         results[name] = run_bram(name, local, tool)
+    for name in (n for n in (args.case or SERVICES) if n in SERVICES):
+        results[name] = run_service(name, local, tool)
     rows = [{"case": n, "verdict": "different" if d else "equal", **({"differences": [x[0] for x in d]} if d else {})} for n, d in results.items()]
     for row in rows:
         print(json.dumps(row))
@@ -527,6 +559,8 @@ def main(argv=None):
     bios = (local / "sys" / "bios_CD_U.bin").read_bytes()
     if args.report:
         args.report.write_text(json.dumps({"schema": 1, "reference": {"bios_sha256": hashlib.sha256(bios).hexdigest(), "machine": "Genesis Plus GX"}, "cases": len(rows), "verdicts": count, "results": rows}, indent=1) + "\n")
+    if args.results and not args.case:
+        P.write_results(args.results, "cdbios", rows, args.local.resolve())
     print(json.dumps({"cases": len(rows), **count}))
     return 1 if count["different"] else 0
 

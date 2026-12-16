@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reference conformance of the native Sega CD firmware's main boot-ROM library (SEG-154-T008, docs/testing/sega-cd-native-firmware-reference.md).
 
-    sega_cd_reference_check.py --local <ignored directory> --tool <segarecomp> [--report <json>] [--jobs N] [case ...]
+    sega_cd_reference_check.py --local <ignored directory> --tool <segarecomp> [--report <json>] [--results <json>] [--jobs N] [case ...]
 
 Every case is one project-written probe disc (sega_cd_reference_probe.py). It runs under the operator's original BIOS on an independent emulator and under the native firmware in our generated
 program, from the same patterned memories. `--local` holds what is never committed: `reference` (tools/sega_cd_reference_harness.c built against the emulator), `sys/` (the BIOS), `security-us.bin`.
@@ -497,6 +497,7 @@ def main(argv=None):
     ap.add_argument("--local", required=True, type=pathlib.Path)
     ap.add_argument("--tool", required=True, type=pathlib.Path)
     ap.add_argument("--report", type=pathlib.Path)
+    ap.add_argument("--results", type=pathlib.Path, help="the committed results file to update (a run of every case)")
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--details", action="store_true", help="print both sides of a difference (local diagnosis only: may show BIOS data)")
     ap.add_argument("case", nargs="*")
@@ -525,6 +526,8 @@ def main(argv=None):
     report = {"schema": 1, "reference": {"bios_sha256": hashlib.sha256(bios).hexdigest(), "machine": "Genesis Plus GX"}, "cases": len(rows), "verdicts": count, "results": rows}
     if args.report:
         args.report.write_text(json.dumps(report, indent=1) + "\n")
+    if args.results and not args.case:
+        P.write_results(args.results, "library", rows, args.local.resolve())
     print(json.dumps({"cases": len(rows), **count}))
     return 1 if count["different"] else 0
 

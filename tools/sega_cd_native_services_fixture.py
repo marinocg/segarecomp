@@ -11,7 +11,7 @@ Cases:
               table whose track 3 does not come after track 2: the typed invalid request.
   subcode     SCDPQ / SCDPQL / SCDREAD before any code (+$00, +$02, +$04 carries); SCDSTART {2}, MSCPLAYT inside track 2 shortly before track 3's pause; 160 Q codes by SCDPQ at QBUF; SCDPQL at QLAST;
               A0 after a call (+$08); SCDSTAT (+$0C D0, +$10 D1); a stall that fills the queue, SCDSTAT (+$14 D1); SCDSTOP, SCDREAD (+$18 carry).
-  cdboot, cdboot_boot   _CDBOOT: CBTINIT; CBTCHKSTAT (+$00 carry, +$02 D0.W); CBTCHKDISC (+$04 carry) twice (+$06 carry); CBTINT per frame until CBTCHKSTAT answers (+$08 D0.W, +$0A calls); the block at BUF.
+  cdboot, cdboot_boot   _CDBOOT: CBTINIT; CBTCHKSTAT (+$00 carry, +$02 D0.W); CBTCHKDISC (+$04 carry) twice (+$06 carry; the second starts again); CBTINT per frame until CBTCHKSTAT answers (+$08 D0.W, +$0A calls); the block at BUF.
               cdboot_boot: the disc's identifier is SEGABOOTDISC.
   tray        CBTOPENDISC (+$00 carry), CBTINT per frame until CBTOPENSTAT is complete; CDBSTAT (+$02); CDBTOCREAD 1 (+$04 carry); CBTCHKDISC, CBTINT per frame until it answers (+$06 D0.W) - which needs
               the program option --tray-close.

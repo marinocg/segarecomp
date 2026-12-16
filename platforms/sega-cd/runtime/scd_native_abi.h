@@ -50,7 +50,7 @@
 #define SCD_NATIVE_MAIN_LEVEL4_SLOT 0xFFFD0CU
 #define SCD_NATIVE_MAIN_LEVEL2_SLOT 0xFFFD12U
 #define SCD_NATIVE_MAIN_TRAP00_SLOT 0xFFFD18U
-#define SCD_NATIVE_MAIN_ONKERR_SLOT 0xFFFD78U    /* then _madrerr, _mcoderr, _mdiverr, _mtrperr, _mnocod0, _mnocod1, _mspverr, _mtrace */
+#define SCD_NATIVE_MAIN_CHKERR_SLOT 0xFFFD78U    /* CHK; then address error and illegal instruction, zero divide, TRAPV, line A, line F, privilege, trace (ADR 0370) */
 #define SCD_NATIVE_MAIN_VINT_EX_SLOT 0xFFFDA8U
 #define SCD_NATIVE_MAIN_VDP_CACHE 0xFFFDB4U      /* one word per VDP register 0-18 (the last $8rvv written) */
 #define SCD_NATIVE_MAIN_VINT_COUNT 0xFFFE27U     /* frame counter byte VBLANK_HANDLER increments */

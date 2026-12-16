@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory() as t:
     for name, kind in (("cdboot", 4), ("cdboot_boot", 6)):
         e, r, prg, work, log, program, disc = case(name)
         check(be16(prg, res) == 0 and be16(prg, res + 2) == 0xFFFF, f"{name}: CBTCHKSTAT before any request: -1")
-        check(be16(prg, res + 4) == 0 and be16(prg, res + 6) == 1, f"{name}: CBTCHKDISC is accepted, a second one is BUSY")
+        check(be16(prg, res + 4) == 0 and be16(prg, res + 6) == 0, f"{name}: CBTCHKDISC is accepted, and a second one starts the check again")
         check(be16(prg, res + 8) == kind and 4 <= be16(prg, res + 10) < 600, f"{name}: the disc type is {kind} ({be16(prg, res + 8)}, after {be16(prg, res + 10)} CBTINT calls)")
         check(prg[e["buf"]:e["buf"] + 2048].hex() == e["block0"], f"{name}: the caller's buffer holds the disc's first block")
 

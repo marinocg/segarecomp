@@ -191,6 +191,20 @@ def ram_changes(result, base):
     return Result.runs(a, 0xFF0000, lambda o: a[o] != b[o] and not skip(o))
 
 
+def write_results(path, section, rows, local):
+    """Replace one section of the committed results file: verdicts by case for the firmware version of this source tree and the BIOS used. No difference is spelled out."""
+    import hashlib
+    import re
+    abi = (HERE.parent / "platforms" / "sega-cd" / "runtime" / "scd_native_abi.h").read_text()
+    version = ".".join(re.search(rf"#define SCD_NATIVE_VERSION_{part} (\d+)", abi).group(1) for part in ("MAJOR", "MINOR", "PATCH"))
+    data = json.loads(path.read_text()) if path.exists() else {}
+    if data.get("firmware_version") != version:
+        data = {"schema": 1, "firmware_version": version, "sections": {}}                # results of another version say nothing about this one
+    bios = (local / "sys" / "bios_CD_U.bin").read_bytes()
+    data["sections"][section] = {"bios_sha256": hashlib.sha256(bios).hexdigest(), "machine": "Genesis Plus GX", "cases": {r["case"]: r["verdict"] for r in rows}}
+    path.write_text(json.dumps(data, indent=1) + "\n")
+
+
 def show(result, limit=24, base=None):
     print("done", result.done, json.loads((result.out / "regs.json").read_text()) if not result.done else "")
     for n, regs in enumerate(result.regs):
