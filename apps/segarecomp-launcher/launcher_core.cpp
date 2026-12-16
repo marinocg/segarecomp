@@ -11,6 +11,7 @@
 #include "segarecomp/rom.hpp"
 #include "segarecomp/patch.hpp"
 #include "segarecomp/mod.hpp"
+#include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -1206,7 +1207,6 @@ void ScdBuildJob::run() {
   // SEG-148-T016: what is built is the approved package of this identity, or nothing. The copy the build reads is checked again by the build itself (--mod-identity / the disc-build record).
   std::string variant_key;
   if (!request_.package.empty()) {
-    if (request_.native_firmware) { set_message(scd::message(scd::Refusal::native_mod_unsupported)); finish(false); return; }   // the product refuses it too; said before anything starts
     if (request_.edits_disc && request_.mode == ScdBuildMode::optimized) {
       set_message("The experimental Optimized build is not available for a mod that edits the disc. Choose File-first or Compatibility for this game, then prepare the mod again.");
       finish(false);
@@ -1214,17 +1214,27 @@ void ScdBuildJob::run() {
     }
     const segarecomp::mod::Package package = segarecomp::mod::read_package_file(request_.package);
     if (!package.ok || package.identity != request_.package_identity) { set_message(scd::message(package.ok || fs::exists(request_.package, ec) ? scd::Refusal::mod_package_changed : scd::Refusal::mod_package_missing)); finish(false); return; }
-    const scd::Digest bios = scd::hash_file(request_.bios, scd::max_bios_bytes);
-    if (!bios.ok) { set_message(scd::message(scd::Refusal::bios_unreadable)); finish(false); return; }
-    variant_key = segarecomp::mod::disc_variant_key(package, package.manifest.disc_identity, package.manifest.disc_identity, bios.sha256);   // only used for a package that leaves the disc unchanged
+    std::string firmware;   // the identity of what the mod runs on: the BIOS image's digest, or the native firmware's identity (ADR 0373)
+    if (request_.native_firmware) {
+      if (!segarecomp::machine::sega_cd::mod_declares_native_firmware(package.manifest)) { set_message(scd::message(scd::Refusal::native_mod_unsupported)); finish(false); return; }   // the product refuses it too; said before anything starts
+      const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(request_.cue);
+      if (!disc.disc) { set_message(scd::message(scd::Refusal::cue_changed)); finish(false); return; }
+      if (const auto r = segarecomp::machine::sega_cd::check_mod_native_firmware(package.manifest, *disc.disc, {}, &firmware)) { set_message(r->message); finish(false); return; }
+    } else {
+      const scd::Digest bios = scd::hash_file(request_.bios, scd::max_bios_bytes);
+      if (!bios.ok) { set_message(scd::message(scd::Refusal::bios_unreadable)); finish(false); return; }
+      firmware = bios.sha256;
+    }
+    variant_key = segarecomp::mod::disc_variant_key(package, package.manifest.disc_identity, package.manifest.disc_identity, firmware);   // only used for a package that leaves the disc unchanged
   }
 
   const fs::path backup_ram = request_.out_dir.parent_path() / "build-backup-ram.bin";
   if (!scd::write_pristine_backup_ram(backup_ram)) { set_message("Cannot prepare the backup RAM image for the build."); finish(false); return; }
   const fs::path objects = cache_root() / "sega-cd-objects";
   std::vector<std::string> args{utf8(layout_.cli)};
-  if (request_.edits_disc) args.insert(args.end(), {"mod", "disc-build", utf8(request_.package), "--cue", utf8(request_.cue), "--bios", utf8(request_.bios), "--out", utf8(partial)});
-  else args.insert(args.end(), {"sega-cd", "build", "--cue", utf8(request_.cue), request_.native_firmware ? "--firmware" : "--bios", request_.native_firmware ? std::string("native") : utf8(request_.bios), "--output", utf8(partial)});
+  const std::string firmware_option = request_.native_firmware ? "--firmware" : "--bios", firmware_value = request_.native_firmware ? std::string("native") : utf8(request_.bios);
+  if (request_.edits_disc) args.insert(args.end(), {"mod", "disc-build", utf8(request_.package), "--cue", utf8(request_.cue), firmware_option, firmware_value, "--out", utf8(partial)});
+  else args.insert(args.end(), {"sega-cd", "build", "--cue", utf8(request_.cue), firmware_option, firmware_value, "--output", utf8(partial)});
   if (!request_.edits_disc && !request_.package.empty()) args.insert(args.end(), {"--mod-package", utf8(request_.package), "--mod-identity", request_.package_identity, "--variant-identity", variant_key});
   args.insert(args.end(), {     "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(),
                                 "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1", "--cache-dir", utf8(objects), "--backup-ram", utf8(backup_ram),

@@ -45,7 +45,7 @@ fs::path utf8_path(const std::string &text) { return fs::path(std::u8string(rein
 void verify_disc_mod(const LibraryEntry &entry, const segarecomp::mod::Package &mp, const fs::path &cue, PatchPreview &out) {
   const segarecomp::mod::Manifest &m = mp.manifest;
   const char *const wrong_disc = "This mod was made for a different disc or revision. It is only applied to the exact original disc it was made for, never to a similar one.";
-  if (entry.sega_cd.native()) { out.error = scd::message(scd::Refusal::native_mod_unsupported); return; }
+  if (entry.sega_cd.native() && !segarecomp::machine::sega_cd::mod_declares_native_firmware(m)) { out.error = scd::message(scd::Refusal::native_mod_unsupported); return; }
   if (!entry.sega_cd.disc_identity.empty() && entry.sega_cd.disc_identity != m.disc_identity) { out.error = wrong_disc; return; }   // a measured identity already answers; nothing is hashed again
   if (const auto r = segarecomp::mod::check_standalone(m)) { out.error = refusal_for(r->message); return; }
   if (has_runtime_payload(m))
@@ -60,18 +60,22 @@ void verify_disc_mod(const LibraryEntry &entry, const segarecomp::mod::Package &
     out.error = entry.sega_cd.disc_identity.empty() ? wrong_disc : "The disc at its recorded location is no longer the original disc in the library; the mod was not verified.";
     return;
   }
-  std::vector<std::uint8_t> bios;
-  std::string error;
-  if (!read_bounded(utf8_path(entry.sega_cd.bios_path), scd::max_bios_bytes, bios, error)) { out.error = "The game's BIOS is needed to verify the mod, and it cannot be read (" + error + ")."; return; }
-  if (segarecomp::sha256_hex(bios) != entry.sega_cd.bios_sha256) { out.error = "The BIOS at its recorded location is no longer the one this game was added with; the mod was not verified."; return; }
-  if (segarecomp::machine::sega_cd::check_mod_bios(m, bios, *disc.disc)) {
-    const std::string region = scd::bios_region_of_image(bios);
-    std::string needs;
-    if (m.bios_requirement == "digest") for (const std::string &digest : m.bios_sha256s) needs += (needs.empty() ? "a BIOS with SHA-256 " : " or ") + short_digest(digest);
-    else needs = "the BIOS profile \"" + m.bios_class + "\"";
-    out.error = "This mod needs a different BIOS than this game uses: it requires " + needs + ", and this game uses the BIOS " + short_digest(entry.sega_cd.bios_sha256) + " (" + (region.empty() ? std::string("region not stated") : region) +
-                "). Add the same disc with a BIOS the mod supports as a separate game, then install the mod there.";
-    return;
+  if (entry.sega_cd.native()) {   // SEG-154 (ADR 0373): no BIOS image exists to compare; the package and the disc's region decide
+    if (const auto r = segarecomp::machine::sega_cd::check_mod_native_firmware(m, *disc.disc)) { out.error = refusal_for(r->message); return; }
+  } else {
+    std::vector<std::uint8_t> bios;
+    std::string error;
+    if (!read_bounded(utf8_path(entry.sega_cd.bios_path), scd::max_bios_bytes, bios, error)) { out.error = "The game's BIOS is needed to verify the mod, and it cannot be read (" + error + ")."; return; }
+    if (segarecomp::sha256_hex(bios) != entry.sega_cd.bios_sha256) { out.error = "The BIOS at its recorded location is no longer the one this game was added with; the mod was not verified."; return; }
+    if (segarecomp::machine::sega_cd::check_mod_bios(m, bios, *disc.disc)) {
+      const std::string region = scd::bios_region_of_image(bios);
+      std::string needs;
+      if (m.bios_requirement == "digest") for (const std::string &digest : m.bios_sha256s) needs += (needs.empty() ? "a BIOS with SHA-256 " : " or ") + short_digest(digest);
+      else needs = "the BIOS profile \"" + m.bios_class + "\"";
+      out.error = "This mod needs a different BIOS than this game uses: it requires " + needs + ", and this game uses the BIOS " + short_digest(entry.sega_cd.bios_sha256) + " (" + (region.empty() ? std::string("region not stated") : region) +
+                  "). Add the same disc with a BIOS the mod supports as a separate game, then install the mod there.";
+      return;
+    }
   }
   out.edits_disc = mod_edits_disc(m);
   if (out.edits_disc)
@@ -482,7 +486,6 @@ scd::Status patched_copy_status(const scd::Status &status) {
 
 scd::Status scd_variant_status(const LibraryEntry &entry, const std::string &variant, const fs::path &library_root) {
   if (variant.empty()) return scd::quick_status(entry.sega_cd);
-  if (entry.sega_cd.native()) return scd_refused(scd::State::stale, scd::Refusal::native_mod_unsupported);
   const InstalledPatch *mod = entry.find_patch(variant);
   std::error_code ec;
   if (mod == nullptr) return scd_refused(scd::State::stale, scd::Refusal::mod_package_missing);
@@ -512,6 +515,7 @@ scd::Refusal check_installed_scd_mod(const LibraryEntry &entry, const std::strin
   if (!read.ok || read.identity != variant || read.manifest.platform != "sega-cd" || read.manifest.disc_identity != mod->effective_sha256 || segarecomp::mod::trust_class(read.manifest) != mod->mod_trust ||
       mod_edits_disc(read.manifest) != mod->edits_disc || (mod->mod_trust == "native") != mod->has_native())
     return scd::Refusal::mod_package_changed;
+  if (entry.sega_cd.native() && !segarecomp::machine::sega_cd::mod_declares_native_firmware(read.manifest)) return scd::Refusal::native_mod_unsupported;   // ADR 0373: never installed this way; a hand-edited library is not played either
   if (package != nullptr) *package = std::move(read);
   return scd::Refusal::none;
 }

@@ -180,8 +180,7 @@ GAME_STEP_VALUE = 1
 VDP_CTRL_PORT, PAD1_DATA, PAD1_CTRL = 0xC00004, 0xA10003, 0xA10009
 
 
-def game_module():
-    m = F.Asm(WORD_RAM_MAIN)
+def game_setup(m):
     m.move("w", F.imm(0x8144), F.absl(VDP_CTRL_PORT))                 # mode 5, display on: the status register's VB bit follows the video frame
     m.move("b", F.imm(0x40), F.absl(PAD1_CTRL))                       # TH is an output ...
     m.move("b", F.imm(0x40), F.absl(PAD1_DATA))                       # ... held high: Up, Down, Left, Right, B, C (0 = pressed)
@@ -189,7 +188,9 @@ def game_module():
         m.clr("w", F.absl(cell))
     m.move("b", F.imm(1), F.absl(GAME_SPEED))
     m.clr("b", F.absl(GAME_SEEN))
-    m.move("w", F.absl(WORD_RAM_MAIN + 0x4000), F.absl(GAME_STEP))    # the disc data block
+
+
+def game_frames(m):
     m.move("w", F.imm(GAME_LENGTH - 1), F.d(6))
     m.label("frame")
     m.label("blank_over")
@@ -220,6 +221,19 @@ def game_module():
     m.label("no_score")
     m.quick("add", "w", 1, F.absl(GAME_FRAMES))
     m.dbra(6, "frame")
+
+
+def game_loop(m):
+    """The game after its step word is in GAME_STEP, for another fixture's program (tools/sega_cd_native_firmware_fixture.py)."""
+    game_setup(m)
+    game_frames(m)
+
+
+def game_module():
+    m = F.Asm(WORD_RAM_MAIN)
+    game_setup(m)
+    m.move("w", F.absl(WORD_RAM_MAIN + 0x4000), F.absl(GAME_STEP))    # the disc data block
+    game_frames(m)
     m.rts()
     code = m.assemble()
     rng = random.Random(57)

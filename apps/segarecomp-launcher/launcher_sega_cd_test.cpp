@@ -11,6 +11,7 @@
 #include "sega_cd.hpp"
 
 #include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
+#include "segarecomp/mod_disc.hpp"
 #include "segarecomp/mod.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -1013,29 +1014,58 @@ void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const 
          "native build: --firmware native instead of --bios, File-first by default (" + built.second + ") " + logged());
   build.mode = ScdBuildMode::compatibility; build.default_mode = false;
   expect(run(build).first == BuildOutcome::succeeded && logged().find(" --file-first off") != std::string::npos, "native build: an explicit Compatibility turns the product's native File-first default off");
+  // ADR 0373: a mod is built with the native firmware only when its package says that it supports it
+  std::string track(32U * 2048U, '\0');   // a disc that loads: the fixture's files are not sectors
+  track.replace(0, 16, "SEGADISCSYSTEM  ");
+  track.replace(0x1F0, 3, "U  ");
+  spit(plain / "loads" / "track01.bin", track);
+  spit(plain / "loads" / "disc.cue", "FILE \"track01.bin\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n");
+  const fs::path loads = plain / "loads" / "disc.cue";
+  const segarecomp::mod::DiscOpened opened = segarecomp::mod::open_disc(loads);
+  expect(opened.disc.has_value(), "native mod: the synthetic disc loads (" + opened.rejection.message + ")");
+  const std::string disc_identity = opened.disc ? opened.disc->identity() : std::string(64, 'a');
+  const auto package_with = [&](const std::string &name, const std::string &bios) {
+    spit(plain / name / "main.luau", "return {}\n");
+    spit(plain / name / "mod.toml", "[mod]\nauthor = \"tests\"\nid = \"native-mod\"\nversion = \"1.0.0\"\nname = \"Native mod\"\nlicense = \"CC0-1.0\"\n[target]\nplatform = \"sega-cd\"\ndisc_identity = \"" + disc_identity +
+                                        "\"\n[bios]\n" + bios + "[[source]]\nkind = \"luau-source\"\npath = \"main.luau\"\n");
+    const auto loaded = segarecomp::mod::load_project(plain / name);
+    expect(loaded.ok, "native mod: the synthetic package packs (" + loaded.rejection.message + ")");
+    const std::vector<std::uint8_t> bytes = segarecomp::mod::pack_package(loaded.manifest, loaded.files);
+    spit(plain / (name + ".segapatch"), std::string(bytes.begin(), bytes.end()));
+    return segarecomp::mod::read_package_file(plain / (name + ".segapatch")).identity;
+  };
+  const std::string digest = "requirement = \"digest\"\nsha256s = [\"" + sha(bios_bytes) + "\"]\n";
+  const std::string bios_only = package_with("mod", digest), native_too = package_with("mod-native", digest + "native_firmware = \"supported\"\n");
+  const char *const not_declared = "does not say that it works with the Segarecomp firmware";
   for (const bool edits : {false, true}) {
-    build.package = plain / "mod.segapatch"; build.package_identity = std::string(64, 'd'); build.edits_disc = edits;
+    build.package = plain / "mod.segapatch"; build.package_identity = bios_only; build.edits_disc = edits;
     const auto refused = run(build);
-    expect(refused.first == BuildOutcome::failed && logged().empty() && refused.second.find("Mods do not work with the Segarecomp firmware yet") != std::string::npos, "native build: a mod is refused before the product starts (" + refused.second + ")");
+    expect(refused.first == BuildOutcome::failed && logged().empty() && refused.second.find(not_declared) != std::string::npos, "native build: a mod that only names a BIOS is refused before the product starts (" + refused.second + ")");
   }
+  build.package = plain / "mod-native.segapatch"; build.package_identity = native_too; build.edits_disc = false; build.cue = loads;
+  (void)run(build);   // the product double reports no mod, so the result is not accepted; the request is what is checked
+  expect(logged().find(" --firmware native ") != std::string::npos && logged().find("--bios") == std::string::npos && logged().find(" --mod-identity " + native_too + " --variant-identity ") != std::string::npos,
+         "native build: a mod that supports it is built with the native firmware " + logged());
   SDL_unsetenv_unsafe("FAKE_SCD_PROGRAM");
   SDL_unsetenv_unsafe("FAKE_BUILD_ARGS_LOG");
   SDL_unsetenv_unsafe("SEGARECOMP_CACHE_DIR");
   {   // a package is refused when it is chosen, and a hand-edited record with a mod never runs or builds it
-    spit(plain / "mod" / "main.luau", "return {}\n");
-    spit(plain / "mod" / "mod.toml", "[mod]\nauthor = \"tests\"\nid = \"native-mod\"\nversion = \"1.0.0\"\nname = \"Native mod\"\nlicense = \"CC0-1.0\"\n[target]\nplatform = \"sega-cd\"\ndisc_identity = \"" +
-                                         std::string(64, 'a') + "\"\n[bios]\nrequirement = \"digest\"\nsha256s = [\"" + sha(bios_bytes) + "\"]\n[[source]]\nkind = \"luau-source\"\npath = \"main.luau\"\n");
-    const auto loaded = segarecomp::mod::load_project(plain / "mod");
-    expect(loaded.ok, "native mod: the synthetic package packs (" + loaded.rejection.message + ")");
-    const std::vector<std::uint8_t> bytes = segarecomp::mod::pack_package(loaded.manifest, loaded.files);
-    spit(plain / "mod.segapatch", std::string(bytes.begin(), bytes.end()));
     const PatchPreview preview = preview_patch(*e, plain / "mod.segapatch", f.cue);
-    expect(!preview.ok && preview.error.find("Mods do not work with the Segarecomp firmware yet") != std::string::npos, "native mod: choosing a package says it is not supported yet (" + preview.error + ")");
-    InstalledPatch p;
-    p.identity = std::string(64, 'd');
-    e->patches.push_back(p);
-    expect(scd_variant_status(*e, p.identity, lib).refusal == scd::Refusal::native_mod_unsupported && prepare_scd_variant_launch(*e, p.identity, lib).status.refusal == scd::Refusal::native_mod_unsupported,
-           "native mod: an installed one is neither built nor played");
+    expect(!preview.ok && preview.error.find(not_declared) != std::string::npos, "native mod: choosing a package that does not support it says so (" + preview.error + ")");
+    LibraryEntry real = *e;
+    real.sega_cd.cue_path = loads.string(); real.sega_cd.cue_sha256 = scd::hash_file(loads, scd::max_cue_bytes).sha256; real.sega_cd.disc_identity.clear();
+    const PatchPreview accepted = preview_patch(real, plain / "mod-native.segapatch", loads);
+    expect(accepted.ok && accepted.fits_game, "native mod: a package that supports it verifies without any BIOS (" + accepted.error + ")");
+    const auto install = [&](const std::string &identity, const char *file) {
+      InstalledPatch p;
+      p.identity = identity; p.mod_trust = "luau"; p.effective_sha256 = disc_identity;
+      fs::create_directories(lib / "patches");
+      fs::copy_file(plain / file, lib / "patches" / (identity + ".segapatch"), fs::copy_options::overwrite_existing);
+      e->patches.push_back(p);
+      return check_installed_scd_mod(*e, identity, lib);
+    };
+    expect(install(bios_only, "mod.segapatch") == scd::Refusal::native_mod_unsupported, "native mod: one that a hand-edited library claims is refused at play");
+    expect(install(native_too, "mod-native.segapatch") == scd::Refusal::none && scd_variant_status(*e, native_too, lib).refusal == scd::Refusal::program_missing, "native mod: an installed one waits for its own program");
   }
   fs::remove(f.cue);
   expect(scd::quick_status(rec).refusal == scd::Refusal::cue_missing, "native status: a moved disc asks for the disc, never for a BIOS");

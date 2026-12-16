@@ -138,7 +138,7 @@ std::string message(Refusal r, const std::string &detail) {
       return (detail.empty() ? std::string("The Segarecomp firmware cannot be used with this disc.") : detail) + " Use your own BIOS image for this disc.";
     case Refusal::program_firmware_stale: text = "The Segarecomp firmware inside this program does not fit this version of Segarecomp, so it is not played. Rebuild the game: your in-game saves stay."; break;
     case Refusal::program_firmware_invalid: text = "What this program states about its Segarecomp firmware does not add up, so it is not trusted and not played. Rebuild the game."; break;
-    case Refusal::native_mod_unsupported: text = "Mods do not work with the Segarecomp firmware yet. Add the same disc with your own BIOS image (it is a separate game) and install the mod there."; break;
+    case Refusal::native_mod_unsupported: text = "This mod does not say that it works with the Segarecomp firmware: it was made for a BIOS image. Add the same disc with your own BIOS image (it is a separate game) and install the mod there."; break;
   }
   if (!detail.empty()) text += " (" + detail + ")";
   return text;

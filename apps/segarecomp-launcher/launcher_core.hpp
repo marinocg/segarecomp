@@ -357,7 +357,7 @@ inline constexpr const char *scd_build_default_budget = "300000000";   // the de
 [[nodiscard]] const char *scd_build_mode_code(ScdBuildMode mode);   // "compatibility" | "file_first" | "optimized"
 struct ScdBuildRequest {
   std::filesystem::path bios, cue, out_dir;   // bios: empty with native_firmware; out_dir receives program-viewer[.exe], program[.exe], status.json, build.log
-  bool native_firmware = false;   // SEG-154-T010 (ADR 0366): `--firmware native` instead of `--bios`; not for a mod
+  bool native_firmware = false;   // SEG-154-T010 (ADR 0366): `--firmware native` instead of `--bios`; a mod must declare that it supports it (ADR 0373)
   ScdBuildMode mode = ScdBuildMode::file_first;   // the next build's choice: File-first unless the user chose Compatibility or the EXPERIMENTAL Optimized (ADR 0208, 0363)
   bool default_mode = true;   // the user chose nothing: a disc whose files cannot be listed is then built as Compatibility (and says so) instead of failing
   // SEG-148-T016 (ADR 0359): the Modded build of an installed mod package ("" = Vanilla). A package that edits the disc is built by `segarecomp mod disc-build` (the program and the patched copy of the

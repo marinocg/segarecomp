@@ -74,7 +74,7 @@ set(SEGARECOMP_CI_TEST_COSTS
 # shards. Viewer CI uses explicit test selections and retains its own costs.
 if(NOT SEGARECOMP_ENABLE_SDL3_VIEWER)
   list(APPEND SEGARECOMP_CI_TEST_COSTS
-    mod_scd_gameplay_test=290 mod_scd_gameplay_workflow_test=220 mod_scd_gameplay_faults_test=220
+    mod_scd_gameplay_test=290 mod_scd_gameplay_workflow_test=220 mod_scd_gameplay_faults_test=220 mod_scd_native_firmware_test=240
     mod_diff_run_test=520 mod_audio_api_test=375 mod_audio_platforms_sega_cd_test=340
     genesis_native_gems_build_test=600 mod_sound_workflow_test=395 mod_sms_lifecycle_test=380
     mod_disc_cdda_test=225 mod_set_build_test=200 mod_set_sms_test=100 mod_gameplay_example_test=215

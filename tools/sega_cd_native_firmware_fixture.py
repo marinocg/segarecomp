@@ -17,6 +17,8 @@ Cases:
               and runs the cdbios read sequence while the IP raises IFL2 three times. Expected: 5 timer interrupts through the guest slot,
               every level 2 (the IP's 3 and the firmware V-INT's) counted by usercall2 and in _INT2FLAG, and the read data intact (levels 2,
               3, 4 and 5 interleave).
+  mod_game    a per-frame game (the rules and work-RAM cells of the BIOS-loader fixture's `mod_game`) whose step word the SP reads from LBA 16: the target
+              of the mod tests (ADR 0373).
   marker      the SP's init overwrites the first word of the native entry its _WAITVSYNC slot names (a guest write to firmware memory) and calls
               _WAITVSYNC: the entry is no longer the firmware's, so it must reach the generated dispatch and stop typed (entry_not_compiled).
   bad_selector  the SP's main routine calls _CDBIOS with an undocumented selector ($0001): the typed firmware fault (unknown selector).
@@ -111,7 +113,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "replace", "wram", "nest", 
-         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more")
+         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more", "mod_game")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -191,6 +193,21 @@ def boot_copy_ip():
     code = m.assemble()
     assert len(code) <= BOOT_COPY_AT
     return code + bytes(BOOT_COPY_AT - len(code)) + routine
+
+
+def mod_game_ip():
+    """ADR 0373: the per-frame game of tools/sega_cd_bios_loader_fixture.py (`mod_game`: same rules, same work-RAM cells) started by the native firmware: the sub CPU
+    reads the step word from the disc through _CDBIOS and publishes it in COMSTAT2, the IP plays GAME_LENGTH frames, writes DONE and stops."""
+    m = F.Asm(F.ip_base())
+    m.jsr(F.absl(0x000364))
+    m.label("wait")
+    m.immop("cmp", "w", 0x5A5A, F.absl(GA_MAIN + 0x22))          # COMSTAT1
+    m.bcc("ne", "wait")
+    m.move("w", F.absl(GA_MAIN + 0x24), F.absl(LF.GAME_STEP))
+    LF.game_loop(m)
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.stop(0x2700)
+    return m.assemble()
 
 
 def call(code, fn):
@@ -861,8 +878,10 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     if case == "kernel":
         code.move("b", F.imm(9), F.absl(GA_SUB + 0x31))             # timer: every 10 x 384 sub cycles
         code.immop("or", "b", 0x08, F.absl(GA_SUB + 0x33))          # IEN3, keeping the kernel's IEN2/IEN4
-    if case in ("cdbios", "kernel"):
+    if case in ("cdbios", "kernel", "mod_game"):
         cdbios_main(code)
+    if case == "mod_game":
+        code.move("w", F.absl(BUF), F.absl(GA_SUB + 0x24))          # COMSTAT2: the step word of the disc's data block
     if case == "kernel":
         code.label("w3")
         code.immop("cmp", "w", 5, F.absl(COUNT3))
@@ -1001,7 +1020,7 @@ def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
     lib = ML.mainlib_more_ip() if case == "mainlib_more" else ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid") else None
-    ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
+    ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else mod_game_ip() if case == "mod_game" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)
@@ -1010,6 +1029,8 @@ def build(case, out, variant="cooked"):
     if case == "bad_sp":
         struct.pack_into(">I", area, 0x44, 0x00100000)
     users = [bytes(area[i * 2048:(i + 1) * 2048]) for i in range(16)] + [user_data(lba) for lba in range(16, SECTORS)]
+    if case == "mod_game":
+        users[READ_FIRST] = struct.pack(">H", LF.GAME_STEP_VALUE) + users[READ_FIRST][2:]
     if case == "boot_copy":
         for lba, sector in LF.iso_sectors({"DATA.BIN;1": (BOOT_COPY_FILE, 2048)}, SECTORS).items():
             users[lba] = sector

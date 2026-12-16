@@ -189,6 +189,7 @@ struct Manifest {
   std::string source_kind;                       // cartridge-image | disc-image (reserved)
   std::vector<Revision> revisions;
   std::string disc_identity;                     // disc-image only
+  bool native_firmware = false;                  // disc-image only (SEG-154, ADR 0373): the mod also supports the Segarecomp firmware, which has no BIOS image to declare
   std::string bios_requirement, bios_class;      // disc-image only: "digest" (bios_sha256s) | "class" (a runtime BIOS profile name); declared, never packaged
   std::vector<std::string> bios_sha256s;         // strictly ascending
   std::vector<std::string> capabilities, capabilities_optional;

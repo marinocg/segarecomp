@@ -1021,7 +1021,7 @@ int usage() {
                "       segarecomp mod inspect [--json] [<dir|package.segapatch>]\n"
                "       segarecomp mod diff-run <dir|package> --rom <original-image> --cc <compiler> --sdk-dir <platforms-dir> --frames <n> --budget <instructions> --timeout <seconds> [--first <frame>] [--input <pad-script>] [--ram <offset:length>]... [--code <offset:length>]... [--audio] [--aggregate] [--work <dir>]\n"
                "       segarecomp mod test <dir> --rom <original-image> --cc <compiler> --sdk-dir <platforms-dir> [--scenario <name>] [--aggregate] [--work <dir>]\n"
-               "       segarecomp mod test <dir> --cue <disc.cue> --bios <bios> --cc <compiler> --sdk-dir <platforms-dir> [--scenario <name>] [--aggregate] [--work <dir>]   (sega-cd project)\n"
+               "       segarecomp mod test <dir> --cue <disc.cue> (--bios <bios> | --firmware native) --cc <compiler> --sdk-dir <platforms-dir> [--scenario <name>] [--aggregate] [--work <dir>]   (sega-cd project)\n"
                "       segarecomp mod convert-audio <file.wav> --out <file.u8> [--format u8-mono]\n"
                "       segarecomp mod convert-audio <file.wav> --out <file.cdda> --format cdda   (44.1 kHz stereo s16le, whole 588-frame sectors; a disc-track-replace payload)\n"
                "       segarecomp mod apply <dir|package.segapatch> --rom <original-image> --out <edited-image>\n"
@@ -1074,6 +1074,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     else if (a == "--bps") { if (!value(tmp)) return usage(); bps = tmp; }
     else if (a == "--cue") { if (!value(tmp)) return usage(); cue = tmp; }   // ADR 0329: `install` and `test` of a sega-cd package
     else if (a == "--bios") { if (!value(tmp)) return usage(); run.bios = tmp; }
+    else if (a == "--firmware") { if (!value(tmp) || tmp != "native") return usage(); run.native_firmware = true; }
     else if (a == "--library") { if (!value(tmp)) return usage(); library = tmp; }
     else if (a == "--declarations") declarations_only = true;
     else if (a == "--frames") { if (!value(tmp) || tmp.empty() || tmp.size() > 5 || tmp.find_first_not_of("0123456789") != std::string::npos) return usage(); frames = std::stoull(tmp); run.has_frames = true; }
@@ -1092,7 +1093,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     else if (a.substr(0, 2) == "--" || !target.empty()) return usage();
     else target = std::string(a);
   }
-  if (!run.bios.empty() && sub != "test") return usage();
+  if ((!run.bios.empty() || run.native_firmware) && (sub != "test" || (!run.bios.empty() && run.native_firmware))) return usage();
   if (!audio_format.empty() && (sub != "convert-audio" || (audio_format != "u8-mono" && audio_format != "cdda"))) return usage();
   if (!cue.empty() && sub != "test" && sub != "install") return usage();
   if (sub == "api" && target.empty()) return run_api(declarations_only);

@@ -82,7 +82,7 @@ enum class Refusal {
   firmware_region_unsupported,  // it names regions, none of which the native firmware supports
   program_firmware_stale,    // the program's native firmware has another ABI, or another console profile than this disc's
   program_firmware_invalid,  // what the program states about its native firmware does not add up
-  native_mod_unsupported,    // mods cannot be built with it yet
+  native_mod_unsupported,    // the mod does not say that it supports it
 };
 [[nodiscard]] const char *code(Refusal r);
 [[nodiscard]] std::string message(Refusal r, const std::string &detail = {});
