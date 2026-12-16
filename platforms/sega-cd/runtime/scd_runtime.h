@@ -636,6 +636,24 @@ typedef struct ScdNativeCd {
   uint32_t fade_target, fade_rate;                                                        /* FDRCHG: the volume ramp the drive process steps */
 } ScdNativeCd;
 
+/* SEG-154 slice 4 (ADR 0366 section 2.9): the _BURAM service. One call runs as a sequence of continuation steps; this is its progress and the
+ * per-call image of the backup RAM it loaded through the bus (`loaded` / `dirty` per 64-byte block). Valid only while `busy`: every call starts
+ * with nothing loaded (the guest may have written the medium between calls). Plain integers. */
+#define SCD_NATIVE_BRAM_BYTES 8192U
+#define SCD_NATIVE_BRAM_BLOCKS 128U
+typedef struct ScdNativeBram {
+  uint32_t initialized;                       /* BRMINIT has run (every other selector requires it) */
+  uint32_t busy;                              /* the selector of the call in progress + 1, or 0 */
+  uint32_t phase, index, carry;
+  uint32_t sp, a0, a1, d1;                    /* A7 and the arguments at the call */
+  uint32_t mode, size, start, found_start, found_size;
+  uint32_t out_mask, out_d0, out_d1, out_a0;  /* registers the return sets (bit 0 D0.W, bit 1 D1.B, bit 2 D1.W, bit 3 A0.L) */
+  uint8_t name[12];
+  uint8_t loaded[SCD_NATIVE_BRAM_BLOCKS];
+  uint8_t dirty[SCD_NATIVE_BRAM_BLOCKS];
+  uint8_t media[SCD_NATIVE_BRAM_BYTES];
+} ScdNativeBram;
+
 typedef struct ScdNativeFirmware {
   uint32_t active;
   uint32_t main_phase, main_index, main_result;     /* the main bootstrap */
@@ -646,6 +664,7 @@ typedef struct ScdNativeFirmware {
   uint32_t fault_cpu, fault_class, fault_entry, fault_selector, fault_detail;   /* the firmware fault of a firmware_fault stop */
   uint64_t steps[2];                                /* native steps retired per processor (report) */
   ScdNativeCd cd;                                   /* the sub kernel's CD layer (slice 2) */
+  ScdNativeBram bram;                               /* the _BURAM service (slice 4) */
 } ScdNativeFirmware;
 
 typedef struct ScdMachine {

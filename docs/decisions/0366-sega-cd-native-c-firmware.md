@@ -1,6 +1,6 @@
 # ADR 0366: Sega CD native firmware as host C11 - native entries in a recompiled program, no firmware image
 
-- Status: Accepted (SEG-154 slice 1; slice 2 adds section 2.8). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
+- Status: Accepted (SEG-154 slice 1; slice 2 adds section 2.8; slice 4 adds section 2.9). Supersedes ADR 0365 sections 3.1-3.3 and 8-10 (the project-owned MC68000 firmware image); ADR 0365 sections 3.4-3.6
   (selection without fallback, static knowledge, typed failures) and 4-7 (provenance, discovery, capability measurement, future ROM) stand as amended here.
 - Builds on: ADR 0291 (native GEMS: host C operating on guest-visible state, the precedent), 0142-0145 (BIOS-image profile, sub epoch, handoff), 0257
   (static boot images). Contract: `docs/architecture/sega-cd-machine-contract.md` section 24. ABI inventory: `platforms/sega-cd/firmware/abi/inventory.json`.
@@ -115,8 +115,8 @@ play, decoder, header match, DMA to Word RAM; validation as documented), `_SETJM
 Slice 2 implements the sub kernel's CD layer (section 2.8): the `_CDBIOS` dispatcher with the CD-ROM / CDC / status subset (`$02`, `$08`, `$09`,
 `$10`, `$17`, `$18`, `$20`, `$21`, `$80`, `$81`, `$83`, `$85`, `$87`, `$89`, `$8A`-`$8D`, `$95`, `$96`), the level-4 drive process and the level-5 CDC
 process; the sub reset enables IEN4 (with HOCK and a queued initial TOC read) before `_USERCALL0`, and a read enables IEN5 while it decodes. Every other
-documented `_CDBIOS` selector (CD-DA play/seek/scan, the fader change, subcode, the test entries) and every `_CDBOOT`/`_BURAM` selector stays a class 1
-fault (class 2 when undocumented); the CD-DA play/seek/pause selectors and FDRCHG were added afterwards (section 2.9); every boot-ROM library entry except the startup presentation entry `$364` is a class 1 fault until slice 3.
+documented `_CDBIOS` selector (CD-DA play/seek/scan, the fader change, subcode, the test entries) and every `_CDBOOT` selector stays a class 1
+fault (class 2 when undocumented); the CD-DA play/seek/pause selectors and FDRCHG were added afterwards (section 2.9), `_BURAM` in slice 4 (section 2.10); every boot-ROM library entry except the startup presentation entry `$364` is a class 1 fault until slice 3.
 
 Startup presentation (`$364`). Every disc's security block calls this entry during boot (both locally held commercial titles reach it first), so it
 is a required service. The native firmware implements it as an empty presentation: no Sega artwork, sound or text, no frames, registers untouched,
@@ -193,6 +193,65 @@ its command / status registers, the audio output is the existing CD-DA path (ADR
 - **Not implemented (class 1)**: MSCSCANFF / MSCSCANFR / MSCSCANOFF (the drive model has no scan command: a scan would be an unsupported CDD
   command stop), CDBPAUSE (no standby mode is modelled: a pause never becomes standby, so MSCPAUSEOFF never re-seeks), CDBTOCWRITE (its terminator
   value is unresolved), DRVOPEN (no tray model).
+
+### 2.10 The backup RAM service `_BURAM` (slice 4)
+
+`_BURAM` (sub slot `$5F16`, D0.W = selector) serves the internal 8 KiB backup RAM - the existing runtime device (`--backup-ram <file>`; media byte
+i at sub `$FE0001 + 2i`) - in the public on-media format. Sources: the BIOS manual's backup RAM chapter, the technical bulletins, and the format
+math of the MIT `buram` tool, cross-checked byte for byte by independent research (no BIOS image, disassembly or trace).
+
+- **Format codec** (`platforms/sega-cd/runtime/scd_native_bram.c/.h`): pure C11 functions over byte arrays, no machine state. 64-byte blocks;
+  block 0 reserved; the last block is the plain footer (11 x `_`, `00 00 00 00 40`, free blocks and file count each as a 16-bit repeat code in 4
+  word slots, `SEGA_CD_ROM 00 01 00 00 00`, `RAM_CARTRIDGE___`); 16-byte directory entries {name[11], mode `$00`/`$FF`, start.w, size.w}, two per
+  block, always ECC-encoded, growing down from the footer (entry k in block `blocks - 2 - k/2`, decoded bytes 16-31 for even k, 0-15 for odd k);
+  data contiguous from block 1 in directory order (plain: 64 bytes per block; protected: 32 bytes, ECC-encoded). ECC: frame {CRC-16/XMODEM, 32
+  bytes, NOT CRC} -> 48 six-bit symbols -> 8 interleaved RS codewords over GF(2^6) (x^6+x+1) -> 8 bit-plane RS codewords over GF(2^8) (`0x11D`).
+  Decoding is the product code: RS8 corrects bit errors, a column it cannot correct is left to RS6 (which corrects a whole-byte symbol), and the
+  CRC (either copy) is the verdict - any single corrupted byte of a block is corrected. Free blocks = blocks - 2 - (files/2 + 1) - sum(sizes),
+  maintained incrementally (formatted: blocks - 3 = 125). Every image is validated before use (formatted, counters valid, directory decodable,
+  entries contiguous from block 1 and inside the data area); anything else is a corrupt medium, never trusted.
+- **Service** (`scd_native.c`): the `_BURAM` entry checks the selector and preconditions and records the arguments; the call continues on a
+  continuation entry (`SCD_NSVC_S_BURAM_STEP`) as steps whose progress is `ScdNativeBram` (plain integers, inside `ScdNativeFirmware`): ARGS (name
+  or table from guest memory), LOAD (the medium through the bus into the call's image, at most 8 blocks = `$200` bytes per step; footer only for
+  BRMINIT/BRMSTAT, nothing for BRMFORMAT, the whole medium otherwise), WORK (the codec operation on the image), COPY_IN/COMMIT (BRMWRITE data,
+  then the directory entry), COMPARE (BRMVERIFY), COPY_OUT (BRMREAD data, BRMDIR records), FLUSH (changed blocks back through the bus, ascending:
+  data, directory, footer; at most 8 blocks per step), RETURN (outputs, carry, other condition codes clear, D2-D7/A2-A6 untouched, RTS). Each call
+  starts with nothing loaded (the guest may have written the medium). A Word RAM destination is probed before a step's first write; a Word RAM
+  wait restores `ScdNativeFirmware` (the image included) and retries the step. The medium is reached only by guest reads/writes: without
+  `--backup-ram` the first access is the typed stop `backup_ram_unsupported` (the firmware never answers "no RAM" from a peek at device state).
+- **Typed faults**: selectors 9 and 10 (no public contract) and above are class 2. Class 3 (detail): a `_BURAM` call while one is in progress,
+  e.g. from an interrupt handler (`$0100`); any selector but BRMINIT before BRMINIT (`$0200`; the bulletins require BRMINIT first); a
+  BRMWRITE/BRMVERIFY flag other than `$00`/`$FF` (`$0300` | flag) or a block count of 0 (`$0400`); the continuation reached outside its call
+  (`$0500`). The original system is not interrupt-safe during a call either.
+- **Choices for disputed or unresolved items** (each a documented firmware choice pending reference qualification, ADR 0365 section 6):
+  1. BRMWRITE/BRMVERIFY table word = **block count** (disputed; the manual's sample `$0008`, megadev, and the table mirroring the directory entry);
+     BRMWRITE D1.L (bulletins: must be 0) is ignored.
+  2. BRMDIR D1 low word = buffer capacity in **entries**, high word = matching entries to skip (disputed; the manual reading); record byte 11 is
+     `0` (megadev; the mode-byte reading is unresolved); carry set when more entries match than the capacity.
+  3. Footer repeat codes accept a value present in **at least 3 of the 4** slots (the research recommendation; `buram` states this rule but
+     effectively requires 4 of 4); writes store all 4. An invalid counter makes the medium unusable: BRMSTAT answers D0.W = D1.W = `$FFFF` (the
+     manual: negative means format needed), search/read/delete/directory/write answer carry set.
+  4. BRMINIT classification: formatted when footer bytes `$20-$3F` equal the format id (the GPGX heuristic); `SEGA_CD_ROM` alone is "other format"
+     (D1.W = 2); anything else unformatted (D1.W = 1); D0.W = 2 (8 KiB in `$1000` units) in every case. "No RAM" (D1.W = 0) is never answered: an
+     absent medium is the typed stop. The `$640` scratch area is not used. Write protect is not modelled (no retail register).
+  5. BRMINIT/BRMSTAT display string (12 bytes at A1, content unresolved): the footer's 11-byte volume field and a 0, written only for a formatted
+     medium.
+  6. BRMSERCH A0 = the sub address of the file's first data byte, `$FE0001 + $80 x start` (unresolved which address the original returns); D1.B =
+     mode with the upper bytes kept (unresolved).
+  7. BRMREAD decodes every protected block before writing any byte: an uncorrectable block is carry set with the buffer untouched; corrected
+     errors are not written back (both unresolved).
+  8. Same-name BRMWRITE: the old file is credited (deleted, then the new one appended) when the result fits, otherwise carry set with nothing
+     changed (the `buram` rule; the bulletins' "cannot overwrite when full" is consistent with it). Admission keeps the free counter >= 0,
+     counting the directory block an odd file count needs: **stricter than `buram`**, which can store -1 (a value a reader treats as unformatted).
+  9. BRMVERIFY: carry set with D0.W = `$FFFF` when the mode, block count or data differ or a protected block is uncorrectable; D0.W = 0 when the
+     file is not found or the medium unusable.
+  10. BRMFORMAT writes the footer only (directory and data blocks untouched; whether the original clears them is unresolved). Directory blocks a
+     write or delete rewrites hold zero in every slot at or beyond the file count (a vacated slot is cleared; `buram` leaves stale bytes there -
+     readers ignore both). Data blocks beyond the end after a delete keep their old bytes.
+- **Interoperability** (release-blocking): the codec reproduces the five public test vectors byte for byte; the native firmware's image after a
+  format/write/delete/overwrite sequence equals an independent Python model of the format byte for byte, the model parses it, and an image the
+  model writes is read by the firmware (`tests/sega_cd_bram_codec_test.c`, `tests/sega_cd_native_firmware_test.py` cases `bram`, `bram_import`).
+  The choices above that differ from `buram` (zeroed vacated slots, the stricter admission) produce images every reader of the format accepts.
 
 ## 3. Consequences
 

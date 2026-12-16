@@ -65,6 +65,17 @@ Cases:
   music position: refused when the drive process starts it, detail 0), cdda_repeat MSCPLAY1 {1} (the data track is not a song, detail 1),
   cdda_seek_fader FDRCHG with rate 0 (detail = D1).
   cdda_bad_track  MSCPLAY {4} on a 3-track disc: class 3 (detail 4).    cdda_bad_time   MSCPLAYT {00:10:00} beyond the disc: class 3.
+  bram        (_BURAM, slice 4) run with --backup-ram <all-zero 8 KiB image> --backup-ram-out <file>: BRMINIT reports the medium unformatted,
+              BRMFORMAT, BRMINIT, BRMSTAT (125 free), BRMWRITE of a plain, a protected and a second plain file, BRMSTAT, BRMSERCH (found and
+              missing), BRMREAD of the protected and a plain file, BRMDIR (all, and skip 1 / capacity 1: carry set), BRMVERIFY (match, data
+              mismatch, missing), BRMDEL (compaction; missing), BRMSTAT, BRMREAD of the moved file, BRMSERCH of the moved file, BRMWRITE over
+              an existing name, BRMSTAT, BRMVERIFY. One 32-byte record per call (SR, D0, D1, A0, A1); D2-D7 / A2-A6 sentinels at the end. The
+              test compares the final image with an independent Python implementation of the public format. Without --backup-ram the first
+              call is the typed stop backup_ram_unsupported.
+  bram_import the medium is written by the test's Python format model (a plain and a protected file): BRMINIT, BRMSTAT, BRMDIR, BRMREAD of
+              both, BRMSERCH - the native firmware reads an image it did not write.
+  bram_selector _BURAM selector 9 (no public contract): the typed fault class 2.
+  bram_noinit BRMSTAT before BRMINIT: the typed invalid request (class 3, detail $0200).
   mainlib     (boot-ROM library) the IP exercises the main boot-ROM library; until it exists (slice 3) the first call is the typed fault in `first_stop`.
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -86,7 +97,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
-         "bad_open", "bad_led", "skip", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time")
+         "bad_open", "bad_led", "skip", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "bram", "bram_import", "bram_selector", "bram_noinit")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -775,6 +786,91 @@ def cdda_seek_fader_main(code):
     ok_or_fail(code)
     code.move("l", F.imm(0x01000000), F.d(1))
     call(code, 0x0086)                                            # FDRCHG rate 0: the typed invalid request
+BURAM = 0x5F16
+BRAM_RES, BRAM_REC = 0x00B000, 32          # one record per _BURAM call: SR.w, pad.w, D0.l, D1.l, A0.l, A1.l
+BRAM_SENTINELS = 0x00B800                  # D2-D7, A2-A6 after the last call
+BRAM_SCRATCH, BRAM_STR = 0x00C000, 0x00C800
+BRAM_RBUF = (0x00D000, 0x00D400, 0x00D800)
+BRAM_DIRBUF = (0x00E000, 0x00E400)
+BRAM_DATA = {"A": bytes(((i * 3 + 1) & 0xFF) for i in range(128)), "B": bytes((0xA0 ^ (i * 5)) & 0xFF for i in range(96)),
+             "C": bytes(((0x40 + i * 7) & 0xFF) for i in range(64))}
+BRAM_IMPORT = [("PYFILE_PLN_", 0x00, bytes(((i * 11 + 5) & 0xFF) for i in range(128))), ("PYFILE_PRT_", 0xFF, bytes(((0x33 + i * 13) & 0xFF) for i in range(64)))]
+
+
+def bram_call(code, k, fn, a0=None, a1=None, d1=None):
+    """One _BURAM call with every condition code set beforehand; then its record (SR first: the stores do not change memory's copy)."""
+    if a0 is not None:
+        code.lea(F.absl(a0), 0)
+    if a1 is not None:
+        code.lea(F.absl(a1), 1)
+    if d1 is not None:
+        code.move("l", F.imm(d1), F.d(1))
+    code.move("w", F.imm(fn), F.d(0))
+    code.move_sr(0x201F)
+    code.jsr(F.absl(BURAM))
+    base = BRAM_RES + BRAM_REC * k
+    code.w(0x40F9)                                                # MOVE.W SR,abs.L
+    code.lw(base)
+    code.move("l", F.d(0), F.absl(base + 4))
+    code.move("l", F.d(1), F.absl(base + 8))
+    code.move("l", F.a(0), F.absl(base + 12))
+    code.move("l", F.a(1), F.absl(base + 16))
+
+
+def bram_sentinels(code, store):
+    for i in range(2, 8):
+        if store:
+            code.move("l", F.d(i), F.absl(BRAM_SENTINELS + 4 * (i - 2)))
+        else:
+            code.move("l", F.imm(0x11111111 * i), F.d(i))
+    for i in range(2, 7):
+        if store:
+            code.move("l", F.a(i), F.absl(BRAM_SENTINELS + 24 + 4 * (i - 2)))
+        else:
+            code.move("l", F.imm(0x0A0A0000 + i * 0x101), F.a(i))
+
+
+def bram_table(name, flag, blocks):
+    return name.encode("ascii") + bytes([flag]) + struct.pack(">H", blocks)
+
+
+BRAM_SEQUENCE = [  # (selector, a0 label/address, a1, d1) - the bram case, in order
+    (0, None, None, None), (6, None, None, None), (0, None, None, None), (1, None, None, None),
+    (4, "t_plain", "d_A", 0), (4, "t_prot", "d_B", 0), (4, "t_third", "d_C", 0), (1, None, None, None),
+    (2, "n_prot", None, None), (2, "n_missing", None, None), (3, "n_prot", BRAM_RBUF[0], None), (3, "n_plain", BRAM_RBUF[1], None),
+    (7, "n_pattern", BRAM_DIRBUF[0], 8), (7, "n_pattern", BRAM_DIRBUF[1], (1 << 16) | 1),
+    (8, "t_prot", "d_B", None), (8, "t_prot", "d_C", None), (8, "t_missing", "d_A", None),
+    (5, "n_plain", None, None), (5, "n_missing", None, None), (1, None, None, None), (3, "n_third", BRAM_RBUF[2], None), (2, "n_prot", None, None),
+    (4, "t_third2", "d_A", 0), (1, None, None, None), (8, "t_third2", "d_A", None),
+]
+BRAM_IMPORT_SEQUENCE = [(0, None, None, None), (1, None, None, None), (7, "n_all", BRAM_DIRBUF[0], 8), (3, "n_ipln", BRAM_RBUF[0], None),
+                        (3, "n_iprt", BRAM_RBUF[1], None), (2, "n_iprt", None, None)]
+BRAM_STRINGS = {"t_plain": bram_table("SAVE_PLAIN_", 0x00, 2), "t_prot": bram_table("SAVE_PROT__", 0xFF, 3), "t_third": bram_table("SAVE_THIRD_", 0x00, 1),
+                "t_third2": bram_table("SAVE_THIRD_", 0x00, 2), "t_missing": bram_table("MISSING____", 0x00, 1),
+                "n_plain": b"SAVE_PLAIN_\0", "n_prot": b"SAVE_PROT__\0", "n_third": b"SAVE_THIRD_\0", "n_missing": b"MISSING____\0",
+                "n_pattern": b"SAVE_*\0\0\0\0\0\0", "n_all": b"*\0\0\0\0\0\0\0\0\0\0\0",
+                "n_ipln": BRAM_IMPORT[0][0].encode() + b"\0", "n_iprt": BRAM_IMPORT[1][0].encode() + b"\0",
+                "d_A": BRAM_DATA["A"], "d_B": BRAM_DATA["B"], "d_C": BRAM_DATA["C"]}
+
+
+def bram_main(code, sequence):
+    bram_sentinels(code, False)
+    for k, (fn, a0, a1, d1) in enumerate(sequence):
+        if fn == 0:
+            a0, a1 = BRAM_SCRATCH, BRAM_STR
+        if fn == 1:
+            a1 = BRAM_STR
+        bram_call(code, k, fn, a0, a1, d1)
+    bram_sentinels(code, True)
+    code.move("w", F.imm(0x600D), F.absl(RES + 12))
+
+
+def bram_data(code):
+    for label, data in BRAM_STRINGS.items():
+        code.label(label)
+        data = data + (b"\0" if len(data) & 1 else b"")
+        for i in range(0, len(data), 2):
+            code.w((data[i] << 8) | data[i + 1])
 
 
 def sp_program(bad_table=False, case="boot", wrap=False):
@@ -836,6 +932,17 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         call(code, 0x0001)
     if case == "bad_request":
         request(code, 0x0020, READ_FIRST, 0)                      # ROMREADN with a count of 0
+    if case == "bram":
+        bram_main(code, BRAM_SEQUENCE)
+    if case == "bram_import":
+        bram_main(code, BRAM_IMPORT_SEQUENCE)
+    if case == "bram_selector":
+        code.move("w", F.imm(9), F.d(0))
+        code.jsr(F.absl(BURAM))
+    if case == "bram_noinit":
+        code.lea(F.absl(BRAM_STR), 1)
+        code.move("w", F.imm(1), F.d(0))
+        code.jsr(F.absl(BURAM))
     if case == "cdda_selector":
         wait_idle(code, "toc0")
         call(code, 0x0005)                                        # MSCSCANFF (documented, CD-DA scan: not implemented)
@@ -872,6 +979,8 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         code.immop("and", "b", 0xF7, F.absl(GA_SUB + 0x33))
         code.label("int3_done")
         code.rte()
+    if case.startswith("bram"):
+        bram_data(code)
     body = code.assemble()
     base = 0x6000 + table_offset
     offsets = [code.labels[k] - base for k in ("init", "main", "int2")] + [0]
@@ -971,6 +1080,14 @@ def build(case, out, variant="cooked"):
                           "toc2": bcd_time(AUDIO2) | 2, "toc3": bcd_time(AUDIO3) | 3, "playt": AUDIO2 + 10, "seekt": 80,
                           "abs_track2": bcd_time(AUDIO2) >> 8, "abs_seekt": bcd_time(80) >> 8, "abs_track3": bcd_time(AUDIO3) >> 8, "abs_leadout": bcd_time(LEADOUT) >> 8,
                           "fader": [0x400 - 0x40 * k for k in range(1, 13)] + [0x300, 0x200]}
+    if case == "bram_selector":
+        expect["fault"] = {"cpu": "sub", "class": 2, "entry": BURAM, "selector": 9, "detail": 0}
+    if case == "bram_noinit":
+        expect["fault"] = {"cpu": "sub", "class": 3, "entry": BURAM, "selector": 1, "detail": 0x0200}
+    if case in ("bram", "bram_import"):
+        expect["bram"] = {"res": BRAM_RES, "rec": BRAM_REC, "sentinels": BRAM_SENTINELS, "str": BRAM_STR, "rbuf": list(BRAM_RBUF), "dirbuf": list(BRAM_DIRBUF),
+                          "data": {k: v.hex() for k, v in BRAM_DATA.items()}, "import": [[n, m, d.hex()] for n, m, d in BRAM_IMPORT],
+                          "sequence": [fn for fn, *_ in (BRAM_SEQUENCE if case == "bram" else BRAM_IMPORT_SEQUENCE)], "ok": 0x600D, "flag_res": RES + 12}
     return expect
 
 

@@ -3,7 +3,7 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.3.0",
+  "implementation_version": "0.5.0",
   "abi_version": 1,
   "state": "partial"
  },
@@ -244,7 +244,7 @@
    "address": "0x005F16",
    "kind": "jump_table_slot",
    "description": "Back-up RAM I/O entry; function code in D0.W (BRM*).",
-   "notes": "",
+   "notes": "SEG-154 slice 4 (ADR 0366 section 2.10): native C dispatcher; BRMINIT..BRMVERIFY (0-8) implemented over the public on-media format, 9/10 and above are class 2 (no public contract), a nested call (from an interrupt during a call) or a call before BRMINIT is class 3.",
    "sources": [
     "cdbios_inc",
     "megadev_sub_bram",
@@ -255,11 +255,23 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
    "calling": "JSR",
    "selector_register": "D0.W"
   },
@@ -5941,18 +5953,32 @@
    "sources": [
     "cdbios_inc",
     "bios_manual",
-    "megadev_sub_bram"
+    "megadev_sub_bram",
+    "tech_bulletins"
    ],
    "profiles": [
     "us-model1"
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "Formatted = footer bytes $20-$3F equal 'SEGA_CD_ROM' 00 01 00 00 00 'RAM_CARTRIDGE___' (chosen rule); 'SEGA_CD_ROM' alone = other format (D1.W 2); else unformatted (D1.W 1); D0.W = 2 in both cases. D1.W 0 (no RAM) is never answered: an absent medium is the typed stop. A1 buffer receives the footer volume field (11 bytes) + 0 when formatted (content chosen; unresolved publicly). The $640 scratch area is not used. Write protect is not modelled (retail has none). SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0001",
@@ -5978,11 +6004,24 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "D0.W free blocks and D1.W files from the footer repeat codes (a value in >= 3 of 4 slots); both $FFFF when the medium is unformatted or a counter is invalid (manual: negative = format needed). Carry clear. A1 buffer as BRMINIT when formatted. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0002",
@@ -6008,11 +6047,24 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "Byte-exact 11-byte name compare. CC: D0.W blocks, D1.B mode, A0.L = sub address of the file's first data byte ($FE0001 + $80 x start block; the exact documented value is unresolved, chosen). CS: not found, or the medium/directory is unformatted, invalid or uncorrectable. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0003",
@@ -6031,18 +6083,32 @@
    "sources": [
     "cdbios_inc",
     "bios_manual",
-    "megadev_sub_bram"
+    "megadev_sub_bram",
+    "buram_tool"
    ],
    "profiles": [
     "us-model1"
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "Plain: size x $40 raw bytes; protected: size x $20 ECC-decoded bytes (any single corrupted byte per block corrected, not written back). Every protected block is decoded before the first byte reaches the caller: an uncorrectable block is CS with nothing written (chosen). D0.W blocks, D1.B mode. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0004",
@@ -6062,18 +6128,32 @@
     "cdbios_inc",
     "bios_manual",
     "megadev_sub_bram",
-    "tech_bulletins"
+    "tech_bulletins",
+    "buram_tool"
    ],
    "profiles": [
     "us-model1"
    ],
    "status": {
     "documentation": "disputed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "The table word is taken as a BLOCK COUNT (disputed; recommended reading: manual sample, megadev, and the table mirrors the directory entry). Flag other than $00/$FF or a count of 0: class 3. D1.L (TB: must be 0) is ignored. Same name: the old file is credited (deleted, then the new one appended) only when the result fits, else CS with nothing changed (buram rule; disputed). Admission keeps the free counter >= 0 (an odd file count needs the next directory block): stricter than buram, which can store -1. Data contiguous after the last file; directory entry ECC-encoded; counters updated incrementally. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0005",
@@ -6092,18 +6172,33 @@
    "sources": [
     "cdbios_inc",
     "bios_manual",
-    "megadev_sub_bram"
+    "megadev_sub_bram",
+    "buram_tool",
+    "tech_bulletins"
    ],
    "profiles": [
     "us-model1"
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "Compaction: later entries move down one slot, their raw data blocks move down by the deleted size; every directory block holding a slot from the deleted one to the old last is rewritten with unused halves zero (chosen; readers ignore slots >= file count). Data blocks beyond the new end are left as they were. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0006",
@@ -6122,18 +6217,32 @@
    "sources": [
     "cdbios_inc",
     "bios_manual",
-    "megadev_sub_bram"
+    "megadev_sub_bram",
+    "buram_tool"
    ],
    "profiles": [
     "us-model1"
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "Writes the footer only (TV1 of the public format: 11 x '_', 00 00 00 00 40, free = blocks - 3 x4, files 0 x4, 'SEGA_CD_ROM' 00 01 00 00 00 'RAM_CARTRIDGE___'); directory and data blocks are left as they are (unresolved whether the original clears them; the counters make them unused). SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0007",
@@ -6152,18 +6261,32 @@
    "sources": [
     "cdbios_inc",
     "bios_manual",
-    "megadev_sub_bram"
+    "megadev_sub_bram",
+    "buram_tool"
    ],
    "profiles": [
     "us-model1"
    ],
    "status": {
     "documentation": "disputed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "D1.L high word = matching entries to skip, low word = buffer capacity in ENTRIES (disputed; manual reading). '*' in the pattern matches any remainder, otherwise all 11 bytes compare. Records of 16 bytes: name[11], byte 11 = 0 (megadev; the mode-byte reading is unresolved), start_block.w, size_blocks.w. CS when more entries match than the capacity (the buffer holds the first `capacity`). SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0008",
@@ -6188,12 +6311,25 @@
     "us-model1"
    ],
    "status": {
-    "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "documentation": "disputed",
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_firmware_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py cases bram, bram_import (tests/sega_cd_native_firmware_test.py: final image byte-compared with an independent Python model of the public format)"
+    },
+    {
+     "kind": "specification",
+     "ref": "tests/sega_cd_bram_codec_test.c: the five public-format test vectors (footer, protected blocks, directory blocks), ECC round trip and single-byte correction"
+    }
+   ],
+   "notes": "Same table as BRMWRITE (block count, disputed). CS D0.W 0: not found (or unusable medium); CS D0.W $FFFF: mode, block count or data differ, or a protected block is uncorrectable (chosen). CC: identical. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported."
   },
   {
    "id": "sel.buram_0x0009",
@@ -6221,7 +6357,8 @@
     "validation": "not_validated"
    },
    "tests": [],
-   "evidence": []
+   "evidence": [],
+   "notes": "No public contract: the native firmware answers the typed firmware fault class 2 (unknown selector), never a guessed behaviour. SEG-154 slice 4 (ADR 0366 section 2.10)."
   },
   {
    "id": "sel.buram_0x000a",
@@ -6249,7 +6386,8 @@
     "validation": "not_validated"
    },
    "tests": [],
-   "evidence": []
+   "evidence": [],
+   "notes": "No public contract: the native firmware answers the typed firmware fault class 2 (unknown selector), never a guessed behaviour. SEG-154 slice 4 (ADR 0366 section 2.10)."
   }
  ],
  "work_areas": [
@@ -7818,7 +7956,7 @@
  ],
  "backup_ram": {
   "internal_layout": "Sub-CPU $FE0000-$FE3FFF, 8 KiB, data on odd bytes only (byte i at $FE0001+2i); mirrored within $FE0000-$FEFFFF per emulator; $FE4000-$FEFFFF reserved. Main CPU has no direct access. Development board write-protect register at sub $800001 (bit0 2M RAM, bit1 backup RAM) - dev only. [hw_manual, bios_manual, gpgx_scd]",
-  "directory_format": "Unit = 64-byte block. Last 64 bytes = format footer: +$00 volume name 11 bytes (BIOS writes '_' x11), +$0B..$0F 00 00 00 00 40, +$10 free-block count written 4x as words (read with >=3-of-4 majority 'repeat code'), +$18 file count 4x words, +$20 'SEGA_CD_ROM'+00 then 00 01 00 00 00, +$30 'RAM_CARTRIDGE___'. Formatted free blocks = size/64 - 3. Directory grows downward from footer: entries at footer-$20, -$40 ... in decoded (ECC) space, each 16 bytes {name[11], mode byte (0 normal/$FF protected), start_block.w, size_blocks.w}; two entries per 64-byte ECC block. File data from block 0 upward; delete compacts data. [gpgx_libretro, buram_tool, bios_manual, megadev_sub_bram]",
+  "directory_format": "Unit = 64-byte block. Last 64 bytes = format footer: +$00 volume name 11 bytes (BIOS writes '_' x11), +$0B..$0F 00 00 00 00 40, +$10 free-block count written 4x as words (read with >=3-of-4 majority 'repeat code'), +$18 file count 4x words, +$20 'SEGA_CD_ROM'+00 then 00 01 00 00 00, +$30 'RAM_CARTRIDGE___'. Formatted free blocks = size/64 - 3. Directory grows downward from footer: entries at footer-$20, -$40 ... in decoded (ECC) space, each 16 bytes {name[11], mode byte (0 normal/$FF protected), start_block.w, size_blocks.w}; two entries per 64-byte ECC block. Block 0 is reserved; file data is contiguous from block 1 upward in directory order; delete compacts directory and data. [gpgx_libretro, buram_tool, bios_manual, megadev_sub_bram]",
   "protected_encoding": "Protect mode ($FF): each 64-byte raw block carries 32 payload bytes: 36-byte buffer = CRC16-CCITT(2) + 32 data + inverted CRC(2), 6-bit-per-byte interleave into 48 bytes, then 8 sub-blocks with 6-bit Reed-Solomon then 8-bit RS (2 parity symbols each) -> 64 bytes; single-error correction. Hence 1 block = $20 bytes protected vs $40 normal. Directory entries are always stored with this encoding (buram). [buram_tool, bios_manual]",
   "external_cart": "RAM cartridge on main bus (Mode 2): ID/size register odd byte $400001 (size bytes = 2^(id+13); GPGX uses id 6 = 512 KiB; Sega official cart 1 Mbit, max 4 Mbit), data window $600000-$6FFFFF (odd bytes), write-enable register odd byte in $700000-$7FFFFF bit0=1 enable. Accessed via main-CPU _mburam with same codes/params as _buram. Same 64-byte footer format at end of cart RAM. Saved file must be < 256 blocks; BRMINIT D0 range up to $100 ($100000 bytes). [gpgx_cd_cart, gpgx_libretro, tech_bulletins, bios_manual]",
   "brminit_returns": "CC: Sega format present, D0.W = size in $1000-byte units (internal 8 KiB -> 2); CS: D1.W 0 no RAM / 1 unformatted / 2 other format; A1 -> 12-byte display strings (content unresolved). [bios_manual, cdbios_inc, megadev_sub_bram]",
@@ -7832,7 +7970,8 @@
    "gpgx_cd_cart",
    "gpgx_libretro",
    "buram_tool"
-  ]
+  ],
+  "native_service": "SEG-154 slice 4 (ADR 0366 section 2.10): the native _BURAM implements this format in platforms/sega-cd/runtime/scd_native_bram.c (pure codec, five public test vectors in tests/sega_cd_bram_codec_test.c); an image the firmware writes is byte-compared with an independent Python model of the format and an image the model writes is read by the firmware (tests/sega_cd_native_firmware_test.py)."
  },
  "hardware_conventions": [
   "Sub: after BIOS init, interrupt levels 2 (software V-INT from main) and 4 (CDD) are enabled; levels 5 (CDC) and 6 (subcode) toggled by CD-ROM calls; user code must change $FF8032 mask with bit ops only and never raise SR mask above level 4 while calling BIOS (levels >4 are system-exclusive) [bios_manual 2-1]",
@@ -7858,6 +7997,6 @@
   "Exact RAM-cart address decode ranges ($600000-$6FFFFF data vs $600000-$7FFFFF) and ID encoding of official 1 Mbit cart (id 4?) - emulator-only evidence."
  ],
  "blockers": [
-  "Native C firmware (ADR 0366) slices 1-2 implement main/sub reset, boot through the CDD/CDC registers, _SETJMPTBL, _WAITVSYNC, the kernel usercall loop, level 2, the main V-INT path, the level-4 drive and level-5 CDC processes and the CD-ROM/CDC/status subset of _CDBIOS, and (slice CD-DA) the CD-DA play/seek/pause selectors and FDRCHG. CD-DA scan, CDBPAUSE, CDBTOCWRITE, DRVOPEN, subcode, _CDBOOT, _BURAM and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
+  "Native C firmware (ADR 0366) implements main/sub reset, boot through the CDD/CDC registers, _SETJMPTBL, _WAITVSYNC, the kernel usercall loop, level 2, the main V-INT path, the level-4 drive and level-5 CDC processes, the CD-ROM/CDC/status subset of _CDBIOS, the CD-DA play/seek/pause selectors and FDRCHG, and _BURAM selectors 0-8 over the public backup RAM format. CD-DA scan, CDBPAUSE, CDBTOCWRITE, DRVOPEN, subcode, _CDBOOT and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
  ]
 }
