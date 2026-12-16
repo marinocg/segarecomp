@@ -76,9 +76,14 @@ static void scd_markers_of(uint8_t *image, uint32_t base, uint32_t cpu) {
 }
 
 /* The main ROM shape: vectors, identification, ILLEGAL fill, the boot-ROM library and the main entries, all as markers. */
+static void scd_put_2digits(uint8_t *at, uint32_t v) {
+  at[0] = (uint8_t)('0' + (v / 10U) % 10U);
+  at[1] = (uint8_t)('0' + v % 10U);
+}
+
 uint32_t scd_native_rom_build(uint8_t *rom) {
   static const char id[] = "SEGARECOMP MEGA-CD FIRMWARE     (C)SEGARECOMP   NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       "
-                           "NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       FW 00.02-ABI 01 ";
+                           "NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       FW 00.00-ABI 00 ";
   const uint32_t rte = scd_native_entry_of(SCD_NSVC_M_RTE), unexpected = scd_native_entry_of(SCD_NSVC_M_UNEXPECTED);
   uint32_t v, i;
   for (i = 0; i < SCD_NATIVE_ROM_BYTES; i += 2U) {
@@ -103,6 +108,10 @@ uint32_t scd_native_rom_build(uint8_t *rom) {
     scd_put32(rom + 4U * v, target);
   }
   memcpy(rom + 0x100U, id, sizeof id - 1U);
+  /* the serial field ($180): the version the runtime was built with */
+  scd_put_2digits(rom + 0x183U, SCD_NATIVE_VERSION_MAJOR);
+  scd_put_2digits(rom + 0x186U, SCD_NATIVE_VERSION_MINOR);
+  scd_put_2digits(rom + 0x18DU, SCD_NATIVE_ABI_VERSION);
   scd_markers_of(rom, 0U, SCD_MAIN);
   return SCD_NATIVE_ROM_BYTES;
 }
@@ -2304,28 +2313,195 @@ void scd_native_state_visit(ScdNativeFirmware *n, const ScdNativeStateVisitor *v
   v->bytes(v->context, b->media, sizeof b->media);
 }
 
-/* A restored state's values: every phase is one the firmware has, every index it uses to address its own tables is inside them, and every volume is one
- * FDRSET / FDRCHG can set. Guest addresses need no check: they are only ever used through the bus. */
-int scd_native_state_valid(const ScdNativeFirmware *n, uint64_t now) {
-  const ScdNativeCd *cd = &n->cd;
-  const ScdNativeBram *b = &n->bram;
-  uint32_t i;
-  if (n->main_phase > SCD_NMB_DONE || n->sub_phase > SCD_NSB_DONE || n->read_phase > SCD_NRD_DONE) return 0;
-  if ((n->main_index & 1U) != 0U || n->main_index > 0x10000U || n->sp_size > SCD_NATIVE_SP_MAX || n->sub_index > SCD_NATIVE_SP_MAX || n->sp_start > SCD_NATIVE_SP_MAX) return 0;
-  if (n->read_since > now || n->boot_blocks > SCD_WORD_RAM_BYTES / 2048U || n->read_count > SCD_WORD_RAM_BYTES / 2048U || n->read_done > n->read_count) return 0;
-  if (cd->queue_head >= SCD_NATIVE_CD_QUEUE || cd->queue_count > SCD_NATIVE_CD_QUEUE || cd->ring_head >= SCD_NATIVE_CD_RING || cd->ring_count > SCD_NATIVE_CD_RING) return 0;
-  if (cd->toc_phase > 5U || cd->toc_track > SCD_NATIVE_CD_MAX_TRACKS || cd->first_track > SCD_NATIVE_CD_MAX_TRACKS || cd->last_track > SCD_NATIVE_CD_MAX_TRACKS ||
-      cd->toc_read_last > SCD_NATIVE_CD_MAX_TRACKS || cd->autoplay_track > SCD_NATIVE_CD_MAX_TRACKS || cd->msc_track > SCD_NATIVE_CD_MAX_TRACKS)
+/* ---- what a restored state may hold ---- */
+
+static int all_zero(const void *data, size_t n) {
+  const uint8_t *p = (const uint8_t *)data;
+  size_t i;
+  for (i = 0; i < n; ++i)
+    if (p[i] != 0U) return 0;
+  return 1;
+}
+
+static int msf_header_ok(uint32_t h) { /* BCD mm:ss:ff and mode 1 */
+  uint32_t lba = 0U;
+  return (h & 0xFFU) == 1U && cd_time_lba(h & UINT32_C(0xFFFFFF00), &lba);
+}
+
+/* The two bootstraps: the index ranges of each phase, the disc read each phase performs, and the handshake that orders the processors. */
+static int boot_state_ok(const ScdMachine *m) {
+  const ScdNativeFirmware *n = &m->native;
+  const uint32_t mp = n->main_phase, sp = n->sub_phase;
+  uint32_t end;
+  if (mp > SCD_NMB_DONE || sp > SCD_NSB_DONE || n->read_phase > SCD_NRD_DONE) return 0;
+  /* a bootstrap runs with its processor on the reset entry; nothing else can run before it ends */
+  if (mp < SCD_NMB_DONE && (m->cpu[SCD_MAIN].pc & UINT32_C(0x00FFFFFF)) != scd_native_entry_of(SCD_NSVC_M_RESET)) return 0;
+  if (sp > SCD_NSB_START && sp < SCD_NSB_DONE && (m->cpu[SCD_SUB].pc & UINT32_C(0x00FFFFFF)) != scd_native_entry_of(SCD_NSVC_S_RESET)) return 0;
+  switch (mp) {
+  case SCD_NMB_CLEAR: if ((n->main_index & 3U) != 0U || n->main_index >= SCD_NATIVE_WORK_CLEAR_END) return 0; break;
+  case SCD_NMB_SUB_PAGE: if ((n->main_index & 1U) != 0U || n->main_index >= SCD_NATIVE_SUB_PAGE_BYTES) return 0; break;
+  case SCD_NMB_COPY_IP: if ((n->main_index & 3U) != 0U || n->main_index >= 0x8000U) return 0; break;
+  case SCD_NMB_ENTER: case SCD_NMB_DONE: if (n->main_index != 0x8000U) return 0; break;
+  default: if (n->main_index > 0x10000U) return 0; break;
+  }
+  /* the sub runs only after main released it; main passes each half of the result handshake only after the sub made it */
+  if (mp <= SCD_NMB_SUB_RELEASE && sp != SCD_NSB_START) return 0;
+  if (mp <= SCD_NMB_RESULT ? n->main_result != 0U : n->main_result == 0U) return 0;
+  if (mp > SCD_NMB_ACK && n->main_result != SCD_NATIVE_BOOT_OK) return 0;
+  if (mp > SCD_NMB_RESULT && sp < SCD_NSB_ACK) return 0;
+  if (mp > SCD_NMB_ACK && sp < SCD_NSB_ACK_CLEAR) return 0;
+  if (sp > SCD_NSB_ACK && mp < SCD_NMB_ACK) return 0;
+  if (sp > SCD_NSB_ACK_CLEAR && mp < SCD_NMB_WORD_RAM) return 0;
+  /* the SP descriptor: known from the header phase on, and then always one the header check accepts */
+  if (sp <= SCD_NSB_HEADER) {
+    if (n->sp_address != 0U || n->sp_size != 0U || n->boot_blocks != 0U || n->sp_start != 0U || n->sub_index != 0U) return 0;
+  } else {
+    if (n->sp_size < 0x24U || n->sp_size > SCD_NATIVE_SP_MAX || n->sp_address > UINT32_C(0x00FFFFFF)) return 0;
+    end = n->sp_address + n->sp_size;
+    if (end < SCD_NATIVE_IP_AREA_END) end = SCD_NATIVE_IP_AREA_END;
+    if (n->boot_blocks != (end + 2047U) / 2048U || n->boot_blocks * 2048U > SCD_WORD_RAM_BYTES) return 0;
+    if (sp == SCD_NSB_READ_REST ? n->sub_index != 0U : sp == SCD_NSB_COPY_SP ? n->sub_index >= n->sp_size : n->sub_index != n->sp_size) return 0;
+    if (sp <= SCD_NSB_CHECK_SP ? n->sp_start != 0U : n->sp_start < 0x20U || n->sp_start > n->sp_size - 2U || (n->sp_start & 1U) != 0U) return 0;
+  }
+  /* the boot read */
+  if (n->read_since > m->now) return 0;
+  if (sp == SCD_NSB_START) return n->read_phase == SCD_NRD_INIT && n->read_lba == 0U && n->read_count == 0U && n->read_done == 0U && n->read_offset == 0U && n->read_since == 0U;
+  if (sp <= SCD_NSB_HEADER) {
+    if (n->read_lba != 0U || n->read_count != 1U || n->read_offset != 0U) return 0;
+  } else if (n->read_lba != 1U || n->read_count != n->boot_blocks - 1U || n->read_offset != 2048U) {
     return 0;
-  if (cd->rom_held > 2U || cd->msc_mode > SCD_NATIVE_MSC_REPEAT || cd->volume > 0x400U || cd->master_volume > 0x400U || cd->fade_target > 0x400U || cd->fade_rate > 0x200U) return 0;
-  for (i = 0; i <= SCD_NATIVE_CD_MAX_TRACKS; ++i)
-    if (cd->track_data[i] > 1U) return 0;
+  }
+  if (sp == SCD_NSB_READ0 || sp == SCD_NSB_READ_REST) return n->read_phase != SCD_NRD_DONE && n->read_done < n->read_count;
+  return n->read_phase == SCD_NRD_DONE && n->read_done == n->read_count;
+}
+
+static int cd_request_ok(const ScdNativeCdRequest *r) { /* what the dispatcher can have queued (before any TOC was known) */
+  static const ScdNativeCd no_toc;
+  uint32_t v = 0U;
+  switch (r->fn) {
+  case SCD_NATIVE_CD_INTERNAL_TOC: return r->a == 1U && r->b == 0xFFU;
+  case 0x0002U: case 0x0003U: case 0x0004U: case 0x0008U: case 0x0009U: return r->a == 0U && r->b == 0U;
+  case 0x0010U: return (r->a & 0x7FU) != 0U && (r->a & 0x7FU) <= SCD_NATIVE_CD_MAX_TRACKS && r->a <= 0xFFU && (r->b == 0xFFU || (r->b != 0U && r->b <= SCD_NATIVE_CD_MAX_TRACKS));
+  case 0x0011U: case 0x0012U: case 0x0013U: case 0x0014U: case 0x0015U: case 0x0016U: case 0x0019U: return r->b == 0U && cd_music_ok(&no_toc, r->fn, r->a, 0, &v);
+  case 0x0017U: case 0x0018U: return r->b == 0U && cd_range_ok(&no_toc, r->fn, r->a, 0U, &v);
+  case 0x0020U: case 0x0021U: return cd_range_ok(&no_toc, r->fn, r->a, r->b, &v);
+  default: return 0;
+  }
+}
+
+/* The CD layer: the relations between its request, TOC, read, music and fader state that every step keeps. */
+static int cd_state_ok(const ScdNativeCd *cd) {
+  uint32_t i, v = 0U;
+  if (cd->queue_head >= SCD_NATIVE_CD_QUEUE || cd->queue_count > SCD_NATIVE_CD_QUEUE || cd->ring_head >= SCD_NATIVE_CD_RING || cd->ring_count > SCD_NATIVE_CD_HOLD_AT) return 0;
+  for (i = 0; i < cd->queue_count; ++i)
+    if (!cd_request_ok(&cd->queue[(cd->queue_head + i) % SCD_NATIVE_CD_QUEUE])) return 0;
+  if (cd->toc_valid > 1U || cd->rom_active > 1U || cd->rom_any > 1U || cd->reading > 1U || cd->hold_paused > 1U || cd->autoplay > 1U || cd->msc_active > 1U ||
+      cd->msc_armed > 1U || cd->msc_poll > 1U || cd->rs0 > 0x0FU || cd->rs1 > 0x0FU || cd->drive_track > SCD_NATIVE_CD_MAX_TRACKS)
+    return 0;
+  /* the last drive command is one this layer sends; only a report request carries a code */
+  if (cd->sent > 7U || cd->sent == 5U || cd->sent_code > 5U || cd->sent_code == 1U || (cd->sent != 2U && cd->sent_code != 0U)) return 0;
+  if (cd->last_fn != 0U && cd->last_fn != SCD_NATIVE_CD_INTERNAL_TOC && !((cd->last_fn >= 2U && cd->last_fn <= 4U) || cd->last_fn == 8U || cd->last_fn == 9U ||
+      (cd->last_fn >= 0x10U && cd->last_fn <= 0x19U) || cd->last_fn == 0x20U || cd->last_fn == 0x21U))
+    return 0;
+  /* busy is exactly "a TOC is being read or DRVINIT's pause runs"; a TOC being read is never valid */
+  if (cd->toc_phase > 5U || cd->toc_phase == 1U || cd->settle > SCD_NATIVE_CD_DRVINIT_SETTLE) return 0;
+  if ((cd->toc_phase != 0U && cd->toc_valid != 0U) || (cd->settle != 0U && (cd->toc_valid == 0U || cd->last_fn != 0x0010U))) return 0;
+  if (cd->busy != (cd->toc_phase != 0U || cd->settle != 0U ? 1U : 0U)) return 0;
+  if (cd->toc_end > 0xFFU || cd->autoplay_track > 0x7FU || (cd->autoplay != 0U && (cd->autoplay_track == 0U || cd->autoplay_track > SCD_NATIVE_CD_MAX_TRACKS))) return 0;
+  if (cd->first_track > SCD_NATIVE_CD_MAX_TRACKS || cd->toc_track > SCD_NATIVE_CD_MAX_TRACKS || cd->toc_read_last > SCD_NATIVE_CD_MAX_TRACKS || cd->leadout >= SCD_NATIVE_CD_MSF_SECTORS) return 0;
+  if ((cd->toc_phase >= 3U || cd->toc_valid != 0U) && (cd->first_track == 0U || cd->last_track < cd->first_track || cd->last_track > SCD_NATIVE_CD_MAX_TRACKS)) return 0;
+  if (cd->toc_phase >= 4U && (cd->toc_track < cd->first_track || cd->toc_track > cd->last_track)) return 0;
+  for (i = 0; i <= SCD_NATIVE_CD_MAX_TRACKS; ++i) {
+    const int known = cd->toc_valid != 0U ? i >= cd->first_track && i <= cd->toc_read_last : cd->toc_phase >= 4U && i >= cd->first_track && i < cd->toc_track;
+    if (cd->track_data[i] > 1U || cd->track_start[i] >= SCD_NATIVE_CD_MSF_SECTORS || (!known && (cd->track_start[i] != 0U || cd->track_data[i] != 0U))) return 0;
+    if (known && (cd->track_start[i] >= cd->leadout || (i > cd->first_track && cd->track_start[i] <= cd->track_start[i - 1U]))) return 0;
+  }
+  if (cd->toc_valid != 0U && (cd->toc_read_last < cd->first_track || cd->toc_read_last > cd->last_track || cd->toc_track != cd->toc_read_last)) return 0;
+  if (cd->toc_valid == 0U && cd->toc_read_last != 0U) return 0;
+  if (cd->settle != 0U && cd->autoplay != 0U && (cd->autoplay_track < cd->first_track || cd->autoplay_track > cd->toc_read_last)) return 0;
+  /* the data read: a hold belongs to a running read, the ring holds complete Mode 1 blocks of the CDC buffer, a bounded read has not passed its end */
+  if (cd->rom_held > 2U || (cd->rom_held != 0U && cd->rom_active == 0U)) return 0;
+  if (cd->rom_next > SCD_NATIVE_CD_MSF_SECTORS || (cd->rom_end != SCD_NATIVE_CD_OPEN_END && cd->rom_end > SCD_NATIVE_CD_MSF_SECTORS)) return 0;
+  if (cd->rom_active != 0U && cd->rom_any == 0U && cd->rom_end != SCD_NATIVE_CD_OPEN_END && cd->rom_next >= cd->rom_end) return 0;
   for (i = 0; i < SCD_NATIVE_CD_RING; ++i)
     if (cd->ring_pt[i] > 0xFFFFU) return 0;
-  if (b->initialized > 1U || b->busy > SCD_BRM_VERIFY + 1U || b->phase > SCD_NBR_RETURN || b->index > 0xFFFFU || b->size > 0xFFFFU || b->start > SCD_NATIVE_BRAM_BLOCKS ||
-      b->found_start > SCD_NATIVE_BRAM_BLOCKS || b->found_size > SCD_NATIVE_BRAM_BLOCKS)
-    return 0;
-  for (i = 0; i < SCD_NATIVE_BRAM_BLOCKS; ++i)
+  for (i = 0; i < cd->ring_count; ++i)
+    if (!msf_header_ok(cd->ring_header[(cd->ring_head + i) % SCD_NATIVE_CD_RING])) return 0;
+  if (cd->reading != 0U && !msf_header_ok(cd->cur_header)) return 0;
+  if (cd->cdc_mode > 0x0CU || (cd->cdc_mode & 3U) != 0U) return 0;
+  /* music needs a TOC; a one-track mode is a position on one of its audio tracks */
+  if (cd->msc_mode > SCD_NATIVE_MSC_REPEAT || cd->msc_track > SCD_NATIVE_CD_MAX_TRACKS || (cd->msc_active != 0U && cd->toc_valid == 0U)) return 0;
+  if (cd->msc_mode != SCD_NATIVE_MSC_CONTINUOUS && (cd->msc_active == 0U || !cd_music_ok(cd, 0x0012U, cd->msc_track, 1, &v))) return 0;
+  return cd->volume <= 0x400U && cd->master_volume <= 0x400U && cd->fade_target <= 0x400U && cd->fade_rate <= 0x200U;
+}
+
+/* The _BURAM call: the phases each selector has, and what the call's image must be by then. */
+static int bram_state_ok(const ScdMachine *m) {
+  const ScdNativeBram *b = &m->native.bram;
+  static const uint16_t phases[9] = { /* bit SCD_NBR_x */
+      0x107U, 0x107U, 0x107U,                                        /* INIT, STAT, SERCH: ARGS LOAD WORK RETURN */
+      0x147U, 0x19FU, 0x187U, 0x187U, 0x147U, 0x127U};               /* READ +COPY_OUT; WRITE +COPY_IN COMMIT FLUSH; DEL, FORMAT +FLUSH; DIR +COPY_OUT; VERIFY +COMPARE */
+  ScdNativeBram copy;
+  ScdBramImage img;
+  ScdBramEntry e;
+  uint32_t fn, i, k = 0U, fr = 0U, fi = 0U, loaded = 0U, dirty = 0U;
+  if (b->initialized > 1U || b->busy > SCD_BRM_VERIFY + 1U || b->phase > SCD_NBR_RETURN || b->carry > 1U || b->out_mask > 15U || b->name[SCD_BRAM_NAME] != 0U) return 0;
+  for (i = 0; i < SCD_NATIVE_BRAM_BLOCKS; ++i) {
     if (b->loaded[i] > 1U || b->dirty[i] > 1U) return 0;
-  return 1;
+    loaded += b->loaded[i];
+    dirty += b->dirty[i];
+  }
+  if (b->busy == 0U) return 1; /* no call: what the last one left is never read again */
+  fn = b->busy - 1U;
+  if ((phases[fn] & (1U << b->phase)) == 0U || (fn != SCD_BRM_INIT && b->initialized == 0U)) return 0;
+  if (loaded != 0U && m->backup_ram_present == 0U) return 0;
+  if (b->phase <= SCD_NBR_WORK && (dirty != 0U || b->index != 0U || b->carry != 0U || b->out_mask != 0U)) return 0;
+  if (b->phase == SCD_NBR_ARGS && loaded != 0U) return 0;
+  if (dirty != 0U && b->phase != SCD_NBR_COPY_IN && b->phase != SCD_NBR_COMMIT && b->phase != SCD_NBR_FLUSH) return 0;
+  if (b->dirty[0] != 0U) return 0; /* the reserved block is never written */
+  if (b->phase != SCD_NBR_ARGS && (fn == SCD_BRM_WRITE || fn == SCD_BRM_VERIFY) && ((b->mode != SCD_BRAM_MODE_PLAIN && b->mode != SCD_BRAM_MODE_PROTECTED) || b->size == 0U || b->size > 0xFFFFU)) return 0;
+  if (b->phase <= SCD_NBR_LOAD) { /* blocks are loaded in order, and only those the selector reads */
+    const uint32_t first = fn == SCD_BRM_INIT || fn == SCD_BRM_STAT ? SCD_NATIVE_BRAM_BLOCKS - 1U : fn == SCD_BRM_FORMAT ? SCD_NATIVE_BRAM_BLOCKS : 0U;
+    for (i = 0; i < SCD_NATIVE_BRAM_BLOCKS; ++i)
+      if ((b->loaded[i] != 0U) != (i >= first && i < first + loaded)) return 0;
+    return 1;
+  }
+  if (loaded != (fn == SCD_BRM_FORMAT ? 0U : fn == SCD_BRM_INIT || fn == SCD_BRM_STAT ? 1U : SCD_NATIVE_BRAM_BLOCKS)) return 0;
+  if ((fn == SCD_BRM_INIT || fn == SCD_BRM_STAT) && b->loaded[SCD_NATIVE_BRAM_BLOCKS - 1U] == 0U) return 0;
+  if (b->phase == SCD_NBR_WORK || b->phase == SCD_NBR_RETURN) return 1;
+  if (b->carry != 0U) return 0; /* a call that has already failed only returns */
+  if (fn == SCD_BRM_FORMAT) return dirty == 1U && b->dirty[SCD_NATIVE_BRAM_BLOCKS - 1U] != 0U; /* FLUSH: the footer */
+  copy = *b;
+  img = bram_image(&copy);
+  switch (b->phase) {
+  case SCD_NBR_COPY_IN:
+  case SCD_NBR_COMMIT: /* the file was admitted: it goes right after the last one and fits */
+    if (b->phase == SCD_NBR_COPY_IN ? b->index >= b->size : b->index != b->size) return 0;
+    if (b->start != scd_bram_append_start(&img) || scd_bram_admit(&img, b->name, b->size, &(int32_t){0}) != SCD_BRAM_OK) return 0;
+    return scd_bram_find(&img, b->name, &k, &e) == SCD_BRAM_NOT_FOUND; /* an old file of the name is already deleted */
+  case SCD_NBR_FLUSH: /* the finished image, with at least one block still to write back */
+    if (dirty == 0U || scd_bram_reconcile(&img) != SCD_BRAM_OK) return 0;
+    return (scd_bram_find(&img, b->name, &k, &e) == SCD_BRAM_OK) == (fn == SCD_BRM_WRITE);
+  case SCD_NBR_COMPARE:
+    if (scd_bram_find(&img, b->name, &k, &e) != SCD_BRAM_OK) return 0;
+    return e.mode == b->mode && e.size == b->size && e.start == b->found_start && b->index < b->size;
+  default: /* COPY_OUT */
+    if (fn == SCD_BRM_DIR) return scd_bram_check(&img) == SCD_BRAM_OK && scd_bram_counters(&img, &fr, &fi) == SCD_BRAM_OK && (b->index < fi || b->index == 0U);
+    if (scd_bram_find(&img, b->name, &k, &e) != SCD_BRAM_OK) return 0;
+    for (i = 0; i < e.size; ++i) {
+      uint8_t payload[SCD_BRAM_BLOCK];
+      if (scd_bram_payload(&img, e.start + i, e.mode, payload) < 0) return 0;
+    }
+    return e.mode == b->mode && e.start == b->found_start && e.size == b->found_size && b->index < e.size;
+  }
+}
+
+/* A restored machine: judged by what the firmware's own steps can produce, per phase, per selector and across the parts (ADR 0366 2.12). Guest addresses are
+ * only ever used through the bus and carry no condition. `m` is the staged machine: its processors are already decoded. */
+int scd_native_state_valid(const ScdMachine *m) {
+  const ScdNativeFirmware *n = &m->native;
+  if (!boot_state_ok(m)) return 0;
+  /* the CD layer and the backup RAM service start with the sub program */
+  if (n->sub_phase != SCD_NSB_DONE) return all_zero(&n->cd, sizeof n->cd) && all_zero(&n->bram, sizeof n->bram);
+  return cd_state_ok(&n->cd) && bram_state_ok(m);
 }

@@ -919,7 +919,7 @@ static int get_native(SvcReader *r, ScdMachine *s) {
   REQ(svc_r_u32(r) == NATIVE_SECTION_SCHEMA);
   scd_native_state_visit(&s->native, &v);
   REQ(svc_r_done(r));
-  return scd_native_state_valid(&s->native, s->now);
+  return scd_native_state_valid(s);
 }
 
 ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnapshotThumbnail *thumbnail, ScdSnapshotBuffer *out) {

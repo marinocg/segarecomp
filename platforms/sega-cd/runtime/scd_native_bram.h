@@ -70,6 +70,10 @@ typedef struct ScdBramImage {
 int scd_bram_counters(const ScdBramImage *img, uint32_t *free_blocks, uint32_t *files);
 /* The whole directory checked: counters valid, every directory block decodable, every entry inside the data area. */
 int scd_bram_check(const ScdBramImage *img);
+/* The condition of every mutation (admit, delete, append): the checked directory has no two files of one name, and the footer's free counter is exactly what
+ * the directory and the data leave (blocks - 2 - (files / 2 + 1) - the files' sizes). A medium that fails it can still be read; nothing is written to it,
+ * because any new counter would be derived from a wrong one. */
+int scd_bram_reconcile(const ScdBramImage *img);
 int scd_bram_entry(const ScdBramImage *img, uint32_t k, ScdBramEntry *e);
 /* The first entry named `name` (11 bytes, compared byte-exact): its index and entry. */
 int scd_bram_find(const ScdBramImage *img, const uint8_t name[SCD_BRAM_NAME], uint32_t *k, ScdBramEntry *e);

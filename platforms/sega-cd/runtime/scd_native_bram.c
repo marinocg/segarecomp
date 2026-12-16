@@ -279,6 +279,21 @@ int scd_bram_check(const ScdBramImage *img) {
   return SCD_BRAM_OK;
 }
 
+int scd_bram_reconcile(const ScdBramImage *img) {
+  uint32_t fr = 0U, fi = 0U, k, j, used = 0U;
+  ScdBramEntry e, other;
+  if (scd_bram_check(img) != SCD_BRAM_OK || scd_bram_counters(img, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  for (k = 0; k < fi; ++k) {
+    if (scd_bram_entry_raw(img, fi, k, &e) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+    used += e.size;
+    for (j = 0; j < k; ++j)
+      if (scd_bram_entry_raw(img, fi, j, &other) != SCD_BRAM_OK || memcmp(e.name, other.name, SCD_BRAM_NAME) == 0) return SCD_BRAM_CORRUPT;
+  }
+  /* 2 = the reserved block 0 and the footer; files / 2 + 1 = the directory blocks, the one the next file needs included */
+  if ((uint64_t)fr + used + 2U + fi / 2U + 1U != img->blocks) return SCD_BRAM_CORRUPT;
+  return SCD_BRAM_OK;
+}
+
 int scd_bram_find(const ScdBramImage *img, const uint8_t name[SCD_BRAM_NAME], uint32_t *k, ScdBramEntry *e) {
   uint32_t fr = 0U, fi = 0U, i;
   if (scd_bram_check(img) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
@@ -325,7 +340,7 @@ static void scd_bram_dir_rewrite(ScdBramImage *img, uint32_t block, const ScdBra
 
 static int scd_bram_load_dir(const ScdBramImage *img, ScdBramEntry *entries, uint32_t *free_blocks, uint32_t *files) {
   uint32_t k;
-  if (scd_bram_check(img) != SCD_BRAM_OK || scd_bram_counters(img, free_blocks, files) != SCD_BRAM_OK || *files > SCD_BRAM_MAX_FILES)
+  if (scd_bram_reconcile(img) != SCD_BRAM_OK || scd_bram_counters(img, free_blocks, files) != SCD_BRAM_OK || *files > SCD_BRAM_MAX_FILES)
     return SCD_BRAM_CORRUPT;
   for (k = 0; k < *files; ++k)
     if (scd_bram_entry_raw(img, *files, k, &entries[k]) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
@@ -363,7 +378,7 @@ int scd_bram_admit(const ScdBramImage *img, const uint8_t name[SCD_BRAM_NAME], u
   uint32_t fr = 0U, fi = 0U, k = 0U, end;
   int found;
   *replace = -1;
-  if (scd_bram_check(img) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  if (scd_bram_reconcile(img) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
   (void)scd_bram_counters(img, &fr, &fi);
   found = scd_bram_find(img, name, &k, &e);
   if (found == SCD_BRAM_CORRUPT) return SCD_BRAM_CORRUPT;
