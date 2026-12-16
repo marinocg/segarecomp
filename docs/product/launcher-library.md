@@ -34,8 +34,8 @@ A fresh profile (no settings, library or viewer-settings file) is welcomed with 
   writes go through a temporary file and a rename. **Extracted copies are kept** by every cleanup. The same ROM zipped or not is one game. Works for drag and drop, the chooser,
   *Find game file* and the headless `--import` / `--build`. A sidecar `.mapper.json` inside a zip is not read (declare the Master System mapper on the game's page).
 * **Sega CD** - goes through the same **Add game** review: choose or drop the disc's **.cue**; the review shows the disc's verdict (tracks found, missing track files by
-  name, or a typed unsupported-layout reason) and asks for your own BIOS image when no verified one is remembered (remembered BIOS references are measured again at every use; see
-  [sega-cd-play.md](sega-cd-play.md#remembered-bios-local-profiles)). The BIOS and disc are referenced by path (never copied or bundled); only paths, sizes and SHA-256 values are stored.
+  name, or a typed unsupported-layout reason) and what the game runs with: your own BIOS image (remembered BIOS references are measured again at every use; see [sega-cd-play.md](sega-cd-play.md#remembered-bios-local-profiles)) or,
+  for a US disc, the experimental Segarecomp firmware, which needs no BIOS ([how](sega-cd-play.md#playing-without-a-bios-experimental)). The BIOS and disc are referenced by path (never copied or bundled); only paths, sizes and SHA-256 values are stored.
   After that a Sega CD game is an ordinary library game with the same cards, states, actions, page, queue and storage actions; only the BIOS / disc rows, *Import / Replace / Verify program*
   (Game > Advanced), *Locate BIOS...* / *Locate disc...* and an *Input recording* section differ. See [sega-cd-play.md](sega-cd-play.md).
 * **Game page** - a header (cover with a pencil to change it, the editable display name, favorite, platform, ONE state pill, one sentence of what happens next and ONE primary action:
@@ -150,7 +150,7 @@ Never touched: original ROMs, ROM copies extracted from ZIP archives (`library/r
 game's Storage rail list them apart ("Saves & recordings"), outside every total that a cleanup can reclaim, and no cleanup action can contain them: the plans
 are built from the generated build folders only, and the deletion backend refuses any other path under a game's folder, even in a forged plan. Rebuilding,
 replacing the program, *Keep metadata only*, *Clean failed / abandoned builds*, the automatic keep-newest-N / soft-limit policies and *Remove from library* never delete or reset a save; a
-removed game's save is found again when the same BIOS and disc are added again. The removal sheet says what is removed and what is kept. Cleanup is
+removed game's save is found again when the same disc is added again with the same BIOS or firmware choice. The removal sheet says what is removed and what is kept. Cleanup is
 refused while a build or game runs (one busy guard). Settings > General > Preparation offers an **automatic policy** after a successful build: never,
 remove intermediates, keep the newest N playable games (older ones are reduced to metadata only; favorites, running games and the game being built
 are excluded) or a soft limit that only reminds you. The default is *never*.
@@ -346,7 +346,7 @@ second, separately built version of the same library game. The game stays one li
   published build (Vanilla's or the patch's).
 * **Remove patch** removes the package and its record and selects Vanilla. The original ROM, the Vanilla build, widescreen preferences, recordings and saves are untouched; the
   patched build is deleted only when the sheet's checkbox asks for it (the same validated storage executor, restricted to that one build folder).
-* The library file becomes schema 3 once a game has an installed patch, and schema 4 once a Sega CD game has one (an earlier release opens it read-only instead of damaging it).
+* The library file becomes schema 3 once a game has an installed patch, schema 4 once a Sega CD game has one, and schema 5 once a Sega CD game uses the Segarecomp firmware (an earlier release opens it read-only instead of damaging it).
 * A **Sega CD** game uses the same flow with the disc's canonical identity and the BIOS requirement in place of the ROM digest: [Sega CD mods in the launcher](sega-cd-mods.md#in-the-launcher), [ADR 0359](../decisions/0359-sega-cd-mods-in-the-launcher.md).
 * A patch's presentation defaults (for example Level 3 + Raw Extension) apply automatically while its Patched variant runs and only then; installing, selecting or removing a patch never writes a preference file.
 * Installing a BPS-only patch does not make the picture "authored widescreen": the Widescreen mode / width / side style settings apply to both variants unchanged.

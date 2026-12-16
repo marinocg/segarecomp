@@ -73,7 +73,7 @@ struct LocalImage {
   std::string platform;                  // genesis | master-system | game-gear | sega-cd
   std::string identity_kind;             // cartridge-image-sha256 | disc-image-identity
   std::string digest;                    // 64 lowercase hex: the cartridge image SHA-256, or the disc identity (ADR 0287)
-  bool has_bios = false;                 // sega-cd: a BIOS is available
+  bool has_bios = false;                 // sega-cd: the game uses the user's BIOS; without one (the native firmware) no mod can be built, whatever the entry's bios_requirement
 };
 [[nodiscard]] LocalImage local_image(const LibraryEntry &entry);   // Sega CD: the measured canonical disc identity (empty until it is measured: it then matches nothing, scd_identity_pending)
 

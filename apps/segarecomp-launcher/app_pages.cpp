@@ -43,7 +43,7 @@ void App::draw_review(float w) {
   if (std::any_of(review_.begin(), review_.end(), [&](const ReviewItem &i) { return review_offer(i) != nullptr; }))
     paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), rgba(190, 160, 255), w, "A game with an official mod is set up with it: you approve the mod first. Untick it to add the original only; the mod stays in the game's Mods tab.");
   if (std::any_of(review_.begin(), review_.end(), [](const ReviewItem &i) { return i.sega_cd; }))
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::warn, w, "Sega CD support is experimental: a successful preparation does not mean the whole game is playable. Your BIOS and disc are only referenced by path, never copied, uploaded or shipped.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::warn, w, "Sega CD support is experimental: a successful preparation does not mean the whole game is playable. Your disc (and your BIOS, if you use one) is only referenced by path, never copied, uploaded or shipped.");
   ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
   const float bh = ctx_.u(36.0F);
   const std::string prepare_label = preparable > 0 ? "Add & prepare (" + std::to_string(preparable) + ")" : std::string("Add & prepare");
@@ -64,8 +64,9 @@ void App::draw_review(float w) {
     const char *verdict = bad ? "Cannot be added" : (choice ? "Needs a choice" : (dup ? "Already in library" : "Valid"));
     const float text_w = w - text_x - ctx_.u(14.0F) - (item.entry_id.empty() ? 0.0F : btn_w + ctx_.u(8.0F));
     const auto lines = wrap(ctx_.regular, ctx_.u(11.5F), text_w, item.message + " " + item.next_action + (item.verdict == ReviewItem::Verdict::valid && !item.prepare_blocked.empty() ? " " + item.prepare_blocked : std::string()));
-    // SEG-150-T005: the BIOS step of a Sega CD disc whose tracks are complete: a note, the remembered BIOS (each with its measured state) and one chooser.
-    const bool bios_step = item.sega_cd && item.scd.disc.verdict == scd::DiscInspection::Verdict::ready && !dup;
+    // SEG-150-T005: the BIOS step of a Sega CD disc whose tracks are complete: a note, the remembered BIOS (each with its measured state), the native firmware (SEG-154-T010) and one chooser.
+    // It stays when the current choice is already in the library: the same disc with the other choice is another game.
+    const bool bios_step = item.sega_cd && item.scd.disc.verdict == scd::DiscInspection::Verdict::ready;
     const float ow = text_w, row_h = ctx_.u(30.0F);
     std::vector<std::string> note_lines;
     std::size_t shown = 0;
@@ -73,7 +74,7 @@ void App::draw_review(float w) {
       note_lines = wrap(ctx_.regular, ctx_.u(11.5F), ow, item.scd.note);
       shown = std::min<std::size_t>(item.scd.options.size(), 4U);
     }
-    const float bios_h = bios_step ? ctx_.u(10.0F) + static_cast<float>(note_lines.size()) * ctx_.u(15.0F) + static_cast<float>(shown) * row_h + ctx_.u(40.0F) : 0.0F;
+    const float bios_h = bios_step ? ctx_.u(10.0F) + static_cast<float>(note_lines.size()) * ctx_.u(15.0F) + static_cast<float>(shown + 1U) * row_h + ctx_.u(40.0F) : 0.0F;
     // the official mod for this exact image (or that one is being looked for): offered from the first moment, set up with the game unless unticked
     const remote::Entry *offer = review_offer(item);
     const bool looking = offer == nullptr && catalog_job_.valid() && catalog_review_attempted_ && item.verdict == ReviewItem::Verdict::valid && !item.sega_cd && item.rom.platform_id == "genesis";
@@ -87,7 +88,7 @@ void App::draw_review(float w) {
     } else {
       tone_mark(ctx_, dl, ImVec2(a.x + ctx_.u(22.0F), a.y + ctx_.u(19.0F)), ctx_.u(16.0F), color);
     }
-    const char *verdict_text = item.sega_cd && choice ? "Needs your BIOS" : verdict;
+    const char *verdict_text = item.sega_cd && choice ? (item.scd.disc.native_offered() ? "Needs a BIOS choice" : "Needs your BIOS") : verdict;
     const float verdict_w = text_width(ctx_.bold, ctx_.u(11.5F), verdict_text);
     draw_text(dl, ctx_.bold, ctx_.u(13.0F), col::text, ImVec2(a.x + text_x, a.y + ctx_.u(8.0F)), ellipsize(ctx_.bold, ctx_.u(13.0F), text_w - verdict_w - ctx_.u(14.0F), item.title).c_str());
     draw_text(dl, ctx_.bold, ctx_.u(11.5F), color, ImVec2(a.x + text_x + text_w - verdict_w, a.y + ctx_.u(9.0F)), verdict_text);
@@ -124,7 +125,7 @@ void App::draw_review(float w) {
       for (const auto &l : note_lines) { draw_text(dl, ctx_.regular, ctx_.u(11.5F), item.scd.note_error ? col::err : (item.scd.chosen ? col::ok : col::warn), ImVec2(a.x + text_x, ly), l.c_str()); ly += ctx_.u(15.0F); }
       for (std::size_t k = 0; k < shown; ++k) {
         const ScdReviewBios &o = item.scd.options[k];
-        const bool in_use = item.scd.chosen && item.scd.bios_sha256 == o.profile.sha256;
+        const bool in_use = item.scd.chosen && !item.scd.native && item.scd.bios_sha256 == o.profile.sha256;
         const bool usable = o.state == scd::BiosCheckState::ok;
         std::string line = (o.profile.region.empty() ? std::string("BIOS (region not stated)") : o.profile.region + " BIOS") + " - " + u8s(from_u8(o.profile.path).filename()) + ": ";
         line += usable ? "verified just now" + std::string(o.region_conflict ? ", region differs from the disc" : "") : (o.state == scd::BiosCheckState::missing ? "not at its remembered location" : o.state == scd::BiosCheckState::changed ? "the file changed since it was verified" : "cannot be read");
@@ -138,8 +139,18 @@ void App::draw_review(float w) {
         ImGui::PopID();
         ly += row_h;
       }
+      {   // SEG-154-T010 (ADR 0366): the native firmware, with the same row and buttons as a remembered BIOS
+        const bool offered = item.scd.disc.native_offered();
+        const std::string line = offered ? "Segarecomp firmware (no BIOS needed, experimental)" : "Segarecomp firmware: " + item.scd.disc.native_detail;
+        const float bx = a.x + text_x + ow - btn_w;
+        draw_text(dl, ctx_.regular, ctx_.u(11.5F), offered ? col::text : col::text2, ImVec2(a.x + text_x, ly + ctx_.u(7.0F)), ellipsize(ctx_.regular, ctx_.u(11.5F), ow - btn_w - ctx_.u(10.0F), line).c_str());
+        ImGui::SetCursorScreenPos(ImVec2(bx, ly + ctx_.u(1.0F)));
+        if (item.scd.native) draw_text(dl, ctx_.bold, ctx_.u(11.5F), col::ok, ImVec2(bx + ctx_.u(14.0F), ly + ctx_.u(7.0F)), "In use");
+        else if (offered && button(ctx_, "use_native", "Use", ImVec2(btn_w, ctx_.u(26.0F)), Style::secondary)) scd_review_use_native(i);
+        ly += row_h;
+      }
       ImGui::SetCursorScreenPos(ImVec2(a.x + text_x, ly + ctx_.u(2.0F)));
-      const char *choose_label = item.scd.chosen || !item.scd.options.empty() ? "Choose another BIOS..." : "Choose BIOS...";
+      const char *choose_label = (item.scd.chosen && !item.scd.native) || !item.scd.options.empty() ? "Choose another BIOS..." : "Choose BIOS...";
       if (button(ctx_, "choose_bios", choose_label, ImVec2(std::max(ctx_.u(190.0F), text_width(ctx_.bold, ctx_.u(13.0F), choose_label) + ctx_.u(56.0F)), ctx_.u(30.0F)), item.scd.chosen ? Style::secondary : Style::primary, true, ctx_.icon("folder")))
         scd_browse("scd_review_bios", ":" + item.path);
     }
@@ -170,7 +181,7 @@ void App::draw_import_body(float w, float h) {
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ctx_.u(34.0F)));
     ImGui::Dummy(ImVec2(w, 1));
   }
-  if (review_.empty()) paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, w, "Files are added by reference: Segarecomp never modifies or uploads your originals. A ZIP archive is read without modification and its game is copied into your local library. The same game is recognised by its content, so adding it twice never creates a copy. A Sega CD disc is added from its .cue (the track files stay beside it) together with your own BIOS image: both stay where they are.");
+  if (review_.empty()) paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, w, "Files are added by reference: Segarecomp never modifies or uploads your originals. A ZIP archive is read without modification and its game is copied into your local library. The same game is recognised by its content, so adding it twice never creates a copy. A Sega CD disc is added from its .cue (the track files stay beside it). It runs with your own BIOS image or, for US discs, with the experimental Segarecomp firmware and no BIOS; your files stay where they are.");
 }
 
 // ---------------------------------------------------------------- storage

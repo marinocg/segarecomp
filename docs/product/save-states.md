@@ -21,7 +21,7 @@ choice. **A state is never loaded when a game starts.**
 * **Master System** (generated-native programs started from the launcher): five numbered states plus a quick slot and rewind, with the same menu, keys and defaults. **Cartridge RAM is part of every state but
   is not saved between sessions**: the supported board declarations (the Sega mapper and the plain 32 KiB ROM) cannot tell a battery-backed cartridge from one that simply maps RAM, and a false save is worse than
   none. A state is bound to the cartridge image **and the mapper you declared**: a state of one mapping never loads under another.
-* **Sega CD** (a game started from the launcher with a normal play session): five numbered states plus a quick slot and rewind. A state is bound to the exact **disc**, the exact **BIOS image** and the
+* **Sega CD** (a game started from the launcher with a normal play session): five numbered states plus a quick slot and rewind. A state is bound to the exact **disc**, the exact **BIOS image** (or the exact Segarecomp firmware, for a game without a BIOS) and the
   generated program's executable-image set; the game's internal backup RAM is part of the state **in memory only** and its file lifecycle ([ADR 0252](../decisions/0252-seg-108-m12-persistent-sega-cd-backup-ram.md)) is unchanged
   (see "Sega CD" below).
 * Cartridge memory is supported for the cartridges Segarecomp already emulates: header-declared byte-wide SRAM and the Sega-board X24C01 serial EEPROM (Genesis). No new chip is guessed from a title.
@@ -69,6 +69,8 @@ choice. **A state is never loaded when a game starts.**
   in progress), the CD drive (command and status, position, latency), the RF5C164 PCM chip, CD-DA playback and the audio mixer's clocks and queue, the graphics ASIC, the in-memory backup RAM, the live pad, executable-image selection and
   bindings, the main-side VDP / I-O and, when the program has them, the Z80, YM2612, PSG and mixer. The disc and the BIOS are **not** copied: the open, verified ones stay attached and the state records which they are.
 * **Where it lives:** `<library>/sega-cd/<game id>/states/{quick,slot-1,...,slot-5}.sgstate`, next to the game's backup RAM and recordings, which Segarecomp never deletes.
+* **Another firmware:** a state belongs to the exact BIOS image or the exact Segarecomp firmware version it was made with. It does not load in the other version of the same disc, nor after a rebuild that updates the Segarecomp firmware, and it is never
+  copied between them. In-game saves do move: see [Moving saves between the BIOS and the native version](sega-cd-play.md#moving-saves-between-the-bios-and-the-native-version).
 * **With a mod** (experimental, a program built with a Sega CD runtime mod, [guide](sega-cd-mods.md)): the state also holds the mod's own data and is bound to that mod and to the exact patched disc and BIOS. It loads only into a program with the same mod; an unmodded program and a modded one refuse each other's states. A mod that changes the game but cannot save its data offers no states. Rewind uses the same data. The launcher does not install these mods.
 * **A state belongs to one disc, one BIOS and one executable-image set.** A state of another disc or BIOS, of a program built from a different set of images, or a damaged or crafted file is refused with the reason, without touching the
   running game. Rebuilding the same game with compatible code keeps its states.
