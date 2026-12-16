@@ -13,6 +13,7 @@
 
 #include "emit_shared.hpp"
 #include "scd_native_abi.h"
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
 
 namespace segarecomp::machine::sega_cd {
 namespace {
@@ -212,11 +213,7 @@ BiosAdmission admit_bios(std::span<const std::uint8_t> bytes) {
   return out;
 }
 
-std::string native_firmware_identity() {
-  const std::string text = std::string("segarecomp.sega_cd.native_firmware\nabi ") + std::to_string(SCD_NATIVE_ABI_VERSION) + "\nimplementation " +
-                           SCD_NATIVE_IMPLEMENTATION_VERSION + "\nprofile " + SCD_NATIVE_COMPATIBILITY_PROFILE + "\n";
-  return sha256_hex(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(text.data()), text.size()));
-}
+std::string native_firmware_identity() { return current_native_firmware(SCD_NATIVE_COMPATIBILITY_PROFILE).identity; }
 
 BiosImage native_firmware_image() {
   BiosImage image;

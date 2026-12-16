@@ -75,6 +75,8 @@ Cases:
               call is the typed stop backup_ram_unsupported.
   bram_import the medium is written by the test's Python format model (a plain and a protected file): BRMINIT, BRMSTAT, BRMDIR, BRMREAD of
               both, BRMSERCH - the native firmware reads an image it did not write.
+  bram_mutate _BURAM on a medium the test supplies (the Python model's files, correct or with contradictory counters): search and read, then a new write,
+              an overwrite and a delete, and the read again.
   bram_selector _BURAM selector 9 (no public contract): the typed fault class 2.
   bram_noinit BRMSTAT before BRMINIT: the typed invalid request (class 3, detail $0200).
   boot_copy   (file-first, ADR 0367) the disc has an ISO9660 volume (one data-only file); the IP copies a routine of its own to work RAM $FF9000 and
@@ -105,7 +107,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
-         "bad_open", "bad_led", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "boot_copy")
+         "bad_open", "bad_led", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -799,7 +801,10 @@ BRAM_SEQUENCE = [  # (selector, a0 label/address, a1, d1) - the bram case, in or
 ]
 BRAM_IMPORT_SEQUENCE = [(0, None, None, None), (1, None, None, None), (7, "n_all", BRAM_DIRBUF[0], 8), (3, "n_ipln", BRAM_RBUF[0], None),
                         (3, "n_iprt", BRAM_RBUF[1], None), (2, "n_iprt", None, None)]
-BRAM_STRINGS = {"t_plain": bram_table("SAVE_PLAIN_", 0x00, 2), "t_prot": bram_table("SAVE_PROT__", 0xFF, 3), "t_third": bram_table("SAVE_THIRD_", 0x00, 1),
+# bram_mutate, on a medium the test supplies: search, read and verify a file, then a new write, an overwrite and a delete
+BRAM_MUTATE_SEQUENCE = [(0, None, None, None), (1, None, None, None), (2, "n_ipln", None, None), (3, "n_ipln", BRAM_RBUF[0], None),
+                        (4, "t_third", "d_C", 0), (4, "t_ipln", "d_A", 0), (5, "n_ipln", None, None), (3, "n_ipln", BRAM_RBUF[1], None)]
+BRAM_STRINGS = {"t_ipln": bram_table(BRAM_IMPORT[0][0], 0x00, 2), "t_plain": bram_table("SAVE_PLAIN_", 0x00, 2), "t_prot": bram_table("SAVE_PROT__", 0xFF, 3), "t_third": bram_table("SAVE_THIRD_", 0x00, 1),
                 "t_third2": bram_table("SAVE_THIRD_", 0x00, 2), "t_missing": bram_table("MISSING____", 0x00, 1),
                 "n_plain": b"SAVE_PLAIN_\0", "n_prot": b"SAVE_PROT__\0", "n_third": b"SAVE_THIRD_\0", "n_missing": b"MISSING____\0",
                 "n_pattern": b"SAVE_*\0\0\0\0\0\0", "n_all": b"*\0\0\0\0\0\0\0\0\0\0\0",
@@ -890,6 +895,8 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         bram_main(code, BRAM_SEQUENCE)
     if case == "bram_import":
         bram_main(code, BRAM_IMPORT_SEQUENCE)
+    if case == "bram_mutate":
+        bram_main(code, BRAM_MUTATE_SEQUENCE)
     if case == "bram_selector":
         code.move("w", F.imm(9), F.d(0))
         code.jsr(F.absl(BURAM))
@@ -1041,10 +1048,10 @@ def build(case, out, variant="cooked"):
         expect["fault"] = {"cpu": "sub", "class": 2, "entry": BURAM, "selector": 9, "detail": 0}
     if case == "bram_noinit":
         expect["fault"] = {"cpu": "sub", "class": 3, "entry": BURAM, "selector": 1, "detail": 0x0200}
-    if case in ("bram", "bram_import"):
+    if case in ("bram", "bram_import", "bram_mutate"):
         expect["bram"] = {"res": BRAM_RES, "rec": BRAM_REC, "sentinels": BRAM_SENTINELS, "str": BRAM_STR, "rbuf": list(BRAM_RBUF), "dirbuf": list(BRAM_DIRBUF),
                           "data": {k: v.hex() for k, v in BRAM_DATA.items()}, "import": [[n, m, d.hex()] for n, m, d in BRAM_IMPORT],
-                          "sequence": [fn for fn, *_ in (BRAM_SEQUENCE if case == "bram" else BRAM_IMPORT_SEQUENCE)], "ok": 0x600D, "flag_res": RES + 12}
+                          "sequence": [fn for fn, *_ in {"bram": BRAM_SEQUENCE, "bram_import": BRAM_IMPORT_SEQUENCE, "bram_mutate": BRAM_MUTATE_SEQUENCE}[case]], "ok": 0x600D, "flag_res": RES + 12}
     return expect
 
 

@@ -860,7 +860,7 @@ typedef struct ScdNativeStateVisitor {
   void (*bytes)(void *context, uint8_t *data, uint32_t length);
 } ScdNativeStateVisitor;
 void scd_native_state_visit(ScdNativeFirmware *n, const ScdNativeStateVisitor *v);
-int scd_native_state_valid(const ScdNativeFirmware *n, uint64_t now);
+int scd_native_state_valid(const ScdMachine *m);
 
 /* SEG-154 (ADR 0366, scd_native.c): the native firmware. `scd_native_lookup` is the computed-control authority of the native entries (non-NULL:
  * (cpu, pc) is a native entry of the ABI table; the scheduler still requires its live marker before it runs the entry). The ROM shape is the

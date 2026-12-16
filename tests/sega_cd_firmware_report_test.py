@@ -47,13 +47,13 @@ for name in ("_CDBIOS", "_CDBOOT", "_BURAM", "_USERCALL0", "_USERCALL1", "_USERC
 check(len(inv["selectors"]) >= 60, f"inventory carries the documented selector families ({len(inv['selectors'])} selectors)")
 
 
-def mutated(fn, label):
+def mutated(fn, label, *options):
     m = copy.deepcopy(inv)
     fn(m)
     with tempfile.TemporaryDirectory() as tmp:
         p = pathlib.Path(tmp) / "inv.json"
         p.write_text(json.dumps(m), encoding="utf-8")
-        r = run("check", "--inventory", str(p))
+        r = run("check", "--inventory", str(p), *options)
         check(r.returncode == 1 and "error:" in r.stderr, "rejects: " + label)
 
 
@@ -72,6 +72,28 @@ mutated(lambda m: m["selectors"].append(dict(copy.deepcopy(m["selectors"][0]), i
 mutated(lambda m: first_sel(m).update(profiles=["no-such-profile"]), "unknown profile")
 mutated(lambda m: m.update(schema="other"), "wrong schema")
 mutated(lambda m: m["entry_points"][0].update(address=0x5F22), "numeric address")
+
+
+def selector(m, sid):
+    return next(s for s in m["selectors"] if s["id"] == sid)
+
+
+# the inventory against the runtime source
+mutated(lambda m: m["firmware"].update(implementation_version="0.0.1"), "another implementation version than the runtime's", "--against-runtime")
+mutated(lambda m: (m.update(abi_version=2), m["firmware"].update(abi_version=2)), "another ABI version than the runtime's", "--against-runtime")
+mutated(lambda m: selector(m, "sel.cdbios_0x0000").update(status={"documentation": "unresolved", "implementation": "implemented", "validation": "synthetic"}, tests=["t"], evidence=[{"kind": "synthetic", "ref": "x"}]),
+        "an implemented selector the runtime does not dispatch", "--against-runtime")
+mutated(lambda m: selector(m, "sel.cdbios_0x0017").update(status={"documentation": "agreed", "implementation": "not_implemented", "validation": "not_validated"}, tests=[], evidence=[]),
+        "a dispatched selector the inventory calls not implemented", "--against-runtime")
+mutated(lambda m: next(e for e in m["entry_points"] if e["id"] == "main.bios_load_vdp_regs").update(status={"documentation": "single_source", "implementation": "not_implemented", "validation": "not_validated"}, tests=[], evidence=[]),
+        "a library entry the runtime serves and the inventory does not", "--against-runtime")
+mutated(lambda m: m["profiles"][1].update(supported=True), "a profile the product does not support", "--against-runtime")
+# research questions
+mutated(lambda m: m["open_questions"].append("a plain sentence"), "a question without a status")
+mutated(lambda m: next(q for q in m["open_questions"] if q["status"] == "choice").update(choice=""), "a choice that does not say what the firmware does")
+mutated(lambda m: m["open_questions"].append({"id": "x", "question": "?", "status": "resolved"}), "a resolved question without evidence")
+mutated(lambda m: m["open_questions"].append({"id": "x", "question": "?", "status": "open", "affects": ["nothing"]}), "a question about an unknown item")
+check(rep["selectors"]["independently_validated"] == sum(1 for s in inv["selectors"] if s["status"]["validation"] == "reference"), "only reference evidence counts as independently validated")
 
 m = copy.deepcopy(inv)
 for s in m["selectors"]:

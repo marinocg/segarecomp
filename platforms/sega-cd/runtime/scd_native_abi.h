@@ -19,7 +19,15 @@
 #include <stdint.h>
 
 #define SCD_NATIVE_ABI_VERSION 1U
-#define SCD_NATIVE_IMPLEMENTATION_VERSION "0.6.0"
+/* The one version of the firmware. Every other statement of it is derived (the ROM shape's serial field, status, --describe, the identity) or checked against
+ * it (abi/inventory.json, by tools/sega_cd_firmware_report.py check). */
+#define SCD_NATIVE_VERSION_MAJOR 0
+#define SCD_NATIVE_VERSION_MINOR 7
+#define SCD_NATIVE_VERSION_PATCH 0
+#define SCD_NATIVE_TEXT_(x) #x
+#define SCD_NATIVE_TEXT(x) SCD_NATIVE_TEXT_(x)
+#define SCD_NATIVE_IMPLEMENTATION_VERSION \
+  SCD_NATIVE_TEXT(SCD_NATIVE_VERSION_MAJOR) "." SCD_NATIVE_TEXT(SCD_NATIVE_VERSION_MINOR) "." SCD_NATIVE_TEXT(SCD_NATIVE_VERSION_PATCH)
 #define SCD_NATIVE_COMPATIBILITY_PROFILE "us-model1"
 /* The Z80 program the native main reset starts (DI; HALT): a constant, so the build compiles it into the first program (no discovery round). */
 #define SCD_NATIVE_Z80_IDLE0 0xF3U

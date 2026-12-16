@@ -196,6 +196,44 @@ int main(void) {
     check(scd_bram_admit(&img, first, 123U, &replace) == SCD_BRAM_NO_ROOM, "a new 123-block file with 1 file present needs the next directory block: no room");
     check(scd_bram_admit(&img, first, 122U, &replace) == SCD_BRAM_OK, "a new 122-block file fits exactly (free reaches 0)");
     check(scd_bram_admit(&img, first, 0U, &replace) == SCD_BRAM_NO_ROOM, "a zero-block file is never admitted");
+    /* correctly encoded metadata that contradicts itself: readable, never written to */
+    {
+      static uint8_t saved[8192], before[8192];
+      static const uint32_t wrong_free[] = {0U, 1U, 122U, 124U, 125U}; /* one 2-block file: 123 is right */
+      uint8_t dir[32];
+      memcpy(saved, media, sizeof saved);
+      check(scd_bram_reconcile(&img) == SCD_BRAM_OK, "a medium this codec wrote reconciles");
+      for (i = 0; i < sizeof wrong_free / sizeof wrong_free[0]; ++i) {
+        scd_bram_repeat_put(media + 8192 - 64 + 0x10, wrong_free[i]);
+        memcpy(before, media, sizeof before);
+        memset(dirty, 0, sizeof dirty);
+        check(scd_bram_counters(&img, &fr, &fi) == SCD_BRAM_OK && fr == wrong_free[i] && scd_bram_check(&img) == SCD_BRAM_OK && scd_bram_find(&img, second, &k, &e) == SCD_BRAM_OK,
+              "a wrong but valid free counter: the file can still be found and read");
+        check(scd_bram_reconcile(&img) == SCD_BRAM_CORRUPT && scd_bram_admit(&img, first, 1U, &replace) == SCD_BRAM_CORRUPT && scd_bram_admit(&img, second, 1U, &replace) == SCD_BRAM_CORRUPT &&
+                  scd_bram_append(&img, first, SCD_BRAM_MODE_PLAIN, 1U) == SCD_BRAM_CORRUPT && scd_bram_delete(&img, 0U) == SCD_BRAM_CORRUPT && memcmp(before, media, sizeof before) == 0 && dirty[127] == 0U,
+              "  ... and no write, overwrite or delete is made on it");
+      }
+      /* a file count that skips a file, with the matching free counter for neither */
+      memcpy(media, saved, sizeof saved);
+      scd_bram_repeat_put(media + 8192 - 64 + 0x18, 0U);
+      check(scd_bram_counters(&img, &fr, &fi) == SCD_BRAM_OK && fi == 0U && scd_bram_reconcile(&img) == SCD_BRAM_CORRUPT && scd_bram_append(&img, first, SCD_BRAM_MODE_PLAIN, 1U) == SCD_BRAM_CORRUPT,
+            "a file count below the directory's files contradicts the free counter: no append over the hidden file");
+      /* two files of one name, a gap, an overlap, a file into the directory - each with the free counter its sizes imply */
+      for (i = 0; i < 4U; ++i) {
+        static const char *const names[4] = {"two files of one name", "a gap between two files", "two overlapping files", "a file that reaches the directory"};
+        const uint32_t start[4] = {3U, 4U, 2U, 3U}, size[4] = {1U, 1U, 1U, 124U};
+        memcpy(media, saved, sizeof saved);
+        memset(dir, 0, sizeof dir);
+        entry_bytes(dir + 16, "SECOND_____", 0x00, 1, 2);
+        entry_bytes(dir, i == 0U ? "SECOND_____" : "THIRD______", 0x00, (uint16_t)start[i], (uint16_t)size[i]);
+        scd_bram_encode(dir, media + 0x1F80);
+        scd_bram_repeat_put(media + 8192 - 64 + 0x18, 2U);
+        scd_bram_repeat_put(media + 8192 - 64 + 0x10, size[i] > 121U ? 0U : 128U - 2U - 2U - 2U - size[i]);
+        check(scd_bram_reconcile(&img) == SCD_BRAM_CORRUPT && scd_bram_admit(&img, first, 1U, &replace) == SCD_BRAM_CORRUPT && scd_bram_delete(&img, 0U) == SCD_BRAM_CORRUPT, names[i]);
+      }
+      memcpy(media, saved, sizeof saved);
+      memset(dirty, 0, sizeof dirty);
+    }
     /* corrupt counters / directory are reported */
     media[8192 - 64 + 0x18] = 0x12;
     media[8192 - 64 + 0x1A] = 0x34;
