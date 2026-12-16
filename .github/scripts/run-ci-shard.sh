@@ -6,7 +6,7 @@ if (( $# == 2 )); then
   shards=$2
   [[ "$shards" =~ ^[0-9]+(\|[0-9]+)*$ ]] || { echo "Invalid explicit shard list: $shards" >&2; exit 1; }
 else
-  shards=$(seq -s '|' "${job%/*}" "${job#*/}" 36)
+  shards=$(seq -s '|' "${job%/*}" "${job#*/}" 40)
 fi
 labels="^shard-($shards)$"
 echo "ctest label selection: $labels"
