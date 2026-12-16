@@ -299,6 +299,13 @@ def mainlib_ip(case="mainlib"):
     m.immop("cmp", "w", 2, F.d(1))
     m.bcc("cs", "counted")
     b.expect(2, "TRIGGER_IFL2: two level-2 usercalls on the sub (V-INT masked)", F.d(1))
+    # --- VBLANK_WAIT_DEFAULT with the firmware's own V-INT handler installed: the frame protocol runs there and the wait ends
+    m.move("w", F.imm(0x0468), F.absl(0xFFFB82)); m.move("b", F.imm(1), F.absl(0xFFFE29)); m.move("w", F.imm(0x0246), F.absl(0xFFF900))
+    b.call("vblank_wait_default", outputs={D(0): "low3"})
+    m.move_sr(0x2700)
+    b.ram_expect(0xFFFE26, 0, "default V-INT handler: flags $FFFE26 cleared, VBLANK_WAIT_DEFAULT returned", "b")
+    b.vdp_expect("vram_r", 0xB800, 0x0246, "default V-INT handler: sprite list copied (flag bit 0)")
+    b.vdp_expect("cram_r", 0x02, 0x0468, "default V-INT handler: palette copied"); b.ram_expect(0xFFFE29, 0, "default V-INT handler: update flag cleared", "b")
     # --- V-INT entries: the IP's handler records and clears the flags, counts, and moves the VDP address away
     b.call("set_vblank", labels={A(1): "vint"})
     b.ram_expect(0xFFFD08, ("vint", 0), "SET_VBLANK: _mlevel6 target = A1", "l")
@@ -314,6 +321,7 @@ def mainlib_ip(case="mainlib"):
     # --- controllers (after the waits: the input script presses A on pad 1 at frame 1)
     b.call("detect", {A(6): 0xA10003}, outputs={D(7): 0x0D})
     b.call("detect", {A(6): 0xA10005}, outputs={D(7): 0x0D})
+    m.move("l", F.imm(0), F.absl(0xFFFE20))                       # (the default V-INT handler's frame protocol read the pads above)
     b.call("read_joypad")
     b.ram_expect(0xFFFE20, 0x4040, "READ_JOYPAD: pad 1 A held and newly pressed")
     b.ram_expect(0xFFFE22, 0x0000, "READ_JOYPAD: pad 2 nothing")

@@ -296,7 +296,7 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
     n->main_phase = SCD_NMB_Z80_LOAD;
     return done(x);
   case SCD_NMB_Z80_LOAD:
-    if (wr(x, 0xA00000U, 1U, 0xF3U) != 0 || wr(x, 0xA00001U, 1U, 0x76U) != 0 || wr(x, 0xA11200U, 2U, 0x0000U) != 0 ||
+    if (wr(x, 0xA00000U, 1U, SCD_NATIVE_Z80_IDLE0) != 0 || wr(x, 0xA00001U, 1U, SCD_NATIVE_Z80_IDLE1) != 0 || wr(x, 0xA11200U, 2U, 0x0000U) != 0 ||
         wr(x, 0xA11200U, 2U, 0x0100U) != 0 || wr(x, 0xA11100U, 2U, 0x0000U) != 0)
       return 1;
     n->main_phase = SCD_NMB_VDP;
@@ -647,7 +647,7 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t *p0, uint32_t *p1)
     return LIB_FINISHED;
   case LIB_CLEAR_RAM: { /* A0 = start, D7.l = longs - 1; p0 = longs done */
     const uint32_t total = c->d[7] + 1U;
-    if (c->d[7] >= 0x4000U || (c->a[0] & 1U) != 0U) return lib_invalid(x, entry, c->d[7]);
+    if (c->d[7] >= 0x10000U || (c->a[0] & 1U) != 0U) /* at most the 256 KiB of 2M Word RAM */ return lib_invalid(x, entry, c->d[7]);
     for (i = 0; i < LIB_STEP_WORDS / 2U && *p0 < total; ++i, *p0 += 1U)
       if (wr(x, c->a[0] + 4U * *p0, 4U, 0U) != 0) return -1;
     return *p0 >= total ? LIB_FINISHED : LIB_MORE;
@@ -726,6 +726,23 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t *p0, uint32_t *p1)
   }
 }
 
+/* The library's frame protocol in the default V-INT handler: a program that asked for a frame (VBLANK_WAIT* stored non-zero flags in $FFFE26) gets
+ * the documented per-frame work - sprite list (flag bit 0) and palette (update flag) copies, then after the _vint_ex hook the joypad read and the
+ * flags cleared, which ends the wait. With the flags 0 the handler touches neither the VDP nor the controller ports: such a program drives them itself. */
+static int lib_frame_begin(ScdNativeCtx *x) {
+  uint32_t flags = 0U, p0 = 0U, p1 = 0U;
+  if (rd(x, LIB_VINT_FLAGS, 1U, &flags) != 0) return 1;
+  if (flags == 0U) return 0;
+  return lib_work(x, LIB_COPY_SPRLIST, &p0, &p1) < 0 || lib_work(x, LIB_COPY_PAL, &p0, &p1) < 0;
+}
+
+static int lib_frame_end(ScdNativeCtx *x) {
+  uint32_t flags = 0U, p0 = 0U, p1 = 0U;
+  if (rd(x, LIB_VINT_FLAGS, 1U, &flags) != 0) return 1;
+  if (flags == 0U) return 0;
+  return lib_work(x, LIB_READ_JOYPAD, &p0, &p1) < 0 || wr(x, LIB_VINT_FLAGS, 1U, 0U) != 0;
+}
+
 /* A library entry's first step; work left over continues on the SCD_NSVC_M_LIB_STEP continuation with a progress frame on the guest stack
  * (entry.w, tag.w, p0.l, p1.l; the CDCTRN precedent): re-entrant, and no firmware state. */
 static int scd_native_library(ScdNativeCtx *x) {
@@ -778,8 +795,10 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
     if (save_regs(x, 2U, 2U) != 0) return 1;
     if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0) return 1;
     if (rd(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, (v + 1U) & 0xFFU) != 0) return 1;
+    if (lib_frame_begin(x) != 0) return 1;
     return call(x, SCD_NATIVE_MAIN_VINT_EX_SLOT, SCD_NSVC_M_VINT_RET);
   case SCD_NSVC_M_VINT_RET:
+    if (lib_frame_end(x) != 0) return 1;
     if (restore_regs(x, 2U, 2U) != 0) return 1;
     return rte(x);
   case SCD_NSVC_M_RTS: return rts(x);

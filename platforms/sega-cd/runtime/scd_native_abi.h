@@ -21,6 +21,9 @@
 #define SCD_NATIVE_ABI_VERSION 1U
 #define SCD_NATIVE_IMPLEMENTATION_VERSION "0.6.0"
 #define SCD_NATIVE_COMPATIBILITY_PROFILE "us-model1"
+/* The Z80 program the native main reset starts (DI; HALT): a constant, so the build compiles it into the first program (no discovery round). */
+#define SCD_NATIVE_Z80_IDLE0 0xF3U
+#define SCD_NATIVE_Z80_IDLE1 0x76U
 #define SCD_NATIVE_MARKER_OPCODE 0x4AFCU
 #define SCD_NATIVE_MARKER_BYTES 4U
 

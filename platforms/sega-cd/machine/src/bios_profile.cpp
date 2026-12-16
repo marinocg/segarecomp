@@ -620,7 +620,7 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
     out << "  size_t lo = 0U, hi = " << entries.size() << "U;\n  pc &= UINT32_C(0x00FFFFFF); /* the 68000 address bus is 24 bits (SEG-064-T004) */\n"
         << "  while (lo < hi) { const size_t mid = lo + (hi - lo) / 2U; if (" << p << "_entries[mid] == pc) return &" << p
         << "_entries[mid]; if (" << p << "_entries[mid] < pc) lo = mid + 1U; else hi = mid; }\n  return "
-        << (dynamic_present && native ? "scd_dynamic_lookup(" + std::to_string(cpu) + "U, pc) != NULL ? scd_dynamic_lookup(" + std::to_string(cpu) + "U, pc) : scd_native_lookup(" + std::to_string(cpu) + "U, pc)"
+        << (dynamic_present && native ? "scd_native_lookup(" + std::to_string(cpu) + "U, pc) != NULL ? scd_native_lookup(" + std::to_string(cpu) + "U, pc) : scd_dynamic_lookup(" + std::to_string(cpu) + "U, pc)"
             : dynamic_present ? "scd_dynamic_lookup(" + std::to_string(cpu) + "U, pc)"
             : native ? "scd_native_lookup(" + std::to_string(cpu) + "U, pc)"  // SEG-154 (ADR 0366): the native entries (vectors, slots, continuations)
                      : std::string("NULL"))

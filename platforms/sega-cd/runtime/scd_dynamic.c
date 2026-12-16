@@ -325,7 +325,7 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
         if (run >= SCD_DYN_MIN_RUN) *restricted = 1;
         continue;
       }
-      if (run > best_len) {
+      if (run > best_len || (run == best_len && p->images[best.image].first_lba == 0U && img->first_lba != 0U)) {   /* ADR 0367: a file before the boot area */
         best_len = run;
         ties = 1U;
         tied_images[0] = img->id;
@@ -333,7 +333,7 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
         best.base = pc - pc_off;
         best.run_lo = pc - (pc_off - lo_i);
         best.run_hi = pc + (hi_i - pc_off);
-      } else if (run == best_len) {
+      } else if (run == best_len && (img->first_lba != 0U || p->images[best.image].first_lba == 0U)) {
         if (ties < 8U) tied_images[ties] = img->id;
         ++ties;
       }

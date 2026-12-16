@@ -77,6 +77,8 @@ Cases:
               both, BRMSERCH - the native firmware reads an image it did not write.
   bram_selector _BURAM selector 9 (no public contract): the typed fault class 2.
   bram_noinit BRMSTAT before BRMINIT: the typed invalid request (class 3, detail $0200).
+  boot_copy   (file-first, ADR 0367) the disc has an ISO9660 volume (one data-only file); the IP copies a routine of its own to work RAM $FF9000 and
+              calls it there. The routine holds an assertion (a conditional branch over one trap word). It stores $A0A0 at RESULT+4.
   mainlib     (boot-ROM library, slice 3; tools/sega_cd_native_mainlib_fixture.py) the IP calls the implemented library entries with
               sentinel registers and a register snapshot after each call, and reads every documented effect back (VDP ports, work RAM, gate
               array); run with an input script holding A on pad 1. After DONE it calls $2EC (documented, not implemented): class-1 fault.
@@ -91,6 +93,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import sega_cd_bios_loader_fixture as LF  # noqa: E402  (the minimal ISO9660 volume)
 import sega_cd_fixture_disc as F  # noqa: E402
 import sega_cd_native_mainlib_fixture as ML  # noqa: E402
 
@@ -102,7 +105,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
-         "bad_open", "bad_led", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit")
+         "bad_open", "bad_led", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "boot_copy")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -143,6 +146,43 @@ def ip_program(pad, ifl2=0):
     m.stop(0x2700)
     code = m.assemble()
     return code + bytes(pad)
+
+
+BOOT_COPY_DEST, BOOT_COPY_AT, BOOT_COPY_FILE = 0xFF9000, 0x400, 24     # boot_copy: the copy's address, its source offset in the IP, the LBA of the one ISO9660 file
+
+
+def boot_copy_ip():
+    """The IP copies a routine of itself (position independent, 80 bytes) to BOOT_COPY_DEST, calls it, then goes on as ip_program's end does."""
+    r = F.Asm(BOOT_COPY_DEST)
+    r.moveq(1, 0)
+    r.bcc("ne", "past")                                          # an assertion: never taken path = one line-A word
+    r.w(0xA000)
+    r.label("past")
+    r.move("w", F.imm(0xA0A0), F.absl(RESULT + 4))
+    for _ in range(32):
+        r.nop()
+    r.rts()
+    routine = r.assemble()
+    assert b"\xA0\x00" in routine and 64 <= len(routine) <= 0x100
+    m = F.Asm(0xFF0000)
+    m.jsr(F.absl(0x000364))
+    m.move("w", F.imm(0x1111), F.absl(RESULT))
+    m.move("l", F.imm(0xFF0000 + BOOT_COPY_AT), F.a(0))
+    m.move("l", F.imm(BOOT_COPY_DEST), F.a(1))
+    m.move("w", F.imm(len(routine) // 2 - 1), F.d(0))
+    m.label("copy")
+    m.move("w", ("inc", 0), ("inc", 1))
+    m.dbra(0, "copy")
+    m.jsr(F.absl(BOOT_COPY_DEST))
+    m.label("wait")
+    m.immop("cmp", "w", 0x5A5A, F.absl(GA_MAIN + 0x22))
+    m.bcc("ne", "wait")
+    m.move("w", F.imm(0x2222), F.absl(RESULT + 2))
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.stop(0x2700)
+    code = m.assemble()
+    assert len(code) <= BOOT_COPY_AT
+    return code + bytes(BOOT_COPY_AT - len(code)) + routine
 
 
 def call(code, fn):
@@ -925,7 +965,7 @@ def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
     lib = ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid") else None
-    ip = lib["image"] if lib else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
+    ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)
@@ -934,6 +974,9 @@ def build(case, out, variant="cooked"):
     if case == "bad_sp":
         struct.pack_into(">I", area, 0x44, 0x00100000)
     users = [bytes(area[i * 2048:(i + 1) * 2048]) for i in range(16)] + [user_data(lba) for lba in range(16, SECTORS)]
+    if case == "boot_copy":
+        for lba, sector in LF.iso_sectors({"DATA.BIN;1": (BOOT_COPY_FILE, 2048)}, SECTORS).items():
+            users[lba] = sector
     out.mkdir(parents=True, exist_ok=True)
     track = b"".join(F.raw_sector(lba, u) if variant == "raw" else u for lba, u in enumerate(users))
     (out / "track01.bin").write_bytes(track)

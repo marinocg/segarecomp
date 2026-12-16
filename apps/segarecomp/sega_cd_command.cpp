@@ -633,7 +633,7 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
            << ",\"file_bytes\":" << selection.file_bytes << ",\"oversize_files\":" << selection.oversize_files << ",\"oversize_bytes\":" << selection.oversize_bytes
            << ",\"duplicate_files\":" << selection.duplicate_files << ",\"empty_files\":" << selection.empty_files << ",\"unreadable_files\":" << selection.unreadable_files
            << ",\"no_structure_files\":" << selection.no_structure_files << ",\"over_budget_files\":" << selection.over_budget_files << ",\"complete\":"
-           << (selection.complete ? "true" : "false") << ",\"images\":" << d.images.size() << ",\"admitted_bytes\":" << selection.admitted_bytes
+           << (selection.complete ? "true" : "false") << ",\"images\":" << d.images.size() << ",\"admitted_bytes\":" << selection.admitted_bytes << ",\"boot_area_offsets\":" << selection.boot_area_offsets
            << ",\"candidate_offsets\":" << d.candidate_offsets << ",\"compiled_offsets\":" << d.compiled_offsets << ",\"unique_encodings\":" << d.unique_encodings
            << ",\"bodies\":" << d.bodies << ",\"refused_encodings\":" << d.refused << ",\"refused_reasons\":{";
     for (std::size_t r = 0; r < d.refused_reasons.size(); ++r) report << (r ? "," : "") << "\"" << d.refused_reasons[r].first << "\":" << d.refused_reasons[r].second;

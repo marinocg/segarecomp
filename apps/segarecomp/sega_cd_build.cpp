@@ -250,6 +250,14 @@ class Builder {
       mod_ = segarecomp_cli::prepare_scd_mod({o_.mod_package, o_.output, o_.runtime_dir, o_.cue, o_.bios, o_.mod_identity, o_.cc, o_.cxx, o_.optimize, o_.cc_args, o_.cxx_args});
       if (!mod_.ok) return fail({"mod", mod_.cls + ": " + mod_.message});
     }
+    if (native_ && o_.main_z80) {   // ADR 0367: the idle program the native reset starts is a constant of the firmware ABI, not something a pass has to discover
+      gz80::Epoch idle;
+      idle.ram[0] = SCD_NATIVE_Z80_IDLE0;
+      idle.ram[1] = SCD_NATIVE_Z80_IDLE1;
+      idle.written[0] = 0x03U;
+      std::uint32_t bound = 0;
+      if (z80_registry_.add(idle, bound) == gz80::AddOutcome::bound_exceeded) return fail({"setup", "z80_image_bound_exceeded"});
+    }
     stage("analyze", "running");
     std::vector<std::string> admits;
     if (!o_.static_discovery) static_status_ = "disabled";
