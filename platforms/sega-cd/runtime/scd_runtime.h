@@ -1018,6 +1018,8 @@ uint64_t scd_devices_next_event(const ScdMachine *m);
 int scd_devices_can_raise(const ScdMachine *m, uint32_t level);
 int scd_vdp_access(ScdMachine *m, uint32_t address, uint32_t width, int is_write, uint32_t *value, uint32_t pc);
 int scd_vdp_init(ScdMachine *m);
+/* Diagnostics (--dump-dir): vram.bin, cram_be.bin, vsram.bin as guest bytes and vdp_regs.bin, one byte per register. */
+int scd_vdp_dump(ScdMachine *m, const char *dir);
 /* SEG-064-T003 (BIOS-image profile): the main processor's Genesis devices besides the VDP ports, the vertical-blank event, the main
  * interrupt request level and its acknowledge, and the open-bus value. */
 int scd_main_device_access(ScdMachine *m, uint32_t address, uint32_t width, int is_write, uint32_t *value, uint32_t pc);

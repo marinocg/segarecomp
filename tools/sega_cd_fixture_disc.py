@@ -50,6 +50,14 @@ MANIFEST = HERE.parent / "tests" / "fixtures" / "sega-cd-fixture-discs.json"
 SCHEMA = 1
 
 IP_BASE = 0xFF0000
+BIOS_HEADER = False      # the IP descriptor as an original BIOS wants it (ADR 0370): {$200, $600}, or {$800, the bytes after the first $600}
+IP_PREFIX = b""          # SEG-154-T008: a local security block an original BIOS wants before the program; never part of a committed fixture
+
+
+def ip_base():
+    return IP_BASE + len(IP_PREFIX)
+
+
 SP_BASE = 0x006000
 RESULT = 0xFFC000
 DONE = RESULT + 0xFF
@@ -1396,6 +1404,7 @@ def bcd(v):
 
 
 def system_area(ip, sp, volume):
+    ip = IP_PREFIX + ip
     area = bytearray(16 * 2048)
     area[0x000:0x010] = b"SEGADISCSYSTEM  "
     area[0x010:0x01B] = volume.ljust(11)[:11].encode("ascii")
@@ -1407,7 +1416,8 @@ def system_area(ip, sp, volume):
         sp_addr = (ip_addr + ip_size + 0x7FF) & ~0x7FF
     sp_size = (len(sp) + 1) & ~1
     assert ip_addr + ip_size <= sp_addr and sp_addr + sp_size <= len(area)
-    struct.pack_into(">IIII", area, 0x030, ip_addr, ip_size, 0, 0x1000)
+    descriptor = (ip_addr, ip_size) if not BIOS_HEADER else (0x200, 0x600) if ip_size <= 0x600 else (0x800, ip_size - 0x600)
+    struct.pack_into(">IIII", area, 0x030, *descriptor, 0, 0x1000)
     struct.pack_into(">IIII", area, 0x040, sp_addr, sp_size, 0, 0x1000)
     area[0x100:0x110] = b"SEGA MEGA DRIVE "
     area[0x180:0x18E] = b"GM SEGARECOMP "

@@ -29,6 +29,8 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import sega_cd_fixture_disc as F  # noqa: E402
+
+F.BIOS_HEADER = True
 import sega_cd_native_firmware_fixture as N  # noqa: E402
 
 CASES = ("scan", "standby", "tocwrite", "subcode", "cdboot", "cdboot_boot", "tray", "restart", "subreset")
@@ -280,8 +282,9 @@ MARK = 0xFF8000           # restart: a work RAM word the program leaves
 
 
 def ip_program(case):
-    m = F.Asm(0xFF0000)
-    m.jsr(F.absl(0x000364))
+    m = F.Asm(F.ip_base())
+    if not F.IP_PREFIX:                                           # a real security block has called it with its own arguments
+        m.jsr(F.absl(0x000364))
     if case == "restart":
         m.move("w", F.absl(MARK), F.d(5))                         # what this boot found, before anything is written
         m.move("l", F.imm(0x10000000), F.absl(0xC00004))          # VRAM $1000
@@ -326,8 +329,9 @@ def ip_program(case):
 
 def ip_subreset():
     """The sub has read its first block: main resets it, releases it, and waits for the second start's first block and its end."""
-    m = F.Asm(0xFF0000)
-    m.jsr(F.absl(0x000364))
+    m = F.Asm(F.ip_base())
+    if not F.IP_PREFIX:                                           # a real security block has called it with its own arguments
+        m.jsr(F.absl(0x000364))
     m.label("first")
     m.immop("cmp", "w", 1, F.absl(N.GA_MAIN + 0x24))
     m.bcc("ne", "first")

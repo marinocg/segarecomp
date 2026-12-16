@@ -22,7 +22,7 @@
 /* The one version of the firmware. Every other statement of it is derived (the ROM shape's serial field, status, --describe, the identity) or checked against
  * it (abi/inventory.json, by tools/sega_cd_firmware_report.py check). */
 #define SCD_NATIVE_VERSION_MAJOR 0
-#define SCD_NATIVE_VERSION_MINOR 9
+#define SCD_NATIVE_VERSION_MINOR 10
 #define SCD_NATIVE_VERSION_PATCH 0
 #define SCD_NATIVE_TEXT_(x) #x
 #define SCD_NATIVE_TEXT(x) SCD_NATIVE_TEXT_(x)
@@ -51,9 +51,11 @@
 #define SCD_NATIVE_MAIN_LEVEL2_SLOT 0xFFFD12U
 #define SCD_NATIVE_MAIN_TRAP00_SLOT 0xFFFD18U
 #define SCD_NATIVE_MAIN_ONKERR_SLOT 0xFFFD78U    /* then _madrerr, _mcoderr, _mdiverr, _mtrperr, _mnocod0, _mnocod1, _mspverr, _mtrace */
-#define SCD_NATIVE_MAIN_VINT_EX_SLOT 0xFFFDAEU
+#define SCD_NATIVE_MAIN_VINT_EX_SLOT 0xFFFDA8U
 #define SCD_NATIVE_MAIN_VDP_CACHE 0xFFFDB4U      /* one word per VDP register 0-18 (the last $8rvv written) */
-#define SCD_NATIVE_MAIN_VINT_COUNT 0xFFFE27U     /* frame counter byte the default V-INT increments */
+#define SCD_NATIVE_MAIN_VINT_COUNT 0xFFFE27U     /* frame counter byte VBLANK_HANDLER increments */
+#define SCD_NATIVE_MAIN_PLANE_WIDTH 0xFFFE2EU     /* bytes of a nametable row, 128 from the start */
+#define SCD_NATIVE_MAIN_IP_STACK UINT32_C(0xFFFFFCFC) /* A7 at the IP's entry, with a return address there */
 #define SCD_NATIVE_MAIN_IP_BASE 0xFF0000U
 
 /* Sub PRG RAM page (written by the native main reset through the PRG-RAM window, like any firmware placing its sub program). */
@@ -84,8 +86,7 @@ enum {
   SCD_NSVC_NONE = 0,
   /* main fixed run, $400.. */
   SCD_NSVC_M_RESET = 0x0100,       /* power-on bootstrap (one state machine; the PC stays here until the IP is entered) */
-  SCD_NSVC_M_VINT,                 /* default V-INT: IFL2 to the sub, frame count, JSR _vint_ex */
-  SCD_NSVC_M_VINT_RET,             /* continuation after _vint_ex: RTE */
+  SCD_NSVC_M_VINT,                 /* default V-INT: IFL2 to the sub */
   SCD_NSVC_M_RTS,
   SCD_NSVC_M_RTE,
   SCD_NSVC_M_UNEXPECTED,           /* an exception without a documented slot: firmware fault (unexpected exception) */
@@ -94,6 +95,8 @@ enum {
   SCD_NSVC_M_VBLANK_COMM,          /* VBLANK_HANDLER: waiting for the sub's answer to the COMM exchange (ADR 0369) */
   SCD_NSVC_M_VBLANK_WORK,          /* ... its copies and the user's hook */
   SCD_NSVC_M_VBLANK_RET,           /* ... the pads, and the return */
+  SCD_NSVC_M_ENTITY_RET,           /* PROCESS_ENTITIES: after an entity's routine (ADR 0370) */
+  SCD_NSVC_M_ENTITY_MORE,          /* ... more empty entities */
   SCD_NSVC_M_FIXED_END,
   /* main library run, $280.. */
   SCD_NSVC_M_LIB0 = 0x0180,        /* .. +72 */
@@ -170,7 +173,8 @@ static inline uint32_t scd_native_main_slot_default(uint32_t index) {
   case 1U: return SCD_NSVC_M_VINT;       /* _mlevel6 */
   case 2U: return SCD_NSVC_M_RTE;        /* _mlevel4 */
   case 3U: return SCD_NSVC_M_RTE;        /* _mlevel2 */
-  case 29U: return SCD_NSVC_M_RTS;       /* _vint_ex */
+  case 28U: return SCD_NSVC_M_RTS;       /* _vint_ex */
+  case 29U: return SCD_NSVC_M_RTS;       /* the slot behind it, which nothing here calls */
   default: return SCD_NSVC_M_SLOT_FAULT0 + index;
   }
 }

@@ -106,7 +106,9 @@ BootContract derive_boot_contract(const BiosImage &bios, const DiscImage &disc, 
     return out;
   }
   // The IP side is fixed by the BIOS; the SP side is the disc's own descriptor (range-checked against the system area by the parser).
-  BootContractImage ip{Processor::main, kBootIpTrackOffset, kIpBase, profile->ip_length, BootProof::conditional, {}};
+  // The native firmware follows the observed placement (ADR 0370): only a descriptor in sector 1 continues the first $600 bytes; with any other form they are the part that is certain here.
+  const std::uint32_t ip_length = profile->native && (h.ip.disc_address & ~0x7FFU) != 0x800U ? 0x600U : profile->ip_length;
+  BootContractImage ip{Processor::main, kBootIpTrackOffset, kIpBase, ip_length, BootProof::conditional, {}};
   BootContractImage sp{Processor::sub, h.sp.disc_address, kSpBase, h.sp.load_size, BootProof::conditional, {}};
   if (static_cast<std::uint64_t>(sp.base) + sp.length > kPrgRamBytes || !read_track1(disc, ip.track_offset, ip.length, ip.bytes) ||
       !read_track1(disc, sp.track_offset, sp.length, sp.bytes)) {

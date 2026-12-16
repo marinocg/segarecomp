@@ -273,8 +273,8 @@ enum {
 };
 
 #define SCD_NATIVE_WORK_CLEAR_END 0xF700U /* work RAM below the firmware's variables and slot page */
-static const uint16_t scd_native_vdp_defaults[19] = {0x8004, 0x8124, 0x8230, 0x833C, 0x8407, 0x8560, 0x8600, 0x8700, 0x8800, 0x8900,
-                                                      0x8A00, 0x8B00, 0x8C81, 0x8D3C, 0x8E00, 0x8F02, 0x9001, 0x9100, 0x9200};
+static const uint16_t scd_native_vdp_defaults[19] = {0x8004, 0x8164, 0x8230, 0x8334, 0x8407, 0x855C, 0x8600, 0x8700, 0x8800, 0x8900,
+                                                      0x8A00, 0x8B00, 0x8C81, 0x8D2F, 0x8E00, 0x8F02, 0x9011, 0x9100, 0x9200}; /* as an original firmware leaves them (ADR 0370) */
 
 /* A cold machine's firmware variables are zero already; a restart clears all of work RAM. */
 static uint32_t scd_native_clear_end(const ScdNativeFirmware *n) { return n->warm != 0U ? 0x10000U : SCD_NATIVE_WORK_CLEAR_END; }
@@ -338,6 +338,7 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
       const uint32_t word = scd_native_vdp_defaults[i];
       if (wr(x, 0xC00004U, 2U, word) != 0 || wr(x, SCD_NATIVE_MAIN_VDP_CACHE + 2U * ((word >> 8) & 0x1FU), 2U, word) != 0) return 1;
     }
+    if (wr(x, SCD_NATIVE_MAIN_PLANE_WIDTH, 2U, 0x0080U) != 0) return 1;
     n->main_phase = n->warm != 0U ? SCD_NMB_VIDEO : SCD_NMB_SUB_HOLD;
     n->main_index = 0U;
     return done(x);
@@ -403,13 +404,24 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
     n->main_phase = SCD_NMB_COPY_IP;
     n->main_index = 0U;
     return done(x);
-  case SCD_NMB_COPY_IP: /* $8000 bytes from Word RAM offset $200 to $FF0000 */
-    for (i = 0; i < SCD_NATIVE_COPY_CHUNK && n->main_index < 0x8000U; i += 4U, n->main_index += 4U)
-      if (rd(x, 0x200200U + n->main_index, 4U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_IP_BASE + n->main_index, 4U, v) != 0) return 1;
+  case SCD_NMB_COPY_IP: { /* as observed on an original firmware (ADR 0370): the first $600 bytes always come from disc offset $200; unless the IP descriptor is exactly {$200, $600}, $7A00 bytes
+                           * follow from the sector of its address, whatever its size says */
+    uint32_t address = 0U, size = 0U, from;
+    if (rd(x, 0x200030U, 4U, &address) != 0 || rd(x, 0x200034U, 4U, &size) != 0) return 1;
+    for (i = 0; i < SCD_NATIVE_COPY_CHUNK && n->main_index < 0x8000U; i += 4U, n->main_index += 4U) {
+      if (n->main_index == 0x600U && address == 0x200U && size == 0x600U) {
+        n->main_index = 0x8000U;
+        break;
+      }
+      from = n->main_index < 0x600U ? 0x200U + n->main_index : (address & ~UINT32_C(0x7FF)) + n->main_index - 0x600U;
+      if (rd(x, 0x200000U + from, 4U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_IP_BASE + n->main_index, 4U, v) != 0) return 1;
+    }
     if (n->main_index >= 0x8000U) n->main_phase = SCD_NMB_ENTER;
     return done(x);
+  }
   case SCD_NMB_ENTER: /* enter the IP with V-INT unmasked (ADR 0366 section 2.7) */
-    c->a[7] = SCD_NATIVE_MAIN_STACK_TOP;
+    c->a[7] = SCD_NATIVE_MAIN_IP_STACK; /* entered like a subroutine; an IP that returns restarts the firmware */
+    if (wr(x, c->a[7], 4U, SCD_NATIVE_MAIN_LIBRARY + 4U) != 0 || wr(x, 0xA1200EU, 1U, 0x80U) != 0) return 1;
     c->d[0] = 0U;
     c->d[1] = 0U;
     c->sr = UINT16_C(0x2000);
@@ -433,7 +445,8 @@ enum {
   LIB_PRNG_MOD = 0x338, LIB_PRNG = 0x33C, LIB_CLEAR_COMM = 0x340, LIB_TRIGGER_IFL2 = 0x360, LIB_SET_VBLANK = 0x368, LIB_LOAD_MAP_HORIZ = 0x36C,
   LIB_VBLANK_HANDLER = 0x290, LIB_DMA_FILL = 0x2C0, LIB_GFX_DECOMP = 0x2EC, LIB_GFX_DECOMP_RAM = 0x2F0, LIB_LOAD_FONT = 0x324, LIB_LOAD_FONT_DEFAULTS = 0x328,
   LIB_INPUT_REPEAT = 0x32C, LIB_MAP_DECOMP = 0x330, LIB_COMM_SYNC = 0x344, LIB_COMM_WAIT_BIT6 = 0x34C, LIB_DMA_COPY = 0x374, LIB_PAL_FADEOUT = 0x388, LIB_PAL_FADEIN = 0x38C,
-  LIB_SET_FADEIN_PAL = 0x390, LIB_DMA_QUEUE = 0x394, LIB_TO_BCD_BYTE = 0x37C, LIB_TO_BCD = 0x380, LIB_BLANK_DISPLAY = 0x384
+  LIB_PROCESS_ENTITIES = 0x2F4, LIB_DISP_SPROBJ = 0x300, LIB_SET_COMCMD0 = 0x350, LIB_SET_COMCMD4 = 0x354, LIB_SET_COMCMD6 = 0x358, LIB_SET_COMCMD2 = 0x35C,
+  LIB_LOAD_MAP_PARTIAL = 0x370, LIB_SET_FADEIN_PAL = 0x390, LIB_DMA_QUEUE = 0x394, LIB_TO_BCD_BYTE = 0x37C, LIB_TO_BCD = 0x380, LIB_BLANK_DISPLAY = 0x384
 };
 
 #define LIB_VDP_DATA 0xC00000U
@@ -443,7 +456,7 @@ enum {
 #define LIB_UPDATE_FLAGS 0xFFFE29U       /* bit 0: copy the palette cache to CRAM */
 #define LIB_PRNG_STATE 0xFFFE2AU
 #define LIB_FONT_BASE 0xFFFE2CU
-#define LIB_PLANE_WIDTH 0xFFFE2EU        /* nametable row stride in bytes */
+#define LIB_PLANE_WIDTH SCD_NATIVE_MAIN_PLANE_WIDTH /* nametable row stride in bytes */
 #define LIB_PALETTE_CACHE 0xFFFB80U      /* 64 colour words */
 #define LIB_SPRITE_CACHE 0xFFF900U       /* 80 sprite entries ($280 bytes) */
 #define LIB_COMM_CACHE 0xFFFDDEU         /* main / sub COMFLAGS caches, then COMCMD0-7 */
@@ -456,15 +469,17 @@ enum { LIB_MORE = 0, LIB_FINISHED = 1, LIB_SLEEP = 2, LIB_WAIT = 3 };
 #define LIB_PROGRESS 7U                  /* progress longs of a call (a short frame keeps the first two) */
 #define LIB_DECOMP_WORK 0xFFF700U        /* the documented $200-byte decompression work area: the Nemesis code table, 256 x {code length, run << 4 | nibble} */
 #define LIB_JOY_REPEAT 0xFFFE24U         /* INPUT_REPEAT_DELAY counters of pads 1 and 2 */
-#define LIB_JOY_FIRST_DELAY 20U          /* frames until a held direction repeats, and between repeats: firmware choices */
-#define LIB_JOY_NEXT_DELAY 4U
-#define LIB_FADE_INDEX 0xFFFE46U         /* fade-in: CRAM byte offset, colours - 1, steps left, target colours */
-#define LIB_FADE_STEPS 7U                /* a 9-bit colour component has eight levels */
+#define LIB_JOY_FIRST_DELAY 20U          /* calls a held direction is passed over before it repeats, and between repeats */
+#define LIB_JOY_NEXT_DELAY 5U
+#define LIB_FADE_INDEX 0xFFFE46U         /* fade-in: CRAM byte offset, colours - 1, distance from the target, target colours */
+#define LIB_FADE_DISTANCE 0x0EU          /* a 9-bit colour component has eight levels, two apart */
+#define LIB_ENTITY_ROUTINES 0xFFFE34U    /* long pointer to the table of entity routines */
+#define LIB_ENTITY_LIST 0xFFFE30U        /* where the next sprite goes, and at $FFFE39 its link */
+#define LIB_ENTITY_LINK 0xFFFE39U
 #define LIB_FAST_FLAG 0xFFFE28U          /* VBLANK_HANDLER skips the copies when it is not 0 */
 
-static const uint16_t lib_default_vdp[15] = {0x8004, 0x8124, 0x9011, 0x8B00, 0x8C81, 0x8328, 0x8230, 0x8407, 0x855C, 0x8D2F, 0x8700, 0x8A00,
+static const uint16_t lib_default_vdp[15] = {0x8004, 0x8124, 0x9011, 0x8B00, 0x8C81, 0x8334, 0x8230, 0x8407, 0x855C, 0x8D2F, 0x8700, 0x8A00,
                                              0x8F02, 0x9100, 0x9200};
-static const uint32_t lib_tables[3][2] = {{0xC000U, 0x2000U}, {0xA000U, 0x0800U}, {0xB800U, 0x0004U}}; /* CLEAR_TABLES: VRAM address, words */
 
 /* A malformed call (class 3) / a documented entry without an implementation (class 1): the typed stop; -1 for lib_work. */
 static int lib_invalid(ScdNativeCtx *x, uint32_t entry, uint32_t detail) {
@@ -510,12 +525,58 @@ static int lib_increment(ScdNativeCtx *x, uint32_t *inc) {
   return wr(x, LIB_VDP_CTRL, 2U, 0x8F00U | *inc);
 }
 
-/* The entries whose layout is fixed (clears, the sprite list, the palette) work at auto-increment 2 and leave the caller's: register 15 is 2 for the step
- * only, then the cached value again. */
+/* VRAM fills and copies leave register 15 at 2 whatever the caller had; the Word RAM transfers work at 2 and restore the cached value; everything else uses the caller's (observed, ADR 0370). */
 static int lib_word_steps(ScdNativeCtx *x) { return wr(x, LIB_VDP_CTRL, 2U, 0x8F02U); }
-static int lib_restore_steps(ScdNativeCtx *x) {
-  uint32_t inc = 0U;
-  return lib_increment(x, &inc);
+
+static int lib_vram_byte(ScdNativeCtx *x, uint32_t address, uint32_t value) { /* one byte through the word-wide data port */
+  uint32_t v = 0U;
+  const uint32_t at = address & 0xFFFEU;
+  if (wr(x, LIB_VDP_CTRL, 4U, lib_cmd_at(0U, at)) != 0 || rd(x, LIB_VDP_DATA, 2U, &v) != 0) return 1;
+  v = (address & 1U) != 0U ? (v & 0xFF00U) | value : (v & 0x00FFU) | (value << 8);
+  return wr(x, LIB_VDP_CTRL, 4U, lib_vram_write(at)) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0;
+}
+
+/* A VRAM fill by the VDP: `bytes` at auto-increment 1 after the word at the command's address. The first call starts it (p = 0), the following ones wait for its end. The VDP stores byte A of a fill
+ * at A ^ 1; our device stores it at A, which differs only for the last byte of an even length - that one is written here. */
+static int lib_vram_fill(ScdNativeCtx *x, uint32_t *p, uint32_t cmd, uint32_t bytes, uint32_t value) {
+  uint32_t r1 = 0U, v = 0U;
+  const int tail = bytes != 0U && (bytes & 1U) == 0U;
+  if (tail) bytes -= 1U;
+  if (*p == 0U) {
+    if (lib_cache(x, 1U, &r1) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x8100U | ((r1 | 0x10U) & 0xFFU)) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x8F01U) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x9300U | (bytes & 0xFFU)) != 0 ||
+        wr(x, LIB_VDP_CTRL, 2U, 0x9400U | ((bytes >> 8) & 0xFFU)) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x9780U) != 0 || wr(x, LIB_VDP_CTRL, 4U, cmd | 0x80U) != 0 ||
+        wr(x, LIB_VDP_DATA, 2U, (value & 0xFFU) * 0x0101U) != 0)
+      return -1;
+    *p = 1U;
+    return LIB_WAIT;
+  }
+  if (rd(x, LIB_VDP_CTRL, 2U, &v) != 0) return -1;
+  if ((v & 0x0002U) != 0U) return LIB_WAIT;
+  *p = 0U;
+  if (lib_word_steps(x) != 0 || lib_cache(x, 1U, &r1) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x8100U | (r1 & 0xFFU)) != 0) return -1;
+  if (tail && lib_vram_byte(x, ((((cmd >> 16) & 0x3FFFU) | ((cmd & 3U) << 14)) + bytes + 2U) & 0xFFFFU, value & 0xFFU) != 0) return -1;
+  return LIB_FINISHED;
+}
+
+/* DMA_COPY: D2.w bytes (0: 65536) from VRAM D1.w to the command's address, as the VDP's copy does it: byte by byte upwards, byte A of either side at A ^ 1. Done through the data port (our device
+ * has no VRAM copy); p = bytes done. */
+static int lib_vram_copy(ScdNativeCtx *x, uint32_t *p) {
+  const ScdCpu *c = scd_nc(x);
+  const uint32_t total = ((c->d[2] - 1U) & 0xFFFFU) + 1U, to = ((c->d[0] >> 16) & 0x3FFFU) | ((c->d[0] & 3U) << 14);
+  uint32_t v = 0U, n;
+  if (lib_word_steps(x) != 0) return -1;
+  for (n = 0; n < 128U && *p < total; ++n) {
+    const uint32_t s = (c->d[1] + *p) & 0xFFFFU, d = (to + *p) & 0xFFFFU;
+    if (wr(x, LIB_VDP_CTRL, 4U, lib_cmd_at(0U, s & 0xFFFEU)) != 0 || rd(x, LIB_VDP_DATA, 2U, &v) != 0) return -1;
+    if (((s | d) & 1U) == 0U && total - *p >= 2U) { /* both bytes of a word */
+      if (wr(x, LIB_VDP_CTRL, 4U, lib_vram_write(d)) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0) return -1;
+      *p += 2U;
+    } else {
+      if (lib_vram_byte(x, d ^ 1U, ((s ^ 1U) & 1U) != 0U ? v & 0xFFU : v >> 8) != 0) return -1;
+      *p += 1U;
+    }
+  }
+  return *p >= total ? LIB_FINISHED : LIB_MORE;
 }
 
 /* 68000 -> VDP DMA of `words` words from `source` to the destination of `cmd` (CD5 added): register 1's DMA enable from the cache for the
@@ -531,6 +592,14 @@ static int lib_dma(ScdNativeCtx *x, uint32_t cmd, uint32_t source, uint32_t word
     return 1;
   if (wr(x, LIB_VDP_CTRL, 4U, cmd | 0x80U) != 0) return 1;
   return lib_vdp_set(x, 0x8100U | (r1 & 0xFFU));
+}
+
+/* DMA_XFER_WORD_RAM and every DMA_QUEUE entry: a Word RAM source arrives one word late, so the transfer starts at source + 2 and the first two words then go through the data port. */
+static int lib_dma_word_ram(ScdNativeCtx *x, uint32_t cmd, uint32_t source, uint32_t words) {
+  uint32_t v = 0U;
+  if (words == 0U) return 0;
+  return lib_word_steps(x) != 0 || (words > 1U && lib_dma(x, cmd, source + 2U, words) != 0) || rd(x, source, 4U, &v) != 0 || wr(x, LIB_VDP_CTRL, 4U, cmd) != 0 || wr(x, LIB_VDP_DATA, 4U, v) != 0 ||
+         lib_increment(x, &v) != 0;
 }
 
 /* One data-port word sequence: words first..first+count-1 of a run that starts at `cmd`, addressed afresh (an interrupt handler between two
@@ -550,6 +619,10 @@ static int lib_cell(ScdNativeCtx *x, uint32_t entry, uint32_t k, uint32_t row, u
   uint32_t v = 0U;
   switch (entry) {
   case LIB_LOAD_MAP: if (rd(x, c->a[1] + 2U * k, 2U, &v) != 0) return 1; *value = v; return 0;
+  case LIB_LOAD_MAP_PARTIAL: /* the source rows are D3.w bytes apart */
+    if (rd(x, c->a[1] + row * (c->d[3] & 0xFFFFU) + 2U * col, 2U, &v) != 0) return 1;
+    *value = v;
+    return 0;
   case LIB_LOAD_MAP_TEMPLATE: if (rd(x, c->a[1] + k, 1U, &v) != 0) return 1; *value = (c->d[3] & 0xFF00U) | v; return 0;
   case LIB_PLANE_FILL: *value = c->d[3] & 0xFFFFU; return 0;
   case LIB_LOAD_MAP_HORIZ: *value = (c->d[3] + k) & 0xFFFFU; return 0;
@@ -562,14 +635,12 @@ static int lib_cell(ScdNativeCtx *x, uint32_t entry, uint32_t k, uint32_t row, u
 /* The rectangle entries: cells in row-major order from progress cell *p, at most LIB_STEP_WORDS per step; each row starts at the top-left
  * command's address plus row x the plane width cache (bytes), cells within a row follow at the auto-increment. */
 static int lib_rect(ScdNativeCtx *x, uint32_t entry, uint32_t *p) {
-  const ScdCpu *c = scd_nc(x);
-  const int minus_one = entry == LIB_LOAD_STAMP_MAP;
-  const uint32_t width = (c->d[1] & 0xFFFFU) + (minus_one ? 1U : 0U), height = (c->d[2] & 0xFFFFU) + (minus_one ? 1U : 0U);
+  ScdCpu *c = scd_nc(x);
+  const uint32_t width = (c->d[1] & 0xFFFFU) + 1U, height = (c->d[2] & 0xFFFFU) + 1U; /* both are counts less one */
   const uint64_t cells = (uint64_t)width * height;
   const uint32_t total = (uint32_t)cells;
   uint32_t pitch = 0U, inc = 0U, n = 0U;
   if (cells > 0xFFFFFFFFU) return lib_invalid(x, entry, c->d[1] & 0xFFFFU);
-  if (*p >= total) return LIB_FINISHED;
   if (rd(x, LIB_PLANE_WIDTH, 2U, &pitch) != 0 || lib_increment(x, &inc) != 0) return -1;
   while (*p < total && n < LIB_STEP_WORDS) {
     const uint32_t row = *p / width, col = *p % width;
@@ -580,7 +651,14 @@ static int lib_rect(ScdNativeCtx *x, uint32_t entry, uint32_t *p) {
     *p += 1U;
     n += 1U;
   }
-  return *p >= total ? LIB_FINISHED : LIB_MORE;
+  if (*p < total) return LIB_MORE;
+  /* What the loop leaves: the command of the row after the last, the counter run out, A1 behind the data. */
+  if (entry == LIB_LOAD_MAP) c->a[1] += 2U * total;
+  if (entry == LIB_LOAD_MAP_TEMPLATE) c->a[1] += total;
+  if (entry == LIB_LOAD_MAP_PARTIAL) c->a[1] += height * (c->d[3] & 0xFFFFU);
+  c->d[0] = lib_cmd_at(c->d[0], height * pitch);
+  c->d[2] |= 0xFFFFU;
+  return LIB_FINISHED;
 }
 
 /* One controller port by the TH protocol (TH an output, read with TH high then low, left high). */
@@ -591,19 +669,19 @@ static int lib_port(ScdNativeCtx *x, uint32_t data, uint32_t *th1, uint32_t *th0
   return 0;
 }
 
-/* The firmware's own PRNG (the original's generator is undocumented): a 16-bit xorshift (7, 9, 8) over $FFFE2A, never 0. */
+static uint32_t lib_sign16(uint32_t v) { return (v & 0x8000U) != 0U ? v | UINT32_C(0xFFFF0000) : v & 0xFFFFU; }
+
+/* The generator over $FFFE2A, as observed (ADR 0370): s x $3619 + $5D35 modulo 2^16. `*next` is the long the original returns: the signed product with the sum in its low word. */
 static int lib_prng(ScdNativeCtx *x, uint32_t *next) {
-  uint32_t v = 0U;
+  uint32_t v = 0U, product;
   if (rd(x, LIB_PRNG_STATE, 2U, &v) != 0) return 1;
-  if (v == 0U) v = 1U;
-  v ^= (v << 7) & 0xFFFFU;
-  v ^= v >> 9;
-  v ^= (v << 8) & 0xFFFFU;
-  *next = v & 0xFFFFU;
-  return wr(x, LIB_PRNG_STATE, 2U, *next);
+  product = lib_sign16(v) * 0x3619U;
+  *next = (product & UINT32_C(0xFFFF0000)) | ((product + 0x5D35U) & 0xFFFFU);
+  return wr(x, LIB_PRNG_STATE, 2U, *next & 0xFFFFU);
 }
 
-static uint32_t lib_bcd(uint32_t v) { return ((v / 1000U) << 12) | (((v / 100U) % 10U) << 8) | (((v / 10U) % 10U) << 4) | (v % 10U); }
+/* Two digits as the original's division makes them: tens above 15 lose their high bits. */
+static uint32_t lib_bcd(uint32_t v) { return (((v / 10U) << 4) & 0xF0U) | (v % 10U); }
 
 /* `count` (1-16) bits at bit position `at` of the stream that starts at `base`, first bit highest. */
 static int lib_bits(ScdNativeCtx *x, uint32_t base, uint32_t at, uint32_t count, uint32_t *value) {
@@ -698,7 +776,7 @@ static int lib_enigma(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS])
   uint32_t width = 0U, mask = 0U, common = 0U, v = 0U, i, written = 0U;
   if (rd(x, data, 1U, &width) != 0 || rd(x, data + 1U, 1U, &mask) != 0 || rd(x, data + 4U, 1U, &common) != 0 || rd(x, data + 5U, 1U, &v) != 0) return -1;
   common = (common << 8) | v;
-  if (width > 11U || (mask & 0xE0U) != 0U) return lib_invalid(x, entry, (width << 8) | mask);
+  if (width == 0U || width > 15U) return lib_invalid(x, entry, (width << 8) | mask);
   if (p[0] == 0U) {
     uint32_t hi = 0U;
     if (rd(x, data + 2U, 1U, &hi) != 0 || rd(x, data + 3U, 1U, &v) != 0) return -1;
@@ -717,22 +795,25 @@ static int lib_enigma(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS])
         if (lib_bits(x, data + 6U, p[0], 3U, &first) != 0 || lib_bits(x, data + 6U, p[0] + 3U, 4U, &n) != 0) return -1;
         p[0] += 7U;
         kind = SAME + (first - 4U);
-        if (kind == EACH && n == 0x0FU) return LIB_FINISHED;
+        if (kind == EACH && n == 0x0FU) { /* the end: A1 behind the data (even), A2 behind the map */
+          scd_nc(x)->a[1] = data + 6U + 2U * ((p[0] + 15U) / 16U);
+          scd_nc(x)->a[2] = out + 2U * p[1];
+          return LIB_FINISHED;
+        }
       }
       left = n + 1U;
     }
-    if (kind == EACH || ((kind == SAME || kind == UP || kind == DOWN) && (p[3] >> 8) == 0U)) { /* an inline value: one bit for each flag the mask names, priority first, then the tile number */
+    if (kind == EACH || ((kind == SAME || kind == UP || kind == DOWN) && (p[3] >> 8) == 0U)) { /* an inline value: a vertical-flip bit if mask bit 1 is set, a horizontal-flip bit if bit 0 is, then the tile number; the flags are set in the base value D0.W and the number is added */
       uint32_t flags = 0U;
-      for (i = 5U; i-- > 0U;)
+      for (i = 2U; i-- > 0U;)
         if ((mask & (1U << i)) != 0U) {
           if (lib_bits(x, data + 6U, p[0], 1U, &v) != 0) return -1;
           p[0] += 1U;
-          flags |= v << (11U + i);
+          flags += v << (11U + i);
         }
-      v = 0U;
-      if (width != 0U && lib_bits(x, data + 6U, p[0], width, &v) != 0) return -1;
+      if (lib_bits(x, data + 6U, p[0], width, &v) != 0) return -1;
       p[0] += width;
-      p[4] = flags | v;
+      p[4] = ((base | flags) + v - base) & 0xFFFFU;
     }
     word = kind == INCREMENT ? p[2] : kind == COMMON ? common : p[4];
     if (kind == INCREMENT) p[2] = (p[2] + 1U) & 0xFFFFU;
@@ -755,17 +836,41 @@ static uint32_t lib_expand_row(uint32_t map, uint32_t bits) {
   return row;
 }
 
-/* A colour one level nearer to `target` in each of its three components (bits 11-9, 7-5, 3-1). */
-static uint32_t lib_fade(uint32_t colour, uint32_t target) {
+/* Each component of a colour (bits 11-9, 7-5, 3-1) less `distance` (two per level), not below 0. */
+static uint32_t lib_darker(uint32_t colour, uint32_t distance) {
   uint32_t shift, out = 0U;
-  for (shift = 1U; shift <= 9U; shift += 4U) {
-    uint32_t v = (colour >> shift) & 7U;
-    const uint32_t t = (target >> shift) & 7U;
-    if (v < t) v += 1U;
-    else if (v > t) v -= 1U;
-    out |= v << shift;
+  for (shift = 0U; shift <= 8U; shift += 4U) {
+    const uint32_t v = (colour >> shift) & 0x0EU;
+    out |= (v > distance ? v - distance : 0U) << shift;
   }
   return out;
+}
+
+/* DISP_SPROBJ for the entity at A0: the next sprite goes to *list with link *link; both advance per sprite. An entity: word state, byte flags (bit 7 mirrored, bit 1 hidden), byte user, long layout,
+ * long x, y, speed x, speed y (16.16), byte attribute bits, byte result. A layout: byte sprites - 1, byte result, then {byte y, byte size, word attribute, byte x, byte mirrored x}. (ADR 0370) */
+static int lib_sprites(ScdNativeCtx *x, uint32_t entity, uint32_t *list, uint32_t *link) {
+  uint32_t flags = 0U, layout = 0U, px = 0U, py = 0U, count = 0U, v = 0U, add = 0U, i;
+  if (rd(x, entity + 2U, 1U, &flags) != 0) return 1;
+  if ((flags & 2U) != 0U) return 0;
+  if (rd(x, entity + 4U, 4U, &layout) != 0 || rd(x, entity + 8U, 2U, &px) != 0 || rd(x, entity + 12U, 2U, &py) != 0 || rd(x, entity + 24U, 1U, &add) != 0 || rd(x, layout, 1U, &count) != 0 ||
+      rd(x, layout + 1U, 1U, &v) != 0 || wr(x, entity + 25U, 1U, (v + ((flags & 0x80U) != 0U ? 1U : 0U)) & 0xFFU) != 0)
+    return 1;
+  for (i = 0; i <= count; ++i) {
+    const uint32_t at = layout + 2U + 6U * i;
+    uint32_t dy = 0U, size = 0U, attribute = 0U, dx = 0U, sy, sx;
+    if (rd(x, at, 1U, &dy) != 0 || rd(x, at + 1U, 1U, &size) != 0 || rd(x, at + 2U, 2U, &attribute) != 0 || rd(x, at + ((flags & 0x80U) != 0U ? 5U : 4U), 1U, &dx) != 0) return 1;
+    sy = (py + dy + ((dy & 0x80U) != 0U ? 0xFF00U : 0U)) & 0xFFFFU;
+    sx = (px + dx + ((dx & 0x80U) != 0U ? 0xFF00U : 0U)) & 0xFFFFU;
+    if (sy > 0x180U) continue; /* off the screen: no entry */
+    attribute |= add << 8;
+    if ((flags & 0x80U) != 0U) attribute ^= 0x0800U;
+    if (wr(x, *list, 2U, sy) != 0 || wr(x, *list + 2U, 1U, size) != 0 || wr(x, *list + 3U, 1U, *link & 0xFFU) != 0 || wr(x, *list + 4U, 2U, attribute) != 0) return 1;
+    if (sx < 0x41U || sx > 0x1BFU) continue; /* the same, found after the first three words were written: the next sprite overwrites them */
+    if (wr(x, *list + 6U, 2U, sx) != 0) return 1;
+    *list += 8U;
+    *link += 1U;
+  }
+  return 0;
 }
 
 /* One step of a library entry from progress (p0, p1); LIB_MORE / LIB_FINISHED / LIB_SLEEP, -1 after a stop. The first step has p0 = p1 = 0.
@@ -797,70 +902,53 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     c->d[7] = ((th1 & 0x0CU) ? 8U : 0U) | ((th1 & 0x03U) ? 4U : 0U) | ((th0 & 0x0CU) ? 2U : 0U) | ((th0 & 0x03U) ? 1U : 0U);
     return LIB_FINISHED;
   }
-  case LIB_CLEAR_VRAM: /* auto-increment 2, VRAM $0000-$FFFF in steps of LIB_STEP_WORDS, then the 40 VSRAM words */
-    if (*p0 == 0U && lib_vdp_set(x, 0x8F02U) != 0) return -1;
-    if (*p0 < 0x8000U) {
-      if (lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000000), 2U, *p0, LIB_STEP_WORDS, 0U) != 0 || lib_restore_steps(x) != 0) return -1;
-      *p0 += LIB_STEP_WORDS;
-      return LIB_MORE;
-    }
-    return lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 || lib_restore_steps(x) != 0 ? -1 : LIB_FINISHED;
-  case LIB_CLEAR_VSRAM: return lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 || lib_restore_steps(x) != 0 ? -1 : LIB_FINISHED;
-  case LIB_CLEAR_TABLES: /* plane A + B $C000-$FFFF, window $A000 (4 KiB), the first sprite entry $B800; p0 = table, p1 = words done */
-    if (lib_word_steps(x) != 0) return -1;
-    while (*p0 < 3U) {
-      const uint32_t left = lib_tables[*p0][1] - *p1, n = left < LIB_STEP_WORDS ? left : LIB_STEP_WORDS;
-      if (lib_fill_run(x, lib_vram_write(lib_tables[*p0][0]), 2U, *p1, n, 0U) != 0) return -1;
-      *p1 += n;
-      if (*p1 >= lib_tables[*p0][1]) {
-        *p0 += 1U;
-        *p1 = 0U;
-      }
-      if (n == LIB_STEP_WORDS) break;
-    }
-    if (lib_restore_steps(x) != 0) return -1;
-    return *p0 >= 3U ? LIB_FINISHED : LIB_MORE;
+  case LIB_CLEAR_VRAM: /* colour 0 and the 40 VSRAM words, then all of VRAM by a fill */
+    if (*p0 == 0U && (lib_fill_run(x, UINT32_C(0xC0000000), 2U, 0U, 1U, 0U) != 0 || lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0)) return -1;
+    return lib_vram_fill(x, p0, UINT32_C(0x40000000), 0xFFFFU, 0U);
+  case LIB_CLEAR_VSRAM: /* at the caller's auto-increment */ return lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 ? -1 : LIB_FINISHED;
+  case LIB_CLEAR_TABLES: /* the first sprite entry's first two words, then planes A and B with what lies between them, $C000-$FFFF */
+    if (*p0 == 0U && lib_fill_run(x, lib_vram_write(0xB800U), 2U, 0U, 2U, 0U) != 0) return -1;
+    return lib_vram_fill(x, p0, lib_vram_write(0xC000U), 0x3FFFU, 0U);
   case LIB_LOAD_DEFAULT_VDP_REGS:
     for (i = 0; i < 15U; ++i)
       if (lib_vdp_set(x, lib_default_vdp[i]) != 0) return -1;
     return wr(x, LIB_PLANE_WIDTH, 2U, 128U) != 0 ? -1 : LIB_FINISHED;
-  case LIB_LOAD_VDP_REGS: /* A1 -> $8rvv words up to a 0 word; A1 is left after the terminator; p0 = words consumed */
+  case LIB_LOAD_VDP_REGS: /* A1 -> $8rvv words up to a 0 word; A1 is left at it; p0 = words consumed */
     for (i = 0; i < 64U; ++i) {
       if (rd(x, c->a[1] + 2U * *p0, 2U, &v) != 0) return -1;
-      *p0 += 1U;
       if (v == 0U) {
         c->a[1] += 2U * *p0;
         return LIB_FINISHED;
       }
+      *p0 += 1U;
       if (lib_vdp_set(x, v) != 0) return -1;
     }
     return LIB_MORE;
   case LIB_VDP_FILL:
-  case LIB_VDP_FILL_CLEAR:
-  case LIB_DMA_FILL_CLEAR: { /* D0.l = command, D1.w = words, D2.w = value (0 for the clears), at the caller's auto-increment */
-    const uint32_t total = c->d[1] & 0xFFFFU, n = total - *p0 < LIB_STEP_WORDS ? total - *p0 : LIB_STEP_WORDS;
+  case LIB_VDP_FILL_CLEAR: { /* D0.l = command, D1.w = words - 1, D2.w = value (0 for the clear), at the caller's auto-increment */
+    const uint32_t total = (c->d[1] & 0xFFFFU) + 1U, n = total - *p0 < LIB_STEP_WORDS ? total - *p0 : LIB_STEP_WORDS;
     if (lib_increment(x, &inc) != 0 || lib_fill_run(x, c->d[0], inc, *p0, n, entry == LIB_VDP_FILL ? c->d[2] & 0xFFFFU : 0U) != 0) return -1;
     *p0 += n;
-    return *p0 >= total ? LIB_FINISHED : LIB_MORE;
+    if (*p0 < total) return LIB_MORE;
+    c->d[1] |= 0xFFFFU;
+    return LIB_FINISHED;
   }
+  case LIB_DMA_FILL: /* D0.l = command, D1.w = fill length, D2.b = the byte (0 for the clear) */
+  case LIB_DMA_FILL_CLEAR: return lib_vram_fill(x, p0, c->d[0], c->d[1] & 0xFFFFU, entry == LIB_DMA_FILL ? c->d[2] : 0U);
+  case LIB_DMA_COPY: /* D0.l = destination command, D1.w = source address, D2.w = bytes */ return lib_vram_copy(x, p0);
   case LIB_LOAD_MAP:
+  case LIB_LOAD_MAP_PARTIAL:
   case LIB_LOAD_MAP_TEMPLATE:
   case LIB_PLANE_FILL:
   case LIB_LOAD_MAP_HORIZ:
   case LIB_LOAD_STAMP_MAP: return lib_rect(x, entry, p0);
   case LIB_DMA_XFER: /* D0.l = destination command, D1.l = source, D2.w = words */
     return lib_dma(x, c->d[0], c->d[1], c->d[2] & 0xFFFFU) != 0 ? -1 : LIB_FINISHED;
-  case LIB_DMA_XFER_WORD_RAM: { /* the Word RAM source arrives one word late: DMA from source + 2, then the first word through the data port */
-    const uint32_t words = c->d[2] & 0xFFFFU;
-    if (words == 0U) return LIB_FINISHED;
-    if (words > 1U && lib_dma(x, c->d[0], c->d[1] + 2U, words) != 0) return -1;
-    if (rd(x, c->d[1], 2U, &v) != 0 || wr(x, LIB_VDP_CTRL, 4U, c->d[0]) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0) return -1;
-    return LIB_FINISHED;
-  }
+  case LIB_DMA_XFER_WORD_RAM: return lib_dma_word_ram(x, c->d[0], c->d[1], c->d[2] & 0xFFFFU) != 0 ? -1 : LIB_FINISHED;
   case LIB_DISP_ENABLE: return lib_vdp_modify(x, 1U, 0x40U, 0U) != 0 ? -1 : LIB_FINISHED;
   case LIB_DISP_DISABLE: return lib_vdp_modify(x, 1U, 0U, 0x40U) != 0 ? -1 : LIB_FINISHED;
-  case LIB_BLANK_DISPLAY: /* colour 0 black in CRAM and in the palette cache, display off */
-    if (wr(x, LIB_VDP_CTRL, 4U, UINT32_C(0xC0000000)) != 0 || wr(x, LIB_VDP_DATA, 2U, 0U) != 0 || wr(x, LIB_PALETTE_CACHE, 2U, 0U) != 0) return -1;
+  case LIB_BLANK_DISPLAY: /* colour 0 black in CRAM (its cache keeps the colour), display off */
+    if (wr(x, LIB_VDP_CTRL, 4U, UINT32_C(0xC0000000)) != 0 || wr(x, LIB_VDP_DATA, 2U, 0U) != 0) return -1;
     return lib_vdp_modify(x, 1U, 0U, 0x40U) != 0 ? -1 : LIB_FINISHED;
   case LIB_LOAD_PAL:
   case LIB_LOAD_PAL_UPDATE: { /* A1 -> {CRAM byte offset, colours - 1, colour words} into the palette cache */
@@ -871,20 +959,21 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     for (i = 0; i < count; ++i)
       if (rd(x, c->a[1] + 2U + 2U * i, 2U, &v) != 0 || wr(x, LIB_PALETTE_CACHE + offset + 2U * i, 2U, v) != 0) return -1;
     if (entry == LIB_LOAD_PAL_UPDATE && (rd(x, LIB_UPDATE_FLAGS, 1U, &v) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v | 0x01U) != 0)) return -1;
+    c->a[1] += 2U + 2U * count;
     return LIB_FINISHED;
   }
   case LIB_COPY_PAL: /* the palette cache to CRAM (DMA) when the update flag is set; the flag is cleared */
     if (rd(x, LIB_UPDATE_FLAGS, 1U, &v) != 0) return -1;
     if ((v & 0x01U) == 0U) return LIB_FINISHED;
-    if (lib_word_steps(x) != 0 || lib_dma(x, UINT32_C(0xC0000000), LIB_PALETTE_CACHE, 64U) != 0 || lib_restore_steps(x) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v & 0xFEU) != 0) return -1;
+    if (lib_dma(x, UINT32_C(0xC0000000), LIB_PALETTE_CACHE, 64U) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v & 0xFEU) != 0) return -1;
     return LIB_FINISHED;
   case LIB_COPY_SPRLIST: /* the sprite cache to the VRAM sprite table $B800 (DMA) when V-INT flag bit 0 is set */
     if (rd(x, LIB_VINT_FLAGS, 1U, &v) != 0) return -1;
-    if ((v & 0x01U) != 0U && (lib_word_steps(x) != 0 || lib_dma(x, lib_vram_write(0xB800U), LIB_SPRITE_CACHE, 0x140U) != 0 || lib_restore_steps(x) != 0)) return -1;
+    if ((v & 0x01U) != 0U && lib_dma(x, lib_vram_write(0xB800U), LIB_SPRITE_CACHE, 0x140U) != 0) return -1;
     return LIB_FINISHED;
-  case LIB_CLEAR_RAM: { /* A0 = start, D7.l = longs - 1; p0 = longs done */
-    const uint32_t total = c->d[7] + 1U;
-    if (c->d[7] >= 0x10000U || (c->a[0] & 1U) != 0U) /* at most the 256 KiB of 2M Word RAM */ return lib_invalid(x, entry, c->d[7]);
+  case LIB_CLEAR_RAM: { /* A0 = start, D7.w = longs - 1; p0 = longs done */
+    const uint32_t total = (c->d[7] & 0xFFFFU) + 1U;
+    if ((c->a[0] & 1U) != 0U) return lib_invalid(x, entry, c->a[0]);
     for (i = 0; i < LIB_STEP_WORDS / 2U && *p0 < total; ++i, *p0 += 1U)
       if (wr(x, c->a[0] + 4U * *p0, 4U, 0U) != 0) return -1;
     return *p0 >= total ? LIB_FINISHED : LIB_MORE;
@@ -892,12 +981,11 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
   case LIB_VBLANK_WAIT_DEFAULT:
   case LIB_VBLANK_WAIT: /* first step: the flags (D0.b, or 3) to $FFFE26, interrupts on; then sleep until a V-INT handler cleared them */
     if (*p1 == 0U) {
-      if (entry == LIB_VBLANK_WAIT_DEFAULT) c->d[0] = (c->d[0] & UINT32_C(0xFFFFFF00)) | 3U;
-      if (wr(x, LIB_VINT_FLAGS, 1U, c->d[0] & 0xFFU) != 0) return -1;
+      if (wr(x, LIB_VINT_FLAGS, 1U, entry == LIB_VBLANK_WAIT_DEFAULT ? 3U : c->d[0] & 0xFFU) != 0) return -1;
       c->sr = UINT16_C(0x2000);
       *p1 = 1U;
     }
-    if (lib_prng(x, &w) != 0 || rd(x, LIB_VINT_FLAGS, 1U, &v) != 0) return -1;
+    if (lib_prng(x, &c->d[0]) != 0 || rd(x, LIB_VINT_FLAGS, 1U, &v) != 0) return -1; /* D0: the generator's last value, as the original leaves it */
     return v == 0U ? LIB_FINISHED : LIB_SLEEP;
   case LIB_PRINT: { /* A1 -> characters ($FF end, $00 next row at the start column), D0.l = start cell; p0 = bytes read, p1 = row:column */
     uint32_t pitch = 0U, base = 0U;
@@ -920,9 +1008,8 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     return LIB_MORE;
   }
   case LIB_LOAD_1BPP_TILES: { /* A1 -> 8 bytes per tile, D0.l = command, D1.l = colour map (byte v for a pixel pair of value v), D2.w = tiles */
-    const uint32_t total = (c->d[2] & 0xFFFFU) * 8U; /* source bytes (rows) */
+    const uint32_t total = (((c->d[2] - 1U) & 0xFFFFU) + 1U) * 8U; /* source bytes (rows) */
     uint32_t n = 0U;
-    if (*p0 >= total) return LIB_FINISHED;
     if (lib_increment(x, &inc) != 0 || wr(x, LIB_VDP_CTRL, 4U, lib_cmd_at(c->d[0], *p0 * 2U * inc)) != 0) return -1;
     for (; *p0 < total && n < LIB_STEP_WORDS / 2U; *p0 += 1U, ++n) {
       uint32_t row;
@@ -930,15 +1017,22 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
       row = lib_expand_row(c->d[1], v);
       if (wr(x, LIB_VDP_DATA, 2U, row >> 16) != 0 || wr(x, LIB_VDP_DATA, 2U, row & 0xFFFFU) != 0) return -1;
     }
-    return *p0 >= total ? LIB_FINISHED : LIB_MORE;
-  }
-  case LIB_PRNG: return lib_prng(x, &w) != 0 ? -1 : LIB_FINISHED;
-  case LIB_PRNG_MOD: /* D0.w = modulus -> D0.w = a pseudo-random number below it */
-    if ((c->d[0] & 0xFFFFU) == 0U) return lib_invalid(x, entry, 0U);
-    if (lib_prng(x, &w) != 0) return -1;
-    c->d[0] = (c->d[0] & UINT32_C(0xFFFF0000)) | (w % (c->d[0] & 0xFFFFU));
+    if (*p0 < total) return LIB_MORE;
+    c->a[1] += total;
+    c->d[2] |= 0xFFFFU;
     return LIB_FINISHED;
-  case LIB_CLEAR_COMM: /* main COMFLAGS byte, COMCMD0-7 and their caches ($FFFDDE flag caches, $FFFDE0-$FFFDEF) */
+  }
+  case LIB_PRNG: return lib_prng(x, &c->d[0]) != 0 ? -1 : LIB_FINISHED; /* D0.l: the generator's value */
+  case LIB_PRNG_MOD: { /* D0.w = n (signed) -> D1.l = v x n for the next value v (signed), D0.l = (v + $8000) x n / $10000: 0 to n - 1 */
+    const uint32_t n = lib_sign16(c->d[0]);
+    uint32_t sum;
+    if (lib_prng(x, &w) != 0) return -1;
+    c->d[1] = lib_sign16(w) * n;
+    sum = c->d[1] + (n << 15);
+    c->d[0] = (sum >> 16) | ((sum & UINT32_C(0x80000000)) != 0U ? UINT32_C(0xFFFF0000) : 0U);
+    return LIB_FINISHED;
+  }
+  case LIB_CLEAR_COMM: /* main's COMFLAGS byte, COMCMD0-7 and their caches ($FFFDDE / $FFFDDF, $FFFDE0-$FFFDEF) */
     if (wr(x, 0xA1200EU, 1U, 0U) != 0) return -1;
     for (i = 0; i < 8U; ++i)
       if (wr(x, 0xA12010U + 2U * i, 2U, 0U) != 0) return -1;
@@ -950,13 +1044,13 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0) return -1;
     return LIB_FINISHED;
   case LIB_SET_VBLANK: return wr(x, LIB_MLEVEL6_TARGET, 4U, c->a[1]) != 0 ? -1 : LIB_FINISHED;
-  case LIB_TO_BCD_BYTE:
-    if ((c->d[1] & 0xFFU) > 99U) return lib_invalid(x, entry, c->d[1] & 0xFFU);
-    c->d[1] = (c->d[1] & UINT32_C(0xFFFFFF00)) | lib_bcd(c->d[1] & 0xFFU);
+  case LIB_TO_BCD_BYTE: /* D1.b -> two digits in the low word, the tens once more in the high word */
+    v = c->d[1] & 0xFFU;
+    c->d[1] = ((v / 10U) << 16) | lib_bcd(v);
     return LIB_FINISHED;
-  case LIB_TO_BCD:
-    if ((c->d[1] & 0xFFFFU) > 9999U) return lib_invalid(x, entry, c->d[1] & 0xFFFFU);
-    c->d[1] = (c->d[1] & UINT32_C(0xFFFF0000)) | lib_bcd(c->d[1] & 0xFFFFU);
+  case LIB_TO_BCD: /* D1.w -> four digits */
+    v = c->d[1] & 0xFFFFU;
+    c->d[1] = (((v % 100U) / 10U) << 16) | (lib_bcd(v / 100U) << 8) | lib_bcd(v % 100U);
     return LIB_FINISHED;
   case LIB_GFX_DECOMP:
   case LIB_GFX_DECOMP_RAM: return lib_nemesis(x, entry, p);
@@ -974,58 +1068,59 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     const uint32_t pad = (c->d[0] & 0xFFFFU) != 0U ? 1U : 0U;
     uint32_t held = 0U, hit = 0U, count = 0U, value = 0U;
     if (rd(x, LIB_JOY_HOLD + 2U * pad, 1U, &held) != 0 || rd(x, LIB_JOY_HOLD + 2U * pad + 1U, 1U, &hit) != 0 || rd(x, LIB_JOY_REPEAT + pad, 1U, &count) != 0) return -1;
-    if ((held & 0x0FU) == 0U) {
-      count = 0U;
-    } else if ((hit & 0x0FU) != 0U || count == 0U) {
-      value = held & 0x0FU;
+    if ((held & 0x0FU) == 0U) return wr(x, c->a[1], 1U, 0U) != 0 ? -1 : LIB_FINISHED; /* the counter stays */
+    if ((hit & 0x0FU) != 0U) {
+      value = hit & 0x0FU;
       count = LIB_JOY_FIRST_DELAY;
-    } else if (--count == 0U) {
+    } else if (count == 0U) {
       value = held & 0x0FU;
       count = LIB_JOY_NEXT_DELAY;
+    } else {
+      count -= 1U;
     }
     return wr(x, LIB_JOY_REPEAT + pad, 1U, count) != 0 || wr(x, c->a[1], 1U, value) != 0 ? -1 : LIB_FINISHED;
   }
-  case LIB_COMM_SYNC: /* IFL2; then, when the sub's flag bit 0 asks for it, the exchange: main's bit 0 set and bit 1 toggled, the sub's bit 1 awaited to follow, the command words out, the status words in */
+  case LIB_COMM_SYNC: /* Main's flag bit 0, then IFL2. If the sub's flag bit 0 asks for it, the exchange: wait until the sub's bit 1 equals the phase (bit 0 of main's flag cache, which every exchange
+                       * turns over), send and clear the command cache, fetch the status words. Main's flag bit 1 at the end. (ADR 0370) */
     if (*p0 == 0U) {
-      uint32_t sub = 0U;
-      if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0 || rd(x, 0xA1200FU, 1U, &sub) != 0 || wr(x, LIB_COMM_CACHE + 1U, 1U, sub) != 0) return -1;
-      if ((sub & 1U) == 0U) return LIB_FINISHED;
-      if (rd(x, 0xA1200EU, 1U, &v) != 0) return -1;
-      v = (v | 1U) ^ 2U;
-      if (wr(x, 0xA1200EU, 1U, v) != 0 || wr(x, LIB_COMM_CACHE, 1U, v) != 0) return -1;
+      if (rd(x, 0xA1200EU, 1U, &v) != 0 || wr(x, 0xA1200EU, 1U, v | 0x01U) != 0) return -1;
       *p0 = 1U;
+      return LIB_MORE;
+    }
+    if (*p0 == 1U) { /* about the time the original leaves the sub to answer: 4 to 9 microseconds (observed) */
+      *p0 = 2U;
       return LIB_WAIT;
     }
-    if (rd(x, 0xA1200EU, 1U, &v) != 0 || rd(x, 0xA1200FU, 1U, &w) != 0) return -1;
-    if (((v ^ w) & 2U) != 0U) return LIB_WAIT;
-    for (i = 0; i < 8U; ++i)
-      if (rd(x, LIB_COMM_CACHE + 2U + 2U * i, 2U, &v) != 0 || wr(x, 0xA12010U + 2U * i, 2U, v) != 0 || rd(x, 0xA12020U + 2U * i, 2U, &v) != 0 || wr(x, LIB_COMM_CACHE + 18U + 2U * i, 2U, v) != 0) return -1;
-    return wr(x, LIB_COMM_CACHE + 1U, 1U, w) != 0 ? -1 : LIB_FINISHED;
+    if (*p0 == 2U && (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0)) return -1;
+    if (rd(x, 0xA1200FU, 1U, &w) != 0 || rd(x, LIB_COMM_CACHE, 1U, &v) != 0) return -1;
+    if (*p0 == 2U) {
+      if ((w & 1U) == 0U) {
+        if (wr(x, LIB_COMM_CACHE, 1U, v & 0xFDU) != 0) return -1;
+      } else {
+        if (wr(x, LIB_COMM_CACHE, 1U, (v | 2U) ^ 1U) != 0) return -1;
+        *p0 = 3U;
+        return LIB_MORE;
+      }
+    } else {
+      if ((((w >> 1) ^ v) & 1U) != 0U) return LIB_WAIT;
+      if (wr(x, LIB_COMM_CACHE + 1U, 1U, w) != 0) return -1;
+      for (i = 0; i < 8U; ++i)
+        if (rd(x, LIB_COMM_CACHE + 2U + 2U * i, 2U, &v) != 0 || wr(x, 0xA12010U + 2U * i, 2U, v) != 0 || wr(x, LIB_COMM_CACHE + 2U + 2U * i, 2U, 0U) != 0 || rd(x, 0xA12020U + 2U * i, 2U, &v) != 0 ||
+            wr(x, LIB_COMM_CACHE + 18U + 2U * i, 2U, v) != 0)
+          return -1;
+    }
+    return rd(x, 0xA1200EU, 1U, &v) != 0 || wr(x, 0xA1200EU, 1U, v | 0x02U) != 0 ? -1 : LIB_FINISHED;
+  case LIB_SET_COMCMD0: /* D0.w, D1.w -> two words of the command cache */
+  case LIB_SET_COMCMD2:
+  case LIB_SET_COMCMD4:
+  case LIB_SET_COMCMD6: {
+    const uint32_t at = LIB_COMM_CACHE + 2U + (entry == LIB_SET_COMCMD0 ? 0U : entry == LIB_SET_COMCMD2 ? 4U : entry == LIB_SET_COMCMD4 ? 8U : 12U);
+    return wr(x, at, 2U, c->d[0] & 0xFFFFU) != 0 || wr(x, at + 2U, 2U, c->d[1] & 0xFFFFU) != 0 ? -1 : LIB_FINISHED;
+  }
   case LIB_COMM_WAIT_BIT6: /* until the sub's flag bit 6 is set, then main's bit 2 cleared */
     if (rd(x, 0xA1200FU, 1U, &v) != 0) return -1;
     if ((v & 0x40U) == 0U) return LIB_WAIT;
-    return rd(x, 0xA1200EU, 1U, &v) != 0 || wr(x, 0xA1200EU, 1U, v & 0xFBU) != 0 || wr(x, LIB_COMM_CACHE, 1U, v & 0xFBU) != 0 ? -1 : LIB_FINISHED;
-  case LIB_DMA_FILL: { /* as the VDP's fill: the first word is the value, every byte after it the value's high byte */
-    const uint32_t total = c->d[1] & 0xFFFFU, high = (c->d[2] >> 8) & 0xFFU, n = total - *p0 < LIB_STEP_WORDS ? total - *p0 : LIB_STEP_WORDS;
-    if (total == 0U) return LIB_FINISHED;
-    if (lib_word_steps(x) != 0 || lib_fill_run(x, c->d[0], 2U, *p0, n, (high << 8) | high) != 0) return -1;
-    if (*p0 == 0U && lib_fill_run(x, c->d[0], 2U, 0U, 1U, (high << 8) | (c->d[2] & 0xFFU)) != 0) return -1;
-    if (lib_restore_steps(x) != 0) return -1;
-    *p0 += n;
-    return *p0 >= total ? LIB_FINISHED : LIB_MORE;
-  }
-  case LIB_DMA_COPY: { /* VRAM to VRAM: D0.l = destination command, D1.w = source address, D2.w = bytes, upwards like the VDP's copy */
-    const uint32_t total = c->d[2] & 0xFFFFU, source = c->d[1] & 0xFFFFU;
-    if (((total | source | (c->d[0] >> 16)) & 1U) != 0U) return lib_invalid(x, entry, c->d[1]);
-    if (lib_word_steps(x) != 0) return -1;
-    for (i = 0; i < 128U && *p0 < total; ++i, *p0 += 2U) {
-      const uint32_t at = (source + *p0) & 0xFFFFU;
-      if (wr(x, LIB_VDP_CTRL, 4U, ((at & 0x3FFFU) << 16) | (at >> 14)) != 0 || rd(x, LIB_VDP_DATA, 2U, &v) != 0 || wr(x, LIB_VDP_CTRL, 4U, lib_cmd_at(c->d[0], *p0)) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0)
-        return -1;
-    }
-    if (lib_restore_steps(x) != 0) return -1;
-    return *p0 >= total ? LIB_FINISHED : LIB_MORE;
-  }
+    return rd(x, 0xA1200EU, 1U, &v) != 0 || wr(x, 0xA1200EU, 1U, v & 0xFBU) != 0 ? -1 : LIB_FINISHED;
   case LIB_DMA_QUEUE: { /* A1 -> {words.w, command.l, source.l} up to a length of 0; one transfer per step; A1 is left behind the end mark */
     uint32_t words = 0U, cmd = 0U, source = 0U;
     const uint32_t at = c->a[1] + 10U * *p0;
@@ -1035,22 +1130,17 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
       return LIB_FINISHED;
     }
     if (rd(x, at + 2U, 4U, &cmd) != 0 || rd(x, at + 6U, 4U, &source) != 0) return -1;
-    if ((source & UINT32_C(0x00E00000)) == UINT32_C(0x00200000)) { /* Word RAM: the one-word delay compensated, as DMA_XFER_WORD_RAM */
-      if (words > 1U && lib_dma(x, cmd, source + 2U, words) != 0) return -1;
-      if (rd(x, source, 2U, &v) != 0 || wr(x, LIB_VDP_CTRL, 4U, cmd) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0) return -1;
-    } else if (lib_dma(x, cmd, source, words) != 0) {
-      return -1;
-    }
+    if (lib_dma_word_ram(x, cmd, source, words) != 0) return -1; /* every entry as a Word RAM source: the queue is not for work RAM */
     *p0 += 1U;
     return LIB_MORE;
   }
-  case LIB_PAL_FADEOUT: { /* D0.w = byte offset, D1.w = colours: one level darker; Z set when all are black */
-    const uint32_t offset = c->d[0] & 0xFFFFU, count = c->d[1] & 0xFFFFU;
+  case LIB_PAL_FADEOUT: { /* D0.w = byte offset, D1.w = colours - 1: one level darker; Z set when all are black */
+    const uint32_t offset = c->d[0] & 0xFFFFU, count = (c->d[1] & 0xFFFFU) + 1U;
     uint32_t any = 0U;
     if ((offset & 1U) != 0U || count > 64U || offset + 2U * count > 0x80U) return lib_invalid(x, entry, (offset << 16) | count);
     for (i = 0; i < count; ++i) {
       if (rd(x, LIB_PALETTE_CACHE + offset + 2U * i, 2U, &v) != 0) return -1;
-      v = lib_fade(v, 0U);
+      v = lib_darker(v, 2U);
       any |= v;
       if (wr(x, LIB_PALETTE_CACHE + offset + 2U * i, 2U, v) != 0) return -1;
     }
@@ -1062,80 +1152,111 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     uint32_t offset = 0U, count = 0U;
     if (rd(x, c->a[1], 1U, &offset) != 0 || rd(x, c->a[1] + 1U, 1U, &count) != 0) return -1;
     if ((offset & 1U) != 0U || offset + 2U * (count + 1U) > 0x80U) return lib_invalid(x, entry, (offset << 8) | count);
-    return wr(x, LIB_FADE_INDEX, 2U, (offset << 8) | count) != 0 || wr(x, LIB_FADE_INDEX + 2U, 2U, LIB_FADE_STEPS) != 0 || wr(x, LIB_FADE_INDEX + 4U, 4U, c->a[1] + 2U) != 0 ? -1 : LIB_FINISHED;
+    return wr(x, LIB_FADE_INDEX, 2U, (offset << 8) | count) != 0 || wr(x, LIB_FADE_INDEX + 2U, 2U, LIB_FADE_DISTANCE) != 0 || wr(x, LIB_FADE_INDEX + 4U, 4U, c->a[1] += 2U) != 0 ? -1 : LIB_FINISHED;
   }
-  case LIB_PAL_FADEIN: { /* one level nearer to the target; the step word is 0 when it is reached */
-    uint32_t range = 0U, steps = 0U, target = 0U, want = 0U;
-    if (rd(x, LIB_FADE_INDEX, 2U, &range) != 0 || rd(x, LIB_FADE_INDEX + 2U, 2U, &steps) != 0 || rd(x, LIB_FADE_INDEX + 4U, 4U, &target) != 0) return -1;
-    if (steps == 0U) return LIB_FINISHED;
+  case LIB_PAL_FADEIN: { /* the target colours less the distance, which shrinks by one level per call; at 0 the target stays */
+    uint32_t range = 0U, distance = 0U, target = 0U;
+    if (rd(x, LIB_FADE_INDEX, 2U, &range) != 0 || rd(x, LIB_FADE_INDEX + 2U, 2U, &distance) != 0 || rd(x, LIB_FADE_INDEX + 4U, 4U, &target) != 0) return -1;
     if (((range >> 8) & 1U) != 0U || (range >> 8) + 2U * ((range & 0xFFU) + 1U) > 0x80U) return lib_invalid(x, entry, range);
-    for (i = 0; i <= (range & 0xFFU); ++i) {
-      const uint32_t at = LIB_PALETTE_CACHE + (range >> 8) + 2U * i;
-      if (rd(x, at, 2U, &v) != 0 || rd(x, target + 2U * i, 2U, &want) != 0 || wr(x, at, 2U, lib_fade(v, want)) != 0) return -1;
-    }
+    for (i = 0; i <= (range & 0xFFU); ++i)
+      if (rd(x, target + 2U * i, 2U, &v) != 0 || wr(x, LIB_PALETTE_CACHE + (range >> 8) + 2U * i, 2U, lib_darker(v, distance)) != 0) return -1;
     if (rd(x, LIB_UPDATE_FLAGS, 1U, &v) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v | 1U) != 0) return -1;
-    return wr(x, LIB_FADE_INDEX + 2U, 2U, steps - 1U) != 0 ? -1 : LIB_FINISHED;
+    return distance >= 2U && wr(x, LIB_FADE_INDEX + 2U, 2U, distance - 2U) != 0 ? -1 : LIB_FINISHED;
   }
+  case LIB_DISP_SPROBJ: /* A0 -> entity, A2 -> where its sprites go, D6.b = the first link */
+    v = c->d[6] & 0xFFU;
+    if (lib_sprites(x, c->a[0], &c->a[2], &v) != 0) return -1;
+    c->d[6] = (c->d[6] & UINT32_C(0xFFFFFF00)) | (v & 0xFFU);
+    return LIB_FINISHED;
   default: /* documented, no well-specified contract or not in this slice: the typed class-1 fault, never a silent success */
     return lib_unimplemented(x, entry);
   }
 }
 
-/* The library's frame protocol in the default V-INT handler: a program that asked for a frame (VBLANK_WAIT* stored non-zero flags in $FFFE26) gets
- * the documented per-frame work - sprite list (flag bit 0) and palette (update flag) copies, then after the _vint_ex hook the joypad read and the
- * flags cleared, which ends the wait. With the flags 0 the handler touches neither the VDP nor the controller ports: such a program drives them itself. */
-static int lib_frame_begin(ScdNativeCtx *x) {
-  uint32_t flags = 0U, p[LIB_PROGRESS] = {0U};
-  if (rd(x, LIB_VINT_FLAGS, 1U, &flags) != 0) return 1;
-  if (flags == 0U) return 0;
-  return lib_work(x, LIB_COPY_SPRLIST, p) < 0 || lib_work(x, LIB_COPY_PAL, p) < 0;
-}
-
-static int lib_frame_end(ScdNativeCtx *x) {
-  uint32_t flags = 0U, p[LIB_PROGRESS] = {0U};
-  if (rd(x, LIB_VINT_FLAGS, 1U, &flags) != 0) return 1;
-  if (flags == 0U) return 0;
-  return lib_work(x, LIB_READ_JOYPAD, p) < 0 || wr(x, LIB_VINT_FLAGS, 1U, 0U) != 0;
-}
-
 /* A library entry's first step; work left over continues on the SCD_NSVC_M_LIB_STEP continuation with a progress frame on the guest stack
  * (entry.w, tag.w, p0.l, p1.l; the CDCTRN precedent): re-entrant, and no firmware state. */
-/* VBLANK_HANDLER ($290, ADR 0369): the documented vertical interrupt routine - the COMM exchange, the sprite and palette copies, the user's hook when flag bit 1 asks for it, the pads, the
- * frame count, the flags cleared. It is installed as the V-INT target or called from a program's own handler; which of the two shows in what lies on the stack: an exception frame begins with a
- * status register whose supervisor bit is set, a return address never does (its upper word is at most $00FF). All registers survive. */
+/* VBLANK_HANDLER ($290): a vertical interrupt handler (it returns with RTE). The COMM exchange; then, unless the fast flag is set, the palette copy and - when flag bit 1 asks for it - the user's hook and
+ * the frame count; the pads; the flags cleared. The sprite list is the hook's business. All registers survive. */
 static int scd_native_vblank(ScdNativeCtx *x) {
-  uint32_t flag = 0U, p[LIB_PROGRESS] = {0U};
-  if (save_regs(x, 8U, 7U) != 0) return 1;
-  if (lib_work(x, LIB_COMM_SYNC, p) < 0 || rd(x, 0xA1200FU, 1U, &flag) != 0) return 1;
-  scd_nc(x)->pc = scd_native_entry_of((flag & 1U) != 0U ? SCD_NSVC_M_VBLANK_COMM : SCD_NSVC_M_VBLANK_WORK);
+  if (save_regs(x, 8U, 7U) != 0 || push32(x, 0U) != 0) return 1; /* the exchange's progress */
+  scd_nc(x)->pc = scd_native_entry_of(SCD_NSVC_M_VBLANK_COMM);
   return done(x);
 }
 
-static int scd_native_vblank_comm(ScdNativeCtx *x) { /* the rest of the exchange: the sub's answer is awaited here, the registers are already saved */
-  uint32_t p[LIB_PROGRESS] = {1U};
-  const int r = lib_work(x, LIB_COMM_SYNC, p);
+static int scd_native_vblank_comm(ScdNativeCtx *x) {
+  ScdCpu *c = scd_nc(x);
+  uint32_t p[LIB_PROGRESS] = {0U};
+  int r;
+  if (rd(x, c->a[7], 4U, &p[0]) != 0) return 1;
+  r = lib_work(x, LIB_COMM_SYNC, p);
   if (r < 0) return 1;
-  if (r == LIB_WAIT) return wait(x);
-  scd_nc(x)->pc = scd_native_entry_of(SCD_NSVC_M_VBLANK_WORK);
+  if (r != LIB_FINISHED) return wr(x, c->a[7], 4U, p[0]) != 0 ? 1 : r == LIB_WAIT ? wait(x) : done(x);
+  c->a[7] += 4U;
+  c->pc = scd_native_entry_of(SCD_NSVC_M_VBLANK_WORK);
   return done(x);
 }
 
 static int scd_native_vblank_work(ScdNativeCtx *x) {
   uint32_t fast = 0U, flags = 0U, p[LIB_PROGRESS] = {0U};
   if (rd(x, LIB_FAST_FLAG, 1U, &fast) != 0 || rd(x, LIB_VINT_FLAGS, 1U, &flags) != 0) return 1;
-  if (fast == 0U && (lib_work(x, LIB_COPY_SPRLIST, p) < 0 || lib_work(x, LIB_COPY_PAL, p) < 0)) return 1;
-  if ((flags & 2U) != 0U) return call(x, SCD_NATIVE_MAIN_VINT_EX_SLOT, SCD_NSVC_M_VBLANK_RET);
+  if (fast == 0U && lib_work(x, LIB_COPY_PAL, p) < 0) return 1;
+  if (fast == 0U && (flags & 2U) != 0U) {
+    if (rd(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, &flags) != 0 || wr(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, (flags + 1U) & 0xFFU) != 0) return 1;
+    return call(x, SCD_NATIVE_MAIN_VINT_EX_SLOT, SCD_NSVC_M_VBLANK_RET);
+  }
   scd_nc(x)->pc = scd_native_entry_of(SCD_NSVC_M_VBLANK_RET);
   return done(x);
 }
 
 static int scd_native_vblank_ret(ScdNativeCtx *x) {
-  uint32_t v = 0U, p[LIB_PROGRESS] = {0U};
-  if (lib_work(x, LIB_READ_JOYPAD, p) < 0) return 1;
-  if (rd(x, LIB_FAST_FLAG, 1U, &v) != 0) return 1;
-  if (v == 0U && (rd(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, (v + 1U) & 0xFFU) != 0)) return 1;
-  if (wr(x, LIB_VINT_FLAGS, 1U, 0U) != 0 || restore_regs(x, 8U, 7U) != 0 || rd(x, scd_nc(x)->a[7], 2U, &v) != 0) return 1;
-  return (v & 0x2000U) != 0U ? rte(x) : rts(x);
+  uint32_t p[LIB_PROGRESS] = {0U};
+  if (lib_work(x, LIB_READ_JOYPAD, p) < 0 || wr(x, LIB_VINT_FLAGS, 1U, 0U) != 0 || restore_regs(x, 8U, 7U) != 0) return 1;
+  return rte(x);
+}
+
+/* PROCESS_ENTITIES ($2F4): A0 -> the entities, A1 -> the sprite list, D0.w = entities - 1, D1.w = bytes from one to the next. For each whose state word is not 0: JSR of its routine (the state's low 15
+ * bits are a byte offset into the table of longs at $FFFE34) with A0 = the entity and A1 = the routine, its speed added to its position, then - if the state still is not 0 - its sprites. The
+ * last sprite's link is cleared; without any, the list's first long. Frame on the stack: state.w of the loop, {D0.w, D1.w, A0.l}. */
+static int scd_native_entities(ScdNativeCtx *x, int after_routine) {
+  ScdCpu *c = scd_nc(x);
+  uint32_t v = 0U, list = 0U, link = 0U, i;
+  if (after_routine == 0) {
+    c->d[0] &= 0xFFFFU;
+    if (wr(x, LIB_ENTITY_LIST, 4U, c->a[1]) != 0 || wr(x, LIB_ENTITY_LINK, 1U, 1U) != 0) return 1;
+  } else {
+    if (rd(x, c->a[7], 2U, &c->d[0]) != 0 || rd(x, c->a[7] + 2U, 2U, &v) != 0 || rd(x, c->a[7] + 4U, 4U, &c->a[0]) != 0) return 1;
+    c->d[1] = (c->d[1] & UINT32_C(0xFFFF0000)) | v;
+    c->a[7] += 8U;
+    for (i = 0; i < 2U; ++i) {
+      uint32_t position = 0U, speed = 0U;
+      if (rd(x, c->a[0] + 8U + 4U * i, 4U, &position) != 0 || rd(x, c->a[0] + 16U + 4U * i, 4U, &speed) != 0 || wr(x, c->a[0] + 8U + 4U * i, 4U, position + speed) != 0) return 1;
+    }
+    if (rd(x, c->a[0], 2U, &v) != 0 || rd(x, LIB_ENTITY_LIST, 4U, &list) != 0 || rd(x, LIB_ENTITY_LINK, 1U, &link) != 0) return 1;
+    if (v != 0U && (lib_sprites(x, c->a[0], &list, &link) != 0 || wr(x, LIB_ENTITY_LIST, 4U, list) != 0 || wr(x, LIB_ENTITY_LINK, 1U, link & 0xFFU) != 0)) return 1;
+    c->a[0] += lib_sign16(c->d[1]);
+    c->d[0] = (c->d[0] - 1U) & 0xFFFFU;
+  }
+  for (i = 0; i < 64U && c->d[0] != 0xFFFFU; ++i) {
+    if (rd(x, c->a[0], 2U, &v) != 0) return 1;
+    if (v != 0U) {
+      uint32_t table = 0U, routine = 0U;
+      if (rd(x, LIB_ENTITY_ROUTINES, 4U, &table) != 0 || rd(x, table + (v & 0x7FFFU), 4U, &routine) != 0) return 1;
+      c->a[7] -= 8U;
+      if (wr(x, c->a[7], 2U, c->d[0]) != 0 || wr(x, c->a[7] + 2U, 2U, c->d[1] & 0xFFFFU) != 0 || wr(x, c->a[7] + 4U, 4U, c->a[0]) != 0) return 1;
+      c->a[1] = routine;
+      return call(x, routine, SCD_NSVC_M_ENTITY_RET);
+    }
+    c->a[0] += lib_sign16(c->d[1]);
+    c->d[0] = (c->d[0] - 1U) & 0xFFFFU;
+  }
+  if (c->d[0] != 0xFFFFU) { /* a long run of empty entities goes on in the next step */
+    c->pc = scd_native_entry_of(SCD_NSVC_M_ENTITY_MORE);
+    return done(x);
+  }
+  if (rd(x, LIB_ENTITY_LIST, 4U, &list) != 0 || rd(x, LIB_ENTITY_LINK, 1U, &link) != 0) return 1;
+  if ((link == 1U ? wr(x, list, 4U, 0U) : wr(x, list - 5U, 1U, 0U)) != 0) return 1;
+  c->a[2] = list;
+  return rts(x);
 }
 
 static uint32_t lib_frame_bytes(uint32_t entry) {
@@ -1167,6 +1288,7 @@ static int scd_native_library(ScdNativeCtx *x) {
   if (x->pc == SCD_NATIVE_MAIN_SEGA_LOGO) return rts(x);
   if (x->pc == LIB_ENTRY || x->pc == LIB_RESET) return scd_native_main_restart(x);
   if (x->pc == LIB_VBLANK_HANDLER) return scd_native_vblank(x);
+  if (x->pc == LIB_PROCESS_ENTITIES) return scd_native_entities(x, 0);
   r = lib_work(x, x->pc, p);
   if (r == LIB_FINISHED) return rts(x);
   if (r < 0) return 1;
@@ -1190,7 +1312,7 @@ static int scd_native_library_step(ScdNativeCtx *x) {
   if (r < 0) return 1;
   if (r == LIB_FINISHED) {
     if (entry == LIB_CLEAR_RAM) { /* the part of this frame that lies inside the region is cleared memory, too */
-      const uint32_t first = c->a[0] & UINT32_C(0x00FFFFFF), bytes = 4U * (c->d[7] + 1U);
+      const uint32_t first = c->a[0] & UINT32_C(0x00FFFFFF), bytes = 4U * ((c->d[7] & 0xFFFFU) + 1U);
       for (i = 0; i < frame; i += 2U)
         if ((((c->a[7] + i) & UINT32_C(0x00FFFFFF)) - first) < bytes && wr(x, c->a[7] + i, 2U, 0U) != 0) return 1;
     }
@@ -1206,15 +1328,8 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
   uint32_t v = 0U;
   switch (service) {
   case SCD_NSVC_M_RESET: return scd_native_main_reset(x);
-  case SCD_NSVC_M_VINT: /* IFL2 to the sub, count the frame, JSR _vint_ex (D0-D1/A0-A1 preserved around it) */
-    if (save_regs(x, 2U, 2U) != 0) return 1;
+  case SCD_NSVC_M_VINT: /* until a program installs its own: IFL2 to the sub, nothing else */
     if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0) return 1;
-    if (rd(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, (v + 1U) & 0xFFU) != 0) return 1;
-    if (lib_frame_begin(x) != 0) return 1;
-    return call(x, SCD_NATIVE_MAIN_VINT_EX_SLOT, SCD_NSVC_M_VINT_RET);
-  case SCD_NSVC_M_VINT_RET:
-    if (lib_frame_end(x) != 0) return 1;
-    if (restore_regs(x, 2U, 2U) != 0) return 1;
     return rte(x);
   case SCD_NSVC_M_RTS: return rts(x);
   case SCD_NSVC_M_RTE: return rte(x);
@@ -1223,6 +1338,8 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
   case SCD_NSVC_M_VBLANK_COMM: return scd_native_vblank_comm(x);
   case SCD_NSVC_M_VBLANK_WORK: return scd_native_vblank_work(x);
   case SCD_NSVC_M_VBLANK_RET: return scd_native_vblank_ret(x);
+  case SCD_NSVC_M_ENTITY_RET: return scd_native_entities(x, 1);
+  case SCD_NSVC_M_ENTITY_MORE: return scd_native_entities(x, 2);
   default: break;
   }
   if (service >= SCD_NSVC_M_SLOT_FAULT0 && service < SCD_NSVC_M_SLOT_FAULT0 + SCD_NATIVE_MAIN_SLOT_COUNT)
@@ -2808,6 +2925,8 @@ static int scd_native_sub_reset(ScdNativeCtx *x) {
     if (rd(x, SCD_NATIVE_WORD_RAM_SUB + 0x40U, 4U, &n->sp_address) != 0 || rd(x, SCD_NATIVE_WORD_RAM_SUB + 0x44U, 4U, &n->sp_size) != 0) return 1;
     if (n->sp_size < 0x24U || n->sp_size > SCD_NATIVE_SP_MAX || n->sp_address > UINT32_C(0x00FFFFFF) || n->sp_address + n->sp_size < n->sp_address)
       return scd_native_sub_fail_boot(x, SCD_NATIVE_BOOT_BAD_HEADER);
+    if (rd(x, SCD_NATIVE_WORD_RAM_SUB + 0x30U, 4U, &v) != 0) return 1;
+    if (v >= SCD_NATIVE_IP_AREA_END) return scd_native_sub_fail_boot(x, SCD_NATIVE_BOOT_BAD_HEADER); /* an IP that begins outside the boot area */
     end = n->sp_address + n->sp_size;
     if (end < SCD_NATIVE_IP_AREA_END) end = SCD_NATIVE_IP_AREA_END;
     n->boot_blocks = (end + 2047U) / 2048U;

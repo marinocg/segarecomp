@@ -517,8 +517,19 @@ static int scd_dump_pcm_registers(const ScdMachine *m, const char *dir) {
   return fclose(f) != 0;
 }
 
-static int scd_dump_state(const ScdMachine *m, const char *dir) {
-  return scd_dump_pcm_registers(m, dir) ||
+static int scd_dump_comm(const ScdMachine *m, const char *dir) { /* main's COMFLAGS byte, a pad byte, COMCMD0-7 (SEG-154-T008) */
+  uint8_t bytes[18] = {0U};
+  unsigned i;
+  bytes[0] = m->ga.main_flag;
+  for (i = 0; i < 8U; ++i) {
+    bytes[2U + 2U * i] = (uint8_t)(m->ga.comcmd[i] >> 8);
+    bytes[3U + 2U * i] = (uint8_t)m->ga.comcmd[i];
+  }
+  return scd_dump_file(dir, "main_comm.bin", bytes, sizeof bytes);
+}
+
+static int scd_dump_state(ScdMachine *m, const char *dir) {
+  return scd_dump_comm(m, dir) || scd_dump_pcm_registers(m, dir) || (m->vdp_host != NULL && scd_vdp_dump(m, dir) != 0) ||
          scd_dump_file(dir, "work_ram.bin", m->work_ram, sizeof m->work_ram) || scd_dump_file(dir, "prg_ram.bin", m->prg_ram, sizeof m->prg_ram) ||
          scd_dump_file(dir, "word_ram_2m.bin", m->word_ram, sizeof m->word_ram) || scd_dump_file(dir, "pcm_ram.bin", m->pcm.ram, sizeof m->pcm.ram) ||
          scd_dump_file(dir, "cdc_buffer.bin", m->cdc.buffer, SCD_CDC_BUFFER_BYTES) ||

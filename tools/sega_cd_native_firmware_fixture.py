@@ -98,6 +98,9 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import sega_cd_bios_loader_fixture as LF  # noqa: E402  (the minimal ISO9660 volume)
 import sega_cd_fixture_disc as F  # noqa: E402
+
+F.BIOS_HEADER = True
+SUB_HOOK = None          # tools/sega_cd_reference_probe.py: a function(assembler) that emits the end of the sub program
 import sega_cd_native_mainlib_fixture as ML  # noqa: E402
 
 RESULT = 0xFFC000          # main work RAM result block (IP)
@@ -128,10 +131,11 @@ REGS_ORDER = (0x95, 0x96, 0x85, 0x80, 0x10, 0x83, 0x81, 0x18, 0x20, 0x8A, 0x8B, 
 
 
 def ip_program(pad, ifl2=0):
-    m = F.Asm(0xFF0000)
+    m = F.Asm(F.ip_base())
     if ifl2:
         m.move_sr(0x2700)                                        # only the explicit IFL2s below (the firmware enters with V-INT unmasked)
-    m.jsr(F.absl(0x000364))                                     # the startup presentation entry every disc's security block calls: returns
+    if not F.IP_PREFIX:                                           # a real security block has called it with its own arguments
+        m.jsr(F.absl(0x000364))                                     # the startup presentation entry every disc's security block calls: returns
     m.move("w", F.imm(0x1111), F.absl(RESULT))                  # (reached only after it returned)
     if ifl2:
         m.move("w", F.imm(ifl2 - 1), F.d(2))
@@ -167,10 +171,11 @@ def boot_copy_ip():
     r.rts()
     routine = r.assemble()
     assert b"\xA0\x00" in routine and 64 <= len(routine) <= 0x100
-    m = F.Asm(0xFF0000)
-    m.jsr(F.absl(0x000364))
+    m = F.Asm(F.ip_base())
+    if not F.IP_PREFIX:                                           # a real security block has called it with its own arguments
+        m.jsr(F.absl(0x000364))
     m.move("w", F.imm(0x1111), F.absl(RESULT))
-    m.move("l", F.imm(0xFF0000 + BOOT_COPY_AT), F.a(0))
+    m.move("l", F.imm(F.ip_base() + BOOT_COPY_AT), F.a(0))
     m.move("l", F.imm(BOOT_COPY_DEST), F.a(1))
     m.move("w", F.imm(len(routine) // 2 - 1), F.d(0))
     m.label("copy")
@@ -587,7 +592,7 @@ def wram_main(code):
 
 
 def wram_ip():
-    m = F.Asm(0xFF0000)
+    m = F.Asm(F.ip_base())
     m.move_sr(0x2700)
     m.label("w7")
     m.immop("cmp", "w", 0x7777, F.absl(GA_MAIN + 0x24))
@@ -919,6 +924,8 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         else:
             request(code, 0x0014, 0x00100000)                     # MSCPLAYT {00:10:00}: beyond the disc
     code.move("w", F.imm(0x4444), F.absl(SUB_MARK + 2))
+    if SUB_HOOK is not None:
+        SUB_HOOK(code)
     if case == "mainlib_more":                                   # flags: bit 0 and bit 6 set, bit 1 follows main's
         code.move("w", F.imm(0x4444), F.absl(GA_SUB + 0x22))
         code.label("echo")
@@ -1070,7 +1077,10 @@ def main(argv=None):
     ap.add_argument("--case", required=True, choices=CASES)
     ap.add_argument("--out", required=True, type=pathlib.Path)
     ap.add_argument("--variant", choices=("cooked", "raw"), default="cooked")
+    ap.add_argument("--security", type=pathlib.Path, help="local reference runs only (SEG-154-T008): a file an original BIOS wants in front of the program; never commit the disc")
     args = ap.parse_args(argv)
+    if args.security:
+        F.IP_PREFIX = args.security.read_bytes()
     print(json.dumps(build(args.case, args.out, args.variant), sort_keys=True))
     return 0
 

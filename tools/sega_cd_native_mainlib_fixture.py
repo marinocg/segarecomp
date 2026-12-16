@@ -64,7 +64,7 @@ def expand_1bpp(rows, cmap):
 
 class Builder:
     def __init__(self):
-        self.m = F.Asm(0xFF0000)
+        self.m = F.Asm(F.ip_base())
         self.checks = []      # (result index, expected word, label)
         self.snaps = []       # {"name", "pre": [D0..D7, A0..A6], "out": {index: value}}
         self.data = []        # (label, words) appended after the code

@@ -780,6 +780,26 @@ static int scd_capture_write(const char *dir, const char *name, uint64_t onset, 
   return (fclose(f) != 0) || bad;
 }
 
+static int scd_vdp_dump_file(const char *dir, const char *name, const uint8_t *data, size_t length) {
+  char path[4096];
+  FILE *f;
+  int bad;
+  snprintf(path, sizeof path, "%s/%s", dir, name);
+  f = fopen(path, "wb");
+  if (f == NULL) return 1;
+  bad = fwrite(data, 1U, length, f) != length;
+  return (fclose(f) != 0) || bad;
+}
+
+int scd_vdp_dump(ScdMachine *m, const char *dir) {
+  const GenesisVdpState *v = &((GenesisRuntime *)m->vdp_host)->devices.vdp;
+  uint8_t regs[GENESIS_VDP_REGISTER_COUNT];
+  size_t i;
+  for (i = 0; i < sizeof regs; ++i) regs[i] = (uint8_t)v->registers[i];
+  return scd_vdp_dump_file(dir, "vram.bin", v->vram, sizeof v->vram) || scd_vdp_dump_file(dir, "cram_be.bin", v->cram, sizeof v->cram) ||
+         scd_vdp_dump_file(dir, "vsram.bin", v->vsram, sizeof v->vsram) || scd_vdp_dump_file(dir, "vdp_regs.bin", regs, sizeof regs);
+}
+
 /* The pre-registered canonical frame (ADR 0146 decision 5): u16 LE width, height, then per pixel (mode << 9) | 9-bit CRAM colour
  * (BBBGGGRRR), row-major. Mode is 1 (normal): capture refuses shadow/highlight and the palette-select mode beforehand. */
 static size_t scd_canonical_frame(const GenesisFrameArtifact *f, uint8_t *out) {
