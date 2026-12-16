@@ -905,7 +905,15 @@ int main(void) {
     uint8_t before[10];
     memcpy(before, m->cdd.rx, 10U);
     CDD_TX(8U, 0U, 0U, 0U, 0U, 0U, 0U, 0U);
-    row(w == SCD_STOP_CDD_COMMAND_UNSUPPORTED && memcmp(before, m->cdd.rx, 10U) == 0, "CDD forward scan (not on the boot path): typed stop, nothing changes");
+    row(m->cdd.status == SCD_CDD_SCAN && m->cdd.rx[0] == 0x03U && memcmp(before + 1, m->cdd.rx + 1, 8U) == 0, "CDD forward scan (ADR 0368): SCAN, RS1-RS8 unchanged");
+    CDD_TX(9U, 0U, 0U, 0U, 0U, 0U, 0U, 0U);
+    row(m->cdd.status == SCD_CDD_SCAN_BACK && m->cdd.rx[0] == 0x03U, "CDD backward scan: the same reported status");
+    CDD_TX(13U, 0U, 0U, 0U, 0U, 0U, 0U, 0U);
+    row(m->cdd.status == SCD_CDD_OPEN && m->cdd.rx[0] == 0x05U && m->cdd.lba == 0 && m->ga.cdd_ctrl_hi == 1U, "CDD open tray: OPEN, the position is lost");
+    CDD_TX(3U, 0U, 0U, 0U, 2U, 0U, 0U, 0U);
+    row(m->cdd.status == SCD_CDD_OPEN && m->cdd.rx[0] == 0x05U && m->cdd.pending == 0U, "CDD play with the tray open: answered OPEN, nothing starts");
+    CDD_TX(12U, 0U, 0U, 0U, 0U, 0U, 0U, 0U);
+    row(m->cdd.status == SCD_CDD_TOC_STATUS && m->cdd.rx[0] == 0x00U, "CDD close tray: stopped once, then a disc again");
   }
 
   /* ================================= CDC host-data transfer ================================= */
