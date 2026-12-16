@@ -135,6 +135,8 @@ with tempfile.TemporaryDirectory() as t:
     check(s[0x60][0] == 0x05 and s[0x60][7] == 3 and list(s[0x60][8:11]) == bcd3(c["abs_track3"]),
           f"cdda_once: _CDSTAT after MSCSEEK1 {{3}}: paused at 00:03:03, song 3 ({s[0x60][:12].hex()})")
     check(s[0x80][0] == 0x05 and s[0x80][7] == 3, f"cdda_once: _CDSTAT after the once-play: paused, song 3 ({s[0x80][:8].hex()})")
+    check(s[0xA0][0] == 0x01 and (r.get("cdda") or {}).get("commands", {}).get("resume", 3) == 3,
+          f"cdda_once: MSCPAUSEOFF with no music position (after MSCSTOP) is the drive's resume ({s[0xA0][:8].hex()}, {(r.get('cdda') or {}).get('commands')})")
 
     # MSCPLAYR: repeat; MSCPLAYT: from a time, on through the later tracks.
     e, c, r, prg, runs, faders, s = positive("cdda_repeat")

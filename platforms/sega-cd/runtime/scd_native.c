@@ -771,8 +771,8 @@ static int cd_time_lba(uint32_t t, uint32_t *lba) {
 }
 
 /* A music request's target: a TNO must be an audio track of the last completed TOC read (a data track is not a song), a time must lie inside
- * the disc; MSCPAUSEOFF needs a music position (it resumes one). MSCPAUSEON is the drive's pause command whatever the drive is doing: games
- * issue it to make sure no music plays (a locally held title does so with nothing playing), and a stopped drive simply reports pause. `final` = the drive process is starting the
+ * the disc. MSCPAUSEON / MSCPAUSEOFF are the drive's pause / resume commands whatever the drive is doing: games issue both with nothing playing
+ * (locally held titles do), so they carry no precondition. `final` = the drive process is starting the
  * request (the TOC is required); otherwise the call-time check, which accepts any TNO 1-99 while no TOC is known. 0 when invalid. */
 static int cd_music_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, int final, uint32_t *lba) {
   *lba = 0U;
@@ -791,8 +791,7 @@ static int cd_music_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, int final
       if (cd->track_start[t] <= *lba) in = t;
     return in != 0U && cd->track_data[in] == 0U; /* a time inside a data track is not music (as a data track's TNO is not a song) */
   }
-  if (fn == 0x0003U) return 1;               /* MSCPAUSEON: always the drive's pause */
-  return !final || cd->msc_active != 0U;     /* MSCPAUSEOFF: resumes a music position */
+  return 0;
 }
 
 /* The fader register gets the lower of volume and master volume (bits 14-4; $400 saturates to $3FF as FDRSET always wrote). */
@@ -816,7 +815,7 @@ static int cd_start_request(ScdNativeCtx *x, const ScdNativeCdRequest *r) {
   uint32_t detail = 0U, lba = 0U;
   if ((r->fn == 0x0017U || r->fn == 0x0018U || r->fn == 0x0020U || r->fn == 0x0021U) && !cd_range_ok(cd, r->fn, r->a, r->b, &detail))
     return fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, SCD_NATIVE_SUB_CDBIOS, r->fn, detail); /* re-checked: the TOC may have arrived since */
-  if ((cd_music_track_fn(r->fn) || cd_music_time_fn(r->fn) || r->fn == 0x0003U || r->fn == 0x0004U) && !cd_music_ok(cd, r->fn, r->a, 1, &lba))
+  if ((cd_music_track_fn(r->fn) || cd_music_time_fn(r->fn)) && !cd_music_ok(cd, r->fn, r->a, 1, &lba))
     return fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, SCD_NATIVE_SUB_CDBIOS, r->fn, r->a); /* checked against the TOC / music state now */
   cd->busy = 1U;
   cd->last_fn = r->fn;
@@ -850,7 +849,7 @@ static int cd_start_request(ScdNativeCtx *x, const ScdNativeCdRequest *r) {
   case 0x0003U: /* MSCPAUSEON */
     if (cd_send(x, 6U, 0U, NULL) != 0) return 1;
     break;
-  case 0x0004U: /* MSCPAUSEOFF: the drive resumes where it paused (no standby is modelled, so no re-seek is needed) */
+  case 0x0004U: /* MSCPAUSEOFF: the drive resumes where it stands, music position or not (no standby is modelled, so no re-seek is needed) */
     if (cd_send(x, 7U, 0U, NULL) != 0) return 1;
     break;
   case 0x0008U: /* ROMPAUSEON */
@@ -1031,7 +1030,7 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
   uint32_t a = 0U, b = 0U, v = 0U;
   switch (fn) {
   case 0x0002U: case 0x0008U: case 0x0009U: /* MSCSTOP, ROMPAUSEON, ROMPAUSEOFF */
-  case 0x0003U: case 0x0004U:                /* MSCPAUSEON (always the drive's pause), MSCPAUSEOFF (needs a music position when it starts) */
+  case 0x0003U: case 0x0004U:                /* MSCPAUSEON, MSCPAUSEOFF: always the drive's pause / resume */
     return cdbios_queued(x, fn, 0U, 0U);
   case 0x0011U: case 0x0012U: case 0x0013U: case 0x0015U: case 0x0019U: /* MSCPLAY, MSCPLAY1, MSCPLAYR, MSCSEEK, MSCSEEK1: A0 -> TNO.w */
   case 0x0014U: case 0x0016U:                                         /* MSCPLAYT, MSCSEEKT: A0 -> time.l BCD mm:ss:ff:00 */

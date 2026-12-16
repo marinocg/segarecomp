@@ -731,11 +731,15 @@ def cdda_once_main(code):
     wait_cdstat(code, "play3", 0, 0x01)
     wait_cdstat(code, "end3", 0, 0x05)
     snapshot(code, 0x80)
-    ok_or_fail(code)
     request(code, 0x0002)                                         # MSCSTOP ends the music position ...
     wait_idle(code, "w6")
-    request(code, 0x0004)                                         # ... so MSCPAUSEOFF is the typed invalid request when it starts
+    wait_cdstat(code, "stop", 0, 0x00)
+    request(code, 0x0004)                                         # ... and MSCPAUSEOFF is still the drive's resume (games issue it with nothing paused)
     wait_idle(code, "w7")
+    wait_cdstat(code, "resume", 0, 0x01)
+    snapshot(code, 0xA0)
+    ok_or_fail(code)
+    request_word(code, 0x0015, 1)                                 # MSCSEEK {1}: the data track is not a song (typed invalid request)
 
 
 def cdda_repeat_main(code):
@@ -1076,7 +1080,7 @@ def build(case, out, variant="cooked"):
         expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": 0x0020, "detail": 0}
     if case == "cdda_selector":
         expect["fault"] = {"cpu": "sub", "class": 1, "entry": CDBIOS, "selector": 0x0005, "detail": 0}
-    cdda_faults = {"cdda_bad_track": (0x0011, 4), "cdda_bad_time": (0x0014, 0x00100000), "cdda_data_time": (0x0014, bcd_time(10)), "cdda_once": (0x0004, 0), "cdda_repeat": (0x0012, 1),
+    cdda_faults = {"cdda_bad_track": (0x0011, 4), "cdda_bad_time": (0x0014, 0x00100000), "cdda_data_time": (0x0014, bcd_time(10)), "cdda_once": (0x0015, 1), "cdda_repeat": (0x0012, 1),
                    "cdda_seek_fader": (0x0086, 0x01000000)}   # the three sequences end with one invalid request each, after their results
     if case in cdda_faults:
         expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": cdda_faults[case][0], "detail": cdda_faults[case][1]}
