@@ -264,9 +264,12 @@ the technical bulletins and the hardware manual; no BIOS image or disassembly is
 - **Execution.** An entry runs as bounded steps: at most 256 VDP words (or the matching amount of RAM) per step. A call that needs more keeps a 12-byte
   frame on the guest stack (entry, tag, two progress longs) and continues on one continuation entry, as CDCTRN does; there is no firmware state, so
   a library call inside an interrupt handler is safe. Every step addresses the VDP afresh, so a handler that moves the VDP address between two steps
-  does not misplace the rest. Word RAM and cartridge-side waits retry a whole step.
+  does not misplace the rest. The main
+  processor never waits for Word RAM: an access it does not own is the machine's ordinary result (a read is a typed stop, a write is ignored and counted).
 - **Registers.** Only documented outputs change. The documented clobber lists are permissions, not effects: a preserved register is always safe.
-- **VDP state** goes through the register cache `$FFFDB4` as documented; DMA entries enable DMA from the cached register 1 and restore it.
+- **VDP state** goes through the register cache `$FFFDB4` as documented; DMA entries enable DMA from the cached register 1 and restore it. Fills, maps and
+  text advance by the cached auto-increment (register 15), which each step also writes to the VDP: a program that changes register 15 without the cache gets
+  the cached value. The clears, the sprite list and the palette have a fixed layout: they work at increment 2 and restore the cached value.
 - **Implemented:** SET_HBLANK, READ_JOYPAD, DETECT_CONTROLLER, CLEAR_VRAM, CLEAR_TABLES, CLEAR_VSRAM, LOAD_DEFAULT_VDP_REGS, LOAD_VDP_REGS, VDP_FILL,
   VDP_FILL_CLEAR, DMA_FILL_CLEAR, LOAD_MAP, LOAD_MAP_TEMPLATE, PLANE_FILL, DMA_XFER, DMA_XFER_WORD_RAM, VDP_DISP_ENABLE/DISABLE, LOAD_PAL,
   LOAD_PAL_UPDATE, COPY_PAL, CLEAR_RAM, VBLANK_WAIT, VBLANK_WAIT_DEFAULT, COPY_SPRLIST, SET_HBLANK_WORK_RAM, DISABLE_HBLANK, PRINT, LOAD_1BPP_TILES,
@@ -276,7 +279,7 @@ the technical bulletins and the hardware manual; no BIOS image or disassembly is
   2. The PRNG is our own 16-bit xorshift (7, 9, 8) over `$FFFE2A`, never 0: a game's random sequence differs from the original's.
   3. DMA_FILL_CLEAR and the VRAM clears write through the data port: the same memory result as a DMA fill at auto-increment 2, without its device time.
   4. CLEAR_TABLES clears planes A and B (`$C000`-`$FFFF`), the window (`$A000`, 4 KiB) and the first sprite entry. CLEAR_COMM leaves the COMSTAT cache.
-  5. TO_BCD(_BYTE) above 9999 (99), PRNG_MOD 0, an odd or oversized CLEAR_RAM, a palette record past colour 63, and an H-INT handler outside work RAM
+  5. TO_BCD(_BYTE) above 9999 (99), PRNG_MOD 0, an odd or oversized CLEAR_RAM, a palette record past colour 63, a rectangle of 2^32 cells, and an H-INT handler outside work RAM
      (SET_HBLANK_WORK_RAM) are class 3.
 - **The frame protocol.** VBLANK_WAIT stores flags in `$FFFE26` and sleeps until a V-INT handler clears them. A program that installed no handler of its
   own would sleep forever, so the native default V-INT handler serves it: when the flags are not 0 it copies the sprite list (bit 0) and the palette

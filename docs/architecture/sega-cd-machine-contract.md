@@ -572,7 +572,7 @@ Additions to the static loader scan; every option is off by default for `discove
 
 ## 21. Whole-game static AOT, milestone 4: file-first dynamic images (SEG-100, ADR 0221-0226)
 
-An additive, opt-in producer of the BIOS-image profile. Nothing changes without `--file-first`; the Compatibility build, its identity and every existing default are unchanged.
+An additive, opt-in producer of the BIOS-image profile. Nothing changes without `--file-first` (the default of `--firmware native` builds since ADR 0367); the Compatibility build, its identity and every existing default are unchanged.
 
 - **Dynamic image.** An immutable file of the disc's ISO9660 volume (enumerated by the one reader of `libs/media`; no name, extension or path is consulted) of at most 512 KiB (the largest executable region of a processor), whose bytes are compiled **before launch** into native instruction bodies for *source offsets*. The image has no guest base in any generated text. Its identity is its track-1 extent and the SHA-256 of its bytes, verified against the disc when the program is built; the program's identity includes the image set and the candidate masks.
 - **Bodies (ADR 0222).** One processor-neutral body per distinct instruction byte string (CPU-owned decode, lift, lowering and timing, taken at three sentinel PCs and reduced to `scd_pc0 + constant` literals; absolute references are not rebased). A body reads the actual guest PC, compares that instruction's live bytes (`scd_code_guard`) and retires through the unchanged protocol. A form that does not derive is a typed refusal, never a position-independent guess. A per-image table maps even source offsets to bodies.

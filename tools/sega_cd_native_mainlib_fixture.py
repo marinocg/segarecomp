@@ -259,6 +259,28 @@ def mainlib_ip(case="mainlib"):
     for i, v in enumerate(expand_1bpp(rows, 0x00011011)):
         b.vdp_expect("vram_r", 0x6000 + 2 * i, v, f"LOAD_1BPP_TILES: tile word {i}")
     b.vdp_expect("vram_r", 0x6020, 0, "LOAD_1BPP_TILES: one tile, the next untouched")
+    # --- fixed-layout entries under a caller's auto-increment other than 2: the layout is right and the caller's increment is back afterwards
+    b.table("inc80", [0x8F80, 0x0000])
+    b.call("load_vdp", labels={A(1): "inc80"}, outputs={A(1): ("inc80", 4)})
+    for address in (0xC002, 0xB802):
+        b.vdp_write("vram_w", address, 0x5555)
+    b.vdp_write("vsram_w", 2, 0x0077)
+    b.call("clear_tables"); b.call("clear_vsram")
+    for address in (0xC002, 0xB802):
+        b.vdp_expect("vram_r", address, 0, f"CLEAR_TABLES at auto-increment $80: ${address:04X} cleared")
+    b.vdp_expect("vsram_r", 2, 0, "CLEAR_VSRAM at auto-increment $80: word 1 cleared")
+    m.move("w", F.imm(0x0ACE), F.absl(0xFFFB82)); m.move("b", F.imm(1), F.absl(0xFFFE29)); m.move("w", F.imm(0x0579), F.absl(0xFFF902))
+    b.call("copy_pal")
+    m.move("b", F.imm(1), F.absl(0xFFFE26))
+    b.call("copy_sprlist")
+    m.clr("b", F.absl(0xFFFE26))
+    b.vdp_expect("cram_r", 2, 0x0ACE, "COPY_PAL at auto-increment $80: colour 1"); b.vdp_expect("vram_r", 0xB802, 0x0579, "COPY_SPRLIST at auto-increment $80: word 1")
+    m.move("l", F.imm(vdp_cmd("vram_w", 0x7000)), F.absl(VDP_CTRL)); m.move("l", F.imm(0x11112222), F.absl(VDP_DATA))
+    b.vdp_expect("vram_r", 0x7080, 0x2222, "the caller's auto-increment $80 is in effect again")
+    b.table("inc2", [0x8F02, 0x0000])
+    b.call("load_vdp", labels={A(1): "inc2"}, outputs={A(1): ("inc2", 4)})
+    b.call("clear_ram", {A(0): STACK - 4 - 4 * 257, D(7): 256})     # up to the return address: the call's own progress frame is inside the region
+    b.ram_expect(STACK - 8, 0, "CLEAR_RAM up to the return address (257 longs)", "l")
     # --- arithmetic
     m.move("w", F.imm(1), F.absl(0xFFFE2A))
     b.call("prng")

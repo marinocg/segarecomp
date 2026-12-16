@@ -139,7 +139,12 @@ FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPoli
   // ADR 0367: the boot area (the 16 system sectors before the volume: header, IP, SP) belongs to no file, and boot programs copy pieces of themselves
   // elsewhere. It is one more candidate under the same filter, appended last; at run time a file of the disc is preferred when both explain the bytes.
   std::vector<std::uint8_t> boot = read_file_candidate(disc, Iso9660Extent{0U, kBootAreaBytes});
-  if (boot.size() == kBootAreaBytes && !seen.contains(sha256_hex(boot))) {
+  if (boot.size() != kBootAreaBytes) {
+    out.boot_area = "unreadable";
+    out.complete = false;
+  } else if (seen.contains(sha256_hex(boot))) {
+    out.boot_area = "duplicate";
+  } else {
     DynamicImageSpec spec;
     spec.track_offset = 0U;
     std::uint64_t valid = kBootAreaBytes / 2U;
@@ -148,7 +153,13 @@ FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPoli
       valid = closure.valid_offsets;
       spec.candidate = std::move(closure.valid);
     }
-    if (valid != 0U && (limits.max_candidate_offsets == 0U || budget_used + valid <= limits.max_candidate_offsets)) {
+    if (valid == 0U) {
+      out.boot_area = "no_structure";
+    } else if (limits.max_candidate_offsets != 0U && budget_used + valid > limits.max_candidate_offsets) {
+      out.boot_area = "over_budget";
+      out.complete = false;
+    } else {
+      out.boot_area = "compiled";
       out.boot_area_offsets = valid;
       out.candidate_offsets += valid;
       out.admitted_bytes += boot.size();
