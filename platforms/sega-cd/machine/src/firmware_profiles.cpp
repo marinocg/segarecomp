@@ -110,13 +110,17 @@ FirmwareSelection select_firmware_profile(std::string_view region_field, std::st
   return out;
 }
 
+FirmwareSelection select_firmware_profile_of_block(std::span<const std::uint8_t> first_block, std::string_view requested) {
+  std::string field;
+  for (std::size_t i = 0x1F0U; i < 0x1F3U && first_block.size() >= kDiscUserBytes; ++i)
+    if (first_block[i] != 0U && first_block[i] != 0x20U) field.push_back(static_cast<char>(first_block[i]));
+  return select_firmware_profile(std::string_view(field), requested);
+}
+
 FirmwareSelection select_firmware_profile(const DiscImage &disc, std::string_view requested) {
   std::array<std::uint8_t, kDiscUserBytes> block{};
-  std::string field;
-  if (!disc.tracks().empty() && disc.read_user_data(disc.tracks().front().first_lba, block) == DiscError::none)
-    for (std::size_t i = 0x1F0U; i < 0x1F3U; ++i)
-      if (block[i] != 0U && block[i] != 0x20U) field.push_back(static_cast<char>(block[i]));
-  return select_firmware_profile(std::string_view(field), requested);
+  const bool read = !disc.tracks().empty() && disc.read_user_data(disc.tracks().front().first_lba, block) == DiscError::none;
+  return select_firmware_profile_of_block(read ? std::span<const std::uint8_t>(block) : std::span<const std::uint8_t>(), requested);
 }
 
 std::string native_firmware_identity_of(std::uint32_t abi_version, std::string_view implementation_version, std::string_view profile) {

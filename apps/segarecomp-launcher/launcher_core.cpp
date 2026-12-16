@@ -178,6 +178,12 @@ const Startup &startup_state() {
 const Bootstrap &startup_bootstrap() { return startup_state().bootstrap; }
 } // namespace
 
+bool other_launcher_running() {
+  if (SDL_getenv("SEGARECOMP_CACHE_DIR") != nullptr) return false;
+  (void)startup_state();   // registers this process, so that two of them see each other
+  return foreign_instance_running(data_bootstrap_file());
+}
+
 RecoveryResult startup_recovery() {
   if (SDL_getenv("SEGARECOMP_CACHE_DIR") != nullptr) return {};
   return startup_state().recovery;
@@ -1056,7 +1062,7 @@ std::string scd_policy_sentence(const ScdPolicyReport &r) {
     return "Experimental Optimized was used by an earlier release (all images were optimized, including the BIOS); rebuild to use the current game-module scope. ";
   if (r.effective == "selective")
     return "Experimental Optimized: only the game's own loaded modules are optimized (" + std::to_string(r.m3_images) + " module image(s): " + std::to_string(r.m3_admitted_entries) +
-           " of the " + std::to_string(r.m3_broad_entries) + " instruction entries Compatibility would compile); the BIOS and the game's boot code stay fully compiled. "
+           " of the " + std::to_string(r.m3_broad_entries) + " instruction entries Compatibility would compile); the console firmware and the game's boot code stay fully compiled. "
            "It may still omit module code the game needs and then stops at an uncompiled entry; rebuild with Compatibility if it does. ";
   return "Experimental Optimized was requested but this build is Compatibility (the product fell back: " + (r.reason.empty() ? std::string("unspecified") : r.reason) + "). ";
 }
@@ -1200,6 +1206,7 @@ void ScdBuildJob::run() {
   // SEG-148-T016: what is built is the approved package of this identity, or nothing. The copy the build reads is checked again by the build itself (--mod-identity / the disc-build record).
   std::string variant_key;
   if (!request_.package.empty()) {
+    if (request_.native_firmware) { set_message(scd::message(scd::Refusal::native_mod_unsupported)); finish(false); return; }   // the product refuses it too; said before anything starts
     if (request_.edits_disc && request_.mode == ScdBuildMode::optimized) {
       set_message("The experimental Optimized build is not available for a mod that edits the disc. Choose File-first or Compatibility for this game, then prepare the mod again.");
       finish(false);
@@ -1217,7 +1224,7 @@ void ScdBuildJob::run() {
   const fs::path objects = cache_root() / "sega-cd-objects";
   std::vector<std::string> args{utf8(layout_.cli)};
   if (request_.edits_disc) args.insert(args.end(), {"mod", "disc-build", utf8(request_.package), "--cue", utf8(request_.cue), "--bios", utf8(request_.bios), "--out", utf8(partial)});
-  else args.insert(args.end(), {"sega-cd", "build", "--cue", utf8(request_.cue), "--bios", utf8(request_.bios), "--output", utf8(partial)});
+  else args.insert(args.end(), {"sega-cd", "build", "--cue", utf8(request_.cue), request_.native_firmware ? "--firmware" : "--bios", request_.native_firmware ? std::string("native") : utf8(request_.bios), "--output", utf8(partial)});
   if (!request_.edits_disc && !request_.package.empty()) args.insert(args.end(), {"--mod-package", utf8(request_.package), "--mod-identity", request_.package_identity, "--variant-identity", variant_key});
   args.insert(args.end(), {     "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(),
                                 "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1", "--cache-dir", utf8(objects), "--backup-ram", utf8(backup_ram),
@@ -1228,7 +1235,7 @@ void ScdBuildJob::run() {
   args.insert(args.end(), {"--link-arg", "-Wl,-rpath," + utf8(layout_.sdl_lib)});
 #endif
   for (const auto &option : scd_build_policy_arguments(request_.mode, request_.default_mode)) args.push_back(option);
-  if (request_.edits_disc && request_.mode == ScdBuildMode::compatibility) args.insert(args.end(), {"--file-first", "off"});   // `mod disc-build` is File-first unless told otherwise
+  if ((request_.edits_disc || request_.native_firmware) && request_.mode == ScdBuildMode::compatibility) args.insert(args.end(), {"--file-first", "off"});   // `mod disc-build` and a native-firmware build (ADR 0367) are File-first unless told otherwise
   if (const char *extra = SDL_getenv("SEGARECOMP_SCD_BUILD_ARGS")) {  // TEST SEAM (documented in ADR 0205; local environment only, never set by Segarecomp): whitespace-separated extra product-CLI options (budget, host source, ...)
     std::istringstream words(extra);
     for (std::string word; words >> word;) args.push_back(word);

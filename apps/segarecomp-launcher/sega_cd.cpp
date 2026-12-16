@@ -5,18 +5,26 @@
 #include "launcher_core.hpp"
 
 #include "segarecomp/disc.hpp"
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/sha256.hpp"
+
+extern "C" {
+#include "scd_native_bram.h"
+}
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <fstream>
 #include <set>
+#include <span>
 #include <system_error>
 
 namespace fs = std::filesystem;
+namespace firmware = segarecomp::machine::sega_cd;
 
 namespace launcher::scd {
 namespace {
@@ -61,6 +69,11 @@ std::string entry_identity(const std::string &bios_sha256, const std::string &cu
   return segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
 }
 
+std::string native_entry_identity(const std::string &cue_sha256) {
+  const std::string text = "segarecomp-sega-cd-entry-1\nfirmware native\ncue " + cue_sha256 + "\n";
+  return segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
+}
+
 const char *code(Refusal r) {
   switch (r) {
     case Refusal::none: return "none";
@@ -86,6 +99,11 @@ const char *code(Refusal r) {
     case Refusal::mod_package_missing: return "mod_package_missing";
     case Refusal::mod_package_changed: return "mod_package_changed";
     case Refusal::mod_not_approved: return "mod_not_approved";
+    case Refusal::firmware_region_unrecognized: return firmware::firmware_eligibility_code(firmware::FirmwareEligibility::region_unrecognized);
+    case Refusal::firmware_region_unsupported: return firmware::firmware_eligibility_code(firmware::FirmwareEligibility::region_unsupported);
+    case Refusal::program_firmware_stale: return "program_firmware_stale";
+    case Refusal::program_firmware_invalid: return "program_firmware_invalid";
+    case Refusal::native_mod_unsupported: return "native_mod_unsupported";
   }
   return "unknown";
 }
@@ -94,7 +112,7 @@ std::string message(Refusal r, const std::string &detail) {
   std::string text;
   switch (r) {
     case Refusal::none: return {};
-    case Refusal::inputs_missing: text = "Choose the BIOS image and the disc (CUE) for this game."; break;
+    case Refusal::inputs_missing: text = "Choose the disc (CUE) for this game and what it runs with: your BIOS image or the Segarecomp firmware."; break;
     case Refusal::bios_missing: text = "The BIOS file is not at its recorded location. Choose it again."; break;
     case Refusal::bios_unreadable: text = "The BIOS file could not be read."; break;
     case Refusal::bios_too_large: text = "That file is too large to be a Sega CD BIOS image (the limit is 128 KiB)."; break;
@@ -107,7 +125,7 @@ std::string message(Refusal r, const std::string &detail) {
     case Refusal::program_unverifiable: text = "The program could not describe itself, so it cannot be verified (it may be an older build). Rebuild it with the current developer procedure."; break;
     case Refusal::program_abi_unsupported: text = "The program was built for a different runtime contract than this Segarecomp speaks (stale build). Rebuild it with the current developer procedure."; break;
     case Refusal::program_headless_only: text = "This program is a headless build and cannot be played in the viewer. Build it with --viewer."; break;
-    case Refusal::program_bios_mismatch: text = "The program was built for a different BIOS image than the one chosen for this game."; break;
+    case Refusal::program_bios_mismatch: text = "The program was built for a different BIOS image or console firmware than the one this game uses."; break;
     case Refusal::program_disc_mismatch: text = "The program was built for a different disc than the one this game uses."; break;
     case Refusal::disc_file_missing: text = "A disc file the program needs was not found next to the CUE file."; break;
     case Refusal::disc_file_size_mismatch: text = "A disc file next to the CUE file has a different size than the program expects."; break;
@@ -116,6 +134,11 @@ std::string message(Refusal r, const std::string &detail) {
     case Refusal::mod_package_missing: text = "The installed package of the selected mod is missing from the library, so the modded version is neither built nor played. Install the package again, or select the original game."; break;
     case Refusal::mod_package_changed: text = "The installed package of the selected mod is not the one that was installed and approved, so the modded version is neither built nor played. Remove the mod and install it again, or select the original game."; break;
     case Refusal::mod_not_approved: text = "The selected mod contains executable code that has not been approved on this computer. Install the package again and approve it, or select the original game."; break;
+    case Refusal::firmware_region_unrecognized: case Refusal::firmware_region_unsupported:   // `detail` is the rule's own sentence
+      return (detail.empty() ? std::string("The Segarecomp firmware cannot be used with this disc.") : detail) + " Use your own BIOS image for this disc.";
+    case Refusal::program_firmware_stale: text = "The Segarecomp firmware inside this program does not fit this version of Segarecomp, so it is not played. Rebuild the game: your in-game saves stay."; break;
+    case Refusal::program_firmware_invalid: text = "What this program states about its Segarecomp firmware does not add up, so it is not trusted and not played. Rebuild the game."; break;
+    case Refusal::native_mod_unsupported: text = "Mods do not work with the Segarecomp firmware yet. Add the same disc with your own BIOS image (it is a separate game) and install the mod there."; break;
   }
   if (!detail.empty()) text += " (" + detail + ")";
   return text;
@@ -214,7 +237,17 @@ Claims parse_claims(const std::string &text) {
   c.disc_identity = root->str("disc_identity");
   if (c.runtime_abi <= 0 || (c.profile != "bios_image" && c.profile != "synthetic") || !hex_digest(c.program_identity) || !hex_digest(c.disc_identity))
     return unverifiable("missing or malformed identity");
-  if (const json::Value *bios = root->get("bios"); bios != nullptr && bios->is_object()) {
+  const json::Value *firmware = root->get("firmware");   // absent in programs older than ADR 0366: those name their BIOS only
+  if (firmware != nullptr) {
+    const std::string kind = firmware->is_object() ? firmware->str("kind") : std::string();
+    if (kind != "native" && kind != "original") return unverifiable("unknown firmware statement");
+    c.native_firmware = kind == "native";
+    if (c.native_firmware) c.firmware = {firmware->str("implementation_version"), firmware->str("compatibility_profile"), firmware->str("identity"), static_cast<std::uint32_t>(std::clamp(firmware->num("abi_version", 0), 0LL, 0xFFFFFFFFLL))};
+  }
+  const json::Value *bios = root->get("bios");
+  if (c.native_firmware) {
+    if (c.profile != "bios_image" || !hex_digest(c.firmware.identity) || (bios != nullptr && bios->kind != json::Value::Kind::null)) return unverifiable("malformed firmware statement");
+  } else if (bios != nullptr && bios->is_object()) {
     c.bios_size = static_cast<std::uint64_t>(std::max(0LL, bios->num("size")));
     c.bios_sha256 = bios->str("sha256");
     if (!hex_digest(c.bios_sha256) || c.bios_size == 0 || c.bios_size > max_bios_bytes) return unverifiable("malformed BIOS statement");
@@ -284,15 +317,76 @@ Claims describe_program(const fs::path &program, unsigned timeout_ms) {
   return parse_claims(out);
 }
 
+// ---- the native firmware (ADR 0366 2.13): the contract's rules, asked - never repeated - here ----
+
+namespace {
+
+Refusal region_refusal(const firmware::FirmwareSelection &selection) {
+  switch (selection.result) {
+    case firmware::FirmwareEligibility::eligible: return Refusal::none;
+    case firmware::FirmwareEligibility::region_unrecognized: return Refusal::firmware_region_unrecognized;
+    default: return Refusal::firmware_region_unsupported;
+  }
+}
+
+// The disc's profile from its first file alone (track 1 starts at its first byte, see disc.hpp): no hashing, so it is cheap enough for every status check.
+firmware::FirmwareSelection selection_of_file(const fs::path &first_file) {
+  std::vector<std::uint8_t> head(segarecomp::kDiscRawBytes);
+  std::ifstream in(first_file, std::ios::binary);
+  in.read(reinterpret_cast<char *>(head.data()), static_cast<std::streamsize>(head.size()));
+  head.resize(static_cast<std::size_t>(std::max<std::streamsize>(0, in.gcount())));
+  bool raw = head.size() == segarecomp::kDiscRawBytes && head[0] == 0U && head[11] == 0U;   // the 12-byte sync pattern of a 2,352-byte sector
+  for (std::size_t i = 1; i < 11U && raw; ++i) raw = head[i] == 0xFFU;
+  return firmware::select_firmware_profile_of_block(std::span<const std::uint8_t>(head).subspan(raw ? 16U : 0U));
+}
+
+// What the program states about its firmware, for the disc whose first file this is. `outdated`: set to the stated version when the program plays with another one.
+Refusal check_firmware(const FirmwareStatement &stated, const fs::path &first_file, std::string &outdated, std::string &detail) {
+  const firmware::FirmwareSelection selection = selection_of_file(first_file);
+  if (selection.profile == nullptr) { detail = selection.message; return region_refusal(selection); }
+  const firmware::NativeFirmwareStatement now = firmware::current_native_firmware(selection.profile->id);
+  switch (firmware::judge_native_firmware({stated.version, stated.profile, stated.identity, stated.abi}, selection.profile->id)) {
+    case firmware::NativeFirmwareStanding::current: return Refusal::none;
+    case firmware::NativeFirmwareStanding::other_version: outdated = stated.version; return Refusal::none;
+    case firmware::NativeFirmwareStanding::other_abi:
+      detail = "its firmware is " + stated.version + " with interface " + std::to_string(stated.abi) + ", and this version has " + now.implementation_version + " with interface " + std::to_string(now.abi_version);
+      return Refusal::program_firmware_stale;
+    case firmware::NativeFirmwareStanding::other_profile:
+      detail = "its firmware is for the console " + stated.profile + ", and this disc needs " + now.profile;
+      return Refusal::program_firmware_stale;
+    case firmware::NativeFirmwareStanding::invalid: break;
+  }
+  return Refusal::program_firmware_invalid;
+}
+
+State firmware_state(Refusal r) { return r == Refusal::program_firmware_stale || r == Refusal::program_firmware_invalid ? State::stale : State::mismatched; }
+
+}  // namespace
+
+std::string native_firmware_version() { return firmware::current_native_firmware("").implementation_version; }
+
+std::string outdated_firmware_message(const std::string &program_version) {
+  return "Built with Segarecomp firmware " + program_version + "; this version has " + native_firmware_version() + ". It still plays. Rebuild to update it: your in-game saves stay, save states made with " + program_version +
+         " will not load afterwards.";
+}
+
+bool adopt_firmware_statement(EntryRecord &record, const Plan &plan) {
+  if (!record.native() || !plan.claims.firmware.stated() || record.program.firmware == plan.claims.firmware) return false;
+  record.program.firmware = plan.claims.firmware;
+  return true;
+}
+
 // ---- status ----
 
 Status quick_status(const EntryRecord &r) {
-  if (r.bios_path.empty() || r.cue_path.empty()) return fail(State::inputs_not_configured, Refusal::inputs_missing);
+  if ((!r.native() && r.bios_path.empty()) || r.cue_path.empty()) return fail(State::inputs_not_configured, Refusal::inputs_missing);
   std::error_code ec;
-  const fs::path bios = from_u8(r.bios_path), cue = from_u8(r.cue_path);
-  const Digest b = hash_file(bios, max_bios_bytes);
-  if (!b.ok) return fail(State::inputs_not_configured, b.error == "missing" ? Refusal::bios_missing : b.error == "too_large" ? Refusal::bios_too_large : Refusal::bios_unreadable);
-  if (b.size != r.bios_size || b.sha256 != r.bios_sha256) return fail(State::mismatched, Refusal::bios_changed);
+  const fs::path cue = from_u8(r.cue_path);
+  if (!r.native()) {   // the native firmware is part of the program: there is no file to measure
+    const Digest b = hash_file(from_u8(r.bios_path), max_bios_bytes);
+    if (!b.ok) return fail(State::inputs_not_configured, b.error == "missing" ? Refusal::bios_missing : b.error == "too_large" ? Refusal::bios_too_large : Refusal::bios_unreadable);
+    if (b.size != r.bios_size || b.sha256 != r.bios_sha256) return fail(State::mismatched, Refusal::bios_changed);
+  }
   const Digest c = hash_file(cue, max_cue_bytes);
   if (!c.ok) return fail(State::inputs_not_configured, c.error == "missing" ? Refusal::cue_missing : Refusal::cue_changed);
   if (c.sha256 != r.cue_sha256) return fail(State::mismatched, Refusal::cue_changed);
@@ -310,6 +404,10 @@ Status quick_status(const EntryRecord &r) {
     const fs::path file = dir / from_u8(f.name);
     if (!fs::is_regular_file(file, ec)) return fail(State::inputs_not_configured, Refusal::disc_file_missing, f.name);
     if (fs::file_size(file, ec) != f.size) return fail(State::mismatched, Refusal::disc_file_size_mismatch, f.name);
+  }
+  if (r.native() && r.program.firmware.stated() && !r.disc_files.empty()) {
+    std::string detail;
+    if (const Refusal fw = check_firmware(r.program.firmware, dir / from_u8(r.disc_files.front().name), st.outdated_firmware, detail); fw != Refusal::none) return fail(firmware_state(fw), fw, detail);
   }
   st.disc_ok = true;
   st.program_ok = true;
@@ -342,6 +440,10 @@ Refusal check_claims(const Claims &claims, const EntryRecord &r, std::string &de
   if (claims.runtime_abi != supported_runtime_abi) { detail = "runtime contract " + std::to_string(claims.runtime_abi); return Refusal::program_abi_unsupported; }
   if (claims.profile != "bios_image") { detail = "not a BIOS-image program"; return Refusal::program_bios_mismatch; }
   if (!claims.viewer) return Refusal::program_headless_only;
+  if (claims.native_firmware != r.native()) {
+    detail = r.native() ? "it needs a BIOS image, and this game uses the Segarecomp firmware" : "it was built with the Segarecomp firmware, and this game uses your BIOS image";
+    return Refusal::program_bios_mismatch;
+  }
   if (claims.bios_sha256 != r.bios_sha256 || claims.bios_size != r.bios_size) return Refusal::program_bios_mismatch;
   return Refusal::none;
 }
@@ -355,7 +457,7 @@ Plan prepare_launch(const EntryRecord &r, bool check_disc_digests, std::atomic<s
   const bool stamp_only = plan.status.state == State::stale && plan.status.refusal == Refusal::program_changed;
   if (plan.status.state != State::ready && !stamp_only) return plan;
   plan.program = from_u8(r.program.path);
-  plan.bios = from_u8(r.bios_path);
+  if (!r.native()) plan.bios = from_u8(r.bios_path);
   plan.disc_dir = disc_dir_of(r);
   const Digest p = hash_file(plan.program, max_program_bytes, done, cancel);
   if (!p.ok) { plan.status = fail(State::stale, p.error == "missing" ? Refusal::program_file_missing : Refusal::program_changed, p.error); return plan; }
@@ -391,6 +493,8 @@ Plan prepare_launch(const EntryRecord &r, bool check_disc_digests, std::atomic<s
     }
   }
   plan.status = Status{};
+  if (r.native())
+    if (const Refusal fw = check_firmware(plan.claims.firmware, plan.disc_dir / from_u8(wanted.front().name), plan.status.outdated_firmware, detail); fw != Refusal::none) { plan.status = fail(firmware_state(fw), fw, detail); return plan; }
   plan.status.state = State::ready;
   plan.status.bios_ok = plan.status.disc_ok = plan.status.program_ok = true;
   return plan;
@@ -442,6 +546,9 @@ ImportResult verify_program_for(EntryRecord r, const fs::path &program, std::ato
     if (!d.ok) { out.refusal = d.error == "cancelled" ? Refusal::disc_file_changed : Refusal::disc_file_missing; out.detail = f.name; return out; }
     if (d.sha256 != f.sha256) { out.refusal = Refusal::disc_file_changed; out.detail = f.name; return out; }
   }
+  std::string outdated;   // an older firmware version is attached like the current one: the program is whole
+  if (r.native())
+    if (const Refusal fw = check_firmware(claims.firmware, dir / from_u8(wanted.front().name), outdated, detail); fw != Refusal::none) { out.refusal = fw; out.detail = detail; return out; }
   r.disc_files = claims.disc_files;
   r.disc_verified = true;
   r.program.path = u8(program);
@@ -452,6 +559,7 @@ ImportResult verify_program_for(EntryRecord r, const fs::path &program, std::ato
   r.program.disc_identity = claims.disc_identity;
   r.program.runtime_abi = claims.runtime_abi;
   r.program.viewer = claims.viewer;
+  r.program.firmware = claims.firmware;
   r.program.verified_at = static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
   out.record = r;
   out.program_attached = true;
@@ -461,12 +569,14 @@ ImportResult verify_program_for(EntryRecord r, const fs::path &program, std::ato
 } // namespace
 
 ImportResult import_entry(const ImportRequest &request, std::atomic<std::uint64_t> *done, const std::atomic<bool> *cancel) {
-  if (request.bios.empty() || request.cue.empty()) return refuse(Refusal::inputs_missing);
+  if (request.bios.empty() != request.native_firmware || request.cue.empty()) return refuse(Refusal::inputs_missing);   // exactly one of a BIOS image and the native firmware
   EntryRecord r;
-  const Digest b = hash_file(request.bios, max_bios_bytes, done, cancel);
-  if (!b.ok) return refuse(b.error == "missing" ? Refusal::bios_missing : b.error == "too_large" ? Refusal::bios_too_large : Refusal::bios_unreadable);
+  Digest b;
+  if (!request.native_firmware) b = hash_file(request.bios, max_bios_bytes, done, cancel);
+  if (!request.native_firmware && !b.ok) return refuse(b.error == "missing" ? Refusal::bios_missing : b.error == "too_large" ? Refusal::bios_too_large : Refusal::bios_unreadable);
   const Digest c = hash_file(request.cue, max_cue_bytes, done, cancel);
   if (!c.ok) return refuse(c.error == "too_large" ? Refusal::cue_changed : Refusal::cue_missing, c.error == "too_large" ? "that is not a CUE sheet (too large)" : std::string());
+  if (request.native_firmware) r.firmware = "native";
   r.bios_path = u8(request.bios);
   r.bios_size = b.size;
   r.bios_sha256 = b.sha256;
@@ -612,8 +722,188 @@ BackupStatus prepare_backup_ram(RunOptions &options, const fs::path &dir, bool p
   return status;
 }
 
+// ---- moving saves ----
+
+namespace {
+
+constexpr std::size_t medium_bytes = std::size_t{SCD_BRAM_MAX_BLOCKS} * SCD_BRAM_BLOCK;   // 8 KiB
+
+// The file's bytes when it is a plain 8 KiB file. missing / unreadable otherwise; `files` only says that the bytes are there, judge_medium() decides.
+MediumState read_medium(const fs::path &file, std::vector<std::uint8_t> &bytes) {
+  bytes.clear();
+  std::error_code ec;
+  const fs::file_status status = fs::symlink_status(file, ec);
+  if (status.type() == fs::file_type::not_found) return MediumState::missing;
+  if (status.type() != fs::file_type::regular || fs::file_size(file, ec) != medium_bytes || ec || !read_all(file, bytes) || bytes.size() != medium_bytes) { bytes.clear(); return MediumState::unreadable; }
+  return MediumState::files;
+}
+
+SaveMedium judge_medium(MediumState read, std::vector<std::uint8_t> bytes) {   // a copy: the codec's image type is mutable
+  SaveMedium m;
+  m.state = read;
+  if (read != MediumState::files) return m;
+  m.sha256 = segarecomp::sha256_hex(bytes);
+  std::vector<std::uint8_t> dirty(SCD_BRAM_MAX_BLOCKS);
+  const ScdBramImage image{bytes.data(), dirty.data(), SCD_BRAM_MAX_BLOCKS};
+  if (scd_bram_classify(bytes.data() + medium_bytes - SCD_BRAM_BLOCK) != SCD_BRAM_FORMATTED) { m.state = MediumState::unformatted; return m; }
+  std::uint32_t free_blocks = 0, count = 0;
+  m.state = MediumState::inconsistent;
+  if (scd_bram_reconcile(&image) != SCD_BRAM_OK || scd_bram_counters(&image, &free_blocks, &count) != SCD_BRAM_OK) return m;
+  std::vector<MediumFile> files;
+  for (std::uint32_t k = 0; k < count; ++k) {
+    ScdBramEntry e{};
+    if (scd_bram_entry(&image, k, &e) != SCD_BRAM_OK) return m;
+    MediumFile f;
+    for (const std::uint8_t c : e.name) f.name.push_back(c >= 0x20U && c < 0x7FU ? static_cast<char>(c) : '?');
+    while (!f.name.empty() && f.name.back() == ' ') f.name.pop_back();
+    f.blocks = e.size;
+    files.push_back(std::move(f));
+  }
+  m.files = std::move(files);
+  m.state = m.files.empty() ? MediumState::empty : MediumState::files;
+  return m;
+}
+
+fs::path kept_name(const fs::path &destination, unsigned number) {
+  return destination.parent_path() / fs::path(destination.stem()).concat(".kept-" + std::to_string(number)).concat(destination.extension().native());
+}
+constexpr unsigned max_kept = 9999;
+unsigned next_kept(const fs::path &destination, unsigned from) {   // a name nothing has, not even a dangling link
+  std::error_code ec;
+  while (from <= max_kept && fs::symlink_status(kept_name(destination, from), ec).type() != fs::file_type::not_found) ++from;
+  return from;
+}
+
+// The destination's bytes under a new name. copy_options::none creates the file exclusively, so a name taken meanwhile is never overwritten.
+fs::path keep_medium(const fs::path &destination, const std::vector<std::uint8_t> &bytes) {
+  for (unsigned n = next_kept(destination, 1); n <= max_kept; n = next_kept(destination, n + 1)) {
+    const fs::path kept = kept_name(destination, n);
+    std::error_code ec;
+    if (fs::copy_file(destination, kept, fs::copy_options::none, ec)) {
+      std::vector<std::uint8_t> back;
+      return read_all(kept, back) && back == bytes ? kept : fs::path();
+    }
+    if (ec != std::errc::file_exists) return {};
+  }
+  return {};
+}
+
+SaveImportPlan decide(const fs::path &source, const fs::path &destination, std::vector<std::uint8_t> &from, std::vector<std::uint8_t> &to) {
+  SaveImportPlan plan;
+  plan.source = source;
+  plan.destination = destination;
+  const MediumState from_read = read_medium(source, from), to_read = read_medium(destination, to);
+  plan.from = judge_medium(from_read, from);
+  plan.to = judge_medium(to_read, to);
+  plan.step = [&] {
+    switch (plan.from.state) {
+      case MediumState::missing: return SaveImport::source_missing;
+      case MediumState::unreadable: return SaveImport::source_unreadable;
+      case MediumState::unformatted: return SaveImport::source_unformatted;
+      case MediumState::inconsistent: return SaveImport::source_inconsistent;
+      case MediumState::empty: return SaveImport::source_empty;
+      case MediumState::files: break;
+    }
+    if (plan.to.state == MediumState::unreadable) return SaveImport::destination_unreadable;
+    if (to == from) return SaveImport::nothing_to_do;
+    return plan.to.state == MediumState::missing || plan.to.state == MediumState::empty ? SaveImport::ready : SaveImport::needs_replace;
+  }();
+  if (plan.step == SaveImport::needs_replace) plan.keep_as = kept_name(destination, next_kept(destination, 1));
+  return plan;
+}
+
+}  // namespace
+
+SaveMedium inspect_backup_ram(const fs::path &file) {
+  std::vector<std::uint8_t> bytes;
+  const MediumState read = read_medium(file, bytes);
+  return judge_medium(read, std::move(bytes));
+}
+
+std::string describe_medium(const SaveMedium &medium) {
+  switch (medium.state) {
+    case MediumState::missing: return "no save data";
+    case MediumState::unreadable: return "a save file that is not a plain 8 KiB file or cannot be read";
+    case MediumState::unformatted: return "unformatted backup RAM";
+    case MediumState::inconsistent: return "backup RAM whose directory is damaged";
+    case MediumState::empty: return "formatted backup RAM without a file";
+    case MediumState::files: break;
+  }
+  std::string text = std::to_string(medium.files.size()) + (medium.files.size() == 1U ? " file: " : " files: ");
+  for (std::size_t i = 0; i < medium.files.size(); ++i)
+    text += (i == 0U ? "" : ", ") + medium.files[i].name + " (" + std::to_string(medium.files[i].blocks) + (medium.files[i].blocks == 1U ? " block)" : " blocks)");
+  return text;
+}
+
+const char *save_import_code(SaveImport outcome) {
+  switch (outcome) {
+    case SaveImport::ready: return "ready";
+    case SaveImport::needs_replace: return "needs_replace";
+    case SaveImport::nothing_to_do: return "identical";
+    case SaveImport::source_missing: return "source_missing";
+    case SaveImport::source_unreadable: return "source_unreadable";
+    case SaveImport::source_unformatted: return "source_unformatted";
+    case SaveImport::source_inconsistent: return "source_inconsistent";
+    case SaveImport::source_empty: return "source_empty";
+    case SaveImport::destination_unreadable: return "destination_unreadable";
+    case SaveImport::imported: return "imported";
+    case SaveImport::changed: return "changed";
+    case SaveImport::keep_failed: return "keep_failed";
+    case SaveImport::write_failed: return "write_failed";
+  }
+  return "unknown";
+}
+
+std::string save_import_message(SaveImport outcome) {
+  switch (outcome) {
+    case SaveImport::ready: return "The saves can be copied.";
+    case SaveImport::needs_replace: return "This game already has save data. It is replaced only when you confirm it, and it is kept under another name first.";
+    case SaveImport::nothing_to_do: return "Both versions already have the same saves. Nothing was changed.";
+    case SaveImport::source_missing: case SaveImport::source_empty: return "The other version has no saves yet. Nothing was changed.";
+    case SaveImport::source_unreadable: return "The other version's save file is not a plain 8 KiB file or cannot be read. Nothing was changed.";
+    case SaveImport::source_unformatted: return "The other version's backup RAM is not formatted, so it holds no saves. Nothing was changed.";
+    case SaveImport::source_inconsistent: return "The other version's backup RAM is damaged: its directory contradicts itself. It is not copied, and nothing was changed.";
+    case SaveImport::destination_unreadable: return "This game's own save file is not a plain 8 KiB file or cannot be read, so it is not replaced. Move backup-ram.bin out of the game's folder first.";
+    case SaveImport::imported: return "The saves were copied.";
+    case SaveImport::changed: return "The saves changed after they were checked. Nothing was copied; try again.";
+    case SaveImport::keep_failed: return "This game's current save data could not be kept under another name, so nothing was replaced.";
+    case SaveImport::write_failed: return "The saves could not be written. This game's previous save data is still in place.";
+  }
+  return {};
+}
+
+SaveImportPlan plan_save_import(const fs::path &source, const fs::path &destination) {
+  std::vector<std::uint8_t> from, to;
+  return decide(source, destination, from, to);
+}
+
+SaveImportResult import_saves(const SaveImportPlan &plan, bool replace) {
+  if (!plan.possible()) return {plan.step, {}};
+  if (plan.step == SaveImport::needs_replace && !replace) return {SaveImport::needs_replace, {}};
+  std::vector<std::uint8_t> from, to;
+  const SaveImportPlan now = decide(plan.source, plan.destination, from, to);
+  if (now.step != plan.step || now.from.sha256 != plan.from.sha256 || now.to.sha256 != plan.to.sha256) return {SaveImport::changed, {}};
+  SaveImportResult result;
+  if (now.step == SaveImport::needs_replace) {
+    result.kept = keep_medium(plan.destination, to);
+    if (result.kept.empty()) { result.outcome = SaveImport::keep_failed; return result; }
+  }
+  std::vector<std::uint8_t> back;
+  if (write_file_atomic(plan.destination, from)) {
+    if (read_all(plan.destination, back) && back == from) { result.outcome = SaveImport::imported; return result; }
+    std::error_code ec;   // written, and it does not read back: the previous state returns
+    if (now.to.state == MediumState::missing) fs::remove(plan.destination, ec);
+    else (void)write_file_atomic(plan.destination, to);
+  }
+  result.outcome = SaveImport::write_failed;
+  return result;
+}
+
 std::vector<std::string> run_arguments(const Plan &plan, const RunOptions &o) {
-  std::vector<std::string> args{"--disc-dir", u8(plan.disc_dir), "--bios", u8(plan.bios), "--instruction-budget", std::to_string(o.instruction_budget)};
+  std::vector<std::string> args{"--disc-dir", u8(plan.disc_dir)};
+  if (!plan.bios.empty()) { args.emplace_back("--bios"); args.push_back(u8(plan.bios)); }   // a native-firmware program refuses the option
+  args.emplace_back("--instruction-budget");
+  args.push_back(std::to_string(o.instruction_budget));
   if (!plan.overlay.empty()) { args.emplace_back("--disc-overlay"); args.push_back(u8(plan.overlay)); }
   if (!o.backup_ram.empty()) { args.emplace_back("--backup-ram"); args.push_back(u8(o.backup_ram)); }
   if (!o.backup_ram_out.empty() && !o.backup_ram.empty()) { args.emplace_back("--backup-ram-out"); args.push_back(u8(o.backup_ram_out)); }
@@ -785,6 +1075,9 @@ DiscInspection inspect_disc(const fs::path &cue, const std::atomic<bool> *cancel
   }
   r.region = boot.header->region;
   r.disc_identity = loaded.disc->identity();
+  const firmware::FirmwareSelection native = firmware::select_firmware_profile(*loaded.disc);
+  r.native_refusal = region_refusal(native);
+  r.native_detail = native.message;
   return finish(r, DiscInspection::Verdict::ready, "ok", std::to_string(r.tracks) + (r.tracks == 1 ? " track" : " tracks") + " in " + std::to_string(names.size()) + (names.size() == 1 ? " file" : " files") + " found: " + join_names(names) + ".", "Ready to add.");
 }
 
