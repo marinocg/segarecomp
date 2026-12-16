@@ -162,6 +162,8 @@ struct SaveOutcome {
 [[nodiscard]] std::filesystem::path cache_root();   // SEGARECOMP_CACHE_DIR, else the data root named by the saved data-location file (data_location.hpp), else default_cache_root()
 [[nodiscard]] std::filesystem::path default_cache_root();
 [[nodiscard]] std::filesystem::path data_bootstrap_file();
+// Another Segarecomp process uses the same data location (data_location.hpp InstanceMarker); always false with SEGARECOMP_CACHE_DIR, which is outside that protocol.
+[[nodiscard]] bool other_launcher_running();
 // SEG-150-T009: the environment overrides as the data-location core wants them, and what the startup recovery of a pending move did (RecoveryAction::none when
 // nothing was pending, or when SEGARECOMP_CACHE_DIR governs the cache so that no recovery runs). Both are read from the same once-per-process state cache_root() uses.
 [[nodiscard]] DataEnvironment data_environment();

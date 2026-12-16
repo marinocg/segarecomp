@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,16 @@ def bios_bytes(region, tag):
         image[0x100:0x104] = b"SEGA"
         image[0x1F0] = ord(region)
     return bytes(image)
+
+
+ABI_HEADER = (ROOT / "platforms" / "sega-cd" / "runtime" / "scd_native_abi.h").read_text()
+FIRMWARE_VERSION = ".".join(re.search(r"define SCD_NATIVE_VERSION_%s\s+(\d+)" % part, ABI_HEADER).group(1) for part in ("MAJOR", "MINOR", "PATCH"))
+FIRMWARE_ABI = int(re.search(r"SCD_NATIVE_ABI_VERSION\s+(\d+)", ABI_HEADER).group(1))
+
+
+def firmware_statement(version=FIRMWARE_VERSION, abi=FIRMWARE_ABI, profile="us-model1"):   # what a genuine native program states (ADR 0366 2.13)
+    text = "segarecomp.sega_cd.native_firmware\nabi %d\nimplementation %s\nprofile %s\n" % (abi, version, profile)
+    return {"kind": "native", "implementation_version": version, "abi_version": abi, "compatibility_profile": profile, "identity": hashlib.sha256(text.encode()).hexdigest()}
 
 
 def build_disc(directory, variant="cooked", note="", region=""):
@@ -122,7 +133,12 @@ def main():
                            "review_use_native 0", "frames 2", "expect review_bios.0=none", "review_add", "review_prepare", "frames 4", "expect review=needs_choice", "expect page=import",
                            "review_bios 0 %s" % jpn, "frames 2", "expect review_bios.0=chosen:Japan", "expect review=valid", "quit"))
         held(t, "A0: a Japanese disc without a BIOS -> a request (nothing addable, nothing added), the US firmware is refused, the user's BIOS makes it addable")
-        check("scd=native_refused reason=native_region_unsupported" in "\n".join(t) and w0.games() == [], "A0: the refusal is the typed region class; nothing was added")
+        check("scd=native_refused reason=firmware_region_unsupported" in "\n".join(t) and w0.games() == [], "A0: the refusal is the typed region class; nothing was added")
+        cue_u = build_disc(tmp / "discu", note="unknown region", region="   ")
+        t = w0.run(inspect(cue_u, "expect review=needs_choice", "expect review_bios.0=none", "review_use_native 0", "frames 2", "expect review_bios.0=none", "expect review=needs_choice",
+                           "review_bios 0 %s" % usa, "frames 2", "expect review_bios.0=chosen:USA", "expect review=valid", "quit"))
+        held(t, "A0: a disc whose header names no region is not assumed to be a US disc; the user's BIOS makes it addable")
+        check("scd=native_refused reason=firmware_region_unrecognized" in "\n".join(t), "A0: the refusal is the contract's code")
 
         # ---- A: a complete US disc, no remembered BIOS: the native firmware is preselected; the user's own BIOS is one choice away and both ways back work ----
         w = Window(tmp, "a")
@@ -264,7 +280,7 @@ def main():
         sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()   # noqa: E731
         files = [{"name": n, "size": (tmp / "disc1" / n).stat().st_size, "sha256": sha(tmp / "disc1" / n)} for n in ("track01.bin", "track02.bin")]
         statement.write_text(json.dumps({"describe": 1, "runtime_abi": 1, "profile": "bios_image", "viewer": True, "program_identity": "7" * 64, "disc_identity": "8" * 64, "bios": None,
-                                         "firmware": {"kind": "native", "implementation_version": "0.1", "abi_version": 1, "compatibility_profile": "us-model1", "identity": "6" * 64}, "disc_files": files}))
+                                         "firmware": firmware_statement(), "disc_files": files}))
         env = {"SEGARECOMP_HOME": str(installation(tmp / "install")), "FAKE_BUILD_ARGS_LOG": str(args_log), "FAKE_SCD_PROGRAM": FAKE_SCD, "FAKE_SCD_DESCRIBE": str(statement), "FAKE_SCD_ARGS": str(run_log),
                "SEGARECOMP_VIEWER_SETTINGS": str(tmp / "viewer.cfg")}
         open_card = ["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details"]
@@ -279,6 +295,80 @@ def main():
         check(record.get("firmware") == "native" and not [k for k in record if k.startswith("bios")] and wk.profiles() == [], "K: the record says native and holds no BIOS field; no BIOS is remembered")
         t = wk.run(inspect(cue1, "expect review_bios.0=native", "expect review=duplicate", "review_bios 0 %s" % moved, "frames 4", "expect review_bios.0=chosen:USA", "expect review=valid", "quit"), env)
         held(t, "K: the same disc again is already in the library; with a BIOS it is another game that can still be added")
+
+        # ---- L: the program carries another firmware version: it plays, is labelled, and the cheap check knows it from the record; another ABI is refused and needs a rebuild ----
+        wl = Window(tmp, "l")
+
+        def state(firmware):
+            statement.write_text(json.dumps({"describe": 1, "runtime_abi": 1, "profile": "bios_image", "viewer": True, "program_identity": "7" * 64, "disc_identity": "8" * 64, "bios": None, "firmware": firmware, "disc_files": files}))
+        state(firmware_statement("0.0.9"))
+        t = wl.run(inspect(cue1, "review_prepare", "frames 8", "wait_idle", "wait_scd", "frames 8", "expect build_outcome=ok", *open_card, "expect scd_state=Ready to play", "expect scd_outdated=0.0.9", "expect can_play=1",
+                           "play", "frames 6", "wait_play_end", "frames 10", "expect failure=0", "expect scd_outdated=0.0.9", "quit"), env)
+        held(t, "L: a program with an older firmware is verified, labelled outdated and still plays")
+        check("scd=run_exited code=0" in "\n".join(t) and wl.games()[0]["sega_cd"]["program"]["firmware"] == {k: v for k, v in firmware_statement("0.0.9").items() if k != "kind"}, "L: it ran, and the record holds what it stated")
+        program = pathlib.Path(wl.games()[0]["sega_cd"]["program"]["path"])
+        record = json.loads((wl.lib / "library.json").read_text())   # as an earlier release wrote it: without the statement
+        del record["games"][0]["sega_cd"]["program"]["firmware"]
+        (wl.lib / "library.json").write_text(json.dumps(record))
+        pathlib.Path(str(program) + ".describe").write_text(json.dumps(dict(json.loads(statement.read_text()), firmware=firmware_statement(abi=FIRMWARE_ABI + 1))))
+        state(firmware_statement())
+        t = wl.run([*open_card, "expect scd_state=Ready to play", "play", "frames 6", "wait_scd", "frames 10", "expect failure=1", "expect scd_state=Stale program", "expect scd_refusal=program_firmware_stale", "expect can_play=0",
+                    "build", "frames 6", "wait_idle", "wait_scd", "frames 10", "expect build_outcome=ok", "expect scd_state=Ready to play", "expect scd_outdated=-", "quit"], env)
+        held(t, "L: a program with another firmware interface is refused at launch, then known to the status check; a rebuild fixes it")
+        check("scd=launch_refused refusal=program_firmware_stale" in "\n".join(t), "L: the refusal is the typed program_firmware_stale class")
+
+        # ---- M: in-game saves between the two versions of one disc: offered when the second one is added, on the game page, in both directions, by keyboard, kept before they are replaced ----
+        wm = Window(tmp, "m")
+        sys.path.insert(0, str(ROOT / "tests"))
+        saved_argv, sys.argv = sys.argv, [sys.argv[0], FAKE_CLI, "cc", str(ROOT)]   # the helper module reads its own argument order
+        import sega_cd_native_common as native_common
+        sys.argv = saved_argv
+
+        def medium(*names):
+            m = native_common.BramModel(native_common.backup_ram_tool.formatted_empty())
+            for name in names:
+                m.append(name, 0, bytes(128))
+            return bytes(m.b)
+
+        def save_of(native):
+            game = next(g for g in wm.games() if (g["sega_cd"].get("firmware") == "native") == native)
+            path = wm.lib / "sega-cd" / game["sha256"][:16] / "backup-ram.bin"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return path
+        t = wm.run(inspect(cue1, "expect review_bios.0=native", "review_add", "frames 8", "expect page=library", "expect modal=0", "quit"), env)
+        held(t, "M: the first version of a disc: nothing to offer")
+        mine = save_of(True)
+        mine.write_bytes(medium("GAME_SAVE_A", "GAME_SAVE_B"))
+        (mine.parent / "states").mkdir()
+        (mine.parent / "states" / "quick.sgstate").write_bytes(b"state")
+        statement.write_text(json.dumps(dict(json.loads(statement.read_text()), bios={"size": moved.stat().st_size, "sha256": sha(moved)}, firmware={"kind": "original", "size": moved.stat().st_size, "sha256": sha(moved)})))
+        t = wm.run(inspect(cue1, "review_bios 0 %s" % moved, "frames 4", "review_prepare", "frames 4", "expect modal=1", "expect modal_title=Copy saves?", "expect modal_has=GAME_SAVE_A (2 blocks), GAME_SAVE_B (2 blocks)",
+                           "expect modal_has=Save states, rewind data and recordings belong", "expect build_count=1", "key Tab", "frames 2", "expect focus_id=mod_cancel", "key Tab", "frames 2", "expect focus_id=mod_ok", "key Return", "frames 8",
+                           "expect modal=0", "wait_idle", "wait_scd", "frames 6", "expect modal=0", "expect build_outcome=ok", "quit"), env)
+        held(t, "M: adding the BIOS version offers the native version's saves first (its build waits); the sheet lists them and is answered by keyboard")
+        theirs = save_of(False)
+        check("scd=saves_asked step=ready files=2" in "\n".join(t) and "scd=saves_imported" in "\n".join(t) and theirs.read_bytes() == mine.read_bytes() == medium("GAME_SAVE_A", "GAME_SAVE_B") and not (theirs.parent / "states").exists(),
+              "M: the BIOS version has the same 8 KiB, the source is unchanged, and no save state moved")
+        # the other direction, from the game page: the native version holds older saves; they are kept, then replaced
+        theirs.write_bytes(medium("GAME_SAVE_A", "GAME_SAVE_B", "GAME_SAVE_C"))
+        before = mine.read_bytes()
+        open_native = ["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details", "details_tab advanced", "frames 4"]
+        probe = wm.run([*open_native, "expect scd_saves=BIOS (%s):needs_replace" % moved.name, "quit"], env)
+        if any(l.startswith("expect FAIL") for l in probe):   # the cards are sorted by the last build: the other one is the native version
+            open_native[1] = "focus_card 1"
+        t = wm.run([*open_native, "expect scd_saves=BIOS (%s):needs_replace" % moved.name, "scd_copy_saves", "frames 4", "expect modal_title=Replace this game's saves?", "expect modal_has=kept first as backup-ram.kept-1.bin",
+                    "key Escape", "frames 4", "expect modal=0", "quit"], env)
+        held(t, "M: the game page offers the other version's saves; replacing asks, and says what is kept and where")
+        check("scd=saves_declined" in "\n".join(t) and mine.read_bytes() == before and not list(mine.parent.glob("backup-ram.kept-*")), "M: declining changes nothing")
+        t = wm.run([*open_native, "scd_copy_saves", "frames 4", "expect focus_id=mod_cancel", "key Tab", "frames 2", "expect focus_id=mod_ok", "key Return", "frames 6", "expect modal=0", "frames 70", "expect scd_saves=-", "quit"], env)
+        held(t, "M: confirmed: the saves are replaced, and identical saves are offered no more")
+        check(mine.read_bytes() == theirs.read_bytes() and (mine.parent / "backup-ram.kept-1.bin").read_bytes() == before and "scd=saves_imported kept=backup-ram.kept-1.bin" in "\n".join(t), "M: the previous saves are kept beside the new ones")
+        damaged = bytearray(theirs.read_bytes())
+        damaged[0x1FD0:0x1FD8] = bytes([0, 1]) * 4
+        theirs.write_bytes(damaged)
+        t = wm.run([*open_native, "expect scd_saves=BIOS (%s):source_inconsistent" % moved.name, "scd_copy_saves", "frames 4", "expect modal_title=The saves cannot be copied", "quit"], env)
+        held(t, "M: damaged backup RAM is never copied, and the page says so")
+        check(mine.read_bytes() != bytes(damaged), "M: the native version's saves are as they were")
     print("%d failures" % len(failures))
     return 1 if failures else 0
 

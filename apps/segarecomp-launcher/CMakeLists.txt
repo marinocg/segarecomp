@@ -25,7 +25,9 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 
 # The launcher's non-UI core (layout, cache identity, `segarecomp build` orchestration, status reading) is a separate target so its
 # policy/cache-identity contract is unit-testable without a window.
-add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp data_location.cpp catalog_client.cpp private_file.cpp)
+add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp data_location.cpp catalog_client.cpp private_file.cpp
+  ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime/scd_native_bram.c)   # the runtime's own backup RAM codec: the launcher judges a save with it and has no second one
+target_include_directories(segarecomp_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)
 target_include_directories(segarecomp_launcher_core PUBLIC .)
 target_link_libraries(segarecomp_launcher_core PUBLIC SDL3::SDL3 segarecomp::media segarecomp::luau_host)
 # SEG-148-T016 (ADR 0359): the BIOS-requirement check of a Sega CD mod is the product's own (boot_contract), not a launcher copy.
@@ -277,7 +279,7 @@ if(BUILD_TESTING)
     $<TARGET_FILE:segarecomp-launcher> ${PROJECT_SOURCE_DIR} $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_scd_program>)
   set_property(TEST launcher_sega_cd_review_gui_test APPEND PROPERTY LABELS full fast)
   set_property(TEST launcher_sega_cd_review_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
-  set_property(TEST launcher_sega_cd_review_gui_test PROPERTY TIMEOUT 600)
+  set_property(TEST launcher_sega_cd_review_gui_test PROPERTY TIMEOUT 900)
 endif()
 
 # SEG-069-T005: the playability predicate for builds of an earlier release (fail-closed, separate from the exact reuse identity).
@@ -343,7 +345,8 @@ add_executable(fake_scd_program fake_scd_program.cpp)
 target_compile_features(fake_scd_program PRIVATE cxx_std_20)
 segarecomp_enable_warnings(fake_scd_program)
 add_executable(launcher_sega_cd_test launcher_sega_cd_test.cpp)
-target_link_libraries(launcher_sega_cd_test PRIVATE segarecomp_launcher_core)
+target_link_libraries(launcher_sega_cd_test PRIVATE segarecomp_launcher_core segarecomp::machine_sega_cd)
+target_include_directories(launcher_sega_cd_test PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)   # scd_native_bram.h: the media of the save import tests
 target_compile_features(launcher_sega_cd_test PRIVATE cxx_std_20)
 segarecomp_enable_warnings(launcher_sega_cd_test)
 if(BUILD_TESTING)

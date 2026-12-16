@@ -88,7 +88,7 @@ void App::draw_review(float w) {
     } else {
       tone_mark(ctx_, dl, ImVec2(a.x + ctx_.u(22.0F), a.y + ctx_.u(19.0F)), ctx_.u(16.0F), color);
     }
-    const char *verdict_text = item.sega_cd && choice ? (scd::native_firmware_supports_region(item.scd.disc.region) ? "Needs a BIOS choice" : "Needs your BIOS") : verdict;
+    const char *verdict_text = item.sega_cd && choice ? (item.scd.disc.native_offered() ? "Needs a BIOS choice" : "Needs your BIOS") : verdict;
     const float verdict_w = text_width(ctx_.bold, ctx_.u(11.5F), verdict_text);
     draw_text(dl, ctx_.bold, ctx_.u(13.0F), col::text, ImVec2(a.x + text_x, a.y + ctx_.u(8.0F)), ellipsize(ctx_.bold, ctx_.u(13.0F), text_w - verdict_w - ctx_.u(14.0F), item.title).c_str());
     draw_text(dl, ctx_.bold, ctx_.u(11.5F), color, ImVec2(a.x + text_x + text_w - verdict_w, a.y + ctx_.u(9.0F)), verdict_text);
@@ -140,8 +140,8 @@ void App::draw_review(float w) {
         ly += row_h;
       }
       {   // SEG-154-T010 (ADR 0366): the native firmware, with the same row and buttons as a remembered BIOS
-        const bool offered = scd::native_firmware_supports_region(item.scd.disc.region);
-        const std::string line = offered ? "Segarecomp firmware (no BIOS needed, experimental)" : "Segarecomp firmware: supports US discs only for now";
+        const bool offered = item.scd.disc.native_offered();
+        const std::string line = offered ? "Segarecomp firmware (no BIOS needed, experimental)" : "Segarecomp firmware: " + item.scd.disc.native_detail;
         const float bx = a.x + text_x + ow - btn_w;
         draw_text(dl, ctx_.regular, ctx_.u(11.5F), offered ? col::text : col::text2, ImVec2(a.x + text_x, ly + ctx_.u(7.0F)), ellipsize(ctx_.regular, ctx_.u(11.5F), ow - btn_w - ctx_.u(10.0F), line).c_str());
         ImGui::SetCursorScreenPos(ImVec2(bx, ly + ctx_.u(1.0F)));

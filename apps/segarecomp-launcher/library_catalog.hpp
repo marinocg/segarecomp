@@ -185,6 +185,10 @@ private:
 // SEG-148-T016: the folder of one Sega CD variant: `<library>/sega-cd/<first 16 hex of the entry identity>` for Vanilla (as before), `.../variants/<first 32 hex of the package identity>` for a mod.
 // Everything a variant owns lies in it: build*, backup RAM, save states, recordings, logs. No variant reads or writes another's.
 [[nodiscard]] std::filesystem::path scd_variant_dir(const std::filesystem::path &library_root, const LibraryEntry &entry, const std::string &variant);
+// The other versions of the same Sega CD disc in the library (same CUE digest, and the same measured disc where both are measured): what differs is the console firmware, or which BIOS.
+[[nodiscard]] std::vector<const LibraryEntry *> scd_siblings(const std::vector<LibraryEntry> &entries, const LibraryEntry &entry);
+// What names a version in a sentence: "Segarecomp firmware" or "BIOS (us.bin)".
+[[nodiscard]] std::string scd_firmware_name(const LibraryEntry &entry);
 [[nodiscard]] std::filesystem::path patch_package_path(const std::string &identity);
 [[nodiscard]] bool is_hex_digest(const std::string &text, std::size_t length);
 

@@ -10,8 +10,13 @@
 #include "patch_library.hpp"
 #include "sega_cd.hpp"
 
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
 #include "segarecomp/mod.hpp"
 #include "segarecomp/sha256.hpp"
+
+extern "C" {
+#include "scd_native_bram.h"
+}
 
 #include <SDL3/SDL.h>
 
@@ -38,7 +43,11 @@ std::string u8(const fs::path &p) { const auto t = p.u8string(); return std::str
 
 // Project-authored bytes: stand-ins for a BIOS image and two disc files. They are NOT console data.
 const std::string bios_bytes = std::string("SYNTHETIC BIOS-LIKE IMAGE FOR THE LAUNCHER TEST ") + std::string(4000, 'x');
-const std::string track1 = std::string("SYNTHETIC TRACK ONE ") + std::string(3000, '1');
+std::string first_track(const std::string &region) {   // 3 characters at $1F0: the region field of a disc header
+  std::string t = std::string("SYNTHETIC TRACK ONE ") + std::string(3000, '1');
+  return t.replace(0x1F0, 3, region);
+}
+const std::string track1 = first_track("U  ");
 const std::string track2 = std::string("SYNTHETIC TRACK TWO ") + std::string(5000, '2');
 
 std::string statement(bool viewer, int abi, const std::string &bios_digest, std::uint64_t bios_size, const std::string &name1 = "Game (Track 1).bin",
@@ -803,13 +812,17 @@ void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const 
   expect(scd::native_entry_identity(std::string(64, 'b')) == "7942b9ea092565a249d760fed041b5314e382b93ecb49c0b474fae856f8ffaa1", "native: the entry identity is the documented digest");
   expect(scd::native_entry_identity(std::string(64, 'b')) != scd::entry_identity(std::string(64, 'a'), std::string(64, 'b')) && scd::native_entry_identity(std::string(64, 'b')) != scd::entry_identity("", std::string(64, 'b')),
          "native: the same disc with a BIOS is another game");
-  for (const char *region : {"", "U", "JUE", "JU", "u", "4", "F", "C"}) expect(scd::native_firmware_supports_region(region), std::string("native: offered for the disc region '") + region + "'");
-  for (const char *region : {"J", "E", "JE", "j", "e", "1", "8", "9"}) expect(!scd::native_firmware_supports_region(region), std::string("native: not offered for the disc region '") + region + "'");
 
   const std::string with_bios = statement(true, 1, sha(bios_bytes), bios_bytes.size());
   const std::string bios_member = with_bios.substr(with_bios.find("\"bios\":"), with_bios.find("\"disc_files\"") - with_bios.find("\"bios\":"));
   const auto state_firmware = [&](const std::string &members) { std::string t = with_bios; return t.replace(t.find(bios_member), bios_member.size(), members); };
-  const std::string native_member = "\"firmware\":{\"kind\":\"native\",\"implementation_version\":\"0.1\",\"abi_version\":1,\"compatibility_profile\":\"us-model1\",\"identity\":\"" + std::string(64, '6') + "\"},";
+  namespace fw = segarecomp::machine::sega_cd;
+  const auto member_of = [](const fw::NativeFirmwareStatement &s) {
+    return "\"firmware\":{\"kind\":\"native\",\"implementation_version\":\"" + s.implementation_version + "\",\"abi_version\":" + std::to_string(s.abi_version) + ",\"compatibility_profile\":\"" + s.profile + "\",\"identity\":\"" + s.identity + "\"},";
+  };
+  const auto genuine = [](std::uint32_t abi, const std::string &version, const std::string &profile) { return fw::NativeFirmwareStatement{version, profile, fw::native_firmware_identity_of(abi, version, profile), abi}; };
+  const fw::NativeFirmwareStatement now = fw::current_native_firmware("us-model1");
+  const std::string native_member = member_of(now);
   const std::string native_statement = state_firmware("\"bios\":null," + native_member);
   {
     const scd::Claims c = scd::parse_claims(native_statement);
@@ -857,6 +870,66 @@ void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const 
     expect(scd::quick_status(rec).refusal == scd::Refusal::disc_file_missing, "native status: a missing disc file is reported as for a BIOS game");
     spit(track, track2);
   }
+  // ---- the program's firmware statement (ADR 0366 2.13): at import, at launch, and in the cheap status check from the stored record ----
+  expect(rec.program.firmware.stated() && rec.program.firmware.version == scd::native_firmware_version() && rec.program.firmware.profile == "us-model1" && plan.status.outdated_firmware.empty() && scd::quick_status(rec).outdated_firmware.empty(),
+         "firmware statement: recorded at import; the current one is not labelled");
+  {
+    f.describe(state_firmware("\"bios\":null," + member_of(genuine(now.abi_version, "0.0.9", "us-model1"))));
+    const scd::ImportResult older = scd::import_entry(request);
+    const scd::Status quick = scd::quick_status(older.record);
+    const scd::Plan launch = scd::prepare_launch(older.record, true);
+    expect(older.program_attached && quick.state == scd::State::ready && quick.outdated_firmware == "0.0.9" && launch.status.state == scd::State::ready && launch.status.outdated_firmware == "0.0.9",
+           "firmware statement: another version is attached, plays and is labelled outdated");
+    const std::string said = scd::outdated_firmware_message("0.0.9");
+    expect(said == "Built with Segarecomp firmware 0.0.9; this version has " + now.implementation_version + ". It still plays. Rebuild to update it: your in-game saves stay, save states made with 0.0.9 will not load afterwards.",
+           "firmware statement: the outdated text (" + said + ")");
+    scd::EntryRecord earlier = older.record;   // a record of an earlier release has no statement: it keeps working, and the next launch records it
+    earlier.program.firmware = {};
+    expect(scd::quick_status(earlier).state == scd::State::ready && scd::quick_status(earlier).outdated_firmware.empty(), "firmware statement: a record without one keeps working");
+    const scd::Plan again = scd::prepare_launch(earlier, false);
+    expect(again.status.outdated_firmware == "0.0.9" && scd::adopt_firmware_statement(earlier, again) && !scd::adopt_firmware_statement(earlier, again) && scd::quick_status(earlier).outdated_firmware == "0.0.9",
+           "firmware statement: the full verification judges it and the record learns it");
+
+    const auto refused = [&](const fw::NativeFirmwareStatement &s, scd::Refusal want, const std::string &detail, const std::string &what) {
+      f.describe(state_firmware("\"bios\":null," + member_of(s)));
+      const scd::ImportResult r = scd::import_entry(request);
+      expect(!r.program_attached && r.refusal == want && r.detail.find(detail) != std::string::npos, "firmware statement, not attached: " + what + " (" + scd::code(r.refusal) + " " + r.detail + ")");
+      scd::EntryRecord stored = rec;   // attached by an earlier release that did not judge it
+      stored.program.firmware = {};
+      const scd::Plan p = scd::prepare_launch(stored, false);
+      expect(p.status.state == scd::State::stale && p.status.refusal == want, "firmware statement, not played: " + what);
+      expect(scd::adopt_firmware_statement(stored, p) && scd::quick_status(stored).state == scd::State::stale && scd::quick_status(stored).refusal == want, "firmware statement: the refusal is kept for the status check: " + what);
+    };
+    refused(genuine(now.abi_version + 1U, now.implementation_version, "us-model1"), scd::Refusal::program_firmware_stale, "interface " + std::to_string(now.abi_version + 1U), "another ABI");
+    refused(genuine(now.abi_version, now.implementation_version, "jp-model1"), scd::Refusal::program_firmware_stale, "jp-model1", "another console profile");
+    fw::NativeFirmwareStatement forged = now;
+    forged.implementation_version = "9.9.9";
+    refused(forged, scd::Refusal::program_firmware_invalid, "", "a version under another version's identity");
+    refused({"0.1", "us-model1", std::string(64, '6'), 1}, scd::Refusal::program_firmware_invalid, "", "a malformed version and a made-up identity");
+    expect(std::string(scd::code(scd::Refusal::program_firmware_stale)) == "program_firmware_stale" && std::string(scd::code(scd::Refusal::program_firmware_invalid)) == "program_firmware_invalid", "firmware statement: the refusal codes");
+    f.describe(native_statement);
+  }
+  {   // the one regional rule: the disc's own header decides, and the message is the rule's
+    Fixture g(base, fake_scd, "nativeregion");
+    const auto with_region = [&](const std::string &region) {
+      const std::string t = first_track(region);
+      spit(g.dir / "disc" / "Game (Track 1).bin", t);
+      std::string text = native_statement;
+      g.describe(text.replace(text.find(sha(track1)), 64, sha(t)));
+      scd::ImportRequest q;
+      q.cue = g.cue; q.program = g.program; q.native_firmware = true;
+      return scd::import_entry(q);
+    };
+    for (const char *region : {"JUE", "u  ", "4  ", "F  "}) expect(with_region(region).program_attached, std::string("region rule: accepted: '") + region + "'");
+    for (const char *region : {"   ", "0  ", "xyz"}) {
+      const auto r = with_region(region);
+      expect(r.refusal == scd::Refusal::firmware_region_unrecognized && std::string(scd::code(r.refusal)) == "firmware_region_unrecognized" && r.detail == fw::select_firmware_profile("").message, std::string("region rule: no region named: '") + region + "'");
+    }
+    for (const char *region : {"J  ", "E  ", "8  "}) {
+      const auto r = with_region(region);
+      expect(r.refusal == scd::Refusal::firmware_region_unsupported && std::string(scd::code(r.refusal)) == "firmware_region_unsupported" && scd::message(r.refusal, r.detail).find("Use your own BIOS image") != std::string::npos, std::string("region rule: unsupported: '") + region + "'");
+    }
+  }
   {   // the wrong kind of program, both ways
     f.describe(with_bios);
     const scd::Plan mixed = scd::prepare_launch(rec, false);
@@ -883,13 +956,20 @@ void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const 
   expect(c.save(), "native catalog: saves");
   const std::string text = slurp(file);
   expect(text.find("\"schema\": 5") != std::string::npos && text.find("\"firmware\": \"native\"") != std::string::npos && text.find("bios") == std::string::npos, "native catalog: schema 5, the firmware member and no BIOS member");
+  expect(text.find("\"compatibility_profile\": \"us-model1\"") != std::string::npos, "native catalog: the program's firmware statement is stored");
   {
     Catalog d(file);
-    expect(d.load() == CatalogLoad::loaded && d.entries().size() == 1 && d.entries()[0].sega_cd.native() && d.entries()[0].sega_cd.bios_path.empty() && d.entries()[0].sega_cd.compatibility_chosen &&
+    expect(d.load() == CatalogLoad::loaded && d.entries().size() == 1 && d.entries()[0].sega_cd.native() && d.entries()[0].sega_cd.bios_path.empty() && d.entries()[0].sega_cd.program.firmware == rec.program.firmware && d.entries()[0].sega_cd.compatibility_chosen &&
                scd::quick_status(d.entries()[0].sega_cd).state == scd::State::ready && d.save() && slurp(file) == text, "native catalog: the record round-trips byte for byte");
     spit(f.bios, bios_bytes);
     const auto with = d.import_sega_cd(scd::import_entry({f.bios, f.cue, {}}).record, "Game", 5);
     expect(with.added && d.entries().size() == 2 && !with.entry->sega_cd.native(), "native catalog: the same disc with a BIOS is added beside it");
+    const auto siblings = [&] { const LibraryEntry *native = d.find("sega-cd", e->sha256); return scd_siblings(d.entries(), *native); };
+    expect(siblings().size() == 1U && siblings()[0]->id() == with.entry->id() && scd_firmware_name(*with.entry) == "BIOS (bios.bin)" && scd_firmware_name(*e) == "Segarecomp firmware", "siblings: the same disc with a BIOS, and how each version is named");
+    d.find("sega-cd", e->sha256)->sega_cd.disc_identity = std::string(64, '1');
+    expect(siblings().size() == 1U, "siblings: a disc that was not measured yet still counts by its CUE sheet");
+    with.entry->sega_cd.disc_identity = std::string(64, '2');
+    expect(siblings().empty(), "siblings: two different discs under the same CUE text are not versions of one game");
     const std::string bios_text = [&] { (void)d.remove("sega-cd:" + e->sha256); (void)d.save(); return slurp(file); }();
     expect(bios_text.find("\"schema\": 2") != std::string::npos && bios_text.find("firmware") == std::string::npos, "native catalog: without the native game the library is schema 2 with no new member");
   }
@@ -959,6 +1039,131 @@ void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const 
   }
   fs::remove(f.cue);
   expect(scd::quick_status(rec).refusal == scd::Refusal::cue_missing, "native status: a moved disc asks for the disc, never for a BIOS");
+}
+
+// Moving in-game saves between two versions of one disc: what a medium is, what may be replaced, what is kept, and that nothing else is ever written.
+std::string medium_with(const std::vector<std::pair<std::string, unsigned>> &files, char fill = 'd') {   // names (11 characters) and block counts, through the runtime's codec (checked elsewhere against an independent model)
+  std::vector<std::uint8_t> bytes = scd::formatted_backup_ram(), dirty(SCD_BRAM_MAX_BLOCKS);
+  ScdBramImage image{bytes.data(), dirty.data(), SCD_BRAM_MAX_BLOCKS};
+  for (const auto &f : files) {
+    const std::vector<std::uint8_t> payload(SCD_BRAM_BLOCK, static_cast<std::uint8_t>(fill));
+    const std::uint32_t start = scd_bram_append_start(&image);
+    for (unsigned b = 0; b < f.second; ++b) scd_bram_store(&image, start + b, SCD_BRAM_MODE_PLAIN, payload.data());
+    expect(scd_bram_append(&image, reinterpret_cast<const std::uint8_t *>(f.first.data()), SCD_BRAM_MODE_PLAIN, f.second) == SCD_BRAM_OK, "save import: fixture medium");
+  }
+  return std::string(bytes.begin(), bytes.end());
+}
+
+void test_save_import(const fs::path &base) {
+  const fs::path dir = base / "saves", from = dir / "a" / "backup-ram.bin", to = dir / "b" / "backup-ram.bin";
+  fs::remove_all(dir);
+  const std::string two = medium_with({{"SAVE_ONE___", 3}, {"SAVE_TWO   ", 1}}), other = medium_with({{"OLD_SAVE___", 2}}, 'o');
+  const auto empty_bytes = scd::formatted_backup_ram();
+  const std::string empty(empty_bytes.begin(), empty_bytes.end());
+  std::string wrong_counters = two;   // the free counter (a repeat code at $1FD0) says one block too many; every block is correctly encoded
+  scd_bram_repeat_put(reinterpret_cast<std::uint8_t *>(wrong_counters.data()) + 0x2000U - SCD_BRAM_BLOCK + 0x10U, 125U);
+  using M = scd::MediumState;
+  using S = scd::SaveImport;
+
+  // ---- the states of a medium ----
+  expect(scd::inspect_backup_ram(from).state == M::missing, "medium: missing");
+  const auto state_of = [&](const std::string &bytes) { spit(from, bytes); return scd::inspect_backup_ram(from).state; };
+  expect(state_of(std::string(100, 'x')) == M::unreadable && state_of(two + "x") == M::unreadable && state_of("") == M::unreadable, "medium: another size than 8 KiB");
+  expect(state_of(std::string(0x2000, '\0')) == M::unformatted && state_of(std::string(0x2000, '\x5a')) == M::unformatted, "medium: unformatted");
+  expect(state_of(wrong_counters) == M::inconsistent, "medium: wrong counters are inconsistent");
+  {
+    std::string damaged = two;
+    for (std::size_t i = 0; i < 40; ++i) damaged[0x2000U - 2U * SCD_BRAM_BLOCK + i] = static_cast<char>(damaged[0x2000U - 2U * SCD_BRAM_BLOCK + i] ^ 0x7C);
+    expect(state_of(damaged) == M::inconsistent && state_of(medium_with({{"SAME_NAME__", 1}, {"SAME_NAME__", 1}})) == M::inconsistent, "medium: an unreadable directory and two files of one name are inconsistent");
+  }
+  expect(state_of(empty) == M::empty, "medium: a new console's backup RAM is empty");
+  expect(state_of(two) == M::files, "medium: files");
+  const scd::SaveMedium medium = scd::inspect_backup_ram(from);
+  expect(medium.files.size() == 2U && medium.files[0].name == "SAVE_ONE___" && medium.files[0].blocks == 3U && medium.files[1].name == "SAVE_TWO" && medium.files[1].blocks == 1U && medium.sha256 == sha(two) &&
+             scd::describe_medium(medium) == "2 files: SAVE_ONE___ (3 blocks), SAVE_TWO (1 block)",
+         "medium: the files with their names and sizes (" + scd::describe_medium(medium) + ")");
+  expect(state_of(medium_with({{std::string("A\x01") + "\xff_______ ", 1}})) == M::files && scd::inspect_backup_ram(from).files[0].name == "A??_______", "medium: only printable characters of a name are shown");
+  fs::remove(from);
+  fs::create_directories(from);
+  expect(scd::inspect_backup_ram(from).state == M::unreadable, "medium: a folder is not a save");
+  fs::remove_all(from);
+  {
+    std::error_code ec;
+    spit(dir / "real.bin", two);
+    fs::create_symlink(dir / "real.bin", from, ec);
+    if (!ec) {
+      expect(scd::inspect_backup_ram(from).state == M::unreadable, "medium: a symbolic link is not followed");
+      fs::remove(from);
+      fs::create_symlink(dir / "nowhere.bin", from, ec);
+      expect(scd::inspect_backup_ram(from).state == M::unreadable, "medium: a dangling link is not 'missing'");
+      fs::remove(from);
+    }
+  }
+
+  // ---- what can be imported, and from what ----
+  const auto refused_source = [&](S want, const std::string &what) {
+    spit(to, other);
+    const scd::SaveImportPlan p = scd::plan_save_import(from, to);
+    expect(p.step == want && !p.possible() && scd::import_saves(p, true).outcome == want && slurp(to) == other && std::distance(fs::directory_iterator(to.parent_path()), fs::directory_iterator()) == 1, "import: the source is refused and nothing is written: " + what);
+  };
+  refused_source(S::source_missing, "missing");
+  spit(from, "short"); refused_source(S::source_unreadable, "wrong size");
+  spit(from, std::string(0x2000, '\0')); refused_source(S::source_unformatted, "unformatted");
+  spit(from, wrong_counters); refused_source(S::source_inconsistent, "wrong counters");
+  spit(from, empty); refused_source(S::source_empty, "no files");
+
+  // ---- direct: the destination is missing or empty ----
+  spit(from, two);
+  fs::remove_all(to.parent_path());
+  scd::SaveImportPlan plan = scd::plan_save_import(from, to);
+  scd::SaveImportResult done = scd::import_saves(plan, false);
+  expect(plan.step == S::ready && plan.keep_as.empty() && done.outcome == S::imported && done.kept.empty() && slurp(to) == two, "import: a game without a save receives the whole medium, byte for byte");
+  expect(scd::plan_save_import(from, to).step == S::nothing_to_do && scd::import_saves(scd::plan_save_import(from, to), true).outcome == S::nothing_to_do, "import: identical media: nothing to do");
+  expect(scd::plan_save_import(from, from).step == S::nothing_to_do, "import: a save onto itself does nothing");
+  spit(to, empty);
+  expect(scd::import_saves(scd::plan_save_import(from, to), false).outcome == S::imported && slurp(to) == two && std::distance(fs::directory_iterator(to.parent_path()), fs::directory_iterator()) == 1, "import: an empty medium is written directly, no extra file is left");
+
+  // ---- replaced only when confirmed, and kept first ----
+  for (const std::string &held : {other, wrong_counters, std::string(0x2000, '\x5a')}) {
+    fs::remove_all(to.parent_path());
+    spit(to, held);
+    plan = scd::plan_save_import(from, to);
+    expect(plan.step == S::needs_replace && plan.keep_as.filename() == "backup-ram.kept-1.bin" && scd::import_saves(plan, false).outcome == S::needs_replace && slurp(to) == held && !fs::exists(plan.keep_as), "import: what the destination holds is not replaced without a confirmation");
+    done = scd::import_saves(plan, true);
+    expect(done.outcome == S::imported && done.kept == plan.keep_as && slurp(done.kept) == held && slurp(to) == two, "import: confirmed: the old bytes are kept beside it, the new ones are in place");
+  }
+  spit(to, other);
+  spit(to.parent_path() / "backup-ram.kept-2.bin", "the user's own file");
+  plan = scd::plan_save_import(from, to);
+  spit(plan.keep_as, "taken after the plan was shown");
+  expect(plan.keep_as.filename() == "backup-ram.kept-3.bin", "import: the next free name is used");
+  done = scd::import_saves(plan, true);
+  expect(done.outcome == S::imported && done.kept.filename() == "backup-ram.kept-4.bin" && slurp(done.kept) == other && slurp(to.parent_path() / "backup-ram.kept-2.bin") == "the user's own file" &&
+             slurp(to.parent_path() / "backup-ram.kept-3.bin") == "taken after the plan was shown" && slurp(to.parent_path() / "backup-ram.kept-1.bin") == std::string(0x2000, '\x5a'),
+         "import: kept copies never overwrite each other or anything else");
+
+  // ---- changed since the plan; a failed write; an unreadable destination ----
+  spit(to, other);
+  plan = scd::plan_save_import(from, to);
+  spit(to, medium_with({{"NEWER_SAVE_", 1}}));
+  expect(scd::import_saves(plan, true).outcome == S::changed && slurp(to) == medium_with({{"NEWER_SAVE_", 1}}), "import: a destination that changed after the plan is not replaced");
+  spit(to, other);
+  plan = scd::plan_save_import(from, to);
+  spit(from, other);
+  expect(scd::import_saves(plan, true).outcome == S::changed && slurp(to) == other, "import: a source that changed after the plan is not copied");
+  spit(from, two);
+  fs::remove_all(to.parent_path());
+  spit(to, other);
+  spit(dir / "b" / "backup-ram.bin.tmp" / "in-the-way", "x");   // the temporary file of the atomic write cannot be created
+  plan = scd::plan_save_import(from, to);
+  done = scd::import_saves(plan, true);
+  expect(done.outcome == S::write_failed && slurp(to) == other && slurp(done.kept) == other, "import: a failed write leaves the previous destination in place");
+  fs::remove(to);
+  expect(scd::import_saves(scd::plan_save_import(from, to), false).outcome == S::write_failed && !fs::exists(to), "import: a failed write into a game without a save leaves none");
+  fs::remove_all(to.parent_path());
+  spit(to, "not a save");
+  expect(scd::plan_save_import(from, to).step == S::destination_unreadable && scd::import_saves(scd::plan_save_import(from, to), true).outcome == S::destination_unreadable && slurp(to) == "not a save", "import: a destination that is no 8 KiB file is never replaced");
+  expect(slurp(from) == two, "import: the source is byte-identical after everything above");
 }
 
 void test_experimental_policy(const fs::path &base, const fs::path &fake) {
@@ -1237,6 +1442,7 @@ int main(int argc, char **argv) {
   test_build_status();
   test_build_job(base, fake, fs::absolute(argv[2]));
   test_native_firmware(base, fake, fs::absolute(argv[2]));
+  test_save_import(base);
   test_experimental_policy(base, fake);
   test_review_core(base);
   std::cout << failures << " failures\n";

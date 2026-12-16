@@ -61,6 +61,14 @@ void scd_program_to_json(json::Value &o, const scd::EntryRecord &r) {
   program.set("runtime_abi", json::Value::make_int(r.program.runtime_abi));
   program.set("viewer", json::Value::make_bool(r.program.viewer));
   program.set("verified_at", json::Value::make_int(r.program.verified_at));
+  if (r.program.firmware.stated()) {   // ADR 0366 2.13: only a native program's, so every other record stays byte-identical
+    json::Value stated = json::Value::make_object();
+    stated.set("implementation_version", json::Value::make_string(r.program.firmware.version));
+    stated.set("abi_version", json::Value::make_int(r.program.firmware.abi));
+    stated.set("compatibility_profile", json::Value::make_string(r.program.firmware.profile));
+    stated.set("identity", json::Value::make_string(r.program.firmware.identity));
+    program.set("firmware", std::move(stated));
+  }
   o.set("program", std::move(program));
 }
 
@@ -207,6 +215,8 @@ void scd_program_from_json(const json::Value &o, scd::EntryRecord &r) {
     r.program.runtime_abi = static_cast<int>(std::clamp(p->num("runtime_abi"), 0LL, 1000LL));
     r.program.viewer = p->flag("viewer");
     r.program.verified_at = std::max(0LL, p->num("verified_at"));
+    if (const json::Value *f = p->get("firmware"); f != nullptr && f->is_object() && is_hex_digest(f->str("identity"), 64))   // only a native program's; absent or malformed: judged at the next full verification
+      r.program.firmware = {clamp_text(f->str("implementation_version"), 32), clamp_text(f->str("compatibility_profile"), 32), f->str("identity"), static_cast<std::uint32_t>(std::clamp(f->num("abi_version"), 0LL, 0xFFFFFFFFLL))};
     if (!is_hex_digest(r.program.sha256, 64) || !is_hex_digest(r.program.program_identity, 64) || !is_hex_digest(r.program.disc_identity, 64)) r.program = scd::ProgramRecord{};
   }
   r.last_stop = clamp_text(o.str("last_stop"), 64);
@@ -789,6 +799,21 @@ void LibraryEntry::store_scd_record(const std::string &variant, const scd::Entry
 std::filesystem::path scd_variant_dir(const std::filesystem::path &library_root, const LibraryEntry &entry, const std::string &variant) {
   const std::filesystem::path game = library_root / "sega-cd" / entry.sha256.substr(0, 16);
   return variant.empty() ? game : game / "variants" / variant.substr(0, 32);
+}
+
+std::vector<const LibraryEntry *> scd_siblings(const std::vector<LibraryEntry> &entries, const LibraryEntry &entry) {
+  std::vector<const LibraryEntry *> out;
+  if (entry.platform_id != "sega-cd") return out;
+  for (const LibraryEntry &e : entries)
+    if (e.platform_id == "sega-cd" && e.sha256 != entry.sha256 && e.sega_cd.cue_sha256 == entry.sega_cd.cue_sha256 &&
+        (e.sega_cd.disc_identity.empty() || entry.sega_cd.disc_identity.empty() || e.sega_cd.disc_identity == entry.sega_cd.disc_identity)) out.push_back(&e);   // two discs can share the text of a CUE sheet
+  return out;
+}
+
+std::string scd_firmware_name(const LibraryEntry &entry) {
+  if (entry.sega_cd.native()) return "Segarecomp firmware";
+  const std::u8string name = fs::path(std::u8string(reinterpret_cast<const char8_t *>(entry.sega_cd.bios_path.c_str()))).filename().u8string();
+  return "BIOS (" + std::string(reinterpret_cast<const char *>(name.data()), name.size()) + ")";
 }
 
 std::filesystem::path patch_package_path(const std::string &identity) { return library_root() / "patches" / (identity + ".segapatch"); }

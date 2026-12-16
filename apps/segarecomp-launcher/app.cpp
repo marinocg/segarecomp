@@ -443,6 +443,7 @@ const StatusInfo &App::status_of(const std::string &id) const {
 std::string App::status_label(const StatusInfo &info) const {
   if (info.sega_cd) {   // the same words as a native game where the state is the same; the BIOS/disc/program diagnostics keep their own
     if (info.status == GameStatus::metadata_only) return "Metadata only";
+    if (!info.scd.outdated_firmware.empty()) return "Playable (older firmware)";
     if (info.scd.state == scd::State::ready) return "Ready";
     if (info.scd.state == scd::State::no_program) return "Not built";
     return scd_label(info);
@@ -459,7 +460,7 @@ std::string App::status_label(const StatusInfo &info) const {
 }
 
 ImU32 App::status_color(const StatusInfo &info) const {
-  if (info.sega_cd) return info.scd.state == scd::State::ready ? ui::col::ok : (info.scd.state == scd::State::mismatched ? ui::col::err : ui::col::warn);
+  if (info.sega_cd) return info.scd.state == scd::State::ready && info.scd.outdated_firmware.empty() ? ui::col::ok : (info.scd.state == scd::State::mismatched ? ui::col::err : ui::col::warn);
   switch (info.status) {
     case GameStatus::ready: return ui::col::ok;
     case GameStatus::failed: return ui::col::err;
@@ -899,6 +900,9 @@ void App::commit_review(bool prepare) {
   if (with_mod > 0) note += "; " + std::string(with_mod == 1 ? "1 official mod" : std::to_string(with_mod) + " official mods") + " to approve";
   if (review_.empty()) go(Page::library);
   toast(note + ".", !kept.empty() && added_ids.empty());
+  for (const std::string &id : added_ids)
+    if (const LibraryEntry *e = catalog_.find_id(id); e != nullptr && e->platform_id == "sega-cd") scd_save_ask_.push_back(id);
+  scd_pump_save_offers();
   if (prepare) request_prepare(prepare_ids);
 }
 
@@ -1130,7 +1134,7 @@ void App::run_main_action(const std::string &id) {
 
 void App::request_build(const std::string &id) {
   if (is_building(id) || is_queued(id)) return;
-  if (build_running() || !build_queue_.empty() || maintenance_active() || scd_import_job_.valid()) {
+  if (build_running() || !build_queue_.empty() || maintenance_active() || scd_import_job_.valid() || modal_.kind == Modal::Kind::import_saves) {   // the question about the saves comes first
     build_queue_.push(id);
     if (const LibraryEntry *e = catalog_.find_id(id)) toast("Queued: " + e->title() + " (build " + std::to_string(build_count()) + ").");
     return;
@@ -1149,7 +1153,7 @@ App::Badge App::badge_for(const LibraryEntry &entry, const StatusInfo &info) con
   if (label == "Not built") label = "Not prepared";
   else if (label == "Needs rebuild") label = "Out of date";
   else if (label == "Build failed") label = "Failed";
-  else if (label == "Playable (older build)") label = "Older version";   // short on purpose: the compact library card must not cut the state
+  else if (label.rfind("Playable (older ", 0) == 0) label = "Older version";   // short on purpose: the compact library card must not cut the state
   return {label, status_color(info), false};
 }
 
@@ -1420,6 +1424,7 @@ void App::update_jobs() {
   if (job_ && job_->finished()) finish_build();
   if (game_ && game_->poll()) finish_run();
   pump_cleanup();
+  scd_pump_save_offers();
   if (!build_running() && !scd_import_job_.valid() && !build_queue_.empty() && !maintenance_active() && modal_.kind == Modal::Kind::none) {
     const std::string next = build_queue_.pop_front();
     start_build(next);
@@ -1770,6 +1775,9 @@ void App::run_script() {
     if (modal_.kind == Modal::Kind::install_patch || modal_.kind == Modal::Kind::remove_patch) modal_ = Modal{};
   } else if (cmd == "patch_install_open") {   // the "Install patch..." button: opens the chooser
     if (!detail_id_.empty()) browse_patch(detail_id_);
+  } else if (cmd == "scd_copy_saves") {   // the Copy... button of the open game's first "Saves of another version" row
+    if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr)
+      if (const std::vector<ScdSaveOffer> offers = scd_save_offers(*e); !offers.empty()) scd_ask_import_saves(detail_id_, offers.front());
   } else if (cmd == "variant") {       // select a variant of the open game as its tile would: vanilla | patched (the first installed patch) | patched=<n>
     if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr) {
       if (arg == "vanilla") select_variant(e->id(), std::string());
@@ -1958,6 +1966,14 @@ void App::run_script() {
     else if (key == "can_play") actual = !detail_id_.empty() && can_play(status_of(detail_id_)) ? "1" : "0";
     else if (key == "playing") actual = game_ != nullptr ? "1" : "0";
     else if (key == "scd_state") actual = !detail_id_.empty() && status_of(detail_id_).sega_cd ? scd_label(status_of(detail_id_)) : "-";
+    else if (key == "modal_title") actual = modal_.kind == Modal::Kind::none ? "-" : modal_.title;
+    else if (key == "modal_has") { actual = "-"; for (const auto &l : modal_.lines) if (modal_.kind != Modal::Kind::none && l.find(value) != std::string::npos) actual = value; }
+    else if (key == "scd_saves") {   // the open game's offers: "<firmware name>:<step>" joined by ";"
+      actual.clear();
+      if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr) for (const auto &o : scd_save_offers(*e)) actual += (actual.empty() ? "" : ";") + o.source_name + ":" + scd::save_import_code(o.plan.step);
+      if (actual.empty()) actual = "-";
+    }
+    else if (key == "scd_outdated") actual = !detail_id_.empty() && !status_of(detail_id_).scd.outdated_firmware.empty() ? status_of(detail_id_).scd.outdated_firmware : "-";
     else if (key == "scd_refusal") actual = !detail_id_.empty() && status_of(detail_id_).sega_cd ? scd::code(status_of(detail_id_).scd.refusal) : "-";
     else if (key == "scd_outcome") actual = scd_last_outcome_.count(detail_id_) != 0 ? scd_last_outcome_.at(detail_id_) : "-";
     else if (key == "scd_building") actual = scd_build_ ? "1" : "0";

@@ -178,6 +178,12 @@ const Startup &startup_state() {
 const Bootstrap &startup_bootstrap() { return startup_state().bootstrap; }
 } // namespace
 
+bool other_launcher_running() {
+  if (SDL_getenv("SEGARECOMP_CACHE_DIR") != nullptr) return false;
+  (void)startup_state();   // registers this process, so that two of them see each other
+  return foreign_instance_running(data_bootstrap_file());
+}
+
 RecoveryResult startup_recovery() {
   if (SDL_getenv("SEGARECOMP_CACHE_DIR") != nullptr) return {};
   return startup_state().recovery;

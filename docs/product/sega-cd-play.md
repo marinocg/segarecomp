@@ -40,7 +40,7 @@ by path, never copied, never uploaded and never part of a release.
    | Inputs not configured | the BIOS or the disc is missing or moved (Locate...) |
    | No program yet (can be built) | nothing to run yet; choose **Build**, or import a verified program |
    | Headless-only build | the program has no viewer; rebuild it with `--viewer` |
-   | Stale program | the file changed since it was verified, or it speaks another runtime contract (older build) |
+   | Stale program | the file changed since it was verified, it speaks another runtime contract (older build), or its Segarecomp firmware does not fit this version or does not add up |
    | Mismatched | the program was built for another BIOS, for the Segarecomp firmware instead of a BIOS (or the reverse) or for another disc, or a file changed |
    | Ready to play | the BIOS (when one is used), the disc files and the program match each other |
    | Running | the viewer is open |
@@ -71,11 +71,36 @@ What to know:
 
 * **Experimental.** A successful preparation does not mean the whole game is playable. A firmware service that is not implemented stops the program with a typed stop
   (`firmware_fault`) instead of guessing.
-* **US discs only.** The choice is offered when the disc's own header includes the US region or names none; a Japanese or European disc needs your own BIOS image.
+* **US discs only.** The choice is offered when the disc's own header names the US region. A Japanese or European disc (`firmware_region_unsupported`) and a disc whose header names no
+  region (`firmware_region_unrecognized`) need your own BIOS image: nothing is assumed to be a US disc.
 * **No mods yet.** Neither mods with disc edits nor runtime mods can be used with it; the launcher says so and starts nothing. Add the same disc with your BIOS to use a mod.
 * **Another game than the same disc with a BIOS.** Both can be in the library, each with its own program, saves, states and recordings. A program built for one is refused
   for the other (*Mismatched*).
+* **The firmware is inside the program.** The launcher checks what the program states about it. A program with another firmware version plays as before and is labelled *Playable (older firmware)*;
+  **Rebuild** updates it: your in-game saves stay, save states made with the old version will not load afterwards. A program whose firmware has another interface, or is for another console
+  profile than the disc's, is refused until you rebuild it (`program_firmware_stale`), and so is one whose statement does not add up (`program_firmware_invalid`).
 * A library that holds such a game is written as schema 5: an earlier release opens it read-only instead of dropping the game.
+
+## Moving saves between the BIOS and the native version
+
+The same disc can be in the library twice: with your BIOS and with the Segarecomp firmware (or with two different BIOS images). Each version has its own saves, and both use the
+console's own backup RAM format, so the **in-game saves** can be copied from one to the other, in both directions:
+
+* on the game's page, **Advanced**, under *Save data*: **Copy saves from the ... version**, when another version of the disc has saves;
+* right after you add a version of a disc whose other version has saves (a preparation you asked for waits for your answer).
+
+The launcher lists the files first and copies only when you confirm. What to expect:
+
+* The whole 8 KiB backup RAM is copied as it is. Saves are not merged. The version they come from is only read, never changed.
+* A game without saves of its own receives them directly. A game that has saves (or backup RAM that is unformatted or damaged) is replaced only when you confirm it, and its old backup RAM is
+  kept first in the game's folder as `backup-ram.kept-1.bin`, then `-2` and so on. A kept file is never overwritten or cleaned up; to return to it, close the game and copy it over `backup-ram.bin`.
+* Backup RAM that is missing, unformatted, empty, not exactly 8 KiB, or whose directory contradicts itself is not copied.
+* **Save states, rewind data and recordings do not move.** They belong to the firmware they were made with. Mods keep their own saves, too: only the original game's are copied.
+* Neither version may be running, building or being checked, and no other Segarecomp may be open on the same data.
+
+Without a window: `Segarecomp --sega-cd --firmware native --cue disc.cue --import-saves-from bios` (or `--bios ... --cue ... --import-saves-from native`). The first options name the game that receives
+the saves; nothing is run. `--replace-saves` confirms a replacement. It prints one result line, `saves=imported|unchanged|refused reason=<code> files=<n> from=<entry> [kept=<file>]`, and exits with 0
+when the saves were copied or were already the same, and 5 when it refused.
 
 ## Remembered BIOS (local profiles)
 

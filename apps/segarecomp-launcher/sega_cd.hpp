@@ -50,8 +50,6 @@ struct FileFact {
 [[nodiscard]] std::string entry_identity(const std::string &bios_sha256, const std::string &cue_sha256);
 // SEG-154-T010: the identity of an entry that uses the native firmware: SHA-256 of "segarecomp-sega-cd-entry-1\nfirmware native\ncue <cue sha256>\n" (another game than the same disc with a BIOS).
 [[nodiscard]] std::string native_entry_identity(const std::string &cue_sha256);
-// The native firmware is a US console. `region` is the disc header's own region field: true when it is unknown (names none of J, U, E) or includes U.
-[[nodiscard]] bool native_firmware_supports_region(const std::string &region);
 
 // Why a launch or an import is refused. Every class has a stable code (`code()`) and a plain-language line (`message()`).
 enum class Refusal {
@@ -80,11 +78,24 @@ enum class Refusal {
   mod_package_changed,     // the stored package is no longer the package that was installed and approved
   mod_not_approved,        // it carries native code this user has not approved
   // SEG-154-T010: the limits of the native firmware
-  native_region_unsupported, // the disc is not a US disc
+  firmware_region_unrecognized, // the disc's header names no region (ADR 0366 2.13; the codes are the contract's)
+  firmware_region_unsupported,  // it names regions, none of which the native firmware supports
+  program_firmware_stale,    // the program's native firmware has another ABI, or another console profile than this disc's
+  program_firmware_invalid,  // what the program states about its native firmware does not add up
   native_mod_unsupported,    // mods cannot be built with it yet
 };
 [[nodiscard]] const char *code(Refusal r);
 [[nodiscard]] std::string message(Refusal r, const std::string &detail = {});
+
+// What a native program states about the firmware built into it (ADR 0366 2.13). Judged only by segarecomp::machine::sega_cd::judge_native_firmware.
+struct FirmwareStatement {
+  std::string version, profile, identity;
+  std::uint32_t abi = 0;
+  [[nodiscard]] bool stated() const { return !identity.empty(); }
+  friend bool operator==(const FirmwareStatement &, const FirmwareStatement &) = default;
+};
+// The native firmware version this release builds into a program.
+[[nodiscard]] std::string native_firmware_version();
 
 // What a program claims about itself (`<program> --describe`).
 struct Claims {
@@ -98,6 +109,7 @@ struct Claims {
   std::uint64_t bios_size = 0;
   std::string bios_sha256;
   bool native_firmware = false;       // `firmware.kind` is native: the program has no BIOS (and refuses one)
+  FirmwareStatement firmware;         // native only
   std::vector<FileFact> disc_files;
 };
 // Parses the one-line statement. Strict: unknown shapes, missing members, oversized text, non-hex digests, path-like file names, more than
@@ -126,6 +138,7 @@ struct ProgramRecord {
   int runtime_abi = 0;
   bool viewer = false;
   long long verified_at = 0;
+  FirmwareStatement firmware;         // native only: what it stated when it was verified, so a status check can judge it without running it. Absent in older records (judged at the next full verification).
 };
 
 // Everything the library stores about a Sega CD entry.
@@ -191,7 +204,11 @@ struct Status {
   Refusal refusal = Refusal::none;
   std::string detail;
   bool bios_ok = false, disc_ok = false, program_ok = false;
+  std::string outdated_firmware;      // ready only: the program carries this other version of the native firmware; it plays, a rebuild updates it
 };
+
+// The one text for a program that plays with another version of the native firmware.
+[[nodiscard]] std::string outdated_firmware_message(const std::string &program_version);
 
 // Cheap, no program execution: BIOS full hash (<= 128 KiB), CUE existence, disc file sizes (stat), program file size and modification time against
 // the import stamp. Safe on every status refresh (worker).
@@ -208,6 +225,9 @@ struct Plan {
 };
 [[nodiscard]] Plan prepare_launch(const EntryRecord &record, bool check_disc_digests, std::atomic<std::uint64_t> *done = nullptr,
                                   const std::atomic<bool> *cancel = nullptr);
+
+// Keeps what the program of `plan` stated about its firmware in the entry's record (a record of an earlier release has none). True when the record changed.
+bool adopt_firmware_statement(EntryRecord &record, const Plan &plan);
 
 // ---- import ----
 struct ImportRequest {
@@ -268,6 +288,53 @@ enum class CommitStatus { committed, no_candidate, invalid_candidate, replace_fa
 enum class SaveOutcome { not_requested, stored, kept_run_failed, kept_commit_failed };
 [[nodiscard]] SaveOutcome finish_backup_ram(const RunOptions &options, int exit_code);
 
+// ---- moving in-game saves between two versions of one disc (the user's BIOS and the Segarecomp firmware, ADR 0366 2.10) ----
+// The backup RAM is the one thing the two share: both read and write the console's own on-media format. Save states, rewind data and recordings belong to the firmware they were made with
+// and are never copied. The medium is judged by the runtime's own codec (scd_native_bram.c), moved whole and byte for byte; the source is only ever read.
+enum class MediumState {
+  missing,
+  unreadable,     // not a plain file (a symbolic link included), not exactly 8 KiB, or it cannot be read
+  unformatted,
+  inconsistent,   // formatted, and its directory, names or counters contradict each other
+  empty,          // formatted, no file
+  files,
+};
+struct MediumFile { std::string name; std::uint32_t blocks = 0; };   // the name's printable characters; blocks as the console counts them
+struct SaveMedium {
+  MediumState state = MediumState::missing;
+  std::vector<MediumFile> files;
+  std::string sha256;             // of the 8 KiB, when they could be read
+};
+[[nodiscard]] SaveMedium inspect_backup_ram(const std::filesystem::path &file);
+// "2 files: GAME_DATA_1 (3 blocks), GAME_DATA_2 (1 block)"
+[[nodiscard]] std::string describe_medium(const SaveMedium &medium);
+
+enum class SaveImport {
+  ready,          // plan: the destination holds no save (missing or empty), so it is written directly
+  needs_replace,  // plan: it holds something, which is kept and replaced only when confirmed. Result: it was not confirmed, nothing was written
+  nothing_to_do,  // both media are identical
+  source_missing, source_unreadable, source_unformatted, source_inconsistent, source_empty,   // nothing that can be imported
+  destination_unreadable,   // never replaced: see describe_backup
+  imported,
+  changed,        // one of the media is not what the plan saw
+  keep_failed,    // the destination's bytes could not be kept, so nothing was written
+  write_failed,   // the previous destination is in place
+};
+[[nodiscard]] const char *save_import_code(SaveImport outcome);
+[[nodiscard]] std::string save_import_message(SaveImport outcome);
+struct SaveImportPlan {
+  SaveImport step = SaveImport::source_missing;
+  std::filesystem::path source, destination;
+  SaveMedium from, to;
+  std::filesystem::path keep_as;  // needs_replace: where the destination's bytes go (the next free name; another one if it is taken meanwhile)
+  [[nodiscard]] bool possible() const { return step == SaveImport::ready || step == SaveImport::needs_replace; }
+};
+// Reads both files and decides; writes nothing.
+[[nodiscard]] SaveImportPlan plan_save_import(const std::filesystem::path &source, const std::filesystem::path &destination);
+struct SaveImportResult { SaveImport outcome = SaveImport::write_failed; std::filesystem::path kept; };
+// Carries the plan out, after reading both files again. `replace`: the user confirmed a needs_replace plan. The caller makes sure that neither game is running or building.
+[[nodiscard]] SaveImportResult import_saves(const SaveImportPlan &plan, bool replace);
+
 // The outcome of a finished run, from the program's exit status and its --report file (a stable, sanitized subset).
 struct Outcome {
   bool report_read = false;
@@ -303,6 +370,10 @@ struct DiscInspection {
   std::string title;                  // from the CUE file name
   std::string region;                 // as the disc's own header declares it ("" when unknown)
   std::string disc_identity;          // ready: the canonical disc identity (segarecomp.disc.v1)
+  // ready: whether the native firmware can serve this disc (select_firmware_profile, ADR 0366 2.13): none, or firmware_region_* with the rule's own sentence.
+  Refusal native_refusal = Refusal::firmware_region_unrecognized;
+  std::string native_detail;
+  [[nodiscard]] bool native_offered() const { return native_refusal == Refusal::none; }
 };
 [[nodiscard]] DiscInspection inspect_disc(const std::filesystem::path &cue, const std::atomic<bool> *cancel = nullptr);
 

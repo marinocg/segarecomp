@@ -256,6 +256,9 @@ void scan_sega_cd_games(StorageReport &report, const Catalog &catalog, const fs:
       // Loose generated files of the folder: counted (logs / other), not removable here.
       for (const char *name : {"run.log", "last-report.json"}) usage.total.logs += measure_path(variant.dir / name);
       for (const char *name : {"build-backup-ram.bin", "replay-backup-ram.bin", "backup-ram.next"}) usage.total.other += measure_path(variant.dir / name);
+      std::error_code ec;
+      for (fs::directory_iterator it(variant.dir, ec), end; !ec && it != end; it.increment(ec))   // saves kept before an import replaced them (sega_cd.hpp import_saves)
+        if (const std::string name = it->path().filename().string(); name.rfind("backup-ram.kept-", 0) == 0) usage.user_data += measure_path(it->path());
       for (const char *name : {"backup-ram.bin", "backup-ram.bin.prev", "recordings", "states"}) usage.user_data += measure_path(variant.dir / name);   // SEG-132: save states are the player's data too
     }
   }

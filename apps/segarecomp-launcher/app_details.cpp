@@ -307,6 +307,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
       else if (is_building) { line = "Preparing with " + mode + ". This can take several minutes the first time."; color = col::warn; }
       else if (info.status == GameStatus::metadata_only) { line = "The prepared version was removed on purpose: history, saves and recordings are kept. Prepare it again to play."; color = col::info; }
       else if (scd_launch_job_.valid() && scd_launch_id_ == entry.id()) { line = entry.sega_cd.native() ? "Checking the program and the disc files before launch..." : "Checking the BIOS, the program and the disc files before launch..."; color = col::warn; }
+      else if (!info.scd.outdated_firmware.empty()) { line = "Playable, with an older Segarecomp firmware built in. Preparing again is recommended, not required."; color = col::warn; }
       else if (info.scd.state == scd::State::ready) { line = "Ready to play. Last played " + fmt_relative(entry.last_played_at, std::time(nullptr)) + ". Sega CD support is experimental: a disc may not run correctly."; color = col::text2; }
       else { line = scd_hint(entry, info); color = col::warn; }
     }
@@ -686,6 +687,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
       if (is_building(entry.id())) { text = "Preparing the " + selected + " program..."; color = col::warn; icon = "reset"; }
       else if (scd_import_job_.valid() && scd_import_target_ == entry.id()) { text = "Verifying: " + format_bytes(scd_done_.load()) + (scd_total_ > 0 ? " of " + format_bytes(scd_total_) : std::string()); color = col::warn; icon = "reset"; }
       else if (info.status == GameStatus::metadata_only) { text = "No program (removed on purpose). Prepare to play with " + selected + "."; color = col::info; }
+      else if (!info.scd.outdated_firmware.empty()) { text = scd::outdated_firmware_message(info.scd.outdated_firmware); color = col::warn; icon = "warning"; }
       else if (info.scd.state == scd::State::ready && scd_built_code.empty())
         text = scd_sel_code == "compatibility" ? "Program ready. How it was built is not recorded (it was imported or built by an earlier release)."
                                                : "Program ready. How it was built is not recorded: Prepare to apply " + selected + ".";
@@ -875,9 +877,9 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
   dl->AddRectFilled(ImVec2(a.x + ctx_.u(1.0F), a.y + ctx_.u(2.0F)), ImVec2(a.x + ctx_.u(4.0F), a.y + h - ctx_.u(2.0F)), col::btn_top, ctx_.u(2.0F));
   {
     // A Sega CD program is "up to date" only when it is what the selection builds (an imported program of unknown mode matches an explicit Compatibility only).
-    const bool ready = info.status == GameStatus::ready && (!scd_game || (scd_choice.program_built_mode.empty() ? scd_choice.compatibility_chosen : selection_built));
+    const bool ready = info.status == GameStatus::ready && info.scd.outdated_firmware.empty() && (!scd_game || (scd_choice.program_built_mode.empty() ? scd_choice.compatibility_chosen : selection_built));
     const std::string sel = selected_mode_label(entry);
-    state_dot_text(ctx_, dl, ImVec2(a.x + w - pad, a.y + ctx_.u(13.0F)), ready ? sel + " - up to date" : (info.older.playable ? sel + " - prepare again recommended" : info.status == GameStatus::ready ? sel + " - prepare again to apply" : sel + " - not prepared"), ready ? col::ok : col::warn, w * 0.5F);
+    state_dot_text(ctx_, dl, ImVec2(a.x + w - pad, a.y + ctx_.u(13.0F)), ready ? sel + " - up to date" : (info.older.playable || !info.scd.outdated_firmware.empty() ? sel + " - prepare again recommended" : info.status == GameStatus::ready ? sel + " - prepare again to apply" : sel + " - not prepared"), ready ? col::ok : col::warn, w * 0.5F);
   }
   dl->ChannelsMerge();
   if (changed) { save_catalog(); request_status_refresh(); }
@@ -1174,7 +1176,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
         else scd_browse(purpose, entry.id());
       }
     };
-    if (inputs.native()) row("Firmware", "Segarecomp firmware", col::text, "Experimental, US discs only. It is part of the program, so this game needs no BIOS file; mods do not work with it yet.");
+    if (inputs.native()) row("Firmware", "Segarecomp firmware", col::text, (scd_selected.program.firmware.stated() ? "Version " + scd_selected.program.firmware.version + " in this program. " : std::string()) + "Experimental, US discs only. It is part of the program, so this game needs no BIOS file; mods do not work with it yet.");
     else input_file("BIOS", inputs.bios_path, inputs.bios_size, inputs.bios_sha256, "scd_locate_bios", "bios_action");
     input_file("Disc (CUE)", inputs.cue_path, inputs.cue_size, inputs.cue_sha256, "scd_locate_cue", "cue_action");
     if (row("Game identity", entry.sha256.substr(0, 16) + " ... " + entry.sha256.substr(48), col::text, inputs.native() ? "Identifies the game: derived from the firmware choice and the disc digest; the library never matches by name." : "Identifies the game: derived from the BIOS and disc digests; the library never matches by name.", "Copy", "copy_sha")) { SDL_SetClipboardText(entry.sha256.c_str()); toast("SHA-256 copied."); }
@@ -1233,6 +1235,11 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
       std::error_code sec;
       if (fs::is_directory(scd_dir(entry), sec)) SDL_OpenURL(("file://" + u8s(scd_dir(entry))).c_str());
     }
+    const std::vector<ScdSaveOffer> offers = scd_save_offers(entry);
+    for (std::size_t i = 0; i < offers.size(); ++i)
+      if (row("", "Copy saves from the " + offers[i].source_name + " version", col::text, "It has " + scd::describe_medium(offers[i].plan.from) + ". Save states, rewind data and recordings stay with their own version.", "Copy...",
+              ("copy_saves_" + std::to_string(i)).c_str()))
+        scd_ask_import_saves(entry.id(), offers[i]);
   } else {
     std::string identity = info.key.empty() ? std::string("-") : info.key.substr(0, 16) + "...";
     std::string detail = selected_mode_label(entry) + " selected";
@@ -1589,6 +1596,11 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
   if (failure != failures_.end() && !building) {
     banner(col::err, "warning", "Last attempt failed: " + failure->second);
     if (button(ctx_, "dismiss_fail", "Dismiss", ImVec2(ctx_.u(100.0F), ctx_.u(26.0F)), Style::ghost)) failures_.erase(failure);
+    ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
+  }
+  if (!building && !info.scd.outdated_firmware.empty()) {   // the program is whole and plays; updating its firmware is the user's choice
+    banner(col::warn, "warning", scd::outdated_firmware_message(info.scd.outdated_firmware));
+    if (button(ctx_, "scd_rebuild_firmware", "Rebuild", ImVec2(ctx_.u(120.0F), ctx_.u(28.0F)), Style::secondary, can_build(entry, info), ctx_.icon("reset"))) request_build(entry.id());
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
   }
   if (!building && info.rom_missing && sega_cd)
