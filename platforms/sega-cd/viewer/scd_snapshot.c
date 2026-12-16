@@ -919,6 +919,10 @@ static int get_native(SvcReader *r, ScdMachine *s) {
   REQ(svc_r_u32(r) == NATIVE_SECTION_SCHEMA);
   scd_native_state_visit(&s->native, &v);
   REQ(svc_r_done(r));
+  if (s->backup_ram_present == 0U && s->native.bram.busy != 0U) {   /* a call that has read blocks of a backup RAM this machine does not have (the section before this one is decoded) */
+    uint32_t i;
+    for (i = 0U; i < SCD_NATIVE_BRAM_BLOCKS; ++i) REQ(s->native.bram.loaded[i] == 0U);
+  }
   return scd_native_state_valid(s);
 }
 

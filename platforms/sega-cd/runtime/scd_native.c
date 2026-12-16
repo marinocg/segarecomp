@@ -2436,8 +2436,7 @@ static int cd_state_ok(const ScdNativeCd *cd) {
 }
 
 /* The _BURAM call: the phases each selector has, and what the call's image must be by then. */
-static int bram_state_ok(const ScdMachine *m) {
-  const ScdNativeBram *b = &m->native.bram;
+static int bram_state_ok(const ScdNativeBram *b) {
   static const uint16_t phases[9] = { /* bit SCD_NBR_x */
       0x107U, 0x107U, 0x107U,                                        /* INIT, STAT, SERCH: ARGS LOAD WORK RETURN */
       0x147U, 0x19FU, 0x187U, 0x187U, 0x147U, 0x127U};               /* READ +COPY_OUT; WRITE +COPY_IN COMMIT FLUSH; DEL, FORMAT +FLUSH; DIR +COPY_OUT; VERIFY +COMPARE */
@@ -2454,7 +2453,6 @@ static int bram_state_ok(const ScdMachine *m) {
   if (b->busy == 0U) return 1; /* no call: what the last one left is never read again */
   fn = b->busy - 1U;
   if ((phases[fn] & (1U << b->phase)) == 0U || (fn != SCD_BRM_INIT && b->initialized == 0U)) return 0;
-  if (loaded != 0U && m->backup_ram_present == 0U) return 0;
   if (b->phase <= SCD_NBR_WORK && (dirty != 0U || b->index != 0U || b->carry != 0U || b->out_mask != 0U)) return 0;
   if (b->phase == SCD_NBR_ARGS && loaded != 0U) return 0;
   if (dirty != 0U && b->phase != SCD_NBR_COPY_IN && b->phase != SCD_NBR_COMMIT && b->phase != SCD_NBR_FLUSH) return 0;
@@ -2503,5 +2501,5 @@ int scd_native_state_valid(const ScdMachine *m) {
   if (!boot_state_ok(m)) return 0;
   /* the CD layer and the backup RAM service start with the sub program */
   if (n->sub_phase != SCD_NSB_DONE) return all_zero(&n->cd, sizeof n->cd) && all_zero(&n->bram, sizeof n->bram);
-  return cd_state_ok(&n->cd) && bram_state_ok(m);
+  return cd_state_ok(&n->cd) && bram_state_ok(&n->bram);
 }

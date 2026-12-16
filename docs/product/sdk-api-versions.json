@@ -283,6 +283,13 @@
      "sha256": "b79b85b3625b7673c5486b3fe1f5a064f3d4cad38801da67eb4ec7e669d59a1e",
      "change": "additive",
      "note": "ADR 0367: sega-cd build accepts --file-first off; with --firmware native the default is --file-first auto (without it, or with --firmware original, the default is unchanged: no file-first)."
+    },
+    {
+     "revision": 5,
+     "tier": "beta",
+     "sha256": "2d8beb22fab0fc07f7ba9bc5faf05880a90e2d77b8f7d4d8dfb0d36948026bce",
+     "change": "additive",
+     "note": "ADR 0366 2.13: sega-cd build, emit and boot-contract accept --firmware-profile <id> with --firmware native; native builds refuse a disc whose header names no region or no supported one."
     }
    ]
   },

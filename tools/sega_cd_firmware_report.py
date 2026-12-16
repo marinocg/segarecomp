@@ -15,6 +15,13 @@ Honesty rules enforced here (a violation is an error, exit 1):
   - `reference` validation requires evidence whose kind is `reference` (an independent execution of an authorized original firmware);
   - every source key exists, every selector names an inventoried entry point, ids are unique, profiles are declared.
 
+Consistency with the runtime (the default inventory only): the version and ABI of scd_native_abi.h are the inventory's; every `_CDBIOS`, `_CDBOOT` and `_BURAM` selector
+and every boot-ROM library entry the runtime source dispatches is `implemented`, and nothing else is; the profiles and their support are those of firmware_profiles.cpp.
+
+Outstanding research questions (`open_questions`) are objects {id, question, status, ...}: `open` (nothing is decided; the services concerned stop typed or are not reached),
+`choice` (the firmware does something documented where the sources disagree or are silent; `choice` says what, `affects` names the items) or `resolved` (`evidence` says how).
+A choice is never counted as validated behaviour.
+
 usage:
   sega_cd_firmware_report.py check  [--inventory FILE] [--qualification FILE]
   sega_cd_firmware_report.py report [--inventory FILE] [--qualification FILE] [--format json|markdown] [--out FILE]
@@ -22,6 +29,7 @@ usage:
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -156,6 +164,81 @@ def validate_qualification(q, profiles):
     return errors
 
 
+RUNTIME = ROOT / "platforms" / "sega-cd" / "runtime"
+PROFILE_SOURCE = ROOT / "platforms" / "sega-cd" / "machine" / "src" / "firmware_profiles.cpp"
+
+
+def _function_body(source, name):
+    at = source.index(f"static int {name}(ScdNativeCtx *x")
+    return source[at:source.index("\n}\n", at)]
+
+
+def runtime_facts():
+    """What the runtime source implements, read from its dispatchers: version, ABI, selectors by entry, library addresses, profiles."""
+    abi = (RUNTIME / "scd_native_abi.h").read_text(encoding="utf-8")
+    src = (RUNTIME / "scd_native.c").read_text(encoding="utf-8")
+    number = lambda name: int(re.search(rf"#define {name} (\d+)", abi).group(1))
+    selectors = {}
+    for entry, function in (("_CDBIOS", "scd_native_cdbios"), ("_CDBOOT", "scd_native_cdboot")):
+        body = _function_body(src, function) if f"static int {function}(ScdNativeCtx *x" in src else ""
+        selectors[entry] = {int(v, 16) for v in re.findall(r"case 0x([0-9A-Fa-f]{4})U:", body)}
+    brm = re.search(r"enum \{ SCD_BRM_INIT = 0,([^}]*)\}", src).group(1)
+    selectors["_BURAM"] = set(range(1 + len([x for x in brm.split(",") if x.strip()])))
+    named = {k: int(v, 16) for k, v in re.findall(r"(LIB_[A-Z0-9_]+) = 0x([0-9A-Fa-f]+)", src)}
+    library = {named[n] for n in re.findall(r"case (LIB_[A-Z0-9_]+):", _function_body(src, "lib_work")) if n in named}
+    library.add(int(re.search(r"#define SCD_NATIVE_MAIN_SEGA_LOGO 0x([0-9A-Fa-f]+)U", abi).group(1), 16))
+    profiles = {i: s == "true" for i, s in re.findall(r'\{"([a-z0-9-]+)", FirmwareRegion::\w+, "\w+", "\w+", (true|false)\}', PROFILE_SOURCE.read_text(encoding="utf-8"))}
+    return {"version": ".".join(str(number(f"SCD_NATIVE_VERSION_{p}")) for p in ("MAJOR", "MINOR", "PATCH")), "abi": int(re.search(r"#define SCD_NATIVE_ABI_VERSION (\d+)U", abi).group(1)),
+            "selectors": selectors, "library": library, "profiles": profiles}
+
+
+def validate_runtime(inv, facts):
+    errors = []
+    fw = inv.get("firmware", {})
+    if fw.get("implementation_version") != facts["version"]:
+        errors.append(f"firmware: implementation_version {fw.get('implementation_version')!r} is not the runtime's {facts['version']!r} (scd_native_abi.h)")
+    if fw.get("abi_version") != facts["abi"] or inv.get("abi_version") != facts["abi"]:
+        errors.append(f"firmware: abi_version is not the runtime's {facts['abi']}")
+    listed = {}
+    for s in inv.get("selectors", []):
+        if s["status"]["implementation"] == "implemented":
+            listed.setdefault(s["entry"], set()).add(int(s["selector"], 16))
+    for entry, runtime in facts["selectors"].items():
+        for v in sorted(runtime - listed.get(entry, set())):
+            errors.append(f"{entry} {v:#06x}: the runtime dispatches it, the inventory does not say implemented")
+        for v in sorted(listed.get(entry, set()) - runtime):
+            errors.append(f"{entry} {v:#06x}: the inventory says implemented, the runtime does not dispatch it")
+    inventory = {int(e["address"], 16) for e in inv.get("entry_points", []) if e["cpu"] == "main" and e.get("address") and e["status"]["implementation"] == "implemented" and 0x280 <= int(e["address"], 16) < 0x3A4}
+    for v in sorted(facts["library"] ^ inventory):
+        errors.append(f"boot-ROM library {v:#05x}: {'implemented in the runtime only' if v in facts['library'] else 'implemented in the inventory only'}")
+    supported = {p["id"]: bool(p.get("supported")) for p in inv.get("profiles", [])}
+    if supported != facts["profiles"]:
+        errors.append(f"profiles: the inventory's {supported} are not firmware_profiles.cpp's {facts['profiles']}")
+    return errors
+
+
+QUESTION_STATES = ("open", "choice", "resolved")
+
+
+def validate_questions(inv):
+    errors, ids = [], {x["id"] for k in ("entry_points", "selectors", "work_areas") for x in inv.get(k, [])}
+    seen = set()
+    for i, q in enumerate(inv.get("open_questions", [])):
+        where = f"open_questions[{i}] {q.get('id') if isinstance(q, dict) else q!r}"
+        if not isinstance(q, dict) or not q.get("id") or q["id"] in seen or not str(q.get("question", "")).strip() or q.get("status") not in QUESTION_STATES:
+            errors.append(f"{where}: needs a unique id, a question and a status in {QUESTION_STATES}")
+            continue
+        seen.add(q["id"])
+        if q["status"] == "choice" and not str(q.get("choice", "")).strip():
+            errors.append(f"{where}: a choice says what the firmware does")
+        if q["status"] == "resolved" and not str(q.get("evidence", "")).strip():
+            errors.append(f"{where}: a resolved question says by what evidence")
+        for a in q.get("affects", []):
+            if a not in ids:
+                errors.append(f"{where}: affects unknown item {a!r}")
+    return errors
+
+
 def _count(items, key, value):
     return sum(1 for x in items if x.get("status", {}).get(key) == value)
 
@@ -191,7 +274,8 @@ def report(inv, qual):
         "work_areas": block(inv.get("work_areas", [])),
         "hardware_dependent_selectors": hw,
         "undocumented_interfaces": {"observed": len(inv.get("undocumented", [])), "implemented": _count(inv.get("undocumented", []), "implementation", "implemented")},
-        "profiles": [{"id": p["id"], "status": p.get("status")} for p in inv.get("profiles", [])],
+        "profiles": [{"id": p["id"], "supported": bool(p.get("supported")), "status": p.get("status")} for p in inv.get("profiles", [])],
+        "open_questions": {s: [q["id"] for q in inv.get("open_questions", []) if q.get("status") == s] for s in QUESTION_STATES},
         "qualification": None,
         "blockers": list(inv.get("blockers", [])),
         "coverage_note": "Coverage counts only `implemented` items backed by tests; stubs, unconditional successes, unsupported and not-applicable selectors are never counted as implemented. ABI coverage is measured separately from game compatibility.",
@@ -230,6 +314,7 @@ def markdown(r):
         lines += ["", "## Commercial qualification", "", "| title | original firmware | native firmware |", "| --- | --- | --- |"]
         for t, v in r["qualification"]["titles"].items():
             lines.append(f"| {t} | {v['original']} | {v['native']} |")
+    lines += ["", "## Research questions", ""] + [f"- {s}: {', '.join(v) or 'none'}" for s, v in r["open_questions"].items()]
     lines += ["", "## Outstanding blockers", ""] + [f"- {b}" for b in r["blockers"]] + ["", r["coverage_note"], ""]
     return "\n".join(lines)
 
@@ -248,6 +333,7 @@ def main(argv=None):
     ap.add_argument("--qualification", default=None)
     ap.add_argument("--format", choices=("json", "markdown"), default="json")
     ap.add_argument("--out")
+    ap.add_argument("--against-runtime", action="store_true", help="also compare a given --inventory with the runtime source (always done for the default inventory)")
     args = ap.parse_args(argv)
     try:
         inv = load(args.inventory)
@@ -256,7 +342,9 @@ def main(argv=None):
     except InventoryError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    errors = validate(inv)
+    errors = validate(inv) + validate_questions(inv)
+    if (args.against_runtime or args.inventory == str(DEFAULT_INVENTORY)) and not errors:
+        errors += validate_runtime(inv, runtime_facts())
     if qual is not None:
         errors += validate_qualification(qual, {p.get("id") for p in inv.get("profiles", [])})
     if errors:

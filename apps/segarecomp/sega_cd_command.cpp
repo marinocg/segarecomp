@@ -29,6 +29,7 @@
 #include "segarecomp/machine/sega_cd/boot_images.hpp"
 #include "segarecomp/machine/sega_cd/file_candidates.hpp"
 #include "segarecomp/machine/sega_cd/file_first.hpp"
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
 #include "segarecomp/machine/sega_cd/loader_scan.hpp"
 #include "segarecomp/machine/sega_cd/modules.hpp"
 #include "segarecomp/machine/sega_cd/program.hpp"
@@ -384,6 +385,7 @@ std::string static_fragment_admission(const scd::StaticFragment &f) {
 
 // SEG-154 (ADR 0366): the `bios` argument value that stands for `--firmware native` (not a path: no file is read).
 constexpr const char *kNativeFirmware = "\x01native-firmware";
+std::string g_firmware_profile;   // `--firmware-profile <id>` (ADR 0366 section 2.13); "" = the supported profile of the disc's region
 
 int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios_path, const std::vector<std::string> &copies,
                       const std::vector<std::string> &admits, const std::vector<std::string> &disc_images,
@@ -396,6 +398,8 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
   };
   scd::BiosProfileInputs inputs;
   if (bios_path == kNativeFirmware) {   // SEG-154 (ADR 0366): `--firmware native` - no file, the runtime's native firmware
+    const auto profile = scd::select_firmware_profile(disc, g_firmware_profile);
+    if (profile.result != scd::FirmwareEligibility::eligible) return bad("firmware", scd::firmware_eligibility_code(profile.result));
     inputs.bios = scd::native_firmware_image();
   } else {
     const auto bios_bytes = read_file(bios_path, scd::kBiosWindowBytes);
@@ -725,6 +729,7 @@ int emit(int argc, char **argv) {
     else if (arg == "--modules" && i + 1 < argc) modules = argv[++i];
     else if (arg == "--bios" && i + 1 < argc && !bios) bios = argv[++i];
     else if (arg == "--firmware" && i + 1 < argc && !bios && std::string_view(argv[i + 1]) == "native") { bios = kNativeFirmware; ++i; }   // SEG-154 (ADR 0366)
+    else if (arg == "--firmware-profile" && i + 1 < argc) g_firmware_profile = argv[++i];
     else if (arg == "--copy-image" && i + 1 < argc) copies.emplace_back(argv[++i]);
     else if (arg == "--disc-image" && i + 1 < argc) disc_images.emplace_back(argv[++i]);
     else if (arg == "--application-entry" && i + 1 < argc && !application_entry) {
@@ -751,7 +756,7 @@ int emit(int argc, char **argv) {
       return 2;
     }
   }
-  if (!cue || !out_path || (!bios && (!copies.empty() || !admits.empty() || !disc_images.empty() || application_entry || partition_window || file_first.enabled)) || (bios && modules) || (bios && emit_options.position_independent) || (!file_first.files.empty() && !file_first.enabled) || !segarecomp_app::sega_cd_aot_options_valid(aot)) {
+  if (!cue || !out_path || (!g_firmware_profile.empty() && (!bios || *bios != kNativeFirmware)) || (!bios && (!copies.empty() || !admits.empty() || !disc_images.empty() || application_entry || partition_window || file_first.enabled)) || (bios && modules) || (bios && emit_options.position_independent) || (!file_first.files.empty() && !file_first.enabled) || !segarecomp_app::sega_cd_aot_options_valid(aot)) {
     std::cerr << "usage:\n" << segarecomp_sega_cd_usage;
     return 2;
   }
@@ -985,14 +990,17 @@ int boot_contract_command(int argc, char **argv) {
     if (arg == "--cue" && i + 1 < argc) cue = argv[++i];
     else if (arg == "--bios" && i + 1 < argc) bios_path = argv[++i];
     else if (arg == "--firmware" && i + 1 < argc && std::string_view(argv[i + 1]) == "native") { native = true; ++i; }   // SEG-154 (ADR 0366)
+    else if (arg == "--firmware-profile" && i + 1 < argc) g_firmware_profile = argv[++i];
     else if (arg == "--boot-fixture-profiles" && i + 1 < argc) g_boot_scope = std::string_view(argv[++i]) == "1" ? scd::BootProfileScope::with_test_fixtures : scd::BootProfileScope::authentic;   // tests only
     else { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
   }
-  if (!cue || bios_path.has_value() == native) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
+  if (!cue || bios_path.has_value() == native || (!native && !g_firmware_profile.empty())) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
   const auto loaded = segarecomp::load_cue_disc(*cue);
   if (!loaded.disc) { std::cout << "{\"ok\":false,\"error\":\"disc_" << segarecomp::disc_error_name(loaded.error) << "\"}\n"; return 8; }
   scd::BiosImage firmware;
   if (native) {
+    const auto profile = scd::select_firmware_profile(*loaded.disc, g_firmware_profile);
+    if (profile.result != scd::FirmwareEligibility::eligible) { std::cout << "{\"ok\":false,\"error\":\"" << scd::firmware_eligibility_code(profile.result) << "\"}\n"; return 8; }
     firmware = scd::native_firmware_image();
   } else {
     const auto bios_bytes = read_file(*bios_path, scd::kBiosWindowBytes);

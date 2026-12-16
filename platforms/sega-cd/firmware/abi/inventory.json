@@ -3,7 +3,7 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.5.0",
+  "implementation_version": "0.7.0",
   "abi_version": 1,
   "state": "partial"
  },
@@ -156,28 +156,32 @@
    "region": "usa",
    "hardware_model": "model1",
    "timing": "ntsc",
-   "status": "primary target (not yet implemented)"
+   "status": "implemented; not reference-validated",
+   "supported": true
   },
   {
    "id": "us-model2",
    "region": "usa",
    "hardware_model": "model2",
    "timing": "ntsc",
-   "status": "planned (SEG-154-T009)"
+   "status": "planned (SEG-154-T009)",
+   "supported": false
   },
   {
    "id": "jp-model1",
    "region": "japan",
    "hardware_model": "model1",
    "timing": "ntsc",
-   "status": "planned (SEG-154-T009)"
+   "status": "planned (SEG-154-T009)",
+   "supported": false
   },
   {
    "id": "eu-model1",
    "region": "europe",
    "hardware_model": "model1",
    "timing": "pal",
-   "status": "unsupported: the machine runs an NTSC schedule only"
+   "status": "planned (SEG-154-T009): needs the machine's PAL timing first",
+   "supported": false
   }
  ],
  "entry_points": [
@@ -8259,19 +8263,217 @@
   "Mode 1 (cart boot): boot ROM at $400000, cartridge at $000000; Mode 2 (CD boot): boot ROM at $000000, cartridge at $400000 [hw_manual, gpgx_scd]"
  ],
  "open_questions": [
-  "Exact main jump-table slots after _madrerr ($FFFD84..$FFFDAE): official TB equate chain vs megadev/mmd_loader headers disagree by one slot; megadev BIOS_VBLANK_USER $FFFDAA and BRAM_CART $FFFDAE conflict with official _mtrace/_vint_ex.",
-  "Address of main _mburam (RAM cart BRAM entry), _CDPL_JMP and _CDPL_RESET (in unavailable MAINENT.I / MEM_MAP.ASS).",
-  "Contents of sub jump table $5EE0-$5F09 and of _BOOTSTAT, INT2FLAG; semantics of _WAITVSYNC.",
-  "_CDBIOS codes 0x0000, 0x0001, 0x001E/0x001F (TESTENTRY*), 0x0088 CDCSTARTP, 0x0097/0x0098 WONDER*; _CDBOOT 6-9 (CBTIP*/CBTSP*); _BURAM 9/10 - no public contract.",
-  "LEDSYSTEM numeric value; CDBTOCWRITE terminator (ENDOFTOCTBL) value; BRMINIT display string contents.",
-  "BRMWRITE/BRMVERIFY param word: block count vs block-size selector; BRMDIR D1 low word (file count vs bytes); ROMREADE 2nd long (end sector vs count).",
-  "Main boot-ROM library $280-$3A0: register contracts are community RE only (single source); $350-$35C/$378/$398/$3A0 unknown.",
-  "Compressed sub BIOS location ($16000) varies by revision (US/EU Model 1, LaserActive).",
-  "Japanese security block length 0x156 (megadev) vs 0x154 CRC span (ares).",
-  "Main initial SSP after IP entry: $FFFD00 (TB) vs $FFFC00 (megadev).",
-  "Exact RAM-cart address decode ranges ($600000-$6FFFFF data vs $600000-$7FFFFF) and ID encoding of official 1 Mbit cart (id 4?) - emulator-only evidence."
+  {
+   "id": "main-slots-tail",
+   "question": "Order of the main jump-table slots after _madrerr ($FFFD84-$FFFDAE): the official equate chain and the megadev / mmd_loader headers differ by one slot.",
+   "status": "choice",
+   "choice": "The official equate chain (Technical Bulletins): _vint_ex is the last slot, $FFFDAE. All slots hold a JMP, so a program that patches either address is honoured at that address.",
+   "affects": [
+    "main.vint_ex",
+    "main.mtrace"
+   ]
+  },
+  {
+   "id": "main-mburam-address",
+   "question": "Addresses of _mburam (main-side RAM cartridge service), _CDPL_JMP and _CDPL_RESET: only named in an unavailable include file.",
+   "status": "open",
+   "affects": [
+    "main.mburam",
+    "main.cdpl_jmp",
+    "main.cdpl_reset"
+   ]
+  },
+  {
+   "id": "sub-page-low",
+   "question": "Contents of the sub work area $5EE0-$5F09 below the jump table, and the meaning of _BOOTSTAT values.",
+   "status": "open",
+   "affects": [
+    "sub.bootstat"
+   ]
+  },
+  {
+   "id": "waitvsync",
+   "question": "What _WAITVSYNC waits for.",
+   "status": "choice",
+   "choice": "The next level-2 interrupt processed by the kernel (the _INT2FLAG count changes).",
+   "affects": [
+    "sub.waitvsync",
+    "sub.int2flag"
+   ]
+  },
+  {
+   "id": "undocumented-selectors",
+   "question": "_CDBIOS $00, $01, $1E, $1F, $88, $97, $98; _CDBOOT $06-$09; _BURAM $09, $0A: no public contract.",
+   "status": "open",
+   "affects": [
+    "sel.cdbios_0x0000",
+    "sel.cdbios_0x0001",
+    "sel.cdbios_0x0088",
+    "sel.cdbios_0x0097",
+    "sel.cdbios_0x0098",
+    "sel.cdboot_0x0006",
+    "sel.cdboot_0x0007",
+    "sel.cdboot_0x0008",
+    "sel.cdboot_0x0009",
+    "sel.buram_0x0009",
+    "sel.buram_0x000a"
+   ]
+  },
+  {
+   "id": "ledset-values",
+   "question": "LEDSET mode numbers beyond the documented 0-7, and which mode the system itself uses.",
+   "status": "open"
+  },
+  {
+   "id": "cdbtocwrite-terminator",
+   "question": "The terminator value of CDBTOCWRITE's table (ENDOFTOCTBL).",
+   "status": "open",
+   "affects": [
+    "sel.cdbios_0x0082"
+   ]
+  },
+  {
+   "id": "brm-display-string",
+   "question": "The 12-byte display string BRMINIT and BRMSTAT return.",
+   "status": "choice",
+   "choice": "The footer's 11-byte volume field and a 0, for a formatted medium only.",
+   "affects": [
+    "sel.buram_0x0000",
+    "sel.buram_0x0001"
+   ]
+  },
+  {
+   "id": "brmwrite-size",
+   "question": "BRMWRITE / BRMVERIFY table word: a block count or a block-size selector.",
+   "status": "choice",
+   "choice": "A block count.",
+   "evidence": "One commercial title's save, written by its own BRMWRITE calls through the native and through the original firmware on this project's machine, is identical in every used block (ADR 0366 2.10). Not an independent reference.",
+   "affects": [
+    "sel.buram_0x0004",
+    "sel.buram_0x0008"
+   ]
+  },
+  {
+   "id": "brmdir-capacity",
+   "question": "BRMDIR D1 low word: an entry count or a byte count.",
+   "status": "choice",
+   "choice": "An entry count; the high word is the number of matching entries to skip.",
+   "affects": [
+    "sel.buram_0x0007"
+   ]
+  },
+  {
+   "id": "romreade-second-long",
+   "question": "ROMREADE's second long: the last sector or a count.",
+   "status": "choice",
+   "choice": "The last sector.",
+   "affects": [
+    "sel.cdbios_0x0021"
+   ]
+  },
+  {
+   "id": "main-library-contracts",
+   "question": "The boot-ROM library $280-$3A3 is documented by community reverse engineering only: counts, clobbers and the disputed items of ADR 0366 2.11.",
+   "status": "choice",
+   "choice": "ADR 0366 section 2.11 lists every choice; entries without a usable contract stay a typed stop.",
+   "affects": [
+    "main.bios_set_hblank",
+    "main.bios_read_joypad",
+    "main.bios_detect_controller",
+    "main.bios_clear_vram",
+    "main.bios_clear_tables",
+    "main.bios_clear_vsram",
+    "main.bios_load_default_vdp_regs",
+    "main.bios_load_vdp_regs",
+    "main.bios_vdp_fill",
+    "main.bios_vdp_fill_clear",
+    "main.bios_dma_fill_clear",
+    "main.bios_load_map",
+    "main.bios_load_map_template",
+    "main.bios_plane_fill",
+    "main.bios_dma_xfer",
+    "main.bios_dma_xfer_word_ram",
+    "main.bios_vdp_disp_enable",
+    "main.bios_vdp_disp_disable",
+    "main.bios_load_pal",
+    "main.bios_load_pal_update",
+    "main.bios_copy_pal",
+    "main.bios_clear_ram",
+    "main.bios_vblank_wait",
+    "main.bios_vblank_wait_default",
+    "main.bios_copy_sprlist",
+    "main.bios_set_hblank_work_ram",
+    "main.bios_disable_hblank",
+    "main.bios_print",
+    "main.bios_load_1bpp_tiles",
+    "main.bios_load_stamp_map",
+    "main.bios_prng_mod",
+    "main.bios_prng",
+    "main.bios_clear_comm",
+    "main.bios_trigger_ifl2",
+    "main.bios_sega_logo",
+    "main.bios_set_vblank",
+    "main.bios_load_map_horiz",
+    "main.bios_to_bcd_byte",
+    "main.bios_to_bcd",
+    "main.bios_blank_display"
+   ]
+  },
+  {
+   "id": "sub-image-location",
+   "question": "Where each BIOS revision keeps its compressed sub program.",
+   "status": "resolved",
+   "evidence": "Not applicable: the native firmware has no sub image and reads no BIOS (ADR 0366)."
+  },
+  {
+   "id": "jp-security-length",
+   "question": "Length of the Japanese security block ($156 or $154).",
+   "status": "open"
+  },
+  {
+   "id": "main-stack-top",
+   "question": "Main stack pointer when the IP is entered: $FFFD00 or $FFFC00.",
+   "status": "choice",
+   "choice": "$FFFD00 (Technical Bulletins).",
+   "affects": [
+    "main.main_stack",
+    "main.area.stack"
+   ]
+  },
+  {
+   "id": "ram-cartridge-decode",
+   "question": "Address decode and identification byte of the external backup RAM cartridge: emulator sources only.",
+   "status": "open",
+   "affects": [
+    "main.mburam"
+   ]
+  },
+  {
+   "id": "once-play-end",
+   "question": "Exactly when the drive pauses at the end of MSCPLAY1 / MSCSEEK1 and restarts in MSCPLAYR.",
+   "status": "choice",
+   "choice": "When the drive reports another track or the end of the disc: up to about three sectors after the track's end.",
+   "affects": [
+    "sel.cdbios_0x0012",
+    "sel.cdbios_0x0013",
+    "sel.cdbios_0x0019"
+   ]
+  },
+  {
+   "id": "brm-inconsistent-medium",
+   "question": "What a formatted medium with contradictory counters does.",
+   "status": "choice",
+   "choice": "Files can be found and read; write, overwrite and delete answer carry set and change nothing; BRMSTAT reports the stored counters.",
+   "affects": [
+    "sel.buram_0x0001",
+    "sel.buram_0x0004",
+    "sel.buram_0x0005"
+   ]
+  }
  ],
  "blockers": [
-  "Native C firmware (ADR 0366) implements main/sub reset, boot through the CDD/CDC registers, _SETJMPTBL, _WAITVSYNC, the kernel usercall loop, level 2, the main V-INT path, the level-4 drive and level-5 CDC processes, the CD-ROM/CDC/status subset of _CDBIOS, the CD-DA play/seek/pause selectors and FDRCHG, and _BURAM selectors 0-8 over the public backup RAM format. CD-DA scan, CDBPAUSE, CDBTOCWRITE, DRVOPEN, subcode, _CDBOOT and the main boot-ROM library are not implemented yet: such calls are typed firmware faults."
+  "Not implemented (typed stops): _CDBOOT; the _CDBIOS scan, tray, standby, TOC-write, subcode and undocumented selectors; the main boot-ROM library's system entries, $290, decompressors, fonts, sprite objects, COMM exchange, DMA_FILL, DMA_COPY, DMA_QUEUE and fades; a warm reset and a second sub reset; the external backup RAM cartridge.",
+  "Profiles: only us-model1. Japan, Europe (with PAL timing) and Model 2 are SEG-154-T009.",
+  "No service is reference-validated: the independent reference harness is SEG-154-T008."
  ]
 }

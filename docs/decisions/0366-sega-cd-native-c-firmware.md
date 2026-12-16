@@ -255,6 +255,10 @@ math of the MIT `buram` tool, cross-checked byte for byte by independent researc
   model writes is read by the firmware (`tests/sega_cd_bram_codec_test.c`, `tests/sega_cd_native_bram_test.py` cases `bram`, `bram_import`).
   The choices above that differ from `buram` (zeroed vacated slots, the stricter admission) produce images every reader of the format accepts.
 
+- **Mutations need a consistent medium.** Before a write, overwrite or delete the footer is reconciled with the directory: free = blocks - 2 - (files / 2 + 1) -
+  the files' sizes, no two files of one name, contiguous files below the directory (`scd_bram_reconcile`). A medium that contradicts itself, however
+  correctly each block is encoded, can still be searched and read; a mutation answers carry set and leaves every byte as it was, because new counters
+  derived from a wrong one could give away another file's blocks.
 - **Reference check** (an authorized US Model 1 BIOS and one locally held title; local evidence only, no image or byte is retained here): after the same
   unattended run from the same formatted medium, the title's save written through the native firmware equals the one written through the original in every
   data, directory and footer block. The only difference is the reserved block 0, which the original uses as scratch and the native firmware leaves alone.
@@ -298,11 +302,36 @@ the technical bulletins and the hardware manual; no BIOS image or disassembly is
 
 A state of a native program (save states, rewind) carries one more section, `NATIVE` (id 20), and the machine flag `$0040` (ADR 0279's container, unchanged
 otherwise; a program with an original BIOS writes exactly the container it wrote before). The section holds a schema word and every execution-affecting
-field of `ScdNativeFirmware` in a fixed order owned by the firmware (`scd_native_state_visit`): the two bootstraps, the CD layer, a `_BURAM` call in
-progress. Not saved: the fault record (a stopped machine is never saved) and the step counters. Compile-time size checks fail the build when a new field
-is not added. A restore stages the section first and refuses phases, table indices, counts or volumes the firmware cannot have
-(`scd_native_state_valid`); guest addresses need no check because they are only used through the bus. The state is bound to the firmware identity (it takes
-the place of the BIOS digest), so a state of another firmware version is refused. Evidence: `sega_cd_native_snapshot_test`.
+field of `ScdNativeFirmware` in a fixed order owned by the firmware (`scd_native_state_visit`). Not saved: the fault record (a stopped machine is never
+saved) and the step counters. Compile-time size checks fail the build when a new field is not added.
+
+A correct digest says that a file is undamaged, not that the console can be in that state. `scd_native_state_valid` therefore judges the staged machine, before
+anything is replaced, by what the firmware's own steps can produce:
+
+- **The boot**: the index range of each phase, the processor on its reset entry while its bootstrap runs, the order the two processors' handshake imposes, the
+  SP descriptor and the number of boot blocks that follows from it, and the disc read each phase performs.
+- **The CD layer**: queued requests the dispatcher could have queued; `busy` exactly when a TOC is read or DRVINIT's pause runs; a TOC whose tracks ascend below
+  the lead-out, and nothing outside it; a hold only on a running read; ring blocks with a Mode 1 header, at most as many as the hold allows; a one-track
+  music mode only on an audio track of a valid TOC. Before the sub program runs the layer does not exist (all zero).
+- **`_BURAM`**: the phases each selector has; the blocks it has loaded and may have changed; and, once its work is done, an image that agrees with the call: the
+  file it reads, compares or has written, at the position and size the directory gives, in a medium that reconciles.
+
+Guest addresses carry no condition: they are only used through the bus. The state is bound to the firmware identity (in place of the BIOS digest), so a state
+of another firmware version is refused. Evidence: `sega_cd_native_snapshot_test` (round trips, accepted mid-call states built from the independent format model,
+and impossible states with recomputed digests).
+
+### 2.13 Profiles, versions and eligibility
+
+- **One version.** `scd_native_abi.h` holds the implementation version and the ABI version. The ROM shape's serial field (`$180`, `FW mm.nn-ABI vv`), `--describe`,
+  `status.json` and the identity are derived from them; `sega_cd_firmware_report.py check` refuses an inventory that states another version, or whose
+  implemented selectors, library entries or profiles are not the runtime source's.
+- **One regional rule.** `select_firmware_profile` (`firmware_profiles.hpp`) maps the disc header's region field (letters J, U, E, or one hexadecimal digit of region
+  bits) to a supported profile. The build, the emitter, the boot contract and the launcher all ask it. A field that is empty or no region code is
+  `firmware_region_unrecognized`; regions without a supported profile are `firmware_region_unsupported`. `--firmware-profile <id>` asks for a profile by name
+  and is refused when it is unknown, unsupported or for another region. Nothing is ever assumed to be a US disc.
+- **A program's firmware statement** is genuine when its identity is the one of its stated version, ABI and profile (`judge_native_firmware`). A genuine program
+  of another implementation version carries its own firmware whole: it stays playable, and a rebuild replaces the firmware (save states of the old program do
+  not load in the new one; backup RAM does). Another ABI, another profile or a statement that does not add up is not a program to run.
 
 ## 3. Consequences
 

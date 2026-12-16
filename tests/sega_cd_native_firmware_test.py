@@ -155,6 +155,36 @@ with tempfile.TemporaryDirectory() as t:
     direct = sorted(set(re.findall(r"->(?:cdd|cdc|disc|cdda|ga|pcm|backup_ram\w*)\b|\bscd_(?:cdd|cdc|disc|cdda|ga|backup_ram)_\w+", native_src)))
     check(not direct, f"the native firmware reads no device model state directly ({direct})")
 
+    # The regional rule (ADR 0366 2.13) is the same in the build, the emitter and the boot contract, and refuses before anything is compiled.
+    def region_disc(name, field):
+        out = tmp / ("region-" + name)
+        out.mkdir()
+        track = bytearray((disc / "track01.bin").read_bytes())
+        track[0x1F0:0x1F3] = field.ljust(3).encode()
+        (out / "track01.bin").write_bytes(bytes(track))
+        (out / "disc.cue").write_text((disc / "disc.cue").read_text(), newline="\n")
+        return out / "disc.cue"
+    for name, field, profile, code in (("blank", "", None, "firmware_region_unrecognized"), ("unknown", "X", None, "firmware_region_unrecognized"), ("japan", "J", None, "firmware_region_unsupported"),
+                                       ("europe", "E", None, "firmware_region_unsupported"), ("japan-digit", "1", None, "firmware_region_unsupported"), ("no-such", "U", "us-model9", "firmware_profile_unknown"),
+                                       ("planned", "U", "us-model2", "firmware_profile_unsupported"), ("mismatch", "J", "us-model1", "firmware_profile_region_mismatch"),
+                                       ("all", "JUE", None, None), ("digit", "4", "us-model1", None)):
+        cue = region_disc(name, field)
+        option = ["--firmware-profile", profile] if profile else []
+        contract_run = subprocess.run([SEGARECOMP, "sega-cd", "boot-contract", "--cue", str(cue), "--firmware", "native", *option], capture_output=True, text=True, timeout=60)
+        emit_run = subprocess.run([SEGARECOMP, "sega-cd", "emit", "--cue", str(cue), "--firmware", "native", *option, "--partition-window", "8192", "--out", str(tmp / ("emit-" + name + ".c"))], capture_output=True, text=True, timeout=120)
+        if code is None:
+            check(contract_run.returncode == 0 and emit_run.returncode == 0, f"region {field!r} profile {profile}: accepted by the boot contract and the emitter")
+            continue
+        build_run = subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(cue), "--firmware", "native", *option, "--output", str(tmp / ("refused-" + name)), "--runtime-dir", str(ROOT), "--cc", CC, "--budget", BUDGET],
+                                   capture_output=True, text=True, timeout=120)
+        refused = json.loads((tmp / ("refused-" + name) / "status.json").read_text())
+        check(code in contract_run.stdout and code in emit_run.stdout and contract_run.returncode != 0 and emit_run.returncode != 0, f"region {field!r} profile {profile}: {code} from the boot contract and the emitter")
+        check(build_run.returncode == 3 and refused["status"] == "failed" and refused["stage"] == "firmware" and refused["message"].startswith(code + ": ") and not (tmp / ("refused-" + name) / "src").exists(),
+              f"region {field!r} profile {profile}: the build refuses before it compiles anything ({refused['message'][:90]})")
+    other = subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(disc / "disc.cue"), "--bios", str(disc / "track01.bin"), "--firmware-profile", "us-model1", "--output", str(tmp / "y"), "--runtime-dir", str(ROOT),
+                            "--cc", CC, "--budget", BUDGET], capture_output=True, text=True, timeout=60)
+    check(other.returncode == 2 and not (tmp / "y").exists(), "--firmware-profile without --firmware native is a usage error")
+
     bad = subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(disc / "disc.cue"), "--firmware", "native", "--bios", str(disc / "track01.bin"), "--output", str(tmp / "x"),
                           "--runtime-dir", str(ROOT), "--cc", CC, "--budget", BUDGET], capture_output=True, text=True, timeout=60)
     check(bad.returncode == 2 and not (tmp / "x").exists(), "--firmware native with --bios is refused before anything is written")

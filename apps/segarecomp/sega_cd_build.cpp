@@ -10,6 +10,7 @@
 // stdout as `@stage <name> <state>` / `@round <n> <what>` lines and the final `@result`; the outcome is also written to <output>/status.json.
 #include "sdl3_link.hpp"
 #include "sega_cd_command.hpp"
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
 #include "scd_native_abi.h"   // SEG-154 (ADR 0366): the native firmware's ABI and version
 
 #include <algorithm>
@@ -59,6 +60,7 @@ constexpr const char *kViewerFoundation[] = {"sv_settings.c", "sv_layout.c", "sv
 
 struct Options {
   fs::path cue, bios, output, runtime_dir, cache_dir, input_script, backup_ram;
+  std::string firmware_profile;        // `--firmware-profile` (ADR 0366 section 2.13): "" = the supported profile of the disc's region
   std::string firmware = "original";   // SEG-154 (ADR 0366): `native` = the runtime's native firmware (no BIOS file); never a fallback
   std::string cc, cxx;
   std::vector<std::string> cc_args, cxx_args, link_args;
@@ -238,6 +240,14 @@ class Builder {
         o_.jobs = std::max(1U, std::min<unsigned>(o_.jobs, static_cast<unsigned>(std::min<std::uint64_t>(available >> 30U, 1024U))));
     }
     native_ = o_.firmware == "native";   // SEG-154 (ADR 0366): no BIOS file is read or written; the firmware identity is the native firmware's
+    if (native_) {   // ADR 0366 section 2.13: refused before anything is compiled, by the rule the launcher shows
+      const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(o_.cue);
+      if (disc.disc) {
+        const auto profile = segarecomp::machine::sega_cd::select_firmware_profile(*disc.disc, o_.firmware_profile);
+        if (profile.result != segarecomp::machine::sega_cd::FirmwareEligibility::eligible)
+          return fail({"firmware", std::string(segarecomp::machine::sega_cd::firmware_eligibility_code(profile.result)) + ": " + profile.message});
+      }
+    }
     const std::string bios_text = native_ ? std::string() : read_text(o_.bios, 0x20001U);
     const std::string cue_text = read_text(o_.cue, 1U << 20U);
     if ((!native_ && bios_text.empty()) || cue_text.empty()) return fail({"setup", "the BIOS or the CUE file cannot be read"});
@@ -827,6 +837,7 @@ class Builder {
     std::vector<std::string> cmd{self_, "sega-cd", "emit", "--cue", o_.cue.string()};
     if (native_) cmd.insert(cmd.end(), {"--firmware", "native"});
     else cmd.insert(cmd.end(), {"--bios", o_.bios.string()});
+    if (!o_.firmware_profile.empty()) cmd.insert(cmd.end(), {"--firmware-profile", o_.firmware_profile});
     cmd.insert(cmd.end(), {"--out", (src / "program.c").string(), "--partition-window", "8192"});
     if (o_.aot_policy == "optimized") cmd.insert(cmd.end(), {"--aot-policy", "optimized", "--aot-model", "gen2"});
     if (o_.aot_all_images) cmd.insert(cmd.end(), {"--aot-scope", "all-images"});
@@ -1207,6 +1218,7 @@ class Builder {
     std::vector<std::string> contract_cmd{self_, "sega-cd", "boot-contract", "--cue", o_.cue.string()};
     if (native_) contract_cmd.insert(contract_cmd.end(), {"--firmware", "native"});
     else contract_cmd.insert(contract_cmd.end(), {"--bios", o_.bios.string()});
+    if (!o_.firmware_profile.empty()) contract_cmd.insert(contract_cmd.end(), {"--firmware-profile", o_.firmware_profile});
     if (o_.boot_fixtures) contract_cmd.insert(contract_cmd.end(), {"--boot-fixture-profiles", "1"});
     if (run_process(contract_cmd, out, {}, 300) < 0) { boot_state_ = "tool_failed"; return; }
     const std::string text = read_text(out);
@@ -1414,6 +1426,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     if (key == "--cue") { o.cue = value; have_cue = true; }
     else if (key == "--bios") { o.bios = value; have_bios = true; }
     else if (key == "--firmware" && (value == "native" || value == "original") && !have_firmware) { o.firmware = value; have_firmware = true; }   // a repeat is a usage error
+    else if (key == "--firmware-profile" && !value.empty()) o.firmware_profile = value;
     else if (key == "--output") { o.output = value; have_output = true; }
     else if (key == "--runtime-dir") { o.runtime_dir = value; have_runtime = true; }
     else if (key == "--cache-dir") o.cache_dir = value;
@@ -1463,6 +1476,10 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
   }
   // SEG-154 (ADR 0366): `--firmware native` builds with the runtime's native firmware and takes no --bios (no mixing, no fallback); `--firmware original`
   // (the default while native is not promoted) needs the user's BIOS.
+  if (o.firmware != "native" && !o.firmware_profile.empty()) {
+    std::cerr << "--firmware-profile names a profile of the native firmware: it needs --firmware native\n";
+    return 2;
+  }
   if (o.firmware == "native") {
     if (have_bios) {
       std::cerr << "--firmware native takes no --bios: the native firmware needs no BIOS file\n";
