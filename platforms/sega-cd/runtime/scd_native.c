@@ -771,7 +771,8 @@ static int cd_time_lba(uint32_t t, uint32_t *lba) {
 }
 
 /* A music request's target: a TNO must be an audio track of the last completed TOC read (a data track is not a song), a time must lie inside
- * the disc; MSCPAUSEON / MSCPAUSEOFF need a music position (a data read pauses with ROMPAUSEON). `final` = the drive process is starting the
+ * the disc; MSCPAUSEOFF needs a music position (it resumes one). MSCPAUSEON is the drive's pause command whatever the drive is doing: games
+ * issue it to make sure no music plays (a locally held title does so with nothing playing), and a stopped drive simply reports pause. `final` = the drive process is starting the
  * request (the TOC is required); otherwise the call-time check, which accepts any TNO 1-99 while no TOC is known. 0 when invalid. */
 static int cd_music_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, int final, uint32_t *lba) {
   *lba = 0U;
@@ -783,7 +784,8 @@ static int cd_music_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, int final
     return 1;
   }
   if (cd_music_time_fn(fn)) return cd_time_lba(a, lba) && *lba < cd_sector_limit(cd);
-  return !final || cd->msc_active != 0U; /* MSCPAUSEON / MSCPAUSEOFF */
+  if (fn == 0x0003U) return 1;               /* MSCPAUSEON: always the drive's pause */
+  return !final || cd->msc_active != 0U;     /* MSCPAUSEOFF: resumes a music position */
 }
 
 /* The fader register gets the lower of volume and master volume (bits 14-4; $400 saturates to $3FF as FDRSET always wrote). */
@@ -1022,7 +1024,7 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
   uint32_t a = 0U, b = 0U, v = 0U;
   switch (fn) {
   case 0x0002U: case 0x0008U: case 0x0009U: /* MSCSTOP, ROMPAUSEON, ROMPAUSEOFF */
-  case 0x0003U: case 0x0004U:                /* MSCPAUSEON, MSCPAUSEOFF (need a music position when they start) */
+  case 0x0003U: case 0x0004U:                /* MSCPAUSEON (always the drive's pause), MSCPAUSEOFF (needs a music position when it starts) */
     return cdbios_queued(x, fn, 0U, 0U);
   case 0x0011U: case 0x0012U: case 0x0013U: case 0x0015U: case 0x0019U: /* MSCPLAY, MSCPLAY1, MSCPLAYR, MSCSEEK, MSCSEEK1: A0 -> TNO.w */
   case 0x0014U: case 0x0016U:                                         /* MSCPLAYT, MSCSEEKT: A0 -> time.l BCD mm:ss:ff:00 */

@@ -4027,7 +4027,7 @@
      "ref": "tools/sega_cd_native_firmware_fixture.py case cdda_repeat (tests/sega_cd_native_cdda_test.py)"
     }
    ],
-   "notes": "Native firmware: drive pause (CDD command 6); needs a music position when the drive process starts it, else class 3 (a data read pauses with ROMPAUSEON). No standby is modelled (CDBPAUSE is class 1). SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
+   "notes": "Native firmware: drive pause (CDD command 6) whatever the drive is doing - games issue it to make sure no music plays, and a stopped drive reports pause. No standby is modelled (CDBPAUSE is class 1). SEG-154 slice CD-DA (ADR 0366 section 2.9): native C CD-BIOS (scd_native.c)."
   },
   {
    "id": "sel.cdbios_0x0004",

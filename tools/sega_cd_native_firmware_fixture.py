@@ -64,7 +64,7 @@ Cases:
   Each of the three ends, after its results, with one invalid request (the typed class-3 fault): cdda_once MSCSTOP then MSCPAUSEOFF (no
   music position: refused when the drive process starts it, detail 0), cdda_repeat MSCPLAY1 {1} (the data track is not a song, detail 1),
   cdda_seek_fader FDRCHG with rate 0 (detail = D1).
-  cdda_bad_track  MSCPLAY {4} on a 3-track disc: class 3 (detail 4).    cdda_bad_time   MSCPLAYT {00:10:00} beyond the disc: class 3.
+  cdda_bad_track  MSCPAUSEON with nothing playing (accepted: the fault is MSCPLAY's), then MSCPLAY {4} on a 3-track disc: class 3 (detail 4).    cdda_bad_time   MSCPLAYT {00:10:00} beyond the disc: class 3.
   bram        (_BURAM, slice 4) run with --backup-ram <all-zero 8 KiB image> --backup-ram-out <file>: BRMINIT reports the medium unformatted,
               BRMFORMAT, BRMINIT, BRMSTAT (125 free), BRMWRITE of a plain, a protected and a second plain file, BRMSTAT, BRMSERCH (found and
               missing), BRMREAD of the protected and a plain file, BRMDIR (all, and skip 1 / capacity 1: carry set), BRMVERIFY (match, data
@@ -949,6 +949,8 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     if case in ("cdda_bad_track", "cdda_bad_time"):
         wait_idle(code, "toc0")
         if case == "cdda_bad_track":
+            request(code, 0x0003)                                 # MSCPAUSEON with nothing playing: the drive's pause, never a fault
+            wait_idle(code, "pz")
             request_word(code, 0x0011, 4)                         # MSCPLAY {4}: the disc has 3 tracks
         else:
             request(code, 0x0014, 0x00100000)                     # MSCPLAYT {00:10:00}: beyond the disc

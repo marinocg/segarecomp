@@ -173,8 +173,9 @@ its command / status registers, the audio output is the existing CD-DA path (ADR
 - **Validation (class 3, detail = the TNO or the time long)**: a TNO must be an audio track of the last completed TOC read (checked at the call when
   a TOC is known, 1-99 otherwise, and always again when the drive process starts the request); a data track is refused (the manual's TNO is a song
   number). A time is BCD `mm:ss:ff:00` (the low byte is padding and ignored) with ss < 60, ff < 75, not in the lead-in, and inside the disc (the TOC
-  lead-out, else the MSF range). MSCPAUSEON / MSCPAUSEOFF need a music position when they start (detail 0): pausing a data read is ROMPAUSEON's,
-  and resuming with nothing paused would start the drive at an arbitrary position.
+  lead-out, else the MSF range). MSCPAUSEOFF needs a music position when it starts (detail 0): resuming with nothing paused would start the drive
+  at an arbitrary position. MSCPAUSEON is always the drive's pause command: games issue it to make sure no music plays (a locally held title does so
+  with nothing playing; refusing it stopped that title), and a stopped drive simply reports pause.
 - **End of a track (once / repeat)**: in a one-track mode the drive process's idle poll alternates the drive's report requests "current track"
   (command 2, code 2) and "absolute time" (code 0) instead of status request 0. The track counts as ended once the drive, after having reported the
   track itself, reports another track (the next track's INDEX 00 pregap already carries the next number) or the end of the disc (status `$0C`). A
