@@ -235,10 +235,13 @@ def validate_reference(inv, path=None):
     results, errors = json.loads(path.read_text(encoding="utf-8")), []
     if results.get("firmware_version") != inv["firmware"]["implementation_version"]:
         errors.append(f"{path.name} is for firmware {results.get('firmware_version')}, the inventory for {inv['firmware']['implementation_version']}: run the reference checks again")
-    verdicts = {c: v for section in results.get("sections", {}).values() for c, v in section["cases"].items()}
-    for c, v in sorted(verdicts.items()):
-        if v not in ("equal", "accepted"):
-            errors.append(f"{path.name}: case {c} is {v}")
+    verdicts = {}
+    for name, section in sorted(results.get("sections", {}).items()):   # one section per original BIOS: a case passes only when it passes in every section that has it
+        for c, v in sorted(section["cases"].items()):
+            if v not in ("equal", "accepted"):
+                errors.append(f"{path.name}: {name}: case {c} is {v}")
+            if verdicts.get(c) in (None, "equal", "accepted"):
+                verdicts[c] = v
     for name, item in items:
         cases = [c for e in item["evidence"] if e["kind"] == "reference" for c in e.get("cases", [])]
         missing = [c for c in cases if verdicts.get(c) not in ("equal", "accepted")]
