@@ -227,11 +227,16 @@ static int sleep_on(ScdNativeCtx *x, uint32_t continuation_service) {
   return wait(x);
 }
 
-/* The sub kernel's wait for level 2: STOP, or (ADR 0371, the Japanese profiles) a spin on the same entry. */
-static int kernel_sleep(ScdNativeCtx *x, uint32_t continuation_service) {
-  if (x->m->native_profile->sub_waits_in_stop) return sleep_on(x, continuation_service);
+/* A wait that spins on its continuation entry: the processor stays runnable, so main's bus request is granted. */
+static int spin_on(ScdNativeCtx *x, uint32_t continuation_service) {
   scd_nc(x)->pc = scd_native_entry_of(continuation_service);
   return wait(x);
+}
+
+/* The kernel loop's wait for level 2: STOP, or (ADR 0371, the Japanese profiles) a spin on the same entry. */
+static int kernel_sleep(ScdNativeCtx *x, uint32_t continuation_service) {
+  if (x->m->native_profile->sub_waits_in_stop) return sleep_on(x, continuation_service);
+  return spin_on(x, continuation_service);
 }
 
 static int fault(ScdNativeCtx *x, uint32_t cls, uint32_t entry, uint32_t selector, uint32_t detail) {
@@ -3211,7 +3216,7 @@ static int scd_native_sub_step(ScdNativeCtx *x, uint32_t service) {
     return done(x);
   case SCD_NSVC_S_WAITVSYNC_WAIT:
     if (rd(x, c->a[7], 2U, &w) != 0) return 1;
-    if (x->m->native.int2_count == w) return kernel_sleep(x, SCD_NSVC_S_WAITVSYNC_WAIT);
+    if (x->m->native.int2_count == w) return spin_on(x, SCD_NSVC_S_WAITVSYNC_WAIT); /* _WAITVSYNC never STOPs, ADR 0371 */
     c->a[7] += 2U;
     return rts(x);
   case SCD_NSVC_S_CDBIOS: return scd_native_cdbios(x);

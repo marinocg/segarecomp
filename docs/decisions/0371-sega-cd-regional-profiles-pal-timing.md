@@ -8,7 +8,7 @@
 
 - **A profile is data.** `scd_native_profiles` in `scd_native_abi.h` is the one table: name, region, hardware model, television standard, default VDP register 3, whether CLEAR_TABLES clears the window table,
   whether the default V-INT handler raises IFL2,
-whether the sub kernel waits in STOP. `firmware_profiles()` is built from it and the inventory is checked against it. No code compares a profile's name.
+whether the sub kernel loop waits in STOP. `firmware_profiles()` is built from it and the inventory is checked against it. No code compares a profile's name.
 - **Six profiles**, all supported: `us-model1`, `us-model2`, `jp-model1`, `jp-model2`, `eu-model1`, `eu-model2`.
 - **The disc's region field chooses**: the first profile of the table whose region the disc names. A disc of several regions is therefore American, then Japanese, then European. Model 2 stands behind the Model 1 of
   its region, so it is only ever chosen by `--firmware-profile`. A disc without a recognizable region is still refused.
@@ -52,10 +52,24 @@ Observed on ten revisions (US 1.00, 1.10, 2.00, 2.11, CDX 2.21; Europe 1.00, 2.0
 The blinking LED patterns are timed in real time. The second LED state begins after 20 of 30 frames at 60 Hz and after 16-17 of 25 frames on both European revisions, half a second either way. The native firmware counts
 level-2 ticks: 20 of 30, and 17 of 25 on the 50 Hz machine.
 
-**The sub kernel of a Japanese profile does not sleep in STOP.** A Japanese disc's security block, run under this firmware, does not return while the sub is STOPped with no level 2 raised: a STOPped sub
-never reads as granting its bus (contract section 6), and the default V-INT handler of this profile raises nothing. Observed black box with the operator's Japanese block on a probe disc: it passes when the
-sub program loops and hangs when it waits in STOP. The Japanese kernel therefore waits for level 2 spinning (`sub_waits_in_stop` = 0). The US and European kernels are unchanged: their blocks pass as they
-are. Whether an original firmware ever STOPs is not known.
+**Waiting and main's bus request.** A STOPped sub never reads as granting its bus (contract section 6), so how the firmware waits is visible to main. Observed black box with a probe disc whose main program
+requests the bus 32 times at varied moments, with its interrupts masked (no level 2) and again unmasked, on US 1.00, 1.10, 2.00, 2.11, CDX 2.21 and Europe 1.00, 2.00:
+
+| the sub program | originals, US and Europe | native |
+| --- | --- | --- |
+| stays runnable (control) | granted | granted |
+| executes STOP itself (control) | not granted | not granted |
+| calls `_WAITVSYNC` in a loop | granted | granted: the wait spins, in every profile |
+| has returned to the kernel (after zero or one `_WAITVSYNC`) | not granted | not granted on US and Europe: the kernel loop STOPs |
+
+So US and European software cannot expect the bus from an idle sub, and can from one that waits in `_WAITVSYNC`. Unmasking main's V-INT changes nothing here: a request that was not granted stays so.
+
+**The sub kernel loop of a Japanese profile does not sleep in STOP.** A Japanese disc's security block, run under this firmware, does not return while the sub is STOPped with no level 2 raised: the default
+V-INT handler of this profile raises nothing. Observed black box with the operator's Japanese block on a probe disc: it passes when the sub program loops and hangs when it waits in STOP. The Japanese kernel
+loop therefore spins (`sub_waits_in_stop` = 0). The Japanese originals grant the bus before the disc's sub program has started (limits below); how their idle and `_WAITVSYNC` wait afterwards is not known.
+
+Cost: a sub in `_WAITVSYNC` now runs instead of sleeping, about 312,000 instruction-budget units per guest second (5,200 per 60 Hz frame). A budgeted run with such a program ends earlier, and a
+program whose main CPU has stopped for good is no longer reported `idle`.
 
 The revisions also differ in what these rows do not list; the native firmware imitates none of it, and the reference runs report it as `different` (reference document, "Results per profile"):
 US 2.x and CDX leave the sub's communication flag byte at `$0F` after the start (seen by VBLANK_HANDLER, which then makes an exchange), US 2.00 alone differs in COMM_SYNC, and bytes 8-15 of the drive
