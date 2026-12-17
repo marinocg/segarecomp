@@ -50,6 +50,19 @@ def main():
         S.check(all(len(c) == 5 + SIZE and int.from_bytes(c[:4], "little") == SIZE for c in carts.values()) and len({c[5:] for c in carts.values()}) >= 2 and {c[4] & 1 for c in carts.values()} >= {0},
                 "every state carries the size, the write-protect register and the memory, and the memory changes over the run")
 
+        # ---- a new directory block flushed before its call ends (an empty medium, a first file of 7 blocks) ----
+        empty = tmp / "empty.bin"
+        empty.write_bytes(bytes(N.backup_ram_tool.formatted_empty(0x20000)))
+        flush = {**N.build(tmp, "cart_flush", FIXTURE)}
+        flush["args"] = [*flush["args"], "--ram-cartridge", str(empty)]
+        S.session(flush, [line for k in range(2, 80) for line in ("%d snap 1" % k, "%d dump 1 %s" % (k, tmp / ("f%d.scd" % k)))] + ["80 quit"], 0, tmp, "flush")
+        dumped = [tmp / ("f%d.scd" % k) for k in range(2, 80) if (tmp / ("f%d.scd" % k)).exists()]
+        _, obs = S.session(flush, [line for f in dumped for line in ("1 slurp 1 %s" % f, "1 validate 1")] + ["2 quit"], 0, tmp, "flush-validate")
+        texts = [x for x in obs["S"] if "validate" in x] if obs else []
+        flushing = sum(1 for f in dumped if value(f.read_bytes(), "busy") and value(f.read_bytes(), "index") % 8 != 0)
+        S.check(len(dumped) > 40 and len(texts) == len(dumped) and all(" ok" in t for t in texts) and flushing > 0,
+                "every one of %d states of a repeated first write loads (%s)" % (len(dumped), [t for t in texts if " ok" not in t][:2]))
+
         # ---- another process, another cartridge file: the state's contents count ----
         blank = tmp / "blank.bin"
         blank.write_bytes(bytes(SIZE))
