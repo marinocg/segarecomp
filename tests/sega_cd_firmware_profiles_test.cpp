@@ -1,4 +1,5 @@
 // SEG-154 (ADR 0366 section 2.13): the one regional eligibility rule of the native firmware, and the judgement of a program's firmware statement.
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -52,6 +53,20 @@ int main() {
     for (const Row &other : rows)
       check((scd::current_native_firmware(row.id).identity == scd::current_native_firmware(other.id).identity) == (&row == &other), std::string(row.id) + " / " + other.id + ": one identity per profile");
   }
+  // the capability statement: one row per profile, no area both validated and not comparable, and nothing is claimed for a profile that was not checked
+  for (const auto &p : scd::firmware_profiles()) {
+    const auto *c = scd::firmware_capability(p.id);
+    bool disjoint = true;
+    if (c != nullptr)
+      for (const char *a : c->reference_validated)
+        for (const char *b : c->not_comparable) disjoint = disjoint && std::string(a) != b;
+    check(c != nullptr && c->implemented && c->synthetic_validated && disjoint, std::string(p.id) + ": a capability row");
+    check(c != nullptr && (c->commercially_qualified_titles != 0U) == (std::string(p.id) == "us-model1"), std::string(p.id) + ": only us-model1 has qualified titles");
+    check(c != nullptr && (p.region != scd::FirmwareRegion::japan || std::find_if(c->not_comparable.begin(), c->not_comparable.end(), [](const char *a) { return std::string(a) == "cd_services"; }) != c->not_comparable.end()),
+          std::string(p.id) + ": Japanese sub services are not claimed");
+  }
+  check(scd::firmware_capability("us-model9") == nullptr, "no capability for a profile that does not exist");
+
   // every profile of the table, on its own region and on another: the code follows from the table alone
   for (const auto &p : scd::firmware_profiles()) {
     const char *own = p.region == scd::FirmwareRegion::japan ? "J" : p.region == scd::FirmwareRegion::usa ? "U" : "E", *other = p.region == scd::FirmwareRegion::japan ? "U" : "J";

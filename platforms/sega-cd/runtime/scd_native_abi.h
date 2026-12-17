@@ -22,8 +22,8 @@
 /* The one version of the firmware. Every other statement of it is derived (the ROM shape's serial field, status, --describe, the identity) or checked against
  * it (abi/inventory.json, by tools/sega_cd_firmware_report.py check). */
 #define SCD_NATIVE_VERSION_MAJOR 0
-#define SCD_NATIVE_VERSION_MINOR 12
-#define SCD_NATIVE_VERSION_PATCH 1
+#define SCD_NATIVE_VERSION_MINOR 13
+#define SCD_NATIVE_VERSION_PATCH 0
 #define SCD_NATIVE_TEXT_(x) #x
 #define SCD_NATIVE_TEXT(x) SCD_NATIVE_TEXT_(x)
 #define SCD_NATIVE_IMPLEMENTATION_VERSION \
@@ -42,14 +42,15 @@ typedef struct ScdNativeProfile {
   uint8_t clears_window_table; /* CLEAR_TABLES also clears the window table */
   uint8_t vint_raises_ifl2;    /* what main's level-6 slot does until a program installs its own */
   uint8_t sub_waits_in_stop;   /* the sub kernel loop's wait for level 2 sleeps in STOP (_WAITVSYNC spins in every profile). 0: it spins too, so main's bus request is always granted (a STOPped sub reads SBRQ 0, contract section 6): the Japanese security block asks for the bus right after the boot */
+  uint8_t sub_flag_at_start; /* the sub's communication flag byte as the program finds it, from the SP's init on (ADR 0370 section 7) */
 } ScdNativeProfile;
 static const ScdNativeProfile scd_native_profiles[] = {
-    {"us-model1", SCD_NATIVE_REGION_USA, 1U, 0U, 0x34U, 0U, 1U, 1U},
-    {"us-model2", SCD_NATIVE_REGION_USA, 2U, 0U, 0x28U, 1U, 1U, 1U},
-    {"jp-model1", SCD_NATIVE_REGION_JAPAN, 1U, 0U, 0x28U, 1U, 0U, 0U},
-    {"jp-model2", SCD_NATIVE_REGION_JAPAN, 2U, 0U, 0x28U, 1U, 0U, 0U},
-    {"eu-model1", SCD_NATIVE_REGION_EUROPE, 1U, 1U, 0x34U, 0U, 1U, 1U},
-    {"eu-model2", SCD_NATIVE_REGION_EUROPE, 2U, 1U, 0x28U, 1U, 1U, 1U},
+    {"us-model1", SCD_NATIVE_REGION_USA, 1U, 0U, 0x34U, 0U, 1U, 1U, 0x00U},
+    {"us-model2", SCD_NATIVE_REGION_USA, 2U, 0U, 0x28U, 1U, 1U, 1U, 0x0FU},
+    {"jp-model1", SCD_NATIVE_REGION_JAPAN, 1U, 0U, 0x28U, 1U, 0U, 0U, 0x00U},
+    {"jp-model2", SCD_NATIVE_REGION_JAPAN, 2U, 0U, 0x28U, 1U, 0U, 0U, 0x00U},
+    {"eu-model1", SCD_NATIVE_REGION_EUROPE, 1U, 1U, 0x34U, 0U, 1U, 1U, 0x00U},
+    {"eu-model2", SCD_NATIVE_REGION_EUROPE, 2U, 1U, 0x28U, 1U, 1U, 1U, 0x00U},
 };
 #define SCD_NATIVE_PROFILE_COUNT (sizeof scd_native_profiles / sizeof scd_native_profiles[0])
 
@@ -94,6 +95,7 @@ static inline const ScdNativeProfile *scd_native_profile_named(const char *id) {
 #define SCD_NATIVE_MAIN_PLANE_WIDTH 0xFFFE2EU     /* bytes of a nametable row, 128 from the start */
 #define SCD_NATIVE_MAIN_IP_STACK UINT32_C(0xFFFFFCFC) /* A7 at the IP's entry, with a return address there */
 #define SCD_NATIVE_MAIN_IP_BASE 0xFF0000U
+#define SCD_NATIVE_PRG_WRITE_PROTECT 0x2AU       /* $A12002 as the originals leave it: sub writes below WP * $200 = $5400 of PRG RAM are ignored (ADR 0370 section 7); the same in every profile */
 
 /* Sub PRG RAM page (written by the native main reset through the PRG-RAM window, like any firmware placing its sub program). */
 #define SCD_NATIVE_SUB_STACK_TOP 0x5E80U

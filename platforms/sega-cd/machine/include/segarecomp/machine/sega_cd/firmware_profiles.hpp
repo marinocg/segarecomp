@@ -26,6 +26,19 @@ struct FirmwareProfile {
 [[nodiscard]] const std::vector<FirmwareProfile> &firmware_profiles();
 [[nodiscard]] const FirmwareProfile *find_firmware_profile(std::string_view id) noexcept;
 
+// What is known about a profile (runtime/scd_native_capability.h, the one statement of it). The areas are named: "boot_handoff", "main_library", "cd_services", "backup_ram", "ram_cartridge".
+struct FirmwareCapability {
+  const char *profile;
+  bool implemented;                  // the runtime has the profile
+  bool synthetic_validated;          // project-authored programs check it
+  std::vector<const char *> reference_validated;  // areas compared with an original firmware of this region and model
+  std::vector<const char *> not_comparable;       // areas the originals could not be made to exercise
+  unsigned commercially_qualified_titles;
+  const char *known_deviations;      // "" when none is recorded
+};
+// nullptr for a profile that does not exist.
+[[nodiscard]] const FirmwareCapability *firmware_capability(std::string_view profile) noexcept;
+
 // The regions a disc's header names. `recognized` is false for an empty field, for any character that is no region code, and for a one-digit code without a region bit: such a disc is
 // never assumed to belong to a region.
 struct DiscRegions {

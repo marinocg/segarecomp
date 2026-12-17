@@ -5,6 +5,7 @@
 #include <span>
 
 #include "scd_native_abi.h"
+#include "scd_native_capability.h"
 #include "segarecomp/sha256.hpp"
 
 namespace segarecomp::machine::sega_cd {
@@ -26,6 +27,26 @@ const std::vector<FirmwareProfile> &firmware_profiles() {
 const FirmwareProfile *find_firmware_profile(std::string_view id) noexcept {
   const auto &all = firmware_profiles();
   const auto at = std::find_if(all.begin(), all.end(), [&](const FirmwareProfile &p) { return id == p.id; });
+  return at == all.end() ? nullptr : &*at;
+}
+
+const FirmwareCapability *firmware_capability(std::string_view profile) noexcept {
+  static const std::vector<FirmwareCapability> all = [] {
+    static constexpr struct { std::uint8_t bit; const char *name; } areas[] = {{SCD_NATIVE_AREA_BOOT_HANDOFF, "boot_handoff"}, {SCD_NATIVE_AREA_MAIN_LIBRARY, "main_library"},
+        {SCD_NATIVE_AREA_CD_SERVICES, "cd_services"}, {SCD_NATIVE_AREA_BACKUP_RAM, "backup_ram"}, {SCD_NATIVE_AREA_RAM_CARTRIDGE, "ram_cartridge"}};
+    const auto names = [](std::uint8_t mask) {
+      std::vector<const char *> out;
+      for (const auto &a : areas)
+        if ((mask & a.bit) != 0U) out.push_back(a.name);
+      return out;
+    };
+    std::vector<FirmwareCapability> out;
+    for (const ScdNativeProfileCapability &row : scd_native_capabilities)
+      out.push_back({row.profile, find_firmware_profile(row.profile) != nullptr, row.synthetic_validated != 0U, names(row.reference_areas), names(row.not_comparable_areas),
+                     row.commercial_titles, row.known_deviations});
+    return out;
+  }();
+  const auto at = std::find_if(all.begin(), all.end(), [&](const FirmwareCapability &c) { return profile == c.profile; });
   return at == all.end() ? nullptr : &*at;
 }
 

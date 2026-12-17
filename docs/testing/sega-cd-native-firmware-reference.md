@@ -22,6 +22,9 @@ block, the discs with it, every dump and every picture stay in ignored local sto
 - `tools/sega_cd_reference_check.py`: the catalogue of cases for the main boot-ROM library, the comparison and the report.
 
 - `tools/sega_cd_reference_cart_check.py`: the backup RAM cartridge and `_mburam` (ADR 0372). The front end puts the cartridge image, or none, into the slot (`--cart`); the medium after the run is compared.
+- `tools/sega_cd_reference_handoff_check.py`: what a program finds at its start beyond the library (ADR 0370 section 7): the PRG-RAM write protection and what a write into the protected area does for each
+  processor, the communication words and flag bytes, and the same after a reset of the sub alone. It prints both sides and marks differences; it has no verdicts. With `--stimulus start` main also presses
+  START repeatedly while it waits.
 
 ```
 make -C <emulator copy> -f Makefile.libretro
@@ -43,28 +46,40 @@ frames START is held, and `profile`, the native firmware profile to compare with
 
 ## Results per profile
 
-The table is the run of firmware 0.11.0 (160 library cases and 21 service cases per original). `abi/reference-results.json` is for firmware 0.12.1 and holds only the US 1.00 and 1.10 sections, the only originals every
-case passes on: `library`, `cdbios` (which includes the backup RAM and service cases) and `mburam` (the cartridge). The inventory's `reference` marks rest on them alone; the other originals were not run again with 0.12.0 or 0.12.1. The other profiles are **qualification runs**: their differences are recorded here and are not accepted by rule.
+The table is the run of firmware 0.13.0 (167 library, 34 service and 33 cartridge cases per original). `abi/reference-results.json` is for that version and holds only the US 1.00 and 1.10 sections, the only
+originals every case passes on: `library`, `cdbios` (which includes the backup RAM and service cases) and `mburam` (the cartridge). The inventory's `reference` marks rest on them alone. The other originals are
+**qualification runs**: their differences are recorded here and are not accepted by rule. What each profile may be said to be validated for is `runtime/scd_native_capability.h`, repeated in the inventory and in the
+capability report.
 
-| original | profile | library: equal + accepted / different / not comparable | services: equal / different / not comparable |
-| --- | --- | --- | --- |
-| US 1.00, 1.10 | `us-model1` | 156 + 4 / 0 / 0 | 21 / 0 / 0 |
-| US 2.00 | `us-model2` | 142 + 4 / 14 (COMM_SYNC 7, VBLANK_HANDLER 7) / 0 | 21 / 0 / 0 |
-| US 2.11 | `us-model2` | 149 + 4 / 7 (VBLANK_HANDLER) / 0 | 20 / 1 (stand-by record) / 0 |
-| CDX 2.21 | `us-model2` | 149 + 4 / 7 (VBLANK_HANDLER) / 0 | 21 / 0 / 0 |
-| Europe 1.00 | `eu-model1` | 156 + 4 / 0 / 0 | 19 / 2 (stand-by record, a music position at a track boundary) / 0 |
-| Europe 2.00 | `eu-model2` | 156 + 4 / 0 / 0 | 19 / 2 (the same) / 0 |
-| Japan 1.00, 1.11 | `jp-model1` | 146 + 4 / 0 / 10 | 0 / 0 / 21 |
-| Japan 2.00 | `jp-model2` | 146 + 4 / 0 / 10 | 0 / 0 / 21 |
+| original | profile | library: equal + accepted / different / not comparable | services: equal / different / not comparable | cartridge: equal + accepted / different |
+| --- | --- | --- | --- | --- |
+| US 1.00, 1.10 | `us-model1` | 163 + 4 / 0 / 0 | 34 / 0 / 0 | 25 + 8 / 0 |
+| US 2.00 | `us-model2` | 156 + 4 / 7 (COMM_SYNC) / 0 | 34 / 0 / 0 | 25 + 8 / 0 |
+| US 2.11 | `us-model2` | 163 + 4 / 0 / 0 | 32 / 2 (stand-by record, MSCPAUSEOFF) / 0 | 25 + 8 / 0 |
+| CDX 2.21 | `us-model2` | 163 + 4 / 0 / 0 | 34 / 0 / 0 | 25 + 8 / 0 |
+| Europe 1.00 | `eu-model1` | 163 + 4 / 0 / 0 | 31 / 3 (stand-by record, MSCPAUSEOFF, music position) / 0 | 25 + 8 / 0 |
+| Europe 2.00 | `eu-model2` | 163 + 4 / 0 / 0 | 31 / 3 (the same) / 0 | 25 + 8 / 0 |
+| Japan 1.00, 1.11 | `jp-model1` | 153 + 4 / 0 / 10 | 0 / 0 / 34 | not comparable |
+| Japan 2.00 | `jp-model2` | 153 + 4 / 0 / 10 | 0 / 0 / 34 | not comparable |
 
-VBLANK_HANDLER differs under US 2.x and CDX because the original leaves the sub's flag byte at `$0F` after the start, which asks for an exchange. For the Japanese runs the probe's sub program loops
-instead of stopping, on both sides: the Japanese security block takes the sub's bus (ADR 0371 section 3).
+The differences, none of them imitated:
+
+- **COMM_SYNC, US 2.00 only.** Seven cases: what the routine leaves in its work RAM variable and in the communication words, and in three of them whether it returns. US 2.11 and CDX behave like 1.x again.
+- **Stand-by record** (US 2.11, Europe): bytes 8-15 after stand-by differ by one sector in one time byte, the position of the drive as it stops.
+- **MSCPAUSEOFF after a once-only play** (US 2.11, Europe): the position at which it ends is ten sectors apart.
+- **Music position** (Europe): one sample at a track boundary fails the case's position bounds, under Europe 2.00 on both sides.
+- **Japan, cartridge.** The cartridge probe's sub program executes STOP, the Japanese security block asks for the sub's bus, and a STOPped sub never grants it (ADR 0371 section 3): the native run does not
+  complete the sequence (also not with the full instruction budget). The originals never start that program, so there is nothing to compare. A Japanese disc whose sub program stops that early would hang the same way.
+
+VBLANK_HANDLER, which differed under US 2.x and CDX up to 0.12.1, is equal since `us-model2` leaves `$0F` in the sub's flag byte. For the Japanese runs the library and service probes' sub programs loop
+instead of stopping.
 
 The waits of the sub firmware were compared with a probe of their own (main's bus request while the sub waits, ADR 0371 section 3): every US and European original grants it during a `_WAITVSYNC` loop and
 not after the sub program has returned to the kernel.
 
 The state at the program's start (memory mode register and main's Word RAM bank, ADR 0370 section 1) was observed with a separate probe disc on all ten originals; `sega_cd_native_firmware_test` (case `handoff`) holds the
-native firmware to it.
+native firmware to it. `sega_cd_reference_handoff_check.py` (0.13.0): on the US and European originals the only remaining difference is the COMSTAT0-3 residue of US 1.x and Europe 1.00; on the Japanese
+originals only main's side is comparable.
 
 ## What it cannot show
 

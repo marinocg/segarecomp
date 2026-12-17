@@ -74,7 +74,8 @@ What to know:
   (`firmware_fault`) instead of guessing.
 * **Regions.** The disc's own header picks the Japanese, US or European profile (Europe with PAL timing; ADR 0371). A disc whose header names no region
   (`firmware_region_unrecognized`) needs your own BIOS image: nothing is assumed. The profiles are checked against original firmware to different depths, and some differences are
-  known ([reference conformance](../testing/sega-cd-native-firmware-reference.md)). Commercial games have been run with US discs only.
+  known ([reference conformance](../testing/sega-cd-native-firmware-reference.md)). The Japanese profiles are the least checked: the services the disc's sub program calls could not
+  be compared with a Japanese original. Commercial games have been run with US discs only.
 * **Mods only when the package says so.** A mod works with the Segarecomp firmware only if its package declares support for it ([Sega CD mods](sega-cd-mods.md)); otherwise
   add the same disc with your BIOS.
 * **Not every title works.** Discs that need code written at run time, or hardware behaviour not modelled yet, stop with a typed stop, with or without your BIOS.
