@@ -12,8 +12,8 @@ frontends live here; CPU and device code is never duplicated under a platform.
 | [Master System](master-system/README.md) | yes | Generated-native Z80; SMS machine/runtime, VDP, PSG, controllers and Pause; SDL3 viewer and input recording; launcher library; widescreen Level 2/3 (always Partial, *main only*) | wider title compatibility | `libs/cpu/z80`, `libs/device/sega/psg` |
 | [Game Gear](game-gear/README.md) | no | none | Master System family specialization (SEG-010) | shares Master System libraries |
 | [Sega CD](sega-cd/README.md) (experimental) | yes | Authentic user-supplied BIOS, two generated-native MC68000 processors and a main-side Z80, Gate Array, Word RAM, CDD/CDC, CD-DA, RF5C164 PCM, FM/PSG, persistent internal backup RAM, viewer, launcher build/import, recording and replay; synthetic post-BIOS profile (SEG-062) for tests; widescreen Level 2/3 (always Partial, *main only*). Contract in docs/architecture | complete CUE-to-play compilation (not claimed), sound-level validation | `libs/cpu/m68k`, `libs/device/sega/genesis` |
-| [32X](32x/README.md) | no | none | future / not yet refined | Genesis libraries + future SH-2 library |
-| [Saturn](saturn/README.md) | no | none | future / not yet refined (after SH-2 foundations) | future SH-2 library |
+| [32X](32x/README.md) | no | none | future / not yet refined | Genesis libraries + SH-2 subset |
+| [Saturn](saturn/README.md) | no | none | [synthetic machine plan](../docs/architecture/saturn.md) | SH-2 subset |
 
 Historical milestones: SEG-007 (Genesis title-screen checkpoint), SEG-008 (Z80 semantic path), SEG-009 (Master System), SEG-010 (Game Gear, not started), SEG-011 (Genesis first in-game frame).
 Only platforms with real code appear in the CMake graph; documentation-only platforms have no source skeletons or placeholder libraries.

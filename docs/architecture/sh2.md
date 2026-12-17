@@ -1,0 +1,111 @@
+# SH-2 static recompilation contract
+
+Status: bounded SH7604 instruction slice. This is a CPU library and a generated C11
+execution interface. No Saturn or 32X machine is required. Lettered references point
+to the [evidence ledger](../references/sh2.md).
+
+## Decode and admission
+
+The SH7604 map (**H** tables 2.12–2.18) is authoritative. Fetch a complete aligned
+16-bit instruction from the producer's big-endian image at build time. Keep the
+execution address and byte offset alongside the decoded form. Bits 11–8 and 7–4
+are encoding fields, so e.g. JMP uses bits 11–8 even though its operand is called
+Rm in the manual. Only operands relevant to the specific form are meaningful.
+
+The [independent form inventory](../../tests/sh2_forms.txt) expands to 8 fixed words, 47 forms with four variable bits,
+79 with eight, and 8 with twelve. This gives 142 distinct forms, 53,752 legal
+words and 11,784 holes. A form identifies opcode and addressing mode, independent
+of register numbers and displacement values. The map contains no unresolved
+words under the documented-encoding policy. Silicon aliases are a separate question.
+
+* SH-1 shares much of the encoding space. SH-2 adds e.g. BT/S, BF/S, BRAF,
+  BSRF and the long multiply instructions (**S**). Never select SH-1 by inference.
+* SH-2A has non-delayed calls and returns and some 32-bit instructions (**A**).
+  SH-4 includes floating point (**F**). Selected counterexamples carry an explicit
+  other-variant tag. All holes, including unlabelled later encodings, stop as
+  illegal on SH7604. A second word cannot rescue an illegal first word.
+* The decoder in `libs/cpu/sh2` assigns a typed effect, transfer kind, slot
+  permission and nominal state counts. Legal forms without lowering retain
+  their name and reject effect. Classifying an encoding never proves that an
+  address contains code or that its execution has independent validation.
+
+The C11 emitter consumes [executable images](executable-image-contract.md).
+Only pass mappings certified as executable by the producer. Keep literal pools,
+compressed resources, jump tables and disc extents outside those ranges. Literal
+reads use the data bus. Runtime selection uses the active build-local image ID
+and exact 32-bit PC. Pages partition emitted functions for compilation. Within
+a page each PC selects a compiled case or a diagnostic. Direct targets are
+constants, indirect targets come from guest registers, and both must resolve
+through that same finite set. No dispatch consumes an instruction stream.
+
+## Execution and ownership
+
+| Owner | State and contract |
+| --- | --- |
+| SH-2 architectural state (**H** §2.1) | R0–R15 (R15 is also the exception SP), PC, PR, GBR, VBR, MACH and MACL are 32-bit values. SR has T at 0, S at 1, interrupt mask at 4–7, Q at 8 and M at 9. Supply zero for reserved bits. CMP/EQ updates T alone. |
+| SH-2 continuation | PC denotes the next instruction to execute. The pending flag and captured destination survive a budget stop. A zero destination is representable. Cycle accounting belongs to the individual CPU. |
+| SH-2 exception and sleep semantics, deferred | The core will arbitrate interrupt level/vector and NMI inputs against mask and slot state, own exception entry, stack effects, vector fetch, RTE, sleep and wake transitions (**H** §§2.5, 4–5). No such input is admissible in this slice. SLEEP, RTE and TRAPA cannot silently retire. |
+| SH7604 integration, deferred | Per-chip cache and internal RAM, bus state controller, interrupt controller, free-running timer, division unit, DMAC, watchdog, serial, break and standby registers. Keep MMIO division distinct from DIV instructions. Keep on-chip DMA distinct from board DMA. |
+| Machine adapter | Supplies the bus, active image, instruction visibility check, clocks, reset, external interrupt wiring and event order. Unmodelled peripheral accesses must fail. Neither board-specific register maps nor processor roles belong in the decoder. |
+
+The initial data path covers NOP, MOV register and signed immediate, indirect
+byte/word/long loads and stores, PC-relative word/long loads, EXTS.B/W, ADD
+register and immediate, SUB, AND, OR, XOR and CMP/EQ register forms (**H**, **S**).
+Compute register results modulo 2³². Loads sign-extend narrow values. Stores
+truncate to width. The bus exchanges guest integers and a width in bytes.
+An unsuccessful operation must leave memory and devices unchanged. Alignment
+is checked before calling the bus. A failed load cannot modify the destination.
+
+## Transfers and stops
+
+For an instruction at P, BF and BT either continue at P + 2 or jump to
+P + 4 + twice the signed 8-bit displacement. BF/S and BT/S select their
+destination using the original T, including P + 4 for fall-through after
+the slot. BRA and BSR use signed 12-bit displacement with the same scale
+and base. JMP and JSR capture the register, RTS captures PR. BSR and JSR
+set PR to P + 4 before the slot. The next instruction at P + 2 runs once
+and cannot redirect that saved target by changing a register or T (**S**).
+
+For a PC-relative literal use instruction address + 4 ordinarily, or captured
+destination + 2 in a slot. Align this base down to four for MOV.L, then add
+the unsigned displacement times the access width. See the [disagreement
+and independent checks](../references/sh2.md#independent-checks-and-disagreements).
+
+Reject undefined words and every PC writer in a slot, including non-delayed
+branches and TRAPA (**H** table 4.1). Apply the restriction conservatively even
+on untaken delayed branches. The diagnostic is a project stop. Exception entry
+and the saved PC in disputed cases require separate evidence. Distinguish a
+missing compiled slot, unsupported legal slot, changed bytes, and access fault.
+A stop before slot retirement preserves the branch's effects, including PR
+and pending destination. Resume only against the same valid execution context.
+Never service an interrupt or grant another instruction in place of that slot.
+
+The finite budget counts retired instructions. A branch and its slot can
+straddle two calls. Charge minimum states of 1 for the data path, 2 for
+unconditional delayed transfers, 3/1 for taken/untaken BF and BT, 2/1 for
+BF/S and BT/S, plus the slot's own cost (**H** tables 2.12–2.17). Overflow
+must stop before side effects. These are nominal counts. Waits, contention,
+pipeline stalls and a guest-time deadline API remain open.
+
+Immutable mappings rely on producer immutability. For byte identity, the
+guard must compare the expected word with instruction-visible bytes at every
+entry without MMIO side effects. A missing guard or mismatch stops before
+execution. This detects a modified instruction on entry. It does not prove
+whole-module coherence. Limit this profile to a single selected mapping at
+a time with an unambiguous fetch view. Reject cache-sensitive or overlapping
+live replacement until [platform selection](saturn.md) can prove that view.
+
+## Conformance boundary
+
+Keep the full-word classification gate separate from semantic replay. Compare
+the generated program against independently produced numeric cases from
+[the pinned oracle](../../tests/sh2_oracle.py), including register preservation,
+flags, PC, PR, nominal cycles, bus addresses, widths and values. The reproducible inputs use
+seed `0x7604 + 17 * row + trial` and explicit signed-boundary values. Use [manual fixtures](../../tests/sh2_native.c)
+for slot literals, exclusions and negative stops. Never count source comparisons or
+a successful C compilation as timing or exception validation.
+
+Completion requires evidence for each remaining legal form and its interactions,
+including aliasing and update order, interrupt boundaries, exact exception frames,
+sleep/resume and timing under documented conditions. Keep gaps visible even
+when a fixture reaches its expected final PC.

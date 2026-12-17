@@ -1,0 +1,74 @@
+// Included by the native fixture. Expected states come from sh2_oracle.py,
+// not the product decoder or lowering. No external CPU runs in CI.
+#include "sh2_oracle_inputs.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+  unsigned steps, nominal_cycles;
+  uint32_t r1, r2, r3, pc, pr, sr;
+  unsigned width;
+  int write;
+  uint32_t address, value;
+} oracle_result;
+
+static const oracle_result oracle_vectors[] = {
+#include "sh2_oracle_expected.inc"
+};
+
+typedef struct {
+  uint32_t payload, address, value;
+  unsigned width;
+  int write;
+} oracle_trace;
+
+static sh2_stop oracle_bus(void *ctx, uint32_t address, unsigned width, int write,
+                           uint32_t *value) {
+  oracle_trace *trace = ctx;
+  if (trace->width != 0 || (width != 1 && width != 2 && width != 4))
+    abort();
+  trace->width = width;
+  trace->write = write;
+  trace->address = address;
+  if (!write)
+    *value = trace->payload & (UINT32_MAX >> (32u - 8u * width));
+  trace->value = *value;
+  return SH2_OK;
+}
+
+static void oracle(void) {
+  const unsigned count = sizeof oracle_vectors / sizeof oracle_vectors[0];
+  if (count != 31 * oracle_trials)
+    abort();
+  for (unsigned i = 0; i < count; ++i) {
+    oracle_input v = oracle_seed(i / oracle_trials, i % oracle_trials);
+    const oracle_result *e = &oracle_vectors[i];
+    oracle_trace trace = {0};
+    trace.payload = v.payload;
+    sh2_state s = {0};
+    s.pc = v.pc;
+    s.image = 3;
+    memcpy(s.r, v.r, sizeof v.r);
+    s.sr = v.sr;
+    s.pr = v.pr;
+    s.mach = v.mach;
+    s.macl = v.macl;
+    s.vbr = v.vbr;
+    s.gbr = v.gbr;
+    s.ctx = &trace;
+    s.bus = oracle_bus;
+    v.r[1] = e->r1;
+    v.r[2] = e->r2;
+    v.r[3] = e->r3;
+    if (sh2_run(&s, e->steps) != SH2_BUDGET || s.pending || s.cycles != e->nominal_cycles ||
+        memcmp(s.r, v.r, sizeof v.r) || s.sr != e->sr || s.pc != e->pc || s.pr != e->pr ||
+        s.mach != v.mach || s.macl != v.macl || s.vbr != v.vbr || s.gbr != v.gbr ||
+        trace.width != e->width || trace.write != e->write || trace.address != e->address ||
+        trace.value != e->value) {
+      fprintf(stderr, "SH-2 differential mismatch at row %u trial %u\n", i / oracle_trials,
+              i % oracle_trials);
+      abort();
+    }
+  }
+}

@@ -16,6 +16,7 @@ namespace {
   switch (cpu_variant) {
   case CpuVariant::mc68000: return "mc68000";
   case CpuVariant::z80: return "z80";
+  case CpuVariant::sh2: return "sh2";
   }
   return "unknown";
 }

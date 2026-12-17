@@ -1,0 +1,101 @@
+"""Exhaustive SH7604 catalog and strict C11 replay. Print JSON only after native verification."""
+import hashlib
+import itertools
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT/"tools"))
+from host_cc import STRICT_C11
+
+NO_SLOT = set("bt bf bt/s bf/s bra bsr braf bsrf jmp jsr rts rte trapa".split())
+# Ratchet by identity, not merely count.
+BASELINE = set("""nop mov mov.imm mov.b.load mov.w.load mov.l.load mov.b.store mov.w.store
+mov.l.store mov.w.pc mov.l.pc exts.b exts.w add add.imm sub and or xor cmp/eq
+bt bf bt/s bf/s bra bsr jmp jsr rts""".split())
+
+
+def ratchet(tested, implemented):
+    if not BASELINE <= tested <= implemented:
+        raise ValueError("lost independent SH-2 coverage or missing lowering")
+
+
+def catalog(exe):
+    expected = {}
+    for line in (HERE/"sh2_forms.txt").read_text().splitlines():
+        if line.startswith("#"):
+            continue
+        pattern, name = line.split()
+        for digits in itertools.product(*("0123456789abcdef" if c == "?" else c for c in pattern)):
+            word = int("".join(digits), 16)
+            assert word not in expected
+            expected[word] = name
+    rows = subprocess.check_output([exe, "--catalog"], timeout=20).decode().splitlines()
+    assert len(rows) == 65536
+    implemented = set()
+    legal = set()
+    admitted = 0
+    for word, row in enumerate(rows):
+        name, slot, lifted = row.split()
+        assert name == expected.get(word, "reserved"), (hex(word), name)
+        valid = name not in {"reserved", "variant"}
+        assert int(slot) == (valid and name not in NO_SLOT), hex(word)
+        if valid:
+            legal.add(word)
+        if int(lifted):
+            assert valid
+            implemented.add(name)
+            admitted += 1
+        assert int(lifted) or name not in BASELINE
+    assert len(legal) == 53752
+    tested = {expected[int(line.split()[0], 16)] for line in (HERE/"sh2_oracle.txt").read_text().splitlines()}
+    ratchet(tested, implemented)
+    try:
+        ratchet(tested - {"jmp"}, implemented)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("ratchet accepted lost indirect jump evidence")
+    return dict(words=len(rows), legal=len(legal), reserved_or_illegal=len(rows)-len(legal),
+                variant_exclusions_in_illegal=sum(n == "variant" for n in expected.values()),
+                unresolved_words=0, legal_unimplemented_words=len(legal)-admitted,
+                legal_forms=len({expected[w] for w in legal}), classified_words=len(rows),
+                semantic_forms=len(implemented), semantic_words=admitted,
+                independently_replayed_forms=sorted(tested), generated_c11_fixture_forms=len(tested),
+                aot_admitted_fixture_forms=len(tested), nominal_cycle_oracle_forms=len(tested),
+                independently_timed_forms=0, exception_entries=0, slot_legality_words=len(rows),
+                slot_tests=["taken", "untaken", "capture", "literal", "illegal", "unsupported",
+                            "missing", "bus fault", "resume"], exclusions=["cache", "interrupts", "exception entry"])
+
+
+def run(exe, cc):
+    report = catalog(exe)
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        def generate():
+            counts = subprocess.check_output([exe, d, HERE/"sh2_oracle.txt"], timeout=15)
+            return counts, {p.name: p.read_bytes() for p in d.iterdir() if p.suffix in {".c", ".h", ".units"}}
+        first = generate()
+        binary = d/"probe.exe"
+        def compile_fixture():
+            subprocess.run([cc, *STRICT_C11, "-I", ROOT/"libs/codegen/c11/include", "-I", d,
+                        *sorted(d.glob("*.c")), HERE/"sh2_native.c", "-o", binary], check=True, timeout=60)
+        def replay():
+            return subprocess.check_output([binary, "--instruction-budget", "6"], timeout=15)
+        compile_fixture()
+        result = replay()
+        assert generate() == first
+        compile_fixture()
+        assert result and result == replay()
+        report["source_sha256"] = hashlib.sha256(b"".join(first[1][k] for k in sorted(first[1]))).hexdigest()
+        report["state_sha256"] = hashlib.sha256(result).hexdigest()
+        report["fixture_candidates"], report["fixture_entries"] = map(int, first[0].split())
+        print(json.dumps(report, sort_keys=True))
+
+
+if __name__ == "__main__":
+    run(*sys.argv[1:])

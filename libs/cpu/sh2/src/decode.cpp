@@ -1,0 +1,202 @@
+#include "segarecomp/cpu/sh2/decode.hpp"
+
+namespace segarecomp::sh2 {
+namespace {
+// SH7604 instruction summary, indexed by encoding field (docs/references/sh2.md).
+using Name = std::string_view;
+Name classify(unsigned w) {
+  const unsigned low = w & 15, byte = w & 255;
+  static constexpr Name zero[] = {
+      "", "", "", "", "mov.b.index_store", "mov.w.index_store", "mov.l.index_store", "mul.l",
+      "", "", "", "", "mov.b.index_load",  "mov.w.index_load",  "mov.l.index_load",  "mac.l"};
+  static constexpr Name two[] = {"mov.b.store", "mov.w.store", "mov.l.store", "",
+                                 "mov.b.pre",   "mov.w.pre",   "mov.l.pre",   "div0s",
+                                 "tst",         "and",         "xor",         "or",
+                                 "cmp/str",     "xtrct",       "mulu.w",      "muls.w"};
+  static constexpr Name three[] = {"cmp/eq", "",        "cmp/hs", "cmp/ge", "div1", "dmulu.l",
+                                   "cmp/hi", "cmp/gt",  "sub",    "",       "subc", "subv",
+                                   "add",    "dmuls.l", "addc",   "addv"};
+  static constexpr Name six[] = {"mov.b.load", "mov.w.load", "mov.l.load", "mov",
+                                 "mov.b.post", "mov.w.post", "mov.l.post", "not",
+                                 "swap.b",     "swap.w",     "negc",       "neg",
+                                 "extu.b",     "extu.w",     "exts.b",     "exts.w"};
+  static constexpr Name eight[] = {"mov.b.disp_store",
+                                   "mov.w.disp_store",
+                                   "",
+                                   "",
+                                   "mov.b.disp_load",
+                                   "mov.w.disp_load",
+                                   "",
+                                   "",
+                                   "cmp/eq.imm",
+                                   "bt",
+                                   "",
+                                   "bf",
+                                   "",
+                                   "bt/s",
+                                   "",
+                                   "bf/s"};
+  static constexpr Name c[] = {"mov.b.gbr_store", "mov.w.gbr_store", "mov.l.gbr_store", "trapa",
+                               "mov.b.gbr_load",  "mov.w.gbr_load",  "mov.l.gbr_load",  "mova",
+                               "tst.imm",         "and.imm",         "xor.imm",         "or.imm",
+                               "tst.b",           "and.b",           "xor.b",           "or.b"};
+  static constexpr Name four[][16] = {
+      {"shll", "shlr", "sts.l.mach", "stc.l.sr", "rotl", "rotr", "lds.l.mach", "ldc.l.sr", "shll2",
+       "shlr2", "lds.mach", "jsr", "", "", "ldc.sr", "mac.w"},
+      {"dt", "cmp/pz", "sts.l.macl", "stc.l.gbr", "", "cmp/pl", "lds.l.macl", "ldc.l.gbr", "shll8",
+       "shlr8", "lds.macl", "tas.b", "", "", "ldc.gbr", "mac.w"},
+      {"shal", "shar", "sts.l.pr", "stc.l.vbr", "rotcl", "rotcr", "lds.l.pr", "ldc.l.vbr", "shll16",
+       "shlr16", "lds.pr", "jmp", "", "", "ldc.vbr", "mac.w"}};
+  switch (w >> 12) {
+  case 0:
+    switch (w) {
+    case 8:
+      return "clrt";
+    case 9:
+      return "nop";
+    case 11:
+      return "rts";
+    case 24:
+      return "sett";
+    case 25:
+      return "div0u";
+    case 27:
+      return "sleep";
+    case 40:
+      return "clrmac";
+    case 43:
+      return "rte";
+    }
+    switch (byte) {
+    case 2:
+      return "stc.sr";
+    case 18:
+      return "stc.gbr";
+    case 34:
+      return "stc.vbr";
+    case 3:
+      return "bsrf";
+    case 35:
+      return "braf";
+    case 41:
+      return "movt";
+    case 10:
+      return "sts.mach";
+    case 26:
+      return "sts.macl";
+    case 42:
+      return "sts.pr";
+    default:
+      return zero[low];
+    }
+  case 1:
+    return "mov.l.disp_store";
+  case 2:
+    return two[low];
+  case 3:
+    return three[low];
+  case 4:
+    return byte < 48 ? four[byte >> 4][low] : low == 15 ? "mac.w" : "";
+  case 5:
+    return "mov.l.disp_load";
+  case 6:
+    return six[low];
+  case 7:
+    return "add.imm";
+  case 8:
+    return eight[(w >> 8) & 15];
+  case 9:
+    return "mov.w.pc";
+  case 10:
+    return "bra";
+  case 11:
+    return "bsr";
+  case 12:
+    return c[(w >> 8) & 15];
+  case 13:
+    return "mov.l.pc";
+  case 14:
+    return "mov.imm";
+  default:
+    return "";
+  }
+}
+uint32_t extend(unsigned value, unsigned sign) { return (value ^ sign) - sign; }
+} // namespace
+Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
+  const unsigned w = word;
+  const Name f = classify(w);
+  Instruction i{pc, offset, word, f};
+  if (f.empty()) {
+    // Named counterexamples: SH-4 FADD, SH-2A JSR/N and RTS/N. All holes are illegal here.
+    i.encoding = ((w & 0xf00f) == 0xf000 || (w & 0xf0ff) == 0x404b || w == 0x006b)
+                     ? Encoding::other_variant
+                     : Encoding::reserved;
+    return i;
+  }
+  i.n = (w >> 8) & 15;
+  i.m = (w >> 4) & 15;
+  i.immediate = extend(w & 255, 128);
+  using E = Effect;
+  using F = Flow;
+  if (f == "nop")
+    i.effect = E::nop;
+  else if (f == "mov")
+    i.effect = E::copy;
+  else if (f == "mov.imm")
+    i.effect = E::constant;
+  else if (f.ends_with(".load") || f.ends_with(".store")) {
+    i.effect = f.ends_with(".load") ? E::load : E::store;
+    i.width = 1u << (w & 3);
+  } else if (f.ends_with(".pc")) {
+    i.effect = E::literal;
+    i.width = f == "mov.l.pc" ? 4 : 2;
+    i.immediate = (w & 255) * i.width;
+  } else if (f == "exts.b" || f == "exts.w") {
+    i.effect = E::extend;
+    i.width = f == "exts.b" ? 1 : 2;
+  } else if (f == "add")
+    i.effect = E::add;
+  else if (f == "add.imm")
+    i.effect = E::add_constant;
+  else if (f == "sub")
+    i.effect = E::subtract;
+  else if (f == "and")
+    i.effect = E::bit_and;
+  else if (f == "or")
+    i.effect = E::bit_or;
+  else if (f == "xor")
+    i.effect = E::bit_xor;
+  else if (f == "cmp/eq")
+    i.effect = E::equal;
+  else if (f == "sleep")
+    i.flow = F::sleep;
+  else if (f == "trapa")
+    i.flow = F::trap;
+  else if (f == "bt" || f == "bf" || f == "bt/s" || f == "bf/s") {
+    i.flow = F::conditional;
+    i.delayed = f.ends_with("/s");
+    i.when_t = f[1] == 't';
+    i.immediate = pc + 4 + 2 * i.immediate;
+    i.effect = E::transfer;
+  } else if (f == "bra" || f == "bsr") {
+    i.flow = f == "bra" ? F::branch : F::call;
+    i.delayed = true;
+    i.immediate = pc + 4 + 2 * extend(w & 4095, 2048);
+    i.effect = E::transfer;
+  } else if (f == "jmp" || f == "jsr" || f == "rts" || f == "rte" || f == "braf" || f == "bsrf") {
+    i.delayed = true;
+    i.flow = (f == "jmp" || f == "braf")   ? F::jump
+             : (f == "jsr" || f == "bsrf") ? F::indirect_call
+                                           : F::ret;
+    if (f == "jmp" || f == "jsr" || f == "rts")
+      i.effect = E::transfer;
+  }
+  i.slot_legal = i.flow == F::next || i.flow == F::sleep;
+  if (i.effect != E::reject) {
+    i.states = i.delayed && i.flow != F::conditional ? 2 : 1;
+    i.taken_states = i.flow == F::conditional ? (i.delayed ? 2 : 3) : i.states;
+  }
+  return i;
+}
+} // namespace segarecomp::sh2

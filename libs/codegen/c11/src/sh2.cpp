@@ -1,0 +1,174 @@
+#include "segarecomp/codegen/c11/sh2.hpp"
+#include "segarecomp/codegen/c11/translation_units.hpp"
+#include "segarecomp/cpu/sh2/decode.hpp"
+#include <locale>
+#include <map>
+#include <vector>
+
+namespace segarecomp::sh2 {
+namespace {
+using Pages = std::map<uint32_t, std::vector<Instruction>>;
+std::string reg(unsigned index) { return "s->r[" + std::to_string(index) + "]"; }
+void lower(std::ostream &o, const Instruction &i, bool guarded) {
+  using E = Effect;
+  const auto n = reg(i.n), m = reg(i.m), imm = std::to_string(i.immediate) + "u";
+  o << "case " << i.pc << "u: { /* +" << i.offset << " " << i.form << " */\n";
+  if (guarded)
+    o << "if(!s->matches || s->matches(s->ctx,s->image,s->pc," << i.word
+      << "u)!=1) return SH2_CHANGED;\n";
+  if (!i.slot_legal)
+    o << "if(s->pending) return SH2_ILLEGAL_SLOT;\n";
+  if (i.effect == E::reject) {
+    o << (i.encoding == Encoding::legal
+              ? "return s->pending ? SH2_UNSUPPORTED_SLOT : SH2_UNSUPPORTED;"
+              : "return SH2_ILLEGAL;")
+      << "}\n";
+    return;
+  }
+  const bool conditional = i.flow == Flow::conditional;
+  if (conditional)
+    o << "const int take=(s->sr&1u)==" << i.when_t << "u;\n";
+  o << "const unsigned cost=";
+  if (conditional)
+    o << "take ? " << i.taken_states << "u : ";
+  o << i.states << "u;\nif(UINT64_MAX-s->cycles<cost) return SH2_CYCLE_OVERFLOW;\n";
+  switch (i.effect) {
+  case E::nop:
+    break;
+  case E::copy:
+    o << n << "=" << m << ";";
+    break;
+  case E::constant:
+    o << n << "=" << imm << ";";
+    break;
+  case E::extend:
+    o << n << "=sh2_extend(" << m << "," << i.width << ");";
+    break;
+  case E::add:
+    o << n << "+=" << m << ";";
+    break;
+  case E::add_constant:
+    o << n << "+=" << imm << ";";
+    break;
+  case E::subtract:
+    o << n << "-=" << m << ";";
+    break;
+  case E::bit_and:
+    o << n << "&=" << m << ";";
+    break;
+  case E::bit_or:
+    o << n << "|=" << m << ";";
+    break;
+  case E::bit_xor:
+    o << n << "^=" << m << ";";
+    break;
+  case E::equal:
+    o << "s->sr=(s->sr&~1u)|(" << n << "==" << m << ");";
+    break;
+  case E::load:
+  case E::store:
+  case E::literal: {
+    const bool write = i.effect == E::store;
+    o << "sh2_stop status=sh2_access(s,";
+    if (i.effect == E::literal) {
+      o << "((s->pending?s->target+2u:s->pc+4u)";
+      if (i.width == 4)
+        o << "&~3u";
+      o << ")+" << imm;
+    } else
+      o << (write ? n : m);
+    o << "," << i.width << "," << (write ? 1 : 0) << ",&" << (write ? m : n)
+      << ");\nif(status!=SH2_OK) return status;";
+    break;
+  }
+  case E::transfer: {
+    o << (i.delayed ? "s->target=" : "s->pc=");
+    if (conditional)
+      o << "take?" << imm << ":" << (i.pc + (i.delayed ? 4u : 2u)) << "u";
+    else if (i.flow == Flow::ret)
+      o << "s->pr";
+    else if (i.flow == Flow::jump || i.flow == Flow::indirect_call)
+      o << n;
+    else
+      o << imm;
+    o << ";";
+    if (i.flow == Flow::call || i.flow == Flow::indirect_call)
+      o << "s->pr=s->pc+4u;";
+    if (i.delayed)
+      o << "s->pending=1;s->pc+=2u;";
+    break;
+  }
+  case E::reject:
+    return;
+  }
+  if (i.effect != E::transfer)
+    o << "\ns->pc=s->pending?s->target:s->pc+2u;s->pending=0;";
+  o << "\ns->cycles+=cost;return SH2_OK;}\n";
+}
+} // namespace
+Emission emit(std::ostream &out, const ExecutableImageSet &images) {
+  if (images.cpu != CpuVariant::sh2 || images.images.empty())
+    return {"invalid SH2 input"};
+  const auto validation = validate_executable_image_set(images);
+  if (!validation.ok())
+    return {std::string(image_validation_error_name(validation.error))};
+  Emission result;
+  std::map<uint32_t, Pages> modules;
+  for (const auto &image : images.images) {
+    if (image.verification == ImageVerification::structural)
+      return {"unsupported structural verification"};
+    const auto bytes = executable_image_bytes(images, image);
+    for (const auto &map : image.mappings) {
+      const auto start = map.execution_base + map.first_offset;
+      if (uint64_t{map.first_offset} + map.length > (uint64_t{1} << 32))
+        return {"image offset overflow"};
+      if ((start | map.length) & 1u)
+        return {"unaligned instruction span"};
+      for (uint32_t j = 0; j < map.length; j += 2) {
+        const auto offset = map.first_offset + j;
+        const auto word = static_cast<uint16_t>((bytes[offset] << 8) | bytes[offset + 1]);
+        const auto i = decode(word, start + j, offset);
+        modules[image.id.value][i.pc >> 8].push_back(i);
+        ++result.candidates;
+        if (i.effect != Effect::reject)
+          ++result.entries;
+      }
+    }
+  }
+  // Numeric constants must not depend on the caller's formatting flags.
+  std::ios saved(nullptr);
+  saved.copyfmt(out);
+  out.imbue(std::locale::classic());
+  out.flags(std::ios::dec);
+  out.width(0);
+  shard_begin_header(out);
+  out << "#include \"segarecomp/codegen/c11/runtime/sh2_runtime.h\"\n";
+  shard_end_header(out);
+  for (const auto &[id, pages] : modules) {
+    for (const auto &[page, rows] : pages) {
+      auto declaration =
+          "sh2_stop sh2_i" + std::to_string(id) + "_p" + std::to_string(page) + "(sh2_state *s)";
+      ShardUnitScope scope(out, "sh2", page << 8, declaration);
+      out << "static " << declaration << " {switch(s->pc){\n";
+      for (const auto &i : rows)
+        lower(out, i, images.images[id - 1].verification == ImageVerification::byte_identity);
+      out << "default:return s->pending?SH2_MISSING_SLOT:SH2_MISSING;}}\n";
+    }
+  }
+  out << "static sh2_stop step(sh2_state *s){\nif(s->pc&1u)return "
+         "SH2_ALIGNMENT;\nswitch(s->image){\n";
+  for (const auto &[id, pages] : modules) {
+    out << "case " << id << "u:switch(s->pc>>8){\n";
+    for (const auto &p : pages)
+      out << "case " << p.first << "u:return sh2_i" << id << "_p" << p.first << "(s);\n";
+    out << "}break;\n";
+  }
+  out << "}return s->pending?SH2_MISSING_SLOT:SH2_MISSING;}\n"
+         "sh2_stop sh2_run(sh2_state *s,uint64_t budget){while(budget){sh2_stop "
+         "status=step(s);if(status!=SH2_OK)return status;--budget;}return SH2_BUDGET;}\n";
+  out.copyfmt(saved);
+  if (!out)
+    result.error = "output failure";
+  return result;
+}
+} // namespace segarecomp::sh2

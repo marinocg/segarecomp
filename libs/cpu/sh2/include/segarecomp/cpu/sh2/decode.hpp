@@ -1,0 +1,40 @@
+#pragma once
+#include <cstdint>
+#include <string_view>
+
+namespace segarecomp::sh2 {
+enum class Encoding { legal, reserved, other_variant };
+enum class Flow { next, branch, conditional, call, jump, indirect_call, ret, trap, sleep };
+enum class Effect {
+  reject,
+  nop,
+  copy,
+  constant,
+  load,
+  store,
+  literal,
+  extend,
+  add,
+  add_constant,
+  subtract,
+  bit_and,
+  bit_or,
+  bit_xor,
+  equal,
+  transfer
+};
+struct Instruction {
+  uint32_t pc, offset;
+  uint16_t word;
+  std::string_view form;
+  Encoding encoding = Encoding::legal;
+  Effect effect = Effect::reject;
+  Flow flow = Flow::next;
+  unsigned n = 0, m = 0, width = 0;
+  uint32_t immediate = 0;
+  bool delayed = false, when_t = false, slot_legal = false;
+  // Nominal issue states only. Zero means unknown.
+  unsigned states = 0, taken_states = 0;
+};
+Instruction decode(uint16_t word, uint32_t pc = 0, uint32_t offset = 0);
+} // namespace segarecomp::sh2

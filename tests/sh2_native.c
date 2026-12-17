@@ -1,0 +1,110 @@
+#include "native.h"
+#include "sh2_oracle.c"
+#include <assert.h>
+
+typedef struct {
+  uint32_t address, value;
+  uint16_t visible;
+  int fault;
+} memory;
+static sh2_stop bus(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
+  memory *mem = ctx;
+  if (mem->fault)
+    return SH2_BUS_ERROR;
+  assert(width == 4 || width == 2);
+  mem->address = address;
+  if (write)
+    mem->value = *value;
+  else
+    *value = mem->value;
+  return SH2_OK;
+}
+static int matches(void *ctx, uint32_t id, uint32_t pc, uint16_t expected) {
+  memory *mem = ctx;
+  assert(id == 2 && pc == 0x06000000u);
+  return mem->visible == expected;
+}
+static void program(void) {
+  memory mem = {0};
+  sh2_state s = {0};
+  const uint32_t base = 0x06000000u;
+  s.pc = base;
+  s.image = 1;
+  s.bus = bus;
+  s.ctx = &mem;
+  s.r[3] = 0x100;
+  s.r[4] = 0x200;
+  assert(sh2_run(&s, 0) == SH2_BUDGET && s.pc == base);
+  assert(sh2_run(&s, 6) == SH2_BUDGET);
+  assert(mem.address == 0x100 && mem.value == 0xfffffffeu && s.sr == 1);
+  assert(s.pending && s.target == base + 16 && s.pc == base + 12 && s.pr == base + 14 &&
+         s.cycles == 7);
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == UINT32_MAX && !s.pending && s.pc == base + 16);
+  assert(sh2_run(&s, 4) == SH2_BUDGET && s.pending && s.target == 0x200 && s.r[2] == 2);
+  assert(sh2_run(&s, 2) == SH2_MISSING && s.pc == 0x200 && s.r[2] == 5 && !s.pending);
+  printf("%u %u %u %u %u %u\n", s.pc, s.pr, s.sr, s.r[1], s.r[2], (unsigned)s.cycles);
+
+  for (unsigned i = 0; i < 16; ++i)
+    printf("%u ", s.r[i]);
+  printf("%u %u %u %u %u %d\n", s.gbr, s.vbr, s.mach, s.macl, s.target, s.pending);
+  s.image = 2;
+  s.pc = base;
+  assert(sh2_run(&s, 1) == SH2_CHANGED);
+  s.matches = matches;
+  mem.visible = 0xe108;
+  assert(sh2_run(&s, 1) == SH2_CHANGED && s.r[1] == UINT32_MAX && s.pc == base);
+  mem.visible = 0xe107;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == 7);
+  s.pc++;
+  assert(sh2_run(&s, 1) == SH2_ALIGNMENT);
+  s.pc--;
+  s.image = 5;
+  assert(sh2_run(&s, 1) == SH2_MISSING);
+}
+static void slots(void) {
+  memory mem = {0};
+  sh2_state s = {0};
+  s.image = 4;
+  s.pc = 0x1000;
+  s.ctx = &mem;
+  s.bus = bus;
+  mem.value = 0x8001;
+  assert(sh2_run(&s, 2) == SH2_BUDGET && s.pc == 0x1006 && mem.address == 0x100a &&
+         s.r[1] == 0xffff8001u);
+  for (unsigned t = 0; t < 2; t++) {
+    s.sr = t;
+    s.pc = 0x1008;
+    assert(sh2_run(&s, 2) == SH2_BUDGET && s.pc == (t ? 0x1014u : 0x100cu));
+    assert(mem.address == (t ? 0x1014u : 0x100cu));
+  }
+  s.pc = 0x1010;
+  assert(sh2_run(&s, 2) == SH2_ILLEGAL_SLOT && s.pc == 0x1012 && s.pending);
+  s.pending = 0;
+  s.pc = 0x1014;
+  assert(sh2_run(&s, 2) == SH2_UNSUPPORTED_SLOT && s.pc == 0x1016);
+  s.pending = 0;
+  assert(sh2_run(&s, 1) == SH2_UNSUPPORTED);
+  s.pc = 0x1018;
+  mem.fault = 1;
+  assert(sh2_run(&s, 2) == SH2_BUS_ERROR && s.pc == 0x101a && s.pending);
+  const uint64_t before = s.cycles;
+  mem.fault = 0;
+  s.r[3] = 1;
+  assert(sh2_run(&s, 1) == SH2_ALIGNMENT && s.cycles == before && s.pending);
+  s.r[3] = 4;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && !s.pending && s.pc == 0x101c);
+  assert(sh2_run(&s, 1) == SH2_ILLEGAL);
+  s.pc = 0x101e;
+  assert(sh2_run(&s, 2) == SH2_MISSING_SLOT && s.pending);
+  s.pending = 0;
+  s.pc = 0x1000;
+  s.cycles = UINT64_MAX;
+  assert(sh2_run(&s, 1) == SH2_CYCLE_OVERFLOW && !s.pending);
+}
+int main(int argc, char **argv) {
+  assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
+  program();
+  slots();
+  oracle();
+  return 0;
+}

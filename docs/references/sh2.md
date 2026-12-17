@@ -1,0 +1,85 @@
+# SH-2 and Saturn evidence ledger
+
+Consulted 2026-12-17. These references support the [CPU contract](../architecture/sh2.md)
+and [Saturn outline](../architecture/saturn.md). Only project-authored fixtures belong
+in the tree. A source comparison is weaker evidence than executing an independent test.
+
+## Primary references
+
+* **H** · Hitachi, [SH7604 Hardware Manual](https://antime.kapsi.fi/sega/files/sh7604.pdf),
+  ADE-602-085C, rev 4.0, September 19, 2001. §2.1, figures 2.1–2.3 define the register file.
+  Tables 2.12–2.17 give instruction fields, effects and minimum states with qualifications.
+  Table 2.18 (printed pp. 42–44) is the SH7604 operation code map. Cross-check the
+  second conditional branch row against table 2.16 and **S** for the high bytes
+  `8D` and `8F`. For the delay property use table 4.1 and **S**. The descriptions
+  of BT and BT/S in table 2.16 appear swapped. §2.5 distinguishes power and execution states. Table 4.1 notes 1–2
+  distinguish delayed transfers from all PC writers, §§4.5.2–4.5.4 distinguish trap,
+  illegal slot and ordinary illegal entry. §5 covers interrupt control. §1 lists
+  the chip modules, §7 covers external bus access.
+* **S** · Renesas, [SH-1/SH-2/SH-DSP Software Manual](https://www.renesas.com/en/document/mas/sh-1sh-2sh-dsp-software-manual),
+  REJ09B0171, rev 5.00, June 30, 2004. Use only the SH-2 column of §§5–6.
+  §§6.1.6–6.1.13 cover conditional branches and relative transfers, including which
+  processors have delayed conditional forms. §6.1 JMP and JSR (printed pp. 173–176)
+  describe register capture and link ordering. ADD, SUB, AND, OR, XOR, CMP/EQ,
+  EXTS, MOV, NOP and RTS entries specify the initial data path and return semantics.
+* **P** · Hitachi, [SH-1/SH-2/SH-DSP Programming Manual](https://retrocdn.net/images/3/35/Hitachi_SuperH_Programming_Manual.pdf),
+  ADE-602-063C, rev 4.0, May 13, 1999. MOV immediate description, p. 189,
+  specifies unsigned scaled literal displacement, long alignment and the special
+  delayed-branch base discussed below.
+* **A** · Renesas, [SH-2A, SH2A-FPU Software Manual](https://www.renesas.com/en/document/mas/sh-2a-sh2a-fpu-software-manual),
+  rev 3.00, July 8, 2005, §§6.3.16, 6.3.21, 6.3.31. Negative examples include
+  JSR/N @Rm (`4m4B`), MOVI20 (32 bits) and RTS/N (`006B`, detailed instruction
+  entry). The summary table disagrees on RTS/N. Neither candidate is valid in **H**.
+* **F** · Renesas, [SH-4 Software Manual](https://www.renesas.com/en/document/mas/sh-4-software-manual#page=181),
+  rev 6.00, September 13, 2006, floating-point instruction table, FADD FRm,FRn
+  (`Fnm0`). This encoding is outside the SH7604 map.
+* **O** · Sega, [Saturn Overview Manual](https://antime.kapsi.fi/sega/files/ST-103-R1-040194.pdf),
+  ST-103-R1-040194, §§2.1–2.3. Hardware partition, main CPUs, memory, sound CPU,
+  video and control devices. This preliminary overview does not settle bus timing.
+* **M** · Sega, [SMPC User's Manual](https://antime.kapsi.fi/sega/files/ST-169-R1-072694.pdf),
+  ST-169-R1-072694, tables 1.1–1.2, p. 3. Reset holds, clock selection,
+  NTSC 352 mode and controller responsibilities.
+* **D** · Sega, [Sega Saturn Dual CPU User's Guide](https://antime.kapsi.fi/sega/files/ST-202-R1-120994.pdf),
+  ST-202-R1-120994, §§1, 3–7. External contention, independent stacks, clock-change
+  reset, slave release, FRT signalling, cache-through access and invalidation.
+* **X** · Sega, [32X Hardware Manual](https://consolemods.org/wiki/images/e/e9/32X_Hardware_Manual_1994_Sega_text.pdf#page=62),
+  1994 edition, shared bus and boot descriptions (PDF pp. 62, 79–80). The two
+  SH-2s have platform-specific bus and startup requirements.
+
+## Independent checks and disagreements
+
+* **Executed reference** · [Yabause](https://github.com/Yabause/yabause/blob/7e38821dbac265490f115e163c523a939acda759/yabause/src/sh2int.c)
+  `7e38821dbac265490f115e163c523a939acda759`, GPL-2.0-or-later. The test-only
+  [generator](../../tests/sh2_oracle.py) can drive the interpreter's SH-2 decode,
+  register state and memory callbacks in isolation. Keep this executable separate.
+  In SH2bra, SH2delay, SH2movwi and SH2movli a taken slot literal uses target + 4
+  before alignment. Exclude that shape from the Yabause comparison. Independent
+  replay checks nominal CPU cycle deltas. Hardware timing, waits and exceptions
+  remain unverified.
+* **Source check** · [MAME](https://github.com/mamedev/mame/tree/a2b4e547abd9ac3ddc58fa78adcde8d08960f759/src/devices/cpu/sh)
+  `a2b4e547abd9ac3ddc58fa78adcde8d08960f759`, BSD-3-Clause headers on the inspected
+  files. In `sh2.cpp` lines 288–319 the interpreter updates PC to the pending
+  destination before executing the slot. In `sh.cpp` lines 1129–1141 MOVWI and MOVLI
+  add two before any long alignment. The zero delay sentinel limits that observation
+  to nonzero targets. The framework exposes state and exception entry but requires
+  a device and address-space setup. No DRC result was used.
+* **Source check** · [Beetle Saturn, Mednafen-derived SH7095](https://github.com/libretro/beetle-saturn-libretro/tree/0094b49fc0c01acb6d6636506559ed6c7378ae1f/mednafen/ss)
+  `0094b49fc0c01acb6d6636506559ed6c7378ae1f`, GPL (see COPYING).
+  `sh7095.inc` lines 4794–4886 set up the destination and slot pipeline.
+  `sh7095_ops.inc` line 2183 advances PC by two, lines 123–138 use that
+  base for the literal. Its pipeline, cache and pending exceptions make it a useful
+  second reference, with considerably more board state needed for isolated replay.
+
+Use **P** and the two agreeing source checks for the taken slot base. The untaken
+case follows sequential execution in **S**, BF/S and BT/S operation descriptions.
+Hardware confirmation is open. A distinguishing probe should place different word
+values at target + 2 and target + 4, test long literals with a four-byte-aligned
+target, and repeat with both T values. Record the observed architectural results
+and board revision before promoting this to a hardware-backed claim. No source
+inspection settles interrupt or exception priority on an untaken delayed branch.
+
+**Encoding discrepancy.** In Yabause's `decode` group zero, the fixed instructions
+CLRT, NOP, RTS, SETT, DIV0U, SLEEP, CLRMAC and RTE are also accepted with a
+nonzero bits 11–8 field (120 extra words). **H** table 2.18 fixes that field to
+zero. Treat the aliases as reserved. Whether any physical stepping executes an
+undocumented alias remains outside the supported ISA.

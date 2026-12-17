@@ -1,0 +1,95 @@
+#include "segarecomp/codegen/c11/sh2.hpp"
+#include "segarecomp/codegen/c11/translation_units.hpp"
+#include "segarecomp/cpu/sh2/decode.hpp"
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+using namespace segarecomp;
+using namespace segarecomp::sh2;
+namespace {
+void require(bool ok) {
+  if (!ok)
+    throw std::runtime_error("SH2 fixture invariant");
+}
+void add(ExecutableImageSet &set, uint32_t base, const std::vector<uint16_t> &words,
+         bool guard = false) {
+  ExecutableImage image;
+  image.id.value = static_cast<uint32_t>(set.images.size() + 1);
+  image.provenance.producer = "fixture";
+  image.verification = guard ? ImageVerification::byte_identity : ImageVerification::none;
+  for (auto word : words) {
+    image.bytes.push_back(static_cast<uint8_t>(word >> 8));
+    image.bytes.push_back(static_cast<uint8_t>(word));
+  }
+  image.mappings.push_back({base, 0, static_cast<uint32_t>(image.bytes.size())});
+  set.images.push_back(std::move(image));
+}
+void catalog() {
+  const auto b = decode(0x8d80, 0x1000, 4);
+  require(b.flow == Flow::conditional && b.delayed && b.when_t && b.immediate == 0xf04 &&
+          b.offset == 4);
+  require(decode(0xaffd, 0).immediate == 0xfffffffe && decode(0x4f0b).flow == Flow::indirect_call);
+  auto load = decode(0x6ab2);
+  require(load.width == 4 && load.n == 10 && load.m == 11 && load.effect == Effect::load);
+  for (unsigned w = 0; w < 65536; ++w) {
+    const auto i = decode(static_cast<uint16_t>(w));
+    std::cout << (i.encoding == Encoding::legal      ? i.form
+                  : i.encoding == Encoding::reserved ? "reserved"
+                                                     : "variant")
+              << " " << i.slot_legal << " " << (i.effect != Effect::reject) << "\n";
+  }
+}
+void fixture(ExecutableImageSet &set, const char *path) {
+  // Load, store and compare. Call +16 and return through the slot to an indirect jump.
+  add(set, 0x06000000,
+      {0xe1fe, 0x2312, 0x6232, 0x3120, 0x8b00, 0xb001, 0x7101, 0x442b, 0x7203, 0x000b, 0x7201});
+  // At +14 the JMP slot at +16 also serves as the subroutine's first instruction.
+  add(set, 0x06000000, {0xe107, 0x0009}, true);
+  std::ifstream in(path);
+  std::vector<uint16_t> words;
+  uint16_t w = 0;
+  while (in >> std::hex >> w)
+    words.push_back(w);
+  require(in.eof() && words.size() == 62);
+  add(set, 0x06010000, words);
+  add(set, 0x1000,
+      {0xa001, 0x9101, 0x0009, 0x0009, 0x8d04, 0xd100, 0x0009, 0x0009, 0xa000, 0x000b, 0xa000,
+       0x0008, 0xa000, 0x6132, 0x0000, 0xa000});
+  auto invalid = set;
+  invalid.platform_selector = false;
+  require(!emit(std::cout, invalid).error.empty());
+  invalid = set;
+  invalid.images[0].mappings[0].length--;
+  require(!emit(std::cout, invalid).error.empty());
+  invalid = set;
+  invalid.images[1].verification = ImageVerification::structural;
+  require(!emit(std::cout, invalid).error.empty());
+}
+} // namespace
+int main(int argc, char **argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--catalog") {
+    catalog();
+    return 0;
+  }
+  require(argc == 3 || argc == 4);
+  ExecutableImageSet set;
+  set.cpu = CpuVariant::sh2;
+  set.platform_selector = true;
+  if (argc == 3)
+    fixture(set, argv[2]);
+  else {
+    // Unknown register jump and its mandatory slot. First eighth is certified code.
+    const unsigned size = static_cast<unsigned>(std::stoul(argv[3]));
+    require(size >= 64 && size <= 65536 && size % 16 == 0);
+    std::vector<uint16_t> words(size / 2, 0x0009);
+    words[0] = 0x432b;
+    add(set, 0x06000000, words);
+    const std::string_view mode = argv[2];
+    require(mode == "reach" || mode == "broad" || mode == "hybrid");
+    set.images[0].mappings[0].length = mode == "reach" ? 4 : mode == "hybrid" ? size / 8 : size;
+  }
+  TranslationUnitSharder units(argv[1], "native", {{"sh2", 4, 8}});
+  auto result = emit(units.stream(), set);
+  require(result.error.empty() && units.finish().empty());
+  std::cout << result.candidates << " " << result.entries << "\n";
+}
