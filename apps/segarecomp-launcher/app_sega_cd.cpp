@@ -31,13 +31,14 @@ bool inputs_unusable(scd::Refusal refusal) {
   switch (refusal) {
     case scd::Refusal::inputs_missing: case scd::Refusal::bios_missing: case scd::Refusal::bios_unreadable: case scd::Refusal::bios_too_large: case scd::Refusal::bios_changed:
     case scd::Refusal::cue_missing: case scd::Refusal::cue_changed: return true;
+    case scd::Refusal::firmware_region_unrecognized: case scd::Refusal::firmware_region_unsupported: return true;   // a build would be refused for the same reason
     default: return false;
   }
 }
 
 // SEG-148-T016: the refusals about the installed package of the selected mod.
 bool mod_unusable(scd::Refusal refusal) {
-  return refusal == scd::Refusal::mod_package_missing || refusal == scd::Refusal::mod_package_changed || refusal == scd::Refusal::mod_not_approved;
+  return refusal == scd::Refusal::native_mod_unsupported || refusal == scd::Refusal::mod_package_missing || refusal == scd::Refusal::mod_package_changed || refusal == scd::Refusal::mod_not_approved;
 }
 
 // Test hook (like SEGARECOMP_SCD_BUILD_ARGS): hold a check's worker for N ms, polling the cancel flag, so a cancel can be exercised deterministically on a tiny synthetic disc.
@@ -53,14 +54,17 @@ void hold_for_test(const std::atomic<bool> &cancel) {
 
 std::string App::scd_label(const StatusInfo &info) { return scd::state_label(info.scd.state); }
 
-std::string App::scd_hint(const StatusInfo &info) const {
+std::string App::scd_hint(const LibraryEntry &entry, const StatusInfo &info) const {
+  const bool native = entry.sega_cd.native();
   switch (info.scd.state) {
     case scd::State::ready:
+      if (!info.scd.outdated_firmware.empty()) return scd::outdated_firmware_message(info.scd.outdated_firmware);
+      if (native) return "Verified: the disc files and the program match each other (the program uses the Segarecomp firmware and needs no BIOS).";
       return info.variant.empty() ? "Verified: the BIOS, the disc files and the program match each other (the program is bound to exactly these two files)."
                                   : "Verified: the modded program, the BIOS and the disc it runs from match each other. It is this mod's own program; the original game has another one.";
     case scd::State::no_program:
       if (!info.variant.empty() && layout_.scd_build_problem.empty()) return "The selected mod has not been prepared yet. Prepare builds its own version on this computer; the original game is never played in its place.";
-      return layout_.scd_build_problem.empty() ? std::string("No program yet. Choose Build: Segarecomp compiles one from your BIOS and disc on this computer. You can also import a verified prebuilt program.")
+      return layout_.scd_build_problem.empty() ? std::string("No program yet. Choose Build: Segarecomp compiles one from your " + std::string(native ? "disc" : "BIOS and disc") + " on this computer. You can also import a verified prebuilt program.")
                                                : scd::message(scd::Refusal::unsupported_build);
     default: return scd::message(info.scd.refusal, info.scd.detail);
   }
@@ -140,7 +144,7 @@ bool App::scd_can_build(const LibraryEntry &entry, const StatusInfo &info) const
   // running/queued build and a running or starting game refuse it.
   if (is_building(entry.id()) || is_queued(entry.id()) || game_ || scd_launch_job_.valid()) return false;
   if (inputs_unusable(info.scd.refusal)) return false;   // the inputs must be in place; a program problem (missing, mismatched, stale) is what a build fixes
-  return !entry.sega_cd.bios_path.empty() && !entry.sega_cd.cue_path.empty();
+  return (entry.sega_cd.native() || !entry.sega_cd.bios_path.empty()) && !entry.sega_cd.cue_path.empty();
 }
 
 void App::scd_start_build(const std::string &id) {
@@ -167,7 +171,8 @@ void App::scd_start_build(const std::string &id) {
   if (inputs_unusable(quick.refusal)) {
     busy_.end_build(scd_build_key_);
     scd_build_key_.clear();
-    show_message("The BIOS or the disc is not available", {scd::message(quick.refusal, quick.detail), "Locate the file first; the build reads both."});
+    if (entry->sega_cd.native()) show_message("The disc is not available", {scd::message(quick.refusal, quick.detail), "Locate the file first; the build reads it."});
+    else show_message("The BIOS or the disc is not available", {scd::message(quick.refusal, quick.detail), "Locate the file first; the build reads both."});
     trace(std::string("build=refused reason=") + scd::code(quick.refusal) + " platform=sega-cd");
     return;
   }
@@ -175,6 +180,7 @@ void App::scd_start_build(const std::string &id) {
   fs::create_directories(scd_dir(*entry), ec);
   ScdBuildRequest request;
   request.bios = from_u8(entry->sega_cd.bios_path);
+  request.native_firmware = entry->sega_cd.native();
   request.cue = from_u8(entry->sega_cd.cue_path);
   request.out_dir = scd_variant_dir(library_dir_, *entry, variant) / "build";
   if (const InstalledPatch *mod = entry->find_patch(variant); mod != nullptr) {
@@ -317,6 +323,7 @@ void App::scd_poll() {
     scd_launch_id_.clear();
     LibraryEntry *entry = catalog_.find_id(id);
     if (entry == nullptr) return;
+    if (scd::EntryRecord record = entry->scd_record(variant); scd::adopt_firmware_statement(record, plan)) { entry->store_scd_record(variant, record); save_catalog(); }   // so the cheap status check knows it, too
     if (plan.status.state != scd::State::ready) {
       failures_[id] = scd::message(plan.status.refusal, plan.status.detail);
       diagnostics_[id] = std::string("Refused before launch: ") + scd::code(plan.status.refusal) + "\n" + failures_[id];
@@ -468,13 +475,118 @@ void App::scd_finish_run() {
   request_scan();   // the run may have stored a save: the storage measurements follow
 }
 
+// ---------------------------------------------------------------- saves of another version of the same disc
+
+const std::vector<App::ScdSaveOffer> &App::scd_save_offers(const LibraryEntry &entry) {
+  const Uint64 now = SDL_GetTicks();
+  if (scd_offers_id_ == entry.id() && now < scd_offers_at_ + 1000U) return scd_offers_;
+  scd_offers_id_ = entry.id();
+  scd_offers_at_ = now;
+  scd_offers_.clear();
+  if (!entry.selected_variant.empty()) return scd_offers_;
+  for (const LibraryEntry *other : scd_siblings(catalog_.entries(), entry)) {
+    const fs::path from = scd_variant_dir(library_dir_, *other, {}), to = scd_variant_dir(library_dir_, entry, {});
+    ScdSaveOffer offer{other->id(), scd_firmware_name(*other), scd::plan_save_import(from / "backup-ram.bin", to / "backup-ram.bin"), scd::check_ram_cartridge_import(from, to)};
+    if (offer.has_cartridge() || offer.plan.possible() || offer.plan.step == scd::SaveImport::destination_unreadable || offer.plan.step == scd::SaveImport::source_inconsistent) scd_offers_.push_back(std::move(offer));
+  }
+  return scd_offers_;
+}
+
+// Running, about to run, building or being checked: its save file may be written at any moment.
+bool App::scd_saves_in_use(const std::string &id) const {
+  return (game_ && game_id_ == id) || (scd_launch_job_.valid() && scd_launch_id_ == id) || is_building(id) || (scd_import_job_.valid() && scd_import_target_ == id);
+}
+
+void App::scd_ask_import_saves(const std::string &id, const ScdSaveOffer &offer) {
+  const LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr || modal_.kind != Modal::Kind::none) return;
+  if (!offer.plan.possible() && !offer.has_cartridge()) { show_message("The saves cannot be copied", {scd::save_import_message(offer.plan.step)}); trace(std::string("scd=saves_refused reason=") + scd::save_import_code(offer.plan.step)); return; }
+  if (scd_saves_in_use(id) || scd_saves_in_use(offer.source_id)) { toast("Wait until neither version of this game is running, building or being checked.", true); trace("scd=saves_refused reason=in_use"); return; }
+  modal_ = Modal{};
+  modal_.kind = Modal::Kind::import_saves;
+  const bool replaces = offer.plan.step == scd::SaveImport::needs_replace || offer.cartridge == scd::CartridgeImport::needs_replace;
+  modal_.title = replaces ? "Replace this game's saves?" : "Copy saves?";
+  modal_.ids = {id};
+  modal_.target = offer.source_id;
+  modal_.saves = offer.plan;
+  modal_.cartridge = offer.cartridge;
+  modal_.lines.clear();
+  if (offer.plan.possible()) modal_.lines.push_back("Copied from the " + offer.source_name + " version: " + scd::describe_medium(offer.plan.from) + ".");
+  else if (offer.plan.step != scd::SaveImport::source_missing && offer.plan.step != scd::SaveImport::source_empty && offer.plan.step != scd::SaveImport::nothing_to_do)
+    modal_.lines.push_back("The console's own saves are not copied. " + scd::save_import_message(offer.plan.step));
+  if (offer.has_cartridge()) modal_.lines.push_back("The backup RAM cartridge of the " + offer.source_name + " version is copied, and turned on for this game if it is on there.");
+  if (offer.cartridge == scd::CartridgeImport::needs_replace)
+    modal_.lines.push_back("This game already has a cartridge with data on it. It is replaced as a whole, and kept first as a ram-cartridge.kept file in this game's folder.");
+  if (offer.plan.step == scd::SaveImport::needs_replace)
+    modal_.lines.push_back("This game already has save data (" + scd::describe_medium(offer.plan.to) + "). It is replaced as a whole, and kept first as " + u8s(offer.plan.keep_as.filename()) + " in " + u8s(offer.plan.keep_as.parent_path()) + ".");
+  modal_.lines.push_back("Only the in-game saves are copied. Save states, rewind data and recordings belong to the firmware they were made with and do not move.");
+  trace(std::string("scd=saves_asked step=") + scd::save_import_code(offer.plan.step) + " files=" + std::to_string(offer.plan.from.files.size()));
+}
+
+void App::scd_import_saves_confirmed(const Modal &m) {
+  const std::string id = m.ids.empty() ? std::string() : m.ids.front();
+  if (catalog_.find_id(id) == nullptr || catalog_.find_id(m.target) == nullptr) return;
+  if (scd_saves_in_use(id) || scd_saves_in_use(m.target)) { toast("Wait until neither version of this game is running, building or being checked.", true); trace("scd=saves_refused reason=in_use"); return; }
+  if (other_launcher_running()) { show_message("The saves were not copied", {"Another Segarecomp is open and may be running or building one of the two versions. Close it, then try again."}); trace("scd=saves_refused reason=other_instance_running"); return; }
+  if (maintenance_active() || restart_needed_for_move()) { toast("Finish the cleanup or the move of your data first.", true); trace("scd=saves_refused reason=maintenance"); return; }
+  std::string copied, kept;
+  if (m.saves.possible()) {
+    const scd::SaveImportResult result = scd::import_saves(m.saves, true);   // the sheet said what is replaced and where it is kept
+    scd_offers_id_.clear();
+    request_scan();
+    if (result.outcome != scd::SaveImport::imported) {   // the cartridge is left as it is, too
+      show_message("The saves were not copied", {scd::save_import_message(result.outcome)});
+      trace(std::string("scd=saves_refused reason=") + scd::save_import_code(result.outcome) + (result.kept.empty() ? "" : " kept=" + u8s(result.kept.filename())));
+      return;
+    }
+    copied = scd::describe_medium(m.saves.from);
+    if (!result.kept.empty()) kept = u8s(result.kept.filename());
+    trace("scd=saves_imported" + (kept.empty() ? std::string() : " kept=" + kept));
+  }
+  if (m.cartridge == scd::CartridgeImport::ready || m.cartridge == scd::CartridgeImport::needs_replace) {
+    const LibraryEntry *from = catalog_.find_id(m.target);
+    const bool on = from->sega_cd.ram_cartridge;
+    // replace only when the sheet said so: a cartridge that appeared since is not touched
+    const scd::CartridgeImportResult result = scd::import_ram_cartridge(scd_variant_dir(library_dir_, *from, {}), scd_variant_dir(library_dir_, *catalog_.find_id(id), {}), m.cartridge == scd::CartridgeImport::needs_replace);
+    scd_offers_id_.clear();
+    request_scan();
+    trace(std::string("scd=cartridge_import reason=") + scd::cartridge_import_code(result.outcome) + (result.kept.empty() ? "" : " kept=" + u8s(result.kept.filename())));
+    if (result.outcome != scd::CartridgeImport::imported && result.outcome != scd::CartridgeImport::nothing_to_do) {
+      show_message("The backup RAM cartridge was not copied", {"The cartridge of this game was left as it is." + (copied.empty() ? std::string() : " The console's own saves were copied.")});
+      return;
+    }
+    if (on) scd_set_ram_cartridge(id, true);
+    copied += (copied.empty() ? "" : " and ") + std::string("the backup RAM cartridge");
+    if (!result.kept.empty()) kept += (kept.empty() ? "" : " and ") + u8s(result.kept.filename());
+  }
+  if (!copied.empty()) toast("Saves copied: " + copied + "." + (kept.empty() ? std::string() : " The previous saves are kept as " + kept + "."));
+}
+
+// After a game was added: its other version's saves are offered once, while it has none of its own. A build of the new game waits for the answer (update_jobs).
+void App::scd_pump_save_offers() {
+  while (!scd_save_ask_.empty()) {
+    if (modal_.kind != Modal::Kind::none || picker_.open || game_ || maintenance_active()) return;
+    const std::string id = scd_save_ask_.front();
+    if (scd_saves_in_use(id)) return;
+    scd_save_ask_.erase(scd_save_ask_.begin());
+    const LibraryEntry *entry = catalog_.find_id(id);
+    if (entry == nullptr) continue;
+    scd_offers_id_.clear();
+    const std::vector<ScdSaveOffer> offers = scd_save_offers(*entry);
+    const auto offer = std::find_if(offers.begin(), offers.end(), [this](const ScdSaveOffer &o) { // only what replaces nothing is offered unasked
+      return (o.plan.step == scd::SaveImport::ready || o.cartridge == scd::CartridgeImport::ready) && o.plan.step != scd::SaveImport::needs_replace && o.cartridge != scd::CartridgeImport::needs_replace && !scd_saves_in_use(o.source_id);
+    });
+    if (offer != offers.end()) scd_ask_import_saves(id, *offer);
+  }
+}
+
 // ---------------------------------------------------------------- mods (SEG-148-T016, ADR 0359)
 
 void App::scd_start_mod_job(const LibraryEntry &entry, const std::string &package, bool install, bool trust_native) {
   if (scd_mod_job_.valid()) { toast("A mod check is already running.", true); return; }
   if (data_move_running() || restart_needed_for_move()) { toast("Finish moving your data (and restart) before installing a mod.", true); return; }
   scd_mod_target_ = entry.id();
-  if (!install) patch_notices_[entry.id()] = "Checking the mod against your disc and BIOS...";
+  if (!install) patch_notices_[entry.id()] = entry.sega_cd.native() ? "Checking the mod against your disc..." : "Checking the mod against your disc and BIOS...";
   patch_refused_.erase(entry.id());
   scd_mod_job_ = std::async(std::launch::async, [snapshot = entry, package, install, trust_native, expected = patch_expected_identity_, library = library_dir_, now = now_seconds()]() mutable {
     ScdModResult r;
@@ -660,24 +772,36 @@ static void scd_refresh_review(ReviewItem &item, const std::function<const Libra
   }
   item.message = "Sega CD disc: " + r.disc.detail;
   if (r.chosen) {
-    const std::string identity = scd::entry_identity(r.bios_sha256, r.disc.cue_sha256);
+    const std::string identity = r.native ? scd::native_entry_identity(r.disc.cue_sha256) : scd::entry_identity(r.bios_sha256, r.disc.cue_sha256);
     if (const LibraryEntry *existing = find_identity(identity); existing != nullptr) {
       item.verdict = ReviewItem::Verdict::duplicate;
       item.entry_id = existing->id();
       item.title = existing->title();
-      item.message = "Already in your library (same BIOS and disc). Nothing is added or replaced; its saves and recordings stay as they are.";
+      item.message = std::string(r.native ? "Already in your library (same disc, with the Segarecomp firmware)." : "Already in your library (same BIOS and disc).") + " Nothing is added or replaced; its saves and recordings stay as they are.";
       item.next_action = "Open the game.";
       item.selected = false;
       return;
     }
     item.verdict = ReviewItem::Verdict::valid;
     item.selected = true;
-    item.next_action = "Ready to add with the BIOS below. Add & prepare compiles a playable version from your BIOS and disc on this computer (experimental); Add only keeps it in your library.";
+    if (r.native) item.next_action = "Ready to add without a BIOS. Add & prepare compiles a playable version from your disc on this computer (experimental); Add only keeps it in your library.";
+    else item.next_action = "Ready to add with the BIOS below. Add & prepare compiles a playable version from your BIOS and disc on this computer (experimental); Add only keeps it in your library.";
     return;
   }
   item.verdict = ReviewItem::Verdict::needs_choice;
   item.selected = false;
-  item.next_action = "A Sega CD game needs your own BIOS image. Choose it below; nothing is added until you do.";
+  item.next_action = r.disc.native_offered() ? "Choose your own BIOS image or the Segarecomp firmware below; nothing is added until you do."
+                                             : r.disc.native_detail + " Choose your own BIOS image below; nothing is added until you do.";
+}
+
+// SEG-154-T010 (ADR 0366): the native firmware is this item's choice; no BIOS file takes part.
+static void use_native_firmware(ScdReview &r) {
+  r.chosen = r.native = true;
+  r.bios_path.clear();
+  r.bios_sha256.clear();
+  r.bios_region.clear();
+  r.note_error = false;
+  r.note = "Using the Segarecomp firmware: no BIOS file is needed. It is experimental: US discs only, and mods do not work with it yet. Choose your own BIOS image below if you have one and the game does not run.";
 }
 
 void App::poll_scd_inspect() {
@@ -720,6 +844,10 @@ void App::poll_scd_inspect() {
         item.scd.note_error = true;
       } else {
         item.scd.note = "No BIOS is remembered yet. Choose your own Sega CD BIOS image (Segarecomp does not include or download one).";
+        if (item.scd.disc.native_offered()) {   // SEG-154-T010: without a BIOS the disc can still be added right away; the choice stays visible and changeable
+          use_native_firmware(item.scd);
+          scd_refresh_review(item, find_identity);
+        }
       }
     } else {
       scd_refresh_review(item, find_identity);
@@ -747,6 +875,7 @@ void App::scd_review_choose_bios(std::size_t index, const fs::path &file, const 
     return;
   }
   r.chosen = true;
+  r.native = false;
   r.bios_path = u8s(file);
   r.bios_sha256 = check.sha256;
   r.bios_region = check.region;
@@ -765,16 +894,31 @@ void App::scd_review_use_profile(std::size_t index, std::size_t option) {
   scd_review_choose_bios(index, from_u8(profile.path), profile.sha256);
 }
 
+void App::scd_review_use_native(std::size_t index) {
+  if (index >= review_.size() || !review_[index].sega_cd || review_[index].scd.disc.verdict != scd::DiscInspection::Verdict::ready) return;
+  ReviewItem &item = review_[index];
+  if (const scd::DiscInspection &disc = item.scd.disc; !disc.native_offered()) {
+    item.scd.note = scd::message(disc.native_refusal, disc.native_detail);
+    item.scd.note_error = true;
+    trace(std::string("scd=native_refused reason=") + scd::code(disc.native_refusal));
+    return;
+  }
+  use_native_firmware(item.scd);
+  scd_refresh_review(item, [this](const std::string &identity) { return catalog_.find("sega-cd", identity); });
+  trace("scd=native_chosen");
+}
+
 void App::scd_remember_bios(const scd::BiosProfile &profile) {
   scd::remember_bios_profile(bios_profiles_, profile);
   if (!scd::save_bios_profiles(bios_profiles_, bios_profiles_file_)) toast("The BIOS could not be remembered (settings folder not writable).", true);
 }
 
-// Add / Add & prepare of one Sega CD review item. Everything is measured again NOW (the files may have changed since the review): the BIOS, the CUE and the track files.
+// Add / Add & prepare of one Sega CD review item. Everything is measured again NOW (the files may have changed since the review): the BIOS (none for the native firmware), the CUE and the track files.
 bool App::scd_commit_review_item(ReviewItem &item, std::vector<std::string> &added_ids, std::vector<std::string> &prepare_ids) {
   ScdReview &r = item.scd;
-  const scd::BiosCheck bios = scd::check_bios_file(from_u8(r.bios_path), r.bios_sha256);
-  if (bios.state != scd::BiosCheckState::ok) {
+  scd::BiosCheck bios;
+  if (!r.native) bios = scd::check_bios_file(from_u8(r.bios_path), r.bios_sha256);
+  if (!r.native && bios.state != scd::BiosCheckState::ok) {
     r.chosen = false;
     r.note = std::string(bios.state == scd::BiosCheckState::changed ? "The BIOS changed after you chose it. " : "") + scd::bios_check_message(bios.state) + " Choose the BIOS again.";
     r.note_error = true;
@@ -793,11 +937,22 @@ bool App::scd_commit_review_item(ReviewItem &item, std::vector<std::string> &add
     trace(std::string("scd=add_refused refusal=") + disc.reason);
     return false;
   }
+  if (r.native && !disc.native_offered()) {   // the track files changed under the same CUE sheet
+    r.disc = disc;
+    r.chosen = r.native = false;
+    r.note = scd::message(disc.native_refusal, disc.native_detail);
+    r.note_error = true;
+    item.verdict = ReviewItem::Verdict::needs_choice;
+    item.selected = false;
+    trace(std::string("scd=add_refused refusal=") + scd::code(disc.native_refusal));
+    return false;
+  }
   scd::ImportRequest request;
   request.bios = from_u8(r.bios_path);
+  request.native_firmware = r.native;
   request.cue = from_u8(item.path);
   const scd::ImportResult imported = scd::import_entry(request);   // measures the BIOS and the CUE once more and builds the record (no program: that is Game > Advanced)
-  if (imported.record.bios_sha256.empty() || imported.record.cue_sha256.empty()) {
+  if (imported.record.cue_sha256.empty()) {   // measured last: without it the BIOS or the CUE was refused
     r.note = scd::message(imported.refusal, imported.detail);
     r.note_error = true;
     item.verdict = ReviewItem::Verdict::needs_choice;
@@ -809,16 +964,18 @@ bool App::scd_commit_review_item(ReviewItem &item, std::vector<std::string> &add
   added_record.disc_identity = disc.disc_identity;   // measured just above: the key a mod package or a catalog entry is matched by
   const auto added = catalog_.import_sega_cd(added_record, imported.title, unix_now());
   if (added.entry == nullptr) { toast("Could not add " + item.title + ": " + added.error, true); return false; }
-  scd::BiosProfile profile;
-  profile.sha256 = bios.sha256;
-  profile.size = bios.size;
-  profile.region = bios.region;
-  profile.path = r.bios_path;
-  profile.verified_at = unix_now();
-  scd_remember_bios(profile);
+  if (!r.native) {
+    scd::BiosProfile profile;
+    profile.sha256 = bios.sha256;
+    profile.size = bios.size;
+    profile.region = bios.region;
+    profile.path = r.bios_path;
+    profile.verified_at = unix_now();
+    scd_remember_bios(profile);
+  }
   added_ids.push_back(added.entry->id());
   if (item.preparable()) prepare_ids.push_back(added.entry->id());
-  trace(std::string("scd=added program=none new=") + (added.added ? "1" : "0") + " region=" + (bios.region.empty() ? "unknown" : bios.region));
+  trace(std::string("scd=added program=none new=") + (added.added ? "1" : "0") + (r.native ? " firmware=native" : " region=" + (bios.region.empty() ? "unknown" : bios.region)));
   return true;
 }
 

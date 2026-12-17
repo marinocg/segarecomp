@@ -497,6 +497,17 @@ typedef struct GenesisDeviceState {
  * evidence-bearing (ADR-0020 §10): keeping it out of `GenesisDeviceState`
  * keeps the checkpoint-evidence bundle schema unchanged.
  */
+/*
+ * SEG-154-T009 (ADR 0371): the video schedule of a host machine that is not the Genesis product's own NTSC one (a European Sega CD program). Configuration, never
+ * evidence-bearing and never serialized here: the host machine sets it and keeps the changing part (`display_lines`) in its own state. All zero - every Genesis program and
+ * every NTSC Sega CD program - is exactly the schedule of the GENESIS_NTSC_* constants above, with its frame at tick 0.
+ */
+typedef struct GenesisVideoTiming {
+  uint32_t lines_per_frame; /* 0 = the NTSC schedule; 313 = 50 Hz: status bit 0, the PAL V counter and the 240-line display */
+  uint32_t display_lines;   /* active lines of the frame in progress (224 or 240), chosen at its vertical-blank onset */
+  uint64_t onset_phase;     /* the tick of every vertical-blank onset modulo the frame length */
+} GenesisVideoTiming;
+
 typedef struct GenesisInterruptScheduler {
   uint64_t master_ticks; /* checked, monotonically increasing guest time */
 } GenesisInterruptScheduler;
@@ -893,6 +904,7 @@ typedef struct GenesisRuntime {
      `region_configured` records that the choice has been made so it cannot change mid-run. */
   uint8_t region_profile;
   uint8_t region_configured;
+  GenesisVideoTiming video; /* SEG-154-T009: all zero = the NTSC schedule */
   uint8_t work_ram[65536];
   /* SEG-007-T077: zero-valued (NULL/0) by every existing
      `GenesisRuntime runtime = {0};` construction, so a generated program

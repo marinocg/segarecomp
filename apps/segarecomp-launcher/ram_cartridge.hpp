@@ -33,7 +33,8 @@ void append_ram_cartridge_arguments(const RunOptions &options, std::vector<std::
 // Between two versions of one disc (the user's BIOS and the native firmware): both read the same format, so the cartridge moves whole, byte for byte; the source is only read.
 enum class CartridgeImport {
   imported,
-  nothing_to_do,            // the source has none, or both are identical
+  ready,                    // check_ram_cartridge_import only: there is something to copy and nothing to replace
+  nothing_to_do,            // the source has none or an empty one, or both are identical
   needs_replace,            // the destination holds another cartridge with something on it: nothing was written; call again with replace = true
   source_unreadable,        // not a plain file of a supported size
   destination_unreadable,   // the same; it is never replaced
@@ -44,6 +45,9 @@ struct CartridgeImportResult {
   CartridgeImport outcome = CartridgeImport::write_failed;
   std::filesystem::path kept;   // replace: where the destination's bytes are now (ram-cartridge.kept-<n>.bin)
 };
+// What import_ram_cartridge would do, without writing anything: ready, needs_replace, nothing_to_do, or the file that cannot be read.
+[[nodiscard]] CartridgeImport check_ram_cartridge_import(const std::filesystem::path &source_dir, const std::filesystem::path &destination_dir);
+[[nodiscard]] const char *cartridge_import_code(CartridgeImport outcome);
 // The caller makes sure that neither game is running or building.
 [[nodiscard]] CartridgeImportResult import_ram_cartridge(const std::filesystem::path &source_dir, const std::filesystem::path &destination_dir, bool replace);
 

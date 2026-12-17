@@ -2,8 +2,10 @@
 
 #include <string.h>
 
-uint64_t genesis_mixer_window_start(uint64_t k) {
-  const uint64_t master = GENESIS_NTSC_MASTER_TICKS_PER_SECOND;
+uint64_t genesis_mixer_window_start(uint64_t k) { return genesis_mixer_window_start_at(k, 0U); }
+
+uint64_t genesis_mixer_window_start_at(uint64_t k, uint64_t master_hz) {
+  const uint64_t master = master_hz != 0U ? master_hz : GENESIS_NTSC_MASTER_TICKS_PER_SECOND;
   return (k * master + (GENESIS_MIXER_RATE_HZ - 1U)) / GENESIS_MIXER_RATE_HZ;
 }
 
@@ -22,6 +24,12 @@ void genesis_mixer_init(GenesisMixer *mixer) {
   genesis_sha256_init(&mixer->range_sha);
   mixer->min_sample = INT16_MAX;
   mixer->max_sample = INT16_MIN;
+}
+
+void genesis_mixer_set_master_hz(GenesisMixer *mixer, uint64_t master_hz) {
+  mixer->master_hz = master_hz;
+  mixer->ym.window_end = genesis_mixer_window_start_at(mixer->ym.window + 1U, master_hz);
+  mixer->psg.window_end = genesis_mixer_window_start_at(mixer->psg.window + 1U, master_hz);
 }
 
 void genesis_mixer_set_sink(GenesisMixer *mixer, GenesisMixerFrameSink sink, void *context) {
@@ -119,7 +127,7 @@ static void close_window(GenesisMixer *mixer, GenesisMixerSource *s, int is_psg)
     mixer->fault = GENESIS_MIXER_FAULT_TIME_OVERFLOW;
     return;
   }
-  s->window_end = genesis_mixer_window_start(s->window + 1U);
+  s->window_end = genesis_mixer_window_start_at(s->window + 1U, mixer->master_hz);
 }
 
 static void deliver(GenesisMixer *mixer, GenesisMixerSource *s, int is_psg, uint64_t start, uint64_t period, int32_t a, int32_t b) {

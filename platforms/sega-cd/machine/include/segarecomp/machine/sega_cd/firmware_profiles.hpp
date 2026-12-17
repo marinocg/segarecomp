@@ -4,6 +4,7 @@
 // the launcher both ask this rule; neither reads a region character itself.
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,7 +19,7 @@ enum class FirmwareRegion : std::uint8_t { japan, usa, europe };
 struct FirmwareProfile {
   const char *id;              // "us-model1"
   FirmwareRegion region;
-  const char *hardware_model;  // "model1" | "model2"
+  const char *hardware_model;  // "model1" | "model2"; a Model 2 profile is only ever chosen by name
   const char *timing;          // "ntsc" | "pal"
   bool supported;              // the runtime implements it; an unsupported profile is listed so that a refusal can name it
 };
@@ -55,6 +56,8 @@ struct FirmwareSelection {
 };
 // `requested` empty: the supported profile for the disc's region (the first in table order when the disc names several). Otherwise exactly that profile, or a refusal.
 [[nodiscard]] FirmwareSelection select_firmware_profile(std::string_view region_field, std::string_view requested = {});
+// The same for the first user block of track 1 (2,048 bytes; a shorter one is an unrecognized region): the one place that reads the field out of the header.
+[[nodiscard]] FirmwareSelection select_firmware_profile_of_block(std::span<const std::uint8_t> first_block, std::string_view requested = {});
 // The same for a loaded disc: the region field of track 1's first block (read whether or not the disc is bootable; an unreadable block is an unrecognized region).
 [[nodiscard]] FirmwareSelection select_firmware_profile(const DiscImage &disc, std::string_view requested = {});
 

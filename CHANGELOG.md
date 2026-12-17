@@ -5,6 +5,7 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Sega CD backup RAM cartridge** (ADR 0372). A game's page, **Advanced**, can turn on an external backup RAM cartridge (off by default; 128 KiB, or the file of a cartridge you put in the game's folder). It is stored like the console's own saves, moves with them between the versions of one disc, and never replaces a cartridge with data without your confirmation. A save state opens only with the setting it was made with. No commercial game was tried with it.
 * **Sega CD builds File-first by default** (ADR 0363). The launcher and `mod disc-build` compile the disc's files unless you choose Compatibility or Optimized. A patched variant keeps a small `disc-overlay.bin` and runs from your original disc; no full patched copy is kept, and the `patched_cue` record field and `disc/` folder are gone.
 * **Approximate scenery is reported as such** (ADR 0362, native ABI 2 minor 7). A widescreen provider can mark rows of one plane whose content is an approximation: they are shown, but not credited as authored for that plane, and a frame showing any of them is not reported as authored.
 

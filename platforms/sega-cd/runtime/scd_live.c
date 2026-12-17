@@ -84,7 +84,7 @@ static ScdLiveSummary scd_live_loop(ScdMachine *m, const ScdLiveHost *host, cons
         return s;
       }
     }
-    ticks = scd_frame_ticks();
+    ticks = scd_frame_ticks(m);
     target = boundary > UINT64_MAX - ticks ? UINT64_MAX : boundary + ticks;
     if (target > config->until_tick) target = config->until_tick;
     s.result = scd_live_run_to(m, target, config, &slicer);
@@ -101,7 +101,7 @@ static ScdLiveSummary scd_live_loop(ScdMachine *m, const ScdLiveHost *host, cons
       s.outcome = SCD_LIVE_DEADLINE;
       return s;
     }
-    if (host->pace != NULL && host->pace(host->ctx, ticks, SCD_TICKS_PER_SECOND) != 0) {
+    if (host->pace != NULL && host->pace(host->ctx, ticks, scd_tv(m)->ticks_per_second) != 0) {
       s.outcome = SCD_LIVE_HOST_ERROR;
       return s;
     }

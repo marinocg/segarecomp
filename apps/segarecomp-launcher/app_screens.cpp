@@ -969,8 +969,9 @@ void App::draw_modal(float w, float h) {
   const bool is_plan = modal_.kind == Modal::Kind::plan;
   std::vector<std::pair<std::string, std::uintmax_t>> cats;
   std::vector<std::string> body = modal_.lines, keeps, notes;
+  if (modal_.kind == Modal::Kind::import_saves) body.clear();   // its lines are the notes below
   const LibraryEntry *sheet_game = modal_.ids.empty() ? nullptr : catalog_.find_id(modal_.ids.front());
-  const std::string original_files = sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? "Your original disc and BIOS files (never modified)" : "Your original ROM file (never modified)";
+  const std::string original_files = sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? (sheet_game->sega_cd.native() ? "Your original disc files (never modified)" : "Your original disc and BIOS files (never modified)") : "Your original ROM file (never modified)";
   std::string subtitle;
   if (is_plan) {
     for (const auto &item : modal_.plan.items) {
@@ -992,7 +993,7 @@ void App::draw_modal(float w, float h) {
     const bool any_scd = std::any_of(modal_.ids.begin(), modal_.ids.end(), [&](const std::string &id) { const LibraryEntry *e = catalog_.find_id(id); return e != nullptr && e->platform_id == "sega-cd"; });
     if (any_scd) {
       keeps.push_back("A Sega CD game's BIOS and disc files (referenced, never copied or deleted)");
-      keeps.push_back("Save data and input recordings of Sega CD games (kept in the library folder; adding the same BIOS and disc again finds them)");
+      keeps.push_back("Save data and input recordings of Sega CD games (kept in the library folder; adding the same disc with the same BIOS or firmware choice again finds them)");
       notes.push_back("Only generated build files can be deleted with a game; its saves and recordings are never deleted by Segarecomp.");
     }
   } else if (modal_.kind == Modal::Kind::clear_library) {
@@ -1008,6 +1009,13 @@ void App::draw_modal(float w, float h) {
     keeps = {original_files, "The Vanilla build, its settings and its save data", "Your widescreen preferences for this game"};
     notes = modal_.lines;   // what was verified, who made it, what it targets and reads, the exact identity
     notes.push_back("The mod is a separate program prepared from this package. Choose Use this mod, then Prepare selected mod, when you want it; Cancel installs and approves nothing.");
+  } else if (modal_.kind == Modal::Kind::import_saves) {
+    const LibraryEntry *from = catalog_.find_id(modal_.target);
+    subtitle = "The in-game saves of the " + (from != nullptr ? scd_firmware_name(*from) : std::string("other")) + " version of this disc are copied to the " + (sheet_game != nullptr ? scd_firmware_name(*sheet_game) : std::string("this")) + " version.";
+    keeps = {"The saves of the version they come from (they are only read)"};
+    if (modal_.saves.step == scd::SaveImport::needs_replace) keeps.push_back("This game's current save data, as " + u8s(modal_.saves.keep_as.filename()));
+    if (modal_.cartridge == scd::CartridgeImport::needs_replace) keeps.push_back("This game's current backup RAM cartridge, as a ram-cartridge.kept file");
+    notes = modal_.lines;
   } else if (modal_.kind == Modal::Kind::remove_patch) {
     subtitle = "The mod package is removed from this game. The original game (Vanilla) stays exactly as it is.";
     keeps = {original_files, "The Vanilla build and its settings", sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? "Your widescreen preferences, and every save, save state and recording (also this mod's own)" : "Your widescreen preferences, recordings and saves"};
@@ -1104,8 +1112,8 @@ void App::draw_modal(float w, float h) {
   const float bw = (inner - ctx_.u(12.0F)) * 0.5F, bh = ctx_.u(38.0F), by = b.y - ctx_.u(24.0F) - bh;
   bool confirm = false, cancel = false;
   if (modal_.kind != Modal::Kind::message) {
-    const bool primary_confirm = modal_.kind == Modal::Kind::restore_defaults || modal_.kind == Modal::Kind::install_patch;
-    const char *confirm_label = is_plan ? "Remove Files" : (modal_.kind == Modal::Kind::restore_defaults ? "Restore" : (modal_.kind == Modal::Kind::install_patch ? (modal_.code_bearing ? "Approve and install" : "Install mod") : "Remove"));
+    const bool primary_confirm = modal_.kind == Modal::Kind::restore_defaults || modal_.kind == Modal::Kind::install_patch || modal_.kind == Modal::Kind::import_saves;
+    const char *confirm_label = is_plan ? "Remove Files" : modal_.kind == Modal::Kind::import_saves ? (modal_.saves.step == scd::SaveImport::needs_replace || modal_.cartridge == scd::CartridgeImport::needs_replace ? "Keep and replace" : "Copy saves") : (modal_.kind == Modal::Kind::restore_defaults ? "Restore" : (modal_.kind == Modal::Kind::install_patch ? (modal_.code_bearing ? "Approve and install" : "Install mod") : "Remove"));
     ImGui::SetCursorScreenPos(ImVec2(lx, by));
     cancel = button(ctx_, "mod_cancel", "Cancel", ImVec2(bw, bh), Style::secondary);
     ImGui::SetCursorScreenPos(ImVec2(lx + bw + ctx_.u(12.0F), by));
@@ -1143,6 +1151,8 @@ void App::draw_modal(float w, float h) {
       toast("Library cleared (" + std::to_string(n) + " entries). Builds and ROMs were not touched.");
     } else if (m.kind == Modal::Kind::install_patch) {
       patch_install_from_sheet(m);
+    } else if (m.kind == Modal::Kind::import_saves) {
+      scd_import_saves_confirmed(m);
     } else if (m.kind == Modal::Kind::remove_patch) {
       patch_remove_confirmed(m);
     } else if (m.kind == Modal::Kind::restore_defaults) {
@@ -1150,6 +1160,7 @@ void App::draw_modal(float w, float h) {
     }
   } else if (cancel) {
     if (modal_.kind == Modal::Kind::install_patch) trace(modal_.code_bearing ? "patch=declined_approval" : "patch=declined");   // nothing was installed or approved
+    if (modal_.kind == Modal::Kind::import_saves) trace("scd=saves_declined");
     modal_ = Modal{};
   }
 }

@@ -33,6 +33,18 @@ Read read_cartridge(const fs::path &path, std::vector<std::uint8_t> &bytes) {
 
 bool is_empty_cartridge(const std::vector<std::uint8_t> &bytes) { return bytes == formatted_ram_cartridge(bytes.size()); }
 
+CartridgeImport decide_import(const fs::path &source, const fs::path &destination, std::vector<std::uint8_t> &from, std::vector<std::uint8_t> &to, Read &destination_read) {
+  destination_read = Read::missing;
+  const Read source_read = read_cartridge(source, from);
+  if (source_read == Read::missing) return CartridgeImport::nothing_to_do;
+  if (source_read == Read::unusable) return CartridgeImport::source_unreadable;
+  if (is_empty_cartridge(from)) return CartridgeImport::nothing_to_do;   // nothing on it: the destination's cartridge is never traded for it
+  destination_read = read_cartridge(destination, to);
+  if (destination_read == Read::unusable) return CartridgeImport::destination_unreadable;
+  if (destination_read == Read::ok && to == from) return CartridgeImport::nothing_to_do;
+  return destination_read == Read::ok && !is_empty_cartridge(to) ? CartridgeImport::needs_replace : CartridgeImport::ready;
+}
+
 }  // namespace
 
 bool ram_cartridge_size_ok(std::uintmax_t bytes) { return bytes >= 0x4000U && bytes <= 0x80000U && (bytes & (bytes - 1U)) == 0U; }
@@ -119,19 +131,36 @@ void append_ram_cartridge_arguments(const RunOptions &options, std::vector<std::
   args.push_back(path_text(options.ram_cartridge_out));
 }
 
+CartridgeImport check_ram_cartridge_import(const fs::path &source_dir, const fs::path &destination_dir) {
+  std::vector<std::uint8_t> from, to;
+  Read destination_read = Read::missing;
+  return decide_import(source_dir / ram_cartridge_file, destination_dir / ram_cartridge_file, from, to, destination_read);
+}
+
+const char *cartridge_import_code(CartridgeImport outcome) {
+  switch (outcome) {
+    case CartridgeImport::imported: return "imported";
+    case CartridgeImport::ready: return "ready";
+    case CartridgeImport::nothing_to_do: return "identical";
+    case CartridgeImport::needs_replace: return "needs_replace";
+    case CartridgeImport::source_unreadable: return "source_unreadable";
+    case CartridgeImport::destination_unreadable: return "destination_unreadable";
+    case CartridgeImport::keep_failed: return "keep_failed";
+    case CartridgeImport::write_failed: return "write_failed";
+  }
+  return "unknown";
+}
+
 CartridgeImportResult import_ram_cartridge(const fs::path &source_dir, const fs::path &destination_dir, bool replace) {
   std::vector<std::uint8_t> from, to;
   const fs::path destination = destination_dir / ram_cartridge_file;
-  const Read source_read = read_cartridge(source_dir / ram_cartridge_file, from);
-  if (source_read == Read::missing) return {CartridgeImport::nothing_to_do, {}};
-  if (source_read == Read::unusable) return {CartridgeImport::source_unreadable, {}};
-  const Read destination_read = read_cartridge(destination, to);
-  if (destination_read == Read::unusable) return {CartridgeImport::destination_unreadable, {}};
-  if (destination_read == Read::ok && to == from) return {CartridgeImport::nothing_to_do, {}};
+  Read destination_read = Read::missing;
+  const CartridgeImport step = decide_import(source_dir / ram_cartridge_file, destination, from, to, destination_read);
+  if (step != CartridgeImport::ready && step != CartridgeImport::needs_replace) return {step, {}};
   CartridgeImportResult result;
   std::error_code ec;
-  if (destination_read == Read::ok && !is_empty_cartridge(to)) {
-    if (!replace) return {CartridgeImport::needs_replace, {}};
+  if (step == CartridgeImport::needs_replace) {
+    if (!replace) return {step, {}};
     for (unsigned n = 1; n <= 9999U && result.kept.empty(); ++n) {   // copy_options::none: a name that is taken is never overwritten
       const fs::path kept = destination_dir / ("ram-cartridge.kept-" + std::to_string(n) + ".bin");
       if (fs::symlink_status(kept, ec).type() != fs::file_type::not_found) continue;

@@ -11,6 +11,7 @@
 #include "library_catalog.hpp"
 #include "older_build.hpp"
 #include "patch_library.hpp"
+#include "ram_cartridge.hpp"
 #include "sega_cd.hpp"
 #include "library_view.hpp"
 #include "storage.hpp"
@@ -107,7 +108,7 @@ inline std::string rom_extension_pattern(const char *separator, const char *pref
   return out;
 }
 
-// SEG-150-T005: what the review adds for a Sega CD disc (.cue): the disc verdict and the BIOS that will be used (never chosen silently).
+// SEG-150-T005: what the review adds for a Sega CD disc (.cue): the disc verdict and the BIOS or native firmware that will be used (shown, and changeable, before anything is added).
 struct ScdReviewBios {
   scd::BiosProfile profile;             // a remembered profile
   scd::BiosCheckState state = scd::BiosCheckState::missing;   // measured at inspection (and again when it is used): ok / missing / changed ...
@@ -116,7 +117,8 @@ struct ScdReviewBios {
 struct ScdReview {
   scd::DiscInspection disc;
   std::vector<ScdReviewBios> options;   // remembered BIOS profiles, revalidated
-  bool chosen = false;                  // a BIOS has been chosen and measured
+  bool chosen = false;                  // a BIOS has been chosen and measured, or the native firmware is chosen
+  bool native = false;                  // SEG-154-T010: the choice is the native firmware (then no BIOS is named below)
   std::string bios_path, bios_sha256, bios_region;
   std::string note;                     // what the BIOS step says (request, ambiguity, refusal)
   bool note_error = false;
@@ -131,7 +133,7 @@ struct ReviewItem {
   std::string entry_id;   // duplicate: the existing entry
   RomView rom;
   bool selected = false;  // valid / needs_choice items start selected
-  bool sega_cd = false;   // SEG-150-T005: a disc (.cue); `scd` holds its verdict and BIOS step. Without a verified BIOS it is needs_choice but NOT addable (the BIOS is part of its identity).
+  bool sega_cd = false;   // SEG-150-T005: a disc (.cue); `scd` holds its verdict and BIOS step. Without a verified BIOS or the native firmware it is needs_choice but NOT addable (that choice is part of its identity).
   ScdReview scd;
   std::string prepare_blocked;   // why Add & prepare is unavailable for this item although it can be added ("" = none)
   bool with_mod = true;          // an official mod for this exact image is offered in the review: set it up with the game (the player may untick it)
@@ -140,14 +142,16 @@ struct ReviewItem {
 };
 
 struct Modal {
-  enum class Kind { none, message, plan, remove_entries, clear_library, restore_defaults, install_patch, remove_patch } kind = Kind::none;
+  enum class Kind { none, message, plan, remove_entries, clear_library, restore_defaults, install_patch, remove_patch, import_saves } kind = Kind::none;
   std::string title;
   std::vector<std::string> lines;
   Plan plan;
   std::vector<std::string> ids;   // remove_entries
   bool delete_cache = false;      // remove_entries: also delete the owned build folders
   bool keep_logs = false;
-  std::string target;             // install_patch / remove_patch: the package identity
+  std::string target;             // install_patch / remove_patch: the package identity; import_saves: the game the saves come from
+  scd::SaveImportPlan saves;      // import_saves: what was checked when the sheet opened
+  scd::CartridgeImport cartridge = scd::CartridgeImport::nothing_to_do;   // import_saves: the other version's backup RAM cartridge (ADR 0372)
   bool code_bearing = false;      // install_patch: the package carries executable source and the sheet is the user's approval of its exact identity
 };
 
@@ -604,6 +608,7 @@ private:
   void poll_scd_inspect();
   void scd_review_choose_bios(std::size_t item, const std::filesystem::path &file, const std::string &expected_sha256);
   void scd_review_use_profile(std::size_t item, std::size_t option);
+  void scd_review_use_native(std::size_t item);   // SEG-154-T010: the native firmware instead of a BIOS (only for a disc whose header names a supported region)
   bool scd_commit_review_item(ReviewItem &item, std::vector<std::string> &added_ids, std::vector<std::string> &prepare_ids);
   void scd_remember_bios(const scd::BiosProfile &profile);
   std::future<scd::ImportResult> scd_import_job_;      // import / attach / re-verify on a worker (hashing a disc takes seconds)
@@ -660,6 +665,22 @@ private:
   [[nodiscard]] std::string scd_save_summary(const LibraryEntry &entry) const;
   [[nodiscard]] std::string scd_cartridge_summary(const LibraryEntry &entry) const;   // ADR 0372
   void scd_set_ram_cartridge(const std::string &id, bool on);
+  // Copying the in-game saves from another version of the same disc (sega_cd.hpp import_saves). Only the original game's saves: a mod keeps its own.
+  struct ScdSaveOffer {
+    std::string source_id, source_name;
+    scd::SaveImportPlan plan;
+    scd::CartridgeImport cartridge = scd::CartridgeImport::nothing_to_do;
+    [[nodiscard]] bool has_cartridge() const { return cartridge == scd::CartridgeImport::ready || cartridge == scd::CartridgeImport::needs_replace; }
+  };
+  std::string scd_offers_id_;
+  Uint64 scd_offers_at_ = 0;
+  std::vector<ScdSaveOffer> scd_offers_;
+  const std::vector<ScdSaveOffer> &scd_save_offers(const LibraryEntry &entry);   // read again after a second
+  [[nodiscard]] bool scd_saves_in_use(const std::string &id) const;
+  void scd_ask_import_saves(const std::string &id, const ScdSaveOffer &offer);
+  void scd_import_saves_confirmed(const Modal &m);
+  std::vector<std::string> scd_save_ask_;      // games just added whose other version may have saves
+  void scd_pump_save_offers();
   void scd_browse(const std::string &purpose, const std::string &id);
   bool scd_import_blocked(const std::string &id);
   void scd_dialog_result(const std::string &purpose, const std::string &id, const std::vector<std::string> &paths);
@@ -670,7 +691,7 @@ private:
   bool scd_spawn(const std::string &id, const scd::Plan &plan);
   void scd_finish_run();
   [[nodiscard]] static std::string scd_label(const StatusInfo &info);
-  [[nodiscard]] std::string scd_hint(const StatusInfo &info) const;
+  [[nodiscard]] std::string scd_hint(const LibraryEntry &entry, const StatusInfo &info) const;
   // ---- import ----
   std::future<std::vector<std::pair<std::string, RomView>>> import_job_;
   std::atomic<int> import_done_{0};

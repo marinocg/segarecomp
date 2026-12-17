@@ -1224,7 +1224,15 @@ static int genesis_is_vdp_status_read_shape(uint32_t address, GenesisAccessWidth
    uses to decide whether to raise `vblank_pending`. This is a pure read-time
    projection: it never mutates the scheduler, never advances time, and
    introduces no second clock. */
-static int genesis_vdp_live_vblank_status_bit(uint64_t master_ticks) {
+/* SEG-154-T009 (ADR 0371): the line of a host schedule (GenesisVideoTiming) counted from its vertical-blank onset, 0 .. lines_per_frame - 1. */
+static uint32_t genesis_video_line_since_onset(const GenesisVideoTiming *video, uint64_t master_ticks) {
+  const uint64_t frame = (uint64_t)video->lines_per_frame * GENESIS_NTSC_MASTER_TICKS_PER_LINE;
+  return (uint32_t)(((master_ticks % frame + frame - video->onset_phase) % frame) / GENESIS_NTSC_MASTER_TICKS_PER_LINE);
+}
+
+static int genesis_vdp_live_vblank_status_bit(uint64_t master_ticks, const GenesisVideoTiming *video) {
+  /* A host schedule: the flag is set from the onset to the start of the frame's last line (the public Genesis Plus GX `core/system.c` system_frame_scd). */
+  if (video->lines_per_frame != 0U) return genesis_video_line_since_onset(video, master_ticks) < video->lines_per_frame - video->display_lines - 1U;
   return (master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) >= GENESIS_NTSC_VBLANK_ONSET_TICK;
 }
 
@@ -1234,10 +1242,14 @@ static int genesis_vdp_live_vblank_status_bit(uint64_t master_ticks) {
    reconstructed: this owner's existing status_register policy supplies them,
    except for bit 3, which SEG-021-T040 overrides with the live projection
    above so every lane samples one identical, truthful status word. */
-static uint16_t genesis_vdp_status_read(GenesisDeviceState *devices, uint64_t master_ticks) {
+static uint16_t genesis_vdp_status_read(GenesisDeviceState *devices, uint64_t master_ticks, const GenesisVideoTiming *video) {
   uint16_t status = (uint16_t)(devices->vdp.status_register &
                                (uint16_t)~(UINT16_C(0x0008) | UINT16_C(0x0004) | UINT16_C(0x0010)));
-  if (genesis_vdp_live_vblank_status_bit(master_ticks)) status |= UINT16_C(0x0008);
+  if (genesis_vdp_live_vblank_status_bit(master_ticks, video)) status |= UINT16_C(0x0008);
+  if (video->lines_per_frame != 0U) { /* SEG-154-T009: bit 0 is the 50 Hz flag; the VBlank flag also reads 1 while the display is disabled (Genesis Plus GX `core/vdp_ctrl.c` vdp_68k_ctrl_r) */
+    status |= UINT16_C(0x0001);
+    if ((devices->vdp.registers[1] & UINT16_C(0x0040)) == 0U) status |= UINT16_C(0x0008);
+  }
   /* Bit 9 is "write FIFO empty": every VDP write is applied the moment it is made, so the FIFO is always empty (bit 8, full, stays 0). Guest code polls it before a
      burst of control-port writes (Sensible Soccer's VDP helper waits for it forever without it). */
   status |= UINT16_C(0x0200);
@@ -1253,7 +1265,9 @@ static uint16_t genesis_vdp_status_read(GenesisDeviceState *devices, uint64_t ma
     const uint32_t blank_end = h40 ? 872U : 860U;
     if (in_line >= blank_start && in_line < blank_end) status |= UINT16_C(0x0004);
     if ((devices->vdp.registers[12] & UINT16_C(0x0002)) != 0U &&
-        ((master_ticks / GENESIS_NTSC_MASTER_TICKS_PER_FRAME) & 1U) != 0U)
+        ((video->lines_per_frame != 0U ? (master_ticks + (uint64_t)video->lines_per_frame * GENESIS_NTSC_MASTER_TICKS_PER_LINE - video->onset_phase) /
+                                             ((uint64_t)video->lines_per_frame * GENESIS_NTSC_MASTER_TICKS_PER_LINE)
+                                       : master_ticks / GENESIS_NTSC_MASTER_TICKS_PER_FRAME) & 1U) != 0U)
       status |= UINT16_C(0x0010);
   }
   devices->vdp.control_port_awaiting_second_word = 0U;
@@ -1278,8 +1292,12 @@ static uint16_t genesis_vdp_status_read(GenesisDeviceState *devices, uint64_t ma
    (register #12 bits 1-2 clear), no forced HSYNC (register #12 bit 5 clear: a nonstandard clock configuration the counter
    model does not account for), and a consistent width selection: register #12 bits 7 and 0 both set (H40) or both clear
    (H32). A mixed selection (one of the two bits), Master System mode 4, the latched counter, interlace and the 240-line
-   mode are not modeled. The machine always executes the 60 Hz schedule, in every region profile, so the counter follows
-   the schedule actually executed. */
+   mode are not modeled. The Genesis machine always executes the 60 Hz schedule, in every region profile, so the counter
+   follows the schedule actually executed.
+
+   SEG-154-T009 (ADR 0371): under a host's 50 Hz schedule (GenesisVideoTiming, 313 lines) the counter is the display's line
+   count from the vertical-blank onset and the 240-line display is supported; it runs $00-$102 then continues $1CA-$1FF
+   with 224 lines, $00-$10A then $1D2-$1FF with 240 (`vc_table`, PAL column: $102, $10A); the low 8 bits are read. */
 static const uint8_t genesis_hv_h40_slow_span[21] = {8, 8, 16, 17, 20, 20, 20, 18, 20, 20, 20, 19, 19, 20, 20, 20, 18, 20, 20, 20, 17};
 
 static uint32_t genesis_hv_h_counter(uint32_t in_line, int h40) {
@@ -1301,16 +1319,22 @@ static uint32_t genesis_hv_h_counter(uint32_t in_line, int h40) {
   return step <= 17U ? 0xA5U + step : step <= 45U ? 0xE4U + (step - 18U) : step - 46U;
 }
 
-static int genesis_vdp_hv_counter_read(const GenesisDeviceState *devices, uint64_t master_ticks, uint16_t *hv_out) {
+static int genesis_vdp_hv_counter_read(const GenesisDeviceState *devices, uint64_t master_ticks, const GenesisVideoTiming *video, uint16_t *hv_out) {
   const uint32_t line = (uint32_t)((master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) / GENESIS_NTSC_MASTER_TICKS_PER_LINE);
   const uint32_t in_line = (uint32_t)(master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_LINE);
   const uint16_t width = (uint16_t)(devices->vdp.registers[12] & UINT16_C(0x0081));
   uint32_t v;
   if ((devices->vdp.registers[0] & UINT16_C(0x0002)) != 0U || (devices->vdp.registers[12] & UINT16_C(0x0026)) != 0U ||
-      (devices->vdp.registers[1] & UINT16_C(0x0008)) != 0U || (devices->vdp.registers[1] & UINT16_C(0x0004)) == 0U ||
+      ((devices->vdp.registers[1] & UINT16_C(0x0008)) != 0U && video->lines_per_frame == 0U) || (devices->vdp.registers[1] & UINT16_C(0x0004)) == 0U ||
       (width != UINT16_C(0x0000) && width != UINT16_C(0x0081)))
     return 0;
   v = line <= 0xEAU ? line : line - 6U;
+  if (video->lines_per_frame != 0U) {
+    const uint32_t last = (devices->vdp.registers[1] & UINT16_C(0x0008)) != 0U ? 0x10AU : 0x102U;
+    v = (video->display_lines + genesis_video_line_since_onset(video, master_ticks)) % video->lines_per_frame;
+    if (v > last) v += 0x200U - video->lines_per_frame;
+    v &= 0xFFU;
+  }
   *hv_out = (uint16_t)((v << 8) | genesis_hv_h_counter(in_line, width == UINT16_C(0x0081)));
   return 1;
 }
@@ -1321,7 +1345,7 @@ static int genesis_vdp_access(GenesisRuntime *runtime, GenesisDeviceState *devic
                               uint64_t master_ticks) {
   if (direction == GENESIS_ACCESS_READ) {
     if (genesis_is_vdp_status_read_shape(address, width, direction)) {
-      const uint16_t status = genesis_vdp_status_read(devices, master_ticks);
+      const uint16_t status = genesis_vdp_status_read(devices, master_ticks, &runtime->video);
       *status_sample_out = status;
       *value = width == GENESIS_ACCESS_WORD ? status :
                (address & 1U) ? (status & UINT16_C(0xFF)) : (status >> 8);
@@ -1330,7 +1354,7 @@ static int genesis_vdp_access(GenesisRuntime *runtime, GenesisDeviceState *devic
     if (address >= UINT32_C(0x00C00008) && address <= UINT32_C(0x00C0000F) &&
         (width == GENESIS_ACCESS_BYTE || (width == GENESIS_ACCESS_WORD && (address & 1U) == 0U))) {
       uint16_t hv;
-      if (!genesis_vdp_hv_counter_read(devices, master_ticks, &hv)) return 0;
+      if (!genesis_vdp_hv_counter_read(devices, master_ticks, &runtime->video, &hv)) return 0;
       *value = width == GENESIS_ACCESS_WORD ? hv : (address & 1U) ? (uint32_t)(hv & UINT16_C(0xFF)) : (uint32_t)(hv >> 8);
       return 1;
     }

@@ -64,6 +64,12 @@ struct BootContract {
 // A sega-cd mod package's declared BIOS requirement against the user's BIOS image (never packaged): an exact digest, or the runtime BIOS profile the image matches (authentic scope only).
 // The one rule of `segarecomp mod disc-build` / `mod apply --bios` and of the launcher (ADR 0359). `bios_sha256`, when given, receives the digest of an admissible image. E_DISC_BIOS.
 [[nodiscard]] std::optional<mod::Rejection> check_mod_bios(const mod::Manifest &manifest, std::span<const std::uint8_t> bios, const DiscImage &disc, std::string *bios_sha256 = nullptr);
+// SEG-154 (ADR 0373): the same question for the native firmware, which has no image to compare. Only a package that says it supports it (`native_firmware`, or a class that IS the native boot
+// profile) is accepted: a BIOS requirement is never read as "any firmware". The disc must be one the firmware serves (`requested_profile` as in select_firmware_profile). `identity`, when given,
+// receives the native firmware identity that takes the BIOS digest's place in the variant key. E_DISC_BIOS.
+[[nodiscard]] std::optional<mod::Rejection> check_mod_native_firmware(const mod::Manifest &manifest, const DiscImage &disc, std::string_view requested_profile = {}, std::string *identity = nullptr);
+// What the package itself says, without a disc: it supports the native firmware (the check above still decides for a disc).
+[[nodiscard]] bool mod_declares_native_firmware(const mod::Manifest &manifest);
 // `static-boot:<cpu>:<track-1 offset>:<base>:<length>:<sha256 of the bytes>` - the form the emitter recomputes and compares (coordinates are never trusted).
 [[nodiscard]] std::string static_boot_admission(const BootContractImage &image);
 

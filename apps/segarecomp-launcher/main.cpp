@@ -222,28 +222,38 @@ int headless(int argc, char **argv) {
 }
 
 // ---- SEG-078-T002 (ADR 0204): the Sega CD flow without a window (package smoke test, automation): the same core as the window.
-//   Segarecomp --sega-cd --bios <file> --cue <file> [--program <viewer program>] [--record <script> | --replay <script>] [--windowless] [--report <file>]
+//   Segarecomp --sega-cd (--bios <file> | --firmware native) --cue <file> [--program <viewer program>] [--record <script> | --replay <script>] [--windowless] [--report <file>]
 // Adds the game to the library (by reference), verifies the program against the BIOS and disc, and - when a program was given and accepted - runs it.
 // Output: `key=value` lines. Exit: 0 ran and closed / finished, 1 usage-level failure, 3 the inputs were refused, 4 the program ended with a failure status,
 // 5 the program was refused before launch, 6 the program could not be started.
+//   Segarecomp --sega-cd (--bios <file> | --firmware native) --cue <file> --import-saves-from <bios|native> [--replace-saves]
+// Copies the in-game saves of the same disc's other version (the one with a BIOS, or with the Segarecomp firmware) to the game named by the first options, and runs nothing. One result line:
+// `saves=imported|unchanged|refused reason=<code> files=<n> from=<entry> kept=<file name>`; exit 0 copied or already identical, 5 refused. --replace-saves confirms that the game's own saves are
+// replaced (they are kept beside it first). Refused while another Segarecomp is open: it may be running or building one of the two games.
 int sega_cd_headless(int argc, char **argv) {
   fs::path bios, cue, program, record, replay, report_path;
-  bool windowless = false, build = false, experimental_m3 = false, file_first = false, compatibility = false;
+  bool native_firmware = false, windowless = false, build = false, experimental_m3 = false, file_first = false, compatibility = false, replace_saves = false;
+  std::string saves_from;
   for (int i = 2; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--build") build = true;
     else if (arg == "--aot-policy" && i + 1 < argc && (std::string(argv[i + 1]) == "compatibility" || std::string(argv[i + 1]) == "optimized")) { experimental_m3 = std::string(argv[++i]) == "optimized"; compatibility = !experimental_m3; }
     else if (arg == "--file-first" && i + 1 < argc && std::string(argv[i + 1]) == "structural") { file_first = true; ++i; }   // SEG-103-T007: the product's own option and its only launcher-supported value
     else if (arg == "--bios" && i + 1 < argc) bios = from_u8(argv[++i]);
+    else if (arg == "--firmware" && i + 1 < argc && std::string(argv[i + 1]) == "native") { native_firmware = true; ++i; }   // SEG-154-T010 (ADR 0366): no BIOS file
     else if (arg == "--cue" && i + 1 < argc) cue = from_u8(argv[++i]);
     else if (arg == "--program" && i + 1 < argc) program = from_u8(argv[++i]);
     else if (arg == "--record" && i + 1 < argc) record = from_u8(argv[++i]);
     else if (arg == "--replay" && i + 1 < argc) replay = from_u8(argv[++i]);
     else if (arg == "--report" && i + 1 < argc) report_path = from_u8(argv[++i]);
     else if (arg == "--windowless") windowless = true;
-    else { std::fprintf(stderr, "usage: Segarecomp --sega-cd --bios <file> --cue <file> [--program <file> | --build [--file-first structural | --aot-policy <compatibility|optimized>] (default: the saved choice, else File-first)] [--record <script> | --replay <script>] [--windowless] [--report <file>]\n"); return 2; }
+    else if (arg == "--import-saves-from" && i + 1 < argc && (std::string(argv[i + 1]) == "bios" || std::string(argv[i + 1]) == "native")) saves_from = argv[++i];
+    else if (arg == "--replace-saves") replace_saves = true;
+    else { std::fprintf(stderr, "usage: Segarecomp --sega-cd (--bios <file> | --firmware native) --cue <file> [--program <file> | --build [--file-first structural | --aot-policy <compatibility|optimized>] (default: the saved choice, else File-first)] [--record <script> | --replay <script>] [--windowless] [--report <file>]\n       Segarecomp --sega-cd (--bios <file> | --firmware native) --cue <file> --import-saves-from <bios|native> [--replace-saves] [--report <file>]\n"); return 2; }
   }
   if (!record.empty() && !replay.empty()) { std::fprintf(stderr, "--record and --replay are exclusive\n"); return 2; }
+  if ((!saves_from.empty() && (build || windowless || !program.empty() || !record.empty() || !replay.empty())) || (replace_saves && saves_from.empty())) { std::fprintf(stderr, "--import-saves-from runs nothing: it takes only the game and --replace-saves\n"); return 2; }
+  if (native_firmware && !bios.empty()) { std::fprintf(stderr, "--bios and --firmware native are exclusive: the native firmware needs no BIOS file\n"); return 2; }
   if (file_first && experimental_m3) { std::fprintf(stderr, "--file-first and --aot-policy optimized are exclusive\n"); return 2; }   // the product CLI refuses the same pair
   if (file_first && !build) { std::fprintf(stderr, "--file-first applies to --build\n"); return 2; }
   std::string report;
@@ -253,11 +263,19 @@ int sega_cd_headless(int argc, char **argv) {
   catalog.load();
   if (catalog.read_only()) { std::puts("result=failed problem=the library was written by a newer release and is read-only"); return 1; }
   scd::ImportRequest request;
-  request.bios = bios; request.cue = cue; request.program = program;
+  request.bios = bios; request.cue = cue; request.program = program; request.native_firmware = native_firmware;
   const scd::ImportResult imported = scd::import_entry(request);
-  if (imported.record.bios_sha256.empty() || imported.record.cue_sha256.empty()) {
+  if (imported.record.cue_sha256.empty()) {   // measured last: without it the BIOS or the disc was refused
     emit(std::string("result=refused refusal=") + scd::code(imported.refusal) + " detail=" + imported.detail);
     return finish(3);
+  }
+  if (native_firmware) {   // the same rule as the window's review: only a readable disc whose header names a supported region
+    const scd::DiscInspection disc = scd::inspect_disc(cue);
+    if (disc.verdict != scd::DiscInspection::Verdict::ready) { emit("result=refused refusal=" + disc.reason + " detail=" + disc.detail); return finish(3); }
+    if (!disc.native_offered()) {
+      emit(std::string("result=refused refusal=") + scd::code(disc.native_refusal) + " detail=" + scd::message(disc.native_refusal, disc.native_detail));
+      return finish(3);
+    }
   }
   const auto added = catalog.import_sega_cd(imported.record, imported.title, static_cast<long long>(std::time(nullptr)));
   std::string save_error;
@@ -266,6 +284,34 @@ int sega_cd_headless(int argc, char **argv) {
   emit("entry=" + added.entry->id());
   emit(std::string("added=") + (added.added ? "yes" : "no"));
   emit(std::string("program=") + (imported.program_attached ? "verified" : (program.empty() ? "none" : std::string("refused ") + scd::code(imported.refusal))));
+  if (!saves_from.empty()) {
+    if (other_launcher_running()) { emit("saves=refused reason=other_instance_running"); return finish(5); }
+    const LibraryEntry *source = nullptr;
+    std::size_t versions = 0;
+    for (const LibraryEntry *e : scd_siblings(catalog.entries(), *added.entry))
+      if (e->sega_cd.native() == (saves_from == "native")) { source = e; ++versions; }
+    if (versions != 1U) { emit(std::string("saves=refused reason=") + (versions == 0U ? "no_such_version" : "several_bios_versions")); return finish(5); }
+    const std::filesystem::path from_dir = scd_variant_dir(library_root(), *source, {}), to_dir = scd_variant_dir(library_root(), *added.entry, {});
+    const scd::SaveImportPlan plan = scd::plan_save_import(from_dir / "backup-ram.bin", to_dir / "backup-ram.bin");
+    const scd::SaveImportResult result = scd::import_saves(plan, replace_saves);
+    const bool unchanged = result.outcome == scd::SaveImport::nothing_to_do, copied = result.outcome == scd::SaveImport::imported;
+    emit(std::string("saves=") + (copied ? "imported" : unchanged ? "unchanged" : "refused") + " reason=" + scd::save_import_code(result.outcome) + " files=" + std::to_string(plan.from.files.size()) + " from=" + source->id() +
+         (result.kept.empty() ? std::string() : " kept=" + u8s(result.kept.filename())));
+    // ADR 0372: the other version's backup RAM cartridge moves too, under the same rules; a line only when there was one to speak of
+    const scd::CartridgeImport step = scd::check_ram_cartridge_import(from_dir, to_dir);
+    const scd::CartridgeImportResult cartridge = scd::import_ram_cartridge(from_dir, to_dir, replace_saves);
+    const bool moved = cartridge.outcome == scd::CartridgeImport::imported, cartridge_ok = moved || cartridge.outcome == scd::CartridgeImport::nothing_to_do;
+    std::error_code ec;
+    if (std::filesystem::exists(from_dir / scd::ram_cartridge_file, ec) || step != scd::CartridgeImport::nothing_to_do)
+      emit(std::string("cartridge=") + (moved ? "imported" : cartridge_ok ? "unchanged" : "refused") + " reason=" + scd::cartridge_import_code(cartridge.outcome) +
+           (cartridge.kept.empty() ? std::string() : " kept=" + u8s(cartridge.kept.filename())));
+    if (moved && source->sega_cd.ram_cartridge && !added.entry->sega_cd.ram_cartridge) {
+      catalog.find_id(added.entry->id())->sega_cd.ram_cartridge = true;
+      if (!catalog.save(&save_error)) { emit("result=failed problem=" + save_error); return finish(1); }
+    }
+    const bool no_saves_there = result.outcome == scd::SaveImport::source_missing || result.outcome == scd::SaveImport::source_empty;
+    return finish(cartridge_ok && (copied || unchanged || (moved && no_saves_there)) ? 0 : 5);
+  }
   const Layout layout = locate_layout();
   if (build && imported.program_attached) { emit("build=skipped reason=program_already_attached"); build = false; }
   if (build && !program.empty()) { emit("result=failed problem=--build and --program are exclusive"); return finish(2); }
@@ -273,7 +319,7 @@ int sega_cd_headless(int argc, char **argv) {
     // SEG-078-T003: the automatic build, exactly what the window's Build button runs; the built program is then verified like an imported one.
     if (!layout.scd_build_problem.empty() || !layout.problem.empty()) { emit(std::string("build=") + scd::code(scd::Refusal::unsupported_build)); return finish(5); }
     ScdBuildRequest request;
-    request.bios = bios; request.cue = cue;
+    request.bios = bios; request.cue = cue; request.native_firmware = native_firmware;
     request.out_dir = library_root() / "sega-cd" / added.entry->sha256.substr(0, 16) / "build";
     // the same choice as the window's (ADR 0363): a flag is an explicit choice, else the game's saved choice, else File-first
     const char *choice = file_first ? "file_first" : experimental_m3 ? "optimized" : compatibility ? "compatibility" : nullptr;
@@ -317,6 +363,8 @@ int sega_cd_headless(int argc, char **argv) {
     return finish(quick.state == scd::State::no_program && imported.refusal == scd::Refusal::none ? 0 : 5);
   }
   const scd::Plan plan = scd::prepare_launch(stored, false);
+  if (scd::adopt_firmware_statement(added.entry->sega_cd, plan) && !catalog.save(&save_error)) { emit("result=failed problem=" + save_error); return finish(1); }
+  if (!plan.status.outdated_firmware.empty()) emit("firmware=outdated program=" + plan.status.outdated_firmware + " current=" + scd::native_firmware_version());
   if (plan.status.state != scd::State::ready) { emit(std::string("result=refused refusal=") + scd::code(plan.status.refusal)); return finish(5); }
   scd::RunOptions options;
   const fs::path dir = library_root() / "sega-cd" / added.entry->sha256.substr(0, 16);

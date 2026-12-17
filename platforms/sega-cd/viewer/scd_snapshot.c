@@ -7,6 +7,7 @@
 #include "runtime.h"
 #include "scd_mod_state.h"
 #include "sv_state_codec.h"
+#include "vdp_render.h"
 #ifdef SEGARECOMP_GENESIS_SOUND
 #include "genesis_audio.h"
 #include "genesis_snapshot.h"
@@ -63,7 +64,7 @@ static const uint32_t k_section_max[SEC_LAST + 1] = {
   0U, 512U, 1024U, SCD_PRG_RAM_BYTES, SCD_WORD_RAM_BYTES, SCD_WORK_RAM_BYTES, 1024U, SCD_CDC_BUFFER_BYTES + 2352U + 256U, 256U, 66000U, 256U,
   80000U, SCD_BACKUP_RAM_BYTES + 16U, 128U, 4U + SCD_OVERLAY_MAX_GROUPS * OVERLAY_ENTRY_BYTES, 16U + 2U * SCD_DYN_MAX_BINDINGS * DYN_BIND_BYTES, 8U + SCD_LEDGER_MAX * 8U,
   GENESIS_SNAPSHOT_PART_VDP_MAX + GENESIS_SNAPSHOT_PART_IO_MAX + 512U + RASTER_BYTES + GENESIS_VDP_VRAM_BYTES + 64U, 110000U, MOD_HEADER_BYTES + SCD_MOD_BODY_MAX,
-  4U + sizeof(ScdNativeFirmware) + 128U + SCD_RAM_CART_MAX_BLOCKS * 66U, 5U + SCD_RAM_CART_MAX_BYTES};
+  4U + sizeof(ScdNativeFirmware) + 128U + SCD_RAM_CART_MAX_BLOCKS * 66U + 2U + GENESIS_RASTER_EXTRA_LINES * (GENESIS_VDP_REGISTER_COUNT * 2U + GENESIS_VDP_CRAM_BYTES + GENESIS_VDP_VSRAM_BYTES), 5U + SCD_RAM_CART_MAX_BYTES};
 
 static const char k_exec_tag[] = "segarecomp.scd.scdstate.exec.v1";
 static const char k_disc_tag[] = "segarecomp.scd.disc.v1";
@@ -71,7 +72,8 @@ static const char k_bios_tag[] = "segarecomp.scd.bios.v1";
 
 #define TICKS_LIMIT (UINT64_C(1) << 60)
 #define SCD_RING_LAG 2U   /* output frames the YM2612/PSG part trails in scd_z80.c (SCD_Z80_FM_LAG): the oldest ring frame the mix still needs is (mix frames - lag) */
-#define FRAME_TICKS (scd_frame_ticks())
+/* The frame of the machine a rule is about: the plausibility rules allow a clock some frames of distance. */
+#define FRAME_TICKS_OF(m) (scd_frame_ticks(m))
 
 const char *scd_snapshot_status_text(ScdSnapshotStatus status) {
   switch (status) {
@@ -103,8 +105,8 @@ void scd_snapshot_buffer_free(ScdSnapshotBuffer *buffer) {
   buffer->size = 0U;
 }
 
-uint64_t scd_snapshot_ticks_to_ms(uint64_t ticks) {
-  const uint64_t per_ms = SCD_TICKS_PER_SECOND / 1000U;
+uint64_t scd_snapshot_ticks_to_ms(const ScdMachine *machine, uint64_t ticks) {
+  const uint64_t per_ms = scd_tv(machine)->ticks_per_second / 1000U;
   return ticks / per_ms;
 }
 
@@ -254,9 +256,9 @@ static void exec_fingerprint(const ScdMachine *m, uint16_t flags, uint8_t out[32
 #define REQ(cond) do { if (!(cond)) return 0; } while (0)
 
 static uint64_t absdiff(uint64_t a, uint64_t b) { return a > b ? a - b : b - a; }
-static int near_tick(uint64_t value, uint64_t now, uint64_t frames) { return absdiff(value, now) <= frames * FRAME_TICKS; }
+static int near_tick(const ScdMachine *m, uint64_t value, uint64_t now, uint64_t frames) { return absdiff(value, now) <= frames * FRAME_TICKS_OF(m); }
 /* An instant the machine only ever COMPARES with its clock and never catches up to (a deadline that has passed stays in the register until the next one replaces it): only the future is bounded. */
-static int not_far_ahead(uint64_t value, uint64_t now, uint64_t frames) { return value <= now + frames * FRAME_TICKS; }
+static int not_far_ahead(const ScdMachine *m, uint64_t value, uint64_t now, uint64_t frames) { return value <= now + frames * FRAME_TICKS_OF(m); }
 
 static void put_cpu(SvcWriter *w, const ScdMachine *m) {
   unsigned k, i;
@@ -309,17 +311,17 @@ static int get_core(SvcReader *r, ScdMachine *s) {
   GU64(s->main_dma_until); GU8(s->main_dma_multi); GU64(s->main_dma_bank_until);
   GU8(s->sub_wait_request);
   REQ(svc_r_done(r));
-  REQ(s->now < TICKS_LIMIT && s->vdp_onset < TICKS_LIMIT && s->vdp_frames < TICKS_LIMIT / FRAME_TICKS);
+  REQ(s->now < TICKS_LIMIT && s->vdp_onset < TICKS_LIMIT && s->vdp_frames < TICKS_LIMIT / FRAME_TICKS_OF(s));
   REQ(s->sub_pristine <= 1U && s->vint_pending <= 1U && s->hint_pending <= 1U && s->z80_ran <= 1U && s->main_dma_multi <= 1U && s->sub_wait_request == 0U);
-  REQ(near_tick(s->vdp_onset, s->now, 4U));
+  REQ(near_tick(s, s->vdp_onset, s->now, 4U));
   REQ(s->epoch_image >= -1 && (s->epoch_image < 0 || (uint32_t)s->epoch_image < s->authentic->sub_image_count));
   REQ(s->epoch_tick <= s->now);
-  REQ(s->main_extra_ticks < FRAME_TICKS && s->main_irq_delay < 64U && s->main_refresh_hold <= 1U);
-  REQ(not_far_ahead(s->vint_at, s->now, 4U));
-  REQ(not_far_ahead(s->hint_at, s->now, 4U));
-  REQ(not_far_ahead(s->main_dma_until, s->now, 4U));
-  REQ(not_far_ahead(s->main_dma_bank_until, s->now, 4U));
-  REQ(near_tick(s->main_refresh_due, s->now, 2U));
+  REQ(s->main_extra_ticks < FRAME_TICKS_OF(s) && s->main_irq_delay < 64U && s->main_refresh_hold <= 1U);
+  REQ(not_far_ahead(s, s->vint_at, s->now, 4U));
+  REQ(not_far_ahead(s, s->hint_at, s->now, 4U));
+  REQ(not_far_ahead(s, s->main_dma_until, s->now, 4U));
+  REQ(not_far_ahead(s, s->main_dma_bank_until, s->now, 4U));
+  REQ(near_tick(s, s->main_refresh_due, s->now, 2U));
   REQ(s->hint_next < TICKS_LIMIT / SCD_LINE_TICKS_MACHINE);
   return 1;
 }
@@ -348,7 +350,7 @@ static int get_gate(SvcReader *r, ScdMachine *s) {
   GU64(g->stopwatch_origin); GU32(g->stopwatch_base);
   REQ(svc_r_done(r));
   REQ(g->sub_halted <= 1U && g->sub_wait <= 1U && g->prg_window <= 1U && g->ifl2 <= 1U && g->dmna_int <= 1U && g->prg_bank <= 3U && g->mode <= 0x1FU);
-  REQ(g->timer_next == 0U || near_tick(g->timer_next, s->now, 8U));
+  REQ(g->timer_next == 0U || near_tick(s, g->timer_next, s->now, 8U));
   REQ(g->stopwatch_origin <= s->now && g->stopwatch_base < 0x1000U);
   return 1;
 }
@@ -375,7 +377,7 @@ static int get_cdc(SvcReader *r, ScdMachine *s) {
   svc_r_bytes(r, c->buffer, sizeof c->buffer);
   REQ(svc_r_done(r));
   REQ(c->dma_state <= SCD_DMA_HALTED && c->dma_target <= SCD_DMA_TARGET_BANK1 && c->edt <= 1U && c->dsr <= 1U && c->destination <= 7U);
-  REQ(c->decoder_end < TICKS_LIMIT && c->dma_base <= s->now + FRAME_TICKS * 4U);
+  REQ(c->decoder_end < TICKS_LIMIT && c->dma_base <= s->now + FRAME_TICKS_OF(s) * 4U);
   return 1;
 }
 
@@ -398,7 +400,7 @@ static int get_cdd(SvcReader *r, ScdMachine *s) {
   REQ(d->anchor <= s->now && d->grid_line0 < TICKS_LIMIT / SCD_LINE_TICKS_MACHINE);
   /* The drive tick is scheduled only while the drive is active (the gate and CDC sections it depends on are already read). An idle drive keeps the time of its last tick, however long ago, and recomputes
    * it when it becomes active again: a past value is then legitimate, a far future one never is. */
-  REQ(d->next_tick == 0U || near_tick(d->next_tick, s->now, 8U) || (!scd_cdd_active(s) && d->next_tick < s->now));
+  REQ(d->next_tick == 0U || near_tick(s, d->next_tick, s->now, 8U) || (!scd_cdd_active(s) && d->next_tick < s->now));
   return 1;
 }
 
@@ -447,7 +449,7 @@ static int get_gfx(SvcReader *r, ScdMachine *s) {
   GU8(g->stamp_shift); GU8(g->map_shift); GU8(g->lines_left); GU64(g->base); GU64(g->line_ticks); GU64(g->operations); GU64(g->lines_rendered);
   REQ(svc_r_done(r));
   REQ(g->busy <= 1U && g->stamp_shift <= 32U && g->map_shift <= 32U);
-  REQ(g->base < TICKS_LIMIT && g->line_ticks < FRAME_TICKS * 4U && (g->busy == 0U || g->base <= s->now + FRAME_TICKS * 4U));
+  REQ(g->base < TICKS_LIMIT && g->line_ticks < FRAME_TICKS_OF(s) * 4U && (g->busy == 0U || g->base <= s->now + FRAME_TICKS_OF(s) * 4U));
   return 1;
 }
 
@@ -488,9 +490,10 @@ static int get_audio(SvcReader *r, ScdMachine *s) {
   if (x->enabled) {
     /* 44.1 kHz frame n is at tick floor(n x TPS / 44100): the clock, its exact remainder and the frame count must tell one story, and the clock sits at guest time within a frame or two */
     const uint64_t whole = x->frames / 44100U, part = x->frames % 44100U;
-    REQ(x->frames < TICKS_LIMIT / SCD_TICKS_PER_SECOND * 44100U);
-    REQ(x->tick == whole * SCD_TICKS_PER_SECOND + part * SCD_TICKS_PER_SECOND / 44100U && x->rem == (uint32_t)((part * SCD_TICKS_PER_SECOND) % 44100U));
-    REQ(near_tick(x->tick, s->now, 3U));
+    const uint64_t tps = scd_tv(s)->ticks_per_second;
+    REQ(x->frames < TICKS_LIMIT / tps * 44100U);
+    REQ(x->tick == whole * tps + part * tps / 44100U && x->rem == (uint32_t)((part * tps) % 44100U));
+    REQ(near_tick(s, x->tick, s->now, 3U));
   }
   return 1;
 }
@@ -669,6 +672,7 @@ typedef struct HostStage {
   GenesisRasterFrameState *raster;
   uint8_t *line0;
   ScdVdpHostFields fields;
+  GenesisRasterLine extra[GENESIS_RASTER_EXTRA_LINES]; /* lines 224-239 (50 Hz machine only; the native section has them) */
 } HostStage;
 
 static int get_host(SvcReader *r, ScdMachine *live, const ScdMachine *s, HostStage *st) {
@@ -685,6 +689,7 @@ static int get_host(SvcReader *r, ScdMachine *live, const ScdMachine *s, HostSta
   memcpy(st->raster, raster, raster_bytes);
   memcpy(st->line0, line0, line0_bytes);
   st->fields = f;
+  memcpy(st->extra, f.raster_extra, sizeof st->extra);
   n = svc_r_u32(r);
   REQ(!r->error && n <= GENESIS_SNAPSHOT_PART_VDP_MAX);
   {
@@ -711,10 +716,10 @@ static int get_host(SvcReader *r, ScdMachine *live, const ScdMachine *s, HostSta
   st->raster->vram_write_count = 0U;
   svc_r_bytes(r, st->line0, GENESIS_VDP_VRAM_BYTES);
   REQ(svc_r_done(r));
-  REQ(st->fields.fifo_idx < 4U && st->fields.capture_line >= -1 && st->fields.capture_line <= (int32_t)GENESIS_RASTER_MAX_LINES && st->fields.capture_lines_done <= GENESIS_RASTER_MAX_LINES);
-  REQ(not_far_ahead(st->fields.fill_end, s->now, 4U));
-  REQ(st->fields.capture_line < 0 || near_tick(st->fields.capture_line_tick, s->now, 4U));
-  REQ(st->fields.capture_line >= 0 || st->fields.capture_lines_done <= GENESIS_RASTER_MAX_LINES);
+  REQ(st->fields.fifo_idx < 4U && st->fields.capture_line >= -1 && st->fields.capture_line <= (int32_t)(s->pal ? 240U : GENESIS_RASTER_MAX_LINES) &&
+      st->fields.capture_lines_done <= (s->pal ? 240U : GENESIS_RASTER_MAX_LINES)); /* against the display's height: get_tall_display */
+  REQ(not_far_ahead(s, st->fields.fill_end, s->now, 4U));
+  REQ(st->fields.capture_line < 0 || near_tick(s, st->fields.capture_line_tick, s->now, 4U));
   st->fields.dma_armed = 0U;
   return 1;
 }
@@ -844,7 +849,7 @@ static ScdSnapshotStatus get_z80(SvcReader *r, ScdMachine *live, const ScdMachin
   /* the Z80 and the sound devices follow the main bus clock within a few frames from BOTH sides: a crafted far-behind clock would make the next catch-up run for ages */
   {
     const uint64_t master = stage_rt->scheduler.master_ticks;
-    const uint64_t slack = 4U * GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
+    const uint64_t slack = 4U * (FRAME_TICKS_OF(s) / 500000U);
     const uint64_t base = st->machine->cycle_base_master_ticks, cycles = st->machine->cpu.state.cycles;
     const uint64_t ym = st->audio->ym_samples, psg = st->audio->psg.ticks;
     const int runnable = st->machine->bound_ordinal != 0U && stage_rt->devices.z80_bus.reset_released && !stage_rt->devices.z80_bus.bus_requested;
@@ -880,19 +885,19 @@ static void z80_stage_free(Z80Stage *st) {
  * proves integrity, so the bound is semantic. Idle processors (STOP, a held sub) legitimately lag and are not bounded: they do no work for the gap. */
 static int clocks_agree(const ScdMachine *s, const GenesisRuntime *host_rt) {
   const uint64_t now = s->now;
-  if (!s->cpu[0].irq.stopped && !near_tick(s->cpu[0].next, now, 8U)) return 0;
-  if (!s->cpu[1].irq.stopped && !s->ga.sub_halted && !near_tick(s->cpu[1].next, now, 8U)) return 0;
-  if (!not_far_ahead(s->hint_next * SCD_LINE_TICKS_MACHINE, now, 6U)) return 0;   /* the line counter is advanced lazily (a closed-form skip over whole frames), so it may lag; it is never ahead */
-  if (s->cdc.dma_state == SCD_DMA_RUNNING && !near_tick(s->cdc.dma_base, now, 4U)) return 0;
-  if (s->gfx.busy && !near_tick(s->gfx.base, now, 4U)) return 0;
-  if (host_rt->scheduler.master_ticks > TICKS_LIMIT / 500000U || !near_tick(host_rt->scheduler.master_ticks * 500000U, now, 6U)) return 0;
+  if (!s->cpu[0].irq.stopped && !near_tick(s, s->cpu[0].next, now, 8U)) return 0;
+  if (!s->cpu[1].irq.stopped && !s->ga.sub_halted && !near_tick(s, s->cpu[1].next, now, 8U)) return 0;
+  if (!not_far_ahead(s, s->hint_next * SCD_LINE_TICKS_MACHINE, now, 6U)) return 0;   /* the line counter is advanced lazily (a closed-form skip over whole frames), so it may lag; it is never ahead */
+  if (s->cdc.dma_state == SCD_DMA_RUNNING && !near_tick(s, s->cdc.dma_base, now, 4U)) return 0;
+  if (s->gfx.busy && !near_tick(s, s->gfx.base, now, 4U)) return 0;
+  if (host_rt->scheduler.master_ticks > TICKS_LIMIT / 500000U || !near_tick(s, host_rt->scheduler.master_ticks * 500000U, now, 6U)) return 0;
   if (s->mix.enabled) {   /* the PCM sample clock is brought up to the mix timeline every frame: at most a few frames of sample events behind */
     /* The runtime's sample grid (scd_pcm_run): events fall at origin + k x period and `samples` counts those strictly before the last synchronised tick, i.e.
      * ceil((tick - origin) / period) for tick > origin (0 otherwise). The last synchronisation is never later than `now`, so the count is never ahead of the grid at `now`
      * (one event of slack for the instruction-start/event-time difference) and trails it by at most a few frames of events. Unsigned distances are compared without subtracting the smaller. */
     const uint64_t period = SCD_TIMER_UNIT_SUB_CYCLES * scd_sub_cycle_ticks(s);
     const uint64_t grid = now > s->pcm.origin ? (now - s->pcm.origin + period - 1U) / period : 0U;
-    const uint64_t slack = 4U * FRAME_TICKS / period + 4U;
+    const uint64_t slack = 4U * FRAME_TICKS_OF(s) / period + 4U;
     if (s->pcm.samples > grid + 1U) return 0;
     if (grid > s->pcm.samples && grid - s->pcm.samples > slack) return 0;
   }
@@ -923,7 +928,7 @@ static void put_mod(SvcWriter *w, const ScdMachine *m, ScdSnapshotStatus *status
 
 /* SEG-154 (ADR 0366 2.12): the native firmware's private state: a section schema, then the fields in the owner's order (scd_native_state_visit). Everything the game can see of
  * the firmware is in guest memory and travels with it. */
-#define NATIVE_SECTION_SCHEMA 4U   /* 2: the restart flag, scan, stand-by, subcode and _CDBOOT, the subcode buffer (ADR 0368); 3: the drive reports, the LEDs, one request slot (ADR 0370); 4: the medium's blocks in a backup RAM call, _mburam (ADR 0372) */
+#define NATIVE_SECTION_SCHEMA 5U   /* 2: the restart flag, scan, stand-by, subcode and _CDBOOT, the subcode buffer (ADR 0368); 3: the drive reports, the LEDs, one request slot (ADR 0370); 4: used by two unmerged layouts, never released; 5: the program-written TOC flag, the place MSCPAUSEOFF returns to, the medium's blocks in a backup RAM call, _mburam (ADR 0372) */
 static void native_put_u32(void *context, uint32_t *v) { svc_w_u32((SvcWriter *)context, *v); }
 static void native_put_u64(void *context, uint64_t *v) { svc_w_u64((SvcWriter *)context, *v); }
 static void native_put_bytes(void *context, uint8_t *data, uint32_t length) { svc_w_bytes((SvcWriter *)context, data, length); }
@@ -931,18 +936,51 @@ static void native_get_u32(void *context, uint32_t *v) { *v = svc_r_u32((SvcRead
 static void native_get_u64(void *context, uint64_t *v) { *v = svc_r_u64((SvcReader *)context); }
 static void native_get_bytes(void *context, uint8_t *data, uint32_t length) { svc_r_bytes((SvcReader *)context, data, length); }
 
+/* SEG-154-T009 (ADR 0371): what only a 50 Hz program's section has at its end (the standard is the program's: a state of another profile is refused by the firmware identity): the display height and the samples of lines 224-239 of the frame in progress (the host section has the first 224). */
+static void put_tall_display(SvcWriter *w, ScdMachine *m) {
+  void *host, *raster, *line0;
+  size_t host_bytes, raster_bytes, line0_bytes;
+  ScdVdpHostFields f;
+  const GenesisRasterLine *extra;
+  unsigned i, j;
+  if (scd_vdp_host_access(m, &host, &host_bytes, &raster, &raster_bytes, &line0, &line0_bytes, &f) != 0) return; /* refused before (the host section needs it, too) */
+  extra = (const GenesisRasterLine *)f.raster_extra;
+  svc_w_u8(w, m->display_240);
+  if (!m->display_240) return;
+  for (i = 0U; i < GENESIS_RASTER_EXTRA_LINES; ++i) {
+    for (j = 0U; j < GENESIS_VDP_REGISTER_COUNT; ++j) svc_w_u16(w, extra[i].registers[j]);
+    svc_w_bytes(w, extra[i].cram, GENESIS_VDP_CRAM_BYTES);
+    svc_w_bytes(w, extra[i].vsram, GENESIS_VDP_VSRAM_BYTES);
+  }
+}
+
+static int get_tall_display(SvcReader *r, ScdMachine *s, HostStage *st) {
+  unsigned i, j;
+  s->display_240 = svc_r_u8(r);
+  REQ(s->display_240 <= 1U);
+  for (i = 0U; s->display_240 && i < GENESIS_RASTER_EXTRA_LINES; ++i) {
+    for (j = 0U; j < GENESIS_VDP_REGISTER_COUNT; ++j) st->extra[i].registers[j] = svc_r_u16(r);
+    svc_r_bytes(r, st->extra[i].cram, GENESIS_VDP_CRAM_BYTES);
+    svc_r_bytes(r, st->extra[i].vsram, GENESIS_VDP_VSRAM_BYTES);
+  }
+  REQ(st->fields.capture_line < (int32_t)scd_display_lines(s) && st->fields.capture_lines_done <= scd_display_lines(s));
+  return 1;
+}
+
 static void put_native(SvcWriter *w, ScdMachine *m) {
   const ScdNativeStateVisitor v = {w, native_put_u32, native_put_u64, native_put_bytes};
   svc_w_u32(w, NATIVE_SECTION_SCHEMA);
   scd_native_state_visit(m, &v);
   svc_w_bytes(w, m->subcode_buffer, sizeof m->subcode_buffer);
+  if (m->pal) put_tall_display(w, m);
 }
 
-static int get_native(SvcReader *r, ScdMachine *s) {
+static int get_native(SvcReader *r, ScdMachine *s, HostStage *st) {
   const ScdNativeStateVisitor v = {r, native_get_u32, native_get_u64, native_get_bytes};
   REQ(svc_r_u32(r) == NATIVE_SECTION_SCHEMA);
   scd_native_state_visit(s, &v);
   svc_r_bytes(r, s->subcode_buffer, sizeof s->subcode_buffer);
+  if (s->pal) REQ(get_tall_display(r, s, st));
   REQ(svc_r_done(r));
   if (s->backup_ram_present == 0U && s->native.bram.call.busy != 0U) {   /* a call that has read blocks of a backup RAM this machine does not have (the section before this one is decoded) */
     uint32_t i;
@@ -1226,7 +1264,7 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
   if ((flags & FLAG_NATIVE) != 0U) {
     SECTION_READER(SEC_NATIVE);
     status = SCD_SNAPSHOT_INVALID_STATE;
-    if (!get_native(&r, stage)) goto done;
+    if (!get_native(&r, stage, &host)) goto done;
   }
 #undef SECTION_READER
   if ((flags & FLAG_MOD) != 0U) {
@@ -1251,6 +1289,7 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
     memcpy(live_host, host.rt, host_bytes);
     memcpy(live_raster, host.raster, raster_bytes);
     memcpy(live_line0, host.line0, line0_bytes);
+    memcpy(ignored.raster_extra, host.extra, sizeof host.extra);
     scd_vdp_host_set_fields(machine, &host.fields);
 #ifdef SEGARECOMP_GENESIS_SOUND
     if ((flags & FLAG_Z80) != 0U) {

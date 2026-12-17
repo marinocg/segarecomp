@@ -162,6 +162,8 @@ struct SaveOutcome {
 [[nodiscard]] std::filesystem::path cache_root();   // SEGARECOMP_CACHE_DIR, else the data root named by the saved data-location file (data_location.hpp), else default_cache_root()
 [[nodiscard]] std::filesystem::path default_cache_root();
 [[nodiscard]] std::filesystem::path data_bootstrap_file();
+// Another Segarecomp process uses the same data location (data_location.hpp InstanceMarker); always false with SEGARECOMP_CACHE_DIR, which is outside that protocol.
+[[nodiscard]] bool other_launcher_running();
 // SEG-150-T009: the environment overrides as the data-location core wants them, and what the startup recovery of a pending move did (RecoveryAction::none when
 // nothing was pending, or when SEGARECOMP_CACHE_DIR governs the cache so that no recovery runs). Both are read from the same once-per-process state cache_root() uses.
 [[nodiscard]] DataEnvironment data_environment();
@@ -345,7 +347,7 @@ private:
 };
 
 
-// SEG-078-T003 (ADR 0205): one asynchronous `segarecomp sega-cd build` of a Sega CD game (the user's BIOS and CUE sheet), the self-service build. It runs the
+// SEG-078-T003 (ADR 0205): one asynchronous `segarecomp sega-cd build` of a Sega CD game (the user's CUE sheet, and BIOS or the native firmware), the self-service build. It runs the
 // product CLI (multi-pass: emit, compile with the bundled compiler, run a build pass, admit what the machine itself proves, confirm) in
 // `<out_dir>.partial`, parses its `@stage`/`@round`/`@result` lines, and publishes by rename. Cancellation terminates the CLI and everything it started and
 // removes the attempt's own folder; a finished build is never replaced by a cancelled or failed attempt. Poll from the UI thread.
@@ -354,7 +356,8 @@ enum class ScdBuildMode { compatibility, file_first, optimized };
 inline constexpr const char *scd_build_default_budget = "300000000";   // the default --budget of `segarecomp sega-cd build` (a build pass is always bounded)
 [[nodiscard]] const char *scd_build_mode_code(ScdBuildMode mode);   // "compatibility" | "file_first" | "optimized"
 struct ScdBuildRequest {
-  std::filesystem::path bios, cue, out_dir;   // out_dir receives program-viewer[.exe], program[.exe], status.json, build.log
+  std::filesystem::path bios, cue, out_dir;   // bios: empty with native_firmware; out_dir receives program-viewer[.exe], program[.exe], status.json, build.log
+  bool native_firmware = false;   // SEG-154-T010 (ADR 0366): `--firmware native` instead of `--bios`; a mod must declare that it supports it (ADR 0373)
   ScdBuildMode mode = ScdBuildMode::file_first;   // the next build's choice: File-first unless the user chose Compatibility or the EXPERIMENTAL Optimized (ADR 0208, 0363)
   bool default_mode = true;   // the user chose nothing: a disc whose files cannot be listed is then built as Compatibility (and says so) instead of failing
   // SEG-148-T016 (ADR 0359): the Modded build of an installed mod package ("" = Vanilla). A package that edits the disc is built by `segarecomp mod disc-build` (the program and the patched copy of the

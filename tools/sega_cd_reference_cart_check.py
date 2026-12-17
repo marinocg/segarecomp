@@ -157,7 +157,7 @@ def compare(expect, works, media, protect):
 
 def run_case(name, local, tool, variant, reuse):
     case, image = CASES[name]
-    shared, home = local / "cart" / name, local / ("cart-" + variant.name) / name
+    shared, home = variant.native(local, "cart") / name, local / ("cart-" + variant.name) / name
     with P.LOCK:                                                   # the assembler's IP prefix and the fixture's SP are module settings
         expect = json.loads(json.dumps(R.build(case, shared)))
         R.build(case, home)
@@ -167,7 +167,7 @@ def run_case(name, local, tool, variant, reuse):
     C.run_reference(home / "disc.cue", local, home / "reference", variant, 9000, ("--until", "%X=A55A" % expect["done"], "--cart", str(medium) if image is not None else "none"))
     out = shared / "native"
     final = out / "final.bin"
-    report = C.run_native(shared / "disc.cue", local, out, tool, 2000000000, ("--ram-cartridge", str(medium), "--ram-cartridge-out", str(final)) if image is not None else (), reuse=reuse)
+    report = C.run_native(shared / "disc.cue", local, out, tool, variant, 2000000000, ("--ram-cartridge", str(medium), "--ram-cartridge-out", str(final)) if image is not None else (), reuse=reuse)
     if report:
         (out / "report.json").write_text(json.dumps(report))
     report = json.loads((out / "report.json").read_text())

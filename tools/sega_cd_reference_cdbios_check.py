@@ -252,6 +252,64 @@ def music_other_tracks(p):
         p.trace(6, f"track {track}")
 
 
+def first_pauseoff(*requests):
+    """The first MSCPAUSEOFF of a program, then a second one after another stop."""
+    def program(p):
+        p.drvinit()
+        for fn, a0 in requests:
+            p.call(fn, a0=a0)
+            p.wait(40)
+        p.call(0x04)
+        p.wait(20)
+        p.trace(3, "first MSCPAUSEOFF")
+        p.call(0x02)
+        p.wait(20)
+        p.call(0x04)
+        p.wait(20)
+        p.trace(3, "second, after a stop")
+    return program
+
+
+STOP = (0x02, [0])
+for _name, _requests in {"init": (), "play": ((0x11, [3]),), "play_stop": ((0x11, [3]), STOP), "time_stop": ((0x14, [0x0003, 0x0500]), STOP), "once": ((0x12, [2]),), "once_stop": ((0x12, [2]), STOP),
+                         "seek_stop": ((0x15, [2]), STOP), "read": ((0x17, [0, 24]),), "read_stop": ((0x17, [0, 24]), STOP), "paused_before": ((0x11, [3]), (0x03, [0]), STOP),
+                         "scanned_before": ((0x11, [3]), (0x05, [0]), (0x07, [0]), STOP)}.items():
+    CASES["pauseoff_" + _name] = first_pauseoff(*_requests)
+
+
+@case
+def pauseoff_once_ended(p):
+    """The first MSCPAUSEOFF after a one-track play that reached its end by itself."""
+    p.drvinit()
+    p.call(0x12, a0=[2])
+    p.wait(40)
+    p.until(0x05)
+    p.wait(20)
+    p.trace(3, "ended by itself")
+    p.call(0x04)
+    p.wait(40)
+    p.trace(6, "MSCPAUSEOFF")
+
+
+@case
+def drvinit_again(p):
+    """DRVINIT while music plays, without and with auto-play."""
+    p.drvinit()
+    p.call(0x11, a0=[3])
+    p.wait(40)
+    p.call(0x10, a0=[0x01FF])
+    p.wait(60)
+    p.trace(4, "the drive rests at the start")
+    p.call(0x04)
+    p.wait(20)
+    p.trace(3, "and plays from there")
+    p.call(0x11, a0=[3])
+    p.wait(40)
+    p.call(0x10, a0=[0x82FF])
+    p.wait(60)
+    p.trace(4, "auto-play goes on")
+
+
 @case
 def requests_replace(p):
     p.drvinit()
@@ -259,6 +317,7 @@ def requests_replace(p):
     p.call(0x11, a0=[3])
     p.wait(40)
     p.trace(6, "last play wins")
+    p.wait(1)                                                      # the burst inside one drive tick: a tick in its middle would take some of the requests
     for fn in (0x03, 0x04, 0x02, 0x03):
         p.call(fn)
     p.wait(20)
@@ -398,7 +457,8 @@ def positions_ok(rows):
             lba = (bcd(s[8]) * 60 + bcd(s[9])) * 75 + bcd(s[10]) - 150
             rel = (bcd(s[12]) * 60 + bcd(s[13])) * 75 + bcd(s[14])
             track = s[7]
-            if track not in starts or not (lba >= S.LEADOUT - 1 or abs(abs(lba - starts[track]) - rel) <= 8 or abs(abs(lba - starts.get(track + 1, starts[track])) - rel) <= 8):
+            if track not in starts or not (lba >= S.LEADOUT - 1 or abs(abs(lba - starts[track]) - rel) <= 8 or abs(abs(lba - starts.get(track + 1, starts[track])) - rel) <= 8
+                                       or (lba < starts[track] and track - 1 in starts and abs((lba - starts[track - 1]) - rel) <= 8)):  # in the named track's pregap the relative time may still be the previous track's
                 return False
     return True
 
@@ -414,6 +474,21 @@ def settled(samples):
     return out
 
 
+def rest(samples):
+    """The track of the last settled sample (stopped, playing or paused), and - paused - the sector the drive rests at. None: the trace shows no settled drive at all."""
+    for s in reversed(samples):
+        if s[0] in (0x00, 0x01, 0x05) and any(s):
+            bcd = lambda b: (b >> 4) * 10 + (b & 15)
+            at = (bcd(s[8]) * 60 + bcd(s[9])) * 75 + bcd(s[10]) if s[0] == 0x05 and s[8] != 0xFF else None
+            return s[0], s[7] if s[7] != 0xFF else None, at
+    return None
+
+
+def same_rest(a, b):
+    """The same state and track (a track the drive has not reported yet says nothing); two resting positions at most 8 sectors apart (the drive's landing and report delays)."""
+    return a is not None and b is not None and a[0] == b[0] and (None in (a[1], b[1]) or a[1] == b[1]) and (None in (a[2], b[2]) or abs(a[2] - b[2]) <= 8)
+
+
 def compare(reference, native):
     (a, pa), (b, pb) = reference, native
     different = []
@@ -424,6 +499,8 @@ def compare(reference, native):
                     different.append((f"{x[1]}: {k}", hex(x[2][k]), hex(y[2][k])))
         elif settled(x[2]) != settled(y[2]):
             different.append((f"{x[1]}: settled states", settled(x[2]), settled(y[2])))
+        elif not same_rest(rest(x[2]), rest(y[2])):
+            different.append((f"{x[1]}: where it ends", rest(x[2]), rest(y[2])))
     for side, rows in (("reference", a), ("native", b)):
         if not positions_ok(rows):
             different.append((f"{side}: positions", "", ""))
@@ -438,12 +515,12 @@ def run_reference(cue, local, out, variant, frames, extra=()):
     subprocess.run([str(local / "reference"), str(variant.system), str(local / "save"), str(variant.dress(cue)), str(frames), str(out), *variant.pads(), *extra], check=True, capture_output=True, timeout=900)
 
 
-def run_native(cue, local, out, tool, budget, extra=(), reuse=False):
+def run_native(cue, local, out, tool, variant, budget, extra=(), reuse=False):
     out.mkdir(parents=True, exist_ok=True)
     if reuse and (out / "prg_ram.bin").exists():
         return {}
     build = out / "build"
-    subprocess.run([str(tool), "sega-cd", "build", "--firmware", "native", "--cue", str(cue), "--output", str(build), "--runtime-dir", str(HERE.parent), "--cc", "cc", "--budget", "3000000",
+    subprocess.run([str(tool), "sega-cd", "build", "--firmware", "native", "--firmware-profile", variant.profile, "--cue", str(variant.dress(cue)), "--output", str(build), "--runtime-dir", str(HERE.parent), "--cc", "cc", "--budget", "3000000",
                     "--cache-dir", str(local / "cache")], capture_output=True, timeout=900)
     status = json.loads((build / "status.json").read_text())
     done = subprocess.run([str(build / status.get("program", "program")), "--disc-dir", str(cue.parent), "--instruction-budget", str(budget), "--dump-dir", str(out), *extra], capture_output=True, text=True,
@@ -456,13 +533,15 @@ def run_case(name, local, tool, variant, reuse):
     for side in ("reference", "native"):
         p = Program()
         CASES[name](p)
-        home = local / ("cdbios-" + variant.name if side == "reference" else "cdbios") / name
+        home = (local / ("cdbios-" + variant.name) if side == "reference" else variant.native(local, "cdbios")) / name
         out = home / side
         cue = p.disc(home)
         if side == "reference":
             run_reference(cue, local, out, variant, 5000, ("--until", "%X=A55A" % (DONE_WORD & 0xFFFF)))
+            if not P.sub_started(out):
+                return None
         else:
-            report = run_native(cue, local, out, tool, 600000000, reuse=reuse)
+            report = run_native(cue, local, out, tool, variant, 600000000, reuse=reuse)
             if report.get("stop", {}).get("class") == "firmware_fault":
                 return [("native stops", "", json.dumps(report["firmware"]["fault"]))]
         sides.append(p.records(out))
@@ -471,14 +550,19 @@ def run_case(name, local, tool, variant, reuse):
 
 def run_bram(name, local, tool, variant, reuse):
     """The backup RAM sequences of the native fixture, on a blank medium: results, data and the final medium."""
-    out, home = local / "cdbios" / name, local / ("cdbios-" + variant.name) / name
+    out, home = variant.native(local, "cdbios") / name, local / ("cdbios-" + variant.name) / name
     expect = N.build(name, out)["bram"]
     N.build(name, home)
     blank = local / "blank.bram"
     blank.write_bytes(bytes(8192))
-    medium = blank if name == "bram" else local / "cdbios" / "bram" / "native" / "medium.bin"
-    run_reference(home / "disc.cue", local, home / "reference", variant, 4000, ("--bram", str(medium)))
-    run_native(out / "disc.cue", local, out / "native", tool, 400000000, ("--backup-ram", str(medium), "--backup-ram-out", str(out / "native" / "medium.bin")), reuse)
+    medium = blank if name == "bram" else variant.native(local, "cdbios") / "bram" / "native" / "medium.bin"
+    ready = medium.exists()                                        # only a compared `bram` leaves its medium; without it this run still shows whether the sub program starts
+    run_reference(home / "disc.cue", local, home / "reference", variant, 4000, ("--bram", str(medium if ready else blank)))
+    if not P.sub_started(home / "reference"):
+        return None
+    if not ready:
+        raise SystemExit(f"{name}: run the case `bram` of this profile first, it writes the medium")
+    run_native(out / "disc.cue", local, out / "native", tool, variant, 400000000, ("--backup-ram", str(medium), "--backup-ram-out", str(out / "native" / "medium.bin")), reuse)
     images = [(home / "reference" / "bram.bin").read_bytes(), (out / "native" / "medium.bin").read_bytes()]
     programs = [p.read_bytes() for p in (home / "reference" / "prg_ram.bin", out / "native" / "prg_ram.bin")]
     different = []
@@ -517,11 +601,13 @@ SERVICES = {
 
 
 def run_service(name, local, tool, variant, reuse):
-    out, home = local / "cdbios" / ("service-" + name), local / ("cdbios-" + variant.name) / ("service-" + name)
+    out, home = variant.native(local, "cdbios") / ("service-" + name), local / ("cdbios-" + variant.name) / ("service-" + name)
     S.build(name, out)
     S.build(name, home)
     run_reference(home / "disc.cue", local, home / "reference", variant, 9000 if name == "standby" else 4000)
-    run_native(out / "disc.cue", local, out / "native", tool, 400000000, reuse=reuse)
+    if not P.sub_started(home / "reference"):
+        return None
+    run_native(out / "disc.cue", local, out / "native", tool, variant, 400000000, reuse=reuse)
     programs = [p.read_bytes() for p in (home / "reference" / "prg_ram.bin", out / "native" / "prg_ram.bin")]
     ranges, block = SERVICES[name]
     different = [(f"{name}: record bytes {a}-{b - 1}", *(p[S.RES + a:S.RES + b].hex() for p in programs)) for a, b in ranges if len({p[S.RES + a:S.RES + b] for p in programs}) != 1]
@@ -542,7 +628,7 @@ def main(argv=None):
     ap.add_argument("--report", type=pathlib.Path)
     ap.add_argument("--results", type=pathlib.Path, help="the committed results file to update (a run of every case)")
     ap.add_argument("--variant", default="us110", help="which original BIOS of <local>/variants.json")
-    ap.add_argument("--reuse-native", action="store_true", help="compare with the native dumps of the last run (the native firmware does not depend on the variant)")
+    ap.add_argument("--reuse-native", action="store_true", help="compare with the native dumps of the last run (they depend on the variant's firmware profile only)")
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--details", action="store_true", help="print both sides of a difference (local diagnosis only)")
     ap.add_argument("case", nargs="*")
@@ -558,13 +644,13 @@ def main(argv=None):
         results[name] = run_bram(name, *more)
     for name in (n for n in (args.case or SERVICES) if n in SERVICES):
         results[name] = run_service(name, *more)
-    rows = [{"case": n, "verdict": "different" if d else "equal", **({"differences": [x[0] for x in d]} if d else {})} for n, d in results.items()]
+    rows = [{"case": n, "verdict": "not_comparable", "reason": P.NOT_STARTED} if d is None else {"case": n, "verdict": "different" if d else "equal", **({"differences": [x[0] for x in d]} if d else {})} for n, d in results.items()]
     for row in rows:
         print(json.dumps(row))
         if args.details:
-            for what, a, b in results[row["case"]]:
+            for what, a, b in results[row["case"]] or ():
                 print("   ", what, "\n      reference", a, "\n      native   ", b)
-    count = {v: sum(r["verdict"] == v for r in rows) for v in ("equal", "different")}
+    count = {v: sum(r["verdict"] == v for r in rows) for v in ("equal", "different", "not_comparable")}
     bios = variant.bios.read_bytes()
     if args.report:
         args.report.write_text(json.dumps({"schema": 1, "reference": {"bios_sha256": hashlib.sha256(bios).hexdigest(), "machine": "Genesis Plus GX"}, "cases": len(rows), "verdicts": count, "results": rows}, indent=1) + "\n")

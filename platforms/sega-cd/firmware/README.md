@@ -13,7 +13,7 @@ selectors MSCPLAY, MSCPLAY1, MSCPLAYR, MSCPLAYT, MSCSEEK, MSCSEEK1, MSCSEEKT, MS
 through the same drive process (ADR 0366 section 2.9). `_BURAM` (BRMINIT, BRMSTAT, BRMSERCH, BRMREAD, BRMWRITE, BRMDEL, BRMFORMAT, BRMDIR,
 BRMVERIFY) works over the public backup RAM on-media format (`platforms/sega-cd/runtime/scd_native_bram.c`; the internal 8 KiB medium is the
 `--backup-ram` machine input; ADR 0366 section 2.10), and `_mburam` over an external backup RAM cartridge (`--ram-cartridge`; ADR 0372). Scan, stand-by, tray, TOC write, P/Q subcode, `_CDBOOT` 0-5,
-the return to the firmware and a reset of the sub alone are ADR 0368. 64 entries of the main boot-ROM library at `$280` work. The contract of the library, `_CDBIOS`, `_CDBOOT` and `_BURAM` was compared with an original US 1.10 firmware on an independent emulator (ADR 0370; `docs/testing/sega-cd-native-firmware-reference.md`). The undocumented selectors and the
+the return to the firmware and a reset of the sub alone are ADR 0368. 64 entries of the main boot-ROM library at `$280` work. The contract of the library, `_CDBIOS`, `_CDBOOT` and `_BURAM` was compared with original US 1.00 and 1.10 firmware on an independent emulator (ADR 0370; `docs/testing/sega-cd-native-firmware-reference.md`). The undocumented selectors and the
 remaining library entries (system initialization, those without any public description) are not implemented: a call is the typed stop `firmware_fault` (class 1
 documented-unimplemented, class 2 unknown selector, class 3 invalid request).
 
@@ -22,8 +22,10 @@ documented-unimplemented, class 2 unknown selector, class 3 invalid request).
 - `tools/sega_cd_firmware_report.py check|report`: validates the inventory and produces the capability report (JSON or Markdown). It refuses to count
   a service as implemented without a test, or as validated without evidence.
 - `tools/sega_cd_native_firmware_fixture.py` (with `tools/sega_cd_native_mainlib_fixture.py`) and the tests `sega_cd_native_firmware_test`,
-  `_cdbios_`, `_services_`, `_cdda_`, `_bram_` (and `sega_cd_ram_cartridge_test`), `_mainlib_`, `_file_first_` and `_snapshot_test`: project-authored synthetic discs and the
+  `_cdbios_`, `_services_`, `_cdda_`, `_bram_` (and `sega_cd_ram_cartridge_test`), `_mainlib_`, `_file_first_`, `_region_` and `_snapshot_test`: project-authored synthetic discs and the
   behavioural tests.
+
+The disc's region chooses the firmware profile: US, Japan or Europe Model 1, Europe with 50 Hz timing; `--firmware-profile us-model2|jp-model2|eu-model2` asks for a Model 2 (ADR 0371).
 
 A native build compiles the disc's files before the first run (file-first, ADR 0367), so a title usually needs one to three build rounds. Use
 `--file-first off` only as a control.

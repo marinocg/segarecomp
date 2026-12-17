@@ -105,6 +105,14 @@ void test_import(const fs::path &base) {
          "import: confirmed, the old one is kept under a free name");
   spit(destination, text(scd::formatted_ram_cartridge(0x8000)));
   expect(scd::import_ram_cartridge(from, to, false).outcome == I::imported && slurp(destination) == a, "import: an empty formatted cartridge holds nothing to keep");
+  // an empty source is never traded against anything; the check writes nothing
+  spit(destination, b);
+  spit(source, text(scd::formatted_ram_cartridge(0x20000)));
+  expect(scd::check_ram_cartridge_import(from, to) == I::nothing_to_do && scd::import_ram_cartridge(from, to, true).outcome == I::nothing_to_do && slurp(destination) == b, "import: an empty source replaces nothing");
+  spit(source, a);
+  expect(scd::check_ram_cartridge_import(from, to) == I::needs_replace && slurp(destination) == b, "check: another cartridge, nothing written");
+  fs::remove(destination);
+  expect(scd::check_ram_cartridge_import(from, to) == I::ready && !fs::exists(destination), "check: ready, nothing written");
   spit(destination, "not a cartridge");
   expect(scd::import_ram_cartridge(from, to, true).outcome == I::destination_unreadable && slurp(destination) == "not a cartridge", "import: a destination of no supported size is never replaced");
   spit(source, "neither");

@@ -163,8 +163,8 @@ static void unrecorded(void) {
 
 static void pacing(void) {
   uint64_t num = 0U, den = 0U;
-  row(scd_frame_ticks() == FRAME && FRAME / MASTER == 896040U, "the machine's frame is 262 lines * 3,420 master clocks");
-  row(genesis_pacer_period(scd_frame_ticks(), SCD_TICKS_PER_SECOND, &num, &den) == 0 && num / den == 16688154U && num % den != 0U,
+  row(scd_frame_ticks(m) == FRAME && FRAME / MASTER == 896040U, "the machine's frame is 262 lines * 3,420 master clocks");
+  row(genesis_pacer_period(scd_frame_ticks(m), SCD_TICKS_PER_SECOND, &num, &den) == 0 && num / den == 16688154U && num % den != 0U,
       "the frame period derived from the machine is 16,688,154.5 ns (59.92 Hz), not 60 Hz (16,666,666 ns)");
   row(num / den != 16666666U && num * 60U != UINT64_C(1000000000) * den, "the machine period is not a literal 60.0 Hz");
   row(genesis_pacer_period(0U, 1U, &num, &den) == -1 && genesis_pacer_period(1U, 0U, &num, &den) == -1, "a zero argument is refused");
@@ -185,9 +185,9 @@ static void pacing_total(void) {
   host.now_ns = fake_now;
   host.sleep_ns = fake_sleep;
   genesis_pacer_init(&pacer, 0);
-  genesis_pacer_period(scd_frame_ticks(), SCD_TICKS_PER_SECOND, &num, &den);
+  genesis_pacer_period(scd_frame_ticks(m), SCD_TICKS_PER_SECOND, &num, &den);
   for (i = 0U; i < frames; ++i) {
-    if (genesis_pacer_wait_period(&pacer, &host, scd_frame_ticks(), SCD_TICKS_PER_SECOND) != 0) break;
+    if (genesis_pacer_wait_period(&pacer, &host, scd_frame_ticks(m), SCD_TICKS_PER_SECOND) != 0) break;
   }
   /* the first wait only starts the schedule; the clock then sleeps to each following deadline: after `frames` waits the clock stands at
    * the deadline of wait number `frames` = (frames - 1) exact periods */

@@ -8,7 +8,7 @@ The launcher is run without a window (`Segarecomp --sega-cd ...`: the same core 
 Checked: the program is verified against the BIOS and the disc before it starts; the viewer opens, the arrow keys reach the pad, closing the window
 is "Closed", the recording replays to the identical report; a mismatched BIOS, a missing disc file, a headless-only build, a program that cannot state
 itself (an older build), a changed program and an absent program are typed refusals; the automatic build is the typed unsupported state; a typed
-execution stop is reported with its class.
+execution stop is reported with its class. SEG-154-T010: a disc without any BIOS file is added, built with the native firmware and played; mixing the two is refused.
 
 Skipped (exit 0) without SDL3 or off Linux.
 
@@ -28,6 +28,9 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tools"))
 import sega_cd_common as common  # noqa: E402
 import sega_cd_bios_build as build_driver  # noqa: E402
+_argv, sys.argv = sys.argv, [sys.argv[0], SEGARECOMP, CC, str(ROOT)]   # the helpers read their own argument order
+import sega_cd_native_common as native_common  # noqa: E402
+sys.argv = _argv
 
 FRAME = 262 * 3420 * 500_000
 FIRST_ONSET = 111_858 * 500_000
@@ -251,8 +254,8 @@ def main():
         check(ff.get("stop") in (None, "") and ff_report["result"] != "stopped" and result_words(ff_report)[2] == 2 and result_words(ff_report)[5] == 0xCCCC,
               "T007 file-first: the same START script runs the module the legacy build could not compile, at both bases the loader chose (result words %s)" % result_words(ff_report))
         dyn = ff_report["dynamic"]
-        check(dyn["binds"] == 2 and dyn["refusals"] == {} and dyn["retired"] > 0 and dyn["last_refusal"] == "none",
-              "T007 file-first: execution used verified dynamic binding (2 bindings, no refusal) of precompiled bodies")
+        check(dyn["binds"] == 3 and len({b["image"] for b in dyn["bindings"]}) == 2 and dyn["refusals"] == {} and dyn["retired"] > 0 and dyn["last_refusal"] == "none",
+              "T007 file-first: execution used verified dynamic binding of precompiled bodies (the boot-area image once, ADR 0367, and the module at two bases; no refusal)")
         lib_text = (lib_ff / "library.json").read_text()
         check('"file_first": true' in lib_text and '"program_built_mode": "file_first"' in lib_text and '"program_file_first_inventory": "complete"' in lib_text and "experimental_m3" not in lib_text,
               "T007 file-first: the library stores the selection and the built mode (file_first, inventory complete)")
@@ -287,6 +290,143 @@ def main():
         code, out, err, lib_noiso2 = launch(tmp, ["--bios", noiso / "bios.bin", "--cue", noiso / "disc" / "disc.cue", "--build"], build_env, "lib-ff-noiso2")
         check(code == 0 and lines(out).get("build") == "ok" and lines(out).get("build_mode_effective") == "compatibility" and lines(out).get("file_first_inventory") == "unavailable"
               and '"program_file_first_inventory": "unavailable"' in (lib_noiso2 / "library.json").read_text(), "default on a disc without ISO9660: built as Compatibility, and it says so (%s)" % out.replace("\n", " | ")[:300])
+
+        # ---- SEG-154-T010 (ADR 0366): no BIOS file at all. A project-authored disc written against the documented firmware ABI is added, built with the native firmware, verified and
+        # played in the SDL3 viewer. ----
+        nodisc = tmp / "native" / "disc"
+        subprocess.run([sys.executable, str(ROOT / "tools" / "sega_cd_native_firmware_fixture.py"), "build", "--case", "boot", "--out", str(nodisc)], check=True, capture_output=True)
+        native = ["--firmware", "native", "--cue", nodisc / "disc.cue"]
+        code, out, err, lib_native = launch(tmp, [*native, "--build"], env, "lib-native")
+        got = lines(out)
+        check(code == 0 and got.get("build") == "ok" and "\nprogram=verified\n" in out and got.get("state") == "Ready to play" and got.get("run", "").startswith("exited code=0") and got.get("outcome") == "Closed.",
+              "native firmware: the disc alone is built, verified, opened in the viewer and closed (%s)" % (out + err).replace("\n", " | ")[:500])
+        entry = json.loads((lib_native / "library.json").read_text())["games"][0]
+        digest = hashlib.sha256((nodisc / "disc.cue").read_bytes()).hexdigest()
+        check(entry["sega_cd"].get("firmware") == "native" and not [k for k in entry["sega_cd"] if k.startswith("bios")]
+              and entry["sha256"] == hashlib.sha256(("segarecomp-sega-cd-entry-1\nfirmware native\ncue %s\n" % digest).encode()).hexdigest(), "native firmware: the library entry has its documented identity and no BIOS field")
+        native_dir = next((lib_native / "sega-cd").glob("*"))
+        native_report = json.loads((native_dir / "last-report.json").read_text())
+        native_status = json.loads((native_dir / "build" / "status.json").read_text())
+        check(native_status["firmware"]["kind"] == "native" and native_status["bios_sha256"] is None and native_report["firmware"]["fault"] is None and all(n > 0 for n in native_report["firmware"]["steps"]),
+              "native firmware: both processors ran native firmware steps without a fault")
+        native_program = native_dir / "build" / "program-viewer"
+        code, out, err, _ = launch(tmp, ["--bios", bios, "--cue", nodisc / "disc.cue", "--program", native_program], name="lib-native-mixed")
+        check(code == 5 and lines(out).get("program", "").startswith("refused program_bios_mismatch"), "native firmware: its program is refused for a game with a BIOS")
+        code, out, err, _ = launch(tmp, ["--firmware", "native", "--cue", cue, "--program", viewer], name="lib-native-mixed2")
+        check(code == 5 and lines(out).get("program", "").startswith("refused program_bios_mismatch"), "native firmware: a program built with a BIOS is refused for a game without one")
+        code, out, err, _ = launch(tmp, [*native, "--bios", bios], name="lib-native-both")
+        check(code == 2 and "exclusive" in err, "native firmware: --bios and --firmware native are a usage error")
+        japan = tmp / "native" / "japan"
+        shutil.copytree(nodisc, japan)
+        track = bytearray((japan / "track01.bin").read_bytes())
+        track[0x1F0:0x1F3] = b"J  "
+        (japan / "track01.bin").write_bytes(track)
+        code, out, err, lib_japan = launch(tmp, ["--firmware", "native", "--cue", japan / "disc.cue", "--build"], env, "lib-native-japan")
+        check(code != 3 and "refusal=firmware_region_" not in out and "entry=sega-cd:" in out, "native firmware: a Japanese disc is accepted (ADR 0371) (%s)" % (out + err).replace("\n", " | ")[:300])
+        track[0x1F0:0x1F3] = b"   "
+        (japan / "track01.bin").write_bytes(track)
+        code, out, err, lib_none = launch(tmp, ["--firmware", "native", "--cue", japan / "disc.cue", "--build"], env, "lib-native-noregion")
+        check(code == 3 and "refusal=firmware_region_unrecognized" in out and not (lib_none / "library.json").exists(), "native firmware: a disc that names no region is refused, never assumed to be a US disc")
+
+        # ---- moving in-game saves between the BIOS version and the native version of one disc, both ways, with real programs on the native side ----
+        def saves_of(library, native_entry):
+            for game in json.loads((library / "library.json").read_text())["games"]:
+                if (game["sega_cd"].get("firmware") == "native") == native_entry:
+                    return library / "sega-cd" / game["sha256"][:16] / "backup-ram.bin"
+            return None
+
+        def result_line(text):
+            found = [l for l in text.splitlines() if l.startswith("saves=")]
+            return found[0] if len(found) == 1 else ""
+
+        # native -> BIOS: the game itself formats, writes, deletes and overwrites files through the firmware; the BIOS version then holds them
+        close = tmp / "close.txt"   # the window is closed long after the fixture's firmware calls have ended
+        close.write_text("600 quit x\n")
+        env = {**env, "SEGARECOMP_SCD_BUILD_ARGS": "--budget " + native_common.BUDGET, "SEGARECOMP_VIEWER_KEY_SCRIPT": str(close)}
+        writer = tmp / "saves-writer"
+        subprocess.run([sys.executable, str(ROOT / "tools" / "sega_cd_native_firmware_fixture.py"), "build", "--case", "bram", "--out", str(writer)], check=True, capture_output=True)
+        with_bios, without = ["--bios", bios, "--cue", writer / "disc.cue"], ["--firmware", "native", "--cue", writer / "disc.cue"]
+        code, out, err, lib_saves = launch(tmp, [*without, "--build"], env, "lib-saves")
+        check(code == 0 and lines(out).get("save") == "stored", "saves: the native program ran and its save was stored (%s)" % (out + err).replace("\n", " | ")[:400])
+        written = saves_of(lib_saves, True).read_bytes()
+        files = [e[0] for e in native_common.BramModel(written).entries()]
+        check(files == ["SAVE_PROT__", "SAVE_THIRD_"], "saves: the independent format model reads the files the game wrote (%s)" % files)
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native"], env, "lib-saves")
+        check(code == 0 and result_line(out).startswith("saves=imported reason=imported files=2 from=sega-cd:") and "kept=" not in out and "run=" not in out, "saves: native -> BIOS, into a game without a save (%s)" % out.replace("\n", " | "))
+        check(saves_of(lib_saves, False).read_bytes() == written and saves_of(lib_saves, True).read_bytes() == written, "saves: the BIOS version holds the same 8 KiB, the source is unchanged")
+        # ADR 0372: the backup RAM cartridge moves with the saves: never over another one without --replace-saves, which keeps it
+        theirs_cart, ours_cart = saves_of(lib_saves, True).with_name("ram-cartridge.bin"), saves_of(lib_saves, False).with_name("ram-cartridge.bin")
+        theirs_cart.write_bytes(b"\x11" * 0x8000)
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native"], env, "lib-saves")
+        check(code == 0 and "cartridge=imported reason=imported" in out and ours_cart.read_bytes() == b"\x11" * 0x8000, "cartridge: copied into a game without one (%s)" % out.replace("\n", " | "))
+        ours_cart.write_bytes(b"\x22" * 0x8000)
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native"], env, "lib-saves")
+        check(code == 5 and "cartridge=refused reason=needs_replace" in out and ours_cart.read_bytes() == b"\x22" * 0x8000, "cartridge: another one is not replaced without a word (%s)" % out.replace("\n", " | "))
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native", "--replace-saves"], env, "lib-saves")
+        check(code == 0 and "kept=ram-cartridge.kept-1.bin" in out and ours_cart.read_bytes() == b"\x11" * 0x8000 and ours_cart.with_name("ram-cartridge.kept-1.bin").read_bytes() == b"\x22" * 0x8000 and
+              theirs_cart.read_bytes() == b"\x11" * 0x8000, "cartridge: --replace-saves keeps the previous one and replaces it")
+        theirs_cart.unlink()
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native"], env, "lib-saves")
+        check(code == 0 and result_line(out).startswith("saves=unchanged reason=identical"), "saves: identical media: nothing to do")
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "bios"], env, "lib-saves")
+        check(code == 5 and result_line(out) == "saves=refused reason=no_such_version", "saves: no other BIOS version of this disc")
+
+        # BIOS -> native: the save a BIOS-run game left (written by the independent model); the native program then reads both files
+        reader = tmp / "saves-reader"
+        made = subprocess.run([sys.executable, str(ROOT / "tools" / "sega_cd_native_firmware_fixture.py"), "build", "--case", "bram_import", "--out", str(reader)], check=True, capture_output=True, text=True)
+        facts = json.loads(made.stdout)["bram"]
+        with_bios, without = ["--bios", bios, "--cue", reader / "disc.cue"], ["--firmware", "native", "--cue", reader / "disc.cue"]
+        launch(tmp, with_bios, env, "lib-saves2")
+        code, out, err, lib_saves2 = launch(tmp, [*without, "--build"], env, "lib-saves2")
+        check(code == 0 and lines(out).get("save") == "stored", "saves: the native version is built and has its own, empty save (%s)" % (out + err).replace("\n", " | ")[:400])
+        model = native_common.BramModel(native_common.backup_ram_tool.formatted_empty())
+        for name, mode, payload in facts["import"]:
+            model.append(name, mode, bytes.fromhex(payload))
+        theirs, ours = saves_of(lib_saves2, False), saves_of(lib_saves2, True)
+        theirs.parent.mkdir(parents=True, exist_ok=True)
+        theirs.write_bytes(model.b)
+        code, out, err, _ = launch(tmp, [*without, "--import-saves-from", "bios"], env, "lib-saves2")
+        check(code == 0 and result_line(out).startswith("saves=imported") and ours.read_bytes() == bytes(model.b), "saves: BIOS -> native, over an empty backup RAM (%s)" % out.replace("\n", " | "))
+        code, out, err, _ = launch(tmp, without, env, "lib-saves2")
+        check(code == 0 and lines(out).get("save") == "stored" and ours.read_bytes() == bytes(model.b), "saves: the native version runs with the imported saves and keeps them")
+        dump = tmp / "saves-dump"
+        dump.mkdir()
+        subprocess.run([str(ours.parent / "build" / "program"), "--disc-dir", str(reader), "--backup-ram", str(ours), "--instruction-budget", "50000000", "--dump-dir", str(dump)], check=False, capture_output=True, timeout=300)
+        prg = (dump / "prg_ram.bin").read_bytes()
+        want = [bytes.fromhex(payload) for _, _, payload in facts["import"]]
+        check(all(prg[at:at + len(data)] == data for at, data in zip(facts["rbuf"], want)), "saves: the same program, headless, read both imported files: their data is in its memory")
+        # a native version with saves of its own is replaced only on request, and kept
+        changed = native_common.BramModel(bytes(model.b))
+        changed.append("LATER_SAVE_", 0, bytes(64))
+        theirs.write_bytes(changed.b)
+        code, out, err, _ = launch(tmp, [*without, "--import-saves-from", "bios"], env, "lib-saves2")
+        check(code == 5 and result_line(out).startswith("saves=refused reason=needs_replace files=3") and ours.read_bytes() == bytes(model.b), "saves: existing saves are not replaced without --replace-saves")
+        for number in (1, 2):
+            held = ours.read_bytes()
+            code, out, err, _ = launch(tmp, [*without, "--import-saves-from", "bios", "--replace-saves"], env, "lib-saves2")
+            check(code == 0 and result_line(out).endswith("kept=backup-ram.kept-%d.bin" % number) and (ours.parent / ("backup-ram.kept-%d.bin" % number)).read_bytes() == held and ours.read_bytes() == bytes(changed.b),
+                  "saves: --replace-saves keeps the previous saves as copy %d and replaces them" % number)
+            changed.append("SAVE_NO_%d__" % number, 0, bytes(64))
+            theirs.write_bytes(changed.b)
+        changed.put_counters(changed.counter(0x10) + 3, changed.counter(0x18))
+        theirs.write_bytes(changed.b)
+        held = ours.read_bytes()
+        code, out, err, _ = launch(tmp, [*without, "--import-saves-from", "bios", "--replace-saves"], env, "lib-saves2")
+        check(code == 5 and result_line(out).startswith("saves=refused reason=source_inconsistent") and ours.read_bytes() == held and theirs.read_bytes() == bytes(changed.b), "saves: a source whose counters contradict its directory is never imported")
+        theirs.write_bytes(model.b)
+        location = tmp / "profile" / "data-location.json"   # another Segarecomp is open on the same data location (this test's own process stands in for it)
+        (location.parent / (location.name + ".instances")).mkdir(parents=True)
+        marker = location.parent / (location.name + ".instances") / str(os.getpid())
+        marker.write_text("segarecomp-instance 1\n")
+        shared = {"SEGARECOMP_DATA_BOOTSTRAP": str(location), "SEGARECOMP_HOME": str(package)}
+        code, out, err, _ = launch(tmp, [*without, "--import-saves-from", "bios", "--replace-saves"], shared, "lib-saves2")
+        check(code == 5 and result_line(out) == "saves=refused reason=other_instance_running" and ours.read_bytes() == held, "saves: refused while another Segarecomp is open")
+        marker.unlink()
+        code, out, err, _ = launch(tmp, [*without, "--import-saves-from", "bios", "--replace-saves"], shared, "lib-saves2")
+        check(code == 0 and result_line(out).startswith("saves=imported") and ours.read_bytes() == bytes(model.b), "saves: and copied once it is closed")
+        for extra in (["--replace-saves"], ["--import-saves-from", "bios", "--build"], ["--import-saves-from", "other"]):
+            code, out, err, _ = launch(tmp, [*without, *extra], env, "lib-saves2")
+            check(code == 2, "saves: usage error: %s" % " ".join(extra))
     print("%d failures" % len(failures))
     return 1 if failures else 0
 

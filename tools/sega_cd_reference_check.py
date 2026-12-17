@@ -11,6 +11,7 @@ The rules, fixed before the comparison:
     names as outputs. A case is `equal` only with all of them.
   * not compared, and counted: other registers (the original destroys some, the native firmware keeps them), the condition codes unless a case names them.
   * `accepted`: a difference a case names beforehand with its reason. It is reported, never hidden.
+  * `not_comparable`: the case needs the disc's sub program and the original never started it. Nothing was compared.
 The report has names, verdicts and counts only: no byte of the BIOS, no trace.
 """
 import argparse
@@ -467,7 +468,10 @@ def run_case(name, local, tool, variant, reuse):
         for baseline in (False, True):
             p, tag = build_probe(name, baseline), name + ("-base" if baseline else "")
             sub = spec["sub"]
-            pair.append(P.reference(p, local, tag, variant, sub_case=sub, pads=spec["pads"]) if side == "reference" else P.native(p, local, tag, tool, sub_case=sub, reuse=reuse))
+            if side == "native" and sub != "boot" and not P.sub_started(sides["reference"][0].out):
+                row = {"case": name, "verdict": "not_comparable", "returns": sides["reference"][0].done, "registers_not_compared": [], "reason": P.NOT_STARTED}
+                return row, ({}, {}, sides["reference"][0], sides["reference"][0])
+            pair.append(P.reference(p, local, tag, variant, sub_case=sub, pads=spec["pads"]) if side == "reference" else P.native(p, local, tag, tool, variant, sub_case=sub, reuse=reuse))
         sides[side] = (pair[0], changes(pair[0], pair[1], pair[0].comm))
     (r, er), (n, en) = sides["reference"], sides["native"]
     touched = er["ram"] | en["ram"]                                # what either side's call changed, by its final value
@@ -499,7 +503,7 @@ def main(argv=None):
     ap.add_argument("--report", type=pathlib.Path)
     ap.add_argument("--results", type=pathlib.Path, help="the committed results file to update (a run of every case)")
     ap.add_argument("--variant", default="us110", help="which original BIOS of <local>/variants.json")
-    ap.add_argument("--reuse-native", action="store_true", help="compare with the native dumps of the last run (the native firmware does not depend on the variant)")
+    ap.add_argument("--reuse-native", action="store_true", help="compare with the native dumps of the last run (they depend on the variant's firmware profile only)")
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--details", action="store_true", help="print both sides of a difference (local diagnosis only: may show BIOS data)")
     ap.add_argument("case", nargs="*")
@@ -524,7 +528,7 @@ def main(argv=None):
                         print("   ", k, [f"{a[NAMES.index(k)]:x}/{b[NAMES.index(k)]:x}" for a, b in zip(r.regs, n.regs)])
                 if not n.done:
                     print("    native stop", n.report.get("stop"), n.report.get("firmware", {}).get("fault"))
-    count = {v: sum(r["verdict"] == v for r in rows) for v in ("equal", "accepted", "different")}
+    count = {v: sum(r["verdict"] == v for r in rows) for v in ("equal", "accepted", "different", "not_comparable")}
     bios = variant.bios.read_bytes()
     report = {"schema": 1, "reference": {"bios_sha256": hashlib.sha256(bios).hexdigest(), "machine": "Genesis Plus GX"}, "cases": len(rows), "verdicts": count, "results": rows}
     if args.report:

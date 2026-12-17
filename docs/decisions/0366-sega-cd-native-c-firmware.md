@@ -330,6 +330,8 @@ and impossible states with recomputed digests).
 - **A program's firmware statement** is genuine when its identity is the one of its stated version, ABI and profile (`judge_native_firmware`). A genuine program
   of another implementation version carries its own firmware whole: it stays playable, and a rebuild replaces the firmware (save states of the old program do
   not load in the new one; backup RAM does). Another ABI, another profile or a statement that does not add up is not a program to run.
+- **Backup RAM moves between versions of one disc.** The launcher judges a medium with the runtime's own codec (`scd_native_bram.c`, section 2.10), copies it whole and byte for byte
+  only when it is formatted, reconciled and holds a file, and keeps what it replaces. Save states and recordings stay with their firmware.
 
 ## 3. Consequences
 

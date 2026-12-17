@@ -258,6 +258,9 @@ void scan_sega_cd_games(StorageReport &report, const Catalog &catalog, const fs:
       // Loose generated files of the folder: counted (logs / other), not removable here.
       for (const char *name : {"run.log", "last-report.json"}) usage.total.logs += measure_path(variant.dir / name);
       for (const char *name : {"build-backup-ram.bin", "replay-backup-ram.bin", "backup-ram.next", "ram-cartridge.next"}) usage.total.other += measure_path(variant.dir / name);
+      std::error_code ec;
+      for (fs::directory_iterator it(variant.dir, ec), end; !ec && it != end; it.increment(ec))   // saves kept before an import replaced them (sega_cd.hpp import_saves)
+        if (const std::string name = it->path().filename().string(); name.rfind("backup-ram.kept-", 0) == 0) usage.user_data += measure_path(it->path());
       for (const char *name : {"backup-ram.bin", "backup-ram.bin.prev", "recordings", "states"}) usage.user_data += measure_path(variant.dir / name);   // SEG-132: save states are the player's data too
       for (const fs::path &file : scd::ram_cartridge_user_files(variant.dir)) usage.user_data += measure_path(file);   // ADR 0372
     }
@@ -546,7 +549,7 @@ Plan plan_remove_from_library(const StorageReport &report, const std::vector<std
   }
   plan.remains = {"Original ROM files (never touched)", "Cover images in the covers folder", delete_cache ? "Nothing else of these games" : "Their build folders in the cache (unlinked until removed)"};
   plan.notes = {"The library entries, titles, history and settings of these games are deleted."};
-  // SEG-109-T004: a Sega CD game's save data and input recordings are the player's own and are never removed; adding the same BIOS and disc again finds them.
+  // SEG-109-T004: a Sega CD game's save data and input recordings are the player's own and are never removed; adding the same disc with the same BIOS or firmware again finds them.
   std::size_t with_user_data = 0;
   for (const auto &id : plan.entry_ids)
     if (const EntryUsage *entry = report.find(id); entry != nullptr && entry->user_data > 0) ++with_user_data;
@@ -565,7 +568,7 @@ Plan plan_remove_from_library(const StorageReport &report, const std::vector<std
     plan.notes.push_back("Only generated build files can be deleted here; game saves and save states are never deleted by Segarecomp.");
   }
   if (with_user_data > 0) {
-    plan.remains.push_back("Save data, save states and input recordings of " + std::to_string(with_user_data) + (with_user_data == 1 ? " Sega CD game" : " Sega CD games") + " (protected: kept in the library folder; adding the same BIOS and disc again finds them)");
+    plan.remains.push_back("Save data, save states and input recordings of " + std::to_string(with_user_data) + (with_user_data == 1 ? " Sega CD game" : " Sega CD games") + " (protected: kept in the library folder; adding the same disc with the same BIOS or firmware again finds them)");
     plan.notes.push_back("Only generated build files can be deleted here; saves and recordings are never deleted by Segarecomp.");
   }
   return plan;

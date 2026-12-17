@@ -486,20 +486,21 @@ int scd_cdd_active(const ScdMachine *m) {
  * 0177 decision 3): tick k (k >= 1) falls at the end of the first video line n after the anchor's own with acc0 + 9,552 n >= 2,000,000 k,
  * where acc0 = -12 x (sub cycles already run in the anchor's line). */
 uint64_t scd_cdd_grid_after(const ScdMachine *m, uint64_t t) {
+  const int64_t per_line = scd_tv(m)->cdd_acc_per_line; /* 9,552; 9,642 at 50 Hz (ADR 0371) */
   int64_t k, n;
   if (m->bios == NULL) return m->cdd.anchor + ((t - m->cdd.anchor) / SCD_CDD_TICK_TICKS + 1U) * SCD_CDD_TICK_TICKS;
   n = (int64_t)(t / SCD_LINE_TICKS_MACHINE) - (int64_t)m->cdd.grid_line0 + 1; /* the first line end strictly after t, counted from the anchor line */
-  k = m->cdd.grid_acc0 + SCD_CDD_ACC_PER_LINE * (n - 1);                       /* smallest k >= 1 with 2,000,000 k > acc0 + 9,552 (n - 1) */
+  k = m->cdd.grid_acc0 + per_line * (n - 1);                                   /* smallest k >= 1 with 2,000,000 k > acc0 + 9,552 (n - 1) */
   k = (k >= 0 ? k / SCD_CDD_ACC_PER_TICK : -((-k + SCD_CDD_ACC_PER_TICK - 1) / SCD_CDD_ACC_PER_TICK)) + 1;
   if (k < 1) k = 1;
-  n = (SCD_CDD_ACC_PER_TICK * k - m->cdd.grid_acc0 + SCD_CDD_ACC_PER_LINE - 1) / SCD_CDD_ACC_PER_LINE;
+  n = (SCD_CDD_ACC_PER_TICK * k - m->cdd.grid_acc0 + per_line - 1) / per_line;
   return (m->cdd.grid_line0 + (uint64_t)n) * SCD_LINE_TICKS_MACHINE;
 }
 
 void scd_cdd_anchor(ScdMachine *m, uint64_t at) {
   m->cdd.anchor = at;
   m->cdd.grid_line0 = at / SCD_LINE_TICKS_MACHINE;
-  m->cdd.grid_acc0 = -SCD_CDD_ACC_PER_SUB_CYCLE * (int64_t)((at - m->cdd.grid_line0 * SCD_LINE_TICKS_MACHINE) / SCD_SUB_CYCLE_TICKS_LINE_LOCKED);
+  m->cdd.grid_acc0 = -SCD_CDD_ACC_PER_SUB_CYCLE * (int64_t)((at - m->cdd.grid_line0 * SCD_LINE_TICKS_MACHINE) / scd_tv(m)->sub_cycle_ticks);
   m->cdd.next_tick = scd_cdd_grid_after(m, at);
 }
 

@@ -33,6 +33,25 @@ int main() {
     const auto s = scd::select_firmware_profile(field);
     check(s.result == R::region_unrecognized && s.profile == nullptr && !s.message.empty(), std::string("unrecognized, never assumed: \"") + field + "\"");
   }
+  // ADR 0371: the six profiles; the first entry of a region the disc names is its Model 1, and a disc of several regions is American, then Japanese, then European. Model 2 is chosen by name only.
+  struct Choice { const char *field, *profile; };
+  for (const Choice &c : {Choice{"U", "us-model1"}, {"J", "jp-model1"}, {"E", "eu-model1"}, {"JUE", "us-model1"}, {"EU", "us-model1"}, {"JE", "jp-model1"}, {"4", "us-model1"}, {"1", "jp-model1"}, {"8", "eu-model1"}, {"C", "us-model1"}, {"A", "jp-model1"}}) {
+    const auto s = scd::select_firmware_profile(c.field);
+    check(s.result == R::eligible && s.profile != nullptr && std::string(s.profile->id) == c.profile, std::string("region field \"") + c.field + "\" chooses " + c.profile);
+  }
+  struct Row { const char *id; scd::FirmwareRegion region; const char *model, *timing; };
+  using G = scd::FirmwareRegion;
+  const Row rows[] = {{"us-model1", G::usa, "model1", "ntsc"}, {"us-model2", G::usa, "model2", "ntsc"}, {"jp-model1", G::japan, "model1", "ntsc"},
+                      {"jp-model2", G::japan, "model2", "ntsc"}, {"eu-model1", G::europe, "model1", "pal"}, {"eu-model2", G::europe, "model2", "pal"}};
+  check(scd::firmware_profiles().size() == sizeof rows / sizeof rows[0], "six profiles");
+  for (const Row &row : rows) {
+    const auto *p = scd::find_firmware_profile(row.id);
+    check(p != nullptr && p->supported && p->region == row.region && std::string(p->hardware_model) == row.model && std::string(p->timing) == row.timing, std::string(row.id) + ": supported, its region, model and timing");
+    const auto asked = scd::select_firmware_profile("JUE", row.id);
+    check(asked.result == R::eligible && asked.profile == p && scd::current_native_firmware(row.id).identity.size() == 64U, std::string(row.id) + " by name on a disc for every region");
+    for (const Row &other : rows)
+      check((scd::current_native_firmware(row.id).identity == scd::current_native_firmware(other.id).identity) == (&row == &other), std::string(row.id) + " / " + other.id + ": one identity per profile");
+  }
   // every profile of the table, on its own region and on another: the code follows from the table alone
   for (const auto &p : scd::firmware_profiles()) {
     const char *own = p.region == scd::FirmwareRegion::japan ? "J" : p.region == scd::FirmwareRegion::usa ? "U" : "E", *other = p.region == scd::FirmwareRegion::japan ? "U" : "J";

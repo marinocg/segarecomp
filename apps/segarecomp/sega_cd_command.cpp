@@ -400,7 +400,7 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
   if (bios_path == kNativeFirmware) {   // SEG-154 (ADR 0366): `--firmware native` - no file, the runtime's native firmware
     const auto profile = scd::select_firmware_profile(disc, g_firmware_profile);
     if (profile.result != scd::FirmwareEligibility::eligible) return bad("firmware", scd::firmware_eligibility_code(profile.result));
-    inputs.bios = scd::native_firmware_image();
+    inputs.bios = scd::native_firmware_image(profile.profile->id);
   } else {
     const auto bios_bytes = read_file(bios_path, scd::kBiosWindowBytes);
     if (!bios_bytes) return bad("bios", "bios_unreadable");
@@ -1001,7 +1001,7 @@ int boot_contract_command(int argc, char **argv) {
   if (native) {
     const auto profile = scd::select_firmware_profile(*loaded.disc, g_firmware_profile);
     if (profile.result != scd::FirmwareEligibility::eligible) { std::cout << "{\"ok\":false,\"error\":\"" << scd::firmware_eligibility_code(profile.result) << "\"}\n"; return 8; }
-    firmware = scd::native_firmware_image();
+    firmware = scd::native_firmware_image(profile.profile->id);
   } else {
     const auto bios_bytes = read_file(*bios_path, scd::kBiosWindowBytes);
     if (!bios_bytes) { std::cout << "{\"ok\":false,\"error\":\"bios_unreadable\"}\n"; return 8; }

@@ -53,7 +53,7 @@ struct InstalledPatch {
 
 struct LibraryEntry {
   std::string platform_id;      // genesis | master-system | sega-cd
-  std::string sha256;           // the ROM image digest (64 lowercase hex); Sega CD: scd::entry_identity(BIOS SHA-256, CUE SHA-256)
+  std::string sha256;           // the ROM image digest (64 lowercase hex); Sega CD: scd::entry_identity(BIOS SHA-256, CUE SHA-256), or scd::native_entry_identity(CUE SHA-256)
   std::string detected_title;   // from the image/file name when added
   std::string display_title;    // user edited; empty means "use detected_title"
   std::vector<std::string> rom_paths;  // tracked locations (references); the first is the primary
@@ -133,7 +133,8 @@ public:
   // The newest schema this release reads and writes. A library without a Sega CD game is still written as schema 1 (byte-compatible with every earlier
   // release); the first Sega CD game makes it schema 2, which an older release opens read-only instead of damaging (ADR 0204).
   // 3: a library with an installed patch (SEG-122); 4: one with a Sega CD mod (SEG-148-T016). Older releases open a newer one read-only instead of dropping what they do not know.
-  static constexpr int schema_version = 4;
+  // 5: one with a Sega CD game on the native firmware (SEG-154-T010): its record names no BIOS, which an older release would drop.
+  static constexpr int schema_version = 5;
   static constexpr std::size_t max_entries = 5000, max_paths = 8, max_builds = 16, max_patches = 4;
 
   explicit Catalog(std::filesystem::path file);
@@ -184,6 +185,10 @@ private:
 // SEG-148-T016: the folder of one Sega CD variant: `<library>/sega-cd/<first 16 hex of the entry identity>` for Vanilla (as before), `.../variants/<first 32 hex of the package identity>` for a mod.
 // Everything a variant owns lies in it: build*, backup RAM, save states, recordings, logs. No variant reads or writes another's.
 [[nodiscard]] std::filesystem::path scd_variant_dir(const std::filesystem::path &library_root, const LibraryEntry &entry, const std::string &variant);
+// The other versions of the same Sega CD disc in the library (same CUE digest, and the same measured disc where both are measured): what differs is the console firmware, or which BIOS.
+[[nodiscard]] std::vector<const LibraryEntry *> scd_siblings(const std::vector<LibraryEntry> &entries, const LibraryEntry &entry);
+// What names a version in a sentence: "Segarecomp firmware" or "BIOS (us.bin)".
+[[nodiscard]] std::string scd_firmware_name(const LibraryEntry &entry);
 [[nodiscard]] std::filesystem::path patch_package_path(const std::string &identity);
 [[nodiscard]] bool is_hex_digest(const std::string &text, std::size_t length);
 

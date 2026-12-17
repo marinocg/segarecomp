@@ -225,11 +225,15 @@ Project build_project(const std::vector<Section> &sections, FileReader read, voi
       m.disc_identity = text_of(s, "disc_identity", false);
       have_target = true;
     } else if (s.name == "bios") {   // ADR 0287: the declared BIOS requirement of a disc target; a BIOS is never packaged
-      only(s, {"requirement", "sha256s", "class"});
+      only(s, {"requirement", "sha256s", "class", "native_firmware"});
       m.bios_requirement = text_of(s, "requirement");
       m.bios_class = text_of(s, "class", false);
       m.bios_sha256s = list_of(s, "sha256s");
       std::sort(m.bios_sha256s.begin(), m.bios_sha256s.end());
+      if (s.find("native_firmware") != nullptr) {   // SEG-154 (ADR 0373)
+        if (text_of(s, "native_firmware") != "supported") fail("E_FIELD_VALUE", "native_firmware is \"supported\" or absent");
+        m.native_firmware = true;
+      }
     } else if (s.name == "target.revision") {
       only(s, {"label", "sha256", "mapper"});
       Revision r;
