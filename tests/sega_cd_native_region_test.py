@@ -9,6 +9,7 @@ Every expectation is derived here from the public hardware numbers, never from t
   - the profile's data: VDP register 3, what CLEAR_TABLES clears, whether the default V-INT handler raises level 2 of the sub;
   - the 240-line display: its lines, and a picture whose only non-black rows are 232-239;
   - the profile is in the program identity, --describe, the report and the build status; runs are identical across scheduler partitions;
+  - a Japanese profile's sub grants main's bus request while the sub program waits in the kernel;
   - a state saved by a program of one profile is refused by a program of another profile of the SAME disc, and a 50 Hz program's states restore exactly.
 usage: sega_cd_native_region_test.py <segarecomp> <cc> <source-root>
 """
@@ -177,6 +178,19 @@ def snapshots(tmp):
     check(len(said) == 1 and " ok" not in said[0] and other["H"] == clean["H"], f"us-model2 refuses the state of us-model1 for the same disc and is unchanged ({said})")
 
 
+def bus_request(tmp):
+    """A Japanese disc's security block takes the sub's bus right after the boot: the grant must arrive while the sub program waits in the kernel and no level 2 is raised (ADR 0371 section 3)."""
+    for wait in ("idle", "vsync"):
+        disc = tmp / ("disc-busreq-" + wait)
+        subprocess.run([sys.executable, str(FIXTURE), "build", "--out", str(disc), "--region", "J", "--busreq", wait], check=True, capture_output=True, text=True)
+        out, status = build_program(tmp, disc, "busreq-" + wait)
+        dump = tmp / ("dump-busreq-" + wait)
+        dump.mkdir()
+        r = run(out / status.get("program", "program"), disc, "--dump-dir", str(dump))
+        ram = (dump / "work_ram.bin").read_bytes() if (dump / "work_ram.bin").exists() else bytes(65536)
+        check(ram[0xC0FE] == 0xA5 and ram[0xC010:0xC012] == b"\x00\x01", f"jp-model1: the sub's bus is granted while its program waits in the kernel ({wait}; {r['result']}, {ram[0xC010:0xC012].hex()})")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="scd-native-region-") as tmp:
         tmp = pathlib.Path(tmp)
@@ -191,6 +205,7 @@ def main():
             one, two = (identities[p.name] for p in PROFILES if p.letter == region)
             check(one[0] == two[0], f"region {region}: Model 1 and Model 2 ran the same disc")
         snapshots(tmp)
+        bus_request(tmp)
     print(f"{len(S.failures)} failure(s)")
     return 1 if S.failures else 0
 

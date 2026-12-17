@@ -9712,6 +9712,6 @@
  "blockers": [
   "Not implemented (typed stops): the undocumented _CDBIOS, _CDBOOT and _BURAM selectors; the boot-ROM library entries $288 and $28C (system initialization) and the seven without any public description; the external backup RAM cartridge. R-W subcode (SCDREAD) is unsupported: no readable disc image carries it.",
   "Profiles: the Japanese originals never start the probe's sub program, so jp-model1 and jp-model2 have no reference comparison of _CDBIOS and _BURAM; the native firmware starts the sub program before the IP there, too (ADR 0371).",
-  "Reference validation covers the US 1.10 firmware only (ADR 0370); subcode, _SETJMPTBL and the level slots have synthetic tests."
+  "Reference validation (abi/reference-results.json) covers the US 1.00 and 1.10 firmware only (ADR 0370); subcode, _SETJMPTBL and the level slots have synthetic tests."
  ]
 }

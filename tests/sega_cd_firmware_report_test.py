@@ -87,7 +87,7 @@ mutated(lambda m: selector(m, "sel.cdbios_0x0017").update(status={"documentation
         "a dispatched selector the inventory calls not implemented", "--against-runtime")
 mutated(lambda m: next(e for e in m["entry_points"] if e["id"] == "main.bios_load_vdp_regs").update(status={"documentation": "single_source", "implementation": "not_implemented", "validation": "not_validated"}, tests=[], evidence=[]),
         "a library entry the runtime serves and the inventory does not", "--against-runtime")
-mutated(lambda m: m["profiles"][1].update(supported=True), "a profile the product does not support", "--against-runtime")
+mutated(lambda m: m["profiles"][1].update(supported=False), "a profile whose support the inventory and the runtime's table disagree on", "--against-runtime")
 mutated(lambda m: selector(m, "sel.cdbios_0x0002").update(evidence=[{"kind": "reference", "ref": "x", "cases": ["no such case"]}]), "reference evidence that names no passing case", "--against-runtime")
 mutated(lambda m: selector(m, "sel.cdbios_0x0002").update(evidence=[{"kind": "reference", "ref": "x"}]), "reference evidence without a case", "--against-runtime")
 # research questions

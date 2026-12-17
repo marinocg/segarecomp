@@ -13,7 +13,7 @@ The IP runs at $FF0000 and leaves words at RESULT ($FFC000):
   +$60  (--v30) the 240-line display: the same three words as +$40, and its level-4 interrupts at +$68
 Then VRAM $9E00-$FFFF is filled with $FFFF and CLEAR_TABLES is called; with --v30 plane A's row 29 (display lines 232-239, outside a 224-line display) becomes white. Main and sub stop for good.
 
-usage: sega_cd_native_region_fixture.py build --out DIR --region J|U|E|JE|... [--v30]
+usage: sega_cd_native_region_fixture.py build --out DIR --region J|U|E|JE|... [--v30 | --busreq idle|vsync]
 """
 import argparse
 import json
@@ -242,8 +242,49 @@ def sp_program():
     return header + table + body
 
 
-def build(out, region, v30):
-    area, _ = F.system_area(ip_program(v30), sp_program(), "REGIONS")
+def busreq_programs(wait):
+    """The IP takes the sub's bus while the sub program waits in the firmware's kernel - its usermain returned (`idle`) or called _WAITVSYNC (`vsync`) - and nothing raises level 2. RESULT+$10: 1 = granted."""
+    m = F.Asm(F.ip_base())
+    m.label("wait")
+    m.immop("cmp", "w", 0x5A5A, F.absl(GA_MAIN + 0x22))
+    m.bcc("ne", "wait")
+    m.move_sr(0x2700)
+    m.move("w", F.imm(20000), F.d(0))
+    m.label("settle")                                             # the sub reaches its wait
+    m.dbra(0, "settle")
+    m.clr("w", F.absl(RESULT + 0x10))
+    m.immop("or", "b", 2, F.absl(GA_MAIN + 1))
+    m.move("w", F.imm(20000), F.d(0))
+    m.label("poll")
+    m.btst(1, F.absl(GA_MAIN + 1))
+    m.bcc("ne", "granted")
+    m.dbra(0, "poll")
+    m.bra("end")
+    m.label("granted")
+    m.move("w", F.imm(1), F.absl(RESULT + 0x10))
+    m.label("end")
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.stop(0x2700)
+    table_offset = 0x20
+    code = F.Asm(0x6000 + table_offset + 8)
+    code.label("init")
+    code.rts()
+    code.label("main")
+    code.move("w", F.imm(0x5A5A), F.absl(GA_SUB + 0x22))
+    if wait == "vsync":
+        code.jsr(F.absl(0x5F10))                                  # _WAITVSYNC
+    code.rts()
+    code.label("int2")
+    code.rts()
+    body = code.assemble()
+    base = 0x6000 + table_offset
+    table = b"".join(struct.pack(">H", o) for o in [code.labels[k] - base for k in ("init", "main", "int2")] + [0])
+    header = b"MAIN-SUBCPU" + b"\x00" + struct.pack(">HHIIII", 0x0100, 0, 0, table_offset + len(table) + len(body), table_offset, 0)
+    return m.assemble(), header + table + body
+
+
+def build(out, region, v30, busreq=None):
+    area, _ = F.system_area(*(busreq_programs(busreq) if busreq else (ip_program(v30), sp_program())), "REGIONS")
     area = bytearray(area)
     area[0x1F0:0x1F3] = region.ljust(3).encode("ascii")
     out.mkdir(parents=True, exist_ok=True)
@@ -258,8 +299,9 @@ def main(argv=None):
     ap.add_argument("--out", required=True, type=pathlib.Path)
     ap.add_argument("--region", required=True)
     ap.add_argument("--v30", action="store_true", help="also the 240-line display (a 50 Hz console only)")
+    ap.add_argument("--busreq", choices=("idle", "vsync"), help="instead: main requests the sub's bus while the sub waits in the kernel")
     args = ap.parse_args(argv)
-    print(json.dumps(build(args.out, args.region, args.v30), sort_keys=True))
+    print(json.dumps(build(args.out, args.region, args.v30, args.busreq), sort_keys=True))
     return 0
 
 

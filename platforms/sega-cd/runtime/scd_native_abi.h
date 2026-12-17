@@ -41,14 +41,15 @@ typedef struct ScdNativeProfile {
   uint8_t vdp_register3;       /* the default window table register; the library's tables follow it */
   uint8_t clears_window_table; /* CLEAR_TABLES also clears the window table */
   uint8_t vint_raises_ifl2;    /* what main's level-6 slot does until a program installs its own */
+  uint8_t sub_waits_in_stop;   /* the sub kernel's waits for level 2 sleep in STOP. 0: they spin, so main's bus request is always granted (a STOPped sub reads SBRQ 0, contract section 6): the Japanese security block asks for the bus right after the boot */
 } ScdNativeProfile;
 static const ScdNativeProfile scd_native_profiles[] = {
-    {"us-model1", SCD_NATIVE_REGION_USA, 1U, 0U, 0x34U, 0U, 1U},
-    {"us-model2", SCD_NATIVE_REGION_USA, 2U, 0U, 0x28U, 1U, 1U},
-    {"jp-model1", SCD_NATIVE_REGION_JAPAN, 1U, 0U, 0x28U, 1U, 0U},
-    {"jp-model2", SCD_NATIVE_REGION_JAPAN, 2U, 0U, 0x28U, 1U, 0U},
-    {"eu-model1", SCD_NATIVE_REGION_EUROPE, 1U, 1U, 0x34U, 0U, 1U},
-    {"eu-model2", SCD_NATIVE_REGION_EUROPE, 2U, 1U, 0x28U, 1U, 1U},
+    {"us-model1", SCD_NATIVE_REGION_USA, 1U, 0U, 0x34U, 0U, 1U, 1U},
+    {"us-model2", SCD_NATIVE_REGION_USA, 2U, 0U, 0x28U, 1U, 1U, 1U},
+    {"jp-model1", SCD_NATIVE_REGION_JAPAN, 1U, 0U, 0x28U, 1U, 0U, 0U},
+    {"jp-model2", SCD_NATIVE_REGION_JAPAN, 2U, 0U, 0x28U, 1U, 0U, 0U},
+    {"eu-model1", SCD_NATIVE_REGION_EUROPE, 1U, 1U, 0x34U, 0U, 1U, 1U},
+    {"eu-model2", SCD_NATIVE_REGION_EUROPE, 2U, 1U, 0x28U, 1U, 1U, 1U},
 };
 #define SCD_NATIVE_PROFILE_COUNT (sizeof scd_native_profiles / sizeof scd_native_profiles[0])
 

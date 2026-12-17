@@ -48,6 +48,11 @@ class Variant:
     def pads(self):
         return [x for p in self.press for x in ("--pad", p + ":80")]
 
+    def sub_case(self, case):
+        """The sub program of a case's disc, the same on both sides. A Japanese security block takes the sub's bus, which a STOPped sub does not grant (ADR 0371), so the default program loops instead
+        (the Japanese originals never start it)."""
+        return busy_sub if self.region == "J" and case == "boot" else case
+
     def native(self, local, name):
         """The native side's directory of that name: one per firmware profile, shared by the BIOS revisions compared with it."""
         return local / (name if self.profile == "us-model1" else f"{name}-native-{self.profile}")
@@ -191,6 +196,7 @@ class Result:
 
 def reference(probe, local, tag, variant, frames=3000, pads=(), sub_case="boot", extra=()):
     out = local / ("probe-" + variant.name) / tag
+    sub_case = variant.sub_case(sub_case)
     cue = variant.dress(probe.disc(out, sub_case))
     args = [str(local / "reference"), str(variant.system), str(local / "save"), str(cue), str(frames), str(out), "--until", "%X=A55A" % (DONE & 0xFFFF), *variant.pads()]
     for p in pads:
@@ -213,8 +219,16 @@ def native_comm(out):
     return [data[0]] + list(struct.unpack(">8H", data[2:18]))
 
 
+def busy_sub(c):
+    """The end of a sub program that stays runnable: the status word the fixture's own end writes, then a loop."""
+    c.move("w", F.imm(0x5A5A), F.absl(0xFF8022))
+    c.label("busy_sub")
+    c.bra("busy_sub")
+
+
 def native(probe, local, tag, tool, variant, pads=(), sub_case="boot", budget=60000000, extra=(), reuse=False):
     """The same disc, for the variant's region, under the native firmware of the variant's profile in our generated program. `reuse`: the dumps of the last run."""
+    sub_case = variant.sub_case(sub_case)
     out = variant.native(local, "native") / tag
     if reuse and (out / "work_ram.bin").exists():
         probe.disc(out, sub_case)                                  # its labels
