@@ -23,7 +23,7 @@
  * it (abi/inventory.json, by tools/sega_cd_firmware_report.py check). */
 #define SCD_NATIVE_VERSION_MAJOR 0
 #define SCD_NATIVE_VERSION_MINOR 12
-#define SCD_NATIVE_VERSION_PATCH 0
+#define SCD_NATIVE_VERSION_PATCH 1
 #define SCD_NATIVE_TEXT_(x) #x
 #define SCD_NATIVE_TEXT(x) SCD_NATIVE_TEXT_(x)
 #define SCD_NATIVE_IMPLEMENTATION_VERSION \
@@ -257,6 +257,7 @@ static inline int scd_native_selector_documented(uint32_t service, uint32_t sele
 
 /* Boot results (firmware fault class 5 detail; the main/sub handshake value on success). */
 #define SCD_NATIVE_BOOT_OK 0x0001U
+#define SCD_NATIVE_BOOT_IP_COPIED 0x5A5AU /* COMCMD0: main has copied the IP out of 2M Word RAM */
 #define SCD_NATIVE_BOOT_NO_DISC 0x8001U
 #define SCD_NATIVE_BOOT_READ_TIMEOUT 0x8002U
 #define SCD_NATIVE_BOOT_NOT_BOOTABLE 0x8003U

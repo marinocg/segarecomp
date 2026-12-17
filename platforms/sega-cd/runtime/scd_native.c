@@ -284,7 +284,7 @@ static int restore_regs(ScdNativeCtx *x, uint32_t data, uint32_t address) {
 
 enum {
   SCD_NMB_CLEAR = 0, SCD_NMB_SLOTS, SCD_NMB_Z80_REQUEST, SCD_NMB_Z80_GRANTED, SCD_NMB_Z80_LOAD, SCD_NMB_VDP, SCD_NMB_VIDEO, SCD_NMB_SUB_HOLD, SCD_NMB_SUB_PAGE,
-  SCD_NMB_SUB_RELEASE, SCD_NMB_RESULT, SCD_NMB_ACK, SCD_NMB_WORD_RAM, SCD_NMB_COPY_IP, SCD_NMB_ENTER, SCD_NMB_DONE
+  SCD_NMB_SUB_RELEASE, SCD_NMB_RESULT, SCD_NMB_ACK, SCD_NMB_WORD_RAM, SCD_NMB_COPY_IP, SCD_NMB_BANK, SCD_NMB_ENTER, SCD_NMB_DONE
 };
 
 #define SCD_NATIVE_WORK_CLEAR_END 0xF700U /* work RAM below the firmware's variables and slot page */
@@ -417,7 +417,6 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
   case SCD_NMB_ACK:
     if (rd(x, 0xA12020U, 2U, &v) != 0) return 1;
     if (v != 0U) return wait(x);
-    if (wr(x, 0xA12010U, 2U, 0U) != 0) return 1;
     if (n->main_result != SCD_NATIVE_BOOT_OK) return fault(x, SCD_NATIVE_FAULT_BOOT, 0U, 0U, n->main_result);
     n->main_phase = SCD_NMB_WORD_RAM;
     return done(x);
@@ -439,9 +438,23 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
       from = n->main_index < 0x600U ? 0x200U + n->main_index : (address & ~UINT32_C(0x7FF)) + n->main_index - 0x600U;
       if (rd(x, 0x200000U + from, 4U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_IP_BASE + n->main_index, 4U, v) != 0) return 1;
     }
-    if (n->main_index >= 0x8000U) n->main_phase = SCD_NMB_ENTER;
+    if (n->main_index >= 0x8000U) { /* the IP is out of 2M Word RAM: the sub may now switch to 1M */
+      if (wr(x, 0xA12010U, 2U, SCD_NATIVE_BOOT_IP_COPIED) != 0) return 1;
+      n->main_phase = SCD_NMB_BANK;
+      n->main_index = 0U;
+    }
     return done(x);
   }
+  case SCD_NMB_BANK: /* as observed on the originals (ADR 0370 section 1): the program starts in 1M mode with RET = 1, main's bank holding the IP image at $200000 */
+    if (rd(x, 0xA12003U, 1U, &v) != 0) return 1;
+    if ((v & 0x04U) == 0U) return wait(x);
+    for (i = 0; i < SCD_NATIVE_COPY_CHUNK && n->main_index < 0x8000U; i += 4U, n->main_index += 4U)
+      if (rd(x, SCD_NATIVE_MAIN_IP_BASE + n->main_index, 4U, &v) != 0 || wr(x, 0x200000U + n->main_index, 4U, v) != 0) return 1;
+    if (n->main_index >= 0x8000U) {
+      if (wr(x, 0xA12010U, 2U, 0U) != 0) return 1;
+      n->main_phase = SCD_NMB_ENTER;
+    }
+    return done(x);
   case SCD_NMB_ENTER: /* enter the IP with V-INT unmasked (ADR 0366 section 2.7) */
     c->a[7] = SCD_NATIVE_MAIN_IP_STACK; /* entered like a subroutine; an IP that returns restarts the firmware */
     if (wr(x, c->a[7], 4U, SCD_NATIVE_MAIN_LIBRARY + 4U) != 0 || wr(x, 0xA1200EU, 1U, 0x80U) != 0) return 1;
@@ -1388,7 +1401,7 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
 
 enum {
   SCD_NSB_START = 0, SCD_NSB_READ0, SCD_NSB_HEADER, SCD_NSB_READ_REST, SCD_NSB_COPY_SP, SCD_NSB_CHECK_SP, SCD_NSB_REPORT, SCD_NSB_ACK,
-  SCD_NSB_ACK_CLEAR, SCD_NSB_INSTALL, SCD_NSB_DONE
+  SCD_NSB_ACK_CLEAR, SCD_NSB_BANK, SCD_NSB_INSTALL, SCD_NSB_DONE
 };
 enum { SCD_NRD_INIT = 0, SCD_NRD_POLL, SCD_NRD_DMA, SCD_NRD_DONE };
 
@@ -3163,7 +3176,13 @@ static int scd_native_sub_reset(ScdNativeCtx *x) {
     if (wr(x, 0xFF8020U, 2U, 0U) != 0) return 1;
     n->sub_phase = SCD_NSB_ACK_CLEAR;
     return done(x);
-  case SCD_NSB_ACK_CLEAR:
+  case SCD_NSB_ACK_CLEAR: /* main has its copy of the IP: 1M Word RAM, RET = 1, before the SP's init runs (as the originals do) */
+    if (rd(x, 0xFF8010U, 2U, &v) != 0) return 1;
+    if (v != SCD_NATIVE_BOOT_IP_COPIED) return wait(x);
+    if (wr(x, 0xFF8003U, 1U, 0x05U) != 0) return 1;
+    n->sub_phase = SCD_NSB_BANK;
+    return done(x);
+  case SCD_NSB_BANK: /* main has filled its bank: the communication words are clear again */
     if (rd(x, 0xFF8010U, 2U, &v) != 0) return 1;
     if (v != 0U) return wait(x);
     n->sub_phase = SCD_NSB_INSTALL;
@@ -3400,6 +3419,7 @@ static int boot_state_ok(const ScdMachine *m) {
   case SCD_NMB_VIDEO: if (n->main_index % SCD_NATIVE_COPY_CHUNK != 0U || n->main_index >= 0x10000U || n->warm == 0U) return 0; break;
   case SCD_NMB_SUB_PAGE: if ((n->main_index & 1U) != 0U || n->main_index >= SCD_NATIVE_SUB_PAGE_BYTES) return 0; break;
   case SCD_NMB_COPY_IP: if ((n->main_index & 3U) != 0U || n->main_index >= 0x8000U) return 0; break;
+  case SCD_NMB_BANK: if (n->main_index % SCD_NATIVE_COPY_CHUNK != 0U || n->main_index >= 0x8000U) return 0; break;
   case SCD_NMB_ENTER: case SCD_NMB_DONE: if (n->main_index != 0x8000U) return 0; break;
   default: if (n->main_index > 0x10000U) return 0; break;
   }
@@ -3410,7 +3430,9 @@ static int boot_state_ok(const ScdMachine *m) {
   if (mp > SCD_NMB_RESULT && sp < SCD_NSB_ACK) return 0;
   if (mp > SCD_NMB_ACK && sp < SCD_NSB_ACK_CLEAR) return 0;
   if (sp > SCD_NSB_ACK && mp < SCD_NMB_ACK) return 0;
-  if (sp > SCD_NSB_ACK_CLEAR && mp < SCD_NMB_WORD_RAM) return 0;
+  if (sp > SCD_NSB_ACK_CLEAR && mp < SCD_NMB_BANK) return 0; /* the sub switches Word RAM to 1M only after main's IP copy */
+  if (sp > SCD_NSB_BANK && mp < SCD_NMB_ENTER) return 0;
+  if (mp > SCD_NMB_BANK && sp < SCD_NSB_BANK) return 0;
   /* the SP descriptor: known from the header phase on, and then always one the header check accepts */
   if (sp <= SCD_NSB_HEADER) {
     if (n->sp_address != 0U || n->sp_size != 0U || n->boot_blocks != 0U || n->sp_start != 0U || n->sub_index != 0U) return 0;

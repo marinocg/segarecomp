@@ -147,7 +147,7 @@ def main():
         S.consistent(other, ref, "a separate process continues as the reference")
 
         forged(tmp, ring, ref, "ring", base, {
-            "section schema": {"schema": 2}, "unknown bootstrap phase": {"main_phase": 16},
+            "section schema": {"schema": 2}, "unknown bootstrap phase": {"main_phase": 17},
             # the two bootstraps
             "main bootstrap not finished while the game runs": {"main_phase": 12}, "sub bootstrap not finished while the game runs": {"sub_phase": 5},
             "a finished bootstrap with another boot result": {"main_result": 0x8002}, "a boot read that did not finish": {"read_phase": 1}, "blocks that do not follow from the SP": {"boot_blocks": 9},
@@ -174,10 +174,10 @@ def main():
         # ---- during the boot: the CD layer and the backup RAM service do not exist yet ----
         S.session(ring, ["3 snap 1", "3 dump 1 %s" % (tmp / "boot.scd"), "4 quit"], 0, tmp, "bootdump")
         early = (tmp / "boot.scd").read_bytes()
-        S.check(field(early, "sub_phase") < 10, "a state of frame 3 is inside the bootstrap (main phase %d, sub phase %d)" % (field(early, "main_phase"), field(early, "sub_phase")))
+        S.check(field(early, "sub_phase") < 11, "a state of frame 3 is inside the bootstrap (main phase %d, sub phase %d)" % (field(early, "main_phase"), field(early, "sub_phase")))
         forged(tmp, ring, ref, "boot", early, {
-            "a CD layer before the sub program": {"volume": 0x400}, "a backup RAM service before the sub program": {"bram_initialized": 1}, "the sub ahead of the handshake": {"sub_phase": 9},
-            "the game entered during the boot": {"main_phase": 15, "main_index": 0x8000, "main_result": 1}, "video cleared by a cold start": {"main_phase": 6, "main_index": 0}, "a boot read of another block": {"read_lba": 7}, "a read that has read more than it asked": {"read_done": 600}})
+            "a CD layer before the sub program": {"volume": 0x400}, "a backup RAM service before the sub program": {"bram_initialized": 1}, "the sub ahead of the handshake": {"sub_phase": 10},
+            "the game entered during the boot": {"main_phase": 16, "main_index": 0x8000, "main_result": 1}, "video cleared by a cold start": {"main_phase": 6, "main_index": 0}, "a boot read of another block": {"read_lba": 7}, "a read that has read more than it asked": {"read_done": 600}})
         # ---- inside _BURAM calls: every state of the run that is in a call, then that call's fields contradicted one at a time ----
         bram = programs["bram"]
         S.session(bram, [line for k in range(2, 43) for line in ("%d snap 1" % k, "%d dump 1 %s" % (k, tmp / ("bram%d.scd" % k)))] + ["44 quit"], 0, tmp, "bramdump")

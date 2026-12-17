@@ -111,7 +111,7 @@ Every firmware service without an implementation is the existing `firmware_fault
 | 5 | failed boot (detail = the boot result: `$8001` no disc, `$8002` read timeout, `$8003` not bootable, `$8004` bad header, `$8005` bad SP) |
 
 Slice 1 implements the main reset (work RAM clear, slot page, Z80 idle program with the bus released, VDP defaults and cache, sub page, sub release,
-boot handshake, IP copy and entry with SR `$2000`), V-INT (IFL2, frame counter, `_vint_ex`), the sub boot (through the real CDD/CDC registers: drive
+boot handshake, IP copy, the change to 1M Word RAM (ADR 0370 section 1) and entry with SR `$2000`), V-INT (IFL2, frame counter, `_vint_ex`), the sub boot (through the real CDD/CDC registers: drive
 play, decoder, header match, DMA to Word RAM; validation as documented), `_SETJMPTBL`, `_WAITVSYNC`, the kernel usercall loop and level 2.
 
 Slice 2 implements the sub kernel's CD layer (section 2.8): the `_CDBIOS` dispatcher with the CD-ROM / CDC / status subset (`$02`, `$08`, `$09`,
