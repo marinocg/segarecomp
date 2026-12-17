@@ -1989,12 +1989,12 @@ static int cd_level4(ScdNativeCtx *x) {
   if (track_report && cd->msc_active != 0U && cd->msc_mode != SCD_NATIVE_MSC_CONTINUOUS) { /* MSCPLAY1 / MSCSEEK1 / MSCPLAYR: the end of the track */
     if (cd->msc_armed == 0U) {
       if (cd->drive_track == cd->msc_track) cd->msc_armed = 1U;
-    } else if (cd->rs0 == SCD_NATIVE_CDD_END || cd->drive_track != cd->msc_track) { /* the drive left the track (next track's pregap, or the end) */
+    } else if (cd->rs0 == SCD_NATIVE_CDD_END || (cd->rs0 == 0x01U && cd->drive_track != cd->msc_track)) { /* playing, the drive left the track (next track's pregap), or the end */
       if (cd->msc_mode == SCD_NATIVE_MSC_REPEAT) {
         cd->msc_armed = 0U;
         return cd_play_at(x, 3U, cd->track_start[cd->msc_track]);
       }
-      cd->msc_mode = SCD_NATIVE_MSC_CONTINUOUS; /* once: pause there; MSCPAUSEOFF continues from the pause point */
+      cd->resume_plain = 1U; /* once: pause there. The mode stays, so MSCPAUSEOFF resumes and pauses again at once (observed, ADR 0370) */
       return cd_send(x, 6U, 0U, NULL);
     }
   }

@@ -55,7 +55,7 @@ Cases:
   CD-DA cases (disc: data track 1 of 48 sectors, audio track 2 = LBA 48-67, audio track 3 = an in-file INDEX 00 pregap at 68-77 then
   INDEX 01 at LBA 78-97, lead-out 98; _CDSTAT snapshots of 32 bytes at RES+$20, +$40, +$60, +$80, +$A0):
   cdda_once   CDBTOCREAD 2 and 3 (D0.L / D1.B at RES+$10 / +$14 and +$18 / +$1C); MSCPLAY1 {2}: playing with song 2 in _CDSTAT (+$20),
-              then paused at its end (+$40); MSCPAUSEOFF continues (through track 3's silent pregap into track 3), MSCSTOP; MSCSEEK1 {3}:
+              then paused at its end (+$40); MSCPAUSEOFF only resumes to pause again, MSCSTOP; MSCSEEK1 {3}:
               paused at track 3 (+$60); MSCPAUSEOFF plays it once and pauses at the disc's end (+$80).
   cdda_repeat MSCPLAYR {3} for many drive ticks, MSCPAUSEON (+$20), MSCSTOP; MSCPLAYT {00:02:58} (LBA 58) on to the disc's end (+$40).
   cdda_seek_fader  MSCSEEK {2} (+$20: paused at 00:02:48), MSCSEEKT {00:03:05} (+$40: paused at LBA 80, song 3), MSCPAUSEOFF; FDRCHG
@@ -675,7 +675,7 @@ def cdda_once_main(code):
     snapshot(code, 0x20)
     wait_cdstat(code, "end2", 0, 0x05)                            # paused at the end of track 2
     snapshot(code, 0x40)
-    request(code, 0x0004)                                         # MSCPAUSEOFF: on from the pause point
+    request(code, 0x0004)                                         # MSCPAUSEOFF after the end: pauses again
     wait_idle(code, "w2")
     stall(code, "s1", outer=8)
     request(code, 0x0002)                                         # MSCSTOP

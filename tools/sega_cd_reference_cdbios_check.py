@@ -278,6 +278,20 @@ for _name, _requests in {"init": (), "play": ((0x11, [3]),), "play_stop": ((0x11
 
 
 @case
+def pauseoff_once_ended(p):
+    """The first MSCPAUSEOFF after a one-track play that reached its end by itself."""
+    p.drvinit()
+    p.call(0x12, a0=[2])
+    p.wait(40)
+    p.until(0x05)
+    p.wait(20)
+    p.trace(3, "ended by itself")
+    p.call(0x04)
+    p.wait(40)
+    p.trace(6, "MSCPAUSEOFF")
+
+
+@case
 def drvinit_again(p):
     """DRVINIT while music plays, without and with auto-play."""
     p.drvinit()
@@ -443,7 +457,8 @@ def positions_ok(rows):
             lba = (bcd(s[8]) * 60 + bcd(s[9])) * 75 + bcd(s[10]) - 150
             rel = (bcd(s[12]) * 60 + bcd(s[13])) * 75 + bcd(s[14])
             track = s[7]
-            if track not in starts or not (lba >= S.LEADOUT - 1 or abs(abs(lba - starts[track]) - rel) <= 8 or abs(abs(lba - starts.get(track + 1, starts[track])) - rel) <= 8):
+            if track not in starts or not (lba >= S.LEADOUT - 1 or abs(abs(lba - starts[track]) - rel) <= 8 or abs(abs(lba - starts.get(track + 1, starts[track])) - rel) <= 8
+                                       or (lba < starts[track] and track - 1 in starts and abs((lba - starts[track - 1]) - rel) <= 8)):  # in the named track's pregap the relative time may still be the previous track's
                 return False
     return True
 
