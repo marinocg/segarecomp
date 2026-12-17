@@ -8,6 +8,7 @@
  *           [--capture-onset N]... --capture-dir DIR   (BIOS-image profile; SEG-065-T003)
  *           [--input-script FILE [--input-log FILE]]   (BIOS-image profile; SEG-070-T002, ADR 0149)
  *           [--record-input FILE]   (live programs only, SEG-078-T001, ADR 0204: the script the live run recorded)
+ * A recording made with a cartridge names it (`ram-cartridge <bytes>`, ADR 0372) and needs a freshly formatted one (else exit 26); a script that names one runs only with exactly that (exit 23).
  *
  * Exit status: 0 idle (success), 10 typed stop, 11 budget exhausted or deadline (read `result`), 20 disc refused at start-up, 22 backup RAM or cartridge input refused, 23 input script refused, 2 usage.
  * A program with a mod (SEG-148-T005, scd_mod_host.h): its `--mod-*` options; 29 the mod layer refused before the guest ran, 30 a requested mod-state operation failed. A frame-driven run
@@ -625,7 +626,7 @@ static void scd_json_name(const char *name) {
 
 static void scd_describe(const ScdProgram *program, const ScdAuthentic *authentic, int viewer) {
   uint32_t i;
-  printf("{\"describe\":1,\"runtime_abi\":%u,\"profile\":\"%s\",\"viewer\":%s,\"program_identity\":\"%s\",\"disc_identity\":\"%s\",",
+  printf("{\"describe\":1,\"runtime_abi\":%u,\"profile\":\"%s\",\"viewer\":%s,\"input_script_cartridge\":true,\"program_identity\":\"%s\",\"disc_identity\":\"%s\",",
          SCD_RUNTIME_ABI, authentic != NULL ? "bios_image" : "synthetic", viewer ? "true" : "false", program->program_identity,
          program->disc.identity);
   /* SEG-154 (ADR 0366): the discriminated firmware identity. A native program needs no BIOS file (`bios` is null). */
@@ -807,6 +808,27 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
       scd_machine_release(&machine);
       scd_disc_close(&disc);
       return refused;
+    }
+  }
+  { /* SEG-154 (ADR 0372): a recording names the cartridge it was made with, and it always starts from a freshly formatted one - never from somebody's saves, which the
+     * recording does not carry. A recording is therefore refused on a used cartridge, and a script that declares one runs only with exactly that machine. */
+    const uint32_t declared = input_script_path != NULL && machine.input != NULL ? machine.input->ram_cart_bytes : 0U;
+    const char *refused = NULL;
+    int status = 0;
+    if (declared != 0U) {
+      refused = machine.ram_cart == NULL ? "ram_cartridge_required" : machine.ram_cart->size != declared ? "ram_cartridge_size" : !scd_ram_cart_blank(&machine) ? "ram_cartridge_not_blank" : NULL;
+      status = 23;
+    } else if (record_path != NULL && machine.ram_cart != NULL) {
+      if (!scd_ram_cart_blank(&machine)) refused = "ram_cartridge_not_blank";
+      else scd_input_live_declare_cartridge(&machine, machine.ram_cart->size);
+      status = 26;
+    }
+    if (refused != NULL) {
+      printf("{\"result\":\"%s\",\"error\":\"%s\",\"ram_cartridge_bytes\":%u}\n", status == 23 ? "input_refused" : "recording_refused", refused,
+             (unsigned)(declared != 0U ? declared : machine.ram_cart->size));
+      scd_machine_release(&machine);
+      scd_disc_close(&disc);
+      return status;
     }
   }
   if ((capture_count != 0U) != (capture_dir != NULL) || (capture_count != 0U && authentic == NULL)) return 2;

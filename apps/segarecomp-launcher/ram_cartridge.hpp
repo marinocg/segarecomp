@@ -1,6 +1,10 @@
 // ADR 0372: the external backup RAM cartridge of a Sega CD game, a file of the player beside the game's internal backup RAM, with the same safety rules (ADR 0252): never reformatted or replaced by
 // anything but a clean run's own result, written by rename, one previous copy kept, never an input or output of a replay or a recording. Off by default; one setting per game
 // (scd::EntryRecord::ram_cartridge).
+//
+// SEG-154, recordings: the cartridge is hardware the game sees, so a recording names it. A session recorded with the setting on starts from a freshly formatted cartridge of the
+// player's capacity (a scratch file; the player's saves are neither read into the recording nor written), and the script says `ram-cartridge <bytes>`. A replay gets exactly the
+// machine its script names, whatever the setting says now; a script that names none (every recording of an earlier release) runs without one, as before.
 #pragma once
 
 #include <cstddef>
@@ -20,10 +24,22 @@ inline constexpr std::size_t ram_cartridge_new_bytes = 0x20000;          // a ca
 // Formatted, empty: the format trailer of formatted_backup_ram() with this size's free-block count.
 [[nodiscard]] std::vector<std::uint8_t> formatted_ram_cartridge(std::size_t bytes = ram_cartridge_new_bytes);
 
-// Fills ram_cartridge / ram_cartridge_out for a run in `dir`. Not enabled, or not persistent (replay, recording): no cartridge, whatever files there are. A status other than ok / created means the game
+// Fills ram_cartridge / ram_cartridge_out for normal play in `dir`. Not enabled, or not persistent (replay, recording: see below): no cartridge here, whatever files there are. A status other than ok / created means the game
 // must not be started; the file is untouched.
 [[nodiscard]] BackupStatus prepare_ram_cartridge(RunOptions &options, const std::filesystem::path &dir, bool enabled, bool persistent);
 [[nodiscard]] std::string describe_ram_cartridge(BackupStatus status);
+// The capacity a new recording uses: that of the game's cartridge file, or of the one the launcher would create. A file of no supported size or one that cannot be read refuses the
+// recording (never replaced); nothing is created.
+[[nodiscard]] BackupStatus recording_ram_cartridge_bytes(const std::filesystem::path &dir, std::size_t &bytes);
+// What a script declares: valid with bytes 0 (none) or a supported capacity; invalid for a declaration this launcher does not understand. An unreadable script declares none (the
+// program refuses it).
+struct ScriptCartridge {
+  bool valid = true;
+  std::size_t bytes = 0;
+};
+[[nodiscard]] ScriptCartridge script_ram_cartridge(const std::filesystem::path &script);
+// The cartridge of a recording or a replay: a freshly formatted scratch file of `bytes` in `dir`, rewritten each time, never exported (ram_cartridge_out stays empty).
+[[nodiscard]] BackupStatus prepare_session_ram_cartridge(RunOptions &options, const std::filesystem::path &dir, std::size_t bytes);
 // After the run: a clean exit commits the candidate (same size as the cartridge); anything else discards it. The previous cartridge is kept as `.prev`.
 [[nodiscard]] SaveOutcome finish_ram_cartridge(const RunOptions &options, int exit_code);
 // What finish_ram_cartridge means for the player: "" when there is nothing to say. A program of an earlier release refuses the option (exit status 2).

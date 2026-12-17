@@ -141,6 +141,10 @@ GenesisViewerResult genesis_viewer_run(GenesisRuntime *runtime, GenesisDispatchF
   for (;;) {
     if (host->window_closed(host->ctx)) return finish(r, GENESIS_VIEWER_WINDOW_CLOSED);
     if (host->discontinuity != NULL && host->discontinuity(host->ctx)) {  /* SEG-131: the machine was replaced at the barrier: re-base on it */
+      /* SEG-154: the pad is host input, not machine state. The restored machine may resume in the middle of a frame, so the host's current sample applies at once:
+       * a staged sample alone would leave the guest reading what this process committed before the restore until the next frame onset. */
+      genesis_runtime_set_pad1(runtime, host->pad1 != NULL ? host->pad1(host->ctx) : 0U);
+      genesis_runtime_set_pad2(runtime, host->pad2 != NULL ? host->pad2(host->ctx) : 0U);
       paced_boundaries = runtime->virtual_frame_count;
       presented_seq = obs->sequence;
     }

@@ -362,6 +362,20 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_backup(save)}); return; }
   const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, scd_dir(*entry), entry->sega_cd.ram_cartridge, mode == 0 && !scd_record_);
   if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_ram_cartridge(cartridge)}); trace("scd=cartridge_refused"); return; }
+  // SEG-154: a recording and a replay get a freshly formatted scratch cartridge: the recording's of the game's setting, the replay's the one its script names.
+  if ((mode == 0 && scd_record_ && entry->sega_cd.ram_cartridge) || mode != 0) {
+    std::size_t bytes = 0;
+    scd::BackupStatus session = scd::BackupStatus::ok;
+    if (mode == 0) {
+      session = scd::recording_ram_cartridge_bytes(scd_dir(*entry), bytes);
+    } else {
+      const scd::ScriptCartridge declared = scd::script_ram_cartridge(script);
+      if (!declared.valid) { show_message("This recording cannot be replayed", {"It names a backup RAM cartridge this version does not understand. It was made by another version, or the file is damaged."}); trace("scd=replay_refused reason=cartridge"); return; }
+      bytes = declared.bytes;
+    }
+    if (session == scd::BackupStatus::ok && bytes != 0) session = scd::prepare_session_ram_cartridge(options, scd_dir(*entry), bytes);
+    if (session != scd::BackupStatus::ok) { show_message("The game could not be prepared", {scd::describe_ram_cartridge(session)}); trace("scd=cartridge_refused"); return; }
+  }
   if (mode == 0 && scd_record_) options.record_to = scd_dir(*entry) / "recordings" / ("session-" + std::to_string(unix_now()) + ".txt");
   if (mode != 0) options.replay_from = script;
   if (mode == 2) options.until_tick = scd::replay_end_tick(script);  // nobody closes a window that is not there: the replay ends shortly after its last event
@@ -382,6 +396,12 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
 bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
   LibraryEntry *entry = catalog_.find_id(id);
   if (entry == nullptr) return false;
+  // SEG-154: a program prepared before recordings named the cartridge would record without naming it, or could not read the name: refused before it runs.
+  if (!scd_launch_options_.ram_cartridge.empty() && scd_launch_options_.ram_cartridge_out.empty() && !plan.claims.input_script_cartridge) {
+    show_message("Prepare the game again", {"This prepared version cannot record or replay with the backup RAM cartridge. Prepare the game again, or turn the cartridge off (Advanced) to record without it."});
+    trace("scd=cartridge_refused reason=program_too_old");
+    return false;
+  }
   const std::string key = "scd-" + entry->sha256.substr(0, 16);
   if (!busy_.try_begin_run(key)) { toast("Cleanup is running; try again in a moment.", true); return false; }
   const std::string variant = scd_launch_variant_;

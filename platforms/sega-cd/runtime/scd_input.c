@@ -9,7 +9,8 @@
  *   segarecomp-input-script 1
  *   <tick> <port> <press|release> <BUTTON>[,<BUTTON>...]
  * tick: decimal, 0 .. 2^63-1, non-decreasing in file order. port: 1 or 2 (a standard 3-button pad). BUTTON: UP DOWN LEFT RIGHT A B C
- * START. A transition must change the button (no press of a held, release of a released button) and one tick may touch a button of
+ * START. Between the header and the first event one optional line `ram-cartridge <bytes>` (decimal, a supported capacity) states the machine the script was
+ * recorded on (SEG-154, ADR 0372): a backup RAM cartridge of that capacity, freshly formatted at power-on. A script without it declares none. A transition must change the button (no press of a held, release of a released button) and one tick may touch a button of
  * a port once. MODE X Y Z are refused as unsupported (6-button protocol not modelled). Anything else malformed is refused before any
  * guest instruction. */
 #include "scd_runtime.h"
@@ -94,7 +95,23 @@ static int scd_input_mask(const char *s, size_t n, uint8_t *mask, const char **e
   return 1;
 }
 
-int scd_input_parse(const char *text, size_t length, ScdInputEvent *events, size_t *count, const char **error, unsigned *line) {
+#define SCD_INPUT_CARTRIDGE "ram-cartridge "
+
+/* The declaration's capacity: decimal, a supported cartridge size. */
+static int scd_input_cartridge(const char *s, size_t n, uint32_t *bytes) {
+  uint32_t v = 0U;
+  size_t i;
+  if (n == 0U || n > 7U || s[0] == '0') return 0;
+  for (i = 0; i < n; ++i) {
+    if (s[i] < '0' || s[i] > '9') return 0;
+    v = v * 10U + (uint32_t)(s[i] - '0');
+  }
+  if (!scd_ram_cart_supported(v)) return 0;
+  *bytes = v;
+  return 1;
+}
+
+static int scd_input_parse_machine(const char *text, size_t length, ScdInputEvent *events, size_t *count, uint32_t *ram_cart_bytes, const char **error, unsigned *line) {
   uint64_t last_touch[2][8];
   uint8_t held[2] = {0U, 0U};
   uint64_t last_tick = 0U;
@@ -105,6 +122,7 @@ int scd_input_parse(const char *text, size_t length, ScdInputEvent *events, size
   *count = 0U;
   *line = 0U;
   *error = NULL;
+  *ram_cart_bytes = 0U;
   for (p = 0U; p < 2U; ++p)
     for (b = 0U; b < 8U; ++b) last_touch[p][b] = UINT64_MAX;
   if (text == NULL || length > SCD_INPUT_MAX_SCRIPT_BYTES) {
@@ -140,6 +158,14 @@ int scd_input_parse(const char *text, size_t length, ScdInputEvent *events, size
       }
       *error = (len >= 23U && memcmp(l, "segarecomp-input-script", 23U) == 0) ? "bad_header" : "missing_header";
       return 1;
+    }
+    if (len >= sizeof SCD_INPUT_CARTRIDGE - 1U && memcmp(l, SCD_INPUT_CARTRIDGE, sizeof SCD_INPUT_CARTRIDGE - 1U) == 0) {
+      const size_t prefix = sizeof SCD_INPUT_CARTRIDGE - 1U;
+      if (n != 0U || *ram_cart_bytes != 0U || !scd_input_cartridge(l + prefix, len - prefix, ram_cart_bytes)) { /* once, before every event */
+        *error = "bad_cartridge";
+        return 1;
+      }
+      continue;
     }
     /* exactly four single-space-separated, non-empty fields */
     for (k = 0U; k <= len; ++k) {
@@ -210,15 +236,21 @@ int scd_input_parse(const char *text, size_t length, ScdInputEvent *events, size
   return 0;
 }
 
+int scd_input_parse(const char *text, size_t length, ScdInputEvent *events, size_t *count, const char **error, unsigned *line) {
+  uint32_t ram_cart_bytes = 0U;
+  return scd_input_parse_machine(text, length, events, count, &ram_cart_bytes, error, line);
+}
+
 int scd_input_install(ScdMachine *m, const char *text, size_t length, int log, const char **error, unsigned *line) {
   ScdInput *in;
   ScdInputEvent *events = (ScdInputEvent *)malloc(SCD_INPUT_MAX_EVENTS * sizeof *events);
   size_t count = 0U;
+  uint32_t ram_cart_bytes = 0U;
   if (events == NULL) {
     *error = "memory";
     return 1;
   }
-  if (scd_input_parse(text, length, events, &count, error, line) != 0) {
+  if (scd_input_parse_machine(text, length, events, &count, &ram_cart_bytes, error, line) != 0) {
     free(events);
     return 1;
   }
@@ -230,6 +262,7 @@ int scd_input_install(ScdMachine *m, const char *text, size_t length, int log, c
   }
   in->events = events;
   in->count = count;
+  in->ram_cart_bytes = ram_cart_bytes;
   if (log) {
     in->log = (ScdInputRead *)malloc(SCD_INPUT_LOG_MAX * sizeof *in->log);
     if (in->log == NULL) {
@@ -329,6 +362,13 @@ int scd_input_live_begin(ScdMachine *m, int log, int record) {
   return 0;
 }
 
+void scd_input_live_declare_cartridge(ScdMachine *m, uint32_t bytes) {
+  char line[40];
+  if (m->input == NULL || !m->input->live || m->input->ram_cart_bytes != 0U) return;
+  m->input->ram_cart_bytes = bytes;
+  m->input->script_bytes += (size_t)snprintf(line, sizeof line, SCD_INPUT_CARTRIDGE "%u\n", (unsigned)bytes);
+}
+
 /* One serialised event line into `out` (at least 64 bytes); returns its length. Buttons in the table's order. */
 static size_t scd_input_format(const ScdInputEvent *e, char *out) {
   size_t n = (size_t)sprintf(out, "%llu %u %s ", (unsigned long long)e->tick, (unsigned)e->port, e->press ? "press" : "release");
@@ -387,6 +427,7 @@ size_t scd_input_serialize(const ScdMachine *m, char *out, size_t capacity) {
   if (in == NULL || !in->live || !in->recording || capacity < in->script_bytes + 1U) return 0U;
   memcpy(out, SCD_INPUT_HEADER, sizeof SCD_INPUT_HEADER - 1U);
   n = sizeof SCD_INPUT_HEADER - 1U;
+  if (in->ram_cart_bytes != 0U && capacity - n >= 40U) n += (size_t)snprintf(out + n, capacity - n, SCD_INPUT_CARTRIDGE "%u\n", (unsigned)in->ram_cart_bytes);
   for (i = 0U; i < in->count; ++i) n += scd_input_format(&in->events[i], out + n);
   out[n] = '\0';
   if (n != in->script_bytes || scd_input_parse(out, n, check, &count, &error, &line) != 0 || count != in->count) return 0U;

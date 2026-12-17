@@ -235,6 +235,7 @@ Claims parse_claims(const std::string &text) {
   const json::Value *viewer = root->get("viewer");
   if (viewer == nullptr || viewer->kind != json::Value::Kind::boolean) return unverifiable("missing viewer flag");
   c.viewer = viewer->boolean;
+  if (const json::Value *cart = root->get("input_script_cartridge"); cart != nullptr) c.input_script_cartridge = cart->kind == json::Value::Kind::boolean && cart->boolean;
   c.program_identity = root->str("program_identity");
   c.disc_identity = root->str("disc_identity");
   if (c.runtime_abi <= 0 || (c.profile != "bios_image" && c.profile != "synthetic") || !hex_digest(c.program_identity) || !hex_digest(c.disc_identity))

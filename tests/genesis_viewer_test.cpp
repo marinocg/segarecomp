@@ -116,6 +116,22 @@ void pad_tests() {
   check(r2.r.pad1 == 0 && r2.r.pad2 == 0, "no callback -> both ports released");
 }
 
+/* SEG-154: after a restore (discontinuity) the guest reads what the host holds now, from its first instruction on: not what this process had committed before, until the
+ * next frame onset. */
+struct Restore { uint8_t pad = GENESIS_PAD_A; int iteration = 0; std::vector<uint8_t> seen; };
+Restore *g_restore = nullptr;
+void restore_tests() {
+  Restore state; g_restore = &state;
+  Run run; std::memset(&run.r, 0, sizeof(run.r)); setup(run.r); attach(run.s, run.r); g_count = 0; g_limit = 8;
+  GenesisViewerOptions o{1, 1}; Fake f; GenesisViewerHost h = host(f);
+  h.pad1 = [](void *) -> uint8_t { return g_restore->pad; };
+  h.discontinuity = [](void *) -> int { if (++g_restore->iteration != 4) return 0; g_restore->pad = GENESIS_PAD_C; return 1; };
+  GenesisPacer p; genesis_pacer_init(&p, 1);
+  (void)genesis_viewer_run(&run.r, [](GenesisRuntime *r) { g_restore->seen.push_back(r->pad1); return dispatch_fn(r); }, &o, &h, &p, 100);
+  check(run.r.virtual_frame_count == 0u && state.seen.size() > 4u && state.seen[2] == GENESIS_PAD_A && state.seen[3] == GENESIS_PAD_C, "a restored machine reads the host's current pad at once, inside the frame");
+  g_restore = nullptr;
+}
+
 void run_tests() {
   Fake a, b, c; Run ra, rb, rc;
   auto x = go(ra, 7, false, a, 1000000, 200);
@@ -279,4 +295,4 @@ void frame_aligned_input_tests() {
   genesis_runtime_stage_pad1(nullptr, 1); genesis_runtime_stage_pad2(nullptr, 1);   // null-safe
 }
 
-int main() { pacer_tests(); options_tests(); pad_tests(); run_tests(); pacing_decoupling_tests(); frame_aligned_input_tests(); return failures ? 1 : 0; }
+int main() { pacer_tests(); options_tests(); pad_tests(); run_tests(); pacing_decoupling_tests(); frame_aligned_input_tests(); restore_tests(); return failures ? 1 : 0; }

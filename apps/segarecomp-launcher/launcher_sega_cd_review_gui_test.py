@@ -368,6 +368,57 @@ def main():
         t = wm.run([*open_native, "expect scd_saves=BIOS (%s):source_inconsistent" % moved.name, "scd_copy_saves", "frames 4", "expect modal_title=The saves cannot be copied", "quit"], env)
         held(t, "M: damaged backup RAM is never copied, and the page says so")
         check(mine.read_bytes() != bytes(damaged), "M: the native version's saves are as they were")
+
+        # ---- N: the backup RAM cartridge between the two versions (ADR 0372), through the real Copy... button of the game page: offered, declined, copied and turned on, kept before it is replaced, never a file of no supported size ----
+        wn = Window(tmp, "n")
+
+        def cartridge(mark):
+            image = bytearray(0x10000)   # 64 KiB: another size than the one the launcher creates
+            image[-64:] = native_common.backup_ram_tool.formatted_empty()[-64:]
+            image[100] = mark
+            return bytes(image)
+
+        def folder(native):
+            game = next(g for g in wn.games() if (g["sega_cd"].get("firmware") == "native") == native)
+            path = wn.lib / "sega-cd" / game["sha256"][:16]
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+
+        def setting(native):
+            return next(g for g in wn.games() if (g["sega_cd"].get("firmware") == "native") == native)["sega_cd"].get("ram_cartridge", False)
+
+        press_copy = ["pad_attach", "frames 10", "pad_seek copy_saves_0 dpad_down 60", "pad south", "frames 10", "expect modal=1"]
+        answer_yes = ["expect focus_id=mod_cancel", "key Tab", "frames 2", "expect focus_id=mod_ok", "key Return", "frames 8", "expect modal=0"]
+        statement.write_text(json.dumps({"describe": 1, "runtime_abi": 1, "profile": "bios_image", "viewer": True, "program_identity": "7" * 64, "disc_identity": "8" * 64, "bios": None,
+                                         "firmware": firmware_statement(), "disc_files": files}))
+        held(wn.run(inspect(cue1, "expect review_bios.0=native", "review_add", "frames 8", "expect modal=0", "quit"), env), "N: the first version is added")
+        held(wn.run(["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details", "details_tab advanced", "frames 4", "scd_cartridge on", "frames 4", "expect scd_cartridge=On. A new 128.0 KiB cartridge is created on the next play.", "quit"], env), "N: its cartridge is turned on")
+        native_dir = folder(True)
+        (native_dir / "ram-cartridge.bin").write_bytes(cartridge(0x11))
+        t = wn.run(inspect(cue1, "review_bios 0 %s" % moved, "frames 4", "review_add", "frames 8", "expect modal=1", "expect modal_title=Copy saves?", "expect modal_has=backup RAM cartridge of the Segarecomp firmware version is copied", "key Tab", "frames 2", *answer_yes, "quit"), env)
+        held(t, "N: adding the other version offers the cartridge; answered by keyboard")
+        bios_dir = folder(False)
+        check((bios_dir / "ram-cartridge.bin").read_bytes() == (native_dir / "ram-cartridge.bin").read_bytes() == cartridge(0x11) and setting(False) and "scd=cartridge_import reason=imported" in "\n".join(t),
+              "N: the cartridge moved byte for byte, is turned on, and the source is unchanged")
+        (bios_dir / "ram-cartridge.bin").write_bytes(cartridge(0x22))   # the two versions have gone their own ways
+        native_page = None
+        for index in (0, 1):
+            script = ["frames 10", "focus_card %d" % index, "frames 4", "key Return", "frames 8", "expect page=details", "details_tab advanced", "frames 6"]
+            if not any(line.startswith("expect FAIL") for line in wn.run([*script, "expect scd_saves=BIOS (%s):source_missing" % moved.name, "quit"], env)):
+                native_page = script
+                break
+        check(native_page is not None, "N: the native version's page offers the BIOS version's cartridge")
+        t = wn.run([*native_page, *press_copy, "expect modal_title=Replace this game's saves?", "expect modal_has=kept first as a ram-cartridge.kept file", "key Escape", "frames 4", "expect modal=0", "quit"], env)
+        held(t, "N: the Copy... button asks before it replaces a cartridge; Escape declines")
+        check((native_dir / "ram-cartridge.bin").read_bytes() == cartridge(0x11) and not list(native_dir.glob("ram-cartridge.kept-*")), "N: declining changes nothing")
+        t = wn.run([*native_page, *press_copy, *answer_yes, "quit"], env)
+        held(t, "N: confirmed with the Copy... button and the keyboard")
+        check((native_dir / "ram-cartridge.bin").read_bytes() == cartridge(0x22) == (bios_dir / "ram-cartridge.bin").read_bytes() and (native_dir / "ram-cartridge.kept-1.bin").read_bytes() == cartridge(0x11) and
+              "scd=cartridge_import reason=imported kept=ram-cartridge.kept-1.bin" in "\n".join(t), "N: the previous cartridge is kept beside the new one, the source is unchanged")
+        (bios_dir / "ram-cartridge.bin").write_bytes(cartridge(0x33)[:5000])
+        t = wn.run([*native_page, "expect scd_saves=-", "quit"], env)
+        held(t, "N: a cartridge file of no supported size is not offered")
+        check((native_dir / "ram-cartridge.bin").read_bytes() == cartridge(0x22), "N: and nothing changed")
     print("%d failures" % len(failures))
     return 1 if failures else 0
 

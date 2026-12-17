@@ -103,6 +103,7 @@ struct Claims {
   std::string detail;                 // sanitized reason
   int runtime_abi = 0;
   bool viewer = false;
+  bool input_script_cartridge = false;   // SEG-154: its input scripts name the backup RAM cartridge (`ram-cartridge <bytes>`); absent in older programs
   std::string profile;                // "bios_image" | "synthetic"
   std::string program_identity;       // the program's build identity
   std::string disc_identity;

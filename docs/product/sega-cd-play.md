@@ -190,7 +190,7 @@ game starts, to the game and its mods.
 * Segarecomp creates a formatted, empty 128 KiB cartridge for the game the first time: `ram-cartridge.bin` in the game's folder, beside `backup-ram.bin`. You can put the cartridge file of another program there instead, when it is
   the plain memory of 16, 32, 64, 128, 256 or 512 KiB. A file of any other size is reported and never changed.
 * It is your save data: stored only when the game ends cleanly, with the previous contents kept as `ram-cartridge.bin.prev`, never touched by a cleanup, a new preparation or the removal of the game.
-* Turning it off leaves the file where it is. A save state opens only with the setting it was made with. Recordings and replays run without a cartridge.
+* Turning it off leaves the file where it is. A save state opens only with the setting it was made with. A recording made with the cartridge on starts with an empty cartridge of the same size (your saves are not in the recording and are not changed), and its replay gets the same; recordings made without one, including all older ones, replay without one. A game prepared before this has to be prepared again to record with the cartridge on.
 * A game prepared by an earlier release has to be prepared again before it can use one.
 * Whether and how a game uses the cartridge is the game's own matter; no commercial game was tried.
 

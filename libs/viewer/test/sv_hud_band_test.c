@@ -324,7 +324,7 @@ static void through_host(void) {
     SDL_Surface *o;
     int wrong_restyle = 0, wrong_native = 0, wrong_back = 0;
     build(total, 0);
-    for (y = 0; y < top; ++y) for (x = 0; x < wide; ++x) ext_px(x, y, g_surface + ((size_t)y * wide + (size_t)x) * 3u);
+    for (y = 0; y < top; ++y) for (x = 0; x < wide; ++x) ext_px(x, y, g_surface + ((size_t)y * (size_t)wide + (size_t)x) * 3u);
     configure(h, r169, SV_SIDE_RAW, wide);
     memset(&e, 0, sizeof e);
     ++seq;

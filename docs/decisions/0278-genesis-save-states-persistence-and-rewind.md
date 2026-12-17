@@ -37,7 +37,8 @@
    surface (F7, the pause-menu row, a two-trigger chord) and never reads a machine. Master System and Sega CD register no provider and see accurate disabled rows.
 10. **Rewind** is the same snapshots in a bounded in-memory ring: every 500 ms of **guest** time at the barrier, 60 s target (about 120 moments), **96 MiB** hard budget, oldest-first eviction by age and by bytes, no worker, no disk.
     Entering rewind freezes the guest and references the live machine as the anchor (cancel mutates nothing); confirming restores two-phase, drops every newer entry (a new branch) and runs one *sink reset*
-    (host audio queue, presenter, pacing deadline, raster capture, published-frame baseline rendered from the restored VDP, held inputs). A slot load starts a fresh history.
+    (host audio queue, presenter, pacing deadline, raster capture, published-frame baseline rendered from the restored VDP, held inputs after a modal surface). A slot load starts a fresh history.
+    SEG-154: a quick load (F8) no longer releases held inputs, and the host sample applies to the restored machine at once (the pad is host input; see ADR 0279).
 
 ## As built, relative to the frozen contract
 

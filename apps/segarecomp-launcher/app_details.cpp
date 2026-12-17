@@ -1248,7 +1248,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
     }
     const bool cartridge = entry.sega_cd.ram_cartridge;
     if (row("Backup RAM cartridge", scd_cartridge_summary(entry), col::text,
-            "More space for games that can save to a cartridge. Applies at the next start. A save state opens only with the setting it was made with; recordings and replays run without a cartridge.", cartridge ? "Turn off" : "Turn on", "ram_cartridge"))
+            "More space for games that can save to a cartridge. Applies at the next start. A save state opens only with the setting it was made with; a recording starts with an empty one of the same size, and replays the same way.", cartridge ? "Turn off" : "Turn on", "ram_cartridge"))
       scd_set_ram_cartridge(entry.id(), !cartridge);
     const std::vector<ScdSaveOffer> offers = scd_save_offers(entry);
     for (std::size_t i = 0; i < offers.size(); ++i)

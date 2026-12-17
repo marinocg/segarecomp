@@ -2170,7 +2170,10 @@ static int quick_action(SvHost *h, int save) {
     if (h->state.save_slot(h->state.ctx, 0, error, sizeof error) == 0) snprintf(text, sizeof text, "State saved - %s", name);
     else snprintf(text, sizeof text, "Save failed: %s", error[0] != '\0' ? error : "unknown error");
   } else {
-    if (h->state.load_slot(h->state.ctx, 0, error, sizeof error) == 0) { sv_host_release_inputs(h); snprintf(text, sizeof text, "State loaded - %s", name); }
+    /* SEG-154: what the player holds is not dropped here. The pad is host input, not machine state (ADR 0279): the restored machine's next sample reads the host as it is now,
+     * exactly as an uninterrupted run would. Releasing everything would lose a held button until the keyboard repeated it (host time) or, on a gamepad, until it was pressed
+     * again. The menu and the rewind surface still release on their own: the keys that drove them must never reach the game. */
+    if (h->state.load_slot(h->state.ctx, 0, error, sizeof error) == 0) snprintf(text, sizeof text, "State loaded - %s", name);
     else snprintf(text, sizeof text, "Load failed: %s", error[0] != '\0' ? error : "unknown error");
   }
   sv_host_toast(h, text);
