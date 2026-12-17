@@ -85,6 +85,7 @@ Cases:
               sentinel registers and a register snapshot after each call, and reads every documented effect back (VDP ports, work RAM, gate
               array); run with an input script holding A on pad 1. After DONE it calls $2EC (documented, not implemented): class-1 fault.
   mainlib_more (boot-ROM library, ADR 0369) the decompressors, font, VDP fill / copy / queue, fades, input repeat, COMM exchange and VBLANK_HANDLER.
+  mainlib_endless  GFX_DECOMP of a code table that never ends: the typed invalid request after $400 bytes, never an endless step.
   mainlib_invalid  MAP_DECOMP of data whose tile width is 0: the typed invalid request (class 3, detail 0).
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -111,7 +112,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "replace", "wram", "nest", 
-         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more")
+         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more", "mainlib_endless")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -1000,7 +1001,7 @@ def audio_sector(lba):
 def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
-    lib = ML.mainlib_more_ip() if case == "mainlib_more" else ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid") else None
+    lib = ML.mainlib_more_ip() if case == "mainlib_more" else ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid", "mainlib_endless") else None
     ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
@@ -1040,6 +1041,8 @@ def build(case, out, variant="cooked"):
         expect["mainlib"]["script"] = "segarecomp-input-script 1\n1 1 press A\n"
     if case in ("mainlib", "mainlib_more"):   # after DONE: a documented entry without a usable contract
         expect["fault"] = {"cpu": "main", "class": 1, "entry": ML.LIB["init"], "selector": 0, "detail": 0}
+    if case == "mainlib_endless":
+        expect["fault"] = {"cpu": "main", "class": 3, "entry": ML.LIB["gfx_decomp"], "selector": 0, "detail": 0x401}
     if case == "mainlib_invalid":
         expect["fault"] = {"cpu": "main", "class": 3, "entry": ML.LIB["map_decomp"], "selector": 0, "detail": 0}
     if case == "ring":

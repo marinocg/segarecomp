@@ -151,11 +151,11 @@ with tempfile.TemporaryDirectory() as t:
     for extra in (["--slice-ticks", "123456789011"], ["--slice-seed", "1"]):
         check(run(program, disc, *extra) == run(program, disc), "mainlib_more: identical report under scheduler partition " + " ".join(extra))
 
-    disc, expect = build_disc(tmp, "mainlib_invalid")
-    program, status = build_program(tmp, disc, "mainlib_invalid")
-    r = run(program, disc)
-    ok, fault = fault_matches(r, expect["fault"])
-    check(status.get("status") == "ok" and ok, f"mainlib_invalid: MAP_DECOMP with tile width 0 is the typed invalid request {expect['fault']} ({fault})")
+    for case in ("mainlib_invalid", "mainlib_endless"):
+        disc, expect = build_disc(tmp, case)
+        program, status = build_program(tmp, disc, case)
+        ok, fault = fault_matches(run(program, disc), expect["fault"])
+        check(status.get("status") == "ok" and ok, f"{case}: data the decoder cannot read is the typed invalid request {expect['fault']} ({fault})")
 
 print(f"{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

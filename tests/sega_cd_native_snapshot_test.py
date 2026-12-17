@@ -57,8 +57,8 @@ def sweep(tmp, prog, case, window, limit):
 
 
 BOOT = "main_phase main_index main_result warm sub_phase sub_index int2_count read_phase read_lba read_count read_done read_offset read_last_pt sp_address sp_size sp_start boot_blocks".split()
-DRIVE = ("queue_head queue_count busy sent last_fn ticks rs0 rs1 abs_msf rel_msf song report state expect expect_since led_mode led_manual led_ticks led_lit toc_phase toc_valid toc_track first_track last_track toc_end leadout toc_read_last rom_active rom_any rom_held reading rom_next "
-         "rom_end ring_head ring_count last_header cur_header ring_gen hold_paused volume master_volume cdc_mode autoplay autoplay_track sent_code msc_active msc_mode msc_track msc_armed "
+DRIVE = ("queue_head queue_count busy sent last_fn ticks rs0 rs1 abs_msf rel_msf song report state expect expect_since led_mode led_manual led_ticks led_lit toc_phase toc_valid toc_track first_track last_track toc_end leadout toc_read_last toc_written rom_active rom_any rom_held reading rom_next "
+         "rom_end ring_head ring_count last_header cur_header ring_gen hold_paused volume master_volume cdc_mode autoplay resume_lba resume_rest resume_plain sent_code msc_active msc_mode msc_track msc_armed "
          "drive_track fade_target fade_rate scan_paused standby_after pause_ticks standby standby_lba scd_mode scd_head scd_count scd_have_last scd_crc_errors scd_lost cbt_phase cbt_type cbt_buffer "
          "cbt_done").split()
 CALL = "initialized busy phase index carry sp a0 a1 d1 mode size start found_start found_size out_mask out_d0 out_d1 out_a0".split()
@@ -132,7 +132,7 @@ def main():
         for case, limit in (("cdda_repeat", 160), ("bram", 160)):
             programs[case] = build(tmp, case)
             sweep(tmp, programs[case], case, 5, limit)
-        for case, limit in (("subcode", 200), ("restart", 200)):   # level 6 and the Q queue; the three returns to the firmware
+        for case, limit in (("subcode", 200), ("restart", 200), ("toc_mixed", 120)):   # level 6 and the Q queue; the three returns to the firmware; a TOC half the program's, half the disc's
             sweep(tmp, build(tmp, case, SERVICES), case, 5, limit)
 
         at = frames // 2
@@ -154,7 +154,7 @@ def main():
             "queue head": {"queue_head": 2}, "a queued selector that is never queued": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x81}, "a queued read outside any disc": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x17, "q0_a": 449850, "q0_b": 0},
             "a queued play of track 100": {"queue_count": 1, "queue_head": 0, "q0_fn": 0x12, "q0_a": 100, "q0_b": 0}, "busy against what runs": {"busy": 1 - field(base, "busy")}, "the kernel's own TOC read that is not busy": {"toc_phase": 2, "busy": 0, "last_fn": 0xFFFF},
             # the TOC
-            "a TOC read for a program that keeps CDBCHK busy": {"toc_phase": 2, "busy": 1}, "a TOC without tracks": {"first_track": 0}, "a lead-out before the first track": {"leadout": 0}, "a track the TOC does not have": {"track_start_40": 5},
+            "a TOC read for a program that keeps CDBCHK busy": {"toc_phase": 2, "busy": 1}, "a TOC without tracks": {"first_track": 0}, "a written TOC that is none": {"toc_written": 2}, "a lead-out before the first track": {"leadout": 0}, "a track the TOC does not have": {"track_start_40": 5},
             # the data read
             "a hold without a read": {"rom_active": 0, "rom_held": 1}, "more blocks than the hold allows": {"ring_count": 4}, "a ring block without a header": {"ring_count": 1, "ring_head": 0, "ring0_header": 0x00990001},
             "a bounded read past its end": {"rom_active": 1, "rom_any": 0, "rom_held": 0, "rom_next": 20, "rom_end": 18}, "Mode 2 decoding": {"cdc_mode": 1}, "a prepared block without a header": {"reading": 1, "cur_header": 0},
