@@ -394,7 +394,7 @@ def main():
         answer_yes = ["expect focus_id=mod_cancel", "key Tab", "frames 2", "expect focus_id=mod_ok", "key Return", "frames 8", "expect modal=0"]
         statement.write_text(json.dumps({"describe": 1, "runtime_abi": 1, "profile": "bios_image", "viewer": True, "program_identity": "7" * 64, "disc_identity": "8" * 64, "bios": None,
                                          "firmware": firmware_statement(), "disc_files": files}))
-        held(wn.run(inspect(cue1, "expect review_bios.0=native", "review_add", "frames 8", "expect modal=0", "quit"), env), "N: the first version is added")
+        held(wn.run(inspect(cue1, "expect review_bios.0=none", "review_use_native 0", "frames 4", "expect review_bios.0=native", "review_add", "frames 8", "expect modal=0", "quit"), env), "N: the first version is added")
         held(wn.run(["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details", "details_tab advanced", "frames 4", "scd_cartridge on", "frames 4", "expect scd_cartridge=On. A new 128.0 KiB cartridge is created on the next play.", "quit"], env), "N: its cartridge is turned on")
         native_dir = folder(True)
         (native_dir / "ram-cartridge.bin").write_bytes(cartridge(0x11))
