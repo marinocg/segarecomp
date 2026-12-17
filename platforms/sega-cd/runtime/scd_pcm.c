@@ -113,8 +113,8 @@ static void scd_mix_read_ahead(ScdMachine *m) {
 static void scd_mix_emit_until(ScdMachine *m, uint64_t limit) {
   ScdMix *const x = &m->mix;
   if (m->z80 != NULL && scd_z80_registered_ops()->audio_sync != NULL) scd_z80_registered_ops()->audio_sync(m, limit); /* SEG-115: every FM/PSG frame this output frame needs has closed (monotone: earlier limits do nothing) */
-  const uint64_t quotient = SCD_TICKS_PER_SECOND / SCD_MIX_RATE;
-  const uint32_t remainder = (uint32_t)(SCD_TICKS_PER_SECOND % SCD_MIX_RATE);
+  const uint64_t quotient = scd_tv(m)->ticks_per_second / SCD_MIX_RATE;
+  const uint32_t remainder = (uint32_t)(scd_tv(m)->ticks_per_second % SCD_MIX_RATE);
   while (x->tick < limit) {
     int32_t l = x->held[0], r = x->held[1];
     const uint32_t pcm_abs = (uint32_t)(l < 0 ? -l : l) > (uint32_t)(r < 0 ? -r : r) ? (uint32_t)(l < 0 ? -l : l) : (uint32_t)(r < 0 ? -r : r);

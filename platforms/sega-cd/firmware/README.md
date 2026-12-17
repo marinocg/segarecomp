@@ -22,8 +22,10 @@ documented-unimplemented, class 2 unknown selector, class 3 invalid request).
 - `tools/sega_cd_firmware_report.py check|report`: validates the inventory and produces the capability report (JSON or Markdown). It refuses to count
   a service as implemented without a test, or as validated without evidence.
 - `tools/sega_cd_native_firmware_fixture.py` (with `tools/sega_cd_native_mainlib_fixture.py`) and the tests `sega_cd_native_firmware_test`,
-  `_cdbios_`, `_services_`, `_cdda_`, `_bram_`, `_mainlib_`, `_file_first_` and `_snapshot_test`: project-authored synthetic discs and the
+  `_cdbios_`, `_services_`, `_cdda_`, `_bram_`, `_mainlib_`, `_file_first_`, `_region_` and `_snapshot_test`: project-authored synthetic discs and the
   behavioural tests.
+
+The disc's region chooses the firmware profile: US, Japan or Europe Model 1, Europe with 50 Hz timing; `--firmware-profile us-model2|jp-model2|eu-model2` asks for a Model 2 (ADR 0371).
 
 A native build compiles the disc's files before the first run (file-first, ADR 0367), so a title usually needs one to three build rounds. Use
 `--file-first off` only as a control.

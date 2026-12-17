@@ -125,7 +125,7 @@ std::string identity_text(const DiscImage &disc, const BiosProfileInputs &inputs
   std::ostringstream t;
   t << kSegaCdBiosGeneratorVersion << "\ndisc " << disc.identity() << "\n";
   if (inputs.bios.native)  // SEG-154 (ADR 0366): the firmware ABI and implementation version, not a BIOS digest
-    t << "firmware native abi " << SCD_NATIVE_ABI_VERSION << " implementation " << SCD_NATIVE_IMPLEMENTATION_VERSION << " profile " << SCD_NATIVE_COMPATIBILITY_PROFILE << "\n";
+    t << "firmware native abi " << SCD_NATIVE_ABI_VERSION << " implementation " << SCD_NATIVE_IMPLEMENTATION_VERSION << " profile " << inputs.bios.native_profile << "\n";
   else
     t << "bios " << inputs.bios.sha256 << "\n";
   if (!inputs.variant_identity.empty()) t << "variant " << inputs.variant_identity << "\n";  // SEG-148-T002: absent for Vanilla, whose identity is unchanged
@@ -213,11 +213,10 @@ BiosAdmission admit_bios(std::span<const std::uint8_t> bytes) {
   return out;
 }
 
-std::string native_firmware_identity() { return current_native_firmware(SCD_NATIVE_COMPATIBILITY_PROFILE).identity; }
-
-BiosImage native_firmware_image() {
+BiosImage native_firmware_image(std::string_view profile) {
   BiosImage image;
-  image.sha256 = native_firmware_identity();
+  image.sha256 = current_native_firmware(profile).identity;
+  image.native_profile = profile;
   image.reset_ssp = SCD_NATIVE_MAIN_STACK_TOP;
   image.reset_pc = scd_native_entry_of(SCD_NSVC_M_RESET);
   image.native = true;
@@ -800,7 +799,7 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
       << (epoch_images.empty() ? "NULL" : "scd_sub_images") << ", " << epoch_images.size() << "U, UINT32_C(0x"
       << hex(inputs.application_entry) << "), ";
   if (native)
-    out << "1U, \"" << SCD_NATIVE_IMPLEMENTATION_VERSION << "\", \"" << SCD_NATIVE_COMPATIBILITY_PROFILE << "\"};\n";
+    out << "1U, \"" << SCD_NATIVE_IMPLEMENTATION_VERSION << "\", \"" << inputs.bios.native_profile << "\"};\n";
   else
     out << "0U, NULL, NULL};\n";
   out

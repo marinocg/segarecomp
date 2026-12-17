@@ -17,7 +17,7 @@ Honesty rules enforced here (a violation is an error, exit 1):
   - every source key exists, every selector names an inventoried entry point, ids are unique, profiles are declared.
 
 Consistency with the runtime (the default inventory only): the version and ABI of scd_native_abi.h are the inventory's; every `_CDBIOS`, `_CDBOOT` and `_BURAM` selector
-and every boot-ROM library entry the runtime source dispatches is `implemented`, and nothing else is; the profiles and their support are those of firmware_profiles.cpp.
+and every boot-ROM library entry the runtime source dispatches is `implemented`, and nothing else is; the profiles are those of scd_native_abi.h, all supported.
 
 Outstanding research questions (`open_questions`) are objects {id, question, status, ...}: `open` (nothing is decided; the services concerned stop typed or are not reached),
 `choice` (the firmware does something documented where the sources disagree or are silent; `choice` says what, `affects` names the items) or `resolved` (`evidence` says how).
@@ -167,7 +167,6 @@ def validate_qualification(q, profiles):
 
 
 RUNTIME = ROOT / "platforms" / "sega-cd" / "runtime"
-PROFILE_SOURCE = ROOT / "platforms" / "sega-cd" / "machine" / "src" / "firmware_profiles.cpp"
 
 
 def _function_body(source, name):
@@ -190,7 +189,7 @@ def runtime_facts():
     library = {named[n] for n in re.findall(r"case (LIB_[A-Z0-9_]+):", _function_body(src, "lib_work")) if n in named}
     library |= {named[n] for n in re.findall(r"x->pc == (LIB_[A-Z0-9_]+)", src)}   # served outside lib_work
     library.add(int(re.search(r"#define SCD_NATIVE_MAIN_SEGA_LOGO 0x([0-9A-Fa-f]+)U", abi).group(1), 16))
-    profiles = {i: s == "true" for i, s in re.findall(r'\{"([a-z0-9-]+)", FirmwareRegion::\w+, "\w+", "\w+", (true|false)\}', PROFILE_SOURCE.read_text(encoding="utf-8"))}
+    profiles = {i: True for i in re.findall(r'\{"([a-z0-9-]+)", SCD_NATIVE_REGION_\w+, ', abi)}   # the one table (ADR 0371): what it lists is implemented
     return {"version": ".".join(str(number(f"SCD_NATIVE_VERSION_{p}")) for p in ("MAJOR", "MINOR", "PATCH")), "abi": int(re.search(r"#define SCD_NATIVE_ABI_VERSION (\d+)U", abi).group(1)),
             "selectors": selectors, "library": library, "profiles": profiles}
 
@@ -217,7 +216,7 @@ def validate_runtime(inv, facts):
         errors.append(f"boot-ROM library {v:#05x}: {'implemented in the runtime only' if v in facts['library'] else 'implemented in the inventory only'}")
     supported = {p["id"]: bool(p.get("supported")) for p in inv.get("profiles", [])}
     if supported != facts["profiles"]:
-        errors.append(f"profiles: the inventory's {supported} are not firmware_profiles.cpp's {facts['profiles']}")
+        errors.append(f"profiles: the inventory's {supported} are not scd_native_abi.h's {facts['profiles']}")
     return errors
 
 

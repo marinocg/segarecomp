@@ -330,7 +330,7 @@ static int load_state(ScdMachine *m, const char *path) {
 }
 
 static ScdRunResult advance_frame(ScdMachine *m) {
-  const uint64_t ticks = scd_frame_ticks();
+  const uint64_t ticks = scd_frame_ticks(m);
   return scd_machine_run(m, m->vdp_onset > UINT64_MAX - ticks ? UINT64_MAX : m->vdp_onset + ticks);
 }
 

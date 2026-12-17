@@ -27,13 +27,15 @@ cc -O2 <the emulator's -D and -I flags> -o <local>/reference tools/sega_cd_refer
 python3 tools/sega_cd_reference_check.py --local <local> --tool build/dev/apps/segarecomp/segarecomp --report <json>
 ```
 
-`<local>` holds `reference`, `sys/bios_CD_U.bin`, `security-us.bin` and an empty `save/`.
+`<local>` holds `reference`, `sys/bios_CD_U.bin`, `security-us.bin` and an empty `save/`. Other revisions are entries of `<local>/variants.json`, chosen with `--variant`: directory, security block, region, the
+frames START is held, and `profile`, the native firmware profile to compare with (ADR 0371). Both sides get the same disc, with that region and block. A European profile is compared at 50 Hz on both sides.
 
 ## Rules, fixed before the comparison
 
 - A case is `equal` when both sides agree on every changed byte of VRAM, CRAM, VSRAM, the probe window and the firmware's work RAM variables, on VDP registers 0-18, the main side's communication registers, and
   the registers the case names as outputs.
 - Registers the original merely destroys are not compared; the native firmware keeps them. The report lists them per case. Condition codes are compared only where a case names them.
+- A case that needs the disc's sub program is `not_comparable` when the original never started it (the Japanese originals, ADR 0371). It is counted and never `equal`.
 - A difference that is intended is named in the case with its reason and reported as `accepted`. Everything else is `different`.
 - The report has names, verdicts and counts. It has no byte of the BIOS and no trace.
 

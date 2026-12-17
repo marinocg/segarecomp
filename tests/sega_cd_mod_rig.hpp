@@ -39,7 +39,7 @@ struct Machine {
   // Runs to the barrier (strictly before an onset) at which `frames` frames have finished.
   bool run_to_barrier(uint64_t frames) {
     ScdRunResult r = scd_machine_run(m.get(), m->vdp_onset);
-    while (r == SCD_RUN_DEADLINE && m->vdp_frames < frames) r = scd_machine_run(m.get(), m->vdp_onset + scd_frame_ticks());
+    while (r == SCD_RUN_DEADLINE && m->vdp_frames < frames) r = scd_machine_run(m.get(), m->vdp_onset + scd_frame_ticks(m.get()));
     return r == SCD_RUN_DEADLINE && m->vdp_frames == frames;
   }
   ~Machine() { scd_machine_release(m.get()); }

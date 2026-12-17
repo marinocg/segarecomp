@@ -22,13 +22,48 @@
 /* The one version of the firmware. Every other statement of it is derived (the ROM shape's serial field, status, --describe, the identity) or checked against
  * it (abi/inventory.json, by tools/sega_cd_firmware_report.py check). */
 #define SCD_NATIVE_VERSION_MAJOR 0
-#define SCD_NATIVE_VERSION_MINOR 10
+#define SCD_NATIVE_VERSION_MINOR 11
 #define SCD_NATIVE_VERSION_PATCH 0
 #define SCD_NATIVE_TEXT_(x) #x
 #define SCD_NATIVE_TEXT(x) SCD_NATIVE_TEXT_(x)
 #define SCD_NATIVE_IMPLEMENTATION_VERSION \
   SCD_NATIVE_TEXT(SCD_NATIVE_VERSION_MAJOR) "." SCD_NATIVE_TEXT(SCD_NATIVE_VERSION_MINOR) "." SCD_NATIVE_TEXT(SCD_NATIVE_VERSION_PATCH)
-#define SCD_NATIVE_COMPATIBILITY_PROFILE "us-model1"
+
+/* SEG-154-T009 (ADR 0371): the compatibility profiles, the one table of them (the C++ side, firmware_profiles.cpp, is built from it). A program names exactly one; what a profile says is data here,
+ * never a branch on its name. The order is the rule for a disc that names several regions: the first entry whose region the disc has. A region's Model 1 comes before its Model 2, so Model 2 is only
+ * ever chosen by name. */
+enum { SCD_NATIVE_REGION_JAPAN = 0, SCD_NATIVE_REGION_USA = 1, SCD_NATIVE_REGION_EUROPE = 2 };
+typedef struct ScdNativeProfile {
+  const char *id;              /* also in the ROM shape, upper case, at $1A0 (at most 16 characters) */
+  uint8_t region;              /* SCD_NATIVE_REGION_*: the territory bits of $A10001 */
+  uint8_t model;               /* 1 or 2 */
+  uint8_t pal;                 /* 1: the 50 Hz machine (313 lines, 53.203424 MHz); 0: NTSC */
+  uint8_t vdp_register3;       /* the default window table register; the library's tables follow it */
+  uint8_t clears_window_table; /* CLEAR_TABLES also clears the window table */
+  uint8_t vint_raises_ifl2;    /* what main's level-6 slot does until a program installs its own */
+} ScdNativeProfile;
+static const ScdNativeProfile scd_native_profiles[] = {
+    {"us-model1", SCD_NATIVE_REGION_USA, 1U, 0U, 0x34U, 0U, 1U},
+    {"us-model2", SCD_NATIVE_REGION_USA, 2U, 0U, 0x28U, 1U, 1U},
+    {"jp-model1", SCD_NATIVE_REGION_JAPAN, 1U, 0U, 0x28U, 1U, 0U},
+    {"jp-model2", SCD_NATIVE_REGION_JAPAN, 2U, 0U, 0x28U, 1U, 0U},
+    {"eu-model1", SCD_NATIVE_REGION_EUROPE, 1U, 1U, 0x34U, 0U, 1U},
+    {"eu-model2", SCD_NATIVE_REGION_EUROPE, 2U, 1U, 0x28U, 1U, 1U},
+};
+#define SCD_NATIVE_PROFILE_COUNT (sizeof scd_native_profiles / sizeof scd_native_profiles[0])
+
+/* The profile of that name, or NULL. */
+static inline const ScdNativeProfile *scd_native_profile_named(const char *id) {
+  uint32_t i, k;
+  if (id == 0) return 0;
+  for (i = 0U; i < (uint32_t)SCD_NATIVE_PROFILE_COUNT; ++i) {
+    const char *have = scd_native_profiles[i].id;
+    for (k = 0U; have[k] != '\0' && have[k] == id[k]; ++k) {}
+    if (have[k] == id[k]) return &scd_native_profiles[i];
+  }
+  return 0;
+}
+
 /* The Z80 program the native main reset starts (DI; HALT): a constant, so the build compiles it into the first program (no discovery round). */
 #define SCD_NATIVE_Z80_IDLE0 0xF3U
 #define SCD_NATIVE_Z80_IDLE1 0x76U

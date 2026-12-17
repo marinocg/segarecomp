@@ -64,9 +64,9 @@ static int op_capture(void *ctx, uint8_t **data, uint32_t *size, char *why, size
   return st == SCD_SNAPSHOT_NO_MEMORY ? SV_CAPTURE_NO_MEMORY : SV_CAPTURE_FAILED;
 }
 
-static void fill_info(const ScdSnapshotInfo *in, SvStateInfo *out) {
+static void fill_info(const ScdMachine *machine, const ScdSnapshotInfo *in, SvStateInfo *out) {
   if (out == NULL) return;
-  out->guest_ms = scd_snapshot_ticks_to_ms(in->guest_ticks);
+  out->guest_ms = scd_snapshot_ticks_to_ms(machine, in->guest_ticks);
   out->thumb_w = in->thumb_width;
   out->thumb_h = in->thumb_height;
   out->thumb = in->thumb_rgb565;
@@ -74,9 +74,8 @@ static void fill_info(const ScdSnapshotInfo *in, SvStateInfo *out) {
 
 static int op_peek(void *ctx, const uint8_t *data, size_t size, SvStateInfo *info) {
   ScdSnapshotInfo i;
-  (void)ctx;
   if (scd_snapshot_inspect(data, size, &i) != SCD_SNAPSHOT_OK) return -1;
-  fill_info(&i, info);
+  fill_info(((ScdViewerState *)ctx)->cfg.machine, &i, info);
   return 0;
 }
 
@@ -89,7 +88,7 @@ static int op_validate(void *ctx, const uint8_t *data, size_t size, SvStateInfo 
     set_text(why, cap, reason != NULL ? reason : scd_snapshot_status_text(st));
     return -1;
   }
-  fill_info(&i, info);
+  fill_info(s->cfg.machine, &i, info);
   return 0;
 }
 
@@ -106,7 +105,7 @@ static void op_after_restore(void *ctx) {
   if (s->cfg.after_restore != NULL) s->cfg.after_restore(s->cfg.after_restore_context);
 }
 
-static uint64_t op_guest_ms(void *ctx) { return scd_snapshot_ticks_to_ms(((ScdViewerState *)ctx)->cfg.machine->now); }
+static uint64_t op_guest_ms(void *ctx) { const ScdMachine *m = ((ScdViewerState *)ctx)->cfg.machine; return scd_snapshot_ticks_to_ms(m, m->now); }
 
 ScdViewerState *scd_viewer_state_create(const ScdViewerStateConfig *config) {
   ScdViewerState *s;

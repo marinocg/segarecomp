@@ -164,16 +164,18 @@ with tempfile.TemporaryDirectory() as t:
         (out / "track01.bin").write_bytes(bytes(track))
         (out / "disc.cue").write_text((disc / "disc.cue").read_text(), newline="\n")
         return out / "disc.cue"
-    for name, field, profile, code in (("blank", "", None, "firmware_region_unrecognized"), ("unknown", "X", None, "firmware_region_unrecognized"), ("japan", "J", None, "firmware_region_unsupported"),
-                                       ("europe", "E", None, "firmware_region_unsupported"), ("japan-digit", "1", None, "firmware_region_unsupported"), ("no-such", "U", "us-model9", "firmware_profile_unknown"),
-                                       ("planned", "U", "us-model2", "firmware_profile_unsupported"), ("mismatch", "J", "us-model1", "firmware_profile_region_mismatch"),
+    for name, field, profile, code in (("blank", "", None, "firmware_region_unrecognized"), ("unknown", "X", None, "firmware_region_unrecognized"), ("japan", "J", None, None),
+                                       ("europe", "E", None, None), ("japan-digit", "1", None, None), ("no-such", "U", "us-model9", "firmware_profile_unknown"),
+                                       ("model2", "U", "us-model2", None), ("mismatch-europe", "U", "eu-model1", "firmware_profile_region_mismatch"), ("mismatch", "J", "us-model1", "firmware_profile_region_mismatch"),
                                        ("all", "JUE", None, None), ("digit", "4", "us-model1", None)):
         cue = region_disc(name, field)
         option = ["--firmware-profile", profile] if profile else []
         contract_run = subprocess.run([SEGARECOMP, "sega-cd", "boot-contract", "--cue", str(cue), "--firmware", "native", *option], capture_output=True, text=True, timeout=60)
         emit_run = subprocess.run([SEGARECOMP, "sega-cd", "emit", "--cue", str(cue), "--firmware", "native", *option, "--partition-window", "8192", "--out", str(tmp / ("emit-" + name + ".c"))], capture_output=True, text=True, timeout=120)
         if code is None:
-            check(contract_run.returncode == 0 and emit_run.returncode == 0, f"region {field!r} profile {profile}: accepted by the boot contract and the emitter")
+            chosen = profile or {"J": "jp-model1", "1": "jp-model1", "E": "eu-model1"}.get(field, "us-model1")   # ADR 0371: a region's Model 1; a disc of every region is American
+            emitted = (tmp / ("emit-" + name + ".c")).read_text() if emit_run.returncode == 0 else ""
+            check(contract_run.returncode == 0 and f'segarecomp_native_{chosen.replace("-", "_")}"' in contract_run.stdout and f'"{chosen}"}};' in emitted, f"region {field!r} profile {profile}: the boot contract and the emitter choose {chosen}")
             continue
         build_run = subprocess.run([SEGARECOMP, "sega-cd", "build", "--cue", str(cue), "--firmware", "native", *option, "--output", str(tmp / ("refused-" + name)), "--runtime-dir", str(ROOT), "--cc", CC, "--budget", BUDGET],
                                    capture_output=True, text=True, timeout=120)

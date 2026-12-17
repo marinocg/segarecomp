@@ -127,7 +127,9 @@ static int scd_z80_attach(ScdMachine *m) {
   host->z80_epoch.on_epoch = scd_z80_on_epoch;
   host->z80_epoch.context = z;
 #ifdef SCD_Z80_AUDIO
-  genesis_audio_attach(&z->audio, host); /* installs host->audio_hooks: the 68000's $A04000 / $C00011 and the Z80's $4000 / $7F11 reach the same devices */
+  genesis_audio_attach(&z->audio, host);
+  if (m->pal) genesis_mixer_set_master_hz(&z->audio.mixer, SCD_MASTER_HZ_PAL); /* SEG-154-T009 (ADR 0371): 44.1 kHz from the 50 Hz machine's master clock */
+  /* genesis_audio_attach installs host->audio_hooks: the 68000's $A04000 / $C00011 and the Z80's $4000 / $7F11 reach the same devices */
 #endif
   m->z80 = z;
   return 0;

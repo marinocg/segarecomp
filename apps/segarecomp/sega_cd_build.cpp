@@ -241,18 +241,20 @@ class Builder {
     }
     native_ = o_.firmware == "native";   // SEG-154 (ADR 0366): no BIOS file is read or written; the firmware identity is the native firmware's
     if (native_) {   // ADR 0366 section 2.13: refused before anything is compiled, by the rule the launcher shows
+      native_profile_ = &segarecomp::machine::sega_cd::firmware_profiles().front();   // a disc that cannot be read fails below with its own error
       const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(o_.cue);
       if (disc.disc) {
         const auto profile = segarecomp::machine::sega_cd::select_firmware_profile(*disc.disc, o_.firmware_profile);
         if (profile.result != segarecomp::machine::sega_cd::FirmwareEligibility::eligible)
           return fail({"firmware", std::string(segarecomp::machine::sega_cd::firmware_eligibility_code(profile.result)) + ": " + profile.message});
+        native_profile_ = profile.profile;
       }
     }
     const std::string bios_text = native_ ? std::string() : read_text(o_.bios, 0x20001U);
     const std::string cue_text = read_text(o_.cue, 1U << 20U);
     if ((!native_ && bios_text.empty()) || cue_text.empty()) return fail({"setup", "the BIOS or the CUE file cannot be read"});
-    bios_sha_ = native_ ? segarecomp::machine::sega_cd::native_firmware_identity() : sha_of(bios_text);
-    log_ << "firmware: " << (native_ ? "native " SCD_NATIVE_IMPLEMENTATION_VERSION " identity " : "original sha256 ") << bios_sha_ << std::endl;
+    bios_sha_ = native_ ? segarecomp::machine::sega_cd::current_native_firmware(native_profile_->id).identity : sha_of(bios_text);
+    log_ << "firmware: " << (native_ ? "native " SCD_NATIVE_IMPLEMENTATION_VERSION " " + std::string(native_profile_->id) + " identity " : std::string("original sha256 ")) << bios_sha_ << std::endl;
     if (const auto f = key_base()) return fail(*f);
 
     if (native_ && !o_.mod_package.empty()) return fail({"setup", "a mod package is not supported with --firmware native yet"});
@@ -1375,12 +1377,14 @@ class Builder {
   Options o_;
   std::string self_, bios_sha_, key_base_, history_, frontier_;
   bool native_ = false;
+  const segarecomp::machine::sega_cd::FirmwareProfile *native_profile_ = nullptr;   // the profile this build's program gets (native only)
   // SEG-154 (ADR 0366): the discriminated firmware identity of the program this build produced.
   std::string firmware_json() const {
     std::ostringstream f;
     if (native_)
       f << "{\"kind\":\"native\",\"implementation_version\":\"" << SCD_NATIVE_IMPLEMENTATION_VERSION << "\",\"abi_version\":" << SCD_NATIVE_ABI_VERSION
-        << ",\"compatibility_profile\":\"" << SCD_NATIVE_COMPATIBILITY_PROFILE << "\",\"hardware_model\":\"model1\",\"region\":\"usa\",\"timing\":\"ntsc\",\"identity\":\""
+        << ",\"compatibility_profile\":\"" << native_profile_->id << "\",\"hardware_model\":\"" << native_profile_->hardware_model << "\",\"region\":\""
+        << segarecomp::machine::sega_cd::firmware_region_name(native_profile_->region) << "\",\"timing\":\"" << native_profile_->timing << "\",\"identity\":\""
         << bios_sha_ << "\"}";
     else
       f << "{\"kind\":\"original\",\"sha256\":\"" << bios_sha_ << "\"}";

@@ -12,12 +12,14 @@ namespace segarecomp::machine::sega_cd {
 const char *firmware_region_name(FirmwareRegion region) noexcept { return region == FirmwareRegion::japan ? "japan" : region == FirmwareRegion::usa ? "usa" : "europe"; }
 
 const std::vector<FirmwareProfile> &firmware_profiles() {
-  static const std::vector<FirmwareProfile> profiles{
-      {"us-model1", FirmwareRegion::usa, "model1", "ntsc", true},
-      {"us-model2", FirmwareRegion::usa, "model2", "ntsc", false},
-      {"jp-model1", FirmwareRegion::japan, "model1", "ntsc", false},
-      {"eu-model1", FirmwareRegion::europe, "model1", "pal", false},
-  };
+  // ADR 0371: the runtime's own table is the only one. Every entry of it is implemented; `supported` stays for a profile that would be listed before it is.
+  static const std::vector<FirmwareProfile> profiles = [] {
+    std::vector<FirmwareProfile> out;
+    for (const ScdNativeProfile &p : scd_native_profiles)
+      out.push_back({p.id, p.region == SCD_NATIVE_REGION_JAPAN ? FirmwareRegion::japan : p.region == SCD_NATIVE_REGION_USA ? FirmwareRegion::usa : FirmwareRegion::europe,
+                     p.model == 1U ? "model1" : "model2", p.pal != 0U ? "pal" : "ntsc", true});
+    return out;
+  }();
   return profiles;
 }
 

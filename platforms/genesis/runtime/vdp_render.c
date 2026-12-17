@@ -270,8 +270,17 @@ int genesis_vdp_interlace_is_mode2(const uint16_t registers[GENESIS_VDP_REGISTER
   return (int)(lsm1 && lsm0);
 }
 
+static int genesis_vdp_field_geometry(const uint16_t registers[GENESIS_VDP_REGISTER_COUNT], unsigned field_lines,
+                                      GenesisVdpDisplayGeometry *geometry_out);
+
 int genesis_vdp_display_geometry(const uint16_t registers[GENESIS_VDP_REGISTER_COUNT],
                                   GenesisVdpDisplayGeometry *geometry_out) {
+  return genesis_vdp_field_geometry(registers, 0U, geometry_out);
+}
+
+/* `field_lines`: 0 = the 60 Hz display; 224 or 240 = a 50 Hz display with that many active lines (SEG-154-T009, ADR 0371). */
+static int genesis_vdp_field_geometry(const uint16_t registers[GENESIS_VDP_REGISTER_COUNT], unsigned field_lines,
+                                      GenesisVdpDisplayGeometry *geometry_out) {
   if (registers == NULL || geometry_out == NULL) {
     return -1;
   }
@@ -279,8 +288,10 @@ int genesis_vdp_display_geometry(const uint16_t registers[GENESIS_VDP_REGISTER_C
     return -1;
   }
   /* Register #1 bit 3 (M2) selects the 30-cell (240-line) display, which exists only on 50 Hz consoles; the NTSC
-   * schedule here has 224 active lines, so the combination is not representable and stays rejected. */
-  if ((registers[1] & GENESIS_VDP_REG1_V30_BIT) != 0U) {
+   * schedule here has 224 active lines, so the combination is not representable and stays rejected. A 50 Hz host passes
+   * the number of lines its display latched instead. */
+  if (field_lines != 0U && field_lines != 224U && field_lines != 240U) return -1;
+  if (field_lines == 0U && (registers[1] & GENESIS_VDP_REG1_V30_BIT) != 0U) {
     return -1;
   }
   const int h40 = genesis_vdp_hres_is_h40(registers);
@@ -291,10 +302,11 @@ int genesis_vdp_display_geometry(const uint16_t registers[GENESIS_VDP_REGISTER_C
   if (!im2 && !genesis_vdp_interlace_is_none(registers)) {
     return -1; /* interlace mode 1 and the reserved LSM combination are not implemented. */
   }
+  if (im2 && field_lines == 240U) return -1; /* 480 rows: larger than an artifact */
   geometry_out->h40 = (unsigned)h40;
   geometry_out->im2 = (unsigned)im2;
   geometry_out->width = h40 ? 320U : 256U;
-  geometry_out->height = im2 ? 448U : 224U;
+  geometry_out->height = im2 ? 448U : field_lines == 240U ? 240U : 224U;
   geometry_out->cell_height = im2 ? 16U : 8U;
   return 0;
 }
@@ -722,11 +734,11 @@ typedef struct GenesisVdpRenderContext {
 
 /* Validates everything a row needs that could otherwise fail mid-frame (so rendering itself is infallible): display
  * mode, plane size and horizontal-scroll mode. */
-static int genesis_vdp_validate_line(const GenesisRasterLine *line, GenesisVdpDisplayGeometry *geometry_out) {
+static int genesis_vdp_validate_line(const GenesisRasterLine *line, unsigned field_lines, GenesisVdpDisplayGeometry *geometry_out) {
   unsigned width_cells = 0U;
   unsigned height_cells = 0U;
   uint32_t entry = 0U;
-  if (genesis_vdp_display_geometry(line->registers, geometry_out) != 0) return -1;
+  if (genesis_vdp_field_geometry(line->registers, field_lines, geometry_out) != 0) return -1;
   if (genesis_vdp_decode_plane_size(line->registers, &width_cells, &height_cells) != 0) return -1;
   if (genesis_vdp_hscroll_table_entry(line->registers, 0U, &entry) != 0) return -1;
   return 0;
@@ -1152,7 +1164,7 @@ int genesis_vdp_compose_pixel(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
   memcpy(line.registers, registers, sizeof(line.registers));
   memcpy(line.cram, cram, sizeof(line.cram));
   memcpy(line.vsram, vsram, sizeof(line.vsram));
-  if (genesis_vdp_validate_line(&line, &ctx.geometry) != 0) {
+  if (genesis_vdp_validate_line(&line, 0U, &ctx.geometry) != 0) {
     return -1;
   }
   if (screen_x >= ctx.geometry.width || screen_y >= ctx.geometry.height) {
@@ -1202,23 +1214,42 @@ void genesis_vdp_frame_digest(const GenesisFrameArtifact *frame, uint8_t digest_
 /* The shared frame producer: `raster` holds one GenesisRasterLine per active field line (224) plus the optional VRAM
  * journal, or is NULL with `uniform` describing a single static state for every line (the legacy snapshot producer).
  * Validation happens entirely up front, so a failure leaves `*frame_out` untouched and a success is never partial. */
+static int genesis_vdp_render_field(const uint8_t *vram, const GenesisRasterFrameState *raster,
+                                    const GenesisRasterLine *uniform, GenesisFrameArtifact *frame_out, int with_digest,
+                                    GenesisVdpFrameAux *aux, const uint8_t *suppress, unsigned field_lines,
+                                    const GenesisRasterLine *extra);
+
 static int genesis_vdp_render_frame(const uint8_t *vram, const GenesisRasterFrameState *raster,
                                     const GenesisRasterLine *uniform, GenesisFrameArtifact *frame_out, int with_digest,
                                     GenesisVdpFrameAux *aux, const uint8_t *suppress) {
+  return genesis_vdp_render_field(vram, raster, uniform, frame_out, with_digest, aux, suppress, 0U, NULL);
+}
+
+/* SEG-154-T009: the state of field line `i` (`extra` holds lines 224-239 of a 240-line field). */
+static const GenesisRasterLine *genesis_vdp_field_line(const GenesisRasterLine *lines, const GenesisRasterLine *extra, unsigned i) {
+  return i < GENESIS_RASTER_MAX_LINES ? &lines[i] : &extra[i - GENESIS_RASTER_MAX_LINES];
+}
+
+/* `field_lines` 0: the 60 Hz display; else a 50 Hz display with that many active lines (genesis_vdp_field_geometry). */
+static int genesis_vdp_render_field(const uint8_t *vram, const GenesisRasterFrameState *raster,
+                                    const GenesisRasterLine *uniform, GenesisFrameArtifact *frame_out, int with_digest,
+                                    GenesisVdpFrameAux *aux, const uint8_t *suppress, unsigned field_lines,
+                                    const GenesisRasterLine *extra) {
   GenesisVdpRenderContext ctx = {0};
   GenesisVdpDisplayGeometry first;
-  unsigned slot_of_line[GENESIS_RASTER_MAX_LINES];
+  unsigned slot_of_line[GENESIS_RASTER_MAX_LINES + GENESIS_RASTER_EXTRA_LINES];
   uint8_t work_vram[GENESIS_VDP_VRAM_BYTES];
   const GenesisRasterLine *lines = raster != NULL ? raster->lines : NULL;
   const int journaled = raster != NULL && raster->has_vram_journal != 0U &&
                         raster->vram_write_count <= GENESIS_RASTER_VRAM_WRITE_CAPACITY;
   unsigned applied = 0U;
   unsigned palette_count = 0U;
-  const unsigned line_count = lines != NULL ? GENESIS_RASTER_MAX_LINES : 1U;
-  if (genesis_vdp_validate_line(lines != NULL ? &lines[0] : uniform, &first) != 0) return -1;
+  const unsigned line_count = lines == NULL ? 1U : field_lines == 240U ? field_lines : GENESIS_RASTER_MAX_LINES;
+  if (line_count > GENESIS_RASTER_MAX_LINES && extra == NULL) return -1;
+  if (genesis_vdp_validate_line(lines != NULL ? &lines[0] : uniform, field_lines, &first) != 0) return -1;
   for (unsigned i = 1U; i < line_count; ++i) {
     GenesisVdpDisplayGeometry other;
-    if (genesis_vdp_validate_line(&lines[i], &other) != 0) return -1;
+    if (genesis_vdp_validate_line(genesis_vdp_field_line(lines, extra, i), field_lines, &other) != 0) return -1;
     /* A display-mode change in the middle of the active period cannot be represented by one rectangular frame. */
     if (other.width != first.width || other.height != first.height) return -1;
   }
@@ -1237,8 +1268,8 @@ static int genesis_vdp_render_frame(const uint8_t *vram, const GenesisRasterFram
   memset(frame_out->row_palette, 0, sizeof(frame_out->row_palette));
   memset(frame_out->palette_snapshot, 0, sizeof(frame_out->palette_snapshot));
   memset(frame_out->extra_palettes, 0, sizeof(frame_out->extra_palettes));
-  for (unsigned i = 0U; i < GENESIS_RASTER_MAX_LINES; ++i) {
-    const GenesisRasterLine *line = lines != NULL ? &lines[i] : uniform;
+  for (unsigned i = 0U; i < line_count; ++i) {
+    const GenesisRasterLine *line = lines != NULL ? genesis_vdp_field_line(lines, extra, i) : uniform;
     unsigned slot = palette_count;
     /* A palette identical to an earlier line's reuses its slot; the previous line is by far the likeliest match. */
     for (unsigned candidate = palette_count; candidate-- > 0U;) {
@@ -1249,7 +1280,7 @@ static int genesis_vdp_render_frame(const uint8_t *vram, const GenesisRasterFram
       }
     }
     if (slot == palette_count) {
-      /* GENESIS_FRAME_MAX_PALETTES (256) > GENESIS_RASTER_MAX_LINES (224): a new slot always fits. */
+      /* GENESIS_FRAME_MAX_PALETTES (256) is more than a field's lines (224 or 240): a new slot always fits. */
       uint8_t *target = slot == 0U ? frame_out->palette_snapshot : frame_out->extra_palettes[slot - 1U];
       memcpy(target, line->cram, GENESIS_VDP_CRAM_BYTES);
       ++palette_count;
@@ -1259,7 +1290,7 @@ static int genesis_vdp_render_frame(const uint8_t *vram, const GenesisRasterFram
   }
   for (unsigned row = 0U; row < first.height; ++row) {
     const unsigned field_line = first.im2 ? row / 2U : row;
-    const GenesisRasterLine *line = lines != NULL ? &lines[field_line] : uniform;
+    const GenesisRasterLine *line = lines != NULL ? genesis_vdp_field_line(lines, extra, field_line) : uniform;
     if (journaled) {
       while (applied < raster->vram_write_count && (unsigned)raster->vram_writes[applied].line < field_line) {
         work_vram[raster->vram_writes[applied].address] = raster->vram_writes[applied].value;
@@ -1333,6 +1364,23 @@ int genesis_vdp_produce_frame(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
   memcpy(uniform.cram, cram, sizeof(uniform.cram));
   memcpy(uniform.vsram, vsram, sizeof(uniform.vsram));
   return genesis_vdp_render_frame(vram, NULL, &uniform, frame_out, 1, NULL, NULL);
+}
+
+int genesis_vdp_produce_frame_raster_50hz(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
+                                          const GenesisRasterLine *extra, unsigned field_lines, GenesisFrameArtifact *frame_out) {
+  if (vram == NULL || raster == NULL || frame_out == NULL || field_lines == 0U) return -1;
+  return genesis_vdp_render_field(vram, raster, NULL, frame_out, 1, NULL, NULL, field_lines, extra);
+}
+
+int genesis_vdp_produce_frame_50hz(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const uint8_t vsram[GENESIS_VDP_VSRAM_BYTES],
+                                   const uint8_t cram[GENESIS_VDP_CRAM_BYTES], const uint16_t registers[GENESIS_VDP_REGISTER_COUNT],
+                                   unsigned field_lines, GenesisFrameArtifact *frame_out) {
+  GenesisRasterLine uniform;
+  if (vram == NULL || vsram == NULL || cram == NULL || registers == NULL || frame_out == NULL || field_lines == 0U) return -1;
+  memcpy(uniform.registers, registers, sizeof(uniform.registers));
+  memcpy(uniform.cram, cram, sizeof(uniform.cram));
+  memcpy(uniform.vsram, vsram, sizeof(uniform.vsram));
+  return genesis_vdp_render_field(vram, NULL, &uniform, frame_out, 1, NULL, NULL, field_lines, NULL);
 }
 
 static const uint8_t *genesis_vdp_frame_row_palette(const GenesisFrameArtifact *frame, unsigned row);

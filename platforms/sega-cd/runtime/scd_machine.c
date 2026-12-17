@@ -2,6 +2,7 @@
  * CPU-owned exception/interrupt rules bound per processor, and the deterministic single-threaded scheduler.
  * Contract: docs/architecture/sega-cd-machine-contract.md sections 2-4, 10-12. */
 #include "scd_runtime.h"
+#include "scd_native_abi.h"
 
 #include <string.h>
 
@@ -865,6 +866,11 @@ int scd_machine_init_bios(ScdMachine *m, const ScdProgram *program, const ScdAut
   m->bios = bios;
   m->bios_size = bios_size;
   m->native.active = authentic != NULL && authentic->native != 0U ? 1U : 0U; /* SEG-154 (ADR 0366) */
+  if (m->native.active) { /* SEG-154-T009 (ADR 0371): the profile decides the region's data and the television standard */
+    m->native_profile = scd_native_profile_named(authentic->firmware_profile);
+    if (m->native_profile == NULL) return 1;
+    m->pal = m->native_profile->pal;
+  }
   m->epoch_image = -1;
   m->instruction_budget = instruction_budget;
   m->device_log = UINT64_C(0xCBF29CE484222325);

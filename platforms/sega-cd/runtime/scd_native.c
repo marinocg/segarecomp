@@ -82,7 +82,7 @@ static void scd_put_2digits(uint8_t *at, uint32_t v) {
   at[1] = (uint8_t)('0' + v % 10U);
 }
 
-uint32_t scd_native_rom_build(uint8_t *rom) {
+uint32_t scd_native_rom_build(uint8_t *rom, const ScdNativeProfile *profile) {
   static const char id[] = "SEGARECOMP MEGA-CD FIRMWARE     (C)SEGARECOMP   NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       "
                            "NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       FW 00.00-ABI 00 ";
   /* bus, address, illegal, zero divide, CHK, TRAPV, privilege, trace, line A, line F: the order observed on the original (ADR 0370); bus error and trace by their neighbours */
@@ -111,6 +111,11 @@ uint32_t scd_native_rom_build(uint8_t *rom) {
   scd_put_2digits(rom + 0x183U, SCD_NATIVE_VERSION_MAJOR);
   scd_put_2digits(rom + 0x186U, SCD_NATIVE_VERSION_MINOR);
   scd_put_2digits(rom + 0x18DU, SCD_NATIVE_ABI_VERSION);
+  /* $1A0: the profile's name; $1F0: the region letter, as in every Mega Drive header (ADR 0371) */
+  memset(rom + 0x1A0U, ' ', 16U);
+  for (i = 0; i < 16U && profile->id[i] != '\0'; ++i) rom[0x1A0U + i] = (uint8_t)(profile->id[i] >= 'a' && profile->id[i] <= 'z' ? profile->id[i] - 'a' + 'A' : profile->id[i]);
+  memset(rom + 0x1F0U, ' ', 16U);
+  rom[0x1F0U] = (uint8_t)"JUE"[profile->region];
   scd_markers_of(rom, 0U, SCD_MAIN);
   return SCD_NATIVE_ROM_BYTES;
 }
@@ -279,6 +284,11 @@ static uint32_t scd_native_clear_end(const ScdNativeFirmware *n) { return n->war
 
 /* The program returns to the firmware: the _reset slot, the boot-ROM entries $280 and $284, or the reset vector. The sub is held at once - nothing of the old program runs on - and the disc in
  * the drive is booted again from the beginning (ADR 0368; the firmware has no control panel of its own to return to). */
+/* A default register word of this program's profile: register 3, where the window table lies, differs between the firmwares (ADR 0371). */
+static uint32_t scd_native_vdp_default(const ScdNativeCtx *x, uint32_t word) {
+  return (word & 0xFF00U) == 0x8300U ? 0x8300U | x->m->native_profile->vdp_register3 : word;
+}
+
 static int scd_native_main_restart(ScdNativeCtx *x) {
   ScdNativeFirmware *n = &x->m->native;
   ScdCpu *c = scd_nc(x);
@@ -333,7 +343,7 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
     return done(x);
   case SCD_NMB_VDP:
     for (i = 0; i < 19U; ++i) {
-      const uint32_t word = i == 1U && n->warm != 0U ? 0x8124U : scd_native_vdp_defaults[i]; /* a restart clears video memory with the display off */
+      const uint32_t word = i == 1U && n->warm != 0U ? 0x8124U : scd_native_vdp_default(x, scd_native_vdp_defaults[i]); /* a restart clears video memory with the display off */
       if (wr(x, 0xC00004U, 2U, word) != 0 || wr(x, SCD_NATIVE_MAIN_VDP_CACHE + 2U * ((word >> 8) & 0x1FU), 2U, word) != 0) return 1;
     }
     if (wr(x, SCD_NATIVE_MAIN_PLANE_WIDTH, 2U, 0x0080U) != 0) return 1;
@@ -908,11 +918,17 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     return lib_vram_fill(x, p0, UINT32_C(0x40000000), 0xFFFFU, 0U);
   case LIB_CLEAR_VSRAM: /* at the caller's auto-increment */ return lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 ? -1 : LIB_FINISHED;
   case LIB_CLEAR_TABLES: /* the first sprite entry's first two words, then planes A and B with what lies between them, $C000-$FFFF */
-    if (*p0 == 0U && lib_fill_run(x, lib_vram_write(0xB800U), 2U, 0U, 2U, 0U) != 0) return -1;
+    if (*p0 == 0U && *p1 == 0U && lib_fill_run(x, lib_vram_write(0xB800U), 2U, 0U, 2U, 0U) != 0) return -1;
+    if (x->m->native_profile->clears_window_table && *p1 == 0U) { /* a profile with the window table at $A000 clears its 64 x 28 cells, too ($A000-$ADFF, observed; ADR 0371); p1 = done */
+      const int r = lib_vram_fill(x, p0, lib_vram_write(0xA000U), 0x0DFFU, 0U);
+      if (r != LIB_FINISHED) return r;
+      *p1 = 1U;
+      return LIB_MORE;
+    }
     return lib_vram_fill(x, p0, lib_vram_write(0xC000U), 0x3FFFU, 0U);
   case LIB_LOAD_DEFAULT_VDP_REGS:
     for (i = 0; i < 15U; ++i)
-      if (lib_vdp_set(x, lib_default_vdp[i]) != 0) return -1;
+      if (lib_vdp_set(x, scd_native_vdp_default(x, lib_default_vdp[i])) != 0) return -1;
     return wr(x, LIB_PLANE_WIDTH, 2U, 128U) != 0 ? -1 : LIB_FINISHED;
   case LIB_LOAD_VDP_REGS: /* A1 -> $8rvv words up to a 0 word; A1 is left at it; p0 = words consumed */
     for (i = 0; i < 64U; ++i) {
@@ -1329,7 +1345,8 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
   uint32_t v = 0U;
   switch (service) {
   case SCD_NSVC_M_RESET: return scd_native_main_reset(x);
-  case SCD_NSVC_M_VINT: /* until a program installs its own: IFL2 to the sub, nothing else */
+  case SCD_NSVC_M_VINT: /* until a program installs its own: IFL2 to the sub, nothing else; a Japanese firmware does not even that (ADR 0371) */
+    if (!x->m->native_profile->vint_raises_ifl2) return rte(x);
     if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0) return 1;
     return rte(x);
   case SCD_NSVC_M_RTS: return rts(x);
@@ -1407,7 +1424,7 @@ static uint32_t scd_bcd(uint32_t v) { return ((v / 10U) << 4) | (v % 10U); }
 static int scd_native_read_step(ScdNativeCtx *x, uint32_t *result, int *waited) {
   ScdNativeFirmware *n = &x->m->native;
   uint32_t v = 0U, h[4], pt = 0U, lo = 0U, hi = 0U, i;
-  const uint64_t timeout = (uint64_t)SCD_NATIVE_READ_TIMEOUT_TICKS * SCD_CDD_TICK_TICKS;
+  const uint64_t timeout = (uint64_t)SCD_NATIVE_READ_TIMEOUT_TICKS * (scd_tv(x->m)->ticks_per_second / 75U);
   *waited = 0;
   switch (n->read_phase) {
   case SCD_NRD_INIT:
@@ -1745,12 +1762,16 @@ static int cd_fader_write(ScdNativeCtx *x) {
 /* ---- the LEDs and the state _CDSTAT shows (ADR 0370) ---- */
 
 
-/* bit 1 = the green LED, bit 0 = the red one: steady, or the first for 20 and the second for 10 level-2 ticks. */
+/* bit 1 = the green LED, bit 0 = the red one: steady, or the first for 20 and the second for 10 level-2 ticks; on a 50 Hz machine the first for 17 and the second for 8, the same half second (observed
+ * on the European originals, ADR 0371). */
 static const uint8_t cd_led_pattern[8][2] = {{3, 2}, {2, 2}, {3, 3}, {2, 0}, {3, 0}, {3, 1}, {1, 0}, {1, 1}};
+
+static uint32_t cd_led_period(const ScdMachine *m) { return m->pal ? 25U : 30U; }
+static uint8_t cd_led_lit(const ScdMachine *m, const ScdNativeCd *cd) { return cd_led_pattern[cd->led_mode & 7U][cd->led_ticks < (m->pal ? 17U : 20U) ? 0U : 1U]; }
 
 static int cd_led_show(ScdNativeCtx *x) {
   ScdNativeCd *cd = &x->m->native.cd;
-  cd->led_lit = cd_led_pattern[cd->led_mode & 7U][cd->led_ticks % 30U < 20U ? 0U : 1U];
+  cd->led_lit = cd_led_lit(x->m, cd);
   return wr(x, 0xFF8000U, 1U, cd->led_lit);
 }
 
@@ -1764,8 +1785,8 @@ static int cd_led_set(ScdNativeCtx *x, uint32_t mode) {
 static int cd_led_tick(ScdNativeCtx *x) { /* level 2 */
   ScdNativeCd *cd = &x->m->native.cd;
   const uint32_t lit = cd->led_lit;
-  cd->led_ticks = (cd->led_ticks + 1U) % 30U;
-  return cd_led_pattern[cd->led_mode & 7U][cd->led_ticks < 20U ? 0U : 1U] != lit ? cd_led_show(x) : 0;
+  cd->led_ticks = (cd->led_ticks + 1U) % cd_led_period(x->m);
+  return cd_led_lit(x->m, cd) != lit ? cd_led_show(x) : 0;
 }
 
 static uint32_t cd_state_of(uint32_t rs0) {
@@ -3286,13 +3307,13 @@ static int cd_request_ok(const ScdNativeCdRequest *r) { /* what the dispatcher c
 }
 
 /* The CD layer: the relations between its request, TOC, read, music and fader state that every step keeps. */
-static int cd_state_ok(const ScdNativeCd *cd) {
+static int cd_state_ok(const ScdMachine *m, const ScdNativeCd *cd) {
   uint32_t i;
   if (cd->queue_head >= SCD_NATIVE_CD_QUEUE || cd->queue_count > SCD_NATIVE_CD_QUEUE || cd->ring_head >= SCD_NATIVE_CD_RING || cd->ring_count > SCD_NATIVE_CD_HOLD_AT) return 0;
   for (i = 0; i < cd->queue_count; ++i)
     if (!cd_request_ok(&cd->queue[(cd->queue_head + i) % SCD_NATIVE_CD_QUEUE])) return 0;
   if (cd->toc_valid > 1U || cd->rom_active > 1U || cd->rom_any > 1U || cd->reading > 1U || cd->hold_paused > 1U || cd->autoplay > 1U || cd->msc_active > 1U ||
-      cd->msc_armed > 1U || cd->led_manual > 1U || cd->led_mode > 0xFFU || cd->led_ticks >= 30U || cd->led_lit != cd_led_pattern[cd->led_mode & 7U][cd->led_ticks < 20U ? 0U : 1U] ||
+      cd->msc_armed > 1U || cd->led_manual > 1U || cd->led_mode > 0xFFU || cd->led_ticks >= cd_led_period(m) || cd->led_lit != cd_led_lit(m, cd) ||
       cd->report > 2U || cd->expect > SCD_NCE_OPEN || (cd->song > SCD_NATIVE_CD_MAX_TRACKS && cd->song != 0xFFFFU) || cd->rs0 > 0x0FU || cd->rs1 > 0x0FU || cd->drive_track > SCD_NATIVE_CD_MAX_TRACKS)
     return 0;
   /* the last drive command is one this layer sends; only a report request carries a code */
@@ -3405,5 +3426,5 @@ int scd_native_state_valid(const ScdMachine *m) {
   if (!boot_state_ok(m)) return 0;
   /* the CD layer and the backup RAM service start with the sub program */
   if (n->sub_phase != SCD_NSB_DONE) return all_zero(&n->cd, sizeof n->cd) && all_zero(&n->bram, sizeof n->bram);
-  return cd_state_ok(&n->cd) && bram_state_ok(&n->bram);
+  return cd_state_ok(m, &n->cd) && bram_state_ok(&n->bram);
 }
