@@ -77,6 +77,11 @@ with tempfile.TemporaryDirectory() as t:
           f"tocwrite: track 2 still known after DRVINIT {{1, 1}} (the first TOC read had it), both tracks as CDBTOCWRITE wrote them ({be16(prg, res)}, {be32(prg, res + 4):#x}, {be32(prg, res + 12):#x})")
     check(f"start frame" in log and f"lba={e['track3']} " in log, "tocwrite: MSCPLAY {3} plays from the written start")
 
+    e, r, prg, work, log, program, disc = case("toc_mixed")
+    bcd2 = lambda n: (n // 10) << 4 | n % 10
+    time = lambda at, track: bcd2((at + 150) // 4500) << 24 | bcd2((at + 150) // 75 % 60) << 16 | bcd2((at + 150) % 75) << 8 | track
+    check(be32(prg, res + 4) == time(e["track2"], 2) and be32(prg, res + 12) == time(30, 3), f"toc_mixed: the disc's own track 2, the written track 3 ({be32(prg, res + 4):#x}, {be32(prg, res + 12):#x})")
+
     e, r, prg, work, log, program, disc = case("subcode")
     check([be16(prg, res + 2 * k) for k in range(3)] == [1, 1, 1], "subcode: no code before SCDSTART (carry set from SCDPQ, SCDPQL and SCDREAD)")
     codes = [prg[e["qbuf"] + 12 * k:e["qbuf"] + 12 * k + 12].hex() for k in range(e["q_count"])]

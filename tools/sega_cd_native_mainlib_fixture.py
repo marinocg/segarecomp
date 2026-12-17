@@ -120,6 +120,9 @@ def mainlib_ip(case="mainlib"):
     b = Builder()
     m = b.m
     m.move_sr(0x2700)
+    if case == "mainlib_endless":                                # a Nemesis header, then "nibble" bytes for ever: no end mark within any code table's size
+        b.table("endless", [0x0001] + [0x8080] * 0x240)
+        b.call("gfx_decomp", labels={9: "endless"})
     if case == "mainlib_invalid":
         b.table("bad", [0x0000, 0x0000, 0x0000, 0xFFFF])
         b.call("map_decomp", {10: 0xFF8000}, labels={9: "bad"})  # tile width 0: the typed invalid request

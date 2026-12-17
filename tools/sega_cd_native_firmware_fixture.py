@@ -57,7 +57,7 @@ Cases:
   CD-DA cases (disc: data track 1 of 48 sectors, audio track 2 = LBA 48-67, audio track 3 = an in-file INDEX 00 pregap at 68-77 then
   INDEX 01 at LBA 78-97, lead-out 98; _CDSTAT snapshots of 32 bytes at RES+$20, +$40, +$60, +$80, +$A0):
   cdda_once   CDBTOCREAD 2 and 3 (D0.L / D1.B at RES+$10 / +$14 and +$18 / +$1C); MSCPLAY1 {2}: playing with song 2 in _CDSTAT (+$20),
-              then paused at its end (+$40); MSCPAUSEOFF continues (through track 3's silent pregap into track 3), MSCSTOP; MSCSEEK1 {3}:
+              then paused at its end (+$40); MSCPAUSEOFF only resumes to pause again, MSCSTOP; MSCSEEK1 {3}:
               paused at track 3 (+$60); MSCPAUSEOFF plays it once and pauses at the disc's end (+$80).
   cdda_repeat MSCPLAYR {3} for many drive ticks, MSCPAUSEON (+$20), MSCSTOP; MSCPLAYT {00:02:58} (LBA 58) on to the disc's end (+$40).
   cdda_seek_fader  MSCSEEK {2} (+$20: paused at 00:02:48), MSCSEEKT {00:03:05} (+$40: paused at LBA 80, song 3), MSCPAUSEOFF; FDRCHG
@@ -87,6 +87,7 @@ Cases:
               sentinel registers and a register snapshot after each call, and reads every documented effect back (VDP ports, work RAM, gate
               array); run with an input script holding A on pad 1. After DONE it calls $2EC (documented, not implemented): class-1 fault.
   mainlib_more (boot-ROM library, ADR 0369) the decompressors, font, VDP fill / copy / queue, fades, input repeat, COMM exchange and VBLANK_HANDLER.
+  mainlib_endless  GFX_DECOMP of a code table that never ends: the typed invalid request after $400 bytes, never an endless step.
   mainlib_invalid  MAP_DECOMP of data whose tile width is 0: the typed invalid request (class 3, detail 0).
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -113,7 +114,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "replace", "wram", "nest", 
-         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more", "mod_game")
+         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more", "mainlib_endless", "mod_game")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -691,7 +692,7 @@ def cdda_once_main(code):
     snapshot(code, 0x20)
     wait_cdstat(code, "end2", 0, 0x05)                            # paused at the end of track 2
     snapshot(code, 0x40)
-    request(code, 0x0004)                                         # MSCPAUSEOFF: on from the pause point
+    request(code, 0x0004)                                         # MSCPAUSEOFF after the end: pauses again
     wait_idle(code, "w2")
     stall(code, "s1", outer=8)
     request(code, 0x0002)                                         # MSCSTOP
@@ -1019,7 +1020,7 @@ def audio_sector(lba):
 def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
-    lib = ML.mainlib_more_ip() if case == "mainlib_more" else ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid") else None
+    lib = ML.mainlib_more_ip() if case == "mainlib_more" else ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid", "mainlib_endless") else None
     ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else mod_game_ip() if case == "mod_game" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
@@ -1061,6 +1062,8 @@ def build(case, out, variant="cooked"):
         expect["mainlib"]["script"] = "segarecomp-input-script 1\n1 1 press A\n"
     if case in ("mainlib", "mainlib_more"):   # after DONE: a documented entry without a usable contract
         expect["fault"] = {"cpu": "main", "class": 1, "entry": ML.LIB["init"], "selector": 0, "detail": 0}
+    if case == "mainlib_endless":
+        expect["fault"] = {"cpu": "main", "class": 3, "entry": ML.LIB["gfx_decomp"], "selector": 0, "detail": 0x401}
     if case == "mainlib_invalid":
         expect["fault"] = {"cpu": "main", "class": 3, "entry": ML.LIB["map_decomp"], "selector": 0, "detail": 0}
     if case == "ring":

@@ -37,6 +37,8 @@
 - The LEDs follow the drive until the first LEDSET; from then on they are the program's. Mode modulo 8: both/green, green, both, green/off, both/off, both/red, red/off, red (the second for 10 of 30 ticks).
 - CDBTOCREAD never sets the carry for a track the disc does not have: it answers with the disc's start and track number 0. DRVINIT does not forget what an earlier read of the disc found.
 - Music requests take any track number: a track the disc does not have, and track 0, play from the disc's start; a data track plays silently. Past the end the drive rests at status `$05`.
+- The first MSCPAUSEOFF of a program, with no pause, resume or scan request before it, plays from the place the last play, seek or read asked for; a one-track request that was stopped only rests there.
+- A one-track play that reaches the end of its track pauses there and stays a one-track play: MSCPAUSEOFF resumes and pauses again at once.
 - ROMREADE's second long is the last block's absolute frame number (sector + 150), not its sector; at least one block comes. ROMREADN with a count of 0 is one block.
 - FDRCHG's steps begin with the next drive tick; FDRSET, for either volume, ends it.
 - BRMSERCH answers with an even address; byte 11 of a BRMDIR record is the protection flag.
@@ -56,7 +58,7 @@
 ## 5. What it does not show
 
 `$288`, `$28C` and the seven library entries without any public description stay typed stops: single observations do not make a contract. Subcode is not compared (the reference machine has none), nor are
-CDCSTART / CDCSTOP orders beyond the plain reads, MSCPLAYR's loop point, or the sub-CPU reset. Only the US 1.10 firmware was compared.
+CDCSTART / CDCSTOP orders beyond the plain reads, MSCPLAYR's loop point, or the sub-CPU reset. The results cover the US 1.00 and 1.10 firmware.
 
 ## 6. A fault found on the way
 

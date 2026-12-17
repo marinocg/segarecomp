@@ -252,6 +252,64 @@ def music_other_tracks(p):
         p.trace(6, f"track {track}")
 
 
+def first_pauseoff(*requests):
+    """The first MSCPAUSEOFF of a program, then a second one after another stop."""
+    def program(p):
+        p.drvinit()
+        for fn, a0 in requests:
+            p.call(fn, a0=a0)
+            p.wait(40)
+        p.call(0x04)
+        p.wait(20)
+        p.trace(3, "first MSCPAUSEOFF")
+        p.call(0x02)
+        p.wait(20)
+        p.call(0x04)
+        p.wait(20)
+        p.trace(3, "second, after a stop")
+    return program
+
+
+STOP = (0x02, [0])
+for _name, _requests in {"init": (), "play": ((0x11, [3]),), "play_stop": ((0x11, [3]), STOP), "time_stop": ((0x14, [0x0003, 0x0500]), STOP), "once": ((0x12, [2]),), "once_stop": ((0x12, [2]), STOP),
+                         "seek_stop": ((0x15, [2]), STOP), "read": ((0x17, [0, 24]),), "read_stop": ((0x17, [0, 24]), STOP), "paused_before": ((0x11, [3]), (0x03, [0]), STOP),
+                         "scanned_before": ((0x11, [3]), (0x05, [0]), (0x07, [0]), STOP)}.items():
+    CASES["pauseoff_" + _name] = first_pauseoff(*_requests)
+
+
+@case
+def pauseoff_once_ended(p):
+    """The first MSCPAUSEOFF after a one-track play that reached its end by itself."""
+    p.drvinit()
+    p.call(0x12, a0=[2])
+    p.wait(40)
+    p.until(0x05)
+    p.wait(20)
+    p.trace(3, "ended by itself")
+    p.call(0x04)
+    p.wait(40)
+    p.trace(6, "MSCPAUSEOFF")
+
+
+@case
+def drvinit_again(p):
+    """DRVINIT while music plays, without and with auto-play."""
+    p.drvinit()
+    p.call(0x11, a0=[3])
+    p.wait(40)
+    p.call(0x10, a0=[0x01FF])
+    p.wait(60)
+    p.trace(4, "the drive rests at the start")
+    p.call(0x04)
+    p.wait(20)
+    p.trace(3, "and plays from there")
+    p.call(0x11, a0=[3])
+    p.wait(40)
+    p.call(0x10, a0=[0x82FF])
+    p.wait(60)
+    p.trace(4, "auto-play goes on")
+
+
 @case
 def requests_replace(p):
     p.drvinit()
@@ -259,6 +317,7 @@ def requests_replace(p):
     p.call(0x11, a0=[3])
     p.wait(40)
     p.trace(6, "last play wins")
+    p.wait(1)                                                      # the burst inside one drive tick: a tick in its middle would take some of the requests
     for fn in (0x03, 0x04, 0x02, 0x03):
         p.call(fn)
     p.wait(20)
@@ -398,7 +457,8 @@ def positions_ok(rows):
             lba = (bcd(s[8]) * 60 + bcd(s[9])) * 75 + bcd(s[10]) - 150
             rel = (bcd(s[12]) * 60 + bcd(s[13])) * 75 + bcd(s[14])
             track = s[7]
-            if track not in starts or not (lba >= S.LEADOUT - 1 or abs(abs(lba - starts[track]) - rel) <= 8 or abs(abs(lba - starts.get(track + 1, starts[track])) - rel) <= 8):
+            if track not in starts or not (lba >= S.LEADOUT - 1 or abs(abs(lba - starts[track]) - rel) <= 8 or abs(abs(lba - starts.get(track + 1, starts[track])) - rel) <= 8
+                                       or (lba < starts[track] and track - 1 in starts and abs((lba - starts[track - 1]) - rel) <= 8)):  # in the named track's pregap the relative time may still be the previous track's
                 return False
     return True
 
@@ -414,6 +474,21 @@ def settled(samples):
     return out
 
 
+def rest(samples):
+    """The track of the last settled sample (stopped, playing or paused), and - paused - the sector the drive rests at. None: the trace shows no settled drive at all."""
+    for s in reversed(samples):
+        if s[0] in (0x00, 0x01, 0x05) and any(s):
+            bcd = lambda b: (b >> 4) * 10 + (b & 15)
+            at = (bcd(s[8]) * 60 + bcd(s[9])) * 75 + bcd(s[10]) if s[0] == 0x05 and s[8] != 0xFF else None
+            return s[0], s[7] if s[7] != 0xFF else None, at
+    return None
+
+
+def same_rest(a, b):
+    """The same state and track (a track the drive has not reported yet says nothing); two resting positions at most 8 sectors apart (the drive's landing and report delays)."""
+    return a is not None and b is not None and a[0] == b[0] and (None in (a[1], b[1]) or a[1] == b[1]) and (None in (a[2], b[2]) or abs(a[2] - b[2]) <= 8)
+
+
 def compare(reference, native):
     (a, pa), (b, pb) = reference, native
     different = []
@@ -424,6 +499,8 @@ def compare(reference, native):
                     different.append((f"{x[1]}: {k}", hex(x[2][k]), hex(y[2][k])))
         elif settled(x[2]) != settled(y[2]):
             different.append((f"{x[1]}: settled states", settled(x[2]), settled(y[2])))
+        elif not same_rest(rest(x[2]), rest(y[2])):
+            different.append((f"{x[1]}: where it ends", rest(x[2]), rest(y[2])))
     for side, rows in (("reference", a), ("native", b)):
         if not positions_ok(rows):
             different.append((f"{side}: positions", "", ""))
