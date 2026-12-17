@@ -14,7 +14,7 @@ These are **maintainer-reported** playthroughs: the build mode, exact image iden
 The automated evidence is separate and narrower: Sonic CD's boot, title, START presses, first level, timed input, special-stage attract demo and intro are checked frame for frame against an independent reference at pre-registered checkpoints
 (checkpoint evidence, **not** a complete-compatibility claim), and Earthworm Jim has a deterministic scripted START-then-RIGHT route of 20,000 frames without a stop (no reference emulator).
 **The internal backup RAM persists** between sessions (v0.7.0). The viewer's widescreen Level 2/3 applies to Sega CD but is always Partial (released since v0.8.0).
-**Segarecomp can build a program for you from your own BIOS and disc** (the launcher's *Build*, experimental; ADR 0205; a BIOS is not needed for a US disc, see [below](#playing-without-a-bios-experimental)): it discovers by itself which disc
+**Segarecomp can build a program for you from your own BIOS and disc** (the launcher's *Build*, experimental; ADR 0205; a BIOS is not needed for a Japanese, US or European disc, see [below](#playing-without-a-bios-experimental)): it discovers by itself which disc
 spans the console loads into RAM and executes, and compiles them. It can run only the code its build proved to come from the disc (anything else stops with a
 typed stop such as `entry_not_compiled`), so coverage of a given title is partial until the obstacles listed below are removed. A program built elsewhere with
 the developer procedure can still be imported. Everything is yours: the BIOS, the disc and the program are referenced
@@ -26,7 +26,7 @@ by path, never copied, never uploaded and never part of a release.
    the **review** (nothing is added yet) with the disc's verdict: how many tracks and which files were found, or which track files are missing (named, never a
    path), or - for a layout outside what Segarecomp reads - the product's own typed reason and what to do. The disc is checked by the project's one CUE parser:
    `FILE "name" BINARY`, tracks `MODE1/2048`, `MODE1/2352` or `AUDIO`, every file beside the CUE, at most eight files, and a Sega CD boot header on track 1.
-   Then the review shows what the game runs with: **your own BIOS image** (a file chooser; Segarecomp neither includes nor downloads one) or, for a US disc, the
+   Then the review shows what the game runs with: **your own BIOS image** (a file chooser; Segarecomp neither includes nor downloads one) or, for a Japanese, US or European disc, the
    **Segarecomp firmware** (no BIOS needed, experimental; preselected when no BIOS is remembered). **Add & prepare** adds the game and builds a
    playable program on this computer (one build at a time, cancellable); **Add only** keeps it in the library to prepare later. A prebuilt program built with the
    developer procedure is attached afterwards: **Game > Advanced > Program > Import / Replace** (or the More menu), and **Verify** re-checks it. Sega CD support
@@ -57,7 +57,7 @@ by path, never copied, never uploaded and never part of a release.
 
 ## Playing without a BIOS (experimental)
 
-A US disc can be added, prepared and played with **no BIOS file**. The program is then built with the **Segarecomp firmware**, the project's own replacement for the
+A Japanese, US or European disc can be added, prepared and played with **no BIOS file**. The program is then built with the **Segarecomp firmware**, the project's own replacement for the
 console's BIOS services ([ADR 0366](../decisions/0366-sega-cd-native-c-firmware.md), [ADR 0367](../decisions/0367-sega-cd-file-first-boot-area-and-assertions.md)). It contains
 no BIOS code and nothing is downloaded.
 
@@ -71,9 +71,14 @@ What to know:
 
 * **Experimental.** A successful preparation does not mean the whole game is playable. A firmware service that is not implemented stops the program with a typed stop
   (`firmware_fault`) instead of guessing.
-* **US discs only.** The choice is offered when the disc's own header names the US region. A Japanese or European disc (`firmware_region_unsupported`) and a disc whose header names no
-  region (`firmware_region_unrecognized`) need your own BIOS image: nothing is assumed to be a US disc.
-* **No mods yet.** Neither mods with disc edits nor runtime mods can be used with it; the launcher says so and starts nothing. Add the same disc with your BIOS to use a mod.
+* **Regions.** The disc's own header picks the Japanese, US or European profile (Europe with PAL timing; ADR 0371). A disc whose header names no region
+  (`firmware_region_unrecognized`) needs your own BIOS image: nothing is assumed. The profiles are checked against original firmware to different depths, and some differences are
+  known ([reference conformance](../testing/sega-cd-native-firmware-reference.md)). Commercial games have been run with US discs only.
+* **Mods only when the package says so.** A mod works with the Segarecomp firmware only if its package declares support for it ([Sega CD mods](sega-cd-mods.md)); otherwise
+  add the same disc with your BIOS.
+* **Not every title works.** Discs that need code written at run time, or hardware behaviour not modelled yet, stop with a typed stop, with or without your BIOS.
+* **Not provided:** the console's boot animation, memory manager and CD player screens, changing discs while running, and undocumented firmware calls (each stops with its own
+  diagnostic).
 * **Another game than the same disc with a BIOS.** Both can be in the library, each with its own program, saves, states and recordings. A program built for one is refused
   for the other (*Mismatched*).
 * **The firmware is inside the program.** The launcher checks what the program states about it. A program with another firmware version plays as before and is labelled *Playable (older firmware)*;
@@ -194,7 +199,7 @@ Headless, the generated program takes `--ram-cartridge <file>` and `--ram-cartri
 
 ## Not supported
 
-* **Without a BIOS:** Japanese and European discs, and mods (see [Playing without a BIOS](#playing-without-a-bios-experimental)).
+* **Without a BIOS:** discs with no recognized region, and mods that do not declare support (see [Playing without a BIOS](#playing-without-a-bios-experimental)).
 * **Audio validation:** the main-side Z80 driver executes and the shared YM2612/PSG are mixed in since SEG-115 (ADR 0259), but that output is not reference-checked, not verified by listening, its level against CD-DA/PCM is not established, and it trails the other sources by two output frames. The RF5C164 PCM output is a deterministic 44.1 kHz zero-order-hold conversion, not a model of the analog output stage. CD-DA tracks other than 2,352-byte BIN audio (compressed or WAV-backed tracks) are not supported.
 * **Saves:** the **internal** backup RAM (8 KiB per game) is persisted, stored by the launcher as protected user data (ADR 0252), and so is an optional backup RAM cartridge (see "Backup RAM cartridge"). Whether a given title's own save workflow works end to end is not claimed.
 * **Complete compilation of every title:** code that is generated or decompressed at run time, code reached only after input the build never saw, computed jump destinations the build never observed and any code region a program's build did not admit stop with a typed stop. Automatic discovery and File-first compilation are bounded by what the build observed and by ISO9660 files of at most 512 KiB each.
