@@ -3050,6 +3050,7 @@ static int scd_native_buram_step(ScdNativeCtx *x) {
       for (i = 0; i < SCD_BRAM_BLOCK; ++i)
         if (wr(x, d.media + 2U * (SCD_BRAM_BLOCK * blk + i), 1U, img->bytes[SCD_BRAM_BLOCK * blk + i]) != 0) return 1;
       img->dirty[blk] = 0U;
+      d.loaded[blk] = 1U; /* a block the call made (a new directory block) stays part of the call's state until it ends */
       ++n;
     }
     if (x->cpu == SCD_MAIN && wr(x, SCD_NATIVE_CART_WRITE, 1U, 0U) != 0) return 1;

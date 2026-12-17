@@ -297,6 +297,8 @@ int sega_cd_headless(int argc, char **argv) {
     const bool unchanged = result.outcome == scd::SaveImport::nothing_to_do, copied = result.outcome == scd::SaveImport::imported;
     emit(std::string("saves=") + (copied ? "imported" : unchanged ? "unchanged" : "refused") + " reason=" + scd::save_import_code(result.outcome) + " files=" + std::to_string(plan.from.files.size()) + " from=" + source->id() +
          (result.kept.empty() ? std::string() : " kept=" + u8s(result.kept.filename())));
+    const bool no_saves_there = result.outcome == scd::SaveImport::source_missing || result.outcome == scd::SaveImport::source_empty;
+    if (!copied && !unchanged && !no_saves_there) return finish(5); // as in the window: the internal saves were not copied, so the cartridge is left as it is, too
     // ADR 0372: the other version's backup RAM cartridge moves too, under the same rules; a line only when there was one to speak of
     const scd::CartridgeImport step = scd::check_ram_cartridge_import(from_dir, to_dir);
     const scd::CartridgeImportResult cartridge = scd::import_ram_cartridge(from_dir, to_dir, replace_saves);
@@ -309,7 +311,6 @@ int sega_cd_headless(int argc, char **argv) {
       catalog.find_id(added.entry->id())->sega_cd.ram_cartridge = true;
       if (!catalog.save(&save_error)) { emit("result=failed problem=" + save_error); return finish(1); }
     }
-    const bool no_saves_there = result.outcome == scd::SaveImport::source_missing || result.outcome == scd::SaveImport::source_empty;
     return finish(cartridge_ok && (copied || unchanged || (moved && no_saves_there)) ? 0 : 5);
   }
   const Layout layout = locate_layout();

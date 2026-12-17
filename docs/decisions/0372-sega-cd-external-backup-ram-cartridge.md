@@ -5,7 +5,7 @@
   through `_mburam`; BRMINIT, carry clear, says that it is there), the public format sources of ADR 0366 section 2.10.
 - Method: ADR 0370's. `tools/sega_cd_reference_cart_check.py` runs project-written discs under the operator's original BIOS on the emulator and under the native firmware, each with the same cartridge image.
   No BIOS code was read; every statement below about an original is an input and an output. The device's decode is the emulator's, so agreement on it is no hardware evidence.
-- The firmware version stays 0.10.0 in this change. **It needs a bump before release**: a slot, the display strings and the full-medium rule changed, and the snapshot section has schema 4.
+- The firmware version is 0.12.0: a slot, the display strings and the full-medium rule changed, and the native snapshot section has schema 5.
 
 ## 1. The device
 
@@ -49,7 +49,7 @@ Steps, typed faults (nested call, before BRMINIT, bad flag, no blocks, unknown s
 ## 4. Snapshots
 
 A machine with a cartridge carries section 21 (`CART`, flag `$0080`): size, write-protect register, memory. Presence and size are part of what a state belongs to: it is refused by a machine without a cartridge or
-with another size, and the other way round. The native section (schema 4) has `_mburam`'s call, and inside one the blocks it holds; it is judged like a `_BURAM` call. As with the internal backup RAM, restoring a
+with another size, and the other way round. The native section (schema 5) has `_mburam`'s call, and inside one the blocks it holds; it is judged like a `_BURAM` call. As with the internal backup RAM, restoring a
 state changes only the memory of the running machine, never a file.
 
 ## 5. The launcher

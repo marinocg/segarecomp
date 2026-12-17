@@ -15,6 +15,7 @@ tools/sega_cd_reference_cart_check.py, which runs the same discs under an origin
   cart_large  files of 255, 256 and more blocks written, found, verified, deleted (a formatted 128 KiB cartridge)
   cart_move   the same with a delete in front of two files of more than 255 blocks
   cart_busy   every working selector over and over for many frames (a frame barrier falls inside a call)
+  cart_flush  a first 7-block write and its delete, over and over: the write's new directory block is flushed before the call ends
   cart_device  the device alone: reads and writes of every width, lane and area by the main program (no firmware call); each read stored as a long at RES + 4k
   cart_noinit, cart_selector, cart_flag, cart_zero, cart_nested   one typed firmware fault each
 """
@@ -92,6 +93,9 @@ def sequence(case):
         wide = table("BUSY_FILE__", 0xFF, 30)
         return [(INIT, None, None, None), (WRITE, plain, data(0), 0), (WRITE, wide, data(0), 0), (VERIFY, wide, data(0), None), (READ, wide, rbuf(0), None), (DIR, every, dirbuf(0), 7), (SERCH, third, None, None),
                 (DEL, plain, None, None), info]
+    if case == "cart_flush":
+        seven = table("SEVEN______", 0, 7)
+        return [(INIT, None, None, None), (WRITE, seven, SOURCE, 0), (DEL, seven, None, None)]
     if case == "cart_noinit":
         return [info]
     if case == "cart_selector":
@@ -161,9 +165,9 @@ def program(case):
         m.move("l", F.imm(0x11111111 * i), F.d(i))
     for i in range(2, 7):
         m.move("l", F.imm(0x0A0A0000 + i * 0x101), F.a(i))
-    m.move("w", F.imm(BUSY), F.absl(FRAMES)) if case == "cart_busy" else None
+    m.move("w", F.imm(BUSY), F.absl(FRAMES)) if case in ("cart_busy", "cart_flush") else None
     for k, (fn, text, a1, d1) in enumerate(calls):
-        if case == "cart_busy" and k == 1:
+        if case in ("cart_busy", "cart_flush") and k == 1:
             m.label("again")
         a0 = SCRATCH if text is None else tables.setdefault(text, f"t{len(tables)}")
         m.move("l", F.imm(a0), F.a(0))
@@ -179,7 +183,7 @@ def program(case):
         m.lw(at)
         for i, ea in enumerate((F.d(0), F.d(1), F.a(0), F.a(1))):
             m.move("l", ea, F.absl(at + 4 + 4 * i))
-    if case == "cart_busy":
+    if case in ("cart_busy", "cart_flush"):
         m.quick("sub", "w", 1, F.absl(FRAMES))
         m.bcc("ne", "again")
         m.move("w", F.imm(0xFFFF), F.d(0))                         # and some frames without a call
