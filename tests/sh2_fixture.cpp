@@ -45,6 +45,9 @@ void fixture(ExecutableImageSet &set, const char *path) {
       {0xe1fe, 0x2312, 0x6232, 0x3120, 0x8b00, 0xb001, 0x7101, 0x442b, 0x7203, 0x000b, 0x7201});
   // At +14 the JMP slot at +16 also serves as the subroutine's first instruction.
   add(set, 0x06000000, {0xe107, 0x0009}, true);
+  // A competing entry at the JMP slot, plus a disjoint RAM target in another native page.
+  set.images.back().mappings.push_back({0x06000010, 0, 2});
+  set.images.back().mappings.push_back({0x06020100, 0, 2});
   std::ifstream in(path);
   std::vector<uint16_t> words;
   uint16_t w = 0;

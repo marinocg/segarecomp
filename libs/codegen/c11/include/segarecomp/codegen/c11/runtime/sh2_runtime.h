@@ -6,6 +6,7 @@ typedef enum {
   SH2_BUDGET,
   SH2_MISSING,
   SH2_MISSING_SLOT,
+  SH2_SLOT_MISMATCH,
   SH2_ILLEGAL,
   SH2_ILLEGAL_SLOT,
   SH2_UNSUPPORTED,
@@ -22,6 +23,8 @@ typedef enum {
 typedef struct {
   uint32_t r[16], pc, sr, gbr, vbr, pr, mach, macl;
   uint32_t target;
+  // Valid only while pending. A caller may switch images after the slot retires.
+  uint32_t slot_image, slot_pc;
   int pending;
   uint64_t cycles;
   uint32_t image;

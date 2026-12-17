@@ -77,7 +77,12 @@ on untaken delayed branches. The diagnostic is a project stop. Exception entry
 and the saved PC in disputed cases require separate evidence. Distinguish a
 missing compiled slot, unsupported legal slot, changed bytes, and access fault.
 A stop before slot retirement preserves the branch's effects, including PR
-and pending destination. Resume only against the same valid execution context.
+and pending destination. Capture the active image ID and slot PC when scheduling a delayed transfer.
+On resume compare both before dispatch or byte verification. A mismatch returns
+`SH2_SLOT_MISMATCH` without retiring or discarding the pending transfer.
+The caller can restore the original selection and PC and retry. After the slot
+retires the caller can select the target image at the captured destination.
+Its own byte guard still applies. These identities are local to one compiled set.
 Never service an interrupt or grant another instruction in place of that slot.
 
 The finite budget counts retired instructions. A branch and its slot can

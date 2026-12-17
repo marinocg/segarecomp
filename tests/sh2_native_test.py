@@ -69,7 +69,8 @@ def catalog(exe):
                 aot_admitted_fixture_forms=len(tested), nominal_cycle_oracle_forms=len(tested),
                 independently_timed_forms=0, exception_entries=0, slot_legality_words=len(rows),
                 slot_tests=["taken", "untaken", "capture", "literal", "illegal", "unsupported",
-                            "missing", "bus fault", "resume"], exclusions=["cache", "interrupts", "exception entry"])
+                            "missing", "bus fault", "resume", "image mismatch", "PC mismatch",
+                            "guarded indirect handoff"], exclusions=["cache", "interrupts", "exception entry"])
 
 
 def run(exe, cc):

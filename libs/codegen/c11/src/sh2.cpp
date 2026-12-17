@@ -95,7 +95,7 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
     if (i.flow == Flow::call || i.flow == Flow::indirect_call)
       o << "s->pr=s->pc+4u;";
     if (i.delayed)
-      o << "s->pending=1;s->pc+=2u;";
+      o << "s->pending=1;s->pc+=2u;s->slot_image=s->image;s->slot_pc=s->pc;";
     break;
   }
   case E::reject:
@@ -155,7 +155,10 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images) {
       out << "default:return s->pending?SH2_MISSING_SLOT:SH2_MISSING;}}\n";
     }
   }
-  out << "static sh2_stop step(sh2_state *s){\nif(s->pc&1u)return "
+  out << "static sh2_stop step(sh2_state *s){\n"
+         "if(s->pending && (s->image!=s->slot_image || s->pc!=s->slot_pc)) return "
+         "SH2_SLOT_MISMATCH;\n"
+         "if(s->pc&1u)return "
          "SH2_ALIGNMENT;\nswitch(s->image){\n";
   for (const auto &[id, pages] : modules) {
     out << "case " << id << "u:switch(s->pc>>8){\n";

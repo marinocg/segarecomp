@@ -6,6 +6,7 @@ typedef struct {
   uint32_t address, value;
   uint16_t visible;
   int fault;
+  unsigned guards;
 } memory;
 static sh2_stop bus(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
   memory *mem = ctx;
@@ -21,7 +22,8 @@ static sh2_stop bus(void *ctx, uint32_t address, unsigned width, int write, uint
 }
 static int matches(void *ctx, uint32_t id, uint32_t pc, uint16_t expected) {
   memory *mem = ctx;
-  assert(id == 2 && pc == 0x06000000u);
+  assert(id == 2 && (pc == 0x06000000u || pc == 0x06000010u || pc == 0x06020100u));
+  ++mem->guards;
   return mem->visible == expected;
 }
 static void program(void) {
@@ -60,6 +62,41 @@ static void program(void) {
   s.pc--;
   s.image = 5;
   assert(sh2_run(&s, 1) == SH2_MISSING);
+}
+static void image_handoff(void) {
+  const uint32_t jump = 0x0600000eu, target = 0x06020100u;
+  memory mem = {0};
+  mem.visible = 0xe107;
+  sh2_state s = {0};
+  s.image = 1;
+  s.pc = jump;
+  s.r[4] = target;
+  s.ctx = &mem;
+  s.matches = matches;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.pending && s.target == target);
+  const uint64_t before = s.cycles;
+
+  // Image 2 has a valid MOV at this exact PC. Reject it before even calling its guard.
+  s.image = 2;
+  assert(sh2_run(&s, 1) == SH2_SLOT_MISMATCH && !mem.guards);
+  assert(s.pc == jump + 2 && s.pending && s.target == target && s.cycles == before);
+  assert(s.r[1] == 0 && s.r[2] == 0);
+  s.image = 1;
+  s.pc = jump + 6;
+  assert(sh2_run(&s, 1) == SH2_SLOT_MISMATCH && s.pending && s.cycles == before);
+  s.pc = jump + 2;
+  s.r[4] = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && !s.pending && s.pc == target && s.r[2] == 3);
+  assert(sh2_run(&s, 1) == SH2_MISSING && s.pc == target);
+
+  // Only the selector changes. The indirect target remains the one captured by JMP.
+  s.image = 2;
+  mem.visible = 0xe108;
+  assert(sh2_run(&s, 1) == SH2_CHANGED && s.pc == target && s.r[1] == 0);
+  assert(s.cycles == before + 1 && mem.guards == 1);
+  mem.visible = 0xe107;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.pc == target + 2 && s.r[1] == 7);
+  assert(s.cycles == before + 2 && mem.guards == 2);
 }
 static void slots(void) {
   memory mem = {0};
@@ -104,6 +141,7 @@ static void slots(void) {
 int main(int argc, char **argv) {
   assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
   program();
+  image_handoff();
   slots();
   oracle();
   return 0;
