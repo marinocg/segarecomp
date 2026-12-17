@@ -10,7 +10,7 @@
  * latency, the 75 Hz grid), the delivery ledger, the RF5C164 PCM chip and its sample clock, CD-DA continuity and fader, the mixed-audio timeline (queue, clocks, hold value and the
  * not-yet-delivered output), the graphics ASIC operation in progress, the in-memory backup RAM, the live pad, overlay selection, dynamic-image bindings, the main-side Genesis VDP /
  * I-O / Z80 bus and, when attached, the Z80 machine, YM2612, PSG and mixer (through the Genesis section codecs, reused unchanged).
- * A program with the native firmware (SEG-154, ADR 0366 2.12) adds one section with the firmware's private state.
+ * A program with the native firmware (SEG-154, ADR 0366 2.12) adds one section with the firmware's private state, a machine with a backup RAM cartridge (ADR 0372) one with its memory.
  *
  * What is NOT serialized: host pointers and callbacks, the immutable BIOS and disc (the verified objects stay attached and their IDENTITY is bound into the file), the program
  * tables, file handles, diagnostic observers and counters, the host-only instruction allowance (a restore never extends a bounded run), and presentation-only state.
@@ -52,7 +52,7 @@ typedef enum ScdSnapshotStatus {
   SCD_SNAPSHOT_UNKNOWN_SECTION,
   SCD_SNAPSHOT_INTEGRITY,
   SCD_SNAPSHOT_WRONG_DISC,        /* the state was taken on another disc or BIOS */
-  SCD_SNAPSHOT_INCOMPATIBLE,      /* another executable-image set, sound configuration or backup-RAM presence */
+  SCD_SNAPSHOT_INCOMPATIBLE,      /* another executable-image set, sound configuration, backup-RAM presence or cartridge */
   SCD_SNAPSHOT_INVALID_STATE,     /* a value is outside what the device can hold */
   SCD_SNAPSHOT_IMAGE_MISSING,     /* a Z80 image the state executes is not in this program's registry */
   SCD_SNAPSHOT_NOT_CAPTURABLE,    /* a configuration or machine state whose future cannot be reproduced exactly (see scd_snapshot_refusal) */

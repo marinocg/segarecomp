@@ -126,6 +126,7 @@ static int host_poll(void *ctx, uint64_t boundary, ScdLivePoll *out) {
       machine->prg_ram[0x1234] ^= 0xFFU; machine->prg_ram[SCD_PRG_RAM_BYTES - 1U] ^= 0x5AU;
       machine->word_ram[0x2000] ^= 0xA5U; machine->work_ram[0x100] ^= 0x33U;
       if (machine->backup_ram_present) machine->backup_ram[7] ^= 0xFFU;
+      if (machine->ram_cart != NULL) { machine->ram_cart->bytes[machine->ram_cart->size - 3U] ^= 0xFFU; machine->ram_cart->protect ^= 1U; }
       machine->pcm.ram[0x321] ^= 0x77U; machine->pcm.env[3] ^= 0x11U; machine->pcm.addr[2] ^= 0x1000U;
       machine->cdc.buffer[0x55] ^= 0xC3U; machine->cdc.dac ^= 0x0101U; machine->cdd.rx[4] ^= 0x0FU;
       machine->ga.comcmd[3] ^= 0xBEEFU; machine->ga.comstat[5] ^= 0x1234U; machine->ga.led ^= 0x3U;

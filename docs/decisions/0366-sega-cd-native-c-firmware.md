@@ -225,7 +225,7 @@ math of the MIT `buram` tool, cross-checked byte for byte by independent researc
   e.g. from an interrupt handler (`$0100`); any selector but BRMINIT before BRMINIT (`$0200`; the bulletins require BRMINIT first); a
   BRMWRITE/BRMVERIFY flag other than `$00`/`$FF` (`$0300` | flag) or a block count of 0 (`$0400`); the continuation reached outside its call
   (`$0500`). The original system is not interrupt-safe during a call either.
-- **Choices for disputed or unresolved items** (each a documented firmware choice pending reference qualification, ADR 0365 section 6):
+- **Choices for disputed or unresolved items** (each a documented firmware choice pending reference qualification, ADR 0365 section 6; items 4, 5 and 8 are replaced by what was observed, ADR 0372 section 2):
   1. BRMWRITE/BRMVERIFY table word = **block count** (disputed; the manual's sample `$0008`, megadev, and the table mirroring the directory entry);
      BRMWRITE D1.L (bulletins: must be 0) is ignored.
   2. BRMDIR D1 low word = buffer capacity in **entries**, high word = matching entries to skip (disputed; the manual reading); record byte 11 is

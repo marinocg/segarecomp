@@ -658,6 +658,8 @@ private:
   float draw_scd_recordings(LibraryEntry &entry, const StatusInfo &info, float w);
   // The fields of the shared Details cards that only a Sega CD game has (BIOS, disc, program, build mode, save data), drawn into the same card slots.
   [[nodiscard]] std::string scd_save_summary(const LibraryEntry &entry) const;
+  [[nodiscard]] std::string scd_cartridge_summary(const LibraryEntry &entry) const;   // ADR 0372
+  void scd_set_ram_cartridge(const std::string &id, bool on);
   void scd_browse(const std::string &purpose, const std::string &id);
   bool scd_import_blocked(const std::string &id);
   void scd_dialog_result(const std::string &purpose, const std::string &id, const std::vector<std::string> &paths);

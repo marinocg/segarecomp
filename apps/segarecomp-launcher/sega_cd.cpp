@@ -1,4 +1,6 @@
 #include "sega_cd.hpp"
+
+#include "ram_cartridge.hpp"
 #include "private_file.hpp"
 
 #include "json_lite.hpp"
@@ -617,6 +619,7 @@ std::vector<std::string> run_arguments(const Plan &plan, const RunOptions &o) {
   if (!plan.overlay.empty()) { args.emplace_back("--disc-overlay"); args.push_back(u8(plan.overlay)); }
   if (!o.backup_ram.empty()) { args.emplace_back("--backup-ram"); args.push_back(u8(o.backup_ram)); }
   if (!o.backup_ram_out.empty() && !o.backup_ram.empty()) { args.emplace_back("--backup-ram-out"); args.push_back(u8(o.backup_ram_out)); }
+  append_ram_cartridge_arguments(o, args);
   if (!o.report.empty()) { args.emplace_back("--report"); args.push_back(u8(o.report)); }
   if (o.until_tick != 0) { args.emplace_back("--until-tick"); args.push_back(std::to_string(o.until_tick)); }
   if (!o.record_to.empty()) { args.emplace_back("--record-input"); args.push_back(u8(o.record_to)); }
@@ -656,13 +659,13 @@ std::string describe_outcome(const Outcome &o) {
     case 11: return o.result == "budget_exhausted" ? "The run reached its instruction budget." : "The run ended at its time limit.";
     case 20: return "The disc files do not match the program (refused before any guest instruction).";
     case 21: return "The BIOS image does not match the program (refused before any guest instruction).";
-    case 22: return "The backup RAM input was refused.";
+    case 22: return "The backup RAM or cartridge input was refused.";
     case 23: return "The input script was refused.";
     case 24: return "The viewer could not run (window, input or presentation failure).";
     case 25: return "The input recording reached its size limit; the part recorded so far was kept.";
     case 26: return "The input recorder refused a transition.";
     case 27: return "The input recording could not be written.";
-    case 28: return "The game's backup RAM could not be exported; the previous save was kept.";
+    case 28: return "The game's backup RAM or cartridge could not be exported; the previous save was kept.";
     default: return "The program ended unexpectedly (status " + std::to_string(o.exit_code) + ").";
   }
 }

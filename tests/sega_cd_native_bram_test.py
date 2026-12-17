@@ -19,7 +19,7 @@ from sega_cd_native_common import BramModel, be16, backup_ram_tool, be32, build_
 with tempfile.TemporaryDirectory() as t:
     tmp = pathlib.Path(t)
 
-    # SEG-154 slice 4: the _BURAM service against the public backup RAM format. The expected image is produced by BramModel (sega_cd_native_common.py) - an
+    # SEG-154 slice 4: the _BURAM service against the public backup RAM format. The expected image is produced by BramModel (tools/sega_cd_bram_model.py) - an
     # independent Python implementation of the published format math (footer and repeat codes, ECC-encoded directory, contiguous data, delete
     # compaction, free-space rule) written from the format description, not from the C codec - starting from the formatted-empty image of
     # tools/sega_cd_backup_ram.py (itself the independent GPGX layout).
@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as t:
     check([be32(prg, g["sentinels"] + 4 * i) for i in range(6)] == [0x11111111 * i for i in range(2, 8)]
           and [be32(prg, g["sentinels"] + 24 + 4 * i) for i in range(5)] == [0x0A0A0000 + i * 0x101 for i in range(2, 7)],
           "bram: D2-D7 / A2-A6 survive every _BURAM call")
-    check(prg[g["str"]:g["str"] + 12] == b"_" * 11 + b"\0", f"bram: BRMINIT/BRMSTAT display string = the footer volume field + 0 ({prg[g['str']:g['str'] + 12]})")
+    check(prg[g["str"]:g["str"] + 12] == b"SEGA_CD_ROM\0", f"bram: BRMINIT/BRMSTAT display string = the format's name + 0, as observed (ADR 0372) ({prg[g['str']:g['str'] + 12]})")
     rb = g["rbuf"]
     check(prg[rb[0]:rb[0] + 96] == data["B"] and prg[rb[0] + 96:rb[0] + 128] == bytes(32), "bram: BRMREAD of the protected file: 3 x $20 decoded bytes, nothing beyond")
     check(prg[rb[1]:rb[1] + 128] == data["A"] and prg[rb[1] + 128:rb[1] + 160] == bytes(32), "bram: BRMREAD of the plain file: 2 x $40 bytes, nothing beyond")

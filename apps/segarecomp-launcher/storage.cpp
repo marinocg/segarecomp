@@ -1,5 +1,7 @@
 #include "storage.hpp"
 
+#include "ram_cartridge.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -255,8 +257,9 @@ void scan_sega_cd_games(StorageReport &report, const Catalog &catalog, const fs:
       }
       // Loose generated files of the folder: counted (logs / other), not removable here.
       for (const char *name : {"run.log", "last-report.json"}) usage.total.logs += measure_path(variant.dir / name);
-      for (const char *name : {"build-backup-ram.bin", "replay-backup-ram.bin", "backup-ram.next"}) usage.total.other += measure_path(variant.dir / name);
+      for (const char *name : {"build-backup-ram.bin", "replay-backup-ram.bin", "backup-ram.next", "ram-cartridge.next"}) usage.total.other += measure_path(variant.dir / name);
       for (const char *name : {"backup-ram.bin", "backup-ram.bin.prev", "recordings", "states"}) usage.user_data += measure_path(variant.dir / name);   // SEG-132: save states are the player's data too
+      for (const fs::path &file : scd::ram_cartridge_user_files(variant.dir)) usage.user_data += measure_path(file);   // ADR 0372
     }
   }
   // Folders of games no longer in the library: their generated build folders stay visible (as unlinked rows) so they can still be reclaimed; their user data

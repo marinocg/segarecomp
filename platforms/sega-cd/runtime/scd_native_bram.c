@@ -1,6 +1,7 @@
 /* SEG-154 slice 4 (ADR 0366 section 2.10): the backup RAM on-media format - pure functions over byte arrays (see scd_native_bram.h). */
 #include "scd_native_bram.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- Galois fields ------------------------------------------------------------------------------------------------------ */
@@ -134,25 +135,31 @@ void scd_bram_encode(const uint8_t payload[SCD_BRAM_PROTECTED_PAYLOAD], uint8_t 
 /* Product-code decoding: RS8 per bit-plane column corrects bit errors, RS6 per interleaved codeword corrects a whole-byte (symbol) error; a
  * codeword that is not correctable at one stage is left for the other, and the frame's CRC (either copy) is the final verdict. Any single corrupted
  * raw byte is corrected. */
-int scd_bram_decode(const uint8_t raw_in[SCD_BRAM_BLOCK], uint8_t payload[SCD_BRAM_PROTECTED_PAYLOAD]) {
+typedef struct ScdBramFields {
   ScdGf f6, f8;
+} ScdBramFields;
+
+static void scd_bram_fields_init(ScdBramFields *f) {
+  scd_gf_init(&f->f6, 0x43U, 6U);
+  scd_gf_init(&f->f8, 0x11DU, 8U);
+}
+
+static int scd_bram_decode_with(const ScdBramFields *f, const uint8_t raw_in[SCD_BRAM_BLOCK], uint8_t payload[SCD_BRAM_PROTECTED_PAYLOAD]) {
   uint8_t raw[SCD_BRAM_BLOCK], frame[36], c[8];
   uint32_t b, i, k, pos[8];
   uint16_t crc;
   int corrected = 0, r;
-  scd_gf_init(&f6, 0x43U, 6U);
-  scd_gf_init(&f8, 0x11DU, 8U);
   memcpy(raw, raw_in, SCD_BRAM_BLOCK);
   for (b = 0; b < 8U; ++b) {
     scd_rs8_get(raw, b, c);
-    r = scd_rs_correct(&f8, c);
+    r = scd_rs_correct(&f->f8, c);
     if (r != 0) corrected = 1;
     if (r > 0) scd_rs8_put(raw, b, c, 0U); /* an uncorrectable column (a whole-byte error) is left to the RS6 stage */
   }
   for (b = 0; b < 8U; ++b) {
     scd_rs6_positions(b, pos);
     for (i = 0; i < 8U; ++i) c[i] = (uint8_t)(raw[pos[i]] >> 2);
-    r = scd_rs_correct(&f6, c);
+    r = scd_rs_correct(&f->f6, c);
     if (r != 0) corrected = 1;
     if (r > 0)
       for (i = 0; i < 8U; ++i) raw[pos[i]] = (uint8_t)(c[i] << 2);
@@ -167,6 +174,12 @@ int scd_bram_decode(const uint8_t raw_in[SCD_BRAM_BLOCK], uint8_t payload[SCD_BR
   crc = scd_bram_crc16(payload, SCD_BRAM_PROTECTED_PAYLOAD);
   if (crc != (uint16_t)((frame[0] << 8) | frame[1]) && crc != (uint16_t)~((frame[34] << 8) | frame[35])) return SCD_BRAM_BAD;
   return corrected ? SCD_BRAM_CORRECTED : SCD_BRAM_CLEAN;
+}
+
+int scd_bram_decode(const uint8_t raw[SCD_BRAM_BLOCK], uint8_t payload[SCD_BRAM_PROTECTED_PAYLOAD]) {
+  ScdBramFields f;
+  scd_bram_fields_init(&f);
+  return scd_bram_decode_with(&f, raw, payload);
 }
 
 /* ---- footer --------------------------------------------------------------------------------------------------------------- */
@@ -203,13 +216,28 @@ void scd_bram_format_footer(uint8_t footer[SCD_BRAM_BLOCK], uint32_t blocks) {
   memcpy(footer + 0x0BU, unknown_a, sizeof unknown_a);
   scd_bram_repeat_put(footer + SCD_BRAM_FREE_SLOTS, blocks >= 3U ? blocks - 3U : 0U);
   scd_bram_repeat_put(footer + SCD_BRAM_FILE_SLOTS, 0U);
-  memcpy(footer + 0x20U, scd_bram_footer_id, sizeof scd_bram_footer_id);
+  memcpy(footer + SCD_BRAM_FORMAT_NAME, scd_bram_footer_id, sizeof scd_bram_footer_id);
 }
 
+/* The rule observed on an original firmware (ADR 0372): one of the first three long words of "RAM_CARTRIDGE___" survives and the format name holds only file-name characters, or the medium is
+ * unformatted; then the name and its terminating 0 decide between this format and another one. The version bytes are not looked at. */
 int scd_bram_classify(const uint8_t footer[SCD_BRAM_BLOCK]) {
-  if (memcmp(footer + 0x20U, scd_bram_footer_id, sizeof scd_bram_footer_id) == 0) return SCD_BRAM_FORMATTED;
-  if (memcmp(footer + 0x20U, scd_bram_footer_id, SCD_BRAM_NAME) == 0) return SCD_BRAM_OTHER_FORMAT;
-  return SCD_BRAM_UNFORMATTED;
+  const uint8_t *name = footer + SCD_BRAM_FORMAT_NAME;
+  uint32_t i;
+  int tail = 0;
+  for (i = 16U; i < 28U; i += 4U) tail |= memcmp(name + i, scd_bram_footer_id + i, 4U) == 0;
+  if (!tail) return SCD_BRAM_UNFORMATTED;
+  for (i = 0; i < SCD_BRAM_NAME; ++i)
+    if (!((name[i] >= 'A' && name[i] <= 'Z') || (name[i] >= '0' && name[i] <= '9') || name[i] == '_')) return SCD_BRAM_UNFORMATTED;
+  return memcmp(name, scd_bram_footer_id, SCD_BRAM_NAME + 1U) == 0 ? SCD_BRAM_FORMATTED : SCD_BRAM_OTHER_FORMAT;
+}
+
+int scd_bram_stat(const uint8_t footer[SCD_BRAM_BLOCK], uint32_t *free_blocks, uint32_t *files) {
+  const int32_t fr = scd_bram_repeat_get(footer + SCD_BRAM_FREE_SLOTS), fi = scd_bram_repeat_get(footer + SCD_BRAM_FILE_SLOTS);
+  if (fr < 0 || fi < 0) return SCD_BRAM_CORRUPT;
+  *free_blocks = fr >= 0x8000 ? 0U : (uint32_t)fr; /* a full medium holds -1 */
+  *files = (uint32_t)fi;
+  return SCD_BRAM_OK;
 }
 
 /* ---- image ---------------------------------------------------------------------------------------------------------------- */
@@ -221,10 +249,13 @@ static uint32_t scd_bram_dir_block(const ScdBramImage *img, uint32_t k) { return
 static uint32_t scd_bram_dir_offset(uint32_t k) { return (k & 1U) != 0U ? 0U : SCD_BRAM_ENTRY; }
 
 static int scd_bram_image_ok(const ScdBramImage *img) {
-  return img != NULL && img->bytes != NULL && img->dirty != NULL && img->blocks >= 4U && img->blocks <= SCD_BRAM_MAX_BLOCKS;
+  return img != NULL && img->bytes != NULL && img->dirty != NULL && img->blocks >= 4U && img->blocks <= SCD_BRAM_CART_BLOCKS;
 }
 
-int scd_bram_counters(const ScdBramImage *img, uint32_t *free_blocks, uint32_t *files) {
+/* Lowest raw block the directory of `files` entries occupies (or reserves, for files == 0). */
+static uint32_t scd_bram_dir_low(const ScdBramImage *img, uint32_t files) { return img->blocks - 2U - (files == 0U ? 0U : (files - 1U) / 2U); }
+
+static int scd_bram_footer_counters(const ScdBramImage *img, int32_t *free_blocks, uint32_t *files) {
   const uint8_t *footer;
   int32_t fr, fi;
   if (!scd_bram_image_ok(img)) return SCD_BRAM_CORRUPT;
@@ -232,86 +263,120 @@ int scd_bram_counters(const ScdBramImage *img, uint32_t *free_blocks, uint32_t *
   if (scd_bram_classify(footer) != SCD_BRAM_FORMATTED) return SCD_BRAM_CORRUPT;
   fr = scd_bram_repeat_get(footer + SCD_BRAM_FREE_SLOTS);
   fi = scd_bram_repeat_get(footer + SCD_BRAM_FILE_SLOTS);
-  if (fr < 0 || fi < 0 || (uint32_t)fr > img->blocks - 3U) return SCD_BRAM_CORRUPT;
-  /* the directory blocks of `fi` entries must stay above block 0 */
-  if (fi > 0 && (uint32_t)(fi - 1) / 2U > img->blocks - 3U) return SCD_BRAM_CORRUPT;
-  *free_blocks = (uint32_t)fr;
+  if (fr == 0xFFFF) fr = -1; /* full: the directory block the next pair of files would need is not there */
+  else if (fr < 0 || (uint32_t)fr > img->blocks - 3U) return SCD_BRAM_CORRUPT;
+  /* every file has at least one data block; with the directory they leave block 0 and the footer */
+  if (fi < 0 || (uint32_t)fi + ((uint32_t)fi + 1U) / 2U > img->blocks - 2U) return SCD_BRAM_CORRUPT;
+  *free_blocks = fr;
   *files = (uint32_t)fi;
   return SCD_BRAM_OK;
 }
 
-/* Lowest raw block the directory of `files` entries occupies (or reserves, for files == 0). */
-static uint32_t scd_bram_dir_low(const ScdBramImage *img, uint32_t files) { return img->blocks - 2U - (files == 0U ? 0U : (files - 1U) / 2U); }
-
-static int scd_bram_entry_raw(const ScdBramImage *img, uint32_t files, uint32_t k, ScdBramEntry *e) {
-  uint8_t payload[SCD_BRAM_PROTECTED_PAYLOAD];
-  const uint8_t *at;
-  if (k >= files) return SCD_BRAM_CORRUPT;
-  if (scd_bram_decode(img->bytes + SCD_BRAM_BLOCK * scd_bram_dir_block(img, k), payload) == SCD_BRAM_BAD) return SCD_BRAM_CORRUPT;
-  at = payload + scd_bram_dir_offset(k);
-  memcpy(e->name, at, SCD_BRAM_NAME);
-  e->mode = at[11];
-  e->start = ((uint32_t)at[12] << 8) | at[13];
-  e->size = ((uint32_t)at[14] << 8) | at[15];
-  /* the data area is [1, lowest directory block) */
-  if ((e->mode != SCD_BRAM_MODE_PLAIN && e->mode != SCD_BRAM_MODE_PROTECTED) || e->start < 1U || e->size == 0U ||
-      e->start + e->size > scd_bram_dir_low(img, files))
-    return SCD_BRAM_CORRUPT;
+int scd_bram_counters(const ScdBramImage *img, uint32_t *free_blocks, uint32_t *files) {
+  int32_t fr = 0;
+  if (scd_bram_footer_counters(img, &fr, files) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  *free_blocks = fr < 0 ? 0U : (uint32_t)fr;
   return SCD_BRAM_OK;
 }
 
-int scd_bram_entry(const ScdBramImage *img, uint32_t k, ScdBramEntry *e) {
-  uint32_t fr = 0U, fi = 0U;
-  if (scd_bram_counters(img, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-  return scd_bram_entry_raw(img, fi, k, e);
+int scd_bram_directory(const ScdBramImage *img, uint32_t *first, uint32_t *count) {
+  int32_t fr = 0;
+  uint32_t fi = 0U;
+  if (scd_bram_footer_counters(img, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  *first = fi == 0U ? img->blocks - 1U : scd_bram_dir_low(img, fi);
+  *count = (fi + 1U) / 2U;
+  return SCD_BRAM_OK;
 }
 
-/* Every entry valid and the data contiguous from block 1 in directory order (the allocation rule every writer of the format follows; compaction
- * on delete relies on it). */
-int scd_bram_check(const ScdBramImage *img) {
-  uint32_t fr = 0U, fi = 0U, k, next = 1U;
-  ScdBramEntry e;
-  if (scd_bram_counters(img, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-  for (k = 0; k < fi; ++k) {
-    if (scd_bram_entry_raw(img, fi, k, &e) != SCD_BRAM_OK || e.start != next) return SCD_BRAM_CORRUPT;
-    next = e.start + e.size;
+/* Every entry valid and the data contiguous from block 1 in directory order (the allocation rule every writer of the format follows; compaction on delete relies on it). */
+int scd_bram_list(const ScdBramImage *img, ScdBramEntry *entries, int32_t *free_blocks, uint32_t *files) {
+  ScdBramFields f;
+  uint8_t payload[SCD_BRAM_PROTECTED_PAYLOAD];
+  uint32_t k, next = 1U, low;
+  if (scd_bram_footer_counters(img, free_blocks, files) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  scd_bram_fields_init(&f);
+  low = scd_bram_dir_low(img, *files);
+  for (k = 0; k < *files; ++k) {
+    ScdBramEntry *e = &entries[k];
+    const uint8_t *at;
+    if ((k & 1U) == 0U && scd_bram_decode_with(&f, img->bytes + SCD_BRAM_BLOCK * scd_bram_dir_block(img, k), payload) == SCD_BRAM_BAD) return SCD_BRAM_CORRUPT;
+    at = payload + scd_bram_dir_offset(k);
+    memcpy(e->name, at, SCD_BRAM_NAME);
+    e->mode = at[11];
+    e->start = ((uint32_t)at[12] << 8) | at[13];
+    e->size = ((uint32_t)at[14] << 8) | at[15];
+    /* the data area is [1, lowest directory block) */
+    if ((e->mode != SCD_BRAM_MODE_PLAIN && e->mode != SCD_BRAM_MODE_PROTECTED) || e->start != next || e->size == 0U || e->start + e->size > low) return SCD_BRAM_CORRUPT;
+    next = e->start + e->size;
   }
+  return SCD_BRAM_OK;
+}
+
+int scd_bram_check(const ScdBramImage *img) {
+  ScdBramEntry entries[SCD_BRAM_MAX_FILES];
+  int32_t fr = 0;
+  uint32_t fi = 0U;
+  return scd_bram_list(img, entries, &fr, &fi);
+}
+
+int scd_bram_entry(const ScdBramImage *img, uint32_t k, ScdBramEntry *e) {
+  ScdBramEntry entries[SCD_BRAM_MAX_FILES];
+  int32_t fr = 0;
+  uint32_t fi = 0U;
+  if (scd_bram_list(img, entries, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  if (k >= fi) return SCD_BRAM_NOT_FOUND;
+  *e = entries[k];
+  return SCD_BRAM_OK;
+}
+
+static int scd_bram_name_order(const void *a, const void *b) { return memcmp(a, b, SCD_BRAM_NAME); }
+
+/* The condition of every mutation, with the directory it checked. */
+static int scd_bram_list_reconciled(const ScdBramImage *img, ScdBramEntry *entries, int32_t *free_blocks, uint32_t *files) {
+  uint8_t names[SCD_BRAM_MAX_FILES][SCD_BRAM_NAME];
+  uint32_t k, used = 0U;
+  if (scd_bram_list(img, entries, free_blocks, files) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  for (k = 0; k < *files; ++k) {
+    used += entries[k].size;
+    memcpy(names[k], entries[k].name, SCD_BRAM_NAME);
+  }
+  qsort(names, *files, SCD_BRAM_NAME, scd_bram_name_order);
+  for (k = 1U; k < *files; ++k)
+    if (memcmp(names[k - 1U], names[k], SCD_BRAM_NAME) == 0) return SCD_BRAM_CORRUPT;
+  /* 2 = the reserved block 0 and the footer; files / 2 + 1 = the directory blocks, the one the next file needs included (so a full medium may count -1) */
+  if ((int64_t)*free_blocks + used + 2 + *files / 2U + 1 != (int64_t)img->blocks) return SCD_BRAM_CORRUPT;
   return SCD_BRAM_OK;
 }
 
 int scd_bram_reconcile(const ScdBramImage *img) {
-  uint32_t fr = 0U, fi = 0U, k, j, used = 0U;
-  ScdBramEntry e, other;
-  if (scd_bram_check(img) != SCD_BRAM_OK || scd_bram_counters(img, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-  for (k = 0; k < fi; ++k) {
-    if (scd_bram_entry_raw(img, fi, k, &e) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-    used += e.size;
-    for (j = 0; j < k; ++j)
-      if (scd_bram_entry_raw(img, fi, j, &other) != SCD_BRAM_OK || memcmp(e.name, other.name, SCD_BRAM_NAME) == 0) return SCD_BRAM_CORRUPT;
-  }
-  /* 2 = the reserved block 0 and the footer; files / 2 + 1 = the directory blocks, the one the next file needs included */
-  if ((uint64_t)fr + used + 2U + fi / 2U + 1U != img->blocks) return SCD_BRAM_CORRUPT;
-  return SCD_BRAM_OK;
+  ScdBramEntry entries[SCD_BRAM_MAX_FILES];
+  int32_t fr = 0;
+  uint32_t fi = 0U;
+  return scd_bram_list_reconciled(img, entries, &fr, &fi);
+}
+
+static uint32_t scd_bram_index(const ScdBramEntry *entries, uint32_t files, const uint8_t name[SCD_BRAM_NAME]) {
+  uint32_t k;
+  for (k = 0; k < files && memcmp(entries[k].name, name, SCD_BRAM_NAME) != 0; ++k) {}
+  return k;
 }
 
 int scd_bram_find(const ScdBramImage *img, const uint8_t name[SCD_BRAM_NAME], uint32_t *k, ScdBramEntry *e) {
-  uint32_t fr = 0U, fi = 0U, i;
-  if (scd_bram_check(img) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-  (void)scd_bram_counters(img, &fr, &fi);
-  for (i = 0; i < fi; ++i) {
-    if (scd_bram_entry_raw(img, fi, i, e) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-    if (memcmp(e->name, name, SCD_BRAM_NAME) == 0) {
-      *k = i;
-      return SCD_BRAM_OK;
-    }
-  }
-  return SCD_BRAM_NOT_FOUND;
+  ScdBramEntry entries[SCD_BRAM_MAX_FILES];
+  int32_t fr = 0;
+  uint32_t fi = 0U, at;
+  if (scd_bram_list(img, entries, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  at = scd_bram_index(entries, fi, name);
+  if (at == fi) return SCD_BRAM_NOT_FOUND;
+  *k = at;
+  *e = entries[at];
+  return SCD_BRAM_OK;
 }
 
 static void scd_bram_mark(ScdBramImage *img, uint32_t block) { img->dirty[block] = 1U; }
 
-static void scd_bram_put_counters(ScdBramImage *img, uint32_t free_blocks, uint32_t files) {
-  scd_bram_repeat_put(scd_bram_footer(img) + SCD_BRAM_FREE_SLOTS, free_blocks);
+static void scd_bram_put_counters(ScdBramImage *img, int32_t free_blocks, uint32_t files) {
+  scd_bram_repeat_put(scd_bram_footer(img) + SCD_BRAM_FREE_SLOTS, (uint32_t)free_blocks);
   scd_bram_repeat_put(scd_bram_footer(img) + SCD_BRAM_FILE_SLOTS, files);
   scd_bram_mark(img, img->blocks - 1U);
 }
@@ -336,21 +401,11 @@ static void scd_bram_dir_rewrite(ScdBramImage *img, uint32_t block, const ScdBra
   scd_bram_mark(img, block);
 }
 
-#define SCD_BRAM_MAX_FILES (2U * (SCD_BRAM_MAX_BLOCKS - 2U))
-
-static int scd_bram_load_dir(const ScdBramImage *img, ScdBramEntry *entries, uint32_t *free_blocks, uint32_t *files) {
-  uint32_t k;
-  if (scd_bram_reconcile(img) != SCD_BRAM_OK || scd_bram_counters(img, free_blocks, files) != SCD_BRAM_OK || *files > SCD_BRAM_MAX_FILES)
-    return SCD_BRAM_CORRUPT;
-  for (k = 0; k < *files; ++k)
-    if (scd_bram_entry_raw(img, *files, k, &entries[k]) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-  return SCD_BRAM_OK;
-}
-
 int scd_bram_delete(ScdBramImage *img, uint32_t k) {
   ScdBramEntry entries[SCD_BRAM_MAX_FILES];
-  uint32_t fr = 0U, fi = 0U, i, b, gone;
-  if (!scd_bram_image_ok(img) || scd_bram_load_dir(img, entries, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  int32_t fr = 0;
+  uint32_t fi = 0U, i, b, gone;
+  if (scd_bram_list_reconciled(img, entries, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
   if (k >= fi) return SCD_BRAM_NOT_FOUND;
   gone = entries[k].size;
   for (i = k + 1U; i < fi; ++i) { /* later files' data moves down by the deleted size (raw block copy: valid for both modes) */
@@ -367,56 +422,55 @@ int scd_bram_delete(ScdBramImage *img, uint32_t k) {
     if (b == 0U) break;
   }
   fi -= 1U;
-  if ((fi & 1U) != 0U) fr += 1U; /* the next pair's block is no longer needed */
-  fr += gone;
-  scd_bram_put_counters(img, fr > img->blocks - 3U ? img->blocks - 3U : fr, fi);
+  if ((fi & 1U) != 0U) fr += 1; /* the next pair's block is no longer needed */
+  scd_bram_put_counters(img, fr + (int32_t)gone, fi);
   return SCD_BRAM_OK;
+}
+
+/* A write fits when its size does not exceed the free blocks: the second file of a pair may leave the counter at -1, its directory entry goes into the first one's block (ADR 0372). */
+static int scd_bram_fits(const ScdBramImage *img, int32_t free_blocks, uint32_t files, uint32_t end, uint32_t size) {
+  return size != 0U && free_blocks >= 0 && size <= (uint32_t)free_blocks && (uint64_t)end + size <= scd_bram_dir_low(img, files + 1U);
 }
 
 int scd_bram_admit(const ScdBramImage *img, const uint8_t name[SCD_BRAM_NAME], uint32_t size, int32_t *replace) {
-  ScdBramEntry e;
-  uint32_t fr = 0U, fi = 0U, k = 0U, end;
-  int found;
+  ScdBramEntry entries[SCD_BRAM_MAX_FILES];
+  int32_t fr = 0;
+  uint32_t fi = 0U, k, end;
   *replace = -1;
-  if (scd_bram_reconcile(img) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-  (void)scd_bram_counters(img, &fr, &fi);
-  found = scd_bram_find(img, name, &k, &e);
-  if (found == SCD_BRAM_CORRUPT) return SCD_BRAM_CORRUPT;
-  if (found == SCD_BRAM_OK) { /* credited: deleted first */
+  if (scd_bram_list_reconciled(img, entries, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  end = fi == 0U ? 1U : entries[fi - 1U].start + entries[fi - 1U].size;
+  k = scd_bram_index(entries, fi, name);
+  if (k < fi) { /* deleted first: its blocks count as free; a directory block the delete frees does not (observed) */
     fi -= 1U;
-    if ((fi & 1U) != 0U) fr += 1U;
-    fr += e.size;
+    fr += (int32_t)entries[k].size;
+    end -= entries[k].size;
     *replace = (int32_t)k;
   }
-  /* after the append: free - size - (an extra directory block when the count was odd) must stay >= 0 */
-  if (size == 0U || (uint64_t)size + ((fi & 1U) != 0U ? 1U : 0U) > fr) return SCD_BRAM_NO_ROOM;
-  /* and physically: the data end stays below the directory of fi + 1 entries */
-  end = scd_bram_append_start(img);
-  if (found == SCD_BRAM_OK) end -= e.size;
-  if ((uint64_t)end + size > scd_bram_dir_low(img, fi + 1U)) return SCD_BRAM_NO_ROOM;
-  return SCD_BRAM_OK;
+  return scd_bram_fits(img, fr, fi, end, size) ? SCD_BRAM_OK : SCD_BRAM_NO_ROOM;
 }
 
 uint32_t scd_bram_append_start(const ScdBramImage *img) {
-  ScdBramEntry e;
-  uint32_t fr = 0U, fi = 0U;
-  if (scd_bram_counters(img, &fr, &fi) != SCD_BRAM_OK || fi == 0U || scd_bram_entry_raw(img, fi, fi - 1U, &e) != SCD_BRAM_OK) return 1U;
-  return e.start + e.size;
+  ScdBramEntry entries[SCD_BRAM_MAX_FILES];
+  int32_t fr = 0;
+  uint32_t fi = 0U;
+  if (scd_bram_list(img, entries, &fr, &fi) != SCD_BRAM_OK || fi == 0U) return 1U;
+  return entries[fi - 1U].start + entries[fi - 1U].size;
 }
 
 int scd_bram_append(ScdBramImage *img, const uint8_t name[SCD_BRAM_NAME], uint32_t mode, uint32_t size) {
-  ScdBramEntry entries[SCD_BRAM_MAX_FILES];
-  uint32_t fr = 0U, fi = 0U;
-  if (!scd_bram_image_ok(img) || scd_bram_load_dir(img, entries, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
-  if (fi >= SCD_BRAM_MAX_FILES || size == 0U || (uint64_t)size + ((fi & 1U) != 0U ? 1U : 0U) > fr) return SCD_BRAM_NO_ROOM;
+  ScdBramEntry entries[SCD_BRAM_MAX_FILES + 1U];
+  int32_t fr = 0;
+  uint32_t fi = 0U, start;
+  if (scd_bram_list_reconciled(img, entries, &fr, &fi) != SCD_BRAM_OK) return SCD_BRAM_CORRUPT;
+  start = fi == 0U ? 1U : entries[fi - 1U].start + entries[fi - 1U].size;
+  if (!scd_bram_fits(img, fr, fi, start, size)) return SCD_BRAM_NO_ROOM;
   memcpy(entries[fi].name, name, SCD_BRAM_NAME);
   entries[fi].mode = (uint8_t)mode;
-  entries[fi].start = fi == 0U ? 1U : entries[fi - 1U].start + entries[fi - 1U].size;
+  entries[fi].start = start;
   entries[fi].size = size;
-  if ((uint64_t)entries[fi].start + size > scd_bram_dir_low(img, fi + 1U)) return SCD_BRAM_NO_ROOM;
   scd_bram_dir_rewrite(img, scd_bram_dir_block(img, fi), entries, fi + 1U);
-  if ((fi & 1U) != 0U) fr -= 1U;
-  scd_bram_put_counters(img, fr - size, fi + 1U);
+  if ((fi & 1U) != 0U) fr -= 1;
+  scd_bram_put_counters(img, fr - (int32_t)size, fi + 1U);
   return SCD_BRAM_OK;
 }
 

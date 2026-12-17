@@ -3009,6 +3009,14 @@ segarecomp_enable_warnings(sega_cd_bram_codec_test)
 add_test(NAME sega_cd_bram_codec_test COMMAND sega_cd_bram_codec_test)
 set_property(TEST sega_cd_bram_codec_test APPEND PROPERTY LABELS full fast)
 
+# ADR 0372: the external backup RAM cartridge.
+add_test(NAME sega_cd_ram_cartridge_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_ram_cartridge_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_ram_cartridge_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_ram_cartridge_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_ram_cartridge_snapshot_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_ram_cartridge_snapshot_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_ram_cartridge_snapshot_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_ram_cartridge_snapshot_test APPEND PROPERTY LABELS full fast)
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)

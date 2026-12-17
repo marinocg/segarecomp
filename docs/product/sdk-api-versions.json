@@ -290,6 +290,13 @@
      "sha256": "2d8beb22fab0fc07f7ba9bc5faf05880a90e2d77b8f7d4d8dfb0d36948026bce",
      "change": "additive",
      "note": "ADR 0366 2.13: sega-cd build, emit and boot-contract accept --firmware-profile <id> with --firmware native; native builds refuse a disc whose header names no region or no supported one."
+    },
+    {
+     "revision": 6,
+     "tier": "beta",
+     "sha256": "65225b357be69e128eb20b0363fe56e2ce4d088e14801cb7897ef17dfcdebcfa",
+     "change": "additive",
+     "note": "sega-cd build and mod disc-build accept --ram-cartridge <file>, the backup RAM cartridge the build passes run with (ADR 0372)"
     }
    ]
   },

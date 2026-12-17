@@ -61,7 +61,7 @@ DRIVE = ("queue_head queue_count busy sent last_fn ticks rs0 rs1 abs_msf rel_msf
          "rom_end ring_head ring_count last_header cur_header ring_gen hold_paused volume master_volume cdc_mode autoplay autoplay_track sent_code msc_active msc_mode msc_track msc_armed "
          "drive_track fade_target fade_rate scan_paused standby_after pause_ticks standby standby_lba scd_mode scd_head scd_count scd_have_last scd_crc_errors scd_lost cbt_phase cbt_type cbt_buffer "
          "cbt_done").split()
-CALL = "initialized busy phase index carry sp a0 a1 d1 mode size start found_start found_size out_mask out_d0 out_d1 out_a0".split()
+CALL = "blocks initialized busy phase index carry sp a0 a1 d1 mode size start found_start found_size out_mask out_d0 out_d1 out_a0".split()
 
 
 def layout():
@@ -91,6 +91,8 @@ def layout():
     octets("loaded", 128)
     octets("dirty", 128)
     octets("media", 8192)
+    words(["mburam_" + name for name in CALL])                    # _mburam (ADR 0372); the cartridge's blocks follow only inside a call
+    octets("mburam_name", 12)
     octets("subcode", 128)
     return out, at
 
@@ -168,7 +170,7 @@ def main():
             "queued subcode never received": {"scd_count": 1, "scd_have_last": 0}, "a subcode queue past its end": {"scd_head": 8}, "a disc type that does not exist": {"cbt_type": 9},
             "a disc check that has copied all and goes on": {"cbt_phase": 6, "cbt_done": 2048}, "an odd disc-check buffer": {"cbt_buffer": 0x10001},
             # _BURAM
-            "a backup RAM call without backup RAM": {"bram_initialized": 1, "bram_busy": 4, "bram_phase": 2, "loaded_all": 1}, "a call before BRMINIT": {"bram_busy": 2, "bram_initialized": 0}})
+            "a backup RAM call without backup RAM": {"bram_blocks": 128, "bram_initialized": 1, "bram_busy": 4, "bram_phase": 2, "loaded_all": 1}, "a call before BRMINIT": {"bram_busy": 2, "bram_initialized": 0}})
         # ---- during the boot: the CD layer and the backup RAM service do not exist yet ----
         S.session(ring, ["3 snap 1", "3 dump 1 %s" % (tmp / "boot.scd"), "4 quit"], 0, tmp, "bootdump")
         early = (tmp / "boot.scd").read_bytes()
@@ -196,7 +198,7 @@ def main():
         def state(fn, phase, name, media, **fields):
             data = bytearray(real)
             start = S.sections(real)[SEC_NATIVE][0]
-            values = {"bram_busy": fn + 1, "bram_phase": phase, "bram_index": 0, "bram_carry": 0, "bram_out_mask": 0, **fields}
+            values = {"bram_blocks": 128, "bram_busy": fn + 1, "bram_phase": phase, "bram_index": 0, "bram_carry": 0, "bram_out_mask": 0, **fields}
             for name_, value in values.items():
                 at, width = FIELDS[name_]
                 data[start + at:start + at + width] = value.to_bytes(width, "little")
@@ -217,7 +219,7 @@ def main():
         inside.update(built)
         for (fn, phase), data in sorted(inside.items()):
             changes = {"a phase the selector does not have": {"bram_phase": 5 if fn != 8 else 3}, "a selector that does not exist": {"bram_busy": 10}, "a dirty reserved block": {"dirty_0": 1},
-                       "a written block outside a write": {"dirty_5": 1} if phase < 3 else {"bram_phase": 2}, "a result from a call that still loads": {"bram_out_mask": 15, "bram_phase": 1}, "a terminator in the name": {"name_11": 1}}
+                       "a written block outside a write": {"dirty_5": 1} if phase < 3 else {"bram_phase": 2}, "a result from a call that still loads": {"bram_out_mask": 15, "bram_phase": 1}, "a terminator in the name": {"name_11": 1}, "a medium of another size": {"bram_blocks": 256}}
             if phase == 1:
                 changes["blocks loaded out of order"] = {"loaded_126": 1, "loaded_3": 0}
             else:

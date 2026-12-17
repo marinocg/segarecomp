@@ -4,15 +4,16 @@
  *
  *   program --disc-dir DIR --instruction-budget N [--report FILE] [--frame FILE.ppm] [--slice-ticks T | --slice-seed S]
  *           [--set main|sub:dN|aN=VALUE]... [--until-tick T] [--backup-ram FILE [--backup-ram-out FILE]]
+ *           [--ram-cartridge FILE [--ram-cartridge-out FILE]]   (ADR 0372: the external backup RAM cartridge, 16 to 512 KiB)
  *           [--capture-onset N]... --capture-dir DIR   (BIOS-image profile; SEG-065-T003)
  *           [--input-script FILE [--input-log FILE]]   (BIOS-image profile; SEG-070-T002, ADR 0149)
  *           [--record-input FILE]   (live programs only, SEG-078-T001, ADR 0204: the script the live run recorded)
  *
- * Exit status: 0 idle (success), 10 typed stop, 11 budget exhausted or deadline (read `result`), 20 disc refused at start-up, 22 backup RAM input refused, 23 input script refused, 2 usage.
+ * Exit status: 0 idle (success), 10 typed stop, 11 budget exhausted or deadline (read `result`), 20 disc refused at start-up, 22 backup RAM or cartridge input refused, 23 input script refused, 2 usage.
  * A program with a mod (SEG-148-T005, scd_mod_host.h): its `--mod-*` options; 29 the mod layer refused before the guest ran, 30 a requested mod-state operation failed. A frame-driven run
  * (`--mod-frames`) that completed its frames ends at a barrier with result `deadline` (status 11).
  * A live program (a viewer registered a host, SEG-078-T001) additionally: 24 host failure, 25 recording capacity reached (the valid prefix is
- * recorded), 26 recorder refused, 27 recording could not be written, 28 the backup RAM output (SEG-108) could not be written; leaving by the host's quit is 0. */
+ * recorded), 26 recorder refused, 27 recording could not be written, 28 the backup RAM or cartridge output (SEG-108, ADR 0372) could not be written; leaving by the host's quit is 0. */
 #include "scd_runtime.h"
 
 #include "scd_live.h"
@@ -194,6 +195,11 @@ static void scd_write_report(FILE *out, const ScdMachine *m, const ScdProgram *p
     scd_sha_hex(m->backup_ram, sizeof m->backup_ram, digest);
     fprintf(out, ",\"backup_ram\":{\"reads\":%llu,\"writes\":%llu,\"sha256\":\"%s\"}", (unsigned long long)m->backup_ram_reads,
             (unsigned long long)m->backup_ram_writes, digest);
+  }
+  if (m->ram_cart != NULL) { /* ADR 0372: absent without --ram-cartridge */
+    scd_sha_hex(m->ram_cart->bytes, m->ram_cart->size, digest);
+    fprintf(out, ",\"ram_cartridge\":{\"bytes\":%u,\"reads\":%llu,\"writes\":%llu,\"write_enabled\":%s,\"sha256\":\"%s\"}", m->ram_cart->size, (unsigned long long)m->ram_cart->reads,
+            (unsigned long long)m->ram_cart->writes, (m->ram_cart->protect & 1U) != 0U ? "true" : "false", digest);
   }
   scd_input_report(m, out); /* SEG-070-T002: absent without --input-script (reports unchanged) */
   if (live != NULL) { /* SEG-078-T001: the host-loop summary of a live program (absent from every headless report) */
@@ -533,7 +539,8 @@ static int scd_dump_state(ScdMachine *m, const char *dir) {
          scd_dump_file(dir, "work_ram.bin", m->work_ram, sizeof m->work_ram) || scd_dump_file(dir, "prg_ram.bin", m->prg_ram, sizeof m->prg_ram) ||
          scd_dump_file(dir, "word_ram_2m.bin", m->word_ram, sizeof m->word_ram) || scd_dump_file(dir, "pcm_ram.bin", m->pcm.ram, sizeof m->pcm.ram) ||
          scd_dump_file(dir, "cdc_buffer.bin", m->cdc.buffer, SCD_CDC_BUFFER_BYTES) ||
-         (m->backup_ram_present && scd_dump_file(dir, "backup_ram.bin", m->backup_ram, sizeof m->backup_ram));
+         (m->backup_ram_present && scd_dump_file(dir, "backup_ram.bin", m->backup_ram, sizeof m->backup_ram)) ||
+         (m->ram_cart != NULL && scd_dump_file(dir, "ram_cartridge.bin", m->ram_cart->bytes, m->ram_cart->size));
 }
 
 /* SEG-065-T002: read the backup RAM machine input; exactly SCD_BACKUP_RAM_BYTES bytes, anything else is refused. */
@@ -548,13 +555,29 @@ static const char *scd_load_backup_ram(ScdMachine *m, const char *path) {
   return scd_backup_ram_install(m, bytes, n) == 0 ? NULL : "length";
 }
 
-/* SEG-108 (ADR 0252): export exactly the machine's 8 KiB backup RAM bytes, nothing else. Only called when an image was installed. */
-static int scd_write_backup_ram(const ScdMachine *m, const char *path) {
+/* ADR 0372: the same for the cartridge; a file of no supported size is refused. */
+static const char *scd_load_ram_cart(ScdMachine *m, const char *path) {
+  uint8_t *bytes;
+  size_t n;
+  int ok;
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) return "unreadable";
+  bytes = (uint8_t *)malloc(SCD_RAM_CART_MAX_BYTES + 1U);
+  n = bytes != NULL ? fread(bytes, 1U, SCD_RAM_CART_MAX_BYTES + 1U, f) : 0U;
+  if (ferror(f)) n = 0U;
+  fclose(f);
+  ok = bytes != NULL && scd_ram_cart_install(m, bytes, n) == 0;
+  free(bytes);
+  return ok ? NULL : "length";
+}
+
+/* SEG-108 (ADR 0252), ADR 0372: export exactly the machine's bytes, nothing else. Only called when an image was installed. */
+static int scd_write_image(const char *path, const uint8_t *bytes, size_t length) {
   FILE *f = fopen(path, "wb");
   size_t n;
   if (f == NULL) return 1;
-  n = fwrite(m->backup_ram, 1U, sizeof m->backup_ram, f);
-  return (fclose(f) != 0 || n != sizeof m->backup_ram) ? 1 : 0;
+  n = fwrite(bytes, 1U, length, f);
+  return (fclose(f) != 0 || n != length) ? 1 : 0;
 }
 
 /* SEG-070-T002 (ADR 0149): read, validate and install the input script before any guest instruction; a refusal is typed. */
@@ -640,7 +663,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
   const char *capture_dir = NULL;
   uint64_t capture_onsets[8];
   unsigned capture_count = 0U;
-  const char *dump_dir = NULL, *coverage_path = NULL, *trace_path = NULL, *wlog_path = NULL, *event_path = NULL, *backup_ram_path = NULL, *backup_ram_out_path = NULL, *pcm_trace_path = NULL;
+  const char *dump_dir = NULL, *coverage_path = NULL, *trace_path = NULL, *wlog_path = NULL, *event_path = NULL, *backup_ram_path = NULL, *backup_ram_out_path = NULL, *ram_cart_path = NULL, *ram_cart_out_path = NULL, *pcm_trace_path = NULL;
   const char *input_script_path = NULL, *input_log_path = NULL, *record_path = NULL, *cdda_pcm_path = NULL, *cdda_log_path = NULL;
   int cdda_requested = 0, mix_requested = -1; /* SEG-107: -1 = default (on for a viewer with audio), 0 = off, 1 = on */
   const char *mix_pcm_path = NULL;
@@ -685,6 +708,8 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     } else if (strcmp(flag, "--capture-dir") == 0) capture_dir = value;
     else if (strcmp(flag, "--backup-ram") == 0) backup_ram_path = value; /* SEG-065-T002: the backup RAM machine input */
     else if (strcmp(flag, "--backup-ram-out") == 0) backup_ram_out_path = value; /* SEG-108: the final 8 KiB image, a candidate for the launcher to validate and commit */
+    else if (strcmp(flag, "--ram-cartridge") == 0) ram_cart_path = value; /* ADR 0372: the external backup RAM cartridge, and its final image */
+    else if (strcmp(flag, "--ram-cartridge-out") == 0) ram_cart_out_path = value;
     else if (strcmp(flag, "--input-script") == 0) input_script_path = value; /* SEG-070-T002: the timed pad machine input */
     else if (strcmp(flag, "--input-log") == 0) input_log_path = value;       /* its read log (local diagnostic) */
     else if (live_host != NULL && strcmp(flag, "--record-input") == 0) record_path = value; /* SEG-078-T001 */
@@ -708,6 +733,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     else return 2;
   }
   if (backup_ram_out_path != NULL && backup_ram_path == NULL) return 2; /* SEG-108: output only exists for a valid installed image */
+  if (ram_cart_out_path != NULL && ram_cart_path == NULL) return 2;
   if (disc_dir == NULL || budget == 0U) {
     fprintf(stderr, "usage: %s --disc-dir DIR --instruction-budget N [--report FILE] [--frame FILE] [--slice-ticks T | --slice-seed S]\n",
             argc > 0 ? argv[0] : "program");
@@ -747,6 +773,15 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     const char *error = scd_load_backup_ram(&machine, backup_ram_path);
     if (error != NULL) {
       printf("{\"result\":\"backup_ram_refused\",\"error\":\"%s\"}\n", error);
+      scd_disc_close(&disc);
+      return 22;
+    }
+  }
+  if (ram_cart_path != NULL) {
+    const char *error = scd_load_ram_cart(&machine, ram_cart_path);
+    if (error != NULL) {
+      printf("{\"result\":\"ram_cartridge_refused\",\"error\":\"%s\"}\n", error);
+      scd_machine_release(&machine);
       scd_disc_close(&disc);
       return 22;
     }
@@ -863,7 +898,8 @@ ran:
   if (machine.z80 != NULL) scd_z80_registered_ops()->finish(&machine); /* SEG-114: the Z80 at the instant of the report */
   if (coverage_path != NULL && scd_coverage_write(&machine, coverage_path) != 0) return 1;
   if (dump_dir != NULL && scd_dump_state(&machine, dump_dir) != 0) return 1;
-  if (backup_ram_out_path != NULL && (!machine.backup_ram_present || scd_write_backup_ram(&machine, backup_ram_out_path) != 0)) return 28; /* SEG-108 */
+  if (backup_ram_out_path != NULL && (!machine.backup_ram_present || scd_write_image(backup_ram_out_path, machine.backup_ram, sizeof machine.backup_ram) != 0)) return 28; /* SEG-108 */
+  if (ram_cart_out_path != NULL && (machine.ram_cart == NULL || scd_write_image(ram_cart_out_path, machine.ram_cart->bytes, machine.ram_cart->size) != 0)) return 28; /* ADR 0372 */
   if (input_log_path != NULL && scd_input_write_log(&machine, input_log_path) != 0) return 1;
   if (record_path != NULL && scd_input_live_write(&machine, record_path) != 0) return 27; /* SEG-078-T001: the recorded script, also after a quit or a stop */
   if (materialize_dir != NULL && machine.z80 != NULL && scd_z80_registered_ops()->export_epochs(&machine, materialize_dir) != 0) return 1;

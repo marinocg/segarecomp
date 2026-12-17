@@ -21,6 +21,8 @@ block, the discs with it, every dump and every picture stay in ignored local sto
   A second disc, the baseline, replaces the call by a bare return.
 - `tools/sega_cd_reference_check.py`: the catalogue of cases for the main boot-ROM library, the comparison and the report.
 
+- `tools/sega_cd_reference_cart_check.py`: the backup RAM cartridge and `_mburam` (ADR 0372). The front end puts the cartridge image, or none, into the slot (`--cart`); the medium after the run is compared.
+
 ```
 make -C <emulator copy> -f Makefile.libretro
 cc -O2 <the emulator's -D and -I flags> -o <local>/reference tools/sega_cd_reference_harness.c <its object files> -lm

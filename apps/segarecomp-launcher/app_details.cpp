@@ -17,6 +17,7 @@
 
 #include "app_helpers.hpp"
 #include "covers.hpp"
+#include "ram_cartridge.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -526,6 +527,15 @@ std::string App::scd_save_summary(const LibraryEntry &entry) const {
   SDL_PathInfo path_info;
   if (!SDL_GetPathInfo(u8s(save).c_str(), &path_info) || path_info.type != SDL_PATHTYPE_FILE) return "No save yet: the game's internal backup RAM is created on the first play.";
   return format_bytes(static_cast<std::uintmax_t>(path_info.size)) + " internal backup RAM, last stored " + fmt_date(static_cast<long long>(path_info.modify_time / 1000000000LL)) + ".";
+}
+
+// The same of its backup RAM cartridge (ADR 0372): off, or the file's size and last-stored time.
+std::string App::scd_cartridge_summary(const LibraryEntry &entry) const {
+  SDL_PathInfo path_info;
+  const bool exists = SDL_GetPathInfo(u8s(scd_dir(entry) / scd::ram_cartridge_file).c_str(), &path_info) && path_info.type == SDL_PATHTYPE_FILE;
+  if (!entry.sega_cd.ram_cartridge) return exists ? "Off. Its contents are kept and come back when you turn it on." : "Off.";
+  if (!exists) return "On. A new " + format_bytes(scd::ram_cartridge_new_bytes) + " cartridge is created on the next play.";
+  return "On: " + format_bytes(static_cast<std::uintmax_t>(path_info.size)) + ", last stored " + fmt_date(static_cast<long long>(path_info.modify_time / 1000000000LL)) + ".";
 }
 
 std::string App::selected_mode_label(const LibraryEntry &entry) const {
@@ -1228,6 +1238,10 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
       std::error_code sec;
       if (fs::is_directory(scd_dir(entry), sec)) SDL_OpenURL(("file://" + u8s(scd_dir(entry))).c_str());
     }
+    const bool cartridge = entry.sega_cd.ram_cartridge;
+    if (row("Backup RAM cartridge", scd_cartridge_summary(entry), col::text,
+            "More space for games that can save to a cartridge. Applies at the next start. A save state opens only with the setting it was made with; recordings and replays run without a cartridge.", cartridge ? "Turn off" : "Turn on", "ram_cartridge"))
+      scd_set_ram_cartridge(entry.id(), !cartridge);
   } else {
     std::string identity = info.key.empty() ? std::string("-") : info.key.substr(0, 16) + "...";
     std::string detail = selected_mode_label(entry) + " selected";

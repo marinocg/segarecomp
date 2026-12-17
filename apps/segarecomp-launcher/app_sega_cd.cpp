@@ -5,6 +5,7 @@
 #include "app.hpp"
 
 #include "app_helpers.hpp"
+#include "ram_cartridge.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -267,6 +268,7 @@ void App::scd_poll() {
         scd::EntryRecord after = result.record;
         after.experimental_m3 = before.experimental_m3;   // the build choice is the user's; importing a program never changes it
         after.file_first = before.file_first;
+        after.ram_cartridge = before.ram_cartridge;
         after.disc_identity = before.disc_identity;
         const auto built = scd_built_.find(target);   // a program the launcher just built carries the product's structured result
         const bool just_built = built != scd_built_.end();
@@ -327,6 +329,16 @@ void App::scd_poll() {
   }
 }
 
+// ADR 0372: the one setting of the backup RAM cartridge (Game > Advanced), for the game and its mods. It applies at the next start; the file stays when it is turned off.
+void App::scd_set_ram_cartridge(const std::string &id, bool on) {
+  LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr || entry->platform_id != "sega-cd" || entry->sega_cd.ram_cartridge == on) return;
+  if ((game_ && game_id_ == id) || (scd_launch_job_.valid() && scd_launch_id_ == id)) { toast("Close the game first.", true); trace("scd=cartridge_setting_refused reason=running"); return; }
+  entry->sega_cd.ram_cartridge = on;
+  save_catalog();
+  trace(std::string("scd=cartridge_setting on=") + (on ? "1" : "0"));
+}
+
 void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   LibraryEntry *entry = catalog_.find_id(id);
   if (entry == nullptr || entry->platform_id != "sega-cd") return;
@@ -341,6 +353,8 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   // Normal play loads and persists the player's save; a replay or a recording starts from a defined image and never touches it (ADR 0252).
   const scd::BackupStatus save = scd::prepare_backup_ram(options, scd_dir(*entry), mode == 0 && !scd_record_);
   if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_backup(save)}); return; }
+  const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, scd_dir(*entry), entry->sega_cd.ram_cartridge, mode == 0 && !scd_record_);
+  if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_ram_cartridge(cartridge)}); trace("scd=cartridge_refused"); return; }
   if (mode == 0 && scd_record_) options.record_to = scd_dir(*entry) / "recordings" / ("session-" + std::to_string(unix_now()) + ".txt");
   if (mode != 0) options.replay_from = script;
   if (mode == 2) options.until_tick = scd::replay_end_tick(script);  // nobody closes a window that is not there: the replay ends shortly after its last event
@@ -425,6 +439,9 @@ void App::scd_finish_run() {
     case scd::SaveOutcome::kept_commit_failed: save_problem = "The game's save data could not be stored; the previous save was kept."; break;
     case scd::SaveOutcome::not_requested: break;
   }
+  const scd::SaveOutcome cartridge = scd::finish_ram_cartridge(options, exit_code);
+  if (const std::string problem = scd::ram_cartridge_run_problem(options, exit_code, cartridge); !problem.empty()) save_problem += (save_problem.empty() ? "" : " ") + problem;
+  if (cartridge != scd::SaveOutcome::not_requested) trace(std::string("scd=cartridge_") + (cartridge == scd::SaveOutcome::stored ? "stored" : "kept"));
   if (outcome.report_read && !options.replay_from.empty()) text += " Replay: " + std::to_string(outcome.frames) + " frames, " + std::to_string(outcome.input_events) + " input events.";
   trace("scd=run_exited code=" + std::to_string(exit_code) + " stop=" + (outcome.stop_class.empty() ? std::string("none") : outcome.stop_class) + " live=" + (outcome.live_outcome.empty() ? std::string("none") : outcome.live_outcome));
   LibraryEntry *entry = catalog_.find_id(id);

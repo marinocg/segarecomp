@@ -3,6 +3,7 @@
 
 #include "launcher_core.hpp"
 #include "library_catalog.hpp"
+#include "ram_cartridge.hpp"
 #include "rom_zip.hpp"
 #include "sega_cd.hpp"
 
@@ -324,6 +325,8 @@ int sega_cd_headless(int argc, char **argv) {
   options.report = dir / "last-report.json";
   const scd::BackupStatus save = scd::prepare_backup_ram(options, dir, record.empty() && replay.empty());
   if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { emit("run=failed_to_prepare"); emit("save=" + scd::describe_backup(save)); return finish(6); }
+  const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, dir, stored.ram_cartridge, record.empty() && replay.empty());
+  if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { emit("run=failed_to_prepare"); emit("cartridge=" + scd::describe_ram_cartridge(cartridge)); return finish(6); }
   options.record_to = record;
   options.replay_from = replay;
   if (windowless && !replay.empty()) options.until_tick = scd::replay_end_tick(replay);
@@ -344,6 +347,10 @@ int sega_cd_headless(int argc, char **argv) {
     case scd::SaveOutcome::kept_run_failed: emit("save=kept_previous"); break;
     case scd::SaveOutcome::kept_commit_failed: emit("save=not_stored_previous_kept"); save_failed = true; break;
     case scd::SaveOutcome::not_requested: break;
+  }
+  if (const scd::SaveOutcome kept = scd::finish_ram_cartridge(options, game.exit_code()); kept != scd::SaveOutcome::not_requested) {
+    emit(std::string("cartridge=") + (kept == scd::SaveOutcome::stored ? "stored" : kept == scd::SaveOutcome::kept_run_failed ? "kept_previous" : "not_stored_previous_kept"));
+    save_failed = save_failed || kept == scd::SaveOutcome::kept_commit_failed;
   }
   emit("outcome=" + scd::describe_outcome(outcome));
   if (!outcome.stop_class.empty()) emit("stop=" + outcome.stop_class);

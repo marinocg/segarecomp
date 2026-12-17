@@ -59,7 +59,7 @@ constexpr const char *kCacheVersion = "segarecomp.sega_cd_build.objects.v1";
 constexpr const char *kViewerFoundation[] = {"sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c", "sv_host.c", "sv_pages.c", "sv_draw.c"};
 
 struct Options {
-  fs::path cue, bios, output, runtime_dir, cache_dir, input_script, backup_ram;
+  fs::path cue, bios, output, runtime_dir, cache_dir, input_script, backup_ram, ram_cartridge;
   std::string firmware_profile;        // `--firmware-profile` (ADR 0366 section 2.13): "" = the supported profile of the disc's region
   std::string firmware = "original";   // SEG-154 (ADR 0366): `native` = the runtime's native firmware (no BIOS file); never a fallback
   std::string cc, cxx;
@@ -207,7 +207,7 @@ std::vector<std::string> fixed_outputs() {
 // An input is never one of those outputs, by any path or alias: judged before anything is created, truncated or removed. The inputs include every file the CUE names; when the disc cannot be loaded
 // (the build refuses it later) every file beside the CUE stands for them, because that is where a CUE's files lie.
 std::optional<std::string> input_conflict(const Options &o) {
-  std::vector<fs::path> inputs{o.cue, o.bios, o.mod_package, o.input_script, o.backup_ram, o.viewer_host_source};
+  std::vector<fs::path> inputs{o.cue, o.bios, o.mod_package, o.input_script, o.backup_ram, o.ram_cartridge, o.viewer_host_source};
   const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(o.cue);
   if (disc.disc) {
     for (const auto &file : disc.disc->files()) inputs.push_back(file.path);
@@ -1032,6 +1032,7 @@ class Builder {
     cmd.insert(cmd.end(), {"--instruction-budget", std::to_string(o_.budget), "--materialize-dir", dir.string(), "--report", (dir / "report.json").string()});
     if (o_.until_tick != 0) { cmd.push_back("--until-tick"); cmd.push_back(std::to_string(o_.until_tick)); }
     if (!o_.backup_ram.empty()) { cmd.push_back("--backup-ram"); cmd.push_back(o_.backup_ram.string()); }
+    if (!o_.ram_cartridge.empty()) { cmd.push_back("--ram-cartridge"); cmd.push_back(o_.ram_cartridge.string()); }   // ADR 0372: the cartridge the build passes run with
     if (!o_.input_script.empty()) { cmd.push_back("--input-script"); cmd.push_back(o_.input_script.string()); }
     for (const auto &set : o_.pass_sets) { cmd.push_back("--set"); cmd.push_back(set); }
     const int code = run_process(cmd, dir / "stdout.log", {}, o_.pass_timeout);
@@ -1452,6 +1453,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     else if (key == "--pass-timeout") o.pass_timeout = static_cast<unsigned>(std::max(1, std::atoi(value.c_str())));
     else if (key == "--input-script") o.input_script = value;
     else if (key == "--backup-ram") o.backup_ram = value;
+    else if (key == "--ram-cartridge") o.ram_cartridge = value;
     else if (key == "--optimize" && (value == "0" || value == "1" || value == "2")) o.optimize = value;
     else if (key == "--aot-policy" && (value == "compatibility" || value == "optimized")) o.aot_policy = value;
     else if (key == "--aot-model" && value == "gen2" && !o.aot_model_given) o.aot_model_given = true;
