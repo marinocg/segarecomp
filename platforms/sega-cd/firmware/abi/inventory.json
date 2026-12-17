@@ -3,7 +3,7 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.12.1",
+  "implementation_version": "0.13.0",
   "abi_version": 1,
   "state": "partial"
  },
@@ -157,7 +157,8 @@
    "hardware_model": "model1",
    "timing": "ntsc",
    "status": "implemented",
-   "supported": true
+   "supported": true,
+   "capability": {"implemented": true, "synthetic_validated": true, "reference_validated": ["boot_handoff", "main_library", "cd_services", "backup_ram", "ram_cartridge"], "not_comparable": [], "commercially_qualified_titles": 2, "known_deviations": "the COMSTAT0-3 residue of the original's start exchange is not imitated"}
   },
   {
    "id": "us-model2",
@@ -165,7 +166,8 @@
    "hardware_model": "model2",
    "timing": "ntsc",
    "status": "implemented",
-   "supported": true
+   "supported": true,
+   "capability": {"implemented": true, "synthetic_validated": true, "reference_validated": ["boot_handoff", "main_library", "cd_services", "backup_ram", "ram_cartridge"], "not_comparable": [], "commercially_qualified_titles": 0, "known_deviations": "US 2.00 alone differs in COMM_SYNC; US 2.11 differs in the drive record after stand-by and in where a paused once-only play ends"}
   },
   {
    "id": "jp-model1",
@@ -173,7 +175,8 @@
    "hardware_model": "model1",
    "timing": "ntsc",
    "status": "implemented",
-   "supported": true
+   "supported": true,
+   "capability": {"implemented": true, "synthetic_validated": true, "reference_validated": ["boot_handoff", "main_library"], "not_comparable": ["cd_services", "backup_ram", "ram_cartridge"], "commercially_qualified_titles": 0, "known_deviations": "a disc sub program that executes STOP can hang the Japanese security block: the native firmware starts it before the IP"}
   },
   {
    "id": "jp-model2",
@@ -181,7 +184,8 @@
    "hardware_model": "model2",
    "timing": "ntsc",
    "status": "implemented",
-   "supported": true
+   "supported": true,
+   "capability": {"implemented": true, "synthetic_validated": true, "reference_validated": ["boot_handoff", "main_library"], "not_comparable": ["cd_services", "backup_ram", "ram_cartridge"], "commercially_qualified_titles": 0, "known_deviations": "a disc sub program that executes STOP can hang the Japanese security block: the native firmware starts it before the IP"}
   },
   {
    "id": "eu-model1",
@@ -189,7 +193,8 @@
    "hardware_model": "model1",
    "timing": "pal",
    "status": "implemented",
-   "supported": true
+   "supported": true,
+   "capability": {"implemented": true, "synthetic_validated": true, "reference_validated": ["boot_handoff", "main_library", "cd_services", "backup_ram", "ram_cartridge"], "not_comparable": [], "commercially_qualified_titles": 0, "known_deviations": "the drive record after stand-by, a music position at a track boundary and where a paused once-only play ends differ; the COMSTAT0-3 residue of the original's start exchange is not imitated"}
   },
   {
    "id": "eu-model2",
@@ -197,7 +202,8 @@
    "hardware_model": "model2",
    "timing": "pal",
    "status": "implemented",
-   "supported": true
+   "supported": true,
+   "capability": {"implemented": true, "synthetic_validated": true, "reference_validated": ["boot_handoff", "main_library", "cd_services", "backup_ram", "ram_cartridge"], "not_comparable": [], "commercially_qualified_titles": 0, "known_deviations": "the drive record after stand-by, a music position at a track boundary and where a paused once-only play ends differ"}
   }
  ],
  "entry_points": [
@@ -2232,7 +2238,7 @@
    "address": "0x000288",
    "kind": "rom_routine",
    "description": "BIOS_INIT",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Kept typed (SEG-154 stabilization): black box, the call never returns; the original reinitializes the main side and goes to its BIOS control panel. Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2256,7 +2262,7 @@
    "address": "0x00028C",
    "kind": "rom_routine",
    "description": "BIOS_INIT_SP",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Kept typed (SEG-154 stabilization): black box, the call never returns; the original reinitializes the main side and goes to its BIOS control panel. Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3307,7 +3313,7 @@
    "address": "0x0002FC",
    "kind": "rom_routine",
    "description": "Calls _CLEAR_REGION in a loop with d5 as the counter, but this may be buggy since d7 should be down to 0 after the first iteration. Not sure what is going on here... IN: a0.l - Pointer to memory region d7.l - Size to clear (in longs) OUT: None BREAK: d6/a6 GROUP: Unknown",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Kept typed (SEG-154 stabilization): the public notes call it hanging or buggy; no contract to implement. Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -3487,7 +3493,7 @@
    "address": "0x000310",
    "kind": "rom_routine",
    "description": "A very small routine, but it's unclear what it would have been used for. Manipulates d0 (bytes to long?) and copies to d1, swaps, upper word of d0 becomes outer loop, d1 inner loop, and copies long from a0 to a1 on each iteration. After loop, jumps to a2. GROUP: UNKNOWN IN: d0 - a0 - Source data a1 - Dest data a2 - Ptr to jump after copy OUT: None BREAK: d1",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Kept typed (SEG-154 stabilization): black box, copies memory from A0 to A1 (D0 = $10 copied 16 bytes; large values run away); the public note on a following jump is too vague to implement. Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -4014,7 +4020,7 @@
    "address": "0x000348",
    "kind": "rom_routine",
    "description": "@brief UNKNOWN @details",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Kept typed (SEG-154 stabilization): black box, writes the communication flag cache and work RAM variables; the meaning of its inputs is not established. Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -4451,7 +4457,7 @@
    "address": "0x000378",
    "kind": "rom_routine",
    "description": "Undocumented / not understood.",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Kept typed (SEG-154 stabilization): black box, writes the COMCMD cache; no contract established. Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -4744,7 +4750,7 @@
    "address": "0x000398",
    "kind": "rom_routine",
    "description": "Undocumented / not understood.",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Kept typed (SEG-154 stabilization): black box, clears and overwrites the display and never returns. Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -4767,8 +4773,8 @@
    "cpu": "main",
    "address": "0x00039C",
    "kind": "rom_routine",
-   "description": "Adds time values (name only).",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "description": "Adds the minutes:seconds word below A2 and the X flag to the one at (A1), both BCD; A2 moves down by 2, X and C say the minutes ran over (observed, ADR 0370 section 7).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). The public sources give the name only; the behaviour is as observed on the originals.",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -4778,11 +4784,31 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "reference"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_firmware_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_firmware_fixture.py case add_time (tests/sega_cd_native_firmware_test.py)"
+    },
+    {
+     "kind": "reference",
+     "ref": "platforms/sega-cd/firmware/abi/reference-results.json",
+     "cases": [
+      "add_time_0",
+      "add_time_1",
+      "add_time_2",
+      "add_time_3",
+      "add_time_4",
+      "add_time_5",
+      "add_time_6"
+     ]
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -4792,7 +4818,7 @@
    "address": "0x0003A0",
    "kind": "rom_routine",
    "description": "Undocumented / not understood.",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Kept typed (SEG-154 stabilization): black box, writes work RAM variables from $FFFE4E on; no contract established. Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -9721,8 +9747,8 @@
   }
  ],
  "blockers": [
-  "Not implemented (typed stops): the undocumented _CDBIOS, _CDBOOT and _BURAM selectors; the boot-ROM library entries $288 and $28C (system initialization) and the seven without any public description. R-W subcode (SCDREAD) is unsupported: no readable disc image carries it.",
-  "Profiles: the Japanese originals never start the probe's sub program, so jp-model1 and jp-model2 have no reference comparison of _CDBIOS and _BURAM; the native firmware starts the sub program before the IP there, too (ADR 0371).",
-  "Reference validation (abi/reference-results.json) covers the US 1.00 and 1.10 firmware only (ADR 0370); subcode, _SETJMPTBL and the level slots have synthetic tests."
+  "Not implemented (typed stops): the undocumented _CDBIOS, _CDBOOT and _BURAM selectors; the boot-ROM library entries $288 and $28C (system initialization) and the entries $2FC, $310, $348, $378, $398 and $3A0 without a usable public description (their observed behaviour is in the entries' notes). R-W subcode (SCDREAD) is unsupported: no readable disc image carries it.",
+  "Profiles: the Japanese originals never start the probe's sub program, so jp-model1 and jp-model2 are experimental for the sub processor's services: no reference comparison of _CDBIOS, _CDBOOT and _BURAM; the native firmware starts the sub program before the IP there, too (ADR 0371).",
+  "Committed reference results (abi/reference-results.json) cover the US 1.00 and 1.10 firmware only (ADR 0370; the other originals are qualification runs, see each profile's capability); subcode, _SETJMPTBL and the level slots have synthetic tests."
  ]
 }

@@ -16,7 +16,7 @@
   discs under US 1.00, 1.10, 2.00, 2.11, CDX 2.21, Europe 1.00 and 2.00 (with and without a START press, a small and a large IP, a slow SP init): all the same. The Japanese originals read `$05` for main at the IP;
   their sub never starts the probe's program. A title that relies on it: a Word RAM handshake started from 2M never completes.
   Native order: main copies the IP out of 2M Word RAM and signals the sub; the sub switches the mode before `_USERCALL0`; main then copies the IP image to its bank and enters it.
-- Not imitated: the originals also leave the PRG RAM write protection at `$2A`; the native firmware leaves it at 0.
+- PRG RAM write protection, the communication bytes and a reset of the sub alone: section 7 (firmware 0.13.0).
 - The main V-INT slot does nothing but raise IFL2 until a program installs its handler. The hook slot of VBLANK_HANDLER is `$FFFDA8`.
 - Main exception slots from `$FFFD78`: CHK, address error and illegal instruction, zero divide, TRAPV, line A, line F, privilege, trace. The sub's slots are where the manual has them.
 
@@ -70,3 +70,22 @@ CDCSTART / CDCSTOP orders beyond the plain reads, MSCPLAYR's loop point, or the 
 
 The VDP FIFO model read past its slot table when one instruction, or one native step, wrote to the data port for more than two scan lines with the display on, and then took the garbage as a stall. The slots repeat
 per line, so the model now goes on from the line it has reached; for anything shorter the result is unchanged.
+
+## 7. State beyond the library at the start, and a reset of the sub alone (firmware 0.13.0)
+
+Observed with `tools/sega_cd_reference_handoff_check.py` under US 1.00, 1.10, 2.00, 2.11, CDX 2.21, Europe 1.00, 2.00 and (main side only) Japan 1.00, 1.11, 2.00.
+
+- **PRG RAM write protection is `$2A`** at the IP's first instruction and at the SP's init, on every original and region, so it is a constant of the firmware, not profile data. A sub write below `WP * $200` = `$5400` is ignored
+  (no exception; the machine counts it): `$1000` and `$53FE` kept their value, `$5400` did not. Main's PRG-RAM window writes are not covered (on the reference emulator and here alike; the hardware manual
+  speaks of the sub's writes). A reset of the sub leaves the register as it is; only main writes it. The native firmware writes it with an ordinary main-side byte write before it releases the sub, so its own
+  start of the sub page (main window writes) is not affected, and nothing the sub firmware writes lies below `$5E80` (stack below `$5E80`, status areas and jump table from there on). The granularity `$200`
+  and the range up to `$1FE00` are the hardware's (machine contract section 4). Vectors, the firmware's native entry markers and the low PRG RAM are therefore now protected from the program, as they are under
+  an original; a program that writes there was ignored before the same way. Restarting through `$280` / `$284` writes 0 while the sub page is rebuilt and `$2A` again before the release.
+- **The communication bytes at the start**: main's flag byte `$80`, from the SP's init on, the sub's `$00` - except US 2.00, 2.11 and CDX 2.21, which leave `$0F` in the sub's byte, seen from the SP's init on. It is profile data
+  (`sub_flag_at_start`, `us-model2`). US 1.00, 1.10 and Europe 1.00 also leave `$0500 $0001 $0000 $0100` in COMSTAT0-3 (the other revisions zeros). That is the residue of the original's own exchange between its
+  two processors, described nowhere, and is not imitated: a title writes its own status words and cannot rely on zeros under those originals.
+- **A reset of the sub alone** (main writes `SRES` 0 then 1): the originals start the sub's program again with the status words and the sub's flag byte zero and Word RAM in 2M mode owned by main (mode byte
+  `$01`), protection unchanged. The native restart (ADR 0368) did not clear them; it does now.
+- **`$39C` (add two times)**, observed black box (US 1.10, US 2.11, Europe 1.00; 160 generated operand pairs): operands are two BCD bytes, minutes then seconds. The word at (A1) takes the word below A2 and the X flag; A2 moves
+  down by 2, A1 and the data registers stay; 60 seconds carry one minute, minutes are modulo 100, and X and C say that the minutes ran over. A digit that is none, and second fields that add to 160 or
+  more (no time has that; the original then stores a byte that is no number), are the typed invalid request. Other condition codes are not specified.

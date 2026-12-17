@@ -19,8 +19,10 @@ Cases:
               3, 4 and 5 interleave).
   mod_game    a per-frame game (the rules and work-RAM cells of the BIOS-loader fixture's `mod_game`) whose step word the SP reads from LBA 16: the target
               of the mod tests (ADR 0373).
-  marker      the SP's init overwrites the first word of the native entry its _WAITVSYNC slot names (a guest write to firmware memory) and calls
-              _WAITVSYNC: the entry is no longer the firmware's, so it must reach the generated dispatch and stop typed (entry_not_compiled).
+  add_time    $39C (ADR 0370 section 7) over ADD_TIMES, then a digit that is none: the typed invalid request.
+  marker      the IP clears the PRG-RAM write protection ($A12002), then the SP's main routine overwrites the first word of the native entry its _WAITVSYNC slot names (a guest write to firmware
+              memory) and calls _WAITVSYNC: the entry is no longer the firmware's, so it must reach the generated dispatch and stop typed (entry_not_compiled).
+  protected   the same without the IP clearing the protection: the sub's write below $5400 is ignored, _WAITVSYNC is the firmware's and the program finishes (ADR 0370 section 7).
   bad_selector  the SP's main routine calls _CDBIOS with an undocumented selector ($0001): the typed firmware fault (unknown selector).
   bad_request   the SP calls ROMREADN with a sector no MSF time can name: the typed firmware fault (invalid request, detail = the sector).
   cdda_selector the SP calls MSCSCANFF (documented, CD-DA scan: not implemented - the drive model has no scan command): the typed firmware
@@ -112,9 +114,9 @@ SUB_MARK = 0x008000        # PRG RAM marker (SP)
 GA_MAIN, GA_SUB = 0xA12000, 0xFF8000
 SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
-CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
+CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "protected", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "replace", "wram", "nest", 
-         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more", "mainlib_endless", "mod_game", "handoff")
+         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more", "mainlib_endless", "mod_game", "handoff", "add_time")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -133,13 +135,17 @@ HDR_TRIALS, HDR_DELAY0, HDR_DELAY_STEP = 40, 15000, 60
 REGS_ORDER = (0x95, 0x96, 0x85, 0x80, 0x10, 0x83, 0x81, 0x18, 0x20, 0x8A, 0x8B, 0x8C, 0x8C, 0x8D, 0x21, 0x17, 0x08, 0x09, 0x89, 0x87, 0x89, 0x02)
 
 
-def ip_program(pad, ifl2=0):
+def ip_program(pad, ifl2=0, order=None):
     m = F.Asm(F.ip_base())
     if ifl2:
         m.move_sr(0x2700)                                        # only the explicit IFL2s below (the firmware enters with V-INT unmasked)
     if not F.IP_PREFIX:                                           # a real security block has called it with its own arguments
         m.jsr(F.absl(0x000364))                                     # the startup presentation entry every disc's security block calls: returns
     m.move("w", F.imm(0x1111), F.absl(RESULT))                  # (reached only after it returned)
+    if order is not None:                                        # marker: the SP's main routine writes on this order, after (or without) the protection is cleared
+        if order:
+            m.clr("b", F.absl(GA_MAIN + 2))
+        m.move("w", F.imm(1), F.absl(GA_MAIN + 0x10))
     if ifl2:
         m.move("w", F.imm(ifl2 - 1), F.d(2))
         m.label("pulse")
@@ -221,6 +227,35 @@ def handoff_ip():
     m.bcc("ne", "wait")
     m.move("w", F.imm(0x2222), F.absl(RESULT + 2))
     m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.stop(0x2700)
+    return m.assemble()
+
+
+ADD_TIME = 0x00039C
+ADD_TIMES = ((0x0059, 0x0001, 0, 0x0100, 0), (0x0059, 0x0059, 1, 0x0159, 0), (0x5959, 0x0101, 1, 0x6101, 0), (0x9900, 0x0100, 0, 0x0000, 1), (0x1074, 0x2001, 0, 0x3115, 0),
+             (0x9974, 0x9974, 0, 0x9988, 1))          # (word at (A1), word below A2, X in, result, X out)
+
+
+def add_time_ip():
+    """$39C on each row of ADD_TIMES (result word, SR and A2 per row at RESULT+$10 + 8k), then a digit that is none: the typed invalid request."""
+    m = F.Asm(F.ip_base())
+    for k, (augend, addend, x, _, _) in enumerate(ADD_TIMES):
+        at = RESULT + 0x10 + 8 * k
+        m.move("w", F.imm(augend), F.absl(at))
+        m.move("w", F.imm(addend), F.absl(at + 6))
+        m.move("l", F.imm(at), F.a(1))
+        m.move("l", F.imm(at + 8), F.a(2))
+        m.w(0x44FC, x << 4)                                      # MOVE #x,CCR
+        m.jsr(F.absl(ADD_TIME))
+        m.w(0x40F9)                                              # MOVE SR,(xxx).L
+        m.lw(at + 2)
+        m.move("l", F.a(2), F.d(0))
+        m.move("w", F.d(0), F.absl(at + 4))
+    m.move("w", F.imm(0x1111), F.absl(RESULT))
+    m.move("w", F.imm(0x0A00), F.absl(RESULT + 0x80))
+    m.move("l", F.imm(RESULT + 0x80), F.a(1))
+    m.move("l", F.imm(RESULT + 0x82), F.a(2))
+    m.jsr(F.absl(ADD_TIME))
     m.stop(0x2700)
     return m.assemble()
 
@@ -896,21 +931,33 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     code.label("init")
     code.move("w", F.imm(0x3333), F.absl(SUB_MARK))
     if case == "handoff":
-        code.move("w", F.absl(GA_SUB + 2), F.absl(SUB_MARK + 4))  # the memory mode as the SP's init finds it
+        code.lea(F.absl(SUB_MARK + 4), 0)                        # the first start's record; a restarted program's lies $20 further on
+        code.immop("cmp", "w", 0xC0DE, F.absl(SUB_MARK + 0x44))
+        code.bcc("ne", "first")
+        code.lea(F.absl(SUB_MARK + 0x24), 0)
+        code.label("first")
+        code.move("w", F.imm(0xC0DE), F.absl(SUB_MARK + 0x44))
+        code.move("w", F.absl(GA_SUB + 2), ("inc", 0))             # +0: write protection and memory mode as the SP's init finds them
+        code.move("w", F.absl(GA_SUB + 0x0E), ("inc", 0))          # +2: the two communication flag bytes
+        for i in range(8):
+            code.move("w", F.absl(GA_SUB + 0x20 + 2 * i), ("inc", 0))  # +4: what the firmware left in the status words
     if case in ("kernel", "nest"):
         code.clr("w", F.absl(COUNT3))
         code.clr("w", F.absl(COUNT2))
         code.move("w", F.imm(0x4EF9), F.absl(0x5F82))               # _LEVEL3 slot: JMP int3 (the documented way to own a level)
         code.move("l", F.imm("int3"), F.absl(0x5F84))
-    if case == "marker":
-        code.move("l", F.absl(WAITVSYNC + 2), F.a(0))               # the entry the _WAITVSYNC slot names ...
-        code.move("w", F.imm(0x4E71), ("ind", 0))                   # ... gets a guest word over its first word
-        code.jsr(F.absl(WAITVSYNC))
     code.rts()
     code.label("main")
     if case == "kernel":
         code.move("b", F.imm(9), F.absl(GA_SUB + 0x31))             # timer: every 10 x 384 sub cycles
         code.immop("or", "b", 0x08, F.absl(GA_SUB + 0x33))          # IEN3, keeping the kernel's IEN2/IEN4
+    if case in ("marker", "protected"):
+        code.label("order")
+        code.immop("cmp", "w", 1, F.absl(GA_SUB + 0x10))
+        code.bcc("ne", "order")
+        code.move("l", F.absl(WAITVSYNC + 2), F.a(0))               # the entry the _WAITVSYNC slot names ...
+        code.move("w", F.imm(0x4E71), ("ind", 0))                   # ... gets a guest word over its first word
+        code.jsr(F.absl(WAITVSYNC))
     if case in ("cdbios", "kernel", "mod_game"):
         cdbios_main(code)
     if case == "mod_game":
@@ -1053,7 +1100,7 @@ def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
     lib = ML.mainlib_more_ip() if case == "mainlib_more" else ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid", "mainlib_endless") else None
-    ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else mod_game_ip() if case == "mod_game" else handoff_ip() if case == "handoff" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
+    ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else mod_game_ip() if case == "mod_game" else handoff_ip() if case == "handoff" else add_time_ip() if case == "add_time" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0, order={"marker": True, "protected": False}.get(case))
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)
@@ -1081,7 +1128,7 @@ def build(case, out, variant="cooked"):
     expect = {"case": case, "extents": extents, "ip": ip.hex(), "sp": sp.hex(), "result": RESULT, "done": DONE, "sub_mark": SUB_MARK,
               "boot_result": {"not_bootable": 0x8003, "bad_sp": 0x8004, "bad_sp_table": 0x8005, "bad_sp_wrap": 0x8005}.get(case, 1),
               "slots": {"setjmptbl": 0x5F0A, "cdbios": 0x5F22, "usercall0": 0x5F28, "level2": 0x5F7C, "level3": 0x5F82}}
-    if case == "marker":
+    if case in ("marker", "protected"):
         expect["marker"] = {"slot": WAITVSYNC}
     if case in ("cdbios", "kernel", "nest"):
         lead = SECTORS + 150
