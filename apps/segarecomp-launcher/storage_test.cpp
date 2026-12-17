@@ -441,6 +441,12 @@ int main() {
     const EntryUsage *u = r.find(g.id());
     expect(u != nullptr && u->dirs.size() == 3, "Sega CD: the build, failed and partial folders are the entry's build folders");
     expect(u != nullptr && u->user_data == 8192 + 300 + 1000, "Sega CD: the backup RAM, the recordings and the save states are measured as user data");
+    spit(folder / "backup-ram.kept-1.bin", std::string(8192, 'k'));   // saves an import replaced
+    {
+      const StorageReport with_kept = scan_storage(c, cch, lib);
+      expect(with_kept.find(g.id()) != nullptr && with_kept.find(g.id())->user_data == 2 * 8192 + 300 + 1000, "Sega CD: kept saves are user data, too");
+    }
+    fs::remove(folder / "backup-ram.kept-1.bin");
     expect(u != nullptr && u->total.executable == 1500 && u->total.total() > 1500 && u->total.total() < 1500 + 8192 + 300 + 8192 + 1000, "Sega CD: user data is not part of the removable total");
     expect(u != nullptr && !u->dirs.empty() && u->dirs[0].name == "build" && u->dirs[0].kind == DirKind::current && u->dirs[0].valid_build && u->dirs[0].busy_key == "scd-" + id16, "Sega CD: the build folder is the current valid build, guarded by the entry's key");
     expect(r.scd_object_cache == 600 && r.failed_partial == 70 + 40, "Sega CD: the shared object cache and the failed/partial folders are sized");
