@@ -2114,7 +2114,7 @@ static int cdbios_toc_write(ScdNativeCtx *x) {
   ScdNativeCd *cd = &x->m->native.cd;
   uint32_t start[SCD_NATIVE_CD_MAX_TRACKS + 1U], i, t, last;
   uint8_t data[SCD_NATIVE_CD_MAX_TRACKS + 1U];
-  if (cd->toc_valid == 0U) return cdbios_invalid(x, 0x0082U, 0U); /* not while a TOC is being read, and not without one */
+  if (cd->toc_valid == 0U) return cdbios_invalid(x, 0x0082U, 0U); /* not without a TOC */
   memcpy(start, cd->track_start, sizeof start);
   memcpy(data, cd->track_data, sizeof data);
   last = cd->toc_read_last;
@@ -2133,7 +2133,7 @@ static int cdbios_toc_write(ScdNativeCtx *x) {
   memcpy(cd->track_start, start, sizeof start);
   memcpy(cd->track_data, data, sizeof data);
   cd->toc_read_last = last;
-  cd->toc_track = last;
+  if (cd->toc_phase == 0U) cd->toc_track = last; /* a read that is still running keeps its cursor: its replies belong to the track it asked for */
   cd->toc_written = 1U;
   return cdbios_return(x, 0U);
 }

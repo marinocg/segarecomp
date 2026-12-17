@@ -34,7 +34,7 @@ import sega_cd_fixture_disc as F  # noqa: E402
 F.BIOS_HEADER = True
 import sega_cd_native_firmware_fixture as N  # noqa: E402
 
-CASES = ("scan", "standby", "tocwrite", "toc_mixed", "subcode", "cdboot", "cdboot_boot", "tray", "restart", "subreset")
+CASES = ("scan", "standby", "tocwrite", "toc_race", "toc_mixed", "subcode", "cdboot", "cdboot_boot", "tray", "restart", "subreset")
 TRACK2, TRACK2_N = N.SECTORS, 300
 PAUSE3, TRACK3_N = 75, 150
 TRACK3 = TRACK2 + TRACK2_N + PAUSE3
@@ -145,6 +145,23 @@ def tocwrite_main(code):
     frames(code, "f1", 6)
     request(code, 0x0002)
     wait_idle(code, "w3")
+
+
+def toc_race_main(code):
+    """CDBTOCWRITE of the disc's own track 2 while a second DRVINIT reads the table again; then CDBTOCREAD 1..3 (+$00, +$08, +$10: D0, D1.B)."""
+    wait_idle(code, "toc0")
+    drvinit(code, 1, 0xFF, "i")
+    code.move("w", F.imm(0x01FF), F.absl(N.PARAM))
+    code.lea(F.absl(N.PARAM), 0)
+    call(code, 0x0010)
+    frames(code, "d", 3)
+    code.move("l", F.imm(N.bcd_time(TRACK2) | 2), F.absl(N.PARAM + 8))
+    code.move("l", F.imm(0xFFFFFFFF), F.absl(N.PARAM + 12))
+    code.lea(F.absl(N.PARAM + 8), 0)
+    call(code, 0x0082)
+    frames(code, "w", 40)
+    for track in (1, 2, 3):
+        tocread_to(code, track, 8 * (track - 1))
 
 
 def toc_mixed_main(code):
@@ -260,7 +277,7 @@ def sp_program(case):
     code.immop("add", "l", 1, F.absl(STARTS))
     code.rts()
     code.label("main")
-    mains = {"scan": scan_main, "standby": standby_main, "tocwrite": tocwrite_main, "toc_mixed": toc_mixed_main, "subcode": subcode_main, "cdboot": cdboot_main, "cdboot_boot": cdboot_main, "tray": tray_main,
+    mains = {"scan": scan_main, "standby": standby_main, "tocwrite": tocwrite_main, "toc_race": toc_race_main, "toc_mixed": toc_mixed_main, "subcode": subcode_main, "cdboot": cdboot_main, "cdboot_boot": cdboot_main, "tray": tray_main,
              "subreset": subreset_main}
     if case in mains:
         mains[case](code)

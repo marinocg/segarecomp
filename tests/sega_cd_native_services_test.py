@@ -77,6 +77,12 @@ with tempfile.TemporaryDirectory() as t:
           f"tocwrite: track 2 still known after DRVINIT {{1, 1}} (the first TOC read had it), both tracks as CDBTOCWRITE wrote them ({be16(prg, res)}, {be32(prg, res + 4):#x}, {be32(prg, res + 12):#x})")
     check(f"start frame" in log and f"lba={e['track3']} " in log, "tocwrite: MSCPLAY {3} plays from the written start")
 
+    e, r, prg, work, log, program, disc = case("toc_race")
+    bcd_time = lambda at, track: int(f"{(at + 150) // 4500:02d}{(at + 150) // 75 % 60:02d}{(at + 150) % 75:02d}{track:02d}", 16)
+    got = [be32(prg, res + 8 * k) for k in range(3)]
+    check(got == [bcd_time(at, k + 1) for k, at in enumerate((0, e["track2"], e["track3"]))] and prg[res + 20] == 0,
+          f"toc_race: a CDBTOCWRITE during a second DRVINIT leaves the running read's entries the disc's own ({[hex(v) for v in got]})")
+
     e, r, prg, work, log, program, disc = case("toc_mixed")
     bcd2 = lambda n: (n // 10) << 4 | n % 10
     time = lambda at, track: bcd2((at + 150) // 4500) << 24 | bcd2((at + 150) // 75 % 60) << 16 | bcd2((at + 150) % 75) << 8 | track
