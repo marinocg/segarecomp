@@ -141,7 +141,7 @@ void App::draw_review(float w) {
       }
       {   // SEG-154-T010 (ADR 0366): the native firmware, with the same row and buttons as a remembered BIOS
         const bool offered = item.scd.disc.native_offered();
-        const std::string line = offered ? "Segarecomp firmware (no BIOS needed, experimental)" : "Segarecomp firmware: " + item.scd.disc.native_detail;
+        const std::string line = offered ? "Segarecomp firmware (no BIOS; experimental, not generally compatible)" : "Segarecomp firmware: " + item.scd.disc.native_detail;
         const float bx = a.x + text_x + ow - btn_w;
         draw_text(dl, ctx_.regular, ctx_.u(11.5F), offered ? col::text : col::text2, ImVec2(a.x + text_x, ly + ctx_.u(7.0F)), ellipsize(ctx_.regular, ctx_.u(11.5F), ow - btn_w - ctx_.u(10.0F), line).c_str());
         ImGui::SetCursorScreenPos(ImVec2(bx, ly + ctx_.u(1.0F)));
@@ -181,7 +181,7 @@ void App::draw_import_body(float w, float h) {
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ctx_.u(34.0F)));
     ImGui::Dummy(ImVec2(w, 1));
   }
-  if (review_.empty()) paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, w, "Files are added by reference: Segarecomp never modifies or uploads your originals. A ZIP archive is read without modification and its game is copied into your local library. The same game is recognised by its content, so adding it twice never creates a copy. A Sega CD disc is added from its .cue (the track files stay beside it). It runs with your own BIOS image or, for US discs, with the experimental Segarecomp firmware and no BIOS; your files stay where they are.");
+  if (review_.empty()) paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, w, "Files are added by reference: Segarecomp never modifies or uploads your originals. A ZIP archive is read without modification and its game is copied into your local library. The same game is recognised by its content, so adding it twice never creates a copy. A Sega CD disc is added from its .cue (the track files stay beside it). It runs with your own BIOS image. Without one you can choose the experimental Segarecomp firmware, which is not generally compatible; your files stay where they are.");
 }
 
 // ---------------------------------------------------------------- storage

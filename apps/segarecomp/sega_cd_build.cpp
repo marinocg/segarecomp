@@ -8,6 +8,8 @@
 //   - anything else (idle, budget, other stop)  -> the candidate: a confirming pass must reproduce it exactly.
 // No reference emulator, trace, recipe or per-title table is consulted. Every bound is a constant; exhaustion is a typed failure. Progress goes to
 // stdout as `@stage <name> <state>` / `@round <n> <what>` lines and the final `@result`; the outcome is also written to <output>/status.json.
+// SEG-154 stabilization: a produced executable is not a successful one. `status.json.outcome` (schema segarecomp.sega_cd.build_outcome.v1) and the `@outcome` line say which of
+// build_failed / executable_unresolved_frontier / executable_qualified / executable_qualification_unavailable a build is; `status` and the exit codes keep their meaning.
 #include "sdl3_link.hpp"
 #include "sega_cd_command.hpp"
 #include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
@@ -185,6 +187,22 @@ std::uint64_t process_token() {
 
 // The stop classes that name an unmodelled DEVICE capability (hardware/audio/DMA/register behaviour), as opposed to a code-coverage, CPU-architectural or machine-evidence stop.
 // An explicit list (runtime stop names, platforms/sega-cd/runtime/scd_machine.c): `instruction_unsupported`, `trace_unsupported` and the exception classes are CPU stops, not device stops.
+bool is_device_stop_class(const std::string &cls);
+
+// Which part of the product a final stop waits for (`outcome.stop.owner`). Every runtime stop name (platforms/sega-cd/runtime/scd_machine.c) falls in one; an unknown one is "runtime".
+const char *stop_owner(const std::string &cls) {
+  if (is_device_stop_class(cls) || cls == "interrupt_source_unsupported") return "device_model";
+  if (cls == "firmware_fault") return "firmware";
+  for (const char *name : {"entry_not_compiled", "return_target_not_compiled", "code_bytes_mismatch", "exception_vector_not_compiled", "image_unknown", "image_bytes_mismatch",
+                           "image_partially_overwritten", "ambiguous_image", "image_entry_not_compiled", "stale_image_selection", "materialized_image_unverified", "materialization_captured"})
+    if (cls == name) return "executable_discovery";
+  if (cls == "instruction_unsupported" || cls == "trace_unsupported") return "cpu_model";
+  if (cls == "cd_read_audio_track" || cls == "cd_read_failed") return "disc";
+  for (const char *name : {"unmapped", "bios_absent", "open_bus_read", "address_error", "exception_stack_invalid"})
+    if (cls == name) return "machine_fault";
+  return "runtime";
+}
+
 bool is_device_stop_class(const std::string &cls) {
   static const char *const kDevice[] = {"wordram_cell_image_unsupported", "wordram_dot_image_unsupported", "backup_ram_unsupported", "pcm_unsupported", "gate_array_register_unsupported",
                                         "vdp_access_unsupported", "vdp_dma_unsupported", "cdc_destination_unsupported", "cdd_command_unsupported", "main_device_unsupported", "z80_unsupported"};
@@ -196,7 +214,7 @@ bool is_device_stop_class(const std::string &cls) {
 constexpr const char *kReplacedFolders[] = {"src", "pass", "confirm", "passes", "generated-z80", "scd-mod"};
 std::vector<std::string> fixed_outputs() {
   std::vector<std::string> out{"build.log", "status.json", "cc-version.txt", "emit.json", "static-extents.txt", "static-windows.txt", "static-scan.json", "resolve.json", "relocate.json", "producers.json",
-                               "boot-contract.json", "link.log", "link-mod.log", "link-viewer.log"};
+                               "boot-contract.json", "link.log", "link-mod.log", "link-viewer.log", "build-backup-ram.bin"};
   for (const char *program : {"program", "program.exe", "program-viewer", "program-viewer.exe"})
     for (const char *suffix : {"", ".rsp"}) out.push_back(std::string(program) + suffix);
   for (unsigned i = 0; i <= kMaxEpochs; ++i) out.push_back("epoch" + std::to_string(i) + ".bin");
@@ -230,6 +248,18 @@ class Builder {
     fs::create_directories(o_.output, ec);
     if (!fs::is_directory(o_.output)) return fail({"setup", "the output folder cannot be created"});
     log_.open(o_.output / "build.log", std::ios::trunc);
+    // Every console has its internal backup RAM, and the launcher runs the passes (and Play) with a formatted, empty one: without it the passes of a disc that reads its saves stop at
+    // `backup_ram_unsupported` while the program the user runs does not. So a build without --backup-ram gives the passes a new scratch image (never written back; `none` = absent input).
+    if (o_.backup_ram == "none") {
+      o_.backup_ram.clear();
+      backup_ram_source_ = "none";
+    } else if (o_.backup_ram.empty()) {
+      o_.backup_ram = o_.output / "build-backup-ram.bin";
+      backup_ram_source_ = "formatted_scratch";
+      if (!write_formatted_backup_ram(o_.backup_ram)) return fail({"setup", "the scratch backup RAM image cannot be written"});
+    } else {
+      backup_ram_source_ = "provided";
+    }
     if (o_.cache_dir.empty()) o_.cache_dir = o_.output / "objects";
     fs::create_directories(o_.cache_dir, ec);
     if (o_.jobs == 0) {
@@ -409,7 +439,10 @@ class Builder {
 
   int fail(const Failure &f) {
     log_ << "FAILED (" << f.stage << "): " << f.message << std::endl;
-    std::ofstream(o_.output / "status.json", std::ios::binary | std::ios::trunc) << "{\"status\":\"failed\",\"stage\":\"" << f.stage << "\",\"message\":\"" << json_escape(f.message) << "\",\"inventory\":" << inventory_json(std::string(), f.stage) << "}\n";
+    std::ofstream(o_.output / "status.json", std::ios::binary | std::ios::trunc) << "{\"status\":\"failed\",\"stage\":\"" << f.stage << "\",\"message\":\"" << json_escape(f.message) << "\",\"inventory\":" << inventory_json(std::string(), f.stage)
+        << (bios_sha_.empty() ? std::string() : ",\"firmware\":" + firmware_json())
+        << ",\"outcome\":{\"schema\":\"" << kOutcomeSchema << "\",\"class\":\"build_failed\",\"stage\":\"" << f.stage << "\",\"configuration\":" << configuration_json() << "}}\n";
+    std::cout << "@outcome class=build_failed stage=" << f.stage << std::endl;
     std::cout << "@result failed stage=" << f.stage << " message=" << f.message << std::endl;
     return 3;
   }
@@ -445,10 +478,85 @@ class Builder {
         << ",\"disc_sources\":" << disc_sources_json(admits) << (mod_.ok ? ",\"mod\":" + mod_.status_json : std::string())
         << ",\"reconstruction\":" << reconstruction_json() << ",\"static_boot\":" << static_boot_json() << ",\"z80\":" << z80_json()
         << ",\"result\":\"" << raw_value(report, "result").value_or("") << "\",\"stop\":\"" << stop_class(report)
-        << "\",\"viewer\":" << (o_.viewer ? "true" : "false") << ",\"history\":[" << history_ << "]}\n";
+        << "\",\"viewer\":" << (o_.viewer ? "true" : "false") << ",\"history\":[" << history_ << "]";
+    const Outcome outcome = outcome_of(report);
+    out << ",\"outcome\":" << outcome.json << "}\n";   // last: readers that search for a top-level member by name find the earlier one
     std::ofstream(o_.output / "status.json", std::ios::binary | std::ios::trunc) << out.str();
+    std::cout << "@outcome " << outcome.line << std::endl;
     std::cout << "@result ok" << std::endl;
     return 0;
+  }
+
+  static constexpr const char *kOutcomeSchema = "segarecomp.sega_cd.build_outcome.v1";
+  struct Outcome {
+    std::string json, line;
+  };
+
+  // The classification of a produced executable, from the report of the final (reproduced) pass. A reproduced stop is evidence of the stop, never of success.
+  Outcome outcome_of(const std::string &report) const {
+    const std::string cls = stop_class(report), result = raw_value(report, "result").value_or("");
+    const auto at = report.find("\"stop\":{");
+    const auto at_stop = [&](const char *key) { return at == std::string::npos ? std::uint64_t{0} : number_value(report, key, at).value_or(0); };
+    const std::string cpu = at_stop("cpu") == 0 ? "main" : "sub";
+    std::string kind, reason;
+    if (cls != "none" || !frontier_.empty()) kind = "executable_unresolved_frontier";
+    else if (result != "budget_exhausted" && result != "idle" && result != "deadline") { kind = "executable_qualification_unavailable"; reason = "no_completed_run"; }
+    else if (mod_.ok) { kind = "executable_qualification_unavailable"; reason = "mod_program_not_run"; }   // the passes ran the program without the mod layer it was relinked with
+    else kind = "executable_qualified";
+    std::string stop = "null", device, discovery;
+    const auto add = [](std::string &list, const std::string &item) { list += (list.empty() ? "" : ",") + item; };
+    if (cls != "none") {
+      const std::string owner = stop_owner(cls);
+      stop = "{\"class\":\"" + cls + "\",\"owner\":\"" + owner + "\",\"cpu\":\"" + cpu + "\",\"pc\":" + std::to_string(at_stop("pc")) + "}";
+      const std::string access = ",\"address\":" + std::to_string(at_stop("address")) + ",\"width\":" + std::to_string(at_stop("width")) + ",\"write\":" + (at_stop("write") != 0 ? "true" : "false");
+      if (owner == "device_model" || owner == "disc") add(device, "{\"class\":\"" + cls + "\",\"cpu\":\"" + cpu + "\"" + access + "}");
+      else if (owner == "firmware") {
+        std::string item = "{\"class\":\"" + cls + "\",\"cpu\":\"" + cpu + "\"";
+        if (const auto fault = report.find("\"fault\":{"); fault != std::string::npos)
+          for (const char *key : {"class", "entry", "selector", "detail"})
+            item += std::string(",\"") + (std::string(key) == "class" ? "fault_class" : key) + "\":" + std::to_string(number_value(report, key, fault).value_or(0));
+        add(device, item + "}");
+      } else if (owner == "executable_discovery") {
+        add(discovery, "{\"kind\":\"stop\",\"class\":\"" + cls + "\",\"cpu\":\"" + cpu + "\",\"pc\":" + std::to_string(at_stop("pc")) +
+                           (cls == "entry_not_compiled" && at_stop("address") != 0 && at_stop("address") != at_stop("pc") ? ",\"destination\":" + std::to_string(at_stop("address")) : std::string()) + "}");
+      }
+    }
+    if (!frontier_.empty()) add(discovery, "{\"kind\":\"ram_frontier\"," + frontier_.substr(1U));
+    std::string json = std::string("{\"schema\":\"") + kOutcomeSchema + "\",\"class\":\"" + kind + "\"" + (reason.empty() ? std::string() : ",\"reason\":\"" + reason + "\"") + ",\"stop\":" + stop +
+                       ",\"unresolved_device_requirements\":[" + device + "],\"unresolved_discovery_requirements\":[" + discovery + "]" +
+                       ",\"confirmation\":{\"runs\":2,\"reproduced\":true,\"result\":\"" + result + "\",\"instructions\":" + std::to_string(number_value(report, "instructions").value_or(0)) +
+                       ",\"ticks\":" + std::to_string(number_value(report, "ticks").value_or(0)) + ",\"report_sha256\":\"" + sha_of(report) + "\"}" +
+                       ",\"configuration\":" + configuration_json() + "}";
+    std::string line = "class=" + kind + (reason.empty() ? std::string() : " reason=" + reason) + (cls == "none" ? std::string() : " stop=" + cls + " owner=" + stop_owner(cls)) +
+                       (frontier_.empty() ? std::string() : " frontier=" + raw_value(frontier_, "refusal").value_or("unknown")) + " budget=" + std::to_string(o_.budget);
+    return {std::move(json), std::move(line)};
+  }
+
+  // What the passes ran with (no paths: inputs are named by their digests). The firmware identity is the top-level `firmware` member.
+  std::string configuration_json() const {
+    const auto digest = [](const fs::path &p) { return p.empty() ? std::string("null") : "\"" + sha_of(read_text(p)) + "\""; };
+    std::ostringstream out;
+    out << "{\"instruction_budget\":" << o_.budget << ",\"until_tick\":" << (o_.until_tick == 0 ? std::string("null") : std::to_string(o_.until_tick)) << ",\"pass_timeout_seconds\":" << o_.pass_timeout
+        << ",\"controller_input\":" << (o_.input_script.empty() ? "false" : "true") << ",\"input_script_sha256\":" << digest(o_.input_script)
+        << ",\"backup_ram\":\"" << backup_ram_source_ << "\",\"backup_ram_sha256\":" << digest(o_.backup_ram) << ",\"ram_cartridge_sha256\":" << digest(o_.ram_cartridge)
+        << ",\"register_presets\":" << o_.pass_sets.size() << ",\"optimize\":\"" << o_.optimize << "\",\"aot_policy\":\"" << o_.aot_policy << "\",\"file_first\":\"" << (o_.file_first.empty() ? "off" : o_.file_first)
+        << "\",\"static_discovery\":" << (o_.static_discovery ? "true" : "false") << ",\"main_z80\":" << (o_.main_z80 ? "true" : "false") << ",\"z80_audio\":" << (o_.z80_audio ? "true" : "false")
+        << ",\"mod\":" << (o_.mod_package.empty() ? "false" : "true") << "}";
+    return out.str();
+  }
+
+  // The formatted, empty 8 KiB internal backup RAM (public format trailer; tools/sega_cd_backup_ram.py and the launcher write the same image).
+  static bool write_formatted_backup_ram(const fs::path &path) {
+    std::string image(0x2000U, '\0');
+    std::string footer(11U, '_');
+    footer += std::string("\0\0\0\0\x40", 5U);
+    for (int i = 0; i < 4; ++i) footer += std::string("\0\x7d", 2U);   // 125 free blocks
+    footer += std::string(8U, '\0') + "SEGA_CD_ROM" + std::string("\0\x01\0\0\0", 5U) + "RAM_CARTRIDGE___";
+    image.replace(image.size() - footer.size(), footer.size(), footer);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << image;
+    out.close();
+    return out.good();
   }
 
   // SEG-148-T003 (ADR 0328): the build's disc-source evidence. `extents` are the admitted images that are exact copies of track-1 disc bytes ("<cpu>:<offset>:<base>:<length>" lists, by
@@ -1376,6 +1484,7 @@ class Builder {
 
   Options o_;
   std::string self_, bios_sha_, key_base_, history_, frontier_;
+  std::string backup_ram_source_ = "none";
   bool native_ = false;
   const segarecomp::machine::sega_cd::FirmwareProfile *native_profile_ = nullptr;   // the profile this build's program gets (native only)
   // SEG-154 (ADR 0366): the discriminated firmware identity of the program this build produced.

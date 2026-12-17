@@ -368,7 +368,7 @@ struct ScdBuildRequest {
 };
 // SEG-148-T016: what a build may be PUBLISHED on. status.json is read as JSON (its layout carries no meaning): a document that does not parse, names a member twice
 // or is larger than 16 MiB says nothing. `mod_package_identity` is the top-level `mod.package_identity` the product records for the package it linked ("" = none).
-struct ScdBuildStatus { bool ok = false, file_first = false, file_first_unavailable = false; std::string mod_package_identity; };
+struct ScdBuildStatus { bool ok = false, file_first = false, file_first_unavailable = false; std::string mod_package_identity, outcome, outcome_stop; };   // outcome: status.json `outcome.class` / `outcome.stop.class` ("" = none)
 [[nodiscard]] ScdBuildStatus read_scd_build_status(const std::string &status_text);
 // The product options that request the mode (empty for Compatibility; `--file-first structural`, or `--file-first auto` for the default, ADR 0363; `--aot-policy optimized --aot-model gen2`). The launcher knows no
 // model, threshold, compatibility rule or inventory logic.
@@ -414,6 +414,8 @@ public:
   [[nodiscard]] std::string summary() const;       // after success: the plain-language outcome of the build (what the program covers)
   [[nodiscard]] bool built_experimental() const { return built_experimental_.load(); }   // the product's EFFECTIVE policy was the experimental one
   [[nodiscard]] std::string built_mode() const;                       // SEG-103-T007: the EFFECTIVE mode of the published build (scd_effective_build_mode), "" before success
+  [[nodiscard]] std::string outcome_class() const;                    // the product's `outcome.class` of the published build, "" before success or unrecorded
+  [[nodiscard]] std::string outcome_stop() const;                     // and the stop class of an unresolved run
   [[nodiscard]] ScdFileFirstReport file_first_report() const;         // the product's file_first inventory of the published build (present = false otherwise)
   [[nodiscard]] std::filesystem::path program() const;   // the viewer program of a successful build
   [[nodiscard]] std::filesystem::path disc_overlay() const;   // ADR 0363: the overlay the program plays over the user's disc (empty: the disc as it is)
@@ -437,6 +439,7 @@ private:
   std::atomic<bool> built_experimental_{false};
   std::string built_mode_;                 // guarded by mutex_ (SEG-103-T007)
   ScdFileFirstReport file_first_;          // guarded by mutex_
+  std::string outcome_, outcome_stop_;     // guarded by mutex_
   bool publishing_ = false;  // guarded by mutex_
   ProcessTree tree_;
   mutable std::mutex mutex_;

@@ -282,6 +282,8 @@ def check_gameplay(packages):
     cli.check(ldoc["runtime_mod"] is True and ldoc["edits_applied"] == 1 and ldoc["effective_disc_identity"] == oracle.read_disc(luau / "disc/disc.cue")["identity"] != DISC_IDENTITY, f"the disc edit is applied: {ldoc}")
     cli.check(status["mod"]["package_identity"] == packages["luau"][2] and status["mod"]["runtime"] == "luau-source" and "mod" not in vanilla_status
               and json.loads((native / "modded/status.json").read_text())["mod"]["abi"] == 2, "status.json records the verified mod, only on the Patched program")
+    cli.check((status["outcome"]["class"], status["outcome"].get("reason")) == ("executable_qualification_unavailable", "mod_program_not_run") and vanilla_status["outcome"]["class"] == "executable_qualified",
+              f"a mod program is never reported as qualified by the passes that ran without its mod layer: {status['outcome']['class']} / {vanilla_status['outcome']['class']}")
     vbytes = program(luau, "vanilla").read_bytes()
     cli.check(b"E_MOD_FAULT" not in vbytes and b"lua_newstate" not in vbytes and b"lua_newstate" not in program(native).read_bytes(), "a Vanilla program links no mod layer and no VM; a native mod program no VM")
     refusal = run(luau, which="vanilla", extra=("--mod-frames", "3"), tag="v-flag")

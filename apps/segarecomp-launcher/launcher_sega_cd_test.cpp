@@ -795,6 +795,20 @@ void test_build_job(const fs::path &base, const fs::path &fake_scd, const fs::pa
     expect(run(defaulted).first == BuildOutcome::failed, "build job: a chosen File-first is never published as Compatibility");
     spit(out / "previous.marker", "previous");
   }
+  {   // SEG-154 stabilization: a produced program with an unresolved stop is published, and worded as what it is
+    spit(status, "{\"status\":\"ok\",\"mod\":{\"package_identity\":\"" + package.identity + "\"},\"outcome\":{\"class\":\"executable_unresolved_frontier\",\"stop\":{\"class\":\"firmware_fault\"}}}");
+    ScdBuildJob job(modded, layout);
+    for (int waited = 0; !job.finished() && waited < 60000; waited += 10) SDL_Delay(10);
+    expect(job.outcome() == BuildOutcome::succeeded && job.outcome_class() == "executable_unresolved_frontier" && job.outcome_stop() == "firmware_fault" &&
+               job.summary().find("stopped (firmware_fault): expect the game to stop there") != std::string::npos,
+           "build job: an unresolved start-up run is named in the summary, never worded as a success (" + job.summary() + ")");
+    spit(out / "previous.marker", "previous");
+    const ScdBuildStatus parsed = read_scd_build_status("{\"status\":\"ok\",\"outcome\":{\"class\":\"executable_qualified\",\"stop\":null}}");
+    expect(parsed.ok && parsed.outcome == "executable_qualified" && parsed.outcome_stop.empty() && read_scd_build_status("{\"status\":\"ok\"}").outcome.empty(), "build status: the outcome is read, and an older status records none");
+    expect(scd::outcome_sentence("executable_qualified", "").find("does not show the game is playable") != std::string::npos &&
+               scd::outcome_sentence("executable_qualification_unavailable", "").find("not run") != std::string::npos && scd::outcome_sentence("", "").empty() && scd::outcome_sentence("ok", "").empty(),
+           "outcome wording: a clean run is not a playability claim; an unrecorded class says nothing");
+  }
   const auto before = builds();
   modded.package_identity = std::string(64, 'e');
   expect(run(modded).first == BuildOutcome::failed, "build job: a stored package that is not the approved one is not built");
@@ -1322,6 +1336,8 @@ void test_experimental_policy(const fs::path &base, const fs::path &fake) {
       e->sega_cd.program.mtime = -4644358762LL;   // a non-Unix file-clock epoch gives a negative stamp; it must survive a reload (else a reopened launcher calls a built program changed)
       e->sega_cd.program_built_mode = "file_first";
       e->sega_cd.program_file_first_inventory = "incomplete";
+      e->sega_cd.program_outcome = "executable_unresolved_frontier";
+      e->sega_cd.program_stop = "entry_not_compiled";
       expect(c.save() && slurp(file2).find("\"program_file_first_inventory\": \"incomplete\"") != std::string::npos, "file-first: an incomplete inventory is persisted as incomplete");
       {
         Catalog again(file2);
@@ -1329,6 +1345,7 @@ void test_experimental_policy(const fs::path &base, const fs::path &fake) {
         LibraryEntry *g = again.find("sega-cd", scd::entry_identity(rec.bios_sha256, rec.cue_sha256));
         expect(g != nullptr && g->sega_cd.program.mtime == -4644358762LL && g->sega_cd.program_built_mode == "file_first" && g->sega_cd.program_file_first_inventory == "incomplete",
                "file-first: a negative import stamp and the built mode round-trip");
+        expect(g != nullptr && g->sega_cd.program_outcome == "executable_unresolved_frontier" && g->sega_cd.program_stop == "entry_not_compiled", "outcome: the program's build outcome and stop survive a reload");
       }
     }
     {   // hand-edited and invalid values

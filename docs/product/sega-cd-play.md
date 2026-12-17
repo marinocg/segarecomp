@@ -27,7 +27,7 @@ by path, never copied, never uploaded and never part of a release.
    path), or - for a layout outside what Segarecomp reads - the product's own typed reason and what to do. The disc is checked by the project's one CUE parser:
    `FILE "name" BINARY`, tracks `MODE1/2048`, `MODE1/2352` or `AUDIO`, every file beside the CUE, at most eight files, and a Sega CD boot header on track 1.
    Then the review shows what the game runs with: **your own BIOS image** (a file chooser; Segarecomp neither includes nor downloads one) or, for a Japanese, US or European disc, the
-   **Segarecomp firmware** (no BIOS needed, experimental; preselected when no BIOS is remembered). **Add & prepare** adds the game and builds a
+   **Segarecomp firmware** (no BIOS; experimental and not generally compatible; never preselected). **Add & prepare** adds the game and builds a
    playable program on this computer (one build at a time, cancellable); **Add only** keeps it in the library to prepare later. A prebuilt program built with the
    developer procedure is attached afterwards: **Game > Advanced > Program > Import / Replace** (or the More menu), and **Verify** re-checks it. Sega CD support
    is experimental: a successful preparation does not mean the whole game is playable.
@@ -61,15 +61,16 @@ A Japanese, US or European disc can be added, prepared and played with **no BIOS
 console's BIOS services ([ADR 0366](../decisions/0366-sega-cd-native-c-firmware.md), [ADR 0367](../decisions/0367-sega-cd-file-first-boot-area-and-assertions.md)). It contains
 no BIOS code and nothing is downloaded.
 
-1. **Add game**: choose or drop the disc's `.cue`. When no BIOS is remembered, *Segarecomp firmware (no BIOS needed, experimental)* is already selected; otherwise
-   press **Use** on that row. **Choose BIOS...** switches back to your own image. The choice is shown before anything is added and never changes by itself.
+1. **Add game**: choose or drop the disc's `.cue`, then press **Use** on the *Segarecomp firmware (no BIOS; experimental, not generally compatible)* row. It is never
+   preselected, also when no BIOS is remembered: nothing is added until you choose it or a BIOS of your own. **Choose BIOS...** switches to your own image. The choice is
+   shown before anything is added and never changes by itself.
 2. **Add & prepare**, then **Play**, as for any other Sega CD game.
 
 Without a window: `Segarecomp --sega-cd --firmware native --cue disc.cue --build` (`--firmware native` and `--bios` are exclusive).
 
 What to know:
 
-* **Experimental.** A successful preparation does not mean the whole game is playable. A firmware service that is not implemented stops the program with a typed stop
+* **Experimental, not generally compatible.** It is not the default and not a replacement for your BIOS image: a game that works with your BIOS may stop or not start with it. A successful preparation does not mean the whole game is playable. A firmware service that is not implemented stops the program with a typed stop
   (`firmware_fault`) instead of guessing.
 * **Regions.** The disc's own header picks the Japanese, US or European profile (Europe with PAL timing; ADR 0371). A disc whose header names no region
   (`firmware_region_unrecognized`) needs your own BIOS image: nothing is assumed. The profiles are checked against original firmware to different depths, and some differences are
@@ -141,6 +142,19 @@ at any time (the whole tool tree is stopped and the attempt's files are removed;
 imported one (it must state that it was built for exactly your disc and your BIOS or the Segarecomp firmware). A Sega CD build uses the launcher's one build flow: it joins the same queue as every
 other game (one build at a time), shows its stages as chips (generate, compile, link, discovery pass, confirm, viewer) with a live log, **Cancel build** (or
 **Unqueue**) sits where a native build's does, and a previous successful program is kept when a build fails or is cancelled (the new program is bound to the game only after it is verified against your BIOS and disc).
+
+### What a finished build says
+
+A produced program is not a successful one. The build ends with one of these, on the game's page (after Prepare), in the build summary and, headless, as `build_outcome=<class> [stop=<class>]`:
+
+| Outcome (`status.json` `outcome.class`) | What it means | What you see |
+|---|---|---|
+| `executable_qualified` | the build's bounded start-up run (no controller input, an instruction budget) finished without a stop; it says nothing about what lies beyond it | the run finished without a stop, which does not show the game is playable |
+| `executable_unresolved_frontier` | a program was made but that run stopped (code the build could not resolve, a missing device behaviour, a firmware fault...); the same stop reproduced on a second run is still a stop | the stop class, and that the game is expected to stop there |
+| `executable_qualification_unavailable` | the delivered program was not itself run (a mod program linked after the build's runs) | nothing is known about how far it gets |
+| `build_failed` | no program | the failed stage |
+
+A program you imported, or one built by an earlier release, records no outcome and nothing is claimed. The program can be played in every case that produced one.
 
 ### Build modes
 

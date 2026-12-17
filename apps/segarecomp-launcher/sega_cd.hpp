@@ -167,6 +167,10 @@ struct EntryRecord {
   bool file_first = false;
   std::string program_built_mode;
   std::string program_file_first_inventory;
+  // SEG-154 stabilization: the product's own `outcome` of the build that made the attached program ("" = not recorded: imported or earlier): its class, and the stop class of
+  // an unresolved run ("" = none). "executable_unresolved_frontier" means a program that is known to stop; it is never worded as a success. Written only when set.
+  std::string program_outcome;
+  std::string program_stop;
   // SEG-148-T016: the canonical disc identity (segarecomp.disc.v1) of the CUE's layout and every track file, measured from the opened disc ("" = not measured yet). Only a key for matching mod
   // packages and catalog entries: installing a mod opens and hashes the disc again. Written only when set.
   std::string disc_identity;
@@ -186,6 +190,8 @@ void select_build_mode(EntryRecord &record, std::string_view code);
 [[nodiscard]] bool build_mode_is_default(const EntryRecord &record);
 // Whether the attached program is what the selected mode would build. A default File-first build of a disc whose files cannot be listed is made as Compatibility, which then matches.
 [[nodiscard]] bool build_matches_selection(const EntryRecord &record);
+// One honest sentence about a build's `outcome` class and stop class ("" for an unrecorded or unknown class).
+[[nodiscard]] std::string outcome_sentence(const std::string &outcome, const std::string &stop);
 
 // How the entry stands. Order matters for the library badge: the first failing check names the state.
 enum class State {

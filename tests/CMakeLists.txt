@@ -1620,6 +1620,10 @@ set_property(TEST sega_cd_reconstruction_test APPEND PROPERTY LABELS full fast)
 add_test(NAME sega_cd_native_build_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_native_build_test APPEND PROPERTY LABELS full fast)
+# SEG-154 stabilization: what a produced Sega CD executable is (status.json outcome), each class on project-authored discs, original and native firmware.
+add_test(NAME sega_cd_build_outcome_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_build_outcome_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_build_outcome_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_build_outcome_test APPEND PROPERTY LABELS full fast)
 # SEG-078-T002 (ADR 0204): the release package contains no BIOS, disc, generated Sega CD program or Sega CD runtime source.
 add_test(NAME packaging_no_game_content_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/packaging_no_game_content_test.py ${PROJECT_SOURCE_DIR})
 set_property(TEST packaging_no_game_content_test APPEND PROPERTY LABELS full fast)

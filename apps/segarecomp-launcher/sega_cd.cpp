@@ -164,6 +164,16 @@ bool build_matches_selection(const EntryRecord &record) {
   return build_mode_is_default(record) && record.program_built_mode == "compatibility" && record.program_file_first_inventory == "unavailable";
 }
 
+std::string outcome_sentence(const std::string &outcome, const std::string &stop) {
+  if (outcome == "executable_unresolved_frontier")
+    return "A program was made, but its bounded start-up run during preparation stopped" + (stop.empty() ? std::string(" at code it could not resolve") : " (" + stop + ")") + ": expect the game to stop there.";
+  if (outcome == "executable_qualified")
+    return "Its bounded start-up run during preparation, with no controller input, finished without a stop. That does not show the game is playable.";
+  if (outcome == "executable_qualification_unavailable")
+    return "This program itself was not run during preparation, so nothing is known about how far it gets.";
+  return {};
+}
+
 bool is_uncompiled_entry_stop(std::string_view stop_class) {
   return stop_class == "entry_not_compiled" || stop_class == "image_entry_not_compiled" || stop_class == "return_target_not_compiled" ||
          stop_class == "exception_vector_not_compiled";

@@ -214,6 +214,7 @@ void App::scd_finish_build() {
   const fs::path program = scd_build_->program(), overlay = scd_build_->disc_overlay(), failed_log = scd_build_->log_file(true);
   const std::string overlay_sha = scd_build_->disc_overlay_sha256();
   const bool no_inventory = scd_build_->file_first_unavailable();
+  const std::string built_outcome = scd_build_->outcome_class(), built_stop = scd_build_->outcome_stop();
   const std::string id = scd_build_id_, variant = scd_build_variant_;
   busy_.end_build(scd_build_key_);
   scd_build_.reset();
@@ -240,7 +241,8 @@ void App::scd_finish_build() {
   }
   last_build_outcome_ = "ok";
   scd_build_notes_[id] = summary;
-  scd_built_[id] = ScdBuiltInfo{built_experimental, built_mode, built_mode == "file_first" ? (inventory.complete ? "complete" : "incomplete") : no_inventory ? "unavailable" : ""};
+  scd_built_[id] = ScdBuiltInfo{built_experimental, built_mode, built_mode == "file_first" ? (inventory.complete ? "complete" : "incomplete") : no_inventory ? "unavailable" : "", built_outcome, built_stop};
+  trace("scd=build_outcome class=" + (built_outcome.empty() ? std::string("-") : built_outcome) + " stop=" + (built_stop.empty() ? std::string("none") : built_stop));
   trace(std::string("build=ok platform=sega-cd policy=") + (built_experimental ? "experimental_optimized" : "compatibility") + " mode=" + built_mode +
         (built_mode == "file_first" ? std::string(" file_first_inventory=") + (inventory.complete ? "complete" : "incomplete") : no_inventory ? std::string(" file_first_inventory=unavailable") : std::string()));
   // The built program is verified exactly like an imported one: it is bound to this entry's BIOS and disc only if its own statement matches.
@@ -286,15 +288,21 @@ void App::scd_poll() {
           after.program_experimental = built->second.experimental;
           after.program_built_mode = built->second.mode;
           after.program_file_first_inventory = built->second.inventory;
+          after.program_outcome = built->second.outcome;
+          after.program_stop = built->second.stop;
           scd_built_.erase(built);
         } else if (same_program) {   // verifying the same program again does not forget how it was built
           after.program_experimental = before.program_experimental;
           after.program_built_mode = before.program_built_mode;
           after.program_file_first_inventory = before.program_file_first_inventory;
+          after.program_outcome = before.program_outcome;
+          after.program_stop = before.program_stop;
         } else {   // an imported different program: how it was built is unknown and is not invented (the earlier program's label must not carry over)
           after.program_experimental = false;
           after.program_built_mode.clear();
           after.program_file_first_inventory.clear();
+          after.program_outcome.clear();
+          after.program_stop.clear();
         }
         entry->store_scd_record(variant, after);
         save_catalog();
@@ -801,7 +809,7 @@ static void use_native_firmware(ScdReview &r) {
   r.bios_sha256.clear();
   r.bios_region.clear();
   r.note_error = false;
-  r.note = "Using the Segarecomp firmware: no BIOS file is needed. It is experimental: US discs only, and mods do not work with it yet. Choose your own BIOS image below if you have one and the game does not run.";
+  r.note = "Using the Segarecomp firmware: no BIOS file is needed. It is experimental and not generally compatible: a game that works with your own BIOS image may stop or not start with it. Mods work only when their package says so. Choose your own BIOS image below instead at any time.";
 }
 
 void App::poll_scd_inspect() {
@@ -843,11 +851,9 @@ void App::poll_scd_inspect() {
         item.scd.note = "The remembered BIOS cannot be used as it is (see below). Locate it, or choose another.";
         item.scd.note_error = true;
       } else {
-        item.scd.note = "No BIOS is remembered yet. Choose your own Sega CD BIOS image (Segarecomp does not include or download one).";
-        if (item.scd.disc.native_offered()) {   // SEG-154-T010: without a BIOS the disc can still be added right away; the choice stays visible and changeable
-          use_native_firmware(item.scd);
-          scd_refresh_review(item, find_identity);
-        }
+        // The Segarecomp firmware is offered on its own row but never preselected: an experimental, not generally compatible firmware is the user's explicit choice.
+        item.scd.note = "No BIOS is remembered yet. Choose your own Sega CD BIOS image (Segarecomp does not include or download one)" +
+                        std::string(item.scd.disc.native_offered() ? ", or press Use on the experimental Segarecomp firmware row to try the disc without one." : ".");
       }
     } else {
       scd_refresh_review(item, find_identity);
