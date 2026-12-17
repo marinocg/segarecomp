@@ -11,6 +11,7 @@ namespace segarecomp_cli {
 struct RunOptions {
   std::string target;                 // project directory or package
   std::filesystem::path rom;          // the exact original image
+  bool native_firmware = false;       // test: `--firmware native` in the place of --bios (SEG-154, ADR 0373)
   std::filesystem::path cue, bios;    // test: a Sega CD project's original disc and BIOS (ADR 0329)
   std::string cc;
   std::filesystem::path sdk;          // the platforms directory (`<sdk>/genesis` is the runtime directory)

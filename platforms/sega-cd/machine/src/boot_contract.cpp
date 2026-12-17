@@ -1,4 +1,5 @@
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
 
 #include <algorithm>
 #include <array>
@@ -141,6 +142,20 @@ std::optional<mod::Rejection> check_mod_bios(const mod::Manifest &manifest, std:
   if (derive_boot_contract(*admitted.bios, disc, BootProfileScope::authentic).profile != manifest.bios_class)
     return mod::Rejection{"E_DISC_BIOS", "the BIOS image does not match the BIOS profile \"" + manifest.bios_class + "\" the mod requires"};
   return std::nullopt;
+}
+
+bool mod_declares_native_firmware(const mod::Manifest &manifest) {
+  if (manifest.native_firmware) return true;
+  return manifest.bios_requirement == "class" && std::any_of(std::begin(kProfiles), std::end(kProfiles), [&](const Profile &p) { return p.native && manifest.bios_class == p.name; });
+}
+
+std::optional<mod::Rejection> check_mod_native_firmware(const mod::Manifest &manifest, const DiscImage &disc, std::string_view requested_profile, std::string *identity) {
+  const FirmwareSelection selected = select_firmware_profile(disc, requested_profile);
+  if (selected.result != FirmwareEligibility::eligible) return mod::Rejection{"E_DISC_BIOS", std::string("the native firmware cannot run this disc: ") + firmware_eligibility_code(selected.result) + ": " + selected.message};
+  if (identity != nullptr) *identity = current_native_firmware(selected.profile->id).identity;
+  if (manifest.native_firmware) return std::nullopt;
+  if (manifest.bios_requirement == "class" && derive_boot_contract(native_firmware_image(selected.profile->id), disc, BootProfileScope::authentic).profile == manifest.bios_class) return std::nullopt;
+  return mod::Rejection{"E_DISC_BIOS", "the mod does not say that it supports the native firmware (it requires a BIOS image)"};
 }
 
 }  // namespace segarecomp::machine::sega_cd

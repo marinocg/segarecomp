@@ -118,16 +118,14 @@ with tempfile.TemporaryDirectory() as t:
             check(run(program, d, *extra) == base, f"{case}: identical report (CD-DA digest included) under scheduler partition " + " ".join(extra))
         return e, c, r, prg, runs, faders, snaps
 
-    # MSCPLAY1 / MSCSEEK1: one track, then pause; MSCPAUSEOFF continues from the pause point.
+    # MSCPLAY1 / MSCSEEK1: one track, then pause; after the end MSCPAUSEOFF only resumes to pause again (observed, ADR 0370).
     e, c, r, prg, runs, faders, s = positive("cdda_once")
     res = c["res"]
     check(be32(prg, res + 0x10) == c["toc2"] and prg[res + 0x14] == 0 and be32(prg, res + 0x18) == c["toc3"] and prg[res + 0x1C] == 0,
           f"cdda_once: CDBTOCREAD 2 / 3 = 00:02:48 / 00:03:03 (track 3's INDEX 01), audio tracks ({be32(prg, res + 0x10):#x}, {be32(prg, res + 0x18):#x})")
     t2, t2e, t3, lead = c["track2"], c["track2_end"], c["track3"], c["leadout"]
-    check(len(runs) == 3 and runs[0] == (t2, t2e), f"cdda_once: MSCPLAY1 {{2}} played track 2 whole and nothing after it ({runs})")
-    check(len(runs) == 3 and runs[1][0] == t3 and runs[1][1] is not None and t3 < runs[1][1] <= lead,
-          f"cdda_once: MSCPAUSEOFF continued from the pause point through track 3's silent pregap into track 3 ({runs[1:2]})")
-    check(len(runs) == 3 and runs[2] == (t3, lead), f"cdda_once: MSCSEEK1 {{3}} + MSCPAUSEOFF played track 3 once, to the disc's end ({runs[2:]})")
+    check(len(runs) == 2 and runs[0] == (t2, t2e), f"cdda_once: MSCPLAY1 {{2}} played track 2 whole; MSCPAUSEOFF after its end paused there again, nothing more was heard ({runs})")
+    check(len(runs) == 2 and runs[1] == (t3, lead), f"cdda_once: MSCSEEK1 {{3}} + MSCPAUSEOFF played track 3 once, to the disc's end ({runs[1:]})")
     check((r.get("cdda") or {}).get("pregap_ticks", 0) > 0, "cdda_once: the drive crossed track 3's pregap (never heard: the runs skip 68-77)")
     check(s[0x20][0] == 0x01 and s[0x20][7] == 2, f"cdda_once: _CDSTAT while MSCPLAY1 plays: playing, song 2 ({s[0x20][:8].hex()})")
     check(s[0x40][0] == 0x05 and s[0x40][16:18] == bytes([1, 3]) and list(s[0x40][20:23]) == bcd3(c["abs_leadout"]),

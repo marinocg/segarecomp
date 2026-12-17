@@ -175,6 +175,7 @@ disc_identity = "<the identity `segarecomp sega-cd inspect --cue <disc.cue>` rep
 [bios]                      # declared, never packaged
 requirement = "digest"      # or: requirement = "class", class = "<a BIOS profile the runtime knows>"
 sha256s = ["<sha256 of your BIOS image>"]
+native_firmware = "supported"   # optional: the mod was also tested with the Segarecomp firmware (no BIOS image)
 
 [[source]]
 kind = "disc-extent-edit"
@@ -188,10 +189,10 @@ original_sha256 = "<sha256 of the original bytes of that range>"
 Edits never change a file size, a track or the layout. Layout metadata cannot be edited (`E_DISC_METADATA`: the boot header identifier and IP/SP descriptors, ISO9660 volume descriptors, path tables and directories; a disc with a supplementary/Joliet volume cannot be edited yet); raw sector headers cannot be edited, and EDC/ECC bytes are not recomputed. Every digest is checked before anything is written.
 
 ```text
-segarecomp mod apply <dir|package> --cue <original.cue> --out <new-dir> [--bios <image>]        # data edits only
+segarecomp mod apply <dir|package> --cue <original.cue> --out <new-dir> [--bios <image> | --firmware native]        # data edits only
 segarecomp mod verify-disc <dir|package> --cue <original.cue> --patched <patched.cue>
-segarecomp mod disc-build <dir|package> --cue <original.cue> --bios <image> --out <new-dir> --runtime-dir <source-root> --cc <compiler> --budget <instructions>
-segarecomp mod disc-diff-run <build-dir> --cue <original.cue> --bios <image> --budget <instructions> --timeout <seconds>
+segarecomp mod disc-build <dir|package> --cue <original.cue> (--bios <image> | --firmware native) --out <new-dir> --runtime-dir <source-root> --cc <compiler> --budget <instructions>
+segarecomp mod disc-diff-run <build-dir> --cue <original.cue> (--bios <image> | --firmware native) --budget <instructions> --timeout <seconds>
 ```
 
 `disc-diff-run` first checks that the CUE, the disc overlay and the BIOS are the ones the build recorded, and compares only runs that finished (`idle`) or used up their budget (`budget_exhausted`); a typed stop or a refused or failed run is an error (`E_DISC_RUN`), not a difference.

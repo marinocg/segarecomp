@@ -104,7 +104,8 @@ including a mixed package (native + Luau + data). Details: [luau-trust-policy.md
   Exact-digest verification is retained: the build requires the supplied image's SHA-256 to equal exactly one declared revision; a title, region or header is never consulted.
 * `{"kind":"disc-image","disc_identity":<hex64>}` for `sega-cd`. The disc identity is the SHA-256 normalized text of `segarecomp.disc.v1` (`sega-cd-machine-contract.md` section 9a); the build requires the supplied disc to have exactly that identity (`E_DISC_IDENTITY`; [sega-cd-mod-sources.md](sega-cd-mod-sources.md)). A disc source has no revisions; its symbols carry `cpu` and `module` instead of `revision` (ADR 0328).
 * `bios` (disc platforms only): `{"requirement":"digest"|"class","sha256s":[...]}` or `{"requirement":"class","class":<token>}`. The BIOS is **declared by digest or class, never packaged**; a package that carries a BIOS
-  payload is rejected (`E_PAYLOAD_KIND_UNKNOWN`: no BIOS kind exists).
+  payload is rejected (`E_PAYLOAD_KIND_UNKNOWN`: no BIOS kind exists). Either form may add `"native_firmware":"supported"` (last key, no other value): the mod also runs on the native Sega CD firmware
+  ([ADR 0373](../decisions/0373-sega-cd-mods-on-the-native-firmware.md)). A package without it has the same bytes and identity as before; a reader older than the key refuses a package that has it (`E_FIELD_UNKNOWN`).
 
 A platform/source mismatch (`genesis` with `disc-image`, `sega-cd` with `cartridge-image`) is `E_SOURCE_PLATFORM`.
 

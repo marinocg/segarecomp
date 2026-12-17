@@ -42,6 +42,7 @@ constexpr unsigned kSliceDispatches = 16;   // the capture applies a keyed pad e
 constexpr std::uint64_t kBudgetMax = 2000000000ULL;
 constexpr unsigned kTimeoutMax = 3600;
 constexpr unsigned kFramesMax = 64;
+constexpr unsigned kScdFramesMax = 256;   // SCD_MOD_OBSERVE_FRAMES: a Sega CD program records RAM samples, not pictures, and its start includes real drive time
 constexpr std::size_t kChangedBytesMax = 32;
 
 std::string esc(const std::string &s) {
@@ -479,10 +480,10 @@ std::optional<Refusal> common_args(const RunOptions &o) {
   return std::nullopt;
 }
 
-std::optional<Refusal> bounds(std::uint64_t frames, std::uint64_t budget, std::uint64_t timeout, bool has_frames, bool has_budget, bool has_timeout) {
+std::optional<Refusal> bounds(std::uint64_t frames, std::uint64_t budget, std::uint64_t timeout, bool has_frames, bool has_budget, bool has_timeout, unsigned frames_max = kFramesMax) {
   if (!has_budget || budget == 0 || budget > kBudgetMax) return Refusal{"E_BUDGET", "an explicit --budget <instructions> from 1 to " + std::to_string(kBudgetMax) + " is required"};
   if (!has_timeout || timeout == 0 || timeout > kTimeoutMax) return Refusal{"E_TIMEOUT", "an explicit --timeout <seconds> from 1 to " + std::to_string(kTimeoutMax) + " is required"};
-  if (!has_frames || frames == 0 || frames > kFramesMax) return Refusal{"E_FRAMES", "--frames must be from 1 to " + std::to_string(kFramesMax)};
+  if (!has_frames || frames == 0 || frames > frames_max) return Refusal{"E_FRAMES", "--frames must be from 1 to " + std::to_string(frames_max)};
   return std::nullopt;
 }
 
@@ -751,7 +752,7 @@ struct Scenario {
 };
 
 // A closed TOML subset for tests.toml: `[[scenario]]` tables with string, integer and string-array values (the same shape as mod.toml; no inline tables, no multi-line strings).
-std::optional<Refusal> parse_scenarios(const std::string &text, std::vector<Scenario> &out) {
+std::optional<Refusal> parse_scenarios(const std::string &text, std::vector<Scenario> &out, unsigned frames_max = kFramesMax) {
   std::istringstream in(text);
   std::string line;
   std::size_t number = 0;
@@ -818,7 +819,7 @@ std::optional<Refusal> parse_scenarios(const std::string &text, std::vector<Scen
   for (const Scenario &s : out) {
     if (s.name.empty() || s.name.size() > 64 || s.name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos) return Refusal{"E_TEST_SYNTAX", "a scenario name is a token of 1 to 64 characters"};
     if (!names.insert(s.name).second) return Refusal{"E_TEST_SYNTAX", "the scenario \"" + s.name + "\" is declared twice"};
-    if (const auto r = bounds(s.frames, s.budget, s.timeout, s.has_frames, s.has_budget, s.has_timeout)) return Refusal{r->code, "scenario \"" + s.name + "\": " + r->message};
+    if (const auto r = bounds(s.frames, s.budget, s.timeout, s.has_frames, s.has_budget, s.has_timeout, frames_max)) return Refusal{r->code, "scenario \"" + s.name + "\": " + r->message};
     if (!pad_script_ok(s.input)) return Refusal{"E_INPUT_SCRIPT", "scenario \"" + s.name + "\": invalid input script"};
     for (const std::string &h : s.expect_frames) if (!is_hex(h, 64)) return Refusal{"E_TEST_SYNTAX", "scenario \"" + s.name + "\": expect_frames holds 64-digit lower-case hex digests"};
     if (s.expect_frames.size() > s.frames || s.expect_ram_frames.size() > s.frames) return Refusal{"E_TEST_SYNTAX", "scenario \"" + s.name + "\": more per-frame expectations than frames"};
@@ -842,7 +843,8 @@ struct ScdRun {
 };
 
 std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &disc_dir, const fs::path &overlay, const fs::path &bios, const Scenario &s, const std::vector<std::string> &state_args, const fs::path &log, ScdRun &out) {
-  std::vector<std::string> argv{program.string(), "--disc-dir", disc_dir.string(), "--disc-overlay", overlay.string(), "--bios", bios.string(), "--instruction-budget", std::to_string(s.budget), "--mod-frames", std::to_string(s.frames)};
+  std::vector<std::string> argv{program.string(), "--disc-dir", disc_dir.string(), "--disc-overlay", overlay.string(), "--instruction-budget", std::to_string(s.budget), "--mod-frames", std::to_string(s.frames)};
+  if (!bios.empty()) argv.insert(argv.end(), {"--bios", bios.string()});   // empty: the native firmware is built in (ADR 0373)
   if (!s.input.empty()) argv.insert(argv.end(), {"--mod-pad", s.input});
   if (!s.ram.empty()) {
     std::string regions;
@@ -879,7 +881,7 @@ std::optional<Refusal> run_scd_program(const fs::path &program, const fs::path &
 }
 
 int run_scd_test(const RunOptions &o) {
-  if (o.cue.empty() || o.bios.empty() || o.cc.empty() || o.sdk.empty() || !o.rom.empty()) return refuse({"E_ARGUMENT", "a Sega CD project is tested with --cue, --bios, --cc and --sdk-dir (no --rom)"});
+  if (o.cue.empty() || (o.bios.empty() && !o.native_firmware) || o.cc.empty() || o.sdk.empty() || !o.rom.empty()) return refuse({"E_ARGUMENT", "a Sega CD project is tested with --cue, --bios (or --firmware native), --cc and --sdk-dir (no --rom)"});
   std::error_code ec;
   if (!fs::is_directory(o.target, ec)) return refuse({"E_ARGUMENT", "mod test needs a project directory (its tests.toml declares the scenarios)"});
   const mod::Checked checked = mod::check_project(o.target);
@@ -888,7 +890,7 @@ int run_scd_test(const RunOptions &o) {
   std::vector<std::uint8_t> raw;
   if (!read_file(fs::path(o.target) / "tests.toml", raw, 262144)) return refuse({"E_TEST_SYNTAX", "the project has no readable tests.toml"});
   std::vector<Scenario> scenarios;
-  if (const auto r = parse_scenarios(std::string(raw.begin(), raw.end()), scenarios)) return refuse(*r);
+  if (const auto r = parse_scenarios(std::string(raw.begin(), raw.end()), scenarios, kScdFramesMax)) return refuse(*r);
   if (!o.scenario.empty() && std::none_of(scenarios.begin(), scenarios.end(), [&](const Scenario &s) { return s.name == o.scenario; })) return refuse({"E_TEST_SCENARIO", "no scenario is named \"" + o.scenario + "\""});
   std::uint64_t build_budget = 0;
   for (const Scenario &s : scenarios) {
@@ -898,7 +900,6 @@ int run_scd_test(const RunOptions &o) {
     if (regions)
       for (const Region &r : *regions) bytes += r.length;
     if (!regions || bytes > 256) return refuse({"E_REGION", "scenario \"" + s.name + "\": ram regions lie inside main work RAM, at most 8 regions and 256 bytes in total"});   // the program's observation limits (scd_mod_host.h)
-    if (!s.expect_ram_frames.empty() && s.frames > 256) return refuse({"E_TEST_SYNTAX", "scenario \"" + s.name + "\": a Sega CD program records the first 256 frames; expect_ram_frames needs frames <= 256"});
     std::istringstream pad(s.input);
     std::uint64_t previous = 0;
     for (std::string entry; std::getline(pad, entry, ',');) {
@@ -917,7 +918,7 @@ int run_scd_test(const RunOptions &o) {
   if (!sdk.has_filename()) sdk = sdk.parent_path();   // a trailing separator names the same folder
   const fs::path runtime = sdk.parent_path();
   if (!fs::is_directory(runtime / "platforms" / "sega-cd" / "runtime", ec)) return refuse({"E_ARGUMENT", "--sdk-dir is the platforms directory of the runtime"});
-  const std::vector<std::string> argv{self_exe().string(), "mod", "disc-build", o.target, "--cue", o.cue.string(), "--bios", o.bios.string(), "--out", build.string(),
+  const std::vector<std::string> argv{self_exe().string(), "mod", "disc-build", o.target, "--cue", o.cue.string(), o.native_firmware ? "--firmware" : "--bios", o.native_firmware ? std::string("native") : o.bios.string(), "--out", build.string(),
                                       "--runtime-dir", runtime.string(), "--cc", o.cc, "--budget", std::to_string(build_budget), "--optimize", "0"};
   const int rc = run_process(argv, build_log, {}, kBuildTimeoutSeconds);
   if (rc == kProcessTimedOut) return refuse({"E_BUILD_TIMEOUT", "the disc build exceeded " + std::to_string(kBuildTimeoutSeconds) + " seconds"});
@@ -980,7 +981,7 @@ int run_scd_test(const RunOptions &o) {
 }  // namespace
 
 int run_test(const RunOptions &o) {
-  if (!o.cue.empty() || !o.bios.empty()) return run_scd_test(o);
+  if (!o.cue.empty() || !o.bios.empty() || o.native_firmware) return run_scd_test(o);
   if (const auto r = common_args(o)) return refuse(*r);
   Target t;
   if (const auto r = load_target(o.target, t)) return refuse(*r);

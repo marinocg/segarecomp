@@ -156,8 +156,16 @@ std::string plan_json(const Opened &o) {
 struct Options {
   fs::path target, cue, bios, out, patched, runtime_dir;
   std::string cc, budget, timeout;
+  bool native_firmware = false;       // SEG-154 (ADR 0373): `--firmware native` in the place of --bios; never both, never a fallback
+  std::string firmware_profile;       // disc-build only: `--firmware-profile`
+  [[nodiscard]] bool one_firmware() const { return bios.empty() == native_firmware && (native_firmware || firmware_profile.empty()); }
   std::vector<std::pair<std::string, std::string>> build;   // forwarded to `sega-cd build`
 };
+
+// The firmware the mod will run on against what the package requires. `identity`: the BIOS digest, or the native firmware's identity.
+std::optional<mod::Rejection> check_firmware(const mod::Manifest &m, const Options &o, const DiscImage &disc, std::string &identity) {
+  return o.native_firmware ? scd::check_mod_native_firmware(m, disc, o.firmware_profile, &identity) : check_bios(m, o.bios, disc, identity);
+}
 
 // The `sega-cd build` options a disc build forwards: host tools and the machine's inputs. Deliberately absent: `--emit-arg` (hand-admitted extents are never evidence), every option that turns a
 // proof source off (`--static-boot`, `--static-discovery`, which would weaken the refusals), and the test-only controls (`--boot-fixture-profiles`, `--pass-set`, `--viewer-host-source`).
@@ -177,6 +185,8 @@ bool parse(int argc, char **argv, Options &o, const std::string &sub) {
     const std::string v = argv[++i];
     if (a == "--cue" && o.cue.empty()) o.cue = v;
     else if (a == "--bios" && o.bios.empty()) o.bios = v;
+    else if (a == "--firmware" && v == "native" && !o.native_firmware && sub != "verify-disc") o.native_firmware = true;
+    else if (a == "--firmware-profile" && sub == "disc-build" && o.firmware_profile.empty() && !v.empty()) o.firmware_profile = v;
     else if (a == "--out" && (sub == "apply" || sub == "disc-build") && o.out.empty()) o.out = v;
     else if (a == "--patched" && sub == "verify-disc" && o.patched.empty()) o.patched = v;
     else if (a == "--runtime-dir" && sub == "disc-build" && o.runtime_dir.empty()) o.runtime_dir = v;
@@ -190,16 +200,16 @@ bool parse(int argc, char **argv, Options &o, const std::string &sub) {
 }
 
 int apply(const Options &o) {
-  if (o.cue.empty() || o.out.empty()) return usage();
+  if (o.cue.empty() || o.out.empty() || (o.native_firmware && !o.bios.empty())) return usage();
   Opened opened;
   if (const auto r = open_and_plan(o.target, o.cue, opened)) return refuse(*r);
   if (has_runtime_payload(opened.package.manifest))
     return refuse({"E_DISC_RUNTIME_PAYLOAD", "the package carries runtime code, which only a built program runs; `mod apply` would silently drop it - use `mod disc-build`"});
   if (opened.plan.has_code())
     return refuse({"E_DISC_CODE_EVIDENCE", "the package patches code; code is patched only by `mod disc-build`, which first proves where the bytes of the original disc run"});
-  if (!o.bios.empty()) {
+  if (!o.bios.empty() || o.native_firmware) {
     std::string sha;
-    if (const auto r = check_bios(opened.package.manifest, o.bios, opened.original, sha)) return refuse(*r);
+    if (const auto r = check_firmware(opened.package.manifest, o, opened.original, sha)) return refuse(*r);
   }
   const mod::DiscMaterialized made = mod::materialize_disc(opened.plan, opened.original, o.cue, o.out);
   if (!made.ok) return refuse(made.rejection);
@@ -260,9 +270,10 @@ std::optional<mod::DiscEvidence> build_evidence(const fs::path &build_dir, std::
 
 int run_build(const Options &o, const fs::path &cue, const fs::path &output, const fs::path &cache, const std::string &variant, const fs::path &log,
               const std::vector<std::string> &runtime_mod = {}) {
-  std::vector<std::string> argv{self_executable().string(), "sega-cd", "build", "--cue", cue.string(), "--bios", o.bios.string(), "--output", output.string(),
+  std::vector<std::string> argv{self_executable().string(), "sega-cd", "build", "--cue", cue.string(), o.native_firmware ? "--firmware" : "--bios", o.native_firmware ? std::string("native") : o.bios.string(), "--output", output.string(),
                                 "--runtime-dir", o.runtime_dir.string(), "--cc", o.cc, "--budget", o.budget};
   if (std::none_of(o.build.begin(), o.build.end(), [](const auto &e) { return e.first == "--cache-dir"; })) argv.insert(argv.end(), {"--cache-dir", cache.string()});
+  if (!o.firmware_profile.empty()) argv.insert(argv.end(), {"--firmware-profile", o.firmware_profile});
   for (const auto &e : o.build) argv.insert(argv.end(), {e.first, e.second});
   if (!variant.empty()) argv.insert(argv.end(), {"--variant-identity", variant});
   argv.insert(argv.end(), runtime_mod.begin(), runtime_mod.end());
@@ -273,11 +284,11 @@ constexpr const char *kFileEvidence = "unsupported_code_class:not_disc_proven";
 constexpr const char *kOverlayName = "disc-overlay.bin";
 
 int disc_build(Options o) {
-  if (o.cue.empty() || o.bios.empty() || o.out.empty() || o.runtime_dir.empty() || o.cc.empty() || o.budget.empty()) return usage();
+  if (o.cue.empty() || !o.one_firmware() || o.out.empty() || o.runtime_dir.empty() || o.cc.empty() || o.budget.empty()) return usage();
   Opened opened;
   if (const auto r = open_and_plan(o.target, o.cue, opened)) return refuse(*r);
-  std::string bios_sha;
-  if (const auto r = check_bios(opened.package.manifest, o.bios, opened.original, bios_sha)) return refuse(*r);
+  std::string firmware_identity;
+  if (const auto r = check_firmware(opened.package.manifest, o, opened.original, firmware_identity)) return refuse(*r);
   std::error_code ec;
   // Judged and USED in one resolved form: `new/..` collapses when the check resolves a path that does not exist yet, but creating the unresolved spelling would still create `new`.
   const auto resolved = [](const fs::path &path) {
@@ -343,7 +354,7 @@ int disc_build(Options o) {
     fs::remove_all(modded, removed);
     return refuse(r);
   };
-  const std::string key = mod::disc_variant_key(opened.package, opened.original.identity(), made.effective_identity, bios_sha);
+  const std::string key = mod::disc_variant_key(opened.package, opened.original.identity(), made.effective_identity, firmware_identity);
   std::vector<std::string> runtime_mod;   // ADR 0329: only the Patched program links the runtime mod; the Vanilla build, whose evidence authorizes the patch, never sees it
   if (has_runtime_payload(opened.package.manifest)) {
     std::ofstream archive(out / "mod.segapatch", std::ios::binary | std::ios::trunc);
@@ -368,7 +379,7 @@ int disc_build(Options o) {
 
   std::ostringstream record;
   record << "{\"ok\":true," << plan_json(opened) << ",\"effective_disc_identity\":\"" << made.effective_identity << "\",\"code_patched\":" << (opened.plan.has_code() ? "true" : "false")
-         << ",\"file_first_patched\":" << binds.size() << ",\"runtime_mod\":" << (has_runtime_payload(opened.package.manifest) ? "true" : "false") << ",\"bios_sha256\":\"" << bios_sha << "\",\"package_identity\":\"" << opened.package.identity << "\",\"variant_key\":\"" << key << "\",\"vanilla_program\":\"vanilla/" << esc(vanilla_program)
+         << ",\"file_first_patched\":" << binds.size() << ",\"runtime_mod\":" << (has_runtime_payload(opened.package.manifest) ? "true" : "false") << (o.native_firmware ? ",\"firmware\":\"native\",\"firmware_identity\":\"" : ",\"bios_sha256\":\"") << firmware_identity << "\",\"package_identity\":\"" << opened.package.identity << "\",\"variant_key\":\"" << key << "\",\"vanilla_program\":\"vanilla/" << esc(vanilla_program)
          << "\",\"modded_program\":\"modded/" << esc(modded_program) << "\",\"file_first\":\"" << file_first_mode << "\",\"disc_overlay\":\"" << kOverlayName << "\",\"overlay_sha256\":\"" << overlay_sha << "\"}\n";
   std::ofstream file(out / "disc-mod.json", std::ios::binary | std::ios::trunc);
   file << record.str();
@@ -440,7 +451,7 @@ std::string stop_class_of(const std::string &report) {
 
 // Runs the Vanilla and the Patched program of a disc build with the same explicit instruction budget and timeout, each on its own disc, and reports which report fields differ.
 int disc_diff(const Options &o) {
-  if (o.cue.empty() || o.bios.empty() || o.budget.empty() || o.timeout.empty()) return usage();
+  if (o.cue.empty() || !o.one_firmware() || o.budget.empty() || o.timeout.empty()) return usage();
   std::error_code ec;
   const fs::path dir = fs::absolute(o.target, ec);
   std::string record;
@@ -456,7 +467,9 @@ int disc_diff(const Options &o) {
     return refuse({"E_DISC_BUILD", "the build record does not name this command's disc overlay (a folder of an earlier release must be built again)"});
   // Nothing runs until the supplied inputs ARE the ones this build was made from: the disc reader's own identity of the CUE (never a folder name), the overlay's digest and the BIOS digest.
   const auto digest = [](const std::string &v) { return v.size() == 64 && v.find_first_not_of("0123456789abcdef") == std::string::npos; };
-  const std::string original_identity = fields["original_disc_identity"], effective_identity = fields["effective_disc_identity"], bios_digest = fields["bios_sha256"], overlay_digest = fields["overlay_sha256"];
+  const std::string original_identity = fields["original_disc_identity"], effective_identity = fields["effective_disc_identity"], bios_digest = fields[o.native_firmware ? "firmware_identity" : "bios_sha256"], overlay_digest = fields["overlay_sha256"];
+  if ((fields["firmware"] == "native") != o.native_firmware)   // each program has its firmware built in, or needs the BIOS it was built with: the two are never exchanged
+    return refuse({"E_DISC_BIOS", o.native_firmware ? "the build was made with a BIOS image, not with the native firmware" : "the build was made with the native firmware, not with a BIOS image"});
   if (!digest(original_identity) || !digest(effective_identity) || !digest(bios_digest) || !digest(overlay_digest)) return refuse({"E_DISC_BUILD", "the build record does not name the identities of its inputs"});
   const fs::path original_cue = fs::absolute(o.cue, ec), overlay = dir / kOverlayName;
   const mod::DiscOpened opened = mod::open_disc(original_cue);
@@ -464,12 +477,13 @@ int disc_diff(const Options &o) {
   if (opened.disc->identity() != original_identity) return refuse({"E_DISC_IDENTITY", "the supplied original disc does not have the identity the build recorded"});
   if (file_digest(overlay) != overlay_digest) return refuse({"E_DISC_IDENTITY", "the build's disc overlay is missing or is not the one the build recorded"});
   std::string bios_bytes;
-  if (!read_text(o.bios, scd::kBiosWindowBytes, bios_bytes) || digest_of(bios_bytes) != bios_digest) return refuse({"E_DISC_BIOS", "the BIOS image is not the one the build was made with"});
+  if (!o.native_firmware && (!read_text(o.bios, scd::kBiosWindowBytes, bios_bytes) || digest_of(bios_bytes) != bios_digest)) return refuse({"E_DISC_BIOS", "the BIOS image is not the one the build was made with"});
   const auto run = [&](const char *which, bool patched, std::string &report) -> std::optional<mod::Rejection> {
     const fs::path program = dir / fields[std::string(which) + "_program"], out = dir / (std::string(which) + "-report.json"), log = dir / (std::string(which) + "-run.log");
     std::error_code removed;
     fs::remove(out, removed);
-    std::vector<std::string> argv{program.string(), "--disc-dir", original_cue.parent_path().string(), "--bios", o.bios.string(), "--instruction-budget", o.budget, "--report", out.string()};
+    std::vector<std::string> argv{program.string(), "--disc-dir", original_cue.parent_path().string(), "--instruction-budget", o.budget, "--report", out.string()};
+    if (!o.native_firmware) argv.insert(argv.end(), {"--bios", o.bios.string()});
     if (patched) argv.insert(argv.end(), {"--disc-overlay", overlay.string()});
     const int code = run_process(argv, log, {}, static_cast<unsigned>(std::stoul(o.timeout)));
     const std::string name = std::string(which == std::string_view("vanilla") ? "the Vanilla program" : "the Patched program");

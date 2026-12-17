@@ -653,6 +653,7 @@ typedef struct ScdNativeCd {
   uint32_t led_mode, led_manual, led_ticks, led_lit;                                      /* LEDSET's mode, or the one the drive state asks for; level-2 ticks into the blink; the LEDs on */
   uint32_t toc_phase, toc_valid, toc_track, first_track, last_track, toc_end, leadout;   /* TOC acquisition */
   uint32_t toc_read_last;                                                                 /* the last track whose start this acquisition read */
+  uint32_t toc_written;                                                                   /* CDBTOCWRITE changed the table and no complete read of the disc's has replaced it: the starts need not ascend */
   uint32_t track_start[SCD_NATIVE_CD_MAX_TRACKS + 1U];
   uint8_t track_data[SCD_NATIVE_CD_MAX_TRACKS + 1U];
   uint32_t rom_active, rom_any, rom_held, reading, rom_next, rom_end;                     /* data read (rom_held: 1 ROMPAUSEON, 2 ring hold) */
@@ -660,7 +661,9 @@ typedef struct ScdNativeCd {
   uint32_t cur_header;                                                                    /* header of the block CDCREAD took for transfer */
   uint32_t ring_gen;                                                                      /* bumped by every change of the prepared block / data stream */
   uint32_t hold_paused;                                                                   /* the drive's last command was the kernel's ring-hold pause */
-  uint32_t volume, master_volume, cdc_mode, autoplay, autoplay_track;
+  uint32_t volume, master_volume, cdc_mode, autoplay, resume_lba, resume_rest, resume_plain;
+  /* resume_lba: the sector the last play, seek or read asked for (0 after DRVINIT); resume_rest: that request was a one-track one. Until the first pause, resume or scan request (resume_plain) MSCPAUSEOFF plays
+   * from there instead of resuming the drive (observed, ADR 0370) */
   uint32_t sent_code;                                                                     /* TX3 of the last command (a report request's code) */
   uint32_t msc_active, msc_mode, msc_track, msc_armed, drive_track;             /* CD-DA: music position, one-track mode, drive's track */
   uint32_t fade_target, fade_rate;                                                        /* FDRCHG: the volume ramp the drive process steps */

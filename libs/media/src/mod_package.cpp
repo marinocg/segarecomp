@@ -335,13 +335,17 @@ Manifest parse_manifest(const Value &root) {
     const Value &bios = object(need(root, "bios"), "bios");
     m.bios_requirement = str(bios, "requirement");
     if (m.bios_requirement == "digest") {
-      only(bios, {"requirement", "sha256s"}, "a digest bios requirement");
+      only(bios, {"requirement", "sha256s", "native_firmware"}, "a digest bios requirement");
       m.bios_sha256s = string_list(need(bios, "sha256s"), "sha256s");
     } else if (m.bios_requirement == "class") {
-      only(bios, {"requirement", "class"}, "a class bios requirement");
+      only(bios, {"requirement", "class", "native_firmware"}, "a class bios requirement");
       m.bios_class = str(bios, "class");
     } else {
       fail("E_FIELD_VALUE", "the bios requirement must be digest or class");
+    }
+    if (bios.find("native_firmware") != nullptr) {   // SEG-154 (ADR 0373): "supported" or absent: one meaning has one spelling (and one package identity)
+      if (str(bios, "native_firmware") != "supported") fail("E_FIELD_VALUE", "native_firmware is \"supported\" or absent");
+      m.native_firmware = true;
     }
     if (auto r = check_bios_requirement(m)) fail(r->code, r->message);
   } else {
@@ -808,6 +812,7 @@ std::string serialize_manifest(const Manifest &m) {
     o += ','; key(o, "bios"); o += '{'; kv(o, "requirement", m.bios_requirement, true);
     if (m.bios_requirement == "class") kv(o, "class", m.bios_class);
     else { o += ','; key(o, "sha256s"); string_array(o, m.bios_sha256s); }
+    if (m.native_firmware) kv(o, "native_firmware", "supported");
     o += '}';
   }
   if (!m.capabilities.empty()) { o += ','; key(o, "capabilities"); string_array(o, m.capabilities); }

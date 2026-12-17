@@ -257,9 +257,8 @@ class Builder {
     log_ << "firmware: " << (native_ ? "native " SCD_NATIVE_IMPLEMENTATION_VERSION " " + std::string(native_profile_->id) + " identity " : std::string("original sha256 ")) << bios_sha_ << std::endl;
     if (const auto f = key_base()) return fail(*f);
 
-    if (native_ && !o_.mod_package.empty()) return fail({"setup", "a mod package is not supported with --firmware native yet"});
     if (!o_.mod_package.empty()) {   // verified and compiled to bytecode first: a refused package never costs a build
-      mod_ = segarecomp_cli::prepare_scd_mod({o_.mod_package, o_.output, o_.runtime_dir, o_.cue, o_.bios, o_.mod_identity, o_.cc, o_.cxx, o_.optimize, o_.cc_args, o_.cxx_args});
+      mod_ = segarecomp_cli::prepare_scd_mod({o_.mod_package, o_.output, o_.runtime_dir, o_.cue, o_.bios, native_, o_.firmware_profile, o_.mod_identity, o_.cc, o_.cxx, o_.optimize, o_.cc_args, o_.cxx_args});
       if (!mod_.ok) return fail({"mod", mod_.cls + ": " + mod_.message});
     }
     if (native_ && o_.main_z80) {   // ADR 0367: the idle program the native reset starts is a constant of the firmware ABI, not something a pass has to discover

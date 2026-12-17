@@ -11,6 +11,7 @@
 #include "segarecomp/rom.hpp"
 #include "segarecomp/patch.hpp"
 #include "segarecomp/mod.hpp"
+#include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -177,6 +178,12 @@ const Startup &startup_state() {
 }
 const Bootstrap &startup_bootstrap() { return startup_state().bootstrap; }
 } // namespace
+
+bool other_launcher_running() {
+  if (SDL_getenv("SEGARECOMP_CACHE_DIR") != nullptr) return false;
+  (void)startup_state();   // registers this process, so that two of them see each other
+  return foreign_instance_running(data_bootstrap_file());
+}
 
 RecoveryResult startup_recovery() {
   if (SDL_getenv("SEGARECOMP_CACHE_DIR") != nullptr) return {};
@@ -1056,7 +1063,7 @@ std::string scd_policy_sentence(const ScdPolicyReport &r) {
     return "Experimental Optimized was used by an earlier release (all images were optimized, including the BIOS); rebuild to use the current game-module scope. ";
   if (r.effective == "selective")
     return "Experimental Optimized: only the game's own loaded modules are optimized (" + std::to_string(r.m3_images) + " module image(s): " + std::to_string(r.m3_admitted_entries) +
-           " of the " + std::to_string(r.m3_broad_entries) + " instruction entries Compatibility would compile); the BIOS and the game's boot code stay fully compiled. "
+           " of the " + std::to_string(r.m3_broad_entries) + " instruction entries Compatibility would compile); the console firmware and the game's boot code stay fully compiled. "
            "It may still omit module code the game needs and then stops at an uncompiled entry; rebuild with Compatibility if it does. ";
   return "Experimental Optimized was requested but this build is Compatibility (the product fell back: " + (r.reason.empty() ? std::string("unspecified") : r.reason) + "). ";
 }
@@ -1207,17 +1214,27 @@ void ScdBuildJob::run() {
     }
     const segarecomp::mod::Package package = segarecomp::mod::read_package_file(request_.package);
     if (!package.ok || package.identity != request_.package_identity) { set_message(scd::message(package.ok || fs::exists(request_.package, ec) ? scd::Refusal::mod_package_changed : scd::Refusal::mod_package_missing)); finish(false); return; }
-    const scd::Digest bios = scd::hash_file(request_.bios, scd::max_bios_bytes);
-    if (!bios.ok) { set_message(scd::message(scd::Refusal::bios_unreadable)); finish(false); return; }
-    variant_key = segarecomp::mod::disc_variant_key(package, package.manifest.disc_identity, package.manifest.disc_identity, bios.sha256);   // only used for a package that leaves the disc unchanged
+    std::string firmware;   // the identity of what the mod runs on: the BIOS image's digest, or the native firmware's identity (ADR 0373)
+    if (request_.native_firmware) {
+      if (!segarecomp::machine::sega_cd::mod_declares_native_firmware(package.manifest)) { set_message(scd::message(scd::Refusal::native_mod_unsupported)); finish(false); return; }   // the product refuses it too; said before anything starts
+      const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(request_.cue);
+      if (!disc.disc) { set_message(scd::message(scd::Refusal::cue_changed)); finish(false); return; }
+      if (const auto r = segarecomp::machine::sega_cd::check_mod_native_firmware(package.manifest, *disc.disc, {}, &firmware)) { set_message(r->message); finish(false); return; }
+    } else {
+      const scd::Digest bios = scd::hash_file(request_.bios, scd::max_bios_bytes);
+      if (!bios.ok) { set_message(scd::message(scd::Refusal::bios_unreadable)); finish(false); return; }
+      firmware = bios.sha256;
+    }
+    variant_key = segarecomp::mod::disc_variant_key(package, package.manifest.disc_identity, package.manifest.disc_identity, firmware);   // only used for a package that leaves the disc unchanged
   }
 
   const fs::path backup_ram = request_.out_dir.parent_path() / "build-backup-ram.bin";
   if (!scd::write_pristine_backup_ram(backup_ram)) { set_message("Cannot prepare the backup RAM image for the build."); finish(false); return; }
   const fs::path objects = cache_root() / "sega-cd-objects";
   std::vector<std::string> args{utf8(layout_.cli)};
-  if (request_.edits_disc) args.insert(args.end(), {"mod", "disc-build", utf8(request_.package), "--cue", utf8(request_.cue), "--bios", utf8(request_.bios), "--out", utf8(partial)});
-  else args.insert(args.end(), {"sega-cd", "build", "--cue", utf8(request_.cue), "--bios", utf8(request_.bios), "--output", utf8(partial)});
+  const std::string firmware_option = request_.native_firmware ? "--firmware" : "--bios", firmware_value = request_.native_firmware ? std::string("native") : utf8(request_.bios);
+  if (request_.edits_disc) args.insert(args.end(), {"mod", "disc-build", utf8(request_.package), "--cue", utf8(request_.cue), firmware_option, firmware_value, "--out", utf8(partial)});
+  else args.insert(args.end(), {"sega-cd", "build", "--cue", utf8(request_.cue), firmware_option, firmware_value, "--output", utf8(partial)});
   if (!request_.edits_disc && !request_.package.empty()) args.insert(args.end(), {"--mod-package", utf8(request_.package), "--mod-identity", request_.package_identity, "--variant-identity", variant_key});
   args.insert(args.end(), {     "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(),
                                 "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1", "--cache-dir", utf8(objects), "--backup-ram", utf8(backup_ram),
@@ -1228,7 +1245,7 @@ void ScdBuildJob::run() {
   args.insert(args.end(), {"--link-arg", "-Wl,-rpath," + utf8(layout_.sdl_lib)});
 #endif
   for (const auto &option : scd_build_policy_arguments(request_.mode, request_.default_mode)) args.push_back(option);
-  if (request_.edits_disc && request_.mode == ScdBuildMode::compatibility) args.insert(args.end(), {"--file-first", "off"});   // `mod disc-build` is File-first unless told otherwise
+  if ((request_.edits_disc || request_.native_firmware) && request_.mode == ScdBuildMode::compatibility) args.insert(args.end(), {"--file-first", "off"});   // `mod disc-build` and a native-firmware build (ADR 0367) are File-first unless told otherwise
   if (const char *extra = SDL_getenv("SEGARECOMP_SCD_BUILD_ARGS")) {  // TEST SEAM (documented in ADR 0205; local environment only, never set by Segarecomp): whitespace-separated extra product-CLI options (budget, host source, ...)
     std::istringstream words(extra);
     for (std::string word; words >> word;) args.push_back(word);

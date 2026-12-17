@@ -28,6 +28,7 @@ segarecomp mod pack  my-mod --out my-mod.segapatch
 segarecomp mod install my-mod.segapatch --cue disc.cue --library lib
 segarecomp mod test my-mod --cue disc.cue --bios bios.bin --cc cc --sdk-dir platforms
 segarecomp mod disc-build my-mod --cue disc.cue --bios bios.bin --out build --runtime-dir <repo> --cc cc --budget <instructions>
+# without a BIOS: --firmware native in the place of --bios bios.bin, for a mod that declares native_firmware = "supported"
 ```
 
 A build never overwrites its own inputs: if your disc, BIOS or package is one of the files the build writes in its output folder, or lies in a folder it replaces, it stops with `E_OUTPUT_IS_INPUT` and changes nothing.
@@ -41,6 +42,7 @@ Save states are bound to the exact patched disc, BIOS and mod. After a Luau mod 
 A Sega CD game's **Mods** tab is the one Genesis games have ([patches and variants](launcher-library.md#patches-and-variants-seg-122-adr-0266)).
 
 * **Install mod...** takes a local `.segapatch`; the official catalog offers mods made for the exact disc. The first check reads the whole disc (seconds), in the background. The catalog offers nothing until the disc has been measured once.
+* A game added with the experimental [Segarecomp firmware](sega-cd-play.md#playing-without-a-bios-experimental) takes only mods that say they support it ([how to declare it](mod-projects.md#sega-cd-disc-mods)). Any other mod is refused before it is installed or built: add the same disc with your own BIOS image for it.
 * A mod is installed only when its declared disc identity is your disc's, your BIOS meets its BIOS requirement, and every disc edit matches the disc's bytes. A refusal says which one failed. For another BIOS, add the same disc with that BIOS: it is a separate game.
 * Native code needs your approval for that exact package; another package, a new version included, needs its own.
 * Select one mod or the original game, then **Prepare selected mod**. A mod without disc edits is built from your original disc. A mod with disc edits is built by `mod disc-build`: the original disc first (it proves which bytes may be patched), then a temporary patched copy, so it takes about twice as long and needs, while preparing, as much free space as the disc. Only the changed bytes are kept: Play reads your own disc with them laid over it. A mod prepared by an earlier release keeps its full patched copy and still plays; prepare it again to drop the copy. The experimental *Optimized* mode is refused for it.
