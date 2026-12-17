@@ -651,7 +651,7 @@ private:
   std::string scd_build_id_, scd_build_key_;           // key: the BusyGuard name of the running build ("scd-<id16>")
   std::map<std::string, std::string> scd_build_notes_; // id -> what the last successful build of this session covers (plain language)
   // SEG-097-T003 / SEG-103-T007: what a finished build actually was (the product's structured status), until its program is bound to the entry
-  struct ScdBuiltInfo { bool experimental = false; std::string mode, inventory; };
+  struct ScdBuiltInfo { bool experimental = false; std::string mode, inventory, outcome, stop; };
   std::map<std::string, ScdBuiltInfo> scd_built_;
   void scd_start_build(const std::string &id);
   void scd_finish_build();

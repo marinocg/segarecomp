@@ -129,9 +129,10 @@ def main():
         # ---- A0: no remembered BIOS: a Japanese disc is offered the native firmware (ADR 0371); a disc that names no region is not, and nothing is addable until a BIOS is chosen ----
         w0 = Window(tmp, "a0")
         cue_j = build_disc(tmp / "discj", note="japan", region="J")
-        t = w0.run(inspect(cue_j, "expect page=import", "expect review=valid", "expect review_disc.0=ok", "expect review_bios.0=native", "expect review_selected=1",
+        t = w0.run(inspect(cue_j, "expect page=import", "expect review=needs_choice", "expect review_disc.0=ok", "expect review_bios.0=none", "expect review_selected=0",
+                           "review_use_native 0", "frames 2", "expect review_bios.0=native", "expect review=valid",
                            "review_bios 0 %s" % jpn, "frames 2", "expect review_bios.0=chosen:Japan", "expect review=valid", "quit"))
-        held(t, "A0: a Japanese disc without a BIOS -> the native firmware is offered; the user's BIOS is one choice away")
+        held(t, "A0: a Japanese disc without a BIOS -> nothing is preselected; the experimental firmware and the user's BIOS are explicit choices")
         check(w0.games() == [], "A0: nothing was added")
         cue_u = build_disc(tmp / "discu", note="unknown region", region="   ")
         t = w0.run(inspect(cue_u, "expect review=needs_choice", "expect review_bios.0=none", "review_use_native 0", "frames 2", "expect review_bios.0=none", "expect review=needs_choice",
@@ -139,14 +140,16 @@ def main():
         held(t, "A0: a disc whose header names no region is not assumed to be a US disc; the user's BIOS makes it addable")
         check("scd=native_refused reason=firmware_region_unrecognized" in "\n".join(t), "A0: the refusal is the contract's code")
 
-        # ---- A: a complete US disc, no remembered BIOS: the native firmware is preselected; the user's own BIOS is one choice away and both ways back work ----
+        # ---- A: a complete US disc, no remembered BIOS: nothing is preselected; the native firmware is an explicit choice, and both ways back work ----
         w = Window(tmp, "a")
-        t = w.run(inspect(cue1, "expect page=import", "expect review=valid", "expect review_disc.0=ok", "expect review_bios.0=native", "expect review_options.0=-", "expect review_selected=1",
+        t = w.run(inspect(cue1, "expect page=import", "expect review=needs_choice", "expect review_disc.0=ok", "expect review_bios.0=none", "expect review_options.0=-", "expect review_selected=0",
+                          "review_add", "frames 4", "expect page=import", "expect review=needs_choice",   # Add alone never picks the experimental firmware
+                          "review_use_native 0", "frames 2", "expect review_bios.0=native", "expect review=valid", "expect review_selected=1",
                           "review_bios 0 %s" % (tmp / "missing.bin"), "frames 2", "expect review_bios.0=native",
                           "review_bios 0 %s" % usa, "frames 4", "expect review_bios.0=chosen:USA", "review_use_native 0", "frames 4", "expect review=valid", "expect review_bios.0=native",
                           "review_bios 0 %s" % usa, "frames 4", "expect review=valid", "expect review_bios.0=chosen:USA", "expect review_selected=1", "expect scd_profiles=0",
                           "review_add", "frames 8", "expect page=library", "expect scd_profiles=1", "quit"))
-        held(t, "A: no BIOS -> the native firmware is preselected; a missing BIOS file is refused; switching to a verified BIOS and back works; the BIOS chosen last is used")
+        held(t, "A: no BIOS -> nothing is preselected and Add alone adds nothing; a missing BIOS file is refused; switching between the firmware and a verified BIOS works; the BIOS chosen last is used")
         text = "\n".join(t)
         check("scd=inspected total=1 cancelled=0" in text and "scd=bios_refused reason=bios_missing" in text and "scd=bios_chosen region=USA via=choose" in text and "scd=added program=none new=1 region=USA" in text,
               "A: the trace shows the disc check, the refused file, the chosen BIOS and the add")
@@ -283,7 +286,7 @@ def main():
         env = {"SEGARECOMP_HOME": str(installation(tmp / "install")), "FAKE_BUILD_ARGS_LOG": str(args_log), "FAKE_SCD_PROGRAM": FAKE_SCD, "FAKE_SCD_DESCRIBE": str(statement), "FAKE_SCD_ARGS": str(run_log),
                "SEGARECOMP_VIEWER_SETTINGS": str(tmp / "viewer.cfg")}
         open_card = ["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details"]
-        t = wk.run(inspect(cue1, "expect review=valid", "expect review_bios.0=native", "review_prepare", "frames 8", "wait_idle", "wait_scd", "frames 8", "expect build_outcome=ok", "expect page=library", "expect scd_profiles=0",
+        t = wk.run(inspect(cue1, "expect review_bios.0=none", "review_use_native 0", "frames 4", "expect review=valid", "expect review_bios.0=native", "review_prepare", "frames 8", "wait_idle", "wait_scd", "frames 8", "expect build_outcome=ok", "expect page=library", "expect scd_profiles=0",
                            *open_card, "expect scd_state=Ready to play", "expect scd_refusal=none", "expect can_play=1", "play", "frames 6", "wait_play_end", "frames 10", "expect playing=0", "quit"), env)
         held(t, "K: with no BIOS the disc is added, prepared, verified and played")
         text = "\n".join(t)
@@ -292,7 +295,7 @@ def main():
         check(" --firmware native " in build_args and "--bios" not in build_args and "--bios" not in run_args and "--instruction-budget" in run_args, "K: neither the build nor the run names a BIOS")
         record = wk.games()[0]["sega_cd"]
         check(record.get("firmware") == "native" and not [k for k in record if k.startswith("bios")] and wk.profiles() == [], "K: the record says native and holds no BIOS field; no BIOS is remembered")
-        t = wk.run(inspect(cue1, "expect review_bios.0=native", "expect review=duplicate", "review_bios 0 %s" % moved, "frames 4", "expect review_bios.0=chosen:USA", "expect review=valid", "quit"), env)
+        t = wk.run(inspect(cue1, "review_use_native 0", "frames 4", "expect review_bios.0=native", "expect review=duplicate", "review_bios 0 %s" % moved, "frames 4", "expect review_bios.0=chosen:USA", "expect review=valid", "quit"), env)
         held(t, "K: the same disc again is already in the library; with a BIOS it is another game that can still be added")
 
         # ---- L: the program carries another firmware version: it plays, is labelled, and the cheap check knows it from the record; another ABI is refused and needs a rebuild ----
@@ -301,7 +304,7 @@ def main():
         def state(firmware):
             statement.write_text(json.dumps({"describe": 1, "runtime_abi": 1, "profile": "bios_image", "viewer": True, "program_identity": "7" * 64, "disc_identity": "8" * 64, "bios": None, "firmware": firmware, "disc_files": files}))
         state(firmware_statement("0.0.9"))
-        t = wl.run(inspect(cue1, "review_prepare", "frames 8", "wait_idle", "wait_scd", "frames 8", "expect build_outcome=ok", *open_card, "expect scd_state=Ready to play", "expect scd_outdated=0.0.9", "expect can_play=1",
+        t = wl.run(inspect(cue1, "review_use_native 0", "frames 4", "review_prepare", "frames 8", "wait_idle", "wait_scd", "frames 8", "expect build_outcome=ok", *open_card, "expect scd_state=Ready to play", "expect scd_outdated=0.0.9", "expect can_play=1",
                            "play", "frames 6", "wait_play_end", "frames 10", "expect failure=0", "expect scd_outdated=0.0.9", "quit"), env)
         held(t, "L: a program with an older firmware is verified, labelled outdated and still plays")
         check("scd=run_exited code=0" in "\n".join(t) and wl.games()[0]["sega_cd"]["program"]["firmware"] == {k: v for k, v in firmware_statement("0.0.9").items() if k != "kind"}, "L: it ran, and the record holds what it stated")
@@ -334,7 +337,7 @@ def main():
             path = wm.lib / "sega-cd" / game["sha256"][:16] / "backup-ram.bin"
             path.parent.mkdir(parents=True, exist_ok=True)
             return path
-        t = wm.run(inspect(cue1, "expect review_bios.0=native", "review_add", "frames 8", "expect page=library", "expect modal=0", "quit"), env)
+        t = wm.run(inspect(cue1, "review_use_native 0", "frames 4", "expect review_bios.0=native", "review_add", "frames 8", "expect page=library", "expect modal=0", "quit"), env)
         held(t, "M: the first version of a disc: nothing to offer")
         mine = save_of(True)
         mine.write_bytes(medium("GAME_SAVE_A", "GAME_SAVE_B"))

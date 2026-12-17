@@ -992,6 +992,11 @@ ScdBuildStatus read_scd_build_status(const std::string &status_text) {
   out.file_first = inventory != nullptr && inventory->is_object();
   out.file_first_unavailable = !root->str("file_first_unavailable").empty();
   if (const json::Value *mod = root->get("mod"); mod != nullptr) out.mod_package_identity = mod->str("package_identity");
+  if (const json::Value *outcome = root->get("outcome"); outcome != nullptr && outcome->is_object()) {
+    const auto word = [](const std::string &v) { return v.size() <= 64 && v.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos ? v : std::string(); };
+    out.outcome = word(outcome->str("class"));
+    if (const json::Value *stop = outcome->get("stop"); stop != nullptr && stop->is_object()) out.outcome_stop = word(stop->str("class"));
+  }
   return out;
 }
 
@@ -1376,6 +1381,7 @@ void ScdBuildJob::run() {
   }
   if (cancel_.load()) { finish_cancelled(); return; }
   if (publish) {
+    const ScdBuildStatus made = read_scd_build_status(status_text);
     // What the program covers, in plain language, from the product's own typed fields (never parsed from human text).
     const auto field = [&](const std::string &key) -> std::string {
       const auto at = status_text.find("\"" + key + "\":");
@@ -1394,8 +1400,11 @@ void ScdBuildJob::run() {
       built_mode_ = scd_effective_build_mode(status_text);
       file_first_ = inventory;
       file_first_unavailable_ = no_inventory;
+      outcome_ = made.outcome;
+      outcome_stop_ = made.outcome_stop;
     }
-    std::string text = "Built in " + field("rounds") + " round(s). " + scd_policy_sentence(policy) + scd_file_first_sentence(inventory) +
+    const std::string said = scd::outcome_sentence(made.outcome, made.outcome_stop);   // first after the round count: what kind of program this is
+    std::string text = "Built in " + field("rounds") + " round(s). " + said + (said.empty() ? "" : " ") + scd_policy_sentence(policy) + scd_file_first_sentence(inventory) +
                        (no_inventory ? "This disc has no file system the product can list, so File-first cannot be used: it was built as Compatibility. " : "");
     const auto frontier = status_text.find("\"frontier\":{");
     if (frontier != std::string::npos) {
@@ -1462,6 +1471,16 @@ void ScdBuildJob::run() {
 std::string ScdBuildJob::built_mode() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return built_mode_;
+}
+
+std::string ScdBuildJob::outcome_class() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return outcome_;
+}
+
+std::string ScdBuildJob::outcome_stop() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return outcome_stop_;
 }
 
 ScdFileFirstReport ScdBuildJob::file_first_report() const {
