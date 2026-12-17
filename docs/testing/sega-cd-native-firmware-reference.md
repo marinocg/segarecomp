@@ -58,6 +58,9 @@ on them alone. The other profiles are **qualification runs**: their differences 
 VBLANK_HANDLER differs under US 2.x and CDX because the original leaves the sub's flag byte at `$0F` after the start, which asks for an exchange. For the Japanese runs the probe's sub program loops
 instead of stopping, on both sides: the Japanese security block takes the sub's bus (ADR 0371 section 3).
 
+The waits of the sub firmware were compared with a probe of their own (main's bus request while the sub waits, ADR 0371 section 3): every US and European original grants it during a `_WAITVSYNC` loop and
+not after the sub program has returned to the kernel.
+
 ## What it cannot show
 
 - The emulator is a model of the machine, not a Sega CD. It is independent of ours, which is the point, but it is not a hardware capture.

@@ -9,7 +9,7 @@ Every expectation is derived here from the public hardware numbers, never from t
   - the profile's data: VDP register 3, what CLEAR_TABLES clears, whether the default V-INT handler raises level 2 of the sub;
   - the 240-line display: its lines, and a picture whose only non-black rows are 232-239;
   - the profile is in the program identity, --describe, the report and the build status; runs are identical across scheduler partitions;
-  - a Japanese profile's sub grants main's bus request while the sub program waits in the kernel;
+  - whether main's bus request is granted while the sub program waits in the firmware, as the originals do it (_WAITVSYNC, the kernel loop);
   - a state saved by a program of one profile is refused by a program of another profile of the SAME disc, and a 50 Hz program's states restore exactly.
 usage: sega_cd_native_region_test.py <segarecomp> <cc> <source-root>
 """
@@ -179,16 +179,18 @@ def snapshots(tmp):
 
 
 def bus_request(tmp):
-    """A Japanese disc's security block takes the sub's bus right after the boot: the grant must arrive while the sub program waits in the kernel and no level 2 is raised (ADR 0371 section 3)."""
-    for wait in ("idle", "vsync"):
-        disc = tmp / ("disc-busreq-" + wait)
-        subprocess.run([sys.executable, str(FIXTURE), "build", "--out", str(disc), "--region", "J", "--busreq", wait], check=True, capture_output=True, text=True)
-        out, status = build_program(tmp, disc, "busreq-" + wait)
-        dump = tmp / ("dump-busreq-" + wait)
+    """Main takes the sub's bus with no level 2 raised. Expected values are what the originals do (ADR 0371 section 3, observed black box): _WAITVSYNC never STOPs, so the grant arrives; a US or
+    European kernel loop STOPs, so there it does not; a Japanese one spins, as that region's security block needs the grant."""
+    for region, wait, granted in (("J", "idle", 1), ("J", "vsync", 1), ("U", "vsync-loop", 1), ("E", "vsync-loop", 1), ("U", "idle", 0), ("E", "idle", 0)):
+        name = f"busreq-{region}-{wait}"
+        disc = tmp / ("disc-" + name)
+        subprocess.run([sys.executable, str(FIXTURE), "build", "--out", str(disc), "--region", region, "--busreq", wait], check=True, capture_output=True, text=True)
+        out, status = build_program(tmp, disc, name)
+        dump = tmp / ("dump-" + name)
         dump.mkdir()
         r = run(out / status.get("program", "program"), disc, "--dump-dir", str(dump))
         ram = (dump / "work_ram.bin").read_bytes() if (dump / "work_ram.bin").exists() else bytes(65536)
-        check(ram[0xC0FE] == 0xA5 and ram[0xC010:0xC012] == b"\x00\x01", f"jp-model1: the sub's bus is granted while its program waits in the kernel ({wait}; {r['result']}, {ram[0xC010:0xC012].hex()})")
+        check(ram[0xC0FE] == 0xA5 and ram[0xC010:0xC012] == granted.to_bytes(2, "big"), f"region {region}, sub program {wait}: main's bus request is {'granted' if granted else 'not granted'} ({r['result']}, {ram[0xC010:0xC012].hex()})")
 
 
 def main():

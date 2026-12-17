@@ -41,7 +41,7 @@ typedef struct ScdNativeProfile {
   uint8_t vdp_register3;       /* the default window table register; the library's tables follow it */
   uint8_t clears_window_table; /* CLEAR_TABLES also clears the window table */
   uint8_t vint_raises_ifl2;    /* what main's level-6 slot does until a program installs its own */
-  uint8_t sub_waits_in_stop;   /* the sub kernel's waits for level 2 sleep in STOP. 0: they spin, so main's bus request is always granted (a STOPped sub reads SBRQ 0, contract section 6): the Japanese security block asks for the bus right after the boot */
+  uint8_t sub_waits_in_stop;   /* the sub kernel loop's wait for level 2 sleeps in STOP (_WAITVSYNC spins in every profile). 0: it spins too, so main's bus request is always granted (a STOPped sub reads SBRQ 0, contract section 6): the Japanese security block asks for the bus right after the boot */
 } ScdNativeProfile;
 static const ScdNativeProfile scd_native_profiles[] = {
     {"us-model1", SCD_NATIVE_REGION_USA, 1U, 0U, 0x34U, 0U, 1U, 1U},

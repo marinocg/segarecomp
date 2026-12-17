@@ -13,7 +13,7 @@ The IP runs at $FF0000 and leaves words at RESULT ($FFC000):
   +$60  (--v30) the 240-line display: the same three words as +$40, and its level-4 interrupts at +$68
 Then VRAM $9E00-$FFFF is filled with $FFFF and CLEAR_TABLES is called; with --v30 plane A's row 29 (display lines 232-239, outside a 224-line display) becomes white. Main and sub stop for good.
 
-usage: sega_cd_native_region_fixture.py build --out DIR --region J|U|E|JE|... [--v30 | --busreq idle|vsync]
+usage: sega_cd_native_region_fixture.py build --out DIR --region J|U|E|JE|... [--v30 | --busreq idle|vsync|vsync-loop]
 """
 import argparse
 import json
@@ -243,7 +243,7 @@ def sp_program():
 
 
 def busreq_programs(wait):
-    """The IP takes the sub's bus while the sub program waits in the firmware's kernel - its usermain returned (`idle`) or called _WAITVSYNC (`vsync`) - and nothing raises level 2. RESULT+$10: 1 = granted."""
+    """The IP takes the sub's bus while the sub program waits in the firmware's kernel - its usermain returned (`idle`), called _WAITVSYNC once (`vsync`) or calls it for ever (`vsync-loop`) - and nothing raises level 2. RESULT+$10: 1 = granted."""
     m = F.Asm(F.ip_base())
     m.label("wait")
     m.immop("cmp", "w", 0x5A5A, F.absl(GA_MAIN + 0x22))
@@ -273,6 +273,10 @@ def busreq_programs(wait):
     code.move("w", F.imm(0x5A5A), F.absl(GA_SUB + 0x22))
     if wait == "vsync":
         code.jsr(F.absl(0x5F10))                                  # _WAITVSYNC
+    elif wait == "vsync-loop":
+        code.label("again")
+        code.jsr(F.absl(0x5F10))
+        code.bra("again")
     code.rts()
     code.label("int2")
     code.rts()
@@ -299,7 +303,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True, type=pathlib.Path)
     ap.add_argument("--region", required=True)
     ap.add_argument("--v30", action="store_true", help="also the 240-line display (a 50 Hz console only)")
-    ap.add_argument("--busreq", choices=("idle", "vsync"), help="instead: main requests the sub's bus while the sub waits in the kernel")
+    ap.add_argument("--busreq", choices=("idle", "vsync", "vsync-loop"), help="instead: main requests the sub's bus while the sub waits in the kernel")
     args = ap.parse_args(argv)
     print(json.dumps(build(args.out, args.region, args.v30, args.busreq), sort_keys=True))
     return 0
