@@ -59,7 +59,12 @@ void test_rejection_precedence() {
 }
 void test_source_contract_precedes_byte_classification() {
   const std::vector<std::uint8_t> image{0x4AU, 0xFCU};
-  const auto invalid_cpu = static_cast<segarecomp::CpuVariant>(2);
+  const auto sh2 = std::get<segarecomp::RejectedMoveq>(segarecomp::decode_moveq(
+      image, source(0x100U, 0U, segarecomp::CpuVariant::sh2)));
+  expect(sh2.outcome == segarecomp::DecodeOutcome::unsupported_cpu_variant &&
+             segarecomp::format_moveq_rejection(sh2).find("\"cpu_variant\":\"sh2\"") != std::string::npos,
+         "SH-2 is recognized but cannot enter the MOVEQ decoder");
+  const auto invalid_cpu = static_cast<segarecomp::CpuVariant>(-1);
   const auto invalid_address_space = static_cast<segarecomp::TargetAddressSpace>(1);
   const auto wrong_cpu = std::get<segarecomp::RejectedMoveq>(segarecomp::decode_moveq(
       image, source(0x101U, 0U, invalid_cpu, invalid_address_space)));
