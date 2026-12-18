@@ -1,6 +1,7 @@
 #include "segarecomp/codegen/c11/sh2.hpp"
 #include "segarecomp/codegen/c11/translation_units.hpp"
 #include "segarecomp/cpu/sh2/decode.hpp"
+#include "../platforms/saturn/disc.hpp"
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -23,6 +24,12 @@ void add(ExecutableImageSet &set, uint32_t base, const std::vector<uint16_t> &wo
   }
   image.mappings.push_back({base, 0, static_cast<uint32_t>(image.bytes.size())});
   set.images.push_back(std::move(image));
+}
+void writer(ExecutableImageSet &set) {
+  // Stream pairs of longwords (address, value) from RAM as word writes.
+  // R3 = stream, R4 = count. Interrupts return through the common RTE.
+  add(set, 0xa000, {0x6136, 0x6236, 0x2121, 0x4410, 0x8bfa, 0x001b,
+                    0xaffd, 0x0009, 0x002b, 0x7901});
 }
 void catalog() {
   const auto b = decode(0x8d80, 0x1000, 4);
@@ -150,6 +157,37 @@ int main(int argc, char **argv) {
                       0x6032, 0x7001, 0x2402, 0x2501, 0x002b, 0x7901});
     add(set, 0x06000000, {0xa000, 0x7101, 0x001b}, true);
     add(set, 0x06000000, {0xa000, 0x7102, 0x001b}, true);
+    writer(set);
+  } else if (argc == 4 && std::string_view(argv[2]) == "--disc") {
+    const auto loaded = load_cue_disc(argv[3]);
+    if (!loaded.disc)
+      return 2;
+    std::vector<saturn::Claim> claims;
+    for (unsigned i : {1u, 2u}) {
+      // Expected MOV #i,R1 / ADD #4,R1 / SLEEP / NOP, authored independently of media.
+      const std::array<uint8_t, 8> bytes{0xe1, static_cast<uint8_t>(i), 0x71, 4, 0, 0x1b, 0, 9};
+      claims.push_back({i == 1 ? "BOOT.BIN;1" : "NEXT.BIN;1", sha256_hex(bytes), 0x06000000});
+    }
+    auto boot = saturn::inspect(*loaded.disc, claims);
+    if (!boot)
+      return 2;
+    std::ofstream header(std::filesystem::path(argv[1]) / "modules.h");
+    header << "static const sat_module modules[] = {\n";
+    for (const auto &module : boot->modules) {
+      const auto &image = module.image;
+      const auto &bytes = image.bytes;
+      set.images.push_back(image);
+      header << "{" << image.id.value << "," << module.block << "," << module.claim.address
+             << "," << bytes.size() << ",{";
+      for (auto byte : bytes)
+        header << unsigned(byte) << ",";
+      header << "}},\n";
+      std::cout << module.block << " " << module.claim.address << " " << bytes.size()
+                << " " << module.claim.digest << "\n";
+    }
+    header << "};\n";
+    require(header.good());
+    writer(set);
   } else if (argc == 3)
     fixture(set, argv[2]);
   else {

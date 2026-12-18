@@ -1,7 +1,7 @@
 # Sega Saturn machine outline
 
 Status: [synthetic dual-CPU replay](../../tests/saturn_native.c) on the
-[SH-2 slice](sh2.md). Sections beyond the bounded replay describe the design. No Saturn boot, frame, audio or game compatibility
+[SH-2 slice](sh2.md). Sections beyond the bounded replay describe the design. No firmware boot, physical scanout, audio or game compatibility
 has been demonstrated. Source keys refer to the [hardware ledger](../references/sh2.md).
 
 ## Native execution boundary
@@ -229,3 +229,81 @@ traces separating intrinsic cycles from fetch, data and DMA occupancy,
 peer and DMA writes before and after purge on each chip, and signal edges
 through first visible fetch for release, capture and SCU wake. Synthetic
 digests cannot supply these measurements.
+
+## Authored disc and dual video replay
+
+Run the focused selection above, or run the following against the built
+generator. The same test preserves the three original board digests.
+
+```sh
+python3 tests/saturn_native_test.py build/dev/tests/sh2_fixture gcc
+python3 tests/sh2_native_test.py build/dev/tests/sh2_fixture gcc
+```
+
+All inputs originate in the test sources. The Python driver builds a
+22-sector MODE1/2048 track in a temporary directory. The generated writer
+at 0xa000 consumes address/value pairs from low RAM using SH-2 loads,
+MOV.W, DT and BF. Device writes pass through the board bus. The host
+supplies register arguments, SCU transfer requests and interrupt masks.
+There is no BIOS or commercial payload.
+
+### One-sector overlays
+
+See the [technical bulletins](https://antime.kapsi.fi/sega/files/Sattechs.pdf)
+for the IP header and the [CD communication interface](https://antime.kapsi.fi/sega/files/ST-162-062094.pdf)
+for the command vocabulary. This synthetic profile admits aligned IP
+sizes from 256 through 32768, the two fixture stacks at E8/EC, first
+destination at F0 and zero first-file size override at F4. The system
+area is metadata only. The shared directory reader checks a one-block
+root at LBA 18. An ordered external claim binds each file, address and
+SHA-256. The producer preserves the disc identity and file evidence.
+The test independently checks both eight-byte digests with hashlib.
+
+The guest issues single-sector Play and Get Then Delete requests at
+CR1–4 with FAD = LBA + 150. Replies and HIRQ latches are synchronous
+and polled. There is no drive latency, filter network or external CD IRQ
+delivery. The SCU reads the fixed data port in four-byte beats for the
+declared payload only. The completion edge publishes EHST and the DMA
+interrupt latch. An interrupted DMA leaves no selectable image. Require
+an explicit root handoff per CPU, no pending slot and no overlapping
+cache snapshot. Check the entire live range again on guarded fetch.
+LBAs 19 and 20 select images 1 and 2 at 0x06000000 and leave R1 at 5
+and 6. The third file has no execution authority. This replay binds
+runtime sectors by compiled payload, without authenticating unrelated
+disc contents.
+
+### Display profile
+
+Register and command references are Sega's [VDP2 manual](https://antime.kapsi.fi/sega/files/ST-058-R2-060194.pdf)
+chapters 2, 4 and 11, [VDP1 manual](https://antime.kapsi.fi/sega/files/ST-013-R3-061694.pdf)
+chapters 5–6 and [SCU manual](https://antime.kapsi.fi/sega/files/ST-097-R5-072694.pdf)
+interrupt tables. The following timing and raster rules are fixture conventions.
+
+* Attach an initialized video device to opt into continuous edges. Start
+  at VBlank-out. Use 263 lines of 1408 active and 408 blank ticks, sample
+  each visible row at HBlank-in, then enter VBlank at line 224. Equal-time
+  order is draw completion, scan edge, SMPC, DMA, CPU. Master vectors
+  40/41/42/4D (hex) use levels 15/14/13/2. Pending bits coalesce.
+* Aligned VRAM accesses use 1, 2 or 4 bytes, palette accesses 2 or 4,
+  registers 2. Synthetic readback includes configuration shadows.
+  NBG0 uses a 512 by 256 indexed bitmap at zero. NBG1 repeats the same
+  64 by 64 map at 0x20000 across four planes with 4-bit 8 by 8 patterns
+  at 0x28000. Scroll wraps, index zero is transparent and priority zero
+  hides a layer. Equal priorities favor direct RGB sprites, then NBG0.
+* A PTMR trigger clears and rasterizes the back buffer immediately.
+  Schedule completion one tick per visited record. Exchange a completed
+  buffer only at VBlank-out. Support NEXT, ASSIGN, system clip, normal
+  and distorted sprites with horizontal top and bottom, then END within
+  64 records. Interpolate inclusive edges with truncation toward zero
+  and use nearest lower texel indices. Bit 15 marks opaque direct color.
+  Invalid lists cannot publish a buffer. No blending, general perspective,
+  automatic erase timing, cycle-pattern arbitration or hardware pixel claim.
+
+The reference is a sparse literal pixel grid padded with black to
+352 by 224. Compare every big-endian RGB555 byte at budgets 1, 7 and 64.
+The background SHA-256 is
+`89fa9ca3bee77470f52597a6cb641d9d45d56e25d8f057b0f8c753bf6720b25b`.
+The composed result is
+`0b04be51dbb5f1bce786e4c7cd7563e8b376905989988f6fd51881663368fbc7`.
+The replay also lowers sprite priority, exchanges an empty second list
+and disables display. All prior physical qualification exclusions remain.

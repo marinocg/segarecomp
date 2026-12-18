@@ -1,0 +1,158 @@
+#include "video.h"
+#include "saturn_writer.h"
+#include <stdio.h>
+
+static sat_machine m;
+static sat_video v;
+static sat_chip *const master = &m.chip[0];
+
+static unsigned read16(unsigned address) {
+  uint32_t data;
+  assert(sat_bus(master, address, 2, 0, &data) == SH2_OK);
+  return data;
+}
+
+static void boot(void) {
+  const sat_vector vectors[] = {{7, 0xa000, 0x06100000, SAT_LOW, 0, 0, 0},
+                                {2, 0x8000, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
+  assert(sat_init(&m, vectors, SAT_HZ) == SH2_OK);
+  sat_video_init(&v, 0);
+  m.video = &v;
+  master->cpu.sleeping = 1;
+}
+
+static void step(void) {
+  assert(sat_run(&m, 1) == SH2_BUDGET);
+}
+
+static void interrupt(unsigned vector) {
+  uint32_t handler = 0xa010;
+  assert(sat_bus(master, SAT_LOW + 4 * vector, 4, 1, &handler) == SH2_OK);
+  v.enabled = 1u << (vector - SAT_VIN);
+  unsigned before = master->cpu.r[9];
+  for (unsigned i = 0; i < 600 && master->cpu.pc != handler; ++i)
+    step();
+  assert(master->cpu.pc == handler && !(v.pending & v.enabled));
+  for (unsigned i = 0; i < 8 && !master->cpu.sleeping; ++i)
+    step();
+  assert(master->cpu.sleeping && master->cpu.r[9] == before + 1);
+  assert(master->cpu.r[15] == 0x06100000);
+  v.enabled = 0;
+}
+
+static void timing(void) {
+  boot();
+  uint32_t value = 0x8000;
+  assert(sat_bus(master, SAT_TVMD, 2, 1, &value) == SH2_UNSUPPORTED);
+  assert(sat_bus(master, SAT_TVMD, 4, 1, &value) == SH2_BUS_ERROR);
+  assert(sat_bus(master, SAT_CRAM, 1, 1, &value) == SH2_BUS_ERROR);
+  assert(sat_bus(master, SAT_V2 + 1, 2, 1, &value) == SH2_BUS_ERROR);
+  assert(read16(SAT_TVMD) == 1 && read16(SAT_TVMD + 4) == 12);
+  master->cpu.pc = 0xa00c;
+  interrupt(SAT_VOUT);
+  assert(!read16(SAT_TVMD + 4) && !v.line);
+  interrupt(SAT_HIN);
+  assert(read16(SAT_TVMD + 4) == 4 && v.edge == 1816);
+  interrupt(SAT_VIN);
+  assert(read16(SAT_TVMD + 4) == 8 && v.line == 224 && v.frames == 1);
+  interrupt(SAT_VOUT);
+  assert(v.edge == 263 * 1816 + 1408);
+}
+
+static void invalid(void) {
+  boot();
+  uint32_t trigger = 1;
+  const unsigned invalid[] = {4, 0x2000, 0x1009, 0, 2};
+  for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+    uint32_t cmd = invalid[i];
+    assert(sat_bus(master, SAT_V1, 2, 1, &cmd) == SH2_OK);
+    sh2_stop status = sat_bus(master, SAT_PTMR, 2, 1, &trigger);
+    assert(status == (cmd == 0x1009 ? SH2_BAD_INPUT : SH2_UNSUPPORTED));
+    assert(!v.done && !v.drawn && !v.pending);
+  }
+  const guest_write bad[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 65535},
+                             {SAT_V1 + 10, 0x101}};
+  guest(&m, 7, bad, 4);
+  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_BAD_INPUT);
+}
+
+static void save(FILE *f) {
+  for (unsigned y = 0; y < SAT_HEIGHT; ++y)
+    for (unsigned x = 0; x < SAT_WIDTH; ++x) {
+      fputc(v.frame[y][x] >> 8, f);
+      fputc(v.frame[y][x] & 255, f);
+    }
+}
+
+static void scene(FILE *f, unsigned budget) {
+  boot();
+  const guest_write background[] = {
+      {SAT_TVMD, 0x8001}, {SAT_TVMD + 0x20, 3}, {SAT_TVMD + 0x28, 0x12},
+      {SAT_TVMD + 0x32, 0x8005}, {SAT_TVMD + 0x44, 0x1010}, {SAT_TVMD + 0x46, 0x1010},
+      {SAT_TVMD + 0x70, 511}, {SAT_TVMD + 0x74, 255},
+      {SAT_TVMD + 0x80, 511}, {SAT_TVMD + 0x84, 511},
+      {SAT_TVMD + 0xf8, 0x0202}, {SAT_TVMD + 0xe0, 0x20}, {SAT_TVMD + 0xf0, 2},
+      {SAT_CRAM + 510, 31}, {SAT_CRAM + 36, 992}, {SAT_CRAM + 2, 31744},
+      {SAT_V2 + 0x1fffe, 0x00ff}, {SAT_V2, 0x0100}, {SAT_V2 + 2, 0x0101},
+      {SAT_V2 + 0x20000, 0x1001}, {SAT_V2 + 0x28020, 0x2222},
+      {SAT_V2 + 0x28024, 0x2222}, {SAT_V2 + 0x28028, 0x2222}};
+  guest(&m, 7, background, sizeof background / sizeof background[0]);
+  assert(read16(SAT_TVMD) == 0x8001 && read16(SAT_V2) == 0x0100);
+  while (v.frames < 1)
+    step();
+  assert(v.frame[0][0] == 31 && v.frame[1][1] == 31744 && v.frame[1][2] == 992);
+  save(f);
+
+  // System clip links past an unsupported command. A negative-X sprite
+  // and a trapezoid share an edge. Texel zero leaves the earlier color.
+  const guest_write drawing[] = {
+      {SAT_V1, 0x1009}, {SAT_V1 + 2, 8}, {SAT_V1 + 20, 5}, {SAT_V1 + 22, 3},
+      {SAT_V1 + 32, 4}, {SAT_V1 + 64, 0}, {SAT_V1 + 68, 0xa8},
+      {SAT_V1 + 72, 0x40}, {SAT_V1 + 74, 0x102}, {SAT_V1 + 76, 65534}, {SAT_V1 + 78, 1},
+      {SAT_V1 + 96, 2}, {SAT_V1 + 100, 0xa8}, {SAT_V1 + 104, 0x44},
+      {SAT_V1 + 106, 0x102}, {SAT_V1 + 108, 1}, {SAT_V1 + 110, 2},
+      {SAT_V1 + 112, 8}, {SAT_V1 + 114, 2}, {SAT_V1 + 116, 6}, {SAT_V1 + 118, 4},
+      {SAT_V1 + 120, 3}, {SAT_V1 + 122, 4}, {SAT_V1 + 128, 0x8000},
+      {SAT_V1 + 516, 0x8001}, {SAT_V1 + 518, 0x8002}, {SAT_V1 + 522, 0x8004},
+      {SAT_V1 + 526, 0x8006}, {SAT_V1 + 534, 0x8007}, {SAT_V1 + 536, 0x8008},
+      {SAT_V1 + 544, 0x8010}, {SAT_V1 + 548, 0x8012}, {SAT_V1 + 550, 0x8013},
+      {SAT_V1 + 552, 0x8014}, {SAT_V1 + 554, 0x8015}, {SAT_PTMR, 1}};
+  guest(&m, 7, drawing, sizeof drawing / sizeof drawing[0]);
+  assert(v.done && !v.front && !read16(SAT_PTMR + 12));
+  interrupt(SAT_DRAW);
+  assert(read16(SAT_PTMR + 12) == 2 && !v.front && read16(SAT_FB + 1024) == 0x8001);
+  while (v.frames < 2)
+    assert(sat_run(&m, budget) == SH2_BUDGET);
+  assert(v.front && !read16(SAT_FB + 1024));
+  assert(v.frame[1][1] == 2 && v.frame[1][2] == 992 && v.frame[2][2] == 8);
+  save(f);
+  const guest_write lower[] = {{SAT_TVMD + 0xf0, 1}};
+  guest(&m, 7, lower, 1);
+  while (v.frames < 3)
+    step();
+  assert(v.frame[1][1] == 31744 && v.frame[1][0] == 1);
+  // Empty list clears the back buffer. Present it only at VBlank-out.
+  const guest_write erase[] = {{SAT_V1, 0x8000}, {SAT_PTMR, 1}};
+  guest(&m, 7, erase, 2);
+  assert(v.front && v.drawn);
+  while (v.frames < 4)
+    step();
+  assert(!v.front && !v.frame[1][0] && v.frame[1][1] == 31744);
+  const guest_write blank[] = {{SAT_TVMD, 1}};
+  guest(&m, 7, blank, 1);
+  while (v.frames < 5)
+    step();
+  assert(!v.frame[0][0] && !v.frame[1][1] && !v.frame[2][3]);
+}
+
+int main(int argc, char **argv) {
+  assert(argc == 2);
+  timing();
+  invalid();
+  FILE *f = fopen(argv[1], "wb");
+  assert(f);
+  scene(f, 1);
+  scene(f, 7);
+  scene(f, 64);
+  assert(!fclose(f));
+}

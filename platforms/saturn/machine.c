@@ -1,4 +1,6 @@
 #include "machine.h"
+#include "cd.h"
+#include "video.h"
 #include <string.h>
 
 static uint8_t *ram(sat_machine *m, uint32_t address, unsigned width) {
@@ -97,6 +99,16 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
       peer->capture = 1;
       ++peer->captures;
     }
+  } else if (m->cd && address >= SAT_HIRQ && address <= SAT_CR1 + 12) {
+    if (write && m->dma.from_cd && (m->dma.remaining || m->dma.finishing))
+      return SH2_BUS_ERROR;
+    sh2_stop result = sat_cd_bus(m->cd, address, width, write, value);
+    if (result != SH2_OK)
+      return result;
+  } else if (m->video && address >= SAT_V1 && address < SAT_TVMD + 256) {
+    sh2_stop result = sat_video_bus(m->video, m->now, address, width, write, value);
+    if (result != SH2_OK)
+      return result;
   } else if (!bytes)
     return SH2_BUS_ERROR;
   else if (write)
@@ -110,6 +122,10 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
 
 static int matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
   sat_chip *c = ctx;
+  const sat_cd *cd = c->board->cd;
+  if (cd && (cd->active[c->id] != cd->complete || !sat_visible(c, cd->complete) ||
+             image != cd->complete->image))
+    return 0;
   const uint8_t *bytes = ram(c->board, pc, 2);
   if (bytes && c->line_valid && pc - SAT_HIGH < sizeof c->line)
     bytes = c->line + (pc - SAT_HIGH);
@@ -149,6 +165,8 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
 }
 
 static void restart(sat_chip *c, int start) {
+  if (c->board->cd)
+    c->board->cd->active[c->id] = NULL;
   c->request = (sat_request){0};
   c->fetch_wait = c->data_wait = 0;
   c->line_valid = c->line_enabled = 0;
@@ -192,20 +210,36 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
 }
 
 void sat_dma_reset(sat_machine *m) {
+  if (m->dma.from_cd && (m->dma.remaining || m->dma.finishing)) {
+    m->cd->buffered = NULL;
+    m->cd->hirq = 0;
+  }
   memset(&m->dma, 0, sizeof m->dma);
   m->dma.masked = 1;
 }
 
 // Only the contiguous, aligned A-bus -> high work RAM direct-mode path.
 sh2_stop sat_dma_start(sat_machine *m, uint32_t src, uint32_t dst, uint32_t length) {
+  int cd = src == SAT_CD_DATA;
+  if (cd) {
+    const sat_module *p = m->cd ? m->cd->buffered : NULL;
+    if (!p || m->cd->hirq != SAT_DRDY || p->length != length || p->address != dst)
+      return SH2_BAD_INPUT;
+  } else if (length > sizeof m->cartridge || src - SAT_ABUS > sizeof m->cartridge - length)
+    return SH2_BAD_INPUT;
   if (m->dma.remaining || m->dma.finishing || m->dma.pending ||
-      !length || ((src | dst | length) & 3) || length > sizeof m->cartridge ||
-      src - SAT_ABUS > sizeof m->cartridge - length || dst - SAT_HIGH > SAT_SIZE - length)
+      !length || ((src | dst | length) & 3) || dst - SAT_HIGH > SAT_SIZE - length)
     return SH2_BAD_INPUT;
   if (m->dma_occupancy > 1)
     return SH2_TIMING_UNAVAILABLE;
   if (UINT64_MAX - m->now < length / 4 + 1ull + m->scu_ticks)
     return SH2_CYCLE_OVERFLOW;
+  m->dma.from_cd = cd;
+  if (cd) {
+    m->cd->active[0] = m->cd->active[1] = NULL;
+    m->cd->complete = NULL;
+    m->cd->hirq = 0;
+  }
   m->dma.src = src;
   m->dma.dst = dst;
   m->dma.remaining = length;
@@ -216,6 +250,11 @@ sh2_stop sat_dma_start(sat_machine *m, uint32_t src, uint32_t dst, uint32_t leng
 static void dma_edge(sat_machine *m) {
   m->now = m->dma.due;
   if (m->dma.finishing) {
+    if (m->dma.from_cd) {
+      m->cd->complete = m->cd->buffered;
+      m->cd->buffered = NULL;
+      m->cd->hirq = SAT_EHST;
+    }
     m->dma.finishing = 0;
     m->dma.pending = 1;
     m->dma.irq_due = m->now + m->scu_ticks;
@@ -223,13 +262,17 @@ static void dma_edge(sat_machine *m) {
   }
   if (m->dma_occupancy)
     m->busy_until[1] = m->now + m->dma_occupancy;
-  uint32_t value = read_be(m->cartridge + (m->dma.src - SAT_ABUS), 4);
+  const uint8_t *source = m->dma.from_cd
+      ? m->cd->sector + (m->cd->buffered->length - m->dma.remaining)
+      : m->cartridge + (m->dma.src - SAT_ABUS);
+  uint32_t value = read_be(source, 4);
   write_be(ram(m, m->dma.dst, 4), 4, value);
   if (m->trace) {
     m->trace(m->observer, m->now, SAT_DMA, m->dma.src, 4, 0, value);
     m->trace(m->observer, m->now, SAT_DMA, m->dma.dst, 4, 1, value);
   }
-  m->dma.src += 4;
+  if (!m->dma.from_cd)
+    m->dma.src += 4;
   m->dma.dst += 4;
   m->dma.remaining -= 4;
   m->dma.finishing = !m->dma.remaining;
@@ -244,6 +287,12 @@ static void inputs(sat_chip *c, uint64_t time) {
   int capture = c->capture && c->capture_due <= time;
   c->cpu.irq_level = capture ? 8 : dma ? 5 : 0;
   c->cpu.irq_vector = capture ? SAT_CAPTURE : dma ? SAT_DMA_END : 0;
+  unsigned vector = 0;
+  unsigned level = c->id == SAT_MASTER ? sat_video_irq(m->video, &vector) : 0;
+  if (level > c->cpu.irq_level) {
+    c->cpu.irq_level = level;
+    c->cpu.irq_vector = vector;
+  }
 }
 
 // A pending line can arrive while the other CPU runs. Only arm recovery
@@ -256,11 +305,13 @@ static int eligible(sat_chip *c, uint64_t *time) {
   unsigned mask = (c->cpu.sr >> 4) & 15u;
   int capture = c->capture && mask < 8;
   int dma = c->id == SAT_MASTER && m->dma.pending && !m->dma.masked && mask < 5;
-  if (!capture && !dma)
+  unsigned vector = 0;
+  int video = c->id == SAT_MASTER && sat_video_irq(m->video, &vector) > mask;
+  if (!capture && !dma && !video)
     return 0;
   uint64_t signal = capture && (!dma || c->capture_due < m->dma.irq_due)
                         ? c->capture_due : m->dma.irq_due;
-  if (*time < signal)
+  if (!video && *time < signal)
     *time = signal;
   if (c->waking && *time < c->wake_due)
     *time = c->wake_due;
@@ -325,7 +376,10 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   // Elapsed board time already includes the grant delay.
   next->ready = when + (s->cycles - before - stall);
   if (status == SH2_EVENT) {
-    if (s->irq_vector == SAT_DMA_END) {
+    if (m->video && (s->irq_vector == SAT_DRAW ||
+                     (s->irq_vector >= SAT_VIN && s->irq_vector <= SAT_HIN))) {
+      m->video->pending &= ~(1u << (s->irq_vector - SAT_VIN));
+    } else if (s->irq_vector == SAT_DMA_END) {
       m->dma.pending = 0;
       ++m->dma.acknowledgements;
     } else {
@@ -362,6 +416,17 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       }
     }
     int transfer = m->dma.remaining || m->dma.finishing;
+    if (m->video) {
+      uint64_t edge = sat_video_due(m->video);
+      if ((!next || edge <= when) && (!transfer || edge <= m->dma.due) &&
+          (!m->command || edge <= m->command_due)) {
+        sh2_stop result = sat_video_edge(m->video);
+        if (result != SH2_OK)
+          return result;
+        m->now = edge;
+        continue;
+      }
+    }
     if (m->command && (!next || m->command_due <= when) &&
         (!transfer || m->command_due <= m->dma.due)) {
       if (m->unknown_control_delay)

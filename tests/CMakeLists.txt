@@ -2965,7 +2965,7 @@ if(TEST mod_vsprite_state_test)   # registered only in the SDL3 configuration
 endif()
 
 add_executable(sh2_fixture sh2_fixture.cpp)
-target_link_libraries(sh2_fixture PRIVATE segarecomp::codegen_c11_sh2)
+target_link_libraries(sh2_fixture PRIVATE segarecomp::codegen_c11_sh2 segarecomp::media)
 segarecomp_enable_warnings(sh2_fixture)
 add_test(NAME sh2_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sh2_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER})

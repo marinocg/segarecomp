@@ -1,0 +1,83 @@
+#pragma once
+#include "segarecomp/iso9660.hpp"
+#include "segarecomp/sha256.hpp"
+#include "segarecomp/recompiler/executable_image.hpp"
+#include <array>
+#include <utility>
+
+namespace segarecomp::saturn {
+// Post-firmware profile. The caller supplies independent executable authority
+// in load order. Neither a directory entry nor an IP field grants it.
+struct Claim {
+  std::string name, digest;
+  uint32_t address;
+};
+struct Module {
+  Claim claim;
+  uint32_t block;
+  ExecutableImage image;
+};
+struct Boot {
+  std::string identity;
+  uint32_t ip_size, master_stack, slave_stack;
+  std::vector<Module> modules;
+};
+
+inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim> claims) {
+  if (disc.tracks().size() != 1 || disc.tracks()[0].first_lba || claims.empty())
+    return {};
+  const auto read = iso9660_track_reader(disc, 0);
+  std::array<uint8_t, kIso9660BlockBytes> sector{};
+  if (!read(0, sector) ||
+      std::string_view(reinterpret_cast<const char *>(sector.data()), 16) != "SEGA SEGASATURN ")
+    return {};
+  auto field = [&](unsigned offset) {
+    uint32_t value = 0;
+    for (unsigned i = 0; i < 4; ++i)
+      value = (value << 8) | sector[offset + i];
+    return value;
+  };
+  Boot boot{disc.identity(), field(0xe0), field(0xe8), field(0xec), {}};
+  if (boot.ip_size < 0x100 || boot.ip_size > 32768 || boot.ip_size % 4 ||
+      boot.master_stack != 0x06100000 || boot.slave_stack != 0x060ff000 ||
+      field(0xf0) != claims.front().address || field(0xf4))
+    return {};
+  auto volume = read_iso9660_volume(read, disc.total_sectors()).volume;
+  if (!volume || volume->root.block != 18 || volume->root.size != sector.size())
+    return {};
+  auto root = list_iso9660_directory(read, *volume, volume->root);
+  if (root.error != Iso9660Error::none || root.entries.size() < claims.size())
+    return {};
+  for (const auto &claim : claims) {
+    const auto &entry = root.entries[boot.modules.size()];
+    const auto [block, size] = entry.extent;
+    if (entry.directory || entry.identifier != claim.name || block <= 18 ||
+        !size || size > sector.size() || (size | claim.address) % 4 ||
+        claim.address < 0x06000000 || claim.address > 0x060fe000 - size)
+      return {};
+    for (const auto &other : root.entries) {
+      if (&entry == &other)
+        continue;
+      if (other.identifier == claim.name ||
+          (other.extent.block <= block &&
+           (block - other.extent.block) <= (other.extent.size ? (other.extent.size - 1) / 2048 : 0)))
+        return {};
+    }
+    if (!read(block, sector) || sha256_hex(std::span(sector).first(size)) != claim.digest)
+      return {};
+    for (const auto &prior : boot.modules)
+      if (prior.claim.digest == claim.digest && prior.claim.address == claim.address)
+        return {};
+    ExecutableImage image;
+    image.id.value = static_cast<uint32_t>(boot.modules.size() + 1);
+    image.provenance.producer = "saturn.disc";
+    image.provenance.evidence = {{"disc", boot.identity}, {"file", claim.name},
+                                 {"sha256", claim.digest}, {"block", std::to_string(block)}};
+    image.verification = ImageVerification::byte_identity;
+    image.bytes.assign(sector.begin(), sector.begin() + size);
+    image.mappings.push_back({claim.address, 0, size});
+    boot.modules.push_back({claim, block, std::move(image)});
+  }
+  return boot;
+}
+} // namespace segarecomp::saturn

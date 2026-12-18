@@ -48,13 +48,15 @@ typedef void (*sat_trace)(void *, uint64_t, unsigned, uint32_t, unsigned, int, u
 
 // Owns both bus contexts. Keep its address stable after initialization.
 struct sat_machine {
+  struct sat_cd *cd;
+  struct sat_video *video;
   sat_chip chip[2];
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
   uint8_t cartridge[1024];
   struct {
     uint32_t src, dst, remaining;
     uint64_t due, acknowledgements, irq_due;
-    int finishing, pending, masked;
+    int finishing, pending, masked, from_cd;
   } dma;
   // Independent synthetic banks. Zero occupancy disables DMA contention.
   uint64_t busy_until[2];
