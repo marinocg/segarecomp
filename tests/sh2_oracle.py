@@ -10,7 +10,7 @@ yabause/src/sh2int.c to reach its static decode(SHMT_SH2, ...) and SH2delay.
 No emulator source or linked binary is redistributed. CI replays numeric
 expectations against the generated program only. Each input line is a
 big-endian opcode and either its slot or padding. BT/S and BF/S use a compare
-in the slot. JMP and JSR mutate their target register in the slot.
+in the slot. For ordinary two-instruction sequences the second word is a successor, not a slot. JMP and JSR mutate their target register in the slot.
 
 Scope: aligned accesses, no caches, waits, exceptions or interrupts. Yabause
 provides a regression check on nominal cycles only, not hardware timing. Taken slot literals are deliberately absent because

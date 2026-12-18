@@ -32,6 +32,7 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
   if (conditional)
     o << "take ? " << i.taken_states << "u : ";
   o << i.states << "u;\nif(UINT64_MAX-s->cycles<cost) return SH2_CYCLE_OVERFLOW;\n";
+  const auto set_t = [&](const std::string &bit) { o << "s->sr=(s->sr&~1u)|(" << bit << ");"; };
   switch (i.effect) {
   case E::nop:
     break;
@@ -64,6 +65,126 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
     break;
   case E::equal:
     o << "s->sr=(s->sr&~1u)|(" << n << "==" << m << ");";
+    break;
+  case E::addc:
+  case E::subc:
+  case E::negc: {
+    // Capture both operands and incoming T before either output changes.
+    const bool add = i.effect == E::addc;
+    o << "const uint64_t wide=(uint64_t)" << (i.effect == E::negc ? "0u" : n) << (add ? "+" : "-")
+      << m << (add ? "+" : "-") << "(s->sr&1u);" << n << "=(uint32_t)wide;";
+    set_t("wide>UINT32_MAX");
+    break;
+  }
+  case E::addv:
+  case E::subv: {
+    const bool add = i.effect == E::addv;
+    o << "const uint32_t a=" << n << ",b=" << m << ";" << n << "=a" << (add ? "+" : "-") << "b;";
+    set_t(std::string(add ? "(~(a^b)" : "((a^b)") + "&(a^" + n + "))>>31");
+    break;
+  }
+  case E::neg:
+    o << n << "=0u-" << m << ";";
+    break;
+  case E::cmp_eq_imm:
+    set_t(n + "==" + imm);
+    break;
+  case E::cmp_hs:
+    set_t(n + ">=" + m);
+    break;
+  case E::cmp_hi:
+    set_t(n + ">" + m);
+    break;
+  case E::cmp_ge:
+  case E::cmp_gt:
+    // Bias sign bits to compare signed values without converting to signed C integers.
+    set_t("(" + n + "^0x80000000u)" + (i.effect == E::cmp_ge ? ">=" : ">") + "(" + m +
+          "^0x80000000u)");
+    break;
+  case E::cmp_pl:
+    set_t(n + "!=0u && " + n + "<0x80000000u");
+    break;
+  case E::cmp_pz:
+    set_t(n + "<0x80000000u");
+    break;
+  case E::cmp_str:
+    o << "const uint32_t diff=" << n << "^" << m << ";";
+    set_t("!(diff&0xffu)||!(diff&0xff00u)||!(diff&0xff0000u)||!(diff&0xff000000u)");
+    break;
+  case E::dt:
+    o << n << "-=1u;";
+    set_t(n + "==0u");
+    break;
+  case E::movt:
+    o << n << "=s->sr&1u;";
+    break;
+  case E::sett:
+    o << "s->sr|=1u;";
+    break;
+  case E::clrt:
+    o << "s->sr&=~1u;";
+    break;
+  case E::swap_b:
+    o << n << "=(" << m << "&0xffff0000u)|((" << m << "&255u)<<8)|((" << m << ">>8)&255u);";
+    break;
+  case E::swap_w:
+    o << n << "=(" << m << "<<16)|(" << m << ">>16);";
+    break;
+  case E::xtrct:
+    o << n << "=(" << m << "<<16)|(" << n << ">>16);";
+    break;
+  case E::extu_b:
+    o << n << "=" << m << "&255u;";
+    break;
+  case E::extu_w:
+    o << n << "=" << m << "&65535u;";
+    break;
+  case E::bit_not:
+    o << n << "=~" << m << ";";
+    break;
+  case E::and_imm:
+    o << n << "&=" << imm << ";";
+    break;
+  case E::or_imm:
+    o << n << "|=" << imm << ";";
+    break;
+  case E::xor_imm:
+    o << n << "^=" << imm << ";";
+    break;
+  case E::tst:
+  case E::tst_imm:
+    set_t("(" + n + "&" + (i.effect == E::tst ? m : imm) + ")==0u");
+    break;
+  case E::shift_left:
+    o << n << "<<=" << imm << ";";
+    break;
+  case E::shift_right:
+    o << n << ">>=" << imm << ";";
+    break;
+  case E::shll:
+  case E::rotl:
+  case E::rotcl:
+    o << "const uint32_t out=" << n << ">>31;" << n << "=(" << n << "<<1)";
+    if (i.effect == E::rotl)
+      o << "|out";
+    if (i.effect == E::rotcl)
+      o << "|(s->sr&1u)";
+    o << ";";
+    set_t("out");
+    break;
+  case E::shlr:
+  case E::shar:
+  case E::rotr:
+  case E::rotcr:
+    o << "const uint32_t out=" << n << "&1u;" << n << "=(" << n << ">>1)";
+    if (i.effect == E::rotr)
+      o << "|(out<<31)";
+    if (i.effect == E::rotcr)
+      o << "|((s->sr&1u)<<31)";
+    if (i.effect == E::shar)
+      o << "|(" << n << "&0x80000000u)";
+    o << ";";
+    set_t("out");
     break;
   case E::mova:
     o << "s->r[0]=((s->pending?s->target+2u:s->pc+4u)&~3u)+" << imm << ";";

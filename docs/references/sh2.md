@@ -100,3 +100,19 @@ The expanded replay compares R0 as well as R1–R3 and preserves the original
 limits, overlapping operands and wraparound. Use tests/sh2_oracle.py with
 --fixture to compare the catalog and regenerate expectations in memory.
 Manual negative tests exercise access failures separately from emulator replay.
+
+## Register arithmetic evidence
+
+Use **S** (rev 5.00) §§5–6, SH-2 data transfer, arithmetic, logic, shift and
+system control rows. Check the individual ADDC, SUBC, NEGC, ADDV, SUBV, CMP,
+DT, MOVT, CLRT, SETT, SWAP, XTRCT, EXTU, NEG, NOT, TST, AND, OR, XOR, ROT
+and SH instruction descriptions for T and width rules.
+
+The pinned Yabause sh2int.c routines include SH2addc, SH2addv, SH2cmpstr,
+SH2negc, SH2rotcr, SH2shar, SH2subc, SH2subv and SH2xtrct. Replay appends
+63 pairs to the 81 existing pairs, each with eight trials. Tests compare all
+registers, SR, successor PC and nominal cycles and require no data access.
+The authored alu_edges fixture independently checks both T inputs, carry and
+borrow across boundary pairs, byte-lane matches, bit positions 0/15/16/31,
+DT reaching zero, negative immediate comparison and high-half preservation.
+Hardware pipeline timing remains open.

@@ -35,7 +35,7 @@ static oracle_input oracle_seed(unsigned row, unsigned trial) {
   v.payload = trial < 4 ? edges[trial] : v.r[10];
   // Keep the original S01 seeds unchanged. Subsequent memory cases include
   // aligned wrap boundaries and still randomize the register data.
-  if (row >= 31) {
+  if (row >= 31 && row < 81) {
     v.r[0] &= ~3u;
     v.gbr &= ~3u;
     if (trial < 2) {

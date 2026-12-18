@@ -181,12 +181,63 @@ static void slots(void) {
   s.cycles = UINT64_MAX;
   assert(sh2_run(&s, 1) == SH2_CYCLE_OVERFLOW && !s.pending);
 }
+// Fixed independent edge vectors. The oracle corpus supplies randomized coverage.
+static void alu_edges(void) {
+  sh2_state s = {0};
+  s.image = 6;
+  const uint32_t flags = 0x3f2u;
+  const uint32_t edge[] = {0, 0x7fffffffu, 0x80000000u, UINT32_MAX};
+  const uint32_t bits[] = {1, 0x8000, 0x10000, 0x80000000u};
+  for (uint32_t t = 0; t < 2; t++) {
+    for (unsigned a = 0; a < 4; a++) {
+      for (unsigned b = 0; b < 4; b++) {
+        const int64_t sum = (int64_t)edge[a] + edge[b] + t;
+        const int64_t difference = (int64_t)edge[a] - edge[b] - t;
+        s.pc = 0x3000;
+        s.sr = flags | t;
+        s.r[1] = edge[a];
+        s.r[2] = edge[b];
+        assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == (uint32_t)sum);
+        assert(s.sr == (flags | (sum > UINT32_MAX)));
+        s.sr = flags | t;
+        s.r[1] = edge[a];
+        assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == (uint32_t)difference);
+        assert(s.sr == (flags | (difference < 0)));
+      }
+      s.pc = 0x3004;
+      s.sr = flags | t;
+      s.r[1] = bits[a];
+      assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == (bits[a] * 2u + t));
+      assert(s.sr == (flags | (a == 3)));
+      assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == bits[a] && s.sr == (flags | t));
+      assert(sh2_run(&s, 1) == SH2_BUDGET);
+      assert(s.r[1] == (a == 3 ? 0xc0000000u : bits[a] / 2) && s.sr == (flags | (a == 0)));
+      s.r[1] = 0;
+      s.r[2] = UINT32_MAX ^ (0xffu << (8 * a));
+      s.sr = flags | t;
+      assert(sh2_run(&s, 1) == SH2_BUDGET && s.sr == (flags | 1u));
+    }
+  }
+  s.pc = 0x300c;
+  s.r[1] = 1;
+  s.sr = flags;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == 0 && s.sr == (flags | 1u));
+  s.r[0] = 0xffffff80u;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.sr == (flags | 1u));
+  s.r[2] = 0xaa55aa55u;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == 0xaa5555aau && s.sr == (flags | 1u));
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[0] == 0x80 && s.sr == (flags | 1u));
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[0] == 0x80 && s.sr == flags);
+  s.r[0] = 0x100;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[0] == 0x100 && s.sr == (flags | 1u));
+}
 int main(int argc, char **argv) {
   assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
   program();
   image_handoff();
   addressing();
   slots();
+  alu_edges();
   oracle();
   return 0;
 }

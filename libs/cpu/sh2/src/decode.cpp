@@ -121,6 +121,70 @@ Name classify(unsigned w) {
     return "";
   }
 }
+// Only fixed shifts use a count. Immediate comparisons sign-extend, logic zero-extends.
+void decode_register_alu(Instruction &i) {
+  struct Row {
+    Name form;
+    Effect effect;
+    unsigned count = 0;
+  };
+  static constexpr Row rows[] = {{"addc", Effect::addc},
+                                 {"addv", Effect::addv},
+                                 {"subc", Effect::subc},
+                                 {"subv", Effect::subv},
+                                 {"neg", Effect::neg},
+                                 {"negc", Effect::negc},
+                                 {"cmp/eq.imm", Effect::cmp_eq_imm},
+                                 {"cmp/hs", Effect::cmp_hs},
+                                 {"cmp/ge", Effect::cmp_ge},
+                                 {"cmp/hi", Effect::cmp_hi},
+                                 {"cmp/gt", Effect::cmp_gt},
+                                 {"cmp/pl", Effect::cmp_pl},
+                                 {"cmp/pz", Effect::cmp_pz},
+                                 {"cmp/str", Effect::cmp_str},
+                                 {"dt", Effect::dt},
+                                 {"movt", Effect::movt},
+                                 {"sett", Effect::sett},
+                                 {"clrt", Effect::clrt},
+                                 {"swap.b", Effect::swap_b},
+                                 {"swap.w", Effect::swap_w},
+                                 {"xtrct", Effect::xtrct},
+                                 {"extu.b", Effect::extu_b},
+                                 {"extu.w", Effect::extu_w},
+                                 {"not", Effect::bit_not},
+                                 {"and.imm", Effect::and_imm},
+                                 {"or.imm", Effect::or_imm},
+                                 {"xor.imm", Effect::xor_imm},
+                                 {"tst", Effect::tst},
+                                 {"tst.imm", Effect::tst_imm},
+                                 {"rotl", Effect::rotl},
+                                 {"rotr", Effect::rotr},
+                                 {"rotcl", Effect::rotcl},
+                                 {"rotcr", Effect::rotcr},
+                                 {"shal", Effect::shll},
+                                 {"shar", Effect::shar},
+                                 {"shll", Effect::shll},
+                                 {"shlr", Effect::shlr},
+                                 {"shll2", Effect::shift_left, 2},
+                                 {"shll8", Effect::shift_left, 8},
+                                 {"shll16", Effect::shift_left, 16},
+                                 {"shlr2", Effect::shift_right, 2},
+                                 {"shlr8", Effect::shift_right, 8},
+                                 {"shlr16", Effect::shift_right, 16}};
+  for (const auto &row : rows) {
+    if (i.form != row.form)
+      continue;
+    i.effect = row.effect;
+    if (row.count)
+      i.immediate = row.count;
+    if (i.form.ends_with(".imm")) {
+      i.n = 0;
+      if (i.effect != Effect::cmp_eq_imm)
+        i.immediate = i.word & 255u;
+    }
+    return;
+  }
+}
 uint32_t extend(unsigned value, unsigned sign) { return (value ^ sign) - sign; }
 } // namespace
 Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
@@ -225,7 +289,8 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
                                            : F::ret;
     if (f == "jmp" || f == "jsr" || f == "rts")
       i.effect = E::transfer;
-  }
+  } else
+    decode_register_alu(i);
   i.slot_legal = i.flow == F::next || i.flow == F::sleep;
   if (i.effect != E::reject) {
     i.states = i.delayed && i.flow != F::conditional ? 2 : 1;

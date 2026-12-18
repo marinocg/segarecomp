@@ -20,7 +20,10 @@ bt bf bt/s bf/s bra bsr jmp jsr rts mova
 mov.b.pre mov.w.pre mov.l.pre mov.b.post mov.w.post mov.l.post
 mov.b.index_load mov.w.index_load mov.l.index_load mov.b.index_store mov.w.index_store mov.l.index_store
 mov.b.disp_load mov.w.disp_load mov.l.disp_load mov.b.disp_store mov.w.disp_store mov.l.disp_store
-mov.b.gbr_load mov.w.gbr_load mov.l.gbr_load mov.b.gbr_store mov.w.gbr_store mov.l.gbr_store""".split())
+mov.b.gbr_load mov.w.gbr_load mov.l.gbr_load mov.b.gbr_store mov.w.gbr_store mov.l.gbr_store
+addc addv subc subv neg negc cmp/eq.imm cmp/hs cmp/ge cmp/hi cmp/gt cmp/pl cmp/pz cmp/str dt movt sett clrt
+swap.b swap.w xtrct extu.b extu.w not and.imm or.imm xor.imm tst tst.imm
+rotl rotr rotcl rotcr shal shar shll shlr shll2 shll8 shll16 shlr2 shlr8 shlr16""".split())
 
 
 def ratchet(tested, implemented):
@@ -58,15 +61,15 @@ def catalog(exe):
     assert len(legal) == 53752
     cases = (HERE/"sh2_oracle.txt").read_text().splitlines()
     # Protect the original program order, which determines the seed and guest PC.
-    prefix = ("\n".join(cases[:31]) + "\n").encode()
-    assert hashlib.sha256(prefix).hexdigest() == "76c6aac49412aae1e87c247ac203824f8786f6e64e711e985d9be5fc25570e0b"
+    prefix = ("\n".join(cases[:81]) + "\n").encode()
+    assert hashlib.sha256(prefix).hexdigest() == "44b70d9d9f3b7ac55fa68789ee928f85cdefa42bc99169fdffbe90eb5b873902"
     blocks = (HERE/"sh2_oracle_expected.inc").read_text().split("// ")[1:]
     assert [block.splitlines()[0] for block in blocks] == cases
     assert all(len(block.splitlines()[1:]) == 8 for block in blocks)
     assert all(line.startswith("{") for block in blocks for line in block.splitlines()[1:])
     tested = {expected[int(line.split()[0], 16)] for line in cases}
     ratchet(tested, implemented)
-    for removed in ("jmp", "mov.l.pre", "mov.b.index_load", "mova"):
+    for removed in ("jmp", "mov.l.pre", "mov.b.index_load", "mova", "addc", "swap.b", "shar"):
         try:
             ratchet(tested - {removed}, implemented)
         except ValueError:

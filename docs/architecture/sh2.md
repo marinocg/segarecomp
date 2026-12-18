@@ -72,6 +72,25 @@ R0 and an unsigned eight-bit displacement scaled by width. MOVA writes the
 aligned PC base plus four times the displacement to R0 without touching the
 bus. Its delayed base follows the same rule as MOV.L literals below.
 
+## Register arithmetic and T
+
+The decoder assigns CPU effects and normalizes implicit R0 operands and shift
+counts before C11 emission. CMP/EQ sign-extends the immediate. AND, OR, XOR
+and TST use eight unsigned bits. CMP/STR compares corresponding byte lanes.
+SWAP.B preserves the source's high half and XTRCT takes the middle word pair
+from the concatenation of source and destination.
+
+ADDC, SUBC and NEGC consume the original T. The generated unsigned 64-bit
+intermediate holds either an exact sum or a modular difference. A result above
+UINT32_MAX indicates carry or borrow for these operand ranges. ADDV and SUBV
+use original and result sign bits. Signed comparisons bias the sign bit before
+unsigned comparison. No guest signed overflow is evaluated in host C.
+
+Single-bit shifts and rotates publish the outgoing bit. ROTCL and ROTCR read
+the prior T before replacing it. SHAR explicitly reinserts bit 31. Shifts by
+2, 8 and 16 preserve T. No operation in this group modifies any other SR bit
+or touches the data bus. See the [register checks](../references/sh2.md#register-arithmetic-evidence).
+
 ## Transfers and stops
 
 For an instruction at P, BF and BT either continue at P + 2 or jump to

@@ -37,6 +37,9 @@ void catalog() {
   require(gbr.mode == AddressMode::gbr && gbr.n == 0 && gbr.immediate == 1020);
   require(decode(0x2ff6).mode == AddressMode::predecrement);
   require(decode(0x6ff6).mode == AddressMode::indirect);
+  require(decode(0x8880).immediate == 0xffffff80u && decode(0x8880).n == 0);
+  require(decode(0xcb80).immediate == 128 && decode(0xcb80).n == 0);
+  require(decode(0x4f29).immediate == 16 && decode(0x4f29).n == 15);
   for (unsigned w = 0; w < 65536; ++w) {
     const auto i = decode(static_cast<uint16_t>(w));
     std::cout << (i.encoding == Encoding::legal      ? i.form
@@ -63,12 +66,16 @@ void fixture(ExecutableImageSet &set, const char *path) {
   add(set, 0x06010000, words);
   add(set, 0x1000,
       {0xa001, 0x9101, 0x0009, 0x0009, 0x8d04, 0xd100, 0x0009, 0x0009, 0xa000, 0x000b, 0xa000,
-       0x0008, 0xa000, 0x6132, 0x0000, 0xa000});
+       0x0019, 0xa000, 0x6132, 0x0000, 0xa000});
   // Stack self-store in a slot, pop to R0, indexed/displacement/GBR faults,
   // then MOVA at both alignments and in conditional slots.
   add(set, 0x2000,
       {0xa000, 0x2ff6, 0x60f6, 0x013e, 0x513f, 0xc6ff, 0xc700, 0xc7ff, 0x8d04, 0xc701, 0x2004,
        0x6004});
+  // ADDC, SUBC, ROTCL/ROTCR, SHAR, CMP/STR, DT, CMP/EQ #imm, SWAP.B, AND, TST twice.
+  add(set, 0x3000,
+      {0x312e, 0x312a, 0x4124, 0x4125, 0x4121, 0x212c, 0x4110, 0x8880, 0x6128, 0xc980, 0xc880,
+       0xc880});
   auto invalid = set;
   invalid.platform_selector = false;
   require(!emit(std::cout, invalid).error.empty());
