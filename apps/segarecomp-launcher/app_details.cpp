@@ -928,8 +928,9 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
                    "Mods are optional packages (.segapatch) made for this exact game. Each one is verified against your original game before anything is installed, and is prepared as its own separate program. The original game, its program and its save data are never changed.") + ctx_.u(8.0F);
     if (entry.sega_cd.native()) {   // SEG-154-T010: said before a package is chosen; installing one is refused with the same words
       ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y - ctx_.u(4.0F)));
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::warn, inner, scd::message(scd::Refusal::native_mod_unsupported)) + ctx_.u(4.0F);
-    } else if (disc_game) {
+      y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner, "This game uses the Segarecomp firmware. Only a mod that says it supports it can be installed here; for any other mod, add the same disc with your own BIOS image.") + ctx_.u(4.0F);
+    }
+    if (disc_game) {
       ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y - ctx_.u(4.0F)));
       y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Sega CD mods are experimental. Every mod has its own program, backup RAM, save states and recordings. Checking a package reads your whole disc, which takes a moment.") + ctx_.u(4.0F);
     }
@@ -940,8 +941,8 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
     const bool needs_prep = selected != nullptr && !built_of(selected->identity);
     const ModStatus sel_status = selected != nullptr ? mod_status_of(entry, info, *selected) : ModStatus{};
     const bool selectable_mod = selected != nullptr && sel_status.code != "needs_approval" && sel_status.code != "incompatible_package_missing";
-    if (button(ctx_, "patch_install", "Install mod...", ImVec2(ctx_.u(150.0F), bh), Style::secondary, !(busy_now || info.rom_missing || entry.sega_cd.native()), ctx_.icon("import"))) browse_patch(entry.id());
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, entry.sega_cd.native() ? "Mods do not work with the Segarecomp firmware yet." : info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Choose a .segapatch package you already have. It is verified against your original game and previewed before anything is installed. Nothing is downloaded.");
+    if (button(ctx_, "patch_install", "Install mod...", ImVec2(ctx_.u(150.0F), bh), Style::secondary, !(busy_now || info.rom_missing), ctx_.icon("import"))) browse_patch(entry.id());
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Choose a .segapatch package you already have. It is verified against your original game and previewed before anything is installed. Nothing is downloaded.");
     if (selected != nullptr) {
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
       const bool preparing = is_building(entry.id());

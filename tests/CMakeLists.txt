@@ -2771,7 +2771,10 @@ foreach(_part workflow faults)
   add_test(NAME mod_scd_gameplay_${_part}_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_scd_gameplay_test.py
     $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR} ${_part})
 endforeach()
-set(_scd_mod_tests mod_scd_gameplay_test mod_scd_gameplay_workflow_test mod_scd_gameplay_faults_test)
+# SEG-154 (ADR 0373): the same mods on the native firmware - the declaration, a disc edit with Luau and with C11, checkpoints, `disc-diff-run` and `mod test`; no BIOS file exists in it.
+add_test(NAME mod_scd_native_firmware_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mod_scd_native_firmware_test.py
+  $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set(_scd_mod_tests mod_scd_gameplay_test mod_scd_gameplay_workflow_test mod_scd_gameplay_faults_test mod_scd_native_firmware_test)
 set_tests_properties(${_scd_mod_tests} PROPERTIES TIMEOUT 1500 PROCESSORS 2)
 set_property(TEST ${_scd_mod_tests} APPEND PROPERTY LABELS full fast)
 set_property(TEST ${_scd_mod_tests} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")

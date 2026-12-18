@@ -25,6 +25,7 @@ Dependency direction: `SEG-148-T001 -> SEG-145-T005 -> SEG-145-T006`. SEG-148-T0
   It is reused unchanged. Changing any byte of any file, any name or the layout changes it.
 * **Source kind** `disc-image`: `{"kind":"disc-image","disc_identity":"<hex64>"}`. Platform must be `sega-cd`. Reserved in schema 3; resolved here.
 * **BIOS requirement**: declared, never packaged: `"bios":{"requirement":"digest","sha256s":[...]}` or `{"requirement":"class","class":"<token>"}` where the class names a BIOS profile known to the runtime (ADR 0130). The build verifies the user-supplied BIOS satisfies the declaration (`E_DISC_BIOS` otherwise).
+  Optional `"native_firmware":"supported"`: the package also runs on the native firmware, which has no image to compare; without it `--firmware native` is refused (`E_DISC_BIOS`). The native firmware identity takes the BIOS digest's place in the variant key (ADR 0373).
   A package that embeds a BIOS or any disc content is rejected.
 * The existing save-state binding to the exact disc and BIOS identity (ADR 0279) continues to apply, with the **effective** disc identity (section 6).
 

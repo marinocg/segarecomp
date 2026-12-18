@@ -290,6 +290,13 @@
      "sha256": "2d8beb22fab0fc07f7ba9bc5faf05880a90e2d77b8f7d4d8dfb0d36948026bce",
      "change": "additive",
      "note": "ADR 0366 2.13: sega-cd build, emit and boot-contract accept --firmware-profile <id> with --firmware native; native builds refuse a disc whose header names no region or no supported one."
+    },
+    {
+     "revision": 6,
+     "tier": "beta",
+     "sha256": "13a3fc061c6c50b46a02f5e9ae73898c570114a605835710c2dd45b0d510a523",
+     "change": "additive",
+     "note": "SEG-154 (ADR 0373): mod apply, disc-build, disc-diff-run and test take --firmware native in the place of --bios (disc-build also --firmware-profile)"
     }
    ]
   },
