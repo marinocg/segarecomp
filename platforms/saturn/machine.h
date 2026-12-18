@@ -36,6 +36,8 @@ typedef struct {
   int issuing, accessed;
   int held, capture;
   uint64_t ready, captures, acknowledgements;
+  uint64_t capture_due, wake_due;
+  int waking, standby;
   int unknown_wait, unknown_visibility;
   // Explicit replay snapshot of the first high RAM line on this chip.
   uint8_t line[16];
@@ -51,7 +53,7 @@ struct sat_machine {
   uint8_t cartridge[1024];
   struct {
     uint32_t src, dst, remaining;
-    uint64_t due, acknowledgements;
+    uint64_t due, acknowledgements, irq_due;
     int finishing, pending, masked;
   } dma;
   // Independent synthetic banks. Zero occupancy disables DMA contention.
@@ -59,6 +61,8 @@ struct sat_machine {
   uint32_t dma_occupancy;
   int sound_held;
   int unknown_control_delay, unknown_wake_delay;
+  // Scripted external ticks. Never include nominal CPU exception entry.
+  uint32_t command_ticks, release_ticks, capture_ticks, scu_ticks, wake_ticks;
   uint64_t now, command_due, completed;
   unsigned command;
   sat_trace trace;

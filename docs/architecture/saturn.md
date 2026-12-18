@@ -142,7 +142,7 @@ ctest --test-dir build/dev --no-tests=error --output-on-failure -R 'saturn|sh2|a
 The test generates the authored `--saturn` set in sh2_fixture.cpp. Images 1
 and 2 start at 0x8000, call identical read-only code at 0x8020 in their own
 views and poll. Images 3 and 4 start at 0x9000 with handlers at 0x900c.
-Image 5 is byte-guarded high RAM at 0x06000000. No firmware is loaded.
+Images 5 and 6 guard two versions of high RAM at 0x06000000. No firmware is loaded.
 The caller owns one stationary board with two embedded bus contexts.
 
 * Use **M** table 1.1 at 28,636,400 Hz after synthetic startup. Zero RAM
@@ -154,7 +154,7 @@ The caller owns one stationary board with two embedded bus contexts.
   timing history and capture latch. Diagnostic totals survive. Sound stays held.
 * The only shared CPU data windows are 1 MiB each at 0x00200000 and
   0x06000000. Require natural alignment and big-endian byte order. Other
-  aliases and peripherals are refused except the three write ports below.
+  access is restricted to the three write ports and optional alias below.
   Frame entry validates the private stack and vector before either push.
 * One budget unit issues one CPU boundary or consumes one device edge.
   Compare integer next-ready ticks. Ties resolve in order of SMPC completion
@@ -163,11 +163,11 @@ The caller owns one stationary board with two embedded bus contexts.
   additive wait determine its next ready tick. This simplifies the proposed
   bus completion model above. No in-flight arbitration is inferred.
   A deadline refusal retains the pending slot and wait. Sleeping CPUs
-  rejoin at the later of their ready tick and the signal. No runnable CPU
+  begin recovery at the later of their ready tick and the signal. No runnable CPU
   or device edge returns SH2_SLEEPING. The scheduler reserves ten ticks plus
   the wait near integer overflow and refuses an unsafe step.
 * **M** pp. 23–24 supplies SSHON and SSHOFF. Only master byte writes 2 and
-  3 at 0x2010001f are accepted. Completion one tick later is a fixture rule.
+  3 at 0x2010001f are accepted. Completion defaults to one tick.
   The command latch and completion counter stand in for the full SMPC protocol.
   **D** §§5–6 supplies the peer capture ports. Each chip has one coalescing
   input, assigned level 8 and vector 0x60 here. A successful CPU frame
@@ -182,6 +182,34 @@ The caller owns one stationary board with two embedded bus contexts.
   DMA running. SCU reset cancels outstanding beats and completion, preserves
   committed bytes and restores the mask. No same-bus work RAM copy is offered.
 
+### Bounded timing and visibility probes
+
+The following inputs are authored scenarios. They exercise the machine
+boundary while physical measurements remain outstanding.
+
+* With `sat_plan`, declare one fetch, read or write for the next image and
+  PC. Each RAM bank tracks its next available tick. Occupancy starts at the
+  grant. Only the time waiting for that grant adds CPU cycles. For example,
+  a load requested at tick 1 after a five-tick reservation at tick 0 issues
+  at tick 5. Its four wait states plus one intrinsic state leave it ready at
+  tick 6. Deadline retries consume neither the reservation nor the wait.
+  A declared operation must match the generated access. Omit the plan for
+  ordinary uncontended execution. Multi-access overlap and collisions
+  requiring a DMA beat to move are outside this model.
+* `sat_fill` snapshots 16 bytes at 0x06000000 for one chip. The explicit
+  cache-through alias 0x26000000 accesses backing RAM for that line.
+  Peer and DMA writes leave a snapshot stale. `sat_purge` discards only
+  that chip's view. The fixture checks the original ADD #1 slot, a refused
+  mid-slot image change, and ADD #2 from the replacement image after a
+  clean handoff. No replacement policy, implicit fills or write-back.
+* The command, release, capture, SCU and wake tick inputs are external
+  to CPU issue costs. The test scripts command completion at tick 3 and
+  release four ticks later. A capture arrives at tick 5 or a DMA completion
+  at tick 2 reaches the CPU at tick 8. Seven recovery ticks and nine nominal
+  CPU entry states put the first handler fetch at tick 21 or 24, respectively.
+  The test checks these times after repeated deadline refusals under all
+  three budget sizes. Reset wins a tie with recovery. Standby is unsupported.
+
 ### Evidence limits
 
 The native test compares budgets 1, 7 and 128 (uninterrupted for these
@@ -192,7 +220,7 @@ stacked return PCs, issue and acknowledgement order, restored stacks and
 byte visibility. See **H** §§4–5 and **D** §§3–7 for the CPU and board
 boundaries. Retain the full SH-2 qualification exclusions.
 
-No physical arbitration, cached fetch, standby or physical delay profile
+No measured arbitration, cache, standby or physical delay profile
 is admitted. Unknown waits and control or wake delays stop with
 SH2_TIMING_UNAVAILABLE. Unknown instruction visibility stops with SH2_CHANGED
 even for matching RAM. A matching visible slot must retain its original

@@ -329,6 +329,18 @@ static void visibility(void) {
   }
 }
 static void arbitration(void) {
+  // Drive the actual store and load with RAM contention, without a
+  // scripted ordering of the two cores. A competing grant is not a retry.
+  boot();
+  sat_slave(&m, 1);
+  master->pc = slave->pc = 0x8004;
+  master->r[1] = 41;
+  assert(sat_plan(&m.chip[0], SAT_WRITE, master->r[3], 4, 3) == SH2_OK);
+  assert(sat_plan(&m.chip[1], SAT_READ, slave->r[3], 4, 1) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, master->r[3], 4) == 41);
+  master->sleeping = 1;
+  assert(sat_run(&m, 1) == SH2_BUDGET && slave->r[0] == 41);
+  assert(m.now == 3 && slave->cycles == 4 && m.chip[1].data_wait == 3);
   for (unsigned i = 0; i < 2; ++i) {
     for (unsigned high = 0; high < 2; ++high) {
       boot();
@@ -425,6 +437,69 @@ static void cached_slot(unsigned id, int dma, int purge) {
   assert(!s->pending && s->image == 6);
 }
 
+static void timed_edges(unsigned budget) {
+  boot();
+  master->sleeping = 1;
+  m.command_ticks = 3;
+  m.release_ticks = 4;
+  m.chip[1].boot.image = 4;
+  m.chip[1].boot.entry = 0x9000;
+  store(master, SAT_COMREG, 1, SAT_SSHON);
+  finish(budget);
+  assert(m.completed == 1 && m.now == 7 && slave->pc == 0x9002);
+  assert(slave->cycles == 3 && m.chip[1].ready == 10);
+
+  for (int dma = 0; dma < 2; ++dma) {
+    setup_dma();
+    m.capture_ticks = 5;
+    m.scu_ticks = 6;
+    m.wake_ticks = 7;
+    // Capture at tick 5 or DMA completion at 2 reaching INTC at 8.
+    uint64_t signal = dma ? 8 : 5;
+    if (dma) {
+      m.dma.masked = 0;
+      assert(sat_dma_start(&m, SAT_ABUS + 4, SAT_HIGH + 16, 4) == SH2_OK);
+    } else {
+      store(slave, SAT_HIGH + 16, 4, 42);
+      store(slave, SAT_TO_MASTER, 2, 0);
+    }
+    master->deadline_enabled = 1;
+    master->deadline = 8;
+    sh2_stop result;
+    do {
+      result = sat_run(&m, budget);
+    } while (result == SH2_BUDGET);
+    assert(result == SH2_DEADLINE && m.now == signal + 7);
+    assert(master->sleeping && !master->cycles && !m.dma.acknowledgements);
+    assert(sat_run(&m, 1) == SH2_DEADLINE && m.now == signal + 7);
+    master->deadline = 9;
+    assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x900c);
+    assert(master->cycles == 9 && m.chip[0].ready == signal + 7 + 9);
+    master->deadline_enabled = 0;
+    assert(sat_run(&m, 1) == SH2_BUDGET && m.now == signal + 7 + 9);
+    assert(master->r[0] == 42 && master->pc == 0x900e);
+    finish(budget);
+    assert(master->r[9] == 1 && m.dma.acknowledgements == (unsigned)dma);
+  }
+
+  setup_dma();
+  m.wake_ticks = 5;
+  store(master, SAT_TO_SLAVE, 2, 0);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[1].waking);
+  m.command_ticks = 5;
+  store(master, SAT_COMREG, 1, SAT_SSHOFF);
+  finish(budget);
+  assert(m.now == 5 && m.chip[1].held && !m.chip[1].waking && !slave->cycles);
+  m.chip[0].standby = 1;
+  assert(sat_run(&m, 1) == SH2_UNSUPPORTED);
+  boot();
+  m.now = UINT64_MAX - 2;
+  m.release_ticks = 2;
+  uint32_t cmd = SAT_SSHON;
+  assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &cmd) == SH2_BUS_ERROR && !m.command);
+  m.scu_ticks = 1;
+  assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH, 4) == SH2_CYCLE_OVERFLOW);
+}
 int main(void) {
   for (unsigned i = 0; i < 2; ++i)
     for (int dma = 0; dma < 2; ++dma)
@@ -437,6 +512,9 @@ int main(void) {
   dma_checks();
   visibility();
   arbitration();
+  timed_edges(1);
+  timed_edges(7);
+  timed_edges(128);
   for (int irq = 0; irq <= 1; ++irq) {
     uint64_t expected = replay(128, irq);
     assert(expected == (irq ? UINT64_C(0xe345aa3b36941536) : UINT64_C(0xd8c72bf29f69f66d)));
