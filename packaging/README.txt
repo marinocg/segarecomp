@@ -23,12 +23,13 @@ Good to know
 * Compatibility is experimental. Sega Genesis / Mega Drive images and (baseline) Sega Master System images
   are supported, and many games will not translate or run correctly yet. A Master System cartridge's mapper cannot be
   detected: the launcher asks you to choose it (or reads a `<rom name>.mapper.json` file beside the ROM). "Compatibility unknown" means nothing is known about that ROM.
-* Sega CD (experimental): "Add game" with the disc's CUE file, then your own BIOS image when asked, references both; nothing is
-  copied, and none of it is part of this package. Choose Prepare and Segarecomp compiles a playable program from those two files on this
+* Sega CD (experimental): "Add game" with the disc's CUE file, then choose your own BIOS image or, for a Japanese, US or European
+  disc, the Segarecomp firmware (the project's own replacement; no BIOS file needed, experimental). Your files are referenced, never
+  copied, and no Sega BIOS is part of this package. Choose Prepare and Segarecomp compiles a playable program from them on this
   computer (several minutes the first time; it can be cancelled). The build finds which code the disc loads by running the console from reset;
   code that does not exist verbatim on the disc (generated or decompressed at run time) is never guessed: the program stops there with a typed
   stop and the build says so. A program built elsewhere with the developer procedure (docs/product/sega-cd-play.md) can still be imported
-  and is verified against your BIOS and disc. Sega CD plays CD music, PCM, FM and PSG sound; the internal save RAM persists between sessions.
+  and is verified against your BIOS (or the Segarecomp firmware) and disc. Sega CD plays CD music, PCM, FM and PSG sound; the internal save RAM persists between sessions.
 * Widescreen and game patches (Genesis, Master System and Sega CD; new since v0.7.0): in a game, Esc > Quick Settings or Video & Display has
   Widescreen Mode (Original, Extended Backgrounds, Enhanced Widescreen), Widescreen Width (4:3 to 16:9) and Side Presentation (Comfort,
   Borders, Raw Extension), saved per game. Support is reported honestly and is often "Partial": it never reveals game world the game did

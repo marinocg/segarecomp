@@ -43,8 +43,8 @@ frames START is held, and `profile`, the native firmware profile to compare with
 
 ## Results per profile
 
-The table is the run of firmware 0.11.0 (160 library cases and 21 service cases per original). `abi/reference-results.json` is for firmware 0.12.0 and holds only the US 1.00 and 1.10 sections, the only originals every
-case passes on: `library`, `cdbios` (which includes the backup RAM and service cases) and `mburam` (the cartridge). The inventory's `reference` marks rest on them alone; the other originals were not run again with 0.12.0. The other profiles are **qualification runs**: their differences are recorded here and are not accepted by rule.
+The table is the run of firmware 0.11.0 (160 library cases and 21 service cases per original). `abi/reference-results.json` is for firmware 0.12.1 and holds only the US 1.00 and 1.10 sections, the only originals every
+case passes on: `library`, `cdbios` (which includes the backup RAM and service cases) and `mburam` (the cartridge). The inventory's `reference` marks rest on them alone; the other originals were not run again with 0.12.0 or 0.12.1. The other profiles are **qualification runs**: their differences are recorded here and are not accepted by rule.
 
 | original | profile | library: equal + accepted / different / not comparable | services: equal / different / not comparable |
 | --- | --- | --- | --- |
@@ -62,6 +62,9 @@ instead of stopping, on both sides: the Japanese security block takes the sub's 
 
 The waits of the sub firmware were compared with a probe of their own (main's bus request while the sub waits, ADR 0371 section 3): every US and European original grants it during a `_WAITVSYNC` loop and
 not after the sub program has returned to the kernel.
+
+The state at the program's start (memory mode register and main's Word RAM bank, ADR 0370 section 1) was observed with a separate probe disc on all ten originals; `sega_cd_native_firmware_test` (case `handoff`) holds the
+native firmware to it.
 
 ## What it cannot show
 

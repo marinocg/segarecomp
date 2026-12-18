@@ -11,6 +11,12 @@
   `$FF0600`, whatever its size says. An address beyond the boot area is refused (BAD_HEADER, our choice).
 - At the IP: A7 = `$FFFFFCFC` with one return address, V-INT unmasked, main's communication flag byte `$80`, VDP registers 04 64 30 34 07 5C 00 00 00 00 00 00 81 2F 00 02 11 00 00, the row width cache 128.
   What an original leaves in VRAM, CRAM and free work RAM (its own pictures) is not imitated.
+- **Word RAM at the start** (firmware 0.12.1; corrects a 0.12.0 handover in 2M mode owned by main). The memory mode register reads mode byte `$05` for both processors - 1M mode, `RET` = 1, `DMNA` = 0 - at the
+  program's first instruction and at the SP's init, and stays so until the program changes it. Main's bank holds the IP image as copied to `$FF0000` (compared over the first `$4000` bytes with a program's own bytes). Observed with probe
+  discs under US 1.00, 1.10, 2.00, 2.11, CDX 2.21, Europe 1.00 and 2.00 (with and without a START press, a small and a large IP, a slow SP init): all the same. The Japanese originals read `$05` for main at the IP;
+  their sub never starts the probe's program. A title that relies on it: a Word RAM handshake started from 2M never completes.
+  Native order: main copies the IP out of 2M Word RAM and signals the sub; the sub switches the mode before `_USERCALL0`; main then copies the IP image to its bank and enters it.
+- Not imitated: the originals also leave the PRG RAM write protection at `$2A`; the native firmware leaves it at 0.
 - The main V-INT slot does nothing but raise IFL2 until a program installs its handler. The hook slot of VBLANK_HANDLER is `$FFFDA8`.
 - Main exception slots from `$FFFD78`: CHK, address error and illegal instruction, zero divide, TRAPV, line A, line F, privilege, trace. The sub's slots are where the manual has them.
 

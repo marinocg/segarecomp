@@ -114,7 +114,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "replace", "wram", "nest", 
-         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more", "mainlib_endless", "mod_game")
+         "bad_open", "leds", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more", "mainlib_endless", "mod_game", "handoff")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -194,6 +194,35 @@ def boot_copy_ip():
     code = m.assemble()
     assert len(code) <= BOOT_COPY_AT
     return code + bytes(BOOT_COPY_AT - len(code)) + routine
+
+
+def handoff_ip():
+    """What the program finds at its start (ADR 0370 section 1): the memory mode register at the first instruction (RESULT+4), then main's Word RAM bank against the IP
+    image in work RAM (RESULT+6: the count of long words that differ); then ip_program's handshake."""
+    m = F.Asm(F.ip_base())
+    m.move("w", F.absl(GA_MAIN + 2), F.absl(RESULT + 4))
+    if not F.IP_PREFIX:
+        m.jsr(F.absl(0x000364))
+    m.move("w", F.imm(0x1111), F.absl(RESULT))
+    m.lea(F.absl(0xFF0000), 0)
+    m.lea(F.absl(0x200000), 1)
+    m.moveq(0, 1)
+    m.move("w", F.imm(0x600 // 4 - 1), F.d(0))
+    m.label("compare")
+    m.move("l", ("inc", 0), F.d(2))
+    m.alu("cmp", "l", ("inc", 1), 2)
+    m.bcc("eq", "same")
+    m.quick("add", "w", 1, F.d(1))
+    m.label("same")
+    m.dbra(0, "compare")
+    m.move("w", F.d(1), F.absl(RESULT + 6))
+    m.label("wait")
+    m.immop("cmp", "w", 0x5A5A, F.absl(GA_MAIN + 0x22))
+    m.bcc("ne", "wait")
+    m.move("w", F.imm(0x2222), F.absl(RESULT + 2))
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.stop(0x2700)
+    return m.assemble()
 
 
 def mod_game_ip():
@@ -592,6 +621,7 @@ def regs_main(code):
 
 
 def wram_main(code):
+    code.move("b", F.imm(0x01), F.absl(GA_SUB + 0x03))           # the program starts in 1M (ADR 0370 section 1): back to 2M, main's
     wait_idle(code, "toc0")
     request(code, 0x0020, 16, 1)
     code.move("b", F.imm(3), F.absl(GA_SUB + 0x04))
@@ -865,6 +895,8 @@ def sp_program(bad_table=False, case="boot", wrap=False):
     code = F.Asm(0x6000 + table_offset + 8)
     code.label("init")
     code.move("w", F.imm(0x3333), F.absl(SUB_MARK))
+    if case == "handoff":
+        code.move("w", F.absl(GA_SUB + 2), F.absl(SUB_MARK + 4))  # the memory mode as the SP's init finds it
     if case in ("kernel", "nest"):
         code.clr("w", F.absl(COUNT3))
         code.clr("w", F.absl(COUNT2))
@@ -1021,7 +1053,7 @@ def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
     lib = ML.mainlib_more_ip() if case == "mainlib_more" else ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid", "mainlib_endless") else None
-    ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else mod_game_ip() if case == "mod_game" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
+    ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else mod_game_ip() if case == "mod_game" else handoff_ip() if case == "handoff" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
     area = bytearray(area)

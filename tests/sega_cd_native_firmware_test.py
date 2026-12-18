@@ -90,6 +90,20 @@ with tempfile.TemporaryDirectory() as t:
         r = run(o / st.get("program", "program"), d)
         check(st.get("status") == "ok" and r.get("result") == "idle", f"{case}/{variant}: boots to idle")
 
+    # The state at the program's start, as observed on every original firmware (ADR 0370 section 1): 1M Word RAM with RET = 1 (mode byte 5, DMNA 0) for the SP's init
+    # and for the IP, and main's bank holding the IP image.
+    d, e = build_disc(tmp, "handoff")
+    o, done, st = build_program(tmp, d, "handoff")
+    dd = tmp / "dump-handoff"
+    dd.mkdir()
+    r = run(o / st.get("program", "program"), d, "--dump-dir", str(dd))
+    work = (dd / "work_ram.bin").read_bytes() if (dd / "work_ram.bin").exists() else bytes(0x10000)
+    prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
+    check(r.get("result") == "idle", f"handoff: idle ({r.get('result')}, {r.get('stop')}, {r.get('firmware', {}).get('fault')})")
+    check(work[off + 5] == 0x05 and prg[e["sub_mark"] + 5] == 0x05,
+          f"handoff: 1M Word RAM with RET = 1 at the IP's first instruction and at the SP's init (main {work[off + 5]:#04x}, sub {prg[e['sub_mark'] + 5]:#04x})")
+    check(be16(work, off + 6) == 0 and work[:0x20] == bytes.fromhex(e["ip"])[:0x20], f"handoff: main's Word RAM bank holds the IP image ({be16(work, off + 6)} long words differ)")
+
     for case in ("not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap"):
         d, e = build_disc(tmp, case)
         o, done, st = build_program(tmp, d, case)

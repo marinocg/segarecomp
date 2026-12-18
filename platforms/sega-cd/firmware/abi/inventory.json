@@ -3,7 +3,7 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.12.0",
+  "implementation_version": "0.12.1",
   "abi_version": 1,
   "state": "partial"
  },

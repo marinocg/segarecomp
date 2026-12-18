@@ -104,7 +104,7 @@ def main():
         word = lambda name, v: (N.FIELDS["mburam_" + name][0], v.to_bytes(4, "little"))
         idle = next(d for k, d in sorted(states.items()) if not value(d, "busy") and value(d, "initialized"))
         refused("between calls", idle, {"another size in the cartridge's section": [(-1, (0x20000).to_bytes(4, "little"))], "an initialization that is neither": [word("initialized", 2)], "a selector that does not exist": [word("busy", 10)]})
-        early = next(d for k, d in sorted(states.items()) if N.field(d, "main_phase") < 15) if any(N.field(d, "main_phase") < 15 for d in states.values()) else None
+        early = next(d for k, d in sorted(states.items()) if N.field(d, "main_phase") < 16) if any(N.field(d, "main_phase") < 16 for d in states.values()) else None
         S.check(early is not None, "a state from inside main's bootstrap")
         if early:
             refused("during the boot", early, {"a cartridge service before the program": [word("initialized", 1)]})
