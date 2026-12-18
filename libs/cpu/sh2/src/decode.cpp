@@ -357,6 +357,36 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
       i.states = 4;
   } else
     decode_register_alu(i);
+  // Only model the documented one-state IF/MA case. Reject other
+  // successors of a load in this profile rather than assuming no stall.
+  switch (i.effect) {
+  case E::load:
+  case E::literal:
+    i.loaded = 1u << i.n;
+    if (i.effect == E::load) {
+      if (i.mode != AddressMode::gbr)
+        i.consumers = 1u << i.m;
+      if (i.mode == AddressMode::indexed)
+        i.consumers |= 1u;
+    }
+    i.known_successor = true;
+    break;
+  case E::add:
+  case E::copy:
+    i.consumers = (1u << i.n) | (1u << i.m);
+    i.known_successor = true;
+    break;
+  case E::constant:
+  case E::add_constant:
+    i.consumers = 1u << i.n;
+    i.known_successor = true;
+    break;
+  case E::nop:
+    i.known_successor = true;
+    break;
+  default:
+    break;
+  }
   i.slot_legal = i.flow == F::next || i.flow == F::sleep;
   if (i.effect != E::reject) {
     if (!i.states)

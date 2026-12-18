@@ -98,6 +98,9 @@ struct Instruction {
   uint32_t immediate = 0;
   bool register_relative = false, inhibits_interrupt = false;
   bool delayed = false, when_t = false, slot_legal = false;
+  // GPR masks for the basic MOV load-use profile (Hitachi §7.5).
+  unsigned loaded = 0, consumers = 0;
+  bool known_successor = false;
   // Nominal issue states only. Zero means unknown.
   unsigned states = 0, taken_states = 0;
 };

@@ -22,6 +22,8 @@ typedef enum {
   SH2_SLEEPING,
   SH2_FRAME_ERROR,
   SH2_ADDRESS_ERROR, // Bus completed with a defined value. Latch vector 9.
+  SH2_DEADLINE,
+  SH2_TIMING_UNAVAILABLE,
   SH2_BAD_INPUT
 } sh2_stop;
 
@@ -42,6 +44,12 @@ typedef struct {
   uint32_t slot_image, slot_pc;
   int pending, untaken;
   uint64_t cycles;
+  // Absolute inclusive retirement limit. One-shot extra bus states are
+  // supplied before a step and consumed only on successful retirement.
+  uint64_t deadline;
+  uint32_t wait_states;
+  unsigned previous_load;
+  int deadline_enabled, load_interlock;
   uint32_t image;
   void *ctx;
   sh2_stop (*bus)(void *, uint32_t, unsigned, int, uint32_t *);
@@ -128,18 +136,39 @@ static inline sh2_stop sh2_accumulate(sh2_state *s, uint32_t *rn, uint32_t *rm, 
   *rm += width;
   return SH2_OK;
 }
+static inline sh2_stop sh2_reserve(const sh2_state *s, unsigned nominal, unsigned stall,
+                                   uint64_t *total) {
+  *total = (uint64_t)nominal + stall + s->wait_states;
+  if (UINT64_MAX - s->cycles < *total)
+    return SH2_CYCLE_OVERFLOW;
+  if (s->deadline_enabled && s->cycles + *total > s->deadline)
+    return SH2_DEADLINE;
+  return SH2_OK;
+}
+static inline void sh2_commit(sh2_state *s, uint64_t total, unsigned loaded) {
+  s->cycles += total;
+  s->wait_states = 0;
+  s->previous_load = loaded;
+}
 static inline sh2_stop sh2_enter(sh2_state *s, unsigned vector, uint32_t saved_pc, unsigned level,
-                                 sh2_stop unavailable) {
+                                 sh2_stop unavailable, unsigned states) {
   if (s->pending && s->untaken)
     return SH2_UNSUPPORTED_SLOT;
   if (!s->frame)
     return unavailable;
   if ((s->r[15] | s->vbr) & 3u)
     return SH2_FRAME_ERROR;
+  // IF-to-handler-IF distance in Hitachi figures 7.93 and 7.95-97.
+  // Distinguish causes by the calling path, never by vector number.
+  uint64_t total;
+  sh2_stop timing = sh2_reserve(s, states, 0, &total);
+  if (timing != SH2_OK)
+    return timing;
   sh2_frame f = {s->r[15] - 4u, s->sr, s->r[15] - 8u, saved_pc, s->vbr + vector * 4u};
   uint32_t handler = 0;
   if (s->frame(s->ctx, &f, &handler) != SH2_OK)
     return SH2_FRAME_ERROR;
+  sh2_commit(s, total, 0);
   s->r[15] = f.pc_address;
   s->pc = handler;
   if (level)
@@ -168,6 +197,8 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
   if (s->reset != SH2_NO_RESET) {
     if (s->reset != SH2_POWER_ON && s->reset != SH2_MANUAL)
       return SH2_BAD_INPUT;
+    if (s->deadline_enabled || s->wait_states)
+      return SH2_TIMING_UNAVAILABLE;
     uint32_t base = s->reset == SH2_POWER_ON ? 0u : 8u, pc = 0, sp = 0;
     if (!s->read_pair)
       return SH2_PAIR_UNAVAILABLE;
@@ -175,6 +206,7 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
       return SH2_FRAME_ERROR;
     s->pc = pc;
     s->r[15] = sp;
+    s->previous_load = 0;
     s->vbr = 0;
     s->sr = 0xf0u;
     s->pending = s->sleeping = s->inhibit = s->nmi = s->address_error = 0;
@@ -191,20 +223,20 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
     return SH2_OK;
   }
   if (s->address_error || (s->pc & 1u)) {
-    sh2_stop status = sh2_enter(s, 9, s->pc, 0, SH2_ALIGNMENT);
+    sh2_stop status = sh2_enter(s, 9, s->pc, 0, SH2_ALIGNMENT, 9);
     if (status == SH2_EVENT)
       s->address_error = 0;
     return status;
   }
   if (!s->inhibit) {
     if (s->nmi) {
-      sh2_stop status = sh2_enter(s, 11, s->pc, 15, SH2_FRAME_ERROR);
+      sh2_stop status = sh2_enter(s, 11, s->pc, 15, SH2_FRAME_ERROR, 9);
       if (status == SH2_EVENT)
         s->nmi = 0;
       return status;
     }
     if (s->irq_level > ((s->sr >> 4) & 15u))
-      return sh2_enter(s, s->irq_vector, s->pc, s->irq_level, SH2_FRAME_ERROR);
+      return sh2_enter(s, s->irq_vector, s->pc, s->irq_level, SH2_FRAME_ERROR, 9);
   }
   return s->sleeping ? SH2_SLEEPING : SH2_OK;
 }

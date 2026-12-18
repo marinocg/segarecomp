@@ -57,7 +57,8 @@ void catalog() {
     std::cout << (i.encoding == Encoding::legal      ? i.form
                   : i.encoding == Encoding::reserved ? "reserved"
                                                      : "variant")
-              << " " << i.slot_legal << " " << (i.effect != Effect::reject) << "\n";
+              << " " << i.slot_legal << " " << (i.effect != Effect::reject) << " " << i.states
+              << " " << i.taken_states << "\n";
   }
 }
 void fixture(ExecutableImageSet &set, const char *path) {
@@ -102,6 +103,11 @@ void fixture(ExecutableImageSet &set, const char *path) {
   add(set, 0x6000,
       {0x0123, 0x7101, 0x0103, 0x022a, 0xc3ff, 0x001b, 0x7301, 0x0009, 0x002b, 0x0202,
        0x0000, 0x8d02, 0x000b, 0x410e, 0x7301, 0x0009, 0x8f02, 0x0000, 0x0009, 0x0009});
+  // MOV.W @R0,R1 then ADD R1,R2, with and without a separating NOP.
+  // Follow with independent ADD, unsupported dependency, BT, BF, BT/S and BF/S.
+  add(set, 0x7000,
+      {0x6101, 0x321c, 0x6101, 0x0009, 0x321c, 0x0009, 0x6101, 0x323c, 0x6101, 0x3218, 0x8900,
+       0x8b00, 0x8d00, 0x0009, 0x8f00, 0x0009, 0x6101, 0x6101});
   auto invalid = set;
   invalid.platform_selector = false;
   require(!emit(std::cout, invalid).error.empty());

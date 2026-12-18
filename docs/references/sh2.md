@@ -189,3 +189,25 @@ reset, nesting, level ties, deferral and address or illegal entry. These
 are manual-derived checks. Keep hardware timing, partially visible stack
 faults and untaken slot exception priority open. No machine routing,
 peripheral reset or physical wake latency is inferred from this replay.
+
+## Timing evidence
+
+Use Hitachi's [SH-1/SH-2 Programming Manual, September 3, 1996](https://antime.kapsi.fi/sega/files/h12p0.pdf),
+chapter 7. The following counts assume single-state accesses, no extra
+fetch contention and an available multiplier. They describe the bounded
+counter profile. Physical timing remains unqualified.
+
+| Context | Reference | Independent expectation |
+| --- | --- | --- |
+| Isolated instruction | Table 7.2, printed pp. 177–183 | The lists in sh2_native_test.py specify deviations from one state for all 142 forms. MAC uses 3, long products 2 and word products 1 in isolation. |
+| Conditional and slot | Table 7.2, printed p. 181 | BT and BF take 3 states when taken, BT/S and BF/S take 2. All four take 1 on fall-through. Add the separate slot where applicable. |
+| Immediate load dependency | §7.5, figure 7.9 | MOV.W into R1 followed by ADD from R1 splits MA and EX. Under one-state IF and MA the pair costs 3. Inserting NOP also costs 3 overall. |
+| Multi-access and sleep | Table 7.2 and figures 7.92–94 | RTE takes 4 before the slot, TRAPA takes 8 including entry and SLEEP takes 3. Polling a sleeping CPU adds no retired work. |
+| Interrupt, address and illegal entry | §7.7.7, figures 7.95–97 | The handler fetch overlaps the last EX. Count 9 fetch intervals for the ten-stage interrupt/address path and 8 for the nine-stage illegal path. Wake uses the interrupt path after acceptance. |
+| External waits and deadline | Project convention | Added states are synthetic inputs. Retry, overflow and equality with the deadline are checked before observable accesses. |
+
+The pinned Yabause comparison remains a nominal check for 141 forms.
+The manual-derived cases in sh2_timing.c exercise the counter separately.
+No board captures are included. Keep the completion gate blocked for
+unverified hardware latencies, dependencies, contention, exception
+contexts and execution exclusions listed in the JSON report.

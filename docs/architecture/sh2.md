@@ -175,13 +175,6 @@ retires the caller can select the target image at the captured destination.
 Its own byte guard still applies. These identities are local to one compiled set.
 Never service an interrupt or grant another instruction in place of that slot.
 
-The finite budget counts retired instructions. A branch and its slot can
-straddle two calls. Charge minimum states of 1 for the data path, 2 for
-unconditional delayed transfers, 3/1 for taken/untaken BF and BT, 2/1 for
-BF/S and BT/S, plus the slot's own cost (**H** tables 2.12–2.17). Overflow
-must stop before side effects. These are nominal counts. Waits, contention,
-pipeline stalls and a guest-time deadline API remain open.
-
 Immutable mappings rely on producer immutability. For byte identity, the
 guard must compare the expected word with instruction-visible bytes at every
 entry without MMIO side effects. A missing guard or mismatch stops before
@@ -235,6 +228,44 @@ SLEEP in ordinary sleep mode advances PC once and returns `SH2_SLEEPING`.
 Repeated calls consume no cycles until an eligible interrupt or reset.
 Standby, DMA faults and SLEEP inside a slot remain outside this profile.
 The machine must reject standby configurations before running the CPU.
+
+## Timing and qualification
+
+The finite instruction budget can split a delayed branch from its slot.
+The default counter charges nominal states for each retirement. Each
+conditional has a taken and a fall-through cost. Each slot pays its own
+cost. The [timing evidence](../references/sh2.md#timing-evidence)
+distinguishes issue distance from measured hardware latency.
+
+Set `deadline_enabled` for an inclusive absolute `deadline`. A step that
+would exceed it returns `SH2_DEADLINE` before bus or architectural effects.
+Arithmetic overflow takes priority. A retry preserves slot identity, load
+history and unconsumed waits. The caller supplies aggregate extra states
+for the next instruction or accepted event in `wait_states`. A successful
+commit consumes them once. For variable latency, step one instruction
+at a time and supply a new estimate before each boundary. If the mapping
+or event changes on retry the caller must recompute the wait. Only use
+known additive waits. Overlapping bus occupancy remains unmodelled.
+
+Enable `load_interlock` for the one-state instruction fetch and data access
+profile. MOV memory and literal loads leave a GPR destination mask. An
+immediate ADD, MOV register or immediate operation accessing the register
+adds one state. A following memory load checks its address operands only.
+An unrelated ADD or intervening NOP avoids the split. Unsupported ordinary
+successors return `SH2_TIMING_UNAVAILABLE`. Exception sequences replace
+the ordinary instruction path. Pipeline effects outside this limited
+profile, including multiplier contention, remain open. Reset with a
+deadline or pending waits stops because reset timing is unqualified.
+
+The fast native test emits a JSON matrix for every form. It checks all
+word classifications and both nominal costs, reconciles generated cases
+with admission counts and replay addresses, and compares independent
+trial totals. The separate completion check runs the same test and
+returns nonzero while any required evidence is missing.
+
+```sh
+python3 tests/sh2_native_test.py build/dev/tests/sh2_fixture cc --require-complete
+```
 
 ## Conformance boundary
 

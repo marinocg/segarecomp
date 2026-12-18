@@ -122,4 +122,5 @@ static void oracle(void) {
       abort();
     }
   }
+  printf("oracle trials %u\n", count);
 }

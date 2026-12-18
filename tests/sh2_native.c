@@ -656,7 +656,7 @@ static void events(void) {
       assert(sh2_run(&s, 1) == SH2_BUDGET && s.inhibit && !s.sr);
       assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[3] == 1);
     }
-    assert(sh2_run(&s, split ? 1 : 3) == SH2_EVENT && s.cycles == 2);
+    assert(sh2_run(&s, split ? 1 : 3) == SH2_EVENT && s.cycles == 11);
     assert(s.r[3] == 1 && s.pc == 0x6010 && s.sr == 0x20 && s.r[15] == 0xff8);
     assert(mem.stack[0].pc == 0x601e && mem.stack[0].sr == 0 &&
            mem.stack[0].vector_address == 0x810c);
@@ -670,6 +670,7 @@ static void events(void) {
   printf("SH7604 sleep/wake and event replay passed %u %u %u %u\n", s.pc, s.sr, s.r[15],
          (unsigned)s.cycles);
 }
+#include "sh2_timing.c"
 int main(int argc, char **argv) {
   assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
   program();
@@ -686,6 +687,10 @@ int main(int argc, char **argv) {
   relative_transfers();
   exceptions();
   events();
+  timing_branches();
+  timing_loads();
+  timing_events();
+  timing_pairs();
   oracle();
   return 0;
 }

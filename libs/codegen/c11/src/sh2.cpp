@@ -35,21 +35,28 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
     o << "if(!s->matches || s->matches(s->ctx,s->image,s->pc," << i.word
       << "u)!=1) return SH2_CHANGED;\n";
   if (!i.slot_legal)
-    o << "if(s->pending) return sh2_enter(s,6,s->target,0,SH2_ILLEGAL_SLOT);\n";
+    o << "if(s->pending) return sh2_enter(s,6,s->target,0,SH2_ILLEGAL_SLOT,8);\n";
   if (i.effect == E::reject) {
     o << (i.encoding == Encoding::legal
               ? "return s->pending ? SH2_UNSUPPORTED_SLOT : SH2_UNSUPPORTED;"
-              : "return sh2_enter(s,4,s->pc,0,SH2_ILLEGAL);")
+              : "return sh2_enter(s,4,s->pc,0,SH2_ILLEGAL,8);")
       << "}\n";
+    return;
+  }
+  if (i.effect == E::trap) {
+    o << "return sh2_enter(s," << imm << ",s->pc+2u,0,SH2_FRAME_ERROR," << i.states << "u); }\n";
     return;
   }
   const bool conditional = i.flow == Flow::conditional;
   if (conditional)
     o << "const int take=(s->sr&1u)==" << i.when_t << "u;\n";
-  o << "const unsigned cost=";
+  if (!i.known_successor)
+    o << "if(s->load_interlock && s->previous_load) return SH2_TIMING_UNAVAILABLE;\n";
+  o << "uint64_t total;\nsh2_stop timing=sh2_reserve(s,";
   if (conditional)
     o << "take ? " << i.taken_states << "u : ";
-  o << i.states << "u;\nif(UINT64_MAX-s->cycles<cost) return SH2_CYCLE_OVERFLOW;\n";
+  o << i.states << "u,s->load_interlock && (s->previous_load & " << i.consumers
+    << "u),&total);\nif(timing!=SH2_OK) return timing;\n";
   const auto set_t = [&](const std::string &bit) { o << "s->sr=(s->sr&~1u)|(" << bit << ");"; };
   switch (i.effect) {
   case E::clrmac:
@@ -325,11 +332,6 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
       o << base << "+=" << i.width << "u;";
     break;
   }
-  case E::trap:
-    o << "sh2_stop status=sh2_enter(s," << imm
-      << ",s->pc+2u,0,SH2_FRAME_ERROR);\n"
-         "if(status!=SH2_EVENT) return status;\ns->cycles+=cost;return SH2_EVENT;}\n";
-    return;
   case E::sleep:
     o << "if(s->pending) return SH2_UNSUPPORTED_SLOT;\ns->sleeping=1;";
     break;
@@ -353,6 +355,7 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
       o << "s->pr=s->pc+4u;";
     break;
   }
+  case E::trap:
   case E::reject:
     return;
   }
@@ -362,7 +365,8 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
       << ";s->pending=1;s->pc+=2u;s->slot_image=s->image;s->slot_pc=s->pc;";
   else if (i.effect != E::transfer)
     o << "\ns->pc=s->pending?s->target:s->pc+2u;s->pending=0;";
-  o << "\ns->cycles+=cost;return " << (i.effect == E::sleep ? "SH2_SLEEPING" : "SH2_OK") << ";}\n";
+  o << "\nsh2_commit(s,total," << i.loaded << "u);return "
+    << (i.effect == E::sleep ? "SH2_SLEEPING" : "SH2_OK") << ";}\n";
 }
 } // namespace
 Emission emit(std::ostream &out, const ExecutableImageSet &images) {
