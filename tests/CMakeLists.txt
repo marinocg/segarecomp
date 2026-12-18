@@ -2964,7 +2964,10 @@ if(TEST mod_vsprite_state_test)   # registered only in the SDL3 configuration
   set_property(TEST mod_vsprite_state_test APPEND PROPERTY LABELS mod-determinism)
 endif()
 
+# SEG-154-T001 (ADR 0365): the Sega CD firmware ABI inventory and the capability-report generator.
+add_test(NAME sega_cd_firmware_report_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_firmware_report_test.py ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_firmware_report_test APPEND PROPERTY LABELS full fast)
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)
-
