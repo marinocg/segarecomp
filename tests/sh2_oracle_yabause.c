@@ -10,6 +10,7 @@ int BiosHandleFunc(SH2_struct *sh) { abort(); }
 u16 DataArrayReadWord(SH2_struct *sh, u32 addr) { abort(); }
 void YabSetError(int type, const void *extra) { abort(); }
 
+static u32 pushes, saved_sr, saved_pc, sp;
 static u32 slot, slot_pc, fetched, address, width, store, payload, second;
 
 static u32 fetch(SH2_struct *sh, u32 addr) {
@@ -18,6 +19,13 @@ static u32 fetch(SH2_struct *sh, u32 addr) {
   return slot;
 }
 static void access_bus(u32 addr, u32 bytes, u32 write, u32 value) {
+  if (pushes) {
+    if (!write || bytes != 4 || addr != sp - (pushes == 2 ? 4u : 8u) ||
+        value != (pushes == 2 ? saved_sr : saved_pc))
+      abort();
+    --pushes;
+    return;
+  }
   if (width && !write && !store && width == bytes && bytes > 1) {
     // Kind 3 stores the two ordered addresses. Both data values are seeded.
     store = 3;
@@ -100,7 +108,17 @@ int main(int argc, char **argv) {
       r->VBR = v.vbr;
       r->MACH = v.mach;
       r->MACL = v.macl;
+      pushes = (word >> 8) == 0xc3 ? 2 : 0;
+      sp = v.r[15];
+      saved_sr = v.sr;
+      saved_pc = v.pc + 2;
       execute(word);
+      if (pushes)
+        abort();
+      if ((word >> 8) == 0xc3)
+        v.r[15] -= 8;
+      if (word == 0x002b)
+        v.r[15] += 8;
       // Yabause executes the slot internally on taken transfers. For
       // untaken BT/S and BF/S it returns at the second instruction.
       unsigned steps = fetched || slot != 9 ? 2 : 1;

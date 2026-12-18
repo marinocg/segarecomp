@@ -17,8 +17,20 @@ typedef enum {
   SH2_CYCLE_OVERFLOW,
   SH2_UPDATE_UNAVAILABLE,
   SH2_PAIR_UNAVAILABLE,
-  SH2_MAC_CONTEXT
+  SH2_MAC_CONTEXT,
+  SH2_EVENT,
+  SH2_SLEEPING,
+  SH2_FRAME_ERROR,
+  SH2_ADDRESS_ERROR, // Bus completed with a defined value. Latch vector 9.
+  SH2_BAD_INPUT
 } sh2_stop;
+
+// The bus stages both writes and the vector read in this order. A failure
+// commits nothing, even when the vector aliases a stack location.
+typedef struct {
+  uint32_t sr_address, sr, pc_address, pc, vector_address;
+} sh2_frame;
+typedef enum { SH2_NO_RESET, SH2_POWER_ON, SH2_MANUAL } sh2_reset;
 
 // A failed access must have no side effects. Bus values are guest integers, widths in bytes.
 // The image selector and guard belong to the caller. Guard compares the instruction-visible view,
@@ -28,7 +40,7 @@ typedef struct {
   uint32_t target;
   // Valid only while pending. A caller may switch images after the slot retires.
   uint32_t slot_image, slot_pc;
-  int pending;
+  int pending, untaken;
   uint64_t cycles;
   uint32_t image;
   void *ctx;
@@ -42,6 +54,11 @@ typedef struct {
   // Ordered, side-effect-free reads only. Refuse device or unstable memory.
   sh2_stop (*read_pair)(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *a,
                         uint32_t *b);
+  sh2_stop (*frame)(void *ctx, const sh2_frame *frame, uint32_t *handler);
+  sh2_reset reset;
+  // Latched requests and one externally arbitrated, level-sensitive IRQ.
+  unsigned nmi, address_error, irq_level, irq_vector;
+  int sleeping, inhibit;
 } sh2_state;
 sh2_stop sh2_run(sh2_state *s, uint64_t instruction_budget);
 static inline uint32_t sh2_mask(unsigned width) { return UINT32_MAX >> ((4u - width) * 8u); }
@@ -57,6 +74,10 @@ static inline sh2_stop sh2_access(sh2_state *s, uint32_t address, unsigned width
     return SH2_BUS_ERROR;
   uint32_t value = write ? (*reg & sh2_mask(width)) : 0;
   sh2_stop result = s->bus(s->ctx, address, width, write, &value);
+  if (result == SH2_ADDRESS_ERROR) {
+    s->address_error = 1;
+    result = SH2_OK;
+  }
   if (result == SH2_OK && !write)
     *reg = sh2_extend(value, width);
   return result == SH2_OK || result == SH2_ALIGNMENT ? result : SH2_BUS_ERROR;
@@ -106,5 +127,85 @@ static inline sh2_stop sh2_accumulate(sh2_state *s, uint32_t *rn, uint32_t *rm, 
   *rn += width;
   *rm += width;
   return SH2_OK;
+}
+static inline sh2_stop sh2_enter(sh2_state *s, unsigned vector, uint32_t saved_pc, unsigned level,
+                                 sh2_stop unavailable) {
+  if (s->pending && s->untaken)
+    return SH2_UNSUPPORTED_SLOT;
+  if (!s->frame)
+    return unavailable;
+  if ((s->r[15] | s->vbr) & 3u)
+    return SH2_FRAME_ERROR;
+  sh2_frame f = {s->r[15] - 4u, s->sr, s->r[15] - 8u, saved_pc, s->vbr + vector * 4u};
+  uint32_t handler = 0;
+  if (s->frame(s->ctx, &f, &handler) != SH2_OK)
+    return SH2_FRAME_ERROR;
+  s->r[15] = f.pc_address;
+  s->pc = handler;
+  if (level)
+    s->sr = (s->sr & ~0xf0u) | (level << 4);
+  s->pending = s->sleeping = s->inhibit = 0;
+  return SH2_EVENT;
+}
+
+static inline sh2_stop sh2_return(sh2_state *s) {
+  uint32_t sp = s->r[15], pc = 0, sr = 0;
+  if (sp & 3u)
+    return SH2_FRAME_ERROR;
+  if (!s->read_pair)
+    return SH2_PAIR_UNAVAILABLE;
+  if (s->read_pair(s->ctx, sp, sp + 4u, 4, &pc, &sr) != SH2_OK)
+    return SH2_FRAME_ERROR;
+  s->r[15] += 8u;
+  s->sr = sr & 0x3f3u;
+  s->target = pc;
+  return SH2_OK;
+}
+
+// Called only at a positive-budget boundary. An accepted event yields
+// before fetching the handler so the caller can select its compiled image.
+static inline sh2_stop sh2_boundary(sh2_state *s) {
+  if (s->reset != SH2_NO_RESET) {
+    if (s->reset != SH2_POWER_ON && s->reset != SH2_MANUAL)
+      return SH2_BAD_INPUT;
+    uint32_t base = s->reset == SH2_POWER_ON ? 0u : 8u, pc = 0, sp = 0;
+    if (!s->read_pair)
+      return SH2_PAIR_UNAVAILABLE;
+    if (s->read_pair(s->ctx, base, base + 4u, 4, &pc, &sp) != SH2_OK)
+      return SH2_FRAME_ERROR;
+    s->pc = pc;
+    s->r[15] = sp;
+    s->vbr = 0;
+    s->sr = 0xf0u;
+    s->pending = s->sleeping = s->inhibit = s->nmi = s->address_error = 0;
+    s->reset = SH2_NO_RESET;
+    return SH2_EVENT;
+  }
+  if (s->irq_level > 15 || s->irq_vector > 255 || s->nmi > 1 || s->address_error > 1)
+    return SH2_BAD_INPUT;
+  if (s->pending) {
+    if (s->image != s->slot_image || s->pc != s->slot_pc)
+      return SH2_SLOT_MISMATCH;
+    if (s->untaken && (s->address_error || s->nmi || s->irq_level > ((s->sr >> 4) & 15u)))
+      return SH2_UNSUPPORTED_SLOT;
+    return SH2_OK;
+  }
+  if (s->address_error || (s->pc & 1u)) {
+    sh2_stop status = sh2_enter(s, 9, s->pc, 0, SH2_ALIGNMENT);
+    if (status == SH2_EVENT)
+      s->address_error = 0;
+    return status;
+  }
+  if (!s->inhibit) {
+    if (s->nmi) {
+      sh2_stop status = sh2_enter(s, 11, s->pc, 15, SH2_FRAME_ERROR);
+      if (status == SH2_EVENT)
+        s->nmi = 0;
+      return status;
+    }
+    if (s->irq_level > ((s->sr >> 4) & 15u))
+      return sh2_enter(s, s->irq_vector, s->pc, s->irq_level, SH2_FRAME_ERROR);
+  }
+  return s->sleeping ? SH2_SLEEPING : SH2_OK;
 }
 #endif

@@ -163,7 +163,8 @@ static void slots(void) {
   s.pc = 0x1014;
   assert(sh2_run(&s, 2) == SH2_UNSUPPORTED_SLOT && s.pc == 0x1016);
   s.pending = 0;
-  assert(sh2_run(&s, 1) == SH2_UNSUPPORTED);
+  assert(sh2_run(&s, 1) == SH2_SLEEPING && s.sleeping);
+  s.sleeping = 0;
   s.pc = 0x1018;
   mem.fault = 1;
   assert(sh2_run(&s, 2) == SH2_BUS_ERROR && s.pc == 0x101a && s.pending);
@@ -452,6 +453,223 @@ static void products(void) {
   assert(sh2_run(&s, 1) == SH2_BUDGET && !s.mach && !s.macl);
   assert(sh2_run(&s, 1) == SH2_BUDGET && !s.mach && s.macl == 0x80000000 && s.sr == 0x3f3);
 }
+static void relative_transfers(void) {
+  memory mem = {0};
+  sh2_state s = {0};
+  s.image = 9;
+  s.pc = 0x6000;
+  s.r[1] = 0u - 0x6006u;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.target == 0xfffffffeu && s.pending);
+  s.image = 2;
+  assert(sh2_run(&s, 1) == SH2_SLOT_MISMATCH);
+  s.image = 9;
+  assert(sh2_run(&s, 2) == SH2_MISSING && s.pc == 0xfffffffeu && s.r[1] == 0u - 0x6005u);
+  s.pc = 0x6000;
+  s.r[1] = 0xfffffffdu;
+  assert(sh2_run(&s, 3) == SH2_ALIGNMENT && s.pc == 0x6001);
+  s.pc = 0x6004;
+  s.r[1] = 0x06020100u - 0x6008u;
+  assert(sh2_run(&s, 2) == SH2_BUDGET && s.pc == 0x06020100u);
+  assert(s.r[2] == 0x6008 && s.pr == s.r[2]);
+  s.ctx = &mem;
+  s.matches = matches;
+  s.image = 2;
+  assert(sh2_run(&s, 1) == SH2_CHANGED);
+  mem.visible = 0xe107;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == 7 && mem.guards == 2);
+}
+
+typedef struct {
+  sh2_frame stack[4];
+  unsigned depth, fault;
+  uint32_t handler, reset_base;
+} event_memory;
+
+static sh2_stop stack_frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
+  event_memory *mem = ctx;
+  assert(mem->depth < 4);
+  assert(f->sr_address == 0xffcu - 8u * mem->depth);
+  if (mem->fault == 1)
+    return SH2_BUS_ERROR;
+  assert(f->pc_address == f->sr_address - 4u);
+  if (mem->fault == 2)
+    return SH2_BUS_ERROR;
+  assert(!(f->vector_address & 3u));
+  if (mem->fault == 3)
+    return SH2_BUS_ERROR;
+  mem->stack[mem->depth++] = *f;
+  *handler = mem->handler;
+  return SH2_OK;
+}
+
+static sh2_stop read_frame(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *pc,
+                           uint32_t *sr_or_sp) {
+  event_memory *mem = ctx;
+  assert(width == 4 && second == first + 4);
+  if (first < 16) {
+    assert(first == mem->reset_base);
+    *pc = 0x600c;
+    *sr_or_sp = 0x1000;
+    return SH2_OK;
+  }
+  assert(mem->depth);
+  const sh2_frame *f = &mem->stack[mem->depth - 1];
+  assert(first == f->pc_address && second == f->sr_address);
+  *pc = f->pc;
+  if (mem->fault)
+    return SH2_BUS_ERROR;
+  *sr_or_sp = f->sr;
+  --mem->depth;
+  return SH2_OK;
+}
+
+static sh2_state initial(event_memory *mem, uint32_t pc) {
+  sh2_state s = {0};
+  mem->handler = 0x6010;
+  s.image = 9;
+  s.pc = pc;
+  s.r[15] = 0x1000;
+  s.vbr = 0x8000;
+  s.sr = 0x323;
+  s.ctx = mem;
+  s.frame = stack_frame;
+  s.read_pair = read_frame;
+  return s;
+}
+
+static void exceptions(void) {
+  event_memory mem = {0};
+  sh2_state s = initial(&mem, 0x6008);
+  for (mem.fault = 1; mem.fault <= 3; mem.fault++) {
+    assert(sh2_run(&s, 1) == SH2_FRAME_ERROR && mem.depth == 0);
+    assert(s.r[15] == 0x1000 && s.pc == 0x6008 && !s.cycles && s.sr == 0x323);
+  }
+  mem.fault = 0;
+  assert(sh2_run(&s, 1) == SH2_EVENT && s.pc == 0x6010 && s.cycles == 8);
+  assert(mem.stack[0].vector_address == 0x83fc && mem.stack[0].pc == 0x600a);
+  assert(mem.stack[0].sr == 0x323 && s.r[15] == 0xff8);
+  s.nmi = 1;
+  mem.fault = 2;
+  assert(sh2_run(&s, 1) == SH2_FRAME_ERROR && s.nmi && mem.depth == 1);
+  mem.fault = 0;
+  assert(sh2_run(&s, 1) == SH2_EVENT && s.sr == 0x3f3 && !s.nmi && s.r[15] == 0xff0);
+  assert(mem.stack[1].vector_address == 0x802c && mem.stack[1].pc == 0x6010);
+  mem.fault = 1;
+  assert(sh2_run(&s, 1) == SH2_FRAME_ERROR && s.r[15] == 0xff0 && !s.pending);
+  mem.fault = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.pending && s.sr == 0x323 && s.r[15] == 0xff8);
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.pc == 0x6010 && s.r[2] == 0x323);
+  assert(sh2_run(&s, 2) == SH2_BUDGET && s.pc == 0x600a && s.r[15] == 0x1000);
+  assert(sh2_run(&s, 1) == SH2_SLEEPING && s.pc == 0x600c);
+  assert(!mem.depth);
+  s = initial(&mem, 0x6014);
+  s.r[15]++;
+  assert(sh2_run(&s, 1) == SH2_FRAME_ERROR && !mem.depth);
+  s.r[15]--;
+  mem.handler = 0x7000;
+  assert(sh2_run(&s, 1) == SH2_EVENT && mem.stack[0].pc == 0x6014);
+  assert(mem.stack[0].vector_address == 0x8010 && sh2_run(&s, 1) == SH2_MISSING);
+  assert(mem.depth == 1);
+  for (unsigned t = 0; t <= 1; t++) {
+    mem.depth = 0;
+    s = initial(&mem, 0x6016);
+    s.sr = t;
+    if (t) {
+      assert(sh2_run(&s, 2) == SH2_EVENT && !s.pending);
+      assert(mem.stack[0].vector_address == 0x8018 && mem.stack[0].pc == 0x601eu);
+    } else {
+      assert(sh2_run(&s, 2) == SH2_UNSUPPORTED_SLOT && s.pending && !mem.depth);
+    }
+    mem.depth = 0;
+    s = initial(&mem, 0x6020);
+    s.sr = t;
+    if (!t) {
+      assert(sh2_run(&s, 2) == SH2_EVENT && mem.stack[0].vector_address == 0x8018);
+      assert(mem.stack[0].pc == 0x6028u);
+    } else {
+      assert(sh2_run(&s, 2) == SH2_UNSUPPORTED_SLOT && s.pending && !mem.depth);
+    }
+  }
+}
+
+static sh2_stop completed_error(void *ctx, uint32_t address, unsigned width, int write,
+                                uint32_t *value) {
+  (void)ctx;
+  assert(address == 0x400 && width == 4 && !write);
+  *value = 7;
+  return SH2_ADDRESS_ERROR;
+}
+
+static void events(void) {
+  for (unsigned manual = 0; manual < 2; ++manual) {
+    event_memory mem = {0};
+    sh2_state s = initial(&mem, 0x600a);
+    assert(sh2_run(&s, 1) == SH2_SLEEPING);
+    s.reset = manual ? SH2_MANUAL : SH2_POWER_ON;
+    mem.reset_base = manual * 8;
+    s.nmi = s.address_error = 1;
+    assert(sh2_run(&s, 0) == SH2_BUDGET && s.sleeping);
+    assert(sh2_run(&s, 1) == SH2_EVENT && !s.sleeping && !s.nmi && !s.address_error);
+    assert(s.sr == 0xf0 && !s.vbr && s.pc == 0x600c && s.r[15] == 0x1000);
+  }
+  event_memory mem = {0};
+  sh2_state s = initial(&mem, 0x600a);
+  s.irq_level = 2;
+  s.irq_vector = 70;
+  assert(sh2_run(&s, 4) == SH2_SLEEPING && s.cycles == 3);
+  assert(sh2_run(&s, 4) == SH2_SLEEPING && s.cycles == 3 && !mem.depth);
+  s.irq_level = 3;
+  assert(sh2_run(&s, 1) == SH2_EVENT && !s.sleeping && s.sr == 0x333);
+  assert(mem.stack[0].pc == 0x600c && mem.stack[0].vector_address == 0x8118);
+  s.irq_level = 0;
+  assert(sh2_run(&s, 3) == SH2_BUDGET && s.r[3] == 1 && s.pc == 0x600e);
+  s = initial(&mem, 0x6016);
+  s.sr = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.untaken);
+  s.nmi = 1;
+  assert(sh2_run(&s, 1) == SH2_UNSUPPORTED_SLOT && s.nmi && !mem.depth);
+  s = initial(&mem, 0x6000);
+  s.r[1] = 1;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.pending);
+  s.nmi = 1;
+  s.irq_level = 15;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.pc == 0x6005 && s.nmi);
+  assert(sh2_run(&s, 1) == SH2_EVENT && mem.stack[0].vector_address == 0x8024);
+  assert(mem.stack[0].pc == 0x6005 && s.nmi);
+  assert(sh2_run(&s, 1) == SH2_EVENT && mem.stack[1].vector_address == 0x802c);
+  mem.depth = 0;
+  s = initial(&mem, 0x1018);
+  s.image = 4;
+  s.bus = completed_error;
+  s.r[3] = 0x400;
+  assert(sh2_run(&s, 2) == SH2_BUDGET && s.address_error && s.r[1] == 7);
+  assert(sh2_run(&s, 1) == SH2_EVENT && !s.address_error);
+  assert(mem.stack[0].pc == 0x101c && mem.stack[0].vector_address == 0x8024);
+  for (unsigned split = 0; split < 2; split++) {
+    mem.depth = 0;
+    s = initial(&mem, 0x601a);
+    s.irq_level = 16;
+    assert(sh2_run(&s, 1) == SH2_BAD_INPUT && !mem.depth);
+    s.irq_level = 2;
+    s.irq_vector = 67;
+    if (split) {
+      assert(sh2_run(&s, 1) == SH2_BUDGET && s.inhibit && !s.sr);
+      assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[3] == 1);
+    }
+    assert(sh2_run(&s, split ? 1 : 3) == SH2_EVENT && s.cycles == 2);
+    assert(s.r[3] == 1 && s.pc == 0x6010 && s.sr == 0x20 && s.r[15] == 0xff8);
+    assert(mem.stack[0].pc == 0x601e && mem.stack[0].sr == 0 &&
+           mem.stack[0].vector_address == 0x810c);
+  }
+  s = initial(&mem, 0x600a);
+  mem.depth = 0;
+  assert(sh2_run(&s, 1) == SH2_SLEEPING);
+  s.nmi = 1;
+  assert(sh2_run(&s, 1) == SH2_EVENT && !s.sleeping && mem.stack[0].pc == 0x600c);
+  assert(sh2_run(&s, 3) == SH2_BUDGET && s.r[3] == 1 && s.pc == 0x600e);
+  printf("SH7604 sleep/wake and event replay passed %u %u %u %u\n", s.pc, s.sr, s.r[15],
+         (unsigned)s.cycles);
+}
 int main(int argc, char **argv) {
   assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
   program();
@@ -465,6 +683,9 @@ int main(int argc, char **argv) {
   products();
   mac_faults();
   saturation();
+  relative_transfers();
+  exceptions();
+  events();
   oracle();
   return 0;
 }

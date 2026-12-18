@@ -9,6 +9,9 @@ enum class AddressMode { indirect, predecrement, postincrement, indexed, displac
 enum class SpecialRegister { sr, gbr, vbr, mach, macl, pr };
 inline constexpr uint32_t sr_mask = 0x3f3u;
 enum class Effect {
+  trap,
+  sleep,
+  exception_return,
   clrmac,
   mul_l,
   muls_w,
@@ -93,6 +96,7 @@ struct Instruction {
   unsigned keep = 255, flip = 0;
   unsigned n = 0, m = 0, width = 0;
   uint32_t immediate = 0;
+  bool register_relative = false, inhibits_interrupt = false;
   bool delayed = false, when_t = false, slot_legal = false;
   // Nominal issue states only. Zero means unknown.
   unsigned states = 0, taken_states = 0;

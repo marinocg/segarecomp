@@ -29,7 +29,7 @@ ldc.sr ldc.gbr ldc.vbr ldc.l.sr ldc.l.gbr ldc.l.vbr
 lds.mach lds.macl lds.pr lds.l.mach lds.l.macl lds.l.pr
 stc.sr stc.gbr stc.vbr stc.l.sr stc.l.gbr stc.l.vbr
 sts.mach sts.macl sts.pr sts.l.mach sts.l.macl sts.l.pr
-mul.l muls.w mulu.w dmuls.l dmulu.l clrmac mac.l mac.w div0s div0u div1""".split())
+mul.l muls.w mulu.w dmuls.l dmulu.l clrmac mac.l mac.w div0s div0u div1 braf bsrf rte trapa sleep""".split())
 
 
 def ratchet(tested, implemented):
@@ -37,7 +37,7 @@ def ratchet(tested, implemented):
         raise ValueError("lost independent SH-2 coverage or missing lowering")
 
 
-def catalog(exe):
+def catalog(exe, replay_output):
     expected = {}
     for line in (HERE/"sh2_forms.txt").read_text().splitlines():
         if line.startswith("#"):
@@ -67,39 +67,46 @@ def catalog(exe):
     assert len(legal) == 53752
     cases = (HERE/"sh2_oracle.txt").read_text().splitlines()
     # Protect the original program order, which determines the seed and guest PC.
-    prefix = ("\n".join(cases[:210]) + "\n").encode()
-    assert hashlib.sha256(prefix).hexdigest() == "ab80c6fc60ba384cc96f18448c053373fbaebf5a5779116fc637ff589428440a"
+    prefix = ("\n".join(cases[:217]) + "\n").encode()
+    assert hashlib.sha256(prefix).hexdigest() == "3cdd6cd1e95b3b0d3aa8d055f31dbf14cf1a326e1c3d69ad1579397095520f68"
     blocks = (HERE/"sh2_oracle_expected.inc").read_text().split("// ")[1:]
     assert [block.splitlines()[0] for block in blocks] == cases
     assert all(len(block.splitlines()[1:]) == 8 for block in blocks)
     assert all(line.startswith("{") for block in blocks for line in block.splitlines()[1:])
     tested = {expected[int(line.split()[0], 16)] for line in cases}
+    oracle_forms = len(tested)
+    # SLEEP wake-up is checked against the hardware manual in the native fixture.
+    if b"SH7604 sleep/wake and event replay passed" in replay_output:
+        tested.add("sleep")
     ratchet(tested, implemented)
     for removed in ("jmp", "mov.l.pre", "mov.b.index_load", "mova", "addc", "swap.b", "shar",
-                    "tas.b", "lds.l.pr", "ldc.sr", "dmuls.l", "mac.l", "div1"):
+                    "tas.b", "lds.l.pr", "ldc.sr", "dmuls.l", "mac.l", "div1", "bsrf", "rte", "trapa", "sleep"):
         try:
             ratchet(tested - {removed}, implemented)
         except ValueError:
             pass
         else:
             raise AssertionError(f"ratchet accepted lost {removed} evidence")
+    entries = ["trap", "illegal", "illegal slot", "address", "NMI", "IRQ"]
     return dict(oracle_cases=sum(block.count("{") for block in blocks), words=len(rows), legal=len(legal), reserved_or_illegal=len(rows)-len(legal),
                 variant_exclusions_in_illegal=sum(n == "variant" for n in expected.values()),
                 unresolved_words=0, legal_unimplemented_words=len(legal)-admitted,
                 legal_forms=len({expected[w] for w in legal}), classified_words=len(rows),
                 semantic_forms=len(implemented), semantic_words=admitted,
                 independently_replayed_forms=sorted(tested), generated_c11_fixture_forms=len(tested),
-                aot_admitted_fixture_forms=len(tested), nominal_cycle_oracle_forms=len(tested),
-                independently_timed_forms=0, exception_entries=0, slot_legality_words=len(rows),
+                aot_admitted_fixture_forms=len(tested), nominal_cycle_oracle_forms=oracle_forms,
+                independently_timed_forms=0, exception_entries=len(entries), exception_kinds=entries,
+                slot_legality_words=len(rows), yabause_forms=oracle_forms, manual_only_forms=["sleep"],
                 slot_tests=["taken", "untaken", "capture", "literal", "illegal", "unsupported",
                             "missing", "bus fault", "resume", "image mismatch", "PC mismatch",
-                            "guarded indirect handoff", "TAS retry", "PR ordering", "SR write", "MAC second read fault"], manual_contexts=["signed 48-bit MAC.L saturation"],
+                            "guarded indirect handoff", "TAS retry", "PR ordering", "SR write", "MAC second read fault",
+                            "relative target", "RTE status", "IRQ deferral", "illegal slot vector"],
+                manual_contexts=["signed 48-bit MAC.L saturation", "sleep and wake", "reset", "interrupts", "illegal and address faults"],
                 exclusions=["order-sensitive MAC reads", "noncanonical saturated MAC.L input",
-                            "cache", "interrupts", "exception entry"])
+                            "untaken slot exception priority", "cache", "standby", "sleep in slot", "partial frame writes", "undefined data bus effects"])
 
 
 def run(exe, cc):
-    report = catalog(exe)
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         def generate():
@@ -117,6 +124,7 @@ def run(exe, cc):
         assert generate() == first
         compile_fixture()
         assert result and result == replay()
+        report = catalog(exe, result)
         report["source_sha256"] = hashlib.sha256(b"".join(first[1][k] for k in sorted(first[1]))).hexdigest()
         report["state_sha256"] = hashlib.sha256(result).hexdigest()
         report["fixture_candidates"], report["fixture_entries"] = map(int, first[0].split())

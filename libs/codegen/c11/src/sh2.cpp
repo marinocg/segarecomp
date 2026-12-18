@@ -35,11 +35,11 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
     o << "if(!s->matches || s->matches(s->ctx,s->image,s->pc," << i.word
       << "u)!=1) return SH2_CHANGED;\n";
   if (!i.slot_legal)
-    o << "if(s->pending) return SH2_ILLEGAL_SLOT;\n";
+    o << "if(s->pending) return sh2_enter(s,6,s->target,0,SH2_ILLEGAL_SLOT);\n";
   if (i.effect == E::reject) {
     o << (i.encoding == Encoding::legal
               ? "return s->pending ? SH2_UNSUPPORTED_SLOT : SH2_UNSUPPORTED;"
-              : "return SH2_ILLEGAL;")
+              : "return sh2_enter(s,4,s->pc,0,SH2_ILLEGAL);")
       << "}\n";
     return;
   }
@@ -325,10 +325,23 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
       o << base << "+=" << i.width << "u;";
     break;
   }
+  case E::trap:
+    o << "sh2_stop status=sh2_enter(s," << imm
+      << ",s->pc+2u,0,SH2_FRAME_ERROR);\n"
+         "if(status!=SH2_EVENT) return status;\ns->cycles+=cost;return SH2_EVENT;}\n";
+    return;
+  case E::sleep:
+    o << "if(s->pending) return SH2_UNSUPPORTED_SLOT;\ns->sleeping=1;";
+    break;
+  case E::exception_return:
+    o << "sh2_stop status=sh2_return(s);\nif(status!=SH2_OK) return status;\n";
+    break;
   case E::transfer: {
     o << (i.delayed ? "s->target=" : "s->pc=");
     if (conditional)
       o << "take?" << imm << ":" << (i.pc + (i.delayed ? 4u : 2u)) << "u";
+    else if (i.register_relative)
+      o << "s->pc+4u+" << n;
     else if (i.flow == Flow::ret)
       o << "s->pr";
     else if (i.flow == Flow::jump || i.flow == Flow::indirect_call)
@@ -338,16 +351,18 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
     o << ";";
     if (i.flow == Flow::call || i.flow == Flow::indirect_call)
       o << "s->pr=s->pc+4u;";
-    if (i.delayed)
-      o << "s->pending=1;s->pc+=2u;s->slot_image=s->image;s->slot_pc=s->pc;";
     break;
   }
   case E::reject:
     return;
   }
-  if (i.effect != E::transfer)
+  o << "\ns->inhibit=" << i.inhibits_interrupt << ";";
+  if (i.delayed)
+    o << "s->untaken=" << (conditional ? "!take" : "0")
+      << ";s->pending=1;s->pc+=2u;s->slot_image=s->image;s->slot_pc=s->pc;";
+  else if (i.effect != E::transfer)
     o << "\ns->pc=s->pending?s->target:s->pc+2u;s->pending=0;";
-  o << "\ns->cycles+=cost;return SH2_OK;}\n";
+  o << "\ns->cycles+=cost;return " << (i.effect == E::sleep ? "SH2_SLEEPING" : "SH2_OK") << ";}\n";
 }
 } // namespace
 Emission emit(std::ostream &out, const ExecutableImageSet &images) {
@@ -400,10 +415,7 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images) {
     }
   }
   out << "static sh2_stop step(sh2_state *s){\n"
-         "if(s->pending && (s->image!=s->slot_image || s->pc!=s->slot_pc)) return "
-         "SH2_SLOT_MISMATCH;\n"
-         "if(s->pc&1u)return "
-         "SH2_ALIGNMENT;\nswitch(s->image){\n";
+         "sh2_stop event=sh2_boundary(s);if(event!=SH2_OK)return event;\nswitch(s->image){\n";
   for (const auto &[id, pages] : modules) {
     out << "case " << id << "u:switch(s->pc>>8){\n";
     for (const auto &p : pages)

@@ -44,7 +44,7 @@ through that same finite set. No dispatch consumes an instruction stream.
 | --- | --- |
 | SH-2 architectural state (**H** §2.1) | R0–R15 (R15 is also the exception SP), PC, PR, GBR, VBR, MACH and MACL are 32-bit values. SR has T at 0, S at 1, interrupt mask at 4–7, Q at 8 and M at 9. Supply zero for reserved bits. CMP/EQ updates T alone. |
 | SH-2 continuation | PC denotes the next instruction to execute. The pending flag and captured destination survive a budget stop. A zero destination is representable. Cycle accounting belongs to the individual CPU. |
-| SH-2 exception and sleep semantics, deferred | The core will arbitrate interrupt level/vector and NMI inputs against mask and slot state, own exception entry, stack effects, vector fetch, RTE, sleep and wake transitions (**H** §§2.5, 4–5). No such input is admissible in this slice. SLEEP, RTE and TRAPA cannot silently retire. |
+| SH-2 events | The core owns instruction-boundary sampling, masks, pending slots, exception frames, RTE and sleep. See **H** §§4–5 and 14.3. |
 | SH7604 integration, deferred | Per-chip cache and internal RAM, bus state controller, interrupt controller, free-running timer, division unit, DMAC, watchdog, serial, break and standby registers. Keep MMIO division distinct from DIV instructions. Keep on-chip DMA distinct from board DMA. |
 | Machine adapter | Supplies the bus, active image, instruction visibility check, clocks, reset, external interrupt wiring and event order. Unmodelled peripheral accesses must fail. Neither board-specific register maps nor processor roles belong in the decoder. |
 
@@ -63,7 +63,7 @@ address modulo 2³² and commit the base update after a successful access.
 A self-store therefore writes the original value. Postincrement loads use the
 original address. If both operands name one register the loaded result wins.
 A rejected bus operation leaves the registers, slot and cycle count resumable.
-These are retryable project stops, with hardware exception entry still deferred.
+These are retryable project stops, when no defined bus cycle has completed.
 
 Indexed transfers add R0 to the register base before any destination write.
 Displacement transfers scale the unsigned four-bit field by width. Byte and
@@ -89,11 +89,11 @@ and postincrement loads after a successful aligned access. A call slot sees
 the link. An RTS slot may replace PR without changing the captured target.
 
 A successful LDC to SR publishes the new interrupt mask at retirement.
-A future interrupt sampler must use it at the next eligible boundary.
-A pending slot blocks acceptance even across a budget stop. Changing T
-in the slot cannot redirect the transfer. Interrupt acceptance remains
-disabled until pipeline inhibition and source synchronization are verified
-(**H** §5, figure 5.12). A visible mask alone cannot authorize an interrupt.
+All register and memory forms of LDC, STC, LDS and STS inhibit interrupt
+acceptance at the next instruction boundary (**H** table 4.10). The
+inhibition survives a budget stop. A failed instruction cannot consume
+it. A slot write to T cannot redirect the transfer. Device synchronization
+and pipeline latencies in **H** §5, figure 5.12 remain open.
 
 ## Multiply, accumulate and divide steps
 
@@ -152,7 +152,8 @@ P + 4 + twice the signed 8-bit displacement. BF/S and BT/S select their
 destination using the original T, including P + 4 for fall-through after
 the slot. BRA and BSR use signed 12-bit displacement with the same scale
 and base. JMP and JSR capture the register, RTS captures PR. BSR and JSR
-set PR to P + 4 before the slot. The next instruction at P + 2 runs once
+set PR to P + 4 before the slot. BRAF and BSRF capture P + 4 + Rn modulo
+2³². BSRF publishes the same link as BSR. The next instruction at P + 2 runs once
 and cannot redirect that saved target by changing a register or T (**S**).
 
 For a PC-relative literal use instruction address + 4 ordinarily, or captured
@@ -160,11 +161,11 @@ destination + 2 in a slot. Align this base down to four for MOV.L, then add
 the unsigned displacement times the access width. See the [disagreement
 and independent checks](../references/sh2.md#independent-checks-and-disagreements).
 
-Reject undefined words and every PC writer in a slot, including non-delayed
-branches and TRAPA (**H** table 4.1). Apply the restriction conservatively even
-on untaken delayed branches. The diagnostic is a project stop. Exception entry
-and the saved PC in disputed cases require separate evidence. Distinguish a
-missing compiled slot, unsupported legal slot, changed bytes, and access fault.
+Undefined words and PC writers in a taken slot cause illegal slot entry
+(**H** tables 4.1 and 4.11). If an untaken delayed conditional has an
+illegal slot or an otherwise eligible event at the slot boundary, stop
+with `SH2_UNSUPPORTED_SLOT`. Priority in that context is unresolved.
+Distinguish a missing compiled slot, unsupported legal slot, changed bytes, and access fault.
 A stop before slot retirement preserves the branch's effects, including PR
 and pending destination. Capture the active image ID and slot PC when scheduling a delayed transfer.
 On resume compare both before dispatch or byte verification. A mismatch returns
@@ -189,6 +190,52 @@ whole-module coherence. Limit this profile to a single selected mapping at
 a time with an unambiguous fetch view. Reject cache-sensitive or overlapping
 live replacement until [platform selection](saturn.md) can prove that view.
 
+## Exception and event boundaries
+
+Use the CPU state inputs at positive-budget instruction boundaries. An
+accepted event returns `SH2_EVENT` before the first handler instruction.
+The caller selects a compiled image for the handler and resumes. Missing
+code still returns a missing-entry stop. A zero budget leaves requests
+untouched. Event delivery and reset have no hardware timing claim.
+
+| Source in priority order | Saved PC or reset action | Vector |
+| --- | --- | --- |
+| Power-on or manual reset | Read PC then SP at absolute addresses 0/4 or 8/12 | 0/1 or 2/3 |
+| CPU address error | Next PC after the last completed instruction | 9 |
+| NMI | Next PC, raise mask to 15 | 11 |
+| Accepted maskable interrupt | Next PC, raise mask to supplied level | Supplied byte |
+| TRAPA | P + 2 | Unsigned immediate |
+| Undefined word | P | 4 |
+| Illegal slot after a taken transfer | Captured destination | 6 |
+
+The machine presents one arbitrated maskable level (0 deasserted, 1–15
+active) and vector. An equal or lower level stays masked. Level requests
+remain asserted until the machine changes them. NMI is a latched edge.
+Reset clears pending transfers, sleep, inhibition and latched requests.
+Clear VBR and set SR to 0xF0. Clearing unspecified SR bits and retaining
+other unspecified registers is a deterministic project convention.
+
+The frame callback must stage SR at SP − 4, saved PC at SP − 8 and
+then read the handler at VBR + 4 × vector, including any write alias.
+Commit all three accesses or none. Reject misaligned frames, partial
+writes and faults during entry with `SH2_FRAME_ERROR`. Never recursively
+construct another frame for a host failure. RTE reads PC and SR through
+the ordered pair contract. It restores masked SR and advances SP by 8
+before its slot, then dispatches the captured PC through the active image.
+
+An odd fetch address raises vector 9 with the offending PC. A regular
+data bus may return `SH2_ADDRESS_ERROR` only for a completed access with
+defined effects and a defined read value. Retire the instruction and latch
+the error until the next eligible boundary. Unaligned data accesses
+rejected before the bus, unknown device effects and host failures remain
+diagnostic stops. Without a frame callback, retain the original illegal
+instruction and alignment diagnostics.
+
+SLEEP in ordinary sleep mode advances PC once and returns `SH2_SLEEPING`.
+Repeated calls consume no cycles until an eligible interrupt or reset.
+Standby, DMA faults and SLEEP inside a slot remain outside this profile.
+The machine must reject standby configurations before running the CPU.
+
 ## Conformance boundary
 
 Keep the full-word classification gate separate from semantic replay. Compare
@@ -199,7 +246,7 @@ seed `0x7604 + 17 * row + trial` and explicit signed-boundary values. Use [manua
 for slot literals, exclusions and negative stops. Never count source comparisons or
 a successful C compilation as timing or exception validation.
 
-Completion requires evidence for each remaining legal form and its interactions,
-including aliasing and update order, interrupt boundaries, exact exception frames,
+All 142 forms have bounded native fixtures. Completion still requires independent
+evidence for each relevant context, including aliasing and update order, interrupt boundaries, exact exception frames,
 sleep/resume and timing under documented conditions. Keep gaps visible even
 when a fixture reaches its expected final PC.

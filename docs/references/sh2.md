@@ -167,3 +167,25 @@ Programming Manual, September 3, 1996](https://antime.kapsi.fi/sega/files/h12p0.
 
 Nominal cycle agreement excludes multiplier interlocks, bus stalls and
 overlap. The execution profile requires the multiplier to be enabled.
+
+## Register-relative branches and events
+
+Use **S** §6 BRAF, BSRF, TRAPA, RTE and SLEEP and **H** tables 2.16–17
+for nominal instruction costs. **H** tables 4.1–4.4 define priorities,
+vectors and reset fetch order. Sections 4.3.2, 4.4.3 and 4.5.2–4.5.4
+and table 4.11 define saved state. Sections 4.6 and 4.8 cover inhibition
+and stacking hazards. Section 14.3 defines ordinary sleep and wake sources.
+
+The pinned Yabause sh2int.c lines 432–444, 462–471, 1881–1894 and
+2301–2315 supply BRAF, BSRF, RTE and TRAPA. Seven additional pairs
+exercise link visibility, source changes, restored SR, SP movement and
+trap vectors 32 and 255. The generator verifies both stack writes before
+recording the vector read. Native replay checks the staged addresses and
+values. RTE reuses the paired-read trace. The corpus now covers 141 forms.
+
+SH2sleep at line 2419 only increments cycles in the isolated handler.
+Use the separate authored event fixture for SLEEP, masked polling, wake,
+reset, nesting, level ties, deferral and address or illegal entry. These
+are manual-derived checks. Keep hardware timing, partially visible stack
+faults and untaken slot exception priority open. No machine routing,
+peripheral reset or physical wake latency is inferred from this replay.

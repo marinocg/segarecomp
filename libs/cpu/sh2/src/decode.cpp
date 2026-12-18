@@ -192,6 +192,7 @@ void decode_special(Instruction &i) {
   static constexpr R system[] = {R::mach, R::macl, R::pr};
   const bool to_special = i.form.starts_with("ld");
   const bool is_control = i.form.starts_with("ldc.") || i.form.starts_with("stc.");
+  i.inhibits_interrupt = true;
   i.special = is_control ? control[i.m] : system[i.m];
   i.effect = to_special ? Effect::write_special : Effect::read_special;
   i.width = 4;
@@ -325,11 +326,16 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
     i.effect = E::div0u;
   else if (f == "div1")
     i.effect = E::div1;
-  else if (f == "sleep")
+  else if (f == "sleep") {
     i.flow = F::sleep;
-  else if (f == "trapa")
+    i.effect = E::sleep;
+    i.states = 3;
+  } else if (f == "trapa") {
     i.flow = F::trap;
-  else if (f == "bt" || f == "bf" || f == "bt/s" || f == "bf/s") {
+    i.effect = E::trap;
+    i.immediate = w & 255;
+    i.states = 8;
+  } else if (f == "bt" || f == "bf" || f == "bt/s" || f == "bf/s") {
     i.flow = F::conditional;
     i.delayed = f.ends_with("/s");
     i.when_t = f[1] == 't';
@@ -342,11 +348,13 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
     i.effect = E::transfer;
   } else if (f == "jmp" || f == "jsr" || f == "rts" || f == "rte" || f == "braf" || f == "bsrf") {
     i.delayed = true;
+    i.register_relative = f == "braf" || f == "bsrf";
     i.flow = (f == "jmp" || f == "braf")   ? F::jump
              : (f == "jsr" || f == "bsrf") ? F::indirect_call
                                            : F::ret;
-    if (f == "jmp" || f == "jsr" || f == "rts")
-      i.effect = E::transfer;
+    i.effect = f == "rte" ? E::exception_return : E::transfer;
+    if (f == "rte")
+      i.states = 4;
   } else
     decode_register_alu(i);
   i.slot_legal = i.flow == F::next || i.flow == F::sleep;

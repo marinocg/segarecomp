@@ -18,6 +18,7 @@ static const oracle_result oracle_vectors[] = {
 };
 
 typedef struct {
+  uint32_t sp, sr, pc;
   uint32_t payload, second, address, value;
   unsigned width;
   int write;
@@ -65,6 +66,14 @@ static sh2_stop oracle_pair(void *ctx, uint32_t first, uint32_t second, unsigned
   return SH2_OK;
 }
 
+static sh2_stop oracle_frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
+  oracle_trace *trace = ctx;
+  if (f->sr_address != trace->sp - 4 || f->pc_address != trace->sp - 8 || f->sr != trace->sr ||
+      f->pc != trace->pc + 2)
+    abort();
+  return oracle_bus(ctx, f->vector_address, 4, 0, handler);
+}
+
 static void oracle(void) {
   const unsigned count = sizeof oracle_vectors / sizeof oracle_vectors[0];
   if (!count || count % oracle_trials)
@@ -87,17 +96,27 @@ static void oracle(void) {
     s.gbr = v.gbr;
     s.ctx = &trace;
     s.bus = oracle_bus;
+    s.frame = oracle_frame;
+    trace.sp = v.r[15];
+    trace.sr = v.sr;
+    trace.pc = v.pc;
+    unsigned row = i / oracle_trials;
+    if (row == 213 || row == 214)
+      v.r[15] += 8;
+    int trap = row == 215 || row == 216;
+    if (trap)
+      v.r[15] -= 8;
     s.read_pair = oracle_pair;
     s.update_byte = oracle_update;
     v.r[0] = e->r0;
     v.r[1] = e->r1;
     v.r[2] = e->r2;
     v.r[3] = e->r3;
-    if (sh2_run(&s, e->steps) != SH2_BUDGET || s.pending || s.cycles != e->nominal_cycles ||
-        memcmp(s.r, v.r, sizeof v.r) || s.sr != e->sr || s.pc != e->pc || s.pr != e->pr ||
-        s.mach != e->mach || s.macl != e->macl || s.vbr != e->vbr || s.gbr != e->gbr ||
-        trace.width != e->width || trace.write != e->write || trace.address != e->address ||
-        trace.value != e->value) {
+    if (sh2_run(&s, e->steps) != (trap ? SH2_EVENT : SH2_BUDGET) || s.pending ||
+        s.cycles != e->nominal_cycles || memcmp(s.r, v.r, sizeof v.r) || s.sr != e->sr ||
+        s.pc != e->pc || s.pr != e->pr || s.mach != e->mach || s.macl != e->macl ||
+        s.vbr != e->vbr || s.gbr != e->gbr || trace.width != e->width || trace.write != e->write ||
+        trace.address != e->address || trace.value != e->value) {
       fprintf(stderr, "SH-2 differential mismatch at row %u trial %u\n", i / oracle_trials,
               i % oracle_trials);
       abort();

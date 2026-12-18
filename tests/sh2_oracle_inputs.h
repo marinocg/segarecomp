@@ -60,5 +60,10 @@ static oracle_input oracle_seed(unsigned row, unsigned trial) {
     v.r[1] = group & 1u ? 0x92345678u : 0x71234567u;
     v.r[2] = group == 4 ? 0 : (group & 2u ? 0x87654321u : 0x23456789u);
   }
+  if (row >= 213 && row <= 216) {
+    v.r[15] = 0x00801000;
+    v.vbr &= ~3u;
+    v.payload &= ~1u;
+  }
   return v;
 }
