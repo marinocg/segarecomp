@@ -23,7 +23,12 @@ mov.b.disp_load mov.w.disp_load mov.l.disp_load mov.b.disp_store mov.w.disp_stor
 mov.b.gbr_load mov.w.gbr_load mov.l.gbr_load mov.b.gbr_store mov.w.gbr_store mov.l.gbr_store
 addc addv subc subv neg negc cmp/eq.imm cmp/hs cmp/ge cmp/hi cmp/gt cmp/pl cmp/pz cmp/str dt movt sett clrt
 swap.b swap.w xtrct extu.b extu.w not and.imm or.imm xor.imm tst tst.imm
-rotl rotr rotcl rotcr shal shar shll shlr shll2 shll8 shll16 shlr2 shlr8 shlr16""".split())
+rotl rotr rotcl rotcr shal shar shll shlr shll2 shll8 shll16 shlr2 shlr8 shlr16
+and.b or.b xor.b tst.b tas.b
+ldc.sr ldc.gbr ldc.vbr ldc.l.sr ldc.l.gbr ldc.l.vbr
+lds.mach lds.macl lds.pr lds.l.mach lds.l.macl lds.l.pr
+stc.sr stc.gbr stc.vbr stc.l.sr stc.l.gbr stc.l.vbr
+sts.mach sts.macl sts.pr sts.l.mach sts.l.macl sts.l.pr""".split())
 
 
 def ratchet(tested, implemented):
@@ -61,15 +66,16 @@ def catalog(exe):
     assert len(legal) == 53752
     cases = (HERE/"sh2_oracle.txt").read_text().splitlines()
     # Protect the original program order, which determines the seed and guest PC.
-    prefix = ("\n".join(cases[:81]) + "\n").encode()
-    assert hashlib.sha256(prefix).hexdigest() == "44b70d9d9f3b7ac55fa68789ee928f85cdefa42bc99169fdffbe90eb5b873902"
+    prefix = ("\n".join(cases[:144]) + "\n").encode()
+    assert hashlib.sha256(prefix).hexdigest() == "ce69e9605a0c7cc2ca636fd8e7a44759460fdff51a60950a7f4f226518289983"
     blocks = (HERE/"sh2_oracle_expected.inc").read_text().split("// ")[1:]
     assert [block.splitlines()[0] for block in blocks] == cases
     assert all(len(block.splitlines()[1:]) == 8 for block in blocks)
     assert all(line.startswith("{") for block in blocks for line in block.splitlines()[1:])
     tested = {expected[int(line.split()[0], 16)] for line in cases}
     ratchet(tested, implemented)
-    for removed in ("jmp", "mov.l.pre", "mov.b.index_load", "mova", "addc", "swap.b", "shar"):
+    for removed in ("jmp", "mov.l.pre", "mov.b.index_load", "mova", "addc", "swap.b", "shar",
+                    "tas.b", "lds.l.pr", "ldc.sr"):
         try:
             ratchet(tested - {removed}, implemented)
         except ValueError:
@@ -86,7 +92,7 @@ def catalog(exe):
                 independently_timed_forms=0, exception_entries=0, slot_legality_words=len(rows),
                 slot_tests=["taken", "untaken", "capture", "literal", "illegal", "unsupported",
                             "missing", "bus fault", "resume", "image mismatch", "PC mismatch",
-                            "guarded indirect handoff"], exclusions=["cache", "interrupts", "exception entry"])
+                            "guarded indirect handoff", "TAS retry", "PR ordering", "SR write"], exclusions=["cache", "interrupts", "exception entry"])
 
 
 def run(exe, cc):

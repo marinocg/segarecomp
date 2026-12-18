@@ -14,7 +14,8 @@ typedef enum {
   SH2_CHANGED,
   SH2_ALIGNMENT,
   SH2_BUS_ERROR,
-  SH2_CYCLE_OVERFLOW
+  SH2_CYCLE_OVERFLOW,
+  SH2_UPDATE_UNAVAILABLE
 } sh2_stop;
 
 // A failed access must have no side effects. Bus values are guest integers, widths in bytes.
@@ -31,6 +32,11 @@ typedef struct {
   void *ctx;
   sh2_stop (*bus)(void *, uint32_t, unsigned, int, uint32_t *);
   int (*matches)(void *, uint32_t, uint32_t, uint16_t);
+  // One ordered byte read and write of (old & keep) ^ flip. Return old on success.
+  // locked requires indivisibility across bus masters. Reject before effects if
+  // unavailable. Any failure must leave no committed read or write side effects.
+  sh2_stop (*update_byte)(void *ctx, uint32_t address, uint8_t keep, uint8_t flip, int locked,
+                          uint8_t *old);
 } sh2_state;
 sh2_stop sh2_run(sh2_state *s, uint64_t instruction_budget);
 static inline uint32_t sh2_mask(unsigned width) { return UINT32_MAX >> ((4u - width) * 8u); }

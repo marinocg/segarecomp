@@ -72,6 +72,29 @@ R0 and an unsigned eight-bit displacement scaled by width. MOVA writes the
 aligned PC base plus four times the displacement to R0 without touching the
 bus. Its delayed base follows the same rule as MOV.L literals below.
 
+## Byte operations and special registers
+
+TST.B reads one byte at GBR + R0 and sets T on a zero masked result.
+AND.B, OR.B and XOR.B preserve SR. They request an ordered byte read and
+write through `update_byte`. The decoder supplies masks for the replacement
+`(old & keep) ^ flip`. TAS.B uses Rn, requires the bus lock, sets bit 7 and
+sets T if the entire original byte was zero. The bus owns arbitration.
+A bus unable to provide the required transaction must return
+`SH2_UPDATE_UNAVAILABLE` before effects. A failed operation commits neither
+read side effects nor a write. No retry through separate bus calls is safe.
+
+LDS/STS transfer MACH, MACL and PR. LDC/STC transfer SR, GBR and VBR.
+Only SR is masked (0x3F3). Longword transfers commit predecrement stores
+and postincrement loads after a successful aligned access. A call slot sees
+the link. An RTS slot may replace PR without changing the captured target.
+
+A successful LDC to SR publishes the new interrupt mask at retirement.
+A future interrupt sampler must use it at the next eligible boundary.
+A pending slot blocks acceptance even across a budget stop. Changing T
+in the slot cannot redirect the transfer. Interrupt acceptance remains
+disabled until pipeline inhibition and source synchronization are verified
+(**H** §5, figure 5.12). A visible mask alone cannot authorize an interrupt.
+
 ## Register arithmetic and T
 
 The decoder assigns CPU effects and normalizes implicit R0 operands and shift

@@ -6,7 +6,14 @@ namespace segarecomp::sh2 {
 enum class Encoding { legal, reserved, other_variant };
 enum class Flow { next, branch, conditional, call, jump, indirect_call, ret, trap, sleep };
 enum class AddressMode { indirect, predecrement, postincrement, indexed, displacement, gbr };
+enum class SpecialRegister { sr, gbr, vbr, mach, macl, pr };
+inline constexpr uint32_t sr_mask = 0x3f3u;
 enum class Effect {
+  read_special,
+  write_special,
+  byte_update,
+  byte_test,
+  test_and_set,
   reject,
   nop,
   copy,
@@ -71,6 +78,9 @@ struct Instruction {
   Effect effect = Effect::reject;
   Flow flow = Flow::next;
   AddressMode mode = AddressMode::indirect;
+  SpecialRegister special = SpecialRegister::sr;
+  // Byte update replaces x with (x & keep) ^ flip.
+  unsigned keep = 255, flip = 0;
   unsigned n = 0, m = 0, width = 0;
   uint32_t immediate = 0;
   bool delayed = false, when_t = false, slot_legal = false;

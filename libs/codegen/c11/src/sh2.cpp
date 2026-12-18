@@ -3,12 +3,30 @@
 #include "segarecomp/cpu/sh2/decode.hpp"
 #include <locale>
 #include <map>
+#include <stdexcept>
 #include <vector>
 
 namespace segarecomp::sh2 {
 namespace {
 using Pages = std::map<uint32_t, std::vector<Instruction>>;
 std::string reg(unsigned index) { return "s->r[" + std::to_string(index) + "]"; }
+std::string special_name(SpecialRegister reg) {
+  switch (reg) {
+  case SpecialRegister::sr:
+    return "s->sr";
+  case SpecialRegister::gbr:
+    return "s->gbr";
+  case SpecialRegister::vbr:
+    return "s->vbr";
+  case SpecialRegister::mach:
+    return "s->mach";
+  case SpecialRegister::macl:
+    return "s->macl";
+  case SpecialRegister::pr:
+    return "s->pr";
+  }
+  throw std::logic_error("invalid SH-2 register");
+}
 void lower(std::ostream &o, const Instruction &i, bool guarded) {
   using E = Effect;
   const auto n = reg(i.n), m = reg(i.m), imm = std::to_string(i.immediate) + "u";
@@ -34,6 +52,45 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
   o << i.states << "u;\nif(UINT64_MAX-s->cycles<cost) return SH2_CYCLE_OVERFLOW;\n";
   const auto set_t = [&](const std::string &bit) { o << "s->sr=(s->sr&~1u)|(" << bit << ");"; };
   switch (i.effect) {
+  case E::byte_test:
+    o << "uint32_t value=0;\nsh2_stop status=sh2_access(s,s->gbr+s->r[0],1,0,&value);\n"
+         "if(status!=SH2_OK) return status;\n";
+    set_t("(value&" + imm + ")==0u");
+    break;
+  case E::byte_update:
+  case E::test_and_set: {
+    const bool locked = i.effect == E::test_and_set;
+    o << "if(!s->update_byte) return SH2_UPDATE_UNAVAILABLE;\n"
+         "uint8_t old=0;\nsh2_stop status=s->update_byte(s->ctx,"
+      << (locked ? n : "s->gbr+s->r[0]") << "," << i.keep << "u," << i.flip << "u,"
+      << (locked ? 1 : 0)
+      << ",&old);\n"
+         "if(status==SH2_UPDATE_UNAVAILABLE) return status;\n"
+         "if(status!=SH2_OK) return SH2_BUS_ERROR;\n";
+    if (locked)
+      set_t("old==0u");
+    break;
+  }
+  case E::read_special:
+  case E::write_special: {
+    const bool load = i.effect == E::write_special;
+    const auto special = special_name(i.special);
+    const auto mask = i.special == SpecialRegister::sr ? "&" + std::to_string(sr_mask) + "u" : "";
+    if (i.mode == AddressMode::indirect) {
+      o << (load ? special : n) << "=" << (load ? n : special) << mask << ";";
+    } else {
+      o << "uint32_t value=" << (load ? "0u" : special + mask)
+        << ";\n"
+           "sh2_stop status=sh2_access(s,"
+        << n << (load ? ",4,0" : "-4u,4,1")
+        << ",&value);\n"
+           "if(status!=SH2_OK) return status;\n";
+      if (load)
+        o << special << "=value" << mask << ";";
+      o << n << (load ? "+=4u;" : "-=4u;");
+    }
+    break;
+  }
   case E::nop:
     break;
   case E::copy:

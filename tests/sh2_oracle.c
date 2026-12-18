@@ -10,7 +10,7 @@ typedef struct {
   uint32_t r1, r2, r3, pc, pr, sr;
   unsigned width;
   int write;
-  uint32_t address, value, r0;
+  uint32_t address, value, r0, mach, macl, vbr, gbr;
 } oracle_result;
 
 static const oracle_result oracle_vectors[] = {
@@ -37,6 +37,20 @@ static sh2_stop oracle_bus(void *ctx, uint32_t address, unsigned width, int writ
   return SH2_OK;
 }
 
+static sh2_stop oracle_update(void *ctx, uint32_t address, uint8_t keep, uint8_t flip, int locked,
+                              uint8_t *old) {
+  oracle_trace *trace = ctx;
+  (void)locked;
+  if (trace->width)
+    abort();
+  *old = (uint8_t)trace->payload;
+  trace->width = 1;
+  trace->write = 2;
+  trace->address = address;
+  trace->value = (*old & keep) ^ flip;
+  return SH2_OK;
+}
+
 static void oracle(void) {
   const unsigned count = sizeof oracle_vectors / sizeof oracle_vectors[0];
   if (!count || count % oracle_trials)
@@ -58,13 +72,14 @@ static void oracle(void) {
     s.gbr = v.gbr;
     s.ctx = &trace;
     s.bus = oracle_bus;
+    s.update_byte = oracle_update;
     v.r[0] = e->r0;
     v.r[1] = e->r1;
     v.r[2] = e->r2;
     v.r[3] = e->r3;
     if (sh2_run(&s, e->steps) != SH2_BUDGET || s.pending || s.cycles != e->nominal_cycles ||
         memcmp(s.r, v.r, sizeof v.r) || s.sr != e->sr || s.pc != e->pc || s.pr != e->pr ||
-        s.mach != v.mach || s.macl != v.macl || s.vbr != v.vbr || s.gbr != v.gbr ||
+        s.mach != e->mach || s.macl != e->macl || s.vbr != e->vbr || s.gbr != e->gbr ||
         trace.width != e->width || trace.write != e->write || trace.address != e->address ||
         trace.value != e->value) {
       fprintf(stderr, "SH-2 differential mismatch at row %u trial %u\n", i / oracle_trials,

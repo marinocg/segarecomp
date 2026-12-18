@@ -18,8 +18,12 @@ static u32 fetch(SH2_struct *sh, u32 addr) {
   return slot;
 }
 static void access_bus(u32 addr, u32 bytes, u32 write, u32 value) {
-  if (width)
-    abort();
+  if (width) {
+    // Record a byte read followed by a write at the same address as 2.
+    if (width != 1 || bytes != 1 || address != addr || store || !write)
+      abort();
+    write = 2;
+  }
   address = addr;
   width = bytes;
   store = write;
@@ -92,11 +96,9 @@ int main(int argc, char **argv) {
       for (unsigned i = 0; i < 16; ++i)
         if (i > 3 && r->R[i] != v.r[i])
           abort();
-      if (r->GBR != v.gbr || r->VBR != v.vbr || r->MACH != v.mach || r->MACL != v.macl)
-        abort();
-      printf("{%u,%u,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,%u,%u,0x%x,0x%x,0x%x},\n", steps,
-             (unsigned)cpu.cycles, r->R[1], r->R[2], r->R[3], r->PC, r->PR, r->SR.all, width, store,
-             address, width ? payload : 0, r->R[0]);
+      printf("{%u,%u,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,%u,%u,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x},\n",
+             steps, (unsigned)cpu.cycles, r->R[1], r->R[2], r->R[3], r->PC, r->PR, r->SR.all, width,
+             store, address, width ? payload : 0, r->R[0], r->MACH, r->MACL, r->VBR, r->GBR);
     }
     ++row;
   }

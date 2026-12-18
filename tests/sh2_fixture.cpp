@@ -40,6 +40,11 @@ void catalog() {
   require(decode(0x8880).immediate == 0xffffff80u && decode(0x8880).n == 0);
   require(decode(0xcb80).immediate == 128 && decode(0xcb80).n == 0);
   require(decode(0x4f29).immediate == 16 && decode(0x4f29).n == 15);
+  const auto pop = decode(0x4f27);
+  require(pop.special == SpecialRegister::vbr && pop.mode == AddressMode::postincrement &&
+          pop.n == 15 && pop.states == 3 && pop.effect == Effect::write_special);
+  const auto update = decode(0xcf81);
+  require(update.mode == AddressMode::gbr && update.keep == 126 && update.flip == 129);
   for (unsigned w = 0; w < 65536; ++w) {
     const auto i = decode(static_cast<uint16_t>(w));
     std::cout << (i.encoding == Encoding::legal      ? i.form
@@ -76,6 +81,11 @@ void fixture(ExecutableImageSet &set, const char *path) {
   add(set, 0x3000,
       {0x312e, 0x312a, 0x4124, 0x4125, 0x4121, 0x212c, 0x4110, 0x8880, 0x6128, 0xc980, 0xc880,
        0xc880});
+  // BRA with TAS slot, TAS, XOR.B, TST.B, push/pop SR and PR.
+  // BSR with STS PR slot, RTS with LDS PR slot, BT/S with LDC SR slot.
+  add(set, 0x4000,
+      {0xa000, 0x431b, 0x431b, 0xceff, 0xcc80, 0x4f03, 0x4f07, 0x4f22, 0x4f26, 0xb000, 0x012a,
+       0x000b, 0x412a, 0x8d02, 0x410e});
   auto invalid = set;
   invalid.platform_selector = false;
   require(!emit(std::cout, invalid).error.empty());

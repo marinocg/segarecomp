@@ -116,3 +116,19 @@ The authored alu_edges fixture independently checks both T inputs, carry and
 borrow across boundary pairs, byte-lane matches, bit positions 0/15/16/31,
 DT reaching zero, negative immediate comparison and high-half preservation.
 Hardware pipeline timing remains open.
+
+## Byte and special-register evidence
+
+Use **H** tables 2.14 and 2.17 and **S** §6 descriptions of AND.B,
+OR.B, XOR.B, TST.B, TAS.B, LDS, STS, LDC and STC. **H** §2.1 defines
+the SR fields. Figure 5.12 covers enabling interrupts after clearing an
+external source. Its synchronization example is specific to that pipeline.
+
+The pinned Yabause sh2int.c handlers SH2andm, SH2orm, SH2xorm, SH2tstm,
+SH2tas and the LDC/LDS and STC/STS groups supply 33 additional pairs
+with eight trials each. Four pairs exercise PR and SR in slots. Compare
+MACH, MACL, VBR and GBR explicitly on every row. Trace kind 2 requires
+one byte read of the seeded payload followed by a write to the same address
+and records the final byte. The oracle checks values and nominal cycles.
+The authored bus fixture checks lock requests, refusal, faults and retry.
+Hardware contention and interrupt delivery remain unverified.

@@ -231,6 +231,96 @@ static void alu_edges(void) {
   s.r[0] = 0x100;
   assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[0] == 0x100 && s.sr == (flags | 1u));
 }
+static sh2_stop update(void *ctx, uint32_t address, uint8_t keep, uint8_t flip, int locked,
+                       uint8_t *old) {
+  memory *mem = ctx;
+  assert(locked == (address == 0x123u));
+  if (locked && mem->fault == 3)
+    return SH2_UPDATE_UNAVAILABLE;
+  if (mem->fault == 1)
+    return SH2_BUS_ERROR;
+  *old = (uint8_t)mem->value;
+  if (mem->fault == 2)
+    return SH2_BUS_ERROR;
+  mem->address = address;
+  mem->value = (*old & keep) ^ flip;
+  mem->accesses += 2;
+  return SH2_OK;
+}
+
+static void byte_operations(void) {
+  memory mem = {0};
+  sh2_state s = {0};
+  s.image = 7;
+  s.pc = 0x4000;
+  s.ctx = &mem;
+  s.bus = bus;
+  s.r[3] = 0x123;
+  s.sr = 0x3f2;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.pending && s.target == 0x4004);
+  assert(sh2_run(&s, 1) == SH2_UPDATE_UNAVAILABLE && !mem.accesses);
+  s.update_byte = update;
+  for (int fault = 3; fault; --fault) {
+    mem.fault = fault;
+    assert(sh2_run(&s, 1) == (fault == 3 ? SH2_UPDATE_UNAVAILABLE : SH2_BUS_ERROR));
+    assert(s.pending && s.pc == 0x4002 && s.cycles == 2 && s.sr == 0x3f2);
+    assert(!mem.accesses && !mem.value);
+  }
+  mem.fault = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && !s.pending && s.pc == 0x4004);
+  assert(mem.accesses == 2 && mem.value == 128 && s.sr == 0x3f3 && s.cycles == 6);
+  assert(sh2_run(&s, 1) == SH2_BUDGET && mem.value == 128 && s.sr == 0x3f2);
+  s.gbr = UINT32_MAX;
+  s.r[0] = 4;
+  mem.fault = 2;
+  assert(sh2_run(&s, 1) == SH2_BUS_ERROR && mem.value == 128 && mem.accesses == 4);
+  mem.fault = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && mem.address == 3 && mem.value == 127);
+  assert(s.sr == 0x3f2 && mem.accesses == 6);
+  s.update_byte = NULL;
+  mem.fault = 1;
+  assert(sh2_run(&s, 1) == SH2_BUS_ERROR && s.sr == 0x3f2 && s.pc == 0x4008);
+  mem.fault = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.sr == 0x3f3 && mem.value == 127 && mem.accesses == 7);
+}
+
+static void special_transfers(void) {
+  memory mem = {0};
+  sh2_state s = {0};
+  s.image = 7;
+  s.ctx = &mem;
+  s.bus = bus;
+  s.pr = 0xabcdef01;
+  s.sr = 0x3f2;
+  s.pc = 0x400a;
+  for (unsigned i = 0; i < 4; ++i) {
+    uint32_t sp = (i & 1u) ? 0xfffffffcu : 0;
+    s.r[15] = sp + 1;
+    assert(sh2_run(&s, 1) == SH2_ALIGNMENT && s.r[15] == sp + 1);
+    s.r[15] = sp;
+    mem.fault = 1;
+    assert(sh2_run(&s, 1) == SH2_BUS_ERROR && s.r[15] == sp && mem.accesses == i);
+    assert(s.pc == 0x400a + i * 2 && s.sr == (i < 2 ? 0x3f2u : 0x3f3u) && s.pr == 0xabcdef01);
+    mem.fault = 0;
+    if (i == 1)
+      mem.value = UINT32_MAX;
+    assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[15] == ((i & 1u) ? 0u : 0xfffffffcu));
+    assert(mem.address == 0xfffffffcu && mem.accesses == i + 1);
+    if (!(i & 1u))
+      assert(mem.value == (i ? s.pr : s.sr));
+  }
+  assert(sh2_run(&s, 2) == SH2_BUDGET && s.pr == 0x4016 && s.r[1] == s.pr);
+  s.r[1] = 0x1234;
+  assert(sh2_run(&s, 2) == SH2_BUDGET && s.pc == 0x4016 && s.pr == 0x1234);
+  for (unsigned bit = 0; bit < 32; ++bit) {
+    s.pc = 0x401a;
+    s.r[1] = UINT32_C(1) << bit;
+    s.sr = bit != 0;
+    assert(sh2_run(&s, 1) == SH2_BUDGET);
+    assert(sh2_run(&s, 1) == SH2_BUDGET && s.sr == (s.r[1] & 0x3f3u));
+    assert(s.pc == (bit ? 0x4022u : 0x401eu));
+  }
+}
 int main(int argc, char **argv) {
   assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
   program();
@@ -238,6 +328,8 @@ int main(int argc, char **argv) {
   addressing();
   slots();
   alu_edges();
+  byte_operations();
+  special_transfers();
   oracle();
   return 0;
 }

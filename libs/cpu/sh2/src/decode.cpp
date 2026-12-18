@@ -185,6 +185,22 @@ void decode_register_alu(Instruction &i) {
     return;
   }
 }
+// Only reached after the SH7604 form table has admitted a system transfer.
+void decode_special(Instruction &i) {
+  using R = SpecialRegister;
+  static constexpr R control[] = {R::sr, R::gbr, R::vbr};
+  static constexpr R system[] = {R::mach, R::macl, R::pr};
+  const bool to_special = i.form.starts_with("ld");
+  const bool is_control = i.form.starts_with("ldc.") || i.form.starts_with("stc.");
+  i.special = is_control ? control[i.m] : system[i.m];
+  i.effect = to_special ? Effect::write_special : Effect::read_special;
+  i.width = 4;
+  if (i.form.substr(3).starts_with(".l.")) {
+    i.mode = to_special ? AddressMode::postincrement : AddressMode::predecrement;
+    if (is_control)
+      i.states = to_special ? 3 : 2;
+  }
+}
 uint32_t extend(unsigned value, unsigned sign) { return (value ^ sign) - sign; }
 } // namespace
 Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
@@ -267,7 +283,29 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
     i.effect = E::bit_xor;
   else if (f == "cmp/eq")
     i.effect = E::equal;
-  else if (f == "sleep")
+  else if (f.starts_with("ldc.") || f.starts_with("lds.") || f.starts_with("stc.") ||
+           f.starts_with("sts.")) {
+    decode_special(i);
+  } else if (f == "tas.b") {
+    i.effect = E::test_and_set;
+    i.width = 1;
+    i.keep = 0x7f;
+    i.flip = 0x80;
+    i.states = 4;
+  } else if (f == "and.b" || f == "or.b" || f == "xor.b" || f == "tst.b") {
+    i.effect = f == "tst.b" ? E::byte_test : E::byte_update;
+    i.mode = AddressMode::gbr;
+    i.n = 0;
+    i.width = 1;
+    i.immediate = w & 255;
+    if (f == "and.b")
+      i.keep = i.immediate;
+    if (f == "or.b")
+      i.keep = 255 ^ i.immediate;
+    if (f == "or.b" || f == "xor.b")
+      i.flip = i.immediate;
+    i.states = 3;
+  } else if (f == "sleep")
     i.flow = F::sleep;
   else if (f == "trapa")
     i.flow = F::trap;
@@ -293,7 +331,8 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
     decode_register_alu(i);
   i.slot_legal = i.flow == F::next || i.flow == F::sleep;
   if (i.effect != E::reject) {
-    i.states = i.delayed && i.flow != F::conditional ? 2 : 1;
+    if (!i.states)
+      i.states = i.delayed && i.flow != F::conditional ? 2 : 1;
     i.taken_states = i.flow == F::conditional ? (i.delayed ? 2 : 3) : i.states;
   }
   return i;

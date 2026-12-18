@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 // Inputs shared by the independent generator and native replay. Each case
-// starts afresh. Only R0..3, PC, PR and SR may change on these sequences.
+// starts afresh. Only R0..3 may change among the general registers.
 enum { oracle_trials = 8, oracle_base = 0x06010000 };
 typedef struct {
   uint32_t r[16], pc, sr, pr, gbr, vbr, mach, macl, payload;
