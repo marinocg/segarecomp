@@ -61,7 +61,7 @@ cycle cost. No host thread, host loop over guest time or host clock is involved.
 - Longer work (main reset, sub boot, disc reads) is a bounded state machine whose phase lives in `ScdNativeFirmware`; the PC stays on the entry until
   the machine is done.
 - Waits are guest time: a wait that finds nothing to do retires the wait cost with the PC unchanged, or the processor `STOP`s with its PC on a
-  continuation entry until an interrupt (kernel loop, `_WAITVSYNC`).
+  continuation entry until an interrupt (kernel loop; `_WAITVSYNC` spins since ADR 0371).
 - Calls into guest code push a **continuation entry** as the return address and jump to the documented slot (`_USERCALL0..2`, `_vint_ex`), so the
   guest's `RTS` lands on native code again. Interrupt handlers (main V-INT, sub level 2) save registers on the guest stack, call the guest routine
   through its slot with a continuation, restore and `RTE` through the ordinary exception-return path.

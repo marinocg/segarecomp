@@ -72,6 +72,26 @@ struct GenesisFrameArtifact; /* SEG-078-T001: presented frames (genesis runtime 
 #define SCD_DMA_SUB_CYCLES_PER_BYTE UINT64_C(4)
 #define SCD_STOPWATCH_UNIT_TICKS (SCD_TIMER_UNIT_SUB_CYCLES * SCD_SUB_CYCLE_TICKS) /* 384 sub cycles = 30.72 us per count */
 
+/* SEG-154-T009 (ADR 0371): the two television standards of the machine. A tick is 1/500,000 of a Genesis master clock under both, so a main cycle, a scan line (3,420 master clocks) and every slot inside
+ * a line have the same length in ticks; what differs is how many ticks a second has, how many lines a frame has, and how many ticks the clocks with their own crystals take. NTSC is the machine of every
+ * earlier program, number for number. 50 Hz is chosen only by a European native firmware profile: master clock 53,203,424 Hz and 313 lines (Genesis Plus GX core/system.h MCLOCK_PAL, core/vdp_ctrl.c
+ * lines_per_frame); the sub clock is locked to the line as on NTSC, at 3,214 clocks of its 50 MHz crystal per line = 803.5 sub cycles (core/cd_hw/scd.c scd_init, cycles_per_line), 12.49969 MHz; the
+ * drive tick gains 3 per crystal clock (796 x 12 and 803.5 x 12) and stays at 75 Hz; the reset leaves the processor 253 lines + 1,004 master clocks after the last onset (core/genesis.c gen_reset,
+ * measured on hardware), so the first onset is 1,070,460 - 866,264 = 204,196 master clocks after power-on. */
+typedef struct ScdTelevision {
+  uint64_t ticks_per_second;
+  uint64_t frame_ticks;
+  uint64_t first_onset_mclk;
+  uint64_t sub_cycle_ticks;      /* of the line-locked sub clock (BIOS-image and native profiles) */
+  int64_t cdd_acc_per_line;
+  uint32_t lines_per_frame;
+} ScdTelevision;
+static const ScdTelevision scd_televisions[2] = {
+    {SCD_TICKS_PER_SECOND, UINT64_C(262) * UINT64_C(1710000000), SCD_BIOS_FIRST_ONSET_MCLK, SCD_SUB_CYCLE_TICKS_LINE_LOCKED, SCD_CDD_ACC_PER_LINE, 262U},
+    {UINT64_C(26601712000000), UINT64_C(313) * UINT64_C(1710000000), UINT64_C(204196), UINT64_C(2128189), INT64_C(9642), 313U},
+};
+#define SCD_MASTER_HZ_PAL UINT64_C(53203424)
+
 #define SCD_PRG_RAM_BYTES 0x80000U
 #define SCD_WORD_RAM_BYTES 0x40000U
 #define SCD_WORK_RAM_BYTES 0x10000U
@@ -311,6 +331,7 @@ typedef struct ScdMaterializedIdentity {
   const char *sha256;             /* lowercase hex */
 } ScdMaterializedIdentity;
 
+struct ScdNativeProfile;
 typedef struct ScdAuthentic {
   const char *bios_sha256;        /* the BIOS image the program was compiled from (lowercase hex) */
   uint32_t bios_size;
@@ -731,6 +752,8 @@ typedef struct ScdMachine {
   uint32_t refresh_skip_cycles;           /* BIOS-image profile: the executing main instruction's refresh-skip cycles, set by its generated variant (ADR 0177) */
   uint64_t main_refresh_due;              /* BIOS-image profile: the instant from which the next main instruction loses the bus-refresh cycles */
   uint64_t vint_at;                       /* BIOS-image profile: tick at which the vertical interrupt of the last onset is requested (0: none due) */
+  uint8_t pal;                            /* SEG-154-T009: index into scd_televisions: 0 NTSC (every program but a European native one), 1 = 50 Hz. Set at power-on, never changes */
+  uint8_t display_240;                    /* the frame in progress has 240 active lines, not 224 (50 Hz with register #1 bit 3 set); latched at its onset */
   uint64_t vdp_onset;                     /* tick of the next VDP vertical-blank onset */
   uint8_t vint_pending;                   /* the VDP vertical interrupt is pending (requests level 6 while register #1 IE0 is set) */
   uint64_t z80_area_ignored_writes;       /* SEG-116 (ADR 0260): 68000 writes to the Z80 area while the 68000 did not hold the Z80 bus (discarded, as GPGX/ARES) */
@@ -784,6 +807,7 @@ typedef struct ScdMachine {
    * GENESIS_CAP_* grants, for the presentation target the viewer attaches. Host-side only: never serialized, hashed or read by guest semantics. NULL / 0 in every other program. */
   const struct GenesisNativeCompat *mod_present_compat;
   unsigned mod_present_caps;
+  const struct ScdNativeProfile *native_profile; /* SEG-154-T009 (ADR 0371): what the program's firmware profile says; NULL for every program without the native firmware */
   ScdNativeFirmware native;               /* SEG-154 (ADR 0366): the native firmware's control state (inactive for every other program) */
 } ScdMachine;
 
@@ -795,8 +819,10 @@ typedef struct ScdFrameHooks {
 } ScdFrameHooks;
 
 /* The duration of one sub cycle in ticks for this machine's profile (ADR 0177). */
+static inline const ScdTelevision *scd_tv(const ScdMachine *m) { return &scd_televisions[m->pal]; }
+static inline uint32_t scd_display_lines(const ScdMachine *m) { return m->display_240 ? 240U : 224U; }
 static inline uint64_t scd_sub_cycle_ticks(const ScdMachine *m) {
-  return m->bios != NULL ? SCD_SUB_CYCLE_TICKS_LINE_LOCKED : SCD_SUB_CYCLE_TICKS;
+  return m->bios != NULL ? scd_tv(m)->sub_cycle_ticks : SCD_SUB_CYCLE_TICKS;
 }
 
 /* Physical memories whose bytes may hold executable images (for write invalidation). */
@@ -894,7 +920,7 @@ int scd_native_state_valid(const ScdMachine *m);
  * main $000000 image of a native program (SCD_NATIVE_ROM_BYTES bytes). `scd_native_entry_live` answers whether the live bytes at pc are a
  * native entry's marker (and its service); `scd_native_step` runs that entry's step (0 continue, 1 stop or sub DTACK wait, like a dispatch). */
 const uint32_t *scd_native_lookup(uint32_t cpu, uint32_t pc);
-uint32_t scd_native_rom_build(uint8_t *rom);
+uint32_t scd_native_rom_build(uint8_t *rom, const struct ScdNativeProfile *profile);
 int scd_native_entry_live(const ScdMachine *m, uint32_t cpu, uint32_t pc, uint32_t *service);
 int scd_native_step(ScdMachine *m, uint32_t cpu, uint32_t service);
 int scd_native_sub_epoch(ScdMachine *m, uint32_t pc);
@@ -1070,6 +1096,7 @@ typedef struct ScdVdpHostFields {
   int32_t capture_line;
   uint32_t capture_lines_done;
   uint64_t capture_line_tick;
+  void *raster_extra;          /* SEG-154-T009: the samples of lines 224-239 of a 50 Hz frame (GENESIS_RASTER_EXTRA_LINES GenesisRasterLine) */
   uint8_t dma_armed;
   uint8_t present;
   uint8_t present_ready;
@@ -1081,7 +1108,7 @@ void scd_vdp_host_set_fields(ScdMachine *m, const ScdVdpHostFields *fields);
 /* The canonical frame digest (ADR 0146 decision 5), the same SHA-256 as a capture report's `sha256`. */
 void scd_frame_sha256(const struct GenesisFrameArtifact *frame, char out[65]);
 /* Ticks of one video frame of this machine (the distance between successive vertical-blank onsets). */
-uint64_t scd_frame_ticks(void);
+uint64_t scd_frame_ticks(const ScdMachine *m);
 void scd_vdp_capture_report(const ScdMachine *m, FILE *out);
 int scd_vdp_capture_line_due(const ScdMachine *m, uint64_t until);
 uint64_t scd_vdp_next_event(const ScdMachine *m);

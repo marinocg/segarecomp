@@ -32,13 +32,13 @@ def pattern(address):
 
 class Variant:
     """An original BIOS to compare with. `<local>/variants.json` describes the operator's images: {name: {"system": directory with bios_CD_<region>.bin, "security": file, "region": "U" | "E" | "J",
-    "press": [frames "from-to" START is held]}}. Without it the US 1.10 one of the documentation. Every variant's probe program lies at the same address: a shorter security block is filled up."""
+    "press": [frames "from-to" START is held], "profile": the native firmware profile to compare with it ("us-model1")}}. Without it the US 1.10 one of the documentation. Every variant's probe program lies at the same address: a shorter security block is filled up."""
     LENGTH = 0x584
 
     def __init__(self, local, name="us110"):
         table = json.loads((local / "variants.json").read_text()) if (local / "variants.json").exists() else {}
         spec = table.get(name) or {"system": "sys", "security": "security-us.bin", "region": "U", "press": ["600-640"]}
-        self.name, self.region = name, spec["region"]
+        self.name, self.region, self.profile = name, spec["region"], spec.get("profile", "us-model1")
         self.system, self.press = local / spec["system"], spec["press"]
         block = (local / spec["security"]).read_bytes()
         gap = self.LENGTH - len(block)
@@ -47,6 +47,15 @@ class Variant:
 
     def pads(self):
         return [x for p in self.press for x in ("--pad", p + ":80")]
+
+    def sub_case(self, case):
+        """The sub program of a case's disc, the same on both sides. A Japanese security block takes the sub's bus, which a STOPped sub does not grant (ADR 0371), so the default program loops instead
+        (the Japanese originals never start it)."""
+        return busy_sub if self.region == "J" and case == "boot" else case
+
+    def native(self, local, name):
+        """The native side's directory of that name: one per firmware profile, shared by the BIOS revisions compared with it."""
+        return local / (name if self.profile == "us-model1" else f"{name}-native-{self.profile}")
 
     def dress(self, cue):
         """Give a disc that was built with the US block this variant's block and region."""
@@ -187,6 +196,7 @@ class Result:
 
 def reference(probe, local, tag, variant, frames=3000, pads=(), sub_case="boot", extra=()):
     out = local / ("probe-" + variant.name) / tag
+    sub_case = variant.sub_case(sub_case)
     cue = variant.dress(probe.disc(out, sub_case))
     args = [str(local / "reference"), str(variant.system), str(local / "save"), str(cue), str(frames), str(out), "--until", "%X=A55A" % (DONE & 0xFFFF), *variant.pads()]
     for p in pads:
@@ -195,25 +205,42 @@ def reference(probe, local, tag, variant, frames=3000, pads=(), sub_case="boot",
     return Result(out, probe.m.labels, probe.calls)
 
 
+NOT_STARTED = "the original's sub processor never started the disc's sub program while this main program ran"
+
+
+def sub_started(out):
+    """Whether the reference run installed the sub program's entry table: _USERCALL0 ($5F28, JMP abs.L) leads into the program at $6000. The Japanese originals leave it to something a real disc does
+    and the probe does not (ADR 0371): a case that needs the sub program then compares nothing, and its verdict is `not_comparable`, never `equal`."""
+    return struct.unpack_from(">I", (out / "prg_ram.bin").read_bytes(), 0x5F2A)[0] >= 0x6000
+
+
 def native_comm(out):
     data = (out / "main_comm.bin").read_bytes() if (out / "main_comm.bin").exists() else bytes(18)
     return [data[0]] + list(struct.unpack(">8H", data[2:18]))
 
 
-def native(probe, local, tag, tool, pads=(), sub_case="boot", budget=60000000, extra=(), reuse=False):
-    """The same program on a US disc under the native firmware in our generated program. `reuse`: the dumps of the last run."""
-    out = local / "native" / tag
+def busy_sub(c):
+    """The end of a sub program that stays runnable: the status word the fixture's own end writes, then a loop."""
+    c.move("w", F.imm(0x5A5A), F.absl(0xFF8022))
+    c.label("busy_sub")
+    c.bra("busy_sub")
+
+
+def native(probe, local, tag, tool, variant, pads=(), sub_case="boot", budget=60000000, extra=(), reuse=False):
+    """The same disc, for the variant's region, under the native firmware of the variant's profile in our generated program. `reuse`: the dumps of the last run."""
+    sub_case = variant.sub_case(sub_case)
+    out = variant.native(local, "native") / tag
     if reuse and (out / "work_ram.bin").exists():
         probe.disc(out, sub_case)                                  # its labels
         result = Result(out, probe.m.labels, probe.calls)
         result.comm, result.report = native_comm(out), {}
         return result
-    cue = probe.disc(out, sub_case)
+    cue = variant.dress(probe.disc(out, sub_case))
     for old in list(out.glob("*.bin")):
         if old.name != "track01.bin":
             old.unlink()
     root = HERE.parent
-    subprocess.run([str(tool), "sega-cd", "build", "--firmware", "native", "--cue", str(cue), "--output", str(out / "build"), "--runtime-dir", str(root), "--cc", "cc", "--budget", "3000000",
+    subprocess.run([str(tool), "sega-cd", "build", "--firmware", "native", "--firmware-profile", variant.profile, "--cue", str(cue), "--output", str(out / "build"), "--runtime-dir", str(root), "--cc", "cc", "--budget", "3000000",
                     "--cache-dir", str(local / "cache")], capture_output=True, text=True, timeout=900)
     status = json.loads((out / "build" / "status.json").read_text())
     script = out / "in.txt"

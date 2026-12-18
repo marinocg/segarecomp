@@ -350,7 +350,12 @@ static const uint8_t *scd_load_bios(const ScdAuthentic *a, const char *path, con
       *error = "bios_not_accepted_by_native_firmware";
       return NULL;
     }
-    if (a->bios_size != scd_native_rom_build(shape)) {
+    const ScdNativeProfile *profile = scd_native_profile_named(a->firmware_profile);
+    if (profile == NULL) {
+      *error = "firmware_profile_unknown";
+      return NULL;
+    }
+    if (a->bios_size != scd_native_rom_build(shape, profile)) {
       *error = "bios_size_invalid";
       return NULL;
     }
@@ -850,8 +855,10 @@ ran:
 #endif
   {
     const GenesisRuntime *host = (const GenesisRuntime *)machine.vdp_host;
-    if (genesis_vdp_produce_frame(host->devices.vdp.vram, host->devices.vdp.vsram, host->devices.vdp.cram,
-                                  host->devices.vdp.registers, &frame) == 0) {
+    const int produced = machine.pal ? genesis_vdp_produce_frame_50hz(host->devices.vdp.vram, host->devices.vdp.vsram, host->devices.vdp.cram, host->devices.vdp.registers,
+                                                                      scd_display_lines(&machine), &frame)
+                                     : genesis_vdp_produce_frame(host->devices.vdp.vram, host->devices.vdp.vsram, host->devices.vdp.cram, host->devices.vdp.registers, &frame);
+    if (produced == 0) {
       for (i = 0; i < 32U; ++i) snprintf(frame_sha + 2U * i, 3U, "%02x", frame.frame_digest[i]);
       frame_digest = frame_sha;
       if (frame_path != NULL && genesis_frame_export_ppm_to_path(&frame, frame_path) != GENESIS_FRAME_EXPORT_STATUS_OK) {

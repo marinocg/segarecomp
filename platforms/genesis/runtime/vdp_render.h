@@ -1221,6 +1221,18 @@ int genesis_vdp_produce_frame_raster(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
                                      const GenesisRasterFrameState *raster, GenesisFrameArtifact *frame_out);
 
 /*
+ * SEG-154-T009 (ADR 0371): the two producers for a 50 Hz display, whose field has `field_lines` = 224 or 240 active lines. The line count is the one the display
+ * latched at the vertical blank, so register #1 bit 3 (M2) of the lines is not looked at. A 240-line field has 16 lines more than GenesisRasterFrameState holds (whose
+ * size the mod interfaces fix): they come in `extra` (lines 224-239; NULL for 224). Interlace mode 2 with 240 lines is refused (it has no place in an artifact).
+ */
+#define GENESIS_RASTER_EXTRA_LINES 16U
+int genesis_vdp_produce_frame_raster_50hz(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
+                                          const GenesisRasterLine *extra, unsigned field_lines, GenesisFrameArtifact *frame_out);
+int genesis_vdp_produce_frame_50hz(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const uint8_t vsram[GENESIS_VDP_VSRAM_BYTES],
+                                   const uint8_t cram[GENESIS_VDP_CRAM_BYTES], const uint16_t registers[GENESIS_VDP_REGISTER_COUNT],
+                                   unsigned field_lines, GenesisFrameArtifact *frame_out);
+
+/*
  * SEG-127-T003: the same render as `genesis_vdp_produce_frame_raster` (identical pixels, palettes, geometry, failure behavior)
  * but WITHOUT the per-frame SHA-256. On success `frame_digest` is all-zero and `digest_omitted` is 1; the artifact is still
  * "populated" for `genesis_frame_artifact_is_populated`. Only for live presentation consumers that never read `frame_digest`

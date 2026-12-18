@@ -3,7 +3,7 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.10.0",
+  "implementation_version": "0.11.0",
   "abi_version": 1,
   "state": "partial"
  },
@@ -156,7 +156,7 @@
    "region": "usa",
    "hardware_model": "model1",
    "timing": "ntsc",
-   "status": "implemented; not reference-validated",
+   "status": "implemented",
    "supported": true
   },
   {
@@ -164,24 +164,40 @@
    "region": "usa",
    "hardware_model": "model2",
    "timing": "ntsc",
-   "status": "planned (SEG-154-T009)",
-   "supported": false
+   "status": "implemented",
+   "supported": true
   },
   {
    "id": "jp-model1",
    "region": "japan",
    "hardware_model": "model1",
    "timing": "ntsc",
-   "status": "planned (SEG-154-T009)",
-   "supported": false
+   "status": "implemented",
+   "supported": true
+  },
+  {
+   "id": "jp-model2",
+   "region": "japan",
+   "hardware_model": "model2",
+   "timing": "ntsc",
+   "status": "implemented",
+   "supported": true
   },
   {
    "id": "eu-model1",
    "region": "europe",
    "hardware_model": "model1",
    "timing": "pal",
-   "status": "planned (SEG-154-T009): needs the machine's PAL timing first",
-   "supported": false
+   "status": "implemented",
+   "supported": true
+  },
+  {
+   "id": "eu-model2",
+   "region": "europe",
+   "hardware_model": "model2",
+   "timing": "pal",
+   "status": "implemented",
+   "supported": true
   }
  ],
  "entry_points": [
@@ -9548,7 +9564,8 @@
   {
    "id": "jp-security-length",
    "question": "Length of the Japanese security block ($156 or $154).",
-   "status": "open"
+   "status": "resolved",
+   "evidence": "Observed on ten BIOS revisions: a Japanese disc's block is $156 bytes, an American one $584, a European one $56E (ADR 0371). It belongs to the disc; the native firmware does not look at it."
   },
   {
    "id": "main-stack-top",
@@ -9684,11 +9701,17 @@
     "main.bios_unknown_24",
     "main.bios_uk_comm_cdinfo"
    ]
+  },
+  {
+   "id": "jp-sub-start",
+   "question": "What makes a Japanese firmware start the disc's sub program after it has put it at $6000.",
+   "status": "open",
+   "affects": []
   }
  ],
  "blockers": [
   "Not implemented (typed stops): the undocumented _CDBIOS, _CDBOOT and _BURAM selectors; the boot-ROM library entries $288 and $28C (system initialization) and the seven without any public description; the external backup RAM cartridge. R-W subcode (SCDREAD) is unsupported: no readable disc image carries it.",
-  "Profiles: only us-model1. Japan, Europe (with PAL timing) and Model 2 are SEG-154-T009.",
-  "Reference validation covers the US 1.10 firmware only (ADR 0370); subcode, _SETJMPTBL and the level slots have synthetic tests."
+  "Profiles: the Japanese originals never start the probe's sub program, so jp-model1 and jp-model2 have no reference comparison of _CDBIOS and _BURAM; the native firmware starts the sub program before the IP there, too (ADR 0371).",
+  "Reference validation (abi/reference-results.json) covers the US 1.00 and 1.10 firmware only (ADR 0370); subcode, _SETJMPTBL and the level slots have synthetic tests."
  ]
 }

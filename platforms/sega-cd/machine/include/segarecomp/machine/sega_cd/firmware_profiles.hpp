@@ -19,7 +19,7 @@ enum class FirmwareRegion : std::uint8_t { japan, usa, europe };
 struct FirmwareProfile {
   const char *id;              // "us-model1"
   FirmwareRegion region;
-  const char *hardware_model;  // "model1" | "model2"
+  const char *hardware_model;  // "model1" | "model2"; a Model 2 profile is only ever chosen by name
   const char *timing;          // "ntsc" | "pal"
   bool supported;              // the runtime implements it; an unsupported profile is listed so that a refusal can name it
 };

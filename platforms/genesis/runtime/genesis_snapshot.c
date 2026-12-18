@@ -640,7 +640,7 @@ static GenesisSnapshotStatus put_source(Writer *w, const GenesisMixerSource *s) 
   return GENESIS_SNAPSHOT_OK;
 }
 
-static int get_source(Reader *r, GenesisMixerSource *s) {
+static int get_source(Reader *r, GenesisMixerSource *s, uint64_t master_hz) {
   uint32_t i;
   s->window = r_u64(r);
   s->window_end = r_u64(r);
@@ -658,7 +658,7 @@ static int get_source(Reader *r, GenesisMixerSource *s) {
     s->fifo[i][1] = r_i32(r);
   }
   if (!r->error && (s->count > 4096U || s->sum[0] > (int64_t)s->count * 65536 || s->sum[0] < -(int64_t)s->count * 65536 || s->sum[1] > (int64_t)s->count * 65536 || s->sum[1] < -(int64_t)s->count * 65536)) return 0;
-  return !r->error && s->window_end == genesis_mixer_window_start(s->window + 1U) && s->window < UINT64_MAX / GENESIS_NTSC_MASTER_TICKS_PER_SECOND - 4U;
+  return !r->error && s->window_end == genesis_mixer_window_start_at(s->window + 1U, master_hz) && s->window < UINT64_MAX / GENESIS_NTSC_MASTER_TICKS_PER_SECOND - 4U;
 }
 
 static GenesisSnapshotStatus put_mixer(Writer *w, const GenesisMixer *m) {
@@ -687,7 +687,7 @@ static GenesisSnapshotStatus put_mixer(Writer *w, const GenesisMixer *m) {
 
 static int get_mixer(Reader *r, GenesisMixer *m) {
   uint8_t fault;
-  if (!get_source(r, &m->ym) || !get_source(r, &m->psg)) return 0;
+  if (!get_source(r, &m->ym, m->master_hz) || !get_source(r, &m->psg, m->master_hz)) return 0;
   m->frames = r_u64(r);
   m->clipped = r_u64(r);
   m->changes = r_u64(r);

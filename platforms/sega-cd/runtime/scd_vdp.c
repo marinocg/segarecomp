@@ -19,13 +19,18 @@
 #include <string.h>
 
 #include "runtime.h"
+#include "scd_native_abi.h"
 #include "checkpoint_evidence.h"
 #include "vdp_render.h"
 #include "../../../libs/device/sega/genesis/include/segarecomp/device/sega/genesis/controller_io_contract.h"
 
 #define SCD_MASTER_TICK_TICKS UINT64_C(500000) /* ticks per Genesis master clock: the main cycle (3,500,000 ticks) is 7 of them */
-#define SCD_FRAME_TICKS ((uint64_t)GENESIS_NTSC_MASTER_TICKS_PER_FRAME * SCD_MASTER_TICK_TICKS)
-#define SCD_ONSET_TICKS ((uint64_t)GENESIS_NTSC_VBLANK_ONSET_TICK * SCD_MASTER_TICK_TICKS)
+/* The frame of this machine (`m` in scope): 262 lines, or the 313 of the 50 Hz machine (SEG-154-T009, ADR 0371); its vertical blank - status bit 3, the unrestricted access window - is the lines from the
+ * onset up to the frame's last one, 262 - 224 - 1 = 37 on NTSC, 88 or 72 (240-line display) at 50 Hz (GPGX system_frame_scd, vdp_dma_update: lines_per_frame - viewport.h - 1). */
+#define SCD_FRAME_TICKS (scd_tv(m)->frame_ticks)
+#define SCD_FRAME_LINES (scd_tv(m)->lines_per_frame)
+#define SCD_VDP_BLANK_LINES (SCD_FRAME_LINES - scd_display_lines(m) - 1U)
+#define SCD_ONSET_TICKS ((uint64_t)GENESIS_NTSC_VBLANK_ONSET_TICK * SCD_MASTER_TICK_TICKS) /* the synthetic profile's first onset */
 
 #define SCD_LINE_TICKS ((uint64_t)GENESIS_NTSC_MASTER_TICKS_PER_LINE * SCD_MASTER_TICK_TICKS)
 #define SCD_CAPTURE_MAX 8U
@@ -59,6 +64,7 @@ typedef struct ScdVdpHost {
   uint32_t capture_lines_done; /* active lines sampled for the frame being captured */
   uint64_t capture_line_tick;
   GenesisRasterFrameState raster;
+  GenesisRasterLine raster_extra[GENESIS_RASTER_EXTRA_LINES]; /* SEG-154-T009: lines 224-239 of a 240-line frame */
   uint8_t vram_line0[GENESIS_VDP_VRAM_BYTES];
   GenesisFrameArtifact frame;
   uint8_t dma_armed;           /* SEG-065-T002: the access being routed performs a 68K->VDP DMA */
@@ -96,21 +102,29 @@ typedef struct ScdVdpHost {
   uint32_t journal_last_bytes; /* its active-display VRAM byte writes */
 } ScdVdpHost;
 
-#define SCD_HINT_FRAME_LINES GENESIS_NTSC_LINES_PER_FRAME
-#define SCD_HINT_ANCHOR ((uint64_t)SCD_BIOS_FIRST_ONSET_MCLK * SCD_MASTER_TICK_TICKS)
+#define SCD_HINT_FRAME_LINES SCD_FRAME_LINES
+#define SCD_HINT_ANCHOR (scd_tv(m)->first_onset_mclk * SCD_MASTER_TICK_TICKS)
 #define SCD_HINT_BIAS ((uint64_t)GENESIS_NTSC_VBLANK_ONSET_LINE * SCD_LINE_TICKS + SCD_FRAME_TICKS * (SCD_HINT_ANCHOR / SCD_FRAME_TICKS + 1U) - SCD_HINT_ANCHOR)
 
-static uint64_t scd_hint_line_of(uint64_t t) { return (t + SCD_HINT_BIAS) / SCD_LINE_TICKS; }
-static uint64_t scd_hint_line_start(uint64_t line) { return line * SCD_LINE_TICKS - SCD_HINT_BIAS; }
+static uint64_t scd_hint_line_of(const ScdMachine *m, uint64_t t) { return (t + SCD_HINT_BIAS) / SCD_LINE_TICKS; }
+static uint64_t scd_hint_line_start(const ScdMachine *m, uint64_t line) { return line * SCD_LINE_TICKS - SCD_HINT_BIAS; }
 
 int scd_vdp_init(ScdMachine *m) {
   ScdVdpHost *h = (ScdVdpHost *)calloc(1U, sizeof(ScdVdpHost));
   m->vdp_host = h;
-  m->vdp_onset = m->bios != NULL ? SCD_BIOS_FIRST_ONSET_MCLK * SCD_MASTER_TICK_TICKS : SCD_ONSET_TICKS;
+  m->vdp_onset = m->bios != NULL ? scd_tv(m)->first_onset_mclk * SCD_MASTER_TICK_TICKS : SCD_ONSET_TICKS;
   if (h == NULL) return 1;
+  if (m->native_profile != NULL) /* SEG-154-T009: the territory bits of the version register, from the firmware profile */
+    h->host.region_profile = m->native_profile->region == SCD_NATIVE_REGION_JAPAN ? (uint8_t)SEGARECOMP_GENESIS_REGION_JAPAN_NTSC
+                             : m->native_profile->region == SCD_NATIVE_REGION_EUROPE ? (uint8_t)SEGARECOMP_GENESIS_REGION_EUROPE_PAL : (uint8_t)SEGARECOMP_GENESIS_REGION_USA_NTSC;
+  if (m->pal) { /* the host's status bits, V counter and Z80 interrupt follow this machine's schedule */
+    h->host.video.lines_per_frame = SCD_FRAME_LINES;
+    h->host.video.display_lines = scd_display_lines(m);
+    h->host.video.onset_phase = scd_tv(m)->first_onset_mclk; /* less than a frame */
+  }
   h->capture_line = -1; /* SEG-065-T003: no line sampling until a requested frame begins */
   m->hint_counter = 0xFFU; /* GPGX vdp_reset: h_counter = 0xFF, hint_pending = 0 */
-  m->hint_next = scd_hint_line_of(0U);
+  m->hint_next = scd_hint_line_of(m, 0U);
   m->hint_at = 0U;
   if (m->bios != NULL) {
     h->regions[0].begin = 0U;
@@ -143,6 +157,7 @@ int scd_vdp_host_access(ScdMachine *m, void **host, size_t *host_bytes, void **r
   fields->capture_line = h->capture_line;
   fields->capture_lines_done = h->capture_lines_done;
   fields->capture_line_tick = h->capture_line_tick;
+  fields->raster_extra = h->raster_extra;
   fields->dma_armed = h->dma_armed;
   fields->present = h->present;
   fields->present_ready = h->present_ready;
@@ -180,6 +195,7 @@ void scd_vdp_release(ScdMachine *m) {
 static GenesisRuntime *scd_host(ScdMachine *m) {
   GenesisRuntime *host = (GenesisRuntime *)m->vdp_host;
   if (m->bios != NULL) host->scheduler.master_ticks = m->now / SCD_MASTER_TICK_TICKS;
+  if (m->pal) host->video.display_lines = scd_display_lines(m);
   return host;
 }
 
@@ -213,8 +229,8 @@ static GenesisAccessWidth scd_genesis_width(uint32_t width) {
 static uint64_t scd_vdp_dma_end(const ScdMachine *m, const GenesisRuntime *host, uint64_t start, uint32_t words, int to_vram,
                                 uint32_t *windows) {
   static const uint32_t timing[2][2] = {{16U, 18U}, {166U, 204U}};
-  const uint32_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE, frame_lines = GENESIS_NTSC_LINES_PER_FRAME;
-  const uint32_t blank_lines = GENESIS_NTSC_LINES_PER_FRAME - GENESIS_NTSC_VBLANK_ONSET_LINE - 1U; /* 37 */
+  const uint32_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE, frame_lines = SCD_FRAME_LINES;
+  const uint32_t blank_lines = SCD_VDP_BLANK_LINES; /* 37 */
   const uint16_t *r = host->devices.vdp.registers;
   const uint32_t h40 = r[12] & 1U, display = (r[1] & 0x40U) != 0U;
   const uint64_t frame_start = m->vdp_onset - SCD_FRAME_TICKS; /* the last onset: GPGX's frame origin */
@@ -378,7 +394,6 @@ static const uint32_t scd_fifo_timing_h32[] = {230, 510, 810, 970, 1130, 1450, 1
 static const uint32_t scd_fifo_timing_h40[] = {352, 820, 948, 1076, 1332, 1460, 1588, 1844, 1972, 2100, 2356, 2484, 2612, 2868, 2996, 3124,
                                                3364, 3380, 3420 + 352, 3420 + 820, 3420 + 948, 3420 + 1076, 3420 + 1332, 3420 + 1460,
                                                3420 + 1588, 3420 + 1844, 3420 + 1972, 3420 + 2100, 3420 + 2356, 3420 + 2484};
-#define SCD_VDP_BLANK_LINES 37U /* the vertical-blank window of GPGX's frame (status bit 3 set): the first 37 lines from the origin */
 
 /* Master clocks since the frame origin at tick `t`. */
 static uint64_t scd_frame_mclk(const ScdMachine *m, uint64_t t) { return (t + SCD_FRAME_TICKS - m->vdp_onset) / SCD_MASTER_TICK_TICKS; }
@@ -413,7 +428,7 @@ static uint64_t scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const Gene
 /* GPGX vdp_dma_update for a DMA fill started at tick `start` with `length` bytes: the tick at which the transfer ends. */
 static uint64_t scd_vdp_fill_end(const ScdMachine *m, const GenesisRuntime *host, uint64_t start, uint32_t length) {
   static const uint32_t timing[2][2] = {{16U, 18U}, {166U, 204U}};
-  const uint32_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE, frame_lines = GENESIS_NTSC_LINES_PER_FRAME;
+  const uint32_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE, frame_lines = SCD_FRAME_LINES;
   const uint16_t *r = host->devices.vdp.registers;
   const uint32_t h40 = r[12] & 1U, display = (r[1] & 0x40U) != 0U;
   const uint64_t frame_start = m->vdp_onset - SCD_FRAME_TICKS;
@@ -549,7 +564,7 @@ static int scd_vdp_access_core(ScdMachine *m, uint32_t address, uint32_t width, 
 #define SCD_JOURNAL_DROP 0xFFU /* an effect after the onset: vertical blank, not journaled */
 
 /* The display line during which an effect at `mclk` master clocks after the frame origin (the previous onset) occurs, or SCD_JOURNAL_DROP when it is at or after the onset that ends the frame. */
-static uint8_t scd_journal_line(const ScdVdpHost *h, uint64_t mclk) {
+static uint8_t scd_journal_line(const ScdMachine *m, const ScdVdpHost *h, uint64_t mclk) {
   const uint64_t tick = h->journal_onset - SCD_FRAME_TICKS + mclk * SCD_MASTER_TICK_TICKS;
   uint64_t line;
   if (tick >= h->journal_onset) return SCD_JOURNAL_DROP;
@@ -559,9 +574,9 @@ static uint8_t scd_journal_line(const ScdVdpHost *h, uint64_t mclk) {
 
 /* Attributes entries [e, end) of the journal, `per_unit` entries per transfer unit, to the lines in which the units complete under the slot model of scd_vdp_dma_end (`dma`: a VRAM word per two slots)
  * or scd_vdp_fill_end (a byte per slot), starting `cyc` master clocks after the frame origin. Every unit of a window completes inside that window's line. */
-static void scd_journal_spread(ScdVdpHost *h, uint32_t e, uint32_t end, uint32_t per_unit, uint64_t cyc, int dma) {
+static void scd_journal_spread(const ScdMachine *m, ScdVdpHost *h, uint32_t e, uint32_t end, uint32_t per_unit, uint64_t cyc, int dma) {
   static const uint32_t timing[2][2] = {{16U, 18U}, {166U, 204U}};
-  const uint32_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE, frame_lines = GENESIS_NTSC_LINES_PER_FRAME;
+  const uint32_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE, frame_lines = SCD_FRAME_LINES;
   const uint16_t *r = h->host.devices.vdp.registers;
   const uint32_t h40 = r[12] & 1U, display = (r[1] & 0x40U) != 0U;
   GenesisRasterVramWrite *w = h->journal.frame.vram_writes;
@@ -571,7 +586,7 @@ static void scd_journal_spread(ScdVdpHost *h, uint32_t e, uint32_t end, uint32_t
     const uint32_t rate = timing[vblank || !display][h40] >> (dma ? 1U : 0U);
     const uint64_t window_end = vblank ? (uint64_t)SCD_VDP_BLANK_LINES * line : (uint64_t)(l + 1U) * line;
     const uint64_t cap = ((window_end - cyc) * rate) / line * per_unit;
-    const uint8_t at = cyc >= (uint64_t)frame_lines * line ? (uint8_t)SCD_JOURNAL_DROP : scd_journal_line(h, cyc);
+    const uint8_t at = cyc >= (uint64_t)frame_lines * line ? (uint8_t)SCD_JOURNAL_DROP : scd_journal_line(m, h, cyc);
     uint64_t k;
     for (k = 0U; k < cap && e < end; ++k) w[e++].line = at;
     cyc = window_end;
@@ -591,20 +606,20 @@ static void scd_journal_attribute(ScdMachine *m, ScdVdpHost *h, uint32_t before)
   uint8_t floor_line = before != 0U ? f->vram_writes[before - 1U].line : 0U;
   if (!f->has_vram_journal || count <= before) return;
   if (h->jw_dma) {
-    scd_journal_spread(h, before, count, 2U, scd_frame_mclk(m, h->jw_dma_start), 1);
+    scd_journal_spread(m, h, before, count, 2U, scd_frame_mclk(m, h->jw_dma_start), 1);
   } else if (h->jw_fill) {
     const uint64_t start = scd_frame_mclk(m, h->jw_fill_start);
     const uint32_t l0 = (uint32_t)(start / GENESIS_NTSC_MASTER_TICKS_PER_LINE);
     static const uint32_t timing[2][2] = {{16U, 18U}, {166U, 204U}};
     const uint16_t *r = h->host.devices.vdp.registers;
     const uint32_t rate0 = timing[(l0 < SCD_VDP_BLANK_LINES) || !(r[1] & 0x40U)][r[12] & 1U];
-    const uint8_t first = scd_journal_line(h, h->jw_words != 0U ? h->jw_eff[0] : issue);
+    const uint8_t first = scd_journal_line(m, h, h->jw_words != 0U ? h->jw_eff[0] : issue);
     for (e = before; e < count && e < before + 2U; ++e) f->vram_writes[e].line = first; /* the data-port write that starts the fill */
-    if (count > before + 2U) scd_journal_spread(h, before + 2U, count, 1U, start + 2U * (GENESIS_NTSC_MASTER_TICKS_PER_LINE / rate0), 0);
+    if (count > before + 2U) scd_journal_spread(m, h, before + 2U, count, 1U, start + 2U * (GENESIS_NTSC_MASTER_TICKS_PER_LINE / rate0), 0);
   } else {
     for (e = before; e < count; ++e) {
       const uint32_t word = (e - before) / 2U;
-      f->vram_writes[e].line = scd_journal_line(h, word < h->jw_words ? h->jw_eff[word] : issue);
+      f->vram_writes[e].line = scd_journal_line(m, h, word < h->jw_words ? h->jw_eff[word] : issue);
     }
   }
   for (e = before; e < count; ++e) {
@@ -841,12 +856,12 @@ void scd_frame_sha256(const GenesisFrameArtifact *frame, char out[65]) {
   scd_canonical_sha256(canonical, scd_canonical_frame(frame, canonical), out);
 }
 
-uint64_t scd_frame_ticks(void) { return SCD_FRAME_TICKS; }
+uint64_t scd_frame_ticks(const ScdMachine *m) { return SCD_FRAME_TICKS; }
 
 static void scd_capture_line(ScdMachine *m) {
   ScdVdpHost *h = (ScdVdpHost *)m->vdp_host;
   const GenesisVdpState *vdp = &h->host.devices.vdp;
-  GenesisRasterLine *line = &h->raster.lines[h->capture_line];
+  GenesisRasterLine *line = h->capture_line < (int32_t)GENESIS_RASTER_MAX_LINES ? &h->raster.lines[h->capture_line] : &h->raster_extra[h->capture_line - (int32_t)GENESIS_RASTER_MAX_LINES];
   memcpy(line->registers, vdp->registers, sizeof line->registers);
   memcpy(line->cram, vdp->cram, sizeof line->cram);
   memcpy(line->vsram, vdp->vsram, sizeof line->vsram);
@@ -855,7 +870,9 @@ static void scd_capture_line(ScdMachine *m) {
     /* SEG-148-T015: open the presentation's VRAM journal (only for a mod's compatibility target: a Vanilla presentation is unchanged) */
     h->journal.frame.has_vram_journal = 0U;
     h->host.live_raster = NULL;
-    if (h->present && h->extension != NULL && h->extension->compat != NULL && (h->dma_end > h->capture_line_tick || h->fill_end > h->capture_line_tick)) {
+    if (m->display_240) {
+      if (h->present && h->extension != NULL && h->extension->compat != NULL) ++h->journal_declines; /* SEG-154-T009: the mod interfaces describe 224 lines */
+    } else if (h->present && h->extension != NULL && h->extension->compat != NULL && (h->dma_end > h->capture_line_tick || h->fill_end > h->capture_line_tick)) {
       ++h->journal_declines; /* a transfer of the vertical blank is still running: its later bytes are already in this line-0 image */
     } else if (h->present && h->extension != NULL && h->extension->compat != NULL) {
       memcpy(h->journal.frame.vram_start, vdp->vram, sizeof h->journal.frame.vram_start);
@@ -870,7 +887,15 @@ static void scd_capture_line(ScdMachine *m) {
   h->capture_line += 1;
   h->capture_lines_done += 1U;
   h->capture_line_tick += SCD_LINE_TICKS;
-  if (h->capture_line >= (int32_t)GENESIS_RASTER_MAX_LINES) h->capture_line = -1;
+  if (h->capture_line >= (int32_t)scd_display_lines(m)) h->capture_line = -1;
+}
+
+/* The sampled frame in `h->frame` (0 on success). At 50 Hz the display height is the one latched at the onset before the frame (SEG-154-T009). */
+static int scd_produce_frame(const ScdMachine *m, ScdVdpHost *h) {
+  const uint8_t *vram = h->host.devices.vdp.vram;
+  h->raster.has_vram_journal = 0U;
+  if (m->pal) return genesis_vdp_produce_frame_raster_50hz(vram, &h->raster, h->raster_extra, scd_display_lines(m), &h->frame);
+  return genesis_vdp_produce_frame_raster(vram, &h->raster, &h->frame);
 }
 
 static void scd_capture_frame(ScdMachine *m, ScdFrameCapture *c) {
@@ -880,20 +905,19 @@ static void scd_capture_frame(ScdMachine *m, ScdFrameCapture *c) {
   uint32_t i;
   size_t n;
   c->lines = h->capture_lines_done;
-  if (c->lines != GENESIS_RASTER_MAX_LINES) {
+  if (c->lines != scd_display_lines(m)) {
     c->status = 5U;
     return;
   }
   for (i = 0; i < GENESIS_VDP_VRAM_BYTES; ++i) c->vram_display_changes += h->vram_line0[i] != vdp->vram[i];
-  for (i = 0; i < GENESIS_RASTER_MAX_LINES; ++i) {
-    const uint16_t *r = h->raster.lines[i].registers;
+  for (i = 0; i < c->lines; ++i) {
+    const uint16_t *r = (i < GENESIS_RASTER_MAX_LINES ? &h->raster.lines[i] : &h->raster_extra[i - GENESIS_RASTER_MAX_LINES])->registers;
     if ((r[12] & 0x08U) != 0U || (r[0] & 0x04U) == 0U) { /* shadow/highlight or the palette-select mode: not modelled */
       c->status = 2U;
       return;
     }
   }
-  h->raster.has_vram_journal = 0U;
-  if (genesis_vdp_produce_frame_raster(vdp->vram, &h->raster, &h->frame) != 0) {
+  if (scd_produce_frame(m, h) != 0) {
     c->status = 3U;
     return;
   }
@@ -973,12 +997,11 @@ static void scd_present_frame(ScdMachine *m, ScdVdpHost *h) {
   h->host.live_raster = NULL;
   h->journal_last_valid = 0U;
   h->journal_last_bytes = 0U;
-  if (h->capture_lines_done != GENESIS_RASTER_MAX_LINES) {
+  if (h->capture_lines_done != scd_display_lines(m)) {
     h->present_skipped += 1U;
     return;
   }
-  h->raster.has_vram_journal = 0U;
-  if (genesis_vdp_produce_frame_raster(vdp->vram, &h->raster, &h->frame) != 0) {
+  if (scd_produce_frame(m, h) != 0) {
     h->present_rejected += 1U;
     return;
   }
@@ -1065,17 +1088,23 @@ uint64_t scd_frame_ticks_since_origin(const ScdMachine *m, uint64_t t) { return 
  * level-4 request. Lines are a pure function of the deterministic tick (a grid anchored at the first onset, whose lines are the
  * frame's lines 224...261, 0...223), the counter is brought up to date lazily - before every control-port write and acknowledgement,
  * and by one scheduled event (`hint_at`) while the request could rise - so no sampling partition changes the result. */
+/* SEG-154-T009: lines are counted on the grid on which every onset is line 224, whatever the display's height; `from_onset` is a line's distance from the onset. The active lines are the last 224 (or 240)
+ * of the frame, the reload line is the one before them. On NTSC these are the lines 0-223 and 261 above. */
+static uint32_t scd_hint_from_onset(const ScdMachine *m, uint64_t line) {
+  return (uint32_t)((line + SCD_HINT_FRAME_LINES - GENESIS_NTSC_VBLANK_ONSET_LINE) % SCD_HINT_FRAME_LINES);
+}
+
 /* One line: updates the counter and returns 1 when the line latches the request. */
-static int scd_hint_step(uint8_t *counter, uint32_t frame_line, uint8_t reload) {
-  if (frame_line < GENESIS_NTSC_VBLANK_ONSET_LINE) {
+static int scd_hint_step(const ScdMachine *m, uint8_t *counter, uint32_t from_onset, uint8_t reload) {
+  if (from_onset > SCD_VDP_BLANK_LINES) {
     if (*counter == 0U) {
       *counter = reload;
       return 1;
     }
     *counter = (uint8_t)(*counter - 1U);
-  } else if (frame_line == GENESIS_NTSC_VBLANK_ONSET_LINE) {
+  } else if (from_onset == 0U) {
     return *counter == 0U;
-  } else if (frame_line == SCD_HINT_FRAME_LINES - 1U) {
+  } else if (from_onset == SCD_VDP_BLANK_LINES) {
     *counter = reload;
   }
   return 0;
@@ -1092,18 +1121,19 @@ static void scd_hint_latch(ScdMachine *m, uint32_t frame_line) {
 /* Brings the counter up to date for every line that has started by tick `t`. */
 static void scd_hint_sync(ScdMachine *m, uint64_t t) {
   const uint8_t reload = (uint8_t)(((GenesisRuntime *)m->vdp_host)->devices.vdp.registers[10] & 0xFFU);
-  const uint64_t target = scd_hint_line_of(t);
+  const uint64_t target = scd_hint_line_of(m, t);
   while (m->hint_next <= target) {
-    const uint32_t frame_line = (uint32_t)(m->hint_next % SCD_HINT_FRAME_LINES);
+    const uint32_t from_onset = scd_hint_from_onset(m, m->hint_next);
+    const uint32_t frame_line = (from_onset + scd_display_lines(m)) % SCD_HINT_FRAME_LINES; /* the display's own line number */
     /* A whole frame from its line 0 with the counter at the reload value is a fixed transition (it latches iff the reload value is at
      * most 224 and ends reloaded): long idle skips cost one step per frame, not per line. */
     if (frame_line == 0U && m->hint_counter == reload && target - m->hint_next + 1U >= SCD_HINT_FRAME_LINES) {
       const uint64_t frames = (target - m->hint_next + 1U) / SCD_HINT_FRAME_LINES;
-      if (reload <= GENESIS_NTSC_VBLANK_ONSET_LINE) scd_hint_latch(m, reload);
+      if (reload <= scd_display_lines(m)) scd_hint_latch(m, reload);
       m->hint_next += frames * SCD_HINT_FRAME_LINES;
       continue;
     }
-    if (scd_hint_step(&m->hint_counter, frame_line, reload)) scd_hint_latch(m, frame_line);
+    if (scd_hint_step(m, &m->hint_counter, from_onset, reload)) scd_hint_latch(m, frame_line);
     m->hint_next += 1U;
   }
 }
@@ -1118,10 +1148,22 @@ static void scd_hint_arm(ScdMachine *m) {
   m->hint_at = 0U;
   if (!(host->devices.vdp.registers[0] & 0x0010U) || m->hint_pending) return;
   for (i = 0; i < 2U * SCD_HINT_FRAME_LINES; ++i, ++line)
-    if (scd_hint_step(&counter, (uint32_t)(line % SCD_HINT_FRAME_LINES), reload)) {
-      m->hint_at = scd_hint_line_start(line);
+    if (scd_hint_step(m, &counter, scd_hint_from_onset(m, line), reload)) {
+      m->hint_at = scd_hint_line_start(m, line);
       return;
     }
+}
+
+/* SEG-154-T009 (ADR 0371): at a vertical-blank onset of the 50 Hz machine the display height register #1 bit 3 asks for becomes the height of the frame that begins ("Changes should be applied on next
+ * frame", GPGX core/vdp_ctrl.c reg_w case 1 and core/system.c system_frame_scd: the frame's length and its onset do not move). The line counter is first brought up to the frames before. A 60 Hz
+ * display has no 240-line mode: there the bit stays without effect on the schedule, as before. */
+static void scd_latch_display_height(ScdMachine *m) {
+  const uint8_t wanted = (((const GenesisRuntime *)m->vdp_host)->devices.vdp.registers[1] & 0x000CU) == 0x000CU ? 1U : 0U;
+  if (wanted == m->display_240) return;
+  scd_hint_sync(m, m->vdp_onset - SCD_FRAME_TICKS);
+  m->display_240 = wanted;
+  ((GenesisRuntime *)m->vdp_host)->video.display_lines = scd_display_lines(m);
+  scd_hint_arm(m);
 }
 
 /* The control-port write wrapper: the counter is current before a register can change, and re-armed when register #0 or #10 did. */
@@ -1189,10 +1231,13 @@ void scd_vdp_event(ScdMachine *m) {
     ScdFrameCapture *done = h->capture_count != 0U ? scd_capture_for(h, m->vdp_frames) : NULL;
     if (done != NULL && done->status == 0U) scd_capture_frame(m, done); /* its active display has just ended */
     if (h->present) scd_present_frame(m, h);
+  }
+  if (m->pal) scd_latch_display_height(m); /* the frame just shown had the old height */
+  if (h->capture_count != 0U || h->present) {
     if (h->present || scd_capture_for(h, m->vdp_frames + 1U) != NULL) { /* the next frame is a target: sample its lines */
       h->capture_line = 0;
       h->capture_lines_done = 0U;
-      h->capture_line_tick = m->vdp_onset - SCD_ONSET_TICKS;           /* line 0 of the frame whose onset is next */
+      h->capture_line_tick = m->vdp_onset - scd_display_lines(m) * SCD_LINE_TICKS; /* line 0 of the frame whose onset is next */
     }
   }
 }

@@ -60,6 +60,7 @@ typedef void (*GenesisMixerFrameSink)(void *context, uint64_t frame_index, int16
 
 typedef struct GenesisMixer {
   GenesisMixerSource ym, psg;
+  uint64_t master_hz;  /* SEG-154-T009: master ticks per second; 0 = the NTSC console's (every Genesis program). Configuration of the host machine, never serialized */
   uint64_t frames;     /* output frames produced */
   uint64_t clipped;    /* saturated channel samples (L and R counted separately) */
   uint64_t changes;    /* frames whose (L, R) differs from the previous frame */
@@ -88,6 +89,10 @@ void genesis_mixer_push_psg(GenesisMixer *mixer, uint64_t start_master_ticks, ui
 
 /* T_k in master ticks (frozen window start). */
 uint64_t genesis_mixer_window_start(uint64_t k);
+/* SEG-154-T009 (ADR 0371): the same on a machine whose master clock is `master_hz` (0 = NTSC). */
+uint64_t genesis_mixer_window_start_at(uint64_t k, uint64_t master_hz);
+/* The master clock of the host machine (0 = NTSC, the default). Call before the first native sample. */
+void genesis_mixer_set_master_hz(GenesisMixer *mixer, uint64_t master_hz);
 
 /* SHA-256 over every produced frame's canonical bytes (L then R, s16le) followed by u64le frame count. Non-destructive. */
 void genesis_mixer_digest(const GenesisMixer *mixer, uint8_t out[32]);

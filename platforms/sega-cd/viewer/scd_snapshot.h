@@ -100,7 +100,7 @@ ScdSnapshotStatus scd_snapshot_validate(ScdMachine *machine, const uint8_t *data
 ScdSnapshotStatus scd_snapshot_restore(ScdMachine *machine, const uint8_t *data, size_t size);
 
 /* Guest milliseconds of a machine tick count. */
-uint64_t scd_snapshot_ticks_to_ms(uint64_t ticks);
+uint64_t scd_snapshot_ticks_to_ms(const ScdMachine *machine, uint64_t ticks);
 
 #ifdef __cplusplus
 }

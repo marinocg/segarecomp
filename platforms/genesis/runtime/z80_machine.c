@@ -187,12 +187,21 @@ static GenesisDiagnosticCategory diagnostic_of_outcome(Z80Outcome outcome) {
 }
 
 /* Contract section 8: the Z80 INT line is high during the VBlank onset scanline only. */
-static int int_level_at(uint64_t master_ticks) {
+static int int_level_at(const GenesisRuntime *runtime, uint64_t master_ticks) {
+  if (runtime->video.lines_per_frame != 0U) { /* SEG-154-T009 (ADR 0371): a host schedule: the line that starts at the onset */
+    const uint64_t frame = (uint64_t)runtime->video.lines_per_frame * GENESIS_NTSC_MASTER_TICKS_PER_LINE;
+    return (master_ticks % frame + frame - runtime->video.onset_phase) % frame < GENESIS_NTSC_MASTER_TICKS_PER_LINE;
+  }
   const uint64_t phase = master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
   return phase >= GENESIS_NTSC_VBLANK_ONSET_TICK && phase < GENESIS_NTSC_VBLANK_ONSET_TICK + GENESIS_NTSC_MASTER_TICKS_PER_LINE;
 }
 
-static uint64_t next_int_edge(uint64_t master_ticks) {
+static uint64_t next_int_edge(const GenesisRuntime *runtime, uint64_t master_ticks) {
+  if (runtime->video.lines_per_frame != 0U) {
+    const uint64_t frame = (uint64_t)runtime->video.lines_per_frame * GENESIS_NTSC_MASTER_TICKS_PER_LINE;
+    const uint64_t since = (master_ticks % frame + frame - runtime->video.onset_phase) % frame;
+    return master_ticks - since + (since < GENESIS_NTSC_MASTER_TICKS_PER_LINE ? GENESIS_NTSC_MASTER_TICKS_PER_LINE : frame);
+  }
   const uint64_t phase = master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
   const uint64_t base = master_ticks - phase;
   if (phase < GENESIS_NTSC_VBLANK_ONSET_TICK) return base + GENESIS_NTSC_VBLANK_ONSET_TICK;
@@ -224,10 +233,10 @@ int genesis_z80_machine_run_to(GenesisZ80Machine *machine, uint64_t master_ticks
     uint64_t segment_end, steps;
     Z80Outcome outcome;
     if (now >= master_ticks) return 0;
-    segment_end = next_int_edge(now);
+    segment_end = next_int_edge(machine->runtime, now);
     if (segment_end > master_ticks) segment_end = master_ticks;
     steps = (segment_end - now + GENESIS_Z80_CLOCK_DIVIDER - 1U) / GENESIS_Z80_CLOCK_DIVIDER;
-    machine->cpu.state.int_line = (uint8_t)int_level_at(now);
+    machine->cpu.state.int_line = (uint8_t)int_level_at(machine->runtime, now);
     outcome = z80_run(&machine->cpu, machine->cpu.state.cycles + steps);
     if (machine->view_stop != (GenesisDiagnosticCategory)0) {
       if (machine->isolate_view_stops) {  /* SEG-114: isolate the sound CPU (muted); the main processor continues */

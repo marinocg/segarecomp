@@ -47,8 +47,8 @@ constexpr Profile kProfiles[] = {
     {"project_fixture_boot_contract_2", nullptr, "SEGA BOOT-CONTRACT FIXTURE 2    ", false, 0x4000U, false, 0U, 0U, 0U, 0U},
     // The same contract verified only for one header form (the exact-form logic of the authentic profile, exercised without a commercial BIOS).
     // The native firmware (platforms/sega-cd/runtime/scd_native.c, ADR 0366): it reads the disc's own descriptors, places [$200, $8200) at $FF0000 and the SP
-    // extent at $6000. Matched only by the native firmware record (`--firmware native`); no BIOS file, whatever its bytes, is this profile.
-    {"segarecomp_native_us_model1", nullptr, nullptr, true, 0x8000U, false, 0U, 0U, 0U, 0U},
+    // extent at $6000, the same under every regional profile (the contract's name carries the profile). Matched only by the native firmware record (`--firmware native`); no BIOS file, whatever its bytes, is this profile.
+    {"segarecomp_native", nullptr, nullptr, true, 0x8000U, false, 0U, 0U, 0U, 0U},
     {"project_fixture_boot_contract_3", nullptr, "SEGA BOOT-CONTRACT FIXTURE 3    ", false, 0x8000U, true, 0x200U, 0x600U, 0x1000U, 0x400U},
 };
 
@@ -94,6 +94,10 @@ BootContract derive_boot_contract(const BiosImage &bios, const DiscImage &disc, 
     return out;
   }
   out.profile = profile->name;
+  if (profile->native) {   // "segarecomp_native_us_model1"
+    out.profile += "_" + bios.native_profile;
+    std::replace(out.profile.begin(), out.profile.end(), '-', '_');
+  }
   out.authority = profile->native ? "verified_native" : profile->bios_tag != nullptr ? "test_assumed_fixture" : "verified_authentic";   // reported with every outcome, refusals included
   const auto boot = read_sega_cd_boot(disc);
   if (!boot.header) {
@@ -150,7 +154,7 @@ std::optional<mod::Rejection> check_mod_native_firmware(const mod::Manifest &man
   if (selected.result != FirmwareEligibility::eligible) return mod::Rejection{"E_DISC_BIOS", std::string("the native firmware cannot run this disc: ") + firmware_eligibility_code(selected.result) + ": " + selected.message};
   if (identity != nullptr) *identity = current_native_firmware(selected.profile->id).identity;
   if (manifest.native_firmware) return std::nullopt;
-  if (manifest.bios_requirement == "class" && derive_boot_contract(native_firmware_image(), disc, BootProfileScope::authentic).profile == manifest.bios_class) return std::nullopt;
+  if (manifest.bios_requirement == "class" && derive_boot_contract(native_firmware_image(selected.profile->id), disc, BootProfileScope::authentic).profile == manifest.bios_class) return std::nullopt;
   return mod::Rejection{"E_DISC_BIOS", "the mod does not say that it supports the native firmware (it requires a BIOS image)"};
 }
 
