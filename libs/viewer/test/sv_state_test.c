@@ -627,6 +627,24 @@ int main(void) {
     f.available = 1;
   }
 
+  /* 5. SEG-154: the pad is host input. A quick load keeps what is held (the restored machine reads the host as it is); the menu and the rewind surface still release. */
+  key_event(SDL_SCANCODE_RIGHT, 1);
+  sv_host_service(host, &smp);
+  CHECK((smp.pad[0] & SV_ACTION_BIT(SV_ACT_RIGHT)) != 0, "Right is held");
+  tap(SV_KEY_F8);
+  sv_host_service(host, &smp);
+  CHECK((smp.pad[0] & SV_ACTION_BIT(SV_ACT_RIGHT)) != 0, "F8 loads and the held Right is still sampled, in the load's own sample");
+  sv_host_service(host, &smp);
+  CHECK((smp.pad[0] & SV_ACTION_BIT(SV_ACT_RIGHT)) != 0, "and afterwards, with no key repeat");
+  {
+    const Step steps[] = {{0, NULL}, {SV_KEY_ESCAPE, NULL}};
+    run_menu(host, steps, 2, NULL);
+    sv_host_service(host, &smp);
+    CHECK((smp.pad[0] & SV_ACTION_BIT(SV_ACT_RIGHT)) == 0, "the pause menu releases it, as before");
+  }
+  key_event(SDL_SCANCODE_RIGHT, 0);
+  sv_host_service(host, &smp);
+
   rewind_tests(host, &f, &provider);
 
   sv_host_close(host);

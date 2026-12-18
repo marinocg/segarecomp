@@ -335,6 +335,7 @@ int sega_cd_headless(int argc, char **argv) {
     if (job.outcome() != BuildOutcome::succeeded) { emit("build=failed"); emit("message=" + job.message()); return finish(7); }
     emit("build=ok");
     emit("build_summary=" + job.summary());
+    emit("build_outcome=" + (job.outcome_class().empty() ? std::string("unrecorded") : job.outcome_class()) + (job.outcome_stop().empty() ? std::string() : " stop=" + job.outcome_stop()));
     emit(std::string("build_policy=") + (experimental_m3 ? "optimized_experimental_requested" : "compatibility") + " effective=" + (job.built_experimental() ? "experimental_optimized" : "compatibility"));
     {   // SEG-103-T007: requested and effective build mode, and the product's own file-first inventory status
       const ScdFileFirstReport inventory = job.file_first_report();
@@ -351,6 +352,8 @@ int sega_cd_headless(int argc, char **argv) {
     added.entry->sega_cd.program_experimental = job.built_experimental();
     added.entry->sega_cd.program_built_mode = job.built_mode();
     added.entry->sega_cd.program_file_first_inventory = job.built_mode() == "file_first" ? (job.file_first_report().complete ? "complete" : "incomplete") : job.file_first_unavailable() ? "unavailable" : "";
+    added.entry->sega_cd.program_outcome = job.outcome_class();
+    added.entry->sega_cd.program_stop = job.outcome_stop();
     if (job.file_first_unavailable()) emit("file_first_inventory=unavailable");
     emit("program=verified");
     if (!catalog.save(&save_error)) { emit("result=failed problem=" + save_error); return finish(1); }
@@ -376,6 +379,21 @@ int sega_cd_headless(int argc, char **argv) {
   if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { emit("run=failed_to_prepare"); emit("save=" + scd::describe_backup(save)); return finish(6); }
   const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, dir, stored.ram_cartridge, record.empty() && replay.empty());
   if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { emit("run=failed_to_prepare"); emit("cartridge=" + scd::describe_ram_cartridge(cartridge)); return finish(6); }
+  // SEG-154 (ADR 0372), as in the window: a recording gets a freshly formatted scratch cartridge of the game's setting, a replay the one its script names.
+  if ((!record.empty() && stored.ram_cartridge) || !replay.empty()) {
+    std::size_t bytes = 0;
+    scd::BackupStatus session = scd::BackupStatus::ok;
+    if (replay.empty()) {
+      session = scd::recording_ram_cartridge_bytes(dir, bytes);
+    } else {
+      const scd::ScriptCartridge declared = scd::script_ram_cartridge(replay);
+      if (!declared.valid) { emit("run=failed_to_prepare"); emit("cartridge=unknown_declaration"); return finish(6); }
+      bytes = declared.bytes;
+    }
+    if (session == scd::BackupStatus::ok && bytes != 0) session = scd::prepare_session_ram_cartridge(options, dir, bytes);
+    if (session != scd::BackupStatus::ok) { emit("run=failed_to_prepare"); emit("cartridge=" + scd::describe_ram_cartridge(session)); return finish(6); }
+    if (!options.ram_cartridge.empty() && options.ram_cartridge_out.empty() && !plan.claims.input_script_cartridge) { emit("run=failed_to_prepare"); emit("cartridge=program_predates_recording_cartridges"); return finish(6); }
+  }
   options.record_to = record;
   options.replay_from = replay;
   if (windowless && !replay.empty()) options.until_tick = scd::replay_end_tick(replay);

@@ -214,6 +214,7 @@ void App::scd_finish_build() {
   const fs::path program = scd_build_->program(), overlay = scd_build_->disc_overlay(), failed_log = scd_build_->log_file(true);
   const std::string overlay_sha = scd_build_->disc_overlay_sha256();
   const bool no_inventory = scd_build_->file_first_unavailable();
+  const std::string built_outcome = scd_build_->outcome_class(), built_stop = scd_build_->outcome_stop();
   const std::string id = scd_build_id_, variant = scd_build_variant_;
   busy_.end_build(scd_build_key_);
   scd_build_.reset();
@@ -240,7 +241,8 @@ void App::scd_finish_build() {
   }
   last_build_outcome_ = "ok";
   scd_build_notes_[id] = summary;
-  scd_built_[id] = ScdBuiltInfo{built_experimental, built_mode, built_mode == "file_first" ? (inventory.complete ? "complete" : "incomplete") : no_inventory ? "unavailable" : ""};
+  scd_built_[id] = ScdBuiltInfo{built_experimental, built_mode, built_mode == "file_first" ? (inventory.complete ? "complete" : "incomplete") : no_inventory ? "unavailable" : "", built_outcome, built_stop};
+  trace("scd=build_outcome class=" + (built_outcome.empty() ? std::string("-") : built_outcome) + " stop=" + (built_stop.empty() ? std::string("none") : built_stop));
   trace(std::string("build=ok platform=sega-cd policy=") + (built_experimental ? "experimental_optimized" : "compatibility") + " mode=" + built_mode +
         (built_mode == "file_first" ? std::string(" file_first_inventory=") + (inventory.complete ? "complete" : "incomplete") : no_inventory ? std::string(" file_first_inventory=unavailable") : std::string()));
   // The built program is verified exactly like an imported one: it is bound to this entry's BIOS and disc only if its own statement matches.
@@ -286,15 +288,21 @@ void App::scd_poll() {
           after.program_experimental = built->second.experimental;
           after.program_built_mode = built->second.mode;
           after.program_file_first_inventory = built->second.inventory;
+          after.program_outcome = built->second.outcome;
+          after.program_stop = built->second.stop;
           scd_built_.erase(built);
         } else if (same_program) {   // verifying the same program again does not forget how it was built
           after.program_experimental = before.program_experimental;
           after.program_built_mode = before.program_built_mode;
           after.program_file_first_inventory = before.program_file_first_inventory;
+          after.program_outcome = before.program_outcome;
+          after.program_stop = before.program_stop;
         } else {   // an imported different program: how it was built is unknown and is not invented (the earlier program's label must not carry over)
           after.program_experimental = false;
           after.program_built_mode.clear();
           after.program_file_first_inventory.clear();
+          after.program_outcome.clear();
+          after.program_stop.clear();
         }
         entry->store_scd_record(variant, after);
         save_catalog();
@@ -362,6 +370,20 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_backup(save)}); return; }
   const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, scd_dir(*entry), entry->sega_cd.ram_cartridge, mode == 0 && !scd_record_);
   if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_ram_cartridge(cartridge)}); trace("scd=cartridge_refused"); return; }
+  // SEG-154: a recording and a replay get a freshly formatted scratch cartridge: the recording's of the game's setting, the replay's the one its script names.
+  if ((mode == 0 && scd_record_ && entry->sega_cd.ram_cartridge) || mode != 0) {
+    std::size_t bytes = 0;
+    scd::BackupStatus session = scd::BackupStatus::ok;
+    if (mode == 0) {
+      session = scd::recording_ram_cartridge_bytes(scd_dir(*entry), bytes);
+    } else {
+      const scd::ScriptCartridge declared = scd::script_ram_cartridge(script);
+      if (!declared.valid) { show_message("This recording cannot be replayed", {"It names a backup RAM cartridge this version does not understand. It was made by another version, or the file is damaged."}); trace("scd=replay_refused reason=cartridge"); return; }
+      bytes = declared.bytes;
+    }
+    if (session == scd::BackupStatus::ok && bytes != 0) session = scd::prepare_session_ram_cartridge(options, scd_dir(*entry), bytes);
+    if (session != scd::BackupStatus::ok) { show_message("The game could not be prepared", {scd::describe_ram_cartridge(session)}); trace("scd=cartridge_refused"); return; }
+  }
   if (mode == 0 && scd_record_) options.record_to = scd_dir(*entry) / "recordings" / ("session-" + std::to_string(unix_now()) + ".txt");
   if (mode != 0) options.replay_from = script;
   if (mode == 2) options.until_tick = scd::replay_end_tick(script);  // nobody closes a window that is not there: the replay ends shortly after its last event
@@ -382,6 +404,12 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
 bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
   LibraryEntry *entry = catalog_.find_id(id);
   if (entry == nullptr) return false;
+  // SEG-154: a program prepared before recordings named the cartridge would record without naming it, or could not read the name: refused before it runs.
+  if (!scd_launch_options_.ram_cartridge.empty() && scd_launch_options_.ram_cartridge_out.empty() && !plan.claims.input_script_cartridge) {
+    show_message("Prepare the game again", {"This prepared version cannot record or replay with the backup RAM cartridge. Prepare the game again, or turn the cartridge off (Advanced) to record without it."});
+    trace("scd=cartridge_refused reason=program_too_old");
+    return false;
+  }
   const std::string key = "scd-" + entry->sha256.substr(0, 16);
   if (!busy_.try_begin_run(key)) { toast("Cleanup is running; try again in a moment.", true); return false; }
   const std::string variant = scd_launch_variant_;
@@ -801,7 +829,7 @@ static void use_native_firmware(ScdReview &r) {
   r.bios_sha256.clear();
   r.bios_region.clear();
   r.note_error = false;
-  r.note = "Using the Segarecomp firmware: no BIOS file is needed. It is experimental: US discs only, and mods do not work with it yet. Choose your own BIOS image below if you have one and the game does not run.";
+  r.note = "Using the Segarecomp firmware: no BIOS file is needed. It is experimental and not generally compatible: a game that works with your own BIOS image may stop or not start with it. Mods work only when their package says so. Choose your own BIOS image below instead at any time.";
 }
 
 void App::poll_scd_inspect() {
@@ -843,11 +871,9 @@ void App::poll_scd_inspect() {
         item.scd.note = "The remembered BIOS cannot be used as it is (see below). Locate it, or choose another.";
         item.scd.note_error = true;
       } else {
-        item.scd.note = "No BIOS is remembered yet. Choose your own Sega CD BIOS image (Segarecomp does not include or download one).";
-        if (item.scd.disc.native_offered()) {   // SEG-154-T010: without a BIOS the disc can still be added right away; the choice stays visible and changeable
-          use_native_firmware(item.scd);
-          scd_refresh_review(item, find_identity);
-        }
+        // The Segarecomp firmware is offered on its own row but never preselected: an experimental, not generally compatible firmware is the user's explicit choice.
+        item.scd.note = "No BIOS is remembered yet. Choose your own Sega CD BIOS image (Segarecomp does not include or download one)" +
+                        std::string(item.scd.disc.native_offered() ? ", or press Use on the experimental Segarecomp firmware row to try the disc without one." : ".");
       }
     } else {
       scd_refresh_review(item, find_identity);

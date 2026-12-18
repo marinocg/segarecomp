@@ -36,15 +36,15 @@ def vw(address):
     return vdp_cmd("vram_w", address)
 
 
-def case(name, out=(), sub="boot", accepted=None, z=False, pads=()):
+def case(name, out=(), sub="boot", accepted=None, z=False, pads=(), xc=False):
     def add(f):
-        CASES[name] = {"build": f, "out": out, "sub": sub, "accepted": accepted or {}, "z": z, "pads": pads}
+        CASES[name] = {"build": f, "out": out, "sub": sub, "accepted": accepted or {}, "z": z, "pads": pads, "xc": xc}
         return f
     return add
 
 
 def simple(name, entry, out=(), tables=(), pokes=(), repeat=1, **regs):
-    options = {k: regs.pop(k) for k in ("sub", "accepted", "z") if k in regs}
+    options = {k: regs.pop(k) for k in ("sub", "accepted", "z", "xc") if k in regs}
 
     def build(p):
         for size, value, address in pokes:
@@ -72,6 +72,15 @@ simple("dma_copy_800", 0x374, D0=vw(0x4000), D1=0x1000, D2=0x800)
 for n in (0, 3, 300):
     simple(f"clear_ram_{n + 1}", 0x2F8, A0=0xFF9000, D7=n)
 simple("clear_ram_count_is_a_word", 0x2F8, A0=0xFF9000, D7=0x10003)
+
+# ---- the time addition: two BCD bytes minutes:seconds at (A1) take those below A2, and the X flag
+for i, (augend, addend, x) in enumerate(((0x0000, 0x0000, 0), (0x0059, 0x0001, 0), (0x0059, 0x0059, 1), (0x5959, 0x0101, 1), (0x9900, 0x0100, 0), (0x1074, 0x2001, 0), (0x9974, 0x9974, 0))):
+    def add_time(p, augend=augend, addend=addend, x=x):
+        p.poke("w", augend, 0xFF9000)
+        p.poke("w", addend, 0xFF9010)
+        p.m.w(0x44FC, x << 4)                                      # MOVE #x,CCR
+        p.call(0x39C, A1=0xFF9000, A2=0xFF9012)
+    case(f"add_time_{i}", ("A1", "A2"), xc=True)(add_time)
 
 # ---- the caller's auto-increment
 INC4 = (("w", 0x8F04, 0xFFFDD2),)
@@ -487,6 +496,8 @@ def run_case(name, local, tool, variant, reuse):
                     (different.append(NAMES[i]) if NAMES[i] in spec["out"] else kept.add(NAMES[i]))
             if spec["z"] and (sa ^ sb) & 4:
                 different.append("Z")
+            if spec["xc"] and (sa ^ sb) & 0x11:
+                different.append("X/C")
     different = sorted(set(different))
     unexpected = [d for d in different if d not in spec["accepted"]]
     verdict = "different" if unexpected else "accepted" if different else "equal"

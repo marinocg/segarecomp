@@ -86,6 +86,59 @@ BackupStatus prepare_ram_cartridge(RunOptions &options, const fs::path &dir, boo
   return result;
 }
 
+BackupStatus recording_ram_cartridge_bytes(const fs::path &dir, std::size_t &bytes) {
+  bytes = ram_cartridge_new_bytes;
+  const fs::path file = dir / ram_cartridge_file;
+  std::error_code ec;
+  const fs::file_status status = fs::status(file, ec);
+  if (status.type() == fs::file_type::not_found) return BackupStatus::ok;
+  if (!fs::is_regular_file(status)) return BackupStatus::unreadable;
+  const std::uintmax_t size = fs::file_size(file, ec);
+  if (ec) return BackupStatus::unreadable;
+  if (!ram_cartridge_size_ok(size)) return BackupStatus::wrong_size;
+  bytes = static_cast<std::size_t>(size);
+  return BackupStatus::ok;
+}
+
+ScriptCartridge script_ram_cartridge(const fs::path &script) {
+  static const std::string prefix = "ram-cartridge ";
+  std::ifstream in(script, std::ios::binary);
+  std::string text(70000, '\0');   // the grammar allows 65,536 bytes
+  in.read(text.data(), static_cast<std::streamsize>(text.size()));
+  text.resize(static_cast<std::size_t>(std::max<std::streamsize>(0, in.gcount())));
+  ScriptCartridge out;
+  bool header = false;
+  for (std::size_t pos = 0; pos < text.size();) {
+    std::size_t end = text.find('\n', pos);
+    if (end == std::string::npos) end = text.size();
+    std::string line = text.substr(pos, end - pos);
+    pos = end + 1;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty() || line.front() == '#') continue;
+    if (!header) { header = true; continue; }
+    if (line.rfind(prefix, 0) != 0) break;   // the declaration stands before the first event or nowhere
+    const std::string digits = line.substr(prefix.size());
+    out.valid = !digits.empty() && digits.size() <= 7 && digits.front() != '0' && std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; });
+    if (out.valid) {
+      const unsigned long bytes = std::stoul(digits);
+      out.valid = ram_cartridge_size_ok(bytes);
+      if (out.valid) out.bytes = bytes;
+    }
+    break;
+  }
+  return out;
+}
+
+BackupStatus prepare_session_ram_cartridge(RunOptions &options, const fs::path &dir, std::size_t bytes) {
+  options.ram_cartridge.clear();
+  options.ram_cartridge_out.clear();
+  if (!ram_cartridge_size_ok(bytes)) return BackupStatus::wrong_size;
+  const fs::path file = dir / "replay-ram-cartridge.bin";
+  if (!write_file_atomic(file, formatted_ram_cartridge(bytes))) return BackupStatus::not_writable;
+  options.ram_cartridge = file;
+  return BackupStatus::ok;
+}
+
 std::string describe_ram_cartridge(BackupStatus status) {
   switch (status) {
     case BackupStatus::ok: case BackupStatus::created: return "";

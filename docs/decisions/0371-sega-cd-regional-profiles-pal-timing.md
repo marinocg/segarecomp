@@ -71,22 +71,44 @@ loop therefore spins (`sub_waits_in_stop` = 0). The Japanese originals grant the
 Cost: a sub in `_WAITVSYNC` now runs instead of sleeping, about 312,000 instruction-budget units per guest second (5,200 per 60 Hz frame). A budgeted run with such a program ends earlier, and a
 program whose main CPU has stopped for good is no longer reported `idle`.
 
+**The sub's communication flag byte** ($FF800F) reads `$0F` after the start under US 2.00, 2.11 and CDX 2.21 and 0 under the others; `us-model2` writes it (profile field `sub_flag_at_start`, ADR 0370
+section 7). Europe 2.00 does not.
+
 The revisions also differ in what these rows do not list; the native firmware imitates none of it, and the reference runs report it as `different` (reference document, "Results per profile"):
-US 2.x and CDX leave the sub's communication flag byte at `$0F` after the start (seen by VBLANK_HANDLER, which then makes an exchange), US 2.00 alone differs in COMM_SYNC, and bytes 8-15 of the drive
-record after stand-by (US 2.11, Europe 1.00 and 2.00) and one music position sample at a track boundary (Europe) differ on some revisions.
+US 2.00 alone differs in COMM_SYNC; bytes 8-15 of the drive record after stand-by and the position where MSCPAUSEOFF ends after a once-only play differ under US 2.11 and Europe; one music position sample at
+a track boundary differs under Europe.
 
 Apart from these, what the probes look at is the same. The length of the security block a disc carries ($584 US, $56E Europe, $156 Japan) is the disc's, not the firmware's; the native firmware does not look at it.
 
 ## 4. Limits
 
-- `jp-model1` and `jp-model2`: **on the Japanese originals the probe's sub program never starts.** The program is in PRG RAM at `$6000`, but its entry table is not installed and the sub does not take level 2.
-  Raising IFL2 every frame, V-INT unmasked, every value of main's flag byte tried, COMCMD0-1, DMNA, the Word RAM mode, the PRG protection and CLEAR_COMM do not start it. What does is not known. Cases that need
-  the sub program, which is all of `_CDBIOS` and `_BURAM`, are reported `not_comparable` for Japan. The native firmware starts the sub program before the IP in every profile. This is a choice for Japan.
+- `jp-model1` and `jp-model2`: **on the Japanese originals the probe's sub program never starts**, so cases that need it (all of `_CDBIOS` and `_BURAM`) are reported `not_comparable` for Japan, and no
+  Japanese sub-processor service is reference-validated. What is known, black box: a Japanese console boots a disc only after START on the title screen and a second START on the CD player panel; before the second
+  press the sub runs the console's own player. After it the IP runs and the probe's sub program is in PRG RAM at `$6000`, but its jump table keeps the defaults, the sub idles and takes level 2 without calling it
+  (COMSTAT0 `$0500`, COMSTAT1 1, COMSTAT3 `$0100`, 1M Word RAM with RET = 1). None of these start it: IFL2 every frame or not at all, main's V-INT on, VBLANK_HANDLER, VBLANK_WAIT, COMM_SYNC, every
+  COMCMD and flag value tried (including walking and random ones), DMNA, a sub reset, an IP that returns, another volume layout, header and SP variants. What the Japanese sub waits for is unknown, so both
+  profiles remain experimental. The native firmware starts the sub program before the IP in every profile; for Japan that is a choice, and it has a cost: a sub program that executes STOP before main's
+  security block has taken its bus leaves that block waiting for ever (observed with the cartridge probe).
 - The 60 Hz machine keeps the older phase of its vertical-blank flag and V counter (contract section 12). The 50 Hz machine counts them from the onset. Changing 60 Hz would change every existing program.
 - The emulator is a model, not a European console: section 2 has one independent source, not a hardware capture.
 - The Genesis product's own Europe setting is unchanged: 60 Hz with the European version register.
 
-## 5. Evidence
+## 5. Original-BIOS execution stays at 60 Hz (evaluated, not changed)
+
+A European disc runs at 50 Hz with the native firmware and at 60 Hz with an original European BIOS. The two differ in frame rate, lines per frame, sub cycles per line and the version register's standard bit, so
+timing observed on one does not carry to the other. (The version register's territory bits are likewise set from the profile only.) Decoupling the television standard from the firmware would need:
+
+- **A source for the standard that is not the profile.** An original program has none. The candidates are the BIOS image's own region (a header read at build time, to be established for every revision), the disc's
+  region field through the same selection as the native build, or a user option. Guessing from the disc alone is wrong for an operator who pairs a BIOS and a disc of different regions.
+- **A statement in the program identity and `--describe`,** like `firmware_profile`, so that the machine sets `pal` and the version register from it at power-on, for both kinds of firmware.
+- **Snapshots.** A state of an existing European original-BIOS program was taken on the 60 Hz machine (V counter, line number, sub-cycle accumulator, frame-relative events). It cannot be restored into the 50 Hz
+  machine: the standard must be part of the identity so that the old state is refused. Backup RAM is unaffected.
+- **Compatibility and evidence.** Every existing European original-BIOS build changes behaviour and digests; cached builds must be invalidated. The 50 Hz machine has only synthetic and emulator evidence
+  (section 4), and no European original-BIOS run has been qualified at 50 Hz.
+
+Until that is done the asymmetry is a documented limit of original-BIOS execution.
+
+## 6. Evidence
 
 - `tests/sega_cd_native_region_test.py`: a project-authored disc per region that measures its console (lines per frame, the flag's edges, line interrupts, 75 Hz ticks and timer interrupts across 100 frames,
   the 240-line display and its picture, the profile's data), scheduler partitions, states at both display heights, refusal across profiles of one disc.

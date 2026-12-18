@@ -151,6 +151,8 @@ json::Value to_json(const LibraryEntry &e) {
         if (r.program_experimental) scd_o.set("program_experimental", json::Value::make_bool(true));
         if (!r.program_built_mode.empty()) scd_o.set("program_built_mode", json::Value::make_string(r.program_built_mode));
         if (!r.program_file_first_inventory.empty()) scd_o.set("program_file_first_inventory", json::Value::make_string(r.program_file_first_inventory));
+        if (!r.program_outcome.empty()) scd_o.set("program_outcome", json::Value::make_string(r.program_outcome));
+        if (!r.program_stop.empty()) scd_o.set("program_stop", json::Value::make_string(r.program_stop));
         if (!r.overlay_path.empty()) {   // ADR 0363: the build's disc overlay instead of a patched copy
           scd_o.set("overlay_path", json::Value::make_string(r.overlay_path));
           scd_o.set("overlay_sha256", json::Value::make_string(r.overlay_sha256));
@@ -185,6 +187,8 @@ json::Value to_json(const LibraryEntry &e) {
     if (r.ram_cartridge) o.set("ram_cartridge", json::Value::make_bool(true));                                                    // ADR 0372: absent unless on
     if (!r.program_built_mode.empty()) o.set("program_built_mode", json::Value::make_string(r.program_built_mode));
     if (!r.program_file_first_inventory.empty()) o.set("program_file_first_inventory", json::Value::make_string(r.program_file_first_inventory));
+    if (!r.program_outcome.empty()) o.set("program_outcome", json::Value::make_string(r.program_outcome));
+    if (!r.program_stop.empty()) o.set("program_stop", json::Value::make_string(r.program_stop));
     if (!r.disc_identity.empty()) o.set("disc_identity", json::Value::make_string(r.disc_identity));   // SEG-148-T016: absent until measured
     v.set("sega_cd", std::move(o));
   }
@@ -228,6 +232,11 @@ void scd_program_from_json(const json::Value &o, scd::EntryRecord &r) {
     if (r.program_built_mode.empty() && r.program_experimental) r.program_built_mode = "optimized";   // an earlier release recorded only this flag: its meaning is kept
     if (r.program_built_mode == "file_first" && (inventory == "complete" || inventory == "incomplete")) r.program_file_first_inventory = inventory;
     if (r.program_built_mode == "compatibility" && inventory == "unavailable") r.program_file_first_inventory = inventory;
+  }
+  if (const std::string outcome = clamp_text(o.str("program_outcome"), 64);
+      outcome == "executable_qualified" || outcome == "executable_unresolved_frontier" || outcome == "executable_qualification_unavailable") {
+    r.program_outcome = outcome;
+    if (outcome == "executable_unresolved_frontier") r.program_stop = clamp_text(o.str("program_stop"), 64);
   }
 }
 
@@ -571,6 +580,7 @@ Catalog::ImportResult Catalog::import_sega_cd(const scd::EntryRecord &record, co
   const bool keep_choice = entry->sega_cd.experimental_m3;  // the build option is the user's choice for this game; adding it again keeps it
   const bool keep_file_first = entry->sega_cd.file_first, keep_compatibility = entry->sega_cd.compatibility_chosen, keep_cartridge = entry->sega_cd.ram_cartridge;
   const std::string keep_built_mode = entry->sega_cd.program_built_mode, keep_inventory = entry->sega_cd.program_file_first_inventory;
+  const std::string keep_outcome = entry->sega_cd.program_outcome, keep_outcome_stop = entry->sega_cd.program_stop;
   const std::string keep_disc_identity = entry->sega_cd.disc_identity;   // the same CUE digest (it is part of the entry identity)
   entry->sega_cd = record;
   if (entry->sega_cd.disc_identity.empty()) entry->sega_cd.disc_identity = keep_disc_identity;
@@ -586,6 +596,8 @@ Catalog::ImportResult Catalog::import_sega_cd(const scd::EntryRecord &record, co
     entry->sega_cd.program_experimental = keep_program_experimental;
     entry->sega_cd.program_built_mode = keep_built_mode;
     entry->sega_cd.program_file_first_inventory = keep_inventory;
+    entry->sega_cd.program_outcome = keep_outcome;
+    entry->sega_cd.program_stop = keep_outcome_stop;
   }
   entry->rom_paths.assign(1, record.cue_path);
   entry->rom_path_unknown = false;

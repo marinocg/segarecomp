@@ -301,6 +301,8 @@ def main():
         check(code == 0 and got.get("build") == "ok" and "\nprogram=verified\n" in out and got.get("state") == "Ready to play" and got.get("run", "").startswith("exited code=0") and got.get("outcome") == "Closed.",
               "native firmware: the disc alone is built, verified, opened in the viewer and closed (%s)" % (out + err).replace("\n", " | ")[:500])
         entry = json.loads((lib_native / "library.json").read_text())["games"][0]
+        check(got.get("build_outcome") == "executable_qualified" and entry["sega_cd"].get("program_outcome") == "executable_qualified" and "program_stop" not in entry["sega_cd"],
+              "native firmware: the build's outcome is reported and recorded with the program (%s)" % got.get("build_outcome"))
         digest = hashlib.sha256((nodisc / "disc.cue").read_bytes()).hexdigest()
         check(entry["sega_cd"].get("firmware") == "native" and not [k for k in entry["sega_cd"] if k.startswith("bios")]
               and entry["sha256"] == hashlib.sha256(("segarecomp-sega-cd-entry-1\nfirmware native\ncue %s\n" % digest).encode()).hexdigest(), "native firmware: the library entry has its documented identity and no BIOS field")

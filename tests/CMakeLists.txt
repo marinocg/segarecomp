@@ -1620,6 +1620,10 @@ set_property(TEST sega_cd_reconstruction_test APPEND PROPERTY LABELS full fast)
 add_test(NAME sega_cd_native_build_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_build_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_native_build_test APPEND PROPERTY LABELS full fast)
+# SEG-154 stabilization: what a produced Sega CD executable is (status.json outcome), each class on project-authored discs, original and native firmware.
+add_test(NAME sega_cd_build_outcome_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_build_outcome_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_build_outcome_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_build_outcome_test APPEND PROPERTY LABELS full fast)
 # SEG-078-T002 (ADR 0204): the release package contains no BIOS, disc, generated Sega CD program or Sega CD runtime source.
 add_test(NAME packaging_no_game_content_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/packaging_no_game_content_test.py ${PROJECT_SOURCE_DIR})
 set_property(TEST packaging_no_game_content_test APPEND PROPERTY LABELS full fast)
@@ -2140,9 +2144,16 @@ add_test(NAME sega_cd_viewer_states_test COMMAND ${Python3_EXECUTABLE}
 set_property(TEST sega_cd_viewer_states_test APPEND PROPERTY LABELS full)
 set_property(TEST sega_cd_viewer_states_test PROPERTY TIMEOUT 1800)
 set_property(TEST sega_cd_viewer_states_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+# SEG-154: a button held across a quick load in another viewer process reaches the guest as in an uninterrupted run (both firmware paths, several scheduler partitions; skips cleanly without SDL3).
+add_test(NAME sega_cd_held_input_restore_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_held_input_restore_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_held_input_restore_test APPEND PROPERTY LABELS full)
+set_property(TEST sega_cd_held_input_restore_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_held_input_restore_test PROPERTY SKIP_RETURN_CODE 77)
+set_property(TEST sega_cd_held_input_restore_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
 # SEG-144-T001: with the SDL3 viewer configured, hand the played-program suites that SDL3 (they look it up through SDL3_PREFIX; without it they report themselves Skipped).
 if(SEGARECOMP_ENABLE_SDL3_VIEWER AND _scd_sdl_prefix)
-  set_property(TEST genesis_states_test sms_viewer_states_test sms_viewer_mod_test sega_cd_viewer_states_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_sdl_prefix}")
+  set_property(TEST genesis_states_test sms_viewer_states_test sms_viewer_mod_test sega_cd_viewer_states_test sega_cd_held_input_restore_test APPEND PROPERTY ENVIRONMENT "SDL3_PREFIX=${_scd_sdl_prefix}")
 endif()
 # SEG-131 (ADR 0278): the save-state and rewind screens at the review window sizes (720x520 .. 2560x1440), synthetic art and a fake provider.
 if(TARGET sv_state_gallery)

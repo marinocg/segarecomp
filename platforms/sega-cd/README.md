@@ -59,6 +59,16 @@ pass. It prints `@stage` / `@round` / `@result` progress lines and writes `statu
 and `build.log`. The launcher's **Build** button runs exactly this command with the bundled compiler. A game that was added without a program is shown
 as *No program yet (can be built)*.
 
+**Outcome (SEG-154).** Exit 0 and `status: "ok"` mean that an executable was produced, not that it works. The `@outcome class=...` line (before `@result`) and
+`status.json` `outcome` (`schema` `segarecomp.sega_cd.build_outcome.v1`) say which case it is: `executable_qualified` (the confirmed pass ran to its budget, deadline or
+idle with no stop), `executable_unresolved_frontier` (it stopped, or a RAM frontier stayed unexplained; a reproduced stop is not success),
+`executable_qualification_unavailable` (`reason` `mod_program_not_run`, `no_completed_run`) or `build_failed`. The member records `stop` (`class`, `owner`:
+`device_model`, `firmware`, `executable_discovery`, `cpu_model`, `disc`, `machine_fault`, `runtime`; `cpu`, `pc`), `unresolved_device_requirements`,
+`unresolved_discovery_requirements`, `confirmation` (two identical runs, result, instructions, ticks, report digest) and `configuration` (budget, inputs by digest,
+options); the firmware identity is the top-level `firmware`. There is no switch to skip the qualification. Without `--backup-ram` the passes get a new formatted,
+empty 8 KiB image (`<output>/build-backup-ram.bin`), as the launcher gives them: every console has it. `--backup-ram none` runs them without (the typed stop
+`backup_ram_unsupported` at the first access). The generated program itself is unchanged and still takes `--backup-ram`.
+
 **Static boot images (SEG-113, ADR 0257).** Before the first emission the build asks `segarecomp sega-cd boot-contract` which executable boot images the BIOS places in RAM (the main
 boot area and the sub boot program). It answers only for a *verified profile* - an exact BIOS image and the header form its placement was observed with (`verified_authentic`; project fixture BIOS tags are honoured only with the test-only `--boot-fixture-profiles 1` and are labelled `test_assumed_fixture`) - and then the images are in the first generated program (`static-boot:` admissions, recomputed by the emitter, still byte-guarded at every instruction), so the two rounds that would
 only discover them by running disappear. For any other BIOS or header form nothing is offered and the images are discovered by execution as before (`--static-boot 0` forces that).

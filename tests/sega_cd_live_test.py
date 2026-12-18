@@ -297,6 +297,49 @@ def main():
         check(code == 0 and nrep["live"]["outcome"] in ("quit", "machine_stop") and nrep["input"]["events"] >= 3400 and nrep["input"]["applied"] >= nrep["input"]["events"] - 2,
               "no recording: the same session is not bounded by the recorder's limits (%s events counted)" % nrep["input"]["events"])
 
+        # ---- SEG-154 (ADR 0372): a recording names the backup RAM cartridge it was made with; it starts from a freshly formatted one and replays on exactly that machine ----
+        def formatted(size):   # zeros and the public format trailer with this size's free-block count (independent of the runtime's own formatter)
+            trailer = bytearray(b"_" * 11 + bytes((0, 0, 0, 0, 0x40)) + bytes(16) + b"SEGA_CD_ROM\0\1\0\0\0RAM_CARTRIDGE___")
+            trailer[0x10:0x18] = (size // 64 - 3).to_bytes(2, "big") * 4
+            return bytes(size - 64) + bytes(trailer)
+
+        def cartridge(name, data):
+            path = tmp / name
+            path.write_bytes(data)
+            return path
+
+        def attempt(program, args):   # -> (exit status, the refusal statement)
+            code, out = run(program, base + args, {"SCD_TEST_HOST_SCRIPT": str(script), "SCD_TEST_HOST_LOG": str(tmp / "cart.log")})
+            text = out if isinstance(out, str) else json.dumps(out)
+            return code, text
+
+        blank = cartridge("blank.brm", formatted(0x4000))
+        used = cartridge("used.brm", bytes([1]) + formatted(0x4000)[1:])
+        other = cartridge("other.brm", formatted(0x8000))
+        crep, crec = tmp / "cart.json", tmp / "cart.rec"
+        code, text = attempt(vexe, ["--ram-cartridge", blank, "--record-input", crec, "--report", crep])
+        lines = crec.read_text().splitlines() if crec.exists() else []
+        check(code == 0 and lines[:2] == [HEADER.strip(), "ram-cartridge 16384"] and lines[2:] == recorded.splitlines()[1:], "cartridge recording: it names the cartridge, then the same transitions (exit %d %s)" % (code, text[:200]))
+        check(blank.read_bytes() == formatted(0x4000), "cartridge recording: the input cartridge file is not written")
+        rrep2 = tmp / "cart-replay.json"
+        code, text = attempt(exe, ["--ram-cartridge", blank, "--input-script", crec, "--report", rrep2])
+        live_cart = without_live(json.loads(crep.read_text())) if crep.exists() else None
+        check(code == 0 and live_cart is not None and "ram_cartridge" in live_cart and json.loads(rrep2.read_text()) == live_cart, "cartridge recording: the replay on the same machine equals the live run")
+        for label, args, error in (("no cartridge", [], "ram_cartridge_required"), ("another capacity", ["--ram-cartridge", other], "ram_cartridge_size"), ("a used cartridge", ["--ram-cartridge", used], "ram_cartridge_not_blank")):
+            code, text = attempt(exe, args + ["--input-script", crec])
+            check(code == 23 and error in text, "replay with %s is refused before the guest runs: %s (exit %d)" % (label, error, code))
+        code, text = attempt(vexe, ["--ram-cartridge", used, "--record-input", tmp / "used.rec"])
+        check(code == 26 and "ram_cartridge_not_blank" in text and not (tmp / "used.rec").exists() and used.read_bytes()[0] == 1, "recording on a used cartridge is refused: the recording would not carry its contents")
+        event = recorded.splitlines()[1]
+        for label, body in (("no capacity", "ram-cartridge "), ("an unsupported capacity", "ram-cartridge 5000"), ("a leading zero", "ram-cartridge 016384"), ("too large", "ram-cartridge 1048576"),
+                            ("twice", "ram-cartridge 16384\nram-cartridge 16384"), ("after an event", event + "\nram-cartridge 16384")):
+            bad = tmp / "bad.rec"
+            bad.write_text(HEADER + body + "\n")
+            code, text = attempt(exe, ["--ram-cartridge", blank, "--input-script", bad])
+            check(code == 23 and "bad_cartridge" in text, "a corrupt cartridge declaration (%s) is refused: exit %d" % (label, code))
+        code, _ = attempt(exe, ["--ram-cartridge", other, "--input-script", tmp / "l1.rec", "--report", tmp / "old.json"])
+        check(code == 0, "a script that names no cartridge runs as it always did")
+
         # ---- host failures and usage refusals ----
         for what in ("poll", "present", "pace"):
             code, frep = run(vexe, base, {"SCD_TEST_HOST_SCRIPT": str(script), "SCD_TEST_HOST_FAIL": what})

@@ -3,12 +3,23 @@
  * Decode (GPGX core/cd_hw/cd_cart.c): an 8-bit device on the odd byte lane. $400000-$5FFFFF: the identification byte, n for 8 KiB x 2^n. $600000-$6FFFFF: the memory, mirrored by its size.
  * $700000-$7FFFFF: the write-protect register, bit 0 = writes reach the memory; it reads back what was written and is 1 at power-on. An even byte reads $FF and its write does nothing; a word reads
  * $FF00 | byte and writes its low byte. Writes to the identification and to a protected memory have no effect. Without a cartridge none of this exists: the slot is what it was (open bus). */
+#include "scd_native_bram.h"
 #include "scd_runtime.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 int scd_ram_cart_supported(size_t length) { return length >= SCD_RAM_CART_MIN_BYTES && length <= SCD_RAM_CART_MAX_BYTES && (length & (length - 1U)) == 0U; }
+
+int scd_ram_cart_blank(const ScdMachine *m) {
+  uint8_t footer[SCD_BRAM_BLOCK];
+  uint32_t i;
+  if (m->ram_cart == NULL) return 0;
+  scd_bram_format_footer(footer, m->ram_cart->size / SCD_BRAM_BLOCK);
+  for (i = 0U; i < m->ram_cart->size - SCD_BRAM_BLOCK; ++i)
+    if (m->ram_cart->bytes[i] != 0U) return 0;
+  return memcmp(m->ram_cart->bytes + i, footer, SCD_BRAM_BLOCK) == 0;
+}
 
 int scd_ram_cart_install(ScdMachine *m, const uint8_t *bytes, size_t length) {
   ScdRamCart *cart;

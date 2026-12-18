@@ -309,6 +309,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
       else if (info.status == GameStatus::metadata_only) { line = "The prepared version was removed on purpose: history, saves and recordings are kept. Prepare it again to play."; color = col::info; }
       else if (scd_launch_job_.valid() && scd_launch_id_ == entry.id()) { line = entry.sega_cd.native() ? "Checking the program and the disc files before launch..." : "Checking the BIOS, the program and the disc files before launch..."; color = col::warn; }
       else if (!info.scd.outdated_firmware.empty()) { line = "Playable, with an older Segarecomp firmware built in. Preparing again is recommended, not required."; color = col::warn; }
+      else if (info.scd.state == scd::State::ready && entry.scd_record(entry.selected_variant).program_outcome == "executable_unresolved_frontier") { line = scd::outcome_sentence("executable_unresolved_frontier", entry.scd_record(entry.selected_variant).program_stop); color = col::warn; }
       else if (info.scd.state == scd::State::ready) { line = "Ready to play. Last played " + fmt_relative(entry.last_played_at, std::time(nullptr)) + ". Sega CD support is experimental: a disc may not run correctly."; color = col::text2; }
       else { line = scd_hint(entry, info); color = col::warn; }
     }
@@ -586,7 +587,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
       y += std::max(ctx_.u(34.0F), used + ctx_.u(8.0F));
     };
     const bool bios_bad = info.scd.refusal == scd::Refusal::bios_missing || info.scd.refusal == scd::Refusal::bios_changed || info.scd.refusal == scd::Refusal::bios_unreadable || info.scd.refusal == scd::Refusal::bios_too_large;
-    if (r.native()) input_row("Firmware", "no BIOS needed", "Segarecomp firmware (experimental, US discs only)", col::text);
+    if (r.native()) input_row("Firmware", "no BIOS needed", "Segarecomp firmware (experimental, not generally compatible)", col::text);
     else input_row("BIOS", bios_bad ? "needs attention" : "verified", file_name_text(r.bios_path) + "  (" + format_bytes(r.bios_size) + ", SHA-256 " + short_hash(r.bios_sha256) + ")", bios_bad ? col::warn : col::text);
     const bool cue_bad = info.scd.refusal == scd::Refusal::cue_missing || info.scd.refusal == scd::Refusal::cue_changed;
     input_row("Disc (CUE)", cue_bad ? "needs attention" : (r.disc_verified ? "verified" : "linked"),
@@ -701,6 +702,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
       else if (info.scd.state == scd::State::ready && scd_built_code.empty())
         text = scd_sel_code == "compatibility" ? "Program ready. How it was built is not recorded (it was imported or built by an earlier release)."
                                                : "Program ready. How it was built is not recorded: Prepare to apply " + selected + ".";
+      else if (info.scd.state == scd::State::ready && scd_selected.program_outcome == "executable_unresolved_frontier") { text = "Program built with " + scd_mode_name(scd_built_code) + ". " + scd::outcome_sentence(scd_selected.program_outcome, scd_selected.program_stop) + (selection_built ? std::string() : " " + selected + " is selected: Prepare again to apply it."); color = col::warn; icon = "warning"; }
       else if (info.scd.state == scd::State::ready && scd_built_code == scd_sel_code) { text = "Program built with " + selected + ": matches this selection, ready to play."; color = col::ok; icon = "check"; }
       else if (info.scd.state == scd::State::ready && selection_built) { text = "Program built with Compatibility, because this disc has no file system File-first can list. Ready to play."; color = col::ok; icon = "check"; }
       else if (info.scd.state == scd::State::ready) { text = "The program was built with " + scd_mode_name(scd_built_code) + ". " + selected + " is selected: Prepare again to apply it. Changing the selection does not change the current program."; color = col::warn; icon = "warning"; }
@@ -1187,7 +1189,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
         else scd_browse(purpose, entry.id());
       }
     };
-    if (inputs.native()) row("Firmware", "Segarecomp firmware", col::text, (scd_selected.program.firmware.stated() ? "Version " + scd_selected.program.firmware.version + " in this program. " : std::string()) + "Experimental, US discs only. It is part of the program, so this game needs no BIOS file; mods do not work with it yet.");
+    if (inputs.native()) row("Firmware", "Segarecomp firmware", col::text, (scd_selected.program.firmware.stated() ? "Version " + scd_selected.program.firmware.version + " in this program. " : std::string()) + "Experimental and not generally compatible. It is part of the program, so this game needs no BIOS file; mods work only when their package says so.");
     else input_file("BIOS", inputs.bios_path, inputs.bios_size, inputs.bios_sha256, "scd_locate_bios", "bios_action");
     input_file("Disc (CUE)", inputs.cue_path, inputs.cue_size, inputs.cue_sha256, "scd_locate_cue", "cue_action");
     if (row("Game identity", entry.sha256.substr(0, 16) + " ... " + entry.sha256.substr(48), col::text, inputs.native() ? "Identifies the game: derived from the firmware choice and the disc digest; the library never matches by name." : "Identifies the game: derived from the BIOS and disc digests; the library never matches by name.", "Copy", "copy_sha")) { SDL_SetClipboardText(entry.sha256.c_str()); toast("SHA-256 copied."); }
@@ -1248,7 +1250,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
     }
     const bool cartridge = entry.sega_cd.ram_cartridge;
     if (row("Backup RAM cartridge", scd_cartridge_summary(entry), col::text,
-            "More space for games that can save to a cartridge. Applies at the next start. A save state opens only with the setting it was made with; recordings and replays run without a cartridge.", cartridge ? "Turn off" : "Turn on", "ram_cartridge"))
+            "More space for games that can save to a cartridge. Applies at the next start. A save state opens only with the setting it was made with; a recording starts with an empty one of the same size, and replays the same way.", cartridge ? "Turn off" : "Turn on", "ram_cartridge"))
       scd_set_ram_cartridge(entry.id(), !cartridge);
     const std::vector<ScdSaveOffer> offers = scd_save_offers(entry);
     for (std::size_t i = 0; i < offers.size(); ++i)

@@ -27,6 +27,7 @@ import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from sega_cd_native_common import BUDGET, CC, ROOT, SEGARECOMP, be16, be32, build_disc, build_program, check, failures, run  # noqa: E402
+import sega_cd_native_firmware_fixture as F  # noqa: E402  (on the path the common module set up)
 
 
 with tempfile.TemporaryDirectory() as t:
@@ -88,7 +89,7 @@ with tempfile.TemporaryDirectory() as t:
         d, e = build_disc(tmp, case, variant)
         o, done, st = build_program(tmp, d, f"{case}-{variant}")
         r = run(o / st.get("program", "program"), d)
-        check(st.get("status") == "ok" and r.get("result") == "idle", f"{case}/{variant}: boots to idle")
+        check(st.get("status") == "ok" and r.get("result") == "idle" and r.get("prg_write_protect_drops") == 0, f"{case}/{variant}: boots to idle, the firmware writing nothing it protected")
 
     # The state at the program's start, as observed on every original firmware (ADR 0370 section 1): 1M Word RAM with RET = 1 (mode byte 5, DMNA 0) for the SP's init
     # and for the IP, and main's bank holding the IP image.
@@ -100,9 +101,25 @@ with tempfile.TemporaryDirectory() as t:
     work = (dd / "work_ram.bin").read_bytes() if (dd / "work_ram.bin").exists() else bytes(0x10000)
     prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
     check(r.get("result") == "idle", f"handoff: idle ({r.get('result')}, {r.get('stop')}, {r.get('firmware', {}).get('fault')})")
+    check(work[off + 4] == 0x2A and prg[e["sub_mark"] + 4] == 0x2A, f"handoff: PRG-RAM write protection $2A at the IP and at the SP's init (main {work[off + 4]:#04x}, sub {prg[e['sub_mark'] + 4]:#04x})")
+    check(be16(prg, e["sub_mark"] + 6) == 0x8000, f"handoff: main's flag byte $80 and the sub's 0 at the SP's init ({be16(prg, e['sub_mark'] + 6):#06x})")
     check(work[off + 5] == 0x05 and prg[e["sub_mark"] + 5] == 0x05,
           f"handoff: 1M Word RAM with RET = 1 at the IP's first instruction and at the SP's init (main {work[off + 5]:#04x}, sub {prg[e['sub_mark'] + 5]:#04x})")
     check(be16(work, off + 6) == 0 and work[:0x20] == bytes.fromhex(e["ip"])[:0x20], f"handoff: main's Word RAM bank holds the IP image ({be16(work, off + 6)} long words differ)")
+
+    # $39C: two BCD minute:second words and the X flag; a digit that is none is typed.
+    d, e = build_disc(tmp, "add_time")
+    o, done, st = build_program(tmp, d, "add_time")
+    dd = tmp / "dump-add-time"
+    dd.mkdir()
+    r = run(o / st.get("program", "program"), d, "--dump-dir", str(dd))
+    work = (dd / "work_ram.bin").read_bytes() if (dd / "work_ram.bin").exists() else bytes(0x10000)
+    rows = [(be16(work, off + 0x10 + 8 * k), (be16(work, off + 0x10 + 8 * k + 2) & 0x11), be16(work, off + 0x10 + 8 * k + 4)) for k in range(len(F.ADD_TIMES))]
+    want = [(result, 0x11 if x_out else 0, (F.RESULT + 0x10 + 8 * k + 6) & 0xFFFF) for k, (_, _, _, result, x_out) in enumerate(F.ADD_TIMES)]
+    fault = r.get("firmware", {}).get("fault") or {}
+    check(rows == want, f"add_time: results, X and C, and A2 moved down ({rows} for {want})")
+    check(r.get("stop", {}).get("class") == "firmware_fault" and fault.get("class") == 3 and fault.get("entry") == 0x39C and fault.get("detail") == 0x0A000A00,
+          f"add_time: a digit that is none is the typed invalid request ({fault})")
 
     for case in ("not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap"):
         d, e = build_disc(tmp, case)
@@ -148,6 +165,17 @@ with tempfile.TemporaryDirectory() as t:
     stop = r.get("stop", {})
     check(r.get("result") == "stopped" and stop.get("class") in ("entry_not_compiled", "code_bytes_mismatch") and stop.get("pc") == entry
           and prg[entry:entry + 2] == b"\x4e\x71", f"marker: an overwritten native entry is not run natively ({stop}, entry {entry:#x})")
+
+    # The same write with the protection the firmware sets (ADR 0370 section 7): ignored and counted, and nothing else in a run writes below $5400.
+    d, e = build_disc(tmp, "protected")
+    o, done, st = build_program(tmp, d, "protected")
+    dd = tmp / "dump-protected"
+    dd.mkdir()
+    r = run(o / st.get("program", "program"), d, "--dump-dir", str(dd))
+    prg = (dd / "prg_ram.bin").read_bytes() if (dd / "prg_ram.bin").exists() else bytes(0x80000)
+    entry = be32(prg, e["marker"]["slot"] + 2)
+    check(r.get("result") == "idle" and r.get("prg_write_protect_drops") == 1 and prg[entry:entry + 2] == b"\x4a\xfc",
+          f"protected: a sub write below $5400 is ignored and the entry stays the firmware's ({r.get('result')}, {r.get('stop')}, drops {r.get('prg_write_protect_drops')})")
 
     d, e = build_disc(tmp, "bad_selector")
     o, done, st = build_program(tmp, d, "bad_selector")

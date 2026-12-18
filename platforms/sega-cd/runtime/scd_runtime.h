@@ -994,6 +994,7 @@ const ScdZ80Ops *scd_z80_registered_ops(void);
 int scd_backup_ram_install(ScdMachine *m, const uint8_t *bytes, size_t length);
 /* ADR 0372: insert a backup RAM cartridge holding `bytes`. 0 on success; -1 for a length that is no supported size, or when there already is one. */
 int scd_ram_cart_supported(size_t length);
+int scd_ram_cart_blank(const ScdMachine *m);   /* a cartridge is in the slot and holds exactly the freshly formatted image of its capacity */
 int scd_ram_cart_install(ScdMachine *m, const uint8_t *bytes, size_t length);
 void scd_ram_cart_release(ScdMachine *m);
 /* One byte- or word-wide access of the main processor to $400000-$7FFFFF; the machine has a cartridge. */
@@ -1032,6 +1033,7 @@ typedef struct ScdInput {
   uint64_t live_last_tick;           /* the tick of the last appended event */
   uint8_t live_pad[2];
   size_t script_bytes;
+  uint32_t ram_cart_bytes;           /* SEG-154: the script's `ram-cartridge` declaration (0: none) */
 } ScdInput;
 /* Parse and validate a script (`error` receives the refusal class and `line` its 1-based line); `events` has room for
  * SCD_INPUT_MAX_EVENTS. Returns 0 on success. Nothing is applied. */
@@ -1059,6 +1061,8 @@ int scd_input_live_begin(ScdMachine *m, int log, int record);
  * script (releases then presses, canonical button order) and are applied by the ordinary script machinery when the machine reaches
  * `tick`. The tick must be greater than the time of every instruction and device event already executed (m->now) and than the last
  * recorded tick (so one tick never touches a button twice). All or nothing: at the grammar's limits (4,096 events, 65,536 bytes) nothing is appended. */
+/* SEG-154: a recording made with a (freshly formatted) backup RAM cartridge says so; before the first event. */
+void scd_input_live_declare_cartridge(ScdMachine *m, uint32_t bytes);
 ScdLiveSample scd_input_live_sample(ScdMachine *m, uint64_t tick, uint8_t pad1);
 /* The recorded script as grammar text; returns its length, or 0 when `capacity` is too small or no live input is installed. The text
  * is re-parsed by the script validator before it is returned (a recorder defect is an error, never an invalid file). */

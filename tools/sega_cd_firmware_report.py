@@ -17,7 +17,8 @@ Honesty rules enforced here (a violation is an error, exit 1):
   - every source key exists, every selector names an inventoried entry point, ids are unique, profiles are declared.
 
 Consistency with the runtime (the default inventory only): the version and ABI of scd_native_abi.h are the inventory's; every `_CDBIOS`, `_CDBOOT` and `_BURAM` selector
-and every boot-ROM library entry the runtime source dispatches is `implemented`, and nothing else is; the profiles are those of scd_native_abi.h, all supported.
+and every boot-ROM library entry the runtime source dispatches is `implemented`, and nothing else is; the profiles are those of scd_native_abi.h, all supported, and each one's
+`capability` is its row of scd_native_capability.h, the one statement of what is known about a profile.
 
 Outstanding research questions (`open_questions`) are objects {id, question, status, ...}: `open` (nothing is decided; the services concerned stop typed or are not reached),
 `choice` (the firmware does something documented where the sources disagree or are silent; `choice` says what, `affects` names the items) or `resolved` (`evidence` says how).
@@ -190,7 +191,14 @@ def runtime_facts():
     library |= {named[n] for n in re.findall(r"x->pc == (LIB_[A-Z0-9_]+)", src)}   # served outside lib_work
     library.add(int(re.search(r"#define SCD_NATIVE_MAIN_SEGA_LOGO 0x([0-9A-Fa-f]+)U", abi).group(1), 16))
     profiles = {i: True for i in re.findall(r'\{"([a-z0-9-]+)", SCD_NATIVE_REGION_\w+, ', abi)}   # the one table (ADR 0371): what it lists is implemented
-    return {"version": ".".join(str(number(f"SCD_NATIVE_VERSION_{p}")) for p in ("MAJOR", "MINOR", "PATCH")), "abi": int(re.search(r"#define SCD_NATIVE_ABI_VERSION (\d+)U", abi).group(1)),
+    header = (RUNTIME / "scd_native_capability.h").read_text(encoding="utf-8")
+    areas = {int(v, 16): n.lower() for n, v in re.findall(r"#define SCD_NATIVE_AREA_(\w+) 0x([0-9A-Fa-f]+)U", header)}
+    named_areas = lambda mask: [name for bit, name in sorted(areas.items()) if mask & bit]
+    capability = {}
+    for profile, synthetic, reference, not_comparable, titles, deviations in re.findall(r'\{"([a-z0-9-]+)", (\d)U, 0x([0-9A-Fa-f]+)U, 0x([0-9A-Fa-f]+)U, (\d+)U, "((?:[^"\\]|\\.)*)"\}', header):
+        capability[profile] = {"implemented": profile in profiles, "synthetic_validated": synthetic == "1", "reference_validated": named_areas(int(reference, 16)),
+                               "not_comparable": named_areas(int(not_comparable, 16)), "commercially_qualified_titles": int(titles), "known_deviations": deviations}
+    return {"capability": capability, "version": ".".join(str(number(f"SCD_NATIVE_VERSION_{p}")) for p in ("MAJOR", "MINOR", "PATCH")), "abi": int(re.search(r"#define SCD_NATIVE_ABI_VERSION (\d+)U", abi).group(1)),
             "selectors": selectors, "library": library, "profiles": profiles}
 
 
@@ -214,6 +222,14 @@ def validate_runtime(inv, facts):
     inventory = {int(e["address"], 16) for e in inv.get("entry_points", []) if e["cpu"] == "main" and e.get("address") and e["status"]["implementation"] == "implemented" and 0x280 <= int(e["address"], 16) < 0x3A4}
     for v in sorted(facts["library"] ^ inventory):
         errors.append(f"boot-ROM library {v:#05x}: {'implemented in the runtime only' if v in facts['library'] else 'implemented in the inventory only'}")
+    if set(facts["capability"]) != set(facts["profiles"]):
+        errors.append("profiles: scd_native_capability.h does not have exactly one row per profile")
+    for p in inv.get("profiles", []):
+        row = facts["capability"].get(p.get("id"))
+        if row is not None and p.get("capability") != row:
+            errors.append(f"profiles: {p.get('id')}: capability is not scd_native_capability.h's {json.dumps(row)}")
+        if row is not None and set(row["reference_validated"]) & set(row["not_comparable"]):
+            errors.append(f"profiles: {p.get('id')}: an area is both reference-validated and not comparable")
     supported = {p["id"]: bool(p.get("supported")) for p in inv.get("profiles", [])}
     if supported != facts["profiles"]:
         errors.append(f"profiles: the inventory's {supported} are not scd_native_abi.h's {facts['profiles']}")
@@ -303,7 +319,7 @@ def report(inv, qual):
         "work_areas": block(inv.get("work_areas", [])),
         "hardware_dependent_selectors": hw,
         "undocumented_interfaces": {"observed": len(inv.get("undocumented", [])), "implemented": _count(inv.get("undocumented", []), "implementation", "implemented")},
-        "profiles": [{"id": p["id"], "supported": bool(p.get("supported")), "status": p.get("status")} for p in inv.get("profiles", [])],
+        "profiles": [{"id": p["id"], "supported": bool(p.get("supported")), "status": p.get("status"), "capability": p.get("capability")} for p in inv.get("profiles", [])],
         "open_questions": {s: [q["id"] for q in inv.get("open_questions", []) if q.get("status") == s] for s in QUESTION_STATES},
         "qualification": None,
         "blockers": list(inv.get("blockers", [])),
@@ -337,8 +353,12 @@ def markdown(r):
         lines.append(f"| {k} | {v['total']} | {v['implemented']} | {v['reference_validated']} | {v['unsupported']} | {v['not_applicable']} |")
     lines += ["", f"Hardware-dependent selectors: {len(r['hardware_dependent_selectors'])}. Observed undocumented interfaces: {r['undocumented_interfaces']['observed']} "
               f"({r['undocumented_interfaces']['implemented']} implemented).", "", "## Profiles", ""]
+    lines.append("| profile | implemented | synthetic-validated | reference-validated | not comparable | commercially qualified | known deviations |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- |")
     for p in r["profiles"]:
-        lines.append(f"- `{p['id']}`: {p['status']}")
+        c = p["capability"] or {}
+        lines.append(f"| `{p['id']}` | {'yes' if c.get('implemented') else 'no'} | {'yes' if c.get('synthetic_validated') else 'no'} | {', '.join(c.get('reference_validated', [])) or 'nothing'} "
+                     f"| {', '.join(c.get('not_comparable', [])) or '-'} | {c.get('commercially_qualified_titles', 0)} titles | {c.get('known_deviations') or 'none recorded'} |")
     if r["qualification"] is not None:
         lines += ["", "## Commercial qualification", "", "| title | original firmware | native firmware |", "| --- | --- | --- |"]
         for t, v in r["qualification"]["titles"].items():

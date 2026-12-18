@@ -1982,6 +1982,7 @@ void App::run_script() {
     else if (key == "scd_build_note") actual = scd_build_notes_.count(detail_id_) != 0 ? scd_build_notes_.at(detail_id_).substr(0, 20) : "-";
     else if (key == "scd_selected_mode") actual = !detail_id_.empty() && catalog_.find_id(detail_id_) != nullptr ? scd::selected_build_mode(catalog_.find_id(detail_id_)->sega_cd) : "-";
     else if (key == "scd_built_mode") actual = !detail_id_.empty() && catalog_.find_id(detail_id_) != nullptr && !catalog_.find_id(detail_id_)->sega_cd.program_built_mode.empty() ? catalog_.find_id(detail_id_)->sega_cd.program_built_mode : "-";
+    else if (key == "scd_built_outcome") actual = !detail_id_.empty() && catalog_.find_id(detail_id_) != nullptr && !catalog_.find_id(detail_id_)->sega_cd.program_outcome.empty() ? catalog_.find_id(detail_id_)->sega_cd.program_outcome : "-";
     else if (key == "scd_built_inventory") actual = !detail_id_.empty() && catalog_.find_id(detail_id_) != nullptr && !catalog_.find_id(detail_id_)->sega_cd.program_file_first_inventory.empty() ? catalog_.find_id(detail_id_)->sega_cd.program_file_first_inventory : "-";
     else if (key == "scd_cartridge") actual = !detail_id_.empty() && catalog_.find_id(detail_id_) != nullptr ? scd_cartridge_summary(*catalog_.find_id(detail_id_)) : "-";
     else if (key == "scd_failure") actual = failures_.count(detail_id_) != 0 ? failures_.at(detail_id_) : "-";

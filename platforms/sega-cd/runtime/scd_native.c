@@ -403,7 +403,10 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
   case SCD_NMB_SUB_RELEASE: /* clear the communication words, give 2M Word RAM to the sub (DMNA), release it (SRES = 1, SBRQ = 0) */
     for (i = 0; i < 8U; ++i)
       if (wr(x, 0xA12010U + 2U * i, 2U, 0U) != 0) return 1;
-    if (wr(x, 0xA1200EU, 1U, 0U) != 0 || wr(x, 0xA12003U, 1U, 0x02U) != 0) return 1;
+    if (wr(x, 0xA1200EU, 1U, 0x80U) != 0 || wr(x, 0xA12003U, 1U, 0x02U) != 0) return 1; /* main's flag byte reads $80 from the SP's init on, as observed (ADR 0370 section 7) */
+    /* the write protection of the originals: the sub's vectors, the firmware's marker block and everything below $5400 (ADR 0370 section 7). Main's window writes, which placed the page, are not covered
+     * by it; nothing the sub firmware writes lies below $5E80 */
+    if (wr(x, 0xA12002U, 1U, SCD_NATIVE_PRG_WRITE_PROTECT) != 0) return 1;
     n->main_phase = SCD_NMB_RESULT; /* before the release: the sub epoch check may stop the machine inside this write */
     if (wr(x, 0xA12001U, 1U, 0x01U) != 0) return 1;
     return done(x);
@@ -482,7 +485,8 @@ enum {
   LIB_VBLANK_HANDLER = 0x290, LIB_DMA_FILL = 0x2C0, LIB_GFX_DECOMP = 0x2EC, LIB_GFX_DECOMP_RAM = 0x2F0, LIB_LOAD_FONT = 0x324, LIB_LOAD_FONT_DEFAULTS = 0x328,
   LIB_INPUT_REPEAT = 0x32C, LIB_MAP_DECOMP = 0x330, LIB_COMM_SYNC = 0x344, LIB_COMM_WAIT_BIT6 = 0x34C, LIB_DMA_COPY = 0x374, LIB_PAL_FADEOUT = 0x388, LIB_PAL_FADEIN = 0x38C,
   LIB_PROCESS_ENTITIES = 0x2F4, LIB_DISP_SPROBJ = 0x300, LIB_SET_COMCMD0 = 0x350, LIB_SET_COMCMD4 = 0x354, LIB_SET_COMCMD6 = 0x358, LIB_SET_COMCMD2 = 0x35C,
-  LIB_LOAD_MAP_PARTIAL = 0x370, LIB_SET_FADEIN_PAL = 0x390, LIB_DMA_QUEUE = 0x394, LIB_TO_BCD_BYTE = 0x37C, LIB_TO_BCD = 0x380, LIB_BLANK_DISPLAY = 0x384
+  LIB_LOAD_MAP_PARTIAL = 0x370, LIB_SET_FADEIN_PAL = 0x390, LIB_DMA_QUEUE = 0x394, LIB_TO_BCD_BYTE = 0x37C, LIB_TO_BCD = 0x380, LIB_BLANK_DISPLAY = 0x384,
+  LIB_ADD_TIME_VALUES = 0x39C
 };
 
 #define LIB_VDP_DATA 0xC00000U
@@ -718,6 +722,8 @@ static int lib_prng(ScdNativeCtx *x, uint32_t *next) {
 
 /* Two digits as the original's division makes them: tens above 15 lose their high bits. */
 static uint32_t lib_bcd(uint32_t v) { return (((v / 10U) << 4) & 0xF0U) | (v % 10U); }
+static int lib_bcd_word(uint32_t v) { return (v & 0xFU) < 10U && (v & 0xF0U) < 0xA0U && (v & 0xF00U) < 0xA00U && (v & 0xF000U) < 0xA000U; }
+static uint32_t lib_from_bcd(uint32_t v) { return ((v >> 4) & 0xFU) * 10U + (v & 0xFU); }
 
 /* `count` (1-16) bits at bit position `at` of the stream that starts at `base`, first bit highest. */
 static int lib_bits(ScdNativeCtx *x, uint32_t base, uint32_t at, uint32_t count, uint32_t *value) {
@@ -1087,6 +1093,22 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0) return -1;
     return LIB_FINISHED;
   case LIB_SET_VBLANK: return wr(x, LIB_MLEVEL6_TARGET, 4U, c->a[1]) != 0 ? -1 : LIB_FINISHED;
+  case LIB_ADD_TIME_VALUES: { /* as observed on the originals (ADR 0370 section 7): minutes:seconds in two BCD bytes; the word at (A1) takes the word below A2 and the X flag, A2 moves down; X and C say
+                              * that the minutes ran over */
+    uint32_t seconds, minutes, over;
+    if (rd(x, (c->a[2] - 2U) & UINT32_C(0x00FFFFFF), 2U, &v) != 0 || rd(x, c->a[1] & UINT32_C(0x00FFFFFF), 2U, &w) != 0) return -1;
+    if (!lib_bcd_word(v) || !lib_bcd_word(w)) return lib_invalid(x, entry, (v << 16) | w);
+    seconds = lib_from_bcd(v & 0xFFU) + lib_from_bcd(w & 0xFFU) + ((c->sr >> 4) & 1U);
+    if (seconds >= 160U) return lib_invalid(x, entry, (v << 16) | w); /* two operands that are no time: the original's decimal adjust goes wrong there, and that is not imitated */
+    over = seconds >= 60U ? 1U : 0U;
+    if (over != 0U) seconds -= 60U;
+    minutes = lib_from_bcd(v >> 8) + lib_from_bcd(w >> 8) + over;
+    over = minutes >= 100U ? 1U : 0U;
+    if (wr(x, c->a[1] & UINT32_C(0x00FFFFFF), 2U, (lib_bcd(minutes % 100U) << 8) | lib_bcd(seconds % 100U)) != 0) return -1;
+    c->a[2] -= 2U;
+    c->sr = (uint16_t)((c->sr & ~0x11U) | (over != 0U ? 0x11U : 0U));
+    return LIB_FINISHED;
+  }
   case LIB_TO_BCD_BYTE: /* D1.b -> two digits in the low word, the tens once more in the high word */
     v = c->d[1] & 0xFFU;
     c->d[1] = ((v / 10U) << 16) | lib_bcd(v);
@@ -3086,8 +3108,8 @@ static int scd_native_buram_step(ScdNativeCtx *x) {
 
 static int scd_native_sub_fail_boot(ScdNativeCtx *x, uint32_t result) { return fault(x, SCD_NATIVE_FAULT_BOOT, 0U, 0U, result); }
 
-/* The sub reset by main after the boot, its program still at $6000: the jump table's slots and the status area are the firmware's again, interrupts and the decoder are off, and the kernel installs
- * the program's usercalls and calls its initialization once more. A program whose header no longer names a jump table inside it cannot be started: the typed boot fault. */
+/* The sub reset by main after the boot, its program still at $6000: the jump table's slots and the status area are the firmware's again, interrupts and the decoder are off, the status words and the
+ * sub's flag byte are zero and Word RAM is 2M and main's (as the originals leave them, ADR 0370 section 7), and the kernel installs the program's usercalls and calls its initialization once more. A program whose header no longer names a jump table inside it cannot be started: the typed boot fault. */
 static int scd_native_sub_restart(ScdNativeCtx *x) {
   ScdNativeFirmware *n = &x->m->native;
   ScdCpu *c = scd_nc(x);
@@ -3096,6 +3118,9 @@ static int scd_native_sub_restart(ScdNativeCtx *x) {
   c->sr = UINT16_C(0x2700);
   c->a[7] = SCD_NATIVE_SUB_STACK_TOP;
   if (wr(x, SCD_NATIVE_GA_IMASK, 1U, 0U) != 0 || cdc_write(x, SCD_NCDC_IFCTRL, 0U) != 0 || cdc_write(x, SCD_NCDC_CTRL0, 0U) != 0) return 1;
+  for (i = 0U; i < 16U; i += 2U)
+    if (wr(x, 0xFF8020U + i, 2U, 0U) != 0) return 1;
+  if (wr(x, 0xFF800FU, 1U, 0U) != 0 || wr(x, 0xFF8003U, 1U, 0x01U) != 0) return 1;
   scd_native_sub_page(page);
   for (i = SCD_NATIVE_SUB_CDSTAT; i < SCD_NATIVE_SUB_PAGE_BYTES; i += 2U)
     if (wr(x, i, 2U, ((uint32_t)page[i] << 8) | page[i + 1U]) != 0) return 1;
@@ -3186,6 +3211,7 @@ static int scd_native_sub_reset(ScdNativeCtx *x) {
   case SCD_NSB_BANK: /* main has filled its bank: the communication words are clear again */
     if (rd(x, 0xFF8010U, 2U, &v) != 0) return 1;
     if (v != 0U) return wait(x);
+    if (wr(x, 0xFF800FU, 1U, x->m->native_profile->sub_flag_at_start) != 0) return 1;
     n->sub_phase = SCD_NSB_INSTALL;
     return done(x);
   case SCD_NSB_INSTALL: /* the SP's usercalls, then _USERCALL0 (user init) before level-2 processing is enabled */
