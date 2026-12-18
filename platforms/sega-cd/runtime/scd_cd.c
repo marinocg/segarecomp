@@ -475,7 +475,8 @@ static uint32_t scd_track_end(const ScdMachine *m, uint32_t index) {
 }
 
 int scd_cdd_active(const ScdMachine *m) {
-  return (m->ga.cdd_ctrl_lo & 0x04U) || m->cdd.pending || m->cdd.latency > 0U || m->cdd.status == SCD_CDD_PLAY ||
+  return (m->ga.cdd_ctrl_lo & 0x04U) || m->cdd.pending || m->cdd.latency > 0U || m->cdd.status == SCD_CDD_PLAY || m->cdd.status == SCD_CDD_SCAN || m->cdd.status == SCD_CDD_SCAN_BACK ||
+         (m->cdd.status == SCD_CDD_OPEN && m->cdd.tray_close_at != 0U) ||
          (m->cdc.ctrl0 & SCD_CTRL0_DECEN);
 }
 
@@ -582,6 +583,64 @@ static uint8_t scd_cdd_track_flags(const ScdMachine *m) {
   return (m->cdd.index < m->disc->track_count && m->disc->tracks[m->cdd.index].type != 2U) ? 0x04U : 0x00U;
 }
 
+/* ADR 0368: the tray opens (nothing is read any more, the position is lost) or closes (the same disc is found again). */
+static void scd_cdd_tray(ScdMachine *m, int open) {
+  scd_cdda_interrupt(m);
+  m->ga.cdd_ctrl_hi = 0x01U;
+  m->cdd.status = open ? SCD_CDD_OPEN : SCD_CDD_TOC_STATUS;
+  m->cdd.pending = 0U;
+  m->cdd.latency = 0U;
+  m->cdd.index = 0U;
+  m->cdd.lba = 0;
+  memset(m->cdd.rx, 0, sizeof m->cdd.rx);
+  m->cdd.rx[0] = open ? SCD_CDD_OPEN : SCD_CDD_STOPPED;
+  m->cdd.rx[1] = 0x0FU;
+  m->cdd.rx[9] = (uint8_t)(~((uint32_t)m->cdd.rx[0] + 0x0FU) & 0x0FU);
+  scd_log(m, 0xA5U, (uint32_t)open, 0U);
+}
+
+/* ADR 0368: one tick of a scan. The head jumps SCD_CDD_SCAN_SECTORS on or back; it enters the next track at its start and the one before at its end, stops at the start of the disc and
+ * ends past its last track. The sector it lands on is heard (an audio track) and its subcode is read, like a played one. */
+static int scd_cdd_scan_tick(ScdMachine *m) {
+  const int back = m->cdd.status == SCD_CDD_SCAN_BACK;
+  const ScdDisc *d = m->disc;
+  uint32_t index = m->cdd.index;
+  int32_t lba = m->cdd.lba + (back ? -SCD_CDD_SCAN_SECTORS : SCD_CDD_SCAN_SECTORS);
+  if (index >= d->track_count) { /* already past the end: only backwards leads anywhere */
+    if (!back) lba = m->cdd.lba;
+    else index = d->track_count - 1U;
+  }
+  if (index < d->track_count && lba >= (int32_t)scd_track_end(m, index)) {
+    index += 1U;
+    if (index < d->track_count) lba = (int32_t)d->tracks[index].first_lba;
+  } else if (index < d->track_count && lba < (int32_t)d->tracks[index].first_lba) {
+    if (index > 0U) {
+      index -= 1U;
+      lba = (int32_t)scd_track_end(m, index) - 1;
+    } else {
+      lba = 0;
+    }
+  }
+  m->cdd.index = index;
+  if (index >= d->track_count) {
+    scd_cdda_silent_tick(m);
+    m->cdd.lba = (int32_t)scd_track_end(m, d->track_count - 1U);
+    m->cdd.status = SCD_CDD_END;
+    m->ga.cdd_ctrl_hi = 0x01U;
+    return 0;
+  }
+  m->cdd.lba = lba;
+  scd_log(m, 0xA6U, (uint32_t)lba, index);
+  scd_subcode_sector(m, lba, index);
+  if (d->tracks[index].type != 2U) {
+    m->ga.cdd_ctrl_hi = 0x01U;
+    scd_cdda_silent_tick(m);
+    return 0;
+  }
+  m->ga.cdd_ctrl_hi = 0x00U;
+  return m->cdda.enabled ? scd_cdda_play(m, lba, index) : 0;
+}
+
 /* The word write to $FF804A (GPGX cdd_process): TX8/TX9 are cleared first - the command checksum is never inspected. */
 static int scd_cdd_command(ScdMachine *m, uint32_t pc) {
   const uint32_t command = m->cdd.tx[0] & 0x0FU;
@@ -590,11 +649,18 @@ static int scd_cdd_command(ScdMachine *m, uint32_t pc) {
   scd_log(m, 0xA0U, command, (uint32_t)m->cdd.lba);
   m->cdda.commands[command] += 1U; /* SEG-104: plain counters (not part of the device log) */
   if (command == 0x1U || command == 0x3U || command == 0x4U || command == 0x6U || command == 0xAU) scd_cdda_interrupt(m); /* the drive stops reporting audio at once */
+  if (m->cdd.status == SCD_CDD_OPEN && command != 0xCU) { /* an open drive answers every command but "close" with its status */
+    memset(m->cdd.rx, 0, sizeof m->cdd.rx);
+    m->cdd.rx[0] = SCD_CDD_OPEN;
+    m->cdd.rx[1] = 0x0FU;
+    scd_cdd_checksum(m);
+    return 0;
+  }
   switch (command) {
   case 0x0: /* drive status */
     if (m->cdd.latency <= 3U) {
-      m->cdd.rx[0] = m->cdd.status;
-      if (m->cdd.status == SCD_CDD_STOPPED || m->cdd.status > SCD_CDD_PAUSE) break;
+      m->cdd.rx[0] = m->cdd.status & 0x0FU;
+      if (m->cdd.status == SCD_CDD_STOPPED || (m->cdd.status & 0x0FU) > SCD_CDD_PAUSE) break;
       if (m->cdd.rx[1] == 0x0FU || m->cdd.rx[1] == 0x00U) { /* absolute time (RS1 = $F: seeking has ended) */
         m->cdd.rx[1] = 0x00U;
         if (scd_cdd_put_time(m, (uint32_t)(m->cdd.lba + 150))) return scd_fail(m, SCD_SUB, SCD_STOP_CDD_COMMAND_UNSUPPORTED, pc, 0x100U);
@@ -632,7 +698,7 @@ static int scd_cdd_command(ScdMachine *m, uint32_t pc) {
     const uint32_t request = m->cdd.tx[3];
     const uint32_t count = m->disc->track_count;
     if (request > 6U) return 0; /* an invalid request code: nothing is updated and no checksum is computed */
-    m->cdd.rx[0] = m->cdd.status;
+    m->cdd.rx[0] = m->cdd.status & 0x0FU;
     m->cdd.rx[1] = (uint8_t)request;
     switch (request) {
     case 0x0: /* current absolute time */
@@ -706,10 +772,20 @@ static int scd_cdd_command(ScdMachine *m, uint32_t pc) {
   case 0xB:
   case 0xE:
   case 0xF: /* commands the drive does not know: only RS0 is refreshed */
-    m->cdd.rx[0] = m->cdd.status;
+    m->cdd.rx[0] = m->cdd.status & 0x0FU;
     break;
-  default: /* scan and tray: real commands this profile does not model */
-    return scd_fail(m, SCD_SUB, SCD_STOP_CDD_COMMAND_UNSUPPORTED, pc, command);
+  case 0x8: /* forward scan / */
+  case 0x9: /* backward scan (ADR 0368): RS1-RS8 unchanged */
+    m->cdd.status = command == 0x8U ? SCD_CDD_SCAN : SCD_CDD_SCAN_BACK;
+    m->cdd.rx[0] = SCD_CDD_SCAN;
+    break;
+  case 0xC: /* close the tray: the drive answers "stopped" once, then it has a disc again */
+    scd_cdd_tray(m, 0);
+    return 0;
+  case 0xD: /* open the tray */
+    scd_cdd_tray(m, 1);
+    return 0;
+  default: break; /* not reachable: the command is four bits */
   }
   scd_cdd_checksum(m);
   return 0;
@@ -746,6 +822,10 @@ int scd_cdd_register_access(ScdMachine *m, uint32_t offset, uint32_t width, int 
 /* One 75 Hz tick (GPGX cdd_update, then the HOCK interrupt request). Returns 1 on a stop. */
 static int scd_cdd_tick(ScdMachine *m) {
   static const uint8_t no_header[4] = {0U, 0U, 0U, 0U};
+  if (m->cdd.status == SCD_CDD_OPEN && m->cdd.tray_close_at != 0U && m->now >= m->cdd.tray_close_at) { /* the user closes the tray */
+    m->cdd.tray_close_at = 0U;
+    scd_cdd_tray(m, 0);
+  }
   if (m->cdd.latency > 0U) {
     scd_cdda_silent_tick(m);
     m->cdd.latency -= 1U;
@@ -758,6 +838,7 @@ static int scd_cdd_tick(ScdMachine *m) {
     }
     if (m->disc->tracks[m->cdd.index].type == 2U && m->bios == NULL) /* synthetic profile: data only (SEG-062, unchanged) */
       return scd_fail(m, SCD_SUB, SCD_STOP_CD_READ_AUDIO_TRACK, 0U, (uint32_t)m->cdd.lba);
+    scd_subcode_sector(m, m->cdd.lba, m->cdd.index);
     if (m->disc->tracks[m->cdd.index].type == 2U) {
       /* SEG-065-T002 (ADR 0147, BIOS-image profile): CD-DA play as the drive state the processors observe (GPGX cdd_update, audio track): from the
        * track's start the drive reports "audio playing" (CDD control high byte $00), the decoder runs without a sector (audio is no
@@ -796,6 +877,8 @@ static int scd_cdd_tick(ScdMachine *m) {
       m->cdd.index += 1U; /* on into the next track */
       m->ga.cdd_ctrl_hi = 0x01U;
     }
+  } else if (m->cdd.status == SCD_CDD_SCAN || m->cdd.status == SCD_CDD_SCAN_BACK) {
+    if (scd_cdc_decode(m, no_header) != 0 || scd_cdd_scan_tick(m) != 0) return 1;
   } else {
     scd_cdda_silent_tick(m); /* paused, seeking, stopped or past the end: no audio */
     if (scd_cdc_decode(m, no_header) != 0) return 1; /* the decoder keeps running while the disc is not read */

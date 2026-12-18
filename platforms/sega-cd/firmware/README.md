@@ -12,16 +12,17 @@ FDRSET, CDCSTART/CDCSTOP/CDCSTAT/CDCREAD/CDCTRN/CDCACK, LEDSET, CDCSETMODE) serv
 selectors MSCPLAY, MSCPLAY1, MSCPLAYR, MSCPLAYT, MSCSEEK, MSCSEEK1, MSCSEEKT, MSCPAUSEON/OFF and the fader ramp FDRCHG play a disc's audio tracks
 through the same drive process (ADR 0366 section 2.9). `_BURAM` (BRMINIT, BRMSTAT, BRMSERCH, BRMREAD, BRMWRITE, BRMDEL, BRMFORMAT, BRMDIR,
 BRMVERIFY) works over the public backup RAM on-media format (`platforms/sega-cd/runtime/scd_native_bram.c`; the internal 8 KiB medium is the
-`--backup-ram` machine input; ADR 0366 section 2.10). 39 entries of the main boot-ROM library at `$280` work (ADR 0366
-section 2.11). Scan (MSCSCANFF/FR/OFF), subcode, CDBOOT and the remaining library entries (decompressors, fonts, fades, sprite objects) are not
-implemented yet: a call is the typed stop `firmware_fault` (class 1 documented-unimplemented, class 2 unknown selector, class 3 invalid request).
+`--backup-ram` machine input; ADR 0366 section 2.10). Scan, stand-by, tray, TOC write, P/Q subcode, `_CDBOOT` 0-5,
+the return to the firmware and a reset of the sub alone are ADR 0368. 41 entries of the main boot-ROM library at `$280` work (ADR 0366 section 2.11). The undocumented selectors and the
+remaining library entries (decompressors, fonts, fades, sprite objects) are not implemented: a call is the typed stop `firmware_fault` (class 1
+documented-unimplemented, class 2 unknown selector, class 3 invalid request).
 
 - `abi/inventory.json`: the firmware ABI inventory (entry points, jump-table slots, selectors of `_CDBIOS`, `_CDBOOT`, `_BURAM`, work areas, boot
   header, backup RAM format), each item with its public sources and its documentation / implementation / validation status.
 - `tools/sega_cd_firmware_report.py check|report`: validates the inventory and produces the capability report (JSON or Markdown). It refuses to count
   a service as implemented without a test, or as validated without evidence.
 - `tools/sega_cd_native_firmware_fixture.py` (with `tools/sega_cd_native_mainlib_fixture.py`) and the tests `sega_cd_native_firmware_test`,
-  `_cdbios_`, `_cdda_`, `_bram_`, `_mainlib_`, `_file_first_` and `_snapshot_test`: project-authored synthetic discs and the
+  `_cdbios_`, `_services_`, `_cdda_`, `_bram_`, `_mainlib_`, `_file_first_` and `_snapshot_test`: project-authored synthetic discs and the
   behavioural tests.
 
 A native build compiles the disc's files before the first run (file-first, ADR 0367), so a title usually needs one to three build rounds. Use

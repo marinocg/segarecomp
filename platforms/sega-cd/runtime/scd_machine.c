@@ -601,7 +601,7 @@ static int scd_sub_accept_interrupt(ScdMachine *m) {
   segarecomp_m68k_interrupt_sample(&c->irq, scd_sub_request_level(m));
   level = segarecomp_m68k_interrupt_recognized_level(&c->irq, c->sr);
   if (level == 0U) return 0;
-  if (level == 6U || level == 7U) {
+  if (level == 7U) {
     scd_fail(m, SCD_SUB, SCD_STOP_INTERRUPT_SOURCE_UNSUPPORTED, c->pc, level);
     return -1;
   }

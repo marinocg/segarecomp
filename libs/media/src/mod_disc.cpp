@@ -223,7 +223,7 @@ std::vector<Metadata> disc_metadata(const DiscImage &disc) {
   const DiscTrack &t = disc.tracks().front();
   const auto read = iso9660_track_reader(disc, 0);
   std::array<std::uint8_t, kIso9660BlockBytes> block{};
-  if (read(0, block) && std::equal(block.begin(), block.begin() + 14, "SEGADISCSYSTEM")) {
+  if (read(0, block) && (std::equal(block.begin(), block.begin() + 14, "SEGADISCSYSTEM") || std::equal(block.begin(), block.begin() + 12, "SEGABOOTDISC"))) {
     out.push_back({0x00, 0x10, "the disc system identifier"});
     out.push_back({0x30, 0x50, "the IP/SP boot descriptors"});
   }

@@ -906,7 +906,7 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         code.jsr(F.absl(BURAM))
     if case == "cdda_selector":
         wait_idle(code, "toc0")
-        call(code, 0x0005)                                        # MSCSCANFF (documented, CD-DA scan: not implemented)
+        call(code, 0x001E)                                        # TESTENTRY (named in the sources, no contract: not implemented)
     if case in ("cdda_bad_track", "cdda_bad_time", "cdda_data_time"):
         wait_idle(code, "toc0")
         if case == "cdda_bad_track":
@@ -1034,7 +1034,7 @@ def build(case, out, variant="cooked"):
     if case == "bad_request":
         expect["fault"] = {"cpu": "sub", "class": 3, "entry": CDBIOS, "selector": 0x0020, "detail": 0}
     if case == "cdda_selector":
-        expect["fault"] = {"cpu": "sub", "class": 1, "entry": CDBIOS, "selector": 0x0005, "detail": 0}
+        expect["fault"] = {"cpu": "sub", "class": 1, "entry": CDBIOS, "selector": 0x001E, "detail": 0}
     cdda_faults = {"cdda_bad_track": (0x0011, 4), "cdda_bad_time": (0x0014, 0x00100000), "cdda_data_time": (0x0014, bcd_time(10)), "cdda_once": (0x0015, 1), "cdda_repeat": (0x0012, 1),
                    "cdda_seek_fader": (0x0086, 0x01000000)}   # the three sequences end with one invalid request each, after their results
     if case in cdda_faults:

@@ -3,7 +3,7 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.7.0",
+  "implementation_version": "0.8.0",
   "abi_version": 1,
   "state": "partial"
  },
@@ -286,7 +286,7 @@
    "address": "0x005F1C",
    "kind": "jump_table_slot",
    "description": "CD-Boot entry; function code in D0.W (CBT*).",
-   "notes": "",
+   "notes": "Native firmware (ADR 0368): selectors 0-5.",
    "sources": [
     "cdbios_inc",
     "megadev_sub_cdboot",
@@ -297,11 +297,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case cdboot tray (tests/sega_cd_native_services_test.py)"
+    }
+   ],
    "calling": "JSR",
    "selector_register": "D0.W"
   },
@@ -869,7 +876,7 @@
    "address": "0x005F94",
    "kind": "vector_slot",
    "description": "Interrupt level 6 jump slot: subcode buffer - SYSTEM EXCLUSIVE.",
-   "notes": "Manual 5-4: _level2/_level4/_level5/_level6 must not be changed by applications.",
+   "notes": "Manual 5-4: _level2/_level4/_level5/_level6 must not be changed by applications. Native firmware (ADR 0368): the subcode process.",
    "sources": [
     "cdbios_inc",
     "megadev_sub_memmap",
@@ -880,11 +887,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case subcode (tests/sega_cd_native_services_test.py)"
+    }
+   ],
    "calling": "exception"
   },
   {
@@ -1303,7 +1317,7 @@
    "address": "0xFFFD00",
    "kind": "vector_slot",
    "description": "reset jump jump slot.",
-   "notes": "6-byte entry: JMP abs.l opcode at label, target long at label+2 (TB: 'jump address = label value plus 2; label value must not be rewritten').",
+   "notes": "6-byte entry: JMP abs.l opcode at label, target long at label+2 (TB: 'jump address = label value plus 2; label value must not be rewritten'). Native firmware (ADR 0368): the default target restarts the firmware and boots the disc again.",
    "sources": [
     "tech_bulletins",
     "mmd_maincpu",
@@ -1314,11 +1328,18 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case restart (tests/sega_cd_native_services_test.py)"
+    }
+   ],
    "calling": "exception"
   },
   {
@@ -2124,7 +2145,7 @@
    "address": "0x000280",
    "kind": "rom_routine",
    "description": "BIOS_ENTRY",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0368): restarts and boots the disc in the drive; the firmware has no control panel to return to.",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2134,11 +2155,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case restart (tests/sega_cd_native_services_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -2148,7 +2176,7 @@
    "address": "0x000284",
    "kind": "rom_routine",
    "description": "BIOS_RESET",
-   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved).",
+   "notes": "Entry spacing 4 bytes (Mode 2 address; Mode 1 = +$400000). Main boot-ROM library is undocumented by Sega in English; TB confirms boot-ROM subroutines may be used (MAINENT.I/ROM_UTIL.DOC, unavailable). Calls in $350-$35C may correspond to megadev doc's SET_COMCMDx_CACHE/SET_IFL2 (mapping unresolved). Native firmware (ADR 0368): restarts and boots the disc in the drive; the firmware has no control panel to return to.",
    "sources": [
     "megadev_main_bios",
     "megadev_main_bios_doc"
@@ -2158,11 +2186,18 @@
    ],
    "status": {
     "documentation": "single_source",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case restart (tests/sega_cd_native_services_test.py)"
+    }
+   ],
    "calling": "JSR"
   },
   {
@@ -4370,12 +4405,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware: not implemented (class 1): the drive model has no scan command (ADR 0366 section 2.9)."
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case scan (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): the drive's forward scan, 30 sectors per drive tick (the reference emulator's speed; the original's is not documented); the sectors passed are heard."
   },
   {
    "id": "sel.cdbios_0x0006",
@@ -4401,12 +4443,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware: not implemented (class 1): the drive model has no scan command (ADR 0366 section 2.9)."
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case scan (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): the drive's backward scan, as MSCSCANFF."
   },
   {
    "id": "sel.cdbios_0x0007",
@@ -4432,12 +4481,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
-   "notes": "Native firmware: not implemented (class 1): the drive model has no scan command (ADR 0366 section 2.9)."
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case scan (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): plays on, or pauses when the scan began in a pause."
   },
   {
    "id": "sel.cdbios_0x0008",
@@ -4539,11 +4595,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case tray (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): the drive's open command; the disc's TOC, music position and read are forgotten."
   },
   {
    "id": "sel.cdbios_0x0010",
@@ -5169,11 +5233,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case tocwrite (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): the end mark is the first entry that is no track (its value is not documented); tracks must lie on the disc, ascend and leave no gap, else class 3 and nothing is written."
   },
   {
    "id": "sel.cdbios_0x0083",
@@ -5237,11 +5309,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case standby (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): after the delay a music pause stops the drive; MSCPAUSEOFF seeks the position and plays. No delay is set until the first call (the original's default is not documented)."
   },
   {
    "id": "sel.cdbios_0x0085",
@@ -5600,11 +5680,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case subcode (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): clears the queue and stops; the scratch RAM is not needed and not touched."
   },
   {
    "id": "sel.cdbios_0x008f",
@@ -5630,11 +5718,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case subcode (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): modes 0-3; R-W codes are never present (see SCDREAD)."
   },
   {
    "id": "sel.cdbios_0x0090",
@@ -5660,11 +5756,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case subcode (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368)."
   },
   {
    "id": "sel.cdbios_0x0091",
@@ -5690,11 +5794,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case subcode (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): byte order as the manual lists the fields; scdflag = running, errqcodebufful = codes lost; the others stay 0."
   },
   {
    "id": "sel.cdbios_0x0092",
@@ -5720,11 +5832,13 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
+    "implementation": "unsupported",
     "validation": "not_validated"
    },
    "tests": [],
-   "evidence": []
+   "evidence": [],
+   "reason": "No disc image format the product reads carries R-W subcode. The native firmware answers carry set (no pack), which is true of every such disc; R-W decoding is not implemented.",
+   "notes": "Native firmware (ADR 0368): always carry set."
   },
   {
    "id": "sel.cdbios_0x0093",
@@ -5750,11 +5864,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case subcode (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368): a queue of 8 codes."
   },
   {
    "id": "sel.cdbios_0x0094",
@@ -5780,11 +5902,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case subcode (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368)."
   },
   {
    "id": "sel.cdbios_0x0095",
@@ -5943,11 +6073,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case cdboot cdboot_boot (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368)."
   },
   {
    "id": "sel.cdboot_0x0001",
@@ -5973,11 +6111,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case cdboot cdboot_boot (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368)."
   },
   {
    "id": "sel.cdboot_0x0002",
@@ -6003,11 +6149,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case tray (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368)."
   },
   {
    "id": "sel.cdboot_0x0003",
@@ -6033,11 +6187,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case tray (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368)."
   },
   {
    "id": "sel.cdboot_0x0004",
@@ -6063,11 +6225,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case cdboot cdboot_boot (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368)."
   },
   {
    "id": "sel.cdboot_0x0005",
@@ -6093,11 +6263,19 @@
    ],
    "status": {
     "documentation": "agreed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": []
+   "tests": [
+    "sega_cd_native_services_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_native_services_fixture.py case cdboot cdboot_boot (tests/sega_cd_native_services_test.py)"
+    }
+   ],
+   "notes": "Native firmware (ADR 0368). The disc types are mapped from the block's identifier: SEGADISCSYSTEM 4, SEGADATADISC 5, SEGABOOTDISC 6, SEGADISC 7 (types 5, 7, 1-3 have no bootable fixture: not tested)."
   },
   {
    "id": "sel.cdboot_0x0006",
@@ -8327,10 +8505,11 @@
   {
    "id": "cdbtocwrite-terminator",
    "question": "The terminator value of CDBTOCWRITE's table (ENDOFTOCTBL).",
-   "status": "open",
+   "status": "choice",
    "affects": [
     "sel.cdbios_0x0082"
-   ]
+   ],
+   "choice": "The table ends at the first entry that names no track; any plausible end mark (0, -1) is one."
   },
   {
    "id": "brm-display-string",
@@ -8469,10 +8648,64 @@
     "sel.buram_0x0004",
     "sel.buram_0x0005"
    ]
+  },
+  {
+   "id": "scan-speed",
+   "question": "How far MSCSCANFF / MSCSCANFR move per second and what is heard.",
+   "status": "choice",
+   "choice": "30 sectors per 75 Hz drive tick, each landed sector heard (the reference emulator's speed).",
+   "affects": [
+    "sel.cdbios_0x0005",
+    "sel.cdbios_0x0006"
+   ]
+  },
+  {
+   "id": "standby-default",
+   "question": "The stand-by delay before any CDBPAUSE call.",
+   "status": "choice",
+   "choice": "None: a pause lasts until it is ended.",
+   "affects": [
+    "sel.cdbios_0x0084"
+   ]
+  },
+  {
+   "id": "scdstat-layout",
+   "question": "The byte positions of SCDSTAT's eight fields.",
+   "status": "choice",
+   "choice": "The manual's listing order, high byte first.",
+   "affects": [
+    "sel.cdbios_0x0091"
+   ]
+  },
+  {
+   "id": "cbt-disc-types",
+   "question": "Which identifiers CBTCHKSTAT's types 4-7 stand for.",
+   "status": "choice",
+   "choice": "4 SEGADISCSYSTEM, 5 SEGADATADISC, 6 SEGABOOTDISC, 7 SEGADISC, by the type names.",
+   "affects": [
+    "sel.cdboot_0x0005"
+   ]
+  },
+  {
+   "id": "sub-reset-kernel",
+   "question": "What the original sub firmware does when main resets the sub after the boot.",
+   "status": "choice",
+   "choice": "The kernel starts again with the program still in PRG RAM: jump table and interrupts as after the boot, user initialization called again."
+  },
+  {
+   "id": "return-to-firmware",
+   "question": "What a program finds after it returns to the firmware.",
+   "status": "choice",
+   "choice": "The disc in the drive boots again from power-on state; the original shows its control panel.",
+   "affects": [
+    "main.reset",
+    "main.bios_entry",
+    "main.bios_reset"
+   ]
   }
  ],
  "blockers": [
-  "Not implemented (typed stops): _CDBOOT; the _CDBIOS scan, tray, standby, TOC-write, subcode and undocumented selectors; the main boot-ROM library's system entries, $290, decompressors, fonts, sprite objects, COMM exchange, DMA_FILL, DMA_COPY, DMA_QUEUE and fades; a warm reset and a second sub reset; the external backup RAM cartridge.",
+  "Not implemented (typed stops): the undocumented _CDBIOS, _CDBOOT and _BURAM selectors; the main boot-ROM library's $288, $28C and $290, decompressors, fonts, sprite objects, COMM exchange, DMA_FILL, DMA_COPY, DMA_QUEUE and fades; the external backup RAM cartridge. R-W subcode (SCDREAD) is unsupported: no readable disc image carries it.",
   "Profiles: only us-model1. Japan, Europe (with PAL timing) and Model 2 are SEG-154-T009.",
   "No service is reference-validated: the independent reference harness is SEG-154-T008."
  ]

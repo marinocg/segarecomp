@@ -186,6 +186,7 @@ def runtime_facts():
     selectors["_BURAM"] = set(range(1 + len([x for x in brm.split(",") if x.strip()])))
     named = {k: int(v, 16) for k, v in re.findall(r"(LIB_[A-Z0-9_]+) = 0x([0-9A-Fa-f]+)", src)}
     library = {named[n] for n in re.findall(r"case (LIB_[A-Z0-9_]+):", _function_body(src, "lib_work")) if n in named}
+    library |= {named[n] for n in re.findall(r"x->pc == (LIB_[A-Z0-9_]+)", src)}   # served outside lib_work
     library.add(int(re.search(r"#define SCD_NATIVE_MAIN_SEGA_LOGO 0x([0-9A-Fa-f]+)U", abi).group(1), 16))
     profiles = {i: s == "true" for i, s in re.findall(r'\{"([a-z0-9-]+)", FirmwareRegion::\w+, "\w+", "\w+", (true|false)\}', PROFILE_SOURCE.read_text(encoding="utf-8"))}
     return {"version": ".".join(str(number(f"SCD_NATIVE_VERSION_{p}")) for p in ("MAJOR", "MINOR", "PATCH")), "abi": int(re.search(r"#define SCD_NATIVE_ABI_VERSION (\d+)U", abi).group(1)),
@@ -200,11 +201,12 @@ def validate_runtime(inv, facts):
     if fw.get("abi_version") != facts["abi"] or inv.get("abi_version") != facts["abi"]:
         errors.append(f"firmware: abi_version is not the runtime's {facts['abi']}")
     listed = {}
+    unsupported = {(s["entry"], int(s["selector"], 16)) for s in inv.get("selectors", []) if s["status"]["implementation"] == "unsupported"}   # answered, and said to be unsupported with its reason
     for s in inv.get("selectors", []):
         if s["status"]["implementation"] == "implemented":
             listed.setdefault(s["entry"], set()).add(int(s["selector"], 16))
     for entry, runtime in facts["selectors"].items():
-        for v in sorted(runtime - listed.get(entry, set())):
+        for v in sorted(v for v in runtime - listed.get(entry, set()) if (entry, v) not in unsupported):
             errors.append(f"{entry} {v:#06x}: the runtime dispatches it, the inventory does not say implemented")
         for v in sorted(listed.get(entry, set()) - runtime):
             errors.append(f"{entry} {v:#06x}: the inventory says implemented, the runtime does not dispatch it")

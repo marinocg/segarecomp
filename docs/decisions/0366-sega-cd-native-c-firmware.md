@@ -102,7 +102,7 @@ Every firmware service without an implementation is the existing `firmware_fault
 
 | class | meaning |
 | --- | --- |
-| 1 | documented but unimplemented (a `_CDBIOS`/`_CDBOOT`/`_BURAM` selector, a boot-ROM library entry, `_USERCALL3` absent, a warm reset) |
+| 1 | documented but unimplemented (a `_CDBIOS`/`_CDBOOT`/`_BURAM` selector, a boot-ROM library entry, `_USERCALL3` absent, `_USERCALL3` absent) |
 | 2 | unknown selector (not in the documented set) |
 | 3 | invalid request (a malformed or unsatisfiable call: queue overflow, DRVINIT/ROMREADN/ROMREADE/FDRSET out of range, CDCSETMODE Mode 2 / CD-DA, odd CDCTRN buffers, a CD-DA track or time outside the disc, an FDRCHG target/rate outside the documented values, a malformed library call: section 2.11) |
 | 4 | unexpected exception (detail = the stacked PC) |
@@ -192,9 +192,7 @@ its command / status registers, the audio output is the existing CD-DA path (ADR
 - **`_CDSTAT`** additionally reports the song number (BP3) under the last reported absolute time (from the TOC) and the flags (BP15) of that report;
   bios_status follows the drive status read live (playing `$01`, seeking `$08`, paused `$05`, scanning `$03`; the end of the disc and stop are `$00`).
   In a one-track mode the absolute time is refreshed every second drive tick.
-- **Not implemented (class 1)**: MSCSCANFF / MSCSCANFR / MSCSCANOFF (the drive model has no scan command: a scan would be an unsupported CDD
-  command stop), CDBPAUSE (no standby mode is modelled: a pause never becomes standby, so MSCPAUSEOFF never re-seeks), CDBTOCWRITE (its terminator
-  value is unresolved), DRVOPEN (no tray model).
+- Scan, stand-by, the tray, the TOC write and subcode are ADR 0368.
 
 ### 2.10 The backup RAM service `_BURAM` (slice 4)
 
@@ -294,7 +292,7 @@ the technical bulletins and the hardware manual; no BIOS image or disassembly is
 - **The frame protocol.** VBLANK_WAIT stores flags in `$FFFE26` and sleeps until a V-INT handler clears them. A program that installed no handler of its
   own would sleep forever, so the native default V-INT handler serves it: when the flags are not 0 it copies the sprite list (bit 0) and the palette
   (update flag), calls `_vint_ex`, reads the pads and clears the flags. With the flags 0 it touches neither the VDP nor the controller ports.
-- **Not implemented (class 1):** the system entries `$280`-`$28C` (BIOS user interface, resets), VBLANK_HANDLER `$290` (RTE or RTS return and register
+- **Not implemented (class 1):** the system initializations `$288` and `$28C`, VBLANK_HANDLER `$290` (RTE or RTS return and register
   rules unresolved), DMA_FILL, the decompressors, the sprite-object entries, the fonts (glyphs must be project-authored), INPUT_REPEAT_DELAY,
   COMM_SYNC and the COMM helpers, DMA_COPY, the palette fades, DMA_QUEUE, and the entries with no public description.
 

@@ -129,7 +129,7 @@ rules (G): a main write to a register without a main-writable function is **igno
 open bus; registers GPGX marks "!LDS and !UDS are ignored" (`$FF8002/3`, `$FF800E/F`, `$FF8030/1`, `$A1200E/F`) act on a
 byte write to either half; word-only sub registers (`$FF8008-$FF800D`) take a byte write as the byte duplicated into both
 halves; `$FF8068-$FF80FF` is plain storage. Registers of devices this profile does not model - the font registers
-(`$FF804C-$FF8057`) and the subcode buffer (`$FF8100-$FF81FF`) - are typed stops; the stopwatch (`$0C`), the graphics ASIC
+(`$FF804C-$FF8057`) are typed stops; the subcode buffer (`$FF8100-$FF81FF`, ADR 0368) is modelled; the stopwatch (`$0C`), the graphics ASIC
 (`$FF8058-$FF8066`), the CDC host-data port (`$08` words) and the PCM area are implemented by SEG-064-T004 (section 17), and the H-INT
 vector (`$A12006` word, which reads and writes the BIOS ROM) by the BIOS-image profile (section 16). Unmodelled shapes
 are typed stops
@@ -265,7 +265,7 @@ nothing to do (no `HOCK`, no command pending, no latency, not playing, `DECEN` c
 | command 2 (TOC; SEG-064-T004) | RS0 = drive status, RS1 = the request code TX3; RS2-RS7 the BCD digits of a time, RS8 a flag or number: 0 current absolute time (`LBA + 150`, RS8 = 4 on a data track), 1 track-relative time, 2 current track number (`$0A0A` past the last), 3 total length (end of the last track + 150), 4 first and last track (`$0001`, last), 5 start of track `TX4 * 10 + TX5` (+ 150; RS6 bit 3 on a data track; RS8 the low digit; the lead-out for last + 1, other numbers a typed stop `cdd_command_unsupported`), 6 error (none); an invalid request code changes nothing and computes no checksum | G (GPGX `cdd_process` case 2) |
 | command 4 (seek) | like play (RS0 = `SEEK`, RS1 = `$F`), but the pending status is `PAUSE`: the next tick moves to the target and the drive pauses | G (GPGX case 4) |
 | commands 6, 7, A (pause, resume, N-track jump) | `PAUSE` (6, A: no audio playing, `$36` high = 1) / `PLAY` (7) in RS0 and the status; RS1-RS8 unchanged; the checksum is recomputed | G (GPGX cases 6, 7, 0xA) |
-| other commands (scan, tray) | typed stop `cdd_command_unsupported` | C |
+| 8, 9 scan; `$C`, `$D` tray | ADR 0368: 30 sectors per tick on / back, status 3; open = status 5 until closed (`--tray-close <tick>`) | R (speed), C |
 | each tick while latency > 0 | latency - 1, the decoder runs on a header-0 block (section 7) | G |
 | each tick while playing | a block of a data track is decoded with header = BCD MSF of `LBA + 150` and mode 1; LBA + 1; crossing the end of a track moves to the next track; reaching an audio track is, in the synthetic profile, the typed stop `cd_read_audio_track`; in the BIOS-image profile (SEG-065-T002) an audio-track block is played as drive state: from the track start the CDD control high byte reads `$00` (audio playing), the decoder runs without a sector, LBA + 1 (since SEG-104 the sector is also produced as audio samples when a host enabled CD-DA output - section 22; the drive's own behaviour is unchanged); past the last track the status becomes `END` (`$0C`) | V1 + CDROM (GPGX `cdd_update`); synthetic audio stop C |
 | `HOCK` | after the drive's tick, level 4 becomes pending (taken with `IEN4`) | V1 |
@@ -323,7 +323,7 @@ not match at start-up.
 | 3 | timer | yes | V2 (rate), V1 (`+ 1`) |
 | 4 | CDD (`HOCK`) | yes | V1 |
 | 5 | CDC (`DTEI`/`DECI` /INT edge with `IEN5`, section 7) | yes | V1 / G |
-| 6 | subcode | never raised; a request is the typed stop `interrupt_source_unsupported` | C |
+| 6 | subcode | ADR 0368: once per sector under the head while IEN6 is set | R |
 
 All sub interrupts are autovectored (vector `24 + level`); the handler is the long at `PRG[$60 + 4 * level]` and must be
 a compiled entry of the sub's image set, otherwise the acceptance stops with `interrupt_handler_not_compiled`.
@@ -640,4 +640,5 @@ firmware; the game's code is recompiled as always. Nothing in sections 1-23 chan
 | firmware faults | stop `firmware_fault`; report `firmware.fault = {cpu, class, entry, selector, detail}`; classes 1 documented-unimplemented, 2 unknown selector, 3 invalid request, 4 unexpected exception (detail = stacked PC), 5 failed boot (detail `$8001` no disc, `$8002` read timeout of 600 drive ticks per block, `$8003` not bootable, `$8004` bad header, `$8005` bad SP) | C |
 | main boot-ROM library (ADR 0366 section 2.11) | `$280`-`$3A3`, 73 JSR entries, 39 native: register cache `$FFFDB4`, VDP clears / fills / maps / DMA, palette, sprite list, joypad and controller ID, H-INT / V-INT installation, VBLANK_WAIT, PRINT and 1bpp tiles, PRNG, BCD, COMM clear, IFL2. Bounded steps with a progress frame on the guest stack; only documented outputs change; malformed calls are class 3. The default V-INT handler serves the frame flags `$FFFE26` (sprite and palette copies, joypad, clear) only when they are not 0 | C (counts, the PRNG and disputed items are firmware choices) |
 | snapshots (ADR 0366 section 2.12) | section 20 (`NATIVE`, flag `$0040`): the firmware's private state, schema word first, staged and judged by phase, selector and across its parts before commit; bound to the firmware identity in place of the BIOS digest | C |
-| not yet | the `_CDBIOS` scan (MSCSCANFF/FR/OFF: no drive scan command), CDBPAUSE (no standby), CDBTOCWRITE, DRVOPEN and subcode selectors, every `_CDBOOT` selector (class 1, or 2 when undocumented); the other boot-ROM library entries (class 1; the startup presentation `$364` is a native empty presentation that returns); regions other than US Model 1 | - |
+| drive, subcode, `_CDBOOT`, restarts (ADR 0368) | MSCSCANFF/FR/OFF, CDBPAUSE, DRVOPEN, CDBTOCWRITE, SCD* (P and Q from the disc layout; no R-W), `_CDBOOT` 0-5; `_reset`, `$280`, `$284` boot the disc again from power-on state; a sub reset after the boot starts the kernel again | C |
+| not yet | the undocumented selectors (class 1 or 2); the remaining boot-ROM library entries (class 1; the startup presentation `$364` is a native empty presentation that returns); the external backup RAM cartridge; regions other than US Model 1 | - |

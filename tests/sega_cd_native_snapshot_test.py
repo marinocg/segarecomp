@@ -20,12 +20,13 @@ import sega_cd_snapshot_test as S  # noqa: E402  (same arguments)
 from sega_cd_native_common import BramModel, backup_ram_tool  # noqa: E402
 
 SEC_NATIVE = 20
+SERVICES = S.ROOT / "tools" / "sega_cd_native_services_fixture.py"
 FIXTURE = S.ROOT / "tools" / "sega_cd_native_firmware_fixture.py"
 
 
-def build(tmp, case):
+def build(tmp, case, fixture=FIXTURE):
     out = tmp / case
-    subprocess.run([sys.executable, str(FIXTURE), "build", "--case", case, "--out", str(out / "disc")], check=True, capture_output=True, text=True)
+    subprocess.run([sys.executable, str(fixture), "build", "--case", case, "--out", str(out / "disc")], check=True, capture_output=True, text=True)
     done = subprocess.run([S.SEGARECOMP, "sega-cd", "build", "--cue", str(out / "disc" / "disc.cue"), "--firmware", "native", "--output", str(out / "out"), "--runtime-dir", str(S.ROOT), "--cc", S.CC,
                            "--budget", "30000000", "--jobs", "4", "--cache-dir", str(tmp / "cache"), "--viewer", "1", "--viewer-host-source", str(S.HOST)], capture_output=True, text=True, timeout=3000)
     S.check(done.returncode == 0 and "@result ok" in done.stdout, "%s: the native program builds with the test-host viewer variant%s" % (case, "" if done.returncode == 0 else ": " + (done.stdout + done.stderr)[-400:]))
@@ -55,10 +56,11 @@ def sweep(tmp, prog, case, window, limit):
     return ref, frames
 
 
-BOOT = "main_phase main_index main_result sub_phase sub_index read_phase read_lba read_count read_done read_offset read_last_pt sp_address sp_size sp_start boot_blocks".split()
+BOOT = "main_phase main_index main_result warm sub_phase sub_index read_phase read_lba read_count read_done read_offset read_last_pt sp_address sp_size sp_start boot_blocks".split()
 DRIVE = ("queue_head queue_count busy sent last_fn ticks rs0 rs1 abs_msf toc_phase toc_valid toc_track first_track last_track toc_end leadout toc_read_last rom_active rom_any rom_held reading rom_next "
          "rom_end ring_head ring_count last_header cur_header ring_gen hold_paused volume master_volume cdc_mode autoplay autoplay_track settle sent_code msc_active msc_mode msc_track msc_armed msc_poll "
-         "drive_track fade_target fade_rate").split()
+         "drive_track fade_target fade_rate scan_paused standby_after pause_ticks standby standby_lba scd_mode scd_head scd_count scd_have_last scd_crc_errors scd_lost cbt_phase cbt_type cbt_buffer "
+         "cbt_done").split()
 CALL = "initialized busy phase index carry sp a0 a1 d1 mode size start found_start found_size out_mask out_d0 out_d1 out_a0".split()
 
 
@@ -82,11 +84,14 @@ def layout():
     words(["track_start_%d" % j for j in range(100)])
     octets("track_data", 100)
     words(["ring%d_%s" % (j, f) for j in range(6) for f in ("pt", "header")])
+    octets("scd_q", 96)
+    octets("scd_last", 12)
     words(["bram_" + name for name in CALL])
     octets("name", 12)
     octets("loaded", 128)
     octets("dirty", 128)
     octets("media", 8192)
+    octets("subcode", 128)
     return out, at
 
 
@@ -127,6 +132,8 @@ def main():
         for case, limit in (("cdda_repeat", 160), ("bram", 160)):
             programs[case] = build(tmp, case)
             sweep(tmp, programs[case], case, 5, limit)
+        for case, limit in (("subcode", 200), ("restart", 200)):   # level 6 and the Q queue; the three returns to the firmware
+            sweep(tmp, build(tmp, case, SERVICES), case, 5, limit)
 
         at = frames // 2
         S.session(ring, ["%d snap 1" % at, "%d dump 1 %s" % (at, tmp / "ring.scd"), "%d quit" % (at + 1)], 0, tmp, "dump")
@@ -138,9 +145,9 @@ def main():
         S.consistent(other, ref, "a separate process continues as the reference")
 
         forged(tmp, ring, ref, "ring", base, {
-            "section schema": {"schema": 2}, "unknown bootstrap phase": {"main_phase": 15},
+            "section schema": {"schema": 1}, "unknown bootstrap phase": {"main_phase": 16},
             # the two bootstraps
-            "main bootstrap not finished while the game runs": {"main_phase": 11}, "sub bootstrap not finished while the game runs": {"sub_phase": 5},
+            "main bootstrap not finished while the game runs": {"main_phase": 12}, "sub bootstrap not finished while the game runs": {"sub_phase": 5},
             "a finished bootstrap with another boot result": {"main_result": 0x8002}, "a boot read that did not finish": {"read_phase": 1}, "blocks that do not follow from the SP": {"boot_blocks": 9},
             "an SP table outside the SP": {"sp_start": 0x7000}, "a copy that stopped short": {"sub_index": 1},
             # the request queue
@@ -153,6 +160,10 @@ def main():
             "a bounded read past its end": {"rom_active": 1, "rom_any": 0, "rom_held": 0, "rom_next": 20, "rom_end": 18}, "Mode 2 decoding": {"cdc_mode": 1}, "a prepared block without a header": {"reading": 1, "cur_header": 0},
             # music and fader
             "a repeat of the data track": {"msc_active": 1, "msc_mode": 2, "msc_track": 1}, "a one-track mode without music": {"msc_active": 0, "msc_mode": 1}, "volume": {"volume": 0x401}, "a drive command this layer never sends": {"sent": 5},
+            # scan, stand-by, subcode, _CDBOOT
+            "a stand-by delay outside CDBPAUSE's range": {"standby_after": 100}, "stand-by without music": {"standby": 1, "msc_active": 0}, "a subcode mode that does not exist": {"scd_mode": 4},
+            "queued subcode never received": {"scd_count": 1, "scd_have_last": 0}, "a subcode queue past its end": {"scd_head": 8}, "a disc type that does not exist": {"cbt_type": 9},
+            "a disc check that has copied all and goes on": {"cbt_phase": 6, "cbt_done": 2048}, "an odd disc-check buffer": {"cbt_buffer": 0x10001},
             # _BURAM
             "a backup RAM call without backup RAM": {"bram_initialized": 1, "bram_busy": 4, "bram_phase": 2, "loaded_all": 1}, "a call before BRMINIT": {"bram_busy": 2, "bram_initialized": 0}})
         # ---- during the boot: the CD layer and the backup RAM service do not exist yet ----
@@ -161,7 +172,7 @@ def main():
         S.check(field(early, "sub_phase") < 10, "a state of frame 3 is inside the bootstrap (main phase %d, sub phase %d)" % (field(early, "main_phase"), field(early, "sub_phase")))
         forged(tmp, ring, ref, "boot", early, {
             "a CD layer before the sub program": {"volume": 0x400}, "a backup RAM service before the sub program": {"bram_initialized": 1}, "the sub ahead of the handshake": {"sub_phase": 9},
-            "the game entered during the boot": {"main_phase": 14, "main_index": 0x8000, "main_result": 1}, "a boot read of another block": {"read_lba": 7}, "a read that has read more than it asked": {"read_done": 600}})
+            "the game entered during the boot": {"main_phase": 15, "main_index": 0x8000, "main_result": 1}, "video cleared by a cold start": {"main_phase": 6, "main_index": 0}, "a boot read of another block": {"read_lba": 7}, "a read that has read more than it asked": {"read_done": 600}})
         # ---- inside _BURAM calls: every state of the run that is in a call, then that call's fields contradicted one at a time ----
         bram = programs["bram"]
         S.session(bram, [line for k in range(2, 37) for line in ("%d snap 1" % k, "%d dump 1 %s" % (k, tmp / ("bram%d.scd" % k)))] + ["38 quit"], 0, tmp, "bramdump")

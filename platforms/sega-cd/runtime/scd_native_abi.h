@@ -22,7 +22,7 @@
 /* The one version of the firmware. Every other statement of it is derived (the ROM shape's serial field, status, --describe, the identity) or checked against
  * it (abi/inventory.json, by tools/sega_cd_firmware_report.py check). */
 #define SCD_NATIVE_VERSION_MAJOR 0
-#define SCD_NATIVE_VERSION_MINOR 7
+#define SCD_NATIVE_VERSION_MINOR 8
 #define SCD_NATIVE_VERSION_PATCH 0
 #define SCD_NATIVE_TEXT_(x) #x
 #define SCD_NATIVE_TEXT(x) SCD_NATIVE_TEXT_(x)
@@ -116,6 +116,7 @@ enum {
   SCD_NSVC_S_TRAP0 = SCD_NSVC_S_EXC0 + 9, /* .. +15: default targets of _TRAP00.._TRAP15 */
   SCD_NSVC_S_CDCTRN_COPY = SCD_NSVC_S_TRAP0 + 16, /* continuation of _CDBIOS CDCTRN: the next chunk of the host-data transfer (slice 2) */
   SCD_NSVC_S_BURAM_STEP,           /* continuation of a _BURAM call: its next step (slice 4) */
+  SCD_NSVC_S_LEVEL6,               /* the subcode process (ADR 0368) */
   SCD_NSVC_S_FIXED_END
 };
 
@@ -174,7 +175,7 @@ static inline uint32_t scd_native_main_slot_default(uint32_t index) {
 static inline uint32_t scd_native_sub_slot_default(uint32_t index) {
   static const uint16_t fixed[9] = {SCD_NSVC_S_SETJMPTBL, SCD_NSVC_S_WAITVSYNC, SCD_NSVC_S_BURAM, SCD_NSVC_S_CDBOOT, SCD_NSVC_S_CDBIOS,
                                     SCD_NSVC_S_USERCALL_DEFAULT, SCD_NSVC_S_USERCALL_DEFAULT, SCD_NSVC_S_USERCALL_DEFAULT, SCD_NSVC_S_USERCALL3_ABSENT};
-  static const uint16_t levels[7] = {SCD_NSVC_S_RTE, SCD_NSVC_S_LEVEL2, SCD_NSVC_S_RTE, SCD_NSVC_S_LEVEL4, SCD_NSVC_S_LEVEL5, SCD_NSVC_S_RTE, SCD_NSVC_S_RTE};
+  static const uint16_t levels[7] = {SCD_NSVC_S_RTE, SCD_NSVC_S_LEVEL2, SCD_NSVC_S_RTE, SCD_NSVC_S_LEVEL4, SCD_NSVC_S_LEVEL5, SCD_NSVC_S_LEVEL6, SCD_NSVC_S_RTE};
   if (index < 9U) return fixed[index];
   if (index < 18U) return SCD_NSVC_S_EXC0 + (index - 9U);
   if (index < 25U) return levels[index - 18U];

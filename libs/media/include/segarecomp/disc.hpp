@@ -122,7 +122,7 @@ enum class SegaCdBootError : std::uint8_t {
   none,
   first_track_not_data,  // track 1 is audio
   system_area_short,     // track 1 holds fewer than 16 blocks
-  system_id,             // sector 0 does not begin with "SEGADISCSYSTEM  "
+  system_id,             // sector 0 begins with neither "SEGADISCSYSTEM  " nor "SEGABOOTDISC    "
   descriptor_zero_size,  // IP or SP load size is zero
   descriptor_odd,        // odd disc address, size or entry offset
   descriptor_outside,    // extent overlaps the header or leaves the system area

@@ -404,8 +404,8 @@ SegaCdBootError check_descriptor(const SegaCdBootDescriptor &d) {
 
 SegaCdBootResult parse_sega_cd_system_area(std::span<const std::uint8_t> area) {
   if (area.size() < kSegaCdSystemAreaBytes) return {std::nullopt, SegaCdBootError::system_area_short};
-  static constexpr char kId[] = "SEGADISCSYSTEM  ";
-  if (!std::equal(kId, kId + 16, area.begin(), [](char a, std::uint8_t b) { return static_cast<std::uint8_t>(a) == b; }))
+  const auto is = [&](const char (&id)[17]) { return std::equal(id, id + 16, area.begin(), [](char a, std::uint8_t b) { return static_cast<std::uint8_t>(a) == b; }); };
+  if (!is("SEGADISCSYSTEM  ") && !is("SEGABOOTDISC    "))   // the two identifiers of a disc the console boots
     return {std::nullopt, SegaCdBootError::system_id};
   SegaCdBootHeader header;
   header.system_id = printable(area, 0x000, 16);
