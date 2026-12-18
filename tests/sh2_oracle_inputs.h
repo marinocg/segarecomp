@@ -5,7 +5,7 @@
 // starts afresh. Only R0..3 may change among the general registers.
 enum { oracle_trials = 8, oracle_base = 0x06010000 };
 typedef struct {
-  uint32_t r[16], pc, sr, pr, gbr, vbr, mach, macl, payload;
+  uint32_t r[16], pc, sr, pr, gbr, vbr, mach, macl, payload, second;
 } oracle_input;
 
 static oracle_input oracle_seed(unsigned row, unsigned trial) {
@@ -43,6 +43,22 @@ static oracle_input oracle_seed(unsigned row, unsigned trial) {
       v.gbr = v.r[3];
       v.r[0] = trial ? 4u : 0;
     }
+  }
+  v.second = v.r[11];
+  // Rows 192..195 use disjoint and aliased MAC bases. Compare long S=1
+  // separately against manual limits (the pinned oracle disagrees there).
+  if (row >= 192 && row < 196) {
+    v.r[1] = 0x1000;
+    v.r[2] = 0x2000;
+    v.sr = (v.sr & ~2u) | (row >= 194 && (trial & 1u) ? 2u : 0u);
+  }
+  // Matched one-step and two-step DIV1 programs. Each group crosses all
+  // incoming Q/M/T states, including zero and same-register divisors.
+  if (row >= 196 && row < 210) {
+    unsigned group = (row - 196) / 2;
+    v.sr = 0xf2u | ((trial & 6u) << 7) | (trial & 1u);
+    v.r[1] = group & 1u ? 0x92345678u : 0x71234567u;
+    v.r[2] = group == 4 ? 0 : (group & 2u ? 0x87654321u : 0x23456789u);
   }
   return v;
 }

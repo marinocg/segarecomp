@@ -132,3 +132,38 @@ one byte read of the seeded payload followed by a write to the same address
 and records the final byte. The oracle checks values and nominal cycles.
 The authored bus fixture checks lock requests, refusal, faults and retry.
 Hardware contention and interrupt delivery remain unverified.
+
+## Multiply, accumulate and division evidence
+
+Use **H** tables 2.13 and 2.17 and **S** §6, DIV0S, DIV0U, DIV1, MUL,
+DMUL, CLRMAC and MAC instructions. Cross-check [Hitachi SH-1/SH-2
+Programming Manual, September 3, 1996](https://antime.kapsi.fi/sega/files/h12p0.pdf)
+§§6.29 and 6.31. Distinguish the following evidence.
+
+* Pinned Yabause sh2int.c lines 656–865, 1084–1230 and 1667–1701 supply
+  division, double products, MAC and single products. Compile the external
+  probe with GCC -fwrapv for signed minima. The 33 new pairs include
+  matched one-step and two-step DIV1 sequences covering eight Q/M/T inputs,
+  four operand sign pairs, zero divisors and aliases. Trace kind 3 records
+  both read addresses in order in the address and value columns. The
+  two data values come from the shared input seed.
+* **S** MAC.L and MAC.W operations and Yabause read Rn first. In contrast,
+  [Beetle Saturn SH7095, 0094b49](https://github.com/libretro/beetle-saturn-libretro/blob/0094b49fc0c01acb6d6636506559ed6c7378ae1f/mednafen/ss/sh7095_ops.inc#L929-L1010)
+  reads Rm first (source inspection only). Limit admission to memory where
+  the order cannot change guest-visible effects.
+* For saturated MAC.W, **S** PDF pp. 209–211 mentions an overflow flag,
+  but its operation marks setting MACH bit 0 as SH-1 only. Follow the
+  SH-2 annotation and Yabause. Beetle sets that bit. Hardware confirmation
+  remains open.
+* For saturated MAC.L, use the signed limits in **S** PDF pp. 205–207.
+  The negative clamp in the pseudocode leaves the high bits ambiguous.
+  Use the sign-extended minimum as in the description and Beetle.
+  The external probe reproduces a separate Yabause discrepancy on 012F
+  with S set, zero accumulator and factors 1 and 1. Yabause returns
+  0x00007FFFFFFFFFFF. The authored fixture requires 1 and checks both
+  limits and overflow directions. Keep saturated MAC.L outside the
+  Yabause agreement count. Noncanonical inputs and silicon behavior
+  remain unverified.
+
+Nominal cycle agreement excludes multiplier interlocks, bus stalls and
+overlap. The execution profile requires the multiplier to be enabled.

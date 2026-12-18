@@ -305,7 +305,27 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
     if (f == "or.b" || f == "xor.b")
       i.flip = i.immediate;
     i.states = 3;
-  } else if (f == "sleep")
+  } else if (f == "mac.w" || f == "mac.l") {
+    i.effect = E::accumulate;
+    i.mode = AddressMode::postincrement;
+    i.width = f == "mac.w" ? 2 : 4;
+    i.states = 3;
+  } else if (f == "mul.l" || f == "dmuls.l" || f == "dmulu.l") {
+    i.effect = f == "mul.l" ? E::mul_l : f == "dmuls.l" ? E::dmuls_l : E::dmulu_l;
+    i.width = 4;
+    i.states = 2;
+  } else if (f == "muls.w" || f == "mulu.w") {
+    i.effect = f == "muls.w" ? E::muls_w : E::mulu_w;
+    i.width = 2;
+  } else if (f == "clrmac")
+    i.effect = E::clrmac;
+  else if (f == "div0s")
+    i.effect = E::div0s;
+  else if (f == "div0u")
+    i.effect = E::div0u;
+  else if (f == "div1")
+    i.effect = E::div1;
+  else if (f == "sleep")
     i.flow = F::sleep;
   else if (f == "trapa")
     i.flow = F::trap;

@@ -95,6 +95,37 @@ in the slot cannot redirect the transfer. Interrupt acceptance remains
 disabled until pipeline inhibition and source synchronization are verified
 (**H** §5, figure 5.12). A visible mask alone cannot authorize an interrupt.
 
+## Multiply, accumulate and divide steps
+
+MUL.L, MULS.W and MULU.W replace MACL alone. Word products ignore the
+upper operand halves. DMULS.L and DMULU.L replace both halves. CLRMAC
+clears both. Widen signed operands by subtracting the sign bias after
+flipping the sign bit. The product fits in signed 64 bits, including the
+square of the signed minimum. Use unsigned addition for wrapping MAC.
+
+MAC.W and MAC.L use an ordered pair of stable, side-effect-free reads.
+The fixture follows **S** operation order (Rn then Rm). Equal registers
+select consecutive addresses and advance twice, including at address wrap.
+Precheck alignment of both addresses. Reject device reads, changing views
+or unsupported restart semantics with `SH2_PAIR_UNAVAILABLE` before effects.
+A failed second read can repeat the first only under this contract. Commit
+register increments, accumulator and cycles together after success. This
+models a resumable host stop. Architectural fault entry and observable
+hardware read order are still open.
+
+With S clear, accumulate modulo 2⁶⁴. With S set, clamp MAC.W to signed
+32 bits and preserve MACH per the SH-2 operation annotation. Clamp MAC.L
+to signed 48 bits and sign-extend the result. Require the initial high
+half to be the sign extension of its low 16 bits, otherwise stop with
+`SH2_MAC_CONTEXT` before access. The [ledger](../references/sh2.md)
+records the disputed contexts and separates manual and emulator evidence.
+
+DIV0U clears Q, M and T. DIV0S sets Q and M from the Rn and Rm signs and
+T from their difference. DIV1 shifts T into Rn before reading Rm, including
+when they alias. Subtract if old Q equals M, otherwise add. New Q is the
+original Rn sign XOR M XOR borrow or carry. T reports equality of new Q
+and M. Zero divisors follow these same steps. No host division is involved.
+
 ## Register arithmetic and T
 
 The decoder assigns CPU effects and normalizes implicit R0 operands and shift

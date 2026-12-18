@@ -10,7 +10,7 @@ int BiosHandleFunc(SH2_struct *sh) { abort(); }
 u16 DataArrayReadWord(SH2_struct *sh, u32 addr) { abort(); }
 void YabSetError(int type, const void *extra) { abort(); }
 
-static u32 slot, slot_pc, fetched, address, width, store, payload;
+static u32 slot, slot_pc, fetched, address, width, store, payload, second;
 
 static u32 fetch(SH2_struct *sh, u32 addr) {
   if (addr != slot_pc || fetched++)
@@ -18,6 +18,12 @@ static u32 fetch(SH2_struct *sh, u32 addr) {
   return slot;
 }
 static void access_bus(u32 addr, u32 bytes, u32 write, u32 value) {
+  if (width && !write && !store && width == bytes && bytes > 1) {
+    // Kind 3 stores the two ordered addresses. Both data values are seeded.
+    store = 3;
+    payload = addr;
+    return;
+  }
   if (width) {
     // Record a byte read followed by a write at the same address as 2.
     if (width != 1 || bytes != 1 || address != addr || store || !write)
@@ -32,8 +38,9 @@ static void access_bus(u32 addr, u32 bytes, u32 write, u32 value) {
 
 #define BUS(T, N)                                                                                  \
   static T read##N(SH2_struct *sh, u32 addr) {                                                     \
-    access_bus(addr, sizeof(T), 0, (T)payload);                                                    \
-    return (T)payload;                                                                             \
+    T value = (T)(width ? second : payload);                                                       \
+    access_bus(addr, sizeof(T), 0, value);                                                         \
+    return value;                                                                                  \
   }                                                                                                \
   static void write##N(SH2_struct *sh, u32 addr, T value) { access_bus(addr, sizeof(T), 1, value); }
 BUS(u8, 8)
@@ -64,6 +71,14 @@ int main(int argc, char **argv) {
   cpu.MappedMemoryWriteByte = write8;
   cpu.MappedMemoryWriteWord = write16;
   cpu.MappedMemoryWriteLong = write32;
+  // Reproduce the pinned oracle's saturated MAC.L discrepancy outside
+  // the agreement corpus. With a zero accumulator 1 * 1 should give 1.
+  cpu.regs.SR.all = 2;
+  cpu.regs.R[2] = 4;
+  payload = second = 1;
+  execute(0x012f);
+  if (cpu.regs.MACH != 0x7fff || cpu.regs.MACL != 0xffffffffu)
+    abort();
   unsigned word, row = 0;
   while (scanf("%x%x", &word, &slot) == 2) {
     if (word > 65535 || slot > 65535)
@@ -74,6 +89,7 @@ int main(int argc, char **argv) {
       slot_pc = v.pc + 2;
       fetched = address = width = store = 0;
       payload = v.payload;
+      second = v.second;
       cpu.cycles = 0;
       sh2regs_struct *r = &cpu.regs;
       memcpy(r->R, v.r, sizeof v.r);

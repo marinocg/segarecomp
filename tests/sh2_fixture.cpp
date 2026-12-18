@@ -45,6 +45,10 @@ void catalog() {
           pop.n == 15 && pop.states == 3 && pop.effect == Effect::write_special);
   const auto update = decode(0xcf81);
   require(update.mode == AddressMode::gbr && update.keep == 126 && update.flip == 129);
+  const auto mac = decode(0x4abf);
+  require(mac.effect == Effect::accumulate && mac.mode == AddressMode::postincrement &&
+          mac.width == 2 && mac.n == 10 && mac.m == 11 && mac.states == 3);
+  require(decode(0x3ff4).effect == Effect::div1 && decode(0x312d).effect == Effect::dmuls_l);
   for (unsigned w = 0; w < 65536; ++w) {
     const auto i = decode(static_cast<uint16_t>(w));
     std::cout << (i.encoding == Encoding::legal      ? i.form
@@ -71,7 +75,7 @@ void fixture(ExecutableImageSet &set, const char *path) {
   add(set, 0x06010000, words);
   add(set, 0x1000,
       {0xa001, 0x9101, 0x0009, 0x0009, 0x8d04, 0xd100, 0x0009, 0x0009, 0xa000, 0x000b, 0xa000,
-       0x0019, 0xa000, 0x6132, 0x0000, 0xa000});
+       0x001b, 0xa000, 0x6132, 0x0000, 0xa000});
   // Stack self-store in a slot, pop to R0, indexed/displacement/GBR faults,
   // then MOVA at both alignments and in conditional slots.
   add(set, 0x2000,
@@ -86,6 +90,10 @@ void fixture(ExecutableImageSet &set, const char *path) {
   add(set, 0x4000,
       {0xa000, 0x431b, 0x431b, 0xceff, 0xcc80, 0x4f03, 0x4f07, 0x4f22, 0x4f26, 0xb000, 0x012a,
        0x000b, 0x412a, 0x8d02, 0x410e});
+  // Word and long MAC, aliased MAC, signed and unsigned products, delayed MAC.
+  add(set, 0x5000,
+      {0x412f, 0x012f, 0x411f, 0x011f, 0x212f, 0x212e, 0x312d, 0x3125, 0xa000, 0x012f, 0x0028,
+       0x0127, 0x2127, 0x0019});
   auto invalid = set;
   invalid.platform_selector = false;
   require(!emit(std::cout, invalid).error.empty());

@@ -18,7 +18,7 @@ static const oracle_result oracle_vectors[] = {
 };
 
 typedef struct {
-  uint32_t payload, address, value;
+  uint32_t payload, second, address, value;
   unsigned width;
   int write;
 } oracle_trace;
@@ -51,6 +51,20 @@ static sh2_stop oracle_update(void *ctx, uint32_t address, uint8_t keep, uint8_t
   return SH2_OK;
 }
 
+static sh2_stop oracle_pair(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *a,
+                            uint32_t *b) {
+  oracle_trace *trace = ctx;
+  if (trace->width)
+    abort();
+  trace->width = width;
+  trace->write = 3;
+  trace->address = first;
+  trace->value = second;
+  *a = trace->payload;
+  *b = trace->second;
+  return SH2_OK;
+}
+
 static void oracle(void) {
   const unsigned count = sizeof oracle_vectors / sizeof oracle_vectors[0];
   if (!count || count % oracle_trials)
@@ -60,6 +74,7 @@ static void oracle(void) {
     const oracle_result *e = &oracle_vectors[i];
     oracle_trace trace = {0};
     trace.payload = v.payload;
+    trace.second = v.second;
     sh2_state s = {0};
     s.pc = v.pc;
     s.image = 3;
@@ -72,6 +87,7 @@ static void oracle(void) {
     s.gbr = v.gbr;
     s.ctx = &trace;
     s.bus = oracle_bus;
+    s.read_pair = oracle_pair;
     s.update_byte = oracle_update;
     v.r[0] = e->r0;
     v.r[1] = e->r1;

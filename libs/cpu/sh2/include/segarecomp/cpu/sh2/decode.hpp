@@ -9,6 +9,16 @@ enum class AddressMode { indirect, predecrement, postincrement, indexed, displac
 enum class SpecialRegister { sr, gbr, vbr, mach, macl, pr };
 inline constexpr uint32_t sr_mask = 0x3f3u;
 enum class Effect {
+  clrmac,
+  mul_l,
+  muls_w,
+  mulu_w,
+  dmuls_l,
+  dmulu_l,
+  accumulate,
+  div0s,
+  div0u,
+  div1,
   read_special,
   write_special,
   byte_update,

@@ -56,7 +56,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "yabause-vectors"
         subprocess.run([
-            "gcc", "-O2", "-DHAVE_STDINT_H", "-ffunction-sections",
+            "gcc", "-O2", "-fwrapv", "-DHAVE_STDINT_H", "-ffunction-sections",
             "-fdata-sections", "-Wl,--gc-sections", "-I", args.checkout / "yabause/src",
             HERE / "sh2_oracle_yabause.c", "-o", exe,
         ], check=True, timeout=60)

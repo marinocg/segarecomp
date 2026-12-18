@@ -321,6 +321,137 @@ static void special_transfers(void) {
     assert(s.pc == (bit ? 0x4022u : 0x401eu));
   }
 }
+typedef struct {
+  uint32_t first, second, a, b;
+  unsigned width, fault, reads;
+} pair_memory;
+
+static sh2_stop paired(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *a,
+                       uint32_t *b) {
+  pair_memory *p = ctx;
+  assert(first == p->first && second == p->second && width == p->width);
+  if (p->fault == 3)
+    return SH2_PAIR_UNAVAILABLE;
+  if (p->fault == 1)
+    return SH2_BUS_ERROR;
+  *a = p->a;
+  ++p->reads;
+  if (p->fault == 2)
+    return SH2_BUS_ERROR;
+  *b = p->b;
+  ++p->reads;
+  return SH2_OK;
+}
+
+static void mac_faults(void) {
+  for (unsigned w = 2; w <= 4; w += 2) {
+    pair_memory p = {0x1000, 0x2000, UINT32_MAX, 3, w, 0, 0};
+    sh2_state s = {0};
+    s.image = 8;
+    s.ctx = &p;
+    s.pc = w == 2 ? 0x5000 : 0x5010;
+    s.r[1] = p.first;
+    s.r[2] = p.second;
+    s.macl = 2;
+    if (w == 4)
+      assert(sh2_run(&s, 1) == SH2_BUDGET && s.pending && s.target == 0x5014);
+    assert(sh2_run(&s, 1) == SH2_PAIR_UNAVAILABLE);
+    s.read_pair = paired;
+    s.r[2]++;
+    assert(sh2_run(&s, 1) == SH2_ALIGNMENT && p.reads == 0);
+    s.r[2]--;
+    for (p.fault = 3; p.fault; --p.fault) {
+      assert(sh2_run(&s, 1) == (p.fault == 3 ? SH2_PAIR_UNAVAILABLE : SH2_BUS_ERROR));
+      assert(p.reads == (p.fault == 3 ? 0u : 1u));
+      assert(s.r[1] == p.first && s.r[2] == p.second && !s.mach && s.macl == 2);
+      assert(s.pc == (w == 2 ? 0x5000u : 0x5012u) && s.pending == (w == 4));
+      assert(s.cycles == (w == 2 ? 0u : 2u));
+    }
+    assert(sh2_run(&s, 1) == SH2_BUDGET && p.reads == 3 && !s.pending);
+    assert(s.mach == UINT32_MAX && s.macl == UINT32_MAX && s.pc == (w == 2 ? 0x5002u : 0x5014u));
+    assert(s.r[1] == p.first + w && s.r[2] == p.second + w);
+    // Same register selects consecutive addresses across the wrap.
+    s.pc = w == 2 ? 0x5004 : 0x5006;
+    s.r[1] = p.first = 0u - w;
+    p.second = 0;
+    p.a = p.b = 1;
+    assert(sh2_run(&s, 1) == SH2_BUDGET && !s.mach && !s.macl && s.r[1] == w);
+  }
+}
+
+static void saturation(void) {
+  // Manual signed limits. Reach each limit exactly, then push past it.
+  for (unsigned w = 2; w <= 4; w += 2) {
+    for (unsigned negative = 0; negative <= 1; ++negative) {
+      uint32_t high = w == 2 ? 0xace01234u : (negative ? 0xffff8000u : 0x7fffu);
+      uint32_t low = w == 2 ? (negative ? 0x80000000u : 0x7fffffffu) : (negative ? 0u : UINT32_MAX);
+      pair_memory p = {0x1000, 0x2000, negative ? UINT32_MAX : 1u, 1, w, 0, 0};
+      sh2_state s = {0};
+      s.image = 8;
+      s.ctx = &p;
+      s.read_pair = paired;
+      s.sr = 0x3f3;
+      s.mach = high;
+      s.macl = negative ? low + 1 : low - 1;
+      for (unsigned step = 0; step < 2; ++step) {
+        s.pc = w == 2 ? 0x5000 : 0x5002;
+        s.r[1] = p.first;
+        s.r[2] = p.second;
+        assert(sh2_run(&s, 1) == SH2_BUDGET && s.sr == 0x3f3);
+        assert(s.mach == high && s.macl == low);
+      }
+    }
+  }
+  pair_memory p = {0, 4, 1, 1, 4, 0, 0};
+  sh2_state s = {0};
+  s.image = 8;
+  s.ctx = &p;
+  s.read_pair = paired;
+  s.sr = 2;
+  s.pc = 0x5002;
+  s.r[2] = 4;
+  s.mach = 0x8000;
+  assert(sh2_run(&s, 1) == SH2_MAC_CONTEXT && p.reads == 0 && !s.cycles);
+  s.mach = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && !s.mach && s.macl == 1);
+}
+
+static void division_init(void) {
+  // DIV0S followed by DIV0U, including all four operand sign combinations.
+  for (uint32_t q = 0; q < 2; ++q) {
+    for (uint32_t m = 0; m < 2; ++m) {
+      sh2_state s = {0};
+      s.image = 8;
+      s.pc = 0x5018;
+      s.sr = 0x3f3;
+      s.r[1] = q << 31;
+      s.r[2] = m << 31;
+      assert(sh2_run(&s, 1) == SH2_BUDGET);
+      assert(s.sr == (0xf2u | (q << 8) | (m << 9) | (q != m)));
+      assert(sh2_run(&s, 1) == SH2_BUDGET && s.sr == 0xf2);
+      assert(s.r[1] == (q << 31) && s.r[2] == (m << 31));
+    }
+  }
+}
+
+static void products(void) {
+  sh2_state s = {0};
+  s.image = 8;
+  s.pc = 0x5008;
+  s.sr = 0x3f3;
+  s.mach = 42;
+  s.r[1] = 0xaaaa8000;
+  s.r[2] = 0x5555ffff;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.macl == 32768 && s.mach == 42);
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.macl == 0x7fff8000 && s.mach == 42);
+  s.r[1] = 0x80000000;
+  s.r[2] = UINT32_MAX;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && !s.mach && s.macl == 0x80000000);
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.mach == 0x7fffffff && s.macl == 0x80000000);
+  s.pc = 0x5014;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && !s.mach && !s.macl);
+  assert(sh2_run(&s, 1) == SH2_BUDGET && !s.mach && s.macl == 0x80000000 && s.sr == 0x3f3);
+}
 int main(int argc, char **argv) {
   assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
   program();
@@ -330,6 +461,10 @@ int main(int argc, char **argv) {
   alu_edges();
   byte_operations();
   special_transfers();
+  division_init();
+  products();
+  mac_faults();
+  saturation();
   oracle();
   return 0;
 }

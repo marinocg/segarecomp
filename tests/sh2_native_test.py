@@ -28,7 +28,8 @@ and.b or.b xor.b tst.b tas.b
 ldc.sr ldc.gbr ldc.vbr ldc.l.sr ldc.l.gbr ldc.l.vbr
 lds.mach lds.macl lds.pr lds.l.mach lds.l.macl lds.l.pr
 stc.sr stc.gbr stc.vbr stc.l.sr stc.l.gbr stc.l.vbr
-sts.mach sts.macl sts.pr sts.l.mach sts.l.macl sts.l.pr""".split())
+sts.mach sts.macl sts.pr sts.l.mach sts.l.macl sts.l.pr
+mul.l muls.w mulu.w dmuls.l dmulu.l clrmac mac.l mac.w div0s div0u div1""".split())
 
 
 def ratchet(tested, implemented):
@@ -66,8 +67,8 @@ def catalog(exe):
     assert len(legal) == 53752
     cases = (HERE/"sh2_oracle.txt").read_text().splitlines()
     # Protect the original program order, which determines the seed and guest PC.
-    prefix = ("\n".join(cases[:144]) + "\n").encode()
-    assert hashlib.sha256(prefix).hexdigest() == "ce69e9605a0c7cc2ca636fd8e7a44759460fdff51a60950a7f4f226518289983"
+    prefix = ("\n".join(cases[:210]) + "\n").encode()
+    assert hashlib.sha256(prefix).hexdigest() == "ab80c6fc60ba384cc96f18448c053373fbaebf5a5779116fc637ff589428440a"
     blocks = (HERE/"sh2_oracle_expected.inc").read_text().split("// ")[1:]
     assert [block.splitlines()[0] for block in blocks] == cases
     assert all(len(block.splitlines()[1:]) == 8 for block in blocks)
@@ -75,7 +76,7 @@ def catalog(exe):
     tested = {expected[int(line.split()[0], 16)] for line in cases}
     ratchet(tested, implemented)
     for removed in ("jmp", "mov.l.pre", "mov.b.index_load", "mova", "addc", "swap.b", "shar",
-                    "tas.b", "lds.l.pr", "ldc.sr"):
+                    "tas.b", "lds.l.pr", "ldc.sr", "dmuls.l", "mac.l", "div1"):
         try:
             ratchet(tested - {removed}, implemented)
         except ValueError:
@@ -92,7 +93,9 @@ def catalog(exe):
                 independently_timed_forms=0, exception_entries=0, slot_legality_words=len(rows),
                 slot_tests=["taken", "untaken", "capture", "literal", "illegal", "unsupported",
                             "missing", "bus fault", "resume", "image mismatch", "PC mismatch",
-                            "guarded indirect handoff", "TAS retry", "PR ordering", "SR write"], exclusions=["cache", "interrupts", "exception entry"])
+                            "guarded indirect handoff", "TAS retry", "PR ordering", "SR write", "MAC second read fault"], manual_contexts=["signed 48-bit MAC.L saturation"],
+                exclusions=["order-sensitive MAC reads", "noncanonical saturated MAC.L input",
+                            "cache", "interrupts", "exception entry"])
 
 
 def run(exe, cc):

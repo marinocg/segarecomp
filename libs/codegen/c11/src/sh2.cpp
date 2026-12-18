@@ -52,6 +52,47 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
   o << i.states << "u;\nif(UINT64_MAX-s->cycles<cost) return SH2_CYCLE_OVERFLOW;\n";
   const auto set_t = [&](const std::string &bit) { o << "s->sr=(s->sr&~1u)|(" << bit << ");"; };
   switch (i.effect) {
+  case E::clrmac:
+    o << "s->mach=s->macl=0u;";
+    break;
+  case E::mul_l:
+    o << "s->macl=" << n << "*" << m << ";";
+    break;
+  case E::mulu_w:
+    o << "s->macl=(" << n << "&65535u)*(" << m << "&65535u);";
+    break;
+  case E::muls_w:
+    o << "s->macl=(uint32_t)(sh2_signed(" << n << ",2)*sh2_signed(" << m << ",2));";
+    break;
+  case E::dmuls_l:
+    o << "sh2_split(s,(uint64_t)(sh2_signed(" << n << ",4)*sh2_signed(" << m << ",4)));";
+    break;
+  case E::dmulu_l:
+    o << "sh2_split(s,(uint64_t)" << n << "*" << m << ");";
+    break;
+  case E::accumulate:
+    o << "sh2_stop status=sh2_accumulate(s,&" << n << ",&" << m << "," << i.width
+      << ");\nif(status!=SH2_OK) return status;\n";
+    break;
+  case E::div0u:
+    o << "s->sr&=~0x301u;";
+    break;
+  case E::div0s:
+    o << "uint32_t q=" << n << ">>31, m=" << m
+      << ">>31;\n"
+         "s->sr=(s->sr&~0x301u)|(q<<8)|(m<<9)|(q^m);";
+    break;
+  case E::div1:
+    // The shift is visible to the divisor read when the registers alias.
+    o << "uint32_t q=s->sr>>8&1u, m=s->sr>>9&1u, sign=" << n << ">>31;\n"
+      << "uint32_t shifted=(" << n << "<<1)|(s->sr&1u);\n"
+      << n << "=shifted;\n"
+      << "uint32_t result=q==m ? shifted-" << m << " : shifted+" << m
+      << ";\n"
+         "uint32_t wrap=q==m ? result>shifted : result<shifted;\n"
+         "q=sign^m^wrap;\n"
+      << n << "=result;\ns->sr=(s->sr&~0x101u)|(q<<8)|(q==m);";
+    break;
   case E::byte_test:
     o << "uint32_t value=0;\nsh2_stop status=sh2_access(s,s->gbr+s->r[0],1,0,&value);\n"
          "if(status!=SH2_OK) return status;\n";
