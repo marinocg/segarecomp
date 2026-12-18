@@ -72,7 +72,8 @@ static int coord(const uint8_t *p) {
   return u < 32768 ? (int)u : (int)u - 65536;
 }
 
-static sh2_stop sprite(sat_video *v, const uint8_t *c, int distorted, int right, int bottom) {
+static sh2_stop sprite(sat_video *v, const uint8_t *c, int distorted, int right, int bottom,
+                       int render) {
   unsigned w = (c[10] & 63) * 8u, h = c[11], src = word(c + 8) * 8;
   // Direct RGB, end-code disabled, transparent zero.
   if (word(c + 4) != 0xa8 || word(c + 6) || (c[10] & 192))
@@ -91,6 +92,8 @@ static sh2_stop sprite(sat_video *v, const uint8_t *c, int distorted, int right,
   }
   if (ax < -1024 || dx < -1024 || ay < -1024 || bx > 1023 || cx > 1023 || cy > 1023)
     return SH2_BAD_INPUT;
+  if (!render)
+    return SH2_OK;
   int span = cy == ay ? 1 : cy - ay;
   for (int y = ay < 0 ? 0 : ay; y <= cy && y <= bottom; ++y) {
     int l = ax + (dx - ax) * (y - ay) / span;
@@ -106,21 +109,23 @@ static sh2_stop sprite(sat_video *v, const uint8_t *c, int distorted, int right,
   return SH2_OK;
 }
 
-static sh2_stop draw(sat_video *v, uint64_t now) {
+static sh2_stop walk(sat_video *v, uint64_t now, int render) {
   if (v->done || v->drawn)
     return SH2_BUS_ERROR;
   if (now > UINT64_MAX - 64)
     return SH2_CYCLE_OVERFLOW;
   int right = 511, bottom = 255;
   unsigned pc = 0;
-  memset(v->fb[v->front ^ 1], 0, sizeof v->fb[0]);
+  if (render)
+    memset(v->fb[v->front ^ 1], 0, sizeof v->fb[0]);
   for (unsigned i = 1; i <= 64; ++i) {
     if (pc % 32 || pc > sizeof v->v1 - 32)
       return SH2_BAD_INPUT;
     const uint8_t *c = v->v1 + pc;
     unsigned ctrl = word(c);
     if (ctrl == 0x8000) {
-      v->done = now + i;
+      if (render)
+        v->done = now + i;
       return SH2_OK;
     }
     if (ctrl & ~0x100fu)
@@ -134,7 +139,7 @@ static sh2_stop draw(sat_video *v, uint64_t now) {
       break;
     case 0:
     case 2: {
-      sh2_stop result = sprite(v, c, ctrl & 2, right, bottom);
+      sh2_stop result = sprite(v, c, ctrl & 2, right, bottom, render);
       if (result != SH2_OK)
         return result;
       break;
@@ -191,8 +196,19 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w,
     return memory(v->cram + (a - SAT_CRAM), w, write, value);
   if (w != 2)
     return SH2_BUS_ERROR;
-  if (a == SAT_PTMR && write && (*value & 65535) == 1)
-    return draw(v, now);
+  if (a == SAT_PTMR - 2 && write) {
+    unsigned mode = *value & 65535;
+    if (mode != 0 && mode != 3)
+      return SH2_UNSUPPORTED;
+    v->manual = v->exchange = mode == 3;
+    return SH2_OK;
+  }
+  if (a == SAT_PTMR && write && (*value & 65535) == 1) {
+    // VRAM is stable for the whole callback. Validate before clearing
+    // either buffer, without keeping a second copy of the framebuffer.
+    sh2_stop status = walk(v, now, 0);
+    return status == SH2_OK ? walk(v, now, 1) : status;
+  }
   if (a == SAT_PTMR + 12 && !write) {
     *value = v->drawn ? 2 : 0;
     return SH2_OK;
@@ -228,10 +244,11 @@ sh2_stop sat_video_edge(sat_video *v) {
   if (v->hblank) {
     v->line = (v->line + 1) % SAT_LINES;
     if (!v->line) {
-      if (v->drawn) {
+      if (v->drawn && (!v->manual || v->exchange)) {
         v->front ^= 1;
         v->drawn = 0;
       }
+      v->exchange = 0;
       latch(v, SAT_VOUT);
     } else if (v->line == SAT_HEIGHT) {
       ++v->frames;

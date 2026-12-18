@@ -209,7 +209,8 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
     s->previous_load = 0;
     s->vbr = 0;
     s->sr = 0xf0u;
-    s->pending = s->sleeping = s->inhibit = s->nmi = s->address_error = 0;
+    s->pending = s->sleeping = s->inhibit = 0;
+    s->nmi = s->address_error = 0;
     s->reset = SH2_NO_RESET;
     return SH2_EVENT;
   }

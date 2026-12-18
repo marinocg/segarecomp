@@ -20,9 +20,10 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
     }
     if (!found || !cd->disc || cd->sectors > SIZE_MAX / 2048u)
       return SH2_MISSING;
-    memcpy(cd->sector, cd->disc + (size_t)found->block * 2048, 2048);
-    if (memcmp(cd->sector, found->bytes, found->length))
+    const uint8_t *src = cd->disc + (size_t)found->block * 2048;
+    if (memcmp(src, found->bytes, found->length))
       return SH2_CHANGED;
+    memcpy(cd->sector, src, sizeof cd->sector);
     cd->buffered = found;
     cd->hirq = SAT_CMOK | SAT_CSCT;
     cd->cr[0] = 0x0300;
@@ -31,6 +32,7 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
     cd->cr[0] = 0x4300;
   } else
     return SH2_UNSUPPORTED;
+  cd->index = 0;
   cd->cr[3] = last;
   return SH2_OK;
 }
@@ -40,7 +42,7 @@ sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t 
     return SH2_BUS_ERROR;
   if (a == SAT_HIRQ) {
     if (write)
-      cd->hirq &= *v;
+      cd->hirq &= (uint16_t)*v;
     else
       *v = cd->hirq;
     return SH2_OK;
@@ -53,7 +55,6 @@ sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t 
   else if (n != cd->index || cd->hirq)
     return SH2_BUS_ERROR;
   else if (n == 3) {
-    cd->index = 0;
     return command(cd, (uint16_t)*v);
   } else {
     cd->cr[n] = (uint16_t)*v;

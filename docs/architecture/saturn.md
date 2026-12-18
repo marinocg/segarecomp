@@ -1,5 +1,6 @@
 # Sega Saturn machine outline
 
+See the [capability inventory](saturn-capabilities.md) for what the board actually supports. The original host-driven replays below remain unit tests.
 Status: [synthetic dual-CPU replay](../../tests/saturn_native.c) on the
 [SH-2 slice](sh2.md). Sections beyond the bounded replay describe the design. No firmware boot, physical scanout, audio or game compatibility
 has been demonstrated. Source keys refer to the [hardware ledger](../references/sh2.md).
@@ -135,14 +136,14 @@ from the repository root.
 
 ```sh
 cmake --preset dev
-cmake --build --preset dev --target sh2_fixture
+cmake --build --preset dev --target sh2_fixture saturn-aot saturn_runtime
 ctest --test-dir build/dev --no-tests=error --output-on-failure -R 'saturn|sh2|architecture_dependency_test|codegen_c11_layering_test|executable_image_forbidden_identifiers_test'
 ```
 
 The test generates the authored `--saturn` set in sh2_fixture.cpp. Images 1
 and 2 start at 0x8000, call identical read-only code at 0x8020 in their own
 views and poll. Images 3 and 4 start at 0x9000 with handlers at 0x900c.
-Images 5 and 6 guard two versions of high RAM at 0x06000000. No firmware is loaded.
+Images 5 and 6 guard two versions of high RAM at 0x06000000. Image 7 writes RAM streams and image 8 exercises byte updates and traps. No firmware is loaded.
 The caller owns one stationary board with two embedded bus contexts.
 
 * Use **M** table 1.1 at 28,636,400 Hz after synthetic startup. Zero RAM
@@ -154,7 +155,7 @@ The caller owns one stationary board with two embedded bus contexts.
   timing history and capture latch. Diagnostic totals survive. Sound stays held.
 * The only shared CPU data windows are 1 MiB each at 0x00200000 and
   0x06000000. Require natural alignment and big-endian byte order. Other
-  access is restricted to the three write ports and optional alias below.
+  device accesses depend on the attached CD, video and SCU resources.
   Frame entry validates the private stack and vector before either push.
 * One budget unit issues one CPU boundary or consumes one device edge.
   Compare integer next-ready ticks. Ties resolve in order of SMPC completion
@@ -236,7 +237,7 @@ Run the focused selection above, or run the following against the built
 generator. The same test preserves the three original board digests.
 
 ```sh
-python3 tests/saturn_native_test.py build/dev/tests/sh2_fixture gcc
+python3 tests/saturn_native_test.py build/dev/tests/sh2_fixture gcc g++ build/dev/platforms/saturn/saturn-aot
 python3 tests/sh2_native_test.py build/dev/tests/sh2_fixture gcc
 ```
 
@@ -307,3 +308,38 @@ The composed result is
 `0b04be51dbb5f1bce786e4c7cd7563e8b376905989988f6fd51881663368fbc7`.
 The replay also lowers sprite priority, exchanges an empty second list
 and disables display. All prior physical qualification exclusions remain.
+
+## Guest-driven headless profile
+
+Build `saturn-aot` and `saturn_runtime` with the dev preset. The compiler
+accepts a raw big-endian SH-2 resident (up to 64 KiB, entry 0x00201000)
+and a decimal byte count for the contiguous executable prefix. Remaining
+bytes are data. Only declare proven code. This is post-firmware input.
+With no disc, omit the CUE, claims and runtime BIN. With a disc, pass
+ordered pairs of ISO name and lowercase SHA-256 for the approved modules.
+The one-track MODE1/2048 profile caps the BIN at 64 MiB, uses one sector
+per module and overlays at 0x06000000. Run in a new output directory
+and check compiler exit status before invoking the next step.
+
+```sh
+build/dev/platforms/saturn/saturn-aot resident.bin "$code_bytes" disc.cue 'BOOT.BIN;1' "$digest" > program.c
+cmake --preset dev -DSATURN_PROGRAM="$PWD/program.c"
+cmake --build --preset dev --target saturn-headless
+build/dev/platforms/saturn/saturn-headless 2 disc.bin
+```
+
+The runner checks the entire BIN identity. It reports frame number, selected
+image, decimal PC and the SHA-256 of big-endian RGB555. One million board
+boundaries per frame is a runaway limit. Embedders link one generated unit
+to `segarecomp::saturn_runtime`, verify the external resource, allocate a
+stationary sat_headless and call sat_start once and sat_frame
+with a budget. Keep the program and disc alive. SH2_BUDGET permits resume.
+Unsupported MMIO and a missing compiled target stop execution.
+
+The automated example in tests/saturn_guest.py assembles its own input.
+It programs video, consumes two CD sectors through SCU level 0, polls the
+first completion, takes the second interrupt and returns through RTE.
+The first overlay sets R10 to 14. The IRQ slot increments it. The second
+overlay writes 15 to colour RAM and sleeps. The pixel beside it changes
+from black to 31 after exchange. The runner never supplies a guest jump,
+interrupt mask, transfer, palette write or replacement decision.

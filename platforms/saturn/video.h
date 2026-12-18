@@ -13,7 +13,7 @@ typedef struct sat_video {
   uint8_t v1[524288], v2[524288], cram[4096], reg[256];
   uint8_t fb[2][512 * 256 * 2];
   uint16_t frame[SAT_HEIGHT][SAT_WIDTH];
-  unsigned front, drawn, line, hblank, frames;
+  unsigned front, drawn, manual, exchange, line, hblank, frames;
   unsigned pending, enabled;
   uint64_t edge, done;
 } sat_video;

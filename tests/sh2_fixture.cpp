@@ -158,6 +158,8 @@ int main(int argc, char **argv) {
     add(set, 0x06000000, {0xa000, 0x7101, 0x001b}, true);
     add(set, 0x06000000, {0xa000, 0x7102, 0x001b}, true);
     writer(set);
+    // TAS.B, three GBR byte updates, TRAPA #32 and RTE with a slot.
+    add(set, 0xb000, {0x431b, 0xcd0f, 0xce03, 0xcf40, 0xc320, 0x001b, 0x002b, 0x7401});
   } else if (argc == 4 && std::string_view(argv[2]) == "--disc") {
     const auto loaded = load_cue_disc(argv[3]);
     if (!loaded.disc)

@@ -1,6 +1,7 @@
 #include "video.h"
 #include "saturn_writer.h"
 #include <stdio.h>
+#include <string.h>
 
 static sat_machine m;
 static sat_video v;
@@ -62,6 +63,9 @@ static void timing(void) {
 static void invalid(void) {
   boot();
   uint32_t trigger = 1;
+  static uint8_t before[sizeof v.fb];
+  memset(v.fb, 0x55, sizeof v.fb);
+  memcpy(before, v.fb, sizeof before);
   const unsigned invalid[] = {4, 0x2000, 0x1009, 0, 2};
   for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
     uint32_t cmd = invalid[i];
@@ -69,7 +73,13 @@ static void invalid(void) {
     sh2_stop status = sat_bus(master, SAT_PTMR, 2, 1, &trigger);
     assert(status == (cmd == 0x1009 ? SH2_BAD_INPUT : SH2_UNSUPPORTED));
     assert(!v.done && !v.drawn && !v.pending);
+    assert(!memcmp(before, v.fb, sizeof before));
   }
+  const guest_write late[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 64},
+                              {SAT_V1 + 10, 0x101}, {SAT_V1 + 512, 0xffff}, {SAT_V1 + 32, 4}};
+  guest(&m, 7, late, 6);
+  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_UNSUPPORTED);
+  assert(!memcmp(before, v.fb, sizeof before) && !v.done && !v.drawn);
   const guest_write bad[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 65535},
                              {SAT_V1 + 10, 0x101}};
   guest(&m, 7, bad, 4);

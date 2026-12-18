@@ -7,7 +7,7 @@ enum {
   SAT_LOW = 0x00200000, SAT_HIGH = 0x06000000, SAT_SIZE = 0x100000,
   SAT_COMREG = 0x2010001f, SAT_SSHON = 2, SAT_SSHOFF = 3,
   SAT_TO_SLAVE = 0x21000000, SAT_TO_MASTER = 0x21800000,
-  SAT_ABUS = 0x02000000, SAT_DMA = 2, SAT_DMA_END = 0x4b,
+  SAT_SCU = 0x05fe0000, SAT_ABUS = 0x02000000, SAT_DMA = 2, SAT_DMA_END = 0x4b,
   SAT_CAPTURE = 0x60, SAT_HZ = 28636400, SAT_MASTER = 0, SAT_SLAVE = 1
 };
 
@@ -51,6 +51,10 @@ struct sat_machine {
   struct sat_cd *cd;
   struct sat_video *video;
   sat_chip chip[2];
+  uint32_t ims;
+  struct { uint32_t src, dst, bytes, add; } d0;
+  // Optional resident image with guarded overlays. Zero disables routing.
+  uint32_t resident, code_size;
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
   uint8_t cartridge[1024];
   struct {
@@ -77,6 +81,7 @@ sh2_stop sat_fill(sat_chip *);
 void sat_purge(sat_chip *);
 void sat_slave(sat_machine *, int start);
 sh2_stop sat_bus(void *, uint32_t, unsigned, int, uint32_t *);
+sh2_stop sat_scu(sat_machine *, unsigned, unsigned, int, uint32_t *);
 sh2_stop sat_dma_start(sat_machine *, uint32_t src, uint32_t dst, uint32_t length);
 void sat_dma_reset(sat_machine *);
 // One budget unit is one issued instruction, exception entry or device edge.

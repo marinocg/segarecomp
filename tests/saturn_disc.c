@@ -87,8 +87,16 @@ int main(int argc, char **argv) {
     put(SAT_HIRQ, 0);
     sat_dma_reset(&board);
   }
-  assert(play(21) == SH2_MISSING);
+  // Retry exactly the faulting bus transaction, never restart at CR1.
+  assert(play(21) == SH2_MISSING && cd.index == 3);
+  value = 1;
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &value) == SH2_MISSING && cd.index == 3);
+  cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
   assert(play(22) == SH2_BUS_ERROR);
+  cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
   bytes[19 * 2048] ^= 1;
-  assert(play(19) == SH2_CHANGED);
+  assert(play(19) == SH2_CHANGED && cd.index == 3 && !cd.buffered && !cd.sector[0]);
+  bytes[19 * 2048] ^= 1;
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &value) == SH2_OK);
+  assert(!cd.index && cd.buffered == modules && cd.sector[0] == 0xe1);
 }

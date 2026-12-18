@@ -86,7 +86,7 @@ def compile_run(cc, out, name, *args):
     exe = out / f"{name}.exe"
     subprocess.run([cc, *STRICT_C11, "-I", ROOT / "libs/codegen/c11/include",
                     "-I", out, "-I", BOARD, *units, BOARD / "machine.c", BOARD / "cd.c",
-                    BOARD / "video.c", HERE / f"{name}.c", "-o", exe], check=True, timeout=60)
+                    BOARD / "scu.c", BOARD / "video.c", HERE / f"{name}.c", "-o", exe], check=True, timeout=60)
     subprocess.run([exe, *args], check=True, timeout=10)
 
 
@@ -100,7 +100,7 @@ def reference(rows):
     return pixels
 
 
-def run(generator, cc):
+def run(generator, cc, cxx, aot):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         subprocess.run([generator, out, "--saturn"], check=True, timeout=15)
@@ -116,6 +116,8 @@ def run(generator, cc):
         cd = out / "disc"
         cd.mkdir()
         compile_run(cc, cd, "saturn_disc", disc(generator, cd))
+        import saturn_guest
+        saturn_guest.run(cd, cc, cxx, aot, ROOT, media)
 
 
 if __name__ == "__main__":

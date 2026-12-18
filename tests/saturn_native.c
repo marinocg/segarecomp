@@ -500,7 +500,66 @@ static void timed_edges(unsigned budget) {
   m.scu_ticks = 1;
   assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH, 4) == SH2_CYCLE_OVERFLOW);
 }
+static void registers(void) {
+  boot();
+  uint32_t x = 0;
+  assert(sat_fill(&m.chip[0]) == SH2_OK);
+  store(master, 0xfffffe92, 1, 16);
+  assert(!m.chip[0].line_valid && !get(master, 0xfffffe92, 1));
+  assert(sat_bus(master->ctx, SAT_SCU, 2, 1, &x) == SH2_BUS_ERROR);
+  assert(sat_bus(master->ctx, SAT_SCU + 20, 4, 1, &x) == SH2_UNSUPPORTED);
+  assert(get(master, SAT_SCU + 0xa0, 4) == 0xbfff);
+  store(master, SAT_SCU, 4, SAT_ABUS);
+  store(master, SAT_SCU + 4, 4, SAT_HIGH);
+  store(master, SAT_SCU + 8, 4, 4);
+  store(master, SAT_SCU + 12, 4, 0x102);
+  store(master, SAT_SCU + 16, 4, 0x101);
+  assert(get(master, SAT_SCU + 0x7c, 4) == 16);
+  assert(sat_bus(master->ctx, SAT_SCU, 4, 1, &x) == SH2_BUS_ERROR);
+  master->sleeping = 1;
+  assert(sat_run(&m, 2) == SH2_BUDGET && get(master, SAT_SCU + 0xa4, 4) == 0x800);
+  store(master, SAT_SCU + 0xa4, 4, 0xffffffff);
+  assert(m.dma.pending);
+  store(master, SAT_SCU + 0xa4, 4, 0xfffff7ff);
+  assert(!get(master, SAT_SCU + 0xa4, 4) && !get(master, SAT_SCU + 0x7c, 4));
+}
+
+static void synchronous(void) {
+  boot();
+  master->image = 8;
+  master->pc = 0xb008;
+  unsigned top = master->r[15];
+  store(master, SAT_LOW + 32 * 4, 4, 0xb00c);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0xb00c);
+  assert(get(master, top - 8, 4) == 0xb00a && get(master, top - 4, 4) == 0);
+  assert(sat_run(&m, 2) == SH2_BUDGET && master->pc == 0xb00a && master->r[15] == top);
+  assert(!m.chip[0].acknowledgements);
+  m.chip[0].capture = 1;
+  master->sr = 0xf0;
+  master->pc = 0xb008;
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[0].capture);
+  assert(get(master, top - 4, 4) == 0xf0 && !m.chip[0].acknowledgements);
+}
+
+static void atomic_bytes(void) {
+  boot();
+  master->image = 8;
+  master->pc = 0xb000;
+  master->gbr = master->r[3] = SAT_LOW + 2048;
+  assert(sat_run(&m, 1) == SH2_BUDGET && (master->sr & 1));
+  assert(get(master, master->gbr, 1) == 128);
+  master->pc = 0xb000;
+  assert(sat_run(&m, 1) == SH2_BUDGET && !(master->sr & 1));
+  assert(sat_run(&m, 3) == SH2_BUDGET && get(master, master->gbr, 1) == 0x43);
+  master->pc = 0xb000;
+  master->r[3] = SAT_COMREG;
+  assert(sat_run(&m, 1) == SH2_UPDATE_UNAVAILABLE && !m.command && master->pc == 0xb000);
+}
+
 int main(void) {
+  registers();
+  synchronous();
+  atomic_bytes();
   for (unsigned i = 0; i < 2; ++i)
     for (int dma = 0; dma < 2; ++dma)
       for (int purge = 0; purge < 2; ++purge)
