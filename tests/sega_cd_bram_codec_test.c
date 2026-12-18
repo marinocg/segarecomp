@@ -193,8 +193,8 @@ int main(void) {
     check(scd_bram_find(&img, first, &k, &e) == SCD_BRAM_NOT_FOUND, "TESTFILE___ is gone");
     /* overwrite credit and admission limits */
     check(scd_bram_admit(&img, second, 123U, &replace) == SCD_BRAM_OK && replace == 0, "same name: the old size is credited (123 + 2 - ... fits)");
-    check(scd_bram_admit(&img, first, 123U, &replace) == SCD_BRAM_NO_ROOM, "a new 123-block file with 1 file present needs the next directory block: no room");
-    check(scd_bram_admit(&img, first, 122U, &replace) == SCD_BRAM_OK, "a new 122-block file fits exactly (free reaches 0)");
+    check(scd_bram_admit(&img, first, 124U, &replace) == SCD_BRAM_NO_ROOM, "a new 124-block file with 123 free: no room");
+    check(scd_bram_admit(&img, first, 123U, &replace) == SCD_BRAM_OK, "a new 123-block file fits: its directory entry goes into the first file's block (ADR 0372)");
     check(scd_bram_admit(&img, first, 0U, &replace) == SCD_BRAM_NO_ROOM, "a zero-block file is never admitted");
     /* correctly encoded metadata that contradicts itself: readable, never written to */
     {
@@ -234,6 +234,21 @@ int main(void) {
       memcpy(media, saved, sizeof saved);
       memset(dirty, 0, sizeof dirty);
     }
+    { /* full: the counter is -1, a full medium still reconciles, and an overwrite gets the old size only (the observed rule) */
+      static uint8_t saved[8192];
+      uint32_t shown = 1U, count = 0U, lowest = 0U;
+      memcpy(saved, media, sizeof saved);
+      check(scd_bram_append(&img, first, SCD_BRAM_MODE_PLAIN, 123U) == SCD_BRAM_OK && scd_bram_counters(&img, &fr, &fi) == SCD_BRAM_OK && fr == 0U && fi == 2U, "filled up: 0 free, 2 files");
+      check(media[8192 - 64 + 0x10] == 0xFF && media[8192 - 64 + 0x11] == 0xFF && scd_bram_stat(media + 8192 - 64, &shown, &count) == SCD_BRAM_OK && shown == 0U && count == 2U,
+            "  ... stored as -1");
+      check(scd_bram_reconcile(&img) == SCD_BRAM_OK && scd_bram_admit(&img, (const uint8_t *)"THIRD______", 1U, &replace) == SCD_BRAM_NO_ROOM, "  ... consistent, and without room");
+      check(scd_bram_admit(&img, first, 123U, &replace) == SCD_BRAM_NO_ROOM && scd_bram_admit(&img, first, 122U, &replace) == SCD_BRAM_OK && replace == 1,
+            "  ... the same name again: free + the old size, not the directory block the delete frees");
+      check(scd_bram_directory(&img, &lowest, &count) == SCD_BRAM_OK && lowest == 126U && count == 1U, "  ... one directory block");
+      check(scd_bram_delete(&img, 1U) == SCD_BRAM_OK && scd_bram_counters(&img, &fr, &fi) == SCD_BRAM_OK && fr == 123U && fi == 1U, "  ... and a delete gives everything back");
+      memcpy(media, saved, sizeof saved);
+      memset(dirty, 0, sizeof dirty);
+    }
     /* corrupt counters / directory are reported */
     media[8192 - 64 + 0x18] = 0x12;
     media[8192 - 64 + 0x1A] = 0x34;
@@ -242,6 +257,69 @@ int main(void) {
     media[8192 - 64 + 0x1A] = 0x00;
     memset(media + 0x1F80, 0xA5, 64);
     check(scd_bram_find(&img, second, &k, &e) == SCD_BRAM_CORRUPT, "an uncorrectable directory block is reported corrupt");
+  }
+
+  /* what makes a medium formatted, unformatted or of another format (observed on an original, ADR 0372) */
+  {
+    static const struct {
+      uint32_t at, length;
+      const char *text, *label;
+      int want;
+    } rows[] = {{0U, 0U, "", "untouched", SCD_BRAM_FORMATTED},
+                {12U, 4U, "XXXX", "other version bytes", SCD_BRAM_FORMATTED},
+                {16U, 8U, "XXXXXXXX", "only the third long word of RAM_CARTRIDGE", SCD_BRAM_FORMATTED},
+                {20U, 12U, "XXXXXXXXXXXX", "only the first", SCD_BRAM_FORMATTED},
+                {16U, 12U, "XXXXXXXXXXXX", "only the fourth, which does not count", SCD_BRAM_UNFORMATTED},
+                {3U, 1U, "0", "another name", SCD_BRAM_OTHER_FORMAT},
+                {11U, 1U, "X", "no 0 behind the name", SCD_BRAM_OTHER_FORMAT},
+                {3U, 1U, "a", "a name that is none (lower case)", SCD_BRAM_UNFORMATTED},
+                {3U, 1U, " ", "a name that is none (space)", SCD_BRAM_UNFORMATTED}};
+    uint8_t footer[64];
+    for (i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+      scd_bram_format_footer(footer, 128U);
+      memcpy(footer + 0x20 + rows[i].at, rows[i].text, rows[i].length);
+      check(scd_bram_classify(footer) == rows[i].want, rows[i].label);
+    }
+  }
+
+  /* the largest cartridge: 8192 blocks, every block number above one byte, and as many files as it can hold */
+  {
+    static uint8_t media[SCD_BRAM_CART_BLOCKS * 64U], dirty[SCD_BRAM_CART_BLOCKS];
+    static ScdBramEntry entries[SCD_BRAM_MAX_FILES];
+    ScdBramImage img = {media, dirty, SCD_BRAM_CART_BLOCKS};
+    ScdBramEntry e;
+    uint8_t name[11], pair[32], plain[64];
+    int32_t stored = 0, replace = 0;
+    uint32_t fr = 0U, fi = 0U, k = 0U, first = 0U, count = 0U;
+    scd_bram_format_footer(media + sizeof media - 64U, SCD_BRAM_CART_BLOCKS);
+    check(scd_bram_counters(&img, &fr, &fi) == SCD_BRAM_OK && fr == 8189U && fi == 0U, "512 KiB formatted: free 8189");
+    check(scd_bram_append(&img, (const uint8_t *)"BIG________", SCD_BRAM_MODE_PLAIN, 8000U) == SCD_BRAM_OK && scd_bram_append_start(&img) == 8001U, "an 8000-block file");
+    memset(plain, 0x5A, sizeof plain);
+    scd_bram_store(&img, 8001U, SCD_BRAM_MODE_PLAIN, plain);
+    check(scd_bram_append(&img, (const uint8_t *)"LAST_______", SCD_BRAM_MODE_PLAIN, 1U) == SCD_BRAM_OK && scd_bram_delete(&img, 0U) == SCD_BRAM_OK &&
+              scd_bram_find(&img, (const uint8_t *)"LAST_______", &k, &e) == SCD_BRAM_OK && e.start == 1U && media[64] == 0x5A && dirty[1] == 1U && dirty[8190] == 1U,
+          "  ... deleted: the file behind it moves 8000 blocks down");
+    /* one-block files, two entries per directory block */
+    for (k = 0; k < SCD_BRAM_MAX_FILES; k += 2U) {
+      uint32_t j;
+      for (j = 0; j < 2U; ++j) {
+        char text[16];
+        (void)snprintf(text, sizeof text, "F%010u", (unsigned)(k + j));
+        entry_bytes(pair + (j == 0U ? 16 : 0), text, 0x00, (uint16_t)(k + j + 1U), 1);
+      }
+      scd_bram_encode(pair, media + 64U * (SCD_BRAM_CART_BLOCKS - 2U - k / 2U));
+    }
+    scd_bram_repeat_put(media + sizeof media - 64U + 0x10, 0xFFFFU);
+    scd_bram_repeat_put(media + sizeof media - 64U + 0x18, SCD_BRAM_MAX_FILES);
+    check(scd_bram_list(&img, entries, &stored, &fi) == SCD_BRAM_OK && fi == 5460U && entries[5459].start == 5460U && stored == -1, "5460 one-block files: all listed");
+    check(scd_bram_directory(&img, &first, &count) == SCD_BRAM_OK && first == 5461U && count == 2730U && scd_bram_reconcile(&img) == SCD_BRAM_OK, "  ... the directory meets the data, and the counters agree");
+    memcpy(name, "F0000005459", sizeof name);
+    check(scd_bram_admit(&img, name, 1U, &replace) == SCD_BRAM_NO_ROOM && replace == 5459, "  ... no room, not even for the same name again");
+    check(scd_bram_entry(&img, 5459U, &e) == SCD_BRAM_OK && e.start == 5460U && scd_bram_entry(&img, 5460U, &e) == SCD_BRAM_NOT_FOUND, "  ... the last entry by its number");
+    check(scd_bram_delete(&img, 5459U) == SCD_BRAM_OK && scd_bram_counters(&img, &fr, &fi) == SCD_BRAM_OK && fr == 1U && fi == 5459U, "  ... one deleted: 1 free");
+    check(scd_bram_append(&img, name, SCD_BRAM_MODE_PLAIN, 1U) == SCD_BRAM_OK && scd_bram_reconcile(&img) == SCD_BRAM_OK, "  ... and written again");
+    scd_bram_repeat_put(media + sizeof media - 64U + 0x18, SCD_BRAM_MAX_FILES + 1U);
+    check(scd_bram_list(&img, entries, &stored, &fi) == SCD_BRAM_CORRUPT, "  ... a file count the medium cannot hold is refused before a directory block is read");
   }
 
   printf("%d failure(s)\n", failures);

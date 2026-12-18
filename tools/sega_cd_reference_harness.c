@@ -6,7 +6,10 @@
  * compiled by the product build or CI; the BIOS image, the disc and every dump stay in ignored local storage.
  *
  *   reference <system dir with bios_CD_U/E/J.bin> <save dir> <disc.cue> <frames> <out dir> [--pad "<from>-<to>:<mask hex>"]... [--bram <8192-byte image>] [--until <work RAM offset>=<word>]
- *             [--dump-at <frame>]...
+ *             [--dump-at <frame>]... [--cart <image>|none] [--cart-id <hex>]
+ *
+ * --cart: the external backup RAM cartridge: an image of 2^n bytes, 8 KiB to 512 KiB (its size gives the identification byte), or `none` for an empty slot. Without it the slot holds what the
+ * emulator puts there by itself (a formatted 512 KiB cartridge). --cart-id replaces the identification byte alone. The cartridge after the run is cart.bin.
  *
  * Outputs (guest byte order): work_ram.bin, vram.bin, prg_ram.bin, word_ram.bin, bram.bin, cram.bin (the emulator's packed 9-bit colours, little-endian), vsram.bin,
  * vdp_regs.bin, regs.json; with --dump-at also NNNNNN.ppm frames.
@@ -88,6 +91,35 @@ static void dump(const char *dir, const char *name, const uint8_t *data, size_t 
   fclose(f);
 }
 
+/* The cartridge slot: nothing (unused reads and writes), or a backup RAM cartridge holding an image. The emulator's own cartridge is already mapped; its state is replaced. */
+static int cartridge(const char *path, const char *id) {
+  FILE *f;
+  long size;
+  unsigned i;
+  if (strcmp(path, "none") == 0) {
+    for (i = 0x40U; i < 0x80U; ++i) {
+      m68k.memory_map[i].base = NULL;
+      m68k.memory_map[i].read8 = m68k_read_bus_8;
+      m68k.memory_map[i].read16 = m68k_read_bus_16;
+      m68k.memory_map[i].write8 = m68k_unused_8_w;
+      m68k.memory_map[i].write16 = m68k_unused_16_w;
+    }
+    scd.cartridge.id = 0;
+    return 0;
+  }
+  f = fopen(path, "rb");
+  if (f == NULL) return -1;
+  fseek(f, 0, SEEK_END);
+  size = ftell(f);
+  fseek(f, 0, SEEK_SET); /* the emulator replaces the file functions, but not rewind */
+  for (i = 0; i < 7U && size != 8192L << i; ++i) {}
+  if (i == 7U || fread(scd.cartridge.area, 1, (size_t)size, f) != (size_t)size) { fclose(f); return -1; }
+  fclose(f);
+  scd.cartridge.id = (uint8)(id != NULL ? strtoul(id, NULL, 16) : i);
+  scd.cartridge.mask = (uint32)size - 1U;
+  return 0;
+}
+
 static void picture(const char *dir) {
   char path[1024];
   FILE *f;
@@ -110,7 +142,7 @@ int main(int argc, char **argv) {
   struct retro_game_info game;
   unsigned frames, until_at = 0U, until_value = 0U, shots[256], i;
   int arg, has_until = 0, nshots = 0, hit = 0;
-  const char *bram = NULL, *out;
+  const char *bram = NULL, *image = NULL, *cart_id = NULL, *out;
   FILE *f;
   char path[1024];
   if (argc < 6) return 2;
@@ -124,6 +156,10 @@ int main(int argc, char **argv) {
       g_pads += 1;
     } else if (strcmp(argv[arg], "--bram") == 0) {
       bram = argv[arg + 1];
+    } else if (strcmp(argv[arg], "--cart") == 0) {
+      image = argv[arg + 1];
+    } else if (strcmp(argv[arg], "--cart-id") == 0) {
+      cart_id = argv[arg + 1];
     } else if (strcmp(argv[arg], "--until") == 0) {
       if (sscanf(argv[arg + 1], "%x=%x", &until_at, &until_value) != 2) return 2;
       has_until = 1;
@@ -149,6 +185,7 @@ int main(int argc, char **argv) {
     if (f == NULL || fread(scd.bram, 1, sizeof scd.bram, f) != sizeof scd.bram) { fprintf(stderr, "bad backup RAM image\n"); return 2; }
     fclose(f);
   }
+  if (image != NULL && cartridge(image, cart_id) != 0) { fprintf(stderr, "bad cartridge image\n"); return 2; }
   for (g_frame = 0; g_frame < frames; ++g_frame) {
     retro_run();
     for (i = 0; i < (unsigned)nshots; ++i)
@@ -164,10 +201,11 @@ int main(int argc, char **argv) {
   dump(out, "prg_ram.bin", scd.prg_ram, sizeof scd.prg_ram, 1);
   dump(out, "word_ram.bin", scd.word_ram_2M, sizeof scd.word_ram_2M, 1);
   dump(out, "bram.bin", scd.bram, sizeof scd.bram, 0);
+  if (image != NULL && strcmp(image, "none") != 0) dump(out, "cart.bin", scd.cartridge.area, scd.cartridge.mask + 1U, 0);
   snprintf(path, sizeof path, "%s/regs.json", out);
   f = fopen(path, "w");
   if (f == NULL) return 2;
-  fprintf(f, "{\"frames\": %u, \"until\": %s, \"main_pc\": %u, \"sub_pc\": %u, \"main_sp\": %u, \"pal\": %d, \"gate_array\": [", g_frame, hit ? "true" : "false", m68k.pc, s68k.pc, m68k.dar[15], (int)vdp_pal);
+  fprintf(f, "{\"frames\": %u, \"until\": %s, \"main_pc\": %u, \"sub_pc\": %u, \"main_sp\": %u, \"pal\": %d, \"cart_write\": %u, \"gate_array\": [", g_frame, hit ? "true" : "false", m68k.pc, s68k.pc, m68k.dar[15], (int)vdp_pal, (unsigned)scd.cartridge.prot);
   for (i = 0; i < 0x40U; ++i) fprintf(f, "%s%u", i != 0U ? ", " : "", scd.regs[i].w);
   fprintf(f, "]}\n");
   fclose(f);

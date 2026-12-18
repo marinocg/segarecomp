@@ -22,7 +22,7 @@
 /* The one version of the firmware. Every other statement of it is derived (the ROM shape's serial field, status, --describe, the identity) or checked against
  * it (abi/inventory.json, by tools/sega_cd_firmware_report.py check). */
 #define SCD_NATIVE_VERSION_MAJOR 0
-#define SCD_NATIVE_VERSION_MINOR 11
+#define SCD_NATIVE_VERSION_MINOR 12
 #define SCD_NATIVE_VERSION_PATCH 0
 #define SCD_NATIVE_TEXT_(x) #x
 #define SCD_NATIVE_TEXT(x) SCD_NATIVE_TEXT_(x)
@@ -88,6 +88,7 @@ static inline const ScdNativeProfile *scd_native_profile_named(const char *id) {
 #define SCD_NATIVE_MAIN_TRAP00_SLOT 0xFFFD18U
 #define SCD_NATIVE_MAIN_CHKERR_SLOT 0xFFFD78U    /* CHK; then address error and illegal instruction, zero divide, TRAPV, line A, line F, privilege, trace (ADR 0370) */
 #define SCD_NATIVE_MAIN_VINT_EX_SLOT 0xFFFDA8U
+#define SCD_NATIVE_MAIN_BURAM_SLOT 0xFFFDAEU     /* _mburam: the backup RAM cartridge's service (ADR 0372) */
 #define SCD_NATIVE_MAIN_VDP_CACHE 0xFFFDB4U      /* one word per VDP register 0-18 (the last $8rvv written) */
 #define SCD_NATIVE_MAIN_VINT_COUNT 0xFFFE27U     /* frame counter byte VBLANK_HANDLER increments */
 #define SCD_NATIVE_MAIN_PLANE_WIDTH 0xFFFE2EU     /* bytes of a nametable row, 128 from the start */
@@ -133,6 +134,8 @@ enum {
   SCD_NSVC_M_VBLANK_RET,           /* ... the pads, and the return */
   SCD_NSVC_M_ENTITY_RET,           /* PROCESS_ENTITIES: after an entity's routine (ADR 0370) */
   SCD_NSVC_M_ENTITY_MORE,          /* ... more empty entities */
+  SCD_NSVC_M_BURAM,                /* _mburam (ADR 0372) */
+  SCD_NSVC_M_BURAM_STEP,           /* ... continuation of a call: its next step */
   SCD_NSVC_M_FIXED_END,
   /* main library run, $280.. */
   SCD_NSVC_M_LIB0 = 0x0180,        /* .. +72 */
@@ -210,7 +213,7 @@ static inline uint32_t scd_native_main_slot_default(uint32_t index) {
   case 2U: return SCD_NSVC_M_RTE;        /* _mlevel4 */
   case 3U: return SCD_NSVC_M_RTE;        /* _mlevel2 */
   case 28U: return SCD_NSVC_M_RTS;       /* _vint_ex */
-  case 29U: return SCD_NSVC_M_RTS;       /* the slot behind it, which nothing here calls */
+  case 29U: return SCD_NSVC_M_BURAM;     /* _mburam */
   default: return SCD_NSVC_M_SLOT_FAULT0 + index;
   }
 }
@@ -227,14 +230,14 @@ static inline uint32_t scd_native_sub_slot_default(uint32_t index) {
   return SCD_NSVC_NONE;
 }
 
-/* Documented selectors (inventory documentation agreed, single_source or disputed) of the sub service entries: a call with one of them that the
+/* Documented selectors (inventory documentation agreed, single_source or disputed) of the service entries: a call with one of them that the
  * native firmware does not implement is the firmware fault `unimplemented entry`; any other selector is `unknown selector`. */
 static inline int scd_native_selector_documented(uint32_t service, uint32_t selector) {
   if (service == SCD_NSVC_S_CDBIOS)
     return (selector >= 0x02U && selector <= 0x0AU) || (selector >= 0x10U && selector <= 0x19U) || (selector >= 0x1EU && selector <= 0x21U) ||
            (selector >= 0x80U && selector <= 0x87U) || (selector >= 0x89U && selector <= 0x96U);
   if (service == SCD_NSVC_S_CDBOOT) return selector <= 0x05U;
-  if (service == SCD_NSVC_S_BURAM) return selector <= 0x08U;
+  if (service == SCD_NSVC_S_BURAM || service == SCD_NSVC_M_BURAM) return selector <= 0x08U;
   return 0;
 }
 

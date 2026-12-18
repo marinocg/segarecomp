@@ -126,14 +126,13 @@ def main():
         cue3 = build_disc(tmp / "disc3", note="third")
         cue4 = build_disc(tmp / "disc4", note="fourth")
 
-        # ---- A0: no remembered BIOS and a disc that is not a US disc: the native firmware is not offered; nothing is addable until a BIOS is chosen ----
+        # ---- A0: no remembered BIOS: a Japanese disc is offered the native firmware (ADR 0371); a disc that names no region is not, and nothing is addable until a BIOS is chosen ----
         w0 = Window(tmp, "a0")
         cue_j = build_disc(tmp / "discj", note="japan", region="J")
-        t = w0.run(inspect(cue_j, "expect page=import", "expect review=needs_choice", "expect review_disc.0=ok", "expect review_bios.0=none", "expect review_options.0=-", "expect review_selected=0",
-                           "review_use_native 0", "frames 2", "expect review_bios.0=none", "review_add", "review_prepare", "frames 4", "expect review=needs_choice", "expect page=import",
+        t = w0.run(inspect(cue_j, "expect page=import", "expect review=valid", "expect review_disc.0=ok", "expect review_bios.0=native", "expect review_selected=1",
                            "review_bios 0 %s" % jpn, "frames 2", "expect review_bios.0=chosen:Japan", "expect review=valid", "quit"))
-        held(t, "A0: a Japanese disc without a BIOS -> a request (nothing addable, nothing added), the US firmware is refused, the user's BIOS makes it addable")
-        check("scd=native_refused reason=firmware_region_unsupported" in "\n".join(t) and w0.games() == [], "A0: the refusal is the typed region class; nothing was added")
+        held(t, "A0: a Japanese disc without a BIOS -> the native firmware is offered; the user's BIOS is one choice away")
+        check(w0.games() == [], "A0: nothing was added")
         cue_u = build_disc(tmp / "discu", note="unknown region", region="   ")
         t = w0.run(inspect(cue_u, "expect review=needs_choice", "expect review_bios.0=none", "review_use_native 0", "frames 2", "expect review_bios.0=none", "expect review=needs_choice",
                            "review_bios 0 %s" % usa, "frames 2", "expect review_bios.0=chosen:USA", "expect review=valid", "quit"))

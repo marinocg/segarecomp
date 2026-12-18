@@ -77,7 +77,7 @@ choice. **A state is never loaded when a game starts.**
 * **Heads-up:** loading an older state or rewinding rolls the in-memory backup RAM back too, and a clean exit then stores THAT timeline as the game's save (the previous generation is kept as `.prev`). Save in the game as you normally would before experimenting.
 * **Backup RAM:** a state contains the game's backup RAM as it was; **loading a state or rewinding changes only the copy in memory**. The file in the game's folder is written, as before, only when a normal session **ends cleanly**
   (through the same candidate-and-rename step and `.prev` generation as ADR 0252), and it then holds the timeline you ended the session on. Browsing and cancelling the rewind screen, a refused state and a failed save never write it.
-  A state saved in a session that has backup RAM is refused by one that does not, so a state can never hand a session memory it could not store.
+  A state saved in a session that has backup RAM is refused by one that does not, so a state can never hand a session memory it could not store. The same holds for a backup RAM cartridge (ADR 0372), its size included.
 * **Rewind span:** a Sega CD moment is about 1.1 MiB (the machine has 832 KiB of RAM and a 64 KiB PCM memory), so the 96 MiB default holds about 86 moments: **about 43 seconds** at the default 500 ms cadence rather than 60. The rewind screen
   says how many seconds are really kept. Nothing is compressed to reach 60 s.
 * **After a load** the host audio queue and the CD-DA staging buffer are dropped, the audio presenter and pacing restart, and held keys are released; the machine's own audio state (mixer queue, drive, chips) is the restored one, so

@@ -680,7 +680,8 @@ typedef struct ScdNativeCd {
  * with nothing loaded (the guest may have written the medium between calls). Plain integers. */
 #define SCD_NATIVE_BRAM_BYTES 8192U
 #define SCD_NATIVE_BRAM_BLOCKS 128U
-typedef struct ScdNativeBram {
+typedef struct ScdNativeBramCall {
+  uint32_t blocks;                            /* 64-byte blocks of the medium the call found; 0: no cartridge (_mburam only) */
   uint32_t initialized;                       /* BRMINIT has run (every other selector requires it) */
   uint32_t busy;                              /* the selector of the call in progress + 1, or 0 */
   uint32_t phase, index, carry;
@@ -688,6 +689,9 @@ typedef struct ScdNativeBram {
   uint32_t mode, size, start, found_start, found_size;
   uint32_t out_mask, out_d0, out_d1, out_a0;  /* registers the return sets (bit 0 D0.W, bit 1 D1.B, bit 2 D1.W, bit 3 A0.L) */
   uint8_t name[12];
+} ScdNativeBramCall;
+typedef struct ScdNativeBram {
+  ScdNativeBramCall call;
   uint8_t loaded[SCD_NATIVE_BRAM_BLOCKS];
   uint8_t dirty[SCD_NATIVE_BRAM_BLOCKS];
   uint8_t media[SCD_NATIVE_BRAM_BYTES];
@@ -706,7 +710,24 @@ typedef struct ScdNativeFirmware {
   uint64_t steps[2];                                /* native steps retired per processor (report) */
   ScdNativeCd cd;                                   /* the sub kernel's CD layer (slice 2) */
   ScdNativeBram bram;                               /* the _BURAM service (slice 4) */
+  ScdNativeBramCall mburam;                         /* the _mburam service (ADR 0372); the image of its call lies with the cartridge */
 } ScdNativeFirmware;
+
+/* ADR 0372 (scd_ram_cart.c): the external backup RAM cartridge, allocated only for a machine that has one. */
+#define SCD_RAM_CART_MIN_BYTES 0x4000U
+#define SCD_RAM_CART_MAX_BYTES 0x80000U
+#define SCD_RAM_CART_MAX_BLOCKS (SCD_RAM_CART_MAX_BYTES / 64U)
+typedef struct ScdRamCart {
+  uint32_t size;                              /* a power of two, 16 KiB to 512 KiB */
+  uint32_t id;                                /* the identification byte: size = 8 KiB << id */
+  uint8_t protect;                            /* the last byte written to the write-protect register; bit 0: writes reach the memory */
+  uint8_t bytes[SCD_RAM_CART_MAX_BYTES];
+  uint64_t reads, writes;
+  /* the native _mburam call in progress: the blocks it loaded or changed, as in ScdNativeBram */
+  uint8_t loaded[SCD_RAM_CART_MAX_BLOCKS];
+  uint8_t dirty[SCD_RAM_CART_MAX_BLOCKS];
+  uint8_t image[SCD_RAM_CART_MAX_BYTES];
+} ScdRamCart;
 
 typedef struct ScdMachine {
   ScdCpu cpu[2];
@@ -789,6 +810,7 @@ typedef struct ScdMachine {
   uint8_t backup_ram_present;
   uint8_t backup_ram[SCD_BACKUP_RAM_BYTES];
   uint64_t backup_ram_reads, backup_ram_writes;
+  ScdRamCart *ram_cart;                   /* ADR 0372: the external backup RAM cartridge (--ram-cartridge), or NULL: the slot is open bus, as before */
   /* SEG-070-T002 (ADR 0149): the optional timed standard-pad machine input (--input-script), or NULL: then no pad event exists and
    * every behaviour and report is that of SEG-065. */
   struct ScdInput *input;
@@ -912,7 +934,7 @@ typedef struct ScdNativeStateVisitor {
   void (*u64)(void *context, uint64_t *value);
   void (*bytes)(void *context, uint8_t *data, uint32_t length);
 } ScdNativeStateVisitor;
-void scd_native_state_visit(ScdNativeFirmware *n, const ScdNativeStateVisitor *v);
+void scd_native_state_visit(ScdMachine *m, const ScdNativeStateVisitor *v);
 int scd_native_state_valid(const ScdMachine *m);
 
 /* SEG-154 (ADR 0366, scd_native.c): the native firmware. `scd_native_lookup` is the computed-control authority of the native entries (non-NULL:
@@ -970,6 +992,12 @@ const ScdZ80Ops *scd_z80_registered_ops(void);
 
 /* SEG-065-T002: install the backup RAM machine input (exactly SCD_BACKUP_RAM_BYTES bytes); 0 on success, -1 on a wrong length. */
 int scd_backup_ram_install(ScdMachine *m, const uint8_t *bytes, size_t length);
+/* ADR 0372: insert a backup RAM cartridge holding `bytes`. 0 on success; -1 for a length that is no supported size, or when there already is one. */
+int scd_ram_cart_supported(size_t length);
+int scd_ram_cart_install(ScdMachine *m, const uint8_t *bytes, size_t length);
+void scd_ram_cart_release(ScdMachine *m);
+/* One byte- or word-wide access of the main processor to $400000-$7FFFFF; the machine has a cartridge. */
+void scd_ram_cart_access(ScdMachine *m, uint32_t address, uint32_t width, int is_write, uint32_t *value);
 
 /* --- SEG-070-T002 (ADR 0149): timed standard-pad machine input (scd_input.c) ------------------------------------------------- */
 

@@ -926,9 +926,11 @@ void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const 
       const auto r = with_region(region);
       expect(r.refusal == scd::Refusal::firmware_region_unrecognized && std::string(scd::code(r.refusal)) == "firmware_region_unrecognized" && r.detail == fw::select_firmware_profile("").message, std::string("region rule: no region named: '") + region + "'");
     }
-    for (const char *region : {"J  ", "E  ", "8  "}) {
+    // ADR 0371: Japan and Europe have their own profiles, so a program built for the US console is refused as one for another console, never as an unsupported region
+    for (const auto &[region, profile] : {std::pair<const char *, const char *>{"J  ", "jp-model1"}, {"E  ", "eu-model1"}, {"8  ", "eu-model1"}}) {
       const auto r = with_region(region);
-      expect(r.refusal == scd::Refusal::firmware_region_unsupported && std::string(scd::code(r.refusal)) == "firmware_region_unsupported" && scd::message(r.refusal, r.detail).find("Use your own BIOS image") != std::string::npos, std::string("region rule: unsupported: '") + region + "'");
+      expect(!r.program_attached && r.refusal != scd::Refusal::firmware_region_unsupported && r.refusal != scd::Refusal::firmware_region_unrecognized && r.detail.find(std::string("this disc needs ") + profile) != std::string::npos,
+             std::string("region rule: another console's disc: '") + region + "'");
     }
   }
   {   // the wrong kind of program, both ways

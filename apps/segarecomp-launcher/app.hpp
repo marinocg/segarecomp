@@ -11,6 +11,7 @@
 #include "library_catalog.hpp"
 #include "older_build.hpp"
 #include "patch_library.hpp"
+#include "ram_cartridge.hpp"
 #include "sega_cd.hpp"
 #include "library_view.hpp"
 #include "storage.hpp"
@@ -150,6 +151,7 @@ struct Modal {
   bool keep_logs = false;
   std::string target;             // install_patch / remove_patch: the package identity; import_saves: the game the saves come from
   scd::SaveImportPlan saves;      // import_saves: what was checked when the sheet opened
+  scd::CartridgeImport cartridge = scd::CartridgeImport::nothing_to_do;   // import_saves: the other version's backup RAM cartridge (ADR 0372)
   bool code_bearing = false;      // install_patch: the package carries executable source and the sheet is the user's approval of its exact identity
 };
 
@@ -661,8 +663,15 @@ private:
   float draw_scd_recordings(LibraryEntry &entry, const StatusInfo &info, float w);
   // The fields of the shared Details cards that only a Sega CD game has (BIOS, disc, program, build mode, save data), drawn into the same card slots.
   [[nodiscard]] std::string scd_save_summary(const LibraryEntry &entry) const;
+  [[nodiscard]] std::string scd_cartridge_summary(const LibraryEntry &entry) const;   // ADR 0372
+  void scd_set_ram_cartridge(const std::string &id, bool on);
   // Copying the in-game saves from another version of the same disc (sega_cd.hpp import_saves). Only the original game's saves: a mod keeps its own.
-  struct ScdSaveOffer { std::string source_id, source_name; scd::SaveImportPlan plan; };
+  struct ScdSaveOffer {
+    std::string source_id, source_name;
+    scd::SaveImportPlan plan;
+    scd::CartridgeImport cartridge = scd::CartridgeImport::nothing_to_do;
+    [[nodiscard]] bool has_cartridge() const { return cartridge == scd::CartridgeImport::ready || cartridge == scd::CartridgeImport::needs_replace; }
+  };
   std::string scd_offers_id_;
   Uint64 scd_offers_at_ = 0;
   std::vector<ScdSaveOffer> scd_offers_;

@@ -322,7 +322,7 @@ def main():
         track[0x1F0:0x1F3] = b"J  "
         (japan / "track01.bin").write_bytes(track)
         code, out, err, lib_japan = launch(tmp, ["--firmware", "native", "--cue", japan / "disc.cue", "--build"], env, "lib-native-japan")
-        check(code == 3 and "refusal=firmware_region_unsupported" in out and not (lib_japan / "library.json").exists(), "native firmware: a Japanese disc is refused before anything is added or built")
+        check(code != 3 and "refusal=firmware_region_" not in out and "entry=sega-cd:" in out, "native firmware: a Japanese disc is accepted (ADR 0371) (%s)" % (out + err).replace("\n", " | ")[:300])
         track[0x1F0:0x1F3] = b"   "
         (japan / "track01.bin").write_bytes(track)
         code, out, err, lib_none = launch(tmp, ["--firmware", "native", "--cue", japan / "disc.cue", "--build"], env, "lib-native-noregion")
@@ -354,6 +354,18 @@ def main():
         code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native"], env, "lib-saves")
         check(code == 0 and result_line(out).startswith("saves=imported reason=imported files=2 from=sega-cd:") and "kept=" not in out and "run=" not in out, "saves: native -> BIOS, into a game without a save (%s)" % out.replace("\n", " | "))
         check(saves_of(lib_saves, False).read_bytes() == written and saves_of(lib_saves, True).read_bytes() == written, "saves: the BIOS version holds the same 8 KiB, the source is unchanged")
+        # ADR 0372: the backup RAM cartridge moves with the saves: never over another one without --replace-saves, which keeps it
+        theirs_cart, ours_cart = saves_of(lib_saves, True).with_name("ram-cartridge.bin"), saves_of(lib_saves, False).with_name("ram-cartridge.bin")
+        theirs_cart.write_bytes(b"\x11" * 0x8000)
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native"], env, "lib-saves")
+        check(code == 0 and "cartridge=imported reason=imported" in out and ours_cart.read_bytes() == b"\x11" * 0x8000, "cartridge: copied into a game without one (%s)" % out.replace("\n", " | "))
+        ours_cart.write_bytes(b"\x22" * 0x8000)
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native"], env, "lib-saves")
+        check(code == 5 and "cartridge=refused reason=needs_replace" in out and ours_cart.read_bytes() == b"\x22" * 0x8000, "cartridge: another one is not replaced without a word (%s)" % out.replace("\n", " | "))
+        code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native", "--replace-saves"], env, "lib-saves")
+        check(code == 0 and "kept=ram-cartridge.kept-1.bin" in out and ours_cart.read_bytes() == b"\x11" * 0x8000 and ours_cart.with_name("ram-cartridge.kept-1.bin").read_bytes() == b"\x22" * 0x8000 and
+              theirs_cart.read_bytes() == b"\x11" * 0x8000, "cartridge: --replace-saves keeps the previous one and replaces it")
+        theirs_cart.unlink()
         code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "native"], env, "lib-saves")
         check(code == 0 and result_line(out).startswith("saves=unchanged reason=identical"), "saves: identical media: nothing to do")
         code, out, err, _ = launch(tmp, [*with_bios, "--import-saves-from", "bios"], env, "lib-saves")

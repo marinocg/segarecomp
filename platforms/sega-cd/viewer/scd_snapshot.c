@@ -27,7 +27,7 @@
 
 enum {
   SEC_CPU = 1, SEC_CORE, SEC_PRG, SEC_WORD, SEC_WORK, SEC_GATE, SEC_CDC, SEC_CDD, SEC_PCM, SEC_GFX, SEC_AUDIO, SEC_BACKUP, SEC_INPUT, SEC_OVERLAY, SEC_DYNAMIC, SEC_LEDGER, SEC_HOST,
-  SEC_Z80, SEC_MOD, SEC_NATIVE, SEC_LAST = SEC_NATIVE
+  SEC_Z80, SEC_MOD, SEC_NATIVE, SEC_CART, SEC_LAST = SEC_CART
 };
 #define MOD_HEADER_BYTES (32U + 4U + 32U) /* identity, state schema, compatibility digest */
 #define SECTION_FLAG_REQUIRED 1U
@@ -39,13 +39,15 @@ enum {
 #define FLAG_Z80 0x0010U       /* the main-side Z80 is attached (with its sound devices) */
 #define FLAG_MOD 0x0020U       /* SEG-148-T007: a mod is attached: the state carries MODSTATE */
 #define FLAG_NATIVE 0x0040U    /* SEG-154 (ADR 0366 2.12): the native firmware runs the machine: the state carries its section */
-#define FLAG_MASK (FLAG_BACKUP | FLAG_INPUT | FLAG_OVERLAYS | FLAG_DYNAMIC | FLAG_Z80 | FLAG_MOD | FLAG_NATIVE)
+#define FLAG_CART 0x0080U      /* ADR 0372: a backup RAM cartridge is in the slot: the state carries its section */
+#define FLAG_MASK (FLAG_BACKUP | FLAG_INPUT | FLAG_OVERLAYS | FLAG_DYNAMIC | FLAG_Z80 | FLAG_MOD | FLAG_NATIVE | FLAG_CART)
 
-/* The sections a state with these flags holds, in file order: every fixed one, then the optional Z80, MODSTATE and native-firmware sections. */
+/* The sections a state with these flags holds, in file order: every fixed one, then the optional Z80, MODSTATE, native-firmware and cartridge sections. */
 static int section_expected(uint32_t id, uint16_t flags) {
   if (id == SEC_Z80) return (flags & FLAG_Z80) != 0U;
   if (id == SEC_MOD) return (flags & FLAG_MOD) != 0U;
   if (id == SEC_NATIVE) return (flags & FLAG_NATIVE) != 0U;
+  if (id == SEC_CART) return (flags & FLAG_CART) != 0U;
   return id >= 1U && id <= SEC_LAST;
 }
 static uint32_t section_count(uint16_t flags) {
@@ -62,7 +64,7 @@ static const uint32_t k_section_max[SEC_LAST + 1] = {
   0U, 512U, 1024U, SCD_PRG_RAM_BYTES, SCD_WORD_RAM_BYTES, SCD_WORK_RAM_BYTES, 1024U, SCD_CDC_BUFFER_BYTES + 2352U + 256U, 256U, 66000U, 256U,
   80000U, SCD_BACKUP_RAM_BYTES + 16U, 128U, 4U + SCD_OVERLAY_MAX_GROUPS * OVERLAY_ENTRY_BYTES, 16U + 2U * SCD_DYN_MAX_BINDINGS * DYN_BIND_BYTES, 8U + SCD_LEDGER_MAX * 8U,
   GENESIS_SNAPSHOT_PART_VDP_MAX + GENESIS_SNAPSHOT_PART_IO_MAX + 512U + RASTER_BYTES + GENESIS_VDP_VRAM_BYTES + 64U, 110000U, MOD_HEADER_BYTES + SCD_MOD_BODY_MAX,
-  4U + sizeof(ScdNativeFirmware) + 128U + 2U + GENESIS_RASTER_EXTRA_LINES * (GENESIS_VDP_REGISTER_COUNT * 2U + GENESIS_VDP_CRAM_BYTES + GENESIS_VDP_VSRAM_BYTES)};
+  4U + sizeof(ScdNativeFirmware) + 128U + SCD_RAM_CART_MAX_BLOCKS * 66U + 2U + GENESIS_RASTER_EXTRA_LINES * (GENESIS_VDP_REGISTER_COUNT * 2U + GENESIS_VDP_CRAM_BYTES + GENESIS_VDP_VSRAM_BYTES), 5U + SCD_RAM_CART_MAX_BYTES};
 
 static const char k_exec_tag[] = "segarecomp.scd.scdstate.exec.v1";
 static const char k_disc_tag[] = "segarecomp.scd.disc.v1";
@@ -195,6 +197,7 @@ static uint16_t machine_flags(const ScdMachine *m) {
   if (m->z80 != NULL) flags |= FLAG_Z80;
   if (m->mod_state != NULL) flags |= FLAG_MOD;
   if (m->native.active != 0U) flags |= FLAG_NATIVE;
+  if (m->ram_cart != NULL) flags |= FLAG_CART;
   return flags;
 }
 
@@ -220,6 +223,7 @@ static void exec_fingerprint(const ScdMachine *m, uint16_t flags, uint8_t out[32
     u32_update(&sha, p->entry_pc); u32_update(&sha, p->image_base); u32_update(&sha, p->image_disc_offset); u32_update(&sha, p->image_length);
   }
   u32_update(&sha, m->program->main_initial_ssp);
+  if (m->ram_cart != NULL) u32_update(&sha, m->ram_cart->size);
   if (m->overlays != NULL) {
     str_update(&sha, m->overlays->manifest_identity);
     u32_update(&sha, m->overlays->group_count);
@@ -504,6 +508,20 @@ static int get_backup(SvcReader *r, ScdMachine *s, const ScdMachine *live) {
   GU8(present);
   REQ(!r->error && present == (live->backup_ram_present ? 1U : 0U));
   if (present) svc_r_bytes(r, s->backup_ram, SCD_BACKUP_RAM_BYTES);   /* only the in-memory bytes: no file is read or written */
+  return svc_r_done(r);
+}
+
+/* ADR 0372: the cartridge: its size (the live one's: the fingerprint says so already), the write-protect register and the memory. As with the backup RAM, no file is read or written. */
+static void put_cart(SvcWriter *w, const ScdMachine *m) {
+  PU32(m->ram_cart->size);
+  PU8(m->ram_cart->protect);
+  svc_w_bytes(w, m->ram_cart->bytes, m->ram_cart->size);
+}
+
+static int get_cart(SvcReader *r, ScdMachine *s) {
+  REQ(svc_r_u32(r) == s->ram_cart->size);
+  GU8(s->ram_cart->protect);
+  svc_r_bytes(r, s->ram_cart->bytes, s->ram_cart->size);
   return svc_r_done(r);
 }
 
@@ -910,7 +928,7 @@ static void put_mod(SvcWriter *w, const ScdMachine *m, ScdSnapshotStatus *status
 
 /* SEG-154 (ADR 0366 2.12): the native firmware's private state: a section schema, then the fields in the owner's order (scd_native_state_visit). Everything the game can see of
  * the firmware is in guest memory and travels with it. */
-#define NATIVE_SECTION_SCHEMA 4U   /* 2: the restart flag, scan, stand-by, subcode and _CDBOOT, the subcode buffer (ADR 0368); 3: the drive reports, the LEDs, one request slot (ADR 0370); 4: the program-written TOC flag, the place MSCPAUSEOFF returns to */
+#define NATIVE_SECTION_SCHEMA 5U   /* 2: the restart flag, scan, stand-by, subcode and _CDBOOT, the subcode buffer (ADR 0368); 3: the drive reports, the LEDs, one request slot (ADR 0370); 4: used by two unmerged layouts, never released; 5: the program-written TOC flag, the place MSCPAUSEOFF returns to, the medium's blocks in a backup RAM call, _mburam (ADR 0372) */
 static void native_put_u32(void *context, uint32_t *v) { svc_w_u32((SvcWriter *)context, *v); }
 static void native_put_u64(void *context, uint64_t *v) { svc_w_u64((SvcWriter *)context, *v); }
 static void native_put_bytes(void *context, uint8_t *data, uint32_t length) { svc_w_bytes((SvcWriter *)context, data, length); }
@@ -952,7 +970,7 @@ static int get_tall_display(SvcReader *r, ScdMachine *s, HostStage *st) {
 static void put_native(SvcWriter *w, ScdMachine *m) {
   const ScdNativeStateVisitor v = {w, native_put_u32, native_put_u64, native_put_bytes};
   svc_w_u32(w, NATIVE_SECTION_SCHEMA);
-  scd_native_state_visit(&m->native, &v);
+  scd_native_state_visit(m, &v);
   svc_w_bytes(w, m->subcode_buffer, sizeof m->subcode_buffer);
   if (m->pal) put_tall_display(w, m);
 }
@@ -960,11 +978,11 @@ static void put_native(SvcWriter *w, ScdMachine *m) {
 static int get_native(SvcReader *r, ScdMachine *s, HostStage *st) {
   const ScdNativeStateVisitor v = {r, native_get_u32, native_get_u64, native_get_bytes};
   REQ(svc_r_u32(r) == NATIVE_SECTION_SCHEMA);
-  scd_native_state_visit(&s->native, &v);
+  scd_native_state_visit(s, &v);
   svc_r_bytes(r, s->subcode_buffer, sizeof s->subcode_buffer);
   if (s->pal) REQ(get_tall_display(r, s, st));
   REQ(svc_r_done(r));
-  if (s->backup_ram_present == 0U && s->native.bram.busy != 0U) {   /* a call that has read blocks of a backup RAM this machine does not have (the section before this one is decoded) */
+  if (s->backup_ram_present == 0U && s->native.bram.call.busy != 0U) {   /* a call that has read blocks of a backup RAM this machine does not have (the section before this one is decoded) */
     uint32_t i;
     for (i = 0U; i < SCD_NATIVE_BRAM_BLOCKS; ++i) REQ(s->native.bram.loaded[i] == 0U);
   }
@@ -1042,6 +1060,7 @@ ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnaps
 #endif
       case SEC_MOD: put_mod(&w, m, &status); break;
       case SEC_NATIVE: put_native(&w, m); break;
+      case SEC_CART: put_cart(&w, m); break;
       default: status = SCD_SNAPSHOT_BAD_ARGUMENT; break;
     }
   }
@@ -1196,6 +1215,11 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
     if (stage_input == NULL) { free(stage); return SCD_SNAPSHOT_NO_MEMORY; }
     memcpy(stage_input, machine->input, sizeof *stage_input);
   }
+  if (machine->ram_cart != NULL) {
+    stage->ram_cart = (ScdRamCart *)malloc(sizeof *stage->ram_cart);
+    if (stage->ram_cart == NULL) { free(stage_input); free(stage); return SCD_SNAPSHOT_NO_MEMORY; }
+    memcpy(stage->ram_cart, machine->ram_cart, sizeof *stage->ram_cart);
+  }
   stage->stop.stop_class = SCD_STOP_NONE;
 
 #define SECTION_READER(id) svc_r_init(&r, views[id].data, views[id].length)
@@ -1232,6 +1256,11 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
     if (status != SCD_SNAPSHOT_OK) goto done;
   }
 #endif
+  if ((flags & FLAG_CART) != 0U) {
+    SECTION_READER(SEC_CART);
+    status = SCD_SNAPSHOT_INVALID_STATE;
+    if (!get_cart(&r, stage)) goto done;
+  }
   if ((flags & FLAG_NATIVE) != 0U) {
     SECTION_READER(SEC_NATIVE);
     status = SCD_SNAPSHOT_INVALID_STATE;
@@ -1251,8 +1280,11 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
     size_t host_bytes, raster_bytes, line0_bytes;
     ScdVdpHostFields ignored;
     ScdInput *live_input = machine->input;
+    ScdRamCart *live_cart = machine->ram_cart;
     (void)scd_vdp_host_access(machine, &live_host, &host_bytes, &live_raster, &raster_bytes, &live_line0, &line0_bytes, &ignored);
     memcpy(machine, stage, sizeof *machine);
+    machine->ram_cart = live_cart;
+    if (live_cart != NULL) memcpy(live_cart, stage->ram_cart, sizeof *live_cart);
     if (live_input != NULL) memcpy(live_input, stage_input, sizeof *live_input);
     memcpy(live_host, host.rt, host_bytes);
     memcpy(live_raster, host.raster, raster_bytes);
@@ -1284,6 +1316,7 @@ done:
   host_stage_free(&host);
   if (mod_stage != NULL) machine->mod_state->discard(machine->mod_state->context, mod_stage);
   free(stage_input);
+  if (machine->ram_cart != NULL) free(stage->ram_cart);
   free(stage);
   return status;
 }

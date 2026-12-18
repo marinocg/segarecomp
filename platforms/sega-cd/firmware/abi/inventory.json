@@ -3,7 +3,7 @@
  "abi_version": 1,
  "firmware": {
   "name": "Segarecomp Sega CD firmware",
-  "implementation_version": "0.11.0",
+  "implementation_version": "0.12.0",
   "abi_version": 1,
   "state": "partial"
  },
@@ -2037,10 +2037,10 @@
    "id": "main.mtrace",
    "name": "_mtrace",
    "cpu": "main",
-   "address": "0xFFFDAE",
+   "address": null,
    "kind": "vector_slot",
    "description": "trace jump slot.",
-   "notes": "The official equate chain puts it at $FFFDA8, where the V-INT hook was observed; the slot behind that one is not reached by any exception seen (ADR 0370).",
+   "notes": "No slot of its own is known: the official equate chain puts it at $FFFDA8, where the V-INT hook was observed, and the slot behind that one is _mburam (ADR 0372). The trace exception was inferred at $FFFDA2 (ADR 0370).",
    "sources": [
     "tech_bulletins",
     "mmd_maincpu",
@@ -2087,10 +2087,10 @@
    "id": "main.mburam",
    "name": "_mburam",
    "cpu": "main",
-   "address": null,
+   "address": "0xFFFDAE",
    "kind": "jump_table_slot",
-   "description": "Main-CPU Back-up RAM entry for the external RAM cartridge; same function codes/params as sub _buram. Address defined in MEM_MAP.ASS (not reproduced in available scan).",
-   "notes": "megadev names BRAM_CART=$FFFDAE, which collides with official _vint_ex slot; exact address unresolved.",
+   "description": "Back-up RAM service of the external cartridge; the function codes and registers of _BURAM, D0.W selects (BRM*).",
+   "notes": "The megadev address, observed (ADR 0372): native C, one implementation with _BURAM over another medium (scd_native.c). Selectors 0-8; 9 and above class 2; a nested call or a call before BRMINIT class 3; an empty slot answers as the original. Compared with ten originals by tools/sega_cd_reference_cart_check.py (ADR 0372); the results file holds the US 1.00 and 1.10 sections (mburam/*).",
    "sources": [
     "tech_bulletins",
     "megadev_bramcart"
@@ -2099,12 +2099,21 @@
     "us-model1"
    ],
    "status": {
-    "documentation": "disputed",
-    "implementation": "not_implemented",
-    "validation": "not_validated"
+    "documentation": "agreed",
+    "implementation": "implemented",
+    "validation": "synthetic"
    },
-   "tests": [],
-   "evidence": [],
+   "tests": [
+    "sega_cd_ram_cartridge_test",
+    "sega_cd_ram_cartridge_snapshot_test",
+    "sega_cd_bram_codec_test"
+   ],
+   "evidence": [
+    {
+     "kind": "synthetic",
+     "ref": "tools/sega_cd_ram_cart_fixture.py (tests/sega_cd_ram_cartridge_test.py: every selector on every cartridge size and on an empty slot, against an independent Python model of the service and the format)"
+    }
+   ],
    "calling": "JSR",
    "selector_register": "D0.W"
   },
@@ -7306,7 +7315,7 @@
      ]
     }
    ],
-   "notes": "Formatted = footer bytes $20-$3F equal 'SEGA_CD_ROM' 00 01 00 00 00 'RAM_CARTRIDGE___' (chosen rule); 'SEGA_CD_ROM' alone = other format (D1.W 2); else unformatted (D1.W 1); D0.W = 2 in both cases. D1.W 0 (no RAM) is never answered: an absent medium is the typed stop. A1 buffer receives the footer volume field (11 bytes) + 0 when formatted (content chosen; unresolved publicly). The $640 scratch area is not used. Write protect is not modelled (retail has none). SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported. Compared with the original (ADR 0370)."
+   "notes": "Formatted / other format (D1.W 2) / unformatted (D1.W 1) by the footer's format name and the first three long words of 'RAM_CARTRIDGE___' (observed, ADR 0372 section 2); D0.W = 2 in every case. D1.W 0 (no RAM) is never answered: an absent medium is the typed stop. A1 buffer: the format's name + 0, or UNFORMAT___ (observed). The $640 scratch area is not used. Write protect is not modelled (retail has none). SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported. Compared with the original (ADR 0370)."
   },
   {
    "id": "sel.buram_0x0001",
@@ -7357,7 +7366,7 @@
      ]
     }
    ],
-   "notes": "D0.W free blocks and D1.W files from the footer repeat codes (a value in >= 3 of 4 slots); both $FFFF when the medium is unformatted or a counter is invalid (manual: negative = format needed). Carry clear. A1 buffer as BRMINIT when formatted. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported. Compared with the original (ADR 0370)."
+   "notes": "D0.W free blocks and D1.W files from the footer repeat codes (a value in >= 3 of 4 slots); a stored -1 (a full medium) is 0; both $FFFF and carry set when a counter has no majority; the format name is not looked at. A1 buffer: SEGA_CD_ROM + 0 (observed, ADR 0372). SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported. Compared with the original (ADR 0370)."
   },
   {
    "id": "sel.buram_0x0002",
@@ -7513,7 +7522,7 @@
      ]
     }
    ],
-   "notes": "The table word is taken as a BLOCK COUNT (disputed; recommended reading: manual sample, megadev, and the table mirrors the directory entry). Flag other than $00/$FF or a count of 0: class 3. D1.L (TB: must be 0) is ignored. Same name: the old file is credited (deleted, then the new one appended) only when the result fits, else CS with nothing changed (buram rule; disputed). Admission keeps the free counter >= 0 (an odd file count needs the next directory block): stricter than buram, which can store -1. Data contiguous after the last file; directory entry ECC-encoded; counters updated incrementally. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported. Compared with the original (ADR 0370)."
+   "notes": "The table word is taken as a BLOCK COUNT (disputed; recommended reading: manual sample, megadev, and the table mirrors the directory entry). Flag other than $00/$FF or a count of 0: class 3. D1.L (TB: must be 0) is ignored. Same name: the old file is credited (deleted, then the new one appended) only when the result fits, else CS with nothing changed (buram rule; disputed). A file as large as the free count fits, and the counter may become -1 (observed, ADR 0372). Data contiguous after the last file; directory entry ECC-encoded; counters updated incrementally. SEG-154 slice 4 (ADR 0366 section 2.10): native C _BURAM (scd_native.c) over the pure format codec scd_native_bram.c; BRMINIT must run first (else class 3); the call runs as continuation steps (at most $200 bytes per step); without --backup-ram the first access is the typed stop backup_ram_unsupported. Compared with the original (ADR 0370)."
   },
   {
    "id": "sel.buram_0x0005",
@@ -9357,7 +9366,7 @@
   "internal_layout": "Sub-CPU $FE0000-$FE3FFF, 8 KiB, data on odd bytes only (byte i at $FE0001+2i); mirrored within $FE0000-$FEFFFF per emulator; $FE4000-$FEFFFF reserved. Main CPU has no direct access. Development board write-protect register at sub $800001 (bit0 2M RAM, bit1 backup RAM) - dev only. [hw_manual, bios_manual, gpgx_scd]",
   "directory_format": "Unit = 64-byte block. Last 64 bytes = format footer: +$00 volume name 11 bytes (BIOS writes '_' x11), +$0B..$0F 00 00 00 00 40, +$10 free-block count written 4x as words (read with >=3-of-4 majority 'repeat code'), +$18 file count 4x words, +$20 'SEGA_CD_ROM'+00 then 00 01 00 00 00, +$30 'RAM_CARTRIDGE___'. Formatted free blocks = size/64 - 3. Directory grows downward from footer: entries at footer-$20, -$40 ... in decoded (ECC) space, each 16 bytes {name[11], mode byte (0 normal/$FF protected), start_block.w, size_blocks.w}; two entries per 64-byte ECC block. Block 0 is reserved; file data is contiguous from block 1 upward in directory order; delete compacts directory and data. [gpgx_libretro, buram_tool, bios_manual, megadev_sub_bram]",
   "protected_encoding": "Protect mode ($FF): each 64-byte raw block carries 32 payload bytes: 36-byte buffer = CRC16-CCITT(2) + 32 data + inverted CRC(2), 6-bit-per-byte interleave into 48 bytes, then 8 sub-blocks with 6-bit Reed-Solomon then 8-bit RS (2 parity symbols each) -> 64 bytes; single-error correction. Hence 1 block = $20 bytes protected vs $40 normal. Directory entries are always stored with this encoding (buram). [buram_tool, bios_manual]",
-  "external_cart": "RAM cartridge on main bus (Mode 2): ID/size register odd byte $400001 (size bytes = 2^(id+13); GPGX uses id 6 = 512 KiB; Sega official cart 1 Mbit, max 4 Mbit), data window $600000-$6FFFFF (odd bytes), write-enable register odd byte in $700000-$7FFFFF bit0=1 enable. Accessed via main-CPU _mburam with same codes/params as _buram. Same 64-byte footer format at end of cart RAM. Saved file must be < 256 blocks; BRMINIT D0 range up to $100 ($100000 bytes). [gpgx_cd_cart, gpgx_libretro, tech_bulletins, bios_manual]",
+  "external_cart": "RAM cartridge on main bus (Mode 2): ID/size register odd byte $400001 (size bytes = 2^(id+13); GPGX uses id 6 = 512 KiB; Sega official cart 1 Mbit, max 4 Mbit), data window $600000-$6FFFFF (odd bytes), write-enable register odd byte in $700000-$7FFFFF bit0=1 enable. Accessed via main-CPU _mburam with same codes/params as _buram. Same 64-byte footer format at end of cart RAM. Saved file must be < 256 blocks; BRMINIT D0 range up to $100 ($100000 bytes). [gpgx_cd_cart, gpgx_libretro, tech_bulletins, bios_manual] Observed on originals (ADR 0372): 8 KiB to 512 KiB accepted, files of 256 blocks and more can be written and read, but a delete in front of one damages it on the original (the bulletins limit a file to less than 256); the cartridge is left write-protected.",
   "brminit_returns": "CC: Sega format present, D0.W = size in $1000-byte units (internal 8 KiB -> 2); CS: D1.W 0 no RAM / 1 unformatted / 2 other format; A1 -> 12-byte display strings (content unresolved). [bios_manual, cdbios_inc, megadev_sub_bram]",
   "sources": [
    "bios_manual",
@@ -9395,10 +9404,9 @@
   },
   {
    "id": "main-mburam-address",
-   "question": "Addresses of _mburam (main-side RAM cartridge service), _CDPL_JMP and _CDPL_RESET: only named in an unavailable include file.",
+   "question": "Addresses of _CDPL_JMP and _CDPL_RESET: only named in an unavailable include file. (_mburam, once part of this question, is $FFFDAE: observed, ADR 0372.)",
    "status": "open",
    "affects": [
-    "main.mburam",
     "main.cdpl_jmp",
     "main.cdpl_reset"
    ]
@@ -9457,12 +9465,13 @@
   {
    "id": "brm-display-string",
    "question": "The 12-byte display string BRMINIT and BRMSTAT return.",
-   "status": "choice",
-   "choice": "The footer's 11-byte volume field and a 0, for a formatted medium only.",
+   "status": "resolved",
    "affects": [
     "sel.buram_0x0000",
-    "sel.buram_0x0001"
-   ]
+    "sel.buram_0x0001",
+    "main.mburam"
+   ],
+   "evidence": "Observed (ADR 0372): BRMINIT the format's name, UNFORMAT___ or NOT_EXIST__; BRMSTAT SEGA_CD_ROM, or nothing when a counter is lost; a 0 behind it."
   },
   {
    "id": "brmwrite-size",
@@ -9580,10 +9589,11 @@
   {
    "id": "ram-cartridge-decode",
    "question": "Address decode and identification byte of the external backup RAM cartridge: emulator sources only.",
-   "status": "open",
+   "status": "choice",
    "affects": [
     "main.mburam"
-   ]
+   ],
+   "choice": "The decode of one emulator (Genesis Plus GX): identification, memory mirrored by its size, write-protect register, all on the odd lane (contract section 25). An original firmware works with it and reads the identification at $400001; no retail cartridge was measured."
   },
   {
    "id": "once-play-end",
@@ -9604,7 +9614,8 @@
    "affects": [
     "sel.buram_0x0001",
     "sel.buram_0x0004",
-    "sel.buram_0x0005"
+    "sel.buram_0x0005",
+    "main.mburam"
    ]
   },
   {
@@ -9710,7 +9721,7 @@
   }
  ],
  "blockers": [
-  "Not implemented (typed stops): the undocumented _CDBIOS, _CDBOOT and _BURAM selectors; the boot-ROM library entries $288 and $28C (system initialization) and the seven without any public description; the external backup RAM cartridge. R-W subcode (SCDREAD) is unsupported: no readable disc image carries it.",
+  "Not implemented (typed stops): the undocumented _CDBIOS, _CDBOOT and _BURAM selectors; the boot-ROM library entries $288 and $28C (system initialization) and the seven without any public description. R-W subcode (SCDREAD) is unsupported: no readable disc image carries it.",
   "Profiles: the Japanese originals never start the probe's sub program, so jp-model1 and jp-model2 have no reference comparison of _CDBIOS and _BURAM; the native firmware starts the sub program before the IP there, too (ADR 0371).",
   "Reference validation (abi/reference-results.json) covers the US 1.00 and 1.10 firmware only (ADR 0370); subcode, _SETJMPTBL and the level slots have synthetic tests."
  ]

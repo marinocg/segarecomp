@@ -5,6 +5,7 @@
 #include "app.hpp"
 
 #include "app_helpers.hpp"
+#include "ram_cartridge.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -273,6 +274,7 @@ void App::scd_poll() {
         scd::EntryRecord after = result.record;
         after.experimental_m3 = before.experimental_m3;   // the build choice is the user's; importing a program never changes it
         after.file_first = before.file_first;
+        after.ram_cartridge = before.ram_cartridge;
         after.disc_identity = before.disc_identity;
         const auto built = scd_built_.find(target);   // a program the launcher just built carries the product's structured result
         const bool just_built = built != scd_built_.end();
@@ -334,6 +336,16 @@ void App::scd_poll() {
   }
 }
 
+// ADR 0372: the one setting of the backup RAM cartridge (Game > Advanced), for the game and its mods. It applies at the next start; the file stays when it is turned off.
+void App::scd_set_ram_cartridge(const std::string &id, bool on) {
+  LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr || entry->platform_id != "sega-cd" || entry->sega_cd.ram_cartridge == on) return;
+  if ((game_ && game_id_ == id) || (scd_launch_job_.valid() && scd_launch_id_ == id)) { toast("Close the game first.", true); trace("scd=cartridge_setting_refused reason=running"); return; }
+  entry->sega_cd.ram_cartridge = on;
+  save_catalog();
+  trace(std::string("scd=cartridge_setting on=") + (on ? "1" : "0"));
+}
+
 void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   LibraryEntry *entry = catalog_.find_id(id);
   if (entry == nullptr || entry->platform_id != "sega-cd") return;
@@ -348,6 +360,8 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   // Normal play loads and persists the player's save; a replay or a recording starts from a defined image and never touches it (ADR 0252).
   const scd::BackupStatus save = scd::prepare_backup_ram(options, scd_dir(*entry), mode == 0 && !scd_record_);
   if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_backup(save)}); return; }
+  const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, scd_dir(*entry), entry->sega_cd.ram_cartridge, mode == 0 && !scd_record_);
+  if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_ram_cartridge(cartridge)}); trace("scd=cartridge_refused"); return; }
   if (mode == 0 && scd_record_) options.record_to = scd_dir(*entry) / "recordings" / ("session-" + std::to_string(unix_now()) + ".txt");
   if (mode != 0) options.replay_from = script;
   if (mode == 2) options.until_tick = scd::replay_end_tick(script);  // nobody closes a window that is not there: the replay ends shortly after its last event
@@ -432,6 +446,9 @@ void App::scd_finish_run() {
     case scd::SaveOutcome::kept_commit_failed: save_problem = "The game's save data could not be stored; the previous save was kept."; break;
     case scd::SaveOutcome::not_requested: break;
   }
+  const scd::SaveOutcome cartridge = scd::finish_ram_cartridge(options, exit_code);
+  if (const std::string problem = scd::ram_cartridge_run_problem(options, exit_code, cartridge); !problem.empty()) save_problem += (save_problem.empty() ? "" : " ") + problem;
+  if (cartridge != scd::SaveOutcome::not_requested) trace(std::string("scd=cartridge_") + (cartridge == scd::SaveOutcome::stored ? "stored" : "kept"));
   if (outcome.report_read && !options.replay_from.empty()) text += " Replay: " + std::to_string(outcome.frames) + " frames, " + std::to_string(outcome.input_events) + " input events.";
   trace("scd=run_exited code=" + std::to_string(exit_code) + " stop=" + (outcome.stop_class.empty() ? std::string("none") : outcome.stop_class) + " live=" + (outcome.live_outcome.empty() ? std::string("none") : outcome.live_outcome));
   LibraryEntry *entry = catalog_.find_id(id);
@@ -468,8 +485,9 @@ const std::vector<App::ScdSaveOffer> &App::scd_save_offers(const LibraryEntry &e
   scd_offers_.clear();
   if (!entry.selected_variant.empty()) return scd_offers_;
   for (const LibraryEntry *other : scd_siblings(catalog_.entries(), entry)) {
-    ScdSaveOffer offer{other->id(), scd_firmware_name(*other), scd::plan_save_import(scd_variant_dir(library_dir_, *other, {}) / "backup-ram.bin", scd_variant_dir(library_dir_, entry, {}) / "backup-ram.bin")};
-    if (offer.plan.possible() || offer.plan.step == scd::SaveImport::destination_unreadable || offer.plan.step == scd::SaveImport::source_inconsistent) scd_offers_.push_back(std::move(offer));
+    const fs::path from = scd_variant_dir(library_dir_, *other, {}), to = scd_variant_dir(library_dir_, entry, {});
+    ScdSaveOffer offer{other->id(), scd_firmware_name(*other), scd::plan_save_import(from / "backup-ram.bin", to / "backup-ram.bin"), scd::check_ram_cartridge_import(from, to)};
+    if (offer.has_cartridge() || offer.plan.possible() || offer.plan.step == scd::SaveImport::destination_unreadable || offer.plan.step == scd::SaveImport::source_inconsistent) scd_offers_.push_back(std::move(offer));
   }
   return scd_offers_;
 }
@@ -482,15 +500,23 @@ bool App::scd_saves_in_use(const std::string &id) const {
 void App::scd_ask_import_saves(const std::string &id, const ScdSaveOffer &offer) {
   const LibraryEntry *entry = catalog_.find_id(id);
   if (entry == nullptr || modal_.kind != Modal::Kind::none) return;
-  if (!offer.plan.possible()) { show_message("The saves cannot be copied", {scd::save_import_message(offer.plan.step)}); trace(std::string("scd=saves_refused reason=") + scd::save_import_code(offer.plan.step)); return; }
+  if (!offer.plan.possible() && !offer.has_cartridge()) { show_message("The saves cannot be copied", {scd::save_import_message(offer.plan.step)}); trace(std::string("scd=saves_refused reason=") + scd::save_import_code(offer.plan.step)); return; }
   if (scd_saves_in_use(id) || scd_saves_in_use(offer.source_id)) { toast("Wait until neither version of this game is running, building or being checked.", true); trace("scd=saves_refused reason=in_use"); return; }
   modal_ = Modal{};
   modal_.kind = Modal::Kind::import_saves;
-  modal_.title = offer.plan.step == scd::SaveImport::needs_replace ? "Replace this game's saves?" : "Copy saves?";
+  const bool replaces = offer.plan.step == scd::SaveImport::needs_replace || offer.cartridge == scd::CartridgeImport::needs_replace;
+  modal_.title = replaces ? "Replace this game's saves?" : "Copy saves?";
   modal_.ids = {id};
   modal_.target = offer.source_id;
   modal_.saves = offer.plan;
-  modal_.lines = {"Copied from the " + offer.source_name + " version: " + scd::describe_medium(offer.plan.from) + "."};
+  modal_.cartridge = offer.cartridge;
+  modal_.lines.clear();
+  if (offer.plan.possible()) modal_.lines.push_back("Copied from the " + offer.source_name + " version: " + scd::describe_medium(offer.plan.from) + ".");
+  else if (offer.plan.step != scd::SaveImport::source_missing && offer.plan.step != scd::SaveImport::source_empty && offer.plan.step != scd::SaveImport::nothing_to_do)
+    modal_.lines.push_back("The console's own saves are not copied. " + scd::save_import_message(offer.plan.step));
+  if (offer.has_cartridge()) modal_.lines.push_back("The backup RAM cartridge of the " + offer.source_name + " version is copied, and turned on for this game if it is on there.");
+  if (offer.cartridge == scd::CartridgeImport::needs_replace)
+    modal_.lines.push_back("This game already has a cartridge with data on it. It is replaced as a whole, and kept first as a ram-cartridge.kept file in this game's folder.");
   if (offer.plan.step == scd::SaveImport::needs_replace)
     modal_.lines.push_back("This game already has save data (" + scd::describe_medium(offer.plan.to) + "). It is replaced as a whole, and kept first as " + u8s(offer.plan.keep_as.filename()) + " in " + u8s(offer.plan.keep_as.parent_path()) + ".");
   modal_.lines.push_back("Only the in-game saves are copied. Save states, rewind data and recordings belong to the firmware they were made with and do not move.");
@@ -503,13 +529,37 @@ void App::scd_import_saves_confirmed(const Modal &m) {
   if (scd_saves_in_use(id) || scd_saves_in_use(m.target)) { toast("Wait until neither version of this game is running, building or being checked.", true); trace("scd=saves_refused reason=in_use"); return; }
   if (other_launcher_running()) { show_message("The saves were not copied", {"Another Segarecomp is open and may be running or building one of the two versions. Close it, then try again."}); trace("scd=saves_refused reason=other_instance_running"); return; }
   if (maintenance_active() || restart_needed_for_move()) { toast("Finish the cleanup or the move of your data first.", true); trace("scd=saves_refused reason=maintenance"); return; }
-  const scd::SaveImportResult result = scd::import_saves(m.saves, true);   // the sheet said what is replaced and where it is kept
-  const bool ok = result.outcome == scd::SaveImport::imported;
-  scd_offers_id_.clear();
-  request_scan();
-  if (ok) toast("Saves copied: " + scd::describe_medium(m.saves.from) + "." + (result.kept.empty() ? std::string() : " The previous saves are kept as " + u8s(result.kept.filename()) + "."));
-  else show_message("The saves were not copied", {scd::save_import_message(result.outcome)});
-  trace(std::string("scd=saves_") + (ok ? "imported" : "refused reason=") + (ok ? "" : scd::save_import_code(result.outcome)) + (result.kept.empty() ? "" : " kept=" + u8s(result.kept.filename())));
+  std::string copied, kept;
+  if (m.saves.possible()) {
+    const scd::SaveImportResult result = scd::import_saves(m.saves, true);   // the sheet said what is replaced and where it is kept
+    scd_offers_id_.clear();
+    request_scan();
+    if (result.outcome != scd::SaveImport::imported) {   // the cartridge is left as it is, too
+      show_message("The saves were not copied", {scd::save_import_message(result.outcome)});
+      trace(std::string("scd=saves_refused reason=") + scd::save_import_code(result.outcome) + (result.kept.empty() ? "" : " kept=" + u8s(result.kept.filename())));
+      return;
+    }
+    copied = scd::describe_medium(m.saves.from);
+    if (!result.kept.empty()) kept = u8s(result.kept.filename());
+    trace("scd=saves_imported" + (kept.empty() ? std::string() : " kept=" + kept));
+  }
+  if (m.cartridge == scd::CartridgeImport::ready || m.cartridge == scd::CartridgeImport::needs_replace) {
+    const LibraryEntry *from = catalog_.find_id(m.target);
+    const bool on = from->sega_cd.ram_cartridge;
+    // replace only when the sheet said so: a cartridge that appeared since is not touched
+    const scd::CartridgeImportResult result = scd::import_ram_cartridge(scd_variant_dir(library_dir_, *from, {}), scd_variant_dir(library_dir_, *catalog_.find_id(id), {}), m.cartridge == scd::CartridgeImport::needs_replace);
+    scd_offers_id_.clear();
+    request_scan();
+    trace(std::string("scd=cartridge_import reason=") + scd::cartridge_import_code(result.outcome) + (result.kept.empty() ? "" : " kept=" + u8s(result.kept.filename())));
+    if (result.outcome != scd::CartridgeImport::imported && result.outcome != scd::CartridgeImport::nothing_to_do) {
+      show_message("The backup RAM cartridge was not copied", {"The cartridge of this game was left as it is." + (copied.empty() ? std::string() : " The console's own saves were copied.")});
+      return;
+    }
+    if (on) scd_set_ram_cartridge(id, true);
+    copied += (copied.empty() ? "" : " and ") + std::string("the backup RAM cartridge");
+    if (!result.kept.empty()) kept += (kept.empty() ? "" : " and ") + u8s(result.kept.filename());
+  }
+  if (!copied.empty()) toast("Saves copied: " + copied + "." + (kept.empty() ? std::string() : " The previous saves are kept as " + kept + "."));
 }
 
 // After a game was added: its other version's saves are offered once, while it has none of its own. A build of the new game waits for the answer (update_jobs).
@@ -523,7 +573,9 @@ void App::scd_pump_save_offers() {
     if (entry == nullptr) continue;
     scd_offers_id_.clear();
     const std::vector<ScdSaveOffer> offers = scd_save_offers(*entry);
-    const auto offer = std::find_if(offers.begin(), offers.end(), [this](const ScdSaveOffer &o) { return o.plan.step == scd::SaveImport::ready && !scd_saves_in_use(o.source_id); });
+    const auto offer = std::find_if(offers.begin(), offers.end(), [this](const ScdSaveOffer &o) { // only what replaces nothing is offered unasked
+      return (o.plan.step == scd::SaveImport::ready || o.cartridge == scd::CartridgeImport::ready) && o.plan.step != scd::SaveImport::needs_replace && o.cartridge != scd::CartridgeImport::needs_replace && !scd_saves_in_use(o.source_id);
+    });
     if (offer != offers.end()) scd_ask_import_saves(id, *offer);
   }
 }

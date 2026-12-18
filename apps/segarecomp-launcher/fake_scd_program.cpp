@@ -6,6 +6,7 @@
 //   the exit status is $FAKE_SCD_EXIT (default 0); $FAKE_SCD_RECORD, when set, is written to the --record-input path (a recording).
 //   SEG-109-T005 (save persistence): with --backup-ram-out the program exports the save it was given (--backup-ram), with byte 100 set to 0x5A when
 //   $FAKE_SCD_WRITE_SAVE is set (the game "wrote a save"); $FAKE_SCD_EXPECT_SAVE makes it exit 3 unless the save it was given already carries that mark.
+//   ADR 0372: --ram-cartridge / --ram-cartridge-out in the same way.
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <iterator>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -35,23 +37,26 @@ int main(int argc, char **argv) {
     for (const auto &a : args) out << a << '\n';
     out << "--\n";
   }
-  std::string report, record, save_in, save_out;
+  std::string report, record, save_in, save_out, cart_in, cart_out;
   for (std::size_t i = 0; i + 1 < args.size(); ++i) {
     if (args[i] == "--report") report = args[i + 1];
     if (args[i] == "--record-input") record = args[i + 1];
     if (args[i] == "--backup-ram") save_in = args[i + 1];
     if (args[i] == "--backup-ram-out") save_out = args[i + 1];
+    if (args[i] == "--ram-cartridge") cart_in = args[i + 1];
+    if (args[i] == "--ram-cartridge-out") cart_out = args[i + 1];
   }
   if (!save_in.empty() && std::getenv("FAKE_SCD_EXPECT_SAVE") != nullptr) {
     std::ifstream in(save_in, std::ios::binary);
     std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (bytes.size() <= 100 || static_cast<unsigned char>(bytes[100]) != 0x5A) return 3;
   }
-  if (!save_in.empty() && !save_out.empty()) {
-    std::ifstream in(save_in, std::ios::binary);
+  for (const auto &[from, to] : {std::pair{save_in, save_out}, std::pair{cart_in, cart_out}}) {
+    if (from.empty() || to.empty()) continue;
+    std::ifstream in(from, std::ios::binary);
     std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (std::getenv("FAKE_SCD_WRITE_SAVE") != nullptr && bytes.size() > 100) bytes[100] = static_cast<char>(0x5A);
-    std::ofstream(save_out, std::ios::binary) << bytes;
+    if (const char *write = std::getenv("FAKE_SCD_WRITE_SAVE"); write != nullptr && write[0] != '\0' && bytes.size() > 100) bytes[100] = static_cast<char>(0x5A);
+    std::ofstream(to, std::ios::binary) << bytes;
   }
   if (const char *src = std::getenv("FAKE_SCD_REPORT"); src != nullptr && !report.empty()) fs::copy_file(src, report, fs::copy_options::overwrite_existing);
   if (const char *rec = std::getenv("FAKE_SCD_RECORD"); rec != nullptr && !record.empty()) std::ofstream(record) << rec;

@@ -175,6 +175,8 @@ struct EntryRecord {
   bool compatibility_chosen = false;
   // ADR 0363: a mod that edits the disc plays the user's own disc with this overlay laid over it (both empty otherwise; an earlier release's build has its own patched disc copy in `cue_path` instead).
   std::string overlay_path, overlay_sha256;
+  // ADR 0372: the game's backup RAM cartridge is in the slot (ram_cartridge.hpp). The user's choice for the game and all its mods; off by default, written only when on.
+  bool ram_cartridge = false;
 };
 // The selected mode as a stable code ("compatibility" | "file_first" | "optimized"; no explicit choice selects "file_first", ADR 0363), and its setter (an explicit choice; an unknown code selects Compatibility). A record that
 // somehow holds both flags (hand-edited) reads as Optimized, the choice that existed first.
@@ -254,6 +256,7 @@ struct ImportResult {
 struct RunOptions {
   std::filesystem::path backup_ram;    // --backup-ram: the formatted, empty internal backup RAM image (see ensure_backup_ram)
   std::filesystem::path backup_ram_out; // --backup-ram-out: the candidate the program exports at the end (empty = none; never the canonical save)
+  std::filesystem::path ram_cartridge, ram_cartridge_out;   // --ram-cartridge / --ram-cartridge-out (ram_cartridge.hpp; empty = no cartridge)
   std::filesystem::path report;
   std::filesystem::path record_to;     // --record-input
   std::filesystem::path replay_from;   // --input-script (replay in the viewer)

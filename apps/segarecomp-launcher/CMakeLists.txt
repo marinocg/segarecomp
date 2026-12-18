@@ -25,7 +25,7 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 
 # The launcher's non-UI core (layout, cache identity, `segarecomp build` orchestration, status reading) is a separate target so its
 # policy/cache-identity contract is unit-testable without a window.
-add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp data_location.cpp catalog_client.cpp private_file.cpp
+add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp ram_cartridge.cpp data_location.cpp catalog_client.cpp private_file.cpp
   ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime/scd_native_bram.c)   # the runtime's own backup RAM codec: the launcher judges a save with it and has no second one
 target_include_directories(segarecomp_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)
 target_include_directories(segarecomp_launcher_core PUBLIC .)
@@ -449,6 +449,21 @@ if(BUILD_TESTING)
       set_property(TEST ${t} PROPERTY TIMEOUT 2400)
     endforeach()
   endforeach()
+endif()
+
+# ADR 0372: the backup RAM cartridge files and their setting.
+add_executable(launcher_ram_cartridge_test ram_cartridge_test.cpp)
+target_link_libraries(launcher_ram_cartridge_test PRIVATE segarecomp_launcher_core)
+segarecomp_enable_warnings(launcher_ram_cartridge_test)
+if(BUILD_TESTING)
+  add_test(NAME launcher_ram_cartridge_test COMMAND launcher_ram_cartridge_test)
+  set_property(TEST launcher_ram_cartridge_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_ram_cartridge_test PROPERTY TIMEOUT 120)
+  add_test(NAME launcher_ram_cartridge_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_ram_cartridge_gui_test.py
+    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:fake_scd_program>)
+  set_property(TEST launcher_ram_cartridge_gui_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_ram_cartridge_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+  set_property(TEST launcher_ram_cartridge_gui_test PROPERTY TIMEOUT 600)
 endif()
 
 # SEG-058: covers, Libretro candidate naming and launcher settings.

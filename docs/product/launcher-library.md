@@ -98,7 +98,7 @@ Lock-on pass-through automatically, saves that with the library entry, and Game 
 |---|---|---|
 | Built games, logs | `<cache>/games/<id>[.partial|.failed]/` | yes (by plan) |
 | A Sega CD game's generated build | `<library>/sega-cd/<id16>/build[.partial|.failed]/` (`program-viewer`, `status.json`, `build.log`) | yes (the same plans as a native build) |
-| A Sega CD game's **save data** and **input recordings** | `<library>/sega-cd/<id16>/backup-ram.bin`, `recordings/` | **never** (protected user data, see below) |
+| A Sega CD game's **save data** and **input recordings** | `<library>/sega-cd/<id16>/backup-ram.bin`, `ram-cartridge.bin`, `recordings/` | **never** (protected user data, see below) |
 | A Sega CD mod's build, and its own save data, states and recordings | `<library>/sega-cd/<id16>/variants/<first 32 hex of the package identity>/`, the same names as above | builds yes, player data **never** |
 | Shared Zig compiler cache and the Sega CD object cache | `<cache>/zig-cache/`, `<cache>/sega-cd-objects/` | yes (Clear shared compiler cache) |
 | Library, covers, ROMs unpacked from zips, launcher + viewer settings, screenshots dir default | `<cache>/library/` (`library.json`, `covers/`, `roms/`, `launcher-settings.json`, `viewer-settings.cfg`) | never |
@@ -146,7 +146,7 @@ the exact scope, reclaimable bytes, what stays and what cannot be undone.
 
 Never touched: original ROMs, ROM copies extracted from ZIP archives (`library/roms/`), covers, screenshots, `library.json`, unknown folders in the cache (reported, not deleted), a running game or build.
 
-**Protected user data (Sega CD).** A Sega CD game's save (its internal backup RAM) and its input recordings are the player's own data. The Storage report and the
+**Protected user data (Sega CD).** A Sega CD game's save (its internal backup RAM, and its backup RAM cartridge when it has one) and its input recordings are the player's own data. The Storage report and the
 game's Storage rail list them apart ("Saves & recordings"), outside every total that a cleanup can reclaim, and no cleanup action can contain them: the plans
 are built from the generated build folders only, and the deletion backend refuses any other path under a game's folder, even in a forged plan. Rebuilding,
 replacing the program, *Keep metadata only*, *Clean failed / abandoned builds*, the automatic keep-newest-N / soft-limit policies and *Remove from library* never delete or reset a save; a

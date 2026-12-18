@@ -1014,6 +1014,7 @@ void App::draw_modal(float w, float h) {
     subtitle = "The in-game saves of the " + (from != nullptr ? scd_firmware_name(*from) : std::string("other")) + " version of this disc are copied to the " + (sheet_game != nullptr ? scd_firmware_name(*sheet_game) : std::string("this")) + " version.";
     keeps = {"The saves of the version they come from (they are only read)"};
     if (modal_.saves.step == scd::SaveImport::needs_replace) keeps.push_back("This game's current save data, as " + u8s(modal_.saves.keep_as.filename()));
+    if (modal_.cartridge == scd::CartridgeImport::needs_replace) keeps.push_back("This game's current backup RAM cartridge, as a ram-cartridge.kept file");
     notes = modal_.lines;
   } else if (modal_.kind == Modal::Kind::remove_patch) {
     subtitle = "The mod package is removed from this game. The original game (Vanilla) stays exactly as it is.";
@@ -1112,7 +1113,7 @@ void App::draw_modal(float w, float h) {
   bool confirm = false, cancel = false;
   if (modal_.kind != Modal::Kind::message) {
     const bool primary_confirm = modal_.kind == Modal::Kind::restore_defaults || modal_.kind == Modal::Kind::install_patch || modal_.kind == Modal::Kind::import_saves;
-    const char *confirm_label = is_plan ? "Remove Files" : modal_.kind == Modal::Kind::import_saves ? (modal_.saves.step == scd::SaveImport::needs_replace ? "Keep and replace" : "Copy saves") : (modal_.kind == Modal::Kind::restore_defaults ? "Restore" : (modal_.kind == Modal::Kind::install_patch ? (modal_.code_bearing ? "Approve and install" : "Install mod") : "Remove"));
+    const char *confirm_label = is_plan ? "Remove Files" : modal_.kind == Modal::Kind::import_saves ? (modal_.saves.step == scd::SaveImport::needs_replace || modal_.cartridge == scd::CartridgeImport::needs_replace ? "Keep and replace" : "Copy saves") : (modal_.kind == Modal::Kind::restore_defaults ? "Restore" : (modal_.kind == Modal::Kind::install_patch ? (modal_.code_bearing ? "Approve and install" : "Install mod") : "Remove"));
     ImGui::SetCursorScreenPos(ImVec2(lx, by));
     cancel = button(ctx_, "mod_cancel", "Cancel", ImVec2(bw, bh), Style::secondary);
     ImGui::SetCursorScreenPos(ImVec2(lx + bw + ctx_.u(12.0F), by));

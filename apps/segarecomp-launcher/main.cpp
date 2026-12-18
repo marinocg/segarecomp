@@ -3,6 +3,7 @@
 
 #include "launcher_core.hpp"
 #include "library_catalog.hpp"
+#include "ram_cartridge.hpp"
 #include "rom_zip.hpp"
 #include "sega_cd.hpp"
 
@@ -290,12 +291,27 @@ int sega_cd_headless(int argc, char **argv) {
     for (const LibraryEntry *e : scd_siblings(catalog.entries(), *added.entry))
       if (e->sega_cd.native() == (saves_from == "native")) { source = e; ++versions; }
     if (versions != 1U) { emit(std::string("saves=refused reason=") + (versions == 0U ? "no_such_version" : "several_bios_versions")); return finish(5); }
-    const scd::SaveImportPlan plan = scd::plan_save_import(scd_variant_dir(library_root(), *source, {}) / "backup-ram.bin", scd_variant_dir(library_root(), *added.entry, {}) / "backup-ram.bin");
+    const std::filesystem::path from_dir = scd_variant_dir(library_root(), *source, {}), to_dir = scd_variant_dir(library_root(), *added.entry, {});
+    const scd::SaveImportPlan plan = scd::plan_save_import(from_dir / "backup-ram.bin", to_dir / "backup-ram.bin");
     const scd::SaveImportResult result = scd::import_saves(plan, replace_saves);
     const bool unchanged = result.outcome == scd::SaveImport::nothing_to_do, copied = result.outcome == scd::SaveImport::imported;
     emit(std::string("saves=") + (copied ? "imported" : unchanged ? "unchanged" : "refused") + " reason=" + scd::save_import_code(result.outcome) + " files=" + std::to_string(plan.from.files.size()) + " from=" + source->id() +
          (result.kept.empty() ? std::string() : " kept=" + u8s(result.kept.filename())));
-    return finish(copied || unchanged ? 0 : 5);
+    const bool no_saves_there = result.outcome == scd::SaveImport::source_missing || result.outcome == scd::SaveImport::source_empty;
+    if (!copied && !unchanged && !no_saves_there) return finish(5); // as in the window: the internal saves were not copied, so the cartridge is left as it is, too
+    // ADR 0372: the other version's backup RAM cartridge moves too, under the same rules; a line only when there was one to speak of
+    const scd::CartridgeImport step = scd::check_ram_cartridge_import(from_dir, to_dir);
+    const scd::CartridgeImportResult cartridge = scd::import_ram_cartridge(from_dir, to_dir, replace_saves);
+    const bool moved = cartridge.outcome == scd::CartridgeImport::imported, cartridge_ok = moved || cartridge.outcome == scd::CartridgeImport::nothing_to_do;
+    std::error_code ec;
+    if (std::filesystem::exists(from_dir / scd::ram_cartridge_file, ec) || step != scd::CartridgeImport::nothing_to_do)
+      emit(std::string("cartridge=") + (moved ? "imported" : cartridge_ok ? "unchanged" : "refused") + " reason=" + scd::cartridge_import_code(cartridge.outcome) +
+           (cartridge.kept.empty() ? std::string() : " kept=" + u8s(cartridge.kept.filename())));
+    if (moved && source->sega_cd.ram_cartridge && !added.entry->sega_cd.ram_cartridge) {
+      catalog.find_id(added.entry->id())->sega_cd.ram_cartridge = true;
+      if (!catalog.save(&save_error)) { emit("result=failed problem=" + save_error); return finish(1); }
+    }
+    return finish(cartridge_ok && (copied || unchanged || (moved && no_saves_there)) ? 0 : 5);
   }
   const Layout layout = locate_layout();
   if (build && imported.program_attached) { emit("build=skipped reason=program_already_attached"); build = false; }
@@ -358,6 +374,8 @@ int sega_cd_headless(int argc, char **argv) {
   options.report = dir / "last-report.json";
   const scd::BackupStatus save = scd::prepare_backup_ram(options, dir, record.empty() && replay.empty());
   if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { emit("run=failed_to_prepare"); emit("save=" + scd::describe_backup(save)); return finish(6); }
+  const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, dir, stored.ram_cartridge, record.empty() && replay.empty());
+  if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { emit("run=failed_to_prepare"); emit("cartridge=" + scd::describe_ram_cartridge(cartridge)); return finish(6); }
   options.record_to = record;
   options.replay_from = replay;
   if (windowless && !replay.empty()) options.until_tick = scd::replay_end_tick(replay);
@@ -378,6 +396,10 @@ int sega_cd_headless(int argc, char **argv) {
     case scd::SaveOutcome::kept_run_failed: emit("save=kept_previous"); break;
     case scd::SaveOutcome::kept_commit_failed: emit("save=not_stored_previous_kept"); save_failed = true; break;
     case scd::SaveOutcome::not_requested: break;
+  }
+  if (const scd::SaveOutcome kept = scd::finish_ram_cartridge(options, game.exit_code()); kept != scd::SaveOutcome::not_requested) {
+    emit(std::string("cartridge=") + (kept == scd::SaveOutcome::stored ? "stored" : kept == scd::SaveOutcome::kept_run_failed ? "kept_previous" : "not_stored_previous_kept"));
+    save_failed = save_failed || kept == scd::SaveOutcome::kept_commit_failed;
   }
   emit("outcome=" + scd::describe_outcome(outcome));
   if (!outcome.stop_class.empty()) emit("stop=" + outcome.stop_class);

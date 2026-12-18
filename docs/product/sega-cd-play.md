@@ -91,6 +91,9 @@ console's own backup RAM format, so the **in-game saves** can be copied from one
 
 The launcher lists the files first and copies only when you confirm. What to expect:
 
+* A [backup RAM cartridge](#backup-ram-cartridge) with data moves with them, as a whole file and under the same rules: another cartridge with data is replaced only when you confirm it and is kept first as
+  `ram-cartridge.kept-1.bin`; an empty one is never copied over anything. It is turned on for the receiving game if it was on in the other. Without a window it is reported on a second line,
+  `cartridge=imported|unchanged|refused reason=<code>`.
 * The whole 8 KiB backup RAM is copied as it is. Saves are not merged. The version they come from is only read, never changed.
 * A game without saves of its own receives them directly. A game that has saves (or backup RAM that is unformatted or damaged) is replaced only when you confirm it, and its old backup RAM is
   kept first in the game's folder as `backup-ram.kept-1.bin`, then `-2` and so on. A kept file is never overwritten or cleaned up; to return to it, close the game and copy it over `backup-ram.bin`.
@@ -174,10 +177,25 @@ Verified: the CUE file (and the BIOS, when the game uses one) is the one the gam
 for exactly this BIOS (or the Segarecomp firmware) and these disc files, and each of those files has the stated size and SHA-256; it is a viewer build of the runtime contract this
 launcher speaks. **Not verified**: that the program is a faithful translation of the disc (nothing signs it) - the launcher only runs programs you chose.
 
+## Backup RAM cartridge
+
+Some games can save to a backup RAM cartridge as well as to the console's own 8 KiB. It is **off** until you turn it on: the game's page, **Advanced**, the row **Backup RAM cartridge**, **Turn on**. It applies the next time the
+game starts, to the game and its mods.
+
+* Segarecomp creates a formatted, empty 128 KiB cartridge for the game the first time: `ram-cartridge.bin` in the game's folder, beside `backup-ram.bin`. You can put the cartridge file of another program there instead, when it is
+  the plain memory of 16, 32, 64, 128, 256 or 512 KiB. A file of any other size is reported and never changed.
+* It is your save data: stored only when the game ends cleanly, with the previous contents kept as `ram-cartridge.bin.prev`, never touched by a cleanup, a new preparation or the removal of the game.
+* Turning it off leaves the file where it is. A save state opens only with the setting it was made with. Recordings and replays run without a cartridge.
+* A game prepared by an earlier release has to be prepared again before it can use one.
+* Whether and how a game uses the cartridge is the game's own matter; no commercial game was tried.
+
+Headless, the generated program takes `--ram-cartridge <file>` and `--ram-cartridge-out <file>` (the contents after the run), and `segarecomp sega-cd build` takes `--ram-cartridge <file>` for its build runs
+([ADR 0372](../decisions/0372-sega-cd-external-backup-ram-cartridge.md)).
+
 ## Not supported
 
 * **Without a BIOS:** Japanese and European discs, and mods (see [Playing without a BIOS](#playing-without-a-bios-experimental)).
 * **Audio validation:** the main-side Z80 driver executes and the shared YM2612/PSG are mixed in since SEG-115 (ADR 0259), but that output is not reference-checked, not verified by listening, its level against CD-DA/PCM is not established, and it trails the other sources by two output frames. The RF5C164 PCM output is a deterministic 44.1 kHz zero-order-hold conversion, not a model of the analog output stage. CD-DA tracks other than 2,352-byte BIN audio (compressed or WAV-backed tracks) are not supported.
-* **Saves:** only the **internal** backup RAM (8 KiB per game) is persisted, stored by the launcher as protected user data (ADR 0252). A RAM cartridge is not supported. Whether a given title's own save workflow works end to end is not claimed.
+* **Saves:** the **internal** backup RAM (8 KiB per game) is persisted, stored by the launcher as protected user data (ADR 0252), and so is an optional backup RAM cartridge (see "Backup RAM cartridge"). Whether a given title's own save workflow works end to end is not claimed.
 * **Complete compilation of every title:** code that is generated or decompressed at run time, code reached only after input the build never saw, computed jump destinations the build never observed and any code region a program's build did not admit stop with a typed stop. Automatic discovery and File-first compilation are bounded by what the build observed and by ISO9660 files of at most 512 KiB each.
 * 6-button pads and player 2 input in the Sega CD viewer; other titles' compatibility.

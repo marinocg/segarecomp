@@ -297,6 +297,13 @@
      "sha256": "13a3fc061c6c50b46a02f5e9ae73898c570114a605835710c2dd45b0d510a523",
      "change": "additive",
      "note": "SEG-154 (ADR 0373): mod apply, disc-build, disc-diff-run and test take --firmware native in the place of --bios (disc-build also --firmware-profile)"
+    },
+    {
+     "revision": 7,
+     "tier": "beta",
+     "sha256": "38c9b31a7a28da6a2591dc8dfdb48531e100da40b5037c19d4e2887623a6728f",
+     "change": "additive",
+     "note": "sega-cd build and mod disc-build accept --ram-cartridge <file>, the backup RAM cartridge the build passes run with (ADR 0372)"
     }
    ]
   },

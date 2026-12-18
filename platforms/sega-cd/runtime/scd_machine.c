@@ -168,6 +168,10 @@ static int scd_main_bus(ScdMachine *m, uint32_t address, uint32_t width, int is_
   if (address >= UINT32_C(0x00A12000) && address < UINT32_C(0x00A12100))
     return scd_ga_main_access(m, address & 0x3FU, width, is_write, value, pc);
   if (address >= UINT32_C(0x00C00000) && address < UINT32_C(0x00C00008)) return scd_vdp_access(m, address, width, is_write, value, pc);
+  if (m->ram_cart != NULL && address >= UINT32_C(0x00400000) && address < UINT32_C(0x00800000)) { /* ADR 0372 */
+    scd_ram_cart_access(m, address, width, is_write, value);
+    return 0;
+  }
   if (m->bios != NULL) { /* SEG-064-T003: the main processor's other Genesis devices and the empty cartridge slot (section 16) */
     if (address >= UINT32_C(0x00C00008) && address < UINT32_C(0x00C00020)) return scd_vdp_access(m, address, width, is_write, value, pc);
     if (address < UINT32_C(0x00A10000) || (address >= UINT32_C(0x00A10000) && address < UINT32_C(0x00A10020)) ||
@@ -901,5 +905,6 @@ void scd_machine_release(ScdMachine *m) {
   m->z80 = NULL;
   scd_reloc_release(m);
   scd_input_release(m);
+  scd_ram_cart_release(m);
   scd_vdp_release(m);
 }

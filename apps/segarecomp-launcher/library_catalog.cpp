@@ -182,6 +182,7 @@ json::Value to_json(const LibraryEntry &e) {
     if (r.program_experimental) o.set("program_experimental", json::Value::make_bool(true));
     if (r.file_first && !r.experimental_m3) o.set("file_first", json::Value::make_bool(true));                                   // SEG-103-T007: absent unless chosen
     if (r.compatibility_chosen) o.set("compatibility_chosen", json::Value::make_bool(true));                                      // ADR 0363: File-first is the default, so Compatibility is recorded
+    if (r.ram_cartridge) o.set("ram_cartridge", json::Value::make_bool(true));                                                    // ADR 0372: absent unless on
     if (!r.program_built_mode.empty()) o.set("program_built_mode", json::Value::make_string(r.program_built_mode));
     if (!r.program_file_first_inventory.empty()) o.set("program_file_first_inventory", json::Value::make_string(r.program_file_first_inventory));
     if (!r.disc_identity.empty()) o.set("disc_identity", json::Value::make_string(r.disc_identity));   // SEG-148-T016: absent until measured
@@ -265,6 +266,7 @@ bool sega_cd_from_json(const json::Value *o, LibraryEntry &e) {
   r.experimental_m3 = o->flag("experimental_m3");
   r.file_first = o->flag("file_first") && !r.experimental_m3;   // never both: the earlier-existing Optimized choice wins a hand-edited conflict
   r.compatibility_chosen = o->flag("compatibility_chosen") && !r.file_first && !r.experimental_m3;
+  r.ram_cartridge = o->flag("ram_cartridge");
   r.disc_identity = o->str("disc_identity");
   if (!is_hex_digest(r.disc_identity, 64)) r.disc_identity.clear();
   e.sega_cd = std::move(r);
@@ -567,7 +569,7 @@ Catalog::ImportResult Catalog::import_sega_cd(const scd::EntryRecord &record, co
   const std::string keep_stop = entry->sega_cd.last_stop;
   const bool keep_program_experimental = entry->sega_cd.program_experimental;
   const bool keep_choice = entry->sega_cd.experimental_m3;  // the build option is the user's choice for this game; adding it again keeps it
-  const bool keep_file_first = entry->sega_cd.file_first, keep_compatibility = entry->sega_cd.compatibility_chosen;
+  const bool keep_file_first = entry->sega_cd.file_first, keep_compatibility = entry->sega_cd.compatibility_chosen, keep_cartridge = entry->sega_cd.ram_cartridge;
   const std::string keep_built_mode = entry->sega_cd.program_built_mode, keep_inventory = entry->sega_cd.program_file_first_inventory;
   const std::string keep_disc_identity = entry->sega_cd.disc_identity;   // the same CUE digest (it is part of the entry identity)
   entry->sega_cd = record;
@@ -575,6 +577,7 @@ Catalog::ImportResult Catalog::import_sega_cd(const scd::EntryRecord &record, co
   entry->sega_cd.experimental_m3 = keep_choice;
   entry->sega_cd.file_first = keep_file_first;
   entry->sega_cd.compatibility_chosen = keep_compatibility;
+  entry->sega_cd.ram_cartridge = keep_cartridge;
   if (record.program.path.empty()) {
     entry->sega_cd.program = keep_program;
     entry->sega_cd.disc_files = keep_files;
@@ -777,6 +780,7 @@ scd::EntryRecord LibraryEntry::scd_record(const std::string &variant) const {
   r.experimental_m3 = sega_cd.experimental_m3;
   r.file_first = sega_cd.file_first;
   r.compatibility_chosen = sega_cd.compatibility_chosen;
+  r.ram_cartridge = sega_cd.ram_cartridge;
   r.disc_identity = sega_cd.disc_identity;
   return r;
 }
@@ -792,7 +796,7 @@ void LibraryEntry::store_scd_record(const std::string &variant, const scd::Entry
   r.bios_size = 0;
   r.bios_sha256.clear();
   if (!mod->edits_disc || !r.overlay_path.empty()) { r.cue_path.clear(); r.cue_size = 0; r.cue_sha256.clear(); }   // with an overlay the disc is the user's own
-  r.experimental_m3 = r.file_first = r.compatibility_chosen = false;
+  r.experimental_m3 = r.file_first = r.compatibility_chosen = r.ram_cartridge = false;
   r.disc_identity.clear();
 }
 

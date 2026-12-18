@@ -21,6 +21,8 @@ block, the discs with it, every dump and every picture stay in ignored local sto
   A second disc, the baseline, replaces the call by a bare return.
 - `tools/sega_cd_reference_check.py`: the catalogue of cases for the main boot-ROM library, the comparison and the report.
 
+- `tools/sega_cd_reference_cart_check.py`: the backup RAM cartridge and `_mburam` (ADR 0372). The front end puts the cartridge image, or none, into the slot (`--cart`); the medium after the run is compared.
+
 ```
 make -C <emulator copy> -f Makefile.libretro
 cc -O2 <the emulator's -D and -I flags> -o <local>/reference tools/sega_cd_reference_harness.c <its object files> -lm
@@ -39,10 +41,10 @@ frames START is held, and `profile`, the native firmware profile to compare with
 - A difference that is intended is named in the case with its reason and reported as `accepted`. Everything else is `different`.
 - The report has names, verdicts and counts. It has no byte of the BIOS and no trace.
 
-## Results per profile (firmware 0.11.0)
+## Results per profile
 
-160 library cases and 21 service cases per original. `abi/reference-results.json` holds the US 1.00 and 1.10 sections, the only originals every case passes on; the inventory's `reference` marks rest
-on them alone. The other profiles are **qualification runs**: their differences are recorded here and are not accepted by rule.
+The table is the run of firmware 0.11.0 (160 library cases and 21 service cases per original). `abi/reference-results.json` is for firmware 0.12.0 and holds only the US 1.00 and 1.10 sections, the only originals every
+case passes on: `library`, `cdbios` (which includes the backup RAM and service cases) and `mburam` (the cartridge). The inventory's `reference` marks rest on them alone; the other originals were not run again with 0.12.0. The other profiles are **qualification runs**: their differences are recorded here and are not accepted by rule.
 
 | original | profile | library: equal + accepted / different / not comparable | services: equal / different / not comparable |
 | --- | --- | --- | --- |
