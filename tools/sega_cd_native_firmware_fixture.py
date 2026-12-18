@@ -84,6 +84,7 @@ Cases:
   mainlib     (boot-ROM library, slice 3; tools/sega_cd_native_mainlib_fixture.py) the IP calls the implemented library entries with
               sentinel registers and a register snapshot after each call, and reads every documented effect back (VDP ports, work RAM, gate
               array); run with an input script holding A on pad 1. After DONE it calls $2EC (documented, not implemented): class-1 fault.
+  mainlib_more (boot-ROM library, ADR 0369) the decompressors, font, VDP fill / copy / queue, fades, input repeat, COMM exchange and VBLANK_HANDLER.
   mainlib_invalid  PRNG_MOD with a modulus of 0: the typed invalid request (class 3, detail 0).
 
 usage: sega_cd_native_firmware_fixture.py build --case CASE --out DIR [--variant cooked|raw]   -> DIR/disc.cue, DIR/track01.bin; prints expected JSON
@@ -107,7 +108,7 @@ SECTORS = 48
 STRIDE = 2048             # CDCTRN advances A0 by a Mode 1 block's $800 user bytes: consecutive blocks load contiguously
 CASES = ("boot", "large_ip", "not_bootable", "bad_sp", "bad_sp_table", "bad_sp_wrap", "cdbios", "cdrom", "kernel", "marker", "ring", "mainlib", "bad_selector",
          "bad_request", "cdda_selector", "hold_pause", "hold_cdcstart", "hdr_race", "toc", "regs", "queue_overflow", "wram", "nest", "bad_range",
-         "bad_open", "bad_led", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy")
+         "bad_open", "bad_led", "skip", "mainlib_invalid", "cdda_once", "cdda_repeat", "cdda_seek_fader", "cdda_bad_track", "cdda_bad_time", "cdda_data_time", "bram", "bram_import", "bram_selector", "bram_noinit", "bram_mutate", "boot_copy", "mainlib_more")
 CDSTAT = 0x5E80
 AUDIO2, AUDIO2_N = SECTORS, 20                     # track 2: INDEX 01 at LBA 48, 20 sectors
 AUDIO3_PRE, AUDIO3_N = 10, 20                      # track 3: 10 in-file INDEX 00 sectors, then INDEX 01 and 20 sectors
@@ -918,6 +919,14 @@ def sp_program(bad_table=False, case="boot", wrap=False):
         else:
             request(code, 0x0014, 0x00100000)                     # MSCPLAYT {00:10:00}: beyond the disc
     code.move("w", F.imm(0x4444), F.absl(SUB_MARK + 2))
+    if case == "mainlib_more":                                   # flags: bit 0 and bit 6 set, bit 1 follows main's
+        code.move("w", F.imm(0x4444), F.absl(GA_SUB + 0x22))
+        code.label("echo")
+        code.move("b", F.absl(GA_SUB + 0x0E), F.d(0))
+        code.alu("and", "b", F.imm(0x02), 0)
+        code.alu("or", "b", F.imm(0x41), 0)
+        code.move("b", F.d(0), F.absl(GA_SUB + 0x0F))
+        code.bra("echo")
     if case == "mainlib":                                        # stay alive with level 2 enabled: usercall2 counts the IP's IFL2s
         code.move("w", F.imm(0x4444), F.absl(GA_SUB + 0x22))
         code.label("alive")                                      # (forever: a V-INT IFL2 latched before the IP masked V-INT counts too)
@@ -971,7 +980,7 @@ def audio_sector(lba):
 def build(case, out, variant="cooked"):
     if case not in CASES:
         raise SystemExit(f"unknown case {case}")
-    lib = ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid") else None
+    lib = ML.mainlib_more_ip() if case == "mainlib_more" else ML.mainlib_ip(case) if case in ("mainlib", "mainlib_invalid") else None
     ip = lib["image"] if lib else boot_copy_ip() if case == "boot_copy" else wram_ip() if case == "wram" else ip_program(0x700 if case == "large_ip" else 0, ifl2=3 if case == "kernel" else 0)
     sp = sp_program(bad_table=(case in ("bad_sp_table", "bad_sp_wrap")), case=case, wrap=(case == "bad_sp_wrap"))
     area, extents = F.system_area(ip, sp, case.upper()[:11])
@@ -1009,8 +1018,8 @@ def build(case, out, variant="cooked"):
     if lib:
         expect["mainlib"] = {k: v for k, v in lib.items() if k != "image"}
         expect["mainlib"]["script"] = "segarecomp-input-script 1\n1 1 press A\n"
-    if case == "mainlib":   # after DONE: a documented entry this slice does not implement (Nemesis decompression)
-        expect["fault"] = {"cpu": "main", "class": 1, "entry": ML.LIB["gfx_decomp"], "selector": 0, "detail": 0}
+    if case in ("mainlib", "mainlib_more"):   # after DONE: a documented entry without a usable contract
+        expect["fault"] = {"cpu": "main", "class": 1, "entry": ML.LIB["init"], "selector": 0, "detail": 0}
     if case == "mainlib_invalid":
         expect["fault"] = {"cpu": "main", "class": 3, "entry": ML.LIB["prng_mod"], "selector": 0, "detail": 0}
     if case == "ring":

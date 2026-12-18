@@ -22,7 +22,7 @@
 /* The one version of the firmware. Every other statement of it is derived (the ROM shape's serial field, status, --describe, the identity) or checked against
  * it (abi/inventory.json, by tools/sega_cd_firmware_report.py check). */
 #define SCD_NATIVE_VERSION_MAJOR 0
-#define SCD_NATIVE_VERSION_MINOR 8
+#define SCD_NATIVE_VERSION_MINOR 9
 #define SCD_NATIVE_VERSION_PATCH 0
 #define SCD_NATIVE_TEXT_(x) #x
 #define SCD_NATIVE_TEXT(x) SCD_NATIVE_TEXT_(x)
@@ -41,7 +41,8 @@
 #define SCD_NATIVE_MAIN_LIBRARY 0x000280U        /* boot-ROM library: 73 entries of 4 bytes, $280-$3A3 */
 #define SCD_NATIVE_MAIN_LIBRARY_COUNT 73U
 #define SCD_NATIVE_MAIN_SEGA_LOGO 0x000364U      /* startup presentation entry the disc's own security block calls: native, shows no Sega material, returns (ADR 0366 2.7) */
-#define SCD_NATIVE_MAIN_LIBRARY_FRAME 12U        /* bytes of a multi-step library call's progress frame on the guest stack (ADR 0366 2.11) */
+#define SCD_NATIVE_MAIN_LIBRARY_FRAME 12U        /* bytes of a multi-step library call's progress frame on the guest stack (ADR 0366 2.11) ... */
+#define SCD_NATIVE_MAIN_LIBRARY_LONG_FRAME 32U   /* ... and of a decompressor's (ADR 0369) */
 #define SCD_NATIVE_MAIN_FIXED 0x000400U          /* the main firmware's own entries */
 #define SCD_NATIVE_MAIN_SLOT_PAGE 0xFFFD00U      /* documented main JMP-slot page: 30 slots of 6 bytes, $FFFD00-$FFFDB3 */
 #define SCD_NATIVE_MAIN_SLOT_COUNT 30U
@@ -90,6 +91,9 @@ enum {
   SCD_NSVC_M_UNEXPECTED,           /* an exception without a documented slot: firmware fault (unexpected exception) */
   SCD_NSVC_M_SLOT_FAULT0,          /* .. +29: the default target of each main slot that has no default handler */
   SCD_NSVC_M_LIB_STEP = SCD_NSVC_M_SLOT_FAULT0 + 30, /* continuation of a multi-step boot-ROM library call: its next step (slice 3) */
+  SCD_NSVC_M_VBLANK_COMM,          /* VBLANK_HANDLER: waiting for the sub's answer to the COMM exchange (ADR 0369) */
+  SCD_NSVC_M_VBLANK_WORK,          /* ... its copies and the user's hook */
+  SCD_NSVC_M_VBLANK_RET,           /* ... the pads, and the return */
   SCD_NSVC_M_FIXED_END,
   /* main library run, $280.. */
   SCD_NSVC_M_LIB0 = 0x0180,        /* .. +72 */
