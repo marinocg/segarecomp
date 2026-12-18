@@ -5,11 +5,14 @@
 
 enum {
   SAT_LOW = 0x00200000, SAT_HIGH = 0x06000000, SAT_SIZE = 0x100000,
-  SAT_HZ = 28636400, SAT_MASTER = 0, SAT_SLAVE = 1
+  SAT_COMREG = 0x2010001f, SAT_SSHON = 2, SAT_SSHOFF = 3,
+  SAT_TO_SLAVE = 0x21000000, SAT_TO_MASTER = 0x21800000,
+  SAT_CAPTURE = 0x60, SAT_HZ = 28636400, SAT_MASTER = 0, SAT_SLAVE = 1
 };
 
 typedef struct {
   uint32_t image, entry, stack_top, vbr;
+  uint32_t request, reply, notify;
 } sat_vector;
 
 typedef struct sat_machine sat_machine;
@@ -18,7 +21,9 @@ typedef struct {
   unsigned id;
   sat_vector boot;
   sh2_state cpu;
-  int held;
+  int held, capture;
+  uint64_t ready, captures, acknowledgements;
+  int unknown_wait, unknown_visibility;
 } sat_chip;
 
 typedef void (*sat_trace)(void *, uint64_t, unsigned, uint32_t, unsigned, int, uint32_t);
@@ -28,7 +33,8 @@ struct sat_machine {
   sat_chip chip[2];
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
   int sound_held;
-  uint64_t now;
+  uint64_t now, command_due, completed;
+  unsigned command;
   sat_trace trace;
   void *observer;
 };
@@ -36,4 +42,6 @@ struct sat_machine {
 sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);
 void sat_slave(sat_machine *, int start);
 sh2_stop sat_bus(void *, uint32_t, unsigned, int, uint32_t *);
+// One budget unit is one issued instruction, exception entry or device edge.
+sh2_stop sat_run(sat_machine *, uint64_t budget);
 #endif

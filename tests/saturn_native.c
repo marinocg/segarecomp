@@ -3,8 +3,8 @@
 #include <stdio.h>
 
 static sat_machine m;
-static sat_vector vectors[] = {{1, 0x8000, 0x06100000, SAT_LOW},
-                               {2, 0x8000, 0x060ff000, SAT_LOW + 1024}};
+static sat_vector vectors[] = {{1, 0x8000, 0x06100000, SAT_LOW, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_SLAVE},
+                               {2, 0x8000, 0x060ff000, SAT_LOW + 1024, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_MASTER}};
 static sh2_state *const master = &m.chip[0].cpu, *const slave = &m.chip[1].cpu;
 
 static void boot(void) {
@@ -48,13 +48,13 @@ static void memory(void) {
 
 static void guarded(void) {
   boot();
-  master->image = 3;
+  master->image = 5;
   master->pc = SAT_HIGH;
   store(master, SAT_HIGH, 4, 0xa0007101);
   assert(sh2_run(master, 1) == SH2_BUDGET && master->pending);
   master->image = 2;
   assert(sh2_run(master, 1) == SH2_SLOT_MISMATCH);
-  master->image = 3;
+  master->image = 5;
   store(slave, SAT_HIGH + 3, 1, 2);
   assert(sh2_run(master, 1) == SH2_CHANGED);
   assert(master->pending && !master->r[1] && master->cycles == 2);
@@ -95,10 +95,139 @@ static void polling(void) {
   assert(master->r[0] == 42 && slave->r[0] == 42 && master->r[8] == 1 && slave->r[8] == 1);
 }
 
+static uint64_t digest;
+static void mix(uint64_t x) {
+  digest = (digest ^ x) * UINT64_C(1099511628211);
+}
+
+static void record(void *ctx, uint64_t time, unsigned id, uint32_t addr, unsigned width,
+                   int write, uint32_t value) {
+  (void)ctx;
+  mix(time);
+  mix(id);
+  mix(addr);
+  mix(width);
+  mix(write);
+  mix(value);
+}
+
+static void finish(unsigned budget) {
+  for (int j = 0; j < 128; ++j) {
+    sh2_stop result = sat_run(&m, budget);
+    if (result == SH2_SLEEPING)
+      return;
+    assert(result == SH2_BUDGET);
+  }
+  assert(0);
+}
+
+static uint64_t replay(unsigned budget, int irq) {
+  boot();
+  if (irq) {
+    for (unsigned i = 0; i < 2; ++i) {
+      sat_chip *c = &m.chip[i];
+      c->boot.image = c->cpu.image = 3 + i;
+      c->boot.entry = c->cpu.pc = 0x9000;
+      store(master, c->boot.vbr + 4 * SAT_CAPTURE, 4, 0x900c);
+    }
+    master->r[6] = SAT_SSHON;
+    master->r[7] = SAT_COMREG;
+  } else {
+    sat_slave(&m, 1);
+    master->wait_states = 5;
+  }
+  digest = 0;
+  m.trace = record;
+  finish(budget);
+  m.trace = NULL;
+  assert(get(master, SAT_LOW + 2048, 4) == 41 && get(master, SAT_HIGH + 16, 4) == 42);
+  assert(master->r[0] == 42 && slave->r[0] == 42);
+  for (unsigned i = 0; i < 2; ++i) {
+    sat_chip *c = &m.chip[i];
+    sh2_state *s = &c->cpu;
+    assert(s->sleeping && !s->pending && !s->wait_states && !s->irq_level);
+    assert(s->r[15] == vectors[i].stack_top && s->image == i + (irq ? 3 : 1));
+    if (irq) {
+      assert(c->captures == 1 && c->acknowledgements == 1 && s->r[9] == 1);
+      assert(get(s, s->r[15] - 8, 4) == (i ? 0x9002u : 0x900au));
+      assert(!get(s, s->r[15] - 4, 4) && !s->sr);
+    } else {
+      assert(!c->captures && s->r[8] == 1);
+    }
+    mix(s->cycles);
+    mix(c->ready);
+    mix(s->pc);
+    mix(s->image);
+    mix(s->sr);
+    for (unsigned k = 0; k < 16; ++k)
+      mix(s->r[k]);
+  }
+  mix(m.now);
+  mix(m.completed);
+  return digest;
+}
+
+static void controls(void) {
+  boot();
+  uint32_t x = 0xe;
+  assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &x) == SH2_BUS_ERROR);
+  store(master, SAT_COMREG, 1, SAT_SSHON);
+  x = SAT_SSHON;
+  assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &x) == SH2_BUS_ERROR);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[1].held && !slave->cycles);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.completed == 1 && slave->pc == 0x8000);
+  assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &x) == SH2_BUS_ERROR);
+  assert(sat_run(&m, 1) == SH2_BUDGET && slave->pending);
+  assert(sat_bus(master->ctx, SAT_TO_SLAVE, 4, 1, &x) == SH2_BUS_ERROR);
+  slave->sr = 0xf0;
+  store(master, SAT_TO_SLAVE, 2, 0);
+  assert(m.chip[1].capture && !m.chip[0].capture);
+  store(master, SAT_COMREG, 1, SAT_SSHOFF);
+  m.chip[1].ready = m.command_due;
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[1].held && !slave->pending);
+  assert(!m.chip[1].capture && !slave->cycles && master->pending);
+  store(master, SAT_COMREG, 1, SAT_SSHON);
+  finish(7);
+  assert(m.completed == 3 && master->r[0] == 42 && !m.chip[1].acknowledgements);
+
+  boot();
+  sat_slave(&m, 1);
+  master->sleeping = slave->sleeping = 1;
+  slave->sr = 0xf0;
+  store(master, SAT_TO_SLAVE, 2, 0);
+  assert(sat_run(&m, 7) == SH2_SLEEPING && m.chip[1].capture);
+  slave->sr = 0;
+  assert(sat_run(&m, 1) == SH2_FRAME_ERROR && m.chip[1].capture);
+  assert(slave->r[15] == vectors[1].stack_top && !slave->cycles);
+  store(master, slave->vbr + 4 * SAT_CAPTURE, 4, 0x8000);
+  store(master, SAT_COMREG, 1, SAT_SSHOFF);
+  m.chip[1].ready = m.command_due;
+  assert(sat_run(&m, 1) == SH2_BUDGET && !m.chip[1].capture && m.chip[1].held);
+  boot();
+  master->deadline_enabled = 1;
+  master->deadline = 4;
+  master->wait_states = 3;
+  assert(sat_run(&m, 1) == SH2_DEADLINE && master->wait_states == 3 && !master->cycles);
+  master->deadline = 5;
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pending && master->cycles == 5);
+  assert(sat_run(&m, 1) == SH2_DEADLINE && master->pending && !master->wait_states);
+  m.chip[0].unknown_wait = 1;
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE);
+  m.chip[0].unknown_wait = 0;
+  m.now = UINT64_MAX;
+  assert(sat_run(&m, 1) == SH2_CYCLE_OVERFLOW);
+}
 int main(void) {
   memory();
   guarded();
   polling();
+  controls();
+  for (int irq = 0; irq <= 1; ++irq) {
+    uint64_t expected = replay(128, irq);
+    assert(replay(1, irq) == expected);
+    assert(replay(7, irq) == expected);
+    printf("irq=%d digest=%llx\n", irq, (unsigned long long)expected);
+  }
   puts("Saturn replay passed");
   return 0;
 }
