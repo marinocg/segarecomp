@@ -37,6 +37,9 @@ typedef struct {
   int held, capture;
   uint64_t ready, captures, acknowledgements;
   int unknown_wait, unknown_visibility;
+  // Explicit replay snapshot of the first high RAM line on this chip.
+  uint8_t line[16];
+  int line_valid, line_enabled;
 } sat_chip;
 
 typedef void (*sat_trace)(void *, uint64_t, unsigned, uint32_t, unsigned, int, uint32_t);
@@ -64,6 +67,8 @@ struct sat_machine {
 
 sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);
 sh2_stop sat_plan(sat_chip *, sat_access, uint32_t address, unsigned width, uint32_t occupancy);
+sh2_stop sat_fill(sat_chip *);
+void sat_purge(sat_chip *);
 void sat_slave(sat_machine *, int start);
 sh2_stop sat_bus(void *, uint32_t, unsigned, int, uint32_t *);
 sh2_stop sat_dma_start(sat_machine *, uint32_t src, uint32_t dst, uint32_t length);

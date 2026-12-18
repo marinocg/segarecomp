@@ -42,6 +42,18 @@ static void write_be(uint8_t *bytes, unsigned width, uint32_t value) {
   }
 }
 
+sh2_stop sat_fill(sat_chip *c) {
+  if (c->held || c->unknown_visibility || c->line_valid)
+    return SH2_CHANGED;
+  memcpy(c->line, c->board->high, sizeof c->line);
+  c->line_valid = c->line_enabled = 1;
+  return SH2_OK;
+}
+
+void sat_purge(sat_chip *c) {
+  c->line_valid = 0;
+}
+
 sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
   sat_chip *c = ctx;
   sat_machine *m = c->board;
@@ -55,6 +67,15 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     c->accessed = 1;
   }
   uint8_t *bytes = ram(m, address, width);
+  if (c->line_enabled && address - 0x26000000u < sizeof c->line) {
+    // Limit cache-through access to this replay line. Ordinary accesses
+    // elsewhere retain the original uncached map.
+    bytes = ram(m, address - 0x20000000u, width);
+  } else if (bytes && c->line_valid && address - SAT_HIGH < sizeof c->line) {
+    if (write || c->unknown_visibility)
+      return SH2_BUS_ERROR;
+    bytes = c->line + (address - SAT_HIGH);
+  }
   if (address == SAT_COMREG) {
     if (!write || width != 1 || c->id != SAT_MASTER || m->command ||
         (*value != SAT_SSHON && *value != SAT_SSHOFF) ||
@@ -85,12 +106,16 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
 static int matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
   sat_chip *c = ctx;
   const uint8_t *bytes = ram(c->board, pc, 2);
+  if (bytes && c->line_valid && pc - SAT_HIGH < sizeof c->line)
+    bytes = c->line + (pc - SAT_HIGH);
   return !c->unknown_visibility && image == c->cpu.image && bytes && read_be(bytes, 2) == word;
 }
 
 static sh2_stop pair(void *ctx, uint32_t first, uint32_t second, unsigned width,
                      uint32_t *a, uint32_t *b) {
-  if (((sat_chip *)ctx)->issuing)
+  sat_chip *c = ctx;
+  if (c->issuing || (c->line_valid && (first - SAT_HIGH < sizeof c->line ||
+                                       second - SAT_HIGH < sizeof c->line)))
     return SH2_PAIR_UNAVAILABLE;
   sat_machine *m = ((sat_chip *)ctx)->board;
   const uint8_t *x = ram(m, first, width), *y = ram(m, second, width);
@@ -121,6 +146,7 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
 static void restart(sat_chip *c, int start) {
   c->request = (sat_request){0};
   c->fetch_wait = c->data_wait = 0;
+  c->line_valid = c->line_enabled = 0;
   c->held = !start;
   c->capture = 0;
   c->ready = c->board->now;

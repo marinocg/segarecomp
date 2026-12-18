@@ -381,7 +381,55 @@ static void arbitration(void) {
   assert(sat_plan(&m.chip[0], SAT_READ, SAT_LOW, 4, 1) == SH2_OK);
   assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && !master->pending && !master->cycles);
 }
+static void cached_slot(unsigned id, int dma, int purge) {
+  boot();
+  sat_slave(&m, 1);
+  sat_chip *c = &m.chip[id], *other = &m.chip[1 - id];
+  sh2_state *s = &c->cpu;
+  other->cpu.sleeping = 1;
+  s->image = 5;
+  s->pc = SAT_HIGH;
+  store(s, SAT_HIGH, 4, 0xa0007101);
+  store(s, SAT_HIGH + 4, 2, 0x001b);
+  assert(sat_fill(c) == SH2_OK && sat_fill(other) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && s->pending);
+  if (dma) {
+    m.cartridge[0] = 0xa0;
+    m.cartridge[2] = 0x71;
+    m.cartridge[3] = 2;
+    assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH, 4) == SH2_OK);
+    assert(sat_run(&m, 2) == SH2_BUDGET && m.dma.pending);
+  } else {
+    store(&other->cpu, 0x26000003, 1, 2);
+  }
+  assert(get(s, SAT_HIGH, 4) == 0xa0007101 && get(s, 0x26000000, 4) == 0xa0007102);
+  assert(sat_fill(c) == SH2_CHANGED);
+  if (purge) {
+    sat_purge(c);
+    assert(get(s, SAT_HIGH, 4) == 0xa0007102);
+    assert(sat_run(&m, 1) == SH2_CHANGED && s->pending && !s->r[1]);
+    s->image = 6;
+    assert(sat_run(&m, 1) == SH2_SLOT_MISMATCH && !s->r[1]);
+    s->image = 5;
+    store(&other->cpu, 0x26000003, 1, 1);
+  }
+  assert(sat_run(&m, 1) == SH2_BUDGET && s->r[1] == 1 && !s->pending);
+  sat_purge(c);
+  store(&other->cpu, 0x26000003, 1, 2);
+  assert(get(&other->cpu, SAT_HIGH, 4) == 0xa0007101);
+  s->pc = SAT_HIGH;
+
+  assert(sat_fill(c) == SH2_OK);
+  s->image = 6;
+  assert(sat_run(&m, 3) == SH2_BUDGET && s->sleeping && s->r[1] == 3);
+  assert(!s->pending && s->image == 6);
+}
+
 int main(void) {
+  for (unsigned i = 0; i < 2; ++i)
+    for (int dma = 0; dma < 2; ++dma)
+      for (int purge = 0; purge < 2; ++purge)
+        cached_slot(i, dma, purge);
   memory();
   guarded();
   polling();
