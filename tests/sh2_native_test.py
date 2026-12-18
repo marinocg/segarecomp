@@ -183,12 +183,14 @@ def catalog(exe, replay_output, generated, counts):
     contexts = {line[7:] for line in replay_output.decode().splitlines() if line.startswith("timing ")}
     if contexts != set(CONTEXTS):
         raise ValueError("missing native timing context")
+    if replay_output.splitlines().count(b"dual 41 42 41 42") != 2:
+        raise ValueError("missing dual-instance or split replay")
     matrix = {name: dict(words=words[name], emitted_entries=entries[name],
                          oracle_trials=trials[name], nominal_states=NOMINAL[name],
                          evidence="Yabause" if trials[name] else "SH7604 section 14.3")
               for name in sorted(BASELINE)}
     exceptions = ["trap", "illegal", "illegal slot", "address", "NMI", "IRQ"]
-    return dict(matrix=matrix, timing_contexts=CONTEXTS, open_timing=OPEN_TIMING,
+    return dict(dual_instance_replays=2, matrix=matrix, timing_contexts=CONTEXTS, open_timing=OPEN_TIMING,
                 oracle_cases=sum(trials.values()), words=len(rows), legal=sum(legal.values()),
                 reserved_or_illegal=len(rows)-sum(legal.values()),
                 variant_exclusions_in_illegal=sum(n == "variant" for n in expected.values()),

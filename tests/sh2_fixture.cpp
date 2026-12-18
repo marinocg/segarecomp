@@ -108,6 +108,10 @@ void fixture(ExecutableImageSet &set, const char *path) {
   add(set, 0x7000,
       {0x6101, 0x321c, 0x6101, 0x0009, 0x321c, 0x0009, 0x6101, 0x323c, 0x6101, 0x3218, 0x8900,
        0x8b00, 0x8d00, 0x0009, 0x8f00, 0x0009, 0x6101, 0x6101});
+  // Same execution base, distinct image IDs. A posts 41 in a BRA slot
+  // and reads the reply. B increments the request and replies in its slot.
+  add(set, 0x8000, {0xe129, 0xa000, 0x2312, 0x6242, 0x001b});
+  add(set, 0x8000, {0x6132, 0x7101, 0xa000, 0x2412, 0x001b});
   auto invalid = set;
   invalid.platform_selector = false;
   require(!emit(std::cout, invalid).error.empty());

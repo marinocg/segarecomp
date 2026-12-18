@@ -4,6 +4,22 @@ Status: design for future platform work. The [SH-2 slice](sh2.md) runs authored
 programs without a console. No Saturn boot, frame, audio or game compatibility
 has been demonstrated. Source keys refer to the [hardware ledger](../references/sh2.md).
 
+## Native execution boundary
+
+Emit one SH-2 executable image set per build. Give its programs distinct
+image IDs even when their guest ranges overlap. Link its translation
+units once. Each processor calls the same compiled `sh2_run` with its own
+`sh2_state`, active image, deadline, timing history and bus context. An
+image ID identifies code, never a CPU. Both processors may select the same
+image. Keep each pending slot bound to its original image and PC.
+
+The [two-instance test](../../tests/sh2_native.c) uses two programs at
+0x8000 and two explicit shared words. It compares split and grouped calls
+and checks a rejected image change. The call order is fixture input.
+Saturn scheduling, reset wiring, memory visibility and arbitration remain
+separate platform work. Linking two independent outputs would duplicate
+the dispatcher and page symbols. This fixture requires no symbol prefix.
+
 ## First machine fixture
 
 Choose a Japanese NTSC console profile in 352 mode, nominally 28.6364 MHz for

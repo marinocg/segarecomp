@@ -670,6 +670,72 @@ static void events(void) {
   printf("SH7604 sleep/wake and event replay passed %u %u %u %u\n", s.pc, s.sr, s.r[15],
          (unsigned)s.cycles);
 }
+// Both programs start at the same PC. Only these two words are shared.
+typedef struct {
+  uint32_t *words;
+  unsigned reads, writes;
+} endpoint;
+
+static sh2_stop mailbox(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
+  endpoint *port = ctx;
+  if (width != 4 || (address != 0x100 && address != 0x104))
+    return SH2_BUS_ERROR;
+  uint32_t *word = &port->words[(address - 0x100) / 4];
+  if (write) {
+    ++port->writes;
+    *word = *value;
+  } else {
+    ++port->reads;
+    *value = *word;
+  }
+  return SH2_OK;
+}
+
+static void two_instances(void) {
+  for (int split = 0; split < 2; ++split) {
+    uint32_t words[2] = {0};
+    endpoint ports[2] = {{words, 0, 0}, {words, 0, 0}};
+    sh2_state a = {0}, b = {0};
+    a.image = 11;
+    b.image = 12;
+    a.pc = b.pc = 0x8000;
+    a.ctx = &ports[0];
+    b.ctx = &ports[1];
+    a.bus = b.bus = mailbox;
+    a.r[3] = b.r[3] = 0x100;
+    a.r[4] = b.r[4] = 0x104;
+    a.sr = 0x301;
+    b.sr = 0x22;
+    a.r[15] = 0x1000;
+    b.r[15] = 0x2000;
+    if (split) {
+      assert(sh2_run(&a, 2) == SH2_BUDGET && a.pending && a.pc == 0x8004);
+      assert(a.r[1] == 41 && !b.r[1] && !b.cycles && !words[0]);
+      a.image = b.image;
+      assert(sh2_run(&a, 1) == SH2_SLOT_MISMATCH && !ports[0].writes);
+      a.image = 11;
+    }
+    assert(sh2_run(&a, split ? 1 : 3) == SH2_BUDGET && words[0] == 41 && a.cycles == 4);
+    if (split) {
+      assert(sh2_run(&b, 3) == SH2_BUDGET && b.pending && !words[1]);
+      // A's next instruction shares B's slot PC but has a different effect.
+      assert(a.pc == b.pc && b.r[1] == 42 && a.r[1] == 41);
+      a.deadline_enabled = 1;
+      a.deadline = 4;
+      assert(sh2_run(&a, 1) == SH2_DEADLINE && !ports[0].reads && b.pending);
+    }
+    assert(sh2_run(&b, split ? 2 : 5) == SH2_SLEEPING && words[1] == 42);
+    assert(b.cycles == 8 && !a.sleeping && a.cycles == 4);
+    a.deadline = 8;
+    assert(sh2_run(&a, 2) == SH2_SLEEPING && a.r[2] == 42 && !b.r[2]);
+    assert(a.cycles == 8 && a.pc == 0x800a && b.pc == a.pc);
+    assert(a.sr == 0x301 && b.sr == 0x22 && a.r[15] == 0x1000 && b.r[15] == 0x2000);
+    for (unsigned i = 0; i < 2; ++i)
+      assert(ports[i].reads == 1 && ports[i].writes == 1);
+    printf("dual %u %u %u %u\n", a.r[1], b.r[1], words[0], words[1]);
+  }
+}
+
 #include "sh2_timing.c"
 int main(int argc, char **argv) {
   assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
@@ -691,6 +757,7 @@ int main(int argc, char **argv) {
   timing_loads();
   timing_events();
   timing_pairs();
+  two_instances();
   oracle();
   return 0;
 }
