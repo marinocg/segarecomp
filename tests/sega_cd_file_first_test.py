@@ -94,11 +94,11 @@ def main():
         prog = tmp / "n-ff" / ("program" + EXE)
         check(done.returncode == 0 and ff and ff["status"] == "ok" and ff["stop"] == "none" and ff["result"] == "idle", "file-first: the build succeeds and its build pass ends idle")
         info = ff["file_first"]
-        check(info and info["complete"] and info["files"] == 5 and info["duplicate_files"] == 0 and info["no_structure_files"] == 1 and info["images"] == 4 and info["policy"].startswith("file_first.v1:structural:"),
-              "file-first: five files enumerated through the ISO9660 volume, the data-only file has no structure, four images compiled (typed accounting)")
+        check(info and info["complete"] and info["files"] == 5 and info["duplicate_files"] == 0 and info["no_structure_files"] == 1 and info["images"] == 5 and info["boot_area_offsets"] > 0 and info["policy"].startswith("file_first.v2:structural:"),
+              "file-first: five files enumerated through the ISO9660 volume, the data-only file has no structure, four files and the boot area compiled (typed accounting)")
         check(info["candidate_offsets"] == info["compiled_offsets"] and info["refused_encodings"] == 0 and info["bodies"] == info["unique_encodings"] and info["bodies"] < info["compiled_offsets"],
               "file-first: every candidate offset has a body, and bodies are shared by identical instruction bytes")
-        check(len(ff["extents"]) == 2 and ff["static_extents"] == 0, "file-first: only the boot IP and SP were supplied as extents; no module extent, no static admission")
+        check(len(ff["extents"]) == 1 and ff["extents"][0].startswith("main:512:") and ff["static_extents"] == 0, "file-first: only the boot IP was supplied as an extent (the SP runs from the boot-area image); no module extent, no static admission")
         before = hashlib.sha256(prog.read_bytes()).hexdigest()
         r0, w0 = run(prog, fx, 0)
         r2, w2 = run(prog, fx, 2)
@@ -111,28 +111,31 @@ def main():
             ref_report, _ = run(rprog, fx, choice)
             check(same_machine_state(ref_report, report), "route %d: the complete run report (registers, retired instructions, cycles, trace hash, every memory digest, device log) equals the static per-mapping reference's" % choice)
         d0, d2, d3 = r0["dynamic"], r2["dynamic"], r3["dynamic"]
-        check(d2["binds"] == 1 and d2["bindings"][0]["base"] == oracle["modules"]["B"]["bases"][0] + 0 and d2["bindings"][0]["cpu"] == 1 and d2["retired"] > 0 and d2["refusals"] == {} and d2["last_refusal"] == "none",
-              "route 2: one binding, at a base only the game's loader chose, on the sub processor; no refusal")
-        check(d3["binds"] == 2 and sorted(b["base"] for b in d3["bindings"]) == sorted(oracle["modules"]["C"]["bases"]) and len({b["image"] for b in d3["bindings"]}) == 1,
+        boot = info["images"]   # ADR 0367: the boot area is the last image; it carries the SP, bound once before any module
+        files = {name: [b for b in d["bindings"] if b["image"] != boot] for name, d in (("0", d0), ("2", d2), ("3", d3))}
+        check(all([b["image"] for b in d["bindings"]].count(boot) == 1 and d["events"][0]["image"] == boot for d in (d0, d2, d3)), "every route: the SP is bound once to the boot-area image, first")
+        check(d2["binds"] == 2 and len(files["2"]) == 1 and files["2"][0]["base"] == oracle["modules"]["B"]["bases"][0] + 0 and files["2"][0]["cpu"] == 1 and d2["retired"] > 0 and d2["refusals"] == {} and d2["last_refusal"] == "none",
+              "route 2: one module binding, at a base only the game's loader chose, on the sub processor; no refusal")
+        check(d3["binds"] == 3 and sorted(b["base"] for b in files["3"]) == sorted(oracle["modules"]["C"]["bases"]) and len({b["image"] for b in files["3"]}) == 1,
               "route 3: ONE image bound at TWO bases, each at the base the loader used")
-        check(d0["binds"] == 1 and d0["policy"] == info["policy"] and d0["images"] == 4 and d0["candidate_bytes"] == info["admitted_bytes"] and d0["compiled_offsets"] == info["compiled_offsets"],
+        check(d0["binds"] == 2 and d0["policy"] == info["policy"] and d0["images"] == 5 and d0["candidate_bytes"] == info["admitted_bytes"] and d0["compiled_offsets"] == info["compiled_offsets"],
               "the run report names the policy and the compiled inventory (candidate bytes, compiled offsets)")
-        check(d3["events"][0]["kind"] == "bound" and d3["scan_bytes"] <= 8192 * 3, "binding cost is bounded by the delivered candidate bytes searched (no per-instruction scan)")
+        check(d3["events"][0]["kind"] == "bound" and d3["scan_bytes"] <= (8192 + 32768) * 3, "binding cost is bounded by the delivered candidate bytes searched (no per-instruction scan)")
 
         # ---- SEG-101 (ADR 0228): compiled / bound / executed / previously unvisited are different facts; the per-image account is observer-only ----
         def ids(report, key="exercised"):
-            return {e["image"] for e in report["dynamic"][key]} if key == "exercised" else set(report["dynamic"][key])
+            return ({e["image"] for e in report["dynamic"][key]} if key == "exercised" else set(report["dynamic"][key])) - {boot}   # modules only
         observed = ids(r0)                      # what the build pass (route 0, no input) executed: the build-observed set
-        check(len(observed) == 1 and ids(r0, "bound_images") == observed and d0["images"] == 4, "accounting: four images compiled before the run, one bound and executed by the build route (A)")
+        check(len(observed) == 1 and ids(r0, "bound_images") == observed and d0["images"] == 5, "accounting: five images compiled before the run, one bound and executed by the build route (A)")
         for name, rep in (("0", r0), ("2", r2), ("3", r3)):
             ex = rep["dynamic"]["exercised"]
             check(sum(e["retired"] for e in ex) == rep["dynamic"]["retired"] and len(ex) == rep["dynamic"]["distinct_images_exercised"] and all(0 < e["offsets"] <= e["retired"] for e in ex),
                   "accounting, route %s: the per-image retired counts sum to the dynamic total, every executed image retired at least one instruction at one or more distinct source offsets" % name)
         unvisited2, unvisited3 = ids(r2) - observed, ids(r3) - observed
         check(len(ids(r2)) == 1 and len(unvisited2) == 1 and ids(r2, "bound_images") == ids(r2), "accounting, route 2: module B was compiled, never executed by the build route, and is counted as previously unvisited (one image)")
-        check(len(ids(r3)) == 1 and len(unvisited3) == 1 and unvisited3 != unvisited2 and d3["binds"] == 2, "accounting, route 3: module C bound at two bases is ONE previously unvisited image, not two")
+        check(len(ids(r3)) == 1 and len(unvisited3) == 1 and unvisited3 != unvisited2 and d3["binds"] == 3, "accounting, route 3: module C bound at two bases is ONE previously unvisited image, not two")
         check(not (ids(r0) - observed), "accounting: re-executing the build route's own module is not counted as new")
-        rebind = [e for e in r3["dynamic"]["events"] if e["kind"] == "bound"]
+        rebind = [e for e in r3["dynamic"]["events"] if e["kind"] == "bound" and e["image"] != boot]
         check(len(rebind) == 2 and len({e["image"] for e in rebind}) == 1, "accounting: the same image mapped at another base is a second binding of one identity")
         ref0, _ = run(rprog, fx, 0)
         check("exercised" not in ref0.get("dynamic", {}) and same_machine_state(ref0, r0), "accounting is observer-only: a program without the dynamic images reports no account, and the machine state is the reference's")
@@ -140,7 +143,7 @@ def main():
         # ---- the policy 'all' compiles every even offset of every file: more bodies, same behaviour ----
         done, fa = build(fx, tmp / "n-all", cache, "--static-discovery", "0", "--file-first", "all")
         aprog = tmp / "n-all" / ("program" + EXE)
-        check(fa and fa["status"] == "ok" and fa["file_first"]["compiled_offsets"] > info["compiled_offsets"] and fa["file_first"]["images"] == 5, "policy all: every file is compiled at every decodable even offset (a superset of the structural inventory)")
+        check(fa and fa["status"] == "ok" and fa["file_first"]["compiled_offsets"] > info["compiled_offsets"] and fa["file_first"]["images"] == 6, "policy all: every file (and the boot area) is compiled at every decodable even offset (a superset of the structural inventory)")
         for choice in (0, 2, 3):
             ra, _ = run(aprog, fx, choice)
             rr, _ = run(rprog, fx, choice)

@@ -1403,6 +1403,8 @@ def system_area(ip, sp, volume):
     ip_addr = 0x200
     ip_size = (len(ip) + 1) & ~1
     sp_addr = 0x800 if ip_addr + ip_size <= 0x800 else 0x1000  # the US-BIOS variant: IP spills into sector 1
+    if ip_addr + ip_size > sp_addr:  # a larger IP (the IP area is $8000 bytes): the SP follows it at the next sector
+        sp_addr = (ip_addr + ip_size + 0x7FF) & ~0x7FF
     sp_size = (len(sp) + 1) & ~1
     assert ip_addr + ip_size <= sp_addr and sp_addr + sp_size <= len(area)
     struct.pack_into(">IIII", area, 0x030, ip_addr, ip_size, 0, 0x1000)

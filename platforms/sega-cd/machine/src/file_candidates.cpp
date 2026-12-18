@@ -128,6 +128,7 @@ StructuralClosure structural_closure(std::span<const std::uint8_t> bytes, Struct
   // Per node: ok (decoded and its dependencies are in range) and up to two in-range dependencies.
   std::vector<std::array<std::uint32_t, 2>> deps(n, {kNone, kNone});
   std::vector<std::uint8_t> bad(n, 0U);
+  std::vector<std::uint32_t> stepped_over(n, kNone);   // of a conditional branch over exactly one word: that word's node
   const auto window = bytes.subspan(0, static_cast<std::size_t>(n) * 2U);
   for (std::uint32_t i = 0; i < n; ++i) {
     const std::uint32_t offset = i * 2U;
@@ -196,8 +197,21 @@ StructuralClosure structural_closure(std::span<const std::uint8_t> bytes, Struct
       }
       if (slot < 2U) deps[i][slot++] = target_offset / 2U;
     }
+    if (bad[i] == 0U && slot == 2U && s0.successors.size() == 2U && std::max(deps[i][0], deps[i][1]) == std::min(deps[i][0], deps[i][1]) + 1U &&
+        std::min(deps[i][0], deps[i][1]) > i) {
+      const auto &fall = s0.successors[deps[i][0] < deps[i][1] ? 0U : 1U];
+      if (fall.kind == M68kControlSuccessorKind::conditional_fallthrough) stepped_over[i] = std::min(deps[i][0], deps[i][1]);
+    }
     // A fall-through off the end of the range is an invalid flow; the fall-through is one of the successors above, so it is handled
     // by the target test (its offset is n).
+  }
+  // The assertion idiom (ADR 0367): a conditional branch whose not-taken path is exactly one faulting word and whose target is the instruction after that word
+  // (`Bcc *+n+2; dc.w <fault>`). The word is a deliberate trap the program steps over, not evidence that the bytes are data: it ends its flow, as TRAP does.
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const std::uint32_t word = stepped_over[i];
+    if (word == kNone || out.defect[word] != StructuralClosure::always_faults) continue;
+    bad[word] = 0U;
+    out.defect[word] = StructuralClosure::none;
   }
   // Greatest fixed point: invalidity propagates to every dependent. Reverse edges by counting sort.
   std::vector<std::uint32_t> head(static_cast<std::size_t>(n) + 1U, 0U);

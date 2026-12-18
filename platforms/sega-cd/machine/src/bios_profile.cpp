@@ -12,6 +12,8 @@
 #include "segarecomp/sha256.hpp"
 
 #include "emit_shared.hpp"
+#include "scd_native_abi.h"
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
 
 namespace segarecomp::machine::sega_cd {
 namespace {
@@ -121,7 +123,11 @@ struct Variant {
 
 std::string identity_text(const DiscImage &disc, const BiosProfileInputs &inputs, std::size_t admissions) {
   std::ostringstream t;
-  t << kSegaCdBiosGeneratorVersion << "\ndisc " << disc.identity() << "\nbios " << inputs.bios.sha256 << "\n";
+  t << kSegaCdBiosGeneratorVersion << "\ndisc " << disc.identity() << "\n";
+  if (inputs.bios.native)  // SEG-154 (ADR 0366): the firmware ABI and implementation version, not a BIOS digest
+    t << "firmware native abi " << SCD_NATIVE_ABI_VERSION << " implementation " << SCD_NATIVE_IMPLEMENTATION_VERSION << " profile " << SCD_NATIVE_COMPATIBILITY_PROFILE << "\n";
+  else
+    t << "bios " << inputs.bios.sha256 << "\n";
   if (!inputs.variant_identity.empty()) t << "variant " << inputs.variant_identity << "\n";  // SEG-148-T002: absent for Vanilla, whose identity is unchanged
   if (!inputs.aot_policy.empty()) t << "aot experimental_m3 " << inputs.aot_policy << "\n";  // absent for Compatibility: its identity is unchanged
   for (const auto &c : inputs.copies)
@@ -205,6 +211,17 @@ BiosAdmission admit_bios(std::span<const std::uint8_t> bytes) {
   image.sha256 = sha256_hex(bytes);
   out.bios = std::move(image);
   return out;
+}
+
+std::string native_firmware_identity() { return current_native_firmware(SCD_NATIVE_COMPATIBILITY_PROFILE).identity; }
+
+BiosImage native_firmware_image() {
+  BiosImage image;
+  image.sha256 = native_firmware_identity();
+  image.reset_ssp = SCD_NATIVE_MAIN_STACK_TOP;
+  image.reset_pc = scd_native_entry_of(SCD_NSVC_M_RESET);
+  image.native = true;
+  return image;
 }
 
 std::string bios_profile_identity(const DiscImage &disc, const BiosProfileInputs &inputs, std::size_t admissions) {
@@ -302,8 +319,11 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
 
   // ---- images, in a fixed order: bios, copies, epochs ----
   std::vector<Image> images;
-  images.push_back(Image{Processor::main, "bios", std::string(), ImageAuthority::immutable_input, false, 0U, rom});
-  images.back().role = "bios_firmware";
+  const bool native = inputs.bios.native;  // SEG-154 (ADR 0366): no firmware code is compiled; the firmware is the runtime's native entries
+  if (!native) {
+    images.push_back(Image{Processor::main, "bios", std::string(), ImageAuthority::immutable_input, false, 0U, rom});
+    images.back().role = "bios_firmware";
+  }
   if (inputs.copies.size() > kMaxCopyImages) return fail(BiosProfileError::copy_invalid, kMaxCopyImages);
   for (std::size_t i = 0; i < inputs.copies.size(); ++i) {
     const auto &c = inputs.copies[i];
@@ -408,6 +428,32 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
     }
   }
 
+  // SEG-154 (ADR 0366): the documented JMP-slot pages of the native firmware are operand templates known from the ABI (no build round): the opcode word
+  // is guarded, the operand is read live (a game may redirect a slot), and its target must be an entry - compiled guest code or a native entry.
+  if (native) {
+    const auto slot_template = [&](Processor p, std::uint32_t address, std::uint32_t target) {
+      Admission a;
+      a.kind = AdmissionKind::operand_template;
+      a.processor = p;
+      a.address = address;
+      a.bytes = {0x4EU, 0xF9U, static_cast<std::uint8_t>(target >> 24), static_cast<std::uint8_t>(target >> 16), static_cast<std::uint8_t>(target >> 8),
+                 static_cast<std::uint8_t>(target)};
+      return decode_template(a);
+    };
+    for (std::uint32_t i = 0; i < SCD_NATIVE_MAIN_SLOT_COUNT; ++i) {
+      auto t = slot_template(Processor::main, SCD_NATIVE_MAIN_SLOT_PAGE + 6U * i, scd_native_entry_of(scd_native_main_slot_default(i)));
+      if (!t || std::any_of(templates.begin(), templates.end(), [&](const Template &o) { return o.processor == t->processor && o.address == t->address; }))
+        return fail(BiosProfileError::template_invalid, i);
+      templates.push_back(std::move(*t));
+    }
+    for (std::uint32_t i = 0; i < SCD_NATIVE_SUB_SLOT_COUNT; ++i) {
+      auto t = slot_template(Processor::sub, SCD_NATIVE_SUB_SLOT_PAGE + 6U * i, scd_native_entry_of(scd_native_sub_slot_default(i)));
+      if (!t || std::any_of(templates.begin(), templates.end(), [&](const Template &o) { return o.processor == t->processor && o.address == t->address; }))
+        return fail(BiosProfileError::template_invalid, i);
+      templates.push_back(std::move(*t));
+    }
+  }
+
   // ---- the generic executable-image contract: one set per processor instance ----
   for (const Processor p : {Processor::main, Processor::sub}) {
     ExecutableImageSet set;
@@ -459,7 +505,7 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
       const auto &image = images[index];
       if (!eligible(image)) continue;   // firmware, BIOS-derived and boot-area images: broad, never scored
       std::vector<std::uint32_t> seeds;
-      if (index == 0U && inputs.bios.reset_pc < image.bytes.size()) seeds.push_back(inputs.bios.reset_pc);
+      if (index == 0U && !native && inputs.bios.reset_pc < image.bytes.size()) seeds.push_back(inputs.bios.reset_pc);
       RegionProposal proposal = selective.request->propose(image.bytes, seeds);
       auto &report = outcome.images[index];
       report.units = proposal.units;
@@ -549,8 +595,9 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
   result.program_identity = bios_profile_identity(disc, inputs, inputs.admissions.size());
   out << "/* Generated by segarecomp (" << kSegaCdBiosGeneratorVersion << ", SEG-064-T002, ADR 0142). Sega CD BIOS-image profile:\n"
       << " * verified broad AOT with bounded executable-image materialization. Program identity " << result.program_identity << ".\n"
-      << " * Built from the supplied BIOS image: when that is a real BIOS this file embeds BIOS-derived code - keep it local, never\n"
-      << " * publish it. Do not edit. */\n#include <stddef.h>\n#include <stdint.h>\n#include \"scd_runtime.h\"\n\n";
+      << (native ? " * Native firmware program (ADR 0366): no firmware code is compiled; the runtime's native entries serve the firmware ABI.\n"
+                 : " * Built from the supplied BIOS image: when that is a real BIOS this file embeds BIOS-derived code - keep it local, never\n * publish it.\n")
+      << " * Do not edit. */\n#include <stddef.h>\n#include <stdint.h>\n#include \"scd_runtime.h\"\n\n";
   for (unsigned cpu = 0; cpu < 2U; ++cpu) {
     std::vector<std::uint32_t> entries;
     for (const auto &[pc, list] : variants[cpu]) entries.push_back(pc);
@@ -570,7 +617,11 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
     out << "  size_t lo = 0U, hi = " << entries.size() << "U;\n  pc &= UINT32_C(0x00FFFFFF); /* the 68000 address bus is 24 bits (SEG-064-T004) */\n"
         << "  while (lo < hi) { const size_t mid = lo + (hi - lo) / 2U; if (" << p << "_entries[mid] == pc) return &" << p
         << "_entries[mid]; if (" << p << "_entries[mid] < pc) lo = mid + 1U; else hi = mid; }\n  return "
-        << (dynamic_present ? "scd_dynamic_lookup(" + std::to_string(cpu) + "U, pc)" : std::string("NULL")) << ";\n}\n";
+        << (dynamic_present && native ? "scd_native_lookup(" + std::to_string(cpu) + "U, pc) != NULL ? scd_native_lookup(" + std::to_string(cpu) + "U, pc) : scd_dynamic_lookup(" + std::to_string(cpu) + "U, pc)"
+            : dynamic_present ? "scd_dynamic_lookup(" + std::to_string(cpu) + "U, pc)"
+            : native ? "scd_native_lookup(" + std::to_string(cpu) + "U, pc)"  // SEG-154 (ADR 0366): the native entries (vectors, slots, continuations)
+                     : std::string("NULL"))
+        << ";\n}\n";
   }
   for (unsigned cpu = 0; cpu < 2U; ++cpu) {
     const std::string k = std::to_string(cpu) + "U";
@@ -743,9 +794,16 @@ BiosProfileEmission emit_bios_once(const DiscImage &disc, const BiosProfileInput
     for (const auto *image : epoch_images) out << "  {" << image->bytes.size() << "U, \"" << sha256_hex(image->bytes) << "\"},\n";
     out << "};\n";
   }
-  out << "static const ScdAuthentic scd_bios_profile = {\"" << inputs.bios.sha256 << "\", " << rom.size() << "U, "
+  // SEG-154 (ADR 0366): a native-firmware program names the firmware's identity and version; it carries no firmware bytes (the runtime builds the
+  // ROM shape and runs the native entries).
+  out << "static const ScdAuthentic scd_bios_profile = {\"" << inputs.bios.sha256 << "\", " << (native ? SCD_NATIVE_ROM_BYTES : rom.size()) << "U, "
       << (epoch_images.empty() ? "NULL" : "scd_sub_images") << ", " << epoch_images.size() << "U, UINT32_C(0x"
-      << hex(inputs.application_entry) << ")};\n"
+      << hex(inputs.application_entry) << "), ";
+  if (native)
+    out << "1U, \"" << SCD_NATIVE_IMPLEMENTATION_VERSION << "\", \"" << SCD_NATIVE_COMPATIBILITY_PROFILE << "\"};\n";
+  else
+    out << "0U, NULL, NULL};\n";
+  out
       << "static const ScdProgram scd_program = {\n  {{scd_p0_entries, " << result.entries[0] << "U, scd_p0_dispatch, UINT32_C(0x"
       << hex(inputs.bios.reset_pc) << "), 0U, 0U, 0U},\n   {scd_p1_entries, " << result.entries[1] << "U, scd_p1_dispatch, 0U, 0U, 0U, 0U}},\n"
       << "  {scd_disc_files, " << disc.files().size() << "U, scd_disc_tracks, " << disc.tracks().size() << "U, \"" << disc.identity()

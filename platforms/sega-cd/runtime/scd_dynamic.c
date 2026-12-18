@@ -260,6 +260,9 @@ int scd_dynamic_binding_permitted(const ScdDynamicImage *image, uint32_t cpu, ui
   return image->main_base == 0U || (cpu == SCD_MAIN && base == image->main_base);
 }
 
+/* ADR 0367: the boot area is the 32 KiB image at the start of the data track (always the last image). */
+static int scd_dyn_boot_area(const ScdDynamicImage *img) { return img->first_lba == 0U && img->length == 0x8000U; }
+
 /* One anchor position: search the delivered candidate images for the exact copy of the 32 live bytes at `anchor_at`, extend it, and keep the longest run that
  * contains `pc`. Returns 0 (*out filled), or a SCD_DYN_REFUSE_* class; *short_run is set when a run existed but was shorter than the minimum. */
 static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, uint32_t anchor_at, ScdDynamicCandidate *out, uint32_t *ambiguous_image, int *short_run,
@@ -267,8 +270,13 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
   const ScdDynamicProgram *p = scd_dyn_program(m);
   uint8_t anchor[SCD_DYN_ANCHOR_BYTES];
   uint32_t i, img_index, occurrences = 0U, best_len = 0U, ties = 0U, tied_images[8], rlo, rhi;
-  ScdDynamicCandidate best;
+  uint32_t files_len = 0U, files_ties = 0U, files_tied[8];
+  int boot_best = 0;
+  ScdDynamicCandidate best, files;
   memset(&best, 0, sizeof best);
+  memset(tied_images, 0, sizeof tied_images);
+  memset(files_tied, 0, sizeof files_tied);
+  files = best;
   if (!scd_dyn_region(cpu, pc, &rlo, &rhi) || anchor_at < rlo || anchor_at + SCD_DYN_ANCHOR_BYTES > rhi) return SCD_DYN_REFUSE_NO_SOURCE;   /* the anchor lies wholly inside PC's memory */
   for (i = 0; i < SCD_DYN_ANCHOR_BYTES; ++i) {
     const uint8_t *live = scd_code_byte(m, cpu, anchor_at + i);
@@ -290,6 +298,14 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
     }
     m->dyn.scans += 1U;
     m->dyn.scan_bytes += img->length;
+    /* ADR 0367: the boot area (always the last image) has its own occurrence count, and a repetitive anchor in it never turns an identified file into an ambiguity */
+    if (scd_dyn_boot_area(img)) {
+      files = best;
+      files_len = best_len;
+      files_ties = ties;
+      memcpy(files_tied, tied_images, sizeof files_tied);
+      occurrences = 0U;
+    }
     for (at = 0U; at + SCD_DYN_ANCHOR_BYTES <= img->length; ++at) {
       const uint8_t *hit = (const uint8_t *)memchr(bytes + at, anchor[0], img->length - at - (SCD_DYN_ANCHOR_BYTES - 1U));
       uint32_t lo_i, hi_i, pc_off, run;
@@ -298,6 +314,12 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
       if (memcmp(hit, anchor, SCD_DYN_ANCHOR_BYTES) != 0) continue;
       if (++occurrences > SCD_DYN_MAX_CANDIDATES) {
         free(bytes);
+        bytes = NULL;
+        if (scd_dyn_boot_area(img)) {
+          ties = 2U; /* too common there: as a tie, below */
+          boot_best = 1;
+          break;
+        }
         m->dyn.ambiguity_run = 0U;
         m->dyn.ambiguity_count = occurrences;
         m->dyn.ambiguity_images[0] = img->id;
@@ -327,18 +349,25 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
       }
       if (run > best_len) {
         best_len = run;
+        boot_best = scd_dyn_boot_area(img);
         ties = 1U;
         tied_images[0] = img->id;
         best.image = img_index;
         best.base = pc - pc_off;
         best.run_lo = pc - (pc_off - lo_i);
         best.run_hi = pc + (hi_i - pc_off);
-      } else if (run == best_len) {
+      } else if (run == best_len && (boot_best || !scd_dyn_boot_area(img))) {   /* ADR 0367: a file before the boot area */
         if (ties < 8U) tied_images[ties] = img->id;
         ++ties;
       }
     }
     free(bytes);
+  }
+  if (boot_best && ties > 1U) { /* the boot area answers only when it identifies the bytes uniquely: otherwise the result is what the files alone gave */
+    best = files;
+    best_len = files_len;
+    ties = files_ties;
+    memcpy(tied_images, files_tied, sizeof files_tied);
   }
   if (best_len == 0U) return SCD_DYN_REFUSE_NO_SOURCE;
   if (best_len < SCD_DYN_MIN_RUN) { /* a coincidence of fewer than the minimum bytes is no identity - tied or not */

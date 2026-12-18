@@ -125,6 +125,8 @@ typedef enum ScdStopClass {
   SCD_STOP_APPLICATION_HANDOFF,        /* the main processor is about to execute its first instruction at the documented IP entry */
   /* SEG-114 (ADR 0258): the main-side Z80 (a program built with Z80 images). `address` carries the typed Genesis diagnostic category. */
   SCD_STOP_Z80_UNSUPPORTED,            /* the Z80 met an image epoch no build pass saw, or another Z80 outcome the machine cannot continue (diagnostics 56-61) */
+  SCD_STOP_FIRMWARE_FAULT,             /* SEG-154 (ADR 0366): the native firmware met an unimplemented entry or selector, an unknown selector, an
+                                          unexpected exception or a failed boot; the report's `firmware.fault` names cpu, class, entry, selector, detail */
   SCD_STOP_CLASS_COUNT
 } ScdStopClass;
 
@@ -311,6 +313,11 @@ typedef struct ScdAuthentic {
   const ScdMaterializedIdentity *sub_images;
   uint32_t sub_image_count;
   uint32_t ip_entry;              /* SEG-064-T004: the documented IP entry (main work RAM; contract section 9); 0 = no handoff boundary */
+  /* SEG-154 (ADR 0366): 1 for a native-firmware program (bios_sha256 then holds the native firmware identity, not an image digest; the ROM
+   * shape at main $000000 is built by the runtime, scd_native.c, and no BIOS file is read); 0 for a program compiled from an original BIOS. */
+  uint32_t native;
+  const char *firmware_version;   /* native: implementation version of the native firmware; otherwise NULL */
+  const char *firmware_profile;   /* native: its compatibility profile; otherwise NULL */
 } ScdAuthentic;
 
 /* SEG-100 (ADR 0221): file-first dynamic images. A dynamic image is an immutable disc file (a track-1 extent) whose instruction bodies were
@@ -601,6 +608,65 @@ typedef struct ScdMix {
   uint32_t peak;            /* largest absolute PCM-only sample value */
 } ScdMix;
 
+/* SEG-154 (ADR 0366): the native firmware's private control state (scd_native.c). Plain integers only, no pointers, so a snapshot section can
+ * carry it whole; every game-observable firmware state lives in guest memory. All zero (active = 0) for any other program. */
+/* SEG-154 slice 2 (ADR 0366 section 2.8): the sub kernel's CD layer - what the native _CDBIOS, level-4 drive process and level-5 CDC process
+ * asked of the CDD/CDC devices (bookkeeping only: the devices are reached through their registers, never read directly). Plain integers. */
+#define SCD_NATIVE_CD_QUEUE 4U         /* queued DRIVE / CD-ROM requests (overflow is a typed invalid request, never a silent drop) */
+#define SCD_NATIVE_CD_RING 6U          /* decoded blocks held for the caller */
+#define SCD_NATIVE_CD_MAX_TRACKS 99U
+typedef struct ScdNativeCdRequest {
+  uint32_t fn, a, b;
+} ScdNativeCdRequest;
+typedef struct ScdNativeCd {
+  ScdNativeCdRequest queue[SCD_NATIVE_CD_QUEUE];
+  uint32_t queue_head, queue_count, busy, sent, last_fn, ticks, rs0, rs1, abs_msf;
+  uint32_t toc_phase, toc_valid, toc_track, first_track, last_track, toc_end, leadout;   /* TOC acquisition */
+  uint32_t toc_read_last;                                                                 /* the last track whose start this acquisition read */
+  uint32_t track_start[SCD_NATIVE_CD_MAX_TRACKS + 1U];
+  uint8_t track_data[SCD_NATIVE_CD_MAX_TRACKS + 1U];
+  uint32_t rom_active, rom_any, rom_held, reading, rom_next, rom_end;                     /* data read (rom_held: 1 ROMPAUSEON, 2 ring hold) */
+  uint32_t ring_head, ring_count, ring_pt[SCD_NATIVE_CD_RING], ring_header[SCD_NATIVE_CD_RING], last_header;
+  uint32_t cur_header;                                                                    /* header of the block CDCREAD took for transfer */
+  uint32_t ring_gen;                                                                      /* bumped by every change of the prepared block / data stream */
+  uint32_t hold_paused;                                                                   /* the drive's last command was the kernel's ring-hold pause */
+  uint32_t volume, master_volume, cdc_mode, autoplay, autoplay_track, settle;
+  uint32_t sent_code;                                                                     /* TX3 of the last command (a report request's code) */
+  uint32_t msc_active, msc_mode, msc_track, msc_armed, msc_poll, drive_track;             /* CD-DA: music position, one-track mode, drive's track */
+  uint32_t fade_target, fade_rate;                                                        /* FDRCHG: the volume ramp the drive process steps */
+} ScdNativeCd;
+
+/* SEG-154 slice 4 (ADR 0366 section 2.10): the _BURAM service. One call runs as a sequence of continuation steps; this is its progress and the
+ * per-call image of the backup RAM it loaded through the bus (`loaded` / `dirty` per 64-byte block). Valid only while `busy`: every call starts
+ * with nothing loaded (the guest may have written the medium between calls). Plain integers. */
+#define SCD_NATIVE_BRAM_BYTES 8192U
+#define SCD_NATIVE_BRAM_BLOCKS 128U
+typedef struct ScdNativeBram {
+  uint32_t initialized;                       /* BRMINIT has run (every other selector requires it) */
+  uint32_t busy;                              /* the selector of the call in progress + 1, or 0 */
+  uint32_t phase, index, carry;
+  uint32_t sp, a0, a1, d1;                    /* A7 and the arguments at the call */
+  uint32_t mode, size, start, found_start, found_size;
+  uint32_t out_mask, out_d0, out_d1, out_a0;  /* registers the return sets (bit 0 D0.W, bit 1 D1.B, bit 2 D1.W, bit 3 A0.L) */
+  uint8_t name[12];
+  uint8_t loaded[SCD_NATIVE_BRAM_BLOCKS];
+  uint8_t dirty[SCD_NATIVE_BRAM_BLOCKS];
+  uint8_t media[SCD_NATIVE_BRAM_BYTES];
+} ScdNativeBram;
+
+typedef struct ScdNativeFirmware {
+  uint32_t active;
+  uint32_t main_phase, main_index, main_result;     /* the main bootstrap */
+  uint32_t sub_phase, sub_index;                    /* the sub bootstrap */
+  uint32_t read_phase, read_lba, read_count, read_done, read_offset, read_last_pt;   /* the sub bootstrap's disc read (CDD/CDC registers) */
+  uint64_t read_since;                              /* guest tick of the read's last progress (its timeout origin) */
+  uint32_t sp_address, sp_size, sp_start, boot_blocks;
+  uint32_t fault_cpu, fault_class, fault_entry, fault_selector, fault_detail;   /* the firmware fault of a firmware_fault stop */
+  uint64_t steps[2];                                /* native steps retired per processor (report) */
+  ScdNativeCd cd;                                   /* the sub kernel's CD layer (slice 2) */
+  ScdNativeBram bram;                               /* the _BURAM service (slice 4) */
+} ScdNativeFirmware;
+
 typedef struct ScdMachine {
   ScdCpu cpu[2];
   const ScdProgram *program;
@@ -697,6 +763,7 @@ typedef struct ScdMachine {
    * GENESIS_CAP_* grants, for the presentation target the viewer attaches. Host-side only: never serialized, hashed or read by guest semantics. NULL / 0 in every other program. */
   const struct GenesisNativeCompat *mod_present_compat;
   unsigned mod_present_caps;
+  ScdNativeFirmware native;               /* SEG-154 (ADR 0366): the native firmware's control state (inactive for every other program) */
 } ScdMachine;
 
 /* SEG-148-T005 (ADR 0329, docs/architecture/mod-execution-phases.md). Both run between instructions, take zero guest time and never advance the guest clock. */
@@ -784,6 +851,26 @@ int scd_machine_init_bios(ScdMachine *m, const ScdProgram *program, const ScdAut
                           uint32_t bios_size, uint64_t instruction_budget);
 /* The sub's first runnable transition after a reset (ADR 0142 decision 3): verify live PRG RAM against the admitted images. */
 int scd_sub_runnable_epoch(ScdMachine *m, uint32_t pc);
+/* ADR 0366 section 2.12 (scd_native.c): the native firmware's snapshot state. The visitor sees every execution-affecting field in a fixed order (the snapshot
+ * section's layout); `scd_native_state_valid` judges a restored state. */
+typedef struct ScdNativeStateVisitor {
+  void *context;
+  void (*u32)(void *context, uint32_t *value);
+  void (*u64)(void *context, uint64_t *value);
+  void (*bytes)(void *context, uint8_t *data, uint32_t length);
+} ScdNativeStateVisitor;
+void scd_native_state_visit(ScdNativeFirmware *n, const ScdNativeStateVisitor *v);
+int scd_native_state_valid(const ScdMachine *m);
+
+/* SEG-154 (ADR 0366, scd_native.c): the native firmware. `scd_native_lookup` is the computed-control authority of the native entries (non-NULL:
+ * (cpu, pc) is a native entry of the ABI table; the scheduler still requires its live marker before it runs the entry). The ROM shape is the
+ * main $000000 image of a native program (SCD_NATIVE_ROM_BYTES bytes). `scd_native_entry_live` answers whether the live bytes at pc are a
+ * native entry's marker (and its service); `scd_native_step` runs that entry's step (0 continue, 1 stop or sub DTACK wait, like a dispatch). */
+const uint32_t *scd_native_lookup(uint32_t cpu, uint32_t pc);
+uint32_t scd_native_rom_build(uint8_t *rom);
+int scd_native_entry_live(const ScdMachine *m, uint32_t cpu, uint32_t pc, uint32_t *service);
+int scd_native_step(ScdMachine *m, uint32_t cpu, uint32_t service);
+int scd_native_sub_epoch(ScdMachine *m, uint32_t pc);
 /* Length of the materialization snapshot of PRG RAM (end of the last non-zero byte, rounded up to 256). */
 uint32_t scd_prg_snapshot_length(const ScdMachine *m);
 ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline);

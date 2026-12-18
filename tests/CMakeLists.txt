@@ -1476,6 +1476,13 @@ segarecomp_enable_warnings(sega_cd_dynamic_body_test)
 add_test(NAME sega_cd_dynamic_body_test COMMAND sega_cd_dynamic_body_test)
 set_property(TEST sega_cd_dynamic_body_test APPEND PROPERTY LABELS full fast)
 # SEG-100-T001/T004 (ADR 0221, 0224): the structural candidate policy and the broad census.
+# SEG-154 (ADR 0366 section 2.13): the native firmware's regional eligibility rule and the judgement of a program's firmware statement.
+add_executable(sega_cd_firmware_profiles_test sega_cd_firmware_profiles_test.cpp)
+target_link_libraries(sega_cd_firmware_profiles_test PRIVATE segarecomp::machine_sega_cd)
+target_include_directories(sega_cd_firmware_profiles_test PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)
+segarecomp_enable_warnings(sega_cd_firmware_profiles_test)
+add_test(NAME sega_cd_firmware_profiles_test COMMAND sega_cd_firmware_profiles_test)
+set_property(TEST sega_cd_firmware_profiles_test APPEND PROPERTY LABELS full fast)
 add_executable(sega_cd_file_candidates_test sega_cd_file_candidates_test.cpp)
 target_link_libraries(sega_cd_file_candidates_test PRIVATE segarecomp::machine_sega_cd)
 segarecomp_enable_warnings(sega_cd_file_candidates_test)
@@ -2967,6 +2974,37 @@ endif()
 # SEG-154-T001 (ADR 0365): the Sega CD firmware ABI inventory and the capability-report generator.
 add_test(NAME sega_cd_firmware_report_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_firmware_report_test.py ${PROJECT_SOURCE_DIR})
 set_property(TEST sega_cd_firmware_report_test APPEND PROPERTY LABELS full fast)
+
+# SEG-154 (ADR 0366): the native Sega CD firmware (host C in the runtime) - BIOS-free synthetic boot of both processors.
+add_test(NAME sega_cd_native_firmware_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_firmware_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_firmware_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_firmware_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_cdbios_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_cdbios_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_cdbios_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_cdbios_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_bram_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_bram_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_bram_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_bram_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_snapshot_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_snapshot_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_snapshot_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_snapshot_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_cdda_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_cdda_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_cdda_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_cdda_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_file_first_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_file_first_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_file_first_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_file_first_test APPEND PROPERTY LABELS full fast)
+add_test(NAME sega_cd_native_mainlib_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sega_cd_native_mainlib_test.py $<TARGET_FILE:segarecomp> ${CMAKE_C_COMPILER} ${PROJECT_SOURCE_DIR})
+set_property(TEST sega_cd_native_mainlib_test PROPERTY TIMEOUT 1800)
+set_property(TEST sega_cd_native_mainlib_test APPEND PROPERTY LABELS full fast)
+
+# SEG-154 slice 4 (ADR 0366 section 2.10): the backup RAM on-media format codec (public-format test vectors, ECC correction, image operations).
+add_executable(sega_cd_bram_codec_test sega_cd_bram_codec_test.c)
+set_target_properties(sega_cd_bram_codec_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_link_libraries(sega_cd_bram_codec_test PRIVATE segarecomp::runtime_sega_cd)
+segarecomp_enable_warnings(sega_cd_bram_codec_test)
+add_test(NAME sega_cd_bram_codec_test COMMAND sega_cd_bram_codec_test)
+set_property(TEST sega_cd_bram_codec_test APPEND PROPERTY LABELS full fast)
 
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.

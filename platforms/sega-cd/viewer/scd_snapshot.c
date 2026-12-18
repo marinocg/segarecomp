@@ -26,7 +26,7 @@
 
 enum {
   SEC_CPU = 1, SEC_CORE, SEC_PRG, SEC_WORD, SEC_WORK, SEC_GATE, SEC_CDC, SEC_CDD, SEC_PCM, SEC_GFX, SEC_AUDIO, SEC_BACKUP, SEC_INPUT, SEC_OVERLAY, SEC_DYNAMIC, SEC_LEDGER, SEC_HOST,
-  SEC_Z80, SEC_MOD, SEC_LAST = SEC_MOD
+  SEC_Z80, SEC_MOD, SEC_NATIVE, SEC_LAST = SEC_NATIVE
 };
 #define MOD_HEADER_BYTES (32U + 4U + 32U) /* identity, state schema, compatibility digest */
 #define SECTION_FLAG_REQUIRED 1U
@@ -37,12 +37,14 @@ enum {
 #define FLAG_DYNAMIC 0x0008U
 #define FLAG_Z80 0x0010U       /* the main-side Z80 is attached (with its sound devices) */
 #define FLAG_MOD 0x0020U       /* SEG-148-T007: a mod is attached: the state carries MODSTATE */
-#define FLAG_MASK (FLAG_BACKUP | FLAG_INPUT | FLAG_OVERLAYS | FLAG_DYNAMIC | FLAG_Z80 | FLAG_MOD)
+#define FLAG_NATIVE 0x0040U    /* SEG-154 (ADR 0366 2.12): the native firmware runs the machine: the state carries its section */
+#define FLAG_MASK (FLAG_BACKUP | FLAG_INPUT | FLAG_OVERLAYS | FLAG_DYNAMIC | FLAG_Z80 | FLAG_MOD | FLAG_NATIVE)
 
-/* The sections a state with these flags holds, in file order: every fixed one, then the optional Z80 and MODSTATE sections. */
+/* The sections a state with these flags holds, in file order: every fixed one, then the optional Z80, MODSTATE and native-firmware sections. */
 static int section_expected(uint32_t id, uint16_t flags) {
   if (id == SEC_Z80) return (flags & FLAG_Z80) != 0U;
   if (id == SEC_MOD) return (flags & FLAG_MOD) != 0U;
+  if (id == SEC_NATIVE) return (flags & FLAG_NATIVE) != 0U;
   return id >= 1U && id <= SEC_LAST;
 }
 static uint32_t section_count(uint16_t flags) {
@@ -58,7 +60,8 @@ static uint32_t section_count(uint16_t flags) {
 static const uint32_t k_section_max[SEC_LAST + 1] = {
   0U, 512U, 1024U, SCD_PRG_RAM_BYTES, SCD_WORD_RAM_BYTES, SCD_WORK_RAM_BYTES, 1024U, SCD_CDC_BUFFER_BYTES + 2352U + 256U, 256U, 66000U, 256U,
   80000U, SCD_BACKUP_RAM_BYTES + 16U, 128U, 4U + SCD_OVERLAY_MAX_GROUPS * OVERLAY_ENTRY_BYTES, 16U + 2U * SCD_DYN_MAX_BINDINGS * DYN_BIND_BYTES, 8U + SCD_LEDGER_MAX * 8U,
-  GENESIS_SNAPSHOT_PART_VDP_MAX + GENESIS_SNAPSHOT_PART_IO_MAX + 512U + RASTER_BYTES + GENESIS_VDP_VRAM_BYTES + 64U, 110000U, MOD_HEADER_BYTES + SCD_MOD_BODY_MAX};
+  GENESIS_SNAPSHOT_PART_VDP_MAX + GENESIS_SNAPSHOT_PART_IO_MAX + 512U + RASTER_BYTES + GENESIS_VDP_VRAM_BYTES + 64U, 110000U, MOD_HEADER_BYTES + SCD_MOD_BODY_MAX,
+  4U + sizeof(ScdNativeFirmware)};
 
 static const char k_exec_tag[] = "segarecomp.scd.scdstate.exec.v1";
 static const char k_disc_tag[] = "segarecomp.scd.disc.v1";
@@ -184,6 +187,7 @@ static uint16_t machine_flags(const ScdMachine *m) {
   if (m->dyn.enabled) flags |= FLAG_DYNAMIC;
   if (m->z80 != NULL) flags |= FLAG_Z80;
   if (m->mod_state != NULL) flags |= FLAG_MOD;
+  if (m->native.active != 0U) flags |= FLAG_NATIVE;
   return flags;
 }
 
@@ -894,6 +898,34 @@ static void put_mod(SvcWriter *w, const ScdMachine *m, ScdSnapshotStatus *status
   free(body);
 }
 
+/* SEG-154 (ADR 0366 2.12): the native firmware's private state: a section schema, then the fields in the owner's order (scd_native_state_visit). Everything the game can see of
+ * the firmware is in guest memory and travels with it. */
+#define NATIVE_SECTION_SCHEMA 1U
+static void native_put_u32(void *context, uint32_t *v) { svc_w_u32((SvcWriter *)context, *v); }
+static void native_put_u64(void *context, uint64_t *v) { svc_w_u64((SvcWriter *)context, *v); }
+static void native_put_bytes(void *context, uint8_t *data, uint32_t length) { svc_w_bytes((SvcWriter *)context, data, length); }
+static void native_get_u32(void *context, uint32_t *v) { *v = svc_r_u32((SvcReader *)context); }
+static void native_get_u64(void *context, uint64_t *v) { *v = svc_r_u64((SvcReader *)context); }
+static void native_get_bytes(void *context, uint8_t *data, uint32_t length) { svc_r_bytes((SvcReader *)context, data, length); }
+
+static void put_native(SvcWriter *w, ScdMachine *m) {
+  const ScdNativeStateVisitor v = {w, native_put_u32, native_put_u64, native_put_bytes};
+  svc_w_u32(w, NATIVE_SECTION_SCHEMA);
+  scd_native_state_visit(&m->native, &v);
+}
+
+static int get_native(SvcReader *r, ScdMachine *s) {
+  const ScdNativeStateVisitor v = {r, native_get_u32, native_get_u64, native_get_bytes};
+  REQ(svc_r_u32(r) == NATIVE_SECTION_SCHEMA);
+  scd_native_state_visit(&s->native, &v);
+  REQ(svc_r_done(r));
+  if (s->backup_ram_present == 0U && s->native.bram.busy != 0U) {   /* a call that has read blocks of a backup RAM this machine does not have (the section before this one is decoded) */
+    uint32_t i;
+    for (i = 0U; i < SCD_NATIVE_BRAM_BLOCKS; ++i) REQ(s->native.bram.loaded[i] == 0U);
+  }
+  return scd_native_state_valid(s);
+}
+
 ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnapshotThumbnail *thumbnail, ScdSnapshotBuffer *out) {
   ScdMachine *m = (ScdMachine *)machine;   /* read-only: scd_vdp_host_access hands out pointers into a non-const device host */
   SvcWriter w;
@@ -964,6 +996,7 @@ ScdSnapshotStatus scd_snapshot_capture(const ScdMachine *machine, const ScdSnaps
       case SEC_Z80: (void)put_z80(&w, m, &status); break;
 #endif
       case SEC_MOD: put_mod(&w, m, &status); break;
+      case SEC_NATIVE: put_native(&w, m); break;
       default: status = SCD_SNAPSHOT_BAD_ARGUMENT; break;
     }
   }
@@ -1154,6 +1187,11 @@ static ScdSnapshotStatus restore_impl(ScdMachine *machine, const uint8_t *data, 
     if (status != SCD_SNAPSHOT_OK) goto done;
   }
 #endif
+  if ((flags & FLAG_NATIVE) != 0U) {
+    SECTION_READER(SEC_NATIVE);
+    status = SCD_SNAPSHOT_INVALID_STATE;
+    if (!get_native(&r, stage)) goto done;
+  }
 #undef SECTION_READER
   if ((flags & FLAG_MOD) != 0U) {
     mod_stage = machine->mod_state->stage(machine->mod_state->context, views[SEC_MOD].data + MOD_HEADER_BYTES, views[SEC_MOD].length - MOD_HEADER_BYTES);

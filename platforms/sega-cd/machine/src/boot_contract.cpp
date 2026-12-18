@@ -30,6 +30,7 @@ struct Profile {
   const char *name;
   const char *bios_sha256;      // exact image, or nullptr
   const char *bios_tag;         // exactly kBiosTagBytes characters at kBiosTagOffset, or nullptr (a self-asserted selector for project fixtures, never authority)
+  bool native;                  // SEG-154 (ADR 0366): the native firmware (no image; matched only by BiosImage::native); its placement algorithm is ours and known
   std::uint32_t ip_length;      // bytes the BIOS places from kBootIpTrackOffset at kIpBase
   bool header_exact;            // the disc's IP/SP descriptors must equal the verified form below
   std::uint32_t ip_descriptor_address, ip_descriptor_size, sp_descriptor_address, sp_descriptor_size;
@@ -37,18 +38,25 @@ struct Profile {
 
 constexpr Profile kProfiles[] = {
     // Authentic US Model 1 BIOS: ADR 0257 sections 1 and 4 (observed on two commercial discs with this header form; the main-side Word RAM -> Work RAM copy is an immediate-operand loop of the BIOS).
-    {"sega_cd_model1_v110_us", "807384678ef259494d943eddb6954dfc7069693d0dde0c424e2028488d88e81a", nullptr, 0x8000U, true, 0x800U, 0x800U, 0x1000U, 0x7000U},
+    {"sega_cd_model1_v110_us", "807384678ef259494d943eddb6954dfc7069693d0dde0c424e2028488d88e81a", nullptr, false, 0x8000U, true, 0x800U, 0x800U, 0x1000U, 0x7000U},
     // Authentic US Model 2 BIOS: the same placement, observed on the same two discs (ADR 0257 section 4).
-    {"sega_cd_model2_v200w_us", "b1c2036b79467514eaaa69c76e5ba83801621e821059caa53cb921a0b21e3af4", nullptr, 0x8000U, true, 0x800U, 0x800U, 0x1000U, 0x7000U},
+    {"sega_cd_model2_v200w_us", "b1c2036b79467514eaaa69c76e5ba83801621e821059caa53cb921a0b21e3af4", nullptr, false, 0x8000U, true, 0x800U, 0x800U, 0x1000U, 0x7000U},
     // Project-authored fixture BIOS images (tools/sega_cd_bios_boot_contract_fixture.py): the same contract with a shorter or the full IP.
-    {"project_fixture_boot_contract_1", nullptr, "SEGA BOOT-CONTRACT FIXTURE 1    ", 0x8000U, false, 0U, 0U, 0U, 0U},
-    {"project_fixture_boot_contract_2", nullptr, "SEGA BOOT-CONTRACT FIXTURE 2    ", 0x4000U, false, 0U, 0U, 0U, 0U},
+    {"project_fixture_boot_contract_1", nullptr, "SEGA BOOT-CONTRACT FIXTURE 1    ", false, 0x8000U, false, 0U, 0U, 0U, 0U},
+    {"project_fixture_boot_contract_2", nullptr, "SEGA BOOT-CONTRACT FIXTURE 2    ", false, 0x4000U, false, 0U, 0U, 0U, 0U},
     // The same contract verified only for one header form (the exact-form logic of the authentic profile, exercised without a commercial BIOS).
-    {"project_fixture_boot_contract_3", nullptr, "SEGA BOOT-CONTRACT FIXTURE 3    ", 0x8000U, true, 0x200U, 0x600U, 0x1000U, 0x400U},
+    // The native firmware (platforms/sega-cd/runtime/scd_native.c, ADR 0366): it reads the disc's own descriptors, places [$200, $8200) at $FF0000 and the SP
+    // extent at $6000. Matched only by the native firmware record (`--firmware native`); no BIOS file, whatever its bytes, is this profile.
+    {"segarecomp_native_us_model1", nullptr, nullptr, true, 0x8000U, false, 0U, 0U, 0U, 0U},
+    {"project_fixture_boot_contract_3", nullptr, "SEGA BOOT-CONTRACT FIXTURE 3    ", false, 0x8000U, true, 0x200U, 0x600U, 0x1000U, 0x400U},
 };
 
 const Profile *match_profile(const BiosImage &bios, BootProfileScope scope) {
   for (const auto &p : kProfiles) {
+    if (p.native || bios.native) {
+      if (p.native && bios.native) return &p;
+      continue;
+    }
     if (p.bios_sha256 != nullptr && bios.sha256 == p.bios_sha256) return &p;
     if (p.bios_tag != nullptr && scope == BootProfileScope::with_test_fixtures && std::strlen(p.bios_tag) == kBiosTagBytes && bios.bytes.size() >= kBiosTagOffset + kBiosTagBytes &&
         std::memcmp(bios.bytes.data() + kBiosTagOffset, p.bios_tag, kBiosTagBytes) == 0)
@@ -85,7 +93,7 @@ BootContract derive_boot_contract(const BiosImage &bios, const DiscImage &disc, 
     return out;
   }
   out.profile = profile->name;
-  out.authority = profile->bios_tag != nullptr ? "test_assumed_fixture" : "verified_authentic";   // reported with every outcome, refusals included
+  out.authority = profile->native ? "verified_native" : profile->bios_tag != nullptr ? "test_assumed_fixture" : "verified_authentic";   // reported with every outcome, refusals included
   const auto boot = read_sega_cd_boot(disc);
   if (!boot.header) {
     out.refusal = BootContractRefusal::disc_boot_area;

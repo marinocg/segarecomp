@@ -44,9 +44,9 @@ def main():
             print(done.stderr[-1500:])
         res = json.loads(done.stdout)
         r = res["routes"]
-        check(res["build_observed_images"] == 1 and r["R0"]["images_previously_unvisited_executed"] == 0 and r["R0"]["images_executed"] == 1, "the build route executes only the build-observed module")
-        check(r["R2"]["images_previously_unvisited_executed"] == 1 and r["R2"]["unvisited_retired"] > 0 and r["R2"]["images_build_observed_executed"] == 0, "route 2: module B was compiled, never executed by the build route, and counts once")
-        check(r["R3"]["images_previously_unvisited_executed"] == 1 and r["R3"]["binds"] == 2, "route 3: module C at two bases is one previously unvisited image")
+        check(res["build_observed_images"] == 2 and r["R0"]["images_previously_unvisited_executed"] == 0 and r["R0"]["images_executed"] == 2, "the build route executes only the build-observed images: the boot area (the SP, ADR 0367) and module A")
+        check(r["R2"]["images_previously_unvisited_executed"] == 1 and r["R2"]["unvisited_retired"] > 0 and r["R2"]["images_build_observed_executed"] == 1, "route 2: module B was compiled, never executed by the build route, and counts once")
+        check(r["R3"]["images_previously_unvisited_executed"] == 1 and r["R3"]["binds"] == 3, "route 3: module C at two bases is one previously unvisited image")
         check(all(x["program_unchanged"] and x["empty_path"] and x["refusals"] == {} and x["retired_dynamic"] > 0 for x in r.values()) and res["program_unchanged_after_all_routes"],
               "every route ran with PATH=/nonexistent, with no refusal, with dynamic bodies retiring, and the program directory unchanged")
         check("unvisited_ids" not in done.stdout and json.loads(private.read_text())["private"]["R2"]["unvisited_ids"], "aggregate output names no image id; the private file does")

@@ -1,6 +1,6 @@
 # ADR 0365: Sega CD native firmware - a project-owned MC68000 firmware image run through the existing BIOS-image profile
 
-- Status: Accepted (SEG-154-T001, milestone SEG-154 checkpoints B01/B02). Related: ADR 0126-0130 (two processors, overlays, scheduling, disc resources, BIOS profiles),
+- Status: Accepted (SEG-154-T001, milestone SEG-154 checkpoints B01/B02); **section 3.1 (execution mechanism), 3.2 (authoring and toolchain), 3.3 (identity) and 8-10 superseded by ADR 0366** (native C firmware: no firmware image, no MC68000 firmware code). Sections 3.4-3.6 and 4-7 stand as amended there. Related: ADR 0126-0130 (two processors, overlays, scheduling, disc resources, BIOS profiles),
   0142-0145 (BIOS-image profile, sub epoch, sub-side hardware, handoff), 0215 (public CD-service ABI subset), 0257 (static boot images), 0279 (save states),
   0291 / 0318 (native GEMS / Krisalis sound-driver replacements: the precedent for an independently authored replacement of console software).
 - Privacy: no BIOS byte, address of a commercial routine, disassembly or trace appears here. The firmware ABI facts come from public documentation (inventory
@@ -127,3 +127,37 @@ qualification are reported separately. CTest `sega_cd_firmware_report_test`.
 
 Because the firmware is a real MC68000 image driving documented registers, the architecture could later yield a ROM for other emulators or hardware. That is
 **not** a goal: the image is validated only inside Segarecomp's machine model and no claim is made about other environments.
+
+## 8. Implementation notes (SEG-154-T002)
+
+- The mechanism needed **no new generic execution path**: the BIOS-image profile, the static boot contract (a `verified_native` profile keyed on the
+  exact committed image) and the existing build fixed point boot a synthetic disc on both processors. The only runtime additions are Sega CD
+  platform-local: the `firmware_fault` stop class (a native program's fault-halt addresses come from the image manifest), the embedded image, and the
+  firmware identity in reports, `--describe` and `status.json`.
+- Main <-> sub boot handshake is firmware-private (COMSTAT0 result, COMCMD0 acknowledgement); both registers are zero when the application starts.
+- Bugs found by the first synthetic run and fixed before review: usercall offsets are relative to the jump-offset table's start (inventory), and the
+  kernel must return Word RAM to main after loading.
+
+## 9. Implementation notes (SEG-154-T003/T004)
+
+- The kernel's CD layer is bookkeeping over the existing devices: queued DRIVE / CD-ROM requests start from the level-4 process (one per drive
+  tick), decoded blocks are taken by the level-5 process, and nothing waits on a host clock. Bounded structures (request queue 4, block ring 6)
+  fail with a typed fault instead of dropping a request.
+- Where the public sources disagree the firmware follows one reading and the inventory records it as disputed (ROMREADE's second long);
+  reference validation (T008) decides.
+- First BIOS-free commercial boot attempts (two locally held US titles, sanitized): both discs boot through the native firmware, the IP and SP are
+  placed and run, and both first stop at an unimplemented main boot-ROM library entry (controller detection). That library is T007's scope.
+
+## 10. Main-side choices backed by runtime evidence (SEG-154-T007)
+
+The interface sources leave the machine state at IP entry undocumented. Two choices follow from what discs observably require (the generated
+run stops otherwise) and are firmware decisions, not copied behaviour:
+
+- The IP is entered with the interrupt mask at 0 (`SR = $2000`): the firmware's V-INT raises the sub's level 2 every frame and startup code
+  waits on sub responses without touching SR. A V-INT latched while the boot ran masked is taken at once.
+- The Z80 is left out of reset with its bus released, running a two-byte idle program of the firmware's own (`DI; HALT`): a bus request is
+  granted only to a Z80 out of reset, and startup code requests the bus before loading its sound driver.
+- `$200-$27F` holds ILLEGAL words and the 73-entry library table is pinned at `$280` by the linker (a regression check covers both).
+
+Library routines are written from interface contracts only (registers, work-RAM effects; the research role's contract file), with disputes
+resolved toward the bios.def.h register contract and recorded per entry in the inventory.

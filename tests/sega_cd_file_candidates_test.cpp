@@ -74,6 +74,18 @@ int main() {
   const auto terminating = structural_closure(faulting, StructuralOptions{false, true});
   check(valid_at(terminating, 0x0) && valid_at(terminating, 0x2), "faults_are_terminators: the faulting word is a valid instruction that ends its flow, and the NOP before it is valid");
 
+  // ADR 0367: an assertion - a conditional branch over exactly one faulting word - is code; the same word in any other position stays a defect.
+  const auto assertion = structural_closure(words({0x4E71, 0x6602, 0xA000, 0x4E75}));   // NOP; BNE.B *+4; line A; RTS
+  check(valid_at(assertion, 0x0) && valid_at(assertion, 0x2) && valid_at(assertion, 0x4) && valid_at(assertion, 0x6), "assertion (BNE.B over a line-A word): the flow and the word are valid");
+  const auto wide = structural_closure(words({0x6700, 0x0004, 0x4AFC, 0x4E75}));   // BEQ.W over ILLEGAL; RTS
+  check(valid_at(wide, 0x0) && valid_at(wide, 0x4) && valid_at(wide, 0x6), "assertion (BEQ.W over ILLEGAL): valid");
+  const auto two = structural_closure(words({0x6604, 0xA000, 0xA000, 0x4E75}));   // BNE.B over two faulting words
+  check(!valid_at(two, 0x0) && !valid_at(two, 0x2) && valid_at(two, 0x6), "a conditional branch over more than one word is no assertion: invalid");
+  const auto always = structural_closure(words({0x6002, 0xA000, 0x4E75}));   // BRA.B over a faulting word
+  check(valid_at(always, 0x0) && !valid_at(always, 0x2), "an unconditional branch does not make the skipped word valid");
+  const auto unclosed = structural_closure(words({0x6602, 0xA000, 0xA000}));   // the branch target itself faults
+  check(!valid_at(unclosed, 0x0), "an assertion whose continuation is invalid stays invalid");
+
   // The census lowers only what the mask allows.
   const auto all = broad_census(image);
   const auto masked = broad_census(image, {}, closure.valid);

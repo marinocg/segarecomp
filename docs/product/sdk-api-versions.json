@@ -269,6 +269,27 @@
      "sha256": "9ecff4474e632cf91b256ab2cb18d775e0cc651c4ee1f9e0f5692035e3233f4f",
      "change": "additive",
      "note": "ADR 0363: sega-cd build accepts --file-first auto; mod disc-build takes --file-first auto|structural|all|off and is File-first by default. Sega CD (experimental): a disc build now keeps disc-overlay.bin instead of a patched disc (record field patched_cue is gone); run its program with the original disc and --disc-overlay, or use mod apply for a data-only patched copy."
+    },
+    {
+     "revision": 3,
+     "tier": "beta",
+     "sha256": "9721cfb386ba42fdb5d7da676a7df3ff8c18add8562b0df0e6e4824bd7042f89",
+     "change": "additive",
+     "note": "sega-cd build, emit and boot-contract: --firmware native (SEG-154, ADR 0366). original (with --bios) stays the default and is unchanged; native builds with the runtime's native C firmware, needs no BIOS file and refuses --bios (the two cannot be combined); a native program refuses --bios at run time."
+    },
+    {
+     "revision": 4,
+     "tier": "beta",
+     "sha256": "b79b85b3625b7673c5486b3fe1f5a064f3d4cad38801da67eb4ec7e669d59a1e",
+     "change": "additive",
+     "note": "ADR 0367: sega-cd build accepts --file-first off; with --firmware native the default is --file-first auto (without it, or with --firmware original, the default is unchanged: no file-first)."
+    },
+    {
+     "revision": 5,
+     "tier": "beta",
+     "sha256": "2d8beb22fab0fc07f7ba9bc5faf05880a90e2d77b8f7d4d8dfb0d36948026bce",
+     "change": "additive",
+     "note": "ADR 0366 2.13: sega-cd build, emit and boot-contract accept --firmware-profile <id> with --firmware native; native builds refuse a disc whose header names no region or no supported one."
     }
    ]
   },

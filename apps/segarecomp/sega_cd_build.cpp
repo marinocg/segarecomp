@@ -10,6 +10,8 @@
 // stdout as `@stage <name> <state>` / `@round <n> <what>` lines and the final `@result`; the outcome is also written to <output>/status.json.
 #include "sdl3_link.hpp"
 #include "sega_cd_command.hpp"
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
+#include "scd_native_abi.h"   // SEG-154 (ADR 0366): the native firmware's ABI and version
 
 #include <algorithm>
 #include <array>
@@ -37,6 +39,7 @@
 #include "sega_cd_mod.hpp"
 #include "segarecomp/disc.hpp"
 #include "segarecomp/machine/genesis/z80_images.hpp"
+#include "segarecomp/machine/sega_cd/bios_profile.hpp"
 #include "segarecomp/machine/sega_cd/file_candidates.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -57,6 +60,8 @@ constexpr const char *kViewerFoundation[] = {"sv_settings.c", "sv_layout.c", "sv
 
 struct Options {
   fs::path cue, bios, output, runtime_dir, cache_dir, input_script, backup_ram;
+  std::string firmware_profile;        // `--firmware-profile` (ADR 0366 section 2.13): "" = the supported profile of the disc's region
+  std::string firmware = "original";   // SEG-154 (ADR 0366): `native` = the runtime's native firmware (no BIOS file); never a fallback
   std::string cc, cxx;
   std::vector<std::string> cc_args, cxx_args, link_args;
   bool cxx_args_given = false;
@@ -234,15 +239,34 @@ class Builder {
       if (const std::uint64_t available = segarecomp_cli::available_memory_bytes(); available != 0U)
         o_.jobs = std::max(1U, std::min<unsigned>(o_.jobs, static_cast<unsigned>(std::min<std::uint64_t>(available >> 30U, 1024U))));
     }
-    const std::string bios_text = read_text(o_.bios, 0x20001U);
+    native_ = o_.firmware == "native";   // SEG-154 (ADR 0366): no BIOS file is read or written; the firmware identity is the native firmware's
+    if (native_) {   // ADR 0366 section 2.13: refused before anything is compiled, by the rule the launcher shows
+      const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(o_.cue);
+      if (disc.disc) {
+        const auto profile = segarecomp::machine::sega_cd::select_firmware_profile(*disc.disc, o_.firmware_profile);
+        if (profile.result != segarecomp::machine::sega_cd::FirmwareEligibility::eligible)
+          return fail({"firmware", std::string(segarecomp::machine::sega_cd::firmware_eligibility_code(profile.result)) + ": " + profile.message});
+      }
+    }
+    const std::string bios_text = native_ ? std::string() : read_text(o_.bios, 0x20001U);
     const std::string cue_text = read_text(o_.cue, 1U << 20U);
-    if (bios_text.empty() || cue_text.empty()) return fail({"setup", "the BIOS or the CUE file cannot be read"});
-    bios_sha_ = sha_of(bios_text);
+    if ((!native_ && bios_text.empty()) || cue_text.empty()) return fail({"setup", "the BIOS or the CUE file cannot be read"});
+    bios_sha_ = native_ ? segarecomp::machine::sega_cd::native_firmware_identity() : sha_of(bios_text);
+    log_ << "firmware: " << (native_ ? "native " SCD_NATIVE_IMPLEMENTATION_VERSION " identity " : "original sha256 ") << bios_sha_ << std::endl;
     if (const auto f = key_base()) return fail(*f);
 
+    if (native_ && !o_.mod_package.empty()) return fail({"setup", "a mod package is not supported with --firmware native yet"});
     if (!o_.mod_package.empty()) {   // verified and compiled to bytecode first: a refused package never costs a build
       mod_ = segarecomp_cli::prepare_scd_mod({o_.mod_package, o_.output, o_.runtime_dir, o_.cue, o_.bios, o_.mod_identity, o_.cc, o_.cxx, o_.optimize, o_.cc_args, o_.cxx_args});
       if (!mod_.ok) return fail({"mod", mod_.cls + ": " + mod_.message});
+    }
+    if (native_ && o_.main_z80) {   // ADR 0367: the idle program the native reset starts is a constant of the firmware ABI, not something a pass has to discover
+      gz80::Epoch idle;
+      idle.ram[0] = SCD_NATIVE_Z80_IDLE0;
+      idle.ram[1] = SCD_NATIVE_Z80_IDLE1;
+      idle.written[0] = 0x03U;
+      std::uint32_t bound = 0;
+      if (z80_registry_.add(idle, bound) == gz80::AddOutcome::bound_exceeded) return fail({"setup", "z80_image_bound_exceeded"});
     }
     stage("analyze", "running");
     std::vector<std::string> admits;
@@ -414,7 +438,7 @@ class Builder {
     }
     std::ostringstream out;
     out << "{\"status\":\"ok\",\"program\":\"" << exe.filename().string() << "\",\"viewer_program\":" << (viewer_path.empty() ? "null" : "\"" + viewer_path + "\"")
-        << ",\"program_identity\":\"" << program_identity << "\",\"bios_sha256\":\"" << bios_sha_ << "\",\"rounds\":" << rounds << ",\"extents\":[";
+        << ",\"program_identity\":\"" << program_identity << "\",\"bios_sha256\":" << (native_ ? std::string("null") : "\"" + bios_sha_ + "\"") << ",\"firmware\":" << firmware_json() << ",\"rounds\":" << rounds << ",\"extents\":[";
     for (std::size_t i = 0; i < extents_.size(); ++i) out << (i ? "," : "") << "\"" << extents_[i] << "\"";
     out << "],\"static_extents\":" << static_extents_.size() << ",\"static_discovery\":" << static_json_ << ",\"inventory\":" << inventory_json(report) << ",\"final_stop\":" << final_stop_json(report) << ",\"aot_policy\":" << (aot_policy_json_.empty() ? "null" : aot_policy_json_) << ",\"file_first\":" << (file_first_json_.empty() ? "null" : file_first_json_) << (file_first_unavailable_.empty() ? std::string() : ",\"file_first_unavailable\":\"" + file_first_unavailable_ + "\"") << ",\"frontier\":" << (frontier_.empty() ? "null" : frontier_)
         << ",\"disc_sources\":" << disc_sources_json(admits) << (mod_.ok ? ",\"mod\":" + mod_.status_json : std::string())
@@ -810,7 +834,11 @@ class Builder {
     std::error_code ec;
     fs::remove_all(src, ec);
     fs::create_directories(src, ec);
-    std::vector<std::string> cmd{self_, "sega-cd", "emit", "--cue", o_.cue.string(), "--bios", o_.bios.string(), "--out", (src / "program.c").string(), "--partition-window", "8192"};
+    std::vector<std::string> cmd{self_, "sega-cd", "emit", "--cue", o_.cue.string()};
+    if (native_) cmd.insert(cmd.end(), {"--firmware", "native"});
+    else cmd.insert(cmd.end(), {"--bios", o_.bios.string()});
+    if (!o_.firmware_profile.empty()) cmd.insert(cmd.end(), {"--firmware-profile", o_.firmware_profile});
+    cmd.insert(cmd.end(), {"--out", (src / "program.c").string(), "--partition-window", "8192"});
     if (o_.aot_policy == "optimized") cmd.insert(cmd.end(), {"--aot-policy", "optimized", "--aot-model", "gen2"});
     if (o_.aot_all_images) cmd.insert(cmd.end(), {"--aot-scope", "all-images"});
     if (!o_.file_first.empty()) {   // SEG-100: the same selection on every round (it never depends on a pass), so its units are unchanged and their objects are reused
@@ -999,8 +1027,9 @@ class Builder {
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
-    std::vector<std::string> cmd{exe.string(), "--disc-dir", o_.cue.parent_path().string(), "--bios", o_.bios.string(), "--instruction-budget", std::to_string(o_.budget),
-                                 "--materialize-dir", dir.string(), "--report", (dir / "report.json").string()};
+    std::vector<std::string> cmd{exe.string(), "--disc-dir", o_.cue.parent_path().string()};
+    if (!native_) cmd.insert(cmd.end(), {"--bios", o_.bios.string()});   // SEG-154: a native program refuses a BIOS file
+    cmd.insert(cmd.end(), {"--instruction-budget", std::to_string(o_.budget), "--materialize-dir", dir.string(), "--report", (dir / "report.json").string()});
     if (o_.until_tick != 0) { cmd.push_back("--until-tick"); cmd.push_back(std::to_string(o_.until_tick)); }
     if (!o_.backup_ram.empty()) { cmd.push_back("--backup-ram"); cmd.push_back(o_.backup_ram.string()); }
     if (!o_.input_script.empty()) { cmd.push_back("--input-script"); cmd.push_back(o_.input_script.string()); }
@@ -1186,7 +1215,10 @@ class Builder {
     const fs::path out = o_.output / "boot-contract.json";
     std::error_code rm_ec;
     fs::remove(out, rm_ec);
-    std::vector<std::string> contract_cmd{self_, "sega-cd", "boot-contract", "--cue", o_.cue.string(), "--bios", o_.bios.string()};
+    std::vector<std::string> contract_cmd{self_, "sega-cd", "boot-contract", "--cue", o_.cue.string()};
+    if (native_) contract_cmd.insert(contract_cmd.end(), {"--firmware", "native"});
+    else contract_cmd.insert(contract_cmd.end(), {"--bios", o_.bios.string()});
+    if (!o_.firmware_profile.empty()) contract_cmd.insert(contract_cmd.end(), {"--firmware-profile", o_.firmware_profile});
     if (o_.boot_fixtures) contract_cmd.insert(contract_cmd.end(), {"--boot-fixture-profiles", "1"});
     if (run_process(contract_cmd, out, {}, 300) < 0) { boot_state_ = "tool_failed"; return; }
     const std::string text = read_text(out);
@@ -1342,6 +1374,18 @@ class Builder {
 
   Options o_;
   std::string self_, bios_sha_, key_base_, history_, frontier_;
+  bool native_ = false;
+  // SEG-154 (ADR 0366): the discriminated firmware identity of the program this build produced.
+  std::string firmware_json() const {
+    std::ostringstream f;
+    if (native_)
+      f << "{\"kind\":\"native\",\"implementation_version\":\"" << SCD_NATIVE_IMPLEMENTATION_VERSION << "\",\"abi_version\":" << SCD_NATIVE_ABI_VERSION
+        << ",\"compatibility_profile\":\"" << SCD_NATIVE_COMPATIBILITY_PROFILE << "\",\"hardware_model\":\"model1\",\"region\":\"usa\",\"timing\":\"ntsc\",\"identity\":\""
+        << bios_sha_ << "\"}";
+    else
+      f << "{\"kind\":\"original\",\"sha256\":\"" << bios_sha_ << "\"}";
+    return f.str();
+  }
   std::ofstream log_;
   std::mutex log_mutex_;
   std::atomic<unsigned> counter_{0};
@@ -1375,12 +1419,14 @@ class Builder {
 
 int segarecomp_sega_cd_build(int argc, char **argv) {
   Options o;
-  bool have_cue = false, have_bios = false, have_output = false, have_runtime = false;
+  bool have_cue = false, have_bios = false, have_output = false, have_runtime = false, have_firmware = false;
   for (int i = 3; i + 1 < argc; i += 2) {
     const std::string_view key = argv[i];
     const std::string value = argv[i + 1];
     if (key == "--cue") { o.cue = value; have_cue = true; }
     else if (key == "--bios") { o.bios = value; have_bios = true; }
+    else if (key == "--firmware" && (value == "native" || value == "original") && !have_firmware) { o.firmware = value; have_firmware = true; }   // a repeat is a usage error
+    else if (key == "--firmware-profile" && !value.empty()) o.firmware_profile = value;
     else if (key == "--output") { o.output = value; have_output = true; }
     else if (key == "--runtime-dir") { o.runtime_dir = value; have_runtime = true; }
     else if (key == "--cache-dir") o.cache_dir = value;
@@ -1409,7 +1455,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     else if (key == "--optimize" && (value == "0" || value == "1" || value == "2")) o.optimize = value;
     else if (key == "--aot-policy" && (value == "compatibility" || value == "optimized")) o.aot_policy = value;
     else if (key == "--aot-model" && value == "gen2" && !o.aot_model_given) o.aot_model_given = true;
-    else if (key == "--file-first" && (value == "all" || value == "structural" || value == "auto")) o.file_first = value;   // SEG-100 (ADR 0221), `auto` ADR 0363
+    else if (key == "--file-first" && (value == "all" || value == "structural" || value == "auto" || value == "off")) o.file_first = value;   // SEG-100 (ADR 0221), `auto` ADR 0363
     else if (key == "--emit-arg") o.emit_args.push_back(value);   // tests only
     else if (key == "--boot-fixture-profiles" && (value == "0" || value == "1")) o.boot_fixtures = value == "1";
     else if (key == "--static-boot" && (value == "0" || value == "1")) o.static_boot = value == "1";
@@ -1428,6 +1474,21 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
       return 2;
     }
   }
+  // SEG-154 (ADR 0366): `--firmware native` builds with the runtime's native firmware and takes no --bios (no mixing, no fallback); `--firmware original`
+  // (the default while native is not promoted) needs the user's BIOS.
+  if (o.firmware != "native" && !o.firmware_profile.empty()) {
+    std::cerr << "--firmware-profile names a profile of the native firmware: it needs --firmware native\n";
+    return 2;
+  }
+  if (o.firmware == "native") {
+    if (have_bios) {
+      std::cerr << "--firmware native takes no --bios: the native firmware needs no BIOS file\n";
+      return 2;
+    }
+    have_bios = true;
+    if (o.file_first.empty() && o.aot_policy != "optimized") o.file_first = "auto";   // ADR 0367: a native build is file-first unless asked otherwise
+  }
+  if (o.file_first == "off") o.file_first.clear();
   if (!have_cue || !have_bios || !have_output || !have_runtime || o.cc.empty() || o.budget == 0 || (argc - 3) % 2 != 0 ||
       ((o.aot_model_given || o.aot_all_images) && o.aot_policy != "optimized") || (!o.file_first.empty() && o.aot_policy == "optimized") || (!o.file_first_files.empty() && o.file_first.empty()) ||
       o.mod_package.empty() != o.mod_identity.empty() || (!o.mod_package.empty() && o.variant_identity.empty())) {   // a mod program is always a bound variant

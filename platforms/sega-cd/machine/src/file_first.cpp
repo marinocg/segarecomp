@@ -10,11 +10,15 @@
 
 namespace segarecomp::machine::sega_cd {
 
+namespace {
+constexpr std::uint32_t kBootAreaBytes = 16U * kIso9660BlockBytes;   // ISO9660: the volume descriptors start at logical block 16
+}
+
 const char *file_first_policy_name(FileFirstPolicy policy) noexcept { return policy == FileFirstPolicy::all ? "all" : "structural"; }
 
 FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPolicy policy, const FileFirstLimits &limits) {
   FileFirstSelection out;
-  out.policy = std::string("file_first.v1:") + file_first_policy_name(policy) + ":max_bytes=" + std::to_string(limits.max_file_bytes) +
+  out.policy = std::string("file_first.v2:") + file_first_policy_name(policy) + ":max_bytes=" + std::to_string(limits.max_file_bytes) +
                ":max_offsets=" + std::to_string(limits.max_candidate_offsets);
   const auto list = enumerate_file_candidates(disc);
   out.enumeration = list.error;
@@ -131,6 +135,37 @@ FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPoli
     out.candidate_offsets += e.valid;
     out.admitted_bytes += spec.bytes.size();
     out.images.push_back(std::move(spec));
+  }
+  // ADR 0367: the boot area (the 16 system sectors before the volume: header, IP, SP) belongs to no file, and boot programs copy pieces of themselves
+  // elsewhere. It is one more candidate under the same filter, appended last; at run time a file of the disc is preferred when both explain the bytes.
+  std::vector<std::uint8_t> boot = read_file_candidate(disc, Iso9660Extent{0U, kBootAreaBytes});
+  if (boot.size() != kBootAreaBytes) {
+    out.boot_area = "unreadable";
+    out.complete = false;
+  } else if (seen.contains(sha256_hex(boot))) {
+    out.boot_area = "duplicate";
+  } else {
+    DynamicImageSpec spec;
+    spec.track_offset = 0U;
+    std::uint64_t valid = kBootAreaBytes / 2U;
+    if (policy != FileFirstPolicy::all) {
+      auto closure = structural_closure(boot);
+      valid = closure.valid_offsets;
+      spec.candidate = std::move(closure.valid);
+    }
+    if (valid == 0U) {
+      out.boot_area = "no_structure";
+    } else if (limits.max_candidate_offsets != 0U && budget_used + valid > limits.max_candidate_offsets) {
+      out.boot_area = "over_budget";
+      out.complete = false;
+    } else {
+      out.boot_area = "compiled";
+      out.boot_area_offsets = valid;
+      out.candidate_offsets += valid;
+      out.admitted_bytes += boot.size();
+      spec.bytes = std::move(boot);
+      out.images.push_back(std::move(spec));
+    }
   }
   return out;
 }

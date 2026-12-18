@@ -13,7 +13,7 @@ static const char *const scd_stop_names[SCD_STOP_CLASS_COUNT] = {
     "cdc_destination_unsupported", "cdd_command_unsupported", "cd_read_audio_track", "cd_read_failed", "internal", "image_unknown",
     "image_bytes_mismatch", "image_partially_overwritten", "ambiguous_image", "image_entry_not_compiled", "stale_image_selection",
     "materialized_image_unverified", "materialization_captured", "main_device_unsupported", "application_handoff",
-    "z80_unsupported"};
+    "z80_unsupported", "firmware_fault"};
 
 const char *scd_stop_class_name(ScdStopClass stop_class) {
   return (unsigned)stop_class < SCD_STOP_CLASS_COUNT ? scd_stop_names[stop_class] : "unknown";
@@ -369,6 +369,8 @@ int scd_compiled(const ScdMachine *m, uint32_t cpu, uint32_t address) {
     if (program->entries[mid] < address) lo = mid + 1U;
     else hi = mid;
   }
+  /* SEG-154 (ADR 0366): a native-firmware entry is an entry as well (its live marker is checked when it is dispatched). */
+  if (m->native.active != 0U && scd_native_lookup(cpu, address) != NULL) return 1;
   /* SEG-100 (ADR 0221): an address inside a verified dynamic binding with a precompiled body is a compiled entry as well. */
   return m->dyn.enabled && scd_dynamic_lookup(cpu, address) != NULL;
 }
@@ -705,6 +707,14 @@ void scd_main_refresh_note_instruction(ScdMachine *m, uint64_t ready, uint32_t c
   if (cycles != 0U && ready + (uint64_t)cycles * SCD_MAIN_CYCLE_TICKS >= m->main_refresh_due) m->main_refresh_due += SCD_MAIN_REFRESH_PERIOD_TICKS;
 }
 
+/* SEG-154 (ADR 0366): one instruction of `cpu` - or, in a native-firmware program, one native step when the PC is a native entry whose live bytes
+ * are its marker (scd_native.c). Anything else at a native entry's address reaches the generated dispatch unchanged (a typed stop there). */
+static int scd_dispatch_one(ScdMachine *m, uint32_t cpu) {
+  uint32_t service = 0U;
+  if (m->native.active != 0U && scd_native_entry_live(m, cpu, m->cpu[cpu].pc, &service)) return scd_native_step(m, cpu, service);
+  return m->program->processors[cpu].dispatch(m);
+}
+
 ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline) {
   for (;;) {
     uint64_t ready_main, ready_sub, ready, device;
@@ -769,8 +779,8 @@ ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline) {
       /* A sub access to 2M Word RAM it does not own withholds DTACK: the instruction is abandoned with the processor's registers
        * as they were before it (GPGX s68k_pulse_wait / s68k_clear_wait; memory written earlier in the instruction stays) and
        * retried from its start once the main processor hands Word RAM over. */
-      const ScdCpu before = m->cpu[SCD_SUB];
-      if (m->program->processors[cpu].dispatch(m) != 0) {
+      const ScdCpu before = m->cpu[SCD_SUB]; /* SEG-154: a native step restores its own firmware state (scd_native_step) */
+      if (scd_dispatch_one(m, cpu) != 0) {
         if (m->stop.stop_class != SCD_STOP_NONE || !m->sub_wait_request) {
           if (m->stop.stop_class == SCD_STOP_NONE) scd_fail(m, SCD_SUB, SCD_STOP_INTERNAL, m->cpu[SCD_SUB].pc, 0U);
           return SCD_RUN_STOPPED;
@@ -788,7 +798,7 @@ ScdRunResult scd_machine_run(ScdMachine *m, uint64_t deadline) {
       if (m->main_irq_delay != 0U) m->main_irq_delay -= 1U; /* one instruction executes before the interrupt is recognised */
       m->main_refresh_hold = 0U;
     }
-    if (m->program->processors[cpu].dispatch(m) != 0) return SCD_RUN_STOPPED;
+    if (scd_dispatch_one(m, cpu) != 0) return SCD_RUN_STOPPED;
     /* The refresh-skip record is committed only by an instruction that retired (a rejected or failed one returns before/without it). */
     if (cpu == SCD_MAIN && m->bios != NULL) {
       scd_main_refresh_note_instruction(m, ready, m->refresh_skip_cycles);
@@ -854,6 +864,7 @@ int scd_machine_init_bios(ScdMachine *m, const ScdProgram *program, const ScdAut
   m->disc = disc;
   m->bios = bios;
   m->bios_size = bios_size;
+  m->native.active = authentic != NULL && authentic->native != 0U ? 1U : 0U; /* SEG-154 (ADR 0366) */
   m->epoch_image = -1;
   m->instruction_budget = instruction_budget;
   m->device_log = UINT64_C(0xCBF29CE484222325);

@@ -72,6 +72,7 @@ using BroadBodyObserver = std::function<void(std::uint32_t offset, const Dynamic
 // that is absolute (does not move with the PC), a computed transfer, a return, and the continuation a call stacks are boundaries, not
 // dependencies: they neither validate nor invalidate. A decode failure, a PC-relative target outside the range or on an odd address, an
 // instruction that always raises an exception, and a fall-through off the end of the range invalidate every offset that depends on it.
+// One exception (ADR 0367): the single faulting word a conditional branch steps over (`Bcc.s *+4; dc.w <fault>`, an assertion) ends its flow like TRAP.
 // Computed as the greatest fixed point, so loops are valid. No threshold, density or name is involved: it is a property of the bytes under the
 // CPU owner's decode and control rules, and it is *only* a build-time compile filter - never executable authority.
 struct StructuralClosure {

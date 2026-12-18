@@ -35,7 +35,7 @@ struct FileFirstLimits {
 };
 
 struct FileFirstSelection {
-  std::vector<DynamicImageSpec> images;   // admitted, in disc order
+  std::vector<DynamicImageSpec> images;   // admitted, in disc order; then the boot area (track_offset 0) when it has a candidate offset
   std::string policy;                     // name with its limits: enters the program identity
   std::uint64_t files{};
   std::uint64_t file_bytes{};
@@ -48,6 +48,8 @@ struct FileFirstSelection {
   std::uint64_t over_budget_files{};      // a file the candidate-offset budget could not hold (typed incomplete)
   std::uint64_t candidate_offsets{};      // of the admitted images
   std::uint64_t admitted_bytes{};
+  const char *boot_area{"not_read"};      // ADR 0367: compiled | no_structure | duplicate | over_budget | unreadable (the last two make the inventory incomplete)
+  std::uint64_t boot_area_offsets{};      // ADR 0367: candidate offsets of the boot area (0 = not an image); included in the two counts above
   bool complete{true};                    // false when any file was oversize, unreadable or over budget: the inventory is not an executable inventory
   FileCandidateError enumeration{FileCandidateError::none};
 };

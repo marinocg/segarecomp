@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""SEG-154 slice 3 (ADR 0366 section 2.11): the project-authored IP that exercises the native main boot-ROM library. Stdlib only; no BIOS byte.
+
+Imported by tools/sega_cd_native_firmware_fixture.py (cases `mainlib`, `mainlib_invalid`); the disc, the SP and the command line live there.
+
+Every library call is made with all of D0-D7/A0-A6 loaded with per-call sentinels (inputs overriding them), and stores D0-D7/A0-A7 with one
+MOVEM.L right after it returns: the test checks that every register except the entry's documented outputs is unchanged and that SP is
+balanced. The documented effect of each entry is read back through the VDP ports (VRAM / VSRAM / CRAM read commands), from work RAM, from the
+gate array or from the registers, into one result word per check. Expected values are derived here from the public contracts, never from the
+firmware's code.
+
+`mainlib` ends, after DONE, with a call of $2EC (Nemesis decompression: documented but not in this slice) - the run ends with the typed class-1
+fault naming it. `mainlib_invalid` calls PRNG_MOD with a modulus of 0 - the typed class-3 fault (detail 0).
+"""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import sega_cd_fixture_disc as F  # noqa: E402
+
+GA_MAIN = 0xA12000
+VDP_DATA, VDP_CTRL = 0xC00000, 0xC00004
+MLRES = 0xFFC100           # result words (one per check)
+SNAP = 0xFFD000            # one 64-byte register snapshot (D0-D7, A0-A7) per library call
+DONE = 0xFFC0FE
+WRAM_SRC = 0x210000        # main-owned 2M Word RAM: DMA_XFER_WORD_RAM source
+CLEAR_RAM_AT = 0xFFE000
+STACK = 0xFFFD00           # SP at IP entry (the firmware's documented main stack top)
+LIB = {"set_hblank": 0x294, "read_joypad": 0x298, "detect": 0x29C, "clear_vram": 0x2A0, "clear_tables": 0x2A4, "clear_vsram": 0x2A8,
+       "default_vdp": 0x2AC, "load_vdp": 0x2B0, "vdp_fill": 0x2B4, "vdp_fill_clear": 0x2B8, "dma_fill_clear": 0x2BC, "load_map": 0x2C4,
+       "load_map_template": 0x2C8, "plane_fill": 0x2CC, "dma_xfer": 0x2D0, "dma_xfer_word_ram": 0x2D4, "disp_on": 0x2D8, "disp_off": 0x2DC,
+       "load_pal": 0x2E0, "load_pal_update": 0x2E4, "copy_pal": 0x2E8, "gfx_decomp": 0x2EC, "clear_ram": 0x2F8, "vblank_wait": 0x304,
+       "vblank_wait_default": 0x308, "copy_sprlist": 0x30C, "set_hblank_wram": 0x314, "disable_hblank": 0x318, "print": 0x31C,
+       "load_1bpp": 0x320, "load_stamp_map": 0x334, "prng_mod": 0x338, "prng": 0x33C, "clear_comm": 0x340, "ifl2": 0x360, "set_vblank": 0x368,
+       "load_map_horiz": 0x36C, "to_bcd_byte": 0x37C, "to_bcd": 0x380, "blank_display": 0x384}
+CODES = {"vram_w": 1, "vram_r": 0, "cram_w": 3, "cram_r": 8, "vsram_w": 5, "vsram_r": 4}
+
+
+def vdp_cmd(kind, address):
+    code = CODES[kind]
+    return ((code & 3) << 30) | ((address & 0x3FFF) << 16) | ((code >> 2) << 4) | (address >> 14)
+
+
+def xorshift(v):
+    """The native firmware's documented PRNG step (ADR 0366 2.11)."""
+    v = v or 1
+    v ^= (v << 7) & 0xFFFF
+    v ^= v >> 9
+    v ^= (v << 8) & 0xFFFF
+    return v & 0xFFFF
+
+
+def expand_1bpp(rows, cmap):
+    out = []
+    for b in rows:
+        row = 0
+        for k in range(4):
+            row = (row << 8) | ((cmap >> (24 - 8 * ((b >> (6 - 2 * k)) & 3))) & 0xFF)
+        out += [row >> 16, row & 0xFFFF]
+    return out
+
+
+class Builder:
+    def __init__(self):
+        self.m = F.Asm(0xFF0000)
+        self.checks = []      # (result index, expected word, label)
+        self.snaps = []       # {"name", "pre": [D0..D7, A0..A6], "out": {index: value}}
+        self.data = []        # (label, words) appended after the code
+
+    def res(self, k):
+        return F.absl(MLRES + 2 * k)
+
+    def expect(self, value, label, src_ea):
+        k = len(self.checks)
+        self.m.move("w", src_ea, self.res(k))
+        self.checks.append((k, value if isinstance(value, tuple) else value & 0xFFFF, label))
+
+    def vdp_write(self, kind, address, value):
+        self.m.move("l", F.imm(vdp_cmd(kind, address)), F.absl(VDP_CTRL))
+        self.m.move("w", F.imm(value), F.absl(VDP_DATA))
+
+    def vdp_expect(self, kind, address, value, label):
+        self.m.move("l", F.imm(vdp_cmd(kind, address)), F.absl(VDP_CTRL))
+        self.expect(value, label, F.absl(VDP_DATA))
+
+    def ram_expect(self, address, value, label, size="w"):
+        """`value` may be (data/code label, offset): its address, resolved at assembly."""
+        if size == "l":
+            high, low = ((value[0], value[1], 16), (value[0], value[1], 0)) if isinstance(value, tuple) else (value >> 16, value)
+            self.expect(high, label + " (high)", F.absl(address))
+            self.expect(low, label + " (low)", F.absl(address + 2))
+        elif size == "b":
+            self.m.clr("w", F.d(0))
+            self.m.move("b", F.absl(address), F.d(0))
+            self.expect(value, label, F.d(0))
+        else:
+            self.expect(value, label, F.absl(address))
+
+    def table(self, label, words):
+        self.data.append((label, list(words)))
+
+    def call(self, name, inputs=None, outputs=None, labels=None):
+        """Sentinels in D0-D7/A0-A6 (inputs override; `labels` maps register index -> data label), JSR, MOVEM.L D0-D7/A0-A7 -> snapshot."""
+        k = len(self.snaps)
+        pre = [0xD0000000 | (k << 12) | (0xD0 + i) for i in range(8)] + [0xA0000000 | (k << 12) | (0xA0 + i) for i in range(7)]
+        for index, value in (inputs or {}).items():
+            pre[index] = value
+        for i in range(15):
+            if labels and i in labels:
+                ea = F.imm(labels[i])
+            else:
+                ea = F.imm(pre[i])
+            self.m.move("l", ea, F.d(i) if i < 8 else F.a(i - 8))
+        self.m.jsr(F.absl(LIB[name]))
+        self.m.w(0x48F9, 0xFFFF)                                  # MOVEM.L D0-D7/A0-A7,(abs).L
+        self.m.lw(SNAP + 64 * k)
+        self.snaps.append({"name": name, "pre": pre, "out": dict(outputs or {}), "labels": dict(labels or {})})
+
+
+def mainlib_ip(case="mainlib"):
+    """The IP image and its expectations ({"checks", "snaps", ...})."""
+    b = Builder()
+    m = b.m
+    m.move_sr(0x2700)
+    if case == "mainlib_invalid":
+        b.call("prng_mod", {0: 0x12340000})                     # modulus 0: the typed invalid request
+        m.move("b", F.imm(0xA5), F.absl(DONE))
+        m.stop(0x2700)
+        m.label("halt")
+        m.bra("halt")
+        return finish(b)
+    D = lambda i: i
+    A = lambda i: 8 + i
+    # --- VDP register entries
+    b.call("default_vdp")
+    b.ram_expect(0xFFFE2E, 128, "LOAD_DEFAULT_VDP_REGS: plane width cache 128")
+    for reg, word in ((12, 0x8C81), (2, 0x8230), (16, 0x9011), (5, 0x855C), (13, 0x8D2F), (15, 0x8F02), (1, 0x8124)):
+        b.ram_expect(0xFFFDB4 + 2 * reg, word, f"LOAD_DEFAULT_VDP_REGS: cache register {reg}")
+    b.table("list1", [0x8C00, 0x8F04, 0x0000])
+    b.call("load_vdp", labels={A(1): "list1"}, outputs={A(1): ("list1", 6)})
+    b.ram_expect(0xFFFDB4 + 24, 0x8C00, "LOAD_VDP_REGS: cache register 12")
+    b.ram_expect(0xFFFDB4 + 30, 0x8F04, "LOAD_VDP_REGS: cache register 15")
+    long_list = [0x8700 | (i & 0x3F) for i in range(100)] + [0x8C81, 0x8F02, 0x0000]      # two steps (64 list words per step)
+    b.table("list2", long_list)
+    b.call("load_vdp", labels={A(1): "list2"}, outputs={A(1): ("list2", 2 * len(long_list))})
+    b.ram_expect(0xFFFDB4 + 14, 0x8723, "LOAD_VDP_REGS (103-word list, continuation): last register 7 value cached")
+    b.ram_expect(0xFFFDB4 + 30, 0x8F02, "LOAD_VDP_REGS (continuation): register 15 restored")
+    b.call("disp_on")
+    b.ram_expect(0xFFFDB6, 0x8164, "VDP_DISP_ENABLE: register 1 bit 6 set in the cache")
+    b.call("disp_off")
+    b.ram_expect(0xFFFDB6, 0x8124, "VDP_DISP_DISABLE: register 1 bit 6 cleared")
+    # --- clears (interrupts masked; the IP's own VDP sequences need auto-increment 2)
+    b.vdp_write("vram_w", 0x0000, 0x1234); b.vdp_write("vram_w", 0xFFFE, 0x4321); b.vdp_write("vsram_w", 0x0000, 0x0077)
+    b.call("clear_vram")
+    b.vdp_expect("vram_r", 0x0000, 0, "CLEAR_VRAM: VRAM $0000"); b.vdp_expect("vram_r", 0xFFFE, 0, "CLEAR_VRAM: VRAM $FFFE")
+    b.vdp_expect("vsram_r", 0x0000, 0, "CLEAR_VRAM: VSRAM word 0")
+    for address in (0xC000, 0xE000, 0xFFFE, 0xA000, 0xAFFE, 0xB800, 0xB806):
+        b.vdp_write("vram_w", address, 0x5555)
+    b.vdp_write("vram_w", 0xB808, 0x6666); b.vdp_write("vram_w", 0x4000, 0x6666); b.vdp_write("vram_w", 0xB000, 0x6666)
+    b.call("clear_tables")
+    for address in (0xC000, 0xE000, 0xFFFE, 0xA000, 0xAFFE, 0xB800, 0xB806):
+        b.vdp_expect("vram_r", address, 0, f"CLEAR_TABLES: VRAM ${address:04X} cleared")
+    for address in (0xB808, 0x4000, 0xB000):
+        b.vdp_expect("vram_r", address, 0x6666, f"CLEAR_TABLES: VRAM ${address:04X} (not a table) survives")
+    b.vdp_write("vsram_w", 0x0002, 0x0099)
+    b.call("clear_vsram")
+    b.vdp_expect("vsram_r", 0x0002, 0, "CLEAR_VSRAM: VSRAM word 1")
+    # --- data-port fills
+    b.vdp_write("vram_w", 0x100A, 0x7777)
+    b.call("vdp_fill", {D(0): vdp_cmd("vram_w", 0x1000), D(1): 0xFFFF0005, D(2): 0xFFFFABCD})
+    b.vdp_expect("vram_r", 0x1000, 0xABCD, "VDP_FILL: first word"); b.vdp_expect("vram_r", 0x1008, 0xABCD, "VDP_FILL: fifth word")
+    b.vdp_expect("vram_r", 0x100A, 0x7777, "VDP_FILL: D1.w = 5 words, the sixth survives")
+    b.call("vdp_fill_clear", {D(0): vdp_cmd("vram_w", 0x1000), D(1): 2})
+    b.vdp_expect("vram_r", 0x1002, 0, "VDP_FILL_CLEAR: second word"); b.vdp_expect("vram_r", 0x1004, 0xABCD, "VDP_FILL_CLEAR: 2 words, the third survives")
+    b.call("dma_fill_clear", {D(0): vdp_cmd("vram_w", 0x1004), D(1): 2})
+    b.vdp_expect("vram_r", 0x1006, 0, "DMA_FILL_CLEAR: second word"); b.vdp_expect("vram_r", 0x1008, 0xABCD, "DMA_FILL_CLEAR: 2 words, the third survives")
+    b.call("vdp_fill", {D(0): vdp_cmd("vram_w", 0x3000), D(1): 600, D(2): 0x1111})
+    b.vdp_expect("vram_r", 0x34AE, 0x1111, "VDP_FILL (600 words, continuation): last word"); b.vdp_expect("vram_r", 0x34B0, 0, "VDP_FILL (600 words): next word untouched")
+    # --- nametable rectangles (plane width cache 128 bytes)
+    row = lambda r, c, base=0xC000: base + 128 * r + 2 * c
+    b.table("map", [0x0101, 0x0102, 0x0103, 0x0201, 0x0202, 0x0203])
+    b.call("load_map", {D(0): vdp_cmd("vram_w", row(1, 2)), D(1): 3, D(2): 2}, labels={A(1): "map"})
+    for (r, c), v in {(1, 2): 0x0101, (1, 4): 0x0103, (2, 2): 0x0201, (2, 4): 0x0203, (1, 5): 0, (3, 2): 0}.items():
+        b.vdp_expect("vram_r", row(r, c), v, f"LOAD_MAP: cell ({r},{c})")
+    b.table("bytemap", [0x0102, 0x0304])
+    b.call("load_map_template", {D(0): vdp_cmd("vram_w", row(4, 0)), D(1): 2, D(2): 2, D(3): 0xA5FF}, labels={A(1): "bytemap"})
+    for (r, c), v in {(4, 0): 0xA501, (4, 1): 0xA502, (5, 0): 0xA503, (5, 1): 0xA504, (4, 2): 0}.items():
+        b.vdp_expect("vram_r", row(r, c), v, f"LOAD_MAP_TEMPLATE: cell ({r},{c})")
+    b.call("plane_fill", {D(0): vdp_cmd("vram_w", row(6, 0)), D(1): 2, D(2): 2, D(3): 0x0777})
+    for (r, c), v in {(6, 0): 0x0777, (7, 1): 0x0777, (6, 2): 0, (8, 0): 0}.items():
+        b.vdp_expect("vram_r", row(r, c), v, f"PLANE_FILL: cell ({r},{c})")
+    b.call("load_map_horiz", {D(0): vdp_cmd("vram_w", row(8, 0)), D(1): 3, D(2): 2, D(3): 0x0010})
+    for (r, c), v in {(8, 0): 0x10, (8, 2): 0x12, (9, 0): 0x13, (9, 2): 0x15, (8, 3): 0}.items():
+        b.vdp_expect("vram_r", row(r, c), v, f"LOAD_MAP_HORIZ: cell ({r},{c})")
+    b.call("load_stamp_map", {D(0): vdp_cmd("vram_w", row(10, 0)), D(1): 1, D(2): 2, D(3): 0x0020})
+    for (r, c), v in {(10, 0): 0x20, (10, 1): 0x23, (11, 0): 0x21, (12, 1): 0x25, (10, 2): 0, (13, 0): 0}.items():
+        b.vdp_expect("vram_r", row(r, c), v, f"LOAD_STAMP_MAP (width-1, height-1, column-major): cell ({r},{c})")
+    b.call("plane_fill", {D(0): vdp_cmd("vram_w", row(32, 0)), D(1): 40, D(2): 10, D(3): 0x0333})
+    b.vdp_expect("vram_r", row(41, 39), 0x0333, "PLANE_FILL (400 cells, continuation): last cell")
+    b.vdp_expect("vram_r", row(41, 40), 0, "PLANE_FILL (400 cells): the cell right of the rectangle untouched")
+    # --- DMA
+    b.table("dmasrc", [0x1000 + i for i in range(8)])
+    b.vdp_write("vram_w", 0x5010, 0x7777)
+    b.call("dma_xfer", {D(0): vdp_cmd("vram_w", 0x5000), D(2): 8}, labels={D(1): "dmasrc"})
+    for i in (0, 1, 7):
+        b.vdp_expect("vram_r", 0x5000 + 2 * i, 0x1000 + i, f"DMA_XFER (work RAM source): word {i}")
+    b.vdp_expect("vram_r", 0x5010, 0x7777, "DMA_XFER: 8 words, the ninth survives")
+    for i in range(8):
+        m.move("w", F.imm(0x2000 + i), F.absl(WRAM_SRC + 2 * i))
+    b.vdp_write("vram_w", 0x5110, 0x7777)
+    b.call("dma_xfer_word_ram", {D(0): vdp_cmd("vram_w", 0x5100), D(1): WRAM_SRC, D(2): 8})
+    for i in (0, 1, 7):
+        b.vdp_expect("vram_r", 0x5100 + 2 * i, 0x2000 + i, f"DMA_XFER_WORD_RAM (one-word Word RAM delay compensated): word {i}")
+    b.vdp_expect("vram_r", 0x5110, 0x7777, "DMA_XFER_WORD_RAM: 8 words, the ninth survives")
+    # --- palette
+    m.clr("b", F.absl(0xFFFE29))
+    m.move("w", F.imm(0x0222), F.absl(0xFFFBA6))
+    b.table("pal1", [0x2002, 0x0E00, 0x00E0, 0x000E])            # CRAM byte offset $20, colours - 1 = 2
+    b.call("load_pal", labels={A(1): "pal1"})
+    b.ram_expect(0xFFFBA0, 0x0E00, "LOAD_PAL: colour 16 in the cache"); b.ram_expect(0xFFFBA4, 0x000E, "LOAD_PAL: colour 18 (count byte = colours - 1)")
+    b.ram_expect(0xFFFBA6, 0x0222, "LOAD_PAL: colour 19 untouched"); b.ram_expect(0xFFFE29, 0, "LOAD_PAL: no CRAM update requested", "b")
+    b.table("pal2", [0x0000, 0x0EEE])
+    b.call("load_pal_update", labels={A(1): "pal2"})
+    b.ram_expect(0xFFFB80, 0x0EEE, "LOAD_PAL_UPDATE: colour 0 in the cache"); b.ram_expect(0xFFFE29, 1, "LOAD_PAL_UPDATE: CRAM update requested", "b")
+    b.call("copy_pal")
+    b.vdp_expect("cram_r", 0x00, 0x0EEE, "COPY_PAL: CRAM colour 0"); b.vdp_expect("cram_r", 0x20, 0x0E00, "COPY_PAL: CRAM colour 16")
+    b.vdp_expect("cram_r", 0x24, 0x000E, "COPY_PAL: CRAM colour 18"); b.ram_expect(0xFFFE29, 0, "COPY_PAL: update flag cleared", "b")
+    b.call("disp_on")
+    b.call("blank_display")
+    b.vdp_expect("cram_r", 0x00, 0, "BLANK_DISPLAY: CRAM colour 0 black"); b.ram_expect(0xFFFB80, 0, "BLANK_DISPLAY: cached colour 0 black")
+    b.ram_expect(0xFFFDB6, 0x8124, "BLANK_DISPLAY: display disabled")
+    # --- sprite list
+    m.move("l", F.imm(0x00800500), F.absl(0xFFF900)); m.move("l", F.imm(0x00010090), F.absl(0xFFF904))
+    m.move("w", F.imm(0x1357), F.absl(0xFFFB7E))
+    m.move("b", F.imm(1), F.absl(0xFFFE26))
+    b.call("copy_sprlist")
+    m.clr("b", F.absl(0xFFFE26))
+    for address, v in ((0xB800, 0x0080), (0xB802, 0x0500), (0xB806, 0x0090), (0xBA7E, 0x1357)):
+        b.vdp_expect("vram_r", address, v, f"COPY_SPRLIST: VRAM ${address:04X}")
+    # --- RAM clear
+    for i in range(4):
+        m.move("l", F.imm(0xFFFFFFFF), F.absl(CLEAR_RAM_AT + 4 * i))
+    b.call("clear_ram", {A(0): CLEAR_RAM_AT, D(7): 2})
+    b.ram_expect(CLEAR_RAM_AT + 8, 0, "CLEAR_RAM (D7.l = longs - 1 = 2): third long cleared", "l")
+    b.ram_expect(CLEAR_RAM_AT + 12, 0xFFFFFFFF, "CLEAR_RAM: fourth long survives", "l")
+    m.move("l", F.imm(0xFFFFFFFF), F.absl(CLEAR_RAM_AT + 0x100 + 4 * 199)); m.move("l", F.imm(0xFFFFFFFF), F.absl(CLEAR_RAM_AT + 0x100 + 4 * 200))
+    b.call("clear_ram", {A(0): CLEAR_RAM_AT + 0x100, D(7): 199})
+    b.ram_expect(CLEAR_RAM_AT + 0x100 + 4 * 199, 0, "CLEAR_RAM (200 longs, continuation): last long", "l")
+    b.ram_expect(CLEAR_RAM_AT + 0x100 + 4 * 200, 0xFFFFFFFF, "CLEAR_RAM (200 longs): next long survives", "l")
+    # --- text
+    m.move("w", F.imm(0x0100), F.absl(0xFFFE2C))
+    b.table("text", [0x4142, 0x0043, 0xFF00])                   # "AB", newline, "C", end
+    b.call("print", {D(0): vdp_cmd("vram_w", row(16, 3))}, labels={A(1): "text"}, outputs={A(1): ("text", 5)})
+    for (r, c), v in {(16, 3): 0x0141, (16, 4): 0x0142, (17, 3): 0x0143, (16, 5): 0, (17, 4): 0}.items():
+        b.vdp_expect("vram_r", row(r, c), v, f"PRINT: cell ({r},{c}) = character + font base")
+    rows = [0x80, 0x01, 0xFF, 0x00, 0xA5, 0x0F, 0xF0, 0x3C]
+    b.table("glyph", [(rows[i] << 8) | rows[i + 1] for i in range(0, 8, 2)])
+    b.call("load_1bpp", {D(0): vdp_cmd("vram_w", 0x6000), D(1): 0x00011011, D(2): 1}, labels={A(1): "glyph"})
+    for i, v in enumerate(expand_1bpp(rows, 0x00011011)):
+        b.vdp_expect("vram_r", 0x6000 + 2 * i, v, f"LOAD_1BPP_TILES: tile word {i}")
+    b.vdp_expect("vram_r", 0x6020, 0, "LOAD_1BPP_TILES: one tile, the next untouched")
+    # --- fixed-layout entries under a caller's auto-increment other than 2: the layout is right and the caller's increment is back afterwards
+    b.table("inc80", [0x8F80, 0x0000])
+    b.call("load_vdp", labels={A(1): "inc80"}, outputs={A(1): ("inc80", 4)})
+    for address in (0xC002, 0xB802):
+        b.vdp_write("vram_w", address, 0x5555)
+    b.vdp_write("vsram_w", 2, 0x0077)
+    b.call("clear_tables"); b.call("clear_vsram")
+    for address in (0xC002, 0xB802):
+        b.vdp_expect("vram_r", address, 0, f"CLEAR_TABLES at auto-increment $80: ${address:04X} cleared")
+    b.vdp_expect("vsram_r", 2, 0, "CLEAR_VSRAM at auto-increment $80: word 1 cleared")
+    m.move("w", F.imm(0x0ACE), F.absl(0xFFFB82)); m.move("b", F.imm(1), F.absl(0xFFFE29)); m.move("w", F.imm(0x0579), F.absl(0xFFF902))
+    b.call("copy_pal")
+    m.move("b", F.imm(1), F.absl(0xFFFE26))
+    b.call("copy_sprlist")
+    m.clr("b", F.absl(0xFFFE26))
+    b.vdp_expect("cram_r", 2, 0x0ACE, "COPY_PAL at auto-increment $80: colour 1"); b.vdp_expect("vram_r", 0xB802, 0x0579, "COPY_SPRLIST at auto-increment $80: word 1")
+    m.move("l", F.imm(vdp_cmd("vram_w", 0x7000)), F.absl(VDP_CTRL)); m.move("l", F.imm(0x11112222), F.absl(VDP_DATA))
+    b.vdp_expect("vram_r", 0x7080, 0x2222, "the caller's auto-increment $80 is in effect again")
+    b.table("inc2", [0x8F02, 0x0000])
+    b.call("load_vdp", labels={A(1): "inc2"}, outputs={A(1): ("inc2", 4)})
+    b.call("clear_ram", {A(0): STACK - 4 - 4 * 257, D(7): 256})     # up to the return address: the call's own progress frame is inside the region
+    for back in (8, 12, 16):
+        b.ram_expect(STACK - back, 0, f"CLEAR_RAM up to the return address (257 longs): SP-{back - 4}", "l")
+    b.call("clear_ram", {A(0): STACK - 4 - 4 * 130, D(7): 129})
+    for back in (8, 12, 16):
+        b.ram_expect(STACK - back, 0, f"CLEAR_RAM up to the return address (130 longs): SP-{back - 4}", "l")
+    # --- arithmetic
+    m.move("w", F.imm(1), F.absl(0xFFFE2A))
+    b.call("prng")
+    p1 = xorshift(1)
+    b.ram_expect(0xFFFE2A, p1, "PRNG: the generator advanced once")
+    b.call("prng_mod", {D(0): 0xABCD000A}, outputs={D(0): 0xABCD0000 | (xorshift(p1) % 10)})
+    b.call("to_bcd_byte", {D(1): 0x1234562A}, outputs={D(1): 0x12345642})
+    b.call("to_bcd", {D(1): 0xABCD04D2}, outputs={D(1): 0xABCD1234})
+    # --- H-INT entries (interrupts masked; disabled again before any is unmasked)
+    b.call("set_hblank", labels={A(1): "hint"})
+    b.ram_expect(0xFFFD0E, ("hint", 0), "SET_HBLANK: _mlevel4 target = A1", "l")
+    b.ram_expect(GA_MAIN + 6, 0xFD0C, "SET_HBLANK: GA H-INT vector names the _mlevel4 slot")
+    b.ram_expect(0xFFFDB4, 0x8014, "SET_HBLANK: register 0 H-INT enable cached")
+    b.call("disable_hblank")
+    b.ram_expect(0xFFFDB4, 0x8004, "DISABLE_HBLANK: register 0 H-INT enable cleared")
+    b.call("set_hblank_wram", labels={A(1): "hint"})
+    b.ram_expect(GA_MAIN + 6, ("hint", 0), "SET_HBLANK_WORK_RAM: GA H-INT vector = the handler's low word")
+    b.call("disable_hblank")
+    # --- communication
+    m.move("w", F.imm(0x1234), F.absl(GA_MAIN + 0x10))
+    m.move("w", F.imm(0x5678), F.absl(0xFFFDE0))
+    m.move("w", F.imm(0x9ABC), F.absl(0xFFFDEE))
+    b.call("clear_comm")
+    b.ram_expect(GA_MAIN + 0x10, 0, "CLEAR_COMM: COMCMD0"); b.ram_expect(0xFFFDE0, 0, "CLEAR_COMM: COMCMD0 cache")
+    b.ram_expect(0xFFFDEE, 0, "CLEAR_COMM: COMCMD7 cache")
+    m.label("sub_ready")                                          # the SP's main publishes $4444 once level 2 is enabled
+    m.immop("cmp", "w", 0x4444, F.absl(GA_MAIN + 0x22))
+    m.bcc("ne", "sub_ready")
+    m.move("w", F.absl(GA_MAIN + 0x24), F.absl(MLRES + 0x3F4))   # the count so far (an IFL2 latched before the IP masked V-INT)
+    for n in range(2):
+        b.call("ifl2")
+        m.label(f"acked{n}")
+        m.btst(0, F.absl(GA_MAIN))
+        m.bcc("ne", f"acked{n}")
+    m.label("counted")                                            # the SP mirrors its usercall2 count in COMSTAT2
+    m.move("w", F.absl(GA_MAIN + 0x24), F.d(1))
+    m.alu("sub", "w", F.absl(MLRES + 0x3F4), 1)
+    m.immop("cmp", "w", 2, F.d(1))
+    m.bcc("cs", "counted")
+    b.expect(2, "TRIGGER_IFL2: two level-2 usercalls on the sub (V-INT masked)", F.d(1))
+    # --- VBLANK_WAIT_DEFAULT with the firmware's own V-INT handler installed: the frame protocol runs there and the wait ends
+    m.move("w", F.imm(0x0468), F.absl(0xFFFB82)); m.move("b", F.imm(1), F.absl(0xFFFE29)); m.move("w", F.imm(0x0246), F.absl(0xFFF900))
+    b.call("vblank_wait_default", outputs={D(0): "low3"})
+    m.move_sr(0x2700)
+    b.ram_expect(0xFFFE26, 0, "default V-INT handler: flags $FFFE26 cleared, VBLANK_WAIT_DEFAULT returned", "b")
+    b.vdp_expect("vram_r", 0xB800, 0x0246, "default V-INT handler: sprite list copied (flag bit 0)")
+    b.vdp_expect("cram_r", 0x02, 0x0468, "default V-INT handler: palette copied"); b.ram_expect(0xFFFE29, 0, "default V-INT handler: update flag cleared", "b")
+    # --- V-INT entries: the IP's handler records and clears the flags, counts, and moves the VDP address away
+    b.call("set_vblank", labels={A(1): "vint"})
+    b.ram_expect(0xFFFD08, ("vint", 0), "SET_VBLANK: _mlevel6 target = A1", "l")
+    m.clr("w", F.absl(0xFFFE2A))
+    b.call("vblank_wait_default", outputs={D(0): "low3"})
+    m.move_sr(0x2700)
+    b.ram_expect(MLRES + 0x3F0, 3, "VBLANK_WAIT_DEFAULT: the V-INT handler saw flags 3", "b")
+    b.call("vblank_wait", {D(0): 0x00000005})
+    m.move_sr(0x2700)
+    b.ram_expect(MLRES + 0x3F0, 5, "VBLANK_WAIT: the V-INT handler saw flags D0.b = 5", "b")
+    k_prng = len(b.checks)
+    b.ram_expect(0xFFFE2A, 0, "VBLANK_WAIT: the PRNG advanced while waiting (any non-zero value)")
+    # --- controllers (after the waits: the input script presses A on pad 1 at frame 1)
+    b.call("detect", {A(6): 0xA10003}, outputs={D(7): 0x0D})
+    b.call("detect", {A(6): 0xA10005}, outputs={D(7): 0x0D})
+    m.move("l", F.imm(0), F.absl(0xFFFE20))                       # (the default V-INT handler's frame protocol read the pads above)
+    b.call("read_joypad")
+    b.ram_expect(0xFFFE20, 0x4040, "READ_JOYPAD: pad 1 A held and newly pressed")
+    b.ram_expect(0xFFFE22, 0x0000, "READ_JOYPAD: pad 2 nothing")
+    b.call("read_joypad")
+    b.ram_expect(0xFFFE20, 0x4000, "READ_JOYPAD: second read - held, no longer new")
+    # --- CLEAR_VRAM with V-INT unmasked: the handler's VDP command between two steps must not misplace the rest of the clear
+    for address in (0x0000, 0x7000, 0xFFFE):
+        b.vdp_write("vram_w", address, 0x2468)
+    m.clr("w", F.absl(MLRES + 0x3F2))
+    m.move_sr(0x2000)
+    b.call("clear_vram")
+    m.move_sr(0x2700)
+    k_vints = len(b.checks)
+    b.ram_expect(MLRES + 0x3F2, 0, "CLEAR_VRAM with V-INT unmasked: V-INTs taken during the call (at least one)")
+    m.move("l", F.imm(vdp_cmd("vram_r", 0)), F.absl(VDP_CTRL))
+    m.moveq(0, 0)
+    m.move("w", F.imm(0x7FFF), F.d(2))
+    m.label("orloop")
+    m.alu("or", "w", F.absl(VDP_DATA), 0)
+    m.dbra(2, "orloop")
+    b.expect(0, "CLEAR_VRAM with V-INTs between its steps: OR of all 32768 VRAM words is 0", F.d(0))
+    m.move("b", F.imm(0xA5), F.absl(DONE))
+    m.jsr(F.absl(LIB["gfx_decomp"]))                              # documented, not in this slice: the typed class-1 fault ends the run
+    m.label("halt")
+    m.bra("halt")
+    m.label("vint")
+    m.move("b", F.absl(0xFFFE26), F.absl(MLRES + 0x3F0))
+    m.clr("b", F.absl(0xFFFE26))
+    m.quick("add", "w", 1, F.absl(MLRES + 0x3F2))
+    m.move("l", F.imm(vdp_cmd("vsram_r", 0x0040)), F.absl(VDP_CTRL))   # leaves the VDP addressing VSRAM for reading
+    m.rte()
+    m.label("hint")
+    m.rte()
+    out = finish(b)
+    out["prng_check"] = k_prng
+    out["vint_check"] = k_vints
+    return out
+
+
+def finish(b):
+    m = b.m
+    for label, words in b.data:
+        m.label(label)
+        m.w(*words)
+    image = m.assemble()
+
+    def resolve(v):
+        if isinstance(v, tuple):
+            return ((m.labels[v[0]] + v[1]) >> (v[2] if len(v) > 2 else 0)) & 0xFFFFFFFF
+        return v
+
+    checks = [[k, resolve(v) & 0xFFFF, label] for k, v, label in b.checks]
+    snaps = []
+    for s in b.snaps:
+        pre = list(s["pre"])
+        for i, lab in s["labels"].items():
+            pre[i] = m.labels[lab]
+        out = {}
+        for i, v in s["out"].items():
+            out[str(i)] = (pre[i] & 0xFFFFFF00) | 3 if v == "low3" else resolve(v) & 0xFFFFFFFF
+        snaps.append({"name": s["name"], "entry": LIB[s["name"]], "pre": pre, "out": out})
+    return {"image": image, "checks": checks, "snaps": snaps, "res": MLRES, "snap": SNAP, "done": DONE, "stack": STACK}

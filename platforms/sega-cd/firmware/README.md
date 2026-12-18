@@ -1,12 +1,31 @@
-# Segarecomp Sega CD firmware (SEG-154)
+# Segarecomp Sega CD native firmware (SEG-154)
 
-An independently authored replacement for the Sega CD / Mega-CD BIOS, executed generated-native through the existing BIOS-image profile
-(ADR 0365). **Status: research only (SEG-154-T001).** No firmware behaviour is implemented yet; `--firmware native` does not exist yet.
+The Sega CD / Mega-CD firmware ABI served natively: host C11 in the runtime (`platforms/sega-cd/runtime/scd_native.c`, entry table
+`scd_native_abi.h`), operating on guest-visible state like the native GEMS driver (ADR 0291). No firmware code exists: nothing is recompiled,
+interpreted or emulated for it; the game's IP, SP and modules are recompiled as always (ADR 0366, contract section 24).
+
+**Status: boot, sub kernel, the CD-BIOS read path, CD-DA, backup RAM and the main boot-ROM library.** `segarecomp sega-cd build --cue <disc.cue> --firmware native ...` boots a disc
+with no BIOS file: the main reset and the sub boot load the IP and SP from the disc through the real drive and decoder registers and run both
+processors' application code (usercalls, level-2 processing, `_SETJMPTBL`, `_WAITVSYNC`). The sub kernel's level-4 drive and level-5 CDC processes
+and the CD-ROM / CDC / status subset of `_CDBIOS` (DRVINIT, ROMREAD/ROMREADN/ROMREADE/ROMSEEK, ROMPAUSEON/OFF, MSCSTOP, CDBCHK, CDBSTAT, CDBTOCREAD,
+FDRSET, CDCSTART/CDCSTOP/CDCSTAT/CDCREAD/CDCTRN/CDCACK, LEDSET, CDCSETMODE) serve a game's disc reads (ADR 0366 section 2.8). The CD-DA
+selectors MSCPLAY, MSCPLAY1, MSCPLAYR, MSCPLAYT, MSCSEEK, MSCSEEK1, MSCSEEKT, MSCPAUSEON/OFF and the fader ramp FDRCHG play a disc's audio tracks
+through the same drive process (ADR 0366 section 2.9). `_BURAM` (BRMINIT, BRMSTAT, BRMSERCH, BRMREAD, BRMWRITE, BRMDEL, BRMFORMAT, BRMDIR,
+BRMVERIFY) works over the public backup RAM on-media format (`platforms/sega-cd/runtime/scd_native_bram.c`; the internal 8 KiB medium is the
+`--backup-ram` machine input; ADR 0366 section 2.10). 39 entries of the main boot-ROM library at `$280` work (ADR 0366
+section 2.11). Scan (MSCSCANFF/FR/OFF), subcode, CDBOOT and the remaining library entries (decompressors, fonts, fades, sprite objects) are not
+implemented yet: a call is the typed stop `firmware_fault` (class 1 documented-unimplemented, class 2 unknown selector, class 3 invalid request).
 
 - `abi/inventory.json`: the firmware ABI inventory (entry points, jump-table slots, selectors of `_CDBIOS`, `_CDBOOT`, `_BURAM`, work areas, boot
   header, backup RAM format), each item with its public sources and its documentation / implementation / validation status.
 - `tools/sega_cd_firmware_report.py check|report`: validates the inventory and produces the capability report (JSON or Markdown). It refuses to count
   a service as implemented without a test, or as validated without evidence.
+- `tools/sega_cd_native_firmware_fixture.py` (with `tools/sega_cd_native_mainlib_fixture.py`) and the tests `sega_cd_native_firmware_test`,
+  `_cdbios_`, `_cdda_`, `_bram_`, `_mainlib_`, `_file_first_` and `_snapshot_test`: project-authored synthetic discs and the
+  behavioural tests.
+
+A native build compiles the disc's files before the first run (file-first, ADR 0367), so a title usually needs one to three build rounds. Use
+`--file-first off` only as a control.
 
 Provenance: public documentation and open-source headers only; no BIOS image, disassembly, decompressed firmware or trace is an input. See ADR 0365
 section 4 for the process and its limits (not a formal clean-room certification).

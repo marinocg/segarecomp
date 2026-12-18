@@ -1,0 +1,77 @@
+// SEG-154 (ADR 0366 section 2.13): the one regional eligibility rule of the native firmware, and the judgement of a program's firmware statement.
+#include <cstdio>
+#include <string>
+
+#include "scd_native_abi.h"
+#include "segarecomp/machine/sega_cd/firmware_profiles.hpp"
+
+namespace scd = segarecomp::machine::sega_cd;
+
+static int failures = 0;
+static void check(bool ok, const std::string &label) {
+  std::printf("%-5s %s\n", ok ? "ok" : "FAIL", label.c_str());
+  if (!ok) ++failures;
+}
+
+int main() {
+  using R = scd::FirmwareEligibility;
+  // the region field: what it names, and what it does not
+  struct Case { const char *field; bool recognized, japan, usa, europe; };
+  for (const Case &c : {Case{"", false, false, false, false}, {"U", true, false, true, false}, {"J", true, true, false, false}, {"E", true, false, false, true}, {"JUE", true, true, true, true},
+                        {"ju", true, true, true, false}, {"UU", true, false, true, false}, {"4", true, false, true, false}, {"1", true, true, false, false}, {"2", true, true, false, false},
+                        {"8", true, false, false, true}, {"C", true, false, true, true}, {"F", true, true, true, true}, {"f", true, true, true, true}, {"A", true, true, false, true}, {"0", false, false, false, false},
+                        {"X", false, false, false, false}, {"UX", false, false, false, false}, {"44", false, false, false, false}, {"K", false, false, false, false}, {"U4", false, false, false, false}}) {
+    const auto r = scd::parse_disc_regions(c.field);
+    check(r.recognized == c.recognized && r.japan == c.japan && r.usa == c.usa && r.europe == c.europe, std::string("region field \"") + c.field + "\" names " + r.text());
+  }
+  // the choice without a request: only a supported profile of a region the disc names
+  for (const char *field : {"U", "JUE", "4", "F", "ju"}) {
+    const auto s = scd::select_firmware_profile(field);
+    check(s.result == R::eligible && s.profile != nullptr && s.profile->supported && s.message.empty() && s.regions.has(s.profile->region), std::string("eligible: ") + field);
+  }
+  for (const char *field : {"", "X", "0", "UX", "44"}) {
+    const auto s = scd::select_firmware_profile(field);
+    check(s.result == R::region_unrecognized && s.profile == nullptr && !s.message.empty(), std::string("unrecognized, never assumed: \"") + field + "\"");
+  }
+  // every profile of the table, on its own region and on another: the code follows from the table alone
+  for (const auto &p : scd::firmware_profiles()) {
+    const char *own = p.region == scd::FirmwareRegion::japan ? "J" : p.region == scd::FirmwareRegion::usa ? "U" : "E", *other = p.region == scd::FirmwareRegion::japan ? "U" : "J";
+    check(scd::select_firmware_profile(own, p.id).result == (p.supported ? R::eligible : R::profile_unsupported), std::string(p.id) + " on its own region");
+    check(scd::select_firmware_profile(other, p.id).result == (p.supported ? R::profile_region_mismatch : R::profile_unsupported), std::string(p.id) + " on another region");
+    bool any = false;
+    for (const auto &q : scd::firmware_profiles()) any = any || (q.supported && q.region == p.region);
+    check((scd::select_firmware_profile(own).result == R::eligible) == any && (any || scd::select_firmware_profile(own).result == R::region_unsupported), std::string("a disc of the region of ") + p.id + " without a request");
+  }
+  check(scd::select_firmware_profile("U", "us-model9").result == R::profile_unknown && scd::select_firmware_profile("", "us-model1").result == R::region_unrecognized, "an unknown profile, and a request that does not make an unrecognized disc eligible");
+
+  // a program's statement
+  using S = scd::NativeFirmwareStanding;
+  const auto now = scd::current_native_firmware("us-model1");
+  check(now.implementation_version == SCD_NATIVE_IMPLEMENTATION_VERSION && now.abi_version == SCD_NATIVE_ABI_VERSION && now.identity.size() == 64U, "the current firmware states the runtime's own constants");
+  check(scd::judge_native_firmware(now, "us-model1") == S::current, "the current firmware");
+  auto s = now;
+  s.implementation_version = "0.0.1";
+  check(scd::judge_native_firmware(s, "us-model1") == S::invalid, "another version under this version's identity is no genuine statement");
+  s.identity = scd::native_firmware_identity_of(s.abi_version, s.implementation_version, s.profile);
+  check(scd::judge_native_firmware(s, "us-model1") == S::other_version, "a genuine statement of another version");
+  s = now;
+  s.abi_version += 1U;
+  s.identity = scd::native_firmware_identity_of(s.abi_version, s.implementation_version, s.profile);
+  check(scd::judge_native_firmware(s, "us-model1") == S::other_abi, "another ABI");
+  s = now;
+  s.profile = "jp-model1";
+  s.identity = scd::native_firmware_identity_of(s.abi_version, s.implementation_version, s.profile);
+  check(scd::judge_native_firmware(s, "us-model1") == S::other_profile, "another profile than the game's");
+  for (const char *version : {"", "1", "1.2", "1.2.3.4", "a.b.c", "1..2", "01.2.3", "1.2.3 ", "12345.1.1", ".1.2", "1.2."}) {
+    s = now;
+    s.implementation_version = version;
+    s.identity = scd::native_firmware_identity_of(s.abi_version, s.implementation_version, s.profile);
+    check(scd::judge_native_firmware(s, "us-model1") == S::invalid, std::string("malformed version \"") + version + "\"");
+  }
+  s = now;
+  s.profile = "xx";
+  s.identity = scd::native_firmware_identity_of(s.abi_version, s.implementation_version, s.profile);
+  check(scd::judge_native_firmware(s, "xx") == S::invalid, "an unknown profile");
+  std::printf("%d failure(s)\n", failures);
+  return failures == 0 ? 0 : 1;
+}
