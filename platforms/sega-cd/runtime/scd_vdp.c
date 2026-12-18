@@ -388,7 +388,7 @@ static uint64_t scd_frame_mclk(const ScdMachine *m, uint64_t t) { return (t + SC
 static uint64_t scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const GenesisRuntime *host) {
   const uint16_t *r = host->devices.vdp.registers;
   uint64_t cycles = scd_frame_mclk(m, m->now + m->main_extra_ticks);
-  const uint64_t line_base = (scd_frame_mclk(m, m->now) / 3420U) * 3420U; /* GPGX mcycles_vdp: the line of the instruction's start */
+  uint64_t line_base = (scd_frame_mclk(m, m->now) / 3420U) * 3420U; /* GPGX mcycles_vdp: the line of the instruction's start */
   const uint32_t *timing = (r[12] & 1U) ? scd_fifo_timing_h40 : scd_fifo_timing_h32;
   const uint32_t code = host->devices.vdp.data_port_transfer_code;
   const uint32_t byte_access = (code & 0x06U) ? 0U : 1U;
@@ -401,6 +401,8 @@ static uint64_t scd_vdp_fifo_word_write(ScdMachine *m, ScdVdpHost *h, const Gene
     }
     cycles = h->fifo_cycles[(h->fifo_idx + 3U) & 3U];
   }
+  /* The slots repeat every line; the tables hold one line and part of the next. An instruction (or a native firmware step) that writes for longer than that goes on from the line it has reached. */
+  while (cycles - line_base >= 3420U) line_base += 3420U;
   cycles -= line_base;
   while (cycles >= timing[slot]) slot++;
   h->fifo_cycles[h->fifo_idx] = (uint32_t)(line_base + timing[slot + byte_access]);
@@ -778,6 +780,26 @@ static int scd_capture_write(const char *dir, const char *name, uint64_t onset, 
   if (f == NULL) return 1;
   bad = fwrite(data, 1U, length, f) != length;
   return (fclose(f) != 0) || bad;
+}
+
+static int scd_vdp_dump_file(const char *dir, const char *name, const uint8_t *data, size_t length) {
+  char path[4096];
+  FILE *f;
+  int bad;
+  snprintf(path, sizeof path, "%s/%s", dir, name);
+  f = fopen(path, "wb");
+  if (f == NULL) return 1;
+  bad = fwrite(data, 1U, length, f) != length;
+  return (fclose(f) != 0) || bad;
+}
+
+int scd_vdp_dump(ScdMachine *m, const char *dir) {
+  const GenesisVdpState *v = &((GenesisRuntime *)m->vdp_host)->devices.vdp;
+  uint8_t regs[GENESIS_VDP_REGISTER_COUNT];
+  size_t i;
+  for (i = 0; i < sizeof regs; ++i) regs[i] = (uint8_t)v->registers[i];
+  return scd_vdp_dump_file(dir, "vram.bin", v->vram, sizeof v->vram) || scd_vdp_dump_file(dir, "cram_be.bin", v->cram, sizeof v->cram) ||
+         scd_vdp_dump_file(dir, "vsram.bin", v->vsram, sizeof v->vsram) || scd_vdp_dump_file(dir, "vdp_regs.bin", regs, sizeof regs);
 }
 
 /* The pre-registered canonical frame (ADR 0146 decision 5): u16 LE width, height, then per pixel (mode << 9) | 9-bit CRAM colour

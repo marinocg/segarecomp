@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as t:
     check(r.get("result") == "idle" and be16(prg, g["flag_res"]) == g["ok"],
           f"bram: the SP's _BURAM sequence completes ({r.get('result')}, {r.get('stop')}, {r.get('firmware', {}).get('fault')})")
     recs = bram_records(prg, g)
-    FE = 0xFE0001
+    FE = 0xFE0000          # BRMSERCH answers with the even address
     # (carry, D0.W or None, D1 low byte/word as (mask, value) or None, A0 or None) per call - hand-derived from the format rules
     want = [(1, 2, (0xFFFF, 1), None), (0, None, None, None), (0, 2, None, None), (0, 125, (0xFFFF, 0), None),
             (0, None, None, None), (0, None, None, None), (0, None, None, None), (0, 125 - 2 - 1 - 3 - 1, (0xFFFF, 3), None),
@@ -70,12 +70,12 @@ with tempfile.TemporaryDirectory() as t:
     check(prg[rb[1]:rb[1] + 128] == data["A"] and prg[rb[1] + 128:rb[1] + 160] == bytes(32), "bram: BRMREAD of the plain file: 2 x $40 bytes, nothing beyond")
     check(prg[rb[2]:rb[2] + 64] == data["C"], "bram: BRMREAD after the delete: the moved file's data intact")
 
-    def rec(name, start, size):
-        return name.encode() + b"\0" + struct.pack(">HH", start, size)
+    def rec(name, start, size, protected=False):
+        return name.encode() + (b"\xff" if protected else b"\0") + struct.pack(">HH", start, size)
     db = g["dirbuf"]
-    check(prg[db[0]:db[0] + 64] == rec("SAVE_PLAIN_", 1, 2) + rec("SAVE_PROT__", 3, 3) + rec("SAVE_THIRD_", 6, 1) + bytes(16),
-          f"bram: BRMDIR 'SAVE_*': three records (name, 0, start, size) in directory order ({prg[db[0]:db[0] + 64].hex()})")
-    check(prg[db[1]:db[1] + 32] == rec("SAVE_PROT__", 3, 3) + bytes(16), "bram: BRMDIR skip 1 / capacity 1: the second match only, carry set (more remain)")
+    check(prg[db[0]:db[0] + 64] == rec("SAVE_PLAIN_", 1, 2) + rec("SAVE_PROT__", 3, 3, True) + rec("SAVE_THIRD_", 6, 1) + bytes(16),
+          f"bram: BRMDIR 'SAVE_*': three records (name, protection, start, size) in directory order ({prg[db[0]:db[0] + 64].hex()})")
+    check(prg[db[1]:db[1] + 32] == rec("SAVE_PROT__", 3, 3, True) + bytes(16), "bram: BRMDIR skip 1 / capacity 1: the second match only, carry set (more remain)")
     model = BramModel(backup_ram_tool.formatted_empty())
     model.append("SAVE_PLAIN_", 0x00, data["A"])
     model.append("SAVE_PROT__", 0xFF, data["B"])
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as t:
     check(r.get("result") == "idle" and be16(prg, g["flag_res"]) == g["ok"], f"bram_import: completes ({r.get('result')}, {r.get('firmware', {}).get('fault')})")
     check(recs[0][0] == 0x2000 and recs[0][1] & 0xFFFF == 2, "bram_import: BRMINIT: formatted (carry clear), D0.W = 2")
     check(recs[1][1] & 0xFFFF == 125 - 2 - 1 - 2 and recs[1][2] & 0xFFFF == 2, f"bram_import: BRMSTAT: 120 free, 2 files ({recs[1]})")
-    check(recs[2][0] == 0x2000 and prg[g["dirbuf"][0]:g["dirbuf"][0] + 48] == rec(files[0][0], 1, 2) + rec(files[1][0], 3, 2) + bytes(16),
+    check(recs[2][0] == 0x2000 and prg[g["dirbuf"][0]:g["dirbuf"][0] + 48] == rec(files[0][0], 1, 2) + rec(files[1][0], 3, 2, True) + bytes(16),
           "bram_import: BRMDIR '*' lists the model's two files")
     check(recs[3][0] == 0x2000 and prg[g["rbuf"][0]:g["rbuf"][0] + 128] == files[0][2] and recs[4][0] == 0x2000 and prg[g["rbuf"][1]:g["rbuf"][1] + 64] == files[1][2]
           and recs[4][2] & 0xFF == 0xFF, "bram_import: BRMREAD returns the model's plain and protected data")

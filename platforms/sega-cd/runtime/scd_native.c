@@ -85,6 +85,8 @@ static void scd_put_2digits(uint8_t *at, uint32_t v) {
 uint32_t scd_native_rom_build(uint8_t *rom) {
   static const char id[] = "SEGARECOMP MEGA-CD FIRMWARE     (C)SEGARECOMP   NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       "
                            "NATIVE SEGA CD FIRMWARE (HOST C, ADR 0366)       FW 00.00-ABI 00 ";
+  /* bus, address, illegal, zero divide, CHK, TRAPV, privilege, trace, line A, line F: the order observed on the original (ADR 0370); bus error and trace by their neighbours */
+  static const uint8_t error_slot[10] = {1U, 1U, 1U, 2U, 0U, 3U, 6U, 7U, 4U, 5U};
   const uint32_t rte = scd_native_entry_of(SCD_NSVC_M_RTE), unexpected = scd_native_entry_of(SCD_NSVC_M_UNEXPECTED);
   uint32_t v, i;
   for (i = 0; i < SCD_NATIVE_ROM_BYTES; i += 2U) {
@@ -95,11 +97,7 @@ uint32_t scd_native_rom_build(uint8_t *rom) {
     uint32_t target = unexpected;
     if (v == 0U) target = SCD_NATIVE_MAIN_STACK_TOP;
     else if (v == 1U) target = scd_native_entry_of(SCD_NSVC_M_RESET);
-    else if (v >= 2U && v <= 5U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 6U * (v - 2U);         /* bus, address, illegal, zero divide */
-    else if (v == 6U || v == 7U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 24U;                   /* CHK, TRAPV */
-    else if (v == 8U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 42U;                              /* privilege */
-    else if (v == 9U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 48U;                              /* trace */
-    else if (v == 10U || v == 11U) target = SCD_NATIVE_MAIN_ONKERR_SLOT + 30U + 6U * (v - 10U); /* line A, line F */
+    else if (v >= 2U && v <= 11U) target = SCD_NATIVE_MAIN_CHKERR_SLOT + 6U * error_slot[v - 2U];
     else if (v == 24U) target = rte;                                                           /* spurious */
     else if (v == 26U) target = SCD_NATIVE_MAIN_LEVEL2_SLOT;
     else if (v == 28U) target = UINT32_C(0xFFFFFFFF); /* level 4: the Gate Array's H-INT vector register answers (contract section 16) */
@@ -273,8 +271,8 @@ enum {
 };
 
 #define SCD_NATIVE_WORK_CLEAR_END 0xF700U /* work RAM below the firmware's variables and slot page */
-static const uint16_t scd_native_vdp_defaults[19] = {0x8004, 0x8124, 0x8230, 0x833C, 0x8407, 0x8560, 0x8600, 0x8700, 0x8800, 0x8900,
-                                                      0x8A00, 0x8B00, 0x8C81, 0x8D3C, 0x8E00, 0x8F02, 0x9001, 0x9100, 0x9200};
+static const uint16_t scd_native_vdp_defaults[19] = {0x8004, 0x8164, 0x8230, 0x8334, 0x8407, 0x855C, 0x8600, 0x8700, 0x8800, 0x8900,
+                                                      0x8A00, 0x8B00, 0x8C81, 0x8D2F, 0x8E00, 0x8F02, 0x9011, 0x9100, 0x9200}; /* as an original firmware leaves them (ADR 0370) */
 
 /* A cold machine's firmware variables are zero already; a restart clears all of work RAM. */
 static uint32_t scd_native_clear_end(const ScdNativeFirmware *n) { return n->warm != 0U ? 0x10000U : SCD_NATIVE_WORK_CLEAR_END; }
@@ -335,9 +333,10 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
     return done(x);
   case SCD_NMB_VDP:
     for (i = 0; i < 19U; ++i) {
-      const uint32_t word = scd_native_vdp_defaults[i];
+      const uint32_t word = i == 1U && n->warm != 0U ? 0x8124U : scd_native_vdp_defaults[i]; /* a restart clears video memory with the display off */
       if (wr(x, 0xC00004U, 2U, word) != 0 || wr(x, SCD_NATIVE_MAIN_VDP_CACHE + 2U * ((word >> 8) & 0x1FU), 2U, word) != 0) return 1;
     }
+    if (wr(x, SCD_NATIVE_MAIN_PLANE_WIDTH, 2U, 0x0080U) != 0) return 1;
     n->main_phase = n->warm != 0U ? SCD_NMB_VIDEO : SCD_NMB_SUB_HOLD;
     n->main_index = 0U;
     return done(x);
@@ -357,7 +356,10 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
     for (i = 0; i < SCD_NATIVE_COPY_CHUNK; i += 2U)
       if (wr(x, 0xC00000U, 2U, 0U) != 0) return 1;
     n->main_index += SCD_NATIVE_COPY_CHUNK;
-    if (n->main_index >= 0x10000U) n->main_phase = SCD_NMB_SUB_HOLD;
+    if (n->main_index >= 0x10000U) {
+      if (wr(x, 0xC00004U, 2U, scd_native_vdp_defaults[1]) != 0 || wr(x, SCD_NATIVE_MAIN_VDP_CACHE + 2U, 2U, scd_native_vdp_defaults[1]) != 0) return 1;
+      n->main_phase = SCD_NMB_SUB_HOLD;
+    }
     return done(x);
   case SCD_NMB_SUB_HOLD: /* the sub held in reset with its bus requested; PRG RAM bank 0 in the window; no write protection */
     if (wr(x, 0xA12001U, 1U, 0x02U) != 0 || wr(x, 0xA12002U, 1U, 0x00U) != 0 || wr(x, 0xA12003U, 1U, 0x00U) != 0) return 1;
@@ -403,13 +405,24 @@ static int scd_native_main_reset(ScdNativeCtx *x) {
     n->main_phase = SCD_NMB_COPY_IP;
     n->main_index = 0U;
     return done(x);
-  case SCD_NMB_COPY_IP: /* $8000 bytes from Word RAM offset $200 to $FF0000 */
-    for (i = 0; i < SCD_NATIVE_COPY_CHUNK && n->main_index < 0x8000U; i += 4U, n->main_index += 4U)
-      if (rd(x, 0x200200U + n->main_index, 4U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_IP_BASE + n->main_index, 4U, v) != 0) return 1;
+  case SCD_NMB_COPY_IP: { /* as observed on an original firmware (ADR 0370): the first $600 bytes always come from disc offset $200; unless the IP descriptor is exactly {$200, $600}, $7A00 bytes
+                           * follow from the sector of its address, whatever its size says */
+    uint32_t address = 0U, size = 0U, from;
+    if (rd(x, 0x200030U, 4U, &address) != 0 || rd(x, 0x200034U, 4U, &size) != 0) return 1;
+    for (i = 0; i < SCD_NATIVE_COPY_CHUNK && n->main_index < 0x8000U; i += 4U, n->main_index += 4U) {
+      if (n->main_index == 0x600U && address == 0x200U && size == 0x600U) {
+        n->main_index = 0x8000U;
+        break;
+      }
+      from = n->main_index < 0x600U ? 0x200U + n->main_index : (address & ~UINT32_C(0x7FF)) + n->main_index - 0x600U;
+      if (rd(x, 0x200000U + from, 4U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_IP_BASE + n->main_index, 4U, v) != 0) return 1;
+    }
     if (n->main_index >= 0x8000U) n->main_phase = SCD_NMB_ENTER;
     return done(x);
+  }
   case SCD_NMB_ENTER: /* enter the IP with V-INT unmasked (ADR 0366 section 2.7) */
-    c->a[7] = SCD_NATIVE_MAIN_STACK_TOP;
+    c->a[7] = SCD_NATIVE_MAIN_IP_STACK; /* entered like a subroutine; an IP that returns restarts the firmware */
+    if (wr(x, c->a[7], 4U, SCD_NATIVE_MAIN_LIBRARY + 4U) != 0 || wr(x, 0xA1200EU, 1U, 0x80U) != 0) return 1;
     c->d[0] = 0U;
     c->d[1] = 0U;
     c->sr = UINT16_C(0x2000);
@@ -433,7 +446,8 @@ enum {
   LIB_PRNG_MOD = 0x338, LIB_PRNG = 0x33C, LIB_CLEAR_COMM = 0x340, LIB_TRIGGER_IFL2 = 0x360, LIB_SET_VBLANK = 0x368, LIB_LOAD_MAP_HORIZ = 0x36C,
   LIB_VBLANK_HANDLER = 0x290, LIB_DMA_FILL = 0x2C0, LIB_GFX_DECOMP = 0x2EC, LIB_GFX_DECOMP_RAM = 0x2F0, LIB_LOAD_FONT = 0x324, LIB_LOAD_FONT_DEFAULTS = 0x328,
   LIB_INPUT_REPEAT = 0x32C, LIB_MAP_DECOMP = 0x330, LIB_COMM_SYNC = 0x344, LIB_COMM_WAIT_BIT6 = 0x34C, LIB_DMA_COPY = 0x374, LIB_PAL_FADEOUT = 0x388, LIB_PAL_FADEIN = 0x38C,
-  LIB_SET_FADEIN_PAL = 0x390, LIB_DMA_QUEUE = 0x394, LIB_TO_BCD_BYTE = 0x37C, LIB_TO_BCD = 0x380, LIB_BLANK_DISPLAY = 0x384
+  LIB_PROCESS_ENTITIES = 0x2F4, LIB_DISP_SPROBJ = 0x300, LIB_SET_COMCMD0 = 0x350, LIB_SET_COMCMD4 = 0x354, LIB_SET_COMCMD6 = 0x358, LIB_SET_COMCMD2 = 0x35C,
+  LIB_LOAD_MAP_PARTIAL = 0x370, LIB_SET_FADEIN_PAL = 0x390, LIB_DMA_QUEUE = 0x394, LIB_TO_BCD_BYTE = 0x37C, LIB_TO_BCD = 0x380, LIB_BLANK_DISPLAY = 0x384
 };
 
 #define LIB_VDP_DATA 0xC00000U
@@ -443,28 +457,30 @@ enum {
 #define LIB_UPDATE_FLAGS 0xFFFE29U       /* bit 0: copy the palette cache to CRAM */
 #define LIB_PRNG_STATE 0xFFFE2AU
 #define LIB_FONT_BASE 0xFFFE2CU
-#define LIB_PLANE_WIDTH 0xFFFE2EU        /* nametable row stride in bytes */
+#define LIB_PLANE_WIDTH SCD_NATIVE_MAIN_PLANE_WIDTH /* nametable row stride in bytes */
 #define LIB_PALETTE_CACHE 0xFFFB80U      /* 64 colour words */
 #define LIB_SPRITE_CACHE 0xFFF900U       /* 80 sprite entries ($280 bytes) */
 #define LIB_COMM_CACHE 0xFFFDDEU         /* main / sub COMFLAGS caches, then COMCMD0-7 */
 #define LIB_MLEVEL6_TARGET 0xFFFD08U
 #define LIB_MLEVEL4_TARGET 0xFFFD0EU
 #define LIB_FRAME_TAG 0x4E4CU            /* second word of a progress frame */
-#define LIB_STEP_WORDS 256U              /* VDP words (or longs / characters / list words, see each entry) one step writes: $200 bytes */
+#define LIB_STEP_WORDS 64U               /* VDP words (or longs / characters / list words, see each entry) one step writes: about seven lines while the display is on */
 
 enum { LIB_MORE = 0, LIB_FINISHED = 1, LIB_SLEEP = 2, LIB_WAIT = 3 };
 #define LIB_PROGRESS 7U                  /* progress longs of a call (a short frame keeps the first two) */
 #define LIB_DECOMP_WORK 0xFFF700U        /* the documented $200-byte decompression work area: the Nemesis code table, 256 x {code length, run << 4 | nibble} */
 #define LIB_JOY_REPEAT 0xFFFE24U         /* INPUT_REPEAT_DELAY counters of pads 1 and 2 */
-#define LIB_JOY_FIRST_DELAY 20U          /* frames until a held direction repeats, and between repeats: firmware choices */
-#define LIB_JOY_NEXT_DELAY 4U
-#define LIB_FADE_INDEX 0xFFFE46U         /* fade-in: CRAM byte offset, colours - 1, steps left, target colours */
-#define LIB_FADE_STEPS 7U                /* a 9-bit colour component has eight levels */
+#define LIB_JOY_FIRST_DELAY 20U          /* calls a held direction is passed over before it repeats, and between repeats */
+#define LIB_JOY_NEXT_DELAY 5U
+#define LIB_FADE_INDEX 0xFFFE46U         /* fade-in: CRAM byte offset, colours - 1, distance from the target, target colours */
+#define LIB_FADE_DISTANCE 0x0EU          /* a 9-bit colour component has eight levels, two apart */
+#define LIB_ENTITY_ROUTINES 0xFFFE34U    /* long pointer to the table of entity routines */
+#define LIB_ENTITY_LIST 0xFFFE30U        /* where the next sprite goes, and at $FFFE39 its link */
+#define LIB_ENTITY_LINK 0xFFFE39U
 #define LIB_FAST_FLAG 0xFFFE28U          /* VBLANK_HANDLER skips the copies when it is not 0 */
 
-static const uint16_t lib_default_vdp[15] = {0x8004, 0x8124, 0x9011, 0x8B00, 0x8C81, 0x8328, 0x8230, 0x8407, 0x855C, 0x8D2F, 0x8700, 0x8A00,
+static const uint16_t lib_default_vdp[15] = {0x8004, 0x8124, 0x9011, 0x8B00, 0x8C81, 0x8334, 0x8230, 0x8407, 0x855C, 0x8D2F, 0x8700, 0x8A00,
                                              0x8F02, 0x9100, 0x9200};
-static const uint32_t lib_tables[3][2] = {{0xC000U, 0x2000U}, {0xA000U, 0x0800U}, {0xB800U, 0x0004U}}; /* CLEAR_TABLES: VRAM address, words */
 
 /* A malformed call (class 3) / a documented entry without an implementation (class 1): the typed stop; -1 for lib_work. */
 static int lib_invalid(ScdNativeCtx *x, uint32_t entry, uint32_t detail) {
@@ -510,12 +526,58 @@ static int lib_increment(ScdNativeCtx *x, uint32_t *inc) {
   return wr(x, LIB_VDP_CTRL, 2U, 0x8F00U | *inc);
 }
 
-/* The entries whose layout is fixed (clears, the sprite list, the palette) work at auto-increment 2 and leave the caller's: register 15 is 2 for the step
- * only, then the cached value again. */
+/* VRAM fills and copies leave register 15 at 2 whatever the caller had; the Word RAM transfers work at 2 and restore the cached value; everything else uses the caller's (observed, ADR 0370). */
 static int lib_word_steps(ScdNativeCtx *x) { return wr(x, LIB_VDP_CTRL, 2U, 0x8F02U); }
-static int lib_restore_steps(ScdNativeCtx *x) {
-  uint32_t inc = 0U;
-  return lib_increment(x, &inc);
+
+static int lib_vram_byte(ScdNativeCtx *x, uint32_t address, uint32_t value) { /* one byte through the word-wide data port */
+  uint32_t v = 0U;
+  const uint32_t at = address & 0xFFFEU;
+  if (wr(x, LIB_VDP_CTRL, 4U, lib_cmd_at(0U, at)) != 0 || rd(x, LIB_VDP_DATA, 2U, &v) != 0) return 1;
+  v = (address & 1U) != 0U ? (v & 0xFF00U) | value : (v & 0x00FFU) | (value << 8);
+  return wr(x, LIB_VDP_CTRL, 4U, lib_vram_write(at)) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0;
+}
+
+/* A VRAM fill by the VDP: `bytes` at auto-increment 1 after the word at the command's address. The first call starts it (p = 0), the following ones wait for its end. The VDP stores byte A of a fill
+ * at A ^ 1; our device stores it at A, which differs only for the last byte of an even length - that one is written here. */
+static int lib_vram_fill(ScdNativeCtx *x, uint32_t *p, uint32_t cmd, uint32_t bytes, uint32_t value) {
+  uint32_t r1 = 0U, v = 0U;
+  const int tail = bytes != 0U && (bytes & 1U) == 0U;
+  if (tail) bytes -= 1U;
+  if (*p == 0U) {
+    if (lib_cache(x, 1U, &r1) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x8100U | ((r1 | 0x10U) & 0xFFU)) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x8F01U) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x9300U | (bytes & 0xFFU)) != 0 ||
+        wr(x, LIB_VDP_CTRL, 2U, 0x9400U | ((bytes >> 8) & 0xFFU)) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x9780U) != 0 || wr(x, LIB_VDP_CTRL, 4U, cmd | 0x80U) != 0 ||
+        wr(x, LIB_VDP_DATA, 2U, (value & 0xFFU) * 0x0101U) != 0)
+      return -1;
+    *p = 1U;
+    return LIB_WAIT;
+  }
+  if (rd(x, LIB_VDP_CTRL, 2U, &v) != 0) return -1;
+  if ((v & 0x0002U) != 0U) return LIB_WAIT;
+  *p = 0U;
+  if (lib_word_steps(x) != 0 || lib_cache(x, 1U, &r1) != 0 || wr(x, LIB_VDP_CTRL, 2U, 0x8100U | (r1 & 0xFFU)) != 0) return -1;
+  if (tail && lib_vram_byte(x, ((((cmd >> 16) & 0x3FFFU) | ((cmd & 3U) << 14)) + bytes + 2U) & 0xFFFFU, value & 0xFFU) != 0) return -1;
+  return LIB_FINISHED;
+}
+
+/* DMA_COPY: D2.w bytes (0: 65536) from VRAM D1.w to the command's address, as the VDP's copy does it: byte by byte upwards, byte A of either side at A ^ 1. Done through the data port (our device
+ * has no VRAM copy); p = bytes done. */
+static int lib_vram_copy(ScdNativeCtx *x, uint32_t *p) {
+  const ScdCpu *c = scd_nc(x);
+  const uint32_t total = ((c->d[2] - 1U) & 0xFFFFU) + 1U, to = ((c->d[0] >> 16) & 0x3FFFU) | ((c->d[0] & 3U) << 14);
+  uint32_t v = 0U, n;
+  if (lib_word_steps(x) != 0) return -1;
+  for (n = 0; n < 128U && *p < total; ++n) {
+    const uint32_t s = (c->d[1] + *p) & 0xFFFFU, d = (to + *p) & 0xFFFFU;
+    if (wr(x, LIB_VDP_CTRL, 4U, lib_cmd_at(0U, s & 0xFFFEU)) != 0 || rd(x, LIB_VDP_DATA, 2U, &v) != 0) return -1;
+    if (((s | d) & 1U) == 0U && total - *p >= 2U) { /* both bytes of a word */
+      if (wr(x, LIB_VDP_CTRL, 4U, lib_vram_write(d)) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0) return -1;
+      *p += 2U;
+    } else {
+      if (lib_vram_byte(x, d ^ 1U, ((s ^ 1U) & 1U) != 0U ? v & 0xFFU : v >> 8) != 0) return -1;
+      *p += 1U;
+    }
+  }
+  return *p >= total ? LIB_FINISHED : LIB_MORE;
 }
 
 /* 68000 -> VDP DMA of `words` words from `source` to the destination of `cmd` (CD5 added): register 1's DMA enable from the cache for the
@@ -531,6 +593,14 @@ static int lib_dma(ScdNativeCtx *x, uint32_t cmd, uint32_t source, uint32_t word
     return 1;
   if (wr(x, LIB_VDP_CTRL, 4U, cmd | 0x80U) != 0) return 1;
   return lib_vdp_set(x, 0x8100U | (r1 & 0xFFU));
+}
+
+/* DMA_XFER_WORD_RAM and every DMA_QUEUE entry: a Word RAM source arrives one word late, so the transfer starts at source + 2 and the first two words then go through the data port. */
+static int lib_dma_word_ram(ScdNativeCtx *x, uint32_t cmd, uint32_t source, uint32_t words) {
+  uint32_t v = 0U;
+  if (words == 0U) return 0;
+  return lib_word_steps(x) != 0 || (words > 1U && lib_dma(x, cmd, source + 2U, words) != 0) || rd(x, source, 4U, &v) != 0 || wr(x, LIB_VDP_CTRL, 4U, cmd) != 0 || wr(x, LIB_VDP_DATA, 4U, v) != 0 ||
+         lib_increment(x, &v) != 0;
 }
 
 /* One data-port word sequence: words first..first+count-1 of a run that starts at `cmd`, addressed afresh (an interrupt handler between two
@@ -550,6 +620,10 @@ static int lib_cell(ScdNativeCtx *x, uint32_t entry, uint32_t k, uint32_t row, u
   uint32_t v = 0U;
   switch (entry) {
   case LIB_LOAD_MAP: if (rd(x, c->a[1] + 2U * k, 2U, &v) != 0) return 1; *value = v; return 0;
+  case LIB_LOAD_MAP_PARTIAL: /* the source rows are D3.w bytes apart */
+    if (rd(x, c->a[1] + row * (c->d[3] & 0xFFFFU) + 2U * col, 2U, &v) != 0) return 1;
+    *value = v;
+    return 0;
   case LIB_LOAD_MAP_TEMPLATE: if (rd(x, c->a[1] + k, 1U, &v) != 0) return 1; *value = (c->d[3] & 0xFF00U) | v; return 0;
   case LIB_PLANE_FILL: *value = c->d[3] & 0xFFFFU; return 0;
   case LIB_LOAD_MAP_HORIZ: *value = (c->d[3] + k) & 0xFFFFU; return 0;
@@ -562,14 +636,12 @@ static int lib_cell(ScdNativeCtx *x, uint32_t entry, uint32_t k, uint32_t row, u
 /* The rectangle entries: cells in row-major order from progress cell *p, at most LIB_STEP_WORDS per step; each row starts at the top-left
  * command's address plus row x the plane width cache (bytes), cells within a row follow at the auto-increment. */
 static int lib_rect(ScdNativeCtx *x, uint32_t entry, uint32_t *p) {
-  const ScdCpu *c = scd_nc(x);
-  const int minus_one = entry == LIB_LOAD_STAMP_MAP;
-  const uint32_t width = (c->d[1] & 0xFFFFU) + (minus_one ? 1U : 0U), height = (c->d[2] & 0xFFFFU) + (minus_one ? 1U : 0U);
+  ScdCpu *c = scd_nc(x);
+  const uint32_t width = (c->d[1] & 0xFFFFU) + 1U, height = (c->d[2] & 0xFFFFU) + 1U; /* both are counts less one */
   const uint64_t cells = (uint64_t)width * height;
   const uint32_t total = (uint32_t)cells;
   uint32_t pitch = 0U, inc = 0U, n = 0U;
   if (cells > 0xFFFFFFFFU) return lib_invalid(x, entry, c->d[1] & 0xFFFFU);
-  if (*p >= total) return LIB_FINISHED;
   if (rd(x, LIB_PLANE_WIDTH, 2U, &pitch) != 0 || lib_increment(x, &inc) != 0) return -1;
   while (*p < total && n < LIB_STEP_WORDS) {
     const uint32_t row = *p / width, col = *p % width;
@@ -580,7 +652,14 @@ static int lib_rect(ScdNativeCtx *x, uint32_t entry, uint32_t *p) {
     *p += 1U;
     n += 1U;
   }
-  return *p >= total ? LIB_FINISHED : LIB_MORE;
+  if (*p < total) return LIB_MORE;
+  /* What the loop leaves: the command of the row after the last, the counter run out, A1 behind the data. */
+  if (entry == LIB_LOAD_MAP) c->a[1] += 2U * total;
+  if (entry == LIB_LOAD_MAP_TEMPLATE) c->a[1] += total;
+  if (entry == LIB_LOAD_MAP_PARTIAL) c->a[1] += height * (c->d[3] & 0xFFFFU);
+  c->d[0] = lib_cmd_at(c->d[0], height * pitch);
+  c->d[2] |= 0xFFFFU;
+  return LIB_FINISHED;
 }
 
 /* One controller port by the TH protocol (TH an output, read with TH high then low, left high). */
@@ -591,19 +670,19 @@ static int lib_port(ScdNativeCtx *x, uint32_t data, uint32_t *th1, uint32_t *th0
   return 0;
 }
 
-/* The firmware's own PRNG (the original's generator is undocumented): a 16-bit xorshift (7, 9, 8) over $FFFE2A, never 0. */
+static uint32_t lib_sign16(uint32_t v) { return (v & 0x8000U) != 0U ? v | UINT32_C(0xFFFF0000) : v & 0xFFFFU; }
+
+/* The generator over $FFFE2A, as observed (ADR 0370): s x $3619 + $5D35 modulo 2^16. `*next` is the long the original returns: the signed product with the sum in its low word. */
 static int lib_prng(ScdNativeCtx *x, uint32_t *next) {
-  uint32_t v = 0U;
+  uint32_t v = 0U, product;
   if (rd(x, LIB_PRNG_STATE, 2U, &v) != 0) return 1;
-  if (v == 0U) v = 1U;
-  v ^= (v << 7) & 0xFFFFU;
-  v ^= v >> 9;
-  v ^= (v << 8) & 0xFFFFU;
-  *next = v & 0xFFFFU;
-  return wr(x, LIB_PRNG_STATE, 2U, *next);
+  product = lib_sign16(v) * 0x3619U;
+  *next = (product & UINT32_C(0xFFFF0000)) | ((product + 0x5D35U) & 0xFFFFU);
+  return wr(x, LIB_PRNG_STATE, 2U, *next & 0xFFFFU);
 }
 
-static uint32_t lib_bcd(uint32_t v) { return ((v / 1000U) << 12) | (((v / 100U) % 10U) << 8) | (((v / 10U) % 10U) << 4) | (v % 10U); }
+/* Two digits as the original's division makes them: tens above 15 lose their high bits. */
+static uint32_t lib_bcd(uint32_t v) { return (((v / 10U) << 4) & 0xF0U) | (v % 10U); }
 
 /* `count` (1-16) bits at bit position `at` of the stream that starts at `base`, first bit highest. */
 static int lib_bits(ScdNativeCtx *x, uint32_t base, uint32_t at, uint32_t count, uint32_t *value) {
@@ -621,7 +700,7 @@ static int lib_bits(ScdNativeCtx *x, uint32_t base, uint32_t at, uint32_t count,
 }
 
 /* GFX_DECOMP / GFX_DECOMP_RAM (ADR 0369): the community-documented Nemesis format. The first step reads the header and spreads the code table over the documented work area; every
- * later step writes at most 64 rows of eight pixels to the data port (the caller has addressed the VDP) or to A2. p: 0 bit position, 1 rows written, 2 the row being gathered, 3 its nibbles, 4 the row
+ * later step writes at most LIB_STEP_WORDS / 2 rows of eight pixels to the data port (the caller has addressed the VDP) or to A2. p: 0 bit position, 1 rows written, 2 the row being gathered, 3 its nibbles, 4 the row
  * before (XOR mode), 5 pixels left of the current run << 4 | their value, 6 offset of the bit stream. */
 static int lib_nemesis(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
   const uint32_t data = scd_nc(x)->a[1], out = scd_nc(x)->a[2];
@@ -635,6 +714,7 @@ static int lib_nemesis(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]
     memset(table, 0, sizeof table);
     for (;;) {
       uint32_t code = 0U, length;
+      if (at > 0x400U) return lib_invalid(x, entry, at); /* longer than any code table: no end mark */
       if (rd(x, data + at, 1U, &v) != 0) return -1;
       at += 1U;
       if (v == 0xFFU) break;
@@ -656,7 +736,7 @@ static int lib_nemesis(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]
     p[6] = at;
     return rows == 0U ? LIB_FINISHED : LIB_MORE;
   }
-  while (p[1] < rows && written < 64U) {
+  while (p[1] < rows && written < LIB_STEP_WORDS / 2U) {
     uint32_t run = p[5] >> 4, value = p[5] & 0x0FU;
     if (run == 0U) {
       uint32_t peek = 0U, e = 0U;
@@ -698,7 +778,7 @@ static int lib_enigma(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS])
   uint32_t width = 0U, mask = 0U, common = 0U, v = 0U, i, written = 0U;
   if (rd(x, data, 1U, &width) != 0 || rd(x, data + 1U, 1U, &mask) != 0 || rd(x, data + 4U, 1U, &common) != 0 || rd(x, data + 5U, 1U, &v) != 0) return -1;
   common = (common << 8) | v;
-  if (width > 11U || (mask & 0xE0U) != 0U) return lib_invalid(x, entry, (width << 8) | mask);
+  if (width == 0U || width > 15U) return lib_invalid(x, entry, (width << 8) | mask);
   if (p[0] == 0U) {
     uint32_t hi = 0U;
     if (rd(x, data + 2U, 1U, &hi) != 0 || rd(x, data + 3U, 1U, &v) != 0) return -1;
@@ -717,22 +797,25 @@ static int lib_enigma(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS])
         if (lib_bits(x, data + 6U, p[0], 3U, &first) != 0 || lib_bits(x, data + 6U, p[0] + 3U, 4U, &n) != 0) return -1;
         p[0] += 7U;
         kind = SAME + (first - 4U);
-        if (kind == EACH && n == 0x0FU) return LIB_FINISHED;
+        if (kind == EACH && n == 0x0FU) { /* the end: A1 behind the data (even), A2 behind the map */
+          scd_nc(x)->a[1] = data + 6U + 2U * ((p[0] + 15U) / 16U);
+          scd_nc(x)->a[2] = out + 2U * p[1];
+          return LIB_FINISHED;
+        }
       }
       left = n + 1U;
     }
-    if (kind == EACH || ((kind == SAME || kind == UP || kind == DOWN) && (p[3] >> 8) == 0U)) { /* an inline value: one bit for each flag the mask names, priority first, then the tile number */
+    if (kind == EACH || ((kind == SAME || kind == UP || kind == DOWN) && (p[3] >> 8) == 0U)) { /* an inline value: a vertical-flip bit if mask bit 1 is set, a horizontal-flip bit if bit 0 is, then the tile number; the flags are set in the base value D0.W and the number is added */
       uint32_t flags = 0U;
-      for (i = 5U; i-- > 0U;)
+      for (i = 2U; i-- > 0U;)
         if ((mask & (1U << i)) != 0U) {
           if (lib_bits(x, data + 6U, p[0], 1U, &v) != 0) return -1;
           p[0] += 1U;
-          flags |= v << (11U + i);
+          flags += v << (11U + i);
         }
-      v = 0U;
-      if (width != 0U && lib_bits(x, data + 6U, p[0], width, &v) != 0) return -1;
+      if (lib_bits(x, data + 6U, p[0], width, &v) != 0) return -1;
       p[0] += width;
-      p[4] = flags | v;
+      p[4] = ((base | flags) + v - base) & 0xFFFFU;
     }
     word = kind == INCREMENT ? p[2] : kind == COMMON ? common : p[4];
     if (kind == INCREMENT) p[2] = (p[2] + 1U) & 0xFFFFU;
@@ -755,17 +838,41 @@ static uint32_t lib_expand_row(uint32_t map, uint32_t bits) {
   return row;
 }
 
-/* A colour one level nearer to `target` in each of its three components (bits 11-9, 7-5, 3-1). */
-static uint32_t lib_fade(uint32_t colour, uint32_t target) {
+/* Each component of a colour (bits 11-9, 7-5, 3-1) less `distance` (two per level), not below 0. */
+static uint32_t lib_darker(uint32_t colour, uint32_t distance) {
   uint32_t shift, out = 0U;
-  for (shift = 1U; shift <= 9U; shift += 4U) {
-    uint32_t v = (colour >> shift) & 7U;
-    const uint32_t t = (target >> shift) & 7U;
-    if (v < t) v += 1U;
-    else if (v > t) v -= 1U;
-    out |= v << shift;
+  for (shift = 0U; shift <= 8U; shift += 4U) {
+    const uint32_t v = (colour >> shift) & 0x0EU;
+    out |= (v > distance ? v - distance : 0U) << shift;
   }
   return out;
+}
+
+/* DISP_SPROBJ for the entity at A0: the next sprite goes to *list with link *link; both advance per sprite. An entity: word state, byte flags (bit 7 mirrored, bit 1 hidden), byte user, long layout,
+ * long x, y, speed x, speed y (16.16), byte attribute bits, byte result. A layout: byte sprites - 1, byte result, then {byte y, byte size, word attribute, byte x, byte mirrored x}. (ADR 0370) */
+static int lib_sprites(ScdNativeCtx *x, uint32_t entity, uint32_t *list, uint32_t *link) {
+  uint32_t flags = 0U, layout = 0U, px = 0U, py = 0U, count = 0U, v = 0U, add = 0U, i;
+  if (rd(x, entity + 2U, 1U, &flags) != 0) return 1;
+  if ((flags & 2U) != 0U) return 0;
+  if (rd(x, entity + 4U, 4U, &layout) != 0 || rd(x, entity + 8U, 2U, &px) != 0 || rd(x, entity + 12U, 2U, &py) != 0 || rd(x, entity + 24U, 1U, &add) != 0 || rd(x, layout, 1U, &count) != 0 ||
+      rd(x, layout + 1U, 1U, &v) != 0 || wr(x, entity + 25U, 1U, (v + ((flags & 0x80U) != 0U ? 1U : 0U)) & 0xFFU) != 0)
+    return 1;
+  for (i = 0; i <= count; ++i) {
+    const uint32_t at = layout + 2U + 6U * i;
+    uint32_t dy = 0U, size = 0U, attribute = 0U, dx = 0U, sy, sx;
+    if (rd(x, at, 1U, &dy) != 0 || rd(x, at + 1U, 1U, &size) != 0 || rd(x, at + 2U, 2U, &attribute) != 0 || rd(x, at + ((flags & 0x80U) != 0U ? 5U : 4U), 1U, &dx) != 0) return 1;
+    sy = (py + dy + ((dy & 0x80U) != 0U ? 0xFF00U : 0U)) & 0xFFFFU;
+    sx = (px + dx + ((dx & 0x80U) != 0U ? 0xFF00U : 0U)) & 0xFFFFU;
+    if (sy > 0x180U) continue; /* off the screen: no entry */
+    attribute |= add << 8;
+    if ((flags & 0x80U) != 0U) attribute ^= 0x0800U;
+    if (wr(x, *list, 2U, sy) != 0 || wr(x, *list + 2U, 1U, size) != 0 || wr(x, *list + 3U, 1U, *link & 0xFFU) != 0 || wr(x, *list + 4U, 2U, attribute) != 0) return 1;
+    if (sx < 0x41U || sx > 0x1BFU) continue; /* the same, found after the first three words were written: the next sprite overwrites them */
+    if (wr(x, *list + 6U, 2U, sx) != 0) return 1;
+    *list += 8U;
+    *link += 1U;
+  }
+  return 0;
 }
 
 /* One step of a library entry from progress (p0, p1); LIB_MORE / LIB_FINISHED / LIB_SLEEP, -1 after a stop. The first step has p0 = p1 = 0.
@@ -797,70 +904,53 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     c->d[7] = ((th1 & 0x0CU) ? 8U : 0U) | ((th1 & 0x03U) ? 4U : 0U) | ((th0 & 0x0CU) ? 2U : 0U) | ((th0 & 0x03U) ? 1U : 0U);
     return LIB_FINISHED;
   }
-  case LIB_CLEAR_VRAM: /* auto-increment 2, VRAM $0000-$FFFF in steps of LIB_STEP_WORDS, then the 40 VSRAM words */
-    if (*p0 == 0U && lib_vdp_set(x, 0x8F02U) != 0) return -1;
-    if (*p0 < 0x8000U) {
-      if (lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000000), 2U, *p0, LIB_STEP_WORDS, 0U) != 0 || lib_restore_steps(x) != 0) return -1;
-      *p0 += LIB_STEP_WORDS;
-      return LIB_MORE;
-    }
-    return lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 || lib_restore_steps(x) != 0 ? -1 : LIB_FINISHED;
-  case LIB_CLEAR_VSRAM: return lib_word_steps(x) != 0 || lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 || lib_restore_steps(x) != 0 ? -1 : LIB_FINISHED;
-  case LIB_CLEAR_TABLES: /* plane A + B $C000-$FFFF, window $A000 (4 KiB), the first sprite entry $B800; p0 = table, p1 = words done */
-    if (lib_word_steps(x) != 0) return -1;
-    while (*p0 < 3U) {
-      const uint32_t left = lib_tables[*p0][1] - *p1, n = left < LIB_STEP_WORDS ? left : LIB_STEP_WORDS;
-      if (lib_fill_run(x, lib_vram_write(lib_tables[*p0][0]), 2U, *p1, n, 0U) != 0) return -1;
-      *p1 += n;
-      if (*p1 >= lib_tables[*p0][1]) {
-        *p0 += 1U;
-        *p1 = 0U;
-      }
-      if (n == LIB_STEP_WORDS) break;
-    }
-    if (lib_restore_steps(x) != 0) return -1;
-    return *p0 >= 3U ? LIB_FINISHED : LIB_MORE;
+  case LIB_CLEAR_VRAM: /* colour 0 and the 40 VSRAM words, then all of VRAM by a fill */
+    if (*p0 == 0U && (lib_fill_run(x, UINT32_C(0xC0000000), 2U, 0U, 1U, 0U) != 0 || lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0)) return -1;
+    return lib_vram_fill(x, p0, UINT32_C(0x40000000), 0xFFFFU, 0U);
+  case LIB_CLEAR_VSRAM: /* at the caller's auto-increment */ return lib_fill_run(x, UINT32_C(0x40000010), 2U, 0U, 40U, 0U) != 0 ? -1 : LIB_FINISHED;
+  case LIB_CLEAR_TABLES: /* the first sprite entry's first two words, then planes A and B with what lies between them, $C000-$FFFF */
+    if (*p0 == 0U && lib_fill_run(x, lib_vram_write(0xB800U), 2U, 0U, 2U, 0U) != 0) return -1;
+    return lib_vram_fill(x, p0, lib_vram_write(0xC000U), 0x3FFFU, 0U);
   case LIB_LOAD_DEFAULT_VDP_REGS:
     for (i = 0; i < 15U; ++i)
       if (lib_vdp_set(x, lib_default_vdp[i]) != 0) return -1;
     return wr(x, LIB_PLANE_WIDTH, 2U, 128U) != 0 ? -1 : LIB_FINISHED;
-  case LIB_LOAD_VDP_REGS: /* A1 -> $8rvv words up to a 0 word; A1 is left after the terminator; p0 = words consumed */
+  case LIB_LOAD_VDP_REGS: /* A1 -> $8rvv words up to a 0 word; A1 is left at it; p0 = words consumed */
     for (i = 0; i < 64U; ++i) {
       if (rd(x, c->a[1] + 2U * *p0, 2U, &v) != 0) return -1;
-      *p0 += 1U;
       if (v == 0U) {
         c->a[1] += 2U * *p0;
         return LIB_FINISHED;
       }
+      *p0 += 1U;
       if (lib_vdp_set(x, v) != 0) return -1;
     }
     return LIB_MORE;
   case LIB_VDP_FILL:
-  case LIB_VDP_FILL_CLEAR:
-  case LIB_DMA_FILL_CLEAR: { /* D0.l = command, D1.w = words, D2.w = value (0 for the clears), at the caller's auto-increment */
-    const uint32_t total = c->d[1] & 0xFFFFU, n = total - *p0 < LIB_STEP_WORDS ? total - *p0 : LIB_STEP_WORDS;
+  case LIB_VDP_FILL_CLEAR: { /* D0.l = command, D1.w = words - 1, D2.w = value (0 for the clear), at the caller's auto-increment */
+    const uint32_t total = (c->d[1] & 0xFFFFU) + 1U, n = total - *p0 < LIB_STEP_WORDS ? total - *p0 : LIB_STEP_WORDS;
     if (lib_increment(x, &inc) != 0 || lib_fill_run(x, c->d[0], inc, *p0, n, entry == LIB_VDP_FILL ? c->d[2] & 0xFFFFU : 0U) != 0) return -1;
     *p0 += n;
-    return *p0 >= total ? LIB_FINISHED : LIB_MORE;
+    if (*p0 < total) return LIB_MORE;
+    c->d[1] |= 0xFFFFU;
+    return LIB_FINISHED;
   }
+  case LIB_DMA_FILL: /* D0.l = command, D1.w = fill length, D2.b = the byte (0 for the clear) */
+  case LIB_DMA_FILL_CLEAR: return lib_vram_fill(x, p0, c->d[0], c->d[1] & 0xFFFFU, entry == LIB_DMA_FILL ? c->d[2] : 0U);
+  case LIB_DMA_COPY: /* D0.l = destination command, D1.w = source address, D2.w = bytes */ return lib_vram_copy(x, p0);
   case LIB_LOAD_MAP:
+  case LIB_LOAD_MAP_PARTIAL:
   case LIB_LOAD_MAP_TEMPLATE:
   case LIB_PLANE_FILL:
   case LIB_LOAD_MAP_HORIZ:
   case LIB_LOAD_STAMP_MAP: return lib_rect(x, entry, p0);
   case LIB_DMA_XFER: /* D0.l = destination command, D1.l = source, D2.w = words */
     return lib_dma(x, c->d[0], c->d[1], c->d[2] & 0xFFFFU) != 0 ? -1 : LIB_FINISHED;
-  case LIB_DMA_XFER_WORD_RAM: { /* the Word RAM source arrives one word late: DMA from source + 2, then the first word through the data port */
-    const uint32_t words = c->d[2] & 0xFFFFU;
-    if (words == 0U) return LIB_FINISHED;
-    if (words > 1U && lib_dma(x, c->d[0], c->d[1] + 2U, words) != 0) return -1;
-    if (rd(x, c->d[1], 2U, &v) != 0 || wr(x, LIB_VDP_CTRL, 4U, c->d[0]) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0) return -1;
-    return LIB_FINISHED;
-  }
+  case LIB_DMA_XFER_WORD_RAM: return lib_dma_word_ram(x, c->d[0], c->d[1], c->d[2] & 0xFFFFU) != 0 ? -1 : LIB_FINISHED;
   case LIB_DISP_ENABLE: return lib_vdp_modify(x, 1U, 0x40U, 0U) != 0 ? -1 : LIB_FINISHED;
   case LIB_DISP_DISABLE: return lib_vdp_modify(x, 1U, 0U, 0x40U) != 0 ? -1 : LIB_FINISHED;
-  case LIB_BLANK_DISPLAY: /* colour 0 black in CRAM and in the palette cache, display off */
-    if (wr(x, LIB_VDP_CTRL, 4U, UINT32_C(0xC0000000)) != 0 || wr(x, LIB_VDP_DATA, 2U, 0U) != 0 || wr(x, LIB_PALETTE_CACHE, 2U, 0U) != 0) return -1;
+  case LIB_BLANK_DISPLAY: /* colour 0 black in CRAM (its cache keeps the colour), display off */
+    if (wr(x, LIB_VDP_CTRL, 4U, UINT32_C(0xC0000000)) != 0 || wr(x, LIB_VDP_DATA, 2U, 0U) != 0) return -1;
     return lib_vdp_modify(x, 1U, 0U, 0x40U) != 0 ? -1 : LIB_FINISHED;
   case LIB_LOAD_PAL:
   case LIB_LOAD_PAL_UPDATE: { /* A1 -> {CRAM byte offset, colours - 1, colour words} into the palette cache */
@@ -871,20 +961,21 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     for (i = 0; i < count; ++i)
       if (rd(x, c->a[1] + 2U + 2U * i, 2U, &v) != 0 || wr(x, LIB_PALETTE_CACHE + offset + 2U * i, 2U, v) != 0) return -1;
     if (entry == LIB_LOAD_PAL_UPDATE && (rd(x, LIB_UPDATE_FLAGS, 1U, &v) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v | 0x01U) != 0)) return -1;
+    c->a[1] += 2U + 2U * count;
     return LIB_FINISHED;
   }
   case LIB_COPY_PAL: /* the palette cache to CRAM (DMA) when the update flag is set; the flag is cleared */
     if (rd(x, LIB_UPDATE_FLAGS, 1U, &v) != 0) return -1;
     if ((v & 0x01U) == 0U) return LIB_FINISHED;
-    if (lib_word_steps(x) != 0 || lib_dma(x, UINT32_C(0xC0000000), LIB_PALETTE_CACHE, 64U) != 0 || lib_restore_steps(x) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v & 0xFEU) != 0) return -1;
+    if (lib_dma(x, UINT32_C(0xC0000000), LIB_PALETTE_CACHE, 64U) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v & 0xFEU) != 0) return -1;
     return LIB_FINISHED;
   case LIB_COPY_SPRLIST: /* the sprite cache to the VRAM sprite table $B800 (DMA) when V-INT flag bit 0 is set */
     if (rd(x, LIB_VINT_FLAGS, 1U, &v) != 0) return -1;
-    if ((v & 0x01U) != 0U && (lib_word_steps(x) != 0 || lib_dma(x, lib_vram_write(0xB800U), LIB_SPRITE_CACHE, 0x140U) != 0 || lib_restore_steps(x) != 0)) return -1;
+    if ((v & 0x01U) != 0U && lib_dma(x, lib_vram_write(0xB800U), LIB_SPRITE_CACHE, 0x140U) != 0) return -1;
     return LIB_FINISHED;
-  case LIB_CLEAR_RAM: { /* A0 = start, D7.l = longs - 1; p0 = longs done */
-    const uint32_t total = c->d[7] + 1U;
-    if (c->d[7] >= 0x10000U || (c->a[0] & 1U) != 0U) /* at most the 256 KiB of 2M Word RAM */ return lib_invalid(x, entry, c->d[7]);
+  case LIB_CLEAR_RAM: { /* A0 = start, D7.w = longs - 1; p0 = longs done */
+    const uint32_t total = (c->d[7] & 0xFFFFU) + 1U;
+    if ((c->a[0] & 1U) != 0U) return lib_invalid(x, entry, c->a[0]);
     for (i = 0; i < LIB_STEP_WORDS / 2U && *p0 < total; ++i, *p0 += 1U)
       if (wr(x, c->a[0] + 4U * *p0, 4U, 0U) != 0) return -1;
     return *p0 >= total ? LIB_FINISHED : LIB_MORE;
@@ -892,12 +983,11 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
   case LIB_VBLANK_WAIT_DEFAULT:
   case LIB_VBLANK_WAIT: /* first step: the flags (D0.b, or 3) to $FFFE26, interrupts on; then sleep until a V-INT handler cleared them */
     if (*p1 == 0U) {
-      if (entry == LIB_VBLANK_WAIT_DEFAULT) c->d[0] = (c->d[0] & UINT32_C(0xFFFFFF00)) | 3U;
-      if (wr(x, LIB_VINT_FLAGS, 1U, c->d[0] & 0xFFU) != 0) return -1;
+      if (wr(x, LIB_VINT_FLAGS, 1U, entry == LIB_VBLANK_WAIT_DEFAULT ? 3U : c->d[0] & 0xFFU) != 0) return -1;
       c->sr = UINT16_C(0x2000);
       *p1 = 1U;
     }
-    if (lib_prng(x, &w) != 0 || rd(x, LIB_VINT_FLAGS, 1U, &v) != 0) return -1;
+    if (lib_prng(x, &c->d[0]) != 0 || rd(x, LIB_VINT_FLAGS, 1U, &v) != 0) return -1; /* D0: the generator's last value, as the original leaves it */
     return v == 0U ? LIB_FINISHED : LIB_SLEEP;
   case LIB_PRINT: { /* A1 -> characters ($FF end, $00 next row at the start column), D0.l = start cell; p0 = bytes read, p1 = row:column */
     uint32_t pitch = 0U, base = 0U;
@@ -920,9 +1010,8 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     return LIB_MORE;
   }
   case LIB_LOAD_1BPP_TILES: { /* A1 -> 8 bytes per tile, D0.l = command, D1.l = colour map (byte v for a pixel pair of value v), D2.w = tiles */
-    const uint32_t total = (c->d[2] & 0xFFFFU) * 8U; /* source bytes (rows) */
+    const uint32_t total = (((c->d[2] - 1U) & 0xFFFFU) + 1U) * 8U; /* source bytes (rows) */
     uint32_t n = 0U;
-    if (*p0 >= total) return LIB_FINISHED;
     if (lib_increment(x, &inc) != 0 || wr(x, LIB_VDP_CTRL, 4U, lib_cmd_at(c->d[0], *p0 * 2U * inc)) != 0) return -1;
     for (; *p0 < total && n < LIB_STEP_WORDS / 2U; *p0 += 1U, ++n) {
       uint32_t row;
@@ -930,15 +1019,22 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
       row = lib_expand_row(c->d[1], v);
       if (wr(x, LIB_VDP_DATA, 2U, row >> 16) != 0 || wr(x, LIB_VDP_DATA, 2U, row & 0xFFFFU) != 0) return -1;
     }
-    return *p0 >= total ? LIB_FINISHED : LIB_MORE;
-  }
-  case LIB_PRNG: return lib_prng(x, &w) != 0 ? -1 : LIB_FINISHED;
-  case LIB_PRNG_MOD: /* D0.w = modulus -> D0.w = a pseudo-random number below it */
-    if ((c->d[0] & 0xFFFFU) == 0U) return lib_invalid(x, entry, 0U);
-    if (lib_prng(x, &w) != 0) return -1;
-    c->d[0] = (c->d[0] & UINT32_C(0xFFFF0000)) | (w % (c->d[0] & 0xFFFFU));
+    if (*p0 < total) return LIB_MORE;
+    c->a[1] += total;
+    c->d[2] |= 0xFFFFU;
     return LIB_FINISHED;
-  case LIB_CLEAR_COMM: /* main COMFLAGS byte, COMCMD0-7 and their caches ($FFFDDE flag caches, $FFFDE0-$FFFDEF) */
+  }
+  case LIB_PRNG: return lib_prng(x, &c->d[0]) != 0 ? -1 : LIB_FINISHED; /* D0.l: the generator's value */
+  case LIB_PRNG_MOD: { /* D0.w = n (signed) -> D1.l = v x n for the next value v (signed), D0.l = (v + $8000) x n / $10000: 0 to n - 1 */
+    const uint32_t n = lib_sign16(c->d[0]);
+    uint32_t sum;
+    if (lib_prng(x, &w) != 0) return -1;
+    c->d[1] = lib_sign16(w) * n;
+    sum = c->d[1] + (n << 15);
+    c->d[0] = (sum >> 16) | ((sum & UINT32_C(0x80000000)) != 0U ? UINT32_C(0xFFFF0000) : 0U);
+    return LIB_FINISHED;
+  }
+  case LIB_CLEAR_COMM: /* main's COMFLAGS byte, COMCMD0-7 and their caches ($FFFDDE / $FFFDDF, $FFFDE0-$FFFDEF) */
     if (wr(x, 0xA1200EU, 1U, 0U) != 0) return -1;
     for (i = 0; i < 8U; ++i)
       if (wr(x, 0xA12010U + 2U * i, 2U, 0U) != 0) return -1;
@@ -950,13 +1046,13 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0) return -1;
     return LIB_FINISHED;
   case LIB_SET_VBLANK: return wr(x, LIB_MLEVEL6_TARGET, 4U, c->a[1]) != 0 ? -1 : LIB_FINISHED;
-  case LIB_TO_BCD_BYTE:
-    if ((c->d[1] & 0xFFU) > 99U) return lib_invalid(x, entry, c->d[1] & 0xFFU);
-    c->d[1] = (c->d[1] & UINT32_C(0xFFFFFF00)) | lib_bcd(c->d[1] & 0xFFU);
+  case LIB_TO_BCD_BYTE: /* D1.b -> two digits in the low word, the tens once more in the high word */
+    v = c->d[1] & 0xFFU;
+    c->d[1] = ((v / 10U) << 16) | lib_bcd(v);
     return LIB_FINISHED;
-  case LIB_TO_BCD:
-    if ((c->d[1] & 0xFFFFU) > 9999U) return lib_invalid(x, entry, c->d[1] & 0xFFFFU);
-    c->d[1] = (c->d[1] & UINT32_C(0xFFFF0000)) | lib_bcd(c->d[1] & 0xFFFFU);
+  case LIB_TO_BCD: /* D1.w -> four digits */
+    v = c->d[1] & 0xFFFFU;
+    c->d[1] = (((v % 100U) / 10U) << 16) | (lib_bcd(v / 100U) << 8) | lib_bcd(v % 100U);
     return LIB_FINISHED;
   case LIB_GFX_DECOMP:
   case LIB_GFX_DECOMP_RAM: return lib_nemesis(x, entry, p);
@@ -974,58 +1070,59 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     const uint32_t pad = (c->d[0] & 0xFFFFU) != 0U ? 1U : 0U;
     uint32_t held = 0U, hit = 0U, count = 0U, value = 0U;
     if (rd(x, LIB_JOY_HOLD + 2U * pad, 1U, &held) != 0 || rd(x, LIB_JOY_HOLD + 2U * pad + 1U, 1U, &hit) != 0 || rd(x, LIB_JOY_REPEAT + pad, 1U, &count) != 0) return -1;
-    if ((held & 0x0FU) == 0U) {
-      count = 0U;
-    } else if ((hit & 0x0FU) != 0U || count == 0U) {
-      value = held & 0x0FU;
+    if ((held & 0x0FU) == 0U) return wr(x, c->a[1], 1U, 0U) != 0 ? -1 : LIB_FINISHED; /* the counter stays */
+    if ((hit & 0x0FU) != 0U) {
+      value = hit & 0x0FU;
       count = LIB_JOY_FIRST_DELAY;
-    } else if (--count == 0U) {
+    } else if (count == 0U) {
       value = held & 0x0FU;
       count = LIB_JOY_NEXT_DELAY;
+    } else {
+      count -= 1U;
     }
     return wr(x, LIB_JOY_REPEAT + pad, 1U, count) != 0 || wr(x, c->a[1], 1U, value) != 0 ? -1 : LIB_FINISHED;
   }
-  case LIB_COMM_SYNC: /* IFL2; then, when the sub's flag bit 0 asks for it, the exchange: main's bit 0 set and bit 1 toggled, the sub's bit 1 awaited to follow, the command words out, the status words in */
+  case LIB_COMM_SYNC: /* Main's flag bit 0, then IFL2. If the sub's flag bit 0 asks for it, the exchange: wait until the sub's bit 1 equals the phase (bit 0 of main's flag cache, which every exchange
+                       * turns over), send and clear the command cache, fetch the status words. Main's flag bit 1 at the end. (ADR 0370) */
     if (*p0 == 0U) {
-      uint32_t sub = 0U;
-      if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0 || rd(x, 0xA1200FU, 1U, &sub) != 0 || wr(x, LIB_COMM_CACHE + 1U, 1U, sub) != 0) return -1;
-      if ((sub & 1U) == 0U) return LIB_FINISHED;
-      if (rd(x, 0xA1200EU, 1U, &v) != 0) return -1;
-      v = (v | 1U) ^ 2U;
-      if (wr(x, 0xA1200EU, 1U, v) != 0 || wr(x, LIB_COMM_CACHE, 1U, v) != 0) return -1;
+      if (rd(x, 0xA1200EU, 1U, &v) != 0 || wr(x, 0xA1200EU, 1U, v | 0x01U) != 0) return -1;
       *p0 = 1U;
+      return LIB_MORE;
+    }
+    if (*p0 == 1U) { /* about the time the original leaves the sub to answer: 4 to 9 microseconds (observed) */
+      *p0 = 2U;
       return LIB_WAIT;
     }
-    if (rd(x, 0xA1200EU, 1U, &v) != 0 || rd(x, 0xA1200FU, 1U, &w) != 0) return -1;
-    if (((v ^ w) & 2U) != 0U) return LIB_WAIT;
-    for (i = 0; i < 8U; ++i)
-      if (rd(x, LIB_COMM_CACHE + 2U + 2U * i, 2U, &v) != 0 || wr(x, 0xA12010U + 2U * i, 2U, v) != 0 || rd(x, 0xA12020U + 2U * i, 2U, &v) != 0 || wr(x, LIB_COMM_CACHE + 18U + 2U * i, 2U, v) != 0) return -1;
-    return wr(x, LIB_COMM_CACHE + 1U, 1U, w) != 0 ? -1 : LIB_FINISHED;
+    if (*p0 == 2U && (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0)) return -1;
+    if (rd(x, 0xA1200FU, 1U, &w) != 0 || rd(x, LIB_COMM_CACHE, 1U, &v) != 0) return -1;
+    if (*p0 == 2U) {
+      if ((w & 1U) == 0U) {
+        if (wr(x, LIB_COMM_CACHE, 1U, v & 0xFDU) != 0) return -1;
+      } else {
+        if (wr(x, LIB_COMM_CACHE, 1U, (v | 2U) ^ 1U) != 0) return -1;
+        *p0 = 3U;
+        return LIB_MORE;
+      }
+    } else {
+      if ((((w >> 1) ^ v) & 1U) != 0U) return LIB_WAIT;
+      if (wr(x, LIB_COMM_CACHE + 1U, 1U, w) != 0) return -1;
+      for (i = 0; i < 8U; ++i)
+        if (rd(x, LIB_COMM_CACHE + 2U + 2U * i, 2U, &v) != 0 || wr(x, 0xA12010U + 2U * i, 2U, v) != 0 || wr(x, LIB_COMM_CACHE + 2U + 2U * i, 2U, 0U) != 0 || rd(x, 0xA12020U + 2U * i, 2U, &v) != 0 ||
+            wr(x, LIB_COMM_CACHE + 18U + 2U * i, 2U, v) != 0)
+          return -1;
+    }
+    return rd(x, 0xA1200EU, 1U, &v) != 0 || wr(x, 0xA1200EU, 1U, v | 0x02U) != 0 ? -1 : LIB_FINISHED;
+  case LIB_SET_COMCMD0: /* D0.w, D1.w -> two words of the command cache */
+  case LIB_SET_COMCMD2:
+  case LIB_SET_COMCMD4:
+  case LIB_SET_COMCMD6: {
+    const uint32_t at = LIB_COMM_CACHE + 2U + (entry == LIB_SET_COMCMD0 ? 0U : entry == LIB_SET_COMCMD2 ? 4U : entry == LIB_SET_COMCMD4 ? 8U : 12U);
+    return wr(x, at, 2U, c->d[0] & 0xFFFFU) != 0 || wr(x, at + 2U, 2U, c->d[1] & 0xFFFFU) != 0 ? -1 : LIB_FINISHED;
+  }
   case LIB_COMM_WAIT_BIT6: /* until the sub's flag bit 6 is set, then main's bit 2 cleared */
     if (rd(x, 0xA1200FU, 1U, &v) != 0) return -1;
     if ((v & 0x40U) == 0U) return LIB_WAIT;
-    return rd(x, 0xA1200EU, 1U, &v) != 0 || wr(x, 0xA1200EU, 1U, v & 0xFBU) != 0 || wr(x, LIB_COMM_CACHE, 1U, v & 0xFBU) != 0 ? -1 : LIB_FINISHED;
-  case LIB_DMA_FILL: { /* as the VDP's fill: the first word is the value, every byte after it the value's high byte */
-    const uint32_t total = c->d[1] & 0xFFFFU, high = (c->d[2] >> 8) & 0xFFU, n = total - *p0 < LIB_STEP_WORDS ? total - *p0 : LIB_STEP_WORDS;
-    if (total == 0U) return LIB_FINISHED;
-    if (lib_word_steps(x) != 0 || lib_fill_run(x, c->d[0], 2U, *p0, n, (high << 8) | high) != 0) return -1;
-    if (*p0 == 0U && lib_fill_run(x, c->d[0], 2U, 0U, 1U, (high << 8) | (c->d[2] & 0xFFU)) != 0) return -1;
-    if (lib_restore_steps(x) != 0) return -1;
-    *p0 += n;
-    return *p0 >= total ? LIB_FINISHED : LIB_MORE;
-  }
-  case LIB_DMA_COPY: { /* VRAM to VRAM: D0.l = destination command, D1.w = source address, D2.w = bytes, upwards like the VDP's copy */
-    const uint32_t total = c->d[2] & 0xFFFFU, source = c->d[1] & 0xFFFFU;
-    if (((total | source | (c->d[0] >> 16)) & 1U) != 0U) return lib_invalid(x, entry, c->d[1]);
-    if (lib_word_steps(x) != 0) return -1;
-    for (i = 0; i < 128U && *p0 < total; ++i, *p0 += 2U) {
-      const uint32_t at = (source + *p0) & 0xFFFFU;
-      if (wr(x, LIB_VDP_CTRL, 4U, ((at & 0x3FFFU) << 16) | (at >> 14)) != 0 || rd(x, LIB_VDP_DATA, 2U, &v) != 0 || wr(x, LIB_VDP_CTRL, 4U, lib_cmd_at(c->d[0], *p0)) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0)
-        return -1;
-    }
-    if (lib_restore_steps(x) != 0) return -1;
-    return *p0 >= total ? LIB_FINISHED : LIB_MORE;
-  }
+    return rd(x, 0xA1200EU, 1U, &v) != 0 || wr(x, 0xA1200EU, 1U, v & 0xFBU) != 0 ? -1 : LIB_FINISHED;
   case LIB_DMA_QUEUE: { /* A1 -> {words.w, command.l, source.l} up to a length of 0; one transfer per step; A1 is left behind the end mark */
     uint32_t words = 0U, cmd = 0U, source = 0U;
     const uint32_t at = c->a[1] + 10U * *p0;
@@ -1035,22 +1132,17 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
       return LIB_FINISHED;
     }
     if (rd(x, at + 2U, 4U, &cmd) != 0 || rd(x, at + 6U, 4U, &source) != 0) return -1;
-    if ((source & UINT32_C(0x00E00000)) == UINT32_C(0x00200000)) { /* Word RAM: the one-word delay compensated, as DMA_XFER_WORD_RAM */
-      if (words > 1U && lib_dma(x, cmd, source + 2U, words) != 0) return -1;
-      if (rd(x, source, 2U, &v) != 0 || wr(x, LIB_VDP_CTRL, 4U, cmd) != 0 || wr(x, LIB_VDP_DATA, 2U, v) != 0) return -1;
-    } else if (lib_dma(x, cmd, source, words) != 0) {
-      return -1;
-    }
+    if (lib_dma_word_ram(x, cmd, source, words) != 0) return -1; /* every entry as a Word RAM source: the queue is not for work RAM */
     *p0 += 1U;
     return LIB_MORE;
   }
-  case LIB_PAL_FADEOUT: { /* D0.w = byte offset, D1.w = colours: one level darker; Z set when all are black */
-    const uint32_t offset = c->d[0] & 0xFFFFU, count = c->d[1] & 0xFFFFU;
+  case LIB_PAL_FADEOUT: { /* D0.w = byte offset, D1.w = colours - 1: one level darker; Z set when all are black */
+    const uint32_t offset = c->d[0] & 0xFFFFU, count = (c->d[1] & 0xFFFFU) + 1U;
     uint32_t any = 0U;
     if ((offset & 1U) != 0U || count > 64U || offset + 2U * count > 0x80U) return lib_invalid(x, entry, (offset << 16) | count);
     for (i = 0; i < count; ++i) {
       if (rd(x, LIB_PALETTE_CACHE + offset + 2U * i, 2U, &v) != 0) return -1;
-      v = lib_fade(v, 0U);
+      v = lib_darker(v, 2U);
       any |= v;
       if (wr(x, LIB_PALETTE_CACHE + offset + 2U * i, 2U, v) != 0) return -1;
     }
@@ -1062,80 +1154,111 @@ static int lib_work(ScdNativeCtx *x, uint32_t entry, uint32_t p[LIB_PROGRESS]) {
     uint32_t offset = 0U, count = 0U;
     if (rd(x, c->a[1], 1U, &offset) != 0 || rd(x, c->a[1] + 1U, 1U, &count) != 0) return -1;
     if ((offset & 1U) != 0U || offset + 2U * (count + 1U) > 0x80U) return lib_invalid(x, entry, (offset << 8) | count);
-    return wr(x, LIB_FADE_INDEX, 2U, (offset << 8) | count) != 0 || wr(x, LIB_FADE_INDEX + 2U, 2U, LIB_FADE_STEPS) != 0 || wr(x, LIB_FADE_INDEX + 4U, 4U, c->a[1] + 2U) != 0 ? -1 : LIB_FINISHED;
+    return wr(x, LIB_FADE_INDEX, 2U, (offset << 8) | count) != 0 || wr(x, LIB_FADE_INDEX + 2U, 2U, LIB_FADE_DISTANCE) != 0 || wr(x, LIB_FADE_INDEX + 4U, 4U, c->a[1] += 2U) != 0 ? -1 : LIB_FINISHED;
   }
-  case LIB_PAL_FADEIN: { /* one level nearer to the target; the step word is 0 when it is reached */
-    uint32_t range = 0U, steps = 0U, target = 0U, want = 0U;
-    if (rd(x, LIB_FADE_INDEX, 2U, &range) != 0 || rd(x, LIB_FADE_INDEX + 2U, 2U, &steps) != 0 || rd(x, LIB_FADE_INDEX + 4U, 4U, &target) != 0) return -1;
-    if (steps == 0U) return LIB_FINISHED;
+  case LIB_PAL_FADEIN: { /* the target colours less the distance, which shrinks by one level per call; at 0 the target stays */
+    uint32_t range = 0U, distance = 0U, target = 0U;
+    if (rd(x, LIB_FADE_INDEX, 2U, &range) != 0 || rd(x, LIB_FADE_INDEX + 2U, 2U, &distance) != 0 || rd(x, LIB_FADE_INDEX + 4U, 4U, &target) != 0) return -1;
     if (((range >> 8) & 1U) != 0U || (range >> 8) + 2U * ((range & 0xFFU) + 1U) > 0x80U) return lib_invalid(x, entry, range);
-    for (i = 0; i <= (range & 0xFFU); ++i) {
-      const uint32_t at = LIB_PALETTE_CACHE + (range >> 8) + 2U * i;
-      if (rd(x, at, 2U, &v) != 0 || rd(x, target + 2U * i, 2U, &want) != 0 || wr(x, at, 2U, lib_fade(v, want)) != 0) return -1;
-    }
+    for (i = 0; i <= (range & 0xFFU); ++i)
+      if (rd(x, target + 2U * i, 2U, &v) != 0 || wr(x, LIB_PALETTE_CACHE + (range >> 8) + 2U * i, 2U, lib_darker(v, distance)) != 0) return -1;
     if (rd(x, LIB_UPDATE_FLAGS, 1U, &v) != 0 || wr(x, LIB_UPDATE_FLAGS, 1U, v | 1U) != 0) return -1;
-    return wr(x, LIB_FADE_INDEX + 2U, 2U, steps - 1U) != 0 ? -1 : LIB_FINISHED;
+    return distance >= 2U && wr(x, LIB_FADE_INDEX + 2U, 2U, distance - 2U) != 0 ? -1 : LIB_FINISHED;
   }
+  case LIB_DISP_SPROBJ: /* A0 -> entity, A2 -> where its sprites go, D6.b = the first link */
+    v = c->d[6] & 0xFFU;
+    if (lib_sprites(x, c->a[0], &c->a[2], &v) != 0) return -1;
+    c->d[6] = (c->d[6] & UINT32_C(0xFFFFFF00)) | (v & 0xFFU);
+    return LIB_FINISHED;
   default: /* documented, no well-specified contract or not in this slice: the typed class-1 fault, never a silent success */
     return lib_unimplemented(x, entry);
   }
 }
 
-/* The library's frame protocol in the default V-INT handler: a program that asked for a frame (VBLANK_WAIT* stored non-zero flags in $FFFE26) gets
- * the documented per-frame work - sprite list (flag bit 0) and palette (update flag) copies, then after the _vint_ex hook the joypad read and the
- * flags cleared, which ends the wait. With the flags 0 the handler touches neither the VDP nor the controller ports: such a program drives them itself. */
-static int lib_frame_begin(ScdNativeCtx *x) {
-  uint32_t flags = 0U, p[LIB_PROGRESS] = {0U};
-  if (rd(x, LIB_VINT_FLAGS, 1U, &flags) != 0) return 1;
-  if (flags == 0U) return 0;
-  return lib_work(x, LIB_COPY_SPRLIST, p) < 0 || lib_work(x, LIB_COPY_PAL, p) < 0;
-}
-
-static int lib_frame_end(ScdNativeCtx *x) {
-  uint32_t flags = 0U, p[LIB_PROGRESS] = {0U};
-  if (rd(x, LIB_VINT_FLAGS, 1U, &flags) != 0) return 1;
-  if (flags == 0U) return 0;
-  return lib_work(x, LIB_READ_JOYPAD, p) < 0 || wr(x, LIB_VINT_FLAGS, 1U, 0U) != 0;
-}
-
 /* A library entry's first step; work left over continues on the SCD_NSVC_M_LIB_STEP continuation with a progress frame on the guest stack
  * (entry.w, tag.w, p0.l, p1.l; the CDCTRN precedent): re-entrant, and no firmware state. */
-/* VBLANK_HANDLER ($290, ADR 0369): the documented vertical interrupt routine - the COMM exchange, the sprite and palette copies, the user's hook when flag bit 1 asks for it, the pads, the
- * frame count, the flags cleared. It is installed as the V-INT target or called from a program's own handler; which of the two shows in what lies on the stack: an exception frame begins with a
- * status register whose supervisor bit is set, a return address never does (its upper word is at most $00FF). All registers survive. */
+/* VBLANK_HANDLER ($290): a vertical interrupt handler (it returns with RTE). The COMM exchange; then, unless the fast flag is set, the palette copy and - when flag bit 1 asks for it - the user's hook and
+ * the frame count; the pads; the flags cleared. The sprite list is the hook's business. All registers survive. */
 static int scd_native_vblank(ScdNativeCtx *x) {
-  uint32_t flag = 0U, p[LIB_PROGRESS] = {0U};
-  if (save_regs(x, 8U, 7U) != 0) return 1;
-  if (lib_work(x, LIB_COMM_SYNC, p) < 0 || rd(x, 0xA1200FU, 1U, &flag) != 0) return 1;
-  scd_nc(x)->pc = scd_native_entry_of((flag & 1U) != 0U ? SCD_NSVC_M_VBLANK_COMM : SCD_NSVC_M_VBLANK_WORK);
+  if (save_regs(x, 8U, 7U) != 0 || push32(x, 0U) != 0) return 1; /* the exchange's progress */
+  scd_nc(x)->pc = scd_native_entry_of(SCD_NSVC_M_VBLANK_COMM);
   return done(x);
 }
 
-static int scd_native_vblank_comm(ScdNativeCtx *x) { /* the rest of the exchange: the sub's answer is awaited here, the registers are already saved */
-  uint32_t p[LIB_PROGRESS] = {1U};
-  const int r = lib_work(x, LIB_COMM_SYNC, p);
+static int scd_native_vblank_comm(ScdNativeCtx *x) {
+  ScdCpu *c = scd_nc(x);
+  uint32_t p[LIB_PROGRESS] = {0U};
+  int r;
+  if (rd(x, c->a[7], 4U, &p[0]) != 0) return 1;
+  r = lib_work(x, LIB_COMM_SYNC, p);
   if (r < 0) return 1;
-  if (r == LIB_WAIT) return wait(x);
-  scd_nc(x)->pc = scd_native_entry_of(SCD_NSVC_M_VBLANK_WORK);
+  if (r != LIB_FINISHED) return wr(x, c->a[7], 4U, p[0]) != 0 ? 1 : r == LIB_WAIT ? wait(x) : done(x);
+  c->a[7] += 4U;
+  c->pc = scd_native_entry_of(SCD_NSVC_M_VBLANK_WORK);
   return done(x);
 }
 
 static int scd_native_vblank_work(ScdNativeCtx *x) {
   uint32_t fast = 0U, flags = 0U, p[LIB_PROGRESS] = {0U};
   if (rd(x, LIB_FAST_FLAG, 1U, &fast) != 0 || rd(x, LIB_VINT_FLAGS, 1U, &flags) != 0) return 1;
-  if (fast == 0U && (lib_work(x, LIB_COPY_SPRLIST, p) < 0 || lib_work(x, LIB_COPY_PAL, p) < 0)) return 1;
-  if ((flags & 2U) != 0U) return call(x, SCD_NATIVE_MAIN_VINT_EX_SLOT, SCD_NSVC_M_VBLANK_RET);
+  if (fast == 0U && lib_work(x, LIB_COPY_PAL, p) < 0) return 1;
+  if (fast == 0U && (flags & 2U) != 0U) {
+    if (rd(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, &flags) != 0 || wr(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, (flags + 1U) & 0xFFU) != 0) return 1;
+    return call(x, SCD_NATIVE_MAIN_VINT_EX_SLOT, SCD_NSVC_M_VBLANK_RET);
+  }
   scd_nc(x)->pc = scd_native_entry_of(SCD_NSVC_M_VBLANK_RET);
   return done(x);
 }
 
 static int scd_native_vblank_ret(ScdNativeCtx *x) {
-  uint32_t v = 0U, p[LIB_PROGRESS] = {0U};
-  if (lib_work(x, LIB_READ_JOYPAD, p) < 0) return 1;
-  if (rd(x, LIB_FAST_FLAG, 1U, &v) != 0) return 1;
-  if (v == 0U && (rd(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, (v + 1U) & 0xFFU) != 0)) return 1;
-  if (wr(x, LIB_VINT_FLAGS, 1U, 0U) != 0 || restore_regs(x, 8U, 7U) != 0 || rd(x, scd_nc(x)->a[7], 2U, &v) != 0) return 1;
-  return (v & 0x2000U) != 0U ? rte(x) : rts(x);
+  uint32_t p[LIB_PROGRESS] = {0U};
+  if (lib_work(x, LIB_READ_JOYPAD, p) < 0 || wr(x, LIB_VINT_FLAGS, 1U, 0U) != 0 || restore_regs(x, 8U, 7U) != 0) return 1;
+  return rte(x);
+}
+
+/* PROCESS_ENTITIES ($2F4): A0 -> the entities, A1 -> the sprite list, D0.w = entities - 1, D1.w = bytes from one to the next. For each whose state word is not 0: JSR of its routine (the state's low 15
+ * bits are a byte offset into the table of longs at $FFFE34) with A0 = the entity and A1 = the routine, its speed added to its position, then - if the state still is not 0 - its sprites. The
+ * last sprite's link is cleared; without any, the list's first long. Frame on the stack: state.w of the loop, {D0.w, D1.w, A0.l}. */
+static int scd_native_entities(ScdNativeCtx *x, int after_routine) {
+  ScdCpu *c = scd_nc(x);
+  uint32_t v = 0U, list = 0U, link = 0U, i;
+  if (after_routine == 0) {
+    c->d[0] &= 0xFFFFU;
+    if (wr(x, LIB_ENTITY_LIST, 4U, c->a[1]) != 0 || wr(x, LIB_ENTITY_LINK, 1U, 1U) != 0) return 1;
+  } else {
+    if (rd(x, c->a[7], 2U, &c->d[0]) != 0 || rd(x, c->a[7] + 2U, 2U, &v) != 0 || rd(x, c->a[7] + 4U, 4U, &c->a[0]) != 0) return 1;
+    c->d[1] = (c->d[1] & UINT32_C(0xFFFF0000)) | v;
+    c->a[7] += 8U;
+    for (i = 0; i < 2U; ++i) {
+      uint32_t position = 0U, speed = 0U;
+      if (rd(x, c->a[0] + 8U + 4U * i, 4U, &position) != 0 || rd(x, c->a[0] + 16U + 4U * i, 4U, &speed) != 0 || wr(x, c->a[0] + 8U + 4U * i, 4U, position + speed) != 0) return 1;
+    }
+    if (rd(x, c->a[0], 2U, &v) != 0 || rd(x, LIB_ENTITY_LIST, 4U, &list) != 0 || rd(x, LIB_ENTITY_LINK, 1U, &link) != 0) return 1;
+    if (v != 0U && (lib_sprites(x, c->a[0], &list, &link) != 0 || wr(x, LIB_ENTITY_LIST, 4U, list) != 0 || wr(x, LIB_ENTITY_LINK, 1U, link & 0xFFU) != 0)) return 1;
+    c->a[0] += lib_sign16(c->d[1]);
+    c->d[0] = (c->d[0] - 1U) & 0xFFFFU;
+  }
+  for (i = 0; i < 64U && c->d[0] != 0xFFFFU; ++i) {
+    if (rd(x, c->a[0], 2U, &v) != 0) return 1;
+    if (v != 0U) {
+      uint32_t table = 0U, routine = 0U;
+      if (rd(x, LIB_ENTITY_ROUTINES, 4U, &table) != 0 || rd(x, table + (v & 0x7FFFU), 4U, &routine) != 0) return 1;
+      c->a[7] -= 8U;
+      if (wr(x, c->a[7], 2U, c->d[0]) != 0 || wr(x, c->a[7] + 2U, 2U, c->d[1] & 0xFFFFU) != 0 || wr(x, c->a[7] + 4U, 4U, c->a[0]) != 0) return 1;
+      c->a[1] = routine;
+      return call(x, routine, SCD_NSVC_M_ENTITY_RET);
+    }
+    c->a[0] += lib_sign16(c->d[1]);
+    c->d[0] = (c->d[0] - 1U) & 0xFFFFU;
+  }
+  if (c->d[0] != 0xFFFFU) { /* a long run of empty entities goes on in the next step */
+    c->pc = scd_native_entry_of(SCD_NSVC_M_ENTITY_MORE);
+    return done(x);
+  }
+  if (rd(x, LIB_ENTITY_LIST, 4U, &list) != 0 || rd(x, LIB_ENTITY_LINK, 1U, &link) != 0) return 1;
+  if ((link == 1U ? wr(x, list, 4U, 0U) : wr(x, list - 5U, 1U, 0U)) != 0) return 1;
+  c->a[2] = list;
+  return rts(x);
 }
 
 static uint32_t lib_frame_bytes(uint32_t entry) {
@@ -1167,6 +1290,7 @@ static int scd_native_library(ScdNativeCtx *x) {
   if (x->pc == SCD_NATIVE_MAIN_SEGA_LOGO) return rts(x);
   if (x->pc == LIB_ENTRY || x->pc == LIB_RESET) return scd_native_main_restart(x);
   if (x->pc == LIB_VBLANK_HANDLER) return scd_native_vblank(x);
+  if (x->pc == LIB_PROCESS_ENTITIES) return scd_native_entities(x, 0);
   r = lib_work(x, x->pc, p);
   if (r == LIB_FINISHED) return rts(x);
   if (r < 0) return 1;
@@ -1190,7 +1314,7 @@ static int scd_native_library_step(ScdNativeCtx *x) {
   if (r < 0) return 1;
   if (r == LIB_FINISHED) {
     if (entry == LIB_CLEAR_RAM) { /* the part of this frame that lies inside the region is cleared memory, too */
-      const uint32_t first = c->a[0] & UINT32_C(0x00FFFFFF), bytes = 4U * (c->d[7] + 1U);
+      const uint32_t first = c->a[0] & UINT32_C(0x00FFFFFF), bytes = 4U * ((c->d[7] & 0xFFFFU) + 1U);
       for (i = 0; i < frame; i += 2U)
         if ((((c->a[7] + i) & UINT32_C(0x00FFFFFF)) - first) < bytes && wr(x, c->a[7] + i, 2U, 0U) != 0) return 1;
     }
@@ -1206,15 +1330,8 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
   uint32_t v = 0U;
   switch (service) {
   case SCD_NSVC_M_RESET: return scd_native_main_reset(x);
-  case SCD_NSVC_M_VINT: /* IFL2 to the sub, count the frame, JSR _vint_ex (D0-D1/A0-A1 preserved around it) */
-    if (save_regs(x, 2U, 2U) != 0) return 1;
+  case SCD_NSVC_M_VINT: /* until a program installs its own: IFL2 to the sub, nothing else */
     if (rd(x, 0xA12000U, 1U, &v) != 0 || wr(x, 0xA12000U, 1U, v | 0x01U) != 0) return 1;
-    if (rd(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, &v) != 0 || wr(x, SCD_NATIVE_MAIN_VINT_COUNT, 1U, (v + 1U) & 0xFFU) != 0) return 1;
-    if (lib_frame_begin(x) != 0) return 1;
-    return call(x, SCD_NATIVE_MAIN_VINT_EX_SLOT, SCD_NSVC_M_VINT_RET);
-  case SCD_NSVC_M_VINT_RET:
-    if (lib_frame_end(x) != 0) return 1;
-    if (restore_regs(x, 2U, 2U) != 0) return 1;
     return rte(x);
   case SCD_NSVC_M_RTS: return rts(x);
   case SCD_NSVC_M_RTE: return rte(x);
@@ -1223,6 +1340,8 @@ static int scd_native_main_step(ScdNativeCtx *x, uint32_t service) {
   case SCD_NSVC_M_VBLANK_COMM: return scd_native_vblank_comm(x);
   case SCD_NSVC_M_VBLANK_WORK: return scd_native_vblank_work(x);
   case SCD_NSVC_M_VBLANK_RET: return scd_native_vblank_ret(x);
+  case SCD_NSVC_M_ENTITY_RET: return scd_native_entities(x, 1);
+  case SCD_NSVC_M_ENTITY_MORE: return scd_native_entities(x, 2);
   default: break;
   }
   if (service >= SCD_NSVC_M_SLOT_FAULT0 && service < SCD_NSVC_M_SLOT_FAULT0 + SCD_NATIVE_MAIN_SLOT_COUNT)
@@ -1388,11 +1507,9 @@ static int scd_native_setjmptbl(ScdNativeCtx *x) {
                                             * sample keeps the returned A0 as the next load pointer, so a file loads contiguously. */
 #define SCD_NATIVE_CD_HOLD_AT 3U           /* blocks held before the drive pauses: with the 2-block pre-seek and the block in flight at most six
                                               blocks reach the CDC's 16 KiB buffer between two drains, so no undelivered block is overwritten */
-#define SCD_NATIVE_CD_DRVINIT_SETTLE 150U  /* drive ticks (2 s) DRVINIT stays busy after its TOC read */
 #define SCD_NATIVE_CD_INTERNAL_TOC 0xFFFFU /* the kernel's own TOC read at start-up */
 #define SCD_NATIVE_CD_OPEN_END 0xFFFFFFFFU
 #define SCD_NATIVE_CD_MSF_SECTORS 449850U /* sectors an MSF address can name: 99:59:74 is LBA 449849 (LBA + 150 never wraps below this) */
-#define SCD_NATIVE_CD_LED_MODES 8U        /* LEDSET modes 0-7 (ready, disc in, access, standby, error, modes 5-7) */
 #define SCD_NATIVE_CDCTRN_FRAME 10U       /* CDCTRN's guest-stack progress frame: {words left.w, ring generation.l, A0 at the call.l} */
 #define SCD_NATIVE_CD_STATUS 0xFF8038U     /* CDD RS0..RS9 */
 #define SCD_NATIVE_GA_FADER 0xFF8034U      /* CD fader: volume in bits 14-4 */
@@ -1405,6 +1522,10 @@ enum { /* LC8951 register numbers (reads / writes share some) */
   SCD_NCDC_IFSTAT = 1, SCD_NCDC_IFCTRL = 1, SCD_NCDC_DBCL = 2, SCD_NCDC_DBCH = 3, SCD_NCDC_DACL = 4, SCD_NCDC_DACH = 5, SCD_NCDC_DTRG = 6,
   SCD_NCDC_DTACK = 7, SCD_NCDC_HEAD0 = 4, SCD_NCDC_PTL = 8, SCD_NCDC_PTH = 9, SCD_NCDC_CTRL0 = 10, SCD_NCDC_CTRL1 = 11, SCD_NCDC_STAT3 = 15
 };
+
+/* Where the last request must lead before _CDSTAT shows a settled state again. */
+enum { SCD_NCE_NOTHING = 0, SCD_NCE_PLAY, SCD_NCE_SEEK, SCD_NCE_PAUSE, SCD_NCE_STOP, SCD_NCE_RESUME, SCD_NCE_SCAN, SCD_NCE_OPEN };
+#define SCD_NATIVE_CD_EXPECT_TICKS 12U     /* ... and how long it may take: a drive that does not move (a pause with nothing playing) is settled, too */
 
 static uint32_t scd_from_bcd(uint32_t v) { return ((v >> 4) & 0x0FU) * 10U + (v & 0x0FU); }
 
@@ -1432,7 +1553,7 @@ static int cd_send(ScdNativeCtx *x, uint32_t command, uint32_t tx3, const uint8_
   if (tx3 != 0U) tx[3] = (uint8_t)tx3;
   x->m->native.cd.sent = command;
   x->m->native.cd.sent_code = tx3;
-  if (command != 0U) x->m->native.cd.hold_paused = 0U; /* any drive command but a status request replaces the kernel's hold pause */
+  if (command != 0U && command != 2U) x->m->native.cd.hold_paused = 0U; /* any drive command but a status request replaces the kernel's hold pause */
   return cdd_tx(x, tx);
 }
 
@@ -1463,20 +1584,16 @@ static void cd_ring_clear(ScdNativeCd *cd) {
   cd->ring_gen += 1U; /* an interrupted CDCTRN of a discarded block must not complete */
 }
 
-/* The sector limit (exclusive) a read or seek may reach: the TOC's lead-out once the TOC is read, else the MSF range. */
-static uint32_t cd_sector_limit(const ScdNativeCd *cd) {
-  return cd->toc_valid != 0U && cd->leadout < SCD_NATIVE_CD_MSF_SECTORS ? cd->leadout : SCD_NATIVE_CD_MSF_SECTORS;
-}
-
-/* A CD-ROM request's sector range: ROMREAD / ROMSEEK {sector}, ROMREADN {sector, count >= 1}, ROMREADE {first, last >= first}, all inside the
- * disc (or the MSF range before the TOC is known). 0 when out of range; *detail names the offending value. */
-static int cd_range_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, uint32_t b, uint32_t *detail) {
-  const uint32_t limit = cd_sector_limit(cd);
-  *detail = fn == 0x0020U ? b : a;
-  if (a >= limit) return 0;
-  if (fn == 0x0020U) return b != 0U && b <= limit - a;
-  if (fn == 0x0021U) return b >= a && b < limit;
-  return 1;
+/* A CD-ROM request's sectors - ROMREAD / ROMSEEK {sector}, ROMREADN {sector, count}, ROMREADE {first, last} - must be ones an MSF time can name. A range past the lead-out is a request like any
+ * other: it ends at the disc's end. 0 when out of range; *detail names the offending value. */
+static int cd_range_ok(uint32_t fn, uint32_t a, uint32_t b, uint32_t *detail) {
+  const uint32_t limit = SCD_NATIVE_CD_MSF_SECTORS;
+  *detail = fn == 0x0020U || fn == 0x0021U ? b : a;
+  if (a >= limit) {
+    *detail = a;
+    return 0;
+  }
+  return fn == 0x0020U ? b <= limit - a : fn != 0x0021U || b < limit + 150U;
 }
 
 static uint32_t cd_preseek(uint32_t lba) { return lba >= 2U ? lba - 2U : 0U; }
@@ -1492,6 +1609,8 @@ static int cd_rom_start(ScdNativeCtx *x, uint32_t lba, uint32_t end) {
   cd->rom_held = 0U;
   cd->rom_next = lba;
   cd->rom_end = end;
+  cd->resume_lba = lba;
+  cd->resume_rest = 0U;
   if (cdc_decode(x, 1) != 0) return 1;
   return cd_play_at(x, 3U, cd_preseek(lba));
 }
@@ -1503,15 +1622,20 @@ static int cd_rom_stop(ScdNativeCtx *x) {
   return cdc_decode(x, 0);
 }
 
-static int cd_queue_push(ScdNativeCd *cd, uint32_t fn, uint32_t a, uint32_t b) {
-  ScdNativeCdRequest *r;
-  if (cd->queue_count >= SCD_NATIVE_CD_QUEUE) return 0;
-  r = &cd->queue[(cd->queue_head + cd->queue_count) % SCD_NATIVE_CD_QUEUE];
+/* A request waits in one slot until the next drive tick; a newer one takes its place, as with the original (ADR 0370). Only the kernel's own TOC read at the start is never replaced. */
+static void cd_queue_push(ScdNativeCd *cd, uint32_t fn, uint32_t a, uint32_t b) {
+  const uint32_t keep = cd->queue_count != 0U && cd->queue[cd->queue_head].fn == SCD_NATIVE_CD_INTERNAL_TOC ? 1U : 0U;
+  ScdNativeCdRequest *r = &cd->queue[(cd->queue_head + keep) % SCD_NATIVE_CD_QUEUE];
   r->fn = fn;
   r->a = a;
   r->b = b;
-  cd->queue_count += 1U;
-  return 1;
+  cd->queue_count = keep + 1U;
+}
+
+static void cd_music_clear(ScdNativeCd *cd) {
+  cd->msc_active = 0U;
+  cd->msc_mode = SCD_NATIVE_MSC_CONTINUOUS;
+  cd->msc_armed = 0U;
 }
 
 /* TOC acquisition: request 4 (first/last track), 3 (lead-out), then 5 for every track; one request per drive tick, its answer read on the next
@@ -1561,15 +1685,23 @@ static int cd_toc_step(ScdNativeCtx *x) {
       cd->track_data[cd->toc_track] = (uint8_t)((rx[6] & 0x08U) != 0U);
       if (cd->toc_track >= cd->last_track || (cd->toc_end != 0xFFU && cd->toc_track >= cd->toc_end)) {
         cd->toc_valid = 1U;
-        cd->toc_read_last = cd->toc_track; /* tracks beyond (DRVINIT's endTNO) were not read: CDBTOCREAD refuses them */
+        if (cd->toc_read_last < cd->toc_track) cd->toc_read_last = cd->toc_track; /* what an earlier read of this disc found beyond DRVINIT's endTNO stays known */
+        if (cd->toc_read_last == cd->toc_track) cd->toc_written = 0U; /* every entry is the disc's own again; after a shorter read the written ones beyond it stay */
         cd->toc_phase = 0U;
-        if (cd->last_fn == 0x0010U) {
-          if (cd->autoplay != 0U && (cd->autoplay_track < cd->first_track || cd->autoplay_track > cd->toc_track)) cd->autoplay = 0U;
-          cd->settle = SCD_NATIVE_CD_DRVINIT_SETTLE; /* busy until the pause ends */
-        } else {
-          cd->busy = 0U;
+        cd->busy = 0U;
+        if (cd->last_fn != 0x0010U) return 0; /* the kernel's own read at the start leaves the drive alone */
+        cd_music_clear(cd);
+        cd->expect_since = cd->ticks;
+        if (cd->autoplay != 0U) { /* DRVINIT with auto-play: the drive goes on from where it stands, whatever startTNO names (observed) */
+          cd->autoplay = 0U;
+          cd->msc_active = 1U;
+          cd->expect = SCD_NCE_PLAY;
+          return cd_send(x, 7U, 0U, NULL);
         }
-        return 0;
+        cd->resume_lba = 0U; /* without it: whatever played ends, the drive rests at the start of the disc (observed; the original rests 5 sectors before it) */
+        cd->resume_rest = 0U;
+        cd->expect = SCD_NCE_SEEK;
+        return cd_play_at(x, 4U, 0U);
       }
       cd->toc_track += 1U;
       cd->toc_phase = 4U;
@@ -1580,12 +1712,6 @@ static int cd_toc_step(ScdNativeCtx *x) {
 }
 
 /* ---- CD-DA (music) and the fader ---- */
-
-static void cd_music_clear(ScdNativeCd *cd) {
-  cd->msc_active = 0U;
-  cd->msc_mode = SCD_NATIVE_MSC_CONTINUOUS;
-  cd->msc_armed = 0U;
-}
 
 static int cd_music_track_fn(uint32_t fn) { return fn == 0x0011U || fn == 0x0012U || fn == 0x0013U || fn == 0x0015U || fn == 0x0019U; }
 static int cd_music_time_fn(uint32_t fn) { return fn == 0x0014U || fn == 0x0016U; }
@@ -1603,42 +1729,96 @@ static int cd_time_lba(uint32_t t, uint32_t *lba) {
   return 1;
 }
 
-/* A music request's target: a TNO must be an audio track of the last completed TOC read (a data track is not a song), a time must lie inside
- * the disc. MSCPAUSEON / MSCPAUSEOFF are the drive's pause / resume commands whatever the drive is doing: games issue both with nothing playing
- * (locally held titles do), so they carry no precondition. `final` = the drive process is starting the
- * request (the TOC is required); otherwise the call-time check, which accepts any TNO 1-99 while no TOC is known. 0 when invalid. */
-static int cd_music_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, int final, uint32_t *lba) {
+/* A music request's target, as the original finds it (ADR 0370): a track the TOC does not have, and track 0, is the disc's start; a data track is played like any other, without sound; a time may lie
+ * anywhere. 0 only for a track number above 99 or a time that is not one. */
+static int cd_music_ok(const ScdNativeCd *cd, uint32_t fn, uint32_t a, uint32_t *lba) {
   *lba = 0U;
   if (cd_music_track_fn(fn)) {
-    if (a == 0U || a > SCD_NATIVE_CD_MAX_TRACKS) return 0;
-    if (cd->toc_valid == 0U) return !final;
-    if (a < cd->first_track || a > cd->toc_read_last || cd->track_data[a] != 0U) return 0;
-    *lba = cd->track_start[a];
+    if (a > SCD_NATIVE_CD_MAX_TRACKS) return 0;
+    if (cd->toc_valid != 0U && a >= cd->first_track && a <= cd->toc_read_last) *lba = cd->track_start[a];
     return 1;
   }
-  if (cd_music_time_fn(fn)) {
-    uint32_t t, in = 0U;
-    if (!cd_time_lba(a, lba) || *lba >= cd_sector_limit(cd)) return 0;
-    if (cd->toc_valid == 0U) return !final;
-    for (t = cd->first_track; t <= cd->toc_read_last && t <= SCD_NATIVE_CD_MAX_TRACKS; ++t) /* the track holding the time */
-      if (cd->track_start[t] <= *lba) in = t;
-    return in != 0U && cd->track_data[in] == 0U; /* a time inside a data track is not music (as a data track's TNO is not a song) */
-  }
-  return 0;
+  return cd_music_time_fn(fn) ? cd_time_lba(a, lba) : 0;
 }
 
-/* The fader register gets the lower of volume and master volume (bits 14-4; $400 saturates to $3FF as FDRSET always wrote). */
+/* What the fader puts out: the volume scaled by the master volume ($400 = full). The register takes bits 14-4 of it; full scale is written as $3FF. */
+static uint32_t cd_fader_level(const ScdNativeCd *cd) { return (cd->volume * cd->master_volume / 0x400U) & 0x0FFFU; }
+
 static int cd_fader_write(ScdNativeCtx *x) {
-  const ScdNativeCd *cd = &x->m->native.cd;
-  const uint32_t level = cd->volume < cd->master_volume ? cd->volume : cd->master_volume;
+  const uint32_t level = cd_fader_level(&x->m->native.cd);
   return wr(x, SCD_NATIVE_GA_FADER, 2U, ((level > 0x3FFU ? 0x3FFU : level) << 4) & 0xFFFFU);
 }
 
-/* FDRCHG's ramp: one step of `rate` volume units toward the target per drive tick (13.3 ms), the register written at each step. */
+/* ---- the LEDs and the state _CDSTAT shows (ADR 0370) ---- */
+
+
+/* bit 1 = the green LED, bit 0 = the red one: steady, or the first for 20 and the second for 10 level-2 ticks. */
+static const uint8_t cd_led_pattern[8][2] = {{3, 2}, {2, 2}, {3, 3}, {2, 0}, {3, 0}, {3, 1}, {1, 0}, {1, 1}};
+
+static int cd_led_show(ScdNativeCtx *x) {
+  ScdNativeCd *cd = &x->m->native.cd;
+  cd->led_lit = cd_led_pattern[cd->led_mode & 7U][cd->led_ticks % 30U < 20U ? 0U : 1U];
+  return wr(x, 0xFF8000U, 1U, cd->led_lit);
+}
+
+static int cd_led_set(ScdNativeCtx *x, uint32_t mode) {
+  ScdNativeCd *cd = &x->m->native.cd;
+  cd->led_mode = mode;
+  cd->led_ticks = 0U;
+  return cd_led_show(x);
+}
+
+static int cd_led_tick(ScdNativeCtx *x) { /* level 2 */
+  ScdNativeCd *cd = &x->m->native.cd;
+  const uint32_t lit = cd->led_lit;
+  cd->led_ticks = (cd->led_ticks + 1U) % 30U;
+  return cd_led_pattern[cd->led_mode & 7U][cd->led_ticks < 20U ? 0U : 1U] != lit ? cd_led_show(x) : 0;
+}
+
+static uint32_t cd_state_of(uint32_t rs0) {
+  switch (rs0) {
+  case 0x01U: return 0x01U;                                      /* playing */
+  case 0x02U: return 0x08U;                                      /* seeking */
+  case 0x03U: return 0x03U;                                      /* scanning */
+  case 0x04U: case SCD_NATIVE_CDD_END: return 0x05U;             /* paused, or at the end of the disc */
+  case 0x05U: return 0x40U;                                      /* tray open */
+  case 0x0BU: return 0x10U;                                      /* no disc */
+  default: return 0x00U;                                         /* stopped (and the drive's TOC / standby states) */
+  }
+}
+
+/* Once per drive tick: the request in effect settles when the drive reports where it leads; the LEDs follow the drive until a program sets them. */
+static int cd_state_step(ScdNativeCtx *x) {
+  ScdNativeCd *cd = &x->m->native.cd;
+  const uint32_t now = cd->toc_phase != 0U ? 0x20U : cd->rom_held == 2U ? 0x01U : cd_state_of(cd->rs0); /* the kernel's own hold of a read is not a pause to the program */
+  uint32_t mode;
+  int settled;
+  switch (cd->expect) {
+  case SCD_NCE_PLAY: settled = cd->rs0 == 1U || cd->rs0 == 2U; break;
+  case SCD_NCE_SEEK: settled = cd->rs0 == 2U || cd->rs0 == 4U; break;
+  case SCD_NCE_PAUSE: settled = cd->rs0 == 4U; break;
+  case SCD_NCE_STOP: settled = cd->rs0 == 0U || cd->rs0 == 9U; break;
+  case SCD_NCE_RESUME: settled = cd->rs0 == 1U; break;
+  case SCD_NCE_SCAN: settled = cd->rs0 == 3U; break;
+  case SCD_NCE_OPEN: settled = cd->rs0 == 5U; break;
+  default: settled = 1; break;
+  }
+  if (settled || cd->ticks - cd->expect_since > SCD_NATIVE_CD_EXPECT_TICKS || cd->toc_phase != 0U || cd->rs0 == SCD_NATIVE_CDD_END || cd->rs0 == 0x0BU || cd->rs0 == 0x05U) {
+    cd->expect = SCD_NCE_NOTHING;
+    cd->state = now;
+  }
+  if (cd->led_manual != 0U || cd->last_fn == 0x0015U || cd->last_fn == 0x0016U || cd->last_fn == 0x0019U) return 0; /* a music seek leaves the LEDs as they are */
+  if (cd->expect != SCD_NCE_NOTHING) mode = cd->expect == SCD_NCE_RESUME || cd->expect == SCD_NCE_SCAN ? 2U : 1U;
+  else mode = cd->state == 0x20U || cd->state == 0x10U || cd->state == 0x40U ? 0U : cd->state == 0x01U || cd->state == 0x03U ? 2U : 1U;
+  return mode != cd->led_mode ? cd_led_set(x, mode) : 0;
+}
+
+/* FDRCHG's ramp: one step per drive tick (13.3 ms) toward the target. The rate counts units of what the fader puts out, so a lower master volume makes the steps of the volume larger. */
 static int cd_fade_step(ScdNativeCtx *x) {
   ScdNativeCd *cd = &x->m->native.cd;
-  if (cd->volume < cd->fade_target) cd->volume = cd->fade_target - cd->volume > cd->fade_rate ? cd->volume + cd->fade_rate : cd->fade_target;
-  else cd->volume = cd->volume - cd->fade_target > cd->fade_rate ? cd->volume - cd->fade_rate : cd->fade_target;
+  const uint32_t step = cd->master_volume == 0U ? 0xFFFFU : (cd->fade_rate * 0x400U + cd->master_volume - 1U) / cd->master_volume;
+  if (cd->volume < cd->fade_target) cd->volume = cd->fade_target - cd->volume > step ? cd->volume + step : cd->fade_target;
+  else cd->volume = cd->volume - cd->fade_target > step ? cd->volume - step : cd->fade_target;
   if (cd->volume == cd->fade_target) cd->fade_rate = 0U;
   return cd_fader_write(x);
 }
@@ -1646,30 +1826,43 @@ static int cd_fade_step(ScdNativeCtx *x) {
 static void cd_toc_clear(ScdNativeCd *cd) {
   cd->toc_valid = 0U;
   cd->toc_read_last = 0U;
+  cd->toc_written = 0U;
+  cd->resume_lba = 0U; /* another disc may come */
+  cd->resume_rest = 0U;
   memset(cd->track_start, 0, sizeof cd->track_start);
   memset(cd->track_data, 0, sizeof cd->track_data);
 }
 
 static int cd_start_request(ScdNativeCtx *x, const ScdNativeCdRequest *r) {
   ScdNativeCd *cd = &x->m->native.cd;
-  uint32_t detail = 0U, lba = 0U;
-  if ((r->fn == 0x0017U || r->fn == 0x0018U || r->fn == 0x0020U || r->fn == 0x0021U) && !cd_range_ok(cd, r->fn, r->a, r->b, &detail))
-    return fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, SCD_NATIVE_SUB_CDBIOS, r->fn, detail); /* re-checked: the TOC may have arrived since */
-  if ((cd_music_track_fn(r->fn) || cd_music_time_fn(r->fn)) && !cd_music_ok(cd, r->fn, r->a, 1, &lba))
-    return fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, SCD_NATIVE_SUB_CDBIOS, r->fn, r->a); /* checked against the TOC / music state now */
+  uint32_t lba = 0U;
+  if (cd_music_track_fn(r->fn) || cd_music_time_fn(r->fn)) (void)cd_music_ok(cd, r->fn, r->a, &lba); /* by the TOC of now */
   cd->busy = 1U;
   cd->last_fn = r->fn;
   if (r->fn != 0x0003U && r->fn != 0x0004U) cd->standby = 0U; /* any other request gives up the position stand-by kept */
   cd->pause_ticks = 0U;
+  cd->last_header = 0U;
+  cd->expect_since = cd->ticks;
+  switch (r->fn) {
+  case 0x0002U: cd->expect = SCD_NCE_STOP; break;
+  case 0x0003U: case 0x0008U: cd->expect = cd->standby == 0U ? SCD_NCE_PAUSE : SCD_NCE_NOTHING; break;
+  case 0x0004U: cd->expect = SCD_NCE_RESUME; break;
+  case 0x0005U: case 0x0006U: cd->expect = SCD_NCE_SCAN; break;
+  case 0x0007U: cd->expect = cd->scan_paused != 0U ? SCD_NCE_PAUSE : SCD_NCE_RESUME; break;
+  case 0x000AU: cd->expect = SCD_NCE_OPEN; break;
+  case 0x0009U: cd->expect = cd->rom_active != 0U && cd->ring_count == 0U ? SCD_NCE_PLAY : SCD_NCE_NOTHING; break;
+  case 0x0015U: case 0x0016U: case 0x0018U: case 0x0019U: cd->expect = SCD_NCE_SEEK; break;
+  case 0x0010U: case SCD_NATIVE_CD_INTERNAL_TOC: cd->expect = SCD_NCE_NOTHING; break;
+  default: cd->expect = SCD_NCE_PLAY; break;
+  }
   switch (r->fn) {
   case SCD_NATIVE_CD_INTERNAL_TOC:
   case 0x0010U: /* DRVINIT {startTNO (bit 7: auto-play), endTNO ($FF: all)} */
     if (cd_rom_stop(x) != 0) return 1;
-    cd_music_clear(cd);
-    cd_toc_clear(cd); /* a re-read never mixes with the previous TOC: nothing is answered until it completes */
+    cd->msc_mode = SCD_NATIVE_MSC_CONTINUOUS; /* music goes on until the TOC is read; the previous TOC answers CDBTOCREAD until the new one replaces it */
     cd->toc_end = r->b & 0xFFU;
     cd->autoplay = r->fn == 0x0010U && (r->a & 0x80U) != 0U ? 1U : 0U;
-    cd->autoplay_track = r->a & 0x7FU;
+    if (r->fn == 0x0010U) cd->busy = 0U; /* CDBCHK says no more than that the request was taken; _CDSTAT shows the TOC being read */
     cd->toc_phase = 1U;
     return cd_toc_step(x);
   case 0x0002U: /* MSCSTOP */
@@ -1683,25 +1876,41 @@ static int cd_start_request(ScdNativeCtx *x, const ScdNativeCdRequest *r) {
     cd->msc_mode = r->fn == 0x0012U || r->fn == 0x0019U ? SCD_NATIVE_MSC_ONCE : r->fn == 0x0013U ? SCD_NATIVE_MSC_REPEAT : SCD_NATIVE_MSC_CONTINUOUS;
     cd->msc_track = cd_music_track_fn(r->fn) ? r->a : 0U;
     cd->msc_armed = 0U; /* the end of the track counts only after the drive reported the track itself */
+    cd->resume_lba = lba;
+    cd->resume_rest = cd->msc_mode == SCD_NATIVE_MSC_ONCE ? 1U : 0U;
     if (cd_play_at(x, r->fn >= 0x0015U ? 4U : 3U, lba) != 0) return 1;
     break;
   case 0x0003U: /* MSCPAUSEON */
+    cd->resume_plain = 1U;
     if (cd->standby == 0U && cd_send(x, 6U, 0U, NULL) != 0) return 1; /* in stand-by the drive already rests at its pause */
     break;
-  case 0x0004U: /* MSCPAUSEOFF: the drive resumes where it stands, music position or not (no standby is modelled, so no re-seek is needed) */
+  case 0x0004U: /* MSCPAUSEOFF: the drive resumes where it stands, music position or not */
     if (cd->standby != 0U) { /* out of stand-by: seek the pause position and play */
       cd->standby = 0U;
       if (cd_play_at(x, 3U, cd->standby_lba) != 0) return 1;
       break;
     }
+    if (cd->resume_plain == 0U) { /* the first one, and no pause before it: the last request's place again, as music; a one-track play that was stopped only rests there (observed). The original loops on a
+                                     * stopped repeat play; here it plays on */
+      const uint32_t rest = cd->resume_rest != 0U && cd->msc_active == 0U ? 1U : 0U;
+      cd->resume_plain = 1U;
+      if (cd_rom_stop(x) != 0) return 1;
+      cd->msc_active = 1U;
+      cd->msc_armed = 0U;
+      if (cd_play_at(x, rest != 0U ? 4U : 3U, cd->resume_lba) != 0) return 1;
+      if (rest != 0U) cd->expect = SCD_NCE_SEEK;
+      break;
+    }
     if (cd_send(x, 7U, 0U, NULL) != 0) return 1;
     break;
   case 0x0005U: case 0x0006U: /* MSCSCANFF, MSCSCANFR: a data read ends; a scan that started from a pause goes back to it */
+    cd->resume_plain = 1U;
     if (cd->rom_active != 0U && cd_rom_stop(x) != 0) return 1;
     if (cd->rs0 != 0x03U) cd->scan_paused = cd->rs0 == 0x04U ? 1U : 0U;
     if (cd_send(x, r->fn == 0x0005U ? 8U : 9U, 0U, NULL) != 0) return 1;
     break;
   case 0x0007U: /* MSCSCANOFF */
+    cd->resume_plain = 1U;
     if (cd_send(x, cd->scan_paused != 0U ? 6U : 7U, 0U, NULL) != 0) return 1;
     cd->scan_paused = 0U;
     break;
@@ -1727,14 +1936,16 @@ static int cd_start_request(ScdNativeCtx *x, const ScdNativeCdRequest *r) {
   case 0x0017U: /* ROMREAD */
     if (cd_rom_start(x, r->a, SCD_NATIVE_CD_OPEN_END) != 0) return 1;
     break;
-  case 0x0020U: /* ROMREADN {sector, count} */
-    if (cd_rom_start(x, r->a, r->a + r->b) != 0) return 1;
+  case 0x0020U: /* ROMREADN {sector, count}; a count of 0 is one block (observed) */
+    if (cd_rom_start(x, r->a, r->a + (r->b != 0U ? r->b : 1U)) != 0) return 1;
     break;
-  case 0x0021U: /* ROMREADE {first, last}: the second long is the last sector (manual reading; inventory: disputed) */
-    if (cd_rom_start(x, r->a, r->b + 1U) != 0) return 1;
+  case 0x0021U: /* ROMREADE {first, last}: the original compares the second long with the absolute frame number - sector + 150 - of each block it delivered, so at least one comes (observed) */
+    if (cd_rom_start(x, r->a, r->b > r->a + 150U ? r->b - 149U : r->a + 1U) != 0) return 1;
     break;
   case 0x0018U: /* ROMSEEK */
     cd_music_clear(cd);
+    cd->resume_lba = r->a;
+    cd->resume_rest = 0U;
     if (cd_rom_stop(x) != 0 || cd_play_at(x, 4U, r->a) != 0) return 1;
     break;
   default: break;
@@ -1746,18 +1957,25 @@ static int cd_start_request(ScdNativeCtx *x, const ScdNativeCdRequest *r) {
 /* Level 4 (CDD, once per drive tick): the drive process. */
 static int cd_level4(ScdNativeCtx *x) {
   ScdNativeCd *cd = &x->m->native.cd;
-  uint32_t rx[10] = {0};
+  uint32_t rx[10] = {0}, v;
   int track_report = 0;
   if (cdd_rx(x, 0U, &cd->rs0) != 0 || cdd_rx(x, 1U, &cd->rs1) != 0) return 1;
-  if (cd->rs1 == 0U && (cd->sent == 0U || (cd->sent == 2U && cd->sent_code == 0U))) { /* an answer carrying the absolute time: kept for CDBSTAT */
+  if (cd->toc_phase == 0U && cd->rs1 <= 2U) { /* the report asked for a tick ago: absolute time, time in the track, track number */
     if (cdd_rx_range(x, 2U, 8U, rx) != 0) return 1;
-    cd->abs_msf = ((rx[2] * 16U + rx[3]) << 24) | ((rx[4] * 16U + rx[5]) << 16) | ((rx[6] * 16U + rx[7]) << 8) | rx[8];
+    v = ((rx[2] * 16U + rx[3]) << 24) | ((rx[4] * 16U + rx[5]) << 16) | ((rx[6] * 16U + rx[7]) << 8) | rx[8];
+    if (cd->rs1 == 0U) cd->abs_msf = v;
+    if (cd->rs1 == 1U) cd->rel_msf = v;
+    if (cd->rs1 == 2U) {
+      cd->drive_track = rx[2] < 10U && rx[3] < 10U ? rx[2] * 10U + rx[3] : 0U; /* $A digits: past the end */
+      cd->song = cd->drive_track != 0U ? cd->drive_track : cd->last_track;
+      track_report = 1;
+    }
+  } else if (cd->rs1 == 0x0FU) { /* the drive has no position (it seeks, or stands still) */
+    cd->abs_msf = UINT32_C(0xFFFFFFFF);
+    cd->rel_msf = UINT32_C(0xFFFFFFFF);
+    cd->song = 0xFFFFU;
   }
-  if (cd->rs1 == 2U && cd->sent == 2U && cd->sent_code == 2U) { /* the drive's current track (one-track music modes); $A digits: past the end */
-    if (cdd_rx_range(x, 2U, 3U, rx) != 0) return 1;
-    cd->drive_track = rx[2] < 10U && rx[3] < 10U ? rx[2] * 10U + rx[3] : 0U;
-    track_report = 1;
-  }
+  if (cd_state_step(x) != 0) return 1;
   cd->ticks += 1U;
   if (cd->fade_rate != 0U && cd_fade_step(x) != 0) return 1; /* FDRCHG: every tick, whatever else the drive process does */
   if (cd->toc_phase != 0U) return cd_toc_step(x);
@@ -1766,27 +1984,17 @@ static int cd_level4(ScdNativeCtx *x) {
     if (cdc_write(x, SCD_NCDC_CTRL0, 0x84U) != 0) return 1;
     return cd_play_at(x, 3U, cd_preseek(cd->rom_next));
   }
-  if (cd->settle != 0U) { /* DRVINIT's documented pause after the TOC */
-    cd->settle -= 1U;
-    if (cd->settle == 0U) {
-      if (cd->autoplay != 0U) { /* a music play of startTNO, on through the later tracks */
-        cd->msc_active = 1U;
-        cd->msc_mode = SCD_NATIVE_MSC_CONTINUOUS;
-        if (cd_play_at(x, 3U, cd->track_start[cd->autoplay_track]) != 0) return 1;
-      }
-      cd->busy = 0U;
-    }
-    return 0;
-  }
+  if (cd->rom_active != 0U && cd->rs0 == SCD_NATIVE_CDD_END && cd->queue_count == 0U) /* a read past the disc's last sector: nothing more will come (the original tries a few times) */
+    return cd_rom_stop(x);
   if (track_report && cd->msc_active != 0U && cd->msc_mode != SCD_NATIVE_MSC_CONTINUOUS) { /* MSCPLAY1 / MSCSEEK1 / MSCPLAYR: the end of the track */
     if (cd->msc_armed == 0U) {
       if (cd->drive_track == cd->msc_track) cd->msc_armed = 1U;
-    } else if (cd->rs0 == SCD_NATIVE_CDD_END || cd->drive_track != cd->msc_track) { /* the drive left the track (next track's pregap, or the end) */
+    } else if (cd->rs0 == SCD_NATIVE_CDD_END || (cd->rs0 == 0x01U && cd->drive_track != cd->msc_track)) { /* playing, the drive left the track (next track's pregap), or the end */
       if (cd->msc_mode == SCD_NATIVE_MSC_REPEAT) {
         cd->msc_armed = 0U;
         return cd_play_at(x, 3U, cd->track_start[cd->msc_track]);
       }
-      cd->msc_mode = SCD_NATIVE_MSC_CONTINUOUS; /* once: pause there; MSCPAUSEOFF continues from the pause point */
+      cd->resume_plain = 1U; /* once: pause there. The mode stays, so MSCPAUSEOFF resumes and pauses again at once (observed, ADR 0370) */
       return cd_send(x, 6U, 0U, NULL);
     }
   }
@@ -1810,12 +2018,9 @@ static int cd_level4(ScdNativeCtx *x) {
     cd->queue_count -= 1U;
     return cd_start_request(x, &r);
   }
-  if (cd->msc_active != 0U && cd->msc_mode != SCD_NATIVE_MSC_CONTINUOUS) { /* one-track modes: alternate track and absolute-time reports */
-    cd->msc_poll ^= 1U;
-    return cd_send(x, 2U, cd->msc_poll != 0U ? 2U : 0U, NULL);
-  }
-  if (cd->rs1 == 2U) return cd_send(x, 2U, 0U, NULL); /* after a one-track mode: back to absolute-time reports */
-  return cd_send(x, 0U, 0U, NULL); /* nothing to do: ask for the status (keeps RS0-RS9 current) */
+  if (cd->rs1 == 0x0FU || cd->rs0 == 0U || cd->rs0 == 9U) return cd_send(x, 0U, 0U, NULL); /* it seeks or stands still: the status alone, until the drive has a position to report */
+  cd->report = (cd->report + 1U) % 3U; /* nothing else to do: the next of the three reports */
+  return cd_send(x, 2U, cd->report, NULL);
 }
 
 /* Level 5 (CDC): a transfer ended (release it) and/or a block was decoded (keep it in the ring when it is the one the read wants). */
@@ -1846,6 +2051,9 @@ static int cd_level5(ScdNativeCtx *x) {
   cd->rom_next += 1U;
   if (cd->rom_end != SCD_NATIVE_CD_OPEN_END && cd->rom_next >= cd->rom_end) { /* ROMREADN / ROMREADE end by themselves: pause, stop the CDC */
     cd->rom_active = 0U;
+    cd->last_header = 0U;
+    cd->expect = SCD_NCE_PAUSE;
+    cd->expect_since = cd->ticks;
     if (cd_send(x, 6U, 0U, NULL) != 0) return 1;
     return cdc_write(x, SCD_NCDC_CTRL0, 0x00U);
   }
@@ -1864,8 +2072,11 @@ static int cd_init(ScdNativeCtx *x) {
   memset(cd, 0, sizeof *cd);
   cd->volume = 0x400U;
   cd->master_volume = 0x400U;
-  (void)cd_queue_push(cd, SCD_NATIVE_CD_INTERNAL_TOC, 1U, 0xFFU);
-  if (wr(x, 0xFF8037U, 1U, 0x04U) != 0) return 1;
+  cd->abs_msf = UINT32_C(0xFFFFFFFF);
+  cd->rel_msf = UINT32_C(0xFFFFFFFF);
+  cd->song = 0xFFFFU;
+  cd_queue_push(cd, SCD_NATIVE_CD_INTERNAL_TOC, 1U, 0xFFU);
+  if (wr(x, 0xFF8037U, 1U, 0x04U) != 0 || cd_led_set(x, 0U) != 0) return 1;
   return cd_imask(x, 0x10U, 0U);
 }
 
@@ -1881,7 +2092,7 @@ static int cdbios_invalid(ScdNativeCtx *x, uint32_t selector, uint32_t detail) {
 }
 
 static int cdbios_queued(ScdNativeCtx *x, uint32_t selector, uint32_t a, uint32_t b) {
-  if (!cd_queue_push(&x->m->native.cd, selector, a, b)) return cdbios_invalid(x, selector, SCD_NATIVE_CD_QUEUE); /* never a silent drop */
+  cd_queue_push(&x->m->native.cd, selector, a, b);
   return cdbios_return(x, 0U);
 }
 
@@ -1903,7 +2114,7 @@ static int cdbios_toc_write(ScdNativeCtx *x) {
   ScdNativeCd *cd = &x->m->native.cd;
   uint32_t start[SCD_NATIVE_CD_MAX_TRACKS + 1U], i, t, last;
   uint8_t data[SCD_NATIVE_CD_MAX_TRACKS + 1U];
-  if (cd->toc_valid == 0U) return cdbios_invalid(x, 0x0082U, 0U); /* not while a TOC is being read, and not without one */
+  if (cd->toc_valid == 0U) return cdbios_invalid(x, 0x0082U, 0U); /* not without a TOC */
   memcpy(start, cd->track_start, sizeof start);
   memcpy(data, cd->track_data, sizeof data);
   last = cd->toc_read_last;
@@ -1922,7 +2133,8 @@ static int cdbios_toc_write(ScdNativeCtx *x) {
   memcpy(cd->track_start, start, sizeof start);
   memcpy(cd->track_data, data, sizeof data);
   cd->toc_read_last = last;
-  cd->toc_track = last;
+  if (cd->toc_phase == 0U) cd->toc_track = last; /* a read that is still running keeps its cursor: its replies belong to the track it asked for */
+  cd->toc_written = 1U;
   return cdbios_return(x, 0U);
 }
 
@@ -2011,12 +2223,12 @@ static int cbt_int(ScdNativeCtx *x) {
   }
   switch (cd->cbt_phase) {
   case SCD_NBT_CHECK:
-    if (cd->queue_count != 0U || cd->busy != 0U) return 0; /* requests made before come first */
-    if (cd->toc_valid == 0U) (void)cd_queue_push(cd, SCD_NATIVE_CD_INTERNAL_TOC, 1U, 0xFFU);
+    if (cd->queue_count != 0U || cd->toc_phase != 0U) return 0; /* requests made before come first */
+    if (cd->toc_valid == 0U) cd_queue_push(cd, SCD_NATIVE_CD_INTERNAL_TOC, 1U, 0xFFU);
     cd->cbt_phase = SCD_NBT_TOC;
     return 0;
   case SCD_NBT_TOC:
-    if (cd->queue_count != 0U || cd->busy != 0U) return 0;
+    if (cd->queue_count != 0U || cd->toc_phase != 0U) return 0;
     if (cd->toc_valid == 0U) { /* the drive has no TOC to give */
       cbt_finish(cd, SCD_NBT_TYPE_NONE);
       return 0;
@@ -2025,11 +2237,11 @@ static int cbt_int(ScdNativeCtx *x) {
       cbt_finish(cd, SCD_NBT_TYPE_MUSIC);
       return 0;
     }
-    (void)cd_queue_push(cd, 0x0020U, cd->track_start[cd->first_track], 1U);
+    cd_queue_push(cd, 0x0020U, cd->track_start[cd->first_track], 1U);
     cd->cbt_phase = SCD_NBT_READ;
     return 0;
   case SCD_NBT_READ:
-    if (cd->queue_count == 0U && cd->busy == 0U) cd->cbt_phase = SCD_NBT_BLOCK;
+    if (cd->queue_count == 0U && cd->toc_phase == 0U) cd->cbt_phase = SCD_NBT_BLOCK;
     return 0;
   case SCD_NBT_BLOCK:
     if (cd->ring_count == 0U) {
@@ -2098,13 +2310,17 @@ static int scd_native_cdboot(ScdNativeCtx *x) {
     return cdbios_return(x, 0U);
   case 0x0002U: /* CBTOPENDISC: busy while CBTINT still works on a request */
     if (cd->cbt_phase != SCD_NBT_IDLE) return cdbios_return(x, 1U);
-    if (!cd_queue_push(cd, 0x000AU, 0U, 0U)) return cdbios_return(x, 1U);
+    cd_queue_push(cd, 0x000AU, 0U, 0U);
     cd->cbt_phase = SCD_NBT_OPEN;
     return cdbios_return(x, 0U);
   case 0x0003U: /* CBTOPENSTAT */
     return cdbios_return(x, cd->cbt_phase == SCD_NBT_OPEN ? 1U : 0U);
-  case 0x0004U: /* CBTCHKDISC: A0 -> $800 bytes */
-    if (cd->cbt_phase != SCD_NBT_IDLE) return cdbios_return(x, 1U);
+  case 0x0004U: /* CBTCHKDISC: A0 -> $800 bytes; a check already running starts again (observed, ADR 0370) */
+    if (cd->cbt_phase == SCD_NBT_OPEN) return cdbios_return(x, 1U);
+    if (cd->cbt_phase >= SCD_NBT_READ) {
+      if (cd_rom_stop(x) != 0) return 1;
+      cd_ring_clear(cd);
+    }
     if ((c->a[0] & 1U) != 0U) return fault(x, SCD_NATIVE_FAULT_INVALID_REQUEST, SCD_NATIVE_SUB_CDBOOT, fn, c->a[0]);
     cd->cbt_buffer = c->a[0] & UINT32_C(0x00FFFFFF);
     cd->cbt_type = SCD_NBT_TYPE_NOT_READY;
@@ -2133,7 +2349,7 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
   case 0x0011U: case 0x0012U: case 0x0013U: case 0x0015U: case 0x0019U: /* MSCPLAY, MSCPLAY1, MSCPLAYR, MSCSEEK, MSCSEEK1: A0 -> TNO.w */
   case 0x0014U: case 0x0016U:                                         /* MSCPLAYT, MSCSEEKT: A0 -> time.l BCD mm:ss:ff:00 */
     if (rd(x, c->a[0], cd_music_time_fn(fn) ? 4U : 2U, &a) != 0) return 1;
-    if (!cd_music_ok(cd, fn, a, 0, &v)) return cdbios_invalid(x, fn, a); /* not a song of the disc / not a time inside it */
+    if (!cd_music_ok(cd, fn, a, &v)) return cdbios_invalid(x, fn, a); /* no track number / no time */
     return cdbios_queued(x, fn, a, 0U);
   case 0x0010U: /* DRVINIT: A0 -> {startTNO.b, endTNO.b} */
     if (rd(x, c->a[0], 1U, &a) != 0 || rd(x, c->a[0] + 1U, 1U, &b) != 0) return 1;
@@ -2143,39 +2359,27 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
   case 0x0017U: case 0x0018U: /* ROMREAD, ROMSEEK: A0 -> sector.l */
   case 0x0020U: case 0x0021U: /* ROMREADN {sector, count}, ROMREADE {first, last} */
     if (rd(x, c->a[0], 4U, &a) != 0 || ((fn == 0x0020U || fn == 0x0021U) && rd(x, c->a[0] + 4U, 4U, &b) != 0)) return 1;
-    if (!cd_range_ok(cd, fn, a, b, &v)) return cdbios_invalid(x, fn, v); /* outside the disc / the MSF range: never an open-ended read */
+    if (!cd_range_ok(fn, a, b, &v)) return cdbios_invalid(x, fn, v); /* outside what a time can name */
     return cdbios_queued(x, fn, a, b);
   case 0x0080U: /* CDBCHK: carry set while a request is queued or running */
     return cdbios_return(x, cd->queue_count != 0U || cd->busy != 0U);
-  case 0x0081U: { /* CDBSTAT: rebuild the 32-byte _CDSTAT table (inventory sub.cdstat) and return its address in A0 */
-    uint8_t s[32];
+  case 0x0081U: { /* CDBSTAT: rebuild _CDSTAT (inventory sub.cdstat) and _BOOTSTAT behind it, and return the address in A0 */
+    uint8_t s[40];
     uint32_t hi, lo, i;
-    if (cdd_rx(x, 0U, &cd->rs0) != 0) return 1; /* the drive's status now, not as of the last drive tick */
-    switch (cd->rs0) {
-    case 0x01U: hi = 0x01U; break; /* playing */
-    case 0x02U: hi = 0x08U; break; /* seeking */
-    case 0x03U: hi = 0x03U; break; /* scanning */
-    case 0x04U: hi = 0x05U; break; /* paused */
-    case 0x05U: hi = 0x40U; break; /* tray open */
-    case 0x0BU: hi = 0x10U; break; /* no disc */
-    default: hi = 0x00U; break;    /* stopped (and the drive's TOC / standby states) */
-    }
-    if (cd->toc_phase != 0U) hi = 0x20U; /* reading the TOC */
-    if (cd->rom_active == 0U) lo = 0x00U;                /* read complete */
-    else if (cd->rom_held != 0U) lo = 0x05U;             /* read paused */
-    else lo = cd->rs0 == 0x02U ? 0x08U : 0x01U;          /* seek for read / reading */
-    memset(s, 0, sizeof s);                              /* cdd_status fields this kernel does not track stay 0; bytes 2-3 (LED mode) are LEDSET's */
+    hi = cd->expect != SCD_NCE_NOTHING ? cd->state | 0x80U : cd->state; /* bit 7: the last request has not taken effect yet */
+    if (cd->last_fn == 0x0018U) lo = cd->state == 0x05U && cd->expect == SCD_NCE_NOTHING ? 0x05U : 0x08U; /* ROMSEEK: on the way, there */
+    else if (cd->rom_active == 0U || cd->expect != SCD_NCE_NOTHING) lo = 0x00U; /* read complete (or not begun) */
+    else if (cd->rom_held == 1U) lo = 0x05U;                             /* read paused */
+    else lo = cd->state == 0x08U ? 0x08U : 0x01U;                        /* seek for read / reading */
+    memset(s, 0, sizeof s);
+    s[2] = (uint8_t)cd->led_lit;
+    s[3] = (uint8_t)cd->led_mode;
     s[4] = (uint8_t)cd->rs0;
     s[5] = (uint8_t)cd->rs1;
+    s[6] = (uint8_t)(cd->song >> 8);
+    s[7] = (uint8_t)cd->song;
     scd_put32(s + 8, cd->abs_msf);
-    s[19] = (uint8_t)(cd->abs_msf & 0x07U); /* flags of the last absolute-time report (bit 2 data) */
-    if (cd->toc_valid != 0U) { /* the song number (hex) under the last reported absolute time */
-      const uint32_t m = cd->abs_msf >> 24, sec = (cd->abs_msf >> 16) & 0xFFU, f = (cd->abs_msf >> 8) & 0xFFU;
-      const uint32_t msf = scd_from_bcd(m) * 4500U + scd_from_bcd(sec) * 75U + scd_from_bcd(f);
-      uint32_t t;
-      for (t = cd->first_track; t <= cd->toc_read_last; ++t)
-        if (msf >= 150U && cd->track_start[t] <= msf - 150U) s[7] = (uint8_t)t;
-    }
+    scd_put32(s + 12, cd->rel_msf);
     if (cd->toc_valid != 0U) {
       const uint32_t lead = cd->leadout + 150U;
       s[16] = (uint8_t)cd->first_track;
@@ -2186,20 +2390,27 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     }
     s[24] = (uint8_t)(cd->master_volume >> 8);
     s[25] = (uint8_t)cd->master_volume;
-    s[26] = (uint8_t)((cd->volume << 4) >> 8);
-    s[27] = (uint8_t)(cd->volume << 4);
+    s[26] = (uint8_t)(cd_fader_level(cd) >> 4);
+    s[27] = (uint8_t)(cd_fader_level(cd) << 4);
     scd_put32(s + 28, cd->last_header);
-    if (wr(x, SCD_NATIVE_SUB_CDSTAT, 2U, (hi << 8) | lo) != 0) return 1;
-    for (i = 4U; i < 32U; i += 4U)
+    s[33] = 0x04U; /* _BOOTSTAT: the disc was started */
+    s[0] = (uint8_t)hi;
+    s[1] = (uint8_t)lo;
+    for (i = 0U; i < 36U; i += 4U)
       if (wr(x, SCD_NATIVE_SUB_CDSTAT + i, 4U, ((uint32_t)s[i] << 24) | ((uint32_t)s[i + 1U] << 16) | ((uint32_t)s[i + 2U] << 8) | s[i + 3U]) != 0) return 1;
     c->a[0] = SCD_NATIVE_SUB_CDSTAT;
     return cdbios_return(x, 0U);
   }
   case 0x0083U: { /* CDBTOCREAD: D1.W track -> D0.L BCD mm:ss:ff:tno, D1.B 0 audio / $FF data; carry set and D0 = 0 for a track not read */
     const uint32_t track = c->d[1] & 0xFFFFU;
-    if (cd->toc_valid == 0U || track < cd->first_track || track > cd->toc_read_last) { /* no TOC (or one being re-read), or beyond endTNO */
+    if (cd->toc_valid == 0U) { /* no TOC yet */
       c->d[0] = 0U;
       return cdbios_return(x, 1U);
+    }
+    if (track < cd->first_track || track > cd->toc_read_last) { /* as the original answers: the disc's start with track number 0, no carry */
+      c->d[0] = UINT32_C(0x00020000);
+      c->d[1] = (c->d[1] & UINT32_C(0xFFFFFF00)) | (track == 0U ? 0xFFU : 0U);
+      return cdbios_return(x, 0U);
     }
     {
       const uint32_t msf = cd->track_start[track] + 150U;
@@ -2208,27 +2419,20 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     }
     return cdbios_return(x, 0U);
   }
-  case 0x0085U: /* FDRSET: D1.W volume $0000-$0400 (bit 15: master); the fader register gets the lower of the two */
-    if ((c->d[1] & 0x7FFFU) > 0x400U) return cdbios_invalid(x, fn, c->d[1] & 0xFFFFU);
+  case 0x0085U: /* FDRSET: D1.W volume $0000-$0400 (bit 15: the master volume) */
     if ((c->d[1] & 0x8000U) != 0U) {
       cd->master_volume = c->d[1] & 0x7FFFU;
     } else {
       cd->volume = c->d[1] & 0xFFFFU;
-      cd->fade_rate = 0U; /* a volume set ends an FDRCHG ramp */
     }
+    cd->fade_rate = 0U; /* either ends an FDRCHG ramp where it stands */
     if (cd_fader_write(x) != 0) return 1;
     return cdbios_return(x, 0U);
   case 0x0086U: { /* FDRCHG: D1.L = target volume.w ($0-$400) : rate.w ($1 slow - $200 fast per drive tick, $400 at once) */
     const uint32_t target = c->d[1] >> 16, rate = c->d[1] & 0xFFFFU;
-    if (target > 0x400U || rate == 0U || (rate > 0x200U && rate != 0x400U)) return cdbios_invalid(x, fn, c->d[1]);
     cd->fade_target = target;
     cd->fade_rate = rate;
-    if (rate == 0x400U) { /* set once */
-      cd->volume = target;
-      cd->fade_rate = 0U;
-      if (cd_fader_write(x) != 0) return 1;
-    }
-    return cdbios_return(x, 0U);
+    return cdbios_return(x, 0U); /* the first step, at rate $400 the whole way, comes with the next drive tick */
   }
   case 0x0087U: /* CDCSTART: decode every data block from wherever the drive is (the caller checks headers) */
     cd_ring_clear(cd);
@@ -2272,9 +2476,11 @@ static int scd_native_cdbios(ScdNativeCtx *x) {
     cd->ring_gen += 1U;
     cd->reading = 0U;
     return cdbios_return(x, 0U);
-  case 0x0095U: /* LEDSET: D1.W mode (the Gate Array's LED byte; recorded in _CDSTAT+2) */
-    if ((c->d[1] & 0xFFFFU) >= SCD_NATIVE_CD_LED_MODES) return cdbios_invalid(x, fn, c->d[1] & 0xFFFFU);
-    if (wr(x, 0xFF8000U, 1U, c->d[1] & 0xFFU) != 0 || wr(x, SCD_NATIVE_SUB_CDSTAT + 2U, 2U, c->d[1] & 0xFFFFU) != 0) return 1;
+  case 0x0095U: /* LEDSET: D1.W mode; the LEDs are the program's from then on. $FFFF changes nothing (observed) */
+    if ((c->d[1] & 0xFFFFU) != 0xFFFFU) {
+      if (cd_led_set(x, c->d[1] & 0xFFU) != 0) return 1;
+      cd->led_manual = 1U;
+    }
     return cdbios_return(x, 0U);
   case 0x0096U: /* CDCSETMODE: D1.W bit 0 Mode 2, bit 1 CD-DA, bit 2 deliver error blocks, bit 3 re-read */
     /* Mode 1 only; the drive model delivers no erroneous block, so bits 2-3 change nothing observable and are recorded. Mode 2 / CD-DA
@@ -2514,7 +2720,7 @@ static int bram_work(ScdNativeCtx *x, ScdNativeBram *b, uint32_t fn) {
       bram_finish(b, 1U);
       return 0;
     }
-    bram_out(b, SCD_NATIVE_BRAM_OUT_D0 | SCD_NATIVE_BRAM_OUT_D1B | SCD_NATIVE_BRAM_OUT_A0, e.size, e.mode, SCD_NATIVE_BRAM_MEDIA + 2U * SCD_BRAM_BLOCK * e.start);
+    bram_out(b, SCD_NATIVE_BRAM_OUT_D0 | SCD_NATIVE_BRAM_OUT_D1B | SCD_NATIVE_BRAM_OUT_A0, e.size, e.mode, (SCD_NATIVE_BRAM_MEDIA & ~UINT32_C(1)) + 2U * SCD_BRAM_BLOCK * e.start); /* the even address, as the original answers */
     bram_finish(b, 0U);
     return 0;
   case SCD_BRM_READ: /* every protected block must decode before the first byte reaches the caller */
@@ -2618,7 +2824,7 @@ static int bram_dir_step(ScdNativeCtx *x, ScdNativeBram *b) {
       uint8_t rec[SCD_BRAM_ENTRY];
       const uint32_t at = b->a1 + SCD_BRAM_ENTRY * b->index;
       memcpy(rec, e.name, SCD_BRAM_NAME);
-      rec[11] = 0U;
+      rec[11] = (uint8_t)e.mode; /* $00 plain, $FF protected, as the original answers (the manual says 0) */
       rec[12] = (uint8_t)(e.start >> 8);
       rec[13] = (uint8_t)e.start;
       rec[14] = (uint8_t)(e.size >> 8);
@@ -2808,6 +3014,8 @@ static int scd_native_sub_reset(ScdNativeCtx *x) {
     if (rd(x, SCD_NATIVE_WORD_RAM_SUB + 0x40U, 4U, &n->sp_address) != 0 || rd(x, SCD_NATIVE_WORD_RAM_SUB + 0x44U, 4U, &n->sp_size) != 0) return 1;
     if (n->sp_size < 0x24U || n->sp_size > SCD_NATIVE_SP_MAX || n->sp_address > UINT32_C(0x00FFFFFF) || n->sp_address + n->sp_size < n->sp_address)
       return scd_native_sub_fail_boot(x, SCD_NATIVE_BOOT_BAD_HEADER);
+    if (rd(x, SCD_NATIVE_WORD_RAM_SUB + 0x30U, 4U, &v) != 0) return 1;
+    if (v >= SCD_NATIVE_IP_AREA_END) return scd_native_sub_fail_boot(x, SCD_NATIVE_BOOT_BAD_HEADER); /* an IP that begins outside the boot area */
     end = n->sp_address + n->sp_size;
     if (end < SCD_NATIVE_IP_AREA_END) end = SCD_NATIVE_IP_AREA_END;
     n->boot_blocks = (end + 2047U) / 2048U;
@@ -2861,7 +3069,8 @@ static int scd_native_sub_reset(ScdNativeCtx *x) {
 static int scd_native_kernel_call_main(ScdNativeCtx *x) {
   ScdCpu *c = scd_nc(x);
   uint32_t mode = 0U;
-  if (wr(x, SCD_NATIVE_SUB_INT2FLAG, 2U, 0U) != 0 || rd(x, SCD_NATIVE_SUB_USERMODE, 2U, &mode) != 0) return 1;
+  x->m->native.int2_count = 0U;
+  if (rd(x, SCD_NATIVE_SUB_USERMODE, 2U, &mode) != 0) return 1;
   c->d[0] = (c->d[0] & UINT32_C(0xFFFF0000)) | mode;
   return call(x, SCD_NATIVE_SUB_USERCALL1, SCD_NSVC_S_KERNEL_LOOP);
 }
@@ -2876,8 +3085,7 @@ static int scd_native_sub_step(ScdNativeCtx *x, uint32_t service) {
     c->sr = UINT16_C(0x2000);
     return scd_native_kernel_call_main(x);
   case SCD_NSVC_S_KERNEL_LOOP: /* wait for the next level-2 processing, then the next _USERCALL1 */
-    if (rd(x, SCD_NATIVE_SUB_INT2FLAG, 2U, &v) != 0) return 1;
-    if (v == 0U) {
+    if (x->m->native.int2_count == 0U) {
       c->sr = UINT16_C(0x2000);
       return sleep_on(x, SCD_NSVC_S_KERNEL_LOOP);
     }
@@ -2886,13 +3094,13 @@ static int scd_native_sub_step(ScdNativeCtx *x, uint32_t service) {
     if (scd_native_setjmptbl(x) != 0) return 1;
     return rts(x);
   case SCD_NSVC_S_WAITVSYNC: /* the level-2 count at the call, kept on the guest stack while waiting */
-    if (rd(x, SCD_NATIVE_SUB_INT2FLAG, 2U, &v) != 0 || wr(x, c->a[7] - 2U, 2U, v) != 0) return 1;
+    if (wr(x, c->a[7] - 2U, 2U, x->m->native.int2_count) != 0) return 1;
     c->a[7] -= 2U;
     c->pc = scd_native_entry_of(SCD_NSVC_S_WAITVSYNC_WAIT);
     return done(x);
   case SCD_NSVC_S_WAITVSYNC_WAIT:
-    if (rd(x, c->a[7], 2U, &w) != 0 || rd(x, SCD_NATIVE_SUB_INT2FLAG, 2U, &v) != 0) return 1;
-    if (v == w) return sleep_on(x, SCD_NSVC_S_WAITVSYNC_WAIT);
+    if (rd(x, c->a[7], 2U, &w) != 0) return 1;
+    if (x->m->native.int2_count == w) return sleep_on(x, SCD_NSVC_S_WAITVSYNC_WAIT);
     c->a[7] += 2U;
     return rts(x);
   case SCD_NSVC_S_CDBIOS: return scd_native_cdbios(x);
@@ -2902,9 +3110,10 @@ static int scd_native_sub_step(ScdNativeCtx *x, uint32_t service) {
   case SCD_NSVC_S_CDBOOT: return scd_native_cdboot(x);
   case SCD_NSVC_S_USERCALL_DEFAULT: return rts(x);
   case SCD_NSVC_S_USERCALL3_ABSENT: return fault(x, SCD_NATIVE_FAULT_UNIMPLEMENTED, SCD_NATIVE_SUB_USERCALL3, 0U, 0U);
-  case SCD_NSVC_S_LEVEL2: /* system processing (_INT2FLAG), then the user's level-2 routine; D0-D7/A0-A6 preserved around it */
+  case SCD_NSVC_S_LEVEL2: /* system processing (the tick _WAITVSYNC waits for, the LEDs), then the user's level-2 routine; D0-D7/A0-A6 preserved around it */
     if (save_regs(x, 8U, 7U) != 0) return 1;
-    if (rd(x, SCD_NATIVE_SUB_INT2FLAG, 2U, &v) != 0 || wr(x, SCD_NATIVE_SUB_INT2FLAG, 2U, (v + 1U) & 0xFFFFU) != 0) return 1;
+    x->m->native.int2_count = (x->m->native.int2_count + 1U) & 0xFFFFU;
+    if (cd_led_tick(x) != 0) return 1;
     return call(x, SCD_NATIVE_SUB_USERCALL2, SCD_NSVC_S_LEVEL2_RET);
   case SCD_NSVC_S_LEVEL2_RET:
     if (restore_regs(x, 8U, 7U) != 0) return 1;
@@ -2984,13 +3193,13 @@ void scd_native_state_visit(ScdNativeFirmware *n, const ScdNativeStateVisitor *v
   ScdNativeCd *cd = &n->cd;
   ScdNativeBram *b = &n->bram;
   uint32_t i;
-  uint32_t *const boot[] = {&n->main_phase, &n->main_index, &n->main_result, &n->warm, &n->sub_phase, &n->sub_index, &n->read_phase, &n->read_lba, &n->read_count, &n->read_done,
+  uint32_t *const boot[] = {&n->main_phase, &n->main_index, &n->main_result, &n->warm, &n->sub_phase, &n->sub_index, &n->int2_count, &n->read_phase, &n->read_lba, &n->read_count, &n->read_done,
                             &n->read_offset, &n->read_last_pt, &n->sp_address, &n->sp_size, &n->sp_start, &n->boot_blocks};
-  uint32_t *const drive[] = {&cd->queue_head, &cd->queue_count, &cd->busy, &cd->sent, &cd->last_fn, &cd->ticks, &cd->rs0, &cd->rs1, &cd->abs_msf, &cd->toc_phase,
-                             &cd->toc_valid, &cd->toc_track, &cd->first_track, &cd->last_track, &cd->toc_end, &cd->leadout, &cd->toc_read_last, &cd->rom_active,
+  uint32_t *const drive[] = {&cd->queue_head, &cd->queue_count, &cd->busy, &cd->sent, &cd->last_fn, &cd->ticks, &cd->rs0, &cd->rs1, &cd->abs_msf, &cd->rel_msf, &cd->song, &cd->report, &cd->state, &cd->expect, &cd->expect_since, &cd->led_mode, &cd->led_manual, &cd->led_ticks, &cd->led_lit, &cd->toc_phase,
+                             &cd->toc_valid, &cd->toc_track, &cd->first_track, &cd->last_track, &cd->toc_end, &cd->leadout, &cd->toc_read_last, &cd->toc_written, &cd->rom_active,
                              &cd->rom_any, &cd->rom_held, &cd->reading, &cd->rom_next, &cd->rom_end, &cd->ring_head, &cd->ring_count, &cd->last_header, &cd->cur_header,
-                             &cd->ring_gen, &cd->hold_paused, &cd->volume, &cd->master_volume, &cd->cdc_mode, &cd->autoplay, &cd->autoplay_track, &cd->settle,
-                             &cd->sent_code, &cd->msc_active, &cd->msc_mode, &cd->msc_track, &cd->msc_armed, &cd->msc_poll, &cd->drive_track, &cd->fade_target, &cd->fade_rate,
+                             &cd->ring_gen, &cd->hold_paused, &cd->volume, &cd->master_volume, &cd->cdc_mode, &cd->autoplay, &cd->resume_lba, &cd->resume_rest, &cd->resume_plain,
+                             &cd->sent_code, &cd->msc_active, &cd->msc_mode, &cd->msc_track, &cd->msc_armed, &cd->drive_track, &cd->fade_target, &cd->fade_rate,
                              &cd->scan_paused, &cd->standby_after, &cd->pause_ticks, &cd->standby, &cd->standby_lba, &cd->scd_mode, &cd->scd_head, &cd->scd_count, &cd->scd_have_last,
                              &cd->scd_crc_errors, &cd->scd_lost, &cd->cbt_phase, &cd->cbt_type, &cd->cbt_buffer, &cd->cbt_done};
   uint32_t *const call[] = {&b->initialized, &b->busy, &b->phase, &b->index, &b->carry, &b->sp, &b->a0, &b->a1, &b->d1, &b->mode, &b->size, &b->start, &b->found_start,
@@ -3001,7 +3210,7 @@ void scd_native_state_visit(ScdNativeFirmware *n, const ScdNativeStateVisitor *v
                  "ScdNativeCd: a field is missing from the snapshot");
   _Static_assert(sizeof(ScdNativeBram) == sizeof call / sizeof call[0] * 4U + sizeof b->name + sizeof b->loaded + sizeof b->dirty + sizeof b->media,
                  "ScdNativeBram: a field is missing from the snapshot");
-  _Static_assert(offsetof(ScdNativeFirmware, cd) == 120U && offsetof(ScdNativeFirmware, bram) == 120U + sizeof(ScdNativeCd) && sizeof boot / sizeof boot[0] == 16U,
+  _Static_assert(offsetof(ScdNativeFirmware, cd) == 120U && offsetof(ScdNativeFirmware, bram) == 120U + sizeof(ScdNativeCd) && sizeof boot / sizeof boot[0] == 17U,
                  "ScdNativeFirmware: a field is missing from the snapshot (active, the fault record and steps are not state)");
 #endif
   for (i = 0; i < sizeof boot / sizeof boot[0]; ++i) v->u32(v->context, boot[i]);
@@ -3097,43 +3306,43 @@ static int cd_request_ok(const ScdNativeCdRequest *r) { /* what the dispatcher c
   case SCD_NATIVE_CD_INTERNAL_TOC: return r->a == 1U && r->b == 0xFFU;
   case 0x0002U: case 0x0003U: case 0x0004U: case 0x0005U: case 0x0006U: case 0x0007U: case 0x0008U: case 0x0009U: case 0x000AU: return r->a == 0U && r->b == 0U;
   case 0x0010U: return (r->a & 0x7FU) != 0U && (r->a & 0x7FU) <= SCD_NATIVE_CD_MAX_TRACKS && r->a <= 0xFFU && (r->b == 0xFFU || (r->b != 0U && r->b <= SCD_NATIVE_CD_MAX_TRACKS));
-  case 0x0011U: case 0x0012U: case 0x0013U: case 0x0014U: case 0x0015U: case 0x0016U: case 0x0019U: return r->b == 0U && cd_music_ok(&no_toc, r->fn, r->a, 0, &v);
-  case 0x0017U: case 0x0018U: return r->b == 0U && cd_range_ok(&no_toc, r->fn, r->a, 0U, &v);
-  case 0x0020U: case 0x0021U: return cd_range_ok(&no_toc, r->fn, r->a, r->b, &v);
+  case 0x0011U: case 0x0012U: case 0x0013U: case 0x0014U: case 0x0015U: case 0x0016U: case 0x0019U: return r->b == 0U && cd_music_ok(&no_toc, r->fn, r->a, &v);
+  case 0x0017U: case 0x0018U: return r->b == 0U && cd_range_ok(r->fn, r->a, 0U, &v);
+  case 0x0020U: case 0x0021U: return cd_range_ok(r->fn, r->a, r->b, &v);
   default: return 0;
   }
 }
 
 /* The CD layer: the relations between its request, TOC, read, music and fader state that every step keeps. */
 static int cd_state_ok(const ScdNativeCd *cd) {
-  uint32_t i, v = 0U;
+  uint32_t i;
   if (cd->queue_head >= SCD_NATIVE_CD_QUEUE || cd->queue_count > SCD_NATIVE_CD_QUEUE || cd->ring_head >= SCD_NATIVE_CD_RING || cd->ring_count > SCD_NATIVE_CD_HOLD_AT) return 0;
   for (i = 0; i < cd->queue_count; ++i)
     if (!cd_request_ok(&cd->queue[(cd->queue_head + i) % SCD_NATIVE_CD_QUEUE])) return 0;
   if (cd->toc_valid > 1U || cd->rom_active > 1U || cd->rom_any > 1U || cd->reading > 1U || cd->hold_paused > 1U || cd->autoplay > 1U || cd->msc_active > 1U ||
-      cd->msc_armed > 1U || cd->msc_poll > 1U || cd->rs0 > 0x0FU || cd->rs1 > 0x0FU || cd->drive_track > SCD_NATIVE_CD_MAX_TRACKS)
+      cd->msc_armed > 1U || cd->led_manual > 1U || cd->led_mode > 0xFFU || cd->led_ticks >= 30U || cd->led_lit != cd_led_pattern[cd->led_mode & 7U][cd->led_ticks < 20U ? 0U : 1U] ||
+      cd->report > 2U || cd->expect > SCD_NCE_OPEN || (cd->song > SCD_NATIVE_CD_MAX_TRACKS && cd->song != 0xFFFFU) || cd->rs0 > 0x0FU || cd->rs1 > 0x0FU || cd->drive_track > SCD_NATIVE_CD_MAX_TRACKS)
     return 0;
   /* the last drive command is one this layer sends; only a report request carries a code */
-  if ((cd->sent > 9U && cd->sent != 13U) || cd->sent == 5U || cd->sent_code > 5U || cd->sent_code == 1U || (cd->sent != 2U && cd->sent_code != 0U)) return 0;
+  if ((cd->sent > 9U && cd->sent != 13U) || cd->sent == 5U || cd->sent_code > 5U || (cd->sent != 2U && cd->sent_code != 0U)) return 0;
   if (cd->last_fn != 0U && cd->last_fn != SCD_NATIVE_CD_INTERNAL_TOC && !((cd->last_fn >= 2U && cd->last_fn <= 10U) ||
       (cd->last_fn >= 0x10U && cd->last_fn <= 0x19U) || cd->last_fn == 0x20U || cd->last_fn == 0x21U))
     return 0;
-  /* busy is exactly "a TOC is being read or DRVINIT's pause runs"; a TOC being read is never valid */
-  if (cd->toc_phase > 5U || cd->toc_phase == 1U || cd->settle > SCD_NATIVE_CD_DRVINIT_SETTLE) return 0;
-  if ((cd->toc_phase != 0U && cd->toc_valid != 0U) || (cd->settle != 0U && (cd->toc_valid == 0U || cd->last_fn != 0x0010U))) return 0;
-  if (cd->busy != (cd->toc_phase != 0U || cd->settle != 0U ? 1U : 0U)) return 0;
-  if (cd->toc_end > 0xFFU || cd->autoplay_track > 0x7FU || (cd->autoplay != 0U && (cd->autoplay_track == 0U || cd->autoplay_track > SCD_NATIVE_CD_MAX_TRACKS))) return 0;
+  /* busy is exactly "the kernel reads the first TOC"; the state is one _CDSTAT can show, the TOC state exactly while one is read */
+  if (cd->toc_phase > 5U || cd->toc_phase == 1U || cd->busy != (cd->toc_phase != 0U && cd->last_fn == SCD_NATIVE_CD_INTERNAL_TOC ? 1U : 0U)) return 0;
+  if (cd->state != 0U && cd->state != 1U && cd->state != 3U && cd->state != 5U && cd->state != 8U && cd->state != 0x10U && cd->state != 0x20U && cd->state != 0x40U) return 0;
+  if (cd->toc_end > 0xFFU || cd->resume_lba >= SCD_NATIVE_CD_MSF_SECTORS || cd->resume_rest > 1U || cd->resume_plain > 1U) return 0;
   if (cd->first_track > SCD_NATIVE_CD_MAX_TRACKS || cd->toc_track > SCD_NATIVE_CD_MAX_TRACKS || cd->toc_read_last > SCD_NATIVE_CD_MAX_TRACKS || cd->leadout >= SCD_NATIVE_CD_MSF_SECTORS) return 0;
   if ((cd->toc_phase >= 3U || cd->toc_valid != 0U) && (cd->first_track == 0U || cd->last_track < cd->first_track || cd->last_track > SCD_NATIVE_CD_MAX_TRACKS)) return 0;
   if (cd->toc_phase >= 4U && (cd->toc_track < cd->first_track || cd->toc_track > cd->last_track)) return 0;
   for (i = 0; i <= SCD_NATIVE_CD_MAX_TRACKS; ++i) {
     const int known = cd->toc_valid != 0U ? i >= cd->first_track && i <= cd->toc_read_last : cd->toc_phase >= 4U && i >= cd->first_track && i < cd->toc_track;
     if (cd->track_data[i] > 1U || cd->track_start[i] >= SCD_NATIVE_CD_MSF_SECTORS || (!known && (cd->track_start[i] != 0U || cd->track_data[i] != 0U))) return 0;
-    if (known && (cd->track_start[i] >= cd->leadout || (i > cd->first_track && cd->track_start[i] <= cd->track_start[i - 1U]))) return 0;
+    if (known && (cd->track_start[i] >= cd->leadout || (i > cd->first_track && cd->toc_written == 0U && cd->track_start[i] <= cd->track_start[i - 1U]))) return 0;
   }
-  if (cd->toc_valid != 0U && (cd->toc_read_last < cd->first_track || cd->toc_read_last > cd->last_track || cd->toc_track != cd->toc_read_last)) return 0;
+  if (cd->toc_valid != 0U && (cd->toc_read_last < cd->first_track || cd->toc_read_last > cd->last_track || cd->toc_track > cd->last_track)) return 0;
   if (cd->toc_valid == 0U && cd->toc_read_last != 0U) return 0;
-  if (cd->settle != 0U && cd->autoplay != 0U && (cd->autoplay_track < cd->first_track || cd->autoplay_track > cd->toc_read_last)) return 0;
+  if (cd->toc_written > 1U || (cd->toc_written != 0U && cd->toc_valid == 0U)) return 0;
   /* the data read: a hold belongs to a running read, the ring holds complete Mode 1 blocks of the CDC buffer, a bounded read has not passed its end */
   if (cd->rom_held > 2U || (cd->rom_held != 0U && cd->rom_active == 0U)) return 0;
   if (cd->rom_next > SCD_NATIVE_CD_MSF_SECTORS || (cd->rom_end != SCD_NATIVE_CD_OPEN_END && cd->rom_end > SCD_NATIVE_CD_MSF_SECTORS)) return 0;
@@ -3145,8 +3354,8 @@ static int cd_state_ok(const ScdNativeCd *cd) {
   if (cd->reading != 0U && !msf_header_ok(cd->cur_header)) return 0;
   if (cd->cdc_mode > 0x0CU || (cd->cdc_mode & 3U) != 0U) return 0;
   /* music needs a TOC; a one-track mode is a position on one of its audio tracks */
-  if (cd->msc_mode > SCD_NATIVE_MSC_REPEAT || cd->msc_track > SCD_NATIVE_CD_MAX_TRACKS || (cd->msc_active != 0U && cd->toc_valid == 0U)) return 0;
-  if (cd->msc_mode != SCD_NATIVE_MSC_CONTINUOUS && (cd->msc_active == 0U || !cd_music_ok(cd, 0x0012U, cd->msc_track, 1, &v))) return 0;
+  if (cd->msc_mode > SCD_NATIVE_MSC_REPEAT || cd->msc_track > SCD_NATIVE_CD_MAX_TRACKS) return 0;
+  if (cd->msc_mode != SCD_NATIVE_MSC_CONTINUOUS && (cd->msc_active == 0U || cd->msc_track > SCD_NATIVE_CD_MAX_TRACKS)) return 0;
   if (cd->scan_paused > 1U || cd->standby > 1U || cd->standby_after > 0xFFFEU || (cd->standby_after != 0U && cd->standby_after < 0x1194U) || (cd->standby_after != 0U && cd->pause_ticks > cd->standby_after) ||
       (cd->standby_after == 0U && cd->pause_ticks != 0U) || (cd->standby != 0U && (cd->msc_active == 0U || cd->standby_lba >= SCD_NATIVE_CD_MSF_SECTORS)))
     return 0;
@@ -3156,7 +3365,7 @@ static int cd_state_ok(const ScdNativeCd *cd) {
   if (cd->cbt_phase > SCD_NBT_COPY || (cd->cbt_type > SCD_NBT_TYPE_GAME && cd->cbt_type != SCD_NBT_TYPE_NOT_READY) || (cd->cbt_buffer & 1U) != 0U || cd->cbt_buffer > UINT32_C(0x00FFFFFF) ||
       cd->cbt_done > SCD_NATIVE_CD_TRANSFER || cd->cbt_done % SCD_NATIVE_COPY_CHUNK != 0U || (cd->cbt_phase == SCD_NBT_COPY && cd->cbt_done == SCD_NATIVE_CD_TRANSFER))
     return 0;
-  return cd->volume <= 0x400U && cd->master_volume <= 0x400U && cd->fade_target <= 0x400U && cd->fade_rate <= 0x200U;
+  return cd->volume <= 0xFFFFU && cd->master_volume <= 0x7FFFU && cd->fade_target <= 0xFFFFU && cd->fade_rate <= 0xFFFFU;
 }
 
 /* The _BURAM call: the phases each selector has, and what the call's image must be by then. */

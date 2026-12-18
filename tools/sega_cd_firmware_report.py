@@ -12,7 +12,8 @@ Honesty rules enforced here (a violation is an error, exit 1):
   - `implemented` requires at least one test id in `tests`; a stub or an unconditional success is not `implemented`;
   - `unsupported` and `not_applicable` require a `reason`;
   - a validation other than `not_validated` requires `implemented` and at least one `evidence` entry;
-  - `reference` validation requires evidence whose kind is `reference` (an independent execution of an authorized original firmware);
+  - `reference` validation requires evidence whose kind is `reference` (an independent execution of an authorized original firmware) and whose `cases` are `equal` or `accepted` in
+    reference-results.json, written for the inventory's firmware version;
   - every source key exists, every selector names an inventoried entry point, ids are unique, profiles are declared.
 
 Consistency with the runtime (the default inventory only): the version and ABI of scd_native_abi.h are the inventory's; every `_CDBIOS`, `_CDBOOT` and `_BURAM` selector
@@ -34,6 +35,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_INVENTORY = ROOT / "platforms" / "sega-cd" / "firmware" / "abi" / "inventory.json"
+REFERENCE_RESULTS = ROOT / "platforms" / "sega-cd" / "firmware" / "abi" / "reference-results.json"
 DEFAULT_QUALIFICATION = ROOT / "platforms" / "sega-cd" / "firmware" / "abi" / "qualification.json"
 SCHEMA = "segarecomp.sega-cd.firmware-abi.v1"
 QUAL_SCHEMA = "segarecomp.sega-cd.firmware-qualification.v1"
@@ -222,6 +224,32 @@ def validate_runtime(inv, facts):
 QUESTION_STATES = ("open", "choice", "resolved")
 
 
+def validate_reference(inv, path=None):
+    """Every item validated by `reference` names cases that the committed results have as `equal` or `accepted`, for the firmware version of the inventory."""
+    path = path or REFERENCE_RESULTS
+    items = [(i["id"] if "id" in i else f"{i['entry']} {i['selector']}", i) for group in ("entry_points", "selectors", "work_areas") for i in inv.get(group, []) if i["status"]["validation"] == "reference"]
+    if not items:
+        return []
+    if not path.exists():
+        return [f"reference validation without {path.name}"]
+    results, errors = json.loads(path.read_text(encoding="utf-8")), []
+    if results.get("firmware_version") != inv["firmware"]["implementation_version"]:
+        errors.append(f"{path.name} is for firmware {results.get('firmware_version')}, the inventory for {inv['firmware']['implementation_version']}: run the reference checks again")
+    verdicts = {}
+    for name, section in sorted(results.get("sections", {}).items()):   # one section per original BIOS: a case passes only when it passes in every section that has it
+        for c, v in sorted(section["cases"].items()):
+            if v not in ("equal", "accepted"):
+                errors.append(f"{path.name}: {name}: case {c} is {v}")
+            if verdicts.get(c) in (None, "equal", "accepted"):
+                verdicts[c] = v
+    for name, item in items:
+        cases = [c for e in item["evidence"] if e["kind"] == "reference" for c in e.get("cases", [])]
+        missing = [c for c in cases if verdicts.get(c) not in ("equal", "accepted")]
+        if not cases or missing:
+            errors.append(f"{name}: reference evidence without a passing case {missing}")
+    return errors
+
+
 def validate_questions(inv):
     errors, ids = [], {x["id"] for k in ("entry_points", "selectors", "work_areas") for x in inv.get(k, [])}
     seen = set()
@@ -346,7 +374,7 @@ def main(argv=None):
         return 1
     errors = validate(inv) + validate_questions(inv)
     if (args.against_runtime or args.inventory == str(DEFAULT_INVENTORY)) and not errors:
-        errors += validate_runtime(inv, runtime_facts())
+        errors += validate_runtime(inv, runtime_facts()) + validate_reference(inv)
     if qual is not None:
         errors += validate_qualification(qual, {p.get("id") for p in inv.get("profiles", [])})
     if errors:

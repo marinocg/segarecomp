@@ -4,6 +4,8 @@
 - Sources: the public megadev headers and notes, the community documentation of the Nemesis and Enigma formats, the technical bulletins' work RAM map and the hardware manual. No BIOS image,
   disassembly or trace; the font is drawn for this project.
 
+> **Corrected by ADR 0370** (observed on an original firmware): where a count, register, status word, request rule or default below differs from ADR 0370, ADR 0370 holds.
+
 ## 1. Added entries
 
 | entry | what it does |
@@ -21,7 +23,7 @@
 
 - **Decompressors are bounded steps**: at most 64 rows or 256 words each, with a 32-byte progress frame on the guest stack. The Nemesis code table lies in the documented `$200`-byte work area. A caller that
   decompresses to the data port has addressed the VDP itself, so its interrupt handlers must leave the VDP alone, as with the original. Malformed data (a code the table does not have, a code
-  longer than eight bits, an Enigma tile width above 11 bits, output beyond 64 KiB) is class 3.
+  longer than eight bits, an Enigma tile width above 15 bits (ADR 0370; 11 before), output beyond 64 KiB) is class 3.
 - **`$290` returns by what it finds**: an exception frame begins with a status register whose supervisor bit is set; a return address never has that bit. So it works as the V-INT target and as a subroutine.
 - **The COMM exchange** waits until the sub's flag bit 1 follows main's. A sub that never answers keeps it waiting, as documented for the original.
 - **Fades** move each colour component by one of its eight levels per call. FADEOUT sets Z when the range is black; the two public descriptions of Z contradict each other.
@@ -29,8 +31,8 @@
 
 ## 3. What stays a typed stop
 
-`$288` / `$28C` (only their names are documented), the sprite-object entries `$2F4` and `$300` (the destination, the link chaining and the call convention are unknown), and the entries without any public
-description. They need an observation of an original firmware (SEG-154-T008); nothing is guessed.
+`$288` / `$28C` (only their names are documented), and the entries without any public
+description. They need an observation of an original firmware (SEG-154-T008); nothing is guessed. (`$2F4` / `$300`, left out here, were added from such observations: ADR 0370.)
 
 ## 4. Evidence
 

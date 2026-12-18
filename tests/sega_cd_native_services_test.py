@@ -72,10 +72,21 @@ with tempfile.TemporaryDirectory() as t:
     before, after = lba(be32(prg, res + 8)), lba(be32(prg, res + 12))
     check(0 <= after - before <= 40, f"standby: it plays on from the pause position (LBA {before}, then {after})")
 
-    e, r, prg, work, log, program, disc = case("tocwrite", fault={"cpu": "sub", "class": 3, "selector": 0x82, "detail": 2})
-    check(be16(prg, res) == 1 and be32(prg, res + 4) == e["toc2"] and prg[res + 8] == 0 and be32(prg, res + 12) == e["toc3"] and prg[res + 16] == 0,
-          f"tocwrite: track 2 unknown after DRVINIT {{1, 1}}, both tracks known after CDBTOCWRITE ({be16(prg, res)}, {be32(prg, res + 4):#x}, {be32(prg, res + 12):#x})")
+    e, r, prg, work, log, program, disc = case("tocwrite", fault={"cpu": "sub", "class": 3, "selector": 0x82, "detail": 3})
+    check(be16(prg, res) == 0 and be32(prg, res + 4) == e["toc2"] and prg[res + 8] == 0 and be32(prg, res + 12) == e["toc3"] and prg[res + 16] == 0,
+          f"tocwrite: track 2 still known after DRVINIT {{1, 1}} (the first TOC read had it), both tracks as CDBTOCWRITE wrote them ({be16(prg, res)}, {be32(prg, res + 4):#x}, {be32(prg, res + 12):#x})")
     check(f"start frame" in log and f"lba={e['track3']} " in log, "tocwrite: MSCPLAY {3} plays from the written start")
+
+    e, r, prg, work, log, program, disc = case("toc_race")
+    bcd_time = lambda at, track: int(f"{(at + 150) // 4500:02d}{(at + 150) // 75 % 60:02d}{(at + 150) % 75:02d}{track:02d}", 16)
+    got = [be32(prg, res + 8 * k) for k in range(3)]
+    check(got == [bcd_time(at, k + 1) for k, at in enumerate((0, e["track2"], e["track3"]))] and prg[res + 20] == 0,
+          f"toc_race: a CDBTOCWRITE during a second DRVINIT leaves the running read's entries the disc's own ({[hex(v) for v in got]})")
+
+    e, r, prg, work, log, program, disc = case("toc_mixed")
+    bcd2 = lambda n: (n // 10) << 4 | n % 10
+    time = lambda at, track: bcd2((at + 150) // 4500) << 24 | bcd2((at + 150) // 75 % 60) << 16 | bcd2((at + 150) % 75) << 8 | track
+    check(be32(prg, res + 4) == time(e["track2"], 2) and be32(prg, res + 12) == time(30, 3), f"toc_mixed: the disc's own track 2, the written track 3 ({be32(prg, res + 4):#x}, {be32(prg, res + 12):#x})")
 
     e, r, prg, work, log, program, disc = case("subcode")
     check([be16(prg, res + 2 * k) for k in range(3)] == [1, 1, 1], "subcode: no code before SCDSTART (carry set from SCDPQ, SCDPQL and SCDREAD)")
@@ -96,12 +107,12 @@ with tempfile.TemporaryDirectory() as t:
     for name, kind in (("cdboot", 4), ("cdboot_boot", 6)):
         e, r, prg, work, log, program, disc = case(name)
         check(be16(prg, res) == 0 and be16(prg, res + 2) == 0xFFFF, f"{name}: CBTCHKSTAT before any request: -1")
-        check(be16(prg, res + 4) == 0 and be16(prg, res + 6) == 1, f"{name}: CBTCHKDISC is accepted, a second one is BUSY")
+        check(be16(prg, res + 4) == 0 and be16(prg, res + 6) == 0, f"{name}: CBTCHKDISC is accepted, and a second one starts the check again")
         check(be16(prg, res + 8) == kind and 4 <= be16(prg, res + 10) < 600, f"{name}: the disc type is {kind} ({be16(prg, res + 8)}, after {be16(prg, res + 10)} CBTINT calls)")
         check(prg[e["buf"]:e["buf"] + 2048].hex() == e["block0"], f"{name}: the caller's buffer holds the disc's first block")
 
     e, r, prg, work, log, program, disc = case("tray", "--tray-close", str(CDD_TICK * 600))
-    check(be16(prg, res) == 0 and be16(prg, res + 2) >> 8 == 0x40 and be16(prg, res + 4) == 1, f"tray: opened (_CDSTAT $40), its TOC forgotten ({be16(prg, res + 2):#x}, {be16(prg, res + 4)})")
+    check(be16(prg, res) == 0 and be16(prg, res + 2) >> 8 in (0x40, 0x85) and be16(prg, res + 4) == 1, f"tray: opened (_CDSTAT $40, or the request not in effect yet), its TOC forgotten ({be16(prg, res + 2):#x}, {be16(prg, res + 4)})")
     check(be16(prg, res + 6) == 4, f"tray: after the user closed it the disc is checked again ({be16(prg, res + 6)})")
     r, prg, work = execute(program, disc, tmp / "dump-tray-open")
     check(be16(prg, res + 0xFC) == 0x600D and be16(prg, res + 0xFE) == 0, f"tray: left open, the program keeps waiting for a disc ({r.get('result')})")

@@ -38,10 +38,10 @@ with tempfile.TemporaryDirectory() as t:
         blocks_ok = all(prg[c["buf"] + c["stride"] * i:c["buf"] + c["stride"] * i + 2048] == data[2048 * i:2048 * (i + 1)] for i in range(4))
         check(blocks_ok, f"cdbios/{variant}: ROMREADN + CDCREAD/CDCTRN/CDCACK delivered the four blocks' user data in order, A0 advancing by $800 (contiguous)")
         check(prg[c["hdr"]:c["hdr"] + len(headers)] == headers, f"cdbios/{variant}: CDCTRN stored each block's header, A1 advancing by 4")
-        st_tab = prg[c["cdstat"]:c["cdstat"] + 32]
+        st_tab = prg[c["cdstat"]:c["cdstat"] + 36]
         check(be32(prg, res + 8) == c["cdstat"], f"cdbios/{variant}: CDBSTAT returned the _CDSTAT table address")
-        check(st_tab[1] == 0x00 and st_tab[16] == 1 and st_tab[17] == 1 and st_tab[20:23] == bytes(c["leadout"]) and st_tab[28:32] == headers[-4:],
-              f"cdbios/{variant}: _CDSTAT: read complete, tracks 1-1, lead-out = the disc's end, last header ({st_tab.hex()})")
+        check(st_tab[1] == 0x00 and st_tab[16] == 1 and st_tab[17] == 1 and st_tab[20:23] == bytes(c["leadout"]) and st_tab[28:32] == bytes(4) and st_tab[32:34] == b"\x00\x04",
+              f"cdbios/{variant}: _CDSTAT: read complete, tracks 1-1, lead-out = the disc's end, no header once the read is over, _BOOTSTAT 4 ({st_tab.hex()})")
         check(st_tab[24:28] == bytes([0x04, 0x00, 0x20, 0x00]), f"cdbios/{variant}: _CDSTAT volume: master $400, FDRSET $200 (vvvf)")
         if variant == "cooked":
             program = o / st.get("program", "program")
@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as t:
     check(got[4] is not None and 15 <= got[4] <= 23, f"cdrom: CDCSTART delivered a block from where the drive was (pre-seek included: {got[4]})")
     check(prg[c["res"] + 16] == c["paused"], f"cdrom: CDBSTAT reports 'read paused' after ROMPAUSEON ({prg[c['res'] + 16]:#x})")
     tab = prg[c["cdstat"]:c["cdstat"] + 32]
-    check(tab[0] == 0x00 and be16(tab, 2) == c["led"], f"cdrom: _CDSTAT after MSCSTOP: drive stopped, LED mode {c['led']} ({tab[:4].hex()})")
+    check(tab[0] == 0x00 and tab[3] == c["led"] and tab[2] in (1, 3), f"cdrom: _CDSTAT after MSCSTOP: drive stopped, LEDSET mode {c['led']} with its LEDs (both, or red alone: it blinks) ({tab[:4].hex()})")
     base = run(program, d)
     for extra in (["--slice-ticks", "1000000000"], ["--slice-ticks", "123456789011"], ["--slice-seed", "1"], ["--slice-seed", "99"]):
         check(run(program, d, *extra) == base, "cdrom: identical report under scheduler partition " + " ".join(extra))
@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as t:
         check(run(program, d, *extra) == base, "ring: identical report under scheduler partition " + " ".join(extra))
 
     # Slice 2 corrections: the ring hold, the CDCTRN race, the TOC answers, the register contract, Word RAM and nested calls (positive cases), and
-    # the typed invalid requests (range, open-ended read, LED mode, queue overflow).
+    # replaced requests, the LEDs, and the typed invalid request.
     def cd_case(case, extra_runs=()):
         d, e = build_disc(tmp, case)
         o, done, st = build_program(tmp, d, case)
@@ -134,8 +134,8 @@ with tempfile.TemporaryDirectory() as t:
     d, e, program, r, prg, dd = cd_case("toc")
     c = e["cd"]
     finished("toc", r, prg, c)
-    check(be16(prg, c["res"] + 20) == 1 and be32(prg, c["res"] + 24) == 0, "toc: CDBTOCREAD of a track beyond the disc: carry set, D0 = 0")
-    check(be16(prg, c["res"] + 28) == 1, "toc: CDBTOCREAD while DRVINIT re-reads the TOC: carry set (no stale or mixed answer)")
+    check(be16(prg, c["res"] + 20) == 0 and be32(prg, c["res"] + 24) == 0x00020000, "toc: CDBTOCREAD of a track beyond the disc: carry clear, the disc's start with track number 0")
+    check(be16(prg, c["res"] + 28) == 0, "toc: CDBTOCREAD while DRVINIT re-reads the TOC: carry clear (the TOC known before answers)")
     check(be16(prg, c["res"] + 30) == 0 and be32(prg, c["res"] + 32) == c["toc_track1"], "toc: CDBTOCREAD after the re-read: carry clear, track 1 at 00:02:00")
 
     d, e, program, r, prg, dd = cd_case("regs")
@@ -174,7 +174,19 @@ with tempfile.TemporaryDirectory() as t:
     for extra in (["--slice-ticks", "1000000000"], ["--slice-seed", "7"]):
         check(run(program, d, *extra) == base, "nest: identical report under scheduler partition " + " ".join(extra))
 
-    for case in ("bad_range", "bad_open", "bad_led", "queue_overflow"):
+    d, e, program, r, prg, dd = cd_case("replace")
+    c = e["cd"]
+    finished("replace", r, prg, c)
+    s = prg[c["res"] + 0x20:c["res"] + 0x40]
+    check(s[0:2] == b"\x05\x05" and s[8:11] == bytes([0x00, 0x02, 0x24]), f"replace: five ROMSEEK requests at once: the last one's sector (24 = 00:02:24) is where the drive waits ({s[:12].hex()})")
+
+    d, e, program, r, prg, dd = cd_case("leds")
+    c = e["cd"]
+    finished("leds", r, prg, c)
+    a, b = prg[c["res"] + 0x22:c["res"] + 0x24].hex(), prg[c["res"] + 0x42:c["res"] + 0x44].hex()
+    check(a == "0201" and b == "0305", f"leds: mode 1 (green) with the drive paused; LEDSET 5 shows both LEDs first ({a}, {b})")
+
+    for case in ("bad_open",):
         d, e = build_disc(tmp, case)
         o, done, st = build_program(tmp, d, case)
         r = run(o / st.get("program", "program"), d)

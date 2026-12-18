@@ -7,11 +7,12 @@ The SP stores its results in PRG RAM at RES (words and longs, see each case) and
 Cases:
   scan        MSCPLAY {2}; MSCSCANFF for a while, MSCSCANOFF (plays on); MSCPAUSEON; MSCSCANFR from the pause, MSCSCANOFF (paused again). _CDSTAT's first word after each step at RES + 2k.
   standby     CDBPAUSE $1194 (60 s); MSCPLAY {2}, MSCPAUSEON (+$00 status), 62 s later (+$02 status), MSCPAUSEOFF (+$04 status); then CDBPAUSE $1000: the typed invalid request.
+  toc_mixed   CDBTOCWRITE of early starts for tracks 2 and 3, then DRVINIT {1, 2}: the disc's own track 2 comes back behind the written track 3; CDBTOCREAD 2, 3 (+$04, +$0C), then 40 frames.
   tocwrite    DRVINIT {1, 1}: the TOC of track 1 only; CDBTOCREAD 2 (+$00 carry); CDBTOCWRITE of tracks 2 and 3; CDBTOCREAD 2, 3 (+$04 D0, +$08 D1.B, +$0C D0, +$10 D1.B); MSCPLAY {3} plays; then a
-              table that leaves track 2 out after another DRVINIT {1, 1}: the typed invalid request.
+              table whose track 3 does not come after track 2: the typed invalid request.
   subcode     SCDPQ / SCDPQL / SCDREAD before any code (+$00, +$02, +$04 carries); SCDSTART {2}, MSCPLAYT inside track 2 shortly before track 3's pause; 160 Q codes by SCDPQ at QBUF; SCDPQL at QLAST;
               A0 after a call (+$08); SCDSTAT (+$0C D0, +$10 D1); a stall that fills the queue, SCDSTAT (+$14 D1); SCDSTOP, SCDREAD (+$18 carry).
-  cdboot, cdboot_boot   _CDBOOT: CBTINIT; CBTCHKSTAT (+$00 carry, +$02 D0.W); CBTCHKDISC (+$04 carry) twice (+$06 carry); CBTINT per frame until CBTCHKSTAT answers (+$08 D0.W, +$0A calls); the block at BUF.
+  cdboot, cdboot_boot   _CDBOOT: CBTINIT; CBTCHKSTAT (+$00 carry, +$02 D0.W); CBTCHKDISC (+$04 carry) twice (+$06 carry; the second starts again); CBTINT per frame until CBTCHKSTAT answers (+$08 D0.W, +$0A calls); the block at BUF.
               cdboot_boot: the disc's identifier is SEGABOOTDISC.
   tray        CBTOPENDISC (+$00 carry), CBTINT per frame until CBTOPENSTAT is complete; CDBSTAT (+$02); CDBTOCREAD 1 (+$04 carry); CBTCHKDISC, CBTINT per frame until it answers (+$06 D0.W) - which needs
               the program option --tray-close.
@@ -29,9 +30,11 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import sega_cd_fixture_disc as F  # noqa: E402
+
+F.BIOS_HEADER = True
 import sega_cd_native_firmware_fixture as N  # noqa: E402
 
-CASES = ("scan", "standby", "tocwrite", "subcode", "cdboot", "cdboot_boot", "tray", "restart", "subreset")
+CASES = ("scan", "standby", "tocwrite", "toc_race", "toc_mixed", "subcode", "cdboot", "cdboot_boot", "tray", "restart", "subreset")
 TRACK2, TRACK2_N = N.SECTORS, 300
 PAUSE3, TRACK3_N = 75, 150
 TRACK3 = TRACK2 + TRACK2_N + PAUSE3
@@ -144,6 +147,38 @@ def tocwrite_main(code):
     wait_idle(code, "w3")
 
 
+def toc_race_main(code):
+    """CDBTOCWRITE of the disc's own track 2 while a second DRVINIT reads the table again; then CDBTOCREAD 1..3 (+$00, +$08, +$10: D0, D1.B)."""
+    wait_idle(code, "toc0")
+    drvinit(code, 1, 0xFF, "i")
+    code.move("w", F.imm(0x01FF), F.absl(N.PARAM))
+    code.lea(F.absl(N.PARAM), 0)
+    call(code, 0x0010)
+    frames(code, "d", 3)
+    code.move("l", F.imm(N.bcd_time(TRACK2) | 2), F.absl(N.PARAM + 8))
+    code.move("l", F.imm(0xFFFFFFFF), F.absl(N.PARAM + 12))
+    code.lea(F.absl(N.PARAM + 8), 0)
+    call(code, 0x0082)
+    frames(code, "w", 40)
+    for track in (1, 2, 3):
+        tocread_to(code, track, 8 * (track - 1))
+
+
+def toc_mixed_main(code):
+    wait_idle(code, "toc0")
+    drvinit(code, 1, 0xFF, "w1")
+    frames(code, "f0", 30)
+    for i, v in enumerate((N.bcd_time(20) | 2, N.bcd_time(30) | 3, 0xFFFFFFFF)):
+        code.move("l", F.imm(v), F.absl(N.PARAM + 4 * i))
+    code.lea(F.absl(N.PARAM), 0)
+    call(code, 0x0082)
+    drvinit(code, 1, 2, "w2")
+    frames(code, "f2", 30)
+    tocread_to(code, 2, 4)
+    tocread_to(code, 3, 12)
+    frames(code, "f1", 40)
+
+
 def subcode_main(code):
     wait_idle(code, "toc0")
     code.lea(F.absl(BUF), 0)
@@ -242,7 +277,7 @@ def sp_program(case):
     code.immop("add", "l", 1, F.absl(STARTS))
     code.rts()
     code.label("main")
-    mains = {"scan": scan_main, "standby": standby_main, "tocwrite": tocwrite_main, "subcode": subcode_main, "cdboot": cdboot_main, "cdboot_boot": cdboot_main, "tray": tray_main,
+    mains = {"scan": scan_main, "standby": standby_main, "tocwrite": tocwrite_main, "toc_race": toc_race_main, "toc_mixed": toc_mixed_main, "subcode": subcode_main, "cdboot": cdboot_main, "cdboot_boot": cdboot_main, "tray": tray_main,
              "subreset": subreset_main}
     if case in mains:
         mains[case](code)
@@ -252,7 +287,7 @@ def sp_program(case):
         call(code, 0x0084)
     if case == "tocwrite":
         drvinit(code, 1, 1, "w9")
-        code.move("l", F.imm(N.bcd_time(TRACK3) | 3), F.absl(N.PARAM))
+        code.move("l", F.imm(N.bcd_time(TRACK2) | 3), F.absl(N.PARAM))   # track 3 where track 2 starts
         code.move("l", F.imm(0), F.absl(N.PARAM + 4))
         code.lea(F.absl(N.PARAM), 0)
         call(code, 0x0082)
@@ -280,8 +315,9 @@ MARK = 0xFF8000           # restart: a work RAM word the program leaves
 
 
 def ip_program(case):
-    m = F.Asm(0xFF0000)
-    m.jsr(F.absl(0x000364))
+    m = F.Asm(F.ip_base())
+    if not F.IP_PREFIX:                                           # a real security block has called it with its own arguments
+        m.jsr(F.absl(0x000364))
     if case == "restart":
         m.move("w", F.absl(MARK), F.d(5))                         # what this boot found, before anything is written
         m.move("l", F.imm(0x10000000), F.absl(0xC00004))          # VRAM $1000
@@ -326,8 +362,9 @@ def ip_program(case):
 
 def ip_subreset():
     """The sub has read its first block: main resets it, releases it, and waits for the second start's first block and its end."""
-    m = F.Asm(0xFF0000)
-    m.jsr(F.absl(0x000364))
+    m = F.Asm(F.ip_base())
+    if not F.IP_PREFIX:                                           # a real security block has called it with its own arguments
+        m.jsr(F.absl(0x000364))
     m.label("first")
     m.immop("cmp", "w", 1, F.absl(N.GA_MAIN + 0x24))
     m.bcc("ne", "first")

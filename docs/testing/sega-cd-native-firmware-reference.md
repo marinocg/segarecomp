@@ -1,0 +1,44 @@
+# Reference conformance of the native Sega CD firmware
+
+How the native firmware (ADR 0366) is compared with an original firmware, what is compared, and what is not. The results and the contract that came out of them are ADR 0370.
+
+## The two sides
+
+| | reference | native |
+| --- | --- | --- |
+| machine | Genesis Plus GX, a third-party emulator that shares no code with our runtime | the generated program |
+| firmware | an original BIOS image the operator owns | the native firmware, no BIOS |
+| disc | the same project-written probe disc | the same |
+
+The probe disc carries a short program of ours. An original BIOS starts a disc only with the security block it knows, so the block is taken from the operator's own image when the disc is built. **The BIOS, the
+block, the discs with it, every dump and every picture stay in ignored local storage.** Nothing here runs in the product build or in CI.
+
+## Tools
+
+- `tools/sega_cd_reference_harness.c`: a small front end for the emulator. It runs a disc for a number of frames, or until a word in work RAM has a value, and writes the memories. The emulator's path is given
+  on the compiler command line; its licence forbids commercial use and it is never linked into a product.
+- `tools/sega_cd_reference_probe.py`: builds a probe disc for one library call or a short sequence. VRAM, CRAM, VSRAM and a work RAM window are filled with address-derived patterns first, so every write shows.
+  A second disc, the baseline, replaces the call by a bare return.
+- `tools/sega_cd_reference_check.py`: the catalogue of cases for the main boot-ROM library, the comparison and the report.
+
+```
+make -C <emulator copy> -f Makefile.libretro
+cc -O2 <the emulator's -D and -I flags> -o <local>/reference tools/sega_cd_reference_harness.c <its object files> -lm
+python3 tools/sega_cd_reference_check.py --local <local> --tool build/dev/apps/segarecomp/segarecomp --report <json>
+```
+
+`<local>` holds `reference`, `sys/bios_CD_U.bin`, `security-us.bin` and an empty `save/`.
+
+## Rules, fixed before the comparison
+
+- A case is `equal` when both sides agree on every changed byte of VRAM, CRAM, VSRAM, the probe window and the firmware's work RAM variables, on VDP registers 0-18, the main side's communication registers, and
+  the registers the case names as outputs.
+- Registers the original merely destroys are not compared; the native firmware keeps them. The report lists them per case. Condition codes are compared only where a case names them.
+- A difference that is intended is named in the case with its reason and reported as `accepted`. Everything else is `different`.
+- The report has names, verdicts and counts. It has no byte of the BIOS and no trace.
+
+## What it cannot show
+
+- The emulator is a model of the machine, not a Sega CD. It is independent of ours, which is the point, but it is not a hardware capture.
+- Speed is not compared. The native firmware costs guest time by its own model (ADR 0366 section 2.4).
+- What a case does not call or look at is not validated. The inventory says per entry whether a reference case covers it.
