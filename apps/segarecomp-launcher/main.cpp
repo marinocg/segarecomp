@@ -379,6 +379,21 @@ int sega_cd_headless(int argc, char **argv) {
   if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { emit("run=failed_to_prepare"); emit("save=" + scd::describe_backup(save)); return finish(6); }
   const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, dir, stored.ram_cartridge, record.empty() && replay.empty());
   if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { emit("run=failed_to_prepare"); emit("cartridge=" + scd::describe_ram_cartridge(cartridge)); return finish(6); }
+  // SEG-154 (ADR 0372), as in the window: a recording gets a freshly formatted scratch cartridge of the game's setting, a replay the one its script names.
+  if ((!record.empty() && stored.ram_cartridge) || !replay.empty()) {
+    std::size_t bytes = 0;
+    scd::BackupStatus session = scd::BackupStatus::ok;
+    if (replay.empty()) {
+      session = scd::recording_ram_cartridge_bytes(dir, bytes);
+    } else {
+      const scd::ScriptCartridge declared = scd::script_ram_cartridge(replay);
+      if (!declared.valid) { emit("run=failed_to_prepare"); emit("cartridge=unknown_declaration"); return finish(6); }
+      bytes = declared.bytes;
+    }
+    if (session == scd::BackupStatus::ok && bytes != 0) session = scd::prepare_session_ram_cartridge(options, dir, bytes);
+    if (session != scd::BackupStatus::ok) { emit("run=failed_to_prepare"); emit("cartridge=" + scd::describe_ram_cartridge(session)); return finish(6); }
+    if (!options.ram_cartridge.empty() && options.ram_cartridge_out.empty() && !plan.claims.input_script_cartridge) { emit("run=failed_to_prepare"); emit("cartridge=program_predates_recording_cartridges"); return finish(6); }
+  }
   options.record_to = record;
   options.replay_from = replay;
   if (windowless && !replay.empty()) options.until_tick = scd::replay_end_tick(replay);

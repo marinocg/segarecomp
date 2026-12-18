@@ -4,6 +4,7 @@
 usage: launcher_ram_cartridge_gui_test.py <Segarecomp> <fake_segarecomp> <fake_game> <fake_scd_program>
 """
 import pathlib
+import subprocess
 import sys
 import tempfile
 
@@ -73,6 +74,19 @@ def main(argv):
         newest.write_text("segarecomp-input-script 1\nram-cartridge 5000\n")
         trace, args = session("an unknown cartridge declaration", ["scd_replay viewer", "frames 8", "expect modal=1"])
         r.ok(args == "" and "scd=replay_refused reason=cartridge" in trace and cart.read_bytes() == data, "refused before anything runs")
+
+        # The same contract without a window.
+        def headless(mode, path):
+            log.unlink(missing_ok=True)
+            done = subprocess.run([argv[0], "--sega-cd", "--bios", str(c.bios), "--cue", str(c.cue), mode, str(path), "--windowless"], env={**c.env, **env}, capture_output=True, text=True, timeout=120)
+            return done, log.read_text() if log.exists() else ""
+
+        declared = tmp / "headless.txt"
+        declared.write_text(script + "1000 1 press UP\n")
+        done, args = headless("--record", tmp / "headless-record.txt")
+        r.ok(option(args, "--ram-cartridge") == scratch and "--ram-cartridge-out" not in args and cart.read_bytes() == data, f"headless recording with the setting on: a scratch cartridge: {done.stdout}")
+        done, args = headless("--replay", declared)
+        r.ok(option(args, "--ram-cartridge") == scratch and "--ram-cartridge-out" not in args and cart.read_bytes() == data, f"headless replay: the cartridge the script names: {done.stdout}")
 
         cart.unlink()
         _, args = session("recording before the first play", ["scd_record on", *PLAY], {"FAKE_SCD_RECORD": "segarecomp-input-script 1\nram-cartridge 131072\n"})
