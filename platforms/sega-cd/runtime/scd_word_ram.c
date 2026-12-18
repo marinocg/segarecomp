@@ -109,6 +109,35 @@ static int scd_word_ram_sub_mode_apply(ScdMachine *m, uint32_t value) {
   return 0;
 }
 
+/* SEG-155-T001: the 1M-mode image views (contract section 6). Both are views of one 128 KiB bank; the offsets below are byte
+ * offsets inside that bank, which scd_bank_offset maps into the 2M-layout storage. Source: Genesis Plus GX core/cd_hw/gfx.c
+ * (cell_ram_*, dot_ram_*, gfx_init lut_offset / lut_prio), tag G: no second independent source has been consulted.
+ *
+ * Cell image (main, $220000-$23FFFF, the bank main owns): a 256 KiB window over the same bank. The index i = (address >> 2) & $7FFF
+ * is split by region into a cell vertical line (bits 2-0, times $100), a cell column (times 4) and a cell row (times $800);
+ * the regions are 64x32, 64x16, 64x8 and (twice) 64x4 cells of the bank. The low two address bits and bit 16 pass through. */
+static uint32_t scd_cell_image_bank_byte(uint32_t address) {
+  const uint32_t i = (address >> 2) & 0x7FFFU;
+  uint32_t offset = (i & 7U) << 8;
+  if (i < 0x4000U) offset |= (((i >> 8) & 0x3FU) << 2) | (((i >> 3) & 0x1FU) << 11);
+  else if (i < 0x6000U) offset |= (((i >> 7) & 0x3FU) << 2) | (((i >> 3) & 0x0FU) << 11);
+  else if (i < 0x7000U) offset |= ((((i >> 6) & 0x3FU) << 2) | (((i >> 3) & 0x07U) << 11)) | 0x8000U;
+  else if (i < 0x7800U) offset |= ((((i >> 5) & 0x3FU) << 2) | (((i >> 3) & 0x03U) << 11)) | 0xC000U;
+  else offset |= ((((i >> 5) & 0x3FU) << 2) | (((i >> 3) & 0x03U) << 11)) | 0xE000U;
+  return offset | (address & 0x10003U);
+}
+
+/* Dot image priority (PM1 PM0 of the memory-mode register, applied per 4-bit pixel): 0 normal, 1 underwrite (a non-zero
+ * stored pixel is kept), 2 overwrite (a zero new pixel keeps the stored one), 3 invalid (the stored byte is kept). */
+static uint8_t scd_dot_priority(uint32_t pm, uint8_t prev, uint8_t next) {
+  switch (pm & 3U) {
+    case 1U: return (uint8_t)((((prev & 0x0FU) != 0U) ? (prev & 0x0FU) : (next & 0x0FU)) | (((prev & 0xF0U) != 0U) ? (prev & 0xF0U) : (next & 0xF0U)));
+    case 2U: return (uint8_t)((((next & 0x0FU) != 0U) ? (next & 0x0FU) : (prev & 0x0FU)) | (((next & 0xF0U) != 0U) ? (next & 0xF0U) : (prev & 0xF0U)));
+    case 3U: return prev;
+    default: return next;
+  }
+}
+
 /* `address` is the main view folded to $200000-$23FFFF or the sub view folded to $080000-$0DFFFF. */
 int scd_word_ram_access(ScdMachine *m, uint32_t cpu, uint32_t address, uint32_t width, int is_write, uint32_t *value, uint32_t pc) {
   uint32_t offset;
@@ -123,11 +152,30 @@ int scd_word_ram_access(ScdMachine *m, uint32_t cpu, uint32_t address, uint32_t 
       }
       offset = address - UINT32_C(0x00200000);
     } else {
-      if (address >= UINT32_C(0x00220000)) return scd_fail(m, cpu, SCD_STOP_WORDRAM_CELL_IMAGE_UNSUPPORTED, pc, address);
-      offset = scd_bank_offset(scd_main_bank(m), address - UINT32_C(0x00200000));
+      if (address >= UINT32_C(0x00220000)) { /* the cell image of the bank main owns (SEG-155-T001) */
+        offset = scd_bank_offset(scd_main_bank(m), scd_cell_image_bank_byte(address - UINT32_C(0x00220000)));
+        if (width != 1U) offset &= ~UINT32_C(1);
+      } else {
+        offset = scd_bank_offset(scd_main_bank(m), address - UINT32_C(0x00200000));
+      }
     }
   } else if (address < UINT32_C(0x000C0000)) {
-    if (m->ga.mode & SCD_MODE_1M) return scd_fail(m, cpu, SCD_STOP_WORDRAM_DOT_IMAGE_UNSUPPORTED, pc, address);
+    if (m->ga.mode & SCD_MODE_1M) { /* the dot image of the bank the sub owns (SEG-155-T001): one byte of the bank holds two pixels */
+      const uint32_t index = (address - UINT32_C(0x00080000)) >> 1;
+      const uint32_t phys = scd_bank_offset(scd_main_bank(m) ^ 1U, index & 0x1FFFFU);
+      if (!is_write) {
+        const uint32_t byte = m->word_ram[phys];
+        *value = width == 1U ? ((address & 1U) ? (byte & 0x0FU) : (byte >> 4)) : ((byte & 0x0FU) | ((byte << 4) & 0xF00U));
+      } else {
+        const uint8_t prev = m->word_ram[phys];
+        uint8_t next;
+        if (width == 1U) next = (address & 1U) ? (uint8_t)((prev & 0xF0U) | (*value & 0x0FU)) : (uint8_t)((prev & 0x0FU) | ((*value & 0x0FU) << 4));
+        else next = (uint8_t)((*value & 0x0FU) | ((*value >> 4) & 0xF0U));
+        m->word_ram[phys] = scd_dot_priority((m->ga.mode >> 3) & 3U, prev, next);
+        SCD_OVERLAY_NOTE_WRITE(m, SCD_MEMORY_WORD, phys, 1U);
+      }
+      return 0;
+    }
     if (m->ga.mode & SCD_MODE_RET) { /* 2M owned by main: DTACK is withheld, the sub waits (scheduler) */
       m->sub_wait_request = 1U;
       scd_log(m, 0x52U, address, (uint32_t)is_write);

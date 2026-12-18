@@ -159,8 +159,8 @@ int main(void) {
     access(SCD_MAIN, 0x200002U, 0, &v2);
     row(v == 0x1011U && s == 0x1213U && v2 == 0x1415U, "1M banks are the word interleave of the 2M space (RET=0: main bank 0)");
   }
-  row(access(SCD_SUB, 0x080000U, 0, &v) == SCD_STOP_WORDRAM_DOT_IMAGE_UNSUPPORTED, "1M: the sub dot-image view is a typed stop");
-  row(access(SCD_MAIN, 0x220000U, 0, &v) == SCD_STOP_WORDRAM_CELL_IMAGE_UNSUPPORTED, "1M: the main cell-image view is a typed stop");
+  row(access(SCD_SUB, 0x080000U, 0, &v) == 0 && v == 0x0102U, "1M: a sub word read of the dot image gives the two pixels of one bank byte ($12 -> $0102)");
+  row(access(SCD_MAIN, 0x220000U, 0, &v) == 0 && v == 0x1011U, "1M: a main read of the first cell-image word is the first word of its bank");
   v = 0xBEEFU;
   access(SCD_MAIN, 0x200100U, 1, &v);
   v = 0x1234U;
@@ -293,6 +293,68 @@ int main(void) {
       "RES0 = 0: peripheral reset (timer, enables, pending, CDD/CDC registers to defaults, 75 Hz clock restarted)");
   row(m->ga.comstat[0] == 0x7700U && m->ga.ien2_mirror == 1U && m->ga.ifl2 == 1U && main_read_byte(0x00) == 0x81U,
       "... communication registers and the main-side IFL2/IEN2 view are kept");
+
+  /* ---- SEG-155-T001: 1M dot image (sub) and cell image (main), single source G (GPGX gfx.c) ---- */
+  {
+    uint32_t a = 0U, b = 0U;
+    fresh();
+    sub_write_byte(0x03, 0x04); /* 1M, RET = 0: main bank 0, sub bank 1 */
+    m->word_ram[2] = 0x12U; m->word_ram[3] = 0x34U; /* bank 1 bytes 0 and 1 */
+    row(bus_read(SCD_SUB, 0x080000U, &a) == 0 && a == 0x0102U && bus_read(SCD_SUB, 0x080002U, &b) == 0 && b == 0x0304U,
+        "dot image: a word read shows one bank byte per word, the high nibble in bits 11-8, the low in bits 3-0");
+    {
+      uint32_t hi = 0U, lo = 0U;
+      scd_read(m, SCD_SUB, 0x080000U, 1U, &hi, 0U);
+      scd_read(m, SCD_SUB, 0x080001U, 1U, &lo, 0U);
+      row(hi == 0x1U && lo == 0x2U, "dot image: byte reads give the high nibble at an even address, the low nibble at an odd one");
+    }
+    row(bus_read(SCD_SUB, 0x0A0000U, &a) == 0 && a == 0x0000U && bus_read(SCD_SUB, 0x09FFFEU, &b) == 0,
+        "dot image: the whole $080000-$0BFFFF window is accessible");
+    sub_write_byte(0x03, 0x04U);
+    m->word_ram[2] = 0x12U;
+    row(scd_write(m, SCD_SUB, 0x080000U, 1U, 0x0FU, 0U) == 0 && m->word_ram[2] == 0xF2U, "dot image, normal: a byte write to an even address replaces the high nibble");
+    row(scd_write(m, SCD_SUB, 0x080001U, 1U, 0x09U, 0U) == 0 && m->word_ram[2] == 0xF9U, "dot image, normal: a byte write to an odd address replaces the low nibble");
+    row(scd_write(m, SCD_SUB, 0x080000U, 1U, 0x1AU, 0U) == 0 && m->word_ram[2] == 0xA9U, "dot image: a byte write keeps only the low nibble of the value");
+    row(bus_write(SCD_SUB, 0x080000U, 0x0C07U) == 0 && m->word_ram[2] == 0xC7U, "dot image, normal: a word write takes bits 11-8 and 3-0");
+    sub_write_byte(0x03, 0x04U | 0x08U); /* PM = 1 underwrite */
+    m->word_ram[2] = 0xF0U;
+    bus_write(SCD_SUB, 0x080000U, 0x0A0BU);
+    row(m->word_ram[2] == 0xFBU, "dot image, underwrite: a non-zero stored pixel is kept, a zero one is filled ($F0 + $AB -> $FB)");
+    sub_write_byte(0x03, 0x04U | 0x10U); /* PM = 2 overwrite */
+    m->word_ram[2] = 0xF2U;
+    bus_write(SCD_SUB, 0x080000U, 0x0005U);
+    row(m->word_ram[2] == 0xF5U, "dot image, overwrite: a zero new pixel keeps the stored one, a non-zero replaces it ($F2 + $05 -> $F5)");
+    sub_write_byte(0x03, 0x04U | 0x18U); /* PM = 3 invalid */
+    bus_write(SCD_SUB, 0x080000U, 0x0909U);
+    row(m->word_ram[2] == 0xF5U, "dot image, priority mode 3: the stored byte is kept");
+    sub_write_byte(0x03, 0x04U);
+    row(m->word_ram[0] == 0U && m->word_ram[1] == 0U && main_read_byte(0x03) == 0x04U, "dot image: only the sub's bank changes, never main's");
+    /* the mode and ownership gate: 2M mode has no dot image */
+    fresh();
+    row(access(SCD_SUB, 0x0C0000U, 0, &a) == SCD_STOP_OPEN_BUS_READ, "2M: the bank window is not mapped and no dot image exists (typed stop)");
+    /* cell image of main's bank */
+    fresh();
+    sub_write_byte(0x03, 0x04U);
+    row(bus_write(SCD_MAIN, 0x220004U, 0xABCDU) == 0 && m->word_ram[0x100 / 2 * 4] == 0xABU && m->word_ram[0x100 / 2 * 4 + 1] == 0xCDU,
+        "cell image: address bits 4-2 select the cell line, $220004 is line 1 of cell 0 (bank offset $100)");
+    row(bus_write(SCD_MAIN, 0x220020U, 0x1122U) == 0 && m->word_ram[0x800 / 2 * 4] == 0x11U, "cell image: address bits 7-5 select the cell row, $220020 is bank offset $800");
+    row(bus_write(SCD_MAIN, 0x220400U, 0x3344U) == 0 && m->word_ram[4 / 2 * 4] == 0x33U, "cell image: address bits 15-10 select the cell column, $220400 is bank offset 4");
+    scd_write(m, SCD_MAIN, 0x220403U, 1U, 0x55U, 0U);
+    row(m->word_ram[7 / 2 * 4 + 1] == 0x55U, "cell image: a byte write keeps the low address bits ($220403 is bank offset 7)");
+    bus_write(SCD_MAIN, 0x230020U, 0x6677U);
+    row(m->word_ram[0x10800 / 2 * 4] == 0x66U, "cell image: the upper 64 KiB of the window is the bank's upper half ($230020 is bank offset $10800)");
+    bus_write(SCD_MAIN, 0x238000U, 0x8899U);
+    row(m->word_ram[0x18000 / 2 * 4] == 0x88U, "cell image: $238000 is bank offset $18000");
+    bus_write(SCD_MAIN, 0x23E000U, 0xAABBU);
+    row(m->word_ram[0x1E000 / 2 * 4] == 0xAAU, "cell image: $23E000 is bank offset $1E000");
+    row(bus_read(SCD_MAIN, 0x220004U, &a) == 0 && a == 0xABCDU && bus_read(SCD_MAIN, 0x200100U, &b) == 0 && b == 0xABCDU,
+        "cell image and the linear bank view are two views of the same bank bytes");
+    row(m->word_ram[2] == 0U && m->word_ram[3] == 0U, "cell image: the sub's bank is untouched");
+    sub_write_byte(0x03, 0x05U); /* swap: RET = 1 -> main now sees bank 1 */
+    row(bus_write(SCD_MAIN, 0x220004U, 0x0102U) == 0 && m->word_ram[0x100 / 2 * 4 + 2] == 0x01U, "cell image follows the bank main owns after a swap (bank 1)");
+    fresh(); /* 2M, main owns Word RAM: there is no cell image */
+    row(access(SCD_MAIN, 0x220000U, 0, &a) == 0 && a == 0U, "2M: $220000 is the linear Word RAM (no cell image)");
+  }
 
   /* ---- CDD play sequence (GPGX default latency) ---- */
   fresh();
