@@ -217,11 +217,69 @@ static void controls(void) {
   m.now = UINT64_MAX;
   assert(sat_run(&m, 1) == SH2_CYCLE_OVERFLOW);
 }
+static void setup_dma(void) {
+  boot();
+  sat_slave(&m, 1);
+  master->sleeping = slave->sleeping = 1;
+  master->pc = 0x900a;
+  master->image = 3;
+  store(master, master->vbr + 4 * SAT_DMA_END, 4, 0x900c);
+  store(master, master->vbr + 4 * SAT_CAPTURE, 4, 0x900c);
+  m.cartridge[3] = 41;
+  m.cartridge[7] = 42;
+}
+
+static uint64_t dma_replay(unsigned budget) {
+  setup_dma();
+  digest = 0;
+  m.trace = record;
+  assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH + 12, 8) == SH2_OK);
+  finish(budget);
+  assert(m.now == 3 && m.dma.pending && master->sleeping && !m.dma.acknowledgements);
+  store(slave, SAT_TO_MASTER, 2, 0);
+  m.dma.masked = 0;
+  assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(m.chip[0].acknowledgements == 1 && m.dma.pending && master->sr == 0x80);
+  finish(budget);
+  assert(master->r[0] == 42 && master->r[9] == 2 && master->r[15] == vectors[0].stack_top);
+  assert(!m.dma.pending && m.dma.acknowledgements == 1 && !slave->cycles);
+  mix(master->cycles);
+  mix(m.now);
+  return digest;
+}
+
+static void dma_checks(void) {
+  setup_dma();
+  uint32_t dst = SAT_HIGH + 12;
+  assert(sat_dma_start(&m, SAT_LOW, dst, 8) == SH2_BAD_INPUT);
+  assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH + SAT_SIZE - 4, 8) == SH2_BAD_INPUT);
+  assert(sat_dma_start(&m, SAT_ABUS, dst, 0) == SH2_BAD_INPUT);
+  assert(sat_dma_start(&m, SAT_ABUS, dst, 6) == SH2_BAD_INPUT);
+  assert(sat_dma_start(&m, SAT_ABUS + 1020, dst, 8) == SH2_BAD_INPUT);
+  assert(!get(master, dst, 4));
+  assert(sat_dma_start(&m, SAT_ABUS, dst, 8) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, dst, 4) == 41);
+  sat_dma_reset(&m);
+  assert(sat_run(&m, 1) == SH2_SLEEPING && !m.dma.pending && !get(master, dst + 4, 4));
+  assert(sat_dma_start(&m, SAT_ABUS, dst, 8) == SH2_OK);
+  m.dma.masked = 0;
+  assert(sat_run(&m, 1) == SH2_BUDGET && !get(master, dst + 4, 4));
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, dst + 4, 4) == 42);
+  assert(!m.dma.pending && !m.dma.acknowledgements && master->sleeping);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.dma.pending && master->sleeping);
+  finish(1);
+  assert(m.dma.acknowledgements == 1 && master->r[0] == 42);
+  uint64_t expected = dma_replay(128);
+  assert(dma_replay(1) == expected);
+  assert(dma_replay(7) == expected);
+  printf("dma digest=%llx\n", (unsigned long long)expected);
+}
 int main(void) {
   memory();
   guarded();
   polling();
   controls();
+  dma_checks();
   for (int irq = 0; irq <= 1; ++irq) {
     uint64_t expected = replay(128, irq);
     assert(replay(1, irq) == expected);

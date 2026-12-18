@@ -117,6 +117,7 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   }
   memset(m, 0, sizeof(*m));
   m->sound_held = 1;
+  sat_dma_reset(m);
   for (unsigned i = 0; i < 2; ++i) {
     sat_chip *c = &m->chip[i];
     c->board = m;
@@ -127,11 +128,52 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   return SH2_OK;
 }
 
+void sat_dma_reset(sat_machine *m) {
+  memset(&m->dma, 0, sizeof m->dma);
+  m->dma.masked = 1;
+}
+
+// Only the contiguous, aligned A-bus -> high work RAM direct-mode path.
+sh2_stop sat_dma_start(sat_machine *m, uint32_t src, uint32_t dst, uint32_t length) {
+  if (m->dma.remaining || m->dma.finishing || m->dma.pending ||
+      !length || ((src | dst | length) & 3) || length > sizeof m->cartridge ||
+      src - SAT_ABUS > sizeof m->cartridge - length || dst - SAT_HIGH > SAT_SIZE - length)
+    return SH2_BAD_INPUT;
+  if (UINT64_MAX - m->now < length / 4 + 1)
+    return SH2_CYCLE_OVERFLOW;
+  m->dma.src = src;
+  m->dma.dst = dst;
+  m->dma.remaining = length;
+  m->dma.due = m->now + 1;
+  return SH2_OK;
+}
+
+static void dma_edge(sat_machine *m) {
+  m->now = m->dma.due;
+  if (m->dma.finishing) {
+    m->dma.finishing = 0;
+    m->dma.pending = 1;
+    return;
+  }
+  uint32_t value = read_be(m->cartridge + (m->dma.src - SAT_ABUS), 4);
+  write_be(ram(m, m->dma.dst, 4), 4, value);
+  if (m->trace) {
+    m->trace(m->observer, m->now, SAT_DMA, m->dma.src, 4, 0, value);
+    m->trace(m->observer, m->now, SAT_DMA, m->dma.dst, 4, 1, value);
+  }
+  m->dma.src += 4;
+  m->dma.dst += 4;
+  m->dma.remaining -= 4;
+  m->dma.finishing = !m->dma.remaining;
+  ++m->dma.due;
+}
+
 // A sleeping chip participates only when a level can wake it. Keep device
 // latches separate from the CPU's single sampled input until arbitration.
 static void inputs(sat_chip *c) {
-  c->cpu.irq_level = c->capture ? 8 : 0;
-  c->cpu.irq_vector = c->capture ? SAT_CAPTURE : 0;
+  int dma = c->id == SAT_MASTER && c->board->dma.pending && !c->board->dma.masked;
+  c->cpu.irq_level = c->capture ? 8 : dma ? 5 : 0;
+  c->cpu.irq_vector = c->capture ? SAT_CAPTURE : dma ? SAT_DMA_END : 0;
 }
 
 sh2_stop sat_run(sat_machine *m, uint64_t budget) {
@@ -151,11 +193,17 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
         when = time;
       }
     }
-    if (m->command && (!next || m->command_due <= when)) {
+    int transfer = m->dma.remaining || m->dma.finishing;
+    if (m->command && (!next || m->command_due <= when) &&
+        (!transfer || m->command_due <= m->dma.due)) {
       m->now = m->command_due;
       sat_slave(m, m->command == SAT_SSHON);
       m->command = 0;
       ++m->completed;
+      continue;
+    }
+    if (transfer && (!next || m->dma.due <= when)) {
+      dma_edge(m);
       continue;
     }
     if (!next)
@@ -175,8 +223,13 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       return status;
     next->ready = when + (s->cycles - before);
     if (status == SH2_EVENT) {
-      next->capture = 0;
-      ++next->acknowledgements;
+      if (s->irq_vector == SAT_DMA_END) {
+        m->dma.pending = 0;
+        ++m->dma.acknowledgements;
+      } else {
+        next->capture = 0;
+        ++next->acknowledgements;
+      }
       inputs(next);
     }
   }
