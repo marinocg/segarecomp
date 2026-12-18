@@ -16,10 +16,14 @@ Both ended the machine with a typed stop (`wordram_dot_image_unsupported`, `word
 4. Not changed: a sub read of `$0C0000-$0DFFFF` in 2M mode stays the typed stop `open_bus_read`; VDP DMA from the cell image and the graphics ASIC in 1M mode stay typed stops.
    No unanswered read became a success.
 
+5. A word write to `$FF8002` is a memory-mode write of its low byte (the contract said "no effect"; GPGX `scd_write_word` case 0x02 applies it). Pitfall switches modes this way, so
+   its `open_bus_read` stop was the consequence of this earlier divergence, not a real access to the absent 2M window.
+6. CDC destination 5 (PRG RAM) is implemented (GPGX `prg_ram_dma_w`); destination 4 (PCM RAM) stays a typed stop.
+
 ## Consequences
 
-Batman Returns on the native firmware passes its dot-image stop and ends at a later frontier (a boot-area image without a return target, recorded in SEG-155-T001). Pitfall is unchanged: its stop is a discarded read
-of the absent window in 2M mode.
+Batman Returns on the native firmware passes its dot-image stop and ends at a later frontier (a boot-area image without a return target, recorded in SEG-155-T001). Pitfall passes `open_bus_read` and `cdc_destination_unsupported` and then runs without a stop, but sits waiting for the Z80 sound driver
+(main polls a Z80 RAM mailbox): the Z80 faults with a code mismatch because the driver is uploaded after reset release (see the task record).
 
 ## Evidence
 

@@ -142,7 +142,7 @@ direction.
 | `$00` (hi) | `IEN2` view (bit 7), `IFL2` (bit 0: writing 1 raises the sub level-2 request when `IEN2` = 1, otherwise dropped; writing 0 does nothing) | LED byte (also read at `$FF8006`; a byte write to `$FF8006` stores it too) | | V2 (GPGX `mem68k.c` case 0x00, MAME `scd_a12000_halt_reset_w` `& 0x0100 && irq_mask & 0x04`); `$FF8006` G |
 | `$01` (lo) | `SBRQ` (bit 1), `SRES` (bit 0, 0 = reset/halt asserted). `SRES` 0 -> 1 makes the sub take its reset exception from `PRG[0..7]` (every stop level clears); `SBRQ` = 1 halts the sub; writing `SRES` = 0 halts it and reads back `$02`. `SBRQ` reads 0 when the sub is halted while in STOP | `RESET` status: reads 1; writing 0 is the **peripheral reset** (below) | main: V2 (GPGX, MAME); power-on value `$02`: V1 (GPGX `scd_reset`); the STOP readback rule and the peripheral reset: **G** (GPGX "verified on real hardware"; MAME no special case) |
 | `$02` (hi) | write-protect `WP` (main writes) | `WP` read-only (sub writes act as memory-mode writes, below) | | V2 (GPGX, MAME `segacd_sub_memory_mode_w_8_15` "no effect") |
-| `$03` (lo) | `BK1:BK0` (7-6), `MODE` (2, read), `DMNA` (1), `RET` (0) | `PM1:PM0` (4-3), `MODE` (2), `DMNA` (1, read), `RET` (0); a byte write to `$02` or `$03` is a memory-mode write, a word write to `$02` has no effect | ownership state machine, section 6; `PM` is stored and read by the sub only (it acts on graphics and dot-image writes, not modelled) | V2 for the 2M handoff and 1M swap (GPGX, MAME); the rest **G** (section 6) |
+| `$03` (lo) | `BK1:BK0` (7-6), `MODE` (2, read), `DMNA` (1), `RET` (0) | `PM1:PM0` (4-3), `MODE` (2), `DMNA` (1, read), `RET` (0); a byte write to `$02` or `$03` is a memory-mode write, a word write to `$02` is a memory-mode write of its low byte (SEG-155-T001; GPGX `scd_write_word` case 0x02) | ownership state machine, section 6; `PM` is stored and read by the sub only (it acts on graphics and dot-image writes, not modelled) | V2 for the 2M handoff and 1M swap (GPGX, MAME); the rest **G** (section 6) |
 | `$04` | `EDT`/`DSR`/`DD` (bits 7, 6, 2-0) read; low byte reads 0 | `EDT`/`DSR` (7-6), `DD` (2-0) writable (CDC destination) | a write clears `EDT`/`DSR`, re-selects the writer of a started transfer and resets the DMA address `$0A` | V2 destinations (GPGX `cdc_dma_init`, MAME `DMA_PRG 0x0500`, `DMA_WRAM 0x0700`); `$0A` reset: V1 (GPGX citing MCDV); re-selection G |
 | `$05` | reads 0 | CDC register address (4 bits) | | V2 |
 | `$06`-`$07` | `$06` byte reads the LED, `$07` reads 1 | `$07` byte / `$06` word: CDC register data (section 7) | | V2 (GPGX `cdc_reg_w/r`; register map of the LC8951); main bytes G |
@@ -260,8 +260,8 @@ processor the destination names returns the register and, unless `EDT` is set, l
 the transfer ends exactly as a DMA transfer does (`DBC` = `$FFFF`, `!DTBSY`/`!DTEN` high, `DTEI` active, level 5 on the /INT edge with
 `IEN5`) and `EDT` is set while `DSR` stays; the next read clears `DSR`. A read by the other processor, a byte read, or a read after
 `DSR` fell returns the register and moves nothing. A word write to `$FF8008` performs the same read (GPGX: "also read on write"). A byte
-write is a typed stop. Destinations 4 (PCM RAM) and 5 (PRG RAM) stay typed stops `cdc_destination_unsupported` (PRG RAM addressing is V2
-and recorded for SEG-063). Transfers carry no duration (the data is available at once; the reference's own sub-read timing is "not
+write is a typed stop. Destination 4 (PCM RAM) stays a typed stop `cdc_destination_unsupported`. Destination 5 (PRG RAM, SEG-155-T001) writes 16-bit words to `($FF800A << 3) & $7FFFE` with the same source and
+address advance as Word RAM, ignoring the write protect (G, GPGX `prg_ram_dma_w`; MAME `DMA_PRG`). Transfers carry no duration (the data is available at once; the reference's own sub-read timing is "not
 immediately available", GPGX comment).
 
 ## 8. CDD subset

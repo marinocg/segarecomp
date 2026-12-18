@@ -143,7 +143,7 @@ int main(void) {
   row(sub_write_byte(0x03, 0x19) == 0 && sub_read_byte(0x03) == 0x19U && main_read_byte(0x03) == 0xC1U,
       "PM1/PM0 are stored and read by the sub only (no RET/MODE change)");
   row(sub_write_byte(0x02, 0x01) == 0 && sub_read_byte(0x03) == 0x01U, "the $FF8002 byte reaches the memory-mode register (PM cleared)");
-  row(sub_write(0x02U, 2U, 0x0004U) == 0 && sub_read_byte(0x03) == 0x01U, "a word write to $FF8002 has no effect");
+  row(sub_write(0x02U, 2U, 0x2A04U) == 0 && sub_read_byte(0x03) == 0x04U, "a word write to $FF8002 is a memory-mode write of its low byte (MODE = 1)");
 
   /* ---- 1M banks ---- */
   fresh();

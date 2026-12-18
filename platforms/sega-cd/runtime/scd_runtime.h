@@ -492,6 +492,7 @@ typedef struct ScdGateArray {
 #define SCD_DMA_TARGET_2M 1U
 #define SCD_DMA_TARGET_BANK0 2U
 #define SCD_DMA_TARGET_BANK1 3U
+#define SCD_DMA_TARGET_PRG 4U /* SEG-155-T001: destination 5, the sub program RAM */
 
 typedef struct ScdCdc {
   uint8_t address;          /* $FF8005 */

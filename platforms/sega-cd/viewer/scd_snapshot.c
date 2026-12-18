@@ -376,7 +376,7 @@ static int get_cdc(SvcReader *r, ScdMachine *s) {
   GU8(c->dma_state); GU8(c->dma_target); GU64(c->dma_base); GU32(c->dma_total); GU32(c->dma_done);
   svc_r_bytes(r, c->buffer, sizeof c->buffer);
   REQ(svc_r_done(r));
-  REQ(c->dma_state <= SCD_DMA_HALTED && c->dma_target <= SCD_DMA_TARGET_BANK1 && c->edt <= 1U && c->dsr <= 1U && c->destination <= 7U);
+  REQ(c->dma_state <= SCD_DMA_HALTED && c->dma_target <= SCD_DMA_TARGET_PRG && c->edt <= 1U && c->dsr <= 1U && c->destination <= 7U);
   REQ(c->decoder_end < TICKS_LIMIT && c->dma_base <= s->now + FRAME_TICKS_OF(s) * 4U);
   return 1;
 }

@@ -46,6 +46,21 @@ static uint32_t scd_bank_offset(uint32_t bank, uint32_t offset) { return (offset
  * copies only on a mode switch): those writes are lost. */
 static void scd_cdc_dma_move(ScdMachine *m, uint32_t length) {
   const uint32_t words = length >> 1;
+  if (m->cdc.dma_target == SCD_DMA_TARGET_PRG) { /* SEG-155-T001: PRG RAM (GPGX prg_ram_dma_w): the same address rule, 512 KiB, no write protect */
+    uint32_t src = m->cdc.dac & 0x3FFEU, dst = ((uint32_t)m->cdc.dma_address << 3) & 0x7FFFEU, i;
+    m->cdc.dma_address = (uint16_t)(m->cdc.dma_address + (words >> 2));
+    m->cdc.dac = (uint16_t)(m->cdc.dac + (words << 1));
+    for (i = 0; i < words; ++i) {
+      m->prg_ram[dst] = m->cdc.buffer[src];
+      m->prg_ram[dst + 1U] = m->cdc.buffer[src + 1U];
+      SCD_OVERLAY_NOTE_WRITE(m, SCD_MEMORY_PRG, dst, 2U);
+      src = (src + 2U) & 0x3FFEU;
+      dst = (dst + 2U) & 0x7FFFEU;
+    }
+    m->cdc.dma_done += words << 1;
+    return;
+  }
+  {
   const int to_2m = m->cdc.dma_target == SCD_DMA_TARGET_2M;
   const uint32_t mask = to_2m ? 0x3FFFEU : 0x1FFFEU;
   const int live = to_2m == !(m->ga.mode & SCD_MODE_1M);
@@ -64,6 +79,7 @@ static void scd_cdc_dma_move(ScdMachine *m, uint32_t length) {
   }
   if (!live && words != 0U) scd_log(m, 0x94U, words, m->cdc.dma_target);
   m->cdc.dma_done += words << 1;
+  }
 }
 
 /* The end of a transfer, common to the DMA writers and the host reads (GPGX): the byte counter resets, !DTBSY and !DTEN clear and the
@@ -149,8 +165,11 @@ static int scd_cdc_dma_init(ScdMachine *m, uint32_t pc) {
     m->cdc.dsr = 1U;
     scd_cdc_host_fetch(m);
     break;
+  case 5: /* PRG RAM (SEG-155-T001) */
+    m->cdc.dma_target = SCD_DMA_TARGET_PRG;
+    m->cdc.dma_state = SCD_DMA_RUNNING;
+    break;
   case 4: /* PCM RAM */
-  case 5: /* PRG RAM */
     return scd_fail(m, SCD_SUB, SCD_STOP_CDC_DESTINATION_UNSUPPORTED, pc, m->cdc.destination);
   case 7:
     if (m->ga.mode & SCD_MODE_1M) {
