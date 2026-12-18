@@ -45,6 +45,7 @@ fs::path utf8_path(const std::string &text) { return fs::path(std::u8string(rein
 void verify_disc_mod(const LibraryEntry &entry, const segarecomp::mod::Package &mp, const fs::path &cue, PatchPreview &out) {
   const segarecomp::mod::Manifest &m = mp.manifest;
   const char *const wrong_disc = "This mod was made for a different disc or revision. It is only applied to the exact original disc it was made for, never to a similar one.";
+  if (entry.sega_cd.native()) { out.error = scd::message(scd::Refusal::native_mod_unsupported); return; }
   if (!entry.sega_cd.disc_identity.empty() && entry.sega_cd.disc_identity != m.disc_identity) { out.error = wrong_disc; return; }   // a measured identity already answers; nothing is hashed again
   if (const auto r = segarecomp::mod::check_standalone(m)) { out.error = refusal_for(r->message); return; }
   if (has_runtime_payload(m))
@@ -481,6 +482,7 @@ scd::Status patched_copy_status(const scd::Status &status) {
 
 scd::Status scd_variant_status(const LibraryEntry &entry, const std::string &variant, const fs::path &library_root) {
   if (variant.empty()) return scd::quick_status(entry.sega_cd);
+  if (entry.sega_cd.native()) return scd_refused(scd::State::stale, scd::Refusal::native_mod_unsupported);
   const InstalledPatch *mod = entry.find_patch(variant);
   std::error_code ec;
   if (mod == nullptr) return scd_refused(scd::State::stale, scd::Refusal::mod_package_missing);
