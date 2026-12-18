@@ -30,6 +30,8 @@ static void write_be(uint8_t *bytes, unsigned width, uint32_t value) {
 sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
   sat_chip *c = ctx;
   sat_machine *m = c->board;
+  if (c->held)
+    return SH2_BUS_ERROR;
   uint8_t *bytes = ram(m, address, width);
   if (address == SAT_COMREG) {
     if (!write || width != 1 || c->id != SAT_MASTER || m->command ||
@@ -96,10 +98,11 @@ static void restart(sat_chip *c, int start) {
   c->held = !start;
   c->capture = 0;
   c->ready = c->board->now;
-  c->cpu = (sh2_state){.ctx = c, .frame = frame, .read_pair = pair, .bus = sat_bus, .matches = matches,
-                       .pc = c->boot.entry, .image = c->boot.image,
-                       .vbr = c->boot.vbr, .r = {[3] = c->boot.request, [4] = c->boot.reply,
-                             [5] = c->boot.notify, [15] = c->boot.stack_top}};
+  c->cpu = (sh2_state){
+      .ctx = c, .frame = frame, .read_pair = pair, .bus = sat_bus, .matches = matches,
+      .pc = c->boot.entry, .image = c->boot.image, .vbr = c->boot.vbr,
+      .r = {[3] = c->boot.request, [4] = c->boot.reply,
+            [5] = c->boot.notify, [15] = c->boot.stack_top}};
 }
 
 void sat_slave(sat_machine *m, int start) {
@@ -196,6 +199,8 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
     int transfer = m->dma.remaining || m->dma.finishing;
     if (m->command && (!next || m->command_due <= when) &&
         (!transfer || m->command_due <= m->dma.due)) {
+      if (m->unknown_control_delay)
+        return SH2_TIMING_UNAVAILABLE;
       m->now = m->command_due;
       sat_slave(m, m->command == SAT_SSHON);
       m->command = 0;
@@ -208,7 +213,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
     }
     if (!next)
       return SH2_SLEEPING;
-    if (next->unknown_wait)
+    if (next->unknown_wait || (next->cpu.sleeping && m->unknown_wake_delay))
       return SH2_TIMING_UNAVAILABLE;
     if (next->unknown_visibility)
       return SH2_CHANGED;

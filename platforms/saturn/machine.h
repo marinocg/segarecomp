@@ -40,6 +40,7 @@ struct sat_machine {
     int finishing, pending, masked;
   } dma;
   int sound_held;
+  int unknown_control_delay, unknown_wake_delay;
   uint64_t now, command_due, completed;
   unsigned command;
   sat_trace trace;

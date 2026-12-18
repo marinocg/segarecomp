@@ -1,7 +1,7 @@
 # Sega Saturn machine outline
 
-Status: design for future platform work. The [SH-2 slice](sh2.md) runs authored
-programs without a console. No Saturn boot, frame, audio or game compatibility
+Status: [synthetic dual-CPU replay](../../tests/saturn_native.c) on the
+[SH-2 slice](sh2.md). Sections beyond the bounded replay describe the design. No Saturn boot, frame, audio or game compatibility
 has been demonstrated. Source keys refer to the [hardware ledger](../references/sh2.md).
 
 ## Native execution boundary
@@ -16,8 +16,7 @@ image. Keep each pending slot bound to its original image and PC.
 The [two-instance test](../../tests/sh2_native.c) uses two programs at
 0x8000 and two explicit shared words. It compares split and grouped calls
 and checks a rejected image change. The call order is fixture input.
-Saturn scheduling, reset wiring, memory visibility and arbitration remain
-separate platform work. Linking two independent outputs would duplicate
+The machine replay below replaces the scripted call order. Linking two independent outputs would duplicate
 the dispatcher and page symbols. This fixture requires no symbol prefix.
 
 ## First machine fixture
@@ -127,3 +126,78 @@ Measure title screen, attract mode and controlled gameplay separately. Follow
 [commercial evidence policy](../testing/commercial-games.md). Report only
 bounded classifications and milestone results. Recommend a target change only
 with evidence. No game-specific code belongs in shared behavior.
+
+## Implemented synthetic replay
+
+The [machine](../../platforms/saturn/machine.c) is a strict C11 consumer of
+one generated dispatcher. Build the dev preset and run the focused selection
+from the repository root.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev --target sh2_fixture
+ctest --test-dir build/dev --no-tests=error --output-on-failure -R 'saturn|sh2|architecture_dependency_test|codegen_c11_layering_test|executable_image_forbidden_identifiers_test'
+```
+
+The test generates the authored `--saturn` set in sh2_fixture.cpp. Images 1
+and 2 start at 0x8000, call identical read-only code at 0x8020 in their own
+views and poll. Images 3 and 4 start at 0x9000 with handlers at 0x900c.
+Image 5 is byte-guarded high RAM at 0x06000000. No firmware is loaded.
+The caller owns one stationary board with two embedded bus contexts.
+
+* Use **M** table 1.1 at 28,636,400 Hz after synthetic startup. Zero RAM
+  and registers except for explicit inputs. Master and slave VBR are
+  0x00200000 and 0x00200400. Their descending 4 KiB frame stacks start at
+  0x06100000 and 0x060ff000. R3 and R4 point to 0x00200800 and 0x06000010.
+  R5 targets the peer. The IRQ master gets SSHON in R6 and COMREG in R7.
+  Slave release restores its vector inputs. Reset clears the slave slot,
+  timing history and capture latch. Diagnostic totals survive. Sound stays held.
+* The only shared CPU data windows are 1 MiB each at 0x00200000 and
+  0x06000000. Require natural alignment and big-endian byte order. Other
+  aliases and peripherals are refused except the three write ports below.
+  Frame entry validates the private stack and vector before either push.
+* One budget unit issues one CPU boundary or consumes one device edge.
+  Compare integer next-ready ticks. Ties resolve in order of SMPC completion
+  (including reset), DMA, master and slave. A CPU operation is atomic at
+  issue, including its bus effects. Nominal states and a scripted one-shot
+  additive wait determine its next ready tick. This simplifies the proposed
+  bus completion model above. No in-flight arbitration is inferred.
+  A deadline refusal retains the pending slot and wait. Sleeping CPUs
+  rejoin at the later of their ready tick and the signal. No runnable CPU
+  or device edge returns SH2_SLEEPING. The scheduler reserves ten ticks plus
+  the wait near integer overflow and refuses an unsafe step.
+* **M** pp. 23–24 supplies SSHON and SSHOFF. Only master byte writes 2 and
+  3 at 0x2010001f are accepted. Completion one tick later is a fixture rule.
+  The command latch and completion counter stand in for the full SMPC protocol.
+  **D** §§5–6 supplies the peer capture ports. Each chip has one coalescing
+  input, assigned level 8 and vector 0x60 here. A successful CPU frame
+  acknowledges one source. The generated CPU owns masking, slot deferral,
+  SLEEP and RTE. This omits timer counts and software FRT status clearing.
+* [SCU User's Manual](https://antime.kapsi.fi/sega/files/ST-97-R5-072694.pdf)
+  chapter 2, direct mode and DMA end interrupts, supplies the A-bus to
+  high work RAM route and level-0 end vector 0x4b at priority 5. The host
+  supplies an aligned descriptor within a 1 KiB authored cartridge aperture
+  at 0x02000000. Each tick copies four bytes. The next tick latches completion.
+  Masking retains it. Capture wins a simultaneous request. Slave reset leaves
+  DMA running. SCU reset cancels outstanding beats and completion, preserves
+  committed bytes and restores the mask. No same-bus work RAM copy is offered.
+
+### Evidence limits
+
+The native test compares budgets 1, 7 and 128 (uninterrupted for these
+inputs). Ordered bus fields and terminal state yield polling
+`d8c72bf29f69f66d`, capture `e345aa3b36941536` and DMA `c0a1c7a49b2677e2`.
+The digests freeze this convention. Independent assertions check 41 and 42,
+stacked return PCs, issue and acknowledgement order, restored stacks and
+byte visibility. See **H** §§4–5 and **D** §§3–7 for the CPU and board
+boundaries. Retain the full SH-2 qualification exclusions.
+
+No physical arbitration, cached fetch, standby or physical delay profile
+is admitted. Unknown waits and control or wake delays stop with
+SH2_TIMING_UNAVAILABLE. Unknown instruction visibility stops with SH2_CHANGED
+even for matching RAM. A matching visible slot must retain its original
+image. Hardware qualification requires independent Japanese 352 board
+traces separating intrinsic cycles from fetch, data and DMA occupancy,
+peer and DMA writes before and after purge on each chip, and signal edges
+through first visible fetch for release, capture and SCU wake. Synthetic
+digests cannot supply these measurements.

@@ -31,6 +31,9 @@ static void memory(void) {
   boot();
   assert(sat_init(&m, NULL, SAT_HZ) == SH2_BAD_INPUT);
   assert(sat_init(&m, vectors, 0) == SH2_BAD_INPUT);
+  uint32_t rejected = 0;
+  assert(sat_bus(slave->ctx, SAT_LOW, 4, 0, &rejected) == SH2_BUS_ERROR);
+  sat_slave(&m, 1);
   for (unsigned i = 0; i < 2; ++i) {
     uint32_t end = (i ? SAT_HIGH : SAT_LOW) + SAT_SIZE;
     store(master, end - 4, 4, 0x12345678);
@@ -48,6 +51,7 @@ static void memory(void) {
 
 static void guarded(void) {
   boot();
+  sat_slave(&m, 1);
   master->image = 5;
   master->pc = SAT_HIGH;
   store(master, SAT_HIGH, 4, 0xa0007101);
@@ -175,6 +179,9 @@ static void controls(void) {
   x = SAT_SSHON;
   assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &x) == SH2_BUS_ERROR);
   assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[1].held && !slave->cycles);
+  m.unknown_control_delay = 1;
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && !m.completed && m.chip[1].held);
+  m.unknown_control_delay = 0;
   assert(sat_run(&m, 1) == SH2_BUDGET && m.completed == 1 && slave->pc == 0x8000);
   assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &x) == SH2_BUS_ERROR);
   assert(sat_run(&m, 1) == SH2_BUDGET && slave->pending);
@@ -197,6 +204,9 @@ static void controls(void) {
   store(master, SAT_TO_SLAVE, 2, 0);
   assert(sat_run(&m, 7) == SH2_SLEEPING && m.chip[1].capture);
   slave->sr = 0;
+  m.unknown_wake_delay = 1;
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && slave->sleeping && m.chip[1].capture);
+  m.unknown_wake_delay = 0;
   assert(sat_run(&m, 1) == SH2_FRAME_ERROR && m.chip[1].capture);
   assert(slave->r[15] == vectors[1].stack_top && !slave->cycles);
   store(master, slave->vbr + 4 * SAT_CAPTURE, 4, 0x8000);
@@ -264,15 +274,59 @@ static void dma_checks(void) {
   assert(sat_dma_start(&m, SAT_ABUS, dst, 8) == SH2_OK);
   m.dma.masked = 0;
   assert(sat_run(&m, 1) == SH2_BUDGET && !get(master, dst + 4, 4));
+  // Probe exactly the same generated MOV.L on either side of the final beat.
+  slave->sleeping = 0;
+  slave->pc = 0x8004;
+  slave->r[3] = dst + 4;
+  assert(sh2_run(slave, 1) == SH2_BUDGET && slave->r[0] == 0);
+  slave->sleeping = 1;
   assert(sat_run(&m, 1) == SH2_BUDGET && get(master, dst + 4, 4) == 42);
+  slave->sleeping = 0;
+  slave->pc = 0x8004;
+  assert(sh2_run(slave, 1) == SH2_BUDGET && slave->r[0] == 42);
+  slave->sleeping = 1;
   assert(!m.dma.pending && !m.dma.acknowledgements && master->sleeping);
   assert(sat_run(&m, 1) == SH2_BUDGET && m.dma.pending && master->sleeping);
+  m.unknown_wake_delay = 1;
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && master->sleeping && m.dma.pending);
+  m.unknown_wake_delay = 0;
   finish(1);
   assert(m.dma.acknowledgements == 1 && master->r[0] == 42);
   uint64_t expected = dma_replay(128);
+  assert(expected == UINT64_C(0xc0a1c7a49b2677e2));
   assert(dma_replay(1) == expected);
   assert(dma_replay(7) == expected);
   printf("dma digest=%llx\n", (unsigned long long)expected);
+}
+// Disabled caches are the only known instruction view. A peer or DMA may
+// change memory during a slot, but only the original image can finish it.
+static void visibility(void) {
+  for (unsigned i = 0; i < 2; ++i) {
+    boot();
+    sat_slave(&m, 1);
+    sat_chip *c = &m.chip[i];
+    sh2_state *s = &c->cpu, *peer = &m.chip[1 - i].cpu;
+    peer->sleeping = 1;
+    s->image = 5;
+    s->pc = SAT_HIGH;
+    store(peer, SAT_HIGH, 4, 0xa0007101);
+    c->unknown_visibility = 1;
+    assert(sat_run(&m, 1) == SH2_CHANGED && !s->cycles);
+    assert(sh2_run(s, 1) == SH2_CHANGED && !s->cycles);
+    c->unknown_visibility = 0;
+    assert(sat_run(&m, 1) == SH2_BUDGET && s->pending);
+    m.cartridge[0] = 0xa0;
+    m.cartridge[2] = 0x71;
+    m.cartridge[3] = 0x02;
+    assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH, 4) == SH2_OK);
+    assert(sat_run(&m, 2) == SH2_BUDGET && m.dma.pending);
+    assert(sat_run(&m, 1) == SH2_CHANGED && !s->r[1] && s->pending);
+    store(peer, SAT_HIGH + 3, 1, 1);
+    c->unknown_visibility = 1;
+    assert(sat_run(&m, 1) == SH2_CHANGED && s->slot_image == 5 && s->slot_pc == SAT_HIGH + 2);
+    c->unknown_visibility = 0;
+    assert(sat_run(&m, 1) == SH2_BUDGET && !s->pending && s->r[1] == 1);
+  }
 }
 int main(void) {
   memory();
@@ -280,8 +334,10 @@ int main(void) {
   polling();
   controls();
   dma_checks();
+  visibility();
   for (int irq = 0; irq <= 1; ++irq) {
     uint64_t expected = replay(128, irq);
+    assert(expected == (irq ? UINT64_C(0xe345aa3b36941536) : UINT64_C(0xd8c72bf29f69f66d)));
     assert(replay(1, irq) == expected);
     assert(replay(7, irq) == expected);
     printf("irq=%d digest=%llx\n", irq, (unsigned long long)expected);
