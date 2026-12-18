@@ -17,11 +17,23 @@ typedef struct {
 } sat_vector;
 
 typedef struct sat_machine sat_machine;
+
+// One predeclared external transaction on the next generated boundary.
+// The caller supplies bus occupancy, never the SH-2 instruction cost.
+typedef enum { SAT_FETCH, SAT_READ, SAT_WRITE } sat_access;
+typedef struct {
+  uint32_t image, pc, address, width, occupancy;
+  sat_access kind;
+  uint64_t requested;
+} sat_request;
 typedef struct {
   sat_machine *board;
   unsigned id;
   sat_vector boot;
   sh2_state cpu;
+  sat_request request;
+  uint64_t fetch_wait, data_wait;
+  int issuing, accessed;
   int held, capture;
   uint64_t ready, captures, acknowledgements;
   int unknown_wait, unknown_visibility;
@@ -39,6 +51,9 @@ struct sat_machine {
     uint64_t due, acknowledgements;
     int finishing, pending, masked;
   } dma;
+  // Independent synthetic banks. Zero occupancy disables DMA contention.
+  uint64_t busy_until[2];
+  uint32_t dma_occupancy;
   int sound_held;
   int unknown_control_delay, unknown_wake_delay;
   uint64_t now, command_due, completed;
@@ -48,6 +63,7 @@ struct sat_machine {
 };
 
 sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);
+sh2_stop sat_plan(sat_chip *, sat_access, uint32_t address, unsigned width, uint32_t occupancy);
 void sat_slave(sat_machine *, int start);
 sh2_stop sat_bus(void *, uint32_t, unsigned, int, uint32_t *);
 sh2_stop sat_dma_start(sat_machine *, uint32_t src, uint32_t dst, uint32_t length);

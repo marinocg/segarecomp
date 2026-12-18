@@ -13,6 +13,21 @@ static uint8_t *ram(sat_machine *m, uint32_t address, unsigned width) {
   return NULL;
 }
 
+static unsigned bank(uint32_t address) {
+  return address >= SAT_HIGH;
+}
+
+sh2_stop sat_plan(sat_chip *c, sat_access kind, uint32_t address, unsigned width,
+                  uint32_t occupancy) {
+  if (c->held || c->request.occupancy || !occupancy || !ram(c->board, address, width) ||
+      (kind != SAT_READ && kind != SAT_WRITE && kind != SAT_FETCH) ||
+      (kind == SAT_FETCH && (width != 2 || address != c->cpu.pc)))
+    return SH2_BAD_INPUT;
+  uint64_t start = c->board->now > c->ready ? c->board->now : c->ready;
+  c->request = (sat_request){c->cpu.image, c->cpu.pc, address, width, occupancy, kind, start};
+  return SH2_OK;
+}
+
 static uint32_t read_be(const uint8_t *bytes, unsigned width) {
   uint32_t value = 0;
   for (unsigned i = 0; i < width; ++i)
@@ -32,6 +47,13 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
   sat_machine *m = c->board;
   if (c->held)
     return SH2_BUS_ERROR;
+  if (c->issuing) {
+    const sat_request *r = &c->request;
+    if (r->address != address || r->width != width || c->accessed ||
+        r->kind != (write ? SAT_WRITE : SAT_READ))
+      return SH2_BUS_ERROR;
+    c->accessed = 1;
+  }
   uint8_t *bytes = ram(m, address, width);
   if (address == SAT_COMREG) {
     if (!write || width != 1 || c->id != SAT_MASTER || m->command ||
@@ -68,6 +90,8 @@ static int matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
 
 static sh2_stop pair(void *ctx, uint32_t first, uint32_t second, unsigned width,
                      uint32_t *a, uint32_t *b) {
+  if (((sat_chip *)ctx)->issuing)
+    return SH2_PAIR_UNAVAILABLE;
   sat_machine *m = ((sat_chip *)ctx)->board;
   const uint8_t *x = ram(m, first, width), *y = ram(m, second, width);
   if (!x || !y)
@@ -83,7 +107,7 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   uint32_t top = c->boot.stack_top;
   uint8_t *sr = ram(m, f->sr_address, 4), *pc = ram(m, f->pc_address, 4);
   const uint8_t *vector = ram(m, f->vector_address, 4);
-  if (!c->cpu.irq_level || !sr || !pc || !vector || f->pc_address < top - 4096 || f->sr_address >= top ||
+  if (c->issuing || !c->cpu.irq_level || !sr || !pc || !vector || f->pc_address < top - 4096 || f->sr_address >= top ||
       f->vector_address != c->boot.vbr + c->cpu.irq_vector * 4)
     return SH2_FRAME_ERROR;
   *handler = read_be(vector, 4);
@@ -95,6 +119,8 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
 }
 
 static void restart(sat_chip *c, int start) {
+  c->request = (sat_request){0};
+  c->fetch_wait = c->data_wait = 0;
   c->held = !start;
   c->capture = 0;
   c->ready = c->board->now;
@@ -142,6 +168,8 @@ sh2_stop sat_dma_start(sat_machine *m, uint32_t src, uint32_t dst, uint32_t leng
       !length || ((src | dst | length) & 3) || length > sizeof m->cartridge ||
       src - SAT_ABUS > sizeof m->cartridge - length || dst - SAT_HIGH > SAT_SIZE - length)
     return SH2_BAD_INPUT;
+  if (m->dma_occupancy > 1)
+    return SH2_TIMING_UNAVAILABLE;
   if (UINT64_MAX - m->now < length / 4 + 1)
     return SH2_CYCLE_OVERFLOW;
   m->dma.src = src;
@@ -158,6 +186,8 @@ static void dma_edge(sat_machine *m) {
     m->dma.pending = 1;
     return;
   }
+  if (m->dma_occupancy)
+    m->busy_until[1] = m->now + m->dma_occupancy;
   uint32_t value = read_be(m->cartridge + (m->dma.src - SAT_ABUS), 4);
   write_be(ram(m, m->dma.dst, 4), 4, value);
   if (m->trace) {
@@ -191,6 +221,11 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       if (c->cpu.sleeping && c->cpu.irq_level <= ((c->cpu.sr >> 4) & 15u))
         continue;
       uint64_t time = c->ready > m->now ? c->ready : m->now;
+      if (c->request.occupancy) {
+        uint64_t available = m->busy_until[bank(c->request.address)];
+        if (time < available)
+          time = available;
+      }
       if (!next || time < when) {
         next = c;
         when = time;
@@ -208,6 +243,14 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       continue;
     }
     if (transfer && (!next || m->dma.due <= when)) {
+      // DMA cadence is fixed. Refuse a collision that would require
+      // splitting a beat or silently changing the completion time.
+      if (m->dma.remaining && m->dma_occupancy) {
+        if (m->busy_until[1] > m->dma.due)
+          return SH2_TIMING_UNAVAILABLE;
+        if (UINT64_MAX - m->dma.due < m->dma_occupancy)
+          return SH2_CYCLE_OVERFLOW;
+      }
       dma_edge(m);
       continue;
     }
@@ -219,14 +262,56 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       return SH2_CHANGED;
     // Reserve room for the largest admitted boundary before any callback.
     sh2_state *s = &next->cpu;
+    sat_request *r = &next->request;
+    uint64_t stall = 0;
+    if (r->occupancy) {
+      if (s->image != r->image || s->pc != r->pc || s->sleeping ||
+          s->wait_states || s->reset || s->nmi || s->address_error ||
+          (!s->pending && !s->inhibit && s->irq_level > ((s->sr >> 4) & 15u)))
+        return SH2_TIMING_UNAVAILABLE;
+      if (UINT64_MAX - when < r->occupancy)
+        return SH2_CYCLE_OVERFLOW;
+      if (bank(r->address) && m->dma_occupancy && m->dma.remaining &&
+          when + r->occupancy > m->dma.due)
+        return SH2_TIMING_UNAVAILABLE;
+      stall = when - r->requested;
+      if (stall > UINT32_MAX)
+        return SH2_CYCLE_OVERFLOW;
+    }
     if (UINT64_MAX - when < 10ull + s->wait_states)
       return SH2_CYCLE_OVERFLOW;
     m->now = when;
     uint64_t before = s->cycles;
+    sh2_state original;
+    if (r->occupancy) {
+      original = *s;
+      next->issuing = 1;
+      next->accessed = 0;
+      s->wait_states = (uint32_t)stall;
+    }
     sh2_stop status = sh2_run(s, 1);
+    if (r->occupancy) {
+      next->issuing = 0;
+      s->wait_states = 0;
+    }
     if (status != SH2_BUDGET && status != SH2_SLEEPING && status != SH2_EVENT)
       return status;
-    next->ready = when + (s->cycles - before);
+    if (r->occupancy) {
+      if (r->kind != SAT_FETCH && !next->accessed) {
+        // No bus callback committed. Roll back an incorrectly predicted
+        // register-only instruction before reporting the unsupported plan.
+        *s = original;
+        return SH2_TIMING_UNAVAILABLE;
+      }
+      m->busy_until[bank(r->address)] = when + r->occupancy;
+      if (r->kind == SAT_FETCH)
+        next->fetch_wait += stall;
+      else
+        next->data_wait += stall;
+      *r = (sat_request){0};
+    }
+    // Elapsed board time already includes the grant delay.
+    next->ready = when + (s->cycles - before - stall);
     if (status == SH2_EVENT) {
       if (s->irq_vector == SAT_DMA_END) {
         m->dma.pending = 0;

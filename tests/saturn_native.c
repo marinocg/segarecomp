@@ -328,6 +328,59 @@ static void visibility(void) {
     assert(sat_run(&m, 1) == SH2_BUDGET && !s->pending && s->r[1] == 1);
   }
 }
+static void arbitration(void) {
+  for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned high = 0; high < 2; ++high) {
+      boot();
+      sat_slave(&m, 1);
+      uint32_t port = high ? SAT_HIGH : SAT_LOW;
+      sat_chip *a = &m.chip[i], *b = &m.chip[1 - i];
+      // The same MOV.L for both requesters, isolated and contended.
+      a->cpu.image = b->cpu.image = 2;
+      a->cpu.pc = b->cpu.pc = 0x8004;
+      a->cpu.r[3] = b->cpu.r[3] = port;
+      store(master, port, 4, 41);
+      b->ready = 1;
+      assert(sat_plan(a, SAT_READ, port, 4, 5) == SH2_OK);
+      assert(sat_plan(b, SAT_READ, port, 4, 2) == SH2_OK);
+      assert(sat_run(&m, 1) == SH2_BUDGET && a->cpu.r[0] == 41 && a->ready == 1);
+      a->cpu.sleeping = 1;
+      b->cpu.deadline_enabled = 1;
+      b->cpu.deadline = 4;
+      for (int retry = 0; retry < 2; ++retry) {
+        assert(sat_run(&m, 1) == SH2_DEADLINE);
+        assert(!b->data_wait && !b->cpu.cycles && !b->cpu.r[0] && m.busy_until[high] == 5);
+      }
+      b->cpu.deadline = 5;
+      assert(sat_run(&m, 1) == SH2_BUDGET && b->cpu.r[0] == 41);
+      assert(b->ready == 6 && b->cpu.cycles == 5 && b->data_wait == 4 && !b->fetch_wait);
+      assert(m.now == 5 && m.busy_until[high] == 7 && !m.busy_until[!high]);
+    }
+  }
+
+  boot();
+  master->image = 5;
+  master->pc = SAT_HIGH;
+  m.cartridge[0] = 0xa0;
+  m.cartridge[2] = 0x71;
+  m.cartridge[3] = 1;
+  m.dma_occupancy = 1;
+  m.chip[0].ready = 1;
+  assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH, 4) == SH2_OK);
+  assert(sat_plan(&m.chip[0], SAT_FETCH, SAT_HIGH, 2, 1) == SH2_OK);
+  assert(sat_run(&m, 3) == SH2_BUDGET && master->pending);
+  assert(m.chip[0].fetch_wait == 1 && !m.chip[0].data_wait);
+  assert(master->cycles == 3 && m.chip[0].ready == 4);
+
+  boot();
+  m.dma_occupancy = 1;
+  assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH, 4) == SH2_OK);
+  assert(sat_plan(&m.chip[0], SAT_WRITE, SAT_HIGH, 4, 2) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && !master->cycles && !m.now);
+  boot();
+  assert(sat_plan(&m.chip[0], SAT_READ, SAT_LOW, 4, 1) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && !master->pending && !master->cycles);
+}
 int main(void) {
   memory();
   guarded();
@@ -335,6 +388,7 @@ int main(void) {
   controls();
   dma_checks();
   visibility();
+  arbitration();
   for (int irq = 0; irq <= 1; ++irq) {
     uint64_t expected = replay(128, irq);
     assert(expected == (irq ? UINT64_C(0xe345aa3b36941536) : UINT64_C(0xd8c72bf29f69f66d)));
