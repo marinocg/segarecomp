@@ -5,6 +5,7 @@
 namespace segarecomp::sh2 {
 enum class Encoding { legal, reserved, other_variant };
 enum class Flow { next, branch, conditional, call, jump, indirect_call, ret, trap, sleep };
+enum class AddressMode { indirect, predecrement, postincrement, indexed, displacement, gbr };
 enum class Effect {
   reject,
   nop,
@@ -13,6 +14,7 @@ enum class Effect {
   load,
   store,
   literal,
+  mova,
   extend,
   add,
   add_constant,
@@ -30,6 +32,7 @@ struct Instruction {
   Encoding encoding = Encoding::legal;
   Effect effect = Effect::reject;
   Flow flow = Flow::next;
+  AddressMode mode = AddressMode::indirect;
   unsigned n = 0, m = 0, width = 0;
   uint32_t immediate = 0;
   bool delayed = false, when_t = false, slot_legal = false;

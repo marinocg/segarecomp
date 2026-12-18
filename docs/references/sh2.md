@@ -83,3 +83,20 @@ CLRT, NOP, RTS, SETT, DIV0U, SLEEP, CLRMAC and RTE are also accepted with a
 nonzero bits 11–8 field (120 extra words). **H** table 2.18 fixes that field to
 zero. Treat the aliases as reserved. Whether any physical stepping executes an
 undocumented alias remains outside the supported ISA.
+
+## Addressing evidence
+
+Use **S** §6 MOV, MOV.L and MOVA, and **H** tables 2.12–2.18 for operand
+fields, scaling and nominal states. The [Hitachi SH-1/SH-2 Programming Manual,
+third edition (1995), §6.36](https://www.bitsavers.org/components/hitachi/superH/1995_SH1_SH2_Programming_Manual_3rd_Edition.pdf#page=118)
+explicitly gives destination + 2 for a delayed MOVA before alignment.
+The native fixture distinguishes this from destination + 4. Keep this
+context outside the Yabause agreement count for the same reason as literals.
+
+The pinned Yabause sh2int.c functions SH2movbm, SH2movbp, SH2movlm,
+SH2movlp and SH2mova cover update ordering and ordinary address formation.
+The expanded replay compares R0 as well as R1–R3 and preserves the original
+31 instruction pairs and seeds. The additional 50 pairs include displacement
+limits, overlapping operands and wraparound. Use tests/sh2_oracle.py with
+--fixture to compare the catalog and regenerate expectations in memory.
+Manual negative tests exercise access failures separately from emulator replay.

@@ -90,13 +90,13 @@ int main(int argc, char **argv) {
         execute(slot);
       }
       for (unsigned i = 0; i < 16; ++i)
-        if ((i < 1 || i > 3) && r->R[i] != v.r[i])
+        if (i > 3 && r->R[i] != v.r[i])
           abort();
       if (r->GBR != v.gbr || r->VBR != v.vbr || r->MACH != v.mach || r->MACL != v.macl)
         abort();
-      printf("{%u,%u,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,%u,%u,0x%x,0x%x},\n", steps,
+      printf("{%u,%u,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,%u,%u,0x%x,0x%x,0x%x},\n", steps,
              (unsigned)cpu.cycles, r->R[1], r->R[2], r->R[3], r->PC, r->PR, r->SR.all, width, store,
-             address, width ? payload : 0);
+             address, width ? payload : 0, r->R[0]);
     }
     ++row;
   }

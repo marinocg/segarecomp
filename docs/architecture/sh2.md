@@ -56,6 +56,22 @@ truncate to width. The bus exchanges guest integers and a width in bytes.
 An unsuccessful operation must leave memory and devices unchanged. Alignment
 is checked before calling the bus. A failed load cannot modify the destination.
 
+## Addressing extensions
+
+MOV predecrement stores read the original data register, compute the decremented
+address modulo 2³² and commit the base update after a successful access.
+A self-store therefore writes the original value. Postincrement loads use the
+original address. If both operands name one register the loaded result wins.
+A rejected bus operation leaves the registers, slot and cycle count resumable.
+These are retryable project stops, with hardware exception entry still deferred.
+
+Indexed transfers add R0 to the register base before any destination write.
+Displacement transfers scale the unsigned four-bit field by width. Byte and
+word forms use R0 for data, long forms encode both registers. GBR forms use
+R0 and an unsigned eight-bit displacement scaled by width. MOVA writes the
+aligned PC base plus four times the displacement to R0 without touching the
+bus. Its delayed base follows the same rule as MOV.L literals below.
+
 ## Transfers and stops
 
 For an instruction at P, BF and BT either continue at P + 2 or jump to

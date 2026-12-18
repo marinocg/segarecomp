@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 // Inputs shared by the independent generator and native replay. Each case
-// starts afresh. Only R1..3, PC, PR and SR may change on these sequences.
+// starts afresh. Only R0..3, PC, PR and SR may change on these sequences.
 enum { oracle_trials = 8, oracle_base = 0x06010000 };
 typedef struct {
   uint32_t r[16], pc, sr, pr, gbr, vbr, mach, macl, payload;
@@ -33,5 +33,16 @@ static oracle_input oracle_seed(unsigned row, unsigned trial) {
   v.mach = v.r[8];
   v.macl = v.r[9];
   v.payload = trial < 4 ? edges[trial] : v.r[10];
+  // Keep the original S01 seeds unchanged. Subsequent memory cases include
+  // aligned wrap boundaries and still randomize the register data.
+  if (row >= 31) {
+    v.r[0] &= ~3u;
+    v.gbr &= ~3u;
+    if (trial < 2) {
+      v.r[3] = trial ? 0xfffffffcu : 0;
+      v.gbr = v.r[3];
+      v.r[0] = trial ? 4u : 0;
+    }
+  }
   return v;
 }

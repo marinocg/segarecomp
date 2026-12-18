@@ -148,6 +148,40 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
   else if (f.ends_with(".load") || f.ends_with(".store")) {
     i.effect = f.ends_with(".load") ? E::load : E::store;
     i.width = 1u << (w & 3);
+  } else if (f.ends_with(".pre") || f.ends_with(".post")) {
+    const bool pre = f.ends_with(".pre");
+    i.effect = pre ? E::store : E::load;
+    i.width = 1u << (w & 3);
+    // When the loaded register is also the address register the loaded value wins.
+    if (pre)
+      i.mode = AddressMode::predecrement;
+    else if (i.n != i.m)
+      i.mode = AddressMode::postincrement;
+  } else if (f.ends_with("_store") || f.ends_with("_load")) {
+    // Normalize R0 implicit operands. For stores n is the base, m is data.
+    // For loads m is the base, n is the destination. GBR uses neither base field.
+    const bool store = f.ends_with("_store");
+    i.effect = store ? E::store : E::load;
+    i.width = f.starts_with("mov.b") ? 1u : f.starts_with("mov.w") ? 2u : 4u;
+    if ((w >> 12) == 0) {
+      i.mode = AddressMode::indexed;
+    } else if ((w >> 12) == 12) {
+      i.mode = AddressMode::gbr;
+      i.m = i.n = 0;
+      i.immediate = (w & 255) * i.width;
+    } else {
+      i.mode = AddressMode::displacement;
+      if (i.width != 4) {
+        i.n = store ? i.m : 0;
+        if (store)
+          i.m = 0;
+      }
+      i.immediate = (w & 15) * i.width;
+    }
+  } else if (f == "mova") {
+    i.effect = E::mova;
+    i.n = 0;
+    i.immediate = (w & 255) * 4;
   } else if (f.ends_with(".pc")) {
     i.effect = E::literal;
     i.width = f == "mov.l.pc" ? 4 : 2;

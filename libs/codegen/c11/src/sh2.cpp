@@ -65,20 +65,45 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
   case E::equal:
     o << "s->sr=(s->sr&~1u)|(" << n << "==" << m << ");";
     break;
+  case E::mova:
+    o << "s->r[0]=((s->pending?s->target+2u:s->pc+4u)&~3u)+" << imm << ";";
+    break;
   case E::load:
   case E::store:
   case E::literal: {
     const bool write = i.effect == E::store;
+    const auto &base = write ? n : m;
     o << "sh2_stop status=sh2_access(s,";
     if (i.effect == E::literal) {
       o << "((s->pending?s->target+2u:s->pc+4u)";
       if (i.width == 4)
         o << "&~3u";
       o << ")+" << imm;
-    } else
-      o << (write ? n : m);
+    } else {
+      o << (i.mode == AddressMode::gbr ? "s->gbr" : base);
+      switch (i.mode) {
+      case AddressMode::indirect:
+      case AddressMode::postincrement:
+        break;
+      case AddressMode::predecrement:
+        o << "-" << i.width << "u";
+        break;
+      case AddressMode::indexed:
+        o << "+s->r[0]";
+        break;
+      case AddressMode::displacement:
+      case AddressMode::gbr:
+        o << "+" << imm;
+        break;
+      }
+    }
     o << "," << i.width << "," << (write ? 1 : 0) << ",&" << (write ? m : n)
-      << ");\nif(status!=SH2_OK) return status;";
+      << ");\nif(status!=SH2_OK) return status;\n";
+    // Commit address updates only after the access succeeds. Self-stores read the old value.
+    if (i.mode == AddressMode::predecrement)
+      o << base << "-=" << i.width << "u;";
+    if (i.mode == AddressMode::postincrement)
+      o << base << "+=" << i.width << "u;";
     break;
   }
   case E::transfer: {

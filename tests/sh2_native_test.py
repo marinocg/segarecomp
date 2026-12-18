@@ -16,7 +16,11 @@ NO_SLOT = set("bt bf bt/s bf/s bra bsr braf bsrf jmp jsr rts rte trapa".split())
 # Ratchet by identity, not merely count.
 BASELINE = set("""nop mov mov.imm mov.b.load mov.w.load mov.l.load mov.b.store mov.w.store
 mov.l.store mov.w.pc mov.l.pc exts.b exts.w add add.imm sub and or xor cmp/eq
-bt bf bt/s bf/s bra bsr jmp jsr rts""".split())
+bt bf bt/s bf/s bra bsr jmp jsr rts mova
+mov.b.pre mov.w.pre mov.l.pre mov.b.post mov.w.post mov.l.post
+mov.b.index_load mov.w.index_load mov.l.index_load mov.b.index_store mov.w.index_store mov.l.index_store
+mov.b.disp_load mov.w.disp_load mov.l.disp_load mov.b.disp_store mov.w.disp_store mov.l.disp_store
+mov.b.gbr_load mov.w.gbr_load mov.l.gbr_load mov.b.gbr_store mov.w.gbr_store mov.l.gbr_store""".split())
 
 
 def ratchet(tested, implemented):
@@ -52,15 +56,24 @@ def catalog(exe):
             admitted += 1
         assert int(lifted) or name not in BASELINE
     assert len(legal) == 53752
-    tested = {expected[int(line.split()[0], 16)] for line in (HERE/"sh2_oracle.txt").read_text().splitlines()}
+    cases = (HERE/"sh2_oracle.txt").read_text().splitlines()
+    # Protect the original program order, which determines the seed and guest PC.
+    prefix = ("\n".join(cases[:31]) + "\n").encode()
+    assert hashlib.sha256(prefix).hexdigest() == "76c6aac49412aae1e87c247ac203824f8786f6e64e711e985d9be5fc25570e0b"
+    blocks = (HERE/"sh2_oracle_expected.inc").read_text().split("// ")[1:]
+    assert [block.splitlines()[0] for block in blocks] == cases
+    assert all(len(block.splitlines()[1:]) == 8 for block in blocks)
+    assert all(line.startswith("{") for block in blocks for line in block.splitlines()[1:])
+    tested = {expected[int(line.split()[0], 16)] for line in cases}
     ratchet(tested, implemented)
-    try:
-        ratchet(tested - {"jmp"}, implemented)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("ratchet accepted lost indirect jump evidence")
-    return dict(words=len(rows), legal=len(legal), reserved_or_illegal=len(rows)-len(legal),
+    for removed in ("jmp", "mov.l.pre", "mov.b.index_load", "mova"):
+        try:
+            ratchet(tested - {removed}, implemented)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"ratchet accepted lost {removed} evidence")
+    return dict(oracle_cases=sum(block.count("{") for block in blocks), words=len(rows), legal=len(legal), reserved_or_illegal=len(rows)-len(legal),
                 variant_exclusions_in_illegal=sum(n == "variant" for n in expected.values()),
                 unresolved_words=0, legal_unimplemented_words=len(legal)-admitted,
                 legal_forms=len({expected[w] for w in legal}), classified_words=len(rows),

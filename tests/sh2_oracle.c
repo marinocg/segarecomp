@@ -10,7 +10,7 @@ typedef struct {
   uint32_t r1, r2, r3, pc, pr, sr;
   unsigned width;
   int write;
-  uint32_t address, value;
+  uint32_t address, value, r0;
 } oracle_result;
 
 static const oracle_result oracle_vectors[] = {
@@ -39,7 +39,7 @@ static sh2_stop oracle_bus(void *ctx, uint32_t address, unsigned width, int writ
 
 static void oracle(void) {
   const unsigned count = sizeof oracle_vectors / sizeof oracle_vectors[0];
-  if (count != 31 * oracle_trials)
+  if (!count || count % oracle_trials)
     abort();
   for (unsigned i = 0; i < count; ++i) {
     oracle_input v = oracle_seed(i / oracle_trials, i % oracle_trials);
@@ -58,6 +58,7 @@ static void oracle(void) {
     s.gbr = v.gbr;
     s.ctx = &trace;
     s.bus = oracle_bus;
+    v.r[0] = e->r0;
     v.r[1] = e->r1;
     v.r[2] = e->r2;
     v.r[3] = e->r3;

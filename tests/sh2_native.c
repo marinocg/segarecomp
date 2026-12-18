@@ -6,13 +6,14 @@ typedef struct {
   uint32_t address, value;
   uint16_t visible;
   int fault;
-  unsigned guards;
+  unsigned guards, accesses;
 } memory;
 static sh2_stop bus(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
   memory *mem = ctx;
   if (mem->fault)
     return SH2_BUS_ERROR;
-  assert(width == 4 || width == 2);
+  ++mem->accesses;
+  assert(width == 4 || width == 2 || width == 1);
   mem->address = address;
   if (write)
     mem->value = *value;
@@ -98,6 +99,48 @@ static void image_handoff(void) {
   assert(sh2_run(&s, 1) == SH2_BUDGET && s.pc == target + 2 && s.r[1] == 7);
   assert(s.cycles == before + 2 && mem.guards == 2);
 }
+static void addressing(void) {
+  sh2_state s = {0};
+  memory mem = {0};
+  s.image = 5;
+  s.bus = bus;
+  s.ctx = &mem;
+  s.pc = 0x2000;
+  s.r[15] = 0x100;
+  mem.fault = 1;
+  assert(sh2_run(&s, 2) == SH2_BUS_ERROR && s.pending && s.pc == 0x2002);
+  assert(s.r[15] == 0x100 && s.cycles == 2 && !mem.accesses);
+  mem.fault = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && !s.pending && s.pc == 0x2004);
+  assert(mem.address == 0xfc && mem.value == 0x100 && s.r[15] == 0xfc && mem.accesses == 1);
+  mem.fault = 1;
+  assert(sh2_run(&s, 1) == SH2_BUS_ERROR && s.r[15] == 0xfc && s.r[0] == 0);
+  mem.fault = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[0] == 0x100 && s.r[15] == 0x100);
+  assert(mem.accesses == 2 && s.cycles == 4);
+  s.r[3] = 1;
+  s.gbr = 1;
+  for (uint32_t pc = 0x2006; pc <= 0x200a; pc += 2) {
+    s.pc = pc;
+    assert(sh2_run(&s, 1) == SH2_ALIGNMENT && s.pc == pc);
+    assert(mem.accesses == 2 && s.r[1] == 0 && s.r[0] == 0x100 && s.cycles == 4);
+  }
+  s.pc = 0x200c;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[0] == 0x2010);
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[0] == 0x240c);
+  for (unsigned t = 0; t < 2; ++t) {
+    s.pc = 0x2010;
+    s.sr = t;
+    assert(sh2_run(&s, 2) == SH2_BUDGET && !s.pending);
+    assert(s.pc == (t ? 0x201cu : 0x2014u));
+    assert(s.r[0] == (t ? 0x2020u : 0x2018u) && mem.accesses == 2);
+  }
+  s.pc = 0x2014;
+  s.r[0] = 0;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && mem.address == UINT32_MAX && mem.value == 0);
+  mem.value = 0x80;
+  assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[0] == 0xffffff80u);
+}
 static void slots(void) {
   memory mem = {0};
   sh2_state s = {0};
@@ -142,6 +185,7 @@ int main(int argc, char **argv) {
   assert(argc == 3 && !strcmp(argv[1], "--instruction-budget") && !strcmp(argv[2], "6"));
   program();
   image_handoff();
+  addressing();
   slots();
   oracle();
   return 0;
