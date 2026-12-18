@@ -132,7 +132,18 @@ int main(int argc, char **argv) {
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
   set.platform_selector = true;
-  if (argc == 3)
+  if (argc == 3 && std::string_view(argv[2]) == "--saturn") {
+    // Shared RTS / ADD #1,R8 at +32 in both read-only views.
+    auto program = [&](std::vector<uint16_t> words) {
+      words.resize(16, 0x0009);
+      words.insert(words.end(), {0x000b, 0x7801});
+      add(set, 0x8000, words);
+    };
+    // BSR shared, post 41, poll R4 until 42. Slave polls R3 then replies.
+    program({0xb00e, 0xe129, 0x2312, 0x6042, 0x882a, 0x8bfc, 0x001b});
+    program({0xb00e, 0x0009, 0x6032, 0x8829, 0x8bfc, 0x7001, 0x2402, 0x001b});
+    add(set, 0x06000000, {0xa000, 0x7101, 0x001b}, true);
+  } else if (argc == 3)
     fixture(set, argv[2]);
   else {
     // Unknown register jump and its mandatory slot. First eighth is certified code.

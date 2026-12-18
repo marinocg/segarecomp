@@ -2971,7 +2971,10 @@ add_test(NAME sh2_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sh2_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER})
 set_property(TEST sh2_native_test APPEND PROPERTY LABELS full fast)
 
+add_test(NAME saturn_native_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/saturn_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER})
+set_property(TEST saturn_native_test APPEND PROPERTY LABELS full fast)
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)
-
