@@ -118,7 +118,6 @@ def main():
         negatives = [
             ("lba_pregap", ["--cd-lba", "45"], "cd_read_audio_track"),
             ("lba_audio", ["--cd-lba", "200"], "cd_read_audio_track"),
-            ("dma_prg_ram", ["--dma-dest", "5"], "cdc_destination_unsupported"),
             ("dma_pcm", ["--dma-dest", "4"], "cdc_destination_unsupported"),  # destinations 2/3 (host reads) are SEG-064-T004
             ("read_past_track", ["--cd-lba", "39"], "cd_read_audio_track"),
         ]
@@ -127,6 +126,12 @@ def main():
             code, report = common.run(nexe, ndisc, BUDGET)
             check(code == 10 and report["stop"]["class"] == stop and report["stop"]["cpu"] == 1,
                   "%s: typed stop %s (got %s)" % (name, stop, report.get("stop", {}).get("class")))
+
+        # SEG-155-T001: destination 5 (PRG RAM) is a defined GPGX transfer (prg_ram_dma_w), no longer a stop.
+        ndisc, nexe, _, _ = builder.program("dma_prg_ram", "cdframe", "cooked", "--dma-dest", "5")
+        code, report = common.run(nexe, ndisc, BUDGET)
+        check(report["stop"]["class"] == "none" and report["cdc"]["edt"] == 1 and report["cdc"]["dma_done"] == 2048,
+              "dma_prg_ram: the PRG RAM destination completes its 2048-byte transfer (exit %d, stop %s)" % (code, report["stop"]["class"]))
 
         # Defined GPGX results instead of stops.
         ndisc, nexe, _, _ = builder.program("past_disc", "cdframe", "cooked", "--cd-lba", "300")
