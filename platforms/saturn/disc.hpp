@@ -1,7 +1,7 @@
 #pragma once
 #include "segarecomp/iso9660.hpp"
-#include "segarecomp/sha256.hpp"
 #include "segarecomp/recompiler/executable_image.hpp"
+#include "segarecomp/sha256.hpp"
 #include <array>
 #include <utility>
 
@@ -25,8 +25,12 @@ struct Boot {
 };
 
 inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim> claims) {
-  if (disc.tracks().size() != 1 || disc.tracks()[0].first_lba || claims.empty())
+  if (disc.tracks().empty() || disc.tracks().size() > 99 || disc.tracks()[0].first_lba ||
+      claims.empty())
     return {};
+  for (size_t i = 1; i < disc.tracks().size(); ++i)
+    if (disc.tracks()[i].type != DiscTrackType::audio)
+      return {};
   const auto read = iso9660_track_reader(disc, 0);
   std::array<uint8_t, kIso9660BlockBytes> sector{};
   if (!read(0, sector) ||
@@ -43,7 +47,7 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
       boot.master_stack != 0x06100000 || boot.slave_stack != 0x060ff000 ||
       field(0xf0) != claims.front().address || field(0xf4))
     return {};
-  auto volume = read_iso9660_volume(read, disc.total_sectors()).volume;
+  auto volume = read_iso9660_volume(read, disc.tracks()[0].sector_count).volume;
   if (!volume || volume->root.block != 18 || volume->root.size != sector.size())
     return {};
   auto root = list_iso9660_directory(read, *volume, volume->root);
@@ -53,15 +57,17 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
     const auto &entry = root.entries[boot.modules.size()];
     const auto [block, size] = entry.extent;
     if (entry.directory || entry.identifier != claim.name || block <= 18 ||
-        claim.code_size > size || claim.code_size % 2 || !size || size > sector.size() || (size | claim.address) % 4 ||
-        claim.address < 0x06000000 || claim.address > 0x060fe000 - size)
+        claim.code_size > size || claim.code_size % 2 || !size || size > sector.size() ||
+        (size | claim.address) % 4 || claim.address < 0x06000000 ||
+        claim.address > 0x060fe000 - size)
       return {};
     for (const auto &other : root.entries) {
       if (&entry == &other)
         continue;
       if (other.identifier == claim.name ||
           (other.extent.block <= block &&
-           (block - other.extent.block) <= (other.extent.size ? (other.extent.size - 1) / 2048 : 0)))
+           (block - other.extent.block) <=
+               (other.extent.size ? (other.extent.size - 1) / 2048 : 0)))
         return {};
     }
     if (!read(block, sector) || sha256_hex(std::span(sector).first(size)) != claim.digest)
@@ -72,8 +78,10 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
     ExecutableImage image;
     image.id.value = static_cast<uint32_t>(boot.modules.size() + 1);
     image.provenance.producer = "saturn.disc";
-    image.provenance.evidence = {{"disc", boot.identity}, {"file", claim.name},
-                                 {"sha256", claim.digest}, {"block", std::to_string(block)}};
+    image.provenance.evidence = {{"disc", boot.identity},
+                                 {"file", claim.name},
+                                 {"sha256", claim.digest},
+                                 {"block", std::to_string(block)}};
     image.verification = ImageVerification::byte_identity;
     image.bytes.assign(sector.begin(), sector.begin() + size);
     image.mappings.push_back({claim.address, 0, claim.code_size ? claim.code_size : size});

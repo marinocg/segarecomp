@@ -3,7 +3,7 @@
 #include "cd.h"
 #include "video.h"
 
-enum { SAT_ENTRY = SAT_LOW + 4096, SAT_MAX_SECTORS = 32768 };
+enum { SAT_IP_BASE = SAT_HIGH + 8192, SAT_ENTRY = SAT_LOW + 4096, SAT_MAX_SECTORS = 32768 };
 
 // All pointer targets stay alive for the lifetime of the board.
 typedef struct {
@@ -14,6 +14,10 @@ typedef struct {
   size_t sectors;
   const char *sha256;
   unsigned sector_bytes;
+  unsigned stored_sectors, leadout, track_count;
+  const sat_track *tracks;
+  const unsigned *file_frames;
+  unsigned ip_offset;
 } sat_program;
 
 typedef struct {

@@ -121,8 +121,8 @@ struct sat_machine {
     uint8_t peripheral[2][6][7], tap[2], packet[86], position, length, region;
     unsigned hz;
     uint8_t ddr[2], pdr[2], iosel, exle;
-    uint64_t epoch;
-    int pending, reset_disabled;
+    uint64_t epoch, fraction;
+    int pending, reset_disabled, reset_pressed;
   } smpc;
   sat_trace trace;
   void (*boundary)(void *, const sat_boundary *);
@@ -136,8 +136,11 @@ sh2_stop sat_sound_request(sat_machine *);
 void sat_system_reset(sat_machine *);
 void sat_pad(sat_machine *, unsigned port, int connected, uint16_t pressed);
 sh2_stop sat_smpc(sat_machine *, unsigned, int, uint32_t *);
+void sat_reset_button(sat_machine *, int pressed);
 void sat_smpc_complete(sat_machine *);
 sh2_stop sat_timer_pulse(sat_chip *);
+// Asynchronous wire frame, start bit in bit 0, LSB first.
+sh2_stop sat_receive_frame(sat_chip *, unsigned frame, unsigned bits);
 sh2_stop sat_receive(sat_chip *, uint8_t byte, int framing_error);
 sh2_stop sat_request_dma(sat_chip *, unsigned channel);
 sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);

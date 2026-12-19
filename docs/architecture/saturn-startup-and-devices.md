@@ -56,9 +56,26 @@ loads a declared resident program directly into low RAM. It has no BIOS
 dependency. The optional claim spelling after a filename is
 `sha256:hex_address:decimal_code_bytes`. The digest covers the entire file,
 while only an aligned prefix becomes executable. A plain digest preserves the
-original all-code claim. Use a single Mode 1 track, either cooked or raw.
+original all-code claim. Use a cooked Mode 1 track or a single binary containing raw Mode 1
+followed by optional AUDIO tracks.
 The runner hashes the entire original resource before extracting 2048-byte
 payloads from raw sectors. A changed header or unclaimed byte invalidates it.
+
+A second post-firmware path takes the IP from the disc itself.
+
+```sh
+saturn-aot "--ip=$ip_sha256:$entry_offset_hex" "$code_bytes" disc.cue \
+  'BOOT.BIN;1' "$first_sha256" 'NEXT.BIN;1' "$second_sha256" > program.c
+```
+
+The digest covers the entire declared IP, including its header and literal
+pool. The board copies it to 0x06002000. Only the supplied even offset and
+decimal code length become executable. The IP cannot overlap any declared
+overlay. The authored test enters at offset 0xe00. Guest CD commands, DMA
+and delayed jumps enter the first file, return to IP and replace the overlay.
+The two frame hashes, image IDs and PCs match the low-RAM route. Changing a
+literal invalidates generation and replay. This starts after firmware setup.
+The no-disc firmware runs do not establish an equivalent initial state.
 
 ## Public pad and display probe
 
@@ -89,7 +106,12 @@ Check two complete RGB555 fields, PC and image ID on both paths using SDL3
 3.4.16 with the dummy driver. The output comparison precedes SDL conversion.
 It does not check physical display color or latency.
 
-Both runners accept `frames [disc.bin] [--pad1 hex|none | --inputs file] [--backup file]`.
+Both runners accept `frames [disc.bin] [--pad1 hex|none | --inputs file] [--backup file] [--checkpoints]`.
+The optional checkpoint before the frame digest hashes selected CPU registers,
+RAM, pad and CD state, DMA progress, video memory and field markers in a
+fixed byte order. It excludes pointers and padding. It cannot restore a
+machine. The four-field SDL3 test changes one input and checks the first
+affected checkpoint.
 An input file contains exactly one whitespace-separated hexadecimal mask
 or `none` per field. The runner samples it before scheduling the field.
 With nonzero SMEM settings, the SBR2 backup appends four retained bytes
@@ -109,7 +131,7 @@ at zero. A missing, short or changed image fails before execution.
 The board rejects port writes while running and schedules one compiled
 operation per synthetic edge. The static subset includes immediate loads,
 logical operations, shifts, rotations, 48-bit addition, parallel X, Y
-and D1 moves, conditional jumps, loops, END/ENDI and immediate-count
+and D1 moves, conditional jumps, loops, END/ENDI and immediate or M/MC-count
 data DMA. Generated DMA descriptors move one word per edge. A program
 without a terminal END/ENDI fails generation.
 
@@ -138,14 +160,14 @@ identified guest probes demonstrate native guest control.
 | S04 | Cooked and raw Mode 1 identity, IP and ISO claims, two guarded overlays, bad headers, stale bytes, refused handoff and retry | General directory layouts, larger images and transport timing |
 | S05 | 352 by 224 scanout, NBG0 bitmap and NBG1 cells, whole-frame checks and priority ties | Additional formats, field modes and VRAM arbitration |
 | S06 | Guest list execution, reject-before-draw, field exchange and combined frame output | Hardware raster and draw timing |
-| S06A | External FRT pulses, serial frame lengths, sound RAM, common control latch and empty cartridge identification alongside prior on-chip and cache tests | More bus widths and refresh contention, serial line errors and cache visibility cases |
-| S06B | Three competing DMA levels, delayed triggers, address hold and update, bounded descriptors, B-bus uploads, W0C, timers, sound and CD requests, compiled DSP parallel moves and data DMA | Further DMA endpoints and strides, indirect writeback, DSP program transfers, overlapping device requests and bank timing |
-| S06C | Clock changes, slave and sound control, system reset, software NMI, calendar, retained settings, direct digital ports and segmented digital and analog tap packets | Reset pin sequencing, more direct peripheral protocols and subsecond continuity across clock changes |
-| S06D | Synthetic controller identity, seek and pause, TOC, Q timing, selectors, FIFO get, delete and put, ISO navigation, file info and bounded reads | Mixed image ingestion, streaming play and audio, multi-sector host transfers, sector timing and more directory layouts |
-| S06E | Authorized no-disc reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and guarded post-firmware entry | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
-| S06F | Linked command lists, clipping, all six texture encodings, mirrored sampling, end codes, anchors, opposing-edge quads, lines, mesh, shading, blending, indexed and RGB framebuffers, cancellation and swap | Rotation readout, exact edge coverage, mid-list cancellation, erase and drawing cadence |
-| S06G | NBG0–3 cells, bitmaps, palette and direct colors, line and cell scroll, mosaic, rotation tables, windows, sprite priority, color math and progressive and interlaced fields | Coefficient modes, special priority combinations, per-slot contention, register latch timing and independent captures |
-| S06H | Assembled pad probe, compiled guest ISO selection, per-field replay, whole-board comparison across budgets, SDL3 dummy comparison | Independent guest and hardware captures for each family and complete inventory sign-off |
+| S06A | External FRT pulses, timed serial receive with parity, framing, overrun and cancellation, sound RAM, common control latch and empty cartridge identification alongside prior on-chip and cache tests | More bus widths and refresh contention, synchronous serial and cache visibility cases |
+| S06B | Three competing DMA levels, delayed triggers, address hold and update, direct zero-count expansion, indirect table writeback, B-bus uploads, W0C, timers, sound and CD requests, compiled DSP parallel moves and data DMA | Further DMA endpoints and strides, DSP program transfers, overlapping device requests and bank timing |
+| S06C | Clock changes with fractional RTC carry, reset button edges, slave and sound control, system reset, software NMI, calendar, retained settings, direct digital ports and segmented digital and analog tap packets | More direct peripheral protocols and reset timing |
+| S06D | Synthetic controller identity, seek and pause, TOC, Q timing, selectors, multi-sector PIO and DMA, FIFO get, delete and put, mixed-track streaming and CD-DA callbacks, ISO navigation, file info and bounded reads | Multi-file layouts, audio sink integration, sector timing and more directory layouts |
+| S06E | Authorized no-disc reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and guarded post-firmware IP through first file and replacement | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
+| S06F | Linked command lists, clipping, all six texture encodings, mirrored sampling, end codes, anchors, opposing-edge quads, lines, mesh, shading, blending, indexed and RGB framebuffers, command-by-command execution, mid-list cancellation and swap | Rotation readout, exact edge coverage, erase and drawing cadence |
+| S06G | NBG0–3 cells, bitmaps, palette and direct colors, line and cell scroll, mosaic, rotation tables, windows, sprite priority and calculation conditions, scheduled VDP2 DMA grants, color math and progressive and interlaced fields | Coefficient modes, special priority combinations, CPU and display fetch contention, register latch timing and independent captures |
+| S06H | Assembled pad probe, compiled guest ISO selection, per-field replay, whole-board comparison across budgets, portable field checkpoints on headless and SDL3 dummy | Independent guest and hardware captures for each family and complete inventory sign-off |
 
 ## Scope of the checks
 
@@ -158,15 +180,19 @@ runs here. A sound request is an explicit external event.
 The SCU chooses a runnable level at a beat boundary. Pending completions
 retain their own interrupt times. Direct work RAM transfers can target
 sound RAM, either VDP's VRAM and color RAM. An indirect transfer snapshots
-up to 32 aligned A-bus descriptors from low RAM before the first write.
+up to 32 aligned descriptors from either work RAM before the first write.
+The table can combine cartridge reads and work RAM uploads to peripherals.
+Destination update advances the table pointer on completion.
 The [DSP tests](../../tests/saturn_dsp.c) exercise shared MC reads, signed
 multiplication, AD2, and a two-word transfer in each direction. The separate
 reference comparison still covers only the original loop program.
 
 The [CD probes](../../tests/saturn_disc.c) use a synthetic revision 1
 controller without an MPEG card. The optional track map describes one
-cooked data track followed by audio index positions. It supplies TOC
-and subcode timing only. A caller providing sector subheaders must retain
+Mode 1 track followed by audio index positions. Scheduled play advances one
+FAD per synthetic transport edge. A full partition stalls without consuming
+a sector. An optional sink receives 2352-byte audio frames and silence in
+pregaps. Neither runner sends these frames to a host audio device. A caller providing sector subheaders must retain
 one four-byte tuple per cooked sector. Each of four partitions holds four
 sectors. A file read must fit completely. PIO and filesystem reads grant
 no executable authority. A scheduled response withholds its completion
@@ -181,10 +207,12 @@ state comparison includes pointers and is unsuitable for portable saves.
 
 The scanout buffer holds up to 704 by 512 RGB555 pixels. Both runners use
 the active rectangle. Double-density interlace updates alternating rows.
-Cycle tests check whether the selected bank provides a matching access
-code. They do not model contention between individual slots. VDP1 writes
-the drawing buffer synchronously after list validation. ENDR cancels the
-pending completion and automatic restart. It does not undo pixels already
-written. Display and drawing costs are synthetic.
+During active display a VDP2 DMA beat waits for the next programmed CPU
+slot in its bank or horizontal blank. Each of eight slots costs one synthetic
+tick. CPU and background fetches still test for an available code per bank.
+VDP1 validates the list before erase, snapshots commands and clipping state,
+and issues one command per synthetic tick. Texture and shading data remain
+live. ENDR prevents later commands and completion while retaining issued
+pixels. Erase is immediate and individual primitives are atomic.
 
 Preserve the six timing gaps and eight CPU exclusions in the strict gate.

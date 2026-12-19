@@ -32,11 +32,22 @@ inline bool dsp(const char *file, std::string_view digest, std::ostream &out) {
       if (w == 0xf8000000)
         code << "d->pending=1;d->flags|=0x40000u;";
     } else if ((w >> 28) == 12) {
-      if ((w & 0x0ffc2c00) || !(w & 255) || (!(w & 4096) && (w & 0x30000)))
+      bool counter = (w & 0x2000) != 0;
+      if ((w & 0x0ffc0c00) || (counter ? (w & 248) != 0 : !(w & 255)) ||
+          (!(w & 4096) && (w & 0x30000)))
         return false;
       unsigned add = (w >> 15) & 7;
-      code << "d->dma_count=" << (w & 255) << "u;d->dma_bank=" << ((w >> 8) & 3)
-           << "u;d->dma_write=" << ((w >> 12) & 1) << "u;d->dma_hold=" << ((w >> 14) & 1)
+      if (counter) {
+        unsigned bank = w & 3;
+        code << "d->dma_count=d->ram[" << bank << "][d->ct[" << bank
+             << "]]&255u;"
+                "if(!d->dma_count)d->dma_count=256;";
+        if (w & 4)
+          code << "d->ct[" << bank << "]=(d->ct[" << bank << "]+1)&63u;";
+      } else
+        code << "d->dma_count=" << (w & 255) << "u;";
+      code << "d->dma_bank=" << ((w >> 8) & 3) << "u;d->dma_write=" << ((w >> 12) & 1)
+           << "u;d->dma_hold=" << ((w >> 14) & 1)
            << "u;d->dma_stride=" << (add ? 1u << (add - 1) : 0) << "u;d->dma_address=d->"
            << (w & 4096 ? "write" : "read") << "_address;";
     } else if ((w & 0xfc07ff00) == 0xd0000000 || w == 0xe8000000 || w == 0xe0000000) {

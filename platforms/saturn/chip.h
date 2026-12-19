@@ -27,7 +27,8 @@ typedef struct {
   uint8_t wtcsr, wtcnt, rstcsr, sbycr, wt_seen;
   uint64_t watchdog_due;
   uint8_t smr, brr, scr, tdr, ssr, rdr, serial_seen, shift, transmitting;
-  uint64_t serial_due;
+  uint8_t rx_byte, rx_error;
+  uint64_t serial_due, rx_due;
   uint32_t bara, bamra, bbr, brcr, barb, bamrb, bbrb, bdrb, bdmrb;
   int breakpoint;
   uint16_t bcr1, bcr2, mcr, sdram_mode, wcr, rtcsr, rtcnt, rtcor;

@@ -142,6 +142,53 @@ static sh2_stop route(sat_cd *cd, unsigned fad) {
   return SH2_BAD_INPUT;
 }
 
+// One sector per transport edge. A full partition applies backpressure
+// without advancing FAD. No streaming command establishes executable state.
+sh2_stop sat_cd_edge(sat_cd *cd) {
+  if (!cd->sector_due || !cd->period || cd->next_fad >= cd->stop_fad)
+    return SH2_BAD_INPUT;
+  if (UINT64_MAX - cd->sector_due < cd->period)
+    return SH2_CYCLE_OVERFLOW;
+  unsigned fad = cd->next_fad, track = track_at(cd, fad);
+  if (!track) {
+    if (cd->put) {
+      cd->sector_due += cd->period;
+      return SH2_OK;
+    }
+    uint16_t old = cd->hirq;
+    sh2_stop status = route(cd, fad);
+    if (status == SH2_BUS_ERROR) {
+      cd->hirq |= SAT_BFUL;
+      cd->sector_due += cd->period;
+      return SH2_OK;
+    }
+    if (status != SH2_OK)
+      return status;
+    cd->hirq = (uint16_t)(old | (cd->hirq & SAT_CSCT));
+  } else {
+    unsigned start = cd->tracks[track].index1;
+    static const uint8_t silence[2352] = {0};
+    const uint8_t *frame = silence;
+    if (fad >= start) {
+      if (!cd->raw || !cd->file_frames)
+        return SH2_MISSING;
+      unsigned offset = cd->file_frames[track];
+      if (offset >= cd->raw_frames || fad - start >= cd->raw_frames - offset)
+        return SH2_BAD_INPUT;
+      frame = cd->raw + (size_t)(offset + fad - start) * 2352;
+    }
+    if (cd->audio)
+      cd->audio(cd->audio_context, fad, frame);
+  }
+  cd->fad = fad;
+  if (++cd->next_fad == cd->stop_fad) {
+    cd->sector_due = cd->stop_fad = cd->playing = 0;
+    cd->hirq |= SAT_PEND;
+  } else
+    cd->sector_due += cd->period;
+  return SH2_OK;
+}
+
 static void response(sat_cd *cd, unsigned status, unsigned b, unsigned c, unsigned d,
                      unsigned flags) {
   cd->cr[0] = (uint16_t)status;
@@ -182,7 +229,7 @@ static sh2_stop filesystem(sat_cd *cd, unsigned op, unsigned last) {
   unsigned id = ((cd->cr[2] & 255u) << 16) | last;
   unsigned n = cd->cr[2] >> 8;
   if (op == 0x75) {
-    cd->playing = 0;
+    cd->sector_due = cd->stop_fad = cd->playing = 0;
     response(cd, 0x200, 0, 0, 0, 512);
     return SH2_OK;
   }
@@ -263,7 +310,7 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
   if (cd->buffered)
     return SH2_BUS_ERROR;
   if (op == 4) {
-    cd->playing = 0;
+    cd->sector_due = cd->stop_fad = cd->playing = 0;
     cd->fad = 150;
     cd->connected = 0;
     cd->disconnected = 0;
@@ -284,7 +331,7 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
         return SH2_BAD_INPUT;
       fad = position;
     }
-    cd->playing = 0;
+    cd->sector_due = cd->stop_fad = cd->playing = 0;
   }
   unsigned track = track_at(cd, fad);
   unsigned start = track ? cd->tracks[track].index1 : 150;
@@ -320,36 +367,68 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
   if (op >= 0x70 && op <= 0x75)
     return filesystem(cd, op, last);
   unsigned n = cd->cr[2] >> 8;
-  if (n >= SAT_FILTERS || last != 1 || cd->cr[1])
-    return SH2_UNSUPPORTED;
+  if (n >= SAT_FILTERS || (cd->cr[2] & 255) || !last)
+    return SH2_BAD_INPUT;
   sat_partition *part = cd->partitions + n;
+  unsigned offset = cd->cr[1];
   if (op == 0x64) {
-    if (part->count == SAT_DEPTH)
-      return SH2_BUS_ERROR;
+    if (offset || last > SAT_DEPTH - part->count)
+      return SH2_BAD_INPUT;
     cd->put = n + 1;
-    payload(cd, 2048);
+    payload(cd, 2048 * last);
     return SH2_OK;
   }
-  if (!part->count)
+  if (offset >= part->count)
     return SH2_MISSING;
-  if (op == 0x61) {
-    memcpy(cd->sector, part->data[part->front], 2048);
-    payload(cd, 2048);
-    return SH2_OK;
-  }
-  if (op == 0x62) {
-    part->front = (part->front + 1) % SAT_DEPTH;
-    --part->count;
+  if (last == 65535)
+    last = part->count - offset;
+  if (last > part->count - offset)
+    return SH2_BAD_INPUT;
+  if (op != 0x62) {
+    for (unsigned i = 0; i < last; i++)
+      memcpy(cd->sector + 2048 * i, part->data[(part->front + offset + i) % SAT_DEPTH], 2048);
+    payload(cd, 2048 * last);
+  } else
     response(cd, 0x200, 0, 0, 0, SAT_EHST);
-    return SH2_OK;
+  if (op != 0x61) {
+    if (!offset)
+      part->front = (part->front + last) % SAT_DEPTH;
+    else
+      for (unsigned i = offset; i + last < part->count; i++)
+        memcpy(part->data[(part->front + i) % SAT_DEPTH],
+               part->data[(part->front + i + last) % SAT_DEPTH], 2048);
+    part->count -= last;
   }
-  return SH2_UNSUPPORTED;
+  return SH2_OK;
 }
 
-// One sector per request. CR4 commits the request. CMOK, CSCT,
+// CR4 commits the request. CMOK, CSCT,
 // DRDY and EHST are latched until a guest writes zero to their bits.
 static sh2_stop command(sat_cd *cd, uint16_t last) {
   unsigned op = cd->cr[0] >> 8;
+  if (op == 0x10 && (cd->cr[0] & 128) && (cd->cr[2] & 0xff80) == 0x8000) {
+    unsigned start = ((cd->cr[0] & 127u) << 16) | cd->cr[1];
+    unsigned length = ((cd->cr[2] & 127u) << 16) | last;
+    unsigned end = cd->track_count ? cd->leadout : 150 + (unsigned)cd->sectors;
+    if (length != 1 || track_at(cd, start)) {
+      if (!cd->disc || cd->sectors > 0x1fffff || cd->buffered || !length || start < 150 ||
+          start >= end || length > end - start)
+        return SH2_BAD_INPUT;
+      if (!track_at(cd, start) && !cd->connected)
+        return SH2_MISSING;
+      if (start + length > 150 + cd->sectors && (!cd->raw || !cd->file_frames))
+        return SH2_MISSING;
+      cd->fad = cd->next_fad = start;
+      cd->stop_fad = start + length;
+      cd->playing = 1;
+      response(cd, 0x300, 0, 0, 0, 0);
+      return SH2_OK;
+    }
+    if (cd->stop_fad)
+      return SH2_BUS_ERROR;
+  }
+  if (op == 0x63 && !cd->buffered && cd->disc)
+    return drive(cd, op, last);
   if ((!op && cd->disc) || op == 2 || op == 4 || op == 6 || op == 0x11 || op == 0x20 ||
       op == 0x61 || op == 0x62 || op == 0x64 || (op >= 0x70 && op <= 0x75))
     return drive(cd, op, last);
@@ -390,7 +469,7 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
       const sat_module *p = &cd->modules[i];
       if (p->block != fad - 150)
         continue;
-      if (found || !p->image || !p->length || p->length > sizeof cd->sector ||
+      if (found || !p->image || !p->length || p->length > sizeof p->bytes ||
           (p->length | p->address) % 4 || p->address - SAT_HIGH > SAT_SIZE - p->length)
         return SH2_BAD_INPUT;
       found = p;
@@ -400,24 +479,11 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
     const uint8_t *src = cd->disc + (size_t)found->block * 2048;
     if (memcmp(src, found->bytes, found->length))
       return SH2_CHANGED;
-    memcpy(cd->sector, src, sizeof cd->sector);
+    memcpy(cd->sector, src, 2048);
     cd->consumed = 0;
     cd->buffered = found;
     cd->hirq = SAT_CMOK | SAT_CSCT;
     cd->cr[0] = 0x0300;
-  } else if (cd->cr[0] == 0x6300 && !cd->cr[1] && !(cd->cr[2] & 255) && last == 1 &&
-             !cd->buffered && (cd->cr[2] >> 8) < SAT_FILTERS) {
-    sat_partition *p = &cd->partitions[cd->cr[2] >> 8];
-    if (!p->count)
-      return SH2_MISSING;
-    memcpy(cd->sector, p->data[p->front], sizeof cd->sector);
-    p->front = (p->front + 1) % SAT_DEPTH;
-    --p->count;
-    cd->data_port.length = sizeof cd->sector;
-    cd->consumed = 0;
-    cd->buffered = &cd->data_port;
-    cd->hirq = SAT_CMOK | SAT_DRDY;
-    cd->cr[0] = 0x4300;
   } else if (cd->cr[0] == 0x6300 && !cd->cr[1] && !cd->cr[2] && last == 1 && cd->buffered &&
              !cd->consumed) {
     cd->hirq = SAT_CMOK | SAT_DRDY;
@@ -432,9 +498,9 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
 sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t *v) {
   if (a == SAT_CD_DATA) {
     const sat_module *p = cd->buffered;
-    if (!!write != !!cd->put || (width != 2 && width != 4) || cd->hirq != SAT_DRDY || !p ||
-        p->length > sizeof cd->sector || cd->consumed > p->length ||
-        p->length - cd->consumed < width)
+    if (!!write != !!cd->put || (width != 2 && width != 4) ||
+        (cd->hirq & (SAT_DRDY | SAT_CMOK)) != SAT_DRDY || !p || p->length > sizeof cd->sector ||
+        cd->consumed > p->length || p->length - cd->consumed < width)
       return SH2_BUS_ERROR;
     if (write)
       sat_write_be(cd->sector + cd->consumed, width, *v);
@@ -445,14 +511,16 @@ sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t 
       cd->words = cd->consumed / 2;
       if (cd->put) {
         sat_partition *part = cd->partitions + cd->put - 1;
-        memcpy(part->data[(part->front + part->count) % SAT_DEPTH], cd->sector, 2048);
-        ++part->count;
+        for (unsigned i = 0; i < p->length; i += 2048) {
+          memcpy(part->data[(part->front + part->count) % SAT_DEPTH], cd->sector + i, 2048);
+          ++part->count;
+        }
         cd->put = 0;
       }
       // The port delivers bytes, never executable authority.
       cd->buffered = NULL;
       cd->consumed = 0;
-      cd->hirq = SAT_EHST;
+      cd->hirq = (uint16_t)((cd->hirq & ~SAT_DRDY) | SAT_EHST);
     }
     return SH2_OK;
   }
@@ -492,7 +560,7 @@ sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t 
 
 sh2_stop sat_cd_transfer(sat_machine *m) {
   sat_cd *cd = m->cd;
-  if (!cd || !cd->buffered || cd->hirq != SAT_DRDY)
+  if (!cd || !cd->buffered || (cd->hirq & (SAT_DRDY | SAT_CMOK)) != SAT_DRDY)
     return SH2_BAD_INPUT;
   return sat_dma_start(m, SAT_CD_DATA, cd->buffered->address, cd->buffered->length);
 }

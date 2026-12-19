@@ -34,13 +34,16 @@ static int fixed(const sat_video *v, unsigned off, unsigned bits) {
 static unsigned rgb(unsigned high, unsigned low) {
   return ((low >> 3) & 31) | ((low >> 6) & 992) | ((high & 248) << 7);
 }
-static unsigned palette(const sat_video *v, unsigned index) {
+static unsigned palette_word(const sat_video *v, unsigned index) {
   unsigned mode = reg(v, 14) >> 12 & 3;
   if (mode == 2) {
     const uint8_t *p = v->cram + (index & 1023) * 4;
-    return rgb(word(p), word(p + 2));
+    return rgb(word(p), word(p + 2)) | (word(p) & 32768);
   }
-  return word(v->cram + 2 * (index & (mode ? 2047u : 1023u))) & 32767;
+  return word(v->cram + 2 * (index & (mode ? 2047u : 1023u)));
+}
+static unsigned palette(const sat_video *v, unsigned index) {
+  return palette_word(v, index) & 32767;
 }
 static int grant(const sat_video *v, unsigned addr, unsigned code) {
   unsigned bank = (addr >> 17) & 3;
@@ -53,6 +56,25 @@ static int grant(const sat_video *v, unsigned addr, unsigned code) {
       return 1;
   return 0;
 }
+// Synthetic one-tick slots. Reschedule a denied DMA beat without
+// committing its data or advancing the descriptor. Blank releases the bus.
+uint64_t sat_video_grant(const sat_video *v, uint32_t address, uint64_t now) {
+  if (address - SAT_V2 >= sizeof v->v2 || !(reg(v, 0) & 32768) || v->hblank ||
+      v->line >= v->height || now >= v->edge)
+    return now;
+  unsigned bank = (address - SAT_V2) >> 17;
+  if (!(v->cycles & (1u << bank)))
+    return now;
+  unsigned off = 16 + 4 * bank;
+  unsigned slots = reg(v, off) << 16 | reg(v, off + 2);
+  for (unsigned i = 0; i < 8 && i < v->edge - now; ++i) {
+    unsigned slot = (unsigned)(now + i - v->edge) & 7;
+    if (((slots >> (28 - 4 * slot)) & 15) == 14)
+      return now + i;
+  }
+  return v->edge;
+}
+
 static int visible(const sat_video *v, unsigned layer, unsigned x, unsigned y, int sprite) {
   unsigned control = reg(v, 0xd0 + (layer & ~1u)) >> ((layer & 1) * 8);
   int result = -1;
@@ -244,12 +266,12 @@ static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned 
   return palette(v, offset * 256 + (fmt == 2 ? 0 : pal) + data);
 }
 static unsigned compose(const sat_video *v, unsigned top, unsigned under, unsigned layer,
-                        unsigned ratio) {
+                        unsigned ratio, int calculate) {
   unsigned result = 0;
   unsigned flag = 1u << layer;
   for (unsigned b = 0; b < 15; b += 5) {
     int a = (int)(top >> b & 31), c = (int)(under >> b & 31);
-    if (reg(v, 0xec) & flag)
+    if (calculate && (reg(v, 0xec) & flag))
       a = reg(v, 0xec) & 256 ? a + c : (a * (31 - (int)ratio) + c * (int)ratio) / 31;
     if (reg(v, 0x110) & flag) {
       unsigned set = (reg(v, 0x112) & flag) ? 0x11a : 0x114;
@@ -275,6 +297,7 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
   unsigned back = table(v, 0xac);
   unsigned top = back ? vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0)) & 32767 : 0;
   unsigned first = 0, second = 0, under = 0, layer = 5, ratio = 0;
+  int calculate = 1;
   const unsigned order[] = {3, 2, 1, 0, 4, 6};
   for (unsigned i = 0; i < 6; i++) {
     unsigned n = order[i], p, color, weight;
@@ -293,15 +316,23 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
         static const unsigned masks[] = {0, 1, 0, 3, 0, 1, 0, 3};
         calc &= masks[type - 8];
       }
+      unsigned msb = 1;
       if ((sp & 32) && (pixel & 32768)) {
         color = pixel & 32767;
         id = calc = 0;
       } else {
         if ((pixel & mask) == mask - 1 && (reg(v, 0xe2) & (1u << layer)))
           return (top & 0x7bde) >> 1;
-        color = palette(v, (pixel & mask) + ((reg(v, 0xe6) >> 4) & 7) * 256);
+        unsigned raw = palette_word(v, (pixel & mask) + ((reg(v, 0xe6) >> 4) & 7) * 256);
+        msb = raw >> 15;
+        color = raw & 32767;
       }
       p = reg(v, 0xf0 + (id & ~1u)) >> (8 * (id & 1)) & 7;
+      unsigned threshold = (sp >> 8) & 7, condition = (sp >> 12) & 3;
+      calculate = condition == 0   ? p <= threshold
+                  : condition == 1 ? p == threshold
+                  : condition == 2 ? p >= threshold
+                                   : msb != 0;
       weight = reg(v, 0x100 + (calc & ~1u)) >> (8 * (calc & 1)) & 31;
     } else {
       if (!(layers & (n ? 1u << n : 33u)) || !visible(v, n, x, y, window))
@@ -328,7 +359,7 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
     unsigned a = table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0);
     under = palette(v, vr(v, a) & 2047);
   }
-  return compose(v, top, under, layer, ratio);
+  return compose(v, top, under, layer, ratio, layer != 6 || calculate);
 }
 static void scan(sat_video *v) {
   unsigned y = (reg(v, 0) & 192) == 192 ? v->line * 2 + v->field : v->line;
@@ -340,11 +371,7 @@ static int coord(const uint8_t *p) {
   return u < 32768 ? (int)u : (int)u - 65536;
 }
 
-typedef struct {
-  int right, bottom, x, y, left, top, end_x, end_y;
-} drawing;
-
-static void plot(sat_video *v, const drawing *d, int x, int y, unsigned rgb, unsigned mode) {
+static void plot(sat_video *v, const sat_drawing *d, int x, int y, unsigned rgb, unsigned mode) {
   if (x < 0 || y < 0 || x > d->right || y > d->bottom)
     return;
   if ((mode & 0x100) && ((x ^ y) & 1))
@@ -427,7 +454,7 @@ static void texture(const sat_video *v, const uint8_t *c, unsigned row, unsigned
 }
 
 static int wrap(int x) { return (int)((unsigned)(x + 1024) & 2047) - 1024; }
-static sh2_stop primitive(sat_video *v, const uint8_t *c, const drawing *d, int render) {
+static sh2_stop primitive(sat_video *v, const uint8_t *c, const sat_drawing *d, int render) {
   unsigned ctrl = word(c), op = ctrl & 15, anchor = ctrl >> 8 & 15, mode = word(c + 4),
            fmt = mode >> 3 & 7;
   unsigned w = (c[10] & 63) * 8u, h = c[11], g[4] = {0};
@@ -508,41 +535,29 @@ static sh2_stop primitive(sat_video *v, const uint8_t *c, const drawing *d, int 
   }
   return SH2_OK;
 }
-static sh2_stop walk(sat_video *v, uint64_t now, int render) {
-  if (v->done || v->drawn)
-    return SH2_BUS_ERROR;
+// Snapshot command words and the effective clip at issue. Texture, lookup
+// and Gouraud data are sampled when the corresponding primitive executes.
+static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
   if (now > UINT64_MAX - 64)
     return SH2_CYCLE_OVERFLOW;
   int max_x = (v->tvmr & 7) == 1 ? 1023 : 511, max_y = (v->tvmr & 7) == 3 ? 511 : 255;
-  drawing d = {max_x, max_y, 0, 0, 0, 0, max_x, max_y};
+  sat_drawing d = {max_x, max_y, 0, 0, 0, 0, max_x, max_y};
   unsigned pc = 0, ret = 0;
   unsigned left = v->upper >> 9, right = v->lower >> 9;
   unsigned top = v->upper & 511, bottom = v->lower & 511;
   if (left > right || right >= ((v->tvmr & 7) == 3 ? 32u : 64u) || top > bottom ||
       bottom > (unsigned)max_y)
     return SH2_BAD_INPUT;
-  if (render) {
-    for (unsigned y = top; y <= bottom; ++y)
-      for (unsigned x = left * 8; x < (right + 1) * 8; ++x) {
-        uint8_t *pixel = v->fb[v->front ^ 1] + 2 * (y * ((v->tvmr & 7) == 3 ? 256u : 512u) + x);
-        pixel[0] = (uint8_t)(v->erase >> 8);
-        pixel[1] = (uint8_t)v->erase;
-      }
-  }
   for (unsigned i = 1; i <= 64; ++i) {
     if (pc % 32 || pc > sizeof v->v1 - 32)
       return SH2_BAD_INPUT;
     const uint8_t *c = v->v1 + pc;
     unsigned ctrl = word(c);
-    if (ctrl == 0x8000) {
-      if (ret)
-        return SH2_BAD_INPUT;
-      if (render) {
-        v->copr = pc / 8;
-        v->done = now + i;
-      }
-      return SH2_OK;
-    }
+    list[i - 1].clip = d;
+    list[i - 1].address = pc / 8;
+    memcpy(list[i - 1].bytes, c, 32);
+    if (ctrl == 0x8000)
+      return ret ? SH2_BAD_INPUT : SH2_OK;
     if ((ctrl & ~0x7f3fu) || ((ctrl & 0xf00) && (ctrl & 15) != 1) ||
         ((ctrl & 48) && (ctrl & 15) > 2))
       return SH2_UNSUPPORTED;
@@ -576,7 +591,7 @@ static sh2_stop walk(sat_video *v, uint64_t now, int render) {
       case 4:
       case 5:
       case 6:
-        result = primitive(v, c, &d, render);
+        result = primitive(v, c, &d, 0);
         break;
       default:
         return SH2_UNSUPPORTED;
@@ -608,6 +623,23 @@ static sh2_stop walk(sat_video *v, uint64_t now, int render) {
   return SH2_BAD_INPUT;
 }
 
+static void issue(sat_video *v, uint64_t now, const sat_draw_command *list) {
+  unsigned left = v->upper >> 9, right = v->lower >> 9;
+  unsigned top = v->upper & 511, bottom = v->lower & 511;
+
+  for (unsigned y = top; y <= bottom; ++y)
+    for (unsigned x = left * 8; x < (right + 1) * 8; ++x) {
+      uint8_t *pixel = v->fb[v->front ^ 1] + 2 * (y * ((v->tvmr & 7) == 3 ? 256u : 512u) + x);
+      pixel[0] = (uint8_t)(v->erase >> 8);
+      pixel[1] = (uint8_t)v->erase;
+    }
+
+  memcpy(v->list, list, sizeof v->list);
+  v->cursor = 0;
+  v->copr = 0;
+  v->done = now + 1;
+}
+
 void sat_video_init(sat_video *v, uint64_t now) {
   memset(v, 0, sizeof *v);
   v->lower = (63 << 9) | 255;
@@ -623,6 +655,16 @@ void sat_video_init(sat_video *v, uint64_t now) {
   for (unsigned i = 0; i < sizeof defaults / sizeof defaults[0]; ++i) {
     v->reg[defaults[i][0]] = (uint8_t)(defaults[i][1] >> 8);
     v->reg[defaults[i][0] + 1] = (uint8_t)defaults[i][1];
+  }
+}
+
+void sat_video_reset(sat_video *v, uint64_t now) {
+  unsigned pal = v->pal;
+  sat_video_init(v, now);
+  if (pal) {
+    v->pal = 1;
+    v->lines = 313;
+    v->line = 312;
   }
 }
 
@@ -699,10 +741,13 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
     return SH2_OK;
   }
   if (a == SAT_PTMR && write && (*value & 65535) == 1) {
-    // VRAM is stable for the whole callback. Validate before clearing
-    // either buffer, without keeping a second copy of the framebuffer.
-    sh2_stop status = walk(v, now, 0);
-    return status == SH2_OK ? walk(v, now, 1) : status;
+    if (v->done || v->drawn)
+      return SH2_BUS_ERROR;
+    sat_draw_command list[64] = {0};
+    sh2_stop status = prepare(v, now, list);
+    if (status == SH2_OK)
+      issue(v, now, list);
+    return status;
   }
   if (a == SAT_PTMR + 12 && !write) {
     *value = v->drawn ? 2 : 0;
@@ -747,6 +792,18 @@ sh2_stop sat_video_edge(sat_video *v) {
     return SH2_OK;
   }
   if (v->done && v->done <= v->edge) {
+    const sat_draw_command *cmd = &v->list[v->cursor];
+    unsigned ctrl = word(cmd->bytes);
+    if (ctrl != 0x8000) {
+      if (!(ctrl & 0x4000) && (ctrl & 15) < 8) {
+        sh2_stop status = primitive(v, cmd->bytes, &cmd->clip, 1);
+        if (status != SH2_OK)
+          return status;
+      }
+      v->copr = v->list[++v->cursor].address;
+      ++v->done;
+      return SH2_OK;
+    }
     v->done = 0;
     v->drawn = 1;
     latch(v, SAT_DRAW);
@@ -756,6 +813,15 @@ sh2_stop sat_video_edge(sat_video *v) {
   unsigned ticks = v->hblank ? active : (active == 1408 ? 408u : 428u);
   if (UINT64_MAX - v->edge < ticks)
     return SH2_CYCLE_OVERFLOW;
+  sat_draw_command list[64];
+  int restart = v->hblank && v->line + 1 == v->lines && v->automatic && !v->done &&
+                (!v->drawn || !v->manual || v->exchange);
+  if (restart) {
+    memset(list, 0, sizeof list);
+    sh2_stop status = prepare(v, v->edge, list);
+    if (status != SH2_OK)
+      return status;
+  }
   if (v->hblank) {
     v->line = (v->line + 1) % v->lines;
     if (!v->line) {
@@ -771,12 +837,8 @@ sh2_stop sat_video_edge(sat_video *v) {
         v->drawn = 0;
       }
       v->exchange = 0;
-      if (v->automatic && !v->done && !v->drawn) {
-        sh2_stop status = walk(v, v->edge, 0);
-        if (status != SH2_OK)
-          return status;
-        walk(v, v->edge, 1);
-      }
+      if (restart)
+        issue(v, v->edge, list);
       latch(v, SAT_VOUT);
     } else if (v->line == v->height) {
       ++v->frames;

@@ -33,6 +33,9 @@ int main(void) {
   }
   upload(255);
   assert(put(0x88, 0) == SH2_OK && put(0x8c, 7) == SH2_OK);
+#ifdef TEST_COUNTER
+  assert(put(0x88, 64) == SH2_OK && put(0x8c, 2) == SH2_OK && put(0x8c, 2) == SH2_OK);
+#endif
   assert(put(0x80, 0x18000) == SH2_OK);
   assert(put(0x84, 0) == SH2_BUS_ERROR && put(0x8c, 1) == SH2_BUS_ERROR);
 #ifdef TEST_PARALLEL
@@ -46,8 +49,13 @@ int main(void) {
   assert(sat_run(&m, 3) == SH2_BUDGET && m.dsp.dma_count == 2);
   assert(sat_run(&m, 1) == SH2_BUDGET && m.dsp.ram[0][0] == 0x1000000 && m.dsp.dma_count == 1);
   assert(sat_run(&m, 6) == SH2_BUDGET && !m.dsp.due && get(0x80) == 6);
+#ifdef TEST_COUNTER
+  assert(m.high[0] == 1 && m.high[7] == 3 && m.dsp.read_address == SAT_LOW / 4 &&
+         m.dsp.write_address == SAT_HIGH / 4 && m.dsp.ct[1] == 1);
+#else
   assert(m.high[0] == 1 && m.high[7] == 3 && m.dsp.read_address == SAT_LOW / 4 + 2 &&
          m.dsp.write_address == SAT_HIGH / 4 + 2);
+#endif
   return 0;
 #endif
   // P=5, A=M0, LOP=2, LPS with ADD/ALL->MC1 as its slot, ENDI.

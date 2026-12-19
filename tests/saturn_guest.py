@@ -13,7 +13,7 @@ TV = 0x25f80000
 V1 = 0x25c00000
 
 
-def probe(choose=False):
+def probe(choose=False, entry=ENTRY):
     words, literals = [], []
 
     def load(reg, value):
@@ -92,7 +92,7 @@ def probe(choose=False):
     transfer(19)
     await_bit(SCU + 0xa4, 0x800, True)
     store(SCU + 0xa4, 0xfffff7ff, True)
-    load(8, ENTRY + (len(words) + 3) * 2)
+    load(8, entry + (len(words) + 3) * 2)
     words.extend([0x472b, 9])  # JMP @R7 / NOP. First overlay returns through R8.
 
     load(11, SCU + 0xa4)
@@ -101,7 +101,7 @@ def probe(choose=False):
     store(SCU + 0xa0, 0xb7ff, True)
     transfer(20)
     words.extend([0x472b, 9])
-    handler = ENTRY + len(words) * 2
+    handler = entry + len(words) * 2
     words.extend([0x2bc2, 0x002b, 0x7a01])  # clear IST, RTE / ADD #1,R10
     return finish(words, literals)
 
@@ -350,12 +350,54 @@ def run(out, cc, cxx, aot, root, media):
         rejected = subprocess.run([*raw_cmd[:-1], cmd[-1] + suffix], capture_output=True, timeout=15)
         if rejected.returncode != 2 or rejected.stdout:
             raise AssertionError("invalid code boundary")
+    # Keep the data payload identical while adding a stored audio track.
+    mixed = out / "mixed.bin"
+    mixed.write_bytes(raw + bytes(2352 * 2))
+    frames = len(raw) // 2352
+    cue.write_text('FILE "mixed.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n'
+                   f' TRACK 02 AUDIO\n PREGAP 00:00:01\n INDEX 01 00:{frames // 75:02}:{frames % 75:02}\n')
+    program.write_bytes(subprocess.check_output(raw_cmd, timeout=15))
+    mixed_exe = out / "mixed"
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "runner.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", mixed_exe], cwd=out, check=True, timeout=60)
+    if subprocess.check_output([mixed_exe, "2", mixed], text=True, timeout=15) != result:
+        raise AssertionError("mixed sector replay diverged")
+    mixed.write_bytes(mixed.read_bytes()[:-1] + b"X")
+    if subprocess.run([mixed_exe, "2", mixed], capture_output=True, timeout=15).returncode != 2:
+        raise AssertionError("changed audio admitted")
+    cue.write_text('FILE "raw.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n')
     raw[2352 + 14] = 0xff
     raw_file.write_bytes(raw)
     for invalid in (raw_cmd, [exe, "1", raw_file]):
         rejected = subprocess.run(invalid, capture_output=True, timeout=15)
         if rejected.returncode != 2 or rejected.stdout:
             raise AssertionError("invalid raw header")
+
+    # Boot the same authored probe from the disc IP with a separate
+    # whole-IP claim. Its own DMA and delayed jump enter the first file.
+    ip = bytearray(data)
+    initial, extent = probe(entry=0x06002e00)
+    length = 0xe00 + len(initial)
+    ip[0xe0:0xe4] = length.to_bytes(4, "big")
+    ip[0xe00:length] = initial
+    binary.write_bytes(ip)
+    ip_cmd = [aot, "--ip=" + sha256(ip[:length]).hexdigest() + ":e00", str(extent), *cmd[3:]]
+    program.write_bytes(subprocess.check_output(ip_cmd, timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "runner.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    if subprocess.check_output([exe, "2", binary], text=True, timeout=15) != result:
+        raise AssertionError("IP handoff diverged")
+    ip[length-1] ^= 1
+    binary.write_bytes(ip)
+    for bad in (ip_cmd, [exe, "1", binary]):
+        rejected = subprocess.run(bad, capture_output=True, timeout=15)
+        if rejected.returncode != 2 or rejected.stdout:
+            raise AssertionError("unverified IP admitted")
+    binary.write_bytes(data)
 
     # Run a third resident program on the same verified disc. Only
     # guest I/O selects the sector and emits the first RGB555 word.
@@ -439,7 +481,7 @@ def run(out, cc, cxx, aot, root, media):
 
     dsp = out / "dsp.bin"
     dsp_file = out / "compiled_dsp.c"
-    for hex_words in ("c0000000 f0000000", "d0000004 00000000 f0000000", "e8000000 f0000000",
+    for hex_words in ("c0000000 f0000000", "c000a008 f0000000", "d0000004 00000000 f0000000", "e8000000 f0000000",
                       "94000005 00060000 a8000002 e8000000 10043109 f8000000"):
         data = bytes.fromhex(hex_words)
         dsp.write_bytes(data)
@@ -461,6 +503,16 @@ def run(out, cc, cxx, aot, root, media):
     dsp_file.write_bytes(subprocess.check_output([aot, "--dsp", dsp, sha256(data).hexdigest()], timeout=15))
     subprocess.run([cc, *STRICT_C11, *flags, "-DTEST_TRANSFER", root / "tests/saturn_dsp.c",
                     dsp_file, *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    subprocess.run([exe], check=True, timeout=15)
+
+    # MC1 provides the read count and advances. M1 then reads the
+    # next count without incrementing. Both transfers hold their base.
+    data = bytes.fromhex("98080000 9d800000 c000e005 00001c00 c000f001 f0000000")
+    dsp.write_bytes(data)
+    dsp_file.write_bytes(subprocess.check_output([aot, "--dsp", dsp, sha256(data).hexdigest()], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-DTEST_TRANSFER", "-DTEST_COUNTER",
+                    root / "tests/saturn_dsp.c", dsp_file, *objects, "-o", exe],
+                   cwd=out, check=True, timeout=60)
     subprocess.run([exe], check=True, timeout=15)
 
     # X and Y share MC0. MUL feeds P, AD2 stores 49 in MC1.

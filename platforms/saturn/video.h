@@ -20,7 +20,19 @@ enum {
   SAT_DRAW = 0x4d
 };
 
+typedef struct {
+  int right, bottom, x, y, left, top, end_x, end_y;
+} sat_drawing;
+
+typedef struct {
+  sat_drawing clip;
+  unsigned address;
+  uint8_t bytes[32];
+} sat_draw_command;
+
 typedef struct sat_video {
+  sat_draw_command list[64];
+  unsigned cursor;
   uint8_t v1[524288], v2[524288], cram[4096], reg[0x120];
   uint8_t fb[2][512 * 256 * 2];
   uint16_t frame[512][704];
@@ -33,8 +45,10 @@ typedef struct sat_video {
   uint64_t edge, done, timer_due;
 } sat_video;
 
+void sat_video_reset(sat_video *, uint64_t);
 void sat_video_init(sat_video *, uint64_t);
 sh2_stop sat_video_bus(sat_video *, uint64_t, uint32_t, unsigned, int, uint32_t *);
+uint64_t sat_video_grant(const sat_video *, uint32_t, uint64_t);
 uint64_t sat_video_due(const sat_video *);
 sh2_stop sat_video_edge(sat_video *);
 unsigned sat_video_irq(const sat_video *, unsigned *vector);

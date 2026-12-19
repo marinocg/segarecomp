@@ -68,7 +68,73 @@ static bool save_backup(const fs::path &path, const sat_machine &m) {
   return ok;
 }
 
+// A portable comparison of observable checkpoints, not a save state.
+// Encode integers in fixed order and omit host pointers and ABI padding.
+static std::string checkpoint(const sat_headless &h) {
+  std::vector<uint8_t> bytes;
+  auto emit = [&](uint64_t x) {
+    for (int bit = 56; bit >= 0; bit -= 8)
+      bytes.push_back(static_cast<uint8_t>(x >> bit));
+  };
+  auto memory = [&](const auto &data) {
+    bytes.insert(bytes.end(), std::begin(data), std::end(data));
+  };
+  const auto &m = h.machine;
+  emit(m.now);
+  emit(m.ims);
+  emit(m.completed_dma);
+  for (const auto &chip : m.chip) {
+    const auto &c = chip.cpu;
+    for (auto x : c.r)
+      emit(x);
+    emit(c.pc);
+    emit(c.sr);
+    emit(c.gbr);
+    emit(c.vbr);
+    emit(c.pr);
+    emit(c.mach);
+    emit(c.macl);
+    emit(c.image);
+    emit(c.cycles);
+    emit(c.irq_level);
+    emit(c.irq_vector);
+    emit(c.sleeping);
+    emit(chip.held != 0);
+  }
+  memory(m.low);
+  memory(m.high);
+  memory(m.backup);
+  memory(m.sound_ram);
+  memory(m.smpc.out);
+  memory(m.smpc.connected);
+  for (auto buttons : m.smpc.buttons)
+    emit(buttons);
+  emit(m.smpc.status);
+  emit(m.dma.remaining);
+  emit(h.cd.hirq);
+  emit(h.cd.fad);
+  for (auto word : h.cd.cr)
+    emit(word);
+  const auto &v = h.video;
+  emit(v.frames);
+  emit(v.field);
+  emit(v.front);
+  emit(v.pending);
+  emit(v.copr);
+  emit(v.lopr);
+  memory(v.v1);
+  memory(v.v2);
+  memory(v.reg);
+  memory(v.cram);
+  memory(v.fb[0]);
+  memory(v.fb[1]);
+  return segarecomp::sha256_hex(bytes);
+}
+
 int main(int argc, char **argv) {
+  bool checkpoints = argc > 2 && std::string_view(argv[argc - 1]) == "--checkpoints";
+  if (checkpoints)
+    --argc;
   fs::path backup;
   if (argc >= 4 && std::string_view(argv[argc - 2]) == "--backup") {
     backup = argv[argc - 1];
@@ -114,7 +180,7 @@ int main(int argc, char **argv) {
     argc -= 2;
   if (argc != (sat_compiled.sectors ? 3 : 2)) {
     std::cerr << "usage: saturn-headless frames [disc.bin] [--pad1 hex|none | --inputs file] "
-                 "[--backup file]\n";
+                 "[--backup file] [--checkpoints]\n";
     return 2;
   }
   unsigned frames = 0;
@@ -128,7 +194,10 @@ int main(int argc, char **argv) {
   const unsigned stride = sat_compiled.sector_bytes;
   if ((stride != 2048 && stride != 2352) || sat_compiled.sectors > SAT_MAX_SECTORS)
     return 2;
-  std::vector<uint8_t> disc(sat_compiled.sectors * stride);
+  if (sat_compiled.stored_sectors < sat_compiled.sectors ||
+      sat_compiled.stored_sectors > SAT_MAX_SECTORS)
+    return 2;
+  std::vector<uint8_t> raw, disc(sat_compiled.stored_sectors * stride);
   if (!disc.empty()) {
     std::ifstream input(argv[2], std::ios::binary);
     if (!input.read(reinterpret_cast<char *>(disc.data()),
@@ -141,12 +210,18 @@ int main(int argc, char **argv) {
       std::vector<uint8_t> payload(sat_compiled.sectors * 2048);
       for (size_t i = 0; i < sat_compiled.sectors; ++i)
         std::copy_n(disc.data() + stride * i + 16, 2048, payload.data() + i * 2048);
+      raw.swap(disc);
       disc.swap(payload);
     }
   }
   static sat_headless h;
   if (sat_start(&h, &sat_compiled, disc.data(), disc.size()) != SH2_OK)
     return 2;
+  if (sat_compiled.track_count > 1) {
+    h.cd.raw = raw.data();
+    h.cd.raw_frames = sat_compiled.stored_sectors;
+    h.cd.file_frames = sat_compiled.file_frames;
+  }
   if (!backup.empty() && !load_backup(backup, h.machine))
     return 2;
 #ifdef SATURN_DSP_IMAGE
@@ -190,8 +265,10 @@ int main(int argc, char **argv) {
         pixels.push_back(static_cast<uint8_t>(color >> 8));
         pixels.push_back(static_cast<uint8_t>(color));
       }
-    std::cout << h.video.frames << " " << cpu.image << " " << cpu.pc << " "
-              << segarecomp::sha256_hex(pixels) << '\n';
+    std::cout << h.video.frames << " " << cpu.image << " " << cpu.pc << " ";
+    if (checkpoints)
+      std::cout << checkpoint(h) << " ";
+    std::cout << segarecomp::sha256_hex(pixels) << '\n';
   }
   if (!backup.empty() && !save_backup(backup, h.machine))
     return 2;

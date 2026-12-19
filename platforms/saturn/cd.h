@@ -12,6 +12,8 @@ enum {
   SAT_DRDY = 2,
   SAT_CSCT = 4,
   SAT_EHST = 128,
+  SAT_PEND = 16,
+  SAT_BFUL = 8,
   SAT_ESEL = 64,
   SAT_FILTERS = 4,
   SAT_DEPTH = 4
@@ -40,6 +42,13 @@ typedef struct {
 typedef struct sat_cd {
   sat_track tracks[99];
   unsigned track_count, leadout;
+  const uint8_t *raw;
+  const unsigned *file_frames;
+  unsigned raw_frames;
+  uint64_t sector_due;
+  unsigned period, next_fad, stop_fad;
+  void (*audio)(void *, unsigned, const uint8_t *);
+  void *audio_context;
   const uint8_t (*subheaders)[4];
   sat_filter filters[SAT_FILTERS];
   sat_partition partitions[SAT_FILTERS];
@@ -54,10 +63,11 @@ typedef struct sat_cd {
   unsigned latency;
   uint16_t response;
   unsigned index, consumed, fad, playing, words, put, directory, dir_size;
-  uint8_t sector[2048];
+  uint8_t sector[2048 * SAT_DEPTH];
   const sat_module *buffered, *complete, *active[2];
 } sat_cd;
 
+sh2_stop sat_cd_edge(sat_cd *);
 int sat_cd_tracks(sat_cd *, const sat_track *, unsigned, unsigned);
 void sat_cd_power(sat_cd *);
 sh2_stop sat_cd_bus(sat_cd *, uint32_t, unsigned, int, uint32_t *);

@@ -1,8 +1,8 @@
+#include "disc.hpp"
 #include "dsp.hpp"
 #include "firmware.hpp"
-#include "disc.hpp"
-#include "segarecomp/codegen/c11/sh2.hpp"
 #include "headless.h"
+#include "segarecomp/codegen/c11/sh2.hpp"
 #include <charconv>
 #include <fstream>
 #include <iostream>
@@ -23,37 +23,49 @@ int main(int argc, char **argv) {
   if (argc == 4 && std::string_view(argv[1]) == "--dsp")
     return saturn::dsp(argv[2], argv[3], std::cout) ? 0 : 2;
   if (argc >= 4 && argc <= 68 && std::string_view(argv[1]) == "--firmware")
-    return saturn::firmware(argv[2], argv[3], {argv + 4, static_cast<size_t>(argc - 4)}, std::cout) ? 0 : 2;
+    return saturn::firmware(argv[2], argv[3], {argv + 4, static_cast<size_t>(argc - 4)}, std::cout)
+               ? 0
+               : 2;
   if (argc != 3 && (argc < 6 || argc > 132 || argc % 2)) {
-    std::cerr << "usage: saturn-aot resident.bin code_bytes [disc.cue name sha256[:hex_address:code_bytes] ...]\n";
+    std::cerr << "usage: saturn-aot resident.bin code_bytes [disc.cue name "
+                 "sha256[:hex_address:code_bytes] ...]\n";
     return 2;
   }
   uint32_t code = 0;
   std::string_view length(argv[2]);
   const auto end = length.data() + length.size();
   auto number = std::from_chars(length.data(), end, code);
-  std::ifstream input(argv[1], std::ios::binary | std::ios::ate);
-  auto size = input.tellg();
-  if (number.ec != std::errc{} || number.ptr != end || !code || code % 2 ||
-      size < code || size > 65536)
+  if (number.ec != std::errc{} || number.ptr != end || !code || code % 2)
     return 2;
   ExecutableImage resident;
-  resident.bytes.resize(static_cast<size_t>(size));
-  if (!input.seekg(0).read(reinterpret_cast<char *>(resident.bytes.data()), size))
-    return 2;
-
+  std::string_view source(argv[1]);
+  uint32_t ip_offset = 0;
+  if (source.starts_with("--ip=")) {
+    if (argc < 6 || source.size() <= 70 || source[69] != ':')
+      return 2;
+    const auto *limit = source.data() + source.size();
+    auto offset = std::from_chars(source.data() + 70, limit, ip_offset, 16);
+    if (offset.ec != std::errc{} || offset.ptr != limit || ip_offset < 256 || ip_offset % 2)
+      return 2;
+  } else {
+    std::ifstream input(argv[1], std::ios::binary | std::ios::ate);
+    auto size = input.tellg();
+    if (size < code || size > 65536)
+      return 2;
+    resident.bytes.resize(static_cast<size_t>(size));
+    if (!input.seekg(0).read(reinterpret_cast<char *>(resident.bytes.data()), size))
+      return 2;
+  }
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
   set.platform_selector = true;
   std::ostringstream data;
-  data << "#include \"headless.h\"\nstatic const uint8_t resident[] = {\n";
-  bytes(data, resident.bytes);
-  data << "};\n";
+  data << "#include \"headless.h\"\n";
   std::string digest;
-  unsigned sectors = 0, stride = 2048;
+  unsigned sectors = 0, stride = 2048, stored = 0, leadout = 0, tracks = 0;
   if (argc > 3) {
     auto media = load_cue_disc(argv[3]);
-    if (!media.disc || media.disc->files().size() != 1 || media.disc->tracks().size() != 1 ||
+    if (!media.disc || media.disc->files().size() != 1 || media.disc->tracks().empty() ||
         media.disc->tracks()[0].type == DiscTrackType::audio ||
         media.disc->tracks()[0].file_offset || media.disc->total_sectors() > SAT_MAX_SECTORS)
       return 2;
@@ -78,26 +90,60 @@ int main(int argc, char **argv) {
     auto boot = saturn::inspect(*media.disc, claims);
     if (!boot)
       return 2;
+    if (ip_offset) {
+      if (ip_offset >= boot->ip_size || code > boot->ip_size - ip_offset)
+        return 2;
+      for (const auto &module : boot->modules)
+        if (module.claim.address < SAT_IP_BASE + boot->ip_size &&
+            module.claim.address + module.image.bytes.size() > SAT_IP_BASE)
+          return 2;
+      auto read = iso9660_track_reader(*media.disc, 0);
+      std::array<uint8_t, 2048> sector{};
+      for (unsigned block = 0; resident.bytes.size() < boot->ip_size; ++block) {
+        if (!read(block, sector))
+          return 2;
+        resident.bytes.insert(resident.bytes.end(), sector.begin(), sector.end());
+      }
+      resident.bytes.resize(boot->ip_size);
+      if (sha256_hex(resident.bytes) != source.substr(5, 64))
+        return 2;
+    }
     digest = media.disc->files()[0].sha256;
-    sectors = media.disc->total_sectors();
+    const auto &layout = media.disc->tracks();
+    sectors = layout.front().sector_count;
+    stored = static_cast<unsigned>(media.disc->files()[0].size / stride);
+    leadout = 150 + media.disc->total_sectors();
+    tracks = static_cast<unsigned>(layout.size());
+    data << "static const sat_track layout[]={";
+    for (const auto &t : layout)
+      data << "{" << 150 + t.first_lba - t.index0_sectors - t.pregap << "," << 150 + t.first_lba
+           << "},";
+    data << "};\nstatic const unsigned file_frames[]={";
+    for (const auto &t : layout)
+      data << t.file_offset / stride << ",";
+    data << "};\n";
     data << "static const sat_module overlays[] = {\n";
     for (auto &module : boot->modules) {
       auto &image = module.image;
-      data << "{" << image.id.value << "," << module.block << "," << module.claim.address
-           << "," << image.bytes.size() << ",{";
+      data << "{" << image.id.value << "," << module.block << "," << module.claim.address << ","
+           << image.bytes.size() << ",{";
       bytes(data, image.bytes);
       data << "}},\n";
       set.images.push_back(std::move(image));
     }
     data << "};\n";
   }
+  data << "static const uint8_t resident[] = {\n";
+  bytes(data, resident.bytes);
+  data << "};\n";
   data << "const sat_program sat_compiled = {resident,sizeof resident," << code << ","
-       << (sectors ? "overlays" : "0") << "," << set.images.size() << "," << sectors
-       << ",\"" << digest << "\"," << stride << "};\n";
+       << (sectors ? "overlays" : "0") << "," << set.images.size() << "," << sectors << ",\""
+       << digest << "\"," << stride << "," << stored << "," << leadout << "," << tracks
+       << (tracks ? ",layout,file_frames" : ",0,0") << "," << ip_offset << "};\n";
   resident.id.value = static_cast<uint32_t>(set.images.size() + 1);
-  resident.provenance.producer = "saturn.resident";
+  resident.provenance.producer = ip_offset ? "saturn.ip" : "saturn.resident";
   resident.verification = ImageVerification::byte_identity;
-  resident.mappings.push_back({SAT_ENTRY, 0, code});
+  resident.mappings.push_back({ip_offset ? SAT_IP_BASE : SAT_ENTRY, ip_offset, code});
   set.images.push_back(std::move(resident));
   auto emitted = sh2::emit(data, set);
   if (!emitted.error.empty() || emitted.entries != emitted.candidates)

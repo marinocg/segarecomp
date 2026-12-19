@@ -45,11 +45,26 @@ def compare(directory):
         digest = sha256(field).hexdigest()
         results = []
         for name in ("saturn-headless", "saturn-viewer"):
-            args = [directory / name, "2", "--pad1", mask]
+            args = [directory / name, "2", "--pad1", mask, "--checkpoints"]
             results.append(subprocess.check_output(args, text=True, env=env, timeout=30))
         if results[0] != results[1] or [line.split()[-1] for line in results[0].splitlines()] != [digest]*2:
             raise AssertionError(results)
         print(mask, digest)
+    with tempfile.TemporaryDirectory() as work:
+        schedule = Path(work) / "inputs"
+        schedule.write_text("0 400 none 0")
+        def play(name):
+            args = [directory / name, "4", "--inputs", schedule, "--checkpoints"]
+            return subprocess.check_output(args, text=True, env=env, timeout=30).splitlines()
+        fields = play("saturn-headless")
+        if len(fields) != 4 or fields != play("saturn-viewer"):
+            raise AssertionError(fields)
+        if any(len(line.split()) != 5 or len(line.split()[3]) != 64 for line in fields):
+            raise AssertionError("missing checkpoint")
+        schedule.write_text("0 400 0 0")
+        changed = play("saturn-headless")
+        if changed[:2] != fields[:2] or changed[2].split()[3] == fields[2].split()[3]:
+            raise AssertionError("input edge missing or applied early")
 
 
 if __name__ == "__main__":

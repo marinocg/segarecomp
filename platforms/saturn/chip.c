@@ -249,18 +249,46 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
 
 // §13 asynchronous 8N1 with a clocked transmit shift register. The host
 // supplies completed receive characters at their external stop-bit edge.
-sh2_stop sat_receive(sat_chip *c, uint8_t byte, int framing_error) {
-  sat_onchip *r = &c->io;
-  if (c->held || !(r->scr & 16))
-    return SH2_BAD_INPUT;
+static void receive(sat_onchip *r, uint8_t byte, uint8_t error) {
   if (r->ssr & 64)
     r->ssr |= 32;
-  else if (framing_error)
-    r->ssr |= 16;
+  else if (error)
+    r->ssr |= error;
   else if (!(r->ssr & 56)) {
-    r->rdr = (uint8_t)(byte & (r->smr & 64 ? 127 : 255));
+    r->rdr = byte;
     r->ssr |= 64;
   }
+}
+sh2_stop sat_receive(sat_chip *c, uint8_t byte, int framing_error) {
+  sat_onchip *r = &c->io;
+  if (c->held || !(r->scr & 16) || r->rx_due)
+    return SH2_BAD_INPUT;
+  receive(r, (uint8_t)(byte & (r->smr & 64 ? 127 : 255)), framing_error ? 16 : 0);
+  return SH2_OK;
+}
+static unsigned frame_ticks(const sat_onchip *r) {
+  unsigned bits = 10u - ((r->smr >> 6) & 1) + ((r->smr >> 5) & 1) + ((r->smr >> 3) & 1);
+  return bits * 32u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
+}
+sh2_stop sat_receive_frame(sat_chip *c, unsigned frame, unsigned bits) {
+  sat_onchip *r = &c->io;
+  unsigned data = (r->smr & 64) ? 7 : 8, parity = (r->smr >> 5) & 1,
+           stops = 1u + ((r->smr >> 3) & 1);
+  if (c->held || !(r->scr & 16) || r->rx_due || bits != 1 + data + parity + stops || (frame & 1) ||
+      (frame >> bits))
+    return SH2_BAD_INPUT;
+  if (UINT64_MAX - c->board->now < frame_ticks(r))
+    return SH2_CYCLE_OVERFLOW;
+  r->rx_byte = (uint8_t)((frame >> 1) & ((1u << data) - 1));
+  r->rx_error = (frame >> (1 + data + parity)) == ((1u << stops) - 1) ? 0 : 16;
+  if (parity) {
+    unsigned odd = (r->smr >> 4) & 1;
+    for (unsigned b = r->rx_byte; b; b >>= 1)
+      odd ^= b & 1;
+    if (odd != ((frame >> (1 + data)) & 1))
+      r->rx_error |= 8;
+  }
+  r->rx_due = c->board->now + frame_ticks(r);
   return SH2_OK;
 }
 static void serial_start(sat_onchip *r, uint64_t now) {
@@ -268,8 +296,7 @@ static void serial_start(sat_onchip *r, uint64_t now) {
     r->transmitting = 1;
     r->shift = (uint8_t)(r->tdr & (r->smr & 64 ? 127 : 255));
     r->ssr = (r->ssr | 128) & 0xfbu;
-    unsigned bits = 10u - ((r->smr >> 6) & 1) + ((r->smr >> 5) & 1) + ((r->smr >> 3) & 1);
-    r->serial_due = now + bits * 32u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
+    r->serial_due = now + frame_ticks(r);
   }
 }
 
@@ -294,6 +321,8 @@ static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint
     if (*v & 11)
       return SH2_UNSUPPORTED;
     r->scr = (uint8_t)*v;
+    if (!(r->scr & 16))
+      r->rx_due = 0;
     if (!(r->scr & 32)) {
       r->transmitting = 0;
       r->serial_due = 0;
@@ -605,8 +634,12 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
 uint64_t sat_chip_due(const sat_chip *c) {
   const sat_onchip *r = &c->io;
   uint64_t t = c->capture && r->configured ? c->capture_due : UINT64_MAX;
-  const uint64_t events[] = {r->configured ? r->timer_due : 0, r->dma_due, r->watchdog_due,
-                             r->serial_due, r->refresh_due};
+  const uint64_t events[] = {r->configured ? r->timer_due : 0,
+                             r->dma_due,
+                             r->watchdog_due,
+                             r->serial_due,
+                             r->rx_due,
+                             r->refresh_due};
   for (unsigned i = 0; i < sizeof events / sizeof *events; ++i)
     if (events[i] && events[i] < t)
       t = events[i];
@@ -663,6 +696,10 @@ sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
       } else
         r->wtcsr |= 128;
     }
+  }
+  if (r->rx_due && r->rx_due <= now) {
+    r->rx_due = 0;
+    receive(r, r->rx_byte, r->rx_error);
   }
   if (r->serial_due && r->serial_due <= now) {
     r->transmitting = 0;

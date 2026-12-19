@@ -3,31 +3,53 @@
 #include "video.h"
 #include <string.h>
 
+static int peripheral(const sat_machine *m, unsigned dst, unsigned end) {
+  unsigned limit = 0;
+  if (m->video && dst - SAT_V1 < sizeof m->video->v1)
+    limit = SAT_V1 + sizeof m->video->v1;
+  else if (m->video && dst - SAT_V2 < sizeof m->video->v2)
+    limit = SAT_V2 + sizeof m->video->v2;
+  else if (m->video && dst - SAT_CRAM < sizeof m->video->cram)
+    limit = SAT_CRAM + sizeof m->video->cram;
+  else if (dst - 0x05a00000u < sizeof m->sound_ram)
+    limit = 0x05a00000u + sizeof m->sound_ram;
+  return limit && dst <= limit - 4 && end <= limit - 4 - dst;
+}
+
 // The synthetic bus admits one transfer at a time. Snapshot and validate
-// the complete low-RAM table before reserving any beats or writing RAM.
+// the complete work RAM table before reserving any beats or writing RAM.
 static sh2_stop indirect(sat_machine *m, unsigned level) {
   struct sat_span spans[32];
   uint32_t table = m->channel[level].dst;
   unsigned beats = 0;
-  if (m->channel[level].add != 0x102)
+  if (m->channel[level].add != 0x102 || m->dma.stopped)
     return SH2_UNSUPPORTED;
   for (unsigned i = 0; i < 32; ++i, table += 12) {
-    if ((table & 3) || table - SAT_LOW > SAT_SIZE - 12)
+    const uint8_t *p = sat_ram(m, table, 4);
+    if (!p || !sat_ram(m, table + 8, 4))
       return SH2_BAD_INPUT;
-    const uint8_t *p = m->low + (table - SAT_LOW);
     uint32_t size = sat_read_be(p, 4), dst = sat_read_be(p + 4, 4);
     uint32_t raw = sat_read_be(p + 8, 4), src = raw & 0x7fffffffu;
-    if (!size || size > sizeof m->cartridge || ((size | src | dst) & 3) ||
-        src - SAT_ABUS > sizeof m->cartridge - size || dst - SAT_HIGH > SAT_SIZE - size)
+    if (!size || size > SAT_SIZE || ((size | src | dst) & 3))
+      return SH2_BAD_INPUT;
+    int cart = size <= sizeof m->cartridge && src - SAT_ABUS <= sizeof m->cartridge - size &&
+               dst - SAT_HIGH <= SAT_SIZE - size;
+    int upload =
+        sat_ram(m, src, 4) && sat_ram(m, src + size - 4, 4) && peripheral(m, dst, size - 4);
+    if (!cart && !upload)
       return SH2_BAD_INPUT;
     spans[i] = (struct sat_span){src, dst, size};
     beats += size / 4;
     if (raw >> 31) {
       if (UINT64_MAX - m->now < beats + 1ull + m->scu_ticks)
         return SH2_CYCLE_OVERFLOW;
-      sh2_stop result = sat_dma_start(m, spans[0].src, spans[0].dst, spans[0].length);
-      if (result != SH2_OK)
-        return result;
+      if (m->dma_occupancy > 1)
+        return SH2_TIMING_UNAVAILABLE;
+      m->dma = (struct sat_transfer){.src = spans[0].src,
+                                     .dst = spans[0].dst,
+                                     .remaining = spans[0].length,
+                                     .due = m->now + 1,
+                                     .acknowledgements = m->dma.acknowledgements};
       for (unsigned j = 0; j <= i; ++j)
         m->dma.spans[j] = spans[j];
       m->dma.count = i + 1;
@@ -39,7 +61,11 @@ static sh2_stop indirect(sat_machine *m, unsigned level) {
 
 static sh2_stop direct(sat_machine *m, unsigned level, unsigned stride) {
   unsigned src = m->channel[level].src, dst = m->channel[level].dst, size = m->channel[level].bytes;
-  if (!size || size > SAT_SIZE || ((size | src | dst) & 3))
+  if (level)
+    size &= 4095;
+  if (!size)
+    size = level ? 4096 : SAT_SIZE;
+  if (size > SAT_SIZE || ((size | src | dst) & 3))
     return SH2_BAD_INPUT;
   unsigned end = (size / 4 - 1) * stride;
   if (src == SAT_CD_DATA || src - SAT_ABUS < sizeof m->cartridge) {
@@ -51,16 +77,7 @@ static sh2_stop direct(sat_machine *m, unsigned level, unsigned stride) {
   // on every beat. Reject crossing a device window before issuing.
   if (!sat_ram(m, src, 4) || !sat_ram(m, src + ((m->channel[level].add & 256) ? size - 4 : 0), 4))
     return SH2_BAD_INPUT;
-  unsigned limit = 0;
-  if (m->video && dst - SAT_V1 < sizeof m->video->v1)
-    limit = SAT_V1 + sizeof m->video->v1;
-  else if (m->video && dst - SAT_V2 < sizeof m->video->v2)
-    limit = SAT_V2 + sizeof m->video->v2;
-  else if (m->video && dst - SAT_CRAM < sizeof m->video->cram)
-    limit = SAT_CRAM + sizeof m->video->cram;
-  else if (dst - 0x05a00000u < sizeof m->sound_ram)
-    limit = 0x05a00000u + sizeof m->sound_ram;
-  if (!limit || end > limit - 4 - dst || m->dma.stopped)
+  if (!peripheral(m, dst, end) || m->dma.stopped)
     return SH2_BAD_INPUT;
   if (m->dma_occupancy > 1)
     return SH2_TIMING_UNAVAILABLE;
@@ -249,7 +266,7 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
       return SH2_OK;
     unsigned signal = 0;
     if (*x == 0x100 && m->channel[level].factor) {
-      if (m->channel[level].src == SAT_CD_DATA || m->channel[level].indirect)
+      if (!m->channel[level].indirect && m->channel[level].src == SAT_CD_DATA)
         return SH2_UNSUPPORTED;
       signal = m->channel[level].factor;
     } else if (*x != 0x101 || m->channel[level].factor)
@@ -261,7 +278,8 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
     if (!src && !add && !m->channel[level].indirect)
       return SH2_UNSUPPORTED;
     unsigned stride = (add & 7) ? 1u << (add & 7) : 0;
-    if ((src == SAT_CD_DATA && (add != 2 || busy)) || (busy && m->dma.from_cd))
+    if ((!m->channel[level].indirect && src == SAT_CD_DATA && (add != 2 || busy)) ||
+        (busy && m->dma.from_cd))
       return SH2_UNSUPPORTED;
     struct sat_transfer saved = m->dma;
     if (busy || saved.pending)
@@ -285,7 +303,7 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
   }
   case 20: {
     unsigned factor = *x & 7;
-    if ((*x & ~0x1010107u) || (factor != 7 && ((!m->video && factor != 5) || (*x & 0x1000000))))
+    if ((*x & ~0x1010107u) || (factor != 7 && !m->video && factor != 5))
       return SH2_UNSUPPORTED;
     m->channel[level].update = *x & 0x10100;
     m->channel[level].factor = factor == 7 ? 0 : 1u << (factor == 6 ? 13 : factor);

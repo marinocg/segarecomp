@@ -169,9 +169,17 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     int commit = write && address == SAT_CR1 + 12 && m->cd->latency;
     if (commit && UINT64_MAX - m->now < m->cd->latency)
       return SH2_CYCLE_OVERFLOW;
+    int play = write && address == SAT_CR1 + 12 && (m->cd->cr[0] >> 8) == 16;
+    unsigned period = m->cd->period ? m->cd->period : m->smpc.hz / 75;
+    if (play && UINT64_MAX - m->now < (uint64_t)m->cd->latency + period)
+      return SH2_CYCLE_OVERFLOW;
     sh2_stop result = sat_cd_bus(m->cd, address, width, write, value);
     if (result != SH2_OK)
       return result;
+    if (play && m->cd->stop_fad) {
+      m->cd->period = period;
+      m->cd->sector_due = m->now + m->cd->latency + period;
+    }
     if (commit) {
       m->cd->due = m->now + m->cd->latency;
       m->cd->response = m->cd->hirq;
@@ -357,7 +365,7 @@ void sat_system_reset(sat_machine *m) {
   memset(&m->dsp, 0, sizeof m->dsp);
   m->dsp.image = image;
   if (m->video)
-    sat_video_init(m->video, m->now);
+    sat_video_reset(m->video, m->now);
   m->smpc.pending = m->smpc.length = m->smpc.position = 0;
   restart(m->chip, 1);
   if (m->firmware_image)
@@ -382,6 +390,7 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   }
   memset(m, 0, sizeof(*m));
   memset(m->backup, 0xff, sizeof m->backup);
+  m->smpc.reset_disabled = 1;
   m->smpc.hz = hz;
   m->smpc.time[0] = 0x20; // Saturday, 2000-01-01 at power-on.
   m->smpc.time[2] = 0x61;
@@ -404,7 +413,7 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
 void sat_dma_reset(sat_machine *m) {
   if (m->dma.from_cd && (m->dma.remaining || m->dma.finishing)) {
     m->cd->buffered = NULL;
-    m->cd->hirq = 0;
+    m->cd->hirq &= (uint16_t)~SAT_DRDY;
   }
   memset(&m->dma, 0, sizeof m->dma);
   memset(m->waiting, 0, sizeof m->waiting);
@@ -419,8 +428,9 @@ sh2_stop sat_dma_start(sat_machine *m, uint32_t src, uint32_t dst, uint32_t leng
   int cd = src == SAT_CD_DATA;
   if (cd) {
     const sat_module *p = m->cd ? m->cd->buffered : NULL;
-    if (!p || m->cd->put || m->cd->consumed || length > sizeof p->bytes ||
-        m->cd->hirq != SAT_DRDY || p->length != length ||
+    if (!p || m->cd->put || m->cd->consumed ||
+        length > (p == &m->cd->data_port ? sizeof m->cd->sector : sizeof p->bytes) ||
+        (m->cd->hirq & (SAT_DRDY | SAT_CMOK)) != SAT_DRDY || p->length != length ||
         (p != &m->cd->data_port && p->address != dst))
       return SH2_BAD_INPUT;
   } else if (length > sizeof m->cartridge || src - SAT_ABUS > sizeof m->cartridge - length)
@@ -441,7 +451,7 @@ sh2_stop sat_dma_start(sat_machine *m, uint32_t src, uint32_t dst, uint32_t leng
   if (cd) {
     m->cd->active[0] = m->cd->active[1] = NULL;
     m->cd->complete = NULL;
-    m->cd->hirq = 0;
+    m->cd->hirq &= (uint16_t)~SAT_DRDY;
   }
   m->dma.src = src;
   m->dma.dst = dst;
@@ -488,13 +498,13 @@ static sh2_stop dma_edge(sat_machine *m) {
       m->cd->words = m->cd->buffered->length / 2;
       m->cd->complete = m->cd->buffered == &m->cd->data_port ? NULL : m->cd->buffered;
       m->cd->buffered = NULL;
-      m->cd->hirq = SAT_EHST;
+      m->cd->hirq = (uint16_t)((m->cd->hirq & ~SAT_DRDY) | SAT_EHST);
     }
     unsigned n = m->dma.level;
     if (m->channel[n].update & 0x10000)
       m->channel[n].src = m->dma.src;
     if (m->channel[n].update & 0x100)
-      m->channel[n].dst = m->dma.dst;
+      m->channel[n].dst = m->dma.count ? m->channel[n].dst + 12 * m->dma.count : m->dma.dst;
     m->now = m->dma.due;
     m->dma.finishing = 0;
     m->dma.pending = 1;
@@ -516,6 +526,14 @@ static sh2_stop dma_edge(sat_machine *m) {
   else {
     if (!m->video)
       return SH2_BUS_ERROR;
+    uint64_t grant = sat_video_grant(m->video, m->dma.dst, m->dma.due);
+    if (grant > m->dma.due) {
+      if (UINT64_MAX - grant < m->dma.remaining / 4 + 1ull + m->scu_ticks)
+        return SH2_CYCLE_OVERFLOW;
+      m->now = m->dma.due;
+      m->dma.due = grant;
+      return SH2_OK;
+    }
     sh2_stop result = sat_video_bus(m->video, m->dma.due, m->dma.dst, 4, 1, &value);
     if (result != SH2_OK)
       return result;
@@ -870,10 +888,13 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
         due = d;
       }
     }
+    uint64_t cd_edge = m->cd ? m->cd->due : 0;
+    if (m->cd && m->cd->sector_due && (!cd_edge || m->cd->sector_due < cd_edge))
+      cd_edge = m->cd->sector_due;
     uint64_t dsp = m->dsp.due;
     if (dsp && dsp <= due && (!next || dsp <= when) && (!transfer || dsp <= m->dma.due) &&
         (!m->command || dsp <= m->command_due) && (!m->video || dsp <= sat_video_due(m->video)) &&
-        (!m->cd || !m->cd->due || dsp <= m->cd->due)) {
+        (!cd_edge || dsp <= cd_edge)) {
       if (dsp == UINT64_MAX)
         return SH2_CYCLE_OVERFLOW;
       if (!m->dsp.image || m->dsp.pc >= m->dsp.image->count)
@@ -889,11 +910,18 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       m->dsp.image->step(&m->dsp);
       continue;
     }
-    if (m->cd && m->cd->due) {
-      uint64_t edge = m->cd->due;
+    if (cd_edge) {
+      uint64_t edge = cd_edge;
       if (edge <= due && (!next || edge <= when) && (!transfer || edge <= m->dma.due) &&
           (!m->command || edge <= m->command_due) &&
           (!m->video || edge <= sat_video_due(m->video))) {
+        if (edge != m->cd->due) {
+          sh2_stop status = sat_cd_edge(m->cd);
+          if (status != SH2_OK)
+            return status;
+          m->now = edge;
+          continue;
+        }
         m->now = edge;
         m->cd->due = 0;
         m->cd->hirq |= m->cd->response;

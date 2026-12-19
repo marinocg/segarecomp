@@ -87,6 +87,54 @@ static void partitions(sat_cd *cd) {
   assert(!cd->filters[1].next && cd->index == 3 && !cd->hirq);
 }
 
+static void audio(void *ctx, unsigned fad, const uint8_t *frame) {
+  unsigned *n = ctx;
+  assert(fad == 172 + *n);
+  assert(frame[0] == (*n == 0 ? 0 : 42));
+  ++*n;
+}
+static void streaming(sat_cd *cd) {
+  static uint8_t raw[2352 * 24];
+  static const unsigned offsets[] = {0, 23};
+  unsigned packets = 0;
+  *cd = (sat_cd){.disc = bytes,
+                 .sectors = 22,
+                 .period = 11,
+                 .raw = raw,
+                 .raw_frames = 24,
+                 .file_frames = offsets,
+                 .audio = audio,
+                 .audio_context = &packets};
+  const sat_track tracks[] = {{150, 150}, {172, 173}};
+  assert(sat_cd_tracks(cd, tracks, 2, 174));
+  raw[23 * 2352] = 42;
+  request(0x3000, 0, 0, 0);
+  request(0x1080, 170, 0x8000, 4);
+  uint64_t start = board.now;
+  assert(cd->playing && cd->sector_due == start + 11);
+  assert(sat_run(&board, 2) == SH2_BUDGET && cd->partitions[0].count == 2 && !packets);
+  assert(sat_run(&board, 2) == SH2_BUDGET && packets == 2 && board.now == start + 44);
+  assert((cd->hirq & SAT_PEND) && !cd->playing && !cd->sector_due);
+  request(0x6300, 0, 0, 2);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(sat_dma_start(&board, SAT_CD_DATA, SAT_HIGH, 4096) == SH2_OK);
+  assert(sat_run(&board, 1025) == SH2_BUDGET && !memcmp(board.high, bytes + 20 * 2048, 4096));
+  assert(!cd->complete && cd->words == 2048);
+  sat_dma_reset(&board);
+  request(0x1080, 150, 0x8000, 5);
+  assert(sat_run(&board, 5) == SH2_BUDGET && cd->next_fad == 154 && (cd->hirq & SAT_BFUL));
+  request(0x6200, 1, 0, 2);
+  assert(sat_run(&board, 1) == SH2_BUDGET && cd->partitions[0].count == 3 && !cd->sector_due);
+  request(0x6400, 0, 0x100, 2);
+  put(SAT_HIRQ, SAT_DRDY);
+  for (unsigned i = 0; i < 2048; i++)
+    put(SAT_CD_DATA, i);
+  request(0x6100, 1, 0x100, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 1024);
+  request(0x600, 0, 0, 0);
+  assert(cd->cr[1] == 1);
+}
 static void drive(sat_cd *cd) {
   *cd = (sat_cd){.disc = bytes, .sectors = 22};
   request(0x100, 0, 0, 0);
@@ -225,6 +273,7 @@ int main(int argc, char **argv) {
   assert(get(SAT_CD_DATA) == 9 && cd.hirq == SAT_EHST && !cd.buffered && !cd.complete);
   assert(sat_bus(cpu, SAT_CD_DATA, 2, 0, &value) == SH2_BUS_ERROR);
   partitions(&cd);
+  streaming(&cd);
   drive(&cd);
   sat_cd_power(&cd);
   cd.latency = 16;

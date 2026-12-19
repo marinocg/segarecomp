@@ -4,8 +4,9 @@
 #include <string.h>
 
 static sat_machine m;
-static sat_vector vectors[] = {{1, 0x8000, 0x06100000, SAT_LOW, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_SLAVE},
-                               {2, 0x8000, 0x060ff000, SAT_LOW + 1024, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_MASTER}};
+static sat_vector vectors[] = {
+    {1, 0x8000, 0x06100000, SAT_LOW, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_SLAVE},
+    {2, 0x8000, 0x060ff000, SAT_LOW + 1024, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_MASTER}};
 static sh2_state *const master = &m.chip[0].cpu, *const slave = &m.chip[1].cpu;
 
 static void boot(void) {
@@ -101,12 +102,10 @@ static void polling(void) {
 }
 
 static uint64_t digest;
-static void mix(uint64_t x) {
-  digest = (digest ^ x) * UINT64_C(1099511628211);
-}
+static void mix(uint64_t x) { digest = (digest ^ x) * UINT64_C(1099511628211); }
 
-static void record(void *ctx, uint64_t time, unsigned id, uint32_t addr, unsigned width,
-                   int write, uint32_t value) {
+static void record(void *ctx, uint64_t time, unsigned id, uint32_t addr, unsigned width, int write,
+                   uint32_t value) {
   (void)ctx;
   mix(time);
   mix(id);
@@ -648,10 +647,10 @@ static void atomic_bytes(void) {
   master->image = 8;
   master->pc = 0xb000;
   master->gbr = master->r[3] = SAT_LOW + 2048;
-  m.busy_until[0]=1;
-  assert(sat_run(&m,1)==SH2_UPDATE_UNAVAILABLE && master->pc==0xb000);
-  assert(!master->cycles && !master->sr && !get(master,master->gbr,1));
-  m.now=1;
+  m.busy_until[0] = 1;
+  assert(sat_run(&m, 1) == SH2_UPDATE_UNAVAILABLE && master->pc == 0xb000);
+  assert(!master->cycles && !master->sr && !get(master, master->gbr, 1));
+  m.now = 1;
   assert(sat_run(&m, 1) == SH2_BUDGET && (master->sr & 1));
   assert(get(master, master->gbr, 1) == 128);
   master->pc = 0xb000;
@@ -1063,6 +1062,26 @@ static void serial_events(void) {
   assert(sat_receive(&m.chip[0], 0, 1) == SH2_OK && get(master, IO + 4, 1) == 0x94);
 }
 
+static void serial_frames(void) {
+  boot();
+  master->sleeping = 1;
+  store(master, IO, 1, 0x68); // seven data bits, even parity, two stops
+  store(master, IO + 1, 1, 0);
+  store(master, IO + 2, 1, 16);
+  unsigned frame = (3u << 9) | (1u << 8) | (7u << 1);
+  assert(sat_receive_frame(m.chip, frame, 10) == SH2_BAD_INPUT);
+  assert(sat_receive_frame(m.chip, frame, 11) == SH2_OK);
+  assert(sat_receive_frame(m.chip, frame, 11) == SH2_BAD_INPUT && get(master, IO + 4, 1) == 132);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 352);
+  assert(get(master, IO + 5, 1) == 7 && get(master, IO + 4, 1) == 196);
+  store(master, IO + 4, 1, 132);
+  assert(sat_receive_frame(m.chip, frame ^ 0x500, 11) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, IO + 4, 1) == 156);
+  assert(sat_receive_frame(m.chip, frame, 11) == SH2_OK);
+  store(master, IO + 2, 1, 0);
+  assert(!m.chip[0].io.rx_due);
+}
+
 static void bus_controls(void) {
   for (unsigned wait = 1; wait <= 2; wait++) {
     boot();
@@ -1151,6 +1170,7 @@ int main(int argc, char **argv) {
     probe_images(argv[1]);
   watchdog_events();
   serial_events();
+  serial_frames();
   bus_controls();
   windows();
   caches();

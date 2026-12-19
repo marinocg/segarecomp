@@ -79,11 +79,17 @@ static int valid(const uint8_t *t) {
          decimal(t[6]) < 60;
 }
 
+// Common denominator for both master clocks, preserving fractional seconds
+// exactly even when the guest switches clock modes repeatedly.
+static const uint64_t rtc_units = 3843377153200ull;
+static uint64_t phase(const sat_machine *m) {
+  return m->smpc.fraction + ((m->now - m->smpc.epoch) % m->smpc.hz) * (rtc_units / m->smpc.hz);
+}
 static void clock_at(const sat_machine *m, uint8_t *t) {
   const uint8_t *base = m->smpc.time;
   unsigned year = decimal(base[0]) * 100 + decimal(base[1]), month = base[2] & 15;
-  uint64_t seconds = (m->now - m->smpc.epoch) / m->smpc.hz + decimal(base[4]) * 3600 +
-                     decimal(base[5]) * 60 + decimal(base[6]);
+  uint64_t seconds = (m->now - m->smpc.epoch) / m->smpc.hz + phase(m) / rtc_units +
+                     decimal(base[4]) * 3600 + decimal(base[5]) * 60 + decimal(base[6]);
   t[6] = bcd((unsigned)(seconds % 60));
   t[5] = bcd((unsigned)(seconds / 60 % 60));
   t[4] = bcd((unsigned)(seconds / 3600 % 24));
@@ -222,6 +228,12 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   return SH2_OK;
 }
 
+void sat_reset_button(sat_machine *m, int pressed) {
+  if (pressed && !m->smpc.reset_pressed && !m->smpc.reset_disabled)
+    m->chip[0].cpu.nmi = 1;
+  m->smpc.reset_pressed = !!pressed;
+}
+
 void sat_smpc_complete(sat_machine *m) {
   uint8_t *out = m->smpc.out;
   switch (m->command) {
@@ -239,12 +251,13 @@ void sat_smpc_complete(sat_machine *m) {
   case 0xf: {
     uint8_t now[7];
     clock_at(m, now);
+    m->smpc.fraction = phase(m) % rtc_units;
     memcpy(m->smpc.time, now, 7);
     m->smpc.epoch = m->now;
     m->smpc.hz = m->command == 14 ? SAT_HZ : 26842600;
     sat_slave(m, 0);
     m->sound_held = 1;
-    sat_video_init(m->video, m->now);
+    sat_video_reset(m->video, m->now);
     m->video->reg[1] = (uint8_t)(m->command == 14);
     m->video->width = m->command == 14 ? 352 : 320;
     m->chip[0].cpu.nmi = 1;
@@ -261,6 +274,7 @@ void sat_smpc_complete(sat_machine *m) {
       m->chip[SAT_SLAVE].ready += m->release_ticks;
     break;
   case 0x16:
+    m->smpc.fraction = 0;
     memcpy(m->smpc.time, m->smpc.in, 7);
     m->smpc.epoch = m->now;
     break;
