@@ -346,7 +346,7 @@ static sh2_stop timer(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
     break;
   case 17:
     if (write) {
-      r->flags = (r->flags & 0x8e & (*v | ~r->seen)) | (*v & 1);
+      r->flags = (r->flags & 0x8e & (*v | ~(uint32_t)r->seen)) | (*v & 1);
       r->seen = 0;
     } else {
       *v = r->flags;
@@ -398,7 +398,7 @@ static sh2_stop watchdog(sat_onchip *r, unsigned off, unsigned w, int write, uin
       if (key == 0x5a)
         r->wtcnt = (uint8_t)*v;
       if (key == 0xa5) {
-        r->wtcsr = 0x18 | (*v & 0x67) | (r->wtcsr & 128 & (*v | ~r->wt_seen));
+        r->wtcsr = 0x18 | (*v & 0x67) | (r->wtcsr & 128 & (*v | ~(uint32_t)r->wt_seen));
         r->wt_seen = 0;
         r->watchdog_due = (r->wtcsr & 32) ? now + watchdog_period[r->wtcsr & 7] : 0;
         if (!r->watchdog_due)
