@@ -13,7 +13,7 @@ TV = 0x25f80000
 V1 = 0x25c00000
 
 
-def probe():
+def probe(choose=False):
     words, literals = [], []
 
     def load(reg, value):
@@ -41,6 +41,39 @@ def probe():
             store(SCU + offset, value, True)
         await_bit(HIRQ, 128)
         store(HIRQ, 0)
+
+    if choose:
+        # INTBACK. Select ISO file number 2 or 3 from active-low A.
+        for address, value in [(0x20100001, 0), (0x20100003, 8), (0x2010001f, 16)]:
+            load(1, address)
+            words.extend([0xe200 | value, 0x2120])
+        load(1, 0x20100063)
+        words.extend([0x6010, 0x2008, 0x8bfc])
+        load(1, 0x20100025)
+        words.extend([0x6010, 0xe502, 0xc804, 0x8b00, 0x7501])
+
+        # Change to the root, read the selected file into partition 0,
+        # then get and delete that sector through the host data port.
+        for command, selector, last in [(0x7000, 255, 65535), (0x7400, 0, None), (0x6300, 0, 1)]:
+            store(HIRQ, 0)
+            store(CR1, command)
+            store(CR1 + 4, 0)
+            store(CR1 + 8, selector)
+            if last is None:
+                load(1, CR1 + 12)
+                words.append(0x2151)
+            else:
+                store(CR1 + 12, last)
+            await_bit(HIRQ, 1)
+        store(HIRQ, 2)
+        load(1, 0x25818000)
+        words.append(0x6011)
+        load(1, 0x25f00002)
+        words.append(0x2101)
+        for address, value in [(TV, 0x8001), (TV+0x20, 1), (TV+0xf8, 1), (0x25e00000, 0x100)]:
+            store(address, value)
+        words.extend([0x001b, 9])
+        return finish(words, literals)
 
     # Enable an indexed background and a one-line direct RGB sprite at X=1.
     for address, value in [(TV, 0x8001), (TV+0x20, 1), (TV+0x28, 0x12),
@@ -279,6 +312,12 @@ def run(out, cc, cxx, aot, root, media):
         digest = sha256(bytes.fromhex(pixels) + bytes(352*224*2-4)).hexdigest()
         if result.splitlines()[frame-1] != f"{frame} 2 100663300 {digest}":
             raise RuntimeError(result)
+    schedule = out / "input.txt"
+    schedule.write_text("400 none")
+    if subprocess.check_output([exe, "2", binary, "--inputs", schedule], text=True, timeout=15) != result:
+        raise AssertionError("unused input affected guest")
+    if subprocess.run([exe, "1", binary, "--inputs", schedule], timeout=15).returncode != 2:
+        raise AssertionError("input length mismatch")
     data[-1] ^= 1
     binary.write_bytes(data)
     if subprocess.run([exe, "1", binary], timeout=15).returncode != 2:
@@ -318,6 +357,21 @@ def run(out, cc, cxx, aot, root, media):
         if rejected.returncode != 2 or rejected.stdout:
             raise AssertionError("invalid raw header")
 
+    # Run a third resident program on the same verified disc. Only
+    # guest I/O selects the sector and emits the first RGB555 word.
+    binary.write_bytes(data)
+    selection, length = probe(choose=True)
+    guest.write_bytes(selection)
+    program.write_bytes(subprocess.check_output([aot, guest, str(length), *cmd[3:]], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "runner.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    for pressed, color in [("0", "6a0e"), ("400", "26a1")]:
+        result = subprocess.check_output([exe, "1", binary, "--pad1", pressed], text=True, timeout=15)
+        if result.split()[-1] != sha256(bytes.fromhex(color) + bytes(352*224*2-2)).hexdigest():
+            raise AssertionError(result)
+
     # Compile a second production image with its own dispatcher.
     image, code = resources()
     guest.write_bytes(image)
@@ -335,7 +389,13 @@ def run(out, cc, cxx, aot, root, media):
         actual = save.read_bytes()
         if actual != expected:
             raise AssertionError((actual[68:78], lanes[:10]))
-    for bad in [expected[:-1], expected + b"x", b"XXXX" + expected[4:], expected[:-1] + b"x"]:
+    extended = lanes + bytes([1, 2, 3, 4])
+    save.write_bytes(b"SBR2" + sha256(extended).hexdigest().encode() + extended)
+    subprocess.run(command, check=True, timeout=10)
+    stored = save.read_bytes()
+    if stored[-4:] != extended[-4:] or stored[:68] != b"SBR2" + sha256(stored[68:]).hexdigest().encode():
+        raise AssertionError("SMEM did not survive power cycle")
+    for bad in [stored[:-1], expected[:-1], expected + b"x", b"XXXX" + expected[4:], expected[:-1] + b"x"]:
         save.write_bytes(bad)
         if subprocess.run(command, timeout=10).returncode != 2 or save.read_bytes() != bad:
             raise AssertionError("invalid backup overwritten")
@@ -394,6 +454,23 @@ def run(out, cc, cxx, aot, root, media):
                     "-o", exe], cwd=out, check=True, timeout=60)
     subprocess.run([exe], check=True, timeout=15)
 
+    # Generated DSP. Transfer two low RAM words, reset CT0 and write
+    # both words into high RAM. Each transfer consumes two board edges.
+    data = bytes.fromhex("98080000 9d800000 c0008002 00001c00 c0009002 f0000000")
+    dsp.write_bytes(data)
+    dsp_file.write_bytes(subprocess.check_output([aot, "--dsp", dsp, sha256(data).hexdigest()], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-DTEST_TRANSFER", root / "tests/saturn_dsp.c",
+                    dsp_file, *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    subprocess.run([exe], check=True, timeout=15)
+
+    # X and Y share MC0. MUL feeds P, AD2 stores 49 in MC1.
+    data = bytes.fromhex("02490000 01000000 18043109 f0000000")
+    dsp.write_bytes(data)
+    dsp_file.write_bytes(subprocess.check_output([aot, "--dsp", dsp, sha256(data).hexdigest()], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-DTEST_PARALLEL", root / "tests/saturn_dsp.c",
+                    dsp_file, *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    subprocess.run([exe], check=True, timeout=15)
+
     # Synthetic ROM with an unclaimed literal, a delayed jump and a
     # deliberately unproved target. Real firmware never enters CI.
     rom = bytearray(524288)
@@ -414,6 +491,18 @@ def run(out, cc, cxx, aot, root, media):
     stopped = subprocess.run([exe, guest], text=True, capture_output=True, timeout=15)
     if stopped.returncode != 1 or "stop=2 " not in stopped.stdout or "pc=536871440 " not in stopped.stdout:
         raise AssertionError(stopped)
+    table = subprocess.check_output([*reset, "table@208+4"], timeout=15)
+    explicit = subprocess.check_output([*reset, "20000210"], timeout=15)
+    if table != explicit or table == program.read_bytes():
+        raise AssertionError("table root did not resolve exactly one indirect target")
+    block = out / "snapshot.bin"
+    block.write_bytes(bytes.fromhex("001b 0009"))
+    claim = "ram@6000100+" + sha256(block.read_bytes()).hexdigest() + "=" + str(block)
+    command = [*reset, claim, "26000100"]
+    subprocess.run(command, capture_output=True, check=True, timeout=15)
+    block.write_bytes(bytes.fromhex("001b 0000"))
+    if subprocess.run(command, capture_output=True, timeout=15).returncode != 2:
+        raise AssertionError("changed RAM snapshot")
     rom[-1] ^= 1
     guest.write_bytes(rom)
     for invalid in (reset, [exe, guest]):

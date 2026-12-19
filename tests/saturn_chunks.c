@@ -5,7 +5,7 @@
 
 static sat_headless runtime;
 static uint8_t disc[22 * 2048];
-static uint16_t expected[SAT_HEIGHT][SAT_WIDTH];
+static uint16_t expected[512][704];
 
 int main(int argc, char **argv) {
   assert(argc == 2);
@@ -13,6 +13,9 @@ int main(int argc, char **argv) {
   assert(input && fread(disc, 1, sizeof disc, input) == sizeof disc);
   fclose(input);
   const unsigned budgets[] = {1, 7, 128};
+  // Same process, executable and board address. Compare every byte
+  // after each field, including device queues and both chip contexts.
+  static unsigned char snapshot[2][sizeof runtime];
   uint64_t end = 0;
   for (unsigned i = 0; i < 3; ++i) {
     assert(sat_start(&runtime, &sat_compiled, disc, sizeof disc) == SH2_OK);
@@ -21,6 +24,10 @@ int main(int argc, char **argv) {
       for (unsigned n = 0; status == SH2_BUDGET && n < 10000; ++n)
         status = sat_frame(&runtime, budgets[i]);
       assert(status == SH2_OK);
+      if (i)
+        assert(!memcmp(snapshot[frame], &runtime, sizeof runtime));
+      else
+        memcpy(snapshot[frame], &runtime, sizeof runtime);
       expected[0][0] = 15;
       expected[0][1] = frame ? 31 : 0;
       assert(!memcmp(expected, runtime.video.frame, sizeof expected));

@@ -25,7 +25,12 @@ cmake --build "$private/build" --target saturn-reset &&
 [The producer](../../platforms/saturn/firmware.hpp) starts from power-on
 and manual vectors in the uncached ROM alias. After the digest, append
 optional hexadecimal entry PCs or `destination@source_offset+length`
-declarations. A copy declaration authorizes a projection into high work RAM.
+declarations. A copy declaration projects into low or high work RAM
+and its cache-through alias. Use `table@offset+length` for a reviewed ROM
+table of absolute big-endian pointers. Lengths are hexadecimal byte counts.
+Use `ram@destination+sha256=path` for a private, independently captured RAM
+snapshot. This adds bytes to the offline compiler input only. It requires a
+separate entry and the live guest must still produce the expected opcodes.
 It neither copies bytes nor marks a whole segment executable. A separately
 verified entry is required. The guest performs the copy. Review indirect
 destinations offline and rebuild. Never admit a computed target just because
@@ -38,13 +43,13 @@ does not recover arbitrary tables or prove the lifetime of every RAM copy.
 before executing, starts the master through SH2_POWER_ON and leaves the slave
 held. It reports a stop, both CPU checkpoints, RAM hashes, CD state and
 synthetic field count. Exit 2 rejects input, 1 reports an execution stop and
-0 means the 20 million edge budget expired. None denotes successful boot.
-The no-disc profile sets a synthetic 16-tick CD reply delay. In three private
-runs with reviewed extra roots, reset, SDRAM setup, RAM initialization,
-SMPC and CD signature reads executed. All stopped on CD command 01 at CR4
-after 36 synthetic fields. The slave was still held. No file handoff,
-firmware service or boot-equivalence claim follows. Do not synthesize a CD
-hardware revision from the boot ROM region.
+0 means the event budget expired. The optional second argument overrides
+the default 20 million events. The no-disc profile sets a synthetic 16-tick
+CD reply delay. Three private runs passed the previous command 01 stop.
+Two reached a RAM-resident program with additional unresolved indirect
+destinations. The third exhausted a 60 million event budget. Field counts
+alone cannot establish boot, guest entry or a visible picture. Keep the
+inputs, root lists, snapshots and generated units outside the checkout.
 
 The public [post-firmware route](saturn.md#one-sector-overlays) instead
 loads a declared resident program directly into low RAM. It has no BIOS
@@ -84,7 +89,12 @@ Check two complete RGB555 fields, PC and image ID on both paths using SDL3
 3.4.16 with the dummy driver. The output comparison precedes SDL conversion.
 It does not check physical display color or latency.
 
-Both runners accept `frames [disc.bin] [--pad1 hex|none] [--backup file]`.
+Both runners accept `frames [disc.bin] [--pad1 hex|none | --inputs file] [--backup file]`.
+An input file contains exactly one whitespace-separated hexadecimal mask
+or `none` per field. The runner samples it before scheduling the field.
+With nonzero SMEM settings, the SBR2 backup appends four retained bytes
+to the battery lanes and checks the combined payload with the
+same SHA-256 integrity check. SBR1 remains readable.
 Set bits denote pressed buttons in packet order, e.g. 400 for A. Without
 an override the headless port is disconnected and the viewer maps A, B,
 C, Enter and arrow keys. The viewer presents the same synthetic frame clock
@@ -98,9 +108,10 @@ The guest must still upload the exact program at the SCU ports and start
 at zero. A missing, short or changed image fails before execution.
 The board rejects port writes while running and schedules one compiled
 operation per synthetic edge. The static subset includes immediate loads,
-low-word logical and add/subtract operations, selected parallel A and D1
-moves, unconditional jumps, LPS delay slots and END/ENDI. Unknown fields,
-DSP DMA and programs without a terminal END/ENDI fail generation.
+logical operations, shifts, rotations, 48-bit addition, parallel X, Y
+and D1 moves, conditional jumps, loops, END/ENDI and immediate-count
+data DMA. Generated DMA descriptors move one word per edge. A program
+without a terminal END/ENDI fails generation.
 
 Run the optional independent checks with the [pinned clean checkout](sh2.md).
 The DSP check compares PC, A, P, LOP, three RAM words and selected status
@@ -127,21 +138,53 @@ identified guest probes demonstrate native guest control.
 | S04 | Cooked and raw Mode 1 identity, IP and ISO claims, two guarded overlays, bad headers, stale bytes, refused handoff and retry | General directory layouts, larger images and transport timing |
 | S05 | 352 by 224 scanout, NBG0 bitmap and NBG1 cells, whole-frame checks and priority ties | Additional formats, field modes and VRAM arbitration |
 | S06 | Guest list execution, reject-before-draw, field exchange and combined frame output | Hardware raster and draw timing |
-| S06A | CPU role straps, keyed BCR setup, SDRAM mode and SCU memory selection alongside earlier on-chip, cache, backup and retry probes | Measured bus and refresh timing, external clocks, cache visibility and open on-chip cases |
-| S06B | All three DMA levels on one serialized engine, software and display triggers, bounded indirect tables, force stop, W0C, timers and compiled DSP | Simultaneous arbitration, address updates, additional starts and IRQ routing, DSP DMA and remaining instruction fields |
-| S06C | Busy SF, reset control latch, SETTIME with leap years and an emulated epoch, settings, INTBACK and direct digital nibbles | Clock changes, reset line behavior, persistent settings across power cycles, analog devices and multitap |
-| S06D | No-disc status, HIRQ and mask, FAD range filters, four four-sector FIFO partitions, PIO and DMA with separate data authority | Mixed tracks, seek and drive timing, IRQ delivery, remaining selectors, filesystem, subcode and CD hardware identity |
-| S06E | Authorized reset runs, explicit relocated projections, digest pinning, literal exclusions and guarded post-firmware entry | Matched guest entry from firmware, general relocation lifetime, additional verified roots and service comparisons |
-| S06F | Call, return, skip, local origins, user and system clip, mirrored LUT and RGB sampling, two-point scaling, trapezoids, lines, mesh, half luminance, blending and erase bounds | Other texture formats and end codes, anchors, arbitrary quads, Gouraud, abort and accurate drawing and exchange |
-| S06G | Fixed-point sampling, mosaic, palette offsets, two rectangular windows and timer-linked display edges | Additional normal and rotation layers, line effects, cycle slots, sprite types, color math and field captures |
-| S06H | Independently assembled public guest, native replay, mutation checks, SDL3 dummy comparison and this ledger | Whole-state comparisons, wider independent guest suite and physical qualification |
+| S06A | External FRT pulses, serial frame lengths, sound RAM, common control latch and empty cartridge identification alongside prior on-chip and cache tests | More bus widths and refresh contention, serial line errors and cache visibility cases |
+| S06B | Three competing DMA levels, delayed triggers, address hold and update, bounded descriptors, B-bus uploads, W0C, timers, sound and CD requests, compiled DSP parallel moves and data DMA | Further DMA endpoints and strides, indirect writeback, DSP program transfers, overlapping device requests and bank timing |
+| S06C | Clock changes, slave and sound control, system reset, software NMI, calendar, retained settings, direct digital ports and segmented digital and analog tap packets | Reset pin sequencing, more direct peripheral protocols and subsecond continuity across clock changes |
+| S06D | Synthetic controller identity, seek and pause, TOC, Q timing, selectors, FIFO get, delete and put, ISO navigation, file info and bounded reads | Mixed image ingestion, streaming play and audio, multi-sector host transfers, sector timing and more directory layouts |
+| S06E | Authorized no-disc reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and guarded post-firmware entry | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
+| S06F | Linked command lists, clipping, all six texture encodings, mirrored sampling, end codes, anchors, opposing-edge quads, lines, mesh, shading, blending, indexed and RGB framebuffers, cancellation and swap | Rotation readout, exact edge coverage, mid-list cancellation, erase and drawing cadence |
+| S06G | NBG0–3 cells, bitmaps, palette and direct colors, line and cell scroll, mosaic, rotation tables, windows, sprite priority, color math and progressive and interlaced fields | Coefficient modes, special priority combinations, per-slot contention, register latch timing and independent captures |
+| S06H | Assembled pad probe, compiled guest ISO selection, per-field replay, whole-board comparison across budgets, SDL3 dummy comparison | Independent guest and hardware captures for each family and complete inventory sign-off |
 
-The filter and indirect DMA limits are implementation bounds. Explicit device
-connection routes data to partitions. The original unconfigured overlay path
-requires exact module identity. A PIO drain grants no executable capability.
-A scheduled CD response withholds its completion until the configured edge.
-Direct and indirect SCU transfers retain one active request and an outstanding
-completion must clear before the next start. Timer 0 counts visible HBlank
-edges and timer 1 uses four synthetic ticks per dot. A-bus configuration
-writes are latched without modelling the external electrical waits.
+## Scope of the checks
+
+The [device probes](../../tests/saturn_devices.c) supply external timer edges
+only when the board declares a connected clock. Without that source the
+external selection still reports unavailable timing. Sound RAM and the
+common control register store guest writes. No sound CPU or audio output
+runs here. A sound request is an explicit external event.
+
+The SCU chooses a runnable level at a beat boundary. Pending completions
+retain their own interrupt times. Direct work RAM transfers can target
+sound RAM, either VDP's VRAM and color RAM. An indirect transfer snapshots
+up to 32 aligned A-bus descriptors from low RAM before the first write.
+The [DSP tests](../../tests/saturn_dsp.c) exercise shared MC reads, signed
+multiplication, AD2, and a two-word transfer in each direction. The separate
+reference comparison still covers only the original loop program.
+
+The [CD probes](../../tests/saturn_disc.c) use a synthetic revision 1
+controller without an MPEG card. The optional track map describes one
+cooked data track followed by audio index positions. It supplies TOC
+and subcode timing only. A caller providing sector subheaders must retain
+one four-byte tuple per cooked sector. Each of four partitions holds four
+sectors. A file read must fit completely. PIO and filesystem reads grant
+no executable authority. A scheduled response withholds its completion
+until the configured edge.
+
+The [native guests](../../tests/saturn_guest.py) include a program that
+reads active-low A, selects an ISO file number, reads a sector and sends
+its first word to CRAM. The two expected frame digests are computed from
+the source words independently. The [budget replay](../../tests/saturn_chunks.c)
+compares both fields at the same board address in one process. Its raw
+state comparison includes pointers and is unsuitable for portable saves.
+
+The scanout buffer holds up to 704 by 512 RGB555 pixels. Both runners use
+the active rectangle. Double-density interlace updates alternating rows.
+Cycle tests check whether the selected bank provides a matching access
+code. They do not model contention between individual slots. VDP1 writes
+the drawing buffer synchronously after list validation. ENDR cancels the
+pending completion and automatic restart. It does not undo pixels already
+written. Display and drawing costs are synthetic.
+
 Preserve the six timing gaps and eight CPU exclusions in the strict gate.

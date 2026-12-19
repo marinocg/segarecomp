@@ -3,17 +3,30 @@
 #include "machine.h"
 
 enum {
-  SAT_V1 = 0x05c00000, SAT_FB = 0x05c80000, SAT_PTMR = 0x05d00004,
-  SAT_V2 = 0x05e00000, SAT_CRAM = 0x05f00000, SAT_TVMD = 0x05f80000,
-  SAT_WIDTH = 352, SAT_HEIGHT = 224, SAT_LINES = 263,
-  SAT_VIN = 0x40, SAT_VOUT = 0x41, SAT_HIN = 0x42, SAT_TIMER0 = 0x43, SAT_TIMER1 = 0x44, SAT_DRAW = 0x4d
+  SAT_V1 = 0x05c00000,
+  SAT_FB = 0x05c80000,
+  SAT_PTMR = 0x05d00004,
+  SAT_V2 = 0x05e00000,
+  SAT_CRAM = 0x05f00000,
+  SAT_TVMD = 0x05f80000,
+  SAT_WIDTH = 352,
+  SAT_HEIGHT = 224,
+  SAT_LINES = 263,
+  SAT_VIN = 0x40,
+  SAT_VOUT = 0x41,
+  SAT_HIN = 0x42,
+  SAT_TIMER0 = 0x43,
+  SAT_TIMER1 = 0x44,
+  SAT_DRAW = 0x4d
 };
 
 typedef struct sat_video {
-  uint8_t v1[524288], v2[524288], cram[4096], reg[256];
+  uint8_t v1[524288], v2[524288], cram[4096], reg[0x120];
   uint8_t fb[2][512 * 256 * 2];
-  uint16_t frame[SAT_HEIGHT][SAT_WIDTH];
+  uint16_t frame[512][704];
   uint16_t erase, upper, lower;
+  unsigned automatic, copr, lopr, tvmr;
+  unsigned width, height, output_height, lines, pal, field, cycles;
   unsigned signals;
   unsigned front, drawn, manual, exchange, line, hblank, frames;
   unsigned pending, enabled, timer, compare, timer1;

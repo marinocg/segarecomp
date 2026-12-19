@@ -23,7 +23,8 @@ typedef struct {
 } sat_module;
 
 typedef struct {
-  unsigned fad, length, range, partition, next;
+  unsigned fad, length, range, partition, next, mode;
+  uint8_t expected[4], mask[4];
 } sat_filter;
 
 typedef struct {
@@ -31,7 +32,15 @@ typedef struct {
   uint8_t data[SAT_DEPTH][2048];
 } sat_partition;
 
+// Absolute frame addresses. The first track uses the borrowed cooked
+// sectors. Subsequent audio tracks carry timing and indexes only.
+typedef struct {
+  unsigned index0, index1;
+} sat_track;
 typedef struct sat_cd {
+  sat_track tracks[99];
+  unsigned track_count, leadout;
+  const uint8_t (*subheaders)[4];
   sat_filter filters[SAT_FILTERS];
   sat_partition partitions[SAT_FILTERS];
   unsigned first, connected, disconnected;
@@ -44,11 +53,12 @@ typedef struct sat_cd {
   uint64_t due;
   unsigned latency;
   uint16_t response;
-  unsigned index, consumed;
+  unsigned index, consumed, fad, playing, words, put, directory, dir_size;
   uint8_t sector[2048];
   const sat_module *buffered, *complete, *active[2];
 } sat_cd;
 
+int sat_cd_tracks(sat_cd *, const sat_track *, unsigned, unsigned);
 void sat_cd_power(sat_cd *);
 sh2_stop sat_cd_bus(sat_cd *, uint32_t, unsigned, int, uint32_t *);
 sh2_stop sat_cd_transfer(sat_machine *);

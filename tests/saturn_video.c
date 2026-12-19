@@ -43,7 +43,7 @@ static void interrupt(unsigned vector) {
 
 static void timing(void) {
   boot();
-  uint32_t value = 0x8000;
+  uint32_t value = 0x8030;
   assert(sat_bus(master, SAT_TVMD, 2, 1, &value) == SH2_UNSUPPORTED);
   assert(sat_bus(master, SAT_TVMD, 4, 1, &value) == SH2_BUS_ERROR);
   assert(sat_bus(master, SAT_CRAM, 1, 1, &value) == SH2_BUS_ERROR);

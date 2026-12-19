@@ -2,7 +2,7 @@
 // Timing here is the documented logical clock ratio on a synthetic board.
 #include "internal.h"
 
-enum { MAX_SERIAL_TICKS = 320 * 256 * 64 }; // 8N1 with maximum BRR and prescale
+enum { MAX_SERIAL_TICKS = 384 * 256 * 64 }; // 8 parity 2 stop bits with maximum BRR and prescale
 static const unsigned watchdog_period[] = {2, 64, 128, 256, 512, 1024, 4096, 8192};
 static const unsigned refresh_period[] = {0, 4, 16, 64, 256, 1024, 2048, 4096};
 
@@ -258,7 +258,7 @@ sh2_stop sat_receive(sat_chip *c, uint8_t byte, int framing_error) {
   else if (framing_error)
     r->ssr |= 16;
   else if (!(r->ssr & 56)) {
-    r->rdr = byte;
+    r->rdr = (uint8_t)(byte & (r->smr & 64 ? 127 : 255));
     r->ssr |= 64;
   }
   return SH2_OK;
@@ -266,9 +266,10 @@ sh2_stop sat_receive(sat_chip *c, uint8_t byte, int framing_error) {
 static void serial_start(sat_onchip *r, uint64_t now) {
   if ((r->scr & 32) && !(r->ssr & 128) && !r->transmitting) {
     r->transmitting = 1;
-    r->shift = r->tdr;
+    r->shift = (uint8_t)(r->tdr & (r->smr & 64 ? 127 : 255));
     r->ssr = (r->ssr | 128) & 0xfbu;
-    r->serial_due = now + 320u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
+    unsigned bits = 10u - ((r->smr >> 6) & 1) + ((r->smr >> 5) & 1) + ((r->smr >> 3) & 1);
+    r->serial_due = now + bits * 32u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
   }
 }
 
@@ -282,7 +283,7 @@ static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint
   }
   switch (off) {
   case 0:
-    if (*v & ~3u)
+    if (*v & ~0x7bu)
       return SH2_UNSUPPORTED;
     r->smr = (uint8_t)*v;
     break;
@@ -329,14 +330,14 @@ static sh2_stop timer(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
   sat_onchip *r = &c->io;
   if (w > 2 || (w == 2 && (off == 16 || off == 22)) || (off >= 24 && write))
     return SH2_BUS_ERROR;
-  if (off == 22 && write && (*v & 3) == 3)
+  if (off == 22 && write && (*v & 3) == 3 && !c->external_clock)
     return SH2_TIMING_UNAVAILABLE;
   if (!r->configured || (off == 22 && write)) {
     if (!r->configured)
       r->frc = (uint16_t)((c->board->now - r->timer_due) / 8);
     if (off == 22 && write)
       r->tcr = *v & 0x83;
-    r->timer_due = c->board->now + (8u << (2 * (r->tcr & 3)));
+    r->timer_due = (r->tcr & 3) == 3 ? 0 : c->board->now + (8u << (2 * (r->tcr & 3)));
     r->configured = 1;
   }
   switch (off) {
@@ -612,6 +613,26 @@ uint64_t sat_chip_due(const sat_chip *c) {
   return t;
 }
 
+static void timer_count(sat_onchip *r) {
+  ++r->frc;
+  if (!r->frc)
+    r->flags |= 2;
+  if (r->frc == r->ocrb)
+    r->flags |= 4;
+  if (r->frc == r->ocra) {
+    r->flags |= 8;
+    if (r->flags & 1)
+      r->frc = 0;
+  }
+}
+
+sh2_stop sat_timer_pulse(sat_chip *c) {
+  if (!c->external_clock || c->held || !c->io.configured || (c->io.tcr & 3) != 3)
+    return SH2_BAD_INPUT;
+  timer_count(&c->io);
+  return SH2_OK;
+}
+
 sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
   sat_onchip *r = &c->io;
   if (UINT64_MAX - now <= MAX_SERIAL_TICKS)
@@ -622,16 +643,7 @@ sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
       return result;
   }
   if (r->configured && r->timer_due && r->timer_due <= now) {
-    ++r->frc;
-    if (!r->frc)
-      r->flags |= 2;
-    if (r->frc == r->ocrb)
-      r->flags |= 4;
-    if (r->frc == r->ocra) {
-      r->flags |= 8;
-      if (r->flags & 1)
-        r->frc = 0;
-    }
+    timer_count(r);
     r->timer_due += 8u << (2 * (r->tcr & 3));
   }
   if (c->capture && r->configured && c->capture_due <= now) {

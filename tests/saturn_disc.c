@@ -9,9 +9,7 @@ static sat_machine board;
 static sat_chip *const cpu = &board.chip[0];
 static uint8_t bytes[22 * 2048];
 
-static void put(unsigned a, uint32_t x) {
-  assert(sat_bus(cpu, a, 2, 1, &x) == SH2_OK);
-}
+static void put(unsigned a, uint32_t x) { assert(sat_bus(cpu, a, 2, 1, &x) == SH2_OK); }
 
 static unsigned get(unsigned a) {
   uint32_t x;
@@ -28,13 +26,13 @@ static sh2_stop play(unsigned block) {
 }
 
 static void transfer(unsigned block) {
-  const guest_write request[] = {{SAT_CR1, 0x1080}, {SAT_CR1 + 4, block + 150},
-                                 {SAT_CR1 + 8, 0x8000}, {SAT_CR1 + 12, 1}};
+  const guest_write request[] = {
+      {SAT_CR1, 0x1080}, {SAT_CR1 + 4, block + 150}, {SAT_CR1 + 8, 0x8000}, {SAT_CR1 + 12, 1}};
   guest(&board, 3, request, 4);
   assert(get(SAT_CR1) == 0x300 && get(SAT_HIRQ) == (SAT_CMOK | SAT_CSCT));
   assert(sat_cd_transfer(&board) == SH2_BAD_INPUT);
-  const guest_write fetch[] = {{SAT_HIRQ, 0}, {SAT_CR1, 0x6300}, {SAT_CR1 + 4, 0},
-                               {SAT_CR1 + 8, 0}, {SAT_CR1 + 12, 1}};
+  const guest_write fetch[] = {
+      {SAT_HIRQ, 0}, {SAT_CR1, 0x6300}, {SAT_CR1 + 4, 0}, {SAT_CR1 + 8, 0}, {SAT_CR1 + 12, 1}};
   guest(&board, 3, fetch, 5);
   assert(get(SAT_CR1) == 0x4300 && get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY));
   put(SAT_HIRQ, SAT_DRDY);
@@ -89,6 +87,66 @@ static void partitions(sat_cd *cd) {
   assert(!cd->filters[1].next && cd->index == 3 && !cd->hirq);
 }
 
+static void drive(sat_cd *cd) {
+  *cd = (sat_cd){.disc = bytes, .sectors = 22};
+  request(0x100, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 1 && get(SAT_CR1 + 12) == 1024);
+  request(0x200, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 204);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 0x4100 && get(SAT_CD_DATA) == 150);
+  request(0x600, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 2 && !cd->buffered);
+  request(0x1180, 157, 0, 0);
+  assert(get(SAT_CR1 + 12) == 157);
+  request(0x2000, 0, 0, 0);
+  put(SAT_HIRQ, SAT_DRDY);
+  const unsigned q[] = {0x4101, 0x100, 7, 0, 0x207};
+  for (unsigned i = 0; i < 5; i++)
+    assert(get(SAT_CD_DATA) == q[i]);
+  const sat_track tracks[] = {{150, 150}, {172, 180}};
+  assert(!sat_cd_tracks(cd, tracks, 2, 180) && sat_cd_tracks(cd, tracks, 2, 300));
+  request(0x1180, 175, 0, 0);
+  request(0x2000, 0, 0, 0);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 0x102 && get(SAT_CD_DATA) == 0 && get(SAT_CD_DATA) == 5);
+  request(0x600, 0, 0, 0);
+  request(0x6400, 0, 0, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  for (unsigned i = 0; i < 1024; i++)
+    put(SAT_CD_DATA, i + 12);
+  request(0x6100, 0, 0, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 12 && cd->partitions[0].count == 1);
+  request(0x600, 0, 0, 0);
+  request(0x6200, 0, 0, 1);
+  assert(!cd->partitions[0].count);
+  uint8_t *p = bytes + 16 * 2048;
+  memset(p, 0, 4096);
+  memcpy(p, "\1CD001\1", 7);
+  uint8_t *root = p + 156;
+  root[0] = 34;
+  root[2] = root[9] = 17;
+  root[11] = root[16] = 8;
+  root[25] = 2;
+  root[32] = 1;
+  for (unsigned i = 0; i < 3; i++)
+    memcpy(p + 2048 + 34 * i, root, 34);
+  uint8_t *file = p + 2048 + 68;
+  file[2] = file[9] = 20;
+  file[25] = 0;
+  request(0x7000, 0, 255, 65535);
+  request(0x7200, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 1);
+  request(0x7300, 0, 0, 2);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 0 && get(SAT_CD_DATA) == 170);
+  request(0x600, 0, 0, 0);
+  request(0x7400, 0, 0, 2);
+  assert(cd->partitions[0].count == 1 &&
+         !memcmp(cd->partitions[0].data[1], bytes + 20 * 2048, 2048));
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2);
   FILE *file = fopen(argv[1], "rb");
@@ -111,7 +169,7 @@ int main(int argc, char **argv) {
   probe.bytes[13] = 0x34;
   assert(!sat_visible(cpu, &probe));
   value = 16;
-  assert(sat_bus(cpu,0xfffffe92,1,1,&value)==SH2_OK && sat_visible(cpu,&probe));
+  assert(sat_bus(cpu, 0xfffffe92, 1, 1, &value) == SH2_OK && sat_visible(cpu, &probe));
   transfer(19);
   sat_dma_reset(&board);
   assert(sat_activate(cpu) == SH2_CHANGED);
@@ -167,6 +225,7 @@ int main(int argc, char **argv) {
   assert(get(SAT_CD_DATA) == 9 && cd.hirq == SAT_EHST && !cd.buffered && !cd.complete);
   assert(sat_bus(cpu, SAT_CD_DATA, 2, 0, &value) == SH2_BUS_ERROR);
   partitions(&cd);
+  drive(&cd);
   sat_cd_power(&cd);
   cd.latency = 16;
   assert(get(SAT_CR1) == 0x43 && get(SAT_CR1 + 12) == 0x434b);

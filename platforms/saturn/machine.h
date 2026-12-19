@@ -52,7 +52,7 @@ typedef struct {
   sat_request request;
   uint64_t fetch_wait, data_wait;
   struct sat_attempt *attempt; // valid only during the scheduled sh2_run call
-  int held, capture;
+  int held, capture, external_clock;
   uint64_t ready, captures, acknowledgements;
   uint64_t capture_due, wake_due;
   int waking, standby;
@@ -85,7 +85,7 @@ struct sat_machine {
   struct {
     uint32_t src, dst, bytes, add;
     int indirect;
-    unsigned factor;
+    unsigned factor, update;
   } channel[3];
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size, firmware_image;
@@ -93,18 +93,23 @@ struct sat_machine {
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];
   void (*serial_tx)(void *, unsigned, uint8_t);
+  uint8_t sound_ram[524288], sound_control[2];
   uint8_t cartridge[1024];
-  struct {
-    uint32_t src, dst, remaining;
+  struct sat_transfer {
+    uint32_t src, dst, remaining, stride, read_step;
     unsigned level, index, count, armed, stopped;
-    struct sat_span { uint32_t src, dst, length; } spans[32];
+    struct sat_span {
+      uint32_t src, dst, length;
+    } spans[32];
     uint64_t due, acknowledgements, irq_due;
     int finishing, pending, masked, from_cd;
-  } dma;
+  } dma, waiting[3];
+  unsigned completed_dma;
+  uint64_t completed_at[3];
   // Independent synthetic banks. Zero occupancy disables DMA contention.
   uint64_t busy_until[2];
   uint32_t dma_occupancy;
-  int sound_held;
+  int sound_held, sound_pending;
   int unknown_control_delay, unknown_wake_delay;
   // Scripted external ticks. Never include nominal CPU exception entry.
   uint32_t command_ticks, release_ticks, capture_ticks, scu_ticks, wake_ticks;
@@ -113,7 +118,9 @@ struct sat_machine {
   struct {
     uint8_t in[7], out[32], settings[4], time[7], sf, status, connected[2];
     uint16_t buttons[2];
-    uint8_t ddr[2], pdr[2], iosel;
+    uint8_t peripheral[2][6][7], tap[2], packet[86], position, length, region;
+    unsigned hz;
+    uint8_t ddr[2], pdr[2], iosel, exle;
     uint64_t epoch;
     int pending, reset_disabled;
   } smpc;
@@ -122,9 +129,15 @@ struct sat_machine {
   void *observer;
 };
 
+// ID 02 digital or 16 analog. A null device disconnects one tap slot.
+int sat_device(sat_machine *, unsigned port, unsigned slot, int tap, const uint8_t *device,
+               unsigned length);
+sh2_stop sat_sound_request(sat_machine *);
+void sat_system_reset(sat_machine *);
 void sat_pad(sat_machine *, unsigned port, int connected, uint16_t pressed);
 sh2_stop sat_smpc(sat_machine *, unsigned, int, uint32_t *);
 void sat_smpc_complete(sat_machine *);
+sh2_stop sat_timer_pulse(sat_chip *);
 sh2_stop sat_receive(sat_chip *, uint8_t byte, int framing_error);
 sh2_stop sat_request_dma(sat_chip *, unsigned channel);
 sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);

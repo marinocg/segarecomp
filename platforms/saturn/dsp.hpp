@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace segarecomp::saturn {
-// Static, low-32-bit DSP profile. Unused parallel fields must be zero.
+// Static DSP profile. Unused parallel fields must be zero.
 // Emit straight-line effects for each PC. The board sees no decoder.
 inline bool dsp(const char *file, std::string_view digest, std::ostream &out) {
   std::ifstream input(file, std::ios::binary | std::ios::ate);
@@ -31,61 +31,179 @@ inline bool dsp(const char *file, std::string_view digest, std::ostream &out) {
       code << "d->due=0;";
       if (w == 0xf8000000)
         code << "d->pending=1;d->flags|=0x40000u;";
-    } else if ((w & 0xffffff00) == 0xd0000000 || w == 0xe8000000) {
+    } else if ((w >> 28) == 12) {
+      if ((w & 0x0ffc2c00) || !(w & 255) || (!(w & 4096) && (w & 0x30000)))
+        return false;
+      unsigned add = (w >> 15) & 7;
+      code << "d->dma_count=" << (w & 255) << "u;d->dma_bank=" << ((w >> 8) & 3)
+           << "u;d->dma_write=" << ((w >> 12) & 1) << "u;d->dma_hold=" << ((w >> 14) & 1)
+           << "u;d->dma_stride=" << (add ? 1u << (add - 1) : 0) << "u;d->dma_address=d->"
+           << (w & 4096 ? "write" : "read") << "_address;";
+    } else if ((w & 0xfc07ff00) == 0xd0000000 || w == 0xe8000000 || w == 0xe0000000) {
       if (slot || (w & 255) >= count)
         return false;
-      if (w == 0xe8000000)
+      if (w == 0xe0000000)
+        code << "if(d->loops){--d->loops;d->delayed=1;d->target=d->top;}";
+      else if (w == 0xe8000000)
         code << "if(d->loops){--d->loops;d->delayed=1;d->target=" << pc << "u;}";
-      else
+      else {
+        unsigned cond = (w >> 19) & 127;
+        if (cond) {
+          unsigned mask = cond & 15;
+          if ((cond & 0x50) != 64 ||
+              (mask != 1 && mask != 2 && mask != 3 && mask != 4 && mask != 8))
+            return false;
+          unsigned flag = mask == 8 ? 0x80000 : mask == 4 ? 0x100000 : mask << 21;
+          code << "if((d->flags&" << flag << "u)" << (cond & 32 ? "!=" : "==") << "0){";
+        }
         code << "d->delayed=1;d->target=" << (w & 255) << "u;";
+        if (cond)
+          code << "}";
+      }
       slot = true;
       code << "break;}\n";
       continue;
-    } else if ((w >> 30) == 2 && !(w & 0x02000000)) {
+    } else if ((w >> 30) == 2) {
       unsigned dest = (w >> 26) & 15;
-      uint32_t value = w & 0x1ffffff;
-      if (value & 0x1000000)
-        value |= 0xfe000000;
+      bool conditional = (w & 0x2000000) != 0;
+      unsigned sign = conditional ? 0x40000 : 0x1000000;
+      uint32_t value = w & (2 * sign - 1);
+      if (value & sign)
+        value |= ~(2 * sign - 1);
+      if (conditional) {
+        unsigned cond = (w >> 19) & 63, mask = cond & 15;
+        if ((cond & 16) || (mask != 1 && mask != 2 && mask != 3 && mask != 4 && mask != 8))
+          return false;
+        unsigned flag = mask == 8 ? 0x80000 : mask == 4 ? 0x100000 : mask << 21;
+        code << "if((d->flags&" << flag << "u)" << (cond & 32 ? "!=" : "==") << "0){";
+      }
       if (dest < 4)
         code << "d->ram[" << dest << "][d->ct[" << dest << "]]=" << value << "u;"
              << "d->ct[" << dest << "]=(d->ct[" << dest << "]+1)&63u;";
-      else if (dest == 4 || dest == 5)
-        code << (dest == 4 ? "d->x=" : "d->p=") << value << "u;";
+      else if (dest == 4)
+        code << "d->x=" << value << "u;";
+      else if (dest == 5)
+        code << "d->p=" << value << "u;d->ph=" << (value >> 31 ? 65535 : 0) << "u;";
+      else if (dest == 6 || dest == 7)
+        code << (dest == 6 ? "d->read_address=" : "d->write_address=") << (value & 0x1ffffff)
+             << "u;";
       else if (dest == 10)
         code << "d->loops=" << (value & 65535) << "u;";
-      else
+      else if (dest == 12) {
+        if (slot || value >= count)
+          return false;
+        code << "d->top=" << pc + 1 << "u;d->delayed=1;d->target=" << value << "u;";
+      } else
         return false;
+      if (conditional)
+        code << "}";
+      if (dest == 12) {
+        slot = true;
+        code << "break;}\n";
+        continue;
+      }
     } else if ((w >> 30) == 0) {
       unsigned alu = w >> 26, y = (w >> 17) & 3, bank = (w >> 14) & 7;
-      unsigned d1 = (w >> 12) & 3, dest = (w >> 8) & 15;
-      if (alu > 5 || (w & 0x03f80000) || (bank && y != 3) || bank > 3 || (!d1 && (w & 0xfff)) ||
-          d1 == 2 || (d1 == 3 && (w & 255) != 9) || (d1 && dest >= 4 && dest < 12))
+      unsigned x = (w >> 23) & 3, xb = (w >> 20) & 7;
+      bool loadx = (w & 0x2000000) != 0, loady = (w & 0x80000) != 0;
+      unsigned d1 = (w >> 12) & 3, dest = (w >> 8) & 15, source = w & 255;
+      if ((alu > 6 && alu != 8 && alu != 9 && alu != 10 && alu != 11 && alu != 15) || x == 1 ||
+          (xb && !loadx && x != 3) || (bank && y != 3 && !loady) || (!d1 && (w & 4095)) ||
+          d1 == 2 || (d1 == 3 && source > 7 && source != 9 && source != 10) ||
+          (d1 && (dest == 8 || dest == 9)))
         return false;
-      const char *ops[] = {"", "&", "|", "^", "+", "-"};
-      code << "uint32_t r=d->a";
-      if (alu)
-        code << ops[alu] << "d->p";
-      code << ";(void)r;";
-      if (alu) {
-        code << "d->flags=(r?0u:0x200000u)|((r>>31)<<22);";
-        if (alu >= 4)
-          code << "if(" << (alu == 4 ? "r<d->a" : "d->a<d->p") << ")d->flags|=0x100000u;";
+      // Read all sources before writing any destination. Each MC bank
+      // advances at most once even when both buses select the same word.
+      unsigned increment = 0;
+      auto read = [&](unsigned b) {
+        if (b & 4)
+          increment |= 1u << (b & 3);
+        auto id = std::to_string(b & 3);
+        return "d->ram[" + id + "][d->ct[" + id + "]]";
+      };
+      if (loadx || x == 3)
+        code << "uint32_t vx=" << read(xb) << ";";
+      if (loady || y == 3)
+        code << "uint32_t vy=" << read(bank) << ";";
+      if (alu == 6) {
+        code << "uint64_t sum=((uint64_t)d->ah<<32)+d->a+((uint64_t)d->ph<<32)+d->p;"
+                "uint32_t r=(uint32_t)sum,h=(uint32_t)(sum>>32)&65535u;"
+                "d->flags=((r|h)?0u:0x200000u)|((h>>15)<<22)|((uint32_t)(sum>>48)<<20);";
+      } else {
+        const char *ops[] = {"", "&", "|", "^", "+", "-"};
+        code << "uint32_t h=d->ah,r=d->a";
+        if (alu && alu <= 5)
+          code << ops[alu] << "d->p";
+        if (alu == 8)
+          code << ">>1|(d->a&0x80000000u)";
+        if (alu == 9)
+          code << ">>1|(d->a<<31)";
+        if (alu == 10)
+          code << "<<1";
+        if (alu == 11)
+          code << "<<1|(d->a>>31)";
+        if (alu == 15)
+          code << "<<8|(d->a>>24)";
+        code << ";";
+        if (alu) {
+          code << "d->flags=(r?0u:0x200000u)|((r>>31)<<22);";
+          if (alu >= 8)
+            code << "if(d->a&"
+                 << (alu <= 9    ? 1u
+                     : alu == 15 ? 0x1000000u
+                                 : 0x80000000u)
+                 << "u)d->flags|=0x100000u;";
+          else if (alu >= 4)
+            code << "if(" << (alu == 4 ? "r<d->a" : "d->a<d->p") << ")d->flags|=0x100000u;";
+        }
       }
-      if (y == 1)
-        code << "d->a=0;";
-      if (y == 2)
-        code << "d->a=r;";
-      if (y == 3)
-        code << "d->a=d->ram[" << bank << "][d->ct[" << bank << "]];";
+      code << "(void)r;(void)h;";
       if (d1) {
-        auto src =
-            d1 == 3 ? std::string("r") : std::to_string((w & 128) ? w | 0xffffff00 : w & 255) + "u";
-        if (dest < 4)
-          code << "d->ram[" << dest << "][d->ct[" << dest << "]]=" << src << ";"
-               << "d->ct[" << dest << "]=(d->ct[" << dest << "]+1)&63u;";
+        code << "uint32_t move=";
+        if (d1 == 1)
+          code << ((w & 128) ? w | 0xffffff00 : w & 255) << "u";
+        else if (source < 8)
+          code << read(source);
         else
-          code << "d->ct[" << dest - 12 << "]=" << src << "&63u;";
+          code << (source == 9 ? "r" : "(h<<16)|(r>>16)");
+        code << ";";
       }
+      if (x == 2)
+        code << "uint64_t product=(uint64_t)((int64_t)(int32_t)d->x*(int32_t)d->y);"
+                "d->p=(uint32_t)product;d->ph=(uint32_t)(product>>32)&65535u;";
+      if (x == 3)
+        code << "d->p=vx;d->ph=(vx>>31)*65535u;";
+      if (loadx)
+        code << "d->x=vx;";
+      if (loady)
+        code << "d->y=vy;";
+      if (y == 1)
+        code << "d->a=d->ah=0;";
+      if (y == 2)
+        code << "d->a=r;d->ah=h;";
+      if (y == 3)
+        code << "d->a=vy;d->ah=(vy>>31)*65535u;";
+      if (d1) {
+        if (dest < 4)
+          code << read(dest + 4) << "=move;";
+        else if (dest == 4)
+          code << "d->x=move;";
+        else if (dest == 5)
+          code << "d->p=move;d->ph=(move>>31)*65535u;";
+        else if (dest == 6 || dest == 7)
+          code << (dest == 6 ? "d->read_address=" : "d->write_address=") << "move&0x1ffffffu;";
+        else if (dest == 10)
+          code << "d->loops=move&65535u;";
+        else if (dest == 11)
+          code << "d->top=move&255u;";
+        else {
+          code << "d->ct[" << dest - 12 << "]=move&63u;";
+          increment &= ~(1u << (dest - 12));
+        }
+      }
+      for (unsigned j = 0; j < 4; j++)
+        if (increment & (1u << j))
+          code << "d->ct[" << j << "]=(d->ct[" << j << "]+1)&63u;";
     } else
       return false;
     slot = false;

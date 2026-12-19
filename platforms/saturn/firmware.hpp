@@ -37,6 +37,9 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
   };
   std::vector<Window> windows{{0, 0, SAT_ROM_SIZE}, {base, 0, SAT_ROM_SIZE}};
   std::vector<uint32_t> todo{read(0), read(8)};
+  std::vector<bool> data(b.size() / 2), used(data.size());
+  for (unsigned i = 0; i < 8; i++)
+    data[i] = true;
   // Extra roots require independent evidence. A copy declaration only
   // projects bytes, without making the whole destination executable.
   for (std::string_view root : roots) {
@@ -53,24 +56,63 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
       return true;
     };
     Window w{};
+    // Explicit absolute pointer tables only. Reserve every table word as
+    // data before traversing any roots, including the ROM alias.
+    if (root.starts_with("table@")) {
+      root.remove_prefix(6);
+      if (!number(w.source, '+') || !number(w.size, 0) || !w.size || w.size > SAT_ROM_SIZE ||
+          ((w.source | w.size) & 3) || w.source > SAT_ROM_SIZE - w.size)
+        return false;
+      for (unsigned at = w.source; at < w.source + w.size; at += 4) {
+        if (data[at / 2] || data[at / 2 + 1])
+          return false;
+        data[at / 2] = data[at / 2 + 1] = true;
+        todo.push_back(read(at));
+      }
+      continue;
+    }
     if (root.find('@') == std::string_view::npos) {
       if (!number(w.start, 0))
         return false;
       todo.push_back(w.start);
       continue;
     }
-    if (!number(w.start, '@') || !number(w.source, '+') || !number(w.size, 0) || !w.size ||
-        w.size > SAT_ROM_SIZE || ((w.start | w.source | w.size) & 3) ||
-        w.start - SAT_HIGH > SAT_SIZE - w.size || w.source > SAT_ROM_SIZE - w.size)
+    if (root.starts_with("ram@")) {
+      root.remove_prefix(4);
+      if (!number(w.start, '+') || root.size() <= 65 || root[64] != '=')
+        return false;
+      std::ifstream ram(std::string(root.substr(65)), std::ios::binary | std::ios::ate);
+      auto length = ram.tellg();
+      if (length <= 0 || length > SAT_SIZE)
+        return false;
+      w.size = static_cast<uint32_t>(length);
+      if (b.size() + w.size > SAT_ROM_SIZE + 2 * SAT_SIZE)
+        return false;
+      w.source = static_cast<uint32_t>(b.size());
+      b.resize(b.size() + w.size);
+      ram.seekg(0);
+      if (!ram.read(reinterpret_cast<char *>(b.data() + w.source), w.size) || ram.peek() != EOF ||
+          ram.bad() ||
+          sha256_hex(std::span<const uint8_t>(b).subspan(w.source, w.size)) != root.substr(0, 64))
+        return false;
+      data.resize(b.size() / 2);
+      used.resize(data.size());
+    } else if (!number(w.start, '@') || !number(w.source, '+') || !number(w.size, 0) || !w.size ||
+               w.size > SAT_ROM_SIZE || w.source > SAT_ROM_SIZE - w.size)
+      return false;
+    if (((w.start | w.source | w.size) & 3) ||
+        ((w.start & 0x1fffffffu) - SAT_HIGH > SAT_SIZE - w.size &&
+         (w.start & 0x1fffffffu) - SAT_LOW > SAT_SIZE - w.size) ||
+        w.start >= 0x40000000u)
       return false;
     for (auto prev : windows)
       if (w.start < prev.start + prev.size && prev.start < w.start + w.size)
         return false;
     windows.push_back(w);
+    w.start ^= base;
+    windows.push_back(w);
   }
-  std::vector<bool> data(b.size() / 2), used(data.size());
-  for (unsigned i = 0; i < 8; ++i)
-    data[i] = true;
+
   std::map<uint32_t, uint32_t> code;
   std::set<uint32_t> seen;
   auto admit = [&](uint32_t pc, bool slot) -> std::optional<sh2::Instruction> {

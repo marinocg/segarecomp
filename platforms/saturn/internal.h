@@ -10,6 +10,7 @@ typedef struct sat_attempt {
   uint32_t *tag, old_tag;
 } sat_attempt;
 
+void sat_arbitrate(sat_machine *,unsigned);
 void sat_undo_fetch(const sat_attempt *);
 uint8_t *sat_ram(sat_machine *, uint32_t, unsigned);
 const uint8_t *sat_source(sat_machine *, uint32_t, unsigned);

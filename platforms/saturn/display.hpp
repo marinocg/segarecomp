@@ -25,7 +25,7 @@ public:
                                      &renderer))
       return false;
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR1555, SDL_TEXTUREACCESS_STREAMING,
-                                SAT_WIDTH, SAT_HEIGHT);
+                                704, 512);
     return texture && SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
   }
 
@@ -49,7 +49,8 @@ public:
   }
 
   bool present(const sat_video &v) {
+    SDL_FRect bounds{0, 0, static_cast<float>(v.width), static_cast<float>(v.output_height)};
     return SDL_UpdateTexture(texture, nullptr, v.frame, sizeof v.frame[0]) &&
-           SDL_RenderTexture(renderer, texture, nullptr, nullptr) && SDL_RenderPresent(renderer);
+           SDL_RenderTexture(renderer, texture, &bounds, nullptr) && SDL_RenderPresent(renderer);
   }
 };

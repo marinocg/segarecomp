@@ -1,4 +1,5 @@
 #include "segarecomp/sha256.hpp"
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <vector>
@@ -17,7 +18,14 @@ static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *
 }
 
 int main(int argc, char **argv) {
-  if (argc != 2)
+  uint64_t budget = 20000000;
+  if (argc == 3) {
+    std::string_view input(argv[2]);
+    const auto *end = input.data() + input.size();
+    auto parsed = std::from_chars(input.data(), end, budget);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !budget)
+      return 2;
+  } else if (argc != 2)
     return 2;
   std::vector<uint8_t> rom(SAT_ROM_SIZE);
   std::ifstream input(argv[1], std::ios::binary);
@@ -42,7 +50,7 @@ int main(int argc, char **argv) {
   board.video = &video;
   board.chip[0].cpu.bus = observe;
   board.chip[0].cpu.reset = SH2_POWER_ON;
-  auto status = sat_run(&board, 20000000);
+  auto status = sat_run(&board, budget);
   std::cout << "stop=" << status << " tick=" << board.now;
   for (const auto &chip : board.chip)
     std::cout << " chip=" << chip.id << " held=" << chip.held << " pc=" << chip.cpu.pc

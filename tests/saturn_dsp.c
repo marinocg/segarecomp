@@ -35,6 +35,21 @@ int main(void) {
   assert(put(0x88, 0) == SH2_OK && put(0x8c, 7) == SH2_OK);
   assert(put(0x80, 0x18000) == SH2_OK);
   assert(put(0x84, 0) == SH2_BUS_ERROR && put(0x8c, 1) == SH2_BUS_ERROR);
+#ifdef TEST_PARALLEL
+  assert(sat_run(&m, 4) == SH2_BUDGET && !m.dsp.due && get(0x80) == 4);
+  assert(m.dsp.ct[0] == 1 && m.dsp.ct[1] == 1 && m.dsp.a == 49 && m.dsp.ram[1][0] == 49);
+  return 0;
+#endif
+#ifdef TEST_TRANSFER
+  m.low[0] = 1;
+  m.low[7] = 3;
+  assert(sat_run(&m, 3) == SH2_BUDGET && m.dsp.dma_count == 2);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.dsp.ram[0][0] == 0x1000000 && m.dsp.dma_count == 1);
+  assert(sat_run(&m, 6) == SH2_BUDGET && !m.dsp.due && get(0x80) == 6);
+  assert(m.high[0] == 1 && m.high[7] == 3 && m.dsp.read_address == SAT_LOW / 4 + 2 &&
+         m.dsp.write_address == SAT_HIGH / 4 + 2);
+  return 0;
+#endif
   // P=5, A=M0, LOP=2, LPS with ADD/ALL->MC1 as its slot, ENDI.
   const unsigned pcs[] = {1, 2, 3, 4, 3, 4, 3, 4, 5, 6};
   const unsigned a[] = {0, 7, 7, 7, 12, 12, 17, 17, 22, 22};
