@@ -34,15 +34,29 @@ uint8_t *sat_hit(sat_chip *c, uint32_t address, int update) {
   return c->io.cache.bytes + way * 1024 + (address & 1023);
 }
 
+void sat_undo_fetch(const sat_attempt *a) {
+  if (a->lru)
+    *a->lru = a->old_lru;
+  if (a->line) {
+    memcpy(a->line, a->old_line, sizeof a->old_line);
+    *a->tag = a->old_tag;
+  }
+}
+
 // Only called with a complete cacheable line in ordinary memory.
 const uint8_t *sat_cached(sat_chip *c, uint32_t a, const uint8_t *p, int fetch) {
   sat_cache *cache = &c->io.cache;
+  sat_attempt *attempt = fetch ? c->attempt : NULL;
+  unsigned set = (a >> 4) & 63, lru = cache->lru[set];
+  if (attempt) {
+    attempt->lru = &cache->lru[set];
+    attempt->old_lru = cache->lru[set];
+  }
   uint8_t *hit = sat_hit(c, a, 1);
   if (hit)
     return hit;
   if (a >= 0x20000000 || !(cache->ccr & 1) || (cache->ccr & (fetch ? 2 : 4)))
     return p;
-  unsigned set = (a >> 4) & 63, lru = cache->lru[set];
   unsigned way = (lru & 1) ? 2 : 3;
   if (!(cache->ccr & 8)) {
     if ((lru & 0x38) == 0x38)
@@ -55,6 +69,12 @@ const uint8_t *sat_cached(sat_chip *c, uint32_t a, const uint8_t *p, int fetch) 
       way = 3;
   }
   uint8_t *line = cache->bytes + way * 1024 + set * 16;
+  if (attempt) {
+    attempt->line = line;
+    memcpy(attempt->old_line, line, sizeof attempt->old_line);
+    attempt->tag = &cache->tags[way][set];
+    attempt->old_tag = *attempt->tag;
+  }
   memcpy(line, p - (a & 15), 16);
   cache->tags[way][set] = (a & 0x1ffffc00u) | 4;
   touch(cache, set, way);

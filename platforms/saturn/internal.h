@@ -2,6 +2,15 @@
 #define SEGARECOMP_SATURN_INTERNAL_H
 #include "machine.h"
 
+// Only the instruction guard can change cache state before a refusal.
+// A hit touches one LRU byte. A miss can also replace one line and tag.
+typedef struct sat_attempt {
+  int planned, accessed, collision;
+  uint8_t *lru, old_lru, *line, old_line[16];
+  uint32_t *tag, old_tag;
+} sat_attempt;
+
+void sat_undo_fetch(const sat_attempt *);
 uint8_t *sat_ram(sat_machine *, uint32_t, unsigned);
 const uint8_t *sat_source(sat_machine *, uint32_t, unsigned);
 uint32_t sat_read_be(const uint8_t *, unsigned);

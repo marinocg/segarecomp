@@ -159,13 +159,14 @@ The caller owns one stationary board with two embedded bus contexts.
   Frame entry validates the private stack and vector before either push.
 * One budget unit issues one CPU boundary or consumes one device edge.
   Compare integer next-ready ticks. Ties resolve in order of SMPC completion
-  (including reset), DMA, master and slave. A CPU operation is atomic at
+  (including reset), on-chip edges (master first), video, SCU DMA, master
+  and slave. A held slave cannot fetch. A CPU operation is atomic at
   issue, including its bus effects. Nominal states and a scripted one-shot
   additive wait determine its next ready tick. This simplifies the proposed
   bus completion model above. No in-flight arbitration is inferred.
   A deadline refusal retains the pending slot and wait. Sleeping CPUs
   begin recovery at the later of their ready tick and the signal. No runnable CPU
-  or device edge returns SH2_SLEEPING. The scheduler reserves ten ticks plus
+  or device edge returns SH2_SLEEPING. The scheduler reserves twelve ticks plus
   the wait near integer overflow and refuses an unsafe step.
 * **M** pp. 23–24 supplies SSHON and SSHOFF. Only master byte writes 2 and
   3 at 0x2010001f are accepted. Completion defaults to one tick.
@@ -183,6 +184,64 @@ The caller owns one stationary board with two embedded bus contexts.
   DMA running. SCU reset cancels outstanding beats and completion, preserves
   committed bytes and restores the mask. No same-bus work RAM copy is offered.
 
+### Guest-driven dual-CPU replay
+
+The [dual_cpu guest](../../tests/saturn_guest.py) runs through the production
+`saturn-aot` and `sat_start` path. Both processors enter the same guarded
+resident image at 0x00201000. The synthetic initial R15 selects the role.
+The [replay](../../tests/saturn_dual.c) provides the clock profile and four
+cartridge bytes, then observes the machine. All command, mailbox, interrupt
+configuration, acknowledgement and DMA register writes come from the guest.
+
+The master starts the slave twice. Each slave configures its own FRT and
+INTC, installs a capture handler and posts readiness. The master polls
+readiness, posts 41 in low RAM, signals the slave and sleeps. The slave
+handler reads and clears FTCSR, increments the message, writes 42 in high
+RAM and signals the master. Both return through RTE with a slot. The master
+stops the slave after each exchange. It then programs one level-0 direct
+transfer, polls the masked completion, unmasks it and reads 0x11223344 in
+the interrupt handler.
+
+| Synthetic observation | First exchange | Second exchange |
+| --- | ---: | ---: |
+| SSHON write / first slave instruction | 23 / 26 | 119 / 122 |
+| Slave notification / entry / first handler instruction | 58 / 65 / 74 | 154 / 161 / 170 |
+| Master notification / entry / first handler instruction | 84 / 91 / 100 | 180 / 187 / 196 |
+| SSHOFF write | 113 | 209 |
+
+The last DMA write is visible at tick 228. The guest observes completion
+at 230, unmasks at 235 and enters the handler at 236. Its first instruction
+issues at 245. The FRT keeps ticking after SLEEP, so compare exactly 512
+scheduled boundaries in chunks of 1, 7 and 512. The common digest is
+`171dc5330d243b48`. The 524-byte input includes 260 bytes of code and
+has SHA-256 `964835be3d44f2d3a437fc46fee2c13bd2d59b69d8aa5c5006f5775fef2067d7`.
+
+To retain the synthetic timeline, run from the project root after building
+`saturn-aot`. The guest assumes the authored stack and vector layout.
+
+```sh
+out=$(mktemp -d)
+PYTHONPATH=tests:tools python3 -c 'from saturn_guest import dual_cpu
+import sys
+sys.stdout.buffer.write(dual_cpu()[0])' > "$out/dual.bin"
+build/dev/platforms/saturn/saturn-aot "$out/dual.bin" 260 > "$out/dual.c"
+cc -std=c11 -Ilibs/codegen/c11/include -Iplatforms/saturn \
+  "$out/dual.c" tests/saturn_dual.c platforms/saturn/machine.c \
+  platforms/saturn/cache.c platforms/saturn/chip.c platforms/saturn/cd.c \
+  platforms/saturn/scu.c platforms/saturn/video.c platforms/saturn/headless.c \
+  -o "$out/replay"
+"$out/replay" --trace > "$out/synthetic.csv"
+```
+
+CPU records give tick, processor, PC, next PC, next ready tick, intrinsic
+states and SH-2 result. Bus records give tick, requester, address, width,
+write flag and value. Addresses, PCs and bus values are hexadecimal.
+The optional `sat_machine.boundary` callback runs once per successful CPU
+boundary after issue. It reports the original request, grant delay, explicit
+wait and bus-controller wait separately. The grant delay is already in
+the issue tick. Refusals produce no CPU records. A successful reset discards
+a pending grant and wake recovery. A refused reset retains them.
+
 ### Bounded timing and visibility probes
 
 The following inputs are authored scenarios. They exercise the machine
@@ -195,27 +254,36 @@ boundary while physical measurements remain outstanding.
   at tick 5. Its four wait states plus one intrinsic state leave it ready at
   tick 6. Deadline retries consume neither the reservation nor the wait.
   A declared operation must match the generated access. Omit the plan for
-  ordinary uncontended execution. Multi-access overlap and collisions
+  ordinary uncontended execution. The grant matrix exercises both chips,
+  both banks and fetch, read and write, with zero or four extra ticks.
+  A scheduled unplanned access to occupied RAM or an external reservation
+  for a cached hit stops with SH2_TIMING_UNAVAILABLE.
+  Multi-access overlap and collisions
   requiring a DMA beat to move are outside this model.
 * `sat_fill` snapshots 16 bytes at 0x06000000 for one chip. The explicit
   cache-through alias 0x26000000 accesses backing RAM for that line.
   Peer and DMA writes leave a snapshot stale. `sat_purge` discards only
   that chip's view. The fixture checks the original ADD #1 slot, a refused
   mid-slot image change, and ADD #2 from the replacement image after a
-  clean handoff. No replacement policy, implicit fills or write-back.
+  clean handoff. The explicit snapshot has no replacement policy.
+  A separate test uses automatic CCR fills and associative purge after
+  peer and DMA writes. A failed scheduled instruction restores the LRU
+  byte and any cache line replaced by its guard. This rollback applies
+  to sat_run, which owns the attempted board transaction.
 * The command, release, capture, SCU and wake tick inputs are external
   to CPU issue costs. The test scripts command completion at tick 3 and
   release four ticks later. A capture arrives at tick 5 or a DMA completion
   at tick 2 reaches the CPU at tick 8. Seven recovery ticks and nine nominal
   CPU entry states put the first handler fetch at tick 21 or 24, respectively.
   The test checks these times after repeated deadline refusals under all
-  three budget sizes. Reset wins a tie with recovery. Standby is unsupported.
+  three budget sizes. Reset wins a tie with recovery. Ordinary SLEEP recovery is
+  separate from the bounded watchdog standby test.
 
 ### Evidence limits
 
 The native test compares budgets 1, 7 and 128 (uninterrupted for these
 inputs). Ordered bus fields and terminal state yield polling
-`d8c72bf29f69f66d`, capture `e345aa3b36941536` and DMA `c0a1c7a49b2677e2`.
+`d8c72bf29f69f66d`, capture `9b8b37f7187bff79` and DMA `943372df45a2914f`.
 The digests freeze this convention. Independent assertions check 41 and 42,
 stacked return PCs, issue and acknowledgement order, restored stacks and
 byte visibility. See **H** §§4–5 and **D** §§3–7 for the CPU and board
