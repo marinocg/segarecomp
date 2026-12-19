@@ -518,12 +518,13 @@ static void relative_transfers(void) {
 
 typedef struct {
   sh2_frame stack[4];
-  unsigned depth, fault;
+  unsigned depth, fault, attempts;
   uint32_t handler, reset_base;
 } event_memory;
 
 static sh2_stop stack_frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   event_memory *mem = ctx;
+  ++mem->attempts;
   assert(mem->depth < 4);
   assert(f->sr_address == 0xffcu - 8u * mem->depth);
   if (mem->fault == 1)
@@ -542,6 +543,7 @@ static sh2_stop stack_frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
 static sh2_stop read_frame(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *pc,
                            uint32_t *sr_or_sp) {
   event_memory *mem = ctx;
+  ++mem->attempts;
   assert(width == 4 && second == first + 4);
   if (first < 16) {
     assert(first == mem->reset_base);
@@ -669,6 +671,7 @@ static void conditional_events(void) {
           assert(!s.pending && s.pc == pc + 4);
         }
         assert(sh2_run(&s, 1) == SH2_EVENT && mem.depth == 1 && s.pc == 0x6010);
+        assert(!s.pending && !s.untaken && !s.slot_image && !s.slot_pc && !s.target);
         const sh2_frame *f = &mem.stack[0];
         assert(f->pc == pc + 4 && f->pc != pc + 2 && f->sr == t);
         assert(f->vector_address == (i < 4 ? 0x8018u : 0x8024u));
@@ -679,6 +682,34 @@ static void conditional_events(void) {
         assert(sh2_run(&s, 1) == SH2_EVENT && !s.pending && !s.untaken);
         assert(!s.slot_image && !s.slot_pc && !s.target && s.pc == 0x600c);
       }
+    }
+  }
+}
+
+// An NMI arriving between issue and slot execution must not consume
+// the request on refusal, or displace a taken slot exception.
+static void slot_priority(void) {
+  for (unsigned branch = 0; branch < 2; ++branch) {
+    for (unsigned t = 0; t < 2; ++t) {
+      event_memory mem = {0};
+      uint32_t pc = 0x6028 + 4 * branch;
+      sh2_state s = initial(&mem, pc);
+      s.sr = t;
+      assert(sh2_run(&s, 1) == SH2_BUDGET);
+      s.nmi = 1;
+      s.irq_level = 15;
+      mem.fault = 2;
+      int taken = branch != t;
+      assert(sh2_run(&s, 1) == (taken ? SH2_FRAME_ERROR : SH2_UNSUPPORTED_SLOT));
+      assert(!mem.depth && s.pending && s.nmi && s.pc == pc + 2 && s.target == pc + 4);
+      assert(s.slot_pc == s.pc && s.slot_image == 9 && s.r[15] == 0x1000 && s.sr == t);
+      if (!taken)
+        continue;
+      mem.fault = 0;
+      assert(sh2_run(&s, 1) == SH2_EVENT && mem.depth == 1 && s.nmi && !s.pending);
+      assert(mem.stack[0].vector_address == 0x8018 && mem.stack[0].pc == pc + 4);
+      assert(sh2_run(&s, 1) == SH2_EVENT && mem.depth == 2 && !s.nmi);
+      assert(mem.stack[1].vector_address == 0x802c && mem.stack[1].pc == 0x6010);
     }
   }
 }
@@ -860,11 +891,15 @@ int main(int argc, char **argv) {
   exceptions();
   events();
   conditional_events();
+  slot_priority();
   wake_retry();
   timing_branches();
   timing_loads();
   timing_events();
   timing_pairs();
+  timing_load_matrix();
+  timing_multiplier();
+  timing_event_edges();
   two_instances();
   oracle();
   return 0;

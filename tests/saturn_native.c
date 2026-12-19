@@ -293,7 +293,7 @@ static void dma_checks(void) {
   finish(1);
   assert(m.dma.acknowledgements == 1 && master->r[0] == 42);
   uint64_t expected = dma_replay(128);
-  assert(expected == UINT64_C(0xc0a1c7a49b2677e2));
+  assert(expected == UINT64_C(0x943372df45a2914f));
   assert(dma_replay(1) == expected);
   assert(dma_replay(7) == expected);
   printf("dma digest=%llx\n", (unsigned long long)expected);
@@ -522,6 +522,107 @@ static void registers(void) {
   assert(m.dma.pending);
   store(master, SAT_SCU + 0xa4, 4, 0xfffff7ff);
   assert(!get(master, SAT_SCU + 0xa4, 4) && !get(master, SAT_SCU + 0x7c, 4));
+}
+
+typedef struct {
+  uint32_t address, value;
+  unsigned width;
+  int write;
+} beat;
+
+static beat logbook[5];
+static unsigned count;
+
+static void observe(void *ctx, uint64_t time, unsigned id, uint32_t address, unsigned width,
+                    int write, uint32_t value) {
+  (void)ctx;
+  assert(time == m.now && !id && count < 5);
+  logbook[count++] = (beat){address, value, width, write};
+}
+
+static void check_beat(unsigned n, uint32_t address, uint32_t value, unsigned width, int write) {
+  assert(n < count && logbook[n].address == address && logbook[n].value == value);
+  assert(logbook[n].width == width && logbook[n].write == write);
+}
+
+static void wake_frame(unsigned budget) {
+  boot();
+  master->image = 8;
+  master->pc = 0xb018;
+  master->r[4] = 0;
+  master->sr = 0x321;
+  master->irq_level = 2;
+  const uint32_t top = master->r[15], vector = SAT_LOW + 44;
+  store(master, vector, 4, 0xb00c);
+  store(master, top - 8, 4, 42);
+  store(master, top - 4, 4, 43);
+  count = 0;
+  m.trace = observe;
+  assert(sh2_run(master, budget) == SH2_SLEEPING);
+  assert(sh2_run(master, budget) == SH2_SLEEPING && master->cycles == 3);
+  master->nmi = 1;
+  for (unsigned bank = 0; bank < 2; ++bank) {
+    m.busy_until[bank] = m.now + 1;
+    assert(sh2_run(master, budget) == SH2_FRAME_ERROR && !count);
+    assert(master->sleeping && master->nmi && master->pc == 0xb01a && master->sr == 0x321);
+    assert(master->r[15] == top && master->cycles == 3);
+    ++m.now;
+  }
+  m.trace = NULL;
+  assert(get(master, top - 8, 4) == 42 && get(master, top - 4, 4) == 43);
+  m.trace = observe;
+  assert(sh2_run(master, budget) == SH2_EVENT && count == 3 && !master->nmi);
+  check_beat(0, top - 4, 0x321, 4, 1);
+  check_beat(1, top - 8, 0xb01a, 4, 1);
+  check_beat(2, vector, 0xb00c, 4, 0);
+  m.busy_until[1] = m.now + 1;
+  assert(sh2_run(master, budget) == SH2_FRAME_ERROR && count == 3);
+  assert(master->r[15] == top - 8 && master->sr == 0x3f1 && master->cycles == 12);
+  ++m.now;
+  assert(sh2_run(master, budget) == SH2_BUDGET);
+  if (budget == 1) {
+    assert(master->pending && master->r[15] == top && master->sr == 0x321);
+    assert(sh2_run(master, 1) == SH2_BUDGET);
+  }
+  assert(count == 5 && !master->pending && master->r[4] == 1 && master->irq_level == 2);
+  assert(master->pc == 0xb01a && master->r[15] == top && master->sr == 0x321);
+  check_beat(3, top - 8, 0xb01a, 4, 0);
+  check_beat(4, top - 4, 0x321, 4, 0);
+}
+
+static void mac_pairs(void) {
+  for (unsigned alias = 0; alias <= 1; ++alias) {
+    for (unsigned w = 2; w <= 4; w += 2) {
+      boot();
+      master->image = 8;
+      master->pc = 0xb010 + 4 * alias + w - 2;
+      uint32_t first = SAT_LOW, second = alias ? first + w : SAT_HIGH;
+      store(master, first, w, 3);
+      store(master, second, w, 7);
+      master->r[1] = first;
+      master->r[2] = second;
+      master->sr = 0x3f3;
+      master->mach = w == 2 ? 0xabcdefff : 0x7fff;
+      master->macl = w == 2 ? 0x7ffffffe : 0xfffffffe;
+      count = 0;
+      m.trace = observe;
+      if (!alias) {
+        master->r[2] = SAT_SCU;
+        assert(sh2_run(master, 1) == SH2_PAIR_UNAVAILABLE && !count);
+        master->r[2] = second;
+      }
+      m.busy_until[alias ? 0 : 1] = 1;
+      assert(sh2_run(master, 1) == SH2_PAIR_UNAVAILABLE && !count && !master->cycles);
+      assert(master->r[1] == first && master->r[2] == second);
+      m.now = 1;
+      assert(sh2_run(master, 1) == SH2_BUDGET && count == 2 && master->cycles == 3);
+      check_beat(0, first, 3, w, 0);
+      check_beat(1, second, 7, w, 0);
+      assert(master->r[1] == first + w * (1 + alias) && master->r[2] == second + w * !alias);
+      assert(master->mach == (w == 2 ? 0xabcdefffu : 0x7fffu));
+      assert(master->macl == (w == 2 ? 0x7fffffffu : UINT32_MAX) && master->sr == 0x3f3);
+    }
+  }
 }
 
 static void synchronous(void) {
@@ -833,7 +934,58 @@ static void bus_controls(void) {
   uint32_t v = 3;
   assert(sat_bus(master->ctx, IO + 0x16, 1, 1, &v) == SH2_TIMING_UNAVAILABLE);
 }
-int main(void) {
+// The same RAM images are used on a debugger. Only the first 32 bytes
+// are compiled here. Stop at handler entry, before fetching its loop.
+static void probe_images(const char *path) {
+  FILE *file = fopen(path, "rb");
+  assert(file);
+  const uint32_t base = 0x060ff800;
+  for (unsigned i = 0; i < 37; ++i) {
+    boot();
+    assert(fread(m.high + (base - SAT_HIGH), 1, 2048, file) == 2048);
+    master->image = 9 + i;
+    master->pc = base;
+    assert(sh2_run(master, 12) == SH2_BUDGET && master->pc == base + 24);
+    assert(master->r[15] == base + 2048 && master->vbr == base + 256);
+    assert(master->r[1] == base + 128 && master->r[2] == base + 144);
+    assert(master->mach == get(master, base + 80, 4) && master->macl == get(master, base + 84, 4));
+    uint32_t sr = get(master, base + 88, 4);
+    assert(master->sr == sr);
+    sh2_stop stop = sh2_run(master, 2);
+    if (i < 12) {
+      int taken = (i < 6) == (int)(sr & 1);
+      if (taken && i % 3 != 2) {
+        assert(stop == SH2_EVENT && master->pc == base + 0x518);
+        assert(get(master, base + 2040, 4) == base + 28 && get(master, base + 2044, 4) == sr);
+      } else {
+        assert(stop == SH2_UNSUPPORTED_SLOT && master->pending && master->pc == base + 26);
+      }
+    } else if (i == 12) {
+      assert(stop == SH2_SLEEPING && master->pc == base + 26);
+    } else {
+      // Both widths start at the corresponding signed limit. The
+      // product is +1 at the upper limit and -1 at the lower limit.
+      unsigned w = i < 21 ? 2 : 4;
+      int alias = i < 21 ? i >= 17 : i >= 29;
+      int refused = w == 4 && (sr & 2) && (i - 21) % 2;
+      uint64_t acc = ((uint64_t)get(master, base + 80, 4) << 32) | get(master, base + 84, 4);
+      if (!(sr & 2))
+        acc += get(master, base + 128, w) == 1 ? 1 : UINT64_MAX;
+      assert(stop == (refused ? SH2_MAC_CONTEXT : SH2_BUDGET));
+      assert(master->pc == base + (refused ? 24u : 28u) && master->sr == sr);
+      assert(master->mach == (acc >> 32) && master->macl == (uint32_t)acc);
+      unsigned step = refused ? 0 : w;
+      assert(master->r[1] == base + 128 + step * (1 + alias));
+      assert(master->r[2] == base + 144 + step * !alias);
+    }
+  }
+  assert(fgetc(file) == EOF && !ferror(file));
+  fclose(file);
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2)
+    probe_images(argv[1]);
   watchdog_events();
   serial_events();
   bus_controls();
@@ -843,6 +995,9 @@ int main(void) {
   local_dma();
   timer_irqs();
   registers();
+  wake_frame(1);
+  wake_frame(2);
+  mac_pairs();
   synchronous();
   atomic_bytes();
   for (unsigned i = 0; i < 2; ++i)
@@ -861,7 +1016,7 @@ int main(void) {
   timed_edges(128);
   for (int irq = 0; irq <= 1; ++irq) {
     uint64_t expected = replay(128, irq);
-    assert(expected == (irq ? UINT64_C(0xe345aa3b36941536) : UINT64_C(0xd8c72bf29f69f66d)));
+    assert(expected == (irq ? UINT64_C(0x9b8b37f7187bff79) : UINT64_C(0xd8c72bf29f69f66d)));
     assert(replay(1, irq) == expected);
     assert(replay(7, irq) == expected);
     printf("irq=%d digest=%llx\n", irq, (unsigned long long)expected);

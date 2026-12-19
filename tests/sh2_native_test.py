@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+import sh2_probes
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT/"tools"))
@@ -61,6 +63,9 @@ CONTEXTS = {
     "branches": "table 7.2, both outcomes and separate delayed slot",
     "load-use": "section 7.5 figure 7.9, one-state IF and MA",
     "events": "figures 7.93-97, nominal issue distance and sleeping poll",
+    "load-matrix": "section 7.5, 150 memory/literal rows plus slot handoff",
+    "multiplier": "SH-2 figures 7.23-44, 7.53-73 and 7.88, 252 fixed-access rows",
+    "event-edges": "figures 7.93-97, accepted boundary to handler entry plus waits",
     "pairs": "table 7.2, isolated MAC.L plus synthetic waits",
 }
 
@@ -217,6 +222,9 @@ def run(exe, cc, mode=None):
         d = Path(tmp)
         def generate():
             counts = subprocess.check_output([exe, d, HERE/"sh2_oracle.txt"], timeout=15)
+            timing = (d / "sh2-timing.bin").read_bytes()
+            if hashlib.sha256(timing).hexdigest() != "fb1af7f8926e1b0077fdeab382b3b5437060619cc601211959df0e7b929886b4":
+                raise ValueError("timing probe matrix changed")
             return counts, {p.name: p.read_bytes() for p in d.iterdir() if p.suffix in {".c", ".h", ".units"}}
         first = generate()
         binary = d/"probe.exe"
@@ -233,6 +241,10 @@ def run(exe, cc, mode=None):
         if not result or result != replay():
             raise ValueError("nondeterministic replay")
         report = catalog(exe, result, first[1], first[0])
+        digest = hashlib.sha256(sh2_probes.build(None).encode("ascii")).hexdigest()
+        if digest != "473b78c8a49191c99fd23c7b25638a57a56f03616bad58a13c3135cc73ad9724":
+            raise ValueError("SH7604 debugger probe inputs changed")
+        report["probe_manifest_sha256"] = digest
         report["source_sha256"] = hashlib.sha256(b"".join(first[1][k] for k in sorted(first[1]))).hexdigest()
         report["state_sha256"] = hashlib.sha256(result).hexdigest()
         report["fixture_candidates"], report["fixture_entries"] = map(int, first[0].split())

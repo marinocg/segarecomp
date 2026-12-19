@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+import sh2_probes
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BOARD = ROOT / "platforms/saturn"
@@ -103,8 +105,12 @@ def reference(rows):
 def run(generator, cc, cxx, aot):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
-        subprocess.run([generator, out, "--saturn"], check=True, timeout=15)
-        compile_run(cc, out, "saturn_native")
+        inputs, code = out / "probes.bin", out / "probes.txt"
+        images = [data for _, data in sh2_probes.cases()]
+        inputs.write_bytes(b"".join(images))
+        code.write_text("\n".join(image[:32].hex(" ", 2) for image in images))
+        subprocess.run([generator, out, "--saturn", code], check=True, timeout=15)
+        compile_run(cc, out, "saturn_native", inputs)
         compile_run(cc, out, "saturn_video", out / "frames")
         background = reference([[31], [0, 31744, 992, 31744, 31744],
                                 [0, 992, 992, 992, 992], [0, 992, 992, 992, 992]])

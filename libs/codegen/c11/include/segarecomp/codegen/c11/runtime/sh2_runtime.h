@@ -50,6 +50,9 @@ typedef struct {
   uint32_t wait_states;
   unsigned previous_load;
   int deadline_enabled, load_interlock;
+  // Fixed, uncontended IF and MA only. Remaining first-MA interlock.
+  int multiplier_interlock;
+  unsigned multiplier_busy;
   uint32_t image;
   void *ctx;
   sh2_stop (*bus)(void *, uint32_t, unsigned, int, uint32_t *);
@@ -145,10 +148,18 @@ static inline sh2_stop sh2_reserve(const sh2_state *s, unsigned nominal, unsigne
     return SH2_DEADLINE;
   return SH2_OK;
 }
-static inline void sh2_commit(sh2_state *s, uint64_t total, unsigned loaded) {
+static inline void sh2_commit(sh2_state *s, uint64_t total, unsigned loaded, unsigned delay) {
+  if (s->multiplier_interlock) {
+    unsigned remaining = s->multiplier_busy > total ? s->multiplier_busy - (unsigned)total : 0;
+    s->multiplier_busy = delay ? delay : remaining;
+  }
   s->cycles += total;
   s->wait_states = 0;
   s->previous_load = loaded;
+}
+static inline void sh2_clear_slot(sh2_state *s) {
+  s->pending = s->untaken = 0;
+  s->slot_image = s->slot_pc = s->target = 0;
 }
 static inline sh2_stop sh2_enter(sh2_state *s, unsigned vector, uint32_t saved_pc, unsigned level,
                                  sh2_stop unavailable, unsigned states) {
@@ -168,12 +179,13 @@ static inline sh2_stop sh2_enter(sh2_state *s, unsigned vector, uint32_t saved_p
   uint32_t handler = 0;
   if (s->frame(s->ctx, &f, &handler) != SH2_OK)
     return SH2_FRAME_ERROR;
-  sh2_commit(s, total, 0);
+  sh2_commit(s, total, 0, 0);
   s->r[15] = f.pc_address;
   s->pc = handler;
   if (level)
     s->sr = (s->sr & ~0xf0u) | (level << 4);
-  s->pending = s->sleeping = s->inhibit = 0;
+  sh2_clear_slot(s);
+  s->sleeping = s->inhibit = 0;
   return SH2_EVENT;
 }
 
@@ -206,17 +218,19 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
       return SH2_FRAME_ERROR;
     s->pc = pc;
     s->r[15] = sp;
-    s->previous_load = 0;
+    s->previous_load = s->multiplier_busy = 0;
     s->vbr = 0;
     s->sr = 0xf0u;
-    s->pending = s->sleeping = s->inhibit = s->untaken = 0;
-    s->slot_image = s->slot_pc = s->target = 0;
+    sh2_clear_slot(s);
+    s->sleeping = s->inhibit = 0;
     s->nmi = s->address_error = s->dma_error = 0;
     s->reset = SH2_NO_RESET;
     return SH2_EVENT;
   }
   if (s->irq_level > 15 || s->irq_vector > 255 || s->nmi > 1 || s->address_error > 1 || s->dma_error > 1)
     return SH2_BAD_INPUT;
+  if (s->multiplier_interlock && s->multiplier_busy && s->wait_states)
+    return SH2_TIMING_UNAVAILABLE;
   if (s->pending) {
     if (s->image != s->slot_image || s->pc != s->slot_pc)
       return SH2_SLOT_MISMATCH;

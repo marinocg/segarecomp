@@ -68,6 +68,46 @@ void catalog() {
               << " " << i.taken_states << "\n";
   }
 }
+// Fixed 16-byte debugger rows. Admit only the producer, spacing and
+// successor. The literal at +12 and trailing padding are never compiled.
+void timing_rows(ExecutableImageSet &set, const std::filesystem::path &directory) {
+  constexpr uint32_t base = 0x06040000;
+  add(set, base, {});
+  auto &image = set.images.back();
+  image.mappings.clear();
+  auto row = [&](int producer, int successor, unsigned gap) {
+    auto offset = static_cast<uint32_t>(image.bytes.size());
+    image.mappings.push_back({base, offset, 2 * (gap + 2)});
+    for (unsigned j = 0; j < 8; ++j) {
+      int word = 9;
+      if (j == 0)
+        word = producer;
+      else if (j == gap + 1)
+        word = successor;
+      else if (j >= 6)
+        word = j == 6 ? 4 : 0;
+      image.bytes.push_back(static_cast<uint8_t>(word >> 8));
+      image.bytes.push_back(static_cast<uint8_t>(word));
+    }
+  };
+  // MOV @R0,R1 and PC-relative loads. Test source, destination,
+  // unrelated register, shift, RMW, store, address and load overwrite.
+  for (auto load : {0x6100, 0x6101, 0x6102, 0x9104, 0xd102})
+    for (auto use : {0x3218, 0x6123, 0x323c, 0x4100, 0x211a, 0x2212, 0x6212, 0x6102, 0x3120, 0x7120})
+      for (unsigned gap = 0; gap <= 2; ++gap)
+        row(load, use, gap);
+  // MULS/U.W, MUL.L, DMULS/U.L, MAC.W/L. Use separate address
+  // registers for the second MAC to avoid a pointer dependency.
+  for (auto product : {0x212f, 0x212e, 0x0127, 0x312d, 0x3125, 0x412f, 0x012f})
+    for (auto use : {0x050a, 0x051a, 0x450a, 0x451a, 0x0028, 0x234f, 0x334d, 0x434f, 0x034f})
+      for (unsigned gap = 0; gap <= 3; ++gap)
+        row(product, use, gap);
+  std::ofstream out(directory / "sh2-timing.bin", std::ios::binary);
+  for (auto byte : image.bytes)
+    out.put(static_cast<char>(byte));
+  out.close();
+  require(out.good());
+}
 void fixture(ExecutableImageSet &set, const char *path) {
   // Load, store and compare. Call +16 and return through the slot to an indirect jump.
   add(set, 0x06000000,
@@ -116,7 +156,7 @@ void fixture(ExecutableImageSet &set, const char *path) {
   // MOV.W @R0,R1 then ADD R1,R2, with and without a separating NOP.
   // Follow with independent ADD, unsupported dependency, BT, BF, BT/S and BF/S.
   add(set, 0x7000,
-      {0x6101, 0x321c, 0x6101, 0x0009, 0x321c, 0x0009, 0x6101, 0x323c, 0x6101, 0x3218, 0x8900,
+      {0x6101, 0x321c, 0x6101, 0x0009, 0x321c, 0x0009, 0x6101, 0x323c, 0x6101, 0x000b, 0x8900,
        0x8b00, 0x8d00, 0x0009, 0x8f00, 0x0009, 0x6101, 0x6101});
   // Same execution base, distinct image IDs. A posts 41 in a BRA slot
   // and reads the reply. B increments the request and replies in its slot.
@@ -142,7 +182,7 @@ int main(int argc, char **argv) {
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
   set.platform_selector = true;
-  if (argc == 3 && std::string_view(argv[2]) == "--saturn") {
+  if (std::string_view(argv[2]) == "--saturn") {
     // Shared RTS / ADD #1,R8 at +32 in both read-only views.
     auto program = [&](std::vector<uint16_t> words) {
       words.resize(16, 0x0009);
@@ -162,7 +202,17 @@ int main(int argc, char **argv) {
     add(set, 0x06000000, {0xa000, 0x7102, 0x001b}, true);
     writer(set);
     // TAS.B, three GBR byte updates, TRAPA #32 and RTE with a slot.
-    add(set, 0xb000, {0x431b, 0xcd0f, 0xce03, 0xcf40, 0xc320, 0x001b, 0x002b, 0x7401});
+    add(set, 0xb000, {0x431b, 0xcd0f, 0xce03, 0xcf40, 0xc320, 0x001b, 0x002b, 0x7401,
+                      0x412f, 0x012f, 0x411f, 0x011f, 0x001b, 0x0009});
+    if (argc == 4) {
+      std::ifstream code(argv[3]);
+      for (unsigned i = 0; i < 37; ++i) {
+        std::vector<uint16_t> words(16);
+        for (auto &word : words)
+          require(bool(code >> std::hex >> word));
+        add(set, 0x060ff800, words);
+      }
+    }
   } else if (argc == 4 && std::string_view(argv[2]) == "--disc") {
     const auto loaded = load_cue_disc(argv[3]);
     if (!loaded.disc)
@@ -193,9 +243,14 @@ int main(int argc, char **argv) {
     header << "};\n";
     require(header.good());
     writer(set);
-  } else if (argc == 3)
+  } else if (argc == 3) {
     fixture(set, argv[2]);
-  else {
+    timing_rows(set, argv[1]);
+    // Load in the BRA slot, then switch to an independently compiled consumer.
+    add(set, 0x7100, {0xa000, 0x6102});
+    add(set, 0x7104, {0x3218});
+    add(set, 0x7200, {0x312d, 0x4512, 0x051a, 0x325c});
+  } else {
     // Unknown register jump and its mandatory slot. First eighth is certified code.
     const unsigned size = static_cast<unsigned>(std::stoul(argv[3]));
     require(size >= 64 && size <= 65536 && size % 16 == 0);

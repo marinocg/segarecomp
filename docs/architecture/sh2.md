@@ -239,6 +239,46 @@ aliased registers, upper-bit corruption and unsaturated carry and borrow.
 These are authored checks. Untaken illegal-slot priority, partial frame
 writes, noncanonical saturated MAC.L and order-sensitive reads remain open.
 
+### Transaction replay and independent capture
+
+A committed slot, exception or reset clears the saved slot identity and
+destination. A refused frame preserves the continuation and the request.
+The Saturn adapter preflights both operands or all three frame addresses
+against occupied RAM before touching data or cache state. Retry after the
+reservation expires. The observer sees successful transactions in logical
+order at one scheduler timestamp. This includes cache hits. These records
+describe the adapter contract only. They cannot establish external bus order
+or elapsed hardware cycles. The IRQ and DMA replay digests now include the
+pushes, vector reads and RTE pops.
+
+Build the [standalone probes](../../tests/sh2_probes.py) with
+`python3 tests/sh2_probes.py /tmp/sh7604`. The output contains 37 authored
+big-endian RAM images and a SHA-256 manifest. The native Saturn test compiles
+only the first 32 bytes of each image, loads its data unchanged and checks
+the state through the test instruction or handler entry. The existing oracle
+count excludes these probes.
+
+For independent capture, use an isolated SH7604 debugger target with writable
+high RAM, cache disabled, multiplier enabled, slave held and other bus masters
+idle. Start each image from a fresh setup. Load 2048 bytes at B = 0x060ff800
+and execute at B with interrupts masked. The probe replaces VBR, SP and SR.
+It has no return path. Use external observation without single-stepping
+between branch and slot. The instruction under test starts at B+0x18.
+A normal exit loops at B+0x1c. Each installed exception vector v loops at
+B+0x500+4v. Record the first entry before letting the loop run.
+
+| Input | Distinguishing observations |
+| --- | --- |
+| bt/bf, both T values | The displacement is zero. Compare ordinary illegal entry (4) with slot illegal entry (6), and saved PC B+0x1a with B+0x1c. Capture the saved PC and SR at B+0x7f8 and B+0x7fc. Record any other outcome separately. |
+| sleep and sleep slots | Record whether sleep or a vector comes first. After confirmed sleep, pulse NMI once and inspect vector 11 and the saved PC. Repeat with the pulse before SLEEP as an early-wake control. |
+| mac2/mac4 | Capture MACH, MACL, SR, R1, R2 and both operand addresses in order. With S clear check full-width carry or borrow. With S set distinguish preserved MACH from setting bit 0 for MAC.W, and sign extension from truncated high bits for MAC.L. The flip cases invert MACH bit 31 before execution. |
+| alias0/alias1 | Distinct operands start at B+0x80 and B+0x90. Aliased reads use consecutive elements from B+0x80. Check both increments. A product alone cannot establish read order. |
+
+Keep raw traces separate from predictions. Include the binary digest, board
+revision, region, clock, initial state, event edges, capture method, cycle
+uncertainty and repeated observations. No physical capture is bundled.
+Keep disputed stops until independently reviewed.
+
 ## Timing and qualification
 
 The finite instruction budget can split a delayed branch from its slot.
@@ -257,15 +297,66 @@ at a time and supply a new estimate before each boundary. If the mapping
 or event changes on retry the caller must recompute the wait. Only use
 known additive waits. Overlapping bus occupancy remains unmodelled.
 
-Enable `load_interlock` for the one-state instruction fetch and data access
-profile. MOV memory and literal loads leave a GPR destination mask. An
-immediate ADD, MOV register or immediate operation accessing the register
-adds one state. A following memory load checks its address operands only.
-An unrelated ADD or intervening NOP avoids the split. Unsupported ordinary
-successors return `SH2_TIMING_UNAVAILABLE`. Exception sequences replace
-the ordinary instruction path. Pipeline effects outside this limited
-profile, including multiplier contention, remain open. Reset with a
-deadline or pending waits stops because reset timing is unqualified.
+The interlock switches are per CPU. Set them at initialization and keep
+them fixed across calls and image changes. Both assume one-state fetch
+and data access with no competition between them. The default Saturn
+scheduler continues to use nominal instruction costs.
+
+- `load_interlock` tracks the destination of memory and literal MOV loads
+  and register STS from MACH or MACL. The next supported register ALU,
+  shift, move or store adds one state for a matching source or destination.
+  The next load checks only the address registers. A NOP clears the hazard.
+  Unsupported ordinary pairs return `SH2_TIMING_UNAVAILABLE`.
+- `multiplier_interlock` models issue spacing with the multiplier enabled.
+  MULS/U.W and MAC.W leave one state of delay before a first-MA consumer.
+  MUL.L, DMULS/U.L and MAC.L leave three. Each intervening NOP removes one.
+  A consumer accessing the unit in its second MA stage needs one fewer
+  state, down to zero. This applies to long products and both MAC widths.
+  Register STS, LDS, CLRMAC and word products use the first MA stage.
+  This profile counts two issue states for the two-MA MAC pipeline before
+  stalls. The default isolated MAC cost remains three. Enable both switches
+  for a register STS followed by a GPR consumer. Memory transfers of MACH
+  or MACL and additional waits while the unit is busy are unqualified and
+  return `SH2_TIMING_UNAVAILABLE`.
+
+A successful retirement advances the countdown. Budget stops, refused
+accesses and deadlines preserve it. Successful reset clears both histories.
+Reset with a deadline or pending waits stops before reading either vector
+word. The event tests count from accepted CPU boundary to handler entry,
+before fetching the handler. They vary stack and vector waits as a single
+additive charge. These checks exclude signal delivery and oscillator delays.
+
+### Reproducing timing inputs
+
+Run the fixture with an existing empty output directory.
+
+```sh
+mkdir -p /tmp/sh2-rows
+build/dev/tests/sh2_fixture /tmp/sh2-rows tests/sh2_oracle.txt
+```
+
+The [fixture](../../tests/sh2_fixture.cpp) emits `sh2-timing.bin` alongside
+the C11 sources. Its 402 big-endian rows are 16 bytes each. Row i starts
+at 0x06040000 + 16i. Load the binary at that base. A row is a debugger
+snippet. Stop after the successor with an execution breakpoint at row
+offset 2 × (gap + 2). Never run through into the literal at offset 12.
+The native mapping ends at the same breakpoint.
+
+| Rows | Outer index | Middle index | Inner index |
+| --- | --- | --- | --- |
+| 0–149 | MOV.B/W/L indirect, MOV.W/L literal | SUB, MOV, unrelated ADD, SHLL, XOR, store, load by address, overwrite load, CMP/EQ, ADD immediate | 0–2 NOPs |
+| 150–401 | MULS.W, MULU.W, MUL.L, DMULS.L, DMULU.L, MAC.W, MAC.L | STS MACH/MACL, LDS MACH/MACL, CLRMAC, MULS.W, DMULS.L, MAC.W, MAC.L | 0–3 NOPs |
+
+Use aligned scratch memory for R0–R4, distinct addresses for the paired
+reads, zero initial accumulator and SR.S clear. For load rows ensure the
+loaded value is also a readable aligned address for the dependent load.
+Check the mapping of low addresses 4 and 0x40000 before using the literal
+rows. Use the same initial conditions across spacing controls. Record
+external waits separately and compare issue distances with the
+[manual-derived predictions](../../tests/sh2_timing.c). Keep physical
+measurements separate from generated replay.
+
+### Completion check
 
 The fast native test emits a JSON matrix for every form. It checks all
 word classifications and both nominal costs, reconciles generated cases

@@ -371,16 +371,91 @@ Instruction decode(uint16_t word, uint32_t pc, uint32_t offset) {
     }
     i.known_successor = true;
     break;
+  case E::store:
+    i.consumers = 1u << i.m;
+    if (i.mode != AddressMode::gbr)
+      i.consumers |= 1u << i.n;
+    if (i.mode == AddressMode::indexed)
+      i.consumers |= 1u;
+    i.known_successor = true;
+    break;
+  case E::subtract:
+  case E::bit_and:
+  case E::bit_or:
+  case E::bit_xor:
+  case E::equal:
+  case E::addc:
+  case E::addv:
+  case E::subc:
+  case E::subv:
+  case E::neg:
+  case E::negc:
+  case E::cmp_hs:
+  case E::cmp_ge:
+  case E::cmp_hi:
+  case E::cmp_gt:
+  case E::cmp_str:
+  case E::swap_b:
+  case E::swap_w:
+  case E::xtrct:
+  case E::extend:
+  case E::extu_b:
+  case E::extu_w:
+  case E::bit_not:
+  case E::tst:
   case E::add:
   case E::copy:
     i.consumers = (1u << i.n) | (1u << i.m);
     i.known_successor = true;
     break;
+  case E::cmp_eq_imm:
+  case E::cmp_pl:
+  case E::cmp_pz:
+  case E::dt:
+  case E::movt:
+  case E::and_imm:
+  case E::or_imm:
+  case E::xor_imm:
+  case E::tst_imm:
+  case E::rotl:
+  case E::rotr:
+  case E::rotcl:
+  case E::rotcr:
+  case E::shll:
+  case E::shar:
+  case E::shlr:
+  case E::shift_left:
+  case E::shift_right:
   case E::constant:
   case E::add_constant:
     i.consumers = 1u << i.n;
     i.known_successor = true;
     break;
+  case E::muls_w:
+  case E::mulu_w:
+  case E::mul_l:
+  case E::dmuls_l:
+  case E::dmulu_l:
+  case E::accumulate:
+    // SH-2 diagrams 7.23, 7.34, 7.53 and 7.63. Word products
+    // occupy mm for two cycles, long products for four.
+    i.multiplier_access = i.effect == E::accumulate || i.width == 4 ? 2 : 1;
+    i.multiplier_delay = i.width == 4 ? 3 : 1;
+    break;
+  case E::read_special:
+  case E::write_special:
+    if (i.special == SpecialRegister::mach || i.special == SpecialRegister::macl) {
+      i.multiplier_access = 1;
+      i.multiplier_memory = i.mode != AddressMode::indirect;
+      if (i.effect == E::read_special && !i.multiplier_memory)
+        i.loaded = 1u << i.n;
+    }
+    break;
+  case E::clrmac:
+    i.multiplier_access = 1;
+    break;
+  case E::sett:
+  case E::clrt:
   case E::nop:
     i.known_successor = true;
     break;
