@@ -50,7 +50,7 @@ typedef struct {
   int internal_irq;
   sat_request request;
   uint64_t fetch_wait, data_wait;
-  int issuing, accessed;
+  struct sat_attempt *attempt; // valid only during the scheduled sh2_run call
   int held, capture;
   uint64_t ready, captures, acknowledgements;
   uint64_t capture_due, wake_due;
@@ -60,6 +60,16 @@ typedef struct {
   uint8_t line[16];
   int line_valid, line_enabled;
 } sat_chip;
+
+// One successful CPU boundary. Tick values are in the synthetic board
+// domain. The PC and image identify the interrupted or issued instruction.
+typedef struct {
+  uint64_t issue, ready, intrinsic;
+  uint32_t image, pc, next_pc, grant_wait, extra_wait, bus_wait;
+  sat_request grant; // occupancy == 0 for an unplanned boundary
+  unsigned chip;
+  sh2_stop result;
+} sat_boundary;
 
 typedef void (*sat_trace)(void *, uint64_t, unsigned, uint32_t, unsigned, int, uint32_t);
 
@@ -94,6 +104,7 @@ struct sat_machine {
   uint64_t now, command_due, completed;
   unsigned command;
   sat_trace trace;
+  void (*boundary)(void *, const sat_boundary *);
   void *observer;
 };
 

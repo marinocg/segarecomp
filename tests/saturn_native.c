@@ -1,6 +1,7 @@
 #include "machine.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 static sat_machine m;
 static sat_vector vectors[] = {{1, 0x8000, 0x06100000, SAT_LOW, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_SLAVE},
@@ -741,6 +742,168 @@ static void caches(void) {
   }
 }
 
+static sat_boundary last_step;
+static unsigned steps;
+
+static void observe_step(void *ctx, const sat_boundary *step) {
+  (void)ctx;
+  ++steps;
+  last_step = *step;
+  assert(step->ready == step->issue + step->intrinsic + step->extra_wait + step->bus_wait);
+}
+
+static void grant_matrix(void) {
+  for (unsigned id = 0; id < 2; ++id)
+    for (unsigned high = 0; high < 2; ++high)
+      for (unsigned kind = SAT_FETCH; kind <= SAT_WRITE; ++kind)
+        for (unsigned delay = 0; delay <= 4; delay += 4) {
+          boot();
+          sat_slave(&m, 1);
+          sat_chip *c = &m.chip[id], *peer = &m.chip[1 - id];
+          uint32_t port = high ? SAT_HIGH : SAT_LOW;
+          store(master, port, 4, 0xa0007101);
+          c->ready = 1;
+          c->cpu.pc = kind == SAT_FETCH ? port : 0x8004;
+          c->cpu.image = kind == SAT_FETCH ? 5 : kind == SAT_READ ? 2 : 1;
+          c->cpu.r[3] = port;
+          c->cpu.r[1] = 42;
+          peer->cpu.pc = 0x8004;
+          peer->cpu.image = 2;
+          peer->cpu.r[3] = port;
+          assert(sat_plan(peer, SAT_READ, port, 4, delay + 1) == SH2_OK);
+          assert(sat_plan(c, (sat_access)kind, port, kind == SAT_FETCH ? 2 : 4, 2) == SH2_OK);
+          assert(sat_run(&m, 1) == SH2_BUDGET && peer->cpu.r[0] == 0xa0007101);
+          peer->cpu.sleeping = 1;
+          m.boundary = observe_step;
+          steps = 0;
+          unsigned cost = kind == SAT_FETCH ? 2 : 1;
+          c->cpu.deadline_enabled = 1;
+          c->cpu.deadline = delay + cost - 1;
+          for (unsigned retry = 0; retry < 2; ++retry) {
+            assert(sat_run(&m, 1) == SH2_DEADLINE && !steps && !c->cpu.cycles);
+            assert(c->request.requested == 1 && get(master, port, 4) == 0xa0007101);
+          }
+          ++c->cpu.deadline;
+          assert(sat_run(&m, 1) == SH2_BUDGET && steps == 1);
+          assert(last_step.chip == id && last_step.grant.kind == (sat_access)kind);
+          assert(last_step.grant.address == port && last_step.grant.occupancy == 2);
+          assert(last_step.grant_wait == delay && last_step.intrinsic == cost);
+          assert(last_step.issue == 1 + delay && c->ready == 1 + delay + cost);
+          assert(c->cpu.cycles == delay + cost && !c->request.occupancy);
+          assert(m.busy_until[high] == 3 + delay && !m.busy_until[!high]);
+          if (kind == SAT_WRITE)
+            assert(get(master, port, 4) == 42);
+          else if (kind == SAT_READ)
+            assert(c->cpu.r[0] == 0xa0007101);
+          else
+            assert(c->cpu.pending && c->cpu.slot_pc == port + 2);
+        }
+
+  boot();
+  master->pc = 0x8004;
+  master->r[1] = 42;
+  m.busy_until[0] = 4;
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && !master->cycles);
+  assert(!get(master, master->r[3], 4));
+  assert(sat_plan(&m.chip[0], SAT_WRITE, master->r[3], 4, 1) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->cycles == 5);
+
+  boot();
+  master->image = 5;
+  master->pc = SAT_HIGH;
+  store(master, SAT_HIGH, 4, 0xa0007101);
+  m.busy_until[1] = 3;
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && !master->pending);
+  assert(sat_plan(&m.chip[0], SAT_FETCH, SAT_HIGH, 2, 1) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->cycles == 5 && m.now == 3);
+
+  boot();
+  master->image = 2;
+  master->pc = 0x8004;
+  store(master, CCR, 1, 17);
+  assert(get(master, master->r[3], 4) == 0);
+  assert(sat_plan(&m.chip[0], SAT_READ, master->r[3], 4, 1) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && !master->cycles && !m.busy_until[0]);
+  sat_purge(&m.chip[0]);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->cycles == 1 && m.busy_until[0] == 1);
+}
+
+static void guarded_retry(void) {
+  for (unsigned id = 0; id < 2; ++id)
+    for (unsigned dma = 0; dma < 2; ++dma) {
+      boot();
+      sat_slave(&m, 1);
+      sat_chip *c = &m.chip[id];
+      sh2_state *s = &c->cpu, *peer = &m.chip[1 - id].cpu;
+      peer->sleeping = 1;
+      store(peer, SAT_HIGH, 4, 0xa0007101);
+      store(s, CCR, 1, 17);
+      s->image = 5;
+      s->pc = SAT_HIGH;
+      s->deadline_enabled = 1;
+      s->deadline = 1;
+      sat_cache original;
+      memcpy(&original, &c->io.cache, sizeof original);
+      assert(sat_run(&m, 1) == SH2_DEADLINE && !s->pending);
+      assert(!memcmp(&original, &c->io.cache, sizeof original));
+      // A refused fetch must not keep the original slot visible on retry.
+      store(peer, SAT_HIGH + 3, 1, 2);
+      s->deadline_enabled = 0;
+      assert(sat_run(&m, 1) == SH2_BUDGET && s->pending);
+      if (dma) {
+        memcpy(m.cartridge, "\xa0\x00\x71\x01", 4);
+        assert(sat_dma_start(&m, SAT_ABUS, SAT_HIGH, 4) == SH2_OK);
+        assert(sat_run(&m, 2) == SH2_BUDGET && m.dma.pending);
+      } else {
+        store(peer, 0x26000003, 1, 1);
+      }
+      assert(get(s, SAT_HIGH, 4) == 0xa0007102 && get(s, 0x26000000, 4) == 0xa0007101);
+      assert(sat_run(&m, 1) == SH2_CHANGED && s->pending);
+      store(s, 0x46000000, 4, 0);
+      s->image = 6;
+      assert(sat_run(&m, 1) == SH2_SLOT_MISMATCH && !s->r[1]);
+      s->image = 5;
+      c->unknown_visibility = 1;
+      assert(sat_run(&m, 1) == SH2_CHANGED);
+      c->unknown_visibility = 0;
+      assert(sat_run(&m, 1) == SH2_BUDGET && !s->pending && s->r[1] == 1);
+    }
+}
+
+static void reset_edges(void) {
+  boot();
+  m.rom = firmware;
+  m.wake_ticks = 17;
+  master->sleeping = 1;
+  master->nmi = 1;
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[0].waking);
+  m.unknown_wake_delay = 1;
+  master->reset = SH2_POWER_ON;
+  assert(sat_run(&m, 1) == SH2_BUDGET && !m.now && master->pc == 0x8000);
+  assert(!master->sleeping && !master->nmi && !m.chip[0].waking && !m.chip[0].wake_due);
+  master->pc = 0x8004;
+  assert(sat_plan(&m.chip[0], SAT_WRITE, master->r[3], 4, 2) == SH2_OK);
+  m.busy_until[0] = 25;
+  master->reset = SH2_MANUAL;
+  master->deadline_enabled = 1;
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && m.chip[0].request.occupancy == 2);
+  master->deadline_enabled = 0;
+  assert(sat_run(&m, 1) == SH2_BUDGET && !m.now && master->pc == 0x9000);
+  assert(!m.chip[0].request.occupancy && !master->cycles && m.busy_until[0] == 25);
+
+  boot();
+  store(master, SAT_SCU + 0xa0, 4, 0xb7ff);
+  store(master, SAT_SCU, 4, SAT_ABUS);
+  store(master, SAT_SCU + 4, 4, SAT_HIGH);
+  store(master, SAT_SCU + 8, 4, 4);
+  store(master, SAT_SCU + 12, 4, 0x102);
+  sat_dma_reset(&m);
+  assert(get(master, SAT_SCU + 0xa0, 4) == 0xbfff && m.dma.masked);
+  uint32_t start = 0x101;
+  assert(sat_bus(master->ctx, SAT_SCU + 16, 4, 1, &start) == SH2_UNSUPPORTED);
+  assert(!m.dma.remaining && !m.dma.pending);
+}
+
 static void divider(void) {
   boot();
   store(master, DIV, 4, 7);
@@ -991,6 +1154,9 @@ int main(int argc, char **argv) {
   bus_controls();
   windows();
   caches();
+  guarded_retry();
+  grant_matrix();
+  reset_edges();
   divider();
   local_dma();
   timer_irqs();

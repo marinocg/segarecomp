@@ -199,6 +199,7 @@ int main(int argc, char **argv) {
     add(set, 0x9000, {0x001b, 0x001b, 0x0009, 0x0009, 0x0009, 0x0009,
                       0x6032, 0x7001, 0x2402, 0x2501, 0x002b, 0x7901});
     add(set, 0x06000000, {0xa000, 0x7101, 0x001b}, true);
+    set.images.back().mappings.push_back({0x00200000, 0, 6});
     add(set, 0x06000000, {0xa000, 0x7102, 0x001b}, true);
     writer(set);
     // TAS.B, three GBR byte updates, TRAPA #32 and RTE with a slot.

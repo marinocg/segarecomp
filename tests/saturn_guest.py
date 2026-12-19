@@ -72,6 +72,80 @@ def probe():
     return finish(words, literals)
 
 
+def dual_cpu():
+    """Both chips enter the same resident image. Only the initial stacks differ."""
+    words, literals = [], []
+    ready, request, reply = 0x200800, 0x200804, 0x6000010
+    command, timer = 0x2010001f, 0xfffffe10
+
+    def load(reg, value):
+        literals.append((len(words), value))
+        words.append(0xd000 | reg << 8)
+
+    def put(address, value, size=2):
+        load(1, address)
+        load(2, value)
+        words.append(0x2120 + size)
+
+    def capture(vbr, handler):
+        put(vbr + 4 * 97, handler)
+        put(0xfffffe60, 0x900, 1)   # IPRB
+        put(0xfffffe66, 0x6100, 1)  # VCRC
+        put(timer, 0x80, 0)         # TIER
+
+    def acknowledge():
+        load(6, timer + 1)
+        words.extend([0x6760, 0xe700, 0x2670])  # read FTCSR then clear ICF
+
+    load(1, 0x06100000)
+    words.append(0x3f10)  # CMP/EQ R1,R15
+    branch = len(words)
+    words.append(0x8b00)
+    capture(0x200000, lambda: master_handler)
+    put(0x200000 + 4 * 0x4b, lambda: dma_handler)
+    for _ in range(2):
+        put(ready, 0)
+        put(command, 2, 0)
+        load(1, ready)
+        words.extend([0x6012, 0x8801, 0x8bfc])  # poll until slave initialized
+        put(request, 41)
+        put(0x21000000, 0, 1)
+        words.append(0x001b)  # wait for reply via FRT
+        put(command, 3, 0)
+    # Start a masked level-0 direct transfer and observe completion before unmasking.
+    for offset, value in [(0, 0x2000000), (4, reply + 4), (8, 4), (12, 0x102),
+                          (20, 7), (16, 0x101)]:
+        put(SCU + offset, value)
+    load(1, SCU + 0xa4)
+    load(2, 0x800)
+    words.extend([0x6012, 0x2028, 0x89fc])
+    put(SCU + 0xa0, 0xb7ff)
+    words.extend([0x60b3, 0x8801, 0x8bfc, 0x001b])  # wait for R11 == 1
+    master_handler = ENTRY + 2 * len(words)
+    acknowledge()
+    load(6, reply)
+    words.extend([0x6862, 0x002b, 0x7901])  # read reply, RTE / increment R9
+    dma_handler = ENTRY + 2 * len(words)
+    load(6, reply + 4)
+    words.extend([0x6a62, 0x002b, 0x7b01])
+    displacement = len(words) - branch - 2
+    if not 0 <= displacement <= 127:
+        raise ValueError("slave entry out of range")
+    words[branch] |= displacement
+    capture(0x200400, lambda: slave_handler)
+    put(ready, 1)
+    words.extend([0x001b, 0x001b])
+    slave_handler = ENTRY + 2 * len(words)
+    acknowledge()
+    load(6, request)
+    words.extend([0x6762, 0x7701])
+    load(6, reply)
+    words.append(0x2672)
+    load(6, 0x21800000)
+    words.extend([0x2671, 0x002b, 0x7901])
+    return finish(words, literals)
+
+
 def resources():
     # A separate, disc-free guest. Report registers through battery RAM only.
     words, literals = [], []
@@ -205,3 +279,15 @@ def run(out, cc, cxx, aot, root, media):
         save.write_bytes(bad)
         if subprocess.run(command, timeout=10).returncode != 2 or save.read_bytes() != bad:
             raise AssertionError("invalid backup overwritten")
+
+    # One dispatcher, two independently reset states, no per-step host input.
+    image, code = dual_cpu()
+    if code != 260 or sha256(image).hexdigest() != "964835be3d44f2d3a437fc46fee2c13bd2d59b69d8aa5c5006f5775fef2067d7":
+        raise RuntimeError("dual-CPU guest identity changed")
+    guest.write_bytes(image)
+    program.write_bytes(subprocess.check_output([aot, guest, str(code)], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    dual = out / "dual.exe"
+    subprocess.run([cc, *STRICT_C11, *flags, root / "tests/saturn_dual.c", *objects,
+                    "-o", dual], check=True, timeout=60)
+    subprocess.run([dual], check=True, timeout=15)
