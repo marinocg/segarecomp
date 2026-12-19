@@ -1,4 +1,5 @@
 #include "segarecomp/sha256.hpp"
+#include <algorithm>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
@@ -9,6 +10,10 @@
 extern "C" {
 #include "headless.h"
 }
+
+#ifdef SATURN_DISPLAY
+#include "display.hpp"
+#endif
 
 namespace fs = std::filesystem;
 
@@ -60,8 +65,20 @@ int main(int argc, char **argv) {
       return 2;
     argc -= 2;
   }
+  unsigned buttons = 0;
+  bool replay = argc >= 4 && std::string_view(argv[argc - 2]) == "--pad1";
+  bool connected = replay && std::string_view(argv[argc - 1]) != "none";
+  if (connected) {
+    std::string_view mask(argv[argc - 1]);
+    const char *limit = mask.data() + mask.size();
+    auto result = std::from_chars(mask.data(), limit, buttons, 16);
+    if (result.ec != std::errc{} || result.ptr != limit || (buttons & ~0xfff8u))
+      return 2;
+  }
+  if (replay)
+    argc -= 2;
   if (argc != (sat_compiled.sectors ? 3 : 2)) {
-    std::cerr << "usage: saturn-headless frames [disc.bin] [--backup file]\n";
+    std::cerr << "usage: saturn-headless frames [disc.bin] [--pad1 hex|none] [--backup file]\n";
     return 2;
   }
   unsigned frames = 0;
@@ -70,27 +87,60 @@ int main(int argc, char **argv) {
   auto parsed = std::from_chars(arg.data(), end, frames);
   if (parsed.ec != std::errc{} || parsed.ptr != end || !frames || frames > 3600)
     return 2;
-  std::vector<uint8_t> disc(sat_compiled.sectors * 2048);
+  const unsigned stride = sat_compiled.sector_bytes;
+  if ((stride != 2048 && stride != 2352) || sat_compiled.sectors > SAT_MAX_SECTORS)
+    return 2;
+  std::vector<uint8_t> disc(sat_compiled.sectors * stride);
   if (!disc.empty()) {
     std::ifstream input(argv[2], std::ios::binary);
     if (!input.read(reinterpret_cast<char *>(disc.data()),
                     static_cast<std::streamsize>(disc.size())) ||
         input.peek() != EOF || segarecomp::sha256_hex(disc) != sat_compiled.sha256)
       return 2;
+    // AOT checked every Mode 1 header. Bind the entire raw file before
+    // normalizing, including bytes outside the payload and claimed images.
+    if (stride == 2352) {
+      std::vector<uint8_t> payload(sat_compiled.sectors * 2048);
+      for (size_t i = 0; i < sat_compiled.sectors; ++i)
+        std::copy_n(disc.data() + stride * i + 16, 2048, payload.data() + i * 2048);
+      disc.swap(payload);
+    }
   }
   static sat_headless h;
   if (sat_start(&h, &sat_compiled, disc.data(), disc.size()) != SH2_OK)
     return 2;
   if (!backup.empty() && !load_backup(backup, h.machine))
     return 2;
+#ifdef SATURN_DSP_IMAGE
+  h.machine.dsp.image = &sat_compiled_dsp;
+#endif
+  if (replay)
+    sat_pad(&h.machine, 0, connected, static_cast<uint16_t>(buttons));
+#ifdef SATURN_DISPLAY
+  Display display;
+  if (!display.start()) {
+    std::cerr << SDL_GetError() << '\n';
+    return 1;
+  }
+#endif
   std::vector<uint8_t> pixels;
   for (unsigned i = 0; i < frames; ++i) {
+#ifdef SATURN_DISPLAY
+    if (!display.poll(h.machine, replay))
+      break;
+#endif
     auto status = sat_frame(&h, 1000000);
     const auto &cpu = h.machine.chip[0].cpu;
     if (status != SH2_OK) {
       std::cerr << "stop=" << status << " pc=" << cpu.pc << " image=" << cpu.image << '\n';
       return 1;
     }
+#ifdef SATURN_DISPLAY
+    if (!display.present(h.video)) {
+      std::cerr << SDL_GetError() << '\n';
+      return 1;
+    }
+#endif
     pixels.clear();
     for (const auto &row : h.video.frame)
       for (auto color : row) {

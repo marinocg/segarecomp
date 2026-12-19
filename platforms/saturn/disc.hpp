@@ -11,6 +11,7 @@ namespace segarecomp::saturn {
 struct Claim {
   std::string name, digest;
   uint32_t address;
+  uint32_t code_size = 0;
 };
 struct Module {
   Claim claim;
@@ -52,7 +53,7 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
     const auto &entry = root.entries[boot.modules.size()];
     const auto [block, size] = entry.extent;
     if (entry.directory || entry.identifier != claim.name || block <= 18 ||
-        !size || size > sector.size() || (size | claim.address) % 4 ||
+        claim.code_size > size || claim.code_size % 2 || !size || size > sector.size() || (size | claim.address) % 4 ||
         claim.address < 0x06000000 || claim.address > 0x060fe000 - size)
       return {};
     for (const auto &other : root.entries) {
@@ -75,7 +76,7 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
                                  {"sha256", claim.digest}, {"block", std::to_string(block)}};
     image.verification = ImageVerification::byte_identity;
     image.bytes.assign(sector.begin(), sector.begin() + size);
-    image.mappings.push_back({claim.address, 0, size});
+    image.mappings.push_back({claim.address, 0, claim.code_size ? claim.code_size : size});
     boot.modules.push_back({claim, block, std::move(image)});
   }
   return boot;

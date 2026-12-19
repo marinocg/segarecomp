@@ -2,6 +2,7 @@
 from hashlib import sha256
 from pathlib import Path
 import subprocess
+import tempfile
 from host_cc import STRICT_C11
 
 ENTRY = 0x201000
@@ -69,6 +70,32 @@ def probe():
     words.extend([0x472b, 9])
     handler = ENTRY + len(words) * 2
     words.extend([0x2bc2, 0x002b, 0x7a01])  # clear IST, RTE / ADD #1,R10
+    return finish(words, literals)
+
+
+def pad_display():
+    """MPL-2.0. One INTBACK packet, first pad byte as an RGB555 marker."""
+    words, literals = [], []
+
+    def address(a):
+        literals.append((len(words), a))
+        words.append(0xd100)
+
+    for a, value in [(0x20100001, 0), (0x20100003, 8), (0x2010001f, 16)]:
+        address(a)
+        words.extend([0xe200 | value, 0x2120])
+    address(0x20100063)
+    words.extend([0x6010, 0x2008, 0x8bfc])  # MOV.B / TST / BF
+    address(0x20100025)
+    words.extend([0x6010, 0x600c])  # MOV.B / EXTU.B
+    address(0x25f00002)
+    words.append(0x2101)
+    for a, value in [(TV, 0x8001), (TV + 0x20, 1), (TV + 0xf8, 1),
+                     (TV + 0x22, 0x1101), (0x25e00000, 0x0100)]:
+        address(a)
+        literals.append((len(words), value))
+        words.extend([0xd200, 0x2121])
+    words.extend([0x001b, 9])
     return finish(words, literals)
 
 
@@ -236,7 +263,7 @@ def run(out, cc, cxx, aot, root, media):
         if result.returncode != 2 or result.stdout:
             raise RuntimeError("invalid input emitted code")
     flags = ["-I", root / "libs/codegen/c11/include", "-I", board]
-    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "scu", "video", "headless")]
+    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless")]
     subprocess.run([cc, *STRICT_C11, *flags, "-c", *sources, program], cwd=out, check=True, timeout=60)
     objects = sorted([*out.glob("*.o"), *out.glob("*.obj")])
     chunks = out / "chunks.exe"
@@ -257,6 +284,39 @@ def run(out, cc, cxx, aot, root, media):
     if subprocess.run([exe, "1", binary], timeout=15).returncode != 2:
         raise RuntimeError("changed disc identity accepted")
 
+
+    # Rebuild a second container independently. Invalid headers and code
+    # claims fail before emitting even a partial dispatcher.
+    data[-1] ^= 1
+    raw = bytearray()
+    for block in range(len(data) // 2048):
+        fad = block + 150
+        header = bytes.fromhex("00" + "ff" * 10 + "00") + bytes((0, 2, int(str(fad % 75), 16), 1))
+        raw += header + data[block*2048:(block+1)*2048] + bytes(288)
+    raw_file = out / "raw.bin"
+    raw_file.write_bytes(raw)
+    cue = out / "raw.cue"
+    cue.write_text('FILE "raw.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n')
+    raw_cmd = [*cmd[:3], cue, *cmd[4:]]
+    raw_cmd[-1] += ":06000000:4"
+    raw_program = subprocess.check_output(raw_cmd, timeout=15)
+    program.write_bytes(raw_program)
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "runner.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    if subprocess.check_output([exe, "2", raw_file], text=True, timeout=15) != result:
+        raise AssertionError("raw sector replay diverged")
+    for suffix in (":06000000:10", ":06000000:3", ":06000002:4"):
+        rejected = subprocess.run([*raw_cmd[:-1], cmd[-1] + suffix], capture_output=True, timeout=15)
+        if rejected.returncode != 2 or rejected.stdout:
+            raise AssertionError("invalid code boundary")
+    raw[2352 + 14] = 0xff
+    raw_file.write_bytes(raw)
+    for invalid in (raw_cmd, [exe, "1", raw_file]):
+        rejected = subprocess.run(invalid, capture_output=True, timeout=15)
+        if rejected.returncode != 2 or rejected.stdout:
+            raise AssertionError("invalid raw header")
 
     # Compile a second production image with its own dispatcher.
     image, code = resources()
@@ -291,3 +351,72 @@ def run(out, cc, cxx, aot, root, media):
     subprocess.run([cc, *STRICT_C11, *flags, root / "tests/saturn_dual.c", *objects,
                     "-o", dual], check=True, timeout=60)
     subprocess.run([dual], check=True, timeout=15)
+
+    image, code = pad_display()
+    if code != 70 or sha256(image).hexdigest() != "ebf5b50e3e0ebe1648db6c395adbc2d32322ca40229df4642354325d8dd166db":
+        raise RuntimeError("pad guest identity changed")
+    guest.write_bytes(image)
+    generated = subprocess.check_output([aot, guest, str(code)], timeout=15)
+    with tempfile.TemporaryDirectory() as second:
+        other = Path(second) / "pad.bin"
+        other.write_bytes(pad_display()[0])
+        if subprocess.check_output([aot, other, str(code)], timeout=15) != generated:
+            raise AssertionError("path-dependent guest")
+    program.write_bytes(generated)
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "runner.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    for mask, color in (("400", 251), ("0", 255), (None, 0)):
+        args = [exe, "2"] + (["--pad1", mask] if mask else [])
+        output = subprocess.check_output(args, text=True, timeout=15)
+        pixels = bytearray(352 * 224 * 2)
+        for offset in (1, 3, 705, 707):
+            pixels[offset] = color
+        expected = sha256(pixels).hexdigest()
+        if output != "".join(f"{frame} 1 {ENTRY+68} {expected}\n" for frame in (1, 2)):
+            raise AssertionError(output)
+
+    dsp = out / "dsp.bin"
+    dsp_file = out / "compiled_dsp.c"
+    for hex_words in ("c0000000 f0000000", "d0000004 00000000 f0000000", "e8000000 f0000000",
+                      "94000005 00060000 a8000002 e8000000 10043109 f8000000"):
+        data = bytes.fromhex(hex_words)
+        dsp.write_bytes(data)
+        proc = subprocess.run([aot, "--dsp", dsp, sha256(data).hexdigest()], capture_output=True, timeout=15)
+        if len(data) != 24:
+            if proc.returncode != 2 or proc.stdout:
+                raise AssertionError("invalid DSP image")
+            continue
+        proc.check_returncode()
+        dsp_file.write_bytes(proc.stdout)
+    subprocess.run([cc, *STRICT_C11, *flags, root / "tests/saturn_dsp.c", dsp_file, *objects,
+                    "-o", exe], cwd=out, check=True, timeout=60)
+    subprocess.run([exe], check=True, timeout=15)
+
+    # Synthetic ROM with an unclaimed literal, a delayed jump and a
+    # deliberately unproved target. Real firmware never enters CI.
+    rom = bytearray(524288)
+    rom[:16] = bytes.fromhex("20000200 06002000") * 2
+    rom[512:524] = bytes.fromhex("d101 412b 0009 ffff 20000210")
+    rom[528:530] = bytes.fromhex("001b")
+    guest.write_bytes(rom)
+    reset = [aot, "--firmware", guest, sha256(rom).hexdigest()]
+    program.write_bytes(subprocess.check_output(reset, timeout=15))
+    for bad in (["20000208"], ["201"], ["6000000@200+10", "6000008@300+10"], ["20000206"]):
+        rejected = subprocess.run([*reset, *bad], capture_output=True, timeout=15)
+        if rejected.returncode != 2 or rejected.stdout:
+            raise AssertionError(bad)
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "reset.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    stopped = subprocess.run([exe, guest], text=True, capture_output=True, timeout=15)
+    if stopped.returncode != 1 or "stop=2 " not in stopped.stdout or "pc=536871440 " not in stopped.stdout:
+        raise AssertionError(stopped)
+    rom[-1] ^= 1
+    guest.write_bytes(rom)
+    for invalid in (reset, [exe, guest]):
+        rejected = subprocess.run(invalid, capture_output=True, timeout=15)
+        if rejected.returncode != 2 or rejected.stdout:
+            raise AssertionError("changed firmware")

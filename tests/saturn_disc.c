@@ -44,6 +44,51 @@ static void transfer(unsigned block) {
   assert(sat_activate(cpu) == SH2_CHANGED);
 }
 
+static void request(unsigned op, unsigned arg, unsigned selector, unsigned last) {
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, op);
+  put(SAT_CR1 + 4, arg);
+  put(SAT_CR1 + 8, selector);
+  put(SAT_CR1 + 12, last);
+}
+
+static void partitions(sat_cd *cd) {
+  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  request(0x4000, 169, 0, 1);
+  request(0x4400 | 64, 0, 0, 0);
+  request(0x4603, 0x0201, 0, 0);
+  request(0x3000, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
+  const unsigned blocks[] = {20, 19, 21};
+  for (unsigned i = 0; i < 3; ++i) {
+    put(SAT_HIRQ, 0);
+    assert(play(blocks[i]) == SH2_OK && (cd->hirq & SAT_CSCT));
+  }
+  request(0x5100, 0, 0x0100, 0);
+  assert(get(SAT_CR1 + 12) == 2);
+  request(0x5100, 0, 0x0200, 0);
+  assert(get(SAT_CR1 + 12) == 1);
+  request(0x6300, 0, 0x0100, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  for (unsigned i = 0; i < 2048; i += 2)
+    assert(get(SAT_CD_DATA) == ((unsigned)bytes[20 * 2048 + i] << 8 | bytes[20 * 2048 + i + 1]));
+  assert(cd->hirq == SAT_EHST && !cd->complete);
+  request(0x6300, 0, 0x0100, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(sat_dma_start(&board, SAT_CD_DATA, SAT_HIGH, 2048) == SH2_OK);
+  assert(sat_run(&board, 513) == SH2_BUDGET);
+  assert(!memcmp(board.high, bytes + 21 * 2048, 2048) && !cd->complete);
+  assert(sat_activate(cpu) == SH2_CHANGED);
+  sat_dma_reset(&board);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x4602);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0x0100);
+  uint32_t last = 0;
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_BAD_INPUT);
+  assert(!cd->filters[1].next && cd->index == 3 && !cd->hirq);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2);
   FILE *file = fopen(argv[1], "rb");
@@ -109,4 +154,28 @@ int main(int argc, char **argv) {
   bytes[19 * 2048] ^= 1;
   assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &value) == SH2_OK);
   assert(!cd.index && cd.buffered == modules && cd.sector[0] == 0xe1);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x6300);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  put(SAT_CR1 + 12, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 0xe101 && cd.consumed == 2);
+  assert(sat_cd_transfer(&board) == SH2_BAD_INPUT);
+  assert(sat_bus(cpu, SAT_CD_DATA, 4, 0, &value) == SH2_OK && value == 0x7104001b);
+  assert(sat_bus(cpu, SAT_CD_DATA, 4, 0, &value) == SH2_BUS_ERROR && cd.consumed == 6);
+  assert(get(SAT_CD_DATA) == 9 && cd.hirq == SAT_EHST && !cd.buffered && !cd.complete);
+  assert(sat_bus(cpu, SAT_CD_DATA, 2, 0, &value) == SH2_BUS_ERROR);
+  partitions(&cd);
+  sat_cd_power(&cd);
+  cd.latency = 16;
+  assert(get(SAT_CR1) == 0x43 && get(SAT_CR1 + 12) == 0x434b);
+  put(SAT_HIRQ, 0);
+  put(SAT_HMASK, 1);
+  for (unsigned i = 0; i < 4; ++i)
+    put(SAT_CR1 + i * 4, 0);
+  assert(!get(SAT_HIRQ) && get(SAT_HMASK) == 1 && cd.due == board.now + 16);
+  assert(sat_bus(cpu, SAT_CR1, 2, 1, &value) == SH2_BUS_ERROR);
+  assert(sat_run(&board, 1) == SH2_BUDGET && get(SAT_HIRQ) == SAT_CMOK && !cd.due);
+  assert(get(SAT_CR1) == 0x7ff && get(SAT_CR1 + 12) == 0xffff);
 }

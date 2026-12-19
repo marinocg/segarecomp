@@ -1,11 +1,20 @@
 #ifndef SEGARECOMP_SATURN_CD_H
 #define SEGARECOMP_SATURN_CD_H
-#include <stddef.h>
 #include "machine.h"
+#include <stddef.h>
 
 enum {
-  SAT_CD_DATA = 0x05818000, SAT_HIRQ = 0x05890008, SAT_CR1 = 0x05890018,
-  SAT_CMOK = 1, SAT_DRDY = 2, SAT_CSCT = 4, SAT_EHST = 128
+  SAT_CD_DATA = 0x05818000,
+  SAT_HIRQ = 0x05890008,
+  SAT_HMASK = 0x0589000c,
+  SAT_CR1 = 0x05890018,
+  SAT_CMOK = 1,
+  SAT_DRDY = 2,
+  SAT_CSCT = 4,
+  SAT_EHST = 128,
+  SAT_ESEL = 64,
+  SAT_FILTERS = 4,
+  SAT_DEPTH = 4
 };
 
 typedef struct {
@@ -13,17 +22,34 @@ typedef struct {
   uint8_t bytes[2048];
 } sat_module;
 
+typedef struct {
+  unsigned fad, length, range, partition, next;
+} sat_filter;
+
+typedef struct {
+  unsigned front, count;
+  uint8_t data[SAT_DEPTH][2048];
+} sat_partition;
+
 typedef struct sat_cd {
+  sat_filter filters[SAT_FILTERS];
+  sat_partition partitions[SAT_FILTERS];
+  unsigned first, connected, disconnected;
+  sat_module data_port;
   const sat_module *modules;
   unsigned count;
   const uint8_t *disc;
   size_t sectors;
-  uint16_t cr[4], hirq;
-  unsigned index;
+  uint16_t cr[4], hirq, mask;
+  uint64_t due;
+  unsigned latency;
+  uint16_t response;
+  unsigned index, consumed;
   uint8_t sector[2048];
   const sat_module *buffered, *complete, *active[2];
 } sat_cd;
 
+void sat_cd_power(sat_cd *);
 sh2_stop sat_cd_bus(sat_cd *, uint32_t, unsigned, int, uint32_t *);
 sh2_stop sat_cd_transfer(sat_machine *);
 sh2_stop sat_activate(sat_chip *);
