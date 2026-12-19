@@ -1,0 +1,49 @@
+#include "machine.h"
+#include <assert.h>
+
+static sat_machine m;
+
+static sh2_stop put(unsigned off, uint32_t x) {
+  return sat_bus(&m.chip[0], SAT_SCU + off, 4, 1, &x);
+}
+
+static uint32_t get(unsigned off) {
+  uint32_t x;
+  assert(sat_bus(&m.chip[0], SAT_SCU + off, 4, 0, &x) == SH2_OK);
+  return x;
+}
+
+static void upload(unsigned change) {
+  assert(put(0x80, 0x8000) == SH2_OK);
+  for (unsigned i = 0; i < sat_compiled_dsp.count; ++i)
+    assert(put(0x84, sat_compiled_dsp.words[i] ^ (i == change)) == SH2_OK);
+}
+
+int main(void) {
+  const sat_vector vectors[] = {{1, SAT_LOW, 0x06100000, SAT_LOW, 0, 0, 0},
+                                {1, SAT_LOW, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
+  assert(sat_init(&m, vectors, SAT_HZ) == SH2_OK);
+  m.chip[0].cpu.sleeping = 1;
+  upload(255);
+  assert(put(0x80, 0x18000) == SH2_MISSING);
+  m.dsp.image = &sat_compiled_dsp;
+  for (unsigned i = 0; i < sat_compiled_dsp.count; ++i) {
+    upload(i);
+    assert(put(0x80, 0x18000) == SH2_CHANGED && !m.dsp.due && !m.dsp.pending);
+  }
+  upload(255);
+  assert(put(0x88, 0) == SH2_OK && put(0x8c, 7) == SH2_OK);
+  assert(put(0x80, 0x18000) == SH2_OK);
+  assert(put(0x84, 0) == SH2_BUS_ERROR && put(0x8c, 1) == SH2_BUS_ERROR);
+  // P=5, A=M0, LOP=2, LPS with ADD/ALL->MC1 as its slot, ENDI.
+  const unsigned pcs[] = {1, 2, 3, 4, 3, 4, 3, 4, 5, 6};
+  const unsigned a[] = {0, 7, 7, 7, 12, 12, 17, 17, 22, 22};
+  for (unsigned i = 0; i < 10; ++i) {
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+    assert(m.dsp.pc == pcs[i] && m.dsp.a == a[i] && m.dsp.p == 5);
+    assert((get(0xa4) & 32) == (i == 9 ? 32u : 0u));
+  }
+  assert(!m.dsp.due && get(0x80) == 0x40006);
+  assert(put(0x88, 64) == SH2_OK && get(0x8c) == 12 && get(0x8c) == 17 && get(0x8c) == 22);
+  assert(put(0xa4, 0) == SH2_OK && !m.dsp.pending);
+}

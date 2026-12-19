@@ -9,9 +9,17 @@ sh2_stop sat_start(sat_headless *h, const sat_program *p, const uint8_t *disc, s
       p->sectors > SAT_MAX_SECTORS || size != p->sectors * 2048 ||
       (p->count && (!p->modules || !disc || !size)))
     return SH2_BAD_INPUT;
-  for (unsigned i = 0; i < p->count; ++i)
-    if (p->modules[i].image != i + 1 || p->modules[i].block >= p->sectors)
+  // Check all compiled extents before resetting a live board.
+  for (unsigned i = 0; i < p->count; ++i) {
+    const sat_module *q = &p->modules[i];
+    if (q->image != i + 1 || q->block >= p->sectors || !q->length ||
+        q->length > sizeof q->bytes || ((q->address | q->length) & 3) ||
+        q->address - SAT_HIGH > SAT_SIZE - 8192 - q->length)
       return SH2_BAD_INPUT;
+    for (unsigned j = 0; j < i; ++j)
+      if (q->block == p->modules[j].block)
+        return SH2_BAD_INPUT;
+  }
   unsigned id = p->count + 1;
   const sat_vector vectors[] = {{id, SAT_ENTRY, 0x06100000, SAT_LOW, 0, 0, 0},
                                 {id, SAT_ENTRY, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};

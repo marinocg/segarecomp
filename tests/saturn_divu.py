@@ -71,7 +71,7 @@ def compare(checkout):
         for name, source, args in (
             ("reference", REFERENCE, ["-DHAVE_STDINT_H", "-I", checkout / "yabause/src"]),
             ("board", BOARD, ["-I", board, "-I", ROOT / "libs/codegen/c11/include",
-                              *(board / (unit + ".c") for unit in ("machine", "chip", "cache", "cd", "video", "scu"))]),
+                              *(board / (unit + ".c") for unit in ("machine", "chip", "cache", "cd", "video", "smpc", "scu"))]),
         ):
             path = Path(tmp) / (name + ".c")
             path.write_text(source)

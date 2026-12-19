@@ -1,5 +1,9 @@
 # Saturn capability and evidence inventory
 
+For the current implementation and remaining acceptance checks see the
+[S04–S06H acceptance ledger](saturn-startup-and-devices.md#acceptance-ledger).
+It supersedes the older follow-up column where coverage has changed.
+
 Audit baseline [#329](https://github.com/marinocg/segarecomp/tree/17486547f50cc68aff9cc508070681ed61c8b076).
 The consecutive product heads are #317 (S01), #320–325 (S02A–F),
 #328 (S03) and #329 (S04–S06). S01–S06 establish a compilation path
