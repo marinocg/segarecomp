@@ -1,14 +1,29 @@
 #ifndef SEGARECOMP_SATURN_MACHINE_H
 #define SEGARECOMP_SATURN_MACHINE_H
 
+#include "chip.h"
 #include "segarecomp/codegen/c11/runtime/sh2_runtime.h"
 
 enum {
-  SAT_LOW = 0x00200000, SAT_HIGH = 0x06000000, SAT_SIZE = 0x100000,
-  SAT_COMREG = 0x2010001f, SAT_SSHON = 2, SAT_SSHOFF = 3,
-  SAT_TO_SLAVE = 0x21000000, SAT_TO_MASTER = 0x21800000,
-  SAT_SCU = 0x05fe0000, SAT_ABUS = 0x02000000, SAT_DMA = 2, SAT_DMA_END = 0x4b,
-  SAT_CAPTURE = 0x60, SAT_HZ = 28636400, SAT_MASTER = 0, SAT_SLAVE = 1
+  SAT_BACKUP = 0x00180000,
+  SAT_BACKUP_SIZE = 32768,
+  SAT_ROM_SIZE = 524288,
+  SAT_LOW = 0x00200000,
+  SAT_HIGH = 0x06000000,
+  SAT_SIZE = 0x100000,
+  SAT_COMREG = 0x2010001f,
+  SAT_SSHON = 2,
+  SAT_SSHOFF = 3,
+  SAT_TO_SLAVE = 0x21000000,
+  SAT_TO_MASTER = 0x21800000,
+  SAT_SCU = 0x05fe0000,
+  SAT_ABUS = 0x02000000,
+  SAT_DMA = 2,
+  SAT_DMA_END = 0x4b,
+  SAT_CAPTURE = 0x60,
+  SAT_HZ = 28636400,
+  SAT_MASTER = 0,
+  SAT_SLAVE = 1
 };
 
 typedef struct {
@@ -31,6 +46,8 @@ typedef struct {
   unsigned id;
   sat_vector boot;
   sh2_state cpu;
+  sat_onchip io;
+  int internal_irq;
   sat_request request;
   uint64_t fetch_wait, data_wait;
   int issuing, accessed;
@@ -52,10 +69,15 @@ struct sat_machine {
   struct sat_video *video;
   sat_chip chip[2];
   uint32_t ims;
-  struct { uint32_t src, dst, bytes, add; } d0;
+  struct {
+    uint32_t src, dst, bytes, add;
+  } d0;
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size;
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
+  const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
+  uint8_t backup[SAT_BACKUP_SIZE];
+  void (*serial_tx)(void *, unsigned, uint8_t);
   uint8_t cartridge[1024];
   struct {
     uint32_t src, dst, remaining;
@@ -75,6 +97,8 @@ struct sat_machine {
   void *observer;
 };
 
+sh2_stop sat_receive(sat_chip *, uint8_t byte, int framing_error);
+sh2_stop sat_request_dma(sat_chip *, unsigned channel);
 sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);
 sh2_stop sat_plan(sat_chip *, sat_access, uint32_t address, unsigned width, uint32_t occupancy);
 sh2_stop sat_fill(sat_chip *);

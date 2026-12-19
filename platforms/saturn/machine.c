@@ -1,9 +1,9 @@
-#include "machine.h"
 #include "cd.h"
+#include "internal.h"
 #include "video.h"
 #include <string.h>
 
-static uint8_t *ram(sat_machine *m, uint32_t address, unsigned width) {
+uint8_t *sat_ram(sat_machine *m, uint32_t address, unsigned width) {
   if (width != 1 && width != 2 && width != 4)
     return NULL;
   if (address & (width - 1))
@@ -15,13 +15,24 @@ static uint8_t *ram(sat_machine *m, uint32_t address, unsigned width) {
   return NULL;
 }
 
-static unsigned bank(uint32_t address) {
-  return address >= SAT_HIGH;
+static uint32_t physical(uint32_t a) { return a >> 29 == 1 ? a & 0x1fffffffu : a; }
+
+const uint8_t *sat_source(sat_machine *m, uint32_t a, unsigned w) {
+  if ((w != 1 && w != 2 && w != 4) || (a & (w - 1)))
+    return NULL;
+  if (m->rom && a <= SAT_ROM_SIZE - w)
+    return m->rom + a;
+  if (a - SAT_ABUS <= sizeof m->cartridge - w)
+    return m->cartridge + (a - SAT_ABUS);
+  return sat_ram(m, a, w);
 }
+
+static unsigned bank(uint32_t address) { return physical(address) >= SAT_HIGH; }
 
 sh2_stop sat_plan(sat_chip *c, sat_access kind, uint32_t address, unsigned width,
                   uint32_t occupancy) {
-  if (c->held || c->request.occupancy || !occupancy || !ram(c->board, address, width) ||
+  if (c->held || c->request.occupancy || !occupancy ||
+      !sat_ram(c->board, physical(address), width) ||
       (kind != SAT_READ && kind != SAT_WRITE && kind != SAT_FETCH) ||
       (kind == SAT_FETCH && (width != 2 || address != c->cpu.pc)))
     return SH2_BAD_INPUT;
@@ -30,14 +41,14 @@ sh2_stop sat_plan(sat_chip *c, sat_access kind, uint32_t address, unsigned width
   return SH2_OK;
 }
 
-static uint32_t read_be(const uint8_t *bytes, unsigned width) {
+uint32_t sat_read_be(const uint8_t *bytes, unsigned width) {
   uint32_t value = 0;
   for (unsigned i = 0; i < width; ++i)
     value = value << 8 | bytes[i];
   return value;
 }
 
-static void write_be(uint8_t *bytes, unsigned width, uint32_t value) {
+void sat_write_be(uint8_t *bytes, unsigned width, uint32_t value) {
   while (width) {
     bytes[--width] = (uint8_t)value;
     value >>= 8;
@@ -45,7 +56,7 @@ static void write_be(uint8_t *bytes, unsigned width, uint32_t value) {
 }
 
 sh2_stop sat_fill(sat_chip *c) {
-  if (c->held || c->unknown_visibility || c->line_valid)
+  if (c->held || c->unknown_visibility || c->line_valid || (c->io.cache.ccr & 1))
     return SH2_CHANGED;
   memcpy(c->line, c->board->high, sizeof c->line);
   c->line_valid = c->line_enabled = 1;
@@ -54,12 +65,16 @@ sh2_stop sat_fill(sat_chip *c) {
 
 void sat_purge(sat_chip *c) {
   c->line_valid = 0;
+  memset(c->io.cache.lru, 0, sizeof c->io.cache.lru);
+  for (unsigned i = 0; i < 4; i++)
+    for (unsigned j = 0; j < 64; j++)
+      c->io.cache.tags[i][j] &= ~4u;
 }
 
 sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
   sat_chip *c = ctx;
   sat_machine *m = c->board;
-  if (c->held)
+  if (c->held || !value || (width != 1 && width != 2 && width != 4) || (address & (width - 1)))
     return SH2_BUS_ERROR;
   if (c->issuing) {
     const sat_request *r = &c->request;
@@ -69,32 +84,34 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     c->accessed = 1;
   }
   uint32_t original = address;
-  if (address >= 0x25800000 && address < 0x26000000)
-    address -= 0x20000000;
-  uint8_t *bytes = ram(m, address, width);
-  if (c->line_enabled && address - 0x26000000u < sizeof c->line) {
-    // Limit cache-through access to this replay line. Ordinary accesses
-    // elsewhere retain the original uncached map.
-    bytes = ram(m, address - 0x20000000u, width);
-  } else if (bytes && c->line_valid && address - SAT_HIGH < sizeof c->line) {
-    if (write || c->unknown_visibility)
+  address = physical(original);
+  if (address == physical(SAT_COMREG) || address == physical(SAT_TO_SLAVE) ||
+      address == physical(SAT_TO_MASTER))
+    address |= 0x20000000u;
+  uint8_t *bytes = sat_ram(m, address, width);
+  const uint8_t *source = sat_source(m, address, width);
+  if (address == 0xfffffe92u || address >> 29 == 2 || address >> 29 == 3 || address >> 29 == 6) {
+    sh2_stop result = sat_array(c, address, width, write, value);
+    if (result != SH2_OK)
+      return result;
+  } else if (address >= 0xfffffe00u) {
+    sh2_stop result = sat_register(c, address & 511, width, write, value);
+    if (result != SH2_OK)
+      return result;
+  } else if (address - SAT_BACKUP < 2 * SAT_BACKUP_SIZE) {
+    if (width != 1 || !(address & 1))
       return SH2_BUS_ERROR;
-    bytes = c->line + (address - SAT_HIGH);
-  }
-  if (address == 0xfffffe92u) {
-    // SH7604 CCR. Only caches-disabled mode and explicit purge.
-    if (width != 1 || (write && (*value & 255u) != 0 && (*value & 255u) != 16))
-      return SH2_UNSUPPORTED;
-    if (write && (*value & 16))
-      sat_purge(c);
-    if (!write)
-      *value = 0;
+    uint8_t *lane = &m->backup[(address - SAT_BACKUP) / 2];
+    if (write)
+      *lane = (uint8_t)*value;
+    else
+      *value = *lane;
   } else if (address == SAT_COMREG) {
     if (!write || width != 1 || c->id != SAT_MASTER || m->command ||
         (*value != SAT_SSHON && *value != SAT_SSHOFF) ||
         (*value == SAT_SSHON) != m->chip[SAT_SLAVE].held || !m->command_ticks ||
-        UINT64_MAX - m->now < (uint64_t)m->command_ticks +
-                                  (*value == SAT_SSHON ? m->release_ticks : 0u))
+        UINT64_MAX - m->now <
+            (uint64_t)m->command_ticks + (*value == SAT_SSHON ? m->release_ticks : 0u))
       return SH2_BUS_ERROR;
     m->command = *value;
     m->command_due = m->now + m->command_ticks;
@@ -126,12 +143,21 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     sh2_stop result = sat_video_bus(m->video, m->now, address, width, write, value);
     if (result != SH2_OK)
       return result;
-  } else if (!bytes)
+  } else if (!source || (write && !bytes))
     return SH2_BUS_ERROR;
-  else if (write)
-    write_be(bytes, width, *value);
-  else
-    *value = read_be(bytes, width);
+  else if (c->line_valid && original - SAT_HIGH < sizeof c->line) {
+    if (write || c->unknown_visibility)
+      return SH2_BUS_ERROR;
+    *value = sat_read_be(c->line + (original - SAT_HIGH), width);
+  } else if (write) {
+    uint8_t *hit = sat_hit(c, original, 1);
+    if (hit)
+      sat_write_be(hit, width, *value);
+    sat_write_be(bytes, width, *value);
+  } else
+    *value = sat_read_be(sat_cached(c, original, source, 0), width);
+  if (original < 0x40000000u)
+    sat_data_cycle(c, original, width, write, *value);
   if (m->trace)
     m->trace(m->observer, m->now, c->id, original, width, write, *value & sh2_mask(width));
   return SH2_OK;
@@ -140,45 +166,63 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
 static int matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
   sat_chip *c = ctx;
   const sat_cd *cd = c->board->cd;
-  if (cd && image != c->board->resident && (cd->active[c->id] != cd->complete || !sat_visible(c, cd->complete) ||
-             image != cd->complete->image))
+  if (cd && image != c->board->resident &&
+      (cd->active[c->id] != cd->complete || !sat_visible(c, cd->complete) ||
+       image != cd->complete->image))
     return 0;
-  const uint8_t *bytes = ram(c->board, pc, 2);
-  if (bytes && c->line_valid && pc - SAT_HIGH < sizeof c->line)
+  if (c->unknown_visibility || image != c->cpu.image)
+    return 0;
+  const uint8_t *bytes = sat_source(c->board, physical(pc), 2);
+  if (!bytes)
+    return 0;
+  const uint8_t *hit = sat_peek(c, pc);
+  if (hit)
+    bytes = hit;
+  if (c->line_valid && pc - SAT_HIGH < sizeof c->line)
     bytes = c->line + (pc - SAT_HIGH);
-  return !c->unknown_visibility && image == c->cpu.image && bytes && read_be(bytes, 2) == word;
+  if (sat_read_be(bytes, 2) != word)
+    return 0;
+  if (!c->line_valid)
+    (void)sat_cached(c, pc, sat_source(c->board, physical(pc), 2), 1);
+  return 1;
 }
 
-static sh2_stop pair(void *ctx, uint32_t first, uint32_t second, unsigned width,
-                     uint32_t *a, uint32_t *b) {
+static sh2_stop pair(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *a,
+                     uint32_t *b) {
   sat_chip *c = ctx;
-  if (c->issuing || (c->line_valid && (first - SAT_HIGH < sizeof c->line ||
-                                       second - SAT_HIGH < sizeof c->line)))
+  if (c->held || c->unknown_visibility || c->issuing ||
+      (c->line_valid && (first - SAT_HIGH < sizeof c->line || second - SAT_HIGH < sizeof c->line)))
     return SH2_PAIR_UNAVAILABLE;
   sat_machine *m = ((sat_chip *)ctx)->board;
-  const uint8_t *x = ram(m, first, width), *y = ram(m, second, width);
+  const uint8_t *x = sat_source(m, physical(first), width),
+                *y = sat_source(m, physical(second), width);
   if (!x || !y)
     return SH2_PAIR_UNAVAILABLE;
-  *a = read_be(x, width);
-  *b = read_be(y, width);
+  x = sat_cached(c, first, x, 0);
+  *a = sat_read_be(x, width);
+  y = sat_cached(c, second, y, 0);
+  *b = sat_read_be(y, width);
   return SH2_OK;
 }
 
 // No other master can issue between the read and write on this scheduler.
-// Exclude devices, cached lines and single-access contention plans before
+// Exclude devices, legacy replay snapshots and single-access contention plans before
 // observing the old byte. TAS and GBR updates share this transaction.
-static sh2_stop update(void *ctx, uint32_t address, uint8_t keep, uint8_t flip,
-                       int locked, uint8_t *old) {
+static sh2_stop update(void *ctx, uint32_t address, uint8_t keep, uint8_t flip, int locked,
+                       uint8_t *old) {
   sat_chip *c = ctx;
   sat_machine *m = c->board;
-  uint8_t *p = ram(m, address, 1);
+  uint8_t *p = sat_ram(m, physical(address), 1);
+  uint8_t *hit = sat_hit(c, address, 0);
   (void)locked;
   if (!p || c->held || c->issuing || c->unknown_visibility ||
       (c->line_valid && address - SAT_HIGH < sizeof c->line) ||
       m->busy_until[bank(address)] > m->now)
     return SH2_UPDATE_UNAVAILABLE;
-  *old = *p;
+  *old = hit ? *hit : *p;
   *p = (uint8_t)((*old & keep) ^ flip);
+  if (hit)
+    *hit = *p;
   if (m->trace) {
     m->trace(m->observer, m->now, c->id, address, 1, 0, *old);
     m->trace(m->observer, m->now, c->id, address, 1, 1, *p);
@@ -190,18 +234,26 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   sat_chip *c = ctx;
   sat_machine *m = c->board;
   uint32_t top = c->boot.stack_top;
-  uint8_t *sr = ram(m, f->sr_address, 4), *pc = ram(m, f->pc_address, 4);
-  const uint8_t *vector = ram(m, f->vector_address, 4);
-  if (c->issuing || !sr || !pc || !vector || f->pc_address < top - 4096 ||
-      f->sr_address >= top || f->vector_address - c->cpu.vbr >= 1024 ||
+  uint8_t *sr = sat_ram(m, f->sr_address, 4), *pc = sat_ram(m, f->pc_address, 4);
+  const uint8_t *vector = sat_source(m, physical(f->vector_address), 4);
+  if (c->issuing || !sr || !pc || !vector || f->pc_address < top - 4096 || f->sr_address >= top ||
+      f->vector_address - c->cpu.vbr >= 1024 ||
       (c->line_valid && f->vector_address - SAT_HIGH < sizeof c->line))
     return SH2_FRAME_ERROR;
+  uint8_t *sr_hit = sat_hit(c, f->sr_address, 0), *pc_hit = sat_hit(c, f->pc_address, 0);
+  const uint8_t *hit = sat_hit(c, f->vector_address, 0);
+  if (hit && vector != sr && vector != pc)
+    vector = hit;
   // The staged PC and SR writes precede the vector read.
-  *handler = vector == pc ? f->pc : vector == sr ? f->sr : read_be(vector, 4);
+  *handler = vector == pc ? f->pc : vector == sr ? f->sr : sat_read_be(vector, 4);
   if (!*handler || (*handler & 1))
     return SH2_FRAME_ERROR;
-  write_be(sr, 4, f->sr);
-  write_be(pc, 4, f->pc);
+  if (sr_hit)
+    sat_write_be(sr_hit, 4, f->sr);
+  if (pc_hit)
+    sat_write_be(pc_hit, 4, f->pc);
+  sat_write_be(sr, 4, f->sr);
+  sat_write_be(pc, 4, f->pc);
   return SH2_OK;
 }
 
@@ -211,32 +263,39 @@ static void restart(sat_chip *c, int start) {
   c->request = (sat_request){0};
   c->fetch_wait = c->data_wait = 0;
   c->line_valid = c->line_enabled = 0;
+  sat_chip_reset(c);
   c->held = !start;
   c->capture_due = c->wake_due = 0;
   c->waking = c->standby = 0;
   c->capture = 0;
   c->ready = c->board->now;
-  c->cpu = (sh2_state){
-      .ctx = c, .frame = frame, .update_byte = update, .read_pair = pair, .bus = sat_bus, .matches = matches,
-      .pc = c->boot.entry, .image = c->boot.image, .vbr = c->boot.vbr,
-      .r = {[3] = c->boot.request, [4] = c->boot.reply,
-            [5] = c->boot.notify, [15] = c->boot.stack_top}};
+  c->cpu = (sh2_state){.ctx = c,
+                       .frame = frame,
+                       .update_byte = update,
+                       .read_pair = pair,
+                       .bus = sat_bus,
+                       .matches = matches,
+                       .pc = c->boot.entry,
+                       .image = c->boot.image,
+                       .vbr = c->boot.vbr,
+                       .r = {[3] = c->boot.request,
+                             [4] = c->boot.reply,
+                             [5] = c->boot.notify,
+                             [15] = c->boot.stack_top}};
 }
 
-void sat_slave(sat_machine *m, int start) {
-  restart(&m->chip[SAT_SLAVE], start);
-}
+void sat_slave(sat_machine *m, int start) { restart(&m->chip[SAT_SLAVE], start); }
 
 sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   if (!m || !v || hz != SAT_HZ)
     return SH2_BAD_INPUT;
   for (unsigned i = 0; i < 2; ++i) {
     if (!v[i].image || !v[i].entry || (v[i].entry & 1) ||
-        v[i].stack_top != SAT_HIGH + SAT_SIZE - i * 4096 ||
-        v[i].vbr != SAT_LOW + i * 1024)
+        v[i].stack_top != SAT_HIGH + SAT_SIZE - i * 4096 || v[i].vbr != SAT_LOW + i * 1024)
       return SH2_BAD_INPUT;
   }
   memset(m, 0, sizeof(*m));
+  memset(m->backup, 0xff, sizeof m->backup);
   m->ims = 0xbfff;
   m->command_ticks = 1;
   m->sound_held = 1;
@@ -269,8 +328,8 @@ sh2_stop sat_dma_start(sat_machine *m, uint32_t src, uint32_t dst, uint32_t leng
       return SH2_BAD_INPUT;
   } else if (length > sizeof m->cartridge || src - SAT_ABUS > sizeof m->cartridge - length)
     return SH2_BAD_INPUT;
-  if (m->dma.remaining || m->dma.finishing || m->dma.pending ||
-      !length || ((src | dst | length) & 3) || dst - SAT_HIGH > SAT_SIZE - length)
+  if (m->dma.remaining || m->dma.finishing || m->dma.pending || !length ||
+      ((src | dst | length) & 3) || dst - SAT_HIGH > SAT_SIZE - length)
     return SH2_BAD_INPUT;
   if (m->dma_occupancy > 1)
     return SH2_TIMING_UNAVAILABLE;
@@ -305,10 +364,10 @@ static void dma_edge(sat_machine *m) {
   if (m->dma_occupancy)
     m->busy_until[1] = m->now + m->dma_occupancy;
   const uint8_t *source = m->dma.from_cd
-      ? m->cd->sector + (m->cd->buffered->length - m->dma.remaining)
-      : m->cartridge + (m->dma.src - SAT_ABUS);
-  uint32_t value = read_be(source, 4);
-  write_be(ram(m, m->dma.dst, 4), 4, value);
+                              ? m->cd->sector + (m->cd->buffered->length - m->dma.remaining)
+                              : m->cartridge + (m->dma.src - SAT_ABUS);
+  uint32_t value = sat_read_be(source, 4);
+  sat_write_be(sat_ram(m, m->dma.dst, 4), 4, value);
   if (m->trace) {
     m->trace(m->observer, m->now, SAT_DMA, m->dma.src, 4, 0, value);
     m->trace(m->observer, m->now, SAT_DMA, m->dma.dst, 4, 1, value);
@@ -326,12 +385,18 @@ static void dma_edge(sat_machine *m) {
 static void inputs(sat_chip *c, uint64_t time) {
   sat_machine *m = c->board;
   int dma = c->id == SAT_MASTER && m->dma.pending && !m->dma.masked && m->dma.irq_due <= time;
-  int capture = c->capture && c->capture_due <= time;
+  int capture = c->capture && !c->io.configured && c->capture_due <= time;
   c->cpu.irq_level = capture ? 8 : dma ? 5 : 0;
   c->cpu.irq_vector = capture ? SAT_CAPTURE : dma ? SAT_DMA_END : 0;
   unsigned vector = 0;
   unsigned level = c->id == SAT_MASTER ? sat_video_irq(m->video, &vector) : 0;
   if (level > c->cpu.irq_level) {
+    c->cpu.irq_level = level;
+    c->cpu.irq_vector = vector;
+  }
+  level = sat_priority(c, &vector);
+  c->internal_irq = level > c->cpu.irq_level || c->io.breakpoint;
+  if (c->internal_irq) {
     c->cpu.irq_level = level;
     c->cpu.irq_vector = vector;
   }
@@ -345,15 +410,18 @@ static int eligible(sat_chip *c, uint64_t *time) {
   if (!c->cpu.sleeping)
     return 1;
   unsigned mask = (c->cpu.sr >> 4) & 15u;
-  int capture = c->capture && mask < 8;
+  int capture = c->capture && !c->io.configured && mask < 8;
   int dma = c->id == SAT_MASTER && m->dma.pending && !m->dma.masked && mask < 5;
   unsigned vector = 0;
-  int video = c->id == SAT_MASTER && sat_video_irq(m->video, &vector) > mask;
-  if (!capture && !dma && !video)
+  int immediate = c->id == SAT_MASTER && sat_video_irq(m->video, &vector) > mask;
+  if (c->cpu.nmi || c->cpu.reset || c->cpu.address_error || c->cpu.dma_error ||
+      sat_priority(c, &vector) > mask)
+    immediate = 1;
+  if (!capture && !dma && !immediate)
     return 0;
-  uint64_t signal = capture && (!dma || c->capture_due < m->dma.irq_due)
-                        ? c->capture_due : m->dma.irq_due;
-  if (!video && *time < signal)
+  uint64_t signal =
+      capture && (!dma || c->capture_due < m->dma.irq_due) ? c->capture_due : m->dma.irq_due;
+  if (!immediate && *time < signal)
     *time = signal;
   if (c->waking && *time < c->wake_due)
     *time = c->wake_due;
@@ -370,8 +438,8 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   sat_request *r = &next->request;
   uint64_t stall = 0;
   if (r->occupancy) {
-    if (s->image != r->image || s->pc != r->pc || s->sleeping ||
-        s->wait_states || s->reset || s->nmi || s->address_error ||
+    if (s->image != r->image || s->pc != r->pc || s->sleeping || s->wait_states || s->reset ||
+        s->nmi || s->address_error || s->dma_error ||
         (!s->pending && !s->inhibit && s->irq_level > ((s->sr >> 4) & 15u)))
       return SH2_TIMING_UNAVAILABLE;
     if (UINT64_MAX - when < r->occupancy)
@@ -383,7 +451,7 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
     if (stall > UINT32_MAX)
       return SH2_CYCLE_OVERFLOW;
   }
-  if (UINT64_MAX - when < 10ull + s->wait_states)
+  if (UINT64_MAX - when < 12ull + s->wait_states)
     return SH2_CYCLE_OVERFLOW;
   m->now = when;
   uint64_t before = s->cycles;
@@ -397,12 +465,12 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   // Only IRQ entry raises SR.I to the sampled level. A synchronous
   // exception may use the very same vector while a masked line is pending.
   unsigned mask = (s->sr >> 4) & 15u;
-  int taking_irq = s->irq_level > mask && !s->pending && !s->inhibit &&
-                   !s->reset && !s->address_error && !(s->pc & 1) && !s->nmi;
+  int taking_irq = s->irq_level > mask && !s->pending && !s->inhibit && !s->reset &&
+                   !s->address_error && !s->dma_error && !(s->pc & 1) && !s->nmi;
   // A retired guest jump selects a guarded overlay only at its root.
   // Never switch under a slot, a planned access or an exception entry.
-  if (m->resident && !s->pending && !taking_irq && !s->reset && !s->nmi &&
-      !s->address_error && !s->sleeping && !r->occupancy) {
+  if (m->resident && !s->pending && !taking_irq && !s->reset && !s->nmi && !s->address_error &&
+      !s->dma_error && !s->sleeping && !r->occupancy) {
     if (s->pc - next->boot.entry < m->code_size)
       s->image = m->resident;
     else if (s->image == m->resident) {
@@ -412,7 +480,20 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
         return SH2_CHANGED;
     }
   }
+  next->io.wait = 0;
+  int resetting = s->reset != SH2_NO_RESET;
+  int nmi = s->nmi != 0;
   sh2_stop status = sh2_run(s, 1);
+  if (status == SH2_EVENT && resetting) {
+    uint8_t rst = next->io.rstcsr;
+    sat_chip_reset(next);
+    next->io.rstcsr = rst;
+    next->line_enabled = next->line_valid = next->capture = next->waking = 0;
+  } else if (status == SH2_EVENT && nmi && !s->nmi) {
+    next->io.dmaor |= 2;
+    next->io.dma_due = 0;
+    next->waking = 0;
+  }
   if (r->occupancy) {
     next->issuing = 0;
     s->wait_states = 0;
@@ -435,9 +516,15 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   }
   // Elapsed board time already includes the grant delay.
   next->ready = when + (s->cycles - before - stall);
+  next->ready += next->io.wait;
+  if (status == SH2_SLEEPING && (next->io.sbycr & 128) && !(next->io.wtcsr & 32))
+    next->standby = 1;
   if (status == SH2_EVENT && taking_irq) {
-    if (m->video && (s->irq_vector == SAT_DRAW ||
-                     (s->irq_vector >= SAT_VIN && s->irq_vector <= SAT_HIN))) {
+    if (next->internal_irq) {
+      if (next->io.breakpoint && s->irq_vector == 12)
+        next->io.breakpoint = 0;
+    } else if (m->video && (s->irq_vector == SAT_DRAW ||
+                            (s->irq_vector >= SAT_VIN && s->irq_vector <= SAT_HIN))) {
       m->video->pending &= ~(1u << (s->irq_vector - SAT_VIN));
     } else if (s->irq_vector == SAT_DMA_END) {
       m->dma.pending = 0;
@@ -460,8 +547,31 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       sat_chip *c = &m->chip[i];
       if (c->held)
         continue;
-      if (c->standby)
-        return SH2_UNSUPPORTED;
+      if (c->standby) {
+        if (!(c->io.sbycr & 128))
+          return SH2_UNSUPPORTED;
+        if (!c->cpu.nmi && !c->cpu.reset)
+          continue;
+        if (m->unknown_wake_delay)
+          return SH2_TIMING_UNAVAILABLE;
+        if (!c->cpu.reset) {
+          static const unsigned clocks[] = {2, 64, 128, 256, 512, 1024, 4096, 8192};
+          uint64_t delay = clocks[c->io.wtcsr & 7] * (256u - c->io.wtcnt);
+          if (UINT64_MAX - m->now < delay)
+            return SH2_CYCLE_OVERFLOW;
+          c->ready = m->now + delay;
+          if (c->io.configured)
+            c->io.timer_due = c->ready;
+          if (c->io.dma_due)
+            c->io.dma_due = c->ready;
+          if (c->io.refresh_due)
+            c->io.refresh_due = c->ready;
+          if (c->io.serial_due)
+            c->io.serial_due = c->ready;
+          c->io.wtcnt = 0;
+        }
+        c->standby = 0;
+      }
       uint64_t time;
       if (!eligible(c, &time))
         continue;
@@ -476,6 +586,28 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       }
     }
     int transfer = m->dma.remaining || m->dma.finishing;
+    sat_chip *device = NULL;
+    uint64_t due = UINT64_MAX;
+    for (unsigned i = 0; i < 2; i++) {
+      sat_chip *c = &m->chip[i];
+      if (c->held || c->standby || c->cpu.reset)
+        continue;
+      uint64_t d = sat_chip_due(c);
+      if (d < m->now)
+        d = m->now;
+      if (d < due) {
+        device = c;
+        due = d;
+      }
+    }
+    if (device && (!next || due <= when) && (!transfer || due <= m->dma.due) &&
+        (!m->command || due < m->command_due) && (!m->video || due <= sat_video_due(m->video))) {
+      sh2_stop status = sat_chip_edge(device, due);
+      if (status != SH2_OK)
+        return status;
+      m->now = due;
+      continue;
+    }
     if (m->video) {
       uint64_t edge = sat_video_due(m->video);
       if ((!next || edge <= when) && (!transfer || edge <= m->dma.due) &&

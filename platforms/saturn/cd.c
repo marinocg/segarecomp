@@ -1,4 +1,5 @@
 #include "cd.h"
+#include "internal.h"
 #include <string.h>
 
 // One sector, selector zero. CR4 commits the request. CMOK, CSCT,
@@ -73,7 +74,24 @@ sh2_stop sat_cd_transfer(sat_machine *m) {
 int sat_visible(const sat_chip *c, const sat_module *p) {
   if (!p || c->unknown_visibility || (c->line_valid && p->address < SAT_HIGH + 16))
     return 0;
-  return !memcmp(c->board->high + (p->address - SAT_HIGH), p->bytes, p->length);
+  if (!p->length || p->length > sizeof p->bytes || p->address - SAT_HIGH > SAT_SIZE - p->length ||
+      memcmp(c->board->high + (p->address - SAT_HIGH), p->bytes, p->length))
+    return 0;
+  // Check all overlapping lines before selecting a replacement. A stale
+  // second line must refuse activation even if the entry word matches.
+  if (c->io.cache.ccr & 1) {
+    for (unsigned off = 0; off < p->length;) {
+      uint32_t a = p->address + off;
+      unsigned n = 16 - (a & 15);
+      if (n > p->length - off)
+        n = p->length - off;
+      const uint8_t *hit = sat_peek(c, a);
+      if (hit && memcmp(hit, p->bytes + off, n))
+        return 0;
+      off += n;
+    }
+  }
+  return 1;
 }
 
 sh2_stop sat_activate(sat_chip *c) {
