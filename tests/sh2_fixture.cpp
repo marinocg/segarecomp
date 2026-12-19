@@ -142,7 +142,7 @@ int main(int argc, char **argv) {
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
   set.platform_selector = true;
-  if (argc == 3 && std::string_view(argv[2]) == "--saturn") {
+  if (std::string_view(argv[2]) == "--saturn") {
     // Shared RTS / ADD #1,R8 at +32 in both read-only views.
     auto program = [&](std::vector<uint16_t> words) {
       words.resize(16, 0x0009);
@@ -162,7 +162,17 @@ int main(int argc, char **argv) {
     add(set, 0x06000000, {0xa000, 0x7102, 0x001b}, true);
     writer(set);
     // TAS.B, three GBR byte updates, TRAPA #32 and RTE with a slot.
-    add(set, 0xb000, {0x431b, 0xcd0f, 0xce03, 0xcf40, 0xc320, 0x001b, 0x002b, 0x7401});
+    add(set, 0xb000, {0x431b, 0xcd0f, 0xce03, 0xcf40, 0xc320, 0x001b, 0x002b, 0x7401,
+                      0x412f, 0x012f, 0x411f, 0x011f, 0x001b, 0x0009});
+    if (argc == 4) {
+      std::ifstream code(argv[3]);
+      for (unsigned i = 0; i < 37; ++i) {
+        std::vector<uint16_t> words(16);
+        for (auto &word : words)
+          require(bool(code >> std::hex >> word));
+        add(set, 0x060ff800, words);
+      }
+    }
   } else if (argc == 4 && std::string_view(argv[2]) == "--disc") {
     const auto loaded = load_cue_disc(argv[3]);
     if (!loaded.disc)

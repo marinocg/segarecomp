@@ -669,6 +669,7 @@ static void conditional_events(void) {
           assert(!s.pending && s.pc == pc + 4);
         }
         assert(sh2_run(&s, 1) == SH2_EVENT && mem.depth == 1 && s.pc == 0x6010);
+        assert(!s.pending && !s.untaken && !s.slot_image && !s.slot_pc && !s.target);
         const sh2_frame *f = &mem.stack[0];
         assert(f->pc == pc + 4 && f->pc != pc + 2 && f->sr == t);
         assert(f->vector_address == (i < 4 ? 0x8018u : 0x8024u));
@@ -679,6 +680,34 @@ static void conditional_events(void) {
         assert(sh2_run(&s, 1) == SH2_EVENT && !s.pending && !s.untaken);
         assert(!s.slot_image && !s.slot_pc && !s.target && s.pc == 0x600c);
       }
+    }
+  }
+}
+
+// An NMI arriving between issue and slot execution must not consume
+// the request on refusal, or displace a taken slot exception.
+static void slot_priority(void) {
+  for (unsigned branch = 0; branch < 2; ++branch) {
+    for (unsigned t = 0; t < 2; ++t) {
+      event_memory mem = {0};
+      uint32_t pc = 0x6028 + 4 * branch;
+      sh2_state s = initial(&mem, pc);
+      s.sr = t;
+      assert(sh2_run(&s, 1) == SH2_BUDGET);
+      s.nmi = 1;
+      s.irq_level = 15;
+      mem.fault = 2;
+      int taken = branch != t;
+      assert(sh2_run(&s, 1) == (taken ? SH2_FRAME_ERROR : SH2_UNSUPPORTED_SLOT));
+      assert(!mem.depth && s.pending && s.nmi && s.pc == pc + 2 && s.target == pc + 4);
+      assert(s.slot_pc == s.pc && s.slot_image == 9 && s.r[15] == 0x1000 && s.sr == t);
+      if (!taken)
+        continue;
+      mem.fault = 0;
+      assert(sh2_run(&s, 1) == SH2_EVENT && mem.depth == 1 && s.nmi && !s.pending);
+      assert(mem.stack[0].vector_address == 0x8018 && mem.stack[0].pc == pc + 4);
+      assert(sh2_run(&s, 1) == SH2_EVENT && mem.depth == 2 && !s.nmi);
+      assert(mem.stack[1].vector_address == 0x802c && mem.stack[1].pc == 0x6010);
     }
   }
 }
@@ -860,6 +889,7 @@ int main(int argc, char **argv) {
   exceptions();
   events();
   conditional_events();
+  slot_priority();
   wake_retry();
   timing_branches();
   timing_loads();

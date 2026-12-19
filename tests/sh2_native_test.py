@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+import sh2_probes
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT/"tools"))
@@ -233,6 +235,10 @@ def run(exe, cc, mode=None):
         if not result or result != replay():
             raise ValueError("nondeterministic replay")
         report = catalog(exe, result, first[1], first[0])
+        digest = hashlib.sha256(sh2_probes.build(None).encode("ascii")).hexdigest()
+        if digest != "473b78c8a49191c99fd23c7b25638a57a56f03616bad58a13c3135cc73ad9724":
+            raise ValueError("SH7604 debugger probe inputs changed")
+        report["probe_manifest_sha256"] = digest
         report["source_sha256"] = hashlib.sha256(b"".join(first[1][k] for k in sorted(first[1]))).hexdigest()
         report["state_sha256"] = hashlib.sha256(result).hexdigest()
         report["fixture_candidates"], report["fixture_entries"] = map(int, first[0].split())

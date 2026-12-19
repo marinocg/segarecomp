@@ -187,13 +187,21 @@ static int matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
   return 1;
 }
 
+// Composite accesses have no per-beat wait plan. Refuse occupied RAM
+// before reading either operand, touching cache state or publishing a frame.
+static int occupied(sat_machine *m, uint32_t address) {
+  return sat_ram(m, physical(address), 1) && m->busy_until[bank(address)] > m->now;
+}
+
 static sh2_stop pair(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *a,
                      uint32_t *b) {
   sat_chip *c = ctx;
   if (c->held || c->unknown_visibility || c->issuing ||
       (c->line_valid && (first - SAT_HIGH < sizeof c->line || second - SAT_HIGH < sizeof c->line)))
     return SH2_PAIR_UNAVAILABLE;
-  sat_machine *m = ((sat_chip *)ctx)->board;
+  sat_machine *m = c->board;
+  if (occupied(m, first) || occupied(m, second))
+    return SH2_PAIR_UNAVAILABLE;
   const uint8_t *x = sat_source(m, physical(first), width),
                 *y = sat_source(m, physical(second), width);
   if (!x || !y)
@@ -202,6 +210,10 @@ static sh2_stop pair(void *ctx, uint32_t first, uint32_t second, unsigned width,
   *a = sat_read_be(x, width);
   y = sat_cached(c, second, y, 0);
   *b = sat_read_be(y, width);
+  if (m->trace) {
+    m->trace(m->observer, m->now, c->id, first, width, 0, *a);
+    m->trace(m->observer, m->now, c->id, second, width, 0, *b);
+  }
   return SH2_OK;
 }
 
@@ -236,7 +248,9 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   uint32_t top = c->boot.stack_top;
   uint8_t *sr = sat_ram(m, f->sr_address, 4), *pc = sat_ram(m, f->pc_address, 4);
   const uint8_t *vector = sat_source(m, physical(f->vector_address), 4);
-  if (c->issuing || !sr || !pc || !vector || f->pc_address < top - 4096 || f->sr_address >= top ||
+  if (c->held || c->unknown_visibility || occupied(m, f->sr_address) ||
+      occupied(m, f->pc_address) || occupied(m, f->vector_address) ||
+      c->issuing || !sr || !pc || !vector || f->pc_address < top - 4096 || f->sr_address >= top ||
       f->vector_address - c->cpu.vbr >= 1024 ||
       (c->line_valid && f->vector_address - SAT_HIGH < sizeof c->line))
     return SH2_FRAME_ERROR;
@@ -254,6 +268,11 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
     sat_write_be(pc_hit, 4, f->pc);
   sat_write_be(sr, 4, f->sr);
   sat_write_be(pc, 4, f->pc);
+  if (m->trace) {
+    m->trace(m->observer, m->now, c->id, f->sr_address, 4, 1, f->sr);
+    m->trace(m->observer, m->now, c->id, f->pc_address, 4, 1, f->pc);
+    m->trace(m->observer, m->now, c->id, f->vector_address, 4, 0, *handler);
+  }
   return SH2_OK;
 }
 

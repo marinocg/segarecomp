@@ -150,6 +150,10 @@ static inline void sh2_commit(sh2_state *s, uint64_t total, unsigned loaded) {
   s->wait_states = 0;
   s->previous_load = loaded;
 }
+static inline void sh2_clear_slot(sh2_state *s) {
+  s->pending = s->untaken = 0;
+  s->slot_image = s->slot_pc = s->target = 0;
+}
 static inline sh2_stop sh2_enter(sh2_state *s, unsigned vector, uint32_t saved_pc, unsigned level,
                                  sh2_stop unavailable, unsigned states) {
   if (s->pending && s->untaken)
@@ -173,7 +177,8 @@ static inline sh2_stop sh2_enter(sh2_state *s, unsigned vector, uint32_t saved_p
   s->pc = handler;
   if (level)
     s->sr = (s->sr & ~0xf0u) | (level << 4);
-  s->pending = s->sleeping = s->inhibit = 0;
+  sh2_clear_slot(s);
+  s->sleeping = s->inhibit = 0;
   return SH2_EVENT;
 }
 
@@ -209,8 +214,8 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
     s->previous_load = 0;
     s->vbr = 0;
     s->sr = 0xf0u;
-    s->pending = s->sleeping = s->inhibit = s->untaken = 0;
-    s->slot_image = s->slot_pc = s->target = 0;
+    sh2_clear_slot(s);
+    s->sleeping = s->inhibit = 0;
     s->nmi = s->address_error = s->dma_error = 0;
     s->reset = SH2_NO_RESET;
     return SH2_EVENT;

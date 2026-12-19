@@ -239,6 +239,46 @@ aliased registers, upper-bit corruption and unsaturated carry and borrow.
 These are authored checks. Untaken illegal-slot priority, partial frame
 writes, noncanonical saturated MAC.L and order-sensitive reads remain open.
 
+### Transaction replay and independent capture
+
+A committed slot, exception or reset clears the saved slot identity and
+destination. A refused frame preserves the continuation and the request.
+The Saturn adapter preflights both operands or all three frame addresses
+against occupied RAM before touching data or cache state. Retry after the
+reservation expires. The observer sees successful transactions in logical
+order at one scheduler timestamp. This includes cache hits. These records
+describe the adapter contract only. They cannot establish external bus order
+or elapsed hardware cycles. The IRQ and DMA replay digests now include the
+pushes, vector reads and RTE pops.
+
+Build the [standalone probes](../../tests/sh2_probes.py) with
+`python3 tests/sh2_probes.py /tmp/sh7604`. The output contains 37 authored
+big-endian RAM images and a SHA-256 manifest. The native Saturn test compiles
+only the first 32 bytes of each image, loads its data unchanged and checks
+the state through the test instruction or handler entry. The existing oracle
+count excludes these probes.
+
+For independent capture, use an isolated SH7604 debugger target with writable
+high RAM, cache disabled, multiplier enabled, slave held and other bus masters
+idle. Start each image from a fresh setup. Load 2048 bytes at B = 0x060ff800
+and execute at B with interrupts masked. The probe replaces VBR, SP and SR.
+It has no return path. Use external observation without single-stepping
+between branch and slot. The instruction under test starts at B+0x18.
+A normal exit loops at B+0x1c. Each installed exception vector v loops at
+B+0x500+4v. Record the first entry before letting the loop run.
+
+| Input | Distinguishing observations |
+| --- | --- |
+| bt/bf, both T values | The displacement is zero. Compare ordinary illegal entry (4) with slot illegal entry (6), and saved PC B+0x1a with B+0x1c. Capture the saved PC and SR at B+0x7f8 and B+0x7fc. Record any other outcome separately. |
+| sleep and sleep slots | Record whether sleep or a vector comes first. After confirmed sleep, pulse NMI once and inspect vector 11 and the saved PC. Repeat with the pulse before SLEEP as an early-wake control. |
+| mac2/mac4 | Capture MACH, MACL, SR, R1, R2 and both operand addresses in order. With S clear check full-width carry or borrow. With S set distinguish preserved MACH from setting bit 0 for MAC.W, and sign extension from truncated high bits for MAC.L. The flip cases invert MACH bit 31 before execution. |
+| alias0/alias1 | Distinct operands start at B+0x80 and B+0x90. Aliased reads use consecutive elements from B+0x80. Check both increments. A product alone cannot establish read order. |
+
+Keep raw traces separate from predictions. Include the binary digest, board
+revision, region, clock, initial state, event edges, capture method, cycle
+uncertainty and repeated observations. No physical capture is bundled.
+Keep disputed stops until independently reviewed.
+
 ## Timing and qualification
 
 The finite instruction budget can split a delayed branch from its slot.

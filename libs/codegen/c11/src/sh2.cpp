@@ -364,7 +364,7 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
     o << "s->untaken=" << (conditional ? "!take" : "0")
       << ";s->pending=1;s->pc+=2u;s->slot_image=s->image;s->slot_pc=s->pc;";
   else if (i.effect != E::transfer)
-    o << "\ns->pc=s->pending?s->target:s->pc+2u;s->pending=0;";
+    o << "\nif(s->pending){s->pc=s->target;sh2_clear_slot(s);}else{s->pc+=2u;}";
   o << "\nsh2_commit(s,total," << i.loaded << "u);return "
     << (i.effect == E::sleep ? "SH2_SLEEPING" : "SH2_OK") << ";}\n";
 }
