@@ -5,6 +5,10 @@ Status: [synthetic dual-CPU replay](../../tests/saturn_native.c) on the
 [SH-2 slice](sh2.md). Sections beyond the bounded replay describe the design. No firmware boot, physical scanout, audio or game compatibility
 has been demonstrated. Source keys refer to the [hardware ledger](../references/sh2.md).
 
+See [startup, devices and qualification](saturn-startup-and-devices.md)
+for the current S04–S06H profiles. The earlier replay descriptions below
+document the original fixtures.
+
 ## Native execution boundary
 
 Emit one SH-2 executable image set per build. Give its programs distinct
@@ -228,7 +232,7 @@ build/dev/platforms/saturn/saturn-aot "$out/dual.bin" 260 > "$out/dual.c"
 cc -std=c11 -Ilibs/codegen/c11/include -Iplatforms/saturn \
   "$out/dual.c" tests/saturn_dual.c platforms/saturn/machine.c \
   platforms/saturn/cache.c platforms/saturn/chip.c platforms/saturn/cd.c \
-  platforms/saturn/scu.c platforms/saturn/video.c platforms/saturn/headless.c \
+  platforms/saturn/smpc.c platforms/saturn/scu.c platforms/saturn/video.c platforms/saturn/headless.c \
   -o "$out/replay"
 "$out/replay" --trace > "$out/synthetic.csv"
 ```
@@ -365,7 +369,7 @@ interrupt tables. The following timing and raster rules are fixture conventions.
   and distorted sprites with horizontal top and bottom, then END within
   64 records. Interpolate inclusive edges with truncation toward zero
   and use nearest lower texel indices. Bit 15 marks opaque direct color.
-  Invalid lists cannot publish a buffer. No blending, general perspective,
+  Invalid lists cannot publish a buffer. This fixture excludes blending, general perspective,
   automatic erase timing, cycle-pattern arbitration or hardware pixel claim.
 
 The reference is a sparse literal pixel grid padded with black to

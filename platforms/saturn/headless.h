@@ -13,6 +13,7 @@ typedef struct {
   unsigned count;
   size_t sectors;
   const char *sha256;
+  unsigned sector_bytes;
 } sat_program;
 
 typedef struct {

@@ -2,6 +2,7 @@
 #define SEGARECOMP_SATURN_MACHINE_H
 
 #include "chip.h"
+#include "dsp.h"
 #include "segarecomp/codegen/c11/runtime/sh2_runtime.h"
 
 enum {
@@ -78,12 +79,16 @@ struct sat_machine {
   struct sat_cd *cd;
   struct sat_video *video;
   sat_chip chip[2];
+  sat_dsp dsp;
   uint32_t ims;
+  uint32_t rsel, abus_config[3], abus_ack;
   struct {
     uint32_t src, dst, bytes, add;
-  } d0;
+    int indirect;
+    unsigned factor;
+  } channel[3];
   // Optional resident image with guarded overlays. Zero disables routing.
-  uint32_t resident, code_size;
+  uint32_t resident, code_size, firmware_image;
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];
@@ -91,6 +96,8 @@ struct sat_machine {
   uint8_t cartridge[1024];
   struct {
     uint32_t src, dst, remaining;
+    unsigned level, index, count, armed, stopped;
+    struct sat_span { uint32_t src, dst, length; } spans[32];
     uint64_t due, acknowledgements, irq_due;
     int finishing, pending, masked, from_cd;
   } dma;
@@ -103,11 +110,21 @@ struct sat_machine {
   uint32_t command_ticks, release_ticks, capture_ticks, scu_ticks, wake_ticks;
   uint64_t now, command_due, completed;
   unsigned command;
+  struct {
+    uint8_t in[7], out[32], settings[4], time[7], sf, status, connected[2];
+    uint16_t buttons[2];
+    uint8_t ddr[2], pdr[2], iosel;
+    uint64_t epoch;
+    int pending, reset_disabled;
+  } smpc;
   sat_trace trace;
   void (*boundary)(void *, const sat_boundary *);
   void *observer;
 };
 
+void sat_pad(sat_machine *, unsigned port, int connected, uint16_t pressed);
+sh2_stop sat_smpc(sat_machine *, unsigned, int, uint32_t *);
+void sat_smpc_complete(sat_machine *);
 sh2_stop sat_receive(sat_chip *, uint8_t byte, int framing_error);
 sh2_stop sat_request_dma(sat_chip *, unsigned channel);
 sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);

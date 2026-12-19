@@ -16,6 +16,8 @@ void sat_chip_reset(sat_chip *c) {
                        .ssr = 0x84,
                        .tdr = 255,
                        .brr = 255,
+                       .bcr1 = (uint16_t)(0x03f0u | (c->id << 15)),
+                       .bcr2 = 0xfc,
                        .wcr = 0xaaff};
   c->io.timer_due = c->board->now; // epoch until first FRT access
   c->internal_irq = 0;
@@ -419,6 +421,30 @@ static sh2_stop bsc(sat_onchip *r, unsigned off, unsigned w, int write, uint32_t
   if (write && w == 4 && (*v >> 16) != 0xa55a)
     return SH2_OK;
   switch (off) {
+  // H 7.2.1–4. Preserve pin-strapped arbitration and the 32-bit bus.
+  // Limit dynamic memory configuration to the synchronous area-3 profile.
+  case 0x1e0:
+    if (!write)
+      *v = r->bcr1;
+    else if ((*v & 0x7ffe) != 0x03f0)
+      return SH2_UNSUPPORTED;
+    else
+      r->bcr1 = (uint16_t)((r->bcr1 & 0x8000) | (*v & 0x7fff));
+    break;
+  case 0x1e4:
+    if (!write)
+      *v = r->bcr2;
+    else if ((*v & 0xffff) != 0xfc)
+      return SH2_UNSUPPORTED;
+    break;
+  case 0x1ec:
+    if (!write)
+      *v = r->mcr;
+    else if (*v & 0xff07)
+      return SH2_UNSUPPORTED;
+    else
+      r->mcr = (uint16_t)*v;
+    break;
   case 0x1e8:
     if (write) {
       // Only the basic-cycle profiles with no external wait assertion.
@@ -564,6 +590,8 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
     return word(&r->vcrc, off, w, write, v, 0x7f7f);
   case 0x68:
     return word(&r->vcrd, off, w, write, v, 0x7f00);
+  case 0xe0:
+    return word(&r->icr, off, w, write, v, 0x0101);
   case 0xe2:
     return word(&r->ipra, off, w, write, v, 0xfff0);
   case 0xe4:

@@ -15,7 +15,7 @@ typedef struct {
 
 typedef struct {
   sat_cache cache;
-  uint16_t ipra, iprb, vcra, vcrb, vcrc, vcrd, vcrwdt;
+  uint16_t icr, ipra, iprb, vcra, vcrb, vcrc, vcrd, vcrwdt;
   uint16_t frc, ocra, ocrb, capture;
   uint8_t tier, flags, seen, tcr, tocr, configured;
   uint64_t timer_due;
@@ -30,7 +30,7 @@ typedef struct {
   uint64_t serial_due;
   uint32_t bara, bamra, bbr, brcr, barb, bamrb, bbrb, bdrb, bdmrb;
   int breakpoint;
-  uint16_t wcr, rtcsr, rtcnt, rtcor;
+  uint16_t bcr1, bcr2, mcr, sdram_mode, wcr, rtcsr, rtcnt, rtcor;
   uint64_t refresh_due;
   unsigned wait, waits_enabled;
 } sat_onchip;
