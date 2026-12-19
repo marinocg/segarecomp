@@ -462,12 +462,52 @@ static void v2_formats(void) {
   assert(put(SAT_V2, 4, 0x801f83e0) == SH2_OK);
   row();
   assert(video.frame[0][0] == 31 && video.frame[0][1] == 992);
+  // Negative X scale walks backward from the rightmost source dot.
+  assert(put(SAT_V2 + 8192 + 76, 4, 0xffff0000) == SH2_OK);
+  assert(put(SAT_V2 + 1022, 2, 0xfc00) == SH2_OK);
+  row();
+  assert(video.frame[0][1] == 31744);
+  reg16(0x3a, 0x800);
+  row();
+  assert(video.frame[0][1] == 0);
+  reg16(0x3a, 0);
+  assert(put(SAT_V2 + 8192 + 76, 4, 65536) == SH2_OK);
   assert(put(SAT_V2 + 8192 + 28, 4, 0) == SH2_OK && put(SAT_V2 + 8192 + 44, 4, 0) == SH2_OK);
   assert(put(SAT_V2 + 8192 + 32, 4, 0xffff0000) == SH2_OK &&
          put(SAT_V2 + 8192 + 40, 4, 65536) == SH2_OK);
   assert(put(SAT_V2 + 1024, 2, 0xffff) == SH2_OK);
   row();
   assert(video.frame[0][1] == 32767);
+}
+
+static void rotated_frame(void) {
+  start();
+  m.video = &video;
+  for (unsigned indexed = 0; indexed < 2; ++indexed) {
+    sat_video_init(&video, 0);
+    reg16(0, 0x8001);
+    reg16(0xe0, indexed ? 8 : 32);
+    reg16(0xf0, 1);
+    reg16(0xbe, 4096);
+    assert(put(SAT_PTMR - 4, 2, 2 + indexed) == SH2_OK);
+    // Each output column advances down one source row, starting at
+    // the final column via a negative half-pixel origin.
+    assert(put(SAT_V2 + 8192, 4, 0xffff8000) == SH2_OK);
+    assert(put(SAT_V2 + 8192 + 24, 4, 65536) == SH2_OK);
+    for (unsigned i = 0; i < 4; i++) {
+      unsigned off = (i * 512 + 511) * (indexed ? 1 : 2);
+      if (indexed) {
+        video.fb[0][off] = (uint8_t)(i + 1);
+        assert(put(SAT_CRAM + 2 * (i + 1), 2, i + 1) == SH2_OK);
+      } else {
+        video.fb[0][off] = 128;
+        video.fb[0][off + 1] = (uint8_t)(i + 1);
+      }
+    }
+    row();
+    for (unsigned i = 0; i < 4; i++)
+      assert(video.frame[0][i] == i + 1);
+  }
 }
 
 static void fields(void) {
@@ -529,6 +569,7 @@ static void fields(void) {
 }
 
 int main(void) {
+  rotated_frame();
   fields();
   clocks();
   peripherals();

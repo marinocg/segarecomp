@@ -281,17 +281,29 @@ static unsigned compose(const sat_video *v, unsigned top, unsigned under, unsign
   }
   return result;
 }
+// VDP2 manual 6.3. Framebuffer readout uses just the start coordinates
+// and increments of parameter A. Keep nine fractional bits at each step.
+static unsigned frame_axis(const sat_video *v, unsigned axis, unsigned x, unsigned y) {
+  unsigned p = (table(v, 0xbc) & ~255u) + axis * 4;
+  int64_t left = fixed(v, p, 29) + (int64_t)y * fixed(v, p + 12, 19);
+  int step = signbits((unsigned)fixed(v, p + 20, 19) >> 7, 12);
+  int origin = signbits((unsigned)(left >> 7), 20);
+  return (unsigned)(origin + (int)x * step) >> 9;
+}
+
 static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
   unsigned layers = reg(v, 32), sp = reg(v, 0xe0), type = sp & 15;
   const uint8_t *front = v->fb[v->front];
   unsigned sx = x / (v->width > 352 ? 2u : 1u), sy = y & 255;
   unsigned pixel;
-  if (v->tvmr & 1) {
-    if ((v->tvmr & 7) == 3)
-      pixel = front[(y & 511) * 512 + sx];
-    else
-      pixel = front[sy * 1024 + x];
-  } else
+  if (v->tvmr & 2) {
+    unsigned column = frame_axis(v, 0, sx, y) & 511;
+    unsigned line = frame_axis(v, 1, sx, y);
+    pixel = (v->tvmr & 1) ? front[(line & 511) * 512 + column]
+                          : word(front + 2 * ((line & 255) * 512 + column));
+  } else if (v->tvmr & 1)
+    pixel = front[sy * 1024 + x];
+  else
     pixel = word(front + 2 * (sy * 512 + sx));
   int window = (sp & 16) && (pixel & 32768) && type >= 2 && type < 8;
   unsigned back = table(v, 0xac);

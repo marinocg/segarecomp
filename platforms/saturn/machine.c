@@ -169,10 +169,12 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     int commit = write && address == SAT_CR1 + 12 && m->cd->latency;
     if (commit && UINT64_MAX - m->now < m->cd->latency)
       return SH2_CYCLE_OVERFLOW;
-    int play = write && address == SAT_CR1 + 12 && (m->cd->cr[0] >> 8) == 16;
+    int play = write && address == SAT_CR1 + 12 &&
+               ((m->cd->cr[0] >> 8) == 16 || (m->cd->cr[0] >> 8) == 0x74);
     unsigned period = m->cd->period ? m->cd->period : m->smpc.hz / 75;
     if (play && UINT64_MAX - m->now < (uint64_t)m->cd->latency + period)
       return SH2_CYCLE_OVERFLOW;
+    uint16_t pending = m->cd->disc ? m->cd->hirq : 0;
     sh2_stop result = sat_cd_bus(m->cd, address, width, write, value);
     if (result != SH2_OK)
       return result;
@@ -182,8 +184,8 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     }
     if (commit) {
       m->cd->due = m->now + m->cd->latency;
-      m->cd->response = m->cd->hirq;
-      m->cd->hirq = 0;
+      m->cd->response = m->cd->hirq & (uint16_t)~pending;
+      m->cd->hirq = pending;
     }
   } else if (m->video && address >= SAT_V1 && address < SAT_TVMD + 0x120) {
     sh2_stop result = sat_video_bus(m->video, m->now, address, width, write, value);

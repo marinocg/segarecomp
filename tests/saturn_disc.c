@@ -193,6 +193,31 @@ static void drive(sat_cd *cd) {
   request(0x7400, 0, 0, 2);
   assert(cd->partitions[0].count == 1 &&
          !memcmp(cd->partitions[0].data[1], bytes + 20 * 2048, 2048));
+  // Six sectors through a four-sector partition. Interleave the last
+  // command word with the fourth arrival, then consume via PIO.
+  file[2] = file[9] = 2;
+  file[11] = file[16] = 48;
+  cd->period = 7;
+  bytes[2 * 2048] = 0xab;
+  request(0x7400, 0, 0x100, 2);
+  assert(sat_run(&board, 3) == SH2_BUDGET && cd->partitions[1].count == 3);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x6300);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0x100);
+  assert(sat_run(&board, 2) == SH2_BUDGET && (cd->hirq & SAT_BFUL));
+  put(SAT_CR1 + 12, 2);
+  assert((cd->hirq & SAT_CSCT) && (cd->hirq & SAT_DRDY));
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(sat_run(&board, 2) == SH2_BUDGET && (cd->hirq & SAT_EFLS));
+  assert(cd->partitions[1].count == 4 && !cd->sector_due && get(SAT_CD_DATA) == 0xab00);
+  for (unsigned i = 1; i < 2048; i++)
+    (void)get(SAT_CD_DATA);
+  assert((cd->hirq & SAT_EFLS) && (cd->hirq & SAT_EHST) && !cd->buffered);
+  request(0x7400, 2, 0x200, 2);
+  assert(cd->sector_due && cd->next_fad == 154);
+  request(0x7500, 0, 0, 0);
+  assert(!cd->sector_due && !cd->file_partition && !cd->partitions[2].count);
 }
 
 int main(int argc, char **argv) {

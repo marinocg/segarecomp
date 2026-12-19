@@ -15,6 +15,7 @@ enum {
   SAT_PEND = 16,
   SAT_BFUL = 8,
   SAT_ESEL = 64,
+  SAT_EFLS = 512,
   SAT_FILTERS = 4,
   SAT_DEPTH = 4
 };
@@ -46,7 +47,7 @@ typedef struct sat_cd {
   const unsigned *file_frames;
   unsigned raw_frames;
   uint64_t sector_due;
-  unsigned period, next_fad, stop_fad;
+  unsigned period, next_fad, stop_fad, file_partition;
   void (*audio)(void *, unsigned, const uint8_t *);
   void *audio_context;
   const uint8_t (*subheaders)[4];

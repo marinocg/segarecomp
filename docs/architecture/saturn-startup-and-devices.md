@@ -165,7 +165,7 @@ identified guest probes demonstrate native guest control.
 | S06C | Clock changes with fractional RTC carry, reset button edges, slave and sound control, system reset, software NMI, calendar, retained settings, direct digital ports and segmented digital and analog tap packets | More direct peripheral protocols and reset timing |
 | S06D | Synthetic controller identity, seek and pause, TOC, Q timing, selectors, multi-sector PIO and DMA, FIFO get, delete and put, mixed-track streaming and CD-DA callbacks, ISO navigation, file info and bounded reads | Multi-file layouts, audio sink integration, sector timing and more directory layouts |
 | S06E | Authorized no-disc reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and guarded post-firmware IP through first file and replacement | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
-| S06F | Linked command lists, clipping, all six texture encodings, mirrored sampling, end codes, anchors, opposing-edge quads, lines, mesh, shading, blending, indexed and RGB framebuffers, command-by-command execution, mid-list cancellation and swap | Rotation readout, exact edge coverage, erase and drawing cadence |
+| S06F | Linked command lists, clipping, all six texture encodings, mirrored sampling, end codes, anchors, opposing-edge quads, lines, mesh, shading, blending, indexed and RGB framebuffers with rotation readout, command-by-command execution, mid-list cancellation and swap | Exact edge coverage, erase and drawing cadence |
 | S06G | NBG0–3 cells, bitmaps, palette and direct colors, line and cell scroll, mosaic, rotation tables, windows, sprite priority and calculation conditions, scheduled VDP2 DMA grants, color math and progressive and interlaced fields | Coefficient modes, special priority combinations, CPU and display fetch contention, register latch timing and independent captures |
 | S06H | Assembled pad probe, compiled guest ISO selection, per-field replay, whole-board comparison across budgets, portable field checkpoints on headless and SDL3 dummy | Independent guest and hardware captures for each family and complete inventory sign-off |
 
@@ -194,7 +194,9 @@ FAD per synthetic transport edge. A full partition stalls without consuming
 a sector. An optional sink receives 2352-byte audio frames and silence in
 pregaps. Neither runner sends these frames to a host audio device. A caller providing sector subheaders must retain
 one four-byte tuple per cooked sector. Each of four partitions holds four
-sectors. A file read must fit completely. PIO and filesystem reads grant
+sectors. Multi-sector file reads pause on a full partition and resume
+as the guest drains the queue. The test reads six sectors, interleaves
+command words with arrivals and cancels a second read. PIO and filesystem reads grant
 no executable authority. A scheduled response withholds its completion
 until the configured edge.
 
@@ -213,6 +215,8 @@ tick. CPU and background fetches still test for an available code per bank.
 VDP1 validates the list before erase, snapshots commands and clipping state,
 and issues one command per synthetic tick. Texture and shading data remain
 live. ENDR prevents later commands and completion while retaining issued
-pixels. Erase is immediate and individual primitives are atomic.
+pixels. The [rotation readout](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p06_33.htm)
+test compares four columns in both 8-bit and 16-bit modes with a negative
+half-pixel starting coordinate. Erase is immediate and individual primitives are atomic.
 
 Preserve the six timing gaps and eight CPU exclusions in the strict gate.
