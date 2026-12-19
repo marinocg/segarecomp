@@ -1,0 +1,89 @@
+#ifndef SEGARECOMP_SATURN_MACHINE_H
+#define SEGARECOMP_SATURN_MACHINE_H
+
+#include "segarecomp/codegen/c11/runtime/sh2_runtime.h"
+
+enum {
+  SAT_LOW = 0x00200000, SAT_HIGH = 0x06000000, SAT_SIZE = 0x100000,
+  SAT_COMREG = 0x2010001f, SAT_SSHON = 2, SAT_SSHOFF = 3,
+  SAT_TO_SLAVE = 0x21000000, SAT_TO_MASTER = 0x21800000,
+  SAT_SCU = 0x05fe0000, SAT_ABUS = 0x02000000, SAT_DMA = 2, SAT_DMA_END = 0x4b,
+  SAT_CAPTURE = 0x60, SAT_HZ = 28636400, SAT_MASTER = 0, SAT_SLAVE = 1
+};
+
+typedef struct {
+  uint32_t image, entry, stack_top, vbr;
+  uint32_t request, reply, notify;
+} sat_vector;
+
+typedef struct sat_machine sat_machine;
+
+// One predeclared external transaction on the next generated boundary.
+// The caller supplies bus occupancy, never the SH-2 instruction cost.
+typedef enum { SAT_FETCH, SAT_READ, SAT_WRITE } sat_access;
+typedef struct {
+  uint32_t image, pc, address, width, occupancy;
+  sat_access kind;
+  uint64_t requested;
+} sat_request;
+typedef struct {
+  sat_machine *board;
+  unsigned id;
+  sat_vector boot;
+  sh2_state cpu;
+  sat_request request;
+  uint64_t fetch_wait, data_wait;
+  int issuing, accessed;
+  int held, capture;
+  uint64_t ready, captures, acknowledgements;
+  uint64_t capture_due, wake_due;
+  int waking, standby;
+  int unknown_wait, unknown_visibility;
+  // Explicit replay snapshot of the first high RAM line on this chip.
+  uint8_t line[16];
+  int line_valid, line_enabled;
+} sat_chip;
+
+typedef void (*sat_trace)(void *, uint64_t, unsigned, uint32_t, unsigned, int, uint32_t);
+
+// Owns both bus contexts. Keep its address stable after initialization.
+struct sat_machine {
+  struct sat_cd *cd;
+  struct sat_video *video;
+  sat_chip chip[2];
+  uint32_t ims;
+  struct { uint32_t src, dst, bytes, add; } d0;
+  // Optional resident image with guarded overlays. Zero disables routing.
+  uint32_t resident, code_size;
+  uint8_t low[SAT_SIZE], high[SAT_SIZE];
+  uint8_t cartridge[1024];
+  struct {
+    uint32_t src, dst, remaining;
+    uint64_t due, acknowledgements, irq_due;
+    int finishing, pending, masked, from_cd;
+  } dma;
+  // Independent synthetic banks. Zero occupancy disables DMA contention.
+  uint64_t busy_until[2];
+  uint32_t dma_occupancy;
+  int sound_held;
+  int unknown_control_delay, unknown_wake_delay;
+  // Scripted external ticks. Never include nominal CPU exception entry.
+  uint32_t command_ticks, release_ticks, capture_ticks, scu_ticks, wake_ticks;
+  uint64_t now, command_due, completed;
+  unsigned command;
+  sat_trace trace;
+  void *observer;
+};
+
+sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);
+sh2_stop sat_plan(sat_chip *, sat_access, uint32_t address, unsigned width, uint32_t occupancy);
+sh2_stop sat_fill(sat_chip *);
+void sat_purge(sat_chip *);
+void sat_slave(sat_machine *, int start);
+sh2_stop sat_bus(void *, uint32_t, unsigned, int, uint32_t *);
+sh2_stop sat_scu(sat_machine *, unsigned, unsigned, int, uint32_t *);
+sh2_stop sat_dma_start(sat_machine *, uint32_t src, uint32_t dst, uint32_t length);
+void sat_dma_reset(sat_machine *);
+// One budget unit is one issued instruction, exception entry or device edge.
+sh2_stop sat_run(sat_machine *, uint64_t budget);
+#endif

@@ -1,0 +1,26 @@
+#ifndef SEGARECOMP_SATURN_VIDEO_H
+#define SEGARECOMP_SATURN_VIDEO_H
+#include "machine.h"
+
+enum {
+  SAT_V1 = 0x05c00000, SAT_FB = 0x05c80000, SAT_PTMR = 0x05d00004,
+  SAT_V2 = 0x05e00000, SAT_CRAM = 0x05f00000, SAT_TVMD = 0x05f80000,
+  SAT_WIDTH = 352, SAT_HEIGHT = 224, SAT_LINES = 263,
+  SAT_VIN = 0x40, SAT_VOUT = 0x41, SAT_HIN = 0x42, SAT_DRAW = 0x4d
+};
+
+typedef struct sat_video {
+  uint8_t v1[524288], v2[524288], cram[4096], reg[256];
+  uint8_t fb[2][512 * 256 * 2];
+  uint16_t frame[SAT_HEIGHT][SAT_WIDTH];
+  unsigned front, drawn, manual, exchange, line, hblank, frames;
+  unsigned pending, enabled;
+  uint64_t edge, done;
+} sat_video;
+
+void sat_video_init(sat_video *, uint64_t);
+sh2_stop sat_video_bus(sat_video *, uint64_t, uint32_t, unsigned, int, uint32_t *);
+uint64_t sat_video_due(const sat_video *);
+sh2_stop sat_video_edge(sat_video *);
+unsigned sat_video_irq(const sat_video *, unsigned *vector);
+#endif

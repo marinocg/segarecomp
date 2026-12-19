@@ -50,6 +50,12 @@ def main() -> None:
     sh2_directories = (ROOT / "libs" / "cpu" / "sh2" / "src", ROOT / "libs" / "cpu" / "sh2" / "include" / "segarecomp" / "cpu" / "sh2")
     if any(directory.exists() for directory in sh2_directories):
         sh2 = tuple(path for directory in sh2_directories for path in production_files(directory))
+        for token in ("platforms/", "machine/", "device/", "cpu/m68k", "cpu/z80", "codegen/"):
+            assert_no_include(sh2, token, "SH-2 CPU dependency violation")
+        lowering = (ROOT / "libs/codegen/c11/src/sh2.cpp", ROOT / "libs/codegen/c11/include/segarecomp/codegen/c11/sh2.hpp",
+                    ROOT / "libs/codegen/c11/include/segarecomp/codegen/c11/runtime/sh2_runtime.h")
+        for token in ("platforms/", "machine/", "device/", "cpu/m68k", "cpu/z80"):
+            assert_no_include(lowering, token, "SH-2 lowering dependency violation")
         assert_no_include(sh2, "machine/x32", "SH-2 must not depend on 32X machine policy")
         assert_no_include(sh2, "machine/saturn", "SH-2 must not depend on Saturn machine policy")
         assert_no_include(sh2, "device/sega/x32", "SH-2 must not depend on 32X device policy")
