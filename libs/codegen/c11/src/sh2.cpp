@@ -52,11 +52,18 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
     o << "const int take=(s->sr&1u)==" << i.when_t << "u;\n";
   if (!i.known_successor)
     o << "if(s->load_interlock && s->previous_load) return SH2_TIMING_UNAVAILABLE;\n";
+  o << "unsigned stall=s->load_interlock && (s->previous_load & " << i.consumers << "u);\n";
+  if (i.multiplier_memory)
+    o << "if(s->multiplier_interlock && s->multiplier_busy) return SH2_TIMING_UNAVAILABLE;\n";
+  else if (i.multiplier_access)
+    o << "if(s->multiplier_interlock && s->multiplier_busy > " << i.multiplier_access - 1
+      << "u) stall=s->multiplier_busy-" << i.multiplier_access - 1 << "u;\n";
   o << "uint64_t total;\nsh2_stop timing=sh2_reserve(s,";
   if (conditional)
     o << "take ? " << i.taken_states << "u : ";
-  o << i.states << "u,s->load_interlock && (s->previous_load & " << i.consumers
-    << "u),&total);\nif(timing!=SH2_OK) return timing;\n";
+  if (i.effect == E::accumulate)
+    o << "s->multiplier_interlock ? 2u : ";
+  o << i.states << "u,stall,&total);\nif(timing!=SH2_OK) return timing;\n";
   const auto set_t = [&](const std::string &bit) { o << "s->sr=(s->sr&~1u)|(" << bit << ");"; };
   switch (i.effect) {
   case E::clrmac:
@@ -365,7 +372,7 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
       << ";s->pending=1;s->pc+=2u;s->slot_image=s->image;s->slot_pc=s->pc;";
   else if (i.effect != E::transfer)
     o << "\nif(s->pending){s->pc=s->target;sh2_clear_slot(s);}else{s->pc+=2u;}";
-  o << "\nsh2_commit(s,total," << i.loaded << "u);return "
+  o << "\nsh2_commit(s,total," << i.loaded << "u," << i.multiplier_delay << "u);return "
     << (i.effect == E::sleep ? "SH2_SLEEPING" : "SH2_OK") << ";}\n";
 }
 } // namespace

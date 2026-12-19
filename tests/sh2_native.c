@@ -518,12 +518,13 @@ static void relative_transfers(void) {
 
 typedef struct {
   sh2_frame stack[4];
-  unsigned depth, fault;
+  unsigned depth, fault, attempts;
   uint32_t handler, reset_base;
 } event_memory;
 
 static sh2_stop stack_frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   event_memory *mem = ctx;
+  ++mem->attempts;
   assert(mem->depth < 4);
   assert(f->sr_address == 0xffcu - 8u * mem->depth);
   if (mem->fault == 1)
@@ -542,6 +543,7 @@ static sh2_stop stack_frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
 static sh2_stop read_frame(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *pc,
                            uint32_t *sr_or_sp) {
   event_memory *mem = ctx;
+  ++mem->attempts;
   assert(width == 4 && second == first + 4);
   if (first < 16) {
     assert(first == mem->reset_base);
@@ -895,6 +897,9 @@ int main(int argc, char **argv) {
   timing_loads();
   timing_events();
   timing_pairs();
+  timing_load_matrix();
+  timing_multiplier();
+  timing_event_edges();
   two_instances();
   oracle();
   return 0;

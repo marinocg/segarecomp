@@ -101,6 +101,9 @@ struct Instruction {
   // GPR masks for the basic MOV load-use profile (Hitachi §7.5).
   unsigned loaded = 0, consumers = 0;
   bool known_successor = false;
+  // Fixed IF/MA profile. First or second MA accesses the multiplier.
+  unsigned multiplier_access = 0, multiplier_delay = 0;
+  bool multiplier_memory = false;
   // Nominal issue states only. Zero means unknown.
   unsigned states = 0, taken_states = 0;
 };
