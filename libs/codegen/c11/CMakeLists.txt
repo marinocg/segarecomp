@@ -36,3 +36,8 @@ add_library(segarecomp_codegen_c11_z80_image src/z80_executable_image.cpp)
 add_library(segarecomp::codegen_c11_z80_image ALIAS segarecomp_codegen_c11_z80_image)
 target_link_libraries(segarecomp_codegen_c11_z80_image PUBLIC segarecomp::codegen_c11_z80 segarecomp::recompiler)
 segarecomp_enable_warnings(segarecomp_codegen_c11_z80_image)
+
+add_library(segarecomp_codegen_c11_sh2 src/sh2.cpp)
+add_library(segarecomp::codegen_c11_sh2 ALIAS segarecomp_codegen_c11_sh2)
+target_link_libraries(segarecomp_codegen_c11_sh2 PUBLIC segarecomp::codegen_c11 segarecomp::cpu_sh2 segarecomp::recompiler)
+segarecomp_enable_warnings(segarecomp_codegen_c11_sh2)

@@ -5,6 +5,7 @@
 add_subdirectory(core)
 add_subdirectory(cpu/m68k)
 add_subdirectory(cpu/z80)
+add_subdirectory(cpu/sh2)
 add_subdirectory(recompiler)
 add_subdirectory(device/sega/genesis)
 add_subdirectory(device/sega/psg)

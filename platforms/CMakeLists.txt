@@ -1,4 +1,5 @@
-# Machine/platform products. Genesis, Master System and Sega CD have code; other platforms are documentation only.
+# Machine and platform products.
 add_subdirectory(genesis)
 add_subdirectory(master-system)
 add_subdirectory(sega-cd)
+add_subdirectory(saturn)

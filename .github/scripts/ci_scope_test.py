@@ -42,6 +42,16 @@ class ScopeTest(unittest.TestCase):
         self.commit()
         self.assertEqual(scope(self.base), "documentation")
 
+    def test_saturn_prose_and_mixed_changes(self):
+        Path("docs/architecture").mkdir(parents=True)
+        Path("docs/architecture/sh2.md").touch()
+        self.commit()
+        self.assertEqual(scope(self.base), "documentation")
+        Path("libs/cpu/sh2").mkdir(parents=True)
+        Path("libs/cpu/sh2/decode.cpp").touch()
+        self.commit()
+        self.assertEqual(scope(self.base), "full")
+
     def test_release_documentation(self):
         Path("docs/product").mkdir(parents=True)
         Path("README.md").write_text("changed", encoding="utf-8")

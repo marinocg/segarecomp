@@ -3035,6 +3035,17 @@ add_test(NAME sega_cd_ram_cartridge_snapshot_test COMMAND ${Python3_EXECUTABLE} 
 set_property(TEST sega_cd_ram_cartridge_snapshot_test PROPERTY TIMEOUT 1800)
 set_property(TEST sega_cd_ram_cartridge_snapshot_test APPEND PROPERTY LABELS full fast)
 
+add_executable(sh2_fixture sh2_fixture.cpp)
+target_link_libraries(sh2_fixture PRIVATE segarecomp::codegen_c11_sh2 segarecomp::media)
+segarecomp_enable_warnings(sh2_fixture)
+add_test(NAME sh2_native_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/sh2_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER})
+set_property(TEST sh2_native_test APPEND PROPERTY LABELS full fast)
+
+add_test(NAME saturn_native_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/saturn_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} $<TARGET_FILE:saturn-aot>)
+set_property(TEST saturn_native_test APPEND PROPERTY LABELS full fast)
+
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so
 # every tier test is partitioned.
 include(${CMAKE_CURRENT_SOURCE_DIR}/ci_shards.cmake)

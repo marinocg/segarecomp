@@ -8,6 +8,12 @@ import sys
 DOC_CHECK_FILES = {
     b"README.md",
     b"CHANGELOG.md",
+    b"docs/architecture/sh2.md",
+    b"docs/architecture/saturn.md",
+    b"docs/references/sh2.md",
+    b"platforms/saturn/README.md",
+    b"platforms/32x/README.md",
+    b"platforms/README.md",
     b"CONTRIBUTING.md",
     # Reporting inputs audited against the product documentation checks.
     b"docs/product/compatibility-ledger.json",
