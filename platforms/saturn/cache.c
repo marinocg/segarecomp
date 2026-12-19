@@ -1,0 +1,100 @@
+#include "internal.h"
+#include <string.h>
+
+// Hitachi ADE-602-085C §8.4, tables 8.3–4. A tag contains V in bit 2.
+static void touch(sat_cache *cache, unsigned set, unsigned way) {
+  static const uint8_t keep[] = {7, 0x19, 0x2a, 0x34};
+  static const uint8_t put[] = {0, 0x20, 0x14, 0xb};
+  cache->lru[set] = (cache->lru[set] & keep[way]) | put[way];
+}
+
+static int lookup(const sat_cache *cache, uint32_t address) {
+  if (!(cache->ccr & 1) || address >= 0x20000000)
+    return -1;
+  unsigned set = (address >> 4) & 63;
+  for (unsigned way = (cache->ccr & 8) ? 2 : 0; way < 4; ++way) {
+    if (cache->tags[way][set] == ((address & 0x1ffffc00u) | 4)) {
+      return (int)way;
+    }
+  }
+  return -1;
+}
+
+const uint8_t *sat_peek(const sat_chip *c, uint32_t address) {
+  int way = lookup(&c->io.cache, address);
+  return way < 0 ? NULL : c->io.cache.bytes + way * 1024 + (address & 1023);
+}
+
+uint8_t *sat_hit(sat_chip *c, uint32_t address, int update) {
+  int way = lookup(&c->io.cache, address);
+  if (way < 0)
+    return NULL;
+  if (update)
+    touch(&c->io.cache, (address >> 4) & 63, (unsigned)way);
+  return c->io.cache.bytes + way * 1024 + (address & 1023);
+}
+
+// Only called with a complete cacheable line in ordinary memory.
+const uint8_t *sat_cached(sat_chip *c, uint32_t a, const uint8_t *p, int fetch) {
+  sat_cache *cache = &c->io.cache;
+  uint8_t *hit = sat_hit(c, a, 1);
+  if (hit)
+    return hit;
+  if (a >= 0x20000000 || !(cache->ccr & 1) || (cache->ccr & (fetch ? 2 : 4)))
+    return p;
+  unsigned set = (a >> 4) & 63, lru = cache->lru[set];
+  unsigned way = (lru & 1) ? 2 : 3;
+  if (!(cache->ccr & 8)) {
+    if ((lru & 0x38) == 0x38)
+      way = 0;
+    else if ((lru & 0x26) == 6)
+      way = 1;
+    else if ((lru & 0x15) == 1)
+      way = 2;
+    else
+      way = 3;
+  }
+  uint8_t *line = cache->bytes + way * 1024 + set * 16;
+  memcpy(line, p - (a & 15), 16);
+  cache->tags[way][set] = (a & 0x1ffffc00u) | 4;
+  touch(cache, set, way);
+  return line + (a & 15);
+}
+
+sh2_stop sat_array(sat_chip *c, uint32_t a, unsigned w, int write, uint32_t *v) {
+  sat_cache *cache = &c->io.cache;
+  unsigned set = (a >> 4) & 63;
+  if (a == 0xfffffe92u && w == 1) {
+    if (write) {
+      if (*v & 0x20)
+        return SH2_UNSUPPORTED;
+      if (*v & 16)
+        sat_purge(c);
+      if (*v & 1)
+        c->line_enabled = c->line_valid = 0;
+      cache->ccr = *v & 0xcf;
+    } else
+      *v = cache->ccr;
+  } else if (a >> 29 == 2 && write && w == 4) {
+    for (unsigned i = 0; i < 4; i++)
+      if ((cache->tags[i][set] & ~4u) == (a & 0x1ffffc00u))
+        cache->tags[i][set] &= ~4u;
+  } else if (a >> 29 == 3 && w == 4) {
+    uint32_t *tag = &cache->tags[cache->ccr >> 6][set];
+    if (write) {
+      if (*v & 0x3f0)
+        return SH2_UNSUPPORTED;
+      *tag = a & 0x1ffffc04u;
+      cache->lru[set] = 0;
+    } else
+      *v = *tag | ((unsigned)cache->lru[set] << 4);
+  } else if (a - 0xc0000000u < 4096) {
+    uint8_t *p = cache->bytes + (a & 4095);
+    if (write)
+      sat_write_be(p, w, *v);
+    else
+      *v = sat_read_be(p, w);
+  } else
+    return SH2_BUS_ERROR;
+  return SH2_OK;
+}

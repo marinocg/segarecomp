@@ -41,7 +41,7 @@ static void memory(void) {
     store(slave, end - 1, 1, 0xab);
     store(slave, end - 4, 2, 0x4321);
     assert(get(master, end - 4, 4) == 0x432156ab);
-    uint32_t invalid[] = {end, end - 3, 0, 0x26000000, 0x05d00000, UINT32_MAX};
+    uint32_t invalid[] = {end, end - 3, 0, 0x86000000, 0x05d00000, UINT32_MAX};
     uint32_t x = 0;
     for (unsigned j = 0; j < sizeof invalid / sizeof *invalid; ++j)
       assert(sat_bus(master->ctx, invalid[j], 4, 1, &x) == SH2_BUS_ERROR);
@@ -546,6 +546,10 @@ static void atomic_bytes(void) {
   master->image = 8;
   master->pc = 0xb000;
   master->gbr = master->r[3] = SAT_LOW + 2048;
+  m.busy_until[0]=1;
+  assert(sat_run(&m,1)==SH2_UPDATE_UNAVAILABLE && master->pc==0xb000);
+  assert(!master->cycles && !master->sr && !get(master,master->gbr,1));
+  m.now=1;
   assert(sat_run(&m, 1) == SH2_BUDGET && (master->sr & 1));
   assert(get(master, master->gbr, 1) == 128);
   master->pc = 0xb000;
@@ -556,7 +560,288 @@ static void atomic_bytes(void) {
   assert(sat_run(&m, 1) == SH2_UPDATE_UNAVAILABLE && !m.command && master->pc == 0xb000);
 }
 
+static uint8_t firmware[SAT_ROM_SIZE] = {0, 0, 0x80, 0, 6, 0x10, 0, 0,
+                                         0, 0, 0x90, 0, 6, 0x10, 0, 0};
+
+static void windows(void) {
+  boot();
+  m.rom = firmware;
+  sat_slave(&m, 1);
+  for (unsigned i = 0; i < 2; ++i) {
+    sh2_state *s = &m.chip[i].cpu;
+    for (unsigned w = 1; w <= 4; w *= 2) {
+      uint32_t v = 1;
+      assert(get(s, 0x20000000, w) == get(s, 0, w));
+      assert(sat_bus(s->ctx, SAT_ROM_SIZE - w, w, 1, &v) == SH2_BUS_ERROR);
+      assert(sat_bus(s->ctx, SAT_ROM_SIZE, w, 0, &v) == SH2_BUS_ERROR);
+      assert(sat_bus(s->ctx, SAT_BACKUP, w, 1, &v) == SH2_BUS_ERROR);
+      for (unsigned j = 0; j < 2; ++j) {
+        uint32_t a = (j ? SAT_HIGH : SAT_LOW) + SAT_SIZE - w;
+        store(s, a | 0x20000000, w, 0xdeadbeef);
+        assert(get(s, a, w) == (0xdeadbeef & sh2_mask(w)));
+        assert(sat_bus(s->ctx, 0x20000000 + a + w, w, 0, &v) == SH2_BUS_ERROR);
+      }
+    }
+    store(s, 0x2018ffff, 1, 77);
+    assert(get(s, 0x18ffff, 1) == 77);
+    uint32_t x = 0;
+    assert(sat_bus(s->ctx, 0x190001, 1, 1, &x) == SH2_BUS_ERROR);
+    assert(sat_bus(s->ctx, SAT_ABUS, 1, 1, &x) == SH2_BUS_ERROR);
+    assert(get(s, SAT_ABUS + 1023, 1) == 0);
+    assert(sat_bus(s->ctx, SAT_ABUS + 1024, 1, 0, &x) == SH2_BUS_ERROR);
+  }
+  assert(sat_dma_start(&m, SAT_ABUS, 0x26000000, 4) == SH2_BAD_INPUT);
+  master->reset = SH2_POWER_ON;
+  assert(sh2_run(master, 1) == SH2_EVENT && master->pc == 0x8000 && get(master, 0x18ffff, 1) == 77);
+}
+
+#define CCR 0xfffffe92u
+#define IO 0xfffffe00u
+#define DIV 0xffffff00u
+#define DMA 0xffffff80u
+
+static void caches(void) {
+  for (unsigned i = 0; i < 2; i++) {
+    boot();
+    sat_slave(&m, 1);
+    sh2_state *s = &m.chip[i].cpu, *peer = &m.chip[1 - i].cpu;
+    store(s, CCR, 1, 17);
+    for (unsigned j = 0; j < 4; j++) {
+      store(peer, SAT_HIGH + j * 1024, 4, j + 1);
+      assert(get(s, SAT_HIGH + j * 1024, 4) == j + 1);
+      assert(get(s, 0xc0000000u + (3 - j) * 1024, 4) == j + 1);
+    }
+    store(peer, SAT_HIGH, 4, 91);
+    store(peer, SAT_HIGH + 1024, 4, 92);
+    assert(get(s, SAT_HIGH, 4) == 1 && get(s, 0x26000000, 4) == 91);
+    (void)get(s, SAT_HIGH + 4096, 4); // after a way-3 hit, way 2 is oldest
+    assert(get(s, SAT_HIGH + 1024, 4) == 92);
+    store(s, SAT_HIGH, 4, 99);
+    assert(get(peer, SAT_HIGH, 4) == 99);
+    store(s, CCR, 1, 0xc1);
+    assert((get(s, 0x60000000, 4) & 0x1ffffc04) == (SAT_HIGH | 4));
+    store(s, 0x46000000, 4, 0);
+    assert(!(get(s, 0x60000000, 4) & 4));
+    store(s, CCR, 1, 0x19);
+    store(s, 0xc0000000u, 4, 42);
+    for (unsigned j = 0; j < 5; j++)
+      (void)get(s, SAT_HIGH + j * 1024, 4);
+    assert(get(s, 0xc0000000u, 4) == 42);
+    store(peer, SAT_HIGH, 4, 0xa0007101);
+    store(s, CCR, 1, 17);
+    s->image = 5;
+    s->pc = SAT_HIGH;
+    assert(sh2_run(s, 1) == SH2_BUDGET && s->pending);
+    store(peer, SAT_HIGH + 3, 1, 2);
+    assert(sh2_run(s, 1) == SH2_BUDGET && s->r[1] == 1);
+    s->pc = SAT_HIGH;
+    store(s, CCR, 1, 17);
+    assert(sh2_run(s, 2) == SH2_CHANGED && s->pending && s->r[1] == 1);
+  }
+}
+
+static void divider(void) {
+  boot();
+  store(master, DIV, 4, 7);
+  store(master, DIV + 4, 4, 0u - 100);
+  assert(get(master, DIV + 0x34, 4) == 0u - 14 && get(master, DIV + 0x30, 4) == 0u - 2);
+  store(master, DIV + 0x10, 4, 1);
+  store(master, DIV + 0x14, 4, 5);
+  assert(get(master, DIV + 4, 4) == 613566757 && get(master, DIV + 0x10, 4) == 2);
+  store(master, DIV, 4, UINT32_MAX);
+  store(master, DIV + 0x10, 4, 0x80000000u);
+  store(master, DIV + 0x14, 4, 0);
+  assert(get(master, DIV + 8, 4) == 1 && get(master, DIV + 4, 4) == 0x7fffffffu);
+  store(master, DIV + 8, 4, 0);
+  store(master, DIV, 4, 0);
+  store(master, DIV + 4, 4, 0x80000000u);
+  assert(get(master, DIV + 4, 4) == 0x80000000u);
+  store(master, DIV + 8, 4, 2);
+  store(master, DIV + 12, 4, 97);
+  store(master, IO + 0xe2, 2, 0xa000);
+  store(master, SAT_LOW + 97 * 4, 4, 0x8004);
+  store(master, DIV + 4, 4, 123);
+  uint32_t v = 0;
+  assert(sat_bus(master->ctx, DIV + 4, 4, 0, &v) == SH2_UNSUPPORTED);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x8004 && master->sr == 0xa0);
+  store(master, DIV + 8, 4, 0);
+  assert(get(master, DIV + 8, 4) == 0);
+}
+
+static void local_dma(void) {
+  boot();
+  master->sleeping = 1;
+  store(master, CCR, 1, 17);
+  assert(get(master, SAT_HIGH, 4) == 0);
+  for (unsigned i = 0; i < 2; i++) {
+    unsigned base = DMA + 16 * i;
+    store(master, SAT_LOW + 2048 + 4 * i, 4, 0xa0007101 + i);
+    store(master, base, 4, SAT_LOW + 2048 + 4 * i);
+    store(master, base + 4, 4, SAT_HIGH + 4 * i);
+    store(master, base + 8, 4, 1);
+    store(master, base + 12, 4, 0x5a05);
+  }
+  store(master, DMA + 32, 4, 78);
+  store(master, IO + 0xe2, 2, 0x500);
+  store(master, SAT_LOW + 78 * 4, 4, 0x8004);
+  store(master, DMA + 48, 4, 1);
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, DMA + 8, 4) == 0 &&
+         get(master, DMA + 24, 4) == 1);
+  assert(get(master, SAT_HIGH, 4) == 0 && get(master, 0x26000000, 4) == 0xa0007101);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x8004 && master->sr == 0x50);
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, 0x26000004, 4) == 0xa0007102);
+  assert(get(master, DMA + 28, 4) == 0x5a07);
+  store(master, DMA + 28, 4, 0);
+  store(master, DMA + 24, 4, 0);
+  store(master, DMA + 28, 4, 0xa01);
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, DMA + 24, 4) == 0xffffff);
+  store(master, DMA + 28, 4, 0);
+  master->sleeping = 1;
+  assert(sat_run(&m, 1) == SH2_SLEEPING);
+  store(master, DMA + 16, 4, SAT_LOW + 1);
+  store(master, DMA + 28, 4, 0x801);
+  assert(sat_run(&m, 1) == SH2_SLEEPING);
+  assert(sat_request_dma(&m.chip[0], 1) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, DMA + 48, 4) == 5 && master->dma_error);
+  assert(sat_run(&m, 1) == SH2_FRAME_ERROR && master->dma_error);
+  store(master, SAT_LOW + 40, 4, 0x8006);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x8006 && !master->dma_error);
+  assert(get(master, DMA + 24, 4) == 0xffffff);
+}
+
+static void timer_irqs(void) {
+  for (unsigned i = 0; i < 2; i++) {
+    boot();
+    sat_slave(&m, 1);
+    sh2_state *s = &m.chip[i].cpu, *peer = &m.chip[1 - i].cpu;
+    s->sleeping = peer->sleeping = 1;
+    store(s, IO + 0x60, 2, 0x900);
+    store(s, IO + 0x66, 2, 0x6162);
+    store(s, IO + 0x68, 2, 0x6300);
+    store(s, IO + 0x14, 2, 0);
+    store(s, IO + 0x12, 2, 0xffff);
+    store(s, IO + 0x10, 1, 0x8e);
+    store(s, s->vbr + 97 * 4, 4, 0x900c);
+    s->sr = 0x90;
+    m.capture_ticks = 8;
+    store(peer, i ? SAT_TO_SLAVE : SAT_TO_MASTER, 2, 0);
+    assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 8 && s->sleeping);
+    assert(get(s, IO + 0x18, 2) == 0 && get(s, IO + 0x11, 1) == 0x8a);
+    s->sr = 0;
+    assert(sat_run(&m, 1) == SH2_BUDGET && s->pc == 0x900c && s->sr == 0x90);
+    assert(get(s, s->r[15], 4) == 0x8000);
+    store(s, IO + 0x11, 1, 0);
+    assert(!get(s, IO + 0x11, 1));
+  }
+}
+static void watchdog_events(void) {
+  boot();
+  master->sleeping = 1;
+  store(master, IO + 0x80, 2, 0xffff);
+  assert(get(master, IO + 0x80, 1) == 24 && !get(master, IO + 0x81, 1));
+  store(master, IO + 0xe2, 2, 0x60);
+  store(master, IO + 0xe4, 2, 0x4600);
+  store(master, SAT_LOW + 70 * 4, 4, 0x8006);
+  store(master, IO + 0x80, 2, 0x5aff);
+  store(master, IO + 0x80, 2, 0xa520);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 2 && master->sleeping);
+  assert(get(master, IO + 0x80, 1) == 0xb8);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x8006 && master->sr == 0x60);
+  store(master, IO + 0x80, 2, 0xa500);
+  assert(get(master, IO + 0x80, 1) == 24);
+  boot();
+  m.rom = firmware;
+  master->sleeping = 1;
+  store(master, IO + 0x82, 2, 0x5a60);
+  store(master, IO + 0x80, 2, 0x5aff);
+  store(master, IO + 0x80, 2, 0xa560);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->reset == SH2_MANUAL);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x9000 && !master->sleeping);
+  boot();
+  store(master, IO + 0x91, 1, 128);
+  master->pc = 0x800c;
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[0].standby);
+  assert(sat_run(&m, 1) == SH2_SLEEPING);
+  store(master, SAT_LOW + 44, 4, 0x8004);
+  master->nmi = 1;
+  m.unknown_wake_delay = 1;
+  assert(sat_run(&m, 1) == SH2_TIMING_UNAVAILABLE && master->nmi);
+  m.unknown_wake_delay = 0;
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 512 && !master->nmi && master->pc == 0x8004);
+}
+
+static unsigned characters;
+static void loopback(void *ctx, unsigned id, uint8_t value) {
+  (void)ctx;
+  assert(!id && value == 65 + characters);
+  ++characters;
+  assert(sat_receive(&m.chip[0], value, 0) == SH2_OK);
+}
+static void serial_events(void) {
+  boot();
+  m.serial_tx = loopback;
+  master->sleeping = 1;
+  store(master, IO + 1, 1, 0);
+  store(master, IO + 2, 1, 0x70);
+  for (unsigned i = 0; i < 2; ++i) {
+    store(master, IO + 3, 1, 65 + i);
+    store(master, IO + 4, 1, get(master, IO + 4, 1) & 127);
+  }
+  assert(sat_run(&m, 1) == SH2_BUDGET && characters == 1 && m.now == 320);
+  assert(get(master, IO + 5, 1) == 65 && get(master, IO + 4, 1) == 0xc0);
+  assert(sat_run(&m, 1) == SH2_BUDGET && characters == 2 && m.now == 640);
+  assert(get(master, IO + 4, 1) == 0xe4 && get(master, IO + 5, 1) == 65);
+  store(master, IO + 0x60, 2, 0x4000);
+  store(master, IO + 0x62, 2, 0x4748);
+  store(master, SAT_LOW + 71 * 4, 4, 0x8002);
+  assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x8002);
+  store(master, IO + 4, 1, 0x84);
+  assert(sat_receive(&m.chip[0], 0, 1) == SH2_OK && get(master, IO + 4, 1) == 0x94);
+}
+
+static void bus_controls(void) {
+  for (unsigned wait = 1; wait <= 2; wait++) {
+    boot();
+    master->pc = 0x8006; // MOV.L @R4,R0
+    store(master, SAT_LOW + 48, 4, 0x8000);
+    store(master, 0xffffff40, 4, master->r[4]);
+    store(master, 0xffffff48, 2, 0x67);
+    store(master, master->r[4], 4, 77);
+    assert(!m.chip[0].io.breakpoint);
+    store(master, 0xffffffe8, 4, 0xa55a0000u | (wait << 6));
+    assert(sat_run(&m, 1) == SH2_BUDGET && master->r[0] == 77 && master->pc == 0x8008);
+    assert(m.chip[0].ready == master->cycles + wait);
+    assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x8000 && master->sr == 0xf0);
+    assert(get(master, master->r[15], 4) == 0x8008 && get(master, 0xffffff78, 2) == 0x8000);
+  }
+  boot();
+  store(master, 0xffffff60, 4, SAT_HIGH);
+  store(master, 0xffffff68, 2, 0x6b);
+  store(master, 0xffffff70, 4, 0x1234);
+  store(master, 0xffffff74, 4, 0x000f);
+  store(master, 0xffffff78, 2, 8);
+  store(master, SAT_HIGH, 4, 0x1244);
+  assert(!m.chip[0].io.breakpoint);
+  store(master, SAT_HIGH, 4, 0x1235);
+  assert(m.chip[0].io.breakpoint && get(master, 0xffffff78, 2) == 0x88);
+  boot();
+  master->sleeping = 1;
+  store(master, 0xfffffff8, 4, 0xa55a0002);
+  store(master, 0xfffffff0, 4, 0xa55a0008);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 4 && get(master, 0xfffffff4, 4) == 1);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 8 && get(master, 0xfffffff0, 4) == 0x88);
+  uint32_t v = 3;
+  assert(sat_bus(master->ctx, IO + 0x16, 1, 1, &v) == SH2_TIMING_UNAVAILABLE);
+}
 int main(void) {
+  watchdog_events();
+  serial_events();
+  bus_controls();
+  windows();
+  caches();
+  divider();
+  local_dma();
+  timer_irqs();
   registers();
   synchronous();
   atomic_bytes();

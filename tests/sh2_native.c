@@ -380,6 +380,43 @@ static void mac_faults(void) {
   }
 }
 
+// The callback is a snapshot of ordinary RAM. These address observations
+// describe the native ABI only. An order-sensitive device must refuse it.
+static void accumulator_boundaries(void) {
+  for (unsigned w = 2; w <= 4; w += 2) {
+    for (unsigned sign = 0; sign < 2; ++sign) {
+      pair_memory p = {0x400, 0x400 + w, sign ? UINT32_MAX : 1, 1, w, 0, 0};
+      sh2_state s = {0};
+      s.image = 8;
+      s.pc = w == 2 ? 0x5004 : 0x5006;
+      s.read_pair = paired;
+      s.ctx = &p;
+      s.r[1] = p.first;
+      s.sr = 0x3f3;
+      s.mach = sign ? 0xffff8000u : 0x7fffu;
+      s.macl = sign ? 0 : UINT32_MAX;
+      uint32_t high = s.mach, low = s.macl;
+      if (w == 4) {
+        s.mach ^= 0x80000000u;
+        assert(sh2_run(&s, 1) == SH2_MAC_CONTEXT && !p.reads && !s.cycles);
+        assert(s.mach == (high ^ 0x80000000u) && s.macl == low && s.r[1] == p.first);
+        s.mach = high;
+      }
+      s.sr &= ~2u;
+      for (p.fault = 1; p.fault <= 3; p.fault++) {
+        p.reads = 0;
+        assert(sh2_run(&s, 1) == (p.fault == 3 ? SH2_PAIR_UNAVAILABLE : SH2_BUS_ERROR));
+        assert(p.reads == (unsigned)(p.fault == 2) && s.r[1] == p.first);
+        assert(s.mach == high && s.macl == low && s.sr == 0x3f1 && !s.cycles);
+      }
+      p.fault = 0;
+      assert(sh2_run(&s, 1) == SH2_BUDGET && p.reads == 2);
+      assert(s.mach == (sign ? 0xffff7fffu : 0x8000u));
+      assert(s.macl == (sign ? UINT32_MAX : 0) && s.sr == 0x3f1 && s.r[1] == p.second + w);
+    }
+  }
+}
+
 static void saturation(void) {
   // Manual signed limits. Reach each limit exactly, then push past it.
   for (unsigned w = 2; w <= 4; w += 2) {
@@ -515,6 +552,8 @@ static sh2_stop read_frame(void *ctx, uint32_t first, uint32_t second, unsigned 
   assert(mem->depth);
   const sh2_frame *f = &mem->stack[mem->depth - 1];
   assert(first == f->pc_address && second == f->sr_address);
+  if (mem->fault == 2)
+    return SH2_BUS_ERROR;
   *pc = f->pc;
   if (mem->fault)
     return SH2_BUS_ERROR;
@@ -600,6 +639,72 @@ static sh2_stop completed_error(void *ctx, uint32_t address, unsigned width, int
   return SH2_ADDRESS_ERROR;
 }
 
+// H §§4.5.3–4.5.4. Keep disputed untaken priority out of the accepted set.
+static void conditional_events(void) {
+  for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned t = 0; t < 2; ++t) {
+      event_memory mem = {0};
+      uint32_t pc = 0x6028 + 4 * i;
+      sh2_state s = initial(&mem, pc);
+      s.sr = t;
+      s.bus = completed_error;
+      s.r[3] = 0x400;
+      assert(sh2_run(&s, 1) == SH2_BUDGET && s.pending && s.target == pc + 4);
+      assert(s.untaken == (int)((i & 1u) == t));
+      s.image++;
+      assert(sh2_run(&s, 1) == SH2_SLOT_MISMATCH);
+      s.image--;
+      s.deadline_enabled = 1;
+      s.deadline = s.cycles;
+      if (i < 4 && s.untaken) {
+        assert(sh2_run(&s, 1) == SH2_UNSUPPORTED_SLOT && s.pending && !mem.depth);
+      } else if (i >= 6) {
+        s.deadline_enabled = 0;
+        assert(sh2_run(&s, 1) == SH2_UNSUPPORTED_SLOT && !s.sleeping && s.pending);
+      } else {
+        assert(sh2_run(&s, 1) == SH2_DEADLINE && !mem.depth && s.pc == pc + 2 && !s.address_error);
+        s.deadline_enabled = 0;
+        if (i >= 4) {
+          assert(sh2_run(&s, 1) == SH2_BUDGET && s.r[1] == 7 && s.address_error);
+          assert(!s.pending && s.pc == pc + 4);
+        }
+        assert(sh2_run(&s, 1) == SH2_EVENT && mem.depth == 1 && s.pc == 0x6010);
+        const sh2_frame *f = &mem.stack[0];
+        assert(f->pc == pc + 4 && f->pc != pc + 2 && f->sr == t);
+        assert(f->vector_address == (i < 4 ? 0x8018u : 0x8024u));
+      }
+      if (s.pending) {
+        s.deadline_enabled = 0;
+        s.reset = SH2_POWER_ON;
+        assert(sh2_run(&s, 1) == SH2_EVENT && !s.pending && !s.untaken);
+        assert(!s.slot_image && !s.slot_pc && !s.target && s.pc == 0x600c);
+      }
+    }
+  }
+}
+
+static void wake_retry(void) {
+  event_memory mem = {0};
+  sh2_state s = initial(&mem, 0x600a);
+  s.irq_level = 2;
+  s.irq_vector = 70;
+  assert(sh2_run(&s, 1) == SH2_SLEEPING);
+  s.nmi = 1;
+  s.deadline_enabled = 1;
+  s.deadline = s.cycles + 8;
+  assert(sh2_run(&s, 1) == SH2_DEADLINE && s.nmi && s.sleeping && !mem.depth);
+  ++s.deadline;
+  assert(sh2_run(&s, 1) == SH2_EVENT && !s.nmi && !s.sleeping && mem.depth == 1);
+  assert(mem.stack[0].pc == 0x600c && mem.stack[0].vector_address == 0x802c);
+  s.deadline_enabled = 0;
+  for (mem.fault = 1; mem.fault <= 2; ++mem.fault) {
+    assert(sh2_run(&s, 1) == SH2_FRAME_ERROR && mem.depth == 1 && !s.pending);
+    assert(s.r[15] == 0xff8 && s.pc == 0x6010 && s.cycles == 12 && s.sr == 0x3f3);
+  }
+  mem.fault = 0;
+  assert(sh2_run(&s, 2) == SH2_BUDGET && !mem.depth && s.pc == 0x600c);
+  assert(s.r[15] == 0x1000 && s.sr == 0x323 && s.irq_level == 2);
+}
 static void events(void) {
   for (unsigned manual = 0; manual < 2; ++manual) {
     event_memory mem = {0};
@@ -750,9 +855,12 @@ int main(int argc, char **argv) {
   products();
   mac_faults();
   saturation();
+  accumulator_boundaries();
   relative_transfers();
   exceptions();
   events();
+  conditional_events();
+  wake_retry();
   timing_branches();
   timing_loads();
   timing_events();

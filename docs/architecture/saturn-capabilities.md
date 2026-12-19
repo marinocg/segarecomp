@@ -48,21 +48,25 @@ board trace. The chapter references use printed numbers.
 
 ## Processor and board
 
+The #329 column is historical. S06A adds [cache](../../platforms/saturn/cache.c)
+and [on-chip registers](../../platforms/saturn/chip.c) to B. See the
+[board profile](saturn.md#sh7604-board-resources-s06a) for timing assumptions.
+
 | Capability and authority | #329 | Implementation and test boundary | Follow-up or required proof |
 |---|---|---|---|
 | SH7604 base encoding membership, H tables 2.12–17 | Validated | C decode, Q catalog compares all 65,536, explicitly rejects 120 permissive reference aliases | Preserve 53,752 legal encodings and 11,784 holes |
 | Arithmetic, shifts, branches, addressing and special register results in the pinned cases, S §6 | Validated | C lower, Q oracle compares 1,736 cases across 141 forms | Applies only to those states. SLEEP is separate |
-| MAC saturation, paired reads and division, H §2 | Partial | C sh2_mac, Q mac_faults and oracle | Resolve noncanonical inputs and side-effect ordering |
+| MAC saturation, paired reads and division, H §2 | Partial | C sh2_accumulate, Q mac_faults and oracle | Resolve noncanonical inputs and side-effect ordering |
 | TAS.B, AND.B, XOR.B, OR.B on board RAM, H §2 | Missing | C requires update_byte, Q supplies a fake bus, B restart omitted it | Partial. B update and T atomic_bytes check one indivisible RAM operation. MMIO and contention plans refuse |
 | TRAPA and synchronous exceptions, H §4 | Partial | C sh2_enter, Q frames, B frame required a live IRQ | Partial. T synchronous now checks trap, RTE, masked capture and retained stack. No partial frame faults |
 | Reset, sleeping, NMI, interrupt priority, slots, H §4 | Partial | C sh2_boundary, Q event tests, T timed_edges uses authored vectors | Exercise real vector fetch, slot faults, standby and wake |
 | Intrinsic cycles, hazards and interrupts, Hitachi programming manual ch. 7 | Partial | Q timing and sh2_reserve count nominal states | Zero forms fully independently timed |
-| Cache, purge, instruction visibility, H cache chapter and D §7 | Synthetic | B sat_fill snapshots one line, T cached_slot | CCR purge with enable refused. Need tag, way, replacement, data and instruction probes |
-| FRT input capture, D §§5–6 | Synthetic | B sat_bus and inputs, T replay sends port writes | No FRT counter, capture register or prescaler |
-| INTC, DMAC, division unit, WDT, serial, BSC, UBC, on-chip RAM, H peripheral chapters | Missing | B sat_chip, ram and sat_bus expose no register banks for these, T memory covers work RAM only | Test each register family, both chips and unsupported widths |
-| Work RAM and access widths, O and D | Partial | B ram, T memory covers aligned big-endian transfers in two 1 MiB banks | Add alias and end-of-bank probes per master |
-| Cached and through aliases, D §7 | Synthetic | B sat_bus, T visibility only enables one 16-byte region | Device through aliases now reach admitted MMIO. No general mirroring |
-| Boot ROM, external cartridge decode and backup RAM, O and Boot | Missing | B ram and sat_dma_start, T dma_checks reads only a small seeded cartridge | Add ROM protection, cart holes, odd-byte backup writes and cold restart |
+| Cache, purge, instruction visibility, H cache chapter and D §7 | Synthetic | B sat_fill snapshots one line, T cached_slot | Partial. B sat_cached and T caches exercise replacement, two-way RAM and stale slots. F checks stale second-line rejection. Physical visibility remains open |
+| FRT input capture, D §§5–6 | Synthetic | B sat_bus and inputs, T replay sends port writes | Partial. B timer and T timer_irqs check compare, overflow, both captures and vector priority. G resources reads flags. External clocks remain open |
+| INTC, DMAC, division unit, WDT, serial, BSC, UBC, on-chip RAM, H peripheral chapters | Missing | B sat_chip, ram and sat_bus expose no register banks for these, T memory covers work RAM only | Partial. T local_dma, divider, watchdog_events, serial_events and bus_controls cover bounded register paths. [DIVU differential](../../tests/saturn_divu.py) matches 4096 in-range cases. DMA burst, serial pin timing and physical contention remain open |
+| Work RAM and access widths, O and D | Partial | B ram, T memory covers aligned big-endian transfers in two 1 MiB banks | Partial. T windows exercises both CPUs and three widths, boundaries and protection. Unknown windows refuse access |
+| Cached and through aliases, D §7 | Synthetic | B sat_bus, T visibility only enables one 16-byte region | Partial. T caches and local_dma exercise noncoherent views. No general mirroring |
+| Boot ROM, external cartridge decode and backup RAM, O and Boot | Missing | B ram and sat_dma_start, T dma_checks reads only a small seeded cartridge | Partial. B sat_source, T windows and G resources cover read-only images, backup lanes and cold reload. No firmware boot |
 | Bus priority, ownership and refresh, H bus chapter and D | Synthetic | B sat_plan and issue, T arbitration injects a single occupancy | Measure overlapping masters and separate intrinsic from external cost |
 | SCU level 0 direct transfer, SCU §3 | Synthetic | B dma_edge, T dma_checks, F transfer use host requests | Partial. R and G exercise D0R/W/C/AD/EN/MD, DSTA and fixed-port reads |
 | Levels 1/2, indirect lists, update modes, triggers and illegal DMA, SCU §§2–3 | Missing | B one DMA state, T dma_checks has no other channel | Check crossing, termination, priority and abort |
@@ -108,7 +112,7 @@ board trace. The chapter references use printed numbers.
 | CD-DA and synchronization, CD and Sound | Missing | L inspect is single-track, F media carries no audio | Compare indexed PCM, seek, mute and drift |
 | Runtime, compiler and CLI | Missing | Build omitted Saturn. F compiled board sources around a test generator | Partial. [targets](../../platforms/saturn/CMakeLists.txt), [producer](../../platforms/saturn/aot.cpp), [runner](../../platforms/saturn/runner.cpp) and G. No general launcher route |
 | Viewer, interactive input and packaging | Missing | Build CLI has no Saturn device selection, F extracts arrays only | Compare viewer with headless for the same guest input and test an isolated package |
-| Persistent backup, save state and rewind | Missing | B sat_init clears the board, T boot verifies reset only | Serialize state without pointers. Resume mid-slot, pending DMA and scanout |
+| Persistent backup, save state and rewind | Missing | B sat_init clears the board, T boot verifies reset only | Partial. G and runner.cpp verify checksummed lane storage. Save states and rewind remain missing |
 | Commercial qualification and mod policy | Deferred | Build, T, F and G have no commercial target | Require public proof, firmware decision and independent device gates before private qualification |
 
 ## Host intervention audit
@@ -121,7 +125,7 @@ operations that must eventually originate in a guest.
 |---|---|
 | T boot, controls, sat_slave, direct register, VBR, stack, sleep and handler setup | G starts once at 0x00201000, stores its vector and reaches SLEEP itself. Firmware reset, slave program selection and full SMPC protocol remain open |
 | T memory, command, capture and seeded cartridge, direct acknowledgement counters | Retain media and external input as host resources. Guest owns command and RAM writes. Port status, FRT and release still need guest probes |
-| T sat_plan, busy_until, delays, deadline, unknown flags, injected IRQs and cache fill | Budgets and fault injection belong to tests. Devices must derive waits and events. CCR.CP purges, but fills and arbitration remain scripted |
+| T sat_plan, busy_until, delays, deadline, unknown flags, injected IRQs and cache fill | Budgets and fault injection belong to tests. Devices must derive waits and events. CCR now controls automatic fills. Arbitration remains scripted |
 | F request stream, forced PC, image, sleeping, sat_dma_start/reset, sat_cd_transfer, sat_activate and purge | G performs CR writes, HIRQ polling and clearing, longword SCU setup, two DMA requests, status clear, interrupt entry, RTE, CCR purge, JMP and return. One immutable image table is supplied at link time |
 | P guest stream restart, enabled bits, handler PC, framebuffer reads and exchange | G initializes VRAM, command list, palette, display and priority registers, FBCR and PTMR. CPU polls draw completion. Additional modes and guest video IRQ handlers remain open |
 | F/P loop budgets, frame saves, assertions and digest calculation | Host owns pacing, output and comparisons. G executes continuously between frames without patching state. No host register or bus writes after start |

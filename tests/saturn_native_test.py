@@ -85,7 +85,7 @@ def compile_run(cc, out, name, *args):
         raise RuntimeError(f"expected one SH-2 dispatcher, got {definitions}")
     exe = out / f"{name}.exe"
     subprocess.run([cc, *STRICT_C11, "-I", ROOT / "libs/codegen/c11/include",
-                    "-I", out, "-I", BOARD, *units, BOARD / "machine.c", BOARD / "cd.c",
+                    "-I", out, "-I", BOARD, *units, BOARD / "machine.c", BOARD / "cache.c", BOARD / "chip.c", BOARD / "cd.c",
                     BOARD / "scu.c", BOARD / "video.c", HERE / f"{name}.c", "-o", exe], check=True, timeout=60)
     subprocess.run([exe, *args], check=True, timeout=10)
 

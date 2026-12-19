@@ -343,3 +343,65 @@ The first overlay sets R10 to 14. The IRQ slot increments it. The second
 overlay writes 15 to colour RAM and sleeps. The pixel beside it changes
 from black to 31 after exchange. The runner never supplies a guest jump,
 interrupt mask, transfer, palette write or replacement decision.
+
+## SH7604 board resources (S06A)
+
+The original replay above still selects its scripted contention inputs and
+one-line snapshot. The register-driven path uses per-CPU state in
+[chip.h](../../platforms/saturn/chip.h). See the
+[capability inventory](saturn-capabilities.md) for proof boundaries.
+References H and D are in the [evidence ledger](../references/sh2.md).
+
+* H §§7–8 and D §7. Both processors see low and high work RAM through
+  the physical and +0x20000000 windows. CPU aliases do not expand SCU or
+  local DMA permissions. The optional borrowed 512 KiB ROM and 1 KiB
+  authored cartridge are read-only. Odd bytes at 0x00180001 through
+  0x0018ffff map to 32 KiB of battery RAM. Unconnected lanes and widths
+  refuse access. No open-bus value or BIOS execution is inferred.
+* Each cache has 64 sets of four 16-byte lines. CCR controls replacement
+  and two-way RAM. Stores write through on hits. The other CPU and DMA
+  leave stale lines until replacement or purge. Check the entire candidate
+  module in RAM and against resident cache lines before selecting it.
+  The generated instruction guard checks the current fetch view.
+  The prefetch pipeline and physical fill costs remain unmeasured.
+* H §§4–6 and 9–13. Each enabled chip event consumes one board boundary.
+  At equal ticks a command precedes local devices, then video, SCU and
+  CPU issue. Master local events win a tie with slave events. This order
+  and the single-tick DMA grant are synthetic. At one local edge validate
+  DMA before advancing FRT, capture, watchdog, serial and refresh state.
+  INTC uses table 5.4 priority order and device flags survive acceptance
+  until cleared at the source. The original unconfigured capture fixture
+  still uses its fixed external vector. The first FRT access selects the
+  register path. External timer clocks, DMA bursts and unmodelled device
+  windows remain unsupported.
+* The divider computes immediately. The 39-cycle busy interval is open.
+  A partial overflow remainder and an interrupt-enabled partial quotient
+  cannot be read as final results. The watchdog uses keyed writes and a
+  synthetic oscillator recovery interval. SCI supports internal-clock
+  asynchronous 8N1 with a transmit callback and explicit peer characters.
+  BSC covers basic data waits and refresh comparison. UBC covers CPU
+  data conditions, including optional channel B data matching.
+  Instruction breakpoints, real bus ownership and pin timing remain open.
+
+### Battery file and verification
+
+Append `--backup battery.sbr` after the frame count and optional disc.
+A missing file initializes all lanes to FF. Existing files must contain
+ASCII SBR1, 64 lowercase SHA-256 hex digits over the payload, then
+exactly 32768 bytes. The runner replaces a save only after a successful
+run via a sibling staging directory. Use one writer per file. This is a
+raw lane store without BIOS filesystem formatting.
+
+Run the focused tests above. The disc-free second program in
+[the guest probe](../../tests/saturn_guest.py) uses the product compiler
+and runner twice. It increments a battery byte and records cache RAM,
+a copied longword, division, timer, watchdog, serial, wait and breakpoint
+register observations. The Python side checks every lane and rejects
+truncation, trailing bytes, bad magic and changed contents.
+
+On Linux with GCC run `python3 tests/saturn_divu.py "$YABAUSE"` using the
+clean pinned checkout described in tests/sh2_oracle.py. The independent
+process compiles unmodified sh2core.c. Compare 2048 signed cases per
+dividend width to both the board registers and integer arithmetic. This
+checks defined in-range quotient, remainder and overflow status only.
+The emulator is external and never linked into the product.

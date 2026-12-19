@@ -65,7 +65,7 @@ typedef struct {
   sh2_stop (*frame)(void *ctx, const sh2_frame *frame, uint32_t *handler);
   sh2_reset reset;
   // Latched requests and one externally arbitrated, level-sensitive IRQ.
-  unsigned nmi, address_error, irq_level, irq_vector;
+  unsigned nmi, address_error, dma_error, irq_level, irq_vector;
   int sleeping, inhibit;
 } sh2_state;
 sh2_stop sh2_run(sh2_state *s, uint64_t instruction_budget);
@@ -209,17 +209,18 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
     s->previous_load = 0;
     s->vbr = 0;
     s->sr = 0xf0u;
-    s->pending = s->sleeping = s->inhibit = 0;
-    s->nmi = s->address_error = 0;
+    s->pending = s->sleeping = s->inhibit = s->untaken = 0;
+    s->slot_image = s->slot_pc = s->target = 0;
+    s->nmi = s->address_error = s->dma_error = 0;
     s->reset = SH2_NO_RESET;
     return SH2_EVENT;
   }
-  if (s->irq_level > 15 || s->irq_vector > 255 || s->nmi > 1 || s->address_error > 1)
+  if (s->irq_level > 15 || s->irq_vector > 255 || s->nmi > 1 || s->address_error > 1 || s->dma_error > 1)
     return SH2_BAD_INPUT;
   if (s->pending) {
     if (s->image != s->slot_image || s->pc != s->slot_pc)
       return SH2_SLOT_MISMATCH;
-    if (s->untaken && (s->address_error || s->nmi || s->irq_level > ((s->sr >> 4) & 15u)))
+    if (s->untaken && (s->address_error || s->dma_error || s->nmi || s->irq_level > ((s->sr >> 4) & 15u)))
       return SH2_UNSUPPORTED_SLOT;
     return SH2_OK;
   }
@@ -227,6 +228,12 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
     sh2_stop status = sh2_enter(s, 9, s->pc, 0, SH2_ALIGNMENT, 9);
     if (status == SH2_EVENT)
       s->address_error = 0;
+    return status;
+  }
+  if (s->dma_error) {
+    sh2_stop status = sh2_enter(s, 10, s->pc, 0, SH2_FRAME_ERROR, 9);
+    if (status == SH2_EVENT)
+      s->dma_error = 0;
     return status;
   }
   if (!s->inhibit) {

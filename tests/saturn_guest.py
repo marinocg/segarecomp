@@ -69,6 +69,65 @@ def probe():
     words.extend([0x472b, 9])
     handler = ENTRY + len(words) * 2
     words.extend([0x2bc2, 0x002b, 0x7a01])  # clear IST, RTE / ADD #1,R10
+    return finish(words, literals)
+
+
+def resources():
+    # A separate, disc-free guest. Report registers through battery RAM only.
+    words, literals = [], []
+
+    def load(reg, value):
+        literals.append((len(words), value))
+        words.append(0xd000 | reg << 8)
+
+    def put(a, x, size=2):
+        load(1, a)
+        load(2, x)
+        words.append(0x2120 + size)
+
+    def observe(a, lane, size=0):
+        load(1, a)
+        words.append(0x6210 + size)
+        load(1, 0x20180001 + 2 * lane)
+        words.append(0x2120)
+
+    # Increment an existing cell. Fresh backing reads FF, the second run sees 00.
+    load(1, 0x180001)
+    words.extend([0x6210, 0x7201, 0x2120])
+    put(0xfffffe92, 0x19, 0)
+    put(0xc0000000, 0x55)
+    observe(0xc0000000, 1, 2)
+    put(0x06001000, 0x12345678)
+    put(0xffffff80, 0x06001000)
+    put(0xffffff84, 0x00200800)
+    put(0xffffff88, 1)
+    put(0xffffff8c, 0xa01)
+    put(0xffffffb0, 1)
+    observe(0x20200800, 2, 2)
+    put(0xffffff00, 7)
+    put(0xffffff04, 100)
+    observe(0xffffff14, 3, 2)
+    observe(0xffffff10, 4, 2)
+    put(0xfffffe14, 1, 1)
+    put(0xfffffe12, 0, 1)
+    words.extend([9] * 10)
+    observe(0xfffffe11, 5)
+    put(0xfffffe80, 0x5aff, 1)
+    put(0xfffffe80, 0xa520, 1)
+    observe(0xfffffe80, 6)
+    put(0xfffffe01, 0, 0)
+    put(0xfffffe02, 32, 0)
+    observe(0xfffffe04, 7)
+    put(0xffffffE8, 0xa55a0001)
+    observe(0xffffffe8, 8, 2)
+    put(0xffffff40, 0x06001004)
+    put(0xffffff48, 0x67, 1)
+    observe(0xffffff48, 9, 1)
+    words.append(0x001b)
+    return finish(words, literals)
+
+
+def finish(words, literals):
     size = 2 * len(words)
     if len(words) % 2:
         words.append(0)
@@ -103,7 +162,7 @@ def run(out, cc, cxx, aot, root, media):
         if result.returncode != 2 or result.stdout:
             raise RuntimeError("invalid input emitted code")
     flags = ["-I", root / "libs/codegen/c11/include", "-I", board]
-    sources = [board / (name + ".c") for name in ("machine", "cd", "scu", "video", "headless")]
+    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "scu", "video", "headless")]
     subprocess.run([cc, *STRICT_C11, *flags, "-c", *sources, program], cwd=out, check=True, timeout=60)
     objects = sorted([*out.glob("*.o"), *out.glob("*.obj")])
     chunks = out / "chunks.exe"
@@ -123,3 +182,26 @@ def run(out, cc, cxx, aot, root, media):
     binary.write_bytes(data)
     if subprocess.run([exe, "1", binary], timeout=15).returncode != 2:
         raise RuntimeError("changed disc identity accepted")
+
+
+    # Compile a second production image with its own dispatcher.
+    image, code = resources()
+    guest.write_bytes(image)
+    program.write_bytes(subprocess.check_output([aot, guest, str(code)], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "runner.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    save = out / "battery"
+    command = [exe, "1", "--backup", save]
+    for count in range(2):
+        subprocess.run(command, check=True, timeout=10)
+        lanes = bytes([count, 0x55, 0x78, 14, 2, 8, 0xb8, 0x84, 1, 0x67]) + bytes([255])*32758
+        expected = b"SBR1" + sha256(lanes).hexdigest().encode() + lanes
+        actual = save.read_bytes()
+        if actual != expected:
+            raise AssertionError((actual[68:78], lanes[:10]))
+    for bad in [expected[:-1], expected + b"x", b"XXXX" + expected[4:], expected[:-1] + b"x"]:
+        save.write_bytes(bad)
+        if subprocess.run(command, timeout=10).returncode != 2 or save.read_bytes() != bad:
+            raise AssertionError("invalid backup overwritten")

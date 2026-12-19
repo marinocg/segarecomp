@@ -226,8 +226,18 @@ instruction and alignment diagnostics.
 
 SLEEP in ordinary sleep mode advances PC once and returns `SH2_SLEEPING`.
 Repeated calls consume no cycles until an eligible interrupt or reset.
-Standby, DMA faults and SLEEP inside a slot remain outside this profile.
-The machine must reject standby configurations before running the CPU.
+A latched DMA address fault uses vector 10 after CPU address errors and
+before interrupt sampling (H table 4.3). Refused frame entry retains the
+request. Reset discards prior transfer identity as well as pending events.
+The board owns standby recovery. SLEEP inside a slot remains unsupported.
+
+In tests/sh2_native.c, conditional_events distinguishes taken and untaken
+BT/S and BF/S even with identical successors. wake_retry checks deadline
+refusal, NMI against a masked line and both failed RTE reads. The
+accumulator_boundaries cases complement mac_faults and saturation using
+aliased registers, upper-bit corruption and unsaturated carry and borrow.
+These are authored checks. Untaken illegal-slot priority, partial frame
+writes, noncanonical saturated MAC.L and order-sensitive reads remain open.
 
 ## Timing and qualification
 
