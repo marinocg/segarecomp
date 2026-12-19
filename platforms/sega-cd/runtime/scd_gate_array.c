@@ -376,10 +376,9 @@ static int scd_ga_sub_access_inner(ScdMachine *m, uint32_t offset, uint32_t widt
     return 0;
   case 0x02:
   case 0x03:
-    if (width == 2U) { /* the memory-mode word write has no effect (GPGX scd_write_word case 0x02) */
-      scd_ga_ignored(m, 0xFF8002U, *value);
-      return 0;
-    }
+    /* SEG-155-T001: a word write to $FF8002 is a memory-mode write of its low byte (GPGX scd_write_word case 0x02, which
+     * compares and stores `data` through the same MODE/RET/PM paths; the earlier "no effect" reading was wrong). Pitfall
+     * switches to 1M mode this way. */
     return scd_word_ram_sub_mode_write(m, *value & 0xFFU, pc); /* !LDS/!UDS ignored: either byte */
   case 0x0E:
     if (width == 2U) { /* only the sub flag (low byte) */

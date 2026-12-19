@@ -991,6 +991,19 @@ int main(void) {
     sub_write(0x04U, 1U, 4U);
     row(sub_write(0x05U, 1U, 6U) == 0 && sub_write(0x07U, 1U, 0U) == SCD_STOP_CDC_DESTINATION_UNSUPPORTED && m->cdc.dsr == 0U,
         "CDC: the PCM RAM destination (4) stays a typed stop at DTRG and starts nothing");
+    /* SEG-155-T001: destination 5 is PRG RAM (GPGX prg_ram_dma_w): words to ($FF800A << 3), 512 KiB, no write protect */
+    fresh();
+    m->now = 10U;
+    memcpy(&m->cdc.buffer[0x100], data, 6U);
+    CDC_REG(1U, 0x42U); CDC_REG(2U, 5U); CDC_REG(3U, 0U); CDC_REG(4U, 0x00U); CDC_REG(5U, 0x01U);
+    sub_write(0x04U, 1U, 5U); /* a $FF8004 write resets the address, so the address follows */
+    sub_write(0x0AU, 2U, 0x0100U); /* byte address $800 */
+    CDC_REG(6U, 0U); /* DTRG */
+    row(m->cdc.dma_state == SCD_DMA_RUNNING && m->cdc.dma_target == SCD_DMA_TARGET_PRG, "CDC: the PRG RAM destination (5) starts a DMA at DTRG");
+    m->now = UINT64_C(1) << 50;
+    scd_cd_observe(m);
+    row(memcmp(&m->prg_ram[0x800], data, 6U) == 0 && m->prg_ram[0x806] == 0U && m->cdc.edt == 1U && m->cdc.dma_state == SCD_DMA_NONE,
+        "CDC: the six bytes reach PRG RAM at $800 and the transfer ends (EDT = 1)");
   }
 
   /* SEG-065-T002 (ADR 0147): CD-DA play in the BIOS-image profile (GPGX cdd_update, audio track) - play from 0:04:35 (LBA 185, in the

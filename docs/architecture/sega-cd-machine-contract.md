@@ -91,7 +91,7 @@ prefetched instruction word, which the profile does not model: it is the typed s
 | `$040000-$1FFFFF` | the BIOS and the window repeat every 256 KiB | as above | **G** (GPGX `scd_init` "mirrored every 256KB"; MAME maps no mirror) |
 | `$200000-$23FFFF` | Word RAM, 2M mode, when owned by main (`RET` = 1) | linear 256 KiB; when the sub owns it: reads open bus, writes ignored | V2 mapping (GPGX, MAME); non-owner behaviour **G** (GPGX `m68k_read_bus_8`/`m68k_unused_8_w`) |
 | `$200000-$21FFFF` | Word RAM, 1M mode: the bank assigned to main | linear 128 KiB of one bank (section 6) | V2 |
-| `$220000-$23FFFF` | 1M-mode cell-image view | typed stop `wordram_cell_image_unsupported` | C (out of scope) |
+| `$220000-$23FFFF` | 1M-mode cell-image view of the bank main owns | the bank rearranged into 8x8-dot cells (section 6, "Image views"); reads and writes both processors' view of the same bytes. In 2M mode the range is the linear Word RAM | G (GPGX `gfx.c` `cell_ram_*`, `lut_offset`; one source, no probe disc yet) |
 | `$240000-$3FFFFF` | mirrors of `$200000-$23FFFF` | as above | **G** (GPGX "mirrored up to $3FFFFF") |
 | `$400000-$7FFFFF` | the cartridge slot: a backup RAM cartridge (section 25) when the machine has one | without one as before: `unmapped` in the synthetic profile, open bus in the BIOS-image profile (section 16) | C |
 | `$A12000-$A120FF` | Gate Array, main side (section 5); A1-A5 decode, `$A12040-$A120FF` mirror `$A12000-$A1203F` | per register | V2 registers; mirror **G** (GPGX "mirrored up to $A120FF") |
@@ -111,7 +111,7 @@ MAME maps the first 1 MiB only).
 | range (mod 1 MiB) | content | behaviour | tag |
 | --- | --- | --- | --- |
 | `$00000-$7FFFF` | 512 KiB PRG RAM | read/write; writes below `WP * $200` are **ignored** (write protect) | V2 (GPGX `prg_ram_write_byte`: `address >= WP << 9`; MAME `m_write_boundary = data << 8` words) |
-| `$80000-$BFFFF` | Word RAM 2M when owned by sub (`RET` = 0); 1M dot-image view in 1M mode | 2M: linear; dot image: typed stop `wordram_dot_image_unsupported` | V2 |
+| `$80000-$BFFFF` | Word RAM 2M when owned by sub (`RET` = 0); 1M dot-image view in 1M mode | 2M: linear; dot image: the sub's bank as 4-bit pixels (section 6, "Image views") | V2 |
 | `$80000-$BFFFF` while main owns 2M Word RAM | | DTACK is withheld: the sub **waits**; its instruction is abandoned with its registers as before it (bytes written earlier in the same instruction stay) and retried from its start when main writes `DMNA` = 1 in 2M mode. With no such write the machine ends `idle` with the sub waiting (the hang) | wait: V2 (GPGX `s68k_lockup_*`, MAME silent); retry semantics **G** (GPGX `s68k_pulse_wait` / `s68k_clear_wait`) |
 | `$C0000-$DFFFF` | 1M mode: bank assigned to sub; 2M mode: nothing | 1M: linear 128 KiB; 2M: reads open bus, writes ignored | V2 mapping; 2M behaviour **G** (GPGX `s68k_read_bus_8`) |
 | `$E0000-$EFFFF` | 8 KiB internal backup RAM on the odd byte lane, repeated every 16 KiB of address (cell = A1-A13) | with the machine input: odd byte reads/writes the cell, even byte reads `$FF` and its write is ignored, a word reads `$FF00 \| cell` and its write stores the low byte, a long is two words; without it: typed stop `backup_ram_unsupported` | access V2 (GPGX `bram_read_byte/word`, `bram_write_byte/word`: `scd.bram[(address >> 1) & 0x1fff]`); presence C |
@@ -142,7 +142,7 @@ direction.
 | `$00` (hi) | `IEN2` view (bit 7), `IFL2` (bit 0: writing 1 raises the sub level-2 request when `IEN2` = 1, otherwise dropped; writing 0 does nothing) | LED byte (also read at `$FF8006`; a byte write to `$FF8006` stores it too) | | V2 (GPGX `mem68k.c` case 0x00, MAME `scd_a12000_halt_reset_w` `& 0x0100 && irq_mask & 0x04`); `$FF8006` G |
 | `$01` (lo) | `SBRQ` (bit 1), `SRES` (bit 0, 0 = reset/halt asserted). `SRES` 0 -> 1 makes the sub take its reset exception from `PRG[0..7]` (every stop level clears); `SBRQ` = 1 halts the sub; writing `SRES` = 0 halts it and reads back `$02`. `SBRQ` reads 0 when the sub is halted while in STOP | `RESET` status: reads 1; writing 0 is the **peripheral reset** (below) | main: V2 (GPGX, MAME); power-on value `$02`: V1 (GPGX `scd_reset`); the STOP readback rule and the peripheral reset: **G** (GPGX "verified on real hardware"; MAME no special case) |
 | `$02` (hi) | write-protect `WP` (main writes) | `WP` read-only (sub writes act as memory-mode writes, below) | | V2 (GPGX, MAME `segacd_sub_memory_mode_w_8_15` "no effect") |
-| `$03` (lo) | `BK1:BK0` (7-6), `MODE` (2, read), `DMNA` (1), `RET` (0) | `PM1:PM0` (4-3), `MODE` (2), `DMNA` (1, read), `RET` (0); a byte write to `$02` or `$03` is a memory-mode write, a word write to `$02` has no effect | ownership state machine, section 6; `PM` is stored and read by the sub only (it acts on graphics and dot-image writes, not modelled) | V2 for the 2M handoff and 1M swap (GPGX, MAME); the rest **G** (section 6) |
+| `$03` (lo) | `BK1:BK0` (7-6), `MODE` (2, read), `DMNA` (1), `RET` (0) | `PM1:PM0` (4-3), `MODE` (2), `DMNA` (1, read), `RET` (0); a byte write to `$02` or `$03` is a memory-mode write, a word write to `$02` is a memory-mode write of its low byte (SEG-155-T001; GPGX `scd_write_word` case 0x02) | ownership state machine, section 6; `PM` is stored and read by the sub only (it acts on graphics and dot-image writes, not modelled) | V2 for the 2M handoff and 1M swap (GPGX, MAME); the rest **G** (section 6) |
 | `$04` | `EDT`/`DSR`/`DD` (bits 7, 6, 2-0) read; low byte reads 0 | `EDT`/`DSR` (7-6), `DD` (2-0) writable (CDC destination) | a write clears `EDT`/`DSR`, re-selects the writer of a started transfer and resets the DMA address `$0A` | V2 destinations (GPGX `cdc_dma_init`, MAME `DMA_PRG 0x0500`, `DMA_WRAM 0x0700`); `$0A` reset: V1 (GPGX citing MCDV); re-selection G |
 | `$05` | reads 0 | CDC register address (4 bits) | | V2 |
 | `$06`-`$07` | `$06` byte reads the LED, `$07` reads 1 | `$07` byte / `$06` word: CDC register data (section 7) | | V2 (GPGX `cdc_reg_w/r`; register map of the LC8951); main bytes G |
@@ -193,7 +193,23 @@ the Gate Array keeps an internal **request latch** set by main `DMNA` writes (GP
 | a sub write that changes `RET` (or switches 2M -> 1M) selects the banks - `RET` = 1 gives main bank 1, the sub bank 0 - and clears `DMNA`; `RET` = 1 also clears the request; a sub write that changes neither `RET` nor `MODE` only stores `PM` | swap V2; naming of the banks and the request handling **G** (GPGX case 0x03; MAME names no physical bank) |
 | main writes `DMNA` = 0: the `DMNA` bit sets (a swap is pending until the sub next changes `RET`); main writes `DMNA` = 1: only the request latches | **G** (GPGX `mem68k.c` "writing 0 to DMNA in 1M mode actually sets DMNA bit") |
 | 1M -> 2M: with a latched request and `RET` = 0 written, the sub keeps 2M Word RAM (`DMNA` = 1); otherwise `RET` is forced to 1 and main owns it | **G** (GPGX "RET bit set during 1M mode ?") |
-| `PM` priority modes | stored; they act only on graphics and dot-image writes (not modelled) | G |
+| `PM` priority modes | stored; they act on dot-image writes (section 6, "Image views") and on the graphics ASIC output (SEG-064-T004) | G |
+
+### Image views (1M mode, SEG-155-T001)
+
+Both views are windows on one 128 KiB bank; the storage stays the 2M layout and no copy happens. Single source: Genesis Plus GX `core/cd_hw/gfx.c`, so every row is tagged **G**
+(unconfirmed by a second source and by a probe disc; hardware behaviour is not claimed).
+
+| view | rule |
+| --- | --- |
+| sub dot image `$080000-$0BFFFF` (bank the sub owns) | byte `k = (address - $080000) >> 1` of the bank holds two 4-bit pixels; the even address is the high nibble, the odd address the low nibble. A byte read gives the nibble (0-15); a word read gives bank byte `k` as `(hi << 8) \| lo`. A byte write replaces one nibble with the low four bits of the value; a word write takes bits 11-8 and 3-0 |
+| dot image write priority (`PM1:PM0`, applied per pixel to the stored byte and the new byte) | 0 normal: the new byte; 1 underwrite: a stored non-zero pixel is kept; 2 overwrite: a new zero pixel keeps the stored one; 3 invalid: the stored byte is kept |
+| main cell image `$220000-$23FFFF` (bank main owns) | with `i = (address >> 2) & $7FFF`: bank offset = line (`i & 7`) `* $100` + column + row `* $800`, with the regions `i < $4000`: column `(i >> 8) & $3F`, row `(i >> 3) & $1F`; `$4000-$5FFF`: `(i >> 7) & $3F`, `(i >> 3) & $0F`; `$6000-$6FFF`: `(i >> 6) & $3F`, `(i >> 3) & 7`, plus `$8000`; `$7000-$77FF`: `(i >> 5) & $3F`, `(i >> 3) & 3`, plus `$C000`; `$7800-$7FFF`: the same, plus `$E000`; column is times 4. The low two address bits and address bit 16 pass through |
+| not covered | 2M mode has neither view (`$0C0000` reads open bus: typed stop, see below); VDP DMA from the cell image, the graphics ASIC in 1M mode, a byte value above 15 written to the dot image (the model keeps four bits; GPGX indexes its table with the unmasked value) |
+
+Still unresolved, deliberately not modelled: what a sub read of `$0C0000-$0DFFFF` returns in 2M mode (GPGX: the bus value, comment "unused in 2M mode (?)"). Pitfall: The Mayan Adventure ends there
+with a `CLR.L` (the read of a read-before-write, value discarded) of `$0CFB00` while Word RAM is in 2M mode, main-owned. Whether the game expects 1M mode there (an earlier divergence) or the access is
+real is not established; the stop stays.
 
 ## 7. CDC (LC8951) subset
 
@@ -244,8 +260,8 @@ processor the destination names returns the register and, unless `EDT` is set, l
 the transfer ends exactly as a DMA transfer does (`DBC` = `$FFFF`, `!DTBSY`/`!DTEN` high, `DTEI` active, level 5 on the /INT edge with
 `IEN5`) and `EDT` is set while `DSR` stays; the next read clears `DSR`. A read by the other processor, a byte read, or a read after
 `DSR` fell returns the register and moves nothing. A word write to `$FF8008` performs the same read (GPGX: "also read on write"). A byte
-write is a typed stop. Destinations 4 (PCM RAM) and 5 (PRG RAM) stay typed stops `cdc_destination_unsupported` (PRG RAM addressing is V2
-and recorded for SEG-063). Transfers carry no duration (the data is available at once; the reference's own sub-read timing is "not
+write is a typed stop. Destination 4 (PCM RAM) stays a typed stop `cdc_destination_unsupported`. Destination 5 (PRG RAM, SEG-155-T001) writes 16-bit words to `($FF800A << 3) & $7FFFE` with the same source and
+address advance as Word RAM, ignoring the write protect (G, GPGX `prg_ram_dma_w`; MAME `DMA_PRG`). Transfers carry no duration (the data is available at once; the reference's own sub-read timing is "not
 immediately available", GPGX comment).
 
 ## 8. CDD subset
