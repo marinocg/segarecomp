@@ -231,7 +231,8 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     if (result != SH2_OK)
       return result;
   } else if (m->cd &&
-             (address == SAT_CD_DATA || (address >= SAT_HIRQ && address <= SAT_CR1 + 12))) {
+             (address == SAT_CD_DATA || address == SAT_CD_PIO ||
+              (address >= SAT_HIRQ && address <= SAT_CR1 + 12))) {
     if (write && m->dma.from_cd && (m->dma.remaining || m->dma.finishing))
       return SH2_BUS_ERROR;
     int commit = write && address == SAT_CR1 + 12 && m->cd->latency;

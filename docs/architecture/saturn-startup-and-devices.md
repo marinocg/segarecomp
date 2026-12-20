@@ -339,3 +339,24 @@ and connection, and Work RAM-H repeats every megabyte through 0x07ffffff. The fi
 then waits in its menu loop and repeats a command 0x75, 0x06, 0x01, 0x67, 0x48 probe
 without issuing Play or Read File. Disc handoff remains open. Keep the disc,
 firmware, generated units and snapshots outside the checkout.
+
+Continuing that probe with the clock and region set reached the firmware's device
+authentication and session queries. Four more CD block facts are modeled, each
+reconstructed from the firmware's observed protocol and not yet checked against
+hardware captures:
+
+- Get Session Info (0x03) reports one session. Session 0 returns the session count
+  and lead-out address, session 1 the first track and start address.
+- Authenticate Device (0xe0) latches 4 for a first sector that begins with the system
+  signature and 2 for any other data disc, and raises EFLS. Is Device Authenticated
+  (0xe1) reports the latch, zero before authentication.
+- The halfword data transfer register at 0x25898000 is the same sector port as 0x25818000.
+- A guest may acknowledge the ready flag before reading the port. The buffered payload
+  alone gates the transfer.
+
+The same route then needs facts this branch does not claim: a second RAM image that
+overwrites the addresses of the first, which the compile-time admission refuses by
+design, a DSP program using an undefined X-bus encoding, SCU and DSP transfers to
+B-bus devices with halfword steps, and an interrupt taken inside an untaken delayed
+branch slot, which remains an open question in the SH-2 contract. No disc program
+has been loaded. The game does not boot.

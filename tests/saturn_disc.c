@@ -118,6 +118,46 @@ static void selector_reset(sat_cd *cd) {
   assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_UNSUPPORTED);
 }
 
+static void session_and_auth(sat_cd *cd) {
+  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  // One session: session 0 reports count and lead-out, session 1 first track and start.
+  request(0x0300, 0, 0, 0);
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0x100 &&
+         get(SAT_CR1 + 12) == 150 + 22 && get(SAT_HIRQ) == SAT_CMOK);
+  request(0x0301, 0, 0, 0);
+  assert(get(SAT_CR1 + 8) == 0x100 && get(SAT_CR1 + 12) == 150);
+  uint32_t last = 0;
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x0302);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_BAD_INPUT);
+  cd->index = 0;
+  // Authentication latches 2 for a data disc without the system signature.
+  uint8_t header[16];
+  memcpy(header, bytes, 16);
+  memset(bytes, 0, 16);
+  request(0xe100, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 0 && !cd->auth);
+  request(0xe000, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_EFLS));
+  request(0xe100, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 2);
+  memcpy(bytes, "SEGA SEGASATURN ", 16);
+  request(0xe000, 0, 0, 0);
+  request(0xe100, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 4);
+  memcpy(bytes, header, 16);
+  // The halfword transfer register is the same port. Acknowledging the ready
+  // flag before the first read does not close it.
+  request(0x0200, 0, 0, 0);
+  put(SAT_HIRQ, 0xfffd);
+  assert(get(SAT_CD_PIO) == 0x4100 && get(SAT_CD_PIO) == 150);
+  assert(cd->buffered);
+  uint32_t word = 0;
+  assert(sat_bus(cpu, SAT_CD_PIO, 4, 0, &word) == SH2_BUS_ERROR);
+}
+
 static void audio(void *ctx, unsigned fad, const uint8_t *frame) {
   unsigned *n = ctx;
   assert(fad == 172 + *n);
@@ -363,6 +403,7 @@ int main(int argc, char **argv) {
   assert(sat_bus(cpu, SAT_CD_DATA, 2, 0, &value) == SH2_BUS_ERROR);
   partitions(&cd);
   selector_reset(&cd);
+  session_and_auth(&cd);
   streaming(&cd);
   drive(&cd);
   periodic(&cd);

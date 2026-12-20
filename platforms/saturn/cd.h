@@ -5,6 +5,8 @@
 
 enum {
   SAT_CD_DATA = 0x05818000,
+  // The halfword data transfer register shares the same sector port.
+  SAT_CD_PIO = 0x05898000,
   SAT_HIRQ = 0x05890008,
   SAT_HMASK = 0x0589000c,
   SAT_CR1 = 0x05890018,
@@ -65,7 +67,7 @@ typedef struct sat_cd {
   uint64_t due;
   unsigned latency;
   uint16_t response;
-  unsigned index, consumed, fad, playing, words, put, directory, dir_size;
+  unsigned index, consumed, fad, playing, words, put, directory, dir_size, auth;
   uint8_t sector[2048 * SAT_DEPTH];
   const sat_module *buffered, *complete, *active[2];
 } sat_cd;

@@ -374,6 +374,29 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
     }
     cd->sector_due = cd->file_partition = cd->stop_fad = cd->playing = 0;
   }
+  if (op == 0xe0 || op == 0xe1) {
+    // Device authentication. Authenticate checks the first user sector for the
+    // system signature and latches 4 for a Saturn disc or 2 for any other data disc.
+    // Is Device Authenticated reports that latch, zero before authentication.
+    if (cd->cr[0] & 255 || cd->cr[1] || cd->cr[2] || last)
+      return SH2_BAD_INPUT;
+    if (op == 0xe0) {
+      cd->auth = cd->sectors && !memcmp(cd->disc, "SEGA SEGASATURN ", 16) ? 4 : 2;
+      response(cd, cd->playing ? 0x300 : 0x200, 0, 0, 0, SAT_EFLS);
+    } else
+      response(cd, cd->playing ? 0x300 : 0x200, cd->auth, 0, 0, 0);
+    return SH2_OK;
+  }
+  if (op == 3) {
+    // Get Session Info. Every modeled image is one session. Session 0 reports the
+    // session count and lead-out, session 1 its first track and start address.
+    unsigned session = cd->cr[0] & 255;
+    if (cd->cr[1] || cd->cr[2] || last || session > 1)
+      return SH2_BAD_INPUT;
+    unsigned value = session ? 150 : end;
+    response(cd, cd->playing ? 0x300 : 0x200, 0, 1u << 8 | ((value >> 16) & 255), value & 65535, 0);
+    return SH2_OK;
+  }
   if (op == 0x67) {
     // Get Copy Error. Sector copy and move are not modeled, so none can have failed.
     if (cd->cr[1] || cd->cr[2] || last)
@@ -478,7 +501,7 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
   }
   if (op == 0x63 && !cd->buffered && cd->disc)
     return drive(cd, op, last);
-  if ((!op && cd->disc) || op == 2 || op == 4 || op == 6 || op == 0x11 || op == 0x20 ||
+  if ((!op && cd->disc) || op == 2 || op == 3 || op == 0xe0 || op == 0xe1 || op == 4 || op == 6 || op == 0x11 || op == 0x20 ||
       op == 0x61 || op == 0x62 || op == 0x64 || op == 0x67 || (op >= 0x70 && op <= 0x75))
     return drive(cd, op, last);
   if (op == 0x30 || op == 0x40 || op == 0x42 || op == 0x44 || op == 0x46 || op == 0x48 ||
@@ -546,10 +569,17 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
 }
 
 sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t *v) {
+  if (a == SAT_CD_PIO) {
+    if (width != 2)
+      return SH2_BUS_ERROR;
+    a = SAT_CD_DATA;
+  }
   if (a == SAT_CD_DATA) {
     const sat_module *p = cd->buffered;
     if (!!write != !!cd->put || (width != 2 && width != 4) ||
-        (cd->hirq & (SAT_DRDY | SAT_CMOK)) != SAT_DRDY || !p || p->length > sizeof cd->sector ||
+        // The ready flag is a status bit the guest may acknowledge early. The
+        // buffered payload alone gates the transfer.
+        !p || p->length > sizeof cd->sector ||
         cd->consumed > p->length || p->length - cd->consumed < width)
       return SH2_BUS_ERROR;
     if (write)
