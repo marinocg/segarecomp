@@ -239,6 +239,8 @@ void sat_smpc_complete(sat_machine *m) {
   switch (m->command) {
   case 6:
   case 7:
+    if (m->command == 7)
+      m->audio.started = 0;
     m->sound_held = m->command == 7;
     break;
   case 0x18:
@@ -256,6 +258,7 @@ void sat_smpc_complete(sat_machine *m) {
     m->smpc.epoch = m->now;
     m->smpc.hz = m->command == 14 ? SAT_HZ : 26842600;
     sat_slave(m, 0);
+    m->audio.started = 0;
     m->sound_held = 1;
     sat_video_reset(m->video, m->now);
     m->video->reg[1] = (uint8_t)(m->command == 14);

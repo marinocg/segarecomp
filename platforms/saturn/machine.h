@@ -75,7 +75,16 @@ typedef struct {
 typedef void (*sat_trace)(void *, uint64_t, unsigned, uint32_t, unsigned, int, uint32_t);
 
 // Owns both bus contexts. Keep its address stable after initialization.
+typedef struct {
+  uint32_t d[8], a[8], usp, pc;
+  uint16_t sr;
+  unsigned started, stopped;
+  uint64_t ready, fraction;
+  sh2_stop (*step)(sat_machine *, unsigned *);
+} sat_audio;
+
 struct sat_machine {
+  sat_audio audio;
   struct sat_cd *cd;
   struct sat_video *video;
   sat_chip chip[2];
@@ -93,7 +102,7 @@ struct sat_machine {
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];
   void (*serial_tx)(void *, unsigned, uint8_t);
-  uint8_t sound_ram[524288], sound_control[2], sound_slots[32][32];
+  uint8_t sound_ram[524288], sound_control[0x30], sound_dsp[0x500], sound_slots[32][32];
   uint32_t sound_keys;
   uint8_t cartridge[1024];
   struct sat_transfer {

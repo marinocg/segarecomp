@@ -308,7 +308,7 @@ def finish(words, literals):
     return b"".join(w.to_bytes(2, "big") for w in words) + pool, size
 
 
-def run(out, cc, cxx, aot, root, media):
+def run(out, cc, cxx, aot, root, media, sound):
     board = root / "platforms/saturn"
     data = media()
     # MOV #14,R10 / JMP @R8 / NOP. The second overlay writes R10 to CRAM.
@@ -332,6 +332,20 @@ def run(out, cc, cxx, aot, root, media):
     sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless")]
     subprocess.run([cc, *STRICT_C11, *flags, "-c", *sources, program], cwd=out, check=True, timeout=60)
     objects = sorted([*out.glob("*.o"), *out.glob("*.obj")])
+    # MOVE.B mailbox,D0 / BSR / STOP / MOVE.B D0,reply / RTS.
+    audio = out / "audio.bin"
+    image68k = bytearray(524288)
+    image68k[:24] = bytes.fromhex("00070000 00000008 1038 0100 6104 4e72 2000 11c0 0101 4e75")
+    image68k[100:104] = (128).to_bytes(4, "big")  # level-one autovector
+    image68k[128:130] = bytes.fromhex("4e73")  # RTE
+    audio.write_bytes(image68k)
+    sound_unit = out / "audio.c"
+    sound_unit.write_bytes(subprocess.check_output([sound, audio, "80"], timeout=15))
+    sound_test = out / "audio.exe"
+    subprocess.run([cc, *STRICT_C11, *flags, "-I", root / "libs/cpu/m68k/include",
+                    root / "tests/saturn_sound.c", sound_unit, *objects, "-o", sound_test],
+                   check=True, timeout=60)
+    subprocess.run([sound_test, audio], check=True, timeout=10)
     chunks = out / "chunks.exe"
     subprocess.run([cc, *STRICT_C11, *flags, root / "tests/saturn_chunks.c", *objects,
                     "-o", chunks], check=True, timeout=60)

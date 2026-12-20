@@ -304,3 +304,26 @@ specified by `tests/sh2_oracle.py`. The two independent processes compare
 priority, colour calculation index, colour data and both shadow flags for
 all 526,336 palette inputs across 16 sprite types. The comparison covers
 field extraction only. It does not qualify final pixels or display timing.
+
+### Optional sound CPU for firmware reset
+
+Build `saturn-sound-aot` and pass a private, reviewed 512 KiB sound RAM
+capture followed by any explicit hexadecimal entry addresses. Redirect
+stdout to a private C file and configure `SATURN_SOUND_PROGRAM` alongside
+`SATURN_FIRMWARE_PROGRAM`. The capture supplies compile-time bytes only.
+SMPC release reads SP and PC from live sound RAM. The board does not copy
+the capture into guest memory. A changed instruction stops before execution
+and a missing destination requires another offline build.
+
+The compiler uses the common MC68000 decoder, control successors, IR,
+C11 lowering and retirement timing. The scheduler carries the fraction
+between sound CPU and board ticks. The authored mailbox test interleaves
+SH-2 bus writes with 68000 retirement, then checks STOP, software interrupt
+delivery, frame restoration and reset. The sound CPU can initialize slot,
+coefficient and program registers. Register storage does not synthesize
+samples. Timer and sample interrupts, full exception routing, SCSP DSP
+execution, mixing, sample accuracy and bus contention remain open.
+
+Two configured firmware routes now clear the initial sound mailbox and
+reach another relocated SH-2 program. The earlier sound-disabled control
+runs remain reproducible. Neither route proves a game boot.

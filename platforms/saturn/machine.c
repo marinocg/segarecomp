@@ -1,3 +1,4 @@
+#include "sound.h"
 #include "cd.h"
 #include "internal.h"
 #include "video.h"
@@ -76,6 +77,79 @@ void sat_purge(sat_chip *c) {
       c->io.cache.tags[i][j] &= ~4u;
 }
 
+static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, int write,
+                             uint32_t *value) {
+  if (address - 0x05a00000u <= sizeof m->sound_ram - width) {
+    uint8_t *p = m->sound_ram + (address - 0x05a00000u);
+    if (write)
+      sat_write_be(p, width, *value);
+    else
+      *value = sat_read_be(p, width);
+  } else if (address - 0x05b00000u < sizeof m->sound_slots) {
+    unsigned slot = (address - 0x05b00000u) / 32, off = address & 31;
+    if (off + width > 24)
+      return SH2_BUS_ERROR;
+    uint8_t *regs = m->sound_slots[slot];
+    if (write) {
+      sat_write_be(regs + off, width, *value);
+      if (!off && (regs[0] & 16)) {
+        // KYONEX samples KYONB across all slots, then self-clears.
+        regs[0] &= 0xef;
+        m->sound_keys = 0;
+        for (unsigned n = 0; n < 32; n++)
+          if (m->sound_slots[n][0] & 8)
+            m->sound_keys |= 1u << n;
+      }
+    } else
+      *value = sat_read_be(regs + off, width);
+  } else if (address - 0x05b00400u <= sizeof m->sound_control - width) {
+    uint8_t *p = m->sound_control + (address - 0x05b00400u);
+    if (write) {
+      // SCSP 4.2.12. Only the software source can be set via SCIPD.
+      for (unsigned i = 0; i < width; ++i) {
+        unsigned offset = address - 0x05b00400u + i;
+        uint8_t byte = (uint8_t)(*value >> (8 * (width - 1 - i)));
+        if (offset == 0x21)
+          m->sound_control[offset] |= byte & 32;
+        else if (offset == 0x22 || offset == 0x23)
+          m->sound_control[offset - 2] &= (uint8_t)~byte;
+        else if (offset != 0x20)
+          m->sound_control[offset] = byte;
+      }
+    } else
+      *value = sat_read_be(p, width);
+  } else if (address - 0x05b00700u <= sizeof m->sound_dsp - width) {
+    unsigned off = address - 0x05b00700u;
+    if (write) {
+      if (off < 0xa0 || off >= 0x100)
+        sat_write_be(m->sound_dsp + off, width, *value);
+    } else {
+      if (off >= 0xa0 && off < 0xc0)
+        off -= 0x20;
+      *value = sat_read_be(m->sound_dsp + off, width);
+    }
+  } else
+    return SH2_BUS_ERROR;
+  return SH2_OK;
+}
+
+static int audio_bus(sat_machine *m, uint32_t address, unsigned width, int write, uint32_t *value) {
+  address &= 0xffffff;
+  if ((width != 1 && width != 2 && width != 4) || (width != 1 && (address & 1)))
+    return 0;
+  if (write && address - 0x100000u < 1024 && (address & 31) >= 24)
+    return 1; // Slot padding on the sound bus ignores writes.
+  return sound_access(m, address + 0x05a00000u, width, write, value) == SH2_OK;
+}
+
+int sat_audio_read(sat_machine *m, uint32_t address, unsigned width, uint32_t *value) {
+  return audio_bus(m, address, width, 0, value);
+}
+
+int sat_audio_write(sat_machine *m, uint32_t address, unsigned width, uint32_t value) {
+  return audio_bus(m, address, width, 1, &value);
+}
+
 sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
   sat_chip *c = ctx;
   sat_machine *m = c->board;
@@ -117,35 +191,10 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     sh2_stop result = sat_register(c, address & 511, width, write, value);
     if (result != SH2_OK)
       return result;
-  } else if (address - 0x05a00000u <= sizeof m->sound_ram - width) {
-    uint8_t *p = m->sound_ram + (address - 0x05a00000u);
-    if (write)
-      sat_write_be(p, width, *value);
-    else
-      *value = sat_read_be(p, width);
-  } else if (address - 0x05b00000u < sizeof m->sound_slots) {
-    unsigned slot = (address - 0x05b00000u) / 32, off = address & 31;
-    if (off + width > 24)
-      return SH2_BUS_ERROR;
-    uint8_t *regs = m->sound_slots[slot];
-    if (write) {
-      sat_write_be(regs + off, width, *value);
-      if (!off && (regs[0] & 16)) {
-        // KYONEX samples KYONB across all slots, then self-clears.
-        regs[0] &= 0xef;
-        m->sound_keys = 0;
-        for (unsigned n = 0; n < 32; n++)
-          if (m->sound_slots[n][0] & 8)
-            m->sound_keys |= 1u << n;
-      }
-    } else
-      *value = sat_read_be(regs + off, width);
-  } else if (width <= 2 && address - 0x05b00400u <= 2 - width) {
-    uint8_t *p = m->sound_control + (address - 0x05b00400u);
-    if (write)
-      sat_write_be(p, width, *value);
-    else
-      *value = sat_read_be(p, width);
+  } else if (address - 0x05a00000u < 0x101000u) {
+    sh2_stop status = sound_access(m, address, width, write, value);
+    if (status != SH2_OK)
+      return status;
   } else if (address == 0x04ffffff && width == 1 && !write) {
     *value = 255; // CS1 identification port, no expansion installed.
   } else if (address - SAT_BACKUP < 2 * SAT_BACKUP_SIZE) {
@@ -404,6 +453,9 @@ void sat_system_reset(sat_machine *m) {
   m->sound_keys = 0;
   memset(m->sound_slots, 0, sizeof m->sound_slots);
   m->sound_held = 1;
+  m->audio.started = 0;
+  memset(m->sound_control, 0, sizeof m->sound_control);
+  memset(m->sound_dsp, 0, sizeof m->sound_dsp);
   const sat_dsp_image *image = m->dsp.image;
   memset(&m->dsp, 0, sizeof m->dsp);
   m->dsp.image = image;
@@ -444,6 +496,9 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   m->sound_keys = 0;
   memset(m->sound_slots, 0, sizeof m->sound_slots);
   m->sound_held = 1;
+  m->audio.started = 0;
+  memset(m->sound_control, 0, sizeof m->sound_control);
+  memset(m->sound_dsp, 0, sizeof m->sound_dsp);
   sat_dma_reset(m);
   for (unsigned i = 0; i < 2; ++i) {
     sat_chip *c = &m->chip[i];
@@ -908,6 +963,71 @@ static sh2_stop dsp_transfer(sat_machine *m) {
   return SH2_OK;
 }
 
+int sat_audio_return(sat_machine *m, int full, uint32_t *pc) {
+  sat_audio *s = &m->audio;
+  uint32_t sp = s->a[7];
+  if ((sp & 1) || sp > sizeof m->sound_ram - 6)
+    return 0;
+  unsigned sr = sat_read_be(m->sound_ram + sp, 2);
+  if (full && (sr & 0x8000))
+    return 0;
+  *pc = sat_read_be(m->sound_ram + sp + 2, 4);
+  s->a[7] = sp + 6;
+  if (full && !(sr & 0x2000)) {
+    s->a[7] = s->usp;
+    s->usp = sp + 6;
+  }
+  s->sr = (uint16_t)((full ? sr & 0x2700u : s->sr & 0xff00u) | (sr & 31u));
+  return 1;
+}
+
+static unsigned audio_irq(const sat_machine *m) {
+  const uint8_t *r = m->sound_control;
+  if (!(r[0x1f] & r[0x21] & 32))
+    return 0;
+  unsigned level = ((r[0x25] & 32u) >> 5) | ((r[0x27] & 32u) >> 4) | ((r[0x29] & 32u) >> 3);
+  return level > ((m->audio.sr >> 8) & 7u) ? level : 0;
+}
+
+static sh2_stop audio_edge(sat_machine *m, uint64_t edge, unsigned level) {
+  sat_audio *s = &m->audio;
+  if (!s->started) {
+    *s = (sat_audio){.step = s->step, .started = 1, .ready = edge, .sr = 0x2700};
+    s->a[7] = sat_read_be(m->sound_ram, 4);
+    s->pc = sat_read_be(m->sound_ram + 4, 4);
+  }
+  unsigned cycles = 0;
+  if (level) {
+    uint32_t sp = (s->sr & 0x2000 ? s->a[7] : s->usp) - 6;
+    uint32_t target = sat_read_be(m->sound_ram + (24 + level) * 4, 4);
+    if ((sp | target) & 1 || sp > sizeof m->sound_ram - 6 || target >= sizeof m->sound_ram)
+      return SH2_BUS_ERROR;
+    sat_write_be(m->sound_ram + sp, 2, s->sr);
+    sat_write_be(m->sound_ram + sp + 2, 4, s->pc);
+    if (!(s->sr & 0x2000))
+      s->usp = s->a[7];
+    s->a[7] = sp;
+    s->pc = target;
+    s->sr = (uint16_t)(0x2000u | (level << 8) | (s->sr & 31u));
+    s->stopped = 0;
+    cycles = 44;
+  } else {
+    sh2_stop status = s->step(m, &cycles);
+    if (status != SH2_OK)
+      return status;
+    if (!cycles)
+      return SH2_BAD_INPUT;
+  }
+  // Preserve the fractional board tick across 11.2896 MHz retirements.
+  uint64_t elapsed = s->fraction + (uint64_t)cycles * m->smpc.hz;
+  if (UINT64_MAX - edge < elapsed / 11289600)
+    return SH2_CYCLE_OVERFLOW;
+  m->now = edge;
+  s->ready = edge + elapsed / 11289600;
+  s->fraction = elapsed % 11289600;
+  return SH2_OK;
+}
+
 sh2_stop sat_run(sat_machine *m, uint64_t budget) {
   while (budget--) {
     sat_chip *next = NULL;
@@ -973,6 +1093,19 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
     if (m->cd && m->cd->sector_due && (!cd_edge || m->cd->sector_due < cd_edge))
       cd_edge = m->cd->sector_due;
     uint64_t dsp = m->dsp.due;
+    sat_audio *s = &m->audio;
+    unsigned level = s->step && s->started ? audio_irq(m) : 0;
+    if (s->step && !m->sound_held && (!s->started || !s->stopped || level)) {
+      uint64_t edge = s->started && s->ready > m->now ? s->ready : m->now;
+      if (edge <= due && (!next || edge <= when) && (!transfer || edge <= m->dma.due) &&
+          (!m->command || edge < m->command_due) && (!m->video || edge < sat_video_due(m->video)) &&
+          (!cd_edge || edge < cd_edge) && (!dsp || edge < dsp)) {
+        sh2_stop status = audio_edge(m, edge, level);
+        if (status != SH2_OK)
+          return status;
+        continue;
+      }
+    }
     if (dsp && dsp <= due && (!next || dsp <= when) && (!transfer || dsp <= m->dma.due) &&
         (!m->command || dsp <= m->command_due) && (!m->video || dsp <= sat_video_due(m->video)) &&
         (!cd_edge || dsp <= cd_edge)) {

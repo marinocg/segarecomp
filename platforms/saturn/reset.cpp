@@ -5,6 +5,7 @@
 #include <vector>
 extern "C" {
 #include "headless.h"
+#include "sound.h"
 #include "internal.h"
 extern const char sat_firmware_digest[], sat_disc_digest[];
 }
@@ -72,6 +73,9 @@ int main(int argc, char **argv) {
                                 {1, 0x20000000, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
   if (sat_init(&board, vectors, SAT_HZ) != SH2_OK)
     return 2;
+#ifdef SATURN_SOUND_PROGRAM
+  board.audio.step = sat_audio_step;
+#endif
   board.smpc.time_set = clock_set;
   board.smpc.region = static_cast<uint8_t>(region);
   static sat_cd cd;
