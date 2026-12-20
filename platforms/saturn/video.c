@@ -291,6 +291,27 @@ static unsigned frame_axis(const sat_video *v, unsigned axis, unsigned x, unsign
   return (unsigned)(origin + (int)x * step) >> 9;
 }
 
+typedef struct {
+  unsigned color, priority, calculation, normal_shadow, msb_shadow;
+} sprite_info;
+
+static sprite_info sprite_attributes(unsigned type, unsigned pixel) {
+  static const unsigned bits[] = {11, 11, 11, 11, 10, 11, 10, 9, 7, 6, 6, 6, 8, 8, 8, 8};
+  static const unsigned shift[] = {14, 13, 14, 13, 13, 12, 12, 12, 7, 7, 6, 8, 7, 7, 6, 8};
+  unsigned mask = (1u << bits[type]) - 1;
+  unsigned end = type < 2 ? 16 : type < 8 ? 15 : 8;
+  unsigned id = pixel >> shift[type] & ((1u << (end - shift[type])) - 1);
+  unsigned calc = pixel >> (type >= 12 ? 6 : bits[type]) & 7;
+  if (type < 8)
+    calc &= (1u << (shift[type] - bits[type])) - 1;
+  else {
+    static const unsigned masks[] = {0, 1, 0, 3, 0, 1, 0, 3};
+    calc &= masks[type - 8];
+  }
+  return (sprite_info){pixel & mask, id, calc, (pixel & mask) == mask - 1,
+                       type >= 2 && type < 8 && (pixel & 32768)};
+}
+
 static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
   unsigned layers = reg(v, 32), sp = reg(v, 0xe0), type = sp & 15;
   const uint8_t *front = v->fb[v->front];
@@ -305,29 +326,19 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
     pixel = front[sy * 1024 + x];
   else
     pixel = word(front + 2 * (sy * 512 + sx));
-  int window = (sp & 16) && (pixel & 32768) && type >= 2 && type < 8;
+  sprite_info sprite = sprite_attributes(type, pixel);
+  int window = (sp & 16) && sprite.msb_shadow;
   unsigned back = table(v, 0xac);
   unsigned top = back ? vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0)) & 32767 : 0;
   unsigned first = 0, second = 0, under = 0, layer = 5, ratio = 0;
-  int calculate = 1;
+  int calculate = 1, shadow = 0;
   const unsigned order[] = {3, 2, 1, 0, 4, 6};
   for (unsigned i = 0; i < 6; i++) {
     unsigned n = order[i], p, color, weight;
     if (n == 6) {
       if (!pixel || window || !visible(v, 5, x, y, 0))
         continue;
-      static const unsigned bits[] = {11, 11, 11, 11, 10, 11, 10, 9, 7, 6, 6, 6, 8, 8, 8, 8};
-      static const unsigned shift[] = {14, 13, 14, 13, 13, 12, 12, 12, 7, 7, 6, 8, 7, 7, 6, 8};
-      unsigned mask = (1u << bits[type]) - 1;
-      unsigned end = type < 2 ? 16 : type < 8 ? 15 : 8;
-      unsigned id = pixel >> shift[type] & ((1u << (end - shift[type])) - 1);
-      unsigned calc = pixel >> (type >= 12 ? 6 : bits[type]) & 7;
-      if (type < 8)
-        calc &= (1u << (shift[type] - bits[type])) - 1;
-      else {
-        static const unsigned masks[] = {0, 1, 0, 3, 0, 1, 0, 3};
-        calc &= masks[type - 8];
-      }
+      unsigned id = sprite.priority, calc = sprite.calculation;
       unsigned msb = 1;
       int direct = (sp & 32) && (pixel & 32768);
       if (direct)
@@ -336,12 +347,17 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
       if (direct) {
         color = pixel & 32767;
       } else {
-        if ((pixel & mask) == mask - 1) {
-          if (p && p >= first && (reg(v, 0xe2) & (1u << layer)))
-            return (top & 0x7bde) >> 1;
+        // VDP2 14.1. Normal shadows take precedence over MSB shadows.
+        // Transparent shadows also require TPSDSL. Keep the receiver's
+        // colour processing intact until the final brightness reduction.
+        if (sprite.normal_shadow || (sprite.msb_shadow && pixel == 32768)) {
+          unsigned control = reg(v, 0xe2);
+          shadow = p && p >= first && (control & (1u << layer)) &&
+                   (sprite.normal_shadow || (control & 256));
           continue;
         }
-        unsigned raw = palette_word(v, (pixel & mask) + ((reg(v, 0xe6) >> 4) & 7) * 256);
+        shadow = sprite.msb_shadow && p && p >= first;
+        unsigned raw = palette_word(v, sprite.color + ((reg(v, 0xe6) >> 4) & 7) * 256);
         msb = raw >> 15;
         color = raw & 32767;
       }
@@ -376,7 +392,8 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
     unsigned a = table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0);
     under = palette(v, vr(v, a) & 2047);
   }
-  return compose(v, top, under, layer, ratio, layer != 6 || calculate);
+  unsigned result = compose(v, top, under, layer, ratio, layer != 6 || calculate);
+  return shadow ? (result & 0x7bde) >> 1 : result;
 }
 static void scan(sat_video *v) {
   unsigned y = (reg(v, 0) & 192) == 192 ? v->line * 2 + v->field : v->line;

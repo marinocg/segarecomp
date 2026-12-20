@@ -295,3 +295,12 @@ DSP program DMA changes program storage only. Fetching a changed word
 requires new offline compilation. Video tests cover END with nonzero
 unused fields and normal shadow priority above a background, including a
 tie and a disabled receiver.
+
+[VDP2 shadow processing](https://www.infochunk.com/saturn/segahtml_en/hard/vdp2/hon/p14_10.htm)
+runs after colour calculation and offset. Tests distinguish normal shadows,
+transparent shadows gated by TPSDSL and MSB self-shadow. On Linux, run
+`python3 tests/saturn_sprite_oracle.py /tmp/yab` with the clean checkout
+specified by `tests/sh2_oracle.py`. The two independent processes compare
+priority, colour calculation index, colour data and both shadow flags for
+all 526,336 palette inputs across 16 sprite types. The comparison covers
+field extraction only. It does not qualify final pixels or display timing.

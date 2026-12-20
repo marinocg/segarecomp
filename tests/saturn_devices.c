@@ -481,6 +481,29 @@ static void v2_formats(void) {
   reg16(0xe2, 0);
   row();
   assert(video.frame[0][0] == 31);
+  reg16(0xe0, 2);
+  video.fb[video.front][0] = 0x80;
+  video.fb[video.front][1] = 2;
+  row();
+  assert(video.frame[0][0] == 480); // shadow the green sprite itself
+  video.fb[video.front][1] = 0;
+  reg16(0xe2, 4);
+  row();
+  assert(video.frame[0][0] == 31);
+  reg16(0xe2, 0x104);
+  reg16(0x110, 4);
+  reg16(0x114, 0x1f0);
+  row();
+  assert(video.frame[0][0] == 14); // (31 - 2) / 2
+  reg16(0x110, 0);
+  reg16(0x114, 0);
+  reg16(0xe2, 4);
+  video.fb[video.front][0] = 0x87;
+  video.fb[video.front][1] = 254;
+  row();
+  assert(video.frame[0][0] == 15);
+  reg16(0xe0, 0);
+  reg16(0xe2, 0);
   video.fb[video.front][0] = video.fb[video.front][1] = 0;
   reg16(0xf0, 0);
   reg16(0x90, 1);
