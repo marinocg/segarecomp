@@ -233,13 +233,14 @@ int main(int argc, char **argv) {
   cpu->cpu.sleeping = 1;
   uint32_t value = 0;
   assert(sat_bus(cpu, SAT_CR1 + 4, 2, 1, &value) == SH2_BUS_ERROR);
-  sat_module probe = {.address = SAT_HIGH + 4, .length = 20};
+  uint8_t expected[20] = {0};
+  sat_module probe = {.address = SAT_HIGH + 4, .length = 20, .bytes = expected};
   value = 17;
   assert(sat_bus(cpu, 0xfffffe92, 1, 1, &value) == SH2_OK);
   assert(get(SAT_HIGH + 16) == 0);
   put(0x26000010, 0x1234);
-  probe.bytes[12] = 0x12;
-  probe.bytes[13] = 0x34;
+  expected[12] = 0x12;
+  expected[13] = 0x34;
   assert(!sat_visible(cpu, &probe));
   value = 16;
   assert(sat_bus(cpu, 0xfffffe92, 1, 1, &value) == SH2_OK && sat_visible(cpu, &probe));

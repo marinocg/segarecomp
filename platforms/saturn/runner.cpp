@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -82,6 +83,7 @@ static std::string checkpoint(const sat_headless &h) {
   const auto &m = h.machine;
   emit(m.now);
   emit(m.ims);
+  emit(m.scu_requests);
   emit(m.completed_dma);
   for (const auto &chip : m.chip) {
     const auto &c = chip.cpu;
@@ -98,13 +100,16 @@ static std::string checkpoint(const sat_headless &h) {
     emit(c.cycles);
     emit(c.irq_level);
     emit(c.irq_vector);
-    emit(c.sleeping);
+    emit(c.sleeping != 0);
     emit(chip.held != 0);
   }
   memory(m.low);
   memory(m.high);
   memory(m.backup);
   memory(m.sound_ram);
+  for (const auto &slot : m.sound_slots)
+    memory(slot);
+  emit(m.sound_keys);
   memory(m.smpc.out);
   memory(m.smpc.connected);
   for (auto buttons : m.smpc.buttons)
@@ -134,6 +139,9 @@ static std::string checkpoint(const sat_headless &h) {
 int main(int argc, char **argv) {
   bool checkpoints = argc > 2 && std::string_view(argv[argc - 1]) == "--checkpoints";
   if (checkpoints)
+    --argc;
+  bool cdda = argc > 2 && std::string_view(argv[argc - 1]) == "--cdda";
+  if (cdda)
     --argc;
   fs::path backup;
   if (argc >= 4 && std::string_view(argv[argc - 2]) == "--backup") {
@@ -178,9 +186,9 @@ int main(int argc, char **argv) {
   }
   if (replay)
     argc -= 2;
-  if (argc != (sat_compiled.sectors ? 3 : 2)) {
-    std::cerr << "usage: saturn-headless frames [disc.bin] [--pad1 hex|none | --inputs file] "
-                 "[--backup file] [--checkpoints]\n";
+  if (sat_compiled.file_count > 99 || argc != 2 + static_cast<int>(sat_compiled.file_count)) {
+    std::cerr << "usage: saturn-headless frames [disc.bin ...] [--pad1 hex|none | --inputs file] "
+                 "[--backup file] [--cdda] [--checkpoints]\n";
     return 2;
   }
   unsigned frames = 0;
@@ -194,33 +202,45 @@ int main(int argc, char **argv) {
   const unsigned stride = sat_compiled.sector_bytes;
   if ((stride != 2048 && stride != 2352) || sat_compiled.sectors > SAT_MAX_SECTORS)
     return 2;
-  if (sat_compiled.stored_sectors < sat_compiled.sectors ||
-      sat_compiled.stored_sectors > SAT_MAX_SECTORS)
-    return 2;
-  std::vector<uint8_t> raw, disc(sat_compiled.stored_sectors * stride);
-  if (!disc.empty()) {
-    std::ifstream input(argv[2], std::ios::binary);
-    if (!input.read(reinterpret_cast<char *>(disc.data()),
-                    static_cast<std::streamsize>(disc.size())) ||
-        input.peek() != EOF || segarecomp::sha256_hex(disc) != sat_compiled.sha256)
+  std::vector<uint8_t> raw, disc;
+  unsigned total = 0;
+  for (unsigned i = 0; i < sat_compiled.file_count; i++) {
+    const auto &file = sat_compiled.files[i];
+    if (!file.frames || file.frames > SAT_MAX_SECTORS - total ||
+        (!i && file.frames < sat_compiled.sectors))
       return 2;
-    // AOT checked every Mode 1 header. Bind the entire raw file before
-    // normalizing, including bytes outside the payload and claimed images.
-    if (stride == 2352) {
-      std::vector<uint8_t> payload(sat_compiled.sectors * 2048);
-      for (size_t i = 0; i < sat_compiled.sectors; ++i)
-        std::copy_n(disc.data() + stride * i + 16, 2048, payload.data() + i * 2048);
-      raw.swap(disc);
-      disc.swap(payload);
-    }
+    total += file.frames;
+    unsigned width = i ? 2352 : stride;
+    auto &buffer = width == 2352 ? raw : disc;
+    size_t start = buffer.size(), length = file.frames * width;
+    buffer.resize(start + length);
+    std::ifstream input(argv[2 + i], std::ios::binary);
+    if (!input.read(reinterpret_cast<char *>(buffer.data() + start),
+                    static_cast<std::streamsize>(length)) ||
+        input.peek() != EOF ||
+        segarecomp::sha256_hex(std::span<const uint8_t>(buffer).subspan(start)) != file.sha256)
+      return 2;
+  }
+  if (stride == 2352) {
+    disc.resize(sat_compiled.sectors * 2048);
+    for (size_t i = 0; i < sat_compiled.sectors; ++i)
+      std::copy_n(raw.data() + stride * i + 16, 2048, disc.data() + i * 2048);
   }
   static sat_headless h;
   if (sat_start(&h, &sat_compiled, disc.data(), disc.size()) != SH2_OK)
     return 2;
   if (sat_compiled.track_count > 1) {
     h.cd.raw = raw.data();
-    h.cd.raw_frames = sat_compiled.stored_sectors;
+    h.cd.raw_frames = static_cast<unsigned>(raw.size() / 2352);
     h.cd.file_frames = sat_compiled.file_frames;
+  }
+  std::vector<uint8_t> audio;
+  if (cdda) {
+    h.cd.audio_context = &audio;
+    h.cd.audio = [](void *ctx, unsigned, const uint8_t *frame) {
+      auto &stream = *static_cast<std::vector<uint8_t> *>(ctx);
+      stream.insert(stream.end(), frame, frame + 2352);
+    };
   }
   if (!backup.empty() && !load_backup(backup, h.machine))
     return 2;
@@ -244,6 +264,7 @@ int main(int argc, char **argv) {
 #endif
     if (!schedule.empty())
       sat_pad(&h.machine, 0, schedule[i] >= 0, static_cast<uint16_t>(schedule[i]));
+    audio.clear();
     auto status = sat_frame(&h, 1000000);
     const auto &cpu = h.machine.chip[0].cpu;
     if (status != SH2_OK) {
@@ -253,7 +274,7 @@ int main(int argc, char **argv) {
       return 1;
     }
 #ifdef SATURN_DISPLAY
-    if (!display.present(h.video)) {
+    if (!display.play(audio) || !display.present(h.video)) {
       std::cerr << SDL_GetError() << '\n';
       return 1;
     }
@@ -266,6 +287,8 @@ int main(int argc, char **argv) {
         pixels.push_back(static_cast<uint8_t>(color));
       }
     std::cout << h.video.frames << " " << cpu.image << " " << cpu.pc << " ";
+    if (cdda)
+      std::cout << audio.size() / 2352 << " " << segarecomp::sha256_hex(audio) << " ";
     if (checkpoints)
       std::cout << checkpoint(h) << " ";
     std::cout << segarecomp::sha256_hex(pixels) << '\n';

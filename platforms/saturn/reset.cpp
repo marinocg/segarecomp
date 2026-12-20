@@ -4,9 +4,8 @@
 #include <iostream>
 #include <vector>
 extern "C" {
-#include "cd.h"
-#include "video.h"
-extern const char sat_firmware_digest[];
+#include "headless.h"
+extern const char sat_firmware_digest[], sat_disc_digest[];
 }
 
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
@@ -18,6 +17,19 @@ static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *
 }
 
 int main(int argc, char **argv) {
+  std::vector<uint8_t> sectors;
+  if (sat_disc_digest[0]) {
+    if (argc < 3)
+      return 2;
+    std::ifstream media(argv[--argc], std::ios::binary | std::ios::ate);
+    std::streamoff size = media.tellg();
+    if (size <= 0 || size % 2048 || size > SAT_MAX_SECTORS * 2048)
+      return 2;
+    sectors.resize(static_cast<size_t>(size));
+    if (!media.seekg(0).read(reinterpret_cast<char *>(sectors.data()), size) ||
+        media.peek() != EOF || media.bad() || segarecomp::sha256_hex(sectors) != sat_disc_digest)
+      return 2;
+  }
   uint64_t budget = 20000000;
   if (argc == 3) {
     std::string_view input(argv[2]);
@@ -42,6 +54,11 @@ int main(int argc, char **argv) {
     return 2;
   static sat_cd cd;
   sat_cd_power(&cd);
+  if (!sectors.empty()) {
+    cd.disc = sectors.data();
+    cd.sectors = sectors.size() / 2048;
+    cd.fad = 150;
+  }
   cd.latency = 16;
   board.cd = &cd;
   board.rom = rom.data();

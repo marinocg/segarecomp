@@ -48,6 +48,12 @@ static void timing(void) {
   assert(sat_bus(master, SAT_TVMD, 4, 1, &value) == SH2_BUS_ERROR);
   assert(sat_bus(master, SAT_CRAM, 1, 1, &value) == SH2_BUS_ERROR);
   assert(sat_bus(master, SAT_V2 + 1, 2, 1, &value) == SH2_BUS_ERROR);
+  for (unsigned off = 4; off <= 10; off += off == 4 ? 4 : 2) {
+    uint16_t before = read16(SAT_TVMD + off);
+    value = 0xffff;
+    assert(sat_bus(master, SAT_TVMD + off, 2, 1, &value) == SH2_OK);
+    assert(read16(SAT_TVMD + off) == before);
+  }
   assert(read16(SAT_TVMD) == 1 && read16(SAT_TVMD + 4) == 12);
   master->cpu.pc = 0xa00c;
   interrupt(SAT_VOUT);

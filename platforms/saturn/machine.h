@@ -80,7 +80,7 @@ struct sat_machine {
   struct sat_video *video;
   sat_chip chip[2];
   sat_dsp dsp;
-  uint32_t ims;
+  uint32_t ims, scu_requests;
   uint32_t rsel, abus_config[3], abus_ack;
   struct {
     uint32_t src, dst, bytes, add;
@@ -93,7 +93,8 @@ struct sat_machine {
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];
   void (*serial_tx)(void *, unsigned, uint8_t);
-  uint8_t sound_ram[524288], sound_control[2];
+  uint8_t sound_ram[524288], sound_control[2], sound_slots[32][32];
+  uint32_t sound_keys;
   uint8_t cartridge[1024];
   struct sat_transfer {
     uint32_t src, dst, remaining, stride, read_step;
@@ -132,6 +133,8 @@ struct sat_machine {
 // ID 02 digital or 16 analog. A null device disconnects one tap slot.
 int sat_device(sat_machine *, unsigned port, unsigned slot, int tap, const uint8_t *device,
                unsigned length);
+void sat_pad_interrupt(sat_machine *);
+void sat_dma_illegal(sat_machine *);
 sh2_stop sat_sound_request(sat_machine *);
 void sat_system_reset(sat_machine *);
 void sat_pad(sat_machine *, unsigned port, int connected, uint16_t pressed);

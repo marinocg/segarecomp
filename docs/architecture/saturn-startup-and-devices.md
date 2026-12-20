@@ -26,8 +26,18 @@ cmake --build "$private/build" --target saturn-reset &&
 and manual vectors in the uncached ROM alias. After the digest, append
 optional hexadecimal entry PCs or `destination@source_offset+length`
 declarations. A copy declaration projects into low or high work RAM
-and its cache-through alias. Use `table@offset+length` for a reviewed ROM
-table of absolute big-endian pointers. Lengths are hexadecimal byte counts.
+and its cache-through alias. Use `table@address+length` for a reviewed
+table of absolute big-endian pointers in ROM or a declared RAM window.
+A ROM offset still addresses the low ROM mapping. Table declarations are
+resolved after all projections. Both mirrors reserve the same backing bytes
+as data. Lengths are hexadecimal byte counts.
+An optional `calls@address+length` confines inferred jump and call targets
+to a reviewed window. An admitted PC-relative longword load must supply the
+register of a JMP or JSR within twelve instructions. The scan follows fallthrough,
+including conditional slots, and stops at unknown register effects or a
+write to the target register. The default still
+requires explicit indirect roots. A range alone grants no entry.
+
 Use `ram@destination+sha256=path` for a private, independently captured RAM
 snapshot. This adds bytes to the offline compiler input only. It requires a
 separate entry and the live guest must still produce the expected opcodes.
@@ -51,13 +61,27 @@ destinations. The third exhausted a 60 million event budget. Field counts
 alone cannot establish boot, guest entry or a visible picture. Keep the
 inputs, root lists, snapshots and generated units outside the checkout.
 
+Append `disc@sha256` to the firmware generation command to require a cooked
+2048-byte-sector image. Run `saturn-reset ROM [budget] image.bin` with that
+build. The runner verifies the whole disc before reset. This option installs
+media only. It never writes an IP or first file into RAM. The public test
+uses an authored reset vector and ROM to select a partition, play the first
+sector and transfer the IP by DMA. IP code reads the root directory and
+requests the first file by number. Its second DMA and delayed jump lead to
+the first file's sleep instruction. Two cold runs must agree on PC and the
+digest of every byte of high work RAM. The test checks a different last disc
+byte and missing media before execution.
+
 The public [post-firmware route](saturn.md#one-sector-overlays) instead
 loads a declared resident program directly into low RAM. It has no BIOS
 dependency. The optional claim spelling after a filename is
 `sha256:hex_address:decimal_code_bytes`. The digest covers the entire file,
 while only an aligned prefix becomes executable. A plain digest preserves the
-original all-code claim. Use a cooked Mode 1 track or a single binary containing raw Mode 1
-followed by optional AUDIO tracks.
+original all-code claim. Use a cooked or raw Mode 1 track followed by optional AUDIO tracks.
+Supply every binary to the runner in CUE FILE order. Each has a separate
+length and SHA-256. The shared reader limits the timeline to 360,000 sectors.
+The root directory can span multiple blocks and need not start at LBA 18.
+Claims still follow the directory order.
 The runner hashes the entire original resource before extracting 2048-byte
 payloads from raw sectors. A changed header or unclaimed byte invalidates it.
 
@@ -76,6 +100,15 @@ and delayed jumps enter the first file, return to IP and replace the overlay.
 The two frame hashes, image IDs and PCs match the low-RAM route. Changing a
 literal invalidates generation and replay. This starts after firmware setup.
 The no-disc firmware runs do not establish an equivalent initial state.
+
+For a post-firmware checkpoint where the first file is already resident,
+replace `--ip=` with `--boot=`. The first file may span multiple sectors
+within high work RAM below the reserved stack area. The producer checks
+all extent overlaps and the digest of the complete file. Use a code prefix
+to exclude embedded data. The runner copies the file before IP execution
+and checks its live identity on entry. Later overlays retain the single-sector
+contract. The test uses a 4,100-byte first file and two files of mixed media.
+This preloaded profile is separate from firmware reset and guest DMA.
 
 ## Public pad and display probe
 
@@ -106,7 +139,12 @@ Check two complete RGB555 fields, PC and image ID on both paths using SDL3
 3.4.16 with the dummy driver. The output comparison precedes SDL conversion.
 It does not check physical display color or latency.
 
-Both runners accept `frames [disc.bin] [--pad1 hex|none | --inputs file] [--backup file] [--checkpoints]`.
+Both runners accept `frames [disc.bin ...] [--pad1 hex|none | --inputs file] [--backup file] [--cdda] [--checkpoints]`.
+With `--cdda` each field reports the audio sector count and digest of the
+concatenated 2352-byte frames. The viewer also queues stereo 44.1 kHz
+signed little-endian PCM. Use identical input overrides to compare the
+viewer and headless output. The viewer otherwise samples its keyboard.
+
 The optional checkpoint before the frame digest hashes selected CPU registers,
 RAM, pad and CD state, DMA progress, video memory and field markers in a
 fixed byte order. It excludes pointers and padding. It cannot restore a
@@ -163,8 +201,8 @@ identified guest probes demonstrate native guest control.
 | S06A | External FRT pulses, timed serial receive with parity, framing, overrun and cancellation, sound RAM, common control latch and empty cartridge identification alongside prior on-chip and cache tests | More bus widths and refresh contention, synchronous serial and cache visibility cases |
 | S06B | Three competing DMA levels, delayed triggers, address hold and update, direct zero-count expansion, indirect table writeback, B-bus uploads, W0C, timers, sound and CD requests, compiled DSP parallel moves and data DMA | Further DMA endpoints and strides, DSP program transfers, overlapping device requests and bank timing |
 | S06C | Clock changes with fractional RTC carry, reset button edges, slave and sound control, system reset, software NMI, calendar, retained settings, direct digital ports and segmented digital and analog tap packets | More direct peripheral protocols and reset timing |
-| S06D | Synthetic controller identity, seek and pause, TOC, Q timing, selectors, multi-sector PIO and DMA, FIFO get, delete and put, mixed-track streaming and CD-DA callbacks, ISO navigation, file info and bounded reads | Multi-file layouts, audio sink integration, sector timing and more directory layouts |
-| S06E | Authorized no-disc reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and guarded post-firmware IP through first file and replacement | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
+| S06D | Synthetic controller identity, seek and pause, TOC, Q timing, selectors, multi-sector PIO and DMA, FIFO get, delete and put, multi-file streaming and CD-DA playback, ISO navigation, file info and bounded reads | Sector timing, additional transport commands and nested executable claims |
+| S06E | Authorized no-disc reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and authored reset through IP and first-file entry | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
 | S06F | Linked command lists, clipping, all six texture encodings, mirrored sampling, end codes, anchors, opposing-edge quads, lines, mesh, shading, blending, indexed and RGB framebuffers with rotation readout, command-by-command execution, mid-list cancellation and swap | Exact edge coverage, erase and drawing cadence |
 | S06G | NBG0–3 cells, bitmaps, palette and direct colors, line and cell scroll, mosaic, rotation tables, windows, sprite priority and calculation conditions, scheduled VDP2 DMA grants, color math and progressive and interlaced fields | Coefficient modes, special priority combinations, CPU and display fetch contention, register latch timing and independent captures |
 | S06H | Assembled pad probe, compiled guest ISO selection, per-field replay, whole-board comparison across budgets, portable field checkpoints on headless and SDL3 dummy | Independent guest and hardware captures for each family and complete inventory sign-off |
@@ -174,8 +212,15 @@ identified guest probes demonstrate native guest control.
 The [device probes](../../tests/saturn_devices.c) supply external timer edges
 only when the board declares a connected clock. Without that source the
 external selection still reports unavailable timing. Sound RAM and the
-common control register store guest writes. No sound CPU or audio output
-runs here. A sound request is an explicit external event.
+common control register store guest writes. The 32 SCSP slot register banks
+latch key requests together on KYONEX. Sound CPU execution, synthesis and
+mixing remain outside this probe. A sound request is an explicit external event.
+
+Firmware exception entry accepts a relocated R15 only when both stacked
+words are writable work RAM. Fixed guest profiles keep their 4 KiB stack
+bounds. SCU pad and illegal DMA requests have independent masks, pending
+bits and vectors. The board exposes explicit inputs for these two pins.
+A rejected host transfer does not synthesize a hardware fault.
 
 The SCU chooses a runnable level at a beat boundary. Pending completions
 retain their own interrupt times. Direct work RAM transfers can target
@@ -192,7 +237,7 @@ controller without an MPEG card. The optional track map describes one
 Mode 1 track followed by audio index positions. Scheduled play advances one
 FAD per synthetic transport edge. A full partition stalls without consuming
 a sector. An optional sink receives 2352-byte audio frames and silence in
-pregaps. Neither runner sends these frames to a host audio device. A caller providing sector subheaders must retain
+pregaps. The SDL3 viewer can play the stream independently of SCSP synthesis. A caller providing sector subheaders must retain
 one four-byte tuple per cooked sector. Each of four partitions holds four
 sectors. Multi-sector file reads pause on a full partition and resume
 as the guest drains the queue. The test reads six sectors, interleaves

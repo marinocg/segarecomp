@@ -1,9 +1,11 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include <vector>
 
 // Presentation consumes the same completed field as the digest. The Saturn
 // stores red in the low five bits, hence the host XBGR1555 format.
 class Display {
+  SDL_AudioStream *audio = nullptr;
   SDL_Window *window = nullptr;
   SDL_Renderer *renderer = nullptr;
   SDL_Texture *texture = nullptr;
@@ -13,6 +15,8 @@ public:
   Display(const Display &) = delete;
   Display &operator=(const Display &) = delete;
   ~Display() {
+    if (audio)
+      SDL_DestroyAudioStream(audio);
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
@@ -27,6 +31,28 @@ public:
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR1555, SDL_TEXTUREACCESS_STREAMING,
                                 704, 512);
     return texture && SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+  }
+
+  bool play(const std::vector<uint8_t> &frames) {
+    if (frames.empty())
+      return true;
+    if (!audio) {
+      if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+        return false;
+      SDL_AudioSpec format{SDL_AUDIO_S16LE, 2, 44100};
+      audio =
+          SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format, nullptr, nullptr);
+      if (!audio || !SDL_ResumeAudioStreamDevice(audio))
+        return false;
+    }
+    // Never let an unpaced guest grow the device queue without bound.
+    const auto start = SDL_GetTicks();
+    while (SDL_GetAudioStreamQueued(audio) > 44100) {
+      if (SDL_GetTicks() - start > 2000)
+        return SDL_SetError("Saturn audio output stalled");
+      SDL_Delay(1);
+    }
+    return SDL_PutAudioStreamData(audio, frames.data(), static_cast<int>(frames.size()));
   }
 
   bool poll(sat_machine &machine, bool replay) {

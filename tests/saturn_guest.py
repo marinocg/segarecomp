@@ -13,7 +13,7 @@ TV = 0x25f80000
 V1 = 0x25c00000
 
 
-def probe(choose=False, entry=ENTRY):
+def probe(choose=False, entry=ENTRY, audio_fad=None, loader=None):
     words, literals = [], []
 
     def load(reg, value):
@@ -41,6 +41,39 @@ def probe(choose=False, entry=ENTRY):
             store(SCU + offset, value, True)
         await_bit(HIRQ, 128)
         store(HIRQ, 0)
+
+    if loader is not None:
+        # The ROM reads the IP sector. The IP finds the first file by
+        # directory ID. Both use polled CD commands and SCU DMA.
+        def request(*registers):
+            store(HIRQ, 0)
+            for i, value in enumerate(registers):
+                store(CR1 + i * 4, value)
+            await_bit(HIRQ, 1)
+        if loader == "rom":
+            request(0x3000, 0, 0, 0)
+            request(0x1080, 150, 0x8000, 1)
+            address, target = 0x06002000, 0x06002100
+        else:
+            request(0x7000, 0, 255, 65535)
+            request(0x7400, 0, 0, 2)
+            address = target = 0x06004000
+        request(0x6300, 0, 0, 1)
+        store(HIRQ, 2)
+        for offset, value in [(0, 0x05818000), (4, address), (8, 2048),
+                              (12, 2), (20, 7), (16, 0x101)]:
+            store(SCU + offset, value, True)
+        await_bit(HIRQ, 128)
+        store(SCU + 0xa4, 0xfffff7ff, True)
+        load(7, target)
+        words.extend([0x472b, 9])
+        return finish(words, literals)
+
+    if audio_fad is not None:
+        for i, value in enumerate((0x1080, audio_fad, 0x8000, 2)):
+            store(CR1 + i * 4, value)
+        words.extend([0x001b, 9])
+        return finish(words, literals)
 
     if choose:
         # INTBACK. Select ISO file number 2 or 3 from active-low A.
@@ -399,6 +432,53 @@ def run(out, cc, cxx, aot, root, media):
             raise AssertionError("unverified IP admitted")
     binary.write_bytes(data)
 
+    # Post-firmware IP branches to a preloaded first file. The two-block
+    # directory is after the first file. Only a short prefix is code.
+    from saturn_native_test import both, record
+    boot = bytearray(data[:19*2048]) + bytearray(5*2048)
+    boot[224:228] = (4096).to_bytes(4, "big")
+    boot[240:244] = (0x06004000).to_bytes(4, "big")
+    boot[0xe00:0xe0c] = bytes.fromhex("d101 412b 0009 0000 06004000")
+    boot[16*2048+80:16*2048+88] = both(24)
+    root_record = record(bytes(1), 22, 4096, 2)
+    boot[16*2048+156:16*2048+190] = root_record
+    boot[22*2048:22*2048+68] = root_record + record(bytes([1]), 22, 4096, 2)
+    first, code_length = probe(audio_fad=174)
+    boot[19*2048:19*2048+len(first)] = first
+    boot[21*2048:21*2048+4] = b"TAIL"
+    file = record(b"BOOT.BIN;1", 19, 4100)
+    boot[23*2048:23*2048+len(file)] = file
+    binary.write_bytes(boot)
+    audio = out / "audio.bin"
+    audio.write_bytes(bytes([7])*2352 + bytes([13])*2352)
+    split = out / "split.cue"
+    split.write_text('FILE "fixture.bin" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n'
+                     'FILE "audio.bin" BINARY\n TRACK 02 AUDIO\n INDEX 01 00:00:00\n')
+    digest = sha256(boot[19*2048:21*2048+4]).hexdigest()
+    generate = [aot, "--boot=" + sha256(boot[:4096]).hexdigest() + ":e00", "6",
+                split, "BOOT.BIN;1", f"{digest}:06004000:{code_length}"]
+    program.write_bytes(subprocess.check_output(generate, timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "runner.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    play = [exe, "3", binary, audio, "--cdda"]
+    fields = subprocess.check_output(play, text=True, timeout=15).splitlines()
+    packets = [line.split()[4] for line in fields if line.split()[3] == "1"]
+    if packets != [sha256(bytes([x])*2352).hexdigest() for x in (7, 13)]:
+        raise AssertionError(fields)
+    for bad in ([exe, "1", binary], [exe, "1", audio, binary]):
+        if subprocess.run(bad, capture_output=True, timeout=15).returncode != 2:
+            raise AssertionError("incorrect file set accepted")
+    audio.write_bytes(bytes(4704))
+    if subprocess.run(play, capture_output=True, timeout=15).returncode != 2:
+        raise AssertionError("changed audio admitted")
+    boot[21*2048+3] ^= 1
+    binary.write_bytes(boot)
+    rejected = subprocess.run(generate, capture_output=True, timeout=15)
+    if rejected.returncode != 2 or rejected.stdout:
+        raise AssertionError("unverified first-file tail admitted")
+
     # Run a third resident program on the same verified disc. Only
     # guest I/O selects the sector and emits the first RGB555 word.
     binary.write_bytes(data)
@@ -547,6 +627,26 @@ def run(out, cc, cxx, aot, root, media):
     explicit = subprocess.check_output([*reset, "20000210"], timeout=15)
     if table != explicit or table == program.read_bytes():
         raise AssertionError("table root did not resolve exactly one indirect target")
+    inferred = subprocess.check_output([*reset, "calls@20000210+2"], timeout=15)
+    unrelated = subprocess.check_output([*reset, "calls@20000212+2"], timeout=15)
+    if inferred != explicit or unrelated != program.read_bytes():
+        raise AssertionError("incorrect literal target scope")
+    for spec in ("calls@20000211+2", "calls@2007fffe+4", "calls@6000000+4"):
+        if subprocess.run([*reset, spec], capture_output=True, timeout=15).returncode != 2:
+            raise AssertionError(spec)
+    variant = out / "variant.bin"
+    for slot in ("e203", "e103"):
+        other = bytearray(rom)
+        other[512:522] = bytes.fromhex(f"d103 8f00 {slot} 412b 0009")
+        other[528:532] = bytes.fromhex("20000220")
+        other[544:546] = bytes.fromhex("001b")
+        variant.write_bytes(other)
+        generate = [aot, "--firmware", variant, sha256(other).hexdigest()]
+        inferred = subprocess.check_output([*generate, "calls@20000220+2"], timeout=15)
+        # Overwriting R1 in the conditional slot kills the pointer.
+        expected = [*generate, "20000220"] if slot == "e203" else generate
+        if inferred != subprocess.check_output(expected, timeout=15):
+            raise AssertionError("incorrect call through conditional slot")
     block = out / "snapshot.bin"
     block.write_bytes(bytes.fromhex("001b 0009"))
     claim = "ram@6000100+" + sha256(block.read_bytes()).hexdigest() + "=" + str(block)
@@ -555,9 +655,67 @@ def run(out, cc, cxx, aot, root, media):
     block.write_bytes(bytes.fromhex("001b 0000"))
     if subprocess.run(command, capture_output=True, timeout=15).returncode != 2:
         raise AssertionError("changed RAM snapshot")
+    # Resolve a RAM pointer table through either mirror, in either
+    # declaration order. The table itself must never become executable.
+    block.write_bytes(bytes.fromhex("06000104 001b 0009"))
+    claim = "ram@6000100+" + sha256(block.read_bytes()).hexdigest() + "=" + str(block)
+    expected = subprocess.check_output([*reset, claim, "6000104"], timeout=15)
+    for specs in ([claim, "table@6000100+4"], ["table@26000100+4", claim]):
+        if subprocess.check_output([*reset, *specs], timeout=15) != expected:
+            raise AssertionError("mapped table did not recover the declared target")
+    for spec in ("26000100", "table@26000100+4", "table@6000104+8"):
+        bad = subprocess.run([*reset, claim, "table@6000100+4", spec], capture_output=True, timeout=15)
+        if bad.returncode != 2 or bad.stdout:
+            raise AssertionError("invalid or overlapping table admitted")
+
     rom[-1] ^= 1
     guest.write_bytes(rom)
     for invalid in (reset, [exe, guest]):
         rejected = subprocess.run(invalid, capture_output=True, timeout=15)
         if rejected.returncode != 2 or rejected.stdout:
             raise AssertionError("changed firmware")
+
+    # Reset vectors and both programs are authored here. The runtime
+    # never installs the RAM snapshots used to build the dispatcher.
+    boot_rom = bytearray(524288)
+    boot_rom[:16] = bytes.fromhex("20000200 06100000") * 2
+    loader, _ = probe(loader="rom")
+    boot_rom[512:512+len(loader)] = loader
+    guest.write_bytes(boot_rom)
+    disc = media()
+    disc[240:244] = (0x06004000).to_bytes(4, "big")
+    loader, _ = probe(loader="ip")
+    disc[256:256+len(loader)] = loader
+    binary.write_bytes(disc)
+    args = [aot, "--firmware", guest, sha256(boot_rom).hexdigest(),
+            "disc@" + sha256(disc).hexdigest()]
+    for lba, address, root_pc in [(0, "6002000", "6002100"), (19, "6004000", "6004000")]:
+        block = out / f"sector-{lba}.bin"
+        sector = disc[lba*2048:(lba+1)*2048]
+        block.write_bytes(sector)
+        args.extend([f"ram@{address}+{sha256(sector).hexdigest()}={block}", root_pc])
+    for extra in ("disc@invalid", args[4]):
+        rejected = subprocess.run([*args, extra], capture_output=True, timeout=15)
+        if rejected.returncode != 2 or rejected.stdout:
+            raise AssertionError("ambiguous disc identity")
+    program.write_bytes(subprocess.check_output(args, timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "reset.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    run_reset = [exe, guest, "6000", binary]
+    first = subprocess.run(run_reset, text=True, capture_output=True, timeout=15)
+    high = bytearray(1048576)
+    high[0x2000:0x2800] = disc[:2048]
+    high[0x4000:0x4800] = disc[19*2048:20*2048]
+    if (first.returncode or first.stderr or f"pc={0x06004006} " not in first.stdout
+            or f"high={sha256(high).hexdigest()}" not in first.stdout):
+        raise AssertionError(first)
+    if subprocess.check_output(run_reset, text=True, timeout=15) != first.stdout:
+        raise AssertionError("reset checkpoint diverged")
+    disc[-1] ^= 1
+    binary.write_bytes(disc)
+    for bad in (run_reset, [exe, guest]):
+        rejected = subprocess.run(bad, capture_output=True, timeout=15)
+        if rejected.returncode != 2 or rejected.stdout:
+            raise AssertionError("unverified reset media")

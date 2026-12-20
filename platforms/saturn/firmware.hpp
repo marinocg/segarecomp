@@ -42,7 +42,17 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
     data[i] = true;
   // Extra roots require independent evidence. A copy declaration only
   // projects bytes, without making the whole destination executable.
+  std::string_view disc;
+  std::vector<Window> calls, tables;
   for (std::string_view root : roots) {
+    if (root.starts_with("disc@")) {
+      root.remove_prefix(5);
+      if (!disc.empty() || root.size() != 64 ||
+          root.find_first_not_of("0123456789abcdef") != std::string_view::npos)
+        return false;
+      disc = root;
+      continue;
+    }
     auto number = [&](uint32_t &value, char delimiter) {
       auto end = root.data() + root.size();
       auto result = std::from_chars(root.data(), end, value, 16);
@@ -56,19 +66,22 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
       return true;
     };
     Window w{};
+    if (root.starts_with("calls@")) {
+      root.remove_prefix(6);
+      if (!number(w.start, '+') || !number(w.size, 0) || !w.size || ((w.start | w.size) & 1) ||
+          w.size > SAT_SIZE || w.start >= 0x40000000u)
+        return false;
+      calls.push_back(w);
+      continue;
+    }
     // Explicit absolute pointer tables only. Reserve every table word as
     // data before traversing any roots, including the ROM alias.
     if (root.starts_with("table@")) {
       root.remove_prefix(6);
-      if (!number(w.source, '+') || !number(w.size, 0) || !w.size || w.size > SAT_ROM_SIZE ||
-          ((w.source | w.size) & 3) || w.source > SAT_ROM_SIZE - w.size)
+      if (!number(w.start, '+') || !number(w.size, 0) || !w.size || w.size > SAT_SIZE ||
+          ((w.start | w.size) & 3))
         return false;
-      for (unsigned at = w.source; at < w.source + w.size; at += 4) {
-        if (data[at / 2] || data[at / 2 + 1])
-          return false;
-        data[at / 2] = data[at / 2 + 1] = true;
-        todo.push_back(read(at));
-      }
+      tables.push_back(w);
       continue;
     }
     if (root.find('@') == std::string_view::npos) {
@@ -113,6 +126,28 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
     windows.push_back(w);
   }
 
+  // Resolve tables after all projections so argument order cannot change
+  // admission. Mark the backing offsets, including every mirrored address.
+  for (const auto &table : tables) {
+    auto mapping = std::find_if(windows.begin(), windows.end(), [&](Window w) {
+      return table.size <= w.size && table.start - w.start <= w.size - table.size;
+    });
+    if (mapping == windows.end())
+      return false;
+    unsigned start = mapping->source + (table.start - mapping->start);
+    for (unsigned at = start; at < start + table.size; at += 4) {
+      if (data[at / 2] || data[at / 2 + 1])
+        return false;
+      data[at / 2] = data[at / 2 + 1] = true;
+      todo.push_back(read(at));
+    }
+  }
+  for (const auto &range : calls) {
+    if (std::none_of(windows.begin(), windows.end(), [&](Window w) {
+          return range.size <= w.size && range.start - w.start <= w.size - range.size;
+        }))
+      return false;
+  }
   std::map<uint32_t, uint32_t> code;
   std::set<uint32_t> seen;
   auto admit = [&](uint32_t pc, bool slot) -> std::optional<sh2::Instruction> {
@@ -148,6 +183,36 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
     auto i = admit(pc, false);
     if (!i || (i->delayed && !admit(pc + 2, true)))
       return false;
+    // A reachable PC-relative load can supply a jump or call target.
+    // Follow only a fallthrough chain of known register-preserving
+    // instructions. The reviewed range bounds destinations, never roots.
+    if (!calls.empty() && i->form == "mov.l.pc") {
+      uint32_t dest = read(((i->offset + 4) & ~3u) + i->immediate);
+      if (std::any_of(calls.begin(), calls.end(),
+                      [dest](Window w) { return dest - w.start < w.size; })) {
+        for (unsigned ahead = 2; ahead <= 24; ahead += 2) {
+          unsigned off = i->offset + ahead;
+          if (off + 2 > b.size() || std::none_of(windows.begin(), windows.end(), [&](Window w) {
+                return pc - w.start < w.size && pc + ahead - w.start < w.size;
+              }))
+            break;
+          auto next =
+              sh2::decode(static_cast<uint16_t>((b[off] << 8) | b[off + 1]), pc + ahead, off);
+          if (next.form == "jsr" || next.form == "jmp") {
+            if (next.n == i->n)
+              todo.push_back(dest);
+            break;
+          }
+          using E = sh2::Effect;
+          if (next.effect == E::nop || next.effect == E::equal || next.flow == F::conditional ||
+              (next.effect == E::store && next.mode != sh2::AddressMode::predecrement))
+            continue;
+          if (next.n == i->n || (next.effect != E::copy && next.effect != E::constant &&
+                                 next.effect != E::literal && next.effect != E::add_constant))
+            break;
+        }
+      }
+    }
     if (i->flow == F::conditional || i->flow == F::call || i->flow == F::branch)
       todo.push_back(i->immediate);
     if (i->flow == F::next || i->flow == F::conditional || i->flow == F::call ||
@@ -175,6 +240,7 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
   auto result = sh2::emit(text, set);
   if (!result.error.empty() || !result.entries || result.entries != result.candidates)
     return false;
+  out << "const char sat_disc_digest[] = \"" << disc << "\";\n";
   out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
   return out.good();
 }

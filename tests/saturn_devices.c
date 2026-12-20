@@ -243,6 +243,12 @@ static void clocks(void) {
   assert(sat_timer_pulse(m.chip) == SH2_OK && (get(0xfffffe11, 1) & 8));
   assert(!m.chip[0].io.timer_due);
   assert(get(0x24ffffff, 1) == 255);
+  assert(put(0x25b00000, 2, 0x0800) == SH2_OK && put(0x05b003e0, 1, 24) == SH2_OK);
+  assert(m.sound_keys == 0x80000001u && get(0x25b003e0, 2) == 0x0800);
+  assert(put(0x25b00217, 1, 0x56) == SH2_OK && get(0x05b00216, 2) == 0x56);
+  assert(put(0x25b00218, 2, 0) == SH2_BUS_ERROR);
+  assert(put(0x25b00000, 1, 0) == SH2_OK && m.sound_keys == 0x80000001u);
+  assert(put(0x25b00000, 1, 16) == SH2_OK && m.sound_keys == 0x80000000u);
   command(6);
   assert(!m.sound_held);
   assert(sat_sound_request(&m) == SH2_OK && (get(SAT_SCU + 0xa4, 4) & 64));
@@ -304,6 +310,41 @@ static void concurrent(void) {
   for (unsigned i = 0; i < 3; i++)
     assert(m.high[32 * i] == i + 10 && m.high[32 * i + 8] == i + 10);
   assert(put(SAT_SCU + 0xa4, 4, 0x400) == SH2_OK && get(SAT_SCU + 0xa4, 4) == 0x400);
+}
+
+static void firmware_frame(void) {
+  static const uint8_t rom[SAT_ROM_SIZE] = {0};
+  start();
+  sh2_state *cpu = &m.chip[0].cpu;
+  cpu->vbr = SAT_HIGH;
+  assert(put(SAT_HIGH + 0x100, 4, 0x20000200) == SH2_OK);
+  cpu->r[15] = SAT_HIGH + 0x20000;
+  assert(sh2_enter(cpu, 64, 0xa000, 15, SH2_FRAME_ERROR, 9) == SH2_FRAME_ERROR);
+  m.rom = rom;
+  m.firmware_image = cpu->image;
+  cpu->r[15] = SAT_HIGH + 4;
+  assert(sh2_enter(cpu, 64, 0xa000, 15, SH2_FRAME_ERROR, 9) == SH2_FRAME_ERROR);
+  assert(!get(SAT_HIGH, 4) && !cpu->cycles);
+  cpu->r[15] = SAT_HIGH + 0x20000;
+  assert(sh2_enter(cpu, 64, 0xa000, 15, SH2_FRAME_ERROR, 9) == SH2_EVENT);
+  assert(cpu->pc == 0x20000200 && cpu->r[15] == SAT_HIGH + 0x1fff8);
+  assert(get(cpu->r[15], 4) == 0xa000);
+}
+
+static void scu_pins(void) {
+  for (unsigned i = 0; i < 2; ++i) {
+    start();
+    unsigned vector = i ? 0x4c : 0x48;
+    unsigned bit = 1u << (vector - 0x40);
+    assert(put(SAT_LOW + 4 * vector, 4, 0xa002) == SH2_OK);
+    sat_pad_interrupt(&m);
+    sat_dma_illegal(&m);
+    assert(get(SAT_SCU + 0xa4, 4) == 0x1100 && sat_run(&m, 1) == SH2_SLEEPING);
+    assert(put(SAT_SCU + 0xa4, 4, bit) == SH2_OK && get(SAT_SCU + 0xa4, 4) == bit);
+    assert(put(SAT_SCU + 0xa0, 4, 0) == SH2_OK);
+    assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[0].cpu.pc == 0xa002);
+    assert(((m.chip[0].cpu.sr >> 4) & 15) == (i ? 3u : 8u) && !get(SAT_SCU + 0xa4, 4));
+  }
 }
 
 static void reset_switch(void) {
@@ -574,6 +615,8 @@ int main(void) {
   clocks();
   peripherals();
   concurrent();
+  firmware_frame();
+  scu_pins();
   reset_switch();
   indirect_upload();
   upload();

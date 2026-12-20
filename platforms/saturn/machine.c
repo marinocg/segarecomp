@@ -122,6 +122,23 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
       sat_write_be(p, width, *value);
     else
       *value = sat_read_be(p, width);
+  } else if (address - 0x05b00000u < sizeof m->sound_slots) {
+    unsigned slot = (address - 0x05b00000u) / 32, off = address & 31;
+    if (off + width > 24)
+      return SH2_BUS_ERROR;
+    uint8_t *regs = m->sound_slots[slot];
+    if (write) {
+      sat_write_be(regs + off, width, *value);
+      if (!off && (regs[0] & 16)) {
+        // KYONEX samples KYONB across all slots, then self-clears.
+        regs[0] &= 0xef;
+        m->sound_keys = 0;
+        for (unsigned n = 0; n < 32; n++)
+          if (m->sound_slots[n][0] & 8)
+            m->sound_keys |= 1u << n;
+      }
+    } else
+      *value = sat_read_be(regs + off, width);
   } else if (width <= 2 && address - 0x05b00400u <= 2 - width) {
     uint8_t *p = m->sound_control + (address - 0x05b00400u);
     if (write)
@@ -292,12 +309,17 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   sat_chip *c = ctx;
   sat_machine *m = c->board;
   uint32_t top = c->boot.stack_top;
-  uint8_t *sr = sat_ram(m, f->sr_address, 4), *pc = sat_ram(m, f->pc_address, 4);
+  // Firmware sets its own R15 via the reset vectors and may later relocate
+  // it. Keep the 4 KiB stack contract for fixed post-firmware programs.
+  int firmware = m->rom && m->firmware_image && c->cpu.image == m->firmware_image;
+  uint8_t *sr = sat_ram(m, physical(f->sr_address), 4),
+          *pc = sat_ram(m, physical(f->pc_address), 4);
   const uint8_t *vector = sat_source(m, physical(f->vector_address), 4);
   if (c->held || c->unknown_visibility || occupied(m, f->sr_address) ||
       occupied(m, f->pc_address) || occupied(m, f->vector_address) ||
-      (c->attempt && c->attempt->planned) || !sr || !pc || !vector || f->pc_address < top - 4096 ||
-      f->sr_address >= top || f->vector_address - c->cpu.vbr >= 1024 ||
+      (c->attempt && c->attempt->planned) || !sr || !pc || !vector ||
+      (!firmware && (f->pc_address < top - 4096 || f->sr_address >= top)) ||
+      f->vector_address - c->cpu.vbr >= 1024 ||
       (c->line_valid && f->vector_address - SAT_HIGH < sizeof c->line))
     return SH2_FRAME_ERROR;
   uint8_t *sr_hit = sat_hit(c, f->sr_address, 0), *pc_hit = sat_hit(c, f->pc_address, 0);
@@ -349,6 +371,11 @@ static void restart(sat_chip *c, int start) {
                              [15] = c->boot.stack_top}};
 }
 
+// Separate SCU pins from SMPC command completion and CPU-local DMA faults.
+// A rejected host request does not imply a hardware illegal DMA interrupt.
+void sat_pad_interrupt(sat_machine *m) { m->scu_requests |= 0x100; }
+void sat_dma_illegal(sat_machine *m) { m->scu_requests |= 0x1000; }
+
 sh2_stop sat_sound_request(sat_machine *m) {
   if (m->sound_held)
     return SH2_BAD_INPUT;
@@ -361,7 +388,10 @@ sh2_stop sat_sound_request(sat_machine *m) {
 void sat_system_reset(sat_machine *m) {
   sat_dma_reset(m);
   m->ims = 0xbfff;
+  m->scu_requests = 0;
   m->sound_pending = 0;
+  m->sound_keys = 0;
+  memset(m->sound_slots, 0, sizeof m->sound_slots);
   m->sound_held = 1;
   const sat_dsp_image *image = m->dsp.image;
   memset(&m->dsp, 0, sizeof m->dsp);
@@ -400,6 +430,8 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   m->ims = 0xbfff;
   m->command_ticks = 1;
   m->sound_pending = 0;
+  m->sound_keys = 0;
+  memset(m->sound_slots, 0, sizeof m->sound_slots);
   m->sound_held = 1;
   sat_dma_reset(m);
   for (unsigned i = 0; i < 2; ++i) {
@@ -431,7 +463,7 @@ sh2_stop sat_dma_start(sat_machine *m, uint32_t src, uint32_t dst, uint32_t leng
   if (cd) {
     const sat_module *p = m->cd ? m->cd->buffered : NULL;
     if (!p || m->cd->put || m->cd->consumed ||
-        length > (p == &m->cd->data_port ? sizeof m->cd->sector : sizeof p->bytes) ||
+        length > (p == &m->cd->data_port ? sizeof m->cd->sector : 2048) ||
         (m->cd->hirq & (SAT_DRDY | SAT_CMOK)) != SAT_DRDY || p->length != length ||
         (p != &m->cd->data_port && p->address != dst))
       return SH2_BAD_INPUT;
@@ -585,6 +617,15 @@ static void inputs(sat_chip *c, uint64_t time) {
         vector = SAT_DMA_END - n;
       }
     }
+    unsigned pins = m->scu_requests & ~m->ims;
+    if ((pins & 0x100) && level < 8) {
+      level = 8;
+      vector = 0x48;
+    }
+    if ((pins & 0x1000) && level < 3) {
+      level = 3;
+      vector = 0x4c;
+    }
     if (m->sound_pending && !(m->ims & 64) && level < 9) {
       level = 9;
       vector = 0x46;
@@ -627,6 +668,11 @@ static int eligible(sat_chip *c, uint64_t *time) {
     immediate = 1;
   if (c->id == SAT_MASTER && m->sound_pending && !(m->ims & 64) && mask < 9)
     immediate = 1;
+  if (c->id == SAT_MASTER) {
+    unsigned pins = m->scu_requests & ~m->ims;
+    if (((pins & 0x100) && mask < 8) || ((pins & 0x1000) && mask < 3))
+      immediate = 1;
+  }
   uint64_t extra = UINT64_MAX;
   if (c->id == SAT_MASTER) {
     if (m->cd && m->abus_ack && !(m->ims & 0x8000) && (m->cd->hirq & m->cd->mask) && mask < 7)
@@ -766,6 +812,8 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
       m->sound_pending = 0;
     } else if (s->irq_vector == 0x47) {
       m->smpc.pending = 0;
+    } else if (s->irq_vector == 0x48 || s->irq_vector == 0x4c) {
+      m->scu_requests &= ~(1u << (s->irq_vector - 0x40));
     } else if (s->irq_vector == 0x50) {
       m->abus_ack = 0;
     } else if (s->irq_vector >= 0x49 && s->irq_vector <= SAT_DMA_END &&

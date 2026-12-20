@@ -482,7 +482,7 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
       const sat_module *p = &cd->modules[i];
       if (p->block != fad - 150)
         continue;
-      if (found || !p->image || !p->length || p->length > sizeof p->bytes ||
+      if (found || !p->image || !p->length || !p->bytes || p->length > 2048 ||
           (p->length | p->address) % 4 || p->address - SAT_HIGH > SAT_SIZE - p->length)
         return SH2_BAD_INPUT;
       found = p;
@@ -560,7 +560,7 @@ sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t 
     return SH2_BUS_ERROR;
   if (!write)
     *v = cd->cr[n];
-  else if (n != cd->index || (cd->disc && !n ? cd->hirq : cd->hirq & SAT_CMOK))
+  else if (n != cd->index || (cd->hirq & SAT_CMOK))
     return SH2_BUS_ERROR;
   else if (n == 3) {
     uint16_t pending = cd->hirq;
@@ -584,7 +584,8 @@ sh2_stop sat_cd_transfer(sat_machine *m) {
 int sat_visible(const sat_chip *c, const sat_module *p) {
   if (!p || c->unknown_visibility || (c->line_valid && p->address < SAT_HIGH + 16))
     return 0;
-  if (!p->length || p->length > sizeof p->bytes || p->address - SAT_HIGH > SAT_SIZE - p->length ||
+  if (!p->length || !p->bytes || p->length > SAT_SIZE ||
+      p->address - SAT_HIGH > SAT_SIZE - p->length ||
       memcmp(c->board->high + (p->address - SAT_HIGH), p->bytes, p->length))
     return 0;
   // Check all overlapping lines before selecting a replacement. A stale

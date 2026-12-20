@@ -766,6 +766,9 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
     return SH2_OK;
   }
   unsigned off = a - SAT_TVMD;
+  // TVSTAT, HCNT and VCNT are read-only during register block initialization.
+  if (write && (off == 4 || off == 8 || off == 10))
+    return SH2_OK;
   if (!write && (off == 8 || off == 10)) {
     *value = off == 8 ? (v->hblank ? v->width * 2 : 0) : v->line;
     return SH2_OK;

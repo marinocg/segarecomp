@@ -22,7 +22,7 @@ enum {
 
 typedef struct {
   uint32_t image, block, address, length;
-  uint8_t bytes[2048];
+  const uint8_t *bytes;
 } sat_module;
 
 typedef struct {
@@ -36,7 +36,7 @@ typedef struct {
 } sat_partition;
 
 // Absolute frame addresses. The first track uses the borrowed cooked
-// sectors. Subsequent audio tracks carry timing and indexes only.
+// sectors. Subsequent audio tracks use verified 2352-byte frames.
 typedef struct {
   unsigned index0, index1;
 } sat_track;

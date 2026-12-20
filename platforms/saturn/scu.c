@@ -194,8 +194,6 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
   }
   if (offset == 0xa0) {
     if (write) {
-      if ((~*x & 0xbfffu & ~0xaeffu) != 0)
-        return SH2_UNSUPPORTED;
       m->ims = *x;
       m->dma.masked = (*x & (0x800u >> m->dma.level)) != 0;
       if (m->video)
@@ -208,6 +206,7 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
     if (write) {
       if (!(*x & 64))
         m->sound_pending = 0;
+      m->scu_requests &= *x;
       m->completed_dma &= *x;
       if (!(*x & 32))
         m->dsp.pending = 0;
@@ -218,7 +217,7 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
       if (m->video)
         m->video->pending &= *x;
     } else
-      *x = (m->sound_pending ? 64u : 0u) | m->completed_dma |
+      *x = m->scu_requests | (m->sound_pending ? 64u : 0u) | m->completed_dma |
            (m->cd && (m->cd->hirq & m->cd->mask) ? 0x10000u : 0u) | (m->dsp.pending ? 32u : 0u) |
            (m->smpc.pending ? 0x80u : 0u) | (m->dma.pending ? 0x800u >> m->dma.level : 0u) |
            (m->video ? m->video->pending : 0u);

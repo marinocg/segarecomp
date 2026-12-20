@@ -234,7 +234,7 @@ int main(int argc, char **argv) {
       const auto &bytes = image.bytes;
       set.images.push_back(image);
       header << "{" << image.id.value << "," << module.block << "," << module.claim.address
-             << "," << bytes.size() << ",{";
+             << "," << bytes.size() << ",(const uint8_t[]){";
       for (auto byte : bytes)
         header << unsigned(byte) << ",";
       header << "}},\n";

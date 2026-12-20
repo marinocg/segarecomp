@@ -2,6 +2,7 @@
 #include "segarecomp/iso9660.hpp"
 #include "segarecomp/recompiler/executable_image.hpp"
 #include "segarecomp/sha256.hpp"
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -24,7 +25,8 @@ struct Boot {
   std::vector<Module> modules;
 };
 
-inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim> claims) {
+inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim> claims,
+                                   bool preload = false) {
   if (disc.tracks().empty() || disc.tracks().size() > 99 || disc.tracks()[0].first_lba ||
       claims.empty())
     return {};
@@ -48,7 +50,7 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
       field(0xf0) != claims.front().address || field(0xf4))
     return {};
   auto volume = read_iso9660_volume(read, disc.tracks()[0].sector_count).volume;
-  if (!volume || volume->root.block != 18 || volume->root.size != sector.size())
+  if (!volume || volume->root.block < 18)
     return {};
   auto root = list_iso9660_directory(read, *volume, volume->root);
   if (root.error != Iso9660Error::none || root.entries.size() < claims.size())
@@ -56,21 +58,33 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
   for (const auto &claim : claims) {
     const auto &entry = root.entries[boot.modules.size()];
     const auto [block, size] = entry.extent;
-    if (entry.directory || entry.identifier != claim.name || block <= 18 ||
-        claim.code_size > size || claim.code_size % 2 || !size || size > sector.size() ||
-        (size | claim.address) % 4 || claim.address < 0x06000000 ||
-        claim.address > 0x060fe000 - size)
+    bool first = boot.modules.empty() && preload;
+    unsigned limit = first ? 0xfe000u : 2048u;
+    if (entry.directory || entry.identifier != claim.name || block < 18 || claim.code_size > size ||
+        claim.code_size % 2 || !size || size > limit || (size | claim.address) % 4 ||
+        claim.address < 0x06000000 || claim.address > 0x060fe000 - size)
+      return {};
+    auto overlaps = [&](Iso9660Extent other) {
+      return other.size && block <= other.block + (other.size - 1) / 2048 &&
+             other.block <= block + (size - 1) / 2048;
+    };
+    if (overlaps(volume->root))
       return {};
     for (const auto &other : root.entries) {
       if (&entry == &other)
         continue;
-      if (other.identifier == claim.name ||
-          (other.extent.block <= block &&
-           (block - other.extent.block) <=
-               (other.extent.size ? (other.extent.size - 1) / 2048 : 0)))
+      if (other.identifier == claim.name || overlaps(other.extent))
         return {};
     }
-    if (!read(block, sector) || sha256_hex(std::span(sector).first(size)) != claim.digest)
+    std::vector<uint8_t> payload;
+    payload.reserve(size);
+    for (unsigned off = 0; off < size; off += 2048) {
+      if (!read(block + off / 2048, sector))
+        return {};
+      unsigned chunk = std::min(2048u, size - off);
+      payload.insert(payload.end(), sector.begin(), sector.begin() + chunk);
+    }
+    if (sha256_hex(payload) != claim.digest)
       return {};
     for (const auto &prior : boot.modules)
       if (prior.claim.digest == claim.digest && prior.claim.address == claim.address)
@@ -83,7 +97,7 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
                                  {"sha256", claim.digest},
                                  {"block", std::to_string(block)}};
     image.verification = ImageVerification::byte_identity;
-    image.bytes.assign(sector.begin(), sector.begin() + size);
+    image.bytes = std::move(payload);
     image.mappings.push_back({claim.address, 0, claim.code_size ? claim.code_size : size});
     boot.modules.push_back({claim, block, std::move(image)});
   }
