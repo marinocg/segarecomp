@@ -143,6 +143,8 @@ void sat_reset_button(sat_machine *, int pressed);
 void sat_smpc_complete(sat_machine *);
 sh2_stop sat_timer_pulse(sat_chip *);
 // Asynchronous wire frame, start bit in bit 0, LSB first.
+// One external synchronous clock pulse, least significant bit first.
+sh2_stop sat_serial_clock(sat_chip *, unsigned input);
 sh2_stop sat_receive_frame(sat_chip *, unsigned frame, unsigned bits);
 sh2_stop sat_receive(sat_chip *, uint8_t byte, int framing_error);
 sh2_stop sat_request_dma(sat_chip *, unsigned channel);

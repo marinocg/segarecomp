@@ -23,7 +23,7 @@ cmake --build "$private/build" --target saturn-reset &&
 ```
 
 [The producer](../../platforms/saturn/firmware.hpp) starts from power-on
-and manual vectors in the uncached ROM alias. After the digest, append
+and manual vectors in the uncached ROM alias. After the digest, append up to 128
 optional hexadecimal entry PCs or `destination@source_offset+length`
 declarations. A copy declaration projects into low or high work RAM
 and its cache-through alias. Use `table@address+length` for a reviewed
@@ -33,7 +33,10 @@ resolved after all projections. Both mirrors reserve the same backing bytes
 as data. Lengths are hexadecimal byte counts.
 An optional `calls@address+length` confines inferred jump and call targets
 to a reviewed window. An admitted PC-relative longword load must supply the
-register of a JMP or JSR within twelve instructions. The scan follows fallthrough,
+register of a JMP, JSR, BRAF or BSRF within twelve instructions.
+For register-relative branches the destination check uses the branch PC
+plus four and the loaded displacement, with 32-bit wraparound.
+The scan follows fallthrough,
 including conditional slots, and stops at unknown register effects or a
 write to the target register. The default still
 requires explicit indirect roots. A range alone grants no entry.
@@ -198,11 +201,11 @@ identified guest probes demonstrate native guest control.
 | S04 | Cooked and raw Mode 1 identity, IP and ISO claims, two guarded overlays, bad headers, stale bytes, refused handoff and retry | General directory layouts, larger images and transport timing |
 | S05 | 352 by 224 scanout, NBG0 bitmap and NBG1 cells, whole-frame checks and priority ties | Additional formats, field modes and VRAM arbitration |
 | S06 | Guest list execution, reject-before-draw, field exchange and combined frame output | Hardware raster and draw timing |
-| S06A | External FRT pulses, timed serial receive with parity, framing, overrun and cancellation, sound RAM, common control latch and empty cartridge identification alongside prior on-chip and cache tests | More bus widths and refresh contention, synchronous serial and cache visibility cases |
+| S06A | External FRT pulses, eight-bit synchronous serial with internal timing and external clock pulses, timed asynchronous receive with parity, framing, overrun and cancellation, sound RAM, common control latch and empty cartridge identification alongside prior on-chip and cache tests | More bus widths and refresh contention, asynchronous external clocks and cache visibility cases |
 | S06B | Three competing DMA levels, delayed triggers, address hold and update, direct zero-count expansion, indirect table writeback, B-bus uploads, W0C, timers, sound and CD requests, compiled DSP parallel moves and data DMA | Further DMA endpoints and strides, DSP program transfers, overlapping device requests and bank timing |
 | S06C | Clock changes with fractional RTC carry, reset button edges, slave and sound control, system reset, software NMI, calendar, retained settings, direct digital ports and segmented digital and analog tap packets | More direct peripheral protocols and reset timing |
 | S06D | Synthetic controller identity, seek and pause, TOC, Q timing, selectors, multi-sector PIO and DMA, FIFO get, delete and put, multi-file streaming and CD-DA playback, ISO navigation, file info and bounded reads | Sector timing, additional transport commands and nested executable claims |
-| S06E | Authorized no-disc reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and authored reset through IP and first-file entry | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
+| S06E | Authorized no-disc and media-attached reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and authored reset through IP and first-file entry | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
 | S06F | Linked command lists, clipping, all six texture encodings, mirrored sampling, end codes, anchors, opposing-edge quads, lines, mesh, shading, blending, indexed and RGB framebuffers with rotation readout, command-by-command execution, mid-list cancellation and swap | Exact edge coverage, erase and drawing cadence |
 | S06G | NBG0–3 cells, bitmaps, palette and direct colors, line and cell scroll, mosaic, rotation tables, windows, sprite priority and calculation conditions, scheduled VDP2 DMA grants, color math and progressive and interlaced fields | Coefficient modes, special priority combinations, CPU and display fetch contention, register latch timing and independent captures |
 | S06H | Assembled pad probe, compiled guest ISO selection, per-field replay, whole-board comparison across budgets, portable field checkpoints on headless and SDL3 dummy | Independent guest and hardware captures for each family and complete inventory sign-off |

@@ -1062,6 +1062,37 @@ static void serial_events(void) {
   assert(sat_receive(&m.chip[0], 0, 1) == SH2_OK && get(master, IO + 4, 1) == 0x94);
 }
 
+static void synchronous_serial(void) {
+  boot();
+  master->sleeping = 1;
+  store(master, IO, 1, 0x81);
+  store(master, IO + 1, 1, 2);
+  store(master, IO + 2, 1, 0x30);
+  assert(get(master, IO, 1) == 0x81);
+  assert(sat_receive_frame(m.chip, 0x100, 8) == SH2_BAD_INPUT);
+  assert(sat_receive_frame(m.chip, 0xa5, 10) == SH2_BAD_INPUT);
+  assert(sat_receive_frame(m.chip, 0xa5, 8) == SH2_OK);
+  assert(get(master, IO + 4, 1) == 132);
+  store(master, IO + 3, 1, 0x9b);
+  store(master, IO + 4, 1, 4);
+  assert(m.chip[0].io.serial_due == 384 && m.chip[0].io.rx_due == 384);
+  assert(m.chip[0].io.shift == 0x9b);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 384);
+  assert(get(master, IO + 5, 1) == 0xa5 && get(master, IO + 4, 1) == 196);
+  assert(sat_serial_clock(m.chip, 1) == SH2_BAD_INPUT);
+  store(master, IO + 4, 1, 132);
+  store(master, IO + 2, 1, 0x32);
+  assert(sat_receive_frame(m.chip, 0x81, 8) == SH2_BAD_INPUT);
+  store(master, IO + 3, 1, 0x42);
+  store(master, IO + 4, 1, get(master, IO + 4, 1) & 127);
+  assert(!m.chip[0].io.serial_due && m.chip[0].io.transmitting);
+  for (unsigned i = 0; i < 8; ++i) {
+    assert(get(master, IO + 4, 1) == 128);
+    assert(sat_serial_clock(m.chip, (0xd1u >> i) & 1) == SH2_OK);
+  }
+  assert(get(master, IO + 5, 1) == 0xd1 && get(master, IO + 4, 1) == 196);
+}
+
 static void serial_frames(void) {
   boot();
   master->sleeping = 1;
@@ -1171,6 +1202,7 @@ int main(int argc, char **argv) {
   watchdog_events();
   serial_events();
   serial_frames();
+  synchronous_serial();
   bus_controls();
   windows();
   caches();

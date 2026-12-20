@@ -261,20 +261,34 @@ static void receive(sat_onchip *r, uint8_t byte, uint8_t error) {
 }
 sh2_stop sat_receive(sat_chip *c, uint8_t byte, int framing_error) {
   sat_onchip *r = &c->io;
-  if (c->held || !(r->scr & 16) || r->rx_due)
+  if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due)
     return SH2_BAD_INPUT;
   receive(r, (uint8_t)(byte & (r->smr & 64 ? 127 : 255)), framing_error ? 16 : 0);
   return SH2_OK;
 }
 static unsigned frame_ticks(const sat_onchip *r) {
+  // Internal synchronous SCK uses four peripheral clocks per bit before
+  // the BRR and CKS divisors. Each character has eight unframed bits.
+  if (r->smr & 128)
+    return 8u * 4u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
   unsigned bits = 10u - ((r->smr >> 6) & 1) + ((r->smr >> 5) & 1) + ((r->smr >> 3) & 1);
   return bits * 32u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
 }
 sh2_stop sat_receive_frame(sat_chip *c, unsigned frame, unsigned bits) {
   sat_onchip *r = &c->io;
+  if (r->smr & 128) {
+    if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due || bits != 8 || frame > 255)
+      return SH2_BAD_INPUT;
+    if (UINT64_MAX - c->board->now < frame_ticks(r))
+      return SH2_CYCLE_OVERFLOW;
+    r->rx_byte = (uint8_t)frame;
+    r->rx_error = 0;
+    r->rx_due = c->board->now + frame_ticks(r);
+    return SH2_OK;
+  }
   unsigned data = (r->smr & 64) ? 7 : 8, parity = (r->smr >> 5) & 1,
            stops = 1u + ((r->smr >> 3) & 1);
-  if (c->held || !(r->scr & 16) || r->rx_due || bits != 1 + data + parity + stops || (frame & 1) ||
+  if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due || bits != 1 + data + parity + stops || (frame & 1) ||
       (frame >> bits))
     return SH2_BAD_INPUT;
   if (UINT64_MAX - c->board->now < frame_ticks(r))
@@ -296,8 +310,36 @@ static void serial_start(sat_onchip *r, uint64_t now) {
     r->transmitting = 1;
     r->shift = (uint8_t)(r->tdr & (r->smr & 64 ? 127 : 255));
     r->ssr = (r->ssr | 128) & 0xfbu;
-    r->serial_due = now + frame_ticks(r);
+    r->tx_bits = 0;
+    r->serial_due = (r->scr & 2) ? 0 : now + frame_ticks(r);
   }
+}
+
+static void serial_finish(sat_chip *c, uint64_t now) {
+  sat_onchip *r = &c->io;
+  r->transmitting = 0;
+  r->serial_due = 0;
+  if (c->board->serial_tx)
+    c->board->serial_tx(c->board->observer, c->id, r->shift);
+  serial_start(r, now);
+  if (!r->transmitting)
+    r->ssr |= 4;
+}
+
+sh2_stop sat_serial_clock(sat_chip *c, unsigned input) {
+  sat_onchip *r = &c->io;
+  if (c->held || input > 1 || !(r->smr & 128) || !(r->scr & 2))
+    return SH2_BAD_INPUT;
+  if (r->scr & 16) {
+    r->rx_byte = (uint8_t)((r->rx_byte >> 1) | (input << 7));
+    if (++r->rx_bits == 8) {
+      r->rx_bits = 0;
+      receive(r, r->rx_byte, 0);
+    }
+  }
+  if (r->transmitting && ++r->tx_bits == 8)
+    serial_finish(c, c->board->now);
+  return SH2_OK;
 }
 
 static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint64_t now) {
@@ -310,7 +352,7 @@ static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint
   }
   switch (off) {
   case 0:
-    if (*v & ~0x7bu)
+    if ((*v & 128) ? (*v & ~0x83u) : ((*v & ~0x7bu) || (r->scr & 2)))
       return SH2_UNSUPPORTED;
     r->smr = (uint8_t)*v;
     break;
@@ -318,11 +360,15 @@ static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint
     r->brr = (uint8_t)*v;
     break;
   case 2:
-    if (*v & 11)
+    if (*v & (r->smr & 128 ? 8u : 11u))
       return SH2_UNSUPPORTED;
+    if (((*v ^ r->scr) & 2) && (r->transmitting || r->rx_due || r->rx_bits) && (*v & 48))
+      return SH2_TIMING_UNAVAILABLE;
     r->scr = (uint8_t)*v;
-    if (!(r->scr & 16))
+    if (!(r->scr & 16)) {
       r->rx_due = 0;
+      r->rx_bits = 0;
+    }
     if (!(r->scr & 32)) {
       r->transmitting = 0;
       r->serial_due = 0;
@@ -702,13 +748,7 @@ sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
     receive(r, r->rx_byte, r->rx_error);
   }
   if (r->serial_due && r->serial_due <= now) {
-    r->transmitting = 0;
-    r->serial_due = 0;
-    if (c->board->serial_tx)
-      c->board->serial_tx(c->board->observer, c->id, r->shift);
-    serial_start(r, now);
-    if (!r->transmitting)
-      r->ssr |= 4;
+    serial_finish(c, now);
   }
   if (r->refresh_due && r->refresh_due <= now) {
     r->refresh_due += refresh_period[(r->rtcsr >> 3) & 7];

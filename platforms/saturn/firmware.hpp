@@ -187,30 +187,31 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
     // Follow only a fallthrough chain of known register-preserving
     // instructions. The reviewed range bounds destinations, never roots.
     if (!calls.empty() && i->form == "mov.l.pc") {
-      uint32_t dest = read(((i->offset + 4) & ~3u) + i->immediate);
-      if (std::any_of(calls.begin(), calls.end(),
-                      [dest](Window w) { return dest - w.start < w.size; })) {
-        for (unsigned ahead = 2; ahead <= 24; ahead += 2) {
-          unsigned off = i->offset + ahead;
-          if (off + 2 > b.size() || std::none_of(windows.begin(), windows.end(), [&](Window w) {
-                return pc - w.start < w.size && pc + ahead - w.start < w.size;
+      uint32_t literal = read(((i->offset + 4) & ~3u) + i->immediate);
+      for (unsigned ahead = 2; ahead <= 24; ahead += 2) {
+        unsigned off = i->offset + ahead;
+        if (off + 2 > b.size() || std::none_of(windows.begin(), windows.end(), [&](Window w) {
+              return pc - w.start < w.size && pc + ahead - w.start < w.size;
+            }))
+          break;
+        auto next =
+            sh2::decode(static_cast<uint16_t>((b[off] << 8) | b[off + 1]), pc + ahead, off);
+        if (next.form == "jsr" || next.form == "jmp" || next.register_relative) {
+          // BRAF and BSRF add the register to the branch PC plus four.
+          uint32_t dest = next.register_relative ? pc + ahead + 4u + literal : literal;
+          if (next.n == i->n && std::any_of(calls.begin(), calls.end(), [dest](Window w) {
+                return dest - w.start < w.size;
               }))
-            break;
-          auto next =
-              sh2::decode(static_cast<uint16_t>((b[off] << 8) | b[off + 1]), pc + ahead, off);
-          if (next.form == "jsr" || next.form == "jmp") {
-            if (next.n == i->n)
-              todo.push_back(dest);
-            break;
-          }
-          using E = sh2::Effect;
-          if (next.effect == E::nop || next.effect == E::equal || next.flow == F::conditional ||
-              (next.effect == E::store && next.mode != sh2::AddressMode::predecrement))
-            continue;
-          if (next.n == i->n || (next.effect != E::copy && next.effect != E::constant &&
-                                 next.effect != E::literal && next.effect != E::add_constant))
-            break;
+            todo.push_back(dest);
+          break;
         }
+        using E = sh2::Effect;
+        if (next.effect == E::nop || next.effect == E::equal || next.flow == F::conditional ||
+            (next.effect == E::store && next.mode != sh2::AddressMode::predecrement))
+          continue;
+        if (next.n == i->n || (next.effect != E::copy && next.effect != E::constant &&
+                               next.effect != E::literal && next.effect != E::add_constant))
+          break;
       }
     }
     if (i->flow == F::conditional || i->flow == F::call || i->flow == F::branch)

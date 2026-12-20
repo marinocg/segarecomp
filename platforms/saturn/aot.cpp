@@ -22,7 +22,7 @@ static void bytes(std::ostream &out, const std::vector<uint8_t> &data) {
 int main(int argc, char **argv) {
   if (argc == 4 && std::string_view(argv[1]) == "--dsp")
     return saturn::dsp(argv[2], argv[3], std::cout) ? 0 : 2;
-  if (argc >= 4 && argc <= 68 && std::string_view(argv[1]) == "--firmware")
+  if (argc >= 4 && argc <= 132 && std::string_view(argv[1]) == "--firmware")
     return saturn::firmware(argv[2], argv[3], {argv + 4, static_cast<size_t>(argc - 4)}, std::cout)
                ? 0
                : 2;

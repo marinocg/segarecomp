@@ -627,6 +627,10 @@ def run(out, cc, cxx, aot, root, media):
     explicit = subprocess.check_output([*reset, "20000210"], timeout=15)
     if table != explicit or table == program.read_bytes():
         raise AssertionError("table root did not resolve exactly one indirect target")
+    if subprocess.check_output([*reset, *(["20000210"] * 128)], timeout=15) != explicit:
+        raise AssertionError("bounded firmware roots must deduplicate")
+    if subprocess.run([*reset, *(["20000210"] * 129)], capture_output=True, timeout=15).returncode != 2:
+        raise AssertionError("too many firmware claims")
     inferred = subprocess.check_output([*reset, "calls@20000210+2"], timeout=15)
     unrelated = subprocess.check_output([*reset, "calls@20000212+2"], timeout=15)
     if inferred != explicit or unrelated != program.read_bytes():
@@ -647,6 +651,21 @@ def run(out, cc, cxx, aot, root, media):
         expected = [*generate, "20000220"] if slot == "e203" else generate
         if inferred != subprocess.check_output(expected, timeout=15):
             raise AssertionError("incorrect call through conditional slot")
+    for opcode in ("0103", "0123"):  # BSRF and BRAF via R1
+        for target in (0x1f0, 0x220):
+            other = bytearray(rom)
+            other[512:522] = bytes.fromhex(f"d103 0009 {opcode} 0009 001b")
+            other[528:532] = (target - 0x208).to_bytes(4, "big", signed=True)
+            other[target:target + 2] = bytes.fromhex("001b")
+            variant.write_bytes(other)
+            generate = [aot, "--firmware", variant, sha256(other).hexdigest()]
+            dest = f"{0x20000000 + target:x}"
+            inferred = subprocess.check_output([*generate, f"calls@{dest}+2"], timeout=15)
+            if inferred != subprocess.check_output([*generate, dest], timeout=15):
+                raise AssertionError("incorrect register-relative target")
+            outside = subprocess.check_output([*generate, "calls@20000230+2"], timeout=15)
+            if outside != subprocess.check_output(generate, timeout=15):
+                raise AssertionError("register-relative target outside declared range")
     block = out / "snapshot.bin"
     block.write_bytes(bytes.fromhex("001b 0009"))
     claim = "ram@6000100+" + sha256(block.read_bytes()).hexdigest() + "=" + str(block)
