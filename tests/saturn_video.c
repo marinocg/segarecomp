@@ -41,6 +41,30 @@ static void interrupt(unsigned vector) {
   v.enabled = 0;
 }
 
+static void cpu_slots(void) {
+  boot();
+  uint32_t value = 0x8001;
+  assert(sat_bus(master, SAT_TVMD, 2, 1, &value) == SH2_OK);
+  value = 0xffff;
+  assert(sat_bus(master, SAT_TVMD + 16, 2, 1, &value) == SH2_OK);
+  assert(sat_bus(master, SAT_TVMD + 18, 2, 1, &value) == SH2_OK);
+  step(); // active display
+  assert(!v.hblank && v.line < v.height);
+  uint64_t now = m.now, edge = v.edge;
+  master->cpu.image = 1;
+  master->cpu.pc = 0x8004; // MOV.L R1,@R3
+  master->cpu.r[1] = 0x12345678;
+  master->cpu.r[3] = SAT_V2;
+  master->cpu.sleeping = 0;
+  step();
+  assert(m.now == now && master->ready == edge && master->data_wait == edge - now);
+  assert(master->cpu.pc == 0x8004 && !v.v2[0]);
+  step();
+  assert(v.hblank && !v.v2[0]);
+  step();
+  assert(master->cpu.pc == 0x8006 && read16(SAT_V2) == 0x1234 && read16(SAT_V2 + 2) == 0x5678);
+}
+
 static void timing(void) {
   boot();
   uint32_t value = 0x8030;
@@ -163,6 +187,7 @@ static void scene(FILE *f, unsigned budget) {
 
 int main(int argc, char **argv) {
   assert(argc == 2);
+  cpu_slots();
   timing();
   invalid();
   FILE *f = fopen(argv[1], "wb");

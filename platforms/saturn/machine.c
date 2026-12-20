@@ -94,8 +94,9 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
       c->attempt->collision = 1;
       return SH2_BUS_ERROR;
     }
-    c->attempt->accessed = 1;
   }
+  if (c->attempt)
+    ++c->attempt->accessed;
   uint32_t original = address;
   address = physical(original);
   if (address == physical(SAT_COMREG) || address == physical(SAT_TO_SLAVE) ||
@@ -205,6 +206,16 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
       m->cd->hirq = pending;
     }
   } else if (m->video && address >= SAT_V1 && address < SAT_TVMD + 0x120) {
+    // Retry only before any data access has committed. Direct diagnostic
+    // calls and explicitly scheduled requests retain their existing contract.
+    if (c->attempt && !c->attempt->planned && address - SAT_V2 < sizeof m->video->v2) {
+      uint64_t due = sat_video_grant(m->video, address, m->now);
+      if (due > m->now) {
+        if (c->attempt->accessed == 1)
+          c->attempt->video_retry = due;
+        return SH2_TIMING_UNAVAILABLE;
+      }
+    }
     sh2_stop result = sat_video_bus(m->video, m->now, address, width, write, value);
     if (result != SH2_OK)
       return result;
@@ -729,11 +740,9 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   m->now = when;
   uint64_t before = s->cycles;
   uint32_t extra = s->wait_states;
-  sh2_state original;
-  if (planned) {
-    original = *s;
+  sh2_state original = *s;
+  if (planned)
     s->wait_states = (uint32_t)stall;
-  }
   // Only IRQ entry raises SR.I to the sampled level. A synchronous
   // exception may use the very same vector while a masked line is pending.
   unsigned mask = (s->sr >> 4) & 15u;
@@ -760,6 +769,17 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   next->attempt = &attempt;
   sh2_stop status = sh2_run(s, 1);
   next->attempt = NULL;
+  if (attempt.video_retry) {
+    sat_undo_fetch(&attempt);
+    *s = original;
+    uint64_t delay = attempt.video_retry - when;
+    if (UINT64_MAX - s->cycles < delay || UINT64_MAX - next->data_wait < delay)
+      return SH2_CYCLE_OVERFLOW;
+    next->ready = attempt.video_retry;
+    next->data_wait += delay;
+    s->cycles += delay;
+    return SH2_OK;
+  }
   if (attempt.collision)
     status = SH2_TIMING_UNAVAILABLE;
   if (status == SH2_EVENT && resetting) {

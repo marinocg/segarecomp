@@ -187,6 +187,16 @@ python3 tests/saturn_divu.py "$YABAUSE"
 python3 tests/saturn_dsp_oracle.py "$YABAUSE" build/dev/platforms/saturn/saturn-aot
 ```
 
+### CPU access to VDP2 memory
+
+A scheduled, unplanned first data access to VDP2 VRAM uses the same
+synthetic one-tick bank slots as DMA. When no slot is available, the
+scheduler restores the CPU and fetch cache, accounts for the wait, and
+processes intervening device events before retrying. It never retries
+after a previous data access in the instruction. A direct diagnostic
+access can still report unavailable timing. Simultaneous CPU and DMA
+grants, fetch contention and physical slot durations remain unqualified.
+
 ## Acceptance ledger
 
 Use the [hardware references](saturn-capabilities.md#evidence-key), Hitachi
@@ -207,7 +217,7 @@ identified guest probes demonstrate native guest control.
 | S06D | Synthetic controller identity, seek and pause, TOC, Q timing, selectors, multi-sector PIO and DMA, FIFO get, delete and put, multi-file streaming and CD-DA playback, ISO navigation, file info and bounded reads | Sector timing, additional transport commands and nested executable claims |
 | S06E | Authorized no-disc and media-attached reset, absolute pointer tables, low and high work RAM aliases, pinned snapshots and authored reset through IP and first-file entry | Remaining indirect destinations, matching firmware and post-firmware guest handoff, documented service ABI and mapping lifetime comparisons |
 | S06F | Linked command lists, clipping, all six texture encodings, mirrored sampling, end codes, anchors, opposing-edge quads, lines, mesh, shading, blending, indexed and RGB framebuffers with rotation readout, command-by-command execution, mid-list cancellation and swap | Exact edge coverage, erase and drawing cadence |
-| S06G | NBG0–3 cells, bitmaps, palette and direct colors, line and cell scroll, mosaic, rotation tables, windows, sprite priority and calculation conditions, scheduled VDP2 DMA grants, color math and progressive and interlaced fields | Coefficient modes, special priority combinations, CPU and display fetch contention, register latch timing and independent captures |
+| S06G | NBG0–3 cells, bitmaps, palette and direct colors, line and cell scroll, mosaic, rotation tables, windows, sprite priority and calculation conditions, scheduled CPU retries and VDP2 DMA grants, color math and progressive and interlaced fields | Coefficient modes, special priority combinations, simultaneous CPU, DMA and display fetch contention, register latch timing and independent captures |
 | S06H | Assembled pad probe, compiled guest ISO selection, per-field replay, whole-board comparison across budgets, portable field checkpoints on headless and SDL3 dummy | Independent guest and hardware captures for each family and complete inventory sign-off |
 
 ## Scope of the checks

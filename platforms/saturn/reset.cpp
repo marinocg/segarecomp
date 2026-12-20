@@ -5,12 +5,14 @@
 #include <vector>
 extern "C" {
 #include "headless.h"
+#include "internal.h"
 extern const char sat_firmware_digest[], sat_disc_digest[];
 }
 
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
   auto status = sat_bus(ctx, a, w, write, x);
-  if (status != SH2_OK)
+  const auto *attempt = static_cast<sat_chip *>(ctx)->attempt;
+  if (status != SH2_OK && !(attempt && attempt->video_retry))
     std::cerr << "refused address=" << a << " width=" << w << " write=" << write
               << " status=" << status << "\n";
   return status;

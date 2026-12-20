@@ -6,6 +6,7 @@
 // A hit touches one LRU byte. A miss can also replace one line and tag.
 typedef struct sat_attempt {
   int planned, accessed, collision;
+  uint64_t video_retry;
   uint8_t *lru, old_lru, *line, old_line[16];
   uint32_t *tag, old_tag;
 } sat_attempt;
