@@ -9,8 +9,8 @@ uint8_t *sat_ram(sat_machine *m, uint32_t address, unsigned width) {
     return NULL;
   if (address & (width - 1))
     return NULL;
-  if (address - SAT_LOW <= SAT_SIZE - width)
-    return m->low + (address - SAT_LOW);
+  if (address - SAT_LOW < (m->va2_low_mirror ? 2u : 1u) * SAT_SIZE)
+    return m->low + ((address - SAT_LOW) & (SAT_SIZE - 1));
   // Work RAM-H repeats every megabyte through the rest of 0x06000000..0x07ffffff.
   if (address - SAT_HIGH < SAT_HIGH_WINDOW)
     return m->high + ((address - SAT_HIGH) & (SAT_SIZE - 1));
@@ -227,6 +227,19 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
   } else if (address - SAT_SCU < 0x100) {
     if (c->id != SAT_MASTER)
       return SH2_BUS_ERROR;
+    // A scheduled CPU transfer cannot reprogram the live DMA descriptor.
+    // Retry a first access after the remaining beats and completion edge.
+    // Armed channels can wait indefinitely and must not stall the CPU.
+    if (write && width == 4 && address - SAT_SCU < 0x60 &&
+        (address - SAT_SCU) / 32 == m->dma.level && !m->dma.armed &&
+        (m->dma.remaining || m->dma.finishing) && c->attempt && !c->attempt->planned &&
+        c->attempt->accessed == 1) {
+      uint64_t ticks = m->dma.remaining / 4 + 1ull;
+      if (UINT64_MAX - m->dma.due < ticks)
+        return SH2_CYCLE_OVERFLOW;
+      c->attempt->video_retry = m->dma.due + ticks;
+      return SH2_TIMING_UNAVAILABLE;
+    }
     sh2_stop result = sat_scu(m, address - SAT_SCU, width, write, value);
     if (result != SH2_OK)
       return result;
@@ -290,10 +303,17 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
   return SH2_OK;
 }
 
+static int firmware_code(const sat_chip *c, uint32_t image) {
+  const sat_machine *m = c->board;
+  return m->rom && m->firmware_image && image &&
+         (image == m->firmware_image ||
+          (c->id == SAT_MASTER && m->stage_entries && image <= m->stage_entries[0]));
+}
+
 static int matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
   sat_chip *c = ctx;
   const sat_cd *cd = c->board->cd;
-  if (cd && image != c->board->resident && !(c->board->rom && image == c->board->firmware_image) &&
+  if (cd && image != c->board->resident && !firmware_code(c, image) &&
       (cd->active[c->id] != cd->complete || !sat_visible(c, cd->complete) ||
        image != cd->complete->image))
     return 0;
@@ -373,7 +393,7 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   uint32_t top = c->boot.stack_top;
   // Firmware sets its own R15 via the reset vectors and may later relocate
   // it. Keep the 4 KiB stack contract for fixed post-firmware programs.
-  int firmware = m->rom && m->firmware_image && c->cpu.image == m->firmware_image;
+  int firmware = firmware_code(c, c->cpu.image);
   uint8_t *sr = sat_ram(m, physical(f->sr_address), 4),
           *pc = sat_ram(m, physical(f->pc_address), 4);
   const uint8_t *vector = sat_source(m, physical(f->vector_address), 4);
@@ -480,9 +500,12 @@ void sat_slave(sat_machine *m, int start) {
 sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   if (!m || !v || hz != SAT_HZ)
     return SH2_BAD_INPUT;
+  int defaults = v[0].stack_top == SAT_HIGH + 8192;
+  unsigned stack = defaults ? SAT_HIGH + 8192 : SAT_HIGH + SAT_SIZE;
+  unsigned vbr = defaults ? SAT_HIGH : SAT_LOW;
   for (unsigned i = 0; i < 2; ++i) {
     if (!v[i].image || !v[i].entry || (v[i].entry & 1) ||
-        v[i].stack_top != SAT_HIGH + SAT_SIZE - i * 4096 || v[i].vbr != SAT_LOW + i * 1024)
+        v[i].stack_top != stack - i * 4096 || v[i].vbr != vbr + i * 1024)
       return SH2_BAD_INPUT;
   }
   memset(m, 0, sizeof(*m));
@@ -707,6 +730,12 @@ static void inputs(sat_chip *c, uint64_t time) {
     c->cpu.irq_level = level;
     c->cpu.irq_vector = vector;
   }
+  // Optional board convention. Sample external pins after the slot,
+  // leaving the device request latched. CPU-local events stay strict.
+  if (m->defer_slot_irq && c->cpu.pending) {
+    c->cpu.irq_level = 0;
+    c->cpu.irq_vector = 0;
+  }
   level = sat_priority(c, &vector);
   c->internal_irq = level > c->cpu.irq_level || c->io.breakpoint;
   if (c->internal_irq) {
@@ -818,6 +847,14 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
         return SH2_CHANGED;
     }
   }
+  // Advance only on a guest-selected PC. The generated stage still checks
+  // every fetched word. Leave the slave in its own reset image.
+  int advance = m->stage_entries && next->id == SAT_MASTER && firmware_code(next, s->image) &&
+                s->image < m->stage_entries[0] && !s->pending && !taking_irq &&
+                !s->reset && !s->nmi && !s->address_error && !s->dma_error && !s->sleeping &&
+                !planned && m->stage_entries[s->image] == s->pc;
+  if (advance)
+    ++s->image;
   next->io.wait = 0;
   int resetting = s->reset != SH2_NO_RESET;
   int nmi = s->nmi != 0;
@@ -860,8 +897,12 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   }
   if (status != SH2_BUDGET && status != SH2_SLEEPING && status != SH2_EVENT) {
     sat_undo_fetch(&attempt);
+    if (advance)
+      s->image = original.image;
     return status;
   }
+  if (resetting && m->stage_entries)
+    s->image = next->boot.image;
   sat_request grant = *r;
   if (planned) {
     m->busy_until[bank(r->address)] = when + r->occupancy;
@@ -934,9 +975,13 @@ static sh2_stop dsp_transfer(sat_machine *m) {
   sat_dsp *d = &m->dsp;
   uint32_t address = d->dma_address * 4;
   uint8_t *ram = sat_ram(m, address, 4);
+  if (!ram && address - 0x05a00000u <= sizeof m->sound_ram - 4)
+    ram = m->sound_ram + (address - 0x05a00000u);
+  if (!ram && m->video && address - SAT_V1 <= sizeof m->video->v1 - 4)
+    ram = m->video->v1 + (address - SAT_V1);
   if (!ram)
     return SH2_BUS_ERROR;
-  if (m->busy_until[bank(address)] > d->due)
+  if (sat_ram(m, address, 4) && m->busy_until[bank(address)] > d->due)
     return SH2_TIMING_UNAVAILABLE;
   unsigned b = d->dma_bank;
   if (b == 4) {

@@ -7,7 +7,7 @@
 namespace segarecomp::saturn {
 // Static DSP profile. Unused parallel fields must be zero.
 // Emit straight-line effects for each PC. The board sees no decoder.
-inline bool dsp(const char *file, std::string_view digest, std::ostream &out) {
+inline bool dsp(const char *file, std::string_view digest, std::ostream &out, bool compatibility = false) {
   std::ifstream input(file, std::ios::binary | std::ios::ate);
   auto size = input.tellg();
   if (size <= 0 || size > 1024 || size % 4)
@@ -36,9 +36,11 @@ inline bool dsp(const char *file, std::string_view digest, std::ostream &out) {
       unsigned endpoint = (w >> 8) & 15;
       if (endpoint > 4 || (endpoint == 4 && (w & 4096)) ||
           (w & 0x0ffc0000) || (counter ? (w & 248) != 0 : !(w & 255)) ||
-          (!(w & 4096) && (w & 0x30000)))
+          (!(w & 4096) && (w & 0x30000) && !(counter && ((w >> 15) & 7) == 2)))
         return false;
       unsigned add = (w >> 15) & 7;
+      if (counter && !(w & 4096) && add == 2)
+        add = 1; // Two halfwords advance the work RAM source one word.
       if (counter) {
         unsigned bank = w & 3;
         code << "d->dma_count=d->ram[" << bank << "][d->ct[" << bank
@@ -120,7 +122,8 @@ inline bool dsp(const char *file, std::string_view digest, std::ostream &out) {
       unsigned x = (w >> 23) & 3, xb = (w >> 20) & 7;
       bool loadx = (w & 0x2000000) != 0, loady = (w & 0x80000) != 0;
       unsigned d1 = (w >> 12) & 3, dest = (w >> 8) & 15, source = w & 255;
-      if ((alu > 6 && alu != 8 && alu != 9 && alu != 10 && alu != 11 && alu != 15) || x == 1 ||
+      if ((alu > 6 && alu != 8 && alu != 9 && alu != 10 && alu != 11 && alu != 15) ||
+          (x == 1 && (!compatibility || loadx || xb)) ||
           (xb && !loadx && x != 3) || (bank && y != 3 && !loady) || (!d1 && (w & 4095)) ||
           d1 == 2 || (d1 == 3 && source > 7 && source != 9 && source != 10) ||
           (d1 && (dest == 8 || dest == 9)))

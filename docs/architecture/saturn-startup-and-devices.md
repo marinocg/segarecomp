@@ -354,9 +354,30 @@ hardware captures:
 - A guest may acknowledge the ready flag before reading the port. The buffered payload
   alone gates the transfer.
 
-The same route then needs facts this branch does not claim: a second RAM image that
-overwrites the addresses of the first, which the compile-time admission refuses by
-design, a DSP program using an undefined X-bus encoding, SCU and DSP transfers to
-B-bus devices with halfword steps, and an interrupt taken inside an untaken delayed
-branch slot, which remains an open question in the SH-2 contract. No disc program
-has been loaded. The game does not boot.
+### Firmware stages and mixed-mode startup
+
+In a firmware command, `stage@HEX_PC` starts another independently compiled
+image at a declared work RAM entry. Repeat the required ROM roots, tables and
+RAM claims for that stage. Up to eight images share one firmware digest and
+one optional disc digest. Mappings may overlap across stages. Within a stage,
+ambiguous windows and code/data conflicts still reject the whole command.
+Only the master's next declared entry can advance its image. A pending slot,
+exception or planned access blocks selection. Each fetch still compares the
+compiled word with visible memory. Snapshots are compiler inputs only.
+
+For post-firmware boot, the IP length can be followed by sorted, non-overlapping
+`,HEX_OFFSET+DECIMAL_BYTES` spans. This leaves embedded constants unmapped.
+Paired zero stack fields select the low end of high work RAM with a high RAM
+vector base. A mixed-mode volume descriptor can count the whole medium, but
+directories and executable extents must fit the first data track.
+
+The replay uses 27-bit SCU DMA addressing, consecutive B-bus halfwords,
+masked completion reuse, and DSP transfers involving VDP1 and sound RAM.
+The VDP1 command walker preflights a list up to physical table capacity.
+Three options remain experimental. The reset runner accepts
+`--va2-low-mirror` for the additional low RAM alias and `--defer-slot-irq`
+to sample latched external sources after the pending slot. The DSP producer
+accepts `--dsp-compat` to leave P unchanged for a reserved X-bus selector.
+The strict paths retain their existing refusals. No hardware qualification
+or equivalence of firmware services is implied. Reaching firmware RAM code
+alone does not demonstrate a disc-program handoff.

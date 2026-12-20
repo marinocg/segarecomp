@@ -39,8 +39,13 @@ sh2_stop sat_start(sat_headless *h, const sat_program *p, const uint8_t *disc, s
   }
   unsigned id = p->count + 1;
   unsigned entry = p->ip_offset ? SAT_IP_BASE + p->ip_offset : SAT_ENTRY;
-  const sat_vector vectors[] = {{id, entry, 0x06100000, SAT_LOW, 0, 0, 0},
-                                {id, entry, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
+  // A pair of zero IP stack fields selects the system defaults below the IP.
+  int defaults = p->ip_offset && p->size >= 256 &&
+                 !memcmp(p->resident + 0xe8, (const uint8_t[8]){0}, 8);
+  unsigned stack = defaults ? SAT_IP_BASE : SAT_HIGH + SAT_SIZE;
+  unsigned vbr = defaults ? SAT_HIGH : SAT_LOW;
+  const sat_vector vectors[] = {{id, entry, stack, vbr, 0, 0, 0},
+                                {id, entry, stack - 4096, vbr + 1024, 0, 0, 0}};
   sat_machine *m = &h->machine;
   sh2_stop result = sat_init(m, vectors, SAT_HZ);
   if (result != SH2_OK)

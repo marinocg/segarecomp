@@ -46,11 +46,23 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
   };
   Boot boot{disc.identity(), field(0xe0), field(0xe8), field(0xec), {}};
   if (boot.ip_size < 0x100 || boot.ip_size > 32768 || boot.ip_size % 4 ||
-      boot.master_stack != 0x06100000 || boot.slave_stack != 0x060ff000 ||
+      ((boot.master_stack || boot.slave_stack) &&
+       (boot.master_stack != 0x06100000 || boot.slave_stack != 0x060ff000)) ||
       field(0xf0) != claims.front().address || field(0xf4))
     return {};
-  auto volume = read_iso9660_volume(read, disc.tracks()[0].sector_count).volume;
-  if (!volume || volume->root.block < 18)
+  if (!boot.master_stack) {
+    boot.master_stack = 0x06002000;
+    boot.slave_stack = 0x06001000;
+  }
+  // Some mixed-mode pressings count the entire disc in the descriptor.
+  // Never authorize file or directory extents in an audio track.
+  auto volume = read_iso9660_volume(read, disc.total_sectors()).volume;
+  const auto data_blocks = disc.tracks()[0].sector_count;
+  if (volume && volume->volume_space > data_blocks) {
+    if (disc.tracks().size() == 1 || volume->volume_space != disc.total_sectors())
+      return {};
+  }
+  if (!volume || volume->root.block < 18 || volume->root.block >= data_blocks)
     return {};
   // Boot still selects the first root record. Later overlays may opt into
   // an exact absolute ISO path instead of their recorded root ordinal.
@@ -96,7 +108,9 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
           return {};
       }
       extent = match->extent;
-      if (extent.block < 18 || std::any_of(excluded.begin(), excluded.end(),
+      if (extent.block < 18 || extent.block >= data_blocks ||
+          (extent.size + 2047ull) / 2048 > data_blocks - extent.block ||
+          std::any_of(excluded.begin(), excluded.end(),
                            [&](auto other) { return overlaps(extent, other); }))
         return {};
       if (slash == path.npos)

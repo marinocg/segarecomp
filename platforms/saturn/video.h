@@ -30,8 +30,10 @@ typedef struct {
   uint8_t bytes[32];
 } sat_draw_command;
 
+enum { SAT_DRAW_LIMIT = 524288 / 32 };
+
 typedef struct sat_video {
-  sat_draw_command list[64];
+  sat_draw_command list[SAT_DRAW_LIMIT];
   unsigned cursor;
   uint8_t v1[524288], v2[524288], cram[4096], reg[0x120];
   uint8_t fb[2][512 * 256 * 2];

@@ -50,6 +50,13 @@ static void memory(void) {
       assert(sat_bus(master->ctx, invalid[j], 4, 1, &x) == SH2_BUS_ERROR);
     assert(get(master, end - 4, 4) == 0x432156ab);
   }
+  m.va2_low_mirror = 1;
+  store(master, SAT_LOW + SAT_SIZE, 4, 0x1234abcd);
+  assert(get(slave, SAT_LOW, 4) == 0x1234abcd);
+  store(slave, SAT_LOW + SAT_SIZE - 2, 2, 0x5678);
+  assert(get(master, 0x20000000u + SAT_LOW + 2 * SAT_SIZE - 2, 2) == 0x5678);
+  assert(sat_bus(master->ctx, SAT_LOW + 2 * SAT_SIZE, 4, 1, &rejected) == SH2_BUS_ERROR);
+  m.va2_low_mirror = 0;
   // Mirrors share the same bytes, including the cache-through alias.
   assert(get(master, SAT_HIGH + SAT_SIZE + SAT_SIZE - 4, 4) == 0x432156ab);
   store(slave, SAT_HIGH + 31 * SAT_SIZE + 8, 2, 0xbeef);
@@ -71,6 +78,23 @@ static void guarded(void) {
   assert(master->pending && !master->r[1] && master->cycles == 2);
   store(slave, SAT_HIGH + 3, 1, 1);
   assert(sh2_run(master, 1) == SH2_BUDGET && master->r[1] == 1 && !master->pending);
+}
+
+static void deferred_irq(void) {
+  boot();
+  master->image = 5;
+  master->pc = SAT_HIGH;
+  store(master, SAT_HIGH, 4, 0xa0007101);
+  store(master, SAT_LOW + 0x47 * 4, 4, SAT_HIGH);
+  assert(sh2_run(master, 1) == SH2_BUDGET && master->pending);
+  master->untaken = 1;
+  master->sr = 0;
+  m.smpc.pending = 1;
+  m.ims &= ~0x80u;
+  assert(sat_run(&m, 1) == SH2_UNSUPPORTED_SLOT && m.smpc.pending);
+  m.defer_slot_irq = 1;
+  assert(sat_run(&m, 1) == SH2_BUDGET && !master->pending && master->r[1] == 1 && m.smpc.pending);
+  assert(sat_run(&m, 1) == SH2_BUDGET && !m.smpc.pending && master->pc == SAT_HIGH);
 }
 
 static void mailboxes(void) {
@@ -1231,6 +1255,7 @@ int main(int argc, char **argv) {
       for (int purge = 0; purge < 2; ++purge)
         cached_slot(i, dma, purge);
   memory();
+  deferred_irq();
   guarded();
   polling();
   controls();

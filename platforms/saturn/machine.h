@@ -85,6 +85,7 @@ typedef struct {
 } sat_audio;
 
 struct sat_machine {
+  int va2_low_mirror, defer_slot_irq;
   sat_audio audio;
   struct sat_cd *cd;
   struct sat_video *video;
@@ -99,6 +100,7 @@ struct sat_machine {
   } channel[3];
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size, firmware_image;
+  const unsigned *stage_entries; // image count, then next PC indexed by current image
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];

@@ -499,9 +499,26 @@ def run(out, cc, cxx, aot, root, media, sound):
     split = out / "split.cue"
     split.write_text('FILE "fixture.bin" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n'
                      'FILE "audio.bin" BINARY\n TRACK 02 AUDIO\n INDEX 01 00:00:00\n')
+    # Descriptors may count audio, but it never grants an executable extent.
+    boot[232:240] = bytes(8)
+    boot[16*2048+80:16*2048+88] = both(26)
+    boot[0xe00:0xe04] = bytes.fromhex("a006 0009")
+    boot[0xe10:0xe1c] = bytes.fromhex("d101 412b 0009 0000 06004000")
+    binary.write_bytes(boot)
     digest = sha256(boot[19*2048:21*2048+4]).hexdigest()
-    generate = [aot, "--boot=" + sha256(boot[:4096]).hexdigest() + ":e00", "6",
+    generate = [aot, "--boot=" + sha256(boot[:4096]).hexdigest() + ":e00", "4,e10+6",
                 split, "BOOT.BIN;1", f"{digest}:06004000:{code_length}"]
+    for mappings in ("4,e02+6", "4,e11+6", "4,e10+6,e10+2", "4,e10+6,", "4,ffe+6"):
+        bad = subprocess.run([*generate[:2], mappings, *generate[3:]], capture_output=True, timeout=15)
+        assert bad.returncode == 2 and not bad.stdout
+    for offset, value in ((232, bytes.fromhex("06100000")), (16*2048+80, both(25))):
+        invalid = boot.copy()
+        invalid[offset:offset+len(value)] = value
+        binary.write_bytes(invalid)
+        bad = subprocess.run([aot, "--boot=" + sha256(invalid[:4096]).hexdigest() + ":e00",
+                              *generate[2:]], capture_output=True, timeout=15)
+        assert bad.returncode == 2 and not bad.stdout
+    binary.write_bytes(boot)
     program.write_bytes(subprocess.check_output(generate, timeout=15))
     subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
@@ -619,6 +636,17 @@ def run(out, cc, cxx, aot, root, media, sound):
         dsp_file.write_bytes(proc.stdout)
     subprocess.run([cc, *STRICT_C11, *flags, root / "tests/saturn_dsp.c", dsp_file, *objects,
                     "-o", exe], cwd=out, check=True, timeout=60)
+    subprocess.run([exe], check=True, timeout=15)
+
+    # Isolate compatibility behavior. Unassigned X select leaves P alone.
+    data = bytes.fromhex("00800000 99700000 9d680000 c0012300 00001f00 c000b300 f0000000")
+    dsp.write_bytes(data)
+    args = [dsp, sha256(data).hexdigest()]
+    rejected = subprocess.run([aot, "--dsp", *args], capture_output=True, timeout=15)
+    assert rejected.returncode == 2 and not rejected.stdout
+    dsp_file.write_bytes(subprocess.check_output([aot, "--dsp-compat", *args], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-DTEST_BBUS", root / "tests/saturn_dsp.c",
+                    dsp_file, *objects, "-o", exe], cwd=out, check=True, timeout=60)
     subprocess.run([exe], check=True, timeout=15)
 
     # Program DMA overwrites the next compiled instruction before fetch.
@@ -770,6 +798,15 @@ def run(out, cc, cxx, aot, root, media, sound):
         rejected = subprocess.run([*args, extra], capture_output=True, timeout=15)
         if rejected.returncode != 2 or rejected.stdout:
             raise AssertionError("ambiguous disc identity")
+    # The first image has stale bytes at the second entry. Only the guest
+    # transfer selects the next image, whose mapping must match live RAM.
+    stale = out / "stale.bin"
+    stale.write_bytes(bytes.fromhex("001b 0009"))
+    old = f"ram@6004000+{sha256(stale.read_bytes()).hexdigest()}={stale}"
+    for invalid in ("stage@6004001", "stage@6008000", "stage@20000000", "stage@"):
+        rejected = subprocess.run([*args[:-2], invalid, args[-2]], capture_output=True, timeout=15)
+        assert rejected.returncode == 2 and not rejected.stdout
+    args = [*args[:-2], old, "6004000", "stage@6004000", args[-2]]
     program.write_bytes(subprocess.check_output(args, timeout=15))
     subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",

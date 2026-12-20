@@ -1,4 +1,4 @@
-#include "machine.h"
+#include "video.h"
 #include <assert.h>
 
 static sat_machine m;
@@ -38,6 +38,18 @@ int main(void) {
 #endif
   assert(put(0x80, 0x18000) == SH2_OK);
   assert(put(0x84, 0) == SH2_BUS_ERROR && put(0x8c, 1) == SH2_BUS_ERROR);
+#ifdef TEST_BBUS
+  static sat_video video;
+  sat_video_init(&video, 0);
+  video.edge = 100;
+  m.video = &video;
+  video.v1[0] = 12;
+  video.v1[27] = 23;
+  m.dsp.p = 123;
+  assert(sat_run(&m, 21) == SH2_BUDGET);
+  assert(!m.dsp.due && m.dsp.p == 123 && m.sound_ram[0] == 12 && m.sound_ram[27] == 23);
+  return 0;
+#endif
 #ifdef TEST_PROGRAM
   m.low[3] = 9;
   m.low[7] = 8;

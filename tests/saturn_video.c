@@ -90,6 +90,20 @@ static void timing(void) {
   assert(v.edge == 263 * 1816 + 1408);
 }
 
+static void long_list(void) {
+  boot();
+  uint32_t trigger = 1;
+  for (unsigned i = 0; i < 800; ++i)
+    v.v1[32 * i] = 0x40; // skipped command
+  v.v1[32 * 800] = 0x50; // cycle back to zero
+  v.fb[1][0] = 0x5a;
+  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_BAD_INPUT);
+  assert(!v.done && v.fb[1][0] == 0x5a);
+  v.v1[32 * 800] = 0x80;
+  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_OK);
+  assert(v.list[800].address == 3200 && v.list[800].bytes[0] == 128);
+}
+
 static void invalid(void) {
   boot();
   uint32_t trigger = 1;
@@ -189,6 +203,7 @@ int main(int argc, char **argv) {
   assert(argc == 2);
   cpu_slots();
   timing();
+  long_list();
   invalid();
   FILE *f = fopen(argv[1], "wb");
   assert(f);

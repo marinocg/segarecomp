@@ -67,9 +67,11 @@ static sh2_stop direct(sat_machine *m, unsigned level, unsigned stride) {
     size = level ? 4096 : SAT_SIZE;
   if (size > SAT_SIZE || ((size | src | dst) & 3))
     return SH2_BAD_INPUT;
-  unsigned end = (size / 4 - 1) * stride;
+  // The B-bus transfers two consecutive halfwords per source longword.
+  // ADD=1 steps two bytes after each halfword, including the second.
+  unsigned end = (size / 4 - 1) * (stride == 2 ? 4 : stride);
   if (src == SAT_CD_DATA || src - SAT_ABUS < sizeof m->cartridge) {
-    if (dst - SAT_HIGH > SAT_SIZE - 4 || end > SAT_SIZE - 4 - (dst - SAT_HIGH))
+    if (stride == 2 || dst - SAT_HIGH > SAT_SIZE - 4 || end > SAT_SIZE - 4 - (dst - SAT_HIGH))
       return SH2_BAD_INPUT;
     return sat_dma_start(m, src, dst, size);
   }
@@ -247,16 +249,16 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
     return SH2_BUS_ERROR;
   switch (offset % 32) {
   case 0:
-    m->channel[level].src = *x;
+    m->channel[level].src = *x & 0x07ffffffu;
     break;
   case 4:
-    m->channel[level].dst = *x;
+    m->channel[level].dst = *x & 0x07ffffffu;
     break;
   case 8:
     m->channel[level].bytes = *x;
     break;
   case 12:
-    if ((*x & ~0x107u) || (*x & 7) == 1)
+    if (*x & ~0x107u)
       return SH2_UNSUPPORTED;
     m->channel[level].add = *x;
     break;
@@ -270,7 +272,10 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
       signal = m->channel[level].factor;
     } else if (*x != 0x101 || m->channel[level].factor)
       return SH2_UNSUPPORTED;
-    if ((m->completed_dma & (0x800u >> level)) || (m->dma.pending && level == m->dma.level))
+    // A masked completion is a latched status bit, not channel ownership.
+    // sat_arbitrate preserves it when installing the next descriptor.
+    unsigned bit = 0x800u >> level;
+    if (!(m->ims & bit) && ((m->completed_dma & bit) || (m->dma.pending && level == m->dma.level)))
       return SH2_BUS_ERROR;
     uint32_t src = m->channel[level].src;
     unsigned add = m->channel[level].add;
@@ -291,7 +296,7 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
     m->dma.level = level;
     m->dma.armed = signal;
     m->dma.masked = (m->ims & (0x800u >> level)) != 0;
-    m->dma.stride = stride;
+    m->dma.stride = stride == 2 ? 4 : stride;
     m->dma.read_step = (add & 256) ? 4 : 0;
     if (busy || saved.pending) {
       m->waiting[level] = m->dma;

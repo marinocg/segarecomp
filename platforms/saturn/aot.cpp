@@ -20,6 +20,8 @@ static void bytes(std::ostream &out, const std::vector<uint8_t> &data) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 4 && std::string_view(argv[1]) == "--dsp-compat")
+    return saturn::dsp(argv[2], argv[3], std::cout, true) ? 0 : 2;
   if (argc == 4 && std::string_view(argv[1]) == "--dsp")
     return saturn::dsp(argv[2], argv[3], std::cout) ? 0 : 2;
   if (argc >= 4 && argc <= 132 && std::string_view(argv[1]) == "--firmware")
@@ -33,6 +35,11 @@ int main(int argc, char **argv) {
   }
   uint32_t code = 0;
   std::string_view length(argv[2]);
+  // Optional sorted IP ranges keep embedded text, tables and literals out
+  // of executable mappings. Offsets are hexadecimal and lengths decimal.
+  auto separator = length.find(',');
+  auto ranges = separator == length.npos ? std::string_view{} : length.substr(separator);
+  length = length.substr(0, separator);
   const auto end = length.data() + length.size();
   auto number = std::from_chars(length.data(), end, code);
   if (number.ec != std::errc{} || number.ptr != end || !code || code % 2)
@@ -64,6 +71,8 @@ int main(int argc, char **argv) {
   std::ostringstream data;
   data << "#include \"headless.h\"\n";
 
+  if (!ranges.empty() && !ip_offset)
+    return 2;
   unsigned sectors = 0, stride = 2048, files = 0, leadout = 0, tracks = 0;
   if (argc > 3) {
     auto media = load_cue_disc(argv[3]);
@@ -99,6 +108,23 @@ int main(int argc, char **argv) {
         if (module.claim.address < SAT_IP_BASE + boot->ip_size &&
             module.claim.address + module.image.bytes.size() > SAT_IP_BASE)
           return 2;
+      resident.mappings.push_back({SAT_IP_BASE, ip_offset, code});
+      while (!ranges.empty()) {
+        ranges.remove_prefix(1);
+        auto limit = ranges.data() + ranges.size();
+        uint32_t start = 0, size = 0;
+        auto at = std::from_chars(ranges.data(), limit, start, 16);
+        if (at.ec != std::errc{} || at.ptr == limit || *at.ptr != '+' || start % 2 ||
+            start < ip_offset + code || start >= boot->ip_size)
+          return 2;
+        auto count = std::from_chars(at.ptr + 1, limit, size);
+        if (count.ec != std::errc{} || !size || size % 2 || size > boot->ip_size - start ||
+            (count.ptr != limit && *count.ptr != ','))
+          return 2;
+        resident.mappings.push_back({SAT_IP_BASE, start, size});
+        code = start + size - ip_offset;
+        ranges = std::string_view(count.ptr, limit);
+      }
       auto read = iso9660_track_reader(*media.disc, 0);
       std::array<uint8_t, 2048> sector{};
       for (unsigned block = 0; resident.bytes.size() < boot->ip_size; ++block) {
@@ -157,8 +183,8 @@ int main(int argc, char **argv) {
   resident.id.value = static_cast<uint32_t>(set.images.size() + 1);
   resident.provenance.producer = ip_offset ? "saturn.ip" : "saturn.resident";
   resident.verification = ImageVerification::byte_identity;
-  resident.mappings.push_back(
-      {static_cast<uint32_t>(ip_offset ? SAT_IP_BASE : SAT_ENTRY), ip_offset, code});
+  if (!ip_offset)
+    resident.mappings.push_back({SAT_ENTRY, 0, code});
   set.images.push_back(std::move(resident));
   auto emitted = sh2::emit(data, set);
   if (!emitted.error.empty() || emitted.entries != emitted.candidates)

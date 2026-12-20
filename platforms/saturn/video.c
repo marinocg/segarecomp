@@ -572,8 +572,6 @@ static sh2_stop primitive(sat_video *v, const uint8_t *c, const sat_drawing *d, 
 // Snapshot command words and the effective clip at issue. Texture, lookup
 // and Gouraud data are sampled when the corresponding primitive executes.
 static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
-  if (now > UINT64_MAX - 64)
-    return SH2_CYCLE_OVERFLOW;
   int max_x = (v->tvmr & 7) == 1 ? 1023 : 511, max_y = (v->tvmr & 7) == 3 ? 511 : 255;
   sat_drawing d = {max_x, max_y, 0, 0, 0, 0, max_x, max_y};
   unsigned pc = 0, ret = 0;
@@ -582,14 +580,18 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
   if (left > right || right >= ((v->tvmr & 7) == 3 ? 32u : 64u) || top > bottom ||
       bottom > (unsigned)max_y)
     return SH2_BAD_INPUT;
-  for (unsigned i = 1; i <= 64; ++i) {
+  for (unsigned i = 1; i <= SAT_DRAW_LIMIT; ++i) {
+    if (now > UINT64_MAX - i)
+      return SH2_CYCLE_OVERFLOW;
     if (pc % 32 || pc > sizeof v->v1 - 32)
       return SH2_BAD_INPUT;
     const uint8_t *c = v->v1 + pc;
     unsigned ctrl = word(c);
-    list[i - 1].clip = d;
-    list[i - 1].address = pc / 8;
-    memcpy(list[i - 1].bytes, c, 32);
+    if (list) {
+      list[i - 1].clip = d;
+      list[i - 1].address = pc / 8;
+      memcpy(list[i - 1].bytes, c, 32);
+    }
     if (ctrl & 0x8000)
       return ret ? SH2_BAD_INPUT : SH2_OK;
     if ((ctrl & ~0x7f3fu) || ((ctrl & 0xf00) && (ctrl & 15) != 1) ||
@@ -657,7 +659,10 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
   return SH2_BAD_INPUT;
 }
 
-static void issue(sat_video *v, uint64_t now, const sat_draw_command *list) {
+// Rewalk the validated, unchanged VRAM before erasing. This keeps invalid
+// lists atomic without putting a full VRAM-sized snapshot on the C stack.
+static void issue(sat_video *v, uint64_t now) {
+  (void)prepare(v, now, v->list);
   unsigned left = v->upper >> 9, right = v->lower >> 9;
   unsigned top = v->upper & 511, bottom = v->lower & 511;
 
@@ -668,7 +673,6 @@ static void issue(sat_video *v, uint64_t now, const sat_draw_command *list) {
       pixel[1] = (uint8_t)v->erase;
     }
 
-  memcpy(v->list, list, sizeof v->list);
   v->cursor = 0;
   v->copr = 0;
   v->done = now + 1;
@@ -777,10 +781,9 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
   if (a == SAT_PTMR && write && (*value & 65535) == 1) {
     if (v->done || v->drawn)
       return SH2_BUS_ERROR;
-    sat_draw_command list[64] = {0};
-    sh2_stop status = prepare(v, now, list);
+    sh2_stop status = prepare(v, now, NULL);
     if (status == SH2_OK)
-      issue(v, now, list);
+      issue(v, now);
     return status;
   }
   if (a == SAT_PTMR + 12 && !write) {
@@ -850,12 +853,10 @@ sh2_stop sat_video_edge(sat_video *v) {
   unsigned ticks = v->hblank ? active : (active == 1408 ? 408u : 428u);
   if (UINT64_MAX - v->edge < ticks)
     return SH2_CYCLE_OVERFLOW;
-  sat_draw_command list[64];
   int restart = v->hblank && v->line + 1 == v->lines && v->automatic && !v->done &&
                 (!v->drawn || !v->manual || v->exchange);
   if (restart) {
-    memset(list, 0, sizeof list);
-    sh2_stop status = prepare(v, v->edge, list);
+    sh2_stop status = prepare(v, v->edge, NULL);
     if (status != SH2_OK)
       return status;
   }
@@ -875,7 +876,7 @@ sh2_stop sat_video_edge(sat_video *v) {
       }
       v->exchange = 0;
       if (restart)
-        issue(v, v->edge, list);
+        issue(v, v->edge);
       latch(v, SAT_VOUT);
     } else if (v->line == v->height) {
       ++v->frames;

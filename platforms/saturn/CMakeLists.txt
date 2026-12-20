@@ -40,7 +40,7 @@ endif()
 
 set(SATURN_DSP_PROGRAM "" CACHE FILEPATH "C11 output from saturn-aot --dsp")
 if(SATURN_DSP_PROGRAM)
-  foreach(runner saturn-headless saturn-viewer)
+  foreach(runner saturn-headless saturn-viewer saturn-reset)
     if(TARGET ${runner})
       target_sources(${runner} PRIVATE "${SATURN_DSP_PROGRAM}")
       target_compile_definitions(${runner} PRIVATE SATURN_DSP_IMAGE)

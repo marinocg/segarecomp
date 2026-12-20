@@ -7,6 +7,7 @@ extern "C" {
 #include "headless.h"
 #include "sound.h"
 #include "internal.h"
+extern const unsigned sat_stage_entries[];
 extern const char sat_firmware_digest[], sat_disc_digest[];
 }
 
@@ -22,12 +23,16 @@ static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *
 int main(int argc, char **argv) {
   // Optional retained clock and physical area inputs. Leave a cold machine
   // unconfigured unless the caller explicitly supplies them.
-  bool clock_set = false;
+  bool clock_set = false, va2 = false, defer_irq = false;
   unsigned region = 0;
   while (argc > 2) {
     std::string_view flag = argv[argc - 1];
     if (flag == "--clock-set" && !clock_set)
       clock_set = true;
+    else if (flag == "--va2-low-mirror" && !va2)
+      va2 = true;
+    else if (flag == "--defer-slot-irq" && !defer_irq)
+      defer_irq = true;
     else if (flag.starts_with("--region=") && !region) {
       flag.remove_prefix(9);
       const auto *end = flag.data() + flag.size();
@@ -73,9 +78,14 @@ int main(int argc, char **argv) {
                                 {1, 0x20000000, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
   if (sat_init(&board, vectors, SAT_HZ) != SH2_OK)
     return 2;
+#ifdef SATURN_DSP_IMAGE
+  board.dsp.image = &sat_compiled_dsp;
+#endif
 #ifdef SATURN_SOUND_PROGRAM
   board.audio.step = sat_audio_step;
 #endif
+  board.va2_low_mirror = va2;
+  board.defer_slot_irq = defer_irq;
   board.smpc.time_set = clock_set;
   board.smpc.region = static_cast<uint8_t>(region);
   static sat_cd cd;
@@ -92,6 +102,7 @@ int main(int argc, char **argv) {
   board.cd = &cd;
   board.rom = rom.data();
   board.firmware_image = 1;
+  board.stage_entries = sat_stage_entries;
   sat_video_init(&video, 0);
   board.video = &video;
   board.chip[0].cpu.bus = observe;

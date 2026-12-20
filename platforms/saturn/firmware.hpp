@@ -14,8 +14,8 @@
 namespace segarecomp::saturn {
 // Private reset-path producer. Only direct successors and delay slots
 // become code. A dynamic target has to land on an independently known PC.
-inline bool firmware(const char *file, std::string_view digest, std::span<char *> roots,
-                     std::ostream &out) {
+inline bool firmware_stage(const char *file, std::string_view digest, std::span<char *> roots,
+                           ExecutableImageSet &set, std::string_view &disc, uint32_t entry) {
   ExecutableImage image;
   auto &b = image.bytes;
   b.resize(SAT_ROM_SIZE);
@@ -37,12 +37,14 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
   };
   std::vector<Window> windows{{0, 0, SAT_ROM_SIZE}, {base, 0, SAT_ROM_SIZE}};
   std::vector<uint32_t> todo{read(0), read(8)};
+  if (entry)
+    todo.push_back(entry);
   std::vector<bool> data(b.size() / 2), used(data.size());
   for (unsigned i = 0; i < 8; i++)
     data[i] = true;
   // Extra roots require independent evidence. A copy declaration only
   // projects bytes, without making the whole destination executable.
-  std::string_view disc;
+
   std::vector<Window> calls, tables;
   for (std::string_view root : roots) {
     if (root.starts_with("disc@")) {
@@ -230,17 +232,51 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
     }
     image.mappings.push_back({pc - offset, offset, 2});
   }
-  image.id.value = 1;
+  image.id.value = static_cast<uint32_t>(set.images.size()) + 1;
   image.provenance.producer = "saturn.reset";
   image.provenance.evidence = {{"sha256", std::string(digest)}};
   image.verification = ImageVerification::byte_identity;
+  set.images.push_back(std::move(image));
+  return true;
+}
+
+// Stage boundaries split independent address spaces. The ROM and disc
+// identities are shared. Each stage must redeclare the RAM it can execute.
+inline bool firmware(const char *file, std::string_view digest, std::span<char *> roots,
+                     std::ostream &out) {
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
-  set.images.push_back(std::move(image));
+  set.platform_selector = true;
+  std::string_view disc;
+  std::vector<uint32_t> entries{0};
+  size_t start = 0;
+  for (size_t i = 0; i <= roots.size(); ++i) {
+    if (i < roots.size() && !std::string_view(roots[i]).starts_with("stage@"))
+      continue;
+    if (!firmware_stage(file, digest, roots.subspan(start, i - start), set, disc, entries.back()))
+      return false;
+    if (i == roots.size())
+      break;
+    std::string_view arg(roots[i]);
+    uint32_t pc = 0;
+    auto end = arg.data() + arg.size();
+    auto parsed = std::from_chars(arg.data() + 6, end, pc, 16);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || entries.size() >= 8 ||
+        pc >= 0x40000000u || (pc & 1u) ||
+        ((pc & 0x1fffffffu) - SAT_HIGH >= SAT_SIZE && (pc & 0x1fffffffu) - SAT_LOW >= SAT_SIZE))
+      return false;
+    entries.push_back(pc);
+    start = i + 1;
+  }
   std::ostringstream text;
   auto result = sh2::emit(text, set);
   if (!result.error.empty() || !result.entries || result.entries != result.candidates)
     return false;
+  out << "const unsigned sat_stage_entries[] = {";
+  entries[0] = static_cast<uint32_t>(entries.size());
+  for (auto pc : entries)
+    out << pc << "u,";
+  out << "};\n";
   out << "const char sat_disc_digest[] = \"" << disc << "\";\n";
   out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
   return out.good();

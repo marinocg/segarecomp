@@ -79,6 +79,25 @@ static void input(void) {
   assert(!memcmp(m.smpc.out, tomorrow, 8) && m.smpc.out[12] == 1);
 }
 
+static void b_bus(void) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  video.edge = 100;
+  assert(put(SAT_HIGH, 4, 0x01234567) == SH2_OK);
+  assert(put(SAT_HIGH + 4, 4, 0x89abcdef) == SH2_OK);
+  assert(put(SAT_SCU, 4, 0x20000000u + SAT_HIGH) == SH2_OK);
+  assert(put(SAT_SCU + 4, 4, 0x20000000u + SAT_V1) == SH2_OK);
+  assert(put(SAT_SCU + 8, 4, 8) == SH2_OK && put(SAT_SCU + 12, 4, 0x101) == SH2_OK);
+  for (unsigned i = 0; i < 2; ++i) {
+    assert(put(SAT_SCU + 16, 4, 0x101) == SH2_OK);
+    assert(sat_run(&m, 3) == SH2_BUDGET && m.dma.pending);
+    assert(get(SAT_SCU + 0xa4, 4) & 0x800);
+    assert(get(SAT_V1, 4) == 0x01234567 && get(SAT_V1 + 4, 4) == 0x89abcdef);
+  }
+  assert(put(SAT_SCU + 0xa4, 4, 0) == SH2_OK && !(get(SAT_SCU + 0xa4, 4) & 0x800));
+}
+
 static void dma(void) {
   for (unsigned level = 0; level < 3; ++level) {
     start();
@@ -668,6 +687,7 @@ int main(void) {
   resources();
   textures();
   input();
+  b_bus();
   dma();
   dma_zero();
   display();
