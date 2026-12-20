@@ -345,6 +345,37 @@ def run(out, cc, cxx, aot, root, media):
         digest = sha256(bytes.fromhex(pixels) + bytes(352*224*2-4)).hexdigest()
         if result.splitlines()[frame-1] != f"{frame} 2 100663300 {digest}":
             raise RuntimeError(result)
+    # Preserve both payloads while moving only the second directory entry.
+    from saturn_native_test import both, record
+    nested = data + bytearray(2048)
+    nested[16*2048+80:16*2048+88] = both(23)
+    folder = record(b"OVERLAYS", 22, 2048, 2)
+    listing = (record(bytes(1), 18, 2048, 2) + record(bytes([1]), 18, 2048, 2)
+            + record(b"BOOT.BIN;1", 19) + folder)
+    nested[18*2048:19*2048] = listing.ljust(2048, bytes(1))
+    child = record(bytes(1), 22, 2048, 2) + record(bytes([1]), 18, 2048, 2)
+    leaf = record(b"NEXT.BIN;1", 20)
+    nested[22*2048:] = (child + leaf).ljust(2048, bytes(1))
+    binary.write_bytes(nested)
+    nested_cmd = cmd[:-2] + ["/OVERLAYS/NEXT.BIN;1", cmd[-1]]
+    program.write_bytes(subprocess.check_output(nested_cmd, timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
+    nested_exe = out / "nested.exe"
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "runner.cpp", root / "libs/media/src/sha256.cpp",
+                    *objects, "-o", nested_exe], cwd=out, check=True, timeout=60)
+    if subprocess.check_output([nested_exe, "2", binary], text=True, timeout=15) != result:
+        raise AssertionError("nested overlay replay")
+    for bad in (cmd, cmd[:-2] + ["/OVERLAYS//NEXT.BIN;1", cmd[-1]],
+                nested_cmd[:4] + nested_cmd[-2:]):
+        if subprocess.run(bad, capture_output=True, timeout=15).returncode != 2:
+            raise AssertionError("invalid ISO path")
+    for entries in (leaf + leaf, leaf + record(b"ALIAS", 20)):
+        nested[22*2048:] = (child + entries).ljust(2048, bytes(1))
+        binary.write_bytes(nested)
+        if subprocess.run(nested_cmd, capture_output=True, timeout=15).returncode != 2:
+            raise AssertionError("ambiguous nested overlay")
+    binary.write_bytes(data)
     schedule = out / "input.txt"
     schedule.write_text("400 none")
     if subprocess.check_output([exe, "2", binary, "--inputs", schedule], text=True, timeout=15) != result:
@@ -561,7 +592,7 @@ def run(out, cc, cxx, aot, root, media):
 
     dsp = out / "dsp.bin"
     dsp_file = out / "compiled_dsp.c"
-    for hex_words in ("c0000000 f0000000", "c000a008 f0000000", "d0000004 00000000 f0000000", "e8000000 f0000000",
+    for hex_words in ("c0009401 f0000000", "c0008501 f0000000", "c0000000 f0000000", "c000a008 f0000000", "d0000004 00000000 f0000000", "e8000000 f0000000",
                       "94000005 00060000 a8000002 e8000000 10043109 f8000000"):
         data = bytes.fromhex(hex_words)
         dsp.write_bytes(data)
@@ -574,6 +605,14 @@ def run(out, cc, cxx, aot, root, media):
         dsp_file.write_bytes(proc.stdout)
     subprocess.run([cc, *STRICT_C11, *flags, root / "tests/saturn_dsp.c", dsp_file, *objects,
                     "-o", exe], cwd=out, check=True, timeout=60)
+    subprocess.run([exe], check=True, timeout=15)
+
+    # Program DMA overwrites the next compiled instruction before fetch.
+    data = bytes.fromhex("98080000 c0008403 f8000000")
+    dsp.write_bytes(data)
+    dsp_file.write_bytes(subprocess.check_output([aot, "--dsp", dsp, sha256(data).hexdigest()], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-DTEST_PROGRAM", root / "tests/saturn_dsp.c",
+                    dsp_file, *objects, "-o", exe], cwd=out, check=True, timeout=60)
     subprocess.run([exe], check=True, timeout=15)
 
     # Generated DSP. Transfer two low RAM words, reset CT0 and write
@@ -732,6 +771,12 @@ def run(out, cc, cxx, aot, root, media):
         raise AssertionError(first)
     if subprocess.check_output(run_reset, text=True, timeout=15) != first.stdout:
         raise AssertionError("reset checkpoint diverged")
+    if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:
+        raise AssertionError("unused clock input changed reset")
+    for flags in (["--region=0"], ["--region=16"], ["--region=1", "--region=4"],
+                  ["--region=1x"], ["--clock-set", "--clock-set"]):
+        if subprocess.run([*run_reset, *flags], capture_output=True, timeout=15).returncode != 2:
+            raise AssertionError("invalid machine profile")
     disc[-1] ^= 1
     binary.write_bytes(disc)
     for bad in (run_reset, [exe, guest]):

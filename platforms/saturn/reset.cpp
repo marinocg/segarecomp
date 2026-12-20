@@ -19,6 +19,24 @@ static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *
 }
 
 int main(int argc, char **argv) {
+  // Optional retained clock and physical area inputs. Leave a cold machine
+  // unconfigured unless the caller explicitly supplies them.
+  bool clock_set = false;
+  unsigned region = 0;
+  while (argc > 2) {
+    std::string_view flag = argv[argc - 1];
+    if (flag == "--clock-set" && !clock_set)
+      clock_set = true;
+    else if (flag.starts_with("--region=") && !region) {
+      flag.remove_prefix(9);
+      const auto *end = flag.data() + flag.size();
+      auto parsed = std::from_chars(flag.data(), end, region);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || !region || region > 15)
+        return 2;
+    } else
+      break;
+    --argc;
+  }
   std::vector<uint8_t> sectors;
   if (sat_disc_digest[0]) {
     if (argc < 3)
@@ -54,12 +72,17 @@ int main(int argc, char **argv) {
                                 {1, 0x20000000, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
   if (sat_init(&board, vectors, SAT_HZ) != SH2_OK)
     return 2;
+  board.smpc.time_set = clock_set;
+  board.smpc.region = static_cast<uint8_t>(region);
   static sat_cd cd;
   sat_cd_power(&cd);
   if (!sectors.empty()) {
     cd.disc = sectors.data();
     cd.sectors = sectors.size() / 2048;
     cd.fad = 150;
+    cd.report_period = SAT_HZ / 75;
+    cd.report_due = cd.report_period;
+    cd.reply_pending = 1;
   }
   cd.latency = 16;
   board.cd = &cd;

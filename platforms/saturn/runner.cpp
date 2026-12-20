@@ -37,12 +37,19 @@ static bool load_backup(const fs::path &path, sat_machine &m) {
     return false;
   std::ifstream in(path, std::ios::binary);
   std::string stored(68, ' ');
-  if (!in.read(stored.data(), 68) || !in.read(reinterpret_cast<char *>(m.backup), SAT_BACKUP_SIZE))
+  if (!in.read(stored.data(), 68))
     return false;
   bool extended = stored.starts_with("SBR2");
-  if (extended && !in.read(reinterpret_cast<char *>(m.smpc.settings), 4))
+  if (!extended && !stored.starts_with("SBR1"))
     return false;
-  return in.peek() == EOF && !in.bad() && stored == header(m, extended);
+  std::vector<uint8_t> bytes(SAT_BACKUP_SIZE + (extended ? 4u : 0u));
+  if (!in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())) ||
+      in.peek() != EOF || in.bad() || stored.substr(4) != segarecomp::sha256_hex(bytes))
+    return false;
+  std::copy_n(bytes.begin(), SAT_BACKUP_SIZE, m.backup);
+  if (extended)
+    std::copy_n(bytes.begin() + SAT_BACKUP_SIZE, 4, m.smpc.settings);
+  return true;
 }
 
 static bool save_backup(const fs::path &path, const sat_machine &m) {

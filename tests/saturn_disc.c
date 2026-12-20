@@ -220,6 +220,38 @@ static void drive(sat_cd *cd) {
   assert(!cd->sector_due && !cd->file_partition && !cd->partitions[2].count);
 }
 
+static void periodic(sat_cd *cd) {
+  sat_cd_power(cd);
+  cd->disc = bytes;
+  cd->sectors = 22;
+  cd->fad = 150;
+  cd->report_period = 32;
+  cd->report_due = board.now + 32;
+  cd->reply_pending = 1;
+  cd->latency = 16;
+  put(SAT_HIRQ, SAT_CMOK | SAT_EHST);
+  assert(sat_run(&board, 1) == SH2_BUDGET);
+  assert(get(SAT_CR1) == 0x43 && get(SAT_CR1 + 12) == 0x434b);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_EHST | SAT_SCDQ));
+  put(SAT_HIRQ, SAT_EHST);
+  put(SAT_CR1, 0x100);
+  assert(sat_run(&board, 1) == SH2_BUDGET && get(SAT_CR1) == 0x100);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  put(SAT_CR1 + 12, 0);
+  assert(sat_run(&board, 2) == SH2_BUDGET);
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 1);
+  assert(get(SAT_CR1 + 12) == 0x400);
+  put(SAT_HIRQ, 0xffffu ^ SAT_SCDQ);
+  assert(!(get(SAT_HIRQ) & SAT_SCDQ));
+  assert(sat_run(&board, 1) == SH2_BUDGET);
+  assert(get(SAT_CR1) == 0x8200 && get(SAT_CR1 + 4) == 0x4101);
+  assert(get(SAT_CR1 + 8) == 0x100 && get(SAT_CR1 + 12) == 150);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_EHST | SAT_SCDQ));
+  cd->report_due = UINT64_MAX - 1;
+  assert(sat_cd_report(cd) == SH2_CYCLE_OVERFLOW && cd->report_due == UINT64_MAX - 1);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2);
   FILE *file = fopen(argv[1], "rb");
@@ -301,6 +333,7 @@ int main(int argc, char **argv) {
   partitions(&cd);
   streaming(&cd);
   drive(&cd);
+  periodic(&cd);
   sat_cd_power(&cd);
   cd.latency = 16;
   assert(get(SAT_CR1) == 0x43 && get(SAT_CR1 + 12) == 0x434b);

@@ -274,6 +274,7 @@ void sat_smpc_complete(sat_machine *m) {
       m->chip[SAT_SLAVE].ready += m->release_ticks;
     break;
   case 0x16:
+    m->smpc.time_set = 1;
     m->smpc.fraction = 0;
     memcpy(m->smpc.time, m->smpc.in, 7);
     m->smpc.epoch = m->now;
@@ -293,7 +294,7 @@ void sat_smpc_complete(sat_machine *m) {
       out[9] = m->smpc.region;
       out[10] = (uint8_t)(m->smpc.hz == SAT_HZ ? 0x40 : 0);
       m->smpc.status = m->smpc.length ? 0x60 : 0x40;
-      out[0] = m->smpc.reset_disabled ? 0x40 : 0;
+      out[0] = (uint8_t)((m->smpc.reset_disabled ? 0x40 : 0) | (m->smpc.time_set ? 0x80 : 0));
       clock_at(m, out + 1);
       memcpy(out + 12, m->smpc.settings, 4);
     } else {

@@ -52,30 +52,67 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
   auto volume = read_iso9660_volume(read, disc.tracks()[0].sector_count).volume;
   if (!volume || volume->root.block < 18)
     return {};
-  auto root = list_iso9660_directory(read, *volume, volume->root);
-  if (root.error != Iso9660Error::none || root.entries.size() < claims.size())
-    return {};
+  // Boot still selects the first root record. Later overlays may opt into
+  // an exact absolute ISO path instead of their recorded root ordinal.
+  auto overlaps = [](Iso9660Extent a, Iso9660Extent b) {
+    return a.size && b.size && a.block <= b.block + (b.size - 1) / 2048 &&
+           b.block <= a.block + (a.size - 1) / 2048;
+  };
+  std::vector<Iso9660Extent> claimed;
   for (const auto &claim : claims) {
-    const auto &entry = root.entries[boot.modules.size()];
-    const auto [block, size] = entry.extent;
+    std::string_view path = claim.name;
+    bool absolute = path.starts_with('/');
+    if (absolute)
+      path.remove_prefix(1);
+    else if (path.find('/') != path.npos)
+      return {};
+    Iso9660Extent extent = volume->root;
+    std::vector<Iso9660Extent> excluded;
+    for (unsigned depth = 0;; ++depth) {
+      if (depth >= kIso9660MaxDepth)
+        return {};
+      auto listing = list_iso9660_directory(read, *volume, extent);
+      if (listing.error != Iso9660Error::none)
+        return {};
+      excluded.push_back(extent);
+      auto slash = path.find('/');
+      auto name = path.substr(0, slash);
+      if (name.empty() || name == "." || name == "..")
+        return {};
+      const Iso9660Entry *match = nullptr;
+      for (const auto &entry : listing.entries) {
+        if (entry.identifier == name) {
+          if (match)
+            return {};
+          match = &entry;
+        } else
+          excluded.push_back(entry.extent);
+      }
+      if (!match || match->directory != (slash != path.npos))
+        return {};
+      if (!absolute || boot.modules.empty()) {
+        size_t ordinal = boot.modules.size();
+        if (slash != path.npos || ordinal >= listing.entries.size() || match != &listing.entries[ordinal])
+          return {};
+      }
+      extent = match->extent;
+      if (extent.block < 18 || std::any_of(excluded.begin(), excluded.end(),
+                           [&](auto other) { return overlaps(extent, other); }))
+        return {};
+      if (slash == path.npos)
+        break;
+      path.remove_prefix(slash + 1);
+    }
+    const auto [block, size] = extent;
     bool first = boot.modules.empty() && preload;
     unsigned limit = first ? 0xfe000u : 2048u;
-    if (entry.directory || entry.identifier != claim.name || block < 18 || claim.code_size > size ||
-        claim.code_size % 2 || !size || size > limit || (size | claim.address) % 4 ||
-        claim.address < 0x06000000 || claim.address > 0x060fe000 - size)
+    if (claim.code_size > size || claim.code_size % 2 || !size || size > limit ||
+        (size | claim.address) % 4 || claim.address < 0x06000000 || claim.address > 0x060fe000 - size)
       return {};
-    auto overlaps = [&](Iso9660Extent other) {
-      return other.size && block <= other.block + (other.size - 1) / 2048 &&
-             other.block <= block + (size - 1) / 2048;
-    };
-    if (overlaps(volume->root))
-      return {};
-    for (const auto &other : root.entries) {
-      if (&entry == &other)
-        continue;
-      if (other.identifier == claim.name || overlaps(other.extent))
+    for (auto prior : claimed)
+      if (overlaps(extent, prior))
         return {};
-    }
+    claimed.push_back(extent);
     std::vector<uint8_t> payload;
     payload.reserve(size);
     for (unsigned off = 0; off < size; off += 2048) {

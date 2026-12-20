@@ -329,17 +329,22 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
         calc &= masks[type - 8];
       }
       unsigned msb = 1;
-      if ((sp & 32) && (pixel & 32768)) {
-        color = pixel & 32767;
+      int direct = (sp & 32) && (pixel & 32768);
+      if (direct)
         id = calc = 0;
+      p = reg(v, 0xf0 + (id & ~1u)) >> (8 * (id & 1)) & 7;
+      if (direct) {
+        color = pixel & 32767;
       } else {
-        if ((pixel & mask) == mask - 1 && (reg(v, 0xe2) & (1u << layer)))
-          return (top & 0x7bde) >> 1;
+        if ((pixel & mask) == mask - 1) {
+          if (p && p >= first && (reg(v, 0xe2) & (1u << layer)))
+            return (top & 0x7bde) >> 1;
+          continue;
+        }
         unsigned raw = palette_word(v, (pixel & mask) + ((reg(v, 0xe6) >> 4) & 7) * 256);
         msb = raw >> 15;
         color = raw & 32767;
       }
-      p = reg(v, 0xf0 + (id & ~1u)) >> (8 * (id & 1)) & 7;
       unsigned threshold = (sp >> 8) & 7, condition = (sp >> 12) & 3;
       calculate = condition == 0   ? p <= threshold
                   : condition == 1 ? p == threshold
@@ -568,7 +573,7 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
     list[i - 1].clip = d;
     list[i - 1].address = pc / 8;
     memcpy(list[i - 1].bytes, c, 32);
-    if (ctrl == 0x8000)
+    if (ctrl & 0x8000)
       return ret ? SH2_BAD_INPUT : SH2_OK;
     if ((ctrl & ~0x7f3fu) || ((ctrl & 0xf00) && (ctrl & 15) != 1) ||
         ((ctrl & 48) && (ctrl & 15) > 2))
@@ -809,7 +814,7 @@ sh2_stop sat_video_edge(sat_video *v) {
   if (v->done && v->done <= v->edge) {
     const sat_draw_command *cmd = &v->list[v->cursor];
     unsigned ctrl = word(cmd->bytes);
-    if (ctrl != 0x8000) {
+    if (!(ctrl & 0x8000)) {
       if (!(ctrl & 0x4000) && (ctrl & 15) < 8) {
         sh2_stop status = primitive(v, cmd->bytes, &cmd->clip, 1);
         if (status != SH2_OK)

@@ -16,6 +16,7 @@ enum {
   SAT_BFUL = 8,
   SAT_ESEL = 64,
   SAT_EFLS = 512,
+  SAT_SCDQ = 1024,
   SAT_FILTERS = 4,
   SAT_DEPTH = 4
 };
@@ -46,7 +47,8 @@ typedef struct sat_cd {
   const uint8_t *raw;
   const unsigned *file_frames;
   unsigned raw_frames;
-  uint64_t sector_due;
+  uint64_t sector_due, report_due;
+  unsigned report_period, reply_pending;
   unsigned period, next_fad, stop_fad, file_partition;
   void (*audio)(void *, unsigned, const uint8_t *);
   void *audio_context;
@@ -68,6 +70,7 @@ typedef struct sat_cd {
   const sat_module *buffered, *complete, *active[2];
 } sat_cd;
 
+sh2_stop sat_cd_report(sat_cd *);
 sh2_stop sat_cd_edge(sat_cd *);
 int sat_cd_tracks(sat_cd *, const sat_track *, unsigned, unsigned);
 void sat_cd_power(sat_cd *);

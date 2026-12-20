@@ -61,6 +61,9 @@ static void input(void) {
   sat_pad(&m, 1, 1, 0);
   command(16);
   assert(m.smpc.out[0] == 0xf0 && m.smpc.out[1] == 0xf1 && m.smpc.out[4] == 255);
+  assert(put(smpc + 1, 1, 1) == SH2_OK && put(smpc + 3, 1, 0) == SH2_OK);
+  command(16);
+  assert(m.smpc.out[0] == 0x40);
   const uint8_t time[] = {0x20, 0x24, 0x32, 0x28, 0x23, 0x59, 0x59};
   for (unsigned i = 0; i < 7; ++i)
     assert(put(smpc + 1 + i * 2, 1, time[i]) == SH2_OK);
@@ -72,7 +75,7 @@ static void input(void) {
   command(0x17);
   command(0x1a);
   command(16);
-  const uint8_t tomorrow[] = {0x40, 0x20, 0x24, 0x42, 0x29, 0, 0, 0};
+  const uint8_t tomorrow[] = {0xc0, 0x20, 0x24, 0x42, 0x29, 0, 0, 0};
   assert(!memcmp(m.smpc.out, tomorrow, 8) && m.smpc.out[12] == 1);
 }
 
@@ -138,7 +141,7 @@ static void display(void) {
 
   // CALL local coordinates, draw a line, RETURN via a skipped command.
   assert(put(SAT_V1, 2, 0x200a) == SH2_OK && put(SAT_V1 + 2, 2, 8) == SH2_OK);
-  assert(put(SAT_V1 + 12, 2, 1) == SH2_OK && put(SAT_V1 + 32, 2, 0x8000) == SH2_OK);
+  assert(put(SAT_V1 + 12, 2, 1) == SH2_OK && put(SAT_V1 + 32, 2, 0xffff) == SH2_OK);
   assert(put(SAT_V1 + 64, 2, 6) == SH2_OK && put(SAT_V1 + 70, 2, 0xffff) == SH2_OK);
   assert(put(SAT_V1 + 80, 2, 2) == SH2_OK && put(SAT_V1 + 68, 2, 2) == SH2_OK);
   assert(put(SAT_V1 + 96, 2, 0x7000) == SH2_OK && put(SAT_PTMR, 2, 1) == SH2_OK);
@@ -466,6 +469,20 @@ static void v2_formats(void) {
   assert(put(SAT_CRAM + 2, 2, 31) == SH2_OK && put(SAT_CRAM + 4, 2, 992) == SH2_OK);
   row();
   assert(video.width == 320 && video.frame[0][0] == 31 && video.frame[0][1] == 992);
+  video.fb[video.front][0] = 7;
+  video.fb[video.front][1] = 254;
+  reg16(0xe2, 4);
+  reg16(0xf0, 2);
+  row();
+  assert(video.frame[0][0] == 31);
+  reg16(0xf0, 3);
+  row();
+  assert(video.frame[0][0] == 15);
+  reg16(0xe2, 0);
+  row();
+  assert(video.frame[0][0] == 31);
+  video.fb[video.front][0] = video.fb[video.front][1] = 0;
+  reg16(0xf0, 0);
   reg16(0x90, 1);
   row();
   assert(video.frame[0][0] == 992);

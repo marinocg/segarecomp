@@ -203,6 +203,24 @@ static void response(sat_cd *cd, unsigned status, unsigned b, unsigned c, unsign
   cd->index = 0;
 }
 
+sh2_stop sat_cd_report(sat_cd *cd) {
+  if (!cd->report_period || !cd->disc || !cd->sectors)
+    return SH2_BAD_INPUT;
+  if (UINT64_MAX - cd->report_due < cd->report_period)
+    return SH2_CYCLE_OVERFLOW;
+  cd->report_due += cd->report_period;
+  cd->hirq |= SAT_SCDQ;
+  if (cd->due || cd->index || cd->reply_pending || !(cd->hirq & SAT_CMOK))
+    return SH2_OK;
+  unsigned track = track_at(cd, cd->fad);
+  unsigned start = track ? cd->tracks[track].index1 : 150;
+  cd->cr[0] = cd->playing ? 0x8300 : 0x8200;
+  cd->cr[1] = (uint16_t)((track ? 0x100u : 0x4100u) + track + 1);
+  cd->cr[2] = (uint16_t)((cd->fad >= start ? 256u : 0u) | (cd->fad >> 16));
+  cd->cr[3] = (uint16_t)cd->fad;
+  return SH2_OK;
+}
+
 static void payload(sat_cd *cd, unsigned length) {
   cd->data_port.length = length;
   cd->consumed = 0;
@@ -558,13 +576,17 @@ sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t 
     return SH2_BUS_ERROR;
   if (cd->due)
     return SH2_BUS_ERROR;
-  if (!write)
+  if (!write) {
     *v = cd->cr[n];
-  else if (n != cd->index || (cd->hirq & SAT_CMOK))
+    if (n == 3)
+      cd->reply_pending = 0;
+  } else if (n != cd->index || (cd->hirq & SAT_CMOK))
     return SH2_BUS_ERROR;
   else if (n == 3) {
     uint16_t pending = cd->hirq;
     sh2_stop result = command(cd, (uint16_t)*v);
+    if (result == SH2_OK && cd->report_period)
+      cd->reply_pending = 1;
     cd->hirq |= pending;
     return result;
   } else {

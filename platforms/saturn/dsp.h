@@ -13,7 +13,7 @@ struct sat_dsp {
   const sat_dsp_image *image;
   uint32_t program[256], ram[4][64], a, p, x, y, ah, ph, top, flags;
   uint32_t read_address, write_address, dma_address;
-  unsigned dma_bank, dma_count, dma_stride, dma_write, dma_hold;
+  unsigned dma_bank, dma_count, dma_position, dma_stride, dma_write, dma_hold;
   uint64_t due;
   unsigned pc, port, ct[4], loaded, target, loops;
   int delayed, pending;

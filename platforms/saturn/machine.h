@@ -119,7 +119,7 @@ struct sat_machine {
   struct {
     uint8_t in[7], out[32], settings[4], time[7], sf, status, connected[2];
     uint16_t buttons[2];
-    uint8_t peripheral[2][6][7], tap[2], packet[86], position, length, region;
+    uint8_t peripheral[2][6][7], tap[2], packet[86], position, length, region, time_set;
     unsigned hz;
     uint8_t ddr[2], pdr[2], iosel, exle;
     uint64_t epoch, fraction;

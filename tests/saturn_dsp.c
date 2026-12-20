@@ -38,6 +38,17 @@ int main(void) {
 #endif
   assert(put(0x80, 0x18000) == SH2_OK);
   assert(put(0x84, 0) == SH2_BUS_ERROR && put(0x8c, 1) == SH2_BUS_ERROR);
+#ifdef TEST_PROGRAM
+  m.low[3] = 9;
+  m.low[7] = 8;
+  assert(sat_run(&m, 2) == SH2_BUDGET && m.dsp.pc == 2 && m.dsp.dma_count == 3);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.dsp.program[0] == 9);
+  assert(m.dsp.program[1] == sat_compiled_dsp.words[1] && m.dsp.dma_position == 1);
+  assert(sat_run(&m, 2) == SH2_BUDGET && m.dsp.program[1] == 8 && !m.dsp.program[2]);
+  assert(!m.dsp.dma_count && m.dsp.read_address == 0x80003 && !m.dsp.ct[0]);
+  assert(sat_run(&m, 1) == SH2_CHANGED && m.dsp.pc == 2 && !m.dsp.pending);
+  return 0;
+#endif
 #ifdef TEST_PARALLEL
   assert(sat_run(&m, 4) == SH2_BUDGET && !m.dsp.due && get(0x80) == 4);
   assert(m.dsp.ct[0] == 1 && m.dsp.ct[1] == 1 && m.dsp.a == 49 && m.dsp.ram[1][0] == 49);

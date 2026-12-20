@@ -882,12 +882,21 @@ static sh2_stop dsp_transfer(sat_machine *m) {
   if (m->busy_until[bank(address)] > d->due)
     return SH2_TIMING_UNAVAILABLE;
   unsigned b = d->dma_bank;
-  uint32_t *cell = &d->ram[b][d->ct[b]];
-  if (d->dma_write)
-    sat_write_be(ram, 4, *cell);
-  else
-    *cell = sat_read_be(ram, 4);
-  d->ct[b] = (d->ct[b] + 1) & 63;
+  if (b == 4) {
+    // PRG starts at word zero on each transfer and has no output path.
+    if (d->dma_write || d->dma_position >= 256)
+      return SH2_BUS_ERROR;
+    d->program[d->dma_position++] = sat_read_be(ram, 4);
+  } else {
+    if (b > 3)
+      return SH2_BUS_ERROR;
+    uint32_t *cell = &d->ram[b][d->ct[b]];
+    if (d->dma_write)
+      sat_write_be(ram, 4, *cell);
+    else
+      *cell = sat_read_be(ram, 4);
+    d->ct[b] = (d->ct[b] + 1) & 63;
+  }
   d->dma_address = (d->dma_address + d->dma_stride) & 0x1ffffff;
   if (!--d->dma_count && !d->dma_hold) {
     if (d->dma_write)
@@ -959,6 +968,8 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       }
     }
     uint64_t cd_edge = m->cd ? m->cd->due : 0;
+    if (m->cd && m->cd->report_due && (!cd_edge || m->cd->report_due < cd_edge))
+      cd_edge = m->cd->report_due;
     if (m->cd && m->cd->sector_due && (!cd_edge || m->cd->sector_due < cd_edge))
       cd_edge = m->cd->sector_due;
     uint64_t dsp = m->dsp.due;
@@ -975,6 +986,10 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
           return result;
         continue;
       }
+      // A program upload can invalidate a previously compiled entry.
+      // Compare only the fetched word. A write to retired code is legal.
+      if (m->dsp.program[m->dsp.pc] != m->dsp.image->words[m->dsp.pc])
+        return SH2_CHANGED;
       m->now = dsp;
       ++m->dsp.due;
       m->dsp.image->step(&m->dsp);
@@ -986,7 +1001,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
           (!m->command || edge <= m->command_due) &&
           (!m->video || edge <= sat_video_due(m->video))) {
         if (edge != m->cd->due) {
-          sh2_stop status = sat_cd_edge(m->cd);
+          sh2_stop status = edge == m->cd->sector_due ? sat_cd_edge(m->cd) : sat_cd_report(m->cd);
           if (status != SH2_OK)
             return status;
           m->now = edge;
