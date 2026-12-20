@@ -87,6 +87,37 @@ static void partitions(sat_cd *cd) {
   assert(!cd->filters[1].next && cd->index == 3 && !cd->hirq);
 }
 
+// Reset Selector clears partitions, filters and connection; Get Copy Error reports none.
+static void selector_reset(sat_cd *cd) {
+  uint32_t last = 0;
+  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  request(0x3000, 0, 0, 0);
+  request(0x4400 | 64, 0, 0, 0);
+  assert(cd->connected);
+  cd->partitions[2].count = 1;
+  request(0x4800, 0, 0x0200, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL) && !cd->partitions[2].count && cd->connected);
+  cd->partitions[1].count = 3;
+  cd->filters[0].mode = 5;
+  request(0x48fc, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL) && !cd->partitions[1].count);
+  assert(!cd->filters[0].mode && !cd->connected && !cd->disconnected);
+  request(0x6700, 0, 0, 0);
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0 &&
+         get(SAT_CR1 + 12) == 0 && get(SAT_HIRQ) == SAT_CMOK);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x6700);
+  put(SAT_CR1 + 4, 1);
+  put(SAT_CR1 + 8, 0);
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_BAD_INPUT);
+  cd->index = 0;
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x4801);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_UNSUPPORTED);
+}
+
 static void audio(void *ctx, unsigned fad, const uint8_t *frame) {
   unsigned *n = ctx;
   assert(fad == 172 + *n);
@@ -331,6 +362,7 @@ int main(int argc, char **argv) {
   assert(get(SAT_CD_DATA) == 9 && cd.hirq == SAT_EHST && !cd.buffered && !cd.complete);
   assert(sat_bus(cpu, SAT_CD_DATA, 2, 0, &value) == SH2_BUS_ERROR);
   partitions(&cd);
+  selector_reset(&cd);
   streaming(&cd);
   drive(&cd);
   periodic(&cd);

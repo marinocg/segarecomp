@@ -43,12 +43,17 @@ static void memory(void) {
     store(slave, end - 1, 1, 0xab);
     store(slave, end - 4, 2, 0x4321);
     assert(get(master, end - 4, 4) == 0x432156ab);
-    uint32_t invalid[] = {end, end - 3, 0, 0x86000000, 0x05d00000, UINT32_MAX};
+    // Work RAM-H repeats through 0x07ffffff, so only the low bank ends here.
+    uint32_t invalid[] = {i ? SAT_HIGH + SAT_HIGH_WINDOW : end, end - 3, 0, 0x86000000, 0x05d00000, UINT32_MAX};
     uint32_t x = 0;
     for (unsigned j = 0; j < sizeof invalid / sizeof *invalid; ++j)
       assert(sat_bus(master->ctx, invalid[j], 4, 1, &x) == SH2_BUS_ERROR);
     assert(get(master, end - 4, 4) == 0x432156ab);
   }
+  // Mirrors share the same bytes, including the cache-through alias.
+  assert(get(master, SAT_HIGH + SAT_SIZE + SAT_SIZE - 4, 4) == 0x432156ab);
+  store(slave, SAT_HIGH + 31 * SAT_SIZE + 8, 2, 0xbeef);
+  assert(get(master, SAT_HIGH + 8, 2) == 0xbeef && get(master, 0x27f00008u, 2) == 0xbeef);
 }
 
 static void guarded(void) {
@@ -680,7 +685,10 @@ static void windows(void) {
         uint32_t a = (j ? SAT_HIGH : SAT_LOW) + SAT_SIZE - w;
         store(s, a | 0x20000000, w, 0xdeadbeef);
         assert(get(s, a, w) == (0xdeadbeef & sh2_mask(w)));
-        assert(sat_bus(s->ctx, 0x20000000 + a + w, w, 0, &v) == SH2_BUS_ERROR);
+        if (!j) // Work RAM-H repeats past its first megabyte.
+          assert(sat_bus(s->ctx, 0x20000000 + a + w, w, 0, &v) == SH2_BUS_ERROR);
+        else
+          assert(get(s, 0x20000000 + a + w, w) == get(s, SAT_HIGH, w));
       }
     }
     store(s, 0x2018ffff, 1, 77);

@@ -11,8 +11,9 @@ uint8_t *sat_ram(sat_machine *m, uint32_t address, unsigned width) {
     return NULL;
   if (address - SAT_LOW <= SAT_SIZE - width)
     return m->low + (address - SAT_LOW);
-  if (address - SAT_HIGH <= SAT_SIZE - width)
-    return m->high + (address - SAT_HIGH);
+  // Work RAM-H repeats every megabyte through the rest of 0x06000000..0x07ffffff.
+  if (address - SAT_HIGH < SAT_HIGH_WINDOW)
+    return m->high + ((address - SAT_HIGH) & (SAT_SIZE - 1));
   return NULL;
 }
 

@@ -327,3 +327,15 @@ execution, mixing, sample accuracy and bus contention remain open.
 Two configured firmware routes now clear the initial sound mailbox and
 reach another relocated SH-2 program. The earlier sound-disabled control
 runs remain reproducible. Neither route proves a game boot.
+
+## Private disc-attached boot probe
+
+A locally authorized single-track Mode 1 disc attached to the pinned 1.00 (J) firmware
+route passes CD initialization and reaches the firmware's second RAM program and relocated
+service code. Three guest-visible hardware facts were missing and are now generic:
+Get Copy Error (0x67) reports no error because sector copy and move are not modeled,
+Reset Selector (0x48) clears one partition or, with flags 0xfc, every partition, filter
+and connection, and Work RAM-H repeats every megabyte through 0x07ffffff. The firmware
+then waits in its menu loop and repeats a command 0x75, 0x06, 0x01, 0x67, 0x48 probe
+without issuing Play or Read File. Disc handoff remains open. Keep the disc,
+firmware, generated units and snapshots outside the checkout.
