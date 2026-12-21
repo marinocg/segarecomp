@@ -118,6 +118,13 @@ struct DspProgram {
   bool reserved_x{};  // the program uses the reserved X-bus selector, taken to leave P unchanged (not hardware-qualified)
 };
 
+// The console the title is run on: the area it reports, and the runtime's two opt-in assumptions (neither is
+// hardware-qualified) when the title needs them.
+struct Machine {
+  std::uint32_t region{};  // SMPC area code, 1 to 15; 0 = not stated
+  bool va2_low_mirror{}, defer_slot_irq{};
+};
+
 enum class Evidence { static_proven, runtime_observed, decompiler_proposed, mixed };
 
 struct Map {
@@ -133,6 +140,7 @@ struct Map {
   std::vector<Derivation> derived;
   std::vector<SoundProgram> sound;
   std::vector<DspProgram> dsp;
+  Machine machine;
 };
 
 struct ParseResult {
@@ -169,6 +177,7 @@ struct ResolvedImage {
 struct ResolveResult {
   std::vector<std::vector<ResolvedImage>> stages;  // parallel to Map::stages
   std::vector<std::vector<std::uint8_t>> code;     // the bytes of each Map::code source, empty while pending
+  std::vector<std::optional<std::uint64_t>> code_track;  // where a code source that is a disc file or the system area lies in the data track
   std::vector<std::vector<std::uint8_t>> sound;    // each Map::sound program as a whole sound RAM image, empty while pending
   std::vector<std::vector<std::uint8_t>> dsp;      // the words of each Map::dsp program, empty while pending
   std::vector<ResolvedDerivation> derived;          // parallel to Map::derived

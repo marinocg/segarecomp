@@ -1,6 +1,7 @@
 """MPL-2.0 authored SH-2 probe. No firmware, SDK, host MMIO or state injection."""
 from hashlib import sha256
 from pathlib import Path
+import os
 import sys
 import subprocess
 import tempfile
@@ -632,7 +633,70 @@ def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware
         raise AssertionError(f"declared input words not readable: {ran.stderr}")
 
 
-def run(out, cc, cxx, aot, root, media, sound):
+def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
+    """`segarecomp saturn build` makes the same program from every disc container (ADR 0381)."""
+    import json
+    import chd_test
+    path = out / "derived.map.json"  # left by isolated_derivation: the next program is a derivation
+    document = json.loads(path.read_text())
+    document["derived"][0]["registers"][5] = "0x1100"
+    document["derived"][0]["inputs"] = []
+    document["machine"] = {"region": "0x4", "defer_slot_irq": True}
+    path.write_text(json.dumps(document))
+    iso, cue, chd = out / "build.iso", out / "build.cue", out / "build.CHD"
+    iso.write_bytes(disc)
+    cue.write_text('FILE "build.iso" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n')
+    frames = [bytes(16) + bytes(disc[i:i + 2048]) + bytes(288) for i in range(0, len(disc), 2048)]
+    chd.write_bytes(chd_test.image(frames, ["cdlz", "cdzl", "stored"])[0])
+    digest = sha256(disc).hexdigest()
+    for source in (iso, cue, chd):
+        told = json.loads(subprocess.check_output([cli, "saturn", "identify", "--disc", source], timeout=30))
+        if told["disc"] != digest or told["platform"] != "saturn":
+            raise AssertionError(f"{source.suffix}: wrong identity {told}")
+        work = out / ("built" + source.suffix)
+        command = [cli, "saturn", "build", "--disc", source, "--firmware", firmware, "--map", path, "--output", work,
+                   "--runtime-dir", root, "--cc", cc, "--cxx", cxx, "--cache-dir", out / "saturn-objects", "--optimize", "0"]
+        built = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        if built.returncode or not built.stdout.endswith("@result ok\n"):
+            raise AssertionError(f"build refused: {built.stdout} {built.stderr} {(work / 'build.log').read_text()}")
+        program = work / ("program.exe" if os.name == "nt" else "program")
+        said = json.loads(subprocess.check_output([program, "--describe"], timeout=15))
+        if (said["disc"], said["firmware"], said["viewer"]) != (digest, sha256(firmware.read_bytes()).hexdigest(), False):
+            raise AssertionError(f"program describes another build: {said}")
+        ran = subprocess.run([program, firmware, "6000", work / "disc.track"], text=True, capture_output=True, timeout=15)
+        if ran.returncode or ran.stdout != expected:
+            raise AssertionError(f"built program diverged: {ran.stdout} {ran.stderr}")
+        if sorted(p.name for p in work.iterdir()) != sorted([program.name, "build.log", "cc-version.txt", "disc.track", "status.json"]):
+            raise AssertionError(f"build left {sorted(p.name for p in work.iterdir())}")
+    # A new save starts formatted and is read back.
+    save = out / "build.save"
+    for _ in range(2):
+        subprocess.run([program, firmware, "6000", work / "disc.track", f"--backup={save}"], capture_output=True, check=True, timeout=15)
+        if save.read_bytes()[68:84] != b"BackUpRam Format":
+            raise AssertionError("new backup RAM is not formatted")
+
+    def refused(change, why, text):
+        arguments = [str(a) for a in command]
+        change(arguments)
+        bad = subprocess.run(arguments, capture_output=True, text=True, timeout=300)
+        if bad.returncode != 3 or text not in bad.stdout:
+            raise AssertionError(f"{why}: {bad.returncode} {bad.stdout}")
+
+    def put(option, value):
+        return lambda arguments: arguments.__setitem__(arguments.index(option) + 1, str(value))
+    other = bytearray(disc)
+    other[-1] ^= 1
+    (out / "other.iso").write_bytes(other)
+    (out / "other.bin").write_bytes(bytes(524288))
+    (out / "bad.map.json").write_text("{}")
+    refused(put("--disc", out / "other.iso"), "another disc built", "another disc")
+    refused(put("--firmware", out / "other.bin"), "another firmware built", "another firmware")
+    refused(put("--map", out / "bad.map.json"), "invalid map built", "map was refused")
+    refused(put("--disc", work / "disc.track"), "an output was read as input", "among the build's outputs")
+    refused(put("--disc", firmware), "a firmware image was read as a disc", ".chd, .cue or .iso")
+
+
+def run(out, cc, cxx, aot, root, media, sound, cli=None):
     board = root / "platforms/saturn"
     data = media()
     # MOV #14,R10 / JMP @R8 / NOP. The second overlay writes R10 to CRAM.
@@ -1180,6 +1244,8 @@ def run(out, cc, cxx, aot, root, media, sound):
     mapped_programs(aot, sound, out, cc, root, flags, objects, guest, document, disc)
     dynamic_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
     isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
+    if cli:
+        product_build(cli, out, cc, cxx, root, guest, bytes(disc), first.stdout)
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:
         raise AssertionError("unused clock input changed reset")
     for flags in (["--region=0"], ["--region=16"], ["--region=1", "--region=4"],

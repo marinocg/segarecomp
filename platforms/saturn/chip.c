@@ -193,7 +193,12 @@ static sh2_stop dma_register(sat_chip *c, unsigned off, int write, uint32_t *v) 
       break;
     case 12:
       if (write) {
-        if ((*v & 0xc000) == 0xc000 || (*v & 0x3000) == 0x3000 || (*v & 0xc00) == 0xc00)
+        if ((*v & 0xc000) == 0xc000 || (*v & 0x3000) == 0x3000)
+          return SH2_UNSUPPORTED;
+        // SH7604 9.2.4: TS=11 moves 16-byte units and TCR still counts longwords.
+        // Only the block copy shape is admitted: auto request, both addresses
+        // counting up. A fixed or falling address inside a unit is not.
+        if ((*v & 0xc00) == 0xc00 && (*v & 0xf200) != 0x5200)
           return SH2_UNSUPPORTED;
         d->control = (*v & 0xfffd) | (d->control & 2 & (*v | ~d->seen));
         d->seen = 0;
@@ -230,7 +235,12 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
   if (!active(r->channel + i))
     i ^= 1;
   sat_channel *d = r->channel + i;
-  unsigned w = 1u << ((d->control >> 10) & 3);
+  // A 16-byte unit moves as its four longwords, one grant each, so the bus and
+  // the other chip can come between them (the unit's bus hold is not modeled).
+  const int unit = ((d->control >> 10) & 3) == 3;
+  unsigned w = unit ? 4u : 1u << ((d->control >> 10) & 3);
+  if (unit && !(d->count & 3) && ((d->src | d->dst) & 15) && !((d->src | d->dst) & 3))
+    return SH2_UNSUPPORTED; // a unit off its 16-byte boundary
   if ((d->src | d->dst) & (w - 1)) {
     r->dmaor |= 4;
     c->cpu.dma_error = 1;

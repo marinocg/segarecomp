@@ -1,5 +1,6 @@
 #pragma once
 #include "map_files.hpp"
+#include "segarecomp/codegen/c11/translation_units.hpp"
 #include "headless.h"
 #include "segarecomp/codegen/c11/sh2.hpp"
 #include "segarecomp/cpu/sh2/decode.hpp"
@@ -385,7 +386,8 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
                           std::span<const std::vector<uint8_t>> dynamic_sources = {},
                           std::span<const std::vector<uint32_t>> dynamic_roots = {},
                           const recomp_map::Map *map = nullptr,
-                          std::span<const recomp_map::ResolvedDerivation> derived = {}) {
+                          std::span<const recomp_map::ResolvedDerivation> derived = {},
+                          std::span<const std::optional<uint64_t>> dynamic_track = {}) {
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
   set.platform_selector = true;
@@ -399,6 +401,7 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
       return false;
     }
   std::vector<sh2::DynamicImage> dynamic;
+  std::vector<std::optional<uint64_t>> in_track;
   for (size_t k = 0; k < dynamic_sources.size(); ++k) {
     if (dynamic_sources[k].empty())
       continue;  // a derived source not supplied yet
@@ -411,9 +414,11 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
       return false;
     }
     dynamic.push_back(std::move(image));
+    in_track.push_back(k < dynamic_track.size() ? dynamic_track[k] : std::nullopt);
   }
   std::ostringstream text;
-  auto result = sh2::emit(text, set, dynamic);
+  // A sharder publishes nothing until it is finished, so a refusal leaves no output either way.
+  auto result = sh2::emit(sharding_active(out) ? out : text, set, dynamic);
   if (!result.error.empty() || !result.entries || result.entries != result.candidates)
     return false;
   out << "const unsigned sat_stage_entries[] = {" << stages.size() << "u,";
@@ -424,6 +429,8 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
   // Position-independent images the runtime binds by live bytes (ADR 0377).
   for (const auto &image : dynamic) {
+    if (in_track[static_cast<size_t>(&image - dynamic.data())])
+      continue; // the program reads a disc file from its own disc
     out << "static const uint8_t sat_dynamic_bytes" << image.id << "[]={";
     for (size_t k = 0; k < image.bytes.size(); ++k)
       out << unsigned(image.bytes[k]) << (k % 32 == 31 ? ",\n" : ",");
@@ -436,9 +443,16 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   out << "0u};\nconst uint32_t sat_dynamic_sizes[]={";
   for (const auto &image : dynamic)
     out << image.bytes.size() << "u,";
+  // The data track offset of an image that is a disc file, else all ones.
+  out << "0u};\nconst uint32_t sat_dynamic_track[]={";
+  for (const auto &at : in_track)
+    out << (at ? static_cast<uint32_t>(*at) : UINT32_MAX) << "u,";
   out << "0u};\nconst uint8_t *const sat_dynamic_data[]={";
   for (const auto &image : dynamic)
-    out << "sat_dynamic_bytes" << image.id << ",";
+    if (in_track[static_cast<size_t>(&image - dynamic.data())])
+      out << "0,";
+    else
+      out << "sat_dynamic_bytes" << image.id << ",";
   out << "0};\n";
   // Isolated derivations (ADR 0378): entry, image, r0-r15, sr, gbr, output,
   // length, budget, input count, then address and length of every input.
@@ -469,7 +483,9 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   out << "0};\nconst char *const sat_derivation_digests[]={";
   for (const auto &d : digests)
     out << "\"" << d << "\",";
-  out << "0};\n";
+  const auto machine = map ? map->machine : recomp_map::Machine{};
+  out << "0};\nconst unsigned sat_profile[]={" << machine.region << "u," << machine.va2_low_mirror << "u,"
+      << machine.defer_slot_irq << "u};\n";
   return out.good();
 }
 
@@ -570,7 +586,7 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
     if (!resolved.derived[k].available)
       error << "saturn-aot: derivation " << map.derived[k].id << " pending\n";
   if (!firmware_emit(rom, map.firmware, stages, starts, map.disc, out, &why, resolved.code,
-                     code_roots, &map, resolved.derived)) {
+                     code_roots, &map, resolved.derived, resolved.code_track)) {
     error << "saturn-aot: a declared image, root or range was not admitted\n" << why.str();
     return false;
   }

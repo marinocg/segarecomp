@@ -440,6 +440,9 @@ layout is cited.
 - **SH-2 DMAC to video:** a channel beat may read or write VDP1 and VDP2 (VRAM, CRAM and
   registers, including cache-through aliases) through the external bus. A VDP2 beat waits for the
   same access grant a CPU access waits for. Other device addresses still raise a bus error.
+- **SH-2 DMAC 16-byte units (TS=11)** are admitted for auto-request transfers whose addresses
+  both count up, starting on a 16-byte boundary. TCR counts longwords. The unit moves as four
+  longword beats; its bus hold is not modeled (not hardware-qualified).
 - **SCU indirect DMA with ADD=1** is admitted when every table span writes a B-bus device. Two
   consecutive halfwords per source longword give the same four-byte step as ADD=2. A
   cartridge-to-work-RAM span still requires ADD=2. Table addresses are masked to 27 bits like the

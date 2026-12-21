@@ -77,7 +77,8 @@ def flac(data, mode):
 
 def image(sectors, kinds, codecs=(b"cdlz", b"cdzl", b"cdfl", b"\0\0\0\0"), track="MODE1_RAW", extra=()):
     """`sectors` are 2352-byte frames; `kinds` name one form a hunk."""
-    hunks = [b"".join(s + bytes(96) for s in sectors[i:i + HUNK_FRAMES]) for i in range(0, len(sectors), HUNK_FRAMES)]
+    padded = [*sectors, *[bytes(2352)] * (-len(sectors) % HUNK_FRAMES)]
+    hunks = [b"".join(s + bytes(96) for s in padded[i:i + HUNK_FRAMES]) for i in range(0, len(padded), HUNK_FRAMES)]
     body, entries = b"", []
     for hunk, kind in zip(hunks, kinds, strict=True):
         raw = b"".join(hunk[i:i + 2352] for i in range(0, HUNK, 2448))

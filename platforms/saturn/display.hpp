@@ -9,6 +9,8 @@ class Display {
   SDL_Window *window = nullptr;
   SDL_Renderer *renderer = nullptr;
   SDL_Texture *texture = nullptr;
+  SDL_Gamepad *pad = nullptr;
+  uint64_t next = 0;
 
 public:
   Display() = default;
@@ -17,6 +19,8 @@ public:
   ~Display() {
     if (audio)
       SDL_DestroyAudioStream(audio);
+    if (pad)
+      SDL_CloseGamepad(pad);
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
@@ -24,8 +28,8 @@ public:
   }
 
   bool start() {
-    if (!SDL_Init(SDL_INIT_VIDEO) ||
-        !SDL_CreateWindowAndRenderer("Saturn", SAT_WIDTH * 2, SAT_HEIGHT * 2, 0, &window,
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) ||
+        !SDL_CreateWindowAndRenderer("Saturn", SAT_WIDTH * 2, SAT_HEIGHT * 2, SDL_WINDOW_RESIZABLE, &window,
                                      &renderer))
       return false;
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR1555, SDL_TEXTUREACCESS_STREAMING,
@@ -61,17 +65,53 @@ public:
       if (event.type == SDL_EVENT_QUIT)
         return false;
     if (!replay) {
+      // SMPC wire order. Keyboard: arrows, Return, A S D for A B C, Q W E for X Y Z, 1 and 3 for L and R.
+      constexpr struct {
+        uint16_t bit;
+        SDL_Scancode key;
+        SDL_GamepadButton button;
+      } map[] = {{0x0400, SDL_SCANCODE_A, SDL_GAMEPAD_BUTTON_SOUTH},
+                 {0x0100, SDL_SCANCODE_S, SDL_GAMEPAD_BUTTON_EAST},
+                 {0x0200, SDL_SCANCODE_D, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
+                 {0x0040, SDL_SCANCODE_Q, SDL_GAMEPAD_BUTTON_WEST},
+                 {0x0020, SDL_SCANCODE_W, SDL_GAMEPAD_BUTTON_NORTH},
+                 {0x0010, SDL_SCANCODE_E, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER},
+                 {0x0800, SDL_SCANCODE_RETURN, SDL_GAMEPAD_BUTTON_START},
+                 {0x1000, SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP},
+                 {0x2000, SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+                 {0x4000, SDL_SCANCODE_LEFT, SDL_GAMEPAD_BUTTON_DPAD_LEFT},
+                 {0x8000, SDL_SCANCODE_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}};
+      if (pad && !SDL_GamepadConnected(pad)) {
+        SDL_CloseGamepad(pad);
+        pad = nullptr;
+      }
+      if (int count = 0; !pad && SDL_HasGamepad())
+        if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
+          pad = count ? SDL_OpenGamepad(ids[0]) : nullptr;
+          SDL_free(ids);
+        }
       const bool *keys = SDL_GetKeyboardState(nullptr);
       uint16_t pressed = 0;
-      constexpr SDL_Scancode codes[] = {SDL_SCANCODE_B,      SDL_SCANCODE_C,    SDL_SCANCODE_A,
-                                        SDL_SCANCODE_RETURN, SDL_SCANCODE_UP,   SDL_SCANCODE_DOWN,
-                                        SDL_SCANCODE_LEFT,   SDL_SCANCODE_RIGHT};
-      for (unsigned i = 0; i < 8; ++i)
-        if (keys[codes[i]])
-          pressed |= static_cast<uint16_t>(0x100u << i);
+      for (const auto &m : map)
+        if (keys[m.key] || (pad && SDL_GetGamepadButton(pad, m.button)))
+          pressed = static_cast<uint16_t>(pressed | m.bit);
+      if (keys[SDL_SCANCODE_1] || (pad && SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000))
+        pressed |= 0x0008;
+      if (keys[SDL_SCANCODE_3] || (pad && SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000))
+        pressed |= 0x0080;
       sat_pad(&machine, 0, 1, pressed);
     }
     return true;
+  }
+
+  // At most one field a display period. A program slower than the console is not held back.
+  void pace(unsigned rate) {
+    const uint64_t period = SDL_NS_PER_SECOND / rate, now = SDL_GetTicksNS();
+    if (!next || now > next + 4 * period)
+      next = now;
+    else if (now < next)
+      SDL_DelayPrecise(next - now);
+    next += period;
   }
 
   bool present(const sat_video &v) {

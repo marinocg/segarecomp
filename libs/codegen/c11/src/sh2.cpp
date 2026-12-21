@@ -483,14 +483,28 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
     out << "static " << declaration << "{const uint32_t pc0=s->pc;(void)pc0;{\n" << *body << "}\n";
   }
   result.shared_bodies = words.size();
+  // One body table for every image: a dynamic image holds only the instruction
+  // word at each admitted offset, and one bit an offset that says it is one.
+  if (!dynamic.empty()) {
+    out << "static sh2_stop (*const sh2_words[65536])(sh2_state *)={";
+    for (auto word : words)
+      out << "[" << word << "]=sh2_w" << word << ",\n";
+    out << "};\n";
+  }
   for (const auto &image : dynamic) {
-    out << "static const uint32_t sh2_d" << image.id << "_o[]={";
-    for (auto offset : image.offsets)
-      out << offset << "u,";
-    out << "0u};\nstatic sh2_stop (*const sh2_d" << image.id << "_f[])(sh2_state *)={";
-    for (auto offset : image.offsets)
-      out << "sh2_w" << ((image.bytes[offset] << 8) | image.bytes[offset + 1]) << ",";
-    out << "0};\n";
+    const size_t end = image.offsets.empty() ? 0 : image.offsets.back() / 2 + 1;
+    std::vector<uint32_t> code(end), bits(end / 32 + 1);
+    for (auto offset : image.offsets) {
+      code[offset / 2] = static_cast<uint32_t>((image.bytes[offset] << 8) | image.bytes[offset + 1]);
+      bits[offset / 64] |= 1u << (offset / 2 % 32);
+    }
+    out << "static const uint16_t sh2_d" << image.id << "_w[]={";
+    for (size_t k = 0; k < end; ++k)
+      out << code[k] << (k % 32 == 31 ? ",\n" : ",");
+    out << "0};\nstatic const uint32_t sh2_d" << image.id << "_a[]={";
+    for (auto b : bits)
+      out << b << "u,";
+    out << "0u};\n";
   }
   out << "static sh2_stop step(sh2_state *s){\n"
          "sh2_stop event=sh2_boundary(s);if(event!=SH2_OK)return event;\nswitch(s->image){\n";
@@ -500,13 +514,10 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
       out << "case " << p.first << "u:return sh2_i" << id << "_p" << p.first << "(s);\n";
     out << "}break;\n";
   }
-  for (const auto &image : dynamic) {
-    out << "case " << image.id << "u:{const uint32_t o=s->pc-s->dynamic_base;uint32_t lo=0u,hi="
-        << image.offsets.size()
-        << "u;while(lo<hi){uint32_t mid=lo+(hi-lo)/2u;if(sh2_d" << image.id
-        << "_o[mid]<o)lo=mid+1u;else hi=mid;}if(lo<" << image.offsets.size() << "u&&sh2_d"
-        << image.id << "_o[lo]==o)return sh2_d" << image.id << "_f[lo](s);}break;\n";
-  }
+  for (const auto &image : dynamic)
+    out << "case " << image.id << "u:{const uint32_t o=s->pc-s->dynamic_base;if(!(o&1u)&&o<"
+        << (image.offsets.empty() ? 0 : image.offsets.back() + 2) << "u&&(sh2_d" << image.id
+        << "_a[o/64u]>>(o/2u%32u)&1u))return sh2_words[sh2_d" << image.id << "_w[o/2u]](s);}break;\n";
   out << "}return s->pending?SH2_MISSING_SLOT:SH2_MISSING;}\n"
          "sh2_stop sh2_run(sh2_state *s,uint64_t budget){while(budget){sh2_stop "
          "status=step(s);if(status!=SH2_OK)return status;--budget;}return SH2_BUDGET;}\n";

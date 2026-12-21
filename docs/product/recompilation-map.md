@@ -92,6 +92,9 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   `roots` are the even addresses its computed jumps reach.
 - **DSP.** Optional, at most 8 programs: `{"source", "offset", "length"}` of 1 to 256 words, and
   `"reserved_x": true` when the program uses the reserved X-bus selector.
+- **Machine.** Optional: `{"region": "0x1", "va2_low_mirror": true, "defer_slot_irq": true}`. The area
+  code the console reports (`0x1` to `0xf`) and the runtime's two opt-in assumptions, neither of
+  which is hardware-qualified.
 - **Bounds.** 16 MiB of text, 8 stages, 4,096 images a stage, 65,536 segments an image,
   131,072 roots a stage or code entry, 4,096 ranges of each kind a stage, 4,096 sources and
 code entries, 1 MiB a source.
@@ -115,6 +118,9 @@ call completes; otherwise it leaves the run out and drops the roots that need it
 entries (file offsets): they then serve every place and stage the file is loaded at.
 
 ## Building with derivations
+
+`segarecomp saturn build` ([ADR 0381](../decisions/0381-saturn-build-command.md)) does all of this from a
+CHD, CUE/BIN or ISO. The separate steps are:
 
 1. `saturn-aot --map MAP FIRMWARE TRACK` builds the program with derived images pending and
    embeds the derivations.

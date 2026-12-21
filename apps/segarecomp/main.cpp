@@ -16,6 +16,7 @@
 #include "build_command.hpp"
 #include "luau_build.hpp"
 #include "sega_cd_aot.hpp"
+#include "saturn_command.hpp"
 #include "sega_cd_command.hpp"
 #include "segarecomp/machine/master_system/ml_region_z80_producer.hpp"
 #include "segarecomp/rom.hpp"
@@ -1518,5 +1519,6 @@ int main(int argc, char **argv) {
     return segarecomp_build_command(argc, argv);
   }
   if (argc >= 2 && std::string_view(argv[1]) == "sega-cd") return segarecomp_sega_cd_command(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "saturn") return segarecomp_saturn_command(argc, argv);
   return run_cli(argc, argv);
 }

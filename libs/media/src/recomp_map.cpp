@@ -96,7 +96,7 @@ std::vector<Range> ranges(const Value &stage, const char *key) {
 }
 
 Map read(const Value &doc) {
-  closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages", "code", "derived", "sound", "dsp"}, "the map");
+  closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages", "code", "derived", "sound", "dsp", "machine"}, "the map");
   if (text(doc, "format") != "segarecomp-recompilation-map") fail("not a recompilation map");
   if (member(doc, "schema", Kind::number).number != 1) fail("unsupported schema (this product reads schema 1)");
   Map map;
@@ -290,6 +290,13 @@ Map read(const Value &doc) {
       map.sound.push_back(std::move(program));
     }
   }
+  if (const Value *machine = doc.find("machine")) {
+    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq"}, "\"machine\"");
+    map.machine.region = hex(*machine, "region", "the machine region");
+    if (!map.machine.region || map.machine.region > 15) fail("the machine region is not 0x1 to 0xf");
+    if (machine->find("va2_low_mirror") != nullptr) map.machine.va2_low_mirror = member(*machine, "va2_low_mirror", Kind::boolean).flag;
+    if (machine->find("defer_slot_irq") != nullptr) map.machine.defer_slot_irq = member(*machine, "defer_slot_irq", Kind::boolean).flag;
+  }
   if (const Value *dsp = doc.find("dsp")) {
     if (dsp->kind != Kind::array || dsp->items.size() > kMaxPrograms) fail("\"dsp\" is not an array of at most eight programs");
     for (const Value &item : dsp->items) {
@@ -405,6 +412,7 @@ ResolveResult resolve(const Map &map, const Media &media) {
   };
   std::optional<Iso9660Volume> volume;
   std::map<std::string, std::vector<std::uint8_t>> bytes;
+  std::map<std::string, std::uint64_t> in_track;
   for (const Source &source : map.sources) {
     std::vector<std::uint8_t> data;
     switch (source.kind) {
@@ -414,6 +422,7 @@ ResolveResult resolve(const Map &map, const Media &media) {
       case SourceKind::system_area:
         if (source.size > media.track.size()) return refuse("the system area is larger than the disc");
         data.assign(media.track.begin(), media.track.begin() + source.size);
+        in_track[source.id] = 0;
         break;
       case SourceKind::iso_file: {
         if (!volume) {
@@ -430,6 +439,7 @@ ResolveResult resolve(const Map &map, const Media &media) {
           return refuse("file " + source.path + " has another size or lies outside the track");
         auto first = media.track.begin() + static_cast<std::ptrdiff_t>(block) * kIso9660BlockBytes;
         data.assign(first, first + size);
+        in_track[source.id] = std::uint64_t{block} * kIso9660BlockBytes;
         break;
       }
     }
@@ -460,7 +470,11 @@ ResolveResult resolve(const Map &map, const Media &media) {
       }
     if (!out.available) missing[d.id] = true;
   }
-  for (const Code &code : map.code) result.code.push_back(missing.count(code.source) ? std::vector<std::uint8_t>{} : bytes.at(code.source));
+  for (const Code &code : map.code) {
+    result.code.push_back(missing.count(code.source) ? std::vector<std::uint8_t>{} : bytes.at(code.source));
+    const auto at = in_track.find(code.source);
+    result.code_track.push_back(at == in_track.end() ? std::nullopt : std::optional(at->second));
+  }
   for (const SoundProgram &program : map.sound) {
     auto &image = result.sound.emplace_back();
     if (std::any_of(program.segments.begin(), program.segments.end(), [&](const Placement &p) { return missing.count(p.source) != 0; })) continue;

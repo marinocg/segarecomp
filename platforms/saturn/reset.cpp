@@ -5,6 +5,9 @@
 #include <fstream>
 #include <iostream>
 #include <vector>
+#ifdef SATURN_DISPLAY
+#include <SDL3/SDL_main.h>
+#endif
 extern "C" {
 #include "headless.h"
 #include "sound.h"
@@ -13,8 +16,9 @@ extern "C" {
 extern const unsigned sat_stage_entries[];
 extern const char sat_firmware_digest[], sat_disc_digest[];
 extern const unsigned sat_dynamic_count;
-extern const uint32_t sat_dynamic_ids[], sat_dynamic_sizes[];
+extern const uint32_t sat_dynamic_ids[], sat_dynamic_sizes[], sat_dynamic_track[];
 extern const uint8_t *const sat_dynamic_data[];
+extern const unsigned sat_profile[3]; // the map's region, va2_low_mirror, defer_slot_irq
 extern const unsigned sat_derivation_count;
 extern const uint32_t sat_derivation_words[];
 extern const uint8_t sat_derivation_bytes[];
@@ -68,6 +72,13 @@ static bool write_shot(const std::string &prefix, const sat_video &v) {
   return static_cast<bool>(out);
 }
 
+#ifdef SATURN_DISPLAY
+extern "C" {
+#include "video.h"
+}
+#include "display.hpp"
+#endif
+
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
   auto status = sat_bus(ctx, a, w, write, x);
   const auto *attempt = static_cast<sat_chip *>(ctx)->attempt;
@@ -80,6 +91,18 @@ static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *
 int main(int argc, char **argv) {
   // Optional retained clock and physical area inputs. Leave a cold machine
   // unconfigured unless the caller explicitly supplies them.
+  if (argc == 2 && std::string_view(argv[1]) == "--describe") {
+    // What this program was built from, for whoever launches it (one line of JSON).
+#ifdef SATURN_DISPLAY
+    const char *viewer = "true";
+#else
+    const char *viewer = "false";
+#endif
+    std::cout << "{\"describe\":1,\"platform\":\"saturn\",\"runtime_abi\":1,\"viewer\":" << viewer
+              << ",\"disc\":\"" << sat_disc_digest << "\",\"firmware\":\"" << sat_firmware_digest
+              << "\",\"derivations\":" << sat_derivation_count << "}\n";
+    return 0;
+  }
   bool clock_set = false, va2 = false, defer_irq = false;
   unsigned region = 0;
   std::string_view derive;
@@ -134,7 +157,11 @@ int main(int argc, char **argv) {
         media.peek() != EOF || media.bad() || segarecomp::sha256_hex(sectors) != sat_disc_digest)
       return 2;
   }
+#ifdef SATURN_DISPLAY
+  uint64_t budget = UINT64_MAX; // played until the window is closed
+#else
   uint64_t budget = 20000000;
+#endif
   if (argc == 3) {
     std::string_view input(argv[2]);
     const auto *end = input.data() + input.size();
@@ -149,8 +176,16 @@ int main(int argc, char **argv) {
       input.bad() || segarecomp::sha256_hex(rom) != sat_firmware_digest)
     return 2;
   static std::vector<sat_dynamic> dynamic;
-  for (unsigned i = 0; i < sat_dynamic_count; ++i)
-    dynamic.push_back({sat_dynamic_ids[i], sat_dynamic_sizes[i], sat_dynamic_data[i]});
+  for (unsigned i = 0; i < sat_dynamic_count; ++i) {
+    // A disc file's bytes are read from the verified disc; the program carries only its code.
+    const uint8_t *data = sat_dynamic_data[i];
+    if (!data) {
+      if (sat_dynamic_track[i] > sectors.size() || sat_dynamic_sizes[i] > sectors.size() - sat_dynamic_track[i])
+        return 2;
+      data = sectors.data() + sat_dynamic_track[i];
+    }
+    dynamic.push_back({sat_dynamic_ids[i], sat_dynamic_sizes[i], data});
+  }
   // Isolated derivations of a recompilation map (ADR 0378): every output in
   // map order, a failed one as zeros so the others keep their place. Local
   // build input only, never published.
@@ -193,10 +228,10 @@ int main(int argc, char **argv) {
 #ifdef SATURN_SOUND_PROGRAM
   board.audio.step = sat_audio_step;
 #endif
-  board.va2_low_mirror = va2;
-  board.defer_slot_irq = defer_irq;
+  board.va2_low_mirror = va2 || sat_profile[1];
+  board.defer_slot_irq = defer_irq || sat_profile[2];
   board.smpc.time_set = clock_set;
-  board.smpc.region = static_cast<uint8_t>(region);
+  board.smpc.region = static_cast<uint8_t>(region ? region : sat_profile[0]);
   static sat_cd cd;
   sat_cd_power(&cd);
   if (!sectors.empty()) {
@@ -225,11 +260,23 @@ int main(int argc, char **argv) {
     return 2;
   // Inputs and screenshots act between slices, at the first boundary of each
   // field: the slice size is fixed, so a run stays deterministic.
+#ifdef SATURN_DISPLAY
+  Display display;
+  if (!display.start()) {
+    std::cerr << SDL_GetError() << '\n';
+    return 1;
+  }
+#endif
   sh2_stop status = SH2_BUDGET;
   unsigned field = ~0u;
   while (budget) {
     if (video.frames != field) {
       field = video.frames;
+#ifdef SATURN_DISPLAY
+      if (!display.present(video) || !display.poll(board, !schedule.empty()))
+        break;
+      display.pace(video.pal ? 50 : 60);
+#endif
       if (!schedule.empty()) {
         int bits = schedule[std::min<size_t>(field, schedule.size() - 1)];
         sat_pad(&board, 0, bits >= 0, static_cast<uint16_t>(bits < 0 ? 0 : bits));

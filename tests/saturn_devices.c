@@ -229,6 +229,31 @@ static void resources(void) {
   assert(sat_bus(m.chip + 1, 0xffffffe0, 4, 0, &value) == SH2_OK && value == 0x83f0);
 }
 
+// SH7604 9.2.4: TS=11 copies 16-byte units while TCR counts longwords.
+static void dmac_units(void) {
+  start();
+  for (unsigned i = 0; i < 8; ++i)
+    assert(put(SAT_HIGH + i * 4, 4, 0x01020304u * (i + 1)) == SH2_OK);
+  assert(put(0xffffff80, 4, SAT_HIGH) == SH2_OK && put(0xffffff84, 4, SAT_LOW + 32) == SH2_OK);
+  assert(put(0xffffff88, 4, 8) == SH2_OK && put(0xffffff8c, 4, 0x5e01) == SH2_OK);
+  assert(put(0xffffffb0, 4, 1) == SH2_OK);
+  for (unsigned j = 0; j < 64 && get(0xffffff88, 4); ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert((get(0xffffff8c, 4) & 2) && get(0xffffff80, 4) == SAT_HIGH + 32 &&
+         get(0xffffff84, 4) == SAT_LOW + 64);
+  assert(!memcmp(m.low + 32, m.high, 32) && !m.low[64] && !m.low[31]);
+  // Fixed or falling addresses, a requested transfer and a unit off its boundary are refused.
+  const uint32_t refused[] = {0x1e01, 0x4e01, 0x9e01, 0x6e01, 0x5c01};
+  for (unsigned i = 0; i < 5; ++i)
+    assert(put(0xffffff8c, 4, refused[i]) == SH2_UNSUPPORTED);
+  assert(put(0xffffff8c, 4, 0) == SH2_OK && put(0xffffff80, 4, SAT_HIGH + 4) == SH2_OK);
+  assert(put(0xffffff88, 4, 4) == SH2_OK && put(0xffffff8c, 4, 0x5e01) == SH2_OK);
+  sh2_stop result = SH2_BUDGET;
+  for (unsigned j = 0; j < 16 && result == SH2_BUDGET; ++j)
+    result = sat_run(&m, 1);
+  assert(result == SH2_UNSUPPORTED);
+}
+
 // Registers a title's startup code clears or polls before taking over.
 // The SH-2 DMAC reaches VDP1 and VDP2 through the external bus, including
 // through the cache-through alias. Other device addresses stay refused.
@@ -830,6 +855,7 @@ int main(void) {
   resources();
   startup_registers();
   local_video_dma();
+  dmac_units();
   textures();
   input();
   b_bus();
