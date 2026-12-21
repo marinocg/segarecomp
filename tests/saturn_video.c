@@ -69,7 +69,10 @@ static void timing(void) {
   boot();
   uint32_t value = 0x8030;
   assert(sat_bus(master, SAT_TVMD, 2, 1, &value) == SH2_UNSUPPORTED);
-  assert(sat_bus(master, SAT_TVMD, 4, 1, &value) == SH2_BUS_ERROR);
+  // A longword write is two word writes; an invalid TVMD high word is refused.
+  value = 0x80300000;
+  assert(sat_bus(master, SAT_TVMD, 4, 1, &value) == SH2_UNSUPPORTED);
+  value = 0x8030;
   assert(sat_bus(master, SAT_CRAM, 1, 1, &value) == SH2_BUS_ERROR);
   assert(sat_bus(master, SAT_V2 + 1, 2, 1, &value) == SH2_BUS_ERROR);
   for (unsigned off = 4; off <= 10; off += off == 4 ? 4 : 2) {

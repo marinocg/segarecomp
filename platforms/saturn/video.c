@@ -753,6 +753,17 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
     return SH2_BUS_ERROR;
   if (a - SAT_CRAM <= sizeof v->cram - w)
     return memory(v->cram + (a - SAT_CRAM), w, write, value);
+  // A longword access to the 16-bit VDP2 register block is two word
+  // accesses, high word first (not hardware-qualified).
+  if (w == 4 && a - SAT_TVMD <= 0x11c) {
+    uint32_t high = *value >> 16, low = *value & 65535;
+    sh2_stop status = sat_video_bus(v, now, a, 2, write, &high);
+    if (status == SH2_OK)
+      status = sat_video_bus(v, now, a + 2, 2, write, &low);
+    if (status == SH2_OK && !write)
+      *value = (high & 65535) << 16 | (low & 65535);
+    return status;
+  }
   if (w != 2)
     return SH2_BUS_ERROR;
   if (a == SAT_PTMR - 4 && write) {

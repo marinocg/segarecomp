@@ -411,6 +411,8 @@ layout is cited.
   read before taking it.
 - **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
   coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
+- **VDP2 longword register access:** a 32-bit access to the VDP2 register block is two word accesses,
+  high word first, each checked like a word write (not hardware-qualified).
 - **SCSP DSP work storage:** TEMP and MEMS (0x100c00–0x100e7f on the sound bus) store CPU writes,
   like COEF, MADRS and MPRO. The sound DSP does not execute. MIXS, EFREG and EXTS stay refused.
 - **Get Status (0x00) during a sector transfer** answers without ending the transfer and only adds

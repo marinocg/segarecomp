@@ -251,6 +251,9 @@ static void local_video_dma(void) {
   }
   // A register-file upload also writes the reserved word after VCNT.
   assert(put(SAT_TVMD + 12, 2, 0x100) == SH2_OK && get(SAT_TVMD + 12, 2) == 0x100);
+  // A longword register access is two word accesses, high word first.
+  assert(put(SAT_TVMD + 0x10, 4, 0xffffeeee) == SH2_OK && get(SAT_TVMD + 0x10, 2) == 0xffff &&
+         get(SAT_TVMD + 0x12, 2) == 0xeeee && get(SAT_TVMD + 0x10, 4) == 0xffffeeee);
   assert(put(0xffffff84, 4, SAT_SCU) == SH2_OK && put(0xffffff88, 4, 1) == SH2_OK);
   assert(put(0xffffff8c, 4, 0x5601) == SH2_OK && put(0xffffffb0, 4, 1) == SH2_OK);
   sh2_stop result = SH2_BUDGET;
