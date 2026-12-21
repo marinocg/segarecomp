@@ -468,9 +468,9 @@ layout is cited.
 
 A staged title is built from a byte-free [recompilation map](../product/recompilation-map.md)
 ([ADR 0376](../decisions/0376-saturn-recompilation-map.md)) instead of RAM snapshots:
-`saturn-aot --map MAP FIRMWARE TRACK [DUMP...]` composes every image from the disc's files, the
-system area and the firmware, and checks every digest before admission. Images the guest
-writes itself are materialized from `saturn-reset --dump-ram` dumps of earlier passes.
+`saturn-aot --map MAP FIRMWARE TRACK [DERIVED]` composes every image from the disc's files, the
+system area, the firmware and isolated derivations, and checks every digest before admission.
+Code the guest writes itself comes from derivations (ADR 0378), not from memory dumps.
 
 Measured on one commercial disc with the Japanese 1.00 firmware (aggregate only): a map of six
 stages and about 18,000 roots, cooked from the private reachability loop, is admitted with no
@@ -485,4 +485,13 @@ Map `code` entries compile verbatim file code once, without a guest address, and
 machine binds it wherever Work RAM holds an exact copy. Cotton 2 / BIOS 1.00 J (aggregate):
 five code entries replace the per-stage file images; the generated C falls from 233 MB to
 36 MB and the build reaches the same 1,547 fields at a 1.5e9 budget with identical Work RAM
-digests. Materialized code still uses the dumps of ADR 0376.
+digests.
+
+### Isolated derivations (ADR 0378)
+
+Guest-computed code is a `derived` source: one call of compiled code run on a blank SH-2 with
+only the firmware, declared inputs and its own writes (`saturn-reset --derive`). Cotton 2 /
+BIOS 1.00 J (aggregate): two derivations (the firmware's unpacked block and the title's low
+Work RAM code, each one firmware routine call with 32 parameter words) replace both memory
+dumps. The map builds with no dump and reaches the same 1,547 fields at a 1.5e9 budget with
+identical Work RAM digests.

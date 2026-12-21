@@ -55,7 +55,7 @@ titles, not only to their start, without compiling data or the whole disc.
 - A producer resolves code/data conflicts from the refusal: it names the other root and
   whether that root used the location as code or as data. Roots that run into a literal
   pool (typically pointer-scan guesses) are the ones to drop.
-- Materialized code (unpacked by the firmware or the game) still needs ADR 0376's dumps.
-  Replacing them by a declared, isolated derivation is the next decision.
+- Materialized code (unpacked by the firmware or the game) needed ADR 0376's dumps; ADR
+  0378 replaces them with isolated derivations.
 - A source shorter than 64 bytes cannot bind. Identification scans every dynamic source;
   it runs only after the cheap choices fail.

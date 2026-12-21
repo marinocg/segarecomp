@@ -42,7 +42,10 @@ run time lie in those bytes. The images can therefore be described rather than s
    one disc with one firmware; a catalog may offer several maps for one disc. A mixed-mode
    volume that counts the audio tracks is accepted, but every file must lie in the data
    track.
-4. **Bytes the guest makes are materialized, not stored.** Code the guest writes before it
+4. *Superseded by [ADR 0378](0378-saturn-isolated-derivations.md): guest-made code is a
+   `derived` source computed by an isolated call, with no run of the title and no memory
+   dump; `materialized` segments and `--dump-ram` were removed.* Original text:
+   **Bytes the guest makes are materialized, not stored.** Code the guest writes before it
    runs it (a firmware routine it unpacks, a decompressed or relocated module) is a
    `materialized` segment: the map holds only its length and the image digest. At build
    time the program built so far runs from the player's own disc and firmware until it stops
