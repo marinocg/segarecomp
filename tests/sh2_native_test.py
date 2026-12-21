@@ -140,6 +140,9 @@ def catalog(exe, replay_output, generated, counts):
             if word in expected:
                 raise ValueError(f"duplicate encoding {word:04x}")
             expected[word] = name
+    shared = subprocess.check_output([exe, "--shared"], timeout=60).decode().split()
+    if shared != ["65536", "65536"]:
+        raise ValueError(f"a word has no position-independent body: {shared}")
     rows = subprocess.check_output([exe, "--catalog"], timeout=20).decode().splitlines()
     if len(rows) != 65536:
         raise ValueError("incomplete SH7604 word space")

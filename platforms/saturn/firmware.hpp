@@ -291,30 +291,49 @@ inline bool firmware_stage(const std::vector<uint8_t> &rom, std::string_view dig
 inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_t> roots,
                              std::vector<uint32_t> &offsets, std::ostream *why) {
   std::vector<uint8_t> state(b.size() / 2);  // 1 code, 2 data
+  std::vector<uint32_t> owner(state.size());  // root whose flow set the state
   std::vector<std::pair<uint32_t, uint32_t>> todo;
   for (auto root : roots)
     todo.push_back({root, root});
+  // A code/data conflict also names the other root, so a producer can tell
+  // which of two proposals to drop.
+  std::optional<uint32_t> other;
+  const char *role = "";
   auto refuse = [&](uint32_t offset, uint32_t origin) {
-    if (why)
-      *why << std::hex << "offset 0x" << offset << " from root 0x" << origin
-           << " not admitted\n" << std::dec;
+    if (why) {
+      *why << std::hex << "offset 0x" << offset << " from root 0x" << origin << " not admitted";
+      if (other)
+        *why << " (conflicts with " << role << " of root 0x" << *other << ")";
+      *why << "\n" << std::dec;
+    }
     return false;
   };
+  uint32_t origin = 0;
   auto admit = [&](uint32_t offset, bool slot) -> std::optional<sh2::Instruction> {
-    if ((offset & 1u) || uint64_t{offset} + 2 > b.size() || state[offset / 2] == 2)
+    if ((offset & 1u) || uint64_t{offset} + 2 > b.size())
       return {};
+    if (state[offset / 2] == 2) {
+      other = owner[offset / 2];
+      role = "data";
+      return {};
+    }
     auto i = sh2::decode(static_cast<uint16_t>((b[offset] << 8) | b[offset + 1]), offset, offset);
     if (i.effect == sh2::Effect::reject || (slot && !i.slot_legal))
       return {};
     state[offset / 2] = 1;
+    owner[offset / 2] = origin;
     if (i.effect == sh2::Effect::literal) {
       uint64_t start = ((offset + 4u) & ~(i.width - 1u)) + i.immediate;
       if (start + i.width > b.size())
         return {};
       for (uint64_t j = start; j < start + i.width; j += 2) {
-        if (state[j / 2] == 1)
+        if (state[j / 2] == 1) {
+          other = owner[j / 2];
+          role = "code";
           return {};
+        }
         state[j / 2] = 2;
+        owner[j / 2] = origin;
       }
     }
     return i;
@@ -322,8 +341,9 @@ inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_
   std::vector<bool> seen(state.size());
   using F = sh2::Flow;
   while (!todo.empty()) {
-    auto [offset, origin] = todo.back();
+    auto [offset, from] = todo.back();
     todo.pop_back();
+    origin = from;
     // Flow leaving the source continues in whichever image owns the target
     // at run time; only the source's own code is admitted here.
     if (uint64_t{offset} + 2 > b.size())

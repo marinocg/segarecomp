@@ -478,3 +478,11 @@ refused root. Three build passes materialize the pending images (two dumps), aft
 program runs its whole 1.5-billion-instruction budget to 1547 fields with Work RAM digests and
 the final frame identical to the snapshot build's. No snapshot, and no byte of the title, is in
 the map.
+
+### Position-independent code (ADR 0377)
+
+Map `code` entries compile verbatim file code once, without a guest address, and the
+machine binds it wherever Work RAM holds an exact copy. Cotton 2 / BIOS 1.00 J (aggregate):
+five code entries replace the per-stage file images; the generated C falls from 233 MB to
+36 MB and the build reaches the same 1,547 fields at a 1.5e9 budget with identical Work RAM
+digests. Materialized code still uses the dumps of ADR 0376.

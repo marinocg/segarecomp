@@ -2,8 +2,9 @@
 
 A recompilation map tells segarecomp where a Saturn title's executable code comes from,
 so the title can be built from the player's own disc and firmware. It contains **no bytes
-of the game**: only paths, offsets, lengths, addresses and SHA-256 digests. Decision record:
-[ADR 0376](../decisions/0376-saturn-recompilation-map.md).
+of the game**: only paths, offsets, lengths, addresses and SHA-256 digests. Decision records:
+[ADR 0376](../decisions/0376-saturn-recompilation-map.md) and
+[ADR 0377](../decisions/0377-saturn-position-independent-code.md) (`code`).
 
 ```
 saturn-aot --map MAP.json FIRMWARE.bin TRACK.bin [DUMP.ram ...] > program.c
@@ -39,7 +40,8 @@ earlier runs (`saturn-reset ... --dump-ram=DUMP.ram`) that supply materialized i
      "roots": ["0x6004000", "0x6004120"],
      "calls": [{"start": "0x6004000", "length": "0x67080"}],
      "tables": [{"start": "0x6050000", "length": "0x40"}]}
-  ]
+  ],
+  "code": [{"source": "main", "roots": ["0x0", "0x120"]}]
 }
 ```
 
@@ -65,8 +67,14 @@ earlier runs (`saturn-reset ... --dump-ram=DUMP.ram`) that supply materialized i
   that starts it. Each stage declares the RAM it can execute. `roots` are sorted and unique.
   `calls` bound the destinations of a literal-loaded call (each inside one image); `tables`
   are absolute 32-bit pointer tables. Both are sorted and disjoint.
+- **Code.** Optional. Each entry names a declared source once and the sorted, unique,
+  even offsets of its roots inside it. The source is compiled without a guest address from
+  those roots and bound at run time wherever Work RAM holds an exact copy of it (at least
+  64 bytes around the PC, word-aligned base, unambiguous). Its data is never compiled. A
+  delay slot is never a root; a literal-loaded target needs its own root.
 - **Bounds.** 16 MiB of text, 8 stages, 4,096 images a stage, 65,536 segments an image,
-  131,072 roots a stage, 4,096 ranges of each kind a stage, 4,096 sources, 1 MiB a source.
+  131,072 roots a stage or code entry, 4,096 ranges of each kind a stage, 4,096 sources and
+code entries, 1 MiB a source.
 
 ## Trust
 
@@ -82,7 +90,8 @@ optionally a decompiler's function, table and load-address inventory. A producer
 every RAM image it observed against the disc files, the system area and the firmware,
 keeps the explained bytes as segments, marks unexplained runs that hold code as
 materialized, leaves the rest out and drops the roots that still need it, until
-`saturn-aot --map` admits the map.
+`saturn-aot --map` admits the map. Roots in verbatim file code are best written as `code`
+entries (file offsets): they then serve every place and stage the file is loaded at.
 
 ## Building with materialized images
 
