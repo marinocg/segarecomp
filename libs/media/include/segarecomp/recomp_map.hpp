@@ -59,6 +59,14 @@ struct Stage {
   std::vector<Range> calls, tables;
 };
 
+// Position-independent code of one source (ADR 0377): the source is compiled
+// without a guest base from these offsets and bound at run time wherever live
+// memory is an exact copy of it. Data of the source is never compiled.
+struct Code {
+  std::string source;
+  std::vector<std::uint32_t> roots;  // source offsets, sorted and unique
+};
+
 enum class Evidence { static_proven, runtime_observed, decompiler_proposed, mixed };
 
 struct Map {
@@ -70,6 +78,7 @@ struct Map {
   Evidence evidence{};
   std::vector<Source> sources;
   std::vector<Stage> stages;
+  std::vector<Code> code;
 };
 
 struct ParseResult {
@@ -104,6 +113,7 @@ struct ResolvedImage {
 
 struct ResolveResult {
   std::vector<std::vector<ResolvedImage>> stages;  // parallel to Map::stages
+  std::vector<std::vector<std::uint8_t>> code;     // the bytes of each Map::code source
   std::string error;
 };
 

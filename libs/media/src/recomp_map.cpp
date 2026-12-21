@@ -96,7 +96,7 @@ std::vector<Range> ranges(const Value &stage, const char *key) {
 }
 
 Map read(const Value &doc) {
-  closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages"}, "the map");
+  closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages", "code"}, "the map");
   if (text(doc, "format") != "segarecomp-recompilation-map") fail("not a recompilation map");
   if (member(doc, "schema", Kind::number).number != 1) fail("unsupported schema (this product reads schema 1)");
   Map map;
@@ -154,6 +154,28 @@ Map read(const Value &doc) {
     }
     if (!sizes.emplace(s.id, s.size).second) fail("source \"" + s.id + "\" is declared twice");
     map.sources.push_back(std::move(s));
+  }
+
+  if (const Value *code = doc.find("code")) {
+    if (code->kind != Kind::array || code->items.size() > kMaxSources) fail("\"code\" is not a bounded array");
+    for (const Value &item : code->items) {
+      closed(item, {"source", "roots"}, "a code entry");
+      Code entry;
+      entry.source = text(item, "source");
+      auto found = sizes.find(entry.source);
+      if (found == sizes.end()) fail("a code entry names an undeclared source");
+      for (const Code &prior : map.code)
+        if (prior.source == entry.source) fail("a source has two code entries");
+      const Value &roots = member(item, "roots", Kind::array);
+      if (roots.items.empty() || roots.items.size() > kMaxRoots) fail("a code entry has one to 131072 roots");
+      for (const Value &root : roots.items) {
+        std::uint32_t offset = hex(root, "a code root");
+        if (offset >= found->second || (offset & 1U)) fail("a code root lies outside its source or is odd");
+        if (!entry.roots.empty() && offset <= entry.roots.back()) fail("code roots are not sorted and unique");
+        entry.roots.push_back(offset);
+      }
+      map.code.push_back(std::move(entry));
+    }
   }
 
   const Value &stages = member(doc, "stages", Kind::array);
@@ -292,6 +314,7 @@ ResolveResult resolve(const Map &map, const Media &media) {
     if (data.size() != source.size || sha256_hex(data) != source.sha256) return refuse("source \"" + source.id + "\" differs from the map");
     bytes.emplace(source.id, std::move(data));
   }
+  for (const Code &code : map.code) result.code.push_back(bytes.at(code.source));
   for (const Stage &stage : map.stages) {
     auto &out = result.stages.emplace_back();
     for (const Image &image : stage.images) {

@@ -36,6 +36,15 @@ typedef struct {
 
 typedef struct sat_machine sat_machine;
 
+// A position-independent code image (ADR 0377): source bytes whose admitted
+// offsets were compiled without a guest base. The runtime binds it to the
+// base where live Work RAM is an exact copy of it.
+typedef struct {
+  uint32_t image, size;
+  const uint8_t *bytes;
+} sat_dynamic;
+enum { SAT_BINDINGS = 16, SAT_ANCHOR = 32, SAT_MIN_RUN = 64, SAT_MAX_OCCURRENCES = 64 };
+
 // One predeclared external transaction on the next generated boundary.
 // The caller supplies bus occupancy, never the SH-2 instruction cost.
 typedef enum { SAT_FETCH, SAT_READ, SAT_WRITE } sat_access;
@@ -62,6 +71,13 @@ typedef struct {
   // Explicit replay snapshot of the first high RAM line on this chip.
   uint8_t line[16];
   int line_valid, line_enabled;
+  // Static image to return to from a dynamic one, and the bound dynamic
+  // images, most recently used first.
+  uint32_t stage_image;
+  struct {
+    uint32_t image, base;
+  } bound[SAT_BINDINGS];
+  unsigned bindings;
 } sat_chip;
 
 // One successful CPU boundary. Tick values are in the synthetic board
@@ -102,6 +118,8 @@ struct sat_machine {
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size, firmware_image;
   const unsigned *stage_entries; // image count, then next PC indexed by current image
+  const sat_dynamic *dynamic;    // optional position-independent images
+  unsigned dynamic_count;
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];

@@ -305,10 +305,94 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
   return SH2_OK;
 }
 
+static int dynamic_code(const sat_machine *m, uint32_t image) {
+  for (unsigned i = 0; i < m->dynamic_count; ++i)
+    if (m->dynamic[i].image == image)
+      return 1;
+  return 0;
+}
+
 static int firmware_code(const sat_chip *c, uint32_t image) {
   const sat_machine *m = c->board;
   return m->rom && m->firmware_image && image &&
-         (image == m->firmware_image || (m->stage_entries && image <= m->stage_entries[0]));
+         (image == m->firmware_image || (m->stage_entries && image <= m->stage_entries[0]) ||
+          dynamic_code(m, image));
+}
+
+// Identifies which dynamic image live Work RAM at `pc` is an exact copy of
+// (ADR 0377, after ADR 0223): an anchor of live bytes at the PC, every
+// occurrence in a candidate extended both ways while bytes stay equal, at
+// least SAT_MIN_RUN bytes, the PC on an even source offset. The longest run
+// wins; a tie between two bindings is ambiguous (-1), never decided by order.
+static int identify(sat_machine *m, uint32_t pc, uint32_t *image, uint32_t *base) {
+  uint32_t a = physical(pc);
+  const uint8_t *ram;
+  uint32_t at;
+  if (a - SAT_LOW < SAT_SIZE) {
+    ram = m->low;
+    at = a - SAT_LOW;
+  } else if (a - SAT_HIGH < SAT_SIZE) {
+    ram = m->high;
+    at = a - SAT_HIGH;
+  } else {
+    return 0;
+  }
+  uint32_t anchor = at <= SAT_SIZE - SAT_ANCHOR ? at : SAT_SIZE - SAT_ANCHOR;
+  uint32_t best = 0, found = 0, found_base = 0;
+  int tie = 0;
+  for (unsigned d = 0; d < m->dynamic_count; ++d) {
+    const sat_dynamic *x = &m->dynamic[d];
+    unsigned occurrences = 0;
+    for (uint32_t p = 0; x->size >= SAT_ANCHOR && p <= x->size - SAT_ANCHOR; ++p) {
+      if (x->bytes[p] != ram[anchor] || memcmp(x->bytes + p, ram + anchor, SAT_ANCHOR))
+        continue;
+      if (++occurrences > SAT_MAX_OCCURRENCES)
+        return -1;
+      // Source offset of the PC under this occurrence.
+      if (at - anchor > x->size - p)
+        continue;
+      uint32_t offset = p + (at - anchor);
+      if ((offset & 1u) || offset >= x->size || offset > at)
+        continue;
+      uint32_t lo = p, hi = p + SAT_ANCHOR, ram_lo = anchor;
+      while (lo && ram_lo && x->bytes[lo - 1] == ram[ram_lo - 1])
+        --lo, --ram_lo;
+      while (hi < x->size && anchor + (hi - p) < SAT_SIZE && x->bytes[hi] == ram[anchor + (hi - p)])
+        ++hi;
+      uint32_t run = hi - lo;
+      if (run < SAT_MIN_RUN || offset < lo || offset + 2 > hi)
+        continue;
+      uint32_t b = pc - offset;
+      if (b & 3u)  // literal pools were admitted for a word-aligned base
+        continue;
+      if (run > best) {
+        best = run, found = x->image, found_base = b, tie = 0;
+      } else if (run == best && (x->image != found || b != found_base)) {
+        tie = 1;
+      }
+    }
+  }
+  if (tie)
+    return -1;
+  if (!best)
+    return 0;
+  *image = found;
+  *base = found_base;
+  return 1;
+}
+
+static void remember(sat_chip *c, uint32_t image, uint32_t base) {
+  unsigned i = 0;
+  while (i < c->bindings && (c->bound[i].image != image || c->bound[i].base != base))
+    ++i;
+  if (i == c->bindings && c->bindings < SAT_BINDINGS)
+    ++c->bindings;
+  if (i == SAT_BINDINGS)
+    i = SAT_BINDINGS - 1;
+  for (; i; --i)
+    c->bound[i] = c->bound[i - 1];
+  c->bound[0].image = image;
+  c->bound[0].base = base;
 }
 
 static int matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
@@ -880,6 +964,77 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
     status = sh2_run(s, 1);
     next->attempt = NULL;
   }
+  // A PC the selected image does not own, or whose bytes changed, may be
+  // code of another compiled image: the static stage image, a bound dynamic
+  // image, or one identified now by its live bytes (ADR 0377). Never under a
+  // delay slot, after an access, or at an exception entry or reset.
+  if ((status == SH2_MISSING || status == SH2_CHANGED) && m->dynamic_count && !attempt.accessed &&
+      !attempt.video_retry && !attempt.collision && !original.pending && !taking_irq &&
+      !resetting && !nmi && !planned && next->id == SAT_MASTER) {
+    uint32_t try_image[SAT_BINDINGS + 3], try_base[SAT_BINDINGS + 3];
+    unsigned tries = 0;
+    int from_dynamic = dynamic_code(m, image);
+    if (from_dynamic && next->stage_image) {
+      // The static stage, advanced when the guest selects its entry.
+      uint32_t stage = next->stage_image;
+      if (stage < m->stage_entries[0] && m->stage_entries[stage] == pc) {
+        try_image[tries] = stage + 1;
+        try_base[tries++] = 0;
+      }
+      try_image[tries] = stage;
+      try_base[tries++] = 0;
+    }
+    for (unsigned i = 0; i < next->bindings; ++i)
+      if (next->bound[i].image != image || next->bound[i].base != original.dynamic_base) {
+        try_image[tries] = next->bound[i].image;
+        try_base[tries++] = next->bound[i].base;
+      }
+    int selected = 0, identified = 0;
+    for (unsigned k = 0; !selected; ++k) {
+      if (k == tries) {
+        // Identification scans the candidates: only after every cheap choice failed.
+        uint32_t found_image = 0, found_base = 0;
+        if (identified || identify(m, pc, &found_image, &found_base) != 1)
+          break;
+        identified = 1;
+        unsigned j = 0;
+        while (j < tries && (try_image[j] != found_image || try_base[j] != found_base))
+          ++j;
+        if (j < tries)
+          break;
+        try_image[tries] = found_image;
+        try_base[tries++] = found_base;
+      }
+      sat_undo_fetch(&attempt);
+      *s = original;
+      s->image = try_image[k];
+      s->dynamic_base = try_base[k];
+      attempt = (sat_attempt){.planned = planned};
+      next->attempt = &attempt;
+      status = sh2_run(s, 1);
+      next->attempt = NULL;
+      selected = (status != SH2_MISSING && status != SH2_CHANGED) || attempt.accessed;
+      if (selected) {
+        if (!from_dynamic)
+          next->stage_image = image;
+        else if (!dynamic_code(m, try_image[k]))
+          next->stage_image = try_image[k];
+        if (dynamic_code(m, try_image[k]))
+          remember(next, try_image[k], try_base[k]);
+        image = s->image;
+      }
+    }
+    if (!selected && tries) {
+      // Reproduce the first refusal exactly.
+      sat_undo_fetch(&attempt);
+      *s = original;
+      s->image = image;
+      attempt = (sat_attempt){.planned = planned};
+      next->attempt = &attempt;
+      status = sh2_run(s, 1);
+      next->attempt = NULL;
+    }
+  }
   if (attempt.video_retry) {
     sat_undo_fetch(&attempt);
     *s = original;
@@ -927,6 +1082,7 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
                        firmware_code(&m->chip[SAT_MASTER], staged)
                    ? staged
                    : next->boot.image;
+    s->dynamic_base = s->image == staged ? m->chip[SAT_MASTER].cpu.dynamic_base : 0;
   }
   sat_request grant = *r;
   if (planned) {

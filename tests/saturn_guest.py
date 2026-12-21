@@ -411,6 +411,59 @@ def recompilation_map(aot, out, firmware, rom, track, expected):
     other.write_bytes(bytes(changed))
     if build(document, other).returncode != 2:
         raise AssertionError("another disc admitted")
+    # Position-independent code (ADR 0377): roots are source offsets, the
+    # source must exist, roots must be even, sorted and inside it, and an
+    # unreachable or data-overlapping root refuses the build.
+    refuse(lambda d: d.update(code=[{"source": "none", "roots": ["0x0"]}]), "undeclared code source admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x101"]}]), "odd code root admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x800"]}]), "code root outside its source admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x102", "0x100"]}]), "unsorted code roots admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x100"]}, {"source": "ip", "roots": ["0x100"]}]),
+           "duplicate code entry admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x100"], "base": "0x0"}]), "code base admitted")
+    return document
+
+
+def dynamic_code(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track, expected):
+    """The IP code compiled without a guest base runs where live RAM holds it (ADR 0377)."""
+    import copy
+    import json
+    doc = copy.deepcopy(document)
+    # Stage 0 keeps only the stale image; the loaded IP is bound by its live bytes.
+    doc["stages"][0]["images"] = doc["stages"][0]["images"][1:]
+    doc["stages"][0]["roots"] = ["0x6004000"]
+    doc["code"] = [{"source": "ip", "roots": ["0x100"]}]
+    path = out / "dynamic.map.json"
+    path.write_text(json.dumps(doc))
+    track_file = out / "fixture.track"
+    made = subprocess.run([aot, "--map", path, firmware, track_file], capture_output=True, timeout=15)
+    if made.returncode:
+        raise AssertionError(f"dynamic map refused: {made.stderr}")
+    if b"sh2_w" not in made.stdout or f"case {0x6002100}u:".encode() in made.stdout:
+        raise AssertionError("dynamic code carries a guest address")
+    work = out / "dynamic"
+    work.mkdir(exist_ok=True)
+    (work / "program.c").write_bytes(made.stdout)
+    exe = out / "dynamic.exe"
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", work / "program.c"], cwd=work, check=True, timeout=60)
+    compiled = sorted([*work.glob("*.o"), *work.glob("*.obj")])
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "reset.cpp", root / "libs/media/src/sha256.cpp", *compiled,
+                    *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
+    ran = subprocess.run([exe, firmware, "6000", track], text=True, capture_output=True, timeout=15)
+    if ran.returncode or ran.stderr or ran.stdout != expected:
+        raise AssertionError(f"dynamic code diverged: {ran.stdout} {ran.stderr}")
+    # Without the code entry nothing owns the loaded IP: the same build must stop.
+    del doc["code"]
+    path.write_text(json.dumps(doc))
+    (work / "program.c").write_bytes(subprocess.check_output([aot, "--map", path, firmware, track_file], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", work / "program.c"], cwd=work, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "reset.cpp", root / "libs/media/src/sha256.cpp", *compiled,
+                    *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
+    ran = subprocess.run([exe, firmware, "6000", track], text=True, capture_output=True, timeout=15)
+    if ran.stdout == expected:
+        raise AssertionError("the dynamic case ran without dynamic code")
 
 
 def run(out, cc, cxx, aot, root, media, sound):
@@ -937,7 +990,7 @@ def run(out, cc, cxx, aot, root, media, sound):
         assert rejected.returncode == 2 and not rejected.stdout
     args = [*args[:-2], old, "6004000", "stage@6004000", args[-2]]
     program.write_bytes(subprocess.check_output(args, timeout=15))
-    recompilation_map(aot, out, guest, boot_rom, disc, program.read_bytes())
+    document = recompilation_map(aot, out, guest, boot_rom, disc, program.read_bytes())
     subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
                     board / "reset.cpp", root / "libs/media/src/sha256.cpp",
@@ -957,6 +1010,7 @@ def run(out, cc, cxx, aot, root, media, sound):
     if (dumped.stdout != first.stdout or ram.stat().st_size != 2 << 20
             or sha256(ram.read_bytes()[1 << 20:]).hexdigest() != sha256(high).hexdigest()):
         raise AssertionError("memory dump differs from the reported state")
+    dynamic_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:
         raise AssertionError("unused clock input changed reset")
     for flags in (["--region=0"], ["--region=16"], ["--region=1", "--region=4"],

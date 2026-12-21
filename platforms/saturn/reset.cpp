@@ -9,6 +9,9 @@ extern "C" {
 #include "internal.h"
 extern const unsigned sat_stage_entries[];
 extern const char sat_firmware_digest[], sat_disc_digest[];
+extern const unsigned sat_dynamic_count;
+extern const uint32_t sat_dynamic_ids[], sat_dynamic_sizes[];
+extern const uint8_t *const sat_dynamic_data[];
 }
 
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
@@ -106,6 +109,12 @@ int main(int argc, char **argv) {
   board.rom = rom.data();
   board.firmware_image = 1;
   board.stage_entries = sat_stage_entries;
+  // Position-independent images bound by live bytes (ADR 0377).
+  static std::vector<sat_dynamic> dynamic;
+  for (unsigned i = 0; i < sat_dynamic_count; ++i)
+    dynamic.push_back({sat_dynamic_ids[i], sat_dynamic_sizes[i], sat_dynamic_data[i]});
+  board.dynamic = dynamic.data();
+  board.dynamic_count = sat_dynamic_count;
   sat_video_init(&video, 0);
   board.video = &video;
   board.chip[0].cpu.bus = observe;

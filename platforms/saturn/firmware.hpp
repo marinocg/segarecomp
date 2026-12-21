@@ -283,6 +283,65 @@ inline bool firmware_stage(const std::vector<uint8_t> &rom, std::string_view dig
   return true;
 }
 
+// Admits the code of a position-independent source from its root offsets
+// (ADR 0377). Flow is followed in source-offset space: fall-through, delay
+// slots and PC-relative branches; a register or literal-loaded target needs
+// its own root. PC-relative literals are data, assuming a word-aligned base
+// (the binder binds only such bases). Data of the source is never admitted.
+inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_t> roots,
+                             std::vector<uint32_t> &offsets, std::ostream *why) {
+  std::vector<uint8_t> state(b.size() / 2);  // 1 code, 2 data
+  std::vector<std::pair<uint32_t, uint32_t>> todo;
+  for (auto root : roots)
+    todo.push_back({root, root});
+  auto refuse = [&](uint32_t offset, uint32_t origin) {
+    if (why)
+      *why << std::hex << "offset 0x" << offset << " from root 0x" << origin
+           << " not admitted\n" << std::dec;
+    return false;
+  };
+  auto admit = [&](uint32_t offset, bool slot) -> std::optional<sh2::Instruction> {
+    if ((offset & 1u) || uint64_t{offset} + 2 > b.size() || state[offset / 2] == 2)
+      return {};
+    auto i = sh2::decode(static_cast<uint16_t>((b[offset] << 8) | b[offset + 1]), offset, offset);
+    if (i.effect == sh2::Effect::reject || (slot && !i.slot_legal))
+      return {};
+    state[offset / 2] = 1;
+    if (i.effect == sh2::Effect::literal) {
+      uint64_t start = ((offset + 4u) & ~(i.width - 1u)) + i.immediate;
+      if (start + i.width > b.size())
+        return {};
+      for (uint64_t j = start; j < start + i.width; j += 2) {
+        if (state[j / 2] == 1)
+          return {};
+        state[j / 2] = 2;
+      }
+    }
+    return i;
+  };
+  std::vector<bool> seen(state.size());
+  using F = sh2::Flow;
+  while (!todo.empty()) {
+    auto [offset, origin] = todo.back();
+    todo.pop_back();
+    if (offset / 2 < seen.size() && seen[offset / 2])
+      continue;
+    auto i = admit(offset, false);
+    if (!i || (i->delayed && !admit(offset + 2, true)))
+      return refuse(offset, origin);
+    seen[offset / 2] = true;
+    if (i->flow == F::conditional || i->flow == F::call || i->flow == F::branch)
+      todo.push_back({i->immediate, origin});
+    if (i->flow == F::next || i->flow == F::conditional || i->flow == F::call ||
+        i->flow == F::indirect_call)
+      todo.push_back({offset + (i->delayed ? 4u : 2u), origin});
+  }
+  for (uint32_t k = 0; k < state.size(); ++k)
+    if (state[k] == 1)
+      offsets.push_back(2 * k);
+  return true;
+}
+
 inline bool firmware_entry(uint32_t pc) {
   return pc < 0x40000000u && !(pc & 1u) &&
          ((pc & 0x1fffffffu) - SAT_HIGH < SAT_SIZE || (pc & 0x1fffffffu) - SAT_LOW < SAT_SIZE);
@@ -292,7 +351,9 @@ inline bool firmware_entry(uint32_t pc) {
 inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view digest,
                           std::span<const FirmwareStage> stages, std::span<const uint32_t> starts,
                           std::string_view disc, std::ostream &out,
-                          std::ostream *why = nullptr) {
+                          std::ostream *why = nullptr,
+                          std::span<const std::vector<uint8_t>> dynamic_sources = {},
+                          std::span<const std::vector<uint32_t>> dynamic_roots = {}) {
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
   set.platform_selector = true;
@@ -305,8 +366,20 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
         *why << "stage " << i << " refused\n";
       return false;
     }
+  std::vector<sh2::DynamicImage> dynamic;
+  for (size_t k = 0; k < dynamic_sources.size(); ++k) {
+    sh2::DynamicImage image;
+    image.id = static_cast<uint32_t>(set.images.size() + 1 + k);
+    image.bytes = dynamic_sources[k];
+    if (!firmware_dynamic(image.bytes, dynamic_roots[k], image.offsets, why)) {
+      if (why)
+        *why << "code entry " << k << " refused\n";
+      return false;
+    }
+    dynamic.push_back(std::move(image));
+  }
   std::ostringstream text;
-  auto result = sh2::emit(text, set);
+  auto result = sh2::emit(text, set, dynamic);
   if (!result.error.empty() || !result.entries || result.entries != result.candidates)
     return false;
   out << "const unsigned sat_stage_entries[] = {" << stages.size() << "u,";
@@ -315,6 +388,24 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   out << "};\n";
   out << "const char sat_disc_digest[] = \"" << disc << "\";\n";
   out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
+  // Position-independent images the runtime binds by live bytes (ADR 0377).
+  for (const auto &image : dynamic) {
+    out << "static const uint8_t sat_dynamic_bytes" << image.id << "[]={";
+    for (size_t k = 0; k < image.bytes.size(); ++k)
+      out << unsigned(image.bytes[k]) << (k % 32 == 31 ? ",\n" : ",");
+    out << "};\n";
+  }
+  out << "const unsigned sat_dynamic_count=" << dynamic.size() << "u;\n"
+      << "const uint32_t sat_dynamic_ids[]={";
+  for (const auto &image : dynamic)
+    out << image.id << "u,";
+  out << "0u};\nconst uint32_t sat_dynamic_sizes[]={";
+  for (const auto &image : dynamic)
+    out << image.bytes.size() << "u,";
+  out << "0u};\nconst uint8_t *const sat_dynamic_data[]={";
+  for (const auto &image : dynamic)
+    out << "sat_dynamic_bytes" << image.id << ",";
+  out << "0};\n";
   return out.good();
 }
 
@@ -407,6 +498,9 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
     error << "saturn-aot: map refused: " << resolved.error << "\n";
     return false;
   }
+  std::vector<std::vector<uint32_t>> code_roots;
+  for (const auto &code : map.code)
+    code_roots.push_back(code.roots);
   std::vector<FirmwareStage> stages;
   std::vector<uint32_t> starts;
   for (size_t i = 0; i < map.stages.size(); ++i) {
@@ -449,7 +543,8 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
     }
   }
   std::ostringstream why;
-  if (!firmware_emit(rom, map.firmware, stages, starts, map.disc, out, &why)) {
+  if (!firmware_emit(rom, map.firmware, stages, starts, map.disc, out, &why, resolved.code,
+                     code_roots)) {
     error << "saturn-aot: a declared image, root or range was not admitted\n" << why.str();
     return false;
   }

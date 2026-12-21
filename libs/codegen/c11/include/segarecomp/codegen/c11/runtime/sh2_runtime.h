@@ -54,6 +54,8 @@ typedef struct {
   int multiplier_interlock;
   unsigned multiplier_busy;
   uint32_t image;
+  // Guest address of source offset 0 while a dynamic (position-independent) image is selected.
+  uint32_t dynamic_base;
   void *ctx;
   sh2_stop (*bus)(void *, uint32_t, unsigned, int, uint32_t *);
   int (*matches)(void *, uint32_t, uint32_t, uint16_t);
