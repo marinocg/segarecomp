@@ -87,6 +87,19 @@ static void partitions(sat_cd *cd) {
   assert(!cd->filters[1].next && cd->index == 3 && !cd->hirq);
 }
 
+// A Mode 1 disc has no subheaders, so its file number compares as zero.
+static void mode1_filter(sat_cd *cd) {
+  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  request(0x4200, 0, 0, 0);
+  request(0x4400 | 1, 0, 0, 0);
+  request(0x3000, 0, 0, 0);
+  put(SAT_HIRQ, 0);
+  assert(play(19) == SH2_OK && (cd->hirq & SAT_CSCT) && cd->partitions[0].count == 1);
+  request(0x4200, 0, 1, 0);
+  put(SAT_HIRQ, 0);
+  assert(play(20) == SH2_OK && !(cd->hirq & SAT_CSCT) && cd->partitions[0].count == 1);
+}
+
 // Reset Selector clears partitions, filters and connection; Get Copy Error reports none.
 static void selector_reset(sat_cd *cd) {
   uint32_t last = 0;
@@ -453,6 +466,7 @@ int main(int argc, char **argv) {
   assert(sat_bus(cpu, SAT_CD_DATA, 2, 0, &value) == SH2_BUS_ERROR);
   partitions(&cd);
   selector_reset(&cd);
+  mode1_filter(&cd);
   session_and_auth(&cd);
   streaming(&cd);
   drive(&cd);

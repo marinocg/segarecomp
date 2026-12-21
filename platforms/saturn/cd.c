@@ -135,11 +135,12 @@ static sh2_stop route(sat_cd *cd, unsigned fad) {
     const sat_filter *f = &cd->filters[n];
     int match = 1;
     if (f->mode) {
-      if (!cd->subheaders)
-        return SH2_MISSING;
+      // Mode 1 sectors carry no subheader. Their file, channel, submode
+      // and coding fields compare as zero (not hardware-qualified).
+      static const uint8_t none[4];
+      const uint8_t *sub = cd->subheaders ? cd->subheaders[fad - 150] : none;
       for (unsigned j = 0; j < 4; j++)
-        if ((f->mode & (1u << j)) &&
-            ((cd->subheaders[fad - 150][j] & f->mask[j]) != f->expected[j]))
+        if ((f->mode & (1u << j)) && ((sub[j] & f->mask[j]) != f->expected[j]))
           match = 0;
       if (f->mode & 16)
         match = !match;

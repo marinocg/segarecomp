@@ -409,6 +409,8 @@ layout is cited.
   bit 7 of CR3's low byte. That form is normalized to the existing count encoding.
 - Each selector partition holds `SAT_DEPTH` (16) sectors. Firmware buffers the whole 16-sector IP
   read before taking it.
+- **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
+  coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
 - **Set Sector Length (0x60)** admits only the 2048-byte form for both directions. A code of 0xff
   leaves that direction unchanged. It raises ESEL.
 - **Filesystem:** a directory record whose extent lies outside the supplied data track (an alias
