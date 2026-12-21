@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
     return saturn::dsp(argv[2], argv[3], std::cout, true) ? 0 : 2;
   if (argc == 4 && std::string_view(argv[1]) == "--dsp")
     return saturn::dsp(argv[2], argv[3], std::cout) ? 0 : 2;
-  if (argc >= 4 && argc <= 132 && std::string_view(argv[1]) == "--firmware")
+  if (argc >= 4 && argc <= 1026 && std::string_view(argv[1]) == "--firmware")
     return saturn::firmware(argv[2], argv[3], {argv + 4, static_cast<size_t>(argc - 4)}, std::cout)
                ? 0
                : 2;

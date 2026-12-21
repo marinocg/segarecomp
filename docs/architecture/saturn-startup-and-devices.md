@@ -388,3 +388,36 @@ alone does not demonstrate a disc-program handoff.
 - Reset Selector with flags 0xfc clears every partition, filter and connection regardless of the partition field (firmware sets it to 0xff); zero flags still clear only the named partition.
 - Get Buffer Size (0x50) reports 200 free blocks, 24 selectors and 200 free partition blocks.
 - Real-hardware agreement for these values is unverified; they are the smallest replies that let the Japanese 1.00 firmware proceed past its disc-format check.
+
+### Firmware-to-title handoff (CD block, SH-2 and sound)
+
+These replies let the Japanese 1.00 firmware boot a commercial disc to the title's own code.
+Their agreement with real hardware is unverified except where a public CD-block command
+layout is cited.
+
+- **Initialize CD System (0x04)** reports the disc-change flag (DCHG) only when CR1 bit 0 (soft
+  reset) is set. The firmware clears DCHG before reading the IP header and aborts the read if it
+  is raised again.
+- **Get Session Info** for session 1 reports start 0. Firmware adds the 150-frame pregap itself
+  when it reads the IP sectors.
+- **Play Disc (0x10)**: CR3's high byte is the play mode. The end position's sector-count flag is
+  bit 7 of CR3's low byte. That form is normalized to the existing count encoding.
+- Each selector partition holds `SAT_DEPTH` (16) sectors. Firmware buffers the whole 16-sector IP
+  read before taking it.
+- **Set Sector Length (0x60)** admits only the 2048-byte form for both directions. It raises ESEL.
+- **Filesystem:** a directory record whose extent lies outside the supplied data track (an alias
+  of a later audio track) stays listable for Get File Scope and Get File Info. Read File and
+  Change Directory on it stop as missing.
+- **SH-2:** DRCR0/1 admit their reset value. The reserved longword after DMAOR admits a zero
+  store. MCR admits RMD (self-refresh) as stored state. ICR's NMIL reads the NMI pin, which idles
+  high.
+- **SMPC MSHON (0x00)** completes without effect. Its code is the idle sentinel, so it is
+  tracked internally as 0x100.
+- **SCU DSP:** the program data port stores at the program counter and wraps at 256. The
+  high-water mark is what the start check compares against the compiled image.
+- **Sound programs:** `saturn-sound-aot` accepts several RAM images separated by `--`, for
+  example the firmware driver and a title's replacement driver. Each case still checks its
+  instruction bytes before any effect. A PC that one image does not own is offered to the next
+  image. Single-image output is unchanged.
+- **Firmware claims:** staged firmware repeats its ROM claims per stage, so `--firmware`
+  admits up to 1022 claims.

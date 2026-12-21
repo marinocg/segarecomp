@@ -20,7 +20,7 @@ enum {
   SAT_EFLS = 512,
   SAT_SCDQ = 1024,
   SAT_FILTERS = 4,
-  SAT_DEPTH = 4
+  SAT_DEPTH = 16
 };
 
 typedef struct {

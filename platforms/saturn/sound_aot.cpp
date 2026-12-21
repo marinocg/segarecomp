@@ -51,42 +51,54 @@ struct SoundEmitter final : M68kRuntimeCEmitter {
 };
 } // namespace
 
-int main(int argc, char **argv) {
-  if (argc < 2 || argc > 1026)
-    return 2;
-  std::ifstream file(argv[1], std::ios::binary);
-  std::vector<uint8_t> data(524288);
-  if (!file.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(data.size())) || file.peek() != EOF)
-    return 2;
+namespace {
+// One 512 KiB sound RAM image with its explicit computed-transfer roots.
+struct SoundImage {
+  std::vector<uint8_t> data;
   unsigned entry = 0;
-  for (unsigned i = 4; i < 8; ++i)
-    entry = entry * 256 + data[i];
-  if (entry < 8 || entry >= data.size() || (entry & 1))
-    return 2;
-  // Explicit, reviewed roots for computed transfers. No live target discovery.
   std::vector<uint32_t> targets;
-  for (int i = 2; i < argc; ++i) {
+};
+
+bool load(int first, int last, char **argv, SoundImage &image) {
+  if (first >= last)
+    return false;
+  std::ifstream file(argv[first], std::ios::binary);
+  image.data.assign(524288, 0);
+  if (!file.read(reinterpret_cast<char *>(image.data.data()), static_cast<std::streamsize>(image.data.size())) ||
+      file.peek() != EOF)
+    return false;
+  for (unsigned i = 4; i < 8; ++i)
+    image.entry = image.entry * 256 + image.data[i];
+  if (image.entry < 8 || image.entry >= image.data.size() || (image.entry & 1))
+    return false;
+  // Explicit, reviewed roots for computed transfers. No live target discovery.
+  for (int i = first + 1; i < last; ++i) {
     std::string_view text = argv[i];
     uint32_t target = 0;
     auto end = text.data() + text.size();
     auto result = std::from_chars(text.data(), end, target, 16);
-    if (result.ec != std::errc{} || result.ptr != end || target < 8 ||
-        target >= data.size() || (target & 1))
-      return 2;
-    targets.push_back(target);
+    if (result.ec != std::errc{} || result.ptr != end || target < 8 || target >= image.data.size() ||
+        (target & 1))
+      return false;
+    image.targets.push_back(target);
   }
-  std::sort(targets.begin(), targets.end());
-  if (std::adjacent_find(targets.begin(), targets.end()) != targets.end())
-    return 2;
+  std::sort(image.targets.begin(), image.targets.end());
+  return std::adjacent_find(image.targets.begin(), image.targets.end()) == image.targets.end();
+}
+
+// Emits one switch over the image's reachable instructions. A multi-image
+// program marks an unmatched or uncompiled PC through *other instead of
+// stopping, so the dispatcher can offer the PC to the next image. Every case
+// compares its instruction bytes before any side effect.
+bool emit(const SoundImage &image, bool multi, std::ostringstream &output) {
+  const auto &data = image.data;
+  const auto &targets = image.targets;
+  const unsigned entry = image.entry;
+  const char *mismatch = multi ? "{ *other=1; return SH2_CHANGED; }" : "return SH2_CHANGED;";
   SoundEmitter emitter;
   std::set<unsigned> seen, pending{entry};
   pending.insert(targets.begin(), targets.end());
-  std::ostringstream output;
-  output << R"(#include "sound.h"
-#include "segarecomp/cpu/m68k/timing_core.h"
-#include <string.h>
-sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {
-  sat_audio *s=&m->audio;
+  output << R"(  sat_audio *s=&m->audio;
   uint32_t *a=s->a, *d=s->d;
   uint8_t m68k_dbcc_took_branch=0,m68k_scc_true=0;
   uint16_t m68k_timing_mul_source=0,m68k_timing_div_divisor=0;
@@ -106,7 +118,7 @@ sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {
     auto ins = std::get_if<M68kDecodedInstruction>(&decoded);
     if (!ins) {
       if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc))
-        return 2;
+        return false;
       continue;
     }
     auto op = lift_m68k_instruction(*ins);
@@ -133,20 +145,66 @@ sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {
     auto timing = m68k_timing_c_expression(op);
     if (body.empty() || !timing) {
       if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc))
-        return 2;
+        return false;
       continue;
     }
     output << "case " << pc << ": { if(memcmp(m->sound_ram+" << pc << ",(const uint8_t[]){";
     for (unsigned j = pc; j < c.continuation; ++j)
       output << unsigned(data.at(j)) << ",";
-    output << "}," << c.continuation-pc << ")) return SH2_CHANGED;\n" << body
+    output << "}," << c.continuation-pc << ")) " << mismatch << "\n" << body
               << "\n*cycles=" << *timing << "; s->pc=pc; return SH2_OK; }\n";
     for (auto edge : edges.successors)
       pending.insert(edge.target);
     if (edges.stacked == M68kStackedContinuationKind::call_continuation)
       pending.insert(edges.stacked_address);
   }
-  output << "default: return SH2_MISSING; } }\n";
+  output << (multi ? "default: *other=2; return SH2_MISSING; } }\n" : "default: return SH2_MISSING; } }\n");
+  return true;
+}
+} // namespace
+
+int main(int argc, char **argv) {
+  if (argc < 2 || argc > 1026)
+    return 2;
+  // Images are separated by "--". A later image is a program the guest
+  // uploads over an earlier one, for example a title replacing the
+  // firmware sound driver; each keeps its own reset entry and roots.
+  std::vector<SoundImage> images;
+  for (int first = 1; first < argc;) {
+    int last = first;
+    while (last < argc && std::string_view(argv[last]) != "--")
+      ++last;
+    SoundImage image;
+    if (!load(first, last, argv, image) || images.size() == 8)
+      return 2;
+    images.push_back(std::move(image));
+    first = last + 1;
+    if (last + 1 == argc)
+      return 2;
+  }
+  std::ostringstream output;
+  output << R"(#include "sound.h"
+#include "segarecomp/cpu/m68k/timing_core.h"
+#include <string.h>
+)";
+  if (images.size() == 1) {
+    output << "sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {\n";
+    if (!emit(images[0], false, output))
+      return 2;
+  } else {
+    for (size_t k = 0; k < images.size(); ++k) {
+      output << "static sh2_stop sat_audio_image" << k
+             << "(sat_machine *m, unsigned *cycles, int *other) {\n";
+      if (!emit(images[k], true, output))
+        return 2;
+    }
+    output << "sh2_stop sat_audio_step(sat_machine *m, unsigned *cycles) {\n"
+              "  int changed = 0;\n";
+    for (size_t k = 0; k < images.size(); ++k)
+      output << "  { int other = 0; sh2_stop r = sat_audio_image" << k
+             << "(m, cycles, &other); if (!other) return r; changed |= other == 1; }\n";
+    output << "  return changed ? SH2_CHANGED : SH2_MISSING;\n}\n";
+  }
   std::cout << output.str();
   return std::cout.good() ? 0 : 1;
 }

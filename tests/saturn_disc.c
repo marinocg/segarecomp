@@ -131,7 +131,7 @@ static void session_and_auth(sat_cd *cd) {
   assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0x100 &&
          get(SAT_CR1 + 12) == 150 + 22 && get(SAT_HIRQ) == SAT_CMOK);
   request(0x0301, 0, 0, 0);
-  assert(get(SAT_CR1 + 8) == 0x100 && get(SAT_CR1 + 12) == 150);
+  assert(get(SAT_CR1 + 8) == 0x100 && get(SAT_CR1 + 12) == 0);
   uint32_t last = 0;
   put(SAT_HIRQ, 0);
   put(SAT_CR1, 0x0302);
@@ -162,6 +162,27 @@ static void session_and_auth(sat_cd *cd) {
   assert(cd->buffered);
   uint32_t word = 0;
   assert(sat_bus(cpu, SAT_CD_PIO, 4, 0, &word) == SH2_BUS_ERROR);
+  request(0x0600, 0, 0, 0);
+  // Initialize reports a disc change only for the soft-reset flag.
+  request(0x0400, 0, 0, 0);
+  assert(get(SAT_HIRQ) == SAT_CMOK);
+  request(0x0401, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | 0x20));
+  // Set Sector Length admits only the cooked 2048-byte form.
+  request(0x6000, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x6002);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_UNSUPPORTED);
+  cd->index = 0;
+  // Play Disc with the end position's count flag in CR3's low byte (play
+  // mode in its high byte) is the same request as the 0x8000 form.
+  request(0x3000, 0, 0, 0);
+  request(0x1080, 150, 0x0080, 2);
+  assert(cd->playing && cd->next_fad == 150 && cd->stop_fad == 152);
+  request(0x0400, 0, 0, 0);
 }
 
 static void audio(void *ctx, unsigned fad, const uint8_t *frame) {
@@ -198,10 +219,13 @@ static void streaming(sat_cd *cd) {
   assert(sat_run(&board, 1025) == SH2_BUDGET && !memcmp(board.high, bytes + 20 * 2048, 4096));
   assert(!cd->complete && cd->words == 2048);
   sat_dma_reset(&board);
-  request(0x1080, 150, 0x8000, 5);
-  assert(sat_run(&board, 5) == SH2_BUDGET && cd->next_fad == 154 && (cd->hirq & SAT_BFUL));
+  // One sector more than a partition holds: the last waits on backpressure.
+  request(0x1080, 150, 0x8000, SAT_DEPTH + 1);
+  assert(sat_run(&board, SAT_DEPTH + 1) == SH2_BUDGET && cd->next_fad == 150 + SAT_DEPTH &&
+         (cd->hirq & SAT_BFUL));
   request(0x6200, 1, 0, 2);
-  assert(sat_run(&board, 1) == SH2_BUDGET && cd->partitions[0].count == 3 && !cd->sector_due);
+  assert(sat_run(&board, 1) == SH2_BUDGET && cd->partitions[0].count == SAT_DEPTH - 1 &&
+         !cd->sector_due);
   request(0x6400, 0, 0x100, 2);
   put(SAT_HIRQ, SAT_DRDY);
   for (unsigned i = 0; i < 2048; i++)
@@ -270,14 +294,14 @@ static void drive(sat_cd *cd) {
   request(0x7400, 0, 0, 2);
   assert(cd->partitions[0].count == 1 &&
          !memcmp(cd->partitions[0].data[1], bytes + 20 * 2048, 2048));
-  // Six sectors through a four-sector partition. Interleave the last
-  // command word with the fourth arrival, then consume via PIO.
+  // Two sectors more than a partition holds. Interleave the last command
+  // word with the filling arrival, then consume via PIO.
   file[2] = file[9] = 2;
-  file[11] = file[16] = 48;
+  file[11] = file[16] = (SAT_DEPTH + 2) * 8;
   cd->period = 7;
   bytes[2 * 2048] = 0xab;
   request(0x7400, 0, 0x100, 2);
-  assert(sat_run(&board, 3) == SH2_BUDGET && cd->partitions[1].count == 3);
+  assert(sat_run(&board, SAT_DEPTH - 1) == SH2_BUDGET && cd->partitions[1].count == SAT_DEPTH - 1);
   put(SAT_HIRQ, 0);
   put(SAT_CR1, 0x6300);
   put(SAT_CR1 + 4, 0);
@@ -287,7 +311,7 @@ static void drive(sat_cd *cd) {
   assert((cd->hirq & SAT_CSCT) && (cd->hirq & SAT_DRDY));
   put(SAT_HIRQ, SAT_DRDY);
   assert(sat_run(&board, 2) == SH2_BUDGET && (cd->hirq & SAT_EFLS));
-  assert(cd->partitions[1].count == 4 && !cd->sector_due && get(SAT_CD_DATA) == 0xab00);
+  assert(cd->partitions[1].count == SAT_DEPTH && !cd->sector_due && get(SAT_CD_DATA) == 0xab00);
   for (unsigned i = 1; i < 2048; i++)
     (void)get(SAT_CD_DATA);
   assert((cd->hirq & SAT_EFLS) && (cd->hirq & SAT_EHST) && !cd->buffered);
@@ -295,6 +319,21 @@ static void drive(sat_cd *cd) {
   assert(cd->sector_due && cd->next_fad == 154);
   request(0x7500, 0, 0, 0);
   assert(!cd->sector_due && !cd->file_partition && !cd->partitions[2].count);
+  // A record aliasing a later (audio) track stays listable but cannot be read.
+  uint8_t *alias = p + 2048 + 102;
+  memcpy(alias, file, 34);
+  alias[2] = alias[9] = 30;
+  request(0x7000, 0, 255, 65535);
+  request(0x7200, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 2);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x7400);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0x300);
+  uint32_t id = 3;
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &id) == SH2_MISSING);
+  cd->index = 0;
+  memset(alias, 0, 34);
 }
 
 static void periodic(sat_cd *cd) {

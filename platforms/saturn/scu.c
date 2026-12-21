@@ -122,9 +122,15 @@ static sh2_stop dsp_port(sat_dsp *d, uint64_t now, unsigned off, int write, uint
     d->due = now + 1;
     return SH2_OK;
   }
-  if (off == 0x84 && write && d->pc == d->loaded && d->pc < 256) {
-    d->program[d->pc++] = *x;
-    ++d->loaded;
+  // Program RAM data port: store at the program counter and advance it
+  // modulo the 256-word RAM. loaded is the high-water mark the start
+  // check compares against the compiled image.
+  if (off == 0x84 && write && d->pc < 256) {
+    unsigned at = d->pc;
+    d->program[at] = *x;
+    if (at + 1 > d->loaded)
+      d->loaded = at + 1;
+    d->pc = (at + 1) & 255;
     return SH2_OK;
   }
   if (off == 0x88 && write && *x <= 255) {

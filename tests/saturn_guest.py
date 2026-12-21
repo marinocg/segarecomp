@@ -346,6 +346,23 @@ def run(out, cc, cxx, aot, root, media, sound):
                     root / "tests/saturn_sound.c", sound_unit, *objects, "-o", sound_test],
                    check=True, timeout=60)
     subprocess.run([sound_test, audio], check=True, timeout=10)
+    # A second program uploaded over the first: image 0 compiles different
+    # bytes at the shared entry, so every PC falls through to image 1.
+    other = out / "audio_other.bin"
+    replaced = bytearray(524288)
+    replaced[:12] = bytes.fromhex("00070000 00000008 4e71 60fe")
+    other.write_bytes(replaced)
+    dual_unit = out / "audio_dual.c"
+    dual_unit.write_bytes(subprocess.check_output([sound, other, "--", audio, "80"], timeout=15))
+    dual_test = out / "audio_dual.exe"
+    subprocess.run([cc, *STRICT_C11, *flags, "-I", root / "libs/cpu/m68k/include",
+                    root / "tests/saturn_sound.c", dual_unit, *objects, "-o", dual_test],
+                   check=True, timeout=60)
+    subprocess.run([dual_test, audio], check=True, timeout=10)
+    for bad in ([sound, audio, "--"], [sound, audio, "--", "--", audio]):
+        result = subprocess.run(bad, capture_output=True, timeout=15)
+        if result.returncode != 2 or result.stdout:
+            raise RuntimeError("invalid sound images emitted code")
     chunks = out / "chunks.exe"
     subprocess.run([cc, *STRICT_C11, *flags, root / "tests/saturn_chunks.c", *objects,
                     "-o", chunks], check=True, timeout=60)
@@ -708,9 +725,10 @@ def run(out, cc, cxx, aot, root, media, sound):
     explicit = subprocess.check_output([*reset, "20000210"], timeout=15)
     if table != explicit or table == program.read_bytes():
         raise AssertionError("table root did not resolve exactly one indirect target")
-    if subprocess.check_output([*reset, *(["20000210"] * 128)], timeout=15) != explicit:
+    # Staged firmware repeats its ROM claims per stage: 1022 claims are admitted.
+    if subprocess.check_output([*reset, *(["20000210"] * 1022)], timeout=15) != explicit:
         raise AssertionError("bounded firmware roots must deduplicate")
-    if subprocess.run([*reset, *(["20000210"] * 129)], capture_output=True, timeout=15).returncode != 2:
+    if subprocess.run([*reset, *(["20000210"] * 1023)], capture_output=True, timeout=15).returncode != 2:
         raise AssertionError("too many firmware claims")
     inferred = subprocess.check_output([*reset, "calls@20000210+2"], timeout=15)
     unrelated = subprocess.check_output([*reset, "calls@20000212+2"], timeout=15)

@@ -190,6 +190,13 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   if (off != 0x1f || !m->command_ticks ||
       UINT64_MAX - m->now < (uint64_t)m->command_ticks + (*x == SAT_SSHON ? m->release_ticks : 0u))
     return SH2_BUS_ERROR;
+  // MSHON: the master SH-2 is already running, so the command only
+  // completes. Its code is zero, the idle sentinel, so track it as 0x100.
+  if (!*x) {
+    m->command = 0x100;
+    m->command_due = m->now + m->command_ticks;
+    return SH2_OK;
+  }
   switch (*x) {
   case SAT_SSHON:
   case SAT_SSHOFF:
@@ -269,6 +276,8 @@ void sat_smpc_complete(sat_machine *m) {
   case 0x19:
   case 0x1a:
     m->smpc.reset_disabled = m->command == 0x1a;
+    break;
+  case 0x100:
     break;
   case SAT_SSHON:
   case SAT_SSHOFF:

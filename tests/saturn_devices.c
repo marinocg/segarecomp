@@ -220,6 +220,31 @@ static void resources(void) {
   assert(sat_bus(m.chip + 1, 0xffffffe0, 4, 0, &value) == SH2_OK && value == 0x83f0);
 }
 
+// Registers a title's startup code clears or polls before taking over.
+static void startup_registers(void) {
+  start();
+  assert(put(0xfffffe71, 1, 0) == SH2_OK && put(0xfffffe72, 1, 0) == SH2_OK);
+  assert(get(0xfffffe71, 1) == 0 && put(0xfffffe72, 1, 1) == SH2_UNSUPPORTED);
+  assert(put(0xffffffb8, 4, 0) == SH2_OK && put(0xffffffb8, 4, 1) == SH2_BUS_ERROR);
+  assert(put(0xffffffec, 4, 0xa55a007c) == SH2_OK && get(0xffffffec, 4) == 0x7c);
+  assert(put(0xffffffec, 4, 0xa55a007d) == SH2_UNSUPPORTED);
+  assert((get(0xfffffee0, 2) & 0x8000) && get(0xfffffee0, 1) == 0x80);
+  m.smpc.reset_pressed = 1;
+  assert(!(get(0xfffffee0, 2) & 0x8000));
+  m.smpc.reset_pressed = 0;
+  command(0); // MSHON completes without effect on the running master.
+  assert(!m.chip[0].held);
+  // The DSP program port stores at the program counter and wraps.
+  assert(put(SAT_SCU + 0x80, 4, 0x8000) == SH2_OK);
+  for (unsigned i = 0; i < 3; ++i)
+    assert(put(SAT_SCU + 0x84, 4, i + 1) == SH2_OK);
+  assert(m.dsp.loaded == 3 && m.dsp.pc == 3 && m.dsp.program[2] == 3);
+  assert(put(SAT_SCU + 0x80, 4, 0) == SH2_OK);
+  for (unsigned i = 0; i < 256; ++i)
+    assert(put(SAT_SCU + 0x84, 4, 0xf0000000u) == SH2_OK);
+  assert(m.dsp.loaded == 256 && m.dsp.pc == 3 && m.dsp.program[0] == 0xf0000000u);
+}
+
 static void triggered(void) {
   start();
   sat_video_init(&video, 0);
@@ -685,6 +710,7 @@ int main(void) {
   triggered();
   clipping();
   resources();
+  startup_registers();
   textures();
   input();
   b_bus();

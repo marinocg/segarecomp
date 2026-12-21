@@ -24,7 +24,7 @@ typedef struct {
   uint64_t dma_due;
   uint32_t divisor, high, low, dvcr, div_vector;
   int overflow_result;
-  uint8_t wtcsr, wtcnt, rstcsr, sbycr, wt_seen;
+  uint8_t wtcsr, wtcnt, rstcsr, sbycr, wt_seen, drcr[2];
   uint64_t watchdog_due;
   uint8_t smr, brr, scr, tdr, ssr, rdr, serial_seen, shift, transmitting;
   uint8_t rx_byte, rx_error;

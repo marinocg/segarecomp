@@ -516,10 +516,10 @@ static sh2_stop bsc(sat_onchip *r, unsigned off, unsigned w, int write, uint32_t
   case 0x1ec:
     if (!write)
       *v = r->mcr;
-    else if (*v & 0xff07)
+    else if (*v & 0xff03)
       return SH2_UNSUPPORTED;
     else
-      r->mcr = (uint16_t)*v;
+      r->mcr = (uint16_t)*v; // RMD (bit 2, self-refresh) is stored state only.
     break;
   case 0x1e8:
     if (write) {
@@ -647,12 +647,27 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
       *v = r->sbycr;
     return SH2_OK;
   }
+  // DMA request/response selection. Only the reset value (DREQ) is
+  // modeled; the on-chip serial request sources are refused.
+  if ((off == 0x71 || off == 0x72) && w == 1) {
+    if (write) {
+      if (*v & 255)
+        return SH2_UNSUPPORTED;
+      r->drcr[off - 0x71] = 0;
+    } else
+      *v = r->drcr[off - 0x71];
+    return SH2_OK;
+  }
   if (off >= 0x100 && off < 0x140 && (w == 4 || (w == 2 && ((off & 31) == 8 || (off & 31) == 12))))
     return div_register(r, off, write, v);
   if (off >= 0x140 && off < 0x180)
     return ubc(r, off, w, write, v);
   if (off >= 0x180 && off <= 0x1b0 && w == 4)
     return dma_register(c, off, write, v);
+  // Reserved longword after DMAOR. Startup code clears it with the DMAC;
+  // only that zero store is admitted, as a no-op (hardware effect unverified).
+  if (off == 0x1b8 && w == 4 && write && !*v)
+    return SH2_OK;
   if (off >= 0x1e0)
     return bsc(r, off, w, write, v, now);
   switch (off & ~1u) {
@@ -667,6 +682,12 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
   case 0x68:
     return word(&r->vcrd, off, w, write, v, 0x7f00);
   case 0xe0:
+    // NMIL (bit 15) reads the NMI pin, which idles high and is driven low
+    // only while the reset button holds it.
+    if (!write) {
+      uint16_t level = (uint16_t)(r->icr | (c->board->smpc.reset_pressed ? 0 : 0x8000));
+      return word(&level, off, w, 0, v, 0xffff);
+    }
     return word(&r->icr, off, w, write, v, 0x0101);
   case 0xe2:
     return word(&r->ipra, off, w, write, v, 0xfff0);

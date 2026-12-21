@@ -257,7 +257,14 @@ static int extent(const sat_cd *cd, const uint8_t *r, unsigned *block, unsigned 
       return 0;
   *block = sat_read_be(r + 6, 4);
   *size = sat_read_be(r + 14, 4);
-  return *block < cd->sectors && *size <= (cd->sectors - *block) * 2048;
+  // A record may describe an extent outside the supplied data track (for
+  // example a file aliasing a later audio track). It stays listable; only
+  // reads and directory changes require the extent inside the cooked data.
+  (void)cd;
+  return *block <= 0x1fffff - 150 && (*size + 2047ull) / 2048 <= 0x1fffffu - 150 - *block;
+}
+static int cooked(const sat_cd *cd, unsigned block, unsigned size) {
+  return block < cd->sectors && size <= (cd->sectors - block) * 2048;
 }
 static sh2_stop filesystem(sat_cd *cd, unsigned op, unsigned last) {
   unsigned id = ((cd->cr[2] & 255u) << 16) | last;
@@ -272,7 +279,8 @@ static sh2_stop filesystem(sat_cd *cd, unsigned op, unsigned last) {
       return SH2_BAD_INPUT;
     const uint8_t *p = cd->disc + 16 * 2048;
     unsigned block, size;
-    if (memcmp(p, "\1CD001\1", 7) || !extent(cd, p + 156, &block, &size) || !(p[181] & 2) || !size)
+    if (memcmp(p, "\1CD001\1", 7) || !extent(cd, p + 156, &block, &size) || !cooked(cd, block, size) ||
+        !(p[181] & 2) || !size)
       return SH2_BAD_INPUT;
     cd->directory = block;
     cd->dir_size = size;
@@ -302,6 +310,8 @@ static sh2_stop filesystem(sat_cd *cd, unsigned op, unsigned last) {
         payload(cd, 12);
         return SH2_OK;
       }
+      if ((op == 0x70 || op == 0x74) && !cooked(cd, block, size))
+        return SH2_MISSING;
       if (op == 0x70 && (r[25] & 2) && size) {
         cd->directory = block;
         cd->dir_size = size;
@@ -358,7 +368,8 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
     cd->disconnected = 0;
     memset(cd->partitions, 0, sizeof cd->partitions);
     memset(cd->filters, 0, sizeof cd->filters);
-    response(cd, cd->disc ? 0x200 : 0x700, 0, 0, 0, 0x20);
+    // Only the soft-reset flag (CR1 bit 0) re-reports a disc change.
+    response(cd, cd->disc ? 0x200 : 0x700, 0, 0, 0, cd->cr[0] & 1 ? 0x20 : 0);
     return SH2_OK;
   }
   if (!cd->disc || !cd->sectors || cd->sectors > 0x1fffff)
@@ -390,12 +401,21 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
   }
   if (op == 3) {
     // Get Session Info. Every modeled image is one session. Session 0 reports the
-    // session count and lead-out, session 1 its first track and start address.
+    // session count and lead-out FAD, session 1 its number and its start relative
+    // to the first data sector (firmware adds the 150-frame pregap itself).
     unsigned session = cd->cr[0] & 255;
     if (cd->cr[1] || cd->cr[2] || last || session > 1)
       return SH2_BAD_INPUT;
-    unsigned value = session ? 150 : end;
+    unsigned value = session ? 0 : end;
     response(cd, cd->playing ? 0x300 : 0x200, 0, 1u << 8 | ((value >> 16) & 255), value & 65535, 0);
+    return SH2_OK;
+  }
+  if (op == 0x60) {
+    // Set Sector Length: only the 2048-byte cooked form (code 0) for both
+    // the get (CR1 low byte) and put (CR2 high byte) sides.
+    if (cd->cr[0] & 255 || cd->cr[1] || cd->cr[2] || last)
+      return SH2_UNSUPPORTED;
+    response(cd, cd->playing ? 0x300 : 0x200, 0, 0, 0, SAT_ESEL);
     return SH2_OK;
   }
   if (op == 0x50) {
@@ -485,6 +505,10 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
 // DRDY and EHST are latched until a guest writes zero to their bits.
 static sh2_stop command(sat_cd *cd, uint16_t last) {
   unsigned op = cd->cr[0] >> 8;
+  // Play Disc: CR3's high byte is the play mode and its low byte bit 7 marks a
+  // sector-count end position. Normalize that form to the count encoding below.
+  if (op == 0x10 && (cd->cr[2] & 0x80))
+    cd->cr[2] = (uint16_t)(0x8000 | (cd->cr[2] & 127));
   if (op == 0x10 && (cd->cr[0] & 128) && (cd->cr[2] & 0xff80) == 0x8000) {
     unsigned start = ((cd->cr[0] & 127u) << 16) | cd->cr[1];
     unsigned length = ((cd->cr[2] & 127u) << 16) | last;
@@ -510,7 +534,7 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
   if (op == 0x63 && !cd->buffered && cd->disc)
     return drive(cd, op, last);
   if ((!op && cd->disc) || op == 2 || op == 3 || op == 0xe0 || op == 0xe1 || op == 4 || op == 6 || op == 0x11 || op == 0x20 ||
-      op == 0x61 || op == 0x62 || op == 0x64 || op == 0x50 || op == 0x67 || (op >= 0x70 && op <= 0x75))
+      op == 0x61 || op == 0x62 || op == 0x64 || op == 0x50 || op == 0x60 || op == 0x67 || (op >= 0x70 && op <= 0x75))
     return drive(cd, op, last);
   if (op == 0x30 || op == 0x40 || op == 0x42 || op == 0x44 || op == 0x46 || op == 0x48 ||
       op == 0x51)
