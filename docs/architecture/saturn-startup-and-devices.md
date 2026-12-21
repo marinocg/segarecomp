@@ -401,7 +401,8 @@ layout is cited.
 - **Initialize CD System (0x04)** never reports the disc-change flag (DCHG), with or without the
   soft-reset flag (CR1 bit 0). The firmware clears DCHG before reading the IP header and aborts if
   it is raised again. It issues the soft-reset form just before the handoff, and a title that
-  then sees DCHG exits to the system menu.
+  then sees DCHG exits to the system menu. It always raises ESEL, which titles wait for before
+  their next command (Yabause reference, not hardware-qualified).
 - **Get Session Info** for session 1 reports start 0. Firmware adds the 150-frame pregap itself
   when it reads the IP sectors.
 - **Play Disc (0x10)**: CR3's high byte is the play mode. The end position's sector-count flag is

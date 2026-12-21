@@ -370,8 +370,10 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
     memset(cd->filters, 0, sizeof cd->filters);
     // Initialize never reports a disc change, not even for the soft-reset
     // flag (CR1 bit 0): firmware issues that form just before handing over,
-    // and titles exit to the system menu when DCHG is then set.
-    response(cd, cd->disc ? 0x200 : 0x700, 0, 0, 0, 0);
+    // and titles exit to the system menu when DCHG is then set. It ends any
+    // selector operation (ESEL), which titles wait for before their next
+    // command (Yabause reference, not hardware-qualified).
+    response(cd, cd->disc ? 0x200 : 0x700, 0, 0, 0, 0x40);
     return SH2_OK;
   }
   if (!cd->disc || !cd->sectors || cd->sectors > 0x1fffff)
