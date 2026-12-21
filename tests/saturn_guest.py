@@ -1,7 +1,7 @@
 """MPL-2.0 authored SH-2 probe. No firmware, SDK, host MMIO or state injection."""
 from hashlib import sha256
 from pathlib import Path
-import os
+import sys
 import subprocess
 import tempfile
 from host_cc import STRICT_C11
@@ -727,11 +727,14 @@ def run(out, cc, cxx, aot, root, media, sound):
     if table != explicit or table == program.read_bytes():
         raise AssertionError("table root did not resolve exactly one indirect target")
     # Staged firmware repeats its ROM claims per stage: 65536 claims are admitted.
-    # A Windows command line cannot carry the boundary, so check a count that fits.
-    limit = 3000 if os.name == "nt" else 65536
+    # Only Linux's argument space carries the boundary (Windows limits the command
+    # line to 32 KiB, macOS argv plus environment to 1 MiB), so elsewhere check a
+    # count that fits.
+    boundary = sys.platform.startswith("linux")
+    limit = 65536 if boundary else 3000
     if subprocess.check_output([*reset, *(["20000210"] * limit)], timeout=15) != explicit:
         raise AssertionError("bounded firmware roots must deduplicate")
-    if os.name != "nt" and subprocess.run([*reset, *(["20000210"] * 65537)], capture_output=True,
+    if boundary and subprocess.run([*reset, *(["20000210"] * 65537)], capture_output=True,
                                           timeout=15).returncode != 2:
         raise AssertionError("too many firmware claims")
     inferred = subprocess.check_output([*reset, "calls@20000210+2"], timeout=15)
