@@ -99,6 +99,18 @@ static sh2_stop selector(sat_cd *cd, unsigned last) {
         f->partition = yes + 1;
       if (arg & 2)
         f->next = no == 255 ? 0 : no + 1;
+    } else if (op == 0x52 && !arg) {
+      // Calculate Actual Size of whole cooked sectors, in words.
+      if (value == 0xffff || last == 0xffff || !last || value + last > cd->partitions[n].count)
+        return SH2_UNSUPPORTED;
+      cd->actual = last * 1024u;
+    } else if (op == 0x53 && !arg && !value && !last && !(cd->cr[2] & 255)) {
+      cd->cr[0] = (uint16_t)(0x0200 | ((cd->actual >> 16) & 255));
+      cd->cr[1] = (uint16_t)cd->actual;
+      cd->cr[2] = cd->cr[3] = 0;
+      cd->hirq = SAT_CMOK;
+      cd->index = 0;
+      return SH2_OK;
     } else if (op == 0x51 && !arg && !last && !value) {
       cd->cr[0] = 0x0200;
       cd->cr[1] = cd->cr[2] = 0;
@@ -544,7 +556,7 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
       op == 0x61 || op == 0x62 || op == 0x64 || op == 0x50 || op == 0x60 || op == 0x67 || (op >= 0x70 && op <= 0x75))
     return drive(cd, op, last);
   if (op == 0x30 || op == 0x40 || op == 0x42 || op == 0x44 || op == 0x46 || op == 0x48 ||
-      op == 0x51)
+      op == 0x51 || op == 0x52 || op == 0x53)
     return selector(cd, last);
   if (op == 1 && !cd->buffered) {
     // Synthetic controller revision 1 without an MPEG expansion.

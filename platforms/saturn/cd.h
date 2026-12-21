@@ -52,6 +52,7 @@ typedef struct sat_cd {
   uint64_t sector_due, report_due;
   unsigned report_period, reply_pending;
   unsigned period, next_fad, stop_fad, file_partition;
+  unsigned actual; // Calculate Actual Size result in words
   void (*audio)(void *, unsigned, const uint8_t *);
   void *audio_context;
   const uint8_t (*subheaders)[4];

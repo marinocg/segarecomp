@@ -95,6 +95,18 @@ static void mode1_filter(sat_cd *cd) {
   request(0x3000, 0, 0, 0);
   put(SAT_HIRQ, 0);
   assert(play(19) == SH2_OK && (cd->hirq & SAT_CSCT) && cd->partitions[0].count == 1);
+  // Calculate and get the actual size of the buffered sector in words.
+  request(0x5200, 0, 0, 1);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
+  request(0x5300, 0, 0, 0);
+  assert(get(SAT_CR1) == 0x0200 && get(SAT_CR1 + 4) == 1024 && get(SAT_HIRQ) == SAT_CMOK);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x5200);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  uint32_t two = 2;
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &two) == SH2_UNSUPPORTED);
+  cd->index = 0;
   request(0x4200, 0, 1, 0);
   put(SAT_HIRQ, 0);
   assert(play(20) == SH2_OK && !(cd->hirq & SAT_CSCT) && cd->partitions[0].count == 1);

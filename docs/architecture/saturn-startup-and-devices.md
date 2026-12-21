@@ -411,6 +411,9 @@ layout is cited.
   read before taking it.
 - **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
   coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
+- **Calculate / Get Actual Size (0x52, 0x53)** count whole buffered cooked sectors in a partition,
+  1024 words each. An offset or count outside the buffered sectors, or the 0xffff forms, are
+  unsupported.
 - **Set Sector Length (0x60)** admits only the 2048-byte form for both directions. A code of 0xff
   leaves that direction unchanged. It raises ESEL.
 - **Filesystem:** a directory record whose extent lies outside the supplied data track (an alias
