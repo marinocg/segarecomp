@@ -221,6 +221,33 @@ static void resources(void) {
 }
 
 // Registers a title's startup code clears or polls before taking over.
+// The SH-2 DMAC reaches VDP1 and VDP2 through the external bus, including
+// through the cache-through alias. Other device addresses stay refused.
+static void local_video_dma(void) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  video.edge = 100;
+  assert(put(SAT_HIGH, 4, 0x01234567) == SH2_OK && put(SAT_HIGH + 4, 4, 0x89abcdef) == SH2_OK);
+  const uint32_t targets[] = {0x20000000u + SAT_V1, SAT_V2 + 0x100};
+  for (unsigned t = 0; t < 2; ++t) {
+    assert(put(0xffffff80, 4, SAT_HIGH) == SH2_OK && put(0xffffff84, 4, targets[t]) == SH2_OK);
+    assert(put(0xffffff88, 4, 4) == SH2_OK && put(0xffffff8c, 4, 0x5601) == SH2_OK);
+    assert(put(0xffffffb0, 4, 9) == SH2_OK);
+    for (unsigned j = 0; j < 4096 && get(0xffffff88, 4); ++j)
+      assert(sat_run(&m, 1) == SH2_BUDGET);
+    assert(!get(0xffffff88, 4) && (get(0xffffff8c, 4) & 2));
+    assert(get(targets[t], 4) == 0x01234567 && get(targets[t] + 4, 4) == 0x89abcdef);
+    assert(put(0xffffff8c, 4, 0) == SH2_OK && put(0xffffffb0, 4, 0) == SH2_OK);
+  }
+  assert(put(0xffffff84, 4, SAT_SCU) == SH2_OK && put(0xffffff88, 4, 1) == SH2_OK);
+  assert(put(0xffffff8c, 4, 0x5601) == SH2_OK && put(0xffffffb0, 4, 1) == SH2_OK);
+  sh2_stop result = SH2_BUDGET;
+  for (unsigned j = 0; j < 64 && result == SH2_BUDGET; ++j)
+    result = sat_run(&m, 1);
+  assert(result == SH2_BUS_ERROR);
+}
+
 static void startup_registers(void) {
   start();
   assert(put(0xfffffe71, 1, 0) == SH2_OK && put(0xfffffe72, 1, 0) == SH2_OK);
@@ -711,6 +738,7 @@ int main(void) {
   clipping();
   resources();
   startup_registers();
+  local_video_dma();
   textures();
   input();
   b_bus();

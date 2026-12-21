@@ -1,6 +1,7 @@
 // SH7604 peripheral registers. Offsets relative to FFFFFE00.
 // Timing here is the documented logical clock ratio on a synthetic board.
 #include "internal.h"
+#include "video.h"
 
 enum { MAX_SERIAL_TICKS = 384 * 256 * 64 }; // 8 parity 2 stop bits with maximum BRR and prescale
 static const unsigned watchdog_period[] = {2, 64, 128, 256, 512, 1024, 4096, 8192};
@@ -214,6 +215,13 @@ static uint32_t advance(uint32_t a, unsigned mode, unsigned w) {
   return mode == 1 ? a + w : mode == 2 ? a - w : a;
 }
 
+// The physical VDP1/VDP2 address for a cache-through or direct DMAC
+// address, or zero when it is not a video address or no video is attached.
+static uint32_t video_address(const sat_machine *m, uint32_t a) {
+  uint32_t p = a >> 29 == 1 ? a & 0x1fffffffu : a;
+  return m->video && p >= SAT_V1 && p < SAT_TVMD + 0x120 ? p : 0;
+}
+
 // §9. One complete physical beat per synthetic grant. No CPU aliases or
 // cache snooping. Validate source and destination before consuming a request.
 static sh2_stop transfer(sat_chip *c, uint64_t now) {
@@ -229,12 +237,40 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
     r->dma_due = 0;
     return SH2_OK;
   }
-  const uint8_t *src = sat_source(c->board, d->src, w);
-  uint8_t *dst = sat_ram(c->board, d->dst, w);
-  if (!src || !dst)
+  sat_machine *m = c->board;
+  const uint8_t *src = sat_source(m, d->src, w);
+  uint8_t *dst = sat_ram(m, d->dst, w);
+  // VDP1 and VDP2 are external-bus devices. A beat waits for the same VDP2
+  // access grant a CPU access waits for, and nothing else is reachable.
+  uint32_t ps = video_address(m, d->src), pd = video_address(m, d->dst);
+  if ((!src && !ps) || (!dst && !pd))
     return SH2_BUS_ERROR;
-  uint32_t x = sat_read_be(src, w);
-  sat_write_be(dst, w, x);
+  uint64_t due = now;
+  if (ps && ps - SAT_V2 < sizeof m->video->v2)
+    due = sat_video_grant(m->video, ps, now);
+  if (pd && pd - SAT_V2 < sizeof m->video->v2) {
+    uint64_t at = sat_video_grant(m->video, pd, now);
+    due = at > due ? at : due;
+  }
+  if (due > now) {
+    r->dma_due = due;
+    return SH2_OK;
+  }
+  uint32_t x = 0;
+  if (src)
+    x = sat_read_be(src, w);
+  else {
+    sh2_stop result = sat_video_bus(m->video, now, ps, w, 0, &x);
+    if (result != SH2_OK)
+      return result;
+  }
+  if (dst)
+    sat_write_be(dst, w, x);
+  else {
+    sh2_stop result = sat_video_bus(m->video, now, pd, w, 1, &x);
+    if (result != SH2_OK)
+      return result;
+  }
   d->src = advance(d->src, (d->control >> 12) & 3, w);
   d->dst = advance(d->dst, d->control >> 14, w);
   d->count = (d->count - 1) & 0xffffff;

@@ -242,6 +242,13 @@ static void controls(void) {
   store(master, SAT_COMREG, 1, SAT_SSHOFF);
   m.chip[1].ready = m.command_due;
   assert(sat_run(&m, 1) == SH2_BUDGET && !m.chip[1].capture && m.chip[1].held);
+  // A redundant SSHOFF is accepted, completes, and leaves the slave held.
+  store(master, SAT_COMREG, 1, SAT_SSHOFF);
+  for (int j = 0; j < 4096 && m.command; ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(!m.command && m.chip[1].held);
+  x = SAT_SSHOFF;
+  assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &x) == SH2_OK);
   boot();
   master->deadline_enabled = 1;
   master->deadline = 4;

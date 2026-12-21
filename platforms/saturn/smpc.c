@@ -198,10 +198,13 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
     return SH2_OK;
   }
   switch (*x) {
+  // SSHOFF of a held slave only reasserts its reset, which titles do
+  // before SSHON. SSHON of a running slave stays refused.
   case SAT_SSHON:
-  case SAT_SSHOFF:
-    if ((*x == SAT_SSHON) != m->chip[SAT_SLAVE].held)
+    if (!m->chip[SAT_SLAVE].held)
       return SH2_BUS_ERROR;
+    break;
+  case SAT_SSHOFF:
     break;
   case 6:
   case 7:

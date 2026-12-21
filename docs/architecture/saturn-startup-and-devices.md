@@ -414,6 +414,11 @@ layout is cited.
   high.
 - **SMPC MSHON (0x00)** completes without effect. Its code is the idle sentinel, so it is
   tracked internally as 0x100.
+- **SH-2 DMAC to video:** a channel beat may read or write VDP1 and VDP2 (VRAM, CRAM and
+  registers, including cache-through aliases) through the external bus. A VDP2 beat waits for the
+  same access grant a CPU access waits for. Other device addresses still raise a bus error.
+- **SMPC SSHOFF (0x03)** of an already-held slave completes and only reasserts its reset. Titles
+  issue it before SSHON. SSHON of a running slave is still refused.
 - **SCU DSP:** the program data port stores at the program counter and wraps at 256. The
   high-water mark is what the start check compares against the compiled image.
 - **Sound programs:** `saturn-sound-aot` accepts several RAM images separated by `--`, for
