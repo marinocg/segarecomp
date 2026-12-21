@@ -96,7 +96,7 @@ std::vector<Range> ranges(const Value &stage, const char *key) {
 }
 
 Map read(const Value &doc) {
-  closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages", "code", "derived"}, "the map");
+  closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages", "code", "derived", "sound", "dsp"}, "the map");
   if (text(doc, "format") != "segarecomp-recompilation-map") fail("not a recompilation map");
   if (member(doc, "schema", Kind::number).number != 1) fail("unsupported schema (this product reads schema 1)");
   Map map;
@@ -242,6 +242,63 @@ Map read(const Value &doc) {
         entry.roots.push_back(offset);
       }
       map.code.push_back(std::move(entry));
+    }
+  }
+
+  auto range_of = [&](const Value &item, const char *what, std::string &source, std::uint32_t &offset, std::uint32_t &length) {
+    source = text(item, "source");
+    offset = hex(item, "offset", what);
+    length = hex(item, "length", what);
+    auto found = sizes.find(source);
+    if (found == sizes.end()) fail(std::string(what) + " names an undeclared source");
+    if (!length || offset > found->second || length > found->second - offset) fail(std::string(what) + " is empty or lies outside its source");
+  };
+  if (const Value *sound = doc.find("sound")) {
+    if (sound->kind != Kind::array || sound->items.size() > kMaxPrograms) fail("\"sound\" is not an array of at most eight programs");
+    for (const Value &item : sound->items) {
+      closed(item, {"segments", "roots"}, "a sound program");
+      SoundProgram program;
+      const Value &segments = member(item, "segments", Kind::array);
+      if (segments.items.empty() || segments.items.size() > kMaxRanges) fail("a sound program has one to 4096 segments");
+      std::uint32_t end = 0;
+      std::size_t words = 0;
+      for (const Value &seg : segments.items) {
+        Placement p;
+        if (seg.kind == Kind::object && seg.find("words") != nullptr) {
+          closed(seg, {"address", "words"}, "a sound segment");
+          for (const Value &w : member(seg, "words", Kind::array).items) p.words.push_back(hex(w, "a sound word"));
+          words += p.words.size();
+          if (p.words.empty() || words > kMaxSoundWords) fail("a sound program has at most 64 literal words");
+          p.length = static_cast<std::uint32_t>(p.words.size() * 4);
+        } else {
+          closed(seg, {"address", "source", "offset", "length"}, "a sound segment");
+          range_of(seg, "a sound segment", p.source, p.offset, p.length);
+        }
+        p.address = hex(seg, "address", "a sound segment");
+        if (p.address < end || p.address > kSoundRamBytes || p.length > kSoundRamBytes - p.address) fail("sound segments are not sorted, disjoint and inside sound RAM");
+        end = p.address + p.length;
+        program.segments.push_back(std::move(p));
+      }
+      const Value &roots = member(item, "roots", Kind::array);
+      if (roots.items.size() > kMaxRanges) fail("a sound program has at most 4096 roots");
+      for (const Value &root : roots.items) {
+        std::uint32_t pc = hex(root, "a sound root");
+        if (pc < 8 || pc >= kSoundRamBytes || (pc & 1U)) fail("a sound root is odd or outside sound RAM");
+        if (!program.roots.empty() && pc <= program.roots.back()) fail("sound roots are not sorted and unique");
+        program.roots.push_back(pc);
+      }
+      map.sound.push_back(std::move(program));
+    }
+  }
+  if (const Value *dsp = doc.find("dsp")) {
+    if (dsp->kind != Kind::array || dsp->items.size() > kMaxPrograms) fail("\"dsp\" is not an array of at most eight programs");
+    for (const Value &item : dsp->items) {
+      closed(item, {"source", "offset", "length", "reserved_x"}, "a DSP program");
+      DspProgram program;
+      range_of(item, "a DSP program", program.source, program.offset, program.length);
+      if (program.length > 1024 || (program.length & 3U)) fail("a DSP program is 1 to 256 words");
+      if (item.find("reserved_x") != nullptr) program.reserved_x = member(item, "reserved_x", Kind::boolean).flag;
+      map.dsp.push_back(std::move(program));
     }
   }
 
@@ -404,6 +461,21 @@ ResolveResult resolve(const Map &map, const Media &media) {
     if (!out.available) missing[d.id] = true;
   }
   for (const Code &code : map.code) result.code.push_back(missing.count(code.source) ? std::vector<std::uint8_t>{} : bytes.at(code.source));
+  for (const SoundProgram &program : map.sound) {
+    auto &image = result.sound.emplace_back();
+    if (std::any_of(program.segments.begin(), program.segments.end(), [&](const Placement &p) { return missing.count(p.source) != 0; })) continue;
+    image.resize(kSoundRamBytes);
+    for (const Placement &p : program.segments) {
+      if (!p.source.empty()) std::copy_n(bytes.at(p.source).begin() + p.offset, p.length, image.begin() + p.address);
+      for (std::size_t i = 0; i < p.length && p.source.empty(); ++i) image[p.address + i] = static_cast<std::uint8_t>(p.words[i / 4] >> (24 - 8 * (i % 4)));
+    }
+  }
+  for (const DspProgram &program : map.dsp) {
+    auto &words = result.dsp.emplace_back();
+    if (missing.count(program.source)) continue;
+    auto first = bytes.at(program.source).begin() + program.offset;
+    words.assign(first, first + program.length);
+  }
   for (const Stage &stage : map.stages) {
     auto &out = result.stages.emplace_back();
     for (const Image &image : stage.images) {

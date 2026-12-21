@@ -6,7 +6,8 @@ target_include_directories(saturn_runtime PUBLIC
 segarecomp_enable_warnings(saturn_runtime)
 
 add_executable(saturn-sound-aot sound_aot.cpp)
-target_link_libraries(saturn-sound-aot PRIVATE segarecomp::codegen_c11_m68k)
+target_link_libraries(saturn-sound-aot PRIVATE segarecomp::media segarecomp::codegen_c11_m68k)
+target_include_directories(saturn-sound-aot PRIVATE ${PROJECT_SOURCE_DIR}/libs/codegen/c11/include)
 segarecomp_enable_warnings(saturn-sound-aot)
 
 add_executable(saturn-aot aot.cpp)

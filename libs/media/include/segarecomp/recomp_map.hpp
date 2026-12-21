@@ -26,6 +26,9 @@ inline constexpr std::size_t kMaxRanges = 4096;   // calls or tables, per stage
 inline constexpr std::uint32_t kMaxSourceBytes = 1U << 20;  // larger than any image the target can hold
 inline constexpr std::size_t kMaxDerivations = 64;
 inline constexpr std::size_t kMaxInputs = 64;     // per derivation
+inline constexpr std::size_t kMaxPrograms = 8;    // sound programs, and DSP programs
+inline constexpr std::size_t kMaxSoundWords = 64;   // literal words, per sound program
+inline constexpr std::uint32_t kSoundRamBytes = 512U * 1024U;
 inline constexpr std::size_t kMaxWords = 4096;    // literal input words, per derivation
 
 enum class SourceKind { iso_file, system_area, firmware };
@@ -94,6 +97,27 @@ struct Derivation {
   std::string sha256;      // of the output
 };
 
+// A program of the sound processor (ADR 0379): what the guest uploads to sound RAM, by source. The rest
+// of the image is zero. `roots` are the targets of its computed jumps; its reset vector is always a root.
+struct Placement {
+  std::uint32_t address{};
+  std::string source;  // a declared or derived source range, or empty for literal words
+  std::uint32_t offset{}, length{};
+  std::vector<std::uint32_t> words;  // what the guest writes itself: a reset vector, or no-operation patches; never code of the title
+};
+
+struct SoundProgram {
+  std::vector<Placement> segments;   // sorted, disjoint, inside sound RAM
+  std::vector<std::uint32_t> roots;  // even, sorted and unique
+};
+
+// A program of the SCU DSP (ADR 0379): 1 to 256 32-bit words of a source.
+struct DspProgram {
+  std::string source;
+  std::uint32_t offset{}, length{};
+  bool reserved_x{};  // the program uses the reserved X-bus selector, taken to leave P unchanged (not hardware-qualified)
+};
+
 enum class Evidence { static_proven, runtime_observed, decompiler_proposed, mixed };
 
 struct Map {
@@ -107,6 +131,8 @@ struct Map {
   std::vector<Stage> stages;
   std::vector<Code> code;
   std::vector<Derivation> derived;
+  std::vector<SoundProgram> sound;
+  std::vector<DspProgram> dsp;
 };
 
 struct ParseResult {
@@ -143,6 +169,8 @@ struct ResolvedImage {
 struct ResolveResult {
   std::vector<std::vector<ResolvedImage>> stages;  // parallel to Map::stages
   std::vector<std::vector<std::uint8_t>> code;     // the bytes of each Map::code source, empty while pending
+  std::vector<std::vector<std::uint8_t>> sound;    // each Map::sound program as a whole sound RAM image, empty while pending
+  std::vector<std::vector<std::uint8_t>> dsp;      // the words of each Map::dsp program, empty while pending
   std::vector<ResolvedDerivation> derived;          // parallel to Map::derived
   std::string error;
 };

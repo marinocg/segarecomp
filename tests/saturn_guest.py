@@ -443,6 +443,88 @@ def recompilation_map(aot, out, firmware, rom, track, expected):
     return document
 
 
+def mapped_programs(aot, sound_aot, out, cc, root, flags, objects, firmware, document, track):
+    """Sound and SCU DSP programs named by source equal the ones built from whole images (ADR 0379)."""
+    import copy
+    import json
+    h = lambda b: sha256(bytes(b)).hexdigest()
+    # NOP / BRA back to it / a second routine only a computed jump reaches; then two DSP programs.
+    code = bytes.fromhex("4e7160fc" "4e714e7160fa0000")
+    first, second = bytes.fromhex("f0000000"), bytes.fromhex("00000000f8000000")
+    media = bytearray(track)
+    media[0x700:0x700 + len(code)] = code
+    media[0x740:0x740 + 12] = first + second
+    disc = out / "programs.track"
+    disc.write_bytes(media)
+    doc = copy.deepcopy(document)
+    doc["identity"]["disc"] = h(media)
+    doc["sources"][0]["sha256"] = h(media[:2048])
+    doc["stages"][0]["images"][0]["sha256"] = h(media[:2048])
+    doc["sound"] = [{"segments": [{"address": "0x0", "words": ["0x7fffc", "0x400"]},
+                                  {"address": "0x400", "source": "ip", "offset": "0x700", "length": "0xc"}],
+                     "roots": ["0x404"]}]
+    doc["dsp"] = [{"source": "ip", "offset": "0x740", "length": "0x4"},
+                  {"source": "ip", "offset": "0x744", "length": "0x8"}]
+    path = out / "programs.map.json"
+
+    def make(tool, option, document=doc):
+        path.write_text(json.dumps(document))
+        return subprocess.run([tool, option, path, firmware, disc], capture_output=True, timeout=30)
+
+    ram = bytearray(524288)
+    ram[0:8] = bytes.fromhex("0007fffc00000400")
+    ram[0x400:0x40c] = code
+    image = out / "programs.ram"
+    image.write_bytes(ram)
+    whole = subprocess.run([sound_aot, image, "404"], capture_output=True, timeout=30)
+    named = make(sound_aot, "--map")
+    if named.returncode or whole.returncode or named.stdout != whole.stdout or b"case 1028:" not in named.stdout:
+        raise AssertionError(f"mapped sound program differs from its image: {named.stderr}")
+    dsp = make(aot, "--map-dsp")
+    if dsp.returncode:
+        raise AssertionError(f"mapped DSP programs refused: {dsp.stderr}")
+    # Each program starts when the guest has loaded exactly its words, in any order.
+    (out / "programs_dsp.c").write_bytes(dsp.stdout)
+    exe = out / "programs_dsp.exe"
+    subprocess.run([cc, *STRICT_C11, *flags, "-DTEST_SELECT", root / "tests/saturn_dsp.c", out / "programs_dsp.c",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    subprocess.run([exe], cwd=out, check=True, timeout=15)
+    # A reserved X-bus selector needs the map to say so.
+    odd = copy.deepcopy(doc)
+    media[0x750:0x758] = bytes.fromhex("00800000f0000000")
+    disc.write_bytes(media)
+    odd["identity"]["disc"] = h(media)
+    odd["sources"][0]["sha256"] = odd["stages"][0]["images"][0]["sha256"] = h(media[:2048])
+    odd["dsp"] = [{"source": "ip", "offset": "0x750", "length": "0x8"}]
+    if make(aot, "--map-dsp", odd).returncode != 2:
+        raise AssertionError("undeclared reserved DSP selector admitted")
+    odd["dsp"][0]["reserved_x"] = True
+    if make(aot, "--map-dsp", odd).returncode:
+        raise AssertionError("declared reserved DSP selector refused")
+    media[0x750:0x758] = bytes(8)
+    disc.write_bytes(media)
+    for change, why in ((lambda d: d["sound"][0].update(roots=["0x405"]), "odd sound root admitted"),
+                        (lambda d: d["sound"][0].update(roots=["0x406", "0x404"]), "unsorted sound roots admitted"),
+                        (lambda d: d["sound"][0]["segments"][1].update(address="0x4"), "overlapping sound segments admitted"),
+                        (lambda d: d["sound"][0]["segments"][1].update(address="0x7fffc"), "sound segment past sound RAM admitted"),
+                        (lambda d: d["sound"][0]["segments"][1].update(length="0x200"), "sound segment outside its source admitted"),
+                        (lambda d: d["sound"][0]["segments"][0].update(words=["0x0"] * 65), "too many sound words admitted"),
+                        (lambda d: d["sound"][0]["segments"][0].update(words=["0x7fffc", "0x401"]), "odd reset vector admitted"),
+                        (lambda d: d["dsp"][0].update(length="0x6"), "partial DSP word admitted"),
+                        (lambda d: d["dsp"][0].update(length="0x0"), "empty DSP program admitted"),
+                        (lambda d: d["dsp"][0].update(source="none"), "undeclared DSP source admitted"),
+                        (lambda d: d["dsp"][0].update(reserved_x="yes"), "non-boolean DSP profile admitted")):
+        bad = copy.deepcopy(doc)
+        change(bad)
+        for tool, option in ((sound_aot, "--map"), (aot, "--map-dsp")):
+            ran = make(tool, option, bad)
+            # A reset vector is judged where the program is compiled.
+            if tool is aot and "reset vector" in why:
+                continue
+            if ran.returncode != 2 or ran.stdout or not ran.stderr:
+                raise AssertionError(why)
+
+
 def dynamic_code(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track, expected):
     """The IP code compiled without a guest base runs where live RAM holds it (ADR 0377)."""
     import copy
@@ -1095,6 +1177,7 @@ def run(out, cc, cxx, aot, root, media, sound):
         raise AssertionError(first)
     if subprocess.check_output(run_reset, text=True, timeout=15) != first.stdout:
         raise AssertionError("reset checkpoint diverged")
+    mapped_programs(aot, sound, out, cc, root, flags, objects, guest, document, disc)
     dynamic_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
     isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:

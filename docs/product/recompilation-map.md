@@ -4,8 +4,9 @@ A recompilation map tells segarecomp where a Saturn title's executable code come
 so the title can be built from the player's own disc and firmware. It contains **no bytes
 of the game**: only paths, offsets, lengths, addresses and SHA-256 digests. Decision records:
 [ADR 0376](../decisions/0376-saturn-recompilation-map.md) and
-[ADR 0377](../decisions/0377-saturn-position-independent-code.md) (`code`) and
-[ADR 0378](../decisions/0378-saturn-isolated-derivations.md) (`derived`).
+[ADR 0377](../decisions/0377-saturn-position-independent-code.md) (`code`),
+[ADR 0378](../decisions/0378-saturn-isolated-derivations.md) (`derived`) and
+[ADR 0379](../decisions/0379-saturn-sound-and-dsp-programs.md) (`sound`, `dsp`).
 
 ```
 saturn-aot --map MAP.json FIRMWARE.bin TRACK.bin [DERIVED.bin] > program.c
@@ -14,7 +15,6 @@ saturn-aot --map MAP.json FIRMWARE.bin TRACK.bin [DERIVED.bin] > program.c
 `TRACK.bin` is the disc's data track as 2048-byte blocks. The output is the same program the
 claim arguments of `saturn-aot --firmware` produce. `DERIVED.bin` holds the outputs of the
 map's derivations (see *Building with derivations*); no memory dump is used for SH-2 code.
-The map does not cover the sound processor's or the SCU DSP's programs yet (see *Not covered*).
 
 ## Document
 
@@ -86,6 +86,12 @@ The map does not cover the sound processor's or the SCU DSP's programs yet (see 
   addresses without overlap), its `output` range in Work RAM, an instruction `budget` and the
   output digest. Its id is a source id: images use it like a file. The entry becomes a root
   of its stage. At most 64 derivations, 64 inputs each and 4,096 words an input.
+- **Sound.** Optional, at most 8 programs. `segments` place bytes in the 512 KiB sound RAM, sorted
+  and disjoint: `{"address", "source", "offset", "length"}`, or `{"address", "words"}` for up to 64
+  literal words the guest writes itself (a reset vector, no-operation patches). The rest is zero.
+  `roots` are the even addresses its computed jumps reach.
+- **DSP.** Optional, at most 8 programs: `{"source", "offset", "length"}` of 1 to 256 words, and
+  `"reserved_x": true` when the program uses the reserved X-bus selector.
 - **Bounds.** 16 MiB of text, 8 stages, 4,096 images a stage, 65,536 segments an image,
   131,072 roots a stage or code entry, 4,096 ranges of each kind a stage, 4,096 sources and
 code entries, 1 MiB a source.
@@ -121,9 +127,5 @@ entries (file offsets): they then serve every place and stage the file is loaded
 
 The title is never run to produce its SH-2 code, and these steps use no memory dump.
 
-## Not covered
-
-A map describes SH-2 code only. A title's MC68EC000 sound program (`saturn-sound-aot`) and
-SCU DSP program (`saturn-aot --dsp`) are still separate inputs, and for a commercial title
-they are today captured from a run. Such a title therefore does **not** yet build from its
-map, disc and firmware alone.
+4. When the map has them, `saturn-sound-aot --map` and `saturn-aot --map-dsp`, with the same
+   arguments as step 3, generate the sound and DSP programs.

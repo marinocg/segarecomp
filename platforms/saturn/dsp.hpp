@@ -1,21 +1,16 @@
 #pragma once
+#include "segarecomp/recomp_map.hpp"
 #include "segarecomp/sha256.hpp"
 #include <fstream>
 #include <sstream>
+#include <string>
 #include <vector>
 
 namespace segarecomp::saturn {
 // Static DSP profile. Unused parallel fields must be zero.
 // Emit straight-line effects for each PC. The board sees no decoder.
-inline bool dsp(const char *file, std::string_view digest, std::ostream &out, bool compatibility = false) {
-  std::ifstream input(file, std::ios::binary | std::ios::ate);
-  auto size = input.tellg();
-  if (size <= 0 || size > 1024 || size % 4)
-    return false;
-  std::vector<uint8_t> bytes(static_cast<size_t>(size));
-  if (!input.seekg(0).read(reinterpret_cast<char *>(bytes.data()), size) ||
-      sha256_hex(bytes) != digest)
-    return false;
+inline bool dsp_unit(const std::vector<uint8_t> &bytes, const std::string &suffix, std::ostream &out,
+                     bool compatibility) {
   std::ostringstream data, code;
   const unsigned count = static_cast<unsigned>(bytes.size() / 4);
   bool slot = false;
@@ -225,11 +220,55 @@ inline bool dsp(const char *file, std::string_view digest, std::ostream &out, bo
     slot = false;
     code << "break;}\n";
   }
-  out << "#include \"dsp.h\"\nstatic const uint32_t words[]={" << data.str()
-      << "};\nstatic void step(sat_dsp *d){unsigned next=d->delayed?d->target:d->pc+1;"
+  out << "static const uint32_t words" << suffix << "[]={" << data.str()
+      << "};\nstatic void step" << suffix << "(sat_dsp *d){unsigned next=d->delayed?d->target:d->pc+1;"
          "d->delayed=0;switch(d->pc){\n"
-      << code.str() << "}d->pc=next;}\nconst sat_dsp_image sat_compiled_dsp={words," << count
-      << ",step};\n";
+      << code.str() << "}d->pc=next;}\n";
+  return out.good();
+}
+
+inline bool dsp(const char *file, std::string_view digest, std::ostream &out, bool compatibility = false) {
+  std::ifstream input(file, std::ios::binary | std::ios::ate);
+  auto size = input.tellg();
+  if (size <= 0 || size > 1024 || size % 4)
+    return false;
+  std::vector<uint8_t> bytes(static_cast<size_t>(size));
+  if (!input.seekg(0).read(reinterpret_cast<char *>(bytes.data()), size) ||
+      sha256_hex(bytes) != digest)
+    return false;
+  std::ostringstream unit;
+  if (!dsp_unit(bytes, "", unit, compatibility))
+    return false;
+  out << "#include \"dsp.h\"\n" << unit.str() << "const sat_dsp_image sat_compiled_dsp={words,"
+      << bytes.size() / 4 << ",step,0};\n";
+  return out.good();
+}
+
+// The DSP programs of a recompilation map, tried in map order when one starts.
+inline bool dsp_programs(const std::vector<recomp_map::DspProgram> &declared,
+                         const std::vector<std::vector<uint8_t>> &programs, std::ostream &out,
+                         std::ostream &error) {
+  if (programs.empty()) {
+    error << "saturn-aot: the map names no DSP program\n";
+    return false;
+  }
+  std::ostringstream units, table;
+  for (size_t k = programs.size(); k--;) {
+    if (programs[k].empty() || !dsp_unit(programs[k], std::to_string(k), units, declared[k].reserved_x)) {
+      error << "saturn-aot: DSP program " << k
+            << (programs[k].empty() ? " needs a derivation output\n" : " is outside the supported profile\n");
+      return false;
+    }
+    table << (k ? "static const sat_dsp_image image" + std::to_string(k)
+                : std::string("const sat_dsp_image sat_compiled_dsp"))
+          << "={words" << k << "," << programs[k].size() / 4 << ",step" << k << ",";
+    if (k + 1 < programs.size())
+      table << "&image" << k + 1;
+    else
+      table << "0";
+    table << "};\n";
+  }
+  out << "#include \"dsp.h\"\n" << units.str() << table.str();
   return out.good();
 }
 } // namespace segarecomp::saturn

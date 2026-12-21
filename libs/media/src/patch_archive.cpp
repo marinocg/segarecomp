@@ -379,4 +379,8 @@ bool only_keys(const Value &obj, std::initializer_list<const char *> keys) {
   return true;
 }
 
+bool inflate_raw(std::span<const std::uint8_t> in, std::size_t expected, std::vector<std::uint8_t> &out) {
+  return Inflater(in, expected).run(out);
+}
+
 }  // namespace segarecomp::patch::detail

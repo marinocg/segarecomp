@@ -121,6 +121,7 @@ struct sat_machine {
   } channel[3];
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size, firmware_image;
+  const char *unit; // the part of the machine the last scheduler step ran
   const unsigned *stage_entries; // image count, then next PC indexed by current image
   const sat_dynamic *dynamic;    // optional position-independent images
   unsigned dynamic_count;
@@ -174,6 +175,7 @@ void sat_dma_illegal(sat_machine *);
 sh2_stop sat_sound_request(sat_machine *);
 void sat_system_reset(sat_machine *);
 void sat_pad(sat_machine *, unsigned port, int connected, uint16_t pressed);
+void sat_backup_format(sat_machine *);
 sh2_stop sat_smpc(sat_machine *, unsigned, int, uint32_t *);
 void sat_reset_button(sat_machine *, int pressed);
 void sat_smpc_complete(sat_machine *);

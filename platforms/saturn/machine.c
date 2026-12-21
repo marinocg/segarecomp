@@ -1274,8 +1274,19 @@ static sh2_stop audio_edge(sat_machine *m, uint64_t edge, unsigned level) {
   return SH2_OK;
 }
 
+// The state the firmware's own format leaves (observed with the Japanese 1.00
+// firmware; not hardware-qualified): the 16-byte signature four times on the
+// odd lanes, every other lane zero.
+void sat_backup_format(sat_machine *m) {
+  static const char signature[] = "BackUpRam Format";
+  memset(m->backup, 0, sizeof m->backup);
+  for (unsigned i = 0; i < 64; ++i)
+    m->backup[i] = (uint8_t)signature[i & 15];
+}
+
 sh2_stop sat_run(sat_machine *m, uint64_t budget) {
   while (budget--) {
+    m->unit = "scheduler";
     sat_chip *next = NULL;
     uint64_t when = 0;
     for (unsigned i = 0; i < 2; ++i) {
@@ -1346,6 +1357,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       if (edge <= due && (!next || edge <= when) && (!transfer || edge <= m->dma.due) &&
           (!m->command || edge < m->command_due) && (!m->video || edge < sat_video_due(m->video)) &&
           (!cd_edge || edge < cd_edge) && (!dsp || edge < dsp)) {
+        m->unit = "sound";
         sh2_stop status = audio_edge(m, edge, level);
         if (status != SH2_OK)
           return status;
@@ -1355,9 +1367,10 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
     if (dsp && dsp <= due && (!next || dsp <= when) && (!transfer || dsp <= m->dma.due) &&
         (!m->command || dsp <= m->command_due) && (!m->video || dsp <= sat_video_due(m->video)) &&
         (!cd_edge || dsp <= cd_edge)) {
+      m->unit = "dsp";
       if (dsp == UINT64_MAX)
         return SH2_CYCLE_OVERFLOW;
-      if (!m->dsp.image || m->dsp.pc >= m->dsp.image->count)
+      if (!m->dsp.active || m->dsp.pc >= m->dsp.active->count)
         return SH2_MISSING;
       if (m->dsp.dma_count) {
         sh2_stop result = dsp_transfer(m);
@@ -1367,11 +1380,11 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       }
       // A program upload can invalidate a previously compiled entry.
       // Compare only the fetched word. A write to retired code is legal.
-      if (m->dsp.program[m->dsp.pc] != m->dsp.image->words[m->dsp.pc])
+      if (m->dsp.program[m->dsp.pc] != m->dsp.active->words[m->dsp.pc])
         return SH2_CHANGED;
       m->now = dsp;
       ++m->dsp.due;
-      m->dsp.image->step(&m->dsp);
+      m->dsp.active->step(&m->dsp);
       continue;
     }
     if (cd_edge) {
@@ -1379,6 +1392,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       if (edge <= due && (!next || edge <= when) && (!transfer || edge <= m->dma.due) &&
           (!m->command || edge <= m->command_due) &&
           (!m->video || edge <= sat_video_due(m->video))) {
+        m->unit = "cd";
         if (edge != m->cd->due) {
           sh2_stop status = edge == m->cd->sector_due ? sat_cd_edge(m->cd) : sat_cd_report(m->cd);
           if (status != SH2_OK)
@@ -1395,6 +1409,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
     }
     if (device && (!next || due <= when) && (!transfer || due <= m->dma.due) &&
         (!m->command || due < m->command_due) && (!m->video || due <= sat_video_due(m->video))) {
+      m->unit = "timer";
       sh2_stop status = sat_chip_edge(device, due);
       if (status != SH2_OK)
         return status;
@@ -1407,6 +1422,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
           (!m->command || edge <= m->command_due)) {
         if (m->dma.armed && UINT64_MAX - edge < m->dma.remaining / 4 + 1ull + m->scu_ticks)
           return SH2_CYCLE_OVERFLOW;
+        m->unit = "video";
         sh2_stop result = sat_video_edge(m->video);
         if (result != SH2_OK)
           return result;
@@ -1438,6 +1454,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
         return SH2_CYCLE_OVERFLOW;
       if (m->dma.remaining && m->dma.due == UINT64_MAX)
         return SH2_CYCLE_OVERFLOW;
+      m->unit = "dma";
       sh2_stop result = dma_edge(m);
       if (result != SH2_OK)
         return result;
@@ -1456,6 +1473,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       next->wake_due = when + m->wake_ticks;
       continue;
     }
+    m->unit = "sh2";
     sh2_stop status = issue(next, when);
     if (status != SH2_OK)
       return status;

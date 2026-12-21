@@ -1,4 +1,5 @@
 #include "segarecomp/sha256.hpp"
+#include "backup.hpp"
 #include <charconv>
 #include <cstdio>
 #include <fstream>
@@ -20,6 +21,53 @@ extern const uint8_t sat_derivation_bytes[];
 extern const char *const sat_derivation_digests[];
 }
 
+// The headless runner's schedule (one pad 1 mask in hex or `none` a field),
+// with `MASK*N` repeating a token. The last entry holds after the schedule.
+static bool read_inputs(const std::string &path, std::vector<int> &schedule) {
+  std::ifstream input(path);
+  std::string token;
+  while (input >> token) {
+    unsigned count = 1;
+    if (auto star = token.find('*'); star != std::string::npos) {
+      std::string_view n(token.data() + star + 1, token.size() - star - 1);
+      auto parsed = std::from_chars(n.data(), n.data() + n.size(), count);
+      if (parsed.ec != std::errc{} || parsed.ptr != n.data() + n.size() || !count)
+        return false;
+      token.resize(star);
+    }
+    int bits = -1;
+    if (token != "none") {
+      unsigned value = 0;
+      const char *limit = token.data() + token.size();
+      auto parsed = std::from_chars(token.data(), limit, value, 16);
+      if (token.empty() || parsed.ec != std::errc{} || parsed.ptr != limit || (value & ~0xfff8u))
+        return false;
+      bits = static_cast<int>(value);
+    }
+    if (count > (1u << 22) - schedule.size())
+      return false;
+    schedule.insert(schedule.end(), count, bits);
+  }
+  return input.eof() && !input.bad() && !schedule.empty();
+}
+
+// A local screenshot of the completed field as binary PPM (private output).
+static bool write_shot(const std::string &prefix, const sat_video &v) {
+  char name[32];
+  snprintf(name, sizeof name, "-%06u.ppm", v.frames);
+  std::ofstream out(prefix + name, std::ios::binary);
+  unsigned w = v.width ? v.width : SAT_WIDTH, h = v.output_height ? v.output_height : SAT_HEIGHT;
+  out << "P6\n" << w << ' ' << h << "\n255\n";
+  for (unsigned y = 0; y < h; ++y)
+    for (unsigned x = 0; x < w; ++x) {
+      unsigned c = v.frame[y][x];
+      const char rgb[3] = {static_cast<char>((c & 31) << 3), static_cast<char>(((c >> 5) & 31) << 3),
+                           static_cast<char>(((c >> 10) & 31) << 3)};
+      out.write(rgb, 3);
+    }
+  return static_cast<bool>(out);
+}
+
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
   auto status = sat_bus(ctx, a, w, write, x);
   const auto *attempt = static_cast<sat_chip *>(ctx)->attempt;
@@ -35,6 +83,8 @@ int main(int argc, char **argv) {
   bool clock_set = false, va2 = false, defer_irq = false;
   unsigned region = 0;
   std::string_view derive;
+  std::string inputs, shots, backup;
+  unsigned shot_every = 60;
   while (argc > 2) {
     std::string_view flag = argv[argc - 1];
     if (flag == "--clock-set" && !clock_set)
@@ -45,6 +95,19 @@ int main(int argc, char **argv) {
       defer_irq = true;
     else if (flag.starts_with("--derive=") && derive.empty() && flag.size() > 9)
       derive = flag.substr(9);
+    else if (flag.starts_with("--inputs=") && inputs.empty() && flag.size() > 9)
+      inputs = flag.substr(9);
+    else if (flag.starts_with("--shots=") && shots.empty() && flag.size() > 8)
+      shots = flag.substr(8);
+    else if (flag.starts_with("--backup=") && backup.empty() && flag.size() > 9)
+      backup = flag.substr(9);
+    else if (flag.starts_with("--shot-every=")) {
+      flag.remove_prefix(13);
+      const auto *end = flag.data() + flag.size();
+      auto parsed = std::from_chars(flag.data(), end, shot_every);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || !shot_every)
+        return 2;
+    }
     else if (flag.starts_with("--region=") && !region) {
       flag.remove_prefix(9);
       const auto *end = flag.data() + flag.size();
@@ -55,6 +118,9 @@ int main(int argc, char **argv) {
       break;
     --argc;
   }
+  std::vector<int> schedule;
+  if (!inputs.empty() && !read_inputs(inputs, schedule))
+    return 2;
   std::vector<uint8_t> sectors;
   if (sat_disc_digest[0]) {
     if (argc < 3)
@@ -153,7 +219,38 @@ int main(int argc, char **argv) {
   board.video = &video;
   board.chip[0].cpu.bus = observe;
   board.chip[0].cpu.reset = SH2_POWER_ON;
-  auto status = sat_run(&board, budget);
+  // A new backup file starts formatted (ADR 0376); without one the cold
+  // machine keeps unformatted backup RAM.
+  if (!backup.empty() && !load_backup(backup, board, true))
+    return 2;
+  // Inputs and screenshots act between slices, at the first boundary of each
+  // field: the slice size is fixed, so a run stays deterministic.
+  sh2_stop status = SH2_BUDGET;
+  unsigned field = ~0u;
+  while (budget) {
+    if (video.frames != field) {
+      field = video.frames;
+      if (!schedule.empty()) {
+        int bits = schedule[std::min<size_t>(field, schedule.size() - 1)];
+        sat_pad(&board, 0, bits >= 0, static_cast<uint16_t>(bits < 0 ? 0 : bits));
+      }
+      if (!shots.empty() && field && field % shot_every == 0 && !write_shot(shots, video))
+        return 2;
+    }
+    uint64_t slice = std::min<uint64_t>(budget, 4096);
+    budget -= slice;
+    status = sat_run(&board, slice);
+    if (status != SH2_BUDGET)
+      break;
+  }
+  if (!shots.empty() && !write_shot(shots, video))
+    return 2;
+  if (!backup.empty() && !save_backup(backup, board))
+    return 2;
+  // A stop belongs to one processor or device; the SH-2 PCs alone do not say which.
+  if (status != SH2_BUDGET)
+    std::cerr << "saturn-reset: stopped by " << board.unit << " sound_pc=" << board.audio.pc
+              << " dsp_pc=" << board.dsp.pc << "\n";
   std::cout << "stop=" << status << " tick=" << board.now;
   for (const auto &chip : board.chip)
     std::cout << " chip=" << chip.id << " held=" << chip.held << " pc=" << chip.cpu.pc

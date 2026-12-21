@@ -46,7 +46,7 @@ any game bytes or knowing any codec.
   firmware-write refusals, and checks declared literal words.
 - One commercial title (aggregate only): two derivations, each an isolated call of one
   firmware routine with 32 literal parameter words. One fills the firmware's unpacked block
-  of 128 KiB; the other fills about 14 KiB of title code in low Work RAM. Each completes
+  of 128 KiB; the other fills about 14 KiB of title code in low Work RAM. Each completes and
   its digest matches the bytes the old dump-based build used. With them, its SH-2 code
   builds with no memory dump and runs 1,547 fields at the same budget with Work RAM
   digests identical to the dump-based build. The root-less image the old map kept for a
@@ -54,8 +54,6 @@ any game bytes or knowing any codec.
 - Code that appears only after player input still needs its call found; recording it is
   the same derivation, and requires no new format.
 - **This covers SH-2 code only.** The measured run still linked a sound program and an SCU
-  DSP program compiled from captured sound RAM and DSP program RAM, as the earlier builds
-  did. Until the map names those programs too, the title does not build from its map, disc
-  and firmware alone.
+  DSP program compiled from captured sound RAM and DSP program RAM. ADR 0379 names those too.
 - Not hardware-qualified: derivations reproduce the recompiled program's own behaviour,
   which is itself validated only against the existing fixtures and observed runs.

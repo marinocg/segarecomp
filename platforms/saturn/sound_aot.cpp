@@ -1,3 +1,4 @@
+#include "map_files.hpp"
 #include "segarecomp/codegen/c11/m68k.hpp"
 #include "segarecomp/cpu/m68k/control_successors.hpp"
 #include "segarecomp/cpu/m68k/decode.hpp"
@@ -59,6 +60,13 @@ struct SoundImage {
   std::vector<uint32_t> targets;
 };
 
+bool reset_entry(SoundImage &image) {
+  image.entry = 0;
+  for (unsigned i = 4; i < 8; ++i)
+    image.entry = image.entry * 256 + image.data[i];
+  return image.entry >= 8 && image.entry < image.data.size() && !(image.entry & 1);
+}
+
 bool load(int first, int last, char **argv, SoundImage &image) {
   if (first >= last)
     return false;
@@ -67,9 +75,7 @@ bool load(int first, int last, char **argv, SoundImage &image) {
   if (!file.read(reinterpret_cast<char *>(image.data.data()), static_cast<std::streamsize>(image.data.size())) ||
       file.peek() != EOF)
     return false;
-  for (unsigned i = 4; i < 8; ++i)
-    image.entry = image.entry * 256 + image.data[i];
-  if (image.entry < 8 || image.entry >= image.data.size() || (image.entry & 1))
+  if (!reset_entry(image))
     return false;
   // Explicit, reviewed roots for computed transfers. No live target discovery.
   for (int i = first + 1; i < last; ++i) {
@@ -117,8 +123,10 @@ bool emit(const SoundImage &image, bool multi, std::ostringstream &output) {
                                            M68kDecodeProfile::general_startup);
     auto ins = std::get_if<M68kDecodedInstruction>(&decoded);
     if (!ins) {
-      if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc))
+      if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc)) {
+        std::cerr << "saturn-sound-aot: root 0x" << std::hex << pc << " is not compilable code\n";
         return false;
+      }
       continue;
     }
     auto op = lift_m68k_instruction(*ins);
@@ -144,8 +152,10 @@ bool emit(const SoundImage &image, bool multi, std::ostringstream &output) {
     auto body = emit_m68k_operation_c(op, "d", "s->sr", "", &c);
     auto timing = m68k_timing_c_expression(op);
     if (body.empty() || !timing) {
-      if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc))
+      if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc)) {
+        std::cerr << "saturn-sound-aot: root 0x" << std::hex << pc << " is not compilable code\n";
         return false;
+      }
       continue;
     }
     output << "case " << pc << ": { if(memcmp(m->sound_ram+" << pc << ",(const uint8_t[]){";
@@ -170,7 +180,29 @@ int main(int argc, char **argv) {
   // uploads over an earlier one, for example a title replacing the
   // firmware sound driver; each keeps its own reset entry and roots.
   std::vector<SoundImage> images;
-  for (int first = 1; first < argc;) {
+  // `--map MAP FIRMWARE TRACK [DERIVED]`: the programs a recompilation map
+  // names by source, instead of sound RAM images (ADR 0379).
+  const bool mapped = argc >= 5 && std::string_view(argv[1]) == "--map";
+  if (mapped) {
+    saturn::LoadedMap loaded;
+    if (!saturn::load_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)}, loaded,
+                          std::cerr))
+      return 2;
+    for (size_t k = 0; k < loaded.map.sound.size(); ++k) {
+      SoundImage image;
+      image.data = std::move(loaded.resolved.sound[k]);
+      image.targets = loaded.map.sound[k].roots;
+      if (image.data.empty() || !reset_entry(image)) {
+        std::cerr << "saturn-sound-aot: sound program " << k
+                  << (image.data.empty() ? " needs a derivation output\n" : " has no usable reset vector\n");
+        return 2;
+      }
+      images.push_back(std::move(image));
+    }
+    if (images.empty())
+      return 2;
+  }
+  for (int first = 1; !mapped && first < argc;) {
     int last = first;
     while (last < argc && std::string_view(argv[last]) != "--")
       ++last;

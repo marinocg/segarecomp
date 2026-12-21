@@ -1,4 +1,5 @@
 add_library(segarecomp_media
+  src/chd.cpp
   src/disc.cpp
   src/iso9660.cpp
   src/cartridge_map.cpp

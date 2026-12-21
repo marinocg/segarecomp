@@ -3068,6 +3068,11 @@ add_test(NAME sh2_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sh2_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER})
 set_property(TEST sh2_native_test APPEND PROPERTY LABELS full fast)
 
+add_executable(chd_fixture chd_fixture.cpp)
+target_link_libraries(chd_fixture PRIVATE segarecomp::media)
+segarecomp_enable_warnings(chd_fixture)
+add_test(NAME chd_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/chd_test.py $<TARGET_FILE:chd_fixture>)
+set_property(TEST chd_test APPEND PROPERTY LABELS full fast)
 add_test(NAME saturn_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/saturn_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} $<TARGET_FILE:saturn-aot> $<TARGET_FILE:saturn-sound-aot>)
 set_property(TEST saturn_native_test APPEND PROPERTY LABELS full fast)

@@ -1,4 +1,5 @@
 #pragma once
+#include "map_files.hpp"
 #include "headless.h"
 #include "segarecomp/codegen/c11/sh2.hpp"
 #include "segarecomp/cpu/sh2/decode.hpp"
@@ -508,57 +509,12 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
 // composed from those inputs and checked against the map before admission.
 inline bool firmware_map(const char *map_file, const char *rom_file, const char *track_file,
                          std::span<char *> derived_files, std::ostream &out, std::ostream &error) {
-  auto slurp = [](const char *path, size_t limit, std::vector<uint8_t> &bytes) {
-    std::ifstream input(path, std::ios::binary | std::ios::ate);
-    auto size = input.tellg();
-    if (!input || size < 0 || static_cast<uint64_t>(size) > limit)
-      return false;
-    bytes.resize(static_cast<size_t>(size));
-    input.seekg(0);
-    return static_cast<bool>(input.read(reinterpret_cast<char *>(bytes.data()), size));
-  };
-  std::vector<uint8_t> text, rom, track;
-  if (!slurp(map_file, recomp_map::kMaxMapBytes, text) || !slurp(rom_file, SAT_ROM_SIZE, rom) ||
-      !slurp(track_file, size_t{SAT_MAX_SECTORS} * 2048, track)) {
-    error << "saturn-aot: unreadable or oversized map, firmware or disc track\n";
+  LoadedMap loaded;
+  if (!load_map(map_file, rom_file, track_file, derived_files, loaded, error))
     return false;
-  }
-  auto parsed = recomp_map::parse({reinterpret_cast<const char *>(text.data()), text.size()});
-  if (!parsed.map) {
-    error << "saturn-aot: map refused: " << parsed.error << "\n";
-    return false;
-  }
-  const auto &map = *parsed.map;
-  if (rom.size() != SAT_ROM_SIZE) {
-    error << "saturn-aot: the firmware is not a 512 KiB image\n";
-    return false;
-  }
-  // `saturn-reset --derive` writes every supplied output; each is found by its digest.
-  std::vector<std::vector<uint8_t>> outputs(derived_files.size());
-  recomp_map::Media media{track, rom, {}};
-  for (size_t i = 0; i < derived_files.size(); ++i) {
-    std::vector<uint8_t> all;
-    if (!slurp(derived_files[i], 64u * SAT_SIZE, all)) {
-      error << "saturn-aot: an unreadable derivation output\n";
-      return false;
-    }
-    outputs[i] = std::move(all);
-  }
-  // A derivation file is the concatenation of the outputs in map order.
-  for (const auto &file : outputs) {
-    size_t at = 0;
-    for (const auto &d : map.derived) {
-      if (file.size() - at < d.length)
-        break;
-      media.derived.push_back(std::span(file).subspan(at, d.length));
-      at += d.length;
-    }
-  }
-  auto resolved = recomp_map::resolve(map, media);
-  if (!resolved.error.empty()) {
-    error << "saturn-aot: map refused: " << resolved.error << "\n";
-    return false;
-  }
+  const auto &map = loaded.map;
+  auto &resolved = loaded.resolved;
+  const auto &rom = loaded.rom;
   std::vector<std::vector<uint32_t>> code_roots;
   for (const auto &code : map.code)
     code_roots.push_back(code.roots);
