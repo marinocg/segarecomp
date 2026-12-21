@@ -65,7 +65,7 @@ earlier runs (`saturn-reset ... --dump-ram=DUMP.ram`) that supply materialized i
   that starts it. Each stage declares the RAM it can execute. `roots` are sorted and unique.
   `calls` bound the destinations of a literal-loaded call (each inside one image); `tables`
   are absolute 32-bit pointer tables. Both are sorted and disjoint.
-- **Bounds.** 16 MiB of text, 8 stages, 4,096 images a stage, 256 segments an image,
+- **Bounds.** 16 MiB of text, 8 stages, 4,096 images a stage, 65,536 segments an image,
   131,072 roots a stage, 4,096 ranges of each kind a stage, 4,096 sources, 1 MiB a source.
 
 ## Trust

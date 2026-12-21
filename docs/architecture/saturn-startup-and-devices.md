@@ -463,3 +463,18 @@ layout is cited.
   image. Single-image output is unchanged.
 - **Firmware claims:** staged firmware repeats its ROM claims per stage, so `--firmware`
   admits up to 65536 claims (a development path; a title is built from its map below).
+
+### Recompilation map
+
+A staged title is built from a byte-free [recompilation map](../product/recompilation-map.md)
+([ADR 0376](../decisions/0376-saturn-recompilation-map.md)) instead of RAM snapshots:
+`saturn-aot --map MAP FIRMWARE TRACK [DUMP...]` composes every image from the disc's files, the
+system area and the firmware, and checks every digest before admission. Images the guest
+writes itself are materialized from `saturn-reset --dump-ram` dumps of earlier passes.
+
+Measured on one commercial disc with the Japanese 1.00 firmware (aggregate only): a map of six
+stages and about 18,000 roots, cooked from the private reachability loop, is admitted with no
+refused root. Three build passes materialize the pending images (two dumps), after which the
+program runs its whole 1.5-billion-instruction budget to 1547 fields with Work RAM digests and
+the final frame identical to the snapshot build's. No snapshot, and no byte of the title, is in
+the map.

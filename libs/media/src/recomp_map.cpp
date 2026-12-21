@@ -171,7 +171,7 @@ Map read(const Value &doc) {
       image.base = hex(image_value, "base", "an image");
       image.sha256 = digest(image_value, "sha256");
       const Value &segments = member(image_value, "segments", Kind::array);
-      if (segments.items.empty() || segments.items.size() > kMaxSegments) fail("an image has one to 256 segments");
+      if (segments.items.empty() || segments.items.size() > kMaxSegments) fail("an image has one to 65536 segments");
       std::uint64_t total = 0;
       for (const Value &seg : segments.items) {
         Segment segment;

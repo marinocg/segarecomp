@@ -53,7 +53,7 @@ run time lie in those bytes. The images can therefore be described rather than s
    neither explained nor reached by a root are left out of every image. A run of a few
    bounded passes replaces the snapshot. It works for code produced before input; code that
    appears only after player input needs a dump from a recorded input (a later decision).
-5. **Bounds.** At most 16 MiB of text, 8 stages, 4,096 images a stage, 256 segments an
+5. **Bounds.** At most 16 MiB of text, 8 stages, 4,096 images a stage, 65,536 segments an
    image, 131,072 roots a stage, 4,096 `calls` and `tables` ranges a stage, 4,096 sources,
    1 MiB a source. Every refusal is readable. The command line stays a few arguments.
 
