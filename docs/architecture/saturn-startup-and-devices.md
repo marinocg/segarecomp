@@ -381,3 +381,10 @@ accepts `--dsp-compat` to leave P unchanged for a reserved X-bus selector.
 The strict paths retain their existing refusals. No hardware qualification
 or equivalence of firmware services is implied. Reaching firmware RAM code
 alone does not demonstrate a disc-program handoff.
+
+### CD block: periodic status flag, Reset Selector and Get Buffer Size
+
+- The periodic status report carries status code 0x22 (0x23 while playing) in CR1's high byte. Firmware that polls the report treats a status byte without bit 0x20 as "not yet valid" and retries, so the flag is part of the reply, not a reset detail.
+- Reset Selector with flags 0xfc clears every partition, filter and connection regardless of the partition field (firmware sets it to 0xff); zero flags still clear only the named partition.
+- Get Buffer Size (0x50) reports 200 free blocks, 24 selectors and 200 free partition blocks.
+- Real-hardware agreement for these values is unverified; they are the smallest replies that let the Japanese 1.00 firmware proceed past its disc-format check.

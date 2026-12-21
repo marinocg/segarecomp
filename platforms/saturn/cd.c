@@ -43,8 +43,9 @@ static sh2_stop selector(sat_cd *cd, unsigned last) {
     cd->disconnected = 1;
   } else if (op == 0x48 && !value && !last) {
     // Reset Selector: flags 0xfc clear every partition, filter and connection
-    // (as Initialize does); zero clears the one partition named by CR3.
-    if ((arg & 0xfc) == 0xfc && !n) {
+    // (as Initialize does) and ignore the partition field, which firmware
+    // sets to 0xff; zero flags clear the one partition named by CR3.
+    if ((arg & 0xfc) == 0xfc) {
       cd->connected = cd->disconnected = 0;
       memset(cd->partitions, 0, sizeof cd->partitions);
       memset(cd->filters, 0, sizeof cd->filters);
@@ -225,7 +226,7 @@ sh2_stop sat_cd_report(sat_cd *cd) {
     return SH2_OK;
   unsigned track = track_at(cd, cd->fad);
   unsigned start = track ? cd->tracks[track].index1 : 150;
-  cd->cr[0] = cd->playing ? 0x8300 : 0x8200;
+  cd->cr[0] = cd->playing ? 0x2300 : 0x2200;
   cd->cr[1] = (uint16_t)((track ? 0x100u : 0x4100u) + track + 1);
   cd->cr[2] = (uint16_t)((cd->fad >= start ? 256u : 0u) | (cd->fad >> 16));
   cd->cr[3] = (uint16_t)cd->fad;
@@ -384,7 +385,7 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
       cd->auth = cd->sectors && !memcmp(cd->disc, "SEGA SEGASATURN ", 16) ? 4 : 2;
       response(cd, cd->playing ? 0x300 : 0x200, 0, 0, 0, SAT_EFLS);
     } else
-      response(cd, cd->playing ? 0x300 : 0x200, cd->auth, 0, 0, 0);
+      response(cd, cd->playing ? 0x300u : 0x200u, cd->auth, 0, 0, 0);
     return SH2_OK;
   }
   if (op == 3) {
@@ -395,6 +396,13 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
       return SH2_BAD_INPUT;
     unsigned value = session ? 150 : end;
     response(cd, cd->playing ? 0x300 : 0x200, 0, 1u << 8 | ((value >> 16) & 255), value & 65535, 0);
+    return SH2_OK;
+  }
+  if (op == 0x50) {
+    // Get Buffer Size: 200 blocks in 24 selectors, all free.
+    if (cd->cr[0] & 255 || cd->cr[1] || cd->cr[2] || last)
+      return SH2_BAD_INPUT;
+    response(cd, cd->playing ? 0x300 : 0x200, 200, 0x1800, 200, 0);
     return SH2_OK;
   }
   if (op == 0x67) {
@@ -502,7 +510,7 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
   if (op == 0x63 && !cd->buffered && cd->disc)
     return drive(cd, op, last);
   if ((!op && cd->disc) || op == 2 || op == 3 || op == 0xe0 || op == 0xe1 || op == 4 || op == 6 || op == 0x11 || op == 0x20 ||
-      op == 0x61 || op == 0x62 || op == 0x64 || op == 0x67 || (op >= 0x70 && op <= 0x75))
+      op == 0x61 || op == 0x62 || op == 0x64 || op == 0x50 || op == 0x67 || (op >= 0x70 && op <= 0x75))
     return drive(cd, op, last);
   if (op == 0x30 || op == 0x40 || op == 0x42 || op == 0x44 || op == 0x46 || op == 0x48 ||
       op == 0x51)

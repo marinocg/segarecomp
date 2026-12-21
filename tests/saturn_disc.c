@@ -102,6 +102,12 @@ static void selector_reset(sat_cd *cd) {
   request(0x48fc, 0, 0, 0);
   assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL) && !cd->partitions[1].count);
   assert(!cd->filters[0].mode && !cd->connected && !cd->disconnected);
+  cd->partitions[0].count = 2;
+  request(0x48fc, 0, 0xff00, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL) && !cd->partitions[0].count);
+  request(0x5000, 0, 0, 0);
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 200 && get(SAT_CR1 + 8) == 0x1800 &&
+         get(SAT_CR1 + 12) == 200 && get(SAT_HIRQ) == SAT_CMOK);
   request(0x6700, 0, 0, 0);
   assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0 &&
          get(SAT_CR1 + 12) == 0 && get(SAT_HIRQ) == SAT_CMOK);
@@ -316,7 +322,7 @@ static void periodic(sat_cd *cd) {
   put(SAT_HIRQ, 0xffffu ^ SAT_SCDQ);
   assert(!(get(SAT_HIRQ) & SAT_SCDQ));
   assert(sat_run(&board, 1) == SH2_BUDGET);
-  assert(get(SAT_CR1) == 0x8200 && get(SAT_CR1 + 4) == 0x4101);
+  assert(get(SAT_CR1) == 0x2200 && get(SAT_CR1 + 4) == 0x4101);
   assert(get(SAT_CR1 + 8) == 0x100 && get(SAT_CR1 + 12) == 150);
   assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_EHST | SAT_SCDQ));
   cd->report_due = UINT64_MAX - 1;
