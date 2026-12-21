@@ -411,6 +411,9 @@ layout is cited.
   read before taking it.
 - **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
   coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
+- **Guarded stage entries:** the master advances to the next firmware stage at its entry PC only when
+  that stage's code matches memory there. A title that reuses an overlay slot keeps the current stage
+  while the old module still occupies the entry.
 - **VDP1 zoom point outside scaled sprites:** command bits 8-11 only select the scaled-sprite zoom
   point. Other commands ignore them (not hardware-qualified).
 - **VDP2 longword register access:** a 32-bit access to the VDP2 register block is two word accesses,

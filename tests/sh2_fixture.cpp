@@ -214,6 +214,9 @@ int main(int argc, char **argv) {
         add(set, 0x060ff800, words);
       }
     }
+    // Guarded overlays sharing an entry PC with different first words.
+    add(set, 0x060fc000, {0x0009, 0x001b}, true);
+    add(set, 0x060fc000, {0x0008, 0x001b}, true);
   } else if (argc == 4 && std::string_view(argv[2]) == "--disc") {
     const auto loaded = load_cue_disc(argv[3]);
     if (!loaded.disc)

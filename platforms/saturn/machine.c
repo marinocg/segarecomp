@@ -866,6 +866,20 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   next->attempt = &attempt;
   sh2_stop status = sh2_run(s, 1);
   next->attempt = NULL;
+  // A stage entry is guarded by the next stage's code. When the memory at
+  // that PC still holds the current stage's code (an overlay slot reused at
+  // the same address), stay in the current stage.
+  if (advance && status == SH2_CHANGED && !attempt.accessed && !attempt.video_retry &&
+      !attempt.collision) {
+    sat_undo_fetch(&attempt);
+    *s = original;
+    advance = 0;
+    image = s->image;
+    attempt = (sat_attempt){.planned = planned};
+    next->attempt = &attempt;
+    status = sh2_run(s, 1);
+    next->attempt = NULL;
+  }
   if (attempt.video_retry) {
     sat_undo_fetch(&attempt);
     *s = original;

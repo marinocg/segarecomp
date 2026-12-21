@@ -946,6 +946,29 @@ static void reset_edges(void) {
     m.firmware_image = 0;
   }
 
+  // Guarded images 46 and 47 share entry 0x060fc000 (the last two fixture
+  // images). The entry still holding stage 45 code keeps that stage;
+  // the next stage's code advances.
+  static unsigned shared[48];
+  for (unsigned i = 1; i < 48; ++i)
+    shared[i] = 0x6004000;
+  shared[0] = 47;
+  shared[46] = 0x060fc000;
+  for (unsigned next = 0; next < 2; ++next) {
+    boot();
+    m.rom = firmware;
+    m.firmware_image = 1;
+    m.stage_entries = shared;
+    store(master, 0x060fc000, 2, next ? 0x0008 : 0x0009);
+    master->image = 46;
+    master->pc = 0x060fc000;
+    master->sr |= 1;
+    assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x060fc002);
+    assert(next ? master->image == 47 && !(master->sr & 1) : master->image == 46 && (master->sr & 1));
+    m.stage_entries = NULL;
+    m.firmware_image = 0;
+  }
+
   boot();
   store(master, SAT_SCU + 0xa0, 4, 0xb7ff);
   store(master, SAT_SCU, 4, SAT_ABUS);
