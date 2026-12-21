@@ -105,7 +105,7 @@ struct sat_machine {
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];
   void (*serial_tx)(void *, unsigned, uint8_t);
-  uint8_t sound_ram[524288], sound_control[0x30], sound_dsp[0x500], sound_slots[32][32];
+  uint8_t sound_ram[524288], sound_control[0x30], sound_dsp[0x780], sound_slots[32][32];
   uint32_t sound_keys;
   uint8_t cartridge[1024];
   struct sat_transfer {

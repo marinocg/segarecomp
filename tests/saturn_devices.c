@@ -281,6 +281,10 @@ static void startup_registers(void) {
   for (unsigned i = 0; i < 256; ++i)
     assert(put(SAT_SCU + 0x84, 4, 0xf0000000u) == SH2_OK);
   assert(m.dsp.loaded == 256 && m.dsp.pc == 3 && m.dsp.program[0] == 0xf0000000u);
+  // Sound DSP TEMP and MEMS store; MIXS and beyond are refused.
+  assert(put(0x05b00c00, 4, 0x12345678) == SH2_OK && get(0x05b00c00, 4) == 0x12345678);
+  assert(put(0x05b00e7c, 4, 7) == SH2_OK && get(0x05b00e7c, 4) == 7);
+  assert(put(0x05b00e80, 2, 0) == SH2_BUS_ERROR);
 }
 
 static void triggered(void) {

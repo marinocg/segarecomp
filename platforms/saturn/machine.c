@@ -120,6 +120,8 @@ static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, i
     } else
       *value = sat_read_be(p, width);
   } else if (address - 0x05b00700u <= sizeof m->sound_dsp - width) {
+    // COEF, MADRS and MPRO, then TEMP and MEMS work storage through
+    // 0x100e7f. The sound DSP does not execute, so these only store.
     unsigned off = address - 0x05b00700u;
     if (write) {
       if (off < 0xa0 || off >= 0x100)
