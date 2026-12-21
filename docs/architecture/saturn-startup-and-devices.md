@@ -420,4 +420,4 @@ layout is cited.
   instruction bytes before any effect. A PC that one image does not own is offered to the next
   image. Single-image output is unchanged.
 - **Firmware claims:** staged firmware repeats its ROM claims per stage, so `--firmware`
-  admits up to 1022 claims.
+  admits up to 8190 claims.
