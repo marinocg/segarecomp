@@ -27,6 +27,7 @@ struct FirmwareStage {
   std::vector<FirmwareImage> images;
   std::vector<uint32_t> roots;
   std::vector<FirmwareWindow> calls, tables;
+  bool entry_pending = false;  // the entry lies in a derived image not supplied yet
 };
 
 inline std::optional<std::vector<uint8_t>> firmware_rom(const char *file, std::string_view digest) {
@@ -121,7 +122,7 @@ inline bool firmware_stage(const std::vector<uint8_t> &rom, std::string_view dig
   // Each pending PC keeps the declared root it was reached from, so a
   // refusal can name the declaration to drop.
   std::vector<std::pair<uint32_t, uint32_t>> todo{{read(0), read(0)}, {read(8), read(8)}};
-  if (entry)
+  if (entry && !stage.entry_pending)
     todo.push_back({entry, entry});
   std::vector<bool> data(b.size() / 2), used(data.size());
   for (unsigned i = 0; i < 8; i++)
@@ -381,7 +382,9 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
                           std::string_view disc, std::ostream &out,
                           std::ostream *why = nullptr,
                           std::span<const std::vector<uint8_t>> dynamic_sources = {},
-                          std::span<const std::vector<uint32_t>> dynamic_roots = {}) {
+                          std::span<const std::vector<uint32_t>> dynamic_roots = {},
+                          const recomp_map::Map *map = nullptr,
+                          std::span<const recomp_map::ResolvedDerivation> derived = {}) {
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;
   set.platform_selector = true;
@@ -396,8 +399,10 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
     }
   std::vector<sh2::DynamicImage> dynamic;
   for (size_t k = 0; k < dynamic_sources.size(); ++k) {
+    if (dynamic_sources[k].empty())
+      continue;  // a derived source not supplied yet
     sh2::DynamicImage image;
-    image.id = static_cast<uint32_t>(set.images.size() + 1 + k);
+    image.id = static_cast<uint32_t>(set.images.size() + 1 + dynamic.size());
     image.bytes = dynamic_sources[k];
     if (!firmware_dynamic(image.bytes, dynamic_roots[k], image.offsets, why)) {
       if (why)
@@ -433,6 +438,36 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   out << "0u};\nconst uint8_t *const sat_dynamic_data[]={";
   for (const auto &image : dynamic)
     out << "sat_dynamic_bytes" << image.id << ",";
+  out << "0};\n";
+  // Isolated derivations (ADR 0378): entry, image, r0-r15, sr, gbr, output,
+  // length, budget, input count, then address and length of every input.
+  std::vector<uint32_t> words;
+  std::vector<uint8_t> inputs;
+  std::vector<std::string> digests;
+  for (size_t k = 0; map && k < map->derived.size(); ++k) {
+    const auto &d = map->derived[k];
+    words.push_back(d.entry);
+    words.push_back(d.stage + 1);
+    words.insert(words.end(), d.registers.begin(), d.registers.end());
+    words.insert(words.end(), {d.sr, d.gbr, d.output, d.length, d.budget,
+                               static_cast<uint32_t>(derived[k].inputs.size())});
+    for (const auto &[address, bytes] : derived[k].inputs) {
+      words.push_back(address);
+      words.push_back(static_cast<uint32_t>(bytes.size()));
+      inputs.insert(inputs.end(), bytes.begin(), bytes.end());
+    }
+    digests.push_back(d.sha256);
+  }
+  out << "const unsigned sat_derivation_count=" << digests.size() << "u;\n"
+      << "const uint32_t sat_derivation_words[]={";
+  for (auto w : words)
+    out << w << "u,";
+  out << "0u};\nconst uint8_t sat_derivation_bytes[]={";
+  for (size_t k = 0; k < inputs.size(); ++k)
+    out << unsigned(inputs[k]) << (k % 32 == 31 ? ",\n" : ",");
+  out << "0};\nconst char *const sat_derivation_digests[]={";
+  for (const auto &d : digests)
+    out << "\"" << d << "\",";
   out << "0};\n";
   return out.good();
 }
@@ -471,22 +506,8 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
 // Builds the same program from a recompilation map (ADR 0376), the firmware
 // image and the disc's data track as 2048-byte blocks. Every image is
 // composed from those inputs and checked against the map before admission.
-// A run's memory dump: Work RAM-L (0x00200000) then Work RAM-H (0x06000000),
-// one MiB each, as `saturn-reset --dump-ram` writes it.
-inline const uint8_t *firmware_dump_view(std::span<const uint8_t> dump, uint32_t address,
-                                         uint32_t length) {
-  uint32_t a = address & 0x1fffffffu;
-  if (dump.size() != 2u * SAT_SIZE || length > SAT_SIZE)
-    return nullptr;
-  if (a - SAT_LOW <= SAT_SIZE - length)
-    return dump.data() + (a - SAT_LOW);
-  if (a - SAT_HIGH <= SAT_SIZE - length)
-    return dump.data() + SAT_SIZE + (a - SAT_HIGH);
-  return nullptr;
-}
-
 inline bool firmware_map(const char *map_file, const char *rom_file, const char *track_file,
-                         std::span<char *> dump_files, std::ostream &out, std::ostream &error) {
+                         std::span<char *> derived_files, std::ostream &out, std::ostream &error) {
   auto slurp = [](const char *path, size_t limit, std::vector<uint8_t> &bytes) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     auto size = input.tellg();
@@ -512,14 +533,26 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
     error << "saturn-aot: the firmware is not a 512 KiB image\n";
     return false;
   }
-  std::vector<std::vector<uint8_t>> dumps(dump_files.size());
-  recomp_map::Media media{track, rom, {}, firmware_dump_view};
-  for (size_t i = 0; i < dump_files.size(); ++i) {
-    if (!slurp(dump_files[i], 2u * SAT_SIZE, dumps[i]) || dumps[i].size() != 2u * SAT_SIZE) {
-      error << "saturn-aot: a memory dump is not two MiB of Work RAM\n";
+  // `saturn-reset --derive` writes every supplied output; each is found by its digest.
+  std::vector<std::vector<uint8_t>> outputs(derived_files.size());
+  recomp_map::Media media{track, rom, {}};
+  for (size_t i = 0; i < derived_files.size(); ++i) {
+    std::vector<uint8_t> all;
+    if (!slurp(derived_files[i], 64u * SAT_SIZE, all)) {
+      error << "saturn-aot: an unreadable derivation output\n";
       return false;
     }
-    media.dumps.push_back(dumps[i]);
+    outputs[i] = std::move(all);
+  }
+  // A derivation file is the concatenation of the outputs in map order.
+  for (const auto &file : outputs) {
+    size_t at = 0;
+    for (const auto &d : map.derived) {
+      if (file.size() - at < d.length)
+        break;
+      media.derived.push_back(std::span(file).subspan(at, d.length));
+      at += d.length;
+    }
   }
   auto resolved = recomp_map::resolve(map, media);
   if (!resolved.error.empty()) {
@@ -546,9 +579,15 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
       return std::any_of(pending.begin(), pending.end(),
                          [&](auto p) { return a < p.first + p.second && p.first < a + n; });
     };
+    stage.entry_pending = declared.entry && inside(*declared.entry, 2);
     for (auto root : declared.roots)
       if (!inside(root, 2))
         stage.roots.push_back(root);
+    // A derivation's entry is code of its stage.
+    for (const auto &d : map.derived)
+      if (d.stage == i && !inside(d.entry, 2) &&
+          std::find(stage.roots.begin(), stage.roots.end(), d.entry) == stage.roots.end())
+        stage.roots.push_back(d.entry);
     for (auto r : declared.calls)
       if (!inside(r.start, r.length))
         stage.calls.push_back({r.start, 0, r.length});
@@ -557,7 +596,7 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
         stage.tables.push_back({r.start, 0, r.length});
     if (!pending.empty())
       error << "saturn-aot: stage " << i << ": " << pending.size()
-            << " materialized image(s) pending\n";
+            << " derived image(s) pending\n";
     for (auto &image : resolved.stages[i]) {
       if (image.pending)
         continue;
@@ -571,8 +610,11 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
     }
   }
   std::ostringstream why;
+  for (size_t k = 0; k < resolved.derived.size(); ++k)
+    if (!resolved.derived[k].available)
+      error << "saturn-aot: derivation " << map.derived[k].id << " pending\n";
   if (!firmware_emit(rom, map.firmware, stages, starts, map.disc, out, &why, resolved.code,
-                     code_roots)) {
+                     code_roots, &map, resolved.derived)) {
     error << "saturn-aot: a declared image, root or range was not admitted\n" << why.str();
     return false;
   }

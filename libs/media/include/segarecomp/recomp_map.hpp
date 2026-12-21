@@ -6,6 +6,7 @@
 // checked before any code is generated. A map carries no executable authority of its own: the platform's
 // producer admits every root again and the generated bodies still verify the live bytes at their PC.
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -23,6 +24,9 @@ inline constexpr std::size_t kMaxSegments = 65536;  // per image
 inline constexpr std::size_t kMaxRoots = 131072;  // per stage
 inline constexpr std::size_t kMaxRanges = 4096;   // calls or tables, per stage
 inline constexpr std::uint32_t kMaxSourceBytes = 1U << 20;  // larger than any image the target can hold
+inline constexpr std::size_t kMaxDerivations = 64;
+inline constexpr std::size_t kMaxInputs = 64;     // per derivation
+inline constexpr std::size_t kMaxWords = 4096;    // literal input words, per derivation
 
 enum class SourceKind { iso_file, system_area, firmware };
 
@@ -34,11 +38,11 @@ struct Source {
   std::string sha256;  // of the whole source
 };
 
-enum class SegmentKind { source, zero, materialized };
+enum class SegmentKind { source, zero };
 
 struct Segment {
   SegmentKind kind{};
-  std::string source;  // SegmentKind::source only
+  std::string source;  // SegmentKind::source only: a declared or derived source
   std::uint32_t offset{}, length{};
 };
 
@@ -67,6 +71,29 @@ struct Code {
   std::vector<std::uint32_t> roots;  // source offsets, sorted and unique
 };
 
+// Bytes the guest computes before running them (ADR 0378): one isolated call of
+// compiled code on a blank machine with only the firmware, the declared inputs and
+// its own writes. Any device access or read of undeclared memory refuses it. The
+// output is a source named `id`, checked against `sha256`.
+struct Input {
+  std::uint32_t address{};
+  std::string source;  // a declared source range, or empty for literal words
+  std::uint32_t offset{}, length{};
+  std::vector<std::uint32_t> words;  // big-endian 32-bit words when `source` is empty
+};
+
+struct Derivation {
+  std::string id;
+  std::uint32_t stage{};  // the stage whose code runs it
+  std::uint32_t entry{};
+  std::array<std::uint32_t, 16> registers{};
+  std::uint32_t sr{}, gbr{};
+  std::vector<Input> inputs;
+  std::uint32_t output{}, length{};
+  std::uint32_t budget{};  // instructions
+  std::string sha256;      // of the output
+};
+
 enum class Evidence { static_proven, runtime_observed, decompiler_proposed, mixed };
 
 struct Map {
@@ -79,6 +106,7 @@ struct Map {
   std::vector<Source> sources;
   std::vector<Stage> stages;
   std::vector<Code> code;
+  std::vector<Derivation> derived;
 };
 
 struct ParseResult {
@@ -89,31 +117,33 @@ struct ParseResult {
 // Parses and structurally validates a map document. Every refusal is a readable error; nothing is guessed.
 [[nodiscard]] ParseResult parse(std::string_view text);
 
-// Locates `length` bytes at guest `address` in one memory dump of a run, or returns null.
-using DumpView = const std::uint8_t *(*)(std::span<const std::uint8_t> dump, std::uint32_t address, std::uint32_t length);
-
-// The inputs a map is resolved against: the data track as 2048-byte user blocks, the firmware image and,
-// for materialized segments, memory dumps of runs of the program built so far.
+// The inputs a map is resolved against: the data track as 2048-byte user blocks, the firmware image and
+// the outputs of derivations run so far (each matched by its digest).
 struct Media {
   std::span<const std::uint8_t> track;
   std::span<const std::uint8_t> firmware;
-  std::vector<std::span<const std::uint8_t>> dumps;
-  DumpView view = nullptr;
+  std::vector<std::span<const std::uint8_t>> derived;
+};
+
+struct ResolvedDerivation {
+  std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> inputs;  // address, bytes
+  bool available{};  // its output was supplied
 };
 
 struct ResolvedImage {
   std::uint32_t base{}, size{};
   // Set when the image is exactly one firmware segment: a projection of the firmware image itself.
   std::optional<std::uint32_t> firmware_offset;
-  // An image with materialized segments that no dump supplies with the declared digest. It is not compiled
-  // yet; a run of the program built without it supplies the bytes.
+  // An image that uses a derived source whose output was not supplied. It is not compiled yet; the
+  // derivation run of the program built without it supplies the bytes.
   bool pending{};
   std::vector<std::uint8_t> bytes;
 };
 
 struct ResolveResult {
   std::vector<std::vector<ResolvedImage>> stages;  // parallel to Map::stages
-  std::vector<std::vector<std::uint8_t>> code;     // the bytes of each Map::code source
+  std::vector<std::vector<std::uint8_t>> code;     // the bytes of each Map::code source, empty while pending
+  std::vector<ResolvedDerivation> derived;          // parallel to Map::derived
   std::string error;
 };
 

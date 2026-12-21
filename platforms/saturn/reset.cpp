@@ -1,5 +1,6 @@
 #include "segarecomp/sha256.hpp"
 #include <charconv>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <vector>
@@ -7,11 +8,16 @@ extern "C" {
 #include "headless.h"
 #include "sound.h"
 #include "internal.h"
+#include "derive.h"
 extern const unsigned sat_stage_entries[];
 extern const char sat_firmware_digest[], sat_disc_digest[];
 extern const unsigned sat_dynamic_count;
 extern const uint32_t sat_dynamic_ids[], sat_dynamic_sizes[];
 extern const uint8_t *const sat_dynamic_data[];
+extern const unsigned sat_derivation_count;
+extern const uint32_t sat_derivation_words[];
+extern const uint8_t sat_derivation_bytes[];
+extern const char *const sat_derivation_digests[];
 }
 
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
@@ -28,7 +34,7 @@ int main(int argc, char **argv) {
   // unconfigured unless the caller explicitly supplies them.
   bool clock_set = false, va2 = false, defer_irq = false;
   unsigned region = 0;
-  std::string_view dump;
+  std::string_view derive;
   while (argc > 2) {
     std::string_view flag = argv[argc - 1];
     if (flag == "--clock-set" && !clock_set)
@@ -37,8 +43,8 @@ int main(int argc, char **argv) {
       va2 = true;
     else if (flag == "--defer-slot-irq" && !defer_irq)
       defer_irq = true;
-    else if (flag.starts_with("--dump-ram=") && dump.empty() && flag.size() > 11)
-      dump = flag.substr(11);
+    else if (flag.starts_with("--derive=") && derive.empty() && flag.size() > 9)
+      derive = flag.substr(9);
     else if (flag.starts_with("--region=") && !region) {
       flag.remove_prefix(9);
       const auto *end = flag.data() + flag.size();
@@ -76,6 +82,37 @@ int main(int argc, char **argv) {
   if (!input.read(reinterpret_cast<char *>(rom.data()), SAT_ROM_SIZE) || input.peek() != EOF ||
       input.bad() || segarecomp::sha256_hex(rom) != sat_firmware_digest)
     return 2;
+  static std::vector<sat_dynamic> dynamic;
+  for (unsigned i = 0; i < sat_dynamic_count; ++i)
+    dynamic.push_back({sat_dynamic_ids[i], sat_dynamic_sizes[i], sat_dynamic_data[i]});
+  // Isolated derivations of a recompilation map (ADR 0378): every output in
+  // map order, a failed one as zeros so the others keep their place. Local
+  // build input only, never published.
+  if (!derive.empty()) {
+    std::ofstream out(std::string(derive), std::ios::binary | std::ios::trunc);
+    const uint32_t *words = sat_derivation_words;
+    const uint8_t *bytes = sat_derivation_bytes;
+    int failed = 0;
+    for (unsigned i = 0; i < sat_derivation_count; ++i) {
+      std::vector<uint8_t> output(words[21]);
+      char why[160] = "";
+      int result = sat_derive(rom.data(), dynamic.data(), sat_dynamic_count,
+                              words, bytes, output.data(), why, sizeof why);
+      if (!result && segarecomp::sha256_hex(output) != sat_derivation_digests[i]) {
+        result = 1;
+        snprintf(why, sizeof why, "output differs from the map");
+      }
+      if (result) {
+        std::fill(output.begin(), output.end(), 0);
+        std::cerr << "saturn-reset: derivation " << i << " refused: " << why << "\n";
+        failed = 1;
+      }
+      out.write(reinterpret_cast<const char *>(output.data()), static_cast<std::streamsize>(output.size()));
+      bytes += sat_derivation_input_size(words);
+      words += sat_derivation_words_size(words);
+    }
+    return out.flush() && !failed ? 0 : 2;
+  }
   static sat_machine board;
   static sat_video video;
   // The first generated boundary reads PC and SP from ROM. Neither chip
@@ -110,9 +147,6 @@ int main(int argc, char **argv) {
   board.firmware_image = 1;
   board.stage_entries = sat_stage_entries;
   // Position-independent images bound by live bytes (ADR 0377).
-  static std::vector<sat_dynamic> dynamic;
-  for (unsigned i = 0; i < sat_dynamic_count; ++i)
-    dynamic.push_back({sat_dynamic_ids[i], sat_dynamic_sizes[i], sat_dynamic_data[i]});
   board.dynamic = dynamic.data();
   board.dynamic_count = sat_dynamic_count;
   sat_video_init(&video, 0);
@@ -127,14 +161,5 @@ int main(int argc, char **argv) {
   std::cout << " command=" << (cd.cr[0] >> 8) << " index=" << cd.index;
   std::cout << " fields=" << video.frames << " low=" << segarecomp::sha256_hex(board.low)
             << " high=" << segarecomp::sha256_hex(board.high) << '\n';
-  // Work RAM at the stop, for the materialized images of a recompilation
-  // map (ADR 0376). Local build input only, never published.
-  if (!dump.empty()) {
-    std::ofstream out(std::string(dump), std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char *>(board.low), sizeof board.low);
-    out.write(reinterpret_cast<const char *>(board.high), sizeof board.high);
-    if (!out.flush())
-      return 2;
-  }
   return status == SH2_BUDGET ? 0 : 1;
 }

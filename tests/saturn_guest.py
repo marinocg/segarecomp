@@ -382,29 +382,48 @@ def recompilation_map(aot, out, firmware, rom, track, expected):
     refuse(lambda d: d["identity"].update(firmware=h(b"other")), "other firmware admitted")
     # An image the producer cannot admit (overlapping RAM) fails after resolution.
     refuse(lambda d: image(d).update(base="0x6003c00"), "overlapping images admitted")
-    # Bytes the guest writes before running them are materialized: the map
-    # holds their digest, a memory dump of an earlier run supplies them.
+    # Bytes the guest computes before running them are a derivation (ADR 0378):
+    # the map holds its call and output digest; the program built without it
+    # runs the call isolated and supplies the bytes.
+    def tail(text):
+        return text[:text.index(b"const unsigned sat_derivation_count")]
     later = copy.deepcopy(document)
-    image(later, 0, 1)["segments"] = [{"materialized": "0x4"}]
+    later["derived"] = [{"id": "d0", "stage": 0, "entry": "0x6002100", "registers": ["0x0"] * 16,
+                         "sr": "0xf0", "gbr": "0x0", "inputs": [],
+                         "output": {"address": "0x6004000", "length": "0x4"},
+                         "budget": "0x100", "sha256": h(sector(21)[4:8])}]
+    image(later, 0, 1)["segments"] = [{"source": "d0", "offset": "0x0", "length": "0x4"}]
     pending = build(later)
-    if (pending.returncode or b"pending" not in pending.stderr or not pending.stdout
-            or pending.stdout == expected):
-        raise AssertionError("pending image not left out")
-    dump = bytearray(2 << 20)
-    dump[(1 << 20) + 0x4000:(1 << 20) + 0x4004] = sector(21)[4:8]
-    dump_file = out / "fixture.ram"
-    dump_file.write_bytes(bytes(2 << 20))
+    if (pending.returncode or b"derivation d0 pending" not in pending.stderr
+            or tail(pending.stdout) == tail(expected)):
+        raise AssertionError("pending derived image not left out")
+    outputs = out / "fixture.derived"
     path.write_text(json.dumps(later))
-    command = [aot, "--map", path, firmware, track_file, dump_file]
+    command = [aot, "--map", path, firmware, track_file, outputs]
+    outputs.write_bytes(bytes(4))
     if b"pending" not in subprocess.run(command, capture_output=True, timeout=15).stderr:
-        raise AssertionError("a dump without the declared bytes supplied an image")
-    dump_file.write_bytes(bytes(dump))
-    made = subprocess.run([*command, dump_file], capture_output=True, timeout=15)
-    if made.returncode or made.stdout != expected or made.stderr:
-        raise AssertionError("materialized image differs from the equivalent claims")
-    dump_file.write_bytes(bytes(dump[:-1]))
-    if subprocess.run(command, capture_output=True, timeout=15).returncode != 2:
-        raise AssertionError("short memory dump admitted")
+        raise AssertionError("an output without the declared digest supplied an image")
+    outputs.write_bytes(bytes(sector(21)[4:8]))
+    made = subprocess.run(command, capture_output=True, timeout=15)
+    if made.returncode or tail(made.stdout) != tail(expected) or made.stderr:
+        raise AssertionError("derived image differs from the equivalent claims")
+    def derived(change, why):
+        doc = copy.deepcopy(later)
+        change(doc["derived"][0])
+        bad = build(doc)
+        if bad.returncode != 2 or bad.stdout or not bad.stderr:
+            raise AssertionError(why)
+    derived(lambda d: d.update(registers=["0x0"] * 15), "short register file admitted")
+    derived(lambda d: d.update(entry="0x6002101"), "odd derivation entry admitted")
+    derived(lambda d: d.update(stage=2), "undeclared derivation stage admitted")
+    derived(lambda d: d.update(id="ip"), "derivation id reusing a source admitted")
+    derived(lambda d: d["output"].update(address="0x5000000"), "derivation output outside Work RAM admitted")
+    derived(lambda d: d.update(budget="0x0"), "derivation without budget admitted")
+    derived(lambda d: d.update(sr="0x10000"), "reserved sr bits admitted")
+    derived(lambda d: d.update(inputs=[{"address": "0x6008000", "words": ["0x1"]},
+                                       {"address": "0x6008000", "words": ["0x2"]}]), "overlapping inputs admitted")
+    derived(lambda d: d.update(inputs=[{"address": "0x6008000", "source": "boot", "offset": "0x4",
+                                        "length": "0x8"}]), "input outside its source admitted")
     changed = bytearray(track)
     changed[-1] ^= 1
     other = out / "other.track"
@@ -466,6 +485,71 @@ def dynamic_code(aot, out, cc, cxx, root, board, flags, objects, firmware, docum
         raise AssertionError("the dynamic case ran without dynamic code")
 
 
+def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track, expected):
+    """The next program comes from an isolated firmware call, not from a run (ADR 0378)."""
+    import copy
+    import json
+    track_bytes = (out / "fixture.track").read_bytes()
+    sector = track_bytes[19*2048:20*2048]
+    doc = copy.deepcopy(document)
+    call = {"id": "next", "stage": 0, "entry": "0x1000",
+            "registers": ["0x0", "0x0", "0x0", "0x0", "0x6004000", "0x1100", "0x2"] + ["0x0"] * 8 + ["0x6001000"],
+            "sr": "0xf0", "gbr": "0x0", "inputs": [],
+            "output": {"address": "0x6004000", "length": "0x800"},
+            "budget": "0x100", "sha256": sha256(sector).hexdigest()}
+    doc["derived"] = [call]
+    doc["stages"][1]["images"][0]["segments"] = [{"source": "next", "offset": "0x0", "length": "0x800"}]
+    path = out / "derived.map.json"
+    work = out / "derived"
+    work.mkdir(exist_ok=True)
+    exe = out / "derived.exe"
+
+    def build(*outputs):
+        path.write_text(json.dumps(doc))
+        made = subprocess.run([aot, "--map", path, firmware, out / "fixture.track", *outputs],
+                              capture_output=True, timeout=15)
+        if made.returncode:
+            raise AssertionError(f"derived map refused: {made.stderr}")
+        (work / "program.c").write_bytes(made.stdout)
+        subprocess.run([cc, *STRICT_C11, *flags, "-c", work / "program.c"], cwd=work, check=True, timeout=60)
+        compiled = sorted([*work.glob("*.o"), *work.glob("*.obj")])
+        subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                        board / "reset.cpp", root / "libs/media/src/sha256.cpp", *compiled,
+                        *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
+        return made.stderr
+
+    if b"derivation next pending" not in build():
+        raise AssertionError("the derived stage was not left pending")
+    outputs = out / "derived.bin"
+    ran = subprocess.run([exe, firmware, "6000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+    if ran.returncode or outputs.read_bytes() != sector:
+        raise AssertionError(f"isolated derivation failed: {ran.stderr}")
+    if build(outputs):
+        raise AssertionError("a supplied derivation left something pending")
+    final = subprocess.run([exe, firmware, "6000", track], text=True, capture_output=True, timeout=15)
+    if final.returncode or final.stdout != expected:
+        raise AssertionError(f"derived program diverged: {final.stdout} {final.stderr}")
+    # Isolation: memory nobody declared or wrote, a device, or the wrong digest refuse.
+    for registers, why, message in (([5, "0x6008000"], "read of undeclared memory", "undeclared read"),
+                                    ([5, "0x25fe0000"], "device access", "device read"),
+                                    ([4, "0x100"], "write to the firmware", "firmware write")):
+        doc["derived"] = [copy.deepcopy(call)]
+        doc["derived"][0]["registers"][registers[0]] = registers[1]
+        build()
+        ran = subprocess.run([exe, firmware, "6000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+        if ran.returncode != 2 or why.encode() not in ran.stderr or any(outputs.read_bytes()):
+            raise AssertionError(f"{message} admitted: {ran.stderr}")
+    # Declared words make the same memory readable.
+    doc["derived"] = [copy.deepcopy(call)]
+    doc["derived"][0]["registers"][5] = "0x6008000"
+    doc["derived"][0]["inputs"] = [{"address": "0x6008000", "words": [
+        "0x" + sector[0:4].hex().lstrip("0") or "0x0", "0x" + sector[4:8].hex().lstrip("0") or "0x0"]}]
+    build()
+    ran = subprocess.run([exe, firmware, "6000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+    if ran.returncode or outputs.read_bytes() != sector:
+        raise AssertionError(f"declared input words not readable: {ran.stderr}")
+
+
 def run(out, cc, cxx, aot, root, media, sound):
     board = root / "platforms/saturn"
     data = media()
@@ -487,7 +571,7 @@ def run(out, cc, cxx, aot, root, media, sound):
         if result.returncode != 2 or result.stdout:
             raise RuntimeError("invalid input emitted code")
     flags = ["-I", root / "libs/codegen/c11/include", "-I", board]
-    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless")]
+    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless", "derive")]
     subprocess.run([cc, *STRICT_C11, *flags, "-c", *sources, program], cwd=out, check=True, timeout=60)
     objects = sorted([*out.glob("*.o"), *out.glob("*.obj")])
     # MOVE.B mailbox,D0 / BSR / STOP / MOVE.B D0,reply / RTS.
@@ -969,6 +1053,12 @@ def run(out, cc, cxx, aot, root, media, sound):
     loader, _ = probe(loader="ip")
     disc[256:256+len(loader)] = loader
     binary.write_bytes(disc)
+    # A firmware routine copies R6 words from @R5 to @R4: MOV.L @R5+,R0 /
+    # MOV.L R0,@R4 / ADD #4,R4 / DT R6 / BF loop / RTS / NOP. Its source words
+    # are the next program's first eight bytes (ADR 0378 derivations).
+    boot_rom[0x1000:0x100e] = bytes.fromhex("6056 2402 7404 4610 8bfa 000b 0009")
+    boot_rom[0x1100:0x1108] = disc[19*2048:19*2048+8]
+    guest.write_bytes(boot_rom)
     args = [aot, "--firmware", guest, sha256(boot_rom).hexdigest(),
             "disc@" + sha256(disc).hexdigest()]
     for lba, address, root_pc in [(0, "6002000", "6002100"), (19, "6004000", "6004000")]:
@@ -1005,12 +1095,8 @@ def run(out, cc, cxx, aot, root, media, sound):
         raise AssertionError(first)
     if subprocess.check_output(run_reset, text=True, timeout=15) != first.stdout:
         raise AssertionError("reset checkpoint diverged")
-    ram = out / "reset.ram"
-    dumped = subprocess.run([*run_reset, f"--dump-ram={ram}"], text=True, capture_output=True, timeout=15)
-    if (dumped.stdout != first.stdout or ram.stat().st_size != 2 << 20
-            or sha256(ram.read_bytes()[1 << 20:]).hexdigest() != sha256(high).hexdigest()):
-        raise AssertionError("memory dump differs from the reported state")
     dynamic_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
+    isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:
         raise AssertionError("unused clock input changed reset")
     for flags in (["--region=0"], ["--region=16"], ["--region=1", "--region=4"],

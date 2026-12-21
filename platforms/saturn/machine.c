@@ -324,15 +324,16 @@ static int firmware_code(const sat_chip *c, uint32_t image) {
 // occurrence in a candidate extended both ways while bytes stay equal, at
 // least SAT_MIN_RUN bytes, the PC on an even source offset. The longest run
 // wins; a tie between two bindings is ambiguous (-1), never decided by order.
-static int identify(sat_machine *m, uint32_t pc, uint32_t *image, uint32_t *base) {
+int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
+                 const uint8_t *high, uint32_t pc, uint32_t *image, uint32_t *base) {
   uint32_t a = physical(pc);
   const uint8_t *ram;
   uint32_t at;
   if (a - SAT_LOW < SAT_SIZE) {
-    ram = m->low;
+    ram = low;
     at = a - SAT_LOW;
   } else if (a - SAT_HIGH < SAT_SIZE) {
-    ram = m->high;
+    ram = high;
     at = a - SAT_HIGH;
   } else {
     return 0;
@@ -340,8 +341,8 @@ static int identify(sat_machine *m, uint32_t pc, uint32_t *image, uint32_t *base
   uint32_t anchor = at <= SAT_SIZE - SAT_ANCHOR ? at : SAT_SIZE - SAT_ANCHOR;
   uint32_t best = 0, found = 0, found_base = 0;
   int tie = 0;
-  for (unsigned d = 0; d < m->dynamic_count; ++d) {
-    const sat_dynamic *x = &m->dynamic[d];
+  for (unsigned d = 0; d < count; ++d) {
+    const sat_dynamic *x = &dynamic[d];
     unsigned occurrences = 0;
     for (uint32_t p = 0; x->size >= SAT_ANCHOR && p <= x->size - SAT_ANCHOR; ++p) {
       if (x->bytes[p] != ram[anchor] || memcmp(x->bytes + p, ram + anchor, SAT_ANCHOR))
@@ -379,6 +380,10 @@ static int identify(sat_machine *m, uint32_t pc, uint32_t *image, uint32_t *base
   *image = found;
   *base = found_base;
   return 1;
+}
+
+static int identify(sat_machine *m, uint32_t pc, uint32_t *image, uint32_t *base) {
+  return sat_identify(m->dynamic, m->dynamic_count, m->low, m->high, pc, image, base);
 }
 
 static void remember(sat_chip *c, uint32_t image, uint32_t base) {

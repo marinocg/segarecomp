@@ -96,7 +96,7 @@ std::vector<Range> ranges(const Value &stage, const char *key) {
 }
 
 Map read(const Value &doc) {
-  closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages", "code"}, "the map");
+  closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages", "code", "derived"}, "the map");
   if (text(doc, "format") != "segarecomp-recompilation-map") fail("not a recompilation map");
   if (member(doc, "schema", Kind::number).number != 1) fail("unsupported schema (this product reads schema 1)");
   Map map;
@@ -156,6 +156,73 @@ Map read(const Value &doc) {
     map.sources.push_back(std::move(s));
   }
 
+  // Work RAM only: the low and high megabytes, through either address space.
+  auto work_ram = [](std::uint32_t a, std::uint32_t n) {
+    a &= 0x1fffffffU;
+    return n <= 0x100000U && ((a >= 0x200000U && a - 0x200000U <= 0x100000U - n) || (a >= 0x6000000U && a - 0x6000000U <= 0x100000U - n));
+  };
+  if (const Value *derived = doc.find("derived")) {
+    if (derived->kind != Kind::array || derived->items.size() > kMaxDerivations) fail("\"derived\" is not a bounded array");
+    for (const Value &item : derived->items) {
+      closed(item, {"id", "stage", "entry", "registers", "sr", "gbr", "inputs", "output", "budget", "sha256"}, "a derivation");
+      Derivation d;
+      d.id = text(item, "id");
+      if (!id_token(d.id)) fail("a derivation id is not a short lowercase token");
+      d.stage = static_cast<std::uint32_t>(member(item, "stage", Kind::number).number);
+      if (member(item, "stage", Kind::number).number != d.stage || d.stage >= kMaxStages) fail("a derivation names an invalid stage");
+      d.entry = hex(item, "entry", "a derivation");
+      if (d.entry & 1U) fail("a derivation entry is odd");
+      const Value &registers = member(item, "registers", Kind::array);
+      if (registers.items.size() != 16) fail("a derivation declares sixteen registers");
+      for (std::size_t i = 0; i < 16; ++i) d.registers[i] = hex(registers.items[i], "a register");
+      d.sr = hex(item, "sr", "a derivation");
+      d.gbr = hex(item, "gbr", "a derivation");
+      if (d.sr & ~0x3f3U) fail("a derivation sr sets reserved bits");
+      const Value &output = member(item, "output", Kind::object);
+      closed(output, {"address", "length"}, "a derivation output");
+      d.output = hex(output, "address", "a derivation output");
+      d.length = hex(output, "length", "a derivation output");
+      if (!d.length || ((d.output | d.length) & 3U) || !work_ram(d.output, d.length)) fail("a derivation output is not word-aligned Work RAM");
+      d.budget = hex(item, "budget", "a derivation");
+      if (!d.budget) fail("a derivation has no instruction budget");
+      d.sha256 = digest(item, "sha256");
+      const Value &inputs = member(item, "inputs", Kind::array);
+      if (inputs.items.size() > kMaxInputs) fail("a derivation has too many inputs");
+      std::size_t words = 0;
+      std::vector<std::pair<std::uint32_t, std::uint32_t>> spans;
+      for (const Value &in : inputs.items) {
+        Input input;
+        if (in.kind == Kind::object && in.find("words") != nullptr) {
+          closed(in, {"address", "words"}, "a derivation input");
+          input.address = hex(in, "address", "a derivation input");
+          const Value &list = member(in, "words", Kind::array);
+          if (list.items.empty()) fail("an empty derivation input");
+          for (const Value &w : list.items) input.words.push_back(hex(w, "an input word"));
+          words += input.words.size();
+          input.length = static_cast<std::uint32_t>(input.words.size() * 4);
+        } else {
+          closed(in, {"address", "source", "offset", "length"}, "a derivation input");
+          input.address = hex(in, "address", "a derivation input");
+          input.source = text(in, "source");
+          input.offset = hex(in, "offset", "a derivation input");
+          input.length = hex(in, "length", "a derivation input");
+          auto found = sizes.find(input.source);
+          if (found == sizes.end()) fail("a derivation input names an undeclared source");
+          if (!input.length || input.offset > found->second || input.length > found->second - input.offset) fail("a derivation input lies outside its source");
+        }
+        if (words > kMaxWords) fail("a derivation has too many input words");
+        if ((input.address & 3U) || !work_ram(input.address, input.length)) fail("a derivation input is not word-aligned Work RAM");
+        std::uint32_t a = input.address & 0x1fffffffU;
+        for (auto [b, n] : spans)
+          if (a < b + n && b < a + input.length) fail("derivation inputs overlap");
+        spans.push_back({a, input.length});
+        d.inputs.push_back(std::move(input));
+      }
+      if (!sizes.emplace(d.id, d.length).second) fail("derived source \"" + d.id + "\" reuses an id");
+      map.derived.push_back(std::move(d));
+    }
+  }
+
   if (const Value *code = doc.find("code")) {
     if (code->kind != Kind::array || code->items.size() > kMaxSources) fail("\"code\" is not a bounded array");
     for (const Value &item : code->items) {
@@ -201,10 +268,6 @@ Map read(const Value &doc) {
           closed(seg, {"zero"}, "a zero segment");
           segment.kind = SegmentKind::zero;
           segment.length = hex(seg.at("zero"), "a zero segment");
-        } else if (seg.kind == Kind::object && seg.find("materialized") != nullptr) {
-          closed(seg, {"materialized"}, "a materialized segment");
-          segment.kind = SegmentKind::materialized;
-          segment.length = hex(seg.at("materialized"), "a materialized segment");
         } else {
           closed(seg, {"source", "offset", "length"}, "a segment");
           segment.source = text(seg, "source");
@@ -233,6 +296,8 @@ Map read(const Value &doc) {
     stage.tables = ranges(item, "tables");
     map.stages.push_back(std::move(stage));
   }
+  for (const Derivation &d : map.derived)
+    if (d.stage >= map.stages.size()) fail("a derivation names an undeclared stage");
   return map;
 }
 
@@ -314,49 +379,54 @@ ResolveResult resolve(const Map &map, const Media &media) {
     if (data.size() != source.size || sha256_hex(data) != source.sha256) return refuse("source \"" + source.id + "\" differs from the map");
     bytes.emplace(source.id, std::move(data));
   }
-  for (const Code &code : map.code) result.code.push_back(bytes.at(code.source));
+  // A derivation's inputs come from declared sources or words; its output is usable only when supplied.
+  std::map<std::string, bool> missing;
+  for (const Derivation &d : map.derived) {
+    auto &out = result.derived.emplace_back();
+    for (const Input &input : d.inputs) {
+      std::vector<std::uint8_t> data;
+      if (input.source.empty()) {
+        for (std::uint32_t w : input.words)
+          for (int shift = 24; shift >= 0; shift -= 8) data.push_back(static_cast<std::uint8_t>(w >> shift));
+      } else {
+        auto found = bytes.find(input.source);
+        if (found == bytes.end()) return refuse("derivation \"" + d.id + "\" reads a derived source");
+        data.assign(found->second.begin() + input.offset, found->second.begin() + input.offset + input.length);
+      }
+      out.inputs.push_back({input.address, std::move(data)});
+    }
+    for (const auto &blob : media.derived)
+      if (blob.size() == d.length && sha256_hex(blob) == d.sha256) {
+        bytes.emplace(d.id, std::vector<std::uint8_t>(blob.begin(), blob.end()));
+        out.available = true;
+        break;
+      }
+    if (!out.available) missing[d.id] = true;
+  }
+  for (const Code &code : map.code) result.code.push_back(missing.count(code.source) ? std::vector<std::uint8_t>{} : bytes.at(code.source));
   for (const Stage &stage : map.stages) {
     auto &out = result.stages.emplace_back();
     for (const Image &image : stage.images) {
       ResolvedImage resolved{image.base, 0, {}, false, {}};
-      bool materialized = std::any_of(image.segments.begin(), image.segments.end(),
-                                      [](const Segment &s) { return s.kind == SegmentKind::materialized; });
-      // Without materialized segments there is exactly one composition; otherwise one per dump.
-      std::size_t tries = materialized ? media.dumps.size() : 1;
-      bool found = false;
-      for (std::size_t dump = 0; dump < tries && !found; ++dump) {
-        resolved.bytes.clear();
-        bool complete = true;
+      for (const Segment &segment : image.segments) {
+        resolved.size += segment.length;
+        if (segment.kind == SegmentKind::source && missing.count(segment.source)) resolved.pending = true;
+      }
+      if (!resolved.pending) {
         for (const Segment &segment : image.segments) {
-          auto at = static_cast<std::uint32_t>(image.base + resolved.bytes.size());
           if (segment.kind == SegmentKind::zero) {
             resolved.bytes.insert(resolved.bytes.end(), segment.length, 0);
-          } else if (segment.kind == SegmentKind::materialized) {
-            const std::uint8_t *live = media.view ? media.view(media.dumps[dump], at, segment.length) : nullptr;
-            if (live == nullptr) {
-              complete = false;
-              break;
-            }
-            resolved.bytes.insert(resolved.bytes.end(), live, live + segment.length);
           } else {
             const auto &data = bytes.at(segment.source);
             auto first = data.begin() + segment.offset;
             resolved.bytes.insert(resolved.bytes.end(), first, first + segment.length);
           }
         }
-        found = complete && sha256_hex(resolved.bytes) == image.sha256;
-      }
-      std::uint64_t size = 0;
-      for (const Segment &segment : image.segments) size += segment.length;
-      resolved.size = static_cast<std::uint32_t>(size);
-      if (!found) {
-        if (!materialized) return refuse("an image composed from the disc differs from the map");
-        resolved.bytes.clear();
-        resolved.pending = true;
+        if (sha256_hex(resolved.bytes) != image.sha256) return refuse("an image composed from the disc differs from the map");
       }
       if (image.segments.size() == 1 && image.segments[0].kind == SegmentKind::source) {
         auto source = std::find_if(map.sources.begin(), map.sources.end(), [&](const Source &s) { return s.id == image.segments[0].source; });
-        if (source->kind == SourceKind::firmware) resolved.firmware_offset = image.segments[0].offset;
+        if (source != map.sources.end() && source->kind == SourceKind::firmware) resolved.firmware_offset = image.segments[0].offset;
       }
       out.push_back(std::move(resolved));
     }

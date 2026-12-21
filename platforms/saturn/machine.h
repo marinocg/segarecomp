@@ -44,6 +44,10 @@ typedef struct {
   const uint8_t *bytes;
 } sat_dynamic;
 enum { SAT_BINDINGS = 16, SAT_ANCHOR = 32, SAT_MIN_RUN = 64, SAT_MAX_OCCURRENCES = 64 };
+// Which dynamic image Work RAM at `pc` is an exact copy of: 1 and the image and
+// base, 0 for none, -1 when ambiguous.
+int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
+                 const uint8_t *high, uint32_t pc, uint32_t *image, uint32_t *base);
 
 // One predeclared external transaction on the next generated boundary.
 // The caller supplies bus occupancy, never the SH-2 instruction cost.
