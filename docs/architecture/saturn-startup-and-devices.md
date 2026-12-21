@@ -470,7 +470,7 @@ A staged title is built from a byte-free [recompilation map](../product/recompil
 ([ADR 0376](../decisions/0376-saturn-recompilation-map.md)) instead of RAM snapshots:
 `saturn-aot --map MAP FIRMWARE TRACK [DERIVED]` composes every image from the disc's files, the
 system area, the firmware and isolated derivations, and checks every digest before admission.
-Code the guest writes itself comes from derivations (ADR 0378), not from memory dumps.
+SH-2 code the guest writes itself comes from derivations (ADR 0378), not from memory dumps.
 
 Measured on one commercial disc with the Japanese 1.00 firmware (aggregate only): a map of six
 stages and about 18,000 roots, cooked from the private reachability loop, is admitted with no
@@ -493,5 +493,6 @@ Guest-computed code is a `derived` source: one call of compiled code run on a bl
 only the firmware, declared inputs and its own writes (`saturn-reset --derive`). Cotton 2 /
 BIOS 1.00 J (aggregate): two derivations (the firmware's unpacked block and the title's low
 Work RAM code, each one firmware routine call with 32 parameter words) replace both memory
-dumps. The map builds with no dump and reaches the same 1,547 fields at a 1.5e9 budget with
-identical Work RAM digests.
+dumps. The SH-2 code builds with no dump and reaches the same 1,547 fields at a 1.5e9 budget
+with identical Work RAM digests. That run still links sound and SCU DSP programs compiled from
+captured memory, which the map does not describe yet.

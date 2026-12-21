@@ -13,7 +13,8 @@ saturn-aot --map MAP.json FIRMWARE.bin TRACK.bin [DERIVED.bin] > program.c
 
 `TRACK.bin` is the disc's data track as 2048-byte blocks. The output is the same program the
 claim arguments of `saturn-aot --firmware` produce. `DERIVED.bin` holds the outputs of the
-map's derivations (see *Building with derivations*); no memory dump is ever used.
+map's derivations (see *Building with derivations*); no memory dump is used for SH-2 code.
+The map does not cover the sound processor's or the SCU DSP's programs yet (see *Not covered*).
 
 ## Document
 
@@ -118,4 +119,11 @@ entries (file offsets): they then serve every place and stage the file is loaded
    address. Outputs are written in map order (exit status 2 if any failed).
 3. `saturn-aot --map MAP FIRMWARE TRACK DERIVED.bin` uses each output whose digest matches.
 
-The title is never run to produce its code, and no memory dump exists at any step.
+The title is never run to produce its SH-2 code, and these steps use no memory dump.
+
+## Not covered
+
+A map describes SH-2 code only. A title's MC68EC000 sound program (`saturn-sound-aot`) and
+SCU DSP program (`saturn-aot --dsp`) are still separate inputs, and for a commercial title
+they are today captured from a run. Such a title therefore does **not** yet build from its
+map, disc and firmware alone.
