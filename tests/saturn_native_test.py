@@ -102,7 +102,7 @@ def reference(rows):
     return pixels
 
 
-def run(generator, cc, cxx, aot):
+def run(generator, cc, cxx, aot, sound):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         inputs, code = out / "probes.bin", out / "probes.txt"
@@ -124,7 +124,7 @@ def run(generator, cc, cxx, aot):
         cd.mkdir()
         compile_run(cc, cd, "saturn_disc", disc(generator, cd))
         import saturn_guest
-        saturn_guest.run(cd, cc, cxx, aot, ROOT, media)
+        saturn_guest.run(cd, cc, cxx, aot, ROOT, media, sound)
 
 
 if __name__ == "__main__":

@@ -9,9 +9,7 @@ static sat_machine board;
 static sat_chip *const cpu = &board.chip[0];
 static uint8_t bytes[22 * 2048];
 
-static void put(unsigned a, uint32_t x) {
-  assert(sat_bus(cpu, a, 2, 1, &x) == SH2_OK);
-}
+static void put(unsigned a, uint32_t x) { assert(sat_bus(cpu, a, 2, 1, &x) == SH2_OK); }
 
 static unsigned get(unsigned a) {
   uint32_t x;
@@ -28,13 +26,13 @@ static sh2_stop play(unsigned block) {
 }
 
 static void transfer(unsigned block) {
-  const guest_write request[] = {{SAT_CR1, 0x1080}, {SAT_CR1 + 4, block + 150},
-                                 {SAT_CR1 + 8, 0x8000}, {SAT_CR1 + 12, 1}};
+  const guest_write request[] = {
+      {SAT_CR1, 0x1080}, {SAT_CR1 + 4, block + 150}, {SAT_CR1 + 8, 0x8000}, {SAT_CR1 + 12, 1}};
   guest(&board, 3, request, 4);
   assert(get(SAT_CR1) == 0x300 && get(SAT_HIRQ) == (SAT_CMOK | SAT_CSCT));
   assert(sat_cd_transfer(&board) == SH2_BAD_INPUT);
-  const guest_write fetch[] = {{SAT_HIRQ, 0}, {SAT_CR1, 0x6300}, {SAT_CR1 + 4, 0},
-                               {SAT_CR1 + 8, 0}, {SAT_CR1 + 12, 1}};
+  const guest_write fetch[] = {
+      {SAT_HIRQ, 0}, {SAT_CR1, 0x6300}, {SAT_CR1 + 4, 0}, {SAT_CR1 + 8, 0}, {SAT_CR1 + 12, 1}};
   guest(&board, 3, fetch, 5);
   assert(get(SAT_CR1) == 0x4300 && get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY));
   put(SAT_HIRQ, SAT_DRDY);
@@ -70,6 +68,13 @@ static void partitions(sat_cd *cd) {
   assert(get(SAT_CR1 + 12) == 1);
   request(0x6300, 0, 0x0100, 1);
   put(SAT_HIRQ, SAT_DRDY);
+  // Get Status during the transfer keeps DRDY and the data stream.
+  put(SAT_CR1, 0);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  put(SAT_CR1 + 12, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && (get(SAT_CR1) >> 8) == 3);
+  put(SAT_HIRQ, SAT_DRDY);
   for (unsigned i = 0; i < 2048; i += 2)
     assert(get(SAT_CD_DATA) == ((unsigned)bytes[20 * 2048 + i] << 8 | bytes[20 * 2048 + i + 1]));
   assert(cd->hirq == SAT_EHST && !cd->complete);
@@ -89,6 +94,317 @@ static void partitions(sat_cd *cd) {
   assert(!cd->filters[1].next && cd->index == 3 && !cd->hirq);
 }
 
+// A Mode 1 disc has no subheaders, so its file number compares as zero.
+static void mode1_filter(sat_cd *cd) {
+  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  request(0x4200, 0, 0, 0);
+  request(0x4400 | 1, 0, 0, 0);
+  request(0x3000, 0, 0, 0);
+  put(SAT_HIRQ, 0);
+  assert(play(19) == SH2_OK && (cd->hirq & SAT_CSCT) && cd->partitions[0].count == 1);
+  // Calculate and get the actual size of the buffered sector in words.
+  request(0x5200, 0, 0, 1);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
+  request(0x5300, 0, 0, 0);
+  assert(get(SAT_CR1) == 0x0200 && get(SAT_CR1 + 4) == 1024 && get(SAT_HIRQ) == SAT_CMOK);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x5200);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  uint32_t two = 2;
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &two) == SH2_UNSUPPORTED);
+  cd->index = 0;
+  request(0x4200, 0, 1, 0);
+  put(SAT_HIRQ, 0);
+  assert(play(20) == SH2_OK && !(cd->hirq & SAT_CSCT) && cd->partitions[0].count == 1);
+}
+
+// Reset Selector clears partitions, filters and connection; Get Copy Error reports none.
+static void selector_reset(sat_cd *cd) {
+  uint32_t last = 0;
+  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  request(0x3000, 0, 0, 0);
+  request(0x4400 | 64, 0, 0, 0);
+  assert(cd->connected);
+  cd->partitions[2].count = 1;
+  request(0x4800, 0, 0x0200, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL) && !cd->partitions[2].count && cd->connected);
+  cd->partitions[1].count = 3;
+  cd->filters[0].mode = 5;
+  request(0x48fc, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL) && !cd->partitions[1].count);
+  assert(!cd->filters[0].mode && !cd->connected && !cd->disconnected);
+  cd->partitions[0].count = 2;
+  request(0x48fc, 0, 0xff00, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL) && !cd->partitions[0].count);
+  request(0x5000, 0, 0, 0);
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 200 && get(SAT_CR1 + 8) == 0x1800 &&
+         get(SAT_CR1 + 12) == 200 && get(SAT_HIRQ) == SAT_CMOK);
+  request(0x6700, 0, 0, 0);
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0 &&
+         get(SAT_CR1 + 12) == 0 && get(SAT_HIRQ) == SAT_CMOK);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x6700);
+  put(SAT_CR1 + 4, 1);
+  put(SAT_CR1 + 8, 0);
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_BAD_INPUT);
+  cd->index = 0;
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x4801);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_UNSUPPORTED);
+}
+
+static void session_and_auth(sat_cd *cd) {
+  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  // One session: session 0 reports count and lead-out, session 1 first track and start.
+  request(0x0300, 0, 0, 0);
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0x100 &&
+         get(SAT_CR1 + 12) == 150 + 22 && get(SAT_HIRQ) == SAT_CMOK);
+  request(0x0301, 0, 0, 0);
+  assert(get(SAT_CR1 + 8) == 0x100 && get(SAT_CR1 + 12) == 0);
+  uint32_t last = 0;
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x0302);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_BAD_INPUT);
+  cd->index = 0;
+  // Authentication latches 2 for a data disc without the system signature.
+  uint8_t header[16];
+  memcpy(header, bytes, 16);
+  memset(bytes, 0, 16);
+  request(0xe100, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 0 && !cd->auth);
+  request(0xe000, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_EFLS));
+  request(0xe100, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 2);
+  memcpy(bytes, "SEGA SEGASATURN ", 16);
+  request(0xe000, 0, 0, 0);
+  request(0xe100, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 4);
+  memcpy(bytes, header, 16);
+  // The halfword transfer register is the same port. Acknowledging the ready
+  // flag before the first read does not close it.
+  request(0x0200, 0, 0, 0);
+  put(SAT_HIRQ, 0xfffd);
+  assert(get(SAT_CD_PIO) == 0x4100 && get(SAT_CD_PIO) == 150);
+  assert(cd->buffered);
+  uint32_t word = 0;
+  assert(sat_bus(cpu, SAT_CD_PIO, 4, 0, &word) == SH2_BUS_ERROR);
+  request(0x0600, 0, 0, 0);
+  // Initialize never reports a disc change, with or without soft reset,
+  // and always ends the selector operation (ESEL).
+  request(0x0400, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | 0x40));
+  request(0x0401, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | 0x40));
+  // Set Sector Length admits only the cooked 2048-byte form.
+  request(0x6000, 0, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
+  put(SAT_HIRQ, 0);
+  // 0xff leaves a side unchanged.
+  request(0x60ff, 0xff00, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x6002);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_UNSUPPORTED);
+  cd->index = 0;
+  // Play Disc with the end position's count flag in CR3's low byte (play
+  // mode in its high byte) is the same request as the 0x8000 form.
+  request(0x3000, 0, 0, 0);
+  request(0x1080, 150, 0x0080, 2);
+  assert(cd->playing && cd->next_fad == 150 && cd->stop_fad == 152);
+  request(0x0400, 0, 0, 0);
+}
+
+static void audio(void *ctx, unsigned fad, const uint8_t *frame) {
+  unsigned *n = ctx;
+  assert(fad == 172 + *n);
+  assert(frame[0] == (*n == 0 ? 0 : 42));
+  ++*n;
+}
+static void streaming(sat_cd *cd) {
+  static uint8_t raw[2352 * 24];
+  static const unsigned offsets[] = {0, 23};
+  unsigned packets = 0;
+  *cd = (sat_cd){.disc = bytes,
+                 .sectors = 22,
+                 .period = 11,
+                 .raw = raw,
+                 .raw_frames = 24,
+                 .file_frames = offsets,
+                 .audio = audio,
+                 .audio_context = &packets};
+  const sat_track tracks[] = {{150, 150}, {172, 173}};
+  assert(sat_cd_tracks(cd, tracks, 2, 174));
+  raw[23 * 2352] = 42;
+  request(0x3000, 0, 0, 0);
+  request(0x1080, 170, 0x8000, 4);
+  uint64_t start = board.now;
+  assert(cd->playing && cd->sector_due == start + 11);
+  assert(sat_run(&board, 2) == SH2_BUDGET && cd->partitions[0].count == 2 && !packets);
+  assert(sat_run(&board, 2) == SH2_BUDGET && packets == 2 && board.now == start + 44);
+  assert((cd->hirq & SAT_PEND) && !cd->playing && !cd->sector_due);
+  request(0x6300, 0, 0, 2);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(sat_dma_start(&board, SAT_CD_DATA, SAT_HIGH, 4096) == SH2_OK);
+  assert(sat_run(&board, 1025) == SH2_BUDGET && !memcmp(board.high, bytes + 20 * 2048, 4096));
+  assert(!cd->complete && cd->words == 2048);
+  sat_dma_reset(&board);
+  // One sector more than a partition holds: the last waits on backpressure.
+  request(0x1080, 150, 0x8000, SAT_DEPTH + 1);
+  assert(sat_run(&board, SAT_DEPTH + 1) == SH2_BUDGET && cd->next_fad == 150 + SAT_DEPTH &&
+         (cd->hirq & SAT_BFUL));
+  request(0x6200, 1, 0, 2);
+  assert(sat_run(&board, 1) == SH2_BUDGET && cd->partitions[0].count == SAT_DEPTH - 1 &&
+         !cd->sector_due);
+  request(0x6400, 0, 0x100, 2);
+  put(SAT_HIRQ, SAT_DRDY);
+  for (unsigned i = 0; i < 2048; i++)
+    put(SAT_CD_DATA, i);
+  request(0x6100, 1, 0x100, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 1024);
+  request(0x600, 0, 0, 0);
+  assert(cd->cr[1] == 1);
+}
+static void drive(sat_cd *cd) {
+  *cd = (sat_cd){.disc = bytes, .sectors = 22};
+  request(0x100, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 1 && get(SAT_CR1 + 12) == 1024);
+  request(0x200, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 204);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 0x4100 && get(SAT_CD_DATA) == 150);
+  request(0x600, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 2 && !cd->buffered);
+  request(0x1180, 157, 0, 0);
+  assert(get(SAT_CR1 + 12) == 157);
+  request(0x2000, 0, 0, 0);
+  put(SAT_HIRQ, SAT_DRDY);
+  const unsigned q[] = {0x4101, 0x100, 7, 0, 0x207};
+  for (unsigned i = 0; i < 5; i++)
+    assert(get(SAT_CD_DATA) == q[i]);
+  const sat_track tracks[] = {{150, 150}, {172, 180}};
+  assert(!sat_cd_tracks(cd, tracks, 2, 180) && sat_cd_tracks(cd, tracks, 2, 300));
+  request(0x1180, 175, 0, 0);
+  request(0x2000, 0, 0, 0);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 0x102 && get(SAT_CD_DATA) == 0 && get(SAT_CD_DATA) == 5);
+  request(0x600, 0, 0, 0);
+  request(0x6400, 0, 0, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  for (unsigned i = 0; i < 1024; i++)
+    put(SAT_CD_DATA, i + 12);
+  request(0x6100, 0, 0, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 12 && cd->partitions[0].count == 1);
+  request(0x600, 0, 0, 0);
+  request(0x6200, 0, 0, 1);
+  assert(!cd->partitions[0].count);
+  uint8_t *p = bytes + 16 * 2048;
+  memset(p, 0, 4096);
+  memcpy(p, "\1CD001\1", 7);
+  uint8_t *root = p + 156;
+  root[0] = 34;
+  root[2] = root[9] = 17;
+  root[11] = root[16] = 8;
+  root[25] = 2;
+  root[32] = 1;
+  for (unsigned i = 0; i < 3; i++)
+    memcpy(p + 2048 + 34 * i, root, 34);
+  uint8_t *file = p + 2048 + 68;
+  file[2] = file[9] = 20;
+  file[25] = 0;
+  request(0x7000, 0, 255, 65535);
+  request(0x7200, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 1);
+  request(0x7300, 0, 0, 2);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(get(SAT_CD_DATA) == 0 && get(SAT_CD_DATA) == 170);
+  request(0x600, 0, 0, 0);
+  request(0x7400, 0, 0, 2);
+  assert(cd->partitions[0].count == 1 &&
+         !memcmp(cd->partitions[0].data[1], bytes + 20 * 2048, 2048));
+  // Two sectors more than a partition holds. Interleave the last command
+  // word with the filling arrival, then consume via PIO.
+  file[2] = file[9] = 2;
+  file[11] = file[16] = (SAT_DEPTH + 2) * 8;
+  cd->period = 7;
+  bytes[2 * 2048] = 0xab;
+  request(0x7400, 0, 0x100, 2);
+  assert(sat_run(&board, SAT_DEPTH - 1) == SH2_BUDGET && cd->partitions[1].count == SAT_DEPTH - 1);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x6300);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0x100);
+  assert(sat_run(&board, 2) == SH2_BUDGET && (cd->hirq & SAT_BFUL));
+  put(SAT_CR1 + 12, 2);
+  assert((cd->hirq & SAT_CSCT) && (cd->hirq & SAT_DRDY));
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(sat_run(&board, 2) == SH2_BUDGET && (cd->hirq & SAT_EFLS));
+  assert(cd->partitions[1].count == SAT_DEPTH && !cd->sector_due && get(SAT_CD_DATA) == 0xab00);
+  for (unsigned i = 1; i < 2048; i++)
+    (void)get(SAT_CD_DATA);
+  assert((cd->hirq & SAT_EFLS) && (cd->hirq & SAT_EHST) && !cd->buffered);
+  request(0x7400, 2, 0x200, 2);
+  assert(cd->sector_due && cd->next_fad == 154);
+  request(0x7500, 0, 0, 0);
+  assert(!cd->sector_due && !cd->file_partition && !cd->partitions[2].count);
+  // A record aliasing a later (audio) track stays listable but cannot be read.
+  uint8_t *alias = p + 2048 + 102;
+  memcpy(alias, file, 34);
+  alias[2] = alias[9] = 30;
+  request(0x7000, 0, 255, 65535);
+  request(0x7200, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 2);
+  put(SAT_HIRQ, 0);
+  put(SAT_CR1, 0x7400);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0x300);
+  uint32_t id = 3;
+  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &id) == SH2_MISSING);
+  cd->index = 0;
+  memset(alias, 0, 34);
+}
+
+static void periodic(sat_cd *cd) {
+  sat_cd_power(cd);
+  cd->disc = bytes;
+  cd->sectors = 22;
+  cd->fad = 150;
+  cd->report_period = 32;
+  cd->report_due = board.now + 32;
+  cd->reply_pending = 1;
+  cd->latency = 16;
+  put(SAT_HIRQ, SAT_CMOK | SAT_EHST);
+  assert(sat_run(&board, 1) == SH2_BUDGET);
+  assert(get(SAT_CR1) == 0x43 && get(SAT_CR1 + 12) == 0x434b);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_EHST | SAT_SCDQ));
+  put(SAT_HIRQ, SAT_EHST);
+  put(SAT_CR1, 0x100);
+  assert(sat_run(&board, 1) == SH2_BUDGET && get(SAT_CR1) == 0x100);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  put(SAT_CR1 + 12, 0);
+  assert(sat_run(&board, 2) == SH2_BUDGET);
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 1);
+  assert(get(SAT_CR1 + 12) == 0x400);
+  put(SAT_HIRQ, 0xffffu ^ SAT_SCDQ);
+  assert(!(get(SAT_HIRQ) & SAT_SCDQ));
+  assert(sat_run(&board, 1) == SH2_BUDGET);
+  assert(get(SAT_CR1) == 0x2200 && get(SAT_CR1 + 4) == 0x4101);
+  assert(get(SAT_CR1 + 8) == 0x100 && get(SAT_CR1 + 12) == 150);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_EHST | SAT_SCDQ));
+  cd->report_due = UINT64_MAX - 1;
+  assert(sat_cd_report(cd) == SH2_CYCLE_OVERFLOW && cd->report_due == UINT64_MAX - 1);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2);
   FILE *file = fopen(argv[1], "rb");
@@ -102,16 +418,17 @@ int main(int argc, char **argv) {
   cpu->cpu.sleeping = 1;
   uint32_t value = 0;
   assert(sat_bus(cpu, SAT_CR1 + 4, 2, 1, &value) == SH2_BUS_ERROR);
-  sat_module probe = {.address = SAT_HIGH + 4, .length = 20};
+  uint8_t expected[20] = {0};
+  sat_module probe = {.address = SAT_HIGH + 4, .length = 20, .bytes = expected};
   value = 17;
   assert(sat_bus(cpu, 0xfffffe92, 1, 1, &value) == SH2_OK);
   assert(get(SAT_HIGH + 16) == 0);
   put(0x26000010, 0x1234);
-  probe.bytes[12] = 0x12;
-  probe.bytes[13] = 0x34;
+  expected[12] = 0x12;
+  expected[13] = 0x34;
   assert(!sat_visible(cpu, &probe));
   value = 16;
-  assert(sat_bus(cpu,0xfffffe92,1,1,&value)==SH2_OK && sat_visible(cpu,&probe));
+  assert(sat_bus(cpu, 0xfffffe92, 1, 1, &value) == SH2_OK && sat_visible(cpu, &probe));
   transfer(19);
   sat_dma_reset(&board);
   assert(sat_activate(cpu) == SH2_CHANGED);
@@ -167,6 +484,12 @@ int main(int argc, char **argv) {
   assert(get(SAT_CD_DATA) == 9 && cd.hirq == SAT_EHST && !cd.buffered && !cd.complete);
   assert(sat_bus(cpu, SAT_CD_DATA, 2, 0, &value) == SH2_BUS_ERROR);
   partitions(&cd);
+  selector_reset(&cd);
+  mode1_filter(&cd);
+  session_and_auth(&cd);
+  streaming(&cd);
+  drive(&cd);
+  periodic(&cd);
   sat_cd_power(&cd);
   cd.latency = 16;
   assert(get(SAT_CR1) == 0x43 && get(SAT_CR1 + 12) == 0x434b);

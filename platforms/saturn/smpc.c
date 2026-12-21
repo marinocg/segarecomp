@@ -1,13 +1,64 @@
-#include "machine.h"
+#include "video.h"
 #include <string.h>
 
 // The frontend supplies pressed bits in wire order, with 1 meaning down.
 // Sample both ports on the same command edge, independent of host time.
 void sat_pad(sat_machine *m, unsigned port, int connected, uint16_t pressed) {
   if (port < 2) {
+    m->smpc.tap[port] = 0;
+    m->smpc.peripheral[port][0][0] = 0;
     m->smpc.connected[port] = connected != 0;
     m->smpc.buttons[port] = (uint16_t)(~pressed | 7);
   }
+}
+
+int sat_device(sat_machine *m, unsigned port, unsigned slot, int tap, const uint8_t *device,
+               unsigned length) {
+  if (port >= 2 || slot >= (tap ? 6u : 1u) || (!device && length) ||
+      (device && !((length == 3 && device[0] == 2) || (length == 7 && device[0] == 0x16))))
+    return 0;
+  if (m->smpc.tap[port] != !!tap)
+    memset(m->smpc.peripheral[port], 0, sizeof m->smpc.peripheral[port]);
+  m->smpc.tap[port] = tap != 0;
+  uint8_t *dst = m->smpc.peripheral[port][slot];
+  if (device)
+    memcpy(dst, device, length);
+  else
+    dst[0] = 0;
+  if (!tap) {
+    m->smpc.connected[port] = device != NULL;
+    m->smpc.buttons[port] = device ? (uint16_t)(device[1] * 256 + device[2]) : UINT16_MAX;
+  }
+  return 1;
+}
+
+// Capture the wires once. Continuations drain that same snapshot.
+static void capture(sat_machine *m) {
+  uint8_t *p = m->smpc.packet;
+  for (unsigned i = 0; i < 2; i++) {
+    int tap = m->smpc.tap[i];
+    if (!tap && !m->smpc.connected[i]) {
+      *p++ = 0xf0;
+      continue;
+    }
+    *p++ = tap ? 0x16 : 0xf1;
+    for (unsigned j = 0; j < (tap ? 6u : 1u); j++) {
+      const uint8_t *d = m->smpc.peripheral[i][j];
+      if (*d) {
+        unsigned size = 1 + (*d & 15);
+        memcpy(p, d, size);
+        p += size;
+      } else if (tap)
+        *p++ = 0xff;
+      else {
+        *p++ = 2;
+        *p++ = (uint8_t)(m->smpc.buttons[i] >> 8);
+        *p++ = (uint8_t)m->smpc.buttons[i];
+      }
+    }
+  }
+  m->smpc.length = (uint8_t)(p - m->smpc.packet);
+  m->smpc.position = 0;
 }
 
 static unsigned decimal(unsigned b) {
@@ -28,11 +79,17 @@ static int valid(const uint8_t *t) {
          decimal(t[6]) < 60;
 }
 
+// Common denominator for both master clocks, preserving fractional seconds
+// exactly even when the guest switches clock modes repeatedly.
+static const uint64_t rtc_units = 3843377153200ull;
+static uint64_t phase(const sat_machine *m) {
+  return m->smpc.fraction + ((m->now - m->smpc.epoch) % m->smpc.hz) * (rtc_units / m->smpc.hz);
+}
 static void clock_at(const sat_machine *m, uint8_t *t) {
   const uint8_t *base = m->smpc.time;
   unsigned year = decimal(base[0]) * 100 + decimal(base[1]), month = base[2] & 15;
-  uint64_t seconds = (m->now - m->smpc.epoch) / SAT_HZ + decimal(base[4]) * 3600 +
-                     decimal(base[5]) * 60 + decimal(base[6]);
+  uint64_t seconds = (m->now - m->smpc.epoch) / m->smpc.hz + phase(m) / rtc_units +
+                     decimal(base[4]) * 3600 + decimal(base[5]) * 60 + decimal(base[6]);
   t[6] = bcd((unsigned)(seconds % 60));
   t[5] = bcd((unsigned)(seconds / 60 % 60));
   t[4] = bcd((unsigned)(seconds / 3600 % 24));
@@ -54,6 +111,13 @@ static void clock_at(const sat_machine *m, uint8_t *t) {
 sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   if (!(off & 1))
     return SH2_BUS_ERROR;
+  if (off == 0x7f) {
+    if (write)
+      m->smpc.exle = (uint8_t)(*x & 3);
+    else
+      *x = m->smpc.exle;
+    return SH2_OK;
+  }
   if (off == 0x7d) {
     if (!write)
       *x = m->smpc.iosel;
@@ -65,7 +129,7 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   }
   if (off >= 0x75 && off <= 0x7b) {
     unsigned port = (off >> 1) & 1;
-    if (m->command || !(m->smpc.iosel & (1u << port)))
+    if (m->command || (off < 0x79 && !(m->smpc.iosel & (1u << port))))
       return SH2_BUS_ERROR;
     if (off >= 0x79) {
       if (!write)
@@ -100,6 +164,21 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   }
   if (m->command)
     return SH2_BUS_ERROR;
+  if (off == 1 && m->smpc.position < m->smpc.length) {
+    if (*x & 64) {
+      m->smpc.position = m->smpc.length = 0;
+      m->smpc.status = 0;
+      return SH2_OK;
+    }
+    if (((*x ^ m->smpc.in[0]) & 128) && m->command_ticks &&
+        UINT64_MAX - m->now >= m->command_ticks) {
+      m->smpc.in[0] = (uint8_t)*x;
+      m->command = 0x110;
+      m->command_due = m->now + m->command_ticks;
+      return SH2_OK;
+    }
+    return SH2_BUS_ERROR;
+  }
   if (off <= 13) {
     m->smpc.in[off / 2] = (uint8_t)*x;
     return SH2_OK;
@@ -111,15 +190,36 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   if (off != 0x1f || !m->command_ticks ||
       UINT64_MAX - m->now < (uint64_t)m->command_ticks + (*x == SAT_SSHON ? m->release_ticks : 0u))
     return SH2_BUS_ERROR;
+  // MSHON: the master SH-2 is already running, so the command only
+  // completes. Its code is zero, the idle sentinel, so track it as 0x100.
+  if (!*x) {
+    m->command = 0x100;
+    m->command_due = m->now + m->command_ticks;
+    return SH2_OK;
+  }
   switch (*x) {
+  // SSHOFF of a held slave only reasserts its reset, which titles do
+  // before SSHON. SSHON of a running slave stays refused.
   case SAT_SSHON:
-  case SAT_SSHOFF:
-    if ((*x == SAT_SSHON) != m->chip[SAT_SLAVE].held)
+    if (!m->chip[SAT_SLAVE].held)
       return SH2_BUS_ERROR;
     break;
-  case 0x10: // One packet, either status or both digital ports.
-    if (m->smpc.iosel || !((m->smpc.in[0] == 1 && (m->smpc.in[1] == 0 || m->smpc.in[1] == 2)) ||
-                           (!m->smpc.in[0] && m->smpc.in[1] == 8)))
+  case SAT_SSHOFF:
+    break;
+  case 6:
+  case 7:
+  case 0xd:
+  case 0x18:
+    break;
+  case 0xe:
+  case 0xf:
+    if (!m->video)
+      return SH2_BUS_ERROR;
+    break;
+  case 0x10:
+    if (m->smpc.iosel || !((m->smpc.in[0] == 1 &&
+                            (m->smpc.in[1] == 0 || m->smpc.in[1] == 2 || (m->smpc.in[1] & 8))) ||
+                           (!m->smpc.in[0] && (m->smpc.in[1] & 8))))
       return SH2_UNSUPPORTED;
     break;
   case 0x16:
@@ -138,12 +238,49 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   return SH2_OK;
 }
 
+void sat_reset_button(sat_machine *m, int pressed) {
+  if (pressed && !m->smpc.reset_pressed && !m->smpc.reset_disabled)
+    m->chip[0].cpu.nmi = 1;
+  m->smpc.reset_pressed = !!pressed;
+}
+
 void sat_smpc_complete(sat_machine *m) {
   uint8_t *out = m->smpc.out;
   switch (m->command) {
+  case 6:
+  case 7:
+    if (m->command == 7)
+      m->audio.started = 0;
+    m->sound_held = m->command == 7;
+    break;
+  case 0x18:
+    m->chip[0].cpu.nmi = 1;
+    break;
+  case 0xd:
+    sat_system_reset(m);
+    break;
+  case 0xe:
+  case 0xf: {
+    uint8_t now[7];
+    clock_at(m, now);
+    m->smpc.fraction = phase(m) % rtc_units;
+    memcpy(m->smpc.time, now, 7);
+    m->smpc.epoch = m->now;
+    m->smpc.hz = m->command == 14 ? SAT_HZ : 26842600;
+    sat_slave(m, 0);
+    m->audio.started = 0;
+    m->sound_held = 1;
+    sat_video_reset(m->video, m->now);
+    m->video->reg[1] = (uint8_t)(m->command == 14);
+    m->video->width = m->command == 14 ? 352 : 320;
+    m->chip[0].cpu.nmi = 1;
+    break;
+  }
   case 0x19:
   case 0x1a:
     m->smpc.reset_disabled = m->command == 0x1a;
+    break;
+  case 0x100:
     break;
   case SAT_SSHON:
   case SAT_SSHOFF:
@@ -152,31 +289,42 @@ void sat_smpc_complete(sat_machine *m) {
       m->chip[SAT_SLAVE].ready += m->release_ticks;
     break;
   case 0x16:
+    m->smpc.time_set = 1;
+    m->smpc.fraction = 0;
     memcpy(m->smpc.time, m->smpc.in, 7);
     m->smpc.epoch = m->now;
     break;
   case 0x17:
     memcpy(m->smpc.settings, m->smpc.in, 4);
     break;
+  case 0x110:
   case 0x10:
     memset(out, 0, 32);
-    if (m->smpc.in[0]) {
-      m->smpc.status = 0x40;
-      out[0] = m->smpc.reset_disabled ? 0x40 : 0;
+    if (m->command == 16) {
+      m->smpc.length = m->smpc.position = 0;
+      if (m->smpc.in[1] & 8)
+        capture(m);
+    }
+    if (m->command == 16 && m->smpc.in[0]) {
+      out[9] = m->smpc.region;
+      out[10] = (uint8_t)(m->smpc.hz == SAT_HZ ? 0x40 : 0);
+      m->smpc.status = m->smpc.length ? 0x60 : 0x40;
+      out[0] = (uint8_t)((m->smpc.reset_disabled ? 0x40 : 0) | (m->smpc.time_set ? 0x80 : 0));
       clock_at(m, out + 1);
       memcpy(out + 12, m->smpc.settings, 4);
     } else {
-      m->smpc.status = 0x80;
-      unsigned n = 0;
-      for (unsigned i = 0; i < 2; ++i) {
-        if (!m->smpc.connected[i]) {
-          out[n++] = 0xf0;
-          continue;
-        }
-        out[n++] = 0xf1;
-        out[n++] = 2;
-        out[n++] = (uint8_t)(m->smpc.buttons[i] >> 8);
-        out[n++] = (uint8_t)m->smpc.buttons[i];
+      unsigned size = (unsigned)m->smpc.length - m->smpc.position;
+      m->smpc.status = size > 32 ? 0xa0 : 0x80;
+      if (size > 32)
+        size = 32;
+      memcpy(out, m->smpc.packet + m->smpc.position, size);
+      m->smpc.position += (uint8_t)size;
+      if (size >= 32) {
+        m->smpc.pending = 1;
+        m->smpc.sf = 0;
+        m->command = 0;
+        ++m->completed;
+        return;
       }
     }
     m->smpc.pending = 1;

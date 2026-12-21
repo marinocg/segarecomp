@@ -1,23 +1,69 @@
 #include "segarecomp/sha256.hpp"
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <vector>
 extern "C" {
-#include "cd.h"
-#include "video.h"
-extern const char sat_firmware_digest[];
+#include "headless.h"
+#include "sound.h"
+#include "internal.h"
+extern const unsigned sat_stage_entries[];
+extern const char sat_firmware_digest[], sat_disc_digest[];
 }
 
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
   auto status = sat_bus(ctx, a, w, write, x);
-  if (status != SH2_OK)
+  const auto *attempt = static_cast<sat_chip *>(ctx)->attempt;
+  if (status != SH2_OK && !(attempt && attempt->video_retry))
     std::cerr << "refused address=" << a << " width=" << w << " write=" << write
               << " status=" << status << "\n";
   return status;
 }
 
 int main(int argc, char **argv) {
-  if (argc != 2)
+  // Optional retained clock and physical area inputs. Leave a cold machine
+  // unconfigured unless the caller explicitly supplies them.
+  bool clock_set = false, va2 = false, defer_irq = false;
+  unsigned region = 0;
+  while (argc > 2) {
+    std::string_view flag = argv[argc - 1];
+    if (flag == "--clock-set" && !clock_set)
+      clock_set = true;
+    else if (flag == "--va2-low-mirror" && !va2)
+      va2 = true;
+    else if (flag == "--defer-slot-irq" && !defer_irq)
+      defer_irq = true;
+    else if (flag.starts_with("--region=") && !region) {
+      flag.remove_prefix(9);
+      const auto *end = flag.data() + flag.size();
+      auto parsed = std::from_chars(flag.data(), end, region);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || !region || region > 15)
+        return 2;
+    } else
+      break;
+    --argc;
+  }
+  std::vector<uint8_t> sectors;
+  if (sat_disc_digest[0]) {
+    if (argc < 3)
+      return 2;
+    std::ifstream media(argv[--argc], std::ios::binary | std::ios::ate);
+    std::streamoff size = media.tellg();
+    if (size <= 0 || size % 2048 || size > SAT_MAX_SECTORS * 2048)
+      return 2;
+    sectors.resize(static_cast<size_t>(size));
+    if (!media.seekg(0).read(reinterpret_cast<char *>(sectors.data()), size) ||
+        media.peek() != EOF || media.bad() || segarecomp::sha256_hex(sectors) != sat_disc_digest)
+      return 2;
+  }
+  uint64_t budget = 20000000;
+  if (argc == 3) {
+    std::string_view input(argv[2]);
+    const auto *end = input.data() + input.size();
+    auto parsed = std::from_chars(input.data(), end, budget);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !budget)
+      return 2;
+  } else if (argc != 2)
     return 2;
   std::vector<uint8_t> rom(SAT_ROM_SIZE);
   std::ifstream input(argv[1], std::ios::binary);
@@ -32,17 +78,36 @@ int main(int argc, char **argv) {
                                 {1, 0x20000000, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
   if (sat_init(&board, vectors, SAT_HZ) != SH2_OK)
     return 2;
+#ifdef SATURN_DSP_IMAGE
+  board.dsp.image = &sat_compiled_dsp;
+#endif
+#ifdef SATURN_SOUND_PROGRAM
+  board.audio.step = sat_audio_step;
+#endif
+  board.va2_low_mirror = va2;
+  board.defer_slot_irq = defer_irq;
+  board.smpc.time_set = clock_set;
+  board.smpc.region = static_cast<uint8_t>(region);
   static sat_cd cd;
   sat_cd_power(&cd);
+  if (!sectors.empty()) {
+    cd.disc = sectors.data();
+    cd.sectors = sectors.size() / 2048;
+    cd.fad = 150;
+    cd.report_period = SAT_HZ / 75;
+    cd.report_due = cd.report_period;
+    cd.reply_pending = 1;
+  }
   cd.latency = 16;
   board.cd = &cd;
   board.rom = rom.data();
   board.firmware_image = 1;
+  board.stage_entries = sat_stage_entries;
   sat_video_init(&video, 0);
   board.video = &video;
   board.chip[0].cpu.bus = observe;
   board.chip[0].cpu.reset = SH2_POWER_ON;
-  auto status = sat_run(&board, 20000000);
+  auto status = sat_run(&board, budget);
   std::cout << "stop=" << status << " tick=" << board.now;
   for (const auto &chip : board.chip)
     std::cout << " chip=" << chip.id << " held=" << chip.held << " pc=" << chip.cpu.pc

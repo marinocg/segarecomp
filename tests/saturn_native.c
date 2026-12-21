@@ -4,8 +4,9 @@
 #include <string.h>
 
 static sat_machine m;
-static sat_vector vectors[] = {{1, 0x8000, 0x06100000, SAT_LOW, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_SLAVE},
-                               {2, 0x8000, 0x060ff000, SAT_LOW + 1024, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_MASTER}};
+static sat_vector vectors[] = {
+    {1, 0x8000, 0x06100000, SAT_LOW, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_SLAVE},
+    {2, 0x8000, 0x060ff000, SAT_LOW + 1024, SAT_LOW + 2048, SAT_HIGH + 16, SAT_TO_MASTER}};
 static sh2_state *const master = &m.chip[0].cpu, *const slave = &m.chip[1].cpu;
 
 static void boot(void) {
@@ -42,12 +43,24 @@ static void memory(void) {
     store(slave, end - 1, 1, 0xab);
     store(slave, end - 4, 2, 0x4321);
     assert(get(master, end - 4, 4) == 0x432156ab);
-    uint32_t invalid[] = {end, end - 3, 0, 0x86000000, 0x05d00000, UINT32_MAX};
+    // Work RAM-H repeats through 0x07ffffff, so only the low bank ends here.
+    uint32_t invalid[] = {i ? SAT_HIGH + SAT_HIGH_WINDOW : end, end - 3, 0, 0x86000000, 0x05d00000, UINT32_MAX};
     uint32_t x = 0;
     for (unsigned j = 0; j < sizeof invalid / sizeof *invalid; ++j)
       assert(sat_bus(master->ctx, invalid[j], 4, 1, &x) == SH2_BUS_ERROR);
     assert(get(master, end - 4, 4) == 0x432156ab);
   }
+  m.va2_low_mirror = 1;
+  store(master, SAT_LOW + SAT_SIZE, 4, 0x1234abcd);
+  assert(get(slave, SAT_LOW, 4) == 0x1234abcd);
+  store(slave, SAT_LOW + SAT_SIZE - 2, 2, 0x5678);
+  assert(get(master, 0x20000000u + SAT_LOW + 2 * SAT_SIZE - 2, 2) == 0x5678);
+  assert(sat_bus(master->ctx, SAT_LOW + 2 * SAT_SIZE, 4, 1, &rejected) == SH2_BUS_ERROR);
+  m.va2_low_mirror = 0;
+  // Mirrors share the same bytes, including the cache-through alias.
+  assert(get(master, SAT_HIGH + SAT_SIZE + SAT_SIZE - 4, 4) == 0x432156ab);
+  store(slave, SAT_HIGH + 31 * SAT_SIZE + 8, 2, 0xbeef);
+  assert(get(master, SAT_HIGH + 8, 2) == 0xbeef && get(master, 0x27f00008u, 2) == 0xbeef);
 }
 
 static void guarded(void) {
@@ -65,6 +78,23 @@ static void guarded(void) {
   assert(master->pending && !master->r[1] && master->cycles == 2);
   store(slave, SAT_HIGH + 3, 1, 1);
   assert(sh2_run(master, 1) == SH2_BUDGET && master->r[1] == 1 && !master->pending);
+}
+
+static void deferred_irq(void) {
+  boot();
+  master->image = 5;
+  master->pc = SAT_HIGH;
+  store(master, SAT_HIGH, 4, 0xa0007101);
+  store(master, SAT_LOW + 0x47 * 4, 4, SAT_HIGH);
+  assert(sh2_run(master, 1) == SH2_BUDGET && master->pending);
+  master->untaken = 1;
+  master->sr = 0;
+  m.smpc.pending = 1;
+  m.ims &= ~0x80u;
+  assert(sat_run(&m, 1) == SH2_UNSUPPORTED_SLOT && m.smpc.pending);
+  m.defer_slot_irq = 1;
+  assert(sat_run(&m, 1) == SH2_BUDGET && !master->pending && master->r[1] == 1 && m.smpc.pending);
+  assert(sat_run(&m, 1) == SH2_BUDGET && !m.smpc.pending && master->pc == SAT_HIGH);
 }
 
 static void mailboxes(void) {
@@ -101,12 +131,10 @@ static void polling(void) {
 }
 
 static uint64_t digest;
-static void mix(uint64_t x) {
-  digest = (digest ^ x) * UINT64_C(1099511628211);
-}
+static void mix(uint64_t x) { digest = (digest ^ x) * UINT64_C(1099511628211); }
 
-static void record(void *ctx, uint64_t time, unsigned id, uint32_t addr, unsigned width,
-                   int write, uint32_t value) {
+static void record(void *ctx, uint64_t time, unsigned id, uint32_t addr, unsigned width, int write,
+                   uint32_t value) {
   (void)ctx;
   mix(time);
   mix(id);
@@ -214,6 +242,13 @@ static void controls(void) {
   store(master, SAT_COMREG, 1, SAT_SSHOFF);
   m.chip[1].ready = m.command_due;
   assert(sat_run(&m, 1) == SH2_BUDGET && !m.chip[1].capture && m.chip[1].held);
+  // A redundant SSHOFF is accepted, completes, and leaves the slave held.
+  store(master, SAT_COMREG, 1, SAT_SSHOFF);
+  for (int j = 0; j < 4096 && m.command; ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(!m.command && m.chip[1].held);
+  x = SAT_SSHOFF;
+  assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &x) == SH2_OK);
   boot();
   master->deadline_enabled = 1;
   master->deadline = 4;
@@ -648,10 +683,10 @@ static void atomic_bytes(void) {
   master->image = 8;
   master->pc = 0xb000;
   master->gbr = master->r[3] = SAT_LOW + 2048;
-  m.busy_until[0]=1;
-  assert(sat_run(&m,1)==SH2_UPDATE_UNAVAILABLE && master->pc==0xb000);
-  assert(!master->cycles && !master->sr && !get(master,master->gbr,1));
-  m.now=1;
+  m.busy_until[0] = 1;
+  assert(sat_run(&m, 1) == SH2_UPDATE_UNAVAILABLE && master->pc == 0xb000);
+  assert(!master->cycles && !master->sr && !get(master, master->gbr, 1));
+  m.now = 1;
   assert(sat_run(&m, 1) == SH2_BUDGET && (master->sr & 1));
   assert(get(master, master->gbr, 1) == 128);
   master->pc = 0xb000;
@@ -681,7 +716,10 @@ static void windows(void) {
         uint32_t a = (j ? SAT_HIGH : SAT_LOW) + SAT_SIZE - w;
         store(s, a | 0x20000000, w, 0xdeadbeef);
         assert(get(s, a, w) == (0xdeadbeef & sh2_mask(w)));
-        assert(sat_bus(s->ctx, 0x20000000 + a + w, w, 0, &v) == SH2_BUS_ERROR);
+        if (!j) // Work RAM-H repeats past its first megabyte.
+          assert(sat_bus(s->ctx, 0x20000000 + a + w, w, 0, &v) == SH2_BUS_ERROR);
+        else
+          assert(get(s, 0x20000000 + a + w, w) == get(s, SAT_HIGH, w));
       }
     }
     store(s, 0x2018ffff, 1, 77);
@@ -891,6 +929,46 @@ static void reset_edges(void) {
   assert(sat_run(&m, 1) == SH2_BUDGET && !m.now && master->pc == 0x9000);
   assert(!m.chip[0].request.occupancy && !master->cycles && m.busy_until[0] == 25);
 
+  // A slave released under staged firmware starts in the master's stage.
+  static const unsigned entries[] = {3, 0x6004000, 0x6008000};
+  for (unsigned stage = 1; stage <= 3; stage += 2) {
+    boot();
+    m.rom = firmware;
+    m.firmware_image = 1;
+    m.stage_entries = entries;
+    master->image = stage;
+    master->sleeping = 1;
+    sat_slave(&m, 1);
+    assert(slave->reset == SH2_POWER_ON);
+    assert(sat_run(&m, 1) == SH2_BUDGET && !slave->reset && slave->pc == 0x8000);
+    assert(slave->image == (stage == 1 ? m.chip[1].boot.image : stage) && master->image == stage);
+    m.stage_entries = NULL;
+    m.firmware_image = 0;
+  }
+
+  // Guarded images 46 and 47 share entry 0x060fc000 (the last two fixture
+  // images). The entry still holding stage 45 code keeps that stage;
+  // the next stage's code advances.
+  static unsigned shared[48];
+  for (unsigned i = 1; i < 48; ++i)
+    shared[i] = 0x6004000;
+  shared[0] = 47;
+  shared[46] = 0x060fc000;
+  for (unsigned next = 0; next < 2; ++next) {
+    boot();
+    m.rom = firmware;
+    m.firmware_image = 1;
+    m.stage_entries = shared;
+    store(master, 0x060fc000, 2, next ? 0x0008 : 0x0009);
+    master->image = 46;
+    master->pc = 0x060fc000;
+    master->sr |= 1;
+    assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x060fc002);
+    assert(next ? master->image == 47 && !(master->sr & 1) : master->image == 46 && (master->sr & 1));
+    m.stage_entries = NULL;
+    m.firmware_image = 0;
+  }
+
   boot();
   store(master, SAT_SCU + 0xa0, 4, 0xb7ff);
   store(master, SAT_SCU, 4, SAT_ABUS);
@@ -1063,6 +1141,57 @@ static void serial_events(void) {
   assert(sat_receive(&m.chip[0], 0, 1) == SH2_OK && get(master, IO + 4, 1) == 0x94);
 }
 
+static void synchronous_serial(void) {
+  boot();
+  master->sleeping = 1;
+  store(master, IO, 1, 0x81);
+  store(master, IO + 1, 1, 2);
+  store(master, IO + 2, 1, 0x30);
+  assert(get(master, IO, 1) == 0x81);
+  assert(sat_receive_frame(m.chip, 0x100, 8) == SH2_BAD_INPUT);
+  assert(sat_receive_frame(m.chip, 0xa5, 10) == SH2_BAD_INPUT);
+  assert(sat_receive_frame(m.chip, 0xa5, 8) == SH2_OK);
+  assert(get(master, IO + 4, 1) == 132);
+  store(master, IO + 3, 1, 0x9b);
+  store(master, IO + 4, 1, 4);
+  assert(m.chip[0].io.serial_due == 384 && m.chip[0].io.rx_due == 384);
+  assert(m.chip[0].io.shift == 0x9b);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 384);
+  assert(get(master, IO + 5, 1) == 0xa5 && get(master, IO + 4, 1) == 196);
+  assert(sat_serial_clock(m.chip, 1) == SH2_BAD_INPUT);
+  store(master, IO + 4, 1, 132);
+  store(master, IO + 2, 1, 0x32);
+  assert(sat_receive_frame(m.chip, 0x81, 8) == SH2_BAD_INPUT);
+  store(master, IO + 3, 1, 0x42);
+  store(master, IO + 4, 1, get(master, IO + 4, 1) & 127);
+  assert(!m.chip[0].io.serial_due && m.chip[0].io.transmitting);
+  for (unsigned i = 0; i < 8; ++i) {
+    assert(get(master, IO + 4, 1) == 128);
+    assert(sat_serial_clock(m.chip, (0xd1u >> i) & 1) == SH2_OK);
+  }
+  assert(get(master, IO + 5, 1) == 0xd1 && get(master, IO + 4, 1) == 196);
+}
+
+static void serial_frames(void) {
+  boot();
+  master->sleeping = 1;
+  store(master, IO, 1, 0x68); // seven data bits, even parity, two stops
+  store(master, IO + 1, 1, 0);
+  store(master, IO + 2, 1, 16);
+  unsigned frame = (3u << 9) | (1u << 8) | (7u << 1);
+  assert(sat_receive_frame(m.chip, frame, 10) == SH2_BAD_INPUT);
+  assert(sat_receive_frame(m.chip, frame, 11) == SH2_OK);
+  assert(sat_receive_frame(m.chip, frame, 11) == SH2_BAD_INPUT && get(master, IO + 4, 1) == 132);
+  assert(sat_run(&m, 1) == SH2_BUDGET && m.now == 352);
+  assert(get(master, IO + 5, 1) == 7 && get(master, IO + 4, 1) == 196);
+  store(master, IO + 4, 1, 132);
+  assert(sat_receive_frame(m.chip, frame ^ 0x500, 11) == SH2_OK);
+  assert(sat_run(&m, 1) == SH2_BUDGET && get(master, IO + 4, 1) == 156);
+  assert(sat_receive_frame(m.chip, frame, 11) == SH2_OK);
+  store(master, IO + 2, 1, 0);
+  assert(!m.chip[0].io.rx_due);
+}
+
 static void bus_controls(void) {
   for (unsigned wait = 1; wait <= 2; wait++) {
     boot();
@@ -1151,6 +1280,8 @@ int main(int argc, char **argv) {
     probe_images(argv[1]);
   watchdog_events();
   serial_events();
+  serial_frames();
+  synchronous_serial();
   bus_controls();
   windows();
   caches();
@@ -1171,6 +1302,7 @@ int main(int argc, char **argv) {
       for (int purge = 0; purge < 2; ++purge)
         cached_slot(i, dma, purge);
   memory();
+  deferred_irq();
   guarded();
   polling();
   controls();

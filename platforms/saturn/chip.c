@@ -1,8 +1,9 @@
 // SH7604 peripheral registers. Offsets relative to FFFFFE00.
 // Timing here is the documented logical clock ratio on a synthetic board.
 #include "internal.h"
+#include "video.h"
 
-enum { MAX_SERIAL_TICKS = 320 * 256 * 64 }; // 8N1 with maximum BRR and prescale
+enum { MAX_SERIAL_TICKS = 384 * 256 * 64 }; // 8 parity 2 stop bits with maximum BRR and prescale
 static const unsigned watchdog_period[] = {2, 64, 128, 256, 512, 1024, 4096, 8192};
 static const unsigned refresh_period[] = {0, 4, 16, 64, 256, 1024, 2048, 4096};
 
@@ -214,6 +215,13 @@ static uint32_t advance(uint32_t a, unsigned mode, unsigned w) {
   return mode == 1 ? a + w : mode == 2 ? a - w : a;
 }
 
+// The physical VDP1/VDP2 address for a cache-through or direct DMAC
+// address, or zero when it is not a video address or no video is attached.
+static uint32_t video_address(const sat_machine *m, uint32_t a) {
+  uint32_t p = a >> 29 == 1 ? a & 0x1fffffffu : a;
+  return m->video && p >= SAT_V1 && p < SAT_TVMD + 0x120 ? p : 0;
+}
+
 // §9. One complete physical beat per synthetic grant. No CPU aliases or
 // cache snooping. Validate source and destination before consuming a request.
 static sh2_stop transfer(sat_chip *c, uint64_t now) {
@@ -229,12 +237,40 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
     r->dma_due = 0;
     return SH2_OK;
   }
-  const uint8_t *src = sat_source(c->board, d->src, w);
-  uint8_t *dst = sat_ram(c->board, d->dst, w);
-  if (!src || !dst)
+  sat_machine *m = c->board;
+  const uint8_t *src = sat_source(m, d->src, w);
+  uint8_t *dst = sat_ram(m, d->dst, w);
+  // VDP1 and VDP2 are external-bus devices. A beat waits for the same VDP2
+  // access grant a CPU access waits for, and nothing else is reachable.
+  uint32_t ps = video_address(m, d->src), pd = video_address(m, d->dst);
+  if ((!src && !ps) || (!dst && !pd))
     return SH2_BUS_ERROR;
-  uint32_t x = sat_read_be(src, w);
-  sat_write_be(dst, w, x);
+  uint64_t due = now;
+  if (ps && ps - SAT_V2 < sizeof m->video->v2)
+    due = sat_video_grant(m->video, ps, now);
+  if (pd && pd - SAT_V2 < sizeof m->video->v2) {
+    uint64_t at = sat_video_grant(m->video, pd, now);
+    due = at > due ? at : due;
+  }
+  if (due > now) {
+    r->dma_due = due;
+    return SH2_OK;
+  }
+  uint32_t x = 0;
+  if (src)
+    x = sat_read_be(src, w);
+  else {
+    sh2_stop result = sat_video_bus(m->video, now, ps, w, 0, &x);
+    if (result != SH2_OK)
+      return result;
+  }
+  if (dst)
+    sat_write_be(dst, w, x);
+  else {
+    sh2_stop result = sat_video_bus(m->video, now, pd, w, 1, &x);
+    if (result != SH2_OK)
+      return result;
+  }
   d->src = advance(d->src, (d->control >> 12) & 3, w);
   d->dst = advance(d->dst, d->control >> 14, w);
   d->count = (d->count - 1) & 0xffffff;
@@ -249,27 +285,97 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
 
 // §13 asynchronous 8N1 with a clocked transmit shift register. The host
 // supplies completed receive characters at their external stop-bit edge.
-sh2_stop sat_receive(sat_chip *c, uint8_t byte, int framing_error) {
-  sat_onchip *r = &c->io;
-  if (c->held || !(r->scr & 16))
-    return SH2_BAD_INPUT;
+static void receive(sat_onchip *r, uint8_t byte, uint8_t error) {
   if (r->ssr & 64)
     r->ssr |= 32;
-  else if (framing_error)
-    r->ssr |= 16;
+  else if (error)
+    r->ssr |= error;
   else if (!(r->ssr & 56)) {
     r->rdr = byte;
     r->ssr |= 64;
   }
+}
+sh2_stop sat_receive(sat_chip *c, uint8_t byte, int framing_error) {
+  sat_onchip *r = &c->io;
+  if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due)
+    return SH2_BAD_INPUT;
+  receive(r, (uint8_t)(byte & (r->smr & 64 ? 127 : 255)), framing_error ? 16 : 0);
+  return SH2_OK;
+}
+static unsigned frame_ticks(const sat_onchip *r) {
+  // Internal synchronous SCK uses four peripheral clocks per bit before
+  // the BRR and CKS divisors. Each character has eight unframed bits.
+  if (r->smr & 128)
+    return 8u * 4u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
+  unsigned bits = 10u - ((r->smr >> 6) & 1) + ((r->smr >> 5) & 1) + ((r->smr >> 3) & 1);
+  return bits * 32u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
+}
+sh2_stop sat_receive_frame(sat_chip *c, unsigned frame, unsigned bits) {
+  sat_onchip *r = &c->io;
+  if (r->smr & 128) {
+    if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due || bits != 8 || frame > 255)
+      return SH2_BAD_INPUT;
+    if (UINT64_MAX - c->board->now < frame_ticks(r))
+      return SH2_CYCLE_OVERFLOW;
+    r->rx_byte = (uint8_t)frame;
+    r->rx_error = 0;
+    r->rx_due = c->board->now + frame_ticks(r);
+    return SH2_OK;
+  }
+  unsigned data = (r->smr & 64) ? 7 : 8, parity = (r->smr >> 5) & 1,
+           stops = 1u + ((r->smr >> 3) & 1);
+  if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due || bits != 1 + data + parity + stops || (frame & 1) ||
+      (frame >> bits))
+    return SH2_BAD_INPUT;
+  if (UINT64_MAX - c->board->now < frame_ticks(r))
+    return SH2_CYCLE_OVERFLOW;
+  r->rx_byte = (uint8_t)((frame >> 1) & ((1u << data) - 1));
+  r->rx_error = (frame >> (1 + data + parity)) == ((1u << stops) - 1) ? 0 : 16;
+  if (parity) {
+    unsigned odd = (r->smr >> 4) & 1;
+    for (unsigned b = r->rx_byte; b; b >>= 1)
+      odd ^= b & 1;
+    if (odd != ((frame >> (1 + data)) & 1))
+      r->rx_error |= 8;
+  }
+  r->rx_due = c->board->now + frame_ticks(r);
   return SH2_OK;
 }
 static void serial_start(sat_onchip *r, uint64_t now) {
   if ((r->scr & 32) && !(r->ssr & 128) && !r->transmitting) {
     r->transmitting = 1;
-    r->shift = r->tdr;
+    r->shift = (uint8_t)(r->tdr & (r->smr & 64 ? 127 : 255));
     r->ssr = (r->ssr | 128) & 0xfbu;
-    r->serial_due = now + 320u * (r->brr + 1u) * (1u << (2 * (r->smr & 3)));
+    r->tx_bits = 0;
+    r->serial_due = (r->scr & 2) ? 0 : now + frame_ticks(r);
   }
+}
+
+static void serial_finish(sat_chip *c, uint64_t now) {
+  sat_onchip *r = &c->io;
+  r->transmitting = 0;
+  r->serial_due = 0;
+  if (c->board->serial_tx)
+    c->board->serial_tx(c->board->observer, c->id, r->shift);
+  serial_start(r, now);
+  if (!r->transmitting)
+    r->ssr |= 4;
+}
+
+sh2_stop sat_serial_clock(sat_chip *c, unsigned input) {
+  sat_onchip *r = &c->io;
+  if (c->held || input > 1 || !(r->smr & 128) || !(r->scr & 2))
+    return SH2_BAD_INPUT;
+  if (r->scr & 16) {
+    r->rx_byte = (uint8_t)((r->rx_byte >> 1) | (input << 7));
+    if (++r->rx_bits == 8) {
+      r->rx_bits = 0;
+      receive(r, r->rx_byte, 0);
+    }
+  }
+  if (r->transmitting && ++r->tx_bits == 8)
+    serial_finish(c, c->board->now);
+  return SH2_OK;
 }
 
 static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint64_t now) {
@@ -282,7 +388,7 @@ static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint
   }
   switch (off) {
   case 0:
-    if (*v & ~3u)
+    if ((*v & 128) ? (*v & ~0x83u) : ((*v & ~0x7bu) || (r->scr & 2)))
       return SH2_UNSUPPORTED;
     r->smr = (uint8_t)*v;
     break;
@@ -290,9 +396,15 @@ static sh2_stop serial(sat_onchip *r, unsigned off, int write, uint32_t *v, uint
     r->brr = (uint8_t)*v;
     break;
   case 2:
-    if (*v & 11)
+    if (*v & (r->smr & 128 ? 8u : 11u))
       return SH2_UNSUPPORTED;
+    if (((*v ^ r->scr) & 2) && (r->transmitting || r->rx_due || r->rx_bits) && (*v & 48))
+      return SH2_TIMING_UNAVAILABLE;
     r->scr = (uint8_t)*v;
+    if (!(r->scr & 16)) {
+      r->rx_due = 0;
+      r->rx_bits = 0;
+    }
     if (!(r->scr & 32)) {
       r->transmitting = 0;
       r->serial_due = 0;
@@ -329,14 +441,14 @@ static sh2_stop timer(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
   sat_onchip *r = &c->io;
   if (w > 2 || (w == 2 && (off == 16 || off == 22)) || (off >= 24 && write))
     return SH2_BUS_ERROR;
-  if (off == 22 && write && (*v & 3) == 3)
+  if (off == 22 && write && (*v & 3) == 3 && !c->external_clock)
     return SH2_TIMING_UNAVAILABLE;
   if (!r->configured || (off == 22 && write)) {
     if (!r->configured)
       r->frc = (uint16_t)((c->board->now - r->timer_due) / 8);
     if (off == 22 && write)
       r->tcr = *v & 0x83;
-    r->timer_due = c->board->now + (8u << (2 * (r->tcr & 3)));
+    r->timer_due = (r->tcr & 3) == 3 ? 0 : c->board->now + (8u << (2 * (r->tcr & 3)));
     r->configured = 1;
   }
   switch (off) {
@@ -440,10 +552,10 @@ static sh2_stop bsc(sat_onchip *r, unsigned off, unsigned w, int write, uint32_t
   case 0x1ec:
     if (!write)
       *v = r->mcr;
-    else if (*v & 0xff07)
+    else if (*v & 0xff03)
       return SH2_UNSUPPORTED;
     else
-      r->mcr = (uint16_t)*v;
+      r->mcr = (uint16_t)*v; // RMD (bit 2, self-refresh) is stored state only.
     break;
   case 0x1e8:
     if (write) {
@@ -571,12 +683,27 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
       *v = r->sbycr;
     return SH2_OK;
   }
+  // DMA request/response selection. Only the reset value (DREQ) is
+  // modeled; the on-chip serial request sources are refused.
+  if ((off == 0x71 || off == 0x72) && w == 1) {
+    if (write) {
+      if (*v & 255)
+        return SH2_UNSUPPORTED;
+      r->drcr[off - 0x71] = 0;
+    } else
+      *v = r->drcr[off - 0x71];
+    return SH2_OK;
+  }
   if (off >= 0x100 && off < 0x140 && (w == 4 || (w == 2 && ((off & 31) == 8 || (off & 31) == 12))))
     return div_register(r, off, write, v);
   if (off >= 0x140 && off < 0x180)
     return ubc(r, off, w, write, v);
   if (off >= 0x180 && off <= 0x1b0 && w == 4)
     return dma_register(c, off, write, v);
+  // Reserved longword after DMAOR. Startup code clears it with the DMAC;
+  // only that zero store is admitted, as a no-op (hardware effect unverified).
+  if (off == 0x1b8 && w == 4 && write && !*v)
+    return SH2_OK;
   if (off >= 0x1e0)
     return bsc(r, off, w, write, v, now);
   switch (off & ~1u) {
@@ -591,6 +718,12 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
   case 0x68:
     return word(&r->vcrd, off, w, write, v, 0x7f00);
   case 0xe0:
+    // NMIL (bit 15) reads the NMI pin, which idles high and is driven low
+    // only while the reset button holds it.
+    if (!write) {
+      uint16_t level = (uint16_t)(r->icr | (c->board->smpc.reset_pressed ? 0 : 0x8000));
+      return word(&level, off, w, 0, v, 0xffff);
+    }
     return word(&r->icr, off, w, write, v, 0x0101);
   case 0xe2:
     return word(&r->ipra, off, w, write, v, 0xfff0);
@@ -604,12 +737,36 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
 uint64_t sat_chip_due(const sat_chip *c) {
   const sat_onchip *r = &c->io;
   uint64_t t = c->capture && r->configured ? c->capture_due : UINT64_MAX;
-  const uint64_t events[] = {r->configured ? r->timer_due : 0, r->dma_due, r->watchdog_due,
-                             r->serial_due, r->refresh_due};
+  const uint64_t events[] = {r->configured ? r->timer_due : 0,
+                             r->dma_due,
+                             r->watchdog_due,
+                             r->serial_due,
+                             r->rx_due,
+                             r->refresh_due};
   for (unsigned i = 0; i < sizeof events / sizeof *events; ++i)
     if (events[i] && events[i] < t)
       t = events[i];
   return t;
+}
+
+static void timer_count(sat_onchip *r) {
+  ++r->frc;
+  if (!r->frc)
+    r->flags |= 2;
+  if (r->frc == r->ocrb)
+    r->flags |= 4;
+  if (r->frc == r->ocra) {
+    r->flags |= 8;
+    if (r->flags & 1)
+      r->frc = 0;
+  }
+}
+
+sh2_stop sat_timer_pulse(sat_chip *c) {
+  if (!c->external_clock || c->held || !c->io.configured || (c->io.tcr & 3) != 3)
+    return SH2_BAD_INPUT;
+  timer_count(&c->io);
+  return SH2_OK;
 }
 
 sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
@@ -622,16 +779,7 @@ sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
       return result;
   }
   if (r->configured && r->timer_due && r->timer_due <= now) {
-    ++r->frc;
-    if (!r->frc)
-      r->flags |= 2;
-    if (r->frc == r->ocrb)
-      r->flags |= 4;
-    if (r->frc == r->ocra) {
-      r->flags |= 8;
-      if (r->flags & 1)
-        r->frc = 0;
-    }
+    timer_count(r);
     r->timer_due += 8u << (2 * (r->tcr & 3));
   }
   if (c->capture && r->configured && c->capture_due <= now) {
@@ -652,14 +800,12 @@ sh2_stop sat_chip_edge(sat_chip *c, uint64_t now) {
         r->wtcsr |= 128;
     }
   }
+  if (r->rx_due && r->rx_due <= now) {
+    r->rx_due = 0;
+    receive(r, r->rx_byte, r->rx_error);
+  }
   if (r->serial_due && r->serial_due <= now) {
-    r->transmitting = 0;
-    r->serial_due = 0;
-    if (c->board->serial_tx)
-      c->board->serial_tx(c->board->observer, c->id, r->shift);
-    serial_start(r, now);
-    if (!r->transmitting)
-      r->ssr |= 4;
+    serial_finish(c, now);
   }
   if (r->refresh_due && r->refresh_due <= now) {
     r->refresh_due += refresh_period[(r->rtcsr >> 3) & 7];

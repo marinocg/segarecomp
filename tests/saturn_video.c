@@ -41,23 +41,71 @@ static void interrupt(unsigned vector) {
   v.enabled = 0;
 }
 
+static void cpu_slots(void) {
+  boot();
+  uint32_t value = 0x8001;
+  assert(sat_bus(master, SAT_TVMD, 2, 1, &value) == SH2_OK);
+  value = 0xffff;
+  assert(sat_bus(master, SAT_TVMD + 16, 2, 1, &value) == SH2_OK);
+  assert(sat_bus(master, SAT_TVMD + 18, 2, 1, &value) == SH2_OK);
+  step(); // active display
+  assert(!v.hblank && v.line < v.height);
+  uint64_t now = m.now, edge = v.edge;
+  master->cpu.image = 1;
+  master->cpu.pc = 0x8004; // MOV.L R1,@R3
+  master->cpu.r[1] = 0x12345678;
+  master->cpu.r[3] = SAT_V2;
+  master->cpu.sleeping = 0;
+  step();
+  assert(m.now == now && master->ready == edge && master->data_wait == edge - now);
+  assert(master->cpu.pc == 0x8004 && !v.v2[0]);
+  step();
+  assert(v.hblank && !v.v2[0]);
+  step();
+  assert(master->cpu.pc == 0x8006 && read16(SAT_V2) == 0x1234 && read16(SAT_V2 + 2) == 0x5678);
+}
+
 static void timing(void) {
   boot();
-  uint32_t value = 0x8000;
+  uint32_t value = 0x8030;
   assert(sat_bus(master, SAT_TVMD, 2, 1, &value) == SH2_UNSUPPORTED);
-  assert(sat_bus(master, SAT_TVMD, 4, 1, &value) == SH2_BUS_ERROR);
+  // A longword write is two word writes; an invalid TVMD high word is refused.
+  value = 0x80300000;
+  assert(sat_bus(master, SAT_TVMD, 4, 1, &value) == SH2_UNSUPPORTED);
+  value = 0x8030;
   assert(sat_bus(master, SAT_CRAM, 1, 1, &value) == SH2_BUS_ERROR);
   assert(sat_bus(master, SAT_V2 + 1, 2, 1, &value) == SH2_BUS_ERROR);
+  for (unsigned off = 4; off <= 10; off += off == 4 ? 4 : 2) {
+    uint16_t before = read16(SAT_TVMD + off);
+    value = 0xffff;
+    assert(sat_bus(master, SAT_TVMD + off, 2, 1, &value) == SH2_OK);
+    assert(read16(SAT_TVMD + off) == before);
+  }
   assert(read16(SAT_TVMD) == 1 && read16(SAT_TVMD + 4) == 12);
   master->cpu.pc = 0xa00c;
   interrupt(SAT_VOUT);
-  assert(!read16(SAT_TVMD + 4) && !v.line);
+  // ODD alternates every field, here non-interlaced too.
+  assert(read16(SAT_TVMD + 4) == 2 && !v.line);
   interrupt(SAT_HIN);
-  assert(read16(SAT_TVMD + 4) == 4 && v.edge == 1816);
+  assert(read16(SAT_TVMD + 4) == 6 && v.edge == 1816);
   interrupt(SAT_VIN);
-  assert(read16(SAT_TVMD + 4) == 8 && v.line == 224 && v.frames == 1);
+  assert(read16(SAT_TVMD + 4) == 10 && v.line == 224 && v.frames == 1);
   interrupt(SAT_VOUT);
   assert(v.edge == 263 * 1816 + 1408);
+}
+
+static void long_list(void) {
+  boot();
+  uint32_t trigger = 1;
+  for (unsigned i = 0; i < 800; ++i)
+    v.v1[32 * i] = 0x40; // skipped command
+  v.v1[32 * 800] = 0x50; // cycle back to zero
+  v.fb[1][0] = 0x5a;
+  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_BAD_INPUT);
+  assert(!v.done && v.fb[1][0] == 0x5a);
+  v.v1[32 * 800] = 0x80;
+  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_OK);
+  assert(v.list[800].address == 3200 && v.list[800].bytes[0] == 128);
 }
 
 static void invalid(void) {
@@ -66,7 +114,13 @@ static void invalid(void) {
   static uint8_t before[sizeof v.fb];
   memset(v.fb, 0x55, sizeof v.fb);
   memcpy(before, v.fb, sizeof before);
-  const unsigned invalid[] = {4, 0x2000, 0x1009, 0, 2};
+  // A polygon followed by never-written VRAM now ends at that command
+  // (covered in saturn_devices), so it is no longer an invalid list.
+  const unsigned invalid[] = {0x2000, 0x1009, 0, 2};
+  // A written zero-size sprite is refused. Only an all-zero command reads as
+  // never written, so give these commands a color word.
+  uint32_t color = 1;
+  assert(sat_bus(master, SAT_V1 + 6, 2, 1, &color) == SH2_OK);
   for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
     uint32_t cmd = invalid[i];
     assert(sat_bus(master, SAT_V1, 2, 1, &cmd) == SH2_OK);
@@ -76,8 +130,9 @@ static void invalid(void) {
     assert(!memcmp(before, v.fb, sizeof before));
   }
   const guest_write late[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 64},
-                              {SAT_V1 + 10, 0x101}, {SAT_V1 + 512, 0xffff}, {SAT_V1 + 32, 4}};
-  guest(&m, 7, late, 6);
+                              {SAT_V1 + 10, 0x101}, {SAT_V1 + 512, 0xffff}, {SAT_V1 + 32, 4},
+                              {SAT_V1 + 70, 1}};
+  guest(&m, 7, late, 7);
   assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_UNSUPPORTED);
   assert(!memcmp(before, v.fb, sizeof before) && !v.done && !v.drawn);
   const guest_write bad[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 65535},
@@ -115,11 +170,12 @@ static void scene(FILE *f, unsigned budget) {
 
   // System clip links past an unsupported command. A negative-X sprite
   // and a trapezoid share an edge. Texel zero leaves the earlier color.
+  // The distorted sprite's zoom-point bits are ignored.
   const guest_write drawing[] = {
       {SAT_V1, 0x1009}, {SAT_V1 + 2, 8}, {SAT_V1 + 20, 5}, {SAT_V1 + 22, 3},
       {SAT_V1 + 32, 4}, {SAT_V1 + 64, 0}, {SAT_V1 + 68, 0xa8},
       {SAT_V1 + 72, 0x40}, {SAT_V1 + 74, 0x102}, {SAT_V1 + 76, 65534}, {SAT_V1 + 78, 1},
-      {SAT_V1 + 96, 2}, {SAT_V1 + 100, 0xa8}, {SAT_V1 + 104, 0x44},
+      {SAT_V1 + 96, 0xa02}, {SAT_V1 + 100, 0xa8}, {SAT_V1 + 104, 0x44},
       {SAT_V1 + 106, 0x102}, {SAT_V1 + 108, 1}, {SAT_V1 + 110, 2},
       {SAT_V1 + 112, 8}, {SAT_V1 + 114, 2}, {SAT_V1 + 116, 6}, {SAT_V1 + 118, 4},
       {SAT_V1 + 120, 3}, {SAT_V1 + 122, 4}, {SAT_V1 + 128, 0x8000},
@@ -157,7 +213,9 @@ static void scene(FILE *f, unsigned budget) {
 
 int main(int argc, char **argv) {
   assert(argc == 2);
+  cpu_slots();
   timing();
+  long_list();
   invalid();
   FILE *f = fopen(argv[1], "wb");
   assert(f);

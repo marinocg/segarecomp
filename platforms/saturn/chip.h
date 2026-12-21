@@ -24,10 +24,12 @@ typedef struct {
   uint64_t dma_due;
   uint32_t divisor, high, low, dvcr, div_vector;
   int overflow_result;
-  uint8_t wtcsr, wtcnt, rstcsr, sbycr, wt_seen;
+  uint8_t wtcsr, wtcnt, rstcsr, sbycr, wt_seen, drcr[2];
   uint64_t watchdog_due;
   uint8_t smr, brr, scr, tdr, ssr, rdr, serial_seen, shift, transmitting;
-  uint64_t serial_due;
+  uint8_t rx_byte, rx_error;
+  uint8_t rx_bits, tx_bits;
+  uint64_t serial_due, rx_due;
   uint32_t bara, bamra, bbr, brcr, barb, bamrb, bbrb, bdrb, bdmrb;
   int breakpoint;
   uint16_t bcr1, bcr2, mcr, sdram_mode, wcr, rtcsr, rtcnt, rtcor;

@@ -5,6 +5,8 @@
 
 enum {
   SAT_CD_DATA = 0x05818000,
+  // The halfword data transfer register shares the same sector port.
+  SAT_CD_PIO = 0x05898000,
   SAT_HIRQ = 0x05890008,
   SAT_HMASK = 0x0589000c,
   SAT_CR1 = 0x05890018,
@@ -12,18 +14,23 @@ enum {
   SAT_DRDY = 2,
   SAT_CSCT = 4,
   SAT_EHST = 128,
+  SAT_PEND = 16,
+  SAT_BFUL = 8,
   SAT_ESEL = 64,
+  SAT_EFLS = 512,
+  SAT_SCDQ = 1024,
   SAT_FILTERS = 4,
-  SAT_DEPTH = 4
+  SAT_DEPTH = 16
 };
 
 typedef struct {
   uint32_t image, block, address, length;
-  uint8_t bytes[2048];
+  const uint8_t *bytes;
 } sat_module;
 
 typedef struct {
-  unsigned fad, length, range, partition, next;
+  unsigned fad, length, range, partition, next, mode;
+  uint8_t expected[4], mask[4];
 } sat_filter;
 
 typedef struct {
@@ -31,7 +38,24 @@ typedef struct {
   uint8_t data[SAT_DEPTH][2048];
 } sat_partition;
 
+// Absolute frame addresses. The first track uses the borrowed cooked
+// sectors. Subsequent audio tracks use verified 2352-byte frames.
+typedef struct {
+  unsigned index0, index1;
+} sat_track;
 typedef struct sat_cd {
+  sat_track tracks[99];
+  unsigned track_count, leadout;
+  const uint8_t *raw;
+  const unsigned *file_frames;
+  unsigned raw_frames;
+  uint64_t sector_due, report_due;
+  unsigned report_period, reply_pending;
+  unsigned period, next_fad, stop_fad, file_partition;
+  unsigned actual; // Calculate Actual Size result in words
+  void (*audio)(void *, unsigned, const uint8_t *);
+  void *audio_context;
+  const uint8_t (*subheaders)[4];
   sat_filter filters[SAT_FILTERS];
   sat_partition partitions[SAT_FILTERS];
   unsigned first, connected, disconnected;
@@ -44,11 +68,14 @@ typedef struct sat_cd {
   uint64_t due;
   unsigned latency;
   uint16_t response;
-  unsigned index, consumed;
-  uint8_t sector[2048];
+  unsigned index, consumed, fad, playing, words, put, directory, dir_size, auth;
+  uint8_t sector[2048 * SAT_DEPTH];
   const sat_module *buffered, *complete, *active[2];
 } sat_cd;
 
+sh2_stop sat_cd_report(sat_cd *);
+sh2_stop sat_cd_edge(sat_cd *);
+int sat_cd_tracks(sat_cd *, const sat_track *, unsigned, unsigned);
 void sat_cd_power(sat_cd *);
 sh2_stop sat_cd_bus(sat_cd *, uint32_t, unsigned, int, uint32_t *);
 sh2_stop sat_cd_transfer(sat_machine *);

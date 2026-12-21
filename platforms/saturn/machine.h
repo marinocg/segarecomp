@@ -8,10 +8,12 @@
 enum {
   SAT_BACKUP = 0x00180000,
   SAT_BACKUP_SIZE = 32768,
+  SAT_DMA_SPANS = 256,
   SAT_ROM_SIZE = 524288,
   SAT_LOW = 0x00200000,
   SAT_HIGH = 0x06000000,
   SAT_SIZE = 0x100000,
+  SAT_HIGH_WINDOW = 0x2000000,
   SAT_COMREG = 0x2010001f,
   SAT_SSHON = 2,
   SAT_SSHOFF = 3,
@@ -52,7 +54,7 @@ typedef struct {
   sat_request request;
   uint64_t fetch_wait, data_wait;
   struct sat_attempt *attempt; // valid only during the scheduled sh2_run call
-  int held, capture;
+  int held, capture, external_clock;
   uint64_t ready, captures, acknowledgements;
   uint64_t capture_due, wake_due;
   int waking, standby;
@@ -75,36 +77,54 @@ typedef struct {
 typedef void (*sat_trace)(void *, uint64_t, unsigned, uint32_t, unsigned, int, uint32_t);
 
 // Owns both bus contexts. Keep its address stable after initialization.
+typedef struct {
+  uint32_t d[8], a[8], usp, pc;
+  uint16_t sr;
+  unsigned started, stopped;
+  uint64_t ready, fraction;
+  sh2_stop (*step)(sat_machine *, unsigned *);
+} sat_audio;
+
 struct sat_machine {
+  int va2_low_mirror, defer_slot_irq;
+  sat_audio audio;
   struct sat_cd *cd;
   struct sat_video *video;
   sat_chip chip[2];
   sat_dsp dsp;
-  uint32_t ims;
+  uint32_t ims, scu_requests;
   uint32_t rsel, abus_config[3], abus_ack;
   struct {
     uint32_t src, dst, bytes, add;
     int indirect;
-    unsigned factor;
+    unsigned factor, update;
   } channel[3];
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size, firmware_image;
+  const unsigned *stage_entries; // image count, then next PC indexed by current image
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];
   void (*serial_tx)(void *, unsigned, uint8_t);
+  uint8_t sound_ram[524288], sound_control[0x30], sound_dsp[0x780], sound_slots[32][32];
+  uint32_t sound_keys;
   uint8_t cartridge[1024];
-  struct {
-    uint32_t src, dst, remaining;
+  // Indirect SCU DMA tables have no hardware entry limit; this bounds the model.
+  struct sat_transfer {
+    uint32_t src, dst, remaining, stride, read_step;
     unsigned level, index, count, armed, stopped;
-    struct sat_span { uint32_t src, dst, length; } spans[32];
+    struct sat_span {
+      uint32_t src, dst, length;
+    } spans[SAT_DMA_SPANS];
     uint64_t due, acknowledgements, irq_due;
     int finishing, pending, masked, from_cd;
-  } dma;
+  } dma, waiting[3];
+  unsigned completed_dma;
+  uint64_t completed_at[3];
   // Independent synthetic banks. Zero occupancy disables DMA contention.
   uint64_t busy_until[2];
   uint32_t dma_occupancy;
-  int sound_held;
+  int sound_held, sound_pending;
   int unknown_control_delay, unknown_wake_delay;
   // Scripted external ticks. Never include nominal CPU exception entry.
   uint32_t command_ticks, release_ticks, capture_ticks, scu_ticks, wake_ticks;
@@ -113,18 +133,33 @@ struct sat_machine {
   struct {
     uint8_t in[7], out[32], settings[4], time[7], sf, status, connected[2];
     uint16_t buttons[2];
-    uint8_t ddr[2], pdr[2], iosel;
-    uint64_t epoch;
-    int pending, reset_disabled;
+    uint8_t peripheral[2][6][7], tap[2], packet[86], position, length, region, time_set;
+    unsigned hz;
+    uint8_t ddr[2], pdr[2], iosel, exle;
+    uint64_t epoch, fraction;
+    int pending, reset_disabled, reset_pressed;
   } smpc;
   sat_trace trace;
   void (*boundary)(void *, const sat_boundary *);
   void *observer;
 };
 
+// ID 02 digital or 16 analog. A null device disconnects one tap slot.
+int sat_device(sat_machine *, unsigned port, unsigned slot, int tap, const uint8_t *device,
+               unsigned length);
+void sat_pad_interrupt(sat_machine *);
+void sat_dma_illegal(sat_machine *);
+sh2_stop sat_sound_request(sat_machine *);
+void sat_system_reset(sat_machine *);
 void sat_pad(sat_machine *, unsigned port, int connected, uint16_t pressed);
 sh2_stop sat_smpc(sat_machine *, unsigned, int, uint32_t *);
+void sat_reset_button(sat_machine *, int pressed);
 void sat_smpc_complete(sat_machine *);
+sh2_stop sat_timer_pulse(sat_chip *);
+// Asynchronous wire frame, start bit in bit 0, LSB first.
+// One external synchronous clock pulse, least significant bit first.
+sh2_stop sat_serial_clock(sat_chip *, unsigned input);
+sh2_stop sat_receive_frame(sat_chip *, unsigned frame, unsigned bits);
 sh2_stop sat_receive(sat_chip *, uint8_t byte, int framing_error);
 sh2_stop sat_request_dma(sat_chip *, unsigned channel);
 sh2_stop sat_init(sat_machine *, const sat_vector vectors[2], unsigned hz);
