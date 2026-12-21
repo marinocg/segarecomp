@@ -20,6 +20,7 @@ add_library(segarecomp_media
   src/patch_package.cpp
   src/recomp_map.cpp
   src/rom.cpp
+  src/saturn_disc.cpp
   src/sha256.cpp
 )
 add_library(segarecomp::media ALIAS segarecomp_media)

@@ -13,6 +13,7 @@
 #include "segarecomp/mod.hpp"
 #include "segarecomp/machine/sega_cd/boot_contract.hpp"
 #include "segarecomp/mod_disc.hpp"
+#include "segarecomp/saturn_disc.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
@@ -357,9 +358,29 @@ void apply_game_environment(SDL_Environment *environment, const RomView &rom) {
   }
 }
 
+namespace {
+// A CUE sheet belongs to the Sega CD unless its disc says it is a Saturn one; the other disc containers are only read as Saturn discs.
+bool saturn_container(const fs::path &path) {
+  std::string ext = utf8(path.extension());
+  std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return ext == ".chd" || ext == ".iso" || (ext == ".cue" && segarecomp::looks_like_saturn_disc(path));
+}
+}  // namespace
+
 RomView inspect_rom_file(const fs::path &path, const Layout &layout) {
   RomView view;
   view.path = path;
+  if (saturn_container(path)) {   // ADR 0382: a disc is identified by its data track, whatever holds it
+    const segarecomp::SaturnDisc disc = segarecomp::identify_saturn_disc(path);
+    view.supported_platform = disc.error.empty();
+    view.platform_id = view.supported_platform ? "saturn" : "";
+    view.platform = view.supported_platform ? "Saturn" : "Unrecognized disc";
+    view.sha256 = disc.sha256;
+    view.title = clean_title(utf8(path.stem()));
+    if (disc.error == "not a Saturn disc") return view;
+    view.error = disc.error;
+    return view;
+  }
   try {
     const auto bytes = segarecomp::read_binary(path);
     view.sha256 = segarecomp::sha256_hex(bytes);
@@ -429,6 +450,8 @@ std::string native_audio_identity(const Layout &layout) {
 // Genesis keeps its historical key segment; Master System adds the platform, profile and declared mapper (and the sidecar
 // manifest's content digest), so a different declaration or manifest always selects a fresh cache entry.
 std::string platform_key(const RomView &rom, const Layout *layout_for_key) {
+  // ADR 0382: another map or BIOS image makes another program.
+  if (rom.platform_id == "saturn") return "saturn:map=" + rom.disc_map_sha256 + ":firmware=" + rom.firmware_sha256;
   // Compatibility keeps the historical Genesis key; Optimized adds the policy, so the two never share a cache entry (ADR 0096).
   if (rom.platform_id != "master-system") {
     // SEG-122-T009: a lock-on build never shares an entry with a standard one; a standard key stays exactly the historical key.
@@ -470,7 +493,7 @@ fs::path entry_dir(const RomView &rom, const Layout &layout) {
   if (rom.luau_mod() && !rom.luau_native && !rom.luau_data) variant += "|luau=" + rom.luau_identity + ":" + rom.luau_effective_sha256 + ":luau-" + rom.luau_pin;
   // SEG-143-T008: a native ABI 2 mod: package identity (which names every payload digest, the capabilities and the ABI), the effective image and the ABI; the host compiler is part of the product build identity below.
   if (rom.luau_mod() && rom.luau_native) variant += "|natmod=" + rom.luau_identity + ":" + rom.luau_effective_sha256 + ":" + rom.luau_pin;
-  if (rom.platform_id != "master-system") variant += "|audio=" + native_audio_identity(layout);
+  if (rom.platform_id != "master-system" && rom.platform_id != "saturn") variant += "|audio=" + native_audio_identity(layout);
   const std::string key = rom.sha256 + variant + "|cli-" + std::to_string(static_cast<unsigned long long>(cli_size)) + "-" + std::to_string(static_cast<long long>(cli_time)) + "|" SEGARECOMP_LAUNCHER_VERSION "|" + platform_key(rom, &layout) + "|" + host_arch() + "|" +
                           SDL_GetPlatform() + "|zig-" SEGARECOMP_ZIG_VERSION "|O2|" + utf8(layout.root);
   const std::string digest = segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(key.data()), key.size()});
@@ -1613,6 +1636,11 @@ void BuildJob::run() {
   } else if (!rom_.mapper.empty()) {
     args.insert(args.end(), {"--mapper", rom_.mapper});  // SEG-122-T009: the launcher's selection, explicit to the build tool (ADR 0268); a standard cartridge passes nothing, as ever
   }
+  if (rom_.platform_id == "saturn") {   // ADR 0382: the disc, the BIOS image and the map; the product checks that the three belong together
+    args = {utf8(layout_.cli), "saturn", "build", "--disc", utf8(rom_.path), "--firmware", utf8(rom_.firmware), "--map", utf8(rom_.disc_map), "--output", utf8(partial),
+            "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
+            "--cache-dir", utf8(cache_root() / "saturn-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
+  }
   if (rom_.supports_hint_alias_discovery() && rom_.hint_alias_discovery) args.insert(args.end(), {"--hint-alias-discovery", "1"});
   if (rom_.patch_native())   // SEG-124 (ADR 0267): a REFERENCE to the installed package and the identity the user approved; the build re-verifies the package itself and extracts the provider from it
     args.insert(args.end(), {"--patch-package", utf8(rom_.patch_package), "--patch-identity", rom_.patch_identity});
@@ -1695,6 +1723,7 @@ void BuildJob::run() {
   SDL_WaitProcess(process, true, &exit_code);
   tree_.release();
   SDL_DestroyProcess(process);
+  if (rom_.platform_id == "saturn" && exit_code == 0) fs::rename(partial / (std::string("program-viewer") + exe_suffix), entry_executable(partial), ec);   // the name every playable entry has
 
   // The decision point. After it the build is published and a cancel request is refused; before it a request wins and nothing is published.
   bool publish = false;
@@ -1711,7 +1740,7 @@ void BuildJob::run() {
     std::ostringstream meta;   // written through a non-inheritable handle below: the partial directory is renamed into place (SEG-153-T071)
     meta << "{\"rom_sha256\":\"" << rom_.sha256 << "\",\"title\":\"" << json_safe(rom_.title)
          << "\",\"segarecomp_version\":\"" SEGARECOMP_LAUNCHER_VERSION "\",\"platform\":\""
-         << (sms ? "master-system" : "genesis") << "\",";
+         << (sms ? "master-system" : rom_.platform_id == "saturn" ? "saturn" : "genesis") << "\",";
     if (sms)
       meta << "\"profile\":\"" << sms_profile << "\",\"mapper\":\"" << json_safe(rom_.mapper) << "\",\"mapper_declaration\":\""
            << (rom_.mapper.empty() ? "manifest" : "option") << "\",\"mapper_manifest_sha256\":\"" << (rom_.mapper.empty() ? rom_.mapper_manifest_sha256 : std::string()) << "\",";

@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "segarecomp/saturn_disc.hpp"
 
 #include <sstream>
 
@@ -30,7 +31,6 @@ std::string u8s(const fs::path &path) {
 }
 fs::path from_u8(const std::string &text) { return fs::path(std::u8string(reinterpret_cast<const char8_t *>(text.c_str()))); }
 
-struct DialogCtx { App *app; std::string purpose, key; };
 
 std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> entries, Layout layout, bool sms_optimized) {
   std::map<std::string, StatusInfo> out;
@@ -743,7 +743,7 @@ void App::start_import(std::vector<std::string> paths) {
     for (auto &p : paths) {
       std::string ext = u8s(from_u8(p).extension());
       std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-      (ext == ".cue" ? discs : others).push_back(std::move(p));
+      (ext == ".cue" && !segarecomp::looks_like_saturn_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0382: a Saturn CUE is an ordinary one-file game
     }
     paths = std::move(others);
     if (!discs.empty()) scd_start_inspect(std::move(discs));
@@ -785,8 +785,8 @@ void App::poll_import() {
       item.message = "Could not be read: " + rom.error;
       item.next_action = "Check that the file is not damaged, then add it again.";
     } else if (!rom.supported_platform) {
-      item.message = "Not a Genesis / Mega Drive or Master System game file.";
-      item.next_action = "Choose a game file (.md .bin .gen .smd .sms) or a ZIP that contains one.";
+      item.message = rom.platform == "Unrecognized disc" ? "Not a Saturn disc image." : "Not a Genesis / Mega Drive or Master System game file.";
+      item.next_action = rom.platform == "Unrecognized disc" ? "Add a Sega CD disc from its .cue file." : "Choose a game file (.md .bin .gen .smd .sms) or a ZIP that contains one.";
     } else if (const LibraryEntry *existing = catalog_.find(rom.platform_id, rom.sha256); existing != nullptr) {
       item.verdict = ReviewItem::Verdict::duplicate;
       item.entry_id = existing->id();
@@ -802,7 +802,7 @@ void App::poll_import() {
       const bool needs_mapper = rom.platform_id == "master-system" && rom.mapper_manifest.empty();
       item.verdict = needs_mapper ? ReviewItem::Verdict::needs_choice : ReviewItem::Verdict::valid;
       item.selected = true;
-      item.message = needs_mapper ? "Master System game: its cartridge mapper is not declared." : "Valid game file.";
+      item.message = needs_mapper ? "Master System game: its cartridge mapper is not declared." : rom.platform_id == "saturn" ? "Saturn disc." : "Valid game file.";
       item.next_action = needs_mapper ? "It can be added now; choose the mapper on the game's page before preparing it. It is never guessed." : "Ready to add.";
     }
     if (std::any_of(review_.begin(), review_.end(), [&](const ReviewItem &o) { return o.path == item.path && o.verdict == item.verdict && o.message == item.message; })) continue;  // the same file dropped twice
@@ -976,12 +976,15 @@ bool App::start_build(const std::string &id, bool restart_after) {
   }
   if (start_map_lookup(id, true, restart_after)) return true;   // ADR 0383: the game's map first; the build starts when the lookup ends, whatever it found
   if (!layout_.problem.empty()) { show_message("Installation incomplete", {layout_.problem}); return false; }
+  if (entry->platform_id == "saturn" && !usable_rom_path(*entry).empty() && !saturn_inputs_ready(*entry)) return false;
   const fs::path rom_path = usable_rom_path(*entry);
   if (rom_path.empty()) {
     show_message("The ROM file is missing", {"Segarecomp keeps only a reference to your ROM, and it is not at its recorded location.", "Use Locate ROM to point to it again; the game's library data is unchanged."});
     return false;
   }
-  RomView view = inspect_rom_file(rom_path, layout_);
+  // A Saturn disc is hundreds of megabytes and is read by the build itself, which refuses any disc but the one the map (chosen by this entry's digest) is for.
+  RomView view = entry->platform_id == "saturn" ? view_from_entry(*entry) : inspect_rom_file(rom_path, layout_);
+  view.path = rom_path;
   if (!view.error.empty()) { show_message("The ROM could not be read", {view.error}); return false; }
   if (view.sha256 != entry->sha256) {
     show_message("The ROM file has changed", {"The file at this location no longer matches the game in the library (its SHA-256 differs).", "Use Locate ROM to choose the original file, or import the changed file as a different game."});
@@ -1279,7 +1282,15 @@ bool App::launch(const std::string &id, bool restarted) {
     }
   }
   session_replay_.clear();
-  if (session_env.empty()) game_ = std::make_unique<GameRun>(view, layout_, dir, std::vector<std::string>{}, older_build);
+  std::vector<std::string> arguments;
+  if (view.platform_id == "saturn") {   // ADR 0382: the BIOS image and the data track the build kept; no instruction budget: the game runs until its window is closed
+    const fs::path save = saturn::save_file(library_dir_, view.sha256);
+    std::error_code ec;
+    fs::create_directories(save.parent_path(), ec);
+    fs::remove_all(fs::path(save).concat(".writing"), ec);   // left by a run that was killed while saving; the save itself is replaced only by a complete one
+    arguments = {u8s(view.firmware), u8s(dir / "disc.track"), "--clock-set", "--backup=" + u8s(save)};
+  }
+  if (session_env.empty()) game_ = std::make_unique<GameRun>(view, layout_, dir, arguments, older_build);
   else game_ = std::make_unique<GameRun>(view, layout_, entry_executable(dir), dir / "run.log", std::vector<std::string>{}, session_env, older_build);
   if (!game_->started()) {
     sv_diag_reclaim_exclusive_devices(diag_);
@@ -1378,11 +1389,12 @@ void App::update_jobs() {
     for (auto &e : events) {
       if (!e.error.empty() && e.paths.empty()) {
         // No native chooser is available (no portal under WSL, a minimal desktop): the built-in picker does the same job.
-        if (e.purpose == "import" || e.purpose == "locate" || e.purpose == "cover" || e.purpose == "patch" || e.purpose == "data_folder" || e.purpose.rfind("scd_", 0) == 0) { toast("The system file chooser is not available; using the built-in picker."); open_picker(e.purpose, e.key); continue; }
+        if (e.purpose == "import" || e.purpose == "locate" || e.purpose == "cover" || e.purpose == "patch" || e.purpose == "data_folder" || e.purpose == "saturn_firmware" || e.purpose.rfind("scd_", 0) == 0) { toast("The system file chooser is not available; using the built-in picker."); open_picker(e.purpose, e.key); continue; }
         show_message("The file picker could not be opened", {"SDL: " + e.error, "On Linux this usually means no file-chooser service (XDG Desktop Portal) is available - common under WSL/WSLg.", "Drop the file onto this window instead."});
         continue;
       }
       if (e.purpose == "import") start_import(e.paths);
+      else if (e.purpose == "saturn_firmware" && !e.paths.empty()) saturn_firmware_chosen(e.key, e.paths[0]);
       else if (e.purpose == "data_folder" && !e.paths.empty()) data_move_set_destination(from_u8(e.paths[0]));
       else if (e.purpose == "patch" && !e.paths.empty()) patch_chosen(e.key, e.paths[0]);
       else if (e.purpose.rfind("scd_", 0) == 0) scd_dialog_result(e.purpose, e.key, e.paths);
@@ -1414,6 +1426,7 @@ void App::update_jobs() {
   poll_import();
   poll_scd_inspect();
   scd_poll();
+  saturn_poll();
   poll_maintenance();
   poll_data_move();
   poll_cover_download();
@@ -1761,6 +1774,10 @@ void App::run_script() {
     if (target != nullptr) { trace("main_action=" + main_action_label(*target, status_of(target->id()))); run_main_action(target->id()); }
   } else if (cmd == "cancel_build") {  // the Cancel build / Unqueue action for the open game
     if (!detail_id_.empty()) stop_or_dequeue_build(detail_id_);
+  } else if (cmd == "saturn_firmware") {  // the BIOS image chosen for the first Saturn game waiting for one (what the file chooser reports)
+    for (const auto &e : catalog_.entries()) if (e.platform_id == "saturn") { saturn_firmware_chosen(e.id(), arg); break; }
+  } else if (cmd == "wait_saturn") {  // hold the script until the recompilation map lookup has finished
+    if (saturn_map_job_.valid()) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "wait_idle") {  // hold the script until no build is running or queued
     if (build_running() || scd_import_job_.valid() || !build_queue_.empty() || status_pending_ || maintenance_active()) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "wait_file") {  // hold the script until a file exists (at most ~20 s of frames)

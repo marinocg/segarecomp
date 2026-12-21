@@ -443,6 +443,10 @@ layout is cited.
 - **SH-2 DMAC 16-byte units (TS=11)** are admitted for auto-request transfers whose addresses
   both count up, starting on a 16-byte boundary. TCR counts longwords. The unit moves as four
   longword beats; its bus hold is not modeled (not hardware-qualified).
+- **SH-2 DMAC and the raster edge:** a beat that waits for a blanking edge moves one tick after
+  it, because on-chip events of a tick run before that tick's edge.
+- **CD Get Buffer Size (0x50)** may be asked during a sector transfer, like Get Status. It leaves
+  the transfer and its latched flags in place.
 - **SCU indirect DMA with ADD=1** is admitted when every table span writes a B-bus device. Two
   consecutive halfwords per source longword give the same four-byte step as ADD=2. A
   cartridge-to-work-RAM span still requires ADD=2. Table addresses are masked to 27 bits like the

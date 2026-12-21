@@ -53,8 +53,8 @@ struct InstalledPatch {
 };
 
 struct LibraryEntry {
-  std::string platform_id;      // genesis | master-system | sega-cd
-  std::string sha256;           // the ROM image digest (64 lowercase hex); Sega CD: scd::entry_identity(BIOS SHA-256, CUE SHA-256), or scd::native_entry_identity(CUE SHA-256)
+  std::string platform_id;      // genesis | master-system | sega-cd | saturn
+  std::string sha256;           // the ROM image digest (64 lowercase hex); Saturn: the digest of the disc's data track; Sega CD: scd::entry_identity(BIOS SHA-256, CUE SHA-256), or scd::native_entry_identity(CUE SHA-256)
   std::string detected_title;   // from the image/file name when added
   std::string display_title;    // user edited; empty means "use detected_title"
   std::vector<std::string> rom_paths;  // tracked locations (references); the first is the primary
@@ -135,7 +135,8 @@ public:
   // release); the first Sega CD game makes it schema 2, which an older release opens read-only instead of damaging (ADR 0204).
   // 3: a library with an installed patch (SEG-122); 4: one with a Sega CD mod (SEG-148-T016). Older releases open a newer one read-only instead of dropping what they do not know.
   // 5: one with a Sega CD game on the native firmware (SEG-154-T010): its record names no BIOS, which an older release would drop.
-  static constexpr int schema_version = 5;
+  // 6: one with a Saturn game (ADR 0382), which an older release would drop.
+  static constexpr int schema_version = 6;
   static constexpr std::size_t max_entries = 5000, max_paths = 8, max_builds = 16, max_patches = 4;
 
   explicit Catalog(std::filesystem::path file);

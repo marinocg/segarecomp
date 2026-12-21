@@ -476,6 +476,27 @@ static void reset_switch(void) {
   assert(m.chip[0].cpu.nmi && !m.chip[1].cpu.nmi);
 }
 
+// A DMAC beat with no free VDP2 slot waits for the blanking edge and moves just
+// after it, although on-chip events of that tick run before the edge.
+static void dmac_waits_for_blank(void) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  assert(put(SAT_TVMD, 2, 0x8000) == SH2_OK && put(SAT_TVMD + 16, 4, 0xffffffff) == SH2_OK);
+  while (video.hblank || video.line >= video.height)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(put(SAT_HIGH, 4, 0x12345678) == SH2_OK);
+  assert(put(0xffffff80, 4, SAT_HIGH) == SH2_OK && put(0xffffff84, 4, SAT_V2) == SH2_OK);
+  assert(put(0xffffff88, 4, 1) == SH2_OK && put(0xffffff8c, 4, 0x5a01) == SH2_OK);
+  assert(put(0xffffffb0, 4, 1) == SH2_OK);
+  const uint64_t edge = video.edge;
+  assert(edge > m.now);
+  sh2_stop result = SH2_BUDGET;
+  while (result == SH2_BUDGET && !video.v2[3])
+    result = sat_run(&m, 1);
+  assert(result == SH2_BUDGET && video.hblank && m.now == edge + 1 && video.v2[0] == 0x12);
+}
+
 static void indirect_upload(void) {
   start();
   sat_video_init(&video, 0);
@@ -856,6 +877,7 @@ int main(void) {
   startup_registers();
   local_video_dma();
   dmac_units();
+  dmac_waits_for_blank();
   textures();
   input();
   b_bus();

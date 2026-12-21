@@ -135,7 +135,7 @@ int main() {
     std::string games = "{\"schema\":1,\"games\":[";
     games += "{\"platform\":\"genesis\",\"sha256\":\"" + digest('d') + "\",\"detected_title\":\"A\",\"rom_paths\":[\"/a\"],\"cover\":\"../../etc/passwd\",\"current_build_key\":\"nothex\"},";
     games += "{\"platform\":\"genesis\",\"sha256\":\"" + digest('d') + "\",\"rom_paths\":[\"/b\",\"/a\"]},";
-    games += "{\"platform\":\"saturn\",\"sha256\":\"" + digest('e') + "\"},";
+    games += "{\"platform\":\"dreamcast\",\"sha256\":\"" + digest('e') + "\"},";
     games += "{\"platform\":\"genesis\",\"sha256\":\"short\"},";
     games += "42]}";
     spit(file, games);

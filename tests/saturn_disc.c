@@ -75,6 +75,13 @@ static void partitions(sat_cd *cd) {
   put(SAT_CR1 + 12, 0);
   assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && (get(SAT_CR1) >> 8) == 3);
   put(SAT_HIRQ, SAT_DRDY);
+  // So does Get Buffer Size, which a title asks between a read and its transfer.
+  put(SAT_CR1, 0x5000);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  put(SAT_CR1 + 12, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && get(SAT_CR1 + 4) == 200);
+  put(SAT_HIRQ, SAT_DRDY);
   for (unsigned i = 0; i < 2048; i += 2)
     assert(get(SAT_CD_DATA) == ((unsigned)bytes[20 * 2048 + i] << 8 | bytes[20 * 2048 + i + 1]));
   assert(cd->hirq == SAT_EHST && !cd->complete);

@@ -6,7 +6,11 @@
 #include <fstream>
 #include <string>
 
-int main(int, char **argv) {
+int main(int argc, char **argv) {
+  if (const char *log = std::getenv("FAKE_GAME_ARGS_LOG")) {   // ADR 0382: what the launcher passed to the program
+    std::ofstream line(log, std::ios::app);
+    for (int i = 1; i < argc; ++i) line << argv[i] << '\n';
+  }
   if (const char *log = std::getenv("FAKE_GAME_LOG")) std::ofstream(log, std::ios::app) << argv[0] << '\n';  // SEG-069-T005: which executable was started
   // SEG-122: which identities the launcher handed to the program (the effective image digest, the profile identity (the original library digest of a Patched variant), the window title).
   if (const char *log = std::getenv("FAKE_GAME_ENV_LOG")) {

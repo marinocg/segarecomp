@@ -5,9 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <fstream>
-#include <functional>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -21,9 +19,8 @@
 #include "firmware.hpp"
 #include "process_run.hpp"
 #include "sdl3_link.hpp"
-#include "segarecomp/chd.hpp"
-#include "segarecomp/disc.hpp"
 #include "segarecomp/recomp_map.hpp"
+#include "segarecomp/saturn_disc.hpp"
 #include "segarecomp/sha256.hpp"
 #include "sound_aot.hpp"
 
@@ -34,18 +31,12 @@ using segarecomp_cli::run_process;
 namespace {
 
 constexpr const char *kCacheVersion = "segarecomp.saturn_build.objects.v1";
-constexpr std::uint64_t kMaxTrackBytes = std::uint64_t{SAT_MAX_SECTORS} * 2048U;
+static_assert(segarecomp::kSaturnMaxTrackBytes == std::uint64_t{SAT_MAX_SECTORS} * 2048U);
 
 struct Failure {
   std::string stage, message;
 };
 using Result = std::optional<Failure>;
-
-std::string lower_extension(const fs::path &path) {
-  std::string ext = path.extension().string();
-  std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return ext;
-}
 
 std::string read_text(const fs::path &path) {
   std::ifstream in(path, std::ios::binary);
@@ -68,55 +59,14 @@ std::string json_escape(const std::string &text) {
   return out;
 }
 
-// The data track of any supported container as 2048-byte user blocks. Returns an error text, empty on success.
-std::string read_data_track(const fs::path &disc, const std::function<bool(std::span<const std::uint8_t>)> &sink) {
-  const std::string ext = lower_extension(disc);
-  if (ext == ".chd") return segarecomp::read_chd_data_track(disc, sink).error;
-  if (ext == ".cue") {
-    const auto loaded = segarecomp::load_cue_disc(disc);
-    if (!loaded.disc) return std::string("the CUE sheet was refused: ") + segarecomp::disc_error_name(loaded.error);
-    const auto &track = loaded.disc->tracks().front();
-    if (track.type == segarecomp::DiscTrackType::audio) return "track 1 is not a data track";
-    std::array<std::uint8_t, segarecomp::kDiscUserBytes> block{};
-    for (std::uint32_t i = 0; i < track.sector_count; ++i) {
-      if (loaded.disc->read_user_data(track.first_lba + i, block) != segarecomp::DiscError::none) return "the data track cannot be read";
-      if (!sink(block)) return "writing the data track failed";
-    }
-    return {};
-  }
-  if (ext == ".iso") {
-    std::error_code ec;
-    const auto size = fs::file_size(disc, ec);
-    if (ec || size == 0 || size % 2048U != 0 || size > kMaxTrackBytes) return "the ISO is not a whole number of 2048-byte blocks";
-    std::ifstream in(disc, std::ios::binary);
-    std::array<std::uint8_t, 2048> block{};
-    for (std::uintmax_t at = 0; at < size; at += block.size())
-      if (!in.read(reinterpret_cast<char *>(block.data()), static_cast<std::streamsize>(block.size())) || !sink(block)) return "the ISO cannot be read";
-    return {};
-  }
-  return "a Saturn disc is a .chd, .cue or .iso file";
-}
-
-int identify(const fs::path &disc) {
-  std::vector<std::uint8_t> data;
-  const std::string error = read_data_track(disc, [&](std::span<const std::uint8_t> block) {
-    data.insert(data.end(), block.begin(), block.end());
-    return data.size() <= kMaxTrackBytes;
-  });
-  const auto refuse = [](const std::string &why) {
-    std::cout << "{\"ok\":false,\"error\":\"" << json_escape(why) << "\"}" << std::endl;
+int identify(const fs::path &path) {
+  const segarecomp::SaturnDisc disc = segarecomp::identify_saturn_disc(path);
+  if (!disc.error.empty()) {
+    std::cout << "{\"ok\":false,\"error\":\"" << json_escape(disc.error) << "\"}" << std::endl;
     return 8;
-  };
-  if (!error.empty()) return refuse(error);
-  constexpr std::string_view system = "SEGA SEGASATURN ";
-  if (data.size() < 0x8000 || !std::equal(system.begin(), system.end(), data.begin())) return refuse("not a Saturn disc");
-  const auto field = [&](std::size_t at, std::size_t length) {
-    std::string text(data.begin() + static_cast<std::ptrdiff_t>(at), data.begin() + static_cast<std::ptrdiff_t>(at + length));
-    text.erase(text.find_last_not_of(" \0") == std::string::npos ? 0 : text.find_last_not_of(' ') + 1);
-    return json_escape(text);
-  };
-  std::cout << "{\"ok\":true,\"platform\":\"saturn\",\"disc\":\"" << segarecomp::sha256_hex(data) << "\",\"product\":\"" << field(0x20, 10)
-            << "\",\"version\":\"" << field(0x2a, 6) << "\",\"area\":\"" << field(0x40, 10) << "\",\"title\":\"" << field(0x60, 112) << "\"}" << std::endl;
+  }
+  std::cout << "{\"ok\":true,\"platform\":\"saturn\",\"disc\":\"" << disc.sha256 << "\",\"product\":\"" << json_escape(disc.product) << "\",\"version\":\""
+            << json_escape(disc.version) << "\",\"area\":\"" << json_escape(disc.area) << "\",\"title\":\"" << json_escape(disc.title) << "\"}" << std::endl;
   return 0;
 }
 
@@ -226,7 +176,7 @@ class Builder {
     track_ = o_.output / "disc.track";
     segarecomp::Sha256Stream digest;
     std::ofstream out(track_, std::ios::binary | std::ios::trunc);
-    const std::string error = read_data_track(o_.disc, [&](std::span<const std::uint8_t> block) {
+    const std::string error = segarecomp::read_saturn_data_track(o_.disc, [&](std::span<const std::uint8_t> block) {
       digest.update(block);
       return static_cast<bool>(out.write(reinterpret_cast<const char *>(block.data()), static_cast<std::streamsize>(block.size())));
     });

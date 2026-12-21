@@ -273,7 +273,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
   }
   {  // platform and ONE status (text + symbol + color, the library's words); a second pill only when the game file is missing but an existing version still plays
     ImVec2 p(x0, y), size;
-    pill(ctx_, dl, p, entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : "Genesis / Mega Drive", col::info, ctx_.icon("controller"), ctx_.u(12.0F), &size);
+    pill(ctx_, dl, p, entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : entry.platform_id == "saturn" ? "Saturn" : "Genesis / Mega Drive", col::info, ctx_.icon("controller"), ctx_.u(12.0F), &size);
     p.x += size.x + ctx_.u(8.0F);
     ImU32 sc = col::text2;
     std::string state;
@@ -545,7 +545,7 @@ std::string App::scd_cartridge_summary(const LibraryEntry &entry) const {
 
 std::string App::selected_mode_label(const LibraryEntry &entry) const {
   if (entry.platform_id == "sega-cd") return scd_mode_name(scd::selected_build_mode(entry.sega_cd));
-  if (entry.aot_policy != "optimized") return "Compatibility";
+  if (entry.aot_policy != "optimized" || entry.platform_id == "saturn") return "Compatibility";
   if (entry.platform_id == "master-system" && !sms_probe_.valid() && !sms_optimized_available_) return "Compatibility";
   return "Optimized";
 }
@@ -1680,10 +1680,11 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
     if (link_row(ctx_, "ov_mods", "Mods", sub_line, w, &focus_label_)) set_details_tab(DetailsTab::mods);
   }
   {
-    std::string sub = selected_mode_label(entry) + " mode";
+    const bool saturn_game = entry.platform_id == "saturn";
+    std::string sub = saturn_game ? std::string("BIOS, recompilation map") : selected_mode_label(entry) + " mode";
     if (entry.platform_id == "genesis") sub += "  -  region " + std::string(region_label(entry.platform_id, entry.region));
     if (entry.platform_id == "master-system") sub += "  -  mapper " + (entry.mapper.empty() ? (entry.mapper_manifest_sha256.empty() ? std::string("not chosen") : std::string("from manifest")) : (entry.mapper == "sega" ? std::string("Sega") : std::string("ROM only")));
-    sub += "  -  favorite, cover, display, input recording";
+    sub += saturn_game ? "  -  favorite, cover" : "  -  favorite, cover, display, input recording";
     if (link_row(ctx_, "ov_settings", "Game settings", sub, w, &focus_label_)) set_details_tab(DetailsTab::settings);
   }
   if (link_row(ctx_, "ov_advanced", "Advanced details", "Build identity, older versions, log, game file location, storage, diagnostics", w, &focus_label_)) set_details_tab(DetailsTab::advanced);
@@ -1720,6 +1721,37 @@ float App::draw_library_entry_card(LibraryEntry &entry, const StatusInfo &info, 
   y += bh + ctx_.u(6.0F);
   const float h = close_card(ctx_, dl, a, w, y, "LIBRARY ENTRY - THIS GAME");
   note_layout("entry", a, ImVec2(a.x + w, a.y + h));
+  return h;
+}
+
+// ADR 0382: the two inputs of a Saturn game beside its disc, and what its experimental runtime does not do yet.
+float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  const ImVec2 a = ImGui::GetCursorScreenPos();
+  const float pad = ctx_.u(16.0F), inner = w - 2 * pad;
+  dl->ChannelsSplit(2);
+  dl->ChannelsSetCurrent(1);
+  float y = a.y + ctx_.u(38.0F);
+  const auto block = [&](const char *head, const std::string &body) {
+    draw_text(dl, ctx_.bold, ctx_.u(12.5F), col::text, ImVec2(a.x + pad, y), head);
+    y += ctx_.u(20.0F);
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+    y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, inner, body) + ctx_.u(6.0F);
+  };
+  if (saturn_view_.sha256 != entry.sha256 || SDL_GetTicks() > saturn_view_at_ + 1000) {   // two small files, read again after a second
+    saturn_view_ = RomView{};
+    saturn_view_.sha256 = entry.sha256;
+    saturn::attach(saturn_view_, library_dir_);
+    saturn_view_at_ = SDL_GetTicks();
+  }
+  const bool mapped = !saturn_view_.disc_map_sha256.empty();
+  block("Recompilation map", mapped ? "Installed (" + saturn_view_.disc_map_sha256.substr(0, 12) + "). It tells Segarecomp which code this disc holds."
+                                    : std::string("Not installed. It is looked for beside the disc and in the official catalog when you prepare the game."));
+  block("BIOS image", !mapped ? std::string("The recompilation map names the BIOS version it needs; you are asked for it once.")
+                              : saturn_view_.firmware.empty() ? std::string("Not chosen. You are asked for it when you prepare the game.") : u8s(saturn_view_.firmware));
+  block("Experimental", "Saturn support is new. Games are silent, run below full speed on most computers, and may stop at something that is not supported yet.");
+  const float h = close_card(ctx_, dl, a, w, y, "SATURN - THIS GAME", col::info);
+  note_layout("build", a, ImVec2(a.x + w, a.y + h));
   return h;
 }
 
@@ -1780,12 +1812,15 @@ void App::draw_details(float w, float h) {
     case DetailsTab::overview: draw_details_overview(*entry, info, w); break;
     case DetailsTab::mods: draw_variants(*entry, info, w); break;   // SEG-150-T006: the per-game Mods card
     case DetailsTab::settings: {
-      draw_build_config(*entry, info, w);
+      if (entry->platform_id == "saturn") draw_saturn_inputs(*entry, w);
+      else draw_build_config(*entry, info, w);
       ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
       if (entry->platform_id == "sega-cd") { draw_scd_recordings(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); }
       else if (entry->platform_id == "genesis") { draw_session_recordings(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); }   // SEG-146-T006: the shared session recorder (Master System is not wired yet)
-      draw_display_audio_card(*entry, w);
-      ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
+      if (entry->platform_id != "saturn") {   // its window has no menu or shared settings yet
+        draw_display_audio_card(*entry, w);
+        ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
+      }
       draw_library_entry_card(*entry, info, w);
       break;
     }

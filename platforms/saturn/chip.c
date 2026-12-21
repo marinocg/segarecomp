@@ -262,6 +262,11 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
     uint64_t at = sat_video_grant(m->video, pd, now);
     due = at > due ? at : due;
   }
+  // On-chip events of a tick run before its raster edge. A beat that the edge
+  // grants must follow it, or it still meets the active display.
+  if (((ps && ps - SAT_V2 < sizeof m->video->v2) || (pd && pd - SAT_V2 < sizeof m->video->v2)) &&
+      due >= m->video->edge)
+    due = m->video->edge + 1;
   if (due > now) {
     r->dma_due = due;
     return SH2_OK;

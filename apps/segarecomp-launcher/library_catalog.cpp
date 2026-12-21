@@ -2,6 +2,7 @@
 #include "segarecomp/mod.hpp"
 #include "private_file.hpp"
 #include "library_catalog.hpp"
+#include "saturn.hpp"
 
 #include "json_lite.hpp"
 #include "recomp_maps.hpp"
@@ -292,7 +293,7 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
   e = LibraryEntry{};
   e.platform_id = v.str("platform");
   e.sha256 = v.str("sha256");
-  if ((e.platform_id != "genesis" && e.platform_id != "master-system" && e.platform_id != "sega-cd") || !is_hex_digest(e.sha256, 64)) return false;
+  if ((e.platform_id != "genesis" && e.platform_id != "master-system" && e.platform_id != "sega-cd" && e.platform_id != "saturn") || !is_hex_digest(e.sha256, 64)) return false;
   e.detected_title = clamp_text(v.str("detected_title"), 200);
   e.display_title = clamp_text(v.str("display_title"), 200);
   if (const json::Value *paths = v.get("rom_paths"); paths != nullptr && paths->is_array())
@@ -486,7 +487,8 @@ bool Catalog::save(std::string *error) {
   const bool has_patches = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return !e.patches.empty(); });
   const bool has_scd_mods = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return e.platform_id == "sega-cd" && !e.patches.empty(); });
   const bool has_native_firmware = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return e.platform_id == "sega-cd" && e.sega_cd.native(); });
-  root.set("schema", json::Value::make_int(has_native_firmware ? 5 : has_scd_mods ? 4 : has_patches ? 3 : (has_sega_cd ? 2 : 1)));  // schema 1 stays byte-compatible for every library without a Sega CD game or patch
+  const bool has_saturn = std::any_of(entries_.begin(), entries_.end(), [](const LibraryEntry &e) { return e.platform_id == "saturn"; });
+  root.set("schema", json::Value::make_int(has_saturn ? 6 : has_native_firmware ? 5 : has_scd_mods ? 4 : has_patches ? 3 : (has_sega_cd ? 2 : 1)));  // schema 1 stays byte-compatible for every library without a Sega CD game or patch
   json::Value games = json::Value::make_array();
   for (const auto &e : entries_) games.push(to_json(e));
   root.set("games", std::move(games));
@@ -879,7 +881,7 @@ RomView view_from_entry_vanilla(const LibraryEntry &entry) {
   view.title = entry.title();
   view.platform_id = entry.platform_id;
   view.supported_platform = true;
-  view.platform = entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : "Genesis / Mega Drive";
+  view.platform = entry.platform_id == "master-system" ? "Master System" : entry.platform_id == "sega-cd" ? "Sega CD" : entry.platform_id == "saturn" ? "Saturn" : "Genesis / Mega Drive";
   view.mapper = entry.mapper;
   view.mapper_manifest_sha256 = entry.mapper_manifest_sha256;
   view.aot_policy = entry.aot_policy;
@@ -888,6 +890,7 @@ RomView view_from_entry_vanilla(const LibraryEntry &entry) {
   view.region = entry.region;
   // The experimental SMS Optimized policy is only valid when the product states it; a stored request is honoured by the caller.
   view.sms_optimized_available = entry.platform_id == "master-system" && entry.aot_policy == "optimized";
+  if (entry.platform_id == "saturn") saturn::attach(view, library_root());
   return view;
 }
 

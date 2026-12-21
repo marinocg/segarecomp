@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""ADR 0382: Saturn games in the launcher, on the real window with the product and game doubles and a synthetic disc.
+
+One disc is one game whether it is added as ISO, CUE or CHD; its recompilation map is found without a question (beside the disc, then in the official
+catalog, whose documents are checked by digest); the BIOS image is asked for once and only the exact one is accepted; the build and the program receive
+exactly these files; a disc without a map says so and builds nothing.
+"""
+
+import copy
+import hashlib
+import json
+import pathlib
+import sys
+import tempfile
+
+from launcher_import_review_gui_test import Profile
+
+ROOT = pathlib.Path(sys.argv[4])
+sys.path.insert(0, str(ROOT / "tests"))
+import chd_test  # noqa: E402
+import saturn_native_test  # noqa: E402
+
+FIRMWARE = bytes(range(256)) * 2048
+
+
+def sha(data):
+    return hashlib.sha256(bytes(data)).hexdigest()
+
+
+def map_document(disc, firmware=FIRMWARE):
+    return {"format": "segarecomp-recompilation-map", "schema": 1, "platform": "saturn", "identity": {"disc": sha(disc), "firmware": sha(firmware)},
+            "provenance": {"tool": "test", "tool_version": "1", "human_reviewed": False, "evidence": "static-proven"},
+            "sources": [{"id": "ip", "kind": "system-area", "size": "0x800", "sha256": sha(disc[:2048])}],
+            "stages": [{"images": [{"base": "0x6002000", "segments": [{"source": "ip", "offset": "0x0", "length": "0x800"}], "sha256": sha(disc[:2048])}], "roots": ["0x6002100"]}]}
+
+
+def write_disc(folder, disc):
+    folder.mkdir()
+    (folder / "game.iso").write_bytes(disc)
+    (folder / "game.cue").write_text('FILE "game.iso" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n')
+    frames = [bytes(16) + bytes(disc[i:i + 2048]) + bytes(288) for i in range(0, len(disc), 2048)]
+    (folder / "game.chd").write_bytes(chd_test.image(frames, ["cdlz", "cdzl", "stored"])[0])
+
+
+def main():
+    exe, fake_cli, fake_game = sys.argv[1:4]
+    failures = []
+
+    def expect(condition, message):
+        if not condition:
+            failures.append(message)
+
+    def check(name, trace, expected):
+        failures.extend(f"{name}: {line}" for line in trace if line.startswith("expect FAIL"))
+        ok = sum(1 for line in trace if line.startswith("expect ok"))
+        if ok != expected:
+            failures.append(f"{name}: {ok} of {expected} expectations ran: {trace!r}")
+
+    disc = bytes(saturn_native_test.media())
+    with tempfile.TemporaryDirectory() as d:
+        tmp = pathlib.Path(d)
+
+        # 1. The CHD with a map beside it: recognised, prepared after the one BIOS question, played with the disc track, the BIOS and a save of its own.
+        p = Profile(tmp, "beside", exe, fake_cli, fake_game)
+        write_disc(p.dir / "disc", disc)
+        (p.dir / "disc" / "other.map.json").write_text(json.dumps(map_document(b"another disc" * 512)))
+        (p.dir / "disc" / "game.map.json").write_text(json.dumps(map_document(disc)))
+        bios, wrong = p.dir / "bios.bin", p.dir / "wrong.bin"
+        bios.write_bytes(FIRMWARE)
+        wrong.write_bytes(bytes(524288))
+        args_log, run_log = p.dir / "build-args.log", p.dir / "run-args.log"
+        env = {"FAKE_BUILD_ARGS_LOG": str(args_log), "FAKE_GAME_ARGS_LOG": str(run_log)}
+        trace = p.run([f"import_files {p.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "expect review=valid", "review_prepare", "frames 10", "wait_saturn", "frames 10",
+                       "expect library_size=1", "expect build_count=0", f"saturn_firmware {wrong}", "frames 4", "expect modal_title=That BIOS image cannot be used",
+                       f"saturn_firmware {bios}", "wait_idle", "frames 60", "expect build_outcome=ok", "expect main_action=Play", "main_action game", "frames 60", "quit"], env)
+        check("beside the disc", trace, 6)
+        for line in ("saturn=map_lookup", "saturn=map_installed", "saturn=firmware_needed", "saturn=firmware_refused", "saturn=firmware_accepted", "build=started", "run=started"):
+            expect(any(t.startswith(line) for t in trace), f"beside the disc: no {line}: {trace!r}")
+        games = p.catalog()
+        expect(len(games) == 1 and games[0]["platform"] == "saturn" and games[0]["sha256"] == sha(disc), f"wrong library entry: {games}")
+        expect(json.loads((p.lib / "library.json").read_text())["schema"] == 6, "a library with a Saturn game must not be opened for writing by an older release")
+        built = args_log.read_text().split()
+        installed = p.lib / "saturn" / "maps" / (sha((p.dir / "disc" / "game.map.json").read_bytes()) + ".json")
+        expect(built[built.index("--disc") + 1] == str(p.dir / "disc" / "game.chd") and built[built.index("--firmware") + 1] == str(bios) and
+               built[built.index("--map") + 1] == str(installed), f"the build received other inputs: {built}")
+        ran = run_log.read_text().splitlines() if run_log.exists() else []
+        save = p.lib / "saves" / "saturn" / sha(disc) / "backup.sav"
+        expect(len(p.builds()) == 1 and ran == [str(bios), str(p.builds()[0] / "disc.track"), "--clock-set", f"--backup={save}"], f"the program received {ran}")
+
+        # The same disc from its CUE sheet or ISO is the same game: nothing is added.
+        for name in ("game.cue", "game.iso"):
+            trace = p.run([f"import_files {p.dir / 'disc' / name}", "wait_import", "frames 6", "expect review=duplicate", "expect library_size=1", "quit"])
+            check(name, trace, 2)
+
+        # A second disc needing the same BIOS is not asked about it again; its map comes from the official catalog.
+        second = bytearray(disc)
+        second[-1] ^= 1
+        write_disc(p.dir / "second", bytes(second))
+        served = p.dir / "served"
+        served.mkdir()
+        document = json.dumps(map_document(bytes(second))).encode()
+        (served / f"{sha(document)}.json").write_bytes(document)
+        index = {"format": 1, "platform": "saturn", "maps": [{"disc_sha256": sha(second), "firmware_sha256": sha(FIRMWARE), "map_sha256": sha(document)}]}
+        (served / "index.json").write_text(json.dumps(index))
+        trace = p.run([f"import_files {p.dir / 'second' / 'game.iso'}", "wait_import", "frames 6", "review_prepare", "frames 10", "wait_saturn", "frames 4", "wait_idle", "frames 40",
+                       "expect build_outcome=ok", "expect library_size=2", "quit"], dict(env, SEGARECOMP_CATALOG_FIXTURE=str(served)))
+        check("official catalog", trace, 2)
+        expect(not any(t.startswith("saturn=firmware_needed") for t in trace) and len(p.builds()) == 2, f"the BIOS was asked for again: {trace!r}")
+        expect((served / "requests.log").read_text().splitlines() == [f"https://marinocg.github.io/segarecomp-patches/maps/saturn/{n}" for n in ("index.json", f"{sha(document)}.json")],
+               "unexpected catalog requests")
+
+        # A map whose bytes differ from the catalog, or none at all: a plain message, no build.
+        for name, change, text in (("tampered", lambda i: None, "does not match the catalog"), ("unknown", lambda i: i.update(maps=[]), "No recompilation map exists")):
+            q = Profile(tmp, name, exe, fake_cli, fake_game)
+            write_disc(q.dir / "disc", bytes(second))
+            served = q.dir / "served"
+            served.mkdir()
+            listed = copy.deepcopy(index)
+            change(listed)
+            (served / "index.json").write_text(json.dumps(listed))
+            (served / f"{sha(document)}.json").write_bytes(document + b" ")
+            trace = q.run([f"import_files {q.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "review_prepare", "frames 10", "wait_saturn", "frames 6",
+                           "expect modal_title=This disc cannot be prepared yet", f"expect modal_has={text}", "expect build_count=0", "quit"], {"SEGARECOMP_CATALOG_FIXTURE": str(served)})
+            check(name, trace, 3)
+            expect(not q.builds() and not (q.lib / "saturn" / "maps").exists(), f"{name}: something was built or installed")
+
+        # Another console's or a damaged disc image is refused at the door.
+        (p.dir / "plain.iso").write_bytes(bytes(4096))
+        (p.dir / "broken.chd").write_bytes((p.dir / "disc" / "game.chd").read_bytes()[:3000])
+        for name in ("plain.iso", "broken.chd"):
+            trace = p.run([f"import_files {p.dir / name}", "wait_import", "frames 6", "expect review=invalid", "quit"])
+            check(name, trace, 1)
+
+    if failures:
+        print("\n".join(failures))
+        return 1
+    print("saturn launcher flow: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

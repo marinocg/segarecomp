@@ -8,6 +8,24 @@ records the measured scope of static compilation.
 
 See [startup and devices](../../docs/architecture/saturn-startup-and-devices.md)
 for the private firmware diagnostic, compiled DSP, controller guest and SDL3 replay.
-A staged title can be built from a byte-free [recompilation map](../../docs/product/recompilation-map.md)
-([ADR 0376](../../docs/decisions/0376-saturn-recompilation-map.md)) and the player's own
-disc and firmware: `saturn-aot --map MAP FIRMWARE TRACK`.
+## Building a title
+
+```text
+segarecomp saturn build --disc game.chd --firmware bios.bin --map game.map.json \
+    --output out --runtime-dir <repository or installed runtime> --cc cc
+out/program bios.bin 1000000000 out/disc.track --clock-set --backup=game.sav
+```
+
+The disc may be a CHD, a CUE sheet or an ISO. The byte-free
+[recompilation map](../../docs/product/recompilation-map.md) names the title's code by
+offset and digest ([ADR 0376](../../docs/decisions/0376-saturn-recompilation-map.md) to
+[0381](../../docs/decisions/0381-saturn-build-command.md)); the build never runs the title
+and needs no memory capture. The launcher does all of this for the player
+([ADR 0382](../../docs/decisions/0382-saturn-in-the-launcher.md)).
+
+`program FIRMWARE INSTRUCTIONS TRACK` also takes `--inputs=FILE` (one pad mask a field, hex or
+`none`, `MASK*N` to repeat), `--shots=PREFIX` with `--shot-every=N` (PPM screenshots) and
+`--describe`. A stop says which part of the machine stopped.
+
+Known limits: the sound chip's output is not synthesised, CD audio tracks are not played by
+this program, and a title runs below console speed.

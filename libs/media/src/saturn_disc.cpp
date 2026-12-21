@@ -1,0 +1,125 @@
+#include "segarecomp/saturn_disc.hpp"
+
+#include "segarecomp/chd.hpp"
+#include "segarecomp/disc.hpp"
+#include "segarecomp/sha256.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <fstream>
+#include <string_view>
+#include <vector>
+
+namespace segarecomp {
+namespace {
+
+constexpr std::string_view kSystem = "SEGA SEGASATURN ";
+constexpr std::size_t kHeaderBytes = 0x100;
+
+std::string extension(const std::filesystem::path &path) {
+  std::string ext = path.extension().string();
+  std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return ext;
+}
+
+bool saturn_header(std::span<const std::uint8_t> sector) { return sector.size() >= kSystem.size() && std::equal(kSystem.begin(), kSystem.end(), sector.begin()); }
+
+std::string field(std::span<const std::uint8_t> header, std::size_t at, std::size_t length) {
+  std::string text;
+  for (std::uint8_t c : header.subspan(at, length)) text += c >= 0x20 && c < 0x7f ? static_cast<char>(c) : ' ';
+  text.erase(std::find_if(text.rbegin(), text.rend(), [](char c) { return c != ' '; }).base(), text.end());
+  return text;
+}
+
+// The first file a CUE sheet names, when that is a plain name beside the sheet. Only for the cheap look: a disc is always
+// read through the strict CUE reader.
+std::filesystem::path first_cue_file(const std::filesystem::path &cue) {
+  std::ifstream in(cue, std::ios::binary);
+  std::string text(kCueMaxBytes, '\0');
+  in.read(text.data(), static_cast<std::streamsize>(text.size()));
+  text.resize(static_cast<std::size_t>(in.gcount()));
+  const auto open = text.find('"'), close = open == std::string::npos ? open : text.find('"', open + 1);
+  if (close == std::string::npos) return {};
+  const std::string name = text.substr(open + 1, close - open - 1);
+  if (name.empty() || name.find_first_of("/\\:") != std::string::npos || name == "..") return {};
+  return cue.parent_path() / std::filesystem::path(std::u8string(name.begin(), name.end()));
+}
+
+}  // namespace
+
+std::string read_saturn_data_track(const std::filesystem::path &disc, const SaturnBlockSink &sink) {
+  const std::string ext = extension(disc);
+  if (ext == ".chd") return read_chd_data_track(disc, sink).error;
+  std::array<std::uint8_t, kDiscUserBytes> block{};
+  if (ext == ".cue") {
+    const auto loaded = load_cue_disc(disc);
+    if (!loaded.disc) return std::string("the CUE sheet was refused: ") + disc_error_name(loaded.error);
+    const auto &track = loaded.disc->tracks().front();
+    if (track.type == DiscTrackType::audio) return "track 1 is not a data track";
+    for (std::uint32_t i = 0; i < track.sector_count; ++i) {
+      if (loaded.disc->read_user_data(track.first_lba + i, block) != DiscError::none) return "the data track cannot be read";
+      if (!sink(block)) return "reading the disc was stopped";
+    }
+    return {};
+  }
+  if (ext == ".iso") {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(disc, ec);
+    if (ec || size == 0 || size % kDiscUserBytes != 0 || size > kSaturnMaxTrackBytes) return "the ISO is not a whole number of 2048-byte blocks";
+    std::ifstream in(disc, std::ios::binary);
+    for (std::uintmax_t at = 0; at < size; at += block.size()) {
+      if (!in.read(reinterpret_cast<char *>(block.data()), static_cast<std::streamsize>(block.size()))) return "the ISO cannot be read";
+      if (!sink(block)) return "reading the disc was stopped";
+    }
+    return {};
+  }
+  return "a Saturn disc is a .chd, .cue or .iso file";
+}
+
+SaturnDisc identify_saturn_disc(const std::filesystem::path &disc, const std::function<bool()> &stop) {
+  SaturnDisc result;
+  Sha256Stream digest;
+  std::vector<std::uint8_t> header;
+  bool saturn = true;
+  result.error = read_saturn_data_track(disc, [&](std::span<const std::uint8_t> block) {
+    if (header.empty()) {
+      header.assign(block.begin(), block.end());
+      saturn = saturn_header(header);
+    }
+    digest.update(block);
+    result.size += block.size();
+    return saturn && result.size <= kSaturnMaxTrackBytes && !(stop && stop());
+  });
+  if (!saturn) result.error = "not a Saturn disc";
+  if (!result.error.empty()) return result;
+  if (header.size() < kHeaderBytes) {
+    result.error = "not a Saturn disc";
+    return result;
+  }
+  result.sha256 = digest.finish_hex();
+  result.product = field(header, 0x20, 10);
+  result.version = field(header, 0x2a, 6);
+  result.area = field(header, 0x40, 10);
+  result.title = field(header, 0x60, 112);
+  return result;
+}
+
+bool looks_like_saturn_disc(const std::filesystem::path &disc) {
+  const std::string ext = extension(disc);
+  bool saturn = false;
+  if (ext == ".chd") {
+    (void)read_chd_data_track(disc, [&](std::span<const std::uint8_t> block) {
+      saturn = saturn_header(block);
+      return false;
+    });
+    return saturn;
+  }
+  const std::filesystem::path data = ext == ".cue" ? first_cue_file(disc) : ext == ".iso" ? disc : std::filesystem::path();
+  std::array<std::uint8_t, 32> start{};
+  std::ifstream in(data, std::ios::binary);
+  if (data.empty() || !in.read(reinterpret_cast<char *>(start.data()), start.size())) return false;
+  return saturn_header(start) || saturn_header(std::span(start).subspan(16));  // cooked, or raw after sync and header
+}
+
+}  // namespace segarecomp

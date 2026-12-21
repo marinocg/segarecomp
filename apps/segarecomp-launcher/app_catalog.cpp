@@ -50,10 +50,14 @@ remote::Transport fixture_transport(fs::path folder) {
   };
 }
 
+}  // namespace
+
 remote::Transport catalog_transport() {
   if (const char *fixture = SDL_getenv("SEGARECOMP_CATALOG_FIXTURE")) return fixture_transport(from_u8(fixture));
   return remote::curl_transport();
 }
+
+namespace {
 
 // Whether the player may ask for the download: compatible by the metadata, or only the package can tell (it is then validated before any approval). ADR 0351: an entry
 // that needs a newer Segarecomp (requires_update) is never downloadable, so it is never offered, marked as available, picked as the newest offer or fetched.
