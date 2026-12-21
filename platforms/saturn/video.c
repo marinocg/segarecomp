@@ -709,8 +709,10 @@ void sat_video_reset(sat_video *v, uint64_t now) {
 static int allowed(unsigned off, unsigned val) {
   if (off == 0)
     return !(val & ~0x81f3u) && (val & 48) != 48 && (val & 192) != 64;
+  // Reserved between VCNT and RAMCTL. Titles upload whole register images
+  // that carry a nonzero word here. It is stored and nothing reads it.
   if (off == 12)
-    return !val;
+    return 1;
   if (off == 14)
     return (val & 0x3000) != 0x3000;
   if (off == 0x20)

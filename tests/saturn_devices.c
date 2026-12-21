@@ -240,6 +240,8 @@ static void local_video_dma(void) {
     assert(get(targets[t], 4) == 0x01234567 && get(targets[t] + 4, 4) == 0x89abcdef);
     assert(put(0xffffff8c, 4, 0) == SH2_OK && put(0xffffffb0, 4, 0) == SH2_OK);
   }
+  // A register-file upload also writes the reserved word after VCNT.
+  assert(put(SAT_TVMD + 12, 2, 0x100) == SH2_OK && get(SAT_TVMD + 12, 2) == 0x100);
   assert(put(0xffffff84, 4, SAT_SCU) == SH2_OK && put(0xffffff88, 4, 1) == SH2_OK);
   assert(put(0xffffff8c, 4, 0x5601) == SH2_OK && put(0xffffffb0, 4, 1) == SH2_OK);
   sh2_stop result = SH2_BUDGET;
