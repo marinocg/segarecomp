@@ -592,6 +592,16 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
       list[i - 1].address = pc / 8;
       memcpy(list[i - 1].bytes, c, 32);
     }
+    // A never-written (all-zero) command ends this frame's walk. A title can
+    // start automatic drawing before its list is complete; the hardware then
+    // chains zero-size sprites through cleared VRAM and draws nothing more.
+    // This approximation is not hardware-qualified.
+    static const uint8_t unwritten[32];
+    if (!memcmp(c, unwritten, 32)) {
+      if (list)
+        list[i - 1].bytes[0] = 0x80;
+      return SH2_OK;
+    }
     if (ctrl & 0x8000)
       return ret ? SH2_BAD_INPUT : SH2_OK;
     if ((ctrl & ~0x7f3fu) || ((ctrl & 0xf00) && (ctrl & 15) != 1) ||

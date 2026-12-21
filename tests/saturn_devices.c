@@ -173,6 +173,15 @@ static void display(void) {
   advance_draw(2);
   assert(get(SAT_FB, 2) == 0 && get(SAT_FB + 2, 2) == 0xbdef && get(SAT_FB + 6, 2) == 0xbdef);
   assert(get(SAT_FB + 8, 2) == 0);
+
+  // A jump to a never-written command ends the walk without drawing.
+  sat_video_init(&video, m.now);
+  assert(put(SAT_V1, 2, 0x100a) == SH2_OK && put(SAT_V1 + 2, 2, 0x20) == SH2_OK);
+  assert(put(SAT_PTMR, 2, 1) == SH2_OK);
+  advance_draw(1);
+  for (unsigned j = 0; j < 8 && !video.drawn; ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(video.drawn && !get(SAT_FB, 2));
 }
 
 static void textures(void) {

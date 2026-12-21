@@ -111,7 +111,13 @@ static void invalid(void) {
   static uint8_t before[sizeof v.fb];
   memset(v.fb, 0x55, sizeof v.fb);
   memcpy(before, v.fb, sizeof before);
-  const unsigned invalid[] = {4, 0x2000, 0x1009, 0, 2};
+  // A polygon followed by never-written VRAM now ends at that command
+  // (covered in saturn_devices), so it is no longer an invalid list.
+  const unsigned invalid[] = {0x2000, 0x1009, 0, 2};
+  // A written zero-size sprite is refused. Only an all-zero command reads as
+  // never written, so give these commands a color word.
+  uint32_t color = 1;
+  assert(sat_bus(master, SAT_V1 + 6, 2, 1, &color) == SH2_OK);
   for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
     uint32_t cmd = invalid[i];
     assert(sat_bus(master, SAT_V1, 2, 1, &cmd) == SH2_OK);
@@ -121,8 +127,9 @@ static void invalid(void) {
     assert(!memcmp(before, v.fb, sizeof before));
   }
   const guest_write late[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 64},
-                              {SAT_V1 + 10, 0x101}, {SAT_V1 + 512, 0xffff}, {SAT_V1 + 32, 4}};
-  guest(&m, 7, late, 6);
+                              {SAT_V1 + 10, 0x101}, {SAT_V1 + 512, 0xffff}, {SAT_V1 + 32, 4},
+                              {SAT_V1 + 70, 1}};
+  guest(&m, 7, late, 7);
   assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_UNSUPPORTED);
   assert(!memcmp(before, v.fb, sizeof before) && !v.done && !v.drawn);
   const guest_write bad[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 65535},

@@ -420,6 +420,10 @@ layout is cited.
 - **SH-2 DMAC to video:** a channel beat may read or write VDP1 and VDP2 (VRAM, CRAM and
   registers, including cache-through aliases) through the external bus. A VDP2 beat waits for the
   same access grant a CPU access waits for. Other device addresses still raise a bus error.
+- **VDP1 never-written command:** an all-zero 32-byte command ends that frame's walk without
+  drawing. A title can start automatic drawing before its list is complete. Hardware would
+  chain zero-size sprites through cleared VRAM and draw nothing more. This approximation is not
+  hardware-qualified. A written zero-size sprite is still refused.
 - **VDP2 TVSTAT ODD** alternates at every field start in every scan mode, following the Yabause
   reference (not hardware-qualified). Titles wait on it while non-interlaced. Only double-density
   interlace uses the field to select output rows.
