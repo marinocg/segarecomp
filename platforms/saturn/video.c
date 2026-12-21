@@ -509,7 +509,7 @@ static sh2_stop primitive(sat_video *v, const uint8_t *c, const sat_drawing *d, 
       return SH2_BAD_INPUT;
     if (op < 2) {
       int dx = op ? x[2] - x[0] : (int)w - 1, dy = op ? y[2] - y[0] : (int)h - 1;
-      if (anchor) {
+      if (op == 1 && anchor) {
         if (!(anchor & 3) || anchor < 4)
           return SH2_UNSUPPORTED;
         dx = coord(c + 16);
@@ -604,8 +604,9 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
     }
     if (ctrl & 0x8000)
       return ret ? SH2_BAD_INPUT : SH2_OK;
-    if ((ctrl & ~0x7f3fu) || ((ctrl & 0xf00) && (ctrl & 15) != 1) ||
-        ((ctrl & 48) && (ctrl & 15) > 2))
+    // The zoom point (bits 8-11) only applies to scaled sprites and is
+    // ignored by the other commands (not hardware-qualified).
+    if ((ctrl & ~0x7f3fu) || ((ctrl & 48) && (ctrl & 15) > 2))
       return SH2_UNSUPPORTED;
     if (!(ctrl & 0x4000)) {
       sh2_stop result = SH2_OK;

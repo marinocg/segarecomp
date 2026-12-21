@@ -170,11 +170,12 @@ static void scene(FILE *f, unsigned budget) {
 
   // System clip links past an unsupported command. A negative-X sprite
   // and a trapezoid share an edge. Texel zero leaves the earlier color.
+  // The distorted sprite's zoom-point bits are ignored.
   const guest_write drawing[] = {
       {SAT_V1, 0x1009}, {SAT_V1 + 2, 8}, {SAT_V1 + 20, 5}, {SAT_V1 + 22, 3},
       {SAT_V1 + 32, 4}, {SAT_V1 + 64, 0}, {SAT_V1 + 68, 0xa8},
       {SAT_V1 + 72, 0x40}, {SAT_V1 + 74, 0x102}, {SAT_V1 + 76, 65534}, {SAT_V1 + 78, 1},
-      {SAT_V1 + 96, 2}, {SAT_V1 + 100, 0xa8}, {SAT_V1 + 104, 0x44},
+      {SAT_V1 + 96, 0xa02}, {SAT_V1 + 100, 0xa8}, {SAT_V1 + 104, 0x44},
       {SAT_V1 + 106, 0x102}, {SAT_V1 + 108, 1}, {SAT_V1 + 110, 2},
       {SAT_V1 + 112, 8}, {SAT_V1 + 114, 2}, {SAT_V1 + 116, 6}, {SAT_V1 + 118, 4},
       {SAT_V1 + 120, 3}, {SAT_V1 + 122, 4}, {SAT_V1 + 128, 0x8000},

@@ -411,6 +411,8 @@ layout is cited.
   read before taking it.
 - **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
   coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
+- **VDP1 zoom point outside scaled sprites:** command bits 8-11 only select the scaled-sprite zoom
+  point. Other commands ignore them (not hardware-qualified).
 - **VDP2 longword register access:** a 32-bit access to the VDP2 register block is two word accesses,
   high word first, each checked like a word write (not hardware-qualified).
 - **SCSP DSP work storage:** TEMP and MEMS (0x100c00–0x100e7f on the sound bus) store CPU writes,
