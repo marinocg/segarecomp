@@ -865,7 +865,10 @@ sh2_stop sat_video_edge(sat_video *v) {
   if (v->hblank) {
     v->line = (v->line + 1) % v->lines;
     if (!v->line) {
-      v->field = (word(v->reg) & 192) ? v->field ^ 1 : 0;
+      // TVSTAT ODD alternates every field in every scan mode, following the
+      // Yabause reference (not hardware-qualified). Titles wait on it even
+      // when non-interlaced. Only double-density output uses it for rows.
+      v->field ^= 1;
       v->lines = v->pal ? 313 : 263;
     }
     if (!v->line && (v->timer & 1) && !v->compare)

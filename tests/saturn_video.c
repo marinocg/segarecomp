@@ -81,11 +81,12 @@ static void timing(void) {
   assert(read16(SAT_TVMD) == 1 && read16(SAT_TVMD + 4) == 12);
   master->cpu.pc = 0xa00c;
   interrupt(SAT_VOUT);
-  assert(!read16(SAT_TVMD + 4) && !v.line);
+  // ODD alternates every field, here non-interlaced too.
+  assert(read16(SAT_TVMD + 4) == 2 && !v.line);
   interrupt(SAT_HIN);
-  assert(read16(SAT_TVMD + 4) == 4 && v.edge == 1816);
+  assert(read16(SAT_TVMD + 4) == 6 && v.edge == 1816);
   interrupt(SAT_VIN);
-  assert(read16(SAT_TVMD + 4) == 8 && v.line == 224 && v.frames == 1);
+  assert(read16(SAT_TVMD + 4) == 10 && v.line == 224 && v.frames == 1);
   interrupt(SAT_VOUT);
   assert(v.edge == 263 * 1816 + 1408);
 }

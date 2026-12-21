@@ -420,6 +420,9 @@ layout is cited.
 - **SH-2 DMAC to video:** a channel beat may read or write VDP1 and VDP2 (VRAM, CRAM and
   registers, including cache-through aliases) through the external bus. A VDP2 beat waits for the
   same access grant a CPU access waits for. Other device addresses still raise a bus error.
+- **VDP2 TVSTAT ODD** alternates at every field start in every scan mode, following the Yabause
+  reference (not hardware-qualified). Titles wait on it while non-interlaced. Only double-density
+  interlace uses the field to select output rows.
 - **VDP2 reserved word 0x0c** (between VCNT and RAMCTL) accepts any value and has no effect.
   Titles upload whole register images that carry a nonzero word there. Unverified on hardware.
 - **SMPC SSHOFF (0x03)** of an already-held slave completes and only reasserts its reset. Titles

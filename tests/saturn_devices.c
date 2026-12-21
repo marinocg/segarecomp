@@ -665,6 +665,17 @@ static void rotated_frame(void) {
 }
 
 static void fields(void) {
+  // Non-interlaced ODD still alternates each field.
+  start();
+  m.video = &video;
+  sat_video_init(&video, 0);
+  reg16(0, 0x8000);
+  for (unsigned f = 0; f < 2; ++f) {
+    unsigned odd = get(SAT_TVMD + 4, 2) & 2, field = video.field;
+    for (unsigned guard = 0; video.field == field; ++guard)
+      assert(guard < 4 * SAT_LINES && sat_video_edge(&video) == SH2_OK);
+    assert((get(SAT_TVMD + 4, 2) & 2) == (odd ^ 2));
+  }
   start();
   m.video = &video;
   sat_video_init(&video, 0);
