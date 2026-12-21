@@ -942,6 +942,13 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
                 !planned && m->stage_entries[s->image] == s->pc;
   if (advance)
     ++s->image;
+  // Under a dynamic image the static stage still advances at its guest-
+  // selected entry, so a later return lands in the current stage.
+  if (m->stage_entries && next->id == SAT_MASTER && dynamic_code(m, s->image) &&
+      next->stage_image && next->stage_image < m->stage_entries[0] && !s->pending &&
+      !taking_irq && !s->reset && !s->nmi && !s->address_error && !s->dma_error &&
+      !s->sleeping && !planned && m->stage_entries[next->stage_image] == s->pc)
+    ++next->stage_image;
   next->io.wait = 0;
   int resetting = s->reset != SH2_NO_RESET;
   int nmi = s->nmi != 0;
@@ -970,14 +977,15 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   // delay slot, after an access, or at an exception entry or reset.
   if ((status == SH2_MISSING || status == SH2_CHANGED) && m->dynamic_count && !attempt.accessed &&
       !attempt.video_retry && !attempt.collision && !original.pending && !taking_irq &&
-      !resetting && !nmi && !planned && next->id == SAT_MASTER) {
+      !resetting && !nmi && !planned) {
     uint32_t try_image[SAT_BINDINGS + 3], try_base[SAT_BINDINGS + 3];
     unsigned tries = 0;
     int from_dynamic = dynamic_code(m, image);
     if (from_dynamic && next->stage_image) {
       // The static stage, advanced when the guest selects its entry.
       uint32_t stage = next->stage_image;
-      if (stage < m->stage_entries[0] && m->stage_entries[stage] == pc) {
+      // The slave keeps the stage it was released into.
+      if (next->id == SAT_MASTER && m->stage_entries && stage < m->stage_entries[0] && m->stage_entries[stage] == pc) {
         try_image[tries] = stage + 1;
         try_base[tries++] = 0;
       }
@@ -1077,12 +1085,17 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   // the master's stage, which describes the memory it will execute. Only
   // the master advances stages.
   if (resetting && m->stage_entries) {
-    uint32_t staged = m->chip[SAT_MASTER].cpu.image;
+    // A master inside a dynamic image releases the slave into its static stage.
+    uint32_t staged = dynamic_code(m, m->chip[SAT_MASTER].cpu.image)
+                          ? m->chip[SAT_MASTER].stage_image
+                          : m->chip[SAT_MASTER].cpu.image;
     s->image = next->id == SAT_SLAVE && staged != m->firmware_image &&
                        firmware_code(&m->chip[SAT_MASTER], staged)
                    ? staged
                    : next->boot.image;
-    s->dynamic_base = s->image == staged ? m->chip[SAT_MASTER].cpu.dynamic_base : 0;
+    s->dynamic_base = 0;
+    next->stage_image = 0;
+    next->bindings = 0;
   }
   sat_request grant = *r;
   if (planned) {

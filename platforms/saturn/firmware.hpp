@@ -324,9 +324,17 @@ inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_
   while (!todo.empty()) {
     auto [offset, origin] = todo.back();
     todo.pop_back();
-    if (offset / 2 < seen.size() && seen[offset / 2])
+    // Flow leaving the source continues in whichever image owns the target
+    // at run time; only the source's own code is admitted here.
+    if (uint64_t{offset} + 2 > b.size())
+      continue;
+    if (seen[offset / 2])
       continue;
     auto i = admit(offset, false);
+    if (i && i->delayed && uint64_t{offset} + 4 > b.size()) {
+      state[offset / 2] = 0;  // the slot lies beyond the source: not compiled here
+      continue;
+    }
     if (!i || (i->delayed && !admit(offset + 2, true)))
       return refuse(offset, origin);
     seen[offset / 2] = true;
