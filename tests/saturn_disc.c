@@ -173,6 +173,10 @@ static void session_and_auth(sat_cd *cd) {
   request(0x6000, 0, 0, 0);
   assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
   put(SAT_HIRQ, 0);
+  // 0xff leaves a side unchanged.
+  request(0x60ff, 0xff00, 0, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
+  put(SAT_HIRQ, 0);
   put(SAT_CR1, 0x6002);
   put(SAT_CR1 + 4, 0);
   put(SAT_CR1 + 8, 0);

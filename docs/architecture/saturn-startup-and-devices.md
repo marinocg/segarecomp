@@ -409,7 +409,8 @@ layout is cited.
   bit 7 of CR3's low byte. That form is normalized to the existing count encoding.
 - Each selector partition holds `SAT_DEPTH` (16) sectors. Firmware buffers the whole 16-sector IP
   read before taking it.
-- **Set Sector Length (0x60)** admits only the 2048-byte form for both directions. It raises ESEL.
+- **Set Sector Length (0x60)** admits only the 2048-byte form for both directions. A code of 0xff
+  leaves that direction unchanged. It raises ESEL.
 - **Filesystem:** a directory record whose extent lies outside the supplied data track (an alias
   of a later audio track) stays listable for Get File Scope and Get File Info. Read File and
   Change Directory on it stop as missing.

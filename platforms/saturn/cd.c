@@ -416,8 +416,10 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
   }
   if (op == 0x60) {
     // Set Sector Length: only the 2048-byte cooked form (code 0) for both
-    // the get (CR1 low byte) and put (CR2 high byte) sides.
-    if (cd->cr[0] & 255 || cd->cr[1] || cd->cr[2] || last)
+    // the get (CR1 low byte) and put (CR2 high byte) sides. 0xff leaves a
+    // side unchanged, and every side is already cooked.
+    unsigned get = cd->cr[0] & 255, put = cd->cr[1] >> 8;
+    if ((get && get != 255) || (put && put != 255) || (cd->cr[1] & 255) || cd->cr[2] || last)
       return SH2_UNSUPPORTED;
     response(cd, cd->playing ? 0x300 : 0x200, 0, 0, 0, SAT_ESEL);
     return SH2_OK;
