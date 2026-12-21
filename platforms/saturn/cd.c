@@ -368,8 +368,10 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
     cd->disconnected = 0;
     memset(cd->partitions, 0, sizeof cd->partitions);
     memset(cd->filters, 0, sizeof cd->filters);
-    // Only the soft-reset flag (CR1 bit 0) re-reports a disc change.
-    response(cd, cd->disc ? 0x200 : 0x700, 0, 0, 0, cd->cr[0] & 1 ? 0x20 : 0);
+    // Initialize never reports a disc change, not even for the soft-reset
+    // flag (CR1 bit 0): firmware issues that form just before handing over,
+    // and titles exit to the system menu when DCHG is then set.
+    response(cd, cd->disc ? 0x200 : 0x700, 0, 0, 0, 0);
     return SH2_OK;
   }
   if (!cd->disc || !cd->sectors || cd->sectors > 0x1fffff)

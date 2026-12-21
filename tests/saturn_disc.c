@@ -163,11 +163,11 @@ static void session_and_auth(sat_cd *cd) {
   uint32_t word = 0;
   assert(sat_bus(cpu, SAT_CD_PIO, 4, 0, &word) == SH2_BUS_ERROR);
   request(0x0600, 0, 0, 0);
-  // Initialize reports a disc change only for the soft-reset flag.
+  // Initialize never reports a disc change, with or without soft reset.
   request(0x0400, 0, 0, 0);
   assert(get(SAT_HIRQ) == SAT_CMOK);
   request(0x0401, 0, 0, 0);
-  assert(get(SAT_HIRQ) == (SAT_CMOK | 0x20));
+  assert(get(SAT_HIRQ) == SAT_CMOK);
   // Set Sector Length admits only the cooked 2048-byte form.
   request(0x6000, 0, 0, 0);
   assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));

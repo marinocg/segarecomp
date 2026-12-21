@@ -395,9 +395,10 @@ These replies let the Japanese 1.00 firmware boot a commercial disc to the title
 Their agreement with real hardware is unverified except where a public CD-block command
 layout is cited.
 
-- **Initialize CD System (0x04)** reports the disc-change flag (DCHG) only when CR1 bit 0 (soft
-  reset) is set. The firmware clears DCHG before reading the IP header and aborts the read if it
-  is raised again.
+- **Initialize CD System (0x04)** never reports the disc-change flag (DCHG), with or without the
+  soft-reset flag (CR1 bit 0). The firmware clears DCHG before reading the IP header and aborts if
+  it is raised again. It issues the soft-reset form just before the handoff, and a title that
+  then sees DCHG exits to the system menu.
 - **Get Session Info** for session 1 reports start 0. Firmware adds the 150-frame pregap itself
   when it reads the IP sectors.
 - **Play Disc (0x10)**: CR3's high byte is the play mode. The end position's sector-count flag is
