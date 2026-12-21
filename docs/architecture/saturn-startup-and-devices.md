@@ -411,6 +411,8 @@ layout is cited.
   read before taking it.
 - **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
   coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
+- **Get Status (0x00) during a sector transfer** answers without ending the transfer and only adds
+  CMOK to the latched flags. Other commands are still refused while a sector is buffered.
 - **Calculate / Get Actual Size (0x52, 0x53)** count whole buffered cooked sectors in a partition,
   1024 words each. An offset or count outside the buffered sectors, or the 0xffff forms, are
   unsupported.

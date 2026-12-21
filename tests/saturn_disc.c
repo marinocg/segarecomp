@@ -68,6 +68,13 @@ static void partitions(sat_cd *cd) {
   assert(get(SAT_CR1 + 12) == 1);
   request(0x6300, 0, 0x0100, 1);
   put(SAT_HIRQ, SAT_DRDY);
+  // Get Status during the transfer keeps DRDY and the data stream.
+  put(SAT_CR1, 0);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  put(SAT_CR1 + 12, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && (get(SAT_CR1) >> 8) == 3);
+  put(SAT_HIRQ, SAT_DRDY);
   for (unsigned i = 0; i < 2048; i += 2)
     assert(get(SAT_CD_DATA) == ((unsigned)bytes[20 * 2048 + i] << 8 | bytes[20 * 2048 + i + 1]));
   assert(cd->hirq == SAT_EHST && !cd->complete);

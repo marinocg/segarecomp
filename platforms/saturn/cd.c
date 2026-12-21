@@ -372,7 +372,10 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
     response(cd, cd->disc ? 0x200 : 0x700, words, 0, 0, SAT_EHST);
     return SH2_OK;
   }
-  if (cd->buffered)
+  // Get Status may poll during a sector transfer. It leaves the transfer
+  // and its latched flags in place and only adds CMOK.
+  uint16_t during = cd->buffered && !op ? cd->hirq : 0;
+  if (cd->buffered && op)
     return SH2_BUS_ERROR;
   if (op == 4) {
     cd->sector_due = cd->file_partition = cd->stop_fad = cd->playing = 0;
@@ -458,6 +461,8 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
     cd->fad = fad;
     response(cd, cd->playing ? 0x300 : 0x200, control * 256 + track + 1,
              (fad >= start ? 256u : 0u) | (fad >> 16), fad, op ? 0x10 : 0);
+    if (during)
+      cd->hirq = (uint16_t)(during | SAT_CMOK);
     return SH2_OK;
   }
   if (op == 2) {
