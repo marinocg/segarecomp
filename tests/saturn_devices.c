@@ -479,6 +479,22 @@ static void indirect_halfwords(void) {
   for (unsigned j = 0; j < 64 && !m.dma.pending; ++j)
     assert(sat_run(&m, 1) == SH2_BUDGET);
   assert(get(SAT_V1 + 64, 4) == 0x12345678 && get(SAT_V1 + 68, 4) == 0x9abcdef0);
+  // A halfword-aligned 30-byte span through the cache-through alias.
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  for (unsigned i = 0; i < 32; ++i)
+    assert(put(SAT_LOW + i, 1, i + 1) == SH2_OK);
+  const unsigned odd[] = {30, 0x20000000u + SAT_V1 + 0x62, 0x80000000u | (SAT_LOW + 2)};
+  for (unsigned i = 0; i < 3; ++i)
+    assert(put(SAT_HIGH + 4 * i, 4, odd[i]) == SH2_OK);
+  assert(put(SAT_SCU + 36, 4, SAT_HIGH) == SH2_OK && put(SAT_SCU + 44, 4, 0x101) == SH2_OK);
+  assert(put(SAT_SCU + 52, 4, 0x1000107) == SH2_OK && put(SAT_SCU + 48, 4, 0x101) == SH2_OK);
+  for (unsigned j = 0; j < 64 && !m.dma.pending; ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(!get(SAT_V1 + 0x60, 2) && !get(SAT_V1 + 0x80, 2));
+  for (unsigned i = 0; i < 30; ++i)
+    assert(video.v1[0x62 + i] == i + 3);
   start();
   m.cartridge[0] = 1;
   const unsigned copy[] = {4, SAT_HIGH + 64, 0x80000000u | SAT_ABUS};

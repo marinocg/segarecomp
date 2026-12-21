@@ -636,17 +636,19 @@ static sh2_stop dma_edge(sat_machine *m) {
     sat_arbitrate(m, 0);
     return SH2_OK;
   }
+  // A validated halfword-aligned video span moves as halfword beats.
+  unsigned w = !m->dma.from_cd && ((m->dma.src | m->dma.dst | m->dma.remaining) & 2) ? 2 : 4;
   const uint8_t *source = m->dma.from_cd
                               ? m->cd->sector + (m->cd->buffered->length - m->dma.remaining)
-                              : sat_source(m, m->dma.src, 4);
+                              : sat_source(m, m->dma.src, w);
   if (!source)
     return SH2_BUS_ERROR;
-  uint32_t value = sat_read_be(source, 4);
-  uint8_t *target = sat_ram(m, m->dma.dst, 4);
+  uint32_t value = sat_read_be(source, w);
+  uint8_t *target = sat_ram(m, m->dma.dst, w);
   if (target)
-    sat_write_be(target, 4, value);
-  else if (m->dma.dst - 0x05a00000u <= sizeof m->sound_ram - 4)
-    sat_write_be(m->sound_ram + (m->dma.dst - 0x05a00000u), 4, value);
+    sat_write_be(target, w, value);
+  else if (m->dma.dst - 0x05a00000u <= sizeof m->sound_ram - w)
+    sat_write_be(m->sound_ram + (m->dma.dst - 0x05a00000u), w, value);
   else {
     if (!m->video)
       return SH2_BUS_ERROR;
@@ -658,7 +660,7 @@ static sh2_stop dma_edge(sat_machine *m) {
       m->dma.due = grant;
       return SH2_OK;
     }
-    sh2_stop result = sat_video_bus(m->video, m->dma.due, m->dma.dst, 4, 1, &value);
+    sh2_stop result = sat_video_bus(m->video, m->dma.due, m->dma.dst, w, 1, &value);
     if (result != SH2_OK)
       return result;
   }
@@ -666,13 +668,13 @@ static sh2_stop dma_edge(sat_machine *m) {
   if (m->dma_occupancy)
     m->busy_until[bank(target ? m->dma.dst : m->dma.src)] = m->now + m->dma_occupancy;
   if (m->trace) {
-    m->trace(m->observer, m->now, SAT_DMA, m->dma.src, 4, 0, value);
-    m->trace(m->observer, m->now, SAT_DMA, m->dma.dst, 4, 1, value);
+    m->trace(m->observer, m->now, SAT_DMA, m->dma.src, w, 0, value);
+    m->trace(m->observer, m->now, SAT_DMA, m->dma.dst, w, 1, value);
   }
-  if (!m->dma.from_cd)
-    m->dma.src += m->dma.read_step;
-  m->dma.dst += m->dma.stride;
-  m->dma.remaining -= 4;
+  if (!m->dma.from_cd && m->dma.read_step)
+    m->dma.src += w == 4 ? m->dma.read_step : 2;
+  m->dma.dst += w == 4 ? m->dma.stride : 2;
+  m->dma.remaining -= w;
   if (!m->dma.remaining && m->dma.index + 1 < m->dma.count) {
     struct sat_span span = m->dma.spans[++m->dma.index];
     m->dma.src = span.src;

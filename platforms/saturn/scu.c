@@ -31,14 +31,19 @@ static sh2_stop indirect(sat_machine *m, unsigned level) {
     const uint8_t *p = sat_ram(m, table, 4);
     if (!p || !sat_ram(m, table + 8, 4))
       return SH2_BAD_INPUT;
-    uint32_t size = sat_read_be(p, 4), dst = sat_read_be(p + 4, 4);
-    uint32_t raw = sat_read_be(p + 8, 4), src = raw & 0x7fffffffu;
-    if (!size || size > SAT_SIZE || ((size | src | dst) & 3))
+    // Table addresses are 27-bit SCU addresses, like the channel registers.
+    uint32_t size = sat_read_be(p, 4), dst = sat_read_be(p + 4, 4) & 0x07ffffffu;
+    uint32_t raw = sat_read_be(p + 8, 4), src = raw & 0x07ffffffu;
+    // ADD=1 into VDP1/VDP2 may move halfword-aligned spans as halfword beats.
+    int half = add == 0x101 && m->video && dst - SAT_V1 < SAT_TVMD - SAT_V1 && !((size | src | dst) & 1) &&
+               ((size | src | dst) & 2);
+    if (!size || size > SAT_SIZE || (!half && ((size | src | dst) & 3)))
       return SH2_BAD_INPUT;
-    int cart = size <= sizeof m->cartridge && src - SAT_ABUS <= sizeof m->cartridge - size &&
+    unsigned w = half ? 2 : 4;
+    int cart = !half && size <= sizeof m->cartridge && src - SAT_ABUS <= sizeof m->cartridge - size &&
                dst - SAT_HIGH <= SAT_SIZE - size;
     int upload =
-        sat_ram(m, src, 4) && sat_ram(m, src + size - 4, 4) && peripheral(m, dst, size - 4);
+        sat_ram(m, src, w) && sat_ram(m, src + size - w, w) && peripheral(m, dst, size - w);
     if (!cart && !upload)
       return SH2_BAD_INPUT;
     if (add == 0x101 && !upload)
