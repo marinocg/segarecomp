@@ -25,6 +25,7 @@ int main(int argc, char **argv) {
   // unconfigured unless the caller explicitly supplies them.
   bool clock_set = false, va2 = false, defer_irq = false;
   unsigned region = 0;
+  std::string_view dump;
   while (argc > 2) {
     std::string_view flag = argv[argc - 1];
     if (flag == "--clock-set" && !clock_set)
@@ -33,6 +34,8 @@ int main(int argc, char **argv) {
       va2 = true;
     else if (flag == "--defer-slot-irq" && !defer_irq)
       defer_irq = true;
+    else if (flag.starts_with("--dump-ram=") && dump.empty() && flag.size() > 11)
+      dump = flag.substr(11);
     else if (flag.starts_with("--region=") && !region) {
       flag.remove_prefix(9);
       const auto *end = flag.data() + flag.size();
@@ -115,5 +118,14 @@ int main(int argc, char **argv) {
   std::cout << " command=" << (cd.cr[0] >> 8) << " index=" << cd.index;
   std::cout << " fields=" << video.frames << " low=" << segarecomp::sha256_hex(board.low)
             << " high=" << segarecomp::sha256_hex(board.high) << '\n';
+  // Work RAM at the stop, for the materialized images of a recompilation
+  // map (ADR 0376). Local build input only, never published.
+  if (!dump.empty()) {
+    std::ofstream out(std::string(dump), std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char *>(board.low), sizeof board.low);
+    out.write(reinterpret_cast<const char *>(board.high), sizeof board.high);
+    if (!out.flush())
+      return 2;
+  }
   return status == SH2_BUDGET ? 0 : 1;
 }

@@ -309,6 +309,110 @@ def finish(words, literals):
     return b"".join(w.to_bytes(2, "big") for w in words) + pool, size
 
 
+def recompilation_map(aot, out, firmware, rom, track, expected):
+    """A byte-free map rebuilds the staged claims exactly from the disc (ADR 0376)."""
+    import copy
+    import json
+    h = lambda b: sha256(bytes(b)).hexdigest()
+    sector = lambda n: track[n * 2048:(n + 1) * 2048]
+    document = {
+        "format": "segarecomp-recompilation-map", "schema": 1, "platform": "saturn",
+        "identity": {"disc": h(track), "firmware": h(rom)},
+        "provenance": {"tool": "saturn_guest", "tool_version": "1", "human_reviewed": True,
+                       "evidence": "static-proven"},
+        "sources": [
+            {"id": "ip", "kind": "system-area", "size": "0x800", "sha256": h(sector(0))},
+            {"id": "boot", "kind": "iso-file", "path": "/BOOT.BIN;1", "size": "0x8", "sha256": h(sector(19)[:8])},
+            {"id": "data", "kind": "iso-file", "path": "/DATA.BIN;1", "size": "0x8", "sha256": h(sector(21)[:8])},
+        ],
+        "stages": [
+            {"images": [
+                {"base": "0x6002000", "segments": [{"source": "ip", "offset": "0x0", "length": "0x800"}],
+                 "sha256": h(sector(0))},
+                # The stale code the first stage sees at the second entry: four bytes of another file.
+                {"base": "0x6004000", "segments": [{"source": "data", "offset": "0x4", "length": "0x4"}],
+                 "sha256": h(sector(21)[4:8])}],
+             "roots": ["0x6002100", "0x6004000"]},
+            {"entry": "0x6004000", "images": [
+                # The loaded sector: the file, then the rest of its block.
+                {"base": "0x6004000", "segments": [{"source": "boot", "offset": "0x0", "length": "0x8"},
+                                                   {"zero": "0x7f8"}],
+                 "sha256": h(sector(19))}]},
+        ],
+    }
+    path, track_file = out / "fixture.map.json", out / "fixture.track"
+    track_file.write_bytes(bytes(track))
+
+    def build(doc, media=track_file):
+        path.write_text(json.dumps(doc))
+        return subprocess.run([aot, "--map", path, firmware, media], capture_output=True, timeout=15)
+
+    made = build(document)
+    if made.returncode or made.stdout != expected:
+        raise AssertionError(f"map differs from the equivalent claims: {made.stderr}")
+    # The same image split into more segments composes identically.
+    split = copy.deepcopy(document)
+    split["stages"][1]["images"][0]["segments"] = [
+        {"source": "boot", "offset": "0x0", "length": "0x4"},
+        {"source": "boot", "offset": "0x4", "length": "0x4"}, {"zero": "0x400"}, {"zero": "0x3f8"}]
+    if build(split).stdout != expected:
+        raise AssertionError("segmented image differs")
+
+    def refuse(change, why):
+        doc = copy.deepcopy(document)
+        change(doc)
+        bad = build(doc)
+        if bad.returncode != 2 or bad.stdout or not bad.stderr:
+            raise AssertionError(why)
+
+    image = lambda d, s=0, i=0: d["stages"][s]["images"][i]
+    refuse(lambda d: d.update(bytes="00"), "unknown member admitted")
+    refuse(lambda d: d.update(schema=2), "future schema admitted")
+    refuse(lambda d: image(d).update(base="0x06002000"), "non-canonical hexadecimal admitted")
+    refuse(lambda d: d["stages"][0].update(roots=["0x6004000", "0x6002100"]), "unsorted roots admitted")
+    refuse(lambda d: d["stages"][0].update(entry="0x6002000"), "first stage entry admitted")
+    refuse(lambda d: d["stages"][1].pop("entry"), "later stage without entry admitted")
+    refuse(lambda d: image(d).update(sha256=h(b"x")), "image digest mismatch admitted")
+    refuse(lambda d: d["sources"][1].update(path="/NEXT.BIN;1"), "another file admitted")
+    refuse(lambda d: d["sources"][1].update(size="0x10"), "another file size admitted")
+    refuse(lambda d: image(d, 1).update(segments=[{"source": "boot", "offset": "0x6", "length": "0x4"}]),
+           "segment outside its source admitted")
+    refuse(lambda d: image(d, 1).update(segments=[{"source": "nope", "offset": "0x0", "length": "0x4"}]),
+           "undeclared source admitted")
+    refuse(lambda d: d["identity"].update(firmware=h(b"other")), "other firmware admitted")
+    # An image the producer cannot admit (overlapping RAM) fails after resolution.
+    refuse(lambda d: image(d).update(base="0x6003c00"), "overlapping images admitted")
+    # Bytes the guest writes before running them are materialized: the map
+    # holds their digest, a memory dump of an earlier run supplies them.
+    later = copy.deepcopy(document)
+    image(later, 0, 1)["segments"] = [{"materialized": "0x4"}]
+    pending = build(later)
+    if (pending.returncode or b"pending" not in pending.stderr or not pending.stdout
+            or pending.stdout == expected):
+        raise AssertionError("pending image not left out")
+    dump = bytearray(2 << 20)
+    dump[(1 << 20) + 0x4000:(1 << 20) + 0x4004] = sector(21)[4:8]
+    dump_file = out / "fixture.ram"
+    dump_file.write_bytes(bytes(2 << 20))
+    path.write_text(json.dumps(later))
+    command = [aot, "--map", path, firmware, track_file, dump_file]
+    if b"pending" not in subprocess.run(command, capture_output=True, timeout=15).stderr:
+        raise AssertionError("a dump without the declared bytes supplied an image")
+    dump_file.write_bytes(bytes(dump))
+    made = subprocess.run([*command, dump_file], capture_output=True, timeout=15)
+    if made.returncode or made.stdout != expected or made.stderr:
+        raise AssertionError("materialized image differs from the equivalent claims")
+    dump_file.write_bytes(bytes(dump[:-1]))
+    if subprocess.run(command, capture_output=True, timeout=15).returncode != 2:
+        raise AssertionError("short memory dump admitted")
+    changed = bytearray(track)
+    changed[-1] ^= 1
+    other = out / "other.track"
+    other.write_bytes(bytes(changed))
+    if build(document, other).returncode != 2:
+        raise AssertionError("another disc admitted")
+
+
 def run(out, cc, cxx, aot, root, media, sound):
     board = root / "platforms/saturn"
     data = media()
@@ -833,6 +937,7 @@ def run(out, cc, cxx, aot, root, media, sound):
         assert rejected.returncode == 2 and not rejected.stdout
     args = [*args[:-2], old, "6004000", "stage@6004000", args[-2]]
     program.write_bytes(subprocess.check_output(args, timeout=15))
+    recompilation_map(aot, out, guest, boot_rom, disc, program.read_bytes())
     subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
                     board / "reset.cpp", root / "libs/media/src/sha256.cpp",
@@ -847,6 +952,11 @@ def run(out, cc, cxx, aot, root, media, sound):
         raise AssertionError(first)
     if subprocess.check_output(run_reset, text=True, timeout=15) != first.stdout:
         raise AssertionError("reset checkpoint diverged")
+    ram = out / "reset.ram"
+    dumped = subprocess.run([*run_reset, f"--dump-ram={ram}"], text=True, capture_output=True, timeout=15)
+    if (dumped.stdout != first.stdout or ram.stat().st_size != 2 << 20
+            or sha256(ram.read_bytes()[1 << 20:]).hexdigest() != sha256(high).hexdigest()):
+        raise AssertionError("memory dump differs from the reported state")
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:
         raise AssertionError("unused clock input changed reset")
     for flags in (["--region=0"], ["--region=16"], ["--region=1", "--region=4"],

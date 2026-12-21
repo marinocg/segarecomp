@@ -17,6 +17,7 @@ add_library(segarecomp_media
   src/patch_archive.cpp
   src/patch_bps.cpp
   src/patch_package.cpp
+  src/recomp_map.cpp
   src/rom.cpp
   src/sha256.cpp
 )
