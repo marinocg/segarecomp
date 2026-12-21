@@ -361,7 +361,10 @@ image at a declared work RAM entry. Repeat the required ROM roots, tables and
 RAM claims for that stage. Up to eight images share one firmware digest and
 one optional disc digest. Mappings may overlap across stages. Within a stage,
 ambiguous windows and code/data conflicts still reject the whole command.
-Only the master's next declared entry can advance its image. A pending slot,
+Only the master's next declared entry can advance its image. A slave reset
+after the master has left the firmware image starts in the master's current
+image, because that stage describes the memory the slave will execute. Otherwise
+the slave starts in its own reset image. A pending slot,
 exception or planned access blocks selection. Each fetch still compares the
 compiled word with visible memory. Snapshots are compiler inputs only.
 

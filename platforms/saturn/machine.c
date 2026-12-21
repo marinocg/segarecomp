@@ -306,8 +306,7 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
 static int firmware_code(const sat_chip *c, uint32_t image) {
   const sat_machine *m = c->board;
   return m->rom && m->firmware_image && image &&
-         (image == m->firmware_image ||
-          (c->id == SAT_MASTER && m->stage_entries && image <= m->stage_entries[0]));
+         (image == m->firmware_image || (m->stage_entries && image <= m->stage_entries[0]));
 }
 
 static int matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
@@ -848,7 +847,7 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
     }
   }
   // Advance only on a guest-selected PC. The generated stage still checks
-  // every fetched word. Leave the slave in its own reset image.
+  // every fetched word. The slave keeps the image it was released into.
   int advance = m->stage_entries && next->id == SAT_MASTER && firmware_code(next, s->image) &&
                 s->image < m->stage_entries[0] && !s->pending && !taking_irq &&
                 !s->reset && !s->nmi && !s->address_error && !s->dma_error && !s->sleeping &&
@@ -901,8 +900,16 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
       s->image = original.image;
     return status;
   }
-  if (resetting && m->stage_entries)
-    s->image = next->boot.image;
+  // A slave released after the master left the firmware image starts in
+  // the master's stage, which describes the memory it will execute. Only
+  // the master advances stages.
+  if (resetting && m->stage_entries) {
+    uint32_t staged = m->chip[SAT_MASTER].cpu.image;
+    s->image = next->id == SAT_SLAVE && staged != m->firmware_image &&
+                       firmware_code(&m->chip[SAT_MASTER], staged)
+                   ? staged
+                   : next->boot.image;
+  }
   sat_request grant = *r;
   if (planned) {
     m->busy_until[bank(r->address)] = when + r->occupancy;

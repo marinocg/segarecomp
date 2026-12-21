@@ -929,6 +929,23 @@ static void reset_edges(void) {
   assert(sat_run(&m, 1) == SH2_BUDGET && !m.now && master->pc == 0x9000);
   assert(!m.chip[0].request.occupancy && !master->cycles && m.busy_until[0] == 25);
 
+  // A slave released under staged firmware starts in the master's stage.
+  static const unsigned entries[] = {3, 0x6004000, 0x6008000};
+  for (unsigned stage = 1; stage <= 3; stage += 2) {
+    boot();
+    m.rom = firmware;
+    m.firmware_image = 1;
+    m.stage_entries = entries;
+    master->image = stage;
+    master->sleeping = 1;
+    sat_slave(&m, 1);
+    assert(slave->reset == SH2_POWER_ON);
+    assert(sat_run(&m, 1) == SH2_BUDGET && !slave->reset && slave->pc == 0x8000);
+    assert(slave->image == (stage == 1 ? m.chip[1].boot.image : stage) && master->image == stage);
+    m.stage_entries = NULL;
+    m.firmware_image = 0;
+  }
+
   boot();
   store(master, SAT_SCU + 0xa0, 4, 0xb7ff);
   store(master, SAT_SCU, 4, SAT_ABUS);
