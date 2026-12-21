@@ -464,6 +464,31 @@ static void indirect_upload(void) {
   assert(get(SAT_SCU + 4, 4) == SAT_HIGH + 24 && m.dma.pending);
 }
 
+// Level-1 indirect with ADD=1 writes B-bus spans like ADD=2. A work RAM
+// destination (cartridge copy) still requires ADD=2.
+static void indirect_halfwords(void) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  assert(put(SAT_LOW, 4, 0x12345678) == SH2_OK && put(SAT_LOW + 4, 4, 0x9abcdef0) == SH2_OK);
+  const unsigned table[] = {8, SAT_V1 + 64, 0x80000000u | SAT_LOW};
+  for (unsigned i = 0; i < 3; ++i)
+    assert(put(SAT_HIGH + 4 * i, 4, table[i]) == SH2_OK);
+  assert(put(SAT_SCU + 36, 4, SAT_HIGH) == SH2_OK && put(SAT_SCU + 44, 4, 0x101) == SH2_OK);
+  assert(put(SAT_SCU + 52, 4, 0x1000107) == SH2_OK && put(SAT_SCU + 48, 4, 0x101) == SH2_OK);
+  for (unsigned j = 0; j < 64 && !m.dma.pending; ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(get(SAT_V1 + 64, 4) == 0x12345678 && get(SAT_V1 + 68, 4) == 0x9abcdef0);
+  start();
+  m.cartridge[0] = 1;
+  const unsigned copy[] = {4, SAT_HIGH + 64, 0x80000000u | SAT_ABUS};
+  for (unsigned i = 0; i < 3; ++i)
+    assert(put(SAT_HIGH + 4 * i, 4, copy[i]) == SH2_OK);
+  assert(put(SAT_SCU + 36, 4, SAT_HIGH) == SH2_OK && put(SAT_SCU + 44, 4, 0x101) == SH2_OK);
+  assert(put(SAT_SCU + 52, 4, 0x1000107) == SH2_OK);
+  assert(put(SAT_SCU + 48, 4, 0x101) == SH2_UNSUPPORTED && !m.dma.remaining);
+}
+
 static void upload(void) {
   start();
   sat_video_init(&video, 0);
@@ -752,6 +777,7 @@ int main(void) {
   scu_pins();
   reset_switch();
   indirect_upload();
+  indirect_halfwords();
   upload();
   indexed_frame();
   v1_formats();

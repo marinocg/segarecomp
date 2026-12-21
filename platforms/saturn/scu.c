@@ -22,7 +22,10 @@ static sh2_stop indirect(sat_machine *m, unsigned level) {
   struct sat_span spans[32];
   uint32_t table = m->channel[level].dst;
   unsigned beats = 0;
-  if (m->channel[level].add != 0x102 || m->dma.stopped)
+  // ADD=1 writes two consecutive B-bus halfwords per longword, the same
+  // four-byte step as ADD=2, so it is admitted for B-bus spans only.
+  unsigned add = m->channel[level].add;
+  if ((add != 0x102 && add != 0x101) || m->dma.stopped)
     return SH2_UNSUPPORTED;
   for (unsigned i = 0; i < 32; ++i, table += 12) {
     const uint8_t *p = sat_ram(m, table, 4);
@@ -38,6 +41,8 @@ static sh2_stop indirect(sat_machine *m, unsigned level) {
         sat_ram(m, src, 4) && sat_ram(m, src + size - 4, 4) && peripheral(m, dst, size - 4);
     if (!cart && !upload)
       return SH2_BAD_INPUT;
+    if (add == 0x101 && !upload)
+      return SH2_UNSUPPORTED;
     spans[i] = (struct sat_span){src, dst, size};
     beats += size / 4;
     if (raw >> 31) {
