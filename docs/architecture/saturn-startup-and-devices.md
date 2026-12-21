@@ -411,6 +411,8 @@ layout is cited.
   read before taking it.
 - **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
   coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
+- **Indirect SCU DMA tables** may hold up to 256 entries before the end flag. Hardware sets no
+  entry limit; 256 bounds the model.
 - **Guarded stage entries:** the master advances to the next firmware stage at its entry PC only when
   that stage's code matches memory there. A title that reuses an overlay slot keeps the current stage
   while the old module still occupies the entry.

@@ -8,6 +8,7 @@
 enum {
   SAT_BACKUP = 0x00180000,
   SAT_BACKUP_SIZE = 32768,
+  SAT_DMA_SPANS = 256,
   SAT_ROM_SIZE = 524288,
   SAT_LOW = 0x00200000,
   SAT_HIGH = 0x06000000,
@@ -108,12 +109,13 @@ struct sat_machine {
   uint8_t sound_ram[524288], sound_control[0x30], sound_dsp[0x780], sound_slots[32][32];
   uint32_t sound_keys;
   uint8_t cartridge[1024];
+  // Indirect SCU DMA tables have no hardware entry limit; this bounds the model.
   struct sat_transfer {
     uint32_t src, dst, remaining, stride, read_step;
     unsigned level, index, count, armed, stopped;
     struct sat_span {
       uint32_t src, dst, length;
-    } spans[32];
+    } spans[SAT_DMA_SPANS];
     uint64_t due, acknowledgements, irq_due;
     int finishing, pending, masked, from_cd;
   } dma, waiting[3];

@@ -19,7 +19,7 @@ static int peripheral(const sat_machine *m, unsigned dst, unsigned end) {
 // The synthetic bus admits one transfer at a time. Snapshot and validate
 // the complete work RAM table before reserving any beats or writing RAM.
 static sh2_stop indirect(sat_machine *m, unsigned level) {
-  struct sat_span spans[32];
+  struct sat_span spans[SAT_DMA_SPANS];
   uint32_t table = m->channel[level].dst;
   unsigned beats = 0;
   // ADD=1 writes two consecutive B-bus halfwords per longword, the same
@@ -27,7 +27,7 @@ static sh2_stop indirect(sat_machine *m, unsigned level) {
   unsigned add = m->channel[level].add;
   if ((add != 0x102 && add != 0x101) || m->dma.stopped)
     return SH2_UNSUPPORTED;
-  for (unsigned i = 0; i < 32; ++i, table += 12) {
+  for (unsigned i = 0; i < SAT_DMA_SPANS; ++i, table += 12) {
     const uint8_t *p = sat_ram(m, table, 4);
     if (!p || !sat_ram(m, table + 8, 4))
       return SH2_BAD_INPUT;

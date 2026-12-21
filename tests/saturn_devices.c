@@ -473,6 +473,25 @@ static void indirect_upload(void) {
 
 // Level-1 indirect with ADD=1 writes B-bus spans like ADD=2. A work RAM
 // destination (cartridge copy) still requires ADD=2.
+// An indirect table may run past 32 entries before its end flag.
+static void indirect_long_table(void) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  for (unsigned i = 0; i < 40; ++i) {
+    assert(put(SAT_LOW + 4 * i, 4, 0x1000 + i) == SH2_OK);
+    assert(put(SAT_HIGH + 12 * i, 4, 4) == SH2_OK);
+    assert(put(SAT_HIGH + 12 * i + 4, 4, SAT_V1 + 4 * i) == SH2_OK);
+    assert(put(SAT_HIGH + 12 * i + 8, 4, (i == 39 ? 0x80000000u : 0) | (SAT_LOW + 4 * i)) == SH2_OK);
+  }
+  assert(put(SAT_SCU + 36, 4, SAT_HIGH) == SH2_OK && put(SAT_SCU + 44, 4, 0x102) == SH2_OK);
+  assert(put(SAT_SCU + 52, 4, 0x1000107) == SH2_OK && put(SAT_SCU + 48, 4, 0x101) == SH2_OK);
+  for (unsigned j = 0; j < 400 && !m.dma.pending; ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  for (unsigned i = 0; i < 40; ++i)
+    assert(get(SAT_V1 + 4 * i, 4) == 0x1000 + i);
+}
+
 static void indirect_halfwords(void) {
   start();
   sat_video_init(&video, 0);
@@ -801,6 +820,7 @@ int main(void) {
   reset_switch();
   indirect_upload();
   indirect_halfwords();
+  indirect_long_table();
   upload();
   indexed_frame();
   v1_formats();
