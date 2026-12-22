@@ -321,8 +321,8 @@ between sound CPU and board ticks. The authored mailbox test interleaves
 SH-2 bus writes with 68000 retirement, then checks STOP, software interrupt
 delivery, frame restoration and reset. The sound CPU can initialize slot,
 coefficient and program registers. Register storage does not synthesize
-samples. Timer and sample interrupts, full exception routing, SCSP DSP
-execution, mixing, sample accuracy and bus contention remain open.
+samples. Full exception routing, SCSP DSP execution, mixing, sample accuracy
+and bus contention remain open.
 
 Two configured firmware routes now clear the initial sound mailbox and
 reach another relocated SH-2 program. The earlier sound-disabled control
@@ -423,6 +423,11 @@ layout is cited.
   point. Other commands ignore them (not hardware-qualified).
 - **VDP2 longword register access:** a 32-bit access to the VDP2 register block is two word accesses,
   high word first, each checked like a word write (not hardware-qualified).
+- **SCSP timers and sound interrupts:** timers A to C count samples divided by 2^TxCTL, load a written
+  count at their next clock and raise SCIPD bits 6 to 8 on reaching 0xff. Bit 10 is raised by every
+  sample. Every enabled source uses its own SCILV level, and sources 8 to 10 share bit 7. A sound
+  driver takes its tempo from them. Main CPU copies in MCIPD are not raised (Mednafen reference, not
+  hardware-qualified).
 - **SCSP slot monitor (0x100408):** MSLC selects a slot and the read returns its playback address
   bits 15-12, from the key-on tick, OCT, FNS and the loop registers in all four loop modes. Titles
   stream voice by it. Slots are still not synthesised and the envelope is not modeled: a keyed slot

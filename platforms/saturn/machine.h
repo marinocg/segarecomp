@@ -135,6 +135,9 @@ struct sat_machine {
   struct {
     uint64_t since, phase;
   } sound_play[32];
+  // The sample (44.1 kHz) at which each SCSP timer next reaches 0xff, and the
+  // first tick at which one of them does.
+  uint64_t sound_timer[3], sound_due, sound_sample;
   uint8_t cartridge[1024];
   // Indirect SCU DMA tables have no hardware entry limit; this bounds the model.
   struct sat_transfer {

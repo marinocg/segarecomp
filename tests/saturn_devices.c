@@ -266,6 +266,23 @@ static unsigned slot_address(unsigned mode, unsigned pitch, uint64_t ticks) {
   return value >> 7;
 }
 
+// SCSP timers count samples: a load of 0xd4 at half rate reaches 0xff after 86
+// samples from its next clock, then every 512 while nobody writes it again.
+static void sound_timers(void) {
+  start();
+  const uint64_t sample = SAT_HZ / 44100 + 1;
+  assert(put(0x05b0041a, 2, 0x01d4) == SH2_OK && put(0x05b00422, 2, 0x7ff) == SH2_OK);
+  m.now += 80 * sample;
+  assert(!(get(0x05b00420, 2) & 0x80));
+  m.now += 9 * sample;
+  assert((get(0x05b00420, 2) & 0x480) == 0x480);
+  assert(put(0x05b00422, 2, 0x80) == SH2_OK && !(get(0x05b00420, 2) & 0x80));
+  m.now += 500 * sample;
+  assert(!(get(0x05b00420, 2) & 0x80));
+  m.now += 12 * sample;
+  assert(get(0x05b00420, 2) & 0x80);
+}
+
 static void slot_monitor(void) {
   const uint64_t half = SAT_HZ / 2; // 22050 samples (0x5622) at 44.1 kHz
   assert(slot_address(1, 0, 0) == 0 && slot_address(1, 0, half) == 5);
@@ -905,6 +922,7 @@ int main(void) {
   local_video_dma();
   dmac_units();
   slot_monitor();
+  sound_timers();
   dmac_waits_for_blank();
   textures();
   input();

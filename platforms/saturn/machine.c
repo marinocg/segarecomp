@@ -84,6 +84,45 @@ static uint64_t sample_at(uint64_t tick) {
   return tick / SAT_HZ * 44100u + tick % SAT_HZ * 44100u / SAT_HZ;
 }
 
+static uint64_t sample_tick(uint64_t sample) {
+  return sample / 44100u * SAT_HZ + (sample % 44100u * SAT_HZ + 44099u) / 44100u;
+}
+
+static void timers_due(sat_machine *m) {
+  uint64_t next = m->sound_timer[0];
+  for (unsigned i = 1; i < 3; ++i)
+    next = m->sound_timer[i] < next ? m->sound_timer[i] : next;
+  if (m->sound_control[0x1e] & 4) // the one-sample interrupt is enabled
+    next = m->sound_sample + 1;
+  m->sound_due = sample_tick(next);
+}
+
+// SCSP timers A, B and C count samples divided by 2^TxCTL and raise SCIPD bits
+// 6 to 8 on reaching 0xff, then run on through 256 counts. Bit 10 is raised by
+// every sample.
+static void timers_run(sat_machine *m) {
+  uint64_t sample = sample_at(m->now);
+  unsigned pending = sample > m->sound_sample ? 0x400u : 0;
+  m->sound_sample = sample;
+  for (unsigned i = 0; i < 3; ++i)
+    if (m->sound_timer[i] <= sample) {
+      uint64_t period = 256u << (m->sound_control[0x18 + 2 * i] & 7);
+      m->sound_timer[i] += ((sample - m->sound_timer[i]) / period + 1) * period;
+      pending |= 0x40u << i;
+    }
+  m->sound_control[0x20] |= (uint8_t)(pending >> 8);
+  m->sound_control[0x21] |= (uint8_t)pending;
+  timers_due(m);
+}
+
+// A written count is loaded at the timer's next clock.
+static void timer_load(sat_machine *m, unsigned i) {
+  unsigned shift = m->sound_control[0x18 + 2 * i] & 7;
+  uint64_t clock = ((sample_at(m->now) >> shift) + 1) << shift;
+  m->sound_timer[i] = clock + ((uint64_t)(0xff - m->sound_control[0x19 + 2 * i]) << shift);
+  timers_due(m);
+}
+
 static void slot_settle(sat_machine *m, unsigned slot) {
   if (m->sound_keys >> slot & 1u) {
     unsigned pitch = sat_read_be(m->sound_slots[slot] + 16, 2);
@@ -147,6 +186,7 @@ static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, i
       *value = sat_read_be(regs + off, width);
   } else if (address - 0x05b00400u <= sizeof m->sound_control - width) {
     uint8_t *p = m->sound_control + (address - 0x05b00400u);
+    timers_run(m);
     if (write) {
       // SCSP 4.2.12. Only the software source can be set via SCIPD.
       for (unsigned i = 0; i < width; ++i) {
@@ -158,7 +198,10 @@ static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, i
           m->sound_control[offset - 2] &= (uint8_t)~byte;
         else if (offset != 0x20)
           m->sound_control[offset] = byte;
+        if (offset >= 0x18 && offset < 0x1e && (offset & 1))
+          timer_load(m, (offset - 0x18) / 2);
       }
+      timers_due(m);
     } else {
       uint8_t control[sizeof m->sound_control];
       memcpy(control, m->sound_control, sizeof control);
@@ -616,6 +659,8 @@ void sat_system_reset(sat_machine *m) {
   m->sound_held = 1;
   m->audio.started = 0;
   memset(m->sound_control, 0, sizeof m->sound_control);
+  for (unsigned t = 0; t < 3; ++t)
+    timer_load(m, t);
   memset(m->sound_dsp, 0, sizeof m->sound_dsp);
   const sat_dsp_image *image = m->dsp.image;
   memset(&m->dsp, 0, sizeof m->dsp);
@@ -663,6 +708,8 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   m->sound_held = 1;
   m->audio.started = 0;
   memset(m->sound_control, 0, sizeof m->sound_control);
+  for (unsigned t = 0; t < 3; ++t)
+    timer_load(m, t);
   memset(m->sound_dsp, 0, sizeof m->sound_dsp);
   sat_dma_reset(m);
   for (unsigned i = 0; i < 2; ++i) {
@@ -1277,11 +1324,22 @@ int sat_audio_return(sat_machine *m, int full, uint32_t *pc) {
   return 1;
 }
 
-static unsigned audio_irq(const sat_machine *m) {
+static unsigned audio_irq(sat_machine *m) {
+  if (m->now >= m->sound_due)
+    timers_run(m);
   const uint8_t *r = m->sound_control;
-  if (!(r[0x1f] & r[0x21] & 32))
+  unsigned active = r[0x1f] & r[0x21];
+  if (r[0x1e] & r[0x20] & 7) // sources 8 to 10 share level bit 7
+    active |= 128;
+  if (!active)
     return 0;
-  unsigned level = ((r[0x25] & 32u) >> 5) | ((r[0x27] & 32u) >> 4) | ((r[0x29] & 32u) >> 3);
+  // Each source has a three-bit level. The highest level wins.
+  unsigned level = 0;
+  for (unsigned i = 0; i < 8; ++i)
+    if (active >> i & 1) {
+      unsigned one = (r[0x25] >> i & 1u) | (r[0x27] >> i & 1u) << 1 | (r[0x29] >> i & 1u) << 2;
+      level = one > level ? one : level;
+    }
   return level > ((m->audio.sr >> 8) & 7u) ? level : 0;
 }
 
