@@ -181,7 +181,8 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     address |= 0x20000000u;
   uint8_t *bytes = sat_ram(m, address, width);
   const uint8_t *source = sat_source(m, address, width);
-  if (address == 0xfffffe92u || address >> 29 == 2 || address >> 29 == 3 || address >> 29 == 6) {
+  if (address == 0xfffffe92u || address >> 29 == 2 || address >> 29 == 3 || address >> 29 == 4 ||
+      address >> 29 == 6) {
     sh2_stop result = sat_array(c, address, width, write, value);
     if (result != SH2_OK)
       return result;

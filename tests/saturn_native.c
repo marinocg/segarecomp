@@ -767,6 +767,10 @@ static void caches(void) {
     for (unsigned j = 0; j < 5; j++)
       (void)get(s, SAT_HIGH + j * 1024, 4);
     assert(get(s, 0xc0000000u, 4) == 42);
+    // The reserved area 100 reads the same array and wraps. It is not writable.
+    assert(get(s, 0x80000000u, 4) == 42 && get(s, 0x86041002u, 2) == 42);
+    uint32_t reserved = 1;
+    assert(sat_bus(s->ctx, 0x80000000u, 4, 1, &reserved) == SH2_BUS_ERROR);
     store(peer, SAT_HIGH, 4, 0xa0007101);
     store(s, CCR, 1, 17);
     s->image = 5;
