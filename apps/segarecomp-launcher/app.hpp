@@ -767,6 +767,7 @@ private:
   // SEG-069-T004: keyboard/gamepad focus follows the build controls on Details. Build -> Cancel build or Unqueue (the same place), and either -> Build again,
   // instead of the focused item vanishing and ImGui's spatial scoring picking a neighbour.
   std::string details_refocus_;                  // "" | "after_build" | "build"
+  bool details_cancel_focused_ = false;          // Cancel had the focus in the last frame of a running preparation
   int details_refocus_ttl_ = 0;                  // frames the request stays valid (a refused build must not leave it pending)
   void take_details_focus(const char *id);
   void claim_primary_focus(bool enabled);   // F10: a freshly opened Game page starts on its primary action (Play / Prepare / Retry / Find game file / Cancel), not on the sidebar

@@ -359,6 +359,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     note_item_layout("build");
     claim_primary_focus(!stopping);
     take_details_focus("cancel_build");
+    details_cancel_focused_ = ImGui::IsItemFocused();
     if (cancel_pressed) { details_refocus_ = ImGui::IsItemFocused() ? "build" : std::string(); details_refocus_ttl_ = 30; cancel_build(entry.id()); }
     if (ImGui::IsItemHovered()) tooltip(ctx_, "Stop preparing and discard its partial files. A version prepared earlier is kept.");
     y += bh;
@@ -383,6 +384,8 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     const bool split = !entry.patches.empty();
     const bool play_slot = !locate_primary && !mapper_needed && (runnable_now || split);
     const bool prepare_primary = !runnable_now && !locate_primary && !mapper_needed && !queued;   // the "build" slot is the one primary
+    // A preparation that ended without a program took the focused Cancel button away: the focus goes to the button that tries again.
+    if (std::exchange(details_cancel_focused_, false) && prepare_primary && details_refocus_.empty()) { details_refocus_ = "build"; details_refocus_ttl_ = 30; }
     const float play_w = std::min(ctx_.u(150.0F), (tw - ctx_.u(16.0F)) * 0.36F), build_w = std::min(ctx_.u(170.0F), (tw - ctx_.u(16.0F)) * 0.40F), more_w = std::min(ctx_.u(96.0F), tw - play_w - build_w - ctx_.u(16.0F));
     bool slot_drawn = false;
     if (locate_primary) {

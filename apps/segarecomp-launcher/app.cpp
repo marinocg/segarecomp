@@ -910,6 +910,7 @@ void App::commit_review(bool prepare) {
 void App::open_details(const std::string &id) {
   if (page_ == Page::details && detail_id_ == id) return;
   detail_id_ = id;
+  details_cancel_focused_ = false;
   nav_reset_ = true;
   editing_title_ = false;
   show_log_ = false;
