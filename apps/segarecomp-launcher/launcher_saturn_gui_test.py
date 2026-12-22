@@ -69,7 +69,8 @@ def main():
         bios.write_bytes(FIRMWARE)
         wrong.write_bytes(bytes(524288))
         args_log, run_log = p.dir / "build-args.log", p.dir / "run-args.log"
-        env = {"FAKE_BUILD_ARGS_LOG": str(args_log), "FAKE_GAME_ARGS_LOG": str(run_log)}
+        # The BIOS question opens a file chooser; the system one on macOS blocks the window until somebody answers it.
+        env = {"FAKE_BUILD_ARGS_LOG": str(args_log), "FAKE_GAME_ARGS_LOG": str(run_log), "SEGARECOMP_FILE_PICKER": "builtin"}
         trace = p.run([f"import_files {p.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "expect review=valid", "review_prepare", "frames 10", "wait_saturn", "frames 10",
                        "expect library_size=1", "expect build_count=0", f"saturn_firmware {wrong}", "frames 4", "expect modal_title=That BIOS image cannot be used",
                        f"saturn_firmware {bios}", "wait_idle", "frames 60", "expect build_outcome=ok", "expect main_action=Play", "main_action game", "frames 60", "quit"], env)
