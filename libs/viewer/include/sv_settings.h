@@ -185,6 +185,16 @@ int sv_patch_profile_path(const char *settings_path, const char *platform, const
 /* Applies the patch defaults (either name may be NULL/empty = not stated) to settings->video.widescreen / widescreen_side_style by their exact stable names; the width is
  * never touched (it is inherited). Returns 0 when something valid was applied, -1 (nothing changed) for an unknown name or when nothing is stated. */
 int sv_patch_defaults_apply(SvSettings *settings, const char *widescreen, const char *side_style);
+/* ADR 0381: the other options a patch may start with, as `name=value;name=value` with the names and values of mod.toml's [presentation]. An option the patch states belongs
+ * to the variant's profile (saved there, never to the global file); one it does not state stays the player's global setting. */
+enum { SV_OPT_BLEND = 1, SV_OPT_CPU = 2, SV_OPT_FPS = 4, SV_OPT_STEREO = 8, SV_OPT_VOLUME = 16 };
+/* Applies the text and returns 0 with the SV_OPT_* bits it states (NULL/empty = none); -1 and nothing changed for anything unknown, repeated or malformed. */
+int sv_patch_options_apply(SvSettings *settings, const char *text, unsigned *stated);
+void sv_options_copy(SvSettings *to, const SvSettings *from, unsigned options);
+int sv_options_equal(const SvSettings *a, const SvSettings *b, unsigned options);
+/* sv_profile_load / sv_profile_save plus the named options. */
+size_t sv_profile_load_options(SvSettings *settings, const char *path, unsigned options);
+int sv_profile_save_options(const SvSettings *settings, const char *path, unsigned options);
 
 /* Conflicts. A key or pad button may drive only one action of one player of a console. Returns 1 and fills the owner when `code` is
  * already bound to something other than (player, action). */

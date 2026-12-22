@@ -273,6 +273,8 @@ reject("limits above policy (memory)", mutate(lambda m: m.__setitem__("limits", 
 reject("limits above policy (budget)", mutate(lambda m: m.__setitem__("limits", {"luau_budget_units": 100001})), "E_LIMIT_EXCEEDS_POLICY")
 reject("unknown limit key", mutate(lambda m: m.__setitem__("limits", {"native_memory": 1})), "E_FIELD_UNKNOWN")
 accept("limits at policy", mutate(lambda m: m.__setitem__("limits", {"luau_memory_bytes": 4194304, "luau_budget_units": 100000})))
+reject("unknown viewer option value", mutate(lambda m: m.__setitem__("presentation_defaults", {"dither_blending": "yes"})), "E_FIELD_VALUE")
+reject("unknown viewer option", mutate(lambda m: m.__setitem__("presentation_defaults", {"brightness": "150"})), "E_FIELD_UNKNOWN")
 reject("unknown presentation default", mutate(lambda m: m.__setitem__("presentation_defaults", {"widescreen": "ultra"})), "E_FIELD_VALUE")
 
 n_good = native()

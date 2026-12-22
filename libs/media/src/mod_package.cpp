@@ -16,6 +16,38 @@ namespace segarecomp::mod {
 using patch::detail::JsonLimits;
 using patch::detail::Value;
 
+const std::vector<PresentationOption> &presentation_options() {
+  static const std::vector<PresentationOption> table = {
+      {"dither_blending", {"off", "checkerboard", "lines"}},
+      {"processor_speed", {"original", "117", "140", "175", "233"}},
+      {"smooth_motion", {"off", "display", "90", "120", "144", "165", "240", "360", "480"}},
+      {"stereo_3d", {"off", "red_cyan", "green_magenta"}},
+      {"volume_3d", {"off", "subtle", "strong", "extreme"}},
+  };
+  return table;
+}
+
+std::string presentation_options_text(const std::vector<std::pair<std::string, std::string>> &options) {
+  std::string out;
+  for (const auto &[name, value] : options) out += (out.empty() ? "" : ";") + name + "=" + value;
+  return out;
+}
+
+bool presentation_options_text_valid(const std::string &text) {
+  std::size_t at = 0;
+  if (text.empty()) return true;
+  for (const PresentationOption &option : presentation_options()) {   // table order, so nothing can repeat
+    for (const char *value : option.values) {
+      const std::string item = std::string(option.name) + "=" + value;
+      if (text.compare(at, item.size(), item) != 0) continue;
+      const std::size_t end = at + item.size();
+      if (end == text.size()) return true;
+      if (text[end] == ';') { at = end + 1; break; }
+    }
+  }
+  return false;
+}
+
 namespace {
 
 struct Fail {
@@ -392,7 +424,7 @@ Manifest parse_manifest(const Value &root) {
   if (const Value *d = root.find("presentation_defaults"); d != nullptr) {
     object(*d, "presentation_defaults");
     if (d->members.empty()) fail("E_FIELD_VALUE", "presentation_defaults is empty");
-    only(*d, {"widescreen", "side_style"}, "presentation_defaults");
+    only(*d, {"widescreen", "side_style", "dither_blending", "processor_speed", "smooth_motion", "stereo_3d", "volume_3d"}, "presentation_defaults");
     if (d->find("widescreen") != nullptr) {
       m.default_widescreen = str(*d, "widescreen");
       if (!is_in(m.default_widescreen, {"original", "extended_backgrounds", "enhanced_gameplay"})) fail("E_FIELD_VALUE", "the presentation_defaults widescreen value is not supported");
@@ -400,6 +432,12 @@ Manifest parse_manifest(const Value &root) {
     if (d->find("side_style") != nullptr) {
       m.default_side_style = str(*d, "side_style");
       if (!is_in(m.default_side_style, {"comfort", "borders", "raw"})) fail("E_FIELD_VALUE", "the presentation_defaults side_style value is not supported");
+    }
+    for (const PresentationOption &option : presentation_options()) {
+      if (d->find(option.name) == nullptr) continue;
+      std::string value = str(*d, option.name);
+      if (std::none_of(option.values.begin(), option.values.end(), [&](const char *v) { return value == v; })) fail("E_FIELD_VALUE", std::string("the presentation_defaults ") + option.name + " value is not supported");
+      m.default_options.emplace_back(option.name, std::move(value));
     }
   }
 
@@ -888,10 +926,12 @@ std::string serialize_manifest(const Manifest &m) {
     }
     o += "]}";
   }
-  if (!m.default_widescreen.empty() || !m.default_side_style.empty()) {
+  if (!m.default_widescreen.empty() || !m.default_side_style.empty() || !m.default_options.empty()) {
     o += ','; key(o, "presentation_defaults"); o += '{';
     if (!m.default_widescreen.empty()) kv(o, "widescreen", m.default_widescreen, true);
     if (!m.default_side_style.empty()) kv(o, "side_style", m.default_side_style, m.default_widescreen.empty());
+    bool first = m.default_widescreen.empty() && m.default_side_style.empty();
+    for (const auto &[name, value] : m.default_options) { kv(o, name.c_str(), value, first); first = false; }
     o += '}';
   }
   for (const bool required : {true, false}) {   // ADR 0326: omitted when empty, so every earlier manifest keeps its canonical bytes

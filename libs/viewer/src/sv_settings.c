@@ -572,11 +572,79 @@ int sv_patch_defaults_apply(SvSettings *settings, const char *widescreen, const 
   return 0;
 }
 
-size_t sv_profile_load(SvSettings *settings, const char *path) {
+/* ADR 0381. The names and values are those of the package manifest (libs/media presentation_options()); `key` is the settings-file key of the same option. */
+typedef struct OptionValue { const char *name; int value; } OptionValue;
+static const struct { const char *name, *key; unsigned bit; OptionValue values[10]; } k_options[] = {
+  {"dither_blending", "video.blend=", SV_OPT_BLEND, {{"off", SV_BLEND_OFF}, {"checkerboard", SV_BLEND_CHECKER}, {"lines", SV_BLEND_CHECKER_LINES}}},
+  {"processor_speed", "system.cpu_speed=", SV_OPT_CPU, {{"original", 0}, {"117", 1}, {"140", 2}, {"175", 3}, {"233", 4}}},
+  {"smooth_motion", "video.fps_target=", SV_OPT_FPS, {{"off", SV_FPS_CONSOLE}, {"display", SV_FPS_DISPLAY}, {"90", 90}, {"120", 120}, {"144", 144}, {"165", 165}, {"240", 240}, {"360", 360}, {"480", 480}}},
+  {"stereo_3d", "video.stereo=", SV_OPT_STEREO, {{"off", SV_STEREO_OFF}, {"red_cyan", SV_STEREO_RED_CYAN}, {"green_magenta", SV_STEREO_GREEN_MAGENTA}}},
+  {"volume_3d", "video.volume3d=", SV_OPT_VOLUME, {{"off", SV_VOLUME_OFF}, {"subtle", SV_VOLUME_SUBTLE}, {"strong", SV_VOLUME_STRONG}, {"extreme", SV_VOLUME_EXTREME}}},
+};
+#define K_OPTIONS (sizeof k_options / sizeof k_options[0])
+
+static int option_get(const SvSettings *s, unsigned bit) {
+  switch (bit) {
+    case SV_OPT_BLEND: return (int)s->video.blend;
+    case SV_OPT_CPU: return s->cpu_speed;
+    case SV_OPT_FPS: return s->video.fps_target;
+    case SV_OPT_STEREO: return (int)s->video.stereo;
+    default: return (int)s->video.volume;
+  }
+}
+static void option_set(SvSettings *s, unsigned bit, int v) {
+  switch (bit) {
+    case SV_OPT_BLEND: s->video.blend = (SvBlendMode)v; break;
+    case SV_OPT_CPU: s->cpu_speed = v; break;
+    case SV_OPT_FPS: s->video.fps_target = v; break;
+    case SV_OPT_STEREO: s->video.stereo = (SvStereoMode)v; break;
+    default: s->video.volume = (SvVolumeMode)v; break;
+  }
+}
+
+void sv_options_copy(SvSettings *to, const SvSettings *from, unsigned options) {
+  size_t i;
+  for (i = 0; i < K_OPTIONS; ++i) if ((options & k_options[i].bit) != 0u) option_set(to, k_options[i].bit, option_get(from, k_options[i].bit));
+}
+int sv_options_equal(const SvSettings *a, const SvSettings *b, unsigned options) {
+  size_t i;
+  for (i = 0; i < K_OPTIONS; ++i) if ((options & k_options[i].bit) != 0u && option_get(a, k_options[i].bit) != option_get(b, k_options[i].bit)) return 0;
+  return 1;
+}
+
+int sv_patch_options_apply(SvSettings *settings, const char *text, unsigned *stated) {
+  SvSettings out;
+  unsigned bits = 0u;
+  const char *p = text;
+  if (settings == NULL || stated == NULL) return -1;
+  *stated = 0u;
+  if (text == NULL || *text == '\0') return 0;
+  out = *settings;
+  for (;;) {
+    const size_t len = strcspn(p, ";"), name = strcspn(p, "=;");
+    size_t i, v = 0;
+    for (i = 0; i < K_OPTIONS; ++i) if (strlen(k_options[i].name) == name && strncmp(p, k_options[i].name, name) == 0) break;
+    if (i == K_OPTIONS || name >= len || (bits & k_options[i].bit) != 0u) return -1;
+    while (v < 10u && k_options[i].values[v].name != NULL &&
+           (strlen(k_options[i].values[v].name) != len - name - 1u || strncmp(p + name + 1u, k_options[i].values[v].name, len - name - 1u) != 0)) ++v;
+    if (v == 10u || k_options[i].values[v].name == NULL) return -1;
+    option_set(&out, k_options[i].bit, k_options[i].values[v].value);
+    bits |= k_options[i].bit;
+    if (p[len] == '\0') break;
+    p += len + 1u;
+  }
+  *settings = out;
+  *stated = bits;
+  return 0;
+}
+
+size_t sv_profile_load(SvSettings *settings, const char *path) { return sv_profile_load_options(settings, path, 0u); }
+
+size_t sv_profile_load_options(SvSettings *settings, const char *path, unsigned options) {
   static char buffer[4096];
   SvSettings tmp;
   FILE *f;
-  size_t n, applied = 0;
+  size_t n, i, applied = 0;
   const char *p;
   if (settings == NULL || path == NULL || *path == '\0') return 0;
   f = fopen(path, "rb");
@@ -586,13 +654,17 @@ size_t sv_profile_load(SvSettings *settings, const char *path) {
   buffer[n] = '\0';
   tmp = *settings;
   (void)sv_settings_parse(&tmp, buffer, n);
-  /* only the three keys that the file actually states override; everything else (and every key it does not state) keeps the global value */
+  /* only the three keys (and the options asked for) that the file actually states override; everything else (and every key it does not state) keeps the global value */
   for (p = buffer; *p != '\0';) {
     const char *eol = strchr(p, '\n');
     const size_t len = eol != NULL ? (size_t)(eol - p) : strlen(p);
     if (len >= 17u && strncmp(p, "video.widescreen=", 17) == 0) { settings->video.widescreen = tmp.video.widescreen; ++applied; }
     else if (len >= 28u && strncmp(p, "video.widescreen_side_style=", 28) == 0) { settings->video.widescreen_side_style = tmp.video.widescreen_side_style; ++applied; }
     else if (len >= 23u && strncmp(p, "video.widescreen_width=", 23) == 0) { settings->video.widescreen_width = tmp.video.widescreen_width; ++applied; }
+    for (i = 0; i < K_OPTIONS; ++i) {
+      const size_t k = strlen(k_options[i].key);
+      if ((options & k_options[i].bit) != 0u && len >= k && strncmp(p, k_options[i].key, k) == 0) { sv_options_copy(settings, &tmp, k_options[i].bit); ++applied; }
+    }
     p = eol != NULL ? eol + 1 : p + len;
   }
   sv_settings_sanitize(settings);
@@ -600,17 +672,31 @@ size_t sv_profile_load(SvSettings *settings, const char *path) {
 }
 
 int sv_profile_save(const SvVideoSettings *video, const char *path) {
-  char text[256], temporary[1100];
+  SvSettings s;
+  if (video == NULL) return -1;
+  memset(&s, 0, sizeof s);
+  s.video = *video;
+  return sv_profile_save_options(&s, path, 0u);
+}
+
+int sv_profile_save_options(const SvSettings *settings, const char *path, unsigned options) {
+  char text[512], temporary[1100];
   int n;
+  size_t i;
   FILE *f;
   SvVideoSettings v;
-  if (video == NULL || path == NULL || *path == '\0' || strlen(path) > 1000u) return -1;
-  v = *video;
+  if (settings == NULL || path == NULL || *path == '\0' || strlen(path) > 1000u) return -1;
+  v = settings->video;
   n = snprintf(text, sizeof text, "video.widescreen=%s\nvideo.widescreen_side_style=%s\nvideo.widescreen_width=%d\n",
                widescreen_keys[(unsigned)v.widescreen < SV_WIDESCREEN_COUNT ? v.widescreen : SV_WIDESCREEN_ORIGINAL],
                side_style_keys[(unsigned)v.widescreen_side_style < SV_SIDE_COUNT ? v.widescreen_side_style : SV_SIDE_COMFORT],
                v.widescreen_width < 0 ? 0 : (v.widescreen_width > 100 ? 100 : v.widescreen_width));
   if (n <= 0 || (size_t)n >= sizeof text) return -1;
+  for (i = 0; i < K_OPTIONS; ++i) {
+    if ((options & k_options[i].bit) == 0u) continue;
+    n += snprintf(text + n, sizeof text - (size_t)n, "%s%d\n", k_options[i].key, option_get(settings, k_options[i].bit));
+    if ((size_t)n >= sizeof text) return -1;
+  }
   snprintf(temporary, sizeof temporary, "%s.tmp", path);
   f = fopen(temporary, "wb");
   if (f == NULL) return -1;

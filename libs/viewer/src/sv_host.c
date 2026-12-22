@@ -31,19 +31,23 @@ static void save_settings_if_dirty(SvHost *h) {
     if (h->profile_path[0] != '\0') {
       /* SEG-123: the three widescreen preferences belong to this game: a changed set goes to its profile, and the GLOBAL file keeps the global values */
       const SvVideoSettings *c = &h->settings.video, *p = &h->profile_ws;
-      if (c->widescreen != p->widescreen || c->widescreen_side_style != p->widescreen_side_style || c->widescreen_width != p->widescreen_width) {
+      SvSettings saved = h->settings, global = h->settings;
+      saved.video = h->profile_ws; saved.cpu_speed = h->profile_cpu_speed;
+      global.video = h->global_ws; global.cpu_speed = h->global_cpu_speed;
+      if (c->widescreen != p->widescreen || c->widescreen_side_style != p->widescreen_side_style || c->widescreen_width != p->widescreen_width || !sv_options_equal(&h->settings, &saved, h->patch_options)) {
         char dir[1100];
         const char *slash = strrchr(h->profile_path, '/');
         if (slash != NULL && (size_t)(slash - h->profile_path) < sizeof dir) {
           snprintf(dir, sizeof dir, "%.*s", (int)(slash - h->profile_path), h->profile_path);
           SDL_CreateDirectory(dir);
         }
-        if (sv_profile_save(c, h->profile_path) == 0) h->profile_ws = *c;
+        if (sv_profile_save_options(&h->settings, h->profile_path, h->patch_options) == 0) { h->profile_ws = *c; h->profile_cpu_speed = h->settings.cpu_speed; }
         else SDL_Log("viewer: could not save the game's widescreen profile");
       }
       out.video.widescreen = h->global_ws.widescreen;
       out.video.widescreen_side_style = h->global_ws.widescreen_side_style;
       out.video.widescreen_width = h->global_ws.widescreen_width;
+      sv_options_copy(&out, &global, h->patch_options);   /* ADR 0381 */
     }
     if (sv_settings_save(&out, h->settings_path) != 0) SDL_Log("viewer: could not save settings to %s", h->settings_path);
   }
@@ -941,6 +945,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   resolve_settings_path(h);
   (void)sv_settings_load(&h->settings, h->settings_path);
   h->global_ws = h->settings.video;
+  h->global_cpu_speed = h->settings.cpu_speed;
   { /* per-game widescreen overlay (only with a trustworthy identity; never a title, a filename or an unvalidated string) */
     const char *id = cfg->profile_id != NULL ? cfg->profile_id : cfg->rom_sha256;
     h->profile_path[0] = '\0';
@@ -951,12 +956,15 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
         /* SEG-122: 3: the verified patch's defaults, 4: this variant's own profile. Fail closed: a bad identity or value means no override and the Vanilla behaviour. */
         char variant[1100];
         SvSettings probe = h->settings;
+        unsigned options = 0u;
         const int stated = (cfg->patch_widescreen != NULL && *cfg->patch_widescreen != '\0') || (cfg->patch_side_style != NULL && *cfg->patch_side_style != '\0');
         /* A stated default must be valid (fail closed); a variant that states none (a mod without presentation defaults) still gets its own profile and inherits everything else. */
         if (sv_patch_profile_path(h->settings_path, cfg->platform_id, id, cfg->patch_id, variant, sizeof variant) == 0 &&
-            (!stated || sv_patch_defaults_apply(&probe, cfg->patch_widescreen, cfg->patch_side_style) == 0)) {
+            (!stated || sv_patch_defaults_apply(&probe, cfg->patch_widescreen, cfg->patch_side_style) == 0) &&
+            sv_patch_options_apply(&probe, cfg->patch_options, &options) == 0) {
           h->settings = probe;
-          (void)sv_profile_load(&h->settings, variant);
+          h->patch_options = options;
+          (void)sv_profile_load_options(&h->settings, variant, options);
           snprintf(h->profile_path, sizeof h->profile_path, "%s", variant);   /* changes made now are saved here, not to the game's profile */
           h->patch_defaults = stated;
         }
@@ -965,6 +973,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
       h->profile_path[0] = '\0';
     }
     h->profile_ws = h->settings.video;
+    h->profile_cpu_speed = h->settings.cpu_speed;
   }
   h->diag = sv_diag_create();
   if (h->diag == NULL) { free(h); return NULL; }

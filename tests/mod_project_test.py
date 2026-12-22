@@ -51,6 +51,11 @@ schema = 3
 
 [presentation]
 widescreen = "original"
+volume_3d = "subtle"
+dither_blending = "lines"
+processor_speed = "140"
+smooth_motion = "display"
+stereo_3d = "off"
 
 [[source]]
 kind = "native-c11"
@@ -103,7 +108,7 @@ doc = expect_ok("build the full project (host compile of the native unit)", ("mo
 expected = {
     "format": "segarecomp-patch", "schema_version": 3, "id": "demo-mod", "version": "1.2.3", "name": "Demo Mod", "platform": "genesis", "author": "Tester", "license": "MIT", "purpose": "demo",
     "source": {"kind": "cartridge-image", "revisions": [{"label": "rev-a", "sha256": SRC_SHA}, {"label": "rev-b", "sha256": REV_B}]},
-    "capabilities": ["host.log", "state.mod"], "capabilities_optional": ["input.read"], "abi": {"native": 2}, "state_schema": 3, "presentation_defaults": {"widescreen": "original"},
+    "capabilities": ["host.log", "state.mod"], "capabilities_optional": ["input.read"], "abi": {"native": 2}, "state_schema": 3, "presentation_defaults": {"widescreen": "original", "dither_blending": "lines", "processor_speed": "140", "smooth_motion": "display", "stereo_3d": "off", "volume_3d": "subtle"},
     "payloads": [payload("asset", "assets/table.bin", DATA, asset_class="data", format="raw"), payload("luau-source", "scripts/main.luau", LUAU, role="script"),
                  payload("native-c11", "src/provider.c", NATIVE, role="provider")],
 }

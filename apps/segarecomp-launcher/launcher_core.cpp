@@ -323,6 +323,7 @@ void apply_game_environment(SDL_Environment *environment, const RomView &rom) {
   else SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PROFILE_ID");
   // SEG-122: the patch's presentation defaults reach the viewer only for a selected Patched variant (the launch path has already required its verified build); Vanilla clears them.
   // A widescreen patch whose package states no default still gets Enhanced Widescreen + Raw Extension (at full 16:9 width in the viewer): Comfort would hide the patch's effect.
+  SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_OPTIONS");   // ADR 0381: set again below only for a selected schema 3 mod that states some
   if (rom.patched()) {
     SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_ID", rom.patch_identity.c_str(), true);
     SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_WIDESCREEN", rom.patch_widescreen.empty() ? "enhanced_gameplay" : rom.patch_widescreen.c_str(), true);
@@ -332,6 +333,7 @@ void apply_game_environment(SDL_Environment *environment, const RomView &rom) {
     SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_ID", rom.luau_identity.c_str(), true);
     if (rom.patch_widescreen.empty()) SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_WIDESCREEN"); else SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_WIDESCREEN", rom.patch_widescreen.c_str(), true);
     if (rom.patch_side_style.empty()) SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_SIDE_STYLE"); else SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_SIDE_STYLE", rom.patch_side_style.c_str(), true);
+    if (!rom.patch_options.empty()) SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_OPTIONS", rom.patch_options.c_str(), true);
   } else {
     SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_ID");
     SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_WIDESCREEN");

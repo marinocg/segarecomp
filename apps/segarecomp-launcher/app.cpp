@@ -1018,6 +1018,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
     view.patch_label = variant.patch_label;
     view.patch_widescreen = variant.patch_widescreen;
     view.patch_side_style = variant.patch_side_style;
+    view.patch_options = variant.patch_options;
     view.luau_identity = variant.luau_identity;   // SEG-143-T008: a selected schema 3 mod
     view.luau_package = variant.luau_package;
     view.luau_effective_sha256 = variant.luau_effective_sha256;

@@ -86,6 +86,7 @@ static void build_effects(SvHost *h, SvPage *p) {
   if (h->effects == 0u) return;
   item = sv_page_add(p, SV_ITEM_LABEL, 0, "Enhancements");
   if (item != NULL) sv_item_set_icon(item, "section");
+  if (h->patch_options != 0u) add_note(p, "This patch chooses some of these. Change them freely; your choice is saved for this patched version.");   /* ADR 0381 */
   if ((h->effects & SV_FX_FPS) != 0u) {
     char hint[300], rate[40] = "";
     int i, at = 0;

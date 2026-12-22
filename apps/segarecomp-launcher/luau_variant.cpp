@@ -49,7 +49,7 @@ std::string select_luau_mod(RomView &rom, const std::filesystem::path &package) 
 // The single rule for a schema 3 package's presentation defaults (install and launch both use it): explicit manifest values win; a package that verifiably claims widescreen (a geometry
 // declaration with aspect_max and a scene covering scenery or actors) but states none gets Enhanced Widescreen + Raw Extension per missing field; anything else states no default.
 PresentationDefaults mod_presentation_defaults(const segarecomp::mod::Manifest &m) {
-  PresentationDefaults d{m.default_widescreen, m.default_side_style};
+  PresentationDefaults d{m.default_widescreen, m.default_side_style, segarecomp::mod::presentation_options_text(m.default_options)};
   bool claims_widescreen = false;
   if (m.has_geometry && !m.aspect_max.empty())
     for (const auto &scene : m.geometry_scenes)

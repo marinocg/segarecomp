@@ -96,6 +96,7 @@ struct RomView {
   bool patch_native_approved = false;
   [[nodiscard]] bool patch_native() const { return !patch_native_source_sha256.empty(); }
   std::string patch_label;                     // "<name> <version>" (UI and logs only)
+  std::string patch_options;   // ADR 0381: the package's viewer options (presentation_options_text), handed over like the two below
   std::string patch_widescreen, patch_side_style;   // the verified package's typed presentation defaults ("" = none); handed to the viewer, never provenance
   [[nodiscard]] bool patched() const { return !patch_identity.empty(); }
   // SEG-137-T007 (ADR 0296): a single-mod Luau-only schema 3 package selected as this game's version (mutually exclusive with a schema 1/2 patch). `path` and `sha256` stay the ORIGINAL game; the
@@ -135,7 +136,7 @@ struct RegionHint { std::string region = "usa"; bool ambiguous = false; };
 // Region profiles the runtime accepts: usa, japan and europe (Europe PAL runs on the 60 Hz schedule; 50 Hz timing is not implemented, see region_note).
 [[nodiscard]] bool region_executable(const std::string &region);
 // Empty when the game may be launched; otherwise the plain-language reason it must not be (an unknown region name).
-struct PresentationDefaults { std::string widescreen, side_style; bool operator==(const PresentationDefaults &) const = default; };   // "" = none stated
+struct PresentationDefaults { std::string widescreen, side_style, options; bool operator==(const PresentationDefaults &) const = default; };   // "" = none stated
 [[nodiscard]] std::string launch_refusal(const RomView &rom, PresentationDefaults *mod_defaults = nullptr);
 // Applies the per-launch environment of the child game to `environment` (never the launcher's own process environment).
 void apply_game_environment(SDL_Environment *environment, const RomView &rom);

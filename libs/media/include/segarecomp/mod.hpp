@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace segarecomp::mod {
@@ -184,6 +185,13 @@ struct ModRelation {
 struct Manifest;
 [[nodiscard]] std::optional<Rejection> check_relations(const Manifest &manifest);
 
+// ADR 0381: viewer options a package may start with, beside `widescreen` and `side_style`. Closed names and values; the viewer (sv_patch_options_apply) reads the same ones.
+struct PresentationOption { const char *name; std::vector<const char *> values; };
+[[nodiscard]] const std::vector<PresentationOption> &presentation_options();
+// `name=value;name=value` in table order ("" = none stated): the form the launcher stores and hands to the viewer.
+[[nodiscard]] std::string presentation_options_text(const std::vector<std::pair<std::string, std::string>> &options);
+[[nodiscard]] bool presentation_options_text_valid(const std::string &text);
+
 struct Manifest {
   std::string id, version, name, platform, author, license, purpose;
   std::string source_kind;                       // cartridge-image | disc-image (reserved)
@@ -202,6 +210,7 @@ struct Manifest {
   std::string aspect_min, aspect_max;           // geometry declaration ("" = not declared); see GeometryScene
   std::vector<GeometryScene> geometry_scenes;    // strictly sorted by id in a canonical manifest
   std::string default_widescreen, default_side_style;
+  std::vector<std::pair<std::string, std::string>> default_options;   // ADR 0381: the stated viewer options, in the order of presentation_options()
   std::vector<Payload> payloads;
   std::vector<Mapping> mappings;
   std::vector<Symbol> symbols;                   // sorted by (name, revision) in a canonical manifest

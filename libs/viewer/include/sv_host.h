@@ -51,6 +51,7 @@ typedef struct SvHostConfig {
   const char *patch_id;
   const char *patch_widescreen;
   const char *patch_side_style;
+  const char *patch_options;       /* ADR 0381: `name=value;...` (sv_patch_options_apply); the same rules */
   /* SEG-139-T004: the verified package's geometry declaration as the compact text of sv_geomdecl_parse (NULL/empty = the package declares nothing: nothing is claimed
    * and nothing is restricted). Anything unreadable fails closed: no provider content is shown as authored. */
   const char *geometry_declaration;

@@ -104,7 +104,7 @@ def main():
         (project / "edits").mkdir(parents=True)
         (project / "mod.toml").write_text(f'''[mod]\nid = "edit-mod"\nversion = "1.0.0"\nname = "Edit Mod"\nlicense = "CC0-1.0"\n\n[target]\nplatform = "genesis"\n
 [[target.revision]]\nlabel = "rev-a"\nsha256 = "{psha}"\n\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n''')
-        (project / "edits" / "main.edits").write_text("rev-a u8 0x9 0x00 0x01\n")   # MOVEQ #0 becomes MOVEQ #1
+        (project / "edits" / "main.edits").write_bytes(b"rev-a u8 0x9 0x00 0x01\n")   # MOVEQ #0 becomes MOVEQ #1
         changed = bytearray(padded.read_bytes())
         changed[9] = 1
         def mod_build(name, chosen):

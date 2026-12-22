@@ -21,7 +21,9 @@
 #include "launcher_core.hpp"
 #include "library_catalog.hpp"
 #include "patch_library.hpp"
+#include "segarecomp/mod.hpp"
 #include "segarecomp/sha256.hpp"
+#include "sv_settings.h"
 
 namespace fs = std::filesystem;
 using namespace launcher;
@@ -223,6 +225,39 @@ int main(int argc, char **argv) {
       expect(launch_env(view_for_variant(*entry, implicit.identity)) == implicit.identity + "|enhanced_gameplay|raw|" + profile, "the launch environment carries the identity and defaults: " + launch_env(view_for_variant(*entry, implicit.identity)));
       expect(launch_env(view_for_variant(*entry, expl.identity)) == expl.identity + "|extended_backgrounds|borders|" + profile, "the explicit defaults reach the launch environment");
       expect(launch_env(view_for_variant(*entry, plain.identity)) == plain.identity + "|<unset>|<unset>|" + profile && launch_env(view_for_variant(*entry, nogeo.identity)) == nogeo.identity + "|<unset>|<unset>|" + profile, "a mod without defaults still exports its own identity (its own viewer profile) and no defaults");
+      {  // ADR 0381: the package's viewer options: stored, reloaded, handed over, and never left behind for the next variant
+        const std::string options = "dither_blending=lines;volume_3d=subtle";
+        SDL_Environment *env = SDL_CreateEnvironment(false);
+        const auto now = [&] { const char *v = SDL_GetEnvironmentVariable(env, "SEGARECOMP_PATCH_OPTIONS"); return std::string(v != nullptr ? v : "<unset>"); };
+        SDL_SetEnvironmentVariable(env, "SEGARECOMP_PATCH_OPTIONS", "volume_3d=extreme", true);
+        apply_game_environment(env, view_for_variant(*entry, plain.identity));
+        expect(now() == "<unset>", "a mod without options hands over none, not an inherited value");
+        apply_game_environment(env, view_for_variant(*entry, expl.identity));
+        expect(now() == options, "the package's options reach the launch environment: " + now());
+        apply_game_environment(env, view_for_variant(*entry, ""));
+        expect(now() == "<unset>", "Vanilla clears them");
+        SDL_DestroyEnvironment(env);
+        expect(reloaded != nullptr && view_for_variant(*reloaded, expl.identity).patch_options == options, "the options survive a library save and reload");
+        LibraryEntry older = *entry;   // a record written before the options existed is completed from the verified package at launch
+        older.find_patch(expl.identity)->options.clear();
+        RomView view = view_for_variant(older, expl.identity);
+        bool changed = false;
+        const std::string refusal = prepare_variant_launch(older, view, &changed);
+        expect(refusal.empty() && changed && view.patch_options == options && older.find_patch(expl.identity)->options == options, "an older record gets the package's options at launch: " + refusal);
+        // the package's closed names and values are exactly the viewer's
+        for (const auto &option : segarecomp::mod::presentation_options())
+          for (const char *value : option.values) {
+            SvSettings settings;
+            unsigned stated = 0;
+            sv_settings_defaults(&settings);
+            const std::string item = std::string(option.name) + "=" + value;
+            expect(sv_patch_options_apply(&settings, item.c_str(), &stated) == 0 && stated != 0, "the viewer knows " + item);
+            sv_settings_sanitize(&settings);
+            expect(segarecomp::mod::presentation_options_text_valid(item), "a stored " + item + " is accepted");
+          }
+        expect(!segarecomp::mod::presentation_options_text_valid("dither_blending=yes") && !segarecomp::mod::presentation_options_text_valid("volume_3d=subtle;dither_blending=lines") &&
+                   !segarecomp::mod::presentation_options_text_valid(options + ";") && segarecomp::mod::presentation_options_text_valid(options), "a damaged stored text is refused");
+      }
       expect(launch_env(view_for_variant(*entry, "")) == "<unset>|<unset>|<unset>|<unset>", "Vanilla exports no presentation defaults and no variant profile");
       {  // one inherited environment across switches: nothing of the previous variant survives
         SDL_Environment *env = SDL_CreateEnvironment(false);

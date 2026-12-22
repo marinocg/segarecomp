@@ -168,6 +168,13 @@
      "sha256": "f08f78fbf14cae269901127e783fd0182f473aceadf97887bb20ada8284d5aad",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    },
+    {
+     "revision": 2,
+     "tier": "stable-additive",
+     "sha256": "dcf1add824d0cd109b6bad75e3cd13fafddbec46d29b9b52a026db9a13ecd5c7",
+     "change": "additive",
+     "note": "presentation_defaults takes five optional viewer options: dither_blending, processor_speed, smooth_motion, stereo_3d, volume_3d (ADR 0381)"
     }
    ]
   },
