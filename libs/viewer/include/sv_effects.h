@@ -39,17 +39,86 @@ static inline void sv_fx_anaglyph(uint8_t *left, const uint8_t *right, size_t pi
 
 static inline uint32_t sv_fx_px(const uint8_t *p) { return ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2]; }
 
+#define SV_FX_LINES_MAX_W 1664   /* wider pictures keep their lines */
+#define SV_FX_LINES_REACH 24     /* rows a drawn column is followed from the pattern it belongs to */
+#define SV_FX_LINES_ROWS (2 * SV_FX_LINES_REACH + 1)
+
+static inline int sv_fx_far(const uint8_t *a, const uint8_t *b) {
+  const int r = (int)a[0] - b[0], g = (int)a[1] - b[1], u = (int)a[2] - b[2];
+  return (r < 0 ? -r : r) + (g < 0 ? -g : g) + (u < 0 ? -u : u);
+}
+
+/* Is `p` like `c` (its own shading weaker than half the column's contrast) and apart from both its neighbours? */
+static inline int sv_fx_lines_like(const uint8_t *c, const uint8_t *p, int contrast) {
+  return 2 * sv_fx_far(c, p) <= contrast && sv_fx_far(p, p - 3) >= 30 && sv_fx_far(p, p + 3) >= 30;
+}
+
+/* One row of drawn columns: n[x] = how many of them stand side by side (every second pixel, of like colour) with the one at x among them; 0 where x is none. A drawn column stands apart from both its neighbours on at
+ * least three rows in a row (what lies between the dots of a dot pattern does so on every second row only). */
+static inline void sv_fx_lines_row(const uint8_t *in, uint8_t *n, int w, int h, size_t pitch, int y) {
+  const uint8_t *row = in + (size_t)y * pitch;
+  int x;
+  memset(n, 0, (size_t)w);
+  for (x = 1; x + 1 < w; ++x) {
+    const uint8_t *c = row + (size_t)x * 3u;
+    const int left = sv_fx_far(c, c - 3), right = sv_fx_far(c, c + 3), contrast = left < right ? left : right;
+    int up, down;
+    if (contrast < 30) continue;
+    up = y >= 1 && sv_fx_lines_like(c, c - pitch, contrast);
+    down = y + 1 < h && sv_fx_lines_like(c, c + pitch, contrast);
+    if ((up && down) || (up && y >= 2 && sv_fx_lines_like(c, c - 2 * pitch, contrast)) || (down && y + 2 < h && sv_fx_lines_like(c, c + 2 * pitch, contrast))) n[x] = 1;
+  }
+  for (x = 3; x + 1 < w; ++x)   /* counted from the left, then the total is carried back */
+    if (n[x] != 0 && n[x - 2] != 0 && sv_fx_far(row + (size_t)x * 3u, row + (size_t)(x - 2) * 3u) <= 110) n[x] = (uint8_t)(n[x - 2] < 250 ? n[x - 2] + 1 : 250);
+  for (x = w - 4; x >= 1; --x)
+    if (n[x] != 0 && n[x + 2] > n[x]) n[x] = n[x + 2];
+}
+
+/* Does the drawn column at (x, y) belong to a stripe pattern: here, or where it goes on within reach? */
+static inline int sv_fx_lines_at(const uint8_t *in, uint8_t rows[SV_FX_LINES_ROWS][SV_FX_LINES_MAX_W], int h, size_t pitch, int x, int y) {
+  const uint8_t *c = in + (size_t)y * pitch + (size_t)x * 3u;
+  int side, k;
+  if (rows[y % SV_FX_LINES_ROWS][x] == 0) return 0;
+  if (rows[y % SV_FX_LINES_ROWS][x] >= 3) return 1;
+  for (side = -1; side <= 1; side += 2)
+    for (k = 1; k <= SV_FX_LINES_REACH; ++k) {
+      const int at = y + side * k;
+      if (at < 0 || at >= h || rows[at % SV_FX_LINES_ROWS][x] == 0 || sv_fx_far(c, in + (size_t)at * pitch + (size_t)x * 3u) > 110) break;
+      if (rows[at % SV_FX_LINES_ROWS][x] >= 3) return 1;
+    }
+  return 0;
+}
+
 /* Blends the picture's dither into the colour it stands for. Consoles without translucency draw it as a one-pixel checkerboard (or as alternating columns), which a television blurred together.
  *  - checkerboard: a pixel whose four direct neighbours all differ from it while at least three of its four diagonal neighbours equal it, inside a wider pattern (two of the pixels two steps away equal it too), or one
  *    whose four direct neighbours are one single other colour that its diagonals do not share. It becomes the average of itself and its direct neighbours, so what shows through a dithered cloud stays visible.
- *  - lines (only SV_BLEND_CHECKER_LINES): columns that alternate over at least seven pixels, on three rows.
+ *  - lines (only SV_BLEND_CHECKER_LINES): one-pixel columns drawn at every second pixel. Only the drawn columns must match each other; what shows between them may be any scenery, so a striped ghost is recognised
+ *    in front of a detailed background too. Three such columns side by side make a stripe pattern; a drawn column that belongs to one there is followed up and down to its end, so the pattern's narrow tips are blended with it.
  * Text, outlines, single dots and flat areas match neither rule and are not touched. `out` and `in` (w * h, `pitch` bytes per row) must not overlap. Returns the number of blended pixels. */
 static inline size_t sv_fx_blend(const uint8_t *in, uint8_t *out, int w, int h, size_t pitch, SvBlendMode mode) {
+  uint8_t ink[SV_FX_LINES_ROWS][SV_FX_LINES_MAX_W];
+  const int lines = mode == SV_BLEND_CHECKER_LINES && w <= SV_FX_LINES_MAX_W;
   size_t blended = 0;
   int x, y;
   for (y = 0; y < h; ++y) memcpy(out + (size_t)y * pitch, in + (size_t)y * pitch, (size_t)w * 3u);
   if (mode == SV_BLEND_OFF || (unsigned)mode >= (unsigned)SV_BLEND_COUNT) return 0;
-  for (y = 1; y + 1 < h; ++y) {
+  if (lines) for (y = 0; y < SV_FX_LINES_REACH && y < h; ++y) sv_fx_lines_row(in, ink[y], w, h, pitch, y);
+  for (y = 0; y < h; ++y) {
+    if (lines) {
+      const int next = y + SV_FX_LINES_REACH;
+      int before = 0, here = 0, after;
+      if (next < h) sv_fx_lines_row(in, ink[next % SV_FX_LINES_ROWS], w, h, pitch, next);
+      for (x = 0; x + 1 < w; ++x, before = here, here = after) {
+        const uint8_t *p = in + (size_t)y * pitch + (size_t)x * 3u;
+        after = sv_fx_lines_at(in, ink, h, pitch, x + 1, y);
+        if (x > 0 && (here || (before && after && sv_fx_far(p - 3, p + 3) <= 110))) {   /* a drawn column, or what shows between two of them */
+          int k;
+          for (k = 0; k < 3; ++k) out[(size_t)y * pitch + (size_t)x * 3u + (size_t)k] = (uint8_t)((2u * p[k] + (unsigned)p[k - 3] + p[k + 3] + 2u) >> 2);
+          ++blended;
+        }
+      }
+    }
+    if (y == 0 || y + 1 >= h) continue;
     const uint8_t *row = in + (size_t)y * pitch, *up = row - pitch, *down = row + pitch;
     for (x = 1; x + 1 < w; ++x) {
       const size_t o = (size_t)x * 3u;
@@ -69,16 +138,6 @@ static inline size_t sv_fx_blend(const uint8_t *in, uint8_t *out, int w, int h, 
           for (k = 0; k < 3; ++k) {
             const size_t q = o + (size_t)k;
             out[(size_t)y * pitch + q] = (uint8_t)((4u * row[q] + (unsigned)row[q - 3] + row[q + 3] + up[q] + down[q] + 4u) >> 3);
-          }
-          ++blended;
-        }
-      } else if (mode == SV_BLEND_CHECKER_LINES && u == c && d == c && l == r && x >= 3 && x + 3 < w) {
-        const uint32_t l2 = sv_fx_px(row + o - 6), r2 = sv_fx_px(row + o + 6), l3 = sv_fx_px(row + o - 9), r3 = sv_fx_px(row + o + 9);
-        if (l2 != l && r2 != r && l3 == l && r3 == r && sv_fx_px(up + o - 3) == l && sv_fx_px(up + o + 3) == r && sv_fx_px(down + o - 3) == l && sv_fx_px(down + o + 3) == r) {
-          int k;
-          for (k = 0; k < 3; ++k) {
-            const size_t q = o + (size_t)k;
-            out[(size_t)y * pitch + q] = (uint8_t)((2u * row[q] + (unsigned)row[q - 3] + row[q + 3] + 2u) >> 2);
           }
           ++blended;
         }

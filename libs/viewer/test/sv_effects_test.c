@@ -39,6 +39,20 @@ static void test_blend(void) {
   for (y = 0; y < H; ++y) for (x = 0; x < W; ++x) px(x, y, (x & 1) != 0 ? 200u : 0u);
   CHECK(blend(SV_BLEND_CHECKER) == 0, "columns are left alone by the checkerboard mode");
   CHECK(blend(SV_BLEND_CHECKER_LINES) > 400 && at(12, 12) == 100 && at(13, 12) == 100, "and blended by the lines mode");
+  for (y = 0; y < H; ++y) for (x = 0; x < W; ++x) px(x, y, (unsigned)((x * 7 + y * 5) % 90));   /* a striped ghost over scenery that differs from pixel to pixel; one of its columns goes on alone, below it */
+  for (y = 6; y < 14; ++y) for (x = 9; x < 20; x += 2) px(x, y, 240);
+  for (y = 14; y < 20; ++y) px(13, y, 236);
+  CHECK(blend(SV_BLEND_CHECKER) == 0, "a striped ghost is left alone by the checkerboard mode");
+  CHECK(blend(SV_BLEND_CHECKER_LINES) >= 6 * 8 + 5 * 8 + 5, "and blended by the lines mode, whatever shows between its lines");
+  for (y = 6; y < 14; ++y) for (x = 9; x < 20; ++x) CHECK(at(x, y) == (2u * in[(y * W + x) * 3] + in[(y * W + x - 1) * 3] + in[(y * W + x + 1) * 3] + 2u) >> 2, "every pixel of it, its edge columns and the scenery between them");
+  CHECK(at(13, 17) < 180, "to the end of the column that goes on alone");
+  CHECK(at(7, 10) == in[(10 * W + 7) * 3] && at(22, 10) == in[(10 * W + 22) * 3], "and nothing beside it");
+  fill(40);
+  for (y = 4; y < 20; y += 2) for (x = 4; x < 28; x += 2) px(x, y, 90);
+  CHECK(blend(SV_BLEND_CHECKER_LINES) == 0, "separate dots, and the flat columns between them, are no lines");
+  fill(0);
+  for (y = 6; y < 16; ++y) { px(8, y, 255); px(10, y, 255); px(20, y, 255); }
+  CHECK(blend(SV_BLEND_CHECKER_LINES) == 0, "two close stems, as in a letter, are no pattern");
 }
 
 static void test_anaglyph(void) {

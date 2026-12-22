@@ -99,7 +99,7 @@ static void build_effects(SvHost *h, SvPage *p) {
   if ((h->effects & SV_FX_CPU) != 0u)
     add_choice(p, I_CPU, "Processor Speed", h->settings.cpu_speed, SV_CPU_SPEED_MAX + 1, cpu, "Removes slowdown where the original processor was too slow. Music and frame rate stay the same. It changes the game's timing, so a few games may misbehave; recordings always use Original.");
   if ((h->effects & SV_FX_BLEND) != 0u)
-    add_choice(p, I_BLEND, "Dither Blending", (int)v->blend, SV_BLEND_COUNT, blend, "Turns the console's dotted fake transparency and shading into real blended colours. Lines also blends striped waterfalls and shadows, and may soften real fences.");
+    add_choice(p, I_BLEND, "Dither Blending", (int)v->blend, SV_BLEND_COUNT, blend, "Turns the console's dotted fake transparency and shading into real blended colours. Lines also blends striped ghosts, curtains and shadows, and may soften real grilles.");
   if ((h->effects & SV_FX_VOLUME) != 0u)
     add_choice(p, I_VOLUME3D, "3D Volume", (int)v->volume, SV_VOLUME_COUNT, volume, "Turns the flat layers into solid ones: scenery and characters get thick sides in perspective, rounded light and a shadow on what lies behind them. No glasses needed.");
   if ((h->effects & SV_FX_STEREO) != 0u) {

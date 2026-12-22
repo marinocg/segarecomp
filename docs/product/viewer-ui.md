@@ -179,7 +179,7 @@ Video & Display has an **Enhancements** section on consoles whose viewer impleme
 | Entry | Saved key | Values |
 |---|---|---|
 | **Smooth Motion (FPS)** | `video.fps_target` | `0` the console's rate (default), `1` the display's rate, or any number from 61 to 480. Draws the scrolling and the sprites between two game frames. The picture is shown up to one frame later |
-| **Dither Blending** | `video.blend` | `0` off, `1` checkerboard, `2` checkerboard and lines. Turns dotted fake transparency and shading into real blended colours |
+| **Dither Blending** | `video.blend` | `0` off, `1` checkerboard, `2` checkerboard and lines (striped ghosts, curtains and shadows, for example in Aladdin). Turns dotted fake transparency and shading into real blended colours |
 | **3D Volume** | `video.volume3d` | `0` off, `1` subtle, `2` strong, `3` extreme. Scenery and characters become solid: sides in perspective, a shadow on what lies behind, rounded light. Drawn by the GPU, no glasses. Nothing moves from where the game drew it |
 | **Stereo 3D** | `video.stereo` | `0` off, `1` red/cyan glasses, `2` green/magenta glasses |
 | **3D Depth** | `video.stereo_depth` | `1` to `8` pixels between the eyes for the far background (default 3) |
