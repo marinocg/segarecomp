@@ -169,7 +169,8 @@ std::string catalog_url(const Platform &p) { return std::string("https://marinoc
 
 Installed find(const fs::path &library, const std::string &platform_id, const std::string &identity) {
   const std::lock_guard<std::mutex> lock(store_mutex());
-  const Records &records = records_of(folder(library, platform_id));
+  const fs::path dir = folder(library, platform_id);
+  const Records &records = records_of(dir);
   const auto it = records.find(identity);
   Installed out;
   if (it != records.end()) out = it->second;

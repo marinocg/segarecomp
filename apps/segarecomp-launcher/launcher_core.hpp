@@ -301,7 +301,7 @@ enum class RunVerdict { clean, unadmitted_pc, failed };
 // one-shot per user request (a Compatibility program can never classify as unadmitted_pc, and a second request is never made).
 struct RestartDecision { bool restart = false; RomView next; std::string notice; };
 [[nodiscard]] RestartDecision decide_after_exit(const RomView &rom, int exit_code, bool already_restarted);
-// The same decision for every console: a Genesis program says why it stopped in its run log, not in its exit status (ADR 0383). An Optimized Genesis program that reached
+// The same decision for every console: a Genesis program says why it stopped in its run log, and its exit status is 0 then too (ADR 0383). An Optimized Genesis program that reached
 // code its map or model left out ends with the typed `unresolved_indirect_target` and restarts once, from reset, in Compatibility.
 [[nodiscard]] RestartDecision decide_after_stop(const RomView &rom, int exit_code, const std::filesystem::path &run_log, bool already_restarted);
 [[nodiscard]] std::string read_tail(const std::filesystem::path &path, std::size_t max_bytes);

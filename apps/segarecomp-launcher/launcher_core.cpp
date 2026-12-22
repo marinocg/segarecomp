@@ -832,7 +832,7 @@ RestartDecision decide_after_exit(const RomView &rom, int exit_code, bool alread
 
 RestartDecision decide_after_stop(const RomView &rom, int exit_code, const fs::path &run_log, bool already_restarted) {
   RestartDecision decision = decide_after_exit(rom, exit_code, already_restarted);
-  if (!already_restarted && exit_code != 0 && rom.platform_id == "genesis" && rom.optimized() && read_tail(run_log, 65536).find("\"unresolved_indirect_target\"") != std::string::npos) {
+  if (!already_restarted && rom.platform_id == "genesis" && rom.optimized() && read_tail(run_log, 65536).find("\"unresolved_indirect_target\"") != std::string::npos) {
     decision.restart = true;
     decision.next = compatibility_view(rom);
     decision.notice = unadmitted_restart_notice();

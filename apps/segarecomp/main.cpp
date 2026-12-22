@@ -608,10 +608,14 @@ int run_cli(int argc, char **argv) {
           }
         }
         std::vector<segarecomp::FrontendAnalysis::ImmutableRomAotEntry> *entries = nullptr;
-        if (auto *partial = std::get_if<segarecomp::FrontendPartialProgram>(&result)) entries = &partial->accepted_prefix.immutable_rom_aot_entries;
-        else if (auto *accepted = std::get_if<segarecomp::FrontendAnalysis>(&result)) entries = &accepted->immutable_rom_aot_entries;
+        std::vector<std::uint32_t> open_ends;
+        if (auto *partial = std::get_if<segarecomp::FrontendPartialProgram>(&result)) {
+          entries = &partial->accepted_prefix.immutable_rom_aot_entries;
+          for (const auto &frontier : partial->frontiers)
+            if (frontier.diagnostic.provenance) open_ends.push_back(static_cast<std::uint32_t>(frontier.diagnostic.provenance->source.address.value) & UINT32_C(0x00FFFFFF));
+        } else if (auto *accepted = std::get_if<segarecomp::FrontendAnalysis>(&result)) entries = &accepted->immutable_rom_aot_entries;
         if (entries == nullptr) return refuse("no_analysis");
-        const auto outcome = segarecomp::genesis_recompilation_map_admission(*program, digest_value, parsed.map->roots, hooked, *entries);
+        const auto outcome = segarecomp::genesis_recompilation_map_admission(*program, digest_value, parsed.map->roots, hooked, open_ends, *entries);
         if (!outcome.failure.empty()) return refuse(outcome.failure);
         std::cerr << segarecomp::genesis_recompilation_map_report_line(outcome, segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()}));
       }

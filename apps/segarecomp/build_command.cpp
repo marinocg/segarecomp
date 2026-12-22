@@ -975,7 +975,7 @@ std::string aot_policy_json(const Options &options, const Log &log, const std::s
   }
   if (map_effective) {   // ADR 0383: counts and digests only
     for (const auto &[key, name] : {std::pair{"map", "map_sha256"}, std::pair{"k_sha256", "k_sha256"}}) json += std::string(",\"") + name + "\":\"" + safe(kv[key]) + "\"";
-    for (const char *key : {"roots", "hook_roots", "universe", "k0", "k", "added", "rounds"}) json += std::string(",\"") + key + "\":" + safe(kv[key]);
+    for (const char *key : {"roots", "hook_roots", "open_ends", "universe", "k0", "k", "added", "rounds"}) json += std::string(",\"") + key + "\":" + safe(kv[key]);
     const unsigned long long k = std::strtoull(kv["k"].c_str(), nullptr, 10), all = std::strtoull(kv["universe"].c_str(), nullptr, 10);
     json += ",\"admitted_ppm\":" + std::to_string(all == 0U ? 0ULL : k * 1000000ULL / all);
   }

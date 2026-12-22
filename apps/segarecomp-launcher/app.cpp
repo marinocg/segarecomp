@@ -1314,7 +1314,7 @@ void App::finish_run() {
   game_id_.clear();
   trace("run=exited code=" + std::to_string(exit_code) + " mode=" + effective_mode(report));
   LibraryEntry *entry = catalog_.find_id(id);
-  const std::string verdict = exit_code == 0 ? "clean" : (next.restart ? "unadmitted_pc" : "failed");
+  const std::string verdict = next.restart ? "unadmitted_pc" : (exit_code == 0 ? "clean" : "failed");
   if (entry != nullptr) { catalog_.record_run(*entry, exit_code, verdict, now_seconds()); save_catalog(); }
   {  // SEG-131: the player's data. Nothing here claims a save that did not happen.
     const SaveOutcome saved = read_save_outcome((game_dir_.empty() && entry != nullptr ? entry_dir(view_for(*entry), layout_) : game_dir_) / "run.log");
@@ -1329,7 +1329,7 @@ void App::finish_run() {
     else if (saved.not_saved) toast("This session ended without being saved (the game stopped). Your previous save was kept.", true);
     else if (saved.committed && exit_code == 0) toast("Save data stored.");
   }
-  if (exit_code == 0) { request_status_refresh(); return; }
+  if (exit_code == 0 && !next.restart) { request_status_refresh(); return; }
   if (next.restart && entry != nullptr) {
     // The typed unadmitted_pc stop of an Optimized program: tell the user, switch this game to Compatibility, restart from reset (once).
     notices_[id] = next.notice;

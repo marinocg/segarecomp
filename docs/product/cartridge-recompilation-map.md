@@ -33,7 +33,7 @@ silent fallback to another mode:
 | `MAP_OTHER_CARTRIDGE` | the map is for another image |
 | `MAP_NOT_APPLICABLE` | a root is no instruction start of this image, or the validator refused the result |
 
-`status.json` says what was done: `aot_policy.effective` is `recompilation_map`, with `map_sha256`, `k_sha256`, the number of roots and hook roots, and how much of the image was admitted. The map's digest is part of the build
+`status.json` says what was done: `aot_policy.effective` is `recompilation_map`, with `map_sha256`, `k_sha256`, the number of roots and hook roots, and how much of the image was admitted. `open_ends` counts the addresses where the code the build emits without a map (its walk from reset and the interrupt vectors) leaves off; they are always kept. The map's digest is part of the build
 identity, so another map is another build.
 
 In the launcher this is part of **Optimized**: see [launcher-library.md](launcher-library.md#recompilation-maps-genesis-adr-0383).
@@ -50,7 +50,8 @@ In the launcher this is part of **Optimized**: see [launcher-library.md](launche
 
 - Every member is shown above; an unknown or missing one refuses the document. Published files are compact JSON with one trailing newline.
 - Numbers are canonical lowercase hexadecimal strings. `roots` are even, ascending and unique offsets into the image: at least one, at most 131,072. A document is at most 16 MiB.
-- A root is an address that no fixed control flow reaches by itself: the target of a jump through a table, a register or RAM. Naming more is harmless and only makes the program larger.
+- A root is an address that no fixed control flow reaches by itself: the target of an exception vector or of a jump through a table, a register or RAM. Only reset is implied: name every other vector. Naming more is harmless and only
+  makes the program larger.
 - `evidence` is one of `static-proven`, `runtime-observed`, `decompiler-proposed`, `mixed`. It describes how the roots were found and is never an authority.
 - The image is the normalized cartridge (the digest `segarecomp inspect` and the launcher show), not a container around it.
 

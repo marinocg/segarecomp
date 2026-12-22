@@ -94,7 +94,7 @@ use a map, a mod, both or neither, and one map serves the original game and ever
 * **Choosing.** *Game settings > Preparation > Recompilation map* has the switch (on by default, kept per game, also when no map is installed yet), says where the map came from, and offers *Look for a map* or *Check for another map*.
 * **What is on disk.** The map's digest is part of the build identity. After switching the map the earlier build shows *Older version* and stays playable until the game is prepared again. The state line names a map build
   *Optimized build (recompilation map)*.
-* **When code is missing.** A map can leave out code that a game reaches later. The program then stops with a typed reason, never misbehaves, and a game started from the window is started once more in Compatibility.
+* **When code is missing.** A map can leave out code that a game reaches later. The program then stops with a typed reason, never misbehaves, and the launcher starts the game once more in Compatibility (this holds for every Optimized Genesis build: until now only Master System had it).
 * **Headless.** `--recompilation-map <off|local|online>` with `--build`; the default `local` uses an installed map or one beside the game file and never the network.
 * **Storage.** `<library>/maps/<platform>/index.json` and `<map sha256>.json`: small, never cleaned, and moved with the data location.
 

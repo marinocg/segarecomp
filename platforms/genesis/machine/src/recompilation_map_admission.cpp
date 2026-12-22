@@ -5,7 +5,8 @@
 namespace segarecomp {
 
 GenesisMapAdmissionOutcome genesis_recompilation_map_admission(const FrontendProgram &program, std::string_view rom_sha256, std::span<const std::uint32_t> roots,
-                                                               std::span<const std::uint32_t> extra, std::vector<FrontendAnalysis::ImmutableRomAotEntry> &entries) {
+                                                               std::span<const std::uint32_t> extra, std::span<const std::uint32_t> open_ends,
+                                                               std::vector<FrontendAnalysis::ImmutableRomAotEntry> &entries) {
   GenesisMapAdmissionOutcome out;
   out.roots = roots.size();
   std::vector<std::uint32_t> universe;
@@ -26,6 +27,11 @@ GenesisMapAdmissionOutcome genesis_recompilation_map_admission(const FrontendPro
     if (known(address)) {
       wanted.push_back(address);
       ++out.extra;
+    }
+  for (const std::uint32_t address : open_ends)
+    if (known(address)) {
+      wanted.push_back(address);
+      ++out.open_ends;
     }
   std::sort(wanted.begin(), wanted.end());
   wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
@@ -56,7 +62,7 @@ GenesisMapAdmissionOutcome genesis_recompilation_map_admission(const FrontendPro
 
 std::string genesis_recompilation_map_report_line(const GenesisMapAdmissionOutcome &o, std::string_view map_sha256) {
   return "segarecomp: m68k admission: requested=optimized producer=" + std::string(genesis_recompilation_map_producer) + " fallback=0 reason=none map=" + std::string(map_sha256) +
-         " roots=" + std::to_string(o.roots) + " hook_roots=" + std::to_string(o.extra) + " universe=" + std::to_string(o.universe) + " k0=" + std::to_string(o.k0) + " k=" + std::to_string(o.k) +
+         " roots=" + std::to_string(o.roots) + " hook_roots=" + std::to_string(o.extra) + " open_ends=" + std::to_string(o.open_ends) + " universe=" + std::to_string(o.universe) + " k0=" + std::to_string(o.k0) + " k=" + std::to_string(o.k) +
          " added=" + std::to_string(o.added) + " rounds=" + std::to_string(o.rounds) + " k_sha256=" + o.k_sha256 + " validator=accepted\n";
 }
 

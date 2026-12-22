@@ -152,10 +152,10 @@ int main() {
   // the typed Genesis stop of an incomplete map restarts once in Compatibility; any other end does not
   put(dir / "stop.log", R"({"result":"stop","stop_class":"unresolved_indirect_target"})");
   put(dir / "end.log", R"({"result":"stop","stop_class":"unsupported_instruction"})");
-  const auto next = decide_after_stop(view, 1, dir / "stop.log", false);
+  const auto next = decide_after_stop(view, 0, dir / "stop.log", false);   // the viewer exits 0 after a typed stop
   expect(next.restart && !next.next.optimized() && !next.notice.empty(), "restart in Compatibility");
-  expect(!decide_after_stop(view, 1, dir / "stop.log", true).restart && !decide_after_stop(view, 1, dir / "end.log", false).restart && !decide_after_stop(view, 0, dir / "stop.log", false).restart &&
-             !decide_after_stop(compat, 1, dir / "stop.log", false).restart,
+  expect(!decide_after_stop(view, 1, dir / "stop.log", true).restart && !decide_after_stop(view, 1, dir / "end.log", false).restart && !decide_after_stop(view, 0, dir / "end.log", false).restart &&
+             !decide_after_stop(compat, 0, dir / "stop.log", false).restart,
          "once, and only for that stop of an Optimized program");
 
   // a damaged copy of an installed map counts as not installed, and the next lookup replaces it

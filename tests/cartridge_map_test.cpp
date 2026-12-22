@@ -108,7 +108,7 @@ void admission() {
   const auto has = [](const std::vector<std::uint32_t> &set, std::uint32_t address) { return std::binary_search(set.begin(), set.end(), address); };
   auto program = program_with(false);
   const auto all = addresses(program.entries);
-  const auto outcome = genesis_recompilation_map_admission(program.program, sha, std::vector<std::uint32_t>{0x600U}, {}, program.entries);
+  const auto outcome = genesis_recompilation_map_admission(program.program, sha, std::vector<std::uint32_t>{0x600U}, {}, {}, program.entries);
   const auto kept = addresses(program.entries);
   expect(outcome.failure.empty() && outcome.universe == all.size() && outcome.k == kept.size() && kept.size() < all.size() && outcome.k_sha256.size() == 64U, "a root is admitted: " + outcome.failure);
   expect(has(kept, 0x200U) && has(kept, 0x206U) && has(kept, 0x300U) && has(kept, 0x400U), "reset, call continuation, interrupt vector and callee are kept without being named");
@@ -118,8 +118,14 @@ void admission() {
   const std::string line = genesis_recompilation_map_report_line(outcome, sha);
   expect(line.find("segarecomp: m68k admission: requested=optimized producer=recompilation_map fallback=0 reason=none map=" + sha + " roots=1 ") == 0U, "report line: " + line);
 
+  // code the build emits without asking the map runs on at its open ends: kept although no root leads there
+  auto open = program_with(false);
+  const auto opened = genesis_recompilation_map_admission(open.program, sha, std::vector<std::uint32_t>{0x300U}, {}, std::vector<std::uint32_t>{0x600U}, open.entries);
+  const auto with_open = addresses(open.entries);
+  expect(opened.failure.empty() && opened.open_ends == 1U && opened.extra == 0U && has(with_open, 0x604U) && has(with_open, 0x702U), "an open end brings its fixed control flow");
+
   auto adjacent = program_with(false);
-  expect(genesis_recompilation_map_admission(adjacent.program, sha, std::vector<std::uint32_t>{0x600U, 0x602U, 0x604U}, {}, adjacent.entries).failure.empty() && addresses(adjacent.entries) == kept,
+  expect(genesis_recompilation_map_admission(adjacent.program, sha, std::vector<std::uint32_t>{0x600U, 0x602U, 0x604U}, {}, {}, adjacent.entries).failure.empty() && addresses(adjacent.entries) == kept,
          "neighbouring roots are one range and change nothing");
 
   auto wrong = program_with(false);
@@ -127,16 +133,16 @@ void admission() {
   std::uint32_t hole = 0;
   for (std::uint32_t a = 0x200U; a < 0x800U; a += 2U) if (!has(before, a)) { hole = a; break; }
   if (hole != 0U) {
-    const auto refused = genesis_recompilation_map_admission(wrong.program, sha, std::vector<std::uint32_t>{hole}, {}, wrong.entries);
+    const auto refused = genesis_recompilation_map_admission(wrong.program, sha, std::vector<std::uint32_t>{hole}, {}, {}, wrong.entries);
     expect(refused.failure == "root_not_an_instruction" && addresses(wrong.entries) == before, "a root that is no instruction start is refused and nothing is filtered: " + refused.failure);
   } else expect(false, "the fixture has an address that is no instruction start");
 
   auto hooked = program_with(false);
-  const auto with_hook = genesis_recompilation_map_admission(hooked.program, sha, std::vector<std::uint32_t>{0x300U}, std::vector<std::uint32_t>{0x700U}, hooked.entries);
+  const auto with_hook = genesis_recompilation_map_admission(hooked.program, sha, std::vector<std::uint32_t>{0x300U}, std::vector<std::uint32_t>{0x700U}, {}, hooked.entries);
   expect(with_hook.failure.empty() && with_hook.extra == 1U && has(addresses(hooked.entries), 0x700U), "a hook site is compiled although the map does not name it");
 
   auto aliased = program_with(true);   // the build may add a work-RAM copy: the same map serves that emission too
-  const auto second = genesis_recompilation_map_admission(aliased.program, sha, std::vector<std::uint32_t>{0x600U}, {}, aliased.entries);
+  const auto second = genesis_recompilation_map_admission(aliased.program, sha, std::vector<std::uint32_t>{0x600U}, {}, {}, aliased.entries);
   expect(second.failure.empty() && has(addresses(aliased.entries), 0xFF0000U), "the copied routine stays available in work RAM: " + second.failure);
 }
 
