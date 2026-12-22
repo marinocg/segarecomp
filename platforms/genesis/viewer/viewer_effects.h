@@ -64,6 +64,7 @@ typedef struct GenesisViewerEffects {
   GenesisVdpColumnScroll shim_columns;
   GenesisNativeCompat shim;
   uint8_t shim_overlay[GENESIS_COMPAT_OVERLAY_BYTES];
+  GenesisVirtualSpriteSet shim_vsprites;   /* always empty */
   /* the provider's layer images: of the previous frame, and those an in-between picture shows (see fx_layers) */
   uint8_t layers_before[GENESIS_COMPAT_LAYER_BYTES], layers_between[GENESIS_COMPAT_LAYER_BYTES];
   uint8_t use_between;
@@ -356,7 +357,7 @@ static int fx_wide(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_VRAM
   t.capacity = fx->wide_bytes;
   t.classes = NULL;
   t.classes_capacity = 0U;
-  t.vsprite_set = NULL;
+  t.vsprite_set = target->vsprite_set != NULL ? &fx->shim_vsprites : NULL;   /* nothing is submitted, but the renderer places a window band by whether the adapter carries sets (ADR 0353) */
   t.vsprite_compose = NULL;
   t.layer_rgba = NULL;
   if (t.compat != NULL) {

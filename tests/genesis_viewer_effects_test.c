@@ -199,6 +199,35 @@ static void test_provider(void) {
   }
 }
 
+/* A window band at the top of a picture that is not in the middle of the view stays with the picture for a provider that may submit virtual sprites (ADR 0353), in the in-between pictures too. */
+static void test_window_band(void) {
+  static uint8_t overlay[GENESIS_COMPAT_OVERLAY_BYTES], layers[GENESIS_COMPAT_LAYER_BYTES];
+  static GenesisVirtualSpriteSet set;
+  const Place at[3] = {{100, 60, 10, 4, {400, 400, 400}, {0, 0, 0}, 48U}, {96, 58, 10, 4, {400, 400, 400}, {0, 0, 0}, 48U}, {98, 59, 10, 4, {400, 400, 400}, {0, 0, 0}, 48U}};
+  Scene *s[3];
+  Mock mock = {4U, 0U, 0U};
+  GenesisNativeCompat compat;
+  unsigned i, k;
+  memset(&compat, 0, sizeof compat);
+  compat.abi_version = GENESIS_NATIVE_COMPAT_ABI; compat.components = GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_HUD | GENESIS_COMPAT_SPRITES; compat.prepare = mock_prepare; compat.scenery_word = mock_word; compat.hud = mock_hud;
+  s[0] = &a; s[1] = &b; s[2] = &half;
+  reset(119840U, SV_STEREO_OFF);
+  for (i = 0U; i < 3U; ++i) {
+    GenesisFrameExtension *e = &s[i]->ext;
+    build(s[i], &at[i], 0);
+    for (k = 0U; k < 64U * 32U; ++k) put(s[i]->vram, 0xD000U + k * 2U, 0x8000U | (40U + k % 8U));
+    memcpy(s[i]->raster.vram_start, s[i]->vram, sizeof s[i]->vram);
+    for (k = 0U; k < GENESIS_RASTER_MAX_LINES; ++k) s[i]->raster.lines[k].registers[18] = 12U;
+    e->compat = &compat; e->compat_state = &mock; e->compat_components = compat.components; e->compat_caps = GENESIS_CAP_FRAME_VDP | GENESIS_CAP_SCENERY_WORDS | GENESIS_CAP_OVERLAY_RGBA; e->overlay_rgba = overlay; e->layer_rgba = layers;
+    e->vsprite_set = &set;
+    CHECK(genesis_vdp_produce_frame_raster_undigested(s[i]->vram, &s[i]->raster, &s[i]->native) == 0 && genesis_vdp_produce_extension(s[i]->vram, &s[i]->raster, &s[i]->native, e, &s[i]->result) == 0 && s[i]->result.shift == -10, "the band renders beside the middle");
+    if (i < 2U) run(s[i]);
+  }
+  CHECK(fx.ready && fx.plan.phase[0] == HALF && memcmp(fx.view[0].wide, half.wide, sizeof half.wide) == 0, "the band of an in-between picture is where the finished frames have it");
+  half.ext.vsprite_set = NULL;
+  CHECK(genesis_vdp_produce_extension(half.vram, &half.raster, &half.native, &half.ext, &half.result) == 0 && memcmp(fx.view[0].wide, half.wide, sizeof half.wide) != 0, "a provider without virtual sprites has it in the middle of the view");
+}
+
 /* ADR 0380: per-column vertical scroll in a wide view. Every 16-pixel column of the plane has a height of its own that moves from frame to frame; VSRAM holds those of the picture, the provider those beside it. The whole
  * wide picture must be the plane drawn column by column (computed here, not by the renderer), and an in-between picture the plane and its columns half way, also when the scroll passes a multiple of 16. */
 static GenesisVdpColumnScroll g_given;
@@ -357,6 +386,7 @@ int main(void) {
   test_cut();
   test_stereo();
   test_provider();
+  test_window_band();
   test_inert();
   fx_free(&fx);
   if (failures == 0) puts("genesis_viewer_effects_test: ok");
