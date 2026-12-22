@@ -237,6 +237,10 @@ sh2_stop sat_cd_edge(sat_cd *cd) {
   cd->fad = fad;
   if (++cd->next_fad == cd->stop_fad) {
     cd->hirq |= cd->file_partition ? SAT_EFLS : SAT_PEND;
+    // A play ends when the drive reaches its end address, so that is the
+    // position a finished play reports, not its last sector (Mednafen
+    // reference). The file library waits for it before it starts another read.
+    cd->fad = cd->stop_fad;
     cd->sector_due = cd->file_partition = cd->stop_fad = cd->playing = 0;
   } else
     cd->sector_due += cd->period;
@@ -373,7 +377,7 @@ static sh2_stop filesystem(sat_cd *cd, unsigned op, unsigned last) {
         for (unsigned j = offset; j < sectors; j++) {
           memcpy(append(cd, part), cd->disc + (block + j) * 2048u, 2048);
         }
-        cd->fad = 150 + block + sectors - 1;
+        cd->fad = 150 + block + sectors;
         response(cd, 0x200, 0, 0, 0, 512 | SAT_CSCT);
         return SH2_OK;
       }

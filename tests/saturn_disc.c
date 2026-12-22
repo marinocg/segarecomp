@@ -278,6 +278,9 @@ static void streaming(sat_cd *cd) {
   request(0x1080, 150, 0x8000, ROOM + 4);
   assert(sat_run(&board, ROOM + 4) == SH2_BUDGET && cd->partitions[0].count == ROOM + 4);
   assert(!(cd->hirq & SAT_BFUL) && !cd->playing);
+  // The paused drive reports the end address, one past the last sector.
+  request(0, 0, 0, 0);
+  assert(get(SAT_CR1) >> 8 == 2 && get(SAT_CR1 + 12) == 150 + ROOM + 4);
   request(0x5000, 0, 0, 0);
   assert(get(SAT_CR1 + 4) == SAT_DEPTH - ROOM - 4 && get(SAT_CR1 + 12) == SAT_DEPTH);
   request(0x6200, 0, 0, ROOM + 4);

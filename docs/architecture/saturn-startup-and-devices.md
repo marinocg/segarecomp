@@ -407,6 +407,8 @@ layout is cited.
   when it reads the IP sectors.
 - **Play Disc (0x10)**: CR3's high byte is the play mode. The end position's sector-count flag is
   bit 7 of CR3's low byte. That form is normalized to the existing count encoding.
+- **End of a play or file read:** the paused drive reports the end address, one past the last sector
+  read (Mednafen reference, not hardware-qualified).
 - **CD buffer:** 200 sector buffers shared by every partition (`SAT_DEPTH`). A partition may hold
   any part of them, so a title can leave a long stream buffered and start another read. A full
   buffer sets BFUL and holds the drive until a sector is freed.
