@@ -8,7 +8,7 @@
 enum { SAT_SYNTH_FRAMES = 4096 };
 
 typedef struct {
-  int32_t at;        // sample position, forwards or backwards
+  uint16_t at;       // sample position from the start address
   uint32_t fraction; // of a sample, in 1/16384
   uint16_t level;    // attenuation of the envelope, 0 (full) to 0x3ff (silent)
   uint8_t stage;     // attack, decay 1, decay 2, release

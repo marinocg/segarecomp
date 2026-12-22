@@ -39,6 +39,7 @@ static int next(unsigned side) {
 // Full volume keeps 127/128 of a sample.
 static int full(int x) { return x * 127 >> 7; }
 
+enum { BACK = 100 };
 static void order(unsigned loop, const int *expected, unsigned count) {
   fresh(loop, 2, 6);
   for (unsigned i = 0; i < 16; ++i)
@@ -48,7 +49,11 @@ static void order(unsigned loop, const int *expected, unsigned count) {
   sat_synth_keys(&s, 1);
   for (unsigned i = 0; i < count; ++i) {
     int got = next(0);
-    assert(got == (expected[i] < 0 ? 0 : full(1000 * (expected[i] + 1))));
+    // BACK + n: running backwards the voice is 1/64 past sample n, on its way from n + 1.
+    int at = expected[i], x = at < 0 ? 0 : 1000 * (at % BACK + 1);
+    if (at >= BACK)
+      x = (x + 63 * (x + 1000)) >> 6;
+    assert(got == full(x));
   }
 }
 
@@ -56,8 +61,8 @@ int main(void) {
   // Every loop mode, by sample number: loop start 2, loop end 6.
   static const int once[] = {0, 1, 2, 3, 4, 5, -1, -1, -1};
   static const int forwards[] = {0, 1, 2, 3, 4, 5, 2, 3, 4, 5, 2};
-  static const int backwards[] = {0, 1, 5, 4, 3, 2, 5, 4, 3, 2, 5};
-  static const int both[] = {0, 1, 2, 3, 4, 5, 5, 4, 3, 2, 2, 3, 4, 5, 5};
+  static const int backwards[] = {0, 1, 105, 104, 103, 102, 105, 104, 103, 102, 105};
+  static const int both[] = {0, 1, 2, 3, 4, 5, 105, 104, 103, 102, 2, 3, 4, 5, 105};
   order(0, once, sizeof once / sizeof *once);
   order(1, forwards, sizeof forwards / sizeof *forwards);
   order(2, backwards, sizeof backwards / sizeof *backwards);
@@ -106,6 +111,36 @@ int main(void) {
   assert(next(0) == full(0x4000) >> 1);
   m.sound_control[1] = 0;
   assert(next(0) == 0);
+
+  // The envelope bypass keeps a released voice at full volume.
+  fresh(1, 0, 4);
+  memset(m.sound_ram, 0x40, 16);
+  reg(0, 0, 0x830);
+  reg(0, 5, 0x8000 | 1u << 10 | 31);
+  sat_synth_keys(&s, 1);
+  assert(next(0) == full(0x4000));
+  sat_synth_keys(&s, 0);
+  for (unsigned i = 0; i < 2000; ++i)
+    assert(next(0) == full(0x4000));
+
+  // A short wave repeats within the lowest of the loop end's bits 7 to 10.
+  fresh(1, 0, 256 + 128);
+  for (unsigned i = 0; i < 512; ++i)
+    ram16(i, 10 * (int)i);
+  reg(0, 5, 1u << 10);
+  reg(0, 8, 0x8000);
+  sat_synth_keys(&s, 1);
+  for (int i = 0; i < 384; ++i)
+    assert(next(0) == full(10 * (i & 127)));
+
+  // Half a megabyte is fitted; a sample that runs past it goes quiet.
+  fresh(1, 0, 60);
+  memset(m.sound_ram, 0x40, sizeof m.sound_ram);
+  reg(0, 0, 0x837);
+  reg(0, 1, 0xfffe);
+  reg(0, 5, 1u << 10);
+  sat_synth_keys(&s, 1);
+  assert(next(0) == full(0x4000) && next(0) == full(0x4000) && next(0) == 0);
 
   // Release at rate 24 adds one step in two samples: 1024 steps of silence take 2048 samples,
   // and two rates less take twice as long. A voice is inaudible long before it is off.
@@ -162,7 +197,7 @@ int main(void) {
   reg(0, 11, 0);
   reg(1, 11, 7u << 5);        // effect output 1, both sides
   reg(2, 11, 7u << 5 | 0x0f); // effect output 2, right only
-  m.sound_control[2] = 0;
+  m.sound_control[3] = 0x20;  // the delay memory is out of the voice's way
   const uint16_t program[][4] = {
       // SUM = INPUT(MIXS 3) * COEF 0
       {0, 0x8000 | 1u << 13 | 0x23u << 6, 0x0002, 0},

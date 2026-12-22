@@ -70,37 +70,32 @@ static void envelope(sat_voice *v, const uint8_t *slot, uint32_t clock) {
     v->stage = DECAY1;
 }
 
-// Keeps the position inside the loop, or ends the voice. A
+// Keeps the 16-bit position inside the loop, or ends the voice. One correction
+// a sample, so a pitch that crosses a short loop faster than that runs away. A
 // direction change mirrors the position at the loop point it passed.
 static void loop(sat_voice *v, const uint8_t *slot) {
   const unsigned mode = field(slot, 0) >> 5 & 3;
-  const int32_t start = (int32_t)field(slot, 2), end = (int32_t)field(slot, 3),
-                length = end - start;
+  const uint32_t start = field(slot, 2), end = field(slot, 3), length = end - start;
   if (!v->looped) {
-    if (v->at < start)
+    if (v->at < start || v->at == 0xffff)
       return;
     v->looped = 1;
     if (mode == 2) { // forwards to the loop, then backwards through it for good
       v->backward = 1;
-      v->at = start + end - 1 - v->at;
+      v->at = (uint16_t)(start + end - 1 - v->at);
     }
-  }
-  if (mode == 0) {
-    v->playing = v->at < end;
     return;
   }
-  if (length <= 0) {
-    v->at = start;
-    v->backward = 0;
+  const uint32_t after = (v->at + 1u) & 0xffff;
+  if (v->backward ? after > (mode & 2 ? start : end) : after <= end)
     return;
-  }
-  // A pitch of several octaves can cross a short loop more than once.
-  while (v->backward ? v->at < start : v->at >= end)
-    if (mode == 3) {
-      v->at = 2 * (v->backward ? start : end) - 1 - v->at;
-      v->backward ^= 1;
-    } else
-      v->at += v->backward ? length : -length;
+  if (mode == 0)
+    v->playing = 0;
+  if (mode == 3) {
+    v->at = (uint16_t)(2 * (v->backward ? start : end) - 1 - v->at);
+    v->backward ^= 1;
+  } else
+    v->at = (uint16_t)(v->backward && mode == 2 ? v->at + length : v->at - length);
 }
 
 static int lfo_wave(unsigned wave, unsigned phase, uint32_t noise, int centred) {
@@ -120,13 +115,18 @@ static int lfo_wave(unsigned wave, unsigned phase, uint32_t noise, int centred) 
   }
 }
 
-static int fetch(const sat_machine *m, const uint8_t *slot, int32_t at) {
-  const uint32_t base = (field(slot, 0) & 15) << 16 | field(slot, 1),
-                 mask = sizeof m->sound_ram - 1;
-  if (field(slot, 0) & 16)
-    return (int8_t)m->sound_ram[(base + (uint32_t)at) & mask] * 256;
-  const uint32_t a = ((base & ~1u) + 2 * (uint32_t)at) & mask;
-  return (int16_t)(uint16_t)(m->sound_ram[a] << 8 | m->sound_ram[a + 1]);
+// `at` counts samples from the start address. Nothing answers above the RAM.
+static int fetch(const sat_machine *m, const uint8_t *slot, uint32_t at) {
+  const uint32_t base = (field(slot, 0) & 15) << 16 | field(slot, 1);
+  const unsigned end = field(slot, 3) & 0x780;
+  if ((field(slot, 8) & 0x8000) && end) // a short wave repeats within 128 to 1024 samples
+    at &= (end & (0u - end)) - 1;
+  const int bytes = (field(slot, 0) & 16) != 0;
+  const uint32_t a = (bytes ? base + at : (base & ~1u) + 2 * at) & 0xfffff;
+  if (a >= sizeof m->sound_ram)
+    return 0;
+  return bytes ? (int8_t)m->sound_ram[a] * 256
+               : (int16_t)(uint16_t)(m->sound_ram[a] << 8 | m->sound_ram[a + 1]);
 }
 
 // Send level 7 is full, each step below it halves. Panning lowers one side by
@@ -142,38 +142,54 @@ static void levels(unsigned level, unsigned pan, int side[2]) {
   side[~pan >> 4 & 1] = full;
 }
 
-static int voice(sat_synth *s, const sat_machine *m, unsigned i, uint32_t clock) {
-  static const uint16_t flips[] = {0, 0x7fff, 0x8000, 0xffff}; // SBCTL inverts the data or its sign
+static int32_t extend(uint32_t x, unsigned bits) {
+  const uint32_t sign = 1u << (bits - 1);
+  x &= (sign << 1) - 1;
+  return (int32_t)(x ^ sign) - (int32_t)sign;
+}
+
+static void advance(sat_synth *s, const sat_machine *m, unsigned i, uint32_t clock) {
   sat_voice *v = &s->voice[i];
   const uint8_t *slot = m->sound_slots[i];
-  const unsigned control = field(slot, 0), source = control >> 7 & 3, tuning = field(slot, 9);
-  const int flip = flips[control >> 9 & 3];
-  int sample = 0;
-  if (v->level >= 0x3c0)
+  if (v->level >= 0x3c0 && !(field(slot, 5) & 0x8000))
     v->playing = 0;
   envelope(v, slot, clock);
   if (s->execute)
     key(v, slot, s->keys >> i & 1u);
   loop(v, slot);
-  if (source == 1)
-    sample = (int16_t)(uint16_t)(s->noise << 8);
+}
+
+// How far past its position a voice is, in 1/64 samples. The position of a
+// voice that runs backwards is the sample below the point it has reached.
+static unsigned part(const sat_voice *v) {
+  return (v->fraction >> 8 & 63) ^ (v->backward ? 63 : 0);
+}
+
+static int voice(sat_synth *s, const sat_machine *m, unsigned i) {
+  static const uint16_t flips[] = {0, 0x7fff, 0x8000, 0xffff}; // SBCTL inverts the data or its sign
+  sat_voice *v = &s->voice[i];
+  const uint8_t *slot = m->sound_slots[i];
+  const unsigned source = field(slot, 0) >> 7 & 3, tuning = field(slot, 9);
+  const int flip = flips[field(slot, 0) >> 9 & 3];
+  int sample = (int16_t)(uint16_t)((source == 1 ? s->noise << 8 & 0xffff : 0) ^ (unsigned)flip);
   if (v->playing) {
     const unsigned pitch = field(slot, 8), depth = field(slot, 7) >> 12;
-    int32_t shift = 0;
-    unsigned between = v->fraction >> 8 & 63;
+    int by = 0;
     if (depth > 4) { // frequency modulation by two earlier outputs
       const unsigned x = field(slot, 7) >> 6 & 63, y = field(slot, 7) & 63;
-      int by = (s->stack[(s->position + x) & 63] + s->stack[(s->position + y) & 63]) * 64;
+      by = (s->stack[(s->position + x) & 63] + s->stack[(s->position + y) & 63]) * 64;
       by = (by >> (16 - depth)) & ~1;
-      by += (int)between;
-      shift = by >> 6;
-      between = (unsigned)by & 63;
     }
     if (!source) {
-      const int32_t next = v->backward ? -1 : 1;
-      const int a = (int16_t)(uint16_t)(fetch(m, slot, v->at + shift) ^ flip);
-      const int b = (int16_t)(uint16_t)(fetch(m, slot, v->at + shift + next) ^ flip);
-      sample = (a * (int)(64 - between) + b * (int)between) >> 6;
+      // The second of the two samples is placed with the next voice's fraction,
+      // which only shows when there is modulation to add it to.
+      const unsigned a = (unsigned)(by + (int)part(v)),
+                     b = (unsigned)(by + (int)part(&s->voice[(i + 1) & 31]));
+      const uint32_t first = (uint32_t)extend(a >> 6, 11) + v->at,
+                     second = (uint32_t)extend(b >> 6, 11) + (uint16_t)(v->at + 1);
+      const int low = (int16_t)(uint16_t)(fetch(m, slot, first) ^ flip);
+      const int high = (int16_t)(uint16_t)(fetch(m, slot, second) ^ flip);
+      sample = (low * (int)(64 - (a & 63)) + high * (int)(a & 63)) >> 6;
     }
     const unsigned vibrato = tuning >> 5 & 7;
     int fine = (int)((pitch & 0x7ff) ^ 0x400);
@@ -182,9 +198,9 @@ static int voice(sat_synth *s, const sat_machine *m, unsigned i, uint32_t clock)
       fine += (int)(64 ^ ((pitch & 0x7ff) >> 4)) * wave >> 6;
     }
     v->fraction += (uint32_t)fine << ((pitch >> 11 & 15) ^ 8) >> 4;
-    const int32_t moved = (int32_t)(v->fraction >> 14);
+    const uint32_t moved = v->fraction >> 14;
     v->fraction &= 16383;
-    v->at += v->backward ? -moved : moved;
+    v->at = (uint16_t)(v->backward ? v->at - moved : v->at + moved);
   }
   if (!--v->lfo_left) {
     const unsigned f = tuning >> 10 & 31;
@@ -195,7 +211,8 @@ static int voice(sat_synth *s, const sat_machine *m, unsigned i, uint32_t clock)
     v->lfo = 0;
   s->noise = s->noise >> 1 | ((s->noise >> 5 ^ s->noise) & 1) << 16;
   if (!(field(slot, 6) & 0x100)) { // SDIR sends the sample past every volume
-    unsigned down = v->stage == ATTACK && (field(slot, 4) & 32) ? 0 : v->level;
+    const int bypass = (field(slot, 5) & 0x8000) || (v->stage == ATTACK && (field(slot, 4) & 32));
+    unsigned down = bypass ? 0 : v->level;
     down += (field(slot, 6) & 255) << 2;
     if (tuning & 7)
       down += (unsigned)lfo_wave(tuning >> 3 & 3, v->lfo, s->noise, 0) >> (7 - (tuning & 7));
@@ -204,12 +221,6 @@ static int voice(sat_synth *s, const sat_machine *m, unsigned i, uint32_t clock)
     sample = sample * (int)((down & 63) ^ 127) >> ((down >> 6) + 7);
   }
   return sample;
-}
-
-static int32_t extend(uint32_t x, unsigned bits) {
-  const uint32_t sign = 1u << (bits - 1);
-  x &= (sign << 1) - 1;
-  return (int32_t)(x ^ sign) - (int32_t)sign;
 }
 
 // Delay memory holds 24-bit values as a sign, a 4-bit exponent and 11 bits.
@@ -247,9 +258,18 @@ static void effects(sat_effects *x, const sat_machine *m, unsigned steps) {
   const unsigned ring = field(m->sound_control, 1) & 0x1ff, size = 0x2000u << (ring >> 7 & 3);
   const uint32_t base = (ring & 127) << 12;
   const uint8_t *coef = m->sound_dsp, *madrs = m->sound_dsp + 0x80, *program = m->sound_dsp + 0x100;
-  if (ring != x->ring) {
-    // Silence in this format; an all-zero word is a quarter of full scale.
-    for (unsigned i = 0; i < size; ++i)
+  if (!steps)
+    x->ring = UINT32_MAX; // the memory may serve something else until a program returns
+  else if (ring != x->ring) {
+    // What the console left there, from now on kept apart. RAM nobody wrote is
+    // taken as silence: an all-zero word is a quarter of full scale here, and
+    // what a console powers on with is not known.
+    unsigned used = 0;
+    for (unsigned i = 0; i < size; ++i) {
+      x->echo[i] = base + i < 0x40000 ? (uint16_t)field(m->sound_ram, base + i) : 0;
+      used |= x->echo[i];
+    }
+    for (unsigned i = 0; !used && i < size; ++i)
       x->echo[i] = 0x6000;
     x->ring = ring;
   }
@@ -295,14 +315,16 @@ static void effects(sat_effects *x, const sat_machine *m, unsigned steps) {
     if (b & 32)
       x->mems[b & 31] = x->read_value;
     // The memory access an earlier step asked for.
+    // Words above the RAM read as zero and keep nothing.
     if (x->reading) {
-      const uint32_t at = (x->address - base) & 0x3ffff;
-      const uint16_t word =
-          at < size ? x->echo[at] : (uint16_t)field(m->sound_ram, x->address & 0x3ffff);
+      const uint32_t at = x->address - base;
+      const uint16_t word = x->address > 0x3ffff ? 0
+                            : at < size          ? x->echo[at]
+                                                 : (uint16_t)field(m->sound_ram, x->address);
       x->read_value = x->reading == 2 ? (int16_t)word * 256 : unpack(word);
       x->reading = 0;
     } else if (x->writing) {
-      const uint32_t at = (x->address - base) & 0x3ffff;
+      const uint32_t at = x->address - base;
       if (at < size)
         x->echo[at] = x->write_value;
       x->writing = 0;
@@ -312,7 +334,7 @@ static void effects(sat_effects *x, const sat_machine *m, unsigned steps) {
       address += (unsigned)extend(x->adrs, 12);
     if (!(c & 0x8000))
       address = (address + x->turn) & (size - 1);
-    x->address = ((address & 0xffff) + base) & 0x3ffff;
+    x->address = ((address & 0xffff) + base) & 0x7ffff;
     if (c & 0x2000)
       x->reading = d & 0x100 ? 2 : 1;
     if (c & 0x4000) {
@@ -337,22 +359,23 @@ void sat_synth_run(sat_synth *s, const sat_machine *m, uint64_t sample) {
   const unsigned steps = effect_steps(m);
   for (; s->sample < sample; ++s->sample) {
     int mix[2] = {0, 0};
-    if (steps) {
-      effects(&s->fx, m, steps);
-      memset(s->fx.mixs, 0, sizeof s->fx.mixs);
-      for (unsigned i = 0; i < 16; ++i)
-        for (unsigned k = 0; k < 2; ++k)
-          mix[k] += (int16_t)s->fx.efreg[i] * wet[i][k] >> 14;
-    }
+    // Without a program the effect outputs keep their last value.
+    effects(&s->fx, m, steps);
+    memset(s->fx.mixs, 0, sizeof s->fx.mixs);
+    for (unsigned i = 0; i < 16; ++i)
+      for (unsigned k = 0; k < 2; ++k)
+        mix[k] += (int16_t)s->fx.efreg[i] * wet[i][k] >> 14;
+    for (unsigned i = 0; i < 32; ++i)
+      advance(s, m, i, (uint32_t)s->sample);
     for (unsigned i = 0; i < 32; ++i) {
-      const int out = voice(s, m, i, (uint32_t)s->sample);
+      const int out = voice(s, m, i);
       // Outputs reach the modulation stack four voices later.
       if (!(field(m->sound_slots[(i - 4) & 31], 6) & 0x200))
         s->stack[(s->position - 4) & 63] = s->delay[s->position & 3];
       s->delay[s->position & 3] = (int16_t)out;
       ++s->position;
       const unsigned send = field(m->sound_slots[i], 10);
-      if (steps && (send & 7))
+      if (send & 7)
         s->fx.mixs[send >> 3 & 15] += out * 16 >> (7 - (send & 7));
       mix[0] += out * gain[i][0] >> 14;
       mix[1] += out * gain[i][1] >> 14;
