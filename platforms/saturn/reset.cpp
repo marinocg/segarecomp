@@ -60,7 +60,7 @@ static bool write_shot(const std::string &prefix, const sat_video &v) {
   char name[32];
   snprintf(name, sizeof name, "-%06u.ppm", v.frames);
   std::ofstream out(prefix + name, std::ios::binary);
-  unsigned w = v.width ? v.width : SAT_WIDTH, h = v.output_height ? v.output_height : SAT_HEIGHT;
+  const unsigned w = v.width ? v.width : unsigned{SAT_WIDTH}, h = v.output_height ? v.output_height : unsigned{SAT_HEIGHT};
   out << "P6\n" << w << ' ' << h << "\n255\n";
   for (unsigned y = 0; y < h; ++y)
     for (unsigned x = 0; x < w; ++x) {

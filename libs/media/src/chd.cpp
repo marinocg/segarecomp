@@ -39,8 +39,8 @@ std::uint64_t be(View data, std::size_t at, unsigned width) {
 std::uint16_t crc16(View data) {
   std::uint16_t crc = 0xffff;
   for (std::uint8_t byte : data) {
-    crc = static_cast<std::uint16_t>(crc ^ (byte << 8U));
-    for (int i = 0; i < 8; ++i) crc = static_cast<std::uint16_t>((crc & 0x8000U) ? (crc << 1U) ^ 0x1021U : crc << 1U);
+    crc = static_cast<std::uint16_t>(crc ^ (static_cast<std::uint32_t>(byte) << 8U));
+    for (int i = 0; i < 8; ++i) crc = static_cast<std::uint16_t>((static_cast<std::uint32_t>(crc) << 1U) ^ ((crc & 0x8000U) ? 0x1021U : 0U));
   }
   return crc;
 }
