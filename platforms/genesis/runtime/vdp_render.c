@@ -811,6 +811,9 @@ typedef struct GenesisVdpRowPlane {
   int32_t vscroll[GENESIS_VDP_VSRAM_GROUP_COUNT];  /* [0] only unless per_column */
 } GenesisVdpRowPlane;
 
+static const GenesisVdpViewShift *g_view_shift;   /* ADR 0377 (frame_extension.h): presentation only, NULL outside a viewer's own extra renders */
+void genesis_vdp_view_shift_set(const GenesisVdpViewShift *shift) { g_view_shift = shift; }
+
 static void genesis_vdp_prepare_row_plane(const GenesisVdpRenderContext *ctx, const GenesisRasterLine *line,
                                           GenesisVdpPlaneSelector plane, unsigned row, GenesisVdpRowPlane *out) {
   unsigned width_cells = 0U;
@@ -827,6 +830,11 @@ static void genesis_vdp_prepare_row_plane(const GenesisVdpRenderContext *ctx, co
     out->vscroll[g] = 0;
     /* A group beyond the 20 hardware entries cannot occur on screen (H40 has exactly 20); entry 0 otherwise. */
     (void)genesis_vdp_read_vscroll(line->vsram, line->registers, plane, g * 2U, &out->vscroll[g]);
+  }
+  if (g_view_shift != NULL && row < GENESIS_VIEW_SHIFT_ROWS) {
+    const unsigned p = plane == GENESIS_VDP_PLANE_A ? 0U : 1U;
+    out->hscroll += g_view_shift->plane_dx[p][row];
+    for (unsigned g = 0U; g < (out->per_column ? (unsigned)GENESIS_VDP_VSRAM_GROUP_COUNT : 1U); ++g) out->vscroll[g] += g_view_shift->plane_dy[p][row][g];
   }
 }
 
@@ -918,6 +926,10 @@ static int genesis_vdp_select_row_sprites(const GenesisVdpRenderContext *ctx, co
     if (visited[current] != 0U || addr + GENESIS_VDP_SPRITE_ENTRY_BYTES > GENESIS_VDP_VRAM_BYTES) break;
     visited[current] = 1U;
     entry = genesis_vdp_decode_sprite_entry_ex(&ctx->vram[addr], ctx->geometry.im2 ? 1 : 0);
+    if (g_view_shift != NULL) {
+      entry.x += g_view_shift->sprite_dx[current];
+      entry.y += g_view_shift->sprite_dy[current];
+    }
     top = entry.y;
     bottom = top + (int64_t)entry.height_cells * (int64_t)ctx->geometry.cell_height;
     if ((int64_t)row >= top && (int64_t)row < bottom) {
@@ -1463,6 +1475,30 @@ void genesis_vdp_sprite_suppress_void(void) {
 }
 
 const GenesisFrameArtifact *genesis_vdp_sprite_suppressed_native(void) { return g_suppress_active ? &g_suppressed_native : NULL; }
+
+/* ADR 0377: see frame_extension.h. */
+static struct {
+  uint8_t request[GENESIS_SPRITE_SUPPRESS_BYTES], applied[GENESIS_SPRITE_SUPPRESS_BYTES];
+  int requested, active, voided;
+  GenesisFrameArtifact native;
+} g_suppress_saved;
+const uint8_t *genesis_vdp_sprite_suppress_save(void) {
+  memcpy(g_suppress_saved.request, g_suppress_request, sizeof g_suppress_request);
+  memcpy(g_suppress_saved.applied, g_suppress_applied, sizeof g_suppress_applied);
+  g_suppress_saved.requested = g_suppress_requested;
+  g_suppress_saved.active = g_suppress_active;
+  g_suppress_saved.voided = g_suppress_voided;
+  if (g_suppress_active) g_suppress_saved.native = g_suppressed_native;
+  return g_suppress_active ? g_suppress_saved.applied : NULL;
+}
+void genesis_vdp_sprite_suppress_restore(void) {
+  memcpy(g_suppress_request, g_suppress_saved.request, sizeof g_suppress_request);
+  memcpy(g_suppress_applied, g_suppress_saved.applied, sizeof g_suppress_applied);
+  g_suppress_requested = g_suppress_saved.requested;
+  g_suppress_active = g_suppress_saved.active;
+  g_suppress_voided = g_suppress_saved.voided;
+  if (g_suppress_active) g_suppressed_native = g_suppress_saved.native;
+}
 
 int genesis_vdp_produce_frame_raster_presented_aux(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster,
                                                    GenesisFrameArtifact *frame_out, GenesisVdpFrameAux *aux_out) {

@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "sv_effects.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -89,6 +91,11 @@ typedef struct SvVideoSettings {
   SvSideStyle widescreen_side_style; /* SEG-123: side-area presentation of a generic extension, default Comfort */
   int widescreen_width;         /* SEG-123: target presentation aspect 0 (4:3) .. 100 (16:9), linear in the ratio; default 100 */
   SvDisplayRatio widescreen_ratio; /* SEG-139: exact target aspect (4:3 .. 32:9); {0, 0} (default) = unset: the legacy widescreen_width above applies unchanged. Global file only, never in a per-game profile */
+  /* ADR 0377: presentation effects; offered only when the console adapter names them (sv_host_set_effects). Defaults: all off. */
+  SvStereoMode stereo;          /* anaglyph 3D */
+  int stereo_depth;             /* SV_STEREO_DEPTH_MIN..MAX pixels between the eyes for the far plane */
+  int fps_target;               /* SV_FPS_CONSOLE, SV_FPS_DISPLAY or SV_FPS_MIN..MAX pictures per second */
+  SvBlendMode blend;            /* dither blending */
   int window_w, window_h;                /* last windowed size in points, 0 = default */
 } SvVideoSettings;
 
@@ -110,6 +117,7 @@ typedef struct SvSettings {
   int menu_key;      /* scancode of the pause-menu key; Escape always works too */
   SvBindings bind[SV_SYSTEM_COUNT];
   char pad_name[64]; /* preferred gamepad name for Player 1, empty = first connected */
+  int cpu_speed;     /* ADR 0378: 0 = the console's processor speed (default), 1..SV_CPU_SPEED_MAX = faster steps; offered only when the adapter names SV_FX_CPU. It changes the game's timing. */
   int rumble;        /* SEG-153-T085: 1 = a mod's rumble requests drive the gamepads (default), 0 = never */
   int ratio_rejected; /* SEG-139: transient, never saved: 1 when the loaded file held a video.widescreen_ratio that is not a valid 4:3..32:9 ratio and was ignored (the legacy width applies); cleared when the user picks an aspect */
 } SvSettings;

@@ -98,6 +98,12 @@ static int preset_hook(void *ctx, SvHost *host, int iteration) {
   }
 }
 
+static int page_has(SvHost *h, int id) {
+  const SvPage *p = sv_menu_top(&h->menu);
+  int i;
+  for (i = 0; p != NULL && i < p->count; ++i) if (p->items[i].id == id) return 1;
+  return 0;
+}
 static void ui_scale_tests(void) {
   CHECK(sv_host_ui_scale(320, 240) == 1 && sv_host_ui_scale(768, 576) == 1 && sv_host_ui_scale(1280, 720) == 1, "small and 720p windows use 1x text (13 px)");
   CHECK(sv_host_ui_scale(1920, 1080) == 2 && sv_host_ui_scale(2560, 1440) == 3 && sv_host_ui_scale(3840, 2160) == 4, "the text grows with the display: 2x at 1080p, 3x at 1440p, 4x at 4K");
@@ -1058,6 +1064,24 @@ int main(void) {
     sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_GO_AUDIO, 0});
     sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_AUDIO_DEFAULTS, 0});
     CHECK(host->settings.audio.volume == 100 && !host->settings.audio.muted, "audio restore resets gain/mute through the actual page action, even without an audio device");
+    {   /* ADR 0377 / 0378: only the enhancements an adapter names are offered; the depth row follows the stereo choice; restoring the video defaults turns everything off */
+      sv_menu_reset(&host->menu);
+      sv_pages_open_main(host);
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_GO_VIDEO, 0});
+      CHECK(!page_has(host, I_FPS_TARGET) && !page_has(host, I_BLEND) && !page_has(host, I_STEREO) && !page_has(host, I_CPU), "a console without enhancements shows none");
+      sv_host_set_effects(host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU);
+      sv_pages_rebuild(host);
+      CHECK(page_has(host, I_FPS_TARGET) && page_has(host, I_BLEND) && page_has(host, I_STEREO) && page_has(host, I_CPU) && !page_has(host, I_STEREO_DEPTH), "the Genesis enhancements are offered");
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_FPS_TARGET, 4});
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_BLEND, SV_BLEND_CHECKER});
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_CPU, 2});
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_STEREO, SV_STEREO_RED_CYAN});
+      CHECK(host->settings.video.fps_target == 144 && host->settings.video.blend == SV_BLEND_CHECKER && host->settings.cpu_speed == 2 && host->settings.video.stereo == SV_STEREO_RED_CYAN && page_has(host, I_STEREO_DEPTH), "each choice is applied and the depth row appears");
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_VIDEO_DEFAULTS, 0});
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_YES, 0});
+      CHECK(host->settings.video.fps_target == SV_FPS_CONSOLE && host->settings.video.blend == SV_BLEND_OFF && host->settings.cpu_speed == 0 && host->settings.video.stereo == SV_STEREO_OFF, "restoring the defaults turns them all off");
+      sv_host_set_effects(host, 0u);
+    }
     sv_menu_reset(&host->menu);
     sv_host_present(host, frame, 320, 224, 960);
     CHECK(sv_host_settings(host)->video.preset == SV_CRT_PIXEL_PERFECT, "starts on Pixel Perfect");

@@ -393,6 +393,23 @@ segarecomp_enable_warnings(genesis_extension_tests)
 add_test(NAME genesis_extension_tests COMMAND genesis_extension_tests)
 set_property(TEST genesis_extension_tests APPEND PROPERTY LABELS full fast)
 
+# ADR 0377: the viewer's presentation effects (in-between pictures, stereo views, dither blending) against frames the VDP renders at the very same positions.
+add_executable(genesis_viewer_effects_test genesis_viewer_effects_test.c)
+target_link_libraries(genesis_viewer_effects_test PRIVATE segarecomp::runtime_genesis)
+target_include_directories(genesis_viewer_effects_test PRIVATE ${PROJECT_SOURCE_DIR}/libs/viewer/include ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer)
+set_target_properties(genesis_viewer_effects_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+segarecomp_enable_warnings(genesis_viewer_effects_test)
+add_test(NAME genesis_viewer_effects_test COMMAND genesis_viewer_effects_test)
+set_property(TEST genesis_viewer_effects_test APPEND PROPERTY LABELS full fast)
+
+# ADR 0378: the optional faster M68K clock.
+add_executable(genesis_m68k_clock_test genesis_m68k_clock_test.c)
+target_link_libraries(genesis_m68k_clock_test PRIVATE segarecomp::runtime_genesis)
+set_target_properties(genesis_m68k_clock_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+segarecomp_enable_warnings(genesis_m68k_clock_test)
+add_test(NAME genesis_m68k_clock_test COMMAND genesis_m68k_clock_test)
+set_property(TEST genesis_m68k_clock_test APPEND PROPERTY LABELS full fast)
+
 # SEG-124 (ADR 0267): the generic native-compatibility hook (mock provider), the work-RAM snapshot timing, and the Sonic 1 provider on a synthetic RAM image.
 add_executable(genesis_native_compat_tests genesis_native_compat_test.cpp)
 target_link_libraries(genesis_native_compat_tests PRIVATE segarecomp::runtime_genesis segarecomp::media)

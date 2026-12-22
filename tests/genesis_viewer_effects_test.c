@@ -1,0 +1,222 @@
+/* ADR 0377: the presentation effects of the Genesis viewer on project-authored synthetic VDP scenes (no ROM, no clock, no window).
+ *
+ * The standard is exact. A picture between two frames must be byte-identical to what the VDP itself renders when the scroll registers, the scroll table and the sprite table really hold the values in between, in the
+ * native picture and in the widescreen columns; the right eye must be the frame with only the far plane and the sprites moved. Strict C11. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "viewer_effects.h"
+
+static int failures = 0;
+#define CHECK(cond, what) do { if (!(cond)) { ++failures; printf("FAIL: %s (line %d)\n", what, __LINE__); } } while (0)
+#define SIDE 40U
+#define HALF 32768U
+
+typedef struct Place { int ha, hb, va, vb, x[3], y[3]; unsigned tile1; } Place;
+typedef struct Scene { uint8_t vram[GENESIS_VDP_VRAM_BYTES]; GenesisRasterFrameState raster; GenesisFrameArtifact native; uint8_t wide[(320U + 2U * SIDE) * 224U * 3U]; GenesisFrameExtension ext; GenesisExtensionResult result; } Scene;
+
+static void put(uint8_t *m, unsigned a, unsigned v) { m[a] = (uint8_t)(v >> 8); m[a + 1U] = (uint8_t)v; }
+static uint32_t g_seed;
+static unsigned rnd(void) { g_seed = g_seed * 1664525U + 1013904223U; return g_seed >> 8; }
+
+static int plan40(void *ctx, unsigned w, unsigned h, unsigned *side) { (void)ctx; (void)w; (void)h; *side = SIDE; return 0; }
+
+/* Random tiles and name tables (the same in every scene), scroll and sprites from `p`; `line_mode`: a scroll value per line (each line its own offset). */
+static void build(Scene *s, const Place *p, int line_mode) {
+  uint16_t regs[GENESIS_VDP_REGISTER_COUNT];
+  uint8_t cram[GENESIS_VDP_CRAM_BYTES], vsram[GENESIS_VDP_VSRAM_BYTES];
+  unsigned i;
+  memset(s, 0, sizeof *s);
+  memset(regs, 0, sizeof regs);
+  memset(vsram, 0, sizeof vsram);
+  g_seed = 7U;
+  for (i = 0x20U; i < 0x4000U; ++i) s->vram[i] = (uint8_t)(rnd() & (rnd() % 3U == 0U ? 0x00U : 0xFFU));
+  for (i = 0U; i < 0x1000U; i += 2U) { put(s->vram, 0xC000U + i, (rnd() % 4U << 13) | (rnd() % 2U << 15) | (rnd() % 400U)); put(s->vram, 0xE000U + i, (rnd() % 4U << 13) | (rnd() % 400U + 1U)); }
+  for (i = 0U; i < 64U; ++i) put(cram, i * 2U, (rnd() % 512U) << 1);
+  for (i = 0U; i < 224U; ++i) {
+    put(s->vram, 0xFC00U + i * 4U, (unsigned)(p->ha + (line_mode ? (int)(i % 7U) : 0)) & 0x3FFU);
+    put(s->vram, 0xFC02U + i * 4U, (unsigned)(p->hb + (line_mode ? (int)(i / 9U) : 0)) & 0x3FFU);
+  }
+  put(vsram, 0U, (unsigned)p->va & 0x3FFU);
+  put(vsram, 2U, (unsigned)p->vb & 0x3FFU);
+  for (i = 0U; i < 3U; ++i) {
+    put(s->vram, 0xF800U + i * 8U, (unsigned)(p->y[i] + 128));
+    put(s->vram, 0xF802U + i * 8U, 0x0500U | (i < 2U ? i + 1U : 0U));
+    put(s->vram, 0xF804U + i * 8U, 0x8000U | (i == 1U ? p->tile1 : 40U + 8U * i));
+    put(s->vram, 0xF806U + i * 8U, (unsigned)(p->x[i] + 128));
+  }
+  regs[1] = 0x04U; regs[2] = 0x30U; regs[3] = 0x34U; regs[4] = 0x07U; regs[5] = 0x7CU; regs[11] = line_mode ? 0x03U : 0x00U; regs[12] = 0x81U; regs[13] = 0x3FU; regs[16] = 0x01U;
+  for (i = 0U; i < GENESIS_RASTER_MAX_LINES; ++i) {
+    memcpy(s->raster.lines[i].registers, regs, sizeof regs);
+    memcpy(s->raster.lines[i].cram, cram, sizeof cram);
+    memcpy(s->raster.lines[i].vsram, vsram, sizeof vsram);
+  }
+  memcpy(s->raster.vram_start, s->vram, sizeof s->vram);
+  s->raster.has_vram_journal = 1U;
+  s->ext.request = GENESIS_EXT_MODE_SPRITES;
+  s->ext.plan = plan40;
+  s->ext.pixels = s->wide;
+  s->ext.capacity = sizeof s->wide;
+  CHECK(genesis_vdp_produce_frame_raster_undigested(s->vram, &s->raster, &s->native) == 0, "the scene renders");
+  CHECK(genesis_vdp_produce_extension(s->vram, &s->raster, &s->native, &s->ext, &s->result) == 0, "the scene's extension renders");
+}
+
+static uint8_t g_rgb[320U * 224U * 3U];
+static const uint8_t *rgb_of(const Scene *s) { CHECK(fx_rgb(&s->native, g_rgb) == 0, "rgb"); return g_rgb; }
+
+static Scene a, b, half;
+static GenesisViewerEffects fx;
+
+static void run(const Scene *s) { fx_produce(&fx, s->vram, &s->raster, &s->native, &s->ext, &s->result); }
+static void reset(uint32_t target, SvStereoMode stereo) {
+  fx_free(&fx);
+  memset(&fx, 0, sizeof fx);
+  fx.guest_mhz = 59920U;
+  fx.target_mhz = target;
+  fx.stereo = stereo;
+  fx.depth = 4;
+}
+
+static void between_is_exact(const Place *p, const Place *c, const Place *m, int line_mode, const char *what) {
+  build(&a, p, line_mode); build(&b, c, line_mode); build(&half, m, line_mode);
+  reset(119840U, SV_STEREO_OFF);
+  run(&a);
+  CHECK(fx.ready && fx.plan.count == 2, "two pictures per frame at twice the console's rate");
+  CHECK(memcmp(fx.view[0].native, rgb_of(&a), sizeof g_rgb) == 0 && memcmp(fx.view[1].wide, a.wide, sizeof a.wide) == 0, "the first frame has nothing to move from: it is shown as it is");
+  run(&b);
+  CHECK(fx.ready && fx.plan.phase[0] == HALF && fx.plan.phase[1] == 65536U, "the phases");
+  CHECK(memcmp(fx.view[0].native, rgb_of(&half), sizeof g_rgb) == 0, what);
+  CHECK(memcmp(fx.view[0].wide, half.wide, sizeof half.wide) == 0, what);
+  CHECK(memcmp(fx.view[1].native, rgb_of(&b), sizeof g_rgb) == 0 && memcmp(fx.view[1].wide, b.wide, sizeof b.wide) == 0, "the last picture is the finished frame");
+}
+
+static void test_between(void) {
+  const Place p = {100, 60, 10, 4, {50, 200, -20}, {60, 90, 100}, 48U};
+  const Place c = {92, 56, 16, 6, {58, 196, -10}, {50, 90, 104}, 48U}, m = {96, 58, 13, 5, {54, 198, -15}, {55, 90, 102}, 48U};
+  between_is_exact(&p, &c, &m, 0, "full-screen scroll and sprites are half way");
+  between_is_exact(&p, &c, &m, 1, "per-line scroll and sprites are half way");
+  {   /* across the end of the 512 x 256 plane, both ways */
+    const Place p2 = {2, 510, 254, 2, {50, 200, 0}, {60, 90, 100}, 48U}, c2 = {-6 + 512, 2, 2, 254, {50, 200, 0}, {60, 90, 100}, 48U}, m2 = {-2 + 512, 0, 0, 0, {50, 200, 0}, {60, 90, 100}, 48U};
+    between_is_exact(&p2, &c2, &m2, 0, "a scroll that wraps takes the short way");
+  }
+  {   /* sprite 1 changes its tiles next to sprite 0, which does not: the figure stays whole */
+    const Place p3 = {0, 0, 0, 0, {100, 116, 250}, {60, 60, 100}, 48U}, c3 = {0, 0, 0, 0, {108, 124, 250}, {60, 60, 100}, 64U}, m3 = {0, 0, 0, 0, {104, 120, 250}, {60, 60, 100}, 64U};
+    between_is_exact(&p3, &c3, &m3, 0, "an animated part follows its neighbour");
+  }
+}
+
+static void test_cut(void) {
+  const Place p = {100, 60, 10, 4, {50, 200, -20}, {60, 90, 100}, 48U}, c = {300, 200, 10, 4, {58, 196, -10}, {50, 90, 104}, 48U};
+  build(&a, &p, 0); build(&b, &c, 0);
+  reset(119840U, SV_STEREO_OFF);
+  run(&a); run(&b);
+  CHECK(fx.ready && fx.plan.count == 2 && memcmp(fx.view[0].native, rgb_of(&b), sizeof g_rgb) == 0 && memcmp(fx.view[0].wide, b.wide, sizeof b.wide) == 0, "a camera jump is a cut: the new frame at once, nothing half way");
+}
+
+static void test_stereo(void) {
+  const Place c = {92, 56, 16, 6, {58, 196, -10}, {50, 90, 104}, 48U}, right = {92, 60, 16, 6, {57, 195, -11}, {50, 90, 104}, 48U};
+  static uint8_t left_rgb[sizeof g_rgb];
+  size_t i, wrong = 0U;
+  build(&a, &c, 0); build(&b, &right, 0);
+  memcpy(left_rgb, rgb_of(&a), sizeof left_rgb);
+  reset(0U, SV_STEREO_RED_CYAN);
+  run(&a);
+  CHECK(fx.ready && fx.plan.count == 1, "one stereo picture per frame");
+  (void)rgb_of(&b);
+  for (i = 0U; i < sizeof g_rgb; i += 3U) {
+    const unsigned luma = (77U * left_rgb[i] + 150U * left_rgb[i + 1U] + 29U * left_rgb[i + 2U] + 128U) >> 8;
+    wrong += fx.view[0].native[i] != luma || fx.view[0].native[i + 1U] != g_rgb[i + 1U] || fx.view[0].native[i + 2U] != g_rgb[i + 2U];
+  }
+  CHECK(wrong == 0U, "red carries the frame, green and blue the frame with Plane B 4 pixels farther and the sprites 1 pixel nearer");
+  for (wrong = 0U, i = 0U; i < sizeof a.wide; i += 3U) wrong += fx.view[0].wide[i + 1U] != b.wide[i + 1U] || fx.view[0].wide[i + 2U] != b.wide[i + 2U];
+  CHECK(wrong == 0U, "the widescreen columns are stereo too");
+}
+
+/* A provider whose curtain is `cover` columns wide and which leaves sprite 0 out. */
+typedef struct Mock { unsigned cover, prepared, drawn; } Mock;
+static void mock_prepare(void *state, const GenesisCompatFrame *f, GenesisCompatDecision *out) {
+  uint8_t mask[GENESIS_SPRITE_SUPPRESS_BYTES] = {1U};
+  ++((Mock *)state)->prepared;
+  out->accepted = f->requested; out->left_px = 30; out->has_left_px = 1U;
+  genesis_vdp_sprite_suppress_set(mask);
+}
+static int mock_word(void *state, unsigned plane, unsigned row, int x, int hs, int vs, uint16_t *word) { (void)state; (void)plane; (void)row; (void)x; (void)hs; (void)vs; (void)word; return GENESIS_COMPAT_WORD_GENERIC; }
+static int mock_hud(void *state, GenesisCompatOverlay *out) {
+  Mock *m = (Mock *)state;
+  unsigned x, y;
+  ++m->drawn;
+  out->layer_count = 1U;
+  out->layers[0].width = 32U; out->layers[0].height = 224U; out->layers[0].reference = 1U;
+  for (y = 0U; y < 224U; ++y) for (x = 0U; x < m->cover; ++x) memset(out->layer_rgba + ((size_t)y * 32U + x) * 4U, 0xFF, 4U);
+  return 1;
+}
+
+static void test_provider(void) {
+  static uint8_t overlay[GENESIS_COMPAT_OVERLAY_BYTES], layers[GENESIS_COMPAT_LAYER_BYTES];
+  static GenesisFrameArtifact suppressed;
+  const Place p = {100, 60, 10, 4, {50, 200, -20}, {60, 90, 100}, 48U}, c = {96, 58, 10, 4, {50, 200, -20}, {60, 90, 100}, 48U};
+  Mock mock = {12U, 0U, 0U};
+  GenesisNativeCompat compat;
+  Scene *s[2];
+  int i;
+  memset(&compat, 0, sizeof compat);
+  compat.abi_version = GENESIS_NATIVE_COMPAT_ABI; compat.components = GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_HUD; compat.prepare = mock_prepare; compat.scenery_word = mock_word; compat.hud = mock_hud;
+  s[0] = &a; s[1] = &b;
+  build(&a, &p, 0); build(&b, &c, 0);
+  reset(119840U, SV_STEREO_RED_CYAN);
+  for (i = 0; i < 2; ++i) {
+    GenesisFrameExtension *e = &s[i]->ext;
+    e->compat = &compat; e->compat_state = &mock; e->compat_components = compat.components; e->compat_caps = GENESIS_CAP_FRAME_VDP | GENESIS_CAP_SCENERY_WORDS | GENESIS_CAP_OVERLAY_RGBA; e->overlay_rgba = overlay; e->layer_rgba = layers;
+    mock.cover = i == 0 ? 12U : 8U;
+    CHECK(genesis_vdp_produce_extension(s[i]->vram, &s[i]->raster, &s[i]->native, e, &s[i]->result) == 0 && s[i]->result.sprites_suppressed == 1U && s[i]->result.shift == -10, "the provider places the picture and leaves a sprite out");
+    CHECK(genesis_vdp_sprite_suppressed_native() != NULL, "the picture without it exists");
+    suppressed = *genesis_vdp_sprite_suppressed_native();
+    run(s[i]);
+    fx_keep_layers(&fx, e, &s[i]->result);
+    CHECK(fx.ready && fx.have_suppressed, "the effects cover the provider's frame");
+    if (i == 1) {   /* smooth motion alone: the last picture is the finished frame, also in the version without the left-out sprite */
+      static GenesisViewerEffects saved;
+      static uint8_t want[sizeof g_rgb];
+      saved = fx;
+      memset(&fx, 0, sizeof fx);
+      fx.guest_mhz = 59920U; fx.target_mhz = 119840U;
+      CHECK(fx_rgb(&suppressed, want) == 0, "rgb");
+      fx.motion[0] = saved.motion[saved.current ^ 1U];
+      run(s[1]);
+      CHECK(fx.ready && fx.plan.phase[1] == 65536U && memcmp(fx.view[1].suppressed, want, sizeof want) == 0, "the finished picture without the left-out sprite is the finished frame's, not the in-between picture's");
+      CHECK(memcmp(fx.view[0].suppressed, want, sizeof want) != 0, "and the in-between one moved");
+      fx_free(&fx);
+      fx = saved;
+    }
+    CHECK(genesis_vdp_sprite_suppressed_native() != NULL && memcmp(suppressed.pixels, genesis_vdp_sprite_suppressed_native()->pixels, sizeof suppressed.pixels) == 0, "the presenter still finds the finished frame's own picture");
+  }
+  CHECK(mock.prepared == 2U && mock.drawn == 2U, "the provider is asked once per frame, whatever is rendered again");
+  CHECK(fx.use_between, "the panel became narrower");
+  for (i = 0; i < 224; ++i) {
+    const uint8_t *now = layers + (size_t)i * 128U, *mid = fx.layers_between + (size_t)i * 128U;
+    if (now[7U * 4U + 3U] != 0xFFU || now[8U * 4U + 3U] != 0U || mid[11U * 4U + 3U] != 0xFFU || mid[12U * 4U + 3U] != 0U) { CHECK(0, "an in-between picture keeps the wider panel, the finished one its own"); break; }
+  }
+}
+
+static void test_inert(void) {
+  const Place c = {92, 56, 16, 6, {58, 196, -10}, {50, 90, 104}, 48U};
+  static GenesisFrameArtifact again;
+  build(&a, &c, 1);
+  reset(119840U, SV_STEREO_GREEN_MAGENTA);
+  run(&a); run(&a);
+  CHECK(genesis_vdp_produce_frame_raster_undigested(a.vram, &a.raster, &again) == 0 && memcmp(&again, &a.native, sizeof again) == 0, "after the effects ran the renderer draws the frame as before");
+  reset(0U, SV_STEREO_OFF);
+  CHECK(!fx_active(&fx), "all off is inactive");
+}
+
+int main(void) {
+  test_between();
+  test_cut();
+  test_stereo();
+  test_provider();
+  test_inert();
+  fx_free(&fx);
+  if (failures == 0) puts("genesis_viewer_effects_test: ok");
+  return failures != 0;
+}

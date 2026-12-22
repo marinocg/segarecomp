@@ -3058,6 +3058,12 @@ int genesis_return_restore_condition_codes(GenesisRuntime *runtime, uint32_t *re
   return 0;
 }
 
+/* ADR 0378: the master ticks one M68K cycle takes (the hardware's 7 unless the host chose a faster processor). */
+static uint32_t genesis_m68k_cycle_ticks(const GenesisRuntime *runtime) {
+  const uint32_t ticks = runtime->m68k_cycle_ticks;
+  return ticks >= GENESIS_M68K_FAST_TICKS_MIN && ticks < GENESIS_M68K_CYCLE_MASTER_TICKS ? ticks : GENESIS_M68K_CYCLE_MASTER_TICKS;
+}
+
 /*
  * SEG-007-T047 / ADR-0020 §5 steps 1-4, §7, §8. Advances the device scheduler,
  * then, when an eligible VBlank IRQ6 is pending, constructs the six-byte basic
@@ -3077,7 +3083,7 @@ static int genesis_irq6_scheduler_and_admit(GenesisRuntime *runtime, uint32_t m6
                                             int admit_interrupt, GenesisControlTransfer *result) {
   uint32_t level;
   const uint64_t before = runtime->scheduler.master_ticks;
-  const uint64_t delta = (uint64_t)m68k_cycles * GENESIS_M68K_CYCLE_MASTER_TICKS;
+  const uint64_t delta = (uint64_t)m68k_cycles * genesis_m68k_cycle_ticks(runtime);
   const uint64_t frame = GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
   const uint64_t onset = GENESIS_NTSC_VBLANK_ONSET_TICK;
   int crosses_onset;
@@ -3232,6 +3238,7 @@ static int genesis_irq6_scheduler_and_admit(GenesisRuntime *runtime, uint32_t m6
  * explicit stopped_without_wake_source diagnostic instead of spinning.
  */
 static void genesis_m68k_wait_while_stopped(GenesisRuntime *runtime, GenesisControlTransfer *result) {
+  const uint32_t cycle_ticks = genesis_m68k_cycle_ticks(runtime);
   const uint64_t now = runtime->scheduler.master_ticks;
   const uint64_t frame = GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
   const uint64_t onset = GENESIS_NTSC_VBLANK_ONSET_TICK;
@@ -3266,7 +3273,7 @@ static void genesis_m68k_wait_while_stopped(GenesisRuntime *runtime, GenesisCont
       const uint64_t next_line = (clock / GENESIS_NTSC_MASTER_TICKS_PER_LINE + 1U) * GENESIS_NTSC_MASTER_TICKS_PER_LINE;
       const uint64_t line_ticks = next_line - clock;
       if (genesis_irq6_scheduler_and_admit(
-              runtime, (uint32_t)((line_ticks + GENESIS_M68K_CYCLE_MASTER_TICKS - 1U) / GENESIS_M68K_CYCLE_MASTER_TICKS), 1,
+              runtime, (uint32_t)((line_ticks + cycle_ticks - 1U) / cycle_ticks), 1,
               result) != 0)
         return;
     }
@@ -3281,7 +3288,7 @@ static void genesis_m68k_wait_while_stopped(GenesisRuntime *runtime, GenesisCont
   target = now < onset ? onset : onset + ((now - onset) / frame + 1U) * frame;
   ticks = target - now;
   if (genesis_irq6_scheduler_and_admit(
-          runtime, (uint32_t)((ticks + GENESIS_M68K_CYCLE_MASTER_TICKS - 1U) / GENESIS_M68K_CYCLE_MASTER_TICKS), 1,
+          runtime, (uint32_t)((ticks + cycle_ticks - 1U) / cycle_ticks), 1,
           result) == 0) {
     /* Unreachable by the wake condition above; never spin. */
     *result = (GenesisControlTransfer){0};

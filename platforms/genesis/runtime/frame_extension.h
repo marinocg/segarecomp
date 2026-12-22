@@ -140,6 +140,22 @@ void genesis_vdp_sprite_suppress_void(void);
 /* The picture the producer built its surface around when entries were suppressed (valid only for a result with sprites_suppressed != 0, until the next production): the frame rendered by the same code as the
  * native artifact with those entries not drawn. NULL when the last production suppressed nothing. */
 const GenesisFrameArtifact *genesis_vdp_sprite_suppressed_native(void);
+/* ADR 0377: a viewer that renders the finished frame again (below) keeps what the last production left out: `save` copies that state and returns the entries it left out (NULL = none; valid until the next `save`),
+ * `restore` puts it back, so the presenter still finds the frame's own picture. */
+const uint8_t *genesis_vdp_sprite_suppress_save(void);
+void genesis_vdp_sprite_suppress_restore(void);
+
+/* ADR 0377: a presentation-only view shift. While one is set, every render reads each plane's scroll and each sprite-table entry's position with these pixel offsets added; tiles, colours, priority, windows and
+ * the guest are untouched. The runtime never sets one: a viewer sets it around its own extra renders of a frame that is already finished (stereo views, pictures between two frames) and clears it again. NULL = none.
+ * Index 0 is Plane A, 1 is Plane B; rows are output rows (a picture taller than GENESIS_VIEW_SHIFT_ROWS is not shifted there). */
+#define GENESIS_VIEW_SHIFT_ROWS 240U
+#define GENESIS_VIEW_SHIFT_COLUMNS 20U
+typedef struct GenesisVdpViewShift {
+  int16_t plane_dx[2][GENESIS_VIEW_SHIFT_ROWS];                                /* added to the horizontal scroll: > 0 moves the plane right */
+  int16_t plane_dy[2][GENESIS_VIEW_SHIFT_ROWS][GENESIS_VIEW_SHIFT_COLUMNS];    /* added to the vertical scroll of each 2-cell column ([0] only for full-screen scroll): > 0 moves the plane up */
+  int16_t sprite_dx[GENESIS_SPRITE_SUPPRESS_ENTRIES], sprite_dy[GENESIS_SPRITE_SUPPRESS_ENTRIES];
+} GenesisVdpViewShift;
+void genesis_vdp_view_shift_set(const GenesisVdpViewShift *shift);
 
 struct GenesisFrameExtension;
 /* Fills `out` (status, reason, flags, geometry, pitch) and writes the surface; returns 0 for AVAILABLE/PARTIAL, nonzero for UNAVAILABLE. */

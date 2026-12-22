@@ -11,6 +11,7 @@
 #include "sv_perf.h"
 #include "sv_layout.h"
 #include "vdp_render.h"
+#include "viewer_effects.h"
 #include "virtual_sprite.h"
 
 struct GenesisSdl3Viewer {
@@ -34,6 +35,13 @@ struct GenesisSdl3Viewer {
   GenesisNativeCompatStats compat_stats;   /* SEG-124 */
   unsigned compat_enabled;                 /* SEG-124: the components the verified descriptor enables */
   SvWidescreenSupport l3_support;     /* SEG-121: whether the latest Level 3 request produced sprites (never Available: games may place none beside the picture) */
+  /* ADR 0377: presentation effects (NULL = this adapter offers none). `fx_*` describe the pictures of the newest frame that are still to be shown. */
+  GenesisViewerEffects *fx;
+  int fx_immediate;                   /* tests and captures: every picture is shown at once instead of when it is due */
+  int fx_index, fx_count, fx_extended;
+  uint64_t fx_start_ns, fx_period_ns, fx_sequence;
+  unsigned fx_w, fx_h;
+  SvExtendedSurface fx_surface;
 };
 
 /* the runtime's and the viewer library's bounds must agree (the runtime does not depend on the viewer) */
@@ -120,7 +128,20 @@ static uint8_t request_of(SvWidescreenMode mode) {
 static const char k_sprite_note[] = "Sprites appear beside the picture only where the game places them; this does not widen the game world.";
 
 static uint64_t sdl_now(void *ctx) { (void)ctx; return SDL_GetTicksNS(); }
-static void sdl_sleep(void *ctx, uint64_t ns) { (void)ctx; SDL_DelayNS(ns); }
+static uint64_t fx_due(const GenesisSdl3Viewer *v);
+static int fx_service(GenesisSdl3Viewer *v);
+static void sdl_sleep(void *ctx, uint64_t ns) {
+  GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)ctx;
+  const uint64_t end = SDL_GetTicksNS() + ns;
+  uint64_t now;
+  while (v->fx_index < v->fx_count && fx_due(v) < end) {   /* ADR 0377: the pictures between two guest frames are shown while the pacer waits for the next one */
+    now = SDL_GetTicksNS();
+    if (fx_due(v) > now) SDL_DelayNS(fx_due(v) - now);
+    if (fx_service(v) != 0) break;
+  }
+  now = SDL_GetTicksNS();
+  if (now < end) SDL_DelayNS(end - now);
+}
 
 /* SEG-131 automation: a key press as a queued SDL event, exactly what the keyboard would deliver. */
 static void push_script_key(SDL_Scancode scancode) {
@@ -138,8 +159,10 @@ static void push_script_key(SDL_Scancode scancode) {
 
 /* The host's once-per-slice poll: pumps events, samples the mapped input and, when the user opens the pause overlay, blocks here -- so
  * the guest does not advance while the menu is open and the host sleeps no wall time into guest state. */
+static int fx_service(GenesisSdl3Viewer *v);
 static int sdl_closed(void *ctx) {
   GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)ctx;
+  (void)fx_service(v);
   sv_host_service(v->host, &v->sample);
   const uint64_t clock = v->frame_sequence != NULL ? *v->frame_sequence : v->polls;  /* guest frames: identical input timing in every build */
   while (v->pad_next < v->pad_count && v->pad_script[v->pad_next].poll <= clock) {
@@ -164,6 +187,13 @@ static int sdl_closed(void *ctx) {
     v->ext.extension_shown = video->widescreen != SV_WIDESCREEN_ORIGINAL;   /* ADR 0315: in Original nothing of the extension is presented, whatever the producer makes for the HUD */
     if (v->ext.compat != NULL) v->ext.compat_components = video->widescreen == SV_WIDESCREEN_ORIGINAL ? (v->compat_enabled & (GENESIS_COMPAT_HUD | GENESIS_COMPAT_SPRITES)) : v->compat_enabled;   /* Original: the HUD (and the virtual sprites drawn in the picture) only */
     v->plan_video = *video;
+  }
+  if (v->fx != NULL) {   /* ADR 0377: sampled here, between guest slices, like the widescreen mode */
+    const SvVideoSettings *video = &sv_host_settings(v->host)->video;
+    v->fx->stereo = video->stereo;
+    v->fx->depth = video->stereo_depth;
+    v->fx->blend = video->blend;
+    v->fx->target_mhz = sv_fx_target_mhz(video->fps_target, video->fps_target != SV_FPS_CONSOLE ? sv_host_display_mhz(v->host) : 0U, video->vsync);
   }
   return v->sample.quit;
 }
@@ -218,6 +248,91 @@ static uint8_t sdl_pad2(void *ctx) { return pad_of(((GenesisSdl3Viewer *)ctx)->s
 /* SEG-055: the artifact carries its own geometry and per-row palettes; the shared presenter fits whatever geometry arrives (a TV does the
  * same for H32 and interlace-mode-2 pictures). The RGB conversion is the one the headless PPM exporter uses
  * (genesis_vdp_frame_row_rgb888), so the window and captures agree by construction. */
+
+/* ---- ADR 0377: the pictures the effects made of the newest frame ---- */
+static uint64_t fx_due(const GenesisSdl3Viewer *v) { return v->fx_start_ns + ((v->fx_period_ns * v->fx->plan.offset[v->fx_index]) >> 16); }
+
+static int fx_present_view(GenesisSdl3Viewer *v, int index) {
+  const GenesisFxView *view = &v->fx->view[index];
+  SvExtendedSurface s;
+  SvOverlayLayer layers[GENESIS_COMPAT_LAYERS_MAX];
+  if (!v->fx_extended) return sv_host_present(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U));
+  s = v->fx_surface;
+  if (v->fx->have_wide) s.rgb24 = view->wide;
+  if (s.native_picture != NULL) s.native_picture = view->suppressed;
+  s.repeated = index > 0;
+  if (s.layers != NULL) {
+    for (int i = 0; i < (int)GENESIS_COMPAT_LAYERS_MAX && i < s.layer_count; ++i) {
+      layers[i] = s.layers[i];
+      layers[i].dx += view->layer_dx[i];
+      layers[i].dy += view->layer_dy[i];
+      if (v->fx->use_between && v->fx->plan.phase[index] < 65536U && layers[i].rgba != NULL) layers[i].rgba = v->fx->layers_between + (layers[i].rgba - g_compat_layers);
+    }
+    s.layers = layers;
+  }
+  return sv_host_present_extended(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U), v->fx_sequence, &s);
+}
+
+/* Shows every picture that is due. One that is more than a frame late (the menu was open, the host stalled) is dropped with the rest of its frame. */
+static int fx_service(GenesisSdl3Viewer *v) {
+  while (v->fx_index < v->fx_count) {
+    const uint64_t now = SDL_GetTicksNS();
+    if (now < fx_due(v)) return 0;
+    if (now - fx_due(v) > v->fx_period_ns) { v->fx_count = 0; return 0; }
+    if (fx_present_view(v, v->fx_index++) != 0) { v->fx_count = 0; return -1; }
+  }
+  return 0;
+}
+
+/* Takes over the presentation of a frame whose pictures are ready; returns 1 when there are none (the caller presents the finished frame itself). */
+static int fx_present(GenesisSdl3Viewer *v, unsigned width, unsigned height, const SvExtendedSurface *surface, uint64_t sequence) {
+  GenesisViewerEffects *fx = v->fx;
+  v->fx_count = 0;   /* whatever was left of the previous frame is over */
+  if (fx == NULL || !fx->ready) return 1;
+  fx->ready = 0;
+  if (surface != NULL && surface->native_picture != NULL && !fx->have_suppressed) return 1;
+  v->fx_extended = surface != NULL;
+  if (surface != NULL) v->fx_surface = *surface;
+  v->fx_w = width;
+  v->fx_h = height;
+  v->fx_sequence = sequence;
+  v->fx_period_ns = genesis_pacer_period_floor_ns();
+  v->fx_start_ns = SDL_GetTicksNS();
+  v->fx_index = 0;
+  v->fx_count = fx->plan.count;
+  if (v->fx_immediate) {
+    while (v->fx_index < v->fx_count) if (fx_present_view(v, v->fx_index++) != 0) return -1;
+    return 0;
+  }
+  return fx_service(v);
+}
+
+static int viewer_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native, const GenesisFrameExtension *target, GenesisExtensionResult *out) {
+  GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)target->plan_ctx;
+  const int rc = genesis_vdp_produce_extension(vram, raster, native, target, out);
+  if (v->fx != NULL && fx_active(v->fx)) {
+    fx_produce(v->fx, vram, raster, native, rc == 0 ? target : NULL, rc == 0 ? out : NULL);
+    fx_keep_layers(v->fx, rc == 0 ? target : NULL, rc == 0 ? out : NULL);
+  }
+  return rc;
+}
+
+void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *v) {
+  const char *immediate = SDL_getenv("SEGARECOMP_VIEWER_EFFECTS_IMMEDIATE");
+  if (v == NULL || v->fx != NULL) return;
+  v->fx = (GenesisViewerEffects *)calloc(1, sizeof *v->fx);
+  if (v->fx == NULL) return;   /* no memory for them: the viewer simply offers none */
+  v->fx->guest_mhz = (uint32_t)(UINT64_C(1000000000000) / genesis_pacer_period_floor_ns());
+  v->fx_immediate = immediate != NULL && strcmp(immediate, "1") == 0;
+  sv_host_set_effects(v->host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU);
+}
+
+void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *v, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native) {
+  if (v == NULL || v->fx == NULL) return;
+  v->fx->ready = 0;
+  if (fx_active(v->fx) && (!v->ext_attached || v->ext.request == 0U)) fx_produce(v->fx, vram, raster, native, NULL, NULL);   /* otherwise the extension's own production follows and does it */
+}
+
 static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
   GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)ctx;
   static uint8_t rgb[GENESIS_FRAME_MAX_WIDTH * GENESIS_FRAME_MAX_HEIGHT * 3];
@@ -319,10 +434,15 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
         }
       }
       sv_host_set_scene(v->host, v->ext.compat != NULL && r->sequence == sequence && r->compat_accepted != 0U ? r->scene : ""); /* SEG-139-T004: the provider's own scene name for THIS frame, never inferred */
-      const int rc = sv_host_present_extended(v->host, rgb, (int)width, (int)height, (int)(width * 3U), sequence, &surface);
+      int rc = fx_present(v, width, height, &surface, sequence);
+      if (rc > 0) rc = sv_host_present_extended(v->host, rgb, (int)width, (int)height, (int)(width * 3U), sequence, &surface);
       if (surface.overlay_rgba != NULL && sv_host_replacement_withheld(v->host) != 0) v->compat_stats.hud_frames -= 1U;   /* SEG-148-T015: a withdrawn HUD was not served */
       return rc;
     }
+  }
+  {
+    const int rc = fx_present(v, width, height, NULL, 0U);
+    if (rc <= 0) return rc;
   }
   return sv_host_present(v->host, rgb, (int)width, (int)height, (int)(width * 3U));
 }
@@ -360,7 +480,7 @@ GenesisFrameExtension *genesis_sdl3_viewer_extension(GenesisSdl3Viewer *v, const
   sv_layout_extension_max((int)GENESIS_FRAME_MAX_WIDTH, (int)GENESIS_FRAME_MAX_HEIGHT, &w, &h);
   if ((size_t)w * (size_t)h * 3U > sizeof g_extension_surface) return NULL;
   memset(&v->ext, 0, sizeof v->ext);
-  v->ext.producer = genesis_vdp_produce_extension;
+  v->ext.producer = viewer_produce_extension;
   v->ext.plan = sdl_extension_plan;
   v->ext.plan_ctx = v;
   v->ext.pixels = g_extension_surface;
@@ -544,5 +664,6 @@ void genesis_sdl3_viewer_close(GenesisSdl3Viewer *v) {
     }
   }
   sv_host_close(v->host); /* includes SDL_Quit */
+  if (v->fx != NULL) { fx_free(v->fx); free(v->fx); }
   free(v);
 }

@@ -31,6 +31,13 @@ if(BUILD_TESTING)
   segarecomp_enable_warnings(sv_coverage_test)
   add_test(NAME sv_coverage_test COMMAND sv_coverage_test)
   set_property(TEST sv_coverage_test APPEND PROPERTY LABELS full fast)
+  # ADR 0377: the presentation-effect arithmetic (dither blending, anaglyph merge, presentation-rate plan) and its settings.
+  add_executable(sv_effects_test test/sv_effects_test.c)
+  target_link_libraries(sv_effects_test PRIVATE segarecomp::viewer_core)
+  set_target_properties(sv_effects_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  segarecomp_enable_warnings(sv_effects_test)
+  add_test(NAME sv_effects_test COMMAND sv_effects_test)
+  set_property(TEST sv_effects_test APPEND PROPERTY LABELS full fast)
   # SEG-132: the platform-neutral save-state service (slots, atomic files, bounded rewind history) against a fake machine.
   add_executable(sv_state_service_test test/sv_state_service_test.c)
   target_link_libraries(sv_state_service_test PRIVATE segarecomp::viewer_core)

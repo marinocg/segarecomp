@@ -157,6 +157,68 @@ static int check_extended_output(Rig *g, const char *name, int native_w, int sid
   return scenery_ok && ok;
 }
 
+/* ADR 0377: how far the picture on screen is scrolled (0..31, the scene's period) on a row without sprites; -1 = no whole position fits. The probe covers the picture and both extensions. */
+static int shown_scroll(Rig *g, int side) {
+  SDL_Surface *a = sv_host_capture_output(genesis_sdl3_viewer_sv_host(g->viewer));
+  SvExtendedLayout lay;
+  int s, x, found = -1;
+  if (a == NULL || sv_layout_extended_dest(a->w, a->h, 320, 224, side, SV_ASPECT_ORIGINAL, SV_SCALE_INTEGER, &lay) != 0) { SDL_DestroySurface(a); return -1; }
+  for (s = 0; s < 32 && found < 0; ++s) {
+    int ok = 1;
+    for (x = -side; x < 320 + side && ok; ++x) {
+      uint8_t got[3], want[3];
+      const int k = lay.native.w / 320;
+      expected_rgb(x - s + 512, 320, 0, want);
+      if (x - s < 4 && x - s >= -12) continue;   /* expected_rgb describes a sprite row there */
+      ok = pixel(a, lay.native.x + x * k + k / 2, lay.surface.y + 50 * k, got) && memcmp(got, want, 3) == 0;
+    }
+    if (ok) found = s;
+  }
+  SDL_DestroySurface(a);
+  return found;
+}
+
+/* The effects on the real adapter: Plane B scrolls 8 pixels per frame, at 90 pictures a second. The last picture shown for a frame is on the uniform clock between the two frames, never outside them. */
+static void effects_test(void) {
+  Rig g;
+  SvHost *host;
+  SvSettings s;
+  int i, between = 0, whole = 0, inside = 1;
+  uint32_t acc, rej, tex, acc2, rej2, tex2;
+  SDL_setenv_unsafe("SEGARECOMP_VIEWER_EFFECTS_IMMEDIATE", "1", 1);
+  if (rig_open(&g, 1, 0) != 0) { CHECK(0, "effects rig"); return; }
+  genesis_sdl3_viewer_attach_effects(g.viewer);
+  host = genesis_sdl3_viewer_sv_host(g.viewer);
+  set_mode(&g, SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_ASPECT_ORIGINAL, SV_SCALE_INTEGER);
+  sv_host_toast(host, "");
+  for (i = 0; i < 2; ++i) CHECK(run_frame(&g) == 0, "a frame without effects");
+  CHECK(shown_scroll(&g, 39) == 0, "effects attached but off: the finished frame");
+  s = *sv_host_settings(host); s.video.vsync = 0; s.video.fps_target = 90; sv_host_apply_settings(host, &s);
+  CHECK(run_frame(&g) == 0, "the first frame with Smooth Motion");
+  sv_host_extension_stats(host, &acc, &rej, &tex);
+  for (i = 1; i <= 12; ++i) {
+    int from = (i - 1) * 8 % 32, at;
+    put_be16(g.r->devices.vdp.vram, 0xFC02, (unsigned)(i * 8));
+    CHECK(run_frame(&g) == 0 && sv_host_extension_side(host) == 39, "a scrolling frame, widescreen kept");
+    at = shown_scroll(&g, 39);
+    if (at < 0) { inside = 0; continue; }
+    at = (at - from + 32) % 32;
+    if (at > 8) inside = 0;
+    if (at > 0 && at < 8) ++between;
+    if (at == 0 || at == 8) ++whole;
+  }
+  CHECK(inside, "every picture is the scene at one whole position between the two frames, in the picture and in the margins");
+  CHECK(between >= 4, "pictures between the frames are really shown");
+  sv_host_extension_stats(host, &acc2, &rej2, &tex2);
+  CHECK(acc2 - acc == 12U && rej2 == rej, "extra pictures of a frame are not counted as frames");
+  s.video.fps_target = SV_FPS_CONSOLE; sv_host_apply_settings(host, &s);
+  put_be16(g.r->devices.vdp.vram, 0xFC02, 5U);
+  CHECK(run_frame(&g) == 0 && shown_scroll(&g, 39) == 5, "off again: the finished frame at once");
+  (void)whole;
+  rig_close(&g);
+  SDL_unsetenv_unsafe("SEGARECOMP_VIEWER_EFFECTS_IMMEDIATE");
+}
+
 int main(void) {
   Rig g;
   SvHost *host;
@@ -354,6 +416,7 @@ int main(void) {
     free(plain); free(plain_frame); free(plain_capture);
   }
   rig_close(&g);
+  effects_test();
   remove(file);
   if (failures != 0) { printf("genesis_viewer_extension_sdl_test: %d failure(s)\n", failures); return 1; }
   printf("genesis_viewer_extension_sdl_test: ok\n");

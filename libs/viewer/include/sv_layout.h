@@ -114,6 +114,8 @@ typedef struct SvExtendedSurface {
   /* SEG-148-T015 (ADR 0360): only with `native_picture`: the surface rgb24 without this frame's virtual sprites (same size, pitch and geometry), shown in its place while the replacement is withdrawn, so
    * that no part of it stays in a side column. NULL = rgb24 carries no virtual sprites. */
   const uint8_t *unreplaced_rgb24;
+  /* ADR 0377: 1 = another picture of a guest frame that was already presented (an in-between picture). It is shown under exactly the same rules and counted by none of the coverage or diagnostic counters. */
+  int repeated;
 } SvExtendedSurface;
 typedef enum SvActorStage {
   SV_ACT_NONE = 0,       /* no virtual-sprite contribution */

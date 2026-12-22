@@ -1553,6 +1553,12 @@ static int present_frame(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitc
 }
 
 void sv_host_set_perf(SvHost *h, struct SvPerf *perf) { if (h != NULL) h->perf = perf; }
+void sv_host_set_effects(SvHost *h, unsigned effects) { if (h != NULL) h->effects = effects; }
+uint32_t sv_host_display_mhz(const SvHost *h) {
+  const SDL_DisplayID display = h != NULL && h->window != NULL ? SDL_GetDisplayForWindow(h->window) : 0;
+  const SDL_DisplayMode *mode = display != 0 ? SDL_GetCurrentDisplayMode(display) : NULL;
+  return mode != NULL && mode->refresh_rate > 0.0f && mode->refresh_rate < 2000.0f ? (uint32_t)(mode->refresh_rate * 1000.0f + 0.5f) : 0u;
+}
 
 int sv_host_present(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch) { return present_frame(h, rgb, w, hgt, pitch, NULL, NULL); }
 
@@ -1656,7 +1662,23 @@ static void note_reason_transition(SvHost *h) {
   }
 }
 
+static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, uint64_t sequence, const SvExtendedSurface *ext);
 int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, uint64_t sequence, const SvExtendedSurface *ext) {
+  if (ext != NULL && ext->repeated != 0) {   /* ADR 0377: the frame's verdicts were counted with its first picture */
+    const uint32_t accepted = h->ext_accepted, rejected = h->ext_rejected, layers = h->lay_rejected;
+    int rc;
+    h->cov_repeated = h->cov;
+    rc = present_extended(h, rgb, w, hgt, pitch, sequence, ext);
+    h->cov = h->cov_repeated;
+    h->ext_accepted = accepted;
+    h->ext_rejected = rejected;
+    h->lay_rejected = layers;
+    return rc;
+  }
+  return present_extended(h, rgb, w, hgt, pitch, sequence, ext);
+}
+
+static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, uint64_t sequence, const SvExtendedSurface *ext) {
   /* SEG-121: a surface produced under a higher level than the one now requested (the user stepped down while a frame was pending) is stale for presentation: the picture shown
    * must never contain Level 3 sprites once Level 2 or Original is selected. */
   const int offered = ext != NULL && ext->status != SV_WS_UNAVAILABLE && ext->sequence == sequence;
