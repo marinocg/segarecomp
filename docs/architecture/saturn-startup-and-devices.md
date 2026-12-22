@@ -423,6 +423,11 @@ layout is cited.
   point. Other commands ignore them (not hardware-qualified).
 - **VDP2 longword register access:** a 32-bit access to the VDP2 register block is two word accesses,
   high word first, each checked like a word write (not hardware-qualified).
+- **SCSP slot monitor (0x100408):** MSLC selects a slot and the read returns its playback address
+  bits 15-12, from the key-on tick, OCT, FNS and the loop registers in all four loop modes. Titles
+  stream voice by it. Slots are still not synthesised and the envelope is not modeled: a keyed slot
+  reads as sustained at full level, any other as released (formula from the Mednafen reference, not
+  hardware-qualified).
 - **SCSP DSP work storage:** TEMP and MEMS (0x100c00–0x100e7f on the sound bus) store CPU writes,
   like COEF, MADRS and MPRO. The sound DSP does not execute. MIXS, EFREG and EXTS stay refused.
 - **Get Status (0x00) during a sector transfer** answers without ending the transfer and only adds

@@ -78,6 +78,42 @@ void sat_purge(sat_chip *c) {
       c->io.cache.tags[i][j] &= ~4u;
 }
 
+// SCSP playback positions. The slots make no sound here, but a title streams
+// voice by watching how far a slot has played, so the position must run.
+static uint64_t sample_at(uint64_t tick) {
+  return tick / SAT_HZ * 44100u + tick % SAT_HZ * 44100u / SAT_HZ;
+}
+
+static void slot_settle(sat_machine *m, unsigned slot) {
+  if (m->sound_keys >> slot & 1u) {
+    unsigned pitch = sat_read_be(m->sound_slots[slot] + 16, 2);
+    uint32_t step = ((0x400u ^ (pitch & 0x7ff)) << ((pitch >> 11 & 15) ^ 8)) >> 4;
+    m->sound_play[slot].phase +=
+        (sample_at(m->now) - sample_at(m->sound_play[slot].since)) * step;
+  }
+  m->sound_play[slot].since = m->now;
+}
+
+// The slot monitor word: CA (address bits 15-12), SGC and EG. The envelope is
+// not modeled: a keyed slot reads as sustained at full level, any other as
+// released and silent.
+static unsigned slot_monitor(sat_machine *m, unsigned slot) {
+  slot_settle(m, slot);
+  const uint8_t *regs = m->sound_slots[slot];
+  uint64_t at = m->sound_play[slot].phase >> 14;
+  unsigned mode = regs[1] >> 5 & 3, start = sat_read_be(regs + 4, 2), end = sat_read_be(regs + 6, 2);
+  uint64_t length = end > start ? end - start : 0;
+  if (!length)
+    at = at < end ? at : end;
+  else if (mode == 2 && at > start)
+    at = end - (at - start) % length;
+  else if (mode == 3 && at > end)
+    at = (at - end) / length % 2 ? start + (at - end) % length : end - (at - end) % length;
+  else if (mode != 2 && at >= end)
+    at = start + (at - end) % length;
+  return (unsigned)(at >> 12 & 15) << 7 | (m->sound_keys >> slot & 1u ? 0x40u : 0x7fu);
+}
+
 static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, int write,
                              uint32_t *value) {
   if (address - 0x05a00000u <= sizeof m->sound_ram - width) {
@@ -92,14 +128,20 @@ static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, i
       return SH2_BUS_ERROR;
     uint8_t *regs = m->sound_slots[slot];
     if (write) {
+      slot_settle(m, slot); // a new pitch counts from now
       sat_write_be(regs + off, width, *value);
       if (!off && (regs[0] & 16)) {
         // KYONEX samples KYONB across all slots, then self-clears.
         regs[0] &= 0xef;
-        m->sound_keys = 0;
-        for (unsigned n = 0; n < 32; n++)
+        uint32_t keys = 0;
+        for (unsigned n = 0; n < 32; n++) {
+          slot_settle(m, n);
           if (m->sound_slots[n][0] & 8)
-            m->sound_keys |= 1u << n;
+            keys |= 1u << n;
+          if (keys & ~m->sound_keys & 1u << n)
+            m->sound_play[n].phase = 0; // key on restarts the wave
+        }
+        m->sound_keys = keys;
       }
     } else
       *value = sat_read_be(regs + off, width);
@@ -117,8 +159,13 @@ static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, i
         else if (offset != 0x20)
           m->sound_control[offset] = byte;
       }
-    } else
-      *value = sat_read_be(p, width);
+    } else {
+      uint8_t control[sizeof m->sound_control];
+      memcpy(control, m->sound_control, sizeof control);
+      if (address - 0x05b00400u < 10 && address - 0x05b00400u + width > 8)
+        sat_write_be(control + 8, 2, slot_monitor(m, m->sound_control[8] >> 3));
+      *value = sat_read_be(control + (p - m->sound_control), width);
+    }
   } else if (address - 0x05b00700u <= sizeof m->sound_dsp - width) {
     // COEF, MADRS and MPRO, then TEMP and MEMS work storage through
     // 0x100e7f. The sound DSP does not execute, so these only store.
@@ -565,6 +612,7 @@ void sat_system_reset(sat_machine *m) {
   m->sound_pending = 0;
   m->sound_keys = 0;
   memset(m->sound_slots, 0, sizeof m->sound_slots);
+  memset(m->sound_play, 0, sizeof m->sound_play);
   m->sound_held = 1;
   m->audio.started = 0;
   memset(m->sound_control, 0, sizeof m->sound_control);
@@ -611,6 +659,7 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   m->sound_pending = 0;
   m->sound_keys = 0;
   memset(m->sound_slots, 0, sizeof m->sound_slots);
+  memset(m->sound_play, 0, sizeof m->sound_play);
   m->sound_held = 1;
   m->audio.started = 0;
   memset(m->sound_control, 0, sizeof m->sound_control);

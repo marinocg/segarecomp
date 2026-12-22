@@ -131,6 +131,10 @@ struct sat_machine {
   void (*serial_tx)(void *, unsigned, uint8_t);
   uint8_t sound_ram[524288], sound_control[0x30], sound_dsp[0x780], sound_slots[32][32];
   uint32_t sound_keys;
+  // Playback position of each keyed slot: 1/16384 samples up to `since`.
+  struct {
+    uint64_t since, phase;
+  } sound_play[32];
   uint8_t cartridge[1024];
   // Indirect SCU DMA tables have no hardware entry limit; this bounds the model.
   struct sat_transfer {

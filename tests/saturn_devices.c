@@ -254,6 +254,33 @@ static void dmac_units(void) {
   assert(result == SH2_UNSUPPORTED);
 }
 
+// A slot's playback address runs at its pitch from key on, through each loop mode.
+static unsigned slot_address(unsigned mode, unsigned pitch, uint64_t ticks) {
+  start();
+  assert(put(0x05b00064, 2, 0x1000) == SH2_OK && put(0x05b00066, 2, 0x9000) == SH2_OK);
+  assert(put(0x05b00070, 2, pitch) == SH2_OK);
+  assert(put(0x05b00060, 2, 0x1800 | mode << 5) == SH2_OK && put(0x05b00408, 2, 3 << 11) == SH2_OK);
+  m.now += ticks;
+  unsigned value = get(0x05b00408, 2);
+  assert((value & 0x7f) == 0x40 && get(0x05b00409, 1) == (value & 255));
+  return value >> 7;
+}
+
+static void slot_monitor(void) {
+  const uint64_t half = SAT_HZ / 2; // 22050 samples (0x5622) at 44.1 kHz
+  assert(slot_address(1, 0, 0) == 0 && slot_address(1, 0, half) == 5);
+  assert(slot_address(1, 0x0800, half) == 2 && slot_address(1, 0x7800, half) == 2);
+  assert(slot_address(0, 0, 2 * half) == 2 && slot_address(1, 0, 2 * half) == 2);
+  assert(slot_address(2, 0, half) == 4 && slot_address(3, 0, 2 * half) == 7);
+  // A new pitch counts from the write. Key off releases, and key on restarts.
+  assert(slot_address(1, 0, half) == 5 && put(0x05b00070, 2, 0x7800) == SH2_OK);
+  m.now += half;
+  assert(get(0x05b00408, 2) >> 7 == 8);
+  assert(put(0x05b00060, 2, 0x1020) == SH2_OK && (get(0x05b00408, 2) & 0x7f) == 0x7f);
+  assert(put(0x05b00060, 2, 0x1820) == SH2_OK && get(0x05b00408, 2) == 0x40);
+  assert(put(0x05b00408, 2, 4 << 11) == SH2_OK && get(0x05b00408, 2) == 0x7f);
+}
+
 // Registers a title's startup code clears or polls before taking over.
 // The SH-2 DMAC reaches VDP1 and VDP2 through the external bus, including
 // through the cache-through alias. Other device addresses stay refused.
@@ -877,6 +904,7 @@ int main(void) {
   startup_registers();
   local_video_dma();
   dmac_units();
+  slot_monitor();
   dmac_waits_for_blank();
   textures();
   input();
