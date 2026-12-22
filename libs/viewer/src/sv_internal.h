@@ -10,6 +10,8 @@
 #include "sv_menu.h"
 #include "sv_perf.h"
 #include "sv_rewind.h"
+#define SV_VOLUME_TYPES
+#include "sv_volume.h"
 
 #define SV_MAX_PADS 4
 
@@ -61,6 +63,8 @@ typedef struct SvReplacement {
 } SvReplacement;
 
 struct SvHost {
+  SvVolume volume;             /* ADR 0379 */
+  const uint8_t *ranks_next[3];   /* one frame's: picture, picture without replaced sprites, wide surface */
   SvHostConfig cfg;
   SvSettings settings;
   char settings_path[1024];
@@ -203,7 +207,7 @@ enum {
 };
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
-  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_CPU, I_BLEND, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
+  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO,
   I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,

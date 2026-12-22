@@ -1,6 +1,6 @@
 #ifndef SEGARECOMP_VIEWER_GENESIS_VIEWER_EFFECTS_H
 #define SEGARECOMP_VIEWER_GENESIS_VIEWER_EFFECTS_H
-/* ADR 0377: the Genesis half of the presentation effects: extra renders of the frame that just finished, with the planes and the sprites moved by a view shift (frame_extension.h). A shift gives the second eye of a
+/* ADR 0377, ADR 0379: the Genesis half of the presentation effects: extra renders of the frame that just finished, with the planes and the sprites moved by a view shift (frame_extension.h). A shift gives the second eye of a
  * stereo picture, or the picture between the previous frame and this one. Everything here reads the frame's own raster state; the guest never sees any of it. Included by viewer_sdl3.c only (static, one viewer). */
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +28,7 @@ typedef struct GenesisFxMotion {
 
 typedef struct GenesisFxView {   /* one finished picture to present */
   uint8_t *native, *suppressed, *wide;
+  uint8_t *rank_native, *rank_suppressed, *rank_wide;   /* ADR 0379: one depth rank per pixel of each of the three, when the volume effect is on */
   int16_t layer_dx[GENESIS_COMPAT_LAYERS_MAX], layer_dy[GENESIS_COMPAT_LAYERS_MAX];
 } GenesisFxView;
 
@@ -36,6 +37,7 @@ typedef struct GenesisViewerEffects {
   SvStereoMode stereo;
   SvBlendMode blend;
   int depth;
+  SvVolumeMode volume;
   uint32_t target_mhz, guest_mhz;
   /* state */
   uint32_t next_offset;
@@ -50,6 +52,7 @@ typedef struct GenesisViewerEffects {
   uint8_t have_wide, have_suppressed;
   GenesisFrameArtifact artifact;
   GenesisVdpViewShift shift;
+  GenesisRasterFrameState rank_raster;   /* the frame's state with a palette that spells the ranks */
   uint8_t shim_vram_scratch[GENESIS_VDP_VRAM_BYTES];
   /* the replayed provider decision */
   const GenesisNativeCompat *provider;
@@ -65,7 +68,7 @@ typedef struct GenesisViewerEffects {
 } GenesisViewerEffects;
 
 static int fx_active(const GenesisViewerEffects *fx) {
-  return fx->stereo != SV_STEREO_OFF || fx->blend != SV_BLEND_OFF || fx->target_mhz != 0U;
+  return fx->stereo != SV_STEREO_OFF || fx->blend != SV_BLEND_OFF || fx->volume != SV_VOLUME_OFF || fx->target_mhz != 0U;
 }
 
 /* The shortest signed way from `from` to `to` on a circle of `span` pixels. */
@@ -280,10 +283,13 @@ static int fx_reserve(GenesisViewerEffects *fx, unsigned views, size_t native, s
   for (i = 0U; i < views; ++i) {
     GenesisFxView *v = &fx->view[i];
     if (v->native != NULL) continue;
-    v->native = (uint8_t *)malloc(2U * fx->native_bytes + fx->wide_bytes);
+    v->native = (uint8_t *)malloc(2U * fx->native_bytes + fx->wide_bytes + (2U * fx->native_bytes + fx->wide_bytes) / 3U);
     if (v->native == NULL) return -1;
     v->suppressed = v->native + fx->native_bytes;
     v->wide = v->suppressed + fx->native_bytes;
+    v->rank_native = v->wide + fx->wide_bytes;
+    v->rank_suppressed = v->rank_native + fx->native_bytes / 3U;
+    v->rank_wide = v->rank_suppressed + fx->native_bytes / 3U;
   }
   return 0;
 }
@@ -299,6 +305,81 @@ static void fx_smooth(GenesisViewerEffects *fx, uint8_t *picture, unsigned w, un
   if (fx->blend == SV_BLEND_OFF || picture == NULL) return;
   memcpy(fx->scratch, picture, (size_t)w * h * 3U);
   (void)sv_fx_blend(fx->scratch, picture, (int)w, (int)h, (size_t)w * 3U, fx->blend);
+}
+
+/* One more production of the same extension under the current view shift, into `out`; the provider's answers are replayed. */
+static int fx_wide(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameExtension *target, const GenesisExtensionResult *result, uint8_t *out) {
+  GenesisFrameExtension t = *target;
+  GenesisExtensionResult r;
+  memset(&r, 0, sizeof r);
+  t.pixels = out;
+  t.capacity = fx->wide_bytes;
+  t.classes = NULL;
+  t.classes_capacity = 0U;
+  t.vsprite_set = NULL;
+  t.vsprite_compose = NULL;
+  t.layer_rgba = NULL;
+  if (t.compat != NULL) {
+    fx->provider = target->compat;
+    fx->provider_state = target->compat_state;
+    fx->shim_result = result;
+    fx->shim = *target->compat;
+    fx->shim.prepare = fx_shim_prepare;
+    fx->shim.scenery_word = target->compat->scenery_word != NULL ? fx_shim_scenery : NULL;
+    fx->shim.hud = fx_shim_hud;
+    t.compat = &fx->shim;
+    t.compat_state = fx;
+    t.overlay_rgba = fx->shim_overlay;
+  }
+  return genesis_vdp_produce_extension(vram, raster, &fx->artifact, &t, &r) == 0 && r.side == result->side && r.shift == result->shift && r.pitch == result->pitch && r.sprites_suppressed == result->sprites_suppressed;
+}
+
+/* ADR 0379: the depth rank of every pixel of view `v`: the very same renders, by the same code, with a palette in which colour n has red level n. What the renderer writes without asking which layer won (a blanked line,
+ * the masked left column) is the backdrop, colour 0 here. */
+static void fx_rank_state(GenesisRasterFrameState *out, const GenesisRasterFrameState *raster) {
+  unsigned l, i;
+  *out = *raster;
+  for (l = 0U; l < GENESIS_RASTER_MAX_LINES; ++l) {
+    out->lines[l].registers[7] = 0U;
+    memset(out->lines[l].cram, 0, sizeof out->lines[l].cram);
+    for (i = 1U; i <= GENESIS_VDP_RANK_SPRITE_HIGH; ++i) out->lines[l].cram[i * 2U + 1U] = (uint8_t)(i << 1);
+  }
+}
+static void fx_rank_of(const uint8_t *rgb, uint8_t *ranks, size_t pixels) {
+  static int known = 0;
+  static uint8_t table[256];   /* red level n of the colour table, by its 8-bit value */
+  size_t i;
+  if (!known) {
+    unsigned n;
+    for (n = 0U; n <= GENESIS_VDP_RANK_SPRITE_HIGH; ++n) {
+      uint8_t cram[GENESIS_VDP_CRAM_BYTES] = {0};
+      GenesisRgb888 c;
+      cram[1] = (uint8_t)(n << 1);
+      if (genesis_vdp_decode_pixel(cram, 0U, &c) == 0) table[c.r] = (uint8_t)n;
+    }
+    known = 1;
+  }
+  for (i = 0U; i < pixels; ++i) ranks[i] = table[rgb[i * 3U]];
+}
+static int fx_ranks(GenesisViewerEffects *fx, GenesisFxView *v, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisFrameExtension *target, const GenesisExtensionResult *result, size_t native_px, size_t wide_px, int suppressed) {
+  const GenesisFrameArtifact *s;
+  int ok;
+  fx->shift.ranks = 1U;
+  genesis_vdp_view_shift_set(&fx->shift);
+  ok = genesis_vdp_produce_frame_raster_undigested(vram, &fx->rank_raster, &fx->artifact) == 0 && fx_rgb(&fx->artifact, fx->eye) == 0;
+  if (ok) fx_rank_of(fx->eye, v->rank_native, native_px);
+  if (ok && wide_px != 0U) {
+    ok = fx_wide(fx, vram, &fx->rank_raster, target, result, fx->eye);
+    if (ok) fx_rank_of(fx->eye, v->rank_wide, wide_px);
+    if (ok && suppressed) {
+      s = genesis_vdp_sprite_suppressed_native();
+      ok = s != NULL && fx_rgb(s, fx->eye) == 0;
+      if (ok) fx_rank_of(fx->eye, v->rank_suppressed, native_px);
+    }
+  }
+  fx->shift.ranks = 0U;
+  genesis_vdp_view_shift_set(NULL);
+  return ok;
 }
 
 /* Produces every picture of the frame that just finished. `target`/`result` NULL: only the native picture exists (no extension was asked for). Called while the frame's raster state and VRAM are valid. On any failure
@@ -329,6 +410,7 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
   if (fx->plan.count < 1) return;   /* cannot happen above the console's rate; below it the plan has one picture */
   if (fx_reserve(fx, (unsigned)fx->plan.count, (size_t)w * h * 3U, (size_t)total * h * 3U) != 0) return;
   if (suppressed != NULL && fx_rgb(suppressed, fx->finished) != 0) return;
+  if (fx->volume != SV_VOLUME_OFF) fx_rank_state(&fx->rank_raster, raster);
   fx->use_between = 0U;
   if (moving) fx_sprite_deltas(p, c, sdx, sdy);
   if (moving && wide) fx_layers(fx, p, c, target->layer_rgba);
@@ -342,6 +424,11 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
       memcpy(v->native, q->native, (size_t)w * h * 3U);
       if (suppressed != NULL) memcpy(v->suppressed, q->suppressed, (size_t)w * h * 3U);
       if (wide) memcpy(v->wide, q->wide, (size_t)total * h * 3U);
+      if (fx->volume != SV_VOLUME_OFF) {
+        memcpy(v->rank_native, q->rank_native, (size_t)w * h);
+        if (suppressed != NULL) memcpy(v->rank_suppressed, q->rank_suppressed, (size_t)w * h);
+        if (wide) memcpy(v->rank_wide, q->rank_wide, (size_t)total * h);
+      }
       memset(v->layer_dx, 0, sizeof v->layer_dx);
       memset(v->layer_dy, 0, sizeof v->layer_dy);
       continue;
@@ -363,29 +450,7 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
       if (ok) fx_smooth(fx, native_out, w, h);
       if (ok && eye != 0) sv_fx_anaglyph(v->native, native_out, (size_t)w * h, fx->stereo);
       if (ok && wide) {
-        GenesisFrameExtension t = *target;
-        GenesisExtensionResult r;
-        memset(&r, 0, sizeof r);
-        t.pixels = wide_out;
-        t.capacity = fx->wide_bytes;
-        t.classes = NULL;
-        t.classes_capacity = 0U;
-        t.vsprite_set = NULL;
-        t.vsprite_compose = NULL;
-        t.layer_rgba = NULL;
-        if (t.compat != NULL) {
-          fx->provider = target->compat;
-          fx->provider_state = target->compat_state;
-          fx->shim_result = result;
-          fx->shim = *target->compat;
-          fx->shim.prepare = fx_shim_prepare;
-          fx->shim.scenery_word = target->compat->scenery_word != NULL ? fx_shim_scenery : NULL;
-          fx->shim.hud = fx_shim_hud;
-          t.compat = &fx->shim;
-          t.compat_state = fx;
-          t.overlay_rgba = fx->shim_overlay;
-        }
-        ok = genesis_vdp_produce_extension(vram, raster, &fx->artifact, &t, &r) == 0 && r.side == result->side && r.shift == result->shift && r.pitch == result->pitch && r.sprites_suppressed == result->sprites_suppressed;
+        ok = fx_wide(fx, vram, raster, target, result, wide_out);
         if (ok) fx_smooth(fx, wide_out, total, h);
         if (ok && eye != 0) sv_fx_anaglyph(v->wide, wide_out, (size_t)total * h, fx->stereo);
         if (ok && suppressed != NULL) {
@@ -396,6 +461,11 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
         }
       }
       genesis_vdp_view_shift_set(NULL);
+    }
+    if (ok && fx->volume != SV_VOLUME_OFF) {   /* the depth of the picture as the left eye sees it */
+      (void)fx_build_shift(&fx->shift, moving ? p : NULL, c, phase, 0, 0, sdx, sdy);
+      if (wide && !saved) { fx->shim_mask = genesis_vdp_sprite_suppress_save(); saved = 1; }
+      ok = fx_ranks(fx, v, vram, target, result, (size_t)w * h, wide ? (size_t)total * h : 0U, suppressed != NULL);
     }
     /* a provider's layer that slid (a curtain, a marker) slides in between too: same image size and anchor, a small step */
     memset(v->layer_dx, 0, sizeof v->layer_dx);

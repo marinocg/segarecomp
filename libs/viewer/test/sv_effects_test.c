@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "sv_effects.h"
+#include "../src/sv_volume.h"
 #include "sv_settings.h"
 
 static int failures = 0;
@@ -90,18 +91,53 @@ static void test_settings(void) {
   sv_settings_defaults(&s);
   CHECK(s.video.stereo == SV_STEREO_OFF && s.video.fps_target == SV_FPS_CONSOLE && s.video.blend == SV_BLEND_OFF && s.video.stereo_depth == SV_STEREO_DEPTH_DEFAULT, "everything is off by default");
   n = sv_settings_format(&s, text, sizeof text);
-  CHECK(n > 0 && strstr(text, "stereo") == NULL && strstr(text, "fps_target") == NULL && strstr(text, "blend") == NULL && strstr(text, "cpu_speed") == NULL, "a default file names none of them");
-  s.video.stereo = SV_STEREO_GREEN_MAGENTA; s.video.stereo_depth = 6; s.video.fps_target = 144; s.video.blend = SV_BLEND_CHECKER; s.cpu_speed = 2;
+  CHECK(n > 0 && strstr(text, "stereo") == NULL && strstr(text, "fps_target") == NULL && strstr(text, "blend") == NULL && strstr(text, "volume3d") == NULL && strstr(text, "cpu_speed") == NULL, "a default file names none of them");
+  s.video.stereo = SV_STEREO_GREEN_MAGENTA; s.video.stereo_depth = 6; s.video.fps_target = 144; s.video.blend = SV_BLEND_CHECKER; s.video.volume = SV_VOLUME_EXTREME; s.cpu_speed = 2;
   n = sv_settings_format(&s, text, sizeof text);
   sv_settings_defaults(&t);
   (void)sv_settings_parse(&t, text, n);
-  CHECK(t.video.stereo == SV_STEREO_GREEN_MAGENTA && t.video.stereo_depth == 6 && t.video.fps_target == 144 && t.video.blend == SV_BLEND_CHECKER && t.cpu_speed == 2, "they are saved and read back");
-  n = (size_t)snprintf(text, sizeof text, "video.stereo=9\nvideo.stereo_depth=99\nvideo.fps_target=30\nvideo.blend=-1\nsystem.cpu_speed=9\n");
+  CHECK(t.video.stereo == SV_STEREO_GREEN_MAGENTA && t.video.stereo_depth == 6 && t.video.fps_target == 144 && t.video.blend == SV_BLEND_CHECKER && t.video.volume == SV_VOLUME_EXTREME && t.cpu_speed == 2, "they are saved and read back");
+  n = (size_t)snprintf(text, sizeof text, "video.stereo=9\nvideo.stereo_depth=99\nvideo.fps_target=30\nvideo.blend=-1\nvideo.volume3d=4\nsystem.cpu_speed=9\n");
   (void)sv_settings_parse(&t, text, n);
-  CHECK(t.video.stereo == SV_STEREO_OFF && t.video.stereo_depth == SV_STEREO_DEPTH_MAX && t.video.fps_target == SV_FPS_CONSOLE && t.video.blend == SV_BLEND_OFF && t.cpu_speed == SV_CPU_SPEED_MAX, "nonsense falls back");
+  CHECK(t.video.stereo == SV_STEREO_OFF && t.video.stereo_depth == SV_STEREO_DEPTH_MAX && t.video.fps_target == SV_FPS_CONSOLE && t.video.blend == SV_BLEND_OFF && t.video.volume == SV_VOLUME_OFF && t.cpu_speed == SV_CPU_SPEED_MAX, "nonsense falls back");
+}
+
+static void volume_test(void) {   /* ADR 0379: the pure half of the 3D Volume effect */
+  enum { VW = 24, VH = 20 };
+  static uint8_t images[SV_RANK_COUNT][VW * VH * 4], lights[SV_RANK_COUNT][VW * VH * 4];
+  static const uint8_t radius[SV_RANK_COUNT] = {0, 0, 3, 5, 3, 3, 5, 0};
+  uint8_t in[VW * VH], out[VW * VH], dist[VW * VH], rgb[VW * VH * 3], *layer[SV_RANK_COUNT], *light[SV_RANK_COUNT], *rgba;
+  SvVolumeRows rows;
+  int x, y, k, n = 0, holes = 0, lone = 0;
+  for (k = 0; k < SV_RANK_COUNT; ++k) { layer[k] = images[k]; light[k] = lights[k]; }
+  for (y = 0; y < VH; ++y) for (x = 0; x < VW; ++x) in[y * VW + x] = (uint8_t)(x >= 6 && x < 18 && y >= 4 && y < 16 && ((x + y) & 1) ? 6 : 1);
+  in[2 * VW + 2] = 3;
+  sv_volume_close(in, out, VW, VH);
+  for (y = 5; y < 15; ++y) for (x = 7; x < 17; ++x) holes += out[y * VW + x] != 6;
+  for (y = 0; y < VH; ++y) for (x = 0; x < VW; ++x) lone += (x < 6 || x >= 18 || y < 4 || y >= 16) && out[y * VW + x] != in[y * VW + x];
+  CHECK(holes == 0 && lone == 0 && out[2 * VW + 2] == 3, "a dithered body is closed, nothing beside it changes");
+  for (y = 0; y < VH; ++y) for (x = 0; x < VW; ++x) in[y * VW + x] = (uint8_t)(x < 16 && y >= 4 && y < 16 ? 2 : 1);   /* a slab that leaves the picture on the left */
+  memset(rgb, 0x55, sizeof rgb);
+  in[2] = 7;
+  sv_volume_split(rgb, in, VW, VH, layer, &rows);
+  rgba = layer[2];
+  for (x = 0; x < VW * VH; ++x) n += rgba[x * 4 + 3] == 255;
+  CHECK(rows.y0[2] == 4 && rows.y1[2] == 16 && rows.y0[7] == 0 && rows.y1[7] == 1 && rows.y1[3] <= rows.y0[3] && layer[7][2 * 4 + 3] == 255, "the rows of every layer");
+  CHECK(n == 16 * 12 && rgba[(4 * VW) * 4 + 3] == 255 && rgba[(4 * VW + 16) * 4 + 3] == 0 && rgba[(4 * VW) * 4] == 0x55, "a layer texture holds the layer's own pixels only");
+  sv_volume_light(in, VW, VH, radius, 100, dist, light);
+  rgba = light[2];
+#define A(x, y) rgba[((y) * VW + (x)) * 4 + 3]
+#define C(x, y) rgba[((y) * VW + (x)) * 4]
+  CHECK(A(8, 4) > 0 && C(8, 4) == 255 && A(8, 15) > 0 && C(8, 15) == 0 && A(15, 9) > 0 && C(15, 9) == 0, "the upper edge is lit, the lower and right ones are shaded");
+  CHECK(A(8, 9) == 0 && A(0, 9) == 0 && A(20, 9) == 0 && A(8, 3) == 0, "flat inside, at the picture's border and outside the layer");
+#undef A
+#undef C
+  CHECK(sv_volume_steps(0.0f, 300.0f) == 2 && sv_volume_steps(0.036f, 200.0f) == 8 && sv_volume_steps(0.5f, 300.0f) == 14, "wall copies are bounded");
+  CHECK(sv_volume_look((SvVolumeMode)77).recede == 0.0f && sv_volume_look(SV_VOLUME_SUBTLE).recede < sv_volume_look(SV_VOLUME_EXTREME).recede, "the looks");
 }
 
 int main(void) {
+  volume_test();
   test_blend();
   test_anaglyph();
   test_plan();

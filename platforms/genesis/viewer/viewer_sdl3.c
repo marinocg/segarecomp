@@ -192,6 +192,7 @@ static int sdl_closed(void *ctx) {
     const SvVideoSettings *video = &sv_host_settings(v->host)->video;
     v->fx->stereo = video->stereo;
     v->fx->depth = video->stereo_depth;
+    v->fx->volume = video->volume;
     v->fx->blend = video->blend;
     v->fx->target_mhz = sv_fx_target_mhz(video->fps_target, video->fps_target != SV_FPS_CONSOLE ? sv_host_display_mhz(v->host) : 0U, video->vsync);
   }
@@ -256,6 +257,7 @@ static int fx_present_view(GenesisSdl3Viewer *v, int index) {
   const GenesisFxView *view = &v->fx->view[index];
   SvExtendedSurface s;
   SvOverlayLayer layers[GENESIS_COMPAT_LAYERS_MAX];
+  if (v->fx->volume != SV_VOLUME_OFF) sv_host_set_ranks(v->host, view->rank_native, v->fx->have_suppressed ? view->rank_suppressed : NULL, v->fx->have_wide ? view->rank_wide : NULL);
   if (!v->fx_extended) return sv_host_present(v->host, view->native, (int)v->fx_w, (int)v->fx_h, (int)(v->fx_w * 3U));
   s = v->fx_surface;
   if (v->fx->have_wide) s.rgb24 = view->wide;
@@ -324,7 +326,7 @@ void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *v) {
   if (v->fx == NULL) return;   /* no memory for them: the viewer simply offers none */
   v->fx->guest_mhz = (uint32_t)(UINT64_C(1000000000000) / genesis_pacer_period_floor_ns());
   v->fx_immediate = immediate != NULL && strcmp(immediate, "1") == 0;
-  sv_host_set_effects(v->host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU);
+  sv_host_set_effects(v->host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU | SV_FX_VOLUME);
 }
 
 void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *v, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native) {

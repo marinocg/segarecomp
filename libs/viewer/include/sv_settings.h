@@ -96,6 +96,7 @@ typedef struct SvVideoSettings {
   int stereo_depth;             /* SV_STEREO_DEPTH_MIN..MAX pixels between the eyes for the far plane */
   int fps_target;               /* SV_FPS_CONSOLE, SV_FPS_DISPLAY or SV_FPS_MIN..MAX pictures per second */
   SvBlendMode blend;            /* dither blending */
+  SvVolumeMode volume;          /* ADR 0379: solid layers with sides, shadows and light */
   int window_w, window_h;                /* last windowed size in points, 0 = default */
 } SvVideoSettings;
 

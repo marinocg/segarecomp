@@ -109,6 +109,7 @@ void sv_settings_sanitize(SvSettings *s) {
   v->show_fps = v->show_fps != 0;
   v->perf_overlay = clampi(v->perf_overlay, 0, 2);
   if ((unsigned)v->stereo >= (unsigned)SV_STEREO_COUNT) v->stereo = SV_STEREO_OFF;
+  if ((unsigned)v->volume >= (unsigned)SV_VOLUME_COUNT) v->volume = SV_VOLUME_OFF;
   v->stereo_depth = clampi(v->stereo_depth, SV_STEREO_DEPTH_MIN, SV_STEREO_DEPTH_MAX);
   if (v->fps_target != SV_FPS_CONSOLE && v->fps_target != SV_FPS_DISPLAY && (v->fps_target < SV_FPS_MIN || v->fps_target > SV_FPS_MAX)) v->fps_target = SV_FPS_CONSOLE;
   if ((unsigned)v->blend >= (unsigned)SV_BLEND_COUNT) v->blend = SV_BLEND_OFF;
@@ -213,6 +214,7 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.show_fps") == 0) s->video.show_fps = v;
   else if (strcmp(key, "video.perf_overlay") == 0) s->video.perf_overlay = v;
   else if (strcmp(key, "video.stereo") == 0) s->video.stereo = (SvStereoMode)v;
+  else if (strcmp(key, "video.volume3d") == 0) s->video.volume = (SvVolumeMode)v;
   else if (strcmp(key, "video.stereo_depth") == 0) s->video.stereo_depth = v;
   else if (strcmp(key, "video.fps_target") == 0) s->video.fps_target = v;
   else if (strcmp(key, "video.blend") == 0) s->video.blend = (SvBlendMode)v;
@@ -264,6 +266,7 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.perf_overlay != 0) EMIT("video.perf_overlay=%d\n", s->video.perf_overlay);   /* SEG-125: written only when on, so existing settings files are byte-identical */
   /* ADR 0377: written only when they differ from the defaults, for the same reason */
   if (s->video.stereo != SV_STEREO_OFF) EMIT("video.stereo=%d\n", (int)s->video.stereo);
+  if (s->video.volume != SV_VOLUME_OFF) EMIT("video.volume3d=%d\n", (int)s->video.volume);
   if (s->video.stereo_depth != SV_STEREO_DEPTH_DEFAULT) EMIT("video.stereo_depth=%d\n", s->video.stereo_depth);
   if (s->video.fps_target != SV_FPS_CONSOLE) EMIT("video.fps_target=%d\n", s->video.fps_target);
   if (s->video.blend != SV_BLEND_OFF) EMIT("video.blend=%d\n", (int)s->video.blend);

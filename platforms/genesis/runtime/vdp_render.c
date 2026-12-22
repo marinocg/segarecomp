@@ -1041,8 +1041,20 @@ static inline unsigned genesis_vdp_select_pixel_ste(const GenesisVdpCandidatePix
   return plane_index | plane_intensity;
 }
 
+/* ADR 0379: the same six-layer order, answered with the winner's place in it. A shadow/highlight operator is not drawn, so the plane beneath it wins. */
+static unsigned genesis_vdp_select_rank(const GenesisVdpCandidatePixel *a, const GenesisVdpCandidatePixel *b, const GenesisVdpCandidatePixel *s, int ste) {
+  const int sprite = s->opaque && !(ste && s->palette == 3U && s->index >= 14U);
+  if (sprite && s->priority) return GENESIS_VDP_RANK_SPRITE_HIGH;
+  if (a->opaque && a->priority) return GENESIS_VDP_RANK_A_HIGH;
+  if (b->opaque && b->priority) return GENESIS_VDP_RANK_B_HIGH;
+  if (sprite) return GENESIS_VDP_RANK_SPRITE_LOW;
+  if (a->opaque) return GENESIS_VDP_RANK_A_LOW;
+  return b->opaque ? GENESIS_VDP_RANK_B_LOW : GENESIS_VDP_RANK_BACKDROP;
+}
+
 static inline unsigned genesis_vdp_select_pixel(const GenesisVdpCandidatePixel *plane_a, const GenesisVdpCandidatePixel *plane_b,
                                                        const GenesisVdpCandidatePixel *sprite, unsigned backdrop, int ste, uint8_t *layer_out) {
+  if (g_view_shift != NULL && g_view_shift->ranks != 0U) return genesis_vdp_select_rank(plane_a, plane_b, sprite, ste);
   if (ste) return genesis_vdp_select_pixel_ste(plane_a, plane_b, sprite, backdrop, layer_out);
   return genesis_vdp_select_cram_index(plane_a, plane_b, sprite, backdrop, layer_out);
 }

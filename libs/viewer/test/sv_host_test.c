@@ -453,6 +453,92 @@ static SvExtendedSurface ext_desc(const uint8_t *surf, size_t size, int w, int s
 static int shot_is_red(SDL_Surface *a, int x, int y) { int r, g, b; return px(a, x, y, &r, &g, &b) && r >= 180 && b == 10; }
 static int shot_is_blue(SDL_Surface *a, int x, int y) { int r, g, b; return px(a, x, y, &r, &g, &b) && b >= 180 && r == 10; }
 
+/* ADR 0379: the 3D Volume effect on the real renderer: a red slab of the near plane and a green sprite over a far plane, natively and in the widescreen columns, with a provider's marker on top. */
+static void box(uint8_t *rgb, uint8_t *rank, int w, int x0, int y0, int x1, int y1, uint32_t c, int k) {
+  int x, y;
+  for (y = y0; y < y1; ++y) for (x = x0; x < x1; ++x) { uint8_t *p = rgb + ((size_t)y * (size_t)w + (size_t)x) * 3u; p[0] = (uint8_t)(c >> 16); p[1] = (uint8_t)(c >> 8); p[2] = (uint8_t)c; rank[(size_t)y * (size_t)w + (size_t)x] = (uint8_t)k; }
+}
+static uint32_t shot_at(SDL_Surface *s, const SvRect *r, int w, int h, int x, int y) {   /* the middle of source pixel (x, y) */
+  Uint8 a = 0, cr = 0, cg = 0, cb = 0;
+  (void)SDL_ReadSurfacePixel(s, r->x + (2 * x + 1) * r->w / (2 * w), r->y + (2 * y + 1) * r->h / (2 * h), &cr, &cg, &cb, &a);
+  return ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | cb;
+}
+static void volume_tests(const char *settings_file) {
+  enum { W = 320, H = 224, SIDE = 39, SW = W + 2 * SIDE };
+  static uint8_t native[W * H * 3], rank[W * H], wide[SW * H * 3], wrank[SW * H], marker[8 * 8 * 4];
+  SvHost *host = open_host(SV_SYSTEM_GENESIS, settings_file, 0);
+  SvSettings st;
+  SvExtendedSurface e;
+  SvOverlayLayer layer;
+  SvExtendedLayout lay;
+  SDL_Surface *s;
+  uint64_t flat, solid;
+  SvRect d;
+  int i, y;
+  CHECK(host != NULL, "volume: host opens");
+  if (host == NULL) return;
+  sv_host_set_effects(host, SV_FX_VOLUME);
+  box(native, rank, W, 0, 0, W, H, 0x80A0C0u, 1);
+  box(native, rank, W, 40, 130, 100, 180, 0xC02020u, 2);
+  box(native, rank, W, 230, 130, 260, 180, 0x20C020u, 6);
+  st = *sv_host_settings(host);
+  st.video.scale = SV_SCALE_INTEGER; st.video.aspect = SV_ASPECT_ORIGINAL; st.video.widescreen = SV_WIDESCREEN_ORIGINAL;
+  sv_host_apply_settings(host, &st);
+#define SHOT(hash) do { sv_host_toast(host, ""); s = sv_host_capture_output(host); CHECK(s != NULL, "volume: capture"); if (s == NULL) { sv_host_close(host); return; } (hash) = surface_hash(s); } while (0)
+  sv_host_set_ranks(host, rank, NULL, NULL);
+  CHECK(sv_host_present(host, native, W, H, W * 3) == 0, "volume: flat present");
+  SHOT(flat);
+  d = sv_layout_dest(s->w, s->h, W, H, SV_ASPECT_ORIGINAL, SV_SCALE_INTEGER);
+  SDL_DestroySurface(s);
+  st.video.volume = SV_VOLUME_EXTREME;
+  sv_host_apply_settings(host, &st);
+  CHECK(sv_host_present(host, native, W, H, W * 3) == 0, "volume: a frame without ranks");
+  SHOT(solid);
+  CHECK(solid == flat, "volume: a frame without ranks is shown flat, whatever was shown before");
+  SDL_DestroySurface(s);
+  sv_host_set_ranks(host, rank, NULL, NULL);
+  CHECK(sv_host_present(host, native, W, H, W * 3) == 0, "volume: solid present");
+  SHOT(solid);
+  CHECK(solid != flat && SDL_GetRenderTarget(host->renderer) == NULL, "volume: the solid picture is another one");
+  CHECK(shot_at(s, &d, W, H, 70, 155) == 0xC02020u && shot_at(s, &d, W, H, 245, 155) == 0x20C020u, "volume: the front of a layer is where and what the game drew");
+  { const uint32_t wall = shot_at(s, &d, W, H, 101, 150), beside = shot_at(s, &d, W, H, 37, 150), top = shot_at(s, &d, W, H, 70, 128), shade = shot_at(s, &d, W, H, 106, 178), far = shot_at(s, &d, W, H, 160, 60);
+    CHECK((wall >> 16) > ((wall >> 8) & 0xFFu) && (wall >> 16) < 0xC0u && (top >> 16) > ((top >> 8) & 0xFFu), "volume: the sides towards the vanishing point are dark red walls");
+    CHECK(beside == far && far != 0x80A0C0u && ((far >> 16) & 0xFFu) < 0x80u, "volume: no wall on the side turned away; the far plane recedes in a slight haze");
+    CHECK((shade & 0xFFu) < (far & 0xFFu) && (shade >> 16) < (shade & 0xFFu), "volume: a shadow falls on the far plane"); }
+  { const uint32_t lit = shot_at(s, &d, W, H, 70, 130), dark = shot_at(s, &d, W, H, 70, 179);
+    CHECK((lit & 0xFFu) > 0x20u && (dark >> 16) < 0xC0u, "volume: the upper edge faces the light, the lower one turns away"); }
+  SDL_DestroySurface(s);
+  /* the same picture again, and off again */
+  sv_host_set_ranks(host, rank, NULL, NULL);
+  CHECK(sv_host_present(host, native, W, H, W * 3) == 0, "volume: repeat");
+  { uint64_t again; SHOT(again); CHECK(again == solid, "volume: the same frame gives the same picture"); SDL_DestroySurface(s); }
+  st.video.volume = SV_VOLUME_OFF;
+  sv_host_apply_settings(host, &st);
+  { uint64_t again; SHOT(again); CHECK(again == flat, "volume: off is the game's picture, at once"); SDL_DestroySurface(s); }
+  /* widescreen: the sides are as solid as the centre; a provider's layer stays on top, unchanged */
+  st.video.volume = SV_VOLUME_EXTREME; st.video.widescreen = SV_WIDESCREEN_ENHANCED_GAMEPLAY; st.video.widescreen_side_style = SV_SIDE_RAW; st.video.widescreen_width = 100;
+  sv_host_apply_settings(host, &st);
+  box(wide, wrank, SW, 0, 0, SW, H, 0x80A0C0u, 1);
+  box(wide, wrank, SW, 10, 130, 30, 180, 0xC02020u, 5);
+  for (y = 0; y < H; ++y) { memcpy(wide + ((size_t)y * SW + SIDE) * 3u, native + (size_t)y * W * 3u, W * 3u); memcpy(wrank + (size_t)y * SW + SIDE, rank + (size_t)y * W, W); }
+  for (i = 0; i < 64; ++i) { marker[i * 4] = 250; marker[i * 4 + 1] = 240; marker[i * 4 + 2] = 10; marker[i * 4 + 3] = 255; }
+  e = ext_desc(wide, sizeof wide, W, SIDE, H, SW * 3, 9);
+  e.mode = SV_WIDESCREEN_ENHANCED_GAMEPLAY;
+  memset(&layer, 0, sizeof layer);
+  layer.rgba = marker; layer.w = 8; layer.h = 8; layer.dx = 20; layer.dy = 20;
+  e.layers = &layer; e.layer_count = 1;
+  sv_host_set_ranks(host, rank, NULL, wrank);
+  CHECK(sv_host_present_extended(host, native, W, H, W * 3, 9, &e) == 0 && sv_host_extension_side(host) == SIDE, "volume: widescreen present");
+  SHOT(solid);
+  CHECK(sv_layout_extended_dest(s->w, s->h, W, H, SIDE, SV_ASPECT_ORIGINAL, SV_SCALE_INTEGER, &lay) == 0, "volume: layout");
+  { const uint32_t wall = shot_at(s, &lay.surface, SW, H, 32, 150), front = shot_at(s, &lay.surface, SW, H, 20, 155);
+    CHECK(front == 0xC02020u && (wall >> 16) > ((wall >> 8) & 0xFFu) && (wall >> 16) < 0xC0u, "volume: scenery in the widescreen columns has its sides too"); }
+  { int found = 0; for (i = 0; i < SW * H; ++i) found += shot_at(s, &lay.surface, SW, H, i % SW, i / SW) == 0xFAF00Au; CHECK(found == 64, "volume: a provider's layer keeps every pixel"); }
+  SDL_DestroySurface(s);
+#undef SHOT
+  sv_host_close(host);
+}
+
 static void extension_tests(const char *settings_file) {
   enum { W = 320, H = 224, SIDE = 39, SW = W + 2 * SIDE };
   const int pitch = SW * 3 + 12; /* a padded pitch: rows are not tightly packed */
@@ -1068,18 +1154,19 @@ int main(void) {
       sv_menu_reset(&host->menu);
       sv_pages_open_main(host);
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_GO_VIDEO, 0});
-      CHECK(!page_has(host, I_FPS_TARGET) && !page_has(host, I_BLEND) && !page_has(host, I_STEREO) && !page_has(host, I_CPU), "a console without enhancements shows none");
-      sv_host_set_effects(host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU);
+      CHECK(!page_has(host, I_FPS_TARGET) && !page_has(host, I_BLEND) && !page_has(host, I_STEREO) && !page_has(host, I_CPU) && !page_has(host, I_VOLUME3D), "a console without enhancements shows none");
+      sv_host_set_effects(host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU | SV_FX_VOLUME);
       sv_pages_rebuild(host);
-      CHECK(page_has(host, I_FPS_TARGET) && page_has(host, I_BLEND) && page_has(host, I_STEREO) && page_has(host, I_CPU) && !page_has(host, I_STEREO_DEPTH), "the Genesis enhancements are offered");
+      CHECK(page_has(host, I_FPS_TARGET) && page_has(host, I_BLEND) && page_has(host, I_STEREO) && page_has(host, I_CPU) && page_has(host, I_VOLUME3D) && !page_has(host, I_STEREO_DEPTH), "the Genesis enhancements are offered");
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_FPS_TARGET, 4});
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_BLEND, SV_BLEND_CHECKER});
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_CPU, 2});
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_VOLUME3D, SV_VOLUME_STRONG});
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_STEREO, SV_STEREO_RED_CYAN});
-      CHECK(host->settings.video.fps_target == 144 && host->settings.video.blend == SV_BLEND_CHECKER && host->settings.cpu_speed == 2 && host->settings.video.stereo == SV_STEREO_RED_CYAN && page_has(host, I_STEREO_DEPTH), "each choice is applied and the depth row appears");
+      CHECK(host->settings.video.fps_target == 144 && host->settings.video.blend == SV_BLEND_CHECKER && host->settings.cpu_speed == 2 && host->settings.video.volume == SV_VOLUME_STRONG && host->settings.video.stereo == SV_STEREO_RED_CYAN && page_has(host, I_STEREO_DEPTH), "each choice is applied and the depth row appears");
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_VIDEO_DEFAULTS, 0});
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_YES, 0});
-      CHECK(host->settings.video.fps_target == SV_FPS_CONSOLE && host->settings.video.blend == SV_BLEND_OFF && host->settings.cpu_speed == 0 && host->settings.video.stereo == SV_STEREO_OFF, "restoring the defaults turns them all off");
+      CHECK(host->settings.video.fps_target == SV_FPS_CONSOLE && host->settings.video.blend == SV_BLEND_OFF && host->settings.cpu_speed == 0 && host->settings.video.volume == SV_VOLUME_OFF && host->settings.video.stereo == SV_STEREO_OFF, "restoring the defaults turns them all off");
       sv_host_set_effects(host, 0u);
     }
     sv_menu_reset(&host->menu);
@@ -1154,6 +1241,8 @@ int main(void) {
   printf("phase: %s\n", "widescreen_live_tests(dir, frame"); fflush(stdout);
   widescreen_live_tests(dir, frame);
   printf("phase: extension_tests\n"); fflush(stdout);
+  volume_tests(settings_file);
+  remove(settings_file);
   extension_tests(settings_file);
   free(frame);
   if (failures != 0) { printf("sv_host_test: %d failure(s)\n", failures); return 1; }

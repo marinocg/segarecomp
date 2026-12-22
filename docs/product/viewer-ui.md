@@ -173,13 +173,14 @@ profile uses the launcher's defaults.
 
 ## Enhancements (Genesis)
 
-Video & Display has an **Enhancements** section on consoles whose viewer implements it (Genesis today). Everything is off by default. The first three only change what is shown
-([ADR 0377](../decisions/0377-viewer-presentation-effects.md)); Processor Speed changes the game's timing ([ADR 0378](../decisions/0378-optional-faster-m68k-clock.md)).
+Video & Display has an **Enhancements** section on consoles whose viewer implements it (Genesis today). Everything is off by default. They only change what is shown
+([ADR 0377](../decisions/0377-viewer-presentation-effects.md), [ADR 0379](../decisions/0379-3d-volume-from-layer-ranks.md)), except that Processor Speed changes the game's timing ([ADR 0378](../decisions/0378-optional-faster-m68k-clock.md)).
 
 | Entry | Saved key | Values |
 |---|---|---|
 | **Smooth Motion (FPS)** | `video.fps_target` | `0` the console's rate (default), `1` the display's rate, or any number from 61 to 480. Draws the scrolling and the sprites between two game frames. The picture is shown up to one frame later |
 | **Dither Blending** | `video.blend` | `0` off, `1` checkerboard, `2` checkerboard and lines. Turns dotted fake transparency and shading into real blended colours |
+| **3D Volume** | `video.volume3d` | `0` off, `1` subtle, `2` strong, `3` extreme. Scenery and characters become solid: sides in perspective, a shadow on what lies behind, rounded light. Drawn by the GPU, no glasses. Nothing moves from where the game drew it |
 | **Stereo 3D** | `video.stereo` | `0` off, `1` red/cyan glasses, `2` green/magenta glasses |
 | **3D Depth** | `video.stereo_depth` | `1` to `8` pixels between the eyes for the far background (default 3) |
 | **Processor Speed** | `system.cpu_speed` | `0` original, `1` to `4` for 117 %, 140 %, 175 % and 233 %. Removes slowdown; a few games may misbehave. Recorded and replayed sessions always use the original speed |

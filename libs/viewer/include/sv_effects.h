@@ -7,6 +7,7 @@
 #include <string.h>
 
 typedef enum SvStereoMode { SV_STEREO_OFF = 0, SV_STEREO_RED_CYAN, SV_STEREO_GREEN_MAGENTA, SV_STEREO_COUNT } SvStereoMode;
+typedef enum SvVolumeMode { SV_VOLUME_OFF = 0, SV_VOLUME_SUBTLE, SV_VOLUME_STRONG, SV_VOLUME_EXTREME, SV_VOLUME_COUNT } SvVolumeMode;   /* ADR 0379 */
 typedef enum SvBlendMode { SV_BLEND_OFF = 0, SV_BLEND_CHECKER, SV_BLEND_CHECKER_LINES, SV_BLEND_COUNT } SvBlendMode;
 #define SV_STEREO_DEPTH_MIN 1
 #define SV_STEREO_DEPTH_MAX 8
@@ -22,6 +23,7 @@ typedef enum SvBlendMode { SV_BLEND_OFF = 0, SV_BLEND_CHECKER, SV_BLEND_CHECKER_
 #define SV_FX_FPS 2U
 #define SV_FX_BLEND 4U
 #define SV_FX_CPU 8U          /* ADR 0378: not a picture effect: the adapter can run the processor faster */
+#define SV_FX_VOLUME 16U      /* ADR 0379: the adapter names the depth rank of every pixel (sv_host_set_ranks) */
 #define SV_CPU_SPEED_MAX 4    /* ADR 0378: SvSettings.cpu_speed */
 
 /* Merges the right eye into the left one, in place. The eye behind the first filter sees luminance rather than one raw channel (the "half colour" anaglyph), so a pure red or blue object is not visible to one eye only. */

@@ -114,8 +114,8 @@ static int hook(void *ctx, SvHost *host, int iteration) {
   if (c->step == 4 && host->cfg.system == SV_SYSTEM_GENESIS) {   /* ADR 0377 / 0378: the Enhancements section with its choices made */
     SvMenu menu = host->menu;
     const SvSettings before = host->settings;
-    host->settings.video.stereo = SV_STEREO_RED_CYAN; host->settings.video.fps_target = 144; host->settings.video.blend = SV_BLEND_CHECKER; host->settings.cpu_speed = 2;
-    sv_host_set_effects(host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU);
+    host->settings.video.stereo = SV_STEREO_RED_CYAN; host->settings.video.fps_target = 144; host->settings.video.blend = SV_BLEND_CHECKER; host->settings.cpu_speed = 2; host->settings.video.volume = SV_VOLUME_STRONG;
+    sv_host_set_effects(host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU | SV_FX_VOLUME);
     sv_pages_rebuild(host);
     sv_page_restore_focus(sv_menu_top(&host->menu), I_FPS_TARGET);
     save(sv_host_capture_output(host), "04c_video_enhancements");

@@ -154,7 +154,15 @@ typedef struct GenesisVdpViewShift {
   int16_t plane_dx[2][GENESIS_VIEW_SHIFT_ROWS];                                /* added to the horizontal scroll: > 0 moves the plane right */
   int16_t plane_dy[2][GENESIS_VIEW_SHIFT_ROWS][GENESIS_VIEW_SHIFT_COLUMNS];    /* added to the vertical scroll of each 2-cell column ([0] only for full-screen scroll): > 0 moves the plane up */
   int16_t sprite_dx[GENESIS_SPRITE_SUPPRESS_ENTRIES], sprite_dy[GENESIS_SPRITE_SUPPRESS_ENTRIES];
+  uint8_t ranks;   /* ADR 0379: 1 = every pixel is written as the depth rank of the layer that won it (GENESIS_VDP_RANK_*, in place of its CRAM index) */
 } GenesisVdpViewShift;
+#define GENESIS_VDP_RANK_BACKDROP 0U
+#define GENESIS_VDP_RANK_B_LOW 1U
+#define GENESIS_VDP_RANK_A_LOW 2U
+#define GENESIS_VDP_RANK_SPRITE_LOW 3U
+#define GENESIS_VDP_RANK_B_HIGH 4U
+#define GENESIS_VDP_RANK_A_HIGH 5U
+#define GENESIS_VDP_RANK_SPRITE_HIGH 6U
 void genesis_vdp_view_shift_set(const GenesisVdpViewShift *shift);
 
 struct GenesisFrameExtension;

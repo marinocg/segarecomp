@@ -210,7 +210,67 @@ static void test_inert(void) {
   CHECK(!fx_active(&fx), "all off is inactive");
 }
 
+/* ADR 0379. What a rank means, without the code that makes it: a scene in which only the named layer exists shows the same colour at that pixel, and the renderer's own priority class agrees. */
+static void only_layer(Scene *s, const Scene *from, int layer) {   /* 0 = Plane A, 1 = Plane B, 2 = sprites */
+  unsigned i;
+  *s = *from;
+  if (layer != 0) for (i = 0U; i < 0x1000U; i += 2U) put(s->vram, 0xC000U + i, 0U);
+  if (layer != 1) for (i = 0U; i < 0x1000U; i += 2U) put(s->vram, 0xE000U + i, 0U);
+  if (layer != 2) memset(s->vram + 0xF800U, 0, 8U);
+  memcpy(s->raster.vram_start, s->vram, sizeof s->vram);
+  s->ext.pixels = s->wide;
+  CHECK(genesis_vdp_produce_frame_raster_undigested(s->vram, &s->raster, &s->native) == 0 && genesis_vdp_produce_extension(s->vram, &s->raster, &s->native, &s->ext, &s->result) == 0, "a one-layer scene renders");
+}
+static void test_ranks(void) {
+  static const int layer_of[7] = {-1, 1, 0, 2, 1, 0, 2}, class_of[7] = {0, 1, 1, 1, 2, 2, 2};
+  static Scene only[3];
+  static uint8_t classes[(320U + 2U * SIDE) * 224U];
+  static uint8_t colours[sizeof g_rgb], wide_colours[sizeof a.wide];
+  const Place p = {100, 60, 10, 4, {50, 200, -20}, {60, 90, 100}, 48U}, c = {92, 56, 16, 6, {58, 196, -10}, {50, 90, 104}, 48U}, m = {96, 58, 13, 5, {54, 198, -15}, {55, 90, 102}, 48U};
+  size_t i, wrong = 0U, wrong_wide = 0U, seen[7] = {0};
+  unsigned k;
+  build(&a, &c, 1);
+  for (i = 0U; i < 0x1000U; i += 6U) a.vram[0xE000U + i] |= 0x80U;   /* some of the far plane in front */
+  a.vram[0xF804U + 8U] &= 0x7FU;                                     /* one sprite behind */
+  memcpy(a.raster.vram_start, a.vram, sizeof a.vram);
+  a.ext.classes = classes; a.ext.classes_capacity = sizeof classes;
+  a.raster.lines[0].registers[7] = a.raster.lines[100].registers[7] = 5U;                             /* a backdrop colour whose number is also a rank */
+  a.raster.lines[0].registers[0] |= 0x20U; a.raster.lines[1].registers[0] |= 0x20U;   /* the masked left column */
+  CHECK(genesis_vdp_produce_frame_raster_undigested(a.vram, &a.raster, &a.native) == 0 && genesis_vdp_produce_extension(a.vram, &a.raster, &a.native, &a.ext, &a.result) == 0, "the scene renders");
+  a.ext.classes = NULL; a.ext.classes_capacity = 0U;
+  for (k = 0U; k < 3U; ++k) only_layer(&only[k], &a, (int)k);
+  reset(0U, SV_STEREO_OFF);
+  fx.volume = SV_VOLUME_STRONG;
+  CHECK(fx_active(&fx), "the volume effect alone needs the views");
+  run(&a);
+  CHECK(fx.ready && fx.plan.count == 1 && memcmp(fx.view[0].native, rgb_of(&a), sizeof g_rgb) == 0 && memcmp(fx.view[0].wide, a.wide, sizeof a.wide) == 0, "the colours are the finished frame's");
+  memcpy(colours, g_rgb, sizeof colours);
+  memcpy(wide_colours, a.wide, sizeof wide_colours);
+  for (k = 0U; k < 3U; ++k) {
+    (void)rgb_of(&only[k]);
+    for (i = 0U; i < sizeof g_rgb / 3U; ++i) { const unsigned r = fx.view[0].rank_native[i]; if (r > 6U) ++wrong; else if (layer_of[r] == (int)k) wrong += memcmp(colours + i * 3U, g_rgb + i * 3U, 3U) != 0; }
+    for (i = 0U; i < sizeof a.wide / 3U; ++i) { const unsigned r = fx.view[0].rank_wide[i]; if (r > 6U) ++wrong_wide; else if (layer_of[r] == (int)k) wrong_wide += memcmp(wide_colours + i * 3U, only[k].wide + i * 3U, 3U) != 0; }
+  }
+  CHECK(wrong == 0U && wrong_wide == 0U, "every rank names the layer the colour came from");
+  for (wrong = 0U, i = 0U; i < sizeof classes; ++i) { const unsigned x = (unsigned)(i % (320U + 2U * SIDE)); if (x < SIDE || x >= SIDE + 320U) wrong += class_of[fx.view[0].rank_wide[i]] != classes[i]; }
+  CHECK(wrong == 0U, "and its priority");
+  for (i = 0U; i < 320U * 224U; ++i) ++seen[fx.view[0].rank_native[i]];
+  CHECK(seen[0] > 0U && seen[1] > 0U && seen[2] > 0U && seen[3] > 0U && seen[4] > 0U && seen[5] > 0U && seen[6] > 0U, "the scene has every rank");
+  for (wrong = 0U, i = 0U; i < 8U; ++i) wrong += fx.view[0].rank_native[i] != 0U;
+  CHECK(wrong == 0U, "the masked left column is the backdrop");
+  /* between two frames the ranks are those of the frame that really stands there */
+  build(&a, &p, 0); build(&b, &c, 0); build(&half, &m, 0);
+  reset(119840U, SV_STEREO_OFF);
+  fx.volume = SV_VOLUME_SUBTLE;
+  run(&a); run(&b);
+  { static uint8_t between[sizeof classes], centre[320U * 224U];
+    memcpy(between, fx.view[0].rank_wide, sizeof between); memcpy(centre, fx.view[0].rank_native, sizeof centre);
+    reset(0U, SV_STEREO_OFF); fx.volume = SV_VOLUME_SUBTLE; run(&half);
+    CHECK(memcmp(between, fx.view[0].rank_wide, sizeof between) == 0 && memcmp(centre, fx.view[0].rank_native, sizeof centre) == 0, "the ranks of an in-between picture"); }
+}
+
 int main(void) {
+  test_ranks();
   test_between();
   test_cut();
   test_stereo();

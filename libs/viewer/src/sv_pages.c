@@ -78,6 +78,7 @@ static const int k_fps_targets[] = {SV_FPS_CONSOLE, SV_FPS_DISPLAY, 90, 120, 144
 static void build_effects(SvHost *h, SvPage *p) {
   static const char *const fps[] = {"Console (60)", "Display rate", "90", "120", "144", "165", "240", "360", "480"};
   static const char *const blend[] = {"Off", "Checkerboard", "Checkerboard + lines"};
+  static const char *const volume[] = {"Off", "Subtle", "Strong", "Extreme"};
   static const char *const stereo[] = {"Off", "Red / cyan glasses", "Green / magenta glasses"};
   static const char *const cpu[] = {"Original", "117 %", "140 %", "175 %", "233 %"};
   const SvVideoSettings *v = &h->settings.video;
@@ -99,6 +100,8 @@ static void build_effects(SvHost *h, SvPage *p) {
     add_choice(p, I_CPU, "Processor Speed", h->settings.cpu_speed, SV_CPU_SPEED_MAX + 1, cpu, "Removes slowdown where the original processor was too slow. Music and frame rate stay the same. It changes the game's timing, so a few games may misbehave; recordings always use Original.");
   if ((h->effects & SV_FX_BLEND) != 0u)
     add_choice(p, I_BLEND, "Dither Blending", (int)v->blend, SV_BLEND_COUNT, blend, "Turns the console's dotted fake transparency and shading into real blended colours. Lines also blends striped waterfalls and shadows, and may soften real fences.");
+  if ((h->effects & SV_FX_VOLUME) != 0u)
+    add_choice(p, I_VOLUME3D, "3D Volume", (int)v->volume, SV_VOLUME_COUNT, volume, "Turns the flat layers into solid ones: scenery and characters get thick sides in perspective, rounded light and a shadow on what lies behind them. No glasses needed.");
   if ((h->effects & SV_FX_STEREO) != 0u) {
     add_choice(p, I_STEREO, "Stereo 3D", (int)v->stereo, SV_STEREO_COUNT, stereo, "Puts the far background behind the screen and the characters in front of it. Needs coloured 3D glasses.");
     if (v->stereo != SV_STEREO_OFF) add_slider(p, I_STEREO_DEPTH, "3D Depth", v->stereo_depth, SV_STEREO_DEPTH_MIN, SV_STEREO_DEPTH_MAX, 1, "", "How far the background lies behind the screen. Lower it if the picture is tiring.");
@@ -921,6 +924,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_BLEND: v->blend = (SvBlendMode)ev.value; break;
     case I_STEREO: v->stereo = (SvStereoMode)ev.value; sv_pages_rebuild(h); break;   /* the depth row appears and disappears with it */
     case I_CPU: h->settings.cpu_speed = ev.value; break;
+    case I_VOLUME3D: v->volume = (SvVolumeMode)ev.value; break;
     case I_STEREO_DEPTH: v->stereo_depth = ev.value; break;
     case I_SCANLINES: v->scanlines = ev.value; reclassify_preset(v); break;
     case I_MASK: v->mask = ev.value; reclassify_preset(v); break;
