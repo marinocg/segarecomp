@@ -89,7 +89,8 @@ def main():
     exe, message = z.compile_units(
         tc, tmp / "full", "genesis_z80",
         extra_sources=[root / "tests/tools/genesis_rewind_harness.c", rt / "runtime.c", rt / "vdp_render.c", rt / "z80_machine.c", rt / "genesis_audio.c", rt / "genesis_mixer.c",
-                       rt / "genesis_snapshot.c", rt / "genesis_persistence.c", viewer / "genesis_viewer_state.c", root / "libs/device/sega/psg/src/sn76489.c"],
+                       rt / "genesis_snapshot.c", rt / "genesis_persistence.c", viewer / "genesis_viewer_state.c", root / "libs/viewer/src/sv_state_service.c",
+                       root / "libs/viewer/src/sv_state_store.c", root / "libs/device/sega/psg/src/sn76489.c"],
         extra_flags=["-I", str(rt), "-I", str(viewer), "-I", str(root / "libs/viewer/include"), "-I", str(root / "libs/device/sega/psg/include"),
                      "-I", str(root / "libs/device/sega/ym2612/include"), "-DSEGARECOMP_GENESIS_SOUND"],
         extra_objects=ymbuild.build_objects(cc, cxx, root, tmp / "ymobj"))
@@ -107,7 +108,7 @@ def main():
     check(19 <= h["count"] <= 21 and h["captures"] == h["count"] and h["evictions"] == 0, "a snapshot every 500 ms of guest time: %d entries in 10.2 s" % h["count"])
     check(all(ages[i] > ages[i + 1] for i in range(len(ages) - 1)) and all(480 <= ages[i] - ages[i + 1] <= 530 for i in range(len(ages) - 1)),
           "entries are ordered oldest first and spaced by the interval (%s...)" % ages[:4])
-    check(all(dims == "160x112" for _, _, dims in h["entries"]), "each entry carries a 160x112 thumbnail of the guest's own frame")
+    check(all(dims == "320x224" for _, _, dims in h["entries"]), "each entry carries a full-size picture of the guest's own frame")
     check(0 < h["bytes"] <= big and "anchor_moved" not in err, "history bytes are accounted (%d bytes for %d entries)" % (h["bytes"], h["count"]))
     straight = full(out)[0]
 

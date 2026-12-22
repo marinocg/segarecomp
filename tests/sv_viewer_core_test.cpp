@@ -35,17 +35,18 @@ void settings_tests() {
 
   // round trip
   s.video.fullscreen = 1; s.video.scale = SV_SCALE_INTEGER; s.video.aspect = SV_ASPECT_4_3; sv_apply_crt_preset(&s.video, SV_CRT_CLASSIC);
-  s.audio.volume = 35; s.audio.muted = 1; s.deadzone = 40; s.rumble = 0; s.video.window_w = 900; s.video.window_h = 700;
+  s.audio.volume = 35; s.audio.muted = 1; s.deadzone = 40; s.rumble = 0; s.rewind_low = 1; s.video.window_w = 900; s.video.window_h = 700;
   std::snprintf(s.pad_name, sizeof s.pad_name, "Fictional Pad");
   s.bind[SV_SYSTEM_SMS].key[0][SV_ACT_BUTTON1] = 20;
   char text[8192];
+  { const SvSettings plain = defaults(); check(sv_settings_format(&plain, text, sizeof text) > 0 && std::strstr(text, "rewind.") == nullptr, "full-size rewind pictures are the default and are not written"); }
   const size_t n = sv_settings_format(&s, text, sizeof text);
   check(n > 100 && std::strlen(text) == n, "format returns the length");
   SvSettings t = defaults();
   const size_t recognised = sv_settings_parse(&t, text, n);
   check(recognised > 40, "every written key is recognised");
   check(t.video.fullscreen == 1 && t.video.scale == SV_SCALE_INTEGER && t.video.aspect == SV_ASPECT_4_3 && t.video.preset == SV_CRT_CLASSIC && t.video.scanlines == s.video.scanlines &&
-            t.video.mask == s.video.mask && t.video.curvature == s.video.curvature && t.video.window_w == 900 && t.audio.volume == 35 && t.audio.muted == 1 && t.deadzone == 40 && t.rumble == 0 &&
+            t.video.mask == s.video.mask && t.video.curvature == s.video.curvature && t.video.window_w == 900 && t.audio.volume == 35 && t.audio.muted == 1 && t.deadzone == 40 && t.rumble == 0 && t.rewind_low == 1 &&
             std::strcmp(t.pad_name, "Fictional Pad") == 0 && t.bind[SV_SYSTEM_SMS].key[0][SV_ACT_BUTTON1] == 20,
         "settings survive a text round trip");
   char tiny[16];
@@ -554,6 +555,7 @@ void widescreen_tests() {
     SvSettings a = defaults();
     a.video.widescreen = static_cast<SvWidescreenMode>(m);
     char text[8192];
+  { const SvSettings plain = defaults(); check(sv_settings_format(&plain, text, sizeof text) > 0 && std::strstr(text, "rewind.") == nullptr, "full-size rewind pictures are the default and are not written"); }
     const size_t n = sv_settings_format(&a, text, sizeof text);
     check(n > 0 && std::strstr(text, "video.widescreen=") != nullptr && std::strstr(text, "video.widescreen=0") == nullptr && std::strstr(text, "video.widescreen=1") == nullptr, "widescreen is persisted textually, not as a number");
     SvSettings b = defaults();

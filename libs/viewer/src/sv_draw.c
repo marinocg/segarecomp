@@ -426,6 +426,7 @@ static void draw_slot_preview(SvHost *h, const SvPage *page, int x, int y, int w
       SDL_FRect dst;
       const float box_w = (float)(w - 6 * u), box_h = (float)(pic_h - 6 * u);
       const float scale = box_w / (float)info->thumb.w < box_h / (float)info->thumb.h ? box_w / (float)info->thumb.w : box_h / (float)info->thumb.h;
+      SDL_SetTextureScaleMode(h->slot_tex, scale < 1.0f ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
       SDL_UpdateTexture(h->slot_tex, NULL, info->thumb.rgb565, info->thumb.w * 2);
       dst.w = (float)info->thumb.w * scale; dst.h = (float)info->thumb.h * scale;
       dst.x = (float)x + 3.0f * (float)u + (box_w - dst.w) / 2.0f; dst.y = (float)py + 3.0f * (float)u + (box_h - dst.h) / 2.0f;
@@ -477,6 +478,7 @@ static void rewind_picture(SvHost *h, SvRewindUi *ui, int index, int x, int y, i
       const SvRect fit = sv_layout_dest(w, hh, e->thumb.w, e->thumb.h, SV_ASPECT_ORIGINAL, SV_SCALE_FIT);
       SDL_FRect d;
       d.x = (float)(x + fit.x); d.y = (float)(y + fit.y); d.w = (float)fit.w; d.h = (float)fit.h;
+      SDL_SetTextureScaleMode(tex, fit.w < e->thumb.w ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
       SDL_RenderTexture(h->renderer, tex, NULL, &d);
     } else {
       sv_host_fill(h, x, y, w, hh, K_FIELD);   /* an entry without a thumbnail is a plain dark card, never a stale picture */
@@ -610,6 +612,105 @@ void sv_draw_rewind(SvHost *h, int out_w, int out_h) {
   rewind_button(h, &L->cancel_button, u, "Cancel", 0, 1);
   rewind_button(h, &L->restore_button, u, moment ? "Restore" : "Resume", 1, 1);
   rewind_cues(h, L, u, moment);
+}
+
+/* ---- ADR 0386: the rewind hint ----
+ * A slim bar at the lower centre, once a session, a moment after the first picture: key caps for the device in the player's hands, then what they do. It fades in while
+ * it rises a little, stays long enough to read and fades out. Not a notification: it never stacks, never covers the middle of the picture and takes no input. */
+
+#define HINT_DELAY_MS 900u
+#define HINT_FADE_MS 280u
+#define HINT_HOLD_MS 5500u
+
+typedef struct HintPart { const char *text; int cap; } HintPart;   /* a key cap, or plain words between two */
+
+/* The controller a player would use: the first one assigned to Player 1. Returns the number of parts (0 = no controller). */
+static int hint_controller(const SvHost *h, HintPart *out) {
+  const int slot = sv_host_pad_assigned(h, 0);
+  SDL_Gamepad *pad = slot >= 0 ? SDL_GetGamepadFromID(h->pads[slot].id) : NULL;
+  const SDL_GamepadType type = pad != NULL ? SDL_GetGamepadType(pad) : SDL_GAMEPAD_TYPE_UNKNOWN;
+  const int sony = type == SDL_GAMEPAD_TYPE_PS3 || type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5, nintendo = type >= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO && type <= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
+  if (slot < 0) return 0;
+  /* both triggers held is the shortcut; not where the triggers are the console's own buttons, nor on a controller without them */
+  if (h->cfg.system != SV_SYSTEM_SATURN && (pad == NULL || (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) && SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)))) {
+    out[0] = (HintPart){"Hold", 0};
+    out[1] = (HintPart){sony ? "L2" : nintendo ? "ZL" : "LT", 1};
+    out[2] = (HintPart){"+", 0};
+    out[3] = (HintPart){sony ? "R2" : nintendo ? "ZR" : "RT", 1};
+    return 4;
+  }
+  out[0] = (HintPart){type == SDL_GAMEPAD_TYPE_PS5 ? "Create" : type == SDL_GAMEPAD_TYPE_PS4 ? "Share" : sony ? "Select" : nintendo ? "-" : type == SDL_GAMEPAD_TYPE_XBOXONE ? "View" : "Back", 1};
+  out[1] = (HintPart){"menu", 0};
+  return 2;
+}
+
+static int hint_part_w(const HintPart *p, int u) { return sv_ui_text_w(SV_FONT_BODY, u, p->text) + (p->cap ? 12 * u : 0); }
+
+static SDL_Color faded(SDL_Color c, float a) { c.a = (Uint8)((float)c.a * a); return c; }
+
+/* A bar with stepped corners in one coat: strips that never overlap, so a translucent colour stays even. */
+static void hint_bar(SvHost *h, int x, int y, int w, int hh, int k, SDL_Color c) {
+  int i;
+  for (i = 0; i < k; ++i) {
+    const int in = i == 0 ? k : k - i;
+    sv_host_fill(h, x + in, y + i, w - 2 * in, 1, c);
+    sv_host_fill(h, x + in, y + hh - 1 - i, w - 2 * in, 1, c);
+  }
+  sv_host_fill(h, x, y + k, w, hh - 2 * k, c);
+}
+
+int sv_draw_rewind_hint(SvHost *h, int out_w, int out_h) {
+  static const char *const action = "Rewind the last minute";
+  HintPart parts[8];
+  const Uint64 now = SDL_GetTicks();
+  Uint64 t;
+  char why[8];
+  float a, rise;
+  int u = sv_host_ui_scale(out_w, out_h) + 1, n, pad_n,   /* one step larger than the menus: read at a glance, from a sofa */
+      i, w, x, y, bh, cy, lh;
+  if (h->hint_done || h->rewind != NULL || h->frames_presented == 0) return 0;
+  if (h->hint_since == 0) {
+    if (!h->has_state || h->state.rewind_available == NULL || !h->state.rewind_available(h->state.ctx, why, sizeof why)) return 0;   /* nothing to announce (yet) */
+    h->hint_since = now;
+  }
+  t = now - h->hint_since;
+  if (t < HINT_DELAY_MS) return 0;
+  t -= HINT_DELAY_MS;
+  if (t >= 2u * HINT_FADE_MS + HINT_HOLD_MS) { h->hint_done = 1; return 0; }
+  a = t < HINT_FADE_MS ? (float)t / (float)HINT_FADE_MS : t < HINT_FADE_MS + HINT_HOLD_MS ? 1.0f : 1.0f - (float)(t - HINT_FADE_MS - HINT_HOLD_MS) / (float)HINT_FADE_MS;
+  rise = t < HINT_FADE_MS ? (1.0f - a) * (1.0f - a) : 0.0f;
+  pad_n = n = hint_controller(h, parts);
+  if (n > 0) parts[n++] = (HintPart){"or", 0};
+  parts[n++] = (HintPart){"F7", 1};
+  for (;;) {
+    w = 14 * u * 2 + 14 * u + sv_ui_text_w(SV_FONT_BODY, u, action);
+    for (i = 0; i < n; ++i) w += hint_part_w(&parts[i], u) + (i > 0 ? 6 * u : 0);
+    if (w <= out_w * 17 / 25 || (u == 1 && w <= out_w - 16)) break;
+    if (u > 1) --u;
+    else if (pad_n > 0 && n > pad_n) n = pad_n;   /* a narrow window: the controller in use, without the keyboard */
+    else return 0;
+  }
+  lh = sv_ui_line_h(SV_FONT_BODY, u);
+  bh = lh + 16 * u;
+  x = (out_w - w) / 2;
+  y = out_h - bh - (out_h / 18 > 10 * u ? out_h / 18 : 10 * u) + (int)(rise * 10.0f * (float)u);
+  cy = y + (bh - lh) / 2;
+  hint_bar(h, x - u, y - u, w + 2 * u, bh + 2 * u, 5 * u, faded((SDL_Color){120, 160, 235, 70}, a));
+  hint_bar(h, x, y, w, bh, 4 * u, faded((SDL_Color){6, 12, 28, 226}, a));
+  x += 14 * u;
+  for (i = 0; i < n; ++i) {
+    const int pw = hint_part_w(&parts[i], u);
+    if (parts[i].cap) {
+      hint_bar(h, x, cy - 2 * u, pw, lh + 4 * u, 2 * u, faded((SDL_Color){232, 238, 252, 255}, a));
+      sv_host_fill(h, x + 2 * u, cy + lh + u, pw - 4 * u, u, faded((SDL_Color){142, 156, 194, 255}, a));   /* the lower edge of the key */
+      sv_ui_text(h, SV_FONT_BODY, u, x + 6 * u, cy, faded((SDL_Color){14, 24, 52, 255}, a), parts[i].text);
+    } else
+      sv_ui_text(h, SV_FONT_BODY, u, x, cy, faded(K_TEXT2, a), parts[i].text);
+    x += pw + 6 * u;
+  }
+  x += 8 * u;
+  sv_ui_text(h, SV_FONT_BODY, u, x, cy, faded(K_WHITE, a), action);
+  return 1;
 }
 
 /* ---- header ---- */

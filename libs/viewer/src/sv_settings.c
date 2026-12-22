@@ -132,6 +132,7 @@ void sv_settings_sanitize(SvSettings *s) {
   v->window_h = (v->window_h >= 120 && v->window_h <= 16384) ? v->window_h : 0;
   s->audio.volume = clampi(s->audio.volume, 0, 100);
   s->audio.muted = s->audio.muted != 0;
+  s->rewind_low = s->rewind_low != 0;
   s->deadzone = clampi(s->deadzone, 5, 60);
   s->rumble = s->rumble != 0;
   s->cpu_speed = clampi(s->cpu_speed, 0, SV_CPU_SPEED_MAX);
@@ -238,6 +239,7 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.window_h") == 0) s->video.window_h = v;
   else if (strcmp(key, "audio.volume") == 0) s->audio.volume = v;
   else if (strcmp(key, "audio.muted") == 0) s->audio.muted = v;
+  else if (strcmp(key, "rewind.low_resolution") == 0) s->rewind_low = v;
   else if (strcmp(key, "input.deadzone") == 0) s->deadzone = v;
   else if (strcmp(key, "input.rumble") == 0) s->rumble = v;
   else if (strcmp(key, "system.cpu_speed") == 0) s->cpu_speed = v;
@@ -292,6 +294,7 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   EMIT("video.widescreen_width=%d\n", s->video.widescreen_width);
   if (sv_ratio_valid(s->video.widescreen_ratio)) { char r_[24]; EMIT("video.widescreen_ratio=%s\n", sv_ratio_format(s->video.widescreen_ratio, r_, sizeof r_)); } /* SEG-139: written only when set, so existing files stay byte-identical and a previous release ignores the unknown key */
   EMIT("audio.volume=%d\naudio.muted=%d\ninput.deadzone=%d\ninput.rumble=%d\ninput.menu_key=%d\n", s->audio.volume, s->audio.muted, s->deadzone, s->rumble, s->menu_key);
+  if (s->rewind_low != 0) EMIT("rewind.low_resolution=%d\n", s->rewind_low);   /* written only when chosen, so existing settings files are byte-identical */
   if (s->pad_name[0] != '\0') EMIT("pad_name=%s\n", s->pad_name);
   for (sys = 0; sys < SV_SYSTEM_COUNT; ++sys)
     for (p = 0; p < SV_PLAYERS; ++p)

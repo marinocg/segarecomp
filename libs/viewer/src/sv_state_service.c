@@ -57,18 +57,21 @@ static int states_ready(const SvStateService *s, char *why, size_t cap) {
   return 1;
 }
 
+static int s_low_pictures;
+void sv_state_set_low_pictures(int low) { s_low_pictures = low != 0; }
+
 void sv_state_thumb_size(int src_w, int src_h, int *out_w, int *out_h) {
+  const unsigned max_w = s_low_pictures ? SV_STATE_THUMB_LOW_W : SV_STATE_THUMB_MAX_W, max_h = s_low_pictures ? SV_STATE_THUMB_LOW_H : SV_STATE_THUMB_MAX_H;
   unsigned scale_w, scale_h, scale, w, h;
   if (src_w <= 0 || src_h <= 0) { *out_w = 0; *out_h = 0; return; }
-  scale_w = ((unsigned)SV_STATE_THUMB_MAX_W * 1024U) / (unsigned)src_w;
-  scale_h = ((unsigned)SV_STATE_THUMB_MAX_H * 1024U) / (unsigned)src_h;
+  scale_w = (max_w * 1024U) / (unsigned)src_w;
+  scale_h = (max_h * 1024U) / (unsigned)src_h;
   scale = scale_w < scale_h ? scale_w : scale_h;
+  if (scale > 1024U) scale = 1024U;
   w = ((unsigned)src_w * scale) / 1024U;
   h = ((unsigned)src_h * scale) / 1024U;
   if (w == 0U) w = 1U;
   if (h == 0U) h = 1U;
-  if (w > SV_STATE_THUMB_MAX_W) w = SV_STATE_THUMB_MAX_W;
-  if (h > SV_STATE_THUMB_MAX_H) h = SV_STATE_THUMB_MAX_H;
   *out_w = (int)w;
   *out_h = (int)h;
 }

@@ -44,7 +44,7 @@ void sms_viewer_state_stats(const SmsViewerState *state, SvStateServiceStats *ou
 /* Diagnostics for the automated tests: SHA-256 of a fresh canonical capture (no thumbnail) of the running machine. Returns 0 on success. */
 int sms_viewer_state_canonical_sha256(const SmsViewerState *state, uint8_t out[32]);
 
-/* Pure helper (exposed for tests): the published frame (256 x height CRAM bytes) reduced to <= 160x112 RGB565. Returns the produced size or 0. */
+/* Pure helper (exposed for tests): the published frame (256 x height CRAM bytes) reduced to <= SV_STATE_THUMB_MAX (sv_state.h) RGB565. Returns the produced size or 0. */
 int sms_viewer_state_make_thumbnail(const uint8_t *framebuffer, uint32_t height, uint8_t *rgb565_out, size_t capacity, uint16_t *width, uint16_t *height_out);
 
 #ifdef __cplusplus

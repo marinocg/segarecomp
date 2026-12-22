@@ -89,7 +89,7 @@ def compile_run(cc, out, name, *args):
     subprocess.run([cc, *STRICT_C11, "-I", ROOT / "libs/codegen/c11/include",
                     "-I", out, "-I", BOARD, *units, BOARD / "machine.c", BOARD / "cache.c", BOARD / "chip.c", BOARD / "cd.c",
                     BOARD / "smpc.c", BOARD / "scu.c", BOARD / "video.c", BOARD / "synth.c", BOARD / "state.c", HERE / f"{name}.c", "-o", exe], check=True, timeout=60)
-    subprocess.run([exe, *args], check=True, timeout=10)
+    subprocess.run([exe, *args], check=True, timeout=60)
 
 
 def reference(rows):

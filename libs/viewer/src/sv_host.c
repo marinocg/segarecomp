@@ -6,6 +6,7 @@
 
 #define SV_VOLUME_DRAW
 #include "sv_internal.h"
+#include "sv_state_service.h"
 
 /* The settings store scancodes and buttons as plain ints (so sv_settings.c needs no SDL): pin them to the SDL3 values. */
 #define SV_PIN(a, b) typedef char sv_pin_##a[((int)(a) == (int)(b)) ? 1 : -1]
@@ -821,6 +822,7 @@ static void draw_scene(SvHost *h, int overlay) {
     sv_pages_draw(h, out_w, out_h);
   }
   if (h->rewind != NULL) sv_draw_rewind(h, out_w, out_h);   /* SEG-131: the rewind surface owns the whole window while it is open */
+  if (!h->menu_open && !h->stop_screen) (void)sv_draw_rewind_hint(h, out_w, out_h);
   draw_hud(h, out_w, out_h);
 }
 
@@ -950,6 +952,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   sv_settings_defaults(&h->settings);
   resolve_settings_path(h);
   (void)sv_settings_load(&h->settings, h->settings_path);
+  sv_state_set_low_pictures(h->settings.rewind_low);
   h->global_ws = h->settings.video;
   h->global_cpu_speed = h->settings.cpu_speed;
   { /* per-game widescreen overlay (only with a trustworthy identity; never a title, a filename or an unvalidated string) */
@@ -1101,6 +1104,7 @@ uint32_t sv_host_widescreen_fallbacks(const SvHost *h) { return h != NULL ? h->w
 void sv_host_apply_settings(SvHost *h, const SvSettings *settings) {
   h->settings = *settings;
   sv_settings_sanitize(&h->settings);
+  sv_state_set_low_pictures(h->settings.rewind_low);
   sv_host_apply_video(h);
   sv_host_apply_audio(h);
   sv_host_restyle(h);
@@ -2168,6 +2172,7 @@ int sv_host_open_rewind(SvHost *h) {
   ui->hover = -1;
   ui->anim_start = SDL_GetTicks();
   h->rewind = ui;
+  h->hint_done = 1;
   if (h->state.rewind_opened != NULL) h->state.rewind_opened(h->state.ctx);
   sv_host_release_inputs(h);
   if (h->audio != NULL) { SDL_PauseAudioStreamDevice(h->audio); SDL_ClearAudioStream(h->audio); }
@@ -2360,6 +2365,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
   }
   if (open_menu && !h->quit) {
     const uint64_t paused_from = sv_perf_span_begin(h->perf);
+    h->hint_done = 1;   /* the player has found the menu: nothing left to say */
     run_menu(h);
     out->menu_was_open = 1;
     if (h->want_rewind) { want_rewind = 1; h->want_rewind = 0; }   /* the Rewind row of the pause menu: open the surface once the menu is gone */

@@ -33,8 +33,8 @@ struct GenesisAudio;
 #define GENESIS_SNAPSHOT_CONTAINER_VERSION 1U
 #define GENESIS_SNAPSHOT_STATE_SCHEMA 1U
 #define GENESIS_SNAPSHOT_MAX_FILE_BYTES (4U * 1024U * 1024U)
-#define GENESIS_SNAPSHOT_MAX_THUMB_W 160U
-#define GENESIS_SNAPSHOT_MAX_THUMB_H 112U
+#define GENESIS_SNAPSHOT_MAX_THUMB_W 352U
+#define GENESIS_SNAPSHOT_MAX_THUMB_H 256U
 
 /* machine_flags */
 #define GENESIS_SNAPSHOT_FLAG_SOUND 0x0001U
@@ -106,7 +106,7 @@ typedef struct GenesisSnapshotIdentity {
   uint8_t variant_sha256[32];
 } GenesisSnapshotIdentity;
 
-/* A source-pixel thumbnail (nearest-neighbour reduced by the caller), RGB565 little-endian, row-major, at most 160x112. NULL/0 = none. */
+/* A source-pixel thumbnail (nearest-neighbour reduced by the caller), RGB565 little-endian, row-major, at most 352x256 (ADR 0386). NULL/0 = none. */
 typedef struct GenesisSnapshotThumbnail {
   uint16_t width, height;
   const uint8_t *rgb565;

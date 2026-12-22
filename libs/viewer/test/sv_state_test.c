@@ -516,6 +516,75 @@ static void rewind_tests(SvHost *host, Fake *f, SvStateProvider *provider) {
   }
 }
 
+/* ---- ADR 0386: the rewind hint at the lower centre, once a session, for the device in use ---- */
+static Uint32 bar_pixels(SvHost *host, const char *save) {   /* bright key-cap pixels in the lower centre of the composed window */
+  int w = 0, hh = 0, x, y;
+  Uint32 count = 0;
+  SDL_Surface *s;
+  SDL_GetCurrentRenderOutputSize(host->renderer, &w, &hh);
+  SDL_SetRenderDrawColor(host->renderer, 0, 0, 0, 255);
+  SDL_RenderClear(host->renderer);
+  (void)sv_draw_rewind_hint(host, w, hh);
+  s = SDL_RenderReadPixels(host->renderer, NULL);
+  if (s == NULL) return 0;
+  if (save != NULL && SDL_getenv("SV_HINT_DIR") != NULL) { char path[512]; snprintf(path, sizeof path, "%s/%s.bmp", SDL_getenv("SV_HINT_DIR"), save); SDL_SaveBMP(s, path); }
+  for (y = 0; y < hh; ++y)
+    for (x = 0; x < w; ++x) {
+      Uint8 r = 0, g = 0, b = 0, a = 0;
+      SDL_ReadSurfacePixel(s, x, y, &r, &g, &b, &a);
+      if (r > 200 && g > 200 && b > 200) { ++count; if (y < hh / 2 || x < w / 8 || x >= w - w / 8) { SDL_DestroySurface(s); return 0; } }   /* nothing outside its corner of the window */
+    }
+  SDL_DestroySurface(s);
+  return count;
+}
+
+static void hint_again(SvHost *host, Uint64 ago) { host->hint_done = 0; host->hint_since = SDL_GetTicks() - ago; }
+
+static void hint_tests(SvHost *host, Fake *f, const SvStateProvider *provider) {
+  static uint8_t rgb[320 * 224 * 3];
+  SvSample smp;
+  Uint32 keyboard, pad;
+  SDL_VirtualJoystickDesc desc;
+  SDL_Joystick *joy;
+  SDL_JoystickID id;
+  while (SDL_GetTicks() < 9000u) SDL_Delay(50);   /* so that a moment "eight seconds ago" exists */
+  CHECK(sv_host_present(host, rgb, 320, 224, 320 * 3) == 0, "a frame is presented");
+  host->hint_done = 0; host->hint_since = 0;
+  sv_host_set_state_provider(host, NULL);
+  CHECK(!sv_draw_rewind_hint(host, 640, 448) && host->hint_since == 0, "without rewind there is no hint, and it is not used up");
+  sv_host_set_state_provider(host, provider);
+  f->available = 1;
+  CHECK(!sv_draw_rewind_hint(host, 640, 448) && host->hint_since != 0, "with rewind it is due, but not in the first instant");
+  hint_again(host, 3000u);
+  keyboard = bar_pixels(host, "keyboard");
+  CHECK(keyboard > 100, "the key to press is shown at the lower centre");
+  hint_again(host, 8000u);
+  CHECK(!sv_draw_rewind_hint(host, 640, 448) && host->hint_done, "it leaves by itself and does not come back");
+  CHECK(!sv_draw_rewind_hint(host, 640, 448), "once a session");
+  SDL_INIT_INTERFACE(&desc);
+  desc.type = SDL_JOYSTICK_TYPE_GAMEPAD; desc.naxes = SDL_GAMEPAD_AXIS_COUNT; desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT; desc.name = "Fictional Hint Pad";
+  id = SDL_AttachVirtualJoystick(&desc);
+  joy = id ? SDL_OpenJoystick(id) : NULL;
+  sv_host_service(host, &smp);
+  CHECK(joy != NULL && sv_host_pad_assigned(host, 0) >= 0, "a controller is connected");
+  hint_again(host, 3000u);
+  pad = bar_pixels(host, "triggers");
+  CHECK(pad > keyboard, "with a controller its triggers are shown beside the key");
+  host->cfg.system = SV_SYSTEM_SATURN;
+  hint_again(host, 3000u);
+  CHECK(bar_pixels(host, "saturn") != pad, "a Saturn pad uses its triggers in the game: the way through the menu is shown");
+  host->cfg.system = SV_SYSTEM_GENESIS;
+  hint_again(host, 3000u);
+  tap(SV_KEY_ESCAPE);
+  {
+    const Step steps[] = {{SV_KEY_ESCAPE, NULL}};
+    run_menu(host, steps, 1, NULL);
+  }
+  CHECK(!sv_draw_rewind_hint(host, 640, 448), "opening the menu ends the hint");
+  if (joy != NULL) SDL_CloseJoystick(joy);
+  if (id != 0) SDL_DetachVirtualJoystick(id);
+}
+
 int main(void) {
   Fake f;
   SvStateProvider provider;
@@ -646,6 +715,7 @@ int main(void) {
   sv_host_service(host, &smp);
 
   rewind_tests(host, &f, &provider);
+  hint_tests(host, &f, &provider);
 
   sv_host_close(host);
   printf(failures == 0 ? "sv_state_test: ok\n" : "sv_state_test: %d failure(s)\n", failures);

@@ -335,7 +335,8 @@ set_tests_properties(genesis_mod_scenery_rows_tests genesis_mod_scenery_rows_epo
 # SEG-138-T006 (ADR 0299): mod-owned state (MODSTATE) in the Genesis save-state / rewind container, with the shared snapshot codec and the rewind engine compiled in (as programs do).
 add_executable(genesis_mod_state_tests genesis_mod_state_test.cpp
   ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_persistence.c
-  ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer/genesis_viewer_state.c)
+  ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer/genesis_viewer_state.c
+  ${PROJECT_SOURCE_DIR}/libs/viewer/src/sv_state_service.c ${PROJECT_SOURCE_DIR}/libs/viewer/src/sv_state_store.c)
 target_include_directories(genesis_mod_state_tests PRIVATE ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer ${PROJECT_SOURCE_DIR}/libs/viewer/include)
 target_link_libraries(genesis_mod_state_tests PRIVATE segarecomp::runtime_genesis_mod segarecomp::runtime_genesis)
 target_compile_features(genesis_mod_state_tests PRIVATE cxx_std_20)

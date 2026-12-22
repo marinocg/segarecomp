@@ -282,9 +282,17 @@ static void thumb(void) {
   int w, h;
   uint8_t px[2];
   sv_state_thumb_size(256, 192, &w, &h);
-  CHECK(w == 149 && h == 111, "256x192 fits 160x112 keeping the aspect");
+  CHECK(w == 256 && h == 192, "a console's own frame is kept as it is");
+  sv_state_thumb_size(320, 224, &w, &h);
+  CHECK(w == 320 && h == 224, "320x224 too");
+  sv_state_thumb_size(704, 512, &w, &h);
+  CHECK(w == 352 && h == 256, "a larger frame is reduced");
+  sv_state_set_low_pictures(1);
+  sv_state_thumb_size(256, 192, &w, &h);
+  CHECK(w == 149 && h == 111, "low resolution fits 160x112 keeping the aspect");
   sv_state_thumb_size(320, 224, &w, &h);
   CHECK(w == 160 && h == 112, "320x224 -> 160x112");
+  sv_state_set_low_pictures(0);
   sv_state_thumb_size(0, 10, &w, &h);
   CHECK(w == 0 && h == 0, "an empty source has no thumbnail");
   sv_state_put_rgb565(px, 255, 255, 255);

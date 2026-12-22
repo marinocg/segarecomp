@@ -22,7 +22,8 @@ extern "C" {
 /* Defaults of the rewind policy (the same product defaults as Genesis). The interval and the target are GUEST time. */
 #define SV_STATE_REWIND_INTERVAL_MS 500U
 #define SV_STATE_REWIND_TARGET_MS 60000U
-#define SV_STATE_REWIND_BUDGET_BYTES (96U * 1024U * 1024U)
+/* Room for the whole target on every console (ADR 0386): a minute is at most about 60 MB on Genesis, 32 on Master System, 154 on Sega CD and 165 on Saturn. Only what is kept is allocated. */
+#define SV_STATE_REWIND_BUDGET_BYTES (256U * 1024U * 1024U)
 
 typedef struct SvStateInfo {
   uint64_t guest_ms;            /* guest playtime at the capture */
@@ -79,7 +80,9 @@ void sv_state_service_provider(SvStateService *service, SvStateProvider *out);
 void sv_state_service_after_slice(SvStateService *service);
 void sv_state_service_stats(const SvStateService *service, SvStateServiceStats *out);
 
-/* Pure helper: nearest-neighbour reduction of an RGB888 row source is console-specific; this one fits (src_w x src_h) inside 160x112 keeping the aspect. */
+/* The player's choice between full and low-resolution pictures (one viewer runs per process). It applies to the pictures taken from now on. */
+void sv_state_set_low_pictures(int low);
+/* The size of the picture kept of a (src_w x src_h) frame: its own size, reduced only to fit SV_STATE_THUMB_MAX (or _LOW) keeping the aspect. Never enlarged. */
 void sv_state_thumb_size(int src_w, int src_h, int *out_w, int *out_h);
 /* RGB565 little-endian pixel from 8-bit components. */
 static inline void sv_state_put_rgb565(uint8_t *dst, uint8_t r, uint8_t g, uint8_t b) {

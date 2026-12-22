@@ -196,6 +196,8 @@ struct SvHost {
   SvRewindUi *rewind;          /* the open rewind surface, or NULL */
   int trigger_l, trigger_r;    /* analog trigger positions (SDL axis values) for the two-trigger rewind shortcut */
   Uint64 trigger_since;        /* when both were last found held (0 = not both) */
+  Uint64 hint_since;           /* ADR 0386: when the rewind hint of this session was first shown (0 = not yet) */
+  int hint_done;               /* it has faded out, or the player already opened the menu or rewound */
   int trigger_latched;         /* the shortcut fired for this hold: re-armed when a trigger is released */
   SDL_Texture *slot_tex;       /* preview of the focused slot (recreated when the focus changes) */
   int slot_tex_slot, slot_tex_w, slot_tex_h;
@@ -211,7 +213,7 @@ enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
   I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
-  I_SHOT, I_RESET, I_INFO,
+  I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,
   I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,
   I_YES, I_NO,
   I_STATE_SAVE, I_STATE_LOAD, I_REWIND, I_SESSION_STOP,
@@ -234,6 +236,7 @@ void sv_pages_close(SvHost *host);
 int sv_pages_click(SvHost *host, float x, float y); /* handles a click on a non-row control (the preset buttons); 1 when consumed */
 void sv_pages_state_refresh(SvHost *host);
 void sv_draw_rewind(SvHost *host, int out_w, int out_h);   /* sv_draw.c: the rewind surface, drawn over the game picture */
+int sv_draw_rewind_hint(SvHost *host, int out_w, int out_h); /* sv_draw.c: how to rewind, at the lower centre when a game starts; 1 while it is on screen */
 void sv_draw_stop_screen(SvHost *host, int out_w, int out_h, const char *title, const char *detail);
 
 /* sv_host.c */

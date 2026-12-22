@@ -19,8 +19,11 @@ extern "C" {
 #endif
 
 #define SV_STATE_SLOTS 6
-#define SV_STATE_THUMB_MAX_W 160
-#define SV_STATE_THUMB_MAX_H 112
+/* ADR 0386: a moment's picture is the console's own frame, up to this size; the low-resolution choice keeps the former 160x112. */
+#define SV_STATE_THUMB_MAX_W 352
+#define SV_STATE_THUMB_MAX_H 256
+#define SV_STATE_THUMB_LOW_W 160
+#define SV_STATE_THUMB_LOW_H 112
 
 /* A borrowed RGB565 little-endian, row-major image. w == 0 means "none". */
 typedef struct SvStateImage {

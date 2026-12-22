@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { VERSION = 1, HEAD = 96, PARTS = 6, MAX_PICTURE = 160 * 112 * 2 };
+enum { VERSION = 1, HEAD = 96, PARTS = 6, MAX_PICTURE = 352 * 256 * 2 };
 
 // The live structures in order. The picture the host shows and its notes are not machine state.
 typedef struct {

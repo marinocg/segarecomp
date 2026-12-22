@@ -667,6 +667,11 @@ void App::draw_settings(float full_w, float h) {
     if (w > ctx_.u(360.0F)) ImGui::SameLine(0.0F, ctx_.u(18.0F));
     if (toggle(ctx_, "fp", "FPS counter", &fps, ctx_.u(190.0F))) { v.show_fps = fps; v_changed = true; }
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
+    row_label("Rewind pictures");
+    int rewind_low = viewer_settings_.rewind_low != 0 ? 1 : 0;
+    if (segmented(ctx_, "rw", {"Full resolution", "Low resolution"}, &rewind_low, ctx_.u(150.0F))) { viewer_settings_.rewind_low = rewind_low; v_changed = true; }
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::text2, w, "The pictures of the last minute shown when you rewind, and of save states. Full resolution shows them as the game drew them; low resolution uses a little less memory. Also in a game's System page.");
+    ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     section("AUDIO");
     row_label("Volume");
     if (button(ctx_, "vol_minus", "-", ImVec2(ctx_.u(34.0F), ctx_.u(28.0F)), Style::secondary)) { viewer_settings_.audio.volume = std::max(0, viewer_settings_.audio.volume - 10); v_changed = true; }

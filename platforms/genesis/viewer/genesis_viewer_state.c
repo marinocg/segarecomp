@@ -1,4 +1,5 @@
 #include "genesis_viewer_state.h"
+#include "sv_state_service.h"
 
 #include <stdio.h>
 #include <time.h>
@@ -54,16 +55,11 @@ int genesis_viewer_state_make_thumbnail(const GenesisFrameArtifact *frame, uint8
   src_w = GENESIS_FRAME_ARTIFACT_WIDTH(frame);
   src_h = GENESIS_FRAME_ARTIFACT_HEIGHT(frame);
   if (src_w == 0U || src_h == 0U || src_w > GENESIS_FRAME_MAX_WIDTH || src_h > GENESIS_FRAME_MAX_HEIGHT) return 0;
-  /* fit inside 160x112 keeping the source aspect: the smaller of the two integer-ratio scales, in 1/1024 steps */
   {
-    const unsigned scale_w = (SV_STATE_THUMB_MAX_W * 1024U) / src_w, scale_h = (SV_STATE_THUMB_MAX_H * 1024U) / src_h;
-    const unsigned scale = scale_w < scale_h ? scale_w : scale_h;
-    out_w = (src_w * scale) / 1024U;
-    out_h = (src_h * scale) / 1024U;
-    if (out_w == 0U) out_w = 1U;
-    if (out_h == 0U) out_h = 1U;
-    if (out_w > SV_STATE_THUMB_MAX_W) out_w = SV_STATE_THUMB_MAX_W;
-    if (out_h > SV_STATE_THUMB_MAX_H) out_h = SV_STATE_THUMB_MAX_H;
+    int w = 0, h = 0;
+    sv_state_thumb_size((int)src_w, (int)src_h, &w, &h);
+    out_w = (unsigned)w;
+    out_h = (unsigned)h;
   }
   if ((size_t)out_w * out_h * 2U > capacity) return 0;
   for (oy = 0U; oy < out_h; ++oy) {

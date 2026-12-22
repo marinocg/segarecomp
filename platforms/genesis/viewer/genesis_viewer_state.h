@@ -22,7 +22,7 @@ extern "C" {
 /* Rewind policy defaults (docs: section 7). The interval is GUEST time. */
 #define GENESIS_REWIND_INTERVAL_MS 500U     /* one snapshot every 500 ms of guest time ... */
 #define GENESIS_REWIND_TARGET_MS 60000U     /* ... for 60 seconds: about 120 moments (a mistake-recovery rewind, not a long history) */
-#define GENESIS_REWIND_BUDGET_BYTES (96U * 1024U * 1024U)
+#define GENESIS_REWIND_BUDGET_BYTES (256U * 1024U * 1024U)
 
 typedef struct GenesisViewerStateConfig {
   GenesisSnapshotMachine machine;
@@ -65,7 +65,7 @@ typedef struct GenesisViewerStateStats {
 } GenesisViewerStateStats;
 void genesis_viewer_state_stats(const GenesisViewerState *state, GenesisViewerStateStats *out);
 
-/* Pure helpers (exposed for tests). `rgb565_out` receives at most 160x112 pixels; returns the produced size or 0. */
+/* Pure helpers (exposed for tests). `rgb565_out` receives at most 352x256 (ADR 0386) pixels; returns the produced size or 0. */
 int genesis_viewer_state_make_thumbnail(const GenesisFrameArtifact *frame, uint8_t *rgb565_out, size_t capacity, uint16_t *width, uint16_t *height);
 /* Guest milliseconds of a master-tick count (NTSC master clock). */
 uint64_t genesis_viewer_state_ticks_to_ms(uint64_t master_ticks);

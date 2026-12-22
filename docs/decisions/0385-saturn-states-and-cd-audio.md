@@ -17,7 +17,7 @@
 4. **Loading decides before it changes anything.** The state is unpacked aside, its checksum and every value used
    as an index or length are checked, and only then does it replace the machine.
 5. **The packing is a plain byte-oriented LZ**, quick enough to run during play: about 6 ms for a 2.5 MB state
-   of one title. Rewind keeps one moment a second within the shared 96 MB, some 35 to 40 seconds.
+   of one title. Rewind keeps one moment a second for a minute (ADR 0386).
 6. **Reset is power-on**: the state taken before the first field, with the backup RAM and settings of now.
 7. A replayed run (`--inputs`) has neither slots nor rewind. Headless runs have `--save-state=N:FILE` and `--load-state=FILE`.
 
