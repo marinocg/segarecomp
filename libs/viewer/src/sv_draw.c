@@ -630,8 +630,9 @@ static int hint_controller(const SvHost *h, HintPart *out) {
   SDL_Gamepad *pad = slot >= 0 ? SDL_GetGamepadFromID(h->pads[slot].id) : NULL;
   const SDL_GamepadType type = pad != NULL ? SDL_GetGamepadType(pad) : SDL_GAMEPAD_TYPE_UNKNOWN;
   const int sony = type == SDL_GAMEPAD_TYPE_PS3 || type == SDL_GAMEPAD_TYPE_PS4 || type == SDL_GAMEPAD_TYPE_PS5, nintendo = type >= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO && type <= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
+  const char *back;
   if (slot < 0) return 0;
-  /* both triggers held is the shortcut; not where the triggers are the console's own buttons, nor on a controller without them */
+  /* both triggers held is the shortcut; where the triggers are the console's own buttons it is Back held; a controller without triggers goes through the menu */
   if (h->cfg.system != SV_SYSTEM_SATURN && (pad == NULL || (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) && SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)))) {
     out[0] = (HintPart){"Hold", 0};
     out[1] = (HintPart){sony ? "L2" : nintendo ? "ZL" : "LT", 1};
@@ -639,7 +640,9 @@ static int hint_controller(const SvHost *h, HintPart *out) {
     out[3] = (HintPart){sony ? "R2" : nintendo ? "ZR" : "RT", 1};
     return 4;
   }
-  out[0] = (HintPart){type == SDL_GAMEPAD_TYPE_PS5 ? "Create" : type == SDL_GAMEPAD_TYPE_PS4 ? "Share" : sony ? "Select" : nintendo ? "-" : type == SDL_GAMEPAD_TYPE_XBOXONE ? "View" : "Back", 1};
+  back = type == SDL_GAMEPAD_TYPE_PS5 ? "Create" : type == SDL_GAMEPAD_TYPE_PS4 ? "Share" : sony ? "Select" : nintendo ? "-" : type == SDL_GAMEPAD_TYPE_XBOXONE ? "View" : "Back";
+  if (h->cfg.system == SV_SYSTEM_SATURN) { out[0] = (HintPart){"Hold", 0}; out[1] = (HintPart){back, 1}; return 2; }
+  out[0] = (HintPart){back, 1};
   out[1] = (HintPart){"menu", 0};
   return 2;
 }

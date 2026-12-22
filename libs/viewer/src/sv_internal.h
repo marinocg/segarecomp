@@ -198,6 +198,8 @@ struct SvHost {
   Uint64 trigger_since;        /* when both were last found held (0 = not both) */
   Uint64 hint_since;           /* ADR 0386: when the rewind hint of this session was first shown (0 = not yet) */
   int hint_done;               /* it has faded out, or the player already opened the menu or rewound */
+  Uint64 back_since;           /* Saturn: when the controller's Back went down (0 = up, or its hold was used): a tap opens the menu, a hold rewinds */
+  SDL_JoystickID back_pad;
   int trigger_latched;         /* the shortcut fired for this hold: re-armed when a trigger is released */
   SDL_Texture *slot_tex;       /* preview of the focused slot (recreated when the focus changes) */
   int slot_tex_slot, slot_tex_w, slot_tex_h;

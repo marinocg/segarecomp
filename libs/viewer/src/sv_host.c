@@ -334,6 +334,7 @@ void sv_host_release_inputs(SvHost *h) {
   memset(h->key_held, 0, sizeof h->key_held);
   memset(h->key_latch, 0, sizeof h->key_latch);
   for (i = 0; i < h->pad_count; ++i) pad_slot_release(&h->pads[i]);
+  h->back_since = 0u;
 }
 
 /* ------------------------------------------------------------------------------------------------------------------ events */
@@ -364,7 +365,7 @@ static void common_event(SvHost *h, const SDL_Event *e) {
       break;
     case SDL_EVENT_JOYSTICK_ADDED: announce_pad_problem(h, e->jdevice.which, 0); break;
     case SDL_EVENT_GAMEPAD_ADDED: pad_open(h, e->gdevice.which); announce_pad_problem(h, e->gdevice.which, 1); break;
-    case SDL_EVENT_GAMEPAD_REMOVED: pad_close(h, e->gdevice.which); break;
+    case SDL_EVENT_GAMEPAD_REMOVED: if (e->gdevice.which == h->back_pad) h->back_since = 0u; pad_close(h, e->gdevice.which); break;
     case SDL_EVENT_KEY_DOWN:
       if ((int)e->key.scancode >= 0 && e->key.scancode < 512) {
         if (!e->key.repeat) h->key_latch[e->key.scancode] = 1;
@@ -2126,6 +2127,8 @@ static void run_menu(SvHost *h) {
  * moves and nothing is written to disk while the player browses; audio is paused and its queue dropped. ---- */
 
 #define REWIND_ANIM_MS 220u
+/* A console whose triggers are its own buttons (Saturn) has no trigger shortcut: its controller's Back opens the menu when tapped and rewinds when held this long. */
+#define SV_BACK_HOLD_MS 500u
 
 static void rewind_free(SvHost *h) {
   SvRewindUi *ui = h->rewind;
@@ -2360,7 +2363,12 @@ void sv_host_service(SvHost *h, SvSample *out) {
         sv_host_toast(h, names[h->settings.video.perf_overlay]);
       }
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-      if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) open_menu = 1;
+      if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && h->cfg.system == SV_SYSTEM_SATURN) { h->back_since = SDL_GetTicks(); h->back_pad = e.gbutton.which; }
+      else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) open_menu = 1;
+    } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && h->back_since != 0u && e.gbutton.which == h->back_pad) {
+      h->back_since = 0u;
+      open_menu = 1;
+      break;   /* as for the menu key: what follows belongs to the menu */
     }
   }
   if (open_menu && !h->quit) {
@@ -2371,6 +2379,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
     if (h->want_rewind) { want_rewind = 1; h->want_rewind = 0; }   /* the Rewind row of the pause menu: open the surface once the menu is gone */
     sv_perf_resync(h->perf, paused_from);   /* a pause is not a slow frame: the interval clock restarts and the pause is reported separately */
   }
+  if (h->back_since != 0u && SDL_GetTicks() - h->back_since >= SV_BACK_HOLD_MS) { h->back_since = 0u; want_rewind = 1; }   /* its release then means nothing */
   {  /* both analog triggers held for a short, debounced interval (a deliberate chord, never a game input); re-armed when a trigger is released */
     const int both = h->trigger_l > 16000 && h->trigger_r > 16000 && h->cfg.system != SV_SYSTEM_SATURN;   /* there the triggers are L and R */
     if (!both) { h->trigger_since = 0u; if (h->trigger_l < 8000 || h->trigger_r < 8000) h->trigger_latched = 0; }

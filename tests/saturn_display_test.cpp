@@ -121,10 +121,11 @@ int main() {
   int steps = 0;
   sv_host_set_loop_hook(display.viewer(), leave, &steps);
   SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_BACK, true);
-  settle();
-  CHECK(steps > 3, "Back opens the pause menu");
+  display.poll(board, false);
+  CHECK(steps == 0, "Back waits to be let go: held, it rewinds");
   SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_BACK, false);
   settle();
+  CHECK(steps > 3, "a tap of Back opens the pause menu");
   sv_host_set_loop_hook(display.viewer(), nullptr, nullptr);
 
   // Every display mode keeps the shape of the picture and its colours.

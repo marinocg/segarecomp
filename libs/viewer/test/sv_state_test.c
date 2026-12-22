@@ -572,7 +572,29 @@ static void hint_tests(SvHost *host, Fake *f, const SvStateProvider *provider) {
   CHECK(pad > keyboard, "with a controller its triggers are shown beside the key");
   host->cfg.system = SV_SYSTEM_SATURN;
   hint_again(host, 3000u);
-  CHECK(bar_pixels(host, "saturn") != pad, "a Saturn pad uses its triggers in the game: the way through the menu is shown");
+  CHECK(bar_pixels(host, "saturn") != pad, "a Saturn pad uses its triggers in the game: holding Back is shown");
+  if (joy != NULL) {   /* there Back opens the menu when tapped and rewinds when held */
+    const int opened = f->opened;
+    int i, menus = 0;
+    Script s;
+    const Step none[] = {{0, NULL}, {0, NULL}};
+    s.steps = none; s.count = 2; s.at = 0; s.ctx = NULL; s.closed_early = 0;
+    sv_host_set_loop_hook(host, script_hook, &s);
+    SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, true); SDL_UpdateJoysticks();
+    sv_host_service(host, &smp);
+    CHECK(!smp.menu_was_open, "nothing opens while it is not known whether Back is tapped or held");
+    SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, false); SDL_UpdateJoysticks();
+    sv_host_service(host, &smp);
+    CHECK(smp.menu_was_open && s.at == 2 && f->opened == opened, "a tap opens the menu");
+    s.at = 0;
+    SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, true); SDL_UpdateJoysticks();
+    for (i = 0; i < 100 && f->opened == opened; ++i) { sv_host_service(host, &smp); SDL_Delay(16); }
+    CHECK(i > 20 && i < 60 && f->opened == opened + 1 && smp.menu_was_open, "held for half a second it opens rewind");
+    SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, false); SDL_UpdateJoysticks();
+    for (i = 0; i < 5; ++i) { sv_host_service(host, &smp); menus += smp.menu_was_open; }
+    CHECK(menus == 0 && f->opened == opened + 1, "and letting go opens nothing more");
+    sv_host_set_loop_hook(host, NULL, NULL);
+  }
   host->cfg.system = SV_SYSTEM_GENESIS;
   hint_again(host, 3000u);
   tap(SV_KEY_ESCAPE);
