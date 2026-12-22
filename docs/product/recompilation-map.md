@@ -84,7 +84,9 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   `stage` (`entry`, the 16 general registers, `sr`, `gbr`), its `inputs` (literal big-endian
   words, or a range of a declared non-derived source, placed at word-aligned Work RAM
   addresses without overlap), its `output` range in Work RAM, an instruction `budget` and the
-  output digest. Its id is a source id: images use it like a file. The entry becomes a root
+  output digest. Its id is a source id: images and `code` entries use it like a file. A `code`
+  entry is right for a module the firmware unpacks to an address the title picks, such as the
+  save library, because the same bytes then run wherever they land. The entry becomes a root
   of its stage. At most 64 derivations, 64 inputs each and 4,096 words an input.
 - **Sound.** Optional, at most 8 programs. `segments` place bytes in the 512 KiB sound RAM, sorted
   and disjoint: `{"address", "source", "offset", "length"}`, or `{"address", "words"}` for up to 64
