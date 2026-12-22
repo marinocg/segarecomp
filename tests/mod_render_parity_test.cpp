@@ -10,6 +10,7 @@
 //   capability     overlay / scenery / frame.vdp without the adapter or without the grant: refused or a capability fault; an optional frame.vdp is inconsistent.
 //   minor6         a provider built for ABI 2 minor 6 still builds (placeholders) and runs.
 //   approximate    (SEG-148-T019, ADR 0362) scenery_approximate per plane and row: pixels unchanged, credit withheld for exactly the marked plane rows, negatives, both hosts.
+//   columns        (ADR 0380) scenery_column_scroll: the values reach the producer of exactly that frame; range, phase and capability refusals.
 //   vanilla        the native frame and the guest state are those of the same machine without a mod.
 //   journal        (ADR 0358) the active-display VRAM journal of the Sega CD presentation: a write-then-restore is journaled while the endpoint comparison sees nothing, a 68K->VDP DMA is spread over
 //                  the lines of the slot model, a vertical-blank write is not journaled, an overflow leaves the frame without a journal, and the native frames equal those of an unmodded machine.
@@ -41,6 +42,8 @@ typedef struct WidescreenState {
   int suppress_status;
   uint32_t both_planes, approx_planes, approx_from[2], approx_to[2], generic_b, approx_probe, approx_rows, approx_bytes, approx_last;
   int approx_status;
+  uint32_t column_probe;   // ADR 0380, the layout of widescreen_artist.h
+  int column_status;
 } WidescreenState;
 extern WidescreenState g_widescreen_scd, g_widescreen_gen;
 extern unsigned g_scd_minor6_calls, g_scd_minor6_audio_null, g_scd_minor6_placeholders_null;
@@ -992,6 +995,50 @@ struct Presented {
   ~Presented() { if (s->machine.m != nullptr) scd_vdp_present_set_extension(s->machine.m.get(), nullptr); }
 };
 
+// ---- ADR 0380: scenery_column_scroll (the pictures it gives are tests/genesis_viewer_effects_test.c's) ----
+void columns() {
+  {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.column_probe = 1U;
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    (void)p.next();
+    const GenesisVdpColumnScroll *c = genesis_vdp_column_scroll();
+    check(g_widescreen_scd.column_status == SEGA_MOD_OK && p.s->sched->fault.faulted == 0U && c != nullptr, "the values are accepted and reach the producer");
+    bool same = c != nullptr;
+    for (int k = 0; same && k < GENESIS_VDP_COLUMN_COUNT; ++k)
+      same = c->have[0][k] == 1U && c->value[0][k] == k + 1 && c->have[1][k] == (k >= 30 && k < 33 ? 1U : 0U) && c->value[1][k] == (k >= 30 && k < 33 ? k - 29 : 0);
+    check(same, "each value belongs to its group");
+    g_widescreen_scd.column_probe = 0U;
+    (void)p.next();
+    check(genesis_vdp_column_scroll() == nullptr, "they live for one frame");
+  }
+  for (const uint32_t probe : {2U, 3U, 4U, 7U, 8U, 9U}) {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.column_probe = probe;
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    (void)p.next();
+    check(g_widescreen_scd.column_status == SEGA_MOD_E_RANGE && p.s->sched->fault.faulted == 1U && std::string(p.s->sched->fault.cause) == "range" && genesis_vdp_column_scroll() == nullptr, "column probe " + std::to_string(probe) + " is a range fault");
+  }
+  {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.column_probe = 5U;
+    Presented p;
+    check(p.start(cap(SEGA_MOD_CAP_FRAME_VDP) | cap(SEGA_MOD_CAP_OVERLAY_RGBA)), "attach without scenery.words");
+    (void)p.next();
+    check(g_widescreen_scd.column_status == SEGA_MOD_E_CAPABILITY && std::string(p.s->sched->fault.cause) == "capability", "scenery_column_scroll needs scenery.words");
+  }
+  {
+    g_widescreen_scd = WidescreenState{};
+    g_widescreen_scd.column_probe = 6U;
+    Presented p;
+    check(p.start(kExactCaps), "attach");
+    (void)p.next();
+    check(g_widescreen_scd.column_status == SEGA_MOD_E_PHASE, "scenery_column_scroll outside render is SEGA_MOD_E_PHASE");
+  }
+}
+
 void approximate() {
   const auto c2 = rgb_of(kCram2), c3 = rgb_of(kCram3);
   const std::size_t bytes = (320U + 2U * kSide) * 224U * 3U;
@@ -1161,6 +1208,7 @@ int main(int argc, char **argv) {
   if (only.empty() || only == "word_ram") word_ram();
   if (only.empty() || only == "suppress") suppress();
   if (only.empty() || only == "approximate") approximate();
+  if (only.empty() || only == "columns") columns();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;

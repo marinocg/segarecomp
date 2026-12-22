@@ -145,6 +145,18 @@ const GenesisFrameArtifact *genesis_vdp_sprite_suppressed_native(void);
 const uint8_t *genesis_vdp_sprite_suppress_save(void);
 void genesis_vdp_sprite_suppress_restore(void);
 
+/* ADR 0380: the vertical scroll of 2-cell column groups the VDP has no value for. VSRAM holds the 20 (H32: 16) groups of the picture; a wide view shows more. Group g covers the screen columns
+ * [f + 16 g, f + 16 g + 16) with f = the plane's horizontal scroll modulo 16, so group -1 is also the partly shown column inside the picture. HOST-PRIVATE like the suppression above: the adapter sets the
+ * values from inside `prepare`, and the producer clears them before it. They are used beside the picture, and inside it only in a picture composed anew without the game's own sprites. */
+#define GENESIS_VDP_COLUMN_FIRST (-10)
+#define GENESIS_VDP_COLUMN_COUNT 40
+typedef struct GenesisVdpColumnScroll {
+  uint8_t have[2][GENESIS_VDP_COLUMN_COUNT];    /* [plane A, B][group - GENESIS_VDP_COLUMN_FIRST]; the picture's own groups are always the VDP's */
+  int16_t value[2][GENESIS_VDP_COLUMN_COUNT];
+} GenesisVdpColumnScroll;
+void genesis_vdp_column_scroll_set(const GenesisVdpColumnScroll *columns);   /* NULL = none */
+const GenesisVdpColumnScroll *genesis_vdp_column_scroll(void);               /* what the last production used, or NULL */
+
 /* ADR 0377: a presentation-only view shift. While one is set, every render reads each plane's scroll and each sprite-table entry's position with these pixel offsets added; tiles, colours, priority, windows and
  * the guest are untouched. The runtime never sets one: a viewer sets it around its own extra renders of a frame that is already finished (stereo views, pictures between two frames) and clears it again. NULL = none.
  * Index 0 is Plane A, 1 is Plane B; rows are output rows (a picture taller than GENESIS_VIEW_SHIFT_ROWS is not shifted there). */

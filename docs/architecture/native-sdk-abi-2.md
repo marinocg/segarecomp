@@ -113,6 +113,10 @@ is (ADR 0360 rule 4); the window applies the same rule to what it cannot show wh
 `suppress_sprites`; needs `scenery.words`) marks screen rows of one plane whose answers are approximate (mask layout and faults of `scenery_generic_rows`). The words are presented unchanged; that
 plane earns no authored credit on those rows, a frame that shows a marked word is not authored, and the other plane keeps its own credit. It is not a fault or a decline and hides no unanswered cell.
 
+`SegaGenesisRenderApi::scenery_column_scroll(plane, first, vscroll, count)` (both tables, [ADR 0380](../decisions/0380-column-scroll-follows-the-fine-horizontal-scroll.md); appended after `scenery_approximate`;
+needs `scenery.words`) names the vertical scroll of the 2-cell column groups VSRAM has no entry for (groups -10 to 29; 0 to 19, H32 0 to 15, stay the VDP's). They are used beside the picture; group -1, the partly
+visible column at the picture's left edge, also inside it when the callback left out sprites. One submission per plane per callback; anything out of range is a range fault.
+
 `frame.word_ram` (id 18): in `render`, `host->read(SEGA_SCD_SPACE_MAIN_WORD_RAM, ...)` reads a copy of the declared ranges taken right after the onset's `frame-end` (the point of the work-RAM render copy);
 bytes the main CPU did not own then (2M: Word RAM not returned to main; 1M: outside main's bank), or a frame without a copy (after a restore, before the next onset), return `SEGA_MOD_E_NOT_OWNER`
 WITHOUT a fault so the provider can decline the frame (`SEGA_GEN_REASON_UNSUPPORTED_SCENE`): graphics-ASIC (stamp) output is never claimed. Without the grant a `render` Word RAM read keeps the space fault.

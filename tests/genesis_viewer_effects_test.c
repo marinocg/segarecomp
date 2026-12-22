@@ -199,6 +199,87 @@ static void test_provider(void) {
   }
 }
 
+/* ADR 0380: per-column vertical scroll in a wide view. Every 16-pixel column of the plane has a height of its own that moves from frame to frame; VSRAM holds those of the picture, the provider those beside it. The whole
+ * wide picture must be the plane drawn column by column (computed here, not by the renderer), and an in-between picture the plane and its columns half way, also when the scroll passes a multiple of 16. */
+static GenesisVdpColumnScroll g_given;
+static void columns_prepare(void *state, const GenesisCompatFrame *f, GenesisCompatDecision *out) {
+  uint8_t mask[GENESIS_SPRITE_SUPPRESS_BYTES] = {7U};   /* no sprites: the picture is composed anew */
+  (void)state;
+  out->accepted = f->requested; out->left_px = (int32_t)SIDE; out->has_left_px = 1U;
+  genesis_vdp_sprite_suppress_set(mask);
+  genesis_vdp_column_scroll_set(&g_given);
+}
+static int column_height(int plane, int column, int step) { return ((column * 37 + plane * 11) & 0x7F) + 8 + step * ((column & 3) - 1); }   /* `step` in half frames */
+static int floor16(int v) { return v >= 0 ? v / 16 : -((15 - v) / 16); }
+static void columned(Scene *s, const Place *p, int step) {
+  int g, plane;
+  unsigned l;
+  build(s, p, 0);
+  for (plane = 0; plane < 2; ++plane) {
+    const int hs = plane == 0 ? p->ha : p->hb, first = -floor16(hs);   /* the plane column of group 0 */
+    for (g = 0; g < 20; ++g)
+      for (l = 0U; l < GENESIS_RASTER_MAX_LINES; ++l) put(s->raster.lines[l].vsram, (unsigned)(g * 4 + plane * 2), (unsigned)column_height(plane, first + g, step) & 0x3FFU);
+    for (g = 0; g < GENESIS_VDP_COLUMN_COUNT; ++g) { g_given.have[plane][g] = 1U; g_given.value[plane][g] = (int16_t)column_height(plane, first + g + GENESIS_VDP_COLUMN_FIRST, step); }
+  }
+  for (l = 0U; l < GENESIS_RASTER_MAX_LINES; ++l) s->raster.lines[l].registers[11] = 0x04U;
+}
+/* The scene without sprites, straight from its name tables: wrong pixels of `got` (320 + 2 SIDE columns). */
+static size_t columned_wrong(const Scene *s, const Place *p, int step, const uint8_t *got, int from, int to) {
+  size_t wrong = 0U;
+  int x, y, plane;
+  for (y = 0; y < 224; ++y)
+    for (x = from; x < to; ++x) {
+      unsigned index = 0U, best = 0U;
+      GenesisRgb888 c;
+      for (plane = 1; plane >= 0; --plane) {
+        const int px = x - (plane == 0 ? p->ha : p->hb), py = y + column_height(plane, floor16(px), step);
+        const unsigned a = (plane == 0 ? 0xC000U : 0xE000U) + (((unsigned)py >> 3 & 31U) * 64U + ((unsigned)px >> 3 & 63U)) * 2U, e = (unsigned)s->vram[a] << 8 | s->vram[a + 1U];
+        const unsigned tx = (e & 0x800U) != 0U ? 7U - ((unsigned)px & 7U) : (unsigned)px & 7U, ty = (e & 0x1000U) != 0U ? 7U - ((unsigned)py & 7U) : (unsigned)py & 7U;
+        const unsigned b = s->vram[(e & 0x7FFU) * 32U + ty * 4U + tx / 2U], n = (tx & 1U) != 0U ? b & 15U : b >> 4, rank = 1U + (plane == 0 ? 1U : 0U) + (e >> 15) * 2U;
+        if (n != 0U && rank > best) { best = rank; index = (e >> 13 & 3U) * 16U + n; }
+      }
+      CHECK(genesis_vdp_decode_cram_entry(s->raster.lines[0].cram, index, &c) == 0, "colour");
+      { const uint8_t *q = got + ((size_t)y * (320U + 2U * SIDE) + (size_t)(x + (int)SIDE)) * 3U; wrong += q[0] != c.r || q[1] != c.g || q[2] != c.b; }
+    }
+  return wrong;
+}
+static void test_columns(void) {
+  static const int scroll[3][2] = {{34, 30}, {30, 34}, {-3, -7}};   /* passes 32 one way, the other way, and stays in one group */
+  static uint8_t overlay[GENESIS_COMPAT_OVERLAY_BYTES], layers[GENESIS_COMPAT_LAYER_BYTES];
+  const int all = 320 + (int)SIDE;
+  Mock mock = {4U, 0U, 0U};
+  GenesisNativeCompat compat;
+  int k, i;
+  memset(&compat, 0, sizeof compat);
+  compat.abi_version = GENESIS_NATIVE_COMPAT_ABI; compat.components = GENESIS_COMPAT_SCENERY | GENESIS_COMPAT_HUD; compat.prepare = columns_prepare; compat.scenery_word = mock_word; compat.hud = mock_hud;
+  for (k = 0; k < 3; ++k) {
+    reset(119840U, SV_STEREO_OFF);
+    for (i = 0; i < 2; ++i) {
+      Scene *s = i == 0 ? &a : &b;
+      const Place at = {scroll[k][i], scroll[k][i] - 9, 0, 0, {400, 400, 400}, {0, 0, 0}, 48U}, mid = {(scroll[k][0] + scroll[k][1]) / 2, (scroll[k][0] + scroll[k][1]) / 2 - 9, 0, 0, {400, 400, 400}, {0, 0, 0}, 48U};
+      GenesisFrameExtension *e = &s->ext;
+      columned(s, &at, i * 2);
+      e->compat = &compat; e->compat_state = &mock; e->compat_components = compat.components; e->compat_caps = GENESIS_CAP_FRAME_VDP | GENESIS_CAP_SCENERY_WORDS | GENESIS_CAP_OVERLAY_RGBA; e->overlay_rgba = overlay; e->layer_rgba = layers;
+      CHECK(genesis_vdp_produce_frame_raster_undigested(s->vram, &s->raster, &s->native) == 0 && genesis_vdp_produce_extension(s->vram, &s->raster, &s->native, e, &s->result) == 0 && s->result.sprites_suppressed == 3U, "the scene renders");
+      CHECK((s->result.flags & GENESIS_EXT_FLAG_COLUMN_VSCROLL) == 0U, "every column has a value of its own: no caveat");
+      CHECK(columned_wrong(s, &at, i * 2, s->wide, -(int)SIDE, all) == 0U, "every column of the wide view has its own height, the partly visible one too");
+      run(s);
+      if (i == 1) {
+        CHECK(columned_wrong(s, &mid, 1, fx.view[0].wide, -(int)SIDE, all) == 0U, "in between, every column is half way");
+        CHECK(memcmp(fx.view[1].wide, s->wide, sizeof s->wide) == 0, "the last picture is the finished frame");
+      }
+    }
+  }
+  CHECK(genesis_vdp_column_scroll() != NULL, "the finished frame's values are back after the extra renders");
+  {   /* the game's own picture never uses a provider's value */
+    static GenesisFrameArtifact again;
+    CHECK(genesis_vdp_produce_frame_raster_undigested(b.vram, &b.raster, &again) == 0 && memcmp(again.pixels, b.native.pixels, sizeof again.pixels) == 0, "the native picture is the VDP's");
+    CHECK(memcmp(again.pixels, genesis_vdp_sprite_suppressed_native()->pixels, sizeof again.pixels) != 0, "whose partly visible column is another one");
+    b.ext.compat = NULL;
+    CHECK(genesis_vdp_produce_extension(b.vram, &b.raster, &b.native, &b.ext, &b.result) == 0 && (b.result.flags & GENESIS_EXT_FLAG_COLUMN_VSCROLL) != 0U && genesis_vdp_column_scroll() == NULL, "without a provider the caveat stands, and nothing survives a frame");
+  }
+}
+
 static void test_inert(void) {
   const Place c = {92, 56, 16, 6, {58, 196, -10}, {50, 90, 104}, 48U};
   static GenesisFrameArtifact again;
@@ -272,6 +353,7 @@ static void test_ranks(void) {
 int main(void) {
   test_ranks();
   test_between();
+  test_columns();
   test_cut();
   test_stereo();
   test_provider();

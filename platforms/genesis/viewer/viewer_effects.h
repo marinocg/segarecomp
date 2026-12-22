@@ -21,6 +21,8 @@ typedef struct GenesisFxMotion {
   int16_t h[2][GENESIS_VIEW_SHIFT_ROWS];
   int16_t v[2][GENESIS_VIEW_SHIFT_ROWS][GENESIS_VIEW_SHIFT_COLUMNS];
   GenesisFxSprite sprite[GENESIS_SPRITE_SUPPRESS_ENTRIES];
+  uint8_t per_column[2];       /* 2-cell vertical scroll on some line */
+  GenesisVdpColumnScroll columns;   /* ADR 0380: a provider's values for the groups beside the picture (all zero = none) */
   int32_t left;                /* presented columns left of the picture */
   uint8_t layer_count;
   GenesisCompatLayer layer[GENESIS_COMPAT_LAYERS_MAX];
@@ -59,6 +61,7 @@ typedef struct GenesisViewerEffects {
   void *provider_state;
   const GenesisExtensionResult *shim_result;
   const uint8_t *shim_mask;
+  GenesisVdpColumnScroll shim_columns;
   GenesisNativeCompat shim;
   uint8_t shim_overlay[GENESIS_COMPAT_OVERLAY_BYTES];
   /* the provider's layer images: of the previous frame, and those an in-between picture shows (see fx_layers) */
@@ -107,6 +110,7 @@ static void fx_record(GenesisFxMotion *m, const uint8_t *vram, const GenesisRast
       const GenesisVdpPlaneSelector plane = p == 0U ? GENESIS_VDP_PLANE_A : GENESIS_VDP_PLANE_B;
       const unsigned groups = genesis_vdp_vscroll_mode_is_2cell(line->registers) ? GENESIS_VIEW_SHIFT_COLUMNS : 1U;
       int32_t value = 0;
+      if (groups > 1U) m->per_column[p] = 1U;
       if (genesis_vdp_read_hscroll(journaled ? work : vram, line->registers, plane, row, &value) != 0) return;
       m->h[p][row] = (int16_t)value;
       for (g = 0U; g < GENESIS_VIEW_SHIFT_COLUMNS; ++g) {
@@ -173,6 +177,36 @@ static int fx_part(int d, uint32_t phase) {
   return (int)(v >= 0 ? (v + 32768) >> 16 : -((-v + 32768) >> 16));
 }
 
+/* The vertical scroll of the plane column that is under group `g` of row `row` in `c`, as it was in `p` (0 = unknown). The groups are numbered from the edge of the screen: when the scroll passes a multiple of 16 the same
+ * column of the plane has another number (ADR 0380). `dh` = the horizontal scroll of `p` minus that of `c`. */
+static int fx_column_before(const GenesisFxMotion *p, const GenesisFxMotion *c, unsigned pl, unsigned row, int g, int dh, int32_t *value) {
+  const int32_t hc = (int32_t)c->h[pl][row] + 4096, hp = hc + dh;   /* positive: the division rounds down */
+  const int at = g + (int)(hp / 16 - hc / 16), known = at - GENESIS_VDP_COLUMN_FIRST;
+  if (at >= 0 && at < (int)(p->width / 16U)) { *value = p->v[pl][row][at]; return 1; }
+  if (known < 0 || known >= GENESIS_VDP_COLUMN_COUNT || p->columns.have[pl][known] == 0U) return 0;
+  *value = p->columns.value[pl][known];
+  return 1;
+}
+static int fx_dv_part(const GenesisFxMotion *c, int32_t now, int32_t before, uint32_t phase) {
+  const int dv = fx_wrap_delta(now, before, c->plane_h);
+  return dv > GENESIS_FX_CUT_PX || dv < -GENESIS_FX_CUT_PX ? 0 : fx_part(dv, phase);
+}
+/* A provider's column values for an in-between picture: each column of the plane on its way, like those of the picture. */
+static void fx_columns(GenesisViewerEffects *fx, const GenesisFxMotion *p, const GenesisFxMotion *c, uint32_t phase) {
+  unsigned pl;
+  int k;
+  fx->shim_columns = c->columns;
+  if (p == NULL || phase >= 65536U) return;
+  for (pl = 0U; pl < 2U; ++pl) {
+    const int dh = fx_wrap_delta(c->h[pl][0], p->h[pl][0], c->plane_w);
+    int32_t before = 0;
+    if (dh > GENESIS_FX_CUT_PX || dh < -GENESIS_FX_CUT_PX) continue;
+    for (k = 0; k < GENESIS_VDP_COLUMN_COUNT; ++k)
+      if (c->columns.have[pl][k] != 0U && fx_column_before(p, c, pl, 0U, k + GENESIS_VDP_COLUMN_FIRST, dh, &before))
+        fx->shim_columns.value[pl][k] = (int16_t)(c->columns.value[pl][k] + fx_dv_part(c, c->columns.value[pl][k], before, phase));
+  }
+}
+
 /* Builds the shift of one view. `p` NULL = nothing to move from (the first frame, a cut). Returns 0 when nothing moves at all (the view is the finished frame). */
 static int fx_build_shift(GenesisVdpViewShift *out, const GenesisFxMotion *p, const GenesisFxMotion *c, uint32_t phase, int plane_b_dx, int sprite_dx,
                           const int16_t sdx[GENESIS_SPRITE_SUPPRESS_ENTRIES], const int16_t sdy[GENESIS_SPRITE_SUPPRESS_ENTRIES]) {
@@ -188,8 +222,9 @@ static int fx_build_shift(GenesisVdpViewShift *out, const GenesisFxMotion *p, co
         out->plane_dx[pl][row] = (int16_t)x;
         any |= x != 0;
         for (g = 0U; g < GENESIS_VIEW_SHIFT_COLUMNS; ++g) {
-          const int dv = fx_wrap_delta(c->v[pl][row][g], p->v[pl][row][g], c->plane_h);
-          const int y = dv > GENESIS_FX_CUT_PX || dv < -GENESIS_FX_CUT_PX ? 0 : fx_part(dv, phase);
+          int32_t before = p->v[pl][row][g];
+          const int known = c->per_column[pl] == 0U || p->per_column[pl] == 0U || dh > GENESIS_FX_CUT_PX || dh < -GENESIS_FX_CUT_PX || fx_column_before(p, c, pl, row, (int)g, dh, &before);
+          const int y = known ? fx_dv_part(c, c->v[pl][row][g], before, phase) : 0;
           out->plane_dy[pl][row][g] = (int16_t)y;
           any |= y != 0;
         }
@@ -213,7 +248,11 @@ static int fx_continuous(const GenesisFxMotion *p, const GenesisFxMotion *c) {
   if (!p->valid || !c->valid || p->width != c->width || p->height != c->height || p->plane_w != c->plane_w || p->plane_h != c->plane_h || placed > GENESIS_FX_CUT_PX || placed < -GENESIS_FX_CUT_PX) return 0;
   for (pl = 0U; pl < 2U; ++pl)
     for (row = 0U; row < c->height; ++row) {
-      const int dh = fx_wrap_delta(c->h[pl][row], p->h[pl][row], c->plane_w), dv = fx_wrap_delta(c->v[pl][row][0], p->v[pl][row][0], c->plane_h);
+      const int dh = fx_wrap_delta(c->h[pl][row], p->h[pl][row], c->plane_w);
+      int32_t before = p->v[pl][row][0];
+      int dv;
+      if (c->per_column[pl] != 0U && p->per_column[pl] != 0U && dh <= GENESIS_FX_CUT_PX && dh >= -GENESIS_FX_CUT_PX && !fx_column_before(p, c, pl, row, 0, dh, &before)) before = c->v[pl][row][0];
+      dv = fx_wrap_delta(c->v[pl][row][0], before, c->plane_h);
       cuts += dh > GENESIS_FX_CUT_PX || dh < -GENESIS_FX_CUT_PX || dv > GENESIS_FX_CUT_PX || dv < -GENESIS_FX_CUT_PX;
     }
   return cuts * 2U < (unsigned)c->height;
@@ -229,6 +268,7 @@ static void fx_shim_prepare(void *state, const GenesisCompatFrame *frame, Genesi
   out->left_px = (int32_t)r->side + r->shift;
   out->has_left_px = 1U;
   genesis_vdp_sprite_suppress_set(fx->shim_mask);
+  genesis_vdp_column_scroll_set(&fx->shim_columns);
 }
 static int fx_shim_scenery(void *state, unsigned plane, unsigned row, int x, int hscroll, int vscroll, uint16_t *word) {
   const GenesisViewerEffects *fx = (const GenesisViewerEffects *)state;
@@ -400,6 +440,7 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
     c->left = (int32_t)result->side + result->shift;
     c->layer_count = result->layer_count < GENESIS_COMPAT_LAYERS_MAX ? result->layer_count : (uint8_t)GENESIS_COMPAT_LAYERS_MAX;
     memcpy(c->layer, result->layers, sizeof c->layer);
+    if (genesis_vdp_column_scroll() != NULL) c->columns = *genesis_vdp_column_scroll();
   }
   fx->current ^= 1U;
   if (!c->valid || w != c->width || h != c->height) { ++fx->flat_frames; return; }   /* interlace: no effects */
@@ -419,6 +460,7 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
     const uint32_t phase = fx->plan.phase[i];
     int eye;
     unsigned k;
+    fx_columns(fx, moving ? p : NULL, c, phase);
     if (i > 0 && !moving) {   /* the same picture again */
       const GenesisFxView *q = &fx->view[0];
       memcpy(v->native, q->native, (size_t)w * h * 3U);
@@ -480,7 +522,7 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
     ++fx->views;
   }
   genesis_vdp_view_shift_set(NULL);
-  if (saved) genesis_vdp_sprite_suppress_restore();
+  if (saved) { genesis_vdp_sprite_suppress_restore(); genesis_vdp_column_scroll_set(&c->columns); }
   if (!ok) { ++fx->flat_frames; return; }
   fx->have_wide = (uint8_t)wide;
   fx->have_suppressed = (uint8_t)(suppressed != NULL);

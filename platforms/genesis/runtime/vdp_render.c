@@ -482,9 +482,14 @@ int genesis_vdp_resolve_plane_pixel(const uint8_t vram[GENESIS_VDP_VRAM_BYTES],
   if (genesis_vdp_read_hscroll(vram, registers, plane, screen_y, &hscroll) != 0) {
     return -1;
   }
-  unsigned screen_cell_col = screen_x / GENESIS_VDP_TILE_WIDTH;
   int32_t vscroll = 0;
-  if (genesis_vdp_read_vscroll(vsram, registers, plane, screen_cell_col, &vscroll) != 0) {
+  const unsigned fine = genesis_vdp_vscroll_mode_is_2cell(registers) ? (unsigned)hscroll & 15U : 0U;   /* ADR 0380: the column groups move with the fine horizontal scroll */
+  if (screen_x < fine) {   /* the partly shown column: H40 = the last entries of both planes ANDed, H32 = 0 */
+    int32_t a = 0, b = 0;
+    if (geometry.h40 && (genesis_vdp_read_vscroll(vsram, registers, GENESIS_VDP_PLANE_A, (GENESIS_VDP_VSRAM_GROUP_COUNT - 1U) * 2U, &a) != 0 ||
+                         genesis_vdp_read_vscroll(vsram, registers, GENESIS_VDP_PLANE_B, (GENESIS_VDP_VSRAM_GROUP_COUNT - 1U) * 2U, &b) != 0)) return -1;
+    vscroll = a & b;
+  } else if (genesis_vdp_read_vscroll(vsram, registers, plane, (screen_x - fine) / GENESIS_VDP_TILE_WIDTH, &vscroll) != 0) {
     return -1;
   }
 
@@ -729,6 +734,7 @@ int genesis_vdp_backdrop_cram_index(const uint16_t registers[GENESIS_VDP_REGISTE
 typedef struct GenesisVdpRenderContext {
   const uint8_t *vram;
   GenesisVdpDisplayGeometry geometry;
+  const GenesisVdpColumnScroll *columns;   /* ADR 0380: presentation only: a provider's values for the column groups VSRAM does not hold, or NULL (every render of the guest's own picture) */
   const uint8_t *suppress;   /* SEG-148-T015: presentation only: GENESIS_SPRITE_SUPPRESS_BYTES, or NULL (every render of the guest's own picture) */
 } GenesisVdpRenderContext;
 
@@ -809,7 +815,31 @@ typedef struct GenesisVdpRowPlane {
   int32_t hscroll;
   int per_column;                                  /* 2-cell-column vertical scroll */
   int32_t vscroll[GENESIS_VDP_VSRAM_GROUP_COUNT];  /* [0] only unless per_column */
+  /* ADR 0380: the 16-pixel groups move with the fine horizontal scroll: group g covers the screen columns [fine + 16 g, fine + 16 g + 16). */
+  int fine;
+  unsigned groups;                                 /* groups the display mode has (H40: 20, H32: 16) */
+  int32_t partial;                                 /* the scroll of the partly shown column left of group 0 */
+  const GenesisVdpColumnScroll *columns;           /* a provider's values for the groups the VDP has none for (presented picture only) */
+  unsigned index;                                  /* 0 = Plane A, 1 = Plane B */
 } GenesisVdpRowPlane;
+
+/* The number of the vertical-scroll group under screen column `x` (negative left of group 0); 0 for full-screen scroll. */
+static inline int genesis_vdp_plane_group(const GenesisVdpRowPlane *plane, int64_t x) {
+  const int64_t v = x - plane->fine;
+  return !plane->per_column ? 0 : (int)(v >= 0 ? v / 16 : -((15 - v) / 16));
+}
+static int genesis_vdp_plane_group_known(const GenesisVdpRowPlane *plane, int group) {
+  const int at = group - GENESIS_VDP_COLUMN_FIRST;
+  return plane->columns != NULL && at >= 0 && at < GENESIS_VDP_COLUMN_COUNT && plane->columns->have[plane->index][at] != 0U;
+}
+/* The vertical scroll of a group: the VDP's own, else the provider's, else (inside the picture) the hardware's value for the partly shown column, else the nearest group's. */
+static int32_t genesis_vdp_plane_group_scroll(const GenesisVdpRowPlane *plane, int group, int inside) {
+  if (!plane->per_column) return plane->vscroll[0];
+  if (group >= 0 && (unsigned)group < plane->groups) return plane->vscroll[group];
+  if (genesis_vdp_plane_group_known(plane, group)) return plane->columns->value[plane->index][group - GENESIS_VDP_COLUMN_FIRST];
+  if (group < 0) return inside ? plane->partial : plane->vscroll[0];
+  return plane->vscroll[plane->groups - 1U];
+}
 
 static const GenesisVdpViewShift *g_view_shift;   /* ADR 0377 (frame_extension.h): presentation only, NULL outside a viewer's own extra renders */
 void genesis_vdp_view_shift_set(const GenesisVdpViewShift *shift) { g_view_shift = shift; }
@@ -826,23 +856,34 @@ static void genesis_vdp_prepare_row_plane(const GenesisVdpRenderContext *ctx, co
   out->width_px = width_cells * GENESIS_VDP_TILE_WIDTH;
   out->height_px = height_cells * ctx->geometry.cell_height;
   out->per_column = genesis_vdp_vscroll_mode_is_2cell(line->registers);
+  out->fine = (int)((uint32_t)out->hscroll & 15U);
+  out->groups = ctx->geometry.width / 16U;
+  out->columns = ctx->columns;
+  out->index = plane == GENESIS_VDP_PLANE_A ? 0U : 1U;
+  out->partial = 0;
   for (unsigned g = 0U; g < (out->per_column ? (unsigned)GENESIS_VDP_VSRAM_GROUP_COUNT : 1U); ++g) {
     out->vscroll[g] = 0;
     /* A group beyond the 20 hardware entries cannot occur on screen (H40 has exactly 20); entry 0 otherwise. */
     (void)genesis_vdp_read_vscroll(line->vsram, line->registers, plane, g * 2U, &out->vscroll[g]);
   }
+  if (out->per_column && ctx->geometry.h40) {   /* ADR 0380: H40 shows the partly visible column with the last entries of the two planes ANDed; H32 with 0 */
+    int32_t a = 0, b = 0;
+    (void)genesis_vdp_read_vscroll(line->vsram, line->registers, GENESIS_VDP_PLANE_A, (GENESIS_VDP_VSRAM_GROUP_COUNT - 1U) * 2U, &a);
+    (void)genesis_vdp_read_vscroll(line->vsram, line->registers, GENESIS_VDP_PLANE_B, (GENESIS_VDP_VSRAM_GROUP_COUNT - 1U) * 2U, &b);
+    out->partial = a & b;
+  }
   if (g_view_shift != NULL && row < GENESIS_VIEW_SHIFT_ROWS) {
     const unsigned p = plane == GENESIS_VDP_PLANE_A ? 0U : 1U;
     out->hscroll += g_view_shift->plane_dx[p][row];
+    out->fine += g_view_shift->plane_dx[p][row];   /* not taken modulo 16 again: the groups keep their numbers in an in-between picture */
     for (unsigned g = 0U; g < (out->per_column ? (unsigned)GENESIS_VDP_VSRAM_GROUP_COUNT : 1U); ++g) out->vscroll[g] += g_view_shift->plane_dy[p][row][g];
   }
 }
 
 /* Plane A or B candidate at screen column `x` (which may lie outside [0, width): SEG-118 samples the same plane beyond the picture, wrapping
- * through the plane exactly as the visible columns do) and row, using vertical-scroll group `group` of the plane's per-row constants. */
+ * through the plane exactly as the visible columns do) and row, with the vertical scroll `vscroll` of its column. */
 /* The VDP's own name-table word of the plane cell under screen column `x` / `row` (the addressing of genesis_vdp_plane_candidate_at, shared by SEG-152-T007's frame-start read), from `vram`. */
-static uint16_t genesis_vdp_plane_nametable_word(const uint8_t *vram, const GenesisVdpRenderContext *ctx, const GenesisVdpRowPlane *plane, int64_t x, unsigned group, unsigned row) {
-  const int32_t vscroll = plane->vscroll[group < GENESIS_VDP_VSRAM_GROUP_COUNT ? group : 0U];
+static uint16_t genesis_vdp_plane_nametable_word(const uint8_t *vram, const GenesisVdpRenderContext *ctx, const GenesisVdpRowPlane *plane, int64_t x, int32_t vscroll, unsigned row) {
   const unsigned plane_x = genesis_vdp_wrap_coordinate(x - (int64_t)plane->hscroll, plane->width_px);
   const unsigned plane_y = genesis_vdp_plane_y(row, vscroll, plane->height_px);
   const unsigned cell_col = plane_x / GENESIS_VDP_TILE_WIDTH;
@@ -852,13 +893,12 @@ static uint16_t genesis_vdp_plane_nametable_word(const uint8_t *vram, const Gene
 }
 
 static GenesisVdpCandidatePixel genesis_vdp_plane_candidate_at(const GenesisVdpRenderContext *ctx,
-                                                               const GenesisVdpRowPlane *plane, int64_t x, unsigned group,
+                                                               const GenesisVdpRowPlane *plane, int64_t x, int32_t vscroll,
                                                                unsigned row) {
-  const int32_t vscroll = plane->vscroll[group < GENESIS_VDP_VSRAM_GROUP_COUNT ? group : 0U];
   const unsigned plane_x = genesis_vdp_wrap_coordinate(x - (int64_t)plane->hscroll, plane->width_px);
   const unsigned plane_y = genesis_vdp_plane_y(row, vscroll, plane->height_px);
   const GenesisVdpNametableEntry entry =
-      genesis_vdp_decode_nametable_word(genesis_vdp_plane_nametable_word(ctx->vram, ctx, plane, x, group, row));
+      genesis_vdp_decode_nametable_word(genesis_vdp_plane_nametable_word(ctx->vram, ctx, plane, x, vscroll, row));
   return genesis_vdp_fetch_cell_pixel(ctx, entry, plane_x % GENESIS_VDP_TILE_WIDTH,
                                       plane_y % ctx->geometry.cell_height);
 }
@@ -892,8 +932,7 @@ const GenesisCompatHost *genesis_native_compat_host(void) {
 /* SEG-124 (ADR 0267): the same candidate as genesis_vdp_plane_candidate_at, but the name-table word of the world cell beneath an off-screen column comes from a verified
  * native compatibility provider instead of the (wrapped) nametable. Pattern, flips, palette line and priority are decoded exactly as for any cell. */
 static GenesisVdpCandidatePixel genesis_vdp_plane_candidate_from_word(const GenesisVdpRenderContext *ctx, const GenesisVdpRowPlane *plane, int64_t x,
-                                                                      unsigned group, unsigned row, uint16_t word) {
-  const int32_t vscroll = plane->vscroll[group < GENESIS_VDP_VSRAM_GROUP_COUNT ? group : 0U];
+                                                                      int32_t vscroll, unsigned row, uint16_t word) {
   const unsigned plane_x = genesis_vdp_wrap_coordinate(x - (int64_t)plane->hscroll, plane->width_px);
   const unsigned plane_y = genesis_vdp_plane_y(row, vscroll, plane->height_px);
   return genesis_vdp_fetch_cell_pixel(ctx, genesis_vdp_decode_nametable_word(word), plane_x % GENESIS_VDP_TILE_WIDTH, plane_y % ctx->geometry.cell_height);
@@ -1067,7 +1106,7 @@ typedef struct GenesisVdpPlaneRun {
   const GenesisVdpRowPlane *plane;
   unsigned start;       /* plane_x of screen column 0: wrap(-hscroll) */
   unsigned cell_col;    /* cached plane cell column, valid when `valid` */
-  unsigned group;       /* cached vertical-scroll group */
+  int group;            /* cached vertical-scroll group */
   unsigned cell_row;
   unsigned tile_y;
   uint32_t row_base;    /* pre-mask byte address of the cached tile row (before the h_flip nibble offset) */
@@ -1094,7 +1133,7 @@ GENESIS_VDP_HOT GenesisVdpCandidatePixel genesis_vdp_plane_run_pixel(const Genes
   const unsigned width_px = plane->width_px;
   const unsigned cell_h = ctx->geometry.cell_height;
   unsigned plane_x = run->start + x;
-  const unsigned group = plane->per_column ? (x / 16U) : 0U;
+  const int group = genesis_vdp_plane_group(plane, (int64_t)x);
   GenesisVdpCandidatePixel candidate;
   unsigned tile_x;
   uint8_t byte_value;
@@ -1103,7 +1142,7 @@ GENESIS_VDP_HOT GenesisVdpCandidatePixel genesis_vdp_plane_run_pixel(const Genes
   if (!run->valid || run->group != group || run->cell_col != plane_x / GENESIS_VDP_TILE_WIDTH) {
     unsigned cell_col = plane_x / GENESIS_VDP_TILE_WIDTH;
     if (!run->valid || run->group != group) {
-      const int32_t vscroll = plane->vscroll[group < GENESIS_VDP_VSRAM_GROUP_COUNT ? group : 0U];
+      const int32_t vscroll = genesis_vdp_plane_group_scroll(plane, group, 1);
       const unsigned plane_y = genesis_vdp_plane_y(row, vscroll, plane->height_px);
       run->cell_row = plane_y / cell_h;
       run->tile_y = plane_y % cell_h;
@@ -1280,6 +1319,7 @@ static int genesis_vdp_render_field(const uint8_t *vram, const GenesisRasterFram
   ctx.vram = vram;
   ctx.geometry = first;
   ctx.suppress = suppress;
+  ctx.columns = suppress != NULL ? genesis_vdp_column_scroll() : NULL;   /* a picture composed anew without some sprites (never the guest's own) also shows its partly visible column right */
   if (journaled) {
     /* VRAM as of line 0; the journal is replayed as the rows advance (a write made during field line k is visible from
        line k + 1 on). */
@@ -1472,6 +1512,13 @@ static uint8_t g_suppress_request[GENESIS_SPRITE_SUPPRESS_BYTES];   /* what the 
 static uint8_t g_suppress_applied[GENESIS_SPRITE_SUPPRESS_BYTES];   /* what the last production left out */
 static int g_suppress_requested, g_suppress_active, g_suppress_voided;
 static GenesisFrameArtifact g_suppressed_native;
+static GenesisVdpColumnScroll g_columns;   /* ADR 0380: the adapter's column values, for the frame being produced */
+static int g_columns_set;
+void genesis_vdp_column_scroll_set(const GenesisVdpColumnScroll *columns) {
+  g_columns_set = columns != NULL;
+  if (columns != NULL && columns != &g_columns) g_columns = *columns;
+}
+const GenesisVdpColumnScroll *genesis_vdp_column_scroll(void) { return g_columns_set ? &g_columns : NULL; }
 
 void genesis_vdp_sprite_suppress_set(const uint8_t mask[GENESIS_SPRITE_SUPPRESS_BYTES]) {
   uint8_t any = 0U;
@@ -1529,12 +1576,15 @@ static void genesis_ext_unavailable(GenesisExtensionResult *out, GenesisExtensio
   out->reason = (uint8_t)reason;
 }
 
-/* Do the 2-cell vertical-scroll groups of this plane disagree? (If not, the edge columns are exactly the off-screen columns' value.) */
-static int genesis_ext_vscroll_differs(const GenesisVdpRowPlane *plane, unsigned groups) {
+/* Do the 2-cell vertical-scroll groups of this plane disagree while a group beside the picture has no value of its own? (If they agree, the edge columns' value is exactly the off-screen columns' value.) */
+static int genesis_ext_vscroll_unknown(const GenesisVdpRowPlane *plane, unsigned left_cols, unsigned width, unsigned right_cols) {
+  int differs = 0, group;
+  const int last = genesis_vdp_plane_group(plane, (int64_t)width + (int64_t)right_cols - 1);
   if (!plane->per_column) return 0;
-  for (unsigned g = 1U; g < groups && g < GENESIS_VDP_VSRAM_GROUP_COUNT; ++g) {
-    if (plane->vscroll[g] != plane->vscroll[0]) return 1;
-  }
+  for (unsigned g = 1U; g < plane->groups; ++g) differs |= plane->vscroll[g] != plane->vscroll[0];
+  if (!differs) return 0;
+  for (group = left_cols != 0U ? genesis_vdp_plane_group(plane, -(int64_t)left_cols) : 0; group <= last; ++group)
+    if ((group < 0 || group >= (int)plane->groups) && !genesis_vdp_plane_group_known(plane, group)) return 1;
   return 0;
 }
 
@@ -1565,7 +1615,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   GenesisVdpRenderContext ctx = {0};
   GenesisVdpDisplayGeometry geometry;
   uint8_t work_vram[GENESIS_VDP_VRAM_BYTES];
-  unsigned side = 0U, applied = 0U, width, height, groups;
+  unsigned side = 0U, applied = 0U, width, height;
   unsigned left_cols, right_cols;   /* ADR 0315: the produced columns left and right of the picture; left + right = 2 * side always */
   int placement_shift = 0, placement_requested = 0;
   int32_t placement_left = 0;
@@ -1599,6 +1649,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   memset(&rejected_outcome, 0, sizeof rejected_outcome);
   GenesisVdpCandidatePixel sprite_row[GENESIS_EXT_MAX_WIDTH]; /* Level 3: the row's sprite layer over columns -side .. width + side - 1 */
   g_suppress_active = 0;
+  genesis_vdp_column_scroll_set(NULL);
   if (out == NULL) return -1;
   if (vram == NULL || raster == NULL || native == NULL || target == NULL || target->pixels == NULL) {
     if (out != NULL) genesis_ext_unavailable(out, GENESIS_EXT_REASON_INVALID_REQUEST);
@@ -1664,6 +1715,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
       cf.height = height;
       cf.side = side;
       genesis_vdp_sprite_suppress_set(NULL);   /* SEG-148-T015: a request lives for one production */
+      genesis_vdp_column_scroll_set(NULL);
       target->compat->prepare(target->compat_state, &cf, &decision);
       compat_accepted = decision.accepted & cf.requested;
       compat_reason = compat_accepted != 0U ? (uint8_t)GENESIS_COMPAT_OK : decision.reason;
@@ -1690,7 +1742,6 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
     right_cols = 2U * side - left_cols;
     placement_shift = (int)left_cols - (int)side;
   }
-  groups = width / 16U;
   /* ADR 0318: a window-plane HUD band is the run of rows at the bottom of the picture on which the window plane owns BOTH picture edges. The window plane does not exist off-screen, so beside the band there is nothing
    * to show: the band's extension columns are the backdrop (no Plane A, no Plane B), never tiles of the level. Rows above the run, and a window that owns only one edge, keep the behaviour of ADR 0262. */
   while (hud_rows < height) {
@@ -1725,6 +1776,7 @@ int genesis_vdp_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], co
   }
 produce_rows:
   ctx.suppress = g_suppress_active ? g_suppress_applied : NULL;
+  ctx.columns = genesis_vdp_column_scroll();
   flags = journaled ? 0U : (uint8_t)GENESIS_EXT_FLAG_NO_VRAM_JOURNAL;
   applied = 0U;
   if (journaled) memcpy(work_vram, raster->vram_start, sizeof(work_vram));
@@ -1763,7 +1815,7 @@ produce_rows:
     genesis_vdp_prepare_row_plane(&ctx, line, GENESIS_VDP_PLANE_A, row, &plane_a);
     genesis_vdp_prepare_row_plane(&ctx, line, GENESIS_VDP_PLANE_B, row, &plane_b);
     if (sprites) (void)genesis_vdp_build_sprite_row(&ctx, line, row, -(int)left_cols, width + 2U * side, sprite_row); /* pre-checked: cannot fail */
-    if (genesis_ext_vscroll_differs(&plane_a, groups) || genesis_ext_vscroll_differs(&plane_b, groups)) flags |= GENESIS_EXT_FLAG_COLUMN_VSCROLL;
+    if (genesis_ext_vscroll_unknown(&plane_a, left_cols, width, right_cols) || genesis_ext_vscroll_unknown(&plane_b, left_cols, width, right_cols)) flags |= GENESIS_EXT_FLAG_COLUMN_VSCROLL;
     /* The native centre is copied verbatim from the finished artifact (the host also re-uploads it from the native picture). */
     if (genesis_vdp_frame_row_rgb888(g_suppress_active ? &g_suppressed_native : native, row, dst + (size_t)left_cols * 3U) != 0) {
       genesis_ext_unavailable(out, GENESIS_EXT_REASON_NATIVE_GEOMETRY);
@@ -1774,7 +1826,6 @@ produce_rows:
       const int left = s == 0;
       const unsigned edge_x = left ? 0U : width - 1U;
       const int window_edge = genesis_vdp_window_covers(line->registers, &geometry, edge_x, row);
-      const unsigned group = left ? 0U : (groups != 0U ? groups - 1U : 0U);
       if (window_edge) { flags |= GENESIS_EXT_FLAG_WINDOW_EDGE; row_window_edge = 1; }
       for (unsigned i = 0U; i < (left ? left_cols : right_cols); ++i) {
         const int64_t x = left ? (int64_t)i - (int64_t)left_cols : (int64_t)width + (int64_t)i;
@@ -1786,9 +1837,9 @@ produce_rows:
         if (window_edge) {
           a = none;
         } else {
-          const unsigned ga = plane_a.per_column ? group : 0U;
+          const int32_t va = genesis_vdp_plane_group_scroll(&plane_a, genesis_vdp_plane_group(&plane_a, x), 0);
           uint16_t word = 0U;
-          int answer = (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U ? target->compat->scenery_word(target->compat_state, 0U, row, (int)x, (int)plane_a.hscroll, (int)plane_a.vscroll[ga], &word) : 0;
+          int answer = (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U ? target->compat->scenery_word(target->compat_state, 0U, row, (int)x, (int)plane_a.hscroll, (int)va, &word) : 0;
           uint32_t *count = &exact_words[0];
           if (target->compat_private_words != 0U && answer > 0 && (answer & GENESIS_COMPAT_WORD_APPROXIMATE) != 0) {   /* SEG-148-T019: presented, never credited */
             const int plain = answer & ~GENESIS_COMPAT_WORD_APPROXIMATE;
@@ -1796,21 +1847,21 @@ produce_rows:
           }
           if (answer == GENESIS_COMPAT_WORD_VDP_START && target->compat_private_words != 0U && (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U) {   /* SEG-152-T007: the ABI 1 own_plane answer (a credited provider word) */
             ++*count;
-            a = genesis_vdp_plane_candidate_from_word(&ctx, &plane_a, x, ga, row, genesis_vdp_plane_nametable_word(frame_start_vram, &ctx, &plane_a, x, ga, row));
+            a = genesis_vdp_plane_candidate_from_word(&ctx, &plane_a, x, va, row, genesis_vdp_plane_nametable_word(frame_start_vram, &ctx, &plane_a, x, va, row));
           } else if (answer == 1) {
             ++*count;
-            a = genesis_vdp_plane_candidate_from_word(&ctx, &plane_a, x, ga, row, word);
+            a = genesis_vdp_plane_candidate_from_word(&ctx, &plane_a, x, va, row, word);
           } else {
             if ((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && answer != GENESIS_COMPAT_WORD_GENERIC) ++compat_faults;   /* ADR 0314: a plane left to the generic extension is not a failure */
-            a = genesis_vdp_plane_candidate_at(&ctx, &plane_a, x, ga, row);
+            a = genesis_vdp_plane_candidate_at(&ctx, &plane_a, x, va, row);
           }
         }
         if (hud_row) {
           b = none;   /* ADR 0318: the backdrop beside a window-plane HUD band */
         } else {
-          const unsigned gb = plane_b.per_column ? group : 0U;
+          const int32_t vb = genesis_vdp_plane_group_scroll(&plane_b, genesis_vdp_plane_group(&plane_b, x), 0);
           uint16_t word = 0U;
-          int answer = (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U ? target->compat->scenery_word(target->compat_state, 1U, row, (int)x, (int)plane_b.hscroll, (int)plane_b.vscroll[gb], &word) : 0;
+          int answer = (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U ? target->compat->scenery_word(target->compat_state, 1U, row, (int)x, (int)plane_b.hscroll, (int)vb, &word) : 0;
           uint32_t *count = &exact_words[1];
           if (target->compat_private_words != 0U && answer > 0 && (answer & GENESIS_COMPAT_WORD_APPROXIMATE) != 0) {   /* SEG-148-T019: presented, never credited */
             const int plain = answer & ~GENESIS_COMPAT_WORD_APPROXIMATE;
@@ -1818,13 +1869,13 @@ produce_rows:
           }
           if (answer == GENESIS_COMPAT_WORD_VDP_START && target->compat_private_words != 0U && (compat_accepted & GENESIS_COMPAT_SCENERY) != 0U) {   /* SEG-152-T007: the ABI 1 own_plane answer (a credited provider word) */
             ++*count;
-            b = genesis_vdp_plane_candidate_from_word(&ctx, &plane_b, x, gb, row, genesis_vdp_plane_nametable_word(frame_start_vram, &ctx, &plane_b, x, gb, row));
+            b = genesis_vdp_plane_candidate_from_word(&ctx, &plane_b, x, vb, row, genesis_vdp_plane_nametable_word(frame_start_vram, &ctx, &plane_b, x, vb, row));
           } else if (answer == 1) {
             ++*count;
-            b = genesis_vdp_plane_candidate_from_word(&ctx, &plane_b, x, gb, row, word);
+            b = genesis_vdp_plane_candidate_from_word(&ctx, &plane_b, x, vb, row, word);
           } else {
             if ((compat_accepted & GENESIS_COMPAT_SCENERY) != 0U && answer != GENESIS_COMPAT_WORD_GENERIC) ++compat_faults;   /* ADR 0314: a plane left to the generic extension is not a failure */
-            b = genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, gb, row);
+            b = genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, vb, row);
           }
         }
         if (row < top_rows) band_b[left ? i : (size_t)left_cols + width + i] = b;
@@ -1884,9 +1935,9 @@ produce_rows:
         if (inside && left_blank && x < (int64_t)GENESIS_VDP_TILE_WIDTH) {
           index = backdrop;
         } else {
-          const unsigned gb = plane_b.per_column ? (unsigned)(x / 16) : 0U;
+          const int32_t vb = genesis_vdp_plane_group_scroll(&plane_b, genesis_vdp_plane_group(&plane_b, x), 1);
           a = windowed ? genesis_vdp_fetch_cell_pixel(&ctx, genesis_vdp_window_entry(&ctx, line->registers, (unsigned)wx, row), (unsigned)wx % GENESIS_VDP_TILE_WIDTH, row % geometry.cell_height) : none;
-          b = inside ? genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, gb, row) : band_b[X];
+          b = inside ? genesis_vdp_plane_candidate_at(&ctx, &plane_b, x, vb, row) : band_b[X];
           spr = (inside || sprites) ? &row_sprites[X] : &none;   /* beside the picture only when the sprite level is produced */
           if (!inside && genesis_ext_sprite_wins(&a, &b, spr) && !(ste && spr->palette == 3U && spr->index >= 14U)) ++sprite_pixels;
           index = genesis_vdp_select_pixel(&a, &b, spr, backdrop, ste, &winner_class);
