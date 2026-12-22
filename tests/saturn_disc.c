@@ -271,6 +271,21 @@ static void audio(void *ctx, unsigned fad, const uint8_t *frame) {
   assert(frame[0] == (*n == 0 ? 0 : 42));
   ++*n;
 }
+typedef struct {
+  unsigned count, fetched, last, first;
+} heard;
+static int fetch(void *ctx, unsigned index, uint8_t *out) {
+  assert(index == 23);
+  memset(out, 0, 2352);
+  out[0] = 42;
+  return ++((heard *)ctx)->fetched, 1;
+}
+static void hear(void *ctx, unsigned fad, const uint8_t *frame) {
+  heard *h = ctx;
+  ++h->count;
+  h->last = fad;
+  h->first = frame[0];
+}
 static void streaming(sat_cd *cd) {
   static uint8_t raw[2352 * 24];
   static const unsigned offsets[] = {0, 23};
@@ -310,7 +325,35 @@ static void streaming(sat_cd *cd) {
   }
   request(0x4800, 0, 0, 0);
   cd->step = 11;
+  // Track 2 by number, from a source of single frames, once and two times more.
+  heard h = {0};
+  cd->raw = NULL;
+  cd->frame = fetch;
+  cd->frame_context = &h;
+  cd->audio = hear;
+  cd->audio_context = &h;
+  request(0x1000, 0x0201, 0x0200, 0x0263);
+  assert(cd->playing && cd->next_fad == 173 && cd->stop_fad == 174);
+  assert(sat_run(&board, 2) == SH2_BUDGET && cd->playing && h.count == 2 && !(cd->hirq & SAT_PEND));
+  assert(sat_run(&board, 1) == SH2_BUDGET && !cd->playing && h.count == 3 && (cd->hirq & SAT_PEND));
+  assert(h.fetched == 3 && h.last == 173 && h.first == 42);
+  // Without end: until a pause, and then on from there.
+  request(0x1000, 0x0101, 0x0f00, 0x0263);
+  assert(cd->next_fad == 150 && cd->stop_fad == 174 && cd->repeat == 15);
+  request(0x10ff, 0xffff, 0x7fff, 0xffff); // same place, same range, same mode
+  assert(cd->next_fad == 150 && cd->stop_fad == 174 && cd->repeat == 15);
+  request(0x4800, 0, 0, 0);
+  request(0x1000, 0x0201, 0x0f00, 0x0200);
+  assert(sat_run(&board, 50) == SH2_BUDGET && cd->playing && h.count == 53);
+  request(0x11ff, 0xffff, 0, 0);
+  assert(!cd->playing && cd->fad == 173);
+  request(0x1100, 0x0101, 0, 0); // a seek by track
+  assert(cd->fad == 150);
+  request(0x4800, 0, 0, 0);
+  h.count = 0;
+  cd->raw = raw;
   cd->audio = audio;
+  cd->audio_context = &packets;
   // One partition may take any part of the pool: a stream of the whole disc
   // completes without backpressure while nothing reads it.
   request(0x1080, 150, 0x8000, ROOM + 4);

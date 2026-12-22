@@ -15,6 +15,7 @@ extern "C" {
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // Draws the last field on another core while the next one runs, so the picture
@@ -68,9 +69,19 @@ class Display {
   std::vector<uint8_t> rgb;
   std::string title;
   uint64_t next = 0;
-  bool silent = false;
+  bool silent = false, wanted = false;
   const bool unthrottled = std::getenv("SEGARECOMP_VIEWER_UNTHROTTLED") != nullptr;
   uint32_t held[SV_PLAYERS][SV_ACT_COUNT] = {};
+  uint64_t shown = 0;
+
+  static void report(void *ctx, SvDiagnostics *out) {
+    const auto &d = *static_cast<Display *>(ctx);
+    out->audio_active = d.audio != nullptr;
+    if (d.audio)
+      out->audio_queued_ms =
+          static_cast<uint32_t>(SDL_GetAudioStreamQueued(d.audio) / 4 * 10 / 441);
+    out->guest_frames = d.shown;
+  }
 
 public:
   // A press lasts at least this many fields. A program slower than the console
@@ -105,6 +116,9 @@ public:
     config.max_h = 512;
     config.rom_sha256 = disc;
     config.platform_id = "saturn";
+    config.can_reset = 1;
+    config.diagnostics = report;
+    config.diagnostics_ctx = this;
     host = sv_host_open(&config);
     rgb.resize(704 * 512 * 3);
     return host != nullptr;
@@ -139,6 +153,7 @@ public:
     sv_host_service(host, &sample); // returns only after the pause menu is closed
     if (sample.menu_was_open)
       next = 0;
+    wanted |= sample.reset != 0;
     if (sample.quit)
       return false;
     if (replay)
@@ -200,6 +215,16 @@ public:
 
   bool sounding() const { return audio && SDL_GetAudioStreamQueued(audio) > 0; }
 
+  // The machine is somewhere else in time: what was queued belongs to where it was.
+  void jumped() {
+    if (audio)
+      SDL_ClearAudioStream(audio);
+    next = 0;
+    std::memset(held, 0, sizeof held);
+  }
+  // True once for each reset the player confirmed.
+  bool reset() { return std::exchange(wanted, false); }
+
   // One field takes as long as it takes the console, never less. A program
   // slower than the console is not held back.
   void pace(uint64_t ticks) {
@@ -217,6 +242,7 @@ public:
   // pixel axis; the picture keeps its shape by doubling the other one.
   bool present(const sat_video &v) {
     const unsigned w = v.width, h = v.output_height;
+    ++shown;
     if (!w || !h || w > 704 || h > 512)
       return true;
     const unsigned tall = w > 352 && h <= 256 ? 2 : 1, wide = w <= 352 && h > 256 ? 2 : 1;

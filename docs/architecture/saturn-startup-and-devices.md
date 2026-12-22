@@ -471,7 +471,7 @@ layout is cited.
   registers, including cache-through aliases) through the external bus. A VDP2 beat waits for the
   same access grant a CPU access waits for. Other device addresses still raise a bus error.
 - **SH-2 DMAC 16-byte units (TS=11)** are admitted for auto-request transfers whose addresses
-  both count up, starting on a 16-byte boundary. TCR counts longwords. The unit moves as four
+  both count up, from any longword boundary (the manual asks for a 16-byte one). TCR counts longwords. The unit moves as four
   longword beats; its bus hold is not modeled (not hardware-qualified).
 - **SH-2 DMAC and the raster edge:** a beat that waits for a blanking edge moves one tick after
   it, because on-chip events of a tick run before that tick's edge.
@@ -490,6 +490,8 @@ layout is cited.
 - **VDP2 TVSTAT ODD** alternates at every field start in every scan mode, following the Yabause
   reference (not hardware-qualified). Titles wait on it while non-interlaced. Only double-density
   interlace uses the field to select output rows.
+- **VDP2 bits a register does not have** in the layer enable, scroll and coordinate increment registers are
+  ignored: titles write whole 16.16 values there.
 - **VDP2 reserved word 0x0c** (between VCNT and RAMCTL) accepts any value and has no effect.
   Titles upload whole register images that carry a nonzero word there. Unverified on hardware.
 - **SMPC SSHOFF (0x03)** of an already-held slave completes and only reasserts its reset. Titles

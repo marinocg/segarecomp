@@ -275,6 +275,8 @@ static void display(void) {
   assert(put(SAT_TVMD, 2, 0x8001) == SH2_OK && put(SAT_TVMD + 32, 2, 1) == SH2_OK);
   assert(put(SAT_TVMD + 0xf8, 2, 1) == SH2_OK && put(SAT_TVMD + 0xe4, 2, 1) == SH2_OK);
   assert(put(SAT_TVMD + 0x22, 2, 0x101) == SH2_OK && put(SAT_TVMD + 0x78, 2, 2) == SH2_OK);
+  // Bits below the fraction and above the integer part are not there.
+  assert(put(SAT_TVMD + 0x7a, 2, 0xc0) == SH2_OK && put(SAT_TVMD + 0x78, 2, 0xfff2) == SH2_OK);
   assert(put(SAT_TVMD + 0xd0, 2, 3) == SH2_OK && put(SAT_TVMD + 0xc0, 2, 2) == SH2_OK);
   assert(put(SAT_TVMD + 0xc4, 2, 4) == SH2_OK);
   assert(put(SAT_V2, 1, 1) == SH2_OK && put(SAT_V2 + 4, 1, 2) == SH2_OK);
@@ -370,16 +372,17 @@ static void dmac_units(void) {
   assert((get(0xffffff8c, 4) & 2) && get(0xffffff80, 4) == SAT_HIGH + 32 &&
          get(0xffffff84, 4) == SAT_LOW + 64);
   assert(!memcmp(m.low + 32, m.high, 32) && !m.low[64] && !m.low[31]);
-  // Fixed or falling addresses, a requested transfer and a unit off its boundary are refused.
+  // Fixed or falling addresses and a requested transfer are refused.
   const uint32_t refused[] = {0x1e01, 0x4e01, 0x9e01, 0x6e01, 0x5c01};
   for (unsigned i = 0; i < 5; ++i)
     assert(put(0xffffff8c, 4, refused[i]) == SH2_UNSUPPORTED);
   assert(put(0xffffff8c, 4, 0) == SH2_OK && put(0xffffff80, 4, SAT_HIGH + 4) == SH2_OK);
   assert(put(0xffffff88, 4, 4) == SH2_OK && put(0xffffff8c, 4, 0x5e01) == SH2_OK);
-  sh2_stop result = SH2_BUDGET;
-  for (unsigned j = 0; j < 16 && result == SH2_BUDGET; ++j)
-    result = sat_run(&m, 1);
-  assert(result == SH2_UNSUPPORTED);
+  // A unit may start at any longword (Mednafen reference; the manual asks for a 16-byte boundary).
+  assert(put(0xffffff84, 4, SAT_LOW + 72) == SH2_OK);
+  for (unsigned j = 0; j < 64 && get(0xffffff88, 4); ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(!memcmp(m.low + 72, m.high + 4, 16) && !m.low[71] && !m.low[88]);
 }
 
 // A slot's playback address runs at its pitch from key on, through each loop mode.

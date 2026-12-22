@@ -42,4 +42,4 @@ the launcher on their behalf, make a program from a disc they own?
   (aggregate) and reproduces the reference run's Work RAM digests.
 - **Known limits.** The runtime schedules every bus access exactly and runs that title at
   about a fifth of console speed on the same machine; ADR 0383 brings it to full speed.
-  Sound was added later (ADR 0384); CD audio tracks are not played.
+  Sound was added later (ADR 0384), and CD audio tracks (ADR 0385).

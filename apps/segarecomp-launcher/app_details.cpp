@@ -1749,7 +1749,7 @@ float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
                                     : std::string("Not installed. It is looked for beside the disc and in the official catalog when you prepare the game."));
   block("BIOS image", !mapped ? std::string("The recompilation map names the BIOS version it needs; you are asked for it once.")
                               : saturn_view_.firmware.empty() ? std::string("Not chosen. You are asked for it when you prepare the game.") : u8s(saturn_view_.firmware));
-  block("Experimental", "Saturn support is new. CD music tracks are not played. Games may run below full speed on a slower computer, and may stop at something that is not supported yet.");
+  block("Experimental", "Saturn support is new. Games may run below full speed on a slower computer, and may stop at something that is not supported yet.");
   const float h = close_card(ctx_, dl, a, w, y, "SATURN - THIS GAME", col::info);
   note_layout("build", a, ImVec2(a.x + w, a.y + h));
   return h;

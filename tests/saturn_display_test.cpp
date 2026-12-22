@@ -1,5 +1,9 @@
 // The Saturn side of the shared in-game viewer, with real SDL key events and a virtual gamepad on the dummy drivers.
 #include "display.hpp"
+#include "states.hpp"
+extern "C" {
+#include "cd.h"
+}
 #include <cstdio>
 
 // No program runs here: only the pad and the picture are used.
@@ -183,6 +187,51 @@ int main() {
     const uint64_t spent = SDL_GetTicksNS() - begin;
     CHECK(display.sounding(), "sound is playing");
     CHECK(spent > 170 * SDL_NS_PER_MS, "eleven fields are not hurried");
+  }
+  // Save slots and rewind through the shared menus' own entry points, beside the backup RAM file.
+  {
+    static const uint8_t disc[2048 * 20] = {};
+    static sat_cd cd;
+    sat_cd_power(&cd);
+    cd.disc = disc;
+    cd.sectors = 20;
+    board.cd = &cd;
+    board.video = &video;
+    board.smpc.hz = SAT_HZ;
+    board.chip[1].id = 1;
+    sat_video_init(&video, 0);
+    Painter painter;
+    painter.next(video);
+    const std::array<uint8_t, 32> program{5};
+    const std::filesystem::path folder = "saturn_display_states";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    {
+      States states;
+      states.start(board, program, painter, display, (folder / "backup.sav").string(), false);
+      board.now = SAT_HZ;
+      board.high[100] = 11;
+      CHECK(sv_host_quick_save(display.viewer()) == 0, "a state is saved");
+      CHECK(std::filesystem::exists(folder / "states" / "quick.sgstate"), "beside the backup RAM");
+      for (unsigned second = 2; second < 12; ++second) {
+        board.now = uint64_t{SAT_HZ} * second;
+        board.high[100] = static_cast<uint8_t>(second);
+        states.field();
+      }
+      CHECK(states.stats().history_entries == 10, "one moment a second");
+      CHECK(sv_host_quick_load(display.viewer()) == 0 && board.high[100] == 11 && board.now == SAT_HZ,
+            "the state is loaded");
+    }
+    {
+      States replay;
+      replay.start(board, program, painter, display, (folder / "backup.sav").string(), true);
+      std::filesystem::remove(folder / "states" / "quick.sgstate");
+      sv_host_quick_save(display.viewer());
+      CHECK(!std::filesystem::exists(folder / "states" / "quick.sgstate"), "a replay has no states");
+    }
+    std::filesystem::remove_all(folder);
+    board.cd = nullptr;
+    board.video = nullptr;
   }
   SDL_CloseJoystick(stick);
   std::printf(failures ? "%d failed\n" : "saturn display: ok\n", failures);

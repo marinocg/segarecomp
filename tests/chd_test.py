@@ -75,7 +75,7 @@ def flac(data, mode):
     return b.bytes() + b"\0\0"
 
 
-def image(sectors, kinds, codecs=(b"cdlz", b"cdzl", b"cdfl", b"\0\0\0\0"), track="MODE1_RAW", extra=()):
+def image(sectors, kinds, codecs=(b"cdlz", b"cdzl", b"cdfl", b"\0\0\0\0"), track="MODE1_RAW", extra=(), length=None):
     """`sectors` are 2352-byte frames; `kinds` name one form a hunk."""
     padded = [*sectors, *[bytes(2352)] * (-len(sectors) % HUNK_FRAMES)]
     hunks = [b"".join(s + bytes(96) for s in padded[i:i + HUNK_FRAMES]) for i in range(0, len(padded), HUNK_FRAMES)]
@@ -107,7 +107,7 @@ def image(sectors, kinds, codecs=(b"cdlz", b"cdzl", b"cdfl", b"\0\0\0\0"), track
         else:
             bits.put(value, 24), bits.put(crc, 16)
     packed_map = bits.bytes()
-    texts = [f"TRACK:1 TYPE:{track} SUBTYPE:NONE FRAMES:{len(sectors)} PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0", *extra]
+    texts = [f"TRACK:1 TYPE:{track} SUBTYPE:NONE FRAMES:{length or len(sectors)} PREGAP:0 PGTYPE:MODE1 PGSUB:NONE POSTGAP:0", *extra]
     start = 124
     meta_at = start + len(body)
     meta = b""

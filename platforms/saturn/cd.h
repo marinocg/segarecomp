@@ -46,13 +46,19 @@ typedef struct {
 typedef struct sat_cd {
   sat_track tracks[99];
   unsigned track_count, leadout;
+  // Audio frames, either all in memory or fetched one at a time (1 on success).
   const uint8_t *raw;
+  int (*frame)(void *, unsigned, uint8_t *);
+  void *frame_context;
   const unsigned *file_frames;
   unsigned raw_frames;
   uint64_t sector_due, report_due;
   unsigned report_period, reply_pending;
   unsigned step; // ticks a sector takes, when set, in place of the drive's own rate
   unsigned period, next_fad, stop_fad, file_partition;
+  // The range of the play command, which may repeat (15: until stopped) and
+  // which a play without an address resumes.
+  unsigned play_from, play_to, repeat;
   unsigned actual; // Calculate Actual Size result in words
   void (*audio)(void *, unsigned, const uint8_t *);
   void *audio_context;

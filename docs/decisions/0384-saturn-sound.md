@@ -31,7 +31,11 @@ Sound programs ran and wrote the sound chip's registers, but nothing turned thos
 ## Evidence and limits
 
 - `saturn_synth` checks loop orders, pitch, levels, pan, envelope times and an effect program against
-  values worked out by hand from the register definitions. No hardware recording or other emulator
-  was compared, so the sound is **not hardware-qualified**.
+  values worked out by hand from the register definitions.
+- The output was compared sample by sample with a locally built Mednafen SCSP, a private oracle that is
+  neither shipped nor linked: 2,000 random programs over every voice feature, FM and the effect processor,
+  and 7.2 million samples (165 s) of one title. After corrections to backward loops, FM interpolation, envelope
+  bypass, short waves and held effect outputs, **none differ**. Hardware was not compared: the sound is as
+  right as that reference, and **not hardware-qualified**.
 - The slot monitor keeps its earlier model and does not read the envelope made here.
-- CD audio tracks and the external inputs are not mixed in.
+- CD audio enters through the external inputs (ADR 0385).

@@ -33,5 +33,7 @@ derivation or a container is?
 
 - The window test covers the three containers, both map sources, a tampered and an absent
   map, a wrong BIOS, another console's disc and a damaged CHD, with a synthetic disc.
-- The game page states the experimental limits: no CD audio tracks, possibly slow, may stop.
+- The game page states the experimental limits: possibly slow, may stop.
 - Mods, widescreen, the shared in-game menu and CD audio tracks are not available.
+- **Maps are corrected.** Every Prepare or Recompile looks for the map again: beside the disc (the player's own choice), then in the
+  official catalog. The installed one is used when there is nothing newer or no connection.

@@ -673,7 +673,27 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
     iso.write_bytes(disc)
     cue.write_text('FILE "build.iso" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n')
     frames = [bytes(16) + bytes(disc[i:i + 2048]) + bytes(288) for i in range(0, len(disc), 2048)]
-    chd.write_bytes(chd_test.image(frames, ["cdlz", "cdzl", "stored"])[0])
+    # Two audio tracks, the first with a stored and the second with an implied gap. A CHD pads tracks to four frames and
+    # keeps samples big-endian; the CUE has one file a track, which is how such discs are usually kept.
+    import random
+    noise = random.Random(3)
+    songs = [noise.randbytes(2352 * 7), noise.randbytes(2352 * 5)]
+    swap = lambda data: b"".join(data[i + 1:i + 2] + data[i:i + 1] for i in range(0, len(data), 2))
+    cut = lambda data: [data[i:i + 2352] for i in range(0, len(data), 2352)]
+    pad = lambda sectors: [*sectors, *[bytes(2352)] * (-len(sectors) % 4)]
+    stored = pad(frames) + pad([bytes(2352)] * 2 + cut(swap(songs[0]))) + pad(cut(swap(songs[1])))
+    hunks = -(-len(stored) // chd_test.HUNK_FRAMES)
+    chd.write_bytes(chd_test.image(stored, ["cdlz", *["cdzl", "stored", "verbatim"] * hunks][:hunks], length=len(frames), extra=[
+        "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:9 PREGAP:2 PGTYPE:VAUDIO PGSUB:NONE POSTGAP:0",
+        "TRACK:3 TYPE:AUDIO SUBTYPE:NONE FRAMES:5 PREGAP:3 PGTYPE:AUDIO PGSUB:NONE POSTGAP:0"])[0])
+    (out / "build2.bin").write_bytes(bytes(2352 * 2) + songs[0])
+    (out / "build3.bin").write_bytes(songs[1])
+    cue.write_text('FILE "build.iso" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n'
+                   'FILE "build2.bin" BINARY\n TRACK 02 AUDIO\n INDEX 00 00:00:00\n INDEX 01 00:00:02\n'
+                   'FILE "build3.bin" BINARY\n TRACK 03 AUDIO\n PREGAP 00:00:03\n INDEX 01 00:00:00\n')
+    end = 150 + len(frames)
+    numbers = [0x31414453, 3, end + 17, 150, 150, 0, end, end + 2, 0, end + 9, end + 12, 7]
+    audio = b"".join(n.to_bytes(4, "little") for n in numbers).ljust(2352, b"\0") + b"".join(songs)
     digest = sha256(disc).hexdigest()
     for source in (iso, cue, chd):
         told = json.loads(subprocess.check_output([cli, "saturn", "identify", "--disc", source], timeout=30))
@@ -692,8 +712,16 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
         ran = subprocess.run([program, firmware, "600000", work / "disc.track"], text=True, capture_output=True, timeout=15)
         if ran.returncode or ran.stdout != expected:
             raise AssertionError(f"built program diverged: {ran.stdout} {ran.stderr}")
-        if sorted(p.name for p in work.iterdir()) != sorted([program.name, "build.log", "cc-version.txt", "disc.track", "status.json"]):
+        tracks = work / "disc.audio"
+        if tracks.exists() != (source != iso) or (tracks.exists() and tracks.read_bytes() != audio):
+            raise AssertionError(f"{source.suffix}: wrong audio tracks")
+        kept = ["disc.audio"] if source != iso else []
+        if sorted(p.name for p in work.iterdir()) != sorted([program.name, "build.log", "cc-version.txt", "disc.track", "status.json", *kept]):
             raise AssertionError(f"build left {sorted(p.name for p in work.iterdir())}")
+    tracks.write_bytes(audio[:-1])
+    if subprocess.run([program, firmware, "600000", work / "disc.track"], capture_output=True, timeout=15).returncode != 2:
+        raise AssertionError("damaged audio tracks accepted")
+    tracks.write_bytes(audio)
     # A new save starts formatted and is read back.
     save = out / "build.save"
     for _ in range(2):
@@ -832,7 +860,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
         if result.returncode != 2 or result.stdout:
             raise RuntimeError("invalid input emitted code")
     flags = ["-I", root / "libs/codegen/c11/include", "-I", board]
-    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless", "derive", "synth")]
+    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless", "derive", "synth", "state")]
     subprocess.run([cc, *STRICT_C11, *flags, "-c", *sources, program], cwd=out, check=True, timeout=60)
     objects = sorted([*out.glob("*.o"), *out.glob("*.obj")])
     # MOVE.B mailbox,D0 / BSR / STOP / MOVE.B D0,reply / RTS.

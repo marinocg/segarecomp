@@ -317,7 +317,7 @@ private:
   void saturn_firmware_chosen(const std::string &id, const std::string &path);
   void saturn_poll();
   std::future<std::string> saturn_map_job_;
-  std::string saturn_map_id_;
+  std::string saturn_map_id_, saturn_checked_;   // the game a map is looked up for, and the one whose lookup just finished
   RomView saturn_view_;        // the map and BIOS shown on the open game's page
   Uint64 saturn_view_at_ = 0;
   remote::Progress saturn_progress_;

@@ -2,7 +2,7 @@
 #include <string.h>
 
 // Register fields: SCSP User's Manual. Envelope, LFO, loop and level rules
-// follow the Mednafen reference and are not hardware-qualified.
+// follow the Mednafen reference, are checked against it (ADR 0384), and are not hardware-qualified.
 enum { ATTACK, DECAY1, DECAY2, RELEASE, SILENT = 0x3ff };
 
 static unsigned field(const uint8_t *slot, unsigned word) {
@@ -254,7 +254,8 @@ static unsigned effect_steps(const sat_machine *m) {
   return steps;
 }
 
-static void effects(sat_effects *x, const sat_machine *m, unsigned steps) {
+static void effects(sat_effects *x, const sat_machine *m, unsigned steps,
+                    const int16_t external[2]) {
   const unsigned ring = field(m->sound_control, 1) & 0x1ff, size = 0x2000u << (ring >> 7 & 3);
   const uint32_t base = (ring & 127) << 12;
   const uint8_t *coef = m->sound_dsp, *madrs = m->sound_dsp + 0x80, *program = m->sound_dsp + 0x100;
@@ -284,7 +285,7 @@ static void effects(sat_effects *x, const sat_machine *m, unsigned steps) {
     else if (!(source & 16))
       x->input = extend((uint32_t)x->mixs[source & 15], 20) * 16;
     else if (!(source & 14))
-      x->input = 0; // the CD's two channels, which no program input carries yet
+      x->input = external[source & 1] * 256; // CD audio
     const int32_t temp = x->temp[((a >> 8) + x->turn) & 127];
     const unsigned pick = b >> 13 & 3;
     const uint32_t y = pick == 0   ? x->frc
@@ -347,24 +348,47 @@ static void effects(sat_effects *x, const sat_machine *m, unsigned steps) {
   x->turn = (uint16_t)((x->turn ? x->turn : size) - 1);
 }
 
+void sat_synth_cd(sat_synth *s, const uint8_t *frame) {
+  // A drive that starts is given half a frame of silence, so that the next
+  // frame arrives before this one runs out.
+  if (!s->cd_count) {
+    memset(s->cd, 0, sizeof s->cd);
+    s->cd_at = 0;
+    s->cd_count = 294;
+  }
+  for (unsigned i = 0; i < 588 && s->cd_count < SAT_SYNTH_CD; ++i, ++s->cd_count)
+    for (unsigned k = 0; k < 2; ++k)
+      s->cd[(s->cd_at + s->cd_count) % SAT_SYNTH_CD][k] =
+          (int16_t)(uint16_t)(frame[4 * i + 2 * k] | frame[4 * i + 2 * k + 1] << 8);
+}
+
 void sat_synth_run(sat_synth *s, const sat_machine *m, uint64_t sample) {
   // The master volume is made like the panning: halves and three quarters.
   const unsigned volume = m->sound_control[1] & 15, power = 2u << (volume >> 1);
   const int master = (int)(!volume ? 0 : volume & 1 ? power : power - (power >> 2));
-  int gain[32][2], wet[16][2];
+  int gain[32][2], wet[18][2];
   for (unsigned i = 0; i < 32; ++i)
     levels(field(m->sound_slots[i], 11) >> 13, field(m->sound_slots[i], 11) >> 8 & 31, gain[i]);
-  for (unsigned i = 0; i < 16; ++i)
+  for (unsigned i = 0; i < 18; ++i)
     levels(field(m->sound_slots[i], 11) >> 5 & 7, field(m->sound_slots[i], 11) & 31, wet[i]);
   const unsigned steps = effect_steps(m);
   for (; s->sample < sample; ++s->sample) {
     int mix[2] = {0, 0};
     // Without a program the effect outputs keep their last value.
-    effects(&s->fx, m, steps);
+    if (s->cd_count) {
+      memcpy(s->external, s->cd[s->cd_at], sizeof s->external);
+      s->cd_at = (s->cd_at + 1) % SAT_SYNTH_CD;
+      --s->cd_count;
+    } else
+      s->external[0] = s->external[1] = 0;
+    effects(&s->fx, m, steps, s->external);
     memset(s->fx.mixs, 0, sizeof s->fx.mixs);
     for (unsigned i = 0; i < 16; ++i)
       for (unsigned k = 0; k < 2; ++k)
         mix[k] += (int16_t)s->fx.efreg[i] * wet[i][k] >> 14;
+    for (unsigned i = 0; i < 2; ++i) // voices 16 and 17 set the level of the CD's two channels
+      for (unsigned k = 0; k < 2; ++k)
+        mix[k] += s->external[i] * wet[16 + i][k] >> 14;
     for (unsigned i = 0; i < 32; ++i)
       advance(s, m, i, (uint32_t)s->sample);
     for (unsigned i = 0; i < 32; ++i) {

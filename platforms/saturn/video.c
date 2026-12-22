@@ -24,6 +24,10 @@ static unsigned vr(const sat_video *v, unsigned off) { return word(v->v2 + (off 
 static unsigned table(const sat_video *v, unsigned off) {
   return ((reg(v, off) << 16) | reg(v, off + 2)) * 2;
 }
+// Bits a register does not have are ignored: titles write whole 16.16 values.
+// Scroll has 11 integer and 8 fraction bits, a coordinate increment 3 and 8.
+static unsigned offset(const sat_video *v, unsigned off) { return table(v, off) >> 1 & 0x7ffff00; }
+static unsigned increment(const sat_video *v, unsigned off) { return table(v, off) >> 1 & 0x7ff00; }
 static int signbits(unsigned x, unsigned bits) {
   unsigned high = 1u << (bits - 1);
   return (int)((int64_t)(x & (high - 1)) - (x & high));
@@ -109,8 +113,8 @@ static void scroll(const sat_video *v, unsigned n, unsigned *x, unsigned *y) {
     return;
   }
   unsigned off = 0x70 + n * 16;
-  unsigned sx = table(v, off) >> 1, sy = table(v, off + 4) >> 1;
-  unsigned dx = table(v, off + 8) >> 1, dy = table(v, off + 12) >> 1;
+  unsigned sx = offset(v, off), sy = offset(v, off + 4);
+  unsigned dx = increment(v, off + 8), dy = increment(v, off + 12);
   unsigned flags = reg(v, 0x9a) >> (8 * n);
   unsigned stride = ((flags >> 1) & 1) + ((flags >> 2) & 1) + ((flags >> 3) & 1);
   unsigned pos = table(v, 0xa0 + n * 4) + 4 * stride * (*y >> ((flags >> 4) & 3));
@@ -674,10 +678,10 @@ static void draw_layer(const sat_video *v, unsigned n, unsigned y, layer_line *o
       unsigned off = 0x70 + n * 16, flags = reg(v, 0x9a) >> (8 * n);
       unsigned stride = ((flags >> 1) & 1) + ((flags >> 2) & 1) + ((flags >> 3) & 1);
       unsigned pos = table(v, 0xa0 + n * 4) + 4 * stride * (row >> ((flags >> 4) & 3));
-      sx = table(v, off) >> 1;
-      sy = table(v, off + 4) >> 1;
-      dx = table(v, off + 8) >> 1;
-      unsigned dy = table(v, off + 12) >> 1;
+      sx = offset(v, off);
+      sy = offset(v, off + 4);
+      dx = increment(v, off + 8);
+      unsigned dy = increment(v, off + 12);
       if (flags & 2)
         sx += (unsigned)fixed(v, pos, 27), pos += 4;
       if (flags & 4)
@@ -1203,14 +1207,10 @@ static int allowed(unsigned off, unsigned val) {
     return 1;
   if (off == 14)
     return (val & 0x3000) != 0x3000;
-  if (off == 0x20)
-    return !(val & ~0x1f3fu);
   if (off == 0x28)
     return ((val >> 4) & 7) <= 4;
   if (off == 0x2a)
     return ((val >> 12) & 7) <= 4;
-  if (off >= 0x78 && off < 0x90 && (off & 8))
-    return (off & 2) ? !(val & 255) : val <= 7;
   return off == 2 || off == 6 || off == 0xa || (off >= 0x10 && off <= 0x11e);
 }
 

@@ -131,8 +131,9 @@ std::string Store::remember_firmware(const fs::path &image, const std::string &w
 
 std::string ensure_map(const fs::path &library, const std::string &disc, const fs::path &disc_file, const remote::Transport &transport, remote::Progress &progress) {
   Store store(library);
-  if (store.map_for(disc).found()) return {};
+  const Map installed = store.map_for(disc);
   // Beside the disc: any `*.map.json`, judged by its content. A map for another disc in the same folder is simply not it.
+  // It is the player's own choice, so it goes before the catalog and an installed one.
   std::error_code ec;
   unsigned seen = 0;
   for (fs::directory_iterator it(disc_file.parent_path(), ec), end; !ec && it != end && seen < 64; it.increment(ec)) {
@@ -146,7 +147,7 @@ std::string ensure_map(const fs::path &library, const std::string &disc, const f
   const auto finish = [&](std::string text) {
     std::error_code ignored;
     fs::remove_all(work, ignored);
-    return text;
+    return installed.found() ? std::string() : text;   // the installed map stays good when there is no news
   };
   if (transport(std::string(kOfficialMaps) + "index.json", file, kMaxIndexBytes, progress) != remote::Fetch::ok)
     return finish("There is no recompilation map for this disc on this computer, and the official catalog could not be reached.");
@@ -156,7 +157,7 @@ std::string ensure_map(const fs::path &library, const std::string &disc, const f
   std::string problem;
   for (const auto &m : maps->items) {
     const std::string sha = m.str("map_sha256");
-    if (m.str("disc_sha256") != disc || !is_hex_digest(sha, 64)) continue;
+    if (m.str("disc_sha256") != disc || !is_hex_digest(sha, 64) || sha == installed.sha256) continue;
     const fs::path map = work / (sha + ".json");
     if (transport(std::string(kOfficialMaps) + sha + ".json", map, kMaxMapBytes, progress) != remote::Fetch::ok) problem = "The recompilation map could not be downloaded.";
     else if (sha_of(read_file(map, kMaxMapBytes)) != sha) problem = "The downloaded recompilation map does not match the catalog.";

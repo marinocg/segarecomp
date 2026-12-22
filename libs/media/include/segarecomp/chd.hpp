@@ -19,6 +19,8 @@ struct ChdTrack {
   std::string type;         // as recorded: "MODE1", "MODE1_RAW", "AUDIO", ...
   std::uint32_t frames{};   // stored frames
   std::uint32_t first{};    // first stored frame in the image
+  std::uint32_t pregap{};   // frames before the track's start
+  bool pregap_stored{};     // whether `frames` counts them
 };
 
 struct ChdResult {
@@ -33,5 +35,9 @@ struct ChdResult {
 // not Mode 1 data is refused.
 [[nodiscard]] ChdResult read_chd_data_track(const std::filesystem::path &path,
                                             const std::function<bool(std::span<const std::uint8_t>)> &sink);
+
+// Passes `count` stored frames from `first` (as numbered by ChdTrack::first) as 2352-byte sectors. Audio is big-endian in a CHD.
+[[nodiscard]] std::string read_chd_sectors(const std::filesystem::path &path, std::uint32_t first, std::uint32_t count,
+                                           const std::function<bool(std::span<const std::uint8_t>)> &sink);
 
 }  // namespace segarecomp

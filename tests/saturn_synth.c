@@ -233,6 +233,25 @@ int main(void) {
   for (unsigned i = 16; i < sizeof m.sound_ram; ++i)
     assert(!m.sound_ram[i]); // the console's memory is not touched
 
+  // CD audio enters at voices 16 (left) and 17 (right) with their effect levels, half a frame after it starts.
+  fresh(1, 0, 4);
+  uint8_t frame[2352];
+  for (unsigned i = 0; i < 588; ++i) {
+    frame[4 * i] = (uint8_t)i, frame[4 * i + 1] = (uint8_t)(i >> 8);
+    frame[4 * i + 2] = (uint8_t)(0u - i), frame[4 * i + 3] = (uint8_t)((0u - i) >> 8);
+  }
+  reg(16, 11, 7u << 5 | 0x1f); // hard to one side each
+  reg(17, 11, 7u << 5 | 0x0f);
+  sat_synth_cd(&s, frame);
+  s.count = 0;
+  sat_synth_run(&s, &m, s.sample + 294 + 200);
+  sat_synth_cd(&s, frame); // the next one arrives in time and follows without a gap
+  sat_synth_run(&s, &m, s.sample + 388 + 588 + 5);
+  for (unsigned i = 0; i < 294 + 2 * 588 + 5; ++i) {
+    const int at = i < 294 || i >= 294 + 2 * 588 ? 0 : (int)(i - 294) % 588;
+    assert(s.out[i][0] == at && s.out[i][1] == -at);
+  }
+
   // What is not read is counted, never written past the buffer.
   sat_synth_init(&s);
   sat_synth_run(&s, &m, SAT_SYNTH_FRAMES + 10);

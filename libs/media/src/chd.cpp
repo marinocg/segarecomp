@@ -512,6 +512,11 @@ class Chd {
         track.frames = number(text, "FRAMES:");
         track.type = field(text, "TYPE:");
         track.first = first;
+        if (text.find(" PREGAP:") != std::string::npos) {
+          track.pregap = number(text, "PREGAP:");
+          track.pregap_stored = text.find(" PGTYPE:V") != std::string::npos;
+          if (track.pregap > kMaxFrames || (track.pregap_stored && track.pregap >= track.frames)) fail("invalid CHD track metadata");
+        }
         if (track.number != tracks.size() + 1 || track.number > 99 || !track.frames || track.frames > kMaxFrames) fail("invalid CHD track metadata");
         first += (track.frames + 3) & ~3U;  // tracks are padded to four frames
         tracks.push_back(std::move(track));
@@ -612,6 +617,18 @@ ChdResult read_chd_data_track(const std::filesystem::path &path, const std::func
     return {chd.tracks, {}};
   } catch (const Failure &f) {
     return {{}, f.text};
+  }
+}
+
+std::string read_chd_sectors(const std::filesystem::path &path, std::uint32_t first, std::uint32_t count, const std::function<bool(std::span<const std::uint8_t>)> &sink) {
+  try {
+    Chd chd(path);
+    if (count > kMaxFrames || first > kMaxFrames) fail("a track lies outside the CHD");
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (!sink(chd.frame(first + i).first(kSectorBytes))) fail("reading the CHD was stopped");
+    return {};
+  } catch (const Failure &f) {
+    return f.text;
   }
 }
 

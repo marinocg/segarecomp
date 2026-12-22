@@ -5,7 +5,7 @@
 // Turns the state of the SCSP's 32 voices into sound (ADR 0384). It only
 // listens: nothing the console can read depends on it, so a machine without
 // one runs exactly the same.
-enum { SAT_SYNTH_FRAMES = 4096 };
+enum { SAT_SYNTH_FRAMES = 4096, SAT_SYNTH_CD = 4 * 588 };
 
 typedef struct {
   uint16_t at;       // sample position from the start address
@@ -40,12 +40,17 @@ typedef struct sat_synth {
   unsigned position;
   unsigned count; // stereo frames waiting in `out`; the reader sets it to 0
   uint64_t lost;  // frames made while `out` was full
+  // CD audio on its way to the chip's two external inputs.
+  int16_t cd[SAT_SYNTH_CD][2], external[2];
+  unsigned cd_at, cd_count;
   int16_t out[SAT_SYNTH_FRAMES][2];
 } sat_synth;
 
 void sat_synth_init(sat_synth *);
 // Makes every sample before `sample` from the registers as they are now.
 void sat_synth_run(sat_synth *, const sat_machine *, uint64_t sample);
+// One 2352-byte frame of a playing audio track: 588 stereo samples, little-endian.
+void sat_synth_cd(sat_synth *, const uint8_t *frame);
 // At the next sample the voices whose key bit is set start, the others are released.
 void sat_synth_keys(sat_synth *, uint32_t keys);
 #endif

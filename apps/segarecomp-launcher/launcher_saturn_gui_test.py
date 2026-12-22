@@ -110,6 +110,25 @@ def main():
         expect((served / "requests.log").read_text().splitlines() == [f"https://marinocg.github.io/segarecomp-patches/maps/saturn/{n}" for n in ("index.json", f"{sha(document)}.json")],
                "unexpected catalog requests")
 
+        # A corrected map in the catalog replaces the installed one at the next build. Without a connection the installed one is used.
+        corrected = map_document(bytes(second))
+        corrected["provenance"]["tool_version"] = "2"
+        newer = json.dumps(corrected).encode()
+        (served / f"{sha(newer)}.json").write_bytes(newer)
+        index["maps"][0]["map_sha256"] = sha(newer)
+        (served / "index.json").write_text(json.dumps(index))
+        for source, name in ((str(served), "newer"), (str(p.dir / "nowhere"), "offline")):
+            given = {}
+            for card in (0, 1):   # both games: the first keeps the map beside its disc
+                args_log.unlink(missing_ok=True)
+                trace = p.run(["frames 10", f"focus_card {card}", "frames 4", "key Return", "frames 8", "expect page=details", "build", "frames 10", "wait_saturn", "frames 4", "wait_idle",
+                               "frames 40", "expect build_outcome=ok", "quit"], dict(env, SEGARECOMP_CATALOG_FIXTURE=source))
+                check(f"{name} {card}", trace, 2)
+                built = args_log.read_text().split() if args_log.exists() else ["--disc", "", "--map", ""]
+                given[pathlib.Path(built[built.index("--disc") + 1]).parent.name] = pathlib.Path(built[built.index("--map") + 1]).name
+            expect(given == {"disc": installed.name, "second": sha(newer) + ".json"}, f"{name}: the builds used other maps: {given}")
+        index["maps"][0]["map_sha256"] = sha(document)
+
         # A map whose bytes differ from the catalog, or none at all: a plain message, no build.
         for name, change, text in (("tampered", lambda i: None, "does not match the catalog"), ("unknown", lambda i: i.update(maps=[]), "No recompilation map exists")):
             q = Profile(tmp, name, exe, fake_cli, fake_game)

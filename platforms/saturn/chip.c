@@ -239,8 +239,6 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
   // the other chip can come between them (the unit's bus hold is not modeled).
   const int unit = ((d->control >> 10) & 3) == 3;
   unsigned w = unit ? 4u : 1u << ((d->control >> 10) & 3);
-  if (unit && !(d->count & 3) && ((d->src | d->dst) & 15) && !((d->src | d->dst) & 3))
-    return SH2_UNSUPPORTED; // a unit off its 16-byte boundary
   if ((d->src | d->dst) & (w - 1)) {
     r->dmaor |= 4;
     c->cpu.dma_error = 1;

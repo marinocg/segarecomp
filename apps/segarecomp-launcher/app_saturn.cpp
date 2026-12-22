@@ -15,14 +15,14 @@ bool App::saturn_inputs_ready(const LibraryEntry &entry) {
   if (saturn_map_job_.valid()) { toast("Looking for a game's recompilation map; try again in a moment."); return false; }
   const saturn::Store store(library_dir_);
   const saturn::Map map = store.map_for(entry.sha256);
-  if (!map.found()) {
+  if (std::exchange(saturn_checked_, {}) != entry.id()) {   // once for every build: a map may have been corrected since it was installed
     saturn_map_id_ = entry.id();
     saturn_progress_.received = 0;
     saturn_progress_.cancel = false;
     saturn_map_job_ = std::async(std::launch::async, [library = library_dir_, disc = entry.sha256, file = usable_rom_path(entry), transport = catalog_transport(), progress = &saturn_progress_] {
       return saturn::ensure_map(library, disc, file, transport, *progress);
     });
-    toast("Looking for this disc's recompilation map...");
+    toast(map.found() ? "Checking for a newer recompilation map..." : "Looking for this disc's recompilation map...");
     trace("saturn=map_lookup");
     return false;
   }
@@ -43,6 +43,7 @@ void App::saturn_poll() {
     return;
   }
   request_status_refresh();
+  saturn_checked_ = id;
   if (!build_running()) (void)start_build(id);   // the player asked for it: go on to the BIOS question or the build
 }
 
@@ -61,6 +62,7 @@ void App::saturn_firmware_chosen(const std::string &id, const std::string &path)
   trace(std::string("saturn=firmware_") + (problem.empty() ? "accepted" : "refused"));
   if (!problem.empty()) { show_message("That BIOS image cannot be used", {problem, "Nothing was changed. Prepare the game again to choose another file."}); return; }
   request_status_refresh();
+  saturn_checked_ = id;
   (void)start_build(id);
 }
 

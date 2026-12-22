@@ -4,6 +4,7 @@
 #include "saturn_command.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <fstream>
 #include <iostream>
@@ -173,6 +174,35 @@ class Builder {
     return std::nullopt;
   }
 
+  // The audio tracks beside the data track, for the program to read as it plays: one frame of header (the format is in
+  // platforms/saturn/tracks.hpp), then the samples. A disc without them has no such file.
+  std::string audio_tracks() {
+    const fs::path path = o_.output / "disc.audio";
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::array<char, 2352> head{};
+    out.write(head.data(), head.size());
+    const auto audio = segarecomp::read_saturn_audio(o_.disc, [&](std::span<const std::uint8_t> frame) {
+      return static_cast<bool>(out.write(reinterpret_cast<const char *>(frame.data()), static_cast<std::streamsize>(frame.size())));
+    });
+    std::size_t at = 0;
+    const auto put = [&](std::uint32_t value) {
+      for (unsigned i = 0; i < 4; ++i) head[at++] = static_cast<char>(value >> (8 * i));
+    };
+    put(0x31414453);   // "SDA1"
+    put(static_cast<std::uint32_t>(audio.tracks.size()));
+    put(audio.leadout);
+    for (const auto &track : audio.tracks) put(track.index0), put(track.index1), put(track.frame);
+    out.seekp(0).write(head.data(), head.size());
+    out.close();
+    std::string why = audio.error;
+    if (why.empty() && !out) why = "they cannot be stored";
+    if (!why.empty() || audio.tracks.size() < 2) {
+      std::error_code ec;
+      fs::remove(path, ec);
+    }
+    return why;
+  }
+
   Result inputs() {
     track_ = o_.output / "disc.track";
     segarecomp::Sha256Stream digest;
@@ -183,6 +213,7 @@ class Builder {
     });
     out.close();
     if (!error.empty() || !out) return Failure{"analyze", error.empty() ? "cannot store the data track" : error};
+    if (const auto why = audio_tracks(); !why.empty()) log_ << "CD audio tracks are not available: " << why << std::endl;
     disc_sha_ = digest.finish_hex();
     firmware_sha_ = sha_of(read_text(o_.firmware));
     const std::string text = read_text(o_.map);
@@ -420,7 +451,7 @@ int segarecomp_saturn_command(int argc, char **argv) {
   // Nothing the build writes may be one of its inputs.
   std::error_code ec;
   for (const fs::path &input : {o.disc, o.firmware, o.map})
-    for (const char *name : {"disc.track", "derived.bin", "status.json", "build.log"})
+    for (const char *name : {"disc.track", "disc.audio", "derived.bin", "status.json", "build.log"})
       if (fs::equivalent(input, o.output / name, ec)) {
         std::cout << "@result failed stage=setup message=an input file lies among the build's outputs" << std::endl;
         return 3;

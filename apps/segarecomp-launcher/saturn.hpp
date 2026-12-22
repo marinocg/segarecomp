@@ -43,7 +43,7 @@ private:
   [[nodiscard]] bool save() const;
 };
 
-// Finds and installs a map for the disc: installed, else `*.map.json` beside `disc_file`, else the official catalog. "" when one is installed afterwards; otherwise
+// Finds and installs a map for the disc, or a newer one: `*.map.json` beside `disc_file`, else the official catalog, else the installed one. "" when one is installed afterwards; otherwise
 // the plain reason. Blocking: call it from a worker.
 [[nodiscard]] std::string ensure_map(const std::filesystem::path &library, const std::string &disc, const std::filesystem::path &disc_file, const remote::Transport &transport,
                                      remote::Progress &progress);

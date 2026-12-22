@@ -1,5 +1,7 @@
 #include "backup.hpp"
 #include "segarecomp/sha256.hpp"
+#include "tracks.hpp"
+#include <array>
 #include <charconv>
 #include <cstdio>
 #include <fstream>
@@ -13,6 +15,7 @@ extern "C" {
 #include "headless.h"
 #include "internal.h"
 #include "sound.h"
+#include "state.h"
 #include "synth.h"
 extern const unsigned sat_stage_entries[];
 extern const char sat_firmware_digest[], sat_disc_digest[];
@@ -101,6 +104,7 @@ extern "C" {
 #include "video.h"
 }
 #include "display.hpp"
+#include "states.hpp"
 #endif
 
 static sh2_stop observe(void *ctx, uint32_t a, unsigned w, int write, uint32_t *x) {
@@ -130,7 +134,8 @@ int main(int argc, char **argv) {
   bool clock_set = false, va2 = false, defer_irq = false, reference = false;
   unsigned region = 0, fields = 0;
   std::string_view derive;
-  std::string inputs, shots, backup, wave;
+  std::string inputs, shots, backup, wave, state_in, state_out;
+  unsigned state_at = 0;
   unsigned shot_every = 60;
   while (argc > 2) {
     std::string_view flag = argv[argc - 1];
@@ -152,7 +157,18 @@ int main(int argc, char **argv) {
       wave = flag.substr(7);
     else if (flag.starts_with("--backup=") && backup.empty() && flag.size() > 9)
       backup = flag.substr(9);
-    else if (flag.starts_with("--shot-every=")) {
+    else if (flag.starts_with("--load-state=") && state_in.empty() && flag.size() > 13)
+      state_in = flag.substr(13);
+    else if (flag.starts_with("--save-state=") && state_out.empty() && flag.size() > 13) {
+      // N:FILE, at the start of field N
+      flag.remove_prefix(13);
+      const auto *end = flag.data() + flag.size();
+      auto parsed = std::from_chars(flag.data(), end, state_at);
+      if (parsed.ec != std::errc{} || parsed.ptr == end || *parsed.ptr != ':' ||
+          parsed.ptr + 1 == end)
+        return 2;
+      state_out = std::string(parsed.ptr + 1, end);
+    } else if (flag.starts_with("--shot-every=")) {
       flag.remove_prefix(13);
       const auto *end = flag.data() + flag.size();
       auto parsed = std::from_chars(flag.data(), end, shot_every);
@@ -178,10 +194,12 @@ int main(int argc, char **argv) {
   if (!inputs.empty() && !read_inputs(inputs, schedule))
     return 2;
   std::vector<uint8_t> sectors;
+  std::filesystem::path track;
   if (sat_disc_digest[0]) {
     if (argc < 3)
       return 2;
-    std::ifstream media(argv[--argc], std::ios::binary | std::ios::ate);
+    track = argv[--argc];
+    std::ifstream media(track, std::ios::binary | std::ios::ate);
     std::streamoff size = media.tellg();
     if (size <= 0 || size % 2048 || size > SAT_MAX_SECTORS * 2048)
       return 2;
@@ -279,6 +297,12 @@ int main(int argc, char **argv) {
     cd.report_due = cd.report_period;
     cd.reply_pending = 1;
   }
+  static AudioTracks audio;
+  if (!sectors.empty() &&
+      !audio.attach(std::filesystem::path(track).replace_extension(".audio"), cd)) {
+    std::cerr << "saturn-reset: the audio tracks beside the data track are damaged\n";
+    return 2;
+  }
   cd.latency = 16;
   board.cd = &cd;
   board.rom = rom.data();
@@ -304,9 +328,44 @@ int main(int argc, char **argv) {
   if (!wave.empty())
 #endif
     board.synth = &synth;
+  if (board.synth) {
+    cd.audio_context = &synth;
+    cd.audio = [](void *to, unsigned, const uint8_t *frame) {
+      sat_synth_cd(static_cast<sat_synth *>(to), frame);
+    };
+  }
   std::vector<int16_t> heard;
+  // What tells this program from another: a state names images by their number in it.
+  std::array<uint8_t, 32> program{};
+  {
+    std::string text = std::string(sat_disc_digest) + sat_firmware_digest;
+    for (unsigned i = 0; i < sat_dynamic_count; ++i)
+      text += '/' + std::to_string(sat_dynamic_ids[i]) + ',' +
+              std::to_string(sat_dynamic_sizes[i]) + ',' + std::to_string(sat_dynamic_track[i]);
+    const std::string hex = segarecomp::sha256_hex(std::vector<uint8_t>(text.begin(), text.end()));
+    for (unsigned i = 0; i < 32; ++i)
+      std::from_chars(hex.data() + 2 * i, hex.data() + 2 * i + 2, program[i], 16);
+  }
+  // A reset is the console switched off and on: the machine as it is now, with its backup RAM and
+  // settings kept.
+  uint8_t *cold = nullptr;
+  uint32_t cold_size = 0;
 #ifdef SATURN_DISPLAY
-  uint64_t begun = 0;
+  if (const char *why = sat_state_save(&board, program.data(), 0, 0, nullptr, &cold, &cold_size)) {
+    std::cerr << "saturn-reset: " << why << "\n";
+    return 1;
+  }
+#endif
+  if (!state_in.empty()) {
+    std::ifstream in(state_in, std::ios::binary);
+    const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
+    if (const char *why = sat_state_load(&board, program.data(), bytes.data(), bytes.size(), 1)) {
+      std::cerr << "saturn-reset: the state was refused: " << why << "\n";
+      return 2;
+    }
+  }
+#ifdef SATURN_DISPLAY
+  uint64_t begun = board.now;
   Display display;
   Painter painter;
   video.defer = 1;
@@ -314,6 +373,10 @@ int main(int argc, char **argv) {
     std::cerr << SDL_GetError() << '\n';
     return 1;
   }
+#endif
+#ifdef SATURN_DISPLAY
+  States states;
+  states.start(board, program, painter, display, backup, !schedule.empty());
 #endif
   sh2_stop status = SH2_BUDGET;
   unsigned field = ~0u;
@@ -325,12 +388,40 @@ int main(int argc, char **argv) {
 #ifdef SATURN_DISPLAY
       const bool shown = display.present(painter.last());
       painter.next(video);
+      display.sound(synth.out, synth.count);
+      states.field();
+      const uint64_t here = board.now;
       if (!shown || !display.poll(board, !schedule.empty()))
         break;
-      display.sound(synth.out, synth.count);
+      if (display.reset()) {
+        std::vector<uint8_t> kept(std::begin(board.backup), std::end(board.backup));
+        const auto smpc = board.smpc;
+        sat_state_load(&board, program.data(), cold, cold_size, 1);
+        std::copy(kept.begin(), kept.end(), board.backup);
+        std::copy(std::begin(smpc.settings), std::end(smpc.settings), board.smpc.settings);
+        display.jumped();
+      }
+      if (board.now != here) { // restored or reset: another field starts here
+        field = video.frames;
+        begun = board.now;
+        continue;
+      }
       display.pace(board.now - begun);
       begun = board.now;
 #endif
+      if (!state_out.empty() && field == state_at) {
+        uint8_t *data = nullptr;
+        uint32_t size = 0;
+        const char *why = sat_state_save(&board, program.data(), 0, 0, nullptr, &data, &size);
+        if (!why && !std::ofstream(state_out, std::ios::binary)
+                         .write(reinterpret_cast<const char *>(data), size))
+          why = "the file cannot be written";
+        std::free(data);
+        if (why) {
+          std::cerr << "saturn-reset: no state: " << why << "\n";
+          return 2;
+        }
+      }
       if (!wave.empty())
         heard.insert(heard.end(), synth.out[0], synth.out[0] + 2 * synth.count);
       synth.count = 0;
@@ -361,6 +452,7 @@ int main(int argc, char **argv) {
   if (status != SH2_BUDGET)
     display.stopped(board.unit);
 #endif
+  std::free(cold);
   std::cout << "stop=" << status << " tick=" << board.now;
   for (const auto &chip : board.chip)
     std::cout << " chip=" << chip.id << " held=" << chip.held << " pc=" << chip.cpu.pc

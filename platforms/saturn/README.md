@@ -30,4 +30,8 @@ fast ones must agree with, [ADR 0383](../../docs/decisions/0383-saturn-inner-loo
 
 `--wave=FILE` writes the sound of a headless run ([ADR 0384](../../docs/decisions/0384-saturn-sound.md)).
 
-Known limits: CD audio tracks are not played, and the sound is not hardware-qualified.
+`--save-state=N:FILE` and `--load-state=FILE` keep a whole machine
+([ADR 0385](../../docs/decisions/0385-saturn-states-and-cd-audio.md)). Audio tracks are read from `disc.audio`
+beside the data track.
+
+Known limit: the sound follows an emulator reference and is not hardware-qualified.
