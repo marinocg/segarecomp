@@ -41,8 +41,9 @@ generated program is involved. It calls `genesis_route_access` directly for:
   register-15 auto-increment, wrapping modulo the target's documented byte size
   (128 for CRAM, 80 for VSRAM). Adversarial negatives (each FAIL + `devices.vdp`
   byte-identical before mutation): BYTE width, DATA-port read, wrong address,
-  no code selected, a READ code selected, the out-of-scope VRAM WRITE code, an
-  armed memory-to-VRAM DMA, and an odd current VDP address.
+  no code selected, an undocumented code, the out-of-scope VRAM WRITE code, an
+  armed memory-to-VRAM DMA, and an odd current VDP address. A selected READ code
+  (SEG-153-T051) completes the write, stores nothing and advances the address.
 
 - SEG-007-T191 generalizes the plain CPU DATA-port WRITE surface: the VRAM
   WRITE target (CD5-CD0 code 0x01) is now routed alongside CRAM/VSRAM, all of
@@ -1369,21 +1370,51 @@ int main(void) {
                                  GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL);
      assert(memcmp(&dp.devices, &dp_before, sizeof(dp_before)) == 0);
 
-     /* A READ code selected (CRAM READ = 0x08 = 001000): 1st word CD1=0,CD0=0,
-        A13-A0=0 -> 0x0000; 2nd word CD5-CD2 = 0010 -> 0x0020. Then a
-        data-port write fails closed. */
-     value = UINT32_C(0x0000);
-     assert(genesis_route_access(&dp, UINT32_C(0x00C00004), GENESIS_ACCESS_WORD,
-                                 GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
-     value = UINT32_C(0x0020);
-     assert(genesis_route_access(&dp, UINT32_C(0x00C00004), GENESIS_ACCESS_WORD,
-                                 GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
-     assert(dp.devices.vdp.data_port_transfer_code == UINT8_C(0x08));
-     dp_before = dp.devices;
-     value = UINT32_C(0x11223344);
-     assert(genesis_route_access(&dp, UINT32_C(0x00C00000), GENESIS_ACCESS_LONG,
-                                 GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL);
-     assert(memcmp(&dp.devices, &dp_before, sizeof(dp_before)) == 0);
+     /* A READ code selected (SEG-153-T051): VRAM READ 0x00, VSRAM READ 0x04
+        (2nd word 0x0010), CRAM READ 0x08 (2nd word 0x0020), 1st word 0x0000.
+        A data-port write of every width completes, stores nothing in any VDP
+        memory and advances the address once per 16-bit transfer; the code
+        stays selected and nothing else of the device state changes. */
+     {
+       static const uint32_t second_word[3] = {0x0000U, 0x0010U, 0x0020U};
+       static const uint8_t read_code[3] = {0x00U, 0x04U, 0x08U};
+       unsigned c;
+       for (c = 0U; c < 3U; ++c) {
+         value = UINT32_C(0x0000);
+         assert(genesis_route_access(&dp, UINT32_C(0x00C00004), GENESIS_ACCESS_WORD,
+                                     GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+         value = second_word[c];
+         assert(genesis_route_access(&dp, UINT32_C(0x00C00004), GENESIS_ACCESS_WORD,
+                                     GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+         assert(dp.devices.vdp.data_port_transfer_code == read_code[c]);
+         assert(dp.devices.vdp.addressed_pointer == 0U);
+         dp_before = dp.devices;
+         value = UINT32_C(0x1122);
+         assert(genesis_route_access(&dp, UINT32_C(0x00C00000), GENESIS_ACCESS_WORD,
+                                     GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+         assert(dp.devices.vdp.addressed_pointer == 2U);
+         value = UINT32_C(0x11223344);
+         assert(genesis_route_access(&dp, UINT32_C(0x00C00000), GENESIS_ACCESS_LONG,
+                                     GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+         assert(dp.devices.vdp.addressed_pointer == 6U);
+         value = UINT32_C(0x55);
+         assert(genesis_route_access(&dp, UINT32_C(0x00C00000), GENESIS_ACCESS_BYTE,
+                                     GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK);
+         assert(dp.devices.vdp.addressed_pointer == 8U);
+         assert(memcmp(dp.devices.vdp.vram, dp_before.vdp.vram, sizeof(dp_before.vdp.vram)) == 0);
+         assert(memcmp(dp.devices.vdp.cram, dp_before.vdp.cram, sizeof(dp_before.vdp.cram)) == 0);
+         assert(memcmp(dp.devices.vdp.vsram, dp_before.vdp.vsram, sizeof(dp_before.vdp.vsram)) == 0);
+         dp.devices.vdp.addressed_pointer = 0U;
+         assert(memcmp(&dp.devices, &dp_before, sizeof(dp_before)) == 0);
+       }
+       /* An undocumented code stays fail-closed. */
+       dp.devices.vdp.data_port_transfer_code = 0x02U;
+       dp_before = dp.devices;
+       value = UINT32_C(0x1122);
+       assert(genesis_route_access(&dp, UINT32_C(0x00C00000), GENESIS_ACCESS_WORD,
+                                   GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_FAIL);
+       assert(memcmp(&dp.devices, &dp_before, sizeof(dp_before)) == 0);
+     }
 
      /* The VRAM WRITE code 0x01 (SEG-007-T191): now a routed target. Select
         VRAM at address 0 -- 1st word CD1=0,CD0=1 -> 0x4000; 2nd word 0x0000

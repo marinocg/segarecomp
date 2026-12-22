@@ -761,6 +761,7 @@ class ProcessPassRunner final : public gz80::PassRunner {
     build_.failure_diagnostic.clear();
     return build_.prepare(registry);
   }
+  bool keep_isolated() override { return keep_isolated_ = true; }
   gz80::PrepareFailure prepare_failure() const override { return {build_.failure_stage, build_.failure_diagnostic}; }
 
   gz80::PassObservation run() override {
@@ -771,6 +772,7 @@ class ProcessPassRunner final : public gz80::PassRunner {
     Environment environment{{"SEGARECOMP_MATERIALIZE_DIR", build_.pass_dir.string()},
                             {"SEGARECOMP_MATERIALIZE_FRAMES", std::to_string(gz80::kObservationFrames)}};
     environment.emplace_back("SEGARECOMP_GENESIS_REGION", build_.pass_region);
+    if (keep_isolated_) environment.emplace_back("SEGARECOMP_MATERIALIZE_KEEP_ISOLATED", "1");
     if (build_.options.hint_alias_discovery) environment.emplace_back("SEGARECOMP_GENESIS_HINT", "strict");
     const fs::path pass_log = build_.pass_dir / "pass.log";
     const int rc = run_process({build_.pass_executable.string(), "--instruction-budget", std::to_string(gz80::kPassInstructionBudget)},
@@ -793,6 +795,13 @@ class ProcessPassRunner final : public gz80::PassRunner {
         if (!in || (kind != "z80_code_mismatch" && kind != "z80_native_driver_fault") || observed.sound_fault) { well_formed = false; break; }
         fault.native_driver = kind == "z80_native_driver_fault";
         observed.sound_fault = fault;
+      }
+      else if (key == "sound_recovered") {   // ADR 0376
+        std::uint32_t recoveries = 0;
+        gz80::SoundFault fault;
+        in >> recoveries >> fault.epochs >> fault.master_ticks;
+        if (!in || recoveries == 0 || observed.recovered_fault) { well_formed = false; break; }
+        observed.recovered_fault = fault;
       }
       else if (key == "native") {   // ADR 0291: aggregates of the native replacement (counts and stable names only)
         GenesisSoundBuild::NativeObservation seen;
@@ -839,6 +848,7 @@ class ProcessPassRunner final : public gz80::PassRunner {
 
  private:
   GenesisSoundBuild &build_;
+  bool keep_isolated_ = false;  // ADR 0376
 };
 
 // The Genesis M68K side of one build: the image and its reset analysis, and where the generated M68K C is emitted.
@@ -1634,7 +1644,7 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
       // An isolated sound CPU (structural mutation) is not verified: the static snapshot differs from the observed one only outside the written
       // extents, which the activation signature cannot see; the RAM-backed guard may then fault on carry-over bytes the Z80 itself wrote, or a
       // static image may be one the legacy fixed point never registers. The legacy registry is the only reference for such a run.
-      if (contradiction.empty() && summary.sound_fault) contradiction = "sound_fault_requires_observed_registry";
+      if (contradiction.empty() && (summary.sound_fault || summary.recovered_fault)) contradiction = "sound_fault_requires_observed_registry";
     }
     if (!contradiction.empty()) {
       log.line("z80 static CONTRADICTED by the verification run (" + contradiction + "): discarding the static registry, running the unchanged fixed point");
@@ -1690,8 +1700,18 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
     audio_record.native_images = chosen->native_images;
     audio_record.original_images = chosen->original_images;
     audio_record.signature_prefix = chosen->signature_prefix;
-    if (summary.sound_fault_image && options.sound_driver == "auto") {   // describe (and later analyse) the image that actually faulted when it is a verified one
-      const std::string faulting = gz80::to_hex(*summary.sound_fault_image);
+    // ADR 0376: a fault that a later upload recovered is no degraded result, but it still selects a replacement when the image it isolated is a verified one.
+    std::optional<gz80::SoundFault> selecting_fault = summary.sound_fault;
+    std::optional<gz80::Digest> selecting_image = summary.sound_fault_image;
+    if (!selecting_fault && summary.recovered_fault && summary.recovered_fault_image &&
+        std::any_of(matches.begin(), matches.end(), [&](const FamilyMatch &match) {
+          return std::any_of(match.catalog.begin(), match.catalog.end(), [&](const VerifiedImage &entry) { return entry.signature == gz80::to_hex(*summary.recovered_fault_image); });
+        })) {
+      selecting_fault = summary.recovered_fault;
+      selecting_image = summary.recovered_fault_image;
+    }
+    if (selecting_image && options.sound_driver == "auto") {   // describe (and later analyse) the image that actually faulted when it is a verified one
+      const std::string faulting = gz80::to_hex(*selecting_image);
       bool found = false;
       for (auto &match : matches) {
         for (const auto &image : registry.images()) {
@@ -1718,14 +1738,14 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
     }
     if (options.sound_driver == "auto") {
       // The fault must come from the catalog-qualified image itself: a program with several Z80 images, one of them verified and a different one faulting, is not evidence for it.
-      const bool fault_from_verified_image = summary.sound_fault_image.has_value() && std::any_of(chosen->catalog.begin(), chosen->catalog.end(), [&](const VerifiedImage &entry) {
-        return entry.signature == gz80::to_hex(*summary.sound_fault_image);
+      const bool fault_from_verified_image = selecting_image.has_value() && std::any_of(chosen->catalog.begin(), chosen->catalog.end(), [&](const VerifiedImage &entry) {
+        return entry.signature == gz80::to_hex(*selecting_image);
       });
-      if (summary.sound_fault && !summary.sound_fault->native_driver && first_verified != nullptr && fault_from_verified_image) {
+      if (selecting_fault && !selecting_fault->native_driver && first_verified != nullptr && fault_from_verified_image) {
         // The evidence: the original AOT of this very game isolated its sound CPU (a structural code mismatch), and the uploaded image is a verified GEMS image.
         options.sound_auto_evidence.present = true;
         options.sound_auto_evidence.original_outcome = "structural_code_mismatch";
-        options.sound_auto_evidence.fault_frame = summary.sound_fault->master_ticks / (3420U * 262U /* NTSC master ticks per frame */);
+        options.sound_auto_evidence.fault_frame = selecting_fault->master_ticks / (3420U * 262U /* NTSC master ticks per frame */);
         options.sound_auto_evidence.static_candidates = audio_record.structural_candidates;
         options.sound_retry_driver = chosen->family->name;
         log.line("sound driver: the original AOT isolated the sound CPU (structural_code_mismatch) and the uploaded image is a verified " + audio_record.driver + " " + audio_record.version +
@@ -1884,6 +1904,9 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
                  (summary.sound_fault ? ",\"sound_fault_epochs\":" + std::to_string(summary.sound_fault->epochs) +
                                             ",\"sound_fault_frame\":" + std::to_string(summary.sound_fault->master_ticks / (3420U * 262U /* NTSC master ticks per frame */))
                                       : std::string()) +
+                 (summary.recovered_fault ? ",\"sound_recovered_epochs\":" + std::to_string(summary.recovered_fault->epochs) +
+                                                ",\"sound_recovered_frame\":" + std::to_string(summary.recovered_fault->master_ticks / (3420U * 262U))
+                                          : std::string()) +
                  ",\"prepare_generations\":" + std::to_string(build.z80_prepares) + ",\"verification_runs\":" + std::to_string(summary.total_runs - summary.discovery_runs) + "}";
   if (options.z80_static) {
     // ADR 0277: sanitized aggregates of the static producer (counts and typed classes only; no byte, address or hash).

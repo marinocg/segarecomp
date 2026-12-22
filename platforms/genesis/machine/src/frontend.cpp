@@ -4791,6 +4791,11 @@ FrontendResult discover_m68k_general_startup(const FrontendProgram &program) {
       case M68kInstructionKind::move_to_sr:
       case M68kInstructionKind::move_to_ccr:
       case M68kInstructionKind::chk:  // SEG-021-T019: CHK.W reads its word bound (same shape)
+      // SEG-153-T051: MULU/MULS/DIVU/DIVS.W <ea>,Dn read one word source; the destination is always a data register.
+      case M68kInstructionKind::multiply_unsigned_word:
+      case M68kInstructionKind::multiply_signed_word:
+      case M68kInstructionKind::divide_unsigned_word:
+      case M68kInstructionKind::divide_signed_word:
         // SEG-021-T018: MOVE <ea>,SR / MOVE <ea>,CCR read one word source (CMP's source-read shape).
         retain_fact(decoded, decoded.source_ea, M68kStaticMemoryFactRole::source_read,
                     M68kMemoryAccessDirection::read);

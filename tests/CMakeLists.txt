@@ -751,6 +751,9 @@ add_test(NAME m68k_immutable_offset_table_musashi_differential_test COMMAND ${Py
 add_test(NAME m68k_cmp_absolute_source_musashi_differential_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_cmp_absolute_source_musashi_differential_test.py
   $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER})
+add_test(NAME m68k_muldiv_static_source_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/m68k_muldiv_static_source_test.py
+  $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER})
 add_test(NAME m68k_indexed_arithmetic_musashi_differential_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_indexed_arithmetic_musashi_differential_test.py
   $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER})

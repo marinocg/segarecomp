@@ -75,6 +75,8 @@ class Scripted final : public z80::PassRunner {
   std::vector<std::size_t> prepared_sizes;
   std::size_t runs = 0;
   bool compile_ok = true;
+  bool can_keep_isolated = false, kept = false;
+  bool keep_isolated() override { return can_keep_isolated && (kept = true); }
 };
 
 z80::MaterializationSummary run_script(Scripted& runner, z80::Registry& registry) { return z80::materialize(registry, runner); }
@@ -148,6 +150,45 @@ int main() {
     r4.script = {unknown_run({}, a), done_run({ea}), faulted(1, 1000)};
     z80::Registry registry4;
     check(run_script(r4, registry4).failure == z80::Failure::materialization_nondeterministic, "a confirming run that newly faults: materialization_nondeterministic");
+  }
+  {  // ADR 0376: a later upload of another image recovers an isolated sound CPU
+    const z80::Epoch a = snapshot(1), b = snapshot(2);
+    const auto ea = pass_epoch(a), eb = pass_epoch(b);
+    auto unknown_b = unknown_run({ea}, b);
+    unknown_b.sound_fault = z80::SoundFault{1, 1000};
+    const auto recovered = [&](std::uint64_t ticks) {
+      z80::PassObservation obs = done_run({ea, eb});
+      obs.recovered_fault = z80::SoundFault{1, ticks};
+      return obs;
+    };
+    Scripted r;
+    r.script = {unknown_run({}, a), unknown_b, recovered(1000), recovered(1000)};
+    z80::Registry registry;
+    const auto s = run_script(r, registry);
+    check(s.ok() && !s.sound_fault && s.images == 2 && s.recovered_fault && s.recovered_fault->master_ticks == 1000 && s.recovered_fault_image == ea.signature,
+          "a recovered fault: the later image is registered, the result is not degraded and the isolated image is recorded");
+    Scripted r2;
+    r2.script = {unknown_run({}, a), unknown_b, recovered(1000), recovered(1001)};
+    z80::Registry registry2;
+    check(run_script(r2, registry2).failure == z80::Failure::materialization_nondeterministic, "a confirming run recovering another fault: materialization_nondeterministic");
+    // An isolated CPU whose uploads exceed the image bound stays isolated (a degraded build), it does not fail the build.
+    std::vector<z80::PassEpoch> known;
+    Scripted over;
+    over.can_keep_isolated = true;
+    for (std::size_t k = 0; k <= z80::kMaxImages; ++k) {
+      const z80::Epoch e = snapshot(static_cast<unsigned>(10 + k));
+      auto obs = unknown_run(known, e);
+      if (k > 0) obs.sound_fault = z80::SoundFault{static_cast<std::uint32_t>(k), 1000};
+      over.script.push_back(obs);
+      known.push_back(pass_epoch(e));
+    }
+    auto degraded = done_run(known);
+    degraded.sound_fault = z80::SoundFault{static_cast<std::uint32_t>(z80::kMaxImages), 1000};
+    over.script.push_back(degraded);
+    over.script.push_back(degraded);
+    z80::Registry registry3;
+    const auto o = run_script(over, registry3);
+    check(o.ok() && o.sound_fault && o.images == z80::kMaxImages && over.kept, "the bound spent while the sound CPU is isolated: converges degraded");
   }
   {  // nondeterminism: the confirming run differs
     const z80::Epoch a = snapshot(1), b = snapshot(2);

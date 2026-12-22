@@ -422,7 +422,7 @@ static GenesisSnapshotStatus put_z80(Writer *w, const GenesisZ80Machine *m) {
   w_u32(w, (uint32_t)m->sound_fault);
   w_u32(w, m->sound_fault_epoch);
   w_u64(w, m->sound_fault_master_ticks);
-  w_u32(w, m->sound_recoveries);
+  w_u32(w, (m->sound_recoveries & 0xFFFFU) | ((uint32_t)m->isolated_images << 16));  /* ADR 0376: unchanged bytes for a run that never faulted */
   if (m->native_driver != NULL) {   /* ADR 0291: which backend serves the sound CPU and, when native, the driver's complete state */
     const GenesisZ80NativeDriver *d = m->native_driver;
     /* 0: the replacement serves no image; 1: it serves the bound image (identity + complete state); 2: it faulted (identity only: a faulted driver is inert and carries no state) */
@@ -488,6 +488,8 @@ static GenesisSnapshotStatus get_z80(Reader *r, GenesisZ80Machine *m, NativeStag
   m->sound_fault_epoch = r_u32(r);
   m->sound_fault_master_ticks = r_u64(r);
   m->sound_recoveries = r_u32(r);
+  m->isolated_images = (uint16_t)(m->sound_recoveries >> 16);
+  m->sound_recoveries &= 0xFFFFU;
   m->native_active = 0U;
   memset(m->native_signature, 0, sizeof m->native_signature);
   if (m->native_driver != NULL) {   /* the backend trailer (a state of a program without a native driver carries none and is refused by the machine flags) */

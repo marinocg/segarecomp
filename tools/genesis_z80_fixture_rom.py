@@ -619,8 +619,8 @@ def fixture_sound_smc():
 
 
 def fixture_sound_smc_fault():
-    """A structural mutation faults the sound CPU in the first epoch; a later, different (known-shaped) driver is uploaded and must neither
-    run nor stop the machine: 1 image, 2 epochs, the 68K keeps running."""
+    """A structural mutation isolates the sound CPU in the first epoch; a later, different driver is uploaded and starts it again
+    (ADR 0376): 2 images, 2 epochs, one recovery."""
     return build_sound([("raw", "s"), ("delay", SOUND_DELAY), ("raw", "a")], {"s": sound_smc_psg_driver(), "a": sound_driver(1)})
 
 

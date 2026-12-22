@@ -977,10 +977,16 @@ static int genesis_vdp_data_port_target_write_halfword(GenesisRuntime *runtime, 
      phrasing ("data is D7~D0, and may be written to $C00000 or $C00001") is
      not precise enough to be a hardware claim.
 
+   A selected READ code (SEG-153-T051): the access completes, no memory is a
+   write target so the data is discarded, and the address still advances by
+   register #15 once per 16-bit transfer.
+
    Fail-closed (mutating nothing) for: an armed DMA/fill engine, an
-   incomplete two-word command latch, no selected transfer code, a selected
-   READ code, and (CRAM/VSRAM only) an odd current address. See
+   incomplete two-word command latch, no selected transfer code, and
+   (CRAM/VSRAM only) an odd current address. See
    docs/references/genesis-vdp-data-port-cpu-write-contract.md. */
+static const uint8_t *genesis_vdp_read_target_buffer(const GenesisVdpState *vdp, uint8_t read_code,
+                                                     uint32_t *out_size);
 static int genesis_vdp_data_port_cpu_write(GenesisRuntime *runtime, GenesisDeviceState *devices,
                                            GenesisAccessWidth width, uint32_t value) {
   GenesisVdpState *vdp = &devices->vdp;
@@ -1012,10 +1018,19 @@ static int genesis_vdp_data_port_cpu_write(GenesisRuntime *runtime, GenesisDevic
   }
   if (!vdp->data_port_transfer_code_valid) return 0;
   write_code = vdp->data_port_transfer_code;
-  /* Resolves 0x01 (VRAM) / 0x03 (CRAM) / 0x05 (VSRAM); every READ code
-     (0x00/0x04/0x08) is not a write target and fails closed here. */
+  /* Resolves 0x01 (VRAM) / 0x03 (CRAM) / 0x05 (VSRAM). */
   target = genesis_vdp_write_target_buffer(vdp, write_code, &target_size);
-  if (target == NULL) return 0;
+  if (target == NULL) {
+    /* SEG-153-T051: a READ code (0x00/0x04/0x08) selects no write target. The bus
+       write itself completes: nothing is stored and the address register advances
+       after each 16-bit transfer (GTO1 p. 28; Genesis Plus GX `vdp_bus_w`, whose
+       unmatched codes store nothing and still add register #15). The address
+       wraps by the selected target's size, the policy of the read path. */
+    if (genesis_vdp_read_target_buffer(vdp, write_code, &target_size) == NULL) return 0;
+    vdp->addressed_pointer = (vdp->addressed_pointer + (width == GENESIS_ACCESS_LONG ? 2U : 1U) *
+                                                           (uint32_t)vdp->auto_increment_value) % target_size;
+    return 1;
+  }
   if (width == GENESIS_ACCESS_LONG) {
     /* GTO1 p. 20: two sequential 16-bit writes, D31-D16 first. Same
        documented non-atomic partial-completion policy as the $C00004 LONG

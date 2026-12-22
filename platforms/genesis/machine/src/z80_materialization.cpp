@@ -71,8 +71,9 @@ MaterializationSummary materialize(Registry& registry, PassRunner& runner) {
   };
   std::vector<PassEpoch> previous;  // the epoch list of the previous (unknown-image) run
   bool candidate_found = false;
+  bool kept_isolated = false;
   PassObservation candidate;
-  for (std::size_t run = 0; run < kMaxDiscoveryRuns && !candidate_found; ++run) {
+  for (std::size_t run = 0; run < kMaxDiscoveryRuns + (kept_isolated ? 1U : 0U) && !candidate_found; ++run) {
     if (!runner.prepare(registry)) {
       summary.prepare_failure = runner.prepare_failure();
       return fail(Failure::z80_image_compile_failed);
@@ -91,7 +92,13 @@ MaterializationSummary materialize(Registry& registry, PassRunner& runner) {
     if (!observed.unknown || observed.epochs.empty()) return fail(Failure::materialization_pass_failed);
     std::uint32_t bound = 0;
     const AddOutcome added = registry.add(*observed.unknown, bound);
-    if (added == AddOutcome::bound_exceeded) return fail(Failure::z80_image_bound_exceeded);
+    if (added == AddOutcome::bound_exceeded) {
+      // ADR 0376: the bound is a failure for a sound CPU that needs the image. One that is already isolated does not: it stays isolated (degraded).
+      if (!observed.sound_fault || !runner.keep_isolated()) return fail(Failure::z80_image_bound_exceeded);
+      previous = std::move(observed.epochs);
+      kept_isolated = true;
+      continue;
+    }
     // The image must be new and its C++-derived signature must equal the one the generated program computed.
     if (added != AddOutcome::added || registry.images().back().signature != observed.epochs.back().signature)
       return fail(Failure::materialization_pass_failed);
@@ -109,7 +116,7 @@ MaterializationSummary materialize(Registry& registry, PassRunner& runner) {
                     : terminal_failure(confirmed.outcome));
   }
   if (confirmed.outcome != candidate.outcome || confirmed.epochs != candidate.epochs || confirmed.frames != candidate.frames ||
-      confirmed.sound_fault != candidate.sound_fault || confirmed.guest_stop.has_value() != candidate.guest_stop.has_value() ||
+      confirmed.sound_fault != candidate.sound_fault || confirmed.recovered_fault != candidate.recovered_fault || confirmed.guest_stop.has_value() != candidate.guest_stop.has_value() ||
       (confirmed.guest_stop && (confirmed.guest_stop->pc != candidate.guest_stop->pc ||
                                 confirmed.guest_stop->stop_class != candidate.guest_stop->stop_class)))
     return fail(Failure::materialization_nondeterministic);
@@ -127,11 +134,15 @@ MaterializationSummary materialize(Registry& registry, PassRunner& runner) {
   summary.frames = confirmed.frames;
   summary.end = confirmed.outcome;
   summary.sound_fault = confirmed.sound_fault;
-  if (confirmed.sound_fault && confirmed.sound_fault->epochs >= 1 && confirmed.sound_fault->epochs <= confirmed.epochs.size()) {
-    for (std::size_t i = confirmed.sound_fault->epochs; i-- > 0;) {   // the latest epoch at or before the fault that uploaded code binds the image
-      if (confirmed.epochs[i].extents != 0 || i == 0) { summary.sound_fault_image = confirmed.epochs[i].signature; break; }
-    }
-  }
+  const auto image_of = [&](const std::optional<SoundFault>& fault) -> std::optional<Digest> {
+    if (!fault || fault->epochs < 1 || fault->epochs > confirmed.epochs.size()) return std::nullopt;
+    for (std::size_t i = fault->epochs; i-- > 0;)   // the latest epoch at or before the fault that uploaded code binds the image
+      if (confirmed.epochs[i].extents != 0 || i == 0) return confirmed.epochs[i].signature;
+    return std::nullopt;
+  };
+  summary.sound_fault_image = image_of(confirmed.sound_fault);
+  summary.recovered_fault = confirmed.recovered_fault;
+  summary.recovered_fault_image = image_of(confirmed.recovered_fault);
   summary.guest_stop = confirmed.guest_stop;
   return summary;
 }

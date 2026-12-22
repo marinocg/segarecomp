@@ -63,6 +63,7 @@ struct PassObservation {
   std::vector<PassEpoch> epochs;      // every image epoch seen, activation order
   std::optional<Epoch> unknown;       // present exactly for PassOutcome::unknown_image
   std::optional<SoundFault> sound_fault;  // present when the Z80 sound CPU was isolated (structural_code_mismatch)
+  std::optional<SoundFault> recovered_fault;  // ADR 0376: the first fault that a later upload of another registered image recovered
   // SEG-028-T005 (ADR 0077): the private M68K stop record (stop PC, stop class, work RAM), present for PassOutcome::guest_stop when
   // the pass wrote it. Consumed only by the build's ADR 0049 alias preparation; never reported.
   std::optional<m68k_alias::GuestStopRecord> guest_stop;
@@ -82,6 +83,9 @@ class PassRunner {
   virtual bool prepare(const Registry& registry) = 0;
   // After a false prepare(): the failed operation. Runners that do not report one return empty strings.
   [[nodiscard]] virtual PrepareFailure prepare_failure() const { return {}; }
+  // ADR 0376: from now on an unregistered image uploaded while the sound CPU is isolated is not an unknown image (the image bound is spent; the CPU
+  // stays isolated, as in the product). False = the runner has no such mode.
+  virtual bool keep_isolated() { return false; }
   // One bounded run of the most recently prepared program.
   virtual PassObservation run() = 0;
 };
@@ -114,6 +118,9 @@ struct MaterializationSummary {
   // of the latest epoch that uploaded code at or before `sound_fault->epochs` (a plain restart re-binds the previous image). The automatic sound selection requires THIS image
   // to be the catalog-qualified one, not merely some image of the program.
   std::optional<Digest> sound_fault_image;
+  // ADR 0376: the first fault that a later upload of another image recovered, and the image it isolated. Not a degraded result by itself.
+  std::optional<SoundFault> recovered_fault;
+  std::optional<Digest> recovered_fault_image;
   std::optional<m68k_alias::GuestStopRecord> guest_stop;  // the confirmed run's M68K stop record (end == guest_stop)
   // The distinct activation signatures of the confirmed run in order of first activation (ADR 0277: the registry's ordinal order, as the
   // legacy fixed point would have produced it, is the verification target of a statically preloaded registry).

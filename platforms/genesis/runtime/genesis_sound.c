@@ -276,6 +276,7 @@ static const GenesisZ80NativeDriver g_krisalis_ops = {NULL, native_identify, nat
 GenesisZ80Machine *genesis_sound_attach(GenesisRuntime *runtime) {
   if (!g_attached) {
     genesis_z80_machine_attach(&g_machine, runtime);
+    g_machine.rearm_on_other_image = 1U;  /* ADR 0376 */
 #ifdef SEGARECOMP_NATIVE_SOUND_GEMS
     g_machine.native_driver = &g_gems_ops;
 #endif

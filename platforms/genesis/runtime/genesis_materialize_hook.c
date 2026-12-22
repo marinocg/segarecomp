@@ -7,11 +7,14 @@
  * a Z80 byte. Options arrive via environment variables so the generated argv ABI is unchanged:
  *   SEGARECOMP_MATERIALIZE_DIR     private work directory (required)
  *   SEGARECOMP_MATERIALIZE_FRAMES  observation window in virtual frames (> 0, required)
+ *   SEGARECOMP_MATERIALIZE_KEEP_ISOLATED  set: an unregistered image uploaded while the sound CPU is isolated is not reported (ADR 0376: the
+ *                                  image bound is spent; the CPU simply stays isolated, as in the product)
  * Files written to the directory: pass.report (line oriented, see below) and, only for an unknown image, unknown.ram (8,192 bytes)
  * and unknown.written (1,024 bytes). pass.report:
  *   outcome <window_complete|guest_stop|guest_complete|budget_exhausted|unknown_image|z80_code_mismatch|z80_stop|io_error>
  *   frames <virtual frames reached>      dispatches <retired dispatches>
  *   sound_fault <z80_code_mismatch|z80_native_driver_fault> <epochs seen> <master ticks>     (only when the sound CPU was isolated)
+ *   sound_recovered <recoveries> <epochs seen at the first recovered fault> <its master ticks>   (ADR 0376: only when a later upload re-armed it)
  *   native <driver> <version> <fault|none> <commands> <sequences> <dac samples> <ticks> <missed ticks> <activations>   (ADR 0291: only when
  *       a verified native replacement served an image; aggregates only)
  *   epoch <ordinal> <64 hex: activation signature> <extent count>      (one line per epoch, activation order)
@@ -140,6 +143,9 @@ static int pass_write_report(const char *outcome, uint64_t frames, uint64_t disp
   if (genesis_z80_machine_sound_faulted(machine))  /* the sound CPU was isolated (contract section 18, ADR 0291); the run continued */
     fprintf(file, "sound_fault %s %u %llu\n", machine->sound_fault == GENESIS_DIAG_Z80_NATIVE_DRIVER_FAULT ? "z80_native_driver_fault" : "z80_code_mismatch",
             (unsigned)machine->sound_fault_epoch, (unsigned long long)machine->sound_fault_master_ticks);
+  if (machine->first_recovered_epoch != 0U)  /* ADR 0376: an isolated sound CPU that a later upload of another image started again */
+    fprintf(file, "sound_recovered %u %u %llu\n", (unsigned)machine->sound_recoveries, (unsigned)machine->first_recovered_epoch,
+            (unsigned long long)machine->first_recovered_master_ticks);
   if (machine->native_driver != NULL && machine->native_activations != 0U) {
     GenesisZ80NativeReport native;
     machine->native_driver->report(machine->native_driver->context, &native);
@@ -170,6 +176,7 @@ GenesisControlTransfer genesis_sound_hook_run(GenesisRuntime *runtime, GenesisDi
   g_pass.runtime = runtime;
   machine = genesis_sound_attach(runtime);
   machine->on_unknown_image = pass_on_unknown;
+  machine->discover_while_isolated = getenv("SEGARECOMP_MATERIALIZE_KEEP_ISOLATED") == NULL;
   runtime->z80_epoch.on_epoch = pass_on_epoch;
 #if defined(SEGARECOMP_Z80_EXECUTION_COVERAGE)
   if (getenv("SEGARECOMP_Z80_COVERAGE_DIR") != NULL) z80_execution_coverage_attach(&g_z80_coverage, &machine->cpu);

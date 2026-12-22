@@ -165,7 +165,7 @@ def main():
         tc = z.Toolchain(cc, pathlib.Path("unused-emitter"), opt="-O0", cache=False)
         harness = root / "tests" / "tools" / "genesis_z80_machine_harness.c"
         exes = {}
-        for tag, names in (("full", ["X", "Y", "Z", "F"]), ("only_y", ["Y"]), ("only_f", ["F"])):
+        for tag, names in (("full", ["X", "Y", "Z", "F"]), ("only_y", ["Y"]), ("only_f", ["F"]), ("f_and_x", ["F", "X"])):
             spec = tmp / (tag + ".spec")
             spec.write_text(registry_spec(names))
             done = subprocess.run([registry_emitter, str(spec), str(tmp / tag), "genesis_z80"], text=True, capture_output=True)
@@ -179,10 +179,10 @@ def main():
             assert exe is not None, message
             exes[tag] = exe
 
-        def run(script, tag="full", quantum=None, audio=False):
+        def run(script, tag="full", quantum=None, audio=False, rearm=False):
             path = tmp / "script.txt"
             path.write_text(script.text())
-            cmd = [str(exes[tag]), str(path), str(quantum) if quantum else "-"] + (["audio"] if audio else [])
+            cmd = [str(exes[tag]), str(path), str(quantum) if quantum else "-"] + (["audio"] if audio else []) + (["rearm"] if rearm else [])
             out = subprocess.run(cmd, text=True, capture_output=True, check=True).stdout
             return parse(out) + (out,)
 
@@ -353,6 +353,43 @@ def main():
         s.state()
         reads, states, stop, _ = run(s)
         check(stop is None and states[0]["fault"] == "0", "a supported image is not marked faulted")
+        # ---- ADR 0376: an isolated sound CPU starts again when ANOTHER registered image is uploaded ----
+        def rearm_script(first, second):
+            s = Script()
+            s.epoch("F")
+            s.advance(300)
+            s.busreq(True)
+            s.write(ZRAM + FAULT_LOOP_OFFSET, 0x35)
+            s.busreq(False)
+            s.advance(300)
+            s.state()                                  # S0: isolated
+            for name in (first, second):
+                s.epoch(name)
+                s.advance(1000)
+                s.busreq(True)
+                s.read(ZRAM + 0x1000)
+                s.state()                              # S1, S2
+                s.busreq(False)
+            return s
+
+        reads, states, stop, out = run(rearm_script("X", "F"), tag="f_and_x", rearm=True)
+        check(stop is None and states[0]["fault"] != "0" and states[1]["fault"] == "0" and states[1]["bound"] == "2",
+              "an isolated sound CPU runs again when a different registered image is uploaded and reset")
+        check(states[2]["fault"] == "0" and states[2]["bound"] == "1", "a healthy CPU then takes any registered image, the first one included")
+        s = Script()
+        s.epoch("X")
+        s.advance(1000)
+        s.busreq(True)
+        s.read(ZRAM + 0x1000)
+        healthy = run(s, tag="f_and_x", rearm=True)
+        check(healthy[0][0][1] != 0 and reads[0][1] != 0, "the re-armed image really executes")
+        reads, states, stop, _ = run(rearm_script("F", "Y"), tag="f_and_x", rearm=True)
+        check(stop is None and all(st["fault"] != "0" and st["bound"] == "0" for st in states[1:]),
+              "the same image again, and an unregistered image, leave the CPU isolated: no start and no stop")
+        reads, states, stop, _ = run(rearm_script("X", "X"), tag="f_and_x")
+        check(stop is None and states[2]["fault"] != "0", "without the option the isolation is permanent")
+        keys = [[(st["z80"], st["fault"]) for st in run(rearm_script("X", "F"), tag="f_and_x", quantum=q, rearm=True)[1][1:]] for q in (1, 512, 4096)]
+        check(keys[0] == keys[1] == keys[2], "the restart is sync-cadence invariant")
         # ---- interrupts ----
         results = {}
         for name in ("X", "Z"):
