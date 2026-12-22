@@ -130,11 +130,36 @@ static sh2_stop selector(sat_cd *cd, unsigned last) {
   return SH2_OK;
 }
 
+// The CD block has one pool of sector buffers. A partition is an ordered list
+// of them, so one long read may use the whole pool.
+static unsigned available(const sat_cd *cd) {
+  unsigned used = 0;
+  for (unsigned i = 0; i < SAT_FILTERS; ++i)
+    used += cd->partitions[i].count;
+  return used < SAT_DEPTH ? SAT_DEPTH - used : 0;
+}
+
+static uint8_t *append(sat_cd *cd, sat_partition *p) {
+  uint8_t used[SAT_DEPTH] = {0};
+  if (!available(cd))
+    return NULL;
+  for (unsigned i = 0; i < SAT_FILTERS; ++i)
+    for (unsigned j = 0; j < cd->partitions[i].count; ++j)
+      used[cd->partitions[i].slot[(cd->partitions[i].front + j) % SAT_DEPTH]] = 1;
+  unsigned free = 0;
+  while (free < SAT_DEPTH && used[free])
+    ++free;
+  if (free == SAT_DEPTH)
+    return NULL;
+  p->slot[(p->front + p->count++) % SAT_DEPTH] = (uint8_t)free;
+  return cd->pool[free];
+}
+
 static sh2_stop enqueue(sat_cd *cd, sat_partition *p, unsigned fad) {
-  if (p->count == SAT_DEPTH)
+  uint8_t *buffer = append(cd, p);
+  if (!buffer)
     return SH2_BUS_ERROR;
-  memcpy(p->data[(p->front + p->count) % SAT_DEPTH], cd->disc + (size_t)(fad - 150) * 2048, 2048);
-  ++p->count;
+  memcpy(buffer, cd->disc + (size_t)(fad - 150) * 2048, 2048);
   cd->hirq = SAT_CMOK | SAT_CSCT;
   return SH2_OK;
 }
@@ -336,7 +361,7 @@ static sh2_stop filesystem(sat_cd *cd, unsigned op, unsigned last) {
         unsigned sectors = (size + 2047) / 2048;
         if (offset >= sectors || cd->stop_fad)
           return SH2_BAD_INPUT;
-        if (sectors - offset > 1 || cd->partitions[n].count == SAT_DEPTH) {
+        if (sectors - offset > 1 || !available(cd)) {
           cd->next_fad = 150 + block + offset;
           cd->stop_fad = 150 + block + sectors;
           cd->file_partition = n + 1;
@@ -346,9 +371,7 @@ static sh2_stop filesystem(sat_cd *cd, unsigned op, unsigned last) {
         }
         sat_partition *part = cd->partitions + n;
         for (unsigned j = offset; j < sectors; j++) {
-          memcpy(part->data[(part->front + part->count) % SAT_DEPTH],
-                 cd->disc + (block + j) * 2048u, 2048);
-          ++part->count;
+          memcpy(append(cd, part), cd->disc + (block + j) * 2048u, 2048);
         }
         cd->fad = 150 + block + sectors - 1;
         response(cd, 0x200, 0, 0, 0, 512 | SAT_CSCT);
@@ -441,10 +464,10 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
     return SH2_OK;
   }
   if (op == 0x50) {
-    // Get Buffer Size: 200 blocks in 24 selectors, all free.
+    // Get Buffer Size: the free blocks, 24 selectors and 200 blocks in all.
     if (cd->cr[0] & 255 || cd->cr[1] || cd->cr[2] || last)
       return SH2_BAD_INPUT;
-    response(cd, cd->playing ? 0x300 : 0x200, 200, 0x1800, 200, 0);
+    response(cd, cd->playing ? 0x300 : 0x200, available(cd), 0x1800, SAT_DEPTH, 0);
     if (during)
       cd->hirq = (uint16_t)(during | SAT_CMOK);
     return SH2_OK;
@@ -497,7 +520,7 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
   sat_partition *part = cd->partitions + n;
   unsigned offset = cd->cr[1];
   if (op == 0x64) {
-    if (offset || last > SAT_DEPTH - part->count)
+    if (offset || last > available(cd))
       return SH2_BAD_INPUT;
     cd->put = n + 1;
     payload(cd, 2048 * last);
@@ -511,7 +534,7 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
     return SH2_BAD_INPUT;
   if (op != 0x62) {
     for (unsigned i = 0; i < last; i++)
-      memcpy(cd->sector + 2048 * i, part->data[(part->front + offset + i) % SAT_DEPTH], 2048);
+      memcpy(cd->sector + 2048 * i, cd->pool[part->slot[(part->front + offset + i) % SAT_DEPTH]], 2048);
     payload(cd, 2048 * last);
   } else
     response(cd, 0x200, 0, 0, 0, SAT_EHST);
@@ -520,8 +543,7 @@ static sh2_stop drive(sat_cd *cd, unsigned op, unsigned last) {
       part->front = (part->front + last) % SAT_DEPTH;
     else
       for (unsigned i = offset; i + last < part->count; i++)
-        memcpy(part->data[(part->front + i) % SAT_DEPTH],
-               part->data[(part->front + i + last) % SAT_DEPTH], 2048);
+        part->slot[(part->front + i) % SAT_DEPTH] = part->slot[(part->front + i + last) % SAT_DEPTH];
     part->count -= last;
   }
   return SH2_OK;
@@ -650,8 +672,10 @@ sh2_stop sat_cd_bus(sat_cd *cd, uint32_t a, unsigned width, int write, uint32_t 
       if (cd->put) {
         sat_partition *part = cd->partitions + cd->put - 1;
         for (unsigned i = 0; i < p->length; i += 2048) {
-          memcpy(part->data[(part->front + part->count) % SAT_DEPTH], cd->sector + i, 2048);
-          ++part->count;
+          uint8_t *buffer = append(cd, part);
+          if (!buffer) // the put was admitted against the free count; a stream may have taken it since
+            return SH2_BUS_ERROR;
+          memcpy(buffer, cd->sector + i, 2048);
         }
         cd->put = 0;
       }

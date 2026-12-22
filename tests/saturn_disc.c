@@ -50,6 +50,16 @@ static void request(unsigned op, unsigned arg, unsigned selector, unsigned last)
   put(SAT_CR1 + 12, last);
 }
 
+// Leaves 16 free buffers by giving the rest of the pool to an unused partition.
+enum { ROOM = 16 };
+static void reserve(sat_cd *cd, int on) {
+  sat_partition *p = &cd->partitions[SAT_FILTERS - 1];
+  p->front = 0;
+  p->count = on ? SAT_DEPTH - ROOM : 0;
+  for (unsigned i = 0; i < p->count; ++i)
+    p->slot[i] = (uint8_t)(SAT_DEPTH - 1 - i);
+}
+
 static void partitions(sat_cd *cd) {
   *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
   request(0x4000, 169, 0, 1);
@@ -80,7 +90,7 @@ static void partitions(sat_cd *cd) {
   put(SAT_CR1 + 4, 0);
   put(SAT_CR1 + 8, 0);
   put(SAT_CR1 + 12, 0);
-  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && get(SAT_CR1 + 4) == 200);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && get(SAT_CR1 + 4) == SAT_DEPTH - 2);
   put(SAT_HIRQ, SAT_DRDY);
   for (unsigned i = 0; i < 2048; i += 2)
     assert(get(SAT_CD_DATA) == ((unsigned)bytes[20 * 2048 + i] << 8 | bytes[20 * 2048 + i + 1]));
@@ -263,13 +273,24 @@ static void streaming(sat_cd *cd) {
   assert(sat_run(&board, 1025) == SH2_BUDGET && !memcmp(board.high, bytes + 20 * 2048, 4096));
   assert(!cd->complete && cd->words == 2048);
   sat_dma_reset(&board);
-  // One sector more than a partition holds: the last waits on backpressure.
-  request(0x1080, 150, 0x8000, SAT_DEPTH + 1);
-  assert(sat_run(&board, SAT_DEPTH + 1) == SH2_BUDGET && cd->next_fad == 150 + SAT_DEPTH &&
+  // One partition may take any part of the pool: a stream of the whole disc
+  // completes without backpressure while nothing reads it.
+  request(0x1080, 150, 0x8000, ROOM + 4);
+  assert(sat_run(&board, ROOM + 4) == SH2_BUDGET && cd->partitions[0].count == ROOM + 4);
+  assert(!(cd->hirq & SAT_BFUL) && !cd->playing);
+  request(0x5000, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == SAT_DEPTH - ROOM - 4 && get(SAT_CR1 + 12) == SAT_DEPTH);
+  request(0x6200, 0, 0, ROOM + 4);
+  assert(!cd->partitions[0].count);
+  // One sector more than the pool has left: the last waits on backpressure.
+  reserve(cd, 1);
+  request(0x1080, 150, 0x8000, ROOM + 1);
+  assert(sat_run(&board, ROOM + 1) == SH2_BUDGET && cd->next_fad == 150 + ROOM &&
          (cd->hirq & SAT_BFUL));
   request(0x6200, 1, 0, 2);
-  assert(sat_run(&board, 1) == SH2_BUDGET && cd->partitions[0].count == SAT_DEPTH - 1 &&
+  assert(sat_run(&board, 1) == SH2_BUDGET && cd->partitions[0].count == ROOM - 1 &&
          !cd->sector_due);
+  reserve(cd, 0);
   request(0x6400, 0, 0x100, 2);
   put(SAT_HIRQ, SAT_DRDY);
   for (unsigned i = 0; i < 2048; i++)
@@ -337,15 +358,17 @@ static void drive(sat_cd *cd) {
   request(0x600, 0, 0, 0);
   request(0x7400, 0, 0, 2);
   assert(cd->partitions[0].count == 1 &&
-         !memcmp(cd->partitions[0].data[1], bytes + 20 * 2048, 2048));
-  // Two sectors more than a partition holds. Interleave the last command
+         !memcmp(cd->pool[cd->partitions[0].slot[cd->partitions[0].front]], bytes + 20 * 2048, 2048));
+  // Two sectors more than the pool has left. Interleave the last command
   // word with the filling arrival, then consume via PIO.
   file[2] = file[9] = 2;
-  file[11] = file[16] = (SAT_DEPTH + 2) * 8;
+  file[11] = file[16] = (ROOM + 2) * 8;
   cd->period = 7;
   bytes[2 * 2048] = 0xab;
+  request(0x4800, 0, 0, 0);
+  reserve(cd, 1);
   request(0x7400, 0, 0x100, 2);
-  assert(sat_run(&board, SAT_DEPTH - 1) == SH2_BUDGET && cd->partitions[1].count == SAT_DEPTH - 1);
+  assert(sat_run(&board, ROOM - 1) == SH2_BUDGET && cd->partitions[1].count == ROOM - 1);
   put(SAT_HIRQ, 0);
   put(SAT_CR1, 0x6300);
   put(SAT_CR1 + 4, 0);
@@ -355,7 +378,8 @@ static void drive(sat_cd *cd) {
   assert((cd->hirq & SAT_CSCT) && (cd->hirq & SAT_DRDY));
   put(SAT_HIRQ, SAT_DRDY);
   assert(sat_run(&board, 2) == SH2_BUDGET && (cd->hirq & SAT_EFLS));
-  assert(cd->partitions[1].count == SAT_DEPTH && !cd->sector_due && get(SAT_CD_DATA) == 0xab00);
+  assert(cd->partitions[1].count == ROOM && !cd->sector_due && get(SAT_CD_DATA) == 0xab00);
+  reserve(cd, 0);
   for (unsigned i = 1; i < 2048; i++)
     (void)get(SAT_CD_DATA);
   assert((cd->hirq & SAT_EFLS) && (cd->hirq & SAT_EHST) && !cd->buffered);

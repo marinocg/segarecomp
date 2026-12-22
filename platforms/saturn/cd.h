@@ -20,7 +20,7 @@ enum {
   SAT_EFLS = 512,
   SAT_SCDQ = 1024,
   SAT_FILTERS = 4,
-  SAT_DEPTH = 16
+  SAT_DEPTH = 200 // sector buffers, shared by every partition
 };
 
 typedef struct {
@@ -35,7 +35,7 @@ typedef struct {
 
 typedef struct {
   unsigned front, count;
-  uint8_t data[SAT_DEPTH][2048];
+  uint8_t slot[SAT_DEPTH]; // buffers of this partition, a ring from `front`
 } sat_partition;
 
 // Absolute frame addresses. The first track uses the borrowed cooked
@@ -58,6 +58,7 @@ typedef struct sat_cd {
   const uint8_t (*subheaders)[4];
   sat_filter filters[SAT_FILTERS];
   sat_partition partitions[SAT_FILTERS];
+  uint8_t pool[SAT_DEPTH][2048];
   unsigned first, connected, disconnected;
   sat_module data_port;
   const sat_module *modules;

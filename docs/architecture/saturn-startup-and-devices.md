@@ -389,7 +389,7 @@ alone does not demonstrate a disc-program handoff.
 
 - The periodic status report carries status code 0x22 (0x23 while playing) in CR1's high byte. Firmware that polls the report treats a status byte without bit 0x20 as "not yet valid" and retries, so the flag is part of the reply, not a reset detail.
 - Reset Selector with flags 0xfc clears every partition, filter and connection regardless of the partition field (firmware sets it to 0xff); zero flags still clear only the named partition.
-- Get Buffer Size (0x50) reports 200 free blocks, 24 selectors and 200 free partition blocks.
+- Get Buffer Size (0x50) reports the free blocks, 24 selectors and 200 blocks in all.
 - Real-hardware agreement for these values is unverified; they are the smallest replies that let the Japanese 1.00 firmware proceed past its disc-format check.
 
 ### Firmware-to-title handoff (CD block, SH-2 and sound)
@@ -407,8 +407,9 @@ layout is cited.
   when it reads the IP sectors.
 - **Play Disc (0x10)**: CR3's high byte is the play mode. The end position's sector-count flag is
   bit 7 of CR3's low byte. That form is normalized to the existing count encoding.
-- Each selector partition holds `SAT_DEPTH` (16) sectors. Firmware buffers the whole 16-sector IP
-  read before taking it.
+- **CD buffer:** 200 sector buffers shared by every partition (`SAT_DEPTH`). A partition may hold
+  any part of them, so a title can leave a long stream buffered and start another read. A full
+  buffer sets BFUL and holds the drive until a sector is freed.
 - **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
   coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
 - **Indirect SCU DMA tables** may hold up to 256 entries before the end flag. Hardware sets no
