@@ -51,6 +51,7 @@ typedef struct sat_cd {
   unsigned raw_frames;
   uint64_t sector_due, report_due;
   unsigned report_period, reply_pending;
+  unsigned step; // ticks a sector takes, when set, in place of the drive's own rate
   unsigned period, next_fad, stop_fad, file_partition;
   unsigned actual; // Calculate Actual Size result in words
   void (*audio)(void *, unsigned, const uint8_t *);
@@ -75,6 +76,7 @@ typedef struct sat_cd {
 } sat_cd;
 
 sh2_stop sat_cd_report(sat_cd *);
+unsigned sat_cd_rate(const sat_cd *);
 sh2_stop sat_cd_edge(sat_cd *);
 int sat_cd_tracks(sat_cd *, const sat_track *, unsigned, unsigned);
 void sat_cd_power(sat_cd *);

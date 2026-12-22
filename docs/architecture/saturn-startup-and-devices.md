@@ -385,6 +385,13 @@ The strict paths retain their existing refusals. No hardware qualification
 or equivalence of firmware services is implied. Reaching firmware RAM code
 alone does not demonstrate a disc-program handoff.
 
+### CD block: sector rate
+
+A data track is delivered at double speed (150 sectors a second) and an audio track at single speed
+(75). The same rates appear in an independent implementation; they are not hardware-qualified, and
+seek time is not modelled. A title may give a background read a fixed number of frames before it
+starts the next load, so a data track read at single speed makes that load fail.
+
 ### CD block: periodic status flag, Reset Selector and Get Buffer Size
 
 - The periodic status report carries status code 0x22 (0x23 while playing) in CR1's high byte. Firmware that polls the report treats a status byte without bit 0x20 as "not yet valid" and retries, so the flag is part of the reply, not a reset detail.

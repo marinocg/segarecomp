@@ -198,6 +198,12 @@ static sh2_stop route(sat_cd *cd, unsigned fad) {
   return SH2_BAD_INPUT;
 }
 
+// Sectors each second: a data track is read at double speed, an audio track at
+// single speed (Mednafen reference). Titles budget their loads by it.
+unsigned sat_cd_rate(const sat_cd *cd) {
+  return track_at(cd, cd->next_fad) ? 75 : 150;
+}
+
 // One sector per transport edge. A full partition applies backpressure
 // without advancing FAD. No streaming command establishes executable state.
 sh2_stop sat_cd_edge(sat_cd *cd) {

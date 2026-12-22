@@ -268,7 +268,7 @@ static void streaming(sat_cd *cd) {
   memset(cd, 0, sizeof *cd);
   cd->disc = bytes;
   cd->sectors = 22;
-  cd->period = 11;
+  cd->step = 11;
   cd->raw = raw;
   cd->raw_frames = 24;
   cd->file_frames = offsets;
@@ -290,6 +290,17 @@ static void streaming(sat_cd *cd) {
   assert(sat_run(&board, 1025) == SH2_BUDGET && !memcmp(board.high, bytes + 20 * 2048, 4096));
   assert(!cd->complete && cd->words == 2048);
   sat_dma_reset(&board);
+  // Without a fixed step a data sector takes half the time of an audio one.
+  cd->step = 0;
+  cd->audio = NULL;
+  for (unsigned fad = 150; fad <= 172; fad += 22) {
+    request(0x1080, fad, 0x8000, 2);
+    assert(cd->playing && cd->period == SAT_HZ / (fad == 150 ? 150 : 75));
+    assert(sat_run(&board, 2) == SH2_BUDGET && !cd->playing);
+  }
+  request(0x4800, 0, 0, 0);
+  cd->step = 11;
+  cd->audio = audio;
   // One partition may take any part of the pool: a stream of the whole disc
   // completes without backpressure while nothing reads it.
   request(0x1080, 150, 0x8000, ROOM + 4);
@@ -385,7 +396,7 @@ static void drive(sat_cd *cd) {
   // word with the filling arrival, then consume via PIO.
   file[2] = file[9] = 2;
   file[11] = file[16] = (ROOM + 2) * 8;
-  cd->period = 7;
+  cd->step = 7;
   bytes[2 * 2048] = 0xab;
   request(0x4800, 0, 0, 0);
   reserve(cd, 1);
