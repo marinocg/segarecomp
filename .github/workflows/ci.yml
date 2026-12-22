@@ -384,7 +384,8 @@ jobs:
         run: |
           for d in "$VCPKG_INSTALLATION_ROOT"/installed/*/bin; do [ -d "$d" ] && export PATH="$d:$PATH"; done
           ctest --test-dir build/sdl3 -j 2 -R '^launcher_maps(_gui)?_test$' --no-tests=error --output-on-failure --timeout 900 | tee launcher-maps.log
-          grep -q 'tests passed, 0 tests failed out of 2' launcher-maps.log || { echo "the two recompilation map tests did not both pass"; exit 1; }
+          # CTest 4 leaves "0 tests failed" out of the summary of a clean run, so both wordings count.
+          grep -Eq '100% tests passed(, 0 tests failed)? out of 2' launcher-maps.log || { echo "the two recompilation map tests did not both pass"; exit 1; }
       - name: Run the modded Sega CD SDL3 viewer smoke test (ADR 0329; it must run, not skip)
         if: runner.os == 'Linux' && matrix.part == 'rest'
         shell: bash

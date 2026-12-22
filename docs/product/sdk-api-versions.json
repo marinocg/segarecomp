@@ -318,6 +318,13 @@
      "sha256": "79a3af1d296d10a77ce541221ada5df43bb0d13c6fb9b23e474e0c267295abb8",
      "change": "additive",
      "note": "SEG-154: sega-cd build reports what it produced (status.json outcome, an @outcome line; exit codes and status unchanged). Without --backup-ram its passes now get a formatted empty scratch backup RAM; --backup-ram none restores the absent input."
+    },
+    {
+     "revision": 9,
+     "tier": "beta",
+     "sha256": "044ed7e29a1f5a80da9e71b849f7dd2219cde3c4efd1c898eaeb12fbb606ee61",
+     "change": "additive",
+     "note": "ADR 0383: build and mod set build accept --recompilation-map <file>, a cartridge recompilation map that names the entry points the optimized Genesis build admits; without it nothing changes."
     }
    ]
   },
