@@ -3,7 +3,10 @@
 #include <string.h>
 
 void sat_cd_power(sat_cd *cd) {
-  *cd = (sat_cd){.cr = {0x43, 0x4442, 0x4c4f, 0x434b}, .hirq = 0xffff, .mask = 0xffff};
+  static const uint16_t signature[4] = {0x43, 0x4442, 0x4c4f, 0x434b}; // "CDBLOCK"
+  memset(cd, 0, sizeof *cd);
+  memcpy(cd->cr, signature, sizeof signature);
+  cd->hirq = cd->mask = 0xffff;
 }
 
 int sat_cd_tracks(sat_cd *cd, const sat_track *tracks, unsigned count, unsigned leadout) {

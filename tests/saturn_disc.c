@@ -61,7 +61,11 @@ static void reserve(sat_cd *cd, int on) {
 }
 
 static void partitions(sat_cd *cd) {
-  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->modules = modules;
+  cd->count = 2;
+  cd->disc = bytes;
+  cd->sectors = 22;
   request(0x4000, 169, 0, 1);
   request(0x4400 | 64, 0, 0, 0);
   request(0x4603, 0x0201, 0, 0);
@@ -113,7 +117,11 @@ static void partitions(sat_cd *cd) {
 
 // A Mode 1 disc has no subheaders, so its file number compares as zero.
 static void mode1_filter(sat_cd *cd) {
-  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->modules = modules;
+  cd->count = 2;
+  cd->disc = bytes;
+  cd->sectors = 22;
   request(0x4200, 0, 0, 0);
   request(0x4400 | 1, 0, 0, 0);
   request(0x3000, 0, 0, 0);
@@ -139,7 +147,11 @@ static void mode1_filter(sat_cd *cd) {
 // Reset Selector clears partitions, filters and connection; Get Copy Error reports none.
 static void selector_reset(sat_cd *cd) {
   uint32_t last = 0;
-  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->modules = modules;
+  cd->count = 2;
+  cd->disc = bytes;
+  cd->sectors = 22;
   request(0x3000, 0, 0, 0);
   request(0x4400 | 64, 0, 0, 0);
   assert(cd->connected);
@@ -174,7 +186,11 @@ static void selector_reset(sat_cd *cd) {
 }
 
 static void session_and_auth(sat_cd *cd) {
-  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->modules = modules;
+  cd->count = 2;
+  cd->disc = bytes;
+  cd->sectors = 22;
   // One session: session 0 reports count and lead-out, session 1 first track and start.
   request(0x0300, 0, 0, 0);
   assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0x100 &&
@@ -249,14 +265,15 @@ static void streaming(sat_cd *cd) {
   static uint8_t raw[2352 * 24];
   static const unsigned offsets[] = {0, 23};
   unsigned packets = 0;
-  *cd = (sat_cd){.disc = bytes,
-                 .sectors = 22,
-                 .period = 11,
-                 .raw = raw,
-                 .raw_frames = 24,
-                 .file_frames = offsets,
-                 .audio = audio,
-                 .audio_context = &packets};
+  memset(cd, 0, sizeof *cd);
+  cd->disc = bytes;
+  cd->sectors = 22;
+  cd->period = 11;
+  cd->raw = raw;
+  cd->raw_frames = 24;
+  cd->file_frames = offsets;
+  cd->audio = audio;
+  cd->audio_context = &packets;
   const sat_track tracks[] = {{150, 150}, {172, 173}};
   assert(sat_cd_tracks(cd, tracks, 2, 174));
   raw[23 * 2352] = 42;
@@ -305,7 +322,9 @@ static void streaming(sat_cd *cd) {
   assert(cd->cr[1] == 1);
 }
 static void drive(sat_cd *cd) {
-  *cd = (sat_cd){.disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->disc = bytes;
+  cd->sectors = 22;
   request(0x100, 0, 0, 0);
   assert(get(SAT_CR1 + 4) == 1 && get(SAT_CR1 + 12) == 1024);
   request(0x200, 0, 0, 0);
@@ -447,7 +466,12 @@ int main(int argc, char **argv) {
   const sat_vector vectors[] = {{1, SAT_HIGH, 0x06100000, SAT_LOW, 0, 0, 0},
                                 {2, SAT_HIGH, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
   assert(sat_init(&board, vectors, SAT_HZ) == SH2_OK);
-  sat_cd cd = {.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  static sat_cd cd; // larger than a small stack
+  memset(&cd, 0, sizeof cd);
+  cd.modules = modules;
+  cd.count = 2;
+  cd.disc = bytes;
+  cd.sectors = 22;
   board.cd = &cd;
   cpu->cpu.sleeping = 1;
   uint32_t value = 0;
@@ -497,9 +521,17 @@ int main(int argc, char **argv) {
   assert(play(21) == SH2_MISSING && cd.index == 3);
   value = 1;
   assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &value) == SH2_MISSING && cd.index == 3);
-  cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(&cd, 0, sizeof cd);
+  cd.modules = modules;
+  cd.count = 2;
+  cd.disc = bytes;
+  cd.sectors = 22;
   assert(play(22) == SH2_BUS_ERROR);
-  cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(&cd, 0, sizeof cd);
+  cd.modules = modules;
+  cd.count = 2;
+  cd.disc = bytes;
+  cd.sectors = 22;
   bytes[19 * 2048] ^= 1;
   assert(play(19) == SH2_CHANGED && cd.index == 3 && !cd.buffered && !cd.sector[0]);
   bytes[19 * 2048] ^= 1;
