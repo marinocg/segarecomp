@@ -57,4 +57,21 @@ The map build draws what the Compatibility build draws. All 30 stage starts, two
 - That comparison found a defect: the handlers of the interrupt vectors were missing from the map, and the open ends of the build's own walk were not admitted, so three stages stopped typed. Both are corrected (decision 2).
 - A merge with the open Saturn branch has no conflicts, compiles, and passes both map tests.
 
-Not tested: a play-through from start to end, a second Genesis game, and the official catalog over the network (it has no map before the patches repository publishes one).
+Two more games, on the same machine and with the same settings (wall time; the map's is the median of three builds):
+
+| Game | Build | Generated C | Program | Wall time |
+|---|---|---|---|---|
+| Aladdin (USA, 2 MiB) | Compatibility | 423.6 MB | 81.9 MB | 605 s |
+| | learned model (`gen2`) | 213.1 MB | 39.7 MB | 324 s |
+| | **Map** (745 starts) | **55.6 MB** | **9.6 MB** | **61 s** |
+| | Map with the widescreen patch | 56.4 MB | 10.8 MB | 86 s |
+| The Lion King (3 MiB) | Compatibility | 536.5 MB | 106.0 MB | 821 s |
+| | learned model (`gen2`) | 290.8 MB | 55.2 MB | 440 s |
+| | **Map** (873 starts) | **91.7 MB** | **16.0 MB** | **218 s** |
+| | Map with the widescreen patch | 92.3 MB | 17.1 MB | 184 s |
+
+- 144 of 144 runs of 3,000 to 9,000 frames were identical to Compatibility in every picture (same exclusion) and in the final report, and none stopped: 29 for Aladdin and 43 for The Lion King, each with and without the patch. They enter every level, its end, the cutscenes, the bonus games and the ending with a private tool.
+- Static analysis alone missed 24 of 9,912 addresses recorded in Aladdin and 105 of 34,325 in The Lion King; recorded play supplied them. So a map for a game with code addresses inside its object data needs recorded play as well.
+- For these two games the learned model's build also ran correctly in the runs tried.
+
+Not tested: a play-through from start to end, and the official catalog over the network (it has no map before the patches repository publishes one).
