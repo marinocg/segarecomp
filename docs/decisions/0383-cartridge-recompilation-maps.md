@@ -36,4 +36,24 @@ Saturn titles meet the same question in a harder form and answer it with a byte-
 
 ## Evidence
 
-Pending: the clean measurements and the picture comparison over all stage starts are still running.
+Dynamite Headdy (2 MiB), one uninterrupted session on an otherwise idle 4-core machine, Clang 18, four compiler jobs, no compiler cache, everything built from nothing:
+
+| Build | Generated C | Program | Wall time | Processor time |
+|---|---|---|---|---|
+| Compatibility | 528.7 MB | 102.0 MB | 814 s | 2,926 s |
+| Optimized, the launcher's learned model (`gen2`) | 227.5 MB | 43.7 MB | 352 s | 1,176 s |
+| **Map** | **90.6 MB** | **17.2 MB** | **115, 135, 140 s** | 359, 422, 441 s |
+| Compatibility with the widescreen patch | 528.7 MB | 103.0 MB | 848 s | 3,010 s |
+| **Map with the widescreen patch** | **90.6 MB** | **18.1 MB** | **144 s** | 448 s |
+
+The three map builds were made at the start, in the middle and at the end of the session, and their spread is the machine's own. Against Compatibility the map gives 5.8 times less C, a 5.9 times smaller program and, at the median, a 6.0 times shorter build.
+
+The learned model's build is not a working alternative for this game: from power-on it draws the same pictures as Compatibility up to frame 1,743 and then stops with `unresolved_indirect_target`, during the opening.
+
+The map build draws what the Compatibility build draws. All 30 stage starts, two input patterns each, 1,500 frames a run, with the patch: 60 of 60 runs identical in every picture (without its top 34 lines, where a start-up notice of the viewer fades by the clock), every recorded state line and the final report. From power-on, 4,500 frames, with and without the patch: identical as well. No run stopped.
+
+- The map names 7,194 roots; 80,869 instruction starts are admitted from them, of 987,470 in the Compatibility universe. It covers all 31,919 entry addresses recorded in 93 runs.
+- That comparison found a defect: the handlers of the interrupt vectors were missing from the map, and the open ends of the build's own walk were not admitted, so three stages stopped typed. Both are corrected (decision 2).
+- A merge with the open Saturn branch has no conflicts, compiles, and passes both map tests.
+
+Not tested: a play-through from start to end, a second Genesis game, and the official catalog over the network (it has no map before the patches repository publishes one).
