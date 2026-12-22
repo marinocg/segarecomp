@@ -1,40 +1,61 @@
 #pragma once
+// The Saturn's side of the shared in-game viewer (libs/viewer, ADR 0120): what a finished field
+// looks like as RGB, what the shared control names mean on a Saturn pad, and the pace of a field.
+// Window, gamepads, remapping, pause menu, video settings and screenshots belong to the host.
+extern "C" {
+#include "machine.h"
+#include "video.h"
+}
+#include "sv_host.h"
 #include <SDL3/SDL.h>
+#include <cstdlib>
+#include <cstring>
+#include <string>
 #include <vector>
 
-// Presentation consumes the same completed field as the digest. The Saturn
-// stores red in the low five bits, hence the host XBGR1555 format.
 class Display {
+  SvHost *host = nullptr;
   SDL_AudioStream *audio = nullptr;
-  SDL_Window *window = nullptr;
-  SDL_Renderer *renderer = nullptr;
-  SDL_Texture *texture = nullptr;
-  SDL_Gamepad *pad = nullptr;
+  std::vector<uint8_t> rgb;
+  std::string title;
   uint64_t next = 0;
+  uint32_t held[SV_PLAYERS][SV_ACT_COUNT] = {};
 
 public:
+  // A press lasts at least this many fields. A program slower than the console
+  // would otherwise shorten a quick tap to a field or two, and titles that read
+  // the pad every other frame, or want a button held, would miss it.
+  static constexpr uint32_t HOLD = 4;
+
   Display() = default;
   Display(const Display &) = delete;
   Display &operator=(const Display &) = delete;
   ~Display() {
-    if (audio)
+    if (audio) {
+      sv_host_set_audio(host, nullptr);
       SDL_DestroyAudioStream(audio);
-    if (pad)
-      SDL_CloseGamepad(pad);
-    SDL_DestroyTexture(texture);
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
+    }
+    if (host)
+      sv_host_close(host);
   }
 
-  bool start() {
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) ||
-        !SDL_CreateWindowAndRenderer("Saturn", SAT_WIDTH * 2, SAT_HEIGHT * 2, SDL_WINDOW_RESIZABLE, &window,
-                                     &renderer))
-      return false;
-    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR1555, SDL_TEXTUREACCESS_STREAMING,
-                                704, 512);
-    return texture && SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+  SvHost *viewer() { return host; }
+
+  bool start(const char *disc = nullptr) {
+    const char *game = std::getenv("SEGARECOMP_GAME_TITLE");
+    title = game && *game ? std::string(game).substr(0, 100) + " - Segarecomp" : "Segarecomp Saturn";
+    SvHostConfig config{};
+    config.system = SV_SYSTEM_SATURN;
+    config.title = title.c_str();
+    config.picture_w = SAT_WIDTH;
+    config.picture_h = SAT_HEIGHT;
+    config.max_w = 704;
+    config.max_h = 512;
+    config.rom_sha256 = disc;
+    config.platform_id = "saturn";
+    host = sv_host_open(&config);
+    rgb.resize(704 * 512 * 3);
+    return host != nullptr;
   }
 
   bool play(const std::vector<uint8_t> &frames) {
@@ -48,6 +69,7 @@ public:
           SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format, nullptr, nullptr);
       if (!audio || !SDL_ResumeAudioStreamDevice(audio))
         return false;
+      sv_host_set_audio(host, audio);
     }
     // Never let an unpaced guest grow the device queue without bound.
     const auto start = SDL_GetTicks();
@@ -59,47 +81,35 @@ public:
     return SDL_PutAudioStreamData(audio, frames.data(), static_cast<int>(frames.size()));
   }
 
+  // Samples the host once a field. False when the player leaves the game.
   bool poll(sat_machine &machine, bool replay) {
-    SDL_Event event;
-    while (SDL_PollEvent(&event))
-      if (event.type == SDL_EVENT_QUIT)
-        return false;
-    if (!replay) {
-      // SMPC wire order. Keyboard: arrows, Return, A S D for A B C, Q W E for X Y Z, 1 and 3 for L and R.
-      constexpr struct {
-        uint16_t bit;
-        SDL_Scancode key;
-        SDL_GamepadButton button;
-      } map[] = {{0x0400, SDL_SCANCODE_A, SDL_GAMEPAD_BUTTON_SOUTH},
-                 {0x0100, SDL_SCANCODE_S, SDL_GAMEPAD_BUTTON_EAST},
-                 {0x0200, SDL_SCANCODE_D, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
-                 {0x0040, SDL_SCANCODE_Q, SDL_GAMEPAD_BUTTON_WEST},
-                 {0x0020, SDL_SCANCODE_W, SDL_GAMEPAD_BUTTON_NORTH},
-                 {0x0010, SDL_SCANCODE_E, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER},
-                 {0x0800, SDL_SCANCODE_RETURN, SDL_GAMEPAD_BUTTON_START},
-                 {0x1000, SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP},
-                 {0x2000, SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN},
-                 {0x4000, SDL_SCANCODE_LEFT, SDL_GAMEPAD_BUTTON_DPAD_LEFT},
-                 {0x8000, SDL_SCANCODE_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT}};
-      if (pad && !SDL_GamepadConnected(pad)) {
-        SDL_CloseGamepad(pad);
-        pad = nullptr;
-      }
-      if (int count = 0; !pad && SDL_HasGamepad())
-        if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
-          pad = count ? SDL_OpenGamepad(ids[0]) : nullptr;
-          SDL_free(ids);
-        }
-      const bool *keys = SDL_GetKeyboardState(nullptr);
+    SvSample sample{};
+    sv_host_service(host, &sample); // returns only after the pause menu is closed
+    if (sample.menu_was_open)
+      next = 0;
+    if (sample.quit)
+      return false;
+    if (replay)
+      return true;
+    // SMPC wire order, by SvAction: directions, A B C, Start, (none), X Y Z, L R.
+    static constexpr uint16_t wire[SV_ACT_COUNT] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0400, 0x0100, 0x0200,
+                                                    0x0800, 0,      0x0040, 0x0020, 0x0010, 0x0008, 0x0080};
+    for (unsigned player = 0; player < SV_PLAYERS; ++player) {
       uint16_t pressed = 0;
-      for (const auto &m : map)
-        if (keys[m.key] || (pad && SDL_GetGamepadButton(pad, m.button)))
-          pressed = static_cast<uint16_t>(pressed | m.bit);
-      if (keys[SDL_SCANCODE_1] || (pad && SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000))
-        pressed |= 0x0008;
-      if (keys[SDL_SCANCODE_3] || (pad && SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000))
-        pressed |= 0x0080;
-      sat_pad(&machine, 0, 1, pressed);
+      for (unsigned a = 0; a < SV_ACT_COUNT; ++a) {
+        if (sample.pad[player] >> a & 1u)
+          held[player][a] = held[player][a] ? held[player][a] + 1 : 1;
+        else if (held[player][a] && held[player][a] < HOLD)
+          ++held[player][a];
+        else
+          held[player][a] = 0;
+        if (held[player][a])
+          pressed = static_cast<uint16_t>(pressed | wire[a]);
+      }
+      // The second pad is plugged in by its first press, so a one-player
+      // title sees the console it expects.
+      if (!player || pressed || machine.smpc.connected[player])
+        sat_pad(&machine, player, 1, pressed);
     }
     return true;
   }
@@ -114,9 +124,34 @@ public:
     next += period;
   }
 
+  // The Saturn stores red in the low five bits. High-resolution modes halve one
+  // pixel axis; the picture keeps its shape by doubling the other one.
   bool present(const sat_video &v) {
-    SDL_FRect bounds{0, 0, static_cast<float>(v.width), static_cast<float>(v.output_height)};
-    return SDL_UpdateTexture(texture, nullptr, v.frame, sizeof v.frame[0]) &&
-           SDL_RenderTexture(renderer, texture, &bounds, nullptr) && SDL_RenderPresent(renderer);
+    const unsigned w = v.width, h = v.output_height;
+    if (!w || !h || w > 704 || h > 512)
+      return true;
+    const unsigned tall = w > 352 && h <= 256 ? 2 : 1, wide = w <= 352 && h > 256 ? 2 : 1;
+    uint8_t *out = rgb.data();
+    for (unsigned y = 0; y < h; ++y) {
+      const uint8_t *row = out;
+      for (unsigned x = 0; x < w; ++x) {
+        const unsigned c = v.frame[y][x];
+        const uint8_t r = static_cast<uint8_t>((c & 31) * 255 / 31), g = static_cast<uint8_t>((c >> 5 & 31) * 255 / 31),
+                      b = static_cast<uint8_t>((c >> 10 & 31) * 255 / 31);
+        for (unsigned k = 0; k < wide; ++k)
+          *out++ = r, *out++ = g, *out++ = b;
+      }
+      if (tall == 2)
+        std::memcpy(out, row, static_cast<size_t>(w) * 3), out += static_cast<size_t>(w) * 3;
+    }
+    return sv_host_present(host, rgb.data(), static_cast<int>(w * wide), static_cast<int>(h * tall),
+                           static_cast<int>(w * wide * 3)) == 0;
+  }
+
+  // What stopped, on a screen the player can read, instead of a window that disappears.
+  void stopped(const std::string &unit) {
+    sv_host_stop_screen(host, "The game stopped",
+                        ("It reached something Segarecomp does not support yet (" + unit +
+                         "). Your save was kept. The run log has the details.").c_str());
   }
 };

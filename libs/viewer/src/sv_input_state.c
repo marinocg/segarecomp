@@ -126,6 +126,8 @@ const char *sv_pad_position_name(int b) {
     case 18: return "Right paddle 2";
     case 19: return "Left paddle 2";
     case 20: return "Touchpad";
+    case SV_PAD_LTRIGGER: return "Left trigger";
+    case SV_PAD_RTRIGGER: return "Right trigger";
     default: return "Button";
   }
 }

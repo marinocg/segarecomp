@@ -1817,10 +1817,8 @@ void App::draw_details(float w, float h) {
       ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
       if (entry->platform_id == "sega-cd") { draw_scd_recordings(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); }
       else if (entry->platform_id == "genesis") { draw_session_recordings(*entry, info, w); ImGui::Dummy(ImVec2(1, ctx_.u(12.0F))); }   // SEG-146-T006: the shared session recorder (Master System is not wired yet)
-      if (entry->platform_id != "saturn") {   // its window has no menu or shared settings yet
-        draw_display_audio_card(*entry, w);
-        ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
-      }
+      draw_display_audio_card(*entry, w);
+      ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
       draw_library_entry_card(*entry, info, w);
       break;
     }

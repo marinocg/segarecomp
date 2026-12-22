@@ -18,14 +18,16 @@
 extern "C" {
 #endif
 
-typedef enum SvSystem { SV_SYSTEM_GENESIS = 0, SV_SYSTEM_SMS = 1, SV_SYSTEM_COUNT = 2 } SvSystem;
+typedef enum SvSystem { SV_SYSTEM_GENESIS = 0, SV_SYSTEM_SMS = 1, SV_SYSTEM_SATURN = 2, SV_SYSTEM_COUNT = 3 } SvSystem;
 
 /* Generic console actions. Each console adapter maps the bits to its own pad mask. */
 typedef enum SvAction {
   SV_ACT_UP = 0, SV_ACT_DOWN, SV_ACT_LEFT, SV_ACT_RIGHT,
-  SV_ACT_BUTTON1, SV_ACT_BUTTON2, SV_ACT_BUTTON3, /* Genesis A/B/C, SMS 1/2 (BUTTON3 unused) */
-  SV_ACT_START,                                   /* Genesis Start */
+  SV_ACT_BUTTON1, SV_ACT_BUTTON2, SV_ACT_BUTTON3, /* Genesis and Saturn A/B/C, SMS 1/2 (BUTTON3 unused) */
+  SV_ACT_START,                                   /* Genesis and Saturn Start */
   SV_ACT_PAUSE,                                   /* SMS hardware Pause button (console button, not the host menu) */
+  SV_ACT_BUTTON4, SV_ACT_BUTTON5, SV_ACT_BUTTON6, /* Saturn X/Y/Z */
+  SV_ACT_SHOULDER_L, SV_ACT_SHOULDER_R,           /* Saturn L/R */
   SV_ACT_COUNT
 } SvAction;
 #define SV_ACTION_BIT(a) ((uint16_t)(1u << (unsigned)(a)))
@@ -125,7 +127,8 @@ typedef struct SvSettings {
 
 /* Scancodes (USB HID) and buttons used by the defaults and by host hotkeys; sv_host.c static-asserts them against SDL. */
 enum {
-  SV_KEY_A = 4, SV_KEY_C = 6, SV_KEY_I = 12, SV_KEY_J = 13, SV_KEY_K = 14, SV_KEY_L = 15, SV_KEY_O = 18, SV_KEY_P = 19,
+  SV_KEY_A = 4, SV_KEY_B = 5, SV_KEY_C = 6, SV_KEY_D = 7, SV_KEY_G = 10, SV_KEY_H = 11, SV_KEY_I = 12, SV_KEY_J = 13, SV_KEY_K = 14, SV_KEY_L = 15, SV_KEY_N = 17, SV_KEY_O = 18, SV_KEY_P = 19, SV_KEY_Q = 20,
+  SV_KEY_S = 22, SV_KEY_W = 26, SV_KEY_Y = 28,
   SV_KEY_U = 24, SV_KEY_X = 27, SV_KEY_Z = 29, SV_KEY_RETURN = 40, SV_KEY_ESCAPE = 41, SV_KEY_BACKSPACE = 42, SV_KEY_DELETE = 76,
   SV_KEY_F11 = 68, SV_KEY_F12 = 69, SV_KEY_RIGHT = 79, SV_KEY_LEFT = 80, SV_KEY_DOWN = 81, SV_KEY_UP = 82, SV_KEY_RSHIFT = 229,
   SV_KEY_F1 = 58, SV_KEY_F10 = 67,
@@ -133,13 +136,17 @@ enum {
 };
 enum {
   SV_PAD_SOUTH = 0, SV_PAD_EAST = 1, SV_PAD_WEST = 2, SV_PAD_NORTH = 3, SV_PAD_BACK = 4, SV_PAD_GUIDE = 5, SV_PAD_START = 6,
-  SV_PAD_DPAD_UP = 11, SV_PAD_DPAD_DOWN = 12, SV_PAD_DPAD_LEFT = 13, SV_PAD_DPAD_RIGHT = 14
+  SV_PAD_DPAD_UP = 11, SV_PAD_DPAD_DOWN = 12, SV_PAD_DPAD_LEFT = 13, SV_PAD_DPAD_RIGHT = 14,
+  SV_PAD_LSHOULDER = 9, SV_PAD_RSHOULDER = 10,
+  /* The analog triggers as buttons, on a console that has shoulder buttons (Saturn). Above every SDL_GamepadButton. */
+  SV_PAD_LTRIGGER = 29, SV_PAD_RTRIGGER = 30
 };
 
 /* Which actions a console exposes for a player, and their labels there. */
 int sv_action_available(SvSystem system, int player, SvAction action);
 const char *sv_action_label(SvSystem system, SvAction action);
 const char *sv_system_name(SvSystem system);
+const char *sv_system_key(SvSystem system); /* short stable name: settings keys and screenshot files */
 
 void sv_settings_defaults(SvSettings *settings);
 void sv_bindings_defaults(SvSettings *settings, SvSystem system);

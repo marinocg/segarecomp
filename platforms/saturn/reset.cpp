@@ -262,7 +262,7 @@ int main(int argc, char **argv) {
   // field: the slice size is fixed, so a run stays deterministic.
 #ifdef SATURN_DISPLAY
   Display display;
-  if (!display.start()) {
+  if (!display.start(sat_disc_digest)) {
     std::cerr << SDL_GetError() << '\n';
     return 1;
   }
@@ -298,6 +298,10 @@ int main(int argc, char **argv) {
   if (status != SH2_BUDGET)
     std::cerr << "saturn-reset: stopped by " << board.unit << " sound_pc=" << board.audio.pc
               << " dsp_pc=" << board.dsp.pc << "\n";
+#ifdef SATURN_DISPLAY
+  if (status != SH2_BUDGET)
+    display.stopped(board.unit);
+#endif
   std::cout << "stop=" << status << " tick=" << board.now;
   for (const auto &chip : board.chip)
     std::cout << " chip=" << chip.id << " held=" << chip.held << " pc=" << chip.cpu.pc

@@ -6,25 +6,28 @@
 
 #define SV_SETTINGS_MAX_TEXT 32768u
 
-static const char *const system_keys[SV_SYSTEM_COUNT] = {"genesis", "sms"};
-static const char *const action_keys[SV_ACT_COUNT] = {"up", "down", "left", "right", "b1", "b2", "b3", "start", "pause"};
+static const char *const system_keys[SV_SYSTEM_COUNT] = {"genesis", "sms", "saturn"};
+static const char *const action_keys[SV_ACT_COUNT] = {"up", "down", "left", "right", "b1", "b2", "b3", "start", "pause", "b4", "b5", "b6", "l", "r"};
 static const char *const preset_names[SV_CRT_COUNT] = {"Pixel Perfect", "CRT Soft", "CRT Classic", "CRT Arcade", "Custom"};
 
-const char *sv_system_name(SvSystem system) { return system == SV_SYSTEM_SMS ? "Master System" : "Genesis"; }
+const char *sv_system_name(SvSystem system) { return system == SV_SYSTEM_SMS ? "Master System" : system == SV_SYSTEM_SATURN ? "Saturn" : "Genesis"; }
+const char *sv_system_key(SvSystem system) { return system_keys[(unsigned)system < SV_SYSTEM_COUNT ? (unsigned)system : 0u]; }
 const char *sv_crt_preset_name(SvCrtPreset preset) { return (unsigned)preset < SV_CRT_COUNT ? preset_names[preset] : preset_names[0]; }
 
 const char *sv_action_label(SvSystem system, SvAction action) {
-  static const char *const genesis[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-"};
-  static const char *const sms[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "Button 1", "Button 2", "-", "-", "Pause"};
+  static const char *const genesis[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-", "-", "-", "-", "-", "-"};
+  static const char *const sms[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "Button 1", "Button 2", "-", "-", "Pause", "-", "-", "-", "-", "-"};
+  static const char *const saturn[SV_ACT_COUNT] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "-", "X", "Y", "Z", "L", "R"};
   if ((unsigned)action >= SV_ACT_COUNT) return "-";
-  return system == SV_SYSTEM_SMS ? sms[action] : genesis[action];
+  return system == SV_SYSTEM_SMS ? sms[action] : system == SV_SYSTEM_SATURN ? saturn[action] : genesis[action];
 }
 
 int sv_action_available(SvSystem system, int player, SvAction action) {
   if (player < 0 || player >= SV_PLAYERS || (unsigned)action >= SV_ACT_COUNT) return 0;
   switch (action) {
     case SV_ACT_UP: case SV_ACT_DOWN: case SV_ACT_LEFT: case SV_ACT_RIGHT: case SV_ACT_BUTTON1: case SV_ACT_BUTTON2: return 1;
-    case SV_ACT_BUTTON3: case SV_ACT_START: return system == SV_SYSTEM_GENESIS;
+    case SV_ACT_BUTTON3: case SV_ACT_START: return system != SV_SYSTEM_SMS;
+    case SV_ACT_BUTTON4: case SV_ACT_BUTTON5: case SV_ACT_BUTTON6: case SV_ACT_SHOULDER_L: case SV_ACT_SHOULDER_R: return system == SV_SYSTEM_SATURN;
     case SV_ACT_PAUSE: return system == SV_SYSTEM_SMS && player == 0; /* the Pause button is a console button, wired to Player 1's slot only */
     default: return 0;
   }
@@ -61,17 +64,28 @@ void sv_bindings_defaults(SvSettings *s, SvSystem system) {
   /* Player 1 keyboard: arrows, Z/X/C, Return; the SMS Pause button is P (a console button, distinct from the host menu). */
   b->key[0][SV_ACT_UP] = SV_KEY_UP; b->key[0][SV_ACT_DOWN] = SV_KEY_DOWN; b->key[0][SV_ACT_LEFT] = SV_KEY_LEFT; b->key[0][SV_ACT_RIGHT] = SV_KEY_RIGHT;
   b->key[0][SV_ACT_BUTTON1] = SV_KEY_Z; b->key[0][SV_ACT_BUTTON2] = SV_KEY_X;
-  if (system == SV_SYSTEM_GENESIS) { b->key[0][SV_ACT_BUTTON3] = SV_KEY_C; b->key[0][SV_ACT_START] = SV_KEY_RETURN; }
+  if (system != SV_SYSTEM_SMS) { b->key[0][SV_ACT_BUTTON3] = SV_KEY_C; b->key[0][SV_ACT_START] = SV_KEY_RETURN; }
   else b->key[0][SV_ACT_PAUSE] = SV_KEY_P;
   /* Player 2 keyboard: I/K/J/L, U/O(/P), Right Shift. */
   b->key[1][SV_ACT_UP] = SV_KEY_I; b->key[1][SV_ACT_DOWN] = SV_KEY_K; b->key[1][SV_ACT_LEFT] = SV_KEY_J; b->key[1][SV_ACT_RIGHT] = SV_KEY_L;
   b->key[1][SV_ACT_BUTTON1] = SV_KEY_U; b->key[1][SV_ACT_BUTTON2] = SV_KEY_O;
-  if (system == SV_SYSTEM_GENESIS) { b->key[1][SV_ACT_BUTTON3] = SV_KEY_P; b->key[1][SV_ACT_START] = SV_KEY_RSHIFT; }
+  if (system != SV_SYSTEM_SMS) { b->key[1][SV_ACT_BUTTON3] = SV_KEY_P; b->key[1][SV_ACT_START] = SV_KEY_RSHIFT; }
+  if (system == SV_SYSTEM_SATURN) {   /* the upper row sits above A B C: A S D over Z X C, with Q and W as L and R; Player 2: Y G H, B N */
+    b->key[0][SV_ACT_BUTTON4] = SV_KEY_A; b->key[0][SV_ACT_BUTTON5] = SV_KEY_S; b->key[0][SV_ACT_BUTTON6] = SV_KEY_D;
+    b->key[0][SV_ACT_SHOULDER_L] = SV_KEY_Q; b->key[0][SV_ACT_SHOULDER_R] = SV_KEY_W;
+    b->key[1][SV_ACT_BUTTON4] = SV_KEY_Y; b->key[1][SV_ACT_BUTTON5] = SV_KEY_G; b->key[1][SV_ACT_BUTTON6] = SV_KEY_H;
+    b->key[1][SV_ACT_SHOULDER_L] = SV_KEY_B; b->key[1][SV_ACT_SHOULDER_R] = SV_KEY_N;
+  }
   /* Gamepads: the same layout for both players (each player uses the pad assigned to its slot). */
   for (p = 0; p < SV_PLAYERS; ++p) {
     b->pad[p][SV_ACT_UP] = SV_PAD_DPAD_UP; b->pad[p][SV_ACT_DOWN] = SV_PAD_DPAD_DOWN; b->pad[p][SV_ACT_LEFT] = SV_PAD_DPAD_LEFT;
     b->pad[p][SV_ACT_RIGHT] = SV_PAD_DPAD_RIGHT; b->pad[p][SV_ACT_BUTTON1] = SV_PAD_SOUTH; b->pad[p][SV_ACT_BUTTON2] = SV_PAD_EAST;
     if (system == SV_SYSTEM_GENESIS) { b->pad[p][SV_ACT_BUTTON3] = SV_PAD_WEST; b->pad[p][SV_ACT_START] = SV_PAD_START; }
+    if (system == SV_SYSTEM_SATURN) {
+      b->pad[p][SV_ACT_BUTTON3] = SV_PAD_RSHOULDER; b->pad[p][SV_ACT_START] = SV_PAD_START;
+      b->pad[p][SV_ACT_BUTTON4] = SV_PAD_WEST; b->pad[p][SV_ACT_BUTTON5] = SV_PAD_NORTH; b->pad[p][SV_ACT_BUTTON6] = SV_PAD_LSHOULDER;
+      b->pad[p][SV_ACT_SHOULDER_L] = SV_PAD_LTRIGGER; b->pad[p][SV_ACT_SHOULDER_R] = SV_PAD_RTRIGGER;
+    }
   }
   if (system == SV_SYSTEM_SMS) b->pad[0][SV_ACT_PAUSE] = SV_PAD_START;
 }
@@ -85,6 +99,7 @@ void sv_settings_defaults(SvSettings *s) {
   s->menu_key = SV_KEY_ESCAPE;
   sv_bindings_defaults(s, SV_SYSTEM_GENESIS);
   sv_bindings_defaults(s, SV_SYSTEM_SMS);
+  sv_bindings_defaults(s, SV_SYSTEM_SATURN);
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -161,8 +176,9 @@ static int match_binding(const char *key, int *sys, int *player, int *action, in
   for (i = 0; buffer[i] != '\0' && n < 5; ++i)
     if (buffer[i] == '.') { buffer[i] = '\0'; part[n++] = buffer + i + 1; }
   if (n != 5 || strcmp(part[0], "bind") != 0) return 0;
-  for (i = 0; i < SV_SYSTEM_COUNT; ++i) if (strcmp(part[1], system_keys[i]) == 0) *sys = i;
-  if (strcmp(part[1], system_keys[0]) != 0 && strcmp(part[1], system_keys[1]) != 0) return 0;
+  for (i = 0; i < SV_SYSTEM_COUNT && strcmp(part[1], system_keys[i]) != 0; ++i) {}
+  if (i == SV_SYSTEM_COUNT) return 0;
+  *sys = i;
   if (strcmp(part[2], "p1") == 0) *player = 0; else if (strcmp(part[2], "p2") == 0) *player = 1; else return 0;
   if (strcmp(part[3], "key") == 0) *is_pad = 0; else if (strcmp(part[3], "pad") == 0) *is_pad = 1; else return 0;
   for (i = 0; i < SV_ACT_COUNT; ++i)

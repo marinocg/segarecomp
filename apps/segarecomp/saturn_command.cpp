@@ -31,6 +31,7 @@ using segarecomp_cli::run_process;
 namespace {
 
 constexpr const char *kCacheVersion = "segarecomp.saturn_build.objects.v1";
+constexpr const char *kViewerFoundation[] = {"sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c", "sv_host.c", "sv_pages.c", "sv_draw.c"};
 static_assert(segarecomp::kSaturnMaxTrackBytes == std::uint64_t{SAT_MAX_SECTORS} * 2048U);
 
 struct Failure {
@@ -243,7 +244,10 @@ class Builder {
     for (const auto &entry : fs::directory_iterator(saturn, ec))
       if (entry.path().extension() == ".c") units.push_back(entry.path());
     const bool viewer = final && o_.viewer;
-    if (viewer) defines.push_back("-DSATURN_DISPLAY");
+    if (viewer) {
+      defines.push_back("-DSATURN_DISPLAY");
+      for (const char *name : kViewerFoundation) units.push_back(o_.runtime_dir / "libs/viewer/src" / name);
+    }
     units.push_back(saturn / "reset.cpp");
     units.push_back(o_.runtime_dir / "libs/media/src/sha256.cpp");
     std::sort(units.begin(), units.end());
@@ -267,15 +271,22 @@ class Builder {
     material += read_text(o_.output / "cc-version.txt");
     for (const auto &a : o_.cc_args) material += "arg " + a + "\n";
     for (const auto &a : o_.cxx_args) material += "cxxarg " + a + "\n";
-    std::vector<fs::path> headers;
-    for (const char *dir : {"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"}) {
-      std::error_code ec;
-      for (fs::recursive_directory_iterator it(o_.runtime_dir / dir, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_regular_file() && (it->path().extension() == ".h" || it->path().extension() == ".hpp")) headers.push_back(it->path());
-    }
-    if (headers.empty() || !fs::exists(o_.runtime_dir / "platforms/saturn/reset.cpp")) return Failure{"setup", "the Saturn runtime sources were not found under the runtime folder"};
-    std::sort(headers.begin(), headers.end());
-    for (const auto &h : headers) material += fs::relative(h, o_.runtime_dir).generic_string() + " " + sha_of(read_text(h)) + "\n";
+    const auto digests = [&](std::initializer_list<const char *> dirs) {
+      std::vector<fs::path> headers;
+      for (const char *dir : dirs) {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(o_.runtime_dir / dir, ec), end; !ec && it != end; it.increment(ec))
+          if (it->is_regular_file() && (it->path().extension() == ".h" || it->path().extension() == ".hpp")) headers.push_back(it->path());
+      }
+      std::sort(headers.begin(), headers.end());
+      std::string text;
+      for (const auto &h : headers) text += fs::relative(h, o_.runtime_dir).generic_string() + " " + sha_of(read_text(h)) + "\n";
+      return text;
+    };
+    const std::string runtime = digests({"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"});
+    if (runtime.empty() || !fs::exists(o_.runtime_dir / "platforms/saturn/reset.cpp")) return Failure{"setup", "the Saturn runtime sources were not found under the runtime folder"};
+    material += runtime;
+    viewer_key_ = digests({"libs/viewer/include", "libs/viewer/src"});   // only the program's own unit and the viewer's depend on these
     key_base_ = sha_of(material);
     return std::nullopt;
   }
@@ -296,6 +307,11 @@ class Builder {
         command.insert(command.end(), driver.begin(), driver.end());
         command.insert(command.end(), {cxx ? "-std=c++20" : "-std=c11", "-w", "-O" + o_.optimize});
         for (const char *dir : {"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"}) command.push_back("-I" + (o_.runtime_dir / dir).string());
+        const bool host = unit.parent_path() == o_.runtime_dir / "libs/viewer/src";   // the shared in-game viewer (ADR 0120)
+        if (cxx || host) material += "\n" + viewer_key_;
+        if (cxx || host)
+          for (const char *dir : {"libs/viewer/include", "libs/viewer/src"}) command.push_back("-I" + (o_.runtime_dir / dir).string());
+        if (host && !o_.sdl3_include.empty()) command.push_back("-I" + o_.sdl3_include.string());
         if (cxx) {
           for (const auto &d : defines) command.push_back(d), material += "\n" + d;
           if (!o_.sdl3_include.empty()) command.push_back("-I" + o_.sdl3_include.string());
@@ -362,7 +378,7 @@ class Builder {
   Options o_;
   std::ofstream log_;
   fs::path track_;
-  std::string disc_sha_, firmware_sha_, map_sha_, key_base_;
+  std::string disc_sha_, firmware_sha_, map_sha_, key_base_, viewer_key_;
   bool derivations_ = false, has_sound_ = false, has_dsp_ = false;
 };
 

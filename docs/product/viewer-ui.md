@@ -1,6 +1,6 @@
 # Shared in-game viewer: implemented behavior and review
 
-Genesis and Master System use the same strict-C11 SDL3 host UI, not the same
+Genesis, Master System, Sega CD and Saturn use the same strict-C11 SDL3 host UI, not the same
 console execution loop. Gameplay has no permanent menu chrome. Esc, Back/Select
 (Nintendo minus) or Guide/Home opens host pause; execution is blocked until the
 overlay closes. **Start/Plus is a guest input**, not a menu shortcut. SMS Pause

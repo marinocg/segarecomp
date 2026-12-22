@@ -21,8 +21,13 @@ the launcher on their behalf, make a program from a disc they own?
    assumptions a title may need. The user is not asked.
 5. **The program describes itself** (`--describe`), so the launcher can check that it was
    built from the files it has. A new save file starts as formatted backup RAM.
-6. **The viewer is the existing Saturn window**, with a keyboard and gamepad mapping for all
-   thirteen buttons. It is not yet the shared viewer with menus, rewind and settings.
+6. **The viewer is the shared in-game host** (`libs/viewer`, ADR 0120), compiled with the program
+   like every other console's. `display.hpp` is the Saturn adapter: it converts a finished field to
+   RGB, maps the shared controls to the pad, paces fields and shows a stop. The host gained a
+   `saturn` control set: X, Y, Z, L and R, with the analog triggers bindable as buttons (so the
+   two-trigger rewind chord is off here). A press lasts at least four fields, because a program
+   slower than the console would otherwise shorten a quick tap until the title misses it. Save
+   states, rewind and reset are shown as unavailable: the machine has no snapshot or proven reset.
 
 7. **The generated C carries code, not the disc.** A position-independent image keeps the
    instruction word at each admitted offset and one bit saying it is one; one table maps a

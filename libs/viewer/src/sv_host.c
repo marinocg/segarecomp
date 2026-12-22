@@ -379,6 +379,12 @@ static void common_event(SvHost *h, const SDL_Event *e) {
         if (h->pads[i].id == e->gaxis.which) {
           if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) h->pads[i].ax = e->gaxis.value;
           else if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) h->pads[i].ay = e->gaxis.value;
+          else if (h->cfg.system == SV_SYSTEM_SATURN && (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+            const int button = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SV_PAD_LTRIGGER : SV_PAD_RTRIGGER;   /* game buttons here: pressed past half travel, released below a quarter */
+            const int held = (int)(h->pads[i].buttons >> (unsigned)button & 1u);
+            if (!held && e->gaxis.value > 16000) handle_pad_button(h, e->gaxis.which, button, 1);
+            else if (held && e->gaxis.value < 8000) handle_pad_button(h, e->gaxis.which, button, 0);
+          }
         }
       if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) h->trigger_l = e->gaxis.value;       /* SEG-131: the two-trigger rewind shortcut */
       else if (e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) h->trigger_r = e->gaxis.value;
@@ -412,7 +418,7 @@ static uint16_t sample_player(SvHost *h, int player) {
       if (a == SV_ACT_UP && dy < 0) on = 1;
       if (a == SV_ACT_DOWN && dy > 0) on = 1;
     }
-    if (a == SV_ACT_PAUSE && !on) { /* a tap shorter than a sample still presses the console Pause button once */
+    if ((a == SV_ACT_PAUSE || h->cfg.system == SV_SYSTEM_SATURN) && !on) { /* a tap shorter than a sample still presses the button once (a Saturn field can take long) */
       if (b->key[player][a] > 0 && b->key[player][a] < 512 && h->key_latch[b->key[player][a]]) on = 1;
       if (slot >= 0 && b->pad[player][a] >= 0 && b->pad[player][a] < 32 && ((h->pads[slot].latched >> (unsigned)b->pad[player][a]) & 1u)) on = 1;
     }
@@ -749,7 +755,7 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
     char l1[64], l2[64], l3[64];
     const char *aspect = h->settings.video.aspect == SV_ASPECT_4_3 ? "4:3" : "Square pixels";
     int w, k;
-    snprintf(l1, sizeof l1, "System: %s   %.0f FPS", h->cfg.system == SV_SYSTEM_SMS ? "MASTER SYSTEM" : "GENESIS", h->fps);
+    snprintf(l1, sizeof l1, "System: %s   %.0f FPS", h->cfg.system == SV_SYSTEM_SMS ? "MASTER SYSTEM" : h->cfg.system == SV_SYSTEM_SATURN ? "SATURN" : "GENESIS", h->fps);
     snprintf(l2, sizeof l2, "Aspect: %s", aspect);
     snprintf(l3, sizeof l3, "Effect: %s", sv_crt_preset_name(h->settings.video.preset));
     w = sv_ui_text_w(SV_FONT_BODY, u, l1);
@@ -880,10 +886,10 @@ int sv_host_screenshot(SvHost *h, char *path_out, size_t cap) {
   SDL_GetCurrentTime(&now);
   if (!SDL_TimeToDateTime(now, &dt, true)) memset(&dt, 0, sizeof dt);
 #if SDL_VERSION_ATLEAST(3, 4, 0)
-  snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.png", dir, h->cfg.system == SV_SYSTEM_SMS ? "sms" : "genesis", dt.year, dt.month, dt.day,
+  snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.png", dir, sv_system_key(h->cfg.system), dt.year, dt.month, dt.day,
            dt.hour, dt.minute, dt.second, (unsigned long long)h->frames_presented);
 #else
-  snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.bmp", dir, h->cfg.system == SV_SYSTEM_SMS ? "sms" : "genesis", dt.year, dt.month, dt.day,
+  snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.bmp", dir, sv_system_key(h->cfg.system), dt.year, dt.month, dt.day,
            dt.hour, dt.minute, dt.second, (unsigned long long)h->frames_presented);
 #endif
   surface = SDL_CreateSurfaceFrom(h->last_w, h->last_h, SDL_PIXELFORMAT_RGB24, h->last_rgb, h->last_w * 3);
@@ -2054,6 +2060,10 @@ static void run_menu(SvHost *h) {
         else if (b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_GUIDE) sv_pages_close(h);
         else if (button_to_nav(b) == SV_NAV_BACK) sv_pages_back(h);
         else if (button_to_nav(b) != SV_NAV_NONE) sv_pages_apply(h, sv_menu_navigate(&h->menu, button_to_nav(b)));
+      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && h->listen.kind == SV_LISTEN_PAD && h->cfg.system == SV_SYSTEM_SATURN && e.gaxis.value > 16000 &&
+                 (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+        h->last_input_pad = 1;
+        sv_pages_listen_pad(h, e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SV_PAD_LTRIGGER : SV_PAD_RTRIGGER);
       } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && h->listen.kind == SV_LISTEN_NONE) {
         const int dir = sv_axis_direction(e.gaxis.value, h->settings.deadzone);
         if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY && dir != stick_dir_y) {
@@ -2356,7 +2366,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
     sv_perf_resync(h->perf, paused_from);   /* a pause is not a slow frame: the interval clock restarts and the pause is reported separately */
   }
   {  /* both analog triggers held for a short, debounced interval (a deliberate chord, never a game input); re-armed when a trigger is released */
-    const int both = h->trigger_l > 16000 && h->trigger_r > 16000;
+    const int both = h->trigger_l > 16000 && h->trigger_r > 16000 && h->cfg.system != SV_SYSTEM_SATURN;   /* there the triggers are L and R */
     if (!both) { h->trigger_since = 0u; if (h->trigger_l < 8000 || h->trigger_r < 8000) h->trigger_latched = 0; }
     else if (h->trigger_since == 0u) h->trigger_since = SDL_GetTicks();
     else if (!h->trigger_latched && SDL_GetTicks() - h->trigger_since >= 350u) { h->trigger_latched = 1; want_rewind = 1; }
