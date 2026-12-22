@@ -604,6 +604,9 @@ static void hint_tests(SvHost *host, Fake *f, const SvStateProvider *provider) {
   sv_host_toast(host, "");
   CHECK(!sv_draw_rewind_hint(host, 640, 448), "clearing the notifications clears it");
   hint_again(host, 3000u);
+  SDL_DestroySurface(sv_host_capture_output(host));
+  CHECK(host->hint_done, "an automated picture of the window never shows it");
+  hint_again(host, 3000u);
   tap(SV_KEY_ESCAPE);
   {
     const Step steps[] = {{SV_KEY_ESCAPE, NULL}};
@@ -747,6 +750,15 @@ int main(void) {
   hint_tests(host, &f, &provider);
 
   sv_host_close(host);
+  SDL_setenv_unsafe("SEGARECOMP_VIEWER_CAPTURE_DIR", ".", 1);
+  SDL_setenv_unsafe("SEGARECOMP_VIEWER_CAPTURE_FRAMES", "1000000", 1);
+  {
+    SvHost *captured = open_host("sv_state_test_capture.cfg");
+    CHECK(captured != NULL && captured->capture_count == 1 && captured->hint_done, "nor does a session whose frames are captured");
+    if (captured != NULL) sv_host_close(captured);
+  }
+  SDL_unsetenv_unsafe("SEGARECOMP_VIEWER_CAPTURE_DIR");
+  SDL_unsetenv_unsafe("SEGARECOMP_VIEWER_CAPTURE_FRAMES");
   printf(failures == 0 ? "sv_state_test: ok\n" : "sv_state_test: %d failure(s)\n", failures);
   return failures == 0 ? 0 : 1;
 }

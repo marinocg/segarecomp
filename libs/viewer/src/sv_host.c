@@ -1115,6 +1115,7 @@ const char *sv_host_renderer_name(const SvHost *h) { const char *n = SDL_GetRend
 int sv_host_menu_open(const SvHost *h) { return h->menu_open; }
 
 SDL_Surface *sv_host_capture_output(SvHost *h) {
+  h->hint_done = 1;   /* as in capture_parse */
   draw_scene(h, 1);
   return SDL_RenderReadPixels(h->renderer, NULL);
 }
@@ -1454,6 +1455,7 @@ static void capture_parse(SvHost *h) {
   h->capture_all_styles = SDL_getenv("SEGARECOMP_VIEWER_CAPTURE_ALL_STYLES") != NULL;
   if (dir == NULL || list == NULL || *dir == '\0' || strlen(dir) >= sizeof h->capture_dir) return;
   snprintf(h->capture_dir, sizeof h->capture_dir, "%s", dir);
+  h->hint_done = 1;   /* a captured frame is compared: nothing in it may depend on the host's clock (ADR 0394) */
   while (*list != '\0' && h->capture_count < SV_CAPTURE_MAX) {
     char *end = NULL;
     const unsigned long long n = strtoull(list, &end, 10);
