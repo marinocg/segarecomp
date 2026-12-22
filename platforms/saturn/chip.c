@@ -279,9 +279,10 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
     if (result != SH2_OK)
       return result;
   }
-  if (dst)
+  if (dst) {
     sat_write_be(dst, w, x);
-  else {
+    sat_changed(m, dst, w);
+  } else {
     sh2_stop result = sat_video_bus(m->video, now, pd, w, 1, &x);
     if (result != SH2_OK)
       return result;
@@ -339,8 +340,8 @@ sh2_stop sat_receive_frame(sat_chip *c, unsigned frame, unsigned bits) {
   }
   unsigned data = (r->smr & 64) ? 7 : 8, parity = (r->smr >> 5) & 1,
            stops = 1u + ((r->smr >> 3) & 1);
-  if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due || bits != 1 + data + parity + stops || (frame & 1) ||
-      (frame >> bits))
+  if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due || bits != 1 + data + parity + stops ||
+      (frame & 1) || (frame >> bits))
     return SH2_BAD_INPUT;
   if (UINT64_MAX - c->board->now < frame_ticks(r))
     return SH2_CYCLE_OVERFLOW;
@@ -767,13 +768,14 @@ uint64_t sat_chip_due(const sat_chip *c) {
 uint64_t sat_chip_quiet(const sat_chip *c) {
   const sat_onchip *r = &c->io;
   uint64_t t = c->capture ? c->capture_due : UINT64_MAX;
-  const uint64_t events[] = {r->dma_due, r->watchdog_due, r->serial_due, r->rx_due};
-  for (unsigned i = 0; i < 4; ++i)
+  const uint64_t events[] = {r->watchdog_due, r->serial_due, r->rx_due};
+  for (unsigned i = 0; i < 3; ++i)
     if (events[i] && events[i] < t)
       t = events[i];
   if (r->configured && r->timer_due) {
     // Overflow and both compare values set flags; the last also may clear.
-    unsigned n = 0x10000u - r->frc, a = (r->ocra - r->frc) & 0xffffu, b = (r->ocrb - r->frc) & 0xffffu;
+    unsigned n = 0x10000u - r->frc, a = (r->ocra - r->frc) & 0xffffu,
+             b = (r->ocrb - r->frc) & 0xffffu;
     if (a && a < n)
       n = a;
     if (b && b < n)
@@ -784,7 +786,8 @@ uint64_t sat_chip_quiet(const sat_chip *c) {
   }
   if (r->refresh_due) {
     unsigned n = (r->rtcor - r->rtcnt) & 255u;
-    uint64_t at = r->refresh_due + (uint64_t)((n ? n : 256u) - 1) * refresh_period[(r->rtcsr >> 3) & 7];
+    uint64_t at =
+        r->refresh_due + (uint64_t)((n ? n : 256u) - 1) * refresh_period[(r->rtcsr >> 3) & 7];
     if (at < t)
       t = at;
   }

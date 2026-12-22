@@ -445,9 +445,9 @@ static inline int shows(const window_line *w, unsigned x, int sprite) {
 }
 
 typedef struct {
-  unsigned fmt, bitmap, width, height, base, pal, special;  // bitmap
+  unsigned fmt, bitmap, width, height, base, pal, special; // bitmap
   unsigned ctl, shift, bytes, plane, wide, tall, planes, bank, map[16];
-  unsigned opaque, offset, names, pixels;  // banks a fetch may use, as a mask
+  unsigned opaque, offset, names, pixels; // banks a fetch may use, as a mask
   int rot, over, by_character;
   unsigned cell_x, cell_y, tile, flip, cell_pal, cell_special;
   int granted;
@@ -493,11 +493,13 @@ static surface surface_of(const sat_video *v, unsigned n, int rot, unsigned para
   s.over = rot && (s.plane & 8);
   unsigned base = rot ? 0x50 + param * 16 : 0x40 + n * 4;
   for (unsigned map = 0; map < s.planes * s.planes; ++map)
-    s.map[map] = (s.bank * 64 + ((reg(v, base + (map & ~1u)) >> (8 * (map & 1))) & 63)) & ~(s.wide * s.tall - 1);
+    s.map[map] = (s.bank * 64 + ((reg(v, base + (map & ~1u)) >> (8 * (map & 1))) & 63)) &
+                 ~(s.wide * s.tall - 1);
   return s;
 }
 
-static inline unsigned pixel_of(const sat_video *v, surface *s, unsigned x, unsigned y, unsigned *priority) {
+static inline unsigned pixel_of(const sat_video *v, surface *s, unsigned x, unsigned y,
+                                unsigned *priority) {
   unsigned addr, pixel, pal, special;
   if (s->bitmap) {
     if (s->over && (x >= s->width || y >= s->height))
@@ -514,8 +516,10 @@ static inline unsigned pixel_of(const sat_video *v, surface *s, unsigned x, unsi
       s->granted = !(s->over && (px >= s->wide * s->planes || py >= s->tall * s->planes));
       if (s->granted) {
         unsigned map = (py / s->tall % s->planes) * s->planes + px / s->wide % s->planes;
-        unsigned page = s->map[map] + py % s->tall * s->wide + px % s->wide, side = 512u >> s->shift;
-        unsigned name = (page * side * side + (y % 512 >> s->shift) * side + (x % 512 >> s->shift)) * s->bytes;
+        unsigned page = s->map[map] + py % s->tall * s->wide + px % s->wide,
+                 side = 512u >> s->shift;
+        unsigned name =
+            (page * side * side + (y % 512 >> s->shift) * side + (x % 512 >> s->shift)) * s->bytes;
         s->granted = s->names >> ((name >> 17) & 3) & 1;
         unsigned data = vr(v, name);
         if (s->bytes == 4) {
@@ -542,7 +546,8 @@ static inline unsigned pixel_of(const sat_video *v, surface *s, unsigned x, unsi
       x ^= size - 1;
     if (s->flip & 2)
       y ^= size - 1;
-    pixel = (((y & (size - 1)) >> 3) * (size >> 3) + ((x & (size - 1)) >> 3)) * 64 + (y & 7) * 8 + (x & 7);
+    pixel = (((y & (size - 1)) >> 3) * (size >> 3) + ((x & (size - 1)) >> 3)) * 64 + (y & 7) * 8 +
+            (x & 7);
     addr = s->tile * 32;
     pal = s->cell_pal;
     special = s->cell_special;
@@ -585,7 +590,8 @@ static turning turning_of(const sat_video *v, unsigned param, unsigned y) {
   turning t = {.ctl = reg(v, 0xb4) >> (param * 8)};
   unsigned p = (table(v, 0xbc) & ~255u) + 128 * param;
   const int64_t from[] = {fixed(v, p, 29) + (int64_t)y * fixed(v, p + 12, 19),
-                          fixed(v, p + 4, 29) + (int64_t)y * fixed(v, p + 16, 19), fixed(v, p + 8, 29)};
+                          fixed(v, p + 4, 29) + (int64_t)y * fixed(v, p + 16, 19),
+                          fixed(v, p + 8, 29)};
   const int64_t along[] = {fixed(v, p + 20, 19), fixed(v, p + 24, 19), 0};
   t.k[0] = fixed(v, p + 76, 24);
   t.k[1] = fixed(v, p + 80, 24);
@@ -603,8 +609,8 @@ static turning turning_of(const sat_video *v, unsigned param, unsigned y) {
       t.at[i] += coeff * (from[j] - pivot);
       t.step[i] += coeff * along[j];
     }
-    t.origin[i] =
-        signbits(vr(v, p + 60 + 2 * i), 14) * 65536LL + fixed(v, p + 68 + 4 * i, 30) + (start >> 16);
+    t.origin[i] = signbits(vr(v, p + 60 + 2 * i), 14) * 65536LL + fixed(v, p + 68 + 4 * i, 30) +
+                  (start >> 16);
   }
   return t;
 }
@@ -715,7 +721,8 @@ static void draw_line(sat_video *v, unsigned y) {
   windows[5] = window_of(v, 5, y);
   const unsigned back = table(v, 0xac);
   const unsigned backdrop = back ? vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0)) & 32767 : 0;
-  const unsigned lined = reg(v, 0xe8), line_at = table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0);
+  const unsigned lined = reg(v, 0xe8),
+                 line_at = table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0);
   const unsigned line_color = palette(v, vr(v, line_at) & 2047);
   const unsigned mixing = reg(v, 0xec), shifting = reg(v, 0x110), shadows = reg(v, 0xe2);
   const unsigned threshold = (sp >> 8) & 7, condition = (sp >> 12) & 3, direct_on = sp & 32;
@@ -725,7 +732,8 @@ static void draw_line(sat_video *v, unsigned y) {
     unsigned sx = x / (width > 352 ? 2u : 1u), pixel;
     if (v->tvmr & 2) {
       unsigned column = frame_axis(v, 0, sx, y) & 511, line = frame_axis(v, 1, sx, y);
-      pixel = (v->tvmr & 1) ? front[(line & 511) * 512 + column] : word(front + 2 * ((line & 255) * 512 + column));
+      pixel = (v->tvmr & 1) ? front[(line & 511) * 512 + column]
+                            : word(front + 2 * ((line & 255) * 512 + column));
     } else if (v->tvmr & 1)
       pixel = front[(y & 255) * 1024 + x];
     else
@@ -762,7 +770,8 @@ static void draw_line(sat_video *v, unsigned y) {
       if (direct)
         color = pixel & 32767;
       else if (sprite.normal_shadow || (sprite.msb_shadow && pixel == 32768)) {
-        shadow = p && p >= first && (shadows & (1u << layer)) && (sprite.normal_shadow || (shadows & 256));
+        shadow = p && p >= first && (shadows & (1u << layer)) &&
+                 (sprite.normal_shadow || (shadows & 256));
         drawn = 0;
         color = 0;
       } else {
@@ -794,7 +803,7 @@ static void draw_line(sat_video *v, unsigned y) {
   }
 }
 
-void sat_video_scan(sat_video *v) {
+static void draw(sat_video *v) {
   unsigned y = (reg(v, 0) & 192) == 192 ? v->line * 2 + v->field : v->line;
   if (!(reg(v, 0) & 32768))
     memset(v->frame[y], 0, v->width * sizeof v->frame[0][0]);
@@ -804,6 +813,65 @@ void sat_video_scan(sat_video *v) {
     for (unsigned x = 0; x < v->width; x++)
       v->frame[y][x] = (uint16_t)composite(v, x, y);
 }
+void sat_video_scan(sat_video *v) {
+  if (!v->defer || v->noted == sizeof v->note / sizeof *v->note) {
+    draw(v);
+    return;
+  }
+  sat_line *n = &v->note[v->noted++];
+  memcpy(n->reg, v->reg, sizeof n->reg);
+  n->line = v->line, n->width = v->width, n->field = v->field;
+  n->cycles = v->cycles, n->tvmr = v->tvmr;
+}
+
+// Draws noted lines from the memories as they are now.
+static void catch_up(sat_video *v) {
+  const sat_line now = {
+      .line = v->line, .width = v->width, .field = v->field, .cycles = v->cycles, .tvmr = v->tvmr};
+  uint8_t reg_now[sizeof v->reg];
+  memcpy(reg_now, v->reg, sizeof reg_now);
+  for (unsigned i = 0; i < v->noted; ++i) {
+    const sat_line *n = &v->note[i];
+    memcpy(v->reg, n->reg, sizeof v->reg);
+    v->line = n->line, v->width = n->width, v->field = n->field;
+    v->cycles = n->cycles, v->tvmr = n->tvmr;
+    draw(v);
+  }
+  memcpy(v->reg, reg_now, sizeof reg_now);
+  v->line = now.line, v->width = now.width, v->field = now.field;
+  v->cycles = now.cycles, v->tvmr = now.tvmr;
+  v->noted = 0;
+}
+
+static void draw_early(sat_video *v) {
+  for (unsigned i = 0; i < v->noted; ++i) {
+    const sat_line *n = &v->note[i];
+    v->early[(n->reg[1] & 192) == 192 ? n->line * 2 + n->field : n->line] = 1;
+  }
+  catch_up(v);
+}
+
+void sat_video_take(sat_video *v, sat_video *picture) {
+  // Lines drawn early, because something they use was about to change.
+  for (unsigned y = 0; y < v->output_height; ++y)
+    if (v->early[y]) {
+      memcpy(picture->frame[y], v->frame[y], sizeof v->frame[y]);
+      v->early[y] = 0;
+    }
+  memcpy(picture->v2, v->v2, sizeof v->v2);
+  memcpy(picture->cram, v->cram, sizeof v->cram);
+  memcpy(picture->fb[0], v->fb[v->front], sizeof v->fb[0]);
+  picture->front = 0;
+  memcpy(picture->note, v->note, v->noted * sizeof *v->note);
+  picture->noted = v->noted;
+  picture->reference = v->reference;
+  picture->width = v->width;
+  picture->output_height = v->output_height;
+  v->noted = 0;
+}
+
+void sat_picture_draw(sat_video *picture) { catch_up(picture); }
+
 static int coord(const uint8_t *p) {
   unsigned u = word(p);
   return u < 32768 ? (int)u : (int)u - 65536;
@@ -1113,7 +1181,12 @@ void sat_video_init(sat_video *v, uint64_t now) {
 
 void sat_video_reset(sat_video *v, uint64_t now) {
   unsigned pal = v->pal;
+  // How to draw is the host's choice; the console's reset does not undo it.
+  const int reference = v->reference, defer = v->defer;
   sat_video_init(v, now);
+  v->reference = reference;
+  v->defer = defer;
+  memset(v->early, defer != 0, sizeof v->early); // the reset cleared every row
   if (pal) {
     v->pal = 1;
     v->lines = 313;
@@ -1149,6 +1222,8 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
     return memory(v->v1 + (a - SAT_V1), w, write, value);
   if (a - SAT_FB <= sizeof v->fb[0] - w)
     return memory(v->fb[v->front ^ 1] + (a - SAT_FB), w, write, value);
+  if (write && v->noted && (a - SAT_V2 < sizeof v->v2 || a - SAT_CRAM < sizeof v->cram))
+    draw_early(v);
   if (a - SAT_V2 <= sizeof v->v2 - w) {
     if ((reg(v, 0) & 32768) && !v->hblank && v->line < v->height && !grant(v, a - SAT_V2, 14))
       return SH2_TIMING_UNAVAILABLE;
@@ -1302,6 +1377,8 @@ sh2_stop sat_video_edge(sat_video *v) {
     if (!v->line) {
       if (!v->done && ((v->drawn && !v->manual) || v->exchange)) {
         v->lopr = v->copr;
+        if (v->noted) // they show the buffer that is about to go
+          draw_early(v);
         v->front ^= 1;
         v->drawn = 0;
       }

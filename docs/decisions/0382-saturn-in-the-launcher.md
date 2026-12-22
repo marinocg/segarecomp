@@ -33,5 +33,5 @@ derivation or a container is?
 
 - The window test covers the three containers, both map sources, a tampered and an absent
   map, a wrong BIOS, another console's disc and a damaged CHD, with a synthetic disc.
-- The game page states the experimental limits: silent, possibly slow, may stop.
+- The game page states the experimental limits: no CD audio tracks, possibly slow, may stop.
 - Mods, widescreen, the shared in-game menu and CD audio tracks are not available.

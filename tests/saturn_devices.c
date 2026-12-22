@@ -224,6 +224,46 @@ static void renderers(void) {
       assert(!"the renderers differ");
     }
   }
+  // Pictures drawn later, from noted lines, while the console keeps writing to video memory.
+  static sat_video later, picture;
+  for (unsigned round = 0; round < 60; ++round) {
+    start();
+    sat_video_init(&video, 0);
+    for (unsigned i = 0; i < sizeof video.v2; ++i)
+      video.v2[i] = (uint8_t)(NEXT() & 63);
+    for (unsigned i = 0; i < sizeof video.cram; ++i)
+      video.cram[i] = (uint8_t)NEXT();
+    for (unsigned i = 0; i < sizeof video.fb[0]; ++i)
+      video.fb[0][i] = NEXT() & 3 ? 0 : (uint8_t)NEXT();
+    later = video;
+    later.defer = 1;
+    sat_video_init(&picture, 0);
+    for (unsigned field = 0; field < 3; ++field) {
+      for (unsigned y = 0; y < 224; ++y) {
+        if (!(NEXT() & 15))
+          for (unsigned i = 0; i < 0x120; ++i)
+            video.reg[i] = later.reg[i] = i == 1 ? (uint8_t)(round % 3 ? 0 : 0xc0) : NEXT() & 1 ? (uint8_t)NEXT() : 0;
+        video.reg[0] = later.reg[0] = 0x80;
+        video.line = later.line = y;
+        video.hblank = later.hblank = 1;
+        for (unsigned writes = NEXT() % 40; writes < 2; ++writes) {
+          uint32_t value = NEXT(), other = value;
+          uint32_t at = writes ? SAT_CRAM + (NEXT() & 0xffc) : SAT_V2 + (NEXT() & 0x7fffc);
+          assert(sat_video_bus(&video, 0, at, 4, 1, &value) == SH2_OK && sat_video_bus(&later, 0, at, 4, 1, &other) == SH2_OK);
+        }
+        sat_video_scan(&video);
+        sat_video_scan(&later);
+      }
+      video.output_height = later.output_height = round % 3 ? 224 : 448;
+      sat_video_take(&later, &picture);
+      memset(later.v2, 0, 4096); // the console moves on
+      sat_picture_draw(&picture);
+      memcpy(later.v2, video.v2, 4096);
+      assert(!memcmp(picture.frame, video.frame, video.output_height * sizeof video.frame[0]));
+      video.field ^= 1;
+      later.field ^= 1;
+    }
+  }
 #undef NEXT
 }
 

@@ -28,5 +28,6 @@ and needs no memory capture. The launcher does all of this for the player
 `--describe`, `--fields=N` (stop there) and `--reference` (the slow scheduler and renderer the
 fast ones must agree with, [ADR 0383](../../docs/decisions/0383-saturn-inner-loop-and-line-renderer.md)). A stop says which part of the machine stopped.
 
-Known limits: the sound chip's output is not synthesised and CD audio tracks are not played by
-this program.
+`--wave=FILE` writes the sound of a headless run ([ADR 0384](../../docs/decisions/0384-saturn-sound.md)).
+
+Known limits: CD audio tracks are not played, and the sound is not hardware-qualified.

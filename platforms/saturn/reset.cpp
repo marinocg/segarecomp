@@ -1,5 +1,5 @@
-#include "segarecomp/sha256.hpp"
 #include "backup.hpp"
+#include "segarecomp/sha256.hpp"
 #include <charconv>
 #include <cstdio>
 #include <fstream>
@@ -9,10 +9,11 @@
 #include <SDL3/SDL_main.h>
 #endif
 extern "C" {
-#include "headless.h"
-#include "sound.h"
-#include "internal.h"
 #include "derive.h"
+#include "headless.h"
+#include "internal.h"
+#include "sound.h"
+#include "synth.h"
 extern const unsigned sat_stage_entries[];
 extern const char sat_firmware_digest[], sat_disc_digest[];
 extern const unsigned sat_dynamic_count;
@@ -60,15 +61,38 @@ static bool write_shot(const std::string &prefix, const sat_video &v) {
   char name[32];
   snprintf(name, sizeof name, "-%06u.ppm", v.frames);
   std::ofstream out(prefix + name, std::ios::binary);
-  const unsigned w = v.width ? v.width : unsigned{SAT_WIDTH}, h = v.output_height ? v.output_height : unsigned{SAT_HEIGHT};
+  const unsigned w = v.width ? v.width : unsigned{SAT_WIDTH},
+                 h = v.output_height ? v.output_height : unsigned{SAT_HEIGHT};
   out << "P6\n" << w << ' ' << h << "\n255\n";
   for (unsigned y = 0; y < h; ++y)
     for (unsigned x = 0; x < w; ++x) {
       unsigned c = v.frame[y][x];
-      const char rgb[3] = {static_cast<char>((c & 31) << 3), static_cast<char>(((c >> 5) & 31) << 3),
+      const char rgb[3] = {static_cast<char>((c & 31) << 3),
+                           static_cast<char>(((c >> 5) & 31) << 3),
                            static_cast<char>(((c >> 10) & 31) << 3)};
       out.write(rgb, 3);
     }
+  return static_cast<bool>(out);
+}
+
+// A 44.1 kHz stereo WAV file of what the voices played.
+static bool write_wave(const std::string &path, const std::vector<int16_t> &samples) {
+  std::ofstream out(path, std::ios::binary);
+  const auto put = [&](uint32_t value, unsigned bytes) {
+    for (unsigned i = 0; i < bytes; ++i)
+      out.put(static_cast<char>(value >> (8 * i)));
+  };
+  const auto size = static_cast<uint32_t>(samples.size() * 2);
+  out << "RIFF";
+  put(36 + size, 4);
+  out << "WAVEfmt ";
+  for (const auto &[value, bytes] :
+       {std::pair{16u, 4u}, {1u, 2u}, {2u, 2u}, {44100u, 4u}, {176400u, 4u}, {4u, 2u}, {16u, 2u}})
+    put(value, bytes);
+  out << "data";
+  put(size, 4);
+  for (int16_t sample : samples)
+    put(static_cast<uint16_t>(sample), 2);
   return static_cast<bool>(out);
 }
 
@@ -106,7 +130,7 @@ int main(int argc, char **argv) {
   bool clock_set = false, va2 = false, defer_irq = false, reference = false;
   unsigned region = 0, fields = 0;
   std::string_view derive;
-  std::string inputs, shots, backup;
+  std::string inputs, shots, backup, wave;
   unsigned shot_every = 60;
   while (argc > 2) {
     std::string_view flag = argv[argc - 1];
@@ -124,6 +148,8 @@ int main(int argc, char **argv) {
       inputs = flag.substr(9);
     else if (flag.starts_with("--shots=") && shots.empty() && flag.size() > 8)
       shots = flag.substr(8);
+    else if (flag.starts_with("--wave=") && wave.empty() && flag.size() > 7)
+      wave = flag.substr(7);
     else if (flag.starts_with("--backup=") && backup.empty() && flag.size() > 9)
       backup = flag.substr(9);
     else if (flag.starts_with("--shot-every=")) {
@@ -132,15 +158,13 @@ int main(int argc, char **argv) {
       auto parsed = std::from_chars(flag.data(), end, shot_every);
       if (parsed.ec != std::errc{} || parsed.ptr != end || !shot_every)
         return 2;
-    }
-    else if (flag.starts_with("--fields=") && !fields) {
+    } else if (flag.starts_with("--fields=") && !fields) {
       flag.remove_prefix(9);
       const auto *end = flag.data() + flag.size();
       auto parsed = std::from_chars(flag.data(), end, fields);
       if (parsed.ec != std::errc{} || parsed.ptr != end || !fields)
         return 2;
-    }
-    else if (flag.starts_with("--region=") && !region) {
+    } else if (flag.starts_with("--region=") && !region) {
       flag.remove_prefix(9);
       const auto *end = flag.data() + flag.size();
       auto parsed = std::from_chars(flag.data(), end, region);
@@ -189,7 +213,8 @@ int main(int argc, char **argv) {
     // A disc file's bytes are read from the verified disc; the program carries only its code.
     const uint8_t *data = sat_dynamic_data[i];
     if (!data) {
-      if (sat_dynamic_track[i] > sectors.size() || sat_dynamic_sizes[i] > sectors.size() - sat_dynamic_track[i])
+      if (sat_dynamic_track[i] > sectors.size() ||
+          sat_dynamic_sizes[i] > sectors.size() - sat_dynamic_track[i])
         return 2;
       data = sectors.data() + sat_dynamic_track[i];
     }
@@ -206,8 +231,8 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < sat_derivation_count; ++i) {
       std::vector<uint8_t> output(words[21]);
       char why[160] = "";
-      int result = sat_derive(rom.data(), dynamic.data(), sat_dynamic_count,
-                              words, bytes, output.data(), why, sizeof why);
+      int result = sat_derive(rom.data(), dynamic.data(), sat_dynamic_count, words, bytes,
+                              output.data(), why, sizeof why);
       if (!result && segarecomp::sha256_hex(output) != sat_derivation_digests[i]) {
         result = 1;
         snprintf(why, sizeof why, "output differs from the map");
@@ -217,7 +242,8 @@ int main(int argc, char **argv) {
         std::cerr << "saturn-reset: derivation " << i << " refused: " << why << "\n";
         failed = 1;
       }
-      out.write(reinterpret_cast<const char *>(output.data()), static_cast<std::streamsize>(output.size()));
+      out.write(reinterpret_cast<const char *>(output.data()),
+                static_cast<std::streamsize>(output.size()));
       bytes += sat_derivation_input_size(words);
       words += sat_derivation_words_size(words);
     }
@@ -272,8 +298,18 @@ int main(int argc, char **argv) {
     return 2;
   // Inputs and screenshots act between slices, at the first boundary of each
   // field: the run yields there, so it is the same in either scheduler.
+  static sat_synth synth;
+  sat_synth_init(&synth);
+#ifndef SATURN_DISPLAY
+  if (!wave.empty())
+#endif
+    board.synth = &synth;
+  std::vector<int16_t> heard;
 #ifdef SATURN_DISPLAY
+  uint64_t begun = 0;
   Display display;
+  Painter painter;
+  video.defer = 1;
   if (!display.start(sat_disc_digest)) {
     std::cerr << SDL_GetError() << '\n';
     return 1;
@@ -287,10 +323,17 @@ int main(int argc, char **argv) {
       if (fields && field >= fields)
         break;
 #ifdef SATURN_DISPLAY
-      if (!display.present(video) || !display.poll(board, !schedule.empty()))
+      const bool shown = display.present(painter.last());
+      painter.next(video);
+      if (!shown || !display.poll(board, !schedule.empty()))
         break;
-      display.pace(video.pal ? 50 : 60);
+      display.sound(synth.out, synth.count);
+      display.pace(board.now - begun);
+      begun = board.now;
 #endif
+      if (!wave.empty())
+        heard.insert(heard.end(), synth.out[0], synth.out[0] + 2 * synth.count);
+      synth.count = 0;
       if (!schedule.empty()) {
         int bits = schedule[std::min<size_t>(field, schedule.size() - 1)];
         sat_pad(&board, 0, bits >= 0, static_cast<uint16_t>(bits < 0 ? 0 : bits));
@@ -308,6 +351,8 @@ int main(int argc, char **argv) {
     return 2;
   if (!backup.empty() && !save_backup(backup, board))
     return 2;
+  if (!wave.empty() && !write_wave(wave, heard))
+    return 2;
   // A stop belongs to one processor or device; the SH-2 PCs alone do not say which.
   if (status != SH2_BUDGET)
     std::cerr << "saturn-reset: stopped by " << board.unit << " sound_pc=" << board.audio.pc
@@ -322,6 +367,9 @@ int main(int argc, char **argv) {
               << " sp=" << chip.cpu.r[15] << " vbr=" << chip.cpu.vbr;
   std::cout << " command=" << (cd.cr[0] >> 8) << " index=" << cd.index;
   std::cout << " fields=" << video.frames << " low=" << segarecomp::sha256_hex(board.low)
-            << " high=" << segarecomp::sha256_hex(board.high) << '\n';
+            << " high=" << segarecomp::sha256_hex(board.high)
+            << " sound=" << segarecomp::sha256_hex(board.sound_ram)
+            << " vram=" << segarecomp::sha256_hex(video.v1) << segarecomp::sha256_hex(video.v2)
+            << '\n';
   return status == SH2_BUDGET ? 0 : 1;
 }

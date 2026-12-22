@@ -1,4 +1,4 @@
-add_library(saturn_runtime STATIC machine.c cache.c chip.c cd.c smpc.c scu.c video.c headless.c derive.c)
+add_library(saturn_runtime STATIC machine.c cache.c chip.c cd.c smpc.c scu.c video.c headless.c derive.c synth.c)
 add_library(segarecomp::saturn_runtime ALIAS saturn_runtime)
 target_compile_features(saturn_runtime PUBLIC c_std_11)
 target_include_directories(saturn_runtime PUBLIC

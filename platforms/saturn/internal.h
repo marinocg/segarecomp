@@ -11,7 +11,7 @@ typedef struct sat_attempt {
   uint32_t *tag, old_tag;
 } sat_attempt;
 
-void sat_arbitrate(sat_machine *,unsigned);
+void sat_arbitrate(sat_machine *, unsigned);
 void sat_undo_fetch(const sat_attempt *);
 uint8_t *sat_ram(sat_machine *, uint32_t, unsigned);
 const uint8_t *sat_source(sat_machine *, uint32_t, unsigned);
@@ -27,9 +27,10 @@ sh2_stop sat_register(sat_chip *, unsigned, unsigned, int, uint32_t *);
 uint64_t sat_chip_due(const sat_chip *);
 // The free-running timer and the refresh counter tick far more often than
 // anything can notice. `quiet` is the next tick that matters, or any other
-// event of the chip; `skip` applies the ticks up to `now` at once.
+// event of the chip but its DMA; `skip` applies the ticks up to `now` at once.
 uint64_t sat_chip_quiet(const sat_chip *);
 void sat_chip_skip(sat_chip *, uint64_t now);
+void sat_changed(sat_machine *, const uint8_t *, unsigned width);
 sh2_stop sat_chip_edge(sat_chip *, uint64_t);
 unsigned sat_priority(const sat_chip *, unsigned *);
 void sat_data_cycle(sat_chip *, uint32_t, unsigned, int, uint32_t);

@@ -75,6 +75,8 @@ typedef struct {
   // Explicit replay snapshot of the first high RAM line on this chip.
   uint8_t line[16];
   int line_valid, line_enabled;
+  uint32_t fetched;     // inner loop only: the cache line of the last fetch, as PC / 16
+  unsigned fetched_way; // and where it was found; the tag still decides
   // Static image to return to from a dynamic one, and the bound dynamic
   // images, most recently used first.
   uint32_t stage_image;
@@ -122,6 +124,7 @@ struct sat_machine {
   sat_audio audio;
   struct sat_cd *cd;
   struct sat_video *video;
+  struct sat_synth *synth; // optional listener that turns the sound registers into sound
   sat_chip chip[2];
   sat_dsp dsp;
   uint32_t ims, scu_requests;
@@ -133,7 +136,7 @@ struct sat_machine {
   } channel[3];
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size, firmware_image;
-  const char *unit; // the part of the machine the last scheduler step ran
+  const char *unit;              // the part of the machine the last scheduler step ran
   const unsigned *stage_entries; // image count, then next PC indexed by current image
   const sat_dynamic *dynamic;    // optional position-independent images
   unsigned dynamic_count;

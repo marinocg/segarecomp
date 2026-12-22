@@ -8,10 +8,59 @@ extern "C" {
 }
 #include "sv_host.h"
 #include <SDL3/SDL.h>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
+
+// Draws the last field on another core while the next one runs, so the picture
+// is one field behind the machine. What it shows is the same.
+class Painter {
+  std::unique_ptr<sat_video> picture = std::make_unique<sat_video>();
+  std::mutex lock;
+  std::condition_variable changed;
+  bool busy = false, leaving = false;
+  std::thread worker{[this] {
+    std::unique_lock hold(lock);
+    for (;;) {
+      changed.wait(hold, [this] { return busy || leaving; });
+      if (leaving)
+        return;
+      hold.unlock();
+      sat_picture_draw(picture.get());
+      hold.lock();
+      busy = false;
+      changed.notify_all();
+    }
+  }};
+
+public:
+  ~Painter() {
+    {
+      const std::lock_guard hold(lock);
+      leaving = true;
+    }
+    changed.notify_all();
+    worker.join();
+  }
+  // The picture handed over before, finished.
+  const sat_video &last() {
+    std::unique_lock hold(lock);
+    changed.wait(hold, [this] { return !busy; });
+    return *picture;
+  }
+  void next(sat_video &video) {
+    last();
+    sat_video_take(&video, picture.get());
+    const std::lock_guard hold(lock);
+    busy = true;
+    changed.notify_all();
+  }
+};
 
 class Display {
   SvHost *host = nullptr;
@@ -19,6 +68,8 @@ class Display {
   std::vector<uint8_t> rgb;
   std::string title;
   uint64_t next = 0;
+  bool silent = false;
+  const bool unthrottled = std::getenv("SEGARECOMP_VIEWER_UNTHROTTLED") != nullptr;
   uint32_t held[SV_PLAYERS][SV_ACT_COUNT] = {};
 
 public:
@@ -43,7 +94,8 @@ public:
 
   bool start(const char *disc = nullptr) {
     const char *game = std::getenv("SEGARECOMP_GAME_TITLE");
-    title = game && *game ? std::string(game).substr(0, 100) + " - Segarecomp" : "Segarecomp Saturn";
+    title =
+        game && *game ? std::string(game).substr(0, 100) + " - Segarecomp" : "Segarecomp Saturn";
     SvHostConfig config{};
     config.system = SV_SYSTEM_SATURN;
     config.title = title.c_str();
@@ -92,8 +144,9 @@ public:
     if (replay)
       return true;
     // SMPC wire order, by SvAction: directions, A B C, Start, (none), X Y Z, L R.
-    static constexpr uint16_t wire[SV_ACT_COUNT] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0400, 0x0100, 0x0200,
-                                                    0x0800, 0,      0x0040, 0x0020, 0x0010, 0x0008, 0x0080};
+    static constexpr uint16_t wire[SV_ACT_COUNT] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0400,
+                                                    0x0100, 0x0200, 0x0800, 0,      0x0040,
+                                                    0x0020, 0x0010, 0x0008, 0x0080};
     for (unsigned player = 0; player < SV_PLAYERS; ++player) {
       uint16_t pressed = 0;
       for (unsigned a = 0; a < SV_ACT_COUNT; ++a) {
@@ -114,9 +167,45 @@ public:
     return true;
   }
 
-  // At most one field a display period. A program slower than the console is not held back.
-  void pace(unsigned rate) {
-    const uint64_t period = SDL_NS_PER_SECOND / rate, now = SDL_GetTicksNS();
+  // The sound of the field just run. The device's clock and the display's pace
+  // never agree exactly: the rate is bent by at most half a percent, which is
+  // not heard, to keep about 60 ms waiting.
+  void sound(const int16_t (*frames)[2], unsigned count) {
+    if (!count || (!audio && silent))
+      return;
+    if (!audio) {
+      const SDL_AudioSpec format{SDL_AUDIO_S16, 2, 44100};
+      if (!SDL_InitSubSystem(SDL_INIT_AUDIO) ||
+          !(audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format, nullptr,
+                                              nullptr))) {
+        SDL_Log("The game runs without sound: %s", SDL_GetError());
+        silent = true;
+        return;
+      }
+      sv_host_set_audio(host, audio);
+      SDL_ResumeAudioStreamDevice(audio);
+    }
+    constexpr int target = 44100 * 60 / 1000;
+    const int waiting = SDL_GetAudioStreamQueued(audio) / 4;
+    if (waiting > 4 * target) // after a pause or a stall
+      SDL_ClearAudioStream(audio);
+    if (!waiting) {
+      const std::vector<int16_t> quiet(2 * target);
+      SDL_PutAudioStreamData(audio, quiet.data(), static_cast<int>(quiet.size() * 2));
+    }
+    const float off = static_cast<float>(waiting - target) / target;
+    SDL_SetAudioStreamFrequencyRatio(audio, 1.0f + 0.005f * SDL_clamp(off, -1.0f, 1.0f));
+    SDL_PutAudioStreamData(audio, frames, static_cast<int>(count * 4));
+  }
+
+  bool sounding() const { return audio && SDL_GetAudioStreamQueued(audio) > 0; }
+
+  // One field takes as long as it takes the console, never less. A program
+  // slower than the console is not held back.
+  void pace(uint64_t ticks) {
+    if (unthrottled) // measurements only, as in the other consoles' viewers
+      return;
+    const uint64_t period = ticks * SDL_NS_PER_SECOND / SAT_HZ, now = SDL_GetTicksNS();
     if (!next || now > next + 4 * period)
       next = now;
     else if (now < next)
@@ -136,7 +225,8 @@ public:
       const uint8_t *row = out;
       for (unsigned x = 0; x < w; ++x) {
         const unsigned c = v.frame[y][x];
-        const uint8_t r = static_cast<uint8_t>((c & 31) * 255 / 31), g = static_cast<uint8_t>((c >> 5 & 31) * 255 / 31),
+        const uint8_t r = static_cast<uint8_t>((c & 31) * 255 / 31),
+                      g = static_cast<uint8_t>((c >> 5 & 31) * 255 / 31),
                       b = static_cast<uint8_t>((c >> 10 & 31) * 255 / 31);
         for (unsigned k = 0; k < wide; ++k)
           *out++ = r, *out++ = g, *out++ = b;
@@ -152,6 +242,7 @@ public:
   void stopped(const std::string &unit) {
     sv_host_stop_screen(host, "The game stopped",
                         ("It reached something Segarecomp does not support yet (" + unit +
-                         "). Your save was kept. The run log has the details.").c_str());
+                         "). Your save was kept. The run log has the details.")
+                            .c_str());
   }
 };

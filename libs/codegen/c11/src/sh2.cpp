@@ -506,8 +506,7 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
       out << b << "u,";
     out << "0u};\n";
   }
-  out << "static sh2_stop step(sh2_state *s){\n"
-         "sh2_stop event=sh2_boundary(s);if(event!=SH2_OK)return event;\nswitch(s->image){\n";
+  out << "static inline sh2_stop dispatch(sh2_state *s){switch(s->image){\n";
   for (const auto &[id, pages] : modules) {
     out << "case " << id << "u:switch(s->pc>>8){\n";
     for (const auto &p : pages)
@@ -519,6 +518,13 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
         << (image.offsets.empty() ? 0 : image.offsets.back() + 2) << "u&&(sh2_d" << image.id
         << "_a[o/64u]>>(o/2u%32u)&1u))return sh2_words[sh2_d" << image.id << "_w[o/2u]](s);}break;\n";
   out << "}return s->pending?SH2_MISSING_SLOT:SH2_MISSING;}\n"
+         "static sh2_stop step(sh2_state *s){\n"
+         "sh2_stop event=sh2_boundary(s);if(event!=SH2_OK)return event;\nreturn dispatch(s);}\n"
+         "sh2_stop sh2_burst(sh2_state *s,sh2_span *b){uint32_t from;do{from=s->pc;"
+         "const uint64_t issue=s->cycles;sh2_stop status=dispatch(s);"
+         "if(status!=SH2_OK){if(status==SH2_SLEEPING)b->last=issue;return status;}"
+         "b->last=issue;b->from=from;}while(s->cycles<b->until&&s->pc>from&&s->pc!=b->stop[0]&&s->pc!=b->stop[1]);"
+         "return SH2_BUDGET;}\n"
          "sh2_stop sh2_run(sh2_state *s,uint64_t budget){while(budget){sh2_stop "
          "status=step(s);if(status!=SH2_OK)return status;--budget;}return SH2_BUDGET;}\n";
   out.copyfmt(saved);

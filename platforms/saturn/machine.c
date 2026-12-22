@@ -1,6 +1,7 @@
-#include "sound.h"
 #include "cd.h"
 #include "internal.h"
+#include "sound.h"
+#include "synth.h"
 #include "video.h"
 #include <stddef.h>
 #include <string.h>
@@ -47,6 +48,15 @@ sh2_stop sat_plan(sat_chip *c, sat_access kind, uint32_t address, unsigned width
   uint64_t start = c->board->now > c->ready ? c->board->now : c->ready;
   c->request = (sat_request){c->cpu.image, c->cpu.pc, address, width, occupancy, kind, start};
   return SH2_OK;
+}
+
+// A word of memory changed outside the inner loop: whoever waits on it looks again.
+void sat_changed(sat_machine *m, const uint8_t *p, unsigned width) {
+  for (unsigned id = 0; id < 2; ++id)
+    if (m->idle[id].valid)
+      for (unsigned i = 0; i < m->idle[id].count; ++i)
+        if (m->idle[id].seen[i] < p + width && p < m->idle[id].seen[i] + 4)
+          m->idle[id].valid = 0;
 }
 
 uint32_t sat_read_be(const uint8_t *bytes, unsigned width) {
@@ -128,8 +138,7 @@ static void slot_settle(sat_machine *m, unsigned slot) {
   if (m->sound_keys >> slot & 1u) {
     unsigned pitch = sat_read_be(m->sound_slots[slot] + 16, 2);
     uint32_t step = ((0x400u ^ (pitch & 0x7ff)) << ((pitch >> 11 & 15) ^ 8)) >> 4;
-    m->sound_play[slot].phase +=
-        (sample_at(m->now) - sample_at(m->sound_play[slot].since)) * step;
+    m->sound_play[slot].phase += (sample_at(m->now) - sample_at(m->sound_play[slot].since)) * step;
   }
   m->sound_play[slot].since = m->now;
 }
@@ -141,7 +150,8 @@ static unsigned slot_monitor(sat_machine *m, unsigned slot) {
   slot_settle(m, slot);
   const uint8_t *regs = m->sound_slots[slot];
   uint64_t at = m->sound_play[slot].phase >> 14;
-  unsigned mode = regs[1] >> 5 & 3, start = sat_read_be(regs + 4, 2), end = sat_read_be(regs + 6, 2);
+  unsigned mode = regs[1] >> 5 & 3, start = sat_read_be(regs + 4, 2),
+           end = sat_read_be(regs + 6, 2);
   uint64_t length = end > start ? end - start : 0;
   if (!length)
     at = at < end ? at : end;
@@ -168,6 +178,8 @@ static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, i
       return SH2_BUS_ERROR;
     uint8_t *regs = m->sound_slots[slot];
     if (write) {
+      if (m->synth) // what was heard so far used the old value
+        sat_synth_run(m->synth, m, sample_at(m->now));
       slot_settle(m, slot); // a new pitch counts from now
       sat_write_be(regs + off, width, *value);
       if (!off && (regs[0] & 16)) {
@@ -182,12 +194,16 @@ static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, i
             m->sound_play[n].phase = 0; // key on restarts the wave
         }
         m->sound_keys = keys;
+        if (m->synth)
+          sat_synth_keys(m->synth, keys);
       }
     } else
       *value = sat_read_be(regs + off, width);
   } else if (address - 0x05b00400u <= sizeof m->sound_control - width) {
     uint8_t *p = m->sound_control + (address - 0x05b00400u);
     timers_run(m);
+    if (write && m->synth && address - 0x05b00400u < 2)
+      sat_synth_run(m->synth, m, sample_at(m->now));
     if (write) {
       // SCSP 4.2.12. Only the software source can be set via SCIPD.
       for (unsigned i = 0; i < width; ++i) {
@@ -337,9 +353,8 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     sh2_stop result = sat_scu(m, address - SAT_SCU, width, write, value);
     if (result != SH2_OK)
       return result;
-  } else if (m->cd &&
-             (address == SAT_CD_DATA || address == SAT_CD_PIO ||
-              (address >= SAT_HIRQ && address <= SAT_CR1 + 12))) {
+  } else if (m->cd && (address == SAT_CD_DATA || address == SAT_CD_PIO ||
+                       (address >= SAT_HIRQ && address <= SAT_CR1 + 12))) {
     if (write && m->dma.from_cd && (m->dma.remaining || m->dma.finishing))
       return SH2_BUS_ERROR;
     int commit = write && address == SAT_CR1 + 12 && m->cd->latency;
@@ -387,6 +402,7 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     if (hit)
       sat_write_be(hit, width, *value);
     sat_write_be(bytes, width, *value);
+    sat_changed(m, bytes, width);
   } else
     *value = sat_read_be(sat_cached(c, original, source, 0), width);
   if (original < 0x40000000u)
@@ -455,7 +471,7 @@ int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
       if (run < SAT_MIN_RUN || offset < lo || offset + 2 > hi)
         continue;
       uint32_t b = pc - offset;
-      if (b & 3u)  // literal pools were admitted for a word-aligned base
+      if (b & 3u) // literal pools were admitted for a word-aligned base
         continue;
       if (run > best) {
         best = run, found = x->image, found_base = b, tie = 0;
@@ -561,6 +577,7 @@ static sh2_stop update(void *ctx, uint32_t address, uint8_t keep, uint8_t flip, 
   *p = (uint8_t)((*old & keep) ^ flip);
   if (hit)
     *hit = *p;
+  sat_changed(m, p, 1);
   if (m->trace) {
     m->trace(m->observer, m->now, c->id, address, 1, 0, *old);
     m->trace(m->observer, m->now, c->id, address, 1, 1, *p);
@@ -599,6 +616,8 @@ static sh2_stop frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
     sat_write_be(pc_hit, 4, f->pc);
   sat_write_be(sr, 4, f->sr);
   sat_write_be(pc, 4, f->pc);
+  sat_changed(m, sr, 4);
+  sat_changed(m, pc, 4);
   if (m->trace) {
     m->trace(m->observer, m->now, c->id, f->sr_address, 4, 1, f->sr);
     m->trace(m->observer, m->now, c->id, f->pc_address, 4, 1, f->pc);
@@ -688,8 +707,8 @@ sh2_stop sat_init(sat_machine *m, const sat_vector v[2], unsigned hz) {
   unsigned stack = defaults ? SAT_HIGH + 8192 : SAT_HIGH + SAT_SIZE;
   unsigned vbr = defaults ? SAT_HIGH : SAT_LOW;
   for (unsigned i = 0; i < 2; ++i) {
-    if (!v[i].image || !v[i].entry || (v[i].entry & 1) ||
-        v[i].stack_top != stack - i * 4096 || v[i].vbr != vbr + i * 1024)
+    if (!v[i].image || !v[i].entry || (v[i].entry & 1) || v[i].stack_top != stack - i * 4096 ||
+        v[i].vbr != vbr + i * 1024)
       return SH2_BAD_INPUT;
   }
   memset(m, 0, sizeof(*m));
@@ -833,9 +852,10 @@ static sh2_stop dma_edge(sat_machine *m) {
     return SH2_BUS_ERROR;
   uint32_t value = sat_read_be(source, w);
   uint8_t *target = sat_ram(m, m->dma.dst, w);
-  if (target)
+  if (target) {
     sat_write_be(target, w, value);
-  else if (m->dma.dst - 0x05a00000u <= sizeof m->sound_ram - w)
+    sat_changed(m, target, w);
+  } else if (m->dma.dst - 0x05a00000u <= sizeof m->sound_ram - w)
     sat_write_be(m->sound_ram + (m->dma.dst - 0x05a00000u), w, value);
   else {
     if (!m->video)
@@ -1039,17 +1059,17 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   // Advance only on a guest-selected PC. The generated stage still checks
   // every fetched word. The slave keeps the image it was released into.
   int advance = m->stage_entries && next->id == SAT_MASTER && firmware_code(next, s->image) &&
-                s->image < m->stage_entries[0] && !s->pending && !taking_irq &&
-                !s->reset && !s->nmi && !s->address_error && !s->dma_error && !s->sleeping &&
-                !planned && m->stage_entries[s->image] == s->pc;
+                s->image < m->stage_entries[0] && !s->pending && !taking_irq && !s->reset &&
+                !s->nmi && !s->address_error && !s->dma_error && !s->sleeping && !planned &&
+                m->stage_entries[s->image] == s->pc;
   if (advance)
     ++s->image;
   // Under a dynamic image the static stage still advances at its guest-
   // selected entry, so a later return lands in the current stage.
   if (m->stage_entries && next->id == SAT_MASTER && dynamic_code(m, s->image) &&
-      next->stage_image && next->stage_image < m->stage_entries[0] && !s->pending &&
-      !taking_irq && !s->reset && !s->nmi && !s->address_error && !s->dma_error &&
-      !s->sleeping && !planned && m->stage_entries[next->stage_image] == s->pc)
+      next->stage_image && next->stage_image < m->stage_entries[0] && !s->pending && !taking_irq &&
+      !s->reset && !s->nmi && !s->address_error && !s->dma_error && !s->sleeping && !planned &&
+      m->stage_entries[next->stage_image] == s->pc)
     ++next->stage_image;
   next->io.wait = 0;
   int resetting = s->reset != SH2_NO_RESET;
@@ -1087,7 +1107,8 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
       // The static stage, advanced when the guest selects its entry.
       uint32_t stage = next->stage_image;
       // The slave keeps the stage it was released into.
-      if (next->id == SAT_MASTER && m->stage_entries && stage < m->stage_entries[0] && m->stage_entries[stage] == pc) {
+      if (next->id == SAT_MASTER && m->stage_entries && stage < m->stage_entries[0] &&
+          m->stage_entries[stage] == pc) {
         try_image[tries] = stage + 1;
         try_base[tries++] = 0;
       }
@@ -1494,16 +1515,26 @@ static inline int written(sat_chip *c, const uint8_t *p) {
 static int plain_matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) {
   sat_chip *c = ctx;
   (void)image;
+  sat_cache *k = &c->io.cache;
+  // The next instruction is mostly in the same line of the cache.
+  const unsigned set = (pc >> 4) & 63;
+  if (pc >> 4 == c->fetched && (k->ccr & 1) && !(k->ccr & 8) &&
+      k->tags[c->fetched_way][set] == ((pc & 0x1ffffc00u) | 4) && pc < 0x20000000u) {
+    if (big(k->bytes + c->fetched_way * 1024 + (pc & 1023), 2) != word)
+      return 0;
+    k->lru[set] = (k->lru[set] & lru_keep[c->fetched_way]) | lru_put[c->fetched_way];
+    return 1;
+  }
   uint8_t *p = plain(c->board, pc, 2, 0);
   if (!p)
     return 0;
-  sat_cache *k = &c->io.cache;
   int way = way_of(k, pc);
   if (way >= 0) {
     if (big(k->bytes + way * 1024 + (pc & 1023), 2) != word)
       return 0;
-    uint8_t *lru = &k->lru[(pc >> 4) & 63];
-    *lru = (*lru & lru_keep[way]) | lru_put[way];
+    k->lru[set] = (k->lru[set] & lru_keep[way]) | lru_put[way];
+    c->fetched = pc >> 4;
+    c->fetched_way = (unsigned)way;
     return 1; // its own cache: no other master can change it
   }
   if (big(p, 2) != word)
@@ -1561,7 +1592,8 @@ static sh2_stop plain_update(void *ctx, uint32_t address, uint8_t keep, uint8_t 
                              uint8_t *old) {
   sat_chip *c = ctx;
   uint8_t *p = plain(c->board, address, 1, 1);
-  return p && written(c, p) ? update(ctx, address, keep, flip, locked, old) : SH2_UPDATE_UNAVAILABLE;
+  return p && written(c, p) ? update(ctx, address, keep, flip, locked, old)
+                            : SH2_UPDATE_UNAVAILABLE;
 }
 
 static sh2_stop plain_pair(void *ctx, uint32_t first, uint32_t second, unsigned width, uint32_t *a,
@@ -1575,6 +1607,16 @@ static sh2_stop plain_frame(void *ctx, const sh2_frame *f, uint32_t *handler) {
   return SH2_FRAME_ERROR;
 }
 
+// Does a waiting CPU depend on this word?
+static int awaited(const sat_machine *m, const uint8_t *word) {
+  for (unsigned id = 0; id < 2; ++id)
+    if (word && m->idle[id].parked)
+      for (unsigned i = 0; i < m->idle[id].count; ++i)
+        if (m->idle[id].seen[i] == word)
+          return 1;
+  return 0;
+}
+
 static inline void earlier(uint64_t *t, uint64_t at) {
   if (at < *t)
     *t = at;
@@ -1582,18 +1624,14 @@ static inline void earlier(uint64_t *t, uint64_t at) {
 
 // After one instruction: is the CPU back where it was, with nothing changed?
 // Then every further turn is the same until an event or another CPU's write.
-static void turn(sat_chip *c, uint32_t from) {
+static void turn(sat_chip *c) {
   sat_machine *m = c->board;
   sh2_state *s = &c->cpu;
   unsigned id = c->id;
-  m->idle[id].wait += c->io.wait;
-  ++m->idle[id].age;
-  if (s->pending || s->pc > from)
-    return;
   if (m->idle[id].valid) {
     const sh2_state *o = &m->idle[id].at;
     if (o->pc != s->pc) {
-      if (m->idle[id].age <= 64)
+      if (m->idle[id].age <= 24)
         return;
     } else if (!memcmp(o, s, offsetof(sh2_state, cycles)) &&
                !memcmp(&o->deadline, &s->deadline, sizeof *s - offsetof(sh2_state, deadline))) {
@@ -1631,7 +1669,7 @@ static void unpark(sat_chip *c, uint64_t time) {
 // Runs what issues strictly before the next event: SH-2 instructions that
 // touch only memory, and the sound CPU.
 static sh2_stop stretch(sat_machine *m) {
-  if (!m->video || m->busy_until[0] > m->now || m->busy_until[1] > m->now)
+  if (!m->video || m->dma_occupancy || m->busy_until[0] > m->now || m->busy_until[1] > m->now)
     return SH2_OK;
   uint64_t limit = sat_video_due(m->video);
   if (m->cd) {
@@ -1646,8 +1684,6 @@ static sh2_stop stretch(sat_machine *m) {
     earlier(&limit, m->dsp.due);
   if (m->command)
     earlier(&limit, m->command_due);
-  if (!m->dma.armed && (m->dma.remaining || m->dma.finishing))
-    earlier(&limit, m->dma.due);
   if (m->dma.pending && m->dma.irq_due > m->now)
     earlier(&limit, m->dma.irq_due);
   for (unsigned n = 0; n < 3; ++n)
@@ -1672,9 +1708,9 @@ static sh2_stop stretch(sat_machine *m) {
     if (c->held)
       continue;
     sh2_state *s = &c->cpu;
-    if (c->standby || s->reset || s->nmi || s->address_error || s->dma_error || s->deadline_enabled ||
-        c->request.occupancy || c->unknown_visibility || c->unknown_wait || c->line_valid ||
-        c->io.breakpoint || ((c->io.bbr | c->io.bbrb) & 12) || s->wait_states)
+    if (c->standby || s->reset || s->nmi || s->address_error || s->dma_error ||
+        s->deadline_enabled || c->request.occupancy || c->unknown_visibility || c->unknown_wait ||
+        c->line_valid || c->io.breakpoint || ((c->io.bbr | c->io.bbrb) & 12) || s->wait_states)
       return SH2_OK;
     earlier(&limit, sat_chip_quiet(c));
     if (s->sleeping) {
@@ -1728,9 +1764,19 @@ static sh2_stop stretch(sat_machine *m) {
       if (!m->idle[run[k]->id].parked && t < when)
         i = (int)k, when = t;
     }
+    // DMA beats, which come every tick while one runs.
+    uint64_t beat = UINT64_MAX;
+    sat_chip *mover = NULL;
+    for (unsigned k = 0; k < 2; ++k) {
+      sat_chip *c = &m->chip[k];
+      if (c->io.dma_due && !c->held && (c->io.dma_due > base ? c->io.dma_due : base) < beat)
+        beat = c->io.dma_due > base ? c->io.dma_due : base, mover = c;
+    }
+    if (!m->dma.armed && (m->dma.remaining || m->dma.finishing) && m->dma.due < beat)
+      beat = m->dma.due, mover = NULL;
     if (sound && (!m->audio.stopped || sound_level)) {
       uint64_t edge = m->audio.ready > now ? m->audio.ready : now;
-      if (edge < limit && edge <= when) {
+      if (edge < limit && edge <= when && edge <= beat) {
         int raised = m->sound_pending;
         m->unit = "sound";
         result = audio_edge(m, edge, sound_level);
@@ -1744,6 +1790,29 @@ static sh2_stop stretch(sat_machine *m) {
         continue;
       }
     }
+    if (beat < limit && beat <= when) {
+      int waited = 0;
+      if (mover)
+        for (unsigned k = 0; k < 2; ++k)
+          waited |= awaited(m, sat_ram(m, mover->io.channel[k].dst & ~3u, 4));
+      else
+        waited = awaited(m, sat_ram(m, m->dma.dst & ~3u, 4));
+      if (waited) { // bring who waits for that word here first
+        for (unsigned k = 0; k < count; ++k)
+          if (m->idle[run[k]->id].parked)
+            unpark(run[k], beat);
+        continue;
+      }
+      const int last = !mover && m->dma.finishing;
+      m->unit = mover ? "timer" : "dma";
+      result = mover ? sat_chip_edge(mover, beat) : dma_edge(m);
+      now = beat > now ? beat : now;
+      if (result != SH2_OK)
+        break;
+      if (last || (mover && !mover->io.dma_due) || (mover && mover->cpu.dma_error))
+        limit = now + 1; // it is over, and may interrupt a CPU
+      continue;
+    }
     int leave = when >= limit;
     if (leave)
       when = limit;
@@ -1754,18 +1823,56 @@ static sh2_stop stretch(sat_machine *m) {
       leave = (level[i] > ((s->sr >> 4) & 15u) && !s->inhibit) ||
               (!s->pending && (s->pc == entry[i] || s->pc == staged[i]));
       if (!leave) {
-        uint64_t before = s->cycles;
-        uint32_t from = s->pc;
-        c->io.wait = 0;
-        // MISSING, CHANGED and every refused access come back before any effect.
-        sh2_stop status = sh2_run(s, 1);
-        if (status == SH2_BUDGET || status == SH2_SLEEPING) {
+        // Until this moment the CPU has the machine to itself.
+        uint64_t alone = limit;
+        for (unsigned k = 0; k < count; ++k)
+          if ((int)k != i && !m->idle[run[k]->id].parked)
+            earlier(&alone, run[k]->ready > base ? run[k]->ready : base);
+        if (sound && !m->audio.stopped)
+          earlier(&alone, m->audio.ready);
+        earlier(&alone, beat);
+        const unsigned mask = level[i];
+        // One instruction at a time where each needs a look: a pending level
+        // that a lower SR.I would admit, or bus waits to add.
+        const int single = mask || c->io.waits_enabled;
+        sh2_stop status;
+        uint64_t before;
+        for (;;) {
+          before = s->cycles;
+          sh2_span span = {.until = single ? 0 : before + (alone - when),
+                           .last = UINT64_MAX,
+                           .stop = {entry[i], staged[i]}};
+          c->io.wait = 0;
+          // MISSING, CHANGED and every refused access come back before any effect.
+          status = sh2_burst(s, &span);
+          if (status == SH2_SLEEPING) {
+            when += span.last - before;
+            before = span.last;
+            break;
+          }
+          if (span.last != UINT64_MAX) {
+            now = when + (span.last - before) > now ? when + (span.last - before) : now;
+            c->ready = when + (s->cycles - before) + c->io.wait;
+            when = c->ready;
+            m->idle[c->id].wait += c->io.wait;
+            ++m->idle[c->id].age;
+          }
+          if (status != SH2_BUDGET)
+            break;
+          if (!s->pending && s->pc <= span.from) {
+            turn(c);
+            if (m->idle[c->id].parked)
+              break;
+          }
+          if (when >= alone || (mask > ((s->sr >> 4) & 15u) && !s->inhibit) ||
+              (!s->pending && (s->pc == entry[i] || s->pc == staged[i])))
+            break;
+        }
+        if (status == SH2_BUDGET)
+          continue;
+        if (status == SH2_SLEEPING) {
           now = when > now ? when : now;
           c->ready = when + (s->cycles - before) + c->io.wait;
-          if (status == SH2_BUDGET) {
-            turn(c, from);
-            continue;
-          }
           if ((c->io.sbycr & 128) && !(c->io.wtcsr & 32))
             c->standby = 1;
           limit = when + 1; // it may already have its wake-up
@@ -1939,13 +2046,13 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
     if (device && (!next || due <= when) && (!transfer || due <= m->dma.due) &&
         (!m->command || due < m->command_due) && (!m->video || due <= sat_video_due(m->video))) {
       m->unit = "timer";
-      // A loop that read a timer flag before this edge has not seen it yet.
-      m->idle[device->id].valid = 0;
-      if (device->io.dma_due)
-        m->idle[0].valid = m->idle[1].valid = 0;
+      unsigned flags = device->io.flags;
       sh2_stop status = sat_chip_edge(device, due);
       if (status != SH2_OK)
         return status;
+      // A loop that read the timer flags before this edge has not seen them yet.
+      if (flags != device->io.flags)
+        m->idle[device->id].valid = 0;
       m->now = due;
       continue;
     }
@@ -1961,6 +2068,9 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
           return result;
         m->now = edge;
         sat_arbitrate(m, m->video->signals);
+        // Streamed voices are refilled while they play: listen in short steps.
+        if (m->synth && !(m->video->line & 15))
+          sat_synth_run(m->synth, m, sample_at(m->now));
         if (m->field_yield && m->video->frames != field)
           return SH2_BUDGET;
         continue;
@@ -1990,7 +2100,6 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       if (m->dma.remaining && m->dma.due == UINT64_MAX)
         return SH2_CYCLE_OVERFLOW;
       m->unit = "dma";
-      m->idle[0].valid = m->idle[1].valid = 0;
       sh2_stop result = dma_edge(m);
       if (result != SH2_OK)
         return result;
@@ -2010,7 +2119,7 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
       continue;
     }
     m->unit = "sh2";
-    m->idle[0].valid = m->idle[1].valid = 0;
+    m->idle[next->id].valid = 0; // what it wrote has already restarted the other one
     sh2_stop status = issue(next, when);
     if (status != SH2_OK)
       return status;

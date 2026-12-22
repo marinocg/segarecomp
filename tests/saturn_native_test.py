@@ -88,7 +88,7 @@ def compile_run(cc, out, name, *args):
     exe = out / f"{name}.exe"
     subprocess.run([cc, *STRICT_C11, "-I", ROOT / "libs/codegen/c11/include",
                     "-I", out, "-I", BOARD, *units, BOARD / "machine.c", BOARD / "cache.c", BOARD / "chip.c", BOARD / "cd.c",
-                    BOARD / "smpc.c", BOARD / "scu.c", BOARD / "video.c", HERE / f"{name}.c", "-o", exe], check=True, timeout=60)
+                    BOARD / "smpc.c", BOARD / "scu.c", BOARD / "video.c", BOARD / "synth.c", HERE / f"{name}.c", "-o", exe], check=True, timeout=60)
     subprocess.run([exe, *args], check=True, timeout=10)
 
 
@@ -112,6 +112,7 @@ def run(generator, cc, cxx, aot, sound, cli):
         subprocess.run([generator, out, "--saturn", code], check=True, timeout=15)
         compile_run(cc, out, "saturn_native", inputs)
         compile_run(cc, out, "saturn_devices")
+        compile_run(cc, out, "saturn_synth")
         compile_run(cc, out, "saturn_video", out / "frames")
         background = reference([[31], [0, 31744, 992, 31744, 31744],
                                 [0, 992, 992, 992, 992], [0, 992, 992, 992, 992]])

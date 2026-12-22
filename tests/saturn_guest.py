@@ -832,7 +832,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
         if result.returncode != 2 or result.stdout:
             raise RuntimeError("invalid input emitted code")
     flags = ["-I", root / "libs/codegen/c11/include", "-I", board]
-    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless", "derive")]
+    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless", "derive", "synth")]
     subprocess.run([cc, *STRICT_C11, *flags, "-c", *sources, program], cwd=out, check=True, timeout=60)
     objects = sorted([*out.glob("*.o"), *out.glob("*.obj")])
     # MOVE.B mailbox,D0 / BSR / STOP / MOVE.B D0,reply / RTS.

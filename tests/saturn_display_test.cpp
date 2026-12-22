@@ -4,6 +4,7 @@
 
 // No program runs here: only the pad and the picture are used.
 extern "C" sh2_stop sh2_run(sh2_state *, uint64_t) { return SH2_MISSING; }
+extern "C" sh2_stop sh2_burst(sh2_state *, sh2_span *) { return SH2_MISSING; }
 
 static int failures = 0;
 #define CHECK(x, text)                                                                                                  \
@@ -146,6 +147,42 @@ int main() {
     SDL_DestroySurface(shot);
     std::remove(path);
     video.frame[mode[1] - 1][mode[0] - 1] = 0;
+  }
+
+  // Fields drawn on the second thread are the ones a direct drawing gives, one field later.
+  {
+    Painter painter;
+    static sat_video direct;
+    sat_video_init(&video, 0);
+    sat_video_init(&direct, 0);
+    video.defer = 1;
+    for (unsigned field = 0; field < 50; ++field) {
+      const auto &before = painter.last();
+      CHECK(!field || !std::memcmp(before.frame, direct.frame, sizeof before.frame[0] * 224), "the last field is finished");
+      for (sat_video *v : {&video, &direct}) {
+        v->reg[0] = 0x80;
+        v->reg[0xae] = 0;
+        v->v2[0] = static_cast<uint8_t>(field & 127);
+        v->v2[1] = static_cast<uint8_t>(field * 7);
+        for (v->line = 0; v->line < 224; ++v->line)
+          sat_video_scan(v);
+      }
+      painter.next(video);
+    }
+    video.defer = 0;
+  }
+
+  // Sound goes to the shared host, and a field takes its time.
+  {
+    static const int16_t field[735][2] = {{1000, -1000}};
+    const uint64_t begin = SDL_GetTicksNS();
+    for (unsigned i = 0; i < 12; ++i) {
+      display.sound(field, 735);
+      display.pace(SAT_HZ / 60);
+    }
+    const uint64_t spent = SDL_GetTicksNS() - begin;
+    CHECK(display.sounding(), "sound is playing");
+    CHECK(spent > 170 * SDL_NS_PER_MS, "eleven fields are not hurried");
   }
   SDL_CloseJoystick(stick);
   std::printf(failures ? "%d failed\n" : "saturn display: ok\n", failures);

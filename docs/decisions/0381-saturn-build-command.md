@@ -41,5 +41,5 @@ the launcher on their behalf, make a program from a disc they own?
 - One commercial title builds from its CHD in about 90 seconds on a 16-thread machine
   (aggregate) and reproduces the reference run's Work RAM digests.
 - **Known limits.** The runtime schedules every bus access exactly and runs that title at
-  about a fifth of console speed on the same machine; ADR 0383 brings it above full speed. Sound programs execute, but the
-  sound chip's output is not synthesised, so a program is silent.
+  about a fifth of console speed on the same machine; ADR 0383 brings it to full speed.
+  Sound was added later (ADR 0384); CD audio tracks are not played.

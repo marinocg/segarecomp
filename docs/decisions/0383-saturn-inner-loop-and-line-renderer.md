@@ -30,9 +30,13 @@ executed instructions were the two SH-2s waiting: one for the next field, the ot
 
 ## Consequences
 
-- About eight times faster on a 16-thread desktop: more than 60 fields a second for the title at hand.
-  This is a measurement of one title, not a promise for others.
+- About seven times faster in play. With sound, the window needs about 12 of the 16.7 ms a field lasts on a
+  16-thread desktop (Ryzen 7 5800X), so a computer a third slower would not keep up. One title was
+  measured; others may differ. The threaded drawing and `sh2_burst` of ADR 0384 are included.
 - Tests: two SH-2s that only wait for each other, through RAM and through the timer, with and without
   the cache, end every compared field alike; 6,000 lines of random registers and memory are drawn
-  alike. Runs of one title were compared for up to 4,200 fields with identical memory and frames.
+  alike. Two runs of one title, 3,600 and 5,000 fields
+  including play, ended with identical state, sound RAM and video memory, and 375 identical frames.
+- An earlier version of this record gave a higher speed and a 4,200-field comparison. Those runs had stopped
+  at a static screen; the figures here are from play.
 - A trace or a boundary observer turns the inner loop off.
