@@ -851,7 +851,7 @@ void sv_host_set_loop_hook(SvHost *h, int (*hook)(void *ctx, SvHost *host, int i
 
 static void push_toast(SvHost *h, const char *text, Uint64 ms) {
   int i;
-  if (text == NULL || *text == '\0') { h->toast_count = 0; return; } /* an empty text clears every notification */
+  if (text == NULL || *text == '\0') { h->toast_count = 0; h->hint_done = 1; return; } /* an empty text clears every notification, the rewind hint too: a judged picture has no timed notices */
   for (i = 0; i < h->toast_count; ++i) /* the same text again refreshes it in place */
     if (strcmp(h->toasts[i].text, text) == 0) { h->toasts[i].until = SDL_GetTicks() + ms; return; }
   if (h->toast_count == (int)(sizeof h->toasts / sizeof h->toasts[0])) { /* full: the oldest makes room, the newest are never dropped */

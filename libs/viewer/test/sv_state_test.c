@@ -597,6 +597,9 @@ static void hint_tests(SvHost *host, Fake *f, const SvStateProvider *provider) {
   }
   host->cfg.system = SV_SYSTEM_GENESIS;
   hint_again(host, 3000u);
+  sv_host_toast(host, "");
+  CHECK(!sv_draw_rewind_hint(host, 640, 448), "clearing the notifications clears it");
+  hint_again(host, 3000u);
   tap(SV_KEY_ESCAPE);
   {
     const Step steps[] = {{SV_KEY_ESCAPE, NULL}};
