@@ -2,7 +2,7 @@
 #include <string.h>
 
 // Register fields: SCSP User's Manual. Envelope, LFO, loop and level rules
-// follow the Mednafen reference, are checked against it (ADR 0384), and are not hardware-qualified.
+// follow the Mednafen reference, are checked against it (ADR 0392), and are not hardware-qualified.
 enum { ATTACK, DECAY1, DECAY2, RELEASE, SILENT = 0x3ff };
 
 static unsigned field(const uint8_t *slot, unsigned word) {

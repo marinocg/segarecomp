@@ -3,7 +3,7 @@
 #include "machine.h"
 #include <stddef.h>
 
-// A whole machine between two fields (ADR 0385): the structures as they are, packed. A state
+// A whole machine between two fields (ADR 0393): the structures as they are, packed. A state
 // belongs to one program and one layout of the runtime; another build refuses it. Host choices,
 // media and code are not in it and stay as they are when one is loaded.
 typedef struct {

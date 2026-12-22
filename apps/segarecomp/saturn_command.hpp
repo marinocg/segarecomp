@@ -1,6 +1,6 @@
 #pragma once
 
-// `segarecomp saturn ...` (ADR 0381): a Saturn title from the user's own disc and firmware and a recompilation map.
+// `segarecomp saturn ...` (ADR 0389): a Saturn title from the user's own disc and firmware and a recompilation map.
 inline constexpr const char *segarecomp_saturn_usage =
     "  segarecomp saturn identify --disc <disc.chd|disc.cue|disc.iso>\n"
     "      (one JSON line: the SHA-256 of the data track, which names the disc in a recompilation map, and what its header says)\n"

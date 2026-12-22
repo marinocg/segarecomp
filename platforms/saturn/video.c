@@ -403,7 +403,7 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
   unsigned result = compose(v, top, under, layer, ratio, layer != 6 || calculate);
   return shadow ? (result & 0x7bde) >> 1 : result;
 }
-// ---- One line at a time (ADR 0383) ----
+// ---- One line at a time (ADR 0391) ----
 // `composite` above is the reference: every pixel decided from the registers.
 // Within a line no register changes, so this decides each layer once, keeps
 // the last character of a layer, and visits only the layers that are on. The

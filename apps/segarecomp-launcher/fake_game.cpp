@@ -7,7 +7,7 @@
 #include <string>
 
 int main(int argc, char **argv) {
-  if (const char *log = std::getenv("FAKE_GAME_ARGS_LOG")) {   // ADR 0382: what the launcher passed to the program
+  if (const char *log = std::getenv("FAKE_GAME_ARGS_LOG")) {   // ADR 0390: what the launcher passed to the program
     std::ofstream line(log, std::ios::app);
     for (int i = 1; i < argc; ++i) line << argv[i] << '\n';
   }

@@ -172,7 +172,7 @@ int sat_derive(const uint8_t *rom, const sat_dynamic *dynamic, unsigned count,
         break;
       }
       // Another compiled image may own the PC: the stage, or a dynamic image
-      // Work RAM is an exact copy of (ADR 0377).
+      // Work RAM is an exact copy of (ADR 0385).
       uint32_t image = 0, base = 0, before = s.image;
       int found = 0;
       if (s.image != stage) {

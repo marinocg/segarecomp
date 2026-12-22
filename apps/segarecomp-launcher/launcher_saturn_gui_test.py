@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADR 0382: Saturn games in the launcher, on the real window with the product and game doubles and a synthetic disc.
+"""ADR 0390: Saturn games in the launcher, on the real window with the product and game doubles and a synthetic disc.
 
 One disc is one game whether it is added as ISO, CUE or CHD; its recompilation map is found without a question (beside the disc, then in the official
 catalog, whose documents are checked by digest); the BIOS image is asked for once and only the exact one is accepted; the build and the program receive
@@ -71,17 +71,17 @@ def main():
         args_log, run_log = p.dir / "build-args.log", p.dir / "run-args.log"
         # The BIOS question opens a file chooser; the system one on macOS blocks the window until somebody answers it.
         env = {"FAKE_BUILD_ARGS_LOG": str(args_log), "FAKE_GAME_ARGS_LOG": str(run_log), "SEGARECOMP_FILE_PICKER": "builtin"}
-        trace = p.run([f"import_files {p.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "expect review=valid", "review_prepare", "frames 10", "wait_saturn", "frames 10",
+        trace = p.run([f"import_files {p.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "expect review=valid", "review_prepare", "frames 10", "map wait", "frames 10",
                        "expect library_size=1", "expect build_count=0", f"saturn_firmware {wrong}", "frames 4", "expect modal_title=That BIOS image cannot be used",
                        f"saturn_firmware {bios}", "wait_idle", "frames 60", "expect build_outcome=ok", "expect main_action=Play", "main_action game", "frames 60", "quit"], env)
         check("beside the disc", trace, 6)
-        for line in ("saturn=map_lookup", "saturn=map_installed", "saturn=firmware_needed", "saturn=firmware_refused", "saturn=firmware_accepted", "build=started", "run=started"):
+        for line in ("map=lookup", "map=beside", "saturn=firmware_needed", "saturn=firmware_refused", "saturn=firmware_accepted", "build=started", "run=started"):
             expect(any(t.startswith(line) for t in trace), f"beside the disc: no {line}: {trace!r}")
         games = p.catalog()
         expect(len(games) == 1 and games[0]["platform"] == "saturn" and games[0]["sha256"] == sha(disc), f"wrong library entry: {games}")
         expect(json.loads((p.lib / "library.json").read_text())["schema"] == 6, "a library with a Saturn game must not be opened for writing by an older release")
         built = args_log.read_text().split()
-        installed = p.lib / "saturn" / "maps" / (sha((p.dir / "disc" / "game.map.json").read_bytes()) + ".json")
+        installed = p.lib / "maps" / "saturn" / (sha((p.dir / "disc" / "game.map.json").read_bytes()) + ".json")
         expect(built[built.index("--disc") + 1] == str(p.dir / "disc" / "game.chd") and built[built.index("--firmware") + 1] == str(bios) and
                built[built.index("--map") + 1] == str(installed), f"the build received other inputs: {built}")
         ran = run_log.read_text().splitlines() if run_log.exists() else []
@@ -103,7 +103,7 @@ def main():
         (served / f"{sha(document)}.json").write_bytes(document)
         index = {"format": 1, "platform": "saturn", "maps": [{"disc_sha256": sha(second), "firmware_sha256": sha(FIRMWARE), "map_sha256": sha(document)}]}
         (served / "index.json").write_text(json.dumps(index))
-        trace = p.run([f"import_files {p.dir / 'second' / 'game.iso'}", "wait_import", "frames 6", "review_prepare", "frames 10", "wait_saturn", "frames 4", "wait_idle", "frames 40",
+        trace = p.run([f"import_files {p.dir / 'second' / 'game.iso'}", "wait_import", "frames 6", "review_prepare", "frames 10", "map wait", "frames 4", "wait_idle", "frames 40",
                        "expect build_outcome=ok", "expect library_size=2", "quit"], dict(env, SEGARECOMP_CATALOG_FIXTURE=str(served)))
         check("official catalog", trace, 2)
         expect(not any(t.startswith("saturn=firmware_needed") for t in trace) and len(p.builds()) == 2, f"the BIOS was asked for again: {trace!r}")
@@ -121,7 +121,7 @@ def main():
             given = {}
             for card in (0, 1):   # both games: the first keeps the map beside its disc
                 args_log.unlink(missing_ok=True)
-                trace = p.run(["frames 10", f"focus_card {card}", "frames 4", "key Return", "frames 8", "expect page=details", "build", "frames 10", "wait_saturn", "frames 4", "wait_idle",
+                trace = p.run(["frames 10", f"focus_card {card}", "frames 4", "key Return", "frames 8", "expect page=details", "build", "frames 10", "map wait", "frames 4", "wait_idle",
                                "frames 40", "expect build_outcome=ok", "quit"], dict(env, SEGARECOMP_CATALOG_FIXTURE=source))
                 check(f"{name} {card}", trace, 2)
                 built = args_log.read_text().split() if args_log.exists() else ["--disc", "", "--map", ""]
@@ -130,7 +130,7 @@ def main():
         index["maps"][0]["map_sha256"] = sha(document)
 
         # A map whose bytes differ from the catalog, or none at all: a plain message, no build.
-        for name, change, text in (("tampered", lambda i: None, "does not match the catalog"), ("unknown", lambda i: i.update(maps=[]), "No recompilation map exists")):
+        for name, change, text in (("tampered", lambda i: None, "does not match the official SHA-256"), ("unknown", lambda i: i.update(maps=[]), "No recompilation map was found")):
             q = Profile(tmp, name, exe, fake_cli, fake_game)
             write_disc(q.dir / "disc", bytes(second))
             served = q.dir / "served"
@@ -139,10 +139,10 @@ def main():
             change(listed)
             (served / "index.json").write_text(json.dumps(listed))
             (served / f"{sha(document)}.json").write_bytes(document + b" ")
-            trace = q.run([f"import_files {q.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "review_prepare", "frames 10", "wait_saturn", "frames 6",
-                           "expect modal_title=This disc cannot be prepared yet", f"expect modal_has={text}", "expect build_count=0", "quit"], {"SEGARECOMP_CATALOG_FIXTURE": str(served)})
+            trace = q.run([f"import_files {q.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "review_prepare", "frames 10", "map wait", "frames 6",
+                           "expect modal_title=This game cannot be prepared yet", f"expect modal_has={text}", "expect build_count=0", "quit"], {"SEGARECOMP_CATALOG_FIXTURE": str(served)})
             check(name, trace, 3)
-            expect(not q.builds() and not (q.lib / "saturn" / "maps").exists(), f"{name}: something was built or installed")
+            expect(not q.builds() and not list((q.lib / "maps").rglob("*.json")), f"{name}: something was built or installed")
 
         # Another console's or a damaged disc image is refused at the door.
         (p.dir / "plain.iso").write_bytes(bytes(4096))

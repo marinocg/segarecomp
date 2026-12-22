@@ -1,4 +1,4 @@
-# ADR 0380 · A bounded reader for the data track of a CHD
+# ADR 0388 · A bounded reader for the data track of a CHD
 
 Accepted.
 

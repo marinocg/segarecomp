@@ -82,7 +82,7 @@ typedef struct SmsSnapshotIdentity {
   uint8_t variant_sha256[32];
 } SmsSnapshotIdentity;
 
-/* A source-pixel thumbnail (reduced by the caller), RGB565 little-endian, row-major, at most 352x256 (ADR 0386). NULL/0 = none. */
+/* A source-pixel thumbnail (reduced by the caller), RGB565 little-endian, row-major, at most 352x256 (ADR 0394). NULL/0 = none. */
 typedef struct SmsSnapshotThumbnail {
   uint16_t width, height;
   const uint8_t *rgb565;

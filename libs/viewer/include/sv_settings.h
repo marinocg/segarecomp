@@ -122,7 +122,7 @@ typedef struct SvSettings {
   char pad_name[64]; /* preferred gamepad name for Player 1, empty = first connected */
   int cpu_speed;     /* ADR 0378: 0 = the console's processor speed (default), 1..SV_CPU_SPEED_MAX = faster steps; offered only when the adapter names SV_FX_CPU. It changes the game's timing. */
   int rumble;        /* SEG-153-T085: 1 = a mod's rumble requests drive the gamepads (default), 0 = never */
-  int rewind_low;    /* ADR 0386: 1 = small pictures of rewind moments and save states (less memory), 0 = the game's own resolution (default) */
+  int rewind_low;    /* ADR 0394: 1 = small pictures of rewind moments and save states (less memory), 0 = the game's own resolution (default) */
   int ratio_rejected; /* SEG-139: transient, never saved: 1 when the loaded file held a video.widescreen_ratio that is not a valid 4:3..32:9 ratio and was ignored (the legacy width applies); cleared when the user picks an aspect */
 } SvSettings;
 

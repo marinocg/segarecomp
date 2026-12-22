@@ -1,6 +1,6 @@
 #pragma once
 // A recompilation map with the player's firmware, data track and derivation
-// outputs, as every Saturn producer reads it (ADR 0376, 0378, 0379).
+// outputs, as every Saturn producer reads it (ADR 0384, 0386, 0387).
 #include "segarecomp/recomp_map.hpp"
 #include "headless.h"
 #include "machine.h"

@@ -1,4 +1,4 @@
-// The SCSP voices against values worked out by hand from the register rules (ADR 0384).
+// The SCSP voices against values worked out by hand from the register rules (ADR 0392).
 #include "synth.h"
 #include <assert.h>
 #include <string.h>

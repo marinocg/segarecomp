@@ -26,7 +26,7 @@ int main(void) {
   m.chip[0].cpu.sleeping = 1;
 #ifdef TEST_SELECT
   // Two compiled programs: the start picks the one the guest loaded, and the
-  // first stays selectable after the second ran (ADR 0379).
+  // first stays selectable after the second ran (ADR 0387).
   m.dsp.image = &sat_compiled_dsp;
   for (unsigned round = 0; round < 3; ++round) {
     const sat_dsp_image *want = round == 1 ? sat_compiled_dsp.next : &sat_compiled_dsp;

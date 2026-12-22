@@ -1,8 +1,8 @@
-# ADR 0385 · Saturn save states, rewind, reset and CD audio
+# ADR 0393 · Saturn save states, rewind, reset and CD audio
 
 - Status: accepted
 - Date: 2026-12-22
-- Context: ADR 0278, 0279 (shared states and rewind), 0381–0384.
+- Context: ADR 0278, 0279 (shared states and rewind), 0389–0392.
 
 ## Save states
 
@@ -17,7 +17,7 @@
 4. **Loading decides before it changes anything.** The state is unpacked aside, its checksum and every value used
    as an index or length are checked, and only then does it replace the machine.
 5. **The packing is a plain byte-oriented LZ**, quick enough to run during play: about 6 ms for a 2.5 MB state
-   of one title. Rewind keeps one moment a second for a minute (ADR 0386).
+   of one title. Rewind keeps one moment a second for a minute (ADR 0394).
 6. **Reset is power-on**: the state taken before the first field, with the backup RAM and settings of now.
 7. A replayed run (`--inputs`) has neither slots nor rewind. Headless runs have `--save-state=N:FILE` and `--load-state=FILE`.
 

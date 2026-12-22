@@ -135,7 +135,7 @@ public:
   // release); the first Sega CD game makes it schema 2, which an older release opens read-only instead of damaging (ADR 0204).
   // 3: a library with an installed patch (SEG-122); 4: one with a Sega CD mod (SEG-148-T016). Older releases open a newer one read-only instead of dropping what they do not know.
   // 5: one with a Sega CD game on the native firmware (SEG-154-T010): its record names no BIOS, which an older release would drop.
-  // 6: one with a Saturn game (ADR 0382), which an older release would drop.
+  // 6: one with a Saturn game (ADR 0390), which an older release would drop.
   static constexpr int schema_version = 6;
   static constexpr std::size_t max_entries = 5000, max_paths = 8, max_builds = 16, max_patches = 4;
 

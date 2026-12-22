@@ -1,12 +1,12 @@
-# ADR 0378 · Guest-computed Saturn code derived by an isolated call
+# ADR 0386 · Guest-computed Saturn code derived by an isolated call
 
-Accepted. Supersedes decision 4 of ADR 0376 (materialized segments and memory dumps);
-builds on ADR 0377 (position-independent code).
+Accepted. Supersedes decision 4 of ADR 0384 (materialized segments and memory dumps);
+builds on ADR 0385 (position-independent code).
 
 ## Question
 
 Some executable bytes are not in any file: the firmware unpacks a block into Work RAM, a
-title decompresses or relocates a module before running it. ADR 0376 left these as
+title decompresses or relocates a module before running it. ADR 0384 left these as
 `materialized` segments filled from memory dumps of earlier runs of the title. A dump ties
 the build to a run that must reach the code, holds the whole of Work RAM and makes the
 result depend on timing and input. The build must instead work from the player's disc and
@@ -54,6 +54,6 @@ any game bytes or knowing any codec.
 - Code that appears only after player input still needs its call found; recording it is
   the same derivation, and requires no new format.
 - **This covers SH-2 code only.** The measured run still linked a sound program and an SCU
-  DSP program compiled from captured sound RAM and DSP program RAM. ADR 0379 names those too.
+  DSP program compiled from captured sound RAM and DSP program RAM. ADR 0387 names those too.
 - Not hardware-qualified: derivations reproduce the recompiled program's own behaviour,
   which is itself validated only against the existing fixtures and observed runs.

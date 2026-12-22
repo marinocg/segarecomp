@@ -1,6 +1,6 @@
 #pragma once
 
-// A Saturn disc in any container (ADR 0381, 0382): a CHD, a CUE sheet or an ISO reduced to its data track as 2048-byte
+// A Saturn disc in any container (ADR 0389, 0390): a CHD, a CUE sheet or an ISO reduced to its data track as 2048-byte
 // user blocks. The digest of those blocks is the disc's identity in a recompilation map, so the same disc is the same
 // game whatever it is stored as.
 

@@ -36,7 +36,7 @@ typedef struct {
 
 typedef struct sat_machine sat_machine;
 
-// A position-independent code image (ADR 0377): source bytes whose admitted
+// A position-independent code image (ADR 0385): source bytes whose admitted
 // offsets were compiled without a guest base. The runtime binds it to the
 // base where live Work RAM is an exact copy of it.
 typedef struct {
@@ -109,7 +109,7 @@ typedef struct {
 
 struct sat_machine {
   int va2_low_mirror, defer_slot_irq;
-  int fast;        // run quiet stretches in the inner loop (ADR 0383); 0 is the reference scheduler
+  int fast;        // run quiet stretches in the inner loop (ADR 0391); 0 is the reference scheduler
   int field_yield; // sat_run returns early, at the edge that starts a new field
   int wake;        // inner loop only: a write reached what a waiting CPU watches
   // Finds a CPU that waits in a loop: from `at` back to the same PC with the same

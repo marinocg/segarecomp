@@ -2,7 +2,7 @@
 #define SEGARECOMP_SATURN_SYNTH_H
 #include "machine.h"
 
-// Turns the state of the SCSP's 32 voices into sound (ADR 0384). It only
+// Turns the state of the SCSP's 32 voices into sound (ADR 0392). It only
 // listens: nothing the console can read depends on it, so a machine without
 // one runs exactly the same.
 enum { SAT_SYNTH_FRAMES = 4096, SAT_SYNTH_CD = 4 * 588 };

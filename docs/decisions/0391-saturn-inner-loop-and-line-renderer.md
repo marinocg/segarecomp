@@ -1,8 +1,8 @@
-# ADR 0383 · A fast path beside the reference Saturn scheduler and renderer
+# ADR 0391 · A fast path beside the reference Saturn scheduler and renderer
 
 - Status: accepted
 - Date: 2026-12-22
-- Context: ADR 0377–0382.
+- Context: ADR 0385–0390.
 
 ## Context
 
@@ -32,7 +32,7 @@ executed instructions were the two SH-2s waiting: one for the next field, the ot
 
 - About seven times faster in play. With sound, the window needs about 12 of the 16.7 ms a field lasts on a
   16-thread desktop (Ryzen 7 5800X), so a computer a third slower would not keep up. One title was
-  measured; others may differ. The threaded drawing and `sh2_burst` of ADR 0384 are included.
+  measured; others may differ. The threaded drawing and `sh2_burst` of ADR 0392 are included.
 - Tests: two SH-2s that only wait for each other, through RAM and through the timer, with and without
   the cache, end every compared field alike; 6,000 lines of random registers and memory are drawn
   alike. Two runs of one title, 3,600 and 5,000 fields

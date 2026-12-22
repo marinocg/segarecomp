@@ -1,8 +1,8 @@
-# ADR 0386 · Rewind: full-size pictures, a full minute everywhere, and a hint
+# ADR 0394 · Rewind: full-size pictures, a full minute everywhere, and a hint
 
 - Status: accepted
 - Date: 2026-12-22
-- Amends: ADR 0278, 0279 (picture size and memory budget of rewind), 0385 (Saturn's span).
+- Amends: ADR 0278, 0279 (picture size and memory budget of rewind), 0393 (Saturn's span).
 
 ## Decision
 

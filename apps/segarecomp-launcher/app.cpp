@@ -743,7 +743,7 @@ void App::start_import(std::vector<std::string> paths) {
     for (auto &p : paths) {
       std::string ext = u8s(from_u8(p).extension());
       std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-      (ext == ".cue" && !segarecomp::looks_like_saturn_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0382: a Saturn CUE is an ordinary one-file game
+      (ext == ".cue" && !segarecomp::looks_like_saturn_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0390: a Saturn CUE is an ordinary one-file game
     }
     paths = std::move(others);
     if (!discs.empty()) scd_start_inspect(std::move(discs));
@@ -1283,7 +1283,7 @@ bool App::launch(const std::string &id, bool restarted) {
   }
   session_replay_.clear();
   std::vector<std::string> arguments;
-  if (view.platform_id == "saturn") {   // ADR 0382: the BIOS image and the data track the build kept; no instruction budget: the game runs until its window is closed
+  if (view.platform_id == "saturn") {   // ADR 0390: the BIOS image and the data track the build kept; no instruction budget: the game runs until its window is closed
     const fs::path save = saturn::save_file(library_dir_, view.sha256);
     std::error_code ec;
     fs::create_directories(save.parent_path(), ec);
@@ -1426,7 +1426,6 @@ void App::update_jobs() {
   poll_import();
   poll_scd_inspect();
   scd_poll();
-  saturn_poll();
   poll_maintenance();
   poll_data_move();
   poll_cover_download();
@@ -1776,8 +1775,6 @@ void App::run_script() {
     if (!detail_id_.empty()) stop_or_dequeue_build(detail_id_);
   } else if (cmd == "saturn_firmware") {  // the BIOS image chosen for the first Saturn game waiting for one (what the file chooser reports)
     for (const auto &e : catalog_.entries()) if (e.platform_id == "saturn") { saturn_firmware_chosen(e.id(), arg); break; }
-  } else if (cmd == "wait_saturn") {  // hold the script until the recompilation map lookup has finished
-    if (saturn_map_job_.valid()) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "wait_idle") {  // hold the script until no build is running or queued
     if (build_running() || scd_import_job_.valid() || !build_queue_.empty() || status_pending_ || maintenance_active()) { --script_at_; script_wait_ = 2; }
   } else if (cmd == "wait_file") {  // hold the script until a file exists (at most ~20 s of frames)

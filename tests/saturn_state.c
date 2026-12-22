@@ -1,4 +1,4 @@
-// Save states (ADR 0385): exact, bound to one program, free of host addresses, and safe to load
+// Save states (ADR 0393): exact, bound to one program, free of host addresses, and safe to load
 // when they are not.
 #include "cd.h"
 #include "state.h"

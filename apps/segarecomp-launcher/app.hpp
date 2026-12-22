@@ -94,7 +94,7 @@ inline const std::vector<std::string> &rom_extensions() {
   static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "zip"};
   return list;
 }
-// SEG-150-T005: what Add game accepts: the game files above plus the .cue of a Sega CD disc; ADR 0382: a Saturn disc is a .chd, .cue or .iso.
+// SEG-150-T005: what Add game accepts: the game files above plus the .cue of a Sega CD disc; ADR 0390: a Saturn disc is a .chd, .cue or .iso.
 inline const std::vector<std::string> &import_extensions() {
   static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "zip", "cue", "chd", "iso"};
   return list;
@@ -271,7 +271,7 @@ private:
   void remove_cover(LibraryEntry &entry);
   [[nodiscard]] std::string details_primary_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the one primary action of the header in this state (script `expect primary_action=`)
   [[nodiscard]] std::string prepare_label(const LibraryEntry &entry, const StatusInfo &info) const;   // the Details primary action's words (the library's vocabulary)
-  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0382: the BIOS and the recompilation map, in place of the cartridge build options
+  float draw_saturn_inputs(const LibraryEntry &entry, float w);   // ADR 0390: the BIOS and the recompilation map, in place of the cartridge build options
   float draw_build_config(LibraryEntry &entry, const StatusInfo &info, float w);
   void draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w);
   // SEG-122 (ADR 0266): the Patches / Variants card of a Genesis game's Details page and its actions.
@@ -311,16 +311,12 @@ private:
   [[nodiscard]] std::string status_label(const StatusInfo &info) const;
   [[nodiscard]] ImU32 status_color(const StatusInfo &info) const;
   bool start_build(const std::string &id, bool restart_after = false);
-  // ADR 0382: a Saturn game is built once its recompilation map is installed (looked up here, on a worker) and its BIOS image is known (asked for once).
+  // ADR 0390: a Saturn game is built once its recompilation map is installed (looked up here, on a worker) and its BIOS image is known (asked for once).
   bool saturn_inputs_ready(const LibraryEntry &entry);
   void saturn_browse_firmware(const std::string &id);
   void saturn_firmware_chosen(const std::string &id, const std::string &path);
-  void saturn_poll();
-  std::future<std::string> saturn_map_job_;
-  std::string saturn_map_id_, saturn_checked_;   // the game a map is looked up for, and the one whose lookup just finished
   RomView saturn_view_;        // the map and BIOS shown on the open game's page
   Uint64 saturn_view_at_ = 0;
-  remote::Progress saturn_progress_;
   // The user-facing way to build: starts now when idle, otherwise joins the FIFO queue (one build at a time; the UI stays usable).
   void request_build(const std::string &id);
   void dequeue_build(const std::string &id);

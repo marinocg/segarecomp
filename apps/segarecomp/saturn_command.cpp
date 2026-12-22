@@ -1,4 +1,4 @@
-// ADR 0381: `segarecomp saturn build` - the self-service Saturn build. The disc (CHD, CUE/BIN or ISO) is reduced to its data track, the map (ADR 0376-0379)
+// ADR 0389: `segarecomp saturn build` - the self-service Saturn build. The disc (CHD, CUE/BIN or ISO) is reduced to its data track, the map (ADR 0384-0387)
 // says which code to generate from it, and two passes produce the program: the first runs the map's isolated derivations, the second uses their outputs.
 // The title is never run by the build and no memory capture is an input.
 #include "saturn_command.hpp"

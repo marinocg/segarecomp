@@ -1,8 +1,8 @@
-# ADR 0384 · Saturn sound, made by a listener
+# ADR 0392 · Saturn sound, made by a listener
 
 - Status: accepted
 - Date: 2026-12-22
-- Context: ADR 0377, 0381–0383.
+- Context: ADR 0385, 0389–0391.
 
 ## Context
 
@@ -24,7 +24,7 @@ Sound programs ran and wrote the sound chip's registers, but nothing turned thos
    is noted when it is due, and drawn at once if the memory it uses is about to change. The pixels are the
    same. Headless runs draw in place.
 7. **Generated code gains `sh2_burst`**, which runs straight-line code without returning for each instruction,
-   and DMA beats run inside `stretch` (ADR 0383). Both remain equal to `--reference`.
+   and DMA beats run inside `stretch` (ADR 0391). Both remain equal to `--reference`.
 
 `--wave=FILE` writes the sound of a headless run.
 
@@ -38,4 +38,4 @@ Sound programs ran and wrote the sound chip's registers, but nothing turned thos
   bypass, short waves and held effect outputs, **none differ**. Hardware was not compared: the sound is as
   right as that reference, and **not hardware-qualified**.
 - The slot monitor keeps its earlier model and does not read the envelope made here.
-- CD audio enters through the external inputs (ADR 0385).
+- CD audio enters through the external inputs (ADR 0393).

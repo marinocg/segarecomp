@@ -1,6 +1,6 @@
 #include "segarecomp/recomp_map.hpp"
 
-#include "patch_archive.hpp"
+#include "recomp_map_reader.hpp"
 #include "segarecomp/iso9660.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -11,64 +11,9 @@
 namespace segarecomp::recomp_map {
 namespace {
 
-using patch::detail::Value;
-using Kind = Value::Kind;
+using namespace recomp_map_reader;   // the envelope, field readers and limits every console's map shares
 
 constexpr std::uint32_t kMaxVolumeBlocks = 360000;  // 80 minutes of sectors
-
-struct Failure {
-  std::string text;
-};
-
-[[noreturn]] void fail(std::string text) { throw Failure{std::move(text)}; }
-
-const Value &member(const Value &object, const char *key, Kind kind) {
-  const Value *v = object.find(key);
-  if (v == nullptr) fail(std::string("missing \"") + key + "\"");
-  if (v->kind != kind) fail(std::string("\"") + key + "\" has the wrong type");
-  return *v;
-}
-
-void closed(const Value &object, std::initializer_list<const char *> keys, const char *what) {
-  if (object.kind != Kind::object) fail(std::string(what) + " is not an object");
-  for (const std::string &key : object.keys)
-    if (std::none_of(keys.begin(), keys.end(), [&](const char *k) { return key == k; })) fail(std::string(what) + " has an unknown member \"" + key + "\"");
-}
-
-const std::string &text(const Value &object, const char *key) { return member(object, key, Kind::string).text; }
-
-// Canonical lowercase hexadecimal: "0x0" or "0x" followed by up to eight digits without a leading zero.
-std::uint32_t hex(const Value &v, const char *what) {
-  if (v.kind != Kind::string) fail(std::string(what) + " is not a hexadecimal string");
-  const std::string &s = v.text;
-  bool ok = s.size() >= 3 && s.size() <= 10 && s[0] == '0' && s[1] == 'x' && (s.size() == 3 || s[2] != '0');
-  std::uint32_t value = 0;
-  for (std::size_t i = 2; ok && i < s.size(); ++i) {
-    char c = s[i];
-    if (c >= '0' && c <= '9') value = value << 4 | static_cast<std::uint32_t>(c - '0');
-    else if (c >= 'a' && c <= 'f') value = value << 4 | static_cast<std::uint32_t>(c - 'a' + 10);
-    else ok = false;
-  }
-  if (!ok) fail(std::string(what) + " is not canonical hexadecimal (\"0x\", lowercase, no leading zero)");
-  return value;
-}
-
-std::uint32_t hex(const Value &object, const char *key, const char *what) {
-  const Value *v = object.find(key);
-  if (v == nullptr) fail(std::string(what) + " has no \"" + key + "\"");
-  return hex(*v, what);
-}
-
-std::string digest(const Value &object, const char *key) {
-  const std::string &s = text(object, key);
-  if (!patch::detail::is_hex64(s)) fail(std::string("\"") + key + "\" is not a lowercase SHA-256");
-  return s;
-}
-
-bool id_token(const std::string &s) {
-  if (s.empty() || s.size() > 32) return false;
-  return std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'; });
-}
 
 bool iso_path(const std::string &s) {
   if (s.size() < 2 || s.size() > 255 || s[0] != '/' || s.back() == '/') return false;
@@ -97,8 +42,6 @@ std::vector<Range> ranges(const Value &stage, const char *key) {
 
 Map read(const Value &doc) {
   closed(doc, {"format", "schema", "platform", "identity", "provenance", "sources", "stages", "code", "derived", "sound", "dsp", "machine"}, "the map");
-  if (text(doc, "format") != "segarecomp-recompilation-map") fail("not a recompilation map");
-  if (member(doc, "schema", Kind::number).number != 1) fail("unsupported schema (this product reads schema 1)");
   Map map;
   map.platform = text(doc, "platform");
   if (map.platform != "saturn") fail("unsupported platform");
@@ -108,18 +51,14 @@ Map read(const Value &doc) {
   map.disc = digest(identity, "disc");
   map.firmware = digest(identity, "firmware");
 
-  const Value &provenance = member(doc, "provenance", Kind::object);
-  closed(provenance, {"tool", "tool_version", "human_reviewed", "evidence"}, "\"provenance\"");
-  map.tool = text(provenance, "tool");
-  map.tool_version = text(provenance, "tool_version");
-  if (!patch::detail::token(map.tool, 64, true) || !patch::detail::token(map.tool_version, 64, true)) fail("\"provenance\" names an invalid tool");
-  map.human_reviewed = member(provenance, "human_reviewed", Kind::boolean).flag;
-  const std::string &evidence = text(provenance, "evidence");
-  if (evidence == "static-proven") map.evidence = Evidence::static_proven;
-  else if (evidence == "runtime-observed") map.evidence = Evidence::runtime_observed;
-  else if (evidence == "decompiler-proposed") map.evidence = Evidence::decompiler_proposed;
-  else if (evidence == "mixed") map.evidence = Evidence::mixed;
-  else fail("unknown evidence class");
+  const Provenance made = provenance(doc);
+  map.tool = made.tool;
+  map.tool_version = made.tool_version;
+  map.human_reviewed = made.human_reviewed;
+  map.evidence = made.evidence == "static-proven"         ? Evidence::static_proven
+                 : made.evidence == "runtime-observed"    ? Evidence::runtime_observed
+                 : made.evidence == "decompiler-proposed" ? Evidence::decompiler_proposed
+                                                          : Evidence::mixed;
 
   const Value &sources = member(doc, "sources", Kind::array);
   if (sources.items.size() > kMaxSources) fail("too many sources");
@@ -383,26 +322,10 @@ Map read(const Value &doc) {
 
 }  // namespace
 
-ParseResult parse(std::string_view text) {
+ParseResult parse(std::string_view source) {
   ParseResult result;
-  if (text.size() > kMaxMapBytes) {
-    result.error = "the map is larger than 16 MiB";
-    return result;
-  }
-  patch::detail::JsonLimits limits;
-  limits.max_items = kMaxRoots;
-  limits.max_members = 16;
-  limits.max_string = 255;
-  limits.max_depth = 8;
-  limits.allow_booleans = true;
-  Value doc;
-  std::string error;
-  if (!patch::detail::parse_json(text, limits, doc, error)) {
-    result.error = error.empty() ? "the map is not valid JSON within its limits" : error;
-    return result;
-  }
   try {
-    result.map = read(doc);
+    result.map = read(document(source));
   } catch (const Failure &f) {
     result.error = f.text;
   }

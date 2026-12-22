@@ -196,7 +196,7 @@ struct SvHost {
   SvRewindUi *rewind;          /* the open rewind surface, or NULL */
   int trigger_l, trigger_r;    /* analog trigger positions (SDL axis values) for the two-trigger rewind shortcut */
   Uint64 trigger_since;        /* when both were last found held (0 = not both) */
-  Uint64 hint_since;           /* ADR 0386: when the rewind hint of this session was first shown (0 = not yet) */
+  Uint64 hint_since;           /* ADR 0394: when the rewind hint of this session was first shown (0 = not yet) */
   int hint_done;               /* it has faded out, or the player already opened the menu or rewound */
   Uint64 back_since;           /* Saturn: when the controller's Back went down (0 = up, or its hold was used): a tap opens the menu, a hold rewinds */
   SDL_JoystickID back_pad;

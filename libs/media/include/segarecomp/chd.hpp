@@ -1,6 +1,6 @@
 #pragma once
 
-// The data track of a CHD CD image (ADR 0380). Reads version 5 files with stored, zlib (cdzl), LZMA (cdlz)
+// The data track of a CHD CD image (ADR 0388). Reads version 5 files with stored, zlib (cdzl), LZMA (cdlz)
 // and FLAC (cdfl) hunks; a compressor chooses per hunk, so a data track uses all of them. Zstandard hunks and parent
 // (delta) images are refused by name. The input is untrusted: every offset, length and code is bounded and every hunk is checked
 // against the CRC-16 of the file's own map. Nothing is written or modified.

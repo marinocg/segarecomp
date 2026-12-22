@@ -1,10 +1,10 @@
-# ADR 0379 · A recompilation map names the sound and SCU DSP programs
+# ADR 0387 · A recompilation map names the sound and SCU DSP programs
 
-Accepted. Extends ADR 0376 and ADR 0378 to the Saturn's two other program processors.
+Accepted. Extends ADR 0384 and ADR 0386 to the Saturn's two other program processors.
 
 ## Question
 
-After ADR 0378 a title's SH-2 code came from its map, disc and firmware, but its MC68EC000
+After ADR 0386 a title's SH-2 code came from its map, disc and firmware, but its MC68EC000
 sound program and SCU DSP program were still compiled from captured sound RAM and DSP
 program RAM. A title therefore could not be built by its owner.
 

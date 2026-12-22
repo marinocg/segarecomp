@@ -287,7 +287,7 @@ inline bool firmware_stage(const std::vector<uint8_t> &rom, std::string_view dig
 }
 
 // Admits the code of a position-independent source from its root offsets
-// (ADR 0377). Flow is followed in source-offset space: fall-through, delay
+// (ADR 0385). Flow is followed in source-offset space: fall-through, delay
 // slots and PC-relative branches; a register or literal-loaded target needs
 // its own root. PC-relative literals are data, assuming a word-aligned base
 // (the binder binds only such bases). Data of the source is never admitted.
@@ -427,7 +427,7 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   out << "};\n";
   out << "const char sat_disc_digest[] = \"" << disc << "\";\n";
   out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
-  // Position-independent images the runtime binds by live bytes (ADR 0377).
+  // Position-independent images the runtime binds by live bytes (ADR 0385).
   for (const auto &image : dynamic) {
     if (in_track[static_cast<size_t>(&image - dynamic.data())])
       continue; // the program reads a disc file from its own disc
@@ -454,7 +454,7 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
     else
       out << "sat_dynamic_bytes" << image.id << ",";
   out << "0};\n";
-  // Isolated derivations (ADR 0378): entry, image, r0-r15, sr, gbr, output,
+  // Isolated derivations (ADR 0386): entry, image, r0-r15, sr, gbr, output,
   // length, budget, input count, then address and length of every input.
   std::vector<uint32_t> words;
   std::vector<uint8_t> inputs;
@@ -520,7 +520,7 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
   return firmware_emit(*rom, digest, stages, starts, disc, out);
 }
 
-// Builds the same program from a recompilation map (ADR 0376), the firmware
+// Builds the same program from a recompilation map (ADR 0384), the firmware
 // image and the disc's data track as 2048-byte blocks. Every image is
 // composed from those inputs and checked against the map before admission.
 inline bool firmware_map(const char *map_file, const char *rom_file, const char *track_file,

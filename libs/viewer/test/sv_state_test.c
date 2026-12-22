@@ -516,7 +516,7 @@ static void rewind_tests(SvHost *host, Fake *f, SvStateProvider *provider) {
   }
 }
 
-/* ---- ADR 0386: the rewind hint at the lower centre, once a session, for the device in use ---- */
+/* ---- ADR 0394: the rewind hint at the lower centre, once a session, for the device in use ---- */
 static Uint32 bar_pixels(SvHost *host, const char *save) {   /* bright key-cap pixels in the lower centre of the composed window */
   int w = 0, hh = 0, x, y;
   Uint32 count = 0;
@@ -588,8 +588,12 @@ static void hint_tests(SvHost *host, Fake *f, const SvStateProvider *provider) {
     CHECK(smp.menu_was_open && s.at == 2 && f->opened == opened, "a tap opens the menu");
     s.at = 0;
     SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, true); SDL_UpdateJoysticks();
-    for (i = 0; i < 100 && f->opened == opened; ++i) { sv_host_service(host, &smp); SDL_Delay(16); }
-    CHECK(i > 20 && i < 60 && f->opened == opened + 1 && smp.menu_was_open, "held for half a second it opens rewind");
+    {
+      const Uint64 down = SDL_GetTicks();
+      Uint64 held = 0;   /* when the service that opened it began */
+      while (f->opened == opened && SDL_GetTicks() - down < 5000u) { held = SDL_GetTicks() - down; sv_host_service(host, &smp); if (f->opened == opened) SDL_Delay(10); }
+      CHECK(held >= 490u && held < 5000u && f->opened == opened + 1 && smp.menu_was_open, "held for half a second it opens rewind");
+    }
     SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, false); SDL_UpdateJoysticks();
     for (i = 0; i < 5; ++i) { sv_host_service(host, &smp); menus += smp.menu_was_open; }
     CHECK(menus == 0 && f->opened == opened + 1, "and letting go opens nothing more");

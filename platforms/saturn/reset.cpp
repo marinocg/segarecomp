@@ -238,7 +238,7 @@ int main(int argc, char **argv) {
     }
     dynamic.push_back({sat_dynamic_ids[i], sat_dynamic_sizes[i], data});
   }
-  // Isolated derivations of a recompilation map (ADR 0378): every output in
+  // Isolated derivations of a recompilation map (ADR 0386): every output in
   // map order, a failed one as zeros so the others keep their place. Local
   // build input only, never published.
   if (!derive.empty()) {
@@ -308,7 +308,7 @@ int main(int argc, char **argv) {
   board.rom = rom.data();
   board.firmware_image = 1;
   board.stage_entries = sat_stage_entries;
-  // Position-independent images bound by live bytes (ADR 0377).
+  // Position-independent images bound by live bytes (ADR 0385).
   board.dynamic = dynamic.data();
   board.dynamic_count = sat_dynamic_count;
   sat_video_init(&video, 0);
@@ -316,7 +316,7 @@ int main(int argc, char **argv) {
   board.video = &video;
   board.chip[0].cpu.bus = observe;
   board.chip[0].cpu.reset = SH2_POWER_ON;
-  // A new backup file starts formatted (ADR 0376); without one the cold
+  // A new backup file starts formatted (ADR 0384); without one the cold
   // machine keeps unformatted backup RAM.
   if (!backup.empty() && !load_backup(backup, board, true))
     return 2;

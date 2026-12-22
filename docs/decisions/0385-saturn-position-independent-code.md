@@ -1,11 +1,11 @@
-# ADR 0377 · Position-independent Saturn code bound by live bytes
+# ADR 0385 · Position-independent Saturn code bound by live bytes
 
-Accepted. Extends ADR 0376 (recompilation map) and reuses the file-first model of the Sega
+Accepted. Extends ADR 0384 (recompilation map) and reuses the file-first model of the Sega
 CD (ADR 0207 address-independent bodies, ADR 0222–0224 content binding, ADR 0363).
 
 ## Question
 
-ADR 0376 describes each stage's executable RAM as images at fixed addresses. A title that
+ADR 0384 describes each stage's executable RAM as images at fixed addresses. A title that
 loads the same program file at another address, or several overlays into one region, needs
 a new image for every placement, and code the producer only saw in a RAM snapshot is tied
 to that snapshot. One commercial title's map compiled 233 MB of C for six stages, most of
@@ -55,7 +55,7 @@ titles, not only to their start, without compiling data or the whole disc.
 - A producer resolves code/data conflicts from the refusal: it names the other root and
   whether that root used the location as code or as data. Roots that run into a literal
   pool (typically pointer-scan guesses) are the ones to drop.
-- Materialized code (unpacked by the firmware or the game) needed ADR 0376's dumps; ADR
-  0378 replaces them with isolated derivations.
+- Materialized code (unpacked by the firmware or the game) needed ADR 0384's dumps; ADR
+  0386 replaces them with isolated derivations.
 - A source shorter than 64 bytes cannot bind. Identification scans every dynamic source;
   it runs only after the cheap choices fail.

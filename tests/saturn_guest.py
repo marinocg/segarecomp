@@ -312,7 +312,7 @@ def finish(words, literals):
 
 
 def recompilation_map(aot, out, firmware, rom, track, expected):
-    """A byte-free map rebuilds the staged claims exactly from the disc (ADR 0376)."""
+    """A byte-free map rebuilds the staged claims exactly from the disc (ADR 0384)."""
     import copy
     import json
     h = lambda b: sha256(bytes(b)).hexdigest()
@@ -384,7 +384,7 @@ def recompilation_map(aot, out, firmware, rom, track, expected):
     refuse(lambda d: d["identity"].update(firmware=h(b"other")), "other firmware admitted")
     # An image the producer cannot admit (overlapping RAM) fails after resolution.
     refuse(lambda d: image(d).update(base="0x6003c00"), "overlapping images admitted")
-    # Bytes the guest computes before running them are a derivation (ADR 0378):
+    # Bytes the guest computes before running them are a derivation (ADR 0386):
     # the map holds its call and output digest; the program built without it
     # runs the call isolated and supplies the bytes.
     def tail(text):
@@ -432,7 +432,7 @@ def recompilation_map(aot, out, firmware, rom, track, expected):
     other.write_bytes(bytes(changed))
     if build(document, other).returncode != 2:
         raise AssertionError("another disc admitted")
-    # Position-independent code (ADR 0377): roots are source offsets, the
+    # Position-independent code (ADR 0385): roots are source offsets, the
     # source must exist, roots must be even, sorted and inside it, and an
     # unreachable or data-overlapping root refuses the build.
     refuse(lambda d: d.update(code=[{"source": "none", "roots": ["0x0"]}]), "undeclared code source admitted")
@@ -446,7 +446,7 @@ def recompilation_map(aot, out, firmware, rom, track, expected):
 
 
 def mapped_programs(aot, sound_aot, out, cc, root, flags, objects, firmware, document, track):
-    """Sound and SCU DSP programs named by source equal the ones built from whole images (ADR 0379)."""
+    """Sound and SCU DSP programs named by source equal the ones built from whole images (ADR 0387)."""
     import copy
     import json
     h = lambda b: sha256(bytes(b)).hexdigest()
@@ -553,7 +553,7 @@ def mapped_programs(aot, sound_aot, out, cc, root, flags, objects, firmware, doc
 
 
 def dynamic_code(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track, expected):
-    """The IP code compiled without a guest base runs where live RAM holds it (ADR 0377)."""
+    """The IP code compiled without a guest base runs where live RAM holds it (ADR 0385)."""
     import copy
     import json
     doc = copy.deepcopy(document)
@@ -595,7 +595,7 @@ def dynamic_code(aot, out, cc, cxx, root, board, flags, objects, firmware, docum
 
 
 def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track, expected):
-    """The next program comes from an isolated firmware call, not from a run (ADR 0378)."""
+    """The next program comes from an isolated firmware call, not from a run (ADR 0386)."""
     import copy
     import json
     track_bytes = (out / "fixture.track").read_bytes()
@@ -660,7 +660,7 @@ def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware
 
 
 def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
-    """`segarecomp saturn build` makes the same program from every disc container (ADR 0381)."""
+    """`segarecomp saturn build` makes the same program from every disc container (ADR 0389)."""
     import json
     import chd_test
     path = out / "derived.map.json"  # left by isolated_derivation: the next program is a derivation
@@ -811,7 +811,7 @@ def waiting_pair(cached):
 
 
 def schedulers(aot, out, cc, cxx, root, board, flags, objects):
-    """The inner loop of the scheduler ends every field exactly where the reference does (ADR 0383)."""
+    """The inner loop of the scheduler ends every field exactly where the reference does (ADR 0391)."""
     for cached in (False, True):
         work = out / f"schedulers-{int(cached)}"
         work.mkdir()
@@ -1345,7 +1345,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     binary.write_bytes(disc)
     # A firmware routine copies R6 words from @R5 to @R4: MOV.L @R5+,R0 /
     # MOV.L R0,@R4 / ADD #4,R4 / DT R6 / BF loop / RTS / NOP. Its source words
-    # are the next program's first eight bytes (ADR 0378 derivations).
+    # are the next program's first eight bytes (ADR 0386 derivations).
     boot_rom[0x1000:0x100e] = bytes.fromhex("6056 2402 7404 4610 8bfa 000b 0009")
     boot_rom[0x1100:0x1108] = disc[19*2048:19*2048+8]
     guest.write_bytes(boot_rom)

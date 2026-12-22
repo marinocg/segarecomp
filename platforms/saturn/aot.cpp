@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
     return saturn::dsp(argv[2], argv[3], std::cout, true) ? 0 : 2;
   if (argc == 4 && std::string_view(argv[1]) == "--dsp")
     return saturn::dsp(argv[2], argv[3], std::cout) ? 0 : 2;
-  // The SCU DSP programs a map names (ADR 0379).
+  // The SCU DSP programs a map names (ADR 0387).
   if (argc >= 5 && argc <= 69 && std::string_view(argv[1]) == "--map-dsp") {
     saturn::LoadedMap loaded;
     return saturn::load_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)}, loaded,
@@ -33,8 +33,8 @@ int main(int argc, char **argv) {
                ? 0
                : 2;
   }
-  // A recompilation map carries a whole staged title in one file (ADR 0376).
-  // Optional files hold the outputs of its derivations (ADR 0378).
+  // A recompilation map carries a whole staged title in one file (ADR 0384).
+  // Optional files hold the outputs of its derivations (ADR 0386).
   if (argc >= 5 && argc <= 69 && std::string_view(argv[1]) == "--map")
     return saturn::firmware_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)},
                                 std::cout, std::cerr)

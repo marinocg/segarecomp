@@ -22,7 +22,7 @@ extern "C" {
 /* Defaults of the rewind policy (the same product defaults as Genesis). The interval and the target are GUEST time. */
 #define SV_STATE_REWIND_INTERVAL_MS 500U
 #define SV_STATE_REWIND_TARGET_MS 60000U
-/* Room for the whole target on every console (ADR 0386): a minute is at most about 60 MB on Genesis, 32 on Master System, 154 on Sega CD and 165 on Saturn. Only what is kept is allocated. */
+/* Room for the whole target on every console (ADR 0394): a minute is at most about 60 MB on Genesis, 32 on Master System, 154 on Sega CD and 165 on Saturn. Only what is kept is allocated. */
 #define SV_STATE_REWIND_BUDGET_BYTES (256U * 1024U * 1024U)
 
 typedef struct SvStateInfo {

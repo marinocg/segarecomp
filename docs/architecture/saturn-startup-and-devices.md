@@ -446,11 +446,11 @@ layout is cited.
   hardware-qualified).
 - **SCSP slot monitor (0x100408):** MSLC selects a slot and the read returns its playback address
   bits 15-12, from the key-on tick, OCT, FNS and the loop registers in all four loop modes. Titles
-  stream voice by it. The envelope of the synthesiser (ADR 0384) is not read here: a keyed slot
+  stream voice by it. The envelope of the synthesiser (ADR 0392) is not read here: a keyed slot
   reads as sustained at full level, any other as released (formula from the Mednafen reference, not
   hardware-qualified).
 - **SCSP DSP work storage:** TEMP and MEMS (0x100c00–0x100e7f on the sound bus) store CPU writes,
-  like COEF, MADRS and MPRO. The synthesiser runs the program over its own copies (ADR 0384), so
+  like COEF, MADRS and MPRO. The synthesiser runs the program over its own copies (ADR 0392), so
   these reads return what the CPU wrote. MIXS, EFREG and EXTS stay refused.
 - **Get Status (0x00) during a sector transfer** answers without ending the transfer and only adds
   CMOK to the latched flags. Other commands are still refused while a sector is buffered.
@@ -508,10 +508,10 @@ layout is cited.
 ### Recompilation map
 
 A staged title is built from a byte-free [recompilation map](../product/recompilation-map.md)
-([ADR 0376](../decisions/0376-saturn-recompilation-map.md)) instead of RAM snapshots:
+([ADR 0384](../decisions/0384-saturn-recompilation-map.md)) instead of RAM snapshots:
 `saturn-aot --map MAP FIRMWARE TRACK [DERIVED]` composes every image from the disc's files, the
 system area, the firmware and isolated derivations, and checks every digest before admission.
-SH-2 code the guest writes itself comes from derivations (ADR 0378), not from memory dumps.
+SH-2 code the guest writes itself comes from derivations (ADR 0386), not from memory dumps.
 
 Measured on one commercial disc with the Japanese 1.00 firmware (aggregate only): a map of six
 stages and about 18,000 roots, cooked from the private reachability loop, is admitted with no
@@ -520,7 +520,7 @@ program runs its whole 1.5-billion-instruction budget to 1547 fields with Work R
 the final frame identical to the snapshot build's. No snapshot, and no byte of the title, is in
 the map.
 
-### Position-independent code (ADR 0377)
+### Position-independent code (ADR 0385)
 
 Map `code` entries compile verbatim file code once, without a guest address, and the
 machine binds it wherever Work RAM holds an exact copy. Cotton 2 / BIOS 1.00 J (aggregate):
@@ -528,7 +528,7 @@ five code entries replace the per-stage file images; the generated C falls from 
 36 MB and the build reaches the same 1,547 fields at a 1.5e9 budget with identical Work RAM
 digests.
 
-### Isolated derivations (ADR 0378)
+### Isolated derivations (ADR 0386)
 
 Guest-computed code is a `derived` source: one call of compiled code run on a blank SH-2 with
 only the firmware, declared inputs and its own writes (`saturn-reset --derive`). Cotton 2 /

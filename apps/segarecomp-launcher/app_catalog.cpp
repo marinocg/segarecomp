@@ -541,7 +541,7 @@ void App::draw_catalog(float w, float h) {
 }
 
 // ---------------------------------------------------------------- recompilation maps (ADR 0383)
-// RECOMP-MAP-SHARED(#337): lookup, cancel, choice and wording for any console with a row in maps::platforms(); app_saturn.cpp's own map job is the copy to drop on rebase.
+// Lookup, cancel, choice and wording for every console with maps (recomp_maps.cpp).
 
 bool App::start_map_lookup(const std::string &id, bool then_build, bool restart_after) {
   const LibraryEntry *entry = catalog_.find_id(id);
@@ -549,7 +549,9 @@ bool App::start_map_lookup(const std::string &id, bool then_build, bool restart_
   const RomView view = view_for(*entry);
   if (!maps::applicable(view)) return false;
   const maps::Installed now = maps::find(library_dir_, view.platform_id, view.sha256);
-  if (then_build && (!view.optimized() || !now.enabled || !now.path.empty() || map_looked_.count(id) != 0)) return false;
+  const bool required = maps::platform(view.platform_id)->required;
+  if (then_build && required && map_looked_.erase(id) != 0) return false;   // this build's own lookup has just ended
+  if (then_build && !required && (!view.optimized() || !now.enabled || !now.path.empty() || map_looked_.count(id) != 0)) return false;
   // The official catalog is asked only when the online catalog is on; scripts and automated runs never reach a real network.
   remote::Transport transport;
   if (catalog_enabled() && (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") != nullptr || (script_.empty() && !autoplay_ && shot_path_.empty()))) transport = catalog_transport();
@@ -558,7 +560,7 @@ bool App::start_map_lookup(const std::string &id, bool then_build, bool restart_
   map_job_build_ = then_build;
   map_job_restart_ = restart_after;
   map_notes_.erase(id);
-  map_job_ = std::async(std::launch::async, [library = library_dir_, platform = view.platform_id, identity = view.sha256, file = usable_rom_path(*entry), transport, again = !then_build, progress = &map_progress_] {
+  map_job_ = std::async(std::launch::async, [library = library_dir_, platform = view.platform_id, identity = view.sha256, file = usable_rom_path(*entry), transport, again = !then_build || required, progress = &map_progress_] {
     return maps::ensure(library, platform, identity, file, transport, *progress, again);
   });
   trace("map=lookup");
@@ -582,6 +584,14 @@ void App::poll_map_lookup() {
   map_looked_.insert(id);
   if (!lookup.note.empty()) map_notes_[id] = lookup.note;
   if (lookup.found == maps::Found::refused) toast(lookup.note, true);
+  if (const LibraryEntry *entry = catalog_.find_id(id); map_job_build_ && entry != nullptr && maps::platform(entry->platform_id)->required &&
+                                                        maps::find(library_dir_, entry->platform_id, entry->sha256).path.empty()) {
+    map_looked_.erase(id);
+    restart_pending_ = false;
+    show_message("This game cannot be prepared yet", {lookup.note.empty() ? "No recompilation map was found for it, and this console's games cannot be built without one." : lookup.note,
+                                                      "A recompilation map (a .map.json file) placed beside the game file is used automatically."});
+    return;
+  }
   if (map_job_build_) { if (!start_build(id, map_job_restart_)) restart_pending_ = false; return; }
   if (lookup.found == maps::Found::beside || lookup.found == maps::Found::catalog) toast("A recompilation map was installed for this game. Prepare applies it.");
   else if (lookup.found == maps::Found::installed) toast("The installed map is the current one.");

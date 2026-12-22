@@ -1,6 +1,6 @@
 #pragma once
 
-// Recompilation map (ADR 0376, docs/product/recompilation-map.md): the byte-free description of where a title's
+// Recompilation map (ADR 0384, docs/product/recompilation-map.md): the byte-free description of where a title's
 // executable images come from and which code they hold. A map names content only by source, offset, length and
 // SHA-256; the bytes are always rebuilt from the player's own disc and firmware, and every image digest is
 // checked before any code is generated. A map carries no executable authority of its own: the platform's
@@ -16,7 +16,7 @@
 
 namespace segarecomp::recomp_map {
 
-inline constexpr std::size_t kMaxMapBytes = 16U * 1024U * 1024U;
+inline constexpr std::size_t kMaxMapBytes = std::size_t{16} << 20U;   // for callers that read the file; the reader enforces the shared limit
 inline constexpr std::size_t kMaxSources = 4096;
 inline constexpr std::size_t kMaxStages = 8;
 inline constexpr std::size_t kMaxImages = 4096;   // per stage
@@ -67,7 +67,7 @@ struct Stage {
   std::vector<Range> calls, tables;
 };
 
-// Position-independent code of one source (ADR 0377): the source is compiled
+// Position-independent code of one source (ADR 0385): the source is compiled
 // without a guest base from these offsets and bound at run time wherever live
 // memory is an exact copy of it. Data of the source is never compiled.
 struct Code {
@@ -75,7 +75,7 @@ struct Code {
   std::vector<std::uint32_t> roots;  // source offsets, sorted and unique
 };
 
-// Bytes the guest computes before running them (ADR 0378): one isolated call of
+// Bytes the guest computes before running them (ADR 0386): one isolated call of
 // compiled code on a blank machine with only the firmware, the declared inputs and
 // its own writes. Any device access or read of undeclared memory refuses it. The
 // output is a source named `id`, checked against `sha256`.
@@ -98,7 +98,7 @@ struct Derivation {
   std::string sha256;      // of the output
 };
 
-// A program of the sound processor (ADR 0379): what the guest uploads to sound RAM, by source. The rest
+// A program of the sound processor (ADR 0387): what the guest uploads to sound RAM, by source. The rest
 // of the image is zero. `roots` are the targets of its computed jumps; its reset vector is always a root.
 struct Placement {
   std::uint32_t address{};
@@ -119,7 +119,7 @@ struct SoundProgram {
   std::vector<std::uint32_t> roots;  // even, sorted and unique
 };
 
-// A program of the SCU DSP (ADR 0379): 1 to 256 32-bit words of a source.
+// A program of the SCU DSP (ADR 0387): 1 to 256 32-bit words of a source.
 struct DspProgram {
   std::string source;
   std::uint32_t offset{}, length{};

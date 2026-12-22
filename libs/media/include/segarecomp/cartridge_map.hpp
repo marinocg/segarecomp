@@ -5,8 +5,8 @@
 // The document holds NO bytes of the game: the identity of the image, provenance, and a sorted list of code roots. It is data and has no authority: the build
 // admits every root again (platforms/genesis/machine recompilation_map_admission.hpp) and follows all fixed control flow itself.
 //
-// RECOMP-MAP-SHARED(#337): the document envelope (format, schema 1, platform, identity, provenance, sources, code) is the one the Saturn maps use. Its limits,
-// evidence vocabulary and field readers live once, in libs/media/src/recomp_map_reader.hpp; the Saturn reader should use them instead of its own copies.
+// The document envelope (format, schema 1, platform, identity, provenance, sources, code) is the one the Saturn maps use (recomp_map.hpp); its limits, evidence
+// vocabulary and field readers live once, in libs/media/src/recomp_map_reader.hpp.
 
 #include <cstdint>
 #include <optional>

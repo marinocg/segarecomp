@@ -1,4 +1,4 @@
-# ADR 0376 · Saturn recompilation map
+# ADR 0384 · Saturn recompilation map
 
 Accepted. Extends the private reset producer of the
 [Saturn startup contract](../architecture/saturn-startup-and-devices.md) and ADR 0375.
@@ -42,7 +42,7 @@ run time lie in those bytes. The images can therefore be described rather than s
    one disc with one firmware; a catalog may offer several maps for one disc. A mixed-mode
    volume that counts the audio tracks is accepted, but every file must lie in the data
    track.
-4. *Superseded by [ADR 0378](0378-saturn-isolated-derivations.md): guest-made code is a
+4. *Superseded by [ADR 0386](0386-saturn-isolated-derivations.md): guest-made code is a
    `derived` source computed by an isolated call, with no run of the title and no memory
    dump; `materialized` segments and `--dump-ram` were removed.* Original text:
    **Bytes the guest makes are materialized, not stored.** Code the guest writes before it

@@ -614,7 +614,7 @@ void sv_draw_rewind(SvHost *h, int out_w, int out_h) {
   rewind_cues(h, L, u, moment);
 }
 
-/* ---- ADR 0386: the rewind hint ----
+/* ---- ADR 0394: the rewind hint ----
  * A slim bar at the lower centre, once a session, a moment after the first picture: key caps for the device in the player's hands, then what they do. It fades in while
  * it rises a little, stays long enough to read and fades out. Not a notification: it never stacks, never covers the middle of the picture and takes no input. */
 

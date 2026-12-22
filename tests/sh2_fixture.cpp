@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
     catalog();
     return 0;
   }
-  // Every SH-2 word has one position-independent body (ADR 0377); odd or
+  // Every SH-2 word has one position-independent body (ADR 0385); odd or
   // duplicate offsets and a reused image id are refused.
   if (argc == 2 && std::string_view(argv[1]) == "--shared") {
     ExecutableImageSet none;

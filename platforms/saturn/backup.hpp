@@ -23,7 +23,7 @@ inline std::string sat_backup_header(const sat_machine &m, bool settings) {
 }
 
 // `format_new`: a file that does not exist yet starts as formatted backup RAM
-// (ADR 0376), so a title never asks the player to format it.
+// (ADR 0384), so a title never asks the player to format it.
 inline bool load_backup(const fs::path &path, sat_machine &m, bool format_new = false) {
   std::error_code ec;
   auto type = fs::symlink_status(path, ec).type();

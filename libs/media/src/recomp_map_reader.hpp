@@ -2,8 +2,7 @@
 
 // Internal to libs/media: the field readers and limits every recompilation map shares (schema 1 of `segarecomp-recompilation-map`).
 //
-// RECOMP-MAP-SHARED(#337): this is the ONE home of these helpers. libs/media/src/recomp_map.cpp (Saturn, ADR 0376 of that branch) was written with private copies of
-// Failure/fail, member, closed, text, hex (both), digest, id_token, the provenance block and the JSON limits: on rebase delete those copies and use these.
+// Used by the cartridge maps (cartridge_map.cpp, ADR 0383) and the Saturn maps (recomp_map.cpp, ADR 0384).
 
 #include "patch_archive.hpp"
 

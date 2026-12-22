@@ -69,17 +69,9 @@ Any tool may write one. `segarecomp emit-general-startup-bridge-c ... --immutabl
 targets of all computed jumps, and prove the result: run every part of the game and compare it with the Compatibility program. Published maps live in
 [segarecomp-patches](https://github.com/marinocg/segarecomp-patches/tree/main/maps), beside the patches and independent of them.
 
-## When the Saturn maps are rebased onto this
+## Shared with the Saturn maps
 
-This change is meant to land before the Saturn recompilation map (product #337, patches #45). Both use one document envelope, one catalog layout (`maps/<platform>/index.json` and `maps/<platform>/<map sha256>.json`) and one launcher
-behaviour. Every place with a shared part carries the marker `RECOMP-MAP-SHARED(#337)` (`#45` in the patches repository): `git grep RECOMP-MAP-SHARED`.
-
-| Shared here | On rebase, the Saturn branch |
-|---|---|
-| `libs/media/src/recomp_map_reader.hpp`: field readers, limits, provenance | drops its private copies in `recomp_map.cpp` |
-| `launcher::maps`: store, lookup order, catalog client use | adds a `saturn` row to `platforms()` and drops `launcher::saturn::Store` and `ensure_map` |
-| `App::start_map_lookup`, `draw_map_choice`: the job, its cancel, the wording | drops the map job of `app_saturn.cpp` |
-| patches `scripts/recomp_maps.py`: checks and index of every console | drops `scripts/build_maps.py` and its hook |
-
-What stays Saturn's own: the platform part of the schema (`stages`, `derived`, `sound`, `dsp`, `machine`), the firmware in the identity, and everything that consumes them. ADR numbers 0376 to 0380 are used by both branches; the
-one that lands second renumbers. When it has landed, remove the markers and this section.
+The Saturn maps ([recompilation-map.md](recompilation-map.md), ADR 0384) use the same document envelope, catalog layout (`maps/<platform>/index.json` and
+`maps/<platform>/<map sha256>.json`), reader (`libs/media/src/recomp_map_reader.hpp`), launcher store and lookup (`launcher::maps`), and checker in the patches
+repository (`scripts/recomp_maps.py`). What is Saturn's own is the platform part of the schema (`stages`, `derived`, `sound`, `dsp`, `machine`) and the firmware in
+the identity. A Saturn game cannot be built without its map, so its map is looked for again before every build and has no switch.

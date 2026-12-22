@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
   // firmware sound driver; each keeps its own reset entry and roots.
   std::vector<segarecomp::saturn::sound::SoundImage> images;
   // `--map MAP FIRMWARE TRACK [DERIVED]`: the programs a recompilation map
-  // names by source, instead of sound RAM images (ADR 0379).
+  // names by source, instead of sound RAM images (ADR 0387).
   if (argc >= 5 && std::string_view(argv[1]) == "--map") {
     saturn::LoadedMap loaded;
     return saturn::load_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)}, loaded,

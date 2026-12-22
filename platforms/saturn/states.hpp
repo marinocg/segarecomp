@@ -1,5 +1,5 @@
 #pragma once
-// The Saturn's side of the shared save states and rewind (libs/viewer, ADR 0279, 0385): slot files
+// The Saturn's side of the shared save states and rewind (libs/viewer, ADR 0279, 0393): slot files
 // beside the game's backup RAM, moments kept in memory, and the picture of each.
 #include "display.hpp"
 #include "sv_state_service.h"

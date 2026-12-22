@@ -370,7 +370,7 @@ bool saturn_container(const fs::path &path) {
 RomView inspect_rom_file(const fs::path &path, const Layout &layout) {
   RomView view;
   view.path = path;
-  if (saturn_container(path)) {   // ADR 0382: a disc is identified by its data track, whatever holds it
+  if (saturn_container(path)) {   // ADR 0390: a disc is identified by its data track, whatever holds it
     const segarecomp::SaturnDisc disc = segarecomp::identify_saturn_disc(path);
     view.supported_platform = disc.error.empty();
     view.platform_id = view.supported_platform ? "saturn" : "";
@@ -450,8 +450,8 @@ std::string native_audio_identity(const Layout &layout) {
 // Genesis keeps its historical key segment; Master System adds the platform, profile and declared mapper (and the sidecar
 // manifest's content digest), so a different declaration or manifest always selects a fresh cache entry.
 std::string platform_key(const RomView &rom, const Layout *layout_for_key) {
-  // ADR 0382: another map or BIOS image makes another program.
-  if (rom.platform_id == "saturn") return "saturn:map=" + rom.disc_map_sha256 + ":firmware=" + rom.firmware_sha256;
+  // ADR 0390: another map or BIOS image makes another program.
+  if (rom.platform_id == "saturn") return "saturn:map=" + rom.recomp_map_sha256 + ":firmware=" + rom.firmware_sha256;
   // Compatibility keeps the historical Genesis key; Optimized adds the policy, so the two never share a cache entry (ADR 0096).
   if (rom.platform_id != "master-system") {
     // SEG-122-T009: a lock-on build never shares an entry with a standard one; a standard key stays exactly the historical key.
@@ -1636,8 +1636,8 @@ void BuildJob::run() {
   } else if (!rom_.mapper.empty()) {
     args.insert(args.end(), {"--mapper", rom_.mapper});  // SEG-122-T009: the launcher's selection, explicit to the build tool (ADR 0268); a standard cartridge passes nothing, as ever
   }
-  if (rom_.platform_id == "saturn") {   // ADR 0382: the disc, the BIOS image and the map; the product checks that the three belong together
-    args = {utf8(layout_.cli), "saturn", "build", "--disc", utf8(rom_.path), "--firmware", utf8(rom_.firmware), "--map", utf8(rom_.disc_map), "--output", utf8(partial),
+  if (rom_.platform_id == "saturn") {   // ADR 0390: the disc, the BIOS image and the map; the product checks that the three belong together
+    args = {utf8(layout_.cli), "saturn", "build", "--disc", utf8(rom_.path), "--firmware", utf8(rom_.firmware), "--map", utf8(rom_.recomp_map), "--output", utf8(partial),
             "--cc", utf8(layout_.cc), "--cc-arg", "cc", "--cc-arg", "-target", "--cc-arg", zig_target(), "--runtime-dir", utf8(layout_.runtime_root), "--viewer", "1",
             "--cache-dir", utf8(cache_root() / "saturn-objects"), "--sdl3-include", utf8(layout_.sdl_include), "--sdl3-lib", utf8(layout_.sdl_lib)};
   }

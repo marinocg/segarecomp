@@ -232,7 +232,7 @@ int main(int argc, char **argv) {
     std::puts("@stage compile begin\n@stage compile done\n@stage link begin\n@stage link done\n@stage pass begin\n@stage pass done\n@stage confirm begin\n@stage confirm done\n@stage viewer begin\n@stage viewer done");
     return 0;
   }
-  if (command == "saturn" && !args.empty() && args[0] == "build") {   // ADR 0382: the Saturn build of the launcher, without a compiler; the disc, BIOS and map must exist
+  if (command == "saturn" && !args.empty() && args[0] == "build") {   // ADR 0390: the Saturn build of the launcher, without a compiler; the disc, BIOS and map must exist
     const fs::path out = option("--output");
     if (!env("FAKE_BUILD_ARGS_LOG").empty()) {
       std::ofstream line(env("FAKE_BUILD_ARGS_LOG"), std::ios::app);

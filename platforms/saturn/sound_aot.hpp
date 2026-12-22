@@ -56,7 +56,7 @@ struct SoundImage {
   std::vector<uint8_t> data;
   unsigned entry = 0;
   std::vector<uint32_t> targets;
-  // Operand words the program rewrites in its own code (ADR 0379).
+  // Operand words the program rewrites in its own code (ADR 0387).
   std::vector<recomp_map::OperandVariant> variants;
 };
 
@@ -240,7 +240,7 @@ inline bool program(const std::vector<SoundImage> &images, std::ostream &out) {
   return out.good();
 }
 
-// The programs a recompilation map names by source (ADR 0379).
+// The programs a recompilation map names by source (ADR 0387).
 inline bool mapped_program(LoadedMap &loaded, std::ostream &out, std::ostream &error) {
   std::vector<SoundImage> images;
   for (size_t k = 0; k < loaded.map.sound.size(); ++k) {

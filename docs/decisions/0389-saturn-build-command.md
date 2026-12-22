@@ -1,4 +1,4 @@
-# ADR 0381 · `segarecomp saturn build`: a title from its disc, firmware and map
+# ADR 0389 · `segarecomp saturn build`: a title from its disc, firmware and map
 
 Accepted.
 
@@ -41,5 +41,5 @@ the launcher on their behalf, make a program from a disc they own?
 - One commercial title builds from its CHD in about 90 seconds on a 16-thread machine
   (aggregate) and reproduces the reference run's Work RAM digests.
 - **Known limits.** The runtime schedules every bus access exactly and runs that title at
-  about a fifth of console speed on the same machine; ADR 0383 brings it to full speed.
-  Sound was added later (ADR 0384), and CD audio tracks (ADR 0385).
+  about a fifth of console speed on the same machine; ADR 0391 brings it to full speed.
+  Sound was added later (ADR 0392), and CD audio tracks (ADR 0393).

@@ -3,10 +3,10 @@
 A recompilation map tells segarecomp where a Saturn title's executable code comes from,
 so the title can be built from the player's own disc and firmware. It contains **no bytes
 of the game**: only paths, offsets, lengths, addresses and SHA-256 digests. Decision records:
-[ADR 0376](../decisions/0376-saturn-recompilation-map.md) and
-[ADR 0377](../decisions/0377-saturn-position-independent-code.md) (`code`),
-[ADR 0378](../decisions/0378-saturn-isolated-derivations.md) (`derived`) and
-[ADR 0379](../decisions/0379-saturn-sound-and-dsp-programs.md) (`sound`, `dsp`).
+[ADR 0384](../decisions/0384-saturn-recompilation-map.md) and
+[ADR 0385](../decisions/0385-saturn-position-independent-code.md) (`code`),
+[ADR 0386](../decisions/0386-saturn-isolated-derivations.md) (`derived`) and
+[ADR 0387](../decisions/0387-saturn-sound-and-dsp-programs.md) (`sound`, `dsp`).
 
 ```
 saturn-aot --map MAP.json FIRMWARE.bin TRACK.bin [DERIVED.bin] > program.c
@@ -123,7 +123,7 @@ entries (file offsets): they then serve every place and stage the file is loaded
 
 ## Building with derivations
 
-`segarecomp saturn build` ([ADR 0381](../decisions/0381-saturn-build-command.md)) does all of this from a
+`segarecomp saturn build` ([ADR 0389](../decisions/0389-saturn-build-command.md)) does all of this from a
 CHD, CUE/BIN or ISO. The separate steps are:
 
 1. `saturn-aot --map MAP FIRMWARE TRACK` builds the program with derived images pending and

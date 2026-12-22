@@ -65,7 +65,7 @@ typedef struct GenesisViewerStateStats {
 } GenesisViewerStateStats;
 void genesis_viewer_state_stats(const GenesisViewerState *state, GenesisViewerStateStats *out);
 
-/* Pure helpers (exposed for tests). `rgb565_out` receives at most 352x256 (ADR 0386) pixels; returns the produced size or 0. */
+/* Pure helpers (exposed for tests). `rgb565_out` receives at most 352x256 (ADR 0394) pixels; returns the produced size or 0. */
 int genesis_viewer_state_make_thumbnail(const GenesisFrameArtifact *frame, uint8_t *rgb565_out, size_t capacity, uint16_t *width, uint16_t *height);
 /* Guest milliseconds of a master-tick count (NTSC master clock). */
 uint64_t genesis_viewer_state_ticks_to_ms(uint64_t master_ticks);

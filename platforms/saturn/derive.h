@@ -3,7 +3,7 @@
 #include "machine.h"
 #include <stddef.h>
 
-// One isolated derivation (ADR 0378): compiled guest code run on a blank master
+// One isolated derivation (ADR 0386): compiled guest code run on a blank master
 // SH-2 with the firmware, the declared inputs and its own writes, nothing else.
 // A device access, an exception, a read of memory neither declared nor written,
 // a write to the firmware, or code no compiled image owns refuses it.

@@ -1724,7 +1724,7 @@ float App::draw_library_entry_card(LibraryEntry &entry, const StatusInfo &info, 
   return h;
 }
 
-// ADR 0382: the two inputs of a Saturn game beside its disc, and what its experimental runtime does not do yet.
+// ADR 0390: the two inputs of a Saturn game beside its disc, and what its experimental runtime does not do yet.
 float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const ImVec2 a = ImGui::GetCursorScreenPos();
@@ -1744,8 +1744,8 @@ float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
     saturn::attach(saturn_view_, library_dir_);
     saturn_view_at_ = SDL_GetTicks();
   }
-  const bool mapped = !saturn_view_.disc_map_sha256.empty();
-  block("Recompilation map", mapped ? "Installed (" + saturn_view_.disc_map_sha256.substr(0, 12) + "). It tells Segarecomp which code this disc holds."
+  const bool mapped = !saturn_view_.recomp_map_sha256.empty();
+  block("Recompilation map", mapped ? "Installed (" + saturn_view_.recomp_map_sha256.substr(0, 12) + "). It tells Segarecomp which code this disc holds."
                                     : std::string("Not installed. It is looked for beside the disc and in the official catalog when you prepare the game."));
   block("BIOS image", !mapped ? std::string("The recompilation map names the BIOS version it needs; you are asked for it once.")
                               : saturn_view_.firmware.empty() ? std::string("Not chosen. You are asked for it when you prepare the game.") : u8s(saturn_view_.firmware));

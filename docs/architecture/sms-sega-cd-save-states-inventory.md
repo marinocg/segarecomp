@@ -20,7 +20,7 @@ Treatments used throughout:
 2. **Staged restore.** Parse and bound-check the whole container, verify the integrity digest and identity, decode every section into *temporary* storage,
    run semantic validation, and only then commit with plain copies that cannot fail. Any failure leaves the running machine byte-identical.
 3. **Container.** Explicit little-endian fields, bounded sections (fixed maxima, never sized by a file length), source identity, compatibility fingerprint,
-   SHA-256 integrity digest, optional RGB565 thumbnail (<= 352x256, ADR 0386) of the frame the guest itself published. Never `sizeof(struct)`; never a host address.
+   SHA-256 integrity digest, optional RGB565 thumbnail (<= 352x256, ADR 0394) of the frame the guest itself published. Never `sizeof(struct)`; never a host address.
 4. **Shared viewer** owns UX (`SvStateProvider`, `sv_rewind`, slot pages, F5/F8/F7, pause menu rows, gamepad shortcut). A console supplies a codec and a thin
    adapter; the viewer never reads a machine.
 5. **Shared code** (small, platform-neutral, new in `libs/viewer`): `sv_state_store` (directory creation, bounded regular-file read, atomic candidate+rename
@@ -31,7 +31,7 @@ Treatments used throughout:
 7. **Availability.** States are offered only for an interactive launcher session that supplied `SEGARECOMP_SAVE_DIR` and a valid `SEGARECOMP_ROM_SHA256` (and,
    for Sega CD, the disc/BIOS identity). Replays, recordings (`--viewer-record`, `--record-input`), scripted-input sessions and build passes get none. This is
    the only rule that keeps an input recording reproducible: a restore would rewrite history the recording describes.
-8. **Rewind policy** (defaults, env-tunable exactly like Genesis): one snapshot per 500 ms of *guest* time, target 60 s, 256 MiB budget (ADR 0386; 96 MiB before), oldest-first eviction,
+8. **Rewind policy** (defaults, env-tunable exactly like Genesis): one snapshot per 500 ms of *guest* time, target 60 s, 256 MiB budget (ADR 0394; 96 MiB before), oldest-first eviction,
    real retained span reported when memory (not age) limits it. Rewind never touches the disk.
 
 ## 2. Master System

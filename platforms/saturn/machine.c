@@ -427,7 +427,7 @@ static int firmware_code(const sat_chip *c, uint32_t image) {
 }
 
 // Identifies which dynamic image live Work RAM at `pc` is an exact copy of
-// (ADR 0377, after ADR 0223): an anchor of live bytes at the PC, every
+// (ADR 0385, after ADR 0223): an anchor of live bytes at the PC, every
 // occurrence in a candidate extended both ways while bytes stay equal, at
 // least SAT_MIN_RUN bytes, the PC on an even source offset. The longest run
 // wins; a tie between two bindings is ambiguous (-1), never decided by order.
@@ -1095,7 +1095,7 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   }
   // A PC the selected image does not own, or whose bytes changed, may be
   // code of another compiled image: the static stage image, a bound dynamic
-  // image, or one identified now by its live bytes (ADR 0377). Never under a
+  // image, or one identified now by its live bytes (ADR 0385). Never under a
   // delay slot, after an access, or at an exception entry or reset.
   if ((status == SH2_MISSING || status == SH2_CHANGED) && m->dynamic_count && !attempt.accessed &&
       !attempt.video_retry && !attempt.collision && !original.pending && !taking_irq &&
@@ -1414,7 +1414,7 @@ void sat_backup_format(sat_machine *m) {
     m->backup[i] = (uint8_t)signature[i & 15];
 }
 
-// ---- The inner loop (ADR 0383) ----
+// ---- The inner loop (ADR 0391) ----
 // Between two events nothing but the SH-2s runs, and an instruction that only
 // touches memory cannot create one. Such a stretch needs neither a new choice
 // of processor state nor the interrupt inputs again. Whatever is not plain

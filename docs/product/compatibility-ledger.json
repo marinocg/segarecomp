@@ -1,7 +1,7 @@
 {
   "schema": "segarecomp-compatibility-ledger",
   "schema_version": 1,
-  "as_of": "2026-12-09",
+  "as_of": "2026-12-22",
   "latest_release": "v0.12.0",
   "note": "A reporting document, not a runtime authority: it never changes launcher capability detection or build admission. Format and rules: docs/product/compatibility-ledger.md.",
   "platforms": [
@@ -125,14 +125,32 @@
     {
       "id": "saturn",
       "name": "Sega Saturn",
-      "status": "planned",
-      "cpu_mode": "none",
-      "capabilities": [],
+      "status": "experimental",
+      "cpu_mode": "generated-native Master and Slave SH-2, sound MC68EC000 and SCU DSP programs (no interpreter, JIT or runtime opcode decoding)",
+      "capabilities": [
+        "authentic user-supplied BIOS execution and CHD, CUE/BIN or ISO disc import (nothing bundled)",
+        "launcher and command-line build of a title from its disc, the BIOS and a byte-free recompilation map; no memory capture",
+        "VDP1 and VDP2 video, the 32 sound voices with the effect processor, CD audio tracks",
+        "persistent backup RAM",
+        "two digital pads with X/Y/Z and L/R, remappable, in the shared viewer",
+        "five numbered plus a quick whole-machine save-state slot per game and in-memory visual rewind (ADR 0393)"
+      ],
       "limitations": [
-        "no platform implementation; no compatibility claim"
+        "a title needs a recompilation map made for it; one map exists",
+        "code the map does not name stops with a typed stop",
+        "device behavior follows public documentation and emulator references and is not hardware-qualified",
+        "NTSC only; no widescreen, mods, input recording or multi-session discs",
+        "the picture and sound need about 12 of the 16.7 ms of a field on a Ryzen 7 5800X; a slower computer may not keep full speed",
+        "a save state is bound to the exact build"
       ],
       "evidence": [
-        "platforms/saturn/README.md"
+        "platforms/saturn/README.md",
+        "docs/product/recompilation-map.md",
+        "ADR 0384",
+        "ADR 0389",
+        "ADR 0391",
+        "ADR 0392",
+        "ADR 0393"
       ]
     }
   ],
@@ -685,6 +703,42 @@
         "other revisions and regions (only the exact image named in the entry was run)",
         "second-player and six-button input",
         "audio and graphics correctness against a frame-aligned reference (no such comparison was made; inspected frames and non-silent audio only)"
+      ]
+    },
+    {
+      "id": "saturn-magical-night-dreams-cotton-2",
+      "platform": "saturn",
+      "title": "Magical Night Dreams: Cotton 2",
+      "edition": "Japan",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic scripted route from the CHD with the BIOS and the published map, judged by inspected frames (a started game, not an attract demonstration), a no-input control run and an identical replay: opening, title, story scene and stage 1; the player moves, shoots and scores, and the control is hit and ends at the Continue screen; 3,290 fields with identical machine state, sampled frames and audio on replay. Ten further random routes of 70,000 fields each, starting from an existing save, ran without a stop; some defeated the stage 1 boss and went on into stage 2, and in several the game was paused for much of the time",
+          "refs": [
+            "platforms/saturn/README.md",
+            "ADR 0389"
+          ]
+        },
+        {
+          "category": "reference_comparison",
+          "scope": "7.2 million samples (165 seconds) of the title's sound equal a locally built emulator reference sample for sample; the pictures and timing were not compared with a reference",
+          "refs": [
+            "ADR 0392"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "Saturn builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "finishing stage 2 and later stages, the ending, two-player and versus modes",
+        "a complete human playthrough",
+        "other BIOS versions and regions",
+        "comparison with hardware"
       ]
     }
   ],
