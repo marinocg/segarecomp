@@ -171,13 +171,14 @@ std::string genesis_aot_policy_identity(std::string_view requested_policy, Genes
 
 std::string genesis_aot_build_identity(const GenesisAotBuildIdentityInput &in, const GenesisMlProducer *producer) {
   const bool ml = in.effective == "ml_region" || in.effective == "ml_region_gen2";
+  const bool selected = ml || in.effective == "recompilation_map";   // ADR 0383: another admitted set is another program
   const bool gen2_request = in.requested_policy == "optimized" && in.requested_model == GenesisMlModelFamily::gen2;
   if (!gen2_request) {
     // Frozen SEG-047 text (v1 and Compatibility builds): unchanged so existing cache/report identities stay valid.
     const GenesisMlProducer &p = producer != nullptr ? *producer : genesis_ml_producer(GenesisMlModelFamily::v1);
     const std::string text = "segarecomp.aot_policy.v1|rom=" + std::string(in.rom_sha256) + "|requested=" + safe(in.requested_policy) + "|effective=" +
                              safe(in.effective) + "|model=" + (ml ? safe(p.model_id) : std::string("-")) + "|schema=" + (ml ? safe(p.schema_sha256) : std::string("-")) +
-                             "|k=" + (ml ? safe(in.k_sha256) : std::string("-"));
+                             "|k=" + (selected ? safe(in.k_sha256) : std::string("-"));
     return hash_text(text);
   }
   const GenesisMlProducer &p = producer != nullptr ? *producer : genesis_ml_producer(GenesisMlModelFamily::gen2);
@@ -185,7 +186,7 @@ std::string genesis_aot_build_identity(const GenesisAotBuildIdentityInput &in, c
                            "|contract=" + std::string(genesis_admission_analysis_contract) + "|model=" + (ml ? safe(p.model_id) : std::string("-")) +
                            "|schema=" + (ml ? safe(p.schema_sha256) : std::string("-")) + "|tokens=" + (ml ? safe(p.token_contract_sha256) : std::string("-")) +
                            "|rank=" + (ml ? safe(p.rank_policy) + ":" + safe(p.rank_plan_sha256) : std::string("-")) +
-                           "|weights=" + (ml ? safe(p.weight_table_sha256) : std::string("-")) + "|k=" + (ml ? safe(in.k_sha256) : std::string("-"));
+                           "|weights=" + (ml ? safe(p.weight_table_sha256) : std::string("-")) + "|k=" + (selected ? safe(in.k_sha256) : std::string("-"));
   return hash_text(text);
 }
 

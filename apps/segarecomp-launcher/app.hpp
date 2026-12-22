@@ -8,6 +8,7 @@
 #include "launcher_core.hpp"
 #include "launcher_settings.hpp"
 #include "catalog_client.hpp"
+#include "recomp_maps.hpp"
 #include "library_catalog.hpp"
 #include "older_build.hpp"
 #include "patch_library.hpp"
@@ -315,9 +316,9 @@ private:
   [[nodiscard]] bool is_stopping(const std::string &id) const {
     return (job_ && job_id_ == id && job_->cancel_requested()) || (scd_build_ && scd_build_id_ == id && scd_build_->cancel_requested());
   }
-  [[nodiscard]] bool is_building(const std::string &id) const { return (job_ && job_id_ == id) || (scd_build_ && scd_build_id_ == id); }
+  [[nodiscard]] bool is_building(const std::string &id) const { return (job_ && job_id_ == id) || (map_job_.valid() && map_job_build_ && map_job_id_ == id) || (scd_build_ && scd_build_id_ == id); }
   [[nodiscard]] bool is_queued(const std::string &id) const { return build_queue_.contains(id); }
-  [[nodiscard]] bool build_running() const { return job_ != nullptr || scd_build_ != nullptr; }
+  [[nodiscard]] bool build_running() const { return job_ != nullptr || scd_build_ != nullptr || (map_job_.valid() && map_job_build_); }
   [[nodiscard]] int build_count() const { return (build_running() ? 1 : 0) + static_cast<int>(build_queue_.size()); }
   // The stage chips of the running build of `id` (4 stages for a native game, 6 for a Sega CD game).
   [[nodiscard]] int build_stage_count(const std::string &id) const { return scd_build_ && scd_build_id_ == id ? ScdBuildJob::stage_count : BuildJob::stage_count; }
@@ -325,7 +326,7 @@ private:
     static const char *native[BuildJob::stage_count] = {"Analyze", "Generate C", "Compile", "Link"};
     return scd_build_ && scd_build_id_ == id ? ScdBuildJob::stage_label(i) : native[i];
   }
-  [[nodiscard]] StageState build_stage(const std::string &id, int i) const { return scd_build_ && scd_build_id_ == id ? scd_build_->stage(i) : job_->stage(i); }
+  [[nodiscard]] StageState build_stage(const std::string &id, int i) const { return scd_build_ && scd_build_id_ == id ? scd_build_->stage(i) : job_ ? job_->stage(i) : StageState::pending; }
   // The file the running build writes its log to (read live by the Details page).
   [[nodiscard]] std::filesystem::path build_live_log(const std::string &id) const;
   // Library badge of a game: Building / Queued while in the build flow, else the stored build status (+ spinner for Building).
@@ -429,6 +430,19 @@ private:
   std::string catalog_game_;
   bool catalog_only_game_ = false;
   char catalog_search_[96] = "";
+  // ---- recompilation maps (recomp_maps.hpp, ADR 0383): the map of a game is looked for once per session when it is prepared, and again when the player asks ----
+  bool start_map_lookup(const std::string &id, bool then_build, bool restart_after);   // false: nothing to look for (the caller goes on at once)
+  void poll_map_lookup();
+  bool cancel_map_lookup(const std::string &id);
+  void set_map_enabled(LibraryEntry &entry, bool enabled);
+  [[nodiscard]] std::string map_state(const LibraryEntry &entry) const;   // off | none | file | catalog | not_applicable
+  float draw_map_choice(LibraryEntry &entry, bool side_label, float label_x, float x, float y, float width, bool busy);   // returns the next y
+  remote::Progress map_progress_;                       // declared before the job: its destructor joins a worker that uses it
+  std::future<maps::Lookup> map_job_;
+  std::string map_job_id_;
+  bool map_job_build_ = false, map_job_restart_ = false;
+  std::set<std::string> map_looked_;                    // games looked up this session
+  std::map<std::string, std::string> map_notes_;        // game id -> how its last lookup ended, when worth saying
   // ---- window ----
   SDL_Window *window_ = nullptr;
   SDL_Renderer *renderer_ = nullptr;

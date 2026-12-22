@@ -773,6 +773,8 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
     if (const auto last = scd_build_notes_.find(entry.id()); last != scd_build_notes_.end()) note(col::text, "Last build: " + last->second, 12.0F);
     y += ctx_.u(4.0F);
   }
+  // ---- Recompilation map (Genesis, ADR 0383): belongs to the game, not to a mod ----
+  if (maps::platform(entry.platform_id) != nullptr) y = draw_map_choice(entry, side_labels, a.x + pad, cx, y, ctl_w, busy_now);
   // ---- Console region (Genesis): a run-time choice, never part of the build identity ----
   if (probe.supports_region()) {
     stacked_label("Console region");

@@ -1946,6 +1946,12 @@ target_link_libraries(genesis_hybrid_admission_test PRIVATE segarecomp::machine_
 segarecomp_enable_warnings(genesis_hybrid_admission_test)
 add_test(NAME genesis_hybrid_admission_test COMMAND genesis_hybrid_admission_test)
 set_property(TEST genesis_hybrid_admission_test APPEND PROPERTY LABELS full fast)
+# ADR 0383: the cartridge recompilation map reader and its Genesis admission.
+add_executable(cartridge_map_test cartridge_map_test.cpp)
+target_link_libraries(cartridge_map_test PRIVATE segarecomp::media segarecomp::machine_genesis)
+segarecomp_enable_warnings(cartridge_map_test)
+add_test(NAME cartridge_map_test COMMAND cartridge_map_test)
+set_property(TEST cartridge_map_test APPEND PROPERTY LABELS full fast)
 add_executable(genesis_region_prune_test genesis_region_prune_test.cpp)
 target_link_libraries(genesis_region_prune_test PRIVATE segarecomp::machine_genesis)
 segarecomp_enable_warnings(genesis_region_prune_test)

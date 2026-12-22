@@ -879,6 +879,7 @@ int set_build(const SetBuildOptions &o) {
   const fs::path out(o.out);
   std::vector<fs::path> inputs = o.targets;
   inputs.push_back(o.rom);
+  for (std::size_t i = 0; i + 1 < o.passthrough.size(); i += 2) if (o.passthrough[i] == "--recompilation-map") inputs.emplace_back(o.passthrough[i + 1]);
   if (!o.library.empty())   // the installed packages are the verified member inputs of a stored set
     for (const mod::Package &p : packages) inputs.push_back(fs::path(o.library) / "mods" / (p.identity + ".segapatch"));
   if (const auto g = output_clobbers_input(out, inputs)) return refuse(*g);
@@ -953,7 +954,7 @@ int set_build_command(int argc, char **argv) {
     if (once != nullptr) { if (!once->empty()) return set_usage(); *once = value; }
     else if (a == "--rom") { if (!o.rom.empty()) return set_usage(); o.rom = value; }
     else if (a == "--approve") o.approvals.push_back(value);
-    else if (a == "--sdl3-include" || a == "--sdl3-lib" || a == "--optimize" || a == "--runtime-optimize" || a == "--jobs" || a == "--test-frame-seam") o.passthrough.insert(o.passthrough.end(), {std::string(a), value});
+    else if (a == "--sdl3-include" || a == "--sdl3-lib" || a == "--optimize" || a == "--runtime-optimize" || a == "--jobs" || a == "--test-frame-seam" || a == "--recompilation-map") o.passthrough.insert(o.passthrough.end(), {std::string(a), value});
     else return set_usage();
   }
   const bool stored = !o.library.empty() || !o.name.empty();
@@ -969,7 +970,8 @@ int set_usage() {
                "       segarecomp mod set show --library <dir> --name <set-name>\n"
                "       segarecomp mod set variant --library <dir> --name <set-name> --rom <original-image> [--cc <compiler> --sdk-dir <platforms-dir>]\n"
                "       segarecomp mod set build (<dir|package.segapatch>... | --library <dir> --name <set-name>) --rom <original-image> --out <build-dir> --cc <compiler> --sdk-dir <platforms-dir>\n"
-               "                 [--approve <package-identity>]... [--sdl3-include <dir> --sdl3-lib <dir>] [--optimize 0|1|2] [--runtime-optimize 0|1|2] [--jobs <n>]\n";
+               "                 [--approve <package-identity>]... [--sdl3-include <dir> --sdl3-lib <dir>] [--optimize 0|1|2] [--runtime-optimize 0|1|2] [--jobs <n>]\n"
+               "                 [--recompilation-map <file>]   (Genesis: a map of the original cartridge; for a set that leaves the cartridge unchanged)\n";
   return 2;
 }
 

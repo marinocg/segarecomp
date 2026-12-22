@@ -28,6 +28,7 @@ const char *area_title(const std::string &area) {
   if (area == "covers") return "Cover images";
   if (area == "managed_roms") return "ROMs unpacked from ZIP files";
   if (area == "mods") return "Installed mods";
+  if (area == "maps") return "Recompilation maps";
   if (area == "saves") return "Saves and save states";
   if (area == "recordings") return "Input recordings";
   if (area == "sega_cd_data") return "Sega CD backup RAM and recordings";

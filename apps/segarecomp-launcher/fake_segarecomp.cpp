@@ -151,12 +151,13 @@ int main(int argc, char **argv) {
       return 1;
     }
     const bool fallback = policy == "optimized" && env("FAKE_OPT_FALLBACK") == "1";
-    const std::string effective = policy == "optimized" && !fallback ? (platform == "master-system" ? "ml_region_z80" : "ml_region") : "broad";
+    const std::string effective = policy == "optimized" && !fallback ? (platform == "master-system" ? "ml_region_z80" : !option("--recompilation-map").empty() ? "recompilation_map" : "ml_region") : "broad";
+    const std::string map_member = option("--recompilation-map").empty() ? std::string() : ",\"map_sha256\":\"" + fs::path(option("--recompilation-map")).stem().string() + "\"";   // ADR 0383: the store names a map file by its digest
     std::ofstream(out / "status.json") << "{\"status\":\"ok\",\"stage\":\"done\",\"aot_policy\":{\"requested\":\"" << policy << "\",\"requested_model\":\""
                                        << (policy == "optimized" ? (platform == "master-system" ? "d512hp" : (option("--aot-model").empty() ? "v1" : option("--aot-model"))) : "none") << "\",\"effective\":\"" << effective
                                        << "\",\"fallback\":" << (fallback ? "true" : "false") << ",\"reason\":\"" << (fallback ? "inference" : "none")
                                        << "\",\"fallback_class\":\"" << (fallback ? "producer_failed" : "none") << "\",\"model_family\":\""
-                                       << (effective == "ml_region_z80" ? "sms_z80_d512hp" : "none") << "\",\"validator\":\"not_run\",\"selected_ppm\":650000,\"admitted_ppm\":650000"
+                                       << (effective == "ml_region_z80" ? "sms_z80_d512hp" : "none") << "\",\"validator\":\"not_run\",\"selected_ppm\":650000,\"admitted_ppm\":650000" << map_member
                                        << ",\"policy_identity\":\"" << identity(policy, platform) << "\",\"identity\":\"" << hex64("b|" + out.string()) << "\"}";
     if (platform != "master-system" && env("FAKE_AUDIO") != "none") {   // ADR 0291: what a current product records about the audio implementation
       const bool gems = env("FAKE_AUDIO") == "native";

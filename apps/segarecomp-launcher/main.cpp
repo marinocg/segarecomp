@@ -3,6 +3,7 @@
 
 #include "launcher_core.hpp"
 #include "library_catalog.hpp"
+#include "recomp_maps.hpp"
 #include "ram_cartridge.hpp"
 #include "rom_zip.hpp"
 #include "sega_cd.hpp"
@@ -63,6 +64,7 @@ int headless(int argc, char **argv) {
   std::string mapper;                  // an explicit choice. Master System: sega | rom_only (never defaulted). Genesis: lock_on | standard, over the automatic recognition (SEG-122-T009)
   std::string aot_policy = "compatibility";  // compatibility | optimized (Genesis); Compatibility is the default
   std::string aot_model = "v1";              // experimental opt-in of Optimized (v1 | gen2); forwarded verbatim to the product
+  std::string map_arg = "local";       // --recompilation-map off|local|online (ADR 0383): local = installed or beside the game
   bool hint_discovery_arg = false;     // --hint-alias-discovery: advanced strict-H-interrupt preparation (default off)
   std::string region_arg;              // --region <usa|japan>: console region (run time, not part of the build identity)
   std::vector<std::string> game_args;  // forwarded to the launched game (automation passes a finite bound)
@@ -81,11 +83,12 @@ int headless(int argc, char **argv) {
     else if (arg == "--aot-model" && i + 1 < argc && (std::string(argv[i + 1]) == "v1" || std::string(argv[i + 1]) == "gen2")) aot_model = argv[++i];
     else if (arg == "--region" && i + 1 < argc && (std::string(argv[i + 1]) == "usa" || std::string(argv[i + 1]) == "japan" || std::string(argv[i + 1]) == "europe")) region_arg = argv[++i];
     else if (arg == "--hint-alias-discovery") hint_discovery_arg = true;
+    else if (arg == "--recompilation-map" && i + 1 < argc && (std::string(argv[i + 1]) == "off" || std::string(argv[i + 1]) == "local" || std::string(argv[i + 1]) == "online")) map_arg = argv[++i];
     else if (arg == "--game-arg" && i + 1 < argc) game_args.emplace_back(argv[++i]);
     else if (arg == "--record" && i + 1 < argc) record_arg = from_u8(argv[++i]);
     else if (arg == "--replay" && i + 1 < argc) replay_arg = from_u8(argv[++i]);
     else if (arg == "--allow-variant") allow_variant_arg = true;
-    else { std::fprintf(stderr, "usage: Segarecomp [--import <rom>]... [--build <rom> [--mapper <sega|rom_only|lock_on|standard>] [--aot-policy <compatibility|optimized> [--aot-model <v1|gen2>]] [--hint-alias-discovery] [--run [--region <usa|japan|europe>] [--game-arg <arg>]... [--record <file> | --replay <file> [--allow-variant]]] [--report <file>]]\n"); return 2; }
+    else { std::fprintf(stderr, "usage: Segarecomp [--import <rom>]... [--build <rom> [--mapper <sega|rom_only|lock_on|standard>] [--aot-policy <compatibility|optimized> [--aot-model <v1|gen2>]] [--recompilation-map <off|local|online>] [--hint-alias-discovery] [--run [--region <usa|japan|europe>] [--game-arg <arg>]... [--record <file> | --replay <file> [--allow-variant]]] [--report <file>]]\n"); return 2; }
   }
   if (!record_arg.empty() && !replay_arg.empty()) { std::fprintf(stderr, "--record and --replay are exclusive\n"); return 2; }
   if (allow_variant_arg && replay_arg.empty()) { std::fprintf(stderr, "--allow-variant applies to --replay\n"); return 2; }
@@ -133,6 +136,15 @@ int headless(int argc, char **argv) {
     else if (aot_policy == "optimized") emit("aot_policy_unavailable=Optimized is not available for this platform (building Compatibility)");
     if (!region_arg.empty() && rom.supports_region()) rom.region = region_arg;
     if (hint_discovery_arg && rom.supports_hint_alias_discovery()) rom.hint_alias_discovery = true;
+    if (rc == 0 && rom.error.empty() && rom.optimized() && map_arg != "off") {   // ADR 0383: a map beside the game or installed in the library; `online` also asks the official catalog
+      remote::Progress progress;
+      const maps::Lookup found = maps::ensure(library_root(), rom.platform_id, rom.sha256, rom_path, map_arg == "online" ? remote::curl_transport() : remote::Transport{}, progress);
+      maps::attach(rom, library_root());
+      if (maps::platform(rom.platform_id) != nullptr) {
+        emit(std::string("recompilation_map=") + (rom.uses_map() ? rom.recomp_map_sha256 : "none") + " source=" + maps::found_code(found.found));
+        if (!found.note.empty()) emit("recompilation_map_note=" + found.note);
+      }
+    }
     if (rc != 0) {}
     else if (!rom.error.empty()) { emit("result=failed problem=" + rom.error); rc = 1; }
     else {
@@ -204,7 +216,7 @@ int headless(int argc, char **argv) {
           const PolicyReport ran = read_policy_report(entry);
           emit("run_requested_mode=" + current.aot_policy);  // what was asked for
           emit("run_mode=" + effective_mode(ran));           // what actually ran (a build-time fallback runs Compatibility)
-          const RestartDecision next = decide_after_exit(running_view(current, ran), game.exit_code(), restarted);
+          const RestartDecision next = decide_after_stop(running_view(current, ran), game.exit_code(), entry / "run.log", restarted);
           if (!next.restart) { if (game.exit_code() != 0) rc = 4; break; }
           emit("run=unadmitted_pc");
           emit("fallback=compatibility_restart");

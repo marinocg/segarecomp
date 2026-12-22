@@ -3,6 +3,7 @@
 #include "library_catalog.hpp"
 
 #include "json_lite.hpp"
+#include "recomp_maps.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
@@ -860,6 +861,7 @@ RomView view_for_variant(const LibraryEntry &entry, const std::string &identity)
     view.patch_widescreen = p->widescreen;
     view.patch_side_style = p->side_style;
   }
+  maps::attach(view, library_root());   // ADR 0383: last, because a map describes the original image only
   return view;
 }
 

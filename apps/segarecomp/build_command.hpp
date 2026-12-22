@@ -10,6 +10,7 @@ inline constexpr const char *segarecomp_build_usage =
     "                   [--platform <genesis|master-system>] [--mapper <sega|rom_only|lock_on>] [--mapper-manifest <file>]\n"
     "                   (Genesis: --mapper lock_on declares a lock-on pass-through cartridge, ADR 0268; never inferred)\n"
     "                   [--admission-plan <file>] (Genesis M68K hybrid admission candidate, SEG-031; broad by default)\n"
+    "                   [--recompilation-map <file>] (Genesis: a map of this exact cartridge names the code to compile, docs/product/cartridge-recompilation-map.md; implies --aot-policy optimized)\n"
     "                   [--aot-policy <compatibility|optimized>] (default compatibility; optimized = native selective admission, broad fallback)\n"
     "                   [--aot-model <v1|gen2>] (EXPERIMENTAL opt-in, only with --aot-policy optimized; default v1 = the SEG-047 producer)\n"
     "                   (Master System: optimized = EXPERIMENTAL native D512HP selective admission, SEG-057; any failure builds the broad program;\n"
