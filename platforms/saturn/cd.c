@@ -574,7 +574,9 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
     unsigned start = ((cd->cr[0] & 127u) << 16) | cd->cr[1];
     unsigned length = ((cd->cr[2] & 127u) << 16) | last;
     unsigned end = cd->track_count ? cd->leadout : 150 + (unsigned)cd->sectors;
-    if (length != 1 || track_at(cd, start)) {
+    // Only a compiled extent is delivered at once; a connected drive takes its time
+    // for one sector too, and reports the end address after it.
+    if (length != 1 || cd->connected || track_at(cd, start)) {
       if (!cd->disc || cd->sectors > 0x1fffff || cd->buffered || !length || start < 150 ||
           start >= end || length > end - start)
         return SH2_BAD_INPUT;
@@ -619,17 +621,6 @@ static sh2_stop command(sat_cd *cd, uint16_t last) {
       return SH2_BUS_ERROR;
     if (cd->disconnected || !cd->disc || cd->sectors > SIZE_MAX / 2048u)
       return SH2_MISSING;
-    if (cd->connected) {
-      sh2_stop result = route(cd, fad);
-      if (result != SH2_OK)
-        return result;
-      cd->fad = fad;
-      cd->playing = 1;
-      cd->cr[0] = 0x0300;
-      cd->cr[3] = last;
-      cd->index = 0;
-      return SH2_OK;
-    }
     const sat_module *found = NULL;
     for (unsigned i = 0; i < cd->count; ++i) {
       const sat_module *p = &cd->modules[i];

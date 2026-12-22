@@ -22,7 +22,17 @@ static sh2_stop play(unsigned block) {
   put(SAT_CR1 + 4, block + 150);
   put(SAT_CR1 + 8, 0x8000);
   uint32_t length = 1;
-  return sat_bus(cpu, SAT_CR1 + 12, 2, 1, &length);
+  sat_cd *cd = board.cd;
+  if (!cd->connected)
+    return sat_bus(cpu, SAT_CR1 + 12, 2, 1, &length);
+  // One sector is timed like any other read, and the drive then rests one past it.
+  cd->step = 1;
+  sh2_stop result = sat_bus(cpu, SAT_CR1 + 12, 2, 1, &length);
+  if (result != SH2_OK)
+    return result;
+  assert(cd->playing && cd->fad == block + 150);
+  assert(sat_run(&board, 1) == SH2_BUDGET && !cd->playing && cd->fad == block + 151);
+  return SH2_OK;
 }
 
 static void transfer(unsigned block) {
@@ -87,7 +97,7 @@ static void partitions(sat_cd *cd) {
   put(SAT_CR1 + 4, 0);
   put(SAT_CR1 + 8, 0);
   put(SAT_CR1 + 12, 0);
-  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && (get(SAT_CR1) >> 8) == 3);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && (get(SAT_CR1) >> 8) == 2);
   put(SAT_HIRQ, SAT_DRDY);
   // So does Get Buffer Size, which a title asks between a read and its transfer.
   put(SAT_CR1, 0x5000);

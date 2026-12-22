@@ -55,6 +55,7 @@ def probe(choose=False, entry=ENTRY, audio_fad=None, loader=None):
         if loader == "rom":
             request(0x3000, 0, 0, 0)
             request(0x1080, 150, 0x8000, 1)
+            await_bit(HIRQ, 4)
             address, target = 0x06002000, 0x06002100
         else:
             request(0x7000, 0, 255, 65535)
@@ -577,7 +578,7 @@ def dynamic_code(aot, out, cc, cxx, root, board, flags, objects, firmware, docum
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
                     board / "reset.cpp", root / "libs/media/src/sha256.cpp", *compiled,
                     *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
-    ran = subprocess.run([exe, firmware, "6000", track], text=True, capture_output=True, timeout=15)
+    ran = subprocess.run([exe, firmware, "600000", track], text=True, capture_output=True, timeout=15)
     if ran.returncode or ran.stderr or ran.stdout != expected:
         raise AssertionError(f"dynamic code diverged: {ran.stdout} {ran.stderr}")
     # Without the code entry nothing owns the loaded IP: the same build must stop.
@@ -588,7 +589,7 @@ def dynamic_code(aot, out, cc, cxx, root, board, flags, objects, firmware, docum
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
                     board / "reset.cpp", root / "libs/media/src/sha256.cpp", *compiled,
                     *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
-    ran = subprocess.run([exe, firmware, "6000", track], text=True, capture_output=True, timeout=15)
+    ran = subprocess.run([exe, firmware, "600000", track], text=True, capture_output=True, timeout=15)
     if ran.stdout == expected:
         raise AssertionError("the dynamic case ran without dynamic code")
 
@@ -629,12 +630,12 @@ def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware
     if b"derivation next pending" not in build():
         raise AssertionError("the derived stage was not left pending")
     outputs = out / "derived.bin"
-    ran = subprocess.run([exe, firmware, "6000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+    ran = subprocess.run([exe, firmware, "600000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
     if ran.returncode or outputs.read_bytes() != sector:
         raise AssertionError(f"isolated derivation failed: {ran.stderr}")
     if build(outputs):
         raise AssertionError("a supplied derivation left something pending")
-    final = subprocess.run([exe, firmware, "6000", track], text=True, capture_output=True, timeout=15)
+    final = subprocess.run([exe, firmware, "600000", track], text=True, capture_output=True, timeout=15)
     if final.returncode or final.stdout != expected:
         raise AssertionError(f"derived program diverged: {final.stdout} {final.stderr}")
     # Isolation: memory nobody declared or wrote, a device, or the wrong digest refuse.
@@ -644,7 +645,7 @@ def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware
         doc["derived"] = [copy.deepcopy(call)]
         doc["derived"][0]["registers"][registers[0]] = registers[1]
         build()
-        ran = subprocess.run([exe, firmware, "6000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+        ran = subprocess.run([exe, firmware, "600000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
         if ran.returncode != 2 or why.encode() not in ran.stderr or any(outputs.read_bytes()):
             raise AssertionError(f"{message} admitted: {ran.stderr}")
     # Declared words make the same memory readable.
@@ -653,7 +654,7 @@ def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware
     doc["derived"][0]["inputs"] = [{"address": "0x6008000", "words": [
         "0x" + sector[0:4].hex().lstrip("0") or "0x0", "0x" + sector[4:8].hex().lstrip("0") or "0x0"]}]
     build()
-    ran = subprocess.run([exe, firmware, "6000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+    ran = subprocess.run([exe, firmware, "600000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
     if ran.returncode or outputs.read_bytes() != sector:
         raise AssertionError(f"declared input words not readable: {ran.stderr}")
 
@@ -688,7 +689,7 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
         said = json.loads(subprocess.check_output([program, "--describe"], timeout=15))
         if (said["disc"], said["firmware"], said["viewer"]) != (digest, sha256(firmware.read_bytes()).hexdigest(), False):
             raise AssertionError(f"program describes another build: {said}")
-        ran = subprocess.run([program, firmware, "6000", work / "disc.track"], text=True, capture_output=True, timeout=15)
+        ran = subprocess.run([program, firmware, "600000", work / "disc.track"], text=True, capture_output=True, timeout=15)
         if ran.returncode or ran.stdout != expected:
             raise AssertionError(f"built program diverged: {ran.stdout} {ran.stderr}")
         if sorted(p.name for p in work.iterdir()) != sorted([program.name, "build.log", "cc-version.txt", "disc.track", "status.json"]):
@@ -696,7 +697,7 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
     # A new save starts formatted and is read back.
     save = out / "build.save"
     for _ in range(2):
-        subprocess.run([program, firmware, "6000", work / "disc.track", f"--backup={save}"], capture_output=True, check=True, timeout=15)
+        subprocess.run([program, firmware, "600000", work / "disc.track", f"--backup={save}"], capture_output=True, check=True, timeout=15)
         if save.read_bytes()[68:84] != b"BackUpRam Format":
             raise AssertionError("new backup RAM is not formatted")
 
@@ -1256,7 +1257,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
                     board / "reset.cpp", root / "libs/media/src/sha256.cpp",
                     *objects, "-o", exe], cwd=out, check=True, timeout=60)
-    run_reset = [exe, guest, "6000", binary]
+    run_reset = [exe, guest, "600000", binary]
     first = subprocess.run(run_reset, text=True, capture_output=True, timeout=15)
     high = bytearray(1048576)
     high[0x2000:0x2800] = disc[:2048]
