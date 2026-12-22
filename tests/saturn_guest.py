@@ -481,6 +481,31 @@ def mapped_programs(aot, sound_aot, out, cc, root, flags, objects, firmware, doc
     named = make(sound_aot, "--map")
     if named.returncode or whole.returncode or named.stdout != whole.stdout or b"case 1028:" not in named.stdout:
         raise AssertionError(f"mapped sound program differs from its image: {named.stderr}")
+    # A declared operand value adds a guarded form of that one instruction and changes nothing else.
+    moved = copy.deepcopy(doc)
+    media[0x700:0x70c] = bytes.fromhex("383c030060fa4e714e7160fa")  # MOVE.W #$300,D4 / BRA back
+    disc.write_bytes(media)
+    moved["identity"]["disc"] = h(media)
+    moved["sources"][0]["sha256"] = moved["stages"][0]["images"][0]["sha256"] = h(media[:2048])
+    moved["sound"][0]["roots"] = []
+    plain = make(sound_aot, "--map", moved).stdout.decode()
+    moved["sound"][0]["variants"] = [{"address": "0x402", "values": ["0x0", "0x100"]}]
+    varied = make(sound_aot, "--map", moved).stdout.decode()
+    guards = [f"(const uint8_t[]){{56,60,{v},0,}},4)" for v in (3, 0, 1)]
+    if plain.count(guards[0]) != 1 or guards[1] in plain or [varied.count(g) for g in guards] != [1, 1, 1]:
+        raise AssertionError("operand variants not compiled")
+    if plain.split("case 1028:")[1] != varied.split("case 1028:")[1]:
+        raise AssertionError("an operand variant changed another instruction")
+    (out / "variants.c").write_text(varied)
+    subprocess.run([cc, *STRICT_C11, *flags, "-I", root / "libs/cpu/m68k/include", "-c", out / "variants.c", "-o", out / "variants.obj"],
+                   cwd=out, check=True, timeout=60)
+    for bad in ([{"address": "0x403", "values": ["0x0"]}], [{"address": "0x402", "values": []}], [{"address": "0x402", "values": ["0x10000"]}],
+                [{"address": "0x402", "values": ["0x1", "0x0"]}]):
+        moved["sound"][0]["variants"] = bad
+        if make(sound_aot, "--map", moved).returncode != 2:
+            raise AssertionError(f"invalid operand variant admitted: {bad}")
+    media[0x700:0x700 + len(code)] = code
+    disc.write_bytes(media)
     dsp = make(aot, "--map-dsp")
     if dsp.returncode:
         raise AssertionError(f"mapped DSP programs refused: {dsp.stderr}")

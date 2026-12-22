@@ -90,6 +90,8 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   and disjoint: `{"address", "source", "offset", "length"}`, or `{"address", "words"}` for up to 64
   literal words the guest writes itself (a reset vector, no-operation patches). The rest is zero.
   `roots` are the even addresses its computed jumps reach.
+  `variants` (optional, at most 16) list an operand word the program rewrites in its own code and
+  the other values it takes: `{"address": "0x1414", "values": ["0x0", "0x100"]}`.
 - **DSP.** Optional, at most 8 programs: `{"source", "offset", "length"}` of 1 to 256 words, and
   `"reserved_x": true` when the program uses the reserved X-bus selector.
 - **Machine.** Optional: `{"region": "0x1", "va2_low_mirror": true, "defer_slot_irq": true}`. The area

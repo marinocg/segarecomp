@@ -56,6 +56,8 @@ struct SoundImage {
   std::vector<uint8_t> data;
   unsigned entry = 0;
   std::vector<uint32_t> targets;
+  // Operand words the program rewrites in its own code (ADR 0379).
+  std::vector<recomp_map::OperandVariant> variants;
 };
 
 inline bool reset_entry(SoundImage &image) {
@@ -95,7 +97,7 @@ inline bool load(int first, int last, char **argv, SoundImage &image) {
 // stopping, so the dispatcher can offer the PC to the next image. Every case
 // compares its instruction bytes before any side effect.
 inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output) {
-  const auto &data = image.data;
+  auto data = image.data; // a variant is decoded in place, then restored
   const auto &targets = image.targets;
   const unsigned entry = image.entry;
   const char *mismatch = multi ? "{ *other=1; return SH2_CHANGED; }" : "return SH2_CHANGED;";
@@ -117,54 +119,94 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
     pending.erase(pending.begin());
     if (pc >= data.size() || (pc & 1) || !seen.insert(pc).second)
       continue;
-    auto decoded = decode_m68k_instruction(data, {CpuVariant::mc68000, {TargetAddressSpace::m68k_program, pc}, {pc}},
-                                           M68kDecodeProfile::general_startup);
-    auto ins = std::get_if<M68kDecodedInstruction>(&decoded);
-    if (!ins) {
-      if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc)) {
-        std::cerr << "saturn-sound-aot: root 0x" << std::hex << pc << " is not compilable code\n";
-        return false;
+    unsigned length = 0;
+    std::ostringstream forms;
+    // One compiled form of the instruction at `pc` as `data` now holds it.
+    auto form = [&](bool alone) {
+      auto decoded = decode_m68k_instruction(
+          data, {CpuVariant::mc68000, {TargetAddressSpace::m68k_program, pc}, {pc}},
+          M68kDecodeProfile::general_startup);
+      auto ins = std::get_if<M68kDecodedInstruction>(&decoded);
+      if (!ins) {
+        if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc)) {
+          std::cerr << "saturn-sound-aot: root 0x" << std::hex << pc << " is not compilable code\n";
+          return -1;
+        }
+        return 0;
       }
+      auto op = lift_m68k_instruction(*ins);
+      auto edges = m68k_control_successors(op);
+      M68kMemoryEmissionContext c;
+      c.continuation = pc + ins->provenance.length.value;
+      c.address_registers = "a";
+      c.user_stack_pointer = "s->usp";
+      c.program_counter = "pc";
+      c.ram_array = "m->sound_ram";
+      c.linear_memory_end = static_cast<uint32_t>(data.size());
+      c.indirect_candidate_targets = targets;
+      c.runtime_emitter = &emitter;
+      c.runtime_routing = true;
+      c.runtime_object = "m";
+      c.test_operand_access = M68kOperandAccess::runtime_routed;
+      c.movem_transfer_access.resize(static_cast<size_t>(std::popcount(op.movem_register_mask)),
+                                     M68kOperandAccess::runtime_routed);
+      c.timing_mul_source = "m68k_timing_mul_source";
+      c.timing_div_dividend = "m68k_timing_div_dividend";
+      c.timing_div_divisor = "m68k_timing_div_divisor";
+      c.timing_dbcc_taken = "m68k_dbcc_took_branch";
+      c.timing_scc_true = "m68k_scc_true";
+      auto body = emit_m68k_operation_c(op, "d", "s->sr", "", &c);
+      auto timing = m68k_timing_c_expression(op);
+      if (body.empty() || !timing) {
+        if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc)) {
+          std::cerr << "saturn-sound-aot: root 0x" << std::hex << pc << " is not compilable code\n";
+          return -1;
+        }
+        return 0;
+      }
+      length = c.continuation - pc;
+      forms << (alone ? "" : "if(!") << "memcmp(m->sound_ram+" << pc << ",(const uint8_t[]){";
+      for (unsigned j = pc; j < c.continuation; ++j)
+        forms << unsigned(data.at(j)) << ",";
+      forms << "}," << length << ")";
+      if (alone)
+        forms << ") " << mismatch << "\n"
+              << body << "\n*cycles=" << *timing << "; s->pc=pc; return SH2_OK; }\n";
+      else
+        forms << ") {\n" << body << "\n*cycles=" << *timing << "; s->pc=pc; return SH2_OK; }\n";
+      for (auto edge : edges.successors)
+        pending.insert(edge.target);
+      if (edges.stacked == M68kStackedContinuationKind::call_continuation)
+        pending.insert(edges.stacked_address);
+      return 1;
+    };
+    // The placed form alone keeps its single guard. A rewritten operand adds
+    // a guarded form for each declared value.
+    const recomp_map::OperandVariant *rewritten = nullptr;
+    int made = form(true);
+    if (made < 0)
+      return false;
+    if (!made)
+      continue;
+    for (const auto &v : image.variants)
+      if (v.address >= pc + 2 && v.address < pc + length)
+        rewritten = &v;
+    if (!rewritten) {
+      output << "case " << pc << ": { if(" << forms.str();
       continue;
     }
-    auto op = lift_m68k_instruction(*ins);
-    auto edges = m68k_control_successors(op);
-    M68kMemoryEmissionContext c;
-    c.continuation = pc + ins->provenance.length.value;
-    c.address_registers = "a";
-    c.user_stack_pointer = "s->usp";
-    c.program_counter = "pc";
-    c.ram_array = "m->sound_ram";
-    c.linear_memory_end = static_cast<uint32_t>(data.size());
-    c.indirect_candidate_targets = targets;
-    c.runtime_emitter = &emitter;
-    c.runtime_routing = true;
-    c.runtime_object = "m";
-    c.test_operand_access = M68kOperandAccess::runtime_routed;
-    c.movem_transfer_access.resize(static_cast<size_t>(std::popcount(op.movem_register_mask)), M68kOperandAccess::runtime_routed);
-    c.timing_mul_source = "m68k_timing_mul_source";
-    c.timing_div_dividend = "m68k_timing_div_dividend";
-    c.timing_div_divisor = "m68k_timing_div_divisor";
-    c.timing_dbcc_taken = "m68k_dbcc_took_branch";
-    c.timing_scc_true = "m68k_scc_true";
-    auto body = emit_m68k_operation_c(op, "d", "s->sr", "", &c);
-    auto timing = m68k_timing_c_expression(op);
-    if (body.empty() || !timing) {
-      if (pc == entry || std::binary_search(targets.begin(), targets.end(), pc)) {
-        std::cerr << "saturn-sound-aot: root 0x" << std::hex << pc << " is not compilable code\n";
-        return false;
-      }
-      continue;
+    forms.str("");
+    (void)form(false);
+    const uint8_t high = data.at(rewritten->address), low = data.at(rewritten->address + 1);
+    for (auto value : rewritten->values) {
+      data[rewritten->address] = static_cast<uint8_t>(value >> 8);
+      data[rewritten->address + 1] = static_cast<uint8_t>(value);
+      if (data[rewritten->address] != high || data[rewritten->address + 1] != low)
+        (void)form(false);
     }
-    output << "case " << pc << ": { if(memcmp(m->sound_ram+" << pc << ",(const uint8_t[]){";
-    for (unsigned j = pc; j < c.continuation; ++j)
-      output << unsigned(data.at(j)) << ",";
-    output << "}," << c.continuation-pc << ")) " << mismatch << "\n" << body
-              << "\n*cycles=" << *timing << "; s->pc=pc; return SH2_OK; }\n";
-    for (auto edge : edges.successors)
-      pending.insert(edge.target);
-    if (edges.stacked == M68kStackedContinuationKind::call_continuation)
-      pending.insert(edges.stacked_address);
+    data[rewritten->address] = high;
+    data[rewritten->address + 1] = low;
+    output << "case " << pc << ": {\n" << forms.str() << mismatch << " }\n";
   }
   output << (multi ? "default: *other=2; return SH2_MISSING; } }\n" : "default: return SH2_MISSING; } }\n");
   return true;
@@ -205,6 +247,7 @@ inline bool mapped_program(LoadedMap &loaded, std::ostream &out, std::ostream &e
     SoundImage image;
     image.data = loaded.resolved.sound[k];
     image.targets = loaded.map.sound[k].roots;
+    image.variants = loaded.map.sound[k].variants;
     if (image.data.empty() || !reset_entry(image)) {
       error << "saturn-sound-aot: sound program " << k
             << (image.data.empty() ? " needs a derivation output\n" : " has no usable reset vector\n");

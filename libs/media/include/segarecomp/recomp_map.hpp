@@ -26,6 +26,7 @@ inline constexpr std::size_t kMaxRanges = 4096;   // calls or tables, per stage
 inline constexpr std::uint32_t kMaxSourceBytes = 1U << 20;  // larger than any image the target can hold
 inline constexpr std::size_t kMaxDerivations = 64;
 inline constexpr std::size_t kMaxInputs = 64;     // per derivation
+inline constexpr std::size_t kMaxVariants = 16;    // operand words of a sound program, and values of one
 inline constexpr std::size_t kMaxPrograms = 8;    // sound programs, and DSP programs
 inline constexpr std::size_t kMaxSoundWords = 64;   // literal words, per sound program
 inline constexpr std::uint32_t kSoundRamBytes = 512U * 1024U;
@@ -106,8 +107,15 @@ struct Placement {
   std::vector<std::uint32_t> words;  // what the guest writes itself: a reset vector, or no-operation patches; never code of the title
 };
 
+// An operand word a sound program rewrites in its own code: every value it takes beside the placed one.
+struct OperandVariant {
+  std::uint32_t address{};
+  std::vector<std::uint32_t> values;  // 16-bit, sorted and unique
+};
+
 struct SoundProgram {
   std::vector<Placement> segments;   // sorted, disjoint, inside sound RAM
+  std::vector<OperandVariant> variants;  // sorted by address
   std::vector<std::uint32_t> roots;  // even, sorted and unique
 };
 

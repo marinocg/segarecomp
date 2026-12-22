@@ -256,7 +256,7 @@ Map read(const Value &doc) {
   if (const Value *sound = doc.find("sound")) {
     if (sound->kind != Kind::array || sound->items.size() > kMaxPrograms) fail("\"sound\" is not an array of at most eight programs");
     for (const Value &item : sound->items) {
-      closed(item, {"segments", "roots"}, "a sound program");
+      closed(item, {"segments", "roots", "variants"}, "a sound program");
       SoundProgram program;
       const Value &segments = member(item, "segments", Kind::array);
       if (segments.items.empty() || segments.items.size() > kMaxRanges) fail("a sound program has one to 4096 segments");
@@ -286,6 +286,22 @@ Map read(const Value &doc) {
         if (pc < 8 || pc >= kSoundRamBytes || (pc & 1U)) fail("a sound root is odd or outside sound RAM");
         if (!program.roots.empty() && pc <= program.roots.back()) fail("sound roots are not sorted and unique");
         program.roots.push_back(pc);
+      }
+      if (const Value *variants = item.find("variants")) {
+        if (variants->kind != Kind::array || variants->items.size() > kMaxVariants) fail("a sound program has at most 16 operand variants");
+        for (const Value &v : variants->items) {
+          closed(v, {"address", "values"}, "an operand variant");
+          OperandVariant variant;
+          variant.address = hex(v, "address", "an operand variant");
+          if (variant.address < 8 || variant.address > kSoundRamBytes - 2 || (variant.address & 1U) || (!program.variants.empty() && variant.address <= program.variants.back().address)) fail("operand variants are not even, sorted and inside sound RAM");
+          const Value &values = member(v, "values", Kind::array);
+          if (values.items.empty() || values.items.size() > kMaxVariants) fail("an operand variant has one to 16 values");
+          for (const Value &w : values.items) {
+            variant.values.push_back(hex(w, "an operand value"));
+            if (variant.values.back() > 0xffffU || (variant.values.size() > 1 && variant.values[variant.values.size() - 2] >= variant.values.back())) fail("operand values are not sorted, unique 16-bit words");
+          }
+          program.variants.push_back(std::move(variant));
+        }
       }
       map.sound.push_back(std::move(program));
     }
