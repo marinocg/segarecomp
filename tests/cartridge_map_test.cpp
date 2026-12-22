@@ -86,8 +86,8 @@ struct Program {
   std::vector<FrontendAnalysis::ImmutableRomAotEntry> entries;
 };
 
-Program program_with(bool alias) {
-  auto program = make_genesis_bridge_startup_program(image_bytes(), 0U, 0x200U, std::nullopt);
+Program program_with(bool alias, const std::vector<std::uint8_t> &image = image_bytes()) {
+  auto program = make_genesis_bridge_startup_program(image, 0U, 0x200U, std::nullopt);
   Program out{*program, {}};
   (void)apply_genesis_immutable_rom_aot(out.program);
   if (alias) (void)apply_genesis_immutable_copy_alias(out.program, 0xFF0000U, 0x700U, 4U);
@@ -140,6 +140,28 @@ void admission() {
   auto hooked = program_with(false);
   const auto with_hook = genesis_recompilation_map_admission(hooked.program, sha, std::vector<std::uint32_t>{0x300U}, std::vector<std::uint32_t>{0x700U}, {}, hooked.entries);
   expect(with_hook.failure.empty() && with_hook.extra == 1U && has(addresses(hooked.entries), 0x700U), "a hook site is compiled although the map does not name it");
+
+  // a mod changed the cartridge: the map of the original still names what the mod left alone, and what it wrote is compiled too
+  const auto original = image_bytes();
+  auto built = original;
+  const auto put = [&](std::uint32_t at, std::initializer_list<std::uint8_t> bytes) { std::copy(bytes.begin(), bytes.end(), built.begin() + at); };
+  put(0x606U, {0x05U, 0x00U});                          // JMP $700.W now jumps to the mod's own code
+  put(0x500U, {0x4EU, 0x71U, 0x4EU, 0xF9U, 0x00U, 0x00U, 0x07U, 0x02U});   // NOP; JMP $702
+  const std::vector<std::uint32_t> roots{0x300U, 0x600U, 0x700U};
+  const auto rebased = genesis_recompilation_map_rebase(roots, original, built);
+  expect(rebased.kept == std::vector<std::uint32_t>{0x300U, 0x700U} && rebased.changed_bytes == 7U, "roots away from the change stay required");
+  for (const std::uint32_t candidate : {0x4F8U, 0x500U, 0x502U, 0x504U, 0x600U, 0x604U, 0x702U}) expect(has(rebased.candidates, candidate), "candidate " + std::to_string(candidate));
+  expect(!has(rebased.candidates, 0x4F6U) && !has(rebased.candidates, 0x508U) && !has(rebased.candidates, 0x300U), "nothing else is a candidate");
+  auto modded = program_with(false, built);
+  const auto changed = genesis_recompilation_map_admission(modded.program, sha, rebased.kept, {}, {}, modded.entries, rebased.candidates);
+  const auto with_mod = addresses(modded.entries);
+  expect(changed.failure.empty() && changed.changed != 0U && has(with_mod, 0x500U) && has(with_mod, 0x502U) && has(with_mod, 0x600U) && has(with_mod, 0x702U), "the mod's code and the changed code are compiled: " + changed.failure);
+  auto grown = original;
+  grown.resize(0x900U);
+  expect(genesis_recompilation_map_rebase(roots, original, grown).changed_bytes == 0x100U && genesis_recompilation_map_rebase(roots, original, original).candidates.empty(), "added bytes are changes; the same image has none");
+  auto cut = original;
+  cut.resize(0x700U);
+  expect(genesis_recompilation_map_rebase(roots, original, cut).kept == std::vector<std::uint32_t>{0x300U, 0x600U}, "a root beyond a shorter image is not required");
 
   auto aliased = program_with(true);   // the build may add a work-RAM copy: the same map serves that emission too
   const auto second = genesis_recompilation_map_admission(aliased.program, sha, std::vector<std::uint32_t>{0x600U}, {}, {}, aliased.entries);

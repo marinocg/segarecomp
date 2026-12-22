@@ -971,7 +971,7 @@ int set_usage() {
                "       segarecomp mod set variant --library <dir> --name <set-name> --rom <original-image> [--cc <compiler> --sdk-dir <platforms-dir>]\n"
                "       segarecomp mod set build (<dir|package.segapatch>... | --library <dir> --name <set-name>) --rom <original-image> --out <build-dir> --cc <compiler> --sdk-dir <platforms-dir>\n"
                "                 [--approve <package-identity>]... [--sdl3-include <dir> --sdl3-lib <dir>] [--optimize 0|1|2] [--runtime-optimize 0|1|2] [--jobs <n>]\n"
-               "                 [--recompilation-map <file>]   (Genesis: a map of the original cartridge; for a set that leaves the cartridge unchanged)\n";
+               "                 [--recompilation-map <file>]   (Genesis: a map of the original cartridge; what the set changes in it is compiled as well)\n";
   return 2;
 }
 

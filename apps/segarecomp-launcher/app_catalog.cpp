@@ -608,7 +608,7 @@ float App::draw_map_choice(LibraryEntry &entry, bool side_label, float label_x, 
   if (toggle(ctx_, "map_use", side_label ? "Use when available" : "Use this game's recompilation map", &on, width, !busy && !looking && state != "not_applicable")) set_map_enabled(entry, on);
   y = ImGui::GetCursorScreenPos().y + ctx_.u(2.0F);
   std::string text;
-  if (state == "not_applicable") text = "The selected mod changes the cartridge itself, so the map of the original game does not apply to it.";
+  if (state == "not_applicable") text = "The selected patch replaces the cartridge image, so the map of the original game does not apply to it.";
   else if (state == "off") text = "Off. Optimized picks the code to compile without a map.";
   else if (looking) text = "Looking for a map of this game...";
   else if (state == "none") text = "A map lists where this game's code starts, so Optimized compiles only that. None is installed: Prepare looks beside the game file and in the official catalog.";

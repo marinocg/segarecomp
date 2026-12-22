@@ -268,7 +268,7 @@ Lookup ensure(const fs::path &library, const std::string &platform_id, const std
   return online;
 }
 
-bool applicable(const RomView &rom) { return platform(rom.platform_id) != nullptr && !rom.sha256.empty() && rom.effective_sha256() == rom.sha256; }
+bool applicable(const RomView &rom) { return platform(rom.platform_id) != nullptr && !rom.sha256.empty() && !rom.patched(); }
 
 void attach(RomView &rom, const fs::path &library) {
   rom.recomp_map.clear();

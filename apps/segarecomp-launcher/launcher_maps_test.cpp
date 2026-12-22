@@ -96,7 +96,7 @@ int main() {
   server.files[base + sha(first) + ".json"] = first;
   expect(maps::ensure(library, "genesis", other, rom, server.transport(), progress).found == maps::Found::refused && maps::find(library, "genesis", other).path.empty(), "a map of another image is refused");
 
-  // the view: attached for the original image, with the choice, and never for a mod that changes the cartridge
+  // the view: attached for the original image, with the choice, with any mod, and never for a schema 2 patch, whose image the launcher makes itself
   LibraryEntry entry;
   entry.platform_id = "genesis";
   entry.sha256 = game;
@@ -116,12 +116,12 @@ int main() {
   expect(mod.uses_map() && entry_dir(mod, layout) != with_map, "a mod that leaves the cartridge unchanged uses the same map, in its own build");
   mod.luau_effective_sha256 = other;
   maps::attach(mod, library);
-  expect(!mod.uses_map() && !maps::applicable(mod), "a mod that changes the cartridge does not");
+  expect(mod.uses_map() && maps::applicable(mod), "so does a mod that changes the cartridge: the build compares the two images");
   RomView patched = view;
   patched.patch_identity = std::string(64, 'd');
   patched.patch_target_sha256 = other;
   maps::attach(patched, library);
-  expect(!patched.uses_map(), "nor does a patched image");
+  expect(!patched.uses_map(), "an image patched by the launcher does not");
   expect(maps::set_enabled(library, "genesis", game, false) && !view_from_entry(entry).uses_map(), "switched off");
   expect(entry_dir(view_from_entry(entry), layout) != with_map, "with and without a map are different builds");
   expect(maps::remove(library, "genesis", game) && !maps::find(library, "genesis", game).enabled, "removing the map keeps the choice");

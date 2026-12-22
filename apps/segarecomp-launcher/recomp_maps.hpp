@@ -63,7 +63,8 @@ struct Lookup {
 [[nodiscard]] Lookup ensure(const std::filesystem::path &library, const std::string &platform_id, const std::string &identity, const std::filesystem::path &game_file,
                             const remote::Transport &transport, remote::Progress &progress, bool again = false);
 
-// Whether a map can describe what this view builds: a console with maps, and the original image (a mod that rewrites the cartridge makes another image).
+// Whether a map can describe what this view builds: a console with maps, and the player's own cartridge, with or without
+// a mod (the build compiles what a mod changes in the cartridge besides the map's code). A schema 2 patch is applied by the launcher itself, so its build never sees the original.
 [[nodiscard]] bool applicable(const RomView &rom);
 // Fills `recomp_map` / `recomp_map_sha256` of the view from the store (cleared when there is no map, it is switched off, or it does not apply).
 void attach(RomView &rom, const std::filesystem::path &library);

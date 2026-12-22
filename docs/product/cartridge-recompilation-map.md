@@ -16,7 +16,15 @@ A map belongs to a cartridge image, a patch to a game. Neither names, contains o
 | **no map** | `build --rom R` | `mod set build P --rom R` |
 | **a map** | `build --rom R --recompilation-map M` | `mod set build P --rom R --recompilation-map M` |
 
-The function hooks of a patch are added to the roots of its own build, so a map needs no knowledge of patches. A patch that rewrites the cartridge makes another image; the map of the original is refused for it.
+The function hooks of a patch are added to the roots of its own build, so a map needs no knowledge of patches. 
+
+A mod may change the cartridge itself (ROM edits, guest code). `--rom` is always the player's original, and the map names that image; the build composes the changed one and compares the two:
+
+- a root whose instruction the mod left alone is used, and required, as ever;
+- every instruction start that touches a changed or added byte is compiled, as Compatibility compiles it, and so is every address that a changed 32-bit value names (a redirected pointer);
+- code of the original that only a changed table of 16-bit offsets reaches is not found this way; such a mod needs a map of its own image, which is accepted too, or Compatibility.
+
+An image that was patched before the build (a file made by another tool, or a schema 2 patch the launcher applies) is simply another cartridge: the map of the original is refused for it.
 
 ## Use
 
@@ -30,10 +38,10 @@ silent fallback to another mode:
 | Code | Meaning |
 |---|---|
 | `MAP_INVALID` | not a valid schema 1 map |
-| `MAP_OTHER_CARTRIDGE` | the map is for another image |
+| `MAP_OTHER_CARTRIDGE` | the map is neither for the image given with `--rom` nor for the one the mods make of it |
 | `MAP_NOT_APPLICABLE` | a root is no instruction start of this image, or the validator refused the result |
 
-`status.json` says what was done: `aot_policy.effective` is `recompilation_map`, with `map_sha256`, `k_sha256`, the number of roots and hook roots, and how much of the image was admitted. `open_ends` counts the addresses where the code the build emits without a map (its walk from reset and the interrupt vectors) leaves off; they are always kept. The map's digest is part of the build
+`status.json` says what was done: `aot_policy.effective` is `recompilation_map`, with `map_sha256`, `k_sha256`, the number of roots and hook roots, and how much of the image was admitted. `changed_roots` counts the instruction starts added because a mod changed the cartridge. `open_ends` counts the addresses where the code the build emits without a map (its walk from reset and the interrupt vectors) leaves off; they are always kept. The map's digest is part of the build
 identity, so another map is another build.
 
 In the launcher this is part of **Optimized**: see [launcher-library.md](launcher-library.md#recompilation-maps-genesis-adr-0383).

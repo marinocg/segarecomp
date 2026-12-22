@@ -325,6 +325,13 @@
      "sha256": "044ed7e29a1f5a80da9e71b849f7dd2219cde3c4efd1c898eaeb12fbb606ee61",
      "change": "additive",
      "note": "ADR 0383: build and mod set build accept --recompilation-map <file>, a cartridge recompilation map that names the entry points the optimized Genesis build admits; without it nothing changes."
+    },
+    {
+     "revision": 10,
+     "tier": "beta",
+     "sha256": "05390f4a6d3dbfa3ed6d347d2dc60f0b3b4cce9b0bc474300e730fcd9c6877d6",
+     "change": "additive",
+     "note": "ADR 0383: --recompilation-map also serves a mod set that changes the cartridge (the map names the original given with --rom; what the set changes is compiled as well)."
     }
    ]
   },

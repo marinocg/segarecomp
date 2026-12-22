@@ -16,7 +16,8 @@ Saturn titles meet the same question in a harder form and answer it with a byte-
    per emission, so one map serves every alias-preparation round. The open ends of the code the build emits in any case (its walk from reset and the vectors) are roots too, whatever the map says: else that code would run into a stop
    that Compatibility does not have.
 3. No fallback inside a build: a map that does not fit fails typed. A person or the launcher decides what to do instead.
-4. A map is independent of patches. `mod set build` takes the same option; the hook sites and anchors of a set are added as roots by the build that needs them. A map applies only to the image it names.
+4. A map is independent of patches. `mod set build` takes the same option; the hook sites and anchors of a set are added as roots by the build that needs them. When the set changes the cartridge, the build compares
+   the original with the composed image: roots the mod left alone stay required, everything that touches a changed byte is compiled as in Compatibility, and so is what a changed pointer names.
 5. The launcher uses a map as part of Optimized, on by default when one exists, and has one switch per game. It looks at what is installed, then beside the game file, then in the official catalog. No map means Optimized as before.
    A Genesis program that stops at an unadmitted jump says so in its run log and exits with 0, so the launcher now reads the log: it starts the game once more in Compatibility,
    for every Optimized Genesis build and not only for maps.

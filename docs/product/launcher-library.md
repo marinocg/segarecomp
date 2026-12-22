@@ -86,7 +86,7 @@ still read: they show what they recorded and nothing more (an older native recor
 ## Recompilation maps (Genesis, ADR 0383)
 
 A [recompilation map](cartridge-recompilation-map.md) lists where the code of one exact cartridge starts. With one, *Optimized* compiles that code and nothing else; without one it works as before. Maps are separate from mods: a game can
-use a map, a mod, both or neither, and one map serves the original game and every mod that leaves the cartridge data unchanged.
+use a map, a mod, both or neither, and one map serves the original game and every mod of it, also one that changes the cartridge data (what it changes is compiled besides). Only a schema 2 patch, which replaces the whole image, builds without the map.
 
 * **Finding it.** *Prepare* in Optimized uses the installed map; when there is none it looks for a `*.map.json` beside the game file and then in the official catalog
   (`https://marinocg.github.io/segarecomp-patches/maps/genesis/`, only while the online catalog is on). It looks once per session and game; no map, no network and a refused file all lead to an ordinary Optimized build. The map must name the exact

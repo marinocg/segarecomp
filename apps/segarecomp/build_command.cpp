@@ -112,6 +112,7 @@ struct Options {
   // in the analyze stage (a refusal is typed); independent of any mod.
   std::optional<fs::path> recompilation_map;
   std::string recompilation_map_sha256;
+  fs::path recompilation_map_original;   // the player's own cartridge, when a mod changed the image that is compiled (the map names the original)
   // SEG-047 (ADR 0096): the user-visible AOT optimization policy. `compatibility` (default): the broad immutable-ROM universe.
   // `optimized`: Genesis M68K selective admission proposed by the native frozen region model (never a user-configurable model);
   // any producer failure falls back to the broad universe (visible in status.json), and an explicit --admission-plan (exact map)
@@ -975,7 +976,7 @@ std::string aot_policy_json(const Options &options, const Log &log, const std::s
   }
   if (map_effective) {   // ADR 0383: counts and digests only
     for (const auto &[key, name] : {std::pair{"map", "map_sha256"}, std::pair{"k_sha256", "k_sha256"}}) json += std::string(",\"") + name + "\":\"" + safe(kv[key]) + "\"";
-    for (const char *key : {"roots", "hook_roots", "open_ends", "universe", "k0", "k", "added", "rounds"}) json += std::string(",\"") + key + "\":" + safe(kv[key]);
+    for (const char *key : {"roots", "hook_roots", "open_ends", "changed_roots", "universe", "k0", "k", "added", "rounds"}) json += std::string(",\"") + key + "\":" + safe(kv[key]);
     const unsigned long long k = std::strtoull(kv["k"].c_str(), nullptr, 10), all = std::strtoull(kv["universe"].c_str(), nullptr, 10);
     json += ",\"admitted_ppm\":" + std::to_string(all == 0U ? 0ULL : k * 1000000ULL / all);
   }
@@ -1030,8 +1031,10 @@ bool emit_genesis_m68k(const Options &options, Log &log, const std::string &sha,
       log.line("m68k admission: broad for this emission (the plan's alias set differs)");
     }
   }
-  if (options.recompilation_map) emit_args.insert(emit_args.end(), {"--immutable-rom-aot-recompilation-map", options.recompilation_map->string()});
-  else if (options.aot_policy == "optimized" && !options.admission)
+  if (options.recompilation_map) {
+    emit_args.insert(emit_args.end(), {"--immutable-rom-aot-recompilation-map", options.recompilation_map->string()});
+    if (!options.recompilation_map_original.empty()) emit_args.insert(emit_args.end(), {"--immutable-rom-aot-recompilation-map-original", options.recompilation_map_original.string()});
+  } else if (options.aot_policy == "optimized" && !options.admission)
     emit_args.push_back(options.aot_model == "gen2" ? "--immutable-rom-aot-ml-gen2-admission" : "--immutable-rom-aot-ml-admission");
   log.admission_line.clear();
   emit_args.insert(emit_args.end(), {"--generated-c-output", route.source.string(), "--generated-c-shard-dir", route.shard_dir.string()});
@@ -2237,6 +2240,7 @@ int run_build(Options options) {
   std::string data_status;     // SMS: the status.json data_mod member of a patched variant
   std::string m68k_images;     // Genesis: sanitized provenance JSON of the M68K executable images
   std::optional<segarecomp::GenesisResetImageReport> genesis_reset;  // Genesis: the accepted reset analysis
+  const fs::path given_rom = options.rom;   // a mod route below replaces `options.rom` by the image it composes
   try {
     // ---- analyze ----
     stage("analyze", "begin");
@@ -2502,8 +2506,11 @@ int run_build(Options options) {
       const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
       const auto parsed = segarecomp::cartridge_map::parse(text);
       if (!parsed.map) return fail(options, log, sha, "analyze", 1, "The recompilation map is not valid: " + parsed.error + ".", "MAP_INVALID");
-      if (parsed.map->cartridge != sha)
-        return fail(options, log, sha, "analyze", 1, "The recompilation map is for another cartridge image (a mod that changes the cartridge makes another image).", "MAP_OTHER_CARTRIDGE");
+      if (parsed.map->cartridge != sha) {   // the map of the original cartridge also serves a build whose mods changed it; the emitter compares the two images
+        if (given_rom == options.rom || parsed.map->cartridge != segarecomp::sha256_hex(segarecomp::read_binary(given_rom)))
+          return fail(options, log, sha, "analyze", 1, "The recompilation map is for another cartridge image.", "MAP_OTHER_CARTRIDGE");
+        options.recompilation_map_original = given_rom;
+      }
       options.recompilation_map_sha256 = segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
       log.line("recompilation map: sha256=" + options.recompilation_map_sha256 + " roots=" + std::to_string(parsed.map->roots.size()) + " evidence=" + parsed.map->evidence);
     }
