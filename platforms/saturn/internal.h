@@ -25,6 +25,11 @@ sh2_stop sat_array(sat_chip *, uint32_t, unsigned, int, uint32_t *);
 void sat_chip_reset(sat_chip *);
 sh2_stop sat_register(sat_chip *, unsigned, unsigned, int, uint32_t *);
 uint64_t sat_chip_due(const sat_chip *);
+// The free-running timer and the refresh counter tick far more often than
+// anything can notice. `quiet` is the next tick that matters, or any other
+// event of the chip; `skip` applies the ticks up to `now` at once.
+uint64_t sat_chip_quiet(const sat_chip *);
+void sat_chip_skip(sat_chip *, uint64_t now);
 sh2_stop sat_chip_edge(sat_chip *, uint64_t);
 unsigned sat_priority(const sat_chip *, unsigned *);
 void sat_data_cycle(sat_chip *, uint32_t, unsigned, int, uint32_t);

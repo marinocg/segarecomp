@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "video.h"
 #include <assert.h>
 #include <string.h>
@@ -172,6 +173,58 @@ static void rotation_window(void) {
   // Windows over pixels 0-1 and 1-2 hide their union with OR, their overlap with AND.
   rotation_line(0, 0, 0x0a, (const uint16_t[]){0, 0, 0, 4});
   rotation_line(0, 0, 0x8a, (const uint16_t[]){1, 0, 3, 4});
+}
+
+// The line renderer must draw what the pixel-by-pixel reference draws, whatever the registers say.
+static void renderers(void) {
+  static uint16_t line[704];
+  uint64_t state = 0x9e3779b97f4a7c15u;
+#define NEXT() (state ^= state << 13, state ^= state >> 7, state ^= state << 17, (unsigned)(state >> 32))
+  for (unsigned round = 0; round < 6000; ++round) {
+    if (round % 200 == 0) {
+      start();
+      sat_video_init(&video, 0);
+      for (unsigned i = 0; i < sizeof video.v2; ++i)
+        video.v2[i] = (uint8_t)(NEXT() & (round % 400 ? 255 : 15));
+      for (unsigned i = 0; i < sizeof video.cram; ++i)
+        video.cram[i] = (uint8_t)NEXT();
+      for (unsigned f = 0; f < 2; ++f)
+        for (unsigned i = 0; i < sizeof video.fb[0]; ++i)
+          video.fb[f][i] = NEXT() & 3 ? 0 : (uint8_t)NEXT();
+    }
+    for (unsigned i = 0; i < sizeof video.reg; ++i)
+      video.reg[i] = NEXT() & 1 ? (uint8_t)NEXT() : 0;
+    video.reg[0] |= 0x80;
+    // Mostly plain setups: shared masks, mosaic and windows would hide everything else.
+    if (round & 1)
+      memset(video.reg + 0xc0, 0, 0x20);
+    if (round & 2)
+      video.reg[0x22] = video.reg[0x23] = 0;
+    if (round & 4)
+      memset(video.reg + 0x9a, 0, 2);
+    const unsigned widths[] = {320, 352, 640, 704};
+    video.width = widths[NEXT() % 4];
+    video.line = NEXT() % 224;
+    video.tvmr = NEXT() % 4;
+    video.front = NEXT() & 1;
+    video.cycles = NEXT() & 15;
+    video.field = NEXT() & 1;
+    unsigned y = (video.reg[1] & 192) == 192 ? video.line * 2 + video.field : video.line;
+    video.reference = 1;
+    sat_video_scan(&video);
+    memcpy(line, video.frame[y], sizeof line);
+    memset(video.frame[y], 0xa5, video.width * 2);
+    video.reference = 0;
+    sat_video_scan(&video);
+    if (memcmp(line, video.frame[y], video.width * 2)) {
+      unsigned x = 0;
+      while (line[x] == video.frame[y][x])
+        ++x;
+      fprintf(stderr, "round %u line %u x %u: reference %04x, line %04x\n", round, y, x, line[x], video.frame[y][x]);
+      assert(!"the renderers differ");
+    }
+  }
+#undef NEXT
 }
 
 static void display(void) {
@@ -965,5 +1018,6 @@ int main(void) {
   dma();
   dma_zero();
   rotation_window();
+  renderers();
   display();
 }

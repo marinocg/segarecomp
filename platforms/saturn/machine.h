@@ -107,6 +107,18 @@ typedef struct {
 
 struct sat_machine {
   int va2_low_mirror, defer_slot_irq;
+  int fast;        // run quiet stretches in the inner loop (ADR 0383); 0 is the reference scheduler
+  int field_yield; // sat_run returns early, at the edge that starts a new field
+  int wake;        // inner loop only: a write reached what a waiting CPU watches
+  // Finds a CPU that waits in a loop: from `at` back to the same PC with the same
+  // state, after reads only. `seen` holds every word it read or fetched.
+  struct {
+    sh2_state at;
+    const uint8_t *seen[24];
+    unsigned count, age, cool;
+    int valid, parked;
+    uint64_t wait, period, cost;
+  } idle[2];
   sat_audio audio;
   struct sat_cd *cd;
   struct sat_video *video;

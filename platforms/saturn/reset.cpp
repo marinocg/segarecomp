@@ -103,8 +103,8 @@ int main(int argc, char **argv) {
               << "\",\"derivations\":" << sat_derivation_count << "}\n";
     return 0;
   }
-  bool clock_set = false, va2 = false, defer_irq = false;
-  unsigned region = 0;
+  bool clock_set = false, va2 = false, defer_irq = false, reference = false;
+  unsigned region = 0, fields = 0;
   std::string_view derive;
   std::string inputs, shots, backup;
   unsigned shot_every = 60;
@@ -114,6 +114,8 @@ int main(int argc, char **argv) {
       clock_set = true;
     else if (flag == "--va2-low-mirror" && !va2)
       va2 = true;
+    else if (flag == "--reference" && !reference)
+      reference = true;
     else if (flag == "--defer-slot-irq" && !defer_irq)
       defer_irq = true;
     else if (flag.starts_with("--derive=") && derive.empty() && flag.size() > 9)
@@ -129,6 +131,13 @@ int main(int argc, char **argv) {
       const auto *end = flag.data() + flag.size();
       auto parsed = std::from_chars(flag.data(), end, shot_every);
       if (parsed.ec != std::errc{} || parsed.ptr != end || !shot_every)
+        return 2;
+    }
+    else if (flag.starts_with("--fields=") && !fields) {
+      flag.remove_prefix(9);
+      const auto *end = flag.data() + flag.size();
+      auto parsed = std::from_chars(flag.data(), end, fields);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || !fields)
         return 2;
     }
     else if (flag.starts_with("--region=") && !region) {
@@ -230,6 +239,8 @@ int main(int argc, char **argv) {
 #endif
   board.va2_low_mirror = va2 || sat_profile[1];
   board.defer_slot_irq = defer_irq || sat_profile[2];
+  board.fast = !reference;
+  board.field_yield = 1;
   board.smpc.time_set = clock_set;
   board.smpc.region = static_cast<uint8_t>(region ? region : sat_profile[0]);
   static sat_cd cd;
@@ -251,6 +262,7 @@ int main(int argc, char **argv) {
   board.dynamic = dynamic.data();
   board.dynamic_count = sat_dynamic_count;
   sat_video_init(&video, 0);
+  video.reference = reference;
   board.video = &video;
   board.chip[0].cpu.bus = observe;
   board.chip[0].cpu.reset = SH2_POWER_ON;
@@ -259,7 +271,7 @@ int main(int argc, char **argv) {
   if (!backup.empty() && !load_backup(backup, board, true))
     return 2;
   // Inputs and screenshots act between slices, at the first boundary of each
-  // field: the slice size is fixed, so a run stays deterministic.
+  // field: the run yields there, so it is the same in either scheduler.
 #ifdef SATURN_DISPLAY
   Display display;
   if (!display.start(sat_disc_digest)) {
@@ -272,6 +284,8 @@ int main(int argc, char **argv) {
   while (budget) {
     if (video.frames != field) {
       field = video.frames;
+      if (fields && field >= fields)
+        break;
 #ifdef SATURN_DISPLAY
       if (!display.present(video) || !display.poll(board, !schedule.empty()))
         break;

@@ -25,7 +25,8 @@ and needs no memory capture. The launcher does all of this for the player
 
 `program FIRMWARE INSTRUCTIONS TRACK` also takes `--inputs=FILE` (one pad mask a field, hex or
 `none`, `MASK*N` to repeat), `--shots=PREFIX` with `--shot-every=N` (PPM screenshots) and
-`--describe`. A stop says which part of the machine stopped.
+`--describe`, `--fields=N` (stop there) and `--reference` (the slow scheduler and renderer the
+fast ones must agree with, [ADR 0383](../../docs/decisions/0383-saturn-inner-loop-and-line-renderer.md)). A stop says which part of the machine stopped.
 
-Known limits: the sound chip's output is not synthesised, CD audio tracks are not played by
-this program, and a title runs below console speed.
+Known limits: the sound chip's output is not synthesised and CD audio tracks are not played by
+this program.

@@ -722,6 +722,95 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
     refused(put("--disc", firmware), "a firmware image was read as a disc", ".chd, .cue or .iso")
 
 
+def waiting_pair(cached):
+    """Both SH-2s, forever waiting for each other: the master polls a word of RAM, the slave its timer
+    status, and each does some work before it answers. Every wait has another length."""
+    words, literals, labels, jumps = [], [], {}, []
+
+    def load(n, value):
+        literals.append((len(words), value))
+        words.append(0xd000 | n << 8)
+
+    def branch(op, label):
+        jumps.append((len(words), op, label))
+        words.append(0)
+
+    base = 0x06000100 if cached else 0x26000100
+    if cached:  # CCR: purge, then enable
+        load(1, 0xfffffe92)
+        words.extend([0xe011, 0x2100])
+    load(1, 0xffffffe0)
+    words.extend([0x6112, 0x4118, 0x4118, 0x4100])  # MOV.L @R1,R1; SHLL8 twice; SHLL: T = BCR1 bit 15, set on the slave
+    branch(0x8900, "slave")  # BT
+    # Master.
+    load(1, 0x2010001f)
+    words.extend([0xe002, 0x2100])  # SSHON
+    load(8, base)
+    load(9, base + 16 | 0x20000000)  # the answer comes from outside this cache
+    load(10, 0x21000000)
+    words.extend([0xe400, 0x2842, 0x2942])  # R4 = 0, both words 0
+    labels["round"] = len(words)
+    words.extend([0x7401, 0x2842, 0x2a41])  # ADD #1,R4; MOV.L R4,@R8; MOV.W R4,@R10 (slave FTI)
+    labels["poll"] = len(words)
+    words.extend([0x6092, 0x3040])  # MOV.L @R9,R0; CMP/EQ R4,R0
+    branch(0x8b00, "poll")
+    words.extend([0x6043, 0xc91f, 0x7001])  # R0 = (R4 & 31) + 1
+    labels["work"] = len(words)
+    words.extend([0x4010])  # DT R0
+    branch(0x8b00, "work")
+    branch(0xa000, "round")
+    words.append(0x0009)
+    labels["slave"] = len(words)
+    load(8, base)
+    load(9, base + 16)
+    load(10, 0xfffffe11)
+    labels["flag"] = len(words)
+    words.extend([0x60a0, 0xc880])  # MOV.B @R10,R0; TST #128,R0
+    branch(0x8900, "flag")
+    words.extend([0xe000, 0x2a00])  # clear the capture flag
+    if cached:  # what the master wrote is behind this cache: read it uncached
+        load(8, base | 0x20000000)
+    words.extend([0x6482, 0x6043, 0xc90f, 0x7003])
+    labels["think"] = len(words)
+    words.append(0x4010)
+    branch(0x8b00, "think")
+    words.append(0x2942)  # answer
+    branch(0xa000, "flag")
+    words.append(0x0009)
+    for pos, op, label in jumps:
+        words[pos] = op | (labels[label] - pos - 2) & (0xfff if op == 0xa000 else 0xff)
+    return finish(words, literals)[0]
+
+
+def schedulers(aot, out, cc, cxx, root, board, flags, objects):
+    """The inner loop of the scheduler ends every field exactly where the reference does (ADR 0383)."""
+    for cached in (False, True):
+        work = out / f"schedulers-{int(cached)}"
+        work.mkdir()
+        rom = bytearray(524288)
+        rom[:16] = bytes.fromhex("20000200 06100000") * 2
+        # MOV.L target,R1 / JMP @R1 / NOP: the cacheable view of the program, or the other one.
+        rom[512:524] = bytes.fromhex("d101 412b 0009 0009") + (0x300 if cached else 0x20000300).to_bytes(4, "big")
+        code = waiting_pair(cached)
+        rom[0x300:0x300 + len(code)] = code
+        guest, program, exe = work / "rom.bin", work / "program.c", work / "reset.exe"
+        guest.write_bytes(rom)
+        program.write_bytes(subprocess.check_output([aot, "--firmware", guest, sha256(rom).hexdigest(), "300" if cached else "20000300"], timeout=15))
+        subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=work, check=True, timeout=60)
+        subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include", board / "reset.cpp",
+                        root / "libs/media/src/sha256.cpp", *(work / o.name if o.stem == "program" else o for o in objects),
+                        "-o", exe], cwd=work, check=True, timeout=60)
+        seen = set()
+        for fields in (1, 2, 5):
+            ends = [subprocess.run([exe, guest, f"--fields={fields}", *extra], text=True, capture_output=True, timeout=60)
+                    for extra in ([], ["--reference"])]
+            if any(e.returncode or e.stderr for e in ends) or ends[0].stdout != ends[1].stdout:
+                raise AssertionError(f"the schedulers differ after {fields} fields: {ends}")
+            seen.add(ends[0].stdout.split("high=")[1])
+        if len(seen) != 3:
+            raise AssertionError("the pair of processors stopped working")
+
+
 def run(out, cc, cxx, aot, root, media, sound, cli=None):
     board = root / "platforms/saturn"
     data = media()
@@ -1135,6 +1224,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     stopped = subprocess.run([exe, guest], text=True, capture_output=True, timeout=15)
     if stopped.returncode != 1 or "stop=2 " not in stopped.stdout or "pc=536871440 " not in stopped.stdout:
         raise AssertionError(stopped)
+    schedulers(aot, out, cc, cxx, root, board, flags, objects)
     table = subprocess.check_output([*reset, "table@208+4"], timeout=15)
     explicit = subprocess.check_output([*reset, "20000210"], timeout=15)
     if table != explicit or table == program.read_bytes():

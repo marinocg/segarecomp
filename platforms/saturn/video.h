@@ -44,10 +44,12 @@ typedef struct sat_video {
   unsigned signals;
   unsigned front, drawn, manual, exchange, line, hblank, frames;
   unsigned pending, enabled, timer, compare, timer1;
+  int reference; // draw with the pixel-by-pixel reference renderer
   uint64_t edge, done, timer_due;
 } sat_video;
 
 void sat_video_reset(sat_video *, uint64_t);
+void sat_video_scan(sat_video *); // draws the current line
 void sat_video_init(sat_video *, uint64_t);
 sh2_stop sat_video_bus(sat_video *, uint64_t, uint32_t, unsigned, int, uint32_t *);
 uint64_t sat_video_grant(const sat_video *, uint32_t, uint64_t);

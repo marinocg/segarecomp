@@ -764,6 +764,49 @@ uint64_t sat_chip_due(const sat_chip *c) {
   return t;
 }
 
+uint64_t sat_chip_quiet(const sat_chip *c) {
+  const sat_onchip *r = &c->io;
+  uint64_t t = c->capture ? c->capture_due : UINT64_MAX;
+  const uint64_t events[] = {r->dma_due, r->watchdog_due, r->serial_due, r->rx_due};
+  for (unsigned i = 0; i < 4; ++i)
+    if (events[i] && events[i] < t)
+      t = events[i];
+  if (r->configured && r->timer_due) {
+    // Overflow and both compare values set flags; the last also may clear.
+    unsigned n = 0x10000u - r->frc, a = (r->ocra - r->frc) & 0xffffu, b = (r->ocrb - r->frc) & 0xffffu;
+    if (a && a < n)
+      n = a;
+    if (b && b < n)
+      n = b;
+    uint64_t at = r->timer_due + (uint64_t)(n - 1) * (8u << (2 * (r->tcr & 3)));
+    if (at < t)
+      t = at;
+  }
+  if (r->refresh_due) {
+    unsigned n = (r->rtcor - r->rtcnt) & 255u;
+    uint64_t at = r->refresh_due + (uint64_t)((n ? n : 256u) - 1) * refresh_period[(r->rtcsr >> 3) & 7];
+    if (at < t)
+      t = at;
+  }
+  return t;
+}
+
+void sat_chip_skip(sat_chip *c, uint64_t now) {
+  sat_onchip *r = &c->io;
+  if (r->configured && r->timer_due && r->timer_due <= now) {
+    unsigned period = 8u << (2 * (r->tcr & 3));
+    uint64_t n = (now - r->timer_due) / period + 1;
+    r->frc = (uint16_t)(r->frc + n);
+    r->timer_due += n * period;
+  }
+  if (r->refresh_due && r->refresh_due <= now) {
+    unsigned period = refresh_period[(r->rtcsr >> 3) & 7];
+    uint64_t n = (now - r->refresh_due) / period + 1;
+    r->rtcnt = (r->rtcnt + n) & 255;
+    r->refresh_due += n * period;
+  }
+}
+
 static void timer_count(sat_onchip *r) {
   ++r->frc;
   if (!r->frc)
