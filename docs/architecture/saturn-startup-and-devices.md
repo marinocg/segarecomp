@@ -385,6 +385,14 @@ The strict paths retain their existing refusals. No hardware qualification
 or equivalence of firmware services is implied. Reaching firmware RAM code
 alone does not demonstrate a disc-program handoff.
 
+### VDP2: windows and rotation parameters
+
+- With two windows on a layer, OR hides the pixels either window applies to and AND only those both do.
+- Rotation parameter mode 3 takes parameter B where the rotation window applies and A elsewhere, so A
+  everywhere when no window is enabled.
+
+Both follow the Mednafen reference and are not hardware-qualified.
+
 ### CD block: sector rate
 
 A data track is delivered at double speed (150 sectors a second) and an audio track at single speed

@@ -139,6 +139,41 @@ static void dma_zero(void) {
   assert(sat_run(&m, 1025) == SH2_BUDGET && m.sound_ram[4095] == 42 && m.dma.pending);
 }
 
+// One RBG0 bitmap line, with rotation parameter B shifted by four pixels.
+static void rotation_line(unsigned mode, unsigned select, unsigned layer, const uint16_t *row) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  const unsigned regs[][2] = {{0, 0x8000},   {0x20, 0x10},    {0x2a, 0x1200}, {0xfc, 1},      {0xb0, mode},
+                              {0xbc, 0},     {0xbe, 0x8000},  {0xd6, select}, {0xd4, layer},  {0xc0, 0},
+                              {0xc4, 2},     {0xc6, 511},     {0xc8, 2},      {0xcc, 4},      {0xce, 511}};
+  for (unsigned i = 0; i < sizeof regs / sizeof *regs; ++i)
+    assert(put(SAT_TVMD + regs[i][0], 2, regs[i][1]) == SH2_OK);
+  for (unsigned p = 0; p < 2; ++p) {
+    const unsigned one[] = {16, 20, 28, 44, 76, 80};
+    for (unsigned i = 0; i < 6; ++i)
+      assert(put(SAT_V2 + 0x10000 + 128 * p + one[i], 4, 0x10000) == SH2_OK);
+    assert(put(SAT_V2 + 0x10000 + 128 * p + 68, 4, 0x40000 * p) == SH2_OK);
+  }
+  for (unsigned x = 0; x < 8; ++x) {
+    assert(put(SAT_V2 + x, 1, x + 1) == SH2_OK);
+    assert(put(SAT_CRAM + 2 * x + 2, 2, x + 1) == SH2_OK);
+  }
+  assert(sat_run(&m, 2) == SH2_BUDGET && !video.line && !memcmp(row, video.frame[0], 8));
+}
+
+static void rotation_window(void) {
+  rotation_line(0, 0, 0, (const uint16_t[]){1, 2, 3, 4});
+  rotation_line(1, 0, 0, (const uint16_t[]){5, 6, 7, 8});
+  // Mode 3 takes parameter B only where the rotation window applies.
+  rotation_line(3, 0, 0, (const uint16_t[]){1, 2, 3, 4});
+  rotation_line(3, 2, 0, (const uint16_t[]){5, 6, 3, 4});
+  rotation_line(3, 3, 0, (const uint16_t[]){1, 2, 7, 8});
+  // Windows over pixels 0-1 and 1-2 hide their union with OR, their overlap with AND.
+  rotation_line(0, 0, 0x0a, (const uint16_t[]){0, 0, 0, 4});
+  rotation_line(0, 0, 0x8a, (const uint16_t[]){1, 0, 3, 4});
+}
+
 static void display(void) {
   start();
   sat_video_init(&video, 0);
@@ -929,5 +964,6 @@ int main(void) {
   b_bus();
   dma();
   dma_zero();
+  rotation_window();
   display();
 }

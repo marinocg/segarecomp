@@ -75,6 +75,9 @@ uint64_t sat_video_grant(const sat_video *v, uint32_t address, uint64_t now) {
   return v->edge;
 }
 
+// A window hides what it covers, or selects rotation parameter B as layer 6.
+// With two windows, OR hides where either applies and AND where both do
+// (Mednafen reference, not hardware-qualified).
 static int visible(const sat_video *v, unsigned layer, unsigned x, unsigned y, int sprite) {
   unsigned control = reg(v, 0xd0 + (layer & ~1u)) >> ((layer & 1) * 8);
   int result = -1;
@@ -95,7 +98,7 @@ static int visible(const sat_video *v, unsigned layer, unsigned x, unsigned y, i
           x >= (l >> shift) && x <= (r >> shift) && y >= reg(v, off + 2) && y <= reg(v, off + 6);
     }
     int pass = inside == (int)(field & 1);
-    result = result < 0 ? pass : (control & 128) ? result && pass : result || pass;
+    result = result < 0 ? pass : (control & 128) ? result || pass : result && pass;
   }
   return result != 0;
 }
@@ -174,6 +177,7 @@ static int rotate(const sat_video *v, unsigned param, unsigned *x, unsigned *y) 
 enum { CLEAR = 65536 };
 static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned y,
                            unsigned *priority) {
+  unsigned second = (reg(v, 0xb0) & 3) == 3 ? !visible(v, 6, x, y, 0) : reg(v, 0xb0) & 1;
   unsigned mosaic = reg(v, 0x22);
   if (mosaic & (1u << n)) {
     x -= x % (1 + ((mosaic >> 8) & 15));
@@ -181,7 +185,7 @@ static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned 
   }
   unsigned rot = n == 4 || (n == 0 && (reg(v, 32) & 32)), param = 0;
   if (rot) {
-    param = n == 0 ? 1 : reg(v, 0xb0) & 1;
+    param = n == 0 ? 1 : second;
     if (!rotate(v, param, &x, &y)) {
       if (n != 4 || (reg(v, 0xb0) & 3) != 2 || !rotate(v, 1, &x, &y))
         return CLEAR;
