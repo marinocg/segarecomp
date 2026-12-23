@@ -117,6 +117,35 @@ int main() {
     CHECK(!pressed(0), "and releases it");
   }
 
+  // The stick is the D-pad, or the 3D Control Pad's stick for a title that reads one.
+  const auto &sent = board.smpc.peripheral[0][0];
+  const auto lean = [&](int x, int y) {
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTX, static_cast<Sint16>(x));
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTY, static_cast<Sint16>(y));
+    settle();
+  };
+  lean(32767, 0);
+  CHECK(pressed(0) == 0x8000 && !sent[0], "the stick is the D-pad");
+  lean(0, 0);
+  display.allow_analog(true);
+  settle();
+  CHECK(!sent[0], "a stick at rest leaves the plain pad");
+  lean(32767, -20000);
+  CHECK(!pressed(0) && sent[0] == 0x16 && sent[3] == 255 && sent[4] == 49 && !sent[5], "a moved one is the analog pad's");
+  SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_SOUTH, true);
+  SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MAX);
+  lean(0, 0);
+  CHECK(sent[0] == 0x16 && sent[1] == 0xfb && sent[2] == 0x7f && sent[3] == 128 && sent[4] == 128 && sent[5] == 255 && !sent[6],
+        "with its buttons and triggers, also at rest");
+  SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_SOUTH, false);
+  SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+  SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true);
+  settle();
+  CHECK(pressed(0) == 0x4000 && !sent[0], "a direction button is the plain pad again");
+  SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_DPAD_LEFT, false);
+  display.allow_analog(false);
+  settle();
+
   // The gamepad's Back button opens the shared pause menu; the game waits.
   int steps = 0;
   sv_host_set_loop_hook(display.viewer(), leave, &steps);
@@ -133,8 +162,8 @@ int main() {
   for (const auto &mode : modes) {
     video.width = mode[0];
     video.output_height = mode[1];
-    video.frame[0][0] = 31;
-    video.frame[mode[1] - 1][mode[0] - 1] = 31 << 10;
+    video.frame[0][0] = 0xf8;
+    video.frame[mode[1] - 1][mode[0] - 1] = 0xf80000;
     CHECK(display.present(video), "a frame is presented");
     char path[600] = "";
     CHECK(sv_host_screenshot(display.viewer(), path, sizeof path) == 0, "and can be saved");

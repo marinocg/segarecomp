@@ -174,14 +174,14 @@ class Builder {
     return std::nullopt;
   }
 
-  // The audio tracks beside the data track, for the program to read as it plays: one frame of header (the format is in
-  // platforms/saturn/tracks.hpp), then the samples. A disc without them has no such file.
+  // The later tracks beside the first, for the program to read as it plays: one frame of header (the format is in
+  // platforms/saturn/tracks.hpp), then samples or raw sectors. A disc without them has no such file.
   std::string audio_tracks() {
     const fs::path path = o_.output / "disc.audio";
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     std::array<char, 2352> head{};
     out.write(head.data(), head.size());
-    const auto audio = segarecomp::read_saturn_audio(o_.disc, [&](std::span<const std::uint8_t> frame) {
+    const auto audio = segarecomp::read_saturn_tracks(o_.disc, [&](std::span<const std::uint8_t> frame) {
       return static_cast<bool>(out.write(reinterpret_cast<const char *>(frame.data()), static_cast<std::streamsize>(frame.size())));
     });
     std::size_t at = 0;
@@ -191,7 +191,7 @@ class Builder {
     put(0x31414453);   // "SDA1"
     put(static_cast<std::uint32_t>(audio.tracks.size()));
     put(audio.leadout);
-    for (const auto &track : audio.tracks) put(track.index0), put(track.index1), put(track.frame);
+    for (const auto &track : audio.tracks) put(track.index0), put(track.index1), put(track.frame | (track.data && track.index1 != 150 ? 0x80000000U : 0U));
     out.seekp(0).write(head.data(), head.size());
     out.close();
     std::string why = audio.error;
@@ -213,7 +213,7 @@ class Builder {
     });
     out.close();
     if (!error.empty() || !out) return Failure{"analyze", error.empty() ? "cannot store the data track" : error};
-    if (const auto why = audio_tracks(); !why.empty()) log_ << "CD audio tracks are not available: " << why << std::endl;
+    if (const auto why = audio_tracks(); !why.empty()) log_ << "the tracks after the first are not available: " << why << std::endl;
     disc_sha_ = digest.finish_hex();
     firmware_sha_ = sha_of(read_text(o_.firmware));
     const std::string text = read_text(o_.map);

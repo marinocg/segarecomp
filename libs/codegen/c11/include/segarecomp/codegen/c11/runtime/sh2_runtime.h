@@ -80,10 +80,13 @@ sh2_stop sh2_run(sh2_state *s, uint64_t instruction_budget);
 // `until`, a PC not above its own, or a stop PC. Any other result belongs to
 // the instruction at the current PC. `last` and `from` are the cycle at which
 // the last completed instruction issued (SLEEP completes) and its PC; they are
-// not written if there was none.
+// not written if there was none. The bus leaves in `wait` the cycles it held
+// an instruction for. They are added to `waited` and pass before the next one:
+// `until` and `last` count them, the state's own cycles do not.
 typedef struct {
-  uint64_t until, last;
+  uint64_t until, last, waited;
   uint32_t stop[2], from;
+  unsigned *wait;
 } sh2_span;
 sh2_stop sh2_burst(sh2_state *s, sh2_span *span);
 static inline uint32_t sh2_mask(unsigned width) { return UINT32_MAX >> ((4u - width) * 8u); }

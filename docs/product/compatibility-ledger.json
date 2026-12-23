@@ -740,6 +740,43 @@
         "other BIOS versions and regions",
         "comparison with hardware"
       ]
+    },
+    {
+      "id": "saturn-nights-into-dreams",
+      "platform": "saturn",
+      "title": "NiGHTS into Dreams...",
+      "edition": "USA, Brazil",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "a deterministic scripted route from the CHD with BIOS 1.01a (USA) and the published map, judged by inspected frames: opening movie, title, name entry, dream selection and the first dream with player input. With the stage chosen by a private test hook in the program, all 14 stages (seven dreams, seven bosses) ran a session of 25,000 fields each with random input and no stop, and the ending with its credits, the rankings and Night Over ran when entered directly",
+          "refs": [
+            "platforms/saturn/README.md",
+            "ADR 0395"
+          ]
+        },
+        {
+          "category": "reference_comparison",
+          "scope": "63 pictures (three from each stage, the rest from menus, movies, results and credits) equal those a locally built emulator reference makes from the same video memory and registers, pixel for pixel; timing, changes within a frame and sound were not compared",
+          "refs": [
+            "ADR 0395"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "Saturn builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "winning a dream or a boss by playing, and what follows directly after it",
+        "the two-player mode",
+        "a complete human playthrough",
+        "other BIOS versions and regions",
+        "comparison with hardware"
+      ]
     }
   ],
   "patch_packages": [

@@ -78,7 +78,10 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   even offsets of its roots inside it. The source is compiled without a guest address from
   those roots and bound at run time wherever Work RAM holds an exact copy of it (at least
   64 bytes around the PC, word-aligned base, unambiguous). Its data is never compiled. A
-  delay slot is never a root; a literal-loaded target needs its own root.
+  delay slot is never a root; a literal-loaded target needs its own root. `variants` (optional)
+  lists instructions the program rewrites in its own code and the other words they take:
+  `{"offset": "0x1b434", "values": ["0xb"]}` ([ADR 0395](../decisions/0395-saturn-second-title.md)).
+  Each must be an instruction the roots reach and each value one the producer can compile.
 - **Derived.** Optional. Bytes the guest computes before running them (an unpacked or
   relocated module) are not stored: a derivation names one call of compiled code of its
   `stage` (`entry`, the 16 general registers, `sr`, `gbr`), its `inputs` (literal big-endian
@@ -96,9 +99,9 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   the other values it takes: `{"address": "0x1414", "values": ["0x0", "0x100"]}`.
 - **DSP.** Optional, at most 8 programs: `{"source", "offset", "length"}` of 1 to 256 words, and
   `"reserved_x": true` when the program uses the reserved X-bus selector.
-- **Machine.** Optional: `{"region": "0x1", "va2_low_mirror": true, "defer_slot_irq": true}`. The area
-  code the console reports (`0x1` to `0xf`) and the runtime's two opt-in assumptions, neither of
-  which is hardware-qualified.
+- **Machine.** Optional: `{"region": "0x1", "va2_low_mirror": true, "defer_slot_irq": true, "analog_pad": true}`.
+  The area code the console reports (`0x1` to `0xf`), the runtime's two opt-in assumptions, neither of
+  which is hardware-qualified, and whether the title reads the 3D Control Pad.
 - **Bounds.** 16 MiB of text, 8 stages, 4,096 images a stage, 65,536 segments an image,
   131,072 roots a stage or code entry, 4,096 ranges of each kind a stage, 4,096 sources and
 code entries, 1 MiB a source.

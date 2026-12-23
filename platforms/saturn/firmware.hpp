@@ -1,8 +1,8 @@
 #pragma once
-#include "map_files.hpp"
-#include "segarecomp/codegen/c11/translation_units.hpp"
 #include "headless.h"
+#include "map_files.hpp"
 #include "segarecomp/codegen/c11/sh2.hpp"
+#include "segarecomp/codegen/c11/translation_units.hpp"
 #include "segarecomp/cpu/sh2/decode.hpp"
 #include "segarecomp/recomp_map.hpp"
 #include "segarecomp/sha256.hpp"
@@ -29,7 +29,7 @@ struct FirmwareStage {
   std::vector<FirmwareImage> images;
   std::vector<uint32_t> roots;
   std::vector<FirmwareWindow> calls, tables;
-  bool entry_pending = false;  // the entry lies in a derived image not supplied yet
+  bool entry_pending = false; // the entry lies in a derived image not supplied yet
 };
 
 inline std::optional<std::vector<uint8_t>> firmware_rom(const char *file, std::string_view digest) {
@@ -242,14 +242,12 @@ inline bool firmware_stage(const std::vector<uint8_t> &rom, std::string_view dig
               return pc - w.start < w.size && pc + ahead - w.start < w.size;
             }))
           break;
-        auto next =
-            sh2::decode(static_cast<uint16_t>((b[off] << 8) | b[off + 1]), pc + ahead, off);
+        auto next = sh2::decode(static_cast<uint16_t>((b[off] << 8) | b[off + 1]), pc + ahead, off);
         if (next.form == "jsr" || next.form == "jmp" || next.register_relative) {
           // BRAF and BSRF add the register to the branch PC plus four.
           uint32_t dest = next.register_relative ? pc + ahead + 4u + literal : literal;
-          if (next.n == i->n && std::any_of(calls.begin(), calls.end(), [dest](Window w) {
-                return dest - w.start < w.size;
-              }))
+          if (next.n == i->n && std::any_of(calls.begin(), calls.end(),
+                                            [dest](Window w) { return dest - w.start < w.size; }))
             todo.push_back({dest, origin});
           break;
         }
@@ -289,12 +287,14 @@ inline bool firmware_stage(const std::vector<uint8_t> &rom, std::string_view dig
 // Admits the code of a position-independent source from its root offsets
 // (ADR 0385). Flow is followed in source-offset space: fall-through, delay
 // slots and PC-relative branches; a register or literal-loaded target needs
-// its own root. PC-relative literals are data, assuming a word-aligned base
+// its own root. A word the title rewrites is code in each value it takes. PC-relative
+// literals are data, assuming a word-aligned base
 // (the binder binds only such bases). Data of the source is never admitted.
 inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_t> roots,
+                             std::span<const recomp_map::OperandVariant> variants,
                              std::vector<uint32_t> &offsets, std::ostream *why) {
   std::vector<uint8_t> state(b.size() / 2);  // 1 code, 2 data
-  std::vector<uint32_t> owner(state.size());  // root whose flow set the state
+  std::vector<uint32_t> owner(state.size()); // root whose flow set the state
   std::vector<std::pair<uint32_t, uint32_t>> todo;
   for (auto root : roots)
     todo.push_back({root, root});
@@ -312,7 +312,12 @@ inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_
     return false;
   };
   uint32_t origin = 0;
-  auto admit = [&](uint32_t offset, bool slot) -> std::optional<sh2::Instruction> {
+  auto placed = [&](uint32_t offset) {
+    return uint64_t{offset} + 2 > b.size()
+               ? uint16_t{0}
+               : static_cast<uint16_t>((b[offset] << 8) | b[offset + 1]);
+  };
+  auto admit = [&](uint32_t offset, uint16_t word, bool slot) -> std::optional<sh2::Instruction> {
     if ((offset & 1u) || uint64_t{offset} + 2 > b.size())
       return {};
     if (state[offset / 2] == 2) {
@@ -320,8 +325,11 @@ inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_
       role = "data";
       return {};
     }
-    auto i = sh2::decode(static_cast<uint16_t>((b[offset] << 8) | b[offset + 1]), offset, offset);
-    if (i.effect == sh2::Effect::reject || (slot && !i.slot_legal))
+    auto i = sh2::decode(word, offset, offset);
+    // Flow may reach a word that is no SH-2 instruction, on a path a title never takes (one
+    // measured library holds an SH-3 shift). It is compiled as what it is: an illegal
+    // instruction exception. A root or a delay slot must be an instruction.
+    if ((i.effect == sh2::Effect::reject && (slot || offset == origin)) || (slot && !i.slot_legal))
       return {};
     state[offset / 2] = 1;
     owner[offset / 2] = origin;
@@ -343,6 +351,13 @@ inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_
   };
   std::vector<bool> seen(state.size());
   using F = sh2::Flow;
+  auto leave = [&](uint32_t offset, const sh2::Instruction &i) {
+    if (i.flow == F::conditional || i.flow == F::call || i.flow == F::branch)
+      todo.push_back({i.immediate, origin});
+    if (i.flow == F::next || i.flow == F::conditional || i.flow == F::call ||
+        i.flow == F::indirect_call)
+      todo.push_back({offset + (i.delayed ? 4u : 2u), origin});
+  };
   while (!todo.empty()) {
     auto [offset, from] = todo.back();
     todo.pop_back();
@@ -353,20 +368,28 @@ inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_
       continue;
     if (seen[offset / 2])
       continue;
-    auto i = admit(offset, false);
+    auto i = admit(offset, placed(offset), false);
     if (i && i->delayed && uint64_t{offset} + 4 > b.size()) {
-      state[offset / 2] = 0;  // the slot lies beyond the source: not compiled here
+      state[offset / 2] = 0; // the slot lies beyond the source: not compiled here
       continue;
     }
-    if (!i || (i->delayed && !admit(offset + 2, true)))
+    if (!i || (i->delayed && !admit(offset + 2, placed(offset + 2), true)))
       return refuse(offset, origin);
     seen[offset / 2] = true;
-    if (i->flow == F::conditional || i->flow == F::call || i->flow == F::branch)
-      todo.push_back({i->immediate, origin});
-    if (i->flow == F::next || i->flow == F::conditional || i->flow == F::call ||
-        i->flow == F::indirect_call)
-      todo.push_back({offset + (i->delayed ? 4u : 2u), origin});
+    for (const auto &v : variants)
+      for (size_t k = 0; v.address == offset && k < v.values.size(); ++k) {
+        const auto other_form = admit(offset, static_cast<uint16_t>(v.values[k]), false);
+        if (!other_form || other_form->effect == sh2::Effect::reject ||
+            (other_form->delayed && !admit(offset + 2, placed(offset + 2), true)))
+          return refuse(offset, origin);
+        leave(offset, *other_form);
+      }
+    if (i->effect != sh2::Effect::reject)
+      leave(offset, *i);
   }
+  for (const auto &v : variants)
+    if (state[v.address / 2] != 1)
+      return refuse(v.address, v.address);
   for (uint32_t k = 0; k < state.size(); ++k)
     if (state[k] == 1)
       offsets.push_back(2 * k);
@@ -381,10 +404,9 @@ inline bool firmware_entry(uint32_t pc) {
 // Emits the staged program. Every stage after the first starts at its entry.
 inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view digest,
                           std::span<const FirmwareStage> stages, std::span<const uint32_t> starts,
-                          std::string_view disc, std::ostream &out,
-                          std::ostream *why = nullptr,
+                          std::string_view disc, std::ostream &out, std::ostream *why = nullptr,
                           std::span<const std::vector<uint8_t>> dynamic_sources = {},
-                          std::span<const std::vector<uint32_t>> dynamic_roots = {},
+                          std::span<const recomp_map::Code> dynamic_code = {},
                           const recomp_map::Map *map = nullptr,
                           std::span<const recomp_map::ResolvedDerivation> derived = {},
                           std::span<const std::optional<uint64_t>> dynamic_track = {}) {
@@ -404,15 +426,19 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   std::vector<std::optional<uint64_t>> in_track;
   for (size_t k = 0; k < dynamic_sources.size(); ++k) {
     if (dynamic_sources[k].empty())
-      continue;  // a derived source not supplied yet
+      continue; // a derived source not supplied yet
     sh2::DynamicImage image;
     image.id = static_cast<uint32_t>(set.images.size() + 1 + dynamic.size());
     image.bytes = dynamic_sources[k];
-    if (!firmware_dynamic(image.bytes, dynamic_roots[k], image.offsets, why)) {
+    const auto &declared = dynamic_code[k];
+    if (!firmware_dynamic(image.bytes, declared.roots, declared.variants, image.offsets, why)) {
       if (why)
         *why << "code entry " << k << " refused\n";
       return false;
     }
+    for (const auto &v : declared.variants)
+      for (auto value : v.values)
+        image.variants.push_back({v.address, static_cast<uint16_t>(value)});
     dynamic.push_back(std::move(image));
     in_track.push_back(k < dynamic_track.size() ? dynamic_track[k] : std::nullopt);
   }
@@ -484,8 +510,8 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   for (const auto &d : digests)
     out << "\"" << d << "\",";
   const auto machine = map ? map->machine : recomp_map::Machine{};
-  out << "0};\nconst unsigned sat_profile[]={" << machine.region << "u," << machine.va2_low_mirror << "u,"
-      << machine.defer_slot_irq << "u};\n";
+  out << "0};\nconst unsigned sat_profile[]={" << machine.region << "u," << machine.va2_low_mirror
+      << "u," << machine.defer_slot_irq << "u," << machine.analog_pad << "u};\n";
   return out.good();
 }
 
@@ -531,9 +557,6 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
   const auto &map = loaded.map;
   auto &resolved = loaded.resolved;
   const auto &rom = loaded.rom;
-  std::vector<std::vector<uint32_t>> code_roots;
-  for (const auto &code : map.code)
-    code_roots.push_back(code.roots);
   std::vector<FirmwareStage> stages;
   std::vector<uint32_t> starts;
   for (size_t i = 0; i < map.stages.size(); ++i) {
@@ -567,8 +590,7 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
       if (!inside(r.start, r.length))
         stage.tables.push_back({r.start, 0, r.length});
     if (!pending.empty())
-      error << "saturn-aot: stage " << i << ": " << pending.size()
-            << " derived image(s) pending\n";
+      error << "saturn-aot: stage " << i << ": " << pending.size() << " derived image(s) pending\n";
     for (auto &image : resolved.stages[i]) {
       if (image.pending)
         continue;
@@ -586,7 +608,7 @@ inline bool firmware_map(const char *map_file, const char *rom_file, const char 
     if (!resolved.derived[k].available)
       error << "saturn-aot: derivation " << map.derived[k].id << " pending\n";
   if (!firmware_emit(rom, map.firmware, stages, starts, map.disc, out, &why, resolved.code,
-                     code_roots, &map, resolved.derived, resolved.code_track)) {
+                     map.code, &map, resolved.derived, resolved.code_track)) {
     error << "saturn-aot: a declared image, root or range was not admitted\n" << why.str();
     return false;
   }

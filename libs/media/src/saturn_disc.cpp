@@ -77,9 +77,9 @@ std::string read_saturn_data_track(const std::filesystem::path &disc, const Satu
   return "a Saturn disc is a .chd, .cue or .iso file";
 }
 
-SaturnAudio read_saturn_audio(const std::filesystem::path &disc, const SaturnBlockSink &sink) {
+SaturnTracks read_saturn_tracks(const std::filesystem::path &disc, const SaturnBlockSink &sink) {
   constexpr std::uint32_t kLastFrame = 449999;
-  SaturnAudio result;
+  SaturnTracks result;
   const std::string ext = extension(disc);
   const auto refuse = [&](std::string why) {
     result.tracks.clear();
@@ -93,15 +93,16 @@ SaturnAudio read_saturn_audio(const std::filesystem::path &disc, const SaturnBlo
     std::uint32_t at = kDiscMsfLeadIn;
     std::vector<std::uint8_t> frame(kDiscRawBytes);
     for (const ChdTrack &track : chd.tracks) {
-      const bool data = track.number == 1;
-      if (!data && track.type != "AUDIO") return refuse("a track after the first is not audio");
+      const bool data = track.number == 1, raw = track.type == "MODE1_RAW" || track.type == "MODE2_RAW";
+      if (!data && !raw && track.type != "AUDIO") return refuse("a track after the first is neither audio nor raw data");
       if (data && track.pregap_stored) return refuse("the data track has a stored pregap");
       const std::uint32_t gap = data ? 0 : track.pregap, length = track.frames - (track.pregap_stored ? gap : 0);
-      result.tracks.push_back({at, at + gap, data ? 0 : stored, data ? 0 : length});
+      result.tracks.push_back({at, at + gap, data ? 0 : stored, data ? 0 : length, data || raw});
       at += gap + length;
       if (at > kLastFrame) return refuse("the disc is too long");
       if (data) continue;
       const std::string error = read_chd_sectors(disc, track.first + (track.pregap_stored ? gap : 0), length, [&](std::span<const std::uint8_t> sector) {
+        if (raw) return sink(sector);
         for (std::size_t i = 0; i < frame.size(); i += 2) frame[i] = sector[i + 1], frame[i + 1] = sector[i];
         return sink(frame);
       });
@@ -114,17 +115,18 @@ SaturnAudio read_saturn_audio(const std::filesystem::path &disc, const SaturnBlo
     if (!loaded.disc) return refuse(std::string("the CUE sheet was refused: ") + disc_error_name(loaded.error));
     std::array<std::uint8_t, kDiscRawBytes> frame{};
     for (const auto &track : loaded.disc->tracks()) {
-      const bool data = track.number == 1;
-      if (data == (track.type == DiscTrackType::audio)) return refuse("a track after the first is not audio");
+      const bool data = track.number == 1, raw = track.type != DiscTrackType::audio;
+      if (data && !raw) return refuse("track 1 is not a data track");
+      if (!data && track.sector_size != kDiscRawBytes) return refuse("a track after the first is neither audio nor raw data");
       const std::uint32_t start = track.first_lba + kDiscMsfLeadIn;
-      result.tracks.push_back({data ? start : start - track.pregap - track.index0_sectors, start, data ? 0 : stored, data ? 0 : track.sector_count});
+      result.tracks.push_back({data ? start : start - track.pregap - track.index0_sectors, start, data ? 0 : stored, data ? 0 : track.sector_count, raw});
       result.leadout = start + track.sector_count;
       if (result.leadout > kLastFrame) return refuse("the disc is too long");
       if (data) continue;
       std::ifstream in(loaded.disc->files()[track.file_index].path, std::ios::binary);
       in.seekg(static_cast<std::streamoff>(track.file_offset));
       for (std::uint32_t i = 0; i < track.sector_count; ++i) {
-        if (!in.read(reinterpret_cast<char *>(frame.data()), static_cast<std::streamsize>(frame.size()))) return refuse("an audio track cannot be read");
+        if (!in.read(reinterpret_cast<char *>(frame.data()), static_cast<std::streamsize>(frame.size()))) return refuse("a later track cannot be read");
         if (!sink(frame)) return refuse("reading the disc was stopped");
       }
       stored += track.sector_count;

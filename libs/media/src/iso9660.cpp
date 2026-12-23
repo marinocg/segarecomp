@@ -75,10 +75,11 @@ Iso9660Error parse_record(const std::uint8_t *p, std::uint32_t available, Record
   const std::uint32_t name_length = p[32];
   if (name_length == 0U || 33U + name_length > length) return Iso9660Error::record_invalid;
   if (p[1] != 0U) return Iso9660Error::unsupported_feature;              // extended attribute record
-  if (p[26] != 0U || p[27] != 0U) return Iso9660Error::unsupported_feature;  // interleaved file
+  out.entry.interleaved = p[26] != 0U || p[27] != 0U;
   const std::uint8_t flags = p[25];
   if ((flags & 0x80U) != 0U || (flags & 0x04U) != 0U) return Iso9660Error::unsupported_feature;  // multi-extent, associated
   std::uint32_t sequence = 0;
+  if (out.entry.interleaved && (flags & 0x02U) != 0U) return Iso9660Error::unsupported_feature;
   if (!both32(p + 2, out.entry.extent.block) || !both32(p + 10, out.entry.extent.size) || !both16(p + 28, sequence))
     return Iso9660Error::both_endian_mismatch;
   if (sequence != 1U) return Iso9660Error::unsupported_volume_set;
@@ -165,6 +166,7 @@ Iso9660ListResult list_iso9660_directory(const Iso9660BlockReader &read, const I
       Record record;
       if (const auto error = parse_record(block.data() + at, kIso9660BlockBytes - at, record); error != Iso9660Error::none)
         return fail(error);
+      if (record.entry.interleaved && !volume.list_interleaved) return fail(Iso9660Error::unsupported_feature);
       at += block[at];
       if (seen < 2U) {  // "." then ".." (ECMA-119 6.8.2.2)
         if (record.name_length != 1U || record.first_name_byte != seen || !record.entry.directory)
@@ -232,6 +234,10 @@ Iso9660LookupResult lookup_iso9660_file(const Iso9660BlockReader &read, const Is
       return result;
     }
     const bool last = c + 1 == components.size();
+    if (found->interleaved) {
+      result.error = Iso9660Error::unsupported_feature;
+      return result;
+    }
     if (last && found->directory) {
       result.error = Iso9660Error::not_a_file;
       return result;

@@ -5,7 +5,7 @@
 
 static sat_headless runtime;
 static uint8_t disc[22 * 2048];
-static uint16_t expected[512][704];
+static uint32_t expected[512][704];
 
 int main(int argc, char **argv) {
   assert(argc == 2);
@@ -28,8 +28,8 @@ int main(int argc, char **argv) {
         assert(!memcmp(snapshot[frame], &runtime, sizeof runtime));
       else
         memcpy(snapshot[frame], &runtime, sizeof runtime);
-      expected[0][0] = 15;
-      expected[0][1] = frame ? 31 : 0;
+      expected[0][0] = 15 << 3;
+      expected[0][1] = frame ? 31 << 3 : 0;
       assert(!memcmp(expected, runtime.video.frame, sizeof expected));
       const sat_machine *m = &runtime.machine;
       assert(m->dma.acknowledgements == 1 && !m->dma.pending);

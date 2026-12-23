@@ -3,18 +3,31 @@
 #include "video.h"
 #include <string.h>
 
-static int peripheral(const sat_machine *m, unsigned dst, unsigned end) {
-  unsigned limit = 0;
-  if (m->video && dst - SAT_V1 < sizeof m->video->v1)
-    limit = SAT_V1 + sizeof m->video->v1;
-  else if (m->video && dst - SAT_V2 < sizeof m->video->v2)
-    limit = SAT_V2 + sizeof m->video->v2;
-  else if (m->video && dst - SAT_CRAM < sizeof m->video->cram)
-    limit = SAT_CRAM + sizeof m->video->cram;
-  else if (dst - 0x05a00000u < sizeof m->sound_ram)
-    limit = 0x05a00000u + sizeof m->sound_ram;
-  return limit && dst <= limit - 4 && end <= limit - 4 - dst;
+// The memory or device window a transfer may read or write at `at`: its end, or 0.
+// SCU transfers reach Work RAM and the B-bus devices, with their registers.
+static unsigned window(const sat_machine *m, unsigned at) {
+  static const struct {
+    unsigned start, end;
+    int video;
+  } windows[] = {{SAT_LOW, SAT_LOW + SAT_SIZE, 0}, {SAT_HIGH, SAT_HIGH + SAT_HIGH_WINDOW, 0},
+                 {0x05a00000, 0x05b00ee4, 0},      {SAT_V1, 0x05cc0000, 1},
+                 {0x05d00000, 0x05d00018, 1},      {SAT_V2, SAT_V2 + 524288, 1},
+                 {SAT_CRAM, SAT_CRAM + 4096, 1},   {SAT_TVMD, SAT_TVMD + 0x120, 1}};
+  for (unsigned i = 0; i < sizeof windows / sizeof *windows; ++i)
+    if (at - windows[i].start < windows[i].end - windows[i].start &&
+        (!windows[i].video || m->video))
+      return windows[i].end;
+  return 0;
 }
+
+// Whether a transfer of `bytes` bytes that advances `last` bytes between its first and its last
+// longword stays inside one window.
+static int inside(const sat_machine *m, unsigned at, unsigned bytes, unsigned last) {
+  const unsigned end = window(m, at);
+  return end && last < end - at && end - at - last >= (bytes < 4 ? bytes : 4);
+}
+
+static int bbus(unsigned at) { return at - 0x05a00000u < 0x00600000u; }
 
 // The synthetic bus admits one transfer at a time. Snapshot and validate
 // the complete work RAM table before reserving any beats or writing RAM.
@@ -24,8 +37,8 @@ static sh2_stop indirect(sat_machine *m, unsigned level) {
   unsigned beats = 0;
   // ADD=1 writes two consecutive B-bus halfwords per longword, the same
   // four-byte step as ADD=2, so it is admitted for B-bus spans only.
-  unsigned add = m->channel[level].add;
-  if ((add != 0x102 && add != 0x101) || m->dma.stopped)
+  const unsigned add = m->channel[level].add, step = add & 7 ? 1u << (add & 7) : 0;
+  if (m->dma.stopped)
     return SH2_UNSUPPORTED;
   for (unsigned i = 0; i < SAT_DMA_SPANS; ++i, table += 12) {
     const uint8_t *p = sat_ram(m, table, 4);
@@ -34,24 +47,19 @@ static sh2_stop indirect(sat_machine *m, unsigned level) {
     // Table addresses are 27-bit SCU addresses, like the channel registers.
     uint32_t size = sat_read_be(p, 4), dst = sat_read_be(p + 4, 4) & 0x07ffffffu;
     uint32_t raw = sat_read_be(p + 8, 4), src = raw & 0x07ffffffu;
-    // ADD=1 into VDP1/VDP2 may move halfword-aligned spans as halfword beats.
-    int half = add == 0x101 && m->video && dst - SAT_V1 < SAT_TVMD - SAT_V1 && !((size | src | dst) & 1) &&
-               ((size | src | dst) & 2);
-    if (!size || size > SAT_SIZE || (!half && ((size | src | dst) & 3)))
+    if (!size || size > SAT_SIZE)
       return SH2_BAD_INPUT;
-    unsigned w = half ? 2 : 4;
-    int cart = !half && size <= sizeof m->cartridge && src - SAT_ABUS <= sizeof m->cartridge - size &&
-               dst - SAT_HIGH <= SAT_SIZE - size;
-    int upload =
-        sat_ram(m, src, w) && sat_ram(m, src + size - w, w) && peripheral(m, dst, size - w);
-    if (!cart && !upload)
+    const unsigned beats_here = (size + 3) / 4;
+    const unsigned advance = bbus(dst) && step == 2 ? 4 : step;
+    const int cart = !((size | src | dst) & 3) && size <= sizeof m->cartridge &&
+                     src - SAT_ABUS <= sizeof m->cartridge - size;
+    if ((!cart && src != SAT_CD_DATA && !inside(m, src, size, add & 256 ? size - 1 : 0)) ||
+        !inside(m, dst, size, (beats_here - 1) * advance))
       return SH2_BAD_INPUT;
-    if (add == 0x101 && !upload)
-      return SH2_UNSUPPORTED;
     spans[i] = (struct sat_span){src, dst, size};
-    beats += size / 4;
+    beats += beats_here;
     if (raw >> 31) {
-      if (UINT64_MAX - m->now < beats + 1ull + m->scu_ticks)
+      if (UINT64_MAX - m->now < 4ull * beats + 1ull + m->scu_ticks)
         return SH2_CYCLE_OVERFLOW;
       if (m->dma_occupancy > 1)
         return SH2_TIMING_UNAVAILABLE;
@@ -75,25 +83,25 @@ static sh2_stop direct(sat_machine *m, unsigned level, unsigned stride) {
     size &= 4095;
   if (!size)
     size = level ? 4096 : SAT_SIZE;
-  if (size > SAT_SIZE || ((size | src | dst) & 3))
+  if (size > SAT_SIZE)
     return SH2_BAD_INPUT;
   // The B-bus transfers two consecutive halfwords per source longword.
   // ADD=1 steps two bytes after each halfword, including the second.
-  unsigned end = (size / 4 - 1) * (stride == 2 ? 4 : stride);
-  if (src == SAT_CD_DATA || src - SAT_ABUS < sizeof m->cartridge) {
+  const unsigned end = ((size + 3) / 4 - 1) * (stride == 2 ? 4 : stride);
+  if (src - SAT_ABUS < sizeof m->cartridge ||
+      (src == SAT_CD_DATA && m->cd && m->cd->buffered && m->cd->buffered != &m->cd->data_port)) {
     if (stride == 2 || dst - SAT_HIGH > SAT_SIZE - 4 || end > SAT_SIZE - 4 - (dst - SAT_HIGH))
       return SH2_BAD_INPUT;
     return sat_dma_start(m, src, dst, size);
   }
-  // B-bus transfers from work RAM use the device's own grant checks
-  // on every beat. Reject crossing a device window before issuing.
-  if (!sat_ram(m, src, 4) || !sat_ram(m, src + ((m->channel[level].add & 256) ? size - 4 : 0), 4))
-    return SH2_BAD_INPUT;
-  if (!peripheral(m, dst, end) || m->dma.stopped)
+  // Every beat uses the device's own grant checks. Reject crossing a
+  // window before issuing.
+  if ((src != SAT_CD_DATA && !inside(m, src, size, m->channel[level].add & 256 ? size - 1 : 0)) ||
+      !inside(m, dst, size, end) || m->dma.stopped)
     return SH2_BAD_INPUT;
   if (m->dma_occupancy > 1)
     return SH2_TIMING_UNAVAILABLE;
-  if (UINT64_MAX - m->now < size / 4 + 1ull + m->scu_ticks)
+  if (UINT64_MAX - m->now < size + 1ull + m->scu_ticks)
     return SH2_CYCLE_OVERFLOW;
   m->dma = (struct sat_transfer){.src = src,
                                  .dst = dst,
@@ -165,6 +173,18 @@ static sh2_stop dsp_port(sat_dsp *d, uint64_t now, unsigned off, int write, uint
 }
 
 sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uint32_t *x) {
+  if (width < 4 && !(offset & (width - 1)) && offset < 0xc8) { // some lanes of the register
+    const unsigned at = offset & ~3u, shift = 8 * (4 - width - (offset & 3));
+    // The interrupt status clears where zeros are written, so the other lanes are ones.
+    uint32_t whole = 0xffffffffu;
+    sh2_stop status = write && at == 0xa4 ? SH2_OK : sat_scu(m, at, 4, 0, &whole);
+    if (status != SH2_OK || !write) {
+      *x = whole >> shift & sh2_mask(width);
+      return status;
+    }
+    whole = (whole & ~(sh2_mask(width) << shift)) | (*x & sh2_mask(width)) << shift;
+    return sat_scu(m, at, 4, 1, &whole);
+  }
   if (width != 4 || (offset & 3))
     return SH2_BUS_ERROR;
   if (offset == 0xc4) {
@@ -288,8 +308,6 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
       return SH2_OK;
     unsigned signal = 0;
     if (*x == 0x100 && m->channel[level].factor) {
-      if (!m->channel[level].indirect && m->channel[level].src == SAT_CD_DATA)
-        return SH2_UNSUPPORTED;
       signal = m->channel[level].factor;
     } else if (*x != 0x101 || m->channel[level].factor)
       return SH2_UNSUPPORTED;
@@ -298,13 +316,11 @@ sh2_stop sat_scu(sat_machine *m, unsigned offset, unsigned width, int write, uin
     unsigned bit = 0x800u >> level;
     if (!(m->ims & bit) && ((m->completed_dma & bit) || (m->dma.pending && level == m->dma.level)))
       return SH2_BUS_ERROR;
-    uint32_t src = m->channel[level].src;
     unsigned add = m->channel[level].add;
-    if (!src && !add && !m->channel[level].indirect)
+    if (!m->channel[level].src && !add && !m->channel[level].indirect)
       return SH2_UNSUPPORTED;
     unsigned stride = (add & 7) ? 1u << (add & 7) : 0;
-    if ((!m->channel[level].indirect && src == SAT_CD_DATA && (add != 2 || busy)) ||
-        (busy && m->dma.from_cd))
+    if (busy && m->dma.from_cd)
       return SH2_UNSUPPORTED;
     struct sat_transfer saved = m->dma;
     if (busy || saved.pending)

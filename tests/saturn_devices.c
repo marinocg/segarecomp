@@ -7,12 +7,21 @@ static sat_machine m;
 static sat_video video;
 static const unsigned smpc = 0x20100000;
 
+// The colour a dot shows, five bits a channel.
+static unsigned shown(const sat_video *v, unsigned y, unsigned x) {
+  const unsigned c = v->frame[y][x];
+  return (c >> 3 & 31) | (c >> 6 & 0x3e0) | (c >> 9 & 0x7c00);
+}
+
 static void advance_draw(unsigned count) {
   unsigned target = video.cursor + count;
+  const uint64_t edge = video.edge;
+  video.edge = UINT64_MAX; // no change of the field, which would cut the drawing short
   while (video.cursor < target) {
     assert(video.done);
     assert(sat_video_edge(&video) == SH2_OK);
   }
+  video.edge = edge < video.done ? video.done : edge;
 }
 
 static void start(void) {
@@ -160,7 +169,10 @@ static void rotation_line(unsigned mode, unsigned select, unsigned layer, const 
     assert(put(SAT_V2 + x, 1, x + 1) == SH2_OK);
     assert(put(SAT_CRAM + 2 * x + 2, 2, x + 1) == SH2_OK);
   }
-  assert(sat_run(&m, 2) == SH2_BUDGET && !video.line && !memcmp(row, video.frame[0], 8));
+  assert(put(SAT_TVMD + 14, 2, 3) == SH2_OK); // the first bank holds its characters
+  assert(sat_run(&m, 2) == SH2_BUDGET && !video.line);
+  for (unsigned x = 0; x < 4; ++x)
+    assert(shown(&video, 0, x) == row[x]);
 }
 
 static void rotation_window(void) {
@@ -177,7 +189,7 @@ static void rotation_window(void) {
 
 // The line renderer must draw what the pixel-by-pixel reference draws, whatever the registers say.
 static void renderers(void) {
-  static uint16_t line[704];
+  static uint32_t line[704];
   uint64_t state = 0x9e3779b97f4a7c15u;
 #define NEXT() (state ^= state << 13, state ^= state >> 7, state ^= state << 17, (unsigned)(state >> 32))
   for (unsigned round = 0; round < 6000; ++round) {
@@ -213,10 +225,10 @@ static void renderers(void) {
     video.reference = 1;
     sat_video_scan(&video);
     memcpy(line, video.frame[y], sizeof line);
-    memset(video.frame[y], 0xa5, video.width * 2);
+    memset(video.frame[y], 0xa5, video.width * sizeof *line);
     video.reference = 0;
     sat_video_scan(&video);
-    if (memcmp(line, video.frame[y], video.width * 2)) {
+    if (memcmp(line, video.frame[y], video.width * sizeof *line)) {
       unsigned x = 0;
       while (line[x] == video.frame[y][x])
         ++x;
@@ -286,13 +298,14 @@ static void display(void) {
   assert(sat_run(&m, 1) == SH2_BUDGET && (video.pending & 24) == 8 && m.now == 1408);
   assert(sat_run(&m, 1) == SH2_BUDGET && (video.pending & 24) == 24 && m.now == 1420);
   const uint16_t row[] = {0, 31, 992, 0};
-  assert(!memcmp(row, video.frame[0], sizeof row));
+  for (unsigned x = 0; x < 4; ++x)
+    assert(shown(&video, 0, x) == row[x]);
 
   // CALL local coordinates, draw a line, RETURN via a skipped command.
   assert(put(SAT_V1, 2, 0x200a) == SH2_OK && put(SAT_V1 + 2, 2, 8) == SH2_OK);
   assert(put(SAT_V1 + 12, 2, 1) == SH2_OK && put(SAT_V1 + 32, 2, 0xffff) == SH2_OK);
   assert(put(SAT_V1 + 64, 2, 6) == SH2_OK && put(SAT_V1 + 70, 2, 0xffff) == SH2_OK);
-  assert(put(SAT_V1 + 80, 2, 2) == SH2_OK && put(SAT_V1 + 68, 2, 2) == SH2_OK);
+  assert(put(SAT_V1 + 80, 2, 2) == SH2_OK && put(SAT_V1 + 68, 2, 0xc2) == SH2_OK);
   assert(put(SAT_V1 + 96, 2, 0x7000) == SH2_OK && put(SAT_PTMR, 2, 1) == SH2_OK);
   advance_draw(1);
   assert(get(SAT_PTMR + 16, 2) == 8 && !get(SAT_FB + 2, 2));
@@ -318,6 +331,7 @@ static void textures(void) {
   start();
   sat_video_init(&video, 0);
   m.video = &video;
+  assert(put(SAT_PTMR - 2, 2, 2) == SH2_OK); // no change of buffers
   // Scale eight 4-bit indices to four pixels, horizontally reversed.
   assert(put(SAT_V1, 2, 0x11) == SH2_OK);
   assert(put(SAT_V1 + 4, 2, 0x88) == SH2_OK);
@@ -331,10 +345,6 @@ static void textures(void) {
   assert(put(SAT_V1 + 524284, 4, 0x87654321) == SH2_OK);
   for (unsigned i = 1; i < 8; ++i)
     assert(put(SAT_V1 + 256 + 2 * i, 2, 0x8000 + i) == SH2_OK);
-  video.fb[1][0] = 0xff;
-  assert(put(SAT_V1 + 6, 2, 65535) == SH2_OK);
-  assert(put(SAT_PTMR, 2, 1) == SH2_BAD_INPUT && !video.done && video.fb[1][0] == 255);
-  assert(put(SAT_V1 + 6, 2, 32) == SH2_OK);
   assert(put(SAT_V1 + 272, 2, 0x8008) == SH2_OK);
   assert(put(SAT_PTMR, 2, 1) == SH2_OK);
   advance_draw(1);
@@ -343,7 +353,9 @@ static void textures(void) {
     assert(get(SAT_FB + 1024 + 2 * i, 2) == 0x8001 + 2 * i);
   }
   assert(sat_run(&m, 1) == SH2_BUDGET && video.drawn);
-  assert(put(SAT_PTMR, 2, 1) == SH2_BUS_ERROR);
+  // A new start, before or after the end, begins the list again.
+  for (unsigned i = 0; i < 2; ++i)
+    assert(put(SAT_PTMR, 2, 1) == SH2_OK && video.done && !video.drawn && !video.cursor);
 }
 
 static void resources(void) {
@@ -466,7 +478,10 @@ static void startup_registers(void) {
   start();
   assert(put(0xfffffe71, 1, 0) == SH2_OK && put(0xfffffe72, 1, 0) == SH2_OK);
   assert(get(0xfffffe71, 1) == 0 && put(0xfffffe72, 1, 1) == SH2_UNSUPPORTED);
-  assert(put(0xffffffb8, 4, 0) == SH2_OK && put(0xffffffb8, 4, 1) == SH2_BUS_ERROR);
+  // A place without a register: counted, and nothing else.
+  const uint64_t before = m.ignored;
+  assert(put(0xffffffb8, 4, 1) == SH2_OK && m.ignored == before + 1);
+  assert(!get(0xffffffb8, 4));
   assert(put(0xffffffec, 4, 0xa55a007c) == SH2_OK && get(0xffffffec, 4) == 0x7c);
   assert(put(0xffffffec, 4, 0xa55a007d) == SH2_UNSUPPORTED);
   assert((get(0xfffffee0, 2) & 0x8000) && get(0xfffffee0, 1) == 0x80);
@@ -487,7 +502,7 @@ static void startup_registers(void) {
   // Sound DSP TEMP and MEMS store; MIXS and beyond are refused.
   assert(put(0x05b00c00, 4, 0x12345678) == SH2_OK && get(0x05b00c00, 4) == 0x12345678);
   assert(put(0x05b00e7c, 4, 7) == SH2_OK && get(0x05b00e7c, 4) == 7);
-  assert(put(0x05b00e80, 2, 0) == SH2_BUS_ERROR);
+  assert(put(0x05b00e80, 2, 0) == SH2_OK && put(0x05b00ee4, 2, 0) == SH2_BUS_ERROR);
 }
 
 static void triggered(void) {
@@ -511,11 +526,17 @@ static void clipping(void) {
   start();
   sat_video_init(&video, 0);
   m.video = &video;
-  memset(video.fb[1], 0x55, sizeof video.fb[1]);
+  // The buffer on display is cleared over its field, with the registers of the last change.
+  memset(video.fb, 0x55, sizeof video.fb);
   assert(put(SAT_PTMR + 2, 2, 0x801f) == SH2_OK && put(SAT_PTMR + 6, 2, 0) == SH2_OK);
+  for (unsigned field = 0; field < 2; ++field)
+    do
+      assert(sat_video_edge(&video) == SH2_OK);
+    while (video.line || video.hblank);
+  assert(video.fb[video.front ^ 1][0] == 0x80);
   assert(put(SAT_V1, 2, 8) == SH2_OK && put(SAT_V1 + 12, 2, 2) == SH2_OK);
   assert(put(SAT_V1 + 20, 2, 5) == SH2_OK);
-  assert(put(SAT_V1 + 32, 2, 4) == SH2_OK && put(SAT_V1 + 36, 2, 0x500) == SH2_OK);
+  assert(put(SAT_V1 + 32, 2, 4) == SH2_OK && put(SAT_V1 + 36, 2, 0x5c0) == SH2_OK);
   assert(put(SAT_V1 + 38, 2, 0x83e0) == SH2_OK && put(SAT_V1 + 48, 2, 7) == SH2_OK);
   assert(put(SAT_V1 + 52, 2, 7) == SH2_OK && put(SAT_V1 + 54, 2, 1) == SH2_OK);
   assert(put(SAT_V1 + 58, 2, 1) == SH2_OK && put(SAT_V1 + 64, 2, 0x8000) == SH2_OK);
@@ -749,7 +770,7 @@ static void indirect_halfwords(void) {
     assert(put(SAT_HIGH + 4 * i, 4, copy[i]) == SH2_OK);
   assert(put(SAT_SCU + 36, 4, SAT_HIGH) == SH2_OK && put(SAT_SCU + 44, 4, 0x101) == SH2_OK);
   assert(put(SAT_SCU + 52, 4, 0x1000107) == SH2_OK);
-  assert(put(SAT_SCU + 48, 4, 0x101) == SH2_UNSUPPORTED && !m.dma.remaining);
+  assert(put(SAT_SCU + 48, 4, 0x101) == SH2_OK && m.dma.remaining == 4);
 }
 
 static void upload(void) {
@@ -796,9 +817,12 @@ static void v1_formats(void) {
   assert(put(SAT_V1 + 28, 2, 32) == SH2_OK && put(SAT_V1 + 32, 2, 32768) == SH2_OK);
   for (unsigned i = 0; i < 8; i++)
     assert(put(SAT_V1 + 512 + i * 2, 2, 0x8001) == SH2_OK);
-  assert(put(SAT_V1 + 256, 4, 0x4210421e) == SH2_OK && put(SAT_PTMR, 2, 1) == SH2_OK);
+  assert(put(SAT_V1 + 256, 4, 0x4210421e) == SH2_OK && put(SAT_V1 + 260, 4, 0x421e4210) == SH2_OK);
+  assert(put(SAT_PTMR, 2, 1) == SH2_OK);
   advance_draw(1);
-  assert(get(SAT_FB, 2) == 0 && get(SAT_FB + 2, 2) == 0x8001 && get(SAT_FB + 10, 2) == 0x800f);
+  // Five places of the change from 16 to 30, each at its middle.
+  for (unsigned i = 0; i < 7; ++i)
+    assert(get(SAT_FB + 2 * i, 2) == (i % 6 ? 0x8000u + 3 * i - 1 : 0));
   assert(put(SAT_FB, 2, 0xffff) == SH2_OK && get(SAT_FB, 2) == 65535);
 }
 static void indexed_frame(void) {
@@ -807,11 +831,11 @@ static void indexed_frame(void) {
   sat_video_init(&video, 0);
   assert(put(SAT_PTMR - 4, 2, 1) == SH2_OK);
   assert(put(SAT_V1, 2, 6) == SH2_OK && put(SAT_V1 + 6, 2, 0x34) == SH2_OK);
+  assert(put(SAT_V1 + 4, 2, 0xc0) == SH2_OK);
   assert(put(SAT_V1 + 12, 2, 700) == SH2_OK && put(SAT_V1 + 16, 2, 703) == SH2_OK);
   assert(put(SAT_V1 + 32, 2, 32768) == SH2_OK && put(SAT_PTMR, 2, 1) == SH2_OK);
   advance_draw(1);
   assert(get(SAT_FB + 700, 4) == 0x34343434);
-  assert(put(SAT_PTMR - 4, 2, 0) == SH2_UNSUPPORTED);
   assert(put(SAT_PTMR + 8, 2, 1) == SH2_OK);
   assert(put(SAT_PTMR - 4, 2, 3) == SH2_OK);
   assert(put(SAT_V1 + 12, 2, 511) == SH2_OK && put(SAT_V1 + 16, 2, 511) == SH2_OK);
@@ -838,54 +862,54 @@ static void v2_formats(void) {
   assert(put(SAT_V2, 4, 1) == SH2_OK && put(SAT_V2 + 32, 1, 0x12) == SH2_OK);
   assert(put(SAT_CRAM + 2, 2, 31) == SH2_OK && put(SAT_CRAM + 4, 2, 992) == SH2_OK);
   row();
-  assert(video.width == 320 && video.frame[0][0] == 31 && video.frame[0][1] == 992);
+  assert(video.width == 320 && shown(&video, 0, 0) == 31 && shown(&video, 0, 1) == 992);
   video.fb[video.front][0] = 7;
   video.fb[video.front][1] = 254;
   reg16(0xe2, 4);
   reg16(0xf0, 2);
   row();
-  assert(video.frame[0][0] == 31);
+  assert(shown(&video, 0, 0) == 31);
   reg16(0xf0, 3);
   row();
-  assert(video.frame[0][0] == 15);
+  assert(shown(&video, 0, 0) == 15);
   reg16(0xe2, 0);
   row();
-  assert(video.frame[0][0] == 31);
+  assert(shown(&video, 0, 0) == 31);
   reg16(0xe0, 2);
   video.fb[video.front][0] = 0x80;
   video.fb[video.front][1] = 2;
   row();
-  assert(video.frame[0][0] == 480); // shadow the green sprite itself
+  assert(shown(&video, 0, 0) == 480); // shadow the green sprite itself
   video.fb[video.front][1] = 0;
   reg16(0xe2, 4);
   row();
-  assert(video.frame[0][0] == 31);
+  assert(shown(&video, 0, 0) == 31);
   reg16(0xe2, 0x104);
   reg16(0x110, 4);
   reg16(0x114, 0x1f0);
   row();
-  assert(video.frame[0][0] == 14); // (31 - 2) / 2
+  assert(shown(&video, 0, 0) == 14); // (31 - 2) / 2
   reg16(0x110, 0);
   reg16(0x114, 0);
   reg16(0xe2, 4);
   video.fb[video.front][0] = 0x87;
   video.fb[video.front][1] = 254;
   row();
-  assert(video.frame[0][0] == 15);
+  assert(shown(&video, 0, 0) == 15);
   reg16(0xe0, 0);
   reg16(0xe2, 0);
   video.fb[video.front][0] = video.fb[video.front][1] = 0;
   reg16(0xf0, 0);
   reg16(0x90, 1);
   row();
-  assert(video.frame[0][0] == 992);
+  assert(shown(&video, 0, 0) == 992);
   reg16(0x10, 0xffff);
   reg16(0x12, 0xffff);
   row();
-  assert(!video.frame[0][0]);
+  assert(!shown(&video, 0, 0));
   reg16(0x10, 0x26ff);
   row();
-  assert(video.frame[0][0] == 992);
+  assert(shown(&video, 0, 0) == 992);
   reg16(0x10, 0x2604);
   reg16(0x12, 0xefff);
   reg16(0x20, 1);
@@ -893,34 +917,35 @@ static void v2_formats(void) {
   reg16(0x28, 0x32);
   assert(put(SAT_V2, 4, 0x801f83e0) == SH2_OK);
   row();
-  assert(video.frame[0][1] == 992);
+  assert(shown(&video, 0, 1) == 992);
   reg16(0x110, 1);
   reg16(0x114, 8);
   row();
-  assert(video.frame[0][1] == 993);
+  assert(shown(&video, 0, 1) == 993);
   reg16(0x110, 0);
   reg16(0x28, 0x42);
   assert(put(SAT_V2, 4, 0x80f80000) == SH2_OK);
   row();
-  assert(video.frame[0][0] == 31744);
+  assert(shown(&video, 0, 0) == 31744);
   reg16(0x20, 16);
   reg16(0xfc, 2);
   reg16(0x2a, 0x3200);
+  reg16(14, 3); // the first bank holds its characters
   reg16(0xbe, 4096);
   const unsigned offsets[] = {16, 20, 28, 44, 76, 80};
   for (unsigned i = 0; i < 6; i++)
     assert(put(SAT_V2 + 8192 + offsets[i], 4, 65536) == SH2_OK);
   assert(put(SAT_V2, 4, 0x801f83e0) == SH2_OK);
   row();
-  assert(video.frame[0][0] == 31 && video.frame[0][1] == 992);
+  assert(shown(&video, 0, 0) == 31 && shown(&video, 0, 1) == 992);
   // Negative X scale walks backward from the rightmost source dot.
   assert(put(SAT_V2 + 8192 + 76, 4, 0xffff0000) == SH2_OK);
   assert(put(SAT_V2 + 1022, 2, 0xfc00) == SH2_OK);
   row();
-  assert(video.frame[0][1] == 31744);
+  assert(shown(&video, 0, 1) == 31744);
   reg16(0x3a, 0x800);
   row();
-  assert(video.frame[0][1] == 0);
+  assert(shown(&video, 0, 1) == 0);
   reg16(0x3a, 0);
   assert(put(SAT_V2 + 8192 + 76, 4, 65536) == SH2_OK);
   assert(put(SAT_V2 + 8192 + 28, 4, 0) == SH2_OK && put(SAT_V2 + 8192 + 44, 4, 0) == SH2_OK);
@@ -928,7 +953,7 @@ static void v2_formats(void) {
          put(SAT_V2 + 8192 + 40, 4, 65536) == SH2_OK);
   assert(put(SAT_V2 + 1024, 2, 0xffff) == SH2_OK);
   row();
-  assert(video.frame[0][1] == 32767);
+  assert(shown(&video, 0, 1) == 32767);
 }
 
 static void rotated_frame(void) {
@@ -957,7 +982,7 @@ static void rotated_frame(void) {
     }
     row();
     for (unsigned i = 0; i < 4; i++)
-      assert(video.frame[0][i] == i + 1);
+      assert(shown(&video, 0, i) == i + 1);
   }
 }
 
@@ -985,10 +1010,10 @@ static void fields(void) {
   assert(put(SAT_V2, 2, 0x0100) == SH2_OK && put(SAT_V2 + 512, 2, 0x0100) == SH2_OK);
   assert(sat_video_edge(&video) == SH2_OK && video.lines == 313 && video.field == 1);
   assert(video.width == 704 && video.output_height == 512);
-  assert(sat_video_edge(&video) == SH2_OK && video.frame[1][0] == 31775 && !video.frame[0][0]);
+  assert(sat_video_edge(&video) == SH2_OK && shown(&video, 1, 0) == 31775 && !shown(&video, 0, 0));
   for (unsigned i = 0; i < 626; i++)
     assert(sat_video_edge(&video) == SH2_OK);
-  assert(video.frames == 1 && !video.field && video.frame[0][0] == 31775);
+  assert(video.frames == 1 && !video.field && shown(&video, 0, 0) == 31775);
   reg16(0x10, 0x4444);
   reg16(0x12, 0xffff);
   assert(sat_video_edge(&video) == SH2_OK);
@@ -1005,29 +1030,29 @@ static void fields(void) {
   reg16(0x78, 0);
   reg16(0x7a, 32768);
   row();
-  assert(video.frame[0][0] == 31 && video.frame[0][1] == 992);
+  assert(shown(&video, 0, 0) == 31 && shown(&video, 0, 1) == 992);
   reg16(0x9a, 2);
   reg16(0xa2, 0x100);
   assert(put(SAT_V2 + 512, 4, 65536) == SH2_OK);
   row();
-  assert(video.frame[0][0] == 992);
+  assert(shown(&video, 0, 0) == 992);
   reg16(0xe0, 0);
   reg16(0xf0, 0x0301);
   video.fb[0][0] = 0x40;
   video.fb[0][1] = 1;
   row();
-  assert(video.frame[0][0] == 31);
+  assert(shown(&video, 0, 0) == 31);
   reg16(0xec, 0x140);
   // Sprite priority three over green. Test <=, ==, >= and CRAM MSB.
   const unsigned rules[] = {0x200, 0x300, 0x1200, 0x1300, 0x2400, 0x2300, 0x3000};
   for (unsigned i = 0; i < 7; ++i) {
     reg16(0xe0, rules[i]);
     row();
-    assert(video.frame[0][0] == (i % 2 ? 1023 : 31));
+    assert(shown(&video, 0, 0) == (i % 2 ? 1023 : 31));
   }
   assert(put(SAT_CRAM + 2, 2, 0x801f) == SH2_OK);
   row();
-  assert(video.frame[0][0] == 1023);
+  assert(shown(&video, 0, 0) == 1023);
 }
 
 int main(void) {

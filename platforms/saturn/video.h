@@ -43,12 +43,18 @@ typedef struct sat_video {
   unsigned cursor;
   uint8_t v1[524288], v2[524288], cram[4096], reg[0x120];
   uint8_t fb[2][512 * 256 * 2];
-  uint16_t frame[512][704];
+  uint32_t frame[512][704]; // 0xBBGGRR
   uint16_t erase, upper, lower;
   unsigned automatic, copr, lopr, tvmr;
   unsigned width, height, output_height, lines, pal, field, cycles;
   unsigned signals;
-  unsigned front, drawn, manual, exchange, line, hblank, frames;
+  unsigned interlaced, odd_lines, odd_texels; // VDP1 double interlace drawing
+  unsigned front, drawn, before; // `drawn` and, of the picture on display, `before`: the list ended
+  // Frame changes on request only (`manual`); one was `asked` for; it swaps (`exchange`) or clears.
+  unsigned manual, exchange, asked;
+  unsigned clearing, clear_wide; // the buffer on display is cleared, with what held at the change
+  uint16_t clear_from, clear_to, clear_fill;
+  unsigned line, hblank, frames;
   unsigned pending, enabled, timer, compare, timer1;
   int reference; // draw with the pixel-by-pixel reference renderer
   // With `defer`, finished lines are only noted; sat_video_take collects the

@@ -12,6 +12,11 @@ typedef struct sat_attempt {
 } sat_attempt;
 
 void sat_arbitrate(sat_machine *, unsigned);
+// An access to an address with nothing behind it: stores do nothing, loads give
+// zero, and the machine counts it and keeps the first one for a diagnosis (not
+// hardware-qualified). Titles touch such places by accident, clearing a register
+// block one long too far, say.
+sh2_stop sat_ignore(sat_machine *, uint32_t address, int write, uint32_t *value);
 void sat_undo_fetch(const sat_attempt *);
 uint8_t *sat_ram(sat_machine *, uint32_t, unsigned);
 const uint8_t *sat_source(sat_machine *, uint32_t, unsigned);

@@ -13,6 +13,12 @@ static unsigned read16(unsigned address) {
   return data;
 }
 
+// The colour a dot shows, five bits a channel.
+static unsigned shown(const sat_video *v, unsigned y, unsigned x) {
+  const unsigned c = v->frame[y][x];
+  return (c >> 3 & 31) | (c >> 6 & 0x3e0) | (c >> 9 & 0x7c00);
+}
+
 static void boot(void) {
   const sat_vector vectors[] = {{7, 0xa000, 0x06100000, SAT_LOW, 0, 0, 0},
                                 {2, 0x8000, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
@@ -100,12 +106,27 @@ static void long_list(void) {
   for (unsigned i = 0; i < 800; ++i)
     v.v1[32 * i] = 0x40; // skipped command
   v.v1[32 * 800] = 0x50; // cycle back to zero
-  v.fb[1][0] = 0x5a;
-  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_BAD_INPUT);
-  assert(!v.done && v.fb[1][0] == 0x5a);
+  v.edge = UINT64_MAX;
+  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_OK);
+  // Drawn once, and then never reported as done.
+  while (v.done)
+    assert(sat_video_edge(&v) == SH2_OK);
+  assert(!v.drawn && !(v.pending & (1u << (SAT_DRAW - SAT_VIN))) && v.cursor == 801);
   v.v1[32 * 800] = 0x80;
   assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_OK);
   assert(v.list[800].address == 3200 && v.list[800].bytes[0] == 128);
+  // The change of the field takes the buffer, done with or not: nothing is left to finish.
+  const unsigned front = v.front;
+  v.line = v.lines - 1, v.hblank = 1, v.edge = v.done + 100;
+  while (v.line)
+    assert(sat_video_edge(&v) == SH2_OK);
+  assert(v.cursor && v.cursor < 800 && !v.done && !v.drawn && !v.before && v.front != front);
+  // Done in time, it is the picture's own mark after the change.
+  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_OK);
+  while (v.line || v.hblank || !v.before)
+    assert(sat_video_edge(&v) == SH2_OK);
+  uint32_t ended;
+  assert(sat_bus(master, SAT_PTMR + 12, 2, 0, &ended) == SH2_OK && ended == 1 && v.front == front);
 }
 
 static void invalid(void) {
@@ -114,45 +135,33 @@ static void invalid(void) {
   static uint8_t before[sizeof v.fb];
   memset(v.fb, 0x55, sizeof v.fb);
   memcpy(before, v.fb, sizeof before);
-  // A polygon followed by never-written VRAM now ends at that command
-  // (covered in saturn_devices), so it is no longer an invalid list.
-  const unsigned invalid[] = {0x2000, 0x1009, 0, 2};
-  // A written zero-size sprite is refused. Only an all-zero command reads as
-  // never written, so give these commands a color word.
-  uint32_t color = 1;
-  assert(sat_bus(master, SAT_V1 + 6, 2, 1, &color) == SH2_OK);
+  // The chip draws whatever a command says. Only a command that is none is refused, before
+  // anything is erased.
+  const unsigned invalid[] = {0x000c, 0x000f};
   for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
     uint32_t cmd = invalid[i];
     assert(sat_bus(master, SAT_V1, 2, 1, &cmd) == SH2_OK);
+    uint32_t color = 1; // an all-zero command would read as never written
+    assert(sat_bus(master, SAT_V1 + 6, 2, 1, &color) == SH2_OK);
     sh2_stop status = sat_bus(master, SAT_PTMR, 2, 1, &trigger);
-    assert(status == (cmd == 0x1009 ? SH2_BAD_INPUT : SH2_UNSUPPORTED));
+    assert(status == SH2_UNSUPPORTED);
     assert(!v.done && !v.drawn && !v.pending);
     assert(!memcmp(before, v.fb, sizeof before));
   }
-  const guest_write late[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 64},
-                              {SAT_V1 + 10, 0x101}, {SAT_V1 + 512, 0xffff}, {SAT_V1 + 32, 4},
-                              {SAT_V1 + 70, 1}};
-  guest(&m, 7, late, 7);
-  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_UNSUPPORTED);
-  assert(!memcmp(before, v.fb, sizeof before) && !v.done && !v.drawn);
-  const guest_write bad[] = {{SAT_V1, 0}, {SAT_V1 + 4, 0xa8}, {SAT_V1 + 8, 65535},
-                             {SAT_V1 + 10, 0x101}};
-  guest(&m, 7, bad, 4);
-  assert(sat_bus(master, SAT_PTMR, 2, 1, &trigger) == SH2_BAD_INPUT);
 }
 
 static void save(FILE *f) {
   for (unsigned y = 0; y < SAT_HEIGHT; ++y)
     for (unsigned x = 0; x < SAT_WIDTH; ++x) {
-      fputc(v.frame[y][x] >> 8, f);
-      fputc(v.frame[y][x] & 255, f);
+      fputc(shown(&v, y, x) >> 8, f);
+      fputc(shown(&v, y, x) & 255, f);
     }
 }
 
 static void scene(FILE *f, unsigned budget) {
   boot();
   const guest_write background[] = {
-      {SAT_TVMD, 0x8001}, {SAT_TVMD + 0x20, 3}, {SAT_TVMD + 0x28, 0x12},
+      {SAT_PTMR - 2, 2}, {SAT_TVMD, 0x8001}, {SAT_TVMD + 0x20, 3}, {SAT_TVMD + 0x28, 0x12},
       {SAT_TVMD + 0x32, 0x8005}, {SAT_TVMD + 0x44, 0x1010}, {SAT_TVMD + 0x46, 0x1010},
       {SAT_TVMD + 0x70, 511}, {SAT_TVMD + 0x74, 255},
       {SAT_TVMD + 0x80, 511}, {SAT_TVMD + 0x84, 511},
@@ -165,7 +174,7 @@ static void scene(FILE *f, unsigned budget) {
   assert(read16(SAT_TVMD) == 0x8001 && read16(SAT_V2) == 0x0100);
   while (v.frames < 1)
     step();
-  assert(v.frame[0][0] == 31 && v.frame[1][1] == 31744 && v.frame[1][2] == 992);
+  assert(shown(&v, 0, 0) == 31 && shown(&v, 1, 1) == 31744 && shown(&v, 1, 2) == 992);
   save(f);
 
   // System clip links past an unsupported command. A negative-X sprite
@@ -183,32 +192,38 @@ static void scene(FILE *f, unsigned budget) {
       {SAT_V1 + 526, 0x8006}, {SAT_V1 + 534, 0x8007}, {SAT_V1 + 536, 0x8008},
       {SAT_V1 + 544, 0x8010}, {SAT_V1 + 548, 0x8012}, {SAT_V1 + 550, 0x8013},
       {SAT_V1 + 552, 0x8014}, {SAT_V1 + 554, 0x8015}, {SAT_PTMR, 1}};
+  const unsigned front = v.front;
   guest(&m, 7, drawing, sizeof drawing / sizeof drawing[0]);
-  assert(v.done && !v.front && !read16(SAT_PTMR + 12));
+  assert(v.done && v.front == front && !read16(SAT_PTMR + 12));
   interrupt(SAT_DRAW);
-  assert(read16(SAT_PTMR + 12) == 2 && !v.front && read16(SAT_FB + 1024) == 0x8001);
+  assert(read16(SAT_PTMR + 12) == 2 && v.front == front && read16(SAT_FB + 1024) == 0x8001);
+  const guest_write show[] = {{SAT_PTMR - 2, 3}};
+  guest(&m, 7, show, 1);
+  assert(v.front == front);
   while (v.frames < 2)
     assert(sat_run(&m, budget) == SH2_BUDGET);
-  assert(v.front && !read16(SAT_FB + 1024));
-  assert(v.frame[1][1] == 2 && v.frame[1][2] == 992 && v.frame[2][2] == 8);
+  assert(v.front != front && !read16(SAT_FB + 1024));
+  assert(shown(&v, 1, 1) == 2 && shown(&v, 1, 2) == 992 && shown(&v, 2, 2) == 8);
   save(f);
   const guest_write lower[] = {{SAT_TVMD + 0xf0, 1}};
   guest(&m, 7, lower, 1);
   while (v.frames < 3)
     step();
-  assert(v.frame[1][1] == 31744 && v.frame[1][0] == 1);
-  // Empty list clears the back buffer. Present it only at VBlank-out.
-  const guest_write erase[] = {{SAT_V1, 0x8000}, {SAT_PTMR, 1}};
-  guest(&m, 7, erase, 2);
-  assert(v.front && v.drawn);
+  assert(shown(&v, 1, 1) == 31744 && shown(&v, 1, 0) == 1);
+  // The buffer on display is cleared on request, over the next field: that one still shows it.
+  const guest_write erase[] = {{SAT_PTMR - 2, 2}};
+  guest(&m, 7, erase, 1);
   while (v.frames < 4)
     step();
-  assert(!v.front && !v.frame[1][0] && v.frame[1][1] == 31744);
-  const guest_write blank[] = {{SAT_TVMD, 1}};
-  guest(&m, 7, blank, 1);
+  assert(v.front != front && shown(&v, 1, 0) == 1);
   while (v.frames < 5)
     step();
-  assert(!v.frame[0][0] && !v.frame[1][1] && !v.frame[2][3]);
+  assert(v.front != front && !shown(&v, 1, 0) && shown(&v, 1, 1) == 31744);
+  const guest_write blank[] = {{SAT_TVMD, 1}};
+  guest(&m, 7, blank, 1);
+  while (v.frames < 6)
+    step();
+  assert(!shown(&v, 0, 0) && !shown(&v, 1, 1) && !shown(&v, 2, 3));
 }
 
 int main(int argc, char **argv) {

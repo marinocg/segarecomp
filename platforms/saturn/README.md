@@ -5,16 +5,17 @@ A Saturn title is built ahead of time from the player's own disc and BIOS and a 
 generated-native SH-2, the sound CPU, the SCU DSP, VDP1 and VDP2, the sound chip with its effect
 processor, the CD block with audio tracks, backup RAM and controllers. The launcher does the whole of it.
 
-One title has a map today: Magical Night Dreams: Cotton 2 (Japan), in
-[segarecomp-patches](https://github.com/marinocg/segarecomp-patches/tree/main/maps/saturn). Its first stage can be
-finished and leads into the second; what is and is not shown is in the
+Two titles have a map today, in [segarecomp-patches](https://github.com/marinocg/segarecomp-patches/tree/main/maps/saturn):
+Magical Night Dreams: Cotton 2 (Japan), whose first stage can be finished and leads into the second, and
+NiGHTS into Dreams... (USA, Brazil), whose first dream plays from the title screen and whose other stages and ending run
+when started directly. What is and is not shown is in the
 [compatibility ledger](../../docs/product/compatibility-ledger.json). No other title is claimed, and nothing here is
 hardware-qualified.
 
 * [Machine design](../../docs/architecture/saturn.md), [SH-2](../../docs/architecture/sh2.md),
   [startup and devices](../../docs/architecture/saturn-startup-and-devices.md) (also the private firmware
   diagnostic, the compiled DSP, and the headless runtime for authored guest programs)
-* Decisions: [static compilation](../../docs/decisions/0375-sh2-image-admission.md) and ADR 0384 to 0393
+* Decisions: [static compilation](../../docs/decisions/0375-sh2-image-admission.md) and ADR 0384 to 0393 and 0395
 
 ## Building a title
 
@@ -32,9 +33,11 @@ and needs no memory capture. The launcher does all of this for the player
 ([ADR 0390](../../docs/decisions/0390-saturn-in-the-launcher.md)).
 
 `program FIRMWARE INSTRUCTIONS TRACK` also takes `--inputs=FILE` (one pad mask a field, hex or
-`none`, `MASK*N` to repeat), `--shots=PREFIX` with `--shot-every=N` (PPM screenshots) and
-`--describe`, `--fields=N` (stop there) and `--reference` (the slow scheduler and renderer the
-fast ones must agree with, [ADR 0391](../../docs/decisions/0391-saturn-inner-loop-and-line-renderer.md)). A stop says which part of the machine stopped.
+`none`, `MASK*N` to repeat), `--shots=PREFIX` with `--shot-every=N` (PPM screenshots),
+`--describe`, `--fields=N` (stop there), `--lockstep` (interleave the two SH-2 instruction by instruction) and
+`--reference` (the slow scheduler and renderer that `--lockstep` must agree with,
+[ADR 0391](../../docs/decisions/0391-saturn-inner-loop-and-line-renderer.md) and
+[0395](../../docs/decisions/0395-saturn-second-title.md)). A stop says which part of the machine stopped.
 
 `--wave=FILE` writes the sound of a headless run ([ADR 0392](../../docs/decisions/0392-saturn-sound.md)).
 

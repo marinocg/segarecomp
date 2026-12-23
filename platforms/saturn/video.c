@@ -35,22 +35,51 @@ static int signbits(unsigned x, unsigned bits) {
 static int fixed(const sat_video *v, unsigned off, unsigned bits) {
   return signbits((vr(v, off) << 16) | vr(v, off + 2), bits);
 }
-static unsigned rgb(unsigned high, unsigned low) {
-  return ((low >> 3) & 31) | ((low >> 6) & 992) | ((high & 248) << 7);
+// Colours are 0xBBGGRR from here on; five-bit channels become the upper bits of eight.
+static unsigned rgb(unsigned high, unsigned low) { return low | (high & 255) << 16; }
+static inline unsigned expand(unsigned color) {
+  return (color & 31) << 3 | (color & 0x3e0) << 6 | (color & 0x7c00) << 9;
 }
-static unsigned palette_word(const sat_video *v, unsigned index) {
-  unsigned mode = reg(v, 14) >> 12 & 3;
-  if (mode == 2) {
+// A colour of the palette, with its colour calculation bit on top.
+static inline unsigned palette_word(const sat_video *v, unsigned index) {
+  unsigned mode = reg(v, 14) >> 12 & 3, color;
+  if (mode >= 2) {
     const uint8_t *p = v->cram + (index & 1023) * 4;
-    return rgb(word(p), word(p + 2)) | (word(p) & 32768);
+    color = word(p);
+    return rgb(color, word(p + 2)) | (color & 0x8000) << 16;
   }
-  return word(v->cram + 2 * (index & (mode ? 2047u : 1023u)));
+  color = word(v->cram + 2 * (index & (mode ? 2047u : 1023u)));
+  return expand(color) | (color & 0x8000) << 16;
 }
-static unsigned palette(const sat_video *v, unsigned index) {
-  return palette_word(v, index) & 32767;
+static inline unsigned palette(const sat_video *v, unsigned index) {
+  return palette_word(v, index) & 0xffffff;
+}
+// The access pattern registers a VRAM address belongs to. The two halves of a
+// bank share the first one's unless RAMCTL divides that bank.
+static unsigned pattern_of(const sat_video *v, unsigned addr) {
+  const unsigned bank = (addr >> 17) & 3;
+  return reg(v, 14) & (256u << (bank >> 1)) ? bank : bank & 2;
+}
+// What a bank serves a rotating layer with, instead of the access patterns, while there is one.
+enum { ROT_COEFFICIENTS = 1, ROT_NAMES, ROT_CHARACTERS };
+static unsigned rotation_use(const sat_video *v, unsigned addr) {
+  const unsigned second = reg(v, 32) & 32, bank = (addr >> 17) & 3;
+  if (second && bank >= 2) // the second rotating layer has the other half to itself
+    return 0;
+  return reg(v, 32) & 48 ? reg(v, 14) >> (2 * pattern_of(v, addr)) & 3 : 0;
+}
+static unsigned rotation_banks(const sat_video *v, unsigned n, unsigned use) {
+  if (n == 0)
+    return use == ROT_NAMES ? 8 : 4;
+  unsigned mask = 0;
+  for (unsigned b = 0; b < 4; ++b)
+    mask |= (unsigned)(rotation_use(v, b << 17) == use) << b;
+  return mask;
 }
 static int grant(const sat_video *v, unsigned addr, unsigned code) {
-  unsigned bank = (addr >> 17) & 3;
+  unsigned bank = pattern_of(v, addr);
+  if (code < 14 && rotation_use(v, addr)) // 14 is the processors, which it does not lock out
+    return 0;
   if (!(v->cycles & (1u << bank)))
     return 1;
   unsigned off = 16 + 4 * bank;
@@ -66,7 +95,7 @@ uint64_t sat_video_grant(const sat_video *v, uint32_t address, uint64_t now) {
   if (address - SAT_V2 >= sizeof v->v2 || !(reg(v, 0) & 32768) || v->hblank ||
       v->line >= v->height || now >= v->edge)
     return now;
-  unsigned bank = (address - SAT_V2) >> 17;
+  unsigned bank = pattern_of(v, address - SAT_V2);
   if (!(v->cycles & (1u << bank)))
     return now;
   unsigned off = 16 + 4 * bank;
@@ -122,9 +151,9 @@ static void scroll(const sat_video *v, unsigned n, unsigned *x, unsigned *y) {
     sx += (unsigned)fixed(v, pos, 27);
     pos += 4;
   }
-  if (flags & 4) {
+  if (flags & 4) { // the row the table names, and on from it to the next entry
     sy += (unsigned)fixed(v, pos, 27);
-    dy = 0;
+    *y &= (1u << ((flags >> 4) & 3)) - 1;
     pos += 4;
   }
   if (flags & 8)
@@ -137,48 +166,99 @@ static void scroll(const sat_video *v, unsigned n, unsigned *x, unsigned *y) {
   *y = (sy + *y * dy) >> 16;
 }
 
-// Signed 16.16 rotation parameters. Matrix products stay wide until
-// the final sample so negative fractional coordinates round down.
-static int rotate(const sat_video *v, unsigned param, unsigned *x, unsigned *y) {
-  unsigned p = (table(v, 0xbc) & ~255u) + 128 * param;
-  int64_t u =
-      fixed(v, p, 29) + (int64_t)*y * fixed(v, p + 12, 19) + (int64_t)*x * fixed(v, p + 20, 19);
-  int64_t t =
-      fixed(v, p + 4, 29) + (int64_t)*y * fixed(v, p + 16, 19) + (int64_t)*x * fixed(v, p + 24, 19);
-  int64_t z = fixed(v, p + 8, 29);
-  int k[] = {fixed(v, p + 76, 24), fixed(v, p + 80, 24)};
-  unsigned ctl = reg(v, 0xb4) >> (param * 8);
-  if (ctl & 1) {
-    int64_t idx = (uint32_t)fixed(v, p + 84, 32) + (int64_t)*y * fixed(v, p + 88, 26) +
-                  (int64_t)*x * fixed(v, p + 92, 26);
-    unsigned a = ((reg(v, 0xb6) >> (param * 8) & 7) << 16) + (unsigned)(idx >> 16);
-    unsigned addr = a * (ctl & 2 ? 2u : 4u);
-    if (vr(v, addr) & 32768)
+// The rotation of a line: a position on the screen turned into the layer's, in steps of 1/1024.
+// Precision, wrapping and the banks coefficients come from follow the Mednafen reference (not
+// hardware-qualified).
+typedef struct {
+  uint32_t at[2], step[2], origin[2], index, index_step;
+  int k[2];
+  unsigned ctl, banks;
+} turning;
+
+static turning turning_of(const sat_video *v, unsigned param, unsigned y) {
+  turning t = {.ctl = reg(v, 0xb4) >> (param * 8)};
+  const unsigned p = (table(v, 0xbc) & 0xfff7c) + 128 * param;
+  const uint32_t from[] = {
+      (uint32_t)(fixed(v, p, 29) >> 6) + y * (uint32_t)(fixed(v, p + 12, 19) >> 6),
+      (uint32_t)(fixed(v, p + 4, 29) >> 6) + y * (uint32_t)(fixed(v, p + 16, 19) >> 6),
+      (uint32_t)(fixed(v, p + 8, 29) >> 6)};
+  const int along[] = {fixed(v, p + 20, 19) >> 6, fixed(v, p + 24, 19) >> 6};
+  for (unsigned i = 0; i < 2; i++) {
+    int64_t start = 0, step = 0, moved = 0;
+    for (unsigned j = 0; j < 3; j++) {
+      const int pivot = signbits(vr(v, p + 52 + 2 * j), 14),
+                center = signbits(vr(v, p + 60 + 2 * j), 14);
+      const int64_t coeff = fixed(v, p + 28 + i * 12 + j * 4, 20) >> 6;
+      start += coeff * (int32_t)(from[j] - (uint32_t)(pivot * 1024));
+      moved += coeff * (pivot - center);
+      if (j < 2)
+        step += coeff * along[j];
+    }
+    t.at[i] = (uint32_t)(start >> 10);
+    t.step[i] = (uint32_t)(step >> 10);
+    t.origin[i] = (uint32_t)moved + (uint32_t)(signbits(vr(v, p + 60 + 2 * i), 14) * 1024) +
+                  (uint32_t)(fixed(v, p + 68 + 4 * i, 30) >> 6);
+    t.k[i] = fixed(v, p + 76 + 4 * i, 24);
+  }
+  t.index = ((reg(v, 0xb6) >> (param * 8) & 7) << 26) + ((uint32_t)fixed(v, p + 84, 32) >> 6) +
+            y * (uint32_t)(fixed(v, p + 88, 26) >> 6);
+  t.index_step = (uint32_t)(fixed(v, p + 92, 26) >> 6);
+  for (unsigned b = 0; b < 4; ++b)
+    t.banks |= (unsigned)(rotation_use(v, b << 17) == ROT_COEFFICIENTS) << b;
+  return t;
+}
+
+// A coefficient, its transparency in the sign.
+static uint32_t coefficient(const sat_video *v, const turning *t, unsigned x) {
+  const unsigned inside = reg(v, 14) >> 15, brief = t->ctl >> 1 & 1; // colour RAM; one word each
+  uint32_t a = ((t->index + x * t->index_step) >> 10 << !brief) & (inside ? 0x3ffu : 0x3ffffu);
+  // Each dot reads its own only from a bank set aside for that; else the line's first serves.
+  if (!inside && !(t->banks >> (a >> 16) & 1))
+    a = (t->index >> 10 << !brief) & 0x3ffff;
+  const unsigned high = inside ? word(v->cram + 2048 + 2 * a) : vr(v, 2 * a);
+  if (brief)
+    return ((uint32_t)(signbits(high, 15) * 64) & 0xffffff) | (high & 0x8000) << 16;
+  return high << 16 | (inside ? word(v->cram + 2048 + 2 * ((a + 1) & 0x3ff)) : vr(v, 2 * a + 2));
+}
+
+static inline int turned(const sat_video *v, const turning *t, unsigned *x, unsigned *y) {
+  int k[] = {t->k[0], t->k[1]};
+  uint32_t origin = t->origin[0];
+  const unsigned column = *x;
+  if (t->ctl & 1) {
+    const uint32_t factor = coefficient(v, t, column);
+    if (factor >> 31)
       return 0;
-    int factor = (ctl & 2) ? signbits(vr(v, addr), 15) * 64 : fixed(v, addr, 24);
-    if ((ctl & 12) != 8)
-      k[0] = factor;
-    if ((ctl & 12) != 4)
-      k[1] = factor;
+    const int k_of = signbits(factor, 24), use = t->ctl >> 2 & 3;
+    if (use == 3)
+      origin = (uint32_t)k_of * 4;
+    else {
+      if (use != 2)
+        k[0] = k_of;
+      if (use != 1)
+        k[1] = k_of;
+    }
   }
   unsigned *out[] = {x, y};
-  for (unsigned i = 0; i < 2; i++) {
-    unsigned m = p + 28 + i * 12;
-    int64_t origin = signbits(vr(v, p + 60 + 2 * i), 14) * 65536LL + fixed(v, p + 68 + 4 * i, 30);
-    int64_t vector[] = {u, t, z}, start = 0, delta = 0;
-    for (unsigned j = 0; j < 3; j++) {
-      int64_t pivot = signbits(vr(v, p + 52 + 2 * j), 14) * 65536LL;
-      int64_t center = signbits(vr(v, p + 60 + 2 * j), 14) * 65536LL;
-      int64_t coeff = fixed(v, m + j * 4, 20);
-      start += coeff * (pivot - center);
-      delta += coeff * (vector[j] - pivot);
-    }
-    *out[i] = (unsigned)((origin + (start >> 16) + (((delta >> 16) * k[i]) >> 16)) >> 16);
-  }
+  for (unsigned i = 0; i < 2; ++i)
+    *out[i] = ((i ? t->origin[1] : origin) +
+               (uint32_t)((int64_t)k[i] * (int32_t)(t->at[i] + column * t->step[i]) >> 16)) >>
+              10;
   return 1;
 }
 
-enum { CLEAR = 65536 };
+static int rotate(const sat_video *v, unsigned param, unsigned *x, unsigned *y) {
+  const turning t = turning_of(v, param, *y);
+  return turned(v, &t, x, y);
+}
+
+enum { CLEAR = 1 << 24 };
+// Past the edge of a rotating layer; the last of the overrun modes puts it at 512 by 512 dots.
+static inline int outside(const sat_video *v, unsigned param, unsigned x, unsigned y,
+                          unsigned width, unsigned height) {
+  const int small = (reg(v, 0x3a) >> (10 + 4 * param) & 3) == 3;
+  return x >= (small ? 512 : width) || y >= (small ? 512 : height);
+}
 static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned y,
                            unsigned *priority) {
   unsigned second = (reg(v, 0xb0) & 3) == 3 ? !visible(v, 6, x, y, 0) : reg(v, 0xb0) & 1;
@@ -205,7 +285,7 @@ static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned 
   unsigned addr, pixel, pal, special = 0;
   if ((n < 2 || n == 4) && (attr & 2)) {
     unsigned width = (attr & 8) ? 1024 : 512, height = (attr & 4) ? 512 : 256;
-    if (rot && (reg(v, 0x3a) >> (10 + 4 * param) & 2) && (x >= width || y >= height))
+    if (rot && (reg(v, 0x3a) >> (10 + 4 * param) & 2) && outside(v, param, x, y, width, height))
       return CLEAR;
     addr = bank * 131072;
     pixel = (y % height) * width + x % width;
@@ -217,7 +297,8 @@ static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned 
     unsigned plane = reg(v, 0x3a) >> (rot ? 8 + 4 * param : 2 * n);
     unsigned wide = 1 + (plane & 1), tall = 1 + ((plane >> 1) & 1), planes = rot ? 4 : 2;
     unsigned px = x / 512, py = y / 512;
-    if (rot && (plane & 8) && (px >= wide * planes || py >= tall * planes))
+    const int out = rot && (plane & 12) && outside(v, param, x, y, wide * 2048, tall * 2048);
+    if (out && (plane & 8))
       return CLEAR;
     unsigned map = (py / tall % planes) * planes + px / wide % planes;
     unsigned base = rot ? 0x50 + param * 16 : 0x40 + n * 4;
@@ -225,10 +306,11 @@ static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned 
     unsigned side = 512 / size;
     page = ((bank * 64 + page) & ~(wide * tall - 1)) + py % tall * wide + px % wide;
     unsigned name = (page * side * side + y % 512 / size * side + x % 512 / size) * bytes;
-    if (!rot && !grant(v, name, n))
+    if (!out &&
+        !(rot ? (int)(rotation_banks(v, n, ROT_NAMES) >> (name >> 17 & 3) & 1) : grant(v, name, n)))
       return CLEAR;
-    unsigned data = vr(v, name), flip, tile;
-    if (bytes == 4) {
+    unsigned data = out ? reg(v, 0xb8 + 2 * param) : vr(v, name), flip, tile;
+    if (bytes == 4 && !out) {
       tile = vr(v, name + 2) & 32767;
       flip = data >> 14;
       pal = (data & 127) * 16;
@@ -257,7 +339,8 @@ static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned 
     addr += pixel / 2;
   else
     addr += pixel * (fmt == 1 ? 1u : fmt == 4 ? 4u : 2u);
-  if (!rot && !grant(v, addr, 4 + n))
+  if (!(rot ? (int)(rotation_banks(v, n, ROT_CHARACTERS) >> (addr >> 17 & 3) & 1)
+            : grant(v, addr, 4 + n)))
     return CLEAR;
   unsigned data = fmt < 2 ? v->v2[addr & 0x7ffff] : vr(v, addr);
   if (!fmt)
@@ -269,30 +352,113 @@ static unsigned background(const sat_video *v, unsigned n, unsigned x, unsigned 
   if (fmt == 4)
     return rgb(data, vr(v, addr + 2));
   if (fmt == 3)
-    return data & 32767;
+    return expand(data);
   unsigned offset = (reg(v, n == 4 ? 0xe6 : 0xe4) >> (n == 4 ? 0 : 4 * n)) & 7;
   return palette(v, offset * 256 + (fmt == 2 ? 0 : pal) + data);
 }
-static unsigned compose(const sat_video *v, unsigned top, unsigned under, unsigned layer,
-                        unsigned ratio, int calculate) {
+// What a dot may consist of, the uppermost first. An empty place is black and takes no part.
+typedef struct {
+  unsigned color, priority, layer, ratio; // layer 5 is the backdrop, 6 the sprites
+  int mixes;                              // is mixed with what lies below
+  int direct;                             // its colour did not come from the palette
+} dot;
+enum { DOTS = 4 };
+
+// Layers come in order from the lowest: one goes above its equals.
+static inline void pile(dot *d, unsigned color, unsigned priority, unsigned layer, unsigned ratio,
+                        int mixes, int direct) {
+  unsigned at = 0;
+  while (at < DOTS && d[at].priority > priority)
+    ++at;
+  if (at == DOTS)
+    return;
+  for (unsigned i = DOTS - 1; i > at; --i)
+    d[i] = d[i - 1];
+  d[at] = (dot){color, priority, layer, ratio, mixes, direct};
+}
+
+static inline unsigned halfway(unsigned a, unsigned b) {
+  return (a & b) + (((a ^ b) & 0xfefefe) >> 1);
+}
+
+// VDP2 manual 12 and 13: the uppermost dot mixed with the next, or that one with those below it
+// first (extended calculation), then the colour offset. Rounding, and what takes part in the
+// extended calculation, follow the Mednafen reference (not hardware-qualified). Mixing with a
+// blurred neighbourhood ("gradation") is not modelled.
+typedef struct {
+  unsigned control, lined, shifting, line_color, line_ratio;
+  int extended, small, by[2][3]; // the two colour offsets
+} mixer;
+
+static mixer mixer_of(const sat_video *v, unsigned y) {
+  mixer m = {.control = reg(v, 0xec), .lined = reg(v, 0xe8), .shifting = reg(v, 0x110)};
+  m.lined = (m.lined & 31) | (m.lined & 32) << 1; // sprites are one bit lower there
+  m.extended = (m.control & 0x8400) == 0x400 && v->width <= 352;
+  m.small = !(reg(v, 14) & 0x3000);
+  m.line_color = palette(v, vr(v, table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0)) & 2047);
+  m.line_ratio = reg(v, 0x10c) & 31;
+  for (unsigned i = 0; i < 6; ++i)
+    m.by[i / 3][i % 3] = signbits(reg(v, 0x114 + 2 * i), 9);
+  m.shifting |= reg(v, 0x112) << 8;
+  return m;
+}
+
+static inline unsigned shifted(const mixer *m, unsigned color, unsigned layer) {
+  if (!(m->shifting >> layer & 1))
+    return color;
+  const int *by = m->by[m->shifting >> (8 + layer) & 1];
   unsigned result = 0;
-  unsigned flag = 1u << layer;
-  for (unsigned b = 0; b < 15; b += 5) {
-    int a = (int)(top >> b & 31), c = (int)(under >> b & 31);
-    if (calculate && (reg(v, 0xec) & flag))
-      a = reg(v, 0xec) & 256 ? a + c : (a * (31 - (int)ratio) + c * (int)ratio) / 31;
-    if (reg(v, 0x110) & flag) {
-      unsigned set = (reg(v, 0x112) & flag) ? 0x11a : 0x114;
-      a += signbits(reg(v, set + 2 * (b / 5)), 9) / 8;
-    }
-    result |= (unsigned)(a < 0 ? 0 : a > 31 ? 31 : a) << b;
+  for (unsigned i = 0; i < 3; ++i) {
+    const int a = (int)(color >> 8 * i & 255) + by[i];
+    result |= (unsigned)(a < 0 ? 0 : a > 255 ? 255 : a) << 8 * i;
   }
   return result;
+}
+
+static unsigned mix(const mixer *m, const dot *d) {
+  unsigned top = d->color;
+  if (d->mixes) {
+    const int takes = d[1].layer != 5 && (m->control >> d[1].layer & 1);
+    unsigned second = d[1].color, ratio = d[1].ratio;
+    if (m->lined >> d->layer & 1) {
+      ratio = m->line_ratio;
+      second = m->line_color;
+      if (m->extended && (m->control & 32)) {
+        unsigned third = d[1].color;
+        if (m->small) {
+          if (takes)
+            third = third >> 1 & 0x7f7f7f;
+          second = halfway(second, third);
+        } else if (d[1].direct) {
+          if (takes && d[2].direct)
+            third = halfway(third, d[2].color);
+          second = halfway(second, third);
+        }
+      }
+    } else if (m->extended && takes && (m->small || d[2].direct))
+      second = halfway(second, d[2].color);
+    const unsigned mine = 31 - (m->control & 0x200 ? ratio : d->ratio);
+    unsigned result = 0;
+    for (unsigned b = 0; b < 24; b += 8) {
+      const unsigned a = top >> b & 255, c = second >> b & 255;
+      const unsigned sum = m->control & 0x100 ? a + c : (a * mine + c * (32 - mine)) >> 5;
+      result |= (sum > 255 ? 255 : sum) << b;
+    }
+    top = result;
+  }
+  return shifted(m, top, d->layer);
+}
+static unsigned darkened(unsigned color) { return color >> 1 & 0x7f7f7f; }
+
+// The colour format of a layer, and whether that is a colour itself.
+static int direct_layer(const sat_video *v, unsigned n) {
+  return n != 2 && n != 3 &&
+         (n == 4 ? reg(v, 0x2a) >> 12 & 7 : reg(v, 0x28) >> (4 + 8 * n) & (n ? 3u : 7u)) >= 3;
 }
 // VDP2 manual 6.3. Framebuffer readout uses just the start coordinates
 // and increments of parameter A. Keep nine fractional bits at each step.
 static unsigned frame_axis(const sat_video *v, unsigned axis, unsigned x, unsigned y) {
-  unsigned p = (table(v, 0xbc) & ~255u) + axis * 4;
+  unsigned p = (table(v, 0xbc) & 0xfff7c) + axis * 4;
   int64_t left = fixed(v, p, 29) + (int64_t)y * fixed(v, p + 12, 19);
   int step = signbits((unsigned)fixed(v, p + 20, 19) >> 7, 12);
   int origin = signbits((unsigned)(left >> 7), 20);
@@ -337,43 +503,47 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
   sprite_info sprite = sprite_attributes(type, pixel);
   int window = (sp & 16) && sprite.msb_shadow;
   unsigned back = table(v, 0xac);
-  unsigned top = back ? vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0)) & 32767 : 0;
-  unsigned first = 0, second = 0, under = 0, layer = 5, ratio = 0;
-  int calculate = 1, shadow = 0;
+  unsigned bottom = back ? expand(vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0))) : 0;
+  dot d[DOTS] = {{.color = bottom, .layer = 5, .ratio = reg(v, 0x10c) >> 8 & 31, .direct = 1},
+                 {.layer = 5},
+                 {.layer = 5},
+                 {.layer = 5}};
+  int shadow = 0;
   const unsigned order[] = {3, 2, 1, 0, 4, 6};
   for (unsigned i = 0; i < 6; i++) {
     unsigned n = order[i], p, color, weight;
+    int calculate = n < 6 && (reg(v, 0xec) >> n & 1), direct = n < 6 && direct_layer(v, n);
     if (n == 6) {
       if (!pixel || window || !visible(v, 5, x, y, 0))
         continue;
       unsigned id = sprite.priority, calc = sprite.calculation;
       unsigned msb = 1;
-      int direct = (sp & 32) && (pixel & 32768);
+      direct = (sp & 32) && (pixel & 32768);
       if (direct)
         id = calc = 0;
       p = reg(v, 0xf0 + (id & ~1u)) >> (8 * (id & 1)) & 7;
       if (direct) {
-        color = pixel & 32767;
+        color = expand(pixel);
       } else {
         // VDP2 14.1. Normal shadows take precedence over MSB shadows.
         // Transparent shadows also require TPSDSL. Keep the receiver's
         // colour processing intact until the final brightness reduction.
         if (sprite.normal_shadow || (sprite.msb_shadow && pixel == 32768)) {
           unsigned control = reg(v, 0xe2);
-          shadow = p && p >= first && (control & (1u << layer)) &&
+          shadow = p && p >= d->priority && (control & (1u << d->layer)) &&
                    (sprite.normal_shadow || (control & 256));
           continue;
         }
-        shadow = sprite.msb_shadow && p && p >= first;
+        shadow = sprite.msb_shadow && p && p >= d->priority;
         unsigned raw = palette_word(v, sprite.color + ((reg(v, 0xe6) >> 4) & 7) * 256);
-        msb = raw >> 15;
-        color = raw & 32767;
+        msb = raw >> 31;
+        color = raw & 0xffffff;
       }
       unsigned threshold = (sp >> 8) & 7, condition = (sp >> 12) & 3;
-      calculate = condition == 0   ? p <= threshold
-                  : condition == 1 ? p == threshold
-                  : condition == 2 ? p >= threshold
-                                   : msb != 0;
+      calculate = (reg(v, 0xec) & 64) && (condition == 0   ? p <= threshold
+                                          : condition == 1 ? p == threshold
+                                          : condition == 2 ? p >= threshold
+                                                           : msb != 0);
       weight = reg(v, 0x100 + (calc & ~1u)) >> (8 * (calc & 1)) & 31;
     } else {
       if (!(layers & (n ? 1u << n : 33u)) || !visible(v, n, x, y, window))
@@ -382,26 +552,12 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
       color = background(v, n, x, y, &p);
       weight = reg(v, 0x108 + (n & ~1u)) >> (8 * (n & 1)) & 31;
     }
-    if (!p || color == CLEAR)
-      continue;
-    if (p >= first) {
-      under = top;
-      second = first;
-      top = color;
-      first = p;
-      layer = n;
-      ratio = weight;
-    } else if (p >= second) {
-      second = p;
-      under = color;
-    }
+    if (p && color != CLEAR)
+      pile(d, color, p, n, weight, calculate, direct);
   }
-  if (reg(v, 0xe8) & (1u << layer)) {
-    unsigned a = table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0);
-    under = palette(v, vr(v, a) & 2047);
-  }
-  unsigned result = compose(v, top, under, layer, ratio, layer != 6 || calculate);
-  return shadow ? (result & 0x7bde) >> 1 : result;
+  const mixer m = mixer_of(v, y);
+  unsigned result = mix(&m, d);
+  return shadow ? darkened(result) : result;
 }
 // ---- One line at a time (ADR 0391) ----
 // `composite` above is the reference: every pixel decided from the registers.
@@ -453,6 +609,7 @@ typedef struct {
   unsigned ctl, shift, bytes, plane, wide, tall, planes, bank, map[16];
   unsigned opaque, offset, names, pixels; // banks a fetch may use, as a mask
   int rot, over, by_character;
+  unsigned edge_x, edge_y, beyond; // where the layer ends, and the pattern name repeated there
   unsigned cell_x, cell_y, tile, flip, cell_pal, cell_special;
   int granted;
 } surface;
@@ -474,13 +631,15 @@ static surface surface_of(const sat_video *v, unsigned n, int rot, unsigned para
   s.opaque = reg(v, 32) & (256u << n);
   s.offset = ((reg(v, n == 4 ? 0xe6 : 0xe4) >> (n == 4 ? 0 : 4 * n)) & 7) * 256;
   s.by_character = (reg(v, 0xea) >> (2 * n) & 3) == 1;
-  s.names = rot ? 15 : granted_banks(v, n);
-  s.pixels = rot ? 15 : granted_banks(v, 4 + n);
+  s.names = rot ? rotation_banks(v, n, ROT_NAMES) : granted_banks(v, n);
+  s.pixels = rot ? rotation_banks(v, n, ROT_CHARACTERS) : granted_banks(v, 4 + n);
+  s.over = rot ? reg(v, 0x3a) >> (10 + 4 * param) & 3 : 0;
+  s.beyond = reg(v, 0xb8 + 2 * param);
   s.bitmap = (n < 2 || n == 4) && (attr & 2);
   if (s.bitmap) {
     s.width = (attr & 8) ? 1024 : 512;
     s.height = (attr & 4) ? 512 : 256;
-    s.over = rot && (reg(v, 0x3a) >> (10 + 4 * param) & 2);
+    s.edge_x = s.over == 3 ? 512 : s.width, s.edge_y = s.over == 3 ? 512 : s.height;
     s.base = s.bank * 131072;
     unsigned bmp = reg(v, n == 4 ? 0x2e : 0x2c) >> (n == 1 ? 8 : 0);
     s.pal = (bmp & 7) * 256;
@@ -494,7 +653,7 @@ static surface surface_of(const sat_video *v, unsigned n, int rot, unsigned para
   s.wide = 1 + (s.plane & 1);
   s.tall = 1 + ((s.plane >> 1) & 1);
   s.planes = rot ? 4 : 2;
-  s.over = rot && (s.plane & 8);
+  s.edge_x = s.over == 3 ? 512 : s.wide * 2048, s.edge_y = s.over == 3 ? 512 : s.tall * 2048;
   unsigned base = rot ? 0x50 + param * 16 : 0x40 + n * 4;
   for (unsigned map = 0; map < s.planes * s.planes; ++map)
     s.map[map] = (s.bank * 64 + ((reg(v, base + (map & ~1u)) >> (8 * (map & 1))) & 63)) &
@@ -506,7 +665,7 @@ static inline unsigned pixel_of(const sat_video *v, surface *s, unsigned x, unsi
                                 unsigned *priority) {
   unsigned addr, pixel, pal, special;
   if (s->bitmap) {
-    if (s->over && (x >= s->width || y >= s->height))
+    if (s->over >= 2 && (x >= s->edge_x || y >= s->edge_y))
       return CLEAR;
     addr = s->base;
     pixel = (y & (s->height - 1)) * s->width + (x & (s->width - 1));
@@ -517,16 +676,17 @@ static inline unsigned pixel_of(const sat_video *v, surface *s, unsigned x, unsi
     if (cx != s->cell_x || cy != s->cell_y) {
       s->cell_x = cx, s->cell_y = cy;
       unsigned px = x / 512, py = y / 512;
-      s->granted = !(s->over && (px >= s->wide * s->planes || py >= s->tall * s->planes));
+      const int out = s->over && (x >= s->edge_x || y >= s->edge_y);
+      s->granted = !(out && s->over >= 2);
       if (s->granted) {
         unsigned map = (py / s->tall % s->planes) * s->planes + px / s->wide % s->planes;
         unsigned page = s->map[map] + py % s->tall * s->wide + px % s->wide,
                  side = 512u >> s->shift;
         unsigned name =
             (page * side * side + (y % 512 >> s->shift) * side + (x % 512 >> s->shift)) * s->bytes;
-        s->granted = s->names >> ((name >> 17) & 3) & 1;
-        unsigned data = vr(v, name);
-        if (s->bytes == 4) {
+        s->granted = out || (s->names >> ((name >> 17) & 3) & 1);
+        unsigned data = out ? s->beyond : vr(v, name);
+        if (s->bytes == 4 && !out) {
           s->tile = vr(v, name + 2) & 32767;
           s->flip = data >> 14;
           s->cell_pal = (data & 127) * 16;
@@ -579,63 +739,25 @@ static inline unsigned pixel_of(const sat_video *v, surface *s, unsigned x, unsi
   if (fmt == 4)
     return rgb(data, vr(v, addr + 2));
   if (fmt == 3)
-    return data & 32767;
+    return expand(data);
   return palette(v, s->offset + (fmt == 2 ? 0 : pal) + data);
 }
 
-// Rotation parameters of a line: positions advance linearly along it.
-typedef struct {
-  int64_t at[2], step[2], origin[2], index, index_step;
-  int k[2];
-  unsigned ctl, bank;
-} turning;
-
-static turning turning_of(const sat_video *v, unsigned param, unsigned y) {
-  turning t = {.ctl = reg(v, 0xb4) >> (param * 8)};
-  unsigned p = (table(v, 0xbc) & ~255u) + 128 * param;
-  const int64_t from[] = {fixed(v, p, 29) + (int64_t)y * fixed(v, p + 12, 19),
-                          fixed(v, p + 4, 29) + (int64_t)y * fixed(v, p + 16, 19),
-                          fixed(v, p + 8, 29)};
-  const int64_t along[] = {fixed(v, p + 20, 19), fixed(v, p + 24, 19), 0};
-  t.k[0] = fixed(v, p + 76, 24);
-  t.k[1] = fixed(v, p + 80, 24);
-  t.index = (uint32_t)fixed(v, p + 84, 32) + (int64_t)y * fixed(v, p + 88, 26);
-  t.index_step = fixed(v, p + 92, 26);
-  t.bank = (reg(v, 0xb6) >> (param * 8) & 7) << 16;
-  for (unsigned i = 0; i < 2; i++) {
-    unsigned m = p + 28 + i * 12;
-    int64_t start = 0;
-    for (unsigned j = 0; j < 3; j++) {
-      int64_t pivot = signbits(vr(v, p + 52 + 2 * j), 14) * 65536LL;
-      int64_t center = signbits(vr(v, p + 60 + 2 * j), 14) * 65536LL;
-      int64_t coeff = fixed(v, m + j * 4, 20);
-      start += coeff * (pivot - center);
-      t.at[i] += coeff * (from[j] - pivot);
-      t.step[i] += coeff * along[j];
-    }
-    t.origin[i] = signbits(vr(v, p + 60 + 2 * i), 14) * 65536LL + fixed(v, p + 68 + 4 * i, 30) +
-                  (start >> 16);
-  }
-  return t;
-}
-
-static inline int turned(const sat_video *v, const turning *t, unsigned *x, unsigned *y) {
-  int k0 = t->k[0], k1 = t->k[1];
-  const int64_t column = *x;
-  if (t->ctl & 1) {
-    unsigned a = t->bank + (unsigned)((t->index + column * t->index_step) >> 16);
-    unsigned addr = a * (t->ctl & 2 ? 2u : 4u);
-    if (vr(v, addr) & 32768)
-      return 0;
-    int factor = (t->ctl & 2) ? signbits(vr(v, addr), 15) * 64 : fixed(v, addr, 24);
-    if ((t->ctl & 12) != 8)
-      k0 = factor;
-    if ((t->ctl & 12) != 4)
-      k1 = factor;
-  }
-  *x = (unsigned)((t->origin[0] + ((((t->at[0] + column * t->step[0]) >> 16) * k0) >> 16)) >> 16);
-  *y = (unsigned)((t->origin[1] + ((((t->at[1] + column * t->step[1]) >> 16) * k1) >> 16)) >> 16);
-  return 1;
+// Another dot of the character row `pixel_of` has just looked at, of 4 or 8 bits.
+static inline unsigned neighbour_of(const sat_video *v, const surface *s, unsigned x, unsigned y) {
+  if (!s->granted)
+    return CLEAR;
+  const unsigned size = (1u << s->shift) - 1, column = (s->flip & 1 ? ~x : x) & size,
+                 row = (s->flip & 2 ? ~y : y) & size;
+  const unsigned pixel =
+      ((row >> 3) * ((size + 1) >> 3) + (column >> 3)) * 64 + (row & 7) * 8 + (column & 7);
+  const unsigned addr = s->tile * 32 + (s->fmt ? pixel : pixel / 2);
+  if (!(s->pixels >> ((addr >> 17) & 3) & 1))
+    return CLEAR;
+  unsigned data = v->v2[addr & 0x7ffff];
+  if (!s->fmt)
+    data = data >> (pixel & 1 ? 0 : 4) & 15;
+  return data || s->opaque ? palette(v, s->offset + s->cell_pal + data) : (unsigned)CLEAR;
 }
 
 typedef struct {
@@ -669,38 +791,49 @@ static void draw_layer(const sat_video *v, unsigned n, unsigned y, layer_line *o
   }
   surface s = surface_of(v, n, 0, 0);
   const int by_cell = n < 2 && (reg(v, 0x9a) >> (8 * n) & 1);
-  // Without vertical cell scroll a row stays a row, and columns advance evenly.
+  // A row stays a row, but for vertical cell scroll, and columns advance evenly.
   unsigned sx = 0, sy = row, dx = 0;
-  if (!by_cell) {
-    if (n >= 2)
-      scroll(v, n, &sx, &sy);
-    else {
-      unsigned off = 0x70 + n * 16, flags = reg(v, 0x9a) >> (8 * n);
-      unsigned stride = ((flags >> 1) & 1) + ((flags >> 2) & 1) + ((flags >> 3) & 1);
-      unsigned pos = table(v, 0xa0 + n * 4) + 4 * stride * (row >> ((flags >> 4) & 3));
-      sx = offset(v, off);
-      sy = offset(v, off + 4);
-      dx = increment(v, off + 8);
-      unsigned dy = increment(v, off + 12);
-      if (flags & 2)
-        sx += (unsigned)fixed(v, pos, 27), pos += 4;
-      if (flags & 4)
-        sy += (unsigned)fixed(v, pos, 27), dy = 0, pos += 4;
-      if (flags & 8)
-        dx = (unsigned)fixed(v, pos, 19);
-      sy = (sy + row * dy) >> 16;
-    }
+  if (n >= 2)
+    scroll(v, n, &sx, &sy);
+  else {
+    unsigned off = 0x70 + n * 16, flags = reg(v, 0x9a) >> (8 * n);
+    unsigned stride = ((flags >> 1) & 1) + ((flags >> 2) & 1) + ((flags >> 3) & 1);
+    unsigned pos = table(v, 0xa0 + n * 4) + 4 * stride * (row >> ((flags >> 4) & 3));
+    sx = offset(v, off);
+    sy = offset(v, off + 4);
+    dx = increment(v, off + 8);
+    unsigned dy = increment(v, off + 12), since = row;
+    if (flags & 2)
+      sx += (unsigned)fixed(v, pos, 27), pos += 4;
+    if (flags & 4)
+      sy += (unsigned)fixed(v, pos, 27), since &= (1u << ((flags >> 4) & 3)) - 1, pos += 4;
+    if (flags & 8)
+      dx = (unsigned)fixed(v, pos, 19);
+    sy += since * dy;
   }
+  // One table entry an eight-pixel column of the screen, of both layers in turn if both use it.
+  const unsigned both = (reg(v, 0x9a) & 257) == 257, columns = table(v, 0x9c) + 4 * n * both;
+  unsigned column = ~0u, shift = 0;
+  // Dots of a character's row lie next to each other, unless something stretches or shifts them.
+  const int rows = !blocks && !by_cell && !s.bitmap && s.fmt < 2 && (n >= 2 || dx == 65536);
   for (unsigned x = 0; x < width; ++x) {
-    unsigned px = blocks ? x - x % block_x : x, py = row, p = base;
-    if (by_cell)
-      scroll(v, n, &px, &py);
-    else if (n >= 2)
-      px += sx, py = sy;
-    else
-      px = (sx + px * dx) >> 16, py = sy;
+    unsigned px = blocks ? x - x % block_x : x, py = sy, p = base;
+    if (n >= 2)
+      px += sx;
+    else {
+      if (by_cell && px / 8 != column) {
+        column = px / 8;
+        shift = (unsigned)fixed(v, columns + 4 * column * (1 + both), 27);
+      }
+      px = (sx + px * dx) >> 16, py = (sy + shift) >> 16;
+    }
     out->color[x] = pixel_of(v, &s, px, py, &p);
     out->priority[x] = (uint8_t)p;
+    if (rows)
+      for (unsigned left = 7 - (px & 7); left && x + 1 < width; --left) {
+        out->color[++x] = neighbour_of(v, &s, ++px, py);
+        out->priority[x] = (uint8_t)p;
+      }
   }
 }
 
@@ -710,6 +843,7 @@ static void draw_line(sat_video *v, unsigned y) {
   window_line windows[7];
   const unsigned layers = reg(v, 32), sp = reg(v, 0xe0), type = sp & 15, width = v->width;
   unsigned on[5], count = 0, weight[5];
+  int direct[5];
   for (unsigned i = 0; i < 5; ++i) {
     unsigned n = order[i];
     // A layer is off without its bit, and shows nothing at priority 0 unless characters raise it.
@@ -718,17 +852,16 @@ static void draw_line(sat_video *v, unsigned y) {
     if (!(reg(v, 0xf8 + (n & ~1u)) >> (8 * (n & 1)) & 7) && (reg(v, 0xea) >> (2 * n) & 3) != 1)
       continue;
     weight[n] = reg(v, 0x108 + (n & ~1u)) >> (8 * (n & 1)) & 31;
+    direct[n] = direct_layer(v, n);
     windows[n] = window_of(v, n, y);
     draw_layer(v, n, y, &lines[n]);
     on[count++] = n;
   }
   windows[5] = window_of(v, 5, y);
   const unsigned back = table(v, 0xac);
-  const unsigned backdrop = back ? vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0)) & 32767 : 0;
-  const unsigned lined = reg(v, 0xe8),
-                 line_at = table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0);
-  const unsigned line_color = palette(v, vr(v, line_at) & 2047);
-  const unsigned mixing = reg(v, 0xec), shifting = reg(v, 0x110), shadows = reg(v, 0xe2);
+  const unsigned backdrop = back ? expand(vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0))) : 0;
+  const mixer m = mixer_of(v, y);
+  const unsigned back_ratio = reg(v, 0x10c) >> 8 & 31, mixing = m.control, shadows = reg(v, 0xe2);
   const unsigned threshold = (sp >> 8) & 7, condition = (sp >> 12) & 3, direct_on = sp & 32;
   const unsigned sprite_base = ((reg(v, 0xe6) >> 4) & 7) * 256;
   const uint8_t *front = v->fb[v->front];
@@ -746,64 +879,65 @@ static void draw_line(sat_video *v, unsigned y) {
     if (pixel)
       sprite = sprite_attributes(type, pixel);
     const int window = (sp & 16) && sprite.msb_shadow;
-    unsigned top = backdrop, first = 0, second = 0, under = 0, layer = 5, ratio = 0;
-    int calculate = 1, shadow = 0;
+    // Which dot is on top. Only if it is mixed does the order of those below matter.
+    unsigned top = backdrop, layer = 5, first = 0;
     for (unsigned i = 0; i < count; ++i) {
-      unsigned n = on[i], color = lines[n].color[x], p = lines[n].priority[x];
-      if (color == CLEAR || !p || !shows(&windows[n], x, window))
-        continue;
-      if (p >= first) {
-        under = top;
-        second = first;
-        top = color;
-        first = p;
-        layer = n;
-        ratio = weight[n];
-      } else if (p >= second) {
-        second = p;
-        under = color;
-      }
+      const unsigned n = on[i], p = lines[n].priority[x];
+      if (p >= first && p && lines[n].color[x] != CLEAR && shows(&windows[n], x, window))
+        top = lines[n].color[x], layer = n, first = p;
     }
+    dot sprite_dot = {.priority = 0};
+    int shadow = 0, mixes = (int)(mixing & 31) >> layer & 1;
     if (pixel && !window && shows(&windows[5], x, 0)) {
-      unsigned id = sprite.priority, calc = sprite.calculation, msb = 1, color;
-      const int direct = direct_on && (pixel & 32768);
-      if (direct)
+      unsigned id = sprite.priority, calc = sprite.calculation, msb = 1, color = 0;
+      const int own = direct_on && (pixel & 32768);
+      if (own)
         id = calc = 0;
-      unsigned p = reg(v, 0xf0 + (id & ~1u)) >> (8 * (id & 1)) & 7;
-      int drawn = 1;
-      if (direct)
-        color = pixel & 32767;
+      const unsigned p = reg(v, 0xf0 + (id & ~1u)) >> (8 * (id & 1)) & 7;
+      int drawn = p != 0;
+      if (own)
+        color = expand(pixel);
       else if (sprite.normal_shadow || (sprite.msb_shadow && pixel == 32768)) {
         shadow = p && p >= first && (shadows & (1u << layer)) &&
                  (sprite.normal_shadow || (shadows & 256));
         drawn = 0;
-        color = 0;
       } else {
         shadow = sprite.msb_shadow && p && p >= first;
-        unsigned raw = palette_word(v, sprite.color + sprite_base);
-        msb = raw >> 15;
-        color = raw & 32767;
+        const unsigned raw = palette_word(v, sprite.color + sprite_base);
+        msb = raw >> 31;
+        color = raw & 0xffffff;
       }
       if (drawn) {
-        calculate = condition == 0   ? p <= threshold
-                    : condition == 1 ? p == threshold
-                    : condition == 2 ? p >= threshold
-                                     : msb != 0;
-        if (p >= first && p) {
-          under = top;
-          top = color;
-          layer = 6;
-          ratio = reg(v, 0x100 + (calc & ~1u)) >> (8 * (calc & 1)) & 31;
-        } else if (p && p >= second)
-          under = color;
+        sprite_dot = (dot){color,
+                           p,
+                           6,
+                           reg(v, 0x100 + (calc & ~1u)) >> (8 * (calc & 1)) & 31,
+                           (mixing & 64) && (condition == 0   ? p <= threshold
+                                             : condition == 1 ? p == threshold
+                                             : condition == 2 ? p >= threshold
+                                                              : msb != 0),
+                           own};
+        if (p >= first)
+          top = color, layer = 6, mixes = sprite_dot.mixes;
       }
     }
-    const unsigned flag = 1u << layer;
-    if (lined & flag)
-      under = line_color;
-    if ((mixing | shifting) & flag)
-      top = compose(v, top, under, layer, ratio, layer != 6 || calculate);
-    v->frame[y][x] = (uint16_t)(shadow ? (top & 0x7bde) >> 1 : top);
+    if (mixes) {
+      dot d[DOTS] = {{.color = backdrop, .layer = 5, .ratio = back_ratio, .direct = 1},
+                     {.layer = 5},
+                     {.layer = 5},
+                     {.layer = 5}};
+      for (unsigned i = 0; i < count; ++i) {
+        const unsigned n = on[i], color = lines[n].color[x], p = lines[n].priority[x];
+        if (color != CLEAR && p && shows(&windows[n], x, window))
+          pile(d, color, p, n, weight[n], (int)(mixing >> n & 1), direct[n]);
+      }
+      if (sprite_dot.priority)
+        pile(d, sprite_dot.color, sprite_dot.priority, 6, sprite_dot.ratio, sprite_dot.mixes,
+             sprite_dot.direct);
+      top = mix(&m, d);
+    } else
+      top = shifted(&m, top, layer);
+    v->frame[y][x] = shadow ? darkened(top) : top;
   }
 }
 
@@ -815,7 +949,7 @@ static void draw(sat_video *v) {
     draw_line(v, y);
   else
     for (unsigned x = 0; x < v->width; x++)
-      v->frame[y][x] = (uint16_t)composite(v, x, y);
+      v->frame[y][x] = composite(v, x, y);
 }
 void sat_video_scan(sat_video *v) {
   if (!v->defer || v->noted == sizeof v->note / sizeof *v->note) {
@@ -876,186 +1010,442 @@ void sat_video_take(sat_video *v, sat_video *picture) {
 
 void sat_picture_draw(sat_video *picture) { catch_up(picture); }
 
-static int coord(const uint8_t *p) {
-  unsigned u = word(p);
-  return u < 32768 ? (int)u : (int)u - 65536;
+// ---- VDP1 drawing ----
+// The chip draws every part as a run of lines. A sprite or polygon steps along its two outer edges
+// together and joins them with one line a step; a line walks its longer axis, and where the shorter
+// one advances it fills the corner with one more pixel, so neighbouring lines leave no holes.
+// Edges, texels and Gouraud shades all advance by integer error terms, never by division: which
+// texel and shade a pixel gets follows from these terms alone (Mednafen reference, compared pixel
+// by pixel on one title's drawings, not hardware-qualified).
+
+// Spreads the change from `from` to `to` over `length` places.
+typedef struct {
+  int value, step, error, gain, drop;
+} ramp;
+
+static ramp ramp_of(int length, int from, int to, int step) {
+  const int change = to - from, size = change < 0 ? -change : change, down = change < 0;
+  ramp r = {.value = from * step, .step = down ? -step : step};
+  if (length <= size) {
+    r.gain = 2 * (size + 1);
+    r.drop = 2 * length;
+    r.error = size + 1 - 2 * length - down;
+  } else {
+    r.gain = 2 * size;
+    r.drop = 2 * (length - 1);
+    r.error = down - length;
+  }
+  return r;
 }
 
-static void plot(sat_video *v, const sat_drawing *d, int x, int y, unsigned rgb, unsigned mode) {
-  if (x < 0 || y < 0 || x > d->right || y > d->bottom)
-    return;
-  if ((mode & 0x100) && ((x ^ y) & 1))
-    return;
-  if (mode & 0x400) {
-    int inside = x >= d->left && x <= d->end_x && y >= d->top && y <= d->end_y;
-    if (inside == !!(mode & 0x200))
-      return;
+// The value at the next place.
+static inline int ramp_next(ramp *r) {
+  while (r->error >= 0) {
+    r->value += r->step;
+    r->error -= r->drop;
   }
-  if (v->tvmr & 1) {
-    v->fb[v->front ^ 1][y * ((v->tvmr & 7) == 3 ? 512 : 1024) + x] = (uint8_t)rgb;
-    return;
-  }
-  uint8_t *p = v->fb[v->front ^ 1] + 2 * (y * 512 + x);
-  unsigned old = word(p);
-  if (mode & 0x8000)
-    rgb = old | 32768;
-  else
-    switch (mode & 3) {
-    case 1:
-      if (!(old & 0x8000))
-        return;
-      rgb = 0x8000 | ((old & 0x7bde) >> 1);
-      break;
-    case 2:
-      rgb = 0x8000 | ((rgb & 0x7bde) >> 1);
-      break;
-    case 3:
-      if (old & 0x8000)
-        rgb = 0x8000 | ((old & rgb & 0x7fff) + (((old ^ rgb) & 0x7bde) >> 1));
-      break;
-    }
-  p[0] = (uint8_t)(rgb >> 8);
-  p[1] = (uint8_t)rgb;
+  r->error += r->gain;
+  return r->value;
 }
 
-static int lerp(int a, int b, int n, int count) { return count ? a + (b - a) * n / count : a; }
-static int distance(int x, int y) {
-  if (x < 0)
-    x = -x;
-  if (y < 0)
-    y = -y;
-  return x > y ? x : y;
+typedef struct {
+  ramp part[3];
+} shade_ramp;
+
+static shade_ramp shades_of(int length, unsigned from, unsigned to) {
+  shade_ramp s;
+  for (unsigned i = 0; i < 3; ++i)
+    s.part[i] = ramp_of(length, (int)(from >> 5 * i & 31), (int)(to >> 5 * i & 31), 1);
+  return s;
 }
-static unsigned shade(unsigned color, const unsigned g[4], int row, int rows, int col, int cols) {
-  unsigned result = color & 32768;
+
+static inline unsigned shades_next(shade_ramp *s) {
+  const int r = ramp_next(&s->part[0]), g = ramp_next(&s->part[1]), b = ramp_next(&s->part[2]);
+  return (unsigned)r | (unsigned)g << 5 | (unsigned)b << 10;
+}
+
+// A shade of 16 leaves a colour as it is.
+static inline unsigned shaded(unsigned color, unsigned shade) {
+  unsigned result = color & 0x8000;
   for (unsigned bit = 0; bit < 15; bit += 5) {
-    int l = lerp((int)(g[0] >> bit & 31), (int)(g[3] >> bit & 31), row, rows);
-    int r = lerp((int)(g[1] >> bit & 31), (int)(g[2] >> bit & 31), row, rows);
-    int value = (int)(color >> bit & 31) + lerp(l, r, col, cols) - 16;
-    result |= (unsigned)(value < 0 ? 0 : value > 31 ? 31 : value) << bit;
+    const int c = (int)(color >> bit & 31) + (int)(shade >> bit & 31) - 16;
+    result |= (unsigned)(c < 0 ? 0 : c > 31 ? 31 : c) << bit;
   }
   return result;
 }
 
-// Decode one source row before clipping or scaling. End codes count
-// source fetches, including skipped texels in a reduced sprite.
-static void texture(const sat_video *v, const uint8_t *c, unsigned row, unsigned w,
-                    unsigned *pixels) {
-  unsigned mode = word(c + 4), fmt = mode >> 3 & 7, bank = word(c + 6), ends = 0;
-  const uint8_t *p = v->v1 + word(c + 8) * 8;
-  const unsigned mask[] = {15, 15, 63, 127, 255, 65535};
-  for (unsigned k = 0; k < w; k++) {
-    unsigned i = row * w + ((word(c) & 16) ? w - 1 - k : k);
-    unsigned raw = fmt < 2    ? (unsigned)p[i / 2] >> (i & 1 ? 0 : 4) & 15
-                   : fmt == 5 ? word(p + 2 * i)
-                              : p[i];
-    pixels[k] = 65536;
-    if (ends == 2)
-      continue;
-    if (!(mode & 128) && raw == (fmt < 2 ? 15u : fmt == 5 ? 32767u : 255u)) {
-      ++ends;
-      continue;
-    }
-    raw &= mask[fmt];
-    if (!(mode & 64) && (fmt == 5 ? !(raw & 32768) : !raw))
-      continue;
-    pixels[k] = fmt == 1 ? word(v->v1 + bank * 8 + 2 * raw) : (bank & ~mask[fmt]) | raw;
-  }
+// Coordinates and error terms are 13-bit signed numbers.
+static inline int s13(int x) { return (int)((unsigned)(x + 4096) & 8191) - 4096; }
+
+typedef struct {
+  int x, y, texel;
+  unsigned shade;
+} corner;
+
+// One error term: reaching `limit` takes one step and gives `drop` back.
+typedef struct {
+  int error, gain, drop, limit;
+} pace;
+
+static pace pace_of(int distance, int along, int down) {
+  return (pace){s13(-along - 1), 2 * distance, 2 * along, down ? -1 : 0};
+}
+static inline int pace_step(pace *p) {
+  p->error = s13(p->error + p->gain);
+  if (p->error < p->limit)
+    return 0;
+  p->error = s13(p->error - p->drop);
+  return 1;
 }
 
-static int wrap(int x) { return (int)((unsigned)(x + 1024) & 2047) - 1024; }
-static sh2_stop primitive(sat_video *v, const uint8_t *c, const sat_drawing *d, int render) {
-  unsigned ctrl = word(c), op = ctrl & 15, anchor = ctrl >> 8 & 15, mode = word(c + 4),
-           fmt = mode >> 3 & 7;
-  unsigned w = (c[10] & 63) * 8u, h = c[11], g[4] = {0};
-  int x[4], y[4];
-  if ((mode & 0x6000) || (mode & 7) == 5)
-    return SH2_UNSUPPORTED;
-  for (unsigned i = 0; i < 4; i++) {
-    x[i] = wrap(coord(c + 12 + i * 4) + d->x);
-    y[i] = wrap(coord(c + 14 + i * 4) + d->y);
-    if (mode & 4)
-      g[i] = word(v->v1 + word(c + 28) * 8 + 2 * i);
+// An outer edge, walked in `steps` steps although it may be shorter.
+typedef struct {
+  int x, y, dx, dy;
+  unsigned shade;
+  pace advance, along_x, along_y;
+  shade_ramp shades;
+} edge;
+
+static int size_of(int x) { return x < 0 ? -x : x; }
+
+static edge edge_of(const corner *a, const corner *b, int steps, int gouraud) {
+  const int dx = s13(b->x - a->x), dy = s13(b->y - a->y), w = size_of(dx), h = size_of(dy);
+  const int longest = w > h ? w : h;
+  edge e = {.x = a->x, .y = a->y, .dx = dx < 0 ? -1 : 1, .dy = dy < 0 ? -1 : 1};
+  e.along_x = pace_of(w, longest, dy < 0);
+  e.along_y = pace_of(h, longest, dx < 0);
+  e.advance = pace_of(longest, steps, (h > w ? dy : dx) < 0);
+  if (gouraud) {
+    e.shades = shades_of(longest + 1, a->shade, b->shade);
+    e.shade = shades_next(&e.shades);
   }
-  if (op <= 2) {
-    if (fmt > 5 || (c[10] & 192) || !w || !h)
-      return SH2_UNSUPPORTED;
-    unsigned bytes = fmt < 2 ? w * h / 2 : fmt == 5 ? w * h * 2 : w * h;
-    if (word(c + 8) * 8 > sizeof v->v1 - bytes || (fmt == 1 && word(c + 6) * 8 > sizeof v->v1 - 32))
-      return SH2_BAD_INPUT;
-    if (op < 2) {
-      int dx = op ? x[2] - x[0] : (int)w - 1, dy = op ? y[2] - y[0] : (int)h - 1;
-      if (op == 1 && anchor) {
-        if (!(anchor & 3) || anchor < 4)
-          return SH2_UNSUPPORTED;
-        dx = coord(c + 16);
-        dy = coord(c + 18);
-        if (dx < -1024 || dx > 1023 || dy < -1024 || dy > 1023)
-          return SH2_BAD_INPUT;
-        x[0] -= dx * ((int)(anchor & 3) - 1) / 2;
-        y[0] -= dy * ((int)(anchor >> 2) - 1) / 2;
-      }
-      x[3] = x[0];
-      x[1] = x[2] = x[0] + dx;
-      y[1] = y[0];
-      y[2] = y[3] = y[0] + dy;
-    }
-  }
-  if (!render)
-    return SH2_OK;
-  if (op >= 5) {
-    for (unsigned i = 0; i < (op == 6 ? 1u : 4u); ++i) {
-      unsigned b = (i + 1) % 4;
-      int n = distance(x[b] - x[i], y[b] - y[i]);
-      unsigned pair[] = {g[i], g[b], 0, 0};
-      for (int j = 0; j < n || (op == 6 && j == n); ++j) {
-        unsigned color = word(c + 6);
-        if (mode & 4)
-          color = shade(color, pair, 0, 0, j, n);
-        plot(v, d, lerp(x[i], x[b], j, n), lerp(y[i], y[b], j, n), color, mode);
-      }
-    }
-    return SH2_OK;
-  }
-  // Walk the two opposing edges together, even for inverted or
-  // collapsed spans. Each span has its own major axis.
-  int a = distance(x[3] - x[0], y[3] - y[0]), b = distance(x[2] - x[1], y[2] - y[1]);
-  int rows = a > b ? a : b;
-  unsigned pixels[504], previous = UINT32_MAX;
-  for (int j = 0; j <= rows; j++) {
-    int l = lerp(x[0], x[3], j, rows), t = lerp(y[0], y[3], j, rows);
-    int r = lerp(x[1], x[2], j, rows), u = lerp(y[1], y[2], j, rows);
-    int cols = distance(r - l, u - t);
-    if (op <= 2) {
-      unsigned row = (unsigned)j * h / (unsigned)(rows + 1);
-      if (ctrl & 32)
-        row = h - 1 - row;
-      if (previous != row)
-        texture(v, c, row, w, pixels);
-      previous = row;
-    }
-    for (int i = 0; i <= cols; i++) {
-      unsigned color = op <= 2 ? pixels[(unsigned)i * w / (unsigned)(cols + 1)] : word(c + 6);
-      if (color == 65536)
-        continue;
-      if (mode & 4)
-        color = shade(color, g, j, rows, i, cols);
-      plot(v, d, lerp(l, r, i, cols), lerp(t, u, i, cols), color, mode);
-    }
-  }
-  return SH2_OK;
+  return e;
 }
+
+static void edge_step(edge *e, int gouraud) {
+  if (!pace_step(&e->advance))
+    return;
+  if (pace_step(&e->along_x))
+    e->x += e->dx;
+  if (pace_step(&e->along_y))
+    e->y += e->dy;
+  if (gouraud)
+    e->shade = shades_next(&e->shades);
+}
+
+enum { UNSEEN = 65536 };
+
+// What the lines of one command have in common.
+typedef struct {
+  sat_video *v;
+  const sat_drawing *d;
+  uint8_t *fb;
+  unsigned mode, color, solid;
+  // Texture: the row's first byte, the format, the colour bank or the 16 table colours.
+  unsigned row, format, bank, table[16];
+  int ends;
+  int gouraud, inside, outside; // user clipping: draw inside or outside its window
+} brush;
+
+static unsigned texel_of(brush *b, int x) {
+  static const unsigned masks[] = {15, 15, 63, 127, 255};
+  const uint8_t *v1 = b->v->v1;
+  const unsigned fmt = b->format, ends = !(b->mode & 128), blank = !(b->mode & 64);
+  if (fmt >= 5) {
+    const unsigned at = fmt > 5 ? 0 : (b->row + 2 * (unsigned)x) & (sizeof b->v->v1 - 2);
+    const unsigned raw = word(v1 + at);
+    if (ends && (raw & 0xc000) == 0x4000) {
+      --b->ends;
+      return UNSEEN;
+    }
+    return blank && raw < 0x4000 ? raw | UNSEEN : raw;
+  }
+  unsigned raw;
+  if (fmt < 2) {
+    const uint8_t two = v1[(b->row + ((unsigned)x >> 1)) & (sizeof b->v->v1 - 1)];
+    raw = x & 1 ? two & 15u : two >> 4;
+  } else
+    raw = v1[(b->row + (unsigned)x) & (sizeof b->v->v1 - 1)];
+  if (ends && raw == (fmt < 2 ? 15u : 255u)) {
+    --b->ends;
+    return UNSEEN;
+  }
+  const unsigned color = fmt == 1 ? b->table[raw] : b->bank | (raw & masks[fmt]);
+  return blank && !raw ? UNSEEN : color;
+}
+
+static inline int put(const brush *b, int x, int y, unsigned pix, unsigned shade, int seen) {
+  const sat_video *v = b->v;
+  const unsigned mode = b->mode;
+  if (v->interlaced) { // each field holds every other line
+    seen &= (unsigned)(y & 1) == v->odd_lines;
+    y >>= 1;
+  }
+  if ((mode & 0x100) && ((x ^ y) & 1))
+    seen = 0;
+  if (v->tvmr & 1) {
+    uint8_t *p = b->fb + ((v->tvmr & 7) == 3 ? (unsigned)(y & 511) * 512 + (unsigned)(x & 511)
+                                             : (unsigned)(y & 255) * 1024 + (unsigned)(x & 1023));
+    if (seen)
+      *p = (uint8_t)(mode & 0x8000 ? (x & 1 ? *p : *p | 128) : pix);
+    return mode & 0x8001 ? 6 : 1;
+  }
+  uint8_t *p = b->fb + 2 * ((unsigned)(y & 255) * 512 + (unsigned)(x & 511));
+  if (mode & 0x8000) {
+    if (seen)
+      p[0] |= 128;
+    return 6;
+  }
+  if (seen) {
+    const unsigned old = word(p);
+    if (mode & 4)
+      pix = shaded(pix, shade);
+    switch (mode & 7) {
+    case 1: // shadow
+      if (!(old & 0x8000))
+        return 6;
+      pix = 0x8000 | (old & 0x7bde) >> 1;
+      break;
+    case 5: // a shaded shadow is black
+      pix = 0;
+      break;
+    case 2:
+    case 6: // half luminance
+      pix = (pix & 0x8000) | (pix & 0x7bde) >> 1;
+      break;
+    case 3:
+    case 7: // half transparent
+      if (old & 0x8000)
+        pix = (pix + old - ((pix ^ old) & 0x8421)) >> 1;
+      break;
+    default:
+      break;
+    }
+    p[0] = (uint8_t)(pix >> 8);
+    p[1] = (uint8_t)pix;
+  }
+  return mode & 1 ? 6 : 1;
+}
+
+// Draws one line and returns the cycles it takes. `joins` marks a line between two edges, which
+// fills its corners and may be left out when it lies outside the clipping window.
+static int line(brush *b, corner p, corner q, int textured, int joins, int last) {
+  const sat_drawing *d = b->d;
+  int cycles = 8;
+  p.x &= 8191, p.y &= 8191, q.x &= 8191, q.y &= 8191;
+  if (!(b->mode & 0x800)) { // pre-clipping
+    const int left = b->inside ? d->left : 0, top = b->inside ? d->top : 0;
+    const int right = b->inside ? d->end_x : d->right, bottom = b->inside ? d->end_y : d->bottom;
+    cycles += 4;
+    // Both ends beyond one side. Bit 12 is the sign of a 13-bit coordinate.
+    const int beyond = (((right - p.x) & (right - q.x)) | ((p.x - left) & (q.x - left)) |
+                        ((bottom - p.y) & (bottom - q.y)) | ((p.y - top) & (q.y - top))) &
+                       4096;
+    if (beyond) {
+      if (joins && !last)
+        return cycles;
+      q = p; // a point is left of it
+    } else if (p.y == q.y && (p.x > right || (b->inside && p.x < left))) {
+      const corner swap = p; // a flat line that starts outside is drawn from its other end
+      p = q;
+      q = swap;
+    }
+  }
+  const int dx = s13(q.x - p.x), dy = s13(q.y - p.y), w = size_of(dx), h = size_of(dy);
+  const int longest = w > h ? w : h, sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1, tall = h > w;
+  const int limit = joins ? 1 : (tall ? dy : dx) < 0 ? -1 : 0;
+  const int gain = 2 * (tall ? w : h), drop = 2 * longest;
+  int error = s13(-longest - 1 + (joins != 0));
+  // Where the corner pixel lies from the longer axis's step.
+  int cx = 0, cy = 0;
+  if (tall ? sx == sy : sx != sy)
+    cx = tall ? sx : -sx, cy = tall ? -sy : sy;
+  shade_ramp shades = {0};
+  if (b->gouraud)
+    shades = shades_of(longest + 1, p.shade, q.shade);
+  ramp along = {0};
+  unsigned pix = b->color;
+  int seen = b->solid != 0;
+  if (textured) {
+    b->ends = 2;
+    if ((b->mode & 0x1000) && longest < size_of(q.texel - p.texel)) { // every other texel
+      b->ends = INT32_MAX;
+      along = ramp_of(longest + 1, p.texel >> 1, q.texel >> 1, 2);
+      along.value |= (int)b->v->odd_texels;
+    } else
+      along = ramp_of(longest + 1, p.texel, q.texel, 1);
+    pix = texel_of(b, along.value);
+  }
+  int x = p.x & 2047, y = p.y & 2047, entered = 0;
+  const int right = d->right & 1023, bottom = d->bottom & 1023, left = d->left & 1023;
+  const int top = d->top & 1023, end_x = d->end_x & 1023, end_y = d->end_y & 1023;
+  for (int i = 0; i <= longest; ++i) {
+    if (textured) {
+      while (along.error >= 0) {
+        along.value += along.step;
+        along.error -= along.drop;
+        pix = texel_of(b, along.value);
+        if (!(b->mode & 128) && b->ends <= 0)
+          return cycles;
+      }
+      along.error += along.gain;
+      seen = pix < UNSEEN;
+    }
+    const unsigned shade = b->gouraud ? shades_next(&shades) : 0;
+    int corners = 0, px[2], py[2];
+    if (i) {
+      if (tall)
+        y = (y + sy) & 2047;
+      else
+        x = (x + sx) & 2047;
+      error = s13(error + gain);
+      if (error >= limit) {
+        error = s13(error - drop);
+        if (joins) {
+          px[0] = (x + cx) & 2047;
+          py[0] = (y + cy) & 2047;
+          corners = 1;
+        }
+        if (tall)
+          x = (x + sx) & 2047;
+        else
+          y = (y + sy) & 2047;
+      }
+    }
+    px[corners] = x;
+    py[corners] = y;
+    for (int k = 0; k <= corners; ++k) {
+      const int on_screen = px[k] <= right && py[k] <= bottom;
+      const int in_window = px[k] >= left && px[k] <= end_x && py[k] >= top && py[k] <= end_y;
+      // Once it has been inside, the line ends where it leaves.
+      if (b->inside ? in_window : on_screen)
+        entered = 1;
+      else if (entered)
+        return cycles;
+      const int visible = on_screen && (!b->inside || in_window) && !(b->outside && in_window);
+      cycles += put(b, px[k], py[k], pix & 0xffff, shade, seen && visible);
+    }
+  }
+  return cycles;
+}
+
+static int coordinate(const uint8_t *p) { return s13((int)word(p)); }
+
+// Whether polygons and lines show at all: the chip takes the transparency rules from the texture
+// format bits, and tests the last word of its memory with them.
+static unsigned opaque(const sat_video *v, unsigned mode) {
+  brush b = {.v = (sat_video *)(uintptr_t)v, .mode = mode, .format = mode >> 3 & 7};
+  if (b.format > 5)
+    return 1;
+  return texel_of(&b, -1) < UNSEEN;
+}
+
+// Executes one drawing command. Returns its cycles.
+static int primitive(sat_video *v, const uint8_t *c, const sat_drawing *d) {
+  const unsigned ctrl = word(c), op = ctrl & 7, mode = word(c + 4), color = word(c + 6);
+  const int w = (c[10] & 63) * 8, h = c[11], gouraud = (mode & 0x8004) == 4;
+  corner p[4] = {{0}};
+  int cycles = 0;
+  for (unsigned i = 0; i < 4; ++i) {
+    p[i].x = coordinate(c + 12 + i * 4);
+    p[i].y = coordinate(c + 14 + i * 4);
+  }
+  if (op == 0) {
+    p[1].x = p[2].x = p[0].x + (w ? w - 1 : 0);
+    p[3].x = p[0].x;
+    p[1].y = p[0].y;
+    p[2].y = p[3].y = p[0].y + (h ? h - 1 : 0);
+  } else if (op == 1) {
+    // A zoom point and a size, or two opposite corners.
+    const unsigned zoom = ctrl >> 8 & 15;
+    const corner at = p[0], size = p[1], far = p[2];
+    int left = at.x, right = at.x, top = at.y, bottom = at.y;
+    switch (zoom & 3) {
+    case 0:
+      right = far.x;
+      break;
+    case 1:
+      right += size.x;
+      break;
+    case 2:
+      left -= size.x >> 1, right += (size.x + 1) >> 1;
+      break;
+    default:
+      left -= size.x;
+    }
+    switch (zoom >> 2) {
+    case 0:
+      bottom = far.y;
+      break;
+    case 1:
+      bottom += size.y;
+      break;
+    case 2:
+      top -= size.y >> 1, bottom += (size.y + 1) >> 1;
+      break;
+    default:
+      top -= size.y;
+    }
+    p[0].x = p[3].x = left, p[1].x = p[2].x = right;
+    p[0].y = p[1].y = top, p[2].y = p[3].y = bottom;
+  }
+  for (unsigned i = 0; i < 4; ++i) {
+    p[i].x += d->x;
+    p[i].y += d->y;
+    if (mode & 4)
+      p[i].shade = word(v->v1 + ((word(c + 28) * 8 + 2 * i) & (sizeof v->v1 - 2)));
+  }
+  brush b = {.v = v, .d = d, .fb = v->fb[v->front ^ 1], .mode = mode, .color = color};
+  b.gouraud = gouraud;
+  b.inside = (mode & 0x600) == 0x400;
+  b.outside = (mode & 0x600) == 0x600;
+  if (op >= 4) {
+    b.solid = opaque(v, mode);
+    if (op > 4) {
+      for (unsigned i = 0; i < (op & 1 ? 4u : 1u); ++i)
+        cycles += line(&b, p[i], p[(i + 1) & 3], 0, 0, 1);
+      return cycles;
+    }
+  } else {
+    static const unsigned masks[] = {15, 15, 63, 127, 255, 0, 0, 0};
+    b.format = mode >> 3 & 7;
+    b.bank = color & ~masks[b.format];
+    if (b.format == 1)
+      for (unsigned i = 0; i < 16; ++i)
+        b.table[i] = word(v->v1 + (((color & ~3u) * 8 + 2 * i) & (sizeof v->v1 - 2)));
+    cycles += b.format == 1 ? 16 : 0;
+  }
+  // The longest side of either edge decides how many lines join them.
+  int steps = 0;
+  const int spans[] = {p[3].x - p[0].x, p[3].y - p[0].y, p[2].x - p[1].x, p[2].y - p[1].y};
+  for (unsigned i = 0; i < 4; ++i)
+    if (size_of(s13(spans[i])) > steps)
+      steps = size_of(s13(spans[i]));
+  steps &= 4095;
+  edge l = edge_of(&p[0], &p[3], steps, gouraud), r = edge_of(&p[1], &p[2], steps, gouraud);
+  const int textured = op < 4, last = h ? h - 1 : 0;
+  const unsigned stride = (unsigned)w >> (b.format < 2 ? 1 : 0) << (b.format == 5 ? 1 : 0);
+  const unsigned base = word(c + 8) * 8 & (b.format == 5 ? ~15u : ~0u);
+  ramp rows = ctrl & 32 ? ramp_of(steps + 1, last, 0, 1) : ramp_of(steps + 1, 0, last, 1);
+  const int texels[] = {ctrl & 16 ? (w ? w - 1 : 0) : 0, ctrl & 16 ? 0 : (w ? w - 1 : 0)};
+  for (int i = steps; i >= 0; --i) {
+    if (textured)
+      b.row = base + (unsigned)ramp_next(&rows) * stride;
+    const corner a = {l.x, l.y, texels[0], l.shade}, z = {r.x, r.y, texels[1], r.shade};
+    cycles += line(&b, a, z, textured, 1, !i);
+    edge_step(&l, gouraud);
+    edge_step(&r, gouraud);
+  }
+  return cycles;
+}
+
 // Snapshot command words and the effective clip at issue. Texture, lookup
 // and Gouraud data are sampled when the corresponding primitive executes.
 static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
   int max_x = (v->tvmr & 7) == 1 ? 1023 : 511, max_y = (v->tvmr & 7) == 3 ? 511 : 255;
   sat_drawing d = {max_x, max_y, 0, 0, 0, 0, max_x, max_y};
   unsigned pc = 0, ret = 0;
-  unsigned left = v->upper >> 9, right = v->lower >> 9;
-  unsigned top = v->upper & 511, bottom = v->lower & 511;
-  if (left > right || right >= ((v->tvmr & 7) == 3 ? 32u : 64u) || top > bottom ||
-      bottom > (unsigned)max_y)
-    return SH2_BAD_INPUT;
+  uint32_t seen[SAT_DRAW_LIMIT] = {0}; // where each command returns to, and one more
   for (unsigned i = 1; i <= SAT_DRAW_LIMIT; ++i) {
     if (now > UINT64_MAX - i)
       return SH2_CYCLE_OVERFLOW;
@@ -1063,6 +1453,8 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
       return SH2_BAD_INPUT;
     const uint8_t *c = v->v1 + pc;
     unsigned ctrl = word(c);
+    const int again = seen[pc / 32] == ret + 1;
+    seen[pc / 32] = ret + 1;
     if (list) {
       list[i - 1].clip = d;
       list[i - 1].address = pc / 8;
@@ -1072,6 +1464,13 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
     // start automatic drawing before its list is complete; the hardware then
     // chains zero-size sprites through cleared VRAM and draws nothing more.
     // This approximation is not hardware-qualified.
+    // A list that leads back to itself has no end: the chip draws it over and over until the
+    // frame change stops it, and never reports that it is done. Once is enough here.
+    if (again) {
+      if (list)
+        list[i - 1].bytes[0] = 0xff;
+      return SH2_OK;
+    }
     static const uint8_t unwritten[32];
     if (!memcmp(c, unwritten, 32)) {
       if (list)
@@ -1079,49 +1478,32 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
       return SH2_OK;
     }
     if (ctrl & 0x8000)
-      return ret ? SH2_BAD_INPUT : SH2_OK;
-    // The zoom point (bits 8-11) only applies to scaled sprites and is
-    // ignored by the other commands (not hardware-qualified).
-    if ((ctrl & ~0x7f3fu) || ((ctrl & 48) && (ctrl & 15) > 2))
-      return SH2_UNSUPPORTED;
-    if (!(ctrl & 0x4000)) {
-      sh2_stop result = SH2_OK;
+      return SH2_OK;
+    if (!(ctrl & 0x4000))
       switch (ctrl & 15) {
       case 8:
-        d.left = coord(c + 12);
-        d.top = coord(c + 14);
-        d.end_x = coord(c + 20);
-        d.end_y = coord(c + 22);
-        if (d.left < 0 || d.end_x > max_x || d.top < 0 || d.end_y > max_y || d.left > d.end_x ||
-            d.top > d.end_y)
-          return SH2_BAD_INPUT;
+      case 11:
+        d.left = (int)(word(c + 12) & 8191);
+        d.top = (int)(word(c + 14) & 8191);
+        d.end_x = (int)(word(c + 20) & 8191);
+        d.end_y = (int)(word(c + 22) & 8191);
         break;
       case 9:
-        d.right = coord(c + 20);
-        d.bottom = coord(c + 22);
-        if (d.right < 0 || d.right > max_x || d.bottom < 0 || d.bottom > max_y)
-          return SH2_BAD_INPUT;
+        d.right = (int)(word(c + 20) & 8191);
+        d.bottom = (int)(word(c + 22) & 8191);
         break;
-      case 10:
-        d.x = coord(c + 12);
-        d.y = coord(c + 14);
-        if (d.x < -1024 || d.x > 1023 || d.y < -1024 || d.y > 1023)
-          return SH2_BAD_INPUT;
+      case 10: // 11-bit signed numbers
+        d.x = (int)((word(c + 12) + 1024) & 2047) - 1024;
+        d.y = (int)((word(c + 14) + 1024) & 2047) - 1024;
         break;
-      case 0:
-      case 1:
-      case 2:
-      case 4:
-      case 5:
-      case 6:
-        result = primitive(v, c, &d, 0);
-        break;
-      default:
+      case 12:
+      case 13:
+      case 14:
+      case 15:
         return SH2_UNSUPPORTED;
+      default:
+        break;
       }
-      if (result != SH2_OK)
-        return result;
-    }
     switch ((ctrl >> 12) & 3) {
     case 0:
       pc += 32;
@@ -1129,16 +1511,12 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
     case 1:
       pc = word(c + 2) * 8;
       break;
-    case 2:
-      if (ret)
-        return SH2_BAD_INPUT;
-      ret = pc + 32;
+    case 2: // one level: a call inside a call keeps the first return address
+      ret = ret ? ret : pc + 32;
       pc = word(c + 2) * 8;
       break;
     case 3:
-      if (!ret)
-        return SH2_BAD_INPUT;
-      pc = ret;
+      pc = ret ? ret : pc + 32;
       ret = 0;
       break;
     }
@@ -1146,23 +1524,62 @@ static sh2_stop prepare(sat_video *v, uint64_t now, sat_draw_command *list) {
   return SH2_BAD_INPUT;
 }
 
-// Rewalk the validated, unchanged VRAM before erasing. This keeps invalid
-// lists atomic without putting a full VRAM-sized snapshot on the C stack.
+// Rewalk the validated, unchanged VRAM. This keeps invalid lists atomic
+// without putting a full VRAM-sized snapshot on the C stack.
 static void issue(sat_video *v, uint64_t now) {
   (void)prepare(v, now, v->list);
-  unsigned left = v->upper >> 9, right = v->lower >> 9;
-  unsigned top = v->upper & 511, bottom = v->lower & 511;
-
-  for (unsigned y = top; y <= bottom; ++y)
-    for (unsigned x = left * 8; x < (right + 1) * 8; ++x) {
-      uint8_t *pixel = v->fb[v->front ^ 1] + 2 * (y * ((v->tvmr & 7) == 3 ? 256u : 512u) + x);
-      pixel[0] = (uint8_t)(v->erase >> 8);
-      pixel[1] = (uint8_t)v->erase;
-    }
-
+  v->drawn = 0;
   v->cursor = 0;
   v->copr = 0;
   v->done = now + 1;
+}
+
+// Clears the buffer on display, once its picture is out.
+static void clear(sat_video *v) {
+  const unsigned left = v->clear_from >> 9, right = v->clear_to >> 9;
+  const unsigned top = v->clear_from & 511, bottom = v->clear_to & 511;
+  for (unsigned y = top; y <= bottom; ++y)
+    for (unsigned x = left * 8; x < (right + 1) * 8; ++x) {
+      // The registers reach past the buffer; its address wraps.
+      uint8_t *pixel =
+          v->fb[v->front] + (2 * (y * (v->clear_wide ? 256u : 512u) + x) & (sizeof v->fb[0] - 1));
+      pixel[0] = (uint8_t)(v->clear_fill >> 8);
+      pixel[1] = (uint8_t)v->clear_fill;
+    }
+}
+
+// The start of a field. The buffers change places, every field or when it was asked for; a
+// drawing that is not done then is cut short. The new picture's buffer is cleared while it is
+// shown, by the registers as they are now, or only when that was asked for.
+// (Mednafen reference, not hardware-qualified.)
+static sh2_stop change(sat_video *v) {
+  const int swap = !v->manual || (v->asked && v->exchange);
+  if (swap && v->automatic) {
+    sh2_stop status = prepare(v, v->edge, NULL);
+    if (status != SH2_OK)
+      return status;
+  }
+  if (v->noted &&
+      (v->clearing || (v->tvmr & 8) || swap)) // they show the buffer that is about to go
+    draw_early(v);
+  if (v->clearing || (v->tvmr & 8))
+    clear(v);
+  if (swap) {
+    v->lopr = v->copr;
+    v->front ^= 1;
+    v->before = v->drawn;
+    v->drawn = 0;
+    v->done = 0;
+    v->clear_from = v->upper;
+    v->clear_to = v->lower;
+    v->clear_fill = v->erase;
+    v->clear_wide = (v->tvmr & 7) == 3;
+    if (v->automatic)
+      issue(v, v->edge);
+  }
+  v->clearing = !v->manual || (v->asked && !v->exchange);
+  v->asked = 0;
+  return SH2_OK;
 }
 
 void sat_video_init(sat_video *v, uint64_t now) {
@@ -1231,8 +1648,11 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
   }
   if (w == 1)
     return SH2_BUS_ERROR;
-  if (a - SAT_CRAM <= sizeof v->cram - w)
+  if (a - SAT_CRAM <= sizeof v->cram - w) {
+    if (write && !(reg(v, 14) & 0x3000)) // 1024 colours: both halves hold the same
+      (void)memory(v->cram + ((a - SAT_CRAM) ^ 2048), w, write, value);
     return memory(v->cram + (a - SAT_CRAM), w, write, value);
+  }
   // A longword access to the 16-bit VDP2 register block is two word
   // accesses, high word first (not hardware-qualified).
   if (w == 4 && a - SAT_TVMD <= 0x11c) {
@@ -1247,7 +1667,7 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
   if (w != 2)
     return SH2_BUS_ERROR;
   if (a == SAT_PTMR - 4 && write) {
-    if ((*value & ~11u) || v->done)
+    if (*value & ~11u)
       return SH2_UNSUPPORTED;
     if ((v->tvmr & 7) != (*value & 7)) {
       v->lower = (*value & 7) == 3 ? (31 << 9) | 511 : (63 << 9) | 255;
@@ -1257,7 +1677,6 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
   }
   if (a == SAT_PTMR + 8 && write) {
     v->done = 0;
-    v->automatic = 0;
     return SH2_OK;
   }
   if ((a == SAT_PTMR + 14 || a == SAT_PTMR + 16) && !write) {
@@ -1274,23 +1693,26 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
     return SH2_OK;
   }
   if (a == SAT_PTMR - 2 && write) {
-    unsigned mode = *value & 65535;
-    if (mode != 0 && mode != 2 && mode != 3)
-      return SH2_UNSUPPORTED;
-    v->manual = mode != 0;
-    v->exchange = mode == 3;
+    // Frame change control, and double interlace: draw only the odd or even lines, and which
+    // texels a high-speed-shrunk sprite takes.
+    v->manual = *value >> 1 & 1;
+    v->exchange = *value & 1;
+    v->asked |= v->manual;
+    v->interlaced = (*value & 8) != 0;
+    v->odd_lines = (*value & 4) != 0;
+    v->odd_texels = (*value & 16) != 0;
     return SH2_OK;
   }
   if (a == SAT_PTMR && write && (*value & 65535) == 1) {
-    if (v->done || v->drawn)
-      return SH2_BUS_ERROR;
     sh2_stop status = prepare(v, now, NULL);
-    if (status == SH2_OK)
+    if (status == SH2_OK) {
+      v->automatic = 0;
       issue(v, now);
+    }
     return status;
   }
   if (a == SAT_PTMR + 12 && !write) {
-    *value = v->drawn ? 2 : 0;
+    *value = (v->drawn ? 2u : 0u) | v->before;
     return SH2_OK;
   }
   unsigned off = a - SAT_TVMD;
@@ -1338,28 +1760,28 @@ sh2_stop sat_video_edge(sat_video *v) {
     const sat_draw_command *cmd = &v->list[v->cursor];
     unsigned ctrl = word(cmd->bytes);
     if (!(ctrl & 0x8000)) {
-      if (!(ctrl & 0x4000) && (ctrl & 15) < 8) {
-        sh2_stop status = primitive(v, cmd->bytes, &cmd->clip, 1);
-        if (status != SH2_OK)
-          return status;
-      }
+      int cycles = 16; // the fetch
+      if (!(ctrl & 0x4000) && (ctrl & 15) < 8)
+        cycles += primitive(v, cmd->bytes, &cmd->clip);
+      // Refresh and the display take their share of the chip's memory (Mednafen reference).
+      cycles += cycles * (v->tvmr & 1 ? 24 : 48) / 256;
       v->copr = v->list[++v->cursor].address;
-      ++v->done;
+      v->done += (unsigned)cycles;
       return SH2_OK;
     }
     v->done = 0;
-    v->drawn = 1;
-    latch(v, SAT_DRAW);
+    if (cmd->bytes[0] != 0xff) { // else it has no end
+      v->drawn = 1;
+      latch(v, SAT_DRAW);
+    }
     return SH2_OK;
   }
   unsigned active = (word(v->reg) & 1) ? 1408u : 1280u;
   unsigned ticks = v->hblank ? active : (active == 1408 ? 408u : 428u);
   if (UINT64_MAX - v->edge < ticks)
     return SH2_CYCLE_OVERFLOW;
-  int restart = v->hblank && v->line + 1 == v->lines && v->automatic && !v->done &&
-                (!v->drawn || !v->manual || v->exchange);
-  if (restart) {
-    sh2_stop status = prepare(v, v->edge, NULL);
+  if (v->hblank && v->line + 1 == v->lines) {
+    sh2_stop status = change(v);
     if (status != SH2_OK)
       return status;
   }
@@ -1375,16 +1797,6 @@ sh2_stop sat_video_edge(sat_video *v) {
     if (!v->line && (v->timer & 1) && !v->compare)
       latch(v, SAT_TIMER0);
     if (!v->line) {
-      if (!v->done && ((v->drawn && !v->manual) || v->exchange)) {
-        v->lopr = v->copr;
-        if (v->noted) // they show the buffer that is about to go
-          draw_early(v);
-        v->front ^= 1;
-        v->drawn = 0;
-      }
-      v->exchange = 0;
-      if (restart)
-        issue(v, v->edge);
       latch(v, SAT_VOUT);
     } else if (v->line == v->height) {
       ++v->frames;

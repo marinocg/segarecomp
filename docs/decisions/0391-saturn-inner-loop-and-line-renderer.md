@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-22
-- Context: ADR 0385–0390.
+- Context: ADR 0385–0390. Amended by [ADR 0395](0395-saturn-second-title.md): the SH-2s may now run a little ahead of
+  each other, and `--lockstep` is the fast path that equals the reference.
 
 ## Context
 

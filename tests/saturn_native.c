@@ -29,6 +29,14 @@ static uint32_t get(sh2_state *s, uint32_t a, unsigned w) {
   return x;
 }
 
+// An access to nothing completes, changes nothing and is counted. A load gives `value`.
+static void gap(sh2_state *s, uint32_t a, unsigned w, int write, uint32_t value) {
+  const uint64_t before = m.ignored;
+  uint32_t x = 0x12345678;
+  assert(sat_bus(s->ctx, a, w, write, &x) == SH2_OK && m.ignored == before + 1);
+  assert(write || x == (value & sh2_mask(w)));
+}
+
 static void memory(void) {
   boot();
   assert(sat_init(&m, NULL, SAT_HZ) == SH2_BAD_INPUT);
@@ -44,7 +52,11 @@ static void memory(void) {
     store(slave, end - 4, 2, 0x4321);
     assert(get(master, end - 4, 4) == 0x432156ab);
     // Work RAM-H repeats through 0x07ffffff, so only the low bank ends here.
-    uint32_t invalid[] = {i ? SAT_HIGH + SAT_HIGH_WINDOW : end, end - 3, 0, 0x86000000, 0x05d00000, UINT32_MAX};
+    if (!i)
+      gap(master, end, 4, 1, 0);
+    gap(master, 0, 4, 1, 0);
+    gap(master, 0x05d00000, 4, 1, 0);
+    uint32_t invalid[] = {end - 3, 0x86000000, UINT32_MAX};
     uint32_t x = 0;
     for (unsigned j = 0; j < sizeof invalid / sizeof *invalid; ++j)
       assert(sat_bus(master->ctx, invalid[j], 4, 1, &x) == SH2_BUS_ERROR);
@@ -55,7 +67,10 @@ static void memory(void) {
   assert(get(slave, SAT_LOW, 4) == 0x1234abcd);
   store(slave, SAT_LOW + SAT_SIZE - 2, 2, 0x5678);
   assert(get(master, 0x20000000u + SAT_LOW + 2 * SAT_SIZE - 2, 2) == 0x5678);
-  assert(sat_bus(master->ctx, SAT_LOW + 2 * SAT_SIZE, 4, 1, &rejected) == SH2_BUS_ERROR);
+  gap(master, SAT_LOW + 2 * SAT_SIZE, 4, 1, 0);
+  // The bus has 27 address lines, so the two bits above them select nothing.
+  store(master, 0x20000000u + SAT_HIGH, 4, 0x13579bdf);
+  assert(get(master, 0x38000000u + SAT_HIGH, 4) == 0x13579bdf);
   m.va2_low_mirror = 0;
   // Mirrors share the same bytes, including the cache-through alias.
   assert(get(master, SAT_HIGH + SAT_SIZE + SAT_SIZE - 4, 4) == 0x432156ab);
@@ -214,7 +229,6 @@ static void controls(void) {
   assert(sat_run(&m, 1) == SH2_BUDGET && m.completed == 1 && slave->pc == 0x8000);
   assert(sat_bus(master->ctx, SAT_COMREG, 1, 1, &x) == SH2_BUS_ERROR);
   assert(sat_run(&m, 1) == SH2_BUDGET && slave->pending);
-  assert(sat_bus(master->ctx, SAT_TO_SLAVE, 4, 1, &x) == SH2_BUS_ERROR);
   slave->sr = 0xf0;
   store(master, SAT_TO_SLAVE, 2, 0);
   assert(m.chip[1].capture && !m.chip[0].capture);
@@ -542,7 +556,10 @@ static void registers(void) {
   assert(sat_fill(&m.chip[0]) == SH2_OK);
   store(master, 0xfffffe92, 1, 16);
   assert(!m.chip[0].line_valid && !get(master, 0xfffffe92, 1));
-  assert(sat_bus(master->ctx, SAT_SCU, 2, 1, &x) == SH2_BUS_ERROR);
+  // Fewer than four bytes reach their lanes of a register.
+  store(master, SAT_SCU, 4, SAT_ABUS);
+  store(master, SAT_SCU + 2, 2, 0x124);
+  assert(get(master, SAT_SCU, 4) == SAT_ABUS + 0x124 && get(master, SAT_SCU + 3, 1) == 0x24);
   assert(sat_bus(master->ctx, SAT_SCU + 20, 4, 1, &x) == SH2_UNSUPPORTED);
   assert(get(master, SAT_SCU + 0xa0, 4) == 0xbfff);
   store(master, SAT_SCU, 4, SAT_ABUS);
@@ -709,26 +726,26 @@ static void windows(void) {
     for (unsigned w = 1; w <= 4; w *= 2) {
       uint32_t v = 1;
       assert(get(s, 0x20000000, w) == get(s, 0, w));
-      assert(sat_bus(s->ctx, SAT_ROM_SIZE - w, w, 1, &v) == SH2_BUS_ERROR);
-      assert(sat_bus(s->ctx, SAT_ROM_SIZE, w, 0, &v) == SH2_BUS_ERROR);
-      assert(sat_bus(s->ctx, SAT_BACKUP, w, 1, &v) == SH2_BUS_ERROR);
+      gap(s, SAT_ROM_SIZE - w, w, 1, 0);
+      gap(s, SAT_ROM_SIZE, w, 0, 0);
+      store(s, SAT_BACKUP, w, v); // the even bytes float
+      assert(get(s, SAT_BACKUP, w) == (w == 1 ? 0xffu : w == 2 ? 0xff01u : 0xff00ff01u));
       for (unsigned j = 0; j < 2; ++j) {
         uint32_t a = (j ? SAT_HIGH : SAT_LOW) + SAT_SIZE - w;
         store(s, a | 0x20000000, w, 0xdeadbeef);
         assert(get(s, a, w) == (0xdeadbeef & sh2_mask(w)));
         if (!j) // Work RAM-H repeats past its first megabyte.
-          assert(sat_bus(s->ctx, 0x20000000 + a + w, w, 0, &v) == SH2_BUS_ERROR);
+          gap(s, 0x20000000 + a + w, w, 0, 0);
         else
           assert(get(s, 0x20000000 + a + w, w) == get(s, SAT_HIGH, w));
       }
     }
     store(s, 0x2018ffff, 1, 77);
     assert(get(s, 0x18ffff, 1) == 77);
-    uint32_t x = 0;
-    assert(sat_bus(s->ctx, 0x190001, 1, 1, &x) == SH2_BUS_ERROR);
-    assert(sat_bus(s->ctx, SAT_ABUS, 1, 1, &x) == SH2_BUS_ERROR);
+    gap(s, 0x190001, 1, 1, 0);
+    gap(s, SAT_ABUS, 1, 1, 0);
     assert(get(s, SAT_ABUS + 1023, 1) == 0);
-    assert(sat_bus(s->ctx, SAT_ABUS + 1024, 1, 0, &x) == SH2_BUS_ERROR);
+    gap(s, SAT_ABUS + 1024, 1, 0, UINT32_MAX); // the lines of the slot float high
   }
   assert(sat_dma_start(&m, SAT_ABUS, 0x26000000, 4) == SH2_BAD_INPUT);
   master->reset = SH2_POWER_ON;

@@ -13,8 +13,8 @@ int main(int argc, char **argv) {
   // names by source, instead of sound RAM images (ADR 0387).
   if (argc >= 5 && std::string_view(argv[1]) == "--map") {
     saturn::LoadedMap loaded;
-    return saturn::load_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)}, loaded,
-                            std::cerr) &&
+    return saturn::load_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)},
+                            loaded, std::cerr) &&
                    mapped_program(loaded, std::cout, std::cerr)
                ? 0
                : 2;

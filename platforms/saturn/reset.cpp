@@ -22,7 +22,8 @@ extern const char sat_firmware_digest[], sat_disc_digest[];
 extern const unsigned sat_dynamic_count;
 extern const uint32_t sat_dynamic_ids[], sat_dynamic_sizes[], sat_dynamic_track[];
 extern const uint8_t *const sat_dynamic_data[];
-extern const unsigned sat_profile[3]; // the map's region, va2_low_mirror, defer_slot_irq
+extern const unsigned
+    sat_profile[4]; // the map's region, va2_low_mirror, defer_slot_irq, analog_pad
 extern const unsigned sat_derivation_count;
 extern const uint32_t sat_derivation_words[];
 extern const uint8_t sat_derivation_bytes[];
@@ -70,9 +71,8 @@ static bool write_shot(const std::string &prefix, const sat_video &v) {
   for (unsigned y = 0; y < h; ++y)
     for (unsigned x = 0; x < w; ++x) {
       unsigned c = v.frame[y][x];
-      const char rgb[3] = {static_cast<char>((c & 31) << 3),
-                           static_cast<char>(((c >> 5) & 31) << 3),
-                           static_cast<char>(((c >> 10) & 31) << 3)};
+      const char rgb[3] = {static_cast<char>(c & 255), static_cast<char>(c >> 8 & 255),
+                           static_cast<char>(c >> 16 & 255)};
       out.write(rgb, 3);
     }
   return static_cast<bool>(out);
@@ -131,7 +131,7 @@ int main(int argc, char **argv) {
               << "\",\"derivations\":" << sat_derivation_count << "}\n";
     return 0;
   }
-  bool clock_set = false, va2 = false, defer_irq = false, reference = false;
+  bool clock_set = false, va2 = false, defer_irq = false, reference = false, lockstep = false;
   unsigned region = 0, fields = 0;
   std::string_view derive;
   std::string inputs, shots, backup, wave, state_in, state_out;
@@ -145,6 +145,8 @@ int main(int argc, char **argv) {
       va2 = true;
     else if (flag == "--reference" && !reference)
       reference = true;
+    else if (flag == "--lockstep" && !lockstep)
+      lockstep = true;
     else if (flag == "--defer-slot-irq" && !defer_irq)
       defer_irq = true;
     else if (flag.starts_with("--derive=") && derive.empty() && flag.size() > 9)
@@ -284,6 +286,7 @@ int main(int argc, char **argv) {
   board.va2_low_mirror = va2 || sat_profile[1];
   board.defer_slot_irq = defer_irq || sat_profile[2];
   board.fast = !reference;
+  board.lead = reference || lockstep ? 0 : SAT_LEAD;
   board.field_yield = 1;
   board.smpc.time_set = clock_set;
   board.smpc.region = static_cast<uint8_t>(region ? region : sat_profile[0]);
@@ -373,6 +376,7 @@ int main(int argc, char **argv) {
     std::cerr << SDL_GetError() << '\n';
     return 1;
   }
+  display.allow_analog(sat_profile[3] != 0);
 #endif
 #ifdef SATURN_DISPLAY
   States states;
