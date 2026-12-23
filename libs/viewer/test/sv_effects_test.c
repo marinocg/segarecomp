@@ -55,6 +55,25 @@ static void test_blend(void) {
   CHECK(blend(SV_BLEND_CHECKER_LINES) == 0, "two close stems, as in a letter, are no pattern");
 }
 
+/* A picture cut out of a wider one is blended up to its outermost columns as the wider one is there: no line shows where the two meet. */
+static void test_blend_edges(void) {
+  enum { CUT = 5, PART = W - 2 * CUT };
+  static uint8_t part[PART * H * 3], got[PART * H * 3];
+  int kind, x, y;
+  for (kind = 0; kind < 4; ++kind) {   /* stripes and a checkerboard, each beginning with either colour */
+    for (y = 0; y < H; ++y) for (x = 0; x < W; ++x) px(x, y, (((kind < 2 ? x : x + y) + kind) & 1) != 0 ? 200u : 40u);
+    for (y = 0; y < H; ++y) memcpy(part + y * PART * 3, in + (y * W + CUT) * 3, PART * 3u);
+    (void)blend(SV_BLEND_CHECKER_LINES);
+    (void)sv_fx_blend(part, got, PART, H, PART * 3u, SV_BLEND_CHECKER_LINES);
+    for (y = 2; y < H - 2; ++y) CHECK(memcmp(got + y * PART * 3, out + (y * W + CUT) * 3, PART * 3u) == 0, "the cut picture matches the wide one");
+  }
+  CHECK(sv_fx_blend(part, got, PART, H, PART * 3u, SV_BLEND_CHECKER) > 0 && got[10 * PART * 3] == 120 && got[(11 * PART - 1) * 3] == 120, "a checkerboard also in its own mode");
+  fill(0);
+  for (y = 4; y < 16; ++y) { px(0, y, 255); px(2, y, 255); px(W - 1, y, 255); }
+  px(0, 20, 255);
+  CHECK(blend(SV_BLEND_CHECKER_LINES) == 0, "stems and dots at the edge are untouched");
+}
+
 static void test_anaglyph(void) {
   uint8_t l[6] = {255, 0, 0, 10, 20, 30}, r[6] = {1, 2, 3, 40, 50, 60}, keep[6];
   memcpy(keep, l, 6);
@@ -153,6 +172,7 @@ static void volume_test(void) {   /* ADR 0379: the pure half of the 3D Volume ef
 int main(void) {
   volume_test();
   test_blend();
+  test_blend_edges();
   test_anaglyph();
   test_plan();
   test_settings();
