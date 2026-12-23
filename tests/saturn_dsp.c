@@ -24,6 +24,21 @@ int main(void) {
                                 {1, SAT_LOW, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
   assert(sat_init(&m, vectors, SAT_HZ) == SH2_OK);
   m.chip[0].cpu.sleeping = 1;
+#ifdef TEST_SELECT
+  // Two compiled programs: the start picks the one the guest loaded, and the
+  // first stays selectable after the second ran (ADR 0387).
+  m.dsp.image = &sat_compiled_dsp;
+  for (unsigned round = 0; round < 3; ++round) {
+    const sat_dsp_image *want = round == 1 ? sat_compiled_dsp.next : &sat_compiled_dsp;
+    assert(want && put(0x80, 0x8000) == SH2_OK);
+    for (unsigned i = 0; i < want->count; ++i)
+      assert(put(0x84, want->words[i]) == SH2_OK);
+    assert(put(0x80, 0x18000) == SH2_OK && m.dsp.active == want);
+    assert(sat_run(&m, want->count) == SH2_BUDGET && !m.dsp.due && m.dsp.pc == want->count);
+  }
+  assert(put(0x80, 0x8000) == SH2_OK && put(0x84, 1) == SH2_OK && put(0x80, 0x18000) == SH2_CHANGED);
+  return 0;
+#endif
   upload(255);
   assert(put(0x80, 0x18000) == SH2_MISSING);
   m.dsp.image = &sat_compiled_dsp;

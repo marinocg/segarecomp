@@ -36,6 +36,19 @@ typedef struct {
 
 typedef struct sat_machine sat_machine;
 
+// A position-independent code image (ADR 0385): source bytes whose admitted
+// offsets were compiled without a guest base. The runtime binds it to the
+// base where live Work RAM is an exact copy of it.
+typedef struct {
+  uint32_t image, size;
+  const uint8_t *bytes;
+} sat_dynamic;
+enum { SAT_BINDINGS = 16, SAT_ANCHOR = 32, SAT_MIN_RUN = 64, SAT_MAX_OCCURRENCES = 64 };
+// Which dynamic image Work RAM at `pc` is an exact copy of: 1 and the image and
+// base, 0 for none, -1 when ambiguous.
+int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
+                 const uint8_t *high, uint32_t pc, uint32_t *image, uint32_t *base);
+
 // One predeclared external transaction on the next generated boundary.
 // The caller supplies bus occupancy, never the SH-2 instruction cost.
 typedef enum { SAT_FETCH, SAT_READ, SAT_WRITE } sat_access;
@@ -62,6 +75,15 @@ typedef struct {
   // Explicit replay snapshot of the first high RAM line on this chip.
   uint8_t line[16];
   int line_valid, line_enabled;
+  uint32_t fetched;     // inner loop only: the cache line of the last fetch, as PC / 16
+  unsigned fetched_way; // and where it was found; the tag still decides
+  // Static image to return to from a dynamic one, and the bound dynamic
+  // images, most recently used first.
+  uint32_t stage_image;
+  struct {
+    uint32_t image, base;
+  } bound[SAT_BINDINGS];
+  unsigned bindings;
 } sat_chip;
 
 // One successful CPU boundary. Tick values are in the synthetic board
@@ -87,9 +109,22 @@ typedef struct {
 
 struct sat_machine {
   int va2_low_mirror, defer_slot_irq;
+  int fast;        // run quiet stretches in the inner loop (ADR 0391); 0 is the reference scheduler
+  int field_yield; // sat_run returns early, at the edge that starts a new field
+  int wake;        // inner loop only: a write reached what a waiting CPU watches
+  // Finds a CPU that waits in a loop: from `at` back to the same PC with the same
+  // state, after reads only. `seen` holds every word it read or fetched.
+  struct {
+    sh2_state at;
+    const uint8_t *seen[24];
+    unsigned count, age, cool;
+    int valid, parked;
+    uint64_t wait, period, cost;
+  } idle[2];
   sat_audio audio;
   struct sat_cd *cd;
   struct sat_video *video;
+  struct sat_synth *synth; // optional listener that turns the sound registers into sound
   sat_chip chip[2];
   sat_dsp dsp;
   uint32_t ims, scu_requests;
@@ -101,13 +136,23 @@ struct sat_machine {
   } channel[3];
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size, firmware_image;
+  const char *unit;              // the part of the machine the last scheduler step ran
   const unsigned *stage_entries; // image count, then next PC indexed by current image
+  const sat_dynamic *dynamic;    // optional position-independent images
+  unsigned dynamic_count;
   uint8_t low[SAT_SIZE], high[SAT_SIZE];
   const uint8_t *rom; // Optional borrowed SAT_ROM_SIZE image, installed before execution.
   uint8_t backup[SAT_BACKUP_SIZE];
   void (*serial_tx)(void *, unsigned, uint8_t);
   uint8_t sound_ram[524288], sound_control[0x30], sound_dsp[0x780], sound_slots[32][32];
   uint32_t sound_keys;
+  // Playback position of each keyed slot: 1/16384 samples up to `since`.
+  struct {
+    uint64_t since, phase;
+  } sound_play[32];
+  // The sample (44.1 kHz) at which each SCSP timer next reaches 0xff, and the
+  // first tick at which one of them does.
+  uint64_t sound_timer[3], sound_due, sound_sample;
   uint8_t cartridge[1024];
   // Indirect SCU DMA tables have no hardware entry limit; this bounds the model.
   struct sat_transfer {
@@ -152,6 +197,7 @@ void sat_dma_illegal(sat_machine *);
 sh2_stop sat_sound_request(sat_machine *);
 void sat_system_reset(sat_machine *);
 void sat_pad(sat_machine *, unsigned port, int connected, uint16_t pressed);
+void sat_backup_format(sat_machine *);
 sh2_stop sat_smpc(sat_machine *, unsigned, int, uint32_t *);
 void sat_reset_button(sat_machine *, int pressed);
 void sat_smpc_complete(sat_machine *);

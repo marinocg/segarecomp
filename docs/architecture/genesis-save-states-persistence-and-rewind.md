@@ -158,7 +158,7 @@ that lacks one of them is refused with a reason.
 
 ### 4.3 Limits
 
-Total file <= 4 MiB; thumbnail <= 160x112 RGB565; per-section maxima are constants next to the parser (RAM 64 KiB, VDP < 80 KiB, Z80 <
+Total file <= 4 MiB; thumbnail <= 352x256 RGB565 (ADR 0394); per-section maxima are constants next to the parser (RAM 64 KiB, VDP < 80 KiB, Z80 <
 16 KiB (8 KiB; a program with the native GEMS replacement adds its <= 4 KiB state), YM2612 blob <= 16 KiB, MIXER < 128 KiB, CART <= 64 KiB + 16). Read through a bounded reader; allocation sizes come from constants,
 never from file lengths.
 
@@ -225,7 +225,7 @@ file survives any failure. A state is never auto-loaded at boot.
 ## 7. Rewind
 
 - Rolling full snapshots (section 4 container without file IO) every 500 ms of **guest** time (`guest_master_ticks`), captured at the section 2
-  barrier; 60 s target; **96 MiB** hard budget for snapshots + thumbnails; oldest-first eviction by age and by budget; no worker thread;
+  barrier; 60 s target; **256 MiB** hard budget (ADR 0394) for snapshots + thumbnails; oldest-first eviction by age and by budget; no worker thread;
   no disk; allocations are bounded by the budget and made at capture time, failure marks rewind unavailable with a reason.
 - Entering rewind freezes guest execution (it runs inside `window_closed()`), captures/references a current-state anchor, and previews
   thumbnails/frames only. Cancel discards the selection and resumes untouched.

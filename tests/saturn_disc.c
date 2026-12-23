@@ -22,7 +22,17 @@ static sh2_stop play(unsigned block) {
   put(SAT_CR1 + 4, block + 150);
   put(SAT_CR1 + 8, 0x8000);
   uint32_t length = 1;
-  return sat_bus(cpu, SAT_CR1 + 12, 2, 1, &length);
+  sat_cd *cd = board.cd;
+  if (!cd->connected)
+    return sat_bus(cpu, SAT_CR1 + 12, 2, 1, &length);
+  // One sector is timed like any other read, and the drive then rests one past it.
+  cd->step = 1;
+  sh2_stop result = sat_bus(cpu, SAT_CR1 + 12, 2, 1, &length);
+  if (result != SH2_OK)
+    return result;
+  assert(cd->playing && cd->fad == block + 150);
+  assert(sat_run(&board, 1) == SH2_BUDGET && !cd->playing && cd->fad == block + 151);
+  return SH2_OK;
 }
 
 static void transfer(unsigned block) {
@@ -50,8 +60,22 @@ static void request(unsigned op, unsigned arg, unsigned selector, unsigned last)
   put(SAT_CR1 + 12, last);
 }
 
+// Leaves 16 free buffers by giving the rest of the pool to an unused partition.
+enum { ROOM = 16 };
+static void reserve(sat_cd *cd, int on) {
+  sat_partition *p = &cd->partitions[SAT_FILTERS - 1];
+  p->front = 0;
+  p->count = on ? SAT_DEPTH - ROOM : 0;
+  for (unsigned i = 0; i < p->count; ++i)
+    p->slot[i] = (uint8_t)(SAT_DEPTH - 1 - i);
+}
+
 static void partitions(sat_cd *cd) {
-  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->modules = modules;
+  cd->count = 2;
+  cd->disc = bytes;
+  cd->sectors = 22;
   request(0x4000, 169, 0, 1);
   request(0x4400 | 64, 0, 0, 0);
   request(0x4603, 0x0201, 0, 0);
@@ -73,7 +97,14 @@ static void partitions(sat_cd *cd) {
   put(SAT_CR1 + 4, 0);
   put(SAT_CR1 + 8, 0);
   put(SAT_CR1 + 12, 0);
-  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && (get(SAT_CR1) >> 8) == 3);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && (get(SAT_CR1) >> 8) == 2);
+  put(SAT_HIRQ, SAT_DRDY);
+  // So does Get Buffer Size, which a title asks between a read and its transfer.
+  put(SAT_CR1, 0x5000);
+  put(SAT_CR1 + 4, 0);
+  put(SAT_CR1 + 8, 0);
+  put(SAT_CR1 + 12, 0);
+  assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_DRDY) && cd->buffered && get(SAT_CR1 + 4) == SAT_DEPTH - 2);
   put(SAT_HIRQ, SAT_DRDY);
   for (unsigned i = 0; i < 2048; i += 2)
     assert(get(SAT_CD_DATA) == ((unsigned)bytes[20 * 2048 + i] << 8 | bytes[20 * 2048 + i + 1]));
@@ -96,7 +127,11 @@ static void partitions(sat_cd *cd) {
 
 // A Mode 1 disc has no subheaders, so its file number compares as zero.
 static void mode1_filter(sat_cd *cd) {
-  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->modules = modules;
+  cd->count = 2;
+  cd->disc = bytes;
+  cd->sectors = 22;
   request(0x4200, 0, 0, 0);
   request(0x4400 | 1, 0, 0, 0);
   request(0x3000, 0, 0, 0);
@@ -122,7 +157,11 @@ static void mode1_filter(sat_cd *cd) {
 // Reset Selector clears partitions, filters and connection; Get Copy Error reports none.
 static void selector_reset(sat_cd *cd) {
   uint32_t last = 0;
-  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->modules = modules;
+  cd->count = 2;
+  cd->disc = bytes;
+  cd->sectors = 22;
   request(0x3000, 0, 0, 0);
   request(0x4400 | 64, 0, 0, 0);
   assert(cd->connected);
@@ -157,7 +196,11 @@ static void selector_reset(sat_cd *cd) {
 }
 
 static void session_and_auth(sat_cd *cd) {
-  *cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->modules = modules;
+  cd->count = 2;
+  cd->disc = bytes;
+  cd->sectors = 22;
   // One session: session 0 reports count and lead-out, session 1 first track and start.
   request(0x0300, 0, 0, 0);
   assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0x100 &&
@@ -228,18 +271,34 @@ static void audio(void *ctx, unsigned fad, const uint8_t *frame) {
   assert(frame[0] == (*n == 0 ? 0 : 42));
   ++*n;
 }
+typedef struct {
+  unsigned count, fetched, last, first;
+} heard;
+static int fetch(void *ctx, unsigned index, uint8_t *out) {
+  assert(index == 23);
+  memset(out, 0, 2352);
+  out[0] = 42;
+  return ++((heard *)ctx)->fetched, 1;
+}
+static void hear(void *ctx, unsigned fad, const uint8_t *frame) {
+  heard *h = ctx;
+  ++h->count;
+  h->last = fad;
+  h->first = frame[0];
+}
 static void streaming(sat_cd *cd) {
   static uint8_t raw[2352 * 24];
   static const unsigned offsets[] = {0, 23};
   unsigned packets = 0;
-  *cd = (sat_cd){.disc = bytes,
-                 .sectors = 22,
-                 .period = 11,
-                 .raw = raw,
-                 .raw_frames = 24,
-                 .file_frames = offsets,
-                 .audio = audio,
-                 .audio_context = &packets};
+  memset(cd, 0, sizeof *cd);
+  cd->disc = bytes;
+  cd->sectors = 22;
+  cd->step = 11;
+  cd->raw = raw;
+  cd->raw_frames = 24;
+  cd->file_frames = offsets;
+  cd->audio = audio;
+  cd->audio_context = &packets;
   const sat_track tracks[] = {{150, 150}, {172, 173}};
   assert(sat_cd_tracks(cd, tracks, 2, 174));
   raw[23 * 2352] = 42;
@@ -256,13 +315,66 @@ static void streaming(sat_cd *cd) {
   assert(sat_run(&board, 1025) == SH2_BUDGET && !memcmp(board.high, bytes + 20 * 2048, 4096));
   assert(!cd->complete && cd->words == 2048);
   sat_dma_reset(&board);
-  // One sector more than a partition holds: the last waits on backpressure.
-  request(0x1080, 150, 0x8000, SAT_DEPTH + 1);
-  assert(sat_run(&board, SAT_DEPTH + 1) == SH2_BUDGET && cd->next_fad == 150 + SAT_DEPTH &&
+  // Without a fixed step a data sector takes half the time of an audio one.
+  cd->step = 0;
+  cd->audio = NULL;
+  for (unsigned fad = 150; fad <= 172; fad += 22) {
+    request(0x1080, fad, 0x8000, 2);
+    assert(cd->playing && cd->period == SAT_HZ / (fad == 150 ? 150 : 75));
+    assert(sat_run(&board, 2) == SH2_BUDGET && !cd->playing);
+  }
+  request(0x4800, 0, 0, 0);
+  cd->step = 11;
+  // Track 2 by number, from a source of single frames, once and two times more.
+  heard h = {0};
+  cd->raw = NULL;
+  cd->frame = fetch;
+  cd->frame_context = &h;
+  cd->audio = hear;
+  cd->audio_context = &h;
+  request(0x1000, 0x0201, 0x0200, 0x0263);
+  assert(cd->playing && cd->next_fad == 173 && cd->stop_fad == 174);
+  assert(sat_run(&board, 2) == SH2_BUDGET && cd->playing && h.count == 2 && !(cd->hirq & SAT_PEND));
+  assert(sat_run(&board, 1) == SH2_BUDGET && !cd->playing && h.count == 3 && (cd->hirq & SAT_PEND));
+  assert(h.fetched == 3 && h.last == 173 && h.first == 42);
+  // Without end: until a pause, and then on from there.
+  request(0x1000, 0x0101, 0x0f00, 0x0263);
+  assert(cd->next_fad == 150 && cd->stop_fad == 174 && cd->repeat == 15);
+  request(0x10ff, 0xffff, 0x7fff, 0xffff); // same place, same range, same mode
+  assert(cd->next_fad == 150 && cd->stop_fad == 174 && cd->repeat == 15);
+  request(0x4800, 0, 0, 0);
+  request(0x1000, 0x0201, 0x0f00, 0x0200);
+  assert(sat_run(&board, 50) == SH2_BUDGET && cd->playing && h.count == 53);
+  request(0x11ff, 0xffff, 0, 0);
+  assert(!cd->playing && cd->fad == 173);
+  request(0x1100, 0x0101, 0, 0); // a seek by track
+  assert(cd->fad == 150);
+  request(0x4800, 0, 0, 0);
+  h.count = 0;
+  cd->raw = raw;
+  cd->audio = audio;
+  cd->audio_context = &packets;
+  // One partition may take any part of the pool: a stream of the whole disc
+  // completes without backpressure while nothing reads it.
+  request(0x1080, 150, 0x8000, ROOM + 4);
+  assert(sat_run(&board, ROOM + 4) == SH2_BUDGET && cd->partitions[0].count == ROOM + 4);
+  assert(!(cd->hirq & SAT_BFUL) && !cd->playing);
+  // The paused drive reports the end address, one past the last sector.
+  request(0, 0, 0, 0);
+  assert(get(SAT_CR1) >> 8 == 2 && get(SAT_CR1 + 12) == 150 + ROOM + 4);
+  request(0x5000, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == SAT_DEPTH - ROOM - 4 && get(SAT_CR1 + 12) == SAT_DEPTH);
+  request(0x6200, 0, 0, ROOM + 4);
+  assert(!cd->partitions[0].count);
+  // One sector more than the pool has left: the last waits on backpressure.
+  reserve(cd, 1);
+  request(0x1080, 150, 0x8000, ROOM + 1);
+  assert(sat_run(&board, ROOM + 1) == SH2_BUDGET && cd->next_fad == 150 + ROOM &&
          (cd->hirq & SAT_BFUL));
   request(0x6200, 1, 0, 2);
-  assert(sat_run(&board, 1) == SH2_BUDGET && cd->partitions[0].count == SAT_DEPTH - 1 &&
+  assert(sat_run(&board, 1) == SH2_BUDGET && cd->partitions[0].count == ROOM - 1 &&
          !cd->sector_due);
+  reserve(cd, 0);
   request(0x6400, 0, 0x100, 2);
   put(SAT_HIRQ, SAT_DRDY);
   for (unsigned i = 0; i < 2048; i++)
@@ -274,7 +386,9 @@ static void streaming(sat_cd *cd) {
   assert(cd->cr[1] == 1);
 }
 static void drive(sat_cd *cd) {
-  *cd = (sat_cd){.disc = bytes, .sectors = 22};
+  memset(cd, 0, sizeof *cd);
+  cd->disc = bytes;
+  cd->sectors = 22;
   request(0x100, 0, 0, 0);
   assert(get(SAT_CR1 + 4) == 1 && get(SAT_CR1 + 12) == 1024);
   request(0x200, 0, 0, 0);
@@ -330,15 +444,17 @@ static void drive(sat_cd *cd) {
   request(0x600, 0, 0, 0);
   request(0x7400, 0, 0, 2);
   assert(cd->partitions[0].count == 1 &&
-         !memcmp(cd->partitions[0].data[1], bytes + 20 * 2048, 2048));
-  // Two sectors more than a partition holds. Interleave the last command
+         !memcmp(cd->pool[cd->partitions[0].slot[cd->partitions[0].front]], bytes + 20 * 2048, 2048));
+  // Two sectors more than the pool has left. Interleave the last command
   // word with the filling arrival, then consume via PIO.
   file[2] = file[9] = 2;
-  file[11] = file[16] = (SAT_DEPTH + 2) * 8;
-  cd->period = 7;
+  file[11] = file[16] = (ROOM + 2) * 8;
+  cd->step = 7;
   bytes[2 * 2048] = 0xab;
+  request(0x4800, 0, 0, 0);
+  reserve(cd, 1);
   request(0x7400, 0, 0x100, 2);
-  assert(sat_run(&board, SAT_DEPTH - 1) == SH2_BUDGET && cd->partitions[1].count == SAT_DEPTH - 1);
+  assert(sat_run(&board, ROOM - 1) == SH2_BUDGET && cd->partitions[1].count == ROOM - 1);
   put(SAT_HIRQ, 0);
   put(SAT_CR1, 0x6300);
   put(SAT_CR1 + 4, 0);
@@ -348,7 +464,8 @@ static void drive(sat_cd *cd) {
   assert((cd->hirq & SAT_CSCT) && (cd->hirq & SAT_DRDY));
   put(SAT_HIRQ, SAT_DRDY);
   assert(sat_run(&board, 2) == SH2_BUDGET && (cd->hirq & SAT_EFLS));
-  assert(cd->partitions[1].count == SAT_DEPTH && !cd->sector_due && get(SAT_CD_DATA) == 0xab00);
+  assert(cd->partitions[1].count == ROOM && !cd->sector_due && get(SAT_CD_DATA) == 0xab00);
+  reserve(cd, 0);
   for (unsigned i = 1; i < 2048; i++)
     (void)get(SAT_CD_DATA);
   assert((cd->hirq & SAT_EFLS) && (cd->hirq & SAT_EHST) && !cd->buffered);
@@ -413,7 +530,12 @@ int main(int argc, char **argv) {
   const sat_vector vectors[] = {{1, SAT_HIGH, 0x06100000, SAT_LOW, 0, 0, 0},
                                 {2, SAT_HIGH, 0x060ff000, SAT_LOW + 1024, 0, 0, 0}};
   assert(sat_init(&board, vectors, SAT_HZ) == SH2_OK);
-  sat_cd cd = {.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  static sat_cd cd; // larger than a small stack
+  memset(&cd, 0, sizeof cd);
+  cd.modules = modules;
+  cd.count = 2;
+  cd.disc = bytes;
+  cd.sectors = 22;
   board.cd = &cd;
   cpu->cpu.sleeping = 1;
   uint32_t value = 0;
@@ -463,9 +585,17 @@ int main(int argc, char **argv) {
   assert(play(21) == SH2_MISSING && cd.index == 3);
   value = 1;
   assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &value) == SH2_MISSING && cd.index == 3);
-  cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(&cd, 0, sizeof cd);
+  cd.modules = modules;
+  cd.count = 2;
+  cd.disc = bytes;
+  cd.sectors = 22;
   assert(play(22) == SH2_BUS_ERROR);
-  cd = (sat_cd){.modules = modules, .count = 2, .disc = bytes, .sectors = 22};
+  memset(&cd, 0, sizeof cd);
+  cd.modules = modules;
+  cd.count = 2;
+  cd.disc = bytes;
+  cd.sectors = 22;
   bytes[19 * 2048] ^= 1;
   assert(play(19) == SH2_CHANGED && cd.index == 3 && !cd.buffered && !cd.sector[0]);
   bytes[19 * 2048] ^= 1;

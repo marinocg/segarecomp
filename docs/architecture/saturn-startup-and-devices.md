@@ -321,8 +321,8 @@ between sound CPU and board ticks. The authored mailbox test interleaves
 SH-2 bus writes with 68000 retirement, then checks STOP, software interrupt
 delivery, frame restoration and reset. The sound CPU can initialize slot,
 coefficient and program registers. Register storage does not synthesize
-samples. Timer and sample interrupts, full exception routing, SCSP DSP
-execution, mixing, sample accuracy and bus contention remain open.
+samples. Full exception routing, SCSP DSP execution, mixing, sample accuracy
+and bus contention remain open.
 
 Two configured firmware routes now clear the initial sound mailbox and
 reach another relocated SH-2 program. The earlier sound-disabled control
@@ -385,11 +385,26 @@ The strict paths retain their existing refusals. No hardware qualification
 or equivalence of firmware services is implied. Reaching firmware RAM code
 alone does not demonstrate a disc-program handoff.
 
+### VDP2: windows and rotation parameters
+
+- With two windows on a layer, OR hides the pixels either window applies to and AND only those both do.
+- Rotation parameter mode 3 takes parameter B where the rotation window applies and A elsewhere, so A
+  everywhere when no window is enabled.
+
+Both follow the Mednafen reference and are not hardware-qualified.
+
+### CD block: sector rate
+
+A data track is delivered at double speed (150 sectors a second) and an audio track at single speed
+(75). The same rates appear in an independent implementation; they are not hardware-qualified, and
+seek time is not modelled. A title may give a background read a fixed number of frames before it
+starts the next load, so a data track read at single speed makes that load fail.
+
 ### CD block: periodic status flag, Reset Selector and Get Buffer Size
 
 - The periodic status report carries status code 0x22 (0x23 while playing) in CR1's high byte. Firmware that polls the report treats a status byte without bit 0x20 as "not yet valid" and retries, so the flag is part of the reply, not a reset detail.
 - Reset Selector with flags 0xfc clears every partition, filter and connection regardless of the partition field (firmware sets it to 0xff); zero flags still clear only the named partition.
-- Get Buffer Size (0x50) reports 200 free blocks, 24 selectors and 200 free partition blocks.
+- Get Buffer Size (0x50) reports the free blocks, 24 selectors and 200 blocks in all.
 - Real-hardware agreement for these values is unverified; they are the smallest replies that let the Japanese 1.00 firmware proceed past its disc-format check.
 
 ### Firmware-to-title handoff (CD block, SH-2 and sound)
@@ -407,8 +422,12 @@ layout is cited.
   when it reads the IP sectors.
 - **Play Disc (0x10)**: CR3's high byte is the play mode. The end position's sector-count flag is
   bit 7 of CR3's low byte. That form is normalized to the existing count encoding.
-- Each selector partition holds `SAT_DEPTH` (16) sectors. Firmware buffers the whole 16-sector IP
-  read before taking it.
+- **End of a play or file read:** the paused drive reports the end address, one past the last sector
+  read (Mednafen reference, not hardware-qualified). This holds for a read of one sector too: a
+  drive that kept reporting "playing" there left a title waiting for a one-sector file forever.
+- **CD buffer:** 200 sector buffers shared by every partition (`SAT_DEPTH`). A partition may hold
+  any part of them, so a title can leave a long stream buffered and start another read. A full
+  buffer sets BFUL and holds the drive until a sector is freed.
 - **Filters on Mode 1 discs:** a disc without subheaders compares file, channel, submode and
   coding as zero, so a file-number filter for file 0 matches (not hardware-qualified).
 - **Indirect SCU DMA tables** may hold up to 256 entries before the end flag. Hardware sets no
@@ -420,8 +439,19 @@ layout is cited.
   point. Other commands ignore them (not hardware-qualified).
 - **VDP2 longword register access:** a 32-bit access to the VDP2 register block is two word accesses,
   high word first, each checked like a word write (not hardware-qualified).
+- **SCSP timers and sound interrupts:** timers A to C count samples divided by 2^TxCTL, load a written
+  count at their next clock and raise SCIPD bits 6 to 8 on reaching 0xff. Bit 10 is raised by every
+  sample. Every enabled source uses its own SCILV level, and sources 8 to 10 share bit 7. A sound
+  driver takes its tempo from them. Main CPU copies in MCIPD are not raised (Mednafen reference, not
+  hardware-qualified).
+- **SCSP slot monitor (0x100408):** MSLC selects a slot and the read returns its playback address
+  bits 15-12, from the key-on tick, OCT, FNS and the loop registers in all four loop modes. Titles
+  stream voice by it. The envelope of the synthesiser (ADR 0392) is not read here: a keyed slot
+  reads as sustained at full level, any other as released (formula from the Mednafen reference, not
+  hardware-qualified).
 - **SCSP DSP work storage:** TEMP and MEMS (0x100c00–0x100e7f on the sound bus) store CPU writes,
-  like COEF, MADRS and MPRO. The sound DSP does not execute. MIXS, EFREG and EXTS stay refused.
+  like COEF, MADRS and MPRO. The synthesiser runs the program over its own copies (ADR 0392), so
+  these reads return what the CPU wrote. MIXS, EFREG and EXTS stay refused.
 - **Get Status (0x00) during a sector transfer** answers without ending the transfer and only adds
   CMOK to the latched flags. Other commands are still refused while a sector is buffered.
 - **Calculate / Get Actual Size (0x52, 0x53)** count whole buffered cooked sectors in a partition,
@@ -440,6 +470,15 @@ layout is cited.
 - **SH-2 DMAC to video:** a channel beat may read or write VDP1 and VDP2 (VRAM, CRAM and
   registers, including cache-through aliases) through the external bus. A VDP2 beat waits for the
   same access grant a CPU access waits for. Other device addresses still raise a bus error.
+- **SH-2 DMAC 16-byte units (TS=11)** are admitted for auto-request transfers whose addresses
+  both count up, from any longword boundary (the manual asks for a 16-byte one). TCR counts longwords. The unit moves as four
+  longword beats; its bus hold is not modeled (not hardware-qualified).
+- **SH-2 DMAC and the raster edge:** a beat that waits for a blanking edge moves one tick after
+  it, because on-chip events of a tick run before that tick's edge.
+- **SH-2 reserved area 100** (0x80000000) reads the cache data array like area 110 (Mednafen
+  reference, not hardware-qualified). Writes there and any use of area 101 are refused.
+- **CD Get Buffer Size (0x50)** may be asked during a sector transfer, like Get Status. It leaves
+  the transfer and its latched flags in place.
 - **SCU indirect DMA with ADD=1** is admitted when every table span writes a B-bus device. Two
   consecutive halfwords per source longword give the same four-byte step as ADD=2. A
   cartridge-to-work-RAM span still requires ADD=2. Table addresses are masked to 27 bits like the
@@ -451,6 +490,8 @@ layout is cited.
 - **VDP2 TVSTAT ODD** alternates at every field start in every scan mode, following the Yabause
   reference (not hardware-qualified). Titles wait on it while non-interlaced. Only double-density
   interlace uses the field to select output rows.
+- **VDP2 bits a register does not have** in the layer enable, scroll and coordinate increment registers are
+  ignored: titles write whole 16.16 values there.
 - **VDP2 reserved word 0x0c** (between VCNT and RAMCTL) accepts any value and has no effect.
   Titles upload whole register images that carry a nonzero word there. Unverified on hardware.
 - **SMPC SSHOFF (0x03)** of an already-held slave completes and only reasserts its reset. Titles
@@ -462,4 +503,37 @@ layout is cited.
   instruction bytes before any effect. A PC that one image does not own is offered to the next
   image. Single-image output is unchanged.
 - **Firmware claims:** staged firmware repeats its ROM claims per stage, so `--firmware`
-  admits up to 8190 claims.
+  admits up to 65536 claims (a development path; a title is built from its map below).
+
+### Recompilation map
+
+A staged title is built from a byte-free [recompilation map](../product/recompilation-map.md)
+([ADR 0384](../decisions/0384-saturn-recompilation-map.md)) instead of RAM snapshots:
+`saturn-aot --map MAP FIRMWARE TRACK [DERIVED]` composes every image from the disc's files, the
+system area, the firmware and isolated derivations, and checks every digest before admission.
+SH-2 code the guest writes itself comes from derivations (ADR 0386), not from memory dumps.
+
+Measured on one commercial disc with the Japanese 1.00 firmware (aggregate only): a map of six
+stages and about 18,000 roots, cooked from the private reachability loop, is admitted with no
+refused root. Three build passes materialize the pending images (two dumps), after which the
+program runs its whole 1.5-billion-instruction budget to 1547 fields with Work RAM digests and
+the final frame identical to the snapshot build's. No snapshot, and no byte of the title, is in
+the map.
+
+### Position-independent code (ADR 0385)
+
+Map `code` entries compile verbatim file code once, without a guest address, and the
+machine binds it wherever Work RAM holds an exact copy. Cotton 2 / BIOS 1.00 J (aggregate):
+five code entries replace the per-stage file images; the generated C falls from 233 MB to
+36 MB and the build reaches the same 1,547 fields at a 1.5e9 budget with identical Work RAM
+digests.
+
+### Isolated derivations (ADR 0386)
+
+Guest-computed code is a `derived` source: one call of compiled code run on a blank SH-2 with
+only the firmware, declared inputs and its own writes (`saturn-reset --derive`). Cotton 2 /
+BIOS 1.00 J (aggregate): two derivations (the firmware's unpacked block and the title's low
+Work RAM code, each one firmware routine call with 32 parameter words) replace both memory
+dumps. The SH-2 code builds with no dump and reaches the same 1,547 fields at a 1.5e9 budget
+with identical Work RAM digests. That run still links sound and SCU DSP programs compiled from
+captured memory, which the map does not describe yet.

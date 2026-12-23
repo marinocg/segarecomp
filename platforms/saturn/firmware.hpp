@@ -1,7 +1,10 @@
 #pragma once
+#include "map_files.hpp"
+#include "segarecomp/codegen/c11/translation_units.hpp"
 #include "headless.h"
 #include "segarecomp/codegen/c11/sh2.hpp"
 #include "segarecomp/cpu/sh2/decode.hpp"
+#include "segarecomp/recomp_map.hpp"
 #include "segarecomp/sha256.hpp"
 #include <algorithm>
 #include <charconv>
@@ -12,40 +15,35 @@
 #include <sstream>
 
 namespace segarecomp::saturn {
-// Private reset-path producer. Only direct successors and delay slots
-// become code. A dynamic target has to land on an independently known PC.
-inline bool firmware_stage(const char *file, std::string_view digest, std::span<char *> roots,
-                           ExecutableImageSet &set, std::string_view &disc, uint32_t entry) {
-  ExecutableImage image;
-  auto &b = image.bytes;
-  b.resize(SAT_ROM_SIZE);
+struct FirmwareWindow {
+  uint32_t start, source, size;
+};
+// One executable RAM declaration of a stage. Without bytes it projects the
+// firmware image from offset `source`; otherwise it carries its own bytes.
+struct FirmwareImage {
+  uint32_t start, source, size;
+  std::vector<uint8_t> bytes;
+};
+// A stage as both the claim arguments and a recompilation map describe it.
+struct FirmwareStage {
+  std::vector<FirmwareImage> images;
+  std::vector<uint32_t> roots;
+  std::vector<FirmwareWindow> calls, tables;
+  bool entry_pending = false;  // the entry lies in a derived image not supplied yet
+};
+
+inline std::optional<std::vector<uint8_t>> firmware_rom(const char *file, std::string_view digest) {
+  std::vector<uint8_t> b(SAT_ROM_SIZE);
   std::ifstream input(file, std::ios::binary);
   if (!input.read(reinterpret_cast<char *>(b.data()), SAT_ROM_SIZE) || input.peek() != EOF ||
       input.bad() || sha256_hex(b) != digest)
-    return false;
-  auto read = [&](unsigned i) {
-    return (uint32_t{b[i]} << 24) | (uint32_t{b[i + 1]} << 16) | (uint32_t{b[i + 2]} << 8) |
-           b[i + 3];
-  };
-  constexpr uint32_t base = 0x20000000;
-  for (unsigned i : {0u, 8u})
-    if (read(i) - base >= SAT_ROM_SIZE || read(i) & 1 || read(i + 4) <= SAT_HIGH ||
-        read(i + 4) > SAT_HIGH + SAT_SIZE || read(i + 4) & 3)
-      return false;
-  struct Window {
-    uint32_t start, source, size;
-  };
-  std::vector<Window> windows{{0, 0, SAT_ROM_SIZE}, {base, 0, SAT_ROM_SIZE}};
-  std::vector<uint32_t> todo{read(0), read(8)};
-  if (entry)
-    todo.push_back(entry);
-  std::vector<bool> data(b.size() / 2), used(data.size());
-  for (unsigned i = 0; i < 8; i++)
-    data[i] = true;
-  // Extra roots require independent evidence. A copy declaration only
-  // projects bytes, without making the whole destination executable.
+    return {};
+  return b;
+}
 
-  std::vector<Window> calls, tables;
+// Parses one stage of claim arguments. The disc identity is shared by every
+// stage and may be declared once.
+inline bool firmware_claims(std::span<char *> roots, std::string_view &disc, FirmwareStage &stage) {
   for (std::string_view root : roots) {
     if (root.starts_with("disc@")) {
       root.remove_prefix(5);
@@ -67,88 +65,132 @@ inline bool firmware_stage(const char *file, std::string_view digest, std::span<
       root = std::string_view(result.ptr + 1, end);
       return true;
     };
-    Window w{};
-    if (root.starts_with("calls@")) {
+    FirmwareWindow w{};
+    if (root.starts_with("calls@") || root.starts_with("table@")) {
+      bool table = root[0] == 't';
       root.remove_prefix(6);
-      if (!number(w.start, '+') || !number(w.size, 0) || !w.size || ((w.start | w.size) & 1) ||
-          w.size > SAT_SIZE || w.start >= 0x40000000u)
+      if (!number(w.start, '+') || !number(w.size, 0))
         return false;
-      calls.push_back(w);
-      continue;
-    }
-    // Explicit absolute pointer tables only. Reserve every table word as
-    // data before traversing any roots, including the ROM alias.
-    if (root.starts_with("table@")) {
-      root.remove_prefix(6);
-      if (!number(w.start, '+') || !number(w.size, 0) || !w.size || w.size > SAT_SIZE ||
-          ((w.start | w.size) & 3))
-        return false;
-      tables.push_back(w);
+      (table ? stage.tables : stage.calls).push_back(w);
       continue;
     }
     if (root.find('@') == std::string_view::npos) {
       if (!number(w.start, 0))
         return false;
-      todo.push_back(w.start);
+      stage.roots.push_back(w.start);
       continue;
     }
+    FirmwareImage image{};
     if (root.starts_with("ram@")) {
       root.remove_prefix(4);
-      if (!number(w.start, '+') || root.size() <= 65 || root[64] != '=')
+      if (!number(image.start, '+') || root.size() <= 65 || root[64] != '=')
         return false;
       std::ifstream ram(std::string(root.substr(65)), std::ios::binary | std::ios::ate);
       auto length = ram.tellg();
       if (length <= 0 || length > SAT_SIZE)
         return false;
-      w.size = static_cast<uint32_t>(length);
-      if (b.size() + w.size > SAT_ROM_SIZE + 2 * SAT_SIZE)
-        return false;
-      w.source = static_cast<uint32_t>(b.size());
-      b.resize(b.size() + w.size);
+      image.bytes.resize(static_cast<size_t>(length));
       ram.seekg(0);
-      if (!ram.read(reinterpret_cast<char *>(b.data() + w.source), w.size) || ram.peek() != EOF ||
-          ram.bad() ||
-          sha256_hex(std::span<const uint8_t>(b).subspan(w.source, w.size)) != root.substr(0, 64))
+      if (!ram.read(reinterpret_cast<char *>(image.bytes.data()), length) || ram.peek() != EOF ||
+          ram.bad() || sha256_hex(image.bytes) != root.substr(0, 64))
         return false;
+      image.size = static_cast<uint32_t>(length);
+    } else if (!number(image.start, '@') || !number(image.source, '+') || !number(image.size, 0))
+      return false;
+    stage.images.push_back(std::move(image));
+  }
+  return true;
+}
+
+// Private reset-path producer. Only direct successors and delay slots
+// become code. A dynamic target has to land on an independently known PC.
+inline bool firmware_stage(const std::vector<uint8_t> &rom, std::string_view digest,
+                           const FirmwareStage &stage, ExecutableImageSet &set, uint32_t entry,
+                           std::ostream *why = nullptr) {
+  ExecutableImage image;
+  auto &b = image.bytes;
+  b = rom;
+  auto read = [&](unsigned i) {
+    return (uint32_t{b[i]} << 24) | (uint32_t{b[i + 1]} << 16) | (uint32_t{b[i + 2]} << 8) |
+           b[i + 3];
+  };
+  constexpr uint32_t base = 0x20000000;
+  for (unsigned i : {0u, 8u})
+    if (read(i) - base >= SAT_ROM_SIZE || read(i) & 1 || read(i + 4) <= SAT_HIGH ||
+        read(i + 4) > SAT_HIGH + SAT_SIZE || read(i + 4) & 3)
+      return false;
+  using Window = FirmwareWindow;
+  std::vector<Window> windows{{0, 0, SAT_ROM_SIZE}, {base, 0, SAT_ROM_SIZE}};
+  // Each pending PC keeps the declared root it was reached from, so a
+  // refusal can name the declaration to drop.
+  std::vector<std::pair<uint32_t, uint32_t>> todo{{read(0), read(0)}, {read(8), read(8)}};
+  if (entry && !stage.entry_pending)
+    todo.push_back({entry, entry});
+  std::vector<bool> data(b.size() / 2), used(data.size());
+  for (unsigned i = 0; i < 8; i++)
+    data[i] = true;
+  auto refuse = [why](const char *what, uint32_t at) {
+    if (why)
+      *why << std::hex << what << " at 0x" << at << " refused\n" << std::dec;
+    return false;
+  };
+  // Extra roots require independent evidence. A copy declaration only
+  // projects bytes, without making the whole destination executable.
+  for (auto w : stage.calls)
+    if (!w.size || ((w.start | w.size) & 1) || w.size > SAT_SIZE || w.start >= 0x40000000u)
+      return refuse("calls range", w.start);
+  for (auto w : stage.tables)
+    if (!w.size || w.size > SAT_SIZE || ((w.start | w.size) & 3))
+      return refuse("table", w.start);
+  for (auto root : stage.roots)
+    todo.push_back({root, root});
+  for (const auto &declared : stage.images) {
+    Window w{declared.start, declared.source, declared.size};
+    if (!declared.bytes.empty()) {
+      if (w.size != declared.bytes.size() || w.size > SAT_SIZE ||
+          b.size() + w.size > SAT_ROM_SIZE + 2 * SAT_SIZE)
+        return refuse("image", w.start);
+      w.source = static_cast<uint32_t>(b.size());
+      b.insert(b.end(), declared.bytes.begin(), declared.bytes.end());
       data.resize(b.size() / 2);
       used.resize(data.size());
-    } else if (!number(w.start, '@') || !number(w.source, '+') || !number(w.size, 0) || !w.size ||
-               w.size > SAT_ROM_SIZE || w.source > SAT_ROM_SIZE - w.size)
-      return false;
+    } else if (!w.size || w.size > SAT_ROM_SIZE || w.source > SAT_ROM_SIZE - w.size)
+      return refuse("firmware projection", w.start);
     if (((w.start | w.source | w.size) & 3) ||
         ((w.start & 0x1fffffffu) - SAT_HIGH > SAT_SIZE - w.size &&
          (w.start & 0x1fffffffu) - SAT_LOW > SAT_SIZE - w.size) ||
         w.start >= 0x40000000u)
-      return false;
+      return refuse("misaligned or unmapped image", w.start);
     for (auto prev : windows)
       if (w.start < prev.start + prev.size && prev.start < w.start + w.size)
-        return false;
+        return refuse("overlapping image", w.start);
     windows.push_back(w);
     w.start ^= base;
     windows.push_back(w);
   }
+  const auto &calls = stage.calls;
 
   // Resolve tables after all projections so argument order cannot change
   // admission. Mark the backing offsets, including every mirrored address.
-  for (const auto &table : tables) {
+  for (const auto &table : stage.tables) {
     auto mapping = std::find_if(windows.begin(), windows.end(), [&](Window w) {
       return table.size <= w.size && table.start - w.start <= w.size - table.size;
     });
     if (mapping == windows.end())
-      return false;
+      return refuse("table outside one image", table.start);
     unsigned start = mapping->source + (table.start - mapping->start);
     for (unsigned at = start; at < start + table.size; at += 4) {
       if (data[at / 2] || data[at / 2 + 1])
-        return false;
+        return refuse("overlapping table", table.start);
       data[at / 2] = data[at / 2 + 1] = true;
-      todo.push_back(read(at));
+      todo.push_back({read(at), read(at)});
     }
   }
   for (const auto &range : calls) {
     if (std::none_of(windows.begin(), windows.end(), [&](Window w) {
           return range.size <= w.size && range.start - w.start <= w.size - range.size;
         }))
-      return false;
+      return refuse("calls range outside one image", range.start);
   }
   std::map<uint32_t, uint32_t> code;
   std::set<uint32_t> seen;
@@ -178,13 +220,17 @@ inline bool firmware_stage(const char *file, std::string_view digest, std::span<
   };
   using F = sh2::Flow;
   while (!todo.empty()) {
-    uint32_t pc = todo.back();
+    auto [pc, origin] = todo.back();
     todo.pop_back();
     if (!seen.insert(pc).second)
       continue;
     auto i = admit(pc, false);
-    if (!i || (i->delayed && !admit(pc + 2, true)))
+    if (!i || (i->delayed && !admit(pc + 2, true))) {
+      if (why)
+        *why << std::hex << "pc 0x" << pc << " from root 0x" << origin << " not admitted\n"
+             << std::dec;
       return false;
+    }
     // A reachable PC-relative load can supply a jump or call target.
     // Follow only a fallthrough chain of known register-preserving
     // instructions. The reviewed range bounds destinations, never roots.
@@ -204,7 +250,7 @@ inline bool firmware_stage(const char *file, std::string_view digest, std::span<
           if (next.n == i->n && std::any_of(calls.begin(), calls.end(), [dest](Window w) {
                 return dest - w.start < w.size;
               }))
-            todo.push_back(dest);
+            todo.push_back({dest, origin});
           break;
         }
         using E = sh2::Effect;
@@ -217,10 +263,10 @@ inline bool firmware_stage(const char *file, std::string_view digest, std::span<
       }
     }
     if (i->flow == F::conditional || i->flow == F::call || i->flow == F::branch)
-      todo.push_back(i->immediate);
+      todo.push_back({i->immediate, origin});
     if (i->flow == F::next || i->flow == F::conditional || i->flow == F::call ||
         i->flow == F::indirect_call)
-      todo.push_back(pc + (i->delayed ? 4u : 2u));
+      todo.push_back({pc + (i->delayed ? 4u : 2u), origin});
   }
   for (auto [pc, offset] : code) {
     if (!image.mappings.empty()) {
@@ -240,20 +286,224 @@ inline bool firmware_stage(const char *file, std::string_view digest, std::span<
   return true;
 }
 
+// Admits the code of a position-independent source from its root offsets
+// (ADR 0385). Flow is followed in source-offset space: fall-through, delay
+// slots and PC-relative branches; a register or literal-loaded target needs
+// its own root. PC-relative literals are data, assuming a word-aligned base
+// (the binder binds only such bases). Data of the source is never admitted.
+inline bool firmware_dynamic(std::span<const uint8_t> b, std::span<const uint32_t> roots,
+                             std::vector<uint32_t> &offsets, std::ostream *why) {
+  std::vector<uint8_t> state(b.size() / 2);  // 1 code, 2 data
+  std::vector<uint32_t> owner(state.size());  // root whose flow set the state
+  std::vector<std::pair<uint32_t, uint32_t>> todo;
+  for (auto root : roots)
+    todo.push_back({root, root});
+  // A code/data conflict also names the other root, so a producer can tell
+  // which of two proposals to drop.
+  std::optional<uint32_t> other;
+  const char *role = "";
+  auto refuse = [&](uint32_t offset, uint32_t origin) {
+    if (why) {
+      *why << std::hex << "offset 0x" << offset << " from root 0x" << origin << " not admitted";
+      if (other)
+        *why << " (conflicts with " << role << " of root 0x" << *other << ")";
+      *why << "\n" << std::dec;
+    }
+    return false;
+  };
+  uint32_t origin = 0;
+  auto admit = [&](uint32_t offset, bool slot) -> std::optional<sh2::Instruction> {
+    if ((offset & 1u) || uint64_t{offset} + 2 > b.size())
+      return {};
+    if (state[offset / 2] == 2) {
+      other = owner[offset / 2];
+      role = "data";
+      return {};
+    }
+    auto i = sh2::decode(static_cast<uint16_t>((b[offset] << 8) | b[offset + 1]), offset, offset);
+    if (i.effect == sh2::Effect::reject || (slot && !i.slot_legal))
+      return {};
+    state[offset / 2] = 1;
+    owner[offset / 2] = origin;
+    if (i.effect == sh2::Effect::literal) {
+      uint64_t start = ((offset + 4u) & ~(i.width - 1u)) + i.immediate;
+      if (start + i.width > b.size())
+        return {};
+      for (uint64_t j = start; j < start + i.width; j += 2) {
+        if (state[j / 2] == 1) {
+          other = owner[j / 2];
+          role = "code";
+          return {};
+        }
+        state[j / 2] = 2;
+        owner[j / 2] = origin;
+      }
+    }
+    return i;
+  };
+  std::vector<bool> seen(state.size());
+  using F = sh2::Flow;
+  while (!todo.empty()) {
+    auto [offset, from] = todo.back();
+    todo.pop_back();
+    origin = from;
+    // Flow leaving the source continues in whichever image owns the target
+    // at run time; only the source's own code is admitted here.
+    if (uint64_t{offset} + 2 > b.size())
+      continue;
+    if (seen[offset / 2])
+      continue;
+    auto i = admit(offset, false);
+    if (i && i->delayed && uint64_t{offset} + 4 > b.size()) {
+      state[offset / 2] = 0;  // the slot lies beyond the source: not compiled here
+      continue;
+    }
+    if (!i || (i->delayed && !admit(offset + 2, true)))
+      return refuse(offset, origin);
+    seen[offset / 2] = true;
+    if (i->flow == F::conditional || i->flow == F::call || i->flow == F::branch)
+      todo.push_back({i->immediate, origin});
+    if (i->flow == F::next || i->flow == F::conditional || i->flow == F::call ||
+        i->flow == F::indirect_call)
+      todo.push_back({offset + (i->delayed ? 4u : 2u), origin});
+  }
+  for (uint32_t k = 0; k < state.size(); ++k)
+    if (state[k] == 1)
+      offsets.push_back(2 * k);
+  return true;
+}
+
+inline bool firmware_entry(uint32_t pc) {
+  return pc < 0x40000000u && !(pc & 1u) &&
+         ((pc & 0x1fffffffu) - SAT_HIGH < SAT_SIZE || (pc & 0x1fffffffu) - SAT_LOW < SAT_SIZE);
+}
+
+// Emits the staged program. Every stage after the first starts at its entry.
+inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view digest,
+                          std::span<const FirmwareStage> stages, std::span<const uint32_t> starts,
+                          std::string_view disc, std::ostream &out,
+                          std::ostream *why = nullptr,
+                          std::span<const std::vector<uint8_t>> dynamic_sources = {},
+                          std::span<const std::vector<uint32_t>> dynamic_roots = {},
+                          const recomp_map::Map *map = nullptr,
+                          std::span<const recomp_map::ResolvedDerivation> derived = {},
+                          std::span<const std::optional<uint64_t>> dynamic_track = {}) {
+  ExecutableImageSet set;
+  set.cpu = CpuVariant::sh2;
+  set.platform_selector = true;
+  if (stages.empty() || stages.size() > 8 || starts.size() != stages.size())
+    return false;
+  for (size_t i = 0; i < stages.size(); ++i)
+    if ((i && !firmware_entry(starts[i])) ||
+        !firmware_stage(rom, digest, stages[i], set, starts[i], why)) {
+      if (why)
+        *why << "stage " << i << " refused\n";
+      return false;
+    }
+  std::vector<sh2::DynamicImage> dynamic;
+  std::vector<std::optional<uint64_t>> in_track;
+  for (size_t k = 0; k < dynamic_sources.size(); ++k) {
+    if (dynamic_sources[k].empty())
+      continue;  // a derived source not supplied yet
+    sh2::DynamicImage image;
+    image.id = static_cast<uint32_t>(set.images.size() + 1 + dynamic.size());
+    image.bytes = dynamic_sources[k];
+    if (!firmware_dynamic(image.bytes, dynamic_roots[k], image.offsets, why)) {
+      if (why)
+        *why << "code entry " << k << " refused\n";
+      return false;
+    }
+    dynamic.push_back(std::move(image));
+    in_track.push_back(k < dynamic_track.size() ? dynamic_track[k] : std::nullopt);
+  }
+  std::ostringstream text;
+  // A sharder publishes nothing until it is finished, so a refusal leaves no output either way.
+  auto result = sh2::emit(sharding_active(out) ? out : text, set, dynamic);
+  if (!result.error.empty() || !result.entries || result.entries != result.candidates)
+    return false;
+  out << "const unsigned sat_stage_entries[] = {" << stages.size() << "u,";
+  for (size_t i = 1; i < starts.size(); ++i)
+    out << starts[i] << "u,";
+  out << "};\n";
+  out << "const char sat_disc_digest[] = \"" << disc << "\";\n";
+  out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
+  // Position-independent images the runtime binds by live bytes (ADR 0385).
+  for (const auto &image : dynamic) {
+    if (in_track[static_cast<size_t>(&image - dynamic.data())])
+      continue; // the program reads a disc file from its own disc
+    out << "static const uint8_t sat_dynamic_bytes" << image.id << "[]={";
+    for (size_t k = 0; k < image.bytes.size(); ++k)
+      out << unsigned(image.bytes[k]) << (k % 32 == 31 ? ",\n" : ",");
+    out << "};\n";
+  }
+  out << "const unsigned sat_dynamic_count=" << dynamic.size() << "u;\n"
+      << "const uint32_t sat_dynamic_ids[]={";
+  for (const auto &image : dynamic)
+    out << image.id << "u,";
+  out << "0u};\nconst uint32_t sat_dynamic_sizes[]={";
+  for (const auto &image : dynamic)
+    out << image.bytes.size() << "u,";
+  // The data track offset of an image that is a disc file, else all ones.
+  out << "0u};\nconst uint32_t sat_dynamic_track[]={";
+  for (const auto &at : in_track)
+    out << (at ? static_cast<uint32_t>(*at) : UINT32_MAX) << "u,";
+  out << "0u};\nconst uint8_t *const sat_dynamic_data[]={";
+  for (const auto &image : dynamic)
+    if (in_track[static_cast<size_t>(&image - dynamic.data())])
+      out << "0,";
+    else
+      out << "sat_dynamic_bytes" << image.id << ",";
+  out << "0};\n";
+  // Isolated derivations (ADR 0386): entry, image, r0-r15, sr, gbr, output,
+  // length, budget, input count, then address and length of every input.
+  std::vector<uint32_t> words;
+  std::vector<uint8_t> inputs;
+  std::vector<std::string> digests;
+  for (size_t k = 0; map && k < map->derived.size(); ++k) {
+    const auto &d = map->derived[k];
+    words.push_back(d.entry);
+    words.push_back(d.stage + 1);
+    words.insert(words.end(), d.registers.begin(), d.registers.end());
+    words.insert(words.end(), {d.sr, d.gbr, d.output, d.length, d.budget,
+                               static_cast<uint32_t>(derived[k].inputs.size())});
+    for (const auto &[address, bytes] : derived[k].inputs) {
+      words.push_back(address);
+      words.push_back(static_cast<uint32_t>(bytes.size()));
+      inputs.insert(inputs.end(), bytes.begin(), bytes.end());
+    }
+    digests.push_back(d.sha256);
+  }
+  out << "const unsigned sat_derivation_count=" << digests.size() << "u;\n"
+      << "const uint32_t sat_derivation_words[]={";
+  for (auto w : words)
+    out << w << "u,";
+  out << "0u};\nconst uint8_t sat_derivation_bytes[]={";
+  for (size_t k = 0; k < inputs.size(); ++k)
+    out << unsigned(inputs[k]) << (k % 32 == 31 ? ",\n" : ",");
+  out << "0};\nconst char *const sat_derivation_digests[]={";
+  for (const auto &d : digests)
+    out << "\"" << d << "\",";
+  const auto machine = map ? map->machine : recomp_map::Machine{};
+  out << "0};\nconst unsigned sat_profile[]={" << machine.region << "u," << machine.va2_low_mirror << "u,"
+      << machine.defer_slot_irq << "u};\n";
+  return out.good();
+}
+
 // Stage boundaries split independent address spaces. The ROM and disc
 // identities are shared. Each stage must redeclare the RAM it can execute.
 inline bool firmware(const char *file, std::string_view digest, std::span<char *> roots,
                      std::ostream &out) {
-  ExecutableImageSet set;
-  set.cpu = CpuVariant::sh2;
-  set.platform_selector = true;
+  auto rom = firmware_rom(file, digest);
+  if (!rom)
+    return false;
   std::string_view disc;
-  std::vector<uint32_t> entries{0};
+  std::vector<FirmwareStage> stages(1);
+  std::vector<uint32_t> starts{0};
   size_t start = 0;
   for (size_t i = 0; i <= roots.size(); ++i) {
     if (i < roots.size() && !std::string_view(roots[i]).starts_with("stage@"))
       continue;
-    if (!firmware_stage(file, digest, roots.subspan(start, i - start), set, disc, entries.back()))
+    if (!firmware_claims(roots.subspan(start, i - start), disc, stages.back()))
       return false;
     if (i == roots.size())
       break;
@@ -261,24 +511,85 @@ inline bool firmware(const char *file, std::string_view digest, std::span<char *
     uint32_t pc = 0;
     auto end = arg.data() + arg.size();
     auto parsed = std::from_chars(arg.data() + 6, end, pc, 16);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || entries.size() >= 8 ||
-        pc >= 0x40000000u || (pc & 1u) ||
-        ((pc & 0x1fffffffu) - SAT_HIGH >= SAT_SIZE && (pc & 0x1fffffffu) - SAT_LOW >= SAT_SIZE))
+    if (parsed.ec != std::errc{} || parsed.ptr != end || stages.size() >= 8 || !firmware_entry(pc))
       return false;
-    entries.push_back(pc);
+    stages.emplace_back();
+    starts.push_back(pc);
     start = i + 1;
   }
-  std::ostringstream text;
-  auto result = sh2::emit(text, set);
-  if (!result.error.empty() || !result.entries || result.entries != result.candidates)
+  return firmware_emit(*rom, digest, stages, starts, disc, out);
+}
+
+// Builds the same program from a recompilation map (ADR 0384), the firmware
+// image and the disc's data track as 2048-byte blocks. Every image is
+// composed from those inputs and checked against the map before admission.
+inline bool firmware_map(const char *map_file, const char *rom_file, const char *track_file,
+                         std::span<char *> derived_files, std::ostream &out, std::ostream &error) {
+  LoadedMap loaded;
+  if (!load_map(map_file, rom_file, track_file, derived_files, loaded, error))
     return false;
-  out << "const unsigned sat_stage_entries[] = {";
-  entries[0] = static_cast<uint32_t>(entries.size());
-  for (auto pc : entries)
-    out << pc << "u,";
-  out << "};\n";
-  out << "const char sat_disc_digest[] = \"" << disc << "\";\n";
-  out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
-  return out.good();
+  const auto &map = loaded.map;
+  auto &resolved = loaded.resolved;
+  const auto &rom = loaded.rom;
+  std::vector<std::vector<uint32_t>> code_roots;
+  for (const auto &code : map.code)
+    code_roots.push_back(code.roots);
+  std::vector<FirmwareStage> stages;
+  std::vector<uint32_t> starts;
+  for (size_t i = 0; i < map.stages.size(); ++i) {
+    const auto &declared = map.stages[i];
+    auto &stage = stages.emplace_back();
+    starts.push_back(declared.entry.value_or(0));
+    // A pending image is not compiled in this pass, nor anything that
+    // lies in it. The run that reaches it supplies its bytes.
+    std::vector<std::pair<uint32_t, uint32_t>> pending;
+    for (const auto &image : resolved.stages[i])
+      if (image.pending)
+        pending.push_back({image.base & 0x1fffffffu, image.size});
+    auto inside = [&](uint32_t a, uint32_t n) {
+      a &= 0x1fffffffu;
+      return std::any_of(pending.begin(), pending.end(),
+                         [&](auto p) { return a < p.first + p.second && p.first < a + n; });
+    };
+    stage.entry_pending = declared.entry && inside(*declared.entry, 2);
+    for (auto root : declared.roots)
+      if (!inside(root, 2))
+        stage.roots.push_back(root);
+    // A derivation's entry is code of its stage.
+    for (const auto &d : map.derived)
+      if (d.stage == i && !inside(d.entry, 2) &&
+          std::find(stage.roots.begin(), stage.roots.end(), d.entry) == stage.roots.end())
+        stage.roots.push_back(d.entry);
+    for (auto r : declared.calls)
+      if (!inside(r.start, r.length))
+        stage.calls.push_back({r.start, 0, r.length});
+    for (auto r : declared.tables)
+      if (!inside(r.start, r.length))
+        stage.tables.push_back({r.start, 0, r.length});
+    if (!pending.empty())
+      error << "saturn-aot: stage " << i << ": " << pending.size()
+            << " derived image(s) pending\n";
+    for (auto &image : resolved.stages[i]) {
+      if (image.pending)
+        continue;
+      auto size = static_cast<uint32_t>(image.bytes.size());
+      // A projection must be word aligned in the firmware too; otherwise
+      // the image carries its composed bytes like any other.
+      if (image.firmware_offset && !(*image.firmware_offset & 3))
+        stage.images.push_back({image.base, *image.firmware_offset, size, {}});
+      else
+        stage.images.push_back({image.base, 0, size, std::move(image.bytes)});
+    }
+  }
+  std::ostringstream why;
+  for (size_t k = 0; k < resolved.derived.size(); ++k)
+    if (!resolved.derived[k].available)
+      error << "saturn-aot: derivation " << map.derived[k].id << " pending\n";
+  if (!firmware_emit(rom, map.firmware, stages, starts, map.disc, out, &why, resolved.code,
+                     code_roots, &map, resolved.derived, resolved.code_track)) {
+    error << "saturn-aot: a declared image, root or range was not admitted\n" << why.str();
+    return false;
+  }
+  return true;
 }
 } // namespace segarecomp::saturn

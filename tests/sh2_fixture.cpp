@@ -4,6 +4,7 @@
 #include "../platforms/saturn/disc.hpp"
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 using namespace segarecomp;
 using namespace segarecomp::sh2;
@@ -176,6 +177,38 @@ void fixture(ExecutableImageSet &set, const char *path) {
 int main(int argc, char **argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--catalog") {
     catalog();
+    return 0;
+  }
+  // Every SH-2 word has one position-independent body (ADR 0385); odd or
+  // duplicate offsets and a reused image id are refused.
+  if (argc == 2 && std::string_view(argv[1]) == "--shared") {
+    ExecutableImageSet none;
+    none.cpu = CpuVariant::sh2;
+    ExecutableImage nop;
+    nop.id.value = 1;
+    nop.bytes = {0x00, 0x09};
+    nop.provenance.producer = "fixture";
+    nop.verification = ImageVerification::byte_identity;
+    nop.mappings.push_back({0x6000000, 0, 2});
+    none.images.push_back(nop);
+    segarecomp::sh2::DynamicImage all;
+    all.id = 2;
+    for (uint32_t w = 0; w < 65536; ++w) {
+      all.bytes.push_back(static_cast<uint8_t>(w >> 8));
+      all.bytes.push_back(static_cast<uint8_t>(w));
+      all.offsets.push_back(2 * w);
+    }
+    std::ostringstream text;
+    auto result = segarecomp::sh2::emit(text, none, std::span(&all, 1));
+    std::cout << result.shared_bodies << " " << result.entries - 1 << " " << result.error << "\n";
+    auto bad = all;
+    bad.offsets = {1};
+    require(!segarecomp::sh2::emit(text, none, std::span(&bad, 1)).error.empty());
+    bad.offsets = {2, 2};
+    require(!segarecomp::sh2::emit(text, none, std::span(&bad, 1)).error.empty());
+    segarecomp::sh2::DynamicImage twice[2] = {all, all};
+    twice[0].offsets = twice[1].offsets = {0};
+    require(!segarecomp::sh2::emit(text, none, twice).error.empty());
     return 0;
   }
   require(argc == 3 || argc == 4);

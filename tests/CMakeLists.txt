@@ -335,7 +335,8 @@ set_tests_properties(genesis_mod_scenery_rows_tests genesis_mod_scenery_rows_epo
 # SEG-138-T006 (ADR 0299): mod-owned state (MODSTATE) in the Genesis save-state / rewind container, with the shared snapshot codec and the rewind engine compiled in (as programs do).
 add_executable(genesis_mod_state_tests genesis_mod_state_test.cpp
   ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_snapshot.c ${PROJECT_SOURCE_DIR}/platforms/genesis/runtime/genesis_persistence.c
-  ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer/genesis_viewer_state.c)
+  ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer/genesis_viewer_state.c
+  ${PROJECT_SOURCE_DIR}/libs/viewer/src/sv_state_service.c ${PROJECT_SOURCE_DIR}/libs/viewer/src/sv_state_store.c)
 target_include_directories(genesis_mod_state_tests PRIVATE ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer ${PROJECT_SOURCE_DIR}/libs/viewer/include)
 target_link_libraries(genesis_mod_state_tests PRIVATE segarecomp::runtime_genesis_mod segarecomp::runtime_genesis)
 target_compile_features(genesis_mod_state_tests PRIVATE cxx_std_20)
@@ -3068,8 +3069,13 @@ add_test(NAME sh2_native_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/sh2_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER})
 set_property(TEST sh2_native_test APPEND PROPERTY LABELS full fast)
 
+add_executable(chd_fixture chd_fixture.cpp)
+target_link_libraries(chd_fixture PRIVATE segarecomp::media)
+segarecomp_enable_warnings(chd_fixture)
+add_test(NAME chd_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/chd_test.py $<TARGET_FILE:chd_fixture>)
+set_property(TEST chd_test APPEND PROPERTY LABELS full fast)
 add_test(NAME saturn_native_test COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/saturn_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} $<TARGET_FILE:saturn-aot> $<TARGET_FILE:saturn-sound-aot>)
+  ${CMAKE_CURRENT_SOURCE_DIR}/saturn_native_test.py $<TARGET_FILE:sh2_fixture> ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} $<TARGET_FILE:saturn-aot> $<TARGET_FILE:saturn-sound-aot> $<TARGET_FILE:segarecomp>)
 set_property(TEST saturn_native_test APPEND PROPERTY LABELS full fast)
 
 # CI sharding (see ci_shards.cmake, which also registers its guard test): must come after the LAST add_test and label assignment so

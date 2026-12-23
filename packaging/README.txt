@@ -30,6 +30,10 @@ Good to know
   code that does not exist verbatim on the disc (generated or decompressed at run time) is never guessed: the program stops there with a typed
   stop and the build says so. A program built elsewhere with the developer procedure (docs/product/sega-cd-play.md) can still be imported
   and is verified against your BIOS (or the Segarecomp firmware) and disc. Sega CD plays CD music, PCM, FM and PSG sound; the internal save RAM persists between sessions.
+* Saturn (experimental): "Add game" with the disc as a CHD, CUE or ISO file and choose Prepare. A game needs a recompilation map, a small file
+  that says where the game's code lies on the disc and holds none of it; Segarecomp looks for one beside the disc and in the official
+  list, and tells you when there is none. The first game with a map is Magical Night Dreams: Cotton 2 (Japan). You are asked once for
+  your own BIOS image, the exact version the map names. Default controls: arrow keys, Z/X/C = A/B/C, A/S/D = X/Y/Z, Q/W = L/R, Return = Start.
 * Widescreen and game patches (Genesis, Master System and Sega CD; new since v0.7.0): in a game, Esc > Quick Settings or Video & Display has
   Widescreen Mode (Original, Extended Backgrounds, Enhanced Widescreen), Widescreen Width (4:3 to 16:9) and Side Presentation (Comfort,
   Borders, Raw Extension), saved per game. Support is reported honestly and is often "Partial": it never reveals game world the game did

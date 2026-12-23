@@ -32,6 +32,12 @@ typedef struct {
 
 enum { SAT_DRAW_LIMIT = 524288 / 32 };
 
+// What a line is drawn from, beside the video memories.
+typedef struct {
+  uint8_t reg[0x120];
+  unsigned line, width, field, cycles, tvmr;
+} sat_line;
+
 typedef struct sat_video {
   sat_draw_command list[SAT_DRAW_LIMIT];
   unsigned cursor;
@@ -44,10 +50,24 @@ typedef struct sat_video {
   unsigned signals;
   unsigned front, drawn, manual, exchange, line, hblank, frames;
   unsigned pending, enabled, timer, compare, timer1;
+  int reference; // draw with the pixel-by-pixel reference renderer
+  // With `defer`, finished lines are only noted; sat_video_take collects the
+  // picture for drawing elsewhere. A write that a noted line must not see
+  // draws the noted lines first.
+  int defer;
+  unsigned noted;
+  sat_line note[313];
+  uint8_t early[512]; // rows drawn before the picture was taken
   uint64_t edge, done, timer_due;
 } sat_video;
 
 void sat_video_reset(sat_video *, uint64_t);
+void sat_video_scan(sat_video *); // draws the current line
+// Moves the noted lines and the memories they need into `picture`, whose own
+// frame keeps the rows of earlier fields. sat_picture_draw then needs nothing
+// else, and may run on another thread.
+void sat_video_take(sat_video *, struct sat_video *picture);
+void sat_picture_draw(struct sat_video *picture);
 void sat_video_init(sat_video *, uint64_t);
 sh2_stop sat_video_bus(sat_video *, uint64_t, uint32_t, unsigned, int, uint32_t *);
 uint64_t sat_video_grant(const sat_video *, uint32_t, uint64_t);

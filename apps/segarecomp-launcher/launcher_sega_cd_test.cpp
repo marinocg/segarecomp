@@ -570,7 +570,7 @@ void test_catalog(const fs::path &base, const fs::path &fake) {
     expect(g.load() == CatalogLoad::loaded && g.entries().size() == 2, "a Sega CD record with an unknown identity layout is dropped");
     // a library from a newer release stays read-only
     text = slurp(file);
-    text.replace(text.find("\"schema\": 2"), 11, "\"schema\": 6");  // one past the newest schema this release writes (5: a library with a native-firmware Sega CD game)
+    text.replace(text.find("\"schema\": 2"), 11, "\"schema\": 7");  // one past the newest schema this release writes (5: a library with a native-firmware Sega CD game)
     spit(base / "cat" / "newer.json", text);
     Catalog n(base / "cat" / "newer.json");
     expect(n.load() == CatalogLoad::read_only_newer && n.read_only() && !n.save(), "a newer schema is opened read-only");

@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "video.h"
 #include <assert.h>
 #include <string.h>
@@ -139,6 +140,133 @@ static void dma_zero(void) {
   assert(sat_run(&m, 1025) == SH2_BUDGET && m.sound_ram[4095] == 42 && m.dma.pending);
 }
 
+// One RBG0 bitmap line, with rotation parameter B shifted by four pixels.
+static void rotation_line(unsigned mode, unsigned select, unsigned layer, const uint16_t *row) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  const unsigned regs[][2] = {{0, 0x8000},   {0x20, 0x10},    {0x2a, 0x1200}, {0xfc, 1},      {0xb0, mode},
+                              {0xbc, 0},     {0xbe, 0x8000},  {0xd6, select}, {0xd4, layer},  {0xc0, 0},
+                              {0xc4, 2},     {0xc6, 511},     {0xc8, 2},      {0xcc, 4},      {0xce, 511}};
+  for (unsigned i = 0; i < sizeof regs / sizeof *regs; ++i)
+    assert(put(SAT_TVMD + regs[i][0], 2, regs[i][1]) == SH2_OK);
+  for (unsigned p = 0; p < 2; ++p) {
+    const unsigned one[] = {16, 20, 28, 44, 76, 80};
+    for (unsigned i = 0; i < 6; ++i)
+      assert(put(SAT_V2 + 0x10000 + 128 * p + one[i], 4, 0x10000) == SH2_OK);
+    assert(put(SAT_V2 + 0x10000 + 128 * p + 68, 4, 0x40000 * p) == SH2_OK);
+  }
+  for (unsigned x = 0; x < 8; ++x) {
+    assert(put(SAT_V2 + x, 1, x + 1) == SH2_OK);
+    assert(put(SAT_CRAM + 2 * x + 2, 2, x + 1) == SH2_OK);
+  }
+  assert(sat_run(&m, 2) == SH2_BUDGET && !video.line && !memcmp(row, video.frame[0], 8));
+}
+
+static void rotation_window(void) {
+  rotation_line(0, 0, 0, (const uint16_t[]){1, 2, 3, 4});
+  rotation_line(1, 0, 0, (const uint16_t[]){5, 6, 7, 8});
+  // Mode 3 takes parameter B only where the rotation window applies.
+  rotation_line(3, 0, 0, (const uint16_t[]){1, 2, 3, 4});
+  rotation_line(3, 2, 0, (const uint16_t[]){5, 6, 3, 4});
+  rotation_line(3, 3, 0, (const uint16_t[]){1, 2, 7, 8});
+  // Windows over pixels 0-1 and 1-2 hide their union with OR, their overlap with AND.
+  rotation_line(0, 0, 0x0a, (const uint16_t[]){0, 0, 0, 4});
+  rotation_line(0, 0, 0x8a, (const uint16_t[]){1, 0, 3, 4});
+}
+
+// The line renderer must draw what the pixel-by-pixel reference draws, whatever the registers say.
+static void renderers(void) {
+  static uint16_t line[704];
+  uint64_t state = 0x9e3779b97f4a7c15u;
+#define NEXT() (state ^= state << 13, state ^= state >> 7, state ^= state << 17, (unsigned)(state >> 32))
+  for (unsigned round = 0; round < 6000; ++round) {
+    if (round % 200 == 0) {
+      start();
+      sat_video_init(&video, 0);
+      for (unsigned i = 0; i < sizeof video.v2; ++i)
+        video.v2[i] = (uint8_t)(NEXT() & (round % 400 ? 255 : 15));
+      for (unsigned i = 0; i < sizeof video.cram; ++i)
+        video.cram[i] = (uint8_t)NEXT();
+      for (unsigned f = 0; f < 2; ++f)
+        for (unsigned i = 0; i < sizeof video.fb[0]; ++i)
+          video.fb[f][i] = NEXT() & 3 ? 0 : (uint8_t)NEXT();
+    }
+    for (unsigned i = 0; i < sizeof video.reg; ++i)
+      video.reg[i] = NEXT() & 1 ? (uint8_t)NEXT() : 0;
+    video.reg[0] |= 0x80;
+    // Mostly plain setups: shared masks, mosaic and windows would hide everything else.
+    if (round & 1)
+      memset(video.reg + 0xc0, 0, 0x20);
+    if (round & 2)
+      video.reg[0x22] = video.reg[0x23] = 0;
+    if (round & 4)
+      memset(video.reg + 0x9a, 0, 2);
+    const unsigned widths[] = {320, 352, 640, 704};
+    video.width = widths[NEXT() % 4];
+    video.line = NEXT() % 224;
+    video.tvmr = NEXT() % 4;
+    video.front = NEXT() & 1;
+    video.cycles = NEXT() & 15;
+    video.field = NEXT() & 1;
+    unsigned y = (video.reg[1] & 192) == 192 ? video.line * 2 + video.field : video.line;
+    video.reference = 1;
+    sat_video_scan(&video);
+    memcpy(line, video.frame[y], sizeof line);
+    memset(video.frame[y], 0xa5, video.width * 2);
+    video.reference = 0;
+    sat_video_scan(&video);
+    if (memcmp(line, video.frame[y], video.width * 2)) {
+      unsigned x = 0;
+      while (line[x] == video.frame[y][x])
+        ++x;
+      fprintf(stderr, "round %u line %u x %u: reference %04x, line %04x\n", round, y, x, line[x], video.frame[y][x]);
+      assert(!"the renderers differ");
+    }
+  }
+  // Pictures drawn later, from noted lines, while the console keeps writing to video memory.
+  static sat_video later, picture;
+  for (unsigned round = 0; round < 60; ++round) {
+    start();
+    sat_video_init(&video, 0);
+    for (unsigned i = 0; i < sizeof video.v2; ++i)
+      video.v2[i] = (uint8_t)(NEXT() & 63);
+    for (unsigned i = 0; i < sizeof video.cram; ++i)
+      video.cram[i] = (uint8_t)NEXT();
+    for (unsigned i = 0; i < sizeof video.fb[0]; ++i)
+      video.fb[0][i] = NEXT() & 3 ? 0 : (uint8_t)NEXT();
+    later = video;
+    later.defer = 1;
+    sat_video_init(&picture, 0);
+    for (unsigned field = 0; field < 3; ++field) {
+      for (unsigned y = 0; y < 224; ++y) {
+        if (!(NEXT() & 15))
+          for (unsigned i = 0; i < 0x120; ++i)
+            video.reg[i] = later.reg[i] = i == 1 ? (uint8_t)(round % 3 ? 0 : 0xc0) : NEXT() & 1 ? (uint8_t)NEXT() : 0;
+        video.reg[0] = later.reg[0] = 0x80;
+        video.line = later.line = y;
+        video.hblank = later.hblank = 1;
+        for (unsigned writes = NEXT() % 40; writes < 2; ++writes) {
+          uint32_t value = NEXT(), other = value;
+          uint32_t at = writes ? SAT_CRAM + (NEXT() & 0xffc) : SAT_V2 + (NEXT() & 0x7fffc);
+          assert(sat_video_bus(&video, 0, at, 4, 1, &value) == SH2_OK && sat_video_bus(&later, 0, at, 4, 1, &other) == SH2_OK);
+        }
+        sat_video_scan(&video);
+        sat_video_scan(&later);
+      }
+      video.output_height = later.output_height = round % 3 ? 224 : 448;
+      sat_video_take(&later, &picture);
+      memset(later.v2, 0, 4096); // the console moves on
+      sat_picture_draw(&picture);
+      memcpy(later.v2, video.v2, 4096);
+      assert(!memcmp(picture.frame, video.frame, video.output_height * sizeof video.frame[0]));
+      video.field ^= 1;
+      later.field ^= 1;
+    }
+  }
+#undef NEXT
+}
+
 static void display(void) {
   start();
   sat_video_init(&video, 0);
@@ -147,6 +275,8 @@ static void display(void) {
   assert(put(SAT_TVMD, 2, 0x8001) == SH2_OK && put(SAT_TVMD + 32, 2, 1) == SH2_OK);
   assert(put(SAT_TVMD + 0xf8, 2, 1) == SH2_OK && put(SAT_TVMD + 0xe4, 2, 1) == SH2_OK);
   assert(put(SAT_TVMD + 0x22, 2, 0x101) == SH2_OK && put(SAT_TVMD + 0x78, 2, 2) == SH2_OK);
+  // Bits below the fraction and above the integer part are not there.
+  assert(put(SAT_TVMD + 0x7a, 2, 0xc0) == SH2_OK && put(SAT_TVMD + 0x78, 2, 0xfff2) == SH2_OK);
   assert(put(SAT_TVMD + 0xd0, 2, 3) == SH2_OK && put(SAT_TVMD + 0xc0, 2, 2) == SH2_OK);
   assert(put(SAT_TVMD + 0xc4, 2, 4) == SH2_OK);
   assert(put(SAT_V2, 1, 1) == SH2_OK && put(SAT_V2 + 4, 1, 2) == SH2_OK);
@@ -227,6 +357,76 @@ static void resources(void) {
   sat_slave(&m, 1);
   uint32_t value = 0;
   assert(sat_bus(m.chip + 1, 0xffffffe0, 4, 0, &value) == SH2_OK && value == 0x83f0);
+}
+
+// SH7604 9.2.4: TS=11 copies 16-byte units while TCR counts longwords.
+static void dmac_units(void) {
+  start();
+  for (unsigned i = 0; i < 8; ++i)
+    assert(put(SAT_HIGH + i * 4, 4, 0x01020304u * (i + 1)) == SH2_OK);
+  assert(put(0xffffff80, 4, SAT_HIGH) == SH2_OK && put(0xffffff84, 4, SAT_LOW + 32) == SH2_OK);
+  assert(put(0xffffff88, 4, 8) == SH2_OK && put(0xffffff8c, 4, 0x5e01) == SH2_OK);
+  assert(put(0xffffffb0, 4, 1) == SH2_OK);
+  for (unsigned j = 0; j < 64 && get(0xffffff88, 4); ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert((get(0xffffff8c, 4) & 2) && get(0xffffff80, 4) == SAT_HIGH + 32 &&
+         get(0xffffff84, 4) == SAT_LOW + 64);
+  assert(!memcmp(m.low + 32, m.high, 32) && !m.low[64] && !m.low[31]);
+  // Fixed or falling addresses and a requested transfer are refused.
+  const uint32_t refused[] = {0x1e01, 0x4e01, 0x9e01, 0x6e01, 0x5c01};
+  for (unsigned i = 0; i < 5; ++i)
+    assert(put(0xffffff8c, 4, refused[i]) == SH2_UNSUPPORTED);
+  assert(put(0xffffff8c, 4, 0) == SH2_OK && put(0xffffff80, 4, SAT_HIGH + 4) == SH2_OK);
+  assert(put(0xffffff88, 4, 4) == SH2_OK && put(0xffffff8c, 4, 0x5e01) == SH2_OK);
+  // A unit may start at any longword (Mednafen reference; the manual asks for a 16-byte boundary).
+  assert(put(0xffffff84, 4, SAT_LOW + 72) == SH2_OK);
+  for (unsigned j = 0; j < 64 && get(0xffffff88, 4); ++j)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(!memcmp(m.low + 72, m.high + 4, 16) && !m.low[71] && !m.low[88]);
+}
+
+// A slot's playback address runs at its pitch from key on, through each loop mode.
+static unsigned slot_address(unsigned mode, unsigned pitch, uint64_t ticks) {
+  start();
+  assert(put(0x05b00064, 2, 0x1000) == SH2_OK && put(0x05b00066, 2, 0x9000) == SH2_OK);
+  assert(put(0x05b00070, 2, pitch) == SH2_OK);
+  assert(put(0x05b00060, 2, 0x1800 | mode << 5) == SH2_OK && put(0x05b00408, 2, 3 << 11) == SH2_OK);
+  m.now += ticks;
+  unsigned value = get(0x05b00408, 2);
+  assert((value & 0x7f) == 0x40 && get(0x05b00409, 1) == (value & 255));
+  return value >> 7;
+}
+
+// SCSP timers count samples: a load of 0xd4 at half rate reaches 0xff after 86
+// samples from its next clock, then every 512 while nobody writes it again.
+static void sound_timers(void) {
+  start();
+  const uint64_t sample = SAT_HZ / 44100 + 1;
+  assert(put(0x05b0041a, 2, 0x01d4) == SH2_OK && put(0x05b00422, 2, 0x7ff) == SH2_OK);
+  m.now += 80 * sample;
+  assert(!(get(0x05b00420, 2) & 0x80));
+  m.now += 9 * sample;
+  assert((get(0x05b00420, 2) & 0x480) == 0x480);
+  assert(put(0x05b00422, 2, 0x80) == SH2_OK && !(get(0x05b00420, 2) & 0x80));
+  m.now += 500 * sample;
+  assert(!(get(0x05b00420, 2) & 0x80));
+  m.now += 12 * sample;
+  assert(get(0x05b00420, 2) & 0x80);
+}
+
+static void slot_monitor(void) {
+  const uint64_t half = SAT_HZ / 2; // 22050 samples (0x5622) at 44.1 kHz
+  assert(slot_address(1, 0, 0) == 0 && slot_address(1, 0, half) == 5);
+  assert(slot_address(1, 0x0800, half) == 2 && slot_address(1, 0x7800, half) == 2);
+  assert(slot_address(0, 0, 2 * half) == 2 && slot_address(1, 0, 2 * half) == 2);
+  assert(slot_address(2, 0, half) == 4 && slot_address(3, 0, 2 * half) == 7);
+  // A new pitch counts from the write. Key off releases, and key on restarts.
+  assert(slot_address(1, 0, half) == 5 && put(0x05b00070, 2, 0x7800) == SH2_OK);
+  m.now += half;
+  assert(get(0x05b00408, 2) >> 7 == 8);
+  assert(put(0x05b00060, 2, 0x1020) == SH2_OK && (get(0x05b00408, 2) & 0x7f) == 0x7f);
+  assert(put(0x05b00060, 2, 0x1820) == SH2_OK && get(0x05b00408, 2) == 0x40);
+  assert(put(0x05b00408, 2, 4 << 11) == SH2_OK && get(0x05b00408, 2) == 0x7f);
 }
 
 // Registers a title's startup code clears or polls before taking over.
@@ -449,6 +649,27 @@ static void reset_switch(void) {
   sat_reset_button(&m, 0);
   sat_reset_button(&m, 1);
   assert(m.chip[0].cpu.nmi && !m.chip[1].cpu.nmi);
+}
+
+// A DMAC beat with no free VDP2 slot waits for the blanking edge and moves just
+// after it, although on-chip events of that tick run before the edge.
+static void dmac_waits_for_blank(void) {
+  start();
+  sat_video_init(&video, 0);
+  m.video = &video;
+  assert(put(SAT_TVMD, 2, 0x8000) == SH2_OK && put(SAT_TVMD + 16, 4, 0xffffffff) == SH2_OK);
+  while (video.hblank || video.line >= video.height)
+    assert(sat_run(&m, 1) == SH2_BUDGET);
+  assert(put(SAT_HIGH, 4, 0x12345678) == SH2_OK);
+  assert(put(0xffffff80, 4, SAT_HIGH) == SH2_OK && put(0xffffff84, 4, SAT_V2) == SH2_OK);
+  assert(put(0xffffff88, 4, 1) == SH2_OK && put(0xffffff8c, 4, 0x5a01) == SH2_OK);
+  assert(put(0xffffffb0, 4, 1) == SH2_OK);
+  const uint64_t edge = video.edge;
+  assert(edge > m.now);
+  sh2_stop result = SH2_BUDGET;
+  while (result == SH2_BUDGET && !video.v2[3])
+    result = sat_run(&m, 1);
+  assert(result == SH2_BUDGET && video.hblank && m.now == edge + 1 && video.v2[0] == 0x12);
 }
 
 static void indirect_upload(void) {
@@ -830,10 +1051,16 @@ int main(void) {
   resources();
   startup_registers();
   local_video_dma();
+  dmac_units();
+  slot_monitor();
+  sound_timers();
+  dmac_waits_for_blank();
   textures();
   input();
   b_bus();
   dma();
   dma_zero();
+  rotation_window();
+  renderers();
   display();
 }

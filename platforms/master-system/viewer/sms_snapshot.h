@@ -35,8 +35,8 @@ extern "C" {
 #define SMS_SNAPSHOT_CONTAINER_VERSION 1U
 #define SMS_SNAPSHOT_STATE_SCHEMA 1U
 #define SMS_SNAPSHOT_MAX_FILE_BYTES (1024U * 1024U)
-#define SMS_SNAPSHOT_MAX_THUMB_W 160U
-#define SMS_SNAPSHOT_MAX_THUMB_H 112U
+#define SMS_SNAPSHOT_MAX_THUMB_W 352U
+#define SMS_SNAPSHOT_MAX_THUMB_H 256U
 
 /* machine_flags */
 #define SMS_SNAPSHOT_FLAG_SCRIPT_INPUT 0x0001U   /* the machine is driven by a scripted-input schedule (cursor + prefix digest are part of the state) */
@@ -82,7 +82,7 @@ typedef struct SmsSnapshotIdentity {
   uint8_t variant_sha256[32];
 } SmsSnapshotIdentity;
 
-/* A source-pixel thumbnail (reduced by the caller), RGB565 little-endian, row-major, at most 160x112. NULL/0 = none. */
+/* A source-pixel thumbnail (reduced by the caller), RGB565 little-endian, row-major, at most 352x256 (ADR 0394). NULL/0 = none. */
 typedef struct SmsSnapshotThumbnail {
   uint16_t width, height;
   const uint8_t *rgb565;

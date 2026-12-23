@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "sv_internal.h"
+#include "sv_state_service.h"
 
 
 /* ---- naming ---- */
@@ -437,6 +438,8 @@ static void build_system(SvHost *h, SvPage *p) {
   if (item != NULL) { sv_item_set_icon(item, "controller"); sv_item_set_hint(item, "What SDL sees (also controllers it cannot use), live buttons, and the exact reason a pad does not work."); }
   item = sv_page_add(p, SV_ITEM_TOGGLE, I_FPS, "Show FPS / status box");
   if (item != NULL) { item->value = h->settings.video.show_fps != 0; sv_item_set_text(item, item->value ? "On" : "Off"); sv_item_set_icon(item, "info"); sv_item_set_hint(item, "A small box on the game screen: system, frame rate, aspect and effect."); }
+  item = sv_page_add(p, SV_ITEM_TOGGLE, I_REWIND_PICTURES, "Low-res rewind pictures");
+  if (item != NULL) { item->value = h->settings.rewind_low != 0; sv_item_set_text(item, item->value ? "On" : "Off"); sv_item_set_icon(item, "storage"); sv_item_set_hint(item, "Off shows the last minute at the game's own resolution. On keeps small pictures and uses a little less memory. New moments use the choice at once."); }
 #define ROW(label, ...) do { item = sv_page_add(p, SV_ITEM_LABEL, I_INFO, label); if (item != NULL) { item->column = 1; snprintf(buf, sizeof buf, __VA_ARGS__); sv_item_set_text(item, buf); } } while (0)
 #define SECTION(title) do { item = sv_page_add(p, SV_ITEM_LABEL, 0, title); if (item != NULL) { item->column = 1; sv_item_set_icon(item, "section"); } } while (0)
   SECTION("Game Information");
@@ -933,6 +936,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_BLOOM: v->bloom = ev.value; reclassify_preset(v); break;
     case I_BRIGHT: v->brightness = ev.value; reclassify_preset(v); break;
     case I_VOLUME: h->settings.audio.volume = ev.value; sv_host_apply_audio(h); break;
+    case I_REWIND_PICTURES: h->settings.rewind_low = ev.value; sv_state_set_low_pictures(h->settings.rewind_low); break;
     case I_MUTE: h->settings.audio.muted = ev.value; sv_host_apply_audio(h); break;
     case I_PLAYER: h->bind_player = ev.value; break;
     case I_PAD: h->settings.pad_name[0] = '\0'; if (ev.value >= 1 && ev.value <= h->pad_count) snprintf(h->settings.pad_name, sizeof h->settings.pad_name, "%s", h->pads[ev.value - 1].name); break;

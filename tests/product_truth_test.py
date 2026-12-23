@@ -81,7 +81,7 @@ class LedgerRulesTest(unittest.TestCase):
         self.assertRejected(lambda l: game(l, "sega_cd-sonic-cd").pop("unknown_conditions"), "must list unknown_conditions")
 
     def test_game_on_planned_platform(self):
-        self.assertRejected(lambda l: game(l, "genesis-sonic-2").update(platform="saturn"), "planned platform")
+        self.assertRejected(lambda l: game(l, "genesis-sonic-2").update(platform="game_gear"), "planned platform")
 
     def test_patched_input_is_not_a_game_entry(self):
         self.assertRejected(lambda l: game(l, "genesis-sonic-2").update(input="modified"), "must use original input")
@@ -180,10 +180,10 @@ class DocumentRulesTest(unittest.TestCase):
     def test_ledger_and_status_pages_must_agree(self):
         texts = {
             "README.md": "Sonic CD ... (no ledger link, no release)",
-            "platforms/README.md": "| [Genesis / Mega Drive](g) | yes | x |\n| [Master System](m) | no | x |\n| [Saturn](s) | yes | x |\n",
+            "platforms/README.md": "| [Genesis / Mega Drive](g) | yes | x |\n| [Master System](m) | no | x |\n| [Game Gear](s) | yes | x |\n",
         }
         problems = gate.check_consistency(LEDGER, texts)
-        for fragment in ("must link the compatibility ledger", "latest published release", "maintainer-reported", "master system is implemented", "saturn is planned"):
+        for fragment in ("must link the compatibility ledger", "latest published release", "maintainer-reported", "master system is implemented", "game gear is planned"):
             self.assertTrue(any(fragment in p for p in problems), f"{fragment!r} not in {problems}")
 
 

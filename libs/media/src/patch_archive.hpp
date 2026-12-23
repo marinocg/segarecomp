@@ -72,4 +72,7 @@ struct Value {
 [[nodiscard]] bool take_string(const Value &obj, const char *key, std::string &out);
 [[nodiscard]] bool only_keys(const Value &obj, std::initializer_list<const char *> keys);
 
+// Raw DEFLATE (RFC 1951) of exactly `expected` bytes; false for anything else.
+[[nodiscard]] bool inflate_raw(std::span<const std::uint8_t> in, std::size_t expected, std::vector<std::uint8_t> &out);
+
 }  // namespace segarecomp::patch::detail

@@ -149,9 +149,9 @@ int run_tests() {
   }
   step("Libretro naming");
   {  // Libretro naming: system trees and https URLs
-    expect(libretro_system_dir("genesis") == "Sega - Mega Drive - Genesis" && libretro_system_dir("master-system") == "Sega - Master System - Mark III" && libretro_system_dir("sega-cd") == "Sega - Mega-CD - Sega CD" && libretro_system_dir("saturn").empty(), "system trees");
+    expect(libretro_system_dir("genesis") == "Sega - Mega Drive - Genesis" && libretro_system_dir("master-system") == "Sega - Master System - Mark III" && libretro_system_dir("sega-cd") == "Sega - Mega-CD - Sega CD" && libretro_system_dir("saturn") == "Sega - Saturn" && libretro_system_dir("dreamcast").empty(), "system trees");
     expect(libretro_candidate_url("genesis", "Fictional Game (USA)") == "https://thumbnails.libretro.com/Sega%20-%20Mega%20Drive%20-%20Genesis/Named_Boxarts/Fictional%20Game%20%28USA%29.png", "percent-encoded https URL");
-    expect(libretro_candidate_url("saturn", "x").empty() && libretro_candidate_url("genesis", "").empty(), "unusable inputs give no URL");
+    expect(libretro_candidate_url("dreamcast", "x").empty() && libretro_candidate_url("genesis", "").empty(), "unusable inputs give no URL");
     expect(libretro_candidate_url("genesis", "a b").rfind("https://", 0) == 0, "only https is ever produced");
     expect(libretro_safe_name("A&B*C/D:E`F<G>H?I\\J|K") == "A_B_C_D_E_F_G_H_I_J_K", "Libretro's reserved characters become '_'");
   }
@@ -238,7 +238,7 @@ int run_tests() {
     const HttpGet down = [&](const std::string &url, const fs::path &) { calls.push_back(url); return 2; };
     f = fetch_libretro_cover(q, work, down);
     expect(!f.ok && calls.size() == 3 && f.error.find("could not be reached") != std::string::npos, "both hosts down: three requests, then a plain reason");
-    expect(!fetch_libretro_cover(CoverQuery{"saturn", {"X"}, {}, {}}, work, down).ok, "unknown platform refused");
+    expect(!fetch_libretro_cover(CoverQuery{"dreamcast", {"X"}, {}, {}}, work, down).ok, "unknown platform refused");
     {  // SEG-109-T004: the same Libretro workflow serves a Sega CD game: its own thumbnail tree, matched by title / CUE file name, listing cached per platform
       std::vector<std::string> scd_calls;
       const std::string scd_listing = "https://thumbnails.libretro.com/Sega%20-%20Mega-CD%20-%20Sega%20CD/Named_Boxarts/";
@@ -373,7 +373,7 @@ int run_tests() {
     expect(f.x1 == frame_w && f.y1 == frame_h, "a degenerate texture size falls back to the frame");
 
     expect(std::string(region_label("genesis", "usa")) == "USA" && std::string(region_label("genesis", "japan")) == "Japan" && std::string(region_label("genesis", "europe")) == "Europe", "Genesis regions are named");
-    expect(std::string(region_label("genesis", "")) == "Unknown" && std::string(region_label("genesis", "mars")) == "Unknown" && std::string(region_label("saturn", "usa")) == "Unknown", "an unavailable region reads Unknown");
+    expect(std::string(region_label("genesis", "")) == "Unknown" && std::string(region_label("genesis", "mars")) == "Unknown" && std::string(region_label("dreamcast", "usa")) == "Unknown", "an unavailable region reads Unknown");
     expect(std::string(region_label("master-system", "usa")) == "Export", "Master System shows its export baseline");
     {  // T010: cutting text to fit never leaves a lone byte of a multi-byte sequence (it rendered as a replacement glyph)
       std::string t = "Ab\xC3\x86";   // "AbÆ"

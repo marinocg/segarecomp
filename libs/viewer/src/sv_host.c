@@ -6,6 +6,7 @@
 
 #define SV_VOLUME_DRAW
 #include "sv_internal.h"
+#include "sv_state_service.h"
 
 /* The settings store scancodes and buttons as plain ints (so sv_settings.c needs no SDL): pin them to the SDL3 values. */
 #define SV_PIN(a, b) typedef char sv_pin_##a[((int)(a) == (int)(b)) ? 1 : -1]
@@ -333,6 +334,7 @@ void sv_host_release_inputs(SvHost *h) {
   memset(h->key_held, 0, sizeof h->key_held);
   memset(h->key_latch, 0, sizeof h->key_latch);
   for (i = 0; i < h->pad_count; ++i) pad_slot_release(&h->pads[i]);
+  h->back_since = 0u;
 }
 
 /* ------------------------------------------------------------------------------------------------------------------ events */
@@ -363,7 +365,7 @@ static void common_event(SvHost *h, const SDL_Event *e) {
       break;
     case SDL_EVENT_JOYSTICK_ADDED: announce_pad_problem(h, e->jdevice.which, 0); break;
     case SDL_EVENT_GAMEPAD_ADDED: pad_open(h, e->gdevice.which); announce_pad_problem(h, e->gdevice.which, 1); break;
-    case SDL_EVENT_GAMEPAD_REMOVED: pad_close(h, e->gdevice.which); break;
+    case SDL_EVENT_GAMEPAD_REMOVED: if (e->gdevice.which == h->back_pad) h->back_since = 0u; pad_close(h, e->gdevice.which); break;
     case SDL_EVENT_KEY_DOWN:
       if ((int)e->key.scancode >= 0 && e->key.scancode < 512) {
         if (!e->key.repeat) h->key_latch[e->key.scancode] = 1;
@@ -379,6 +381,12 @@ static void common_event(SvHost *h, const SDL_Event *e) {
         if (h->pads[i].id == e->gaxis.which) {
           if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) h->pads[i].ax = e->gaxis.value;
           else if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) h->pads[i].ay = e->gaxis.value;
+          else if (h->cfg.system == SV_SYSTEM_SATURN && (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+            const int button = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SV_PAD_LTRIGGER : SV_PAD_RTRIGGER;   /* game buttons here: pressed past half travel, released below a quarter */
+            const int held = (int)(h->pads[i].buttons >> (unsigned)button & 1u);
+            if (!held && e->gaxis.value > 16000) handle_pad_button(h, e->gaxis.which, button, 1);
+            else if (held && e->gaxis.value < 8000) handle_pad_button(h, e->gaxis.which, button, 0);
+          }
         }
       if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) h->trigger_l = e->gaxis.value;       /* SEG-131: the two-trigger rewind shortcut */
       else if (e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) h->trigger_r = e->gaxis.value;
@@ -412,7 +420,7 @@ static uint16_t sample_player(SvHost *h, int player) {
       if (a == SV_ACT_UP && dy < 0) on = 1;
       if (a == SV_ACT_DOWN && dy > 0) on = 1;
     }
-    if (a == SV_ACT_PAUSE && !on) { /* a tap shorter than a sample still presses the console Pause button once */
+    if ((a == SV_ACT_PAUSE || h->cfg.system == SV_SYSTEM_SATURN) && !on) { /* a tap shorter than a sample still presses the button once (a Saturn field can take long) */
       if (b->key[player][a] > 0 && b->key[player][a] < 512 && h->key_latch[b->key[player][a]]) on = 1;
       if (slot >= 0 && b->pad[player][a] >= 0 && b->pad[player][a] < 32 && ((h->pads[slot].latched >> (unsigned)b->pad[player][a]) & 1u)) on = 1;
     }
@@ -749,7 +757,7 @@ static void draw_hud(SvHost *h, int out_w, int out_h) {
     char l1[64], l2[64], l3[64];
     const char *aspect = h->settings.video.aspect == SV_ASPECT_4_3 ? "4:3" : "Square pixels";
     int w, k;
-    snprintf(l1, sizeof l1, "System: %s   %.0f FPS", h->cfg.system == SV_SYSTEM_SMS ? "MASTER SYSTEM" : "GENESIS", h->fps);
+    snprintf(l1, sizeof l1, "System: %s   %.0f FPS", h->cfg.system == SV_SYSTEM_SMS ? "MASTER SYSTEM" : h->cfg.system == SV_SYSTEM_SATURN ? "SATURN" : "GENESIS", h->fps);
     snprintf(l2, sizeof l2, "Aspect: %s", aspect);
     snprintf(l3, sizeof l3, "Effect: %s", sv_crt_preset_name(h->settings.video.preset));
     w = sv_ui_text_w(SV_FONT_BODY, u, l1);
@@ -815,6 +823,7 @@ static void draw_scene(SvHost *h, int overlay) {
     sv_pages_draw(h, out_w, out_h);
   }
   if (h->rewind != NULL) sv_draw_rewind(h, out_w, out_h);   /* SEG-131: the rewind surface owns the whole window while it is open */
+  if (!h->menu_open && !h->stop_screen) (void)sv_draw_rewind_hint(h, out_w, out_h);
   draw_hud(h, out_w, out_h);
 }
 
@@ -842,7 +851,7 @@ void sv_host_set_loop_hook(SvHost *h, int (*hook)(void *ctx, SvHost *host, int i
 
 static void push_toast(SvHost *h, const char *text, Uint64 ms) {
   int i;
-  if (text == NULL || *text == '\0') { h->toast_count = 0; return; } /* an empty text clears every notification */
+  if (text == NULL || *text == '\0') { h->toast_count = 0; h->hint_done = 1; return; } /* an empty text clears every notification, the rewind hint too: a judged picture has no timed notices */
   for (i = 0; i < h->toast_count; ++i) /* the same text again refreshes it in place */
     if (strcmp(h->toasts[i].text, text) == 0) { h->toasts[i].until = SDL_GetTicks() + ms; return; }
   if (h->toast_count == (int)(sizeof h->toasts / sizeof h->toasts[0])) { /* full: the oldest makes room, the newest are never dropped */
@@ -880,10 +889,10 @@ int sv_host_screenshot(SvHost *h, char *path_out, size_t cap) {
   SDL_GetCurrentTime(&now);
   if (!SDL_TimeToDateTime(now, &dt, true)) memset(&dt, 0, sizeof dt);
 #if SDL_VERSION_ATLEAST(3, 4, 0)
-  snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.png", dir, h->cfg.system == SV_SYSTEM_SMS ? "sms" : "genesis", dt.year, dt.month, dt.day,
+  snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.png", dir, sv_system_key(h->cfg.system), dt.year, dt.month, dt.day,
            dt.hour, dt.minute, dt.second, (unsigned long long)h->frames_presented);
 #else
-  snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.bmp", dir, h->cfg.system == SV_SYSTEM_SMS ? "sms" : "genesis", dt.year, dt.month, dt.day,
+  snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.bmp", dir, sv_system_key(h->cfg.system), dt.year, dt.month, dt.day,
            dt.hour, dt.minute, dt.second, (unsigned long long)h->frames_presented);
 #endif
   surface = SDL_CreateSurfaceFrom(h->last_w, h->last_h, SDL_PIXELFORMAT_RGB24, h->last_rgb, h->last_w * 3);
@@ -944,6 +953,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   sv_settings_defaults(&h->settings);
   resolve_settings_path(h);
   (void)sv_settings_load(&h->settings, h->settings_path);
+  sv_state_set_low_pictures(h->settings.rewind_low);
   h->global_ws = h->settings.video;
   h->global_cpu_speed = h->settings.cpu_speed;
   { /* per-game widescreen overlay (only with a trustworthy identity; never a title, a filename or an unvalidated string) */
@@ -1095,6 +1105,7 @@ uint32_t sv_host_widescreen_fallbacks(const SvHost *h) { return h != NULL ? h->w
 void sv_host_apply_settings(SvHost *h, const SvSettings *settings) {
   h->settings = *settings;
   sv_settings_sanitize(&h->settings);
+  sv_state_set_low_pictures(h->settings.rewind_low);
   sv_host_apply_video(h);
   sv_host_apply_audio(h);
   sv_host_restyle(h);
@@ -1104,6 +1115,7 @@ const char *sv_host_renderer_name(const SvHost *h) { const char *n = SDL_GetRend
 int sv_host_menu_open(const SvHost *h) { return h->menu_open; }
 
 SDL_Surface *sv_host_capture_output(SvHost *h) {
+  h->hint_done = 1;   /* as in capture_parse */
   draw_scene(h, 1);
   return SDL_RenderReadPixels(h->renderer, NULL);
 }
@@ -1443,6 +1455,7 @@ static void capture_parse(SvHost *h) {
   h->capture_all_styles = SDL_getenv("SEGARECOMP_VIEWER_CAPTURE_ALL_STYLES") != NULL;
   if (dir == NULL || list == NULL || *dir == '\0' || strlen(dir) >= sizeof h->capture_dir) return;
   snprintf(h->capture_dir, sizeof h->capture_dir, "%s", dir);
+  h->hint_done = 1;   /* a captured frame is compared: nothing in it may depend on the host's clock (ADR 0394) */
   while (*list != '\0' && h->capture_count < SV_CAPTURE_MAX) {
     char *end = NULL;
     const unsigned long long n = strtoull(list, &end, 10);
@@ -2054,6 +2067,10 @@ static void run_menu(SvHost *h) {
         else if (b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_GUIDE) sv_pages_close(h);
         else if (button_to_nav(b) == SV_NAV_BACK) sv_pages_back(h);
         else if (button_to_nav(b) != SV_NAV_NONE) sv_pages_apply(h, sv_menu_navigate(&h->menu, button_to_nav(b)));
+      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && h->listen.kind == SV_LISTEN_PAD && h->cfg.system == SV_SYSTEM_SATURN && e.gaxis.value > 16000 &&
+                 (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+        h->last_input_pad = 1;
+        sv_pages_listen_pad(h, e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SV_PAD_LTRIGGER : SV_PAD_RTRIGGER);
       } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && h->listen.kind == SV_LISTEN_NONE) {
         const int dir = sv_axis_direction(e.gaxis.value, h->settings.deadzone);
         if (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY && dir != stick_dir_y) {
@@ -2112,6 +2129,8 @@ static void run_menu(SvHost *h) {
  * moves and nothing is written to disk while the player browses; audio is paused and its queue dropped. ---- */
 
 #define REWIND_ANIM_MS 220u
+/* A console whose triggers are its own buttons (Saturn) has no trigger shortcut: its controller's Back opens the menu when tapped and rewinds when held this long. */
+#define SV_BACK_HOLD_MS 500u
 
 static void rewind_free(SvHost *h) {
   SvRewindUi *ui = h->rewind;
@@ -2158,6 +2177,7 @@ int sv_host_open_rewind(SvHost *h) {
   ui->hover = -1;
   ui->anim_start = SDL_GetTicks();
   h->rewind = ui;
+  h->hint_done = 1;
   if (h->state.rewind_opened != NULL) h->state.rewind_opened(h->state.ctx);
   sv_host_release_inputs(h);
   if (h->audio != NULL) { SDL_PauseAudioStreamDevice(h->audio); SDL_ClearAudioStream(h->audio); }
@@ -2345,18 +2365,25 @@ void sv_host_service(SvHost *h, SvSample *out) {
         sv_host_toast(h, names[h->settings.video.perf_overlay]);
       }
     } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-      if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) open_menu = 1;
+      if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && h->cfg.system == SV_SYSTEM_SATURN) { h->back_since = SDL_GetTicks(); h->back_pad = e.gbutton.which; }
+      else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) open_menu = 1;
+    } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && h->back_since != 0u && e.gbutton.which == h->back_pad) {
+      h->back_since = 0u;
+      open_menu = 1;
+      break;   /* as for the menu key: what follows belongs to the menu */
     }
   }
   if (open_menu && !h->quit) {
     const uint64_t paused_from = sv_perf_span_begin(h->perf);
+    h->hint_done = 1;   /* the player has found the menu: nothing left to say */
     run_menu(h);
     out->menu_was_open = 1;
     if (h->want_rewind) { want_rewind = 1; h->want_rewind = 0; }   /* the Rewind row of the pause menu: open the surface once the menu is gone */
     sv_perf_resync(h->perf, paused_from);   /* a pause is not a slow frame: the interval clock restarts and the pause is reported separately */
   }
+  if (h->back_since != 0u && SDL_GetTicks() - h->back_since >= SV_BACK_HOLD_MS) { h->back_since = 0u; want_rewind = 1; }   /* its release then means nothing */
   {  /* both analog triggers held for a short, debounced interval (a deliberate chord, never a game input); re-armed when a trigger is released */
-    const int both = h->trigger_l > 16000 && h->trigger_r > 16000;
+    const int both = h->trigger_l > 16000 && h->trigger_r > 16000 && h->cfg.system != SV_SYSTEM_SATURN;   /* there the triggers are L and R */
     if (!both) { h->trigger_since = 0u; if (h->trigger_l < 8000 || h->trigger_r < 8000) h->trigger_latched = 0; }
     else if (h->trigger_since == 0u) h->trigger_since = SDL_GetTicks();
     else if (!h->trigger_latched && SDL_GetTicks() - h->trigger_since >= 350u) { h->trigger_latched = 1; want_rewind = 1; }

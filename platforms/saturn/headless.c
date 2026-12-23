@@ -14,7 +14,13 @@ sh2_stop sat_start(sat_headless *h, const sat_program *p, const uint8_t *disc, s
       (!p->count || p->ip_offset < 256 || p->ip_offset % 2 || p->size > 32768 || p->size > size ||
        p->ip_offset > p->size - p->code_size || memcmp(p->resident, disc, p->size)))
     return SH2_BAD_INPUT;
-  sat_cd cd = {.modules = p->modules, .count = p->count, .disc = disc, .sectors = p->sectors};
+  // The CD block holds its whole sector buffer, too much for a small stack.
+  static sat_cd cd;
+  memset(&cd, 0, sizeof cd);
+  cd.modules = p->modules;
+  cd.count = p->count;
+  cd.disc = disc;
+  cd.sectors = p->sectors;
   if (p->track_count && !sat_cd_tracks(&cd, p->tracks, p->track_count, p->leadout))
     return SH2_BAD_INPUT;
   // Check all compiled extents before resetting a live board.

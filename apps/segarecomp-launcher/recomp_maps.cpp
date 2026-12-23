@@ -2,6 +2,7 @@
 
 #include "json_lite.hpp"
 #include "segarecomp/cartridge_map.hpp"
+#include "segarecomp/recomp_map.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
@@ -18,11 +19,24 @@ namespace fs = std::filesystem;
 
 Checked check_cartridge(std::string_view text) {
   const auto parsed = segarecomp::cartridge_map::parse(text);
-  if (!parsed.map) return {{}, {}, parsed.error, 0};
-  return {parsed.map->cartridge, parsed.map->evidence, {}, parsed.map->roots.size()};
+  if (!parsed.map) return {{}, {}, parsed.error, {}, 0};
+  return {parsed.map->cartridge, parsed.map->evidence, {}, {}, parsed.map->roots.size()};
 }
 
-constexpr std::array<Platform, 1> kPlatforms{{{"genesis", "cartridge_sha256", check_cartridge}}};
+Checked check_disc(std::string_view text) {   // ADR 0384: a Saturn disc, by the digest of its data track
+  const auto parsed = segarecomp::recomp_map::parse(text);
+  if (!parsed.map) return {{}, {}, parsed.error, {}, 0};
+  using segarecomp::recomp_map::Evidence;
+  const Evidence e = parsed.map->evidence;
+  std::size_t roots = 0;
+  for (const auto &stage : parsed.map->stages) roots += stage.roots.size();
+  for (const auto &code : parsed.map->code) roots += code.roots.size();
+  for (const auto &program : parsed.map->sound) roots += program.roots.size();
+  return {parsed.map->disc, e == Evidence::static_proven ? "static-proven" : e == Evidence::runtime_observed ? "runtime-observed" : e == Evidence::decompiler_proposed ? "decompiler-proposed" : "mixed",
+          {}, parsed.map->firmware, roots};
+}
+
+constexpr std::array<Platform, 2> kPlatforms{{{"genesis", "cartridge_sha256", check_cartridge, false}, {"saturn", "disc_sha256", check_disc, true}}};
 
 bool hex64(const std::string &s) { return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }
 
@@ -72,6 +86,7 @@ Records load(const fs::path &dir) {
     r.map_sha256 = row.str("map_sha256");
     r.evidence = row.str("evidence");
     r.origin = row.str("origin");
+    r.firmware = row.str("firmware");
     r.roots = static_cast<std::uint64_t>(std::max(0LL, row.num("roots")));
     r.enabled = row.flag("enabled", true);
     if (!hex64(r.identity)) continue;
@@ -117,6 +132,7 @@ bool save(const fs::path &dir, const Records &records) {
       row.set("map_sha256", json::Value::make_string(r.map_sha256));
       row.set("evidence", json::Value::make_string(r.evidence));
       row.set("origin", json::Value::make_string(r.origin));
+      if (!r.firmware.empty()) row.set("firmware", json::Value::make_string(r.firmware));
       row.set("roots", json::Value::make_int(static_cast<long long>(r.roots)));
     }
     row.set("enabled", json::Value::make_bool(r.enabled));
@@ -224,6 +240,7 @@ std::string install(const fs::path &library, const std::string &platform_id, con
   r.map_sha256 = sha;
   r.evidence = checked.evidence;
   r.origin = origin;
+  r.firmware = checked.firmware;
   r.roots = checked.roots;
   r.path = dir / (sha + ".json");
   if (!save(dir, records)) return "The map could not be stored.";

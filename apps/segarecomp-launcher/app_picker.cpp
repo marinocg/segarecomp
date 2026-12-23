@@ -41,7 +41,8 @@ void App::open_picker(const std::string &purpose, const std::string &key) {
   picker_.open = true;
   picker_.purpose = purpose;
   picker_.key = key;
-  if (purpose == "import") { picker_.title = "Choose games or a Sega CD disc (.cue)"; picker_.multi = true; picker_.extensions = import_extensions(); }
+  if (purpose == "saturn_firmware") { picker_.title = "Choose your Saturn BIOS image"; picker_.extensions = {"bin", "rom"}; }
+  else if (purpose == "import") { picker_.title = "Choose games or a disc (.cue, .chd, .iso)"; picker_.multi = true; picker_.extensions = import_extensions(); }
   else if (purpose == "locate") { picker_.title = "Locate the ROM file"; picker_.extensions = rom_extensions(); }
   else if (purpose == "patch") { picker_.title = "Choose a widescreen patch package"; picker_.extensions = {"segapatch"}; }
   else if (purpose == "scd_review_bios" || purpose == "scd_locate_bios") { picker_.title = "Choose your Sega CD BIOS image"; picker_.extensions = {"bin", "md", "rom"}; }

@@ -1,4 +1,4 @@
-# Save states, game saves and rewind (Genesis, Master System, Sega CD)
+# Save states, game saves and rewind (Genesis, Master System, Sega CD, Saturn)
 
 Design: [ADR 0278](../decisions/0278-genesis-save-states-persistence-and-rewind.md) (Genesis) and [ADR 0279](../decisions/0279-master-system-and-sega-cd-save-states-and-rewind.md) (Master System and Sega CD); architecture contracts:
 [genesis-save-states-persistence-and-rewind.md](../architecture/genesis-save-states-persistence-and-rewind.md) and
@@ -24,6 +24,8 @@ choice. **A state is never loaded when a game starts.**
 * **Sega CD** (a game started from the launcher with a normal play session): five numbered states plus a quick slot and rewind. A state is bound to the exact **disc**, the exact **BIOS image** (or the exact Segarecomp firmware, for a game without a BIOS) and the
   generated program's executable-image set; the game's internal backup RAM is part of the state **in memory only** and its file lifecycle ([ADR 0252](../decisions/0252-seg-108-m12-persistent-sega-cd-backup-ram.md)) is unchanged
   (see "Sega CD" below).
+* **Saturn** (experimental, `main` only): five numbered states plus a quick slot and rewind ([ADR 0393](../decisions/0393-saturn-states-and-cd-audio.md)). A state is bound to the exact disc, BIOS image and build: after an update of Segarecomp or of the
+  game's recompilation map a state may be refused, while the game's own backup RAM is kept. Rewind keeps one moment a second.
 * Cartridge memory is supported for the cartridges Segarecomp already emulates: header-declared byte-wide SRAM and the Sega-board X24C01 serial EEPROM (Genesis). No new chip is guessed from a title.
 * **Not offered, with the reason shown in the menu:** a session that records input or replays a script (a restore would rewrite the history the recording describes), a session with no save folder
   (a program started outside the launcher), and a Sega CD program built with the main-side Z80 but without its sound devices, or a diagnostic/build session.
@@ -78,8 +80,8 @@ choice. **A state is never loaded when a game starts.**
 * **Backup RAM:** a state contains the game's backup RAM as it was; **loading a state or rewinding changes only the copy in memory**. The file in the game's folder is written, as before, only when a normal session **ends cleanly**
   (through the same candidate-and-rename step and `.prev` generation as ADR 0252), and it then holds the timeline you ended the session on. Browsing and cancelling the rewind screen, a refused state and a failed save never write it.
   A state saved in a session that has backup RAM is refused by one that does not, so a state can never hand a session memory it could not store. The same holds for a backup RAM cartridge (ADR 0372), its size included.
-* **Rewind span:** a Sega CD moment is about 1.1 MiB (the machine has 832 KiB of RAM and a 64 KiB PCM memory), so the 96 MiB default holds about 86 moments: **about 43 seconds** at the default 500 ms cadence rather than 60. The rewind screen
-  says how many seconds are really kept. Nothing is compressed to reach 60 s.
+* **Rewind span:** a Sega CD moment is about 1.1 MiB (the machine has 832 KiB of RAM and a 64 KiB PCM memory), plus about 140 KB of picture, so the full 60 seconds at the default 500 ms cadence take about 154 MB of the 256 MiB limit
+  ([ADR 0394](../decisions/0394-rewind-pictures-budget-and-hint.md)). Up to v0.12.0 the limit was 96 MiB, which kept about 43 seconds.
 * **After a load** the host audio queue and the CD-DA staging buffer are dropped, the audio presenter and pacing restart, and held keys are released; the machine's own audio state (mixer queue, drive, chips) is the restored one, so
   the music continues from where the state was saved.
 * **Not offered:** replay and "No window" replay sessions, recording sessions, and builds made for diagnostics.
@@ -125,8 +127,8 @@ In the library folder (the same place as your library and settings: `SEGARECOMP_
 
 ## Rewind: limits and battery memory
 
-* By default a snapshot is taken every **500 ms of game time**, up to **60 seconds** back (about 120 moments), using at most **96 MiB**; the oldest moments are dropped first. On the synthetic workload measured for
-  this feature, a snapshot is about 150-180 KB (182,509 bytes for a patched Sonic the Hedgehog), so 120 moments are about **22 MiB** (measured 20.9 MiB on the synthetic workload); a game with larger cartridge memory needs more. If the memory limit is what bounds the history, the
+* By default a snapshot is taken every **500 ms of game time**, up to **60 seconds** back (about 120 moments), using at most **256 MiB** (96 MiB up to v0.12.0); the oldest moments are dropped first. On the synthetic workload measured for
+  this feature, a snapshot was about 150-180 KB with the earlier small pictures (120 moments in about 21 MiB); a picture at the game's own resolution adds about 110 KB to each. **Low-res rewind pictures** (System page, or the launcher's settings) keeps the small ones; a game with larger cartridge memory needs more. If the memory limit is what bounds the history, the
   rewind screen says how many seconds are really kept. If a single moment cannot fit the limit at all, rewind is switched off with the reason and the game is unaffected.
 * Rewinding restores the **cartridge memory as it was at that moment**, including SRAM and EEPROM, in the running game. Your game-save **files** change only when a session ends cleanly, so browsing, cancelling
   and rewinding never touch the disk.
@@ -177,7 +179,7 @@ Observed in the automated tests on Linux x86-64 (software renderer, unthrottled,
 | --- | --- | --- |
 | One snapshot | 205,675 bytes (with a 149x111 thumbnail) | 1,168,442 bytes (1,141,326 without a thumbnail, with the Z80, YM2612, PSG and mixer) |
 | Capture inside the viewer (state + thumbnail) | mean 0.73 ms, worst 1.3 ms | mean 4.2 ms (9.4 ms while the machine was busy compiling), worst 4.5 ms (37 ms under that load); about 1 % of run time at two per second |
-| History at the defaults (500 ms, 96 MiB) | 120 moments in about 25 MiB: the full 60 s | 86 moments in 95.8 MiB: **42.6 s** retained after 70 s of play, 54 evictions |
+| History at the then defaults (500 ms, 96 MiB) | 120 moments in about 25 MiB: the full 60 s | 86 moments in 95.8 MiB: **42.6 s** retained after 70 s of play, 54 evictions |
 
 Reproduce: `tests/sms_viewer_states_test.py`, `tests/sega_cd_viewer_states_test.py` (the `VIEWER_REWIND_STATS` line) and a long run of the viewer with `SEGARECOMP_REWIND_INTERVAL_MS` unset.
 

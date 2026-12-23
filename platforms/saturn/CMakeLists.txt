@@ -1,4 +1,4 @@
-add_library(saturn_runtime STATIC machine.c cache.c chip.c cd.c smpc.c scu.c video.c headless.c)
+add_library(saturn_runtime STATIC machine.c cache.c chip.c cd.c smpc.c scu.c video.c headless.c derive.c synth.c state.c)
 add_library(segarecomp::saturn_runtime ALIAS saturn_runtime)
 target_compile_features(saturn_runtime PUBLIC c_std_11)
 target_include_directories(saturn_runtime PUBLIC
@@ -6,7 +6,8 @@ target_include_directories(saturn_runtime PUBLIC
 segarecomp_enable_warnings(saturn_runtime)
 
 add_executable(saturn-sound-aot sound_aot.cpp)
-target_link_libraries(saturn-sound-aot PRIVATE segarecomp::codegen_c11_m68k)
+target_link_libraries(saturn-sound-aot PRIVATE segarecomp::media segarecomp::codegen_c11_m68k)
+target_include_directories(saturn-sound-aot PRIVATE ${PROJECT_SOURCE_DIR}/libs/codegen/c11/include)
 segarecomp_enable_warnings(saturn-sound-aot)
 
 add_executable(saturn-aot aot.cpp)
@@ -22,7 +23,7 @@ if(SATURN_PROGRAM)
     find_package(SDL3 REQUIRED CONFIG)
     add_executable(saturn-viewer runner.cpp "${SATURN_PROGRAM}")
     target_compile_definitions(saturn-viewer PRIVATE SATURN_DISPLAY)
-    target_link_libraries(saturn-viewer PRIVATE saturn_runtime segarecomp::media SDL3::SDL3)
+    target_link_libraries(saturn-viewer PRIVATE saturn_runtime segarecomp::media segarecomp::viewer_host)
   endif()
 endif()
 
@@ -46,4 +47,12 @@ if(SATURN_DSP_PROGRAM)
       target_compile_definitions(${runner} PRIVATE SATURN_DSP_IMAGE)
     endif()
   endforeach()
+endif()
+
+if(SEGARECOMP_ENABLE_SDL3_VIEWER AND BUILD_TESTING)
+  add_executable(saturn_display_test ${PROJECT_SOURCE_DIR}/tests/saturn_display_test.cpp)
+  target_link_libraries(saturn_display_test PRIVATE saturn_runtime segarecomp::viewer_host)
+  add_test(NAME saturn_display_test COMMAND saturn_display_test WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_property(TEST saturn_display_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST saturn_display_test APPEND PROPERTY ENVIRONMENT "SEGARECOMP_SCREENSHOT_DIR=${CMAKE_CURRENT_BINARY_DIR}")
 endif()

@@ -122,8 +122,13 @@ static sh2_stop dsp_port(sat_dsp *d, uint64_t now, unsigned off, int write, uint
     const sat_dsp_image *image = d->image;
     if (!image || !image->step || !image->words || !image->count || image->count > 256)
       return SH2_MISSING;
-    if (image->count != d->loaded || memcmp(image->words, d->program, d->loaded * sizeof(uint32_t)))
+    // Start the compiled program the guest loaded, if any (ADR 0387).
+    while (image && (!image->step || !image->words || image->count != d->loaded ||
+                     memcmp(image->words, d->program, d->loaded * sizeof(uint32_t))))
+      image = image->next;
+    if (!image)
       return SH2_CHANGED;
+    d->active = image;
     if (now == UINT64_MAX)
       return SH2_CYCLE_OVERFLOW;
     d->pc = 0;

@@ -54,6 +54,8 @@ typedef struct {
   int multiplier_interlock;
   unsigned multiplier_busy;
   uint32_t image;
+  // Guest address of source offset 0 while a dynamic (position-independent) image is selected.
+  uint32_t dynamic_base;
   void *ctx;
   sh2_stop (*bus)(void *, uint32_t, unsigned, int, uint32_t *);
   int (*matches)(void *, uint32_t, uint32_t, uint16_t);
@@ -72,6 +74,18 @@ typedef struct {
   int sleeping, inhibit;
 } sh2_state;
 sh2_stop sh2_run(sh2_state *s, uint64_t instruction_budget);
+// Straight-line execution for a caller that knows no boundary work is due: no
+// reset, exception, wait states or interrupt above SR.I (nor one appearing on
+// the way). Returns SH2_BUDGET after the first instruction that reaches
+// `until`, a PC not above its own, or a stop PC. Any other result belongs to
+// the instruction at the current PC. `last` and `from` are the cycle at which
+// the last completed instruction issued (SLEEP completes) and its PC; they are
+// not written if there was none.
+typedef struct {
+  uint64_t until, last;
+  uint32_t stop[2], from;
+} sh2_span;
+sh2_stop sh2_burst(sh2_state *s, sh2_span *span);
 static inline uint32_t sh2_mask(unsigned width) { return UINT32_MAX >> ((4u - width) * 8u); }
 static inline uint32_t sh2_extend(uint32_t value, unsigned width) {
   const uint32_t sign = UINT32_C(1) << (width * 8u - 1u);

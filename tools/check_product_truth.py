@@ -523,9 +523,9 @@ def check_consistency(ledger, texts):
 
 
 SHOWCASE_DIR = "docs/assets/showcase"
-SHOWCASE_MAX_FILES = 7
+SHOWCASE_MAX_FILES = 8
 SHOWCASE_MAX_BYTES = 512 * 1024
-SHOWCASE_SIZES = ((1200, 675), (900, 675))  # 16:9 widescreen captures and 4:3 originals
+SHOWCASE_SIZES = ((1200, 675), (900, 675), (1056, 672))  # 16:9 widescreen captures, 4:3 originals and a Saturn original at 3x
 
 
 def check_showcase(root):

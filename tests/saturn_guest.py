@@ -1,6 +1,7 @@
 """MPL-2.0 authored SH-2 probe. No firmware, SDK, host MMIO or state injection."""
 from hashlib import sha256
 from pathlib import Path
+import os
 import sys
 import subprocess
 import tempfile
@@ -54,6 +55,7 @@ def probe(choose=False, entry=ENTRY, audio_fad=None, loader=None):
         if loader == "rom":
             request(0x3000, 0, 0, 0)
             request(0x1080, 150, 0x8000, 1)
+            await_bit(HIRQ, 4)
             address, target = 0x06002000, 0x06002100
         else:
             request(0x7000, 0, 255, 65535)
@@ -309,7 +311,535 @@ def finish(words, literals):
     return b"".join(w.to_bytes(2, "big") for w in words) + pool, size
 
 
-def run(out, cc, cxx, aot, root, media, sound):
+def recompilation_map(aot, out, firmware, rom, track, expected):
+    """A byte-free map rebuilds the staged claims exactly from the disc (ADR 0384)."""
+    import copy
+    import json
+    h = lambda b: sha256(bytes(b)).hexdigest()
+    sector = lambda n: track[n * 2048:(n + 1) * 2048]
+    document = {
+        "format": "segarecomp-recompilation-map", "schema": 1, "platform": "saturn",
+        "identity": {"disc": h(track), "firmware": h(rom)},
+        "provenance": {"tool": "saturn_guest", "tool_version": "1", "human_reviewed": True,
+                       "evidence": "static-proven"},
+        "sources": [
+            {"id": "ip", "kind": "system-area", "size": "0x800", "sha256": h(sector(0))},
+            {"id": "boot", "kind": "iso-file", "path": "/BOOT.BIN;1", "size": "0x8", "sha256": h(sector(19)[:8])},
+            {"id": "data", "kind": "iso-file", "path": "/DATA.BIN;1", "size": "0x8", "sha256": h(sector(21)[:8])},
+        ],
+        "stages": [
+            {"images": [
+                {"base": "0x6002000", "segments": [{"source": "ip", "offset": "0x0", "length": "0x800"}],
+                 "sha256": h(sector(0))},
+                # The stale code the first stage sees at the second entry: four bytes of another file.
+                {"base": "0x6004000", "segments": [{"source": "data", "offset": "0x4", "length": "0x4"}],
+                 "sha256": h(sector(21)[4:8])}],
+             "roots": ["0x6002100", "0x6004000"]},
+            {"entry": "0x6004000", "images": [
+                # The loaded sector: the file, then the rest of its block.
+                {"base": "0x6004000", "segments": [{"source": "boot", "offset": "0x0", "length": "0x8"},
+                                                   {"zero": "0x7f8"}],
+                 "sha256": h(sector(19))}]},
+        ],
+    }
+    path, track_file = out / "fixture.map.json", out / "fixture.track"
+    track_file.write_bytes(bytes(track))
+
+    def build(doc, media=track_file):
+        path.write_text(json.dumps(doc))
+        return subprocess.run([aot, "--map", path, firmware, media], capture_output=True, timeout=15)
+
+    made = build(document)
+    if made.returncode or made.stdout != expected:
+        raise AssertionError(f"map differs from the equivalent claims: {made.stderr}")
+    # The same image split into more segments composes identically.
+    split = copy.deepcopy(document)
+    split["stages"][1]["images"][0]["segments"] = [
+        {"source": "boot", "offset": "0x0", "length": "0x4"},
+        {"source": "boot", "offset": "0x4", "length": "0x4"}, {"zero": "0x400"}, {"zero": "0x3f8"}]
+    if build(split).stdout != expected:
+        raise AssertionError("segmented image differs")
+
+    def refuse(change, why):
+        doc = copy.deepcopy(document)
+        change(doc)
+        bad = build(doc)
+        if bad.returncode != 2 or bad.stdout or not bad.stderr:
+            raise AssertionError(why)
+
+    image = lambda d, s=0, i=0: d["stages"][s]["images"][i]
+    refuse(lambda d: d.update(bytes="00"), "unknown member admitted")
+    refuse(lambda d: d.update(schema=2), "future schema admitted")
+    refuse(lambda d: image(d).update(base="0x06002000"), "non-canonical hexadecimal admitted")
+    refuse(lambda d: d["stages"][0].update(roots=["0x6004000", "0x6002100"]), "unsorted roots admitted")
+    refuse(lambda d: d["stages"][0].update(entry="0x6002000"), "first stage entry admitted")
+    refuse(lambda d: d["stages"][1].pop("entry"), "later stage without entry admitted")
+    refuse(lambda d: image(d).update(sha256=h(b"x")), "image digest mismatch admitted")
+    refuse(lambda d: d["sources"][1].update(path="/NEXT.BIN;1"), "another file admitted")
+    refuse(lambda d: d["sources"][1].update(size="0x10"), "another file size admitted")
+    refuse(lambda d: image(d, 1).update(segments=[{"source": "boot", "offset": "0x6", "length": "0x4"}]),
+           "segment outside its source admitted")
+    refuse(lambda d: image(d, 1).update(segments=[{"source": "nope", "offset": "0x0", "length": "0x4"}]),
+           "undeclared source admitted")
+    refuse(lambda d: d["identity"].update(firmware=h(b"other")), "other firmware admitted")
+    # An image the producer cannot admit (overlapping RAM) fails after resolution.
+    refuse(lambda d: image(d).update(base="0x6003c00"), "overlapping images admitted")
+    # Bytes the guest computes before running them are a derivation (ADR 0386):
+    # the map holds its call and output digest; the program built without it
+    # runs the call isolated and supplies the bytes.
+    def tail(text):
+        return text[:text.index(b"const unsigned sat_derivation_count")]
+    later = copy.deepcopy(document)
+    later["derived"] = [{"id": "d0", "stage": 0, "entry": "0x6002100", "registers": ["0x0"] * 16,
+                         "sr": "0xf0", "gbr": "0x0", "inputs": [],
+                         "output": {"address": "0x6004000", "length": "0x4"},
+                         "budget": "0x100", "sha256": h(sector(21)[4:8])}]
+    image(later, 0, 1)["segments"] = [{"source": "d0", "offset": "0x0", "length": "0x4"}]
+    pending = build(later)
+    if (pending.returncode or b"derivation d0 pending" not in pending.stderr
+            or tail(pending.stdout) == tail(expected)):
+        raise AssertionError("pending derived image not left out")
+    outputs = out / "fixture.derived"
+    path.write_text(json.dumps(later))
+    command = [aot, "--map", path, firmware, track_file, outputs]
+    outputs.write_bytes(bytes(4))
+    if b"pending" not in subprocess.run(command, capture_output=True, timeout=15).stderr:
+        raise AssertionError("an output without the declared digest supplied an image")
+    outputs.write_bytes(bytes(sector(21)[4:8]))
+    made = subprocess.run(command, capture_output=True, timeout=15)
+    if made.returncode or tail(made.stdout) != tail(expected) or made.stderr:
+        raise AssertionError("derived image differs from the equivalent claims")
+    def derived(change, why):
+        doc = copy.deepcopy(later)
+        change(doc["derived"][0])
+        bad = build(doc)
+        if bad.returncode != 2 or bad.stdout or not bad.stderr:
+            raise AssertionError(why)
+    derived(lambda d: d.update(registers=["0x0"] * 15), "short register file admitted")
+    derived(lambda d: d.update(entry="0x6002101"), "odd derivation entry admitted")
+    derived(lambda d: d.update(stage=2), "undeclared derivation stage admitted")
+    derived(lambda d: d.update(id="ip"), "derivation id reusing a source admitted")
+    derived(lambda d: d["output"].update(address="0x5000000"), "derivation output outside Work RAM admitted")
+    derived(lambda d: d.update(budget="0x0"), "derivation without budget admitted")
+    derived(lambda d: d.update(sr="0x10000"), "reserved sr bits admitted")
+    derived(lambda d: d.update(inputs=[{"address": "0x6008000", "words": ["0x1"]},
+                                       {"address": "0x6008000", "words": ["0x2"]}]), "overlapping inputs admitted")
+    derived(lambda d: d.update(inputs=[{"address": "0x6008000", "source": "boot", "offset": "0x4",
+                                        "length": "0x8"}]), "input outside its source admitted")
+    changed = bytearray(track)
+    changed[-1] ^= 1
+    other = out / "other.track"
+    other.write_bytes(bytes(changed))
+    if build(document, other).returncode != 2:
+        raise AssertionError("another disc admitted")
+    # Position-independent code (ADR 0385): roots are source offsets, the
+    # source must exist, roots must be even, sorted and inside it, and an
+    # unreachable or data-overlapping root refuses the build.
+    refuse(lambda d: d.update(code=[{"source": "none", "roots": ["0x0"]}]), "undeclared code source admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x101"]}]), "odd code root admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x800"]}]), "code root outside its source admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x102", "0x100"]}]), "unsorted code roots admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x100"]}, {"source": "ip", "roots": ["0x100"]}]),
+           "duplicate code entry admitted")
+    refuse(lambda d: d.update(code=[{"source": "ip", "roots": ["0x100"], "base": "0x0"}]), "code base admitted")
+    return document
+
+
+def mapped_programs(aot, sound_aot, out, cc, root, flags, objects, firmware, document, track):
+    """Sound and SCU DSP programs named by source equal the ones built from whole images (ADR 0387)."""
+    import copy
+    import json
+    h = lambda b: sha256(bytes(b)).hexdigest()
+    # NOP / BRA back to it / a second routine only a computed jump reaches; then two DSP programs.
+    code = bytes.fromhex("4e7160fc" "4e714e7160fa0000")
+    first, second = bytes.fromhex("f0000000"), bytes.fromhex("00000000f8000000")
+    media = bytearray(track)
+    media[0x700:0x700 + len(code)] = code
+    media[0x740:0x740 + 12] = first + second
+    disc = out / "programs.track"
+    disc.write_bytes(media)
+    doc = copy.deepcopy(document)
+    doc["identity"]["disc"] = h(media)
+    doc["sources"][0]["sha256"] = h(media[:2048])
+    doc["stages"][0]["images"][0]["sha256"] = h(media[:2048])
+    doc["sound"] = [{"segments": [{"address": "0x0", "words": ["0x7fffc", "0x400"]},
+                                  {"address": "0x400", "source": "ip", "offset": "0x700", "length": "0xc"}],
+                     "roots": ["0x404"]}]
+    doc["dsp"] = [{"source": "ip", "offset": "0x740", "length": "0x4"},
+                  {"source": "ip", "offset": "0x744", "length": "0x8"}]
+    path = out / "programs.map.json"
+
+    def make(tool, option, document=doc):
+        path.write_text(json.dumps(document))
+        return subprocess.run([tool, option, path, firmware, disc], capture_output=True, timeout=30)
+
+    ram = bytearray(524288)
+    ram[0:8] = bytes.fromhex("0007fffc00000400")
+    ram[0x400:0x40c] = code
+    image = out / "programs.ram"
+    image.write_bytes(ram)
+    whole = subprocess.run([sound_aot, image, "404"], capture_output=True, timeout=30)
+    named = make(sound_aot, "--map")
+    if named.returncode or whole.returncode or named.stdout != whole.stdout or b"case 1028:" not in named.stdout:
+        raise AssertionError(f"mapped sound program differs from its image: {named.stderr}")
+    # A declared operand value adds a guarded form of that one instruction and changes nothing else.
+    moved = copy.deepcopy(doc)
+    media[0x700:0x70c] = bytes.fromhex("383c030060fa4e714e7160fa")  # MOVE.W #$300,D4 / BRA back
+    disc.write_bytes(media)
+    moved["identity"]["disc"] = h(media)
+    moved["sources"][0]["sha256"] = moved["stages"][0]["images"][0]["sha256"] = h(media[:2048])
+    moved["sound"][0]["roots"] = []
+    plain = make(sound_aot, "--map", moved).stdout.decode()
+    moved["sound"][0]["variants"] = [{"address": "0x402", "values": ["0x0", "0x100"]}]
+    varied = make(sound_aot, "--map", moved).stdout.decode()
+    guards = [f"(const uint8_t[]){{56,60,{v},0,}},4)" for v in (3, 0, 1)]
+    if plain.count(guards[0]) != 1 or guards[1] in plain or [varied.count(g) for g in guards] != [1, 1, 1]:
+        raise AssertionError("operand variants not compiled")
+    if plain.split("case 1028:")[1] != varied.split("case 1028:")[1]:
+        raise AssertionError("an operand variant changed another instruction")
+    (out / "variants.c").write_text(varied)
+    subprocess.run([cc, *STRICT_C11, *flags, "-I", root / "libs/cpu/m68k/include", "-c", out / "variants.c", "-o", out / "variants.obj"],
+                   cwd=out, check=True, timeout=60)
+    for bad in ([{"address": "0x403", "values": ["0x0"]}], [{"address": "0x402", "values": []}], [{"address": "0x402", "values": ["0x10000"]}],
+                [{"address": "0x402", "values": ["0x1", "0x0"]}]):
+        moved["sound"][0]["variants"] = bad
+        if make(sound_aot, "--map", moved).returncode != 2:
+            raise AssertionError(f"invalid operand variant admitted: {bad}")
+    media[0x700:0x700 + len(code)] = code
+    disc.write_bytes(media)
+    dsp = make(aot, "--map-dsp")
+    if dsp.returncode:
+        raise AssertionError(f"mapped DSP programs refused: {dsp.stderr}")
+    # Each program starts when the guest has loaded exactly its words, in any order.
+    (out / "programs_dsp.c").write_bytes(dsp.stdout)
+    exe = out / "programs_dsp.exe"
+    subprocess.run([cc, *STRICT_C11, *flags, "-DTEST_SELECT", root / "tests/saturn_dsp.c", out / "programs_dsp.c",
+                    *objects, "-o", exe], cwd=out, check=True, timeout=60)
+    subprocess.run([exe], cwd=out, check=True, timeout=15)
+    # A reserved X-bus selector needs the map to say so.
+    odd = copy.deepcopy(doc)
+    media[0x750:0x758] = bytes.fromhex("00800000f0000000")
+    disc.write_bytes(media)
+    odd["identity"]["disc"] = h(media)
+    odd["sources"][0]["sha256"] = odd["stages"][0]["images"][0]["sha256"] = h(media[:2048])
+    odd["dsp"] = [{"source": "ip", "offset": "0x750", "length": "0x8"}]
+    if make(aot, "--map-dsp", odd).returncode != 2:
+        raise AssertionError("undeclared reserved DSP selector admitted")
+    odd["dsp"][0]["reserved_x"] = True
+    if make(aot, "--map-dsp", odd).returncode:
+        raise AssertionError("declared reserved DSP selector refused")
+    media[0x750:0x758] = bytes(8)
+    disc.write_bytes(media)
+    for change, why in ((lambda d: d["sound"][0].update(roots=["0x405"]), "odd sound root admitted"),
+                        (lambda d: d["sound"][0].update(roots=["0x406", "0x404"]), "unsorted sound roots admitted"),
+                        (lambda d: d["sound"][0]["segments"][1].update(address="0x4"), "overlapping sound segments admitted"),
+                        (lambda d: d["sound"][0]["segments"][1].update(address="0x7fffc"), "sound segment past sound RAM admitted"),
+                        (lambda d: d["sound"][0]["segments"][1].update(length="0x200"), "sound segment outside its source admitted"),
+                        (lambda d: d["sound"][0]["segments"][0].update(words=["0x0"] * 65), "too many sound words admitted"),
+                        (lambda d: d["sound"][0]["segments"][0].update(words=["0x7fffc", "0x401"]), "odd reset vector admitted"),
+                        (lambda d: d["dsp"][0].update(length="0x6"), "partial DSP word admitted"),
+                        (lambda d: d["dsp"][0].update(length="0x0"), "empty DSP program admitted"),
+                        (lambda d: d["dsp"][0].update(source="none"), "undeclared DSP source admitted"),
+                        (lambda d: d["dsp"][0].update(reserved_x="yes"), "non-boolean DSP profile admitted")):
+        bad = copy.deepcopy(doc)
+        change(bad)
+        for tool, option in ((sound_aot, "--map"), (aot, "--map-dsp")):
+            ran = make(tool, option, bad)
+            # A reset vector is judged where the program is compiled.
+            if tool is aot and "reset vector" in why:
+                continue
+            if ran.returncode != 2 or ran.stdout or not ran.stderr:
+                raise AssertionError(why)
+
+
+def dynamic_code(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track, expected):
+    """The IP code compiled without a guest base runs where live RAM holds it (ADR 0385)."""
+    import copy
+    import json
+    doc = copy.deepcopy(document)
+    # Stage 0 keeps only the stale image; the loaded IP is bound by its live bytes.
+    doc["stages"][0]["images"] = doc["stages"][0]["images"][1:]
+    doc["stages"][0]["roots"] = ["0x6004000"]
+    doc["code"] = [{"source": "ip", "roots": ["0x100"]}]
+    path = out / "dynamic.map.json"
+    path.write_text(json.dumps(doc))
+    track_file = out / "fixture.track"
+    made = subprocess.run([aot, "--map", path, firmware, track_file], capture_output=True, timeout=15)
+    if made.returncode:
+        raise AssertionError(f"dynamic map refused: {made.stderr}")
+    if b"sh2_w" not in made.stdout or f"case {0x6002100}u:".encode() in made.stdout:
+        raise AssertionError("dynamic code carries a guest address")
+    work = out / "dynamic"
+    work.mkdir(exist_ok=True)
+    (work / "program.c").write_bytes(made.stdout)
+    exe = out / "dynamic.exe"
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", work / "program.c"], cwd=work, check=True, timeout=60)
+    compiled = sorted([*work.glob("*.o"), *work.glob("*.obj")])
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "reset.cpp", root / "libs/media/src/sha256.cpp", *compiled,
+                    *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
+    ran = subprocess.run([exe, firmware, "600000", track], text=True, capture_output=True, timeout=15)
+    if ran.returncode or ran.stderr or ran.stdout != expected:
+        raise AssertionError(f"dynamic code diverged: {ran.stdout} {ran.stderr}")
+    # Without the code entry nothing owns the loaded IP: the same build must stop.
+    del doc["code"]
+    path.write_text(json.dumps(doc))
+    (work / "program.c").write_bytes(subprocess.check_output([aot, "--map", path, firmware, track_file], timeout=15))
+    subprocess.run([cc, *STRICT_C11, *flags, "-c", work / "program.c"], cwd=work, check=True, timeout=60)
+    subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                    board / "reset.cpp", root / "libs/media/src/sha256.cpp", *compiled,
+                    *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
+    ran = subprocess.run([exe, firmware, "600000", track], text=True, capture_output=True, timeout=15)
+    if ran.stdout == expected:
+        raise AssertionError("the dynamic case ran without dynamic code")
+
+
+def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track, expected):
+    """The next program comes from an isolated firmware call, not from a run (ADR 0386)."""
+    import copy
+    import json
+    track_bytes = (out / "fixture.track").read_bytes()
+    sector = track_bytes[19*2048:20*2048]
+    doc = copy.deepcopy(document)
+    call = {"id": "next", "stage": 0, "entry": "0x1000",
+            "registers": ["0x0", "0x0", "0x0", "0x0", "0x6004000", "0x1100", "0x2"] + ["0x0"] * 8 + ["0x6001000"],
+            "sr": "0xf0", "gbr": "0x0", "inputs": [],
+            "output": {"address": "0x6004000", "length": "0x800"},
+            "budget": "0x100", "sha256": sha256(sector).hexdigest()}
+    doc["derived"] = [call]
+    doc["stages"][1]["images"][0]["segments"] = [{"source": "next", "offset": "0x0", "length": "0x800"}]
+    path = out / "derived.map.json"
+    work = out / "derived"
+    work.mkdir(exist_ok=True)
+    exe = out / "derived.exe"
+
+    def build(*outputs):
+        path.write_text(json.dumps(doc))
+        made = subprocess.run([aot, "--map", path, firmware, out / "fixture.track", *outputs],
+                              capture_output=True, timeout=15)
+        if made.returncode:
+            raise AssertionError(f"derived map refused: {made.stderr}")
+        (work / "program.c").write_bytes(made.stdout)
+        subprocess.run([cc, *STRICT_C11, *flags, "-c", work / "program.c"], cwd=work, check=True, timeout=60)
+        compiled = sorted([*work.glob("*.o"), *work.glob("*.obj")])
+        subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
+                        board / "reset.cpp", root / "libs/media/src/sha256.cpp", *compiled,
+                        *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
+        return made.stderr
+
+    if b"derivation next pending" not in build():
+        raise AssertionError("the derived stage was not left pending")
+    outputs = out / "derived.bin"
+    ran = subprocess.run([exe, firmware, "600000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+    if ran.returncode or outputs.read_bytes() != sector:
+        raise AssertionError(f"isolated derivation failed: {ran.stderr}")
+    if build(outputs):
+        raise AssertionError("a supplied derivation left something pending")
+    final = subprocess.run([exe, firmware, "600000", track], text=True, capture_output=True, timeout=15)
+    if final.returncode or final.stdout != expected:
+        raise AssertionError(f"derived program diverged: {final.stdout} {final.stderr}")
+    # Isolation: memory nobody declared or wrote, a device, or the wrong digest refuse.
+    for registers, why, message in (([5, "0x6008000"], "read of undeclared memory", "undeclared read"),
+                                    ([5, "0x25fe0000"], "device access", "device read"),
+                                    ([4, "0x100"], "write to the firmware", "firmware write")):
+        doc["derived"] = [copy.deepcopy(call)]
+        doc["derived"][0]["registers"][registers[0]] = registers[1]
+        build()
+        ran = subprocess.run([exe, firmware, "600000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+        if ran.returncode != 2 or why.encode() not in ran.stderr or any(outputs.read_bytes()):
+            raise AssertionError(f"{message} admitted: {ran.stderr}")
+    # Declared words make the same memory readable.
+    doc["derived"] = [copy.deepcopy(call)]
+    doc["derived"][0]["registers"][5] = "0x6008000"
+    doc["derived"][0]["inputs"] = [{"address": "0x6008000", "words": [
+        "0x" + sector[0:4].hex().lstrip("0") or "0x0", "0x" + sector[4:8].hex().lstrip("0") or "0x0"]}]
+    build()
+    ran = subprocess.run([exe, firmware, "600000", track, f"--derive={outputs}"], capture_output=True, timeout=15)
+    if ran.returncode or outputs.read_bytes() != sector:
+        raise AssertionError(f"declared input words not readable: {ran.stderr}")
+
+
+def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
+    """`segarecomp saturn build` makes the same program from every disc container (ADR 0389)."""
+    import json
+    import chd_test
+    path = out / "derived.map.json"  # left by isolated_derivation: the next program is a derivation
+    document = json.loads(path.read_text())
+    document["derived"][0]["registers"][5] = "0x1100"
+    document["derived"][0]["inputs"] = []
+    document["machine"] = {"region": "0x4", "defer_slot_irq": True}
+    path.write_text(json.dumps(document))
+    iso, cue, chd = out / "build.iso", out / "build.cue", out / "build.CHD"
+    iso.write_bytes(disc)
+    cue.write_text('FILE "build.iso" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n')
+    frames = [bytes(16) + bytes(disc[i:i + 2048]) + bytes(288) for i in range(0, len(disc), 2048)]
+    # Two audio tracks, the first with a stored and the second with an implied gap. A CHD pads tracks to four frames and
+    # keeps samples big-endian; the CUE has one file a track, which is how such discs are usually kept.
+    import random
+    noise = random.Random(3)
+    songs = [noise.randbytes(2352 * 7), noise.randbytes(2352 * 5)]
+    swap = lambda data: b"".join(data[i + 1:i + 2] + data[i:i + 1] for i in range(0, len(data), 2))
+    cut = lambda data: [data[i:i + 2352] for i in range(0, len(data), 2352)]
+    pad = lambda sectors: [*sectors, *[bytes(2352)] * (-len(sectors) % 4)]
+    stored = pad(frames) + pad([bytes(2352)] * 2 + cut(swap(songs[0]))) + pad(cut(swap(songs[1])))
+    hunks = -(-len(stored) // chd_test.HUNK_FRAMES)
+    chd.write_bytes(chd_test.image(stored, ["cdlz", *["cdzl", "stored", "verbatim"] * hunks][:hunks], length=len(frames), extra=[
+        "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:9 PREGAP:2 PGTYPE:VAUDIO PGSUB:NONE POSTGAP:0",
+        "TRACK:3 TYPE:AUDIO SUBTYPE:NONE FRAMES:5 PREGAP:3 PGTYPE:AUDIO PGSUB:NONE POSTGAP:0"])[0])
+    (out / "build2.bin").write_bytes(bytes(2352 * 2) + songs[0])
+    (out / "build3.bin").write_bytes(songs[1])
+    cue.write_text('FILE "build.iso" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n'
+                   'FILE "build2.bin" BINARY\n TRACK 02 AUDIO\n INDEX 00 00:00:00\n INDEX 01 00:00:02\n'
+                   'FILE "build3.bin" BINARY\n TRACK 03 AUDIO\n PREGAP 00:00:03\n INDEX 01 00:00:00\n')
+    end = 150 + len(frames)
+    numbers = [0x31414453, 3, end + 17, 150, 150, 0, end, end + 2, 0, end + 9, end + 12, 7]
+    audio = b"".join(n.to_bytes(4, "little") for n in numbers).ljust(2352, b"\0") + b"".join(songs)
+    digest = sha256(disc).hexdigest()
+    for source in (iso, cue, chd):
+        told = json.loads(subprocess.check_output([cli, "saturn", "identify", "--disc", source], timeout=30))
+        if told["disc"] != digest or told["platform"] != "saturn":
+            raise AssertionError(f"{source.suffix}: wrong identity {told}")
+        work = out / ("built" + source.suffix)
+        command = [cli, "saturn", "build", "--disc", source, "--firmware", firmware, "--map", path, "--output", work,
+                   "--runtime-dir", root, "--cc", cc, "--cxx", cxx, "--cache-dir", out / "saturn-objects", "--optimize", "0"]
+        built = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        if built.returncode or not built.stdout.endswith("@result ok\n"):
+            raise AssertionError(f"build refused: {built.stdout} {built.stderr} {(work / 'build.log').read_text()}")
+        program = work / ("program.exe" if os.name == "nt" else "program")
+        said = json.loads(subprocess.check_output([program, "--describe"], timeout=15))
+        if (said["disc"], said["firmware"], said["viewer"]) != (digest, sha256(firmware.read_bytes()).hexdigest(), False):
+            raise AssertionError(f"program describes another build: {said}")
+        ran = subprocess.run([program, firmware, "600000", work / "disc.track"], text=True, capture_output=True, timeout=15)
+        if ran.returncode or ran.stdout != expected:
+            raise AssertionError(f"built program diverged: {ran.stdout} {ran.stderr}")
+        tracks = work / "disc.audio"
+        if tracks.exists() != (source != iso) or (tracks.exists() and tracks.read_bytes() != audio):
+            raise AssertionError(f"{source.suffix}: wrong audio tracks")
+        kept = ["disc.audio"] if source != iso else []
+        if sorted(p.name for p in work.iterdir()) != sorted([program.name, "build.log", "cc-version.txt", "disc.track", "status.json", *kept]):
+            raise AssertionError(f"build left {sorted(p.name for p in work.iterdir())}")
+    tracks.write_bytes(audio[:-1])
+    if subprocess.run([program, firmware, "600000", work / "disc.track"], capture_output=True, timeout=15).returncode != 2:
+        raise AssertionError("damaged audio tracks accepted")
+    tracks.write_bytes(audio)
+    # A new save starts formatted and is read back.
+    save = out / "build.save"
+    for _ in range(2):
+        subprocess.run([program, firmware, "600000", work / "disc.track", f"--backup={save}"], capture_output=True, check=True, timeout=15)
+        if save.read_bytes()[68:84] != b"BackUpRam Format":
+            raise AssertionError("new backup RAM is not formatted")
+
+    def refused(change, why, text):
+        arguments = [str(a) for a in command]
+        change(arguments)
+        bad = subprocess.run(arguments, capture_output=True, text=True, timeout=300)
+        if bad.returncode != 3 or text not in bad.stdout:
+            raise AssertionError(f"{why}: {bad.returncode} {bad.stdout}")
+
+    def put(option, value):
+        return lambda arguments: arguments.__setitem__(arguments.index(option) + 1, str(value))
+    other = bytearray(disc)
+    other[-1] ^= 1
+    (out / "other.iso").write_bytes(other)
+    (out / "other.bin").write_bytes(bytes(524288))
+    (out / "bad.map.json").write_text("{}")
+    refused(put("--disc", out / "other.iso"), "another disc built", "another disc")
+    refused(put("--firmware", out / "other.bin"), "another firmware built", "another firmware")
+    refused(put("--map", out / "bad.map.json"), "invalid map built", "map was refused")
+    refused(put("--disc", work / "disc.track"), "an output was read as input", "among the build's outputs")
+    refused(put("--disc", firmware), "a firmware image was read as a disc", ".chd, .cue or .iso")
+
+
+def waiting_pair(cached):
+    """Both SH-2s, forever waiting for each other: the master polls a word of RAM, the slave its timer
+    status, and each does some work before it answers. Every wait has another length."""
+    words, literals, labels, jumps = [], [], {}, []
+
+    def load(n, value):
+        literals.append((len(words), value))
+        words.append(0xd000 | n << 8)
+
+    def branch(op, label):
+        jumps.append((len(words), op, label))
+        words.append(0)
+
+    base = 0x06000100 if cached else 0x26000100
+    if cached:  # CCR: purge, then enable
+        load(1, 0xfffffe92)
+        words.extend([0xe011, 0x2100])
+    load(1, 0xffffffe0)
+    words.extend([0x6112, 0x4118, 0x4118, 0x4100])  # MOV.L @R1,R1; SHLL8 twice; SHLL: T = BCR1 bit 15, set on the slave
+    branch(0x8900, "slave")  # BT
+    # Master.
+    load(1, 0x2010001f)
+    words.extend([0xe002, 0x2100])  # SSHON
+    load(8, base)
+    load(9, base + 16 | 0x20000000)  # the answer comes from outside this cache
+    load(10, 0x21000000)
+    words.extend([0xe400, 0x2842, 0x2942])  # R4 = 0, both words 0
+    labels["round"] = len(words)
+    words.extend([0x7401, 0x2842, 0x2a41])  # ADD #1,R4; MOV.L R4,@R8; MOV.W R4,@R10 (slave FTI)
+    labels["poll"] = len(words)
+    words.extend([0x6092, 0x3040])  # MOV.L @R9,R0; CMP/EQ R4,R0
+    branch(0x8b00, "poll")
+    words.extend([0x6043, 0xc91f, 0x7001])  # R0 = (R4 & 31) + 1
+    labels["work"] = len(words)
+    words.extend([0x4010])  # DT R0
+    branch(0x8b00, "work")
+    branch(0xa000, "round")
+    words.append(0x0009)
+    labels["slave"] = len(words)
+    load(8, base)
+    load(9, base + 16)
+    load(10, 0xfffffe11)
+    labels["flag"] = len(words)
+    words.extend([0x60a0, 0xc880])  # MOV.B @R10,R0; TST #128,R0
+    branch(0x8900, "flag")
+    words.extend([0xe000, 0x2a00])  # clear the capture flag
+    if cached:  # what the master wrote is behind this cache: read it uncached
+        load(8, base | 0x20000000)
+    words.extend([0x6482, 0x6043, 0xc90f, 0x7003])
+    labels["think"] = len(words)
+    words.append(0x4010)
+    branch(0x8b00, "think")
+    words.append(0x2942)  # answer
+    branch(0xa000, "flag")
+    words.append(0x0009)
+    for pos, op, label in jumps:
+        words[pos] = op | (labels[label] - pos - 2) & (0xfff if op == 0xa000 else 0xff)
+    return finish(words, literals)[0]
+
+
+def schedulers(aot, out, cc, cxx, root, board, flags, objects):
+    """The inner loop of the scheduler ends every field exactly where the reference does (ADR 0391)."""
+    for cached in (False, True):
+        work = out / f"schedulers-{int(cached)}"
+        work.mkdir()
+        rom = bytearray(524288)
+        rom[:16] = bytes.fromhex("20000200 06100000") * 2
+        # MOV.L target,R1 / JMP @R1 / NOP: the cacheable view of the program, or the other one.
+        rom[512:524] = bytes.fromhex("d101 412b 0009 0009") + (0x300 if cached else 0x20000300).to_bytes(4, "big")
+        code = waiting_pair(cached)
+        rom[0x300:0x300 + len(code)] = code
+        guest, program, exe = work / "rom.bin", work / "program.c", work / "reset.exe"
+        guest.write_bytes(rom)
+        program.write_bytes(subprocess.check_output([aot, "--firmware", guest, sha256(rom).hexdigest(), "300" if cached else "20000300"], timeout=15))
+        subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=work, check=True, timeout=60)
+        subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include", board / "reset.cpp",
+                        root / "libs/media/src/sha256.cpp", *(work / o.name if o.stem == "program" else o for o in objects),
+                        "-o", exe], cwd=work, check=True, timeout=60)
+        seen = set()
+        for fields in (1, 2, 5):
+            ends = [subprocess.run([exe, guest, f"--fields={fields}", *extra], text=True, capture_output=True, timeout=60)
+                    for extra in ([], ["--reference"])]
+            if any(e.returncode or e.stderr for e in ends) or ends[0].stdout != ends[1].stdout:
+                raise AssertionError(f"the schedulers differ after {fields} fields: {ends}")
+            seen.add(ends[0].stdout.split("high=")[1])
+        if len(seen) != 3:
+            raise AssertionError("the pair of processors stopped working")
+
+
+def run(out, cc, cxx, aot, root, media, sound, cli=None):
     board = root / "platforms/saturn"
     data = media()
     # MOV #14,R10 / JMP @R8 / NOP. The second overlay writes R10 to CRAM.
@@ -330,7 +860,7 @@ def run(out, cc, cxx, aot, root, media, sound):
         if result.returncode != 2 or result.stdout:
             raise RuntimeError("invalid input emitted code")
     flags = ["-I", root / "libs/codegen/c11/include", "-I", board]
-    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless")]
+    sources = [board / (name + ".c") for name in ("machine", "cache", "chip", "cd", "smpc", "scu", "video", "headless", "derive", "synth", "state")]
     subprocess.run([cc, *STRICT_C11, *flags, "-c", *sources, program], cwd=out, check=True, timeout=60)
     objects = sorted([*out.glob("*.o"), *out.glob("*.obj")])
     # MOVE.B mailbox,D0 / BSR / STOP / MOVE.B D0,reply / RTS.
@@ -722,6 +1252,7 @@ def run(out, cc, cxx, aot, root, media, sound):
     stopped = subprocess.run([exe, guest], text=True, capture_output=True, timeout=15)
     if stopped.returncode != 1 or "stop=2 " not in stopped.stdout or "pc=536871440 " not in stopped.stdout:
         raise AssertionError(stopped)
+    schedulers(aot, out, cc, cxx, root, board, flags, objects)
     table = subprocess.check_output([*reset, "table@208+4"], timeout=15)
     explicit = subprocess.check_output([*reset, "20000210"], timeout=15)
     if table != explicit or table == program.read_bytes():
@@ -812,6 +1343,12 @@ def run(out, cc, cxx, aot, root, media, sound):
     loader, _ = probe(loader="ip")
     disc[256:256+len(loader)] = loader
     binary.write_bytes(disc)
+    # A firmware routine copies R6 words from @R5 to @R4: MOV.L @R5+,R0 /
+    # MOV.L R0,@R4 / ADD #4,R4 / DT R6 / BF loop / RTS / NOP. Its source words
+    # are the next program's first eight bytes (ADR 0386 derivations).
+    boot_rom[0x1000:0x100e] = bytes.fromhex("6056 2402 7404 4610 8bfa 000b 0009")
+    boot_rom[0x1100:0x1108] = disc[19*2048:19*2048+8]
+    guest.write_bytes(boot_rom)
     args = [aot, "--firmware", guest, sha256(boot_rom).hexdigest(),
             "disc@" + sha256(disc).hexdigest()]
     for lba, address, root_pc in [(0, "6002000", "6002100"), (19, "6004000", "6004000")]:
@@ -833,11 +1370,12 @@ def run(out, cc, cxx, aot, root, media, sound):
         assert rejected.returncode == 2 and not rejected.stdout
     args = [*args[:-2], old, "6004000", "stage@6004000", args[-2]]
     program.write_bytes(subprocess.check_output(args, timeout=15))
+    document = recompilation_map(aot, out, guest, boot_rom, disc, program.read_bytes())
     subprocess.run([cc, *STRICT_C11, *flags, "-c", program], cwd=out, check=True, timeout=60)
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
                     board / "reset.cpp", root / "libs/media/src/sha256.cpp",
                     *objects, "-o", exe], cwd=out, check=True, timeout=60)
-    run_reset = [exe, guest, "6000", binary]
+    run_reset = [exe, guest, "600000", binary]
     first = subprocess.run(run_reset, text=True, capture_output=True, timeout=15)
     high = bytearray(1048576)
     high[0x2000:0x2800] = disc[:2048]
@@ -847,6 +1385,11 @@ def run(out, cc, cxx, aot, root, media, sound):
         raise AssertionError(first)
     if subprocess.check_output(run_reset, text=True, timeout=15) != first.stdout:
         raise AssertionError("reset checkpoint diverged")
+    mapped_programs(aot, sound, out, cc, root, flags, objects, guest, document, disc)
+    dynamic_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
+    isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
+    if cli:
+        product_build(cli, out, cc, cxx, root, guest, bytes(disc), first.stdout)
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:
         raise AssertionError("unused clock input changed reset")
     for flags in (["--region=0"], ["--region=16"], ["--region=1", "--region=4"],

@@ -1,0 +1,468 @@
+// ADR 0389: `segarecomp saturn build` - the self-service Saturn build. The disc (CHD, CUE/BIN or ISO) is reduced to its data track, the map (ADR 0384-0387)
+// says which code to generate from it, and two passes produce the program: the first runs the map's isolated derivations, the second uses their outputs.
+// The title is never run by the build and no memory capture is an input.
+#include "saturn_command.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#include "dsp.hpp"
+#include "firmware.hpp"
+#include "process_run.hpp"
+#include "sdl3_link.hpp"
+#include "segarecomp/recomp_map.hpp"
+#include "segarecomp/saturn_disc.hpp"
+#include "segarecomp/sha256.hpp"
+#include "sound_aot.hpp"
+
+namespace fs = std::filesystem;
+using segarecomp_cli::kProcessTimedOut;
+using segarecomp_cli::run_process;
+
+namespace {
+
+constexpr const char *kCacheVersion = "segarecomp.saturn_build.objects.v1";
+constexpr const char *kViewerFoundation[] = {"sv_settings.c", "sv_layout.c", "sv_menu.c", "sv_rewind.c", "sv_state_store.c", "sv_state_service.c", "sv_input_state.c", "sv_input_diag.c", "sv_font.c", "sv_font_data.c", "sv_ui.c", "sv_host.c", "sv_pages.c", "sv_draw.c"};
+static_assert(segarecomp::kSaturnMaxTrackBytes == std::uint64_t{SAT_MAX_SECTORS} * 2048U);
+
+struct Failure {
+  std::string stage, message;
+};
+using Result = std::optional<Failure>;
+
+std::string read_text(const fs::path &path) {
+  std::ifstream in(path, std::ios::binary);
+  std::ostringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+
+std::string sha_of(const std::string &text) {
+  return segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
+}
+
+std::string json_escape(const std::string &text) {
+  std::string out;
+  for (const char c : text) {
+    const auto u = static_cast<unsigned char>(c);
+    if (c == '"' || c == '\\') (out += '\\') += c;
+    else out += u < 0x20 || u > 0x7e ? '?' : c;
+  }
+  return out;
+}
+
+int identify(const fs::path &path) {
+  const segarecomp::SaturnDisc disc = segarecomp::identify_saturn_disc(path);
+  if (!disc.error.empty()) {
+    std::cout << "{\"ok\":false,\"error\":\"" << json_escape(disc.error) << "\"}" << std::endl;
+    return 8;
+  }
+  std::cout << "{\"ok\":true,\"platform\":\"saturn\",\"disc\":\"" << disc.sha256 << "\",\"product\":\"" << json_escape(disc.product) << "\",\"version\":\""
+            << json_escape(disc.version) << "\",\"area\":\"" << json_escape(disc.area) << "\",\"title\":\"" << json_escape(disc.title) << "\"}" << std::endl;
+  return 0;
+}
+
+int map_info(const fs::path &path) {
+  std::error_code ec;
+  const auto size = fs::file_size(path, ec);
+  const auto parsed = ec || size > segarecomp::recomp_map::kMaxMapBytes ? segarecomp::recomp_map::ParseResult{std::nullopt, "the map cannot be read or is too large"}
+                                                                       : segarecomp::recomp_map::parse(read_text(path));
+  if (!parsed.map) {
+    std::cout << "{\"ok\":false,\"error\":\"" << json_escape(parsed.error) << "\"}" << std::endl;
+    return 8;
+  }
+  std::cout << "{\"ok\":true,\"platform\":\"" << parsed.map->platform << "\",\"disc\":\"" << parsed.map->disc << "\",\"firmware\":\"" << parsed.map->firmware << "\"}" << std::endl;
+  return 0;
+}
+
+struct Options {
+  fs::path disc, firmware, map, output, runtime_dir, cache_dir, sdl3_include, sdl3_lib;
+  std::string cc, cxx, optimize = "2";
+  std::vector<std::string> cc_args, cxx_args, link_args;
+  bool viewer = false;
+  unsigned jobs = 0;
+};
+
+// The C++ driver that goes with a C driver: `<zig> cc` -> `<zig> c++`, cc/gcc/clang -> c++/g++/clang++.
+void resolve_cxx(Options &o) {
+  if (!o.cxx.empty()) return;
+  o.cxx_args = o.cc_args;
+  o.cxx = o.cc;
+  if (!o.cc_args.empty() && o.cc_args.front() == "cc") {
+    o.cxx_args.front() = "c++";
+    return;
+  }
+  const fs::path cc(o.cc);
+  std::string name = cc.filename().string();
+  for (const auto &[from, to] : {std::pair{"clang", "clang++"}, std::pair{"gcc", "g++"}, std::pair{"cc", "c++"}})
+    if (const auto at = name.find(from); at != std::string::npos) {
+      name.replace(at, std::string_view(from).size(), to);
+      o.cxx = cc.has_parent_path() ? (cc.parent_path() / name).string() : name;
+      return;
+    }
+}
+
+#if defined(_WIN32)
+constexpr const char *kExe = ".exe";
+#else
+constexpr const char *kExe = "";
+#endif
+
+class Builder {
+ public:
+  explicit Builder(Options o) : o_(std::move(o)) {}
+
+  int run() {
+    std::error_code ec;
+    fs::create_directories(o_.output, ec);
+    if (o_.cache_dir.empty()) o_.cache_dir = o_.output / "objects";
+    fs::create_directories(o_.cache_dir, ec);
+    log_.open(o_.output / "build.log", std::ios::trunc);
+    fs::remove(o_.output / "status.json", ec);
+    const Result failure = ec || !log_ ? Failure{"setup", "cannot write to the output folder"} : build();
+    std::ofstream status(o_.output / "status.json", std::ios::trunc);
+    status << "{\"schema\":\"segarecomp.saturn.build.v1\",\"status\":\"" << (failure ? "failed" : "ok") << "\"";
+    if (failure) status << ",\"stage\":\"" << failure->stage << "\",\"message\":\"" << json_escape(failure->message) << "\"";
+    else status << ",\"disc\":\"" << disc_sha_ << "\",\"firmware\":\"" << firmware_sha_ << "\",\"map\":\"" << map_sha_ << "\",\"viewer\":" << (o_.viewer ? "true" : "false");
+    status << "}\n";
+    if (failure) {
+      log_ << failure->stage << ": " << failure->message << std::endl;
+      std::cout << "@result failed stage=" << failure->stage << " message=" << failure->message << std::endl;
+      return 3;
+    }
+    std::cout << "@result ok" << std::endl;
+    return 0;
+  }
+
+ private:
+  static void stage(const char *name, const char *state) { std::cout << "@stage " << name << ' ' << state << std::endl; }
+
+  Result build() {
+    stage("analyze", "start");
+    if (auto f = inputs()) return f;
+    if (auto f = key_base()) return f;
+    stage("analyze", "done");
+    std::vector<fs::path> runtime;
+    // First pass: the program that runs the derivations. A map without any needs no first pass.
+    const fs::path derived = o_.output / "derived.bin";
+    std::vector<std::string> derived_files;
+    if (derivations_) {
+      if (auto f = pass(derived_files, o_.output / ("derive" + std::string(kExe)), false)) return f;
+      stage("pass", "start");
+      if (run_process({(o_.output / ("derive" + std::string(kExe))).string(), o_.firmware.string(), "1", track_.string(), "--derive=" + derived.string()},
+                      o_.output / "derive.log", {}, 900) != 0) {
+        log_ << read_text(o_.output / "derive.log") << std::endl;
+        return Failure{"pass", "the map's code could not be derived from this disc and firmware"};
+      }
+      derived_files.push_back(derived.string());
+      stage("pass", "done");
+    }
+    if (auto f = pass(derived_files, o_.output / ("program" + std::string(o_.viewer ? "-viewer" : "") + kExe), true)) return f;
+    std::error_code ec;
+    for (const char *name : {"derive", "derive.exe", "derive.rsp", "derive.exe.rsp", "derived.bin", "derive.log"}) fs::remove(o_.output / name, ec);
+    fs::remove_all(o_.output / "src", ec);
+    return std::nullopt;
+  }
+
+  // The audio tracks beside the data track, for the program to read as it plays: one frame of header (the format is in
+  // platforms/saturn/tracks.hpp), then the samples. A disc without them has no such file.
+  std::string audio_tracks() {
+    const fs::path path = o_.output / "disc.audio";
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::array<char, 2352> head{};
+    out.write(head.data(), head.size());
+    const auto audio = segarecomp::read_saturn_audio(o_.disc, [&](std::span<const std::uint8_t> frame) {
+      return static_cast<bool>(out.write(reinterpret_cast<const char *>(frame.data()), static_cast<std::streamsize>(frame.size())));
+    });
+    std::size_t at = 0;
+    const auto put = [&](std::uint32_t value) {
+      for (unsigned i = 0; i < 4; ++i) head[at++] = static_cast<char>(value >> (8 * i));
+    };
+    put(0x31414453);   // "SDA1"
+    put(static_cast<std::uint32_t>(audio.tracks.size()));
+    put(audio.leadout);
+    for (const auto &track : audio.tracks) put(track.index0), put(track.index1), put(track.frame);
+    out.seekp(0).write(head.data(), head.size());
+    out.close();
+    std::string why = audio.error;
+    if (why.empty() && !out) why = "they cannot be stored";
+    if (!why.empty() || audio.tracks.size() < 2) {
+      std::error_code ec;
+      fs::remove(path, ec);
+    }
+    return why;
+  }
+
+  Result inputs() {
+    track_ = o_.output / "disc.track";
+    segarecomp::Sha256Stream digest;
+    std::ofstream out(track_, std::ios::binary | std::ios::trunc);
+    const std::string error = segarecomp::read_saturn_data_track(o_.disc, [&](std::span<const std::uint8_t> block) {
+      digest.update(block);
+      return static_cast<bool>(out.write(reinterpret_cast<const char *>(block.data()), static_cast<std::streamsize>(block.size())));
+    });
+    out.close();
+    if (!error.empty() || !out) return Failure{"analyze", error.empty() ? "cannot store the data track" : error};
+    if (const auto why = audio_tracks(); !why.empty()) log_ << "CD audio tracks are not available: " << why << std::endl;
+    disc_sha_ = digest.finish_hex();
+    firmware_sha_ = sha_of(read_text(o_.firmware));
+    const std::string text = read_text(o_.map);
+    map_sha_ = sha_of(text);
+    const auto parsed = segarecomp::recomp_map::parse(text);
+    if (!parsed.map) return Failure{"analyze", "the recompilation map was refused: " + parsed.error};
+    if (parsed.map->disc != disc_sha_) return Failure{"analyze", "the recompilation map is for another disc"};
+    if (parsed.map->firmware != firmware_sha_) return Failure{"analyze", "the recompilation map is for another firmware version"};
+    derivations_ = !parsed.map->derived.empty();
+    has_sound_ = !parsed.map->sound.empty();
+    has_dsp_ = !parsed.map->dsp.empty();
+    return std::nullopt;
+  }
+
+  // Generates, compiles and links one program. The first pass has no sound or DSP program: it runs isolated calls only.
+  Result pass(const std::vector<std::string> &derived_files, const fs::path &exe, bool final) {
+    stage("generate", "start");
+    const fs::path src = o_.output / "src";
+    std::error_code ec;
+    fs::remove_all(src, ec);
+    fs::create_directories(src, ec);
+    const std::string map = o_.map.string(), firmware = o_.firmware.string(), track = track_.string();
+    std::vector<std::string> names = derived_files;
+    std::vector<char *> files;
+    for (auto &name : names) files.push_back(name.data());
+    std::ostringstream why;
+    std::vector<fs::path> units;
+    {
+      segarecomp::TranslationUnitSharder sharder(src, "saturn", {{"sh2", 96, 0}});
+      const bool made = segarecomp::saturn::firmware_map(map.c_str(), firmware.c_str(), track.c_str(), files, sharder.stream(), why);
+      const std::string error = made ? sharder.finish() : "the map was not admitted";
+      log_ << why.str() << std::endl;
+      if (!error.empty()) return Failure{"generate", error};
+    }
+    std::vector<std::string> defines;
+    if (final && (has_sound_ || has_dsp_)) {
+      segarecomp::saturn::LoadedMap loaded;
+      if (!segarecomp::saturn::load_map(map.c_str(), firmware.c_str(), track.c_str(), files, loaded, why)) return Failure{"generate", "the map was not admitted"};
+      std::ofstream sound, dsp;
+      if (has_sound_) {
+        sound.open(src / "sound_program.c", std::ios::binary);
+        defines.push_back("-DSATURN_SOUND_PROGRAM");
+      }
+      if (has_dsp_) {
+        dsp.open(src / "dsp_program.c", std::ios::binary);
+        defines.push_back("-DSATURN_DSP_IMAGE");
+      }
+      const bool made = (!has_sound_ || segarecomp::saturn::sound::mapped_program(loaded, sound, why)) &&
+                        (!has_dsp_ || segarecomp::saturn::dsp_programs(loaded.map.dsp, loaded.resolved.dsp, dsp, why));
+      log_ << why.str() << std::endl;
+      if (!made) return Failure{"generate", "a sound or DSP program was not admitted"};
+    }
+    for (const auto &entry : fs::directory_iterator(src))
+      if (entry.path().extension() == ".c") units.push_back(entry.path());
+    stage("generate", "done");
+
+    stage("compile", "start");
+    const fs::path saturn = o_.runtime_dir / "platforms/saturn";
+    for (const auto &entry : fs::directory_iterator(saturn, ec))
+      if (entry.path().extension() == ".c") units.push_back(entry.path());
+    const bool viewer = final && o_.viewer;
+    if (viewer) {
+      defines.push_back("-DSATURN_DISPLAY");
+      for (const char *name : kViewerFoundation) units.push_back(o_.runtime_dir / "libs/viewer/src" / name);
+    }
+    units.push_back(saturn / "reset.cpp");
+    units.push_back(o_.runtime_dir / "libs/media/src/sha256.cpp");
+    std::sort(units.begin(), units.end());
+    std::vector<fs::path> objects;
+    if (auto f = compile(units, defines, objects)) return f;
+    stage("compile", "done");
+
+    stage("link", "start");
+    if (auto f = link(objects, exe, viewer)) return f;
+    stage("link", "done");
+    return std::nullopt;
+  }
+
+  // Compiler identity, flags and every runtime header: what an object depends on besides its own bytes.
+  Result key_base() {
+    std::string material = std::string(kCacheVersion) + "\n" + o_.cc + "\n" + o_.cxx + "\n" + o_.optimize + "\n";
+    std::vector<std::string> version{o_.cc};
+    if (!o_.cc_args.empty() && o_.cc_args.front() == "cc") version.push_back("cc");
+    version.push_back("--version");
+    if (run_process(version, o_.output / "cc-version.txt", {}, 60) != 0) return Failure{"setup", "the C compiler cannot be run"};
+    material += read_text(o_.output / "cc-version.txt");
+    for (const auto &a : o_.cc_args) material += "arg " + a + "\n";
+    for (const auto &a : o_.cxx_args) material += "cxxarg " + a + "\n";
+    const auto digests = [&](std::initializer_list<const char *> dirs) {
+      std::vector<fs::path> headers;
+      for (const char *dir : dirs) {
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(o_.runtime_dir / dir, ec), end; !ec && it != end; it.increment(ec))
+          if (it->is_regular_file() && (it->path().extension() == ".h" || it->path().extension() == ".hpp")) headers.push_back(it->path());
+      }
+      std::sort(headers.begin(), headers.end());
+      std::string text;
+      for (const auto &h : headers) text += fs::relative(h, o_.runtime_dir).generic_string() + " " + sha_of(read_text(h)) + "\n";
+      return text;
+    };
+    const std::string runtime = digests({"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"});
+    if (runtime.empty() || !fs::exists(o_.runtime_dir / "platforms/saturn/reset.cpp")) return Failure{"setup", "the Saturn runtime sources were not found under the runtime folder"};
+    material += runtime;
+    viewer_key_ = digests({"libs/viewer/include", "libs/viewer/src"});   // only the program's own unit and the viewer's depend on these
+    key_base_ = sha_of(material);
+    return std::nullopt;
+  }
+
+  Result compile(const std::vector<fs::path> &units, const std::vector<std::string> &defines, std::vector<fs::path> &objects) {
+    objects.assign(units.size(), {});
+    const std::string shared = sha_of(read_text(o_.output / "src/saturn.h"));   // the generated header every generated unit includes
+    std::atomic<std::size_t> next{0};
+    std::mutex mutex;
+    Result failure;
+    const auto worker = [&] {
+      for (std::size_t i; (i = next.fetch_add(1)) < units.size();) {
+        const fs::path &unit = units[i];
+        const bool cxx = unit.extension() == ".cpp", generated = unit.parent_path() == o_.output / "src";
+        std::string material = key_base_ + "\n" + unit.filename().string() + "\n" + sha_of(read_text(unit)) + "\n" + (generated ? shared : "");
+        std::vector<std::string> command{cxx ? o_.cxx : o_.cc};
+        const auto &driver = cxx ? o_.cxx_args : o_.cc_args;
+        command.insert(command.end(), driver.begin(), driver.end());
+        command.insert(command.end(), {cxx ? "-std=c++20" : "-std=c11", "-w", "-O" + o_.optimize});
+        for (const char *dir : {"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"}) command.push_back("-I" + (o_.runtime_dir / dir).string());
+        const bool host = unit.parent_path() == o_.runtime_dir / "libs/viewer/src";   // the shared in-game viewer (ADR 0120)
+        if (cxx || host) material += "\n" + viewer_key_;
+        if (cxx || host)
+          for (const char *dir : {"libs/viewer/include", "libs/viewer/src"}) command.push_back("-I" + (o_.runtime_dir / dir).string());
+        if (host && !o_.sdl3_include.empty()) command.push_back("-I" + o_.sdl3_include.string());
+        if (cxx) {
+          for (const auto &d : defines) command.push_back(d), material += "\n" + d;
+          if (!o_.sdl3_include.empty()) command.push_back("-I" + o_.sdl3_include.string());
+        }
+        objects[i] = o_.cache_dir / (sha_of(material) + ".o");
+        std::error_code ec;
+        if (fs::exists(objects[i], ec)) continue;
+        const fs::path partial = objects[i].string() + ".part" + std::to_string(i), log = partial.string() + ".log";
+        command.insert(command.end(), {"-c", unit.string(), "-o", partial.string()});
+        const int code = run_process(command, log, {}, 1800);
+        if (code == 0) fs::rename(partial, objects[i], ec);
+        const std::string text = code == 0 ? std::string() : read_text(log);
+        std::error_code ignored;
+        fs::remove(log, ignored);
+        if (code != 0 || ec) {
+          std::lock_guard<std::mutex> lock(mutex);
+          log_ << text << std::endl;
+          if (!failure) failure = Failure{"compile", "compiling " + unit.filename().string() + (code == kProcessTimedOut ? " timed out" : " failed")};
+          next.store(units.size());
+        }
+      }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned n = 1; n < o_.jobs; ++n) pool.emplace_back(worker);
+    worker();
+    for (auto &t : pool) t.join();
+    return failure;
+  }
+
+  Result link(const std::vector<fs::path> &objects, const fs::path &exe, bool viewer) {
+    std::vector<std::string> command{o_.cxx};
+    command.insert(command.end(), o_.cxx_args.begin(), o_.cxx_args.end());
+    const fs::path list = exe.string() + ".rsp";   // a response file: a Windows command line is limited to 32,767 characters
+    {
+      std::ofstream out(list, std::ios::trunc);
+      for (const auto &object : objects) out << '"' << object.generic_string() << "\"\n";
+    }
+    command.insert(command.end(), {"@" + list.generic_string(), "-o", exe.string()});
+    if (viewer) {
+#if defined(_WIN32)
+      if (!o_.sdl3_lib.empty()) command.push_back("-L" + o_.sdl3_lib.string());
+      command.push_back("-lSDL3");
+#else
+      if (o_.sdl3_lib.empty()) command.push_back("-lSDL3");
+      else
+        for (auto &arg : segarecomp_cli::sdl3_link_arguments(o_.sdl3_lib, o_.output)) command.push_back(arg);
+#endif
+      command.insert(command.end(), o_.link_args.begin(), o_.link_args.end());
+    }
+#if !defined(_WIN32)
+    command.push_back("-lm");
+#endif
+    const int code = run_process(command, o_.output / "link.log", {}, 900);
+    std::error_code ec;
+    fs::remove(list, ec);
+    if (code != 0) {
+      log_ << read_text(o_.output / "link.log") << std::endl;
+      return Failure{"link", "linking the program failed"};
+    }
+    fs::remove(o_.output / "link.log", ec);
+    return std::nullopt;
+  }
+
+  Options o_;
+  std::ofstream log_;
+  fs::path track_;
+  std::string disc_sha_, firmware_sha_, map_sha_, key_base_, viewer_key_;
+  bool derivations_ = false, has_sound_ = false, has_dsp_ = false;
+};
+
+int usage() {
+  std::cerr << "usage:\n" << segarecomp_saturn_usage;
+  return 2;
+}
+
+}  // namespace
+
+int segarecomp_saturn_command(int argc, char **argv) {
+  const std::string_view verb = argc >= 3 ? argv[2] : "";
+  if (argc == 5 && verb == "identify" && std::string_view(argv[3]) == "--disc") return identify(argv[4]);
+  if (argc == 5 && verb == "map-info" && std::string_view(argv[3]) == "--map") return map_info(argv[4]);
+  if (verb != "build" || argc % 2 == 0) return usage();
+  Options o;
+  for (int i = 3; i + 1 < argc; i += 2) {
+    const std::string_view key = argv[i];
+    const std::string value = argv[i + 1];
+    if (key == "--disc") o.disc = value;
+    else if (key == "--firmware") o.firmware = value;
+    else if (key == "--map") o.map = value;
+    else if (key == "--output") o.output = fs::absolute(value);
+    else if (key == "--runtime-dir") o.runtime_dir = value;
+    else if (key == "--cache-dir") o.cache_dir = value;
+    else if (key == "--cc") o.cc = value;
+    else if (key == "--cc-arg") o.cc_args.push_back(value);
+    else if (key == "--cxx") o.cxx = value;
+    else if (key == "--cxx-arg") o.cxx_args.push_back(value);
+    else if (key == "--link-arg") o.link_args.push_back(value);
+    else if (key == "--sdl3-include") o.sdl3_include = value;
+    else if (key == "--sdl3-lib") o.sdl3_lib = value;
+    else if (key == "--viewer" && (value == "0" || value == "1")) o.viewer = value == "1";
+    else if (key == "--jobs") o.jobs = static_cast<unsigned>(std::clamp(std::atoi(value.c_str()), 0, 256));
+    else if (key == "--optimize" && value.size() == 1 && value[0] >= '0' && value[0] <= '3') o.optimize = value;
+    else return usage();
+  }
+  if (o.disc.empty() || o.firmware.empty() || o.map.empty() || o.output.empty() || o.runtime_dir.empty() || o.cc.empty()) return usage();
+  // Nothing the build writes may be one of its inputs.
+  std::error_code ec;
+  for (const fs::path &input : {o.disc, o.firmware, o.map})
+    for (const char *name : {"disc.track", "disc.audio", "derived.bin", "status.json", "build.log"})
+      if (fs::equivalent(input, o.output / name, ec)) {
+        std::cout << "@result failed stage=setup message=an input file lies among the build's outputs" << std::endl;
+        return 3;
+      }
+  if (o.jobs == 0) o.jobs = std::max(1U, std::thread::hardware_concurrency());
+  resolve_cxx(o);
+  try {
+    return Builder(std::move(o)).run();
+  } catch (const std::exception &e) {
+    std::cout << "@result failed stage=build message=internal_error" << std::endl;
+    std::cerr << "internal error: " << e.what() << '\n';
+    return 3;
+  }
+}

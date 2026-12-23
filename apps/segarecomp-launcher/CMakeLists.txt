@@ -25,10 +25,10 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 
 # The launcher's non-UI core (layout, cache identity, `segarecomp build` orchestration, status reading) is a separate target so its
 # policy/cache-identity contract is unit-testable without a window.
-add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp ram_cartridge.cpp data_location.cpp catalog_client.cpp private_file.cpp
+add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp ram_cartridge.cpp data_location.cpp catalog_client.cpp private_file.cpp saturn.cpp
   ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime/scd_native_bram.c)   # the runtime's own backup RAM codec: the launcher judges a save with it and has no second one
 target_include_directories(segarecomp_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)
-target_sources(segarecomp_launcher_core PRIVATE recomp_maps.cpp)  # ADR 0383: the per-game recompilation maps (RECOMP-MAP-SHARED(#337))
+target_sources(segarecomp_launcher_core PRIVATE recomp_maps.cpp)  # ADR 0383: the per-game recompilation maps
 target_include_directories(segarecomp_launcher_core PUBLIC .)
 target_link_libraries(segarecomp_launcher_core PUBLIC SDL3::SDL3 segarecomp::media segarecomp::luau_host)
 # SEG-148-T016 (ADR 0359): the BIOS-requirement check of a Sega CD mod is the product's own (boot_contract), not a launcher copy.
@@ -54,7 +54,7 @@ target_compile_definitions(segarecomp_launcher_ui_support PUBLIC
   SEGARECOMP_LAUNCHER_SOURCE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 segarecomp_enable_warnings(segarecomp_launcher_ui_support)
 
-add_executable(segarecomp-launcher WIN32 main.cpp app.cpp app_sega_cd.cpp app_variants.cpp app_picker.cpp app_screens.cpp app_pages.cpp app_data_location.cpp app_details.cpp app_input.cpp app_art.cpp app_catalog.cpp ui_kit.cpp)
+add_executable(segarecomp-launcher WIN32 main.cpp app.cpp app_saturn.cpp app_sega_cd.cpp app_variants.cpp app_picker.cpp app_screens.cpp app_pages.cpp app_data_location.cpp app_details.cpp app_input.cpp app_art.cpp app_catalog.cpp ui_kit.cpp)
 if(WIN32)
   # The executable's own icon (Explorer, taskbar, shortcuts): a resource script embedding packaging/windows/Segarecomp.ico, when a resource compiler exists.
   include(CheckLanguage)
@@ -272,6 +272,15 @@ if(BUILD_TESTING)
   set_property(TEST launcher_import_review_gui_test APPEND PROPERTY LABELS full fast)
   set_property(TEST launcher_import_review_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST launcher_import_review_gui_test PROPERTY TIMEOUT 600)
+endif()
+
+# ADR 0390: a Saturn disc from any container, its recompilation map found by itself, the BIOS asked for once, build and play (real window, product and game doubles, synthetic disc).
+if(BUILD_TESTING)
+  add_test(NAME launcher_saturn_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_saturn_gui_test.py
+    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> ${PROJECT_SOURCE_DIR})
+  set_property(TEST launcher_saturn_gui_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_saturn_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+  set_property(TEST launcher_saturn_gui_test PROPERTY TIMEOUT 600)
 endif()
 
 # SEG-150-T005: a Sega CD disc in the Add game review (tracks, typed layout refusals, the user's BIOS, remembered profiles revalidated at use, cancel). Synthetic fixture disc and BIOS doubles; no product build needed.

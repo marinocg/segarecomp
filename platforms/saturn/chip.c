@@ -193,7 +193,12 @@ static sh2_stop dma_register(sat_chip *c, unsigned off, int write, uint32_t *v) 
       break;
     case 12:
       if (write) {
-        if ((*v & 0xc000) == 0xc000 || (*v & 0x3000) == 0x3000 || (*v & 0xc00) == 0xc00)
+        if ((*v & 0xc000) == 0xc000 || (*v & 0x3000) == 0x3000)
+          return SH2_UNSUPPORTED;
+        // SH7604 9.2.4: TS=11 moves 16-byte units and TCR still counts longwords.
+        // Only the block copy shape is admitted: auto request, both addresses
+        // counting up. A fixed or falling address inside a unit is not.
+        if ((*v & 0xc00) == 0xc00 && (*v & 0xf200) != 0x5200)
           return SH2_UNSUPPORTED;
         d->control = (*v & 0xfffd) | (d->control & 2 & (*v | ~d->seen));
         d->seen = 0;
@@ -230,7 +235,10 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
   if (!active(r->channel + i))
     i ^= 1;
   sat_channel *d = r->channel + i;
-  unsigned w = 1u << ((d->control >> 10) & 3);
+  // A 16-byte unit moves as its four longwords, one grant each, so the bus and
+  // the other chip can come between them (the unit's bus hold is not modeled).
+  const int unit = ((d->control >> 10) & 3) == 3;
+  unsigned w = unit ? 4u : 1u << ((d->control >> 10) & 3);
   if ((d->src | d->dst) & (w - 1)) {
     r->dmaor |= 4;
     c->cpu.dma_error = 1;
@@ -252,6 +260,11 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
     uint64_t at = sat_video_grant(m->video, pd, now);
     due = at > due ? at : due;
   }
+  // On-chip events of a tick run before its raster edge. A beat that the edge
+  // grants must follow it, or it still meets the active display.
+  if (((ps && ps - SAT_V2 < sizeof m->video->v2) || (pd && pd - SAT_V2 < sizeof m->video->v2)) &&
+      due >= m->video->edge)
+    due = m->video->edge + 1;
   if (due > now) {
     r->dma_due = due;
     return SH2_OK;
@@ -264,9 +277,10 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
     if (result != SH2_OK)
       return result;
   }
-  if (dst)
+  if (dst) {
     sat_write_be(dst, w, x);
-  else {
+    sat_changed(m, dst, w);
+  } else {
     sh2_stop result = sat_video_bus(m->video, now, pd, w, 1, &x);
     if (result != SH2_OK)
       return result;
@@ -324,8 +338,8 @@ sh2_stop sat_receive_frame(sat_chip *c, unsigned frame, unsigned bits) {
   }
   unsigned data = (r->smr & 64) ? 7 : 8, parity = (r->smr >> 5) & 1,
            stops = 1u + ((r->smr >> 3) & 1);
-  if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due || bits != 1 + data + parity + stops || (frame & 1) ||
-      (frame >> bits))
+  if (c->held || (r->scr & 2) || !(r->scr & 16) || r->rx_due || bits != 1 + data + parity + stops ||
+      (frame & 1) || (frame >> bits))
     return SH2_BAD_INPUT;
   if (UINT64_MAX - c->board->now < frame_ticks(r))
     return SH2_CYCLE_OVERFLOW;
@@ -747,6 +761,51 @@ uint64_t sat_chip_due(const sat_chip *c) {
     if (events[i] && events[i] < t)
       t = events[i];
   return t;
+}
+
+uint64_t sat_chip_quiet(const sat_chip *c) {
+  const sat_onchip *r = &c->io;
+  uint64_t t = c->capture ? c->capture_due : UINT64_MAX;
+  const uint64_t events[] = {r->watchdog_due, r->serial_due, r->rx_due};
+  for (unsigned i = 0; i < 3; ++i)
+    if (events[i] && events[i] < t)
+      t = events[i];
+  if (r->configured && r->timer_due) {
+    // Overflow and both compare values set flags; the last also may clear.
+    unsigned n = 0x10000u - r->frc, a = (r->ocra - r->frc) & 0xffffu,
+             b = (r->ocrb - r->frc) & 0xffffu;
+    if (a && a < n)
+      n = a;
+    if (b && b < n)
+      n = b;
+    uint64_t at = r->timer_due + (uint64_t)(n - 1) * (8u << (2 * (r->tcr & 3)));
+    if (at < t)
+      t = at;
+  }
+  if (r->refresh_due) {
+    unsigned n = (r->rtcor - r->rtcnt) & 255u;
+    uint64_t at =
+        r->refresh_due + (uint64_t)((n ? n : 256u) - 1) * refresh_period[(r->rtcsr >> 3) & 7];
+    if (at < t)
+      t = at;
+  }
+  return t;
+}
+
+void sat_chip_skip(sat_chip *c, uint64_t now) {
+  sat_onchip *r = &c->io;
+  if (r->configured && r->timer_due && r->timer_due <= now) {
+    unsigned period = 8u << (2 * (r->tcr & 3));
+    uint64_t n = (now - r->timer_due) / period + 1;
+    r->frc = (uint16_t)(r->frc + n);
+    r->timer_due += n * period;
+  }
+  if (r->refresh_due && r->refresh_due <= now) {
+    unsigned period = refresh_period[(r->rtcsr >> 3) & 7];
+    uint64_t n = (now - r->refresh_due) / period + 1;
+    r->rtcnt = (r->rtcnt + n) & 255;
+    r->refresh_due += n * period;
+  }
 }
 
 static void timer_count(sat_onchip *r) {

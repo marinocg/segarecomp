@@ -1,4 +1,5 @@
 add_library(segarecomp_media
+  src/chd.cpp
   src/disc.cpp
   src/iso9660.cpp
   src/cartridge_map.cpp
@@ -17,7 +18,9 @@ add_library(segarecomp_media
   src/patch_archive.cpp
   src/patch_bps.cpp
   src/patch_package.cpp
+  src/recomp_map.cpp
   src/rom.cpp
+  src/saturn_disc.cpp
   src/sha256.cpp
 )
 add_library(segarecomp::media ALIAS segarecomp_media)

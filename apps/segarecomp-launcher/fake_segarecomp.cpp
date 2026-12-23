@@ -232,5 +232,30 @@ int main(int argc, char **argv) {
     std::puts("@stage compile begin\n@stage compile done\n@stage link begin\n@stage link done\n@stage pass begin\n@stage pass done\n@stage confirm begin\n@stage confirm done\n@stage viewer begin\n@stage viewer done");
     return 0;
   }
+  if (command == "saturn" && !args.empty() && args[0] == "build") {   // ADR 0390: the Saturn build of the launcher, without a compiler; the disc, BIOS and map must exist
+    const fs::path out = option("--output");
+    if (!env("FAKE_BUILD_ARGS_LOG").empty()) {
+      std::ofstream line(env("FAKE_BUILD_ARGS_LOG"), std::ios::app);
+      line << "saturn";
+      for (const auto &arg : args) line << ' ' << arg;
+      line << '\n';
+    }
+    for (const char *input : {"--disc", "--firmware", "--map"})
+      if (!fs::is_regular_file(option(input))) { std::printf("@result failed stage=analyze message=%s is missing\n", input); return 3; }
+    if (fail_listed("saturn")) { std::puts("@result failed stage=compile message=The fake Saturn build failed on request."); return 3; }
+    fs::create_directories(out);
+    std::ofstream(out / "disc.track") << "track";
+#if defined(_WIN32)
+    const char *suffix = ".exe";
+#else
+    const char *suffix = "";
+#endif
+    std::error_code ec;
+    fs::copy_file(env("FAKE_GAME_BIN"), out / (std::string("program-viewer") + suffix), fs::copy_options::overwrite_existing, ec);
+    if (ec) { std::puts("@result failed stage=link message=The fake program could not be installed."); return 3; }
+    std::ofstream(out / "status.json") << "{\"schema\":\"segarecomp.saturn.build.v1\",\"status\":\"ok\"}\n";
+    std::puts("@stage analyze start\n@stage analyze done\n@stage generate start\n@stage generate done\n@stage compile start\n@stage compile done\n@stage link start\n@stage link done\n@result ok");
+    return 0;
+  }
   return 2;
 }

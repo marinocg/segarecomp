@@ -1,8 +1,14 @@
 #include "segarecomp/codegen/c11/sh2.hpp"
+#include "segarecomp/codegen/c11/source_relative.hpp"
 #include "segarecomp/codegen/c11/translation_units.hpp"
 #include "segarecomp/cpu/sh2/decode.hpp"
+#include <algorithm>
+#include <array>
 #include <locale>
 #include <map>
+#include <optional>
+#include <set>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -375,8 +381,32 @@ void lower(std::ostream &o, const Instruction &i, bool guarded) {
   o << "\nsh2_commit(s,total," << i.loaded << "u," << i.multiplier_delay << "u);return "
     << (i.effect == E::sleep ? "SH2_SLEEPING" : "SH2_OK") << ";}\n";
 }
+// One body per instruction word, valid at every PC: the guarded lowering at three PCs with every
+// PC-derived literal rewritten relative to the instruction's own runtime address (ADR 0207's
+// derivation, unchanged). The case line is dropped; the comment carries no offset.
+std::optional<std::string> shared_body(uint16_t word, std::string &error) {
+  const std::array<uint32_t, 3> pcs{0x00100000u, 0x00200000u, 0x00300004u};
+  std::array<std::string, 3> texts;
+  for (size_t k = 0; k < 3; ++k) {
+    std::ostringstream o;
+    o.imbue(std::locale::classic());
+    lower(o, decode(word, pcs[k], 0), true);
+    auto text = o.str();
+    auto line = text.find('\n');
+    if (line == std::string::npos)
+      return {};
+    texts[k] = text.substr(line + 1);
+  }
+  auto derived = derive_source_relative_text(texts, pcs, "pc0");
+  if (derived.status != SourceRelativeStatus::ok) {
+    error = std::string("shared body refused: ") + source_relative_status_name(derived.status);
+    return {};
+  }
+  return derived.text;
+}
 } // namespace
-Emission emit(std::ostream &out, const ExecutableImageSet &images) {
+Emission emit(std::ostream &out, const ExecutableImageSet &images,
+              std::span<const DynamicImage> dynamic) {
   if (images.cpu != CpuVariant::sh2 || images.images.empty())
     return {"invalid SH2 input"};
   const auto validation = validate_executable_image_set(images);
@@ -425,15 +455,76 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images) {
       out << "default:return s->pending?SH2_MISSING_SLOT:SH2_MISSING;}}\n";
     }
   }
-  out << "static sh2_stop step(sh2_state *s){\n"
-         "sh2_stop event=sh2_boundary(s);if(event!=SH2_OK)return event;\nswitch(s->image){\n";
+  // Shared bodies and the admitted offsets of every dynamic image. Only an admitted offset of
+  // the selected image dispatches; the body still compares the live word before any effect.
+  std::set<uint16_t> words;
+  std::set<uint32_t> ids;
+  for (const auto &image : dynamic) {
+    if (image.id <= images.images.size() || !ids.insert(image.id).second)
+      return {"invalid dynamic image id"};
+    uint32_t previous = 0;
+    for (size_t k = 0; k < image.offsets.size(); ++k) {
+      auto offset = image.offsets[k];
+      if ((offset & 1u) || uint64_t{offset} + 2 > image.bytes.size() || (k && offset <= previous))
+        return {"invalid dynamic offset"};
+      previous = offset;
+      words.insert(static_cast<uint16_t>((image.bytes[offset] << 8) | image.bytes[offset + 1]));
+      ++result.candidates;
+      ++result.entries;
+    }
+  }
+  for (auto word : words) {
+    std::string error;
+    auto body = shared_body(word, error);
+    if (!body)
+      return {error.empty() ? "shared body failure" : error};
+    auto declaration = "sh2_stop sh2_w" + std::to_string(word) + "(sh2_state *s)";
+    ShardUnitScope scope(out, "sh2", (uint64_t{1} << 40) + word, declaration);
+    out << "static " << declaration << "{const uint32_t pc0=s->pc;(void)pc0;{\n" << *body << "}\n";
+  }
+  result.shared_bodies = words.size();
+  // One body table for every image: a dynamic image holds only the instruction
+  // word at each admitted offset, and one bit an offset that says it is one.
+  if (!dynamic.empty()) {
+    out << "static sh2_stop (*const sh2_words[65536])(sh2_state *)={";
+    for (auto word : words)
+      out << "[" << word << "]=sh2_w" << word << ",\n";
+    out << "};\n";
+  }
+  for (const auto &image : dynamic) {
+    const size_t end = image.offsets.empty() ? 0 : image.offsets.back() / 2 + 1;
+    std::vector<uint32_t> code(end), bits(end / 32 + 1);
+    for (auto offset : image.offsets) {
+      code[offset / 2] = static_cast<uint32_t>((image.bytes[offset] << 8) | image.bytes[offset + 1]);
+      bits[offset / 64] |= 1u << (offset / 2 % 32);
+    }
+    out << "static const uint16_t sh2_d" << image.id << "_w[]={";
+    for (size_t k = 0; k < end; ++k)
+      out << code[k] << (k % 32 == 31 ? ",\n" : ",");
+    out << "0};\nstatic const uint32_t sh2_d" << image.id << "_a[]={";
+    for (auto b : bits)
+      out << b << "u,";
+    out << "0u};\n";
+  }
+  out << "static inline sh2_stop dispatch(sh2_state *s){switch(s->image){\n";
   for (const auto &[id, pages] : modules) {
     out << "case " << id << "u:switch(s->pc>>8){\n";
     for (const auto &p : pages)
       out << "case " << p.first << "u:return sh2_i" << id << "_p" << p.first << "(s);\n";
     out << "}break;\n";
   }
+  for (const auto &image : dynamic)
+    out << "case " << image.id << "u:{const uint32_t o=s->pc-s->dynamic_base;if(!(o&1u)&&o<"
+        << (image.offsets.empty() ? 0 : image.offsets.back() + 2) << "u&&(sh2_d" << image.id
+        << "_a[o/64u]>>(o/2u%32u)&1u))return sh2_words[sh2_d" << image.id << "_w[o/2u]](s);}break;\n";
   out << "}return s->pending?SH2_MISSING_SLOT:SH2_MISSING;}\n"
+         "static sh2_stop step(sh2_state *s){\n"
+         "sh2_stop event=sh2_boundary(s);if(event!=SH2_OK)return event;\nreturn dispatch(s);}\n"
+         "sh2_stop sh2_burst(sh2_state *s,sh2_span *b){uint32_t from;do{from=s->pc;"
+         "const uint64_t issue=s->cycles;sh2_stop status=dispatch(s);"
+         "if(status!=SH2_OK){if(status==SH2_SLEEPING)b->last=issue;return status;}"
+         "b->last=issue;b->from=from;}while(s->cycles<b->until&&s->pc>from&&s->pc!=b->stop[0]&&s->pc!=b->stop[1]);"
+         "return SH2_BUDGET;}\n"
          "sh2_stop sh2_run(sh2_state *s,uint64_t budget){while(budget){sh2_stop "
          "status=step(s);if(status!=SH2_OK)return status;--budget;}return SH2_BUDGET;}\n";
   out.copyfmt(saved);

@@ -516,6 +516,107 @@ static void rewind_tests(SvHost *host, Fake *f, SvStateProvider *provider) {
   }
 }
 
+/* ---- ADR 0394: the rewind hint at the lower centre, once a session, for the device in use ---- */
+static Uint32 bar_pixels(SvHost *host, const char *save) {   /* bright key-cap pixels in the lower centre of the composed window */
+  int w = 0, hh = 0, x, y;
+  Uint32 count = 0;
+  SDL_Surface *s;
+  SDL_GetCurrentRenderOutputSize(host->renderer, &w, &hh);
+  SDL_SetRenderDrawColor(host->renderer, 0, 0, 0, 255);
+  SDL_RenderClear(host->renderer);
+  (void)sv_draw_rewind_hint(host, w, hh);
+  s = SDL_RenderReadPixels(host->renderer, NULL);
+  if (s == NULL) return 0;
+  if (save != NULL && SDL_getenv("SV_HINT_DIR") != NULL) { char path[512]; snprintf(path, sizeof path, "%s/%s.bmp", SDL_getenv("SV_HINT_DIR"), save); SDL_SaveBMP(s, path); }
+  for (y = 0; y < hh; ++y)
+    for (x = 0; x < w; ++x) {
+      Uint8 r = 0, g = 0, b = 0, a = 0;
+      SDL_ReadSurfacePixel(s, x, y, &r, &g, &b, &a);
+      if (r > 200 && g > 200 && b > 200) { ++count; if (y < hh / 2 || x < w / 8 || x >= w - w / 8) { SDL_DestroySurface(s); return 0; } }   /* nothing outside its corner of the window */
+    }
+  SDL_DestroySurface(s);
+  return count;
+}
+
+static void hint_again(SvHost *host, Uint64 ago) { host->hint_done = 0; host->hint_since = SDL_GetTicks() - ago; }
+
+static void hint_tests(SvHost *host, Fake *f, const SvStateProvider *provider) {
+  static uint8_t rgb[320 * 224 * 3];
+  SvSample smp;
+  Uint32 keyboard, pad;
+  SDL_VirtualJoystickDesc desc;
+  SDL_Joystick *joy;
+  SDL_JoystickID id;
+  while (SDL_GetTicks() < 9000u) SDL_Delay(50);   /* so that a moment "eight seconds ago" exists */
+  CHECK(sv_host_present(host, rgb, 320, 224, 320 * 3) == 0, "a frame is presented");
+  host->hint_done = 0; host->hint_since = 0;
+  sv_host_set_state_provider(host, NULL);
+  CHECK(!sv_draw_rewind_hint(host, 640, 448) && host->hint_since == 0, "without rewind there is no hint, and it is not used up");
+  sv_host_set_state_provider(host, provider);
+  f->available = 1;
+  CHECK(!sv_draw_rewind_hint(host, 640, 448) && host->hint_since != 0, "with rewind it is due, but not in the first instant");
+  hint_again(host, 3000u);
+  keyboard = bar_pixels(host, "keyboard");
+  CHECK(keyboard > 100, "the key to press is shown at the lower centre");
+  hint_again(host, 8000u);
+  CHECK(!sv_draw_rewind_hint(host, 640, 448) && host->hint_done, "it leaves by itself and does not come back");
+  CHECK(!sv_draw_rewind_hint(host, 640, 448), "once a session");
+  SDL_INIT_INTERFACE(&desc);
+  desc.type = SDL_JOYSTICK_TYPE_GAMEPAD; desc.naxes = SDL_GAMEPAD_AXIS_COUNT; desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT; desc.name = "Fictional Hint Pad";
+  id = SDL_AttachVirtualJoystick(&desc);
+  joy = id ? SDL_OpenJoystick(id) : NULL;
+  sv_host_service(host, &smp);
+  CHECK(joy != NULL && sv_host_pad_assigned(host, 0) >= 0, "a controller is connected");
+  hint_again(host, 3000u);
+  pad = bar_pixels(host, "triggers");
+  CHECK(pad > keyboard, "with a controller its triggers are shown beside the key");
+  host->cfg.system = SV_SYSTEM_SATURN;
+  hint_again(host, 3000u);
+  CHECK(bar_pixels(host, "saturn") != pad, "a Saturn pad uses its triggers in the game: holding Back is shown");
+  if (joy != NULL) {   /* there Back opens the menu when tapped and rewinds when held */
+    const int opened = f->opened;
+    int i, menus = 0;
+    Script s;
+    const Step none[] = {{0, NULL}, {0, NULL}};
+    s.steps = none; s.count = 2; s.at = 0; s.ctx = NULL; s.closed_early = 0;
+    sv_host_set_loop_hook(host, script_hook, &s);
+    SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, true); SDL_UpdateJoysticks();
+    sv_host_service(host, &smp);
+    CHECK(!smp.menu_was_open, "nothing opens while it is not known whether Back is tapped or held");
+    SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, false); SDL_UpdateJoysticks();
+    sv_host_service(host, &smp);
+    CHECK(smp.menu_was_open && s.at == 2 && f->opened == opened, "a tap opens the menu");
+    s.at = 0;
+    SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, true); SDL_UpdateJoysticks();
+    {
+      const Uint64 down = SDL_GetTicks();
+      Uint64 held = 0;   /* when the service that opened it began */
+      while (f->opened == opened && SDL_GetTicks() - down < 5000u) { held = SDL_GetTicks() - down; sv_host_service(host, &smp); if (f->opened == opened) SDL_Delay(10); }
+      CHECK(held >= 490u && held < 5000u && f->opened == opened + 1 && smp.menu_was_open, "held for half a second it opens rewind");
+    }
+    SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_BACK, false); SDL_UpdateJoysticks();
+    for (i = 0; i < 5; ++i) { sv_host_service(host, &smp); menus += smp.menu_was_open; }
+    CHECK(menus == 0 && f->opened == opened + 1, "and letting go opens nothing more");
+    sv_host_set_loop_hook(host, NULL, NULL);
+  }
+  host->cfg.system = SV_SYSTEM_GENESIS;
+  hint_again(host, 3000u);
+  sv_host_toast(host, "");
+  CHECK(!sv_draw_rewind_hint(host, 640, 448), "clearing the notifications clears it");
+  hint_again(host, 3000u);
+  SDL_DestroySurface(sv_host_capture_output(host));
+  CHECK(host->hint_done, "an automated picture of the window never shows it");
+  hint_again(host, 3000u);
+  tap(SV_KEY_ESCAPE);
+  {
+    const Step steps[] = {{SV_KEY_ESCAPE, NULL}};
+    run_menu(host, steps, 1, NULL);
+  }
+  CHECK(!sv_draw_rewind_hint(host, 640, 448), "opening the menu ends the hint");
+  if (joy != NULL) SDL_CloseJoystick(joy);
+  if (id != 0) SDL_DetachVirtualJoystick(id);
+}
+
 int main(void) {
   Fake f;
   SvStateProvider provider;
@@ -646,8 +747,18 @@ int main(void) {
   sv_host_service(host, &smp);
 
   rewind_tests(host, &f, &provider);
+  hint_tests(host, &f, &provider);
 
   sv_host_close(host);
+  SDL_setenv_unsafe("SEGARECOMP_VIEWER_CAPTURE_DIR", ".", 1);
+  SDL_setenv_unsafe("SEGARECOMP_VIEWER_CAPTURE_FRAMES", "1000000", 1);
+  {
+    SvHost *captured = open_host("sv_state_test_capture.cfg");
+    CHECK(captured != NULL && captured->capture_count == 1 && captured->hint_done, "nor does a session whose frames are captured");
+    if (captured != NULL) sv_host_close(captured);
+  }
+  SDL_unsetenv_unsafe("SEGARECOMP_VIEWER_CAPTURE_DIR");
+  SDL_unsetenv_unsafe("SEGARECOMP_VIEWER_CAPTURE_FRAMES");
   printf(failures == 0 ? "sv_state_test: ok\n" : "sv_state_test: %d failure(s)\n", failures);
   return failures == 0 ? 0 : 1;
 }

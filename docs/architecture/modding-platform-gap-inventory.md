@@ -68,7 +68,7 @@ Classification vocabulary used throughout:
 | Item | Genesis | Master System | Sega CD | Evidence |
 |---|---|---|---|---|
 | Whole-machine save states and rewind | exists (SEG-131, ADR 0278) | exists (SEG-132, ADR 0279) | exists (SEG-132; bound to disc and BIOS identity) | `docs/architecture/genesis-save-states-persistence-and-rewind.md`, `docs/architecture/sms-sega-cd-save-states-inventory.md`, `docs/product/save-states.md`; `tests/genesis_snapshot_test.py`, `tests/genesis_rewind_test.py`, `tests/sms_snapshot_test.py`, `tests/sega_cd_snapshot_test.py` |
-| Container limits | total file <= 4 MiB; rewind budget 96 MiB, snapshot every 500 ms of guest time (Genesis contract sections 4.3 and 7) | same container rules (inherited) | same | contract above |
+| Container limits | total file <= 4 MiB; rewind budget 256 MiB, snapshot every 500 ms of guest time (Genesis contract sections 4.3 and 7) | same container rules (inherited) | same | contract above |
 | Mod-owned state in a state file | missing | missing | missing | the container has a fixed section list; SEG-138-T006 adds a versioned section |
 | Input scripts / headless pad scripts | extend narrowly (no viewer recording, `docs/product/compatibility-ledger.json`) | exists (`tests/sms_pad_native_test.py`) | exists (`tests/sega_cd_input_test.py`) | tests named |
 | Frame capture | exists | not provided (render checks: `tests/sms_render_native_test.py`) | exists | `platforms/genesis/viewer/frame_capture.h`, `tests/genesis_frame_capture_bridge_test.py`, `tests/sega_cd_frame_capture_test.py` |
@@ -150,7 +150,7 @@ The full matrix and the two audio mechanisms are in [modding-audio-architecture.
 | Side extension | 672 source pixels per side (legacy 4:3..16:9 clamp 256); ratios 4:3 through 32:9, rejected not clamped beyond | `sv_layout.h` (`SV_EXT_MAX_SIDE`, `SV_EXT_LEGACY_SIDE`, `sv_geom_plan`) |
 | Overlay | 128 x 256 RGBA | SDK header |
 | ABI 1 frame state | 64 KiB work RAM, 64 KiB VRAM, 224 lines | SDK header |
-| Save-state file | 4 MiB; rewind 96 MiB | Genesis contract sections 4.3 and 7 |
+| Save-state file | 4 MiB; rewind 256 MiB | Genesis contract sections 4.3 and 7 |
 | Packages per variant | 1 | `build_command.hpp` (single `--patch-package`) |
 | Providers per package | 1 | `patch.hpp` |
 | SMS ROM sizes | 32 to 512 KiB, mapper declared | `master-system-machine-contract.md` section 4.1 |

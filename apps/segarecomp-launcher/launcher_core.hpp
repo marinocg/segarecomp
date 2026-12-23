@@ -40,7 +40,7 @@ struct RomView {
   std::string sha256;
   std::string title;
   std::string platform;               // "Genesis / Mega Drive" / "Master System" when supported
-  std::string platform_id;            // "genesis" or "master-system" when supported, else empty
+  std::string platform_id;            // "genesis", "master-system" or "saturn" when supported, else empty
   bool supported_platform = false;
   // Master System only. The header never identifies the mapper: it is declared by the user (selection control or the
   // headless --mapper option) or by a sidecar manifest `<rom>.mapper.json`, and never defaulted.
@@ -115,6 +115,10 @@ struct RomView {
   [[nodiscard]] const std::string &variant_id() const { return patched() ? patch_identity : luau_identity; }
   // The digest of the image that is actually compiled and run: the verified patched image for a Patched variant, else the original.
   [[nodiscard]] const std::string &effective_sha256() const { return patched() ? patch_target_sha256 : luau_mod() ? luau_effective_sha256 : sha256; }
+  // ADR 0390: a Saturn disc's two other inputs, filled by saturn::attach from the library: the installed recompilation map of this disc and the BIOS image that map names.
+  // `firmware_sha256` is what the map requires; `firmware` is empty until the player has chosen that image. `path` is the disc, `sha256` the digest of its data track.
+  std::filesystem::path firmware;
+  std::string firmware_sha256;
   bool compat_known = false;          // ROM-hash-bound analysis metadata ships with this release
   std::string error;                  // non-empty: unreadable/too large
 };

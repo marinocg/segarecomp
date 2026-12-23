@@ -8,8 +8,7 @@
 // Kept under <library>/maps/<platform>/: `index.json` (what is installed, where it came from, whether the player uses it) and `<map sha256>.json`.
 // Looked for, in order: installed; a `*.map.json` beside the game file; the official catalog.
 //
-// RECOMP-MAP-SHARED(#337): one row per platform in `platforms()` is all a console needs here. launcher::saturn::Store and ensure_map() of the Saturn branch are the same
-// store, lookup order, limits and catalog layout: on rebase add a `saturn` row (identity `disc_sha256`, segarecomp::recomp_map::parse) and drop those copies.
+// One row per platform in recomp_maps.cpp is all a console needs here: Genesis (optional, for Optimized) and Saturn (every build needs one).
 
 #include "catalog_client.hpp"
 #include "launcher_core.hpp"
@@ -28,6 +27,7 @@ inline constexpr int kMaxBesideFiles = 64;
 
 struct Checked {                       // what a strict parse of a map document says
   std::string identity, evidence, error;   // `error` non-empty: refused
+  std::string firmware;                    // SHA-256 of the BIOS image the map is for ("" = a console without one)
   std::size_t roots = 0;
 };
 
@@ -35,12 +35,14 @@ struct Platform {
   const char *id;                      // folder and catalog name
   const char *identity_field;          // the member of a catalog index row that names the exact game image
   Checked (*check)(std::string_view text);
+  bool required;                       // nothing can be built without a map: it is looked for again before every build, and there is no switch
 };
 [[nodiscard]] const Platform *platform(std::string_view id);   // null: this console has no maps
 [[nodiscard]] std::string catalog_url(const Platform &platform);
 
 struct Installed {
   std::string identity, map_sha256, evidence, origin;   // origin: file | catalog
+  std::string firmware;                // see Checked
   std::uint64_t roots = 0;
   bool enabled = true;                 // the player's choice for this game; it outlives the map file
   std::filesystem::path path;          // empty: only the choice is recorded, no map is installed

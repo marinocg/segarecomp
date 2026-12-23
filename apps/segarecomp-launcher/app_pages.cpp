@@ -181,7 +181,7 @@ void App::draw_import_body(float w, float h) {
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ctx_.u(34.0F)));
     ImGui::Dummy(ImVec2(w, 1));
   }
-  if (review_.empty()) paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, w, "Files are added by reference: Segarecomp never modifies or uploads your originals. A ZIP archive is read without modification and its game is copied into your local library. The same game is recognised by its content, so adding it twice never creates a copy. A Sega CD disc is added from its .cue (the track files stay beside it). It runs with your own BIOS image. Without one you can choose the experimental Segarecomp firmware, which is not generally compatible; your files stay where they are.");
+  if (review_.empty()) paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, w, "Files are added by reference: Segarecomp never modifies or uploads your originals. A ZIP archive is read without modification and its game is copied into your local library. The same game is recognised by its content, so adding it twice never creates a copy. A Saturn disc is added from its .chd, .cue or .iso. A Sega CD disc is added from its .cue (the track files stay beside it). It runs with your own BIOS image. Without one you can choose the experimental Segarecomp firmware, which is not generally compatible; your files stay where they are.");
 }
 
 // ---------------------------------------------------------------- storage
@@ -666,6 +666,11 @@ void App::draw_settings(float full_w, float h) {
     if (toggle(ctx_, "vs", "VSync", &vsync, ctx_.u(150.0F))) { v.vsync = vsync; v_changed = true; }
     if (w > ctx_.u(360.0F)) ImGui::SameLine(0.0F, ctx_.u(18.0F));
     if (toggle(ctx_, "fp", "FPS counter", &fps, ctx_.u(190.0F))) { v.show_fps = fps; v_changed = true; }
+    ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
+    row_label("Rewind pictures");
+    int rewind_low = viewer_settings_.rewind_low != 0 ? 1 : 0;
+    if (segmented(ctx_, "rw", {"Full resolution", "Low resolution"}, &rewind_low, ctx_.u(150.0F))) { viewer_settings_.rewind_low = rewind_low; v_changed = true; }
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::text2, w, "The pictures of the last minute shown when you rewind, and of save states. Full resolution shows them as the game drew them; low resolution uses a little less memory. Also in a game's System page.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     section("AUDIO");
     row_label("Volume");
