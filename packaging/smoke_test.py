@@ -296,6 +296,29 @@ def smoke_cxx_runtime(compiler, env, tmp):
     require(ran.returncode == 0, f"the linked C++ exception/RTTI program must run correctly (exit {ran.returncode}): {ran.stderr[-500:]}")
 
 
+
+def smoke_saturn_runtime(package_root, compiler, env, tmp):
+    """A Saturn game needs the user's own disc, so no game is built here. Everything else of its build is: each packaged runtime source compiles with the BUNDLED compiler,
+    the packaged headers and the include directories `segarecomp saturn build` passes (apps/segarecomp/saturn_command.cpp), with the viewer and without."""
+    runtime = package_root / "runtime"
+    saturn, viewer = runtime / "platforms" / "saturn", runtime / "libs" / "viewer"
+    require((saturn / "reset.cpp").is_file(), "the package must ship the Saturn runtime")
+    saturn_env = dict(env, ZIG_GLOBAL_CACHE_DIR=str(tmp / "zig-global-saturn"), ZIG_LOCAL_CACHE_DIR=str(tmp / "zig-local-saturn"))
+    own = [saturn, runtime / "libs" / "codegen" / "c11" / "include", runtime / "libs" / "cpu" / "m68k" / "include", runtime / "libs" / "media" / "include"]
+    host = [viewer / "include", viewer / "src", package_root / "sdl3" / "include"]
+    units = [(unit, own, []) for unit in sorted(saturn.glob("*.c"))] + [(unit, own + host, []) for unit in sorted((viewer / "src").glob("*.c"))]
+    units += [(saturn / "reset.cpp", own + host, []), (saturn / "reset.cpp", own + host, ["-DSATURN_DISPLAY"]), (runtime / "libs" / "media" / "src" / "sha256.cpp", own, [])]
+    for unit, includes, defines in units:
+        cxx = unit.suffix == ".cpp"
+        out = tmp / "saturn-unit.o"
+        out.unlink(missing_ok=True)
+        command = [str(compiler), "c++" if cxx else "cc", "-target", zig_target(), "-std=c++20" if cxx else "-std=c11", "-w", "-O1", *defines]
+        for directory in includes:
+            command += ["-I", str(directory)]
+        built = subprocess.run(command + ["-c", str(unit), "-o", str(out)], env=saturn_env, text=True, capture_output=True, timeout=900)
+        require(built.returncode == 0 and out.is_file(), f"the packaged Saturn runtime source {unit.name} {defines} must compile with the bundled compiler: {built.stderr[-1500:]}")
+
+
 def main():
     launcher = pathlib.Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="segarecomp-smoke-") as directory:
@@ -387,6 +410,7 @@ def main():
         require(failed_log.is_file() and "FAILED" in failed_log.read_text(encoding="utf-8"), "diagnostics must be preserved")
         code, unreadable, _ = launch(tmp / "missing.bin", "missing.txt", run=False)
         require(code == 1 and "problem" in "".join(unreadable.values()) + str(unreadable), "unreadable ROM must fail cleanly")
+        smoke_saturn_runtime(package_root, compiler, env, tmp)
         smoke_master_system(tmp, launch)
         smoke_optimized(tmp, launch)
         smoke_sms_optimized(tmp, launch)

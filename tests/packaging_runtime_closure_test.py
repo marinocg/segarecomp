@@ -64,6 +64,10 @@ C_UNITS = [("platforms/genesis/runtime/mod_scheduler.c", []), ("platforms/genesi
            ("platforms/genesis/viewer/viewer_main_hook.c", ["-DSEGARECOMP_GENESIS_SOUND", "-DSEGARECOMP_NATIVE_PROVIDER_CAPS=13U", "-DSEGARECOMP_MOD_VIEWER=1"]),
            ("platforms/genesis/viewer/frame_capture.c", []), ("platforms/genesis/viewer/genesis_viewer_state.c", []), ("platforms/genesis/viewer/viewer_sdl3.c", []), ("platforms/genesis/viewer/viewer.c", [])]
 
+# `segarecomp saturn build` compiles every C file of the folder and reset.cpp, with and without the viewer, and with these include directories only (ADR 0389).
+SATURN_INCLUDES = ["platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"]
+VIEWER_INCLUDES = ["libs/viewer/include", "libs/viewer/src"]
+
 
 def main():
     root = pathlib.Path(sys.argv[1]).resolve()
@@ -73,8 +77,14 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         stub = pathlib.Path(tmp) / "sdl"
         (stub / "SDL3").mkdir(parents=True)
-        (stub / "SDL3" / "SDL.h").write_text("")   # the SDL3 headers are not project files (the package ships its own sdl3/include)
-        for compiler, std, units, includes in ((cxx, "-std=c++20", CXX_UNITS, CXX_INCLUDES), (cc, "-std=c11", C_UNITS, C_INCLUDES)):
+        (stub / "SDL3" / "SDL.h").write_text("#define SDL_VERSION_ATLEAST(a, b, c) 1\n")
+        (stub / "SDL3" / "SDL_main.h").write_text("")   # the SDL3 headers are not project files (the package ships its own sdl3/include)
+        saturn_c = [(p.relative_to(root).as_posix(), []) for p in sorted((root / "platforms" / "saturn").glob("*.c"))]
+        saturn_cxx = [("platforms/saturn/reset.cpp", []), ("platforms/saturn/reset.cpp", ["-DSATURN_DISPLAY"]), ("libs/media/src/sha256.cpp", [])]
+        viewer_c = [(p.relative_to(root).as_posix(), []) for p in sorted((root / "libs" / "viewer" / "src").glob("*.c"))]
+        groups = ((cxx, "-std=c++20", CXX_UNITS, CXX_INCLUDES), (cc, "-std=c11", C_UNITS, C_INCLUDES), (cxx, "-std=c++20", saturn_cxx, SATURN_INCLUDES + VIEWER_INCLUDES),
+                  (cc, "-std=c11", saturn_c, SATURN_INCLUDES), (cc, "-std=c11", viewer_c, VIEWER_INCLUDES))
+        for compiler, std, units, includes in groups:
             for rel, defs in units:
                 if not covered(rel, dirs, files):
                     failures.append(f"entry source {rel} is not installed into runtime/")
@@ -97,7 +107,7 @@ def main():
         for f in sorted(set(failures)):
             print("FAIL:", f)
         return 1
-    print(f"packaging_runtime_closure_test: ok ({len(CXX_UNITS) + len(C_UNITS)} entry units, headers covered)")
+    print(f"packaging_runtime_closure_test: ok ({sum(len(g[2]) for g in groups)} entry units, headers covered)")
     return 0
 
 
