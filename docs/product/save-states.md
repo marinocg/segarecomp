@@ -24,7 +24,7 @@ choice. **A state is never loaded when a game starts.**
 * **Sega CD** (a game started from the launcher with a normal play session): five numbered states plus a quick slot and rewind. A state is bound to the exact **disc**, the exact **BIOS image** (or the exact Segarecomp firmware, for a game without a BIOS) and the
   generated program's executable-image set; the game's internal backup RAM is part of the state **in memory only** and its file lifecycle ([ADR 0252](../decisions/0252-seg-108-m12-persistent-sega-cd-backup-ram.md)) is unchanged
   (see "Sega CD" below).
-* **Saturn** (experimental, `main` only): five numbered states plus a quick slot and rewind ([ADR 0393](../decisions/0393-saturn-states-and-cd-audio.md)). A state is bound to the exact disc, BIOS image and build: after an update of Segarecomp or of the
+* **Saturn** (experimental): five numbered states plus a quick slot and rewind ([ADR 0393](../decisions/0393-saturn-states-and-cd-audio.md)). A state is bound to the exact disc, BIOS image and build: after an update of Segarecomp or of the
   game's recompilation map a state may be refused, while the game's own backup RAM is kept. Rewind keeps one moment a second.
 * Cartridge memory is supported for the cartridges Segarecomp already emulates: header-declared byte-wide SRAM and the Sega-board X24C01 serial EEPROM (Genesis). No new chip is guessed from a title.
 * **Not offered, with the reason shown in the menu:** a session that records input or replays a script (a restore would rewrite the history the recording describes), a session with no save folder

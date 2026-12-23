@@ -3,19 +3,43 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
-## Unreleased
+## v0.13.0 (2026-12-23)
 
-* **Saturn (experimental).** A title can be built and played from your own disc (CHD, CUE/BIN or ISO), BIOS and a recompilation map, a byte-free file that says where the title's code lies and that the launcher finds by itself (ADR 0384 to 0390). Video, sound with effects, CD audio, saves, save states and rewind are there (ADR 0391 to 0393). One title has a map: Magical Night Dreams: Cotton 2 (Japan). `segarecomp saturn build` does the same on the command line.
-* **Rewind shows full-size pictures and keeps the whole minute on every console** (ADR 0394); Sega CD kept about 43 seconds before. *Low-res rewind pictures* keeps the small ones. A hint at the start of a game says how to rewind.
-* **Sega CD build outcome.** `segarecomp sega-cd build` and the launcher now say whether a produced program's bounded start-up run finished, stopped (with the stop and what is unresolved) or was not run; a program that stops is no longer presented like a successful one (`status.json` `outcome`, `@outcome`; exit codes unchanged). Without `--backup-ram` the build runs now get a formatted empty backup RAM, as in the launcher (`--backup-ram none` for the old behaviour). The experimental Segarecomp firmware is no longer preselected for a disc without a remembered BIOS.
-* **Sega CD without a BIOS file (experimental).** The Segarecomp firmware, the project's own replacement for the console's BIOS services (ADR 0366 to 0371), can be chosen instead of your BIOS image for Japanese, US and European discs (Europe with PAL timing). It contains no Sega code. Your BIOS remains supported and nothing falls back from one to the other. Saves can be copied between the two versions of a disc. Not every title or firmware call works; see [Sega CD play](docs/product/sega-cd-play.md#playing-without-a-bios-experimental).
+A **developer-preview** release on top of v0.12.0 (30 merged pull requests since). Experimental consumer build: download the archive for your platform, extract it, open Segarecomp and drop in a game you legally own. **No ROMs, BIOS images, discs or game assets are included.** Verify downloads against `SHA256SUMS.txt`. The macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.
+
+**Mods run code you install.** Luau scripts and native C11 providers are for **trusted** mods only: neither the script engine nor native code is **a security boundary**. Install only mods you trust.
+
+### Highlights
+* **The first Sega Saturn game (experimental).** Magical Night Dreams: Cotton 2 (Japan) builds and plays from your own disc (CHD, CUE/BIN or ISO) and BIOS, with video, sound, CD audio, game saves, save states and rewind (ADR 0384 to 0394). Stage 1 can be finished and leads into stage 2. It is not claimed playable to completion. Every Saturn game needs a **recompilation map**, a small file without any game data that says where the game's code is. The launcher looks for it in the official catalog, or you can add one by hand. Cotton 2 is the only title with a map.
+* **Sega CD without a BIOS file (experimental).** The Segarecomp firmware, the project's own replacement for the console's BIOS services, can be chosen instead of your BIOS image for Japanese, US and European discs, Europe with PAL timing (ADR 0366 to 0371). It contains no Sega code. Your own BIOS remains supported. Not every game works with it; see [Sega CD play](docs/product/sega-cd-play.md#playing-without-a-bios-experimental).
+* **Recompilation maps for Genesis** (ADR 0383). For a game that has a map, Optimized compiles only the game's real code. In our measurements of three games, a build took between about a quarter and a tenth of the Compatibility time, and the program was about six to nine times smaller.
+* **New picture options for Genesis games** (ADR 0377 to 0379), in **Video & Display**, all off by default: **Smooth Motion** for high-refresh displays, **3D Volume**, **Stereo 3D** for coloured glasses and **Dither Blending**, plus **Processor Speed** for games that slow down.
+
+### Also new
+* **Rewind on every console** keeps full-size pictures and the whole last minute; Sega CD kept about 43 seconds before. *Low-res rewind pictures* keeps the small ones. A hint at the start of a game says how to rewind. On Saturn, hold Back to rewind and tap it for the menu (ADR 0394).
+* **Master System and Sega CD mods in the launcher** (ADR 0359, ADR 0364): install, build, play and remove them as on Genesis. The original game and its saves stay separate.
+* **Sega CD backup RAM cartridge** (ADR 0372), off by default, on a game's **Advanced** page. No commercial game was tried with it.
+* **Sega CD builds File-first by default** (ADR 0363), and the launcher now says whether a built program finished its start-up check, stopped, or was not checked.
+
+### Fixes
+* **Genesis:** games that scroll the picture in columns are no longer torn (ADR 0380); more instruction forms, video writes and sound CPU restarts work, which brings back music and samples in Dynamite Headdy (ADR 0376); a write to plain cartridge ROM is ignored as on the console, which let The Lion King continue from level 1 to level 2 (ADR 0354).
+* **Sega CD:** Word RAM addressing and access follow the hardware rules more completely.
+* **Holding a button across a quick load** (F8) now reaches the game.
+
+### For mod authors
+* **Native ABI 2 minor 7:** authored widescreen for Master System and Sega CD, data assets read at run time, gamepad rumble, rows marked as approximate scenery, and scenery named by column (ADR 0353, 0355 to 0362, 0380). A package can choose the picture options it starts with; the player's own choice wins (ADR 0381).
 * **Sega CD mods on the Segarecomp firmware** (ADR 0373), for packages that declare support for it.
-* **Sega CD backup RAM cartridge** (ADR 0372). A game's page, **Advanced**, can turn on an external backup RAM cartridge (off by default; 128 KiB, or the file of a cartridge you put in the game's folder). It is stored like the console's own saves, moves with them between the versions of one disc, and never replaces a cartridge with data without your confirmation. A save state opens only with the setting it was made with. A recording made with the cartridge on starts from an empty one of the same size and replays the same way; your saves are neither recorded nor changed. No commercial game was tried with it.
-* **Holding a button across a quick load** (F8) now reaches the game: the load no longer releases every held key and gamepad button, so a run resumed from a state matches the uninterrupted one (Genesis, Master System, Sega CD). The pause menu and the rewind screen still release them.
-* **Sega CD builds File-first by default** (ADR 0363). The launcher and `mod disc-build` compile the disc's files unless you choose Compatibility or Optimized. A patched variant keeps a small `disc-overlay.bin` and runs from your original disc; no full patched copy is kept, and the `patched_cue` record field and `disc/` folder are gone.
-* **Approximate scenery is reported as such** (ADR 0362, native ABI 2 minor 7). A widescreen provider can mark rows of one plane whose content is an approximation: they are shown, but not credited as authored for that plane, and a frame showing any of them is not reported as authored.
-* **Enhancements for Genesis games** (ADR 0377 to 0379), in **Video & Display**, all off by default: Smooth Motion (pictures between two game frames for high-refresh displays), 3D Volume (the layers of the picture become solid, with sides, shadows and light), Stereo 3D for coloured glasses, Dither Blending, and Processor Speed for games that slow down.
-* **Games that scroll the picture in columns** (ADR 0380) show every column at its place while the camera moves. Widescreen providers can name the columns beside the picture (native ABI 2 minor 7).
+* The Sega CD tool reports what happened in a build's start-up run (`status.json` `outcome`). Without `--backup-ram` its runs now get a formatted empty backup RAM; `--backup-ram none` gives the old behaviour.
+
+### Official mods and maps (distributed separately)
+Mods and recompilation maps are published through [segarecomp-patches](https://github.com/marinocg/segarecomp-patches) and are not part of this download.
+
+### Known limitations
+* **Saturn:** one title, NTSC only, no widescreen and no mods. Its behaviour follows public documentation and emulator references, not tests on a console. Full speed was measured on a Ryzen 7 5800X; a slower computer may not reach it.
+* A program built from a map stops with a message if the game reaches code the map does not list.
+* Closing the window of a generated Genesis program can make it exit 1, and the launcher then reports "stopped unexpectedly", when the build recorded an unsupported form. This is not new in this release.
+* Widescreen presentation is validated per package and per scene with a conservative classification. No physical-controller, real-display or HiDPI validation is claimed.
+* Linux builds need glibc 2.35+. This release does not declare a public beta or general availability.
 
 ## v0.12.0 (2026-12-09)
 
