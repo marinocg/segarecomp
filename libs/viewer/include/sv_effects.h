@@ -89,12 +89,35 @@ static inline int sv_fx_lines_at(const uint8_t *in, uint8_t rows[SV_FX_LINES_ROW
   return 0;
 }
 
+/* The outermost column of a picture (x = 0 or w - 1; `in` steps into it, 1 or -1): the neighbour it lacks is taken to be the one it has, as in any pattern that repeats every second pixel. Without this a widescreen
+ * picture shows a line where the original picture, which is blended on its own, begins and ends. Blends the pixel when the pattern beside it is one; returns 1 then. */
+static inline int sv_fx_blend_edge(const uint8_t *in, uint8_t *out, uint8_t ink[SV_FX_LINES_ROWS][SV_FX_LINES_MAX_W], int w, int h, size_t pitch, int lines, int x, int y, int step) {
+  const size_t at = (size_t)y * pitch + (size_t)x * 3u;
+  const uint8_t *p = in + at, *next = p + 3 * step, *second = p + 6 * step;
+  int k;
+  if (w < 8) return 0;
+  if (lines && (sv_fx_lines_at(in, ink, h, pitch, x + step, y) || (sv_fx_lines_at(in, ink, h, pitch, x + 2 * step, y) && sv_fx_far(p, second) <= 110))) {
+    for (k = 0; k < 3; ++k) out[at + (size_t)k] = (uint8_t)(((unsigned)p[k] + next[k] + 1u) >> 1);
+    return 1;
+  }
+  if (y > 0 && y + 1 < h) {
+    const uint8_t *up = p - pitch, *down = p + pitch;
+    const uint32_t c = sv_fx_px(p);
+    if (sv_fx_px(next) != c && sv_fx_px(up) != c && sv_fx_px(down) != c && sv_fx_px(up + 3 * step) == c && sv_fx_px(down + 3 * step) == c && sv_fx_px(second) == c &&
+        ((y >= 2 && sv_fx_px(up - pitch) == c) || (y + 2 < h && sv_fx_px(down + pitch) == c))) {
+      for (k = 0; k < 3; ++k) out[at + (size_t)k] = (uint8_t)((4u * p[k] + 2u * next[k] + up[k] + down[k] + 4u) >> 3);
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* Blends the picture's dither into the colour it stands for. Consoles without translucency draw it as a one-pixel checkerboard (or as alternating columns), which a television blurred together.
  *  - checkerboard: a pixel whose four direct neighbours all differ from it while at least three of its four diagonal neighbours equal it, inside a wider pattern (two of the pixels two steps away equal it too), or one
  *    whose four direct neighbours are one single other colour that its diagonals do not share. It becomes the average of itself and its direct neighbours, so what shows through a dithered cloud stays visible.
  *  - lines (only SV_BLEND_CHECKER_LINES): one-pixel columns drawn at every second pixel. Only the drawn columns must match each other; what shows between them may be any scenery, so a striped ghost is recognised
  *    in front of a detailed background too. Three such columns side by side make a stripe pattern; a drawn column that belongs to one there is followed up and down to its end, so the pattern's narrow tips are blended with it.
- * Text, outlines, single dots and flat areas match neither rule and are not touched. `out` and `in` (w * h, `pitch` bytes per row) must not overlap. Returns the number of blended pixels. */
+ * The outermost columns follow the pattern next to them (sv_fx_blend_edge). Text, outlines, single dots and flat areas match neither rule and are not touched. `out` and `in` (w * h, `pitch` bytes per row) must not overlap. Returns the number of blended pixels. */
 static inline size_t sv_fx_blend(const uint8_t *in, uint8_t *out, int w, int h, size_t pitch, SvBlendMode mode) {
   uint8_t ink[SV_FX_LINES_ROWS][SV_FX_LINES_MAX_W];
   const int lines = mode == SV_BLEND_CHECKER_LINES && w <= SV_FX_LINES_MAX_W;
@@ -118,6 +141,7 @@ static inline size_t sv_fx_blend(const uint8_t *in, uint8_t *out, int w, int h, 
         }
       }
     }
+    blended += (size_t)sv_fx_blend_edge(in, out, ink, w, h, pitch, lines, 0, y, 1) + (size_t)sv_fx_blend_edge(in, out, ink, w, h, pitch, lines, w - 1, y, -1);
     if (y == 0 || y + 1 >= h) continue;
     const uint8_t *row = in + (size_t)y * pitch, *up = row - pitch, *down = row + pitch;
     for (x = 1; x + 1 < w; ++x) {
