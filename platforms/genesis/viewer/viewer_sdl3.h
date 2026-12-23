@@ -41,6 +41,10 @@ typedef struct GenesisNativeCompatStats {
   uint64_t declined[8];   /* indexed by GenesisCompatReason */
 } GenesisNativeCompatStats;
 void genesis_sdl3_viewer_native_compat_stats(const GenesisSdl3Viewer *viewer, GenesisNativeCompatStats *out);
+/* ADR 0377: offers the presentation effects (stereo views, pictures between two guest frames, dither blending) in the video menu. The caller then reports every frame it rendered from per-line state through
+ * genesis_sdl3_viewer_frame_rendered, inside its raster producer (the state must still be valid). Without the attach nothing changes. Presentation only: a guest, a replay or a state never depends on it. */
+void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *viewer);
+void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *viewer, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native);
 /* The shared host (tests and automation only). */
 struct SvHost *genesis_sdl3_viewer_sv_host(GenesisSdl3Viewer *viewer);
 /* Fills `host` with SDL3-backed callbacks bound to `viewer`. */

@@ -1,5 +1,6 @@
 // SEG-057-T002: test double of a generated native program (never shipped). Its exit status models the run of the entry it sits in:
 // <entry>/policy.txt names the policy it was built for; FAKE_OPT_EXIT / FAKE_COMPAT_EXIT give the status of an Optimized / Compatibility program.
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -30,6 +31,10 @@ int main(int, char **argv) {
     std::ofstream(std::getenv("SEGARECOMP_VIEWER_SETTINGS"), std::ios::trunc) << "garbage \xff\xfe\n\n=\n";
   std::string policy;
   std::ifstream(std::filesystem::path(argv[0]).parent_path() / "policy.txt") >> policy;
+  if (policy == "optimized" && std::getenv("FAKE_GENESIS_STOP") != nullptr) {   // ADR 0383: how a Genesis program says it reached code its build left out
+    std::puts("{\"result\":\"stop\",\"stop_class\":\"unresolved_indirect_target\"}");
+    return 0;   // as the real viewer does
+  }
   const char *code = std::getenv(policy == "optimized" ? "FAKE_OPT_EXIT" : "FAKE_COMPAT_EXIT");
   return code ? std::atoi(code) : 0;
 }

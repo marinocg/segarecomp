@@ -9,6 +9,8 @@
 #include "segarecomp/machine/genesis/ml_region_producer.hpp"
 #include "segarecomp/machine/genesis/ml_region_gen2_producer.hpp"
 #include "segarecomp/machine/genesis/ml_admission.hpp"
+#include "segarecomp/machine/genesis/recompilation_map_admission.hpp"
+#include "segarecomp/cartridge_map.hpp"
 #include "segarecomp/sha256.hpp"
 #include "segarecomp/machine/genesis/reachability_challenger.hpp"
 #include "build_command.hpp"
@@ -227,6 +229,8 @@ int run_cli(int argc, char **argv) {
       // SEG-046: report-only generic per-window structure features (ADR 0095); both options are required together.
       std::optional<std::string_view> window_feature_report;
       std::uint32_t window_feature_bytes = 0U;
+      std::optional<std::string_view> recompilation_map_original_path;  // the cartridge the map describes, when a mod changed the one being compiled
+      std::optional<std::string_view> recompilation_map_path;  // ADR 0383: a cartridge recompilation map proposes the code roots
       std::optional<std::string_view> region_proposal_path;
       // SEG-047 (ADR 0096): report-only native ML region proposal (frozen v1 model) written as `segarecomp.m68k_executable_regions.v1`.
       std::optional<std::string_view> ml_region_proposal_output;
@@ -294,6 +298,14 @@ int run_cli(int argc, char **argv) {
         } else if (option == "--immutable-rom-aot-admission") {
           if (immutable_rom_aot_admission || index + 1 >= argc) { print_usage(std::cerr); return 2; }
           immutable_rom_aot_admission = argv[index + 1];
+          index += 2;
+        } else if (option == "--immutable-rom-aot-recompilation-map") {   // ADR 0383
+          if (recompilation_map_path || index + 1 >= argc) { print_usage(std::cerr); return 2; }
+          recompilation_map_path = argv[index + 1];
+          index += 2;
+        } else if (option == "--immutable-rom-aot-recompilation-map-original") {
+          if (recompilation_map_original_path || index + 1 >= argc) { print_usage(std::cerr); return 2; }
+          recompilation_map_original_path = argv[index + 1];
           index += 2;
         } else if (option == "--immutable-rom-aot-ml-gen2-admission") {
           if (immutable_rom_aot_ml_gen2_admission) { print_usage(std::cerr); return 2; }
@@ -418,6 +430,11 @@ int run_cli(int argc, char **argv) {
         }
       }
       if (ml_gen2_logits_output && !ml_gen2_region_proposal_output) { print_usage(std::cerr); return 2; }
+      if (recompilation_map_original_path && !recompilation_map_path) { print_usage(std::cerr); return 2; }
+      if (recompilation_map_path && (!immutable_rom_aot || immutable_rom_aot_admission || immutable_rom_aot_ml_admission || immutable_rom_aot_ml_gen2_admission)) {
+        std::cerr << "segarecomp: --immutable-rom-aot-recompilation-map requires --immutable-rom-aot and excludes the other admission options\n";
+        return 2;
+      }
       if ((immutable_rom_aot_ml_admission || immutable_rom_aot_ml_gen2_admission) && (!immutable_rom_aot || immutable_rom_aot_admission)) {
         std::cerr << "segarecomp: " << (immutable_rom_aot_ml_gen2_admission ? "--immutable-rom-aot-ml-gen2-admission" : "--immutable-rom-aot-ml-admission")
                   << " requires --immutable-rom-aot and excludes --immutable-rom-aot-admission\n";
@@ -573,6 +590,47 @@ int run_cli(int argc, char **argv) {
           std::cerr << "segarecomp: m68k admission: strategy=" << segarecomp::genesis_admission_strategy_name(plan->strategy)
                     << " admitted=" << entries->size() << " broad=" << broad_count << '\n';
         }
+      }
+      if (recompilation_map_path) {
+        // ADR 0383: the map proposes roots; the closure and the unchanged validator decide. Explicit input: any refusal is an error, never a silent fallback.
+        const auto refuse = [](const std::string &why) { std::cerr << "segarecomp: recompilation map rejected: " << why << '\n'; return 2; };
+        std::ifstream file{std::string(*recompilation_map_path), std::ios::binary};
+        std::string text;
+        if (file) {
+          text.resize((std::size_t{16} << 20U) + 1U);
+          file.read(text.data(), static_cast<std::streamsize>(text.size()));
+          text.resize(static_cast<std::size_t>(file.gcount()));
+        }
+        const auto parsed = segarecomp::cartridge_map::parse(text);
+        if (!parsed.map) return refuse(parsed.error);
+        std::vector<std::uint32_t> roots = parsed.map->roots, changed;
+        if (recompilation_map_original_path) {   // a mod changed the cartridge: the map must be the original's, and still describes what the mod left alone
+          const auto original = segarecomp::read_binary(std::filesystem::path(std::string(*recompilation_map_original_path)));
+          if (parsed.map->cartridge != segarecomp::sha256_hex(original)) return refuse("other_cartridge");
+          auto rebased = segarecomp::genesis_recompilation_map_rebase(roots, original, bytes);
+          roots = std::move(rebased.kept);
+          changed = std::move(rebased.candidates);
+        } else if (parsed.map->cartridge != digest_value) return refuse("other_cartridge");
+        segarecomp::M68kFunctionHookPlan hooks;
+        std::vector<std::uint32_t> hooked;   // a mod's function-hook sites must be compiled whether or not the map names them
+        if (function_hooks_plan) {
+          if (const std::string bad = parse_function_hook_plan(std::string(*function_hooks_plan), hooks); !bad.empty()) return refuse("function hooks: " + bad);
+          for (const auto &site : hooks.sites) {
+            hooked.push_back(site.entry);
+            if (site.has_anchor) hooked.push_back(site.anchor);
+          }
+        }
+        std::vector<segarecomp::FrontendAnalysis::ImmutableRomAotEntry> *entries = nullptr;
+        std::vector<std::uint32_t> open_ends;
+        if (auto *partial = std::get_if<segarecomp::FrontendPartialProgram>(&result)) {
+          entries = &partial->accepted_prefix.immutable_rom_aot_entries;
+          for (const auto &frontier : partial->frontiers)
+            if (frontier.diagnostic.provenance) open_ends.push_back(static_cast<std::uint32_t>(frontier.diagnostic.provenance->source.address.value) & UINT32_C(0x00FFFFFF));
+        } else if (auto *accepted = std::get_if<segarecomp::FrontendAnalysis>(&result)) entries = &accepted->immutable_rom_aot_entries;
+        if (entries == nullptr) return refuse("no_analysis");
+        const auto outcome = segarecomp::genesis_recompilation_map_admission(*program, digest_value, roots, hooked, open_ends, *entries, changed);
+        if (!outcome.failure.empty()) return refuse(outcome.failure);
+        std::cerr << segarecomp::genesis_recompilation_map_report_line(outcome, segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()}));
       }
       if (immutable_rom_aot_ml_admission || immutable_rom_aot_ml_gen2_admission) {
         // ADR 0103: one shared owner for both producers (authority: the exact map is mutually exclusive with this option; the unchanged prune +

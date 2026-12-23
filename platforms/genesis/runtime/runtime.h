@@ -482,6 +482,7 @@ typedef struct GenesisDeviceState {
 /* NTSC master-clock timing.  This is integer guest time, never host time. */
 #define GENESIS_NTSC_MASTER_TICKS_PER_SECOND UINT64_C(53693175)
 #define GENESIS_M68K_CYCLE_MASTER_TICKS UINT32_C(7)
+#define GENESIS_M68K_FAST_TICKS_MIN UINT32_C(3)
 #define GENESIS_NTSC_MASTER_TICKS_PER_LINE UINT32_C(3420)
 #define GENESIS_NTSC_LINES_PER_FRAME UINT32_C(262)
 #define GENESIS_NTSC_VBLANK_ONSET_LINE UINT32_C(224)
@@ -1045,6 +1046,9 @@ typedef struct GenesisRuntime {
      Results never depend on the cadence: every interaction with Z80-domain state synchronizes first (contract section 10). */
   uint64_t z80_synced_ticks;
   uint32_t z80_sync_quantum;
+  /* ADR 0378: master ticks per M68K cycle for an optional faster processor: 0 = the hardware's 7, else GENESIS_M68K_FAST_TICKS_MIN..7 (any other value counts as 7). Host configuration, never serialized: a
+     snapshot holds guest time only, and a whole number of ticks leaves no remainder to carry. The video, sound, Z80 and interrupt schedules do not change. */
+  uint32_t m68k_cycle_ticks;
   /* SEG-153-T079 (ADR 0354): runtime data writes that landed in plain cartridge ROM and were discarded, as the hardware
      ignores them. Diagnostic only (reported in RUNTIME_NOTES); never part of any serialization and never read by guest
      semantics. */

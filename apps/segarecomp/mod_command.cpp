@@ -213,7 +213,7 @@ int compile_natives(const mod::Package &pkg, const std::string &cc, const fs::pa
         const std::string_view line(text.data() + at, end - at);
         if (line.find("no member named") != std::string_view::npos && m.abi_minor < audio_minor && line.find("audio") != std::string_view::npos) return true;   // SEG-145-T008 (Genesis, minor 4), SEG-145-T013 (the other tables, minor 6)
         if (line.find("no member named") != std::string_view::npos && m.abi_minor < 7U && std::string_view(m.platform) == "master-system" && (line.find("widescreen") != std::string_view::npos || line.find("'frame'") != std::string_view::npos)) return true;   // SEG-147-T013: the Master System minor-7 members
-        if (line.find("no member named") != std::string_view::npos && m.abi_minor < 7U && (line.find("asset") != std::string_view::npos || line.find("rumble") != std::string_view::npos || line.find("view_bound") != std::string_view::npos || line.find("suppress_sprites") != std::string_view::npos)) return true;   // SEG-153-T085 / SEG-148-T015: minor-7 members
+        if (line.find("no member named") != std::string_view::npos && m.abi_minor < 7U && (line.find("asset") != std::string_view::npos || line.find("rumble") != std::string_view::npos || line.find("view_bound") != std::string_view::npos || line.find("suppress_sprites") != std::string_view::npos || line.find("scenery_column_scroll") != std::string_view::npos)) return true;   // SEG-153-T085 / SEG-148-T015: minor-7 members
         if (line.find("no member named") != std::string_view::npos && m.abi_minor < 3U && line.find("scenery_row_origin") != std::string_view::npos) return true;   // SEG-152-T017: a minor-3 member
         if (line.find("no member named") != std::string_view::npos && m.abi_minor < 2U && line.find("scenery_generic_rows") != std::string_view::npos) return true;   // SEG-152-T007: a minor-2 member
         if (m.abi_minor == 0U && line.find("no member named") != std::string_view::npos && (line.find("frame") != std::string_view::npos || line.find("vdp") != std::string_view::npos || line.find("overlay_bitmap") != std::string_view::npos || line.find("overlay_layer_bitmap") != std::string_view::npos || line.find("overlay_layer_clip") != std::string_view::npos || line.find("overlay_fallback") != std::string_view::npos || line.find("decline") != std::string_view::npos)) return true;
@@ -879,6 +879,7 @@ int set_build(const SetBuildOptions &o) {
   const fs::path out(o.out);
   std::vector<fs::path> inputs = o.targets;
   inputs.push_back(o.rom);
+  for (std::size_t i = 0; i + 1 < o.passthrough.size(); i += 2) if (o.passthrough[i] == "--recompilation-map") inputs.emplace_back(o.passthrough[i + 1]);
   if (!o.library.empty())   // the installed packages are the verified member inputs of a stored set
     for (const mod::Package &p : packages) inputs.push_back(fs::path(o.library) / "mods" / (p.identity + ".segapatch"));
   if (const auto g = output_clobbers_input(out, inputs)) return refuse(*g);
@@ -953,7 +954,7 @@ int set_build_command(int argc, char **argv) {
     if (once != nullptr) { if (!once->empty()) return set_usage(); *once = value; }
     else if (a == "--rom") { if (!o.rom.empty()) return set_usage(); o.rom = value; }
     else if (a == "--approve") o.approvals.push_back(value);
-    else if (a == "--sdl3-include" || a == "--sdl3-lib" || a == "--optimize" || a == "--runtime-optimize" || a == "--jobs" || a == "--test-frame-seam") o.passthrough.insert(o.passthrough.end(), {std::string(a), value});
+    else if (a == "--sdl3-include" || a == "--sdl3-lib" || a == "--optimize" || a == "--runtime-optimize" || a == "--jobs" || a == "--test-frame-seam" || a == "--recompilation-map") o.passthrough.insert(o.passthrough.end(), {std::string(a), value});
     else return set_usage();
   }
   const bool stored = !o.library.empty() || !o.name.empty();
@@ -969,7 +970,8 @@ int set_usage() {
                "       segarecomp mod set show --library <dir> --name <set-name>\n"
                "       segarecomp mod set variant --library <dir> --name <set-name> --rom <original-image> [--cc <compiler> --sdk-dir <platforms-dir>]\n"
                "       segarecomp mod set build (<dir|package.segapatch>... | --library <dir> --name <set-name>) --rom <original-image> --out <build-dir> --cc <compiler> --sdk-dir <platforms-dir>\n"
-               "                 [--approve <package-identity>]... [--sdl3-include <dir> --sdl3-lib <dir>] [--optimize 0|1|2] [--runtime-optimize 0|1|2] [--jobs <n>]\n";
+               "                 [--approve <package-identity>]... [--sdl3-include <dir> --sdl3-lib <dir>] [--optimize 0|1|2] [--runtime-optimize 0|1|2] [--jobs <n>]\n"
+               "                 [--recompilation-map <file>]   (Genesis: a map of the original cartridge; what the set changes in it is compiled as well)\n";
   return 2;
 }
 

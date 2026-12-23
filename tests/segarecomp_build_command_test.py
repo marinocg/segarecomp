@@ -78,6 +78,50 @@ def main():
         won = json.loads((tmp / "prec" / "status.json").read_text())["aot_policy"]
         require(won["effective"] == "admission_plan" and won["reason"] == "exact_plan_precedence" and won["fallback"] is False,
                 "an explicit plan must outrank the ML producer: " + str(won))
+        # ADR 0383: a cartridge recompilation map selects Optimized by itself and is named in the status; every wrong map is a typed refusal before anything is generated.
+        def write_map(name, sha=digest, roots=("0x8",), platform="genesis", size=len(IMAGE), **more):
+            path = tmp / name
+            path.write_text(json.dumps({"format": "segarecomp-recompilation-map", "schema": 1, "platform": platform, "identity": {"cartridge": sha},
+                                        "provenance": {"tool": "test", "tool_version": "1", "human_reviewed": False, "evidence": "static-proven"},
+                                        "sources": [{"id": "rom", "kind": "cartridge", "size": hex(size), "sha256": sha}], "code": [{"source": "rom", "roots": list(roots)}], **more}))
+            return path
+
+        padded = tmp / "padded.bin"   # a map describes an image of at least 512 bytes
+        padded.write_bytes(IMAGE + bytes(0x400 - len(IMAGE)))
+        psha = hashlib.sha256(padded.read_bytes()).hexdigest()
+        good = write_map("good.map.json", psha, size=0x400)
+        mapped = build(cli, compiler, root, padded, tmp / "mapped", extra=("--recompilation-map", str(good)))
+        require(mapped.returncode == 0, "map build: " + mapped.stdout + mapped.stderr)
+        policy = json.loads((tmp / "mapped" / "status.json").read_text())["aot_policy"]
+        require(policy["requested"] == "optimized" and policy["effective"] == "recompilation_map" and policy["fallback"] is False and policy["validator"] == "accepted" and
+                policy["map_sha256"] == hashlib.sha256(good.read_bytes()).hexdigest() and policy["roots"] == 1 and policy["k"] < policy["universe"], "map status: " + str(policy))
+        for name, code, path in (("other", "MAP_OTHER_CARTRIDGE", write_map("other.map.json", "b" * 64, size=0x400)), ("invalid", "MAP_INVALID", write_map("invalid.map.json", psha, size=0x400, extra=1)),
+                                 ("missing", "MAP_INVALID", tmp / "no-such.map.json")):
+            refused = build(cli, compiler, root, padded, tmp / name, extra=("--recompilation-map", str(path)))
+            require(refused.returncode != 0 and code in refused.stdout + (tmp / name / "status.json").read_text() and not list((tmp / name).glob("game*")), name + " map: " + refused.stdout)
+        # A mod that changes the cartridge is built with the map of the original: the build compares both images itself. A map of exactly the changed image serves too; one of a third image is refused.
+        project = tmp / "edit-mod"
+        (project / "edits").mkdir(parents=True)
+        (project / "mod.toml").write_text(f'''[mod]\nid = "edit-mod"\nversion = "1.0.0"\nname = "Edit Mod"\nlicense = "CC0-1.0"\n\n[target]\nplatform = "genesis"\n
+[[target.revision]]\nlabel = "rev-a"\nsha256 = "{psha}"\n\n[[source]]\nkind = "rom-edit-set"\npath = "edits/main.edits"\n''')
+        (project / "edits" / "main.edits").write_bytes(b"rev-a u8 0x9 0x00 0x01\n")   # MOVEQ #0 becomes MOVEQ #1
+        changed = bytearray(padded.read_bytes())
+        changed[9] = 1
+        def mod_build(name, chosen):
+            return subprocess.run([cli, "mod", "set", "build", str(project), "--rom", str(padded), "--out", str(tmp / name), "--cc", compiler, "--sdk-dir", str(root / "platforms"),
+                                   "--optimize", "0", "--runtime-optimize", "1", "--recompilation-map", str(chosen)], text=True, capture_output=True)
+        modded = mod_build("modded", good)
+        require(modded.returncode == 0, "mod + map: " + modded.stdout + modded.stderr)
+        status = json.loads((tmp / "modded" / "status.json").read_text())
+        require(hashlib.sha256(bytes(changed)).hexdigest() in json.dumps(status) and status["aot_policy"]["effective"] == "recompilation_map" and status["aot_policy"]["changed_roots"] > 0 and
+                status["aot_policy"]["map_sha256"] == hashlib.sha256(good.read_bytes()).hexdigest(), "mod + map status: " + str(status))
+        require(policy["changed_roots"] == 0, "an unchanged cartridge has no changed roots")
+        for name, digest_of in (("effective", hashlib.sha256(bytes(changed)).hexdigest()), ("third", "c" * 64)):
+            refused = mod_build("modded-" + name, write_map(name + ".map.json", digest_of, size=0x400))
+            require((refused.returncode == 0) == (name == "effective"), "mod + " + name + " map: " + refused.stdout)
+            require(name == "effective" or "MAP_OTHER_CARTRIDGE" in refused.stdout, "typed refusal: " + refused.stdout)
+        for extra in (("--aot-policy", "compatibility"), ("--admission-plan", str(plan)), ("--platform", "master-system")):
+            require(build(cli, compiler, root, padded, tmp / "usage", extra=("--recompilation-map", str(good), *extra)).returncode == 2, "a map excludes " + " ".join(extra))
         executable = next(p for p in out.iterdir() if p.stem == "game")
         ran = subprocess.run([str(executable)], text=True, capture_output=True)
         require('"result":"stop"' in ran.stdout and digest in ran.stdout, "the native program must emit the sanitized stop report")

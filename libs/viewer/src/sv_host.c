@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define SV_VOLUME_DRAW
 #include "sv_internal.h"
 
 /* The settings store scancodes and buttons as plain ints (so sv_settings.c needs no SDL): pin them to the SDL3 values. */
@@ -30,19 +31,23 @@ static void save_settings_if_dirty(SvHost *h) {
     if (h->profile_path[0] != '\0') {
       /* SEG-123: the three widescreen preferences belong to this game: a changed set goes to its profile, and the GLOBAL file keeps the global values */
       const SvVideoSettings *c = &h->settings.video, *p = &h->profile_ws;
-      if (c->widescreen != p->widescreen || c->widescreen_side_style != p->widescreen_side_style || c->widescreen_width != p->widescreen_width) {
+      SvSettings saved = h->settings, global = h->settings;
+      saved.video = h->profile_ws; saved.cpu_speed = h->profile_cpu_speed;
+      global.video = h->global_ws; global.cpu_speed = h->global_cpu_speed;
+      if (c->widescreen != p->widescreen || c->widescreen_side_style != p->widescreen_side_style || c->widescreen_width != p->widescreen_width || !sv_options_equal(&h->settings, &saved, h->patch_options)) {
         char dir[1100];
         const char *slash = strrchr(h->profile_path, '/');
         if (slash != NULL && (size_t)(slash - h->profile_path) < sizeof dir) {
           snprintf(dir, sizeof dir, "%.*s", (int)(slash - h->profile_path), h->profile_path);
           SDL_CreateDirectory(dir);
         }
-        if (sv_profile_save(c, h->profile_path) == 0) h->profile_ws = *c;
+        if (sv_profile_save_options(&h->settings, h->profile_path, h->patch_options) == 0) { h->profile_ws = *c; h->profile_cpu_speed = h->settings.cpu_speed; }
         else SDL_Log("viewer: could not save the game's widescreen profile");
       }
       out.video.widescreen = h->global_ws.widescreen;
       out.video.widescreen_side_style = h->global_ws.widescreen_side_style;
       out.video.widescreen_width = h->global_ws.widescreen_width;
+      sv_options_copy(&out, &global, h->patch_options);   /* ADR 0381 */
     }
     if (sv_settings_save(&out, h->settings_path) != 0) SDL_Log("viewer: could not save settings to %s", h->settings_path);
   }
@@ -492,24 +497,59 @@ static void crt_state_destroy(SvCrtState *c) {
   memset(c, 0, sizeof *c);
 }
 
+/* Keeps a copy of what was written into the frame texture while the volume effect needs it (r NULL = the whole texture). */
+static void volume_mirror(SvHost *h, const SDL_Rect *r, const void *px, int pitch) {
+  const int x = r != NULL ? r->x : 0, y = r != NULL ? r->y : 0, w = r != NULL ? r->w : h->tex_w, hh = r != NULL ? r->h : h->tex_h;
+  int j;
+  if (!h->volume.have || h->volume.rgb == NULL) return;
+  for (j = 0; j < hh; ++j) memcpy(h->volume.rgb + ((size_t)(y + j) * (size_t)h->tex_w + (size_t)x) * 3u, (const uint8_t *)px + (size_t)j * (size_t)pitch, (size_t)w * 3u);
+}
+static int tex_put(SvHost *h, const SDL_Rect *r, const void *px, int pitch) {
+  volume_mirror(h, r, px, pitch);
+  return SDL_UpdateTexture(h->frame_tex, r, px, pitch) ? 1 : 0;
+}
+
+/* The texture to show, and in `scaled` the crop `src` (NULL = everything) in its coordinates. */
+static SDL_Texture *volume_picture(SvHost *h, const SDL_FRect *src, SDL_FRect d, SDL_FRect *scaled) {
+  SvVolume *o = &h->volume;
+  const SvVolumeMode mode = h->settings.video.volume;
+  const float sh = src != NULL ? src->h : (float)h->tex_h;
+  int left = 0, right = 0, scale;
+  if (mode == SV_VOLUME_OFF || (h->effects & SV_FX_VOLUME) == 0u || !o->have || !o->ready || sh <= 0.0f) return h->frame_tex;
+  scale = (int)ceilf(d.h / sh - 0.01f);
+  scale = scale < 1 ? 1 : (scale > 4 ? 4 : scale);
+  sv_host_visible_columns(h, &left, &right);
+  if (!volume_draw(h->renderer, o, h->frame_tex, mode, h->tex_w, h->tex_h, scale, (float)(h->ext_side + h->ext_shift) + 0.5f * (float)(h->last_w + right - left), (float)h->tex_h * 0.36f)) {
+    SDL_SetRenderTarget(h->renderer, NULL);
+    return h->frame_tex;
+  }
+  scaled->x = (src != NULL ? src->x : 0.0f) * (float)scale; scaled->y = (src != NULL ? src->y : 0.0f) * (float)scale;
+  scaled->w = (src != NULL ? src->w : (float)h->tex_w) * (float)scale; scaled->h = sh * (float)scale;
+  return o->rt;
+}
+
 /* Draws `src` (NULL = the whole picture) of the last frame into `d` with the current video settings. Pixel Perfect (identity settings) is a single
  * nearest-neighbour copy; every other preset renders through a destination-sized target with real scanline, mask, bloom, brightness and curvature
  * passes. `src_rows` is the number of source lines `d` covers (it sets the scanline period). The main picture and the Video page's live preview share this
  * path and differ only in the target state `c`, the source crop and the destination. */
 static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
   const SvVideoSettings *v = &h->settings.video;
+  SDL_FRect scaled;
+  SDL_Texture *tex = volume_picture(h, src, d, &scaled);   /* ADR 0379: the frame texture itself, or the solid picture made of it */
+  const SDL_ScaleMode still = tex == h->frame_tex ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;   /* the solid picture is drawn at or above the shown size */
   SvRect dest;
+  if (tex != h->frame_tex) src = &scaled;
   dest.x = (int)d.x; dest.y = (int)d.y; dest.w = (int)d.w; dest.h = (int)d.h;
-  SDL_SetTextureScaleMode(h->frame_tex, SDL_SCALEMODE_NEAREST);
-  SDL_SetTextureColorMod(h->frame_tex, 255, 255, 255);
-  SDL_SetTextureAlphaMod(h->frame_tex, 255);
-  SDL_SetTextureBlendMode(h->frame_tex, SDL_BLENDMODE_NONE);
+  SDL_SetTextureScaleMode(tex, still);
+  SDL_SetTextureColorMod(tex, 255, 255, 255);
+  SDL_SetTextureAlphaMod(tex, 255);
+  SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
   if (sv_crt_is_identity(&h->settings.video)) {
-    SDL_RenderTexture(h->renderer, h->frame_tex, src, &d);
+    SDL_RenderTexture(h->renderer, tex, src, &d);
     return;
   }
   ensure_crt_targets(h, c, dest, src_rows);
-  if (c->rt == NULL) { SDL_RenderTexture(h->renderer, h->frame_tex, src, &d); return; }
+  if (c->rt == NULL) { SDL_RenderTexture(h->renderer, tex, src, &d); return; }
   {
     SDL_FRect full;
     full.x = 0.0f; full.y = 0.0f; full.w = (float)dest.w; full.h = (float)dest.h;
@@ -519,32 +559,32 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
     SDL_RenderClear(h->renderer);
     { /* base picture, darkened when brightness < 100 */
       const int cc = v->brightness < 100 ? 255 * v->brightness / 100 : 255;
-      SDL_SetTextureColorMod(h->frame_tex, (Uint8)cc, (Uint8)cc, (Uint8)cc);
-      SDL_RenderTexture(h->renderer, h->frame_tex, src, &full);
+      SDL_SetTextureColorMod(tex, (Uint8)cc, (Uint8)cc, (Uint8)cc);
+      SDL_RenderTexture(h->renderer, tex, src, &full);
     }
-    SDL_SetTextureColorMod(h->frame_tex, 255, 255, 255);
-    SDL_SetTextureBlendMode(h->frame_tex, SDL_BLENDMODE_ADD);
+    SDL_SetTextureColorMod(tex, 255, 255, 255);
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_ADD);
     if (v->brightness > 100) { /* add the picture to itself: color * (1 + a) */
-      SDL_SetTextureAlphaMod(h->frame_tex, (Uint8)((v->brightness - 100) * 255 / 100));
-      SDL_RenderTexture(h->renderer, h->frame_tex, src, &full);
+      SDL_SetTextureAlphaMod(tex, (Uint8)((v->brightness - 100) * 255 / 100));
+      SDL_RenderTexture(h->renderer, tex, src, &full);
     }
     if (v->bloom > 0) { /* soft glow: four offset, linearly filtered, additive taps */
       const float spread = fmaxf(1.0f, (float)dest.h / (float)src_rows * 0.7f);
       const Uint8 alpha = (Uint8)(v->bloom * 255 * 16 / 10000);
       static const float off[4][2] = {{-1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {0.0f, 1.0f}};
       int i;
-      SDL_SetTextureScaleMode(h->frame_tex, SDL_SCALEMODE_LINEAR);
-      SDL_SetTextureAlphaMod(h->frame_tex, alpha);
+      SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+      SDL_SetTextureAlphaMod(tex, alpha);
       for (i = 0; i < 4; ++i) {
         SDL_FRect t = full;
         t.x += off[i][0] * spread * 2.0f;
         t.y += off[i][1] * spread * 2.0f;
-        SDL_RenderTexture(h->renderer, h->frame_tex, src, &t);
+        SDL_RenderTexture(h->renderer, tex, src, &t);
       }
-      SDL_SetTextureScaleMode(h->frame_tex, SDL_SCALEMODE_NEAREST);
+      SDL_SetTextureScaleMode(tex, still);
     }
-    SDL_SetTextureAlphaMod(h->frame_tex, 255);
-    SDL_SetTextureBlendMode(h->frame_tex, SDL_BLENDMODE_NONE);
+    SDL_SetTextureAlphaMod(tex, 255);
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
     if (v->scanlines > 0 && c->scan_tex != NULL) SDL_RenderTexture(h->renderer, c->scan_tex, NULL, &full);
     if (v->mask > 0 && c->mask_tex != NULL) SDL_RenderTexture(h->renderer, c->mask_tex, NULL, &full);
     SDL_SetRenderTarget(h->renderer, NULL);
@@ -905,6 +945,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   resolve_settings_path(h);
   (void)sv_settings_load(&h->settings, h->settings_path);
   h->global_ws = h->settings.video;
+  h->global_cpu_speed = h->settings.cpu_speed;
   { /* per-game widescreen overlay (only with a trustworthy identity; never a title, a filename or an unvalidated string) */
     const char *id = cfg->profile_id != NULL ? cfg->profile_id : cfg->rom_sha256;
     h->profile_path[0] = '\0';
@@ -915,12 +956,15 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
         /* SEG-122: 3: the verified patch's defaults, 4: this variant's own profile. Fail closed: a bad identity or value means no override and the Vanilla behaviour. */
         char variant[1100];
         SvSettings probe = h->settings;
+        unsigned options = 0u;
         const int stated = (cfg->patch_widescreen != NULL && *cfg->patch_widescreen != '\0') || (cfg->patch_side_style != NULL && *cfg->patch_side_style != '\0');
         /* A stated default must be valid (fail closed); a variant that states none (a mod without presentation defaults) still gets its own profile and inherits everything else. */
         if (sv_patch_profile_path(h->settings_path, cfg->platform_id, id, cfg->patch_id, variant, sizeof variant) == 0 &&
-            (!stated || sv_patch_defaults_apply(&probe, cfg->patch_widescreen, cfg->patch_side_style) == 0)) {
+            (!stated || sv_patch_defaults_apply(&probe, cfg->patch_widescreen, cfg->patch_side_style) == 0) &&
+            sv_patch_options_apply(&probe, cfg->patch_options, &options) == 0) {
           h->settings = probe;
-          (void)sv_profile_load(&h->settings, variant);
+          h->patch_options = options;
+          (void)sv_profile_load_options(&h->settings, variant, options);
           snprintf(h->profile_path, sizeof h->profile_path, "%s", variant);   /* changes made now are saved here, not to the game's profile */
           h->patch_defaults = stated;
         }
@@ -929,6 +973,7 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
       h->profile_path[0] = '\0';
     }
     h->profile_ws = h->settings.video;
+    h->profile_cpu_speed = h->settings.cpu_speed;
   }
   h->diag = sv_diag_create();
   if (h->diag == NULL) { free(h); return NULL; }
@@ -989,6 +1034,7 @@ void sv_host_close(SvHost *h) {
   save_settings_if_dirty(h);
   sv_diag_destroy(h->diag);
   if (h->frame_tex != NULL) SDL_DestroyTexture(h->frame_tex);
+  volume_destroy(&h->volume);
   crt_state_destroy(&h->crt);
   crt_state_destroy(&h->crt_preview);
   if (h->slot_tex != NULL) { SDL_DestroyTexture(h->slot_tex); h->slot_tex = NULL; }
@@ -1110,7 +1156,7 @@ static int draw_overlay(SvHost *h, SvSideTreatment t, const ExtView *v, int w, i
       else { const unsigned a = c[3]; d[0] = (uint8_t)((bg[0] * (255u - a) + c[0] * a + 127u) / 255u); d[1] = (uint8_t)((bg[1] * (255u - a) + c[1] * a + 127u) / 255u); d[2] = (uint8_t)((bg[2] * (255u - a) + c[2] * a + 127u) / 255u); }
     }
   o.x = ox; o.y = oy; o.w = cw; o.h = ch;
-  return SDL_UpdateTexture(h->frame_tex, &o, h->ovl_scratch, cw * 3) ? 1 : 0;
+  return tex_put(h, &o, h->ovl_scratch, cw * 3) ? 1 : 0;
 }
 
 /* SEG-140-T004: the positioned/layered overlays. They are planned against the CURRENT presentation geometry (the native picture and the visible side), composed in the working buffer over
@@ -1171,7 +1217,7 @@ static int draw_layers(SvHost *h, SvSideTreatment t, const ExtView *v, int w, in
     sv_overlay_compose(h->lay_scratch, bw, bh, bw * 3, h->lay, &local);
   }
   r.x = x0; r.y = y0; r.w = bw; r.h = bh;
-  return SDL_UpdateTexture(h->frame_tex, &r, h->lay_scratch, bw * 3) ? 1 : 0;
+  return tex_put(h, &r, h->lay_scratch, bw * 3) ? 1 : 0;
 }
 
 static int draw_overlays(SvHost *h, SvSideTreatment t, const ExtView *v, int w, int hgt) {
@@ -1188,7 +1234,7 @@ static int apply_top_band(SvHost *h, const ExtView *v) {
   if (rows <= 0) return 1;
   if (h->repl_withheld) return apply_native_band(h, v, 0, rows);   /* SEG-148-T015: the recomposed rows lack the replaced sprites: the game's own rows, centred, instead */
   r.x = 0; r.y = 0; r.w = v->tex_w; r.h = rows;
-  return SDL_UpdateTexture(h->frame_tex, &r, h->ext_raw, v->tex_w * 3) ? 1 : 0;
+  return tex_put(h, &r, h->ext_raw, v->tex_w * 3) ? 1 : 0;
 }
 
 static int apply_hud_band(SvHost *h, const ExtView *v) {
@@ -1208,6 +1254,7 @@ static int apply_native_band(SvHost *h, const ExtView *v, int y0, int rows) {
     memset(row, 0, (size_t)r.w * 3u);
     memcpy(row + (size_t)(h->ext_side - r.x) * 3u, h->last_rgb + (size_t)(y0 + j) * (size_t)w * 3u, (size_t)w * 3u);
   }
+  volume_mirror(h, &r, px, pitch);
   SDL_UnlockTexture(h->frame_tex);
   return 1;
 }
@@ -1255,9 +1302,59 @@ static void select_picture(SvHost *h, SvSideTreatment t, const ExtView *v) {
   if (h->ext_bare_valid) h->ext_raw = h->ext_bare;
 }
 
+/* ADR 0379: the depth rank of every pixel upload_flat just showed, by the same decisions: the produced columns or a treated side (flat), the picture shown in the centre, the bands, then the overlays. */
+static void volume_ranks(SvHost *h, SvSideTreatment t, const ExtView *v) {
+  SvVolume *o = &h->volume;
+  const int w = h->last_w, hgt = h->last_h, tw = h->tex_w, top = h->ext_side > 0 ? top_band_rows(h, v) : 0, band = h->ext_side > 0 ? hud_band_y0(h, v) : -1;
+  const uint8_t *centre = h->last_rgb == h->repl_rgb && o->have_repl ? o->rank_repl : o->rank_native;
+  int x, y, i, j;
+  int ox, oy, cw, ch;
+  for (y = 0; y < hgt; ++y) {
+    uint8_t *row = o->rank + (size_t)y * (size_t)tw;
+    const int from_wide = h->ext_side > 0 && t == SV_TREAT_PASSTHROUGH && o->have_wide;
+    const int banded = (y < top && h->repl_withheld) || (band >= 0 && y >= band);
+    if (from_wide && !banded) memcpy(row, o->rank_wide + (size_t)y * (size_t)tw, (size_t)tw); else memset(row, SV_RANK_BACKDROP, (size_t)tw);
+    if (y < top && !h->repl_withheld) continue;   /* recomposed by the producer: the whole row is its own */
+    memcpy(row + (banded ? h->ext_side : v->left), centre + (size_t)y * (size_t)w, (size_t)w);
+  }
+  if (legacy_overlay_rect(h, v, hgt, &ox, &oy, &cw, &ch))
+    for (j = 0; j < ch; ++j)
+      for (i = 0; i < cw; ++i)
+        if (h->ovl_rgba[((size_t)j * (size_t)h->ovl_w + (size_t)i) * 4u + 3u] != 0u) o->rank[(size_t)(oy + j) * (size_t)tw + (size_t)(ox + i)] = SV_RANK_OVERLAY;
+  if (h->lay_count > 0 && !h->repl_withheld) {   /* a pixel a layer drew: composed over a picture and over its inverse, at least one of the two changes */
+    SvOverlayPlan plan;
+    const int origin = v->left - v->vl;
+    int k, pass;
+    sv_overlay_plan2(h->lay, h->lay_count, w, hgt, v->vl, v->vr, &plan);
+    for (k = 0; k < plan.placed; ++k) plan.place[k].x += origin;
+    for (pass = 0; pass < 2 && plan.placed > 0; ++pass) {
+      const uint8_t fill = pass == 0 ? 0u : 255u;
+      memset(o->probe, fill, (size_t)tw * (size_t)hgt * 3u);
+      sv_overlay_compose(o->probe, tw, hgt, tw * 3, h->lay, &plan);
+      for (y = 0; y < hgt; ++y)
+        for (x = 0; x < tw; ++x) {
+          const uint8_t *c = o->probe + ((size_t)y * (size_t)tw + (size_t)x) * 3u;
+          if (c[0] != fill || c[1] != fill || c[2] != fill) o->rank[(size_t)y * (size_t)tw + (size_t)x] = SV_RANK_OVERLAY;
+        }
+    }
+  }
+}
+
 /* SEG-123: builds the frame texture from the retained native picture (+ retained raw extension). Deterministic in (style, source, native pixels, raw
  * extension); the native pixels are always the centre; no allocation. Returns 1 on success. */
+static int upload_flat(SvHost *h, SvSideTreatment *shown, ExtView *view);
 static int upload_picture(SvHost *h) {
+  SvSideTreatment t = SV_TREAT_PASSTHROUGH;
+  ExtView v;
+  int ok;
+  h->volume.ready = 0;
+  h->volume.dirty = 1;
+  memset(&v, 0, sizeof v);
+  ok = upload_flat(h, &t, &v);
+  if (ok && h->volume.have) { volume_ranks(h, t, &v); h->volume.ready = 1; }
+  return ok;
+}
+static int upload_flat(SvHost *h, SvSideTreatment *shown, ExtView *view) {
   const int w = h->last_w, hgt = h->last_h, side = h->ext_side;
   SDL_Rect centre, l, r;
   ExtView v;
@@ -1267,7 +1364,8 @@ static int upload_picture(SvHost *h) {
     v.left = v.vl = v.vr = 0; v.tex_w = w;
     h->side_applied = SV_TREAT_PASSTHROUGH;
     select_picture(h, SV_TREAT_PASSTHROUGH, &v);
-    if (!SDL_UpdateTexture(h->frame_tex, NULL, h->last_rgb, w * 3)) return 0;
+    if (!tex_put(h, NULL, h->last_rgb, w * 3)) return 0;
+    *view = v;
     return draw_overlays(h, SV_TREAT_PASSTHROUGH, &v, w, hgt);
   }
   t = sv_side_treatment(h->settings.video.widescreen_side_style, h->ext_source);
@@ -1280,7 +1378,7 @@ static int upload_picture(SvHost *h) {
     { h->side_blocked = 1; t = SV_TREAT_PASSTHROUGH; v.vl = v.vr = 0; select_picture(h, t, &v); } /* unreachable for validated geometry; fail closed: no side is shown rather than the raw extension */
   centre.x = v.left; centre.y = 0; centre.w = w; centre.h = hgt;
   if (t == SV_TREAT_PASSTHROUGH) {
-    if (!SDL_UpdateTexture(h->frame_tex, NULL, h->ext_raw, v.tex_w * 3)) return 0;
+    if (!tex_put(h, NULL, h->ext_raw, v.tex_w * 3)) return 0;
   } else if (v.vl + v.vr > 0) {
     /* only the visible columns are treated: the filler is built for the CURRENT visible widths and sits next to the native picture; the produced columns beyond them are never sampled */
     h->side_rows_applied = 0;
@@ -1295,14 +1393,16 @@ static int upload_picture(SvHost *h) {
     }
     l.x = v.left - v.vl; l.y = 0; l.w = v.vl; l.h = hgt;
     r.x = v.left + w; r.y = 0; r.w = v.vr; r.h = hgt;
-    if (v.vl > 0 && !SDL_UpdateTexture(h->frame_tex, &l, h->side_buf, v.vl * 3)) return 0;
-    if (v.vr > 0 && !SDL_UpdateTexture(h->frame_tex, &r, h->side_buf + (size_t)v.vl * (size_t)hgt * 3u, v.vr * 3)) return 0;
+    if (v.vl > 0 && !tex_put(h, &l, h->side_buf, v.vl * 3)) return 0;
+    if (v.vr > 0 && !tex_put(h, &r, h->side_buf + (size_t)v.vl * (size_t)hgt * 3u, v.vr * 3)) return 0;
   }
-  if (!SDL_UpdateTexture(h->frame_tex, &centre, h->last_rgb, w * 3)) return 0; /* the native pixels always come from the native picture */
+  if (!tex_put(h, &centre, h->last_rgb, w * 3)) return 0; /* the native pixels always come from the native picture */
   if (!apply_hud_band(h, &v)) return 0;
   if (!apply_top_band(h, &v)) return 0;
   if (!draw_overlays(h, t, &v, w, hgt)) return 0;
   h->side_applied = t;
+  *shown = t;
+  *view = v;
   return 1;
 }
 
@@ -1433,6 +1533,22 @@ static void account_frame(SvHost *h) {
   note_reason_transition(h);
 }
 
+/* ADR 0379: takes over the ranks of the frame about to be presented; a frame without them is shown flat. */
+void sv_host_set_ranks(SvHost *h, const uint8_t *native, const uint8_t *replaced, const uint8_t *wide) {
+  if (h == NULL) return;
+  h->ranks_next[0] = native; h->ranks_next[1] = replaced; h->ranks_next[2] = wide;
+}
+static void volume_retain(SvHost *h, size_t native_px, size_t wide_px) {
+  SvVolume *o = &h->volume;
+  const size_t max_w = (size_t)(h->cfg.max_w > 0 ? h->cfg.max_w : 320), max_h = (size_t)(h->cfg.max_h > 0 ? h->cfg.max_h : 240);
+  o->have = o->have_repl = o->have_wide = o->ready = 0;
+  if (h->ranks_next[0] == NULL || h->settings.video.volume == SV_VOLUME_OFF || !volume_reserve(o, max_w * max_h, (max_w + 2u * SV_EXT_MAX_SIDE) * max_h)) return;
+  memcpy(o->rank_native, h->ranks_next[0], native_px);
+  if (h->ranks_next[1] != NULL) { memcpy(o->rank_repl, h->ranks_next[1], native_px); o->have_repl = 1; }
+  if (h->ranks_next[2] != NULL && wide_px != 0u) { memcpy(o->rank_wide, h->ranks_next[2], wide_px); o->have_wide = 1; }
+  o->have = 1;
+}
+
 static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, const SvExtendedSurface *ext, const SvExtendedSurface *ovl) {
   int y;
   const Uint64 now = SDL_GetTicksNS();
@@ -1444,6 +1560,7 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
    * the same code that re-applies the side style at once when it changes in the paused menu */
   for (y = 0; y < hgt; ++y) memcpy(h->plain_rgb + (size_t)y * (size_t)w * 3u, rgb + (size_t)y * (size_t)pitch, (size_t)w * 3u);
   h->last_rgb = h->plain_rgb;
+  volume_retain(h, (size_t)w * (size_t)hgt, ext != NULL ? (size_t)(w + 2 * side) * (size_t)hgt : 0u);
   memset(&h->repl, 0, sizeof h->repl);
   h->ext_bare_valid = 0;
   h->ext_raw = h->ext_full;
@@ -1545,6 +1662,7 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
 static int present_frame(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, const SvExtendedSurface *ext, const SvExtendedSurface *ovl) {
   const uint64_t t0 = sv_perf_span_begin(h->perf);
   const int rc = present_frame_impl(h, rgb, w, hgt, pitch, ext, ovl);
+  h->ranks_next[0] = h->ranks_next[1] = h->ranks_next[2] = NULL;
   h->repl_next = NULL;   /* one frame's: never read after its caller's storage is gone */
   account_frame(h);      /* a frame that failed before its upload is still accounted, once */
   sv_perf_span_end(h->perf, SV_SPAN_PRESENT, t0);
@@ -1553,6 +1671,12 @@ static int present_frame(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitc
 }
 
 void sv_host_set_perf(SvHost *h, struct SvPerf *perf) { if (h != NULL) h->perf = perf; }
+void sv_host_set_effects(SvHost *h, unsigned effects) { if (h != NULL) h->effects = effects; }
+uint32_t sv_host_display_mhz(const SvHost *h) {
+  const SDL_DisplayID display = h != NULL && h->window != NULL ? SDL_GetDisplayForWindow(h->window) : 0;
+  const SDL_DisplayMode *mode = display != 0 ? SDL_GetCurrentDisplayMode(display) : NULL;
+  return mode != NULL && mode->refresh_rate > 0.0f && mode->refresh_rate < 2000.0f ? (uint32_t)(mode->refresh_rate * 1000.0f + 0.5f) : 0u;
+}
 
 int sv_host_present(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch) { return present_frame(h, rgb, w, hgt, pitch, NULL, NULL); }
 
@@ -1656,7 +1780,23 @@ static void note_reason_transition(SvHost *h) {
   }
 }
 
+static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, uint64_t sequence, const SvExtendedSurface *ext);
 int sv_host_present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, uint64_t sequence, const SvExtendedSurface *ext) {
+  if (ext != NULL && ext->repeated != 0) {   /* ADR 0377: the frame's verdicts were counted with its first picture */
+    const uint32_t accepted = h->ext_accepted, rejected = h->ext_rejected, layers = h->lay_rejected;
+    int rc;
+    h->cov_repeated = h->cov;
+    rc = present_extended(h, rgb, w, hgt, pitch, sequence, ext);
+    h->cov = h->cov_repeated;
+    h->ext_accepted = accepted;
+    h->ext_rejected = rejected;
+    h->lay_rejected = layers;
+    return rc;
+  }
+  return present_extended(h, rgb, w, hgt, pitch, sequence, ext);
+}
+
+static int present_extended(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch, uint64_t sequence, const SvExtendedSurface *ext) {
   /* SEG-121: a surface produced under a higher level than the one now requested (the user stepped down while a frame was pending) is stale for presentation: the picture shown
    * must never contain Level 3 sprites once Level 2 or Original is selected. */
   const int offered = ext != NULL && ext->status != SV_WS_UNAVAILABLE && ext->sequence == sequence;

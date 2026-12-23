@@ -100,7 +100,17 @@ typedef struct GenesisZ80Machine {
    * the next one: the reset Z80 runs the registered image from its architectural reset state and the RAM-backed guard is unchanged. 0 = the
    * Genesis behaviour (the fault is permanent for the run, contract section 18). */
   uint8_t rearm_faulted_on_epoch;
+  /* ADR 0376: 1 = the narrower Genesis rule. A sound CPU isolated by a structural code mismatch is re-armed by a genuine image epoch only when that
+   * epoch uploads a REGISTERED image that has not itself been isolated in this run (`isolated_images`). Every other epoch leaves the CPU isolated:
+   * the same image again (a self-modifying driver would only fault again), a plain restart, and an unregistered image (never a stop). */
+  uint8_t rearm_on_other_image;
+  /* A build pass sets it: an unregistered image uploaded while the CPU is isolated is reported through on_unknown_image and stops the pass like any
+   * other, so that the build can register it. 0 = the product behaviour (the CPU stays isolated). */
+  uint8_t discover_while_isolated;
+  uint16_t isolated_images;              /* bit n-1: image ordinal n was isolated in this run (ordinals 1-16, the image ceiling) */
   uint32_t sound_recoveries;
+  uint32_t first_recovered_epoch;        /* image epochs seen at the first fault that a later epoch recovered (0: none); evidence only, not machine state */
+  uint64_t first_recovered_master_ticks;
 
   /* Opt-in aggregate evidence (counts only; never an address or value; SEG-032-T010). */
   uint64_t count_reset_assert, count_reset_release, count_busreq_assert, count_busreq_release, count_bank_writes, count_banked_reads;

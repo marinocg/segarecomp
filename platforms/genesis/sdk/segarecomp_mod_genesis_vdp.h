@@ -96,7 +96,7 @@ typedef struct SegaGenesisRenderApi {
 #endif
   /* Appended by SEG-148-T015 (ABI minor 7, ADR 0358; declare abi.minor = 7 and required_minor = 7, and read it only when `size` covers it). On the Genesis and the Sega CD tables alike. */
 #if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 7)
-  void *e_abi_minor_7_required_render[3]; /* a source that declares abi.minor < 7 does not see view_bound, suppress_sprites or scenery_approximate */
+  void *e_abi_minor_7_required_render[4]; /* a source that declares abi.minor < 7 does not see view_bound, suppress_sprites, scenery_approximate or scenery_column_scroll */
 #else
   /* Atomic staging of view-dependent output. Legal only inside a `render` callback; needs only the render API. Declares that this callback's `components` (SEGA_GEN_COMPONENT_HUD and/or
    * SEGA_GEN_COMPONENT_SPRITES; anything else, or 0, is a range fault) were laid out for the view this callback declared: its `view_left` placement and/or its scenery windows / generic rows. Whenever the host
@@ -124,11 +124,21 @@ typedef struct SegaGenesisRenderApi {
    * plane stays an authored row). It is not a fault or a refusal, and it hides none: a cell the windows do not answer still fails. A mark alone serves nothing, and a row whose plane is left to the generic
    * extension (no window) is unaffected. Committed with the callback's other output and bound to exactly the frame it described. A provider that never calls it behaves exactly as before. */
   int (*scenery_approximate)(uint32_t plane, const uint8_t *mask, uint32_t rows, uint32_t mask_bytes);
+  /* The vertical scroll of 2-cell column groups VSRAM has no entry for (per-column vertical scroll only; ignored on lines that scroll the whole plane). Available only when `scenery.words` was granted
+   * (otherwise SEGA_MOD_E_CAPABILITY, a fault of the callback); legal only inside a `render` callback. Group g covers the screen columns [f + 16 g, f + 16 g + 16), f = the plane's horizontal scroll modulo 16:
+   * groups 0..19 (H32: 0..15) are the VSRAM entries, group -1 is the partly shown column at the picture's left edge and what lies beside it. `vscroll[i]` is the value of group first + i, as VSRAM would hold it;
+   * first >= SEGA_GEN_COLUMN_SCROLL_FIRST, 1..SEGA_GEN_COLUMN_SCROLL_COUNT values, none beyond FIRST + COUNT; anything else, or a second submission for the same plane in one callback, is a range fault. The
+   * values are copied. The VDP's own groups are never replaced. Beside the picture a group without a value shows the nearest group's. Inside the picture group -1 is used only when the picture is composed anew
+   * because the callback left out game sprites (suppress_sprites: a game often covers that column with sprites); otherwise the picture is the game's own. Presentation only, committed with the callback's other
+   * output and bound to exactly the frame it described. A provider that never calls it behaves exactly as before. */
+  int (*scenery_column_scroll)(uint32_t plane, int32_t first, const int16_t *vscroll, uint32_t count);
 #endif
 } SegaGenesisRenderApi;
 
 /* ADR 0320 decisions 6/7 (the values of the host's GENESIS_COMPAT_* so `requested` and the reasons of an ABI 1 provider carry over unchanged). */
 #define SEGA_GEN_SUPPRESS_SPRITES_MAX 80U /* SegaGenesisRenderApi::suppress_sprites (minor 7) */
+#define SEGA_GEN_COLUMN_SCROLL_FIRST (-10) /* SegaGenesisRenderApi::scenery_column_scroll (minor 7) */
+#define SEGA_GEN_COLUMN_SCROLL_COUNT 40
 #define SEGA_GEN_COMPONENT_HUD 1U      /* the fixed overlay, layers and virtual sprites' overlay carrier: output of overlay_* */
 #define SEGA_GEN_COMPONENT_SCENERY 2U  /* scenery windows */
 #define SEGA_GEN_COMPONENT_SPRITES 4U  /* virtual sprites */

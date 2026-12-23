@@ -14,6 +14,8 @@
 #include "segarecomp/machine/genesis/frontend.hpp"
 #include "segarecomp/machine/genesis/hybrid_admission.hpp"
 #include "segarecomp/machine/genesis/ml_admission.hpp"
+#include "segarecomp/machine/genesis/recompilation_map_admission.hpp"
+#include "segarecomp/cartridge_map.hpp"
 #include "segarecomp/machine/genesis/m68k_copy_alias.hpp"
 #include "segarecomp/machine/genesis/z80_materialization.hpp"
 #include "segarecomp/machine/genesis/z80_static_producer.hpp"
@@ -106,6 +108,11 @@ struct Options {
   // strictly; each M68K emission applies it only when its alias set equals the emission's (otherwise that emission is broad).
   std::optional<fs::path> admission_plan;
   std::optional<segarecomp::GenesisHybridAdmissionPlan> admission;
+  // ADR 0383: a cartridge recompilation map (`--recompilation-map`). It is the Optimized policy's most authoritative producer, so it selects that policy. Verified once
+  // in the analyze stage (a refusal is typed); independent of any mod.
+  std::optional<fs::path> recompilation_map;
+  std::string recompilation_map_sha256;
+  fs::path recompilation_map_original;   // the player's own cartridge, when a mod changed the image that is compiled (the map names the original)
   // SEG-047 (ADR 0096): the user-visible AOT optimization policy. `compatibility` (default): the broad immutable-ROM universe.
   // `optimized`: Genesis M68K selective admission proposed by the native frozen region model (never a user-configurable model);
   // any producer failure falls back to the broad universe (visible in status.json), and an explicit --admission-plan (exact map)
@@ -261,7 +268,7 @@ void stage(const char *name, const char *state) {
 
 std::optional<Options> parse_options(int argc, char **argv) {
   Options options;
-  bool have_rom = false, have_output = false, have_runtime = false, aot_model_given = false;
+  bool have_rom = false, have_output = false, have_runtime = false, aot_model_given = false, aot_policy_given = false;
   for (int i = 2; i < argc; i += 2) {
     const std::string_view key = argv[i];
     if (i + 1 >= argc) return std::nullopt;
@@ -284,7 +291,8 @@ std::optional<Options> parse_options(int argc, char **argv) {
     else if (key == "--runtime-optimize") options.runtime_optimize = value;
     else if (key == "--jobs") options.jobs = static_cast<unsigned>(std::max(0, std::atoi(value.c_str())));
     else if (key == "--admission-plan" && !options.admission_plan) options.admission_plan = fs::path(value);
-    else if (key == "--aot-policy" && (value == "compatibility" || value == "optimized")) options.aot_policy = value;
+    else if (key == "--aot-policy" && (value == "compatibility" || value == "optimized")) { options.aot_policy = value; aot_policy_given = true; }
+    else if (key == "--recompilation-map" && !options.recompilation_map && !value.empty()) options.recompilation_map = fs::path(value);
     else if (key == "--hint-alias-discovery" && (value == "0" || value == "1")) options.hint_alias_discovery = value == "1";
     else if (key == "--z80-static" && (value == "0" || value == "1")) options.z80_static = value == "1";
     else if (key == "--z80-alternatives" && (value == "0" || value == "1")) options.z80_alternatives = value == "1";
@@ -309,6 +317,10 @@ std::optional<Options> parse_options(int argc, char **argv) {
   if (options.optimize != "0" && options.optimize != "1" && options.optimize != "2") return std::nullopt;
   if (!options.runtime_optimize.empty() && options.runtime_optimize != "0" && options.runtime_optimize != "1" && options.runtime_optimize != "2") return std::nullopt;
   if (options.sdl3_include.has_value() != options.sdl3_lib.has_value()) return std::nullopt;
+  if (options.recompilation_map) {   // Compatibility means "everything": a map contradicts it, and a plan file is another explicit authority
+    if (options.admission_plan || (aot_policy_given && options.aot_policy != "optimized") || options.platform == "master-system") return std::nullopt;
+    options.aot_policy = "optimized";
+  }
   if (options.aot_model == "gen2" && options.aot_policy != "optimized") return std::nullopt;  // gen2 is an opt-in of Optimized, never a policy
   if (!options.platform.empty() && options.platform != "genesis" && options.platform != "master-system") return std::nullopt;
   if ((options.sound_driver == "gems" || options.sound_driver == "krisalis") && options.platform == "master-system") return std::nullopt;   // a Genesis sound driver
@@ -761,6 +773,7 @@ class ProcessPassRunner final : public gz80::PassRunner {
     build_.failure_diagnostic.clear();
     return build_.prepare(registry);
   }
+  bool keep_isolated() override { return keep_isolated_ = true; }
   gz80::PrepareFailure prepare_failure() const override { return {build_.failure_stage, build_.failure_diagnostic}; }
 
   gz80::PassObservation run() override {
@@ -771,6 +784,7 @@ class ProcessPassRunner final : public gz80::PassRunner {
     Environment environment{{"SEGARECOMP_MATERIALIZE_DIR", build_.pass_dir.string()},
                             {"SEGARECOMP_MATERIALIZE_FRAMES", std::to_string(gz80::kObservationFrames)}};
     environment.emplace_back("SEGARECOMP_GENESIS_REGION", build_.pass_region);
+    if (keep_isolated_) environment.emplace_back("SEGARECOMP_MATERIALIZE_KEEP_ISOLATED", "1");
     if (build_.options.hint_alias_discovery) environment.emplace_back("SEGARECOMP_GENESIS_HINT", "strict");
     const fs::path pass_log = build_.pass_dir / "pass.log";
     const int rc = run_process({build_.pass_executable.string(), "--instruction-budget", std::to_string(gz80::kPassInstructionBudget)},
@@ -793,6 +807,13 @@ class ProcessPassRunner final : public gz80::PassRunner {
         if (!in || (kind != "z80_code_mismatch" && kind != "z80_native_driver_fault") || observed.sound_fault) { well_formed = false; break; }
         fault.native_driver = kind == "z80_native_driver_fault";
         observed.sound_fault = fault;
+      }
+      else if (key == "sound_recovered") {   // ADR 0376
+        std::uint32_t recoveries = 0;
+        gz80::SoundFault fault;
+        in >> recoveries >> fault.epochs >> fault.master_ticks;
+        if (!in || recoveries == 0 || observed.recovered_fault) { well_formed = false; break; }
+        observed.recovered_fault = fault;
       }
       else if (key == "native") {   // ADR 0291: aggregates of the native replacement (counts and stable names only)
         GenesisSoundBuild::NativeObservation seen;
@@ -839,6 +860,7 @@ class ProcessPassRunner final : public gz80::PassRunner {
 
  private:
   GenesisSoundBuild &build_;
+  bool keep_isolated_ = false;  // ADR 0376
 };
 
 // The Genesis M68K side of one build: the image and its reset analysis, and where the generated M68K C is emitted.
@@ -925,6 +947,7 @@ std::string aot_policy_json(const Options &options, const Log &log, const std::s
   const bool gen2_request = options.aot_policy == "optimized" && options.aot_model == "gen2";
   const auto requested_family = gen2_request ? segarecomp::GenesisMlModelFamily::gen2 : segarecomp::GenesisMlModelFamily::v1;
   const bool ml_effective = effective == "ml_region" || effective == "ml_region_gen2";
+  const bool map_effective = effective == segarecomp::genesis_recompilation_map_producer;
   const std::string fallback_class(segarecomp::genesis_ml_fallback_class(reason));
   std::string json = ",\"aot_policy\":{\"requested\":\"" + options.aot_policy + "\",\"requested_model\":\"" +
                      (options.aot_policy == "optimized" ? options.aot_model : std::string("none")) + "\",\"effective\":\"" + safe(effective) +
@@ -951,11 +974,17 @@ std::string aot_policy_json(const Options &options, const Log &log, const std::s
     if (kv.count("closure") != 0U)  // SEG-122-T010: K is the closure of the proposal (RAM-thunk emission); aggregates only
       json += ",\"region_closure\":\"" + safe(kv["closure"]) + "\",\"added\":" + number("added") + ",\"roots_added\":" + number("roots_added") + ",\"ram_thunks\":" + number("thunks");
   }
+  if (map_effective) {   // ADR 0383: counts and digests only
+    for (const auto &[key, name] : {std::pair{"map", "map_sha256"}, std::pair{"k_sha256", "k_sha256"}}) json += std::string(",\"") + name + "\":\"" + safe(kv[key]) + "\"";
+    for (const char *key : {"roots", "hook_roots", "open_ends", "changed_roots", "universe", "k0", "k", "added", "rounds"}) json += std::string(",\"") + key + "\":" + safe(kv[key]);
+    const unsigned long long k = std::strtoull(kv["k"].c_str(), nullptr, 10), all = std::strtoull(kv["universe"].c_str(), nullptr, 10);
+    json += ",\"admitted_ppm\":" + std::to_string(all == 0U ? 0ULL : k * 1000000ULL / all);
+  }
   json += ",\"validator\":\"" + (ml_effective ? safe(kv["validator"]) : (kv.count("validator") != 0U ? safe(kv["validator"]) : std::string("not_run"))) + "\"";
   // Stable compatibility identity (ADR 0103): a pure function of the image, the requested policy/model, the effective producer and the admitted set.
   // Compatibility and Optimized builds never share an identity, a gen2 request never aliases a v1 one, and a fallback never aliases an ML build.
   const std::string identity = segarecomp::genesis_aot_build_identity(
-      {rom_sha256, options.aot_policy, requested_family, safe(effective), ml_effective ? safe(kv["k_sha256"]) : std::string()});
+      {rom_sha256, options.aot_policy, requested_family, safe(effective), ml_effective || map_effective ? safe(kv["k_sha256"]) : std::string()});
   json += ",\"policy_identity\":\"" + segarecomp::genesis_aot_policy_identity(options.aot_policy, requested_family) + "\",\"identity\":\"" + identity +
           "\",\"cache_reuse\":\"none\"";
   return json + "}";
@@ -1002,7 +1031,10 @@ bool emit_genesis_m68k(const Options &options, Log &log, const std::string &sha,
       log.line("m68k admission: broad for this emission (the plan's alias set differs)");
     }
   }
-  if (options.aot_policy == "optimized" && !options.admission)
+  if (options.recompilation_map) {
+    emit_args.insert(emit_args.end(), {"--immutable-rom-aot-recompilation-map", options.recompilation_map->string()});
+    if (!options.recompilation_map_original.empty()) emit_args.insert(emit_args.end(), {"--immutable-rom-aot-recompilation-map-original", options.recompilation_map_original.string()});
+  } else if (options.aot_policy == "optimized" && !options.admission)
     emit_args.push_back(options.aot_model == "gen2" ? "--immutable-rom-aot-ml-gen2-admission" : "--immutable-rom-aot-ml-admission");
   log.admission_line.clear();
   emit_args.insert(emit_args.end(), {"--generated-c-output", route.source.string(), "--generated-c-shard-dir", route.shard_dir.string()});
@@ -1634,7 +1666,7 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
       // An isolated sound CPU (structural mutation) is not verified: the static snapshot differs from the observed one only outside the written
       // extents, which the activation signature cannot see; the RAM-backed guard may then fault on carry-over bytes the Z80 itself wrote, or a
       // static image may be one the legacy fixed point never registers. The legacy registry is the only reference for such a run.
-      if (contradiction.empty() && summary.sound_fault) contradiction = "sound_fault_requires_observed_registry";
+      if (contradiction.empty() && (summary.sound_fault || summary.recovered_fault)) contradiction = "sound_fault_requires_observed_registry";
     }
     if (!contradiction.empty()) {
       log.line("z80 static CONTRADICTED by the verification run (" + contradiction + "): discarding the static registry, running the unchanged fixed point");
@@ -1690,8 +1722,18 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
     audio_record.native_images = chosen->native_images;
     audio_record.original_images = chosen->original_images;
     audio_record.signature_prefix = chosen->signature_prefix;
-    if (summary.sound_fault_image && options.sound_driver == "auto") {   // describe (and later analyse) the image that actually faulted when it is a verified one
-      const std::string faulting = gz80::to_hex(*summary.sound_fault_image);
+    // ADR 0376: a fault that a later upload recovered is no degraded result, but it still selects a replacement when the image it isolated is a verified one.
+    std::optional<gz80::SoundFault> selecting_fault = summary.sound_fault;
+    std::optional<gz80::Digest> selecting_image = summary.sound_fault_image;
+    if (!selecting_fault && summary.recovered_fault && summary.recovered_fault_image &&
+        std::any_of(matches.begin(), matches.end(), [&](const FamilyMatch &match) {
+          return std::any_of(match.catalog.begin(), match.catalog.end(), [&](const VerifiedImage &entry) { return entry.signature == gz80::to_hex(*summary.recovered_fault_image); });
+        })) {
+      selecting_fault = summary.recovered_fault;
+      selecting_image = summary.recovered_fault_image;
+    }
+    if (selecting_image && options.sound_driver == "auto") {   // describe (and later analyse) the image that actually faulted when it is a verified one
+      const std::string faulting = gz80::to_hex(*selecting_image);
       bool found = false;
       for (auto &match : matches) {
         for (const auto &image : registry.images()) {
@@ -1718,14 +1760,14 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
     }
     if (options.sound_driver == "auto") {
       // The fault must come from the catalog-qualified image itself: a program with several Z80 images, one of them verified and a different one faulting, is not evidence for it.
-      const bool fault_from_verified_image = summary.sound_fault_image.has_value() && std::any_of(chosen->catalog.begin(), chosen->catalog.end(), [&](const VerifiedImage &entry) {
-        return entry.signature == gz80::to_hex(*summary.sound_fault_image);
+      const bool fault_from_verified_image = selecting_image.has_value() && std::any_of(chosen->catalog.begin(), chosen->catalog.end(), [&](const VerifiedImage &entry) {
+        return entry.signature == gz80::to_hex(*selecting_image);
       });
-      if (summary.sound_fault && !summary.sound_fault->native_driver && first_verified != nullptr && fault_from_verified_image) {
+      if (selecting_fault && !selecting_fault->native_driver && first_verified != nullptr && fault_from_verified_image) {
         // The evidence: the original AOT of this very game isolated its sound CPU (a structural code mismatch), and the uploaded image is a verified GEMS image.
         options.sound_auto_evidence.present = true;
         options.sound_auto_evidence.original_outcome = "structural_code_mismatch";
-        options.sound_auto_evidence.fault_frame = summary.sound_fault->master_ticks / (3420U * 262U /* NTSC master ticks per frame */);
+        options.sound_auto_evidence.fault_frame = selecting_fault->master_ticks / (3420U * 262U /* NTSC master ticks per frame */);
         options.sound_auto_evidence.static_candidates = audio_record.structural_candidates;
         options.sound_retry_driver = chosen->family->name;
         log.line("sound driver: the original AOT isolated the sound CPU (structural_code_mismatch) and the uploaded image is a verified " + audio_record.driver + " " + audio_record.version +
@@ -1884,6 +1926,9 @@ int build_genesis_program(Options &options, Log &log, const std::string &sha, co
                  (summary.sound_fault ? ",\"sound_fault_epochs\":" + std::to_string(summary.sound_fault->epochs) +
                                             ",\"sound_fault_frame\":" + std::to_string(summary.sound_fault->master_ticks / (3420U * 262U /* NTSC master ticks per frame */))
                                       : std::string()) +
+                 (summary.recovered_fault ? ",\"sound_recovered_epochs\":" + std::to_string(summary.recovered_fault->epochs) +
+                                                ",\"sound_recovered_frame\":" + std::to_string(summary.recovered_fault->master_ticks / (3420U * 262U))
+                                          : std::string()) +
                  ",\"prepare_generations\":" + std::to_string(build.z80_prepares) + ",\"verification_runs\":" + std::to_string(summary.total_runs - summary.discovery_runs) + "}";
   if (options.z80_static) {
     // ADR 0277: sanitized aggregates of the static producer (counts and typed classes only; no byte, address or hash).
@@ -1942,6 +1987,7 @@ int segarecomp_build_command(int argc, char **argv) {
     inputs.insert(inputs.end(), options.set_packages.begin(), options.set_packages.end());
     if (options.mapper_manifest) inputs.push_back(*options.mapper_manifest);
     if (options.admission_plan) inputs.push_back(*options.admission_plan);
+    if (options.recompilation_map) inputs.push_back(*options.recompilation_map);
     std::vector<fs::path> extra;
     if (!options.performance_report.empty()) extra.push_back(options.performance_report);
     if (const auto conflict = segarecomp_cli::build_output_conflict(options.output, inputs, extra)) {
@@ -2100,6 +2146,7 @@ std::optional<SmsModRefusal> prepare_set_route(Options &options, Log &log, const
   }
   if (!options.platform.empty() && options.platform != set.platform) return SmsModRefusal{"The mod set targets another platform than --platform names.", "E_SET_PLATFORM"};
   const bool sms_set = set.platform == "master-system";
+  if (sms_set && options.recompilation_map) return SmsModRefusal{"A cartridge recompilation map applies only to Genesis images.", "MAP_NOT_APPLICABLE"};
   if (sms_set && (options.admission_plan || (!options.mapper.empty() && options.mapper != set.mapper)))
     return SmsModRefusal{"The mod set declares the cartridge mapper \"" + set.mapper + "\" for this image; another declaration conflicts with it.", "E_SET_SOURCE"};
   std::error_code ec;
@@ -2193,6 +2240,7 @@ int run_build(Options options) {
   std::string data_status;     // SMS: the status.json data_mod member of a patched variant
   std::string m68k_images;     // Genesis: sanitized provenance JSON of the M68K executable images
   std::optional<segarecomp::GenesisResetImageReport> genesis_reset;  // Genesis: the accepted reset analysis
+  const fs::path given_rom = options.rom;   // a mod route below replaces `options.rom` by the image it composes
   try {
     // ---- analyze ----
     stage("analyze", "begin");
@@ -2452,6 +2500,20 @@ int run_build(Options options) {
     sms::IngestOptions ingest_options;
     if (target == Target::master_system && options.admission)
       return fail(options, log, sha, "analyze", 1, "A hybrid admission plan applies only to Genesis images.", "ADMISSION_NOT_APPLICABLE");
+    if (options.recompilation_map) {   // ADR 0383: verified here, so a wrong file is a typed refusal before anything is generated; the emitter re-reads and admits it
+      if (target == Target::master_system) return fail(options, log, sha, "analyze", 1, "A cartridge recompilation map applies only to Genesis images.", "MAP_NOT_APPLICABLE");
+      std::ifstream in(*options.recompilation_map, std::ios::binary);
+      const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      const auto parsed = segarecomp::cartridge_map::parse(text);
+      if (!parsed.map) return fail(options, log, sha, "analyze", 1, "The recompilation map is not valid: " + parsed.error + ".", "MAP_INVALID");
+      if (parsed.map->cartridge != sha) {   // the map of the original cartridge also serves a build whose mods changed it; the emitter compares the two images
+        if (given_rom == options.rom || parsed.map->cartridge != segarecomp::sha256_hex(segarecomp::read_binary(given_rom)))
+          return fail(options, log, sha, "analyze", 1, "The recompilation map is for another cartridge image.", "MAP_OTHER_CARTRIDGE");
+        options.recompilation_map_original = given_rom;
+      }
+      options.recompilation_map_sha256 = segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(text.data()), text.size()});
+      log.line("recompilation map: sha256=" + options.recompilation_map_sha256 + " roots=" + std::to_string(parsed.map->roots.size()) + " evidence=" + parsed.map->evidence);
+    }
     // SEG-057-T002: the Genesis model families (v1, gen2) are not Z80 model names; the SMS Optimized policy has exactly one frozen model.
     if (target == Target::master_system && options.aot_model != "v1")
       return fail(options, log, sha, "analyze", 1, "--aot-model applies only to Genesis images.", "MODEL_NOT_APPLICABLE");

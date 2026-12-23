@@ -13,6 +13,10 @@ run time); a region that misses code makes the program stop fail-closed (typed s
 `--admission-plan` (an exact source/recomp-map plan) outranks Optimized. Master System images have no Optimized producer: the request is
 reported as a fallback (`platform_not_applicable`) **until SEG-057-T002, which adds the experimental Master System policy described below**.
 
+### Recompilation map (ADR 0383)
+
+`--recompilation-map <file>` implies `optimized` and replaces the model for one exact cartridge by the code roots the map names. See [cartridge-recompilation-map.md](../product/cartridge-recompilation-map.md).
+
 ### Experimental model opt-in (SEG-049)
 
 `optimized` means the SEG-047 **v1** producer. A second-generation producer (`gen2`: frozen M3 CNN + B35 rank-budget selection, ADR 0100-0102) exists as an
@@ -36,7 +40,7 @@ Every successful build writes `status.json` with an always-present `aot_policy` 
 "aot_policy": {
   "requested": "optimized",            // compatibility | optimized
   "requested_model": "gen2",           // none | v1 | gen2
-  "effective": "ml_region_gen2",       // broad | ml_region (v1) | ml_region_gen2 | admission_plan  (the producer that actually ran)
+  "effective": "ml_region_gen2",       // broad | ml_region (v1) | ml_region_gen2 | admission_plan | recompilation_map  (the producer that actually ran)
   "fallback": false,                   // true when Optimized fell back to broad
   "reason": "none",                    // none | exact_plan_precedence | platform_not_applicable | model_identity | rom_size | token_range |
                                        // non_finite_score | empty_proposal | prune_rejected | validator_rejected | no_analysis | no_report | plan_alias_set_mismatch

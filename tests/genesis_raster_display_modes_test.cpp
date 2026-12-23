@@ -275,8 +275,12 @@ void test_vertical_scroll_modes() {
   check(render(s, frame.get()), "mixed vertical+horizontal modes render");
   bad = 0;
   for (unsigned y = 0; y < 224U; ++y)
-    for (unsigned x = 0; x < 320U; ++x)
-      if (!is_color(*frame, x, y, 1U + (unsigned)mod(mod((int)y + group_vs(x / 16U), 256) / 8, 14))) ++bad;
+    for (unsigned x = 0; x < 320U; ++x) {
+      // ADR 0380: the groups start at the line's horizontal scroll modulo 16 (here 0 or 8); left of them both planes' last entries are ANDed (Plane B's is 0).
+      const unsigned fine = (unsigned)mod((int)(y % 5U) * 8 - 16, 16);
+      const int vs = x < fine ? 0 : group_vs((x - fine) / 16U);
+      if (!is_color(*frame, x, y, 1U + (unsigned)mod(mod((int)y + vs, 256) / 8, 14))) ++bad;
+    }
   check(bad == 0, "mixed scroll modes compose without interfering");
 }
 

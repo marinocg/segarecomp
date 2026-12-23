@@ -37,6 +37,7 @@ void sv_video_defaults(SvVideoSettings *v) {
   v->preset = SV_CRT_PIXEL_PERFECT;
   v->brightness = 100;
   v->widescreen_width = SV_WS_WIDTH_DEFAULT;
+  v->stereo_depth = SV_STEREO_DEPTH_DEFAULT;
 }
 
 void sv_apply_crt_preset(SvVideoSettings *v, SvCrtPreset preset) {
@@ -107,12 +108,18 @@ void sv_settings_sanitize(SvSettings *s) {
   v->vsync = v->vsync != 0;
   v->show_fps = v->show_fps != 0;
   v->perf_overlay = clampi(v->perf_overlay, 0, 2);
+  if ((unsigned)v->stereo >= (unsigned)SV_STEREO_COUNT) v->stereo = SV_STEREO_OFF;
+  if ((unsigned)v->volume >= (unsigned)SV_VOLUME_COUNT) v->volume = SV_VOLUME_OFF;
+  v->stereo_depth = clampi(v->stereo_depth, SV_STEREO_DEPTH_MIN, SV_STEREO_DEPTH_MAX);
+  if (v->fps_target != SV_FPS_CONSOLE && v->fps_target != SV_FPS_DISPLAY && (v->fps_target < SV_FPS_MIN || v->fps_target > SV_FPS_MAX)) v->fps_target = SV_FPS_CONSOLE;
+  if ((unsigned)v->blend >= (unsigned)SV_BLEND_COUNT) v->blend = SV_BLEND_OFF;
   v->window_w = (v->window_w >= 160 && v->window_w <= 16384) ? v->window_w : 0;
   v->window_h = (v->window_h >= 120 && v->window_h <= 16384) ? v->window_h : 0;
   s->audio.volume = clampi(s->audio.volume, 0, 100);
   s->audio.muted = s->audio.muted != 0;
   s->deadzone = clampi(s->deadzone, 5, 60);
   s->rumble = s->rumble != 0;
+  s->cpu_speed = clampi(s->cpu_speed, 0, SV_CPU_SPEED_MAX);
   if (s->menu_key <= 0 || s->menu_key >= 512) s->menu_key = SV_KEY_ESCAPE;
   s->pad_name[sizeof s->pad_name - 1u] = '\0';
   for (sys = 0; sys < SV_SYSTEM_COUNT; ++sys)
@@ -206,12 +213,18 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.vsync") == 0) s->video.vsync = v;
   else if (strcmp(key, "video.show_fps") == 0) s->video.show_fps = v;
   else if (strcmp(key, "video.perf_overlay") == 0) s->video.perf_overlay = v;
+  else if (strcmp(key, "video.stereo") == 0) s->video.stereo = (SvStereoMode)v;
+  else if (strcmp(key, "video.volume3d") == 0) s->video.volume = (SvVolumeMode)v;
+  else if (strcmp(key, "video.stereo_depth") == 0) s->video.stereo_depth = v;
+  else if (strcmp(key, "video.fps_target") == 0) s->video.fps_target = v;
+  else if (strcmp(key, "video.blend") == 0) s->video.blend = (SvBlendMode)v;
   else if (strcmp(key, "video.window_w") == 0) s->video.window_w = v;
   else if (strcmp(key, "video.window_h") == 0) s->video.window_h = v;
   else if (strcmp(key, "audio.volume") == 0) s->audio.volume = v;
   else if (strcmp(key, "audio.muted") == 0) s->audio.muted = v;
   else if (strcmp(key, "input.deadzone") == 0) s->deadzone = v;
   else if (strcmp(key, "input.rumble") == 0) s->rumble = v;
+  else if (strcmp(key, "system.cpu_speed") == 0) s->cpu_speed = v;
   else if (strcmp(key, "input.menu_key") == 0) s->menu_key = v;
   else if (match_binding(key, &sys, &player, &action, &is_pad)) { if (is_pad) s->bind[sys].pad[player][action] = v; else s->bind[sys].key[player][action] = v; }
   else return 0;
@@ -251,6 +264,13 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   EMIT("video.bloom=%d\nvideo.brightness=%d\nvideo.vsync=%d\nvideo.show_fps=%d\nvideo.window_w=%d\nvideo.window_h=%d\n", s->video.bloom, s->video.brightness,
        s->video.vsync, s->video.show_fps, s->video.window_w, s->video.window_h);
   if (s->video.perf_overlay != 0) EMIT("video.perf_overlay=%d\n", s->video.perf_overlay);   /* SEG-125: written only when on, so existing settings files are byte-identical */
+  /* ADR 0377: written only when they differ from the defaults, for the same reason */
+  if (s->video.stereo != SV_STEREO_OFF) EMIT("video.stereo=%d\n", (int)s->video.stereo);
+  if (s->video.volume != SV_VOLUME_OFF) EMIT("video.volume3d=%d\n", (int)s->video.volume);
+  if (s->video.stereo_depth != SV_STEREO_DEPTH_DEFAULT) EMIT("video.stereo_depth=%d\n", s->video.stereo_depth);
+  if (s->video.fps_target != SV_FPS_CONSOLE) EMIT("video.fps_target=%d\n", s->video.fps_target);
+  if (s->video.blend != SV_BLEND_OFF) EMIT("video.blend=%d\n", (int)s->video.blend);
+  if (s->cpu_speed != 0) EMIT("system.cpu_speed=%d\n", s->cpu_speed);
   EMIT("video.widescreen=%s\n", widescreen_keys[(unsigned)s->video.widescreen < SV_WIDESCREEN_COUNT ? s->video.widescreen : SV_WIDESCREEN_ORIGINAL]);
   EMIT("video.widescreen_side_style=%s\n", side_style_keys[(unsigned)s->video.widescreen_side_style < SV_SIDE_COUNT ? s->video.widescreen_side_style : SV_SIDE_COMFORT]);
   EMIT("video.widescreen_width=%d\n", s->video.widescreen_width);
@@ -552,11 +572,79 @@ int sv_patch_defaults_apply(SvSettings *settings, const char *widescreen, const 
   return 0;
 }
 
-size_t sv_profile_load(SvSettings *settings, const char *path) {
+/* ADR 0381. The names and values are those of the package manifest (libs/media presentation_options()); `key` is the settings-file key of the same option. */
+typedef struct OptionValue { const char *name; int value; } OptionValue;
+static const struct { const char *name, *key; unsigned bit; OptionValue values[10]; } k_options[] = {
+  {"dither_blending", "video.blend=", SV_OPT_BLEND, {{"off", SV_BLEND_OFF}, {"checkerboard", SV_BLEND_CHECKER}, {"lines", SV_BLEND_CHECKER_LINES}}},
+  {"processor_speed", "system.cpu_speed=", SV_OPT_CPU, {{"original", 0}, {"117", 1}, {"140", 2}, {"175", 3}, {"233", 4}}},
+  {"smooth_motion", "video.fps_target=", SV_OPT_FPS, {{"off", SV_FPS_CONSOLE}, {"display", SV_FPS_DISPLAY}, {"90", 90}, {"120", 120}, {"144", 144}, {"165", 165}, {"240", 240}, {"360", 360}, {"480", 480}}},
+  {"stereo_3d", "video.stereo=", SV_OPT_STEREO, {{"off", SV_STEREO_OFF}, {"red_cyan", SV_STEREO_RED_CYAN}, {"green_magenta", SV_STEREO_GREEN_MAGENTA}}},
+  {"volume_3d", "video.volume3d=", SV_OPT_VOLUME, {{"off", SV_VOLUME_OFF}, {"subtle", SV_VOLUME_SUBTLE}, {"strong", SV_VOLUME_STRONG}, {"extreme", SV_VOLUME_EXTREME}}},
+};
+#define K_OPTIONS (sizeof k_options / sizeof k_options[0])
+
+static int option_get(const SvSettings *s, unsigned bit) {
+  switch (bit) {
+    case SV_OPT_BLEND: return (int)s->video.blend;
+    case SV_OPT_CPU: return s->cpu_speed;
+    case SV_OPT_FPS: return s->video.fps_target;
+    case SV_OPT_STEREO: return (int)s->video.stereo;
+    default: return (int)s->video.volume;
+  }
+}
+static void option_set(SvSettings *s, unsigned bit, int v) {
+  switch (bit) {
+    case SV_OPT_BLEND: s->video.blend = (SvBlendMode)v; break;
+    case SV_OPT_CPU: s->cpu_speed = v; break;
+    case SV_OPT_FPS: s->video.fps_target = v; break;
+    case SV_OPT_STEREO: s->video.stereo = (SvStereoMode)v; break;
+    default: s->video.volume = (SvVolumeMode)v; break;
+  }
+}
+
+void sv_options_copy(SvSettings *to, const SvSettings *from, unsigned options) {
+  size_t i;
+  for (i = 0; i < K_OPTIONS; ++i) if ((options & k_options[i].bit) != 0u) option_set(to, k_options[i].bit, option_get(from, k_options[i].bit));
+}
+int sv_options_equal(const SvSettings *a, const SvSettings *b, unsigned options) {
+  size_t i;
+  for (i = 0; i < K_OPTIONS; ++i) if ((options & k_options[i].bit) != 0u && option_get(a, k_options[i].bit) != option_get(b, k_options[i].bit)) return 0;
+  return 1;
+}
+
+int sv_patch_options_apply(SvSettings *settings, const char *text, unsigned *stated) {
+  SvSettings out;
+  unsigned bits = 0u;
+  const char *p = text;
+  if (settings == NULL || stated == NULL) return -1;
+  *stated = 0u;
+  if (text == NULL || *text == '\0') return 0;
+  out = *settings;
+  for (;;) {
+    const size_t len = strcspn(p, ";"), name = strcspn(p, "=;");
+    size_t i, v = 0;
+    for (i = 0; i < K_OPTIONS; ++i) if (strlen(k_options[i].name) == name && strncmp(p, k_options[i].name, name) == 0) break;
+    if (i == K_OPTIONS || name >= len || (bits & k_options[i].bit) != 0u) return -1;
+    while (v < 10u && k_options[i].values[v].name != NULL &&
+           (strlen(k_options[i].values[v].name) != len - name - 1u || strncmp(p + name + 1u, k_options[i].values[v].name, len - name - 1u) != 0)) ++v;
+    if (v == 10u || k_options[i].values[v].name == NULL) return -1;
+    option_set(&out, k_options[i].bit, k_options[i].values[v].value);
+    bits |= k_options[i].bit;
+    if (p[len] == '\0') break;
+    p += len + 1u;
+  }
+  *settings = out;
+  *stated = bits;
+  return 0;
+}
+
+size_t sv_profile_load(SvSettings *settings, const char *path) { return sv_profile_load_options(settings, path, 0u); }
+
+size_t sv_profile_load_options(SvSettings *settings, const char *path, unsigned options) {
   static char buffer[4096];
   SvSettings tmp;
   FILE *f;
-  size_t n, applied = 0;
+  size_t n, i, applied = 0;
   const char *p;
   if (settings == NULL || path == NULL || *path == '\0') return 0;
   f = fopen(path, "rb");
@@ -566,13 +654,17 @@ size_t sv_profile_load(SvSettings *settings, const char *path) {
   buffer[n] = '\0';
   tmp = *settings;
   (void)sv_settings_parse(&tmp, buffer, n);
-  /* only the three keys that the file actually states override; everything else (and every key it does not state) keeps the global value */
+  /* only the three keys (and the options asked for) that the file actually states override; everything else (and every key it does not state) keeps the global value */
   for (p = buffer; *p != '\0';) {
     const char *eol = strchr(p, '\n');
     const size_t len = eol != NULL ? (size_t)(eol - p) : strlen(p);
     if (len >= 17u && strncmp(p, "video.widescreen=", 17) == 0) { settings->video.widescreen = tmp.video.widescreen; ++applied; }
     else if (len >= 28u && strncmp(p, "video.widescreen_side_style=", 28) == 0) { settings->video.widescreen_side_style = tmp.video.widescreen_side_style; ++applied; }
     else if (len >= 23u && strncmp(p, "video.widescreen_width=", 23) == 0) { settings->video.widescreen_width = tmp.video.widescreen_width; ++applied; }
+    for (i = 0; i < K_OPTIONS; ++i) {
+      const size_t k = strlen(k_options[i].key);
+      if ((options & k_options[i].bit) != 0u && len >= k && strncmp(p, k_options[i].key, k) == 0) { sv_options_copy(settings, &tmp, k_options[i].bit); ++applied; }
+    }
     p = eol != NULL ? eol + 1 : p + len;
   }
   sv_settings_sanitize(settings);
@@ -580,17 +672,31 @@ size_t sv_profile_load(SvSettings *settings, const char *path) {
 }
 
 int sv_profile_save(const SvVideoSettings *video, const char *path) {
-  char text[256], temporary[1100];
+  SvSettings s;
+  if (video == NULL) return -1;
+  memset(&s, 0, sizeof s);
+  s.video = *video;
+  return sv_profile_save_options(&s, path, 0u);
+}
+
+int sv_profile_save_options(const SvSettings *settings, const char *path, unsigned options) {
+  char text[512], temporary[1100];
   int n;
+  size_t i;
   FILE *f;
   SvVideoSettings v;
-  if (video == NULL || path == NULL || *path == '\0' || strlen(path) > 1000u) return -1;
-  v = *video;
+  if (settings == NULL || path == NULL || *path == '\0' || strlen(path) > 1000u) return -1;
+  v = settings->video;
   n = snprintf(text, sizeof text, "video.widescreen=%s\nvideo.widescreen_side_style=%s\nvideo.widescreen_width=%d\n",
                widescreen_keys[(unsigned)v.widescreen < SV_WIDESCREEN_COUNT ? v.widescreen : SV_WIDESCREEN_ORIGINAL],
                side_style_keys[(unsigned)v.widescreen_side_style < SV_SIDE_COUNT ? v.widescreen_side_style : SV_SIDE_COMFORT],
                v.widescreen_width < 0 ? 0 : (v.widescreen_width > 100 ? 100 : v.widescreen_width));
   if (n <= 0 || (size_t)n >= sizeof text) return -1;
+  for (i = 0; i < K_OPTIONS; ++i) {
+    if ((options & k_options[i].bit) == 0u) continue;
+    n += snprintf(text + n, sizeof text - (size_t)n, "%s%d\n", k_options[i].key, option_get(settings, k_options[i].bit));
+    if ((size_t)n >= sizeof text) return -1;
+  }
   snprintf(temporary, sizeof temporary, "%s.tmp", path);
   f = fopen(temporary, "wb");
   if (f == NULL) return -1;

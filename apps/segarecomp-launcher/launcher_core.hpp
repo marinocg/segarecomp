@@ -64,6 +64,10 @@ struct RomView {
   // option only: a Master System request never carries or displays it.
   std::string aot_model = "v1";
   [[nodiscard]] bool optimized_gen2() const { return platform_id == "genesis" && optimized() && aot_model == "gen2"; }
+  // ADR 0383: the recompilation map Optimized compiles with (the exact image's code starts; recomp_maps.hpp), empty = none. Filled by maps::attach, independently of any mod.
+  std::filesystem::path recomp_map;
+  std::string recomp_map_sha256;
+  [[nodiscard]] bool uses_map() const { return platform_id == "genesis" && optimized() && !recomp_map_sha256.empty(); }
   // Genesis console region (SEG-055): a RUN-TIME choice exported to the game as SEGARECOMP_GENESIS_REGION; it is not part of the cache
   // identity (one native build serves every region). "usa" (default, the historical console), "japan", or "europe" (PAL: admitted, but the
   // machine runs at 60 Hz; 50 Hz timing is not implemented and the UI says so, see region_note). The initial value is a hint from
@@ -92,6 +96,7 @@ struct RomView {
   bool patch_native_approved = false;
   [[nodiscard]] bool patch_native() const { return !patch_native_source_sha256.empty(); }
   std::string patch_label;                     // "<name> <version>" (UI and logs only)
+  std::string patch_options;   // ADR 0381: the package's viewer options (presentation_options_text), handed over like the two below
   std::string patch_widescreen, patch_side_style;   // the verified package's typed presentation defaults ("" = none); handed to the viewer, never provenance
   [[nodiscard]] bool patched() const { return !patch_identity.empty(); }
   // SEG-137-T007 (ADR 0296): a single-mod Luau-only schema 3 package selected as this game's version (mutually exclusive with a schema 1/2 patch). `path` and `sha256` stay the ORIGINAL game; the
@@ -131,7 +136,7 @@ struct RegionHint { std::string region = "usa"; bool ambiguous = false; };
 // Region profiles the runtime accepts: usa, japan and europe (Europe PAL runs on the 60 Hz schedule; 50 Hz timing is not implemented, see region_note).
 [[nodiscard]] bool region_executable(const std::string &region);
 // Empty when the game may be launched; otherwise the plain-language reason it must not be (an unknown region name).
-struct PresentationDefaults { std::string widescreen, side_style; bool operator==(const PresentationDefaults &) const = default; };   // "" = none stated
+struct PresentationDefaults { std::string widescreen, side_style, options; bool operator==(const PresentationDefaults &) const = default; };   // "" = none stated
 [[nodiscard]] std::string launch_refusal(const RomView &rom, PresentationDefaults *mod_defaults = nullptr);
 // Applies the per-launch environment of the child game to `environment` (never the launcher's own process environment).
 void apply_game_environment(SDL_Environment *environment, const RomView &rom);
@@ -208,6 +213,7 @@ struct PolicyReport {
   std::string fallback_class;   // stable class (none, producer_incompatible, producer_input, proposal_rejected, ...)
   std::string model_family;     // none | v1 | gen2
   std::string validator;        // accepted | rejected | not_run
+  std::string map_sha256;       // ADR 0383: the recompilation map the program was compiled with ("" = none)
   std::string model, rank_policy, policy_identity, identity;  // product-provided identities (diagnostics / staleness only)
   long long selected_ppm = -1, admitted_ppm = -1;             // parts per million; -1 when not reported
   bool fallback = false;        // Optimized was requested but the build is the broad (Compatibility) program
@@ -296,6 +302,9 @@ enum class RunVerdict { clean, unadmitted_pc, failed };
 // one-shot per user request (a Compatibility program can never classify as unadmitted_pc, and a second request is never made).
 struct RestartDecision { bool restart = false; RomView next; std::string notice; };
 [[nodiscard]] RestartDecision decide_after_exit(const RomView &rom, int exit_code, bool already_restarted);
+// The same decision for every console: a Genesis program says why it stopped in its run log, and its exit status is 0 then too (ADR 0383). An Optimized Genesis program that reached
+// code its map or model left out ends with the typed `unresolved_indirect_target` and restarts once, from reset, in Compatibility.
+[[nodiscard]] RestartDecision decide_after_stop(const RomView &rom, int exit_code, const std::filesystem::path &run_log, bool already_restarted);
 [[nodiscard]] std::string read_tail(const std::filesystem::path &path, std::size_t max_bytes);
 [[nodiscard]] std::string host_description();
 

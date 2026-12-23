@@ -29,6 +29,7 @@ import zipfile
 from launcher_mods_gui_test import MODS, OPEN, PAD_OPEN, Profile, Runner, expect, press, seek, sha, synthetic_rom
 
 URL = "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json"   # ADR 0351: the versioned format-3 document
+MAPS = "https://marinocg.github.io/segarecomp-patches/maps/genesis/index.json"   # ADR 0383: Prepare in Optimized asks once whether this game has a recompilation map
 INDEX = URL.rsplit("/", 1)[1]                                                 # its name on the fixture "server"
 REPOSITORY = "https://github.com/marinocg/segarecomp-patches"
 
@@ -190,11 +191,11 @@ def main():
 
         trace, made, builds = add_game("add with mod", expect(review_mod="catalog-fixture-mine") + shot("add-review-offer") + ["review_prepare", "frames 6", "catalog_wait", "frames 12"]
                                + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"])
-        r.expect("catalog=review_refresh" in trace and made == [URL, entries[0]["asset"]["url"]], f"the review fetches the catalog list; adding downloads the offered mod: {made} {trace!r}")
+        r.expect("catalog=review_refresh" in trace and made == [URL, entries[0]["asset"]["url"], MAPS], f"the review fetches the catalog list; adding downloads the offered mod: {made} {trace!r}")
         r.expect("mod_follow=selected" in trace and modded(builds), f"approved: the mod is selected and the modded version is the one prepared: {builds} {trace!r}")
         trace, made, builds = add_game("add without mod", expect(review_mod="catalog-fixture-mine") + ["review_mod_toggle 0", "frames 4"] + expect(review_mod="catalog-fixture-mine:off")
                                + ["review_prepare", "frames 10"])
-        r.expect(made == [URL] and original(builds) and "patch=preview_ok" not in trace, f"unticked: no download, the original is prepared: {made} {builds} {trace!r}")
+        r.expect(made == [URL, MAPS] and original(builds) and "patch=preview_ok" not in trace, f"unticked: no mod is downloaded, the original is prepared: {made} {builds} {trace!r}")
         trace, made, builds = add_game("add with mod, declined", ["review_prepare", "frames 6", "catalog_wait", "frames 12"] + expect(modal=1) + ["key Escape", "frames 12"])
         r.expect("mod_follow=fallback reason=not_installed" in trace and original(builds) and leftovers() == [], f"declined: nothing installed, the original is prepared: {builds} {trace!r}")
 

@@ -110,6 +110,8 @@ struct State {
   std::uint32_t staged_bound = 0, visible_bound = 0;
   // SEG-148-T015 (ADR 0360): the game sprite-table entries the callback asked to leave out of the presented picture (bit per entry), committed with its output.
   std::uint8_t staged_suppress[GENESIS_SPRITE_SUPPRESS_BYTES] = {}, visible_suppress[GENESIS_SPRITE_SUPPRESS_BYTES] = {};
+  GenesisVdpColumnScroll staged_columns = {}, visible_columns = {};   // ADR 0380
+  bool staged_columns_submitted[2] = {false, false};
   Presented p;
 };
 
@@ -327,6 +329,26 @@ inline int api_suppress_sprites(const std::uint8_t *entries, std::uint32_t count
   return SEGA_MOD_OK;
 }
 
+// SEG-153-T094 (ABI minor 7, ADR 0380): the vertical scroll of column groups beside the picture. Needs `scenery.words`; one submission per plane per callback.
+inline int api_scenery_column_scroll(std::uint32_t plane, std::int32_t first, const std::int16_t *vscroll, std::uint32_t count) {
+  if (!in_render()) return refused_phase();
+  if (!granted(SEGA_MOD_CAP_SCENERY_WORDS)) { fault("capability"); return SEGA_MOD_E_CAPABILITY; }
+  State &g = state();
+  if (plane > 1U || vscroll == nullptr || count == 0U || count > SEGA_GEN_COLUMN_SCROLL_COUNT || first < SEGA_GEN_COLUMN_SCROLL_FIRST ||
+      first - SEGA_GEN_COLUMN_SCROLL_FIRST > static_cast<std::int32_t>(SEGA_GEN_COLUMN_SCROLL_COUNT - count) || g.staged_columns_submitted[plane]) {
+    fault("range");
+    return SEGA_MOD_E_RANGE;
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const auto at = static_cast<std::size_t>(first - SEGA_GEN_COLUMN_SCROLL_FIRST) + i;
+    g.staged_columns.have[plane][at] = 1U;
+    g.staged_columns.value[plane][at] = vscroll[i];
+  }
+  g.staged_columns_submitted[plane] = true;
+  return SEGA_MOD_OK;
+}
+static_assert(SEGA_GEN_COLUMN_SCROLL_FIRST == GENESIS_VDP_COLUMN_FIRST && SEGA_GEN_COLUMN_SCROLL_COUNT == GENESIS_VDP_COLUMN_COUNT, "the SDK's column range is the renderer's");
+
 // SEG-152-T004 (ADR 0320 decision 5): the typed helper table re-exports the host's existing functions; there is no second VDP interpretation here.
 inline const SegaGenesisVdpHelpers *vdp_helpers() {
   static const SegaGenesisVdpHelpers table = [] {
@@ -350,7 +372,7 @@ static_assert(sizeof(SegaGenesisFrameLine) == sizeof(GenesisCompatLine) && offse
 inline const SegaGenesisRenderApi *render_api() {
   static const SegaGenesisRenderApi table = {sizeof(SegaGenesisRenderApi), api_overlay_layer, api_overlay_target, api_overlay_rect, api_overlay_text, api_scene, api_virtual_sprites, api_scenery_window, api_view_margin, api_view_left,
                                              {nullptr, nullptr, nullptr, nullptr}, api_overlay_bitmap, api_overlay_layer_bitmap, api_overlay_layer_clip, api_overlay_fallback, api_decline, api_scenery_generic_rows, api_scenery_row_origin,
-                                             api_view_bound, api_suppress_sprites, api_scenery_approximate};
+                                             api_view_bound, api_suppress_sprites, api_scenery_approximate, api_scenery_column_scroll};
   return &table;
 }
 
@@ -368,6 +390,8 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
     g.staged_bound = g.visible_bound = 0U;
     std::memset(g.staged_suppress, 0, sizeof g.staged_suppress);
     std::memset(g.visible_suppress, 0, sizeof g.visible_suppress);
+    g.staged_columns = g.visible_columns = GenesisVdpColumnScroll{};
+    g.staged_columns_submitted[0] = g.staged_columns_submitted[1] = false;
   }
   g.phase_entry(provider_state, host);
   if (render && g.bind.callback_ok()) {
@@ -386,6 +410,7 @@ inline void wrapped_phase(void *provider_state, const SegaModHost *host) {
     g.visible_left_margin = g.staged_left_margin;
     g.visible_bound = g.staged_bound;
     std::memcpy(g.visible_suppress, g.staged_suppress, sizeof g.visible_suppress);
+    g.visible_columns = g.staged_columns;
   }
   if (render) {
     g.staged_left_px = -1;
@@ -444,6 +469,7 @@ inline void prepare(void *, const GenesisCompatFrame *frame, GenesisCompatDecisi
   // SEG-140-T011: a window belongs to exactly one produced frame: the one the ordinary render callback describes (Binding::epoch_current), or the frame an exact-frame callback ran for. A window committed for any other
   // frame (a rewind, a load, a skipped callback), or none, is never served.
   const bool current = g.exact_served || (!exact && g.bind.epoch_current(g.visible_scenery_frame));
+  if (current && (g.staged_columns_submitted[0] || g.staged_columns_submitted[1])) genesis_vdp_column_scroll_set(&g.visible_columns);   // ADR 0380: the same epoch as the windows
   // ADR 0315: framing is a render-API feature of its own, independent of scenery: a provider with generic scenery can request a placement without claiming authored scenery. It is served only for the frame it was
   // declared for (the same epoch), only when it was computed for the margin this frame is produced with, and only inside the planned total; anything else is the centred layout.
   const bool declared = current && g.visible_left_px >= 0;

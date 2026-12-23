@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "sv_effects.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -89,6 +91,12 @@ typedef struct SvVideoSettings {
   SvSideStyle widescreen_side_style; /* SEG-123: side-area presentation of a generic extension, default Comfort */
   int widescreen_width;         /* SEG-123: target presentation aspect 0 (4:3) .. 100 (16:9), linear in the ratio; default 100 */
   SvDisplayRatio widescreen_ratio; /* SEG-139: exact target aspect (4:3 .. 32:9); {0, 0} (default) = unset: the legacy widescreen_width above applies unchanged. Global file only, never in a per-game profile */
+  /* ADR 0377: presentation effects; offered only when the console adapter names them (sv_host_set_effects). Defaults: all off. */
+  SvStereoMode stereo;          /* anaglyph 3D */
+  int stereo_depth;             /* SV_STEREO_DEPTH_MIN..MAX pixels between the eyes for the far plane */
+  int fps_target;               /* SV_FPS_CONSOLE, SV_FPS_DISPLAY or SV_FPS_MIN..MAX pictures per second */
+  SvBlendMode blend;            /* dither blending */
+  SvVolumeMode volume;          /* ADR 0379: solid layers with sides, shadows and light */
   int window_w, window_h;                /* last windowed size in points, 0 = default */
 } SvVideoSettings;
 
@@ -110,6 +118,7 @@ typedef struct SvSettings {
   int menu_key;      /* scancode of the pause-menu key; Escape always works too */
   SvBindings bind[SV_SYSTEM_COUNT];
   char pad_name[64]; /* preferred gamepad name for Player 1, empty = first connected */
+  int cpu_speed;     /* ADR 0378: 0 = the console's processor speed (default), 1..SV_CPU_SPEED_MAX = faster steps; offered only when the adapter names SV_FX_CPU. It changes the game's timing. */
   int rumble;        /* SEG-153-T085: 1 = a mod's rumble requests drive the gamepads (default), 0 = never */
   int ratio_rejected; /* SEG-139: transient, never saved: 1 when the loaded file held a video.widescreen_ratio that is not a valid 4:3..32:9 ratio and was ignored (the legacy width applies); cleared when the user picks an aspect */
 } SvSettings;
@@ -176,6 +185,16 @@ int sv_patch_profile_path(const char *settings_path, const char *platform, const
 /* Applies the patch defaults (either name may be NULL/empty = not stated) to settings->video.widescreen / widescreen_side_style by their exact stable names; the width is
  * never touched (it is inherited). Returns 0 when something valid was applied, -1 (nothing changed) for an unknown name or when nothing is stated. */
 int sv_patch_defaults_apply(SvSettings *settings, const char *widescreen, const char *side_style);
+/* ADR 0381: the other options a patch may start with, as `name=value;name=value` with the names and values of mod.toml's [presentation]. An option the patch states belongs
+ * to the variant's profile (saved there, never to the global file); one it does not state stays the player's global setting. */
+enum { SV_OPT_BLEND = 1, SV_OPT_CPU = 2, SV_OPT_FPS = 4, SV_OPT_STEREO = 8, SV_OPT_VOLUME = 16 };
+/* Applies the text and returns 0 with the SV_OPT_* bits it states (NULL/empty = none); -1 and nothing changed for anything unknown, repeated or malformed. */
+int sv_patch_options_apply(SvSettings *settings, const char *text, unsigned *stated);
+void sv_options_copy(SvSettings *to, const SvSettings *from, unsigned options);
+int sv_options_equal(const SvSettings *a, const SvSettings *b, unsigned options);
+/* sv_profile_load / sv_profile_save plus the named options. */
+size_t sv_profile_load_options(SvSettings *settings, const char *path, unsigned options);
+int sv_profile_save_options(const SvSettings *settings, const char *path, unsigned options);
 
 /* Conflicts. A key or pad button may drive only one action of one player of a console. Returns 1 and fills the owner when `code` is
  * already bound to something other than (player, action). */

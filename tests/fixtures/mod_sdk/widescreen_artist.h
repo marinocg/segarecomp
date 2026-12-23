@@ -31,6 +31,9 @@ typedef struct WidescreenState {
   uint32_t approx_probe;                  /* 1 NULL mask, 2 plane 2, 3 plane 0 twice, 4 rows approx_rows / mask_bytes approx_bytes / last byte approx_last; 5 only the call (capability probe); 6 the call at frame-end */
   uint32_t approx_rows, approx_bytes, approx_last;
   int approx_status;
+  /* ADR 0380 (scenery_column_scroll): 1 values for both planes, 2 NULL, 3 plane 2, 4 plane 0 twice, 5 only the call (capability probe), 6 the call at frame-end, 7 first below the range, 8 one value too many, 9 no value */
+  uint32_t column_probe;
+  int column_status;
 } WidescreenState;
 WidescreenState WS_STATE;
 
@@ -55,10 +58,20 @@ static void ws_phase(void *state, const SegaModHost *host) {
     WS_STATE.approx_status = f->render->scenery_approximate(0U, mask, 224U, 28U);
     return;
   }
+  if (WS_STATE.column_probe == 6U && host->phase == SEGA_MOD_PHASE_FRAME_END && f->render != NULL) {
+    static const int16_t one = 1;
+    WS_STATE.column_status = f->render->scenery_column_scroll(0U, -1, &one, 1U);
+    return;
+  }
   if (host->phase != SEGA_MOD_PHASE_RENDER) return;
   ++WS_STATE.calls;
   WS_STATE.last_frame = host->frame;
   if (f->render == NULL) return;
+  if (WS_STATE.column_probe == 5U) {
+    static const int16_t one = 1;
+    WS_STATE.column_status = f->render->scenery_column_scroll(0U, -1, &one, 1U);
+    return;
+  }
   if (WS_STATE.approx_probe == 5U) {
     uint8_t mask[56];
     ws_mask(mask, 0U, 8U);
@@ -131,6 +144,18 @@ static void ws_phase(void *state, const SegaModHost *host) {
         ws_mask(mask, WS_STATE.approx_from[p], WS_STATE.approx_to[p]);
         WS_STATE.approx_status = f->render->scenery_approximate(p, mask, 224U, 28U);
       }
+    if (WS_STATE.column_probe != 0U) {
+      static int16_t values[SEGA_GEN_COLUMN_SCROLL_COUNT + 1];
+      const uint32_t all = SEGA_GEN_COLUMN_SCROLL_COUNT, k = WS_STATE.column_probe;
+      for (p = 0U; p < all; ++p) values[p] = (int16_t)(p + 1U);
+      if (k == 1U) {
+        WS_STATE.column_status = f->render->scenery_column_scroll(0U, SEGA_GEN_COLUMN_SCROLL_FIRST, values, all);
+        if (WS_STATE.column_status == SEGA_MOD_OK) WS_STATE.column_status = f->render->scenery_column_scroll(1U, 20, values, 3U);
+      } else {
+        if (k == 4U) (void)f->render->scenery_column_scroll(0U, -1, values, 1U);
+        WS_STATE.column_status = f->render->scenery_column_scroll(k == 3U ? 2U : 0U, k == 7U ? SEGA_GEN_COLUMN_SCROLL_FIRST - 1 : k == 8U ? 20 : -1, k == 2U ? NULL : values, k == 8U ? 11U : k == 9U ? 0U : 1U);
+      }
+    }
     if (WS_STATE.approx_probe >= 1U && WS_STATE.approx_probe <= 4U) {
       ws_mask(mask, 0U, 8U);
       if (WS_STATE.approx_probe == 1U) WS_STATE.approx_status = f->render->scenery_approximate(0U, NULL, 224U, 28U);

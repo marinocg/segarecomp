@@ -6,7 +6,7 @@
  * WxH is the window (output) size in pixels (default: the viewer's own default window). SEGARECOMP_ASSETS points at the launcher assets (icons, wordmark);
  * SV_GALLERY_PAD = none | live | raw | locked picks the virtual controller shown on the Controller status page (live: a gamepad with some buttons held;
  * raw: a joystick SDL has no mapping for; locked: a gamepad whose SDL_OpenGamepad fails).
- * Writes 01_gameplay, 02_pause_menu, 02b_pause_menu_pad_cues, 03_quick_settings, 04_video_display, 05_controls, 05b_controller_status, 06_audio, 07_system, 08_quit_confirmation, 09_toast,
+ * Writes 01_gameplay, 02_pause_menu, 02b_pause_menu_pad_cues, 03_quick_settings, 04_video_display, 04c_video_enhancements, 05_controls, 05b_controller_status, 06_audio, 07_system, 08_quit_confirmation, 09_toast,
  * 10_hud and crt_<preset> images (PNG with SDL >= 3.4, BMP otherwise). */
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -109,6 +109,18 @@ static int hook(void *ctx, SvHost *host, int iteration) {
     host->conflict_msg[0] = '\0';
     sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_CTRL_DEFAULTS, 0});
     save(sv_host_capture_output(host), "05e_controls_restore");
+    host->menu = menu;
+  }
+  if (c->step == 4 && host->cfg.system == SV_SYSTEM_GENESIS) {   /* ADR 0377 / 0378: the Enhancements section with its choices made */
+    SvMenu menu = host->menu;
+    const SvSettings before = host->settings;
+    host->settings.video.stereo = SV_STEREO_RED_CYAN; host->settings.video.fps_target = 144; host->settings.video.blend = SV_BLEND_CHECKER; host->settings.cpu_speed = 2; host->settings.video.volume = SV_VOLUME_STRONG;
+    sv_host_set_effects(host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU | SV_FX_VOLUME);
+    sv_pages_rebuild(host);
+    sv_page_restore_focus(sv_menu_top(&host->menu), I_FPS_TARGET);
+    save(sv_host_capture_output(host), "04c_video_enhancements");
+    host->settings = before;
+    sv_host_set_effects(host, 0u);
     host->menu = menu;
   }
   if (c->step == 6) {

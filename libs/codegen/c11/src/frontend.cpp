@@ -1720,6 +1720,11 @@ bool valid_c4_static_memory_fact(
   case M68kInstructionKind::move_to_sr:
   case M68kInstructionKind::move_to_ccr:
   case M68kInstructionKind::chk:  // SEG-021-T019: CHK.W reads its word bound only (Dn is a register)
+  // SEG-153-T051: MULU/MULS/DIVU/DIVS.W read their word source only (the destination is always Dn).
+  case M68kInstructionKind::multiply_unsigned_word:
+  case M68kInstructionKind::multiply_signed_word:
+  case M68kInstructionKind::divide_unsigned_word:
+  case M68kInstructionKind::divide_signed_word:
     // SEG-007-T174 follow-up fix: ADDA/SUBA/CMPA's fixed An (or, for CMPA,
     // CCR-only) destination carries no memory fact at all -- only the source
     // read is ever retained (see machine/genesis/frontend.cpp's shared
@@ -3610,6 +3615,11 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
     case M68kInstructionKind::move_to_sr:   // SEG-021-T018: one word source read
     case M68kInstructionKind::move_to_ccr:  // SEG-021-T018: one word source read
     case M68kInstructionKind::chk:          // SEG-021-T019: one word bound read
+    // SEG-153-T051: one word source read, no destination fact
+    case M68kInstructionKind::multiply_unsigned_word:
+    case M68kInstructionKind::multiply_signed_word:
+    case M68kInstructionKind::divide_unsigned_word:
+    case M68kInstructionKind::divide_signed_word:
       if (fact.role == M68kStaticMemoryFactRole::source_read) {
         expected_ea = &instruction->second->source_ea;
         expected_direction = M68kMemoryAccessDirection::read;
@@ -3877,6 +3887,9 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
           // SEG-021-T018: MOVE to SR/CCR and MOVE from SR lower their own auto-updating operand (deferred commit).
           kind != M68kInstructionKind::move_to_sr && kind != M68kInstructionKind::move_to_ccr &&
           kind != M68kInstructionKind::chk &&  // SEG-021-T019: same deferred word-source commit
+          // SEG-021-T010 / SEG-153-T051: multiply/divide lower their own auto-updating source (deferred commit).
+          kind != M68kInstructionKind::multiply_unsigned_word && kind != M68kInstructionKind::multiply_signed_word &&
+          kind != M68kInstructionKind::divide_unsigned_word && kind != M68kInstructionKind::divide_signed_word &&
           kind != M68kInstructionKind::move_from_sr &&
           (ea.mode == M68kEaMode::address_predec || ea.mode == M68kEaMode::address_postinc))
         return false;
@@ -3965,7 +3978,11 @@ std::string emit_m68k_general_startup_runtime_c_to(std::ostream &out, std::strin
           instruction->kind == M68kInstructionKind::cmp ||
           instruction->kind == M68kInstructionKind::move_to_sr ||   // SEG-021-T018
           instruction->kind == M68kInstructionKind::move_to_ccr ||  // SEG-021-T018
-          instruction->kind == M68kInstructionKind::chk) &&         // SEG-021-T019
+          instruction->kind == M68kInstructionKind::chk ||          // SEG-021-T019
+          instruction->kind == M68kInstructionKind::multiply_unsigned_word ||  // SEG-153-T051
+          instruction->kind == M68kInstructionKind::multiply_signed_word ||
+          instruction->kind == M68kInstructionKind::divide_unsigned_word ||
+          instruction->kind == M68kInstructionKind::divide_signed_word) &&
          !require_fact(instruction->source_ea, M68kStaticMemoryFactRole::source_read, instruction->kind)) ||
         // SEG-007-T146: CMPI reads its destination (CCR-only) exactly like BTST.
         (instruction->kind == M68kInstructionKind::cmpi &&

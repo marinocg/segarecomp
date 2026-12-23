@@ -323,6 +323,7 @@ void apply_game_environment(SDL_Environment *environment, const RomView &rom) {
   else SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PROFILE_ID");
   // SEG-122: the patch's presentation defaults reach the viewer only for a selected Patched variant (the launch path has already required its verified build); Vanilla clears them.
   // A widescreen patch whose package states no default still gets Enhanced Widescreen + Raw Extension (at full 16:9 width in the viewer): Comfort would hide the patch's effect.
+  SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_OPTIONS");   // ADR 0381: set again below only for a selected schema 3 mod that states some
   if (rom.patched()) {
     SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_ID", rom.patch_identity.c_str(), true);
     SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_WIDESCREEN", rom.patch_widescreen.empty() ? "enhanced_gameplay" : rom.patch_widescreen.c_str(), true);
@@ -332,6 +333,7 @@ void apply_game_environment(SDL_Environment *environment, const RomView &rom) {
     SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_ID", rom.luau_identity.c_str(), true);
     if (rom.patch_widescreen.empty()) SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_WIDESCREEN"); else SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_WIDESCREEN", rom.patch_widescreen.c_str(), true);
     if (rom.patch_side_style.empty()) SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_SIDE_STYLE"); else SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_SIDE_STYLE", rom.patch_side_style.c_str(), true);
+    if (!rom.patch_options.empty()) SDL_SetEnvironmentVariable(environment, "SEGARECOMP_PATCH_OPTIONS", rom.patch_options.c_str(), true);
   } else {
     SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_ID");
     SDL_UnsetEnvironmentVariable(environment, "SEGARECOMP_PATCH_WIDESCREEN");
@@ -434,7 +436,8 @@ std::string platform_key(const RomView &rom, const Layout *layout_for_key) {
     if (!rom.optimized()) return "genesis" + discovery;
     // The model family and the product-provided policy identity (which binds model, schema, token contract, rank policy and analysis contract) are part
     // of the key: a different request or a changed shipped model can never select the same entry.
-    return "genesis:aot=optimized:model=" + rom.aot_model + ":pid=" + (layout_for_key != nullptr ? product_policy_identity(*layout_for_key, "optimized", rom.aot_model) : std::string()) + discovery;
+    return "genesis:aot=optimized:model=" + rom.aot_model + ":pid=" + (layout_for_key != nullptr ? product_policy_identity(*layout_for_key, "optimized", rom.aot_model) : std::string()) + discovery +
+           (rom.uses_map() ? ":map=" + rom.recomp_map_sha256 : std::string());   // ADR 0383: another map is another program
   }
   // SEG-057-T002: an Optimized Master System build never shares an entry with a Compatibility one, and the product-provided policy identity (which
   // binds the model, rank policy, schema and admission contract) keys it, so a changed shipped model selects a fresh entry.
@@ -513,6 +516,7 @@ PolicyReport read_policy_report(const fs::path &entry) {
   report.model_family = policy_field(object, "model_family");
   report.validator = policy_field(object, "validator");
   report.model = policy_field(object, "model");
+  report.map_sha256 = policy_field(object, "map_sha256");
   report.rank_policy = policy_field(object, "rank_policy");
   report.policy_identity = policy_field(object, "policy_identity");
   report.identity = policy_field(object, "identity");
@@ -681,6 +685,7 @@ std::string policy_summary(const PolicyReport &report) {
   if (report.requested != "optimized") return "Compatibility build";
   if (report.fallback) return "Optimized unavailable for this game: built Compatibility";
   if (report.effective == "admission_plan") return "Optimized build (exact map)";
+  if (report.effective == "recompilation_map") return "Optimized build (recompilation map)";
   if (report.effective == "ml_region_gen2") return "Optimized build (experimental model)";
   if (report.effective == "ml_region_z80") return "Optimized build (experimental CNN)";
   return "Optimized build";
@@ -693,6 +698,7 @@ std::string policy_details(const PolicyReport &r) {
   if (r.fallback) text += "\nOptimized fell back to the Compatibility program. Reason: " + r.reason + " (" + r.fallback_class + ")";
   if (!r.model_family.empty() && r.model_family != "none") text += "\nModel family: " + r.model_family + (r.rank_policy.empty() ? "" : ", rank policy " + r.rank_policy);
   if (!r.model.empty()) text += "\nModel: " + r.model;
+  if (!r.map_sha256.empty()) text += "\nRecompilation map: " + r.map_sha256.substr(0, 16) + "...";
   if (r.selected_ppm >= 0 || r.admitted_ppm >= 0) text += "\nSelected: " + percent(r.selected_ppm) + "   Admitted: " + percent(r.admitted_ppm);
   if (!r.validator.empty()) text += "\nValidator: " + r.validator;
   if (!r.identity.empty()) text += "\nBuild identity: " + r.identity.substr(0, 16) + "...";
@@ -826,6 +832,16 @@ RestartDecision decide_after_exit(const RomView &rom, int exit_code, bool alread
   return decision;
 }
 
+RestartDecision decide_after_stop(const RomView &rom, int exit_code, const fs::path &run_log, bool already_restarted) {
+  RestartDecision decision = decide_after_exit(rom, exit_code, already_restarted);
+  if (!already_restarted && rom.platform_id == "genesis" && rom.optimized() && read_tail(run_log, 65536).find("\"unresolved_indirect_target\"") != std::string::npos) {
+    decision.restart = true;
+    decision.next = compatibility_view(rom);
+    decision.notice = unadmitted_restart_notice();
+  }
+  return decision;
+}
+
 std::string unadmitted_restart_notice() {
   return "Optimized stopped: the game reached code outside the selected set. Restarting from the beginning in Compatibility.";
 }
@@ -915,6 +931,7 @@ bool entry_ready_for(const fs::path &entry, const RomView &rom, const Layout &la
   if (report.requested != (rom.optimized() ? "optimized" : "compatibility")) return false;
   if (rom.optimized()) {
     if (rom.platform_id == "genesis" && report.requested_model != rom.aot_model) return false;
+    if (report.map_sha256 != (rom.uses_map() ? rom.recomp_map_sha256 : std::string())) return false;   // ADR 0383: never the program of another map, or of none
     const std::string current = rom_policy_identity(layout, rom);
     // Fail closed: an Optimized entry is reusable only when the CURRENT product identity is known and equals the recorded one. An unavailable
     // identity (tool missing, failing, timing out or printing garbage) refuses reuse; it never makes the check optional.
@@ -1604,6 +1621,7 @@ void BuildJob::run() {
                                              : std::initializer_list<std::string>{"--luau-package", utf8(rom_.luau_package), "--luau-identity", rom_.luau_identity});   // SEG-143-T008: native ABI 2 or Luau
   if (rom_.optimized()) args.insert(args.end(), {"--aot-policy", "optimized"});
   if (rom_.optimized_gen2()) args.insert(args.end(), {"--aot-model", "gen2"});
+  if (rom_.uses_map()) args.insert(args.end(), {"--recompilation-map", utf8(rom_.recomp_map)});   // ADR 0383: the build checks the map against the image again
 #if defined(_WIN32)
   // The runtime keeps whole-machine state in automatic storage; match the POSIX 8 MiB main-thread stack.
   args.insert(args.end(), {"--link-arg", "-Wl,--stack,8388608"});

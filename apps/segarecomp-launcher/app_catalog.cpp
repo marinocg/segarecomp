@@ -536,4 +536,93 @@ void App::draw_catalog(float w, float h) {
   if (!download_identity.empty()) catalog_download(download_identity, download_game);
 }
 
+// ---------------------------------------------------------------- recompilation maps (ADR 0383)
+// RECOMP-MAP-SHARED(#337): lookup, cancel, choice and wording for any console with a row in maps::platforms(); app_saturn.cpp's own map job is the copy to drop on rebase.
+
+bool App::start_map_lookup(const std::string &id, bool then_build, bool restart_after) {
+  const LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr || map_job_.valid() || data_move_running() || restart_needed_for_move()) return false;
+  const RomView view = view_for(*entry);
+  if (!maps::applicable(view)) return false;
+  const maps::Installed now = maps::find(library_dir_, view.platform_id, view.sha256);
+  if (then_build && (!view.optimized() || !now.enabled || !now.path.empty() || map_looked_.count(id) != 0)) return false;
+  // The official catalog is asked only when the online catalog is on; scripts and automated runs never reach a real network.
+  remote::Transport transport;
+  if (catalog_enabled() && (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") != nullptr || (script_.empty() && !autoplay_ && shot_path_.empty()))) transport = catalog_transport();
+  map_progress_.cancel.store(false);
+  map_job_id_ = id;
+  map_job_build_ = then_build;
+  map_job_restart_ = restart_after;
+  map_notes_.erase(id);
+  map_job_ = std::async(std::launch::async, [library = library_dir_, platform = view.platform_id, identity = view.sha256, file = usable_rom_path(*entry), transport, again = !then_build, progress = &map_progress_] {
+    return maps::ensure(library, platform, identity, file, transport, *progress, again);
+  });
+  trace("map=lookup");
+  return true;
+}
+
+bool App::cancel_map_lookup(const std::string &id) {
+  if (!map_job_.valid() || map_job_id_ != id) return false;
+  map_progress_.cancel.store(true);
+  return true;
+}
+
+void App::poll_map_lookup() {
+  if (!map_job_.valid() || map_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  const maps::Lookup lookup = map_job_.get();
+  const std::string id = map_job_id_;
+  const bool cancelled = map_progress_.cancel.load();
+  trace(std::string("map=") + (cancelled ? "cancelled" : maps::found_code(lookup.found)));
+  map_job_id_.clear();
+  if (cancelled) { restart_pending_ = false; toast("Preparation cancelled."); return; }
+  map_looked_.insert(id);
+  if (!lookup.note.empty()) map_notes_[id] = lookup.note;
+  if (lookup.found == maps::Found::refused) toast(lookup.note, true);
+  if (map_job_build_) { if (!start_build(id, map_job_restart_)) restart_pending_ = false; return; }
+  if (lookup.found == maps::Found::beside || lookup.found == maps::Found::catalog) toast("A recompilation map was installed for this game. Prepare applies it.");
+  else if (lookup.found == maps::Found::installed) toast("The installed map is the current one.");
+  else if (lookup.found == maps::Found::none) map_notes_[id] = "No map was found for this game.";
+  request_status_refresh();
+}
+
+void App::set_map_enabled(LibraryEntry &entry, bool enabled) {
+  if (!maps::set_enabled(library_dir_, entry.platform_id, entry.sha256, enabled)) toast("The choice could not be saved.", true);
+  trace(std::string("map=") + (enabled ? "on" : "off"));
+  request_status_refresh();
+}
+
+std::string App::map_state(const LibraryEntry &entry) const {
+  if (!maps::applicable(view_for(entry))) return "not_applicable";
+  const maps::Installed r = maps::find(library_dir_, entry.platform_id, entry.sha256);
+  return !r.enabled ? "off" : r.path.empty() ? "none" : r.origin;
+}
+
+float App::draw_map_choice(LibraryEntry &entry, bool side_label, float label_x, float x, float y, float width, bool busy) {
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  if (side_label) draw_text(dl, ctx_.bold, ctx_.u(12.5F), col::text, ImVec2(label_x, y + ctx_.u(6.0F)), "Recompilation map");
+  const maps::Installed r = maps::find(library_dir_, entry.platform_id, entry.sha256);
+  const std::string state = map_state(entry);
+  const bool looking = map_job_.valid() && map_job_id_ == entry.id();
+  bool on = r.enabled;
+  ImGui::SetCursorScreenPos(ImVec2(x, y));
+  if (toggle(ctx_, "map_use", side_label ? "Use when available" : "Use this game's recompilation map", &on, width, !busy && !looking && state != "not_applicable")) set_map_enabled(entry, on);
+  y = ImGui::GetCursorScreenPos().y + ctx_.u(2.0F);
+  std::string text;
+  if (state == "not_applicable") text = "The selected patch replaces the cartridge image, so the map of the original game does not apply to it.";
+  else if (state == "off") text = "Off. Optimized picks the code to compile without a map.";
+  else if (looking) text = "Looking for a map of this game...";
+  else if (state == "none") text = "A map lists where this game's code starts, so Optimized compiles only that. None is installed: Prepare looks beside the game file and in the official catalog.";
+  else text = std::string(state == "catalog" ? "Installed from the official catalog" : "Installed from a file beside the game") + " (" + std::to_string(r.roots) + " code starts, " + r.evidence + "). " +
+              (entry.aot_policy == "optimized" ? "Optimized compiles only the code it leads to, with or without a mod." : "Used when Optimized is selected; Compatibility compiles everything.");
+  if (const auto note = map_notes_.find(entry.id()); note != map_notes_.end() && !looking) text += " " + note->second;
+  ImGui::SetCursorScreenPos(ImVec2(x, y));
+  y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, width, text) + ctx_.u(4.0F);
+  if (state != "not_applicable" && state != "off") {
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    if (button(ctx_, "map_check", state == "none" ? "Look for a map" : "Check for another map", ImVec2(std::min(width, ctx_.u(210.0F)), ctx_.u(28.0F)), Style::secondary, !busy && !looking)) (void)start_map_lookup(entry.id(), false, false);
+    y = ImGui::GetCursorScreenPos().y;
+  }
+  return y + ctx_.u(8.0F);
+}
+
 }  // namespace launcher

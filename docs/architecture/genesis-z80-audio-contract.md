@@ -358,13 +358,15 @@ Faulted state, frozen semantics:
    the bank register behave as documented; a /RESET assert or release still resets the YM2612 (a device effect).
 3. **M68K-visible state keeps its behaviour.** Z80 RAM reads and writes through the granted bus, M68K-originated YM2612/PSG accesses and the bank register are
    the ordinary mapped accesses. Devices continue on their own clocks (PCM may be silent or degraded; no audio claim is made).
-4. **Permanent for the run.** A /RESET release does not run `z80_reset`; a later image epoch (also of an unregistered image) neither binds an image nor stops with
-   `z80_unknown_image`. Reactivation after a proven-safe image is a future decision and is not implemented for the Genesis machine; the Sega CD main-side Z80 re-arms an isolated Z80 at the next image epoch (SEG-115, ADR 0259), opt-in per machine (`rearm_faulted_on_epoch`).
-5. **Observable.** `SOUND_SUMMARY` carries `sound_fault` (the diagnostic, 0 = healthy) and `sound_fault_epoch`; the state digest includes the fault only when set
+4. **Until another driver is uploaded (ADR 0376).** A /RESET release alone does not run `z80_reset`. A genuine image epoch starts the sound CPU again, from the
+   architectural reset state, only when it uploads a *registered* image that has not itself been isolated in this run (`rearm_on_other_image`). A plain restart, the
+   isolated image again and an unregistered image leave the CPU isolated: nothing is bound and the machine does not stop. The Sega CD main-side Z80 uses the wider rule of
+   ADR 0259 (`rearm_faulted_on_epoch`).
+5. **Observable.** `SOUND_SUMMARY` carries `sound_fault` (the diagnostic, 0 = healthy), `sound_fault_epoch` and `sound_recoveries`; the state digest includes the fault only when set
    (a healthy digest is unchanged).
 
-Build interaction: the pass program continues after the fault, reports `sound_fault z80_code_mismatch <epochs> <master ticks>` and discovery stops by
-construction (later epochs are never looked up). The confirming run must reproduce the same fault epoch and time (otherwise
+Build interaction: the pass program continues after the fault, reports `sound_fault z80_code_mismatch <epochs> <master ticks>` and a later
+unregistered image is reported and registered like any other (ADR 0376; when the image bound is already spent the CPU stays isolated and the build does not fail). The confirming run must reproduce the same fault epoch and time (otherwise
 `materialization_nondeterministic`). The build succeeds with `status.json` `genesis_audio = degraded`, `z80_audio_outcome = structural_code_mismatch`
 (and `z80.sound_fault_epochs`/`z80.sound_fault_frame`), `@result ok ... genesis_audio=degraded z80_audio_outcome=structural_code_mismatch`; a supported title reports
 `genesis_audio = supported`. The images found before the fault are linked.
@@ -377,5 +379,4 @@ Product status distinction: a title in this state is "game execution supported t
 unsupported", never "fully supported audio".
 
 Unverified (not frozen, reported): the audible result of an abruptly silenced driver (FM notes held at their last key state), M68K code that polls a Z80-written
-RAM flag forever (it would not terminate; such a title stays unsupported and no handshake is fabricated), and whether any hardware-documented event should
-re-arm a faulted Z80 (the permanent choice is the simplest safe one).
+RAM flag forever (it would not terminate; such a title stays unsupported and no handshake is fabricated).

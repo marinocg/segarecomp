@@ -272,6 +272,7 @@ const char *durable_dir_area(const std::string &name) {
   if (name == "covers") return "covers";
   if (name == "roms") return "managed_roms";
   if (name == "patches" || name == "mod-sets") return "mods";   // ADR 0326: stored mod set definitions
+  if (name == "maps") return "maps";   // ADR 0383: recompilation maps and the per-game choice to use them
   if (name == "saves") return "saves";
   if (name == "sessions") return "recordings";
   return nullptr;

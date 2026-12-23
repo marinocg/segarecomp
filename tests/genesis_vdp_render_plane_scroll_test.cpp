@@ -394,6 +394,36 @@ void test_vscroll_selects_correct_column_group() {
   check(loc1.cell_row == 3 && loc1.entry.tile_index == 0x44, "vscroll group1 correct row/entry");
 }
 
+// ADR 0380: the 16-pixel groups start at the fine horizontal scroll; the column left of group 0 shows the last entries of both planes ANDed in H40 and 0 in H32. The frame renderer and the single-pixel lookup agree.
+void test_vscroll_groups_move_with_the_fine_scroll() {
+  static const int kFine[] = {0, 1, 5, 15};
+  for (int mode = 0; mode < 2; ++mode) {
+    const bool h40 = mode == 0;
+    for (const int fine : kFine) {
+      uint16_t regs[GENESIS_VDP_REGISTER_COUNT];
+      make_default_registers(regs);
+      regs[11] = 0x04;
+      regs[12] = h40 ? 0x81 : 0x00;
+      static uint8_t vram[GENESIS_VDP_VRAM_BYTES];
+      std::memset(vram, 0, sizeof(vram));
+      uint8_t vsram[GENESIS_VDP_VSRAM_BYTES];
+      std::memset(vsram, 0, sizeof(vsram));
+      vram[1] = static_cast<uint8_t>(0x20 + fine);   // the scroll table is at 0; plane A: 32 + fine pixels to the right
+      const unsigned groups = h40 ? 20U : 16U;
+      for (unsigned g = 0; g < 20U; ++g) {
+        set_vscroll_word(vsram, g, 0, static_cast<int16_t>(8U * (g + 1U)));
+        set_vscroll_word(vsram, g, 2, 0x68);
+      }
+      for (unsigned x = 0; x < groups * 16U; ++x) {
+        GenesisVdpPlanePixelLocation loc;
+        const int want = x < static_cast<unsigned>(fine) ? (h40 ? (8 * 20 & 0x68) : 0) : static_cast<int>(8U * ((x - static_cast<unsigned>(fine)) / 16U + 1U));
+        const bool ok = genesis_vdp_resolve_plane_pixel(vram, vsram, regs, GENESIS_VDP_PLANE_A, x, 0, &loc) == 0 && loc.cell_row == static_cast<unsigned>(want) / 8U % 32U;
+        if (!ok) { check(false, "a vertical-scroll group starts at the fine horizontal scroll"); break; }
+      }
+    }
+  }
+}
+
 void test_plane_a_and_b_vscroll_distinct() {
   uint16_t regs[GENESIS_VDP_REGISTER_COUNT];
   make_default_registers(regs);
@@ -786,6 +816,7 @@ int main() {
   test_negative_signed_hscroll();
   test_plane_a_and_b_use_own_hscroll_entries();
   test_vscroll_selects_correct_column_group();
+  test_vscroll_groups_move_with_the_fine_scroll();
   test_plane_a_and_b_vscroll_distinct();
   test_full_plane_vscroll_a_b_signed_and_wrap();
   test_full_plane_vscroll_interacts_with_line_hscroll();

@@ -428,6 +428,7 @@ bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
     environment.emplace_back("SEGARECOMP_PATCH_ID", variant);
     if (!mod->widescreen.empty()) environment.emplace_back("SEGARECOMP_PATCH_WIDESCREEN", mod->widescreen);
     if (!mod->side_style.empty()) environment.emplace_back("SEGARECOMP_PATCH_SIDE_STYLE", mod->side_style);
+    if (!mod->options.empty()) environment.emplace_back("SEGARECOMP_PATCH_OPTIONS", mod->options);
   }
   RomView view = view_from_entry(*entry);
   view.sha256.clear();  // the entry identity is not a ROM digest: the viewer's System page must not present it as one
@@ -653,6 +654,7 @@ void App::scd_poll_mod() {
       existing->native_approved = installed->native_approved;
       existing->widescreen = installed->widescreen;
       existing->side_style = installed->side_style;
+      existing->options = installed->options;
     } else {
       entry->patches.push_back(*installed);
     }

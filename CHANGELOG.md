@@ -12,6 +12,8 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **Holding a button across a quick load** (F8) now reaches the game: the load no longer releases every held key and gamepad button, so a run resumed from a state matches the uninterrupted one (Genesis, Master System, Sega CD). The pause menu and the rewind screen still release them.
 * **Sega CD builds File-first by default** (ADR 0363). The launcher and `mod disc-build` compile the disc's files unless you choose Compatibility or Optimized. A patched variant keeps a small `disc-overlay.bin` and runs from your original disc; no full patched copy is kept, and the `patched_cue` record field and `disc/` folder are gone.
 * **Approximate scenery is reported as such** (ADR 0362, native ABI 2 minor 7). A widescreen provider can mark rows of one plane whose content is an approximation: they are shown, but not credited as authored for that plane, and a frame showing any of them is not reported as authored.
+* **Enhancements for Genesis games** (ADR 0377 to 0379), in **Video & Display**, all off by default: Smooth Motion (pictures between two game frames for high-refresh displays), 3D Volume (the layers of the picture become solid, with sides, shadows and light), Stereo 3D for coloured glasses, Dither Blending, and Processor Speed for games that slow down.
+* **Games that scroll the picture in columns** (ADR 0380) show every column at its place while the camera moves. Widescreen providers can name the columns beside the picture (native ABI 2 minor 7).
 
 ## v0.12.0 (2026-12-09)
 

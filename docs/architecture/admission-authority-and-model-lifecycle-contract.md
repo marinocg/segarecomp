@@ -9,6 +9,8 @@
 1. **Exact authoritative map.** An explicit `--immutable-rom-aot-admission <plan>` (CLI) / `--admission-plan <plan>` (build) is an exact map produced by an exact-map plan builder.
    When present it decides admission and **no ML producer runs** (the options are mutually exclusive; `segarecomp build` reports `effective=admission_plan` or, when the plan's
    ADR 0049 alias set differs from the emission's, `effective=broad` with `reason=plan_alias_set_mismatch`). A requested ML model never overrides it and never fills its gaps.
+   A cartridge recompilation map (`--immutable-rom-aot-recompilation-map <map>` / `--recompilation-map <map>`, ADR 0383) has the same rank and excludes the other two. It names roots, not a plan: the build closes them structurally for each
+   emission and the same validator accepts or rejects the result (`effective=recompilation_map`). It has **no** broad fallback: a map that does not fit fails the build with a typed code.
 2. **Eligible validated native ML proposal.** Only when the policy is `optimized` on an applicable platform (Genesis M68K), no exact map is present and the requested producer is
    compatible (section 3). The producer proposes a region `R`; the unchanged structural prune derives `K`; the unchanged production validator (`apply_genesis_hybrid_admission`)
    accepts or rejects the resulting ordinary hybrid plan. Only a validator-accepted plan changes the emission.

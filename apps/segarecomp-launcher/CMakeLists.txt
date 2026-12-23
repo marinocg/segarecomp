@@ -28,6 +28,7 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp ram_cartridge.cpp data_location.cpp catalog_client.cpp private_file.cpp
   ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime/scd_native_bram.c)   # the runtime's own backup RAM codec: the launcher judges a save with it and has no second one
 target_include_directories(segarecomp_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)
+target_sources(segarecomp_launcher_core PRIVATE recomp_maps.cpp)  # ADR 0383: the per-game recompilation maps (RECOMP-MAP-SHARED(#337))
 target_include_directories(segarecomp_launcher_core PUBLIC .)
 target_link_libraries(segarecomp_launcher_core PUBLIC SDL3::SDL3 segarecomp::media segarecomp::luau_host)
 # SEG-148-T016 (ADR 0359): the BIOS-requirement check of a Sega CD mod is the product's own (boot_contract), not a launcher copy.
@@ -284,8 +285,17 @@ endif()
 
 # SEG-069-T005: the playability predicate for builds of an earlier release (fail-closed, separate from the exact reuse identity).
 # SEG-137-T007 (ADR 0296): the launcher's executable cache and BuildJob with a Luau-only mod, against the real build driver (Linux; the driver script skips elsewhere).
+# ADR 0383: per-game recompilation maps: the store, the lookup order, the refusals and the cache identity (no window, no network).
+add_executable(launcher_maps_test launcher_maps_test.cpp)
+target_link_libraries(launcher_maps_test PRIVATE segarecomp_launcher_core)
+target_compile_features(launcher_maps_test PRIVATE cxx_std_20)
+segarecomp_enable_warnings(launcher_maps_test)
+if(BUILD_TESTING)
+  add_test(NAME launcher_maps_test COMMAND launcher_maps_test)
+  set_property(TEST launcher_maps_test APPEND PROPERTY LABELS full fast)
+endif()
 add_executable(launcher_mod_variant_test launcher_mod_variant_test.cpp)
-target_link_libraries(launcher_mod_variant_test PRIVATE segarecomp_launcher_core)
+target_link_libraries(launcher_mod_variant_test PRIVATE segarecomp_launcher_core segarecomp::viewer_core)
 target_compile_features(launcher_mod_variant_test PRIVATE cxx_std_20)
 segarecomp_enable_warnings(launcher_mod_variant_test)
 if(BUILD_TESTING)
@@ -574,6 +584,12 @@ if(BUILD_TESTING)
   set_property(TEST launcher_catalog_gui_test APPEND PROPERTY LABELS full fast)
   set_property(TEST launcher_catalog_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST launcher_catalog_gui_test PROPERTY TIMEOUT 900)
+  # ADR 0383: recompilation maps through the real window (found beside the game or in the catalog, switched off and on, offline, restart in Compatibility).
+  add_test(NAME launcher_maps_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_maps_gui_test.py
+    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game>)
+  set_property(TEST launcher_maps_gui_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_maps_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+  set_property(TEST launcher_maps_gui_test PROPERTY TIMEOUT 300)
   # SEG-150-T006 (delivery F30): the per-game Mods tab (status vocabulary, declined consent, refusal next step, single selection, blocked switching, platform availability).
   add_test(NAME launcher_mods_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_mods_gui_test.py
     $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})

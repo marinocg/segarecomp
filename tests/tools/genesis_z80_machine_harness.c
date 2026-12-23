@@ -1,6 +1,6 @@
 /*
  * SEG-032-T005 (ADR 0072): replays a 68K bus script against the REAL Genesis runtime with an attached generated-native Z80 machine.
- *   genesis_z80_machine_harness <script> [sync-quantum|-] [audio [pcm-file]]
+ *   genesis_z80_machine_harness <script> [sync-quantum|-] [audio [pcm-file]] [rearm]
  * script lines (decimal times, hex addresses/values):
  *   retire <m68k cycles>          advance guest time through the real retirement hook (genesis_runtime_retire_m68k_instruction)
  *   w8|w16 <addr> <value>         68K write through genesis_route_access        r8|r16 <addr>     68K read (prints R <addr> <value>)
@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
   script = fopen(argv[1], "r");
   if (script == NULL) return 2;
   genesis_z80_machine_attach(&machine, &runtime);
+  if (strcmp(argv[argc - 1], "rearm") == 0) machine.rearm_on_other_image = 1U;  /* ADR 0376: as genesis_sound_attach does */
   if (argc > 2 && strcmp(argv[2], "-") != 0) runtime.z80_sync_quantum = (uint32_t)strtoul(argv[2], NULL, 10);
   if (argc > 3 && strcmp(argv[3], "audio") == 0) genesis_audio_attach(&audio, &runtime);
   if (argc > 4) {

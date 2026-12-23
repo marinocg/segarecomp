@@ -1,8 +1,10 @@
 #include "segarecomp/luau_api.hpp"
+#include "segarecomp/mod.hpp"
 #include "private_file.hpp"
 #include "library_catalog.hpp"
 
 #include "json_lite.hpp"
+#include "recomp_maps.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <algorithm>
@@ -135,6 +137,7 @@ json::Value to_json(const LibraryEntry &e) {
       o.set("width_max", json::Value::make_int(p.width_max));
       if (!p.widescreen.empty()) o.set("widescreen", json::Value::make_string(p.widescreen));
       if (!p.side_style.empty()) o.set("side_style", json::Value::make_string(p.side_style));
+      if (!p.options.empty()) o.set("options", json::Value::make_string(p.options));
       o.set("installed_at", json::Value::make_int(p.installed_at));
       o.set("build_key", json::Value::make_string(p.build_key));
       if (e.platform_id == "sega-cd") {   // SEG-148-T016 (schema 4)
@@ -375,6 +378,8 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
       if (ip.widescreen != "original" && ip.widescreen != "extended_backgrounds" && ip.widescreen != "enhanced_gameplay") ip.widescreen.clear();   // closed sets: anything else is no default
       ip.side_style = p.str("side_style");
       if (ip.side_style != "comfort" && ip.side_style != "borders" && ip.side_style != "raw") ip.side_style.clear();
+      ip.options = p.str("options");
+      if (!segarecomp::mod::presentation_options_text_valid(ip.options)) ip.options.clear();
       ip.build_key = p.str("build_key");
       if (!is_hex_digest(ip.build_key, 32)) ip.build_key.clear();
       if (e.platform_id == "master-system" && !ip.schema3) continue;   // SEG-147-T016: a Master System game holds schema 3 mods only (no schema 1/2 patch route exists for it)
@@ -848,6 +853,7 @@ RomView view_for_variant(const LibraryEntry &entry, const std::string &identity)
     view.luau_label = p->name + (p->version.empty() ? std::string() : " " + p->version);
     view.patch_widescreen = p->widescreen;   // one source of truth for both variant kinds: the verified, stored presentation defaults
     view.patch_side_style = p->side_style;
+    view.patch_options = p->options;
   } else if (const InstalledPatch *p = entry.find_patch(identity); p != nullptr && entry.platform_id == "genesis") {
     view.patch_identity = p->identity;
     view.patch_package = patch_package_path(p->identity);
@@ -860,6 +866,7 @@ RomView view_for_variant(const LibraryEntry &entry, const std::string &identity)
     view.patch_widescreen = p->widescreen;
     view.patch_side_style = p->side_style;
   }
+  maps::attach(view, library_root());   // ADR 0383: last, because a map describes the original image only
   return view;
 }
 

@@ -10,6 +10,8 @@
 #include "sv_menu.h"
 #include "sv_perf.h"
 #include "sv_rewind.h"
+#define SV_VOLUME_TYPES
+#include "sv_volume.h"
 
 #define SV_MAX_PADS 4
 
@@ -61,6 +63,8 @@ typedef struct SvReplacement {
 } SvReplacement;
 
 struct SvHost {
+  SvVolume volume;             /* ADR 0379 */
+  const uint8_t *ranks_next[3];   /* one frame's: picture, picture without replaced sprites, wide surface */
   SvHostConfig cfg;
   SvSettings settings;
   char settings_path[1024];
@@ -75,6 +79,7 @@ struct SvHost {
   int ext_hud_rows;            /* ADR 0318: bottom rows of the retained surface that are a window-plane HUD band (0 = none) */
   int ext_side;                /* SEG-118: the frame texture holds an extended picture (native + ext_side px each side); 0 = the original picture */
   uint32_t ext_accepted, ext_rejected, tex_creations; /* saturating, bounded diagnostics */
+  SvCovAccount cov_repeated;   /* ADR 0377: `cov` while a repeated picture is presented (it counts nothing) */
   SvCovAccount cov;            /* SEG-139-T004: the package's geometry declaration and the per-scene, per-component accounting */
   char cov_scene[SV_COV_ID_MAX + 1];
   SvGeomStatus geom_status;    /* SEG-139: the planner's verdict for the exact ratio on the last extended frame (SV_GEOM_OK when none is set) */
@@ -113,6 +118,8 @@ struct SvHost {
   char profile_path[1100];     /* per-game widescreen profile file ('' = none: no trustworthy game identity) */
   SvVideoSettings global_ws;   /* the three widescreen fields as the GLOBAL file states them (written back unchanged) */
   int patch_defaults;          /* SEG-122: a verified patch's presentation defaults are in effect (profile_path then names the variant's own profile) */
+  int global_cpu_speed, profile_cpu_speed;   /* ADR 0381: the same two values of SvSettings.cpu_speed */
+  unsigned patch_options;      /* ADR 0381: SV_OPT_* the patch states; only these belong to the variant's profile and not to the global file */
   SvVideoSettings profile_ws;  /* the three fields as last loaded/saved for this game */
   int side_blocked;            /* the treatment could not be built: show no side (fail closed) */
   SvSideTreatment side_applied;   /* what the last uploaded frame shows at the sides (PASSTHROUGH when there is no extension) */
@@ -175,6 +182,7 @@ struct SvHost {
   Uint64 event_ts;             /* timestamp of the event being handled (a binding listener ignores anything not strictly newer) */
   int (*hook)(void *ctx, SvHost *host, int iteration); /* test/automation: called with the finished overlay in the back buffer */
   void *hook_ctx;
+  unsigned effects;            /* ADR 0377: SV_FX_* the adapter implements */
   struct SvPerf *perf;         /* SEG-125: the adapter's collector (NULL = none); the host only appends spans and reads it for the overlay */
   /* SEG-131: whole-machine states. The slot cache (including copies of the thumbnails) is refreshed when a slot page opens and after a save. */
   SvStateProvider state;
@@ -201,7 +209,7 @@ enum {
 };
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
-  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
+  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO,
   I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,

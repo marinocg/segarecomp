@@ -22637,6 +22637,42 @@ int emit_general_startup_runtime_c4_compare_source(std::string_view forge = {}) 
   return 0;
 }
 
+// SEG-153-T051: MULU/MULS/DIVU/DIVS.W with a statically foldable source ((xxx).W, (xxx).L in work RAM, and an immutable
+// (d16,PC) word). The discovery-time `retain_fact` switch and both C4 fact validators had no case for the family, so such an
+// instruction always became a `*_MISSING_FACT` C4 stop. `forge` = "missing-fact" clears the fact: still an honest stop.
+int emit_general_startup_runtime_c4_muldiv_source(std::string_view kind, std::string_view source, std::string_view forge = {}) {
+  using namespace segarecomp;
+  const bool divide = kind == "divu" || kind == "divs", is_signed = kind == "muls" || kind == "divs";
+  const std::uint8_t mode = source == "absolute-word" ? 0x38U : source == "absolute-long" ? 0x39U : 0x3AU;
+  // <op>.W <ea>,D0
+  std::vector<std::uint8_t> image = {static_cast<std::uint8_t>((divide ? 0x80U : 0xC0U) | (is_signed ? 1U : 0U)),
+                                     static_cast<std::uint8_t>(0xC0U | mode)};
+  if (source == "absolute-word") image.insert(image.end(), {0x80U, 0x80U});                     // 0xFFFF8080
+  else if (source == "absolute-long") image.insert(image.end(), {0x00U, 0xFFU, 0x80U, 0x80U});  // 0x00FF8080
+  else image.insert(image.end(), {0x00U, 0x04U});                                              // the word after RESET
+  image.insert(image.end(), {0x4EU, 0x70U, 0x80U, 0x07U});                                      // RESET; the ROM word 0x8007
+  FrontendProgram program{};
+  program.profile = M68kFrontendProfile::general_startup;
+  program.image = {"synthetic-c4-muldiv", image, image.size()};
+  program.mapping_claims = {{"synthetic-c4-muldiv", {{}, 0xB00U}, {{}, static_cast<std::uint32_t>(0xB00U + image.size())},
+                             {0U}, {image.size()}}};
+  program.startup_ingress = M68kStartupIngress{{{}, 0xB00U}, 0x00FF0100U};
+  const auto result = analyze_m68k_frontend(program);
+  const auto *partial = std::get_if<FrontendPartialProgram>(&result);
+  if (partial == nullptr) return 1;
+  auto tested = *partial;
+  const bool missing = forge == "missing-fact";
+  if (missing) tested.accepted_prefix.static_memory_facts.clear();
+  const auto preflight = preflight_m68k_general_startup_c4(tested);
+  if (!preflight.valid || preflight.rows.empty() == missing) return 1;
+  const auto emitted = expand_entry_rows(emit_m68k_general_startup_runtime_c(tested));
+  if (emitted.find("translation rejected") != std::string::npos ||
+      (emitted.find("genesis_c4_lowering_stop_") != std::string::npos) != missing)
+    return 1;
+  std::cout << emitted;
+  return 0;
+}
+
 // SEG-007-T209: the C4 bit-manipulation-family missing-dispatcher batch
 // (BCHG/BCLR/BSET). These share BTST's already-represented decode/lift/
 // resolver shape but are read-modify-write, so their per-kind gap shape is
@@ -31687,6 +31723,8 @@ int main(int argc, char **argv) {
     return emit_general_startup_runtime_c4_subtract_source("forge-direction");
   if (argc == 2 && std::string_view(argv[1]) == "--emit-general-startup-runtime-c4-subtract-address-source-fold")
     return emit_general_startup_runtime_c4_subtract_address_source();
+  if ((argc == 4 || argc == 5) && std::string_view(argv[1]) == "--emit-general-startup-runtime-c4-muldiv")
+    return emit_general_startup_runtime_c4_muldiv_source(argv[2], argv[3], argc == 5 ? argv[4] : "");
   if (argc == 2 && std::string_view(argv[1]) == "--emit-general-startup-runtime-c4-compare-source")
     return emit_general_startup_runtime_c4_compare_source();
   if (argc == 2 && std::string_view(argv[1]) == "--emit-general-startup-runtime-c4-compare-missing-fact")

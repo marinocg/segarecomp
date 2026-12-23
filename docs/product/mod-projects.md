@@ -76,7 +76,7 @@ A closed TOML subset: tables, arrays of tables, strings, non-negative integers a
 | `[[target.revision]]` | `label`, `sha256` (the exact original image), `mapper` (Master System: `sega` or `rom_only`, declared never inferred); repeat per supported revision (1 to 16) |
 | `[capabilities]` | `required`, `optional` (names from `mod inspect --json`) |
 | `[abi]` | `native = 2` (required with native sources) |
-| `[state]`, `[limits]`, `[presentation]` | `schema`; `luau_memory_bytes`, `luau_budget_units`; `widescreen`, `side_style` |
+| `[state]`, `[limits]`, `[presentation]` | `schema`; `luau_memory_bytes`, `luau_budget_units`; `widescreen`, `side_style`, and the viewer options below |
 | `[build]` | `header_repair` = `genesis-checksum` (Genesis) \| `sms-checksum` (Master System) \| `none` (ADR 0293, 0324; absent = repair only a verifying original that the build changed) |
 | `[geometry]`, `[[scene]]` | `aspect_max` (and optional `aspect_min`, default `"4:3"`): the aspect range the package claims, `N:M` inside 4:3 to 32:9; one `[[scene]]` per named scene with `id` (token) and `components` (`actors`, `hud`, `scenery`). A scene needs `aspect_max`. A claim the viewer checks per frame, never a grant; part of the package identity (ADR 0302). `scenes = []` alone stays accepted and claims nothing |
 | `[[source]]` | `kind` (`native-c11`, `luau-source`, `asset`, `bps-image`, `rom-edit-set`, `guest-code`, `guest-asm`), `path` (project-relative: lower-case, at most 3 segments, no `..`), plus kind fields (`target_sha256`, `cpu`, `asset_class`, audio fields, ...) |
@@ -84,6 +84,26 @@ A closed TOML subset: tables, arrays of tables, strings, non-negative integers a
 | `[[memory]]` | `revision` (a declared label; absent = every revision), `space` (`m68k.work_ram`; Master System: `z80.work_ram`, or read-only `z80.cart_ram` on a `sega`-mapper revision, or `z80.rom` (native, `render` only, ADR 0357), [guide](master-system-mods.md)), `offset`, `length` (decimal), `access` (`read`, `write` or `read-write`, backed by the matching `memory.*` capability). The ONLY guest memory a scheduled mod may touch; part of the package identity ([gameplay example](gameplay-example.md), ADR 0300) |
 | `[[symbol]]` | `name` (token), `revision` (a declared label), `address` (string `"0x..."`, below `0x01000000`), `provenance` (`manual`, `verified`, `imported-hint`); one per (name, revision). Only `verified` entries may be an edit site |
 | `[[audio.mapping]]`, `[[audio.mapping.value]]` | declared audio mappings: [audio architecture](../architecture/modding-audio-architecture.md) sections 5, 9 and 10 (the audio API on every platform: [audio mods](audio-mods.md); the Genesis sound-mod workflow: [Genesis sound mods](genesis-sound-mods.md)) |
+
+### Viewer options
+
+`[presentation]` can also choose the viewer options the game starts with, so nobody has to find them in the menu (ADR 0381). All are optional:
+
+| Key | Values |
+| --- | --- |
+| `dither_blending` | `off`, `checkerboard`, `lines` (checkerboard and stripes) |
+| `processor_speed` | `original`, `117`, `140`, `175`, `233` (percent) |
+| `smooth_motion` | `off`, `display`, `90`, `120`, `144`, `165`, `240`, `360`, `480` (pictures per second) |
+| `stereo_3d` | `off`, `red_cyan`, `green_magenta` (needs coloured glasses) |
+| `volume_3d` | `off`, `subtle`, `strong`, `extreme` |
+
+```toml
+[presentation]
+widescreen = "enhanced_gameplay"
+dither_blending = "lines"
+```
+
+An option the package does not state stays the player's own setting. The player can change every option in the menu; the change is saved for this package and wins from then on. The launcher hands the options over, so a program started without it uses the player's settings. A CLI or launcher older than this refuses a package that states one.
 
 The manifest is derived only from these fields and the bytes of the named files, so two loads of the same project on different machines, folders or working directories produce byte-identical packages.
 

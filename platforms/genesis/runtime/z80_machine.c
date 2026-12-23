@@ -252,6 +252,8 @@ int genesis_z80_machine_run_to(GenesisZ80Machine *machine, uint64_t master_ticks
       machine->sound_fault = GENESIS_DIAG_Z80_CODE_MISMATCH;
       machine->sound_fault_epoch = machine->runtime->z80_epoch.epoch_count;
       machine->sound_fault_master_ticks = access_master_ticks(machine);
+      if (machine->bound_ordinal != 0U && machine->bound_ordinal <= 16U)
+        machine->isolated_images = (uint16_t)(machine->isolated_images | (1U << (machine->bound_ordinal - 1U)));
       machine->bound_ordinal = 0U;
       return 0;
     }
@@ -301,6 +303,34 @@ static void bind_native_if_verified(GenesisZ80Machine *machine, const uint8_t si
   memcpy(machine->native_signature, signature, 32U);
   ++machine->native_activations;
   machine->native_driver->start(machine->native_driver->context, machine, ceil_to_z80_clock(master_ticks));
+}
+
+/* ADR 0376: a genuine epoch while the CPU is isolated. Re-arms it when the epoch uploads a registered image that has not been isolated in this run; the
+ * Z80 then starts from the architectural reset state, exactly as a healthy one does at this transition. Returns 1 when a build pass must stop to
+ * register the image (`stop` is filled), else 0. */
+static int rearm_on_other_image(GenesisZ80Machine *machine, const uint8_t *written, uint64_t aligned, GenesisRuntimeStop *stop) {
+  uint8_t signature[32];
+  uint32_t extents, ordinal;
+  if (machine->sound_fault != GENESIS_DIAG_Z80_CODE_MISMATCH) return 0;
+  genesis_z80_activation_signature(machine->runtime->devices.z80_bus.z80_ram, written, &extents, signature);
+  if (extents == 0U) return 0;  /* a plain restart of the isolated image */
+  ordinal = genesis_z80_image_for_signature(signature);
+  if (ordinal == 0U) {
+    if (!machine->discover_while_isolated || machine->on_unknown_image == NULL) return 0;
+    machine->on_unknown_image(machine->unknown_image_context, machine->runtime->z80_epoch.epoch_count, machine->runtime->devices.z80_bus.z80_ram, written);
+    return stop_with(stop, GENESIS_STOP_UNSUPPORTED_Z80_EXECUTION, GENESIS_DIAG_Z80_UNKNOWN_IMAGE);
+  }
+  if (ordinal > 16U || ((machine->isolated_images >> (ordinal - 1U)) & 1U) != 0U) return 0;
+  if (machine->sound_recoveries == 0U) {
+    machine->first_recovered_epoch = machine->sound_fault_epoch;
+    machine->first_recovered_master_ticks = machine->sound_fault_master_ticks;
+  }
+  machine->sound_fault = (GenesisDiagnosticCategory)0;
+  machine->view_stop = (GenesisDiagnosticCategory)0;
+  ++machine->sound_recoveries;
+  z80_reset(&machine->cpu.state);
+  machine->cycle_base_master_ticks = aligned;
+  return 0;
 }
 
 static int activate_image(GenesisZ80Machine *machine, const uint8_t *written, uint64_t master_ticks, GenesisRuntimeStop *stop) {
@@ -366,6 +396,7 @@ static int hook_bus_event(void *context, GenesisRuntime *runtime, GenesisZ80Even
     machine->view_stop = (GenesisDiagnosticCategory)0;
     ++machine->sound_recoveries;
   }
+  if (epoch && machine->rearm_on_other_image && genesis_z80_machine_sound_faulted(machine) && rearm_on_other_image(machine, written, aligned, stop)) return 1;
   if (transition && !genesis_z80_machine_sound_faulted(machine)) {  /* resume: time held on the bus is not made up (GPGX: the Z80 restarts at the next multiple of 15 ticks) */
     const uint64_t z80_time = access_master_ticks(machine);
     if (z80_time < aligned) machine->cycle_base_master_ticks += aligned - z80_time;

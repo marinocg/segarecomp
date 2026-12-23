@@ -119,6 +119,13 @@
      "sha256": "d996a021d90e6bca801cd4a891349899e0033c3849216327b0266c89242f7940",
      "change": "additive",
      "note": "SEG-148-T019 (ADR 0362, shared unreleased ABI 2 minor 7): SegaGenesisRenderApi appends scenery_approximate (per-plane, per-row mark: words presented, not credited as authored) on the Genesis and Sega CD tables. Append-only; sources declaring abi.minor < 7 see a placeholder; nothing for an existing provider to do."
+    },
+    {
+     "revision": 11,
+     "tier": "stable-additive",
+     "sha256": "927b18265ebbaab0fa3e9e82741c6a93a08a20d3aada427b657c900c09e41899",
+     "change": "additive",
+     "note": "SEG-153-T094 (ADR 0380, shared unreleased ABI 2 minor 7): SegaGenesisRenderApi appends scenery_column_scroll (the vertical scroll of 2-cell column groups VSRAM has no entry for) on the Genesis and Sega CD tables; SEGA_GEN_COLUMN_SCROLL_FIRST, SEGA_GEN_COLUMN_SCROLL_COUNT. Append-only; sources declaring abi.minor < 7 see a placeholder; nothing for an existing provider to do."
     }
    ]
   },
@@ -161,6 +168,13 @@
      "sha256": "f08f78fbf14cae269901127e783fd0182f473aceadf97887bb20ada8284d5aad",
      "change": "baseline",
      "note": "Baseline recorded by SEG-144-T006: the list as it stood when the stability policy was introduced."
+    },
+    {
+     "revision": 2,
+     "tier": "stable-additive",
+     "sha256": "dcf1add824d0cd109b6bad75e3cd13fafddbec46d29b9b52a026db9a13ecd5c7",
+     "change": "additive",
+     "note": "presentation_defaults takes five optional viewer options: dither_blending, processor_speed, smooth_motion, stereo_3d, volume_3d (ADR 0381)"
     }
    ]
   },
@@ -311,6 +325,20 @@
      "sha256": "79a3af1d296d10a77ce541221ada5df43bb0d13c6fb9b23e474e0c267295abb8",
      "change": "additive",
      "note": "SEG-154: sega-cd build reports what it produced (status.json outcome, an @outcome line; exit codes and status unchanged). Without --backup-ram its passes now get a formatted empty scratch backup RAM; --backup-ram none restores the absent input."
+    },
+    {
+     "revision": 9,
+     "tier": "beta",
+     "sha256": "044ed7e29a1f5a80da9e71b849f7dd2219cde3c4efd1c898eaeb12fbb606ee61",
+     "change": "additive",
+     "note": "ADR 0383: build and mod set build accept --recompilation-map <file>, a cartridge recompilation map that names the entry points the optimized Genesis build admits; without it nothing changes."
+    },
+    {
+     "revision": 10,
+     "tier": "beta",
+     "sha256": "05390f4a6d3dbfa3ed6d347d2dc60f0b3b4cce9b0bc474300e730fcd9c6877d6",
+     "change": "additive",
+     "note": "ADR 0383: --recompilation-map also serves a mod set that changes the cartridge (the map names the original given with --rom; what the set changes is compiled as well)."
     }
    ]
   },

@@ -23,6 +23,7 @@ struct PatchPreview {
   // SEG-143-T008: set for a schema 3 mod package ("luau" | "native"); `info` then carries what the approval sheet shows (name, author, license, ABI) and `effective_sha256` is the image the build compiles.
   bool schema3 = false;
   std::string mod_trust, effective_sha256;
+  std::string default_options;   // ADR 0381: the package's viewer options
   // SEG-148-T016 (ADR 0359): a Sega CD mod. The disc's measured canonical identity, and whether the package writes disc bytes (then the Modded build runs from a verified patched copy of the disc).
   bool edits_disc = false;
   std::string disc_identity;

@@ -977,10 +977,16 @@ static int genesis_vdp_data_port_target_write_halfword(GenesisRuntime *runtime, 
      phrasing ("data is D7~D0, and may be written to $C00000 or $C00001") is
      not precise enough to be a hardware claim.
 
+   A selected READ code (SEG-153-T051): the access completes, no memory is a
+   write target so the data is discarded, and the address still advances by
+   register #15 once per 16-bit transfer.
+
    Fail-closed (mutating nothing) for: an armed DMA/fill engine, an
-   incomplete two-word command latch, no selected transfer code, a selected
-   READ code, and (CRAM/VSRAM only) an odd current address. See
+   incomplete two-word command latch, no selected transfer code, and
+   (CRAM/VSRAM only) an odd current address. See
    docs/references/genesis-vdp-data-port-cpu-write-contract.md. */
+static const uint8_t *genesis_vdp_read_target_buffer(const GenesisVdpState *vdp, uint8_t read_code,
+                                                     uint32_t *out_size);
 static int genesis_vdp_data_port_cpu_write(GenesisRuntime *runtime, GenesisDeviceState *devices,
                                            GenesisAccessWidth width, uint32_t value) {
   GenesisVdpState *vdp = &devices->vdp;
@@ -1012,10 +1018,19 @@ static int genesis_vdp_data_port_cpu_write(GenesisRuntime *runtime, GenesisDevic
   }
   if (!vdp->data_port_transfer_code_valid) return 0;
   write_code = vdp->data_port_transfer_code;
-  /* Resolves 0x01 (VRAM) / 0x03 (CRAM) / 0x05 (VSRAM); every READ code
-     (0x00/0x04/0x08) is not a write target and fails closed here. */
+  /* Resolves 0x01 (VRAM) / 0x03 (CRAM) / 0x05 (VSRAM). */
   target = genesis_vdp_write_target_buffer(vdp, write_code, &target_size);
-  if (target == NULL) return 0;
+  if (target == NULL) {
+    /* SEG-153-T051: a READ code (0x00/0x04/0x08) selects no write target. The bus
+       write itself completes: nothing is stored and the address register advances
+       after each 16-bit transfer (GTO1 p. 28; Genesis Plus GX `vdp_bus_w`, whose
+       unmatched codes store nothing and still add register #15). The address
+       wraps by the selected target's size, the policy of the read path. */
+    if (genesis_vdp_read_target_buffer(vdp, write_code, &target_size) == NULL) return 0;
+    vdp->addressed_pointer = (vdp->addressed_pointer + (width == GENESIS_ACCESS_LONG ? 2U : 1U) *
+                                                           (uint32_t)vdp->auto_increment_value) % target_size;
+    return 1;
+  }
   if (width == GENESIS_ACCESS_LONG) {
     /* GTO1 p. 20: two sequential 16-bit writes, D31-D16 first. Same
        documented non-atomic partial-completion policy as the $C00004 LONG
@@ -3043,6 +3058,12 @@ int genesis_return_restore_condition_codes(GenesisRuntime *runtime, uint32_t *re
   return 0;
 }
 
+/* ADR 0378: the master ticks one M68K cycle takes (the hardware's 7 unless the host chose a faster processor). */
+static uint32_t genesis_m68k_cycle_ticks(const GenesisRuntime *runtime) {
+  const uint32_t ticks = runtime->m68k_cycle_ticks;
+  return ticks >= GENESIS_M68K_FAST_TICKS_MIN && ticks < GENESIS_M68K_CYCLE_MASTER_TICKS ? ticks : GENESIS_M68K_CYCLE_MASTER_TICKS;
+}
+
 /*
  * SEG-007-T047 / ADR-0020 §5 steps 1-4, §7, §8. Advances the device scheduler,
  * then, when an eligible VBlank IRQ6 is pending, constructs the six-byte basic
@@ -3062,7 +3083,7 @@ static int genesis_irq6_scheduler_and_admit(GenesisRuntime *runtime, uint32_t m6
                                             int admit_interrupt, GenesisControlTransfer *result) {
   uint32_t level;
   const uint64_t before = runtime->scheduler.master_ticks;
-  const uint64_t delta = (uint64_t)m68k_cycles * GENESIS_M68K_CYCLE_MASTER_TICKS;
+  const uint64_t delta = (uint64_t)m68k_cycles * genesis_m68k_cycle_ticks(runtime);
   const uint64_t frame = GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
   const uint64_t onset = GENESIS_NTSC_VBLANK_ONSET_TICK;
   int crosses_onset;
@@ -3217,6 +3238,7 @@ static int genesis_irq6_scheduler_and_admit(GenesisRuntime *runtime, uint32_t m6
  * explicit stopped_without_wake_source diagnostic instead of spinning.
  */
 static void genesis_m68k_wait_while_stopped(GenesisRuntime *runtime, GenesisControlTransfer *result) {
+  const uint32_t cycle_ticks = genesis_m68k_cycle_ticks(runtime);
   const uint64_t now = runtime->scheduler.master_ticks;
   const uint64_t frame = GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
   const uint64_t onset = GENESIS_NTSC_VBLANK_ONSET_TICK;
@@ -3251,7 +3273,7 @@ static void genesis_m68k_wait_while_stopped(GenesisRuntime *runtime, GenesisCont
       const uint64_t next_line = (clock / GENESIS_NTSC_MASTER_TICKS_PER_LINE + 1U) * GENESIS_NTSC_MASTER_TICKS_PER_LINE;
       const uint64_t line_ticks = next_line - clock;
       if (genesis_irq6_scheduler_and_admit(
-              runtime, (uint32_t)((line_ticks + GENESIS_M68K_CYCLE_MASTER_TICKS - 1U) / GENESIS_M68K_CYCLE_MASTER_TICKS), 1,
+              runtime, (uint32_t)((line_ticks + cycle_ticks - 1U) / cycle_ticks), 1,
               result) != 0)
         return;
     }
@@ -3266,7 +3288,7 @@ static void genesis_m68k_wait_while_stopped(GenesisRuntime *runtime, GenesisCont
   target = now < onset ? onset : onset + ((now - onset) / frame + 1U) * frame;
   ticks = target - now;
   if (genesis_irq6_scheduler_and_admit(
-          runtime, (uint32_t)((ticks + GENESIS_M68K_CYCLE_MASTER_TICKS - 1U) / GENESIS_M68K_CYCLE_MASTER_TICKS), 1,
+          runtime, (uint32_t)((ticks + cycle_ticks - 1U) / cycle_ticks), 1,
           result) == 0) {
     /* Unreachable by the wake condition above; never spin. */
     *result = (GenesisControlTransfer){0};

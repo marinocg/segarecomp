@@ -393,6 +393,23 @@ segarecomp_enable_warnings(genesis_extension_tests)
 add_test(NAME genesis_extension_tests COMMAND genesis_extension_tests)
 set_property(TEST genesis_extension_tests APPEND PROPERTY LABELS full fast)
 
+# ADR 0377: the viewer's presentation effects (in-between pictures, stereo views, dither blending) against frames the VDP renders at the very same positions.
+add_executable(genesis_viewer_effects_test genesis_viewer_effects_test.c)
+target_link_libraries(genesis_viewer_effects_test PRIVATE segarecomp::runtime_genesis)
+target_include_directories(genesis_viewer_effects_test PRIVATE ${PROJECT_SOURCE_DIR}/libs/viewer/include ${PROJECT_SOURCE_DIR}/platforms/genesis/viewer)
+set_target_properties(genesis_viewer_effects_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+segarecomp_enable_warnings(genesis_viewer_effects_test)
+add_test(NAME genesis_viewer_effects_test COMMAND genesis_viewer_effects_test)
+set_property(TEST genesis_viewer_effects_test APPEND PROPERTY LABELS full fast)
+
+# ADR 0378: the optional faster M68K clock.
+add_executable(genesis_m68k_clock_test genesis_m68k_clock_test.c)
+target_link_libraries(genesis_m68k_clock_test PRIVATE segarecomp::runtime_genesis)
+set_target_properties(genesis_m68k_clock_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+segarecomp_enable_warnings(genesis_m68k_clock_test)
+add_test(NAME genesis_m68k_clock_test COMMAND genesis_m68k_clock_test)
+set_property(TEST genesis_m68k_clock_test APPEND PROPERTY LABELS full fast)
+
 # SEG-124 (ADR 0267): the generic native-compatibility hook (mock provider), the work-RAM snapshot timing, and the Sonic 1 provider on a synthetic RAM image.
 add_executable(genesis_native_compat_tests genesis_native_compat_test.cpp)
 target_link_libraries(genesis_native_compat_tests PRIVATE segarecomp::runtime_genesis segarecomp::media)
@@ -750,6 +767,9 @@ add_test(NAME m68k_immutable_offset_table_musashi_differential_test COMMAND ${Py
   $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER})
 add_test(NAME m68k_cmp_absolute_source_musashi_differential_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_cmp_absolute_source_musashi_differential_test.py
+  $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER})
+add_test(NAME m68k_muldiv_static_source_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/m68k_muldiv_static_source_test.py
   $<TARGET_FILE:m68k_pipeline_tests> ${CMAKE_C_COMPILER})
 add_test(NAME m68k_indexed_arithmetic_musashi_differential_test COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/m68k_indexed_arithmetic_musashi_differential_test.py
@@ -1926,6 +1946,12 @@ target_link_libraries(genesis_hybrid_admission_test PRIVATE segarecomp::machine_
 segarecomp_enable_warnings(genesis_hybrid_admission_test)
 add_test(NAME genesis_hybrid_admission_test COMMAND genesis_hybrid_admission_test)
 set_property(TEST genesis_hybrid_admission_test APPEND PROPERTY LABELS full fast)
+# ADR 0383: the cartridge recompilation map reader and its Genesis admission.
+add_executable(cartridge_map_test cartridge_map_test.cpp)
+target_link_libraries(cartridge_map_test PRIVATE segarecomp::media segarecomp::machine_genesis)
+segarecomp_enable_warnings(cartridge_map_test)
+add_test(NAME cartridge_map_test COMMAND cartridge_map_test)
+set_property(TEST cartridge_map_test APPEND PROPERTY LABELS full fast)
 add_executable(genesis_region_prune_test genesis_region_prune_test.cpp)
 target_link_libraries(genesis_region_prune_test PRIVATE segarecomp::machine_genesis)
 segarecomp_enable_warnings(genesis_region_prune_test)
@@ -2762,7 +2788,7 @@ target_include_directories(mod_render_parity_tests PRIVATE ${PROJECT_SOURCE_DIR}
 target_link_libraries(mod_render_parity_tests PRIVATE segarecomp::luau_host segarecomp::runtime_genesis_mod segarecomp::runtime_sega_cd_mod segarecomp::runtime_genesis_vsprite segarecomp::viewer_core
   segarecomp::runtime_genesis)
 target_compile_features(mod_render_parity_tests PRIVATE cxx_std_20)
-foreach(_ws_case sega_cd ordinary capability minor6 vanilla journal bound word_ram suppress approximate)
+foreach(_ws_case sega_cd ordinary capability minor6 vanilla journal bound word_ram suppress approximate columns)
   add_test(NAME mod_render_parity_${_ws_case}_tests COMMAND mod_render_parity_tests ${_ws_case})
   set_tests_properties(mod_render_parity_${_ws_case}_tests PROPERTIES TIMEOUT 300)
   set_property(TEST mod_render_parity_${_ws_case}_tests APPEND PROPERTY LABELS full fast)

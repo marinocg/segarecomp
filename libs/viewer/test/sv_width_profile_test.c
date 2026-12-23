@@ -514,6 +514,53 @@ static int video_menu_note(const char *id, const char *patch, const char *ws, co
   if (s.found) snprintf(text, cap, "%s", s.text);
   return s.found;
 }
+/* ADR 0381: the options a patch states start from the patch, are saved for this variant only, and never reach the global file; the others stay the player's own */
+static SvHost *open_options(const char *patch, const char *options) {
+  SvHostConfig cfg;
+  memset(&cfg, 0, sizeof cfg);
+  cfg.system = SV_SYSTEM_GENESIS; cfg.title = "patch options"; cfg.picture_w = 320; cfg.picture_h = 224; cfg.max_w = 400; cfg.max_h = 480; cfg.default_scale = 3;
+  cfg.platform_id = "genesis"; cfg.profile_id = kE; cfg.patch_id = patch; cfg.patch_options = options;
+  SDL_setenv_unsafe("SEGARECOMP_VIEWER_SETTINGS", g_settings, 1);
+  return sv_host_open(&cfg);
+}
+static void option_tests(void) {
+  static const char *const P = "3333333333333333333333333333333333333333333333333333333333333333", *const Q = "4444444444444444444444444444444444444444444444444444444444444444";
+  static const char *const bad[] = {"dither_blending", "dither_blending=", "dither_blending=yes", "=lines", "blend=lines", "dither_blending=lines;", ";", "dither_blending=lines;dither_blending=off",
+                                    "smooth_motion=90;x=1", "dither_blending=linesx", "processor_speed=1", "volume_3d=strong,stereo_3d=off"};
+  SvSettings s, was;
+  SvHost *h;
+  unsigned stated = 99u;
+  size_t i;
+  char *text;
+  sv_settings_defaults(&s);
+  CHECK(sv_patch_options_apply(&s, "dither_blending=lines;processor_speed=175;smooth_motion=display;stereo_3d=red_cyan;volume_3d=strong", &stated) == 0 && stated == 31u, "all options apply");
+  CHECK(s.video.blend == SV_BLEND_CHECKER_LINES && s.cpu_speed == 3 && s.video.fps_target == SV_FPS_DISPLAY && s.video.stereo == SV_STEREO_RED_CYAN && s.video.volume == SV_VOLUME_STRONG, "each option sets its own setting");
+  was = s;
+  for (i = 0; i < sizeof bad / sizeof bad[0]; ++i) CHECK(sv_patch_options_apply(&s, bad[i], &stated) == -1 && stated == 0u && memcmp(&s, &was, sizeof s) == 0, bad[i]);
+  CHECK(sv_patch_options_apply(&s, NULL, &stated) == 0 && stated == 0u && sv_patch_options_apply(&s, "", &stated) == 0, "nothing stated");
+
+  snprintf(g_settings, sizeof g_settings, "%s/options-settings.cfg", g_dir);
+  write_text(g_settings, "video.fps_target=120\nvideo.volume3d=1\naudio.volume=40\n");
+  h = open_options(P, "dither_blending=lines;processor_speed=140;volume_3d=off");
+  CHECK(h != NULL && h->settings.video.blend == SV_BLEND_CHECKER_LINES && h->settings.cpu_speed == 2, "the patch's options apply");
+  CHECK(h != NULL && h->settings.video.volume == SV_VOLUME_OFF && h->settings.video.fps_target == 120, "a stated option replaces the global value and an unstated one keeps it");
+  if (h != NULL) { h->settings.audio.volume = 41; h->settings.video.fps_target = 90; h->settings.video.blend = SV_BLEND_OFF; sv_host_mark_dirty(h); sv_host_close(h); }
+  text = read_text(g_settings);
+  CHECK(text != NULL && strstr(text, "video.blend") == NULL && strstr(text, "system.cpu_speed") == NULL && strstr(text, "video.volume3d=1\n") != NULL && strstr(text, "video.fps_target=90\n") != NULL && strstr(text, "audio.volume=41\n") != NULL,
+        "the global file keeps its own values of the stated options and takes the others");
+  h = open_options(P, "dither_blending=lines;processor_speed=140;volume_3d=off");
+  CHECK(h != NULL && h->settings.video.blend == SV_BLEND_OFF && h->settings.cpu_speed == 2 && h->settings.video.volume == SV_VOLUME_OFF, "the player's change is remembered for this patch, also when it is Off");
+  sv_host_close(h);
+  h = open_options(Q, "dither_blending=lines");
+  CHECK(h != NULL && h->settings.video.blend == SV_BLEND_CHECKER_LINES && h->settings.cpu_speed == 0 && h->settings.video.volume == SV_VOLUME_SUBTLE, "another patch is untouched by it");
+  sv_host_close(h);
+  h = open_options(NULL, "dither_blending=lines");
+  CHECK(h != NULL && h->settings.video.blend == SV_BLEND_OFF, "without a patch identity nothing applies");
+  sv_host_close(h);
+  h = open_options(Q, "dither_blending=lines;bad=1");
+  CHECK(h != NULL && h->settings.video.blend == SV_BLEND_OFF, "a damaged text applies nothing");
+  sv_host_close(h);
+}
 static void patch_tests(void) {
   static const char *const P1 = "1111111111111111111111111111111111111111111111111111111111111111", *const P2 = "2222222222222222222222222222222222222222222222222222222222222222";
   const Prefs orig = {SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_BORDERS, 55}, mine = {SV_WIDESCREEN_EXTENDED_BACKGROUNDS, SV_SIDE_COMFORT, 20}, van = {SV_WIDESCREEN_ENHANCED_GAMEPLAY, SV_SIDE_BORDERS, 88};
@@ -645,6 +692,7 @@ int main(void) {
   remove(g_settings);
   profile_tests();
   patch_tests();
+  option_tests();
   if (failures != 0) { printf("sv_width_profile_test: %d failure(s)\n", failures); return 1; }
   printf("sv_width_profile_test: OK\n");
   return 0;

@@ -91,6 +91,7 @@ void verify_disc_mod(const LibraryEntry &entry, const segarecomp::mod::Package &
   const PresentationDefaults defaults = mod_presentation_defaults(m);
   out.info.default_widescreen = defaults.widescreen;
   out.info.default_side_style = defaults.side_style;
+  out.default_options = defaults.options;
   out.already_installed = entry.find_patch(mp.identity) != nullptr;
   out.ok = true;
 }
@@ -149,6 +150,7 @@ PatchPreview verify_mod(const LibraryEntry &entry, const segarecomp::mod::Packag
   const PresentationDefaults defaults = mod_presentation_defaults(m);
   out.info.default_widescreen = defaults.widescreen;
   out.info.default_side_style = defaults.side_style;
+  out.default_options = defaults.options;
   out.already_installed = entry.find_patch(mp.identity) != nullptr;
   out.ok = true;
   if (package_bytes != nullptr) *package_bytes = std::move(bytes);
@@ -376,12 +378,14 @@ std::string prepare_variant_launch(LibraryEntry &entry, RomView &view, bool *rec
   if (record_changed != nullptr) *record_changed = false;
   PresentationDefaults verified;
   if (const std::string refusal = launch_refusal(view, &verified); !refusal.empty()) return refusal;
-  if (!view.luau_mod() || (verified.widescreen == view.patch_widescreen && verified.side_style == view.patch_side_style)) return {};
+  if (!view.luau_mod() || (verified.widescreen == view.patch_widescreen && verified.side_style == view.patch_side_style && verified.options == view.patch_options)) return {};
   view.patch_widescreen = verified.widescreen;
   view.patch_side_style = verified.side_style;
-  if (InstalledPatch *record = entry.find_patch(view.luau_identity); record != nullptr && (record->widescreen != verified.widescreen || record->side_style != verified.side_style)) {
+  view.patch_options = verified.options;
+  if (InstalledPatch *record = entry.find_patch(view.luau_identity); record != nullptr && (record->widescreen != verified.widescreen || record->side_style != verified.side_style || record->options != verified.options)) {
     record->widescreen = verified.widescreen;
     record->side_style = verified.side_style;
+    record->options = verified.options;
     if (record_changed != nullptr) *record_changed = true;
   }
   return {};
@@ -401,7 +405,7 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
   if (!checked.disc_identity.empty()) entry.sega_cd.disc_identity = checked.disc_identity;
   if (InstalledPatch *existing = const_cast<InstalledPatch *>(entry.find_patch(checked.info.identity)); existing != nullptr) {   // the identical package
     if (existing->has_native() && trust_native && !existing->native_approved) { existing->native_approved = true; result.added = true; }   // an unapproved record is approved by the user's explicit action
-    if (existing->schema3) { existing->widescreen = checked.info.default_widescreen; existing->side_style = checked.info.default_side_style; }   // the verified package decides its presentation defaults; a stale record is refreshed in place
+    if (existing->schema3) { existing->widescreen = checked.info.default_widescreen; existing->side_style = checked.info.default_side_style; existing->options = checked.default_options; }   // the verified package decides its presentation defaults; a stale record is refreshed in place
     result.ok = true;
     return result;
   }
@@ -439,6 +443,7 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
   p.width_max = checked.info.widescreen_width_max;
   p.widescreen = checked.info.default_widescreen;
   p.side_style = checked.info.default_side_style;
+  p.options = checked.default_options;
   p.installed_at = now;
   entry.patches.push_back(std::move(p));
   result.ok = true;

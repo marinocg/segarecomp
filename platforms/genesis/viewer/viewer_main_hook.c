@@ -99,6 +99,8 @@ static uint64_t perf_clock(void) { return g_inner.now_ns(g_inner.ctx); }
  * slice is counted, and nothing from while the collector was inactive is attributed), and the emulation clock starts. */
 static int perf_window_closed(void *ctx) {
   int closed = g_inner.window_closed(ctx);
+  /* ADR 0378: the player's processor speed, taken between slices. A recorded or replayed session always runs at the hardware's speed, so its file means the same thing on every computer. */
+  g_runtime->m68k_cycle_ticks = g_session_on || g_sdl == NULL ? 0U : GENESIS_M68K_CYCLE_MASTER_TICKS - (uint32_t)sv_host_settings(genesis_sdl3_viewer_sv_host(g_sdl))->cpu_speed;
   if (g_session_on && g_session.done) {   /* SEG-146-T006: a replay that reached its end (or diverged) ends the session; a recording that ended early keeps playing */
     if (g_session.mode == GENESIS_SESSION_REPLAY) closed = 1;
     else if (!g_session_announced) {
@@ -128,6 +130,7 @@ static int perf_raster_producer(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], cons
   const uint64_t t = sv_perf_span_begin(&g_perf);
   const int rc = genesis_vdp_produce_frame_raster_undigested(vram, raster, out); /* SEG-127-T003: presentation never reads frame_digest */
   sv_perf_span_end(&g_perf, SV_SPAN_VDP_COMPOSE, t);
+  if (rc == 0) genesis_sdl3_viewer_frame_rendered(g_sdl, vram, raster, out);   /* ADR 0377 */
   return rc;
 }
 
@@ -378,6 +381,7 @@ GenesisControlTransfer genesis_viewer_hook_run(GenesisRuntime *runtime, GenesisD
   memset(&g_raster_capture, 0, sizeof(g_raster_capture));
   g_raster_capture.producer = perf_raster_producer; /* SEG-055: scanline-aware frames (SEG-125: the wrapper times the composition, then calls genesis_vdp_produce_frame_raster) */
   g_raster_capture.extension = genesis_sdl3_viewer_extension(sdl, &observer.sequence); /* SEG-118: Level 2 extended backgrounds (presentation only) */
+  genesis_sdl3_viewer_attach_effects(sdl);   /* ADR 0377: optional, off by default */
   runtime->live_raster = &g_raster_capture;
 #ifdef SEGARECOMP_MOD_VIEWER
   /* The scheduler attaches before the first guest instruction; a mod it refuses stops the program (a program never runs with part of its mod missing), exactly like the headless program. */

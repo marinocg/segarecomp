@@ -198,19 +198,18 @@ def main():
                   "self-modifying Z80 code (z80_code_mismatch): the build succeeds and reports genesis_audio = degraded / structural_code_mismatch")
             done, status = results["smc_fault"]
             z = status.get("z80", {})
-            check(done.returncode == 0 and status.get("genesis_audio") == "degraded" and z.get("images") == 1 and z.get("epochs") == 2 and
-                  z.get("sound_fault_epochs") == 1 and z.get("frames_reached") == z.get("window_frames"),
-                  "the fault stops Z80 discovery: the later epoch is not materialized (1 image, 2 epochs) and the whole window is still observed")
+            check(done.returncode == 0 and status.get("genesis_audio") == "supported" and "z80_audio_outcome" not in status and z.get("images") == 2 and z.get("epochs") == 2 and
+                  "sound_fault_epochs" not in z and z.get("sound_recovered_epochs") == 1 and z.get("frames_reached") == z.get("window_frames"),
+                  "ADR 0376: the later, different driver is materialized and starts the isolated sound CPU again (2 images, 2 epochs, a recorded recovery)")
             check(stable(status) == stable(results["smc_fault2"][1]) and tree_digest(tmp / "smc_fault" / "generated-z80") == tree_digest(tmp / "smc_fault2" / "generated-z80"),
-                  "the degraded outcome is deterministic across builds and worker counts (same fault epoch, frame and registry)")
+                  "the recovered outcome is deterministic across builds and worker counts (same fault epoch, frame and registry)")
             ran, summary = run_program(executable(tmp / "smc_fault"), budget=6_000_000)
-            check(summary.get("result_kind") == 3 and summary.get("sound_fault", 0) != 0 and summary.get("sound_fault_epoch") == 1 and summary.get("epochs") == 2 and
-                  summary.get("bound_image") == 0,
-                  "the degraded program runs the 68K to the instruction budget; the faulted Z80 is isolated (no stop, nothing bound, 2 epochs seen)")
-            check(summary.get("psg_writes") == 1 and summary.get("ym_writes") == 0,
-                  "no Z80-originated device write after the fault: the pre-fault PSG write only, the later driver never runs")
+            check(summary.get("result_kind") == 3 and summary.get("sound_fault") == 0 and summary.get("sound_recoveries") == 1 and summary.get("epochs") == 2 and
+                  summary.get("bound_image") == 2,
+                  "the program isolates the first driver and runs the second one (one recovery, image 2 bound)")
+            check(summary.get("psg_writes", 0) > 1, "the second driver writes the PSG after the recovery")
             ran2, summary2 = run_program(executable(tmp / "smc_fault"), budget=6_000_000)
-            check(summary2 == summary, "the degraded program is deterministic across runs (summary, audio digest)")
+            check(summary2 == summary, "the recovered program is deterministic across runs (summary, audio digest)")
 
 
             # ---- epochs after the window surface at run time as the typed unknown image ----

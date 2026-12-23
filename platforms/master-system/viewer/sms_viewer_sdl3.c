@@ -316,6 +316,7 @@ SmsSdl3Viewer *sms_sdl3_viewer_open(const char *title, int scale, int want_audio
   cfg.patch_id = SDL_getenv("SEGARECOMP_PATCH_ID");
   cfg.patch_widescreen = SDL_getenv("SEGARECOMP_PATCH_WIDESCREEN");
   cfg.patch_side_style = SDL_getenv("SEGARECOMP_PATCH_SIDE_STYLE");
+  cfg.patch_options = SDL_getenv("SEGARECOMP_PATCH_OPTIONS");
 #ifdef SEGARECOMP_GEOMETRY_DECLARATION
   cfg.geometry_declaration = SEGARECOMP_GEOMETRY_DECLARATION; /* SEG-147-T016: compiled in by the build from the verified package's [geometry]; the environment cannot loosen it */
 #else

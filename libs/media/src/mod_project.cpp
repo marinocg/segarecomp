@@ -280,8 +280,10 @@ Project build_project(const std::vector<Section> &sections, FileReader read, voi
       m.geometry_scenes.push_back(std::move(sc));
       m.has_geometry = true;
     } else if (s.name == "presentation") {
-      only(s, {"widescreen", "side_style"});
+      only(s, {"widescreen", "side_style", "dither_blending", "processor_speed", "smooth_motion", "stereo_3d", "volume_3d"});
       m.default_widescreen = text_of(s, "widescreen", false); m.default_side_style = text_of(s, "side_style", false);
+      for (const PresentationOption &option : presentation_options())
+        if (std::string value = text_of(s, option.name, false); !value.empty()) m.default_options.emplace_back(option.name, std::move(value));
     } else if (s.name == "source") {
       if (s.find("kind") != nullptr && s.find("kind")->text == "disc-extent-edit")
         only(s, {"kind", "path", "target", "track", "iso_file", "start", "length", "original_sha256", "replacement", "code_cpu", "load_address"});

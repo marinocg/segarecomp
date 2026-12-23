@@ -51,6 +51,7 @@ typedef struct SvHostConfig {
   const char *patch_id;
   const char *patch_widescreen;
   const char *patch_side_style;
+  const char *patch_options;       /* ADR 0381: `name=value;...` (sv_patch_options_apply); the same rules */
   /* SEG-139-T004: the verified package's geometry declaration as the compact text of sv_geomdecl_parse (NULL/empty = the package declares nothing: nothing is claimed
    * and nothing is restricted). Anything unreadable fails closed: no provider content is shown as authored. */
   const char *geometry_declaration;
@@ -169,6 +170,13 @@ const char *sv_host_renderer_name(const SvHost *host);
  * and draws the optional performance overlay from it; it never changes what is presented. NULL detaches. */
 struct SvPerf;
 void sv_host_set_perf(SvHost *host, struct SvPerf *perf);
+/* ADR 0377: the presentation effects the console adapter implements (SV_FX_* bits, sv_effects.h). Only these appear in the video menu; without the call none does. */
+void sv_host_set_effects(SvHost *host, unsigned effects);
+/* ADR 0379: the depth rank (0 = the backdrop, 1..6 = the console's layers, far to near) of every pixel of the NEXT presented frame, one byte each, tightly packed: the native picture; the picture without the sprites a
+ * replacement leaves out (NULL = none); the whole extended surface (NULL = none). Read during that call. A frame without ranks is shown flat. Only for an adapter that offers SV_FX_VOLUME. */
+void sv_host_set_ranks(SvHost *host, const uint8_t *native, const uint8_t *replaced, const uint8_t *wide);
+/* The refresh rate of the display the window is on, in millihertz; 0 when it is unknown. */
+uint32_t sv_host_display_mhz(const SvHost *host);
 /* The drawn rectangle (x, y, w, h) of the Video page's preset button `index` (0..3); returns 0 when that page is not on screen. */
 int sv_host_ui_preset_rect(const SvHost *host, int index, int rect[4]);
 /* The whole-number UI scale used for an output of this size in pixels (text is 13 px * scale). */

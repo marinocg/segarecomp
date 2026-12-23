@@ -81,13 +81,19 @@ field) **before any mutation**, preserving
   (SEG-021-T041); BYTE data-port reads remain unmodelled and fail closed;
 - wrong port/address: any address other than `$C00000` for this path;
 - no transfer code selected (`data_port_transfer_code_valid == 0`);
-- a READ code selected (`0x00` VRAM READ, `0x04` VSRAM READ, `0x08` CRAM READ);
+- an undocumented code selected;
 - a DMA code / any armed DMA (`dma.phase != IDLE`), including an armed
   memory-to-VRAM or armed VRAM-fill engine;
 - an odd current VDP address for a **CRAM / VSRAM** target (VRAM applies the
   documented odd-address byte exchange instead, SEG-007-T191);
 - the second sub-write of a `LONG` write failing after the first succeeded
   (partial-completion policy below).
+
+A READ code selected (`0x00` VRAM READ, `0x04` VSRAM READ, `0x08` CRAM READ) is not in this list
+(SEG-153-T051): no memory is a write target, so the write completes, its data is discarded, and
+the address advances by register #15 once per 16-bit transfer (GTO1 p. 28; Genesis Plus GX
+`vdp_bus_w` stores nothing for an unmatched code and still advances). An interrupt routine that sends
+a command from RAM before the main program has prepared it reaches this shape while a scene loads.
 
 The armed VRAM-fill DATA-port WORD path (SEG-007-T098 / SEG-007-T101) retains
 its engine and pointer policy. The bounded BYTE-trigger extension below also

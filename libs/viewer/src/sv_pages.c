@@ -72,6 +72,43 @@ static void add_choice(SvPage *p, int id, const char *label, int value, int coun
 
 static void add_note(SvPage *p, const char *text);
 
+/* ADR 0377: the presentation effects the running console adapter implements. A saved rate that is not in the list (hand-edited) is shown as it is and kept until the choice is changed. */
+static const int k_fps_targets[] = {SV_FPS_CONSOLE, SV_FPS_DISPLAY, 90, 120, 144, 165, 240, 360, 480};
+#define K_FPS_TARGETS ((int)(sizeof k_fps_targets / sizeof k_fps_targets[0]))
+static void build_effects(SvHost *h, SvPage *p) {
+  static const char *const fps[] = {"Console (60)", "Display rate", "90", "120", "144", "165", "240", "360", "480"};
+  static const char *const blend[] = {"Off", "Checkerboard", "Checkerboard + lines"};
+  static const char *const volume[] = {"Off", "Subtle", "Strong", "Extreme"};
+  static const char *const stereo[] = {"Off", "Red / cyan glasses", "Green / magenta glasses"};
+  static const char *const cpu[] = {"Original", "117 %", "140 %", "175 %", "233 %"};
+  const SvVideoSettings *v = &h->settings.video;
+  SvItem *item;
+  if (h->effects == 0u) return;
+  item = sv_page_add(p, SV_ITEM_LABEL, 0, "Enhancements");
+  if (item != NULL) sv_item_set_icon(item, "section");
+  if (h->patch_options != 0u) add_note(p, "This patch chooses some of these. Change them freely; your choice is saved for this patched version.");   /* ADR 0381 */
+  if ((h->effects & SV_FX_FPS) != 0u) {
+    char hint[300], rate[40] = "";
+    int i, at = 0;
+    const uint32_t mhz = sv_host_display_mhz(h);
+    for (i = 0; i < K_FPS_TARGETS; ++i) if (k_fps_targets[i] == v->fps_target) at = i;
+    if (mhz != 0u) snprintf(rate, sizeof rate, " (this one: %u Hz)", (unsigned)((mhz + 500u) / 1000u));
+    snprintf(hint, sizeof hint, "Draws the scrolling and the sprites between two game frames for a high-refresh display%s. The game itself still runs at its own speed; the picture is shown up to one frame later.", rate);
+    add_choice(p, I_FPS_TARGET, "Smooth Motion (FPS)", at, K_FPS_TARGETS, fps, hint);
+    if (at == 0 && v->fps_target != SV_FPS_CONSOLE) { char t[16]; snprintf(t, sizeof t, "%d", v->fps_target); sv_item_set_text(&p->items[p->count - 1], t); }
+  }
+  if ((h->effects & SV_FX_CPU) != 0u)
+    add_choice(p, I_CPU, "Processor Speed", h->settings.cpu_speed, SV_CPU_SPEED_MAX + 1, cpu, "Removes slowdown where the original processor was too slow. Music and frame rate stay the same. It changes the game's timing, so a few games may misbehave; recordings always use Original.");
+  if ((h->effects & SV_FX_BLEND) != 0u)
+    add_choice(p, I_BLEND, "Dither Blending", (int)v->blend, SV_BLEND_COUNT, blend, "Turns the console's dotted fake transparency and shading into real blended colours. Lines also blends striped ghosts, curtains and shadows, and may soften real grilles.");
+  if ((h->effects & SV_FX_VOLUME) != 0u)
+    add_choice(p, I_VOLUME3D, "3D Volume", (int)v->volume, SV_VOLUME_COUNT, volume, "Turns the flat layers into solid ones: scenery and characters get thick sides in perspective, rounded light and a shadow on what lies behind them. No glasses needed.");
+  if ((h->effects & SV_FX_STEREO) != 0u) {
+    add_choice(p, I_STEREO, "Stereo 3D", (int)v->stereo, SV_STEREO_COUNT, stereo, "Puts the far background behind the screen and the characters in front of it. Needs coloured 3D glasses.");
+    if (v->stereo != SV_STEREO_OFF) add_slider(p, I_STEREO_DEPTH, "3D Depth", v->stereo_depth, SV_STEREO_DEPTH_MIN, SV_STEREO_DEPTH_MAX, 1, "", "How far the background lies behind the screen. Lower it if the picture is tiring.");
+  }
+}
+
 static void build_video_core(SvHost *h, SvPage *p, int full) {
   SvItem *item;
   static const char *const scale[] = {"Fit to Window", "Integer"}, *const aspect[] = {"Square pixels", "4:3 (corrected)"};
@@ -173,6 +210,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
       static const char *const perf_names[] = {"Off", "Player", "Developer"};
       add_choice(p, I_PERF, "Performance Overlay", v->perf_overlay, 3, perf_names, "Host speed, frame times and subsystem timings. Measured on this computer only; never changes the game. F3 cycles it.");
     }
+    build_effects(h, p);
     item = sv_page_add(p, SV_ITEM_LABEL, 0, "CRT effect");
     if (item != NULL) sv_item_set_icon(item, "section");
   }
@@ -784,7 +822,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
           case PAGE_CONFIRM_RESET: h->reset = 1; sv_pages_close(h); break;
           case PAGE_CONFIRM_VIDEO: {
             SvVideoSettings keep = h->settings.video;
-            sv_video_defaults(&h->settings.video);
+            sv_video_defaults(&h->settings.video); h->settings.cpu_speed = 0;
             h->settings.video.window_w = keep.window_w;
             h->settings.video.window_h = keep.window_h;
             sv_host_apply_video(h); sv_host_restyle(h); sv_host_mark_dirty(h); sv_host_toast(h, "Video settings restored");
@@ -883,6 +921,12 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
+    case I_FPS_TARGET: v->fps_target = ev.value >= 0 && ev.value < K_FPS_TARGETS ? k_fps_targets[ev.value] : SV_FPS_CONSOLE; break;
+    case I_BLEND: v->blend = (SvBlendMode)ev.value; break;
+    case I_STEREO: v->stereo = (SvStereoMode)ev.value; sv_pages_rebuild(h); break;   /* the depth row appears and disappears with it */
+    case I_CPU: h->settings.cpu_speed = ev.value; break;
+    case I_VOLUME3D: v->volume = (SvVolumeMode)ev.value; break;
+    case I_STEREO_DEPTH: v->stereo_depth = ev.value; break;
     case I_SCANLINES: v->scanlines = ev.value; reclassify_preset(v); break;
     case I_MASK: v->mask = ev.value; reclassify_preset(v); break;
     case I_CURVE: v->curvature = ev.value; reclassify_preset(v); break;

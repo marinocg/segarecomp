@@ -397,6 +397,7 @@ void App::shutdown() {
   cover_cancel_ = true;
   if (cover_job_.valid()) cover_job_.wait();
   catalog_progress_.cancel.store(true);
+  map_progress_.cancel.store(true);
   if (catalog_job_.valid()) catalog_job_.wait();
   if (download_job_.valid()) download_job_.wait();
   if (!cache_dir_.empty()) remote::clear_quarantine(catalog_work_dir());
@@ -909,6 +910,7 @@ void App::commit_review(bool prepare) {
 void App::open_details(const std::string &id) {
   if (page_ == Page::details && detail_id_ == id) return;
   detail_id_ = id;
+  details_cancel_focused_ = false;
   nav_reset_ = true;
   editing_title_ = false;
   show_log_ = false;
@@ -972,6 +974,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
     scd_start_build(id);
     return scd_build_ != nullptr;
   }
+  if (start_map_lookup(id, true, restart_after)) return true;   // ADR 0383: the game's map first; the build starts when the lookup ends, whatever it found
   if (!layout_.problem.empty()) { show_message("Installation incomplete", {layout_.problem}); return false; }
   const fs::path rom_path = usable_rom_path(*entry);
   if (rom_path.empty()) {
@@ -1015,6 +1018,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
     view.patch_label = variant.patch_label;
     view.patch_widescreen = variant.patch_widescreen;
     view.patch_side_style = variant.patch_side_style;
+    view.patch_options = variant.patch_options;
     view.luau_identity = variant.luau_identity;   // SEG-143-T008: a selected schema 3 mod
     view.luau_package = variant.luau_package;
     view.luau_effective_sha256 = variant.luau_effective_sha256;
@@ -1023,6 +1027,8 @@ bool App::start_build(const std::string &id, bool restart_after) {
     view.luau_approved = variant.luau_approved;
     view.luau_pin = variant.luau_pin;
     view.luau_label = variant.luau_label;
+    view.recomp_map = variant.recomp_map;   // ADR 0383
+    view.recomp_map_sha256 = variant.recomp_map_sha256;
     if (view.patched()) {
       std::error_code pec;
       if (!fs::is_regular_file(view.patch_package, pec)) { show_message("The patch is missing", {"The installed copy of the selected patch cannot be found in the library, so the patched version cannot be built.", "Select Vanilla, or install the patch package again."}); return false; }
@@ -1067,6 +1073,7 @@ void App::cancel_build(const std::string &id) {
     return;
   }
   trace("build=cancel_requested");
+  if (cancel_map_lookup(id)) return;
   if (job_->request_cancel()) {
     // The cancelled attempt must not auto-continue into a play or a restart.
     restart_pending_ = false;
@@ -1302,14 +1309,14 @@ void App::finish_run() {
   const std::string id = game_id_;
   const RomView ran = game_view_;
   const PolicyReport report = game_report_;
-  const RestartDecision next = decide_after_exit(running_view(ran, report), exit_code, restarted_this_play_);
+  const RestartDecision next = decide_after_stop(running_view(ran, report), exit_code, game_dir_ / "run.log", restarted_this_play_);
   game_.reset();
   sv_diag_reclaim_exclusive_devices(diag_);
   busy_.end_run(game_key_);
   game_id_.clear();
   trace("run=exited code=" + std::to_string(exit_code) + " mode=" + effective_mode(report));
   LibraryEntry *entry = catalog_.find_id(id);
-  const std::string verdict = exit_code == 0 ? "clean" : (next.restart ? "unadmitted_pc" : "failed");
+  const std::string verdict = next.restart ? "unadmitted_pc" : (exit_code == 0 ? "clean" : "failed");
   if (entry != nullptr) { catalog_.record_run(*entry, exit_code, verdict, now_seconds()); save_catalog(); }
   {  // SEG-131: the player's data. Nothing here claims a save that did not happen.
     const SaveOutcome saved = read_save_outcome((game_dir_.empty() && entry != nullptr ? entry_dir(view_for(*entry), layout_) : game_dir_) / "run.log");
@@ -1324,7 +1331,7 @@ void App::finish_run() {
     else if (saved.not_saved) toast("This session ended without being saved (the game stopped). Your previous save was kept.", true);
     else if (saved.committed && exit_code == 0) toast("Save data stored.");
   }
-  if (exit_code == 0) { request_status_refresh(); return; }
+  if (exit_code == 0 && !next.restart) { request_status_refresh(); return; }
   if (next.restart && entry != nullptr) {
     // The typed unadmitted_pc stop of an Optimized program: tell the user, switch this game to Compatibility, restart from reset (once).
     notices_[id] = next.notice;
@@ -1421,6 +1428,7 @@ void App::update_jobs() {
     sms_optimized_available_ = sms_probe_.get();
     request_status_refresh();
   }
+  poll_map_lookup();
   if (job_ && job_->finished()) finish_build();
   if (game_ && game_->poll()) finish_run();
   pump_cleanup();
@@ -1430,7 +1438,7 @@ void App::update_jobs() {
     start_build(next);
   }
   // Automation: press Play once the selected game is ready (building first when there is no matching build); quit when the run is over.
-  if (autoplay_ && !status_pending_ && !detail_id_.empty() && !job_ && !game_ && !maintenance_active() && !restart_pending_) {
+  if (autoplay_ && !status_pending_ && !detail_id_.empty() && !build_running() && !game_ && !maintenance_active() && !restart_pending_) {
     const StatusInfo &info = status_of(detail_id_);
     const LibraryEntry *entry = catalog_.find_id(detail_id_);
     if (autoplay_pending_) {
@@ -1920,6 +1928,11 @@ void App::run_script() {
     catalog_only_game_ = arg == "1";
   } else if (cmd == "catalog_wait") {        // hold the script until no catalog transfer is running or waiting for its sheet
     if (catalog_job_.valid() || download_job_.valid() || !download_handover_.empty()) { --script_at_; script_wait_ = 2; }
+  } else if (cmd == "map") {                 // ADR 0383: `map on|off` (the switch of the open game's options), `map check` (its button), `map wait`
+    LibraryEntry *e = catalog_.find_id(detail_id_);
+    if (arg == "wait") { if (map_job_.valid()) { --script_at_; script_wait_ = 2; } }
+    else if (e != nullptr && arg == "check") (void)start_map_lookup(e->id(), false, false);
+    else if (e != nullptr) set_map_enabled(*e, arg == "on");
   } else if (cmd == "settings_tab") {
     settings_tab_ = std::clamp(std::atoi(arg.c_str()), 0, 3);
     go(Page::settings);
@@ -1940,6 +1953,7 @@ void App::run_script() {
     else if (key == "focus") actual = focus_label_;
     else if (key == "focus_id") actual = ui::focus_id;
     else if (key == "details_tab") actual = details_tab_ == DetailsTab::mods ? "mods" : details_tab_ == DetailsTab::settings ? "settings" : details_tab_ == DetailsTab::advanced ? "advanced" : "overview";
+    else if (key == "map") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = e == nullptr ? "-" : map_state(*e); }
     else if (key == "catalog_state") actual = catalog_state_text();
     else if (key == "catalog_entries") actual = std::to_string(catalog_visible().size());
     else if (key == "catalog_status") { actual.clear(); for (const auto *e : catalog_visible()) actual += (actual.empty() ? "" : ",") + catalog_standing(*e).first; if (actual.empty()) actual = "-"; }

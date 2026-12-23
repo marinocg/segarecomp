@@ -70,7 +70,7 @@ def main():
                     package("wram", caps=("frame.work_ram", "host.log", "overlay.rgba")), package("syntax", script="function render(frame)\n  local = 1\nend\n")]
         # presentation defaults (ROM-free): verified widescreen geometry without an explicit [presentation] (the shape of the published Castle 0.1.0 package), the same with an explicit one, a HUD-only geometry, and a mod with no geometry
         geo = '\n[geometry]\naspect_max = "32:9"\n\n[[scene]]\nid = "main"\ncomponents = ["actors", "scenery"]\n'
-        packages += [package("ws-implicit", extra_toml=geo), package("ws-explicit", extra_toml=geo + '\n[presentation]\nwidescreen = "extended_backgrounds"\nside_style = "borders"\n'),
+        packages += [package("ws-implicit", extra_toml=geo), package("ws-explicit", extra_toml=geo + '\n[presentation]\nwidescreen = "extended_backgrounds"\nside_style = "borders"\nvolume_3d = "subtle"\ndither_blending = "lines"\n'),
                      package("hud-only", extra_toml='\n[geometry]\naspect_max = "21:9"\n\n[[scene]]\nid = "main"\ncomponents = ["hud"]\n')]
         env = dict(os.environ, LD_LIBRARY_PATH=str(sdl / "lib") + os.pathsep + os.environ.get("LD_LIBRARY_PATH", ""), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
         r = subprocess.run([test_exe, str(install), str(rom), str(other), *map(str, packages)], text=True, capture_output=True, env=env, timeout=1500)

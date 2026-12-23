@@ -36,6 +36,7 @@ struct InstalledPatch {
   std::string author, license;
   bool native_approved = false;
   [[nodiscard]] bool has_native() const { return !native_source_sha256.empty(); }
+  std::string options;   // ADR 0381: the package's viewer options ("" = none)
   std::string widescreen, side_style;   // the package's typed presentation defaults (closed name sets, "" = none)
   int width_max = -1;         // the package's stated validated Widescreen Width (0..100), -1 = not stated; informational only (never drives capability)
   long long installed_at = 0;
