@@ -557,6 +557,7 @@ public:
     int across = 1; // samples a pixel, and as many down
     int polygons = 0, sprites = 0, layers = 0;
     bool blend = false, fades = false;
+    int side = 0; // dots shown beside the picture, left and right (ADR 0401)
   };
 
 private:
@@ -581,6 +582,7 @@ private:
   int width = 0, height = 0, density = 0;
   std::vector<std::array<uint32_t, 2048>> palettes;
   bool fresh = false, faded = false;
+  float aside = 0; // where the frame buffer's first dot is
 
   SDL_GPUShader *shader(const uint32_t *spirv, size_t bytes, const char *const *metal,
                         bool fragment, unsigned images, unsigned buffers, unsigned uniforms) {
@@ -796,7 +798,7 @@ private:
         const float l = c[0] + (c[3] - c[0]) * b, r = c[1] + (c[2] - c[1]) * b;
         return l + (r - l) * a;
       };
-      vertices.push_back({mix(x), mix(y), a, b, index});
+      vertices.push_back({mix(x) + aside, mix(y), a, b, index});
     };
     for (int j = 0; j < pieces; ++j)
       for (int i = 0; i < pieces; ++i)
@@ -920,6 +922,7 @@ public:
       fade(back);
     else
       palettes.clear();
+    aside = static_cast<float>(std::max(look.side, 0) / (s.width > 352 ? 2 : 1));
     gather(back, look.blend);
     SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(device);
     if (!commands)
@@ -957,17 +960,20 @@ public:
     for (auto &t : target)
       t.load_op = SDL_GPU_LOADOP_CLEAR, t.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, target, 4, nullptr);
-    const float size[2] = {static_cast<float>(s.width > 352 ? s.width / 2 : s.width),
+    const unsigned halves = s.width > 352 ? 2 : 1;
+    const auto beside = static_cast<uint32_t>(std::max(look.side, 0));
+    const float size[2] = {static_cast<float>((s.width + 2 * beside) / halves),
                            static_cast<float>(s.height)};
     const struct {
       float scale[2];
-      uint32_t height, blend, polygons, sprites, spare[2];
+      uint32_t height, blend, polygons, sprites, side, width;
     } dots = {{static_cast<float>(w * n) / size[0], static_cast<float>(h * n) / size[1]},
               s.height,
               look.blend,
               static_cast<uint32_t>(look.polygons),
               static_cast<uint32_t>(look.sprites),
-              {}};
+              beside / halves,
+              s.width / halves};
     SDL_PushGPUVertexUniformData(commands, 0, size, sizeof size);
     SDL_PushGPUFragmentUniformData(commands, 0, &dots, sizeof dots);
     SDL_SetGPUBlendConstants(pass, {0.75f, 0.75f, 0.75f, 0.75f});
@@ -992,7 +998,7 @@ public:
                                static_cast<uint32_t>(h * n),
                                1,
                                static_cast<uint32_t>(look.layers),
-                               0,
+                               beside,
                                0};
     SDL_GPUBuffer *const tables[] = {store[LINES].buffer, store[SURFACES].buffer,
                                      store[PALETTES].buffer, store[MEMORY].buffer};

@@ -732,6 +732,67 @@ def rewritten_code(aot, out, cc, cxx, root, board, flags, objects, firmware, doc
             raise AssertionError(f"{why} was admitted")
 
 
+def wide_edges(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track):
+    """A comparison that the map calls a screen edge moves with the host's `sh2_side`, and nothing else does (ADR 0401)."""
+    import copy
+    import json
+    h = lambda b: sha256(bytes(b)).hexdigest()
+    # R4 is the edge, R5 and R7 places: @R6 = (R4 > R5) | (R4 > R7) << 1 | (R4 == 176) << 2.
+    program = bytes.fromhex("3457" "0129" "3477" "0229" "322c" "212b" "6043" "88b0" "0229" "4208" "212b" "2612" "000b" "0009")
+    media = bytearray(track)
+    media[0x400:0x480] = program + bytes(range(0x80 - len(program)))
+    doc = copy.deepcopy(document)
+    doc["identity"]["disc"] = h(media)
+    doc["sources"][0]["sha256"] = h(media[:2048])
+    images = doc["stages"][0]["images"]
+    images[0]["sha256"] = h(media[:2048])
+    media[0x4c0:0x4c4] = bytes.fromhex("402b0009")  # JMP @R0
+    doc["identity"]["disc"] = h(media)
+    doc["sources"][0]["sha256"] = images[0]["sha256"] = h(media[:2048])
+    images.insert(1, {"base": "0x6003800", "sha256": h(media[0x4c0:0x4c4]), "segments": [{"source": "ip", "offset": "0x4c0", "length": "0x4"}]})
+    registers = ["0x0"] * 16
+    registers[0], registers[4:8] = "0x6003000", ["0x50", "0x60", "0x6008000", "0x60"]
+    path, disc, work, outputs = out / "wide.map.json", out / "wide.track", out / "wide", out / "wide.bin"
+    disc.write_bytes(media)
+    work.mkdir(exist_ok=True)
+    exe = out / "wide.exe"
+
+    def make(code, expected=0):
+        doc["code"] = [code]
+        doc["derived"] = [{"id": "edge", "stage": 0, "entry": "0x6003800", "registers": registers, "sr": "0xf0", "gbr": "0x0",
+                           "inputs": [{"address": "0x6003800", "source": "ip", "offset": "0x4c0", "length": "0x4"},
+                                      {"address": "0x6003000", "source": "ip", "offset": "0x400", "length": "0x80"}],
+                           "output": {"address": "0x6008000", "length": "0x4"}, "budget": "0x100", "sha256": h(expected.to_bytes(4, "big"))}]
+        path.write_text(json.dumps(doc))
+        return subprocess.run([aot, "--map", path, firmware, disc], capture_output=True, timeout=15)
+
+    plain = {"source": "ip", "roots": ["0x400"]}
+    edge = {**plain, "wide": [{"offset": "0x400", "register": "r4", "scale": "+1"}]}
+    for side, expected in ((0, 0), (17, 1)):  # 80 + 17 > 96 there, and still 80 at the second comparison
+        made = make(edge, expected)
+        if made.returncode or made.stdout.count(b"extern int32_t sh2_side;") != 1:
+            raise AssertionError(f"a screen edge was refused: {made.stderr}")
+        (work / "program.c").write_bytes(made.stdout)
+        (work / "side.cpp").write_text(f'extern "C" int sh2_side; namespace {{ struct S {{ S() {{ sh2_side = {side}; }} }} s; }}\n')
+        subprocess.run([cc, *STRICT_C11, *flags, "-c", work / "program.c"], cwd=work, check=True, timeout=60)
+        subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include", board / "reset.cpp", work / "side.cpp",
+                        root / "libs/media/src/sha256.cpp", *sorted([*work.glob("*.o"), *work.glob("*.obj")]),
+                        *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
+        ran = subprocess.run([exe, firmware, "600000", disc, f"--derive={outputs}"], capture_output=True, timeout=15)
+        if ran.returncode or outputs.read_bytes() != expected.to_bytes(4, "big"):
+            raise AssertionError(f"side {side}: {outputs.read_bytes().hex()} {ran.stderr}")
+    if b"sh2_side" in make(plain).stdout:
+        raise AssertionError("a map without screen edges mentions them")
+    good = edge["wide"][0]
+    for bad, why in (({"offset": "0x401"}, "an odd offset"), ({"offset": "0x402"}, "an instruction that compares nothing"), ({"register": "r6"}, "a register the comparison does not read"),
+                     ({"register": "r16"}, "a register that is none"), ({"register": "4"}, "a bare number"), ({"scale": "1"}, "a scale without sign"), ({"scale": "+0"}, "a scale of nothing"),
+                     ({"scale": "+65537"}, "a scale out of range"), ({"scale": "+01"}, "a scale with a leading zero"), ({"offset": "0x41c"}, "data")):
+        if make({**plain, "wide": [{**good, **bad}]}).returncode != 2:
+            raise AssertionError(f"{why} was admitted as a screen edge")
+    if make({**plain, "wide": [good, good]}).returncode != 2 or make({**plain, "wide": []}).returncode != 2:
+        raise AssertionError("a repeated screen edge, or none, was admitted")
+
+
 def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
     """`segarecomp saturn build` makes the same program from every disc container (ADR 0389)."""
     import json
@@ -1471,6 +1532,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     dynamic_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
     isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
     rewritten_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, (out / "fixture.track").read_bytes())
+    wide_edges(aot, out, cc, cxx, root, board, flags, objects, guest, document, (out / "fixture.track").read_bytes())
     if cli:
         product_build(cli, out, cc, cxx, root, guest, bytes(disc), first.stdout)
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:

@@ -550,8 +550,8 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
   SDL_Texture *tex = h->fine_tex != NULL ? h->fine_tex : volume_picture(h, src, d, &scaled);   /* ADR 0379: the frame texture itself, or the solid picture made of it */
   SDL_ScaleMode still = tex == h->frame_tex ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;   /* the solid picture is drawn at or above the shown size */
   if (tex == h->fine_tex && tex != NULL) {   /* ADR 0398: the same part of the finer drawing; larger pixels stay sharp */
-    const float fx = (float)tex->w / (float)h->last_w, fy = (float)tex->h / (float)h->last_h;
-    scaled.x = src != NULL ? src->x * fx : 0.0f; scaled.y = src != NULL ? src->y * fy : 0.0f;
+    const float fx = (float)tex->w / (float)(h->last_w + 2 * h->fine_side), fy = (float)tex->h / (float)h->last_h;
+    scaled.x = src != NULL ? (src->x + (float)h->fine_side) * fx : 0.0f; scaled.y = src != NULL ? src->y * fy : 0.0f;
     scaled.w = src != NULL ? src->w * fx : (float)tex->w; scaled.h = src != NULL ? src->h * fy : (float)tex->h;
     if (scaled.w <= d.w && scaled.h <= d.h) still = SDL_SCALEMODE_NEAREST;
   }
@@ -639,6 +639,12 @@ static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_F
   }
 }
 
+/* ADR 0401: where the finer drawing goes, with what it shows beside the picture */
+static SvRect fine_dest(const SvHost *h, int out_w, int out_h) {
+  SvExtendedLayout el;
+  if (h->fine_side > 0 && sv_layout_extended_dest(out_w, out_h, h->last_w, h->last_h, h->fine_side, h->settings.video.aspect, h->settings.video.scale, &el) == 0) return el.surface;
+  return sv_layout_dest(out_w, out_h, h->last_w, h->last_h, h->settings.video.aspect, h->settings.video.scale);
+}
 static void render_game(SvHost *h, int out_w, int out_h) {
   const SvVideoSettings *v = &h->settings.video;
   SvRect dest;
@@ -658,7 +664,7 @@ static void render_game(SvHost *h, int out_w, int out_h) {
     src.x = (float)(ev.left - ev.vl); src.y = 0.0f; src.w = (float)(h->last_w + ev.vl + ev.vr); src.h = (float)h->last_h; /* the visible crop of the stable maximum-size texture */
     use_src = 1;
   } else {
-    dest = sv_layout_dest(out_w, out_h, h->last_w, h->last_h, v->aspect, v->scale);
+    dest = h->fine_tex != NULL ? fine_dest(h, out_w, out_h) : sv_layout_dest(out_w, out_h, h->last_w, h->last_h, v->aspect, v->scale);
   }
   d.x = (float)dest.x; d.y = (float)dest.y; d.w = (float)dest.w; d.h = (float)dest.h;
   render_picture(h, &h->crt, use_src ? &src : NULL, d, h->last_h);
@@ -1574,12 +1580,16 @@ static void account_frame(SvHost *h) {
 }
 
 /* ADR 0398 */
+int sv_host_plan_side(SvHost *h, int w, int hgt, int most) {
+  h->fine_side = h->settings.video.widescreen == SV_WIDESCREEN_ORIGINAL ? 0 : sv_geom_resolve_visible(&h->settings.video, w, hgt, most);
+  return h->fine_side;
+}
 SDL_GPUDevice *sv_host_gpu(const SvHost *h) { return h != NULL ? h->gpu : NULL; }
 void sv_host_shown_size(const SvHost *h, int *w, int *hh) {
   int out_w = 0, out_h = 0;
   SvRect r = {0, 0, 0, 0};
   SDL_GetRenderOutputSize(h->renderer, &out_w, &out_h);
-  if (h->last_w > 0) r = sv_layout_dest(out_w, out_h, h->last_w, h->last_h, h->settings.video.aspect, h->settings.video.scale);
+  if (h->last_w > 0) r = fine_dest(h, out_w, out_h);
   *w = r.w; *hh = r.h;
 }
 static void drop_fine(SvHost *h) {

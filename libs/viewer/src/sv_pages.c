@@ -161,6 +161,7 @@ static void build_video_core(SvHost *h, SvPage *p, int full) {
   /* Widescreen Mode: the description of the selected mode and the honest requested-vs-effective status live only here, never on the game picture */
   sv_host_widescreen_caps(h, &caps);
   ws_status = sv_widescreen_status(v->widescreen, &caps);
+  if ((h->effects & SV_FX_HARDWARE) != 0u && !v->hardware && v->widescreen != SV_WIDESCREEN_ORIGINAL) ws_status = "Needs Renderer: Hardware (below).";   /* ADR 0401 */
   /* Level 3 falling back to a Partial Level 2 must still carry the platform's limitation wording (SEG-120: Master System repeats scenery) */
   if (v->widescreen == SV_WIDESCREEN_ENHANCED_GAMEPLAY && sv_widescreen_effective(v->widescreen, &caps) == SV_WIDESCREEN_EXTENDED_BACKGROUNDS &&
       caps.extended == SV_WS_PARTIAL && caps.partial_note != NULL && caps.partial_note[0] != '\0') {

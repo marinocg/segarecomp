@@ -196,6 +196,9 @@ struct SDL_GPUDevice *sv_host_gpu(const SvHost *host);
 int sv_host_keep_picture(SvHost *host, const uint8_t *rgb24, int width, int height, int pitch);   /* like sv_host_present without showing it: sv_host_present_fine follows */
 int sv_host_show_fine(SvHost *host, struct SDL_GPUTexture *texture, int width, int height);   /* the same without presenting; NULL shows the kept picture */
 int sv_host_present_fine(SvHost *host, struct SDL_GPUTexture *texture, int width, int height);
+/* ADR 0401: how many dots of its own the adapter should show beside the picture, left and right, so that it fills the aspect the player chose: 0 in Original, or for a picture already that wide; at most `most`. The next
+ * sv_host_present_fine / sv_host_show_fine textures hold them: they are `width + 2 * side` dots wide, and are placed so. */
+int sv_host_plan_side(SvHost *host, int width, int height, int most);
 /* The size in window pixels at which the last picture is shown. */
 void sv_host_shown_size(const SvHost *host, int *width, int *height);
 /* The refresh rate of the display the window is on, in millihertz; 0 when it is unknown. */

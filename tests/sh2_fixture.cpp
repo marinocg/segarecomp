@@ -1,7 +1,7 @@
+#include "../platforms/saturn/disc.hpp"
 #include "segarecomp/codegen/c11/sh2.hpp"
 #include "segarecomp/codegen/c11/translation_units.hpp"
 #include "segarecomp/cpu/sh2/decode.hpp"
-#include "../platforms/saturn/disc.hpp"
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -29,8 +29,8 @@ void add(ExecutableImageSet &set, uint32_t base, const std::vector<uint16_t> &wo
 void writer(ExecutableImageSet &set) {
   // Stream pairs of longwords (address, value) from RAM as word writes.
   // R3 = stream, R4 = count. Interrupts return through the common RTE.
-  add(set, 0xa000, {0x6136, 0x6236, 0x2121, 0x4410, 0x8bfa, 0x001b,
-                    0xaffd, 0x0009, 0x002b, 0x7901});
+  add(set, 0xa000,
+      {0x6136, 0x6236, 0x2121, 0x4410, 0x8bfa, 0x001b, 0xaffd, 0x0009, 0x002b, 0x7901});
 }
 void catalog() {
   const auto b = decode(0x8d80, 0x1000, 4);
@@ -94,7 +94,8 @@ void timing_rows(ExecutableImageSet &set, const std::filesystem::path &directory
   // MOV @R0,R1 and PC-relative loads. Test source, destination,
   // unrelated register, shift, RMW, store, address and load overwrite.
   for (auto load : {0x6100, 0x6101, 0x6102, 0x9104, 0xd102})
-    for (auto use : {0x3218, 0x6123, 0x323c, 0x4100, 0x211a, 0x2212, 0x6212, 0x6102, 0x3120, 0x7120})
+    for (auto use :
+         {0x3218, 0x6123, 0x323c, 0x4100, 0x211a, 0x2212, 0x6212, 0x6102, 0x3120, 0x7120})
       for (unsigned gap = 0; gap <= 2; ++gap)
         row(load, use, gap);
   // MULS/U.W, MUL.L, DMULS/U.L, MAC.W/L. Use separate address
@@ -149,11 +150,11 @@ void fixture(ExecutableImageSet &set, const char *path) {
   // Relative jumps, trap, sleep, handler (RTE with STC SR), illegal
   // instruction, illegal conditional slot, LDC SR and a deferred increment.
   add(set, 0x6000,
-      {0x0123, 0x7101, 0x0103, 0x022a, 0xc3ff, 0x001b, 0x7301, 0x0009, 0x002b, 0x0202,
-       0x0000, 0x8d02, 0x000b, 0x410e, 0x7301, 0x0009, 0x8f02, 0x0000, 0x0009, 0x0009,
+      {0x0123, 0x7101, 0x0103, 0x022a, 0xc3ff, 0x001b, 0x7301, 0x0009, 0x002b, 0x0202, 0x0000,
+       0x8d02, 0x000b, 0x410e, 0x7301, 0x0009, 0x8f02, 0x0000, 0x0009, 0x0009,
        // Equal successors. A taken slot still stacks the target, not the slot PC.
-       0x8d00, 0x0000, 0x8f00, 0x0000, 0x8d00, 0x000b, 0x8f00, 0x000b,
-       0x8d00, 0x6132, 0x8f00, 0x6132, 0x8d00, 0x001b, 0x8f00, 0x001b});
+       0x8d00, 0x0000, 0x8f00, 0x0000, 0x8d00, 0x000b, 0x8f00, 0x000b, 0x8d00, 0x6132, 0x8f00,
+       0x6132, 0x8d00, 0x001b, 0x8f00, 0x001b});
   // MOV.W @R0,R1 then ADD R1,R2, with and without a separating NOP.
   // Follow with independent ADD, unsupported dependency, BT, BF, BT/S and BF/S.
   add(set, 0x7000,
@@ -247,11 +248,24 @@ int main(int argc, char **argv) {
     }
     bool slot = false;
     for (unsigned k = 0; k < 4096; ++k) {
-      const auto w = slot ? slots[next() % slots.size()] : k == 4095 ? uint16_t{9} : pool[next() % pool.size()];
+      const auto w = slot        ? slots[next() % slots.size()]
+                     : k == 4095 ? uint16_t{9}
+                                 : pool[next() % pool.size()];
       slot = !slot && segarecomp::sh2::decode(w).delayed;
       code.bytes.push_back(static_cast<uint8_t>(w >> 8));
       code.bytes.push_back(static_cast<uint8_t>(w));
       code.offsets.push_back(2 * k);
+    }
+    // Every other comparison reads its register further out (ADR 0401).
+    for (uint32_t at = 0; at < code.bytes.size(); at += 4) {
+      using segarecomp::sh2::Effect;
+      const auto i =
+          segarecomp::sh2::decode(static_cast<uint16_t>(code.bytes[at] << 8 | code.bytes[at + 1]));
+      const bool two = i.effect == Effect::cmp_hs || i.effect == Effect::cmp_hi ||
+                       i.effect == Effect::cmp_ge || i.effect == Effect::cmp_gt;
+      if (two || i.effect == Effect::cmp_pl || i.effect == Effect::cmp_pz)
+        code.wide.push_back(
+            {at, static_cast<uint8_t>(two && at % 8 ? i.m : i.n), at % 16 ? 1 : -65536});
     }
     auto result = segarecomp::sh2::emit(std::cout, none, std::span(&code, 1));
     require(result.error.empty() && result.blocks > 100);
@@ -277,17 +291,18 @@ int main(int argc, char **argv) {
     program({0xb00e, 0x0009, 0x6032, 0x8829, 0x8bfc, 0x7001, 0x2402, 0x001b});
     // IRQ programs share entry and vector PCs. Resume from RTE into SLEEP.
     // R5 points at the peer capture port. R6 supplies the initial SMPC command.
-    add(set, 0x9000, {0x2760, 0xe129, 0x2312, 0x2511, 0x001b, 0x001b,
-                      0x6042, 0x002b, 0x7901});
-    add(set, 0x9000, {0x001b, 0x001b, 0x0009, 0x0009, 0x0009, 0x0009,
-                      0x6032, 0x7001, 0x2402, 0x2501, 0x002b, 0x7901});
+    add(set, 0x9000, {0x2760, 0xe129, 0x2312, 0x2511, 0x001b, 0x001b, 0x6042, 0x002b, 0x7901});
+    add(set, 0x9000,
+        {0x001b, 0x001b, 0x0009, 0x0009, 0x0009, 0x0009, 0x6032, 0x7001, 0x2402, 0x2501, 0x002b,
+         0x7901});
     add(set, 0x06000000, {0xa000, 0x7101, 0x001b}, true);
     set.images.back().mappings.push_back({0x00200000, 0, 6});
     add(set, 0x06000000, {0xa000, 0x7102, 0x001b}, true);
     writer(set);
     // TAS.B, three GBR byte updates, TRAPA #32 and RTE with a slot.
-    add(set, 0xb000, {0x431b, 0xcd0f, 0xce03, 0xcf40, 0xc320, 0x001b, 0x002b, 0x7401,
-                      0x412f, 0x012f, 0x411f, 0x011f, 0x001b, 0x0009});
+    add(set, 0xb000,
+        {0x431b, 0xcd0f, 0xce03, 0xcf40, 0xc320, 0x001b, 0x002b, 0x7401, 0x412f, 0x012f, 0x411f,
+         0x011f, 0x001b, 0x0009});
     if (argc == 4) {
       std::ifstream code(argv[3]);
       for (unsigned i = 0; i < 37; ++i) {
@@ -319,13 +334,13 @@ int main(int argc, char **argv) {
       const auto &image = module.image;
       const auto &bytes = image.bytes;
       set.images.push_back(image);
-      header << "{" << image.id.value << "," << module.block << "," << module.claim.address
-             << "," << bytes.size() << ",(const uint8_t[]){";
+      header << "{" << image.id.value << "," << module.block << "," << module.claim.address << ","
+             << bytes.size() << ",(const uint8_t[]){";
       for (auto byte : bytes)
         header << unsigned(byte) << ",";
       header << "}},\n";
-      std::cout << module.block << " " << module.claim.address << " " << bytes.size()
-                << " " << module.claim.digest << "\n";
+      std::cout << module.block << " " << module.claim.address << " " << bytes.size() << " "
+                << module.claim.digest << "\n";
     }
     header << "};\n";
     require(header.good());

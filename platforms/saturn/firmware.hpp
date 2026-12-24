@@ -439,6 +439,8 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
     for (const auto &v : declared.variants)
       for (auto value : v.values)
         image.variants.push_back({v.address, static_cast<uint16_t>(value)});
+    for (const auto &w : declared.wide)
+      image.wide.push_back({w.offset, w.reg, w.scale});
     dynamic.push_back(std::move(image));
     in_track.push_back(k < dynamic_track.size() ? dynamic_track[k] : std::nullopt);
   }
@@ -451,6 +453,10 @@ inline bool firmware_emit(const std::vector<uint8_t> &rom, std::string_view dige
   for (size_t i = 1; i < starts.size(); ++i)
     out << starts[i] << "u,";
   out << "};\n";
+  size_t edges = 0;
+  for (const auto &image : dynamic)
+    edges += image.wide.size();
+  out << "const unsigned sat_wide_edges = " << edges << "u;\n";
   out << "const char sat_disc_digest[] = \"" << disc << "\";\n";
   out << "const char sat_firmware_digest[] = \"" << digest << "\";\n" << text.str();
   // Position-independent images the runtime binds by live bytes (ADR 0385).

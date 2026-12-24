@@ -6,6 +6,7 @@
 #include <stdio.h>
 
 extern const unsigned char program[8192];
+int32_t sh2_side = 40; // comparisons the program marks read a register that much further out
 enum { CODE = 0x06004000, SIZE = 65536 };
 typedef struct {
   sh2_state s;

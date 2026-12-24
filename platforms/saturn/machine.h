@@ -229,4 +229,7 @@ sh2_stop sat_dma_start(sat_machine *, uint32_t src, uint32_t dst, uint32_t lengt
 void sat_dma_reset(sat_machine *);
 // One budget unit is one issued instruction, exception entry or device edge.
 sh2_stop sat_run(sat_machine *, uint64_t budget);
+// Dots the picture is wider on each side, for the comparisons a map names (ADR 0401). 0 is the
+// console. The host changes it between two calls of sat_run only.
+extern int32_t sh2_side;
 #endif
