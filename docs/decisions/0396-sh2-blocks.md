@@ -8,7 +8,7 @@
 
 Each SH-2 instruction was a function of its own. Finding it, comparing its word with the cache and storing
 its registers cost far more than what it does: in play about 280 host instructions for one of the console's, of which
-the instruction itself was a tenth. A well-known emulator ran the same title twice as fast.
+the instruction itself was a tenth.
 
 ## Decision
 
@@ -36,4 +36,5 @@ the instruction itself was a tenth. A well-known emulator ran the same title twi
   processor time), and the program grows from 21 to 47 MB.
 - Images with fixed addresses (the firmware's own code) are not compiled in blocks.
 - One title on a Ryzen 7 5800X: loading and movies run at 132 fields a second in the window instead of 65, play at 136
-  instead of 126 (97 instead of 87 on one thread). In play the picture is now what the rest waits for.
+  instead of 126 (97 instead of 87 on one thread). In play the lines a
+  title makes the console draw itself were the next limit (ADR 0397).

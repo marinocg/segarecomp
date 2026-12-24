@@ -54,6 +54,33 @@ static inline unsigned palette_word(const sat_video *v, unsigned index) {
 static inline unsigned palette(const sat_video *v, unsigned index) {
   return palette_word(v, index) & 0xffffff;
 }
+// The line renderer keeps the whole palette converted. A write to colour RAM converts what it
+// changed; another colour mode, or anything that replaced the memory, all of it.
+static void recolor(sat_video *v, unsigned at, unsigned width) {
+  if (!v->colored)
+    return;
+  const unsigned mode = v->colored - 1, size = mode >= 2 ? 4 : 2;
+  if (mode != (reg(v, 14) >> 12 & 3)) {
+    v->colored = 0;
+    return;
+  }
+  for (unsigned i = at / size; i <= (at + width - 1) / size; ++i)
+    if (mode == 1)
+      v->colors[i] = palette_word(v, i);
+    else
+      v->colors[i & 1023] = v->colors[(i & 1023) + 1024] = palette_word(v, i & 1023);
+}
+static void color_all(sat_video *v) {
+  const unsigned mode = reg(v, 14) >> 12 & 3;
+  if (v->colored == mode + 1)
+    return;
+  for (unsigned i = 0; i < 2048; ++i)
+    v->colors[i] = palette_word(v, i);
+  v->colored = mode + 1;
+}
+static inline unsigned color_of(const sat_video *v, unsigned index) {
+  return v->colors[index & 2047] & 0xffffff;
+}
 // The access pattern registers a VRAM address belongs to. The two halves of a
 // bank share the first one's unless RAMCTL divides that bank.
 static unsigned pattern_of(const sat_video *v, unsigned addr) {
@@ -387,7 +414,8 @@ static inline unsigned halfway(unsigned a, unsigned b) {
 // blurred neighbourhood ("gradation") is not modelled.
 typedef struct {
   unsigned control, lined, shifting, line_color, line_ratio;
-  int extended, small, by[2][3]; // the two colour offsets
+  int extended, small;
+  unsigned up[2], down[2]; // the two colour offsets, what they add and take
 } mixer;
 
 static mixer mixer_of(const sat_video *v, unsigned y) {
@@ -397,22 +425,30 @@ static mixer mixer_of(const sat_video *v, unsigned y) {
   m.small = !(reg(v, 14) & 0x3000);
   m.line_color = palette(v, vr(v, table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0)) & 2047);
   m.line_ratio = reg(v, 0x10c) & 31;
-  for (unsigned i = 0; i < 6; ++i)
-    m.by[i / 3][i % 3] = signbits(reg(v, 0x114 + 2 * i), 9);
+  for (unsigned i = 0; i < 6; ++i) {
+    const int by = signbits(reg(v, 0x114 + 2 * i), 9);
+    if (by > 0)
+      m.up[i / 3] |= (unsigned)by << 8 * (i % 3);
+    else // -256 takes everything, as -255 does
+      m.down[i / 3] |= (unsigned)(by < -255 ? 255 : -by) << 8 * (i % 3);
+  }
   m.shifting |= reg(v, 0x112) << 8;
   return m;
 }
 
+// Bytes added with saturation, all three channels at once.
+static inline unsigned add_bytes(unsigned a, unsigned b) {
+  const unsigned sum = (a & 0x7f7f7f) + (b & 0x7f7f7f), s = sum ^ ((a ^ b) & 0x808080);
+  const unsigned over = ((a & b) | ((a | b) & ~s)) & 0x808080;
+  return s | ((over >> 7) * 255);
+}
 static inline unsigned shifted(const mixer *m, unsigned color, unsigned layer) {
   if (!(m->shifting >> layer & 1))
     return color;
-  const int *by = m->by[m->shifting >> (8 + layer) & 1];
-  unsigned result = 0;
-  for (unsigned i = 0; i < 3; ++i) {
-    const int a = (int)(color >> 8 * i & 255) + by[i];
-    result |= (unsigned)(a < 0 ? 0 : a > 255 ? 255 : a) << 8 * i;
-  }
-  return result;
+  const unsigned set = m->shifting >> (8 + layer) & 1;
+  if (m->up[set])
+    color = add_bytes(color, m->up[set]);
+  return m->down[set] ? add_bytes(color ^ 0xffffff, m->down[set]) ^ 0xffffff : color;
 }
 
 static unsigned mix(const mixer *m, const dot *d) {
@@ -740,30 +776,69 @@ static inline unsigned pixel_of(const sat_video *v, surface *s, unsigned x, unsi
     return rgb(data, vr(v, addr + 2));
   if (fmt == 3)
     return expand(data);
-  return palette(v, s->offset + (fmt == 2 ? 0 : pal) + data);
+  return color_of(v, s->offset + (fmt == 2 ? 0 : pal) + data);
 }
 
-// Another dot of the character row `pixel_of` has just looked at, of 4 or 8 bits.
-static inline unsigned neighbour_of(const sat_video *v, const surface *s, unsigned x, unsigned y) {
-  if (!s->granted)
-    return CLEAR;
-  const unsigned size = (1u << s->shift) - 1, column = (s->flip & 1 ? ~x : x) & size,
-                 row = (s->flip & 2 ? ~y : y) & size;
-  const unsigned pixel =
-      ((row >> 3) * ((size + 1) >> 3) + (column >> 3)) * 64 + (row & 7) * 8 + (column & 7);
-  const unsigned addr = s->tile * 32 + (s->fmt ? pixel : pixel / 2);
-  if (!(s->pixels >> ((addr >> 17) & 3) & 1))
-    return CLEAR;
-  unsigned data = v->v2[addr & 0x7ffff];
-  if (!s->fmt)
-    data = data >> (pixel & 1 ? 0 : 4) & 15;
-  return data || s->opaque ? palette(v, s->offset + s->cell_pal + data) : (unsigned)CLEAR;
+// The dots after the one `pixel_of` has just looked at, in the same row of a character, of 4 or 8
+// bits.
+static inline void row_of(const sat_video *v, const surface *s, unsigned x, unsigned y,
+                          unsigned count, uint32_t *out) {
+  const unsigned size = (1u << s->shift) - 1, turned = s->flip & 1 ? size : 0;
+  const unsigned row = (s->flip & 2 ? ~y : y) & size;
+  const unsigned first =
+      (((row >> 3) * ((size + 1) >> 3) + (((x ^ turned) & size) >> 3)) * 64) + (row & 7) * 8;
+  const unsigned addr = s->tile * 32 + (s->fmt ? first : first / 2);
+  if (!s->granted || !(s->pixels >> ((addr >> 17) & 3) & 1)) {
+    for (unsigned i = 0; i < count; ++i)
+      out[i] = CLEAR;
+    return;
+  }
+  const uint8_t *p = v->v2 + (addr & 0x7ffff);
+  const unsigned base = s->offset + s->cell_pal, back = turned ? 7 : 0;
+  static const uint8_t nothing[8];
+  if (!s->opaque && !memcmp(p, nothing, s->fmt ? 8 : 4)) { // most of a sparse layer
+    for (unsigned i = 0; i < count; ++i)
+      out[i] = CLEAR;
+    return;
+  }
+  x &= 7;
+  if (s->fmt)
+    for (unsigned i = 0; i < count; ++i) {
+      const unsigned data = p[(x + i) ^ back];
+      out[i] = data || s->opaque ? color_of(v, base + data) : (unsigned)CLEAR;
+    }
+  else {
+    const uint32_t eight = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    for (unsigned i = 0; i < count; ++i) {
+      const unsigned data = eight >> 4 * (7 - ((x + i) ^ back)) & 15;
+      out[i] = data || s->opaque ? color_of(v, base + data) : (unsigned)CLEAR;
+    }
+  }
 }
 
 typedef struct {
   uint32_t color[704]; // CLEAR where the layer shows nothing
   uint8_t priority[704];
 } layer_line;
+
+// A bitmap's row, dot by dot as it is stored; movies are drawn like this.
+static void bitmap_row(const sat_video *v, const surface *s, unsigned x, unsigned y, unsigned width,
+                       uint32_t *out) {
+  const unsigned bytes = s->fmt == 1 ? 1 : s->fmt == 4 ? 4 : 2;
+  const unsigned row = s->base + (y & (s->height - 1)) * s->width * bytes;
+  for (unsigned i = 0; i < width; ++i) {
+    const unsigned addr = row + ((x + i) & (s->width - 1)) * bytes;
+    const uint8_t *p = v->v2 + (addr & 0x7ffff);
+    const unsigned data = s->fmt == 1 ? p[0] : s->fmt == 2 ? word(p) & 2047 : word(p);
+    if (!(s->pixels >> ((addr >> 17) & 3) & 1) ||
+        (!s->opaque && (s->fmt >= 3 ? !(data & 32768) : !data)))
+      out[i] = CLEAR;
+    else
+      out[i] = s->fmt == 4   ? rgb(data, word(p + 2))
+               : s->fmt == 3 ? expand(data)
+                             : color_of(v, s->offset + (s->fmt == 2 ? 0 : s->pal) + data);
+  }
+}
 
 static void draw_layer(const sat_video *v, unsigned n, unsigned y, layer_line *out) {
   const unsigned width = v->width, mosaic = reg(v, 0x22), blocks = mosaic & (1u << n);
@@ -816,6 +891,13 @@ static void draw_layer(const sat_video *v, unsigned n, unsigned y, layer_line *o
   unsigned column = ~0u, shift = 0;
   // Dots of a character's row lie next to each other, unless something stretches or shifts them.
   const int rows = !blocks && !by_cell && !s.bitmap && s.fmt < 2 && (n >= 2 || dx == 65536);
+  if (s.bitmap && !blocks && !by_cell && s.fmt && s.fmt <= 4 && n < 2 && dx == 65536) {
+    unsigned p = base;
+    (void)pixel_of(v, &s, sx >> 16, sy >> 16, &p); // for the priority
+    bitmap_row(v, &s, sx >> 16, sy >> 16, width, out->color);
+    memset(out->priority, (int)p, width);
+    return;
+  }
   for (unsigned x = 0; x < width; ++x) {
     unsigned px = blocks ? x - x % block_x : x, py = sy, p = base;
     if (n >= 2)
@@ -829,19 +911,73 @@ static void draw_layer(const sat_video *v, unsigned n, unsigned y, layer_line *o
     }
     out->color[x] = pixel_of(v, &s, px, py, &p);
     out->priority[x] = (uint8_t)p;
-    if (rows)
-      for (unsigned left = 7 - (px & 7); left && x + 1 < width; --left) {
-        out->color[++x] = neighbour_of(v, &s, ++px, py);
-        out->priority[x] = (uint8_t)p;
-      }
+    if (rows) {
+      unsigned left = 7 - (px & 7);
+      if (left > width - 1 - x)
+        left = width - 1 - x;
+      row_of(v, &s, px + 1, py, left, out->color + x + 1);
+      memset(out->priority + x + 1, (int)p, left);
+      x += left;
+    }
   }
+}
+
+// Where a window lets something be seen along the line; 0 if everywhere.
+static int seen_of(const window_line *w, const uint8_t *sprite, unsigned width, uint8_t *seen) {
+  if (w->always)
+    return 0;
+  if (w->control & 0x20) {
+    for (unsigned x = 0; x < width; ++x)
+      seen[x] = (uint8_t)shows(w, x, sprite && sprite[x]);
+    return 1;
+  }
+  for (unsigned x = 0, end; x < width; x = end) { // nothing changes but at an edge
+    end = width;
+    for (unsigned i = 0; i < 2; ++i) {
+      if (w->left[i] > x && w->left[i] < end)
+        end = w->left[i];
+      if (w->right[i] + 1 > x && w->right[i] + 1 < end)
+        end = w->right[i] + 1;
+    }
+    memset(seen + x, shows(w, x, 0), end - x);
+  }
+  return 1;
 }
 
 static void draw_line(sat_video *v, unsigned y) {
   static const unsigned order[] = {3, 2, 1, 0, 4};
   layer_line lines[5];
-  window_line windows[7];
+  uint32_t top[704];
+  uint16_t dots[704];
+  uint8_t first[704], layer[704], inside[704], seen[704];
+  color_all(v);
   const unsigned layers = reg(v, 32), sp = reg(v, 0xe0), type = sp & 15, width = v->width;
+  const uint8_t *front = v->fb[v->front];
+  const unsigned wide = width > 352;
+  if (v->tvmr & 2)
+    for (unsigned x = 0; x < width; ++x) {
+      const unsigned column = frame_axis(v, 0, x >> wide, y) & 511,
+                     line = frame_axis(v, 1, x >> wide, y);
+      dots[x] = (uint16_t)((v->tvmr & 1) ? front[(line & 511) * 512 + column]
+                                         : word(front + 2 * ((line & 255) * 512 + column)));
+    }
+  else if (v->tvmr & 1)
+    for (unsigned x = 0; x < width; ++x)
+      dots[x] = front[(y & 255) * 1024 + x];
+  else
+    for (unsigned x = 0; x < width; ++x)
+      dots[x] = (uint16_t)word(front + 2 * ((y & 255) * 512 + (x >> wide)));
+  const unsigned masked = sp & 16 && type >= 2 && type < 8 ? 0x8000 : 0; // the sprite window
+  if (masked)
+    for (unsigned x = 0; x < width; ++x)
+      inside[x] = (uint8_t)(dots[x] >> 15);
+
+  const unsigned back = table(v, 0xac);
+  const unsigned backdrop = back ? expand(vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0))) : 0;
+  for (unsigned x = 0; x < width; ++x)
+    top[x] = backdrop;
+  memset(first, 0, width);
+  memset(layer, 5, width);
   unsigned on[5], count = 0, weight[5];
   int direct[5];
   for (unsigned i = 0; i < 5; ++i) {
@@ -853,72 +989,61 @@ static void draw_line(sat_video *v, unsigned y) {
       continue;
     weight[n] = reg(v, 0x108 + (n & ~1u)) >> (8 * (n & 1)) & 31;
     direct[n] = direct_layer(v, n);
-    windows[n] = window_of(v, n, y);
-    draw_layer(v, n, y, &lines[n]);
+    layer_line *line = &lines[n];
+    draw_layer(v, n, y, line);
+    const window_line window = window_of(v, n, y);
+    if (seen_of(&window, masked ? inside : NULL, width, seen))
+      for (unsigned x = 0; x < width; ++x)
+        line->color[x] |= seen[x] ? 0 : (uint32_t)CLEAR;
+    for (unsigned x = 0; x < width; ++x) {
+      const unsigned color = line->color[x], p = line->priority[x];
+      if (!(color & CLEAR) && p >= first[x] && p)
+        top[x] = color, first[x] = (uint8_t)p, layer[x] = (uint8_t)n;
+    }
     on[count++] = n;
   }
-  windows[5] = window_of(v, 5, y);
-  const unsigned back = table(v, 0xac);
-  const unsigned backdrop = back ? expand(vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0))) : 0;
   const mixer m = mixer_of(v, y);
   const unsigned back_ratio = reg(v, 0x10c) >> 8 & 31, mixing = m.control, shadows = reg(v, 0xe2);
   const unsigned threshold = (sp >> 8) & 7, condition = (sp >> 12) & 3, direct_on = sp & 32;
   const unsigned sprite_base = ((reg(v, 0xe6) >> 4) & 7) * 256;
-  const uint8_t *front = v->fb[v->front];
+  // What the sprite registers say for each of their eight entries.
+  uint8_t priorities[8], ratios[8], mixed[8];
+  for (unsigned i = 0; i < 8; ++i) {
+    const unsigned p = reg(v, 0xf0 + (i & ~1u)) >> (8 * (i & 1)) & 7;
+    priorities[i] = (uint8_t)p;
+    ratios[i] = reg(v, 0x100 + (i & ~1u)) >> (8 * (i & 1)) & 31;
+    mixed[i] = (mixing & 64) && (condition == 0   ? p <= threshold
+                                 : condition == 1 ? p == threshold
+                                                  : p >= threshold); // or by the colour's own bit
+  }
+  const window_line shown = window_of(v, 5, y);
+  const int partly = seen_of(&shown, NULL, width, seen);
   for (unsigned x = 0; x < width; ++x) {
-    unsigned sx = x / (width > 352 ? 2u : 1u), pixel;
-    if (v->tvmr & 2) {
-      unsigned column = frame_axis(v, 0, sx, y) & 511, line = frame_axis(v, 1, sx, y);
-      pixel = (v->tvmr & 1) ? front[(line & 511) * 512 + column]
-                            : word(front + 2 * ((line & 255) * 512 + column));
-    } else if (v->tvmr & 1)
-      pixel = front[(y & 255) * 1024 + x];
-    else
-      pixel = word(front + 2 * ((y & 255) * 512 + sx));
-    sprite_info sprite = {0};
-    if (pixel)
-      sprite = sprite_attributes(type, pixel);
-    const int window = (sp & 16) && sprite.msb_shadow;
-    // Which dot is on top. Only if it is mixed does the order of those below matter.
-    unsigned top = backdrop, layer = 5, first = 0;
-    for (unsigned i = 0; i < count; ++i) {
-      const unsigned n = on[i], p = lines[n].priority[x];
-      if (p >= first && p && lines[n].color[x] != CLEAR && shows(&windows[n], x, window))
-        top = lines[n].color[x], layer = n, first = p;
-    }
+    const unsigned pixel = dots[x];
+    unsigned color = top[x], n = layer[x];
+    // Only if the uppermost dot is mixed does the order of those below matter.
     dot sprite_dot = {.priority = 0};
-    int shadow = 0, mixes = (int)(mixing & 31) >> layer & 1;
-    if (pixel && !window && shows(&windows[5], x, 0)) {
-      unsigned id = sprite.priority, calc = sprite.calculation, msb = 1, color = 0;
+    int shadow = 0, mixes = (int)(mixing & 31) >> n & 1;
+    if (pixel && !(pixel & masked) && (!partly || seen[x])) {
+      const sprite_info sprite = sprite_attributes(type, pixel);
       const int own = direct_on && (pixel & 32768);
-      if (own)
-        id = calc = 0;
-      const unsigned p = reg(v, 0xf0 + (id & ~1u)) >> (8 * (id & 1)) & 7;
-      int drawn = p != 0;
-      if (own)
-        color = expand(pixel);
-      else if (sprite.normal_shadow || (sprite.msb_shadow && pixel == 32768)) {
-        shadow = p && p >= first && (shadows & (1u << layer)) &&
+      const unsigned id = own ? 0 : sprite.priority & 7, calc = own ? 0 : sprite.calculation;
+      const unsigned p = priorities[id];
+      if (!own && (sprite.normal_shadow || (sprite.msb_shadow && pixel == 32768)))
+        shadow = p && p >= first[x] && (shadows & (1u << n)) &&
                  (sprite.normal_shadow || (shadows & 256));
-        drawn = 0;
-      } else {
-        shadow = sprite.msb_shadow && p && p >= first;
-        const unsigned raw = palette_word(v, sprite.color + sprite_base);
-        msb = raw >> 31;
-        color = raw & 0xffffff;
-      }
-      if (drawn) {
-        sprite_dot = (dot){color,
+      else if (p) {
+        const unsigned raw =
+            own ? 0x80000000u | expand(pixel) : v->colors[(sprite.color + sprite_base) & 2047];
+        shadow = !own && sprite.msb_shadow && p >= first[x];
+        sprite_dot = (dot){raw & 0xffffff,
                            p,
                            6,
-                           reg(v, 0x100 + (calc & ~1u)) >> (8 * (calc & 1)) & 31,
-                           (mixing & 64) && (condition == 0   ? p <= threshold
-                                             : condition == 1 ? p == threshold
-                                             : condition == 2 ? p >= threshold
-                                                              : msb != 0),
+                           ratios[calc],
+                           condition == 3 ? (mixing & 64) && raw >> 31 : mixed[id],
                            own};
-        if (p >= first)
-          top = color, layer = 6, mixes = sprite_dot.mixes;
+        if (p >= first[x])
+          color = sprite_dot.color, n = 6, mixes = sprite_dot.mixes;
       }
     }
     if (mixes) {
@@ -927,17 +1052,17 @@ static void draw_line(sat_video *v, unsigned y) {
                      {.layer = 5},
                      {.layer = 5}};
       for (unsigned i = 0; i < count; ++i) {
-        const unsigned n = on[i], color = lines[n].color[x], p = lines[n].priority[x];
-        if (color != CLEAR && p && shows(&windows[n], x, window))
-          pile(d, color, p, n, weight[n], (int)(mixing >> n & 1), direct[n]);
+        const unsigned k = on[i], p = lines[k].priority[x];
+        if (!(lines[k].color[x] & CLEAR) && p)
+          pile(d, lines[k].color[x], p, k, weight[k], (int)(mixing >> k & 1), direct[k]);
       }
       if (sprite_dot.priority)
         pile(d, sprite_dot.color, sprite_dot.priority, 6, sprite_dot.ratio, sprite_dot.mixes,
              sprite_dot.direct);
-      top = mix(&m, d);
+      color = mix(&m, d);
     } else
-      top = shifted(&m, top, layer);
-    v->frame[y][x] = shadow ? darkened(top) : top;
+      color = shifted(&m, color, n);
+    v->frame[y][x] = shadow ? darkened(color) : color;
   }
 }
 
@@ -960,16 +1085,44 @@ void sat_video_scan(sat_video *v) {
   memcpy(n->reg, v->reg, sizeof n->reg);
   n->line = v->line, n->width = v->width, n->field = v->field;
   n->cycles = v->cycles, n->tvmr = v->tvmr;
+  n->writes = v->logged;
 }
 
-// Draws noted lines from the memories as they are now.
+static void draw_early(sat_video *v);
+static void put_logged(sat_video *v, uint32_t at, uint32_t value) {
+  uint8_t *p = at >> 19 & 1 ? v->cram + (at & 0xfff) : v->v2 + (at & 0x7ffff);
+  (void)memory(p, at >> 24, 1, &value);
+  if (at >> 19 & 1)
+    recolor(v, at & 0xfff, at >> 24);
+}
+// Notes a write to come, if a noted line or the picture does not have it.
+static void log_write(sat_video *v, uint32_t at, const uint8_t *p, unsigned width, uint32_t value) {
+  if (!v->noted && !v->followed)
+    return;
+  uint32_t before = 0;
+  (void)memory((uint8_t *)(uintptr_t)p, width, 0, &before);
+  value &= sh2_mask(width);
+  if (before == value)
+    return;
+  if (v->logged == SAT_VIDEO_LOG) {
+    draw_early(v);
+    return;
+  }
+  v->log[v->logged++] = (sat_video_write){at | width << 24, value, before};
+}
+
+// Draws noted lines, each from the memories as they were then: those of `v` are at the start of
+// the log, and end up at its end.
 static void catch_up(sat_video *v) {
   const sat_line now = {
       .line = v->line, .width = v->width, .field = v->field, .cycles = v->cycles, .tvmr = v->tvmr};
   uint8_t reg_now[sizeof v->reg];
   memcpy(reg_now, v->reg, sizeof reg_now);
+  unsigned done = 0;
   for (unsigned i = 0; i < v->noted; ++i) {
     const sat_line *n = &v->note[i];
+    for (; done < n->writes; ++done)
+      put_logged(v, v->log[done].at, v->log[done].now);
     memcpy(v->reg, n->reg, sizeof v->reg);
     v->line = n->line, v->width = n->width, v->field = n->field;
     v->cycles = n->cycles, v->tvmr = n->tvmr;
@@ -978,7 +1131,14 @@ static void catch_up(sat_video *v) {
   memcpy(v->reg, reg_now, sizeof reg_now);
   v->line = now.line, v->width = now.width, v->field = now.field;
   v->cycles = now.cycles, v->tvmr = now.tvmr;
-  v->noted = 0;
+  for (; done < v->logged; ++done)
+    put_logged(v, v->log[done].at, v->log[done].now);
+  v->noted = v->logged = 0;
+}
+
+static void rewind_log(sat_video *v) {
+  for (unsigned i = v->logged; i-- > 0;)
+    put_logged(v, v->log[i].at, v->log[i].before);
 }
 
 static void draw_early(sat_video *v) {
@@ -986,7 +1146,9 @@ static void draw_early(sat_video *v) {
     const sat_line *n = &v->note[i];
     v->early[(n->reg[1] & 192) == 192 ? n->line * 2 + n->field : n->line] = 1;
   }
+  rewind_log(v);
   catch_up(v);
+  v->followed = 0;
 }
 
 void sat_video_take(sat_video *v, sat_video *picture) {
@@ -996,8 +1158,18 @@ void sat_video_take(sat_video *v, sat_video *picture) {
       memcpy(picture->frame[y], v->frame[y], sizeof v->frame[y]);
       v->early[y] = 0;
     }
-  memcpy(picture->v2, v->v2, sizeof v->v2);
-  memcpy(picture->cram, v->cram, sizeof v->cram);
+  if (!v->followed) { // the memories as they were before the logged writes
+    rewind_log(v);
+    memcpy(picture->v2, v->v2, sizeof v->v2);
+    memcpy(picture->cram, v->cram, sizeof v->cram);
+    picture->colored = 0;
+    for (unsigned i = 0; i < v->logged; ++i)
+      put_logged(v, v->log[i].at, v->log[i].now);
+  }
+  memcpy(picture->log, v->log, v->logged * sizeof *v->log);
+  picture->logged = v->logged;
+  v->logged = 0;
+  v->followed = v->defer;
   memcpy(picture->fb[0], v->fb[v->front], sizeof v->fb[0]);
   picture->front = 0;
   memcpy(picture->note, v->note, v->noted * sizeof *v->note);
@@ -1639,18 +1811,23 @@ sh2_stop sat_video_bus(sat_video *v, uint64_t now, uint32_t a, unsigned w, int w
     return memory(v->v1 + (a - SAT_V1), w, write, value);
   if (a - SAT_FB <= sizeof v->fb[0] - w)
     return memory(v->fb[v->front ^ 1] + (a - SAT_FB), w, write, value);
-  if (write && v->noted && (a - SAT_V2 < sizeof v->v2 || a - SAT_CRAM < sizeof v->cram))
-    draw_early(v);
   if (a - SAT_V2 <= sizeof v->v2 - w) {
     if ((reg(v, 0) & 32768) && !v->hblank && v->line < v->height && !grant(v, a - SAT_V2, 14))
       return SH2_TIMING_UNAVAILABLE;
+    if (write)
+      log_write(v, a - SAT_V2, v->v2 + (a - SAT_V2), w, *value);
     return memory(v->v2 + (a - SAT_V2), w, write, value);
   }
   if (w == 1)
     return SH2_BUS_ERROR;
   if (a - SAT_CRAM <= sizeof v->cram - w) {
-    if (write && !(reg(v, 14) & 0x3000)) // 1024 colours: both halves hold the same
-      (void)memory(v->cram + ((a - SAT_CRAM) ^ 2048), w, write, value);
+    for (uint32_t half = 0; write && half <= 2048; half += 2048)
+      if (!half || !(reg(v, 14) & 0x3000)) { // 1024 colours: both halves hold the same
+        const uint32_t at = (a - SAT_CRAM) ^ half;
+        log_write(v, 1u << 19 | at, v->cram + at, w, *value);
+        (void)memory(v->cram + at, w, write, value);
+        recolor(v, at, w);
+      }
     return memory(v->cram + (a - SAT_CRAM), w, write, value);
   }
   // A longword access to the 16-bit VDP2 register block is two word

@@ -10,7 +10,8 @@ Releases are published on the [Releases](../../releases) page. This file records
   claimed playable to completion (ADR 0395).
 * **Saturn, for every title:** sprites and polygons are drawn, and layers mixed, as the reference emulator does, in 24-bit colour; rotating layers are exact; discs may
   have movie tracks; an analog stick works as Sega's 3D Control Pad where the game reads it; a third or more less time a frame. SH-2 code
-  is now compiled in blocks (ADR 0396), which makes loading and movies twice as fast and play a little faster; building a game takes about half as long again. Save states made before are refused.
+  is now compiled in blocks (ADR 0396), which makes loading and movies twice as fast and play a little faster; building a game takes about half as long again. The picture no longer holds the
+  game up when it changes colours or tiles in the middle of a frame (ADR 0397). Save states made before are refused.
 
 ## v0.13.0 (2026-12-23)
 

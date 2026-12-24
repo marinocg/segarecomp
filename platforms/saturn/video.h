@@ -36,7 +36,14 @@ enum { SAT_DRAW_LIMIT = 524288 / 32 };
 typedef struct {
   uint8_t reg[0x120];
   unsigned line, width, field, cycles, tvmr;
+  unsigned writes; // so many of the logged writes came before it
 } sat_line;
+
+// A write to VRAM or, with bit 19 set in `at`, to colour RAM; its width is in the top bits.
+typedef struct {
+  uint32_t at, now, before;
+} sat_video_write;
+enum { SAT_VIDEO_LOG = 1 << 16 };
 
 typedef struct sat_video {
   sat_draw_command list[SAT_DRAW_LIMIT];
@@ -58,12 +65,17 @@ typedef struct sat_video {
   unsigned pending, enabled, timer, compare, timer1;
   int reference; // draw with the pixel-by-pixel reference renderer
   // With `defer`, finished lines are only noted; sat_video_take collects the
-  // picture for drawing elsewhere. A write that a noted line must not see
-  // draws the noted lines first.
+  // picture for drawing elsewhere. Writes to what the lines are drawn from are
+  // logged, so that each line can still be drawn from what it was shown with.
   int defer;
   unsigned noted;
   sat_line note[313];
   uint8_t early[512]; // rows drawn before the picture was taken
+  int followed;       // the picture has these memories but for the logged writes
+  unsigned logged;
+  sat_video_write log[SAT_VIDEO_LOG];
+  unsigned colored; // the colour mode, plus one, `colors` holds the palette of; 0 is none
+  uint32_t colors[2048];
   uint64_t edge, done, timer_due;
 } sat_video;
 
