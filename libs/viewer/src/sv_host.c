@@ -35,20 +35,20 @@ static void save_settings_if_dirty(SvHost *h) {
       SvSettings saved = h->settings, global = h->settings;
       saved.video = h->profile_ws; saved.cpu_speed = h->profile_cpu_speed;
       global.video = h->global_ws; global.cpu_speed = h->global_cpu_speed;
-      if (c->widescreen != p->widescreen || c->widescreen_side_style != p->widescreen_side_style || c->widescreen_width != p->widescreen_width || !sv_options_equal(&h->settings, &saved, h->patch_options)) {
+      if (c->widescreen != p->widescreen || c->widescreen_side_style != p->widescreen_side_style || c->widescreen_width != p->widescreen_width || !sv_options_equal(&h->settings, &saved, h->profile_options)) {
         char dir[1100];
         const char *slash = strrchr(h->profile_path, '/');
         if (slash != NULL && (size_t)(slash - h->profile_path) < sizeof dir) {
           snprintf(dir, sizeof dir, "%.*s", (int)(slash - h->profile_path), h->profile_path);
           SDL_CreateDirectory(dir);
         }
-        if (sv_profile_save_options(&h->settings, h->profile_path, h->patch_options) == 0) { h->profile_ws = *c; h->profile_cpu_speed = h->settings.cpu_speed; }
+        if (sv_profile_save_options(&h->settings, h->profile_path, h->profile_options) == 0) { h->profile_ws = *c; h->profile_cpu_speed = h->settings.cpu_speed; }
         else SDL_Log("viewer: could not save the game's widescreen profile");
       }
       out.video.widescreen = h->global_ws.widescreen;
       out.video.widescreen_side_style = h->global_ws.widescreen_side_style;
       out.video.widescreen_width = h->global_ws.widescreen_width;
-      sv_options_copy(&out, &global, h->patch_options);   /* ADR 0381 */
+      sv_options_copy(&out, &global, h->profile_options);   /* ADR 0381 */
     }
     if (sv_settings_save(&out, h->settings_path) != 0) SDL_Log("viewer: could not save settings to %s", h->settings_path);
   }
@@ -983,7 +983,8 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
     h->profile_path[0] = '\0';
     if (id != NULL && cfg->platform_id != NULL && h->settings_path[0] != '\0' &&
         sv_profile_path(h->settings_path, cfg->platform_id, id, h->profile_path, sizeof h->profile_path) == 0) {
-      (void)sv_profile_load(&h->settings, h->profile_path);   /* 2: the original game's profile (never written while a patch is active) */
+      h->profile_options = cfg->want_gpu ? (unsigned)SV_OPT_RENDERER : 0u;   /* ADR 0399 */
+      (void)sv_profile_load_options(&h->settings, h->profile_path, h->profile_options);   /* 2: the original game's profile (never written while a patch is active) */
       if (cfg->patch_id != NULL) {
         /* SEG-122: 3: the verified patch's defaults, 4: this variant's own profile. Fail closed: a bad identity or value means no override and the Vanilla behaviour. */
         char variant[1100];
@@ -996,7 +997,8 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
             sv_patch_options_apply(&probe, cfg->patch_options, &options) == 0) {
           h->settings = probe;
           h->patch_options = options;
-          (void)sv_profile_load_options(&h->settings, variant, options);
+          h->profile_options |= options;
+          (void)sv_profile_load_options(&h->settings, variant, h->profile_options);
           snprintf(h->profile_path, sizeof h->profile_path, "%s", variant);   /* changes made now are saved here, not to the game's profile */
           h->patch_defaults = stated;
         }
@@ -1596,7 +1598,8 @@ static void count_picture(SvHost *h, Uint64 now) {
     h->fps_window_start = now;
   }
 }
-int sv_host_present_fine(SvHost *h, SDL_GPUTexture *texture, int w, int hh) {
+int sv_host_show_fine(SvHost *h, SDL_GPUTexture *texture, int w, int hh) {
+  if (h != NULL && texture == NULL) { drop_fine(h); return 0; }
   if (h == NULL || h->gpu == NULL || texture == NULL || h->last_w <= 0 || h->ext_side > 0) return -1;
   if (h->fine != texture || h->fine_tex == NULL || h->fine_tex->w != w || h->fine_tex->h != hh) {
     const SDL_PropertiesID p = SDL_CreateProperties();
@@ -1611,6 +1614,10 @@ int sv_host_present_fine(SvHost *h, SDL_GPUTexture *texture, int w, int hh) {
     if (h->fine_tex == NULL) return -1;
     h->fine = texture;
   }
+  return 0;
+}
+int sv_host_present_fine(SvHost *h, SDL_GPUTexture *texture, int w, int hh) {
+  if (texture == NULL || sv_host_show_fine(h, texture, w, hh) != 0) return -1;
   count_picture(h, SDL_GetTicksNS());
   h->frames_presented++;
   draw_scene(h, 0);

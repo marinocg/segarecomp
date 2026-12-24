@@ -76,8 +76,43 @@ static void add_note(SvPage *p, const char *text);
 /* ADR 0377: the presentation effects the running console adapter implements. A saved rate that is not in the list (hand-edited) is shown as it is and kept until the choice is changed. */
 static const int k_fps_targets[] = {SV_FPS_CONSOLE, SV_FPS_DISPLAY, 90, 120, 144, 165, 240, 360, 480};
 #define K_FPS_TARGETS ((int)(sizeof k_fps_targets / sizeof k_fps_targets[0]))
-static void build_effects(SvHost *h, SvPage *p) {
+static void add_fps(SvHost *h, SvPage *p) {
+  char hint[300], rate[40] = "";
   static const char *const fps[] = {"Console (60)", "Display rate", "90", "120", "144", "165", "240", "360", "480"};
+  const SvVideoSettings *v = &h->settings.video;
+  int i, at = 0;
+  const uint32_t mhz = sv_host_display_mhz(h);
+  for (i = 0; i < K_FPS_TARGETS; ++i) if (k_fps_targets[i] == v->fps_target) at = i;
+  if (mhz != 0u) snprintf(rate, sizeof rate, " (this one: %u Hz)", (unsigned)((mhz + 500u) / 1000u));
+  snprintf(hint, sizeof hint, "Draws the scrolling and the sprites between two game frames for a high-refresh display%s. The game itself still runs at its own speed; the picture is shown up to one frame later.", rate);
+  add_choice(p, I_FPS_TARGET, "Smooth Motion (FPS)", at, K_FPS_TARGETS, fps, hint);
+  if (at == 0 && v->fps_target != SV_FPS_CONSOLE) { char t[16]; snprintf(t, sizeof t, "%d", v->fps_target); sv_item_set_text(&p->items[p->count - 1], t); }
+}
+
+/* ADR 0399: everything about the hardware renderer. Changes show at once behind the menu and in the preview. */
+static void section(SvPage *p, const char *name) { SvItem *i = sv_page_add(p, SV_ITEM_LABEL, 0, name); if (i != NULL) sv_item_set_icon(i, "section"); }
+static void build_hardware(SvHost *h, SvPage *p) {
+  static const char *const preset[] = {"Original", "Clean", "Modern", "Custom"};
+  static const char *const fine[] = {"Window", "1x (original)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
+  static const char *const aa[] = {"Off", "4 samples", "16 samples"};
+  static const char *const smooth[] = {"Off", "Sharp", "Smooth"};
+  const SvVideoSettings *v = &h->settings.video;
+  const int now = (int)sv_hardware_preset(v);
+  add_choice(p, I_HW_PRESET, "Preset", now, now == SV_HW_CUSTOM ? 4 : 3, preset, "Original keeps the console's own pixels. Clean draws them at the window's size with smooth edges and real transparency. Modern also smooths textures and motion.");
+  section(p, "Picture");
+  add_choice(p, I_RESOLUTION, "Internal Resolution", v->resolution, SV_RESOLUTION_MAX + 1, fine, "How finely polygons, sprites and rotated or zoomed layers are drawn. Window uses every pixel of the window.");
+  add_choice(p, I_ANTIALIAS, "Anti-aliasing", v->antialias, SV_AA_COUNT, aa, "Smooths edges by drawing every pixel 4 or 16 times. 16 samples needs a fast graphics card; it falls back to 4 where the picture would become too large.");
+  section(p, "Textures");
+  add_choice(p, I_POLYGONS, "Polygons", v->smooth_polygons, SV_SMOOTH_COUNT, smooth, "Textures on 3D shapes. Sharp keeps square texels with soft joints, Smooth blends them.");
+  add_choice(p, I_SPRITES, "Sprites", v->smooth_sprites, SV_SMOOTH_COUNT, smooth, "Upright 2D sprites and most text and counters. Smooth can make text look soft.");
+  add_choice(p, I_LAYERS, "Backgrounds", v->smooth_layers, SV_SMOOTH_COUNT, smooth, "Scrolling and rotating layers, and movies.");
+  section(p, "Transparency and motion");
+  add_toggle(p, I_MESH, "Dither Blend", v->mesh_blend, "What the console draws as a mesh of dots becomes really transparent.");
+  add_fps(h, p);
+  if (v->fps_target != SV_FPS_CONSOLE) add_toggle(p, I_FADES, "Smooth Fades", v->smooth_fades, "Colour fades move with Smooth Motion instead of stepping with the game.");
+  add_note(p, sv_host_profile_active(h) ? "Saved for this game. F2 switches the renderer in the game." : "F2 switches the renderer in the game.");
+}
+static void build_effects(SvHost *h, SvPage *p) {
   static const char *const blend[] = {"Off", "Checkerboard", "Checkerboard + lines"};
   static const char *const volume[] = {"Off", "Subtle", "Strong", "Extreme"};
   static const char *const stereo[] = {"Off", "Red / cyan glasses", "Green / magenta glasses"};
@@ -90,20 +125,13 @@ static void build_effects(SvHost *h, SvPage *p) {
   if (h->patch_options != 0u) add_note(p, "This patch chooses some of these. Change them freely; your choice is saved for this patched version.");   /* ADR 0381 */
   if ((h->effects & SV_FX_HARDWARE) != 0u) {   /* ADR 0398 */
     static const char *const renderer[] = {"Software (original)", "Hardware (GPU)"};
-    static const char *const fine[] = {"Window", "1x (original)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
     add_choice(p, I_RENDERER, "Renderer", v->hardware, 2, renderer, "Software draws every pixel as the console does. Hardware draws the same scene on the graphics processor, as sharp and as smooth as chosen below. F2 switches in the game.");
-    if (v->hardware) add_choice(p, I_RESOLUTION, "Internal Resolution", v->resolution, SV_RESOLUTION_MAX + 1, fine, "How finely polygons, sprites and rotated or zoomed layers are drawn. Window uses every pixel of the window.");
+    if (v->hardware) {
+      item = sv_page_add(p, SV_ITEM_BUTTON, I_GO_HARDWARE, "Hardware Renderer Options");
+      if (item != NULL) { sv_item_set_icon(item, "settings"); sv_item_set_hint(item, "Presets, resolution, anti-aliasing, texture smoothing, transparency and Smooth Motion."); }
+    }
   }
-  if ((h->effects & SV_FX_FPS) != 0u && ((h->effects & SV_FX_HARDWARE) == 0u || v->hardware)) {
-    char hint[300], rate[40] = "";
-    int i, at = 0;
-    const uint32_t mhz = sv_host_display_mhz(h);
-    for (i = 0; i < K_FPS_TARGETS; ++i) if (k_fps_targets[i] == v->fps_target) at = i;
-    if (mhz != 0u) snprintf(rate, sizeof rate, " (this one: %u Hz)", (unsigned)((mhz + 500u) / 1000u));
-    snprintf(hint, sizeof hint, "Draws the scrolling and the sprites between two game frames for a high-refresh display%s. The game itself still runs at its own speed; the picture is shown up to one frame later.", rate);
-    add_choice(p, I_FPS_TARGET, "Smooth Motion (FPS)", at, K_FPS_TARGETS, fps, hint);
-    if (at == 0 && v->fps_target != SV_FPS_CONSOLE) { char t[16]; snprintf(t, sizeof t, "%d", v->fps_target); sv_item_set_text(&p->items[p->count - 1], t); }
-  }
+  if ((h->effects & SV_FX_FPS) != 0u && (h->effects & SV_FX_HARDWARE) == 0u) add_fps(h, p);
   if ((h->effects & SV_FX_CPU) != 0u)
     add_choice(p, I_CPU, "Processor Speed", h->settings.cpu_speed, SV_CPU_SPEED_MAX + 1, cpu, "Removes slowdown where the original processor was too slow. Music and frame rate stay the same. It changes the game's timing, so a few games may misbehave; recordings always use Original.");
   if ((h->effects & SV_FX_BLEND) != 0u)
@@ -604,6 +632,7 @@ void sv_pages_rebuild(SvHost *h) {
       break;
     case PAGE_QUICK: build_video_core(h, p, 0); break;
     case PAGE_VIDEO: build_video_core(h, p, 1); break;
+    case PAGE_HARDWARE: build_hardware(h, p); break;
     case PAGE_CONTROLS: build_controls(h, p); break;
     case PAGE_PADSTATUS: build_padstatus(h, p); break;
     case PAGE_AUDIO: build_audio(h, p); break;
@@ -667,7 +696,7 @@ void sv_pages_back(SvHost *h) {
 
 int sv_pages_wants_preview(const SvHost *h) {
   const SvPage *p = h->menu.depth > 0 ? &h->menu.stack[h->menu.depth - 1] : NULL;
-  return p != NULL && (p->page_id == PAGE_VIDEO || p->page_id == PAGE_QUICK) && h->listen.kind == SV_LISTEN_NONE;
+  return p != NULL && (p->page_id == PAGE_VIDEO || p->page_id == PAGE_QUICK || p->page_id == PAGE_HARDWARE) && h->listen.kind == SV_LISTEN_NONE;
 }
 
 /* ---- binding listener ---- */
@@ -765,6 +794,7 @@ static void do_save_slot(SvHost *h, int slot) {
 }
 
 void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
+  int repaint = 0;
   SvVideoSettings *v = &h->settings.video;
   const SvPage *page = sv_menu_top(&h->menu);
   if (ev.kind == SV_EVENT_NONE || page == NULL) return;
@@ -788,6 +818,7 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
       case I_REWIND: sv_pages_close(h); h->want_rewind = 1; return;   /* the rewind surface opens when the pause menu has closed (sv_host.c) */
       case I_GO_QUICK: open_page(h, PAGE_QUICK, "QUICK SETTINGS"); return;
       case I_GO_VIDEO: open_page(h, PAGE_VIDEO, "VIDEO & DISPLAY"); return;
+      case I_GO_HARDWARE: open_page(h, PAGE_HARDWARE, "HARDWARE RENDERER"); return;
       case I_GO_CONTROLS: open_page(h, PAGE_CONTROLS, "CONTROLS"); return;
       case I_GO_PADSTATUS: open_page(h, PAGE_PADSTATUS, "CONTROLLER STATUS"); return;
       case I_PAD_RESCAN: sv_diag_scan(h->diag); sv_host_toast(h, "Rescanned controllers"); return;
@@ -930,9 +961,16 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
-    case I_RENDERER: v->hardware = ev.value; sv_pages_rebuild(h); break;   /* its rows appear and disappear with it */
-    case I_RESOLUTION: v->resolution = ev.value; break;
-    case I_FPS_TARGET: v->fps_target = ev.value >= 0 && ev.value < K_FPS_TARGETS ? k_fps_targets[ev.value] : SV_FPS_CONSOLE; break;
+    case I_RENDERER: v->hardware = ev.value; sv_pages_rebuild(h); repaint = 1; break;   /* its row appears and disappears with it */
+    case I_HW_PRESET: sv_hardware_preset_apply(v, (SvHardwarePreset)ev.value); sv_pages_rebuild(h); repaint = 1; break;   /* ADR 0399 */
+    case I_RESOLUTION: v->resolution = ev.value; sv_pages_rebuild(h); repaint = 1; break;
+    case I_ANTIALIAS: v->antialias = ev.value; sv_pages_rebuild(h); repaint = 1; break;
+    case I_POLYGONS: v->smooth_polygons = ev.value; sv_pages_rebuild(h); repaint = 1; break;
+    case I_SPRITES: v->smooth_sprites = ev.value; sv_pages_rebuild(h); repaint = 1; break;
+    case I_LAYERS: v->smooth_layers = ev.value; sv_pages_rebuild(h); repaint = 1; break;
+    case I_MESH: v->mesh_blend = ev.value; sv_pages_rebuild(h); repaint = 1; break;
+    case I_FADES: v->smooth_fades = ev.value; sv_pages_rebuild(h); break;
+    case I_FPS_TARGET: v->fps_target = ev.value >= 0 && ev.value < K_FPS_TARGETS ? k_fps_targets[ev.value] : SV_FPS_CONSOLE; if ((h->effects & SV_FX_HARDWARE) != 0u) sv_pages_rebuild(h); break;   /* it is part of a preset there */
     case I_BLEND: v->blend = (SvBlendMode)ev.value; break;
     case I_STEREO: v->stereo = (SvStereoMode)ev.value; sv_pages_rebuild(h); break;   /* the depth row appears and disappears with it */
     case I_CPU: h->settings.cpu_speed = ev.value; break;
@@ -954,4 +992,5 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
   }
   sv_settings_sanitize(&h->settings);
   sv_host_mark_dirty(h);
+  if (repaint && h->cfg.repaint != NULL) h->cfg.repaint(h->cfg.repaint_ctx);
 }

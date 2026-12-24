@@ -41,6 +41,8 @@ void sv_video_defaults(SvVideoSettings *v) {
   v->brightness = 100;
   v->widescreen_width = SV_WS_WIDTH_DEFAULT;
   v->stereo_depth = SV_STEREO_DEPTH_DEFAULT;
+  v->antialias = SV_AA_4X;   /* ADR 0399: the Clean preset */
+  v->mesh_blend = 1;
 }
 
 void sv_apply_crt_preset(SvVideoSettings *v, SvCrtPreset preset) {
@@ -128,6 +130,12 @@ void sv_settings_sanitize(SvSettings *s) {
   v->stereo_depth = clampi(v->stereo_depth, SV_STEREO_DEPTH_MIN, SV_STEREO_DEPTH_MAX);
   if (v->fps_target != SV_FPS_CONSOLE && v->fps_target != SV_FPS_DISPLAY && (v->fps_target < SV_FPS_MIN || v->fps_target > SV_FPS_MAX)) v->fps_target = SV_FPS_CONSOLE;
   v->hardware = v->hardware != 0;
+  v->antialias = clampi(v->antialias, SV_AA_OFF, SV_AA_COUNT - 1);
+  v->smooth_polygons = clampi(v->smooth_polygons, SV_SMOOTH_OFF, SV_SMOOTH_COUNT - 1);
+  v->smooth_sprites = clampi(v->smooth_sprites, SV_SMOOTH_OFF, SV_SMOOTH_COUNT - 1);
+  v->smooth_layers = clampi(v->smooth_layers, SV_SMOOTH_OFF, SV_SMOOTH_COUNT - 1);
+  v->mesh_blend = v->mesh_blend != 0;
+  v->smooth_fades = v->smooth_fades != 0;
   v->resolution = clampi(v->resolution, SV_RESOLUTION_WINDOW, SV_RESOLUTION_MAX);
   if ((unsigned)v->blend >= (unsigned)SV_BLEND_COUNT) v->blend = SV_BLEND_OFF;
   v->window_w = (v->window_w >= 160 && v->window_w <= 16384) ? v->window_w : 0;
@@ -238,6 +246,12 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.fps_target") == 0) s->video.fps_target = v;
   else if (strcmp(key, "video.hardware") == 0) s->video.hardware = v;
   else if (strcmp(key, "video.resolution") == 0) s->video.resolution = v;
+  else if (strcmp(key, "video.antialias") == 0) s->video.antialias = v;
+  else if (strcmp(key, "video.smooth_polygons") == 0) s->video.smooth_polygons = v;
+  else if (strcmp(key, "video.smooth_sprites") == 0) s->video.smooth_sprites = v;
+  else if (strcmp(key, "video.smooth_layers") == 0) s->video.smooth_layers = v;
+  else if (strcmp(key, "video.mesh_blend") == 0) s->video.mesh_blend = v;
+  else if (strcmp(key, "video.smooth_fades") == 0) s->video.smooth_fades = v;
   else if (strcmp(key, "video.blend") == 0) s->video.blend = (SvBlendMode)v;
   else if (strcmp(key, "video.window_w") == 0) s->video.window_w = v;
   else if (strcmp(key, "video.window_h") == 0) s->video.window_h = v;
@@ -293,6 +307,12 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.fps_target != SV_FPS_CONSOLE) EMIT("video.fps_target=%d\n", s->video.fps_target);
   if (s->video.hardware != 0) EMIT("video.hardware=1\n");   /* ADR 0398 */
   if (s->video.resolution != SV_RESOLUTION_WINDOW) EMIT("video.resolution=%d\n", s->video.resolution);
+  if (s->video.antialias != SV_AA_4X) EMIT("video.antialias=%d\n", s->video.antialias);   /* ADR 0399 */
+  if (s->video.smooth_polygons != SV_SMOOTH_OFF) EMIT("video.smooth_polygons=%d\n", s->video.smooth_polygons);
+  if (s->video.smooth_sprites != SV_SMOOTH_OFF) EMIT("video.smooth_sprites=%d\n", s->video.smooth_sprites);
+  if (s->video.smooth_layers != SV_SMOOTH_OFF) EMIT("video.smooth_layers=%d\n", s->video.smooth_layers);
+  if (s->video.mesh_blend != 1) EMIT("video.mesh_blend=%d\n", s->video.mesh_blend);
+  if (s->video.smooth_fades != 0) EMIT("video.smooth_fades=1\n");
   if (s->video.blend != SV_BLEND_OFF) EMIT("video.blend=%d\n", (int)s->video.blend);
   if (s->cpu_speed != 0) EMIT("system.cpu_speed=%d\n", s->cpu_speed);
   EMIT("video.widescreen=%s\n", widescreen_keys[(unsigned)s->video.widescreen < SV_WIDESCREEN_COUNT ? s->video.widescreen : SV_WIDESCREEN_ORIGINAL]);
@@ -605,6 +625,14 @@ static const struct { const char *name, *key; unsigned bit; OptionValue values[1
   {"smooth_motion", "video.fps_target=", SV_OPT_FPS, {{"off", SV_FPS_CONSOLE}, {"display", SV_FPS_DISPLAY}, {"90", 90}, {"120", 120}, {"144", 144}, {"165", 165}, {"240", 240}, {"360", 360}, {"480", 480}}},
   {"stereo_3d", "video.stereo=", SV_OPT_STEREO, {{"off", SV_STEREO_OFF}, {"red_cyan", SV_STEREO_RED_CYAN}, {"green_magenta", SV_STEREO_GREEN_MAGENTA}}},
   {"volume_3d", "video.volume3d=", SV_OPT_VOLUME, {{"off", SV_VOLUME_OFF}, {"subtle", SV_VOLUME_SUBTLE}, {"strong", SV_VOLUME_STRONG}, {"extreme", SV_VOLUME_EXTREME}}},
+  {NULL, "video.hardware=", SV_OPT_HARDWARE, {{NULL, 0}}},   /* ADR 0399: no name: a patch cannot state these */
+  {NULL, "video.resolution=", SV_OPT_RESOLUTION, {{NULL, 0}}},
+  {NULL, "video.antialias=", SV_OPT_ANTIALIAS, {{NULL, 0}}},
+  {NULL, "video.smooth_polygons=", SV_OPT_POLYGONS, {{NULL, 0}}},
+  {NULL, "video.smooth_sprites=", SV_OPT_SPRITES, {{NULL, 0}}},
+  {NULL, "video.smooth_layers=", SV_OPT_LAYERS, {{NULL, 0}}},
+  {NULL, "video.mesh_blend=", SV_OPT_MESH, {{NULL, 0}}},
+  {NULL, "video.smooth_fades=", SV_OPT_FADES, {{NULL, 0}}},
 };
 #define K_OPTIONS (sizeof k_options / sizeof k_options[0])
 
@@ -614,6 +642,14 @@ static int option_get(const SvSettings *s, unsigned bit) {
     case SV_OPT_CPU: return s->cpu_speed;
     case SV_OPT_FPS: return s->video.fps_target;
     case SV_OPT_STEREO: return (int)s->video.stereo;
+    case SV_OPT_HARDWARE: return s->video.hardware;
+    case SV_OPT_RESOLUTION: return s->video.resolution;
+    case SV_OPT_ANTIALIAS: return s->video.antialias;
+    case SV_OPT_POLYGONS: return s->video.smooth_polygons;
+    case SV_OPT_SPRITES: return s->video.smooth_sprites;
+    case SV_OPT_LAYERS: return s->video.smooth_layers;
+    case SV_OPT_MESH: return s->video.mesh_blend;
+    case SV_OPT_FADES: return s->video.smooth_fades;
     default: return (int)s->video.volume;
   }
 }
@@ -623,9 +659,38 @@ static void option_set(SvSettings *s, unsigned bit, int v) {
     case SV_OPT_CPU: s->cpu_speed = v; break;
     case SV_OPT_FPS: s->video.fps_target = v; break;
     case SV_OPT_STEREO: s->video.stereo = (SvStereoMode)v; break;
+    case SV_OPT_HARDWARE: s->video.hardware = v; break;
+    case SV_OPT_RESOLUTION: s->video.resolution = v; break;
+    case SV_OPT_ANTIALIAS: s->video.antialias = v; break;
+    case SV_OPT_POLYGONS: s->video.smooth_polygons = v; break;
+    case SV_OPT_SPRITES: s->video.smooth_sprites = v; break;
+    case SV_OPT_LAYERS: s->video.smooth_layers = v; break;
+    case SV_OPT_MESH: s->video.mesh_blend = v; break;
+    case SV_OPT_FADES: s->video.smooth_fades = v; break;
     default: s->video.volume = (SvVolumeMode)v; break;
   }
 }
+
+/* ADR 0399 */
+static const struct { const char *name; int resolution, antialias, polygons, sprites, layers, mesh, fps, fades; } k_hw_presets[SV_HW_CUSTOM] = {
+  {"Original", 1, SV_AA_OFF, SV_SMOOTH_OFF, SV_SMOOTH_OFF, SV_SMOOTH_OFF, 0, SV_FPS_CONSOLE, 0},
+  {"Clean", SV_RESOLUTION_WINDOW, SV_AA_4X, SV_SMOOTH_OFF, SV_SMOOTH_OFF, SV_SMOOTH_OFF, 1, SV_FPS_CONSOLE, 0},
+  {"Modern", SV_RESOLUTION_WINDOW, SV_AA_4X, SV_SMOOTH_FULL, SV_SMOOTH_SHARP, SV_SMOOTH_SHARP, 1, SV_FPS_DISPLAY, 1},
+};
+void sv_hardware_preset_apply(SvVideoSettings *v, SvHardwarePreset p) {
+  if ((unsigned)p >= (unsigned)SV_HW_CUSTOM) return;
+  v->resolution = k_hw_presets[p].resolution; v->antialias = k_hw_presets[p].antialias;
+  v->smooth_polygons = k_hw_presets[p].polygons; v->smooth_sprites = k_hw_presets[p].sprites; v->smooth_layers = k_hw_presets[p].layers;
+  v->mesh_blend = k_hw_presets[p].mesh; v->fps_target = k_hw_presets[p].fps; v->smooth_fades = k_hw_presets[p].fades;
+}
+SvHardwarePreset sv_hardware_preset(const SvVideoSettings *v) {
+  int p;
+  for (p = 0; p < SV_HW_CUSTOM; ++p)
+    if (v->resolution == k_hw_presets[p].resolution && v->antialias == k_hw_presets[p].antialias && v->smooth_polygons == k_hw_presets[p].polygons && v->smooth_sprites == k_hw_presets[p].sprites &&
+        v->smooth_layers == k_hw_presets[p].layers && v->mesh_blend == k_hw_presets[p].mesh && v->fps_target == k_hw_presets[p].fps && v->smooth_fades == k_hw_presets[p].fades) return (SvHardwarePreset)p;
+  return SV_HW_CUSTOM;
+}
+const char *sv_hardware_preset_name(SvHardwarePreset p) { return (unsigned)p < (unsigned)SV_HW_CUSTOM ? k_hw_presets[p].name : "Custom"; }
 
 void sv_options_copy(SvSettings *to, const SvSettings *from, unsigned options) {
   size_t i;
@@ -648,7 +713,7 @@ int sv_patch_options_apply(SvSettings *settings, const char *text, unsigned *sta
   for (;;) {
     const size_t len = strcspn(p, ";"), name = strcspn(p, "=;");
     size_t i, v = 0;
-    for (i = 0; i < K_OPTIONS; ++i) if (strlen(k_options[i].name) == name && strncmp(p, k_options[i].name, name) == 0) break;
+    for (i = 0; i < K_OPTIONS; ++i) if (k_options[i].name != NULL && strlen(k_options[i].name) == name && strncmp(p, k_options[i].name, name) == 0) break;
     if (i == K_OPTIONS || name >= len || (bits & k_options[i].bit) != 0u) return -1;
     while (v < 10u && k_options[i].values[v].name != NULL &&
            (strlen(k_options[i].values[v].name) != len - name - 1u || strncmp(p + name + 1u, k_options[i].values[v].name, len - name - 1u) != 0)) ++v;

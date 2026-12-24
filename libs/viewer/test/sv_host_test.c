@@ -104,6 +104,7 @@ static int page_has(SvHost *h, int id) {
   for (i = 0; p != NULL && i < p->count; ++i) if (p->items[i].id == id) return 1;
   return 0;
 }
+static void count_repaint(void *ctx) { ++*(int *)ctx; }
 static void ui_scale_tests(void) {
   CHECK(sv_host_ui_scale(320, 240) == 1 && sv_host_ui_scale(768, 576) == 1 && sv_host_ui_scale(1280, 720) == 1, "small and 720p windows use 1x text (13 px)");
   CHECK(sv_host_ui_scale(1920, 1080) == 2 && sv_host_ui_scale(2560, 1440) == 3 && sv_host_ui_scale(3840, 2160) == 4, "the text grows with the display: 2x at 1080p, 3x at 1440p, 4x at 4K");
@@ -1167,6 +1168,29 @@ int main(void) {
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_VIDEO_DEFAULTS, 0});
       sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_YES, 0});
       CHECK(host->settings.video.fps_target == SV_FPS_CONSOLE && host->settings.video.blend == SV_BLEND_OFF && host->settings.cpu_speed == 0 && host->settings.video.volume == SV_VOLUME_OFF && host->settings.video.stereo == SV_STEREO_OFF, "restoring the defaults turns them all off");
+      sv_host_set_effects(host, 0u);
+    }
+    {   /* ADR 0398 / 0399: the hardware renderer's own page: its presets, a change that makes it Custom, and what each asks to be drawn again */
+      int painted = 0;
+      sv_host_set_effects(host, SV_FX_HARDWARE | SV_FX_FPS);
+      host->cfg.repaint = count_repaint; host->cfg.repaint_ctx = &painted;
+      sv_menu_reset(&host->menu);
+      sv_pages_open_main(host);
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_GO_VIDEO, 0});
+      CHECK(page_has(host, I_RENDERER) && !page_has(host, I_GO_HARDWARE) && !page_has(host, I_FPS_TARGET), "software: nothing to set up");
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_RENDERER, 1});
+      CHECK(page_has(host, I_GO_HARDWARE) && painted == 1, "hardware: its options");
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_GO_HARDWARE, 0});
+      CHECK(sv_pages_wants_preview(host) && page_has(host, I_ANTIALIAS) && page_has(host, I_LAYERS) && page_has(host, I_MESH) && !page_has(host, I_FADES) && sv_hardware_preset(&host->settings.video) == SV_HW_CLEAN, "it starts as Clean");
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_HW_PRESET, SV_HW_MODERN});
+      CHECK(host->settings.video.smooth_polygons == SV_SMOOTH_FULL && host->settings.video.fps_target == SV_FPS_DISPLAY && host->settings.video.hardware && page_has(host, I_FADES) && painted == 2, "a preset sets all of them");
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_CHANGED, I_MESH, 0});
+      CHECK(sv_hardware_preset(&host->settings.video) == SV_HW_CUSTOM && painted == 3, "a change of one makes it Custom");
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_GO_VIDEO, 0});
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_VIDEO_DEFAULTS, 0});
+      sv_pages_apply(host, (SvMenuEvent){SV_EVENT_ACTIVATE, I_YES, 0});
+      CHECK(!host->settings.video.hardware && sv_hardware_preset(&host->settings.video) == SV_HW_CLEAN, "restoring the defaults");
+      host->cfg.repaint = NULL;
       sv_host_set_effects(host, 0u);
     }
     sv_menu_reset(&host->menu);

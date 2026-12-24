@@ -27,6 +27,10 @@ typedef enum SvBlendMode { SV_BLEND_OFF = 0, SV_BLEND_CHECKER, SV_BLEND_CHECKER_
 #define SV_FX_HARDWARE 32U    /* ADR 0398: the adapter can also draw its pictures on the graphics processor (sv_host_gpu); Smooth Motion belongs to that renderer */
 #define SV_RESOLUTION_WINDOW 0 /* ADR 0398: SvVideoSettings.resolution: as many pixels as the window shows; else that many a console pixel, up to: */
 #define SV_RESOLUTION_MAX 8
+/* ADR 0399: the options of that renderer. */
+typedef enum SvAntialias { SV_AA_OFF = 0, SV_AA_4X, SV_AA_16X, SV_AA_COUNT } SvAntialias;   /* samples a pixel */
+typedef enum SvSmoothing { SV_SMOOTH_OFF = 0, SV_SMOOTH_SHARP, SV_SMOOTH_FULL, SV_SMOOTH_COUNT } SvSmoothing;   /* texels as squares; the same with soft joints; blended into each other */
+typedef enum SvHardwarePreset { SV_HW_ORIGINAL = 0, SV_HW_CLEAN, SV_HW_MODERN, SV_HW_CUSTOM } SvHardwarePreset;
 #define SV_CPU_SPEED_MAX 4    /* ADR 0378: SvSettings.cpu_speed */
 
 /* Merges the right eye into the left one, in place. The eye behind the first filter sees luminance rather than one raw channel (the "half colour" anaglyph), so a pure red or blue object is not visible to one eye only. */

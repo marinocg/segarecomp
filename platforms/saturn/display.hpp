@@ -94,6 +94,8 @@ class Display {
   SvFxPlan plan{};
   uint32_t carry = 0;
   int due = 0;
+  bool fine = false; // the picture shown is the hardware renderer's
+  uint32_t latest_phase = 65536;
   uint64_t began = 0, field_ns = SDL_NS_PER_SECOND / 60;
   int fine_w = 0, fine_h = 0; // of the picture as the software renderer hands it over
 
@@ -101,14 +103,29 @@ class Display {
   uint32_t rate() const {
     return sv_fx_target_mhz(video().fps_target, sv_host_display_mhz(host), video().vsync);
   }
-  bool draw(uint32_t phase) {
+  Hardware::Look look() const {
+    const SvVideoSettings &v = video();
+    return {1 << v.antialias, v.smooth_polygons, v.smooth_sprites,
+            v.smooth_layers,  v.mesh_blend != 0, v.smooth_fades != 0};
+  }
+  // The pause menu changed an option: the moment on the screen again.
+  static void repaint(void *ctx) {
+    auto &d = *static_cast<Display *>(ctx);
+    if (!d.video().hardware || !d.fine)
+      sv_host_show_fine(d.host, nullptr, 0, 0);
+    else
+      d.draw(d.latest_phase, false);
+  }
+  bool draw(uint32_t phase, bool present = true) {
+    latest_phase = phase;
     int w = fine_w * video().resolution, h = fine_h * video().resolution;
     if (!w)
       sv_host_shown_size(host, &w, &h);
     const float at = (static_cast<float>(held) + static_cast<float>(phase) / 65536) /
                      static_cast<float>(interval);
-    SDL_GPUTexture *texture = hardware.draw(at, w, h);
-    return texture && sv_host_present_fine(host, texture, w, h) == 0;
+    SDL_GPUTexture *texture = hardware.draw(at, w, h, look());
+    const auto show = present ? sv_host_present_fine : sv_host_show_fine;
+    return fine = texture && show(host, texture, w, h) == 0;
   }
   uint64_t moment(int i) const { return began + (field_ns * plan.offset[i] >> 16); }
   // The field whose pictures were planned begins now.
@@ -189,6 +206,8 @@ public:
     config.diagnostics = report;
     config.diagnostics_ctx = this;
     config.want_gpu = 1;
+    config.repaint = repaint;
+    config.repaint_ctx = this;
     host = sv_host_open(&config);
     if (host && hardware.start(sv_host_gpu(host)))
       sv_host_set_effects(host, SV_FX_HARDWARE | SV_FX_FPS);
@@ -409,6 +428,7 @@ public:
         return true;
     }
     still();
+    fine = false;
     return sv_host_present(host, rgb.data(), fine_w, fine_h, fine_w * 3) == 0;
   }
 

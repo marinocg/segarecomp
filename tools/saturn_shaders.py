@@ -14,7 +14,8 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "platforms/saturn"
 # name, SPIR-V set of its resources, uniform blocks, storage images
-SHADERS = [("full.vert", 0, 0, 0), ("picture.frag", 2, 1, 2), ("sprite.vert", 0, 1, 0), ("sprite.frag", 2, 1, 0)]
+SHADERS = [("full.vert", 0, 0, 0), ("picture.frag", 2, 1, 4), ("sprite.vert", 0, 1, 0), ("sprite.frag", 2, 1, 0),
+           ("resolve.frag", 2, 1, 1)]
 
 
 def digest():

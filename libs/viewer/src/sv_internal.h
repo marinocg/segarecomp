@@ -76,6 +76,7 @@ struct SvHost {
   struct SDL_GPUDevice *gpu;   /* ADR 0398: the device the renderer runs on, when the adapter asked for one and there is one */
   struct SDL_GPUTexture *fine; /* ADR 0398: the adapter's own finer drawing of the last picture, shown in its place */
   SDL_Texture *fine_tex;       /* the same for the renderer */
+  unsigned profile_options;    /* ADR 0399: patch_options and those of the hardware renderer: saved for the game, not in the global file */
   int keep_only;               /* sv_host_keep_picture is running */
   int tex_w, tex_h;
   int ext_shift;               /* ADR 0315: the picture starts at texture column ext_side + ext_shift (0 = centred) */
@@ -212,12 +213,12 @@ struct SvHost {
 
 /* Page and item identifiers shared by the page builder (sv_pages.c) and the drawer (sv_draw.c). */
 enum {
-  PAGE_MAIN = 1, PAGE_QUICK, PAGE_VIDEO, PAGE_CONTROLS, PAGE_AUDIO, PAGE_SYSTEM, PAGE_PADSTATUS, PAGE_STATE_SAVE, PAGE_STATE_LOAD, PAGE_CONFIRM_QUIT, PAGE_CONFIRM_RESET, PAGE_CONFIRM_VIDEO, PAGE_CONFIRM_CONTROLS,
+  PAGE_MAIN = 1, PAGE_QUICK, PAGE_VIDEO, PAGE_CONTROLS, PAGE_AUDIO, PAGE_SYSTEM, PAGE_PADSTATUS, PAGE_STATE_SAVE, PAGE_STATE_LOAD, PAGE_HARDWARE, PAGE_CONFIRM_QUIT, PAGE_CONFIRM_RESET, PAGE_CONFIRM_VIDEO, PAGE_CONFIRM_CONTROLS,
   PAGE_CONFIRM_OVERWRITE, PAGE_CONFIRM_LOADSTATE
 };
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
-  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
+  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_GO_HARDWARE, I_HW_PRESET, I_ANTIALIAS, I_POLYGONS, I_SPRITES, I_LAYERS, I_MESH, I_FADES, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,
   I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,

@@ -89,6 +89,7 @@ public:
 
 // Where things were a picture earlier.
 namespace motion {
+inline constexpr int FADE = 48; // of 255 in a picture; more is another colour, not a fade
 inline constexpr int LEAP = 64; // dots; further is another place, not a movement
 
 struct Shift {
@@ -210,6 +211,51 @@ inline std::array<double, 4> ends(const sat_scene_turn &t, unsigned width) {
   return at;
 }
 
+// The colour `back` of the way to `from`, or `to` itself if that is another colour.
+inline uint32_t color(uint32_t from, uint32_t to, double back) {
+  uint32_t out = to & 0xff000000;
+  for (unsigned bit = 0; bit < 24; bit += 8) {
+    const int a = static_cast<int>(from >> bit & 255), b = static_cast<int>(to >> bit & 255);
+    if (std::abs(a - b) > FADE)
+      return to;
+    out |= static_cast<uint32_t>(std::lround(b + (a - b) * back)) << bit;
+  }
+  return out;
+}
+
+// The same for what a line does to all colours. True if anything moved.
+inline bool fades(const sat_scene &from, const sat_scene &to, double back,
+                  std::vector<sat_scene_line> &lines) {
+  bool moved = false;
+  if (from.width != to.width || from.height != to.height || back <= 0)
+    return false;
+  const auto part_of = [&](uint32_t &at, uint32_t was) {
+    const uint32_t now = at;
+    at = color(was, now, back);
+    moved |= at != now;
+  };
+  for (unsigned y = 0; y < to.height; ++y) {
+    const sat_scene_line &a = from.line[y];
+    sat_scene_line &b = lines[y];
+    if (!a.shown || !b.shown)
+      continue;
+    part_of(b.backdrop, a.backdrop);
+    part_of(b.line_color, a.line_color);
+    if (a.shifting == b.shifting)
+      for (int i = 0; i < 2; ++i)
+        part_of(b.up[i], a.up[i]), part_of(b.down[i], a.down[i]);
+    if (a.control == b.control) {
+      part_of(b.line_ratio, a.line_ratio);
+      part_of(b.back_ratio, a.back_ratio);
+      part_of(b.ratios[0], a.ratios[0] & 0xffffff), part_of(b.ratios[1], a.ratios[1] & 0xffffff);
+      for (int n = 0; n < 5; ++n)
+        if (a.layer[n].on && b.layer[n].on)
+          part_of(b.layer[n].weight, a.layer[n].weight);
+    }
+  }
+  return moved;
+}
+
 // Moves the layers of `to` back towards `from`, `back` of the way.
 inline void layers(const sat_scene &from, const sat_scene &to, double back,
                    std::vector<sat_scene_line> &lines) {
@@ -292,25 +338,36 @@ class Hardware {
     unsigned kind, first, count;
   };
   // A storage or vertex buffer that grows, and what is waiting to be copied to it.
+public:
+  // How it is to look (ADR 0399); the numbers of sv_effects.h.
+  struct Look {
+    int across = 1; // samples a pixel, and as many down
+    int polygons = 0, sprites = 0, layers = 0;
+    bool blend = false, fades = false;
+  };
+
+private:
   struct Store {
     SDL_GPUBuffer *buffer = nullptr;
     SDL_GPUTransferBuffer *way = nullptr;
     uint32_t size = 0;
   };
   enum { LINES, SURFACES, PALETTES, MEMORY, SPRITES, CHARACTERS, VERTICES, STORES };
-  enum { OPAQUE, SHADOW, HALF, KINDS };
+  enum { OPAQUE, SHADOW, HALF, MESH, MESH_SHADOW, KINDS };
 
   SDL_GPUDevice *device = nullptr;
-  SDL_GPUGraphicsPipeline *layers = nullptr, *sprites[KINDS] = {};
+  SDL_GPUGraphicsPipeline *layers = nullptr, *average = nullptr, *sprites[KINDS] = {};
   SDL_GPUTexture *codes = nullptr, *colors = nullptr, *picture = nullptr, *retired = nullptr;
+  SDL_GPUTexture *mesh_codes = nullptr, *mesh_colors = nullptr, *samples = nullptr;
   Store store[STORES];
   Moment before, now;
   std::vector<motion::Shift> shift;
   std::vector<sat_scene_line> lines;
   std::vector<Vertex> vertices;
   std::vector<Run> runs;
-  int width = 0, height = 0;
-  bool fresh = false;
+  int width = 0, height = 0, density = 0;
+  std::vector<std::array<uint32_t, 2048>> palettes;
+  bool fresh = false, faded = false;
 
   SDL_GPUShader *shader(const uint32_t *spirv, size_t bytes, const char *const *metal,
                         bool fragment, unsigned images, unsigned buffers, unsigned uniforms) {
@@ -341,20 +398,23 @@ class Hardware {
   shader(shaders::name##_spv, sizeof shaders::name##_spv, shaders::name##_msl, fragment, images,   \
          buffers, uniforms)
     SDL_GPUShader *full = SAT_SHADER(full_vert, false, 0, 0, 0),
-                  *dots = SAT_SHADER(picture_frag, true, 2, 4, 1),
+                  *dots = SAT_SHADER(picture_frag, true, 4, 4, 1),
                   *corner = SAT_SHADER(sprite_vert, false, 0, 0, 1),
-                  *texel = SAT_SHADER(sprite_frag, true, 0, 2, 1);
+                  *texel = SAT_SHADER(sprite_frag, true, 0, 4, 1),
+                  *mean = SAT_SHADER(resolve_frag, true, 1, 0, 1);
 #undef SAT_SHADER
-    bool ok = full && dots && corner && texel;
+    bool ok = full && dots && corner && texel && mean;
     if (ok) {
       SDL_GPUGraphicsPipelineCreateInfo info{};
-      SDL_GPUColorTargetDescription target[2]{};
+      SDL_GPUColorTargetDescription target[4]{};
       target[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
       info.vertex_shader = full;
       info.fragment_shader = dots;
       info.target_info.color_target_descriptions = target;
       info.target_info.num_color_targets = 1;
       layers = SDL_CreateGPUGraphicsPipeline(device, &info);
+      info.fragment_shader = mean;
+      average = SDL_CreateGPUGraphicsPipeline(device, &info);
       const SDL_GPUVertexBufferDescription from{0, sizeof(Vertex), SDL_GPU_VERTEXINPUTRATE_VERTEX,
                                                 0};
       const SDL_GPUVertexAttribute parts[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0},
@@ -363,31 +423,41 @@ class Hardware {
       info.vertex_input_state = {&from, 1, parts, 3};
       info.vertex_shader = corner;
       info.fragment_shader = texel;
-      info.target_info.num_color_targets = 2;
-      target[0].format = SDL_GPU_TEXTUREFORMAT_R16_UINT;
-      target[1].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+      info.target_info.num_color_targets = 4;
+      target[0].format = target[2].format = SDL_GPU_TEXTUREFORMAT_R32_UINT;
+      target[1].format = target[3].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+      const auto blend = [](SDL_GPUBlendFactor drawn, SDL_GPUBlendFactor held, bool alpha) {
+        SDL_GPUColorTargetBlendState state{};
+        state.enable_blend = true;
+        state.color_blend_op = state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        state.src_color_blendfactor = drawn;
+        state.dst_color_blendfactor = held;
+        state.src_alpha_blendfactor = alpha ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_ZERO;
+        state.dst_alpha_blendfactor = alpha ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE;
+        return state;
+      };
+      SDL_GPUColorTargetBlendState none{}; // writes nothing
+      none.enable_color_write_mask = true;
+      constexpr auto ZERO = SDL_GPU_BLENDFACTOR_ZERO, HELD = SDL_GPU_BLENDFACTOR_DST_ALPHA,
+                     REST = SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA,
+                     THREE_QUARTERS = SDL_GPU_BLENDFACTOR_CONSTANT_COLOR;
+      // The alpha of a colour is one half: see sprite.frag. The frame buffer's code and colour,
+      // then the mesh's.
+      const SDL_GPUColorTargetBlendState states[KINDS][4] = {
+          {{}, {}, {}, {}},
+          {none, blend(ZERO, REST, false), none, blend(ZERO, REST, false)},
+          {{}, blend(REST, HELD, true), none, blend(HELD, REST, false)},
+          {none, none, {}, {}},
+          {none, blend(ZERO, THREE_QUARTERS, false), none, blend(ZERO, REST, false)}};
       for (unsigned kind = 0; kind < KINDS; ++kind) {
-        SDL_GPUColorTargetBlendState &blend = target[1].blend_state;
-        // The alpha of a colour is one half: see sprite.frag.
-        if (kind != OPAQUE) {
-          blend.enable_blend = true;
-          blend.color_blend_op = blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-          blend.src_color_blendfactor =
-              kind == HALF ? SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA : SDL_GPU_BLENDFACTOR_ZERO;
-          blend.dst_color_blendfactor = kind == HALF ? SDL_GPU_BLENDFACTOR_DST_ALPHA
-                                                     : SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA;
-          blend.src_alpha_blendfactor =
-              kind == HALF ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_ZERO;
-          blend.dst_alpha_blendfactor =
-              kind == HALF ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE;
-        }
-        target[0].blend_state.enable_color_write_mask = kind == SHADOW;
+        for (unsigned i = 0; i < 4; ++i)
+          target[i].blend_state = states[kind][i];
         sprites[kind] = SDL_CreateGPUGraphicsPipeline(device, &info);
         ok = ok && sprites[kind];
       }
-      ok = ok && layers;
+      ok = ok && layers && average;
     }
-    for (SDL_GPUShader *made : {full, dots, corner, texel})
+    for (SDL_GPUShader *made : {full, dots, corner, texel, mean})
       if (made)
         SDL_ReleaseGPUShader(device, made);
     return ok;
@@ -427,28 +497,35 @@ class Hardware {
     return true;
   }
 
-  bool resize(int w, int h) {
-    if (picture && w == width && h == height)
+  bool resize(int w, int h, int n) {
+    if (picture && w == width && h == height && n == density)
       return true;
     SDL_ReleaseGPUTexture(device, retired);
     retired = picture; // the window may still show it
     SDL_ReleaseGPUTexture(device, codes);
     SDL_ReleaseGPUTexture(device, colors);
-    const auto make = [&](SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags read) {
+    SDL_ReleaseGPUTexture(device, mesh_codes);
+    SDL_ReleaseGPUTexture(device, mesh_colors);
+    SDL_ReleaseGPUTexture(device, samples);
+    const auto make = [&](SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags read, int by) {
       SDL_GPUTextureCreateInfo info{};
       info.type = SDL_GPU_TEXTURETYPE_2D;
       info.format = format;
       info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | read;
-      info.width = static_cast<uint32_t>(w);
-      info.height = static_cast<uint32_t>(h);
+      info.width = static_cast<uint32_t>(w * by);
+      info.height = static_cast<uint32_t>(h * by);
       info.layer_count_or_depth = info.num_levels = 1;
       return SDL_CreateGPUTexture(device, &info);
     };
-    codes = make(SDL_GPU_TEXTUREFORMAT_R16_UINT, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ);
-    colors = make(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ);
-    picture = make(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    width = w, height = h;
-    return codes && colors && picture;
+    constexpr auto CODE = SDL_GPU_TEXTUREFORMAT_R32_UINT;
+    constexpr auto COLOR = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    constexpr auto READ = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
+    codes = make(CODE, READ, n), colors = make(COLOR, READ, n);
+    mesh_codes = make(CODE, READ, n), mesh_colors = make(COLOR, READ, n);
+    samples = n > 1 ? make(COLOR, READ, n) : nullptr;
+    picture = make(COLOR, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1);
+    width = w, height = h, density = n;
+    return codes && colors && mesh_codes && mesh_colors && picture && (samples || n == 1);
   }
 
   // The corners of a sprite where its dots end, not where their numbers are: a dot is a square,
@@ -513,13 +590,41 @@ class Hardware {
         at(i, j), at(i + 1, j), at(i, j + 1), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1);
   }
 
-  void gather(float back) {
+  // Colours of the moment: each palette between itself and the one its first line had before.
+  void fade(float back) {
+    const sat_scene &a = *before.scene, &b = *now.scene;
+    motion::fades(a, b, back, lines);
+    palettes.assign(b.palettes, {});
+    bool moved = false;
+    if (a.height != b.height)
+      return palettes.clear();
+    for (unsigned y = 0, done = 0; y < b.height && done < b.palettes; ++y) {
+      const unsigned i = b.line[y].palette;
+      if (!b.line[y].shown || i != done)
+        continue;
+      ++done;
+      for (unsigned c = 0; c < 2048; ++c) {
+        const uint32_t to = b.palette[i][c];
+        palettes[i][c] =
+            a.line[y].shown ? motion::color(a.palette[a.line[y].palette][c], to, back) : to;
+        moved |= palettes[i][c] != to;
+      }
+    }
+    if (!moved)
+      palettes.clear();
+  }
+
+  void gather(float back, bool blend) {
     vertices.clear();
     runs.clear();
     const auto &list = now.drawing->sprites;
     for (size_t i = 0; i < list.size(); ++i) {
       const unsigned effect = list[i].mode & 7;
-      const unsigned kind = effect == 1 ? SHADOW : (effect & 3) == 3 ? HALF : OPAQUE;
+      const bool mesh = blend && (list[i].mode & 0x100);
+      const unsigned kind = effect == 1         ? (mesh ? MESH_SHADOW : SHADOW)
+                            : mesh              ? MESH
+                            : (effect & 3) == 3 ? HALF
+                                                : OPAQUE;
       const auto first = static_cast<unsigned>(vertices.size());
       corners(list[i], static_cast<uint32_t>(i), shift.empty() ? nullptr : &shift[i], back);
       const auto count = static_cast<unsigned>(vertices.size()) - first;
@@ -534,14 +639,15 @@ class Hardware {
     if (!device)
       return;
     SDL_ReleaseGPUGraphicsPipeline(device, layers);
+    SDL_ReleaseGPUGraphicsPipeline(device, average);
     for (auto *&p : sprites)
       SDL_ReleaseGPUGraphicsPipeline(device, p), p = nullptr;
-    for (auto *t : {codes, colors, picture, retired})
+    for (auto *t : {codes, colors, mesh_codes, mesh_colors, samples, picture, retired})
       SDL_ReleaseGPUTexture(device, t);
     for (Store &s : store)
       SDL_ReleaseGPUBuffer(device, s.buffer), SDL_ReleaseGPUTransferBuffer(device, s.way), s = {};
-    layers = nullptr;
-    codes = colors = picture = retired = nullptr;
+    layers = average = nullptr;
+    codes = colors = mesh_codes = mesh_colors = samples = picture = retired = nullptr;
     device = nullptr;
   }
 
@@ -584,15 +690,23 @@ public:
   bool ready() const { return device && now.drawing; }
 
   // Draws the moment `phase` of the way from the picture before to the newest, 1.
-  SDL_GPUTexture *draw(float phase, int w, int h) {
-    if (!ready() || w < 1 || h < 1 || w > 8192 || h > 8192 || !resize(w, h))
+  SDL_GPUTexture *draw(float phase, int w, int h, const Look &look) {
+    constexpr int LARGEST = 8192;
+    int n = std::max(look.across, 1);
+    while (n > 1 && std::max(w, h) > LARGEST / n)
+      n /= 2;
+    if (!ready() || w < 1 || h < 1 || w > LARGEST || h > LARGEST || !resize(w, h, n))
       return nullptr;
     const sat_scene &s = *now.scene;
     const float back = before.drawing ? 1 - std::clamp(phase, 0.0f, 1.0f) : 0;
     lines.assign(s.line, s.line + s.height);
     if (back > 0)
       motion::layers(*before.scene, s, back, lines);
-    gather(back);
+    if (back > 0 && look.fades)
+      fade(back);
+    else
+      palettes.clear();
+    gather(back, look.blend);
     SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(device);
     if (!commands)
       return nullptr;
@@ -602,57 +716,89 @@ public:
     if (fresh) {
       const Drawing &d = *now.drawing;
       ok = ok && put(copy, SURFACES, s.surface, s.surfaces * sizeof s.surface[0]) &&
-           put(copy, PALETTES, s.palette, s.palettes * sizeof s.palette[0]) &&
            put(copy, MEMORY, s.v2, sizeof s.v2 + sizeof s.cram + sizeof s.fb) &&
            put(copy, SPRITES, d.sprites.data(), d.sprites.size() * sizeof(sat_scene_sprite)) &&
            put(copy, CHARACTERS, d.memory.data(), d.memory.size());
-      fresh = !ok;
     }
+    if (fresh || faded || !palettes.empty())
+      ok = ok && (palettes.empty()
+                      ? put(copy, PALETTES, s.palette, s.palettes * sizeof s.palette[0])
+                      : put(copy, PALETTES, palettes.data(), palettes.size() * sizeof palettes[0]));
+    faded = !palettes.empty(); // these are not the scene's own
+    fresh = fresh && !ok;
     SDL_EndGPUCopyPass(copy);
     if (!ok) {
       SDL_SubmitGPUCommandBuffer(commands);
       return nullptr;
     }
     const uint16_t fill = now.drawing->fill;
-    SDL_GPUColorTargetInfo target[2]{};
+    SDL_GPUColorTargetInfo target[4]{};
     target[0].texture = codes;
     target[0].clear_color.r = static_cast<float>(fill);
     target[1].texture = colors;
     const auto channel = [&](unsigned at) { return static_cast<float>(fill >> at & 31) * 8 / 255; };
     target[1].clear_color = {channel(0), channel(5), channel(10), fill & 0x8000 ? 0.5f : 0.0f};
+    target[2].texture = mesh_codes;
+    target[3].texture = mesh_colors;
     for (auto &t : target)
       t.load_op = SDL_GPU_LOADOP_CLEAR, t.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, target, 2, nullptr);
+    SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(commands, target, 4, nullptr);
     const float size[2] = {static_cast<float>(s.width > 352 ? s.width / 2 : s.width),
                            static_cast<float>(s.height)};
-    const float scale[2] = {static_cast<float>(w) / size[0], static_cast<float>(h) / size[1]};
+    const struct {
+      float scale[2];
+      uint32_t height, blend, polygons, sprites, spare[2];
+    } dots = {{static_cast<float>(w * n) / size[0], static_cast<float>(h * n) / size[1]},
+              s.height,
+              look.blend,
+              static_cast<uint32_t>(look.polygons),
+              static_cast<uint32_t>(look.sprites),
+              {}};
     SDL_PushGPUVertexUniformData(commands, 0, size, sizeof size);
-    SDL_PushGPUFragmentUniformData(commands, 0, scale, sizeof scale);
+    SDL_PushGPUFragmentUniformData(commands, 0, &dots, sizeof dots);
+    SDL_SetGPUBlendConstants(pass, {0.75f, 0.75f, 0.75f, 0.75f});
     const SDL_GPUBufferBinding from{store[VERTICES].buffer, 0};
-    SDL_GPUBuffer *const reads[] = {store[SPRITES].buffer, store[CHARACTERS].buffer};
+    SDL_GPUBuffer *const reads[] = {store[SPRITES].buffer, store[CHARACTERS].buffer,
+                                    store[LINES].buffer, store[PALETTES].buffer};
     for (const Run &run : runs) {
       SDL_BindGPUGraphicsPipeline(pass, sprites[run.kind]);
       SDL_BindGPUVertexBuffers(pass, 0, &from, 1);
-      SDL_BindGPUFragmentStorageBuffers(pass, 0, reads, 2);
+      SDL_BindGPUFragmentStorageBuffers(pass, 0, reads, 4);
       SDL_DrawGPUPrimitives(pass, run.count, 1, run.first, 0);
     }
     SDL_EndGPURenderPass(pass);
     SDL_GPUColorTargetInfo shown{};
-    shown.texture = picture;
+    shown.texture = n > 1 ? samples : picture;
     shown.load_op = SDL_GPU_LOADOP_DONT_CARE;
     shown.store_op = SDL_GPU_STOREOP_STORE;
     pass = SDL_BeginGPURenderPass(commands, &shown, 1, nullptr);
-    const uint32_t place[8] = {
-        s.width, s.height, static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1, 0, 0, 0};
+    const uint32_t place[8] = {s.width,
+                               s.height,
+                               static_cast<uint32_t>(w * n),
+                               static_cast<uint32_t>(h * n),
+                               1,
+                               static_cast<uint32_t>(look.layers),
+                               0,
+                               0};
     SDL_GPUBuffer *const tables[] = {store[LINES].buffer, store[SURFACES].buffer,
                                      store[PALETTES].buffer, store[MEMORY].buffer};
-    SDL_GPUTexture *const images[] = {codes, colors};
+    SDL_GPUTexture *const images[] = {codes, colors, mesh_codes, mesh_colors};
     SDL_BindGPUGraphicsPipeline(pass, layers);
-    SDL_BindGPUFragmentStorageTextures(pass, 0, images, 2);
+    SDL_BindGPUFragmentStorageTextures(pass, 0, images, 4);
     SDL_BindGPUFragmentStorageBuffers(pass, 0, tables, 4);
     SDL_PushGPUFragmentUniformData(commands, 0, place, sizeof place);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
+    if (n > 1) {
+      shown.texture = picture;
+      pass = SDL_BeginGPURenderPass(commands, &shown, 1, nullptr);
+      const uint32_t of[4] = {static_cast<uint32_t>(n), 0, 0, 0};
+      SDL_BindGPUGraphicsPipeline(pass, average);
+      SDL_BindGPUFragmentStorageTextures(pass, 0, &samples, 1);
+      SDL_PushGPUFragmentUniformData(commands, 0, of, sizeof of);
+      SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+      SDL_EndGPURenderPass(pass);
+    }
     return SDL_SubmitGPUCommandBuffer(commands) ? picture : nullptr;
   }
 

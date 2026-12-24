@@ -41,7 +41,7 @@ static void page_widths(int page_id, int *want, int *least) {
   switch (page_id) {
     case PAGE_MAIN: *want = 500; *least = 330; break;
     case PAGE_QUICK: *want = 460; *least = 330; break;
-    case PAGE_VIDEO: *want = 840; *least = 460; break;
+    case PAGE_VIDEO: case PAGE_HARDWARE: *want = 840; *least = 460; break;
     case PAGE_CONTROLS: *want = 700; *least = 460; break;
     case PAGE_AUDIO: *want = 600; *least = 400; break;
     case PAGE_SYSTEM: *want = 780; *least = 460; break;
@@ -349,6 +349,7 @@ static void draw_preview_column(SvHost *h, int x, int y, int w, int pic_h, int b
   static const char *const desc[] = {"The untouched picture: nearest-neighbour pixels, no filter.", "Subtle scanline gaps and a gentle glow.",
                                      "Scanlines, an RGB mask, glow and slight curvature.", "A stronger arcade-monitor look: heavy scanlines, mask and curve."};
   const int lh = sv_ui_line_h(SV_FONT_BODY, u);
+  const int hw = sv_menu_top(&h->menu)->page_id == PAGE_HARDWARE, chosen = hw ? (int)sv_hardware_preset(&h->settings.video) : (int)h->settings.video.preset;
   int py = y, p;
   sv_ui_text(h, SV_FONT_BODY, u, x, py, K_FOCUS, "Live preview");
   py += lh + 6 * u;
@@ -356,7 +357,7 @@ static void draw_preview_column(SvHost *h, int x, int y, int w, int pic_h, int b
   sv_ui_chamfer(h, x + u, py + u, w - 2 * u, pic_h - 2 * u, u, K_OUTLINE);
   sv_host_draw_preview(h, x + 3 * u, py + 3 * u, w - 6 * u, pic_h - 6 * u);
   {
-    const char *tag = h->settings.video.preset == SV_CRT_PIXEL_PERFECT ? "centre crop, untouched" : "centre crop, effect applied";
+    const char *tag = hw ? "centre crop" : h->settings.video.preset == SV_CRT_PIXEL_PERFECT ? "centre crop, untouched" : "centre crop, effect applied";
     const int tw = sv_ui_text_w(SV_FONT_BODY, u, tag) + 10 * u;
     sv_host_fill(h, x + 3 * u, py + pic_h - lh - 7 * u, tw, lh + 4 * u, (SDL_Color){4, 8, 20, 200});
     sv_ui_text(h, SV_FONT_BODY, u, x + 8 * u, py + pic_h - lh - 6 * u, K_TEXT2, tag);
@@ -364,9 +365,9 @@ static void draw_preview_column(SvHost *h, int x, int y, int w, int pic_h, int b
   py += pic_h + 10 * u;
   for (p = 0; p < 4; ++p) {
     const int bw = (w - 8 * u) / 2, bx = x + (p % 2) * (bw + 8 * u), by = py + (p / 2) * (30 * u), bh = 26 * u;
-    const int on = (int)h->settings.video.preset == p;
+    const int on = chosen == p;
     char buf[48];
-    const char *nm = sv_crt_preset_name((SvCrtPreset)p);
+    const char *nm = hw ? sv_hardware_preset_name((SvHardwarePreset)p) : sv_crt_preset_name((SvCrtPreset)p);
     const int tw = ellipsized(nm, u, bw - 30 * u, buf, (int)sizeof buf, SV_FONT_BODY);
     sv_ui_chamfer(h, bx, by, bw, bh, 2 * u, on ? K_SEL_EDGE : K_ROW_EDGE);
     sv_ui_chamfer(h, bx + u, by + u, bw - 2 * u, bh - 2 * u, u, on ? K_SEL : K_ROW);
@@ -379,8 +380,9 @@ static void draw_preview_column(SvHost *h, int x, int y, int w, int pic_h, int b
   }
   py += 2 * 30 * u + 8 * u;
   {
-    const char *name = sv_crt_preset_name(h->settings.video.preset);
-    const char *d = h->settings.video.preset == SV_CRT_CUSTOM ? "Custom: your own scanline, mask, curvature, bloom and brightness values." : desc[h->settings.video.preset];
+    static const char *const hw_desc[] = {"The console's own pixels, as the software renderer draws them.", "The same art at the window's size, with smooth edges and real transparency.", "Smooth textures, colour fades and motion as well.", "Your own choice of these options."};
+    const char *name = hw ? sv_hardware_preset_name((SvHardwarePreset)chosen) : sv_crt_preset_name(h->settings.video.preset);
+    const char *d = hw ? hw_desc[chosen] : h->settings.video.preset == SV_CRT_CUSTOM ? "Custom: your own scanline, mask, curvature, bloom and brightness values." : desc[h->settings.video.preset];
     int start[6], len[6], truncated, n, i;
     char line[160];
     text_bold(h, u, x, py, K_WHITE, name);
@@ -812,7 +814,7 @@ void sv_pages_draw(SvHost *h, int out_w, int out_h) {
   PageClass cls;
   if (page == NULL) return;
   cls = page_class(page->page_id);
-  video = page->page_id == PAGE_VIDEO;
+  video = page->page_id == PAGE_VIDEO || page->page_id == PAGE_HARDWARE;
   system = page->page_id == PAGE_SYSTEM;
   stateui = page->page_id == PAGE_STATE_SAVE || page->page_id == PAGE_STATE_LOAD;   /* SEG-131: slot list at the left, the focused slot's thumbnail at the right */
   page_widths(page->page_id, &want, &least);
@@ -968,6 +970,11 @@ int sv_pages_click(SvHost *h, float mx, float my) {
   for (p = 0; p < 4; ++p) {
     const int *r = h->ui_preset_rect[p];
     if (r[2] > 0 && mx >= (float)r[0] && mx < (float)(r[0] + r[2]) && my >= (float)r[1] && my < (float)(r[1] + r[3])) {
+      if (sv_menu_top(&h->menu) != NULL && sv_menu_top(&h->menu)->page_id == PAGE_HARDWARE) {   /* ADR 0399 */
+        const SvMenuEvent ev = {SV_EVENT_CHANGED, I_HW_PRESET, p};
+        sv_pages_apply(h, ev);
+        return 1;
+      }
       sv_apply_crt_preset(&h->settings.video, (SvCrtPreset)p);
       sv_host_toast(h, sv_crt_preset_name((SvCrtPreset)p));
       sv_settings_sanitize(&h->settings);
