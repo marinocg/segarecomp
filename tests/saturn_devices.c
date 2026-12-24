@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "internal.h"
 #include "video.h"
 #include <assert.h>
 #include <string.h>
