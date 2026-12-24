@@ -138,17 +138,67 @@ int main() {
   auto from = drawing->sprites, to = from;
   for (int k = 0; k < 4; ++k)
     to[0].x[k] += 8, to[1].y[k] -= 6, to[3].x[k] += 200;
-  auto shift = motion::sprites(from, to);
+  std::vector<motion::Shift> course;
+  auto shift = motion::sprites(from, course, to);
   CHECK(shift[0].x[0] == -8 && shift[1].y[2] == 6 && shift[2].x[1] == 0, "sprites are followed");
   CHECK(shift[3].x[0] == 0, "a leap is not a movement");
   {
     // Two faces with a common edge, of which one is new: it goes with the other.
     std::vector<sat_scene_sprite> old{from[1]}, now{from[1], from[1]};
-    now[1].color = 1;
+    now[1].color = 1, now[1].address = now[0].address + 4;
     for (int k = 0; k < 4; ++k)
-      now[0].x[k] += 10, now[1].x[k] += 90;
-    shift = motion::sprites(old, now);
-    CHECK(shift[1].x[0] == -10 && shift[1].x[2] == -10, "a mesh stays in one piece");
+      now[0].x[k] += 4, now[1].x[k] += 84;
+    course.clear();
+    shift = motion::sprites(old, course, now);
+    CHECK(shift[1].x[0] == -4 && shift[1].x[2] == -4, "a mesh stays in one piece");
+  }
+  {
+    // A row of the same tiles, drawn in another order than written, and an object that is written
+    // first now: each part still finds itself, not its like.
+    std::vector<sat_scene_sprite> old, now;
+    const auto part = [&](int x, int y, uint32_t source, uint32_t address) {
+      sat_scene_sprite s = from[1];
+      s.flags |= SAT_SPRITE_TEXTURED;
+      s.source = source, s.address = address;
+      for (int k = 0; k < 4; ++k)
+        s.x[k] = x + (k == 1 || k == 2 ? 15 : 0), s.y[k] = y + (k > 1 ? 15 : 0);
+      return s;
+    };
+    for (int i = 0; i < 12; ++i)
+      old.push_back(part(15 * i, 100, 0x100, static_cast<uint32_t>(4 * i)));
+    for (int i = 0; i < 5; ++i)
+      old.push_back(part(60 + 9 * i, 50, 0x800 + static_cast<uint32_t>(i) * 64,
+                         static_cast<uint32_t>(100 + 4 * i)));
+    for (size_t i = 0; i < old.size(); ++i) {
+      now.push_back(old[i]);
+      sat_scene_sprite &s = now.back();
+      s.address = i < 12 ? 100 + s.address : s.address - 100;
+      for (int k = 0; k < 4; ++k)
+        s.x[k] += i < 12 ? -4 : 3;
+    }
+    std::reverse(now.begin(), now.end());
+    course.clear();
+    shift = motion::sprites(old, course, now);
+    bool right = true;
+    for (size_t i = 0; i < now.size(); ++i)
+      for (int k = 0; k < 4; ++k)
+        right = right && shift[i].x[k] == (i < 5 ? -3 : 4) && shift[i].y[k] == 0;
+    CHECK(right, "alike parts keep apart, wherever their object is written");
+    // Sparks: one picture, new places every time.
+    old.clear(), now.clear();
+    for (int i = 0; i < 8; ++i) {
+      old.push_back(from[0]), now.push_back(from[0]);
+      old.back().address = now.back().address = static_cast<uint32_t>(4 * i);
+      for (int k = 0; k < 4; ++k)
+        old.back().x[k] += i * 37 % 60, old.back().y[k] += i * 53 % 50,
+            now.back().x[k] += i * 23 % 57, now.back().y[k] += i * 31 % 49;
+    }
+    course.clear();
+    shift = motion::sprites(old, course, now);
+    float most = 0;
+    for (const auto &s : shift)
+      most = std::max({most, std::abs(s.x[0]), std::abs(s.y[0])});
+    CHECK(most <= 5, "sparks do not fly to each other's places");
   }
   auto later = std::make_unique<sat_scene>(*scene);
   for (auto &l : later->line)

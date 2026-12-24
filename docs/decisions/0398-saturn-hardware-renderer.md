@@ -22,8 +22,8 @@ with as many pixels as the window has, and at moments the game never drew.
    arithmetic of `video.c`. They are committed compiled (`tools/saturn_shaders.py`); a test compares the digest of their sources.
 4. **Internal resolution**: the window's own pixels, or 1 to 8 for each pixel of the console. Textures stay sharp; edges, slopes, zoom
    and scroll fractions become finer. A sprite's dots are squares, so sprites cover what they cover on the console.
-5. **Smooth Motion** (ADR 0377) with any rate up to 480. Sprites are found again in the previous list by character, colour and nearest
-   corners; polygons that share a corner keep sharing it. Layers and rotations move line by line. A game that draws
+5. **Smooth Motion** (ADR 0377) with any rate up to 480. Sprites are found again in the previous list as ADR 0400 describes;
+   polygons that share a corner keep sharing it. Layers and rotations move line by line. A game that draws
    every other field moves over two. More than 64 dots, or a layer where a quarter of the lines jump, is a cut.
 6. **A drawing list is drawn whole.** The console stops at the end of the field and leaves the rest out, which flickers
    in busy scenes. This renderer has the time.
