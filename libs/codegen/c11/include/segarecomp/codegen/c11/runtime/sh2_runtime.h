@@ -244,7 +244,7 @@ typedef struct {
 // Zero: the instruction at the PC has to run by itself. A block without cycles did nothing.
 typedef int (*sh2_block)(sh2_state *, sh2_span *, unsigned entry);
 enum { SH2_BLOCK_BYTES = 128 };
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__) // clang for Windows is only the second
 #define SH2_COLD static __attribute__((noinline, unused))
 #else
 #define SH2_COLD static
