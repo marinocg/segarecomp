@@ -105,14 +105,16 @@ static void test_settings(void) {
   sv_settings_defaults(&s);
   CHECK(s.video.stereo == SV_STEREO_OFF && s.video.fps_target == SV_FPS_CONSOLE && s.video.blend == SV_BLEND_OFF && s.video.stereo_depth == SV_STEREO_DEPTH_DEFAULT, "everything is off by default");
   n = sv_settings_format(&s, text, sizeof text);
-  CHECK(n > 0 && strstr(text, "stereo") == NULL && strstr(text, "fps_target") == NULL && strstr(text, "blend") == NULL && strstr(text, "volume3d") == NULL && strstr(text, "cpu_speed") == NULL, "a default file names none of them");
-  s.video.stereo = SV_STEREO_GREEN_MAGENTA; s.video.stereo_depth = 6; s.video.fps_target = 144; s.video.blend = SV_BLEND_CHECKER; s.video.volume = SV_VOLUME_EXTREME; s.cpu_speed = 2;
+  CHECK(n > 0 && strstr(text, "hardware") == NULL && strstr(text, "resolution") == NULL && strstr(text, "stereo") == NULL && strstr(text, "fps_target") == NULL && strstr(text, "blend") == NULL && strstr(text, "volume3d") == NULL && strstr(text, "cpu_speed") == NULL, "a default file names none of them");
+  s.video.hardware = 1; s.video.resolution = 4; s.video.stereo = SV_STEREO_GREEN_MAGENTA; s.video.stereo_depth = 6; s.video.fps_target = 144; s.video.blend = SV_BLEND_CHECKER; s.video.volume = SV_VOLUME_EXTREME; s.cpu_speed = 2;
   n = sv_settings_format(&s, text, sizeof text);
   sv_settings_defaults(&t);
   (void)sv_settings_parse(&t, text, n);
+  CHECK(t.video.hardware == 1 && t.video.resolution == 4, "the renderer and its resolution are saved (ADR 0398)");
   CHECK(t.video.stereo == SV_STEREO_GREEN_MAGENTA && t.video.stereo_depth == 6 && t.video.fps_target == 144 && t.video.blend == SV_BLEND_CHECKER && t.video.volume == SV_VOLUME_EXTREME && t.cpu_speed == 2, "they are saved and read back");
-  n = (size_t)snprintf(text, sizeof text, "video.stereo=9\nvideo.stereo_depth=99\nvideo.fps_target=30\nvideo.blend=-1\nvideo.volume3d=4\nsystem.cpu_speed=9\n");
+  n = (size_t)snprintf(text, sizeof text, "video.hardware=7\nvideo.resolution=99\nvideo.stereo=9\nvideo.stereo_depth=99\nvideo.fps_target=30\nvideo.blend=-1\nvideo.volume3d=4\nsystem.cpu_speed=9\n");
   (void)sv_settings_parse(&t, text, n);
+  CHECK(t.video.hardware == 1 && t.video.resolution == SV_RESOLUTION_MAX, "a resolution out of range is the nearest one");
   CHECK(t.video.stereo == SV_STEREO_OFF && t.video.stereo_depth == SV_STEREO_DEPTH_MAX && t.video.fps_target == SV_FPS_CONSOLE && t.video.blend == SV_BLEND_OFF && t.video.volume == SV_VOLUME_OFF && t.cpu_speed == SV_CPU_SPEED_MAX, "nonsense falls back");
 }
 

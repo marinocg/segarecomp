@@ -73,6 +73,10 @@ struct SvHost {
   SDL_Window *window;
   SDL_Renderer *renderer;
   SDL_Texture *frame_tex;      /* RGB24 streaming picture */
+  struct SDL_GPUDevice *gpu;   /* ADR 0398: the device the renderer runs on, when the adapter asked for one and there is one */
+  struct SDL_GPUTexture *fine; /* ADR 0398: the adapter's own finer drawing of the last picture, shown in its place */
+  SDL_Texture *fine_tex;       /* the same for the renderer */
+  int keep_only;               /* sv_host_keep_picture is running */
   int tex_w, tex_h;
   int ext_shift;               /* ADR 0315: the picture starts at texture column ext_side + ext_shift (0 = centred) */
   int ext_top_rows;            /* ADR 0353: top rows of the retained surface recomposed by the producer (0 = none) */
@@ -213,7 +217,7 @@ enum {
 };
 enum {
   I_RESUME = 1, I_GO_QUICK, I_GO_VIDEO, I_GO_CONTROLS, I_GO_AUDIO, I_GO_SYSTEM, I_QUIT,
-  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
+  I_FULLSCREEN, I_SCALE, I_ASPECT, I_WIDESCREEN, I_WS_WIDTH, I_WS_RATIO, I_WS_CUSTOM, I_SIDE_STYLE, I_PRESET, I_VSYNC, I_FPS, I_PERF, I_FPS_TARGET, I_RENDERER, I_RESOLUTION, I_CPU, I_BLEND, I_VOLUME3D, I_STEREO, I_STEREO_DEPTH, I_SCANLINES, I_MASK, I_CURVE, I_BLOOM, I_BRIGHT, I_VIDEO_DEFAULTS,
   I_VOLUME, I_MUTE, I_AUDIO_NOTE, I_AUDIO_DEFAULTS,
   I_SHOT, I_RESET, I_INFO, I_REWIND_PICTURES,
   I_PLAYER, I_PAD, I_PAD_ASSIGNED, I_DEADZONE, I_RUMBLE, I_MENUKEY, I_CTRL_DEFAULTS, I_GO_PADSTATUS, I_PAD_RESCAN, I_PAD_HID,

@@ -6,6 +6,8 @@ extern "C" {
 #include "machine.h"
 #include "video.h"
 }
+#include "hardware.hpp"
+#include "sv_effects.h"
 #include "sv_host.h"
 #include <SDL3/SDL.h>
 #include <condition_variable>
@@ -48,14 +50,19 @@ public:
     changed.notify_all();
     worker.join();
   }
+  // The same picture for the hardware renderer, while it is wanted.
+  std::unique_ptr<sat_scene> scene = std::make_unique<sat_scene>();
+  std::shared_ptr<Drawing> drawing;
   // The picture handed over before, finished.
   const sat_video &last() {
     std::unique_lock hold(lock);
     changed.wait(hold, [this] { return !busy; });
     return *picture;
   }
-  void next(sat_video &video) {
+  void next(sat_video &video, const Recorder *recorder = nullptr) {
     last();
+    drawing = recorder && recorder->wanted ? recorder->shown(video) : nullptr;
+    picture->scene = drawing ? scene.get() : nullptr;
     sat_video_take(&video, picture.get());
     const std::lock_guard hold(lock);
     busy = true;
@@ -71,9 +78,65 @@ class Display {
   uint64_t next = 0;
   bool silent = false, wanted = false;
   const bool unthrottled = std::getenv("SEGARECOMP_VIEWER_UNTHROTTLED") != nullptr;
-  uint32_t held[SV_PLAYERS][SV_ACT_COUNT] = {};
+  uint32_t pressed_for[SV_PLAYERS][SV_ACT_COUNT] = {};
   bool analog = false, steering[SV_PLAYERS] = {};
   uint64_t shown = 0;
+
+  // The hardware renderer (ADR 0398). With Smooth Motion a picture of the game is shown over the
+  // fields until its successor is due, from the moment before it to itself; `staged` waits for the
+  // field to begin.
+  Hardware hardware;
+  std::unique_ptr<sat_scene> staged = std::make_unique<sat_scene>();
+  std::shared_ptr<Drawing> staged_drawing, latest;
+  bool waiting = false, going = false;
+  unsigned interval = 1, held = 0,
+           since = 0; // fields a movement takes; of it shown; since a drawing
+  SvFxPlan plan{};
+  uint32_t carry = 0;
+  int due = 0;
+  uint64_t began = 0, field_ns = SDL_NS_PER_SECOND / 60;
+  int fine_w = 0, fine_h = 0; // of the picture as the software renderer hands it over
+
+  const SvVideoSettings &video() const { return sv_host_settings(host)->video; }
+  uint32_t rate() const {
+    return sv_fx_target_mhz(video().fps_target, sv_host_display_mhz(host), video().vsync);
+  }
+  bool draw(uint32_t phase) {
+    int w = fine_w * video().resolution, h = fine_h * video().resolution;
+    if (!w)
+      sv_host_shown_size(host, &w, &h);
+    const float at = (static_cast<float>(held) + static_cast<float>(phase) / 65536) /
+                     static_cast<float>(interval);
+    SDL_GPUTexture *texture = hardware.draw(at, w, h);
+    return texture && sv_host_present_fine(host, texture, w, h) == 0;
+  }
+  uint64_t moment(int i) const { return began + (field_ns * plan.offset[i] >> 16); }
+  // The field whose pictures were planned begins now.
+  void begin(uint64_t when) {
+    began = when;
+    due = 0;
+    if (!waiting) {
+      plan.count = 0;
+      return;
+    }
+    waiting = false;
+    const bool changed = staged_drawing != latest;
+    ++held, ++since;
+    if (going && !changed && interval > 1 && since < 4)
+      ; // the game has not drawn since: the same movement goes on
+    else {
+      // A game that draws every other field moves over two fields; one that only scrolls, over one.
+      interval = changed && going && since <= 4 ? since : 1;
+      if (changed)
+        since = 0;
+      held = 0;
+      hardware.next(staged, staged_drawing, going);
+      latest = std::move(staged_drawing);
+    }
+    going = true;
+    const auto console = static_cast<uint32_t>(1000 * SDL_NS_PER_SECOND / field_ns);
+    sv_fx_plan(rate(), console, &carry, &plan);
+  }
 
   static void report(void *ctx, SvDiagnostics *out) {
     const auto &d = *static_cast<Display *>(ctx);
@@ -94,6 +157,7 @@ public:
   Display(const Display &) = delete;
   Display &operator=(const Display &) = delete;
   ~Display() {
+    hardware.stop();
     if (audio) {
       sv_host_set_audio(host, nullptr);
       SDL_DestroyAudioStream(audio);
@@ -103,6 +167,7 @@ public:
   }
 
   SvHost *viewer() { return host; }
+  Recorder recorder;
   // For a title that reads the 3D Control Pad: its stick, once the player's own is moved. A
   // direction button makes it the plain pad again, like the switch on the real one.
   void allow_analog(bool allowed) { analog = allowed; }
@@ -123,7 +188,10 @@ public:
     config.can_reset = 1;
     config.diagnostics = report;
     config.diagnostics_ctx = this;
+    config.want_gpu = 1;
     host = sv_host_open(&config);
+    if (host && hardware.start(sv_host_gpu(host)))
+      sv_host_set_effects(host, SV_FX_HARDWARE | SV_FX_FPS);
     rgb.resize(704 * 512 * 3);
     return host != nullptr;
   }
@@ -178,12 +246,12 @@ public:
       const unsigned down = steering[player] ? stick.buttons : sample.pad[player];
       for (unsigned a = 0; a < SV_ACT_COUNT; ++a) {
         if (down >> a & 1u)
-          held[player][a] = held[player][a] ? held[player][a] + 1 : 1;
-        else if (held[player][a] && held[player][a] < HOLD)
-          ++held[player][a];
+          pressed_for[player][a] = pressed_for[player][a] ? pressed_for[player][a] + 1 : 1;
+        else if (pressed_for[player][a] && pressed_for[player][a] < HOLD)
+          ++pressed_for[player][a];
         else
-          held[player][a] = 0;
-        if (held[player][a])
+          pressed_for[player][a] = 0;
+        if (pressed_for[player][a])
           pressed = static_cast<uint16_t>(pressed | wire[a]);
       }
       // The second pad is plugged in by its first press, so a one-player
@@ -227,14 +295,14 @@ public:
       SDL_ResumeAudioStreamDevice(audio);
     }
     constexpr int target = 44100 * 60 / 1000;
-    const int waiting = SDL_GetAudioStreamQueued(audio) / 4;
-    if (waiting > 4 * target) // after a pause or a stall
+    const int queued = SDL_GetAudioStreamQueued(audio) / 4;
+    if (queued > 4 * target) // after a pause or a stall
       SDL_ClearAudioStream(audio);
-    if (!waiting) {
+    if (!queued) {
       const std::vector<int16_t> quiet(2 * target);
       SDL_PutAudioStreamData(audio, quiet.data(), static_cast<int>(quiet.size() * 2));
     }
-    const float off = static_cast<float>(waiting - target) / target;
+    const float off = static_cast<float>(queued - target) / target;
     SDL_SetAudioStreamFrequencyRatio(audio, 1.0f + 0.005f * SDL_clamp(off, -1.0f, 1.0f));
     SDL_PutAudioStreamData(audio, frames, static_cast<int>(count * 4));
   }
@@ -246,7 +314,15 @@ public:
     if (audio)
       SDL_ClearAudioStream(audio);
     next = 0;
-    std::memset(held, 0, sizeof held);
+    still();
+    std::memset(pressed_for, 0, sizeof pressed_for);
+  }
+  // What comes next does not go on from what is shown.
+  void still() {
+    waiting = going = false;
+    interval = 1, held = since = 0;
+    plan.count = 0;
+    latest = nullptr;
   }
   // True once for each reset the player confirmed.
   bool reset() { return std::exchange(wanted, false); }
@@ -254,19 +330,48 @@ public:
   // One field takes as long as it takes the console, never less. A program
   // slower than the console is not held back.
   void pace(uint64_t ticks) {
-    if (unthrottled) // measurements only, as in the other consoles' viewers
+    if (unthrottled) { // measurements only, as in the other consoles' viewers
+      begin(0);
+      while (due < plan.count)
+        draw(plan.phase[due++]);
       return;
+    }
     const uint64_t period = ticks * SDL_NS_PER_SECOND / SAT_HZ, now = SDL_GetTicksNS();
     if (!next || now > next + 4 * period)
       next = now;
-    else if (now < next)
-      SDL_DelayPrecise(next - now);
+    else if (now < next) {
+      for (uint64_t at; due < plan.count && (at = moment(due)) < next;) {
+        const uint64_t here = SDL_GetTicksNS();
+        if (here < at)
+          SDL_DelayPrecise(at - here);
+        tick();
+      }
+      const uint64_t here = SDL_GetTicksNS();
+      if (here < next)
+        SDL_DelayPrecise(next - here);
+    }
+    if (period)
+      field_ns = period;
+    begin(next);
+    tick();
     next += period;
+  }
+  // Shows the picture in between that is due, if there is one. Called while the game runs too.
+  void tick() {
+    if (due >= plan.count)
+      return;
+    const uint64_t now = SDL_GetTicksNS();
+    if (now < moment(due))
+      return;
+    while (due + 1 < plan.count && now >= moment(due + 1)) // too late for this one
+      ++due;
+    draw(plan.phase[due++]);
   }
 
   // Five-bit channels end at 248, which is full brightness here. High-resolution modes halve one
   // pixel axis; the picture keeps its shape by doubling the other one.
-  bool present(const sat_video &v) {
+  // `painter` has the same picture for the hardware renderer.
+  bool present(const sat_video &v, Painter *painter = nullptr) {
     const unsigned w = v.width, h = v.output_height;
     ++shown;
     if (!w || !h || w > 704 || h > 512)
@@ -287,8 +392,24 @@ public:
       if (tall == 2)
         std::memcpy(out, row, static_cast<size_t>(w) * 3), out += static_cast<size_t>(w) * 3;
     }
-    return sv_host_present(host, rgb.data(), static_cast<int>(w * wide), static_cast<int>(h * tall),
-                           static_cast<int>(w * wide * 3)) == 0;
+    fine_w = static_cast<int>(w * wide), fine_h = static_cast<int>(h * tall);
+    recorder.wanted = hardware && video().hardware;
+    if (painter && recorder.wanted && Hardware::draws(*painter->scene, painter->drawing.get())) {
+      if (sv_host_keep_picture(host, rgb.data(), fine_w, fine_h, fine_w * 3) != 0)
+        return false;
+      std::swap(staged, painter->scene);
+      staged_drawing = std::move(painter->drawing);
+      if (rate()) {
+        waiting = true;
+        return true;
+      }
+      still();
+      hardware.next(staged, std::move(staged_drawing), false);
+      if (draw(65536))
+        return true;
+    }
+    still();
+    return sv_host_present(host, rgb.data(), fine_w, fine_h, fine_w * 3) == 0;
   }
 
   // What stopped, on a screen the player can read, instead of a window that disappears.

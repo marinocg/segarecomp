@@ -429,6 +429,8 @@ const char *sat_state_load(sat_machine *m, const uint8_t program[32], const uint
       memcpy(live[i].at, p[i].at, p[i].size);
     v->noted = 0;
     memset(v->early, 0, sizeof v->early);
+    if (v->buffers)
+      v->buffers(v->buffers_context, v, SAT_BUFFER_LOST);
     v->followed = 0;
     v->colored = 0;
     v->logged = 0;

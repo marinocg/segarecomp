@@ -12,6 +12,9 @@ Releases are published on the [Releases](../../releases) page. This file records
   have movie tracks; an analog stick works as Sega's 3D Control Pad where the game reads it; a third or more less time a frame. SH-2 code
   is now compiled in blocks (ADR 0396), which makes loading and movies twice as fast and play a little faster; building a game takes about half as long again. The picture no longer holds the
   game up when it changes colours or tiles in the middle of a frame (ADR 0397). Save states made before are refused.
+* **A hardware renderer for Saturn (experimental, off by default):** **Video & Display → Renderer**, or F2 while playing, switches between the original software picture and
+  the graphics processor, with an internal resolution up to 8x or the window's own, and **Smooth Motion** up to 480 pictures a second for games that draw 30 or 60. It
+  needs Vulkan (Windows, Linux) or Metal (macOS); only Windows with an AMD card was tested (ADR 0398).
 
 ## v0.13.0 (2026-12-23)
 

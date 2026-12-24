@@ -377,6 +377,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   display.allow_analog(sat_profile[3] != 0);
+  display.recorder.attach(video);
 #endif
 #ifdef SATURN_DISPLAY
   States states;
@@ -390,8 +391,8 @@ int main(int argc, char **argv) {
       if (fields && field >= fields)
         break;
 #ifdef SATURN_DISPLAY
-      const bool shown = display.present(painter.last());
-      painter.next(video);
+      const bool shown = display.present(painter.last(), &painter);
+      painter.next(video, &display.recorder);
       display.sound(synth.out, synth.count);
       states.field();
       const uint64_t here = board.now;
@@ -439,6 +440,9 @@ int main(int argc, char **argv) {
     uint64_t slice = std::min<uint64_t>(budget, 4096);
     budget -= slice;
     status = sat_run(&board, slice);
+#ifdef SATURN_DISPLAY
+    display.tick();
+#endif
     if (status != SH2_BUDGET)
       break;
   }

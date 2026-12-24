@@ -61,6 +61,7 @@ typedef struct SvHostConfig {
    * menu/presentation thread between guest slices; it only reports what the viewer can currently do and must not touch guest state. */
   void (*widescreen_caps)(void *ctx, SvWidescreenCaps *out);
   void *widescreen_ctx;
+  int want_gpu;                /* ADR 0398: open the window on SDL's GPU interface if a graphics processor supports it, so that the adapter can draw on it (sv_host_gpu) */
 } SvHostConfig;
 
 /* Opens SDL video (+ gamepad when available), the window and the renderer, and loads the persistent settings. NULL on failure. */
@@ -183,6 +184,15 @@ void sv_host_set_effects(SvHost *host, unsigned effects);
 /* ADR 0379: the depth rank (0 = the backdrop, 1..6 = the console's layers, far to near) of every pixel of the NEXT presented frame, one byte each, tightly packed: the native picture; the picture without the sprites a
  * replacement leaves out (NULL = none); the whole extended surface (NULL = none). Read during that call. A frame without ranks is shown flat. Only for an adapter that offers SV_FX_VOLUME. */
 void sv_host_set_ranks(SvHost *host, const uint8_t *native, const uint8_t *replaced, const uint8_t *wide);
+/* ADR 0398: the graphics processor the window is on, for an adapter that draws there itself; NULL without `want_gpu`, without one that takes the shader formats (SPIR-V, MSL), or if it is a program that only acts as one
+ * (SEGARECOMP_VIEWER_GPU=any allows that, SEGARECOMP_VIEWER_GPU=off asks for none). Everything made on it must be released before sv_host_close. */
+struct SDL_GPUDevice *sv_host_gpu(const SvHost *host);
+/* Shows `texture` (RGBA8, `width` x `height`, made for sampling) in place of the last presented picture, at the same place in the window, until the next sv_host_present. It must live as long as it is shown; the menu shows it
+ * too. Screenshots and state thumbnails keep using the picture. Returns 0 on success. */
+int sv_host_keep_picture(SvHost *host, const uint8_t *rgb24, int width, int height, int pitch);   /* like sv_host_present without showing it: sv_host_present_fine follows */
+int sv_host_present_fine(SvHost *host, struct SDL_GPUTexture *texture, int width, int height);
+/* The size in window pixels at which the last picture is shown. */
+void sv_host_shown_size(const SvHost *host, int *width, int *height);
 /* The refresh rate of the display the window is on, in millihertz; 0 when it is unknown. */
 uint32_t sv_host_display_mhz(const SvHost *host);
 /* The drawn rectangle (x, y, w, h) of the Video page's preset button `index` (0..3); returns 0 when that page is not on screen. */
