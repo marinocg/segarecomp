@@ -211,6 +211,56 @@ int main(int argc, char **argv) {
     require(!segarecomp::sh2::emit(text, none, twice).error.empty());
     return 0;
   }
+  if (argc == 2 && std::string_view(argv[1]) == "--blocks") {
+    // A random program for sh2_blocks.c: any instruction, with branches that mostly stay near.
+    ExecutableImageSet none;
+    none.cpu = CpuVariant::sh2;
+    ExecutableImage nop;
+    nop.id.value = 1;
+    nop.bytes = {0x00, 0x09};
+    nop.provenance.producer = "fixture";
+    nop.verification = ImageVerification::byte_identity;
+    nop.mappings.push_back({0x6000000, 0, 2});
+    none.images.push_back(nop);
+    segarecomp::sh2::DynamicImage code;
+    code.id = 2;
+    uint64_t state = 0x9e3779b97f4a7c15u;
+    const auto next = [&] {
+      state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+      return static_cast<uint32_t>(state >> 32);
+    };
+    // Few distinct words, so that it compiles in seconds.
+    std::vector<uint16_t> pool, slots;
+    while (pool.size() < 1500) {
+      auto w = static_cast<uint16_t>(next());
+      if ((w >> 12) == 8 && (w >> 8 & 9) == 9)
+        w = static_cast<uint16_t>((w & 0xff00) | ((next() % 40 - 24) & 255));
+      if ((w >> 13) == 5)
+        w = static_cast<uint16_t>((w & 0xf000) | ((next() % 64 - 40) & 0xfff));
+      const auto i = segarecomp::sh2::decode(w);
+      using segarecomp::sh2::Effect;
+      if (i.effect == Effect::reject || (i.effect == Effect::transfer && next() % 2))
+        continue;
+      pool.push_back(w);
+      if (i.slot_legal && i.effect != Effect::transfer && !i.delayed)
+        slots.push_back(w);
+    }
+    bool slot = false;
+    for (unsigned k = 0; k < 4096; ++k) {
+      const auto w = slot ? slots[next() % slots.size()] : k == 4095 ? uint16_t{9} : pool[next() % pool.size()];
+      slot = !slot && segarecomp::sh2::decode(w).delayed;
+      code.bytes.push_back(static_cast<uint8_t>(w >> 8));
+      code.bytes.push_back(static_cast<uint8_t>(w));
+      code.offsets.push_back(2 * k);
+    }
+    auto result = segarecomp::sh2::emit(std::cout, none, std::span(&code, 1));
+    require(result.error.empty() && result.blocks > 100);
+    std::cout << "extern const unsigned char program[8192];\nconst unsigned char program[8192]={";
+    for (auto b : code.bytes)
+      std::cout << unsigned(b) << ",";
+    std::cout << "};\n";
+    return 0;
+  }
   require(argc == 3 || argc == 4);
   ExecutableImageSet set;
   set.cpu = CpuVariant::sh2;

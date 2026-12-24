@@ -8,6 +8,7 @@ namespace segarecomp::sh2 {
 struct Emission {
   std::string error;
   size_t candidates = 0, entries = 0;
+  size_t blocks = 0;         // distinct runs compiled as one function (ADR 0396)
   size_t shared_bodies = 0;  // distinct instruction words behind every dynamic image
 };
 // A position-independent image: source bytes bound to a guest base only at run time. `offsets`

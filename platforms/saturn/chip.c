@@ -778,7 +778,7 @@ uint64_t sat_chip_quiet(const sat_chip *c) {
     if (at < t)
       t = at;
   }
-  if (r->refresh_due) {
+  if (r->refresh_due && (r->rtcsr & 0x40)) { // else a match only sets a flag: `skip` does
     unsigned n = (r->rtcor - r->rtcnt) & 255u;
     uint64_t at =
         r->refresh_due + (uint64_t)((n ? n : 256u) - 1) * refresh_period[(r->rtcsr >> 3) & 7];
@@ -799,8 +799,14 @@ void sat_chip_skip(sat_chip *c, uint64_t now) {
   if (r->refresh_due && r->refresh_due <= now) {
     unsigned period = refresh_period[(r->rtcsr >> 3) & 7];
     uint64_t n = (now - r->refresh_due) / period + 1;
-    r->rtcnt = (r->rtcnt + n) & 255;
     r->refresh_due += n * period;
+    const unsigned first = (r->rtcor - r->rtcnt) & 255u, turn = r->rtcor ? r->rtcor : 256u;
+    if (n < (first ? first : 256u))
+      r->rtcnt = (uint16_t)((r->rtcnt + n) & 255);
+    else { // matched, and started again from zero
+      r->rtcnt = (uint16_t)((n - (first ? first : 256u)) % turn);
+      r->rtcsr |= 128;
+    }
   }
 }
 

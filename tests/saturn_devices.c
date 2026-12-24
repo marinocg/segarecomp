@@ -547,6 +547,22 @@ static void clipping(void) {
   assert(get(SAT_FB + 16, 2) == 0x5555 && get(SAT_FB + 1024, 2) == 0x5555);
 }
 
+// Refresh ticks applied at once end where they end one by one, matches included.
+static void refresh_ticks(void) {
+  start();
+  sat_chip *a = &m.chip[0], *b = &m.chip[1];
+  for (unsigned i = 0; i < 2000; ++i) {
+    a->io.rtcsr = 8, a->io.rtcor = (uint16_t)(i * 37 & 255), a->io.rtcnt = (uint16_t)(i * 101 & 255);
+    a->io.refresh_due = 100;
+    b->io.rtcsr = a->io.rtcsr, b->io.rtcor = a->io.rtcor, b->io.rtcnt = a->io.rtcnt, b->io.refresh_due = 100;
+    const uint64_t until = 90 + i * 7 % 3000;
+    sat_chip_skip(a, until);
+    while (b->io.refresh_due <= until)
+      assert(sat_chip_edge(b, b->io.refresh_due) == SH2_OK);
+    assert(a->io.rtcnt == b->io.rtcnt && a->io.rtcsr == b->io.rtcsr && a->io.refresh_due == b->io.refresh_due);
+  }
+}
+
 static void clocks(void) {
   start();
   m.chip[0].external_clock = 1;
@@ -1059,6 +1075,7 @@ int main(void) {
   rotated_frame();
   fields();
   clocks();
+  refresh_ticks();
   peripherals();
   concurrent();
   firmware_frame();

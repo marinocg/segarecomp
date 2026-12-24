@@ -1,6 +1,7 @@
 #ifndef SEGARECOMP_SH2_RUNTIME_H
 #define SEGARECOMP_SH2_RUNTIME_H
 #include <stdint.h>
+#include <string.h>
 typedef enum {
   SH2_OK,
   SH2_BUDGET,
@@ -83,10 +84,24 @@ sh2_stop sh2_run(sh2_state *s, uint64_t instruction_budget);
 // not written if there was none. The bus leaves in `wait` the cycles it held
 // an instruction for. They are added to `waited` and pass before the next one:
 // `until` and `last` count them, the state's own cycles do not.
+// With `single` it returns after every instruction it runs one at a time: a level
+// above SR.I would be admitted by a lower mask, and only those can lower it.
+// `cache`, if given, lets whole blocks run (ADR 0396); `line_wait` are the
+// cycles an access that hits it is held for, by address bits 25 and 26.
 typedef struct {
-  uint64_t until, last, waited;
+  uint32_t tags[4][64]; // address bits 28-10, bit 2 valid
+  uint8_t bytes[4096], lru[64], ccr;
+} sh2_cache;
+// A block may run past `until` by what is left of it, but no instruction of one issues at `hard`.
+typedef struct {
+  uint64_t until, hard, last, waited;
   uint32_t stop[2], from;
   unsigned *wait;
+  sh2_cache *cache;
+  uint8_t line_wait[4];
+  int single;
+  unsigned held, held_before; // waits of a block so far, and before its last access
+  unsigned turns;             // jumps backward it may still take without returning
 } sh2_span;
 sh2_stop sh2_burst(sh2_state *s, sh2_span *span);
 static inline uint32_t sh2_mask(unsigned width) { return UINT32_MAX >> ((4u - width) * 8u); }
@@ -220,6 +235,160 @@ static inline sh2_stop sh2_return(sh2_state *s) {
   return SH2_OK;
 }
 
+// ---- Blocks (ADR 0396): what one needs beside the instructions' own effects ----
+// Where a block may be left: the PC it goes on at, and what the instruction completed last left.
+typedef struct {
+  uint16_t pc, from, cycles, last, loaded;
+  uint8_t inhibit, access;
+} sh2_exit;
+// Zero: the instruction at the PC has to run by itself. A block without cycles did nothing.
+typedef int (*sh2_block)(sh2_state *, sh2_span *, unsigned entry);
+enum { SH2_BLOCK_BYTES = 128 };
+#if defined(__GNUC__)
+#define SH2_COLD static __attribute__((noinline, unused))
+#else
+#define SH2_COLD static
+#endif
+#define SH2_SPLIT(value)                                                                           \
+  do {                                                                                             \
+    const uint64_t wide_ = (value);                                                                \
+    mach = (uint32_t)(wide_ >> 32);                                                                \
+    macl = (uint32_t)wide_;                                                                        \
+  } while (0)
+static const uint8_t sh2_lru_keep[] = {7, 0x19, 0x2a, 0x34}, sh2_lru_put[] = {0, 0x20, 0x14, 0xb};
+static inline int sh2_way(const sh2_cache *k, uint32_t address) {
+  const unsigned set = (address >> 4) & 63u;
+  const uint32_t tag = (address & 0x1ffffc00u) | 4u;
+  if (k->tags[2][set] == tag)
+    return 2;
+  if (k->tags[3][set] == tag)
+    return 3;
+  if (!(k->ccr & 8u)) {
+    if (k->tags[0][set] == tag)
+      return 0;
+    if (k->tags[1][set] == tag)
+      return 1;
+  }
+  return -1;
+}
+static inline void sh2_touch(sh2_cache *k, uint32_t address, int way) {
+  uint8_t *lru = &k->lru[(address >> 4) & 63u];
+  *lru = (uint8_t)((*lru & sh2_lru_keep[way]) | sh2_lru_put[way]);
+}
+static inline int sh2_same_set(uint32_t a, uint32_t b) { return !((a ^ b) & 0x3f0u); }
+// The rest of a cache line, as this program was compiled from it.
+SH2_COLD int sh2_line(sh2_state *s, sh2_span *b, uint32_t pc, const uint8_t *code, size_t size) {
+  sh2_cache *k = b->cache;
+  int way = sh2_way(k, pc);
+  if (way < 0) {
+    if (s->matches(s->ctx, s->image, pc, (uint16_t)(code[0] << 8 | code[1])) != 1 ||
+        (way = sh2_way(k, pc)) < 0)
+      return 0;
+  }
+  const uint8_t *line = k->bytes + (unsigned)way * 1024u + (pc & 1023u);
+  if (size == 16 ? memcmp(line, code, 16) : memcmp(line, code, size))
+    return 0;
+  sh2_touch(k, pc, way);
+  return 1;
+}
+// Accesses of a block. 0: refused, nothing done. 1: done. 2: done, in the set `pc` is cached in,
+// so the code after it has to be looked at again.
+static inline int sh2_done(sh2_span *b, uint32_t a, uint32_t pc) {
+  b->held_before = b->held;
+  b->held += *b->wait;
+  *b->wait = 0;
+  return 1 + sh2_same_set(a, pc);
+}
+// The value is below the answer's 32 bits.
+SH2_COLD uint64_t sh2_load(sh2_state *s, sh2_span *b, uint32_t pc, uint32_t a, unsigned width) {
+  uint32_t x = 0;
+  if (a & (width - 1u))
+    return 0;
+  sh2_cache *k = b->cache;
+  const int way = a < 0x20000000u ? sh2_way(k, a) : -1;
+  if (way >= 0) {
+    const uint8_t *p = k->bytes + (unsigned)way * 1024u + (a & 1023u);
+    x = width == 4   ? (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]
+        : width == 2 ? (uint32_t)p[0] << 8 | p[1]
+                     : p[0];
+    sh2_touch(k, a, way);
+    *b->wait = b->line_wait[(a >> 25) & 3u];
+  } else if (s->bus(s->ctx, a, width, 0, &x) != SH2_OK) {
+    *b->wait = 0;
+    return 0;
+  }
+  return (uint64_t)sh2_done(b, a, pc) << 32 | sh2_extend(x, width);
+}
+SH2_COLD int sh2_store(sh2_state *s, sh2_span *b, uint32_t pc, uint32_t a, unsigned width,
+                       uint32_t v) {
+  uint32_t x = v & sh2_mask(width);
+  if ((a & (width - 1u)) || s->bus(s->ctx, a, width, 1, &x) != SH2_OK) {
+    *b->wait = 0;
+    return 0;
+  }
+  return sh2_done(b, a, pc);
+}
+SH2_COLD int sh2_mac(sh2_state *s, sh2_span *b, uint32_t pc, uint32_t *rn, uint32_t *rm,
+                     unsigned width) {
+  const uint32_t first = *rn, second = *rm + (rn == rm ? width : 0u);
+  if (sh2_accumulate(s, rn, rm, width) != SH2_OK) {
+    *b->wait = 0;
+    return 0;
+  }
+  return sh2_done(b, sh2_same_set(second, pc) ? second : first, pc);
+}
+static inline int sh2_turn(sh2_span *b) {
+  if (!b->turns)
+    return 0;
+  --b->turns;
+  return 1;
+}
+SH2_COLD void sh2_settle(sh2_state *s, sh2_span *b, const sh2_exit *x, unsigned base,
+                         uint32_t pc0) {
+  b->last = s->cycles + b->waited + (x->last - base) + (x->access ? b->held_before : b->held);
+  b->from = pc0 + x->from;
+  s->cycles += x->cycles - base;
+  b->waited += b->held;
+  b->held = 0;
+  s->inhibit = x->inhibit;
+  s->previous_load = x->loaded;
+}
+SH2_COLD int sh2_leave(sh2_state *s, sh2_span *b, const sh2_exit *x, unsigned base, uint32_t pc0,
+                       uint32_t to) {
+  if (x->cycles != base)
+    sh2_settle(s, b, x, base, pc0);
+  s->pc = to;
+  return 1;
+}
+// After a jump inside a block: whether it may go on there. Everything up to it is settled.
+SH2_COLD int sh2_again(sh2_state *s, sh2_span *b, const sh2_exit *x, unsigned *base, uint32_t pc0,
+                       uint32_t to, unsigned before, unsigned longest, const uint8_t *code,
+                       size_t size) {
+  sh2_settle(s, b, x, *base, pc0);
+  *base = before;
+  const uint64_t t = s->cycles + b->waited;
+  if (t >= b->until || t + longest >= b->hard || b->stop[0] - pc0 < SH2_BLOCK_BYTES ||
+      b->stop[1] - pc0 < SH2_BLOCK_BYTES)
+    return 0;
+  if (to <= b->from && !b->turns)
+    return 0;
+  if (!sh2_line(s, b, to, code, size))
+    return 0;
+  if (to <= b->from)
+    --b->turns;
+  return 1;
+}
+SH2_COLD int sh2_leave_slot(sh2_state *s, sh2_span *b, const sh2_exit *x, unsigned base,
+                            uint32_t pc0, uint32_t to, int untaken) {
+  (void)sh2_leave(s, b, x, base, pc0, pc0 + x->pc);
+  s->pending = 1;
+  s->untaken = untaken;
+  s->target = to;
+  s->slot_image = s->image;
+  s->slot_pc = s->pc;
+  return 0;
+}
+
 // Called only at a positive-budget boundary. An accepted event yields
 // before fetching the handler so the caller can select its compiled image.
 static inline sh2_stop sh2_boundary(sh2_state *s) {
@@ -244,14 +413,16 @@ static inline sh2_stop sh2_boundary(sh2_state *s) {
     s->reset = SH2_NO_RESET;
     return SH2_EVENT;
   }
-  if (s->irq_level > 15 || s->irq_vector > 255 || s->nmi > 1 || s->address_error > 1 || s->dma_error > 1)
+  if (s->irq_level > 15 || s->irq_vector > 255 || s->nmi > 1 || s->address_error > 1 ||
+      s->dma_error > 1)
     return SH2_BAD_INPUT;
   if (s->multiplier_interlock && s->multiplier_busy && s->wait_states)
     return SH2_TIMING_UNAVAILABLE;
   if (s->pending) {
     if (s->image != s->slot_image || s->pc != s->slot_pc)
       return SH2_SLOT_MISMATCH;
-    if (s->untaken && (s->address_error || s->dma_error || s->nmi || s->irq_level > ((s->sr >> 4) & 15u)))
+    if (s->untaken &&
+        (s->address_error || s->dma_error || s->nmi || s->irq_level > ((s->sr >> 4) & 15u)))
       return SH2_UNSUPPORTED_SLOT;
     return SH2_OK;
   }
