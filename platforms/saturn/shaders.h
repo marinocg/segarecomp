@@ -26,24 +26,25 @@ inline constexpr uint32_t full_vert_spv[] = {
 0x600a9,0x6,0x1c,0x1b,0x16,0x17,0x70050,0x7,0x1f,0x18,0x1c,0x1d,
 0x1e,0x50041,0x20,0x21,0xd,0xf,0x3003e,0x21,0x1f,0x100fd,0x10038,
 };
-inline constexpr char full_vert_msl[] =
-"#include <metal_stdlib>\n"
-"#include <simd/simd.h>\n"
-"\n"
-"using namespace metal;\n"
-"\n"
-"struct main0_out\n"
-"{\n"
-"    float4 gl_Position [[position]];\n"
-"};\n"
-"\n"
-"vertex main0_out main0(uint gl_VertexIndex [[vertex_id]])\n"
-"{\n"
-"    main0_out out = {};\n"
-"    out.gl_Position = float4((int(gl_VertexIndex) == 1) ? 3.0 : (-1.0), (int(gl_VertexIndex) == 2) ? 3.0 : (-1.0), 0.0, 1.0);\n"
-"    return out;\n"
-"}\n"
-"\n";
+inline constexpr const char *full_vert_msl[] = {
+"#include <metal_stdlib>\n",
+"#include <simd/simd.h>\n",
+"\n",
+"using namespace metal;\n",
+"\n",
+"struct main0_out\n",
+"{\n",
+"    float4 gl_Position [[position]];\n",
+"};\n",
+"\n",
+"vertex main0_out main0(uint gl_VertexIndex [[vertex_id]])\n",
+"{\n",
+"    main0_out out = {};\n",
+"    out.gl_Position = float4((int(gl_VertexIndex) == 1) ? 3.0 : (-1.0), (int(gl_VertexIndex) == 2) ? 3.0 : (-1.0), 0.0, 1.0);\n",
+"    return out;\n",
+"}\n",
+"\n",
+nullptr};
 inline constexpr uint32_t picture_frag_spv[] = {
 0x7230203,0x10000,0x8000b,0x2220,0x0,0x20011,0x1,0x20011,0x31,0x6000b,0x1,0x4c534c47,
 0x6474732e,0x3035342e,0x0,0x3000e,0x0,0x1,0x7000f,0x4,0x4,0x6e69616d,0x0,0x70e,
@@ -1456,2040 +1457,2041 @@ inline constexpr uint32_t picture_frag_spv[] = {
 0x2,0x70050,0x70c,0x918,0x915,0x916,0x917,0x914,0x3003e,0x907,0x918,0x100fd,
 0x10038,
 };
-inline constexpr char picture_frag_msl[] =
-"#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
-"#pragma clang diagnostic ignored \"-Wmissing-braces\"\n"
-"\n"
-"#include <metal_stdlib>\n"
-"#include <simd/simd.h>\n"
-"\n"
-"using namespace metal;\n"
-"\n"
-"template<typename T, size_t Num>\n"
-"struct spvUnsafeArray\n"
-"{\n"
-"    T elements[Num ? Num : 1];\n"
-"    \n"
-"    thread T& operator [] (size_t pos) thread\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    constexpr const thread T& operator [] (size_t pos) const thread\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    \n"
-"    device T& operator [] (size_t pos) device\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    constexpr const device T& operator [] (size_t pos) const device\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    \n"
-"    constexpr const constant T& operator [] (size_t pos) const constant\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    \n"
-"    threadgroup T& operator [] (size_t pos) threadgroup\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    constexpr const threadgroup T& operator [] (size_t pos) const threadgroup\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"};\n"
-"\n"
-"struct Dot\n"
-"{\n"
-"    uint color;\n"
-"    uint priority;\n"
-"    uint layer;\n"
-"    uint ratio;\n"
-"    short mixes;\n"
-"    short direct;\n"
-"};\n"
-"\n"
-"struct Lines\n"
-"{\n"
-"    uint words[1];\n"
-"};\n"
-"\n"
-"struct Memory\n"
-"{\n"
-"    uint words[1];\n"
-"};\n"
-"\n"
-"struct Palettes\n"
-"{\n"
-"    uint words[1];\n"
-"};\n"
-"\n"
-"struct Surfaces\n"
-"{\n"
-"    uint words[1];\n"
-"};\n"
-"\n"
-"struct ResType\n"
-"{\n"
-"    int _m0;\n"
-"    int _m1;\n"
-"};\n"
-"\n"
-"struct Place\n"
-"{\n"
-"    uint width;\n"
-"    uint height;\n"
-"    uint target_width;\n"
-"    uint target_height;\n"
-"    uint own_sprites;\n"
-"    uint spare0;\n"
-"    uint spare1;\n"
-"    uint spare2;\n"
-"};\n"
-"\n"
-"constant int2 _8081 = {};\n"
-"\n"
-"constant spvUnsafeArray<uint, 5> _1955 = spvUnsafeArray<uint, 5>({ 3u, 2u, 1u, 0u, 4u });\n"
-"constant spvUnsafeArray<uint, 16> _2023 = spvUnsafeArray<uint, 16>({ 11u, 11u, 11u, 11u, 10u, 11u, 10u, 9u, 7u, 6u, 6u, 6u, 8u, 8u, 8u, 8u });\n"
-"constant spvUnsafeArray<uint, 16> _2044 = spvUnsafeArray<uint, 16>({ 14u, 13u, 14u, 13u, 13u, 12u, 12u, 12u, 7u, 7u, 6u, 8u, 7u, 7u, 6u, 8u });\n"
-"constant spvUnsafeArray<uint, 8> _2092 = spvUnsafeArray<uint, 8>({ 0u, 1u, 0u, 3u, 0u, 1u, 0u, 3u });\n"
-"\n"
-"struct main0_out\n"
-"{\n"
-"    float4 result [[color(0)]];\n"
-"};\n"
-"\n"
-"fragment main0_out main0(constant Place& place [[buffer(0)]], const device Lines& lines [[buffer(1)]], const device Surfaces& surfaces [[buffer(2)]], const device Palettes& palettes [[buffer(3)]], const device Memory& memory [[buffer(4)]], texture2d<uint> sprite_codes [[texture(0)]], texture2d<float> sprite_colors [[texture(1)]], float4 gl_FragCoord [[position]])\n"
-"{\n"
-"    main0_out out = {};\n"
-"    uint2 _1809 = uint2(gl_FragCoord.xy);\n"
-"    uint2 _1815 = uint2(place.target_width, place.target_height);\n"
-"    uint2 _1823 = _1809 * uint2(place.width, place.height);\n"
-"    int2 dot_at = int2(_1823 / _1815);\n"
-"    float2 sub = float2(_1823 % _1815) / float2(_1815);\n"
-"    uint line_at = uint(dot_at.y) * 184u;\n"
-"    uint surface_at;\n"
-"    spvUnsafeArray<Dot, 4> dots;\n"
-"    uint _7741;\n"
-"    if (lines.words[line_at] != 0u)\n"
-"    {\n"
-"        uint _2372 = line_at;\n"
-"        uint _2374 = _2372 + 13u;\n"
-"        uint _1850 = lines.words[_2374] & 15u;\n"
-"        uint _7584;\n"
-"        uint _7642;\n"
-"        if (place.own_sprites != 0u)\n"
-"        {\n"
-"            int2 _1863 = int2(_1809);\n"
-"            _7642 = pack_float_to_unorm4x8(float4(sprite_colors.read(uint2(_1863)).xyz, 0.0));\n"
-"            _7584 = sprite_codes.read(uint2(_1863)).x;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            uint _1903 = 2u * (((uint(dot_at.y) & 255u) * 512u) + (uint(dot_at.x) >> uint(place.width > 352u)));\n"
-"            uint _1904 = 528384u + _1903;\n"
-"            uint _2385 = _1903 + 528385u;\n"
-"            uint _2387 = (((memory.words[_1904 >> uint(2)] >> (8u * (_1904 & 3u))) & 255u) << uint(8)) | ((memory.words[_2385 >> uint(2)] >> (8u * (_2385 & 3u))) & 255u);\n"
-"            _7642 = (((_2387 & 31u) << uint(3)) | ((_2387 & 992u) << uint(6))) | ((_2387 & 31744u) << uint(9));\n"
-"            _7584 = _2387;\n"
-"        }\n"
-"        bool _1915 = _1850 >= 2u;\n"
-"        bool _1918 = _1850 < 8u;\n"
-"        bool _1919 = (((lines.words[_2374] & 16u) != 0u) && _1915) && _1918;\n"
-"        bool _1925;\n"
-"        if (_1919)\n"
-"        {\n"
-"            _1925 = (_7584 & 32768u) != 0u;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _1925 = _1919;\n"
-"        }\n"
-"        for (int _7585 = 0; _7585 < 4; )\n"
-"        {\n"
-"            dots[_7585] = Dot{ 0u, 0u, 5u, 0u, false, false };\n"
-"            _7585++;\n"
-"            continue;\n"
-"        }\n"
-"        dots[0] = Dot{ lines.words[line_at + 1u], 0u, 5u, lines.words[line_at + 4u], false, true };\n"
-"        int2 _8077;\n"
-"        _8077 = _8081;\n"
-"        int2 _2462;\n"
-"        int2 _2466;\n"
-"        int2 _2475;\n"
-"        int2 _8677;\n"
-"        for (uint _7586 = 0u; _7586 < 5u; _8077 = _8677, _7586++)\n"
-"        {\n"
-"            uint _1963 = 24u * _1955[_7586];\n"
-"            uint _8313;\n"
-"            uint _8314;\n"
-"            do\n"
-"            {\n"
-"                uint _2508 = 64u + _1963;\n"
-"                uint _2800 = line_at;\n"
-"                uint _2802 = _2800 + (_1963 + 65u);\n"
-"                bool _2514 = lines.words[line_at + _2508] == 0u;\n"
-"                bool _2525;\n"
-"                if (!_2514)\n"
-"                {\n"
-"                    bool _7781;\n"
-"                    do\n"
-"                    {\n"
-"                        if (lines.words[line_at + (_1963 + 81u)] != 0u)\n"
-"                        {\n"
-"                            _7781 = true;\n"
-"                            break;\n"
-"                        }\n"
-"                        uint _2937 = line_at + (_1963 + 80u);\n"
-"                        int _7768;\n"
-"                        _7768 = -1;\n"
-"                        int _8671;\n"
-"                        for (uint _7767 = 0u; _7767 < 3u; _7768 = _8671, _7767++)\n"
-"                        {\n"
-"                            uint _2848 = (lines.words[_2937] >> (2u * _7767)) & 3u;\n"
-"                            if ((_2848 & 2u) == 0u)\n"
-"                            {\n"
-"                                _8671 = _7768;\n"
-"                                continue;\n"
-"                            }\n"
-"                            bool _7770;\n"
-"                            if (_7767 < 2u)\n"
-"                            {\n"
-"                                bool _2863 = ((lines.words[line_at + (_1963 + 86u)] >> _7767) & 1u) != 0u;\n"
-"                                bool _2873;\n"
-"                                if (_2863)\n"
-"                                {\n"
-"                                    _2873 = dot_at.x >= int(lines.words[line_at + ((_1963 + 82u) + _7767)]);\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _2873 = _2863;\n"
-"                                }\n"
-"                                bool _2883;\n"
-"                                if (_2873)\n"
-"                                {\n"
-"                                    _2883 = dot_at.x <= int(lines.words[line_at + ((_1963 + 84u) + _7767)]);\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _2883 = _2873;\n"
-"                                }\n"
-"                                _7770 = _2883;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _7770 = _1925;\n"
-"                            }\n"
-"                            bool _2892 = _7770 == ((_2848 & 1u) != 0u);\n"
-"                            int _7775;\n"
-"                            if (_7768 < 0)\n"
-"                            {\n"
-"                                _7775 = int(_2892);\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                int _7774;\n"
-"                                if ((lines.words[_2937] & 128u) != 0u)\n"
-"                                {\n"
-"                                    _7774 = int((_7768 != 0) || _2892);\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _7774 = int((_7768 != 0) && _2892);\n"
-"                                }\n"
-"                                _7775 = _7774;\n"
-"                            }\n"
-"                            _8671 = _7775;\n"
-"                        }\n"
-"                        _7781 = _7768 != 0;\n"
-"                        break;\n"
-"                    } while(false);\n"
-"                    _2525 = !_7781;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _2525 = _2514;\n"
-"                }\n"
-"                if (_2525)\n"
-"                {\n"
-"                    _8677 = _8077;\n"
-"                    _8314 = lines.words[_2802];\n"
-"                    _8313 = 16777216u;\n"
-"                    break;\n"
-"                }\n"
-"                uint _2975 = line_at;\n"
-"                uint _2977 = _2975 + (_1963 + 71u);\n"
-"                uint _2533 = uint(dot_at.x);\n"
-"                bool _2536 = lines.words[_2977] != 0u;\n"
-"                uint _7787;\n"
-"                if (_2536)\n"
-"                {\n"
-"                    _7787 = _2533 - (_2533 % lines.words[_2977]);\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7787 = _2533;\n"
-"                }\n"
-"                float2 _8732 = select(sub, float2(0.0), bool2(_2536));\n"
-"                uint _2545 = _1963 + 70u;\n"
-"                if (lines.words[line_at + _2545] != 0u)\n"
-"                {\n"
-"                    uint _2991 = line_at + 21u;\n"
-"                    uint _7913;\n"
-"                    if (_1955[_7586] == 0u)\n"
-"                    {\n"
-"                        _7913 = 1u;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        uint _7912;\n"
-"                        if (lines.words[_2991] == 3u)\n"
-"                        {\n"
-"                            bool _7911;\n"
-"                            do\n"
-"                            {\n"
-"                                if (lines.words[line_at + 33u] != 0u)\n"
-"                                {\n"
-"                                    _7911 = true;\n"
-"                                    break;\n"
-"                                }\n"
-"                                uint _3119 = line_at + 32u;\n"
-"                                int _7898;\n"
-"                                _7898 = -1;\n"
-"                                int _8672;\n"
-"                                for (uint _7897 = 0u; _7897 < 3u; _7898 = _8672, _7897++)\n"
-"                                {\n"
-"                                    uint _3030 = (lines.words[_3119] >> (2u * _7897)) & 3u;\n"
-"                                    if ((_3030 & 2u) == 0u)\n"
-"                                    {\n"
-"                                        _8672 = _7898;\n"
-"                                        continue;\n"
-"                                    }\n"
-"                                    bool _7900;\n"
-"                                    if (_7897 < 2u)\n"
-"                                    {\n"
-"                                        bool _3045 = ((lines.words[line_at + 38u] >> _7897) & 1u) != 0u;\n"
-"                                        bool _3055;\n"
-"                                        if (_3045)\n"
-"                                        {\n"
-"                                            _3055 = dot_at.x >= int(lines.words[line_at + (34u + _7897)]);\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            _3055 = _3045;\n"
-"                                        }\n"
-"                                        bool _3065;\n"
-"                                        if (_3055)\n"
-"                                        {\n"
-"                                            _3065 = dot_at.x <= int(lines.words[line_at + (36u + _7897)]);\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            _3065 = _3055;\n"
-"                                        }\n"
-"                                        _7900 = _3065;\n"
-"                                    }\n"
-"                                    else\n"
-"                                    {\n"
-"                                        _7900 = false;\n"
-"                                    }\n"
-"                                    bool _3074 = _7900 == ((_3030 & 1u) != 0u);\n"
-"                                    int _7905;\n"
-"                                    if (_7898 < 0)\n"
-"                                    {\n"
-"                                        _7905 = int(_3074);\n"
-"                                    }\n"
-"                                    else\n"
-"                                    {\n"
-"                                        int _7904;\n"
-"                                        if ((lines.words[_3119] & 128u) != 0u)\n"
-"                                        {\n"
-"                                            _7904 = int((_7898 != 0) || _3074);\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            _7904 = int((_7898 != 0) && _3074);\n"
-"                                        }\n"
-"                                        _7905 = _7904;\n"
-"                                    }\n"
-"                                    _8672 = _7905;\n"
-"                                }\n"
-"                                _7911 = _7898 != 0;\n"
-"                                break;\n"
-"                            } while(false);\n"
-"                            _7912 = uint(!_7911);\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _7912 = lines.words[_2991] & 1u;\n"
-"                        }\n"
-"                        _7913 = _7912;\n"
-"                    }\n"
-"                    uint _2570 = 12u * _7913;\n"
-"                    uint _2571 = 40u + _2570;\n"
-"                    float _2574 = _8732.x;\n"
-"                    bool _7953;\n"
-"                    do\n"
-"                    {\n"
-"                        spvUnsafeArray<int, 2> _3189 = spvUnsafeArray<int, 2>({ int(lines.words[line_at + (_2570 + 46u)]), int(lines.words[line_at + (_2570 + 47u)]) });\n"
-"                        spvUnsafeArray<int, 2> _3157;\n"
-"                        _3157 = _3189;\n"
-"                        int _3314 = int(lines.words[line_at + (_2570 + 44u)]);\n"
-"                        uint _3194 = _2570 + 50u;\n"
-"                        uint _3326 = line_at + _3194;\n"
-"                        int _7942;\n"
-"                        if ((lines.words[_3326] & 1u) != 0u)\n"
-"                        {\n"
-"                            uint _7939;\n"
-"                            do\n"
-"                            {\n"
-"                                bool _3355 = lines.words[line_at + 22u] != 0u;\n"
-"                                uint _3362 = ((lines.words[line_at + _3194] >> uint(1)) & 1u) ^ 1u;\n"
-"                                uint _3366 = _2570 + 48u;\n"
-"                                uint _3378 = (((lines.words[line_at + _3366] + (_7787 * lines.words[line_at + (_2570 + 49u)])) >> uint(10)) << _3362) & (_3355 ? 1023u : 262143u);\n"
-"                                bool _3380 = !_3355;\n"
-"                                bool _3391;\n"
-"                                if (_3380)\n"
-"                                {\n"
-"                                    _3391 = ((lines.words[line_at + (_2570 + 51u)] >> (_3378 >> uint(16))) & 1u) == 0u;\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _3391 = _3380;\n"
-"                                }\n"
-"                                uint _7934;\n"
-"                                if (_3391)\n"
-"                                {\n"
-"                                    _7934 = ((lines.words[line_at + _3366] >> uint(10)) << _3362) & 262143u;\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _7934 = _3378;\n"
-"                                }\n"
-"                                uint _7936;\n"
-"                                if (_3355)\n"
-"                                {\n"
-"                                    uint _3404 = 2u * _7934;\n"
-"                                    uint _3405 = 526336u + _3404;\n"
-"                                    uint _3496 = _3404 + 526337u;\n"
-"                                    _7936 = (((memory.words[_3405 >> uint(2)] >> (8u * (_3405 & 3u))) & 255u) << uint(8)) | ((memory.words[_3496 >> uint(2)] >> (8u * (_3496 & 3u))) & 255u);\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    uint _3525 = (2u * _7934) & 524286u;\n"
-"                                    uint _3535 = _3525 + 1u;\n"
-"                                    _7936 = (((memory.words[_3525 >> uint(2)] >> (8u * (_3525 & 3u))) & 255u) << uint(8)) | ((memory.words[_3535 >> uint(2)] >> (8u * (_3535 & 3u))) & 255u);\n"
-"                                }\n"
-"                                if (_3362 == 0u)\n"
-"                                {\n"
-"                                    _7939 = (uint((int(_7936 & 16383u) - int(_7936 & 16384u)) * 64) & 16777215u) | ((_7936 & 32768u) << uint(16));\n"
-"                                    break;\n"
-"                                }\n"
-"                                uint _7938;\n"
-"                                if (_3355)\n"
-"                                {\n"
-"                                    uint _3433 = 2u * ((_7934 + 1u) & 1023u);\n"
-"                                    uint _3434 = 526336u + _3433;\n"
-"                                    uint _3584 = _3433 + 526337u;\n"
-"                                    _7938 = (((memory.words[_3434 >> uint(2)] >> (8u * (_3434 & 3u))) & 255u) << uint(8)) | ((memory.words[_3584 >> uint(2)] >> (8u * (_3584 & 3u))) & 255u);\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    uint _3613 = ((2u * _7934) + 2u) & 524286u;\n"
-"                                    uint _3623 = _3613 + 1u;\n"
-"                                    _7938 = (((memory.words[_3613 >> uint(2)] >> (8u * (_3613 & 3u))) & 255u) << uint(8)) | ((memory.words[_3623 >> uint(2)] >> (8u * (_3623 & 3u))) & 255u);\n"
-"                                }\n"
-"                                _7939 = (_7936 << uint(16)) | _7938;\n"
-"                                break;\n"
-"                            } while(false);\n"
-"                            if ((_7939 >> uint(31)) != 0u)\n"
-"                            {\n"
-"                                _7953 = false;\n"
-"                                break;\n"
-"                            }\n"
-"                            int _3663 = int(_7939 & 8388607u) - int(_7939 & 8388608u);\n"
-"                            uint _3212 = (lines.words[_3326] >> uint(2)) & 3u;\n"
-"                            int _7943;\n"
-"                            if (_3212 == 3u)\n"
-"                            {\n"
-"                                _7943 = _3663 * 4;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                if (_3212 != 2u)\n"
-"                                {\n"
-"                                    _3157[0] = _3663;\n"
-"                                }\n"
-"                                if (_3212 != 1u)\n"
-"                                {\n"
-"                                    _3157[1] = _3663;\n"
-"                                }\n"
-"                                _7943 = _3314;\n"
-"                            }\n"
-"                            _7942 = _7943;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _7942 = _3314;\n"
-"                        }\n"
-"                        for (uint _7940 = 0u; _7940 < 2u; _7940++)\n"
-"                        {\n"
-"                            int _3669 = int(lines.words[line_at + ((_2570 + 42u) + _7940)]);\n"
-"                            int _7951;\n"
-"                            if (_7940 == 0u)\n"
-"                            {\n"
-"                                _7951 = _7942;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _7951 = int(lines.words[line_at + (_2570 + 45u)]);\n"
-"                            }\n"
-"                            ResType _3709;\n"
-"                            _3709._m0 = _3157[_7940] * ((int(lines.words[line_at + (_2571 + _7940)]) + (int(_7787) * _3669)) + int(floor(_2574 * float(_3669))));\n"
-"                            _3709._m1 = mulhi(_3157[_7940], ((int(lines.words[line_at + (_2571 + _7940)]) + (int(_7787) * _3669)) + int(floor(_2574 * float(_3669)))));\n"
-"                            _2462[_7940] = _7951 + ((_3709._m1 << 16) | int(uint(_3709._m0) >> uint(16)));\n"
-"                        }\n"
-"                        _7953 = true;\n"
-"                        break;\n"
-"                    } while(false);\n"
-"                    bool _2577 = !_7953;\n"
-"                    int2 _8122;\n"
-"                    if (_2577)\n"
-"                    {\n"
-"                        bool _2583 = (_1955[_7586] != 4u) || (lines.words[_2991] != 2u);\n"
-"                        bool _2593;\n"
-"                        int2 _8123;\n"
-"                        if (!_2583)\n"
-"                        {\n"
-"                            bool _7997;\n"
-"                            do\n"
-"                            {\n"
-"                                spvUnsafeArray<int, 2> _3753 = spvUnsafeArray<int, 2>({ int(lines.words[line_at + 58u]), int(lines.words[line_at + 59u]) });\n"
-"                                spvUnsafeArray<int, 2> _3721;\n"
-"                                _3721 = _3753;\n"
-"                                int _3878 = int(lines.words[line_at + 56u]);\n"
-"                                uint _3890 = line_at + 62u;\n"
-"                                int _7986;\n"
-"                                if ((lines.words[_3890] & 1u) != 0u)\n"
-"                                {\n"
-"                                    uint _7983;\n"
-"                                    do\n"
-"                                    {\n"
-"                                        bool _3919 = lines.words[line_at + 22u] != 0u;\n"
-"                                        uint _3926 = ((lines.words[line_at + 62u] >> uint(1)) & 1u) ^ 1u;\n"
-"                                        uint _3942 = (((lines.words[line_at + 60u] + (_7787 * lines.words[line_at + 61u])) >> uint(10)) << _3926) & (_3919 ? 1023u : 262143u);\n"
-"                                        bool _3944 = !_3919;\n"
-"                                        bool _3955;\n"
-"                                        if (_3944)\n"
-"                                        {\n"
-"                                            _3955 = ((lines.words[line_at + 63u] >> (_3942 >> uint(16))) & 1u) == 0u;\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            _3955 = _3944;\n"
-"                                        }\n"
-"                                        uint _7978;\n"
-"                                        if (_3955)\n"
-"                                        {\n"
-"                                            _7978 = ((lines.words[line_at + 60u] >> uint(10)) << _3926) & 262143u;\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            _7978 = _3942;\n"
-"                                        }\n"
-"                                        uint _7980;\n"
-"                                        if (_3919)\n"
-"                                        {\n"
-"                                            uint _3968 = 2u * _7978;\n"
-"                                            uint _3969 = 526336u + _3968;\n"
-"                                            uint _4060 = _3968 + 526337u;\n"
-"                                            _7980 = (((memory.words[_3969 >> uint(2)] >> (8u * (_3969 & 3u))) & 255u) << uint(8)) | ((memory.words[_4060 >> uint(2)] >> (8u * (_4060 & 3u))) & 255u);\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            uint _4089 = (2u * _7978) & 524286u;\n"
-"                                            uint _4099 = _4089 + 1u;\n"
-"                                            _7980 = (((memory.words[_4089 >> uint(2)] >> (8u * (_4089 & 3u))) & 255u) << uint(8)) | ((memory.words[_4099 >> uint(2)] >> (8u * (_4099 & 3u))) & 255u);\n"
-"                                        }\n"
-"                                        if (_3926 == 0u)\n"
-"                                        {\n"
-"                                            _7983 = (uint((int(_7980 & 16383u) - int(_7980 & 16384u)) * 64) & 16777215u) | ((_7980 & 32768u) << uint(16));\n"
-"                                            break;\n"
-"                                        }\n"
-"                                        uint _7982;\n"
-"                                        if (_3919)\n"
-"                                        {\n"
-"                                            uint _3997 = 2u * ((_7978 + 1u) & 1023u);\n"
-"                                            uint _3998 = 526336u + _3997;\n"
-"                                            uint _4148 = _3997 + 526337u;\n"
-"                                            _7982 = (((memory.words[_3998 >> uint(2)] >> (8u * (_3998 & 3u))) & 255u) << uint(8)) | ((memory.words[_4148 >> uint(2)] >> (8u * (_4148 & 3u))) & 255u);\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            uint _4177 = ((2u * _7978) + 2u) & 524286u;\n"
-"                                            uint _4187 = _4177 + 1u;\n"
-"                                            _7982 = (((memory.words[_4177 >> uint(2)] >> (8u * (_4177 & 3u))) & 255u) << uint(8)) | ((memory.words[_4187 >> uint(2)] >> (8u * (_4187 & 3u))) & 255u);\n"
-"                                        }\n"
-"                                        _7983 = (_7980 << uint(16)) | _7982;\n"
-"                                        break;\n"
-"                                    } while(false);\n"
-"                                    if ((_7983 >> uint(31)) != 0u)\n"
-"                                    {\n"
-"                                        _7997 = false;\n"
-"                                        break;\n"
-"                                    }\n"
-"                                    int _4227 = int(_7983 & 8388607u) - int(_7983 & 8388608u);\n"
-"                                    uint _3776 = (lines.words[_3890] >> uint(2)) & 3u;\n"
-"                                    int _7987;\n"
-"                                    if (_3776 == 3u)\n"
-"                                    {\n"
-"                                        _7987 = _4227 * 4;\n"
-"                                    }\n"
-"                                    else\n"
-"                                    {\n"
-"                                        if (_3776 != 2u)\n"
-"                                        {\n"
-"                                            _3721[0] = _4227;\n"
-"                                        }\n"
-"                                        if (_3776 != 1u)\n"
-"                                        {\n"
-"                                            _3721[1] = _4227;\n"
-"                                        }\n"
-"                                        _7987 = _3878;\n"
-"                                    }\n"
-"                                    _7986 = _7987;\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _7986 = _3878;\n"
-"                                }\n"
-"                                for (uint _7984 = 0u; _7984 < 2u; _7984++)\n"
-"                                {\n"
-"                                    int _4233 = int(lines.words[line_at + (54u + _7984)]);\n"
-"                                    int _7995;\n"
-"                                    if (_7984 == 0u)\n"
-"                                    {\n"
-"                                        _7995 = _7986;\n"
-"                                    }\n"
-"                                    else\n"
-"                                    {\n"
-"                                        _7995 = int(lines.words[line_at + 57u]);\n"
-"                                    }\n"
-"                                    ResType _4273;\n"
-"                                    _4273._m0 = _3721[_7984] * ((int(lines.words[line_at + (52u + _7984)]) + (int(_7787) * _4233)) + int(floor(_2574 * float(_4233))));\n"
-"                                    _4273._m1 = mulhi(_3721[_7984], ((int(lines.words[line_at + (52u + _7984)]) + (int(_7787) * _4233)) + int(floor(_2574 * float(_4233)))));\n"
-"                                    _2466[_7984] = _7995 + ((_4273._m1 << 16) | int(uint(_4273._m0) >> uint(16)));\n"
-"                                }\n"
-"                                _7997 = true;\n"
-"                                break;\n"
-"                            } while(false);\n"
-"                            _8123 = _2466;\n"
-"                            _2593 = !_7997;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _8123 = _2462;\n"
-"                            _2593 = _2583;\n"
-"                        }\n"
-"                        if (_2593)\n"
-"                        {\n"
-"                            _8677 = _8077;\n"
-"                            _8314 = lines.words[_2802];\n"
-"                            _8313 = 16777216u;\n"
-"                            break;\n"
-"                        }\n"
-"                        _8122 = _8123;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _8122 = _2462;\n"
-"                    }\n"
-"                    uint _8733 = _2577 ? 1u : _7913;\n"
-"                    float _2598 = _8732.y;\n"
-"                    bool _2599 = _2598 > 0.0;\n"
-"                    bool _2609;\n"
-"                    if (_2599)\n"
-"                    {\n"
-"                        _2609 = (uint(dot_at.y) + 1u) < place.height;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _2609 = _2599;\n"
-"                    }\n"
-"                    int2 _8168;\n"
-"                    int2 _8680;\n"
-"                    if (_2609)\n"
-"                    {\n"
-"                        uint _2611 = line_at;\n"
-"                        line_at += 184u;\n"
-"                        bool _2616 = lines.words[line_at + _2508] != 0u;\n"
-"                        bool _2623;\n"
-"                        if (_2616)\n"
-"                        {\n"
-"                            _2623 = lines.words[line_at + _2545] != 0u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _2623 = _2616;\n"
-"                        }\n"
-"                        bool _2634;\n"
-"                        int2 _8065;\n"
-"                        if (_2623)\n"
-"                        {\n"
-"                            uint _2626 = 12u * _8733;\n"
-"                            uint _2627 = 40u + _2626;\n"
-"                            bool _8064;\n"
-"                            do\n"
-"                            {\n"
-"                                spvUnsafeArray<int, 2> _4331 = spvUnsafeArray<int, 2>({ int(lines.words[line_at + (_2626 + 46u)]), int(lines.words[line_at + (_2626 + 47u)]) });\n"
-"                                spvUnsafeArray<int, 2> _4299;\n"
-"                                _4299 = _4331;\n"
-"                                int _4456 = int(lines.words[line_at + (_2626 + 44u)]);\n"
-"                                uint _4336 = _2626 + 50u;\n"
-"                                uint _4468 = line_at + _4336;\n"
-"                                int _8053;\n"
-"                                if ((lines.words[_4468] & 1u) != 0u)\n"
-"                                {\n"
-"                                    uint _8050;\n"
-"                                    do\n"
-"                                    {\n"
-"                                        bool _4497 = lines.words[line_at + 22u] != 0u;\n"
-"                                        uint _4504 = ((lines.words[line_at + _4336] >> uint(1)) & 1u) ^ 1u;\n"
-"                                        uint _4508 = _2626 + 48u;\n"
-"                                        uint _4520 = (((lines.words[line_at + _4508] + (_7787 * lines.words[line_at + (_2626 + 49u)])) >> uint(10)) << _4504) & (_4497 ? 1023u : 262143u);\n"
-"                                        bool _4522 = !_4497;\n"
-"                                        bool _4533;\n"
-"                                        if (_4522)\n"
-"                                        {\n"
-"                                            _4533 = ((lines.words[line_at + (_2626 + 51u)] >> (_4520 >> uint(16))) & 1u) == 0u;\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            _4533 = _4522;\n"
-"                                        }\n"
-"                                        uint _8045;\n"
-"                                        if (_4533)\n"
-"                                        {\n"
-"                                            _8045 = ((lines.words[line_at + _4508] >> uint(10)) << _4504) & 262143u;\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            _8045 = _4520;\n"
-"                                        }\n"
-"                                        uint _8047;\n"
-"                                        if (_4497)\n"
-"                                        {\n"
-"                                            uint _4546 = 2u * _8045;\n"
-"                                            uint _4547 = 526336u + _4546;\n"
-"                                            uint _4638 = _4546 + 526337u;\n"
-"                                            _8047 = (((memory.words[_4547 >> uint(2)] >> (8u * (_4547 & 3u))) & 255u) << uint(8)) | ((memory.words[_4638 >> uint(2)] >> (8u * (_4638 & 3u))) & 255u);\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            uint _4667 = (2u * _8045) & 524286u;\n"
-"                                            uint _4677 = _4667 + 1u;\n"
-"                                            _8047 = (((memory.words[_4667 >> uint(2)] >> (8u * (_4667 & 3u))) & 255u) << uint(8)) | ((memory.words[_4677 >> uint(2)] >> (8u * (_4677 & 3u))) & 255u);\n"
-"                                        }\n"
-"                                        if (_4504 == 0u)\n"
-"                                        {\n"
-"                                            _8050 = (uint((int(_8047 & 16383u) - int(_8047 & 16384u)) * 64) & 16777215u) | ((_8047 & 32768u) << uint(16));\n"
-"                                            break;\n"
-"                                        }\n"
-"                                        uint _8049;\n"
-"                                        if (_4497)\n"
-"                                        {\n"
-"                                            uint _4575 = 2u * ((_8045 + 1u) & 1023u);\n"
-"                                            uint _4576 = 526336u + _4575;\n"
-"                                            uint _4726 = _4575 + 526337u;\n"
-"                                            _8049 = (((memory.words[_4576 >> uint(2)] >> (8u * (_4576 & 3u))) & 255u) << uint(8)) | ((memory.words[_4726 >> uint(2)] >> (8u * (_4726 & 3u))) & 255u);\n"
-"                                        }\n"
-"                                        else\n"
-"                                        {\n"
-"                                            uint _4755 = ((2u * _8045) + 2u) & 524286u;\n"
-"                                            uint _4765 = _4755 + 1u;\n"
-"                                            _8049 = (((memory.words[_4755 >> uint(2)] >> (8u * (_4755 & 3u))) & 255u) << uint(8)) | ((memory.words[_4765 >> uint(2)] >> (8u * (_4765 & 3u))) & 255u);\n"
-"                                        }\n"
-"                                        _8050 = (_8047 << uint(16)) | _8049;\n"
-"                                        break;\n"
-"                                    } while(false);\n"
-"                                    if ((_8050 >> uint(31)) != 0u)\n"
-"                                    {\n"
-"                                        _8064 = false;\n"
-"                                        break;\n"
-"                                    }\n"
-"                                    int _4805 = int(_8050 & 8388607u) - int(_8050 & 8388608u);\n"
-"                                    uint _4354 = (lines.words[_4468] >> uint(2)) & 3u;\n"
-"                                    int _8054;\n"
-"                                    if (_4354 == 3u)\n"
-"                                    {\n"
-"                                        _8054 = _4805 * 4;\n"
-"                                    }\n"
-"                                    else\n"
-"                                    {\n"
-"                                        if (_4354 != 2u)\n"
-"                                        {\n"
-"                                            _4299[0] = _4805;\n"
-"                                        }\n"
-"                                        if (_4354 != 1u)\n"
-"                                        {\n"
-"                                            _4299[1] = _4805;\n"
-"                                        }\n"
-"                                        _8054 = _4456;\n"
-"                                    }\n"
-"                                    _8053 = _8054;\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _8053 = _4456;\n"
-"                                }\n"
-"                                for (uint _8051 = 0u; _8051 < 2u; _8051++)\n"
-"                                {\n"
-"                                    int _4811 = int(lines.words[line_at + ((_2626 + 42u) + _8051)]);\n"
-"                                    int _8062;\n"
-"                                    if (_8051 == 0u)\n"
-"                                    {\n"
-"                                        _8062 = _8053;\n"
-"                                    }\n"
-"                                    else\n"
-"                                    {\n"
-"                                        _8062 = int(lines.words[line_at + (_2626 + 45u)]);\n"
-"                                    }\n"
-"                                    ResType _4851;\n"
-"                                    _4851._m0 = _4299[_8051] * ((int(lines.words[line_at + (_2627 + _8051)]) + (int(_7787) * _4811)) + int(floor(_2574 * float(_4811))));\n"
-"                                    _4851._m1 = mulhi(_4299[_8051], ((int(lines.words[line_at + (_2627 + _8051)]) + (int(_7787) * _4811)) + int(floor(_2574 * float(_4811)))));\n"
-"                                    _2475[_8051] = _8062 + ((_4851._m1 << 16) | int(uint(_4851._m0) >> uint(16)));\n"
-"                                }\n"
-"                                _8064 = true;\n"
-"                                break;\n"
-"                            } while(false);\n"
-"                            _8065 = _2475;\n"
-"                            _2634 = _8064;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _8065 = _8077;\n"
-"                            _2634 = _2623;\n"
-"                        }\n"
-"                        line_at = _2611;\n"
-"                        int2 _2638 = _8065 - _8122;\n"
-"                        int2 _2639 = abs(_2638);\n"
-"                        bool _2649;\n"
-"                        if (_2634)\n"
-"                        {\n"
-"                            _2649 = max(_2639.x, _2639.y) < 65536;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _2649 = _2634;\n"
-"                        }\n"
-"                        int2 _8169;\n"
-"                        if (_2649)\n"
-"                        {\n"
-"                            _8169 = _8122 + int2(floor(float2(_2638) * _2598));\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _8169 = _8122;\n"
-"                        }\n"
-"                        _8680 = _8065;\n"
-"                        _8168 = _8169;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _8680 = _8077;\n"
-"                        _8168 = _8122;\n"
-"                    }\n"
-"                    surface_at = lines.words[line_at + ((_1963 + 68u) + _8733)] * 40u;\n"
-"                    uint _2673 = uint(_8168.x) >> uint(10);\n"
-"                    uint _2677 = uint(_8168.y) >> uint(10);\n"
-"                    uint _8305;\n"
-"                    uint _8306;\n"
-"                    do\n"
-"                    {\n"
-"                        uint _8276;\n"
-"                        uint _8281;\n"
-"                        uint _8283;\n"
-"                        uint _8294;\n"
-"                        if (surfaces.words[surface_at + 1u] != 0u)\n"
-"                        {\n"
-"                            bool _4943 = surfaces.words[surface_at + 16u] >= 2u;\n"
-"                            bool _4956;\n"
-"                            if (_4943)\n"
-"                            {\n"
-"                                bool _4947 = _2673 >= surfaces.words[surface_at + 17u];\n"
-"                                bool _4954;\n"
-"                                if (!_4947)\n"
-"                                {\n"
-"                                    _4954 = _2677 >= surfaces.words[surface_at + 18u];\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _4954 = _4947;\n"
-"                                }\n"
-"                                _4956 = _4954;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _4956 = _4943;\n"
-"                            }\n"
-"                            if (_4956)\n"
-"                            {\n"
-"                                _8306 = lines.words[_2802];\n"
-"                                _8305 = 16777216u;\n"
-"                                break;\n"
-"                            }\n"
-"                            _8294 = surfaces.words[surface_at + 5u];\n"
-"                            _8283 = surfaces.words[surface_at + 4u];\n"
-"                            _8281 = ((_2677 & (surfaces.words[surface_at + 3u] - 1u)) * surfaces.words[surface_at + 2u]) + (_2673 & (surfaces.words[surface_at + 2u] - 1u));\n"
-"                            _8276 = surfaces.words[surface_at + 6u];\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            uint _5386 = surface_at + 7u;\n"
-"                            uint _4976 = 1u << surfaces.words[_5386];\n"
-"                            bool _4978 = surfaces.words[surface_at + 16u] != 0u;\n"
-"                            bool _4991;\n"
-"                            if (_4978)\n"
-"                            {\n"
-"                                bool _4982 = _2673 >= surfaces.words[surface_at + 17u];\n"
-"                                bool _4989;\n"
-"                                if (!_4982)\n"
-"                                {\n"
-"                                    _4989 = _2677 >= surfaces.words[surface_at + 18u];\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _4989 = _4982;\n"
-"                                }\n"
-"                                _4991 = _4989;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _4991 = _4978;\n"
-"                            }\n"
-"                            bool _4997;\n"
-"                            if (_4991)\n"
-"                            {\n"
-"                                _4997 = surfaces.words[surface_at + 16u] >= 2u;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _4997 = _4991;\n"
-"                            }\n"
-"                            if (_4997)\n"
-"                            {\n"
-"                                _8306 = lines.words[_2802];\n"
-"                                _8305 = 16777216u;\n"
-"                                break;\n"
-"                            }\n"
-"                            uint _5001 = _2673 / 512u;\n"
-"                            uint _5003 = _2677 / 512u;\n"
-"                            uint _5421 = surface_at + 9u;\n"
-"                            uint _5428 = surface_at + 10u;\n"
-"                            uint _5435 = surface_at + 11u;\n"
-"                            uint _5034 = 512u >> surfaces.words[_5386];\n"
-"                            uint _5053 = ((_5034 * ((((surfaces.words[surface_at + (24u + ((((_5003 / surfaces.words[_5428]) % surfaces.words[_5435]) * surfaces.words[_5435]) + ((_5001 / surfaces.words[_5421]) % surfaces.words[_5435])))] + ((_5003 % surfaces.words[_5428]) * surfaces.words[_5421])) + (_5001 % surfaces.words[_5421])) * _5034) + ((_2677 % 512u) >> surfaces.words[_5386]))) + ((_2673 % 512u) >> surfaces.words[_5386])) * surfaces.words[surface_at + 8u];\n"
-"                            bool _5055 = !_4991;\n"
-"                            bool _5065;\n"
-"                            if (_5055)\n"
-"                            {\n"
-"                                _5065 = ((surfaces.words[surface_at + 14u] >> ((_5053 >> uint(17)) & 3u)) & 1u) == 0u;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _5065 = _5055;\n"
-"                            }\n"
-"                            if (_5065)\n"
-"                            {\n"
-"                                _8306 = lines.words[_2802];\n"
-"                                _8305 = 16777216u;\n"
-"                                break;\n"
-"                            }\n"
-"                            uint _8230;\n"
-"                            if (_4991)\n"
-"                            {\n"
-"                                _8230 = surfaces.words[surface_at + 19u];\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                uint _5470 = _5053 & 524286u;\n"
-"                                uint _5480 = _5470 + 1u;\n"
-"                                _8230 = (((memory.words[_5470 >> uint(2)] >> (8u * (_5470 & 3u))) & 255u) << uint(8)) | ((memory.words[_5480 >> uint(2)] >> (8u * (_5480 & 3u))) & 255u);\n"
-"                            }\n"
-"                            uint _5509 = surface_at + 20u;\n"
-"                            uint _8233;\n"
-"                            uint _8255;\n"
-"                            uint _8279;\n"
-"                            uint _8297;\n"
-"                            if ((surfaces.words[surface_at + 8u] == 4u) && _5055)\n"
-"                            {\n"
-"                                uint _5523 = (_5053 + 2u) & 524286u;\n"
-"                                uint _5533 = _5523 + 1u;\n"
-"                                _8297 = (_8230 & 127u) * 16u;\n"
-"                                _8279 = (_8230 >> uint(13)) & 1u;\n"
-"                                _8255 = ((((memory.words[_5523 >> uint(2)] >> (8u * (_5523 & 3u))) & 255u) << uint(8)) | ((memory.words[_5533 >> uint(2)] >> (8u * (_5533 & 3u))) & 255u)) & 32767u;\n"
-"                                _8233 = _8230 >> uint(14);\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                bool _5098 = (surfaces.words[_5509] & 16384u) != 0u;\n"
-"                                uint _8231;\n"
-"                                if (_5098)\n"
-"                                {\n"
-"                                    _8231 = 0u;\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _8231 = (_8230 >> uint(10)) & 3u;\n"
-"                                }\n"
-"                                uint _5110 = _8230 & (_5098 ? 4095u : 1023u);\n"
-"                                uint _8257;\n"
-"                                if (_4976 == 16u)\n"
-"                                {\n"
-"                                    _8257 = ((_5110 * 4u) + (surfaces.words[_5509] & 3u)) + ((surfaces.words[_5509] & (_5098 ? 16u : 28u)) << uint(10));\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _8257 = _5110 | ((surfaces.words[_5509] & (_5098 ? 28u : 31u)) << uint(10));\n"
-"                                }\n"
-"                                uint _8232;\n"
-"                                if (surfaces.words[surface_at] != 0u)\n"
-"                                {\n"
-"                                    _8232 = (_8230 >> uint(12)) * 256u;\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _8232 = ((_8230 >> uint(12)) | ((surfaces.words[_5509] >> uint(1)) & 112u)) * 16u;\n"
-"                                }\n"
-"                                _8297 = _8232;\n"
-"                                _8279 = (surfaces.words[_5509] >> uint(9)) & 1u;\n"
-"                                _8255 = _8257;\n"
-"                                _8233 = _8231;\n"
-"                            }\n"
-"                            uint _8252;\n"
-"                            if ((_8233 & 1u) != 0u)\n"
-"                            {\n"
-"                                _8252 = _2673 ^ (_4976 - 1u);\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _8252 = _2673;\n"
-"                            }\n"
-"                            uint _8250;\n"
-"                            if ((_8233 & 2u) != 0u)\n"
-"                            {\n"
-"                                _8250 = _2677 ^ (_4976 - 1u);\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _8250 = _2677;\n"
-"                            }\n"
-"                            uint _5174 = _4976 - 1u;\n"
-"                            _8294 = _8297;\n"
-"                            _8283 = _8255 * 32u;\n"
-"                            _8281 = ((((((_8250 & _5174) >> uint(3)) * (_4976 >> uint(3))) + ((_8252 & _5174) >> uint(3))) * 64u) + ((_8250 & 7u) * 8u)) + (_8252 & 7u);\n"
-"                            _8276 = _8279;\n"
-"                        }\n"
-"                        uint _8308;\n"
-"                        if (surfaces.words[surface_at + 21u] != 0u)\n"
-"                        {\n"
-"                            _8308 = (lines.words[_2802] & 6u) | _8276;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _8308 = lines.words[_2802];\n"
-"                        }\n"
-"                        uint _8284;\n"
-"                        uint _8286;\n"
-"                        if (surfaces.words[surface_at] == 0u)\n"
-"                        {\n"
-"                            uint _5211 = _8283 + (_8281 / 2u);\n"
-"                            uint _5213 = _5211 & 524287u;\n"
-"                            _8286 = (((memory.words[_5213 >> uint(2)] >> (8u * (_5213 & 3u))) & 255u) >> (((_8281 & 1u) != 0u) ? 0u : 4u)) & 15u;\n"
-"                            _8284 = _5211;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            uint _8285;\n"
-"                            uint _8287;\n"
-"                            if (surfaces.words[surface_at] == 1u)\n"
-"                            {\n"
-"                                uint _5227 = _8283 + _8281;\n"
-"                                uint _5229 = _5227 & 524287u;\n"
-"                                _8287 = (memory.words[_5229 >> uint(2)] >> (8u * (_5229 & 3u))) & 255u;\n"
-"                                _8285 = _5227;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                uint _5238 = _8283 + (_8281 * ((surfaces.words[surface_at] == 4u) ? 4u : 2u));\n"
-"                                uint _5591 = _5238 & 524286u;\n"
-"                                uint _5601 = _5591 + 1u;\n"
-"                                _8287 = (((memory.words[_5591 >> uint(2)] >> (8u * (_5591 & 3u))) & 255u) << uint(8)) | ((memory.words[_5601 >> uint(2)] >> (8u * (_5601 & 3u))) & 255u);\n"
-"                                _8285 = _5238;\n"
-"                            }\n"
-"                            _8286 = _8287;\n"
-"                            _8284 = _8285;\n"
-"                        }\n"
-"                        if (((surfaces.words[surface_at + 15u] >> ((_8284 >> uint(17)) & 3u)) & 1u) == 0u)\n"
-"                        {\n"
-"                            _8306 = _8308;\n"
-"                            _8305 = 16777216u;\n"
-"                            break;\n"
-"                        }\n"
-"                        bool _5253 = surfaces.words[surface_at] == 2u;\n"
-"                        uint _8288;\n"
-"                        if (_5253)\n"
-"                        {\n"
-"                            _8288 = _8286 & 2047u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _8288 = _8286;\n"
-"                        }\n"
-"                        bool _5259 = surfaces.words[surface_at + 12u] == 0u;\n"
-"                        bool _5273;\n"
-"                        if (_5259)\n"
-"                        {\n"
-"                            bool _8289;\n"
-"                            if (surfaces.words[surface_at] >= 3u)\n"
-"                            {\n"
-"                                _8289 = (_8288 & 32768u) == 0u;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _8289 = _8288 == 0u;\n"
-"                            }\n"
-"                            _5273 = _8289;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _5273 = _5259;\n"
-"                        }\n"
-"                        if (_5273)\n"
-"                        {\n"
-"                            _8306 = _8308;\n"
-"                            _8305 = 16777216u;\n"
-"                            break;\n"
-"                        }\n"
-"                        if (surfaces.words[surface_at] == 4u)\n"
-"                        {\n"
-"                            uint _5644 = (_8284 + 2u) & 524286u;\n"
-"                            uint _5654 = _5644 + 1u;\n"
-"                            _8306 = _8308;\n"
-"                            _8305 = ((((memory.words[_5644 >> uint(2)] >> (8u * (_5644 & 3u))) & 255u) << uint(8)) | ((memory.words[_5654 >> uint(2)] >> (8u * (_5654 & 3u))) & 255u)) | ((_8288 & 255u) << uint(16));\n"
-"                            break;\n"
-"                        }\n"
-"                        if (surfaces.words[surface_at] == 3u)\n"
-"                        {\n"
-"                            _8306 = _8308;\n"
-"                            _8305 = (((_8288 & 31u) << uint(3)) | ((_8288 & 992u) << uint(6))) | ((_8288 & 31744u) << uint(9));\n"
-"                            break;\n"
-"                        }\n"
-"                        _8306 = _8308;\n"
-"                        _8305 = palettes.words[(lines.words[line_at + 15u] * 2048u) + (((surfaces.words[surface_at + 13u] + (_5253 ? 0u : _8294)) + _8288) & 2047u)] & 16777215u;\n"
-"                        break;\n"
-"                    } while(false);\n"
-"                    _8677 = _8680;\n"
-"                    _8314 = _8306;\n"
-"                    _8313 = _8305;\n"
-"                    break;\n"
-"                }\n"
-"                uint _5721 = line_at + (_1963 + 72u);\n"
-"                uint _5728 = line_at + (_1963 + 73u);\n"
-"                uint _5735 = line_at + (_1963 + 74u);\n"
-"                uint _5742 = line_at + (_1963 + 75u);\n"
-"                bool _2696 = _8732.y > 0.0;\n"
-"                bool _2706;\n"
-"                if (_2696)\n"
-"                {\n"
-"                    _2706 = (uint(dot_at.y) + 1u) < place.height;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _2706 = _2696;\n"
-"                }\n"
-"                float2 _7789;\n"
-"                if (_2706)\n"
-"                {\n"
-"                    int2 _2725 = abs(int2(int(lines.words[line_at + (_1963 + 256u)] - lines.words[_5721]), int((lines.words[line_at + (_1963 + 257u)] - lines.words[_5728]) - lines.words[_5742])));\n"
-"                    float2 _7790;\n"
-"                    if (max(_2725.x, _2725.y) > 524288)\n"
-"                    {\n"
-"                        float2 _7524 = _8732;\n"
-"                        _7524.y = 0.0;\n"
-"                        _7790 = _7524;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _7790 = _8732;\n"
-"                    }\n"
-"                    _7789 = _7790;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7789 = _8732;\n"
-"                }\n"
-"                uint _2751 = ((lines.words[_5721] + (_7787 * lines.words[_5735])) + uint(int(floor(_7789.x * float(int(lines.words[_5735])))))) >> uint(16);\n"
-"                uint _2762 = lines.words[_5728] + uint(int(floor(_7789.y * float(int(lines.words[_5742])))));\n"
-"                uint _2764 = _1963 + 76u;\n"
-"                uint _7793;\n"
-"                if (lines.words[line_at + _2764] != 0u)\n"
-"                {\n"
-"                    uint _2780 = (lines.words[line_at + _2764] - 1u) + ((4u * (_7787 / 8u)) * (1u + lines.words[line_at + (_1963 + 77u)]));\n"
-"                    uint _5799 = _2780 & 524286u;\n"
-"                    uint _5809 = _5799 + 1u;\n"
-"                    uint _5838 = (_2780 + 2u) & 524286u;\n"
-"                    uint _5848 = _5838 + 1u;\n"
-"                    uint _5792 = (((((memory.words[_5799 >> uint(2)] >> (8u * (_5799 & 3u))) & 255u) << uint(8)) | ((memory.words[_5809 >> uint(2)] >> (8u * (_5809 & 3u))) & 255u)) << uint(16)) | ((((memory.words[_5838 >> uint(2)] >> (8u * (_5838 & 3u))) & 255u) << uint(8)) | ((memory.words[_5848 >> uint(2)] >> (8u * (_5848 & 3u))) & 255u));\n"
-"                    _7793 = _2762 + uint(int(_5792 & 67108863u) - int(_5792 & 67108864u));\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7793 = _2762;\n"
-"                }\n"
-"                surface_at = lines.words[line_at + (_1963 + 68u)] * 40u;\n"
-"                uint _2791 = _7793 >> uint(16);\n"
-"                uint _7889;\n"
-"                uint _7890;\n"
-"                do\n"
-"                {\n"
-"                    uint _7860;\n"
-"                    uint _7865;\n"
-"                    uint _7867;\n"
-"                    uint _7878;\n"
-"                    if (surfaces.words[surface_at + 1u] != 0u)\n"
-"                    {\n"
-"                        bool _5971 = surfaces.words[surface_at + 16u] >= 2u;\n"
-"                        bool _5984;\n"
-"                        if (_5971)\n"
-"                        {\n"
-"                            bool _5975 = _2751 >= surfaces.words[surface_at + 17u];\n"
-"                            bool _5982;\n"
-"                            if (!_5975)\n"
-"                            {\n"
-"                                _5982 = _2791 >= surfaces.words[surface_at + 18u];\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _5982 = _5975;\n"
-"                            }\n"
-"                            _5984 = _5982;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _5984 = _5971;\n"
-"                        }\n"
-"                        if (_5984)\n"
-"                        {\n"
-"                            _7890 = lines.words[_2802];\n"
-"                            _7889 = 16777216u;\n"
-"                            break;\n"
-"                        }\n"
-"                        _7878 = surfaces.words[surface_at + 5u];\n"
-"                        _7867 = surfaces.words[surface_at + 4u];\n"
-"                        _7865 = ((_2791 & (surfaces.words[surface_at + 3u] - 1u)) * surfaces.words[surface_at + 2u]) + (_2751 & (surfaces.words[surface_at + 2u] - 1u));\n"
-"                        _7860 = surfaces.words[surface_at + 6u];\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        uint _6414 = surface_at + 7u;\n"
-"                        uint _6004 = 1u << surfaces.words[_6414];\n"
-"                        bool _6006 = surfaces.words[surface_at + 16u] != 0u;\n"
-"                        bool _6019;\n"
-"                        if (_6006)\n"
-"                        {\n"
-"                            bool _6010 = _2751 >= surfaces.words[surface_at + 17u];\n"
-"                            bool _6017;\n"
-"                            if (!_6010)\n"
-"                            {\n"
-"                                _6017 = _2791 >= surfaces.words[surface_at + 18u];\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _6017 = _6010;\n"
-"                            }\n"
-"                            _6019 = _6017;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _6019 = _6006;\n"
-"                        }\n"
-"                        bool _6025;\n"
-"                        if (_6019)\n"
-"                        {\n"
-"                            _6025 = surfaces.words[surface_at + 16u] >= 2u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _6025 = _6019;\n"
-"                        }\n"
-"                        if (_6025)\n"
-"                        {\n"
-"                            _7890 = lines.words[_2802];\n"
-"                            _7889 = 16777216u;\n"
-"                            break;\n"
-"                        }\n"
-"                        uint _6029 = _2751 / 512u;\n"
-"                        uint _6031 = _2791 / 512u;\n"
-"                        uint _6449 = surface_at + 9u;\n"
-"                        uint _6456 = surface_at + 10u;\n"
-"                        uint _6463 = surface_at + 11u;\n"
-"                        uint _6062 = 512u >> surfaces.words[_6414];\n"
-"                        uint _6081 = ((_6062 * ((((surfaces.words[surface_at + (24u + ((((_6031 / surfaces.words[_6456]) % surfaces.words[_6463]) * surfaces.words[_6463]) + ((_6029 / surfaces.words[_6449]) % surfaces.words[_6463])))] + ((_6031 % surfaces.words[_6456]) * surfaces.words[_6449])) + (_6029 % surfaces.words[_6449])) * _6062) + ((_2791 % 512u) >> surfaces.words[_6414]))) + ((_2751 % 512u) >> surfaces.words[_6414])) * surfaces.words[surface_at + 8u];\n"
-"                        bool _6083 = !_6019;\n"
-"                        bool _6093;\n"
-"                        if (_6083)\n"
-"                        {\n"
-"                            _6093 = ((surfaces.words[surface_at + 14u] >> ((_6081 >> uint(17)) & 3u)) & 1u) == 0u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _6093 = _6083;\n"
-"                        }\n"
-"                        if (_6093)\n"
-"                        {\n"
-"                            _7890 = lines.words[_2802];\n"
-"                            _7889 = 16777216u;\n"
-"                            break;\n"
-"                        }\n"
-"                        uint _7814;\n"
-"                        if (_6019)\n"
-"                        {\n"
-"                            _7814 = surfaces.words[surface_at + 19u];\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            uint _6498 = _6081 & 524286u;\n"
-"                            uint _6508 = _6498 + 1u;\n"
-"                            _7814 = (((memory.words[_6498 >> uint(2)] >> (8u * (_6498 & 3u))) & 255u) << uint(8)) | ((memory.words[_6508 >> uint(2)] >> (8u * (_6508 & 3u))) & 255u);\n"
-"                        }\n"
-"                        uint _6537 = surface_at + 20u;\n"
-"                        uint _7817;\n"
-"                        uint _7839;\n"
-"                        uint _7863;\n"
-"                        uint _7881;\n"
-"                        if ((surfaces.words[surface_at + 8u] == 4u) && _6083)\n"
-"                        {\n"
-"                            uint _6551 = (_6081 + 2u) & 524286u;\n"
-"                            uint _6561 = _6551 + 1u;\n"
-"                            _7881 = (_7814 & 127u) * 16u;\n"
-"                            _7863 = (_7814 >> uint(13)) & 1u;\n"
-"                            _7839 = ((((memory.words[_6551 >> uint(2)] >> (8u * (_6551 & 3u))) & 255u) << uint(8)) | ((memory.words[_6561 >> uint(2)] >> (8u * (_6561 & 3u))) & 255u)) & 32767u;\n"
-"                            _7817 = _7814 >> uint(14);\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            bool _6126 = (surfaces.words[_6537] & 16384u) != 0u;\n"
-"                            uint _7815;\n"
-"                            if (_6126)\n"
-"                            {\n"
-"                                _7815 = 0u;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _7815 = (_7814 >> uint(10)) & 3u;\n"
-"                            }\n"
-"                            uint _6138 = _7814 & (_6126 ? 4095u : 1023u);\n"
-"                            uint _7841;\n"
-"                            if (_6004 == 16u)\n"
-"                            {\n"
-"                                _7841 = ((_6138 * 4u) + (surfaces.words[_6537] & 3u)) + ((surfaces.words[_6537] & (_6126 ? 16u : 28u)) << uint(10));\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _7841 = _6138 | ((surfaces.words[_6537] & (_6126 ? 28u : 31u)) << uint(10));\n"
-"                            }\n"
-"                            uint _7816;\n"
-"                            if (surfaces.words[surface_at] != 0u)\n"
-"                            {\n"
-"                                _7816 = (_7814 >> uint(12)) * 256u;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _7816 = ((_7814 >> uint(12)) | ((surfaces.words[_6537] >> uint(1)) & 112u)) * 16u;\n"
-"                            }\n"
-"                            _7881 = _7816;\n"
-"                            _7863 = (surfaces.words[_6537] >> uint(9)) & 1u;\n"
-"                            _7839 = _7841;\n"
-"                            _7817 = _7815;\n"
-"                        }\n"
-"                        uint _7836;\n"
-"                        if ((_7817 & 1u) != 0u)\n"
-"                        {\n"
-"                            _7836 = _2751 ^ (_6004 - 1u);\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _7836 = _2751;\n"
-"                        }\n"
-"                        uint _7834;\n"
-"                        if ((_7817 & 2u) != 0u)\n"
-"                        {\n"
-"                            _7834 = _2791 ^ (_6004 - 1u);\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _7834 = _2791;\n"
-"                        }\n"
-"                        uint _6202 = _6004 - 1u;\n"
-"                        _7878 = _7881;\n"
-"                        _7867 = _7839 * 32u;\n"
-"                        _7865 = ((((((_7834 & _6202) >> uint(3)) * (_6004 >> uint(3))) + ((_7836 & _6202) >> uint(3))) * 64u) + ((_7834 & 7u) * 8u)) + (_7836 & 7u);\n"
-"                        _7860 = _7863;\n"
-"                    }\n"
-"                    uint _7892;\n"
-"                    if (surfaces.words[surface_at + 21u] != 0u)\n"
-"                    {\n"
-"                        _7892 = (lines.words[_2802] & 6u) | _7860;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _7892 = lines.words[_2802];\n"
-"                    }\n"
-"                    uint _7868;\n"
-"                    uint _7870;\n"
-"                    if (surfaces.words[surface_at] == 0u)\n"
-"                    {\n"
-"                        uint _6239 = _7867 + (_7865 / 2u);\n"
-"                        uint _6241 = _6239 & 524287u;\n"
-"                        _7870 = (((memory.words[_6241 >> uint(2)] >> (8u * (_6241 & 3u))) & 255u) >> (((_7865 & 1u) != 0u) ? 0u : 4u)) & 15u;\n"
-"                        _7868 = _6239;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        uint _7869;\n"
-"                        uint _7871;\n"
-"                        if (surfaces.words[surface_at] == 1u)\n"
-"                        {\n"
-"                            uint _6255 = _7867 + _7865;\n"
-"                            uint _6257 = _6255 & 524287u;\n"
-"                            _7871 = (memory.words[_6257 >> uint(2)] >> (8u * (_6257 & 3u))) & 255u;\n"
-"                            _7869 = _6255;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            uint _6266 = _7867 + (_7865 * ((surfaces.words[surface_at] == 4u) ? 4u : 2u));\n"
-"                            uint _6619 = _6266 & 524286u;\n"
-"                            uint _6629 = _6619 + 1u;\n"
-"                            _7871 = (((memory.words[_6619 >> uint(2)] >> (8u * (_6619 & 3u))) & 255u) << uint(8)) | ((memory.words[_6629 >> uint(2)] >> (8u * (_6629 & 3u))) & 255u);\n"
-"                            _7869 = _6266;\n"
-"                        }\n"
-"                        _7870 = _7871;\n"
-"                        _7868 = _7869;\n"
-"                    }\n"
-"                    if (((surfaces.words[surface_at + 15u] >> ((_7868 >> uint(17)) & 3u)) & 1u) == 0u)\n"
-"                    {\n"
-"                        _7890 = _7892;\n"
-"                        _7889 = 16777216u;\n"
-"                        break;\n"
-"                    }\n"
-"                    bool _6281 = surfaces.words[surface_at] == 2u;\n"
-"                    uint _7872;\n"
-"                    if (_6281)\n"
-"                    {\n"
-"                        _7872 = _7870 & 2047u;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _7872 = _7870;\n"
-"                    }\n"
-"                    bool _6287 = surfaces.words[surface_at + 12u] == 0u;\n"
-"                    bool _6301;\n"
-"                    if (_6287)\n"
-"                    {\n"
-"                        bool _7873;\n"
-"                        if (surfaces.words[surface_at] >= 3u)\n"
-"                        {\n"
-"                            _7873 = (_7872 & 32768u) == 0u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _7873 = _7872 == 0u;\n"
-"                        }\n"
-"                        _6301 = _7873;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _6301 = _6287;\n"
-"                    }\n"
-"                    if (_6301)\n"
-"                    {\n"
-"                        _7890 = _7892;\n"
-"                        _7889 = 16777216u;\n"
-"                        break;\n"
-"                    }\n"
-"                    if (surfaces.words[surface_at] == 4u)\n"
-"                    {\n"
-"                        uint _6672 = (_7868 + 2u) & 524286u;\n"
-"                        uint _6682 = _6672 + 1u;\n"
-"                        _7890 = _7892;\n"
-"                        _7889 = ((((memory.words[_6672 >> uint(2)] >> (8u * (_6672 & 3u))) & 255u) << uint(8)) | ((memory.words[_6682 >> uint(2)] >> (8u * (_6682 & 3u))) & 255u)) | ((_7872 & 255u) << uint(16));\n"
-"                        break;\n"
-"                    }\n"
-"                    if (surfaces.words[surface_at] == 3u)\n"
-"                    {\n"
-"                        _7890 = _7892;\n"
-"                        _7889 = (((_7872 & 31u) << uint(3)) | ((_7872 & 992u) << uint(6))) | ((_7872 & 31744u) << uint(9));\n"
-"                        break;\n"
-"                    }\n"
-"                    _7890 = _7892;\n"
-"                    _7889 = palettes.words[(lines.words[line_at + 15u] * 2048u) + (((surfaces.words[surface_at + 13u] + (_6281 ? 0u : _7878)) + _7872) & 2047u)] & 16777215u;\n"
-"                    break;\n"
-"                } while(false);\n"
-"                _8677 = _8077;\n"
-"                _8314 = _7890;\n"
-"                _8313 = _7889;\n"
-"                break;\n"
-"            } while(false);\n"
-"            if ((_8313 != 16777216u) && (_8314 != 0u))\n"
-"            {\n"
-"                do\n"
-"                {\n"
-"                    int _8315;\n"
-"                    _8315 = 0;\n"
-"                    for (;;)\n"
-"                    {\n"
-"                        bool _6774 = _8315 < 4;\n"
-"                        bool _6783;\n"
-"                        if (_6774)\n"
-"                        {\n"
-"                            _6783 = dots[_8315].priority > _8314;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _6783 = _6774;\n"
-"                        }\n"
-"                        if (_6783)\n"
-"                        {\n"
-"                            _8315++;\n"
-"                            continue;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            break;\n"
-"                        }\n"
-"                    }\n"
-"                    if (_8315 == 4)\n"
-"                    {\n"
-"                        break;\n"
-"                    }\n"
-"                    for (int _8317 = 3; _8317 > _8315; )\n"
-"                    {\n"
-"                        int _6801 = _8317 - 1;\n"
-"                        dots[_8317] = dots[_6801];\n"
-"                        _8317 = _6801;\n"
-"                        continue;\n"
-"                    }\n"
-"                    dots[_8315] = Dot{ _8313, _8314, _1955[_7586], lines.words[line_at + (_1963 + 66u)], ((lines.words[line_at + 5u] >> _1955[_7586]) & 1u) != 0u, lines.words[line_at + (_1963 + 67u)] != 0u };\n"
-"                    break;\n"
-"                } while(false);\n"
-"            }\n"
-"        }\n"
-"        bool _2009 = (_7584 != 0u) && (!_1925);\n"
-"        bool _2018;\n"
-"        if (_2009)\n"
-"        {\n"
-"            bool _7604;\n"
-"            do\n"
-"            {\n"
-"                if (lines.words[line_at + 25u] != 0u)\n"
-"                {\n"
-"                    _7604 = true;\n"
-"                    break;\n"
-"                }\n"
-"                uint _6938 = line_at + 24u;\n"
-"                int _7591;\n"
-"                _7591 = -1;\n"
-"                int _8551;\n"
-"                for (uint _7590 = 0u; _7590 < 3u; _7591 = _8551, _7590++)\n"
-"                {\n"
-"                    uint _6849 = (lines.words[_6938] >> (2u * _7590)) & 3u;\n"
-"                    if ((_6849 & 2u) == 0u)\n"
-"                    {\n"
-"                        _8551 = _7591;\n"
-"                        continue;\n"
-"                    }\n"
-"                    bool _7593;\n"
-"                    if (_7590 < 2u)\n"
-"                    {\n"
-"                        bool _6864 = ((lines.words[line_at + 30u] >> _7590) & 1u) != 0u;\n"
-"                        bool _6874;\n"
-"                        if (_6864)\n"
-"                        {\n"
-"                            _6874 = dot_at.x >= int(lines.words[line_at + (26u + _7590)]);\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _6874 = _6864;\n"
-"                        }\n"
-"                        bool _6884;\n"
-"                        if (_6874)\n"
-"                        {\n"
-"                            _6884 = dot_at.x <= int(lines.words[line_at + (28u + _7590)]);\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _6884 = _6874;\n"
-"                        }\n"
-"                        _7593 = _6884;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _7593 = false;\n"
-"                    }\n"
-"                    bool _6893 = _7593 == ((_6849 & 1u) != 0u);\n"
-"                    int _7598;\n"
-"                    if (_7591 < 0)\n"
-"                    {\n"
-"                        _7598 = int(_6893);\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        int _7597;\n"
-"                        if ((lines.words[_6938] & 128u) != 0u)\n"
-"                        {\n"
-"                            _7597 = int((_7591 != 0) || _6893);\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _7597 = int((_7591 != 0) && _6893);\n"
-"                        }\n"
-"                        _7598 = _7597;\n"
-"                    }\n"
-"                    _8551 = _7598;\n"
-"                }\n"
-"                _7604 = _7591 != 0;\n"
-"                break;\n"
-"            } while(false);\n"
-"            _2018 = _7604;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _2018 = _2009;\n"
-"        }\n"
-"        bool _7701;\n"
-"        if (_2018)\n"
-"        {\n"
-"            uint _2029 = 1u << _2023[_1850];\n"
-"            uint _7605;\n"
-"            if (_1850 < 2u)\n"
-"            {\n"
-"                _7605 = 16u;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _7605 = _1918 ? 15u : 8u;\n"
-"            }\n"
-"            uint _7616;\n"
-"            if (_1850 >= 12u)\n"
-"            {\n"
-"                _7616 = 6u;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _7616 = _2023[_1850];\n"
-"            }\n"
-"            uint _7617;\n"
-"            if (_1918)\n"
-"            {\n"
-"                _7617 = (1u << (_2044[_1850] - _2023[_1850])) - 1u;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _7617 = _2092[_1850 - 8u];\n"
-"            }\n"
-"            uint _2105 = _7584 & (_2029 - 1u);\n"
-"            bool _2108 = _2105 == (_2029 - 2u);\n"
-"            bool _2114 = _1915 && _1918;\n"
-"            bool _2120;\n"
-"            if (_2114)\n"
-"            {\n"
-"                _2120 = (_7584 & 32768u) != 0u;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _2120 = _2114;\n"
-"            }\n"
-"            bool _2124 = (lines.words[_2374] & 32u) != 0u;\n"
-"            bool _2130;\n"
-"            if (_2124)\n"
-"            {\n"
-"                _2130 = (_7584 & 32768u) != 0u;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _2130 = _2124;\n"
-"            }\n"
-"            uint _8734 = _2130 ? 0u : (((_7584 >> _7616) & 7u) & _7617);\n"
-"            uint _2141 = (lines.words[line_at + 16u] >> (4u * ((_2130 ? 0u : ((_7584 >> _2044[_1850]) & ((1u << (_7605 - _2044[_1850])) - 1u))) & 7u))) & 7u;\n"
-"            uint _2144 = dots[0].priority;\n"
-"            bool _2146 = !_2130;\n"
-"            bool _2158;\n"
-"            if (_2146)\n"
-"            {\n"
-"                bool _2157;\n"
-"                if (!_2108)\n"
-"                {\n"
-"                    _2157 = _2120 && (_7584 == 32768u);\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _2157 = _2108;\n"
-"                }\n"
-"                _2158 = _2157;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _2158 = _2146;\n"
-"            }\n"
-"            bool _7711;\n"
-"            if (_2158)\n"
-"            {\n"
-"                bool _2166 = (_2141 != 0u) && (_2141 >= _2144);\n"
-"                bool _2176;\n"
-"                if (_2166)\n"
-"                {\n"
-"                    _2176 = ((lines.words[line_at + 12u] >> dots[0].layer) & 1u) != 0u;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _2176 = _2166;\n"
-"                }\n"
-"                bool _2188;\n"
-"                if (_2176)\n"
-"                {\n"
-"                    bool _2187;\n"
-"                    if (!_2108)\n"
-"                    {\n"
-"                        _2187 = (lines.words[line_at + 12u] & 256u) != 0u;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _2187 = _2108;\n"
-"                    }\n"
-"                    _2188 = _2187;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _2188 = _2176;\n"
-"                }\n"
-"                _7711 = _2188;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                bool _7712;\n"
-"                if (_2141 != 0u)\n"
-"                {\n"
-"                    uint _7652;\n"
-"                    if (_2130)\n"
-"                    {\n"
-"                        _7652 = 2147483648u | _7642;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _7652 = palettes.words[(lines.words[line_at + 15u] * 2048u) + ((_2105 + lines.words[line_at + 14u]) & 2047u)];\n"
-"                    }\n"
-"                    uint _2220 = (lines.words[_2374] >> uint(8)) & 7u;\n"
-"                    uint _2224 = (lines.words[_2374] >> uint(12)) & 3u;\n"
-"                    bool _2229 = (lines.words[line_at + 5u] & 64u) != 0u;\n"
-"                    bool _2265;\n"
-"                    if (_2229)\n"
-"                    {\n"
-"                        bool _7655;\n"
-"                        if (_2224 == 0u)\n"
-"                        {\n"
-"                            _7655 = _2141 <= _2220;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            bool _7654;\n"
-"                            if (_2224 == 1u)\n"
-"                            {\n"
-"                                _7654 = _2141 == _2220;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                bool _7653;\n"
-"                                if (_2224 == 2u)\n"
-"                                {\n"
-"                                    _7653 = _2141 >= _2220;\n"
-"                                }\n"
-"                                else\n"
-"                                {\n"
-"                                    _7653 = (_7652 >> uint(31)) != 0u;\n"
-"                                }\n"
-"                                _7654 = _7653;\n"
-"                            }\n"
-"                            _7655 = _7654;\n"
-"                        }\n"
-"                        _2265 = _7655;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _2265 = _2229;\n"
-"                    }\n"
-"                    do\n"
-"                    {\n"
-"                        int _7666;\n"
-"                        _7666 = 0;\n"
-"                        for (;;)\n"
-"                        {\n"
-"                            bool _7031 = _7666 < 4;\n"
-"                            bool _7040;\n"
-"                            if (_7031)\n"
-"                            {\n"
-"                                _7040 = dots[_7666].priority > _2141;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _7040 = _7031;\n"
-"                            }\n"
-"                            if (_7040)\n"
-"                            {\n"
-"                                _7666++;\n"
-"                                continue;\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                break;\n"
-"                            }\n"
-"                        }\n"
-"                        if (_7666 == 4)\n"
-"                        {\n"
-"                            break;\n"
-"                        }\n"
-"                        for (int _7668 = 3; _7668 > _7666; )\n"
-"                        {\n"
-"                            int _7058 = _7668 - 1;\n"
-"                            dots[_7668] = dots[_7058];\n"
-"                            _7668 = _7058;\n"
-"                            continue;\n"
-"                        }\n"
-"                        dots[_7666] = Dot{ _7652 & 16777215u, _2141, 6u, (lines.words[line_at + (17u + (_8734 >> uint(2)))] >> (8u * (_8734 & 3u))) & 31u, _2265, _2130 };\n"
-"                        break;\n"
-"                    } while(false);\n"
-"                    _7712 = (_2146 && _2120) && (_2141 >= _2144);\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7712 = false;\n"
-"                }\n"
-"                _7711 = _7712;\n"
-"            }\n"
-"            _7701 = _7711;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _7701 = false;\n"
-"        }\n"
-"        uint _7266 = line_at + 5u;\n"
-"        uint _7693;\n"
-"        if (bool(dots[0].mixes))\n"
-"        {\n"
-"            bool _7111 = lines.words[line_at + 19u] != 0u;\n"
-"            bool _7113 = lines.words[line_at + 20u] != 0u;\n"
-"            bool _7116 = dots[1].layer != 5u;\n"
-"            bool _7125;\n"
-"            if (_7116)\n"
-"            {\n"
-"                _7125 = ((lines.words[_7266] >> dots[1].layer) & 1u) != 0u;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _7125 = _7116;\n"
-"            }\n"
-"            uint _7679;\n"
-"            uint _7759;\n"
-"            if (((lines.words[line_at + 6u] >> dots[0].layer) & 1u) != 0u)\n"
-"            {\n"
-"                uint _7301 = line_at + 2u;\n"
-"                bool _7145;\n"
-"                if (_7113)\n"
-"                {\n"
-"                    _7145 = (lines.words[_7266] & 32u) != 0u;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7145 = _7113;\n"
-"                }\n"
-"                uint _7760;\n"
-"                if (_7145)\n"
-"                {\n"
-"                    uint _7761;\n"
-"                    if (_7111)\n"
-"                    {\n"
-"                        uint _7678;\n"
-"                        if (_7125)\n"
-"                        {\n"
-"                            _7678 = (dots[1].color >> uint(1)) & 8355711u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _7678 = dots[1].color;\n"
-"                        }\n"
-"                        _7761 = (lines.words[_7301] & _7678) + (((lines.words[_7301] ^ _7678) & 16711422u) >> uint(1));\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        uint _7762;\n"
-"                        if (bool(dots[1].direct))\n"
-"                        {\n"
-"                            bool _7169;\n"
-"                            if (_7125)\n"
-"                            {\n"
-"                                _7169 = bool(dots[2].direct);\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _7169 = _7125;\n"
-"                            }\n"
-"                            uint _7676;\n"
-"                            if (_7169)\n"
-"                            {\n"
-"                                _7676 = (dots[1].color & dots[2].color) + (((dots[1].color ^ dots[2].color) & 16711422u) >> uint(1));\n"
-"                            }\n"
-"                            else\n"
-"                            {\n"
-"                                _7676 = dots[1].color;\n"
-"                            }\n"
-"                            _7762 = (lines.words[_7301] & _7676) + (((lines.words[_7301] ^ _7676) & 16711422u) >> uint(1));\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _7762 = lines.words[_7301];\n"
-"                        }\n"
-"                        _7761 = _7762;\n"
-"                    }\n"
-"                    _7760 = _7761;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7760 = lines.words[_7301];\n"
-"                }\n"
-"                _7759 = _7760;\n"
-"                _7679 = lines.words[line_at + 3u];\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                bool _7185 = _7113 && _7125;\n"
-"                bool _7195;\n"
-"                if (_7185)\n"
-"                {\n"
-"                    bool _7193;\n"
-"                    if (!_7111)\n"
-"                    {\n"
-"                        _7193 = bool(dots[2].direct);\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _7193 = _7111;\n"
-"                    }\n"
-"                    _7195 = _7193;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7195 = _7185;\n"
-"                }\n"
-"                uint _7763;\n"
-"                if (_7195)\n"
-"                {\n"
-"                    _7763 = (dots[1].color & dots[2].color) + (((dots[1].color ^ dots[2].color) & 16711422u) >> uint(1));\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7763 = dots[1].color;\n"
-"                }\n"
-"                _7759 = _7763;\n"
-"                _7679 = dots[1].ratio;\n"
-"            }\n"
-"            uint _7690;\n"
-"            if ((lines.words[_7266] & 512u) != 0u)\n"
-"            {\n"
-"                _7690 = _7679;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _7690 = dots[0].ratio;\n"
-"            }\n"
-"            uint _7213 = 31u - _7690;\n"
-"            uint _7692;\n"
-"            _7692 = 0u;\n"
-"            uint _7251;\n"
-"            for (uint _7691 = 0u; _7691 < 24u; _7692 = _7251, _7691 += 8u)\n"
-"            {\n"
-"                uint _7222 = (dots[0].color >> _7691) & 255u;\n"
-"                uint _7226 = (_7759 >> _7691) & 255u;\n"
-"                uint _7764;\n"
-"                if ((lines.words[_7266] & 256u) != 0u)\n"
-"                {\n"
-"                    _7764 = _7222 + _7226;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _7764 = ((_7222 * _7213) + (_7226 * (_7690 + 1u))) >> uint(5);\n"
-"                }\n"
-"                _7251 = _7692 | (min(_7764, 255u) << _7691);\n"
-"            }\n"
-"            _7693 = _7692;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _7693 = dots[0].color;\n"
-"        }\n"
-"        uint _7698;\n"
-"        do\n"
-"        {\n"
-"            if (((lines.words[line_at + 7u] >> dots[0].layer) & 1u) == 0u)\n"
-"            {\n"
-"                _7698 = _7693;\n"
-"                break;\n"
-"            }\n"
-"            uint _7374 = (lines.words[line_at + 7u] >> (8u + dots[0].layer)) & 1u;\n"
-"            uint _7407 = line_at + (8u + _7374);\n"
-"            uint _7695;\n"
-"            _7695 = 0u;\n"
-"            for (uint _7694 = 0u; _7694 < 24u; )\n"
-"            {\n"
-"                _7695 |= (min((((_7693 >> _7694) & 255u) + ((lines.words[_7407] >> _7694) & 255u)), 255u) << _7694);\n"
-"                _7694 += 8u;\n"
-"                continue;\n"
-"            }\n"
-"            uint _7381 = _7695 ^ 16777215u;\n"
-"            uint _7442 = line_at + (10u + _7374);\n"
-"            uint _7697;\n"
-"            _7697 = 0u;\n"
-"            for (uint _7696 = 0u; _7696 < 24u; )\n"
-"            {\n"
-"                _7697 |= (min((((_7381 >> _7696) & 255u) + ((lines.words[_7442] >> _7696) & 255u)), 255u) << _7696);\n"
-"                _7696 += 8u;\n"
-"                continue;\n"
-"            }\n"
-"            _7698 = _7697 ^ 16777215u;\n"
-"            break;\n"
-"        } while(false);\n"
-"        uint _7742;\n"
-"        if (_7701)\n"
-"        {\n"
-"            _7742 = (_7698 >> uint(1)) & 8355711u;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _7742 = _7698;\n"
-"        }\n"
-"        _7741 = _7742;\n"
-"    }\n"
-"    else\n"
-"    {\n"
-"        _7741 = 0u;\n"
-"    }\n"
-"    out.result = float4(float3(min((((uint3(_7741, _7741 >> uint(8), _7741 >> uint(16)) & uint3(255u)) * uint3(255u)) / uint3(248u)), uint3(255u))) * float3(0.0039215688593685626983642578125), 1.0);\n"
-"    return out;\n"
-"}\n"
-"\n";
+inline constexpr const char *picture_frag_msl[] = {
+"#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n",
+"#pragma clang diagnostic ignored \"-Wmissing-braces\"\n",
+"\n",
+"#include <metal_stdlib>\n",
+"#include <simd/simd.h>\n",
+"\n",
+"using namespace metal;\n",
+"\n",
+"template<typename T, size_t Num>\n",
+"struct spvUnsafeArray\n",
+"{\n",
+"    T elements[Num ? Num : 1];\n",
+"    \n",
+"    thread T& operator [] (size_t pos) thread\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    constexpr const thread T& operator [] (size_t pos) const thread\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    \n",
+"    device T& operator [] (size_t pos) device\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    constexpr const device T& operator [] (size_t pos) const device\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    \n",
+"    constexpr const constant T& operator [] (size_t pos) const constant\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    \n",
+"    threadgroup T& operator [] (size_t pos) threadgroup\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    constexpr const threadgroup T& operator [] (size_t pos) const threadgroup\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"};\n",
+"\n",
+"struct Dot\n",
+"{\n",
+"    uint color;\n",
+"    uint priority;\n",
+"    uint layer;\n",
+"    uint ratio;\n",
+"    short mixes;\n",
+"    short direct;\n",
+"};\n",
+"\n",
+"struct Lines\n",
+"{\n",
+"    uint words[1];\n",
+"};\n",
+"\n",
+"struct Memory\n",
+"{\n",
+"    uint words[1];\n",
+"};\n",
+"\n",
+"struct Palettes\n",
+"{\n",
+"    uint words[1];\n",
+"};\n",
+"\n",
+"struct Surfaces\n",
+"{\n",
+"    uint words[1];\n",
+"};\n",
+"\n",
+"struct ResType\n",
+"{\n",
+"    int _m0;\n",
+"    int _m1;\n",
+"};\n",
+"\n",
+"struct Place\n",
+"{\n",
+"    uint width;\n",
+"    uint height;\n",
+"    uint target_width;\n",
+"    uint target_height;\n",
+"    uint own_sprites;\n",
+"    uint spare0;\n",
+"    uint spare1;\n",
+"    uint spare2;\n",
+"};\n",
+"\n",
+"constant int2 _8081 = {};\n",
+"\n",
+"constant spvUnsafeArray<uint, 5> _1955 = spvUnsafeArray<uint, 5>({ 3u, 2u, 1u, 0u, 4u });\n",
+"constant spvUnsafeArray<uint, 16> _2023 = spvUnsafeArray<uint, 16>({ 11u, 11u, 11u, 11u, 10u, 11u, 10u, 9u, 7u, 6u, 6u, 6u, 8u, 8u, 8u, 8u });\n",
+"constant spvUnsafeArray<uint, 16> _2044 = spvUnsafeArray<uint, 16>({ 14u, 13u, 14u, 13u, 13u, 12u, 12u, 12u, 7u, 7u, 6u, 8u, 7u, 7u, 6u, 8u });\n",
+"constant spvUnsafeArray<uint, 8> _2092 = spvUnsafeArray<uint, 8>({ 0u, 1u, 0u, 3u, 0u, 1u, 0u, 3u });\n",
+"\n",
+"struct main0_out\n",
+"{\n",
+"    float4 result [[color(0)]];\n",
+"};\n",
+"\n",
+"fragment main0_out main0(constant Place& place [[buffer(0)]], const device Lines& lines [[buffer(1)]], const device Surfaces& surfaces [[buffer(2)]], const device Palettes& palettes [[buffer(3)]], const device Memory& memory [[buffer(4)]], texture2d<uint> sprite_codes [[texture(0)]], texture2d<float> sprite_colors [[texture(1)]], float4 gl_FragCoord [[position]])\n",
+"{\n",
+"    main0_out out = {};\n",
+"    uint2 _1809 = uint2(gl_FragCoord.xy);\n",
+"    uint2 _1815 = uint2(place.target_width, place.target_height);\n",
+"    uint2 _1823 = _1809 * uint2(place.width, place.height);\n",
+"    int2 dot_at = int2(_1823 / _1815);\n",
+"    float2 sub = float2(_1823 % _1815) / float2(_1815);\n",
+"    uint line_at = uint(dot_at.y) * 184u;\n",
+"    uint surface_at;\n",
+"    spvUnsafeArray<Dot, 4> dots;\n",
+"    uint _7741;\n",
+"    if (lines.words[line_at] != 0u)\n",
+"    {\n",
+"        uint _2372 = line_at;\n",
+"        uint _2374 = _2372 + 13u;\n",
+"        uint _1850 = lines.words[_2374] & 15u;\n",
+"        uint _7584;\n",
+"        uint _7642;\n",
+"        if (place.own_sprites != 0u)\n",
+"        {\n",
+"            int2 _1863 = int2(_1809);\n",
+"            _7642 = pack_float_to_unorm4x8(float4(sprite_colors.read(uint2(_1863)).xyz, 0.0));\n",
+"            _7584 = sprite_codes.read(uint2(_1863)).x;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            uint _1903 = 2u * (((uint(dot_at.y) & 255u) * 512u) + (uint(dot_at.x) >> uint(place.width > 352u)));\n",
+"            uint _1904 = 528384u + _1903;\n",
+"            uint _2385 = _1903 + 528385u;\n",
+"            uint _2387 = (((memory.words[_1904 >> uint(2)] >> (8u * (_1904 & 3u))) & 255u) << uint(8)) | ((memory.words[_2385 >> uint(2)] >> (8u * (_2385 & 3u))) & 255u);\n",
+"            _7642 = (((_2387 & 31u) << uint(3)) | ((_2387 & 992u) << uint(6))) | ((_2387 & 31744u) << uint(9));\n",
+"            _7584 = _2387;\n",
+"        }\n",
+"        bool _1915 = _1850 >= 2u;\n",
+"        bool _1918 = _1850 < 8u;\n",
+"        bool _1919 = (((lines.words[_2374] & 16u) != 0u) && _1915) && _1918;\n",
+"        bool _1925;\n",
+"        if (_1919)\n",
+"        {\n",
+"            _1925 = (_7584 & 32768u) != 0u;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _1925 = _1919;\n",
+"        }\n",
+"        for (int _7585 = 0; _7585 < 4; )\n",
+"        {\n",
+"            dots[_7585] = Dot{ 0u, 0u, 5u, 0u, false, false };\n",
+"            _7585++;\n",
+"            continue;\n",
+"        }\n",
+"        dots[0] = Dot{ lines.words[line_at + 1u], 0u, 5u, lines.words[line_at + 4u], false, true };\n",
+"        int2 _8077;\n",
+"        _8077 = _8081;\n",
+"        int2 _2462;\n",
+"        int2 _2466;\n",
+"        int2 _2475;\n",
+"        int2 _8677;\n",
+"        for (uint _7586 = 0u; _7586 < 5u; _8077 = _8677, _7586++)\n",
+"        {\n",
+"            uint _1963 = 24u * _1955[_7586];\n",
+"            uint _8313;\n",
+"            uint _8314;\n",
+"            do\n",
+"            {\n",
+"                uint _2508 = 64u + _1963;\n",
+"                uint _2800 = line_at;\n",
+"                uint _2802 = _2800 + (_1963 + 65u);\n",
+"                bool _2514 = lines.words[line_at + _2508] == 0u;\n",
+"                bool _2525;\n",
+"                if (!_2514)\n",
+"                {\n",
+"                    bool _7781;\n",
+"                    do\n",
+"                    {\n",
+"                        if (lines.words[line_at + (_1963 + 81u)] != 0u)\n",
+"                        {\n",
+"                            _7781 = true;\n",
+"                            break;\n",
+"                        }\n",
+"                        uint _2937 = line_at + (_1963 + 80u);\n",
+"                        int _7768;\n",
+"                        _7768 = -1;\n",
+"                        int _8671;\n",
+"                        for (uint _7767 = 0u; _7767 < 3u; _7768 = _8671, _7767++)\n",
+"                        {\n",
+"                            uint _2848 = (lines.words[_2937] >> (2u * _7767)) & 3u;\n",
+"                            if ((_2848 & 2u) == 0u)\n",
+"                            {\n",
+"                                _8671 = _7768;\n",
+"                                continue;\n",
+"                            }\n",
+"                            bool _7770;\n",
+"                            if (_7767 < 2u)\n",
+"                            {\n",
+"                                bool _2863 = ((lines.words[line_at + (_1963 + 86u)] >> _7767) & 1u) != 0u;\n",
+"                                bool _2873;\n",
+"                                if (_2863)\n",
+"                                {\n",
+"                                    _2873 = dot_at.x >= int(lines.words[line_at + ((_1963 + 82u) + _7767)]);\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _2873 = _2863;\n",
+"                                }\n",
+"                                bool _2883;\n",
+"                                if (_2873)\n",
+"                                {\n",
+"                                    _2883 = dot_at.x <= int(lines.words[line_at + ((_1963 + 84u) + _7767)]);\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _2883 = _2873;\n",
+"                                }\n",
+"                                _7770 = _2883;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _7770 = _1925;\n",
+"                            }\n",
+"                            bool _2892 = _7770 == ((_2848 & 1u) != 0u);\n",
+"                            int _7775;\n",
+"                            if (_7768 < 0)\n",
+"                            {\n",
+"                                _7775 = int(_2892);\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                int _7774;\n",
+"                                if ((lines.words[_2937] & 128u) != 0u)\n",
+"                                {\n",
+"                                    _7774 = int((_7768 != 0) || _2892);\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _7774 = int((_7768 != 0) && _2892);\n",
+"                                }\n",
+"                                _7775 = _7774;\n",
+"                            }\n",
+"                            _8671 = _7775;\n",
+"                        }\n",
+"                        _7781 = _7768 != 0;\n",
+"                        break;\n",
+"                    } while(false);\n",
+"                    _2525 = !_7781;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _2525 = _2514;\n",
+"                }\n",
+"                if (_2525)\n",
+"                {\n",
+"                    _8677 = _8077;\n",
+"                    _8314 = lines.words[_2802];\n",
+"                    _8313 = 16777216u;\n",
+"                    break;\n",
+"                }\n",
+"                uint _2975 = line_at;\n",
+"                uint _2977 = _2975 + (_1963 + 71u);\n",
+"                uint _2533 = uint(dot_at.x);\n",
+"                bool _2536 = lines.words[_2977] != 0u;\n",
+"                uint _7787;\n",
+"                if (_2536)\n",
+"                {\n",
+"                    _7787 = _2533 - (_2533 % lines.words[_2977]);\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7787 = _2533;\n",
+"                }\n",
+"                float2 _8732 = select(sub, float2(0.0), bool2(_2536));\n",
+"                uint _2545 = _1963 + 70u;\n",
+"                if (lines.words[line_at + _2545] != 0u)\n",
+"                {\n",
+"                    uint _2991 = line_at + 21u;\n",
+"                    uint _7913;\n",
+"                    if (_1955[_7586] == 0u)\n",
+"                    {\n",
+"                        _7913 = 1u;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        uint _7912;\n",
+"                        if (lines.words[_2991] == 3u)\n",
+"                        {\n",
+"                            bool _7911;\n",
+"                            do\n",
+"                            {\n",
+"                                if (lines.words[line_at + 33u] != 0u)\n",
+"                                {\n",
+"                                    _7911 = true;\n",
+"                                    break;\n",
+"                                }\n",
+"                                uint _3119 = line_at + 32u;\n",
+"                                int _7898;\n",
+"                                _7898 = -1;\n",
+"                                int _8672;\n",
+"                                for (uint _7897 = 0u; _7897 < 3u; _7898 = _8672, _7897++)\n",
+"                                {\n",
+"                                    uint _3030 = (lines.words[_3119] >> (2u * _7897)) & 3u;\n",
+"                                    if ((_3030 & 2u) == 0u)\n",
+"                                    {\n",
+"                                        _8672 = _7898;\n",
+"                                        continue;\n",
+"                                    }\n",
+"                                    bool _7900;\n",
+"                                    if (_7897 < 2u)\n",
+"                                    {\n",
+"                                        bool _3045 = ((lines.words[line_at + 38u] >> _7897) & 1u) != 0u;\n",
+"                                        bool _3055;\n",
+"                                        if (_3045)\n",
+"                                        {\n",
+"                                            _3055 = dot_at.x >= int(lines.words[line_at + (34u + _7897)]);\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            _3055 = _3045;\n",
+"                                        }\n",
+"                                        bool _3065;\n",
+"                                        if (_3055)\n",
+"                                        {\n",
+"                                            _3065 = dot_at.x <= int(lines.words[line_at + (36u + _7897)]);\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            _3065 = _3055;\n",
+"                                        }\n",
+"                                        _7900 = _3065;\n",
+"                                    }\n",
+"                                    else\n",
+"                                    {\n",
+"                                        _7900 = false;\n",
+"                                    }\n",
+"                                    bool _3074 = _7900 == ((_3030 & 1u) != 0u);\n",
+"                                    int _7905;\n",
+"                                    if (_7898 < 0)\n",
+"                                    {\n",
+"                                        _7905 = int(_3074);\n",
+"                                    }\n",
+"                                    else\n",
+"                                    {\n",
+"                                        int _7904;\n",
+"                                        if ((lines.words[_3119] & 128u) != 0u)\n",
+"                                        {\n",
+"                                            _7904 = int((_7898 != 0) || _3074);\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            _7904 = int((_7898 != 0) && _3074);\n",
+"                                        }\n",
+"                                        _7905 = _7904;\n",
+"                                    }\n",
+"                                    _8672 = _7905;\n",
+"                                }\n",
+"                                _7911 = _7898 != 0;\n",
+"                                break;\n",
+"                            } while(false);\n",
+"                            _7912 = uint(!_7911);\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _7912 = lines.words[_2991] & 1u;\n",
+"                        }\n",
+"                        _7913 = _7912;\n",
+"                    }\n",
+"                    uint _2570 = 12u * _7913;\n",
+"                    uint _2571 = 40u + _2570;\n",
+"                    float _2574 = _8732.x;\n",
+"                    bool _7953;\n",
+"                    do\n",
+"                    {\n",
+"                        spvUnsafeArray<int, 2> _3189 = spvUnsafeArray<int, 2>({ int(lines.words[line_at + (_2570 + 46u)]), int(lines.words[line_at + (_2570 + 47u)]) });\n",
+"                        spvUnsafeArray<int, 2> _3157;\n",
+"                        _3157 = _3189;\n",
+"                        int _3314 = int(lines.words[line_at + (_2570 + 44u)]);\n",
+"                        uint _3194 = _2570 + 50u;\n",
+"                        uint _3326 = line_at + _3194;\n",
+"                        int _7942;\n",
+"                        if ((lines.words[_3326] & 1u) != 0u)\n",
+"                        {\n",
+"                            uint _7939;\n",
+"                            do\n",
+"                            {\n",
+"                                bool _3355 = lines.words[line_at + 22u] != 0u;\n",
+"                                uint _3362 = ((lines.words[line_at + _3194] >> uint(1)) & 1u) ^ 1u;\n",
+"                                uint _3366 = _2570 + 48u;\n",
+"                                uint _3378 = (((lines.words[line_at + _3366] + (_7787 * lines.words[line_at + (_2570 + 49u)])) >> uint(10)) << _3362) & (_3355 ? 1023u : 262143u);\n",
+"                                bool _3380 = !_3355;\n",
+"                                bool _3391;\n",
+"                                if (_3380)\n",
+"                                {\n",
+"                                    _3391 = ((lines.words[line_at + (_2570 + 51u)] >> (_3378 >> uint(16))) & 1u) == 0u;\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _3391 = _3380;\n",
+"                                }\n",
+"                                uint _7934;\n",
+"                                if (_3391)\n",
+"                                {\n",
+"                                    _7934 = ((lines.words[line_at + _3366] >> uint(10)) << _3362) & 262143u;\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _7934 = _3378;\n",
+"                                }\n",
+"                                uint _7936;\n",
+"                                if (_3355)\n",
+"                                {\n",
+"                                    uint _3404 = 2u * _7934;\n",
+"                                    uint _3405 = 526336u + _3404;\n",
+"                                    uint _3496 = _3404 + 526337u;\n",
+"                                    _7936 = (((memory.words[_3405 >> uint(2)] >> (8u * (_3405 & 3u))) & 255u) << uint(8)) | ((memory.words[_3496 >> uint(2)] >> (8u * (_3496 & 3u))) & 255u);\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    uint _3525 = (2u * _7934) & 524286u;\n",
+"                                    uint _3535 = _3525 + 1u;\n",
+"                                    _7936 = (((memory.words[_3525 >> uint(2)] >> (8u * (_3525 & 3u))) & 255u) << uint(8)) | ((memory.words[_3535 >> uint(2)] >> (8u * (_3535 & 3u))) & 255u);\n",
+"                                }\n",
+"                                if (_3362 == 0u)\n",
+"                                {\n",
+"                                    _7939 = (uint((int(_7936 & 16383u) - int(_7936 & 16384u)) * 64) & 16777215u) | ((_7936 & 32768u) << uint(16));\n",
+"                                    break;\n",
+"                                }\n",
+"                                uint _7938;\n",
+"                                if (_3355)\n",
+"                                {\n",
+"                                    uint _3433 = 2u * ((_7934 + 1u) & 1023u);\n",
+"                                    uint _3434 = 526336u + _3433;\n",
+"                                    uint _3584 = _3433 + 526337u;\n",
+"                                    _7938 = (((memory.words[_3434 >> uint(2)] >> (8u * (_3434 & 3u))) & 255u) << uint(8)) | ((memory.words[_3584 >> uint(2)] >> (8u * (_3584 & 3u))) & 255u);\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    uint _3613 = ((2u * _7934) + 2u) & 524286u;\n",
+"                                    uint _3623 = _3613 + 1u;\n",
+"                                    _7938 = (((memory.words[_3613 >> uint(2)] >> (8u * (_3613 & 3u))) & 255u) << uint(8)) | ((memory.words[_3623 >> uint(2)] >> (8u * (_3623 & 3u))) & 255u);\n",
+"                                }\n",
+"                                _7939 = (_7936 << uint(16)) | _7938;\n",
+"                                break;\n",
+"                            } while(false);\n",
+"                            if ((_7939 >> uint(31)) != 0u)\n",
+"                            {\n",
+"                                _7953 = false;\n",
+"                                break;\n",
+"                            }\n",
+"                            int _3663 = int(_7939 & 8388607u) - int(_7939 & 8388608u);\n",
+"                            uint _3212 = (lines.words[_3326] >> uint(2)) & 3u;\n",
+"                            int _7943;\n",
+"                            if (_3212 == 3u)\n",
+"                            {\n",
+"                                _7943 = _3663 * 4;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                if (_3212 != 2u)\n",
+"                                {\n",
+"                                    _3157[0] = _3663;\n",
+"                                }\n",
+"                                if (_3212 != 1u)\n",
+"                                {\n",
+"                                    _3157[1] = _3663;\n",
+"                                }\n",
+"                                _7943 = _3314;\n",
+"                            }\n",
+"                            _7942 = _7943;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _7942 = _3314;\n",
+"                        }\n",
+"                        for (uint _7940 = 0u; _7940 < 2u; _7940++)\n",
+"                        {\n",
+"                            int _3669 = int(lines.words[line_at + ((_2570 + 42u) + _7940)]);\n",
+"                            int _7951;\n",
+"                            if (_7940 == 0u)\n",
+"                            {\n",
+"                                _7951 = _7942;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _7951 = int(lines.words[line_at + (_2570 + 45u)]);\n",
+"                            }\n",
+"                            ResType _3709;\n",
+"                            _3709._m0 = _3157[_7940] * ((int(lines.words[line_at + (_2571 + _7940)]) + (int(_7787) * _3669)) + int(floor(_2574 * float(_3669))));\n",
+"                            _3709._m1 = mulhi(_3157[_7940], ((int(lines.words[line_at + (_2571 + _7940)]) + (int(_7787) * _3669)) + int(floor(_2574 * float(_3669)))));\n",
+"                            _2462[_7940] = _7951 + ((_3709._m1 << 16) | int(uint(_3709._m0) >> uint(16)));\n",
+"                        }\n",
+"                        _7953 = true;\n",
+"                        break;\n",
+"                    } while(false);\n",
+"                    bool _2577 = !_7953;\n",
+"                    int2 _8122;\n",
+"                    if (_2577)\n",
+"                    {\n",
+"                        bool _2583 = (_1955[_7586] != 4u) || (lines.words[_2991] != 2u);\n",
+"                        bool _2593;\n",
+"                        int2 _8123;\n",
+"                        if (!_2583)\n",
+"                        {\n",
+"                            bool _7997;\n",
+"                            do\n",
+"                            {\n",
+"                                spvUnsafeArray<int, 2> _3753 = spvUnsafeArray<int, 2>({ int(lines.words[line_at + 58u]), int(lines.words[line_at + 59u]) });\n",
+"                                spvUnsafeArray<int, 2> _3721;\n",
+"                                _3721 = _3753;\n",
+"                                int _3878 = int(lines.words[line_at + 56u]);\n",
+"                                uint _3890 = line_at + 62u;\n",
+"                                int _7986;\n",
+"                                if ((lines.words[_3890] & 1u) != 0u)\n",
+"                                {\n",
+"                                    uint _7983;\n",
+"                                    do\n",
+"                                    {\n",
+"                                        bool _3919 = lines.words[line_at + 22u] != 0u;\n",
+"                                        uint _3926 = ((lines.words[line_at + 62u] >> uint(1)) & 1u) ^ 1u;\n",
+"                                        uint _3942 = (((lines.words[line_at + 60u] + (_7787 * lines.words[line_at + 61u])) >> uint(10)) << _3926) & (_3919 ? 1023u : 262143u);\n",
+"                                        bool _3944 = !_3919;\n",
+"                                        bool _3955;\n",
+"                                        if (_3944)\n",
+"                                        {\n",
+"                                            _3955 = ((lines.words[line_at + 63u] >> (_3942 >> uint(16))) & 1u) == 0u;\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            _3955 = _3944;\n",
+"                                        }\n",
+"                                        uint _7978;\n",
+"                                        if (_3955)\n",
+"                                        {\n",
+"                                            _7978 = ((lines.words[line_at + 60u] >> uint(10)) << _3926) & 262143u;\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            _7978 = _3942;\n",
+"                                        }\n",
+"                                        uint _7980;\n",
+"                                        if (_3919)\n",
+"                                        {\n",
+"                                            uint _3968 = 2u * _7978;\n",
+"                                            uint _3969 = 526336u + _3968;\n",
+"                                            uint _4060 = _3968 + 526337u;\n",
+"                                            _7980 = (((memory.words[_3969 >> uint(2)] >> (8u * (_3969 & 3u))) & 255u) << uint(8)) | ((memory.words[_4060 >> uint(2)] >> (8u * (_4060 & 3u))) & 255u);\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            uint _4089 = (2u * _7978) & 524286u;\n",
+"                                            uint _4099 = _4089 + 1u;\n",
+"                                            _7980 = (((memory.words[_4089 >> uint(2)] >> (8u * (_4089 & 3u))) & 255u) << uint(8)) | ((memory.words[_4099 >> uint(2)] >> (8u * (_4099 & 3u))) & 255u);\n",
+"                                        }\n",
+"                                        if (_3926 == 0u)\n",
+"                                        {\n",
+"                                            _7983 = (uint((int(_7980 & 16383u) - int(_7980 & 16384u)) * 64) & 16777215u) | ((_7980 & 32768u) << uint(16));\n",
+"                                            break;\n",
+"                                        }\n",
+"                                        uint _7982;\n",
+"                                        if (_3919)\n",
+"                                        {\n",
+"                                            uint _3997 = 2u * ((_7978 + 1u) & 1023u);\n",
+"                                            uint _3998 = 526336u + _3997;\n",
+"                                            uint _4148 = _3997 + 526337u;\n",
+"                                            _7982 = (((memory.words[_3998 >> uint(2)] >> (8u * (_3998 & 3u))) & 255u) << uint(8)) | ((memory.words[_4148 >> uint(2)] >> (8u * (_4148 & 3u))) & 255u);\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            uint _4177 = ((2u * _7978) + 2u) & 524286u;\n",
+"                                            uint _4187 = _4177 + 1u;\n",
+"                                            _7982 = (((memory.words[_4177 >> uint(2)] >> (8u * (_4177 & 3u))) & 255u) << uint(8)) | ((memory.words[_4187 >> uint(2)] >> (8u * (_4187 & 3u))) & 255u);\n",
+"                                        }\n",
+"                                        _7983 = (_7980 << uint(16)) | _7982;\n",
+"                                        break;\n",
+"                                    } while(false);\n",
+"                                    if ((_7983 >> uint(31)) != 0u)\n",
+"                                    {\n",
+"                                        _7997 = false;\n",
+"                                        break;\n",
+"                                    }\n",
+"                                    int _4227 = int(_7983 & 8388607u) - int(_7983 & 8388608u);\n",
+"                                    uint _3776 = (lines.words[_3890] >> uint(2)) & 3u;\n",
+"                                    int _7987;\n",
+"                                    if (_3776 == 3u)\n",
+"                                    {\n",
+"                                        _7987 = _4227 * 4;\n",
+"                                    }\n",
+"                                    else\n",
+"                                    {\n",
+"                                        if (_3776 != 2u)\n",
+"                                        {\n",
+"                                            _3721[0] = _4227;\n",
+"                                        }\n",
+"                                        if (_3776 != 1u)\n",
+"                                        {\n",
+"                                            _3721[1] = _4227;\n",
+"                                        }\n",
+"                                        _7987 = _3878;\n",
+"                                    }\n",
+"                                    _7986 = _7987;\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _7986 = _3878;\n",
+"                                }\n",
+"                                for (uint _7984 = 0u; _7984 < 2u; _7984++)\n",
+"                                {\n",
+"                                    int _4233 = int(lines.words[line_at + (54u + _7984)]);\n",
+"                                    int _7995;\n",
+"                                    if (_7984 == 0u)\n",
+"                                    {\n",
+"                                        _7995 = _7986;\n",
+"                                    }\n",
+"                                    else\n",
+"                                    {\n",
+"                                        _7995 = int(lines.words[line_at + 57u]);\n",
+"                                    }\n",
+"                                    ResType _4273;\n",
+"                                    _4273._m0 = _3721[_7984] * ((int(lines.words[line_at + (52u + _7984)]) + (int(_7787) * _4233)) + int(floor(_2574 * float(_4233))));\n",
+"                                    _4273._m1 = mulhi(_3721[_7984], ((int(lines.words[line_at + (52u + _7984)]) + (int(_7787) * _4233)) + int(floor(_2574 * float(_4233)))));\n",
+"                                    _2466[_7984] = _7995 + ((_4273._m1 << 16) | int(uint(_4273._m0) >> uint(16)));\n",
+"                                }\n",
+"                                _7997 = true;\n",
+"                                break;\n",
+"                            } while(false);\n",
+"                            _8123 = _2466;\n",
+"                            _2593 = !_7997;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _8123 = _2462;\n",
+"                            _2593 = _2583;\n",
+"                        }\n",
+"                        if (_2593)\n",
+"                        {\n",
+"                            _8677 = _8077;\n",
+"                            _8314 = lines.words[_2802];\n",
+"                            _8313 = 16777216u;\n",
+"                            break;\n",
+"                        }\n",
+"                        _8122 = _8123;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _8122 = _2462;\n",
+"                    }\n",
+"                    uint _8733 = _2577 ? 1u : _7913;\n",
+"                    float _2598 = _8732.y;\n",
+"                    bool _2599 = _2598 > 0.0;\n",
+"                    bool _2609;\n",
+"                    if (_2599)\n",
+"                    {\n",
+"                        _2609 = (uint(dot_at.y) + 1u) < place.height;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _2609 = _2599;\n",
+"                    }\n",
+"                    int2 _8168;\n",
+"                    int2 _8680;\n",
+"                    if (_2609)\n",
+"                    {\n",
+"                        uint _2611 = line_at;\n",
+"                        line_at += 184u;\n",
+"                        bool _2616 = lines.words[line_at + _2508] != 0u;\n",
+"                        bool _2623;\n",
+"                        if (_2616)\n",
+"                        {\n",
+"                            _2623 = lines.words[line_at + _2545] != 0u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _2623 = _2616;\n",
+"                        }\n",
+"                        bool _2634;\n",
+"                        int2 _8065;\n",
+"                        if (_2623)\n",
+"                        {\n",
+"                            uint _2626 = 12u * _8733;\n",
+"                            uint _2627 = 40u + _2626;\n",
+"                            bool _8064;\n",
+"                            do\n",
+"                            {\n",
+"                                spvUnsafeArray<int, 2> _4331 = spvUnsafeArray<int, 2>({ int(lines.words[line_at + (_2626 + 46u)]), int(lines.words[line_at + (_2626 + 47u)]) });\n",
+"                                spvUnsafeArray<int, 2> _4299;\n",
+"                                _4299 = _4331;\n",
+"                                int _4456 = int(lines.words[line_at + (_2626 + 44u)]);\n",
+"                                uint _4336 = _2626 + 50u;\n",
+"                                uint _4468 = line_at + _4336;\n",
+"                                int _8053;\n",
+"                                if ((lines.words[_4468] & 1u) != 0u)\n",
+"                                {\n",
+"                                    uint _8050;\n",
+"                                    do\n",
+"                                    {\n",
+"                                        bool _4497 = lines.words[line_at + 22u] != 0u;\n",
+"                                        uint _4504 = ((lines.words[line_at + _4336] >> uint(1)) & 1u) ^ 1u;\n",
+"                                        uint _4508 = _2626 + 48u;\n",
+"                                        uint _4520 = (((lines.words[line_at + _4508] + (_7787 * lines.words[line_at + (_2626 + 49u)])) >> uint(10)) << _4504) & (_4497 ? 1023u : 262143u);\n",
+"                                        bool _4522 = !_4497;\n",
+"                                        bool _4533;\n",
+"                                        if (_4522)\n",
+"                                        {\n",
+"                                            _4533 = ((lines.words[line_at + (_2626 + 51u)] >> (_4520 >> uint(16))) & 1u) == 0u;\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            _4533 = _4522;\n",
+"                                        }\n",
+"                                        uint _8045;\n",
+"                                        if (_4533)\n",
+"                                        {\n",
+"                                            _8045 = ((lines.words[line_at + _4508] >> uint(10)) << _4504) & 262143u;\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            _8045 = _4520;\n",
+"                                        }\n",
+"                                        uint _8047;\n",
+"                                        if (_4497)\n",
+"                                        {\n",
+"                                            uint _4546 = 2u * _8045;\n",
+"                                            uint _4547 = 526336u + _4546;\n",
+"                                            uint _4638 = _4546 + 526337u;\n",
+"                                            _8047 = (((memory.words[_4547 >> uint(2)] >> (8u * (_4547 & 3u))) & 255u) << uint(8)) | ((memory.words[_4638 >> uint(2)] >> (8u * (_4638 & 3u))) & 255u);\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            uint _4667 = (2u * _8045) & 524286u;\n",
+"                                            uint _4677 = _4667 + 1u;\n",
+"                                            _8047 = (((memory.words[_4667 >> uint(2)] >> (8u * (_4667 & 3u))) & 255u) << uint(8)) | ((memory.words[_4677 >> uint(2)] >> (8u * (_4677 & 3u))) & 255u);\n",
+"                                        }\n",
+"                                        if (_4504 == 0u)\n",
+"                                        {\n",
+"                                            _8050 = (uint((int(_8047 & 16383u) - int(_8047 & 16384u)) * 64) & 16777215u) | ((_8047 & 32768u) << uint(16));\n",
+"                                            break;\n",
+"                                        }\n",
+"                                        uint _8049;\n",
+"                                        if (_4497)\n",
+"                                        {\n",
+"                                            uint _4575 = 2u * ((_8045 + 1u) & 1023u);\n",
+"                                            uint _4576 = 526336u + _4575;\n",
+"                                            uint _4726 = _4575 + 526337u;\n",
+"                                            _8049 = (((memory.words[_4576 >> uint(2)] >> (8u * (_4576 & 3u))) & 255u) << uint(8)) | ((memory.words[_4726 >> uint(2)] >> (8u * (_4726 & 3u))) & 255u);\n",
+"                                        }\n",
+"                                        else\n",
+"                                        {\n",
+"                                            uint _4755 = ((2u * _8045) + 2u) & 524286u;\n",
+"                                            uint _4765 = _4755 + 1u;\n",
+"                                            _8049 = (((memory.words[_4755 >> uint(2)] >> (8u * (_4755 & 3u))) & 255u) << uint(8)) | ((memory.words[_4765 >> uint(2)] >> (8u * (_4765 & 3u))) & 255u);\n",
+"                                        }\n",
+"                                        _8050 = (_8047 << uint(16)) | _8049;\n",
+"                                        break;\n",
+"                                    } while(false);\n",
+"                                    if ((_8050 >> uint(31)) != 0u)\n",
+"                                    {\n",
+"                                        _8064 = false;\n",
+"                                        break;\n",
+"                                    }\n",
+"                                    int _4805 = int(_8050 & 8388607u) - int(_8050 & 8388608u);\n",
+"                                    uint _4354 = (lines.words[_4468] >> uint(2)) & 3u;\n",
+"                                    int _8054;\n",
+"                                    if (_4354 == 3u)\n",
+"                                    {\n",
+"                                        _8054 = _4805 * 4;\n",
+"                                    }\n",
+"                                    else\n",
+"                                    {\n",
+"                                        if (_4354 != 2u)\n",
+"                                        {\n",
+"                                            _4299[0] = _4805;\n",
+"                                        }\n",
+"                                        if (_4354 != 1u)\n",
+"                                        {\n",
+"                                            _4299[1] = _4805;\n",
+"                                        }\n",
+"                                        _8054 = _4456;\n",
+"                                    }\n",
+"                                    _8053 = _8054;\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _8053 = _4456;\n",
+"                                }\n",
+"                                for (uint _8051 = 0u; _8051 < 2u; _8051++)\n",
+"                                {\n",
+"                                    int _4811 = int(lines.words[line_at + ((_2626 + 42u) + _8051)]);\n",
+"                                    int _8062;\n",
+"                                    if (_8051 == 0u)\n",
+"                                    {\n",
+"                                        _8062 = _8053;\n",
+"                                    }\n",
+"                                    else\n",
+"                                    {\n",
+"                                        _8062 = int(lines.words[line_at + (_2626 + 45u)]);\n",
+"                                    }\n",
+"                                    ResType _4851;\n",
+"                                    _4851._m0 = _4299[_8051] * ((int(lines.words[line_at + (_2627 + _8051)]) + (int(_7787) * _4811)) + int(floor(_2574 * float(_4811))));\n",
+"                                    _4851._m1 = mulhi(_4299[_8051], ((int(lines.words[line_at + (_2627 + _8051)]) + (int(_7787) * _4811)) + int(floor(_2574 * float(_4811)))));\n",
+"                                    _2475[_8051] = _8062 + ((_4851._m1 << 16) | int(uint(_4851._m0) >> uint(16)));\n",
+"                                }\n",
+"                                _8064 = true;\n",
+"                                break;\n",
+"                            } while(false);\n",
+"                            _8065 = _2475;\n",
+"                            _2634 = _8064;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _8065 = _8077;\n",
+"                            _2634 = _2623;\n",
+"                        }\n",
+"                        line_at = _2611;\n",
+"                        int2 _2638 = _8065 - _8122;\n",
+"                        int2 _2639 = abs(_2638);\n",
+"                        bool _2649;\n",
+"                        if (_2634)\n",
+"                        {\n",
+"                            _2649 = max(_2639.x, _2639.y) < 65536;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _2649 = _2634;\n",
+"                        }\n",
+"                        int2 _8169;\n",
+"                        if (_2649)\n",
+"                        {\n",
+"                            _8169 = _8122 + int2(floor(float2(_2638) * _2598));\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _8169 = _8122;\n",
+"                        }\n",
+"                        _8680 = _8065;\n",
+"                        _8168 = _8169;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _8680 = _8077;\n",
+"                        _8168 = _8122;\n",
+"                    }\n",
+"                    surface_at = lines.words[line_at + ((_1963 + 68u) + _8733)] * 40u;\n",
+"                    uint _2673 = uint(_8168.x) >> uint(10);\n",
+"                    uint _2677 = uint(_8168.y) >> uint(10);\n",
+"                    uint _8305;\n",
+"                    uint _8306;\n",
+"                    do\n",
+"                    {\n",
+"                        uint _8276;\n",
+"                        uint _8281;\n",
+"                        uint _8283;\n",
+"                        uint _8294;\n",
+"                        if (surfaces.words[surface_at + 1u] != 0u)\n",
+"                        {\n",
+"                            bool _4943 = surfaces.words[surface_at + 16u] >= 2u;\n",
+"                            bool _4956;\n",
+"                            if (_4943)\n",
+"                            {\n",
+"                                bool _4947 = _2673 >= surfaces.words[surface_at + 17u];\n",
+"                                bool _4954;\n",
+"                                if (!_4947)\n",
+"                                {\n",
+"                                    _4954 = _2677 >= surfaces.words[surface_at + 18u];\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _4954 = _4947;\n",
+"                                }\n",
+"                                _4956 = _4954;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _4956 = _4943;\n",
+"                            }\n",
+"                            if (_4956)\n",
+"                            {\n",
+"                                _8306 = lines.words[_2802];\n",
+"                                _8305 = 16777216u;\n",
+"                                break;\n",
+"                            }\n",
+"                            _8294 = surfaces.words[surface_at + 5u];\n",
+"                            _8283 = surfaces.words[surface_at + 4u];\n",
+"                            _8281 = ((_2677 & (surfaces.words[surface_at + 3u] - 1u)) * surfaces.words[surface_at + 2u]) + (_2673 & (surfaces.words[surface_at + 2u] - 1u));\n",
+"                            _8276 = surfaces.words[surface_at + 6u];\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            uint _5386 = surface_at + 7u;\n",
+"                            uint _4976 = 1u << surfaces.words[_5386];\n",
+"                            bool _4978 = surfaces.words[surface_at + 16u] != 0u;\n",
+"                            bool _4991;\n",
+"                            if (_4978)\n",
+"                            {\n",
+"                                bool _4982 = _2673 >= surfaces.words[surface_at + 17u];\n",
+"                                bool _4989;\n",
+"                                if (!_4982)\n",
+"                                {\n",
+"                                    _4989 = _2677 >= surfaces.words[surface_at + 18u];\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _4989 = _4982;\n",
+"                                }\n",
+"                                _4991 = _4989;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _4991 = _4978;\n",
+"                            }\n",
+"                            bool _4997;\n",
+"                            if (_4991)\n",
+"                            {\n",
+"                                _4997 = surfaces.words[surface_at + 16u] >= 2u;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _4997 = _4991;\n",
+"                            }\n",
+"                            if (_4997)\n",
+"                            {\n",
+"                                _8306 = lines.words[_2802];\n",
+"                                _8305 = 16777216u;\n",
+"                                break;\n",
+"                            }\n",
+"                            uint _5001 = _2673 / 512u;\n",
+"                            uint _5003 = _2677 / 512u;\n",
+"                            uint _5421 = surface_at + 9u;\n",
+"                            uint _5428 = surface_at + 10u;\n",
+"                            uint _5435 = surface_at + 11u;\n",
+"                            uint _5034 = 512u >> surfaces.words[_5386];\n",
+"                            uint _5053 = ((_5034 * ((((surfaces.words[surface_at + (24u + ((((_5003 / surfaces.words[_5428]) % surfaces.words[_5435]) * surfaces.words[_5435]) + ((_5001 / surfaces.words[_5421]) % surfaces.words[_5435])))] + ((_5003 % surfaces.words[_5428]) * surfaces.words[_5421])) + (_5001 % surfaces.words[_5421])) * _5034) + ((_2677 % 512u) >> surfaces.words[_5386]))) + ((_2673 % 512u) >> surfaces.words[_5386])) * surfaces.words[surface_at + 8u];\n",
+"                            bool _5055 = !_4991;\n",
+"                            bool _5065;\n",
+"                            if (_5055)\n",
+"                            {\n",
+"                                _5065 = ((surfaces.words[surface_at + 14u] >> ((_5053 >> uint(17)) & 3u)) & 1u) == 0u;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _5065 = _5055;\n",
+"                            }\n",
+"                            if (_5065)\n",
+"                            {\n",
+"                                _8306 = lines.words[_2802];\n",
+"                                _8305 = 16777216u;\n",
+"                                break;\n",
+"                            }\n",
+"                            uint _8230;\n",
+"                            if (_4991)\n",
+"                            {\n",
+"                                _8230 = surfaces.words[surface_at + 19u];\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                uint _5470 = _5053 & 524286u;\n",
+"                                uint _5480 = _5470 + 1u;\n",
+"                                _8230 = (((memory.words[_5470 >> uint(2)] >> (8u * (_5470 & 3u))) & 255u) << uint(8)) | ((memory.words[_5480 >> uint(2)] >> (8u * (_5480 & 3u))) & 255u);\n",
+"                            }\n",
+"                            uint _5509 = surface_at + 20u;\n",
+"                            uint _8233;\n",
+"                            uint _8255;\n",
+"                            uint _8279;\n",
+"                            uint _8297;\n",
+"                            if ((surfaces.words[surface_at + 8u] == 4u) && _5055)\n",
+"                            {\n",
+"                                uint _5523 = (_5053 + 2u) & 524286u;\n",
+"                                uint _5533 = _5523 + 1u;\n",
+"                                _8297 = (_8230 & 127u) * 16u;\n",
+"                                _8279 = (_8230 >> uint(13)) & 1u;\n",
+"                                _8255 = ((((memory.words[_5523 >> uint(2)] >> (8u * (_5523 & 3u))) & 255u) << uint(8)) | ((memory.words[_5533 >> uint(2)] >> (8u * (_5533 & 3u))) & 255u)) & 32767u;\n",
+"                                _8233 = _8230 >> uint(14);\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                bool _5098 = (surfaces.words[_5509] & 16384u) != 0u;\n",
+"                                uint _8231;\n",
+"                                if (_5098)\n",
+"                                {\n",
+"                                    _8231 = 0u;\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _8231 = (_8230 >> uint(10)) & 3u;\n",
+"                                }\n",
+"                                uint _5110 = _8230 & (_5098 ? 4095u : 1023u);\n",
+"                                uint _8257;\n",
+"                                if (_4976 == 16u)\n",
+"                                {\n",
+"                                    _8257 = ((_5110 * 4u) + (surfaces.words[_5509] & 3u)) + ((surfaces.words[_5509] & (_5098 ? 16u : 28u)) << uint(10));\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _8257 = _5110 | ((surfaces.words[_5509] & (_5098 ? 28u : 31u)) << uint(10));\n",
+"                                }\n",
+"                                uint _8232;\n",
+"                                if (surfaces.words[surface_at] != 0u)\n",
+"                                {\n",
+"                                    _8232 = (_8230 >> uint(12)) * 256u;\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _8232 = ((_8230 >> uint(12)) | ((surfaces.words[_5509] >> uint(1)) & 112u)) * 16u;\n",
+"                                }\n",
+"                                _8297 = _8232;\n",
+"                                _8279 = (surfaces.words[_5509] >> uint(9)) & 1u;\n",
+"                                _8255 = _8257;\n",
+"                                _8233 = _8231;\n",
+"                            }\n",
+"                            uint _8252;\n",
+"                            if ((_8233 & 1u) != 0u)\n",
+"                            {\n",
+"                                _8252 = _2673 ^ (_4976 - 1u);\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _8252 = _2673;\n",
+"                            }\n",
+"                            uint _8250;\n",
+"                            if ((_8233 & 2u) != 0u)\n",
+"                            {\n",
+"                                _8250 = _2677 ^ (_4976 - 1u);\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _8250 = _2677;\n",
+"                            }\n",
+"                            uint _5174 = _4976 - 1u;\n",
+"                            _8294 = _8297;\n",
+"                            _8283 = _8255 * 32u;\n",
+"                            _8281 = ((((((_8250 & _5174) >> uint(3)) * (_4976 >> uint(3))) + ((_8252 & _5174) >> uint(3))) * 64u) + ((_8250 & 7u) * 8u)) + (_8252 & 7u);\n",
+"                            _8276 = _8279;\n",
+"                        }\n",
+"                        uint _8308;\n",
+"                        if (surfaces.words[surface_at + 21u] != 0u)\n",
+"                        {\n",
+"                            _8308 = (lines.words[_2802] & 6u) | _8276;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _8308 = lines.words[_2802];\n",
+"                        }\n",
+"                        uint _8284;\n",
+"                        uint _8286;\n",
+"                        if (surfaces.words[surface_at] == 0u)\n",
+"                        {\n",
+"                            uint _5211 = _8283 + (_8281 / 2u);\n",
+"                            uint _5213 = _5211 & 524287u;\n",
+"                            _8286 = (((memory.words[_5213 >> uint(2)] >> (8u * (_5213 & 3u))) & 255u) >> (((_8281 & 1u) != 0u) ? 0u : 4u)) & 15u;\n",
+"                            _8284 = _5211;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            uint _8285;\n",
+"                            uint _8287;\n",
+"                            if (surfaces.words[surface_at] == 1u)\n",
+"                            {\n",
+"                                uint _5227 = _8283 + _8281;\n",
+"                                uint _5229 = _5227 & 524287u;\n",
+"                                _8287 = (memory.words[_5229 >> uint(2)] >> (8u * (_5229 & 3u))) & 255u;\n",
+"                                _8285 = _5227;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                uint _5238 = _8283 + (_8281 * ((surfaces.words[surface_at] == 4u) ? 4u : 2u));\n",
+"                                uint _5591 = _5238 & 524286u;\n",
+"                                uint _5601 = _5591 + 1u;\n",
+"                                _8287 = (((memory.words[_5591 >> uint(2)] >> (8u * (_5591 & 3u))) & 255u) << uint(8)) | ((memory.words[_5601 >> uint(2)] >> (8u * (_5601 & 3u))) & 255u);\n",
+"                                _8285 = _5238;\n",
+"                            }\n",
+"                            _8286 = _8287;\n",
+"                            _8284 = _8285;\n",
+"                        }\n",
+"                        if (((surfaces.words[surface_at + 15u] >> ((_8284 >> uint(17)) & 3u)) & 1u) == 0u)\n",
+"                        {\n",
+"                            _8306 = _8308;\n",
+"                            _8305 = 16777216u;\n",
+"                            break;\n",
+"                        }\n",
+"                        bool _5253 = surfaces.words[surface_at] == 2u;\n",
+"                        uint _8288;\n",
+"                        if (_5253)\n",
+"                        {\n",
+"                            _8288 = _8286 & 2047u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _8288 = _8286;\n",
+"                        }\n",
+"                        bool _5259 = surfaces.words[surface_at + 12u] == 0u;\n",
+"                        bool _5273;\n",
+"                        if (_5259)\n",
+"                        {\n",
+"                            bool _8289;\n",
+"                            if (surfaces.words[surface_at] >= 3u)\n",
+"                            {\n",
+"                                _8289 = (_8288 & 32768u) == 0u;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _8289 = _8288 == 0u;\n",
+"                            }\n",
+"                            _5273 = _8289;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _5273 = _5259;\n",
+"                        }\n",
+"                        if (_5273)\n",
+"                        {\n",
+"                            _8306 = _8308;\n",
+"                            _8305 = 16777216u;\n",
+"                            break;\n",
+"                        }\n",
+"                        if (surfaces.words[surface_at] == 4u)\n",
+"                        {\n",
+"                            uint _5644 = (_8284 + 2u) & 524286u;\n",
+"                            uint _5654 = _5644 + 1u;\n",
+"                            _8306 = _8308;\n",
+"                            _8305 = ((((memory.words[_5644 >> uint(2)] >> (8u * (_5644 & 3u))) & 255u) << uint(8)) | ((memory.words[_5654 >> uint(2)] >> (8u * (_5654 & 3u))) & 255u)) | ((_8288 & 255u) << uint(16));\n",
+"                            break;\n",
+"                        }\n",
+"                        if (surfaces.words[surface_at] == 3u)\n",
+"                        {\n",
+"                            _8306 = _8308;\n",
+"                            _8305 = (((_8288 & 31u) << uint(3)) | ((_8288 & 992u) << uint(6))) | ((_8288 & 31744u) << uint(9));\n",
+"                            break;\n",
+"                        }\n",
+"                        _8306 = _8308;\n",
+"                        _8305 = palettes.words[(lines.words[line_at + 15u] * 2048u) + (((surfaces.words[surface_at + 13u] + (_5253 ? 0u : _8294)) + _8288) & 2047u)] & 16777215u;\n",
+"                        break;\n",
+"                    } while(false);\n",
+"                    _8677 = _8680;\n",
+"                    _8314 = _8306;\n",
+"                    _8313 = _8305;\n",
+"                    break;\n",
+"                }\n",
+"                uint _5721 = line_at + (_1963 + 72u);\n",
+"                uint _5728 = line_at + (_1963 + 73u);\n",
+"                uint _5735 = line_at + (_1963 + 74u);\n",
+"                uint _5742 = line_at + (_1963 + 75u);\n",
+"                bool _2696 = _8732.y > 0.0;\n",
+"                bool _2706;\n",
+"                if (_2696)\n",
+"                {\n",
+"                    _2706 = (uint(dot_at.y) + 1u) < place.height;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _2706 = _2696;\n",
+"                }\n",
+"                float2 _7789;\n",
+"                if (_2706)\n",
+"                {\n",
+"                    int2 _2725 = abs(int2(int(lines.words[line_at + (_1963 + 256u)] - lines.words[_5721]), int((lines.words[line_at + (_1963 + 257u)] - lines.words[_5728]) - lines.words[_5742])));\n",
+"                    float2 _7790;\n",
+"                    if (max(_2725.x, _2725.y) > 524288)\n",
+"                    {\n",
+"                        float2 _7524 = _8732;\n",
+"                        _7524.y = 0.0;\n",
+"                        _7790 = _7524;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _7790 = _8732;\n",
+"                    }\n",
+"                    _7789 = _7790;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7789 = _8732;\n",
+"                }\n",
+"                uint _2751 = ((lines.words[_5721] + (_7787 * lines.words[_5735])) + uint(int(floor(_7789.x * float(int(lines.words[_5735])))))) >> uint(16);\n",
+"                uint _2762 = lines.words[_5728] + uint(int(floor(_7789.y * float(int(lines.words[_5742])))));\n",
+"                uint _2764 = _1963 + 76u;\n",
+"                uint _7793;\n",
+"                if (lines.words[line_at + _2764] != 0u)\n",
+"                {\n",
+"                    uint _2780 = (lines.words[line_at + _2764] - 1u) + ((4u * (_7787 / 8u)) * (1u + lines.words[line_at + (_1963 + 77u)]));\n",
+"                    uint _5799 = _2780 & 524286u;\n",
+"                    uint _5809 = _5799 + 1u;\n",
+"                    uint _5838 = (_2780 + 2u) & 524286u;\n",
+"                    uint _5848 = _5838 + 1u;\n",
+"                    uint _5792 = (((((memory.words[_5799 >> uint(2)] >> (8u * (_5799 & 3u))) & 255u) << uint(8)) | ((memory.words[_5809 >> uint(2)] >> (8u * (_5809 & 3u))) & 255u)) << uint(16)) | ((((memory.words[_5838 >> uint(2)] >> (8u * (_5838 & 3u))) & 255u) << uint(8)) | ((memory.words[_5848 >> uint(2)] >> (8u * (_5848 & 3u))) & 255u));\n",
+"                    _7793 = _2762 + uint(int(_5792 & 67108863u) - int(_5792 & 67108864u));\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7793 = _2762;\n",
+"                }\n",
+"                surface_at = lines.words[line_at + (_1963 + 68u)] * 40u;\n",
+"                uint _2791 = _7793 >> uint(16);\n",
+"                uint _7889;\n",
+"                uint _7890;\n",
+"                do\n",
+"                {\n",
+"                    uint _7860;\n",
+"                    uint _7865;\n",
+"                    uint _7867;\n",
+"                    uint _7878;\n",
+"                    if (surfaces.words[surface_at + 1u] != 0u)\n",
+"                    {\n",
+"                        bool _5971 = surfaces.words[surface_at + 16u] >= 2u;\n",
+"                        bool _5984;\n",
+"                        if (_5971)\n",
+"                        {\n",
+"                            bool _5975 = _2751 >= surfaces.words[surface_at + 17u];\n",
+"                            bool _5982;\n",
+"                            if (!_5975)\n",
+"                            {\n",
+"                                _5982 = _2791 >= surfaces.words[surface_at + 18u];\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _5982 = _5975;\n",
+"                            }\n",
+"                            _5984 = _5982;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _5984 = _5971;\n",
+"                        }\n",
+"                        if (_5984)\n",
+"                        {\n",
+"                            _7890 = lines.words[_2802];\n",
+"                            _7889 = 16777216u;\n",
+"                            break;\n",
+"                        }\n",
+"                        _7878 = surfaces.words[surface_at + 5u];\n",
+"                        _7867 = surfaces.words[surface_at + 4u];\n",
+"                        _7865 = ((_2791 & (surfaces.words[surface_at + 3u] - 1u)) * surfaces.words[surface_at + 2u]) + (_2751 & (surfaces.words[surface_at + 2u] - 1u));\n",
+"                        _7860 = surfaces.words[surface_at + 6u];\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        uint _6414 = surface_at + 7u;\n",
+"                        uint _6004 = 1u << surfaces.words[_6414];\n",
+"                        bool _6006 = surfaces.words[surface_at + 16u] != 0u;\n",
+"                        bool _6019;\n",
+"                        if (_6006)\n",
+"                        {\n",
+"                            bool _6010 = _2751 >= surfaces.words[surface_at + 17u];\n",
+"                            bool _6017;\n",
+"                            if (!_6010)\n",
+"                            {\n",
+"                                _6017 = _2791 >= surfaces.words[surface_at + 18u];\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _6017 = _6010;\n",
+"                            }\n",
+"                            _6019 = _6017;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _6019 = _6006;\n",
+"                        }\n",
+"                        bool _6025;\n",
+"                        if (_6019)\n",
+"                        {\n",
+"                            _6025 = surfaces.words[surface_at + 16u] >= 2u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _6025 = _6019;\n",
+"                        }\n",
+"                        if (_6025)\n",
+"                        {\n",
+"                            _7890 = lines.words[_2802];\n",
+"                            _7889 = 16777216u;\n",
+"                            break;\n",
+"                        }\n",
+"                        uint _6029 = _2751 / 512u;\n",
+"                        uint _6031 = _2791 / 512u;\n",
+"                        uint _6449 = surface_at + 9u;\n",
+"                        uint _6456 = surface_at + 10u;\n",
+"                        uint _6463 = surface_at + 11u;\n",
+"                        uint _6062 = 512u >> surfaces.words[_6414];\n",
+"                        uint _6081 = ((_6062 * ((((surfaces.words[surface_at + (24u + ((((_6031 / surfaces.words[_6456]) % surfaces.words[_6463]) * surfaces.words[_6463]) + ((_6029 / surfaces.words[_6449]) % surfaces.words[_6463])))] + ((_6031 % surfaces.words[_6456]) * surfaces.words[_6449])) + (_6029 % surfaces.words[_6449])) * _6062) + ((_2791 % 512u) >> surfaces.words[_6414]))) + ((_2751 % 512u) >> surfaces.words[_6414])) * surfaces.words[surface_at + 8u];\n",
+"                        bool _6083 = !_6019;\n",
+"                        bool _6093;\n",
+"                        if (_6083)\n",
+"                        {\n",
+"                            _6093 = ((surfaces.words[surface_at + 14u] >> ((_6081 >> uint(17)) & 3u)) & 1u) == 0u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _6093 = _6083;\n",
+"                        }\n",
+"                        if (_6093)\n",
+"                        {\n",
+"                            _7890 = lines.words[_2802];\n",
+"                            _7889 = 16777216u;\n",
+"                            break;\n",
+"                        }\n",
+"                        uint _7814;\n",
+"                        if (_6019)\n",
+"                        {\n",
+"                            _7814 = surfaces.words[surface_at + 19u];\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            uint _6498 = _6081 & 524286u;\n",
+"                            uint _6508 = _6498 + 1u;\n",
+"                            _7814 = (((memory.words[_6498 >> uint(2)] >> (8u * (_6498 & 3u))) & 255u) << uint(8)) | ((memory.words[_6508 >> uint(2)] >> (8u * (_6508 & 3u))) & 255u);\n",
+"                        }\n",
+"                        uint _6537 = surface_at + 20u;\n",
+"                        uint _7817;\n",
+"                        uint _7839;\n",
+"                        uint _7863;\n",
+"                        uint _7881;\n",
+"                        if ((surfaces.words[surface_at + 8u] == 4u) && _6083)\n",
+"                        {\n",
+"                            uint _6551 = (_6081 + 2u) & 524286u;\n",
+"                            uint _6561 = _6551 + 1u;\n",
+"                            _7881 = (_7814 & 127u) * 16u;\n",
+"                            _7863 = (_7814 >> uint(13)) & 1u;\n",
+"                            _7839 = ((((memory.words[_6551 >> uint(2)] >> (8u * (_6551 & 3u))) & 255u) << uint(8)) | ((memory.words[_6561 >> uint(2)] >> (8u * (_6561 & 3u))) & 255u)) & 32767u;\n",
+"                            _7817 = _7814 >> uint(14);\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            bool _6126 = (surfaces.words[_6537] & 16384u) != 0u;\n",
+"                            uint _7815;\n",
+"                            if (_6126)\n",
+"                            {\n",
+"                                _7815 = 0u;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _7815 = (_7814 >> uint(10)) & 3u;\n",
+"                            }\n",
+"                            uint _6138 = _7814 & (_6126 ? 4095u : 1023u);\n",
+"                            uint _7841;\n",
+"                            if (_6004 == 16u)\n",
+"                            {\n",
+"                                _7841 = ((_6138 * 4u) + (surfaces.words[_6537] & 3u)) + ((surfaces.words[_6537] & (_6126 ? 16u : 28u)) << uint(10));\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _7841 = _6138 | ((surfaces.words[_6537] & (_6126 ? 28u : 31u)) << uint(10));\n",
+"                            }\n",
+"                            uint _7816;\n",
+"                            if (surfaces.words[surface_at] != 0u)\n",
+"                            {\n",
+"                                _7816 = (_7814 >> uint(12)) * 256u;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _7816 = ((_7814 >> uint(12)) | ((surfaces.words[_6537] >> uint(1)) & 112u)) * 16u;\n",
+"                            }\n",
+"                            _7881 = _7816;\n",
+"                            _7863 = (surfaces.words[_6537] >> uint(9)) & 1u;\n",
+"                            _7839 = _7841;\n",
+"                            _7817 = _7815;\n",
+"                        }\n",
+"                        uint _7836;\n",
+"                        if ((_7817 & 1u) != 0u)\n",
+"                        {\n",
+"                            _7836 = _2751 ^ (_6004 - 1u);\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _7836 = _2751;\n",
+"                        }\n",
+"                        uint _7834;\n",
+"                        if ((_7817 & 2u) != 0u)\n",
+"                        {\n",
+"                            _7834 = _2791 ^ (_6004 - 1u);\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _7834 = _2791;\n",
+"                        }\n",
+"                        uint _6202 = _6004 - 1u;\n",
+"                        _7878 = _7881;\n",
+"                        _7867 = _7839 * 32u;\n",
+"                        _7865 = ((((((_7834 & _6202) >> uint(3)) * (_6004 >> uint(3))) + ((_7836 & _6202) >> uint(3))) * 64u) + ((_7834 & 7u) * 8u)) + (_7836 & 7u);\n",
+"                        _7860 = _7863;\n",
+"                    }\n",
+"                    uint _7892;\n",
+"                    if (surfaces.words[surface_at + 21u] != 0u)\n",
+"                    {\n",
+"                        _7892 = (lines.words[_2802] & 6u) | _7860;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _7892 = lines.words[_2802];\n",
+"                    }\n",
+"                    uint _7868;\n",
+"                    uint _7870;\n",
+"                    if (surfaces.words[surface_at] == 0u)\n",
+"                    {\n",
+"                        uint _6239 = _7867 + (_7865 / 2u);\n",
+"                        uint _6241 = _6239 & 524287u;\n",
+"                        _7870 = (((memory.words[_6241 >> uint(2)] >> (8u * (_6241 & 3u))) & 255u) >> (((_7865 & 1u) != 0u) ? 0u : 4u)) & 15u;\n",
+"                        _7868 = _6239;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        uint _7869;\n",
+"                        uint _7871;\n",
+"                        if (surfaces.words[surface_at] == 1u)\n",
+"                        {\n",
+"                            uint _6255 = _7867 + _7865;\n",
+"                            uint _6257 = _6255 & 524287u;\n",
+"                            _7871 = (memory.words[_6257 >> uint(2)] >> (8u * (_6257 & 3u))) & 255u;\n",
+"                            _7869 = _6255;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            uint _6266 = _7867 + (_7865 * ((surfaces.words[surface_at] == 4u) ? 4u : 2u));\n",
+"                            uint _6619 = _6266 & 524286u;\n",
+"                            uint _6629 = _6619 + 1u;\n",
+"                            _7871 = (((memory.words[_6619 >> uint(2)] >> (8u * (_6619 & 3u))) & 255u) << uint(8)) | ((memory.words[_6629 >> uint(2)] >> (8u * (_6629 & 3u))) & 255u);\n",
+"                            _7869 = _6266;\n",
+"                        }\n",
+"                        _7870 = _7871;\n",
+"                        _7868 = _7869;\n",
+"                    }\n",
+"                    if (((surfaces.words[surface_at + 15u] >> ((_7868 >> uint(17)) & 3u)) & 1u) == 0u)\n",
+"                    {\n",
+"                        _7890 = _7892;\n",
+"                        _7889 = 16777216u;\n",
+"                        break;\n",
+"                    }\n",
+"                    bool _6281 = surfaces.words[surface_at] == 2u;\n",
+"                    uint _7872;\n",
+"                    if (_6281)\n",
+"                    {\n",
+"                        _7872 = _7870 & 2047u;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _7872 = _7870;\n",
+"                    }\n",
+"                    bool _6287 = surfaces.words[surface_at + 12u] == 0u;\n",
+"                    bool _6301;\n",
+"                    if (_6287)\n",
+"                    {\n",
+"                        bool _7873;\n",
+"                        if (surfaces.words[surface_at] >= 3u)\n",
+"                        {\n",
+"                            _7873 = (_7872 & 32768u) == 0u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _7873 = _7872 == 0u;\n",
+"                        }\n",
+"                        _6301 = _7873;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _6301 = _6287;\n",
+"                    }\n",
+"                    if (_6301)\n",
+"                    {\n",
+"                        _7890 = _7892;\n",
+"                        _7889 = 16777216u;\n",
+"                        break;\n",
+"                    }\n",
+"                    if (surfaces.words[surface_at] == 4u)\n",
+"                    {\n",
+"                        uint _6672 = (_7868 + 2u) & 524286u;\n",
+"                        uint _6682 = _6672 + 1u;\n",
+"                        _7890 = _7892;\n",
+"                        _7889 = ((((memory.words[_6672 >> uint(2)] >> (8u * (_6672 & 3u))) & 255u) << uint(8)) | ((memory.words[_6682 >> uint(2)] >> (8u * (_6682 & 3u))) & 255u)) | ((_7872 & 255u) << uint(16));\n",
+"                        break;\n",
+"                    }\n",
+"                    if (surfaces.words[surface_at] == 3u)\n",
+"                    {\n",
+"                        _7890 = _7892;\n",
+"                        _7889 = (((_7872 & 31u) << uint(3)) | ((_7872 & 992u) << uint(6))) | ((_7872 & 31744u) << uint(9));\n",
+"                        break;\n",
+"                    }\n",
+"                    _7890 = _7892;\n",
+"                    _7889 = palettes.words[(lines.words[line_at + 15u] * 2048u) + (((surfaces.words[surface_at + 13u] + (_6281 ? 0u : _7878)) + _7872) & 2047u)] & 16777215u;\n",
+"                    break;\n",
+"                } while(false);\n",
+"                _8677 = _8077;\n",
+"                _8314 = _7890;\n",
+"                _8313 = _7889;\n",
+"                break;\n",
+"            } while(false);\n",
+"            if ((_8313 != 16777216u) && (_8314 != 0u))\n",
+"            {\n",
+"                do\n",
+"                {\n",
+"                    int _8315;\n",
+"                    _8315 = 0;\n",
+"                    for (;;)\n",
+"                    {\n",
+"                        bool _6774 = _8315 < 4;\n",
+"                        bool _6783;\n",
+"                        if (_6774)\n",
+"                        {\n",
+"                            _6783 = dots[_8315].priority > _8314;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _6783 = _6774;\n",
+"                        }\n",
+"                        if (_6783)\n",
+"                        {\n",
+"                            _8315++;\n",
+"                            continue;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            break;\n",
+"                        }\n",
+"                    }\n",
+"                    if (_8315 == 4)\n",
+"                    {\n",
+"                        break;\n",
+"                    }\n",
+"                    for (int _8317 = 3; _8317 > _8315; )\n",
+"                    {\n",
+"                        int _6801 = _8317 - 1;\n",
+"                        dots[_8317] = dots[_6801];\n",
+"                        _8317 = _6801;\n",
+"                        continue;\n",
+"                    }\n",
+"                    dots[_8315] = Dot{ _8313, _8314, _1955[_7586], lines.words[line_at + (_1963 + 66u)], ((lines.words[line_at + 5u] >> _1955[_7586]) & 1u) != 0u, lines.words[line_at + (_1963 + 67u)] != 0u };\n",
+"                    break;\n",
+"                } while(false);\n",
+"            }\n",
+"        }\n",
+"        bool _2009 = (_7584 != 0u) && (!_1925);\n",
+"        bool _2018;\n",
+"        if (_2009)\n",
+"        {\n",
+"            bool _7604;\n",
+"            do\n",
+"            {\n",
+"                if (lines.words[line_at + 25u] != 0u)\n",
+"                {\n",
+"                    _7604 = true;\n",
+"                    break;\n",
+"                }\n",
+"                uint _6938 = line_at + 24u;\n",
+"                int _7591;\n",
+"                _7591 = -1;\n",
+"                int _8551;\n",
+"                for (uint _7590 = 0u; _7590 < 3u; _7591 = _8551, _7590++)\n",
+"                {\n",
+"                    uint _6849 = (lines.words[_6938] >> (2u * _7590)) & 3u;\n",
+"                    if ((_6849 & 2u) == 0u)\n",
+"                    {\n",
+"                        _8551 = _7591;\n",
+"                        continue;\n",
+"                    }\n",
+"                    bool _7593;\n",
+"                    if (_7590 < 2u)\n",
+"                    {\n",
+"                        bool _6864 = ((lines.words[line_at + 30u] >> _7590) & 1u) != 0u;\n",
+"                        bool _6874;\n",
+"                        if (_6864)\n",
+"                        {\n",
+"                            _6874 = dot_at.x >= int(lines.words[line_at + (26u + _7590)]);\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _6874 = _6864;\n",
+"                        }\n",
+"                        bool _6884;\n",
+"                        if (_6874)\n",
+"                        {\n",
+"                            _6884 = dot_at.x <= int(lines.words[line_at + (28u + _7590)]);\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _6884 = _6874;\n",
+"                        }\n",
+"                        _7593 = _6884;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _7593 = false;\n",
+"                    }\n",
+"                    bool _6893 = _7593 == ((_6849 & 1u) != 0u);\n",
+"                    int _7598;\n",
+"                    if (_7591 < 0)\n",
+"                    {\n",
+"                        _7598 = int(_6893);\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        int _7597;\n",
+"                        if ((lines.words[_6938] & 128u) != 0u)\n",
+"                        {\n",
+"                            _7597 = int((_7591 != 0) || _6893);\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _7597 = int((_7591 != 0) && _6893);\n",
+"                        }\n",
+"                        _7598 = _7597;\n",
+"                    }\n",
+"                    _8551 = _7598;\n",
+"                }\n",
+"                _7604 = _7591 != 0;\n",
+"                break;\n",
+"            } while(false);\n",
+"            _2018 = _7604;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _2018 = _2009;\n",
+"        }\n",
+"        bool _7701;\n",
+"        if (_2018)\n",
+"        {\n",
+"            uint _2029 = 1u << _2023[_1850];\n",
+"            uint _7605;\n",
+"            if (_1850 < 2u)\n",
+"            {\n",
+"                _7605 = 16u;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _7605 = _1918 ? 15u : 8u;\n",
+"            }\n",
+"            uint _7616;\n",
+"            if (_1850 >= 12u)\n",
+"            {\n",
+"                _7616 = 6u;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _7616 = _2023[_1850];\n",
+"            }\n",
+"            uint _7617;\n",
+"            if (_1918)\n",
+"            {\n",
+"                _7617 = (1u << (_2044[_1850] - _2023[_1850])) - 1u;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _7617 = _2092[_1850 - 8u];\n",
+"            }\n",
+"            uint _2105 = _7584 & (_2029 - 1u);\n",
+"            bool _2108 = _2105 == (_2029 - 2u);\n",
+"            bool _2114 = _1915 && _1918;\n",
+"            bool _2120;\n",
+"            if (_2114)\n",
+"            {\n",
+"                _2120 = (_7584 & 32768u) != 0u;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _2120 = _2114;\n",
+"            }\n",
+"            bool _2124 = (lines.words[_2374] & 32u) != 0u;\n",
+"            bool _2130;\n",
+"            if (_2124)\n",
+"            {\n",
+"                _2130 = (_7584 & 32768u) != 0u;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _2130 = _2124;\n",
+"            }\n",
+"            uint _8734 = _2130 ? 0u : (((_7584 >> _7616) & 7u) & _7617);\n",
+"            uint _2141 = (lines.words[line_at + 16u] >> (4u * ((_2130 ? 0u : ((_7584 >> _2044[_1850]) & ((1u << (_7605 - _2044[_1850])) - 1u))) & 7u))) & 7u;\n",
+"            uint _2144 = dots[0].priority;\n",
+"            bool _2146 = !_2130;\n",
+"            bool _2158;\n",
+"            if (_2146)\n",
+"            {\n",
+"                bool _2157;\n",
+"                if (!_2108)\n",
+"                {\n",
+"                    _2157 = _2120 && (_7584 == 32768u);\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _2157 = _2108;\n",
+"                }\n",
+"                _2158 = _2157;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _2158 = _2146;\n",
+"            }\n",
+"            bool _7711;\n",
+"            if (_2158)\n",
+"            {\n",
+"                bool _2166 = (_2141 != 0u) && (_2141 >= _2144);\n",
+"                bool _2176;\n",
+"                if (_2166)\n",
+"                {\n",
+"                    _2176 = ((lines.words[line_at + 12u] >> dots[0].layer) & 1u) != 0u;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _2176 = _2166;\n",
+"                }\n",
+"                bool _2188;\n",
+"                if (_2176)\n",
+"                {\n",
+"                    bool _2187;\n",
+"                    if (!_2108)\n",
+"                    {\n",
+"                        _2187 = (lines.words[line_at + 12u] & 256u) != 0u;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _2187 = _2108;\n",
+"                    }\n",
+"                    _2188 = _2187;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _2188 = _2176;\n",
+"                }\n",
+"                _7711 = _2188;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                bool _7712;\n",
+"                if (_2141 != 0u)\n",
+"                {\n",
+"                    uint _7652;\n",
+"                    if (_2130)\n",
+"                    {\n",
+"                        _7652 = 2147483648u | _7642;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _7652 = palettes.words[(lines.words[line_at + 15u] * 2048u) + ((_2105 + lines.words[line_at + 14u]) & 2047u)];\n",
+"                    }\n",
+"                    uint _2220 = (lines.words[_2374] >> uint(8)) & 7u;\n",
+"                    uint _2224 = (lines.words[_2374] >> uint(12)) & 3u;\n",
+"                    bool _2229 = (lines.words[line_at + 5u] & 64u) != 0u;\n",
+"                    bool _2265;\n",
+"                    if (_2229)\n",
+"                    {\n",
+"                        bool _7655;\n",
+"                        if (_2224 == 0u)\n",
+"                        {\n",
+"                            _7655 = _2141 <= _2220;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            bool _7654;\n",
+"                            if (_2224 == 1u)\n",
+"                            {\n",
+"                                _7654 = _2141 == _2220;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                bool _7653;\n",
+"                                if (_2224 == 2u)\n",
+"                                {\n",
+"                                    _7653 = _2141 >= _2220;\n",
+"                                }\n",
+"                                else\n",
+"                                {\n",
+"                                    _7653 = (_7652 >> uint(31)) != 0u;\n",
+"                                }\n",
+"                                _7654 = _7653;\n",
+"                            }\n",
+"                            _7655 = _7654;\n",
+"                        }\n",
+"                        _2265 = _7655;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _2265 = _2229;\n",
+"                    }\n",
+"                    do\n",
+"                    {\n",
+"                        int _7666;\n",
+"                        _7666 = 0;\n",
+"                        for (;;)\n",
+"                        {\n",
+"                            bool _7031 = _7666 < 4;\n",
+"                            bool _7040;\n",
+"                            if (_7031)\n",
+"                            {\n",
+"                                _7040 = dots[_7666].priority > _2141;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _7040 = _7031;\n",
+"                            }\n",
+"                            if (_7040)\n",
+"                            {\n",
+"                                _7666++;\n",
+"                                continue;\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                break;\n",
+"                            }\n",
+"                        }\n",
+"                        if (_7666 == 4)\n",
+"                        {\n",
+"                            break;\n",
+"                        }\n",
+"                        for (int _7668 = 3; _7668 > _7666; )\n",
+"                        {\n",
+"                            int _7058 = _7668 - 1;\n",
+"                            dots[_7668] = dots[_7058];\n",
+"                            _7668 = _7058;\n",
+"                            continue;\n",
+"                        }\n",
+"                        dots[_7666] = Dot{ _7652 & 16777215u, _2141, 6u, (lines.words[line_at + (17u + (_8734 >> uint(2)))] >> (8u * (_8734 & 3u))) & 31u, _2265, _2130 };\n",
+"                        break;\n",
+"                    } while(false);\n",
+"                    _7712 = (_2146 && _2120) && (_2141 >= _2144);\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7712 = false;\n",
+"                }\n",
+"                _7711 = _7712;\n",
+"            }\n",
+"            _7701 = _7711;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _7701 = false;\n",
+"        }\n",
+"        uint _7266 = line_at + 5u;\n",
+"        uint _7693;\n",
+"        if (bool(dots[0].mixes))\n",
+"        {\n",
+"            bool _7111 = lines.words[line_at + 19u] != 0u;\n",
+"            bool _7113 = lines.words[line_at + 20u] != 0u;\n",
+"            bool _7116 = dots[1].layer != 5u;\n",
+"            bool _7125;\n",
+"            if (_7116)\n",
+"            {\n",
+"                _7125 = ((lines.words[_7266] >> dots[1].layer) & 1u) != 0u;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _7125 = _7116;\n",
+"            }\n",
+"            uint _7679;\n",
+"            uint _7759;\n",
+"            if (((lines.words[line_at + 6u] >> dots[0].layer) & 1u) != 0u)\n",
+"            {\n",
+"                uint _7301 = line_at + 2u;\n",
+"                bool _7145;\n",
+"                if (_7113)\n",
+"                {\n",
+"                    _7145 = (lines.words[_7266] & 32u) != 0u;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7145 = _7113;\n",
+"                }\n",
+"                uint _7760;\n",
+"                if (_7145)\n",
+"                {\n",
+"                    uint _7761;\n",
+"                    if (_7111)\n",
+"                    {\n",
+"                        uint _7678;\n",
+"                        if (_7125)\n",
+"                        {\n",
+"                            _7678 = (dots[1].color >> uint(1)) & 8355711u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _7678 = dots[1].color;\n",
+"                        }\n",
+"                        _7761 = (lines.words[_7301] & _7678) + (((lines.words[_7301] ^ _7678) & 16711422u) >> uint(1));\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        uint _7762;\n",
+"                        if (bool(dots[1].direct))\n",
+"                        {\n",
+"                            bool _7169;\n",
+"                            if (_7125)\n",
+"                            {\n",
+"                                _7169 = bool(dots[2].direct);\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _7169 = _7125;\n",
+"                            }\n",
+"                            uint _7676;\n",
+"                            if (_7169)\n",
+"                            {\n",
+"                                _7676 = (dots[1].color & dots[2].color) + (((dots[1].color ^ dots[2].color) & 16711422u) >> uint(1));\n",
+"                            }\n",
+"                            else\n",
+"                            {\n",
+"                                _7676 = dots[1].color;\n",
+"                            }\n",
+"                            _7762 = (lines.words[_7301] & _7676) + (((lines.words[_7301] ^ _7676) & 16711422u) >> uint(1));\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _7762 = lines.words[_7301];\n",
+"                        }\n",
+"                        _7761 = _7762;\n",
+"                    }\n",
+"                    _7760 = _7761;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7760 = lines.words[_7301];\n",
+"                }\n",
+"                _7759 = _7760;\n",
+"                _7679 = lines.words[line_at + 3u];\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                bool _7185 = _7113 && _7125;\n",
+"                bool _7195;\n",
+"                if (_7185)\n",
+"                {\n",
+"                    bool _7193;\n",
+"                    if (!_7111)\n",
+"                    {\n",
+"                        _7193 = bool(dots[2].direct);\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _7193 = _7111;\n",
+"                    }\n",
+"                    _7195 = _7193;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7195 = _7185;\n",
+"                }\n",
+"                uint _7763;\n",
+"                if (_7195)\n",
+"                {\n",
+"                    _7763 = (dots[1].color & dots[2].color) + (((dots[1].color ^ dots[2].color) & 16711422u) >> uint(1));\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7763 = dots[1].color;\n",
+"                }\n",
+"                _7759 = _7763;\n",
+"                _7679 = dots[1].ratio;\n",
+"            }\n",
+"            uint _7690;\n",
+"            if ((lines.words[_7266] & 512u) != 0u)\n",
+"            {\n",
+"                _7690 = _7679;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _7690 = dots[0].ratio;\n",
+"            }\n",
+"            uint _7213 = 31u - _7690;\n",
+"            uint _7692;\n",
+"            _7692 = 0u;\n",
+"            uint _7251;\n",
+"            for (uint _7691 = 0u; _7691 < 24u; _7692 = _7251, _7691 += 8u)\n",
+"            {\n",
+"                uint _7222 = (dots[0].color >> _7691) & 255u;\n",
+"                uint _7226 = (_7759 >> _7691) & 255u;\n",
+"                uint _7764;\n",
+"                if ((lines.words[_7266] & 256u) != 0u)\n",
+"                {\n",
+"                    _7764 = _7222 + _7226;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _7764 = ((_7222 * _7213) + (_7226 * (_7690 + 1u))) >> uint(5);\n",
+"                }\n",
+"                _7251 = _7692 | (min(_7764, 255u) << _7691);\n",
+"            }\n",
+"            _7693 = _7692;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _7693 = dots[0].color;\n",
+"        }\n",
+"        uint _7698;\n",
+"        do\n",
+"        {\n",
+"            if (((lines.words[line_at + 7u] >> dots[0].layer) & 1u) == 0u)\n",
+"            {\n",
+"                _7698 = _7693;\n",
+"                break;\n",
+"            }\n",
+"            uint _7374 = (lines.words[line_at + 7u] >> (8u + dots[0].layer)) & 1u;\n",
+"            uint _7407 = line_at + (8u + _7374);\n",
+"            uint _7695;\n",
+"            _7695 = 0u;\n",
+"            for (uint _7694 = 0u; _7694 < 24u; )\n",
+"            {\n",
+"                _7695 |= (min((((_7693 >> _7694) & 255u) + ((lines.words[_7407] >> _7694) & 255u)), 255u) << _7694);\n",
+"                _7694 += 8u;\n",
+"                continue;\n",
+"            }\n",
+"            uint _7381 = _7695 ^ 16777215u;\n",
+"            uint _7442 = line_at + (10u + _7374);\n",
+"            uint _7697;\n",
+"            _7697 = 0u;\n",
+"            for (uint _7696 = 0u; _7696 < 24u; )\n",
+"            {\n",
+"                _7697 |= (min((((_7381 >> _7696) & 255u) + ((lines.words[_7442] >> _7696) & 255u)), 255u) << _7696);\n",
+"                _7696 += 8u;\n",
+"                continue;\n",
+"            }\n",
+"            _7698 = _7697 ^ 16777215u;\n",
+"            break;\n",
+"        } while(false);\n",
+"        uint _7742;\n",
+"        if (_7701)\n",
+"        {\n",
+"            _7742 = (_7698 >> uint(1)) & 8355711u;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _7742 = _7698;\n",
+"        }\n",
+"        _7741 = _7742;\n",
+"    }\n",
+"    else\n",
+"    {\n",
+"        _7741 = 0u;\n",
+"    }\n",
+"    out.result = float4(float3(min((((uint3(_7741, _7741 >> uint(8), _7741 >> uint(16)) & uint3(255u)) * uint3(255u)) / uint3(248u)), uint3(255u))) * float3(0.0039215688593685626983642578125), 1.0);\n",
+"    return out;\n",
+"}\n",
+"\n",
+nullptr};
 inline constexpr uint32_t sprite_vert_spv[] = {
 0x7230203,0x10000,0x8000b,0x36,0x0,0x20011,0x1,0x6000b,0x1,0x4c534c47,0x6474732e,0x3035342e,
 0x0,0x3000e,0x0,0x1,0xb000f,0x0,0x4,0x6e69616d,0x0,0x9,0xb,0xf,
@@ -3527,40 +3529,41 @@ inline constexpr uint32_t sprite_vert_spv[] = {
 0x70050,0x13,0x33,0x2a,0x31,0x32,0x29,0x50041,0x34,0x35,0x18,0x1a,
 0x3003e,0x35,0x33,0x100fd,0x10038,
 };
-inline constexpr char sprite_vert_msl[] =
-"#include <metal_stdlib>\n"
-"#include <simd/simd.h>\n"
-"\n"
-"using namespace metal;\n"
-"\n"
-"struct Place\n"
-"{\n"
-"    float2 size;\n"
-"};\n"
-"\n"
-"struct main0_out\n"
-"{\n"
-"    float2 part [[user(locn0)]];\n"
-"    uint sprite [[user(locn1)]];\n"
-"    float4 gl_Position [[position]];\n"
-"};\n"
-"\n"
-"struct main0_in\n"
-"{\n"
-"    float2 at [[attribute(0)]];\n"
-"    float2 along [[attribute(1)]];\n"
-"    uint index [[attribute(2)]];\n"
-"};\n"
-"\n"
-"vertex main0_out main0(main0_in in [[stage_in]], constant Place& place [[buffer(0)]])\n"
-"{\n"
-"    main0_out out = {};\n"
-"    out.part = in.along;\n"
-"    out.sprite = in.index;\n"
-"    out.gl_Position = float4(((in.at.x / place.size.x) * 2.0) - 1.0, 1.0 - ((in.at.y / place.size.y) * 2.0), 0.0, 1.0);\n"
-"    return out;\n"
-"}\n"
-"\n";
+inline constexpr const char *sprite_vert_msl[] = {
+"#include <metal_stdlib>\n",
+"#include <simd/simd.h>\n",
+"\n",
+"using namespace metal;\n",
+"\n",
+"struct Place\n",
+"{\n",
+"    float2 size;\n",
+"};\n",
+"\n",
+"struct main0_out\n",
+"{\n",
+"    float2 part [[user(locn0)]];\n",
+"    uint sprite [[user(locn1)]];\n",
+"    float4 gl_Position [[position]];\n",
+"};\n",
+"\n",
+"struct main0_in\n",
+"{\n",
+"    float2 at [[attribute(0)]];\n",
+"    float2 along [[attribute(1)]];\n",
+"    uint index [[attribute(2)]];\n",
+"};\n",
+"\n",
+"vertex main0_out main0(main0_in in [[stage_in]], constant Place& place [[buffer(0)]])\n",
+"{\n",
+"    main0_out out = {};\n",
+"    out.part = in.along;\n",
+"    out.sprite = in.index;\n",
+"    out.gl_Position = float4(((in.at.x / place.size.x) * 2.0) - 1.0, 1.0 - ((in.at.y / place.size.y) * 2.0), 0.0, 1.0);\n",
+"    return out;\n",
+"}\n",
+"\n",
+nullptr};
 inline constexpr uint32_t sprite_frag_spv[] = {
 0x7230203,0x10000,0x8000b,0x4e5,0x0,0x20011,0x1,0x6000b,0x1,0x4c534c47,0x6474732e,0x3035342e,
 0x0,0x3000e,0x0,0x1,0xa000f,0x4,0x4,0x6e69616d,0x0,0x20,0xf7,0x162,
@@ -3843,454 +3846,455 @@ inline constexpr uint32_t sprite_frag_spv[] = {
 0x50051,0xf4,0x296,0x28f,0x2,0x70050,0xf5,0x297,0x294,0x295,0x296,0x293,
 0x3003e,0x28b,0x297,0x100fd,0x10038,
 };
-inline constexpr char sprite_frag_msl[] =
-"#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n"
-"#pragma clang diagnostic ignored \"-Wmissing-braces\"\n"
-"\n"
-"#include <metal_stdlib>\n"
-"#include <simd/simd.h>\n"
-"\n"
-"using namespace metal;\n"
-"\n"
-"template<typename T, size_t Num>\n"
-"struct spvUnsafeArray\n"
-"{\n"
-"    T elements[Num ? Num : 1];\n"
-"    \n"
-"    thread T& operator [] (size_t pos) thread\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    constexpr const thread T& operator [] (size_t pos) const thread\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    \n"
-"    device T& operator [] (size_t pos) device\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    constexpr const device T& operator [] (size_t pos) const device\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    \n"
-"    constexpr const constant T& operator [] (size_t pos) const constant\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    \n"
-"    threadgroup T& operator [] (size_t pos) threadgroup\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"    constexpr const threadgroup T& operator [] (size_t pos) const threadgroup\n"
-"    {\n"
-"        return elements[pos];\n"
-"    }\n"
-"};\n"
-"\n"
-"struct Sprites\n"
-"{\n"
-"    uint words[1];\n"
-"};\n"
-"\n"
-"struct Memory\n"
-"{\n"
-"    uint words[1];\n"
-"};\n"
-"\n"
-"struct Place\n"
-"{\n"
-"    float2 scale;\n"
-"};\n"
-"\n"
-"struct main0_out\n"
-"{\n"
-"    uint code [[color(0)]];\n"
-"    float4 color [[color(1)]];\n"
-"};\n"
-"\n"
-"struct main0_in\n"
-"{\n"
-"    float2 part [[user(locn0)]];\n"
-"    uint sprite [[user(locn1)]];\n"
-"};\n"
-"\n"
-"fragment main0_out main0(main0_in in [[stage_in]], constant Place& place [[buffer(0)]], const device Sprites& sprites [[buffer(1)]], const device Memory& memory [[buffer(2)]], float4 gl_FragCoord [[position]])\n"
-"{\n"
-"    main0_out out = {};\n"
-"    uint _674 = in.sprite * 36u;\n"
-"    uint _676 = _674 + 12u;\n"
-"    uint _692 = _674 + 15u;\n"
-"    uint _700 = _674 + 16u;\n"
-"    uint _708 = _674 + 17u;\n"
-"    int2 _259 = int2(floor(gl_FragCoord.xy / place.scale));\n"
-"    int4 _289 = int4(int(sprites.words[_674 + 22u]), int(sprites.words[_674 + 23u]), int(sprites.words[_674 + 24u]), int(sprites.words[_674 + 25u]));\n"
-"    if (any(_259 > int2(int(sprites.words[_674 + 20u]), int(sprites.words[_674 + 21u]))))\n"
-"    {\n"
-"        discard_fragment();\n"
-"    }\n"
-"    bool _304 = all(_259 >= _289.xy);\n"
-"    bool _312;\n"
-"    if (_304)\n"
-"    {\n"
-"        _312 = all(_259 <= _289.zw);\n"
-"    }\n"
-"    else\n"
-"    {\n"
-"        _312 = _304;\n"
-"    }\n"
-"    uint _315 = sprites.words[_676] & 1536u;\n"
-"    bool _320 = (_315 == 1024u) && (!_312);\n"
-"    bool _329;\n"
-"    if (!_320)\n"
-"    {\n"
-"        _329 = (_315 == 1536u) && _312;\n"
-"    }\n"
-"    else\n"
-"    {\n"
-"        _329 = _320;\n"
-"    }\n"
-"    if (_329)\n"
-"    {\n"
-"        discard_fragment();\n"
-"    }\n"
-"    bool _336 = (sprites.words[_676] & 256u) != 0u;\n"
-"    bool _347;\n"
-"    if (_336)\n"
-"    {\n"
-"        _347 = ((_259.x ^ _259.y) & 1) != 0;\n"
-"    }\n"
-"    else\n"
-"    {\n"
-"        _347 = _336;\n"
-"    }\n"
-"    if (_347)\n"
-"    {\n"
-"        discard_fragment();\n"
-"    }\n"
-"    float2 _360 = fast::clamp(in.part, float2(0.0), float2(1.0));\n"
-"    uint _1226;\n"
-"    if ((sprites.words[_708] & 1u) != 0u)\n"
-"    {\n"
-"        uint _371 = (sprites.words[_676] >> uint(3)) & 7u;\n"
-"        uint2 _388 = min(uint2(_360 * float2(float(sprites.words[_692]), float(sprites.words[_700]))), (uint2(sprites.words[_692], sprites.words[_700]) - uint2(1u)));\n"
-"        uint2 _1206;\n"
-"        if ((sprites.words[_708] & 4u) != 0u)\n"
-"        {\n"
-"            uint2 _1187 = _388;\n"
-"            _1187.y = (sprites.words[_700] - 1u) - _388.y;\n"
-"            _1206 = _1187;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _1206 = _388;\n"
-"        }\n"
-"        bool _408 = _371 < 2u;\n"
-"        uint _416 = sprites.words[_674 + 14u] + (_1206.y * ((sprites.words[_692] >> uint(_408)) << uint(_371 == 5u)));\n"
-"        bool _420 = (sprites.words[_708] & 2u) != 0u;\n"
-"        uint _1207;\n"
-"        if (_420)\n"
-"        {\n"
-"            _1207 = (sprites.words[_692] - 1u) - _1206.x;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _1207 = _1206.x;\n"
-"        }\n"
-"        bool _782;\n"
-"        uint _1214;\n"
-"        do\n"
-"        {\n"
-"            _782 = _371 >= 5u;\n"
-"            if (_782)\n"
-"            {\n"
-"                uint _1212;\n"
-"                if (_371 > 5u)\n"
-"                {\n"
-"                    _1212 = 0u;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _1212 = _416 + (2u * _1207);\n"
-"                }\n"
-"                uint _895 = _1212 & 524286u;\n"
-"                uint _906 = _895 & 524287u;\n"
-"                uint _919 = (_895 + 1u) & 524287u;\n"
-"                uint _902 = (((memory.words[_906 >> uint(2)] >> (8u * (_906 & 3u))) & 255u) << uint(8)) | ((memory.words[_919 >> uint(2)] >> (8u * (_919 & 3u))) & 255u);\n"
-"                bool _797 = (sprites.words[_676] & 128u) == 0u;\n"
-"                bool _803;\n"
-"                if (_797)\n"
-"                {\n"
-"                    _803 = (_902 & 49152u) == 16384u;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _803 = _797;\n"
-"                }\n"
-"                if (_803)\n"
-"                {\n"
-"                    _1214 = 131072u;\n"
-"                    break;\n"
-"                }\n"
-"                _1214 = (((sprites.words[_676] & 64u) == 0u) && (_902 < 16384u)) ? 65536u : _902;\n"
-"                break;\n"
-"            }\n"
-"            uint _1208;\n"
-"            if (_408)\n"
-"            {\n"
-"                uint _932 = (_416 + (_1207 >> uint(1))) & 524287u;\n"
-"                _1208 = (((memory.words[_932 >> uint(2)] >> (8u * (_932 & 3u))) & 255u) >> (((_1207 & 1u) != 0u) ? 0u : 4u)) & 15u;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                uint _945 = (_416 + _1207) & 524287u;\n"
-"                _1208 = (memory.words[_945 >> uint(2)] >> (8u * (_945 & 3u))) & 255u;\n"
-"            }\n"
-"            bool _837 = (sprites.words[_676] & 128u) == 0u;\n"
-"            bool _845;\n"
-"            if (_837)\n"
-"            {\n"
-"                _845 = _1208 == (_408 ? 15u : 255u);\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _845 = _837;\n"
-"            }\n"
-"            if (_845)\n"
-"            {\n"
-"                _1214 = 131072u;\n"
-"                break;\n"
-"            }\n"
-"            if (((sprites.words[_676] & 64u) == 0u) && (_1208 == 0u))\n"
-"            {\n"
-"                _1214 = 65536u;\n"
-"                break;\n"
-"            }\n"
-"            if (_371 == 1u)\n"
-"            {\n"
-"                _1214 = (sprites.words[_674 + (28u + (_1208 >> uint(1)))] >> (16u * (_1208 & 1u))) & 65535u;\n"
-"                break;\n"
-"            }\n"
-"            uint _1211;\n"
-"            if (_371 == 2u)\n"
-"            {\n"
-"                _1211 = 63u;\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                uint _1210;\n"
-"                if (_371 == 3u)\n"
-"                {\n"
-"                    _1210 = 127u;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _1210 = (_371 == 4u) ? 255u : 15u;\n"
-"                }\n"
-"                _1211 = _1210;\n"
-"            }\n"
-"            _1214 = sprites.words[_674 + 18u] | (_1208 & _1211);\n"
-"            break;\n"
-"        } while(false);\n"
-"        if (_1214 >= 65536u)\n"
-"        {\n"
-"            discard_fragment();\n"
-"        }\n"
-"        if ((sprites.words[_708] & 8u) != 0u)\n"
-"        {\n"
-"            uint _1225;\n"
-"            _1225 = 0u;\n"
-"            uint _490;\n"
-"            for (uint _1215 = 0u; (_1215 < _1206.x) && (_1225 < 2u); _1225 = _490, _1215++)\n"
-"            {\n"
-"                uint _1245;\n"
-"                if (_420)\n"
-"                {\n"
-"                    _1245 = (sprites.words[_692] - 1u) - _1215;\n"
-"                }\n"
-"                else\n"
-"                {\n"
-"                    _1245 = _1215;\n"
-"                }\n"
-"                uint _1252;\n"
-"                do\n"
-"                {\n"
-"                    if (_782)\n"
-"                    {\n"
-"                        uint _1250;\n"
-"                        if (_371 > 5u)\n"
-"                        {\n"
-"                            _1250 = 0u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _1250 = _416 + (2u * _1245);\n"
-"                        }\n"
-"                        uint _1099 = _1250 & 524286u;\n"
-"                        uint _1110 = _1099 & 524287u;\n"
-"                        uint _1123 = (_1099 + 1u) & 524287u;\n"
-"                        uint _1106 = (((memory.words[_1110 >> uint(2)] >> (8u * (_1110 & 3u))) & 255u) << uint(8)) | ((memory.words[_1123 >> uint(2)] >> (8u * (_1123 & 3u))) & 255u);\n"
-"                        bool _1001 = (sprites.words[_676] & 128u) == 0u;\n"
-"                        bool _1007;\n"
-"                        if (_1001)\n"
-"                        {\n"
-"                            _1007 = (_1106 & 49152u) == 16384u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _1007 = _1001;\n"
-"                        }\n"
-"                        if (_1007)\n"
-"                        {\n"
-"                            _1252 = 131072u;\n"
-"                            break;\n"
-"                        }\n"
-"                        _1252 = (((sprites.words[_676] & 64u) == 0u) && (_1106 < 16384u)) ? 65536u : _1106;\n"
-"                        break;\n"
-"                    }\n"
-"                    uint _1246;\n"
-"                    if (_408)\n"
-"                    {\n"
-"                        uint _1136 = (_416 + (_1245 >> uint(1))) & 524287u;\n"
-"                        _1246 = (((memory.words[_1136 >> uint(2)] >> (8u * (_1136 & 3u))) & 255u) >> (((_1245 & 1u) != 0u) ? 0u : 4u)) & 15u;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        uint _1149 = (_416 + _1245) & 524287u;\n"
-"                        _1246 = (memory.words[_1149 >> uint(2)] >> (8u * (_1149 & 3u))) & 255u;\n"
-"                    }\n"
-"                    bool _1041 = (sprites.words[_676] & 128u) == 0u;\n"
-"                    bool _1049;\n"
-"                    if (_1041)\n"
-"                    {\n"
-"                        _1049 = _1246 == (_408 ? 15u : 255u);\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        _1049 = _1041;\n"
-"                    }\n"
-"                    if (_1049)\n"
-"                    {\n"
-"                        _1252 = 131072u;\n"
-"                        break;\n"
-"                    }\n"
-"                    if (((sprites.words[_676] & 64u) == 0u) && (_1246 == 0u))\n"
-"                    {\n"
-"                        _1252 = 65536u;\n"
-"                        break;\n"
-"                    }\n"
-"                    if (_371 == 1u)\n"
-"                    {\n"
-"                        _1252 = (sprites.words[_674 + (28u + (_1246 >> uint(1)))] >> (16u * (_1246 & 1u))) & 65535u;\n"
-"                        break;\n"
-"                    }\n"
-"                    uint _1249;\n"
-"                    if (_371 == 2u)\n"
-"                    {\n"
-"                        _1249 = 63u;\n"
-"                    }\n"
-"                    else\n"
-"                    {\n"
-"                        uint _1248;\n"
-"                        if (_371 == 3u)\n"
-"                        {\n"
-"                            _1248 = 127u;\n"
-"                        }\n"
-"                        else\n"
-"                        {\n"
-"                            _1248 = (_371 == 4u) ? 255u : 15u;\n"
-"                        }\n"
-"                        _1249 = _1248;\n"
-"                    }\n"
-"                    _1252 = sprites.words[_674 + 18u] | (_1246 & _1249);\n"
-"                    break;\n"
-"                } while(false);\n"
-"                _490 = _1225 + uint(_1252 == 131072u);\n"
-"            }\n"
-"            if (_1225 >= 2u)\n"
-"            {\n"
-"                discard_fragment();\n"
-"            }\n"
-"        }\n"
-"        _1226 = _1214;\n"
-"    }\n"
-"    else\n"
-"    {\n"
-"        _1226 = sprites.words[_674 + 13u];\n"
-"    }\n"
-"    float3 _513 = float3(uint3(_1226, _1226 >> uint(5), _1226 >> uint(10)) & uint3(31u));\n"
-"    float3 _515 = _513 * 8.0;\n"
-"    float3 _1235;\n"
-"    uint _1237;\n"
-"    if ((sprites.words[_708] & 16u) != 0u)\n"
-"    {\n"
-"        spvUnsafeArray<float3, 4> corner;\n"
-"        for (uint _1232 = 0u; _1232 < 4u; )\n"
-"        {\n"
-"            uint _1180 = _674 + (8u + _1232);\n"
-"            corner[_1232] = float3(uint3(sprites.words[_1180], sprites.words[_1180] >> uint(5), sprites.words[_1180] >> uint(10)) & uint3(31u)) - float3(16.0);\n"
-"            _1232++;\n"
-"            continue;\n"
-"        }\n"
-"        float3 _561 = float3(_360.x);\n"
-"        float3 _574 = mix(mix(corner[0], corner[1], _561), mix(corner[3], corner[2], _561), float3(_360.y));\n"
-"        uint _1238;\n"
-"        if ((_1226 & 32768u) == 0u)\n"
-"        {\n"
-"            uint3 _607 = uint3(fast::clamp(_513 + floor(_574), float3(0.0), float3(31.0)));\n"
-"            _1238 = (_607.x | (_607.y << uint(5))) | (_607.z << uint(10));\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _1238 = _1226;\n"
-"        }\n"
-"        _1237 = _1238;\n"
-"        _1235 = fast::clamp(_515 + (_574 * 8.0), float3(0.0), float3(248.0));\n"
-"    }\n"
-"    else\n"
-"    {\n"
-"        _1237 = _1226;\n"
-"        _1235 = _515;\n"
-"    }\n"
-"    uint _620 = sprites.words[_676] & 7u;\n"
-"    uint _1239;\n"
-"    float3 _1242;\n"
-"    if (_620 == 5u)\n"
-"    {\n"
-"        _1242 = float3(0.0);\n"
-"        _1239 = 0u;\n"
-"    }\n"
-"    else\n"
-"    {\n"
-"        uint _1240;\n"
-"        float3 _1243;\n"
-"        if ((_620 == 2u) || (_620 == 6u))\n"
-"        {\n"
-"            uint _1241;\n"
-"            if ((_1237 & 32768u) == 0u)\n"
-"            {\n"
-"                _1241 = (_1237 & 31710u) >> uint(1);\n"
-"            }\n"
-"            else\n"
-"            {\n"
-"                _1241 = _1237;\n"
-"            }\n"
-"            _1243 = _1235 * 0.5;\n"
-"            _1240 = _1241;\n"
-"        }\n"
-"        else\n"
-"        {\n"
-"            _1243 = _1235;\n"
-"            _1240 = _1237;\n"
-"        }\n"
-"        _1242 = _1243;\n"
-"        _1239 = _1240;\n"
-"    }\n"
-"    out.code = _1239;\n"
-"    out.color = float4(_1242 * float3(0.0039215688593685626983642578125), ((_1239 & 32768u) != 0u) ? 0.5 : 0.0);\n"
-"    return out;\n"
-"}\n"
-"\n";
+inline constexpr const char *sprite_frag_msl[] = {
+"#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n",
+"#pragma clang diagnostic ignored \"-Wmissing-braces\"\n",
+"\n",
+"#include <metal_stdlib>\n",
+"#include <simd/simd.h>\n",
+"\n",
+"using namespace metal;\n",
+"\n",
+"template<typename T, size_t Num>\n",
+"struct spvUnsafeArray\n",
+"{\n",
+"    T elements[Num ? Num : 1];\n",
+"    \n",
+"    thread T& operator [] (size_t pos) thread\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    constexpr const thread T& operator [] (size_t pos) const thread\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    \n",
+"    device T& operator [] (size_t pos) device\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    constexpr const device T& operator [] (size_t pos) const device\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    \n",
+"    constexpr const constant T& operator [] (size_t pos) const constant\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    \n",
+"    threadgroup T& operator [] (size_t pos) threadgroup\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"    constexpr const threadgroup T& operator [] (size_t pos) const threadgroup\n",
+"    {\n",
+"        return elements[pos];\n",
+"    }\n",
+"};\n",
+"\n",
+"struct Sprites\n",
+"{\n",
+"    uint words[1];\n",
+"};\n",
+"\n",
+"struct Memory\n",
+"{\n",
+"    uint words[1];\n",
+"};\n",
+"\n",
+"struct Place\n",
+"{\n",
+"    float2 scale;\n",
+"};\n",
+"\n",
+"struct main0_out\n",
+"{\n",
+"    uint code [[color(0)]];\n",
+"    float4 color [[color(1)]];\n",
+"};\n",
+"\n",
+"struct main0_in\n",
+"{\n",
+"    float2 part [[user(locn0)]];\n",
+"    uint sprite [[user(locn1)]];\n",
+"};\n",
+"\n",
+"fragment main0_out main0(main0_in in [[stage_in]], constant Place& place [[buffer(0)]], const device Sprites& sprites [[buffer(1)]], const device Memory& memory [[buffer(2)]], float4 gl_FragCoord [[position]])\n",
+"{\n",
+"    main0_out out = {};\n",
+"    uint _674 = in.sprite * 36u;\n",
+"    uint _676 = _674 + 12u;\n",
+"    uint _692 = _674 + 15u;\n",
+"    uint _700 = _674 + 16u;\n",
+"    uint _708 = _674 + 17u;\n",
+"    int2 _259 = int2(floor(gl_FragCoord.xy / place.scale));\n",
+"    int4 _289 = int4(int(sprites.words[_674 + 22u]), int(sprites.words[_674 + 23u]), int(sprites.words[_674 + 24u]), int(sprites.words[_674 + 25u]));\n",
+"    if (any(_259 > int2(int(sprites.words[_674 + 20u]), int(sprites.words[_674 + 21u]))))\n",
+"    {\n",
+"        discard_fragment();\n",
+"    }\n",
+"    bool _304 = all(_259 >= _289.xy);\n",
+"    bool _312;\n",
+"    if (_304)\n",
+"    {\n",
+"        _312 = all(_259 <= _289.zw);\n",
+"    }\n",
+"    else\n",
+"    {\n",
+"        _312 = _304;\n",
+"    }\n",
+"    uint _315 = sprites.words[_676] & 1536u;\n",
+"    bool _320 = (_315 == 1024u) && (!_312);\n",
+"    bool _329;\n",
+"    if (!_320)\n",
+"    {\n",
+"        _329 = (_315 == 1536u) && _312;\n",
+"    }\n",
+"    else\n",
+"    {\n",
+"        _329 = _320;\n",
+"    }\n",
+"    if (_329)\n",
+"    {\n",
+"        discard_fragment();\n",
+"    }\n",
+"    bool _336 = (sprites.words[_676] & 256u) != 0u;\n",
+"    bool _347;\n",
+"    if (_336)\n",
+"    {\n",
+"        _347 = ((_259.x ^ _259.y) & 1) != 0;\n",
+"    }\n",
+"    else\n",
+"    {\n",
+"        _347 = _336;\n",
+"    }\n",
+"    if (_347)\n",
+"    {\n",
+"        discard_fragment();\n",
+"    }\n",
+"    float2 _360 = fast::clamp(in.part, float2(0.0), float2(1.0));\n",
+"    uint _1226;\n",
+"    if ((sprites.words[_708] & 1u) != 0u)\n",
+"    {\n",
+"        uint _371 = (sprites.words[_676] >> uint(3)) & 7u;\n",
+"        uint2 _388 = min(uint2(_360 * float2(float(sprites.words[_692]), float(sprites.words[_700]))), (uint2(sprites.words[_692], sprites.words[_700]) - uint2(1u)));\n",
+"        uint2 _1206;\n",
+"        if ((sprites.words[_708] & 4u) != 0u)\n",
+"        {\n",
+"            uint2 _1187 = _388;\n",
+"            _1187.y = (sprites.words[_700] - 1u) - _388.y;\n",
+"            _1206 = _1187;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _1206 = _388;\n",
+"        }\n",
+"        bool _408 = _371 < 2u;\n",
+"        uint _416 = sprites.words[_674 + 14u] + (_1206.y * ((sprites.words[_692] >> uint(_408)) << uint(_371 == 5u)));\n",
+"        bool _420 = (sprites.words[_708] & 2u) != 0u;\n",
+"        uint _1207;\n",
+"        if (_420)\n",
+"        {\n",
+"            _1207 = (sprites.words[_692] - 1u) - _1206.x;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _1207 = _1206.x;\n",
+"        }\n",
+"        bool _782;\n",
+"        uint _1214;\n",
+"        do\n",
+"        {\n",
+"            _782 = _371 >= 5u;\n",
+"            if (_782)\n",
+"            {\n",
+"                uint _1212;\n",
+"                if (_371 > 5u)\n",
+"                {\n",
+"                    _1212 = 0u;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _1212 = _416 + (2u * _1207);\n",
+"                }\n",
+"                uint _895 = _1212 & 524286u;\n",
+"                uint _906 = _895 & 524287u;\n",
+"                uint _919 = (_895 + 1u) & 524287u;\n",
+"                uint _902 = (((memory.words[_906 >> uint(2)] >> (8u * (_906 & 3u))) & 255u) << uint(8)) | ((memory.words[_919 >> uint(2)] >> (8u * (_919 & 3u))) & 255u);\n",
+"                bool _797 = (sprites.words[_676] & 128u) == 0u;\n",
+"                bool _803;\n",
+"                if (_797)\n",
+"                {\n",
+"                    _803 = (_902 & 49152u) == 16384u;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _803 = _797;\n",
+"                }\n",
+"                if (_803)\n",
+"                {\n",
+"                    _1214 = 131072u;\n",
+"                    break;\n",
+"                }\n",
+"                _1214 = (((sprites.words[_676] & 64u) == 0u) && (_902 < 16384u)) ? 65536u : _902;\n",
+"                break;\n",
+"            }\n",
+"            uint _1208;\n",
+"            if (_408)\n",
+"            {\n",
+"                uint _932 = (_416 + (_1207 >> uint(1))) & 524287u;\n",
+"                _1208 = (((memory.words[_932 >> uint(2)] >> (8u * (_932 & 3u))) & 255u) >> (((_1207 & 1u) != 0u) ? 0u : 4u)) & 15u;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                uint _945 = (_416 + _1207) & 524287u;\n",
+"                _1208 = (memory.words[_945 >> uint(2)] >> (8u * (_945 & 3u))) & 255u;\n",
+"            }\n",
+"            bool _837 = (sprites.words[_676] & 128u) == 0u;\n",
+"            bool _845;\n",
+"            if (_837)\n",
+"            {\n",
+"                _845 = _1208 == (_408 ? 15u : 255u);\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _845 = _837;\n",
+"            }\n",
+"            if (_845)\n",
+"            {\n",
+"                _1214 = 131072u;\n",
+"                break;\n",
+"            }\n",
+"            if (((sprites.words[_676] & 64u) == 0u) && (_1208 == 0u))\n",
+"            {\n",
+"                _1214 = 65536u;\n",
+"                break;\n",
+"            }\n",
+"            if (_371 == 1u)\n",
+"            {\n",
+"                _1214 = (sprites.words[_674 + (28u + (_1208 >> uint(1)))] >> (16u * (_1208 & 1u))) & 65535u;\n",
+"                break;\n",
+"            }\n",
+"            uint _1211;\n",
+"            if (_371 == 2u)\n",
+"            {\n",
+"                _1211 = 63u;\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                uint _1210;\n",
+"                if (_371 == 3u)\n",
+"                {\n",
+"                    _1210 = 127u;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _1210 = (_371 == 4u) ? 255u : 15u;\n",
+"                }\n",
+"                _1211 = _1210;\n",
+"            }\n",
+"            _1214 = sprites.words[_674 + 18u] | (_1208 & _1211);\n",
+"            break;\n",
+"        } while(false);\n",
+"        if (_1214 >= 65536u)\n",
+"        {\n",
+"            discard_fragment();\n",
+"        }\n",
+"        if ((sprites.words[_708] & 8u) != 0u)\n",
+"        {\n",
+"            uint _1225;\n",
+"            _1225 = 0u;\n",
+"            uint _490;\n",
+"            for (uint _1215 = 0u; (_1215 < _1206.x) && (_1225 < 2u); _1225 = _490, _1215++)\n",
+"            {\n",
+"                uint _1245;\n",
+"                if (_420)\n",
+"                {\n",
+"                    _1245 = (sprites.words[_692] - 1u) - _1215;\n",
+"                }\n",
+"                else\n",
+"                {\n",
+"                    _1245 = _1215;\n",
+"                }\n",
+"                uint _1252;\n",
+"                do\n",
+"                {\n",
+"                    if (_782)\n",
+"                    {\n",
+"                        uint _1250;\n",
+"                        if (_371 > 5u)\n",
+"                        {\n",
+"                            _1250 = 0u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _1250 = _416 + (2u * _1245);\n",
+"                        }\n",
+"                        uint _1099 = _1250 & 524286u;\n",
+"                        uint _1110 = _1099 & 524287u;\n",
+"                        uint _1123 = (_1099 + 1u) & 524287u;\n",
+"                        uint _1106 = (((memory.words[_1110 >> uint(2)] >> (8u * (_1110 & 3u))) & 255u) << uint(8)) | ((memory.words[_1123 >> uint(2)] >> (8u * (_1123 & 3u))) & 255u);\n",
+"                        bool _1001 = (sprites.words[_676] & 128u) == 0u;\n",
+"                        bool _1007;\n",
+"                        if (_1001)\n",
+"                        {\n",
+"                            _1007 = (_1106 & 49152u) == 16384u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _1007 = _1001;\n",
+"                        }\n",
+"                        if (_1007)\n",
+"                        {\n",
+"                            _1252 = 131072u;\n",
+"                            break;\n",
+"                        }\n",
+"                        _1252 = (((sprites.words[_676] & 64u) == 0u) && (_1106 < 16384u)) ? 65536u : _1106;\n",
+"                        break;\n",
+"                    }\n",
+"                    uint _1246;\n",
+"                    if (_408)\n",
+"                    {\n",
+"                        uint _1136 = (_416 + (_1245 >> uint(1))) & 524287u;\n",
+"                        _1246 = (((memory.words[_1136 >> uint(2)] >> (8u * (_1136 & 3u))) & 255u) >> (((_1245 & 1u) != 0u) ? 0u : 4u)) & 15u;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        uint _1149 = (_416 + _1245) & 524287u;\n",
+"                        _1246 = (memory.words[_1149 >> uint(2)] >> (8u * (_1149 & 3u))) & 255u;\n",
+"                    }\n",
+"                    bool _1041 = (sprites.words[_676] & 128u) == 0u;\n",
+"                    bool _1049;\n",
+"                    if (_1041)\n",
+"                    {\n",
+"                        _1049 = _1246 == (_408 ? 15u : 255u);\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        _1049 = _1041;\n",
+"                    }\n",
+"                    if (_1049)\n",
+"                    {\n",
+"                        _1252 = 131072u;\n",
+"                        break;\n",
+"                    }\n",
+"                    if (((sprites.words[_676] & 64u) == 0u) && (_1246 == 0u))\n",
+"                    {\n",
+"                        _1252 = 65536u;\n",
+"                        break;\n",
+"                    }\n",
+"                    if (_371 == 1u)\n",
+"                    {\n",
+"                        _1252 = (sprites.words[_674 + (28u + (_1246 >> uint(1)))] >> (16u * (_1246 & 1u))) & 65535u;\n",
+"                        break;\n",
+"                    }\n",
+"                    uint _1249;\n",
+"                    if (_371 == 2u)\n",
+"                    {\n",
+"                        _1249 = 63u;\n",
+"                    }\n",
+"                    else\n",
+"                    {\n",
+"                        uint _1248;\n",
+"                        if (_371 == 3u)\n",
+"                        {\n",
+"                            _1248 = 127u;\n",
+"                        }\n",
+"                        else\n",
+"                        {\n",
+"                            _1248 = (_371 == 4u) ? 255u : 15u;\n",
+"                        }\n",
+"                        _1249 = _1248;\n",
+"                    }\n",
+"                    _1252 = sprites.words[_674 + 18u] | (_1246 & _1249);\n",
+"                    break;\n",
+"                } while(false);\n",
+"                _490 = _1225 + uint(_1252 == 131072u);\n",
+"            }\n",
+"            if (_1225 >= 2u)\n",
+"            {\n",
+"                discard_fragment();\n",
+"            }\n",
+"        }\n",
+"        _1226 = _1214;\n",
+"    }\n",
+"    else\n",
+"    {\n",
+"        _1226 = sprites.words[_674 + 13u];\n",
+"    }\n",
+"    float3 _513 = float3(uint3(_1226, _1226 >> uint(5), _1226 >> uint(10)) & uint3(31u));\n",
+"    float3 _515 = _513 * 8.0;\n",
+"    float3 _1235;\n",
+"    uint _1237;\n",
+"    if ((sprites.words[_708] & 16u) != 0u)\n",
+"    {\n",
+"        spvUnsafeArray<float3, 4> corner;\n",
+"        for (uint _1232 = 0u; _1232 < 4u; )\n",
+"        {\n",
+"            uint _1180 = _674 + (8u + _1232);\n",
+"            corner[_1232] = float3(uint3(sprites.words[_1180], sprites.words[_1180] >> uint(5), sprites.words[_1180] >> uint(10)) & uint3(31u)) - float3(16.0);\n",
+"            _1232++;\n",
+"            continue;\n",
+"        }\n",
+"        float3 _561 = float3(_360.x);\n",
+"        float3 _574 = mix(mix(corner[0], corner[1], _561), mix(corner[3], corner[2], _561), float3(_360.y));\n",
+"        uint _1238;\n",
+"        if ((_1226 & 32768u) == 0u)\n",
+"        {\n",
+"            uint3 _607 = uint3(fast::clamp(_513 + floor(_574), float3(0.0), float3(31.0)));\n",
+"            _1238 = (_607.x | (_607.y << uint(5))) | (_607.z << uint(10));\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _1238 = _1226;\n",
+"        }\n",
+"        _1237 = _1238;\n",
+"        _1235 = fast::clamp(_515 + (_574 * 8.0), float3(0.0), float3(248.0));\n",
+"    }\n",
+"    else\n",
+"    {\n",
+"        _1237 = _1226;\n",
+"        _1235 = _515;\n",
+"    }\n",
+"    uint _620 = sprites.words[_676] & 7u;\n",
+"    uint _1239;\n",
+"    float3 _1242;\n",
+"    if (_620 == 5u)\n",
+"    {\n",
+"        _1242 = float3(0.0);\n",
+"        _1239 = 0u;\n",
+"    }\n",
+"    else\n",
+"    {\n",
+"        uint _1240;\n",
+"        float3 _1243;\n",
+"        if ((_620 == 2u) || (_620 == 6u))\n",
+"        {\n",
+"            uint _1241;\n",
+"            if ((_1237 & 32768u) == 0u)\n",
+"            {\n",
+"                _1241 = (_1237 & 31710u) >> uint(1);\n",
+"            }\n",
+"            else\n",
+"            {\n",
+"                _1241 = _1237;\n",
+"            }\n",
+"            _1243 = _1235 * 0.5;\n",
+"            _1240 = _1241;\n",
+"        }\n",
+"        else\n",
+"        {\n",
+"            _1243 = _1235;\n",
+"            _1240 = _1237;\n",
+"        }\n",
+"        _1242 = _1243;\n",
+"        _1239 = _1240;\n",
+"    }\n",
+"    out.code = _1239;\n",
+"    out.color = float4(_1242 * float3(0.0039215688593685626983642578125), ((_1239 & 32768u) != 0u) ? 0.5 : 0.0);\n",
+"    return out;\n",
+"}\n",
+"\n",
+nullptr};
 } // namespace shaders

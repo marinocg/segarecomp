@@ -12,6 +12,7 @@ extern "C" {
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -311,17 +312,20 @@ class Hardware {
   int width = 0, height = 0;
   bool fresh = false;
 
-  SDL_GPUShader *shader(const uint32_t *spirv, size_t bytes, const char *metal, bool fragment,
-                        unsigned images, unsigned buffers, unsigned uniforms) {
+  SDL_GPUShader *shader(const uint32_t *spirv, size_t bytes, const char *const *metal,
+                        bool fragment, unsigned images, unsigned buffers, unsigned uniforms) {
     SDL_GPUShaderCreateInfo info{};
+    std::string text;
     if (SDL_GetGPUShaderFormats(device) & SDL_GPU_SHADERFORMAT_SPIRV) {
       info.code = reinterpret_cast<const Uint8 *>(spirv);
       info.code_size = bytes;
       info.format = SDL_GPU_SHADERFORMAT_SPIRV;
       info.entrypoint = "main";
     } else {
-      info.code = reinterpret_cast<const Uint8 *>(metal);
-      info.code_size = std::strlen(metal);
+      while (*metal)
+        text += *metal++;
+      info.code = reinterpret_cast<const Uint8 *>(text.c_str());
+      info.code_size = text.size();
       info.format = SDL_GPU_SHADERFORMAT_MSL;
       info.entrypoint = "main0";
     }

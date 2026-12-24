@@ -50,9 +50,9 @@ def build():
             metal = compiled(folder, name, *place, True)
             text = subprocess.run(["spirv-cross", str(metal), "--msl", "--msl-version", "20100",
                                    "--msl-decoration-binding"], check=True, capture_output=True, text=True).stdout
-            lines.append(f"inline constexpr char {symbol}_msl[] =")
-            lines += ['"' + line.replace("\\", "\\\\").replace('"', '\\"') + '\\n"' for line in text.splitlines()]
-            lines[-1] += ";"
+            lines.append(f"inline constexpr const char *{symbol}_msl[] = {{")  # by lines: compilers limit a string
+            lines += ['"' + line.replace("\\", "\\\\").replace('"', '\\"') + '\\n",' for line in text.splitlines()]
+            lines.append("nullptr};")
     return "\n".join(lines + ["} // namespace shaders", ""])
 
 

@@ -19,6 +19,8 @@
 #include "sv_state.h"
 
 struct SDL_AudioStream;
+struct SDL_GPUDevice;
+struct SDL_GPUTexture;
 
 #ifdef __cplusplus
 extern "C" {
