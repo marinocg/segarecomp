@@ -161,7 +161,7 @@ const std::vector<std::string> kScdScheduled = {"host.log", "frame.work_ram", "m
                                                 "audio.event.read"};
 // SEG-148-T015: a NATIVE Sega CD provider also draws through the shared Genesis VDP presentation adapter (the Sega CD video is the Genesis VDP). frame.vdp stays required-only (the package layer refuses an
 // optional declaration). A Luau script has no Sega CD presentation binding yet: these stay refused for it. frame.word_ram (ADR 0358): the render-phase Word RAM copy, native providers only as well.
-const std::vector<std::string> kScdNativePresentation = {"overlay.rgba", "scenery.words", "frame.vdp", "frame.word_ram", "frame.sub_ram"};
+const std::vector<std::string> kScdNativePresentation = {"overlay.rgba", "scenery.words", "frame.vdp", "frame.word_ram", "frame.sub_ram", "output.rumble", "memory.write.sub.prg_ram"};
 std::vector<std::string> scd_served(const mod::Manifest &m) {
   std::vector<std::string> served = kScdScheduled;
   if (std::any_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return p.kind == "native-c11"; })) served.insert(served.end(), kScdNativePresentation.begin(), kScdNativePresentation.end());

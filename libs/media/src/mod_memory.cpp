@@ -42,7 +42,7 @@ std::optional<Rejection> check_memory(const Manifest &m) {
     if (saturn) {
       if (r.length == 0 || static_cast<std::uint64_t>(r.offset) + r.length > kSaturnRamBytes) return Rejection{"E_MEMORY_RANGE", "a memory range must be non-empty and lie inside " + r.space + " (1 MiB)"};
     } else if (scd) {
-      if (r.access != "read" && r.space != "main.work_ram") return Rejection{"E_MEMORY_ACCESS", "a " + r.space + " range is read-only (access = read); main.work_ram is the only mod-writable space"};
+      if (r.access != "read" && r.space != "main.work_ram" && r.space != "sub.prg_ram") return Rejection{"E_MEMORY_ACCESS", "a " + r.space + " range is read-only (access = read); main.work_ram and sub.prg_ram are the mod-writable spaces"};
       if (r.length == 0 || static_cast<std::uint64_t>(r.offset) + r.length > scd_space->bytes) return Rejection{"E_MEMORY_RANGE", "a memory range must be non-empty and lie inside " + r.space};
     } else if (rom) {   // ADR 0321 / 0357: offsets are byte offsets into the revision's effective image, read-only
       if (r.access != "read") return Rejection{"E_MEMORY_ACCESS", "an " + r.space + " range is read-only (access = read)"};

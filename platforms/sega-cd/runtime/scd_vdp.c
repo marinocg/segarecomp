@@ -1008,6 +1008,7 @@ static void scd_present_frame(ScdMachine *m, ScdVdpHost *h) {
   h->present_rendered += 1U;
   h->present_ready = 1U;
   h->present_onset = m->vdp_frames;
+  if (m->frame_rendered != NULL && !m->display_240) m->frame_rendered(m->frame_rendered_ctx, vdp->vram, &h->raster, &h->frame); /* ADR 0406 */
   if (journaled) { /* SEG-148-T015: the extension's input is the same sampled per-line state plus the journal (frame-start VRAM and the active-display writes) */
     memcpy(h->journal.frame.lines, h->raster.lines, sizeof h->journal.frame.lines);
     h->journal.frame.has_vram_journal = 1U;

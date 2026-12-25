@@ -20,7 +20,7 @@ static ScdModScheduler *g_current = NULL;
 static uint64_t cap_bit(unsigned id) { return UINT64_C(1) << (id % 64U); }
 
 void scd_mod_scheduler_supported(uint64_t out[2]) {
-  out[0] = cap_bit(SEGA_MOD_CAP_HOST_LOG) | cap_bit(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap_bit(SEGA_MOD_CAP_MEMORY_READ) | cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) |
+  out[0] = cap_bit(SEGA_MOD_CAP_OUTPUT_RUMBLE) | cap_bit(SEGA_MOD_CAP_MEMORY_WRITE_SUB_PRG_RAM) | cap_bit(SEGA_MOD_CAP_HOST_LOG) | cap_bit(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap_bit(SEGA_MOD_CAP_MEMORY_READ) | cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) |
            cap_bit(SEGA_MOD_CAP_STATE_MOD) | cap_bit(SEGA_MOD_CAP_INPUT_INTERCEPT) | cap_bit(SEGA_MOD_CAP_AUDIO_COMMAND_SEND) |
            cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_SCENERY_WORDS) | cap_bit(SEGA_MOD_CAP_FRAME_VDP) | /* these three need the presentation adapter (attach) */
            cap_bit(SEGA_MOD_CAP_FRAME_WORD_RAM) | cap_bit(SEGA_MOD_CAP_FRAME_SUB_RAM);
@@ -219,7 +219,7 @@ static int service_read(uint32_t space, uint32_t offset, uint32_t width, uint32_
   if (width > 1U && (offset & 1U) != 0U) return violation(s, SEGA_MOD_E_ALIGNMENT);
   if ((uint64_t)offset + width > bytes) return violation(s, SEGA_MOD_E_RANGE);
   if (!render && !in_declared_range(s, space, offset, width, SCD_MOD_ACCESS_READ)) return violation(s, SEGA_MOD_E_RANGE);
-  if (!render && (!owned(s->machine, space, offset) || !owned(s->machine, space, offset + width - 1U))) return violation(s, SEGA_MOD_E_NOT_OWNER);
+  if (!render && !(space == SEGA_SCD_SPACE_SUB_PRG_RAM && granted(s, SEGA_MOD_CAP_MEMORY_WRITE_SUB_PRG_RAM)) && (!owned(s->machine, space, offset) || !owned(s->machine, space, offset + width - 1U))) return violation(s, SEGA_MOD_E_NOT_OWNER);
   if (render && !s->render_ram_valid) return violation(s, SEGA_MOD_E_PHASE);
   for (i = 0U; i < width; ++i) result = (result << 8) | (uint32_t)(render ? s->render_ram[offset + i] : byte_at(s->machine, space, offset + i));
   if (!render) { /* a callback reads its own staged writes */
@@ -256,15 +256,43 @@ static int stage_write(ScdModScheduler *s, uint32_t space, uint32_t offset, uint
 static int service_write(uint32_t space, uint32_t offset, uint32_t width, uint32_t value) {
   ScdModScheduler *s = g_current;
   if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
-  if (!granted(s, SEGA_MOD_CAP_MEMORY_WRITE)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if (!granted(s, SEGA_MOD_CAP_MEMORY_WRITE) && !granted(s, SEGA_MOD_CAP_MEMORY_WRITE_SUB_PRG_RAM)) return violation(s, SEGA_MOD_E_CAPABILITY);
   if ((WRITE_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
   if (scd_mod_space_bytes(space) == 0U) return violation(s, SEGA_MOD_E_SPACE);
-  if (space != SEGA_SCD_SPACE_MAIN_WORK_RAM) return violation(s, SEGA_MOD_E_READONLY); /* writes beyond main work RAM are not a proven slice */
+  if (space != SEGA_SCD_SPACE_MAIN_WORK_RAM && !(space == SEGA_SCD_SPACE_SUB_PRG_RAM && granted(s, SEGA_MOD_CAP_MEMORY_WRITE_SUB_PRG_RAM))) return violation(s, SEGA_MOD_E_READONLY);
   if ((s->config.memory_spaces_write & (UINT32_C(1) << space)) == 0U) return violation(s, SEGA_MOD_E_CAPABILITY);
   if (!width_ok(width) || (width < 4U && (value >> (8U * width)) != 0U)) return violation(s, SEGA_MOD_E_RANGE);
   if (width > 1U && (offset & 1U) != 0U) return violation(s, SEGA_MOD_E_ALIGNMENT);
-  if ((uint64_t)offset + width > SCD_WORK_RAM_BYTES || !in_declared_range(s, space, offset, width, SCD_MOD_ACCESS_WRITE)) return violation(s, SEGA_MOD_E_RANGE);
+  if ((uint64_t)offset + width > scd_mod_space_bytes(space) || !in_declared_range(s, space, offset, width, SCD_MOD_ACCESS_WRITE)) return violation(s, SEGA_MOD_E_RANGE);
   return stage_write(s, space, offset, width, value);
+}
+
+/* ADR 0406 (output.rumble): staged per port and committed with the callback; presentation-only. */
+static int service_rumble(uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms) {
+  ScdModScheduler *s = g_current;
+  if (s == NULL || !s->in_callback) return SEGA_MOD_E_PHASE;
+  if (!granted(s, SEGA_MOD_CAP_OUTPUT_RUMBLE)) return violation(s, SEGA_MOD_E_CAPABILITY);
+  if ((WRITE_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
+  if (port < 1U || port > 2U || low > 0xFFFFU || high > 0xFFFFU || duration_ms > 2000U) return violation(s, SEGA_MOD_E_RANGE);
+  s->staged_rumble[port - 1U][0] = low;
+  s->staged_rumble[port - 1U][1] = high;
+  s->staged_rumble[port - 1U][2] = duration_ms;
+  s->staged_rumble_set[port - 1U] = 1U;
+  return SEGA_MOD_OK;
+}
+
+static void rumble_send(ScdModScheduler *s, uint32_t port, uint32_t low, uint32_t high, uint32_t ms) {
+  if (s->machine != NULL && s->machine->mod_rumble != NULL) s->machine->mod_rumble(s->machine->mod_rumble_ctx, port, low, high, ms);
+}
+
+/* Stops a rumble the mod may have left running (a fault, a restore, the end of the session). */
+static void rumble_cancel(ScdModScheduler *s) {
+  uint32_t i;
+  for (i = 0U; i < 2U; ++i)
+    if (s->rumble_live[i]) {
+      s->rumble_live[i] = 0U;
+      rumble_send(s, i + 1U, 0U, 0U, 0U);
+    }
 }
 
 static void service_log(const char *ascii, uint32_t len) {
@@ -493,6 +521,7 @@ static void begin_callback(ScdModScheduler *s, uint32_t phase, uint64_t frame) {
   s->staged_bytes = 0U;
   s->staged_log_count = 0U;
   s->staged_pad_set[0] = s->staged_pad_set[1] = 0U;
+  s->staged_rumble_set[0] = s->staged_rumble_set[1] = 0U;
   s->fault_status = SEGA_MOD_OK;
   s->external_cause = NULL;
   s->in_callback = 1U;
@@ -516,14 +545,18 @@ static void finish_callback(ScdModScheduler *s, int provider_failed) {
   g_current = NULL;
   ++s->callbacks_run;
   if (s->fault_status != SEGA_MOD_OK || s->external_cause != NULL || provider_failed) { /* every staged effect is discarded; the mod is disabled for the session */
+    rumble_cancel(s);
     stop_intercepting(s); /* the guest goes on with the physical pads (a callback fault happens at an input boundary of the machine) */
     record_fault(s, s->fault_status != SEGA_MOD_OK ? status_cause(s->fault_status) : s->external_cause != NULL ? s->external_cause : "provider");
     return;
   }
   for (i = 0U; i < s->staged_count; ++i) { /* atomic commit in staging order */
     const ScdModStagedWrite *w = &s->staged[i];
-    for (b = 0U; b < w->width; ++b) s->machine->work_ram[w->offset + b] = (uint8_t)(w->value >> (8U * (w->width - 1U - b)));
-    SCD_OVERLAY_NOTE_WRITE(s->machine, SCD_MEMORY_WORK, w->offset, w->width); /* code images in work RAM stay honest: a changed byte is seen exactly like a guest write */
+    uint8_t *const memory = w->space == SEGA_SCD_SPACE_SUB_PRG_RAM ? s->machine->prg_ram : s->machine->work_ram;
+    for (b = 0U; b < w->width; ++b) memory[w->offset + b] = (uint8_t)(w->value >> (8U * (w->width - 1U - b)));
+    /* code images stay honest: a changed byte is seen exactly like a guest write */
+    if (w->space == SEGA_SCD_SPACE_SUB_PRG_RAM) SCD_OVERLAY_NOTE_WRITE(s->machine, SCD_MEMORY_PRG, w->offset, w->width);
+    else SCD_OVERLAY_NOTE_WRITE(s->machine, SCD_MEMORY_WORK, w->offset, w->width);
     sha_u64(&s->write_stream, s->frame);
     sha_u32(&s->write_stream, s->phase);
     sha_u32(&s->write_stream, w->space);
@@ -534,6 +567,12 @@ static void finish_callback(ScdModScheduler *s, int provider_failed) {
   }
   for (i = 0U; i < 2U; ++i)
     if (s->staged_pad_set[i]) s->final_pad[i] = s->staged_pad[i];
+  for (i = 0U; i < 2U; ++i)
+    if (s->staged_rumble_set[i]) {
+      ++s->rumble_requests;
+      s->rumble_live[i] = (uint8_t)((s->staged_rumble[i][0] != 0U || s->staged_rumble[i][1] != 0U) && s->staged_rumble[i][2] != 0U);
+      rumble_send(s, i + 1U, s->staged_rumble[i][0], s->staged_rumble[i][1], s->staged_rumble[i][2]);
+    }
   for (i = 0U; i < s->staged_log_count; ++i) emit(s, s->staged_log[i]);
 }
 
@@ -677,7 +716,7 @@ typedef struct Staged {
 
 #define STREAM_RECORD_BYTES 28U /* frame u64 + phase, space, offset, width, value u32 */
 
-static int guest_affecting(const ScdModScheduler *s) { return granted(s, SEGA_MOD_CAP_MEMORY_WRITE) || granted(s, SEGA_MOD_CAP_INPUT_INTERCEPT) || granted(s, SEGA_MOD_CAP_AUDIO_COMMAND_SEND); }
+static int guest_affecting(const ScdModScheduler *s) { return granted(s, SEGA_MOD_CAP_MEMORY_WRITE) || granted(s, SEGA_MOD_CAP_MEMORY_WRITE_SUB_PRG_RAM) || granted(s, SEGA_MOD_CAP_INPUT_INTERCEPT) || granted(s, SEGA_MOD_CAP_AUDIO_COMMAND_SEND); }
 
 static const char *state_unavailable(void *context) {
   const ScdModScheduler *s = (const ScdModScheduler *)context;
@@ -806,6 +845,7 @@ static void state_commit(void *context, void *staged, ScdMachine *m) {
   s->render_ram_valid = 0U;
   s->word_snap_valid = 0U; /* SEG-148-T015: the copy belongs to the abandoned timeline */
   s->sub_snap_valid = 0U;
+  rumble_cancel(s); /* a restored moment never inherits a running rumble */
   s->onset_done = 0U;
   s->intercepting = st->intercepting;
   s->guest_pad[0] = st->guest[0];
@@ -939,9 +979,9 @@ int scd_mod_scheduler_attach(ScdModScheduler *s, ScdMachine *machine, const ScdM
     const ScdModRange *r = &config->ranges[i];
     const uint32_t bytes = scd_mod_space_bytes(r->space);
     if (bytes == 0U || r->length == 0U || (uint64_t)r->offset + r->length > bytes || r->modes == 0U || (r->modes & ~(SCD_MOD_ACCESS_READ | SCD_MOD_ACCESS_WRITE)) != 0U ||
-        ((r->modes & SCD_MOD_ACCESS_WRITE) != 0U && r->space != SEGA_SCD_SPACE_MAIN_WORK_RAM) ||
+        ((r->modes & SCD_MOD_ACCESS_WRITE) != 0U && r->space != SEGA_SCD_SPACE_MAIN_WORK_RAM && !(r->space == SEGA_SCD_SPACE_SUB_PRG_RAM && granted(s, SEGA_MOD_CAP_MEMORY_WRITE_SUB_PRG_RAM))) ||
         ((r->modes & SCD_MOD_ACCESS_READ) != 0U && (r->space == SEGA_SCD_SPACE_SUB_WORD_RAM ? !granted(s, SEGA_MOD_CAP_FRAME_SUB_RAM) : !granted(s, SEGA_MOD_CAP_MEMORY_READ) || (config->memory_spaces_read & (UINT32_C(1) << r->space)) == 0U)) ||
-        ((r->modes & SCD_MOD_ACCESS_WRITE) != 0U && (!granted(s, SEGA_MOD_CAP_MEMORY_WRITE) || (config->memory_spaces_write & (UINT32_C(1) << r->space)) == 0U))) {
+        ((r->modes & SCD_MOD_ACCESS_WRITE) != 0U && ((r->space == SEGA_SCD_SPACE_MAIN_WORK_RAM && !granted(s, SEGA_MOD_CAP_MEMORY_WRITE)) || (config->memory_spaces_write & (UINT32_C(1) << r->space)) == 0U))) {
       *rejection = "E_RANGE_DECLARATION";
       return 1;
     }
@@ -1000,6 +1040,7 @@ int scd_mod_scheduler_attach(ScdModScheduler *s, ScdMachine *machine, const ScdM
   s->features.render = granted(s, SEGA_MOD_CAP_OVERLAY_RGBA) || granted(s, SEGA_MOD_CAP_SCENERY_WORDS) ? config->render_api : NULL; /* scenery.words is render output too */
   s->features.frame = NULL;                                                                                                       /* only inside an exact-frame callback */
   s->features.vdp = granted(s, SEGA_MOD_CAP_FRAME_VDP) ? config->vdp_helpers : NULL;
+  s->features.rumble = granted(s, SEGA_MOD_CAP_OUTPUT_RUMBLE) ? service_rumble : NULL;
   s->features.size = (uint32_t)sizeof(SegaCdFeatures);
   s->features.work_ram_bytes = SCD_WORK_RAM_BYTES;
   s->features.word_ram_bytes = SCD_WORD_RAM_BYTES;
@@ -1038,6 +1079,7 @@ int scd_mod_scheduler_attach(ScdModScheduler *s, ScdMachine *machine, const ScdM
 }
 
 void scd_mod_scheduler_detach(ScdModScheduler *s) {
+  if (s != NULL) rumble_cancel(s);
   if (s == NULL || s->machine == NULL) return;
   stop_intercepting(s);
   if (s->machine->frame_hooks == &s->hooks) s->machine->frame_hooks = NULL;

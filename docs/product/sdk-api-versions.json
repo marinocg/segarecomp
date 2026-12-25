@@ -150,6 +150,13 @@
      "sha256": "f10f0844477734685e1b14667996641912d4ff773c066e5345165fc575b4f6dc",
      "change": "additive",
      "note": "Sega CD: minor 8 adds the capability frame.sub_ram and the render-only read space SEGA_SCD_SPACE_SUB_WORD_RAM; nothing to change in existing providers (ADR 0405)"
+    },
+    {
+     "revision": 14,
+     "tier": "stable-additive",
+     "sha256": "b4a11f623ec1000d382efa22ba03003b7c095d7ea3d65fa40a7314567ec47ac0",
+     "change": "additive",
+     "note": "Sega CD minor 8 also adds output.rumble (SegaCdFeatures::rumble) and memory.write.sub.prg_ram (ADR 0406)"
     }
    ]
   },
@@ -271,6 +278,13 @@
      "sha256": "c1b3a56b40a03771f01b0b9621c207939b065d8355d742731f72104ed2018e63",
      "change": "additive",
      "note": "new capability frame.sub_ram (Sega CD native providers, ADR 0405)"
+    },
+    {
+     "revision": 8,
+     "tier": "beta",
+     "sha256": "1cf6ffc80383b474a41552b92c06eb5959d3d63e373616b6bc226e62eb1ddd00",
+     "change": "additive",
+     "note": "memory.write.sub.prg_ram; output.rumble on Sega CD (ADR 0406)"
     }
    ]
   },

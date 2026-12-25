@@ -5,6 +5,7 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Sega CD mods can rumble the gamepad and change second-processor memory** (`output.rumble`, `memory.write.sub.prg_ram`), and the Sega CD viewer offers **Dither Blending** (ADR 0406).
 * **Sega CD recompilation maps.** `sega-cd build --recompilation-map` compiles only the parts of a disc's files that hold code, for a smaller and faster build
   ([Sega CD recompilation maps](docs/product/sega-cd-recompilation-map.md), ADR 0404). The launcher does not fetch them yet.
 * **Sega CD widescreen mods can read level data the second processor holds** (`frame.sub_ram`, ABI 2 minor 8, ADR 0405).

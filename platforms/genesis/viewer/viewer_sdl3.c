@@ -331,15 +331,18 @@ static int viewer_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], 
   return rc;
 }
 
-void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *v) {
+static void attach_effects(GenesisSdl3Viewer *v, unsigned offered) {
   const char *immediate = SDL_getenv("SEGARECOMP_VIEWER_EFFECTS_IMMEDIATE");
   if (v == NULL || v->fx != NULL) return;
   v->fx = (GenesisViewerEffects *)calloc(1, sizeof *v->fx);
   if (v->fx == NULL) return;   /* no memory for them: the viewer simply offers none */
   v->fx->guest_mhz = (uint32_t)(UINT64_C(1000000000000) / genesis_pacer_period_floor_ns());
   v->fx_immediate = immediate != NULL && strcmp(immediate, "1") == 0;
-  sv_host_set_effects(v->host, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU | SV_FX_VOLUME);
+  sv_host_set_effects(v->host, offered);
 }
+
+void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *v) { attach_effects(v, SV_FX_STEREO | SV_FX_FPS | SV_FX_BLEND | SV_FX_CPU | SV_FX_VOLUME); }
+void genesis_sdl3_viewer_attach_blend(GenesisSdl3Viewer *v) { attach_effects(v, SV_FX_BLEND); }
 
 void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *v, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native) {
   if (v == NULL || v->fx == NULL) return;

@@ -4,8 +4,8 @@
  * onset and its input sample, and a callback takes no guest time. Order at an onset: frame-end(N), render(N), frame-begin(N+1), [the input of frame N+1 is applied], input(N+1), post-input(N+1). There are no
  * function hooks.
  *
- * Guest memory: `host->read` / `host->write` with a SegaCdSpace, width 1, 2 or 4 BYTES, BIG-ENDIAN, 2 and 4 byte accesses even-aligned, inside a manifest-declared range. The space is always named. Only
- * main work RAM is writable. A space the main processor does not own at that boundary is refused with SEGA_MOD_E_NOT_OWNER (a fault); nothing is ever read through another owner, and a read never
+ * Guest memory: `host->read` / `host->write` with a SegaCdSpace, width 1, 2 or 4 BYTES, BIG-ENDIAN, 2 and 4 byte accesses even-aligned, inside a manifest-declared range. The space is always named. Main work RAM is
+ * writable, and with memory.write.sub.prg_ram (minor 8, ADR 0406) the declared sub PRG RAM ranges: those are written AND read directly at a stopped boundary, whoever holds the sub bus. A space the main processor does not own at that boundary is refused with SEGA_MOD_E_NOT_OWNER (a fault); nothing is ever read through another owner, and a read never
  * synchronises or perturbs a device. In `render` the reads are copies taken after frame-end, never live memory: main work RAM (capability frame.work_ram) and, with frame.word_ram (minor 7, ADR 0358), the
  * main Word RAM ranges the manifest declares for reading (`[[memory]] space = "main.word_ram"`, at most 65536 bytes in all; a larger or empty declaration is refused at build and attach). The Word RAM copy
  * is taken at the same onset and point as the work-RAM copy and holds ONLY the bytes the main processor owned then (2M: owned while main holds Word RAM; 1M: main's bank). A `render` read of a byte that
@@ -80,6 +80,13 @@ typedef struct SegaCdFeatures {
   const SegaGenesisRenderApi *render;
   const SegaGenesisFrameView *frame;
   const SegaGenesisVdpHelpers *vdp;
+#endif
+  /* Appended by ADR 0406 (ABI minor 8; declare abi.minor = 8 and required_minor = 8, and read it only when `size` covers it). output.rumble: requests a rumble of the gamepad of `port` (1 or 2): `low` / `high`
+   * are the motor strengths (0..65535), `duration_ms` 0..2000 (0 stops). Committed with the callback (the latest request per port wins); presentation-only output, not guest state, not saved. NULL unless granted. */
+#if defined(SEGA_MOD_TARGET_ABI_MINOR) && (SEGA_MOD_TARGET_ABI_MINOR < 8)
+  const void *e_abi_minor_8_required_rumble;
+#else
+  int (*rumble)(uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
 #endif
 } SegaCdFeatures;
 

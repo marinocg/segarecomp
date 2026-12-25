@@ -730,6 +730,8 @@ typedef struct ScdRamCart {
   uint8_t image[SCD_RAM_CART_MAX_BYTES];
 } ScdRamCart;
 
+struct GenesisRasterFrameState; /* ADR 0406 */
+struct GenesisFrameArtifact;
 typedef struct ScdMachine {
   ScdCpu cpu[2];
   const ScdProgram *program;
@@ -830,6 +832,12 @@ typedef struct ScdMachine {
    * GENESIS_CAP_* grants, for the presentation target the viewer attaches. Host-side only: never serialized, hashed or read by guest semantics. NULL / 0 in every other program. */
   const struct GenesisNativeCompat *mod_present_compat;
   unsigned mod_present_caps;
+  /* ADR 0406: a player's rumble sink, set by the SDL viewer (NULL headless: a request is counted and dropped). Host state, never saved, never read by the guest. */
+  void (*mod_rumble)(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms);
+  void *mod_rumble_ctx;
+  /* ADR 0406: the viewer's presentation effects (dither blending, ADR 0377) see every composed frame's per-line state, before any extension production. Host side only; NULL without a viewer. */
+  void (*frame_rendered)(void *ctx, const uint8_t *vram, const struct GenesisRasterFrameState *raster, const struct GenesisFrameArtifact *native);
+  void *frame_rendered_ctx;
   const struct ScdNativeProfile *native_profile; /* SEG-154-T009 (ADR 0371): what the program's firmware profile says; NULL for every program without the native firmware */
   ScdNativeFirmware native;               /* SEG-154 (ADR 0366): the native firmware's control state (inactive for every other program) */
 } ScdMachine;

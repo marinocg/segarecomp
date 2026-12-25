@@ -1230,7 +1230,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     // as it was before the capability existed on the platform, never first at install or build.
     if (m.platform == "sega-cd" && !native)
       for (const std::string &cap : m.capabilities)
-        if (cap == "overlay.rgba" || cap == "scenery.words" || cap == "frame.vdp" || cap == "frame.word_ram" || cap == "frame.sub_ram") return refuse({"E_CAPABILITY_UNSUPPORTED", "the capability " + cap + " is served to native Sega CD providers only"});
+        if (cap == "overlay.rgba" || cap == "scenery.words" || cap == "frame.vdp" || cap == "frame.word_ram" || cap == "frame.sub_ram" || cap == "output.rumble" || cap == "memory.write.sub.prg_ram") return refuse({"E_CAPABILITY_UNSUPPORTED", "the capability " + cap + " is served to native Sega CD providers only"});
     if ((sub == "pack" || sub == "build") && !roms.empty() && !out.empty())
       if (const auto g = output_clobbers_input(out, roms)) return refuse(*g);
     std::string luau_json;

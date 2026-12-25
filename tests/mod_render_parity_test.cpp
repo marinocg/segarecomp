@@ -994,6 +994,42 @@ void sub_ram() {
   scd_vdp_present_set_extension(m, nullptr);
 }
 
+// ---- ADR 0406: memory.write.sub.prg_ram and output.rumble ----
+struct SubWriteState { uint32_t read_value = 0U, rumbles = 0U, low = 0U; int write_status = -1, rumble_status = -1; bool bad = false; } g_sub_write;
+void sub_write_phase(void *, const SegaModHost *host) {
+  if (host->phase != SEGA_MOD_PHASE_POST_INPUT || host->frame != 2U) return;
+  const auto *f = static_cast<const SegaCdFeatures *>(host->platform_features);
+  g_sub_write.write_status = host->write(SEGA_SCD_SPACE_SUB_PRG_RAM, 0x20000U, 2U, g_sub_write.bad ? 0x10000U : 0xABCDU);
+  (void)host->read(SEGA_SCD_SPACE_SUB_PRG_RAM, 0x20000U, 2U, &g_sub_write.read_value);
+  if (f->rumble != nullptr) g_sub_write.rumble_status = f->rumble(1U, 100U, 200U, 50U);
+}
+const SegaModProvider kSubWrite = {sizeof(SegaModProvider), SEGA_MOD_ABI_MAJOR, 8U, SEGA_MOD_PLATFORM, "sub-write", 1U, nullptr, sub_write_phase, nullptr, nullptr, nullptr, {}};
+void count_rumble(void *, uint32_t, uint32_t low, uint32_t, uint32_t) { ++g_sub_write.rumbles; g_sub_write.low = low; }
+void sub_write() {
+  const ScdModRange ranges[1] = {{SEGA_SCD_SPACE_SUB_PRG_RAM, 0x20000U, 16U, SCD_MOD_ACCESS_READ | SCD_MOD_ACCESS_WRITE}};
+  const uint64_t caps = cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_MEMORY_WRITE_SUB_PRG_RAM) | cap(SEGA_MOD_CAP_OUTPUT_RUMBLE);
+  for (const bool bad : {false, true}) {
+    g_sub_write = SubWriteState{};
+    g_sub_write.bad = bad;
+    auto s = std::make_unique<Session>();
+    s->config.ranges = ranges;
+    s->config.range_count = 1U;
+    s->config.memory_spaces_read = 1U << SEGA_SCD_SPACE_SUB_PRG_RAM;
+    s->config.memory_spaces_write = 1U << SEGA_SCD_SPACE_SUB_PRG_RAM;
+    check(s->init(&kSubWrite, caps, 0U, false), "the sub-memory writer attaches: " + s->rejection);
+    ScdMachine *m = s->machine.m.get();
+    m->mod_rumble = count_rumble;
+    m->ga.mode = 0U; /* main's program window is closed: the access is direct */
+    check(s->machine.run_to_barrier(5U), "frames");
+    const uint32_t written = (static_cast<uint32_t>(m->prg_ram[0x20000]) << 8) | m->prg_ram[0x20001];
+    if (bad)
+      check(s->sched->fault.faulted == 1U && written == 0U && g_sub_write.rumbles == 0U, "a value wider than the write faults: nothing is written and nothing rumbles");
+    else
+      check(s->sched->fault.faulted == 0U && written == 0xABCDU && g_sub_write.read_value == 0xABCDU && g_sub_write.rumbles == 1U && g_sub_write.low == 100U,
+            "the write is committed and read back without the sub bus, and the rumble reaches the host once");
+  }
+}
+
 // ---- SEG-148-T019 (ADR 0362): scenery_approximate, per plane and per row: the words are presented, the credit is withheld, nothing is a fault ----
 using RowSet = std::array<bool, 224>;
 RowSet rows_of(const uint8_t *bits) {
@@ -1245,6 +1281,7 @@ int main(int argc, char **argv) {
   if (only.empty() || only == "bound") bound();
   if (only.empty() || only == "word_ram") word_ram();
   if (only.empty() || only == "sub_ram") sub_ram();
+  if (only.empty() || only == "sub_write") sub_write();
   if (only.empty() || only == "suppress") suppress();
   if (only.empty() || only == "approximate") approximate();
   if (only.empty() || only == "columns") columns();

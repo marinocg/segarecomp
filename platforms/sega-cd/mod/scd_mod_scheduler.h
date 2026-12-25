@@ -131,6 +131,8 @@ typedef struct ScdModScheduler {
   ScdModStagedWrite staged[SCD_MOD_WRITE_OPS_MAX];
   uint32_t staged_count, staged_bytes;
   uint8_t staged_pad[2], staged_pad_set[2];
+  uint32_t staged_rumble[2][3]; uint8_t staged_rumble_set[2], rumble_live[2]; /* ADR 0406 */
+  uint64_t rumble_requests;
   char staged_log[SCD_MOD_LOG_LINES_MAX][SCD_MOD_LOG_LINE_BYTES + 1U];
   uint32_t staged_log_count;
   int fault_status;
