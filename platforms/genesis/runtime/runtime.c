@@ -722,6 +722,13 @@ static int genesis_vdp_control_port_write_word(GenesisDeviceState *devices, uint
     if (reg >= GENESIS_VDP_REGISTER_COUNT) return 0; /* documented valid range is #0-#23 */
     devices->vdp.registers[reg] = data;
     if (reg == 15U) devices->vdp.auto_increment_value = data; /* GTO1 p. 28/p. 37; see comment above. */
+    /* The command register is one register: a register-set word goes through it like the first word of an address command, so it
+       replaces A13-A0 and CD1-CD0 (always 10 here) of the current transfer (Genesis Plus GX `vdp_68k_ctrl_w`: addr and code are
+       updated after both kinds of word). A plain DATA-port write that follows without a fresh address command is therefore no
+       longer a VRAM, CRAM or VSRAM write: see genesis_vdp_data_port_cpu_write. */
+    devices->vdp.addressed_pointer = (devices->vdp.addressed_pointer & UINT32_C(0xC000)) | (uint32_t)(word & UINT32_C(0x3FFF));
+    if (devices->vdp.data_port_transfer_code_valid)
+      devices->vdp.data_port_transfer_code = (uint8_t)((devices->vdp.data_port_transfer_code & 0x3CU) | 0x02U);
     return 1;
   }
   /* First word of a two-word address-set command. On real Mode-5 VDP hardware
@@ -869,6 +876,10 @@ static int genesis_vdp_data_port_fill_write(GenesisRuntime *runtime, GenesisDevi
   vdp->addressed_pointer = destination;
   dma->fill_byte_count = 0U;
   dma->phase = GENESIS_VDP_DMA_IDLE;
+  /* As after a finished memory-to-VDP DMA (genesis_vdp_progress_dma): the command code and the address register stay where the fill
+     ended, so a following plain DATA-port write goes on in the same target without a fresh address command. */
+  vdp->data_port_transfer_code = dma->write_target_code;
+  vdp->data_port_transfer_code_valid = 1U;
   return 1;
 }
 
@@ -1026,7 +1037,8 @@ static int genesis_vdp_data_port_cpu_write(GenesisRuntime *runtime, GenesisDevic
        after each 16-bit transfer (GTO1 p. 28; Genesis Plus GX `vdp_bus_w`, whose
        unmatched codes store nothing and still add register #15). The address
        wraps by the selected target's size, the policy of the read path. */
-    if (genesis_vdp_read_target_buffer(vdp, write_code, &target_size) == NULL) return 0;
+    if ((write_code & 0x03U) == 0x02U) target_size = GENESIS_VDP_VRAM_BYTES;   /* the code a register-set word left behind: nothing is stored */
+    else if (genesis_vdp_read_target_buffer(vdp, write_code, &target_size) == NULL) return 0;
     vdp->addressed_pointer = (vdp->addressed_pointer + (width == GENESIS_ACCESS_LONG ? 2U : 1U) *
                                                            (uint32_t)vdp->auto_increment_value) % target_size;
     return 1;

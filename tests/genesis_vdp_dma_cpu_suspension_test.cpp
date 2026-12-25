@@ -20,6 +20,7 @@
 
 #include "runtime.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -328,6 +329,48 @@ void vram_fill_dma_write_routing_is_unchanged() {
         "ordinary dispatch progression continues normally for a FILL DMA");
 }
 
+// A finished VRAM fill leaves the command code and the address where it ended: a plain LONG write to the DATA port, without a fresh
+// address command, goes on in VRAM (here at an odd address, whose bytes the VDP exchanges).
+void plain_write_after_a_finished_fill_goes_on_in_vram() {
+  GenesisRuntime runtime{};
+  bool filled = false, written = false;
+  g_step = [&](GenesisRuntime *r) -> GenesisControlTransfer {
+    GenesisRuntimeStop stop{};
+    const auto write = [&](std::uint32_t at, GenesisAccessWidth width, std::uint32_t value) { return genesis_route_access(r, at, width, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK; };
+    bool ok = true;
+    for (const std::uint32_t word : {0x8110U, 0x8F01U, 0x9302U, 0x9400U, 0x9500U, 0x9600U, 0x9780U, 0x4000U, 0x0080U}) ok = ok && write(0x00C00004U, GENESIS_ACCESS_WORD, word);
+    filled = ok && write(0x00C00000U, GENESIS_ACCESS_WORD, 0U) && r->devices.vdp.dma.phase == GENESIS_VDP_DMA_IDLE && r->devices.vdp.addressed_pointer == 3U;
+    written = write(0x00C00000U, GENESIS_ACCESS_LONG, 0x12345678U) && r->devices.vdp.vram[2] == 0x34U && r->devices.vdp.vram[3] == 0x12U && r->devices.vdp.vram[4] == 0x56U && r->devices.vdp.vram[5] == 0x78U &&
+              r->devices.vdp.addressed_pointer == 5U;
+    return own_frontier_stop();
+  };
+  (void)genesis_runtime_run(&runtime, trampoline, 128U);
+  check(filled, "the fill completes and leaves the address after its last byte");
+  check(written, "the following plain DATA-port write continues in VRAM");
+}
+
+// A register-set word goes through the command register: it takes A13-A0 and leaves CD1-CD0 = 10, so DATA-port writes without a fresh
+// address command store nothing and only advance the address, until the next command selects a target again.
+void register_word_ends_the_current_data_port_target() {
+  GenesisRuntime runtime{};
+  bool dropped = false, resumed = false;
+  g_step = [&](GenesisRuntime *r) -> GenesisControlTransfer {
+    GenesisRuntimeStop stop{};
+    const auto write = [&](std::uint32_t at, GenesisAccessWidth width, std::uint32_t value) { return genesis_route_access(r, at, width, GENESIS_ACCESS_WRITE, &value, &stop) == GENESIS_ACCESS_OK; };
+    const auto &vdp = r->devices.vdp;
+    bool ok = write(0x00C00004U, GENESIS_ACCESS_LONG, 0x40000000U) && write(0x00C00000U, GENESIS_ACCESS_WORD, 0x1111U);
+    ok = ok && write(0x00C00004U, GENESIS_ACCESS_WORD, 0x8F02U) && vdp.auto_increment_value == 2U && vdp.addressed_pointer == 0x0F02U;
+    ok = ok && write(0x00C00000U, GENESIS_ACCESS_LONG, 0x22223333U) && write(0x00C00000U, GENESIS_ACCESS_WORD, 0x4444U);
+    dropped = ok && vdp.addressed_pointer == 0x0F08U && std::all_of(vdp.vram + 2, vdp.vram + sizeof vdp.vram, [](std::uint8_t b) { return b == 0U; }) &&
+              std::all_of(vdp.cram, vdp.cram + sizeof vdp.cram, [](std::uint8_t b) { return b == 0U; }) && std::all_of(vdp.vsram, vdp.vsram + sizeof vdp.vsram, [](std::uint8_t b) { return b == 0U; });
+    resumed = write(0x00C00004U, GENESIS_ACCESS_LONG, 0x40200000U) && write(0x00C00000U, GENESIS_ACCESS_WORD, 0x5566U) && vdp.vram[0x20] == 0x55U && vdp.vram[0x21] == 0x66U;
+    return own_frontier_stop();
+  };
+  (void)genesis_runtime_run(&runtime, trampoline, 128U);
+  check(dropped, "a register-set word ends the VRAM target: later plain DATA-port writes store nothing and advance the address");
+  check(resumed, "the next address command selects VRAM again");
+}
+
 // Regression: ordinary (non-DMA) generated CPU dispatch behaviour is
 // unaffected when no memory-to-VDP DMA is ever armed.
 void ordinary_execution_unaffected_when_no_dma_armed() {
@@ -353,6 +396,8 @@ int main() {
   long_access_drains_between_its_own_two_sub_transactions();
   unroutable_dma_source_fails_closed_without_resuming_dispatch();
   vram_fill_dma_write_routing_is_unchanged();
+  plain_write_after_a_finished_fill_goes_on_in_vram();
+  register_word_ends_the_current_data_port_target();
   ordinary_execution_unaffected_when_no_dma_armed();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

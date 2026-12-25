@@ -37,7 +37,7 @@ bool colors_equal(GenesisRgb888 a, GenesisRgb888 b) {
 // SAT base 0x5000 (reg5=0x28, H40 granularity).
 void make_default_registers(uint16_t regs[GENESIS_VDP_REGISTER_COUNT]) {
   std::memset(regs, 0, sizeof(uint16_t) * GENESIS_VDP_REGISTER_COUNT);
-  regs[1] = 0x04;  // Mode 5 select.
+  regs[1] = 0x44;  // Display enabled, Mode 5 select.
   regs[2] = 0x30;  // Plane A base -> 0xC000.
   regs[4] = 0x04;  // Plane B base -> 0x8000.
   regs[5] = 0x28;  // SAT base -> 0x5000.
@@ -505,6 +505,25 @@ void test_compose_fails_closed_outside_bound_display_mode() {
 
 } // namespace
 
+// Register #1 bit 6 clear: only the backdrop colour is shown, whatever the planes and the sprites hold.
+static void test_blanked_display_shows_only_the_backdrop() {
+  uint8_t vram[GENESIS_VDP_VRAM_BYTES] = {0};
+  uint8_t vsram[GENESIS_VDP_VSRAM_BYTES] = {0};
+  uint8_t cram[GENESIS_VDP_CRAM_BYTES] = {0};
+  uint16_t regs[GENESIS_VDP_REGISTER_COUNT];
+  GenesisRgb888 shown, blanked;
+  make_default_registers(regs);
+  regs[7] = 0x12;                                    // backdrop: palette 1, colour 2
+  write_word(cram, 0x12U * 2U, 0x0E00);
+  write_word(cram, 5U * 2U, 0x000E);
+  write_nametable_entry(vram, 0xC000U, 1, 0, 1);
+  write_tile_pixel00(vram, 1, 5);
+  check(genesis_vdp_compose_pixel(vram, vsram, cram, regs, 0, 0, &shown) == 0 && colors_equal(shown, genesis_vdp_decode_cram_word(0x000E)), "display on: the plane's pixel");
+  regs[1] = 0x04;                                    // display off
+  regs[12] = 0x89;                                   // and shadow/highlight on: the backdrop keeps its normal intensity
+  check(genesis_vdp_compose_pixel(vram, vsram, cram, regs, 0, 0, &blanked) == 0 && colors_equal(blanked, genesis_vdp_decode_cram_word(0x0E00)), "display off: the backdrop alone");
+}
+
 int main() {
   test_transparent_plane_a_over_opaque_plane_b();
   test_priority_bit_matrix_planes_only();
@@ -517,6 +536,7 @@ int main() {
   test_plane_v_flip_samples_mirrored_row();
   test_backdrop_when_everything_transparent();
   test_palette_selection_preserved_independently();
+  test_blanked_display_shows_only_the_backdrop();
   test_cram_index_helper();
   test_compose_rejects_null_arguments();
   test_compose_fails_closed_outside_bound_display_mode();

@@ -54,7 +54,7 @@ void randomize_line(Rng &rng, GenesisRasterLine &line, const GenesisRasterLine *
   uint16_t *r = line.registers;
   if (previous == nullptr) {
     std::memset(r, 0, sizeof(line.registers));
-    r[1] = 0x04;                                              // mode 5, 224 lines
+    r[1] = 0x44;                                              // mode 5, 224 lines
     r[5] = 0x28;                                              // SAT at 0x5000
     r[12] = (uint16_t)(rng.below(2) ? 0x81 : 0x00);           // H40 / H32
     if (rng.below(5) == 0) r[12] |= 0x06;                     // interlace mode 2 (LSM1 = LSM0 = 1)

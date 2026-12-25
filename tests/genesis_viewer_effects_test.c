@@ -47,7 +47,7 @@ static void build(Scene *s, const Place *p, int line_mode) {
     put(s->vram, 0xF804U + i * 8U, 0x8000U | (i == 1U ? p->tile1 : 40U + 8U * i));
     put(s->vram, 0xF806U + i * 8U, (unsigned)(p->x[i] + 128));
   }
-  regs[1] = 0x04U; regs[2] = 0x30U; regs[3] = 0x34U; regs[4] = 0x07U; regs[5] = 0x7CU; regs[11] = line_mode ? 0x03U : 0x00U; regs[12] = 0x81U; regs[13] = 0x3FU; regs[16] = 0x01U;
+  regs[1] = 0x44U; regs[2] = 0x30U; regs[3] = 0x34U; regs[4] = 0x07U; regs[5] = 0x7CU; regs[11] = line_mode ? 0x03U : 0x00U; regs[12] = 0x81U; regs[13] = 0x3FU; regs[16] = 0x01U;
   for (i = 0U; i < GENESIS_RASTER_MAX_LINES; ++i) {
     memcpy(s->raster.lines[i].registers, regs, sizeof regs);
     memcpy(s->raster.lines[i].cram, cram, sizeof cram);

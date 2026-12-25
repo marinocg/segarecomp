@@ -1407,8 +1407,10 @@ int main(void) {
          dp.devices.vdp.addressed_pointer = 0U;
          assert(memcmp(&dp.devices, &dp_before, sizeof(dp_before)) == 0);
        }
-       /* An undocumented code stays fail-closed. */
-       dp.devices.vdp.data_port_transfer_code = 0x02U;
+       /* An undocumented code stays fail-closed. (CD1-CD0 = 10 is not one:
+          every register-set word leaves it behind, see
+          genesis_vdp_dma_cpu_suspension_test.cpp.) */
+       dp.devices.vdp.data_port_transfer_code = 0x07U;
        dp_before = dp.devices;
        value = UINT32_C(0x1122);
        assert(genesis_route_access(&dp, UINT32_C(0x00C00000), GENESIS_ACCESS_WORD,

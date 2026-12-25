@@ -1172,6 +1172,12 @@ GENESIS_VDP_HOT GenesisVdpCandidatePixel genesis_vdp_plane_run_pixel(const Genes
   return candidate;
 }
 
+/* Register #1 bit 6 clear: the VDP shows no plane and no sprite on the line, only the backdrop colour. Programs clear it
+ * while they load a scene (Sega's manual, "MODE SET REGISTER No. 2", DISP; Plutiedev "VDP registers"). */
+static inline int genesis_vdp_display_blanked(const uint16_t registers[GENESIS_VDP_REGISTER_COUNT]) {
+  return (registers[1] & GENESIS_VDP_REG1_DISPLAY_BIT) == 0U;
+}
+
 /* Renders one output row of CRAM indices from the scanline state `line`. The state must have passed
  * genesis_vdp_validate_line. */
 GENESIS_VDP_HOT void genesis_vdp_render_row_impl(const GenesisVdpRenderContext *ctx, const GenesisRasterLine *line, unsigned row,
@@ -1183,6 +1189,11 @@ GENESIS_VDP_HOT void genesis_vdp_render_row_impl(const GenesisVdpRenderContext *
   const int ste = genesis_vdp_shadow_highlight_enabled(line->registers);   /* per line: a raster change applies from the next line */
   unsigned backdrop = 0U;
   (void)genesis_vdp_backdrop_cram_index(line->registers, &backdrop);
+  if (genesis_vdp_display_blanked(line->registers)) {   /* the whole line is the backdrop, at normal intensity */
+    memset(pixels_out, (int)backdrop, width);
+    if (layers_out != NULL) memset(layers_out, GENESIS_VDP_LAYER_BACKDROP, width);
+    return;
+  }
   genesis_vdp_prepare_row_plane(ctx, line, GENESIS_VDP_PLANE_A, row, &plane_a_state);
   genesis_vdp_prepare_row_plane(ctx, line, GENESIS_VDP_PLANE_B, row, &plane_b_state);
   GenesisVdpPlaneRun run_a;
@@ -1805,6 +1816,7 @@ produce_rows:
     const uint32_t faults_before = compat_faults;
     uint32_t exact_words[2] = {0U, 0U}, approximate_words[2] = {0U, 0U};   /* SEG-148-T019: provider words of this row, per plane */
     int row_window_edge = 0;
+    const int blanked = genesis_vdp_display_blanked(line->registers);   /* beside the picture as in it: the backdrop alone */
     if (journaled) {
       while (applied < raster->vram_write_count && (unsigned)raster->vram_writes[applied].line < field_line) {
         work_vram[raster->vram_writes[applied].address] = raster->vram_writes[applied].value;
@@ -1883,9 +1895,9 @@ produce_rows:
           const GenesisVdpCandidatePixel *spr = sprites ? &sprite_row[left ? i : (size_t)left_cols + width + i] : &none;
           uint8_t winner_class = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
           /* a shadow/highlight operator pixel is never drawn, so it is not a visible sprite pixel (ADR 0347) */
-          if (row >= top_rows && genesis_ext_sprite_wins(&a, &b, spr) &&   /* a band row is counted where it is recomposed (below) */
+          if (row >= top_rows && !blanked && genesis_ext_sprite_wins(&a, &b, spr) &&   /* a band row is counted where it is recomposed (below) */
               !(genesis_vdp_shadow_highlight_enabled(line->registers) && spr->palette == 3U && spr->index >= 14U)) ++sprite_pixels;
-          index = genesis_vdp_select_pixel(&a, &b, spr, backdrop, genesis_vdp_shadow_highlight_enabled(line->registers), &winner_class);
+          index = blanked ? backdrop : genesis_vdp_select_pixel(&a, &b, spr, backdrop, genesis_vdp_shadow_highlight_enabled(line->registers), &winner_class);
           if (classes_row != NULL) classes_row[left ? (size_t)i : (size_t)left_cols + width + i] = winner_class;   /* ADR 0312: the class of the very candidate that gave this pixel its colour */
         }
         if (genesis_vdp_decode_pixel(line->cram, index, &color) != 0) {
@@ -1932,7 +1944,7 @@ produce_rows:
         unsigned index;
         uint8_t winner_class = (uint8_t)GENESIS_VDP_LAYER_BACKDROP;
         memset(&none, 0, sizeof(none));
-        if (inside && left_blank && x < (int64_t)GENESIS_VDP_TILE_WIDTH) {
+        if (blanked || (inside && left_blank && x < (int64_t)GENESIS_VDP_TILE_WIDTH)) {
           index = backdrop;
         } else {
           const int32_t vb = genesis_vdp_plane_group_scroll(&plane_b, genesis_vdp_plane_group(&plane_b, x), 1);

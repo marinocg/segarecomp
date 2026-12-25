@@ -31,7 +31,7 @@ void check(bool ok, const char *what) {
 // H-scroll table base = 0 (reg13=0).
 void make_default_registers(uint16_t regs[GENESIS_VDP_REGISTER_COUNT]) {
   std::memset(regs, 0, sizeof(uint16_t) * GENESIS_VDP_REGISTER_COUNT);
-  regs[1] = 0x04;  // Mode 5 select (bit 2)
+  regs[1] = 0x44;  // Display enabled, Mode 5 select (bit 2)
   regs[2] = 0x30;  // Plane A base -> (0x30<<10)&0xE000 = 0xC000
   regs[4] = 0x04;  // Plane B base -> (0x04<<13)&0xE000 = 0x8000
   regs[11] = 0x04; // full-screen H, 2-cell V

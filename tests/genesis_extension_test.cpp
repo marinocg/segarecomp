@@ -92,7 +92,7 @@ void build_scene(const Cfg &c, Scene &sc) {
   if (!c.column_vscroll) { vsram[2] = vsram[0] ^ 0; /* single value per plane */ }
   uint16_t regs[GENESIS_VDP_REGISTER_COUNT] = {};
   regs[0] = 0;
-  regs[1] = 0x04;
+  regs[1] = 0x44;
   regs[2] = 0x30;                       // Plane A at 0xC000
   regs[3] = 0x34;                       // window at 0xD000
   regs[4] = 0x07;                       // Plane B at 0xE000

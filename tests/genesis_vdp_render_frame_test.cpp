@@ -47,7 +47,7 @@ constexpr unsigned kFixturePlaneWidthCells = 64U;
 // fixture conventions except for the widened plane size (Part A3).
 void make_default_registers(uint16_t regs[GENESIS_VDP_REGISTER_COUNT]) {
   std::memset(regs, 0, sizeof(uint16_t) * GENESIS_VDP_REGISTER_COUNT);
-  regs[1] = 0x04;  // Mode 5 select.
+  regs[1] = 0x44;  // Display enabled, Mode 5 select.
   regs[2] = 0x30;  // Plane A base -> 0xC000.
   regs[4] = 0x04;  // Plane B base -> 0x8000.
   regs[5] = 0x28;  // SAT base -> 0x5000.

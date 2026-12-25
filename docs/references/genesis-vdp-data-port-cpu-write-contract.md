@@ -95,6 +95,15 @@ the address advances by register #15 once per 16-bit transfer (GTO1 p. 28; Genes
 `vdp_bus_w` stores nothing for an unmatched code and still advances). An interrupt routine that sends
 a command from RAM before the main program has prepared it reaches this shape while a scene loads.
 
+A register-set word (`10rr rrrr dddd dddd`) goes through the same command register: it replaces `A13-A0` and leaves
+`CD1-CD0 = 10`, a code that selects no target (Genesis Plus GX `vdp_68k_ctrl_w` updates `addr` and `code` for both kinds of
+word). Plain DATA-port writes that follow without a fresh address command complete, store nothing and advance the address
+modulo 64 KiB, until the next address command. A program that relies on this pours data into the port between two scenes;
+storing it would overwrite its tiles.
+
+After a finished VRAM fill the code and the address stay where the fill ended, as after a memory-to-VDP transfer: a plain
+write that follows goes on in VRAM.
+
 The armed VRAM-fill DATA-port WORD path (SEG-007-T098 / SEG-007-T101) retains
 its engine and pointer policy. The bounded BYTE-trigger extension below also
 accepts BYTE writes on either CPU DATA-port lane while armed; LONG remains
