@@ -45,6 +45,14 @@ typedef struct {
 } sat_video_write;
 enum { SAT_VIDEO_LOG = 1 << 16 };
 
+// What happens to the frame buffers, for a renderer that draws them itself.
+typedef enum {
+  SAT_BUFFER_DRAW,    // a list was issued for the back buffer
+  SAT_BUFFER_CLEAR,   // the front buffer is cleared, by `clear_from`, `clear_to` and `clear_fill`
+  SAT_BUFFER_TOUCHED, // the program wrote to the back buffer
+  SAT_BUFFER_LOST     // both hold something else now
+} sat_buffer_event;
+
 typedef struct sat_video {
   sat_draw_command list[SAT_DRAW_LIMIT];
   unsigned cursor;
@@ -76,6 +84,9 @@ typedef struct sat_video {
   sat_video_write log[SAT_VIDEO_LOG];
   unsigned colored; // the colour mode, plus one, `colors` holds the palette of; 0 is none
   uint32_t colors[2048];
+  struct sat_scene *scene; // of a picture: described here as well as drawn
+  void (*buffers)(void *, const struct sat_video *, sat_buffer_event);
+  void *buffers_context;
   uint64_t edge, done, timer_due;
 } sat_video;
 

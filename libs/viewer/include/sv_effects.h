@@ -24,6 +24,9 @@ typedef enum SvBlendMode { SV_BLEND_OFF = 0, SV_BLEND_CHECKER, SV_BLEND_CHECKER_
 #define SV_FX_BLEND 4U
 #define SV_FX_CPU 8U          /* ADR 0378: not a picture effect: the adapter can run the processor faster */
 #define SV_FX_VOLUME 16U      /* ADR 0379: the adapter names the depth rank of every pixel (sv_host_set_ranks) */
+#define SV_FX_HARDWARE 32U    /* ADR 0398: the adapter can also draw its pictures on the graphics processor (sv_host_gpu); Smooth Motion belongs to that renderer */
+#define SV_RESOLUTION_WINDOW 0 /* ADR 0398: SvVideoSettings.resolution: as many pixels as the window shows; else that many a console pixel, up to: */
+#define SV_RESOLUTION_MAX 8
 #define SV_CPU_SPEED_MAX 4    /* ADR 0378: SvSettings.cpu_speed */
 
 /* Merges the right eye into the left one, in place. The eye behind the first filter sees luminance rather than one raw channel (the "half colour" anaglyph), so a pure red or blue object is not visible to one eye only. */

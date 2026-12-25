@@ -127,6 +127,8 @@ void sv_settings_sanitize(SvSettings *s) {
   if ((unsigned)v->volume >= (unsigned)SV_VOLUME_COUNT) v->volume = SV_VOLUME_OFF;
   v->stereo_depth = clampi(v->stereo_depth, SV_STEREO_DEPTH_MIN, SV_STEREO_DEPTH_MAX);
   if (v->fps_target != SV_FPS_CONSOLE && v->fps_target != SV_FPS_DISPLAY && (v->fps_target < SV_FPS_MIN || v->fps_target > SV_FPS_MAX)) v->fps_target = SV_FPS_CONSOLE;
+  v->hardware = v->hardware != 0;
+  v->resolution = clampi(v->resolution, SV_RESOLUTION_WINDOW, SV_RESOLUTION_MAX);
   if ((unsigned)v->blend >= (unsigned)SV_BLEND_COUNT) v->blend = SV_BLEND_OFF;
   v->window_w = (v->window_w >= 160 && v->window_w <= 16384) ? v->window_w : 0;
   v->window_h = (v->window_h >= 120 && v->window_h <= 16384) ? v->window_h : 0;
@@ -234,6 +236,8 @@ static int apply_pair(SvSettings *s, const char *key, const char *value) {
   else if (strcmp(key, "video.volume3d") == 0) s->video.volume = (SvVolumeMode)v;
   else if (strcmp(key, "video.stereo_depth") == 0) s->video.stereo_depth = v;
   else if (strcmp(key, "video.fps_target") == 0) s->video.fps_target = v;
+  else if (strcmp(key, "video.hardware") == 0) s->video.hardware = v;
+  else if (strcmp(key, "video.resolution") == 0) s->video.resolution = v;
   else if (strcmp(key, "video.blend") == 0) s->video.blend = (SvBlendMode)v;
   else if (strcmp(key, "video.window_w") == 0) s->video.window_w = v;
   else if (strcmp(key, "video.window_h") == 0) s->video.window_h = v;
@@ -287,6 +291,8 @@ size_t sv_settings_format(const SvSettings *s, char *out, size_t cap) {
   if (s->video.volume != SV_VOLUME_OFF) EMIT("video.volume3d=%d\n", (int)s->video.volume);
   if (s->video.stereo_depth != SV_STEREO_DEPTH_DEFAULT) EMIT("video.stereo_depth=%d\n", s->video.stereo_depth);
   if (s->video.fps_target != SV_FPS_CONSOLE) EMIT("video.fps_target=%d\n", s->video.fps_target);
+  if (s->video.hardware != 0) EMIT("video.hardware=1\n");   /* ADR 0398 */
+  if (s->video.resolution != SV_RESOLUTION_WINDOW) EMIT("video.resolution=%d\n", s->video.resolution);
   if (s->video.blend != SV_BLEND_OFF) EMIT("video.blend=%d\n", (int)s->video.blend);
   if (s->cpu_speed != 0) EMIT("system.cpu_speed=%d\n", s->cpu_speed);
   EMIT("video.widescreen=%s\n", widescreen_keys[(unsigned)s->video.widescreen < SV_WIDESCREEN_COUNT ? s->video.widescreen : SV_WIDESCREEN_ORIGINAL]);

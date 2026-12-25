@@ -88,7 +88,13 @@ static void build_effects(SvHost *h, SvPage *p) {
   item = sv_page_add(p, SV_ITEM_LABEL, 0, "Enhancements");
   if (item != NULL) sv_item_set_icon(item, "section");
   if (h->patch_options != 0u) add_note(p, "This patch chooses some of these. Change them freely; your choice is saved for this patched version.");   /* ADR 0381 */
-  if ((h->effects & SV_FX_FPS) != 0u) {
+  if ((h->effects & SV_FX_HARDWARE) != 0u) {   /* ADR 0398 */
+    static const char *const renderer[] = {"Software (original)", "Hardware (GPU)"};
+    static const char *const fine[] = {"Window", "1x (original)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
+    add_choice(p, I_RENDERER, "Renderer", v->hardware, 2, renderer, "Software draws every pixel as the console does. Hardware draws the same scene on the graphics processor, as sharp and as smooth as chosen below. F2 switches in the game.");
+    if (v->hardware) add_choice(p, I_RESOLUTION, "Internal Resolution", v->resolution, SV_RESOLUTION_MAX + 1, fine, "How finely polygons, sprites and rotated or zoomed layers are drawn. Window uses every pixel of the window.");
+  }
+  if ((h->effects & SV_FX_FPS) != 0u && ((h->effects & SV_FX_HARDWARE) == 0u || v->hardware)) {
     char hint[300], rate[40] = "";
     int i, at = 0;
     const uint32_t mhz = sv_host_display_mhz(h);
@@ -924,6 +930,8 @@ void sv_pages_apply(SvHost *h, SvMenuEvent ev) {
     case I_VSYNC: v->vsync = ev.value; sv_host_apply_video(h); break;
     case I_FPS: v->show_fps = ev.value; break;
     case I_PERF: v->perf_overlay = ev.value; break;
+    case I_RENDERER: v->hardware = ev.value; sv_pages_rebuild(h); break;   /* its rows appear and disappear with it */
+    case I_RESOLUTION: v->resolution = ev.value; break;
     case I_FPS_TARGET: v->fps_target = ev.value >= 0 && ev.value < K_FPS_TARGETS ? k_fps_targets[ev.value] : SV_FPS_CONSOLE; break;
     case I_BLEND: v->blend = (SvBlendMode)ev.value; break;
     case I_STEREO: v->stereo = (SvStereoMode)ev.value; sv_pages_rebuild(h); break;   /* the depth row appears and disappears with it */

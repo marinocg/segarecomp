@@ -1,0 +1,201 @@
+// The hardware renderer (ADR 0398): what it is given, how it moves things between two pictures,
+// and, where a graphics processor is found, that its picture at the console's size is the software
+// renderer's.
+#include "hardware.hpp"
+#include <cstdio>
+
+static int failures;
+#define CHECK(cond, what)                                                                          \
+  do {                                                                                             \
+    if (!(cond)) {                                                                                 \
+      std::printf("FAIL line %d: %s\n", __LINE__, what);                                           \
+      ++failures;                                                                                  \
+    }                                                                                              \
+  } while (0)
+
+static sat_video video, picture;
+
+static void put(uint8_t *at, unsigned value) {
+  at[0] = static_cast<uint8_t>(value >> 8);
+  at[1] = static_cast<uint8_t>(value);
+}
+static void reg(unsigned at, unsigned value) { put(video.reg + at, value); }
+
+static void command(unsigned index, unsigned control, unsigned mode, unsigned color,
+                    std::array<int, 8> corners, unsigned source = 0, unsigned size = 0) {
+  uint8_t *c = video.v1 + index * 32;
+  std::memset(c, 0, 32);
+  put(c, control);
+  put(c + 4, mode);
+  put(c + 6, color);
+  put(c + 8, source / 8);
+  put(c + 10, size);
+  for (unsigned i = 0; i < 8; ++i)
+    put(c + 12 + 2 * i, static_cast<unsigned>(corners[i]) & 65535);
+}
+
+// Clears both buffers, draws the list and shows it: the way a title draws one picture.
+static std::shared_ptr<Drawing> drawn(Recorder &recorder) {
+  uint32_t one = 1;
+  video.width = 320, video.height = video.output_height = 224;
+  video.clear_from = 0, video.clear_to = 40 << 9 | 223, video.clear_fill = 0;
+  std::memset(video.fb, 0, sizeof video.fb);
+  video.front = 0;
+  recorder.wanted = true;
+  recorder.attach(video);
+  video.buffers(video.buffers_context, &video, SAT_BUFFER_CLEAR);
+  video.front = 1;
+  sat_video_bus(&video, 0, SAT_PTMR, 2, 1, &one);
+  video.edge = UINT64_MAX / 2;
+  while (video.done)
+    sat_video_edge(&video);
+  video.front = 0;
+  return recorder.shown(video);
+}
+
+static std::unique_ptr<sat_scene> described() {
+  auto scene = std::make_unique<sat_scene>();
+  sat_video_init(&picture, 0);
+  picture.scene = scene.get();
+  video.defer = 1;
+  for (video.line = 0; video.line < 224; ++video.line)
+    sat_video_scan(&video);
+  sat_video_take(&video, &picture);
+  sat_picture_draw(&picture);
+  return scene;
+}
+
+static void something() {
+  sat_video_init(&video, 0);
+  reg(0, 0x8000);
+  reg(0x0e, 0x1000);                           // colour RAM mode 1
+  for (unsigned at = 0x10; at < 0x20; at += 4) // every bank gives names and dots to both layers
+    reg(at, 0x4501), reg(at + 2, 0x4501);
+  for (unsigned i = 0; i < 1024; ++i)
+    put(video.cram + 2 * i, i * 1057 & 0x7fff);
+  uint32_t seed = 1;
+  for (unsigned i = 0; i < 0x20000; ++i)
+    video.v2[i] = static_cast<uint8_t>((seed = seed * 1664525u + 1013904223u) >> 16);
+  reg(0x20, 3);      // layers 0 and 1
+  reg(0x28, 0x1012); // 0: a bitmap of 256 colours; 1: characters
+  reg(0x70, 5), reg(0x74, 9), reg(0x78, 1), reg(0x7c, 1);
+  reg(0x80, 3), reg(0x88, 1), reg(0x8c, 1);
+  reg(0xe0, 0x0020); // sprites with colours of their own
+  for (unsigned at = 0xf0; at < 0x100; at += 2)
+    reg(at, at < 0xf8 ? 0x0505 : 0x0203);
+  reg(0xec, 0x0001), reg(0x108, 0x0f07);
+  for (unsigned i = 0; i < 4096; ++i)
+    video.v1[0x8000 + i] = static_cast<uint8_t>(i * 37 | (i & 1 ? 1 : 128));
+  command(0, 9, 0, 0, {0, 0, 0, 0, 319, 223, 0, 0});
+  command(1, 10, 0, 0, {10, 20, 0, 0, 0, 0, 0, 0});
+  command(2, 0, 0xe8, 0, {20, 10, 0, 0, 0, 0, 0, 0}, 0x8000, 4 << 8 | 32);
+  command(3, 4, 0xc0, 0x83ff, {100, 50, 180, 50, 180, 100, 100, 100});
+  command(4, 4, 0xc3, 0xfc00, {120, 60, 200, 60, 200, 90, 120, 90}); // half transparent
+  command(5, 6, 0xc0, 0x801f, {5, 120, 5, 160, 0, 0, 0, 0});
+  command(6, 0x8000, 0, 0, {});
+}
+
+int main() {
+  // The list as the hardware renderer gets it.
+  Recorder recorder;
+  something();
+  auto drawing = drawn(recorder);
+  CHECK(drawing && drawing->whole && drawing->sprites.size() == 4, "a list becomes sprites");
+  if (failures)
+    return 1;
+  const auto &s = drawing->sprites;
+  CHECK(s[0].x[0] == 30 && s[0].y[0] == 30 && s[0].x[2] == 61 && s[0].y[2] == 61,
+        "corners are moved");
+  CHECK((s[0].flags & SAT_SPRITE_TEXTURED) && !(s[0].flags & SAT_SPRITE_MESH) &&
+            (s[1].flags & SAT_SPRITE_MESH) && (s[3].flags & SAT_SPRITE_LINE),
+        "each is what it was");
+  uint32_t dot = 0x1234;
+  video.front = 1;
+  sat_video_bus(&video, 0, SAT_FB, 2, 1, &dot);
+  CHECK(!drawing->whole, "a buffer the program wrote to is not drawn again");
+  video.front = 0;
+
+  // The scene.
+  drawing = drawn(recorder);
+  auto scene = described();
+  CHECK(scene->lines == 224 && scene->width == 320 && scene->height == 224,
+        "every line is described");
+  CHECK(Hardware::draws(*scene, drawing.get()), "this can be drawn");
+  CHECK(scene->line[9].layer[0].on && scene->line[9].layer[0].sx == 5u << 16 &&
+            scene->line[9].layer[0].sy == 18u << 16,
+        "a layer says where a line begins");
+  scene->native = 1;
+  CHECK(!Hardware::draws(*scene, drawing.get()), "another frame buffer format is left alone");
+  scene->native = 0;
+
+  std::vector<uint32_t> seen(&picture.frame[0][0], &picture.frame[0][0] + 320);
+  for (unsigned y = 1; y < 224; ++y)
+    seen.insert(seen.end(), picture.frame[y], picture.frame[y] + 320);
+  std::sort(seen.begin(), seen.end());
+  CHECK(std::unique(seen.begin(), seen.end()) - seen.begin() > 200, "a picture worth comparing");
+
+  // Moments in between.
+  auto from = drawing->sprites, to = from;
+  for (int k = 0; k < 4; ++k)
+    to[0].x[k] += 8, to[1].y[k] -= 6, to[3].x[k] += 200;
+  auto shift = motion::sprites(from, to);
+  CHECK(shift[0].x[0] == -8 && shift[1].y[2] == 6 && shift[2].x[1] == 0, "sprites are followed");
+  CHECK(shift[3].x[0] == 0, "a leap is not a movement");
+  {
+    // Two faces with a common edge, of which one is new: it goes with the other.
+    std::vector<sat_scene_sprite> old{from[1]}, now{from[1], from[1]};
+    now[1].color = 1;
+    for (int k = 0; k < 4; ++k)
+      now[0].x[k] += 10, now[1].x[k] += 90;
+    shift = motion::sprites(old, now);
+    CHECK(shift[1].x[0] == -10 && shift[1].x[2] == -10, "a mesh stays in one piece");
+  }
+  auto later = std::make_unique<sat_scene>(*scene);
+  for (auto &l : later->line)
+    l.layer[0].sx += 4 << 16, l.layer[1].sy += 200 << 16;
+  std::vector<sat_scene_line> lines(later->line, later->line + 224);
+  motion::layers(*scene, *later, 0.5, lines);
+  CHECK(lines[50].layer[0].sx == 7u << 16, "a layer is half way");
+  CHECK(lines[50].layer[1].sy == later->line[50].layer[1].sy, "a jump is not a movement");
+  CHECK(motion::step(2, 1022u, 1024) == -4 && motion::step(1022, 2, 1024) == 4, "round the edge");
+
+  // The picture.
+  SDL_GPUDevice *device =
+      SDL_Init(SDL_INIT_VIDEO)
+          ? SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false,
+                                nullptr)
+          : nullptr;
+  const char *name = device ? SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device),
+                                                    SDL_PROP_GPU_DEVICE_NAME_STRING, "")
+                            : "";
+  if (!device || std::strstr(name, "llvmpipe"))
+    std::printf("no graphics processor: nothing is drawn\n");
+  else {
+    Hardware hardware;
+    CHECK(hardware.start(device), "the renderer starts");
+    hardware.next(scene, drawing, false);
+    CHECK(hardware.draw(1, 320, 224) != nullptr, "it draws");
+    const auto out = hardware.pixels();
+    unsigned wrong = 0;
+    for (unsigned y = 0; y < 224; ++y)
+      for (unsigned x = 0; x < 320; ++x)
+        for (unsigned k = 0; k < 3; ++k) {
+          const int c = static_cast<int>(picture.frame[y][x] >> 8 * k & 255);
+          const int want = c >= 248 ? 255 : c * 255 / 248;
+          if (std::abs(want - out[(y * 320 + x) * 4 + k]) > 9) { // one of 32 steps
+            ++wrong;
+            break;
+          }
+        }
+    std::printf("%s: %u of 71680 dots differ\n", name, wrong);
+    CHECK(!wrong, "the same picture as the software renderer's");
+    CHECK(hardware.draw(1, 1000, 700) != nullptr && hardware.pixels().size() == 2800000,
+          "any size");
+  }
+  if (device)
+    SDL_DestroyGPUDevice(device);
+  SDL_Quit();
+  if (!failures)
+    std::puts("saturn_hardware_test: ok");
+  return failures != 0;
+}

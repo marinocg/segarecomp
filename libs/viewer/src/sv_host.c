@@ -547,8 +547,14 @@ static SDL_Texture *volume_picture(SvHost *h, const SDL_FRect *src, SDL_FRect d,
 static void render_picture(SvHost *h, SvCrtState *c, const SDL_FRect *src, SDL_FRect d, int src_rows) {
   const SvVideoSettings *v = &h->settings.video;
   SDL_FRect scaled;
-  SDL_Texture *tex = volume_picture(h, src, d, &scaled);   /* ADR 0379: the frame texture itself, or the solid picture made of it */
-  const SDL_ScaleMode still = tex == h->frame_tex ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;   /* the solid picture is drawn at or above the shown size */
+  SDL_Texture *tex = h->fine_tex != NULL ? h->fine_tex : volume_picture(h, src, d, &scaled);   /* ADR 0379: the frame texture itself, or the solid picture made of it */
+  SDL_ScaleMode still = tex == h->frame_tex ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;   /* the solid picture is drawn at or above the shown size */
+  if (tex == h->fine_tex && tex != NULL) {   /* ADR 0398: the same part of the finer drawing; larger pixels stay sharp */
+    const float fx = (float)tex->w / (float)h->last_w, fy = (float)tex->h / (float)h->last_h;
+    scaled.x = src != NULL ? src->x * fx : 0.0f; scaled.y = src != NULL ? src->y * fy : 0.0f;
+    scaled.w = src != NULL ? src->w * fx : (float)tex->w; scaled.h = src != NULL ? src->h * fy : (float)tex->h;
+    if (scaled.w <= d.w && scaled.h <= d.h) still = SDL_SCALEMODE_NEAREST;
+  }
   SvRect dest;
   if (tex != h->frame_tex) src = &scaled;
   dest.x = (int)d.x; dest.y = (int)d.y; dest.w = (int)d.w; dest.h = (int)d.h;
@@ -944,6 +950,18 @@ static void load_user_mappings(SvHost *h) {
   }
 }
 
+/* ADR 0398: the window on SDL's GPU interface. A driver that draws on the processor would be slower than the software renderer it is to replace. */
+static void open_gpu(SvHost *h) {
+  const char *want = SDL_getenv("SEGARECOMP_VIEWER_GPU"), *name;
+  if (want != NULL && strcmp(want, "off") == 0) return;
+  h->gpu = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, NULL);
+  if (h->gpu == NULL) return;
+  name = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(h->gpu), SDL_PROP_GPU_DEVICE_NAME_STRING, "");
+  if ((want == NULL || strcmp(want, "any") != 0) && (strstr(name, "llvmpipe") != NULL || strstr(name, "SwiftShader") != NULL)) SDL_Log("No graphics processor for the hardware renderer (%s)", name);
+  else h->renderer = SDL_CreateGPURenderer(h->gpu, h->window);
+  if (h->renderer == NULL) { SDL_DestroyGPUDevice(h->gpu); h->gpu = NULL; }
+}
+
 SvHost *sv_host_open(const SvHostConfig *cfg) {
   SvHost *h;
   int w, hh, count = 0, i;
@@ -1012,8 +1030,9 @@ SvHost *sv_host_open(const SvHostConfig *cfg) {
   h->window = SDL_CreateWindow(cfg->title != NULL ? cfg->title : "Segarecomp", w, hh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (h->window == NULL) { sv_diag_destroy(h->diag); SDL_Quit(); free(h); return NULL; }
   SDL_SetWindowMinimumSize(h->window, cfg->picture_w / 2 > 160 ? cfg->picture_w / 2 : 160, cfg->picture_h / 2 > 120 ? cfg->picture_h / 2 : 120);
-  h->renderer = SDL_CreateRenderer(h->window, NULL);
-  if (h->renderer == NULL) { SDL_DestroyWindow(h->window); sv_diag_destroy(h->diag); SDL_Quit(); free(h); return NULL; }
+  if (cfg->want_gpu) open_gpu(h);
+  if (h->renderer == NULL) h->renderer = SDL_CreateRenderer(h->window, NULL);
+  if (h->renderer == NULL) { if (h->gpu != NULL) SDL_DestroyGPUDevice(h->gpu); SDL_DestroyWindow(h->window); sv_diag_destroy(h->diag); SDL_Quit(); free(h); return NULL; }
   h->plain_rgb = (uint8_t *)malloc((size_t)(cfg->max_w > 0 ? cfg->max_w : 320) * (size_t)(cfg->max_h > 0 ? cfg->max_h : 240) * 3u);
   h->repl_rgb = (uint8_t *)malloc((size_t)(cfg->max_w > 0 ? cfg->max_w : 320) * (size_t)(cfg->max_h > 0 ? cfg->max_h : 240) * 3u);
   h->last_rgb = h->plain_rgb;
@@ -1054,7 +1073,9 @@ void sv_host_close(SvHost *h) {
   if (h->slot_tex != NULL) { SDL_DestroyTexture(h->slot_tex); h->slot_tex = NULL; }
   sv_ui_destroy(h);
   { int k; for (k = 0; k < h->icon_count; ++k) if (h->icons[k] != NULL) SDL_DestroyTexture(h->icons[k]); }
+  if (h->fine_tex != NULL) SDL_DestroyTexture(h->fine_tex);
   if (h->renderer != NULL) SDL_DestroyRenderer(h->renderer);
+  if (h->gpu != NULL) SDL_DestroyGPUDevice(h->gpu);
   if (h->window != NULL) SDL_DestroyWindow(h->window);
   free(h->plain_rgb);
   free(h->repl_rgb);
@@ -1550,6 +1571,53 @@ static void account_frame(SvHost *h) {
   note_reason_transition(h);
 }
 
+/* ADR 0398 */
+SDL_GPUDevice *sv_host_gpu(const SvHost *h) { return h != NULL ? h->gpu : NULL; }
+void sv_host_shown_size(const SvHost *h, int *w, int *hh) {
+  int out_w = 0, out_h = 0;
+  SvRect r = {0, 0, 0, 0};
+  SDL_GetRenderOutputSize(h->renderer, &out_w, &out_h);
+  if (h->last_w > 0) r = sv_layout_dest(out_w, out_h, h->last_w, h->last_h, h->settings.video.aspect, h->settings.video.scale);
+  *w = r.w; *hh = r.h;
+}
+static void drop_fine(SvHost *h) {
+  if (h->fine_tex != NULL) SDL_DestroyTexture(h->fine_tex);
+  h->fine_tex = NULL;
+  h->fine = NULL;
+}
+static void count_picture(SvHost *h, Uint64 now) {
+  if (h->last_present_ns != 0) h->frame_ms = h->frame_ms * 0.9 + (double)(now - h->last_present_ns) / 1.0e6 * 0.1;
+  h->last_present_ns = now;
+  h->fps_frames++;
+  if (h->fps_window_start == 0) h->fps_window_start = now;
+  if (now - h->fps_window_start >= 1000000000ULL) {
+    h->fps = (double)h->fps_frames * 1.0e9 / (double)(now - h->fps_window_start);
+    h->fps_frames = 0;
+    h->fps_window_start = now;
+  }
+}
+int sv_host_present_fine(SvHost *h, SDL_GPUTexture *texture, int w, int hh) {
+  if (h == NULL || h->gpu == NULL || texture == NULL || h->last_w <= 0 || h->ext_side > 0) return -1;
+  if (h->fine != texture || h->fine_tex == NULL || h->fine_tex->w != w || h->fine_tex->h != hh) {
+    const SDL_PropertiesID p = SDL_CreateProperties();
+    drop_fine(h);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_RGBA32);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, hh);
+    SDL_SetPointerProperty(p, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, texture);
+    h->fine_tex = SDL_CreateTextureWithProperties(h->renderer, p);
+    SDL_DestroyProperties(p);
+    if (h->fine_tex == NULL) return -1;
+    h->fine = texture;
+  }
+  count_picture(h, SDL_GetTicksNS());
+  h->frames_presented++;
+  draw_scene(h, 0);
+  if (h->capture_count > 0) capture_if_requested(h);
+  return SDL_RenderPresent(h->renderer) ? 0 : -1;
+}
+
 /* ADR 0379: takes over the ranks of the frame about to be presented; a frame without them is shown flat. */
 void sv_host_set_ranks(SvHost *h, const uint8_t *native, const uint8_t *replaced, const uint8_t *wide) {
   if (h == NULL) return;
@@ -1651,8 +1719,8 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
     if (!uploaded) return -1;
   }
   account_frame(h);
-  h->frames_presented++;
-  if (h->frames_presented == 1) { /* first picture: say once how to reach the pause menu (the keys that actually open it); shown beside any other toast */
+  if (!h->keep_only) h->frames_presented++;
+  if (!h->keep_only && h->frames_presented == 1) { /* first picture: say once how to reach the pause menu (the keys that actually open it); shown beside any other toast */
     const char *custom = h->settings.menu_key > 0 && h->settings.menu_key != SV_KEY_ESCAPE ? SDL_GetScancodeName((SDL_Scancode)h->settings.menu_key) : NULL;
     char hint[96];
     if (custom != NULL && *custom != '\0') snprintf(hint, sizeof hint, "Pause menu: Esc, %.24s or the gamepad's Back button", custom);
@@ -1660,15 +1728,9 @@ static int present_frame_impl(SvHost *h, const uint8_t *rgb, int w, int hgt, int
     push_toast(h, hint, 6000u);
     if (h->settings.ratio_rejected) push_toast(h, "Saved widescreen aspect ignored: not a ratio from 4:3 to 32:9", 6000u);   /* SEG-139: a dropped ratio is said, not silent */
   }
-  if (h->last_present_ns != 0) h->frame_ms = h->frame_ms * 0.9 + (double)(now - h->last_present_ns) / 1.0e6 * 0.1;
-  h->last_present_ns = now;
-  h->fps_frames++;
-  if (h->fps_window_start == 0) h->fps_window_start = now;
-  if (now - h->fps_window_start >= 1000000000ULL) {
-    h->fps = (double)h->fps_frames * 1.0e9 / (double)(now - h->fps_window_start);
-    h->fps_frames = 0;
-    h->fps_window_start = now;
-  }
+  if (h->keep_only) return 0;
+  count_picture(h, now);
+  drop_fine(h);
   draw_scene(h, 0);
   if (h->capture_count > 0) capture_if_requested(h);
   return SDL_RenderPresent(h->renderer) ? 0 : -1;
@@ -1695,6 +1757,13 @@ uint32_t sv_host_display_mhz(const SvHost *h) {
   return mode != NULL && mode->refresh_rate > 0.0f && mode->refresh_rate < 2000.0f ? (uint32_t)(mode->refresh_rate * 1000.0f + 0.5f) : 0u;
 }
 
+int sv_host_keep_picture(SvHost *h, const uint8_t *rgb, int w, int hh, int pitch) {
+  int r;
+  h->keep_only = 1;
+  r = sv_host_present(h, rgb, w, hh, pitch);
+  h->keep_only = 0;
+  return r;
+}
 int sv_host_present(SvHost *h, const uint8_t *rgb, int w, int hgt, int pitch) { return present_frame(h, rgb, w, hgt, pitch, NULL, NULL); }
 
 /* SEG-139-T004: the aspect the user asked for (4:3 in Original; else the exact ratio when set, else the legacy width as the exact rational (300+width)/225). */
@@ -2344,6 +2413,11 @@ static int quick_action(SvHost *h, int save) {
   return 0;
 }
 
+static int key_is_bound(const SvHost *h, int key) {
+  int p, a;
+  for (p = 0; p < SV_PLAYERS; ++p) for (a = 0; a < SV_ACT_COUNT; ++a) if (h->settings.bind[h->cfg.system].key[p][a] == key) return 1;
+  return 0;
+}
 int sv_host_quick_save(SvHost *h) { return quick_action(h, 1); }
 int sv_host_quick_load(SvHost *h) { return quick_action(h, 0); }
 
@@ -2363,6 +2437,11 @@ void sv_host_service(SvHost *h, SvSample *out) {
       else if (sc == SDL_SCANCODE_F5) (void)sv_host_quick_save(h);   /* SEG-131: quick save / quick load, at the adapter's snapshot barrier */
       else if (sc == SDL_SCANCODE_F8) (void)sv_host_quick_load(h);
       else if (sc == SDL_SCANCODE_F7) want_rewind = 1;
+      else if (sc == SDL_SCANCODE_F2 && (h->effects & SV_FX_HARDWARE) != 0u && !key_is_bound(h, sc)) {   /* ADR 0398: to compare the two */
+        h->settings.video.hardware = !h->settings.video.hardware;
+        sv_host_mark_dirty(h);
+        sv_host_toast(h, h->settings.video.hardware ? "Renderer: hardware" : "Renderer: software");
+      }
       else if (sc == SDL_SCANCODE_F3 && h->perf != NULL) {   /* SEG-125: cycle the performance overlay without leaving the game */
         static const char *const names[] = {"Performance overlay: off", "Performance overlay: player", "Performance overlay: developer"};
         h->settings.video.perf_overlay = (h->settings.video.perf_overlay + 1) % 3;
