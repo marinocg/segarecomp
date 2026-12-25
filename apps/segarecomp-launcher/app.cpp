@@ -761,7 +761,7 @@ void App::start_import(std::vector<std::string> paths) {
     for (auto &p : paths) {
       std::string ext = u8s(from_u8(p).extension());
       std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-      (ext == ".cue" && !segarecomp::looks_like_saturn_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0390: a Saturn CUE is an ordinary one-file game
+      ((ext == ".cue" || ext == ".chd") && !segarecomp::looks_like_saturn_disc(from_u8(p)) ? discs : others).push_back(std::move(p));   // ADR 0390: a Saturn CUE is an ordinary one-file game
     }
     paths = std::move(others);
     if (!discs.empty()) scd_start_inspect(std::move(discs));

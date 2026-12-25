@@ -5,8 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <optional>
+#include <random>
 #include <string_view>
 
 namespace segarecomp {
@@ -28,6 +32,41 @@ struct Failure {
   std::string text;
 };
 [[noreturn]] void fail(std::string text) { throw Failure{std::move(text)}; }
+
+// The sync pattern and the P/Q error correction of a Mode 1 sector (ECMA-130), which a CD compressor removes when the
+// drive can recompute them. A Mode 2 sector counts its header as zero.
+void restore_sync_and_ecc(std::uint8_t *sector) {
+  static const auto tables = [] {
+    std::array<std::array<std::uint8_t, 256>, 2> t{};
+    for (unsigned i = 0; i < 256; ++i) {
+      const unsigned j = ((i << 1U) ^ ((i & 0x80U) ? 0x11DU : 0U)) & 0xFFU;
+      t[0][i] = static_cast<std::uint8_t>(j);
+      t[1][i ^ j] = static_cast<std::uint8_t>(i);
+    }
+    return t;
+  }();
+  sector[0] = 0, sector[11] = 0;
+  std::fill_n(sector + 1, 10, std::uint8_t{0xFF});
+  const auto parity = [&](unsigned majors, unsigned minors, unsigned major_step, unsigned minor_step, std::uint8_t *out) {
+    const unsigned size = majors * minors;
+    for (unsigned major = 0; major < majors; ++major) {
+      unsigned at = (major >> 1U) * major_step + (major & 1U);
+      std::uint8_t a = 0, b = 0;
+      for (unsigned minor = 0; minor < minors; ++minor) {
+        const std::uint8_t byte = at < 4 && sector[15] == 2 ? 0 : sector[12 + at];
+        at += minor_step;
+        if (at >= size) at -= size;
+        a = tables[0][a ^ byte];
+        b ^= byte;
+      }
+      a = tables[1][tables[0][a] ^ b];
+      out[major] = a;
+      out[major + majors] = a ^ b;
+    }
+  };
+  parity(86, 24, 2, 86, sector + 0x81C);
+  parity(52, 43, 86, 88, sector + 0x8C8);
+}
 
 std::uint64_t be(View data, std::size_t at, unsigned width) {
   if (at > data.size() || width > data.size() - at) fail("a truncated CHD");
@@ -432,9 +471,12 @@ class Chd {
     const auto count = static_cast<std::uint32_t>((logical + hunk_bytes_ - 1) / hunk_bytes_);
     codecs_[0] ? compressed_map(map, count) : stored_map(map, count);
     read_tracks(metadata);
+    static constexpr char kHex[] = "0123456789abcdef";
+    for (std::size_t i = 84; i < 104; ++i) sha1 += kHex[header[i] >> 4U], sha1 += kHex[header[i] & 15U];
   }
 
   std::vector<ChdTrack> tracks;
+  std::string sha1;  // of the data and metadata, as the header records it
 
   // One 2448-byte frame (2352 bytes of sector, then subcode).
   View frame(std::uint32_t index) {
@@ -573,13 +615,10 @@ class Chd {
         std::uint8_t *out = hunk_.data() + std::size_t{i} * kFrameBytes;
         std::copy_n(sectors.begin() + static_cast<std::ptrdiff_t>(i) * kSectorBytes, kSectorBytes, out);
         std::copy_n(subcode.begin() + static_cast<std::ptrdiff_t>(i) * kSubcodeBytes, kSubcodeBytes, out + kSectorBytes);
-        // The sync pattern and error correction of such a frame were removed. Only its user data is used here, so the
-        // hunk CRC, which covers them, cannot be checked; the disc digest still covers every user byte.
-        if (!flags.empty() && (flags[i / 8] & (1U << (i % 8)))) stripped_ = true;
+        if (!flags.empty() && (flags[i / 8] & (1U << (i % 8)))) restore_sync_and_ecc(out);
       }
     }
-    if (h.checked && !stripped_ && crc16(hunk_) != h.crc) fail("a damaged CHD hunk");
-    stripped_ = false;
+    if (h.checked && crc16(hunk_) != h.crc) fail("a damaged CHD hunk");
     loaded_ = true;
     current_ = index;
   }
@@ -591,7 +630,7 @@ class Chd {
   std::vector<Hunk> hunks_;
   Bytes hunk_;
   std::uint32_t current_ = 0;
-  bool loaded_ = false, stripped_ = false;
+  bool loaded_ = false;
 };
 
 }  // namespace
@@ -629,6 +668,129 @@ std::string read_chd_sectors(const std::filesystem::path &path, std::uint32_t fi
     return {};
   } catch (const Failure &f) {
     return f.text;
+  }
+}
+
+namespace {
+
+// Writes one image beside its CUE. Names are plain file names inside `directory`.
+void write_disc(Chd &chd, const std::filesystem::path &directory, const std::string &stem) {
+  const auto file_name = [&](std::string_view suffix) { return std::filesystem::path(std::u8string(stem.begin(), stem.end()) + std::u8string(suffix.begin(), suffix.end())); };
+  bool cooked = false, raw = false;
+  for (const ChdTrack &t : chd.tracks) {
+    if (t.type == "MODE1") cooked = true;
+    else if (t.type == "MODE1_RAW" || t.type == "AUDIO" || (t.type == "MODE2_RAW" && t.number > 1)) raw = true;
+    else fail("track " + std::to_string(t.number) + " of the CHD has a mode this product does not read (" + t.type.substr(0, 16) + ")");
+  }
+  // One BIN, as a single-file dump has it. A cooked (2048-byte) data track cannot share a file with 2352-byte tracks.
+  const bool split = cooked && raw;
+  std::string cue;
+  std::ofstream out;
+  std::uint32_t sectors = 0;  // frames written to the open file
+  std::string open_name;
+  const auto time = [](std::uint32_t f) {
+    char text[16];
+    std::snprintf(text, sizeof text, "%02u:%02u:%02u", static_cast<unsigned>(f / 4500), static_cast<unsigned>(f / 75 % 60), static_cast<unsigned>(f % 75));
+    return std::string(text);
+  };
+  std::vector<std::uint8_t> swapped(kSectorBytes);
+  for (const ChdTrack &t : chd.tracks) {
+    const std::string name = stem + (split && t.type != "MODE1" ? " (tracks).bin" : ".bin");
+    if (name != open_name) {
+      if (out.is_open()) {
+        out.close();
+        if (!out) fail("the unpacked disc cannot be written");
+      }
+      out.open(directory / file_name(name.substr(stem.size())), std::ios::binary | std::ios::trunc);
+      if (!out) fail("the unpacked disc cannot be written");
+      cue += "FILE \"" + name + "\" BINARY\n";
+      open_name = name;
+      sectors = 0;
+    }
+    const bool audio = t.type == "AUDIO";
+    const std::size_t width = t.type == "MODE1" ? 2048 : kSectorBytes;
+    char number[8];
+    std::snprintf(number, sizeof number, "%02u", t.number);
+    cue += "  TRACK " + std::string(number) + (audio ? " AUDIO" : t.type == "MODE1" ? " MODE1/2048" : t.type == "MODE1_RAW" ? " MODE1/2352" : " MODE2/2352") + "\n";
+    if (t.pregap && !t.pregap_stored) cue += "    PREGAP " + time(t.pregap) + "\n";
+    if (t.pregap && t.pregap_stored) cue += "    INDEX 00 " + time(sectors) + "\n";
+    cue += "    INDEX 01 " + time(sectors + (t.pregap_stored ? t.pregap : 0)) + "\n";
+    for (std::uint32_t i = 0; i < t.frames; ++i) {
+      View sector = chd.frame(t.first + i).first(width);
+      if (audio) {  // big-endian samples in a CHD, little-endian in a BIN
+        for (std::size_t b = 0; b + 1 < width; b += 2) swapped[b] = sector[b + 1], swapped[b + 1] = sector[b];
+        sector = View(swapped).first(width);
+      }
+      if (!out.write(reinterpret_cast<const char *>(sector.data()), static_cast<std::streamsize>(sector.size()))) fail("the unpacked disc cannot be written");
+    }
+    sectors += t.frames;
+  }
+  out.close();
+  if (!out) fail("the unpacked disc cannot be written");
+  std::ofstream sheet(directory / file_name(".cue"), std::ios::binary | std::ios::trunc);
+  sheet << cue;
+  sheet.close();
+  if (!sheet) fail("the unpacked disc cannot be written");
+}
+
+}  // namespace
+
+bool is_chd(const std::filesystem::path &path) {
+  const std::u8string ext = path.extension().u8string();
+  return ext.size() == 4 && ext[0] == u8'.' && (ext[1] | 32) == 'c' && (ext[2] | 32) == 'h' && (ext[3] | 32) == 'd';
+}
+
+std::filesystem::path default_disc_cache() {
+  const auto env = [](const char *name) -> std::filesystem::path {
+#ifdef _WIN32
+    const std::wstring wide(name, name + std::strlen(name));
+    const wchar_t *value = _wgetenv(wide.c_str());
+#else
+    const char *value = std::getenv(name);
+#endif
+    return value != nullptr && *value != 0 ? std::filesystem::path(value) : std::filesystem::path();
+  };
+  if (auto set = env("SEGARECOMP_DISC_CACHE"); !set.empty()) return set;
+#ifdef _WIN32
+  if (auto local = env("LOCALAPPDATA"); !local.empty()) return local / "Segarecomp" / "discs";
+#else
+  if (auto xdg = env("XDG_CACHE_HOME"); !xdg.empty()) return xdg / "segarecomp" / "discs";
+  if (auto home = env("HOME"); !home.empty()) return home / ".cache" / "segarecomp" / "discs";
+#endif
+  return {};
+}
+
+ChdUnpacked unpack_chd(const std::filesystem::path &path, const std::filesystem::path &cache) {
+  try {
+    Chd chd(path);
+    const std::u8string stem8 = path.stem().u8string();
+    const std::string stem(stem8.begin(), stem8.end());
+    if (stem.empty() || stem.size() > 200 || stem.find_first_of("\"\\:") != std::string::npos ||
+        std::any_of(stem.begin(), stem.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; }))
+      fail("the CHD file name cannot name the unpacked disc");
+    // The header's digest of the data and metadata names the folder; the file name is part of the disc identity.
+    const std::filesystem::path home = cache / chd.sha1 ;
+    const std::filesystem::path directory = home / path.stem(), cue = directory / std::filesystem::path(stem8 + u8".cue");
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(cue, ec)) return {cue, {}};  // published whole, by the rename below
+    std::filesystem::create_directories(home, ec);
+    if (ec) fail("the disc cache cannot be created");
+    const std::filesystem::path partial = home / std::filesystem::path(stem8 + u8".partial-" + std::filesystem::path(std::to_string(std::random_device{}())).u8string());
+    if (!std::filesystem::create_directory(partial, ec) || ec) fail("the disc cache cannot be written");
+    try {
+      write_disc(chd, partial, stem);
+    } catch (...) {
+      std::filesystem::remove_all(partial, ec);
+      throw;
+    }
+    std::filesystem::rename(partial, directory, ec);
+    if (ec) {  // another process published it first
+      std::filesystem::remove_all(partial, ec);
+      if (!std::filesystem::is_regular_file(cue, ec)) fail("the unpacked disc cannot be published");
+    }
+    return {cue, {}};
+  } catch (const Failure &f) {
+    return {{}, f.text};
   }
 }
 

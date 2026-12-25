@@ -122,6 +122,79 @@ def image(sectors, kinds, codecs=(b"cdlz", b"cdzl", b"cdfl", b"\0\0\0\0"), track
     return header + body + meta + head + packed_map, map_at
 
 
+def ecc(sector):
+    """Sync and P/Q parity of a Mode 1 sector, written from ECMA-130 (GF(2^8), polynomial 0x11D)."""
+    def double(x):
+        return ((x << 1) ^ (0x11D if x & 0x80 else 0)) & 0xFF
+    third = {x ^ double(x): x for x in range(256)}
+    out = bytearray(sector)
+    out[:12] = b"\0" + b"\xff" * 10 + b"\0"
+    for majors, minors, major_step, minor_step, at in ((86, 24, 2, 86, 0x81C), (52, 43, 86, 88, 0x8C8)):
+        for major in range(majors):
+            index, a, b = (major >> 1) * major_step + (major & 1), 0, 0
+            for _ in range(minors):
+                byte = out[12 + index]
+                index = (index + minor_step) % (majors * minors)
+                a, b = double(a ^ byte), b ^ byte
+            a = third[double(a) ^ b]
+            out[at + major], out[at + majors + major] = a, a ^ b
+    return bytes(out)
+
+
+def bcd(value):
+    return (value // 10) << 4 | value % 10
+
+
+def unpacking(tool, tmp, rng):
+    """A data track whose sync and parity were removed, and an audio track with a stored pregap."""
+    data = []
+    for lba in range(HUNK_FRAMES):
+        msf = lba + 150
+        header = bytes([bcd(msf // 4500), bcd(msf // 75 % 60), bcd(msf % 75), 1])
+        data.append(ecc(bytes(12) + header + rng.randbytes(2048) + bytes(288)))
+    audio = [rng.randbytes(2352) for _ in range(HUNK_FRAMES)]  # as a CHD stores it: big-endian samples
+    stripped = [s[:0x81C] + bytes(2352 - 0x81C) for s in data]
+    stripped = [bytes(12) + s[12:] for s in stripped]
+    image_bytes, _ = image(stripped + audio, ["cdzl", "cdzl"], length=HUNK_FRAMES,
+                           extra=["TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:8 PREGAP:2 PGTYPE:VAUDIO PGSUB:NONE POSTGAP:0"])
+    # Mark every frame of the first hunk as stripped, and give the hunk the CRC of the whole sectors.
+    whole = b"".join(s + bytes(96) for s in data)
+    packed = deflate(b"".join(stripped))
+    old = bytes(1) + struct.pack(">H", len(packed)) + packed
+    at = image_bytes.index(old)
+    image_bytes = image_bytes[:at] + b"\xff" + image_bytes[at + 1:]
+    part = b"".join(s + bytes(96) for s in stripped)
+    bad_crc = crc16(part).to_bytes(2, "big")
+    map_start = int.from_bytes(image_bytes[40:48], "big") + 16
+    bits = int.from_bytes(image_bytes[map_start:], "big")
+    size = (len(image_bytes) - map_start) * 8
+    crc_at = 16 * 4 + 2 * 4 + 24  # the code tree, two hunk codes, the first hunk's length
+    shift = size - crc_at - 16
+    assert (bits >> shift) & 0xFFFF == int.from_bytes(bad_crc, "big")
+    bits = bits & ~(0xFFFF << shift) | crc16(whole) << shift
+    image_bytes = image_bytes[:map_start] + bits.to_bytes(size // 8, "big")
+    path = tmp / "game (test).chd"
+    path.write_bytes(image_bytes)
+    cache = tmp / "cache"
+
+    def run():
+        ran = subprocess.run([tool, path, cache], capture_output=True, text=True, timeout=60)
+        if ran.returncode:
+            raise AssertionError(f"unpack refused: {ran.stderr}")
+        return ran.stdout.splitlines()
+
+    cue, identity = run()
+    cue = pathlib.Path(cue)
+    swapped = b"".join(bytes(x for i in range(0, 2352, 2) for x in (s[i + 1], s[i])) for s in audio)
+    if cue.with_suffix(".bin").read_bytes() != b"".join(data) + swapped:
+        raise AssertionError("the unpacked BIN is not the disc")
+    if cue.read_text().splitlines() != ['FILE "game (test).bin" BINARY', "  TRACK 01 MODE1/2352", "    INDEX 01 00:00:00",
+                                        "  TRACK 02 AUDIO", "    INDEX 00 00:00:08", "    INDEX 01 00:00:10"]:
+        raise AssertionError(cue.read_text())
+    if run() != [str(cue), identity]:
+        raise AssertionError("a second unpack is not the first")
+
+
 def main(tool):
     rng = random.Random(7)
     sectors = []
@@ -149,6 +222,7 @@ def main(tool):
             if ran.returncode or ran.stdout != f"{tracks} {digest}\n":
                 raise AssertionError(f"wrong track: {ran.stdout} {ran.stderr}")
 
+        unpacking(tool, pathlib.Path(tmp), random.Random(11))
         good, map_at = image(sectors, kinds)
         expect(good, sectors)
         expect(image(sectors, ["stored"] * 6)[0], sectors)

@@ -196,7 +196,7 @@ void App::draw_import_body(float w, float h) {
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ctx_.u(34.0F)));
     ImGui::Dummy(ImVec2(w, 1));
   }
-  if (review_.empty()) learn_more(ctx_, "more_import", w, "Your files stay where they are: Segarecomp only reads them, and never changes or uploads them. The game inside a ZIP is copied to your library. Adding the same game twice makes no second copy. A Sega CD disc is its .cue with the track files beside it; a Saturn disc is a .chd, .cue or .iso.", "About your files");
+  if (review_.empty()) learn_more(ctx_, "more_import", w, "Your files stay where they are: Segarecomp only reads them, and never changes or uploads them. The game inside a ZIP is copied to your library. Adding the same game twice makes no second copy. A Sega CD disc is its .cue with the track files beside it, or its .chd (unpacked once into your library); a Saturn disc is a .chd, .cue or .iso.", "About your files");
 }
 
 // ---------------------------------------------------------------- storage

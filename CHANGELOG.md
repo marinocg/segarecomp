@@ -5,6 +5,9 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Sega CD discs can be added as CHD.** The launcher unpacks a `.chd` once into its library; the command line takes it wherever it takes a `.cue`
+  (`SEGARECOMP_DISC_CACHE` chooses where it is unpacked). The unpacked disc is the dump the CHD was made from, so mods match it when the CHD keeps the
+  dump's file name. Zstandard-compressed and parent CHDs are refused.
 * **A second Saturn game (experimental): NiGHTS into Dreams... (USA, Brazil)**, from your own disc (CHD or CUE/BIN) and BIOS 1.01a, with a recompilation map from
   segarecomp-patches. The first dream plays from the title screen; the other dreams, the bosses and the ending were only tested by starting them directly. It is not
   claimed playable to completion (ADR 0395).
