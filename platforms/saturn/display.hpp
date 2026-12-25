@@ -79,12 +79,13 @@ class Display {
   bool silent = false, wanted = false;
   const bool unthrottled = std::getenv("SEGARECOMP_VIEWER_UNTHROTTLED") != nullptr;
   uint32_t pressed_for[SV_PLAYERS][SV_ACT_COUNT] = {};
-  bool analog = false, steering[SV_PLAYERS] = {};
+  bool edges = false, analog = false, steering[SV_PLAYERS] = {};
   uint64_t shown = 0;
 
   // The hardware renderer (ADR 0398). With Smooth Motion a picture of the game is shown over the
   // fields until its successor is due, from the moment before it to itself; `staged` waits for the
   // field to begin.
+  static constexpr int SIDE = 300; // 32:9 of the narrowest picture
   Hardware hardware;
   std::unique_ptr<sat_scene> staged = std::make_unique<sat_scene>();
   std::shared_ptr<Drawing> staged_drawing, latest;
@@ -105,8 +106,28 @@ class Display {
   }
   Hardware::Look look() const {
     const SvVideoSettings &v = video();
-    return {1 << v.antialias, v.smooth_polygons, v.smooth_sprites,
-            v.smooth_layers,  v.mesh_blend != 0, v.smooth_fades != 0};
+    return {1 << v.antialias,
+            v.smooth_polygons,
+            v.smooth_sprites,
+            v.smooth_layers,
+            v.mesh_blend != 0,
+            v.smooth_fades != 0,
+            sv_host_plan_side(host, fine_w, fine_h, SIDE)};
+  }
+  static void wide(void *ctx, SvWidescreenCaps *out) {
+    const auto &d = *static_cast<Display *>(ctx);
+    *out = {};
+    if (!d.hardware || !d.video().hardware)
+      return;
+    out->extended = SV_WS_PARTIAL;
+    if (d.edges) {
+      out->enhanced = SV_WS_PARTIAL;
+      out->enhanced_note =
+          "The game draws what lies beside the original picture too. A few things may still "
+          "appear or vanish at its edge.";
+    }
+    out->partial_note = "Backgrounds go on at the sides, and so does what the game draws there. "
+                        "Things may appear or vanish at the edge of the original picture.";
   }
   // The pause menu changed an option: the moment on the screen again.
   static void repaint(void *ctx) {
@@ -118,7 +139,8 @@ class Display {
   }
   bool draw(uint32_t phase, bool present = true) {
     latest_phase = phase;
-    int w = fine_w * video().resolution, h = fine_h * video().resolution;
+    const int side = sv_host_plan_side(host, fine_w, fine_h, SIDE);
+    int w = (fine_w + 2 * side) * video().resolution, h = fine_h * video().resolution;
     if (!w)
       sv_host_shown_size(host, &w, &h);
     const float at = (static_cast<float>(held) + static_cast<float>(phase) / 65536) /
@@ -188,6 +210,8 @@ public:
   // For a title that reads the 3D Control Pad: its stick, once the player's own is moved. A
   // direction button makes it the plain pad again, like the switch on the real one.
   void allow_analog(bool allowed) { analog = allowed; }
+  // For a title whose map names the comparisons with the edge of the screen.
+  void allow_wide(bool allowed) { edges = allowed; }
 
   bool start(const char *disc = nullptr) {
     const char *game = std::getenv("SEGARECOMP_GAME_TITLE");
@@ -206,6 +230,8 @@ public:
     config.diagnostics = report;
     config.diagnostics_ctx = this;
     config.want_gpu = 1;
+    config.widescreen_caps = wide;
+    config.widescreen_ctx = this;
     config.repaint = repaint;
     config.repaint_ctx = this;
     host = sv_host_open(&config);
@@ -413,6 +439,9 @@ public:
     }
     fine_w = static_cast<int>(w * wide), fine_h = static_cast<int>(h * tall);
     recorder.wanted = hardware && video().hardware;
+    sh2_side = recorder.wanted && edges && video().widescreen == SV_WIDESCREEN_ENHANCED_GAMEPLAY
+                   ? sv_host_plan_side(host, fine_w, fine_h, SIDE)
+                   : 0;
     if (painter && recorder.wanted && Hardware::draws(*painter->scene, painter->drawing.get())) {
       if (sv_host_keep_picture(host, rgb.data(), fine_w, fine_h, fine_w * 3) != 0)
         return false;

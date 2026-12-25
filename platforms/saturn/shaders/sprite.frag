@@ -12,7 +12,8 @@ READ_WORDS(2, Lines, lines);
 READ_WORDS(3, Palettes, palettes);
 UNIFORMS(0) Place {
   vec2 scale; // target pixels a dot
-  uint height, blend, polygons, sprites, spare0, spare1; // blend meshes; smoothing, 0 to 2
+  uint height, blend, polygons, sprites, side, width; // blend meshes; smoothing, 0 to 2;
+                                                        // dots beside the frame buffer's own
 } place;
 layout(location = 0) in vec2 part;
 layout(location = 1) flat in uint sprite;
@@ -67,9 +68,18 @@ bool colored(uint value, uint line, out vec3 bright) {
 void main() {
   vec2 step_of = fwidth(part * vec2(P(15u), P(16u)));
   uint mode = P(12u), pixel = P(13u), width = P(15u), height = P(16u), flags = P(17u);
-  ivec2 dot_at = ivec2(floor(gl_FragCoord.xy / place.scale));
+  ivec2 dot_at = ivec2(floor(gl_FragCoord.xy / place.scale)) - ivec2(int(place.side), 0);
   ivec2 last = ivec2(int(P(20u)), int(P(21u)));
   ivec4 window = ivec4(int(P(22u)), int(P(23u)), int(P(24u)), int(P(25u)));
+  if (place.side != 0u) { // what is cut at the edge of the picture goes on beside it
+    int edge = int(place.width) - 1;
+    if (last.x >= edge - 1)
+      last.x = 4096;
+    if (window.x <= 1)
+      window.x = -4096;
+    if (window.z >= edge - 1)
+      window.z = 4096;
+  }
   if (any(greaterThan(dot_at, last)))
     discard;
   bool inside = all(greaterThanEqual(dot_at, window.xy)) && all(lessThanEqual(dot_at, window.zw));

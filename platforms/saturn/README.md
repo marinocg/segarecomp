@@ -15,7 +15,7 @@ hardware-qualified.
 * [Machine design](../../docs/architecture/saturn.md), [SH-2](../../docs/architecture/sh2.md),
   [startup and devices](../../docs/architecture/saturn-startup-and-devices.md) (also the private firmware
   diagnostic, the compiled DSP, and the headless runtime for authored guest programs)
-* Decisions: [static compilation](../../docs/decisions/0375-sh2-image-admission.md) and ADR 0384 to 0393, 0395 to 0400
+* Decisions: [static compilation](../../docs/decisions/0375-sh2-image-admission.md) and ADR 0384 to 0393, 0395 to 0401
 
 ## Building a title
 

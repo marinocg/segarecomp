@@ -73,6 +73,14 @@ struct OperandVariant {
   std::vector<std::uint32_t> values;  // 16-bit, sorted and unique
 };
 
+// A comparison with the edge of the screen (ADR 0401). For a wider picture the register reads there, and only there, as
+// its value plus `scale` times the dots shown beside the picture on one side.
+struct ScreenEdge {
+  std::uint32_t offset{};
+  std::uint8_t reg{};
+  std::int32_t scale{};
+};
+
 // Position-independent code of one source (ADR 0385): the source is compiled
 // without a guest base from these offsets and bound at run time wherever live
 // memory is an exact copy of it. Data of the source is never compiled.
@@ -81,6 +89,7 @@ struct Code {
   std::vector<std::uint32_t> roots;  // source offsets, sorted and unique
   // Instruction words the title rewrites in this code; `address` is a source offset.
   std::vector<OperandVariant> variants;
+  std::vector<ScreenEdge> wide;  // sorted by offset
 };
 
 // Bytes the guest computes before running them (ADR 0386): one isolated call of

@@ -76,6 +76,7 @@ struct SvHost {
   struct SDL_GPUDevice *gpu;   /* ADR 0398: the device the renderer runs on, when the adapter asked for one and there is one */
   struct SDL_GPUTexture *fine; /* ADR 0398: the adapter's own finer drawing of the last picture, shown in its place */
   SDL_Texture *fine_tex;       /* the same for the renderer */
+  int fine_side;               /* ADR 0401: dots of it beside the picture, left and right */
   unsigned profile_options;    /* ADR 0399: patch_options and those of the hardware renderer: saved for the game, not in the global file */
   int keep_only;               /* sv_host_keep_picture is running */
   int tex_w, tex_h;

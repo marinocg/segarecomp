@@ -236,15 +236,16 @@ int main() {
     CHECK(hardware.start(device), "the renderer starts");
     hardware.next(scene, drawing, false);
     CHECK(hardware.draw(1, 320, 224, {}) != nullptr, "it draws");
-    const auto differ = [&] {
+    const auto differ = [&](unsigned side = 0) {
       const auto out = hardware.pixels();
+      const unsigned wide = 320 + 2 * side;
       unsigned wrong = 0;
       for (unsigned y = 0; y < 224; ++y)
         for (unsigned x = 0; x < 320; ++x)
           for (unsigned k = 0; k < 3; ++k) {
             const int c = static_cast<int>(picture.frame[y][x] >> 8 * k & 255);
             const int want = c >= 248 ? 255 : c * 255 / 248;
-            if (std::abs(want - out[(y * 320 + x) * 4 + k]) > 9) { // one of 32 steps
+            if (std::abs(want - out[(y * wide + x + side) * 4 + k]) > 9) { // one of 32 steps
               ++wrong;
               break;
             }
@@ -258,8 +259,20 @@ int main() {
     look.polygons = look.sprites = look.layers = 1;
     look.blend = true;
     CHECK(hardware.draw(1, 320, 224, look) && !differ(), "sharp smoothing keeps whole dots");
-    look = {2, 2, 2, 2, true, true};
-    CHECK(hardware.draw(1, 640, 448, look) && hardware.pixels().size() == 1146880, "all options");
+    // Beside the picture its layers go on, and in it nothing changes.
+    look = {};
+    look.side = 40;
+    CHECK(hardware.draw(1, 400, 224, look) && !differ(40),
+          "the picture in the middle of a wider one");
+    const auto wide = hardware.pixels();
+    unsigned lit = 0;
+    for (unsigned y = 0; y < 224; ++y)
+      for (unsigned x : {5u, 395u})
+        lit +=
+            wide[(y * 400 + x) * 4] || wide[(y * 400 + x) * 4 + 1] || wide[(y * 400 + x) * 4 + 2];
+    CHECK(lit > 200, "scenery beside it");
+    look = {2, 2, 2, 2, true, true, 40};
+    CHECK(hardware.draw(1, 800, 448, look) && hardware.pixels().size() == 1433600, "all options");
     CHECK(hardware.draw(1, 1000, 700, {}) != nullptr && hardware.pixels().size() == 2800000,
           "any size");
   }

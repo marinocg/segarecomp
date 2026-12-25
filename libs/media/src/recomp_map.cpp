@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <map>
 
 namespace segarecomp::recomp_map {
@@ -186,7 +187,7 @@ Map read(const Value &doc) {
   if (const Value *code = doc.find("code")) {
     if (code->kind != Kind::array || code->items.size() > kMaxSources) fail("\"code\" is not a bounded array");
     for (const Value &item : code->items) {
-      closed(item, {"source", "roots", "variants"}, "a code entry");
+      closed(item, {"source", "roots", "variants", "wide"}, "a code entry");
       Code entry;
       entry.source = text(item, "source");
       auto found = sizes.find(entry.source);
@@ -202,6 +203,26 @@ Map read(const Value &doc) {
         entry.roots.push_back(offset);
       }
       entry.variants = variants_of(item, "offset", found->second, 0);
+      if (const Value *wide = item.find("wide")) {
+        if (wide->kind != Kind::array || wide->items.empty() || wide->items.size() > 4096) fail("\"wide\" is an array of one to 4096 comparisons");
+        for (const Value &w : wide->items) {
+          closed(w, {"offset", "register", "scale"}, "a comparison");
+          ScreenEdge edge;
+          edge.offset = hex(w, "offset", "a comparison");
+          const std::string &reg = text(w, "register"), &scale = text(w, "scale");
+          if (edge.offset >= found->second || (edge.offset & 1U) || (!entry.wide.empty() && edge.offset <= entry.wide.back().offset)) fail("comparisons are not even, sorted and inside their source");
+          const auto whole = [](std::string_view digits, std::uint32_t most, std::uint32_t &value) {
+            const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+            return parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size() && value <= most && std::to_string(value) == digits;
+          };
+          std::uint32_t number = 0, amount = 0;
+          if (reg.size() < 2 || reg[0] != 'r' || !whole(std::string_view(reg).substr(1), 15, number)) fail("a comparison's register is not r0 to r15");
+          if (scale.size() < 2 || (scale[0] != '+' && scale[0] != '-') || !whole(std::string_view(scale).substr(1), 65536, amount) || !amount) fail("a comparison's scale is not +1 to +65536 or -1 to -65536");
+          edge.reg = static_cast<std::uint8_t>(number);
+          edge.scale = scale[0] == '-' ? -static_cast<std::int32_t>(amount) : static_cast<std::int32_t>(amount);
+          entry.wide.push_back(edge);
+        }
+      }
       map.code.push_back(std::move(entry));
     }
   }

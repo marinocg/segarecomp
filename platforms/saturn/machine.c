@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <string.h>
 
+int32_t sh2_side;
+
 uint8_t *sat_ram(sat_machine *m, uint32_t address, unsigned width) {
   if (width != 1 && width != 2 && width != 4)
     return NULL;

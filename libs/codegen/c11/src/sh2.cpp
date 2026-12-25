@@ -502,6 +502,24 @@ struct Block {
   uint32_t end = 0;
 };
 
+std::string side_of(const DynamicImage::Wide &w) {
+  return "(uint32_t)sh2_side*" + std::to_string(static_cast<uint32_t>(w.scale)) + "u";
+}
+bool compares(const Instruction &i, unsigned reg) { // reads `reg` and writes none
+  switch (i.effect) {
+  case Effect::cmp_hs:
+  case Effect::cmp_hi:
+  case Effect::cmp_ge:
+  case Effect::cmp_gt:
+    return i.n == reg || i.m == reg;
+  case Effect::cmp_pl:
+  case Effect::cmp_pz:
+    return i.n == reg;
+  default:
+    return false;
+  }
+}
+
 class BlockWriter {
   const DynamicImage &image;
   uint32_t head;
@@ -521,6 +539,12 @@ class BlockWriter {
     return std::binary_search(image.offsets.begin(), image.offsets.end(), at) &&
            std::none_of(image.variants.begin(), image.variants.end(),
                         [&](const auto &v) { return v.first == at; });
+  }
+  const DynamicImage::Wide *wide(uint32_t at) const {
+    for (const auto &w : image.wide)
+      if (w.offset == at)
+        return &w;
+    return nullptr;
   }
   size_t exit(uint32_t pc) {
     block.exits.push_back({pc - head, from - head, cycles, last, loaded, inhibit, access});
@@ -581,7 +605,13 @@ class BlockWriter {
         std::ostringstream text;
         text.imbue(std::locale::classic());
         perform(text, i);
+        const auto *w = wide(at);
+        if (w)
+          o << "const uint32_t kept=" << local(w->reg) << ";" << local(w->reg)
+            << "+=" << side_of(*w) << ";";
         o << in_locals(text.str());
+        if (w)
+          o << local(w->reg) << "=kept;";
       }
       o << "}\n";
       completed(at, i, i.states);
@@ -883,6 +913,19 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
       }
     }
   }
+  bool wide = false;
+  for (const auto &image : dynamic)
+    for (const auto &w : image.wide) {
+      if (!std::binary_search(image.offsets.begin(), image.offsets.end(), w.offset) ||
+          !compares(
+              decode(static_cast<uint16_t>(image.bytes[w.offset] << 8 | image.bytes[w.offset + 1]),
+                     w.offset, w.offset),
+              w.reg) ||
+          std::any_of(image.variants.begin(), image.variants.end(),
+                      [&](const auto &v) { return v.first == w.offset; }))
+        return {"a screen edge that is no comparison of its register"};
+      wide = true;
+    }
   // Numeric constants must not depend on the caller's formatting flags.
   std::ios saved(nullptr);
   saved.copyfmt(out);
@@ -891,6 +934,8 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
   out.width(0);
   shard_begin_header(out);
   out << "#include \"segarecomp/codegen/c11/runtime/sh2_runtime.h\"\n";
+  if (wide)
+    out << "extern int32_t sh2_side;\n";
   shard_end_header(out);
   for (const auto &[id, pages] : modules) {
     for (const auto &[page, rows] : pages) {
@@ -960,6 +1005,18 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
     for (auto b : bits)
       out << b << "u,";
     out << "0u};\n";
+    // A comparison with a screen edge that may lie further out.
+    if (!image.wide.empty()) {
+      out << "static sh2_stop sh2_d" << image.id
+          << "_e(sh2_state *s,uint32_t o){unsigned n;uint32_t more;switch(o){\n";
+      for (const auto &w : image.wide)
+        out << "case " << w.offset << "u:n=" << static_cast<unsigned>(w.reg)
+            << ";more=" << side_of(w) << ";break;\n";
+      out << "default:return sh2_words[sh2_d" << image.id
+          << "_w[o/2u]](s);}\nconst uint32_t kept=s->r[n];s->r[n]+=more;const sh2_stop "
+             "r=sh2_words[sh2_d"
+          << image.id << "_w[o/2u]](s);s->r[n]=kept;return r;}\n";
+    }
     // A rewritten word: the body of its placed value has refused without any effect.
     if (!image.variants.empty()) {
       out << "static sh2_stop sh2_d" << image.id
@@ -1002,8 +1059,9 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
     out << "case " << image.id << "u:{const uint32_t o=s->pc-s->dynamic_base;if(!(o&1u)&&o<"
         << (image.offsets.empty() ? 0 : image.offsets.back() + 2) << "u&&(sh2_d" << image.id
         << "_a[o/64u]>>(o/2u%32u)&1u))"
-        << (image.variants.empty() ? "return " : "{const sh2_stop r=") << "sh2_words[sh2_d"
-        << image.id << "_w[o/2u]](s);"
+        << (image.variants.empty() ? "return " : "{const sh2_stop r=")
+        << (image.wide.empty() ? "sh2_words[sh2_d" + std::to_string(image.id) + "_w[o/2u]](s);"
+                               : "sh2_d" + std::to_string(image.id) + "_e(s,o);")
         << (image.variants.empty()
                 ? ""
                 : "return r==SH2_CHANGED?sh2_d" + std::to_string(image.id) + "_v(s,o):r;}")

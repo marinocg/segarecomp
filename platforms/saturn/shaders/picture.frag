@@ -13,7 +13,8 @@ READ_WORDS(6, Palettes, palettes);
 READ_WORDS(7, Memory, memory); // VRAM, then colour RAM, then the frame buffer
 UNIFORMS(0) Place {
   uint width, height, target_width, target_height; // of the picture, in console dots and here
-  uint own_sprites, smoothing, spare0, spare1;     // the sprites are in the images; 0 to 2
+  uint own_sprites, smoothing, side, spare; // the sprites are in the images; 0 to 2;
+                                         // dots shown beside the picture, left and right
 } place;
 layout(location = 0) out vec4 result;
 
@@ -23,6 +24,8 @@ ivec2 dot_at;
 vec2 sub;
 uint L(uint i) { return lines.words[line_at + i]; }
 int LI(uint i) { return int(L(i)); }
+// Both in console dots, the sides included.
+vec2 shown_size() { return vec2(place.width + 2u * place.side, place.height); }
 uint memory_byte(uint a) { return memory.words[a >> 2] >> (8u * (a & 3u)) & 255u; }
 uint memory_word(uint a) { return memory_byte(a) << 8 | memory_byte(a + 1u); }
 uint vr(uint a) { return memory_word(a & 0x7fffeu); }
@@ -39,6 +42,8 @@ bool shows(uint w, int x, bool sprite) {
     return true;
   uint control = L(w);
   int seen = -1;
+  if (place.side != 0u) // beside the picture as just inside it: the very edge often shows what a title hid
+    x = clamp(x, 1, int(place.width) - 2);
   for (uint i = 0u; i < 3u; ++i) {
     uint field = control >> (2u * i) & 3u;
     if ((field & 2u) == 0u)
@@ -211,7 +216,8 @@ uint blend_of(uint a, uint b, float part) {
 
 // Vertical cell scroll: one table entry a column of eight dots.
 uint column(uint l, uint x) {
-  return L(l + 12u) == 0u ? 0u : uint(fixed_at(L(l + 12u) - 1u + 4u * (x / 8u) * (1u + L(l + 13u)), 27u));
+  uint at = uint(clamp(int(x), 0, int(place.width) - 1)) / 8u;
+  return L(l + 12u) == 0u ? 0u : uint(fixed_at(L(l + 12u) - 1u + 4u * at * (1u + L(l + 13u)), 27u));
 }
 // A layer whose dots lie side by side on the screen only: smoothed between the console's dots,
 // `off` from the middle of this one.
@@ -228,7 +234,7 @@ uint screened(uint l, vec2 off, vec2 fine_step, inout uint priority) {
     float weight = ((i & 1) != 0 ? share.x : 1.0 - share.x) * (i > 1 ? share.y : 1.0 - share.y);
     if (weight <= 0.0)
       continue;
-    q = clamp(q, ivec2(0), ivec2(place.width, place.height) - 1);
+    q = clamp(q, ivec2(-int(place.side), 0), ivec2(int(place.width + place.side), int(place.height)) - 1);
     line_at = uint(q.y) * LINE;
     uint p = wanted, c = CLEAR;
     if (L(l) != 0u && L(l + 6u) == 0u) {
@@ -257,7 +263,7 @@ uint layer_color(uint n, bool sprite, out uint priority) {
   uint blocks = L(l + 7u), x = uint(dot_at.x);
   vec2 part = sub;
   if (blocks != 0u) {
-    x -= x % blocks;
+    x -= uint((int(x) % int(blocks) + int(blocks)) % int(blocks));
     part = vec2(0.0);
   }
   if (L(l + 6u) != 0u) {
@@ -281,7 +287,7 @@ uint layer_color(uint n, bool sprite, out uint priority) {
     surface_at = L(l + 4u + param) * SURFACE;
     if (blocks != 0u)
       return pixel_of(uint(at.x) >> 10, uint(at.y) >> 10, priority);
-    float span = length(turn_step) * float(place.width) / float(place.target_width);
+    float span = length(turn_step) * shown_size().x / float(place.target_width);
     // Beyond the last whole number the division would not wrap as the shift does: it need not.
     return sampled(uvec2(at), 1024u, vec2(span), priority);
   }
@@ -302,7 +308,7 @@ uint layer_color(uint n, bool sprite, out uint priority) {
           part.y = 0.0;
       }
     }
-  vec2 fine_step = vec2(place.width, place.height) / vec2(place.target_width, place.target_height);
+  vec2 fine_step = shown_size() / vec2(place.target_width, place.target_height);
   if (blocks == 0u && place.smoothing != 0u && packed)
     return screened(l, sub + fine_step * 0.5 - 0.5, fine_step, priority);
   surface_at = L(l + 4u) * SURFACE;
@@ -440,8 +446,8 @@ uint composed(uint pixel, uint own_color) {
 
 void main() {
   uvec2 fine = uvec2(gl_FragCoord.xy), size = uvec2(place.target_width, place.target_height);
-  uvec2 along = fine * uvec2(place.width, place.height);
-  dot_at = ivec2(along / size);
+  uvec2 along = fine * uvec2(shown_size());
+  dot_at = ivec2(along / size) - ivec2(int(place.side), 0);
   sub = vec2(along % size) / vec2(size);
   line_at = uint(dot_at.y) * LINE;
   uint color = 0u;
