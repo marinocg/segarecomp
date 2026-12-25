@@ -26,6 +26,7 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **Saturn mods (experimental):** Luau scripts and native C11 code can read and change a game's memory and controls and, with the hardware renderer, the sprites and polygons it draws: hide or move them, put
   an image in their place, or keep them at the edges of a widescreen window. Install them on a game's **Mods** tab as on the other consoles. See [Saturn mods](docs/product/saturn-mods.md) (ADR 0403).
   A package of any console can now also choose the renderer it starts with, and native ABI 2 is at minor 8.
+* **Dither Blending now works in Genesis games whose package draws sprites of its own** in the widescreen columns. It was silently left out there, even when the package turned it on by itself (ADR 0377).
 * **A clearer launcher** (ADR 0404):
   * **Mods** has its own page, with pictures, one sentence for each mod, and the exact game file each one needs. *Check a game file* tells you what a file is and which mods work with it.
   * **Drop a `.segapatch` anywhere** to add it. A mod you add is turned on; there is no second step. Executable code still needs your approval.

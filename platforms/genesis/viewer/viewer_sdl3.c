@@ -309,6 +309,18 @@ static int fx_present(GenesisSdl3Viewer *v, unsigned width, unsigned height, con
   return fx_service(v);
 }
 
+/* A frame with virtual sprites is presented as it was finished; Dither Blending alone needs no second view, so it is applied to blended copies of the pictures the host may show. Returns the native picture to present. */
+static const uint8_t *fx_blend_finished(GenesisSdl3Viewer *v, const uint8_t *native, unsigned width, unsigned height, SvExtendedSurface *s) {
+  GenesisViewerEffects *fx = v->fx;
+  const size_t pitch = (size_t)width * 3U, wide = (size_t)s->pitch * (size_t)s->height, bytes = pitch * height;
+  if (fx == NULL || s->width <= 0 || s->pitch < s->width * 3 || s->size < wide || !fx_finished_begin(fx, wide > bytes ? wide : bytes)) return native;
+  s->native_picture = fx_finished(fx, FX_FINISHED_REPLACED, s->native_picture, width, height, pitch);
+  s->actor_picture = fx_finished(fx, FX_FINISHED_ACTORS, s->actor_picture, width, height, pitch);
+  s->rgb24 = fx_finished(fx, FX_FINISHED_WIDE, s->rgb24, (unsigned)s->width, (unsigned)s->height, (size_t)s->pitch);
+  s->unreplaced_rgb24 = fx_finished(fx, FX_FINISHED_UNREPLACED, s->unreplaced_rgb24, (unsigned)s->width, (unsigned)s->height, (size_t)s->pitch);
+  return fx_finished(fx, FX_FINISHED_NATIVE, native, width, height, pitch);
+}
+
 static int viewer_produce_extension(const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native, const GenesisFrameExtension *target, GenesisExtensionResult *out) {
   GenesisSdl3Viewer *v = (GenesisSdl3Viewer *)target->plan_ctx;
   const int rc = genesis_vdp_produce_extension(vram, raster, native, target, out);
@@ -332,6 +344,7 @@ void genesis_sdl3_viewer_attach_effects(GenesisSdl3Viewer *v) {
 void genesis_sdl3_viewer_frame_rendered(GenesisSdl3Viewer *v, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameArtifact *native) {
   if (v == NULL || v->fx == NULL) return;
   v->fx->ready = 0;
+  v->fx->finished_only = 0U;
   if (fx_active(v->fx) && (!v->ext_attached || v->ext.request == 0U)) fx_produce(v->fx, vram, raster, native, NULL, NULL);   /* otherwise the extension's own production follows and does it */
 }
 
@@ -437,7 +450,7 @@ static int sdl_present(void *ctx, const GenesisFrameArtifact *frame) {
       }
       sv_host_set_scene(v->host, v->ext.compat != NULL && r->sequence == sequence && r->compat_accepted != 0U ? r->scene : ""); /* SEG-139-T004: the provider's own scene name for THIS frame, never inferred */
       int rc = fx_present(v, width, height, &surface, sequence);
-      if (rc > 0) rc = sv_host_present_extended(v->host, rgb, (int)width, (int)height, (int)(width * 3U), sequence, &surface);
+      if (rc > 0) rc = sv_host_present_extended(v->host, fx_blend_finished(v, rgb, width, height, &surface), (int)width, (int)height, (int)(width * 3U), sequence, &surface);
       if (surface.overlay_rgba != NULL && sv_host_replacement_withheld(v->host) != 0) v->compat_stats.hud_frames -= 1U;   /* SEG-148-T015: a withdrawn HUD was not served */
       return rc;
     }
