@@ -41,7 +41,7 @@ ModStatus App::mod_status_of(const LibraryEntry &entry, const StatusInfo &info, 
 std::string App::mod_switch_block(const LibraryEntry &entry) const {
   if (catalog_.read_only()) return "This library was written by a newer Segarecomp, so mods cannot be changed here.";
   if (scd_mod_job_.valid()) return "Wait for the running mod check to finish before switching version or removing a mod.";
-  if (is_building(entry.id()) || is_queued(entry.id()) || game_ != nullptr || maintenance_active() || (entry.platform_id == "sega-cd" && (scd_launch_job_.valid() || scd_import_job_.valid()))) return "Wait for the running preparation or game to finish before switching version or removing a mod.";
+  if (is_building(entry.id()) || is_queued(entry.id()) || game_ != nullptr || maintenance_active() || (entry.platform_id == "sega-cd" && (scd_launch_job_.valid() || scd_import_job_.valid()))) return "Wait for the running install or game to finish before switching version or removing a mod.";
   return {};
 }
 
@@ -68,21 +68,21 @@ void App::show_patch_preview(const std::string &id, const std::string &path, con
   patch_expected_identity_ = preview.info.identity;
   modal_ = Modal{};
   modal_.kind = Modal::Kind::install_patch;
-  modal_.title = "Install " + preview.info.name + " " + preview.info.version + "?";
+  modal_.title = "Add " + preview.info.name + " " + preview.info.version + "?";
   modal_.ids = {id};
   modal_.target = preview.info.identity;
   const std::string kind = preview.schema3 ? (preview.mod_trust == "native" ? "Schema 3 mod with native C source" : preview.mod_trust == "luau" ? "Schema 3 mod with a Luau script" : disc ? "Schema 3 mod with disc edits" : "Schema 3 mod with ROM data edits")
                                             : (preview.info.has_native ? (preview.info.has_rom ? "Patch package with a patched image and native C source" : "Patch package with native C source") : "Patch package with a patched image");
   const std::string range = preview.info.widescreen_width_max < 0 ? std::string("not stated by the author") : "up to " + std::to_string(preview.info.widescreen_width_max) + " on the Widescreen Width scale";
-  // 1. the verification result comes BEFORE any consent: what was checked, and that nothing is installed yet
-  modal_.lines = {disc ? "Verified: this package is made for this exact disc (canonical disc identity match), it accepts this game's BIOS and every payload checked out. Nothing is installed yet."
-                  : entry->platform_id == "saturn" ? "Verified: this package is made for this exact disc (SHA-256 match) and every payload checked out. Nothing is installed yet."
-                       : "Verified: this package is made for the exact original image of this game (SHA-256 match) and every payload checked out. Nothing is installed yet.",
-                  "Package: " + preview.info.name + ", version " + preview.info.version + ", author " + (preview.info.author.empty() ? std::string("not stated") : preview.info.author) + (preview.info.license.empty() ? std::string() : " (" + preview.info.license + ")") + ".",
-                  "Target: " + entry->title() + (disc ? ", disc identity " + short_hash(preview.disc_identity) : ", original image " + (entry->sha256.size() >= 12 ? entry->sha256.substr(0, 12) + "..." : entry->sha256)) + ". Kind: " + kind + ".",
-                  std::string(preview.already_installed ? "This exact package is already installed on this game." : "Purpose: " + (preview.info.purpose.empty() ? std::string("not stated") : preview.info.purpose) + (preview.schema3 ? std::string() : ". Validated width: " + range) + ".")};
-  if (disc) modal_.lines.push_back(preview.edits_disc ? "Disc edits: preparing this mod keeps only the changed data in this game's library folder and plays your own disc with those changes laid over it (preparing needs space for a temporary copy of the disc). Your own disc and BIOS files are only read."
-                                                      : "No disc edits: the modded version plays from your own disc, which is only read.");
+  // 1. what a player decides on: it fits this game, who made it, what it does. Nothing is installed yet.
+  modal_.lines = {std::string("Checked: it is made for your exact copy of ") + entry->title() + (disc ? " and works with this game's BIOS." : "."),
+                  "By " + (preview.info.author.empty() ? std::string("an author who is not named") : preview.info.author) + ". " + (preview.info.purpose.empty() ? std::string() : preview.info.purpose)};
+  if (preview.already_installed) modal_.lines.push_back("You already have this mod. It will be turned on.");
+  if (disc && preview.edits_disc) modal_.lines.push_back("Your own disc and BIOS files are only read. Installing needs free space for a temporary copy of the disc.");
+  // 2. the facts behind it, one press away
+  modal_.details = {"Kind: " + kind + (preview.info.license.empty() ? std::string() : ". Licence: " + preview.info.license) + ".",
+                    (disc ? "Disc identity " + short_hash(preview.disc_identity) : "Original image SHA-256 " + entry->sha256) + ". Every part of the package was verified."};
+  if (!preview.schema3) modal_.details.push_back("Validated width: " + range + ".");
   if (preview.info.has_native) {   // SEG-124 (ADR 0267): this package CARRIES EXECUTABLE SOURCE; the sheet is the user's approval of its exact identity
     std::string caps;
     for (const auto &c : {std::pair<unsigned, const char *>{segarecomp::patch::kCapFrameWorkRam, "work RAM snapshot"}, {segarecomp::patch::kCapFrameVdp, "VDP state"},
@@ -93,22 +93,20 @@ void App::show_patch_preview(const std::string &id, const std::string &path, con
       caps.clear();
       for (const std::string &name : preview.info.requires_capabilities) caps += (caps.empty() ? "" : ", ") + name;
     }
-    modal_.lines.push_back(std::string("Executable code, host-process permissions: this ") + (preview.schema3 ? "mod" : "patch") + " contains C source by " + preview.info.author + ". Segarecomp compiles it into a separate modded program that runs with the full permissions of your user account. It is NOT sandboxed, and a verified file hash does not prove the code is trustworthy. Approve it only if you trust its source.");
-    modal_.lines.push_back("Reads: " + (caps.empty() ? std::string("nothing stated") : caps) + (preview.schema3 ? ". Native mod ABI " : ". Native patch ABI ") + std::to_string(preview.info.native_abi) + (preview.schema3 ? ". It plays as its own modded program, never combined with another mod." : "."));
-    modal_.lines.push_back("Exact package identity (the approval is bound to this): " + preview.info.identity);
-    modal_.lines.push_back("Native source SHA-256: " + preview.info.native_sha256);
-    modal_.lines.push_back("Approving applies to this exact package only; a changed package must be approved again. There is no blanket or per-author approval. Nothing is compiled or run until you prepare the selected mod. Vanilla is never affected.");
+    modal_.lines.push_back("Executable code: this mod contains C code that Segarecomp builds and runs with the full permissions of your user account. It is NOT sandboxed. Approve it only if you trust " + (preview.info.author.empty() ? std::string("where it came from") : preview.info.author) + ".");
+    modal_.details.push_back("Reads: " + (caps.empty() ? std::string("nothing stated") : caps) + (preview.schema3 ? ". Native mod ABI " : ". Native patch ABI ") + std::to_string(preview.info.native_abi) + ".");
+    modal_.details.push_back("Your approval is for this exact package only, identity " + preview.info.identity + ". A changed package asks again.");
+    modal_.details.push_back("Native source SHA-256: " + preview.info.native_sha256);
   } else if (preview.schema3 && preview.mod_trust == "luau") {   // SEG-144-T003: scripts ARE code that runs; confirming this sheet is the player's consent to this exact package
     std::string caps;
     for (const std::string &name : preview.info.requires_capabilities) caps += (caps.empty() ? "" : ", ") + name;
-    modal_.lines.push_back("Scripts: this mod includes Luau scripts" + (preview.info.author.empty() ? std::string() : " by " + preview.info.author) +
-                           " that run while you play. They are given no file, network, process or environment functions, but the script engine is restricted, not a security boundary. Install this mod only if you trust its source.");
+    modal_.lines.push_back("Scripts: this mod includes Luau scripts that run while you play. They get no file, network or process functions, but that is a restriction, not a security boundary. Install it only if you trust " + (preview.info.author.empty() ? std::string("where it came from") : preview.info.author) + ".");
     std::string optional;
     for (const std::string &name : preview.info.optional_capabilities) optional += (optional.empty() ? "" : ", ") + name;
-    modal_.lines.push_back("Can use: " + (caps.empty() ? std::string("nothing required") : caps) + (optional.empty() ? std::string() : "; also, where available: " + optional) +
-                           ". Package identity " + short_hash(preview.info.identity) + ".");
+    modal_.details.push_back("Can use: " + (caps.empty() ? std::string("nothing required") : caps) + (optional.empty() ? std::string() : "; also, where available: " + optional) + ".");
+    modal_.details.push_back("Package identity " + preview.info.identity + ".");
   } else {
-    modal_.lines.push_back("Package identity " + short_hash(preview.info.identity) + ". This package carries no executable code.");
+    modal_.details.push_back("Package identity " + preview.info.identity + ". It contains no code.");
   }
   trace("patch=preview_ok");
 }
@@ -128,11 +126,79 @@ void App::finish_patch_install(const std::string &id, const PatchInstall &result
     return;
   }
   patch_refused_.erase(id);
-  patch_notices_[id] = result.added ? "Mod installed. Choose Use this mod to select it, then Prepare selected mod." : "That exact mod was already installed.";
   save_catalog();
   request_status_refresh();
   trace(result.added ? "patch=installed" : "patch=already_installed");
-  toast(result.added ? "Mod installed." : "That mod was already installed.");
+  // A mod that was just added is wanted: it is turned on, now or as soon as the running build or game lets go.
+  LibraryEntry *entry = catalog_.find_id(id);
+  const InstalledPatch *mod = entry != nullptr ? entry->find_patch(result.identity) : nullptr;
+  if (mod == nullptr) return;
+  if (entry->selected_variant != result.identity && !mod_switch_block(*entry).empty()) {
+    mod_enable_[id] = result.identity;
+    patch_notices_[id] = patch_label(*mod) + " was added. It turns on when the running install or game ends.";
+    toast(patch_notices_[id]);
+    return;
+  }
+  const std::string name = patch_label(*mod);
+  select_variant(id, result.identity);
+  patch_notices_[id] = name + (result.added ? " was added and is on." : " was already added. It is on.");
+  toast(patch_notices_[id]);
+}
+
+void App::receive_files(std::vector<std::string> paths) {
+  std::vector<std::string> games;
+  for (auto &path : paths) {
+    const fs::path file = from_u8(path);
+    std::string ext = u8s(file.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (modal_.kind == Modal::Kind::saturn_bios) { saturn_firmware_chosen(modal_.ids.front(), path); continue; }   // the sheet asks for exactly this file
+    if (ext == ".segapatch") { dropped_mods_.push_back(std::move(path)); continue; }
+    if (ext == ".bin" || ext == ".rom")
+      if (const std::string bios = saturn::firmware_name(saturn::firmware_digest(file)); !bios.empty()) {   // a Saturn BIOS is known by its digest: it is never a game
+        const std::string problem = saturn::Firmwares(library_dir_).remember(file, {});
+        toast(problem.empty() ? "Saturn BIOS " + bios + " added." : problem, !problem.empty());
+        trace(problem.empty() ? "saturn=firmware_added" : "saturn=firmware_refused");
+        request_status_refresh();
+        continue;
+      }
+    games.push_back(std::move(path));
+  }
+  if (games.empty()) return;
+  if (modal_.kind != Modal::Kind::none) { toast("Close this window first, then drop the file again."); return; }
+  start_import(std::move(games));
+}
+
+void App::pump_dropped_mods() {
+  for (auto it = mod_enable_.begin(); it != mod_enable_.end();) {
+    const LibraryEntry *entry = catalog_.find_id(it->first);
+    if (entry != nullptr && !mod_switch_block(*entry).empty()) { ++it; continue; }
+    if (entry != nullptr) { select_variant(it->first, it->second); patch_notices_[it->first] = "The mod is on."; }
+    it = mod_enable_.erase(it);
+  }
+  if (dropped_mods_.empty() || modal_.kind != Modal::Kind::none || picker_.open || scd_mod_job_.valid() || maintenance_active() || quarantine_in_use_) return;
+  const std::string path = dropped_mods_.front();
+  dropped_mods_.erase(dropped_mods_.begin());
+  const PackageTarget target = package_target(from_u8(path));
+  if (!target.ok) { trace("patch=refused"); show_message("This mod cannot be added", {target.error}); return; }
+  // The game it was made for, by exact identity. The open game goes first: one disc can be in the library with two BIOS choices.
+  std::vector<std::string> games, unmeasured;
+  for (const auto &entry : catalog_.entries()) {
+    if (entry.platform_id != target.platform) continue;
+    const std::string &identity = entry.platform_id == "sega-cd" ? entry.sega_cd.disc_identity : entry.sha256;
+    if (identity.empty()) unmeasured.push_back(entry.id());
+    else if (std::find(target.images.begin(), target.images.end(), identity) != target.images.end()) games.push_back(entry.id());
+  }
+  if (games.empty() && unmeasured.size() == 1) games = unmeasured;   // its disc is hashed by the check that follows, which decides
+  if (games.empty()) {
+    trace("patch=no_game");
+    show_message("Add the game first", {target.name + " is made for one exact copy of a " + platform_short(target.platform) + " game, and that copy is not in your library.", "Add the game, then drop the mod again.",
+                                        "The copy it needs has SHA-256 " + (target.images.empty() ? std::string("(not stated)") : target.images.front()) + "."});
+    return;
+  }
+  const std::string id = std::find(games.begin(), games.end(), detail_id_) != games.end() ? detail_id_ : games.front();
+  open_details(id);
+  details_tab_ = DetailsTab::mods;
+  patch_chosen(id, path);
 }
 
 void App::select_variant(const std::string &id, const std::string &identity) {
@@ -196,7 +262,7 @@ void App::patch_remove_confirmed(const Modal &sheet) {
   const bool shared = std::any_of(catalog_.entries().begin(), catalog_.entries().end(), [&](const LibraryEntry &o) { return &o != entry && o.find_patch(sheet.target) != nullptr; });
   if (!remove_patch(*entry, sheet.target, library_dir_, &error, shared)) { show_message("The mod could not be removed", {error}); return; }
   patch_refused_.erase(entry->id());
-  patch_notices_[entry->id()] = "Mod removed. The original game and its Vanilla version are unchanged.";
+  patch_notices_[entry->id()] = "Mod removed. The original game is unchanged.";
   if (entry->platform_id == "sega-cd") { failures_.erase(entry->id()); diagnostics_.erase(entry->id()); scd_last_outcome_.erase(entry->id()); scd_build_notes_.erase(entry->id()); }
   if (!scd_builds.empty()) {
     Plan plan;

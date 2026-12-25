@@ -419,7 +419,7 @@ Plan plan_intermediates(const StorageReport &report, const std::vector<std::stri
     }
   }
   plan.remains = {"Native executables (games stay playable)", "Library entries, covers and settings", "Build status and logs"};
-  plan.notes = {"Generated C sources, object files and debug-symbol (.pdb) files are deleted. They are recreated by the next Recompile."};
+  plan.notes = {"Generated C sources, object files and debug-symbol (.pdb) files are deleted. They are recreated by the next Update."};
   return plan;
 }
 
@@ -455,7 +455,7 @@ Plan plan_archive(const StorageReport &report, const std::vector<std::string> &i
     for (const auto &d : entry->dirs) add_item(plan, d.path, true, d.use.total());
   }
   plan.remains = {"Library entries with title, ROM reference, build history, last-played times", "Covers and settings", "Original ROM files (never touched)"};
-  plan.notes = {"Native executables and all generated and build files of these games are deleted.", "Each game shows 'Rebuild to play' until it is recompiled."};
+  plan.notes = {"Native executables and all generated and build files of these games are deleted.", "Each game shows 'Install to play' until it is installed again."};
   return plan;
 }
 
@@ -532,7 +532,7 @@ Plan plan_zig_cache(const StorageReport &report, const fs::path &cache_root, con
   }
   (void)report;
   plan.remains = {"All built games and their executables", "Library entries, covers and settings", "Save data and input recordings (never part of a cleanup)"};
-  plan.notes = {"Shared compiler cache is deleted; it is only an accelerator.", "The next Recompile of any game is slower while the cache is rebuilt."};
+  plan.notes = {"Shared compiler cache is deleted; it is only an accelerator.", "The next Update of any game is slower while the cache is rebuilt."};
   return plan;
 }
 
@@ -679,7 +679,7 @@ std::string describe_policy(const CleanupPolicy &policy) {
            " playable ones are reduced to metadata only (build deleted, entry kept). Favorites, running games and games being built are never reduced.";
   if (policy.mode == "soft_limit")
     return "When builds use more than " + std::to_string(policy.soft_limit_mb) + " MiB, the launcher shows a reminder and opens Storage. Nothing is deleted without confirmation.";
-  return "Finished builds are not removed to save space. (Recompiling a game still replaces its older builds unless the keep-old-builds option is on.) Use Settings > Storage & Data to reclaim space.";
+  return "Finished builds are not removed to save space. (Updating a game still replaces its older builds unless the keep-old-builds option is on.) Use Settings > Storage & Data to reclaim space.";
 }
 
 std::vector<std::string> policy_eviction_candidates(const Catalog &catalog, const StorageReport &report, const CleanupPolicy &policy, const std::set<std::string> &active_ids) {

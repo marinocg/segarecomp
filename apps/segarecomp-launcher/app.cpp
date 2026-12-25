@@ -70,6 +70,7 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
     info.compat_known = fs::is_regular_file(layout.runtime / "compat" / (e.sha256 + ".json"), ec);
     info.entry = entry_dir(view, layout);
     info.key = u8s(info.entry.filename());
+    info.bios_missing = e.platform_id == "saturn" && !view.firmware_sha256.empty() && view.firmware.empty();
     info.variant = view.variant_id();
     if (e.platform_id == "genesis" || e.platform_id == "master-system" || e.platform_id == "saturn") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
       info.vanilla_ready = entry_ready_for(entry_dir(view_for_variant(e, std::string()), layout), view_for_variant(e, std::string()), layout);
@@ -152,6 +153,8 @@ App::App() : catalog_(fs::path{}) {
   settings_file_ = library_dir_ / "launcher-settings.json";
   bios_profiles_file_ = library_dir_ / "sega-cd-bios.json";
   viewer_settings_file_ = library_dir_ / "viewer-settings.cfg";
+  news_file_ = library_dir_ / "news.json";
+  news_ = news::load(news_file_);
   catalog_ = Catalog(catalog_file_);
 }
 
@@ -166,6 +169,9 @@ void App::trace(const std::string &line) {
 void App::toast(const std::string &text, bool error) {
   trace(std::string("toast=") + (error ? "error " : "") + text);   // test seam: what the user was told
   toasts_.push_back({text, error, error ? 6500U : 4200U, 0});
+  messages_.push_front({text, error, static_cast<long long>(std::time(nullptr))});
+  if (messages_.size() > 20) messages_.pop_back();
+  if (error) ++messages_unread_;
   // A toast waits (without aging) until the band has room for it. When many pile up the oldest already-seen or plain one goes first; an error is never dropped unseen.
   while (toasts_.size() > 8) {
     auto victim = std::find_if(toasts_.begin(), toasts_.end(), [](const Toast &t) { return !t.error; });
@@ -397,6 +403,8 @@ void App::shutdown() {
   cover_cancel_ = true;
   if (cover_job_.valid()) cover_job_.wait();
   catalog_progress_.cancel.store(true);
+  mod_pictures_progress_.cancel.store(true);
+  version_progress_.cancel.store(true);
   map_progress_.cancel.store(true);
   if (catalog_job_.valid()) catalog_job_.wait();
   if (download_job_.valid()) download_job_.wait();
@@ -405,6 +413,8 @@ void App::shutdown() {
   for (auto &entry : cover_cache_)
     if (entry.second != nullptr) SDL_DestroyTexture(entry.second);
   cover_cache_.clear();
+  for (auto &picture : mod_pictures_) if (picture.second != nullptr) SDL_DestroyTexture(picture.second);
+  mod_pictures_.clear();
   ctx_.release();
   if (ImGui::GetCurrentContext() != nullptr) {
     ImGui_ImplSDLRenderer3_Shutdown();
@@ -607,8 +617,8 @@ void App::poll_maintenance() {
 void App::browse_import() {
   if (use_builtin_picker()) { open_picker("import", ""); return; }
   static const std::string all_games = import_extension_pattern(";");   // the SDL filter keeps the pointer: the pattern outlives the dialog
-  static const SDL_DialogFileFilter filters[] = {{"Game files, zipped games and Sega CD discs", all_games.c_str()}, {"Genesis / Mega Drive ROMs", "md;bin;gen;smd"}, {"Master System ROMs", "sms"}, {"Zipped ROMs", "zip"}, {"Sega CD discs (CUE)", "cue"}, {"All files", "*"}};
-  SDL_ShowOpenFileDialog(dialog_trampoline, new DialogCtx{this, "import", ""}, window_, filters, 6, nullptr, true);
+  static const SDL_DialogFileFilter filters[] = {{"Games and mods", all_games.c_str()}, {"Genesis / Mega Drive ROMs", "md;bin;gen;smd"}, {"Master System ROMs", "sms"}, {"Zipped ROMs", "zip"}, {"Discs", "cue;chd;iso"}, {"Mods", "segapatch"}, {"All files", "*"}};
+  SDL_ShowOpenFileDialog(dialog_trampoline, new DialogCtx{this, "import", ""}, window_, filters, 7, nullptr, true);
 }
 
 void App::browse_locate(const std::string &id) {
@@ -640,9 +650,16 @@ void App::browse_cover(const std::string &id) {
   SDL_ShowOpenFileDialog(dialog_trampoline, new DialogCtx{this, "cover", id}, window_, filters, 1, nullptr, false);
 }
 
+void App::browse_mod_check() {
+  if (use_builtin_picker()) { open_picker("mod_check", ""); return; }
+  static const std::string all_games = rom_extension_pattern(";");
+  static const SDL_DialogFileFilter filters[] = {{"Game files", all_games.c_str()}, {"All files", "*"}};
+  SDL_ShowOpenFileDialog(dialog_trampoline, new DialogCtx{this, "mod_check", ""}, window_, filters, 2, nullptr, false);
+}
+
 void App::browse_patch(const std::string &id) {
   if (use_builtin_picker()) { open_picker("patch", id); return; }
-  static const SDL_DialogFileFilter filters[] = {{"Segarecomp patch packages", "segapatch"}, {"All files", "*"}};
+  static const SDL_DialogFileFilter filters[] = {{"Segarecomp mods", "segapatch"}, {"All files", "*"}};
   SDL_ShowOpenFileDialog(dialog_trampoline, new DialogCtx{this, "patch", id}, window_, filters, 2, nullptr, false);
 }
 
@@ -804,7 +821,7 @@ void App::poll_import() {
       item.verdict = needs_mapper ? ReviewItem::Verdict::needs_choice : ReviewItem::Verdict::valid;
       item.selected = true;
       item.message = needs_mapper ? "Master System game: its cartridge mapper is not declared." : rom.platform_id == "saturn" ? "Saturn disc." : "Valid game file.";
-      item.next_action = needs_mapper ? "It can be added now; choose the mapper on the game's page before preparing it. It is never guessed." : "Ready to add.";
+      item.next_action = needs_mapper ? "It can be added now; choose the mapper on the game's page before installing it. It is never guessed." : "Ready to add.";
     }
     if (std::any_of(review_.begin(), review_.end(), [&](const ReviewItem &o) { return o.path == item.path && o.verdict == item.verdict && o.message == item.message; })) continue;  // the same file dropped twice
     review_.push_back(std::move(item));
@@ -827,7 +844,7 @@ std::string App::review_summary() const {
   const int dup = review_count(ReviewItem::Verdict::duplicate, false), bad = review_count(ReviewItem::Verdict::invalid, false);
   const int bios = static_cast<int>(std::count_if(review_.begin(), review_.end(), [](const ReviewItem &i) { return i.sega_cd && i.verdict == ReviewItem::Verdict::needs_choice; }));
   std::string text = std::to_string(add + choice) + " selected to add";
-  if (add + choice > 0) text += ": " + std::to_string(prep) + " can be prepared" + (choice > 0 ? ", " + std::to_string(choice) + (choice == 1 ? " needs" : " need") + " a choice first (added, not prepared)" : std::string()) + (add - prep > 0 ? ", " + std::to_string(add - prep) + " can only be added here" : std::string());
+  if (add + choice > 0) text += ": " + std::to_string(prep) + " can be installed" + (choice > 0 ? ", " + std::to_string(choice) + (choice == 1 ? " needs" : " need") + " a choice first (added, not installed)" : std::string()) + (add - prep > 0 ? ", " + std::to_string(add - prep) + " can only be added here" : std::string());
   text += ".";
   if (bios > 0) text += " " + std::to_string(bios) + (bios == 1 ? " disc needs" : " discs need") + " a BIOS choice before it can be added.";
   if (dup > 0) text += " " + std::to_string(dup) + " already in your library (skipped).";
@@ -847,7 +864,7 @@ void App::discard_review() {
 // The one place a review becomes library entries. Re-checks identity against the catalog at this moment (it may have changed since inspection):
 // an existing game is never overwritten, and only new, fully-determined games are prepared. A Sega CD disc is measured again here (BIOS, CUE, tracks).
 void App::commit_review(bool prepare) {
-  // The same rule as the buttons: nothing selectable selected means nothing to add, and Add & prepare needs at least one game that can be prepared.
+  // The same rule as the buttons: nothing selectable selected means nothing to add, and Add & install needs at least one game that can be prepared.
   if (review_count(ReviewItem::Verdict::valid, true) + review_count(ReviewItem::Verdict::needs_choice, true) == 0) return;
   if (prepare && review_preparable_count() == 0) return;
   std::vector<std::string> added_ids, prepare_ids;
@@ -898,7 +915,7 @@ void App::commit_review(bool prepare) {
   std::string note = std::to_string(added_ids.size()) + (added_ids.size() == 1 ? " game added" : " games added");
   if (skipped > 0) note += ", " + std::to_string(skipped) + " skipped";
   if (!kept.empty()) note += ", " + std::to_string(kept.size()) + " need attention";
-  if (prepare && !prepare_ids.empty()) note += "; preparing " + std::to_string(prepare_ids.size());
+  if (prepare && !prepare_ids.empty()) note += "; installing " + std::to_string(prepare_ids.size());
   if (with_mod > 0) note += "; " + std::string(with_mod == 1 ? "1 official mod" : std::to_string(with_mod) + " official mods") + " to approve";
   if (review_.empty()) go(Page::library);
   toast(note + ".", !kept.empty() && added_ids.empty());
@@ -910,6 +927,7 @@ void App::commit_review(bool prepare) {
 
 void App::open_details(const std::string &id) {
   if (page_ == Page::details && detail_id_ == id) return;
+  if (page_ == Page::catalog) mark_mods_seen();
   detail_id_ = id;
   details_cancel_focused_ = false;
   nav_reset_ = true;
@@ -944,6 +962,12 @@ void App::close_details() {
 void App::go(Page page) {
   if (page == page_) return;
   const Page page_before_ = page_;
+  if (page_before_ == Page::catalog && page != Page::catalog) { mark_mods_seen(); mod_open_.clear(); }
+  if (page == Page::catalog && page_before_ != Page::catalog) {   // what is new keeps its badge while the page is open
+    load_saved_catalog();
+    mods_new_.clear();
+    for (const auto &e : online_.catalog.entries) if (is_new_mod(e)) mods_new_.insert(e.package_identity);
+  }
   if (page_ == Page::details && page == previous_page_) { close_details(); return; }
   if (page_ != Page::details) previous_page_ = page_;
   page_ = page;
@@ -1035,7 +1059,7 @@ bool App::start_build(const std::string &id, bool restart_after) {
     view.recomp_map_sha256 = variant.recomp_map_sha256;
     if (view.patched()) {
       std::error_code pec;
-      if (!fs::is_regular_file(view.patch_package, pec)) { show_message("The patch is missing", {"The installed copy of the selected patch cannot be found in the library, so the patched version cannot be built.", "Select Vanilla, or install the patch package again."}); return false; }
+      if (!fs::is_regular_file(view.patch_package, pec)) { show_message("The mod file is missing", {"The mod that is on cannot be found in the library, so it cannot be installed.", "Turn on the original game in the Mods tab, or add the mod file again."}); return false; }
     }
   }
   if (view.needs_mapper()) { show_message("Declare the cartridge mapper", {"The Master System header never identifies the mapper, so it is not guessed.", "Choose Sega mapper or ROM only (32 KiB) in the game's build options."}); return false; }
@@ -1063,7 +1087,7 @@ fs::path App::build_live_log(const std::string &id) const {
 void App::dequeue_build(const std::string &id) {
   // A queued entry owns nothing yet (no process, no folder), so removing it touches nothing but the FIFO.
   if (!build_queue_.remove(id)) return;
-  if (play_after_build_ == id) play_after_build_.clear();  // a withdrawn Prepare & play never launches
+  if (play_after_build_ == id) play_after_build_.clear();  // a withdrawn Install & play never launches
   if (const LibraryEntry *e = catalog_.find_id(id)) toast("Removed from the build queue: " + e->title() + ".");
   trace("build=dequeued");
 }
@@ -1111,13 +1135,14 @@ std::string App::main_action_label(const LibraryEntry &entry, const StatusInfo &
   const std::string &id = entry.id();
   if (is_stopping(id)) return "Stopping...";
   if (is_building(id)) return "Cancel";
-  if (is_queued(id)) return "Unqueue";
+  if (is_queued(id)) return "Cancel";
   if (info.rom_missing && !info.runnable() && !info.sega_cd) return "Find game file";
   if (info.runnable()) return "Play";
+  if (info.bios_missing) return "Add BIOS";
   if (!info.sega_cd && entry.platform_id == "master-system" && entry.mapper.empty() && entry.mapper_manifest_sha256.empty()) return "Choose mapper";   // required, never guessed: on the game's page
   if (info.sega_cd) {   // SEG-150-T005: the same state words as every other game; the BIOS / disc diagnostics and Locate actions live on the game's page
     const bool program_problem = info.scd.state == scd::State::no_program || info.scd.state == scd::State::headless_only || info.scd.state == scd::State::stale || info.scd.state == scd::State::mismatched;
-    if (program_problem && can_build(entry, info)) return failures_.count(id) != 0 ? "Retry" : "Prepare";
+    if (program_problem && can_build(entry, info)) return failures_.count(id) != 0 ? "Retry" : "Install";
     return "Details";
   }
   if (!can_build(entry, info)) return "Details";
@@ -1125,8 +1150,8 @@ std::string App::main_action_label(const LibraryEntry &entry, const StatusInfo &
     case GameStatus::failed: return "Retry";
     case GameStatus::stale:
     case GameStatus::metadata_only:
-    case GameStatus::playable_older: return "Prepare";
-    default: return "Prepare & play";
+    case GameStatus::playable_older: return "Install";
+    default: return "Install & play";
   }
 }
 
@@ -1135,11 +1160,12 @@ void App::run_main_action(const std::string &id) {
   if (entry == nullptr) return;
   const StatusInfo &info = status_of(id);
   const std::string label = main_action_label(*entry, info);
-  if (label == "Cancel" || label == "Unqueue") stop_or_dequeue_build(id);
+  if (label == "Cancel") stop_or_dequeue_build(id);
   else if (label == "Find game file") browse_locate(id);
+  else if (label == "Add BIOS") { play_after_build_ = id; saturn_ask_firmware(id, true); }
   else if (label == "Play") { if (can_play(info)) play(id); }
-  else if (label == "Retry" || label == "Prepare") { notices_.erase(id); request_build(id); }
-  else if (label == "Prepare & play") prepare_and_play(id);
+  else if (label == "Retry" || label == "Install") { notices_.erase(id); request_build(id); }
+  else if (label == "Install & play") prepare_and_play(id);
   else if (label == "Details" || label == "Choose mapper") open_details(id);
 }
 
@@ -1154,15 +1180,16 @@ void App::request_build(const std::string &id) {
 }
 
 App::Badge App::badge_for(const LibraryEntry &entry, const StatusInfo &info) const {
-  if (is_building(entry.id())) return {is_stopping(entry.id()) ? "Stopping" : "Preparing", ui::col::warn, true};
+  if (is_building(entry.id())) return {is_stopping(entry.id()) ? "Stopping" : "Installing", ui::col::warn, true};
   if (is_queued(entry.id())) return {"Queued", ui::col::info, false};
   if (info.sega_cd && game_ && game_id_ == entry.id()) return {"Running", ui::col::ok, false};
   if (info.rom_missing && !info.runnable() && !info.sega_cd) return {"Game file missing", ui::col::warn, false};
   if (!info.runnable() && !info.sega_cd && entry.platform_id == "master-system" && entry.mapper.empty() && entry.mapper_manifest_sha256.empty()) return {"Needs a mapper choice", ui::col::warn, false};
+  if (info.bios_missing && !info.runnable()) return {"BIOS needed", ui::col::warn, false};
   // The user-facing words (the library and the Game page): the technical labels of status_label() (script `expect status=`) say Built / rebuild.
   std::string label = status_label(info);
-  if (label == "Not built") label = "Not prepared";
-  else if (label == "Needs rebuild") label = "Out of date";
+  if (label == "Not built" || label == "Metadata only") label = "Not installed";
+  else if (label == "Needs rebuild") label = "Needs update";
   else if (label == "Build failed") label = "Failed";
   else if (label.rfind("Playable (older ", 0) == 0) label = "Older version";   // short on purpose: the compact library card must not cut the state
   return {label, status_color(info), false};
@@ -1183,14 +1210,14 @@ void App::finish_build() {
   if (outcome == BuildOutcome::cancelled) {
     // Neither a success nor a failure: no failure record, no diagnostics, no restart/autoplay continuation; the game keeps its prior state.
     restart_pending_ = false;
-    if (play_after_build_ == id) play_after_build_.clear();   // a cancelled Prepare & play never launches
+    if (play_after_build_ == id) play_after_build_.clear();   // a cancelled Install & play never launches
     failures_.erase(id);
     diagnostics_.erase(id);
     last_build_outcome_ = "cancelled";
     trace("build=cancelled");
     request_status_refresh();
     request_scan();
-    toast("Build cancelled.");
+    toast("Install cancelled.");
     if (autoplay_) {
       autoplay_pending_ = false;
       trace("final=cancelled");
@@ -1212,7 +1239,7 @@ void App::finish_build() {
       record.toolchain = std::string("zig ") + SEGARECOMP_ZIG_VERSION;
       catalog_.record_build(*entry, record);
       save_catalog();
-      toast("Build finished: " + entry->title() + ".");
+      toast(entry->title() + " is ready to play.");
     }
     request_status_refresh();
     request_scan();
@@ -1222,12 +1249,12 @@ void App::finish_build() {
     if (settings_.cleanup.mode == "keep_last_n" || settings_.cleanup.mode == "soft_limit") policy_eval_pending_ = true;
     if (restart) { restart_pending_ = false; launch(id, true); }
     else if (play_after_build_ == id) {
-      // Prepare & play: one launch, and only from a build that is valid for the game's CURRENT identity right now (launch() would otherwise fall back to an older build).
+      // Install & play: one launch, and only from a build that is valid for the game's CURRENT identity right now (launch() would otherwise fall back to an older build).
       play_after_build_.clear();
       const LibraryEntry *again = catalog_.find_id(id);
       const RomView now_view = again != nullptr ? view_for(*again) : RomView{};
       if (again != nullptr && entry_ready_for(entry_dir(now_view, layout_), now_view, layout_) && !game_) { trace("prepare_and_play=launching"); launch(id, false); }
-      else { trace("prepare_and_play=not_launched"); toast("Prepared, but not launched: the build no longer matches this game or another game is running.", true); }
+      else { trace("prepare_and_play=not_launched"); toast("Installed, but not started: another game is running, or this one changed meanwhile.", true); }
     }
   } else {
     if (play_after_build_ == id) play_after_build_.clear();   // a failed build never launches
@@ -1238,7 +1265,7 @@ void App::finish_build() {
     restart_pending_ = false;
     request_status_refresh();
     request_scan();
-    toast("Build failed: " + message, true);
+    toast((catalog_.find_id(id) != nullptr ? catalog_.find_id(id)->title() + ": install failed. " : std::string("Install failed. ")) + message, true);
   }
 }
 
@@ -1258,7 +1285,7 @@ bool App::launch(const std::string &id, bool restarted) {
     const OlderBuild older = view.luau_mod() ? OlderBuild{} : find_playable_older_build(*entry, u8s(dir.filename()), view.optimized() ? "optimized" : "compatibility", layout_, cache_root() / "games", view.patch_identity);   // a schema 3 mod has no earlier-release fallback
     if (!older.playable) {
       show_message("This build cannot be played", {"The stored build no longer matches this game's current identity (a different release, option set or a removed build).",
-                                                   older.candidate_seen ? "An earlier build cannot be used: " + older.reason + "." : std::string("There is no earlier build to fall back on."), "Recompile the game to play it."});
+                                                   older.candidate_seen ? "An earlier build cannot be used: " + older.reason + "." : std::string("There is no earlier build to fall back on."), "Update the game to play it."});
       request_status_refresh();
       return false;
     }
@@ -1378,7 +1405,7 @@ void App::process_events(bool &running) {
     if (event.type == SDL_EVENT_DROP_COMPLETE) dragging_ = false;
     if (event.type == SDL_EVENT_DROP_FILE && event.drop.data != nullptr) {
       std::vector<std::string> one{event.drop.data};
-      if (modal_.kind == Modal::Kind::none) start_import(std::move(one));
+      receive_files(std::move(one));
     }
   }
 }
@@ -1390,13 +1417,14 @@ void App::update_jobs() {
     for (auto &e : events) {
       if (!e.error.empty() && e.paths.empty()) {
         // No native chooser is available (no portal under WSL, a minimal desktop): the built-in picker does the same job.
-        if (e.purpose == "import" || e.purpose == "locate" || e.purpose == "cover" || e.purpose == "patch" || e.purpose == "data_folder" || e.purpose == "saturn_firmware" || e.purpose.rfind("scd_", 0) == 0) { toast("The system file chooser is not available; using the built-in picker."); open_picker(e.purpose, e.key); continue; }
+        if (e.purpose == "import" || e.purpose == "locate" || e.purpose == "cover" || e.purpose == "patch" || e.purpose == "mod_check" || e.purpose == "data_folder" || e.purpose == "saturn_firmware" || e.purpose.rfind("scd_", 0) == 0) { toast("The system file chooser is not available; using the built-in picker."); open_picker(e.purpose, e.key); continue; }
         show_message("The file picker could not be opened", {"SDL: " + e.error, "On Linux this usually means no file-chooser service (XDG Desktop Portal) is available - common under WSL/WSLg.", "Drop the file onto this window instead."});
         continue;
       }
-      if (e.purpose == "import") start_import(e.paths);
+      if (e.purpose == "import") receive_files(e.paths);
       else if (e.purpose == "saturn_firmware" && !e.paths.empty()) saturn_firmware_chosen(e.key, e.paths[0]);
       else if (e.purpose == "data_folder" && !e.paths.empty()) data_move_set_destination(from_u8(e.paths[0]));
+      else if (e.purpose == "mod_check" && !e.paths.empty()) check_mod_file(e.paths[0]);
       else if (e.purpose == "patch" && !e.paths.empty()) patch_chosen(e.key, e.paths[0]);
       else if (e.purpose.rfind("scd_", 0) == 0) scd_dialog_result(e.purpose, e.key, e.paths);
       else if (e.purpose == "locate" && !e.paths.empty()) {
@@ -1431,6 +1459,9 @@ void App::update_jobs() {
   poll_data_move();
   poll_cover_download();
   poll_catalog();
+  poll_news();
+  poll_mod_check();
+  pump_dropped_mods();
   if (!cover_job_.valid() && !auto_cover_pending_.empty()) {
     std::vector<std::string> ids;
     ids.swap(auto_cover_pending_);
@@ -1749,7 +1780,7 @@ void App::run_script() {
       paths.push_back(rest.substr(0, cut));
       rest = cut == std::string::npos ? std::string() : rest.substr(cut + 1);
     }
-    start_import(std::move(paths));
+    receive_files(std::move(paths));
   } else if (cmd == "toast" || cmd == "toast_error") {   // round C: raise a notification as the product does (the toast seams then show what the user saw)
     toast(arg, cmd == "toast_error");
   } else if (cmd == "wait_import") {  // hold the script until the inspection has finished
@@ -1757,12 +1788,12 @@ void App::run_script() {
   } else if (cmd == "review_toggle") {  // flip the selection of review item <n> (selectable items only)
     const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
     if (n < review_.size() && review_[n].selectable()) review_[n].selected = !review_[n].selected;
-  } else if (cmd == "review_mod_toggle") {  // flip "Prepare with its official mod" of review item <n>
+  } else if (cmd == "review_mod_toggle") {  // flip "Install with its mod" of review item <n>
     const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str()));
     if (n < review_.size()) review_[n].with_mod = !review_[n].with_mod;
   } else if (cmd == "review_add") {      // the Add only button
     commit_review(false);
-  } else if (cmd == "review_prepare") {  // the Add & prepare button
+  } else if (cmd == "review_prepare") {  // the Add & install button
     commit_review(true);
   } else if (cmd == "review_decline") {  // Cancel on the review: nothing is added
     discard_review();
@@ -1772,7 +1803,7 @@ void App::run_script() {
     if (arg.rfind("n:", 0) == 0) { const std::size_t n = static_cast<std::size_t>(std::atoi(arg.c_str() + 2)); if (n < vis.size()) target = vis[n]; }
     else for (const auto *e : vis) if (e->title() == arg) target = e;
     if (target != nullptr) { trace("main_action=" + main_action_label(*target, status_of(target->id()))); run_main_action(target->id()); }
-  } else if (cmd == "cancel_build") {  // the Cancel build / Unqueue action for the open game
+  } else if (cmd == "cancel_build") {  // the Cancel build / Cancel action for the open game
     if (!detail_id_.empty()) stop_or_dequeue_build(detail_id_);
   } else if (cmd == "saturn_firmware") {  // the BIOS image chosen for the first Saturn game waiting for one (what the file chooser reports)
     for (const auto &e : catalog_.entries()) if (e.platform_id == "saturn") { saturn_firmware_chosen(e.id(), arg); break; }
@@ -1894,6 +1925,8 @@ void App::run_script() {
     const EffectivePaths ep = effective_paths(layout_);
     if (ep.cache_overridden || ep.library_overridden || ep.saved_location_unavailable) trace("data_move=control_disabled");
     else go(Page::data_location);
+  } else if (cmd == "update_check") {        // ADR 0404: the Settings switch: `update_check 0|1`, or `update_check now`
+    if (arg == "now") check_version_now(); else { settings_.update_check_disabled = arg == "0"; save_settings(); }
   } else if (cmd == "online_catalog") {      // SEG-143-T004, SEG-153-T058: the Settings > General switch: `online_catalog 0|1` (0 stores the opt-out)
     catalog_set_enabled(arg == "1");
   } else if (cmd == "settings_restore") {   // SEG-153-T058: "Restore launcher defaults" and its confirmation
@@ -1937,6 +1970,16 @@ void App::run_script() {
     }
   } else if (cmd == "catalog_cancel") {
     catalog_cancel();
+  } else if (cmd == "mods_tab") {            // the Mods page: `mods_tab 0|1|2` (for your games, all, installed), `mods_older 0|1`, `mod_open <package id>|-`, `mod_check <file>`
+    mods_tab_ = std::clamp(std::atoi(arg.c_str()), 0, 2);
+  } else if (cmd == "mods_older") {
+    mods_older_ = arg == "1";
+  } else if (cmd == "mod_open") {
+    mod_open_.clear();
+    for (const auto *e : catalog_visible()) if (e->id == arg) mod_open_ = e->package_identity;
+    trace("mods=open " + (mod_open_.empty() ? std::string("-") : arg));
+  } else if (cmd == "mod_check") {
+    check_mod_file(arg);
   } else if (cmd == "catalog_search") {
     SDL_strlcpy(catalog_search_, arg.c_str(), sizeof catalog_search_);
   } else if (cmd == "catalog_only") {        // the "Only mods for this game" switch
@@ -1973,6 +2016,10 @@ void App::run_script() {
     else if (key == "catalog_entries") actual = std::to_string(catalog_visible().size());
     else if (key == "catalog_status") { actual.clear(); for (const auto *e : catalog_visible()) actual += (actual.empty() ? "" : ",") + catalog_standing(*e).first; if (actual.empty()) actual = "-"; }
     else if (key == "mod_offers") { const LibraryEntry *e = catalog_.find_id(detail_id_); actual = "-"; if (e != nullptr) { std::string list; for (const auto *o : catalog_offers(*e)) list += (list.empty() ? "" : ",") + o->id; if (!list.empty()) actual = list; } }
+    else if (key == "mods_tab") actual = std::to_string(mods_tab_);
+    else if (key == "mod_cards") actual = std::to_string(mod_cards().size());
+    else if (key == "mod_standing") { actual.clear(); for (const auto &c : mod_cards()) actual += (actual.empty() ? "" : ",") + mod_standing(*c.entry).code; if (actual.empty()) actual = "-"; }
+    else if (key == "mod_page") { actual = "-"; for (const auto &e : online_.catalog.entries) if (!mod_open_.empty() && e.package_identity == mod_open_) actual = e.id; }
     else if (key == "catalog_pending") actual = !download_handover_.empty() ? "1" : "0";
     else if (key == "catalog_downloading") actual = download_job_.valid() ? "1" : "0";
     else if (key == "details_scroll") actual = std::to_string(static_cast<int>(std::lround(details_scroll_now_)));
@@ -1993,12 +2040,14 @@ void App::run_script() {
     else if (key == "library_scroll") actual = std::to_string(static_cast<int>(std::lround(library_scroll_)));
     else if (key == "detail") actual = page_ == Page::details && catalog_.find_id(detail_id_) != nullptr ? catalog_.find_id(detail_id_)->title() : "-";
     else if (key == "nav_items") actual = nav_items_;
+    else if (key == "version_notice") actual = !settings_.update_check_disabled && news::version_notice(news_, remote::running_product_version()) ? news_.latest : "-";
+    else if (key == "mod_news") actual = std::to_string((mod_news_at_ = 0, mod_news_count()));
     else if (key == "status") actual = !detail_id_.empty() ? status_label(status_of(detail_id_)) : "-";
     else if (key == "can_play") actual = !detail_id_.empty() && can_play(status_of(detail_id_)) ? "1" : "0";
     else if (key == "playing") actual = game_ != nullptr ? "1" : "0";
     else if (key == "scd_state") actual = !detail_id_.empty() && status_of(detail_id_).sega_cd ? scd_label(status_of(detail_id_)) : "-";
     else if (key == "modal_title") actual = modal_.kind == Modal::Kind::none ? "-" : modal_.title;
-    else if (key == "modal_has") { actual = "-"; for (const auto &l : modal_.lines) if (modal_.kind != Modal::Kind::none && l.find(value) != std::string::npos) actual = value; }
+    else if (key == "modal_has") { actual = "-"; if (modal_.kind != Modal::Kind::none) for (const auto *list : {&modal_.lines, &modal_.details}) for (const auto &l : *list) if (l.find(value) != std::string::npos) actual = value; }
     else if (key == "scd_saves") {   // the open game's offers: "<firmware name>:<step>" joined by ";"
       actual.clear();
       if (const LibraryEntry *e = catalog_.find_id(detail_id_); e != nullptr) for (const auto &o : scd_save_offers(*e)) actual += (actual.empty() ? "" : ";") + o.source_name + ":" + scd::save_import_code(o.plan.step);
@@ -2091,6 +2140,8 @@ void App::run_script() {
     else if (key == "offer_marks") actual = std::to_string(offer_marks_);
     else if (key == "offer_pill") actual = offer_pill_ ? "1" : "0";
     else if (key == "toasts") actual = toast_shown_ > 0 ? "1" : "0";
+    else if (key == "messages") actual = std::to_string(messages_.size());
+    else if (key == "continue_game") actual = continue_game_.empty() ? "-" : continue_game_;
     else if (key == "toasts_shown") actual = std::to_string(toast_shown_);
     else if (key == "toasts_hidden") actual = static_cast<int>(toasts_.size()) > toast_shown_ ? "some" : "none";   // waiting for room
     else if (key == "toasts_pending") actual = std::to_string(toasts_.size());

@@ -896,7 +896,7 @@ void test_native_firmware(const fs::path &base, const fs::path &fake_scd, const 
     expect(older.program_attached && quick.state == scd::State::ready && quick.outdated_firmware == "0.0.9" && launch.status.state == scd::State::ready && launch.status.outdated_firmware == "0.0.9",
            "firmware statement: another version is attached, plays and is labelled outdated");
     const std::string said = scd::outdated_firmware_message("0.0.9");
-    expect(said == "Built with Segarecomp firmware 0.0.9; this version has " + now.implementation_version + ". It still plays. Rebuild to update it: your in-game saves stay, save states made with 0.0.9 will not load afterwards.",
+    expect(said == "Built with Segarecomp firmware 0.0.9; this version has " + now.implementation_version + ". It still plays. Update the game to bring it up to date: your in-game saves stay, save states made with 0.0.9 will not load afterwards.",
            "firmware statement: the outdated text (" + said + ")");
     scd::EntryRecord earlier = older.record;   // a record of an earlier release has no statement: it keeps working, and the next launch records it
     earlier.program.firmware = {};

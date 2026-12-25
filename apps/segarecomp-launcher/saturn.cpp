@@ -70,11 +70,29 @@ fs::path Firmwares::find(const std::string &sha256) const {
   return {};
 }
 
-std::string Firmwares::remember(const fs::path &image, const std::string &wanted) {
+std::string firmware_name(const std::string &sha256) {
+  static constexpr std::pair<std::string_view, std::string_view> names[] = {
+      {"cc1e1b7f88f1c6e6fc35994bae2c2292e06fdae258c79eb26a1f1391e72914a8", "1.003 (Japan)"}, {"ae4058627bb5db9be6d8d83c6be95a4aa981acc8a89042e517e73317886c8bc2", "1.00 (Japan)"},
+      {"dcfef4b99605f872b6c3b6d05c045385cdea3d1b702906a0ed930df7bcb7deac", "1.01 (Japan)"}, {"87293093fad802fcff31fcab427a16caff1acbc5184899b8383b360fd58efb73", "1.00a (US and Europe)"},
+      {"96e106f740ab448cf89f0dd49dfbac7fe5391cb6bd6e14ad5e3061c13330266f", "for US and European consoles"}};
+  for (const auto &[digest, name] : names) if (sha256 == digest) return std::string(name);
+  return {};
+}
+
+std::string firmware_digest(const fs::path &image) {
+  std::error_code ec;
+  if (fs::file_size(image, ec) != kFirmwareBytes || ec) return {};
   const std::string bytes = read_file(image, kFirmwareBytes);
-  if (bytes.size() != kFirmwareBytes) return "A Saturn BIOS image is exactly 512 KiB. This file is not one.";
-  const std::string digest = segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()});
-  if (!wanted.empty() && digest != wanted) return "This is not the BIOS version this game's recompilation map was made for.";
+  return bytes.size() == kFirmwareBytes ? segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()}) : std::string();
+}
+
+std::string Firmwares::remember(const fs::path &image, const std::string &wanted) {
+  const std::string digest = firmware_digest(image);
+  if (digest.empty()) return "This is not a Saturn BIOS file. A BIOS file is exactly 512 KiB (524,288 bytes).";
+  if (!wanted.empty() && digest != wanted) {
+    const std::string is = firmware_name(digest), needs = firmware_name(wanted);
+    return (is.empty() ? "This is not the BIOS version this game needs." : "This is BIOS " + is + ".") + (needs.empty() ? "" : " This game needs " + needs + ".");
+  }
   std::error_code ec;
   const std::string path = utf8(fs::absolute(image, ec));
   known_.erase(std::remove_if(known_.begin(), known_.end(), [&](const Firmware &f) { return f.sha256 == digest; }), known_.end());

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """SEG-150-T003: the Add game review and the explicit preparation intent, on the real window with the product and game doubles.
 
-Covers Add only versus Add & prepare, a batch with one invalid, one duplicate and one needs-choice (Master System mapper) item, declining the review,
-cancelling a queued and a running preparation from the library's main action, Prepare & play (one launch, only from a successful build), and that
+Covers Add only versus Add & install, a batch with one invalid, one duplicate and one needs-choice (Master System mapper) item, declining the review,
+cancelling a queued and a running preparation from the library's main action, Install & play (one launch, only from a successful build), and that
 nothing is ever launched or prepared without the explicit request. Synthetic files only; the GUI script commands are the same actions the buttons run.
 """
 
@@ -106,18 +106,18 @@ def main():
         p = Profile(tmp, "add-only", exe, fake_cli, fake_game)
         genesis_rom(p.dir / "one.md", 1)
         trace = p.run([f"import_files {p.dir / 'one.md'}", "wait_import", "frames 6", "expect review=valid", "expect library_size=0", "expect page=import", "expect review_selected=1",
-                       "review_add", "frames 20", "expect library_size=1", "expect page=library", "expect build_count=0", "expect review=-", "expect main_action=Prepare & play", "quit"])
+                       "review_add", "frames 20", "expect library_size=1", "expect page=library", "expect build_count=0", "expect review=-", "expect main_action=Install & play", "quit"])
         check("add only", trace, 9)
         expect(len(p.catalog()) == 1 and not p.builds() and p.launches() == 0 and not has(trace, "build=started") and not has(trace, "run=started"), "add only built or launched something")
 
-        # 2. Add & prepare: the same file is added and its preparation is queued; the finished build is NOT launched.
+        # 2. Add & install: the same file is added and its preparation is queued; the finished build is NOT launched.
         p = Profile(tmp, "add-prepare", exe, fake_cli, fake_game)
         genesis_rom(p.dir / "two.md", 2)
         trace = p.run([f"import_files {p.dir / 'two.md'}", "wait_import", "frames 6", "expect review=valid", "review_prepare", "wait_idle", "frames 60", "expect library_size=1",
                        "expect build_outcome=ok", "expect playing=0", "expect main_action=Play", "quit"])
         check("add and prepare", trace, 5)
-        expect(len(p.builds()) == 1 and has(trace, "build=started"), "Add & prepare did not prepare the game")
-        expect(p.launches() == 0 and not has(trace, "run=started") and not has(trace, "prepare_and_play"), "Add & prepare launched the game")
+        expect(len(p.builds()) == 1 and has(trace, "build=started"), "Add & install did not prepare the game")
+        expect(p.launches() == 0 and not has(trace, "run=started") and not has(trace, "prepare_and_play"), "Add & install launched the game")
 
         # 3. A batch: valid + duplicate + invalid + needs-choice. Invalid and duplicate items are not selectable; the needs-choice item is added but never prepared;
         #    the existing entry (and so its saves and settings) is not touched.
@@ -163,17 +163,17 @@ def main():
                        "main_action beta", "frames 4", "expect queue=0", "expect build_count=1", "main_action alpha", "wait_idle", "frames 20", "expect build_outcome=cancelled", "expect build_count=0",
                        "expect playing=0", "quit"], {"FAKE_BUILD_HOLD": str(hold), "FAKE_HOLD_MS": "240000"})
         check("cancel queued and running", trace, 7)
-        expect(has(trace, "main_action=Unqueue") and has(trace, "main_action=Cancel"), "the main action was not Unqueue for the queued and Cancel for the running game")
+        expect(has(trace, "main_action=Cancel") and has(trace, "main_action=Cancel"), "the main action was not Cancel for the queued and the running game")
         left = [x for x in p.cache.rglob("*") if x.name.endswith((".partial", ".failed"))] if p.cache.exists() else []
         expect(not left and p.launches() == 0, f"a cancelled preparation left files behind or launched: {left}")
 
-        # 6. Prepare & play is an explicit request: it prepares, then launches exactly once from the build it made. A failed preparation never launches.
+        # 6. Install & play is an explicit request: it prepares, then launches exactly once from the build it made. A failed preparation never launches.
         p = Profile(tmp, "prepare-play", exe, fake_cli, fake_game)
         genesis_rom(p.dir / "play.md", 9)
-        trace = p.run([f"import_files {p.dir / 'play.md'}", "wait_import", "frames 6", "review_add", "frames 20", "expect main_action=Prepare & play", "expect playing=0",
+        trace = p.run([f"import_files {p.dir / 'play.md'}", "wait_import", "frames 6", "review_add", "frames 20", "expect main_action=Install & play", "expect playing=0",
                        "main_action play", "wait_idle", "frames 30", "wait_play_end", "frames 20", "expect build_outcome=ok", "expect playing=0", "expect main_action=Play", "quit"])
         check("prepare and play", trace, 5)
-        expect(sum(1 for l in trace if l.startswith("run=started")) == 1 and p.launches() == 1 and has(trace, "prepare_and_play=launching"), f"Prepare & play must launch exactly once: {p.launches()}")
+        expect(sum(1 for l in trace if l.startswith("run=started")) == 1 and p.launches() == 1 and has(trace, "prepare_and_play=launching"), f"Install & play must launch exactly once: {p.launches()}")
 
         p = Profile(tmp, "prepare-fail", exe, fake_cli, fake_game)
         genesis_rom(p.dir / "bad.md", 10)

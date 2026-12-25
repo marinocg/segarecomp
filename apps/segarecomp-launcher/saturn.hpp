@@ -19,6 +19,7 @@ inline constexpr std::uint64_t kFirmwareBytes = 512U * 1024U;
 struct Firmwares {
   explicit Firmwares(std::filesystem::path library);
   [[nodiscard]] std::filesystem::path find(const std::string &sha256) const;   // the recorded file while it exists, else empty
+  [[nodiscard]] bool empty() const { return known_.empty(); }
   // Records a BIOS image after hashing it. `wanted` (optional) is the digest a map requires. "" on success, else the plain reason.
   [[nodiscard]] std::string remember(const std::filesystem::path &image, const std::string &wanted);
 
@@ -28,6 +29,11 @@ private:
   std::vector<Firmware> known_;
   [[nodiscard]] bool save() const;
 };
+
+// The BIOS version with this digest ("1.00 (Japan)"), or "" for one that is not a known Saturn BIOS.
+[[nodiscard]] std::string firmware_name(const std::string &sha256);
+// The digest of a file that has a Saturn BIOS's size, else "".
+[[nodiscard]] std::string firmware_digest(const std::filesystem::path &image);
 
 // Fills a Saturn view's map (from launcher::maps) and the BIOS that map names.
 void attach(RomView &view, const std::filesystem::path &library);

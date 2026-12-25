@@ -1,8 +1,8 @@
 #pragma once
 
 // SEG-143-T003 (ADR 0332): the official patch catalog, without any UI. Four separate steps, none of which ever executes anything:
-//   1. parse_catalog: strict, bounded validation of the catalog document (catalog_format 1, 2 or 3; ADR 0351: format 3 adds minimum_product_version and data-only
-//      schema 3 entries and is published as catalog/index-3.json beside the unchanged legacy catalog/index.json);
+//   1. parse_catalog: strict, bounded validation of the catalog document (catalog_format 1 to 4; ADR 0351: format 3 adds minimum_product_version and data-only
+//      schema 3 entries; ADR 0404: format 4 adds how a mod is shown and is read leniently, an entry this release cannot use being skipped instead of refusing the list);
 //   2. match_entry:   compatibility by the EXACT image identity of the declared kind and the package format/ABI this build can install (never by title);
 //   3. download_package: HTTPS only (also across redirects) into a quarantine folder, exact size and SHA-256, then the shared libs/media package
 //      validation and a cross-check of the catalog's claims against the package's own manifest;
@@ -25,19 +25,37 @@ inline constexpr std::size_t kMaxCatalogBytes = 1U << 20U;
 inline constexpr std::size_t kMaxCatalogEntries = 512;
 inline constexpr std::size_t kMaxTextBytes = 4096;      // any one string of an entry
 inline constexpr std::size_t kMaxListItems = 64;        // limitations, capabilities, images
-// ADR 0351: this release reads the versioned format-3 document. The legacy format-1/2 document stays published for older launchers and is still accepted when
-// read (a saved copy, or a policy that names it); there is no automatic fallback to it (the transport cannot tell "not found" from any other failure).
-inline constexpr const char *kOfficialCatalogUrl = "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json";
+// ADR 0404: this release reads the format-4 document and asks for the format-3 one only when the server says that the first does not exist. The older documents
+// stay published for older launchers and are still accepted when read (a saved copy, or a policy that names one).
+inline constexpr const char *kOfficialCatalogUrl = "https://marinocg.github.io/segarecomp-patches/catalog/index-4.json";
+inline constexpr const char *kFormat3CatalogUrl = "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json";
 inline constexpr const char *kLegacyCatalogUrl = "https://marinocg.github.io/segarecomp-patches/catalog/index.json";
 inline constexpr const char *kOfficialRepository = "https://github.com/marinocg/segarecomp-patches";
 
 // What is trusted: where the catalog is read from and the ONE repository whose releases may be downloaded. Only tests use another policy.
 struct Policy {
   std::string catalog_url = kOfficialCatalogUrl;
+  std::string fallback_url = kFormat3CatalogUrl;   // read when catalog_url is not published; "" = none
+  std::string screenshots = "https://marinocg.github.io/segarecomp-patches/catalog/screenshots/";   // the one place a picture may come from
   std::string repository = kOfficialRepository;
 };
 
-struct Image { std::string label, sha256; };
+struct Image {
+  std::string label, sha256;
+  std::string name{};                    // format 4: the region and release in words ("USA, Europe"); "" = not stated
+  std::uint64_t size = 0;                // format 4: the file size of a cartridge image; 0 = not stated
+};
+
+inline constexpr std::uint64_t kMaxScreenshotBytes = 512U << 10U;
+
+// catalog_format 4: how a mod is shown. It decides nothing: compatibility, trust and the download come from the other fields.
+struct Presentation {
+  std::string title, summary;            // "Widescreen"; one line on what the player gets. "" = none (an older document): the entry is shown by its name
+  std::string screenshot_url, screenshot_sha256;
+  std::uint64_t screenshot_size = 0;     // 0 = no screenshot
+  std::string group, choice;             // entries of one group are one mod with a choice between them
+  bool example = false;                  // a test package for mod authors: never listed
+};
 
 struct Entry {
   std::string id, version, name, platform, game;
@@ -57,12 +75,14 @@ struct Entry {
   std::string release, url;              // the pinned release asset
   std::string source_repository, source_commit;
   std::string superseded_by;             // "<id>@<version>" or ""
-  std::string minimum_product_version;   // catalog_format 3 only: "MAJOR.MINOR.PATCH" or "" (no requirement)
+  std::string minimum_product_version;   // catalog_format 3 and later: "MAJOR.MINOR.PATCH" or "" (no requirement)
+  Presentation shown;
 };
 
 struct Catalog {
   bool ok = false;
-  std::string error;                     // plain-language reason; `entries` is empty then (one bad entry refuses the whole document)
+  std::string error;                     // plain-language reason; `entries` is empty then (before format 4 one bad entry refuses the whole document)
+  int skipped = 0;                       // format 4: entries this release cannot read and does not show
   std::vector<Entry> entries;
 };
 
@@ -139,6 +159,9 @@ struct CatalogFetch {
 // Downloads, validates and only then replaces the saved copy `<work_dir>/index.json`. A failed or invalid download keeps the previous copy and
 // returns it with `from_cache` and the reason.
 [[nodiscard]] CatalogFetch refresh_catalog(const std::filesystem::path &work_dir, const Policy &policy, const Transport &transport, Progress &progress);
+// The screenshot of an entry as a file in `<work_dir>/pictures/`, fetched once and kept while its digest is listed; "" when there is none or it does not match.
+[[nodiscard]] std::filesystem::path screenshot_file(const Entry &entry, const std::filesystem::path &work_dir);   // no network, no check that it exists
+[[nodiscard]] bool fetch_screenshot(const Entry &entry, const std::filesystem::path &work_dir, const Transport &transport, Progress &progress);
 // The saved copy only: no network.
 [[nodiscard]] CatalogFetch load_cached_catalog(const std::filesystem::path &work_dir, const Policy &policy = {});
 

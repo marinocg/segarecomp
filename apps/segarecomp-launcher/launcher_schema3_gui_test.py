@@ -156,10 +156,10 @@ def main():
         # 2. wrong-ROM package: refused with a readable message, nothing installed
         check("wrong package", p.run(OPEN + [f"patch_pick {pkg_wrong}", "frames 12", "expect modal=1", "expect patch_notice=This mod was", "key Escape", "frames 6", "expect patches=0", "quit"]))
 
-        # 3. the native approval sheet: cancelling installs nothing; approving installs; installing builds and selects nothing
+        # 3. the native approval sheet: cancelling installs nothing; approving installs and turns the mod on; installing builds nothing
         trace = p.run(OPEN + [f"patch_pick {pkg}", "frames 12", "expect modal=1", "key Escape", "frames 6", "expect modal=0", "expect patches=0",
-                              f"patch_pick {pkg}", "frames 12", "expect modal=1", "patch_confirm", "frames 20", "expect modal=0", "expect patches=1", "expect variant=vanilla",
-                              "expect approved=-", "expect patch_built=0", "quit"])
+                              f"patch_pick {pkg}", "frames 12", "expect modal=1", "patch_confirm", "frames 20", "expect modal=0", "expect patches=1", "expect variant=patched",
+                              "expect approved=1", "expect patch_built=0", "quit"])
         check("approve and install", trace)
         expect(not any("build=started" in l for l in trace), "installing must not start a build")
         stored = p.lib / "patches" / f"{ident}.segapatch"

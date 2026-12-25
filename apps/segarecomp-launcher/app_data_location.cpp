@@ -32,7 +32,7 @@ const char *area_title(const std::string &area) {
   if (area == "saves") return "Saves and save states";
   if (area == "recordings") return "Input recordings";
   if (area == "sega_cd_data") return "Sega CD backup RAM and recordings";
-  if (area == "builds") return "Prepared games (builds)";
+  if (area == "builds") return "Installed games (builds)";
   if (area == "compiler_cache") return "Compiler cache";
   if (area == "downloads") return "Cover lookup downloads";
   if (area == "catalog_backup") return "Library backup copy";
@@ -442,7 +442,7 @@ void App::draw_data_location(float w, float h) {
       card_end();
       card_begin("WHAT HAPPENS");
       text(col::text, "Your library, saves, recordings, mods, covers and settings are copied and checked, then Segarecomp switches to the new folder at the next start.");
-      text(col::text2, "Prepared games are not copied: they are rebuilt on demand at the new location. Your ROM, BIOS and disc files stay where they are and are not touched. Nothing is deleted automatically; the old folder stays until you clean it up yourself.", 11.5F);
+      text(col::text2, "Installed games are not copied: they are rebuilt on demand at the new location. Your ROM, BIOS and disc files stay where they are and are not touched. Nothing is deleted automatically; the old folder stays until you clean it up yourself.", 11.5F);
       card_end();
       break;
     }
@@ -485,7 +485,7 @@ void App::draw_data_location(float w, float h) {
           text(col::ok, "Your current data is kept; nothing is deleted automatically. If anything fails or you cancel, you keep using the current location.");
           text(col::text2, "The new location is used from the next time Segarecomp starts. Afterwards you can choose to clean up the previous location; Segarecomp never does it by itself.", 11.5F);
         }
-        if (busy_now) text(col::warn, "A game, a preparation, an import or a cleanup is running. Finish or cancel it first.", 11.5F);
+        if (busy_now) text(col::warn, "A game, an install, an import or a cleanup is running. Finish or cancel it first.", 11.5F);
         gap(4.0F);
         row_begin();
         if (row_button("dm_cancel_plan", "Cancel", Style::secondary)) { data_move_back(); card_end(); return; }
@@ -509,9 +509,9 @@ void App::draw_data_location(float w, float h) {
         card_begin("WHAT DOES NOT MOVE");
         for (const auto &a : plan.areas) {
           if (a.cls != ItemClass::regenerable) continue;
-          kv(area_title(a.area), count_and_bytes(a.entries, a.bytes) + (a.area == "builds" ? " - those games will need to be prepared again" : " - rebuilt automatically when needed"));
+          kv(area_title(a.area), count_and_bytes(a.entries, a.bytes) + (a.area == "builds" ? " - those games will need to be installed again" : " - rebuilt automatically when needed"));
         }
-        if (plan.regenerable_entries == 0) text(col::text2, "No prepared games or caches in the current folder.", 11.5F);
+        if (plan.regenerable_entries == 0) text(col::text2, "No installed games or caches in the current folder.", 11.5F);
         if (!plan.left_behind.empty()) {
           std::string names;
           for (std::size_t i = 0; i < plan.left_behind.size() && i < 4; ++i) names += (i ? ", " : "") + plan.left_behind[i];
@@ -599,8 +599,8 @@ void App::draw_data_location(float w, float h) {
         kv("New location", u8s(move_.destination));
         kv("Copied", count_and_bytes(r.files, r.bytes));
         if (r.rebased_paths > 0) kv("Library updated", std::to_string(r.rebased_paths) + " reference(s) to files kept in your library now point at the new location");
-        if (r.entries_needing_rebuild > 0) kv("To prepare again", std::to_string(r.entries_needing_rebuild) + " game(s) had a prepared version; prepare them again at the new location when you play them", col::warn);
-        if (r.cleared_programs > 0) kv("Sega CD", std::to_string(r.cleared_programs) + " imported program(s) lived in a rebuildable folder; import or prepare them again", col::warn);
+        if (r.entries_needing_rebuild > 0) kv("To install again", std::to_string(r.entries_needing_rebuild) + " game(s) had an installed version; install them again at the new location when you play them", col::warn);
+        if (r.cleared_programs > 0) kv("Sega CD", std::to_string(r.cleared_programs) + " imported program(s) lived in a rebuildable folder; import or install them again", col::warn);
         for (const auto &n : r.notes) text(col::dim, n, 11.0F);
         card_end();
         card_begin("RESTART REQUIRED");
@@ -706,13 +706,13 @@ void App::draw_data_location(float w, float h) {
         ++it->second.first;
         it->second.second += item.bytes;
       }
-      if (groups.empty()) text(col::text2, move_.include_copies ? "There is nothing to remove from the previous location." : "There are no prepared games or caches left in the previous location.");
+      if (groups.empty()) text(col::text2, move_.include_copies ? "There is nothing to remove from the previous location." : "There are no installed games or caches left in the previous location.");
       for (const auto &g : groups) kv(area_title(g.first), count_and_bytes(g.second.first, g.second.second));
       kv("Total", format_bytes(cp.bytes), groups.empty() ? col::text2 : col::warn);
       gap(2.0F);
       bool copies = move_.include_copies;
       if (checkbox(ctx_, "dm_c_copies", "Also remove the saves, recordings, mods and catalog copies left at the previous location", &copies)) { move_.include_copies = copies; data_cleanup_replan(); }
-      text(col::text2, move_.include_copies ? "Listed: only copies at the previous location that were already moved and are verified identical at the new location (size and checksum). Anything changed since the move, unknown files and the library backup stay." : "Off: only prepared games and caches, which can be made again. Your library, saves, recordings, mods and settings are not touched; tick this to also remove their old copies at the previous location (never the ones at the new location).", 11.0F);
+      text(col::text2, move_.include_copies ? "Listed: only copies at the previous location that were already moved and are verified identical at the new location (size and checksum). Anything changed since the move, unknown files and the library backup stay." : "Off: only installed games and caches, which can be made again. Your library, saves, recordings, mods and settings are not touched; tick this to also remove their old copies at the previous location (never the ones at the new location).", 11.0F);
       card_end();
       card_begin("CONFIRM");
       text(col::warn, "This permanently removes the listed items from the previous location. It cannot be undone.", 12.0F);

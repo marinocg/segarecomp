@@ -183,13 +183,15 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   if (mod) allowed.insert("images");
   else allowed.insert({"revision", "region", "source_image_sha256", "patched_image_sha256", "bps_sha256", "native_source_sha256", "default_widescreen", "default_side_style",
                        "widescreen_width_max", "license_declared_in_package"});
+  if (format >= 4) allowed.insert("presentation");
   if (format >= 3) allowed.insert("minimum_product_version");   // ADR 0351: a format 1/2 document with it is refused as an unknown field
-  if (!r.only(allowed)) return r.error;
+  if (format < 4 && !r.only(allowed)) return r.error;   // ADR 0404: a format 4 reader ignores a field it does not know
 
   e.id = r.text("id");
   e.version = r.text("version");
   e.name = r.text("name");
-  e.platform = r.one_of("platform", {"genesis", "master-system", "game-gear", "sega-cd"});
+  if (format >= 4) e.platform = r.one_of("platform", {"genesis", "master-system", "game-gear", "sega-cd", "saturn"});
+  else e.platform = r.one_of("platform", {"genesis", "master-system", "game-gear", "sega-cd"});
   e.identity_kind = r.one_of("source_identity_kind", {"cartridge-image-sha256", "disc-image-identity"});
   e.bios_requirement = r.one_of("bios_requirement", {"none", "required", "optional"});
   e.game = r.text("game");
@@ -218,8 +220,10 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
       for (const auto &item : images->items) {
         if (!item.is_object()) return "an image is not an object";
         Reader ir{item, {}};
-        ir.only({"label", "sha256"});
-        Image image{ir.text("label"), ir.digest("sha256")};
+        if (format < 4) ir.only({"label", "sha256"});
+        Image image;
+        image.label = ir.text("label");
+        image.sha256 = ir.digest("sha256");
         if (!ir.error.empty()) return ir.error;
         if (!seen.insert(image.sha256).second) return "duplicate image digest";
         e.images.push_back(std::move(image));
@@ -228,7 +232,10 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   } else {
     const std::string revision = r.text("revision");
     (void)r.text("region");
-    e.images.push_back(Image{revision, r.digest("source_image_sha256")});
+    Image image;
+    image.label = revision;
+    image.sha256 = r.digest("source_image_sha256");
+    e.images.push_back(std::move(image));
     e.patched_image_sha256 = r.digest("patched_image_sha256");
     (void)r.digest("bps_sha256");
     if (const json::Value *native = value.get("native_source_sha256"); native != nullptr && native->kind != json::Value::Kind::null) (void)r.digest("native_source_sha256");
@@ -240,7 +247,7 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   if (const json::Value *source = r.need("source_revision"); source != nullptr) {
     if (!source->is_object()) return "'source_revision' is not an object";
     Reader sr{*source, {}};
-    sr.only({"repository", "commit", "tag", "tag_commit"});
+    if (format < 4) sr.only({"repository", "commit", "tag", "tag_commit"});
     e.source_repository = sr.text("repository");
     e.source_commit = sr.text("commit");
     if (!lower_hex(e.source_commit, 40)) sr.fail("'commit' is not a full commit id");
@@ -251,7 +258,7 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   if (const json::Value *build = r.need("build"); build != nullptr) {
     if (!build->is_object()) return "'build' is not an object";
     Reader br{*build, {}};
-    br.only({"writer", "writer_ref", "deterministic"});
+    if (format < 4) br.only({"writer", "writer_ref", "deterministic"});
     (void)br.text("writer");
     if (!lower_hex(br.text("writer_ref"), 40)) br.fail("'writer_ref' is not a full commit id");
     (void)br.boolean("deterministic");
@@ -261,7 +268,7 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
   if (const json::Value *asset = r.need("asset"); asset != nullptr) {
     if (!asset->is_object()) return "'asset' is not an object";
     Reader ar{*asset, {}};
-    ar.only({"name", "url"});
+    if (format < 4) ar.only({"name", "url"});
     asset_name = ar.text("name");
     e.url = ar.text("url");
     if (!ar.error.empty()) return ar.error;
@@ -293,6 +300,40 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
     if (native && e.license != "MIT" && e.license != "MPL-2.0") return "a native package needs an MIT or MPL-2.0 license";
   }
   return {};
+}
+
+// A presentation that is not exactly right is left out: the entry is then shown by its own name, and stays as usable as before.
+void read_presentation(const json::Value &value, const Policy &policy, Entry &e) {
+  if (!value.is_object()) return;
+  Reader r{value, {}};
+  Presentation p;
+  p.title = r.text("title");
+  p.summary = r.text("summary");
+  if (value.get("group") != nullptr) { p.group = r.text("group"); p.choice = r.text("choice"); }
+  if (value.get("example") != nullptr) p.example = r.boolean("example");
+  if (!r.error.empty() || p.title.size() > 64 || p.summary.size() > 240 || p.choice.size() > 24) return;
+  if (const json::Value *shot = value.get("screenshot"); shot != nullptr && shot->is_object()) {
+    Reader sr{*shot, {}};
+    const std::string url = sr.text("url"), digest = sr.digest("sha256");
+    const long long size = sr.integer("size", 1, static_cast<long long>(kMaxScreenshotBytes));
+    const std::string file = url.rfind(policy.screenshots, 0) == 0 ? url.substr(policy.screenshots.size()) : std::string();
+    if (sr.error.empty() && file.size() > 4 && file.size() <= 80 && file.compare(file.size() - 4, 4, ".png") == 0 && slug(file.substr(0, file.size() - 4))) {
+      p.screenshot_url = url;
+      p.screenshot_sha256 = digest;
+      p.screenshot_size = static_cast<std::uint64_t>(size);
+    }
+  }
+  if (const json::Value *images = value.get("images"); images != nullptr && images->is_array() && images->items.size() <= kMaxListItems)
+    for (const auto &item : images->items) {
+      if (!item.is_object()) continue;
+      Reader ir{item, {}};
+      const std::string digest = ir.digest("sha256"), name = ir.text("name");
+      const long long size = item.get("size") != nullptr ? ir.integer("size", 1, 1LL << 40) : 0;
+      if (!ir.error.empty() || name.size() > 120) continue;
+      for (auto &image : e.images)
+        if (image.sha256 == digest) { image.name = name; image.size = static_cast<std::uint64_t>(size); }
+    }
+  e.shown = std::move(p);
 }
 
 const Entry *find_entry(const std::vector<Entry> &entries, const std::string &reference) {
@@ -389,10 +430,12 @@ Catalog parse_catalog(std::string_view text, const Policy &policy) {
   std::string error;
   const auto root = json::parse(text, &error, json::Duplicates::reject);
   if (!root) return refused("it is not well-formed JSON (" + error + ")");
-  if (!root->is_object() || root->keys.size() != 2U) return refused("it is not a catalog document");
+  if (!root->is_object()) return refused("it is not a catalog document");
   const json::Value *format = root->get("catalog_format");
   if (format == nullptr || format->kind != json::Value::Kind::integer) return refused("it has no catalog_format");
-  if (format->integer < 1 || format->integer > 3) return refused("its format is newer than this release reads; update Segarecomp");
+  if (format->integer < 1 || format->integer > 4) return refused("its format is newer than this release reads; update Segarecomp");
+  const bool lenient = format->integer >= 4;   // ADR 0404: what this release cannot use is skipped; nothing it does use is less checked
+  if (!lenient && root->keys.size() != 2U) return refused("it is not a catalog document");
   const json::Value *packages = root->get("packages");
   if (packages == nullptr || !packages->is_array() || packages->items.size() > kMaxCatalogEntries) return refused("its package list is missing or too long");
   Catalog out;
@@ -400,11 +443,16 @@ Catalog parse_catalog(std::string_view text, const Policy &policy) {
   for (std::size_t i = 0; i < packages->items.size(); ++i) {
     Entry e;
     const std::string problem = read_entry(packages->items[i], static_cast<int>(format->integer), policy, e);
+    if (!problem.empty() && lenient) { ++out.skipped; continue; }
     if (!problem.empty()) return refused("entry " + std::to_string(i + 1) + ": " + problem);
     if (!versions.insert(e.id + "@" + e.version).second) return refused("a version is listed twice");
     if (!hashes.insert(e.package_sha256).second) return refused("two entries share one package digest");
+    if (const json::Value *shown = lenient ? packages->items[i].get("presentation") : nullptr; shown != nullptr) read_presentation(*shown, policy, e);
     out.entries.push_back(std::move(e));
   }
+  if (out.skipped > 0)   // a successor this release cannot read leaves its predecessor current
+    for (auto &e : out.entries)
+      if (!e.superseded_by.empty() && find_entry(out.entries, e.superseded_by) == nullptr) e.superseded_by.clear();
   for (const auto &e : out.entries) {   // supersession names a listed entry, a higher version of the same id, and never loops
     const Entry *at = &e;
     for (std::size_t hops = 0; !at->superseded_by.empty(); ++hops) {
@@ -685,7 +733,8 @@ CatalogFetch refresh_catalog(const fs::path &work_dir, const Policy &policy, con
   if (!ensure_directory(work_dir)) return keep_saved("The download folder cannot be created.");
   const fs::path partial = work_dir / "index.json.partial";
   std::error_code ec;
-  const Fetch fetched = transport(policy.catalog_url, partial, kMaxCatalogBytes, progress);
+  Fetch fetched = transport(policy.catalog_url, partial, kMaxCatalogBytes, progress);
+  if (fetched == Fetch::not_found && !policy.fallback_url.empty()) fetched = transport(policy.fallback_url, partial, kMaxCatalogBytes, progress);
   std::vector<std::uint8_t> bytes;
   const bool read = fetched == Fetch::ok && read_file(partial, kMaxCatalogBytes, bytes);
   if (!read) {
@@ -701,6 +750,26 @@ CatalogFetch refresh_catalog(const fs::path &work_dir, const Policy &policy, con
   fs::rename(partial, work_dir / "index.json", ec);
   if (ec) fs::remove(partial, ec);   // the validated catalog is still used for this session
   return out;
+}
+
+fs::path screenshot_file(const Entry &entry, const fs::path &work_dir) {
+  return entry.shown.screenshot_size == 0 ? fs::path() : work_dir / "pictures" / (entry.shown.screenshot_sha256 + ".png");
+}
+
+bool fetch_screenshot(const Entry &entry, const fs::path &work_dir, const Transport &transport, Progress &progress) {
+  const fs::path file = screenshot_file(entry, work_dir);
+  if (file.empty() || !ensure_directory(work_dir) || !ensure_directory(file.parent_path())) return false;
+  const auto matches = [&](const fs::path &candidate) {
+    std::vector<std::uint8_t> bytes;
+    return read_file(candidate, static_cast<std::size_t>(entry.shown.screenshot_size), bytes) && bytes.size() == entry.shown.screenshot_size && segarecomp::sha256_hex(bytes) == entry.shown.screenshot_sha256;
+  };
+  if (matches(file)) return true;
+  std::error_code ec;
+  const fs::path partial = fs::path(file).concat(".partial");
+  const bool ok = transport(entry.shown.screenshot_url, partial, entry.shown.screenshot_size, progress) == Fetch::ok && matches(partial);
+  if (ok) fs::rename(partial, file, ec);
+  if (!ok || ec) { std::error_code ignored; fs::remove(partial, ignored); return false; }
+  return true;
 }
 
 Download download_package(const Entry &entry, const fs::path &work_dir, const Transport &transport, Progress &progress) {

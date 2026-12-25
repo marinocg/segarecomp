@@ -63,7 +63,7 @@ std::string App::scd_hint(const LibraryEntry &entry, const StatusInfo &info) con
       return info.variant.empty() ? "Verified: the BIOS, the disc files and the program match each other (the program is bound to exactly these two files)."
                                   : "Verified: the modded program, the BIOS and the disc it runs from match each other. It is this mod's own program; the original game has another one.";
     case scd::State::no_program:
-      if (!info.variant.empty() && layout_.scd_build_problem.empty()) return "The selected mod has not been prepared yet. Prepare builds its own version on this computer; the original game is never played in its place.";
+      if (!info.variant.empty() && layout_.scd_build_problem.empty()) return "The selected mod has not been installed yet. Install builds its own version on this computer; the original game is never played in its place.";
       return layout_.scd_build_problem.empty() ? std::string("No program yet. Choose Build: Segarecomp compiles one from your " + std::string(native ? "disc" : "BIOS and disc") + " on this computer. You can also import a verified prebuilt program.")
                                                : scd::message(scd::Refusal::unsupported_build);
     default: return scd::message(info.scd.refusal, info.scd.detail);
@@ -164,7 +164,7 @@ void App::scd_start_build(const std::string &id) {
   if (mod_unusable(quick.refusal)) {   // SEG-148-T016: the selected mod itself: nothing is built, and nothing else is built in its place
     busy_.end_build(scd_build_key_);
     scd_build_key_.clear();
-    show_message("The selected mod cannot be prepared", {scd::message(quick.refusal, quick.detail)});
+    show_message("The selected mod cannot be installed", {scd::message(quick.refusal, quick.detail)});
     trace(std::string("build=refused reason=") + scd::code(quick.refusal) + " platform=sega-cd");
     return;
   }
@@ -281,7 +281,7 @@ void App::scd_poll() {
         const auto built = scd_built_.find(target);   // a program the launcher just built carries the product's structured result
         const bool just_built = built != scd_built_.end();
         if (just_built) {
-          entry->last_built_at = now_seconds();   // the same "Last recompiled" fact a native build records
+          entry->last_built_at = now_seconds();   // the same "Last installed" fact a native build records
           entry->archived = false;
           // The keep-last-N / soft-limit policies run as after a native build (they only ever remove generated build folders, never a save; see storage.hpp).
           if (settings_.cleanup.mode == "keep_last_n" || settings_.cleanup.mode == "soft_limit") policy_eval_pending_ = true;
@@ -361,15 +361,15 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
   {
     std::error_code ec;
     fs::create_directories(scd_dir(*entry) / "recordings", ec);
-    if (ec) { show_message("The game could not be prepared", {"The folder for this game's run files cannot be written: " + ec.message()}); return; }
+    if (ec) { show_message("The game could not be installed", {"The folder for this game's run files cannot be written: " + ec.message()}); return; }
   }
   scd::RunOptions options;
   options.report = scd_dir(*entry) / "last-report.json";
   // Normal play loads and persists the player's save; a replay or a recording starts from a defined image and never touches it (ADR 0252).
   const scd::BackupStatus save = scd::prepare_backup_ram(options, scd_dir(*entry), mode == 0 && !scd_record_);
-  if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_backup(save)}); return; }
+  if (save != scd::BackupStatus::ok && save != scd::BackupStatus::created) { show_message("The game could not be installed", {scd::describe_backup(save)}); return; }
   const scd::BackupStatus cartridge = scd::prepare_ram_cartridge(options, scd_dir(*entry), entry->sega_cd.ram_cartridge, mode == 0 && !scd_record_);
-  if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { show_message("The game could not be prepared", {scd::describe_ram_cartridge(cartridge)}); trace("scd=cartridge_refused"); return; }
+  if (cartridge != scd::BackupStatus::ok && cartridge != scd::BackupStatus::created) { show_message("The game could not be installed", {scd::describe_ram_cartridge(cartridge)}); trace("scd=cartridge_refused"); return; }
   // SEG-154: a recording and a replay get a freshly formatted scratch cartridge: the recording's of the game's setting, the replay's the one its script names.
   if ((mode == 0 && scd_record_ && entry->sega_cd.ram_cartridge) || mode != 0) {
     std::size_t bytes = 0;
@@ -382,7 +382,7 @@ void App::scd_play(const std::string &id, int mode, const fs::path &script) {
       bytes = declared.bytes;
     }
     if (session == scd::BackupStatus::ok && bytes != 0) session = scd::prepare_session_ram_cartridge(options, scd_dir(*entry), bytes);
-    if (session != scd::BackupStatus::ok) { show_message("The game could not be prepared", {scd::describe_ram_cartridge(session)}); trace("scd=cartridge_refused"); return; }
+    if (session != scd::BackupStatus::ok) { show_message("The game could not be installed", {scd::describe_ram_cartridge(session)}); trace("scd=cartridge_refused"); return; }
   }
   if (mode == 0 && scd_record_) options.record_to = scd_dir(*entry) / "recordings" / ("session-" + std::to_string(unix_now()) + ".txt");
   if (mode != 0) options.replay_from = script;
@@ -406,7 +406,7 @@ bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
   if (entry == nullptr) return false;
   // SEG-154: a program prepared before recordings named the cartridge would record without naming it, or could not read the name: refused before it runs.
   if (!scd_launch_options_.ram_cartridge.empty() && scd_launch_options_.ram_cartridge_out.empty() && !plan.claims.input_script_cartridge) {
-    show_message("Prepare the game again", {"This prepared version cannot record or replay with the backup RAM cartridge. Prepare the game again, or turn the cartridge off (Advanced) to record without it."});
+    show_message("Update the game", {"This installed version cannot record or replay with the backup RAM cartridge. Update the game, or turn the cartridge off (Advanced) to record without it."});
     trace("scd=cartridge_refused reason=program_too_old");
     return false;
   }
@@ -814,8 +814,8 @@ static void scd_refresh_review(ReviewItem &item, const std::function<const Libra
     }
     item.verdict = ReviewItem::Verdict::valid;
     item.selected = true;
-    if (r.native) item.next_action = "Ready to add without a BIOS. Add & prepare compiles a playable version from your disc on this computer (experimental); Add only keeps it in your library.";
-    else item.next_action = "Ready to add with the BIOS below. Add & prepare compiles a playable version from your BIOS and disc on this computer (experimental); Add only keeps it in your library.";
+    if (r.native) item.next_action = "Ready to add without a BIOS (experimental).";
+    else item.next_action = "Ready to add with the BIOS below (experimental).";
     return;
   }
   item.verdict = ReviewItem::Verdict::needs_choice;
@@ -846,7 +846,7 @@ void App::poll_scd_inspect() {
     item.sega_cd = true;
     item.scd.disc = std::move(one.disc);
     item.scd.options = std::move(one.options);
-    if (!layout_.scd_build_problem.empty() || !layout_.problem.empty()) item.prepare_blocked = "This installation cannot prepare Sega CD games here (its Sega CD runtime is missing), so only Add only is available; a verified prebuilt program can be attached on the game's page (Advanced).";
+    if (!layout_.scd_build_problem.empty() || !layout_.problem.empty()) item.prepare_blocked = "Sega CD games cannot be installed here (its Sega CD runtime is missing), so it can only be added; a verified prebuilt program can be attached on the game's page (Advanced).";
     if (std::any_of(review_.begin(), review_.end(), [&](const ReviewItem &o) { return o.sega_cd && o.path == item.path; })) continue;   // the same disc dropped twice
     if (item.scd.disc.verdict == scd::DiscInspection::Verdict::ready) {
       // Which remembered BIOS may be used without asking? Exactly one that is verified now, and whose header region does not contradict the disc.

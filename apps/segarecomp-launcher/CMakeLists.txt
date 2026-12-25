@@ -25,7 +25,7 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 
 # The launcher's non-UI core (layout, cache identity, `segarecomp build` orchestration, status reading) is a separate target so its
 # policy/cache-identity contract is unit-testable without a window.
-add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp ram_cartridge.cpp data_location.cpp catalog_client.cpp private_file.cpp saturn.cpp
+add_library(segarecomp_launcher_core STATIC launcher_core.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp ram_cartridge.cpp data_location.cpp catalog_client.cpp launcher_news.cpp private_file.cpp saturn.cpp
   ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime/scd_native_bram.c)   # the runtime's own backup RAM codec: the launcher judges a save with it and has no second one
 target_include_directories(segarecomp_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)
 target_sources(segarecomp_launcher_core PRIVATE recomp_maps.cpp)  # ADR 0383: the per-game recompilation maps
@@ -54,7 +54,7 @@ target_compile_definitions(segarecomp_launcher_ui_support PUBLIC
   SEGARECOMP_LAUNCHER_SOURCE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 segarecomp_enable_warnings(segarecomp_launcher_ui_support)
 
-add_executable(segarecomp-launcher WIN32 main.cpp app.cpp app_saturn.cpp app_sega_cd.cpp app_variants.cpp app_picker.cpp app_screens.cpp app_pages.cpp app_data_location.cpp app_details.cpp app_input.cpp app_art.cpp app_catalog.cpp ui_kit.cpp)
+add_executable(segarecomp-launcher WIN32 main.cpp app.cpp app_saturn.cpp app_sega_cd.cpp app_variants.cpp app_picker.cpp app_screens.cpp app_pages.cpp app_data_location.cpp app_details.cpp app_input.cpp app_art.cpp app_catalog.cpp app_mods.cpp app_news.cpp ui_kit.cpp)
 if(WIN32)
   # The executable's own icon (Explorer, taskbar, shortcuts): a resource script embedding packaging/windows/Segarecomp.ico, when a resource compiler exists.
   include(CheckLanguage)
@@ -597,6 +597,12 @@ if(BUILD_TESTING)
   set_property(TEST launcher_catalog_gui_test APPEND PROPERTY LABELS full fast)
   set_property(TEST launcher_catalog_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST launcher_catalog_gui_test PROPERTY TIMEOUT 900)
+  # ADR 0404: the daily version and mod notices, their switches, and the Mods page (cards, pictures, tabs, format 3 fallback).
+  add_test(NAME launcher_news_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_news_gui_test.py
+    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})
+  set_property(TEST launcher_news_gui_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_news_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+  set_property(TEST launcher_news_gui_test PROPERTY TIMEOUT 600)
   # ADR 0383: recompilation maps through the real window (found beside the game or in the catalog, switched off and on, offline, restart in Compatibility).
   add_test(NAME launcher_maps_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_maps_gui_test.py
     $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game>)

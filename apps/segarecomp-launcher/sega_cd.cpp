@@ -124,8 +124,8 @@ std::string message(Refusal r, const std::string &detail) {
     case Refusal::program_missing: text = "No verified program is imported for this game."; break;
     case Refusal::program_file_missing: text = "The imported program is no longer at its recorded location. Import it again."; break;
     case Refusal::program_changed: text = "The imported program has changed since it was verified (size, time or SHA-256). Import it again."; break;
-    case Refusal::program_unverifiable: text = "The program could not describe itself, so it cannot be verified (it may be an older build). Rebuild it with the current developer procedure."; break;
-    case Refusal::program_abi_unsupported: text = "The program was built for a different runtime contract than this Segarecomp speaks (stale build). Rebuild it with the current developer procedure."; break;
+    case Refusal::program_unverifiable: text = "The program could not describe itself, so it cannot be verified (it may be an older build). Update it with the current developer procedure."; break;
+    case Refusal::program_abi_unsupported: text = "The program was built for a different runtime contract than this Segarecomp speaks (stale build). Update it with the current developer procedure."; break;
     case Refusal::program_headless_only: text = "This program is a headless build and cannot be played in the viewer. Build it with --viewer."; break;
     case Refusal::program_bios_mismatch: text = "The program was built for a different BIOS image or console firmware than the one this game uses."; break;
     case Refusal::program_disc_mismatch: text = "The program was built for a different disc than the one this game uses."; break;
@@ -138,8 +138,8 @@ std::string message(Refusal r, const std::string &detail) {
     case Refusal::mod_not_approved: text = "The selected mod contains executable code that has not been approved on this computer. Install the package again and approve it, or select the original game."; break;
     case Refusal::firmware_region_unrecognized: case Refusal::firmware_region_unsupported:   // `detail` is the rule's own sentence
       return (detail.empty() ? std::string("The Segarecomp firmware cannot be used with this disc.") : detail) + " Use your own BIOS image for this disc.";
-    case Refusal::program_firmware_stale: text = "The Segarecomp firmware inside this program does not fit this version of Segarecomp, so it is not played. Rebuild the game: your in-game saves stay."; break;
-    case Refusal::program_firmware_invalid: text = "What this program states about its Segarecomp firmware does not add up, so it is not trusted and not played. Rebuild the game."; break;
+    case Refusal::program_firmware_stale: text = "The Segarecomp firmware inside this program does not fit this version of Segarecomp, so it is not played. Update the game: your in-game saves stay."; break;
+    case Refusal::program_firmware_invalid: text = "What this program states about its Segarecomp firmware does not add up, so it is not trusted and not played. Update the game."; break;
     case Refusal::native_mod_unsupported: text = "This mod does not say that it works with the Segarecomp firmware: it was made for a BIOS image. Add the same disc with your own BIOS image (it is a separate game) and install the mod there."; break;
   }
   if (!detail.empty()) text += " (" + detail + ")";
@@ -166,11 +166,11 @@ bool build_matches_selection(const EntryRecord &record) {
 
 std::string outcome_sentence(const std::string &outcome, const std::string &stop) {
   if (outcome == "executable_unresolved_frontier")
-    return "A program was made, but its bounded start-up run during preparation stopped" + (stop.empty() ? std::string(" at code it could not resolve") : " (" + stop + ")") + ": expect the game to stop there.";
+    return "A program was made, but its bounded start-up run during install stopped" + (stop.empty() ? std::string(" at code it could not resolve") : " (" + stop + ")") + ": expect the game to stop there.";
   if (outcome == "executable_qualified")
-    return "Its bounded start-up run during preparation, with no controller input, finished without a stop. That does not show the game is playable.";
+    return "Its bounded start-up run during install, with no controller input, finished without a stop. That does not show the game is playable.";
   if (outcome == "executable_qualification_unavailable")
-    return "This program itself was not run during preparation, so nothing is known about how far it gets.";
+    return "This program itself was not run during install, so nothing is known about how far it gets.";
   return {};
 }
 
@@ -379,7 +379,7 @@ State firmware_state(Refusal r) { return r == Refusal::program_firmware_stale ||
 std::string native_firmware_version() { return firmware::current_native_firmware("").implementation_version; }
 
 std::string outdated_firmware_message(const std::string &program_version) {
-  return "Built with Segarecomp firmware " + program_version + "; this version has " + native_firmware_version() + ". It still plays. Rebuild to update it: your in-game saves stay, save states made with " + program_version +
+  return "Built with Segarecomp firmware " + program_version + "; this version has " + native_firmware_version() + ". It still plays. Update the game to bring it up to date: your in-game saves stay, save states made with " + program_version +
          " will not load afterwards.";
 }
 

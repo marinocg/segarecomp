@@ -28,7 +28,7 @@ import zipfile
 
 from launcher_mods_gui_test import MODS, OPEN, PAD_OPEN, Profile, Runner, expect, press, seek, sha, synthetic_rom
 
-URL = "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json"   # ADR 0351: the versioned format-3 document
+URL = "https://marinocg.github.io/segarecomp-patches/catalog/index-4.json"   # ADR 0351: the versioned document
 MAPS = "https://marinocg.github.io/segarecomp-patches/maps/genesis/index.json"   # ADR 0383: Prepare in Optimized asks once whether this game has a recompilation map
 INDEX = URL.rsplit("/", 1)[1]                                                 # its name on the fixture "server"
 REPOSITORY = "https://github.com/marinocg/segarecomp-patches"
@@ -201,7 +201,7 @@ def main():
 
         # 3. refresh: the per-game view holds only the exact-image match; the same-titled other image is a mismatch and never matches
         script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_state="fresh", catalog_entries=1, catalog_status="not_installed") + shot("catalog-match")
-        script += ["catalog_only 0", "frames 6"] + expect(catalog_entries=2, catalog_status="not_installed,no_match")
+        script += ["catalog_only 0", "mods_tab 1", "frames 6"] + expect(catalog_entries=2, catalog_status="not_installed,no_match")
         script += ["catalog_download 1", "frames 6"] + expect(catalog_downloading=0, modal=0)
         script += ["catalog_search FIXTURE-OTHER", "frames 6"] + expect(catalog_entries=1, catalog_status="no_match") + ["catalog_search zzz", "frames 6"] + expect(catalog_entries=0)
         before = requests()
@@ -226,7 +226,7 @@ def main():
         r.expect(requests()[len(before):] == [entries[0]["asset"]["url"]] and leftovers() == [] and not stored.exists(),
                  f"the marks use no request (the one request is the chosen download): {requests()[len(before):]}")
         script = OPEN + MODS + ["mod_offer_install 0", "catalog_wait", "frames 12"] + expect(page="details", details_tab="mods", modal=1, modal_code=1, patches=0) + ["patch_confirm", "frames 20"]
-        script += expect(modal=0, patches=1, mod_offers="-", variant="vanilla", mod_status="installed") + shot("mods-tab-installed") + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"]
+        script += expect(modal=0, patches=1, mod_offers="-", variant="patched", mod_status="selected_needs_preparation") + shot("mods-tab-installed") + ["patch_remove 0", "frames 10", "patch_confirm", "frames 20"]
         script += expect(patches=0, mod_offers="catalog-fixture-mine")
         run("mods tab install", script)
         run("mods tab off", OPEN + MODS + ["online_catalog 0", "frames 8"] + expect(mod_offers="-") + ["mod_offer_install 0", "frames 6"] + expect(modal=0, catalog_downloading=0) + ["online_catalog 1"])
@@ -283,7 +283,7 @@ def main():
         # ... and "unconfirmed" never hides that the publisher replaced the version
         replaced = [dict(entries[0], capabilities=entries[0]["capabilities"] + ["present.transform"], superseded_by=entries[1]["id"] + "@" + entries[1]["version"]), entries[1]]
         (server / INDEX).write_text(json.dumps({"catalog_format": 2, "packages": replaced}))
-        run("superseded and unconfirmed", OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status="superseded", mod_offers="-"))
+        run("superseded and unconfirmed", OPEN + MODS + ["catalog_open game", "mods_older 1", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_status="superseded", mod_offers="-"))
         # 3e. ADR 0351 (catalog_format 3): an entry that needs a newer Segarecomp stays visible on the catalog page with its reason, but it is never offered, marked,
         #     picked as the newest version or downloaded; the older entry of the same package id that this build meets is offered instead
         newer = dict(entries[0], version="9.0.0", release="v9.0.0", minimum_product_version="999.0.0", package_sha256="c" * 64, package_identity="d" * 64,
@@ -297,7 +297,7 @@ def main():
         r.expect(requests()[len(before):] == [URL] and "catalog=download_blocked" in trace and leftovers() == [], f"a too-new entry is never downloaded: {requests()[len(before):]} {trace!r}")
         (server / INDEX).write_text(json.dumps({"catalog_format": 3, "packages": [newer, entries[0], entries[1]]}))
         before = requests()
-        script = OPEN + MODS + ["catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_entries=2, catalog_status="requires_update,not_installed")
+        script = OPEN + MODS + ["catalog_open game", "mods_older 1", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_entries=2, catalog_status="requires_update,not_installed")
         script += ["catalog_back", "frames 6"] + expect(mod_offers="catalog-fixture-mine") + ["page library", "frames 8"] + expect(offer_marks=1)
         script += OPEN + MODS + ["mod_offer_install 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=1, patches=0) + ["key Escape", "frames 12"] + expect(modal=0, patches=0)
         trace = run("requires update beside an older version", script)
@@ -336,7 +336,7 @@ def main():
 
         # 5. approving installs exactly those bytes; nothing is selected or built by itself
         script = OPEN + MODS + ["catalog_open game", "catalog_download 0", "catalog_wait", "frames 12"] + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"]
-        script += expect(modal=0, patches=1, variant="vanilla", catalog_status="installed") + shot("catalog-installed") + ["catalog_download 0", "frames 6"] + expect(catalog_downloading=0)
+        script += expect(modal=0, patches=1, variant="patched", catalog_status="installed") + shot("catalog-installed") + ["catalog_download 0", "frames 6"] + expect(catalog_downloading=0)
         trace = run("approve", script)
         r.expect(stored.is_file() and stored.read_bytes() == mine.read_bytes() and leftovers() == [], f"the library holds the verified bytes, quarantine is empty: {leftovers()}")
         r.expect(not any("build=started" in l for l in trace), "installing builds nothing")
@@ -400,7 +400,7 @@ def main():
         q.env["SEGARECOMP_CATALOG_FIXTURE"] = str(server)
         (server / INDEX).write_text(index)
         script = OPEN + MODS + ["online_catalog 1", "catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_state="fresh", catalog_entries=0) + shot("catalog-no-match")
-        script += ["catalog_only 0", "frames 6"] + expect(catalog_entries=2, catalog_status="no_match,no_match") + ["catalog_download 0", "frames 6"] + expect(catalog_downloading=0, modal=0, patches=0) + ["quit"]
+        script += ["catalog_only 0", "mods_tab 1", "frames 6"] + expect(catalog_entries=2, catalog_status="no_match,no_match") + ["catalog_download 0", "frames 6"] + expect(catalog_downloading=0, modal=0, patches=0) + ["quit"]
         r.check("no match", script, q.run(script))
 
         # 9. a refused (invalid) catalog is never shown: with no saved copy the page reports the failure

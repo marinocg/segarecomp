@@ -17,6 +17,7 @@ import sys
 import tempfile
 
 from launcher_import_review_gui_test import Profile
+from launcher_mods_gui_test import press, seek
 
 ROOT = pathlib.Path(sys.argv[4])
 sys.path.insert(0, str(ROOT / "tests"))
@@ -63,7 +64,7 @@ def mods(p, disc, env, args_log, run_log, expect, check):
     package, identity = pack("hud", sha(disc), sha(FIRMWARE))
     original = [(f, f.read_bytes()) for f in sorted(p.builds()[0].rglob("*")) if f.is_file()]
     args_log.unlink(), run_log.unlink()
-    trace = p.run([*details, f"patch_pick {package}", "frames 14", "expect modal=1", "patch_confirm", "frames 20", "expect patches=1", "expect variant=vanilla", "variant patched", "frames 10", "build",
+    trace = p.run([*details, f"patch_pick {package}", "frames 14", "expect modal=1", "patch_confirm", "frames 20", "expect patches=1", "expect variant=patched", "build",
                    "frames 10", "map wait", "wait_idle", "frames 40", "expect build_outcome=ok", "expect can_play=1", "play", "wait_idle", "frames 30", "quit"], env)
     check("mod", trace, 6)
     built = args_log.read_text().split() if args_log.exists() else []
@@ -110,11 +111,18 @@ def main():
         args_log, run_log = p.dir / "build-args.log", p.dir / "run-args.log"
         # The BIOS question opens a file chooser; the system one on macOS blocks the window until somebody answers it.
         env = {"FAKE_BUILD_ARGS_LOG": str(args_log), "FAKE_GAME_ARGS_LOG": str(run_log), "SEGARECOMP_FILE_PICKER": "builtin"}
+        # ADR 0404: the review already asks for it, and takes only a version Segarecomp knows: a wrong file is not remembered. Closing it changes nothing.
+        trace = p.run([f"import_files {p.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "expect review=valid", "pad_attach", "frames 20"] + seek("add_saturn_bios", "dpad_down", 12) + press("south") +
+                      ["frames 4", "expect modal_title=Add your Saturn BIOS", f"import_files {bios}", "frames 4", "expect modal=1", "expect modal_has=not a Saturn BIOS version Segarecomp knows",
+                       "key Escape", "frames 4", "expect modal=0", "expect library_size=0", "quit"], env)
+        check("the review's BIOS step", trace, 7)
         trace = p.run([f"import_files {p.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "expect review=valid", "review_prepare", "frames 10", "map wait", "frames 10",
-                       "expect library_size=1", "expect build_count=0", f"saturn_firmware {wrong}", "frames 4", "expect modal_title=That BIOS image cannot be used",
-                       f"saturn_firmware {bios}", "wait_idle", "frames 60", "expect build_outcome=ok", "expect main_action=Play", "main_action game", "frames 60", "quit"], env)
-        check("beside the disc", trace, 6)
-        for line in ("map=lookup", "map=beside", "saturn=firmware_needed", "saturn=firmware_refused", "saturn=firmware_accepted", "build=started", "run=started"):
+                       "expect library_size=1", "expect build_count=0", "expect modal_title=One more file: your Saturn BIOS", f"saturn_firmware {wrong}", "frames 4", "expect modal_title=One more file: your Saturn BIOS",
+                       "expect modal_has=This is not the BIOS version this game needs", f"import_files {p.dir / 'disc' / 'game.cue'}", "frames 4", "expect modal_has=exactly 512 KiB",
+                       "key Escape", "wait_idle", "frames 10", "expect modal=0", "expect main_action=Add BIOS", "main_action game", "frames 4", "expect modal=1",
+                       f"import_files {bios}", "wait_idle", "frames 60", "expect build_outcome=ok", "expect main_action=Play", "quit"], env)   # it was asked to play, so the finished build starts by itself
+        check("beside the disc", trace, 12)
+        for line in ("map=lookup", "map=beside", "saturn=firmware_needed", "saturn=firmware_refused", "saturn=firmware_later", "saturn=firmware_accepted", "build=started", "run=started"):
             expect(any(t.startswith(line) for t in trace), f"beside the disc: no {line}: {trace!r}")
         games = p.catalog()
         expect(len(games) == 1 and games[0]["platform"] == "saturn" and games[0]["sha256"] == sha(disc), f"wrong library entry: {games}")
@@ -173,7 +181,7 @@ def main():
         index["maps"][0]["map_sha256"] = sha(document)
 
         # A map whose bytes differ from the catalog, or none at all: a plain message, no build.
-        for name, change, text in (("tampered", lambda i: None, "does not match the official SHA-256"), ("unknown", lambda i: i.update(maps=[]), "No recompilation map was found")):
+        for name, change, text in (("tampered", lambda i: None, "does not match the official SHA-256"), ("unknown", lambda i: i.update(maps=[]), "no recompilation map for it")):
             q = Profile(tmp, name, exe, fake_cli, fake_game)
             write_disc(q.dir / "disc", bytes(second))
             served = q.dir / "served"
@@ -183,7 +191,7 @@ def main():
             (served / "index.json").write_text(json.dumps(listed))
             (served / f"{sha(document)}.json").write_bytes(document + b" ")
             trace = q.run([f"import_files {q.dir / 'disc' / 'game.chd'}", "wait_import", "frames 6", "review_prepare", "frames 10", "map wait", "frames 6",
-                           "expect modal_title=This game cannot be prepared yet", f"expect modal_has={text}", "expect build_count=0", "quit"], {"SEGARECOMP_CATALOG_FIXTURE": str(served)})
+                           "expect modal_title=This game cannot be installed yet", f"expect modal_has={text}", "expect build_count=0", "quit"], {"SEGARECOMP_CATALOG_FIXTURE": str(served)})
             check(name, trace, 3)
             expect(not q.builds() and not list((q.lib / "maps").rglob("*.json")), f"{name}: something was built or installed")
 

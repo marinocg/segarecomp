@@ -354,7 +354,7 @@ def stage_journey(r, c, size):
         trace = c.run(script, {"FAKE_BUILD_HOLD": str(hold), "FAKE_HOLD_MS": "240000"}, size)
         r.trace(f"{size} queue {first} then {second}", trace)
         qlayout = parse_layout(trace[[i for i, l in enumerate(trace) if l.startswith("layout ")][0]:][:1]) if any(l.startswith("layout ") for l in trace) else {}
-        r.ok("build" in qlayout, f"{size}: a queued {second} game shows Unqueue in the Build slot: {qlayout}")
+        r.ok("build" in qlayout, f"{size}: a queued {second} game shows Cancel in the Build slot: {qlayout}")
     r.ok(not [x for x in c.leftovers() if x.name.endswith(".partial")], f"{size}: nothing partial after the queue scenarios")
     # 4. retry after the cancel and the failure
     trace, _ = window(c, size, lambda p: open_game(p) + ["build", "wait_idle", "frames 6", "expect build_outcome=ok", "expect can_play=1"] + BACK)
@@ -382,7 +382,7 @@ def stage_journey(r, c, size):
     stripped = lambda items: {i.replace(" [disabled]", "") for i in items}
     r.ok({"Manage storage...", "Open build folder"} <= stripped(menus["sega-cd"]), f"{size}: the Sega CD menu has Manage storage and Open build folder")
     r.ok(any(i.startswith("Download cover") and "[disabled]" not in i for i in menus["sega-cd"]), f"{size}: the Sega CD cover download is offered: {menus['sega-cd']}")
-    r.ok(all("Rebuild" in stripped(library_menus[p]) for p in PLATFORMS), f"{size}: the library menu of a built game offers Rebuild on every platform: {library_menus}")
+    r.ok(all("Reinstall" in stripped(library_menus[p]) for p in PLATFORMS), f"{size}: the library menu of a built game offers Reinstall on every platform: {library_menus}")
 
 
 # ---------------------------------------------------------------- stage: persist

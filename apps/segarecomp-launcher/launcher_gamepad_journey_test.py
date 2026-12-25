@@ -164,14 +164,14 @@ def import_journey(r, tmp, exe, fake_cli, fake_game, size):
     script += seek("review_add", "dpad_right", 8) + press("south") + ["frames 20"] + expect(library_size=2, page="library", build_count=0, playing=0) + ["quit"]   # Add only: no build, no launch
     r.check("import via picker", p.run(script, env, size), counted(script))
     # back / cancel semantics and root confinement: East goes up, then to the locations, then closes; nothing is imported
-    script = START + press("dpad_down") + seek("card:a", "dpad_right", 3) + seek("lib_import", "dpad_up", 8) + press("south") + expect(picker=1)
+    script = START + ["page import", "frames 8"] + press("dpad_down") + seek("dz_browse", "dpad_right", 6) + press("south") + expect(picker=1)
     script += press("south") + expect(picker_level="root")
     script += seek("pkrow#1", "dpad_down", 2) + press("south") + expect(picker_level="sub")        # into the sub folder
     script += press("east") + expect(picker_level="root") + press("east") + expect(picker_level="locations")
     script += press("south") + expect(picker_level="root")
     script += seek("pkrow#0", "dpad_up", 4) + press("south") + expect(picker_level="locations")      # the "Back to locations" row
     script += press("east") + expect(picker=0, library_size=2) + ["quit"]
-    r.check("picker back/cancel", p.run(script, env, size), 13)
+    r.check("picker back/cancel", p.run(script, env, size), 12)
 
 
 def library_journey(r, tmp, exe, fake_cli, fake_game, size):
@@ -181,11 +181,11 @@ def library_journey(r, tmp, exe, fake_cli, fake_game, size):
     script += seek("pf", "dpad_up", 3) + press("south") + press("dpad_down") + press("dpad_down") + press("south") + expect(platform_filter=2, visible=0)
     script += press("south") + press("south") + expect(platform_filter=0, visible=3)
     if narrow(size):   # the view switches sit on the search row of a narrow window
-        script += seek("lib_import", "dpad_up", 3) + seek("view_list", "dpad_left", 4) + press("south") + expect(view="list") + seek("view_grid", "dpad_left", 2) + press("south") + expect(view="grid")
+        script += seek("search", "dpad_up", 3) + seek("view_list", "dpad_right", 6) + press("south") + expect(view="list") + seek("view_grid", "dpad_left", 2) + press("south") + expect(view="grid")
         script += seek("search", "dpad_left", 3)
     else:
         script += seek("view_list", "dpad_right", 10) + press("south") + expect(view="list") + seek("view_grid", "dpad_left", 2) + press("south") + expect(view="grid")
-        script += seek("lib_import", "dpad_up", 3) + seek("search", "dpad_left", 3)
+        script += seek("search", "dpad_up", 3)
     # search: a pad can enter the field and leave it again (East) without being trapped
     script += press("south") + expect(want_text=1) + press("east") + expect(want_text=0)
     # secondary actions through the card menu (North): favorite, then Details; Back restores the card
@@ -193,7 +193,7 @@ def library_journey(r, tmp, exe, fake_cli, fake_game, size):
     script += seek("m_fav", "dpad_down", 6) + press("south") + expect(favorites=1)
     script += seek("card:game1", "dpad_down", 3) + press("north") + seek("m_details", "dpad_up", 8) + press("south") + expect(page="details", detail="game1")
     script += press("east") + expect(page="library", focus="card:game1") + ["quit"]
-    r.check("library", p.run(script, None, size), 27)
+    r.check("library", p.run(script, None, size), counted(script))
 
 
 def build_journey(r, tmp, exe, fake_cli, fake_game, size):

@@ -162,10 +162,10 @@ def main():
         # ---- approval ----
         trace = window("declined", OPEN + install(present) + expect(modal=1, modal_code=1) + ["patch_cancel", "frames 8"] + expect(modal=0, patches=0, variant="vanilla"))
         check("patch=declined_approval" in trace and not stored("present").exists(), "declined: native code that is not approved is not stored")
-        window("approved", OPEN + install(present) + expect(modal=1, modal_code=1) + CONFIRM + expect(modal=0, patches=1, variant="vanilla", mod_status="installed", can_play=1))
+        window("approved", OPEN + install(present) + expect(modal=1, modal_code=1) + CONFIRM + expect(modal=0, patches=1, variant="patched", mod_status="selected_needs_preparation", can_play=0))
         check(stored("present").is_file() and sha(stored("present")) == sha(present), "approved: the stored copy is byte for byte the verified package")
         window("two more", OPEN + install(enhanced) + expect(modal=1, modal_code=1) + CONFIRM + install(script) + expect(modal=1, modal_code=0) + CONFIRM
-               + expect(patches=3, mod_status="installed,installed,installed", variant="vanilla"))
+               + expect(patches=3, mod_status="installed,installed,selected_needs_preparation", variant="patched"))
 
         broken = {"SEGARECOMP_SCD_BUILD_ARGS": "--budget 3000000 --cc-arg -include --cc-arg fixture_missing.h"}   # every compile fails
         # ---- selection and a failed build: never Vanilla instead ----
@@ -318,7 +318,7 @@ def main():
         mine = catalog_entry(present, capabilities)
         other = dict(catalog_entry(wrong_disc, capabilities), id="scd-fixture-other-disc", game=mine["game"], license="MIT")
         other["asset"] = {"name": other["id"] + ".segapatch", "url": REPOSITORY + "/releases/download/v1.0.0/" + other["id"] + ".segapatch"}
-        (server / "index-3.json").write_text(json.dumps({"catalog_format": 3, "packages": [mine, other]}))
+        (server / "index-4.json").write_text(json.dumps({"catalog_format": 3, "packages": [mine, other]}))
         shutil.copyfile(present, server / (mine["id"] + ".segapatch"))
         clean = OPEN + ["patch_remove 2", "frames 10"] + expect(modal=1) + ["patch_confirm delete", "wait_idle", "frames 20"] + expect(patches=2)   # 1.1.0 would make 1.0.0 an older version
         trace = window("catalog", clean + ["details_tab mods", "frames 6", "catalog_open game", "catalog_refresh", "catalog_wait", "frames 8"] + expect(catalog_entries=1, catalog_status="not_installed")
