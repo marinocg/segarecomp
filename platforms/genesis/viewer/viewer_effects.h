@@ -52,6 +52,9 @@ typedef struct GenesisViewerEffects {
   uint8_t *finished;                 /* the finished frame without the left-out sprites: the renderer keeps only the newest one, and every extra view overwrites it */
   int ready;                         /* views valid for the frame `ready_native_only` / result describes */
   uint8_t have_wide, have_suppressed;
+  uint8_t finished_only;             /* the newest frame has no views but its finished pictures may still be blended (fx_finished) */
+  uint8_t *flat;                     /* FX_FINISHED_* pictures of `flat_bytes` each */
+  size_t flat_bytes;
   GenesisFrameArtifact artifact;
   GenesisVdpViewShift shift;
   GenesisRasterFrameState rank_raster;   /* the frame's state with a palette that spells the ranks */
@@ -348,6 +351,32 @@ static void fx_smooth(GenesisViewerEffects *fx, uint8_t *picture, unsigned w, un
   (void)sv_fx_blend(fx->scratch, picture, (int)w, (int)h, (size_t)w * 3U, fx->blend);
 }
 
+/* The pictures the host may choose from for a frame that is presented as it was finished. */
+enum { FX_FINISHED_NATIVE = 0, FX_FINISHED_REPLACED, FX_FINISHED_ACTORS, FX_FINISHED_WIDE, FX_FINISHED_UNREPLACED, FX_FINISHED_COUNT };
+
+/* Room for the blended copies of one frame; 0 = the frame is to be shown unblended (nothing to blend, or no memory). */
+static int fx_finished_begin(GenesisViewerEffects *fx, size_t bytes) {
+  const int wanted = fx->finished_only != 0U && fx->blend != SV_BLEND_OFF;
+  fx->finished_only = 0U;
+  if (!wanted || bytes == 0U) return 0;
+  if (bytes > fx->flat_bytes) {
+    uint8_t *grown = (uint8_t *)malloc(bytes * (size_t)FX_FINISHED_COUNT);
+    if (grown == NULL) return 0;
+    free(fx->flat);
+    fx->flat = grown;
+    fx->flat_bytes = bytes;
+  }
+  return 1;
+}
+
+/* The blended copy of one finished picture (`pitch` * `h` bytes, within what fx_finished_begin made room for). The renderer's own picture is not touched. */
+static const uint8_t *fx_finished(GenesisViewerEffects *fx, int which, const uint8_t *picture, unsigned w, unsigned h, size_t pitch) {
+  uint8_t *out = fx->flat + (size_t)which * fx->flat_bytes;
+  if (picture == NULL) return NULL;
+  (void)sv_fx_blend(picture, out, (int)w, (int)h, pitch, fx->blend);
+  return out;
+}
+
 /* One more production of the same extension under the current view shift, into `out`; the provider's answers are replayed. */
 static int fx_wide(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_VRAM_BYTES], const GenesisRasterFrameState *raster, const GenesisFrameExtension *target, const GenesisExtensionResult *result, uint8_t *out) {
   GenesisFrameExtension t = *target;
@@ -435,6 +464,7 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
   const GenesisFrameArtifact *suppressed = wide && result->sprites_suppressed != 0U ? genesis_vdp_sprite_suppressed_native() : NULL;
   int moving, saved = 0, ok = 1, i;
   fx->ready = 0;
+  fx->finished_only = 0U;
   ++fx->frames;
   fx_record(c, vram, raster, fx->shim_vram_scratch);
   if (wide) {
@@ -445,7 +475,7 @@ static void fx_produce(GenesisViewerEffects *fx, const uint8_t vram[GENESIS_VDP_
   }
   fx->current ^= 1U;
   if (!c->valid || w != c->width || h != c->height) { ++fx->flat_frames; return; }   /* interlace: no effects */
-  if (wide && result->vsprite.status != 0U) { ++fx->flat_frames; return; }           /* composed virtual sprites belong to the finished frame only */
+  if (wide && result->vsprite.status != 0U) { ++fx->flat_frames; fx->finished_only = 1U; return; }   /* composed virtual sprites belong to the finished frame only: no second view, but its pictures can be blended */
   sv_fx_plan(fx->target_mhz, fx->guest_mhz, &fx->next_offset, &fx->plan);
   moving = fx->target_mhz != 0U && fx_continuous(p, c);
   if (!moving) for (i = 0; i < fx->plan.count; ++i) fx->plan.phase[i] = 65536U;   /* a cut: the new picture, at once and whole */
@@ -539,7 +569,9 @@ static void fx_free(GenesisViewerEffects *fx) {
   unsigned i;
   for (i = 0U; i < SV_FX_VIEWS_MAX; ++i) free(fx->view[i].native);
   free(fx->scratch);
-  fx->scratch = NULL;
+  free(fx->flat);
+  fx->scratch = fx->flat = NULL;
+  fx->flat_bytes = 0U;
   memset(fx->view, 0, sizeof fx->view);
 }
 #endif

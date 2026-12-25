@@ -31,5 +31,6 @@ sharp display. A filter over finished pixels has to guess motion and depth. The 
 - An in-between picture is exact: `genesis_viewer_effects_test` compares it byte for byte with what the VDP draws when the registers and the sprite table really hold the positions in between.
 - Smooth Motion delays the picture by up to one frame, because the end of a movement must be known.
 - A bitmap that the game redraws (software scaling, rotation, a palette fade) has no motion to follow and steps at the game's rate.
-- Interlace mode 2 and frames that carry virtual sprites are shown without effects.
+- Interlace mode 2 is shown without effects. A frame that carries virtual sprites has no second view, so it gets no in-between picture, stereo view or volume; Dither Blending needs none and blends its finished
+  pictures, the virtual sprites included.
 - Each extra view costs one more render of the frame.

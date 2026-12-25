@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "virtual_sprite.h"
 #include "viewer_effects.h"
 
 static int failures = 0;
@@ -320,6 +321,32 @@ static void test_inert(void) {
   CHECK(!fx_active(&fx), "all off is inactive");
 }
 
+/* A frame with composed virtual sprites has no second view, but Dither Blending still applies to the pictures it is presented with, whatever their sizes; no other effect does, and only for that frame. */
+static void test_virtual_sprites(void) {
+  const Place c = {92, 56, 16, 6, {58, 196, -10}, {50, 90, 104}, 48U};
+  static uint8_t in[24U * 16U * 3U], want[sizeof in];
+  const uint8_t *out;
+  size_t i;
+  for (i = 0U; i < sizeof in; ++i) in[i] = (uint8_t)((i / 3U + i / 72U) % 2U * 200U + i % 3U);
+  build(&a, &c, 1);
+  reset(119840U, SV_STEREO_GREEN_MAGENTA);
+  fx.blend = SV_BLEND_CHECKER;
+  a.result.vsprite.status = (uint8_t)GENESIS_VSPRITE_STATUS_COMPOSED;
+  run(&a);
+  CHECK(!fx.ready && fx_finished_begin(&fx, sizeof in), "no second view, but the finished pictures are to be blended");
+  CHECK(sv_fx_blend(in, want, 24, 16, 72U, SV_BLEND_CHECKER) > 0U && (out = fx_finished(&fx, FX_FINISHED_WIDE, in, 24U, 16U, 72U)) != NULL && out != in && memcmp(out, want, sizeof want) == 0, "a finished picture is blended into a copy");
+  CHECK(fx_finished(&fx, FX_FINISHED_ACTORS, NULL, 24U, 16U, 72U) == NULL && memcmp(out, want, sizeof want) == 0, "a picture the frame does not have stays absent");
+  CHECK(!fx_finished_begin(&fx, sizeof in), "once per frame");
+  fx.blend = SV_BLEND_OFF;
+  run(&a);
+  CHECK(!fx_finished_begin(&fx, sizeof in), "with Dither Blending off the frame is shown as it is");
+  fx.blend = SV_BLEND_CHECKER;
+  run(&a);
+  a.result.vsprite.status = 0U;
+  run(&a);
+  CHECK(fx.ready && !fx_finished_begin(&fx, sizeof in), "a frame without them has its own views, blended there");
+}
+
 /* ADR 0379. What a rank means, without the code that makes it: a scene in which only the named layer exists shows the same colour at that pixel, and the renderer's own priority class agrees. */
 static void only_layer(Scene *s, const Scene *from, int layer) {   /* 0 = Plane A, 1 = Plane B, 2 = sprites */
   unsigned i;
@@ -388,6 +415,7 @@ int main(void) {
   test_provider();
   test_window_band();
   test_inert();
+  test_virtual_sprites();
   fx_free(&fx);
   if (failures == 0) puts("genesis_viewer_effects_test: ok");
   return failures != 0;

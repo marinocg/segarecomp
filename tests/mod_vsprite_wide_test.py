@@ -9,9 +9,11 @@ whole set with SIDE_PRIORITY only without class data; ADR 0312: with the produce
 pixels that reached the presented frame); a side treatment that replaces the columns (Comfort, Borders), Original (no columns) and an aspect outside the declaration present nothing in a margin and credit nothing;
 a set never outlives its frame. Two demonstrations draw a sprite in a 32:9 side column, one per authoring route.
 usage: mod_vsprite_wide_test.py <segarecomp-cli> <C compiler> <source root> <SDL3 prefix>"""
+import ctypes
 import importlib.util
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import time
@@ -189,6 +191,35 @@ def main():
         shots = sorted(cap.glob("*.bmp"))
         seen = [surface_from_bmp(read_bmp(q), side)[154][side - 24 + 3] == rgb(AUTHORED_PALETTE[1]) for q in shots]
         check(len(shots) == 4 and seen in ([True, False, True, False], [False, True, False, True]), f"a margin sprite submitted for one frame is gone on the next: {seen}")
+
+        # ---- Dither Blending (ADR 0377): a frame with virtual sprites has no second view, but its finished picture and columns are blended, the sprites included ----
+        shim = tmp / "blend.c"
+        shim.write_text('#include "sv_effects.h"\nsize_t blend(const uint8_t *in, uint8_t *out, int w, int h) { return sv_fx_blend(in, out, w, h, (size_t)w * 3u, SV_BLEND_CHECKER); }\n')
+        made = subprocess.run([compiler, "-std=c11", "-O1", "-shared", "-fPIC", "-I", str(root / "libs/viewer/include"), "-o", str(tmp / "blend.so"), str(shim)], text=True, capture_output=True)
+        check(made.returncode == 0, f"the blend shim compiles: {made.stderr[-300:]}")
+        blend_c = ctypes.CDLL(str(tmp / "blend.so")).blend
+        blend_c.argtypes, blend_c.restype = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int), ctypes.c_size_t
+
+        def blended(rows):
+            w = len(rows[0])
+            out = ctypes.create_string_buffer(w * len(rows) * 3)
+            blend_c(b"".join(bytes(px) for row in rows for px in row), out, w, len(rows))
+            return [[tuple(out.raw[(y * w + x) * 3:(y * w + x) * 3 + 3]) for x in range(w)] for y in range(len(rows))]
+
+        for name, case, ratio, x0 in (("picture", "both", "16:9", 216), ("column", "wide_verified", "16:9", 330), ("original", "both", None, 216)):
+            near = side_of(16, 9) if ratio else 0
+            at = near + x0
+            dots = tmp / "blend.cfg"
+            dots.write_text(cfg_text(ratio) + "video.blend=1\n")
+            sharp, _ = play(state, "sharp-" + name, case, ratio, side=near)
+            soft, rep = play(state, "soft-" + name, case, ratio, side=near, extra={"SEGARECOMP_VIEWER_SETTINGS": str(dots)})
+            want, inner = blended(sharp), blended([row[near:near + 320] for row in sharp])
+            for y in range(H):
+                want[y][near:near + 320] = inner[y]
+            top = 0 if ratio else 40   # the viewer's own notice lies over the first rows of the 4:3 run; it is drawn after the blending
+            wrong = sum(1 for y in range(top, H) for x in range(320 + 2 * near) if soft[y][x] != want[y][x])
+            check(sharp[top:] != soft[top:] and wrong == 0 and vs(rep).get("presented", 0) > 0, f"{name}: Dither Blending blends the composed picture and both columns ({wrong} pixels differ, changed {sharp != soft})")
+            check(sharp[153][at + 3] != soft[153][at + 3], f"{name}: a dithered sprite is blended there: {sharp[153][at + 3]} {soft[153][at + 3]}")
 
         # ---- the picture space and every T008 golden are untouched (the whole picture is byte-identical to a run with no side) ----
         img, _ = play(plain, "abi1-32x9-picture-space", "wide_picture_space", "32:9", side=side)
