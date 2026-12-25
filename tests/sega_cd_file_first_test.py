@@ -73,6 +73,76 @@ def tree_digest(directory):
     return h.hexdigest()
 
 
+def disc_files(fx):
+    """(data track digest, {(sha256, size) of every ISO9660 file of the fixture disc})"""
+    cue = fx / "disc" / "disc.cue"
+    tree = json.loads(subprocess.run([SEGARECOMP, "sega-cd", "inspect", "--cue", str(cue), "--iso-tree"], check=True, capture_output=True, text=True).stdout)
+    track = tree["tracks"][0]
+    raw = (fx / "disc" / tree["files"][track["file"]]["name"]).read_bytes()
+    size, skip = track["sector_size"], 16 if track["sector_size"] == 2352 else 0
+    data = b"".join(raw[track["file_offset"] + i * size + skip:][:2048] for i in range(track["sector_count"]))
+    files = [data[e["block"] * 2048:][:e["size"]] for e in tree["iso9660"]["entries"] if not e["directory"]]
+    return hashlib.sha256(data).hexdigest(), {hashlib.sha256(f).hexdigest(): len(f) for f in files}
+
+
+def disc_map(path, disc, sizes, ranges):
+    """A map naming each digest of `ranges`; an empty list names the file as holding no code."""
+    names = {sha: "f%d" % i for i, sha in enumerate(sorted(ranges))}
+    path.write_text(json.dumps({"format": "segarecomp-recompilation-map", "schema": 1, "platform": "sega-cd", "identity": {"disc": disc},
+                                "provenance": {"tool": "test", "tool_version": "1", "human_reviewed": False, "evidence": "runtime-observed"},
+                                "sources": [{"id": names[sha], "kind": "disc-file", "size": "0x%x" % sizes[sha], "sha256": sha} for sha in sorted(ranges)],
+                                "code": [{"source": names[sha], "ranges": [["0x%x" % b, "0x%x" % e] for b, e in ranges[sha]]} for sha in sorted(ranges) if ranges[sha]]}))
+    return path
+
+
+def covered(program, fx, choice, out):
+    """{image digest: [executed offsets]} of one run (`--image-coverage`)."""
+    extra = ["--set", "main:d7=%d" % choice] if choice else []
+    subprocess.run([str(program), "--disc-dir", str(fx / "disc"), "--bios", str(fx / "bios.bin"), "--instruction-budget", BUDGET, "--image-coverage", str(out), *extra],
+                   check=True, capture_output=True, text=True, timeout=300)
+    found = {}
+    for line in out.read_text().split("\n"):
+        if line:
+            sha, offset = line.split()
+            found.setdefault(sha, []).append(int(offset, 16))
+    return found
+
+
+def maps(tmp, cache, fx, mark, prog, info):
+    """ADR 0404: a recompilation map narrows the compiled files, never adds to them, and is checked against the disc."""
+    disc, sizes = disc_files(fx)
+    reached = {choice: covered(prog, fx, choice, tmp / ("cov%d" % choice)) for choice in (0, 2, 3)}
+    modules = {choice: [sha for sha in reached[choice] if sha in sizes] for choice in (0, 2, 3)}
+    check(all(len(modules[c]) == 1 for c in modules) and len({modules[c][0] for c in modules}) == 3, "image coverage: every route reports the offsets of its own module file")
+    a, b, c = (modules[k][0] for k in (0, 2, 3))
+    hull = lambda offsets: [(min(offsets), min(max(offsets) + 10, sizes_of) & ~1)]
+    ranges = {}
+    for choice, sha in ((0, a), (3, c)):
+        sizes_of = sizes[sha]
+        ranges[sha] = hull(reached[choice][sha])
+    ranges[b] = []
+    good = disc_map(tmp / "good.map.json", disc, sizes, ranges)
+    done, mapped = build(fx, tmp / "n-map", cache, "--static-discovery", "0", "--file-first", "structural", "--recompilation-map", str(good))
+    program = tmp / "n-map" / ("program" + EXE)
+    used = (mapped or {}).get("file_first", {}).get("map") or {}
+    check(done.returncode == 0 and used.get("files_named") == 3 and used.get("files_dropped") == 1 and used.get("offsets_after", 0) < used.get("offsets_before", 0)
+          and mapped["file_first"]["images"] == info["images"] - 1 and mapped["file_first"]["compiled_offsets"] < info["compiled_offsets"],
+          "map: the named file without code is dropped, the named ones are narrowed, the others are untouched")
+    r0, w0 = run(program, fx, 0)
+    r3, w3 = run(program, fx, 3)
+    r2, w2 = run(program, fx, 2)
+    check(r0["result"] == "idle" and w0[3] == mark["A"] and r3["result"] == "idle" and w3[5] == mark["C"], "map: the mapped modules run as without a map")
+    check(r2["stop"]["class"] != "none" and w2[1] == 0, "map: a module the map declares to hold no code stops typed, never runs")
+    other = disc_map(tmp / "other.map.json", "0" * 64, sizes, ranges)
+    broken = tmp / "broken.map.json"
+    broken.write_text(good.read_text().replace('"schema": 1', '"schema": 2'))
+    for label, path, why in (("another disc", other, "MAP_OTHER_DISC"), ("a broken document", broken, "MAP_INVALID")):
+        done, report = emit(fx, tmp / "e-map", "--file-first", "structural", "--recompilation-map", str(path))
+        check(done.returncode != 0 and report and report.get("error") == why, "map for %s is refused: %s" % (label, why))
+    done, report = emit(fx, tmp / "e-map2", "--recompilation-map", str(good))
+    check(done.returncode != 0 and report and report.get("error") == "MAP_REQUIRES_FILE_FIRST", "a map without file-first is refused")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="scd-file-first-") as tmp:
         tmp = pathlib.Path(tmp)
@@ -121,6 +191,8 @@ def main():
         check(d0["binds"] == 2 and d0["policy"] == info["policy"] and d0["images"] == 5 and d0["candidate_bytes"] == info["admitted_bytes"] and d0["compiled_offsets"] == info["compiled_offsets"],
               "the run report names the policy and the compiled inventory (candidate bytes, compiled offsets)")
         check(d3["events"][0]["kind"] == "bound" and d3["scan_bytes"] <= (8192 + 32768) * 3, "binding cost is bounded by the delivered candidate bytes searched (no per-instruction scan)")
+
+        maps(tmp, cache, fx, mark, prog, info)
 
         # ---- SEG-101 (ADR 0228): compiled / bound / executed / previously unvisited are different facts; the per-image account is observer-only ----
         def ids(report, key="exercised"):

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "segarecomp/disc_map.hpp"
 #include "segarecomp/machine/sega_cd/dynamic_images.hpp"
 #include "segarecomp/machine/sega_cd/file_candidates.hpp"
 
@@ -57,5 +58,16 @@ struct FileFirstSelection {
 // Deterministic: the same disc and limits give the same selection. The budget (when set) admits files by descending structural density
 // (closure-valid offsets per byte), ties by ascending logical block.
 [[nodiscard]] FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPolicy policy, const FileFirstLimits &limits);
+
+// ADR 0404: what a recompilation map left of a selection.
+struct DiscMapApplied {
+  std::uint64_t files_named{};      // selected images the map names
+  std::uint64_t files_dropped{};    // of those, images with no offset left
+  std::uint64_t offsets_before{}, offsets_after{};
+};
+
+// Narrows each selected image the map names (by the digest of its bytes) to the map's ranges; an image it does not name is untouched. The map never adds an
+// offset the policy did not select. `map_sha256` enters the policy name, and so the program identity.
+[[nodiscard]] DiscMapApplied apply_disc_map(FileFirstSelection &selection, const segarecomp::disc_map::Map &map, const std::string &map_sha256);
 
 }  // namespace segarecomp::machine::sega_cd

@@ -121,6 +121,22 @@ void scd_dynamic_release(ScdMachine *m) {
   }
 }
 
+/* ADR 0404: what a map producer needs - for every image through which code retired, one line per source offset: "<sha256 of the image> <offset hex>".
+ * The offsets are the ones scd_dyn_account already notes, so recording costs nothing more. */
+int scd_dynamic_write_coverage(const ScdMachine *m, const char *path) {
+  const ScdDynamicProgram *p = scd_dyn_registered;
+  uint32_t i, offset;
+  FILE *f = fopen(path, "w");
+  if (f == NULL) return 1;
+  for (i = 0; p != NULL && i < p->image_count && i < SCD_DYN_MAX_IMAGES; ++i) {
+    const uint32_t slot = scd_dyn_slot(i);
+    if (m->dyn.image_seen[slot] == NULL) continue;
+    for (offset = 0U; offset < p->images[i].length; offset += 2U)
+      if (scd_dyn_bit_get(m->dyn.image_seen[slot], offset >> 1)) fprintf(f, "%s %X\n", p->images[i].sha256, offset);
+  }
+  return fclose(f) != 0;
+}
+
 /* The image bytes [offset, offset + length) into `out`, or 0 when a sector cannot be read. */
 static int scd_dyn_image_read(ScdMachine *m, const ScdDynamicImage *img, uint32_t offset, uint32_t length, uint8_t *out) {
   uint32_t done = 0U;

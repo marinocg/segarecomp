@@ -1,4 +1,5 @@
 #include "sega_cd_command.hpp"
+#include "segarecomp/disc_map.hpp"
 
 #include "sega_cd_aot.hpp"
 
@@ -358,6 +359,7 @@ bool static_extent_is_proven(const segarecomp::DiscImage &disc, scd::Processor p
 struct FileFirstRequest {
   bool enabled = false;
   scd::FileFirstPolicy policy = scd::FileFirstPolicy::structural;
+  std::string map_path;   // ADR 0404: `--recompilation-map`; "" = none
   scd::FileFirstLimits limits;
   // SEG-148-T015 (ADR 0361), used by `mod disc-build` only: files (track-1 byte offset, length) whose compiled image the report states, and, for a patched disc, the base the main CPU may bind them at (0 = only report).
   struct File { std::uint32_t offset, length, main_base; };
@@ -563,10 +565,25 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
     inputs.admissions.push_back(std::move(a));
   }
   scd::FileFirstSelection selection;
+  std::string map_report;
+  if (!file_first.map_path.empty() && !file_first.enabled) return bad("map", "MAP_REQUIRES_FILE_FIRST");
   if (file_first.enabled && aot_request) return bad("file_first", "incompatible_with_experimental_aot_policy");   // the experimental selector is never an image authority and is not combined with dynamic images
   if (file_first.enabled) {  // SEG-100: the candidate files are chosen from the verified disc by the generic policy, compiled before launch, bound at run time
     selection = scd::select_file_first_images(disc, file_first.policy, file_first.limits);
     if (selection.enumeration != scd::FileCandidateError::none) return bad("file_first", scd::file_candidate_error_name(selection.enumeration));
+    if (!file_first.map_path.empty()) {   // ADR 0404: the map narrows what this selection compiles; it is checked against this disc and never adds code
+      std::ifstream in(file_first.map_path, std::ios::binary);
+      std::string text(segarecomp::disc_map::kMaxBytes + 1U, '\0');
+      in.read(text.data(), static_cast<std::streamsize>(text.size()));
+      text.resize(static_cast<std::size_t>(in.gcount()));
+      const auto parsed = segarecomp::disc_map::parse(text);
+      if (!parsed.map) return bad("map", "MAP_INVALID");
+      if (parsed.map->disc != segarecomp::disc_map::data_track_digest(disc)) return bad("map", "MAP_OTHER_DISC");
+      const std::string sha = segarecomp::sha256_hex(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(text.data()), text.size()));
+      const scd::DiscMapApplied used = scd::apply_disc_map(selection, *parsed.map, sha);
+      map_report = ",\"map\":{\"sha256\":\"" + sha + "\",\"files_named\":" + std::to_string(used.files_named) + ",\"files_dropped\":" + std::to_string(used.files_dropped) +
+                   ",\"offsets_before\":" + std::to_string(used.offsets_before) + ",\"offsets_after\":" + std::to_string(used.offsets_after) + "}";
+    }
     for (const auto &f : file_first.files) {
       if (f.main_base == 0U) continue;
       const auto found = std::find_if(selection.images.begin(), selection.images.end(), [&](const scd::DynamicImageSpec &s) { return s.track_offset == f.offset && s.bytes.size() == f.length; });
@@ -641,7 +658,7 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
            << ",\"candidate_offsets\":" << d.candidate_offsets << ",\"compiled_offsets\":" << d.compiled_offsets << ",\"unique_encodings\":" << d.unique_encodings
            << ",\"bodies\":" << d.bodies << ",\"refused_encodings\":" << d.refused << ",\"refused_reasons\":{";
     for (std::size_t r = 0; r < d.refused_reasons.size(); ++r) report << (r ? "," : "") << "\"" << d.refused_reasons[r].first << "\":" << d.refused_reasons[r].second;
-    report << "},\"body_units\":" << d.body_units << ",\"body_text_bytes\":" << d.body_text_bytes << ",\"map_text_bytes\":" << d.map_text_bytes;
+    report << "},\"body_units\":" << d.body_units << ",\"body_text_bytes\":" << d.body_text_bytes << ",\"map_text_bytes\":" << d.map_text_bytes << map_report;
     if (!file_first.files.empty()) {   // SEG-148-T015: for each asked file, the compiled image whose bytes are the file's (read here, from the disc this program was built from)
       report << ",\"witness\":[";
       bool first = true;
@@ -687,6 +704,8 @@ int emit(int argc, char **argv) {
       if (value != "all" && value != "structural") { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
       file_first.enabled = true;
       file_first.policy = value == "all" ? scd::FileFirstPolicy::all : scd::FileFirstPolicy::structural;
+    } else if (arg == "--recompilation-map" && i + 1 < argc) {   // ADR 0404
+      file_first.map_path = argv[++i];
     } else if (arg == "--file-first-max-bytes" && i + 1 < argc) {
       const auto v = parse_u32(argv[++i]);
       if (!v || *v < 2U || *v > scd::kDynamicMaxImageBytes) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
