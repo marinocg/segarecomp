@@ -1519,8 +1519,6 @@ static inline void put_big(uint8_t *p, unsigned width, uint32_t v) {
     p[0] = (uint8_t)v;
 }
 
-static const uint8_t lru_keep[] = {7, 0x19, 0x2a, 0x34}, lru_put[] = {0, 0x20, 0x14, 0xb};
-
 static void restless(sat_machine *m, unsigned id) {
   m->idle[id].valid = 0;
   m->idle[id].cool = 8;
@@ -1576,7 +1574,7 @@ static int plain_matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) 
       k->tags[c->fetched_way][set] == ((pc & 0x1ffffc00u) | 4) && pc < 0x20000000u) {
     if (big(k->bytes + c->fetched_way * 1024 + (pc & 1023), 2) != word)
       return 0;
-    k->lru[set] = (k->lru[set] & lru_keep[c->fetched_way]) | lru_put[c->fetched_way];
+    k->lru[set] = (k->lru[set] & sh2_lru_keep[c->fetched_way]) | sh2_lru_put[c->fetched_way];
     return 1;
   }
   uint8_t *p = plain(c->board, pc, 2, 0);
@@ -1586,7 +1584,7 @@ static int plain_matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) 
   if (way >= 0) {
     if (big(k->bytes + way * 1024 + (pc & 1023), 2) != word)
       return 0;
-    k->lru[set] = (k->lru[set] & lru_keep[way]) | lru_put[way];
+    k->lru[set] = (k->lru[set] & sh2_lru_keep[way]) | sh2_lru_put[way];
     c->fetched = pc >> 4;
     c->fetched_way = (unsigned)way;
     return 1; // its own cache: no other master can change it
@@ -1598,6 +1596,41 @@ static int plain_matches(void *ctx, uint32_t image, uint32_t pc, uint16_t word) 
   note(c, p);
   (void)sat_cached(c, pc, p, 1);
   return 1;
+}
+
+// Device accesses that change nothing for anybody else, nor when anything happens. What they
+// read moves only at an event, which ends the stretch: a loop that polls it is a waiting one.
+// (The SCU's transfer status is the exception: beats run inside a stretch.)
+static int quiet_device(sat_chip *c, uint32_t address, unsigned width, int write, uint32_t *value) {
+  sat_machine *m = c->board;
+  const uint32_t a = physical(address);
+  if (address - 0x20000000u >= 0x08000000u || (address & (width - 1)))
+    return 0;
+  if (m->cd && a - SAT_CD_DATA < 0x80000) {
+    sat_cd *cd = m->cd;
+    if (write)
+      return 0;
+    if (a == SAT_CD_DATA) { // its last word raises an interrupt
+      if (cd->put || !cd->buffered || cd->consumed > cd->buffered->length ||
+          cd->buffered->length - cd->consumed <= width)
+        return 0;
+      restless(m, c->id);
+    } else if (a != SAT_HIRQ && (a < SAT_CR1 || a > SAT_CR1 + 12))
+      return 0;
+    return sat_cd_bus(cd, a, width, 0, value) == SH2_OK;
+  }
+  if (a == SAT_TVMD + 4 && width == 2 && !write)
+    return sat_video_bus(m->video, m->now, a, width, 0, value) == SH2_OK;
+  if (a - SAT_V1 < sizeof m->video->v1 || a - SAT_FB < sizeof m->video->fb[0] ||
+      (width > 1 && a - SAT_CRAM < sizeof m->video->cram)) {
+    restless(m, c->id);
+    return sat_video_bus(m->video, m->now, a, width, write, value) == SH2_OK;
+  }
+  if (a == SAT_SCU + 0x7c && width == 4 && !write && c->id == SAT_MASTER) {
+    restless(m, c->id);
+    return sat_scu(m, 0x7c, 4, 0, value) == SH2_OK;
+  }
+  return 0;
 }
 
 static sh2_stop plain_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_t *value) {
@@ -1623,6 +1656,11 @@ static sh2_stop plain_bus(void *ctx, uint32_t address, unsigned width, int write
       *value = c->io.seen = c->io.flags;
       return SH2_OK;
     }
+    if (quiet_device(c, address, width, write, value)) {
+      if (c->io.waits_enabled)
+        c->io.wait = (c->io.wcr >> (2 * ((address >> 25) & 3))) & 3;
+      return SH2_OK;
+    }
     return SH2_BUS_ERROR; // no effect taken: the reference path runs it
   }
   sat_cache *k = &c->io.cache;
@@ -1642,7 +1680,7 @@ static sh2_stop plain_bus(void *ctx, uint32_t address, unsigned width, int write
   }
   if (line) {
     uint8_t *lru = &k->lru[(address >> 4) & 63];
-    *lru = (*lru & lru_keep[way]) | lru_put[way];
+    *lru = (*lru & sh2_lru_keep[way]) | sh2_lru_put[way];
   }
   if (write) {
     if (line)
@@ -1720,6 +1758,14 @@ static int counts(sat_machine *m, uint32_t head, unsigned n) {
 
 // After one instruction: is the CPU back where it was, with nothing changed?
 // Then every further turn is the same until an event or another CPU's write.
+// A loop found at work is left alone for longer and longer.
+static void leave_alone(sat_machine *m, unsigned id) {
+  m->idle[id].valid = 0;
+  m->idle[id].cool = 0;
+  m->idle[id].busy = m->idle[id].busy < 31 ? 2 * m->idle[id].busy + 1 : 31;
+  m->idle[id].skip = m->idle[id].busy;
+}
+
 static void turn(sat_chip *c) {
   sat_machine *m = c->board;
   sh2_state *s = &c->cpu;
@@ -1735,6 +1781,7 @@ static void turn(sat_chip *c) {
       m->idle[id].period = m->idle[id].cost + m->idle[id].wait;
       m->idle[id].step = 0;
       m->idle[id].parked = 1;
+      m->idle[id].busy = 0;
       return;
     } else {
       unsigned n = 0, differ = 0;
@@ -1749,11 +1796,14 @@ static void turn(sat_chip *c) {
         m->idle[id].counter = n;
         m->idle[id].step = s->r[n] - o->r[n];
         m->idle[id].parked = 1;
+        m->idle[id].busy = 0;
         return;
       }
+      leave_alone(m, id);
+      return;
     }
   } else if (m->idle[id].cool) {
-    --m->idle[id].cool;
+    leave_alone(m, id);
     return;
   }
   m->idle[id].at = *s;
@@ -1965,10 +2015,17 @@ static sh2_stop stretch(sat_machine *m) {
         uint64_t before;
         for (;;) {
           before = s->cycles;
-          sh2_span span = {.until = single ? 0 : before + (alone - when),
+          sh2_span span = {.until = before + (alone - when),
+                           .hard = before + (lead ? limit - when : alone - when),
+                           .single = single,
                            .last = UINT64_MAX,
                            .stop = {entry[i], staged[i]},
-                           .wait = &c->io.wait};
+                           .wait = &c->io.wait,
+                           .cache = &c->io.cache,
+                           .turns = m->idle[c->id].skip};
+          if (c->io.waits_enabled)
+            for (unsigned k = 0; k < 4; ++k)
+              span.line_wait[k] = (c->io.wcr >> 2 * k) & 3;
           c->io.wait = 0;
           // MISSING, CHANGED and every refused access come back before any effect.
           status = sh2_burst(s, &span);
@@ -1985,9 +2042,10 @@ static sh2_stop stretch(sat_machine *m) {
             m->idle[c->id].wait += span.waited;
             ++m->idle[c->id].age;
           }
+          m->idle[c->id].skip = span.turns;
           if (status != SH2_BUDGET)
             break;
-          if (!s->pending && s->pc <= span.from) {
+          if (!s->pending && s->pc <= span.from && !span.turns) {
             turn(c);
             if (m->idle[c->id].parked)
               break;

@@ -218,9 +218,20 @@ def catalog(exe, replay_output, generated, counts):
                             "untaken slot exception priority", "cache", "standby", "sleep in slot", "partial frame writes", "undefined data bus effects"])
 
 
+def blocks(exe, cc):
+    """Random code runs as blocks exactly as it does one instruction at a time (ADR 0396)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        code, binary = Path(tmp) / "blocks.c", Path(tmp) / "blocks.exe"
+        code.write_bytes(subprocess.check_output([exe, "--blocks"], timeout=30))
+        subprocess.run([cc, *STRICT_C11, "-I", ROOT / "libs/codegen/c11/include", code, HERE / "sh2_blocks.c", "-o", binary],
+                       check=True, timeout=300)
+        subprocess.run([binary], check=True, timeout=120)
+
+
 def run(exe, cc, mode=None):
     if mode not in (None, "--require-complete"):
         raise ValueError("unknown qualification mode")
+    blocks(exe, cc)
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         def generate():

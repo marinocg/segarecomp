@@ -337,6 +337,7 @@ class Builder {
         const auto &driver = cxx ? o_.cxx_args : o_.cc_args;
         command.insert(command.end(), driver.begin(), driver.end());
         command.insert(command.end(), {cxx ? "-std=c++20" : "-std=c11", "-w", "-O" + o_.optimize});
+        if (!cxx) command.insert(command.end(), {"-fno-stack-protector", "-fno-asynchronous-unwind-tables"});  // two fifths of a generated program otherwise
         for (const char *dir : {"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"}) command.push_back("-I" + (o_.runtime_dir / dir).string());
         const bool host = unit.parent_path() == o_.runtime_dir / "libs/viewer/src";   // the shared in-game viewer (ADR 0120)
         if (cxx || host) material += "\n" + viewer_key_;

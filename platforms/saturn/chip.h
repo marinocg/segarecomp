@@ -1,12 +1,10 @@
 #ifndef SEGARECOMP_SATURN_CHIP_H
 #define SEGARECOMP_SATURN_CHIP_H
+#include "segarecomp/codegen/c11/runtime/sh2_runtime.h"
 #include <stdint.h>
 
 // State belongs to one processor, including its non-coherent cache.
-typedef struct {
-  uint32_t tags[4][64];
-  uint8_t bytes[4096], lru[64], ccr;
-} sat_cache;
+typedef sh2_cache sat_cache;
 
 typedef struct {
   uint32_t src, dst, count, control, vector;

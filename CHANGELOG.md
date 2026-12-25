@@ -9,7 +9,8 @@ Releases are published on the [Releases](../../releases) page. This file records
   segarecomp-patches. The first dream plays from the title screen; the other dreams, the bosses and the ending were only tested by starting them directly. It is not
   claimed playable to completion (ADR 0395).
 * **Saturn, for every title:** sprites and polygons are drawn, and layers mixed, as the reference emulator does, in 24-bit colour; rotating layers are exact; discs may
-  have movie tracks; an analog stick works as Sega's 3D Control Pad where the game reads it; a third or more less time a frame. Save states made before are refused.
+  have movie tracks; an analog stick works as Sega's 3D Control Pad where the game reads it; a third or more less time a frame. SH-2 code
+  is now compiled in blocks (ADR 0396), which makes loading and movies twice as fast and play a little faster; building a game takes about half as long again. Save states made before are refused.
 
 ## v0.13.0 (2026-12-23)
 

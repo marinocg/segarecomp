@@ -123,6 +123,7 @@ struct sat_machine {
     sh2_state at;
     const uint8_t *seen[24];
     unsigned count, age, cool;
+    unsigned busy, skip; // turns found to change something in a row; jumps back not looked at now
     int valid, parked;
     uint64_t wait, period, cost;
     unsigned counter;
