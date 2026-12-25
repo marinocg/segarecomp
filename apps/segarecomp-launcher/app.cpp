@@ -680,7 +680,8 @@ void App::start_cover_download(const std::vector<std::string> &ids, bool silent)
   trace("cover=started count=" + std::to_string(work.size()));
   cover_job_ = std::async(std::launch::async, [work = std::move(work), dir = cache_dir_ / "cover-downloads", covers = covers_dir_, done = &cover_done_, cancel = &cover_cancel_] {
     std::vector<CoverDownload> results;
-    const HttpGet get = curl_http_get();
+    std::string why;
+    const HttpGet get = curl_http_get(&why);
     const bool have_curl = !remote::system_curl().empty();
     for (const auto &[id, item] : work) {
       if (cancel->load()) break;
@@ -691,7 +692,7 @@ void App::start_cover_download(const std::vector<std::string> &ids, bool silent)
         const CoverFetch fetched = fetch_libretro_cover(item.second, dir, get);
         r.matched_name = fetched.matched_name;
         r.source = fetched.source;
-        if (!fetched.ok) r.error = fetched.error;
+        if (!fetched.ok) r.error = fetched.unreachable && !why.empty() ? "Libretro thumbnails could not be reached: " + why + "." : fetched.error;
         else {  // the same validation as a local image (PNG/JPEG signature, size and dimensions), then an atomic copy
           const CoverImport imported = import_cover(fetched.image, covers, item.first);
           if (imported.ok) r.file_name = imported.file_name;

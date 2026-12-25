@@ -136,6 +136,8 @@ def main():
                     reply(h, body, announced=False)
                     for _ in range(256):
                         h.wfile.write(b"x" * 65536)
+                elif h.path == "/forbidden":
+                    reply(h, b"no", status=403)
                 elif h.path == "/redirect-https":
                     reply(h, b"", status=302, headers=[("Location", "/ok")])
                 elif h.path == "/redirect-http":

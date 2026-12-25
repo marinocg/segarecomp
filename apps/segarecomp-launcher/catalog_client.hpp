@@ -117,16 +117,17 @@ enum class State {
 [[nodiscard]] int compare_versions(const std::string &a, const std::string &b);
 
 // ---- transport ----
-enum class Fetch { ok, unavailable, too_large, cancelled };
+enum class Fetch { ok, unavailable, too_large, cancelled, not_found };   // not_found: the server answered 404 or 410; anything less certain is unavailable
 struct Progress {
   std::atomic<std::uint64_t> received{0};
   std::atomic<bool> cancel{false};
+  std::string detail;   // why the last transfer failed, in curl's words. Written by the worker that transfers; read by others only once that worker has ended.
 };
 // One HTTPS GET into `out`, never writing more than `max_bytes`. Anything but Fetch::ok leaves no file.
 using Transport = std::function<Fetch(const std::string &url, const std::filesystem::path &out, std::uint64_t max_bytes, Progress &progress)>;
 // The system curl (fixed argument list, no shell, no user configuration file, https only also across redirects, time limits); the byte limit is
 // enforced here while streaming, whatever the server announces. `ca_file` replaces the system trust store (tests with a local fixture server).
-[[nodiscard]] Transport curl_transport(std::filesystem::path ca_file = {});
+[[nodiscard]] Transport curl_transport(std::filesystem::path ca_file = {}, int max_seconds = 120);
 // The system curl, or "" when this machine has none.
 [[nodiscard]] std::filesystem::path system_curl();
 

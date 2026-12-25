@@ -193,7 +193,7 @@ int run_tests() {
     expect(pick_libretro_name(CoverQuery{"genesis", {"Unknown Game"}, {}, {"USA"}}, listing).empty(), "no match is no guess");
   }
   step("the download sequence, with a fake transport");
-  {  // the download sequence, with a fake transport: listing first, official host before the mirror, 404 final, unreachable hosts skipped
+  {  // the download sequence, with a fake transport: listing first, official host before the mirror, unreachable or emptied hosts skipped
     const fs::path work = dir / "cover-work";
     std::vector<std::string> calls;
     std::map<std::string, int> answers;
@@ -222,22 +222,54 @@ int run_tests() {
     calls.clear();
     answers = {{official, 1}, {mirror, 0}};
     f = fetch_libretro_cover(q, work, fake);
-    expect(!f.ok && calls.size() == 1 && !fs::exists(work / "download.img"), "a 404 from Libretro is final (the mirror is not asked), no file left: " + f.error);
+    expect(f.ok && calls.size() == 2 && calls[1] == mirror, "a 404 from Libretro is not final either: the mirror is asked");
+    calls.clear();
+    answers = {{official, 1}, {mirror, 1}};
+    f = fetch_libretro_cover(q, work, fake);
+    expect(!f.ok && !f.unreachable && calls.size() == 2 && !fs::exists(work / "download.img") && f.error.find("No Libretro box art") == 0, "neither host has it: said as such, no file left: " + f.error);
+    // Libretro's host serving an empty index and a 404 for every image (December 2026): one request there, then everything comes from the mirror
+    const std::string github = "https://api.github.com/repos/libretro-thumbnails/Sega_-_Mega_Drive_-_Genesis/git/trees/master:Named_Boxarts";
+    const std::string raw = "https://raw.githubusercontent.com/libretro-thumbnails/Sega_-_Mega_Drive_-_Genesis/master/Named_Boxarts/";
+    {
+      calls.clear();
+      fs::remove(work / "libretro-genesis.txt");
+      std::map<std::string, std::string> bodies = {{listing_url, "<html><h1>Index of /</h1></html>"},
+          {github, "{\"tree\":[{\"path\":\"Lion Tale, The (World).png\",\"type\":\"blob\"},{\"path\":\"old\",\"type\":\"tree\"},{\"path\":\"Space Pilot (Europe).png\",\"type\":\"blob\"}]}"},
+          {raw + "Lion%20Tale%2C%20The%20%28World%29.png", "Lion Tale, The (USA).png"}, {raw + "Lion%20Tale%2C%20The%20%28USA%29.png", "PNG"}};
+      const HttpGet emptied = [&](const std::string &url, const fs::path &out) {
+        calls.push_back(url);
+        const auto it = bodies.find(url);
+        if (it == bodies.end()) return 1;
+        spit(out, it->second);
+        return 0;
+      };
+      f = fetch_libretro_cover(CoverQuery{"genesis", {"THE LION TALE"}, {"liontale.md"}, {"USA"}}, work, emptied);
+      expect(f.ok && f.used_index && f.matched_name == "Lion Tale, The (World)" && slurp(f.image) == "PNG", "the mirror's own listing finds the name, and a linked image is followed: " + f.error);
+      expect(calls.size() == 4 && std::count_if(calls.begin(), calls.end(), [](const std::string &u) { return u.find("thumbnails.libretro.com") != std::string::npos; }) == 1, "one request to the emptied host, three to the mirror");
+      calls.clear();
+      expect(fetch_libretro_cover(CoverQuery{"genesis", {"SPACE PILOT"}, {}, {"Europe"}}, work, emptied).ok == false && calls.size() == 2, "the next game reuses the saved listing");
+      calls.clear();
+      fs::remove(work / "libretro-genesis.txt");
+      bodies.erase(github);   // GitHub's request limit: no listing at all, so the likely names are tried on the mirror alone
+      f = fetch_libretro_cover(CoverQuery{"genesis", {"THE LION TALE"}, {"liontale.md"}, {"USA"}}, work, emptied);
+      expect(f.ok && !f.used_index && f.matched_name == "Lion Tale, The (World)", "an article written last is among the names tried: " + f.error);
+      expect(calls.size() <= 26 && std::count_if(calls.begin(), calls.end(), [](const std::string &u) { return u.find("thumbnails.libretro.com") != std::string::npos; }) == 1, "no name is asked of the emptied host");
+    }
     calls.clear();
     fs::remove(work / "libretro-genesis.txt");
-    answers = {};  // no listing (e.g. blocked): candidate probing; every name 404 on Libretro
+    answers = {};  // no listing anywhere: candidate probing; every name 404
     f = fetch_libretro_cover(q, work, fake);
-    expect(!f.ok && !f.used_index && calls.size() == 1 + libretro_cover_candidates(q).size() && f.error.find("No Libretro box art") == 0, "probing tries each candidate once");
+    expect(!f.ok && !f.used_index && calls.size() == 2 + libretro_cover_candidates(q).size() && f.error.find("No Libretro box art") == 0, "probing tries each candidate once");
     calls.clear();
-    answers = {{listing_url, 2}};
+    answers = {{listing_url, 2}, {github, 2}};
     for (const auto &name : libretro_cover_candidates(q)) answers[listing_url + percent_encode(name) + ".png"] = 2;
-    answers["https://raw.githubusercontent.com/libretro-thumbnails/Sega_-_Mega_Drive_-_Genesis/master/Named_Boxarts/" + percent_encode(libretro_cover_candidates(q)[2]) + ".png"] = 0;
+    answers[raw + percent_encode(libretro_cover_candidates(q)[2]) + ".png"] = 0;
     f = fetch_libretro_cover(q, work, fake);
-    expect(f.ok && !f.used_index && f.matched_name == libretro_cover_candidates(q)[2] && calls.size() == 1 + 1 + 3, "Libretro unreachable: asked once, then the mirror probes in order");
+    expect(f.ok && !f.used_index && f.matched_name == libretro_cover_candidates(q)[2] && calls.size() == 2 + 1 + 3, "Libretro unreachable: asked once, then the mirror probes in order");
     calls.clear();
     const HttpGet down = [&](const std::string &url, const fs::path &) { calls.push_back(url); return 2; };
     f = fetch_libretro_cover(q, work, down);
-    expect(!f.ok && calls.size() == 3 && f.error.find("could not be reached") != std::string::npos, "both hosts down: three requests, then a plain reason");
+    expect(!f.ok && f.unreachable && calls.size() == 4 && f.error.find("could not be reached") != std::string::npos, "both hosts down: four requests, then a plain reason");
     expect(!fetch_libretro_cover(CoverQuery{"dreamcast", {"X"}, {}, {}}, work, down).ok, "unknown platform refused");
     {  // SEG-109-T004: the same Libretro workflow serves a Sega CD game: its own thumbnail tree, matched by title / CUE file name, listing cached per platform
       std::vector<std::string> scd_calls;

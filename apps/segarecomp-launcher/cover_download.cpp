@@ -2,8 +2,7 @@
 #include "private_file.hpp"
 
 #include "covers.hpp"
-
-#include <SDL3/SDL.h>
+#include "json_lite.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -19,6 +18,7 @@ namespace launcher {
 namespace {
 
 constexpr auto kListingMaxAge = std::chrono::hours(24 * 7);
+constexpr std::size_t kMaxDownload = 8U << 20U;
 
 // The region tags Libretro's Sega box arts use most, in a neutral order; reordered by the user's preferences.
 const std::vector<std::string> kRegionTags = {
@@ -210,6 +210,8 @@ std::vector<std::string> libretro_cover_candidates(const CoverQuery &query, std:
     bases.push_back(title_case(collapse_spaces(title), true));
     bases.push_back(title_case(collapse_spaces(title)));
     bases.push_back(collapse_spaces(title));
+    // No-Intro files a leading article last: "Lion King, The".
+    if (const std::string cased = title_case(collapse_spaces(title), true); lower(cased.substr(0, 4)) == "the ") bases.push_back(cased.substr(4) + ", The");
   }
   std::vector<std::string> tags;
   for (const auto &region : query.preferred_regions) {
@@ -259,6 +261,34 @@ std::string pick_libretro_name(const CoverQuery &query, const std::vector<std::s
   return best;
 }
 
+std::vector<std::string> parse_mirror_listing(const std::string &json) {
+  std::vector<std::string> names;
+  const auto root = json::parse(json, nullptr, json::Duplicates::keep_last, kMaxDownload);
+  const json::Value *tree = root ? root->get("tree") : nullptr;
+  if (tree == nullptr || !tree->is_array()) return names;
+  for (const auto &item : tree->items) {
+    std::string path = item.str("path");
+    if (item.str("type") != "blob" || path.size() <= 4 || lower(path.substr(path.size() - 4)) != ".png" || path.find('/') != std::string::npos) continue;
+    path.erase(path.size() - 4);
+    names.push_back(std::move(path));
+  }
+  return names;
+}
+
+namespace {
+
+// In the mirror a second name of the same art is a link, and raw.githubusercontent.com serves a link as its text: the other file's name.
+std::string linked_name(const fs::path &file) {
+  std::error_code ec;
+  if (const auto size = fs::file_size(file, ec); ec || size < 5 || size > 255) return {};
+  const std::string text = read_text(file);
+  if (lower(text.substr(text.size() - 4)) != ".png" || text.find('/') != std::string::npos || text.find('\\') != std::string::npos) return {};
+  if (std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x20U; })) return {};
+  return text.substr(0, text.size() - 4);
+}
+
+}  // namespace
+
 CoverFetch fetch_libretro_cover(const CoverQuery &query, const fs::path &work_dir, const HttpGet &get) {
   CoverFetch out;
   const std::string system = libretro_system_dir(query.platform_id);
@@ -266,6 +296,9 @@ CoverFetch fetch_libretro_cover(const CoverQuery &query, const fs::path &work_di
   std::error_code ec;
   fs::create_directories(work_dir, ec);
   if (!fs::is_directory(work_dir, ec)) { out.error = "The download folder cannot be created."; return out; }
+  const std::string official = "https://thumbnails.libretro.com/" + percent_encode(system) + "/Named_Boxarts/";
+  const std::string mirror = "https://raw.githubusercontent.com/libretro-thumbnails/" + mirror_system_dir(system) + "/master/Named_Boxarts/";
+  bool official_up = true, mirror_up = true;
 
   // The directory listing (one request a week) turns a fuzzy title into the exact thumbnail name.
   std::vector<std::string> listing;
@@ -277,7 +310,12 @@ CoverFetch fetch_libretro_cover(const CoverQuery &query, const fs::path &work_di
   }
   if (listing.empty()) {
     const fs::path page = work_dir / "listing.html";
-    if (get("https://thumbnails.libretro.com/" + percent_encode(system) + "/Named_Boxarts/", page) == 0) listing = parse_libretro_listing(read_text(page));
+    const int answer = get(official, page);
+    if (answer == 0) listing = parse_libretro_listing(read_text(page));
+    if (listing.empty()) {
+      if (answer != 2) official_up = false;   // it answers, but without its files: every image there would be a 404 too
+      if (get("https://api.github.com/repos/libretro-thumbnails/" + mirror_system_dir(system) + "/git/trees/master:Named_Boxarts", page) == 0) listing = parse_mirror_listing(read_text(page));
+    }
     fs::remove(page, ec);
     if (!listing.empty()) {
       std::string text;
@@ -298,61 +336,41 @@ CoverFetch fetch_libretro_cover(const CoverQuery &query, const fs::path &work_di
   }
 
   const fs::path image = work_dir / "download.img";
-  const std::string mirror = "https://raw.githubusercontent.com/libretro-thumbnails/" + mirror_system_dir(system) + "/master/Named_Boxarts/";
-  bool official_up = true, mirror_up = true;
+  int official_misses = 0;
+  bool answered = false;   // some host said "no such image", so the network works
   for (const auto &name : names) {
-    const std::string file = percent_encode(name) + ".png";
-    int result = 2;
+    const auto file_of = [](const std::string &n) { return percent_encode(n) + ".png"; };
     if (official_up) {
       fs::remove(image, ec);
-      result = get("https://thumbnails.libretro.com/" + percent_encode(system) + "/Named_Boxarts/" + file, image);
+      const int result = get(official + file_of(name), image);
       if (result == 0) { out.ok = true; out.image = image; out.matched_name = name; out.source = "thumbnails.libretro.com"; return out; }
-      if (result == 2) official_up = false;
+      answered = answered || result == 1;
+      if (result == 2 || ++official_misses == 3) official_up = false;   // three guesses missed: the mirror holds the same files, so the rest is asked once
     }
-    if (result == 2 && mirror_up) {  // the mirror is asked only while the official host cannot be reached (a 404 there is final)
+    if (mirror_up) {
       fs::remove(image, ec);
-      result = get(mirror + file, image);
+      int result = get(mirror + file_of(name), image);
+      if (result == 0)
+        if (const std::string other = linked_name(image); !other.empty()) result = get(mirror + file_of(other), image);
       if (result == 0) { out.ok = true; out.image = image; out.matched_name = name; out.source = "raw.githubusercontent.com (libretro-thumbnails)"; return out; }
+      answered = answered || result == 1;
       if (result == 2) mirror_up = false;
     }
     if (!official_up && !mirror_up) break;
   }
   fs::remove(image, ec);
-  if (!official_up && !mirror_up) out.error = "Libretro thumbnails could not be reached (offline, blocked, or curl is not available).";
+  if (!answered || (!official_up && !mirror_up)) out.error = "Libretro thumbnails could not be reached (offline, blocked, or curl is not available).";
   else out.error = "No Libretro box art was found for \"" + names.front() + "\". Rename the game to its usual English title and try again, or choose a local image.";
+  out.unreachable = !answered || (!official_up && !mirror_up);
   return out;
 }
 
-HttpGet curl_http_get() {
-  return [](const std::string &url, const fs::path &out) -> int {
-    if (url.rfind("https://", 0) != 0) return 2;
-    const fs::path curl = remote::system_curl();
-    if (curl.empty()) return 2;
-    const auto curl_u8 = curl.u8string(), out_u8 = out.u8string();
-    const std::string curl_s(reinterpret_cast<const char *>(curl_u8.data()), curl_u8.size()), out_s(reinterpret_cast<const char *>(out_u8.data()), out_u8.size());
-    // No shell: a fixed argument vector. https only, also across redirects; size and time limits; the HTTP status on stdout.
-    const char *argv[] = {curl_s.c_str(), "--silent", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
-                          "--connect-timeout", "10", "--max-time", "45", "--max-filesize", "8388608", "--user-agent", "Segarecomp",
-                          "--write-out", "%{http_code}", "--output", out_s.c_str(), url.c_str(), nullptr};
-    SDL_PropertiesID props = SDL_CreateProperties();
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, static_cast<void *>(argv));
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-    SDL_Process *process = SDL_CreateProcessWithProperties(props);
-    SDL_DestroyProperties(props);
-    if (process == nullptr) return 2;
-    std::size_t size = 0;
-    int exit_code = -1;
-    void *data = SDL_ReadProcess(process, &size, &exit_code);
-    const std::string status = data != nullptr ? std::string(static_cast<const char *>(data), std::min<std::size_t>(size, 8)) : std::string();
-    SDL_free(data);
-    SDL_DestroyProcess(process);
-    std::error_code ec;
-    if (exit_code == 0 && status == "200" && fs::is_regular_file(out, ec)) return 0;
-    fs::remove(out, ec);
-    // Only a definite "no such file" counts as not found; a proxy's 403, a 5xx or a failed transfer mean "unavailable".
-    return exit_code == 0 && (status == "404" || status == "410") ? 1 : 2;
+HttpGet curl_http_get(std::string *reason, fs::path ca_file) {
+  return [reason, transport = remote::curl_transport(std::move(ca_file), 45)](const std::string &url, const fs::path &out) -> int {
+    remote::Progress progress;
+    const remote::Fetch fetched = transport(url, out, kMaxDownload, progress);
+    if (reason != nullptr && fetched != remote::Fetch::ok) *reason = progress.detail;
+    return fetched == remote::Fetch::ok ? 0 : fetched == remote::Fetch::not_found ? 1 : 2;
   };
 }
 

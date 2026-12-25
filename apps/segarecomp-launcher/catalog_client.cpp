@@ -571,18 +571,49 @@ fs::path system_curl() {
 #endif
 }
 
-Transport curl_transport(fs::path ca_file) {
-  return [ca_file = std::move(ca_file)](const std::string &url, const fs::path &out, std::uint64_t max_bytes, Progress &progress) -> Fetch {
+namespace {
+
+// What curl said on its error stream: one short line ("curl: (22) The requested URL returned error: 404"), or "" when it said nothing.
+std::string curl_complaint(SDL_Process *process) {
+  auto *stream = static_cast<SDL_IOStream *>(SDL_GetPointerProperty(SDL_GetProcessProperties(process), SDL_PROP_PROCESS_STDERR_POINTER, nullptr));
+  std::string text;
+  std::array<char, 512> buffer{};
+  while (stream != nullptr && text.size() < 1024) {
+    const std::size_t n = SDL_ReadIO(stream, buffer.data(), buffer.size());
+    if (n == 0) break;   // the process has ended: what is not there now never comes
+    text.append(buffer.data(), n);
+  }
+  std::string line;
+  for (const char c : text) {
+    if (c == '\n' || c == '\r') { if (!line.empty()) break; continue; }
+    if (static_cast<unsigned char>(c) >= 0x20U && static_cast<unsigned char>(c) < 0x7fU && line.size() < 200) line.push_back(c);
+  }
+  return line.rfind("curl: ", 0) == 0 ? line.substr(6) : line;
+}
+
+int http_status_of(const std::string &complaint) {
+  static constexpr std::string_view mark = "returned error: ";
+  const std::size_t at = complaint.find(mark);
+  int status = 0;
+  for (std::size_t i = at == std::string::npos ? complaint.size() : at + mark.size(); i < complaint.size() && status < 1000 && complaint[i] >= '0' && complaint[i] <= '9'; ++i) status = status * 10 + (complaint[i] - '0');
+  return status;
+}
+
+}  // namespace
+
+Transport curl_transport(fs::path ca_file, int max_seconds) {
+  return [ca_file = std::move(ca_file), max_seconds](const std::string &url, const fs::path &out, std::uint64_t max_bytes, Progress &progress) -> Fetch {
     std::error_code ec;
     fs::remove(out, ec);
+    progress.detail.clear();
     if (url.rfind("https://", 0) != 0) return Fetch::unavailable;
     const fs::path curl = system_curl();
-    if (curl.empty()) return Fetch::unavailable;
+    if (curl.empty()) { progress.detail = "curl is not available on this computer"; return Fetch::unavailable; }
     const auto utf8 = [](const fs::path &p) { const auto s = p.u8string(); return std::string(reinterpret_cast<const char *>(s.data()), s.size()); };
-    const std::string curl_s = utf8(curl), ca_s = utf8(ca_file), limit = std::to_string(max_bytes);
+    const std::string curl_s = utf8(curl), ca_s = utf8(ca_file), limit = std::to_string(max_bytes), seconds = std::to_string(max_seconds);
     // --disable must come first: the user's curlrc is never read. --fail: an HTTP error status is a failure, never a payload.
-    std::vector<const char *> argv = {curl_s.c_str(), "--disable", "--silent", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
-                                      "--connect-timeout", "10", "--max-time", "120", "--max-filesize", limit.c_str(), "--user-agent", "Segarecomp"};
+    std::vector<const char *> argv = {curl_s.c_str(), "--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
+                                      "--connect-timeout", "10", "--max-time", seconds.c_str(), "--max-filesize", limit.c_str(), "--user-agent", "Segarecomp"};
     if (!ca_s.empty()) { argv.push_back("--cacert"); argv.push_back(ca_s.c_str()); }
     argv.push_back("--url");
     argv.push_back(url.c_str());
@@ -596,7 +627,7 @@ Transport curl_transport(fs::path ca_file) {
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, static_cast<void *>(argv.data()));
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_Process *process = SDL_CreateProcessWithProperties(props);
     SDL_DestroyProperties(props);
     Fetch result = Fetch::unavailable;
@@ -621,11 +652,13 @@ Transport curl_transport(fs::path ca_file) {
       if (stopped || stream == nullptr) SDL_KillProcess(process, true);
       int exit_code = -1;
       SDL_WaitProcess(process, true, &exit_code);
+      if (!stopped && exit_code != 0) progress.detail = curl_complaint(process);
       SDL_DestroyProcess(process);
       if (std::fflush(file) != 0) write_ok = false;
       if (!stopped && stream != nullptr) {
         if (exit_code == 0 && write_ok) result = Fetch::ok;
         else if (exit_code == 63) result = Fetch::too_large;   // curl: --max-filesize exceeded
+        else if (const int status = http_status_of(progress.detail); status == 404 || status == 410) result = Fetch::not_found;   // a proxy's 403 or a 5xx says nothing about the file
       }
     }
     if (std::fclose(file) != 0 && result == Fetch::ok) result = Fetch::unavailable;
@@ -659,7 +692,7 @@ CatalogFetch refresh_catalog(const fs::path &work_dir, const Policy &policy, con
     fs::remove(partial, ec);
     if (fetched == Fetch::cancelled) return keep_saved("Cancelled.");
     if (fetched == Fetch::too_large) return keep_saved("The catalog was refused: the download is too large.");
-    return keep_saved("The catalog could not be downloaded (offline, blocked, or curl is not available).");
+    return keep_saved("The catalog could not be downloaded (" + (progress.detail.empty() ? std::string("offline, blocked, or curl is not available") : progress.detail) + ").");
   }
   CatalogFetch out;
   out.catalog = parse_catalog(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), policy);

@@ -2,6 +2,7 @@
 // usage: launcher_catalog_test <work dir> <native.segapatch> <data.segapatch> <rom> <schema2 native.segapatch> [<https base> <ca pem> <http base>]
 // The three optional arguments (a local fixture server started by launcher_catalog_test.py) exercise the REAL system-curl transport. Synthetic data only.
 #include "catalog_client.hpp"
+#include "cover_download.hpp"
 #include "json_lite.hpp"
 #include "patch_library.hpp"
 #include "segarecomp/mod.hpp"
@@ -523,6 +524,18 @@ int main(int argc, char **argv) {
     rc::Progress cancelled;
     cancelled.cancel.store(true);
     CHECK(rc::download_package(untrusted, downloads, curl, cancelled).code == "cancelled" && quarantined() == 0U);
+    // the transport tells a missing file from any other failure, and says why it failed
+    CHECK(curl(base + "/missing", downloads / "probe", 64, progress) == rc::Fetch::not_found && progress.detail.find("404") != std::string::npos);
+    CHECK(curl(base + "/forbidden", downloads / "probe", 64, progress) == rc::Fetch::unavailable && progress.detail.find("403") != std::string::npos);
+    // covers use the same transport; the folder's name is one the ANSI code page of Windows cannot spell
+    const fs::path covers = fs::path(argv[1]) / fs::path(u8"cover-\u30b3\u30c3\u30c8\u30f3-\u0416");
+    fs::create_directories(covers);
+    std::string reason;
+    const HttpGet cover = curl_http_get(&reason, argv[7]);
+    CHECK(cover(base + "/ok", covers / "image") == 0 && slurp(covers / "image") == slurp(argv[2]));
+    CHECK(cover(base + "/missing", covers / "image") == 1 && !fs::exists(covers / "image"));
+    CHECK(cover(base + "/forbidden", covers / "image") == 2 && reason.find("403") != std::string::npos);
+    CHECK(curl_http_get(&reason)(base + "/ok", covers / "image") == 2 && !reason.empty());   // an untrusted certificate, with curl's reason
     std::printf("launcher_catalog_test: real HTTPS transport section ran\n");
   }
   std::printf("launcher_catalog_test: %s\n", failures == 0 ? "ok" : "FAILED");

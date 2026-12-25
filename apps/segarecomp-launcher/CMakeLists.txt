@@ -126,7 +126,7 @@ endif()
 
 # SEG-143-T003 (ADR 0332): the official catalog library: strict validation, exact-identity matching, quarantined HTTPS downloads (a local fixture server) and the unchanged approval flow.
 add_executable(launcher_catalog_test launcher_catalog_test.cpp)
-target_link_libraries(launcher_catalog_test PRIVATE segarecomp_launcher_core)
+target_link_libraries(launcher_catalog_test PRIVATE segarecomp_launcher_core segarecomp_launcher_ui_support)
 target_compile_features(launcher_catalog_test PRIVATE cxx_std_20)
 segarecomp_enable_warnings(launcher_catalog_test)
 if(BUILD_TESTING)
