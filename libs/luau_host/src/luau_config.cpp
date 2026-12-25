@@ -214,6 +214,46 @@ std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package)
 
 HostConfig scd_scheduled_host_config(const mod::Manifest &manifest) { return restricted_config(manifest, scd_served(manifest)); }
 
+namespace {
+// ADR 0403: what the Saturn scheduled path serves, to a script and to a native provider alike.
+const std::vector<std::string> kSaturnScheduled = {"host.log", "memory.read.sh2.high_ram", "memory.read.sh2.low_ram", "memory.write.sh2.high_ram", "memory.write.sh2.low_ram",
+                                                   "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit"};
+}
+
+std::optional<mod::Rejection> saturn_scheduled_support(const mod::Package &package) {
+  const mod::Manifest &m = package.manifest;
+  if (m.platform != "saturn") return mod::Rejection{"E_LIVE_PLATFORM", "this route builds Saturn programs"};
+  bool native = false, script = false;
+  for (const mod::Payload &p : m.payloads) {
+    native = native || p.kind == "native-c11";
+    script = script || p.kind == "luau-source";
+    if (p.kind != "native-c11" && p.kind != "luau-source" && !(p.kind == "asset" && p.asset_class == "image"))   // nothing the program does not use may be silently dropped
+      return mod::Rejection{"E_LIVE_PAYLOAD", "the payload " + p.path + " (" + p.kind + ") is not used by the Saturn scheduled path; remove it or use a package without it"};
+  }
+  if (native == script) return mod::Rejection{"E_LIVE_TRUST", "a Saturn mod carries either Luau scripts or a native ABI 2 provider"};
+  if (native && m.abi_native != 2) return mod::Rejection{"E_LIVE_ABI", "only the native ABI 2 provider is linked into a built program"};
+  if (!native && m.abi_native != 0) return mod::Rejection{"E_LIVE_ABI", "a native ABI 2 provider does not run here"};
+  if (m.has_hooks) return mod::Rejection{"E_HOOK_CPU_UNSUPPORTED", "function hooks have no SH-2 implementation"};
+  for (const std::string &c : m.capabilities)
+    if (std::find(kSaturnScheduled.begin(), kSaturnScheduled.end(), c) == kSaturnScheduled.end())
+      return mod::Rejection{"E_LIVE_CAPABILITY", "the capability " + c + " is not supported by the Saturn scheduled path"};
+  const std::vector<std::string> granted = restricted_config(m, kSaturnScheduled).capabilities;
+  const auto has = [&](std::string_view name) { return std::find(granted.begin(), granted.end(), name) != granted.end(); };
+  if (has("drawing.edit") && !has("drawing.read")) return mod::Rejection{"E_LIVE_CAPABILITY", "drawing.edit needs drawing.read"};
+  if (native && !has("state.mod") && (has("input.intercept") || has("memory.write.sh2.high_ram") || has("memory.write.sh2.low_ram")))   // native-sdk-abi-2.md section 4: loading a state would leave its statics behind
+    return mod::Rejection{"E_STATE_UNAVAILABLE", "a native mod that changes memory or the controls must declare state.mod"};
+  for (const std::string &c : granted)   // a memory capability alone never authorizes an offset
+    for (const auto &[prefix, write] : {std::pair<std::string_view, bool>{"memory.read.", false}, std::pair<std::string_view, bool>{"memory.write.", true}}) {
+      if (c.rfind(prefix, 0) != 0) continue;
+      const std::string space = c.substr(prefix.size());
+      if (std::none_of(m.memory.begin(), m.memory.end(), [&](const mod::MemoryRange &r) { return r.space == space && (write ? r.access != "read" : r.access != "write"); }))
+        return mod::Rejection{"E_RANGE_DECLARATION", "the package declares a memory capability but no memory range with that access: " + c};
+    }
+  return std::nullopt;
+}
+
+HostConfig saturn_scheduled_host_config(const mod::Manifest &manifest) { return restricted_config(manifest, kSaturnScheduled); }
+
 HostConfig live_host_config(const mod::Manifest &manifest) {
   HostConfig h = host_config_for(manifest);
   const std::vector<std::string> live = live_capabilities();

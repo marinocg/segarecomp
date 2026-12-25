@@ -93,6 +93,16 @@ std::vector<Row> make_rows() {
       r.declared_capabilities[c] = "experimental";
     rows.push_back(r);
   }
+  {   // Saturn (ADR 0403): this suite has no Saturn machine to run (its programs are generated SH-2 code), so those rows say so; tests/saturn_mod.c and tests/saturn_guest.py (saturn_native_test) execute them.
+    Row r;
+    r.platform = "saturn";
+    for (const char *s : kScenarios) r.expect[s] = "pass";
+    for (const char *s : {"phase_ordering", "typed_guest_access", "mod_state_round_trip"}) r.expect[s] = "E_RUNTIME_UNAVAILABLE";
+    r.expect["audio_command_mapping"] = "E_CAPABILITY_UNSUPPORTED";
+    for (const char *c : {"host.log", "memory.read.sh2.high_ram", "memory.write.sh2.high_ram", "memory.read.sh2.low_ram", "memory.write.sh2.low_ram", "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit"})
+      r.declared_capabilities[c] = "experimental";
+    rows.push_back(r);
+  }
   return rows;
 }
 
@@ -720,7 +730,7 @@ std::vector<std::string> run_rows(const std::vector<Row> &rows, const std::vecto
 int main() {
   const std::vector<Scenario> scenarios = make_scenarios();
   const std::vector<Row> rows = make_rows();
-  check(mod::adapters().size() == rows.size() && mod::adapters().size() == 3U, "three registered platform adapters, three declared rows");
+  check(mod::adapters().size() == rows.size() && mod::adapters().size() == 4U, "four registered platform adapters, four declared rows");
 
   // 1. every platform behaves exactly as declared
   const std::vector<std::string> bad = run_rows(rows, scenarios);
@@ -758,10 +768,10 @@ int main() {
     std::vector<Row> missing = rows;
     missing.pop_back();   // a registered platform without a row
     const std::vector<std::string> r = run_rows(missing, scenarios);
-    check(!r.empty() && r[0].find("sega-cd: no conformance row") != std::string::npos, "a registered platform without a row fails: " + join(r));
+    check(!r.empty() && r[0].find("saturn: no conformance row") != std::string::npos, "a registered platform without a row fails: " + join(r));
     std::vector<Row> stale = rows;
     Row ghost = rows[1];
-    ghost.platform = "saturn";
+    ghost.platform = "dreamcast";
     stale.push_back(ghost);
     check(!run_rows(stale, scenarios).empty(), "a row for an unregistered platform fails");
   }

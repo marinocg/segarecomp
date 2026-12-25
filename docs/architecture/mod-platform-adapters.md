@@ -17,7 +17,7 @@ The capability table lists which capabilities, spaces and phases the platform su
 | Term | Values | Rule |
 |---|---|---|
 | Platform identity | `genesis`, `master-system`, `sega-cd` | exact string; mandatory; never guessed from an image |
-| Source-identity kind | `cartridge-image`, `disc-image` | Genesis and Master System use `cartridge-image`; Sega CD uses `disc-image`. A reader must reject a kind its platform does not use |
+| Source-identity kind | `cartridge-image`, `disc-image` | Genesis and Master System use `cartridge-image`; Sega CD and Saturn use `disc-image`. A reader must reject a kind its platform does not use |
 | Capability name | lowercase `domain.name`, ASCII `[a-z0-9._]`, at most 48 bytes | ABI 1 names (`frame.work_ram`, `frame.vdp`, `scenery.words`, `overlay.rgba`) are kept unchanged |
 | Space name | `<owner>.<region>` from the tables below | always passed explicitly by the caller; there is no numeric space id and no default space |
 | Phase name | `reset`, `frame-begin`, `input`, `post-input`, `hook-entry`, `hook-exit`, `frame-end`, `render` | defined with legal operations in [mod-execution-phases.md](mod-execution-phases.md) |
@@ -73,6 +73,16 @@ Bank-aware resolution: a mod never decodes the mapper at runtime. Packages targe
 
 Module and overlay state: Sega CD code is disc-loaded (contract section 15). A hook or edit site is resolved **by verified symbol or site per source identity** at build time; the
 runtime never decodes which overlay is resident.
+
+### 3.4 Saturn ([ADR 0403](../decisions/0403-saturn-mods-and-the-drawing-list.md))
+
+| Space | Owner | Access | Rules |
+|---|---|---|---|
+| `sh2.high_ram` (1 MiB, `0x06000000`) | both SH-2 | R `memory.read.sh2.high_ram`, W `memory.write.sh2.high_ram` | big-endian; 8/16/32, even-aligned; declared ranges; reset, frame-begin, input, post-input, frame-end; a write reaches cached lines |
+| `sh2.low_ram` (1 MiB, `0x00200000`) | both SH-2 | R `memory.read.sh2.low_ram`, W `memory.write.sh2.low_ram` | the same |
+| the drawing list | VDP1 | `render`: R `drawing.read`, edits `drawing.edit` | presentation only, with the hardware renderer |
+
+No disc edits, guest code, hooks, sets, VDP2 or sound. Tests: `tests/saturn_native_test.py`, `tests/saturn_hardware_test.cpp`.
 
 ## 4. What is deliberately not shared
 

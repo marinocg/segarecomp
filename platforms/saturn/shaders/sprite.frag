@@ -10,6 +10,7 @@ READ_WORDS(0, Sprites, sprites);
 READ_WORDS(1, Memory, memory);
 READ_WORDS(2, Lines, lines);
 READ_WORDS(3, Palettes, palettes);
+READ_WORDS(4, Images, images); // a mod's own (ADR 0403), RGBA
 UNIFORMS(0) Place {
   vec2 scale; // target pixels a dot
   uint height, blend, polygons, sprites, side, width; // blend meshes; smoothing, 0 to 2;
@@ -65,6 +66,20 @@ bool colored(uint value, uint line, out vec3 bright) {
   return true;
 }
 
+// An image of the mod where the sprite's texture was, mixed from the four dots around.
+vec4 painted(vec2 along, uint at, ivec2 size) {
+  vec2 place_of = along * vec2(size) - 0.5, share = fract(place_of);
+  ivec2 first = ivec2(floor(place_of));
+  vec4 sum = vec4(0.0);
+  for (int i = 0; i < 4; ++i) {
+    ivec2 q = ivec2(i & 1, i >> 1), t = clamp(first + q, ivec2(0), size - 1);
+    vec4 c = unpackUnorm4x8(images.words[at + uint(t.y * size.x + t.x)]);
+    float weight = (q.x == 1 ? share.x : 1.0 - share.x) * (q.y == 1 ? share.y : 1.0 - share.y);
+    sum += vec4(c.rgb * c.a, c.a) * weight; // a hidden dot lends no colour
+  }
+  return sum;
+}
+
 void main() {
   vec2 step_of = fwidth(part * vec2(P(15u), P(16u)));
   uint mode = P(12u), pixel = P(13u), width = P(15u), height = P(16u), flags = P(17u);
@@ -92,7 +107,19 @@ void main() {
   uint effect = mode & 7u;
   bool smoothed = false;
   vec3 bright = vec3(0.0);
-  if ((flags & 1u) != 0u) {
+  bool image = (flags & 128u) != 0u;
+  if (image) {
+    vec2 at = mix(along, 1.0 - along, vec2((flags & 2u) != 0u, (flags & 4u) != 0u));
+    vec4 c = painted(at, P(26u), ivec2(int(P(27u) & 0xffffu), int(P(27u) >> 16)));
+    if (c.a < 0.5)
+      discard;
+    // The game's code, for the priority it says, and the image's colour.
+    uint format = mode >> 3 & 7u;
+    if ((flags & 1u) != 0u)
+      pixel = format >= 5u ? 0x8000u : format == 1u ? P(28u) >> 16 : P(18u) | 1u;
+    smoothed = true;
+    bright = c.rgb / c.a * 248.0;
+  } else if ((flags & 1u) != 0u) {
     uint format = mode >> 3 & 7u;
     uvec2 at = min(uvec2(along * vec2(width, height)), uvec2(width, height) - 1u);
     if ((flags & 4u) != 0u)
@@ -160,7 +187,7 @@ void main() {
     }
     vec3 shade = mix(mix(corner[0], corner[1], along.x), mix(corner[3], corner[2], along.x), along.y);
     bright = clamp(bright + shade * 8.0, 0.0, 248.0);
-    if ((pixel & 0x8000u) == 0u) { // a palette code is shaded as if it were a colour
+    if ((pixel & 0x8000u) == 0u && !image) { // a palette code is shaded as if it were a colour
       uvec3 bits = uvec3(clamp(vec3(uvec3(pixel, pixel >> 5, pixel >> 10) & 31u) + floor(shade), 0.0, 31.0));
       pixel = bits.r | bits.g << 5 | bits.b << 10;
     }
@@ -171,7 +198,7 @@ void main() {
     bright = vec3(0.0);
   } else if (effect == 2u || effect == 6u) {
     bright *= 0.5;
-    if ((pixel & 0x8000u) == 0u)
+    if ((pixel & 0x8000u) == 0u && !image)
       pixel = (pixel & 0x7bdeu) >> 1;
   }
   vec4 value = vec4(bright / 255.0, (pixel & 0x8000u) != 0u ? 0.5 : 0.0);

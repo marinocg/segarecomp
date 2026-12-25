@@ -19,6 +19,7 @@
 #include "dsp.hpp"
 #include "firmware.hpp"
 #include "process_run.hpp"
+#include "saturn_mod.hpp"
 #include "sdl3_link.hpp"
 #include "segarecomp/recomp_map.hpp"
 #include "segarecomp/saturn_disc.hpp"
@@ -87,7 +88,8 @@ int map_info(const fs::path &path) {
 
 struct Options {
   fs::path disc, firmware, map, output, runtime_dir, cache_dir, sdl3_include, sdl3_lib;
-  std::string cc, cxx, optimize = "2";
+  fs::path mod_package;
+  std::string cc, cxx, optimize = "2", mod_identity;
   std::vector<std::string> cc_args, cxx_args, link_args;
   bool viewer = false;
   unsigned jobs = 0;
@@ -133,7 +135,7 @@ class Builder {
     std::ofstream status(o_.output / "status.json", std::ios::trunc);
     status << "{\"schema\":\"segarecomp.saturn.build.v1\",\"status\":\"" << (failure ? "failed" : "ok") << "\"";
     if (failure) status << ",\"stage\":\"" << failure->stage << "\",\"message\":\"" << json_escape(failure->message) << "\"";
-    else status << ",\"disc\":\"" << disc_sha_ << "\",\"firmware\":\"" << firmware_sha_ << "\",\"map\":\"" << map_sha_ << "\",\"viewer\":" << (o_.viewer ? "true" : "false");
+    else status << ",\"disc\":\"" << disc_sha_ << "\",\"firmware\":\"" << firmware_sha_ << "\",\"map\":\"" << map_sha_ << "\",\"viewer\":" << (o_.viewer ? "true" : "false") << (mod_.ok ? ",\"mod\":" + mod_.status_json : std::string());
     status << "}\n";
     if (failure) {
       log_ << failure->stage << ": " << failure->message << std::endl;
@@ -150,6 +152,7 @@ class Builder {
   Result build() {
     stage("analyze", "start");
     if (auto f = inputs()) return f;
+    if (auto f = mod_part()) return f;
     if (auto f = key_base()) return f;
     stage("analyze", "done");
     std::vector<fs::path> runtime;
@@ -171,6 +174,21 @@ class Builder {
     std::error_code ec;
     for (const char *name : {"derive", "derive.exe", "derive.rsp", "derive.exe.rsp", "derived.bin", "derive.log"}) fs::remove(o_.output / name, ec);
     fs::remove_all(o_.output / "src", ec);
+    fs::remove_all(o_.output / "mod", ec);
+    return std::nullopt;
+  }
+
+  // The approved mod, if there is one: refused here, before anything is compiled.
+  Result mod_part() {
+    std::error_code ec;
+    fs::remove(o_.output / "disc.images", ec);
+    if (o_.mod_package.empty()) return std::nullopt;
+    mod_ = segarecomp_cli::prepare_saturn_mod({o_.mod_package, o_.output / "mod", o_.runtime_dir, o_.mod_identity, disc_sha_, firmware_sha_});
+    if (!mod_.ok) return Failure{"mod", mod_.cls + ": " + mod_.message};
+    if (!mod_.images.empty()) {
+      fs::rename(mod_.images, o_.output / "disc.images", ec);
+      if (ec) return Failure{"mod", "the mod's images cannot be stored"};
+    }
     return std::nullopt;
   }
 
@@ -279,6 +297,12 @@ class Builder {
       defines.push_back("-DSATURN_DISPLAY");
       for (const char *name : kViewerFoundation) units.push_back(o_.runtime_dir / "libs/viewer/src" / name);
     }
+    if (final && mod_.ok) {
+      defines.push_back("-DSATURN_MOD");
+      for (const auto &unit : mod_.units) units.push_back(unit.source);
+      if (!viewer)   // the script host's font; a viewer has it already
+        for (const char *name : {"sv_font.c", "sv_font_data.c"}) units.push_back(o_.runtime_dir / "libs/viewer/src" / name);
+    }
     units.push_back(saturn / "reset.cpp");
     units.push_back(o_.runtime_dir / "libs/media/src/sha256.cpp");
     std::sort(units.begin(), units.end());
@@ -314,9 +338,10 @@ class Builder {
       for (const auto &h : headers) text += fs::relative(h, o_.runtime_dir).generic_string() + " " + sha_of(read_text(h)) + "\n";
       return text;
     };
-    const std::string runtime = digests({"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"});
+    const std::string runtime = digests({"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include", "platforms/sdk"});
     if (runtime.empty() || !fs::exists(o_.runtime_dir / "platforms/saturn/reset.cpp")) return Failure{"setup", "the Saturn runtime sources were not found under the runtime folder"};
     material += runtime;
+    if (mod_.ok) luau_key_ = digests({"third_party/luau", "libs/luau_host"});
     viewer_key_ = digests({"libs/viewer/include", "libs/viewer/src"});   // only the program's own unit and the viewer's depend on these
     key_base_ = sha_of(material);
     return std::nullopt;
@@ -341,10 +366,16 @@ class Builder {
         for (const char *dir : {"platforms/saturn", "libs/codegen/c11/include", "libs/cpu/m68k/include", "libs/media/include"}) command.push_back("-I" + (o_.runtime_dir / dir).string());
         const bool host = unit.parent_path() == o_.runtime_dir / "libs/viewer/src";   // the shared in-game viewer (ADR 0120)
         if (cxx || host) material += "\n" + viewer_key_;
-        if (cxx || host)
+        const auto *of_mod = mod_unit(unit);
+        if (of_mod != nullptr) {
+          if (of_mod->host_flags) command.assign({o_.cc}), command.insert(command.end(), o_.cc_args.begin(), o_.cc_args.end()), command.push_back("-O" + o_.optimize);
+          for (const auto &flag : of_mod->flags) command.push_back(flag), material += "\n" + flag;
+          if (cxx) material += "\n" + luau_key_;
+        }
+        if ((cxx || host) && of_mod == nullptr)
           for (const char *dir : {"libs/viewer/include", "libs/viewer/src"}) command.push_back("-I" + (o_.runtime_dir / dir).string());
         if (host && !o_.sdl3_include.empty()) command.push_back("-I" + o_.sdl3_include.string());
-        if (cxx) {
+        if (cxx && of_mod == nullptr) {
           for (const auto &d : defines) command.push_back(d), material += "\n" + d;
           if (!o_.sdl3_include.empty()) command.push_back("-I" + o_.sdl3_include.string());
         }
@@ -407,10 +438,17 @@ class Builder {
     return std::nullopt;
   }
 
+  const segarecomp_cli::SaturnModUnit *mod_unit(const fs::path &source) const {
+    for (const auto &unit : mod_.units)
+      if (unit.source == source) return &unit;
+    return nullptr;
+  }
+
   Options o_;
+  segarecomp_cli::SaturnModBuild mod_;
   std::ofstream log_;
   fs::path track_;
-  std::string disc_sha_, firmware_sha_, map_sha_, key_base_, viewer_key_;
+  std::string disc_sha_, firmware_sha_, map_sha_, key_base_, viewer_key_, luau_key_;
   bool derivations_ = false, has_sound_ = false, has_dsp_ = false;
 };
 
@@ -445,10 +483,12 @@ int segarecomp_saturn_command(int argc, char **argv) {
     else if (key == "--sdl3-lib") o.sdl3_lib = value;
     else if (key == "--viewer" && (value == "0" || value == "1")) o.viewer = value == "1";
     else if (key == "--jobs") o.jobs = static_cast<unsigned>(std::clamp(std::atoi(value.c_str()), 0, 256));
+    else if (key == "--mod-package") o.mod_package = value;
+    else if (key == "--mod-identity") o.mod_identity = value;
     else if (key == "--optimize" && value.size() == 1 && value[0] >= '0' && value[0] <= '3') o.optimize = value;
     else return usage();
   }
-  if (o.disc.empty() || o.firmware.empty() || o.map.empty() || o.output.empty() || o.runtime_dir.empty() || o.cc.empty()) return usage();
+  if (o.disc.empty() || o.firmware.empty() || o.map.empty() || o.output.empty() || o.runtime_dir.empty() || o.cc.empty() || o.mod_package.empty() != o.mod_identity.empty()) return usage();
   // Nothing the build writes may be one of its inputs.
   std::error_code ec;
   for (const fs::path &input : {o.disc, o.firmware, o.map})

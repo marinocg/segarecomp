@@ -69,6 +69,11 @@ std::string verify_installed_mod(const RomView &rom, PresentationDefaults *defau
   const std::string trust = segarecomp::mod::trust_class(p.manifest);
   if (rom.luau_data != (trust == "data") || rom.luau_native != (trust == "native")) return "The installed mod package is not of the kind that was selected.";
   if (rom.luau_native && !rom.luau_approved) return "This mod contains executable code and has not been approved. Install the package again and approve it.";
+  if (rom.platform_id == "saturn") {   // ADR 0403: nothing of the disc is changed; the build measures the disc itself
+    if (p.manifest.disc_identity != rom.sha256 || rom.luau_effective_sha256 != rom.sha256) return "The original disc does not match the installed mod.";
+    if (defaults != nullptr) *defaults = mod_presentation_defaults(p.manifest);
+    return {};
+  }
   std::vector<std::uint8_t> original;
   if (!read_original(rom.path, original)) return "The original game file is missing, unreadable or larger than allowed.";
   const segarecomp::mod::EffectiveImage effective = segarecomp::mod::effective_image(p, original);

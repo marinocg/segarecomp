@@ -10,13 +10,15 @@ namespace {
 constexpr std::array<std::string_view, 2> kGenesisRead = {"m68k.work_ram", "z80.ram"};
 constexpr std::array<std::string_view, 2> kSmsRead = {"z80.work_ram", "z80.cart_ram"};
 constexpr std::array<std::string_view, 5> kScdRead = {"main.work_ram", "main.word_ram", "sub.prg_ram", "gate.comm", "z80.ram"};
+constexpr std::array<std::string_view, 2> kSaturnRead = {"sh2.high_ram", "sh2.low_ram"};
 constexpr std::array<std::string_view, 1> kU8Mono = {"u8-mono"};
 
 // The adapter table (mod-platform-adapters.md sections 2 and 3). Master System has no PCM channel in this milestone (PSG only), hence no audio conversion.
-constexpr std::array<Adapter, 3> kAdapters = {{
+constexpr std::array<Adapter, 4> kAdapters = {{
     {"genesis", "cartridge-image", 1U, "segarecomp_mod_genesis.h", "m68k.work_ram", kGenesisRead, kU8Mono, 0, true},
     {"master-system", "cartridge-image", 2U, "segarecomp_mod_sms.h", "z80.work_ram", kSmsRead, {}, 1, false},
     {"sega-cd", "disc-image", 3U, "segarecomp_mod_scd.h", "main.work_ram", kScdRead, kU8Mono, 2, true},
+    {"saturn", "disc-image", 4U, "segarecomp_mod_saturn.h", "sh2.high_ram", kSaturnRead, {}, 3, true},   // ADR 0403
 }};
 
 constexpr Support U = Support::unsupported, E = Support::experimental, L = Support::supported_with_limitations;
@@ -24,8 +26,8 @@ constexpr Support U = Support::unsupported, E = Support::experimental, L = Suppo
 // Capability table (native-sdk-abi-2.md section 4). Master System gained its scheduled-mod services with ADR 0325 (`supported-with-limitations`). Genesis keeps the four ABI 1 names at `supported-with-limitations` (they run today). The ABI 2 services are declarable on Genesis
 // (`experimental`) while their runtime lands in M05; function hooks and host audio are gated. Sega CD serves its scheduled-mod slice since ADR 0329 (`experimental`: lifecycle, named memory spaces with
 // main work RAM the only writable one, input, mod state, host.log; SEG-148-T015: a native provider's overlay.rgba, scenery.words and frame.vdp through the shared Genesis VDP presentation adapter, and frame.word_ram); everything else is `unsupported` until its task raises it, and a package that needs it is rejected, never ignored.
-constexpr std::array<CapabilityInfo, 29> kCapabilities = {{
-    {"host.log", 1, {E, L, E}, true},
+constexpr std::array<CapabilityInfo, 35> kCapabilities = {{
+    {"host.log", 1, {E, L, E, E}, true},
     {"frame.work_ram", 2, {L, L, E}, true},
     {"frame.vdp", 3, {L, U, E}, true},
     {"frame.sms" "_vdp", 4, {U, L, U}, true},   // the ABI 2 catalogue name (data only); split so the SMS dependency gate sees no product identifier in generic code
@@ -44,16 +46,22 @@ constexpr std::array<CapabilityInfo, 29> kCapabilities = {{
     {"memory.write.m68k.work_ram", 8, {E, U, U}, true},
     {"memory.write.z80.work_ram", 8, {U, L, U}, true},
     {"memory.write.main.work_ram", 8, {U, U, E}, true},
-    {"input.read", 9, {E, L, E}, true},
-    {"input.intercept", 10, {E, L, E}, true},
+    {"input.read", 9, {E, L, E, E}, true},
+    {"input.intercept", 10, {E, L, E, E}, true},
     {"hook.function", 11, {E, U, U}, true},
-    {"state.mod", 12, {E, L, E}, true},
+    {"state.mod", 12, {E, L, E, E}, true},
     {"audio.event.read", 13, {E, E, E}, true},
     {"audio.command.send", 14, {E, E, E}, true},
     {"audio.host.play", 15, {U, U, U}, false},
     {"present.transform", 16, {U, L, U}, true},   // ADR 0325: presentation-only palette mapping and picture offset
     {"output.rumble", 17, {E, U, U}, true},   // ADR 0355: gamepad rumble requests (presentation-only output)
     {"frame.word_ram", 18, {U, U, E}, true},  // ADR 0358: Sega CD `render` reads of the declared main Word RAM ranges from a frame-coherent host copy (native providers)
+    {"memory.read.sh2.high_ram", 7, {U, U, U, E}, true},   // ADR 0403: the Saturn's Work RAM
+    {"memory.read.sh2.low_ram", 7, {U, U, U, E}, true},
+    {"memory.write.sh2.high_ram", 8, {U, U, U, E}, true},
+    {"memory.write.sh2.low_ram", 8, {U, U, U, E}, true},
+    {"drawing.read", 19, {U, U, U, E}, true},   // ADR 0403: the Saturn's drawing list, `render` only
+    {"drawing.edit", 20, {U, U, U, E}, true},
 }};
 
 }  // namespace

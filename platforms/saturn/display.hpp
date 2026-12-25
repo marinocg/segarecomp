@@ -210,6 +210,8 @@ public:
   // For a title that reads the 3D Control Pad: its stick, once the player's own is moved. A
   // direction button makes it the plain pad again, like the switch on the real one.
   void allow_analog(bool allowed) { analog = allowed; }
+  // The images of the program's mod.
+  void use(std::shared_ptr<const Images> images) { hardware.use(std::move(images)); }
   // For a title whose map names the comparisons with the edge of the screen.
   void allow_wide(bool allowed) { edges = allowed; }
 

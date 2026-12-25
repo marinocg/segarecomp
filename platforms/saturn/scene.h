@@ -71,7 +71,15 @@ enum {
   SAT_SPRITE_ENDS = 8, // some row of the character is cut by end codes
   SAT_SPRITE_GOURAUD = 16,
   SAT_SPRITE_LINE = 32, // corners 0 and 1 only
-  SAT_SPRITE_MESH = 64  // four free corners, which it may share with its neighbours
+  SAT_SPRITE_MESH = 64, // four free corners, which it may share with its neighbours
+  // What a mod asks for (ADR 0403); the chip's own list has none of these.
+  SAT_SPRITE_IMAGE = 128, // an image of the mod: clip[6] is where, clip[7] its width and height
+  SAT_SPRITE_HIDDEN = 256,
+  SAT_SPRITE_PIN_LEFT = 512, // at the edge of the window, however wide it is
+  SAT_SPRITE_PIN_RIGHT = 1024,
+  SAT_SPRITE_MOVED = 2048,
+  SAT_SPRITE_EDITED = SAT_SPRITE_IMAGE | SAT_SPRITE_HIDDEN | SAT_SPRITE_PIN_LEFT |
+                      SAT_SPRITE_PIN_RIGHT | SAT_SPRITE_MOVED
 };
 
 // The list last issued. Returns how many sprites it became, or -1 if it holds something that only

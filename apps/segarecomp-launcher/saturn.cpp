@@ -90,6 +90,9 @@ void attach(RomView &view, const fs::path &library) {
   view.firmware = Firmwares(library).find(map.firmware);
 }
 
-fs::path save_file(const fs::path &library, const std::string &disc) { return library / "saves" / "saturn" / disc / "backup.sav"; }
+fs::path save_file(const fs::path &library, const std::string &disc, const std::string &mod) {
+  const fs::path dir = library / "saves" / "saturn" / disc;
+  return (mod.empty() ? dir : dir / "mods" / mod) / "backup.sav";
+}
 
 } // namespace launcher::saturn

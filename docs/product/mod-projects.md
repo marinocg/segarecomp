@@ -72,7 +72,7 @@ A closed TOML subset: tables, arrays of tables, strings, non-negative integers a
 | Table | Keys |
 | --- | --- |
 | `[mod]` | `id`, `version` (`MAJOR.MINOR.PATCH`), `name`, `author` (required with native sources), `license` (required with audio assets), `purpose` |
-| `[target]` | `platform` (mandatory, never guessed), `kind` (optional, must match the platform), `disc_identity` (Sega CD; see [Sega CD disc mods](#sega-cd-disc-mods)) |
+| `[target]` | `platform` (mandatory, never guessed), `kind` (optional, must match the platform), `disc_identity` (Sega CD, see [Sega CD disc mods](#sega-cd-disc-mods); Saturn, see [Saturn mods](saturn-mods.md)) |
 | `[[target.revision]]` | `label`, `sha256` (the exact original image), `mapper` (Master System: `sega` or `rom_only`, declared never inferred); repeat per supported revision (1 to 16) |
 | `[capabilities]` | `required`, `optional` (names from `mod inspect --json`) |
 | `[abi]` | `native = 2` (required with native sources) |
@@ -91,6 +91,7 @@ A closed TOML subset: tables, arrays of tables, strings, non-negative integers a
 
 | Key | Values |
 | --- | --- |
+| `renderer` | `software`, `hardware` (Saturn; what a mod that changes the drawing needs) |
 | `dither_blending` | `off`, `checkerboard`, `lines` (checkerboard and stripes) |
 | `processor_speed` | `original`, `117`, `140`, `175`, `233` (percent) |
 | `smooth_motion` | `off`, `display`, `90`, `120`, `144`, `165`, `240`, `360`, `480` (pictures per second) |
@@ -264,7 +265,7 @@ strict C11 flags the **host** owns (`-std=c11 -Wall -Wextra -pedantic -Werror`) 
 
 ## Support today
 
-Genesis is the supported adapter. Master System also supports data-only packages (typed edits, BPS, Z80 injection, assets; above) and scheduled Luau / C11 mods ([Master System mods](master-system-mods.md)). Sega CD supports verified disc data edits and main-CPU code patches ([Sega CD disc mods](#sega-cd-disc-mods)) and, experimentally, scheduled Luau or C11 runtime mods ([Sega CD mods](sega-cd-mods.md)). A package that needs a capability its platform lacks is refused (`E_CAPABILITY_UNSUPPORTED`). Commercial ROMs, discs, BIOS images and game audio never belong in a project that is committed or shared.
+Genesis is the supported adapter. Master System also supports data-only packages (typed edits, BPS, Z80 injection, assets; above) and scheduled Luau / C11 mods ([Master System mods](master-system-mods.md)). Saturn supports scheduled Luau / C11 mods with image assets ([Saturn mods](saturn-mods.md)). Sega CD supports verified disc data edits and main-CPU code patches ([Sega CD disc mods](#sega-cd-disc-mods)) and, experimentally, scheduled Luau or C11 runtime mods ([Sega CD mods](sega-cd-mods.md)). A package that needs a capability its platform lacks is refused (`E_CAPABILITY_UNSUPPORTED`). Commercial ROMs, discs, BIOS images and game audio never belong in a project that is committed or shared.
 
 ## Linking a native ABI 2 package into a program (SEG-138-T011, ADR 0305)
 

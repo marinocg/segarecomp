@@ -335,6 +335,47 @@ int main() {
     }
     CHECK(!wrong, "is the software renderer's");
     CHECK(beside == 224, "a fade covers the sides, where the haze goes on above it");
+
+    // What a mod asks for (ADR 0403): a hidden sprite, one at each edge of the window, and an
+    // image where a texture was, stretched over the same corners and turned as the texture is.
+    something();
+    reg(0x20, 0), reg(0xec, 0), reg(0xac, 0), reg(0xae, 0), reg(0xb4, 0), reg(0xe8, 0);
+    command(1, 10, 0, 0, {});
+    for (unsigned i = 0; i < 4; ++i) // 20 by 20, side by side
+      command(2 + i, i == 3 ? 0x12 : 4, i == 3 ? 0x00e8 : 0x00c0, 0x801f,
+              {static_cast<int>(40 * i) + 20, 50, static_cast<int>(40 * i) + 39, 50,
+               static_cast<int>(40 * i) + 39, 69, static_cast<int>(40 * i) + 20, 69},
+              0x8000, 1 << 8 | 8);
+    command(6, 0x8000, 0, 0, {});
+    drawing = drawn(recorder);
+    scene = described();
+    CHECK(drawing->sprites.size() == 4, "four sprites to change");
+    auto images = std::make_shared<Images>();
+    images->dots = {0, 0, 0xff00ff00, 0xffff0000}; // two dots at 2: green, then blue
+    hardware.use(images);
+    auto edited = std::make_shared<Drawing>(*drawing);
+    edited->sprites[0].flags |= SAT_SPRITE_HIDDEN;
+    edited->sprites[1].flags |= SAT_SPRITE_PIN_LEFT;
+    edited->sprites[2].flags |= SAT_SPRITE_PIN_RIGHT;
+    edited->sprites[3].flags |= SAT_SPRITE_IMAGE;
+    edited->sprites[3].clip[6] = 2, edited->sprites[3].clip[7] = 1 << 16 | 2;
+    hardware.next(scene, edited, false);
+    look = {};
+    look.side = 50;
+    CHECK(hardware.draw(1, 420, 224, look) != nullptr, "an edited list");
+    const auto shown = hardware.pixels();
+    const auto at = [&](int x) { // dots of the original picture
+      const uint8_t *p = &shown[static_cast<size_t>(60 * 420 + x + 50) * 4];
+      return p[0] > 200 && p[1] < 50   ? 'r'
+             : p[1] > 200 && p[2] < 50 ? 'g'
+             : p[2] > 200 && p[1] < 50 ? 'b'
+             : p[0] + p[1] + p[2] < 50 ? '.'
+                                       : '?';
+    };
+    CHECK(at(35) == '.', "a hidden sprite is gone");
+    CHECK(at(70) == '.' && at(15) == 'r', "one keeps to the left edge");
+    CHECK(at(110) == '.' && at(165) == 'r', "one to the right edge");
+    CHECK(at(142) == 'b' && at(157) == 'g', "an image, mirrored as the texture was");
   }
   if (device)
     SDL_DestroyGPUDevice(device);

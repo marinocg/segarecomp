@@ -23,6 +23,9 @@ Releases are published on the [Releases](../../releases) page. This file records
   every game for backgrounds, and in NiGHTS and Panzer Dragoon the game itself draws the scenery at the sides (ADR 0401). Smooth Motion
   follows every part of a 3D scene by the order the game writes it, so characters and rows of equal objects stay steady (ADR 0400). It
   needs Vulkan (Windows, Linux) or Metal (macOS); only Windows with an AMD card was tested (ADR 0398).
+* **Saturn mods (experimental):** Luau scripts and native C11 code can read and change a game's memory and controls and, with the hardware renderer, the sprites and polygons it draws: hide or move them, put
+  an image in their place, or keep them at the edges of a widescreen window. Install them on a game's **Mods** tab as on the other consoles. See [Saturn mods](docs/product/saturn-mods.md) (ADR 0403).
+  A package of any console can now also choose the renderer it starts with, and native ABI 2 is at minor 8.
 
 ## v0.13.0 (2026-12-23)
 

@@ -70,22 +70,22 @@ Points 1 to 3 are **publisher obligations**. The validator and shared test vecto
 Generated from the [support matrix](mod-support-matrix.md), which also names the tests behind each row. The interface promises above apply where a row is `supported-and-tested` or `supported-with-limitations`. An `experimental` row may change in any release (a list change is still logged). An `unsupported` row carries no promise.
 
 <!-- support:begin -->
-| Capability | Genesis / Mega Drive | Master System | Sega CD |
-| --- | --- | --- | --- |
-| Package identity and build | supported-with-limitations | supported-with-limitations | experimental |
-| Guest data/code modifications | supported-with-limitations | supported-with-limitations | experimental |
-| Luau lifecycle and gameplay scripting | supported-with-limitations | supported-with-limitations | experimental |
-| Native C11 extension support | supported-with-limitations | supported-with-limitations | experimental |
-| Input modifications | supported-with-limitations | supported-with-limitations | experimental |
-| Memory access | supported-with-limitations | supported-with-limitations | experimental |
-| Function hooks | supported-with-limitations | unsupported | unsupported |
-| Asset authoring | experimental | supported-with-limitations | experimental |
-| Graphics and HUD | supported-with-limitations | supported-with-limitations | experimental |
-| Widescreen presentation (4:3 to 32:9 geometry; coverage is per package and per scene) | supported-with-limitations | experimental | experimental |
-| Guest-native audio | supported-with-limitations | supported-with-limitations | experimental |
-| Enhanced audio | unsupported | unsupported | unsupported |
-| Multiple-mod composition | supported-with-limitations | supported-with-limitations | unsupported |
-| Save states / rewind with mods | supported-with-limitations | supported-with-limitations | experimental |
-| Developer tooling | supported-with-limitations | unsupported | unsupported |
-| Public docs and patch distribution | supported-with-limitations | supported-with-limitations | experimental |
+| Capability | Genesis / Mega Drive | Master System | Sega CD | Saturn |
+| --- | --- | --- | --- | --- |
+| Package identity and build | supported-with-limitations | supported-with-limitations | experimental | experimental |
+| Guest data/code modifications | supported-with-limitations | supported-with-limitations | experimental | unsupported |
+| Luau lifecycle and gameplay scripting | supported-with-limitations | supported-with-limitations | experimental | experimental |
+| Native C11 extension support | supported-with-limitations | supported-with-limitations | experimental | experimental |
+| Input modifications | supported-with-limitations | supported-with-limitations | experimental | experimental |
+| Memory access | supported-with-limitations | supported-with-limitations | experimental | experimental |
+| Function hooks | supported-with-limitations | unsupported | unsupported | unsupported |
+| Asset authoring | experimental | supported-with-limitations | experimental | experimental |
+| Graphics and HUD | supported-with-limitations | supported-with-limitations | experimental | experimental |
+| Widescreen presentation (4:3 to 32:9 geometry; coverage is per package and per scene) | supported-with-limitations | experimental | experimental | experimental |
+| Guest-native audio | supported-with-limitations | supported-with-limitations | experimental | unsupported |
+| Enhanced audio | unsupported | unsupported | unsupported | unsupported |
+| Multiple-mod composition | supported-with-limitations | supported-with-limitations | unsupported | unsupported |
+| Save states / rewind with mods | supported-with-limitations | supported-with-limitations | experimental | experimental |
+| Developer tooling | supported-with-limitations | unsupported | unsupported | experimental |
+| Public docs and patch distribution | supported-with-limitations | supported-with-limitations | experimental | experimental |
 <!-- support:end -->

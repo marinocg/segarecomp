@@ -1644,7 +1644,9 @@ void BuildJob::run() {
   if (rom_.supports_hint_alias_discovery() && rom_.hint_alias_discovery) args.insert(args.end(), {"--hint-alias-discovery", "1"});
   if (rom_.patch_native())   // SEG-124 (ADR 0267): a REFERENCE to the installed package and the identity the user approved; the build re-verifies the package itself and extracts the provider from it
     args.insert(args.end(), {"--patch-package", utf8(rom_.patch_package), "--patch-identity", rom_.patch_identity});
-  if (rom_.luau_mod())       // SEG-137-T007: a REFERENCE to the installed package and its identity; the build re-verifies it, derives the effective image and compiles the scripts itself
+  if (rom_.luau_mod() && rom_.platform_id == "saturn")   // ADR 0403: one route for scripts and native code
+    args.insert(args.end(), {"--mod-package", utf8(rom_.luau_package), "--mod-identity", rom_.luau_identity});
+  else if (rom_.luau_mod())       // SEG-137-T007: a REFERENCE to the installed package and its identity; the build re-verifies it, derives the effective image and compiles the scripts itself
     args.insert(args.end(), rom_.luau_data ? std::initializer_list<std::string>{"--data-package", utf8(rom_.luau_package), "--data-identity", rom_.luau_identity} : rom_.luau_native ? std::initializer_list<std::string>{"--native-package", utf8(rom_.luau_package), "--native-identity", rom_.luau_identity}
                                              : std::initializer_list<std::string>{"--luau-package", utf8(rom_.luau_package), "--luau-identity", rom_.luau_identity});   // SEG-143-T008: native ABI 2 or Luau
   if (rom_.optimized()) args.insert(args.end(), {"--aot-policy", "optimized"});

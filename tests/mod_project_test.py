@@ -99,7 +99,7 @@ for platform in ("genesis", "master-system"):
     expect_ok(f"init {platform}", ("mod", "init", d, "--platform", platform, "--id", "fresh-mod"))
     expect_ok(f"the {platform} template checks", ("mod", "check", d))
 expect("init refuses to overwrite", ("mod", "init", tmp / "init-genesis", "--platform", "genesis", "--id", "x"), "E_ARCHIVE_ENTRY")
-expect("init unknown platform", ("mod", "init", tmp / "init-bad", "--platform", "saturn", "--id", "x"), "E_PLATFORM_UNKNOWN")
+expect("init unknown platform", ("mod", "init", tmp / "init-bad", "--platform", "dreamcast", "--id", "x"), "E_PLATFORM_UNKNOWN")
 
 # ------------------------------------------------------------------ project -> manifest is exactly the documented mapping (independent rebuild)
 root = project("full")
@@ -242,7 +242,7 @@ expect("a disc-image target refuses a payload it cannot consume", ("mod", "check
 expect("a disc-image target needs its bios requirement", ("mod", "check", project("cd-nobios", DISC.split("[bios]")[0] + '[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n', {"scripts/main.luau": LUAU})), "E_FIELD_MISSING")
 expect("a cartridge target has no [bios]", ("mod", "check", project("cart-bios", FULL + '\n[bios]\nrequirement = "class"\nclass = "x"\n')), "E_FIELD_UNKNOWN")
 expect("a sega-cd target cannot use a cartridge-image source", ("mod", "check", project("cd-cart", DISC.split("disc_identity")[0] + 'kind = "cartridge-image"\n\n[[target.revision]]\nlabel = "r"\nsha256 = "%s"\n\n[[source]]\nkind = "luau-source"\npath = "scripts/main.luau"\n' % SRC_SHA, {"scripts/main.luau": LUAU})), "E_SOURCE_PLATFORM")
-expect("unknown platform is never guessed", ("mod", "check", project("unk", FULL.replace('platform = "genesis"', 'platform = "saturn"'))), "E_PLATFORM_UNKNOWN")
+expect("unknown platform is never guessed", ("mod", "check", project("unk", FULL.replace('platform = "genesis"', 'platform = "dreamcast"'))), "E_PLATFORM_UNKNOWN")
 expect("missing platform is never guessed", ("mod", "check", project("noplat", FULL.replace('platform = "genesis"\n', ""))), "E_FIELD_MISSING")
 
 # ------------------------------------------------------------------ platform adapters (SEG-146-T002)
@@ -280,7 +280,10 @@ expect("an unknown optional capability is refused", ("mod", "check", project("ca
 rc, adapters, _ = cli.run("mod", "inspect", "--json")
 cli.check(rc == 0 and adapters["ok"], "mod inspect --json succeeds")
 by = {a["platform"]: a for a in adapters["adapters"]}
-cli.check(sorted(by) == ["genesis", "master-system", "sega-cd"], "all three adapters are registered")
+cli.check(sorted(by) == ["genesis", "master-system", "saturn", "sega-cd"], "all four adapters are registered")
+SATURN = {"host.log", "memory.read.sh2.high_ram", "memory.write.sh2.high_ram", "memory.read.sh2.low_ram", "memory.write.sh2.low_ram", "input.read", "input.intercept", "state.mod", "drawing.read", "drawing.edit"}
+cli.check(by["saturn"]["source_identity_kind"] == "disc-image" and by["saturn"]["sdk_header"] == "segarecomp_mod_saturn.h" and {k for k, v in by["saturn"]["capabilities"].items() if v != "unsupported"} == SATURN
+          and all(by["saturn"]["capabilities"][k] == "experimental" for k in SATURN), "saturn serves exactly the capabilities of ADR 0403")
 cli.check(by["genesis"]["source_identity_kind"] == "cartridge-image" and by["master-system"]["source_identity_kind"] == "cartridge-image" and by["sega-cd"]["source_identity_kind"] == "disc-image", "source-identity kind per platform")
 cli.check(by["genesis"]["capabilities"]["frame.vdp"] == "supported-with-limitations" and by["genesis"]["capabilities"]["hook.function"] == "experimental" and by["master-system"]["capabilities"]["hook.function"] == "unsupported", "genesis capability levels (hook.function is experimental from SEG-138-T004)")
 SMS_SUPPORTED = {"host.log", "frame.work_ram", "frame.sms_vdp", "overlay.rgba", "memory.read.z80.work_ram", "memory.read.z80.cart_ram", "memory.write.z80.work_ram", "input.read", "input.intercept", "state.mod", "present.transform"}

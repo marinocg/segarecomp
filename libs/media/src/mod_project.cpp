@@ -280,7 +280,7 @@ Project build_project(const std::vector<Section> &sections, FileReader read, voi
       m.geometry_scenes.push_back(std::move(sc));
       m.has_geometry = true;
     } else if (s.name == "presentation") {
-      only(s, {"widescreen", "side_style", "dither_blending", "processor_speed", "smooth_motion", "stereo_3d", "volume_3d"});
+      only(s, {"widescreen", "side_style", "dither_blending", "processor_speed", "smooth_motion", "stereo_3d", "volume_3d", "renderer"});
       m.default_widescreen = text_of(s, "widescreen", false); m.default_side_style = text_of(s, "side_style", false);
       for (const PresentationOption &option : presentation_options())
         if (std::string value = text_of(s, option.name, false); !value.empty()) m.default_options.emplace_back(option.name, std::move(value));
@@ -621,7 +621,7 @@ std::string init_project_text(std::string_view platform, std::string_view id) {
     if (a->platform == "master-system") t += "mapper = \"sega\"\n";
   }
   if (a != nullptr && a->source_kind == "disc-image")   // ADR 0287/0328: a disc target names the exact disc and the BIOS it needs; both are required, so an unfilled template does not check
-    t += "# Fill both in: the identity `segarecomp sega-cd inspect --cue <disc.cue>` reports for your disc, and the SHA-256 of your BIOS image (a requirement, never packaged).\n"
+    t += "# Fill both in: the identity `segarecomp " + std::string(a->platform == "saturn" ? "saturn identify --disc <disc>" : "sega-cd inspect --cue <disc.cue>") + "` reports for your disc, and the SHA-256 of your BIOS image (a requirement, never packaged).\n"
          "# disc_identity = \"<64 hex digits>\"\n\n# [bios]\n# requirement = \"digest\"\n# sha256s = [\"<64 hex digits>\"]\n";
   t += "\n# Sources are project-relative files; each is size-limited and digest-listed in the package. Luau sources are packaged as source only and compiled by `mod build` with the pinned trusted compiler.\n[[source]]\nkind = \"luau-source\"\npath = \"scripts/main.luau\"\n";
   return t;

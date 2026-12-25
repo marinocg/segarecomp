@@ -67,6 +67,7 @@ append-only, mirroring [adapter](mod-platform-adapters.md) space names.
 | `SegaGenesisFeatures` (Genesis, and the main side of Sega CD reuses its VDP view only) | `SEGA_GEN_SPACE_M68K_WORK_RAM`, `SEGA_GEN_SPACE_M68K_ROM` (read at build; at run time only the manifest-declared ranges, `render` phase, see 3.2), `SEGA_GEN_SPACE_Z80_RAM` (limited read), `SEGA_GEN_SPACE_VDP_*`; sizes (work RAM 65536, VRAM 65536, 24 registers, CRAM 128, VSRAM 80, 224 lines) as ABI 1 |
 | `SegaMasterSystemFeatures` | `SEGA_SMS_SPACE_Z80_WORK_RAM` (8 KiB, mirror is one space), `SEGA_SMS_SPACE_Z80_CART_RAM` (read), mapper family (declared), VDP view sizes |
 | `SegaCdFeatures` | `SEGA_SCD_SPACE_MAIN_WORK_RAM`, `SEGA_SCD_SPACE_MAIN_WORD_RAM` (read, owner-gated), VDP view as Genesis, disc identity digest (read-only) |
+| `SegaSaturnFeatures` (minor 8, section 13) | `SEGA_SATURN_SPACE_HIGH_RAM`, `SEGA_SATURN_SPACE_LOW_RAM` (1 MiB each, read and write), the drawing list, disc identity digest (read-only) |
 
 ### 3.1 The typed render feature (SEG-138-T011, SEG-140-T010; ADR 0305 and 0306)
 
@@ -156,6 +157,8 @@ Legality by phase uses the phase names of [mod-execution-phases.md](mod-executio
 | 16 | `present.transform` | `render` | O (palette mapping and picture offset of the presented frame only) | none | S (minor 5, [ADR 0325](../decisions/0325-master-system-mod-lifecycle-state-presentation-and-psg-sound-mods.md)) | `sega.present.color` / `.scroll` |
 | 17 | `output.rumble` | any callback phase | O (gamepad rumble requests, presentation only; minor 7, [ADR 0355](../decisions/0355-native-mod-data-assets-and-gamepad-rumble.md)) | none | G | none |
 | 18 | `frame.word_ram` | `render` | R (copy of the declared `main.word_ram` read ranges taken at the vertical-blank onset, only bytes the main CPU owned then; minor 7, [ADR 0358](../decisions/0358-sega-cd-authored-widescreen-through-the-genesis-presentation-producer.md)) | none; needs `memory.read.main.word_ram` ranges of 1 to 65536 bytes in all (`E_WORD_RAM_SNAPSHOT_RANGE` at build and attach) | C (native providers only) | not bound |
+| 19 | `drawing.read` | `render` | R (the sprites and polygons of the picture; Saturn, minor 8, [ADR 0403](../decisions/0403-saturn-mods-and-the-drawing-list.md)) | none | experimental | `sega.drawing.count`, `.get`, `.find` |
+| 20 | `drawing.edit` | `render` | O (hide, move, pin to a window edge or show an image; presentation only, needs `drawing.read`; Saturn, minor 8, [ADR 0403](../decisions/0403-saturn-mods-and-the-drawing-list.md)) | none | experimental | `sega.drawing.hide`, `.move`, `.pin`, `.image` |
 
 A platform that does not support a capability fails closed ([schema 3](segapatch-schema-3.md) section 6); a capability may be supported at different [support levels](mod-platform-adapters.md) per platform.
 
@@ -262,3 +265,10 @@ inside one declared `z80.rom` range (at most 32 KiB declared per revision, `SEGA
 ABI minor **6** (SEG-145-T013, ADR [0331](../decisions/0331-audio-api-on-master-system-and-sega-cd.md)) appends `audio` (`const SegaModAudioApi *`, non-NULL exactly when `audio.command.send` or `audio.event.read` was granted) to `SegaMasterSystemFeatures` and to the Sega CD table `SegaCdFeatures`. Declare `abi.minor = 6` and `required_minor = 6`; the member is absent for a source that declares less (`E_ABI_MINOR_UNDECLARED`).
 
 Minor 7 is shared with the Genesis data assets and rumble of section 3.1a (ADR 0355) and is unreleased: both are append-only to different platform tables, see ADR 0356 decision 2. ABI minor **7** (SEG-147-T013, ADR [0356](../decisions/0356-master-system-authored-widescreen.md)) appends `widescreen` (`const SegaSmsWidescreenApi *`, non-NULL when `overlay.rgba` or `scenery.words` was granted: `scenery_window`, `scenery_pattern` (`scenery.words`), `vsprite_add`, `overlay_layer`, `overlay_bitmap` (`overlay.rgba`), `view_margin`, `view_left`, `decline`, `scene` (either); render phase only, otherwise a `phase` fault) and `frame` (`const SegaSmsFrameView *`, the exact-frame raster view: per-line scroll, flags and CRAM, VRAM at the last active line, `SEGA_SMS_FRAME_VRAM_STABLE` / `SEGA_SMS_FRAME_REGISTERS_STABLE`, `vram_units` (the 32-byte units written during the display), `sequence`; non-NULL only inside `render` with `frame.sms_vdp` and a journaled frame) to `SegaMasterSystemFeatures`. `scenery.words` is `experimental` on the Master System. Declare `abi.minor = 7` and `required_minor = 7`; the members are absent for a source that declares less (`E_ABI_MINOR_UNDECLARED`). Luau has no binding for this table.
+
+## 13. Saturn table (minor 8, implemented, [ADR 0403](../decisions/0403-saturn-mods-and-the-drawing-list.md))
+
+`platforms/saturn/sdk/segarecomp_mod_saturn.h`, platform id 4. Callbacks run where a field starts, with both SH-2 stopped between instructions; there are no hooks. Guest memory: `host->read` / `write` with
+`SegaSaturnSpace`, width 1, 2 or 4, big-endian, even-aligned, in declared ranges; a write also reaches the lines the processors hold in their caches. Pads: ports 1 and 2, 13 bits
+(`SEGA_SATURN_BUTTON_*`). `drawing` (`const SegaSaturnDrawingApi *`) is non-NULL exactly when `drawing.read` was granted; its calls are legal only inside `render`, and its edits need `drawing.edit` and
+change what the hardware renderer shows, never the guest. A native package that writes memory or intercepts the pads without `state.mod` is refused (`E_STATE_UNAVAILABLE`).

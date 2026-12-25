@@ -481,7 +481,7 @@ refused("an unknown set", "E_SET_UNKNOWN", "mod", "set", "show", "--library", LI
 for what, body, code in [("a newer format", f"segarecomp-modset=2\nplatform=genesis\nmember={I_EDIT}\n", "E_SET_VERSION"), ("not a definition", "hello\n", "E_SET_SYNTAX"),
                          ("no member", "segarecomp-modset=1\nplatform=genesis\n", "E_SET_SIZE"), ("an unknown key", f"segarecomp-modset=1\nplatform=genesis\nmember={I_EDIT}\nextra=1\n", "E_SET_SYNTAX"),
                          ("no final newline", f"segarecomp-modset=1\nplatform=genesis\nmember={I_EDIT}", "E_SET_SYNTAX"), ("a repeated member", f"segarecomp-modset=1\nplatform=genesis\nmember={I_EDIT}\nmember={I_EDIT}\n", "E_SET_DUPLICATE_MOD"),
-                         ("an unknown platform", f"segarecomp-modset=1\nplatform=saturn\nmember={I_EDIT}\n", "E_PLATFORM_UNKNOWN"), ("another platform than its members", f"segarecomp-modset=1\nplatform=master-system\nmember={I_EDIT}\n", "E_SET_PLATFORM")]:
+                         ("an unknown platform", f"segarecomp-modset=1\nplatform=dreamcast\nmember={I_EDIT}\n", "E_PLATFORM_UNKNOWN"), ("another platform than its members", f"segarecomp-modset=1\nplatform=master-system\nmember={I_EDIT}\n", "E_SET_PLATFORM")]:
     write(LIB / "mod-sets" / "hand.modset", body)
     refused("a stored definition: " + what, code, "mod", "set", "show", "--library", LIB, "--name", "hand")
 records = sorted(str(p.relative_to(LIB)) for p in (LIB / "cache").rglob("*"))

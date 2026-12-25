@@ -49,7 +49,7 @@ install(DIRECTORY ${_src}/platforms/sega-cd/mod/ DESTINATION ${_rt}/platforms/se
 install(DIRECTORY ${_src}/platforms/sega-cd/sdk/ DESTINATION ${_rt}/platforms/sega-cd/sdk FILES_MATCHING PATTERN "*.h")
 
 # ADR 0389: the Saturn runtime, compiled with the user's generated program by `segarecomp saturn build`. Sources only.
-install(DIRECTORY ${_src}/platforms/saturn/ DESTINATION ${_rt}/platforms/saturn FILES_MATCHING PATTERN "*.c" PATTERN "*.h" PATTERN "reset.cpp" PATTERN "backup.hpp" PATTERN "display.hpp" PATTERN "hardware.hpp" PATTERN "states.hpp" PATTERN "tracks.hpp" PATTERN "shaders" EXCLUDE)   # the headers reset.cpp includes (packaging_runtime_closure_test)
+install(DIRECTORY ${_src}/platforms/saturn/ DESTINATION ${_rt}/platforms/saturn FILES_MATCHING PATTERN "*.c" PATTERN "*.h" PATTERN "reset.cpp" PATTERN "backup.hpp" PATTERN "display.hpp" PATTERN "hardware.hpp" PATTERN "drawing.hpp" PATTERN "keep.hpp" PATTERN "mods.hpp" PATTERN "sat_mod_luau.cpp" PATTERN "states.hpp" PATTERN "tracks.hpp" PATTERN "shaders" EXCLUDE)   # the headers reset.cpp includes (packaging_runtime_closure_test)
 install(FILES ${_src}/libs/media/src/sha256.cpp DESTINATION ${_rt}/libs/media/src)
 install(FILES ${_src}/libs/media/include/segarecomp/sha256.hpp DESTINATION ${_rt}/libs/media/include/segarecomp)
 

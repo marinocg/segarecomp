@@ -3,13 +3,16 @@
 
 One disc is one game whether it is added as ISO, CUE or CHD; its recompilation map is found without a question (beside the disc, then in the official
 catalog, whose documents are checked by digest); the BIOS image is asked for once and only the exact one is accepted; the build and the program receive
-exactly these files; a disc without a map says so and builds nothing.
+exactly these files; a disc without a map says so and builds nothing. A mod (ADR 0403) is made for one disc and BIOS, is built and saved apart from the original,
+and goes without a trace.
 """
 
 import copy
 import hashlib
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -87,6 +90,38 @@ def main():
         ran = run_log.read_text().splitlines() if run_log.exists() else []
         save = p.lib / "saves" / "saturn" / sha(disc) / "backup.sav"
         expect(len(p.builds()) == 1 and ran == [str(bios), str(p.builds()[0] / "disc.track"), "--clock-set", f"--backup={save}"], f"the program received {ran}")
+
+        # A mod: refused for another disc or BIOS, then installed, built and played with a save of its own; the original stays as it was.
+        def pack(name, disc_id, bios_id):
+            project = p.dir / name
+            shutil.copytree(ROOT / "platforms/saturn/sdk/examples/widescreen-hud", project)
+            text = (project / "mod.toml").read_text()
+            (project / "mod.toml").write_text(text.replace("1" * 64, disc_id).replace("2" * 64, bios_id))
+            done = subprocess.run([sys.argv[5], "mod", "pack", project, "--out", p.dir / (name + ".segapatch")], capture_output=True, text=True, timeout=60)
+            if done.returncode:
+                raise SystemExit(f"{name}: {done.stdout} {done.stderr}")
+            return p.dir / (name + ".segapatch"), json.loads(done.stdout)["package_identity"]
+        details = ["frames 10", "focus_card 0", "frames 4", "key Return", "frames 8", "expect page=details", "details_tab mods", "frames 6"]
+        for name, ids, text in (("other-disc", ("3" * 64, sha(FIRMWARE)), "made for a different disc"), ("other-bios", (sha(disc), "3" * 64), "needs a different BIOS")):
+            trace = p.run([*details, f"patch_pick {pack(name, *ids)[0]}", "frames 12", "expect modal=1", "expect refusal=1", f"expect modal_has={text}", "key Escape", "frames 6", "expect patches=0", "quit"], env)
+            check(name, trace, 5)
+        package, identity = pack("hud", sha(disc), sha(FIRMWARE))
+        original = [(f, f.read_bytes()) for f in sorted(p.builds()[0].rglob("*")) if f.is_file()]
+        args_log.unlink(), run_log.unlink()
+        trace = p.run([*details, f"patch_pick {package}", "frames 14", "expect modal=1", "patch_confirm", "frames 20", "expect patches=1", "expect variant=vanilla", "variant patched", "frames 10", "build",
+                       "frames 10", "map wait", "wait_idle", "frames 40", "expect build_outcome=ok", "expect can_play=1", "play", "wait_idle", "frames 30", "quit"], env)
+        check("mod", trace, 6)
+        built = args_log.read_text().split() if args_log.exists() else []
+        expect("--mod-package" in built and built[built.index("--mod-identity") + 1] == identity and pathlib.Path(built[built.index("--mod-package") + 1]).read_bytes() == package.read_bytes(),
+               f"the build did not get the approved package: {built}")
+        ran = run_log.read_text().splitlines() if run_log.exists() else []
+        expect(f"--backup={p.lib / 'saves' / 'saturn' / sha(disc) / 'mods' / identity / 'backup.sav'}" in ran, f"the mod does not play with its own save: {ran}")
+        trace = p.run([*details, "variant vanilla", "frames 10", "expect can_play=1", "patch_remove 0", "frames 10", "patch_confirm", "frames 20", "expect patches=0", "expect can_play=1", "quit"], env)
+        check("mod removed", trace, 4)
+        expect(all(f.is_file() and f.read_bytes() == data for f, data in original), "a mod changed the original's program")
+        for entry in p.builds():   # what follows counts the original's builds
+            if not any(f.is_relative_to(entry) for f, _ in original):
+                shutil.rmtree(entry)
 
         # The same disc from its CUE sheet or ISO is the same game: nothing is added.
         for name in ("game.cue", "game.iso"):

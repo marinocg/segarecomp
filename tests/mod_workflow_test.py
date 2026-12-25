@@ -69,7 +69,7 @@ inspect_golden = raw("mod", "inspect", pkg_a)
 cli.check(inspect_golden.startswith('{"ok":true,' + GOLDEN_FIELDS + ',"adapter":{"platform":"genesis","source_identity_kind":"cartridge-image"'), "inspect golden prefix")
 cli.check(raw("mod", "inspect", "--json", pkg_a) == inspect_golden and raw("mod", "inspect", proj).replace('"checked":true,', "") == inspect_golden, "inspect is stable across --json, package and project forms")
 adapters = ok("inspect without argument", "mod", "inspect")
-cli.check([a["platform"] for a in adapters["adapters"]] == ["genesis", "master-system", "sega-cd"], "adapter listing order is stable")
+cli.check([a["platform"] for a in adapters["adapters"]] == ["genesis", "master-system", "sega-cd", "saturn"], "adapter listing order is stable")
 
 # pack is bit-reproducible: two runs, two working directories, a copy at another path
 proj2 = tmp / "elsewhere" / "deep" / "copy"
