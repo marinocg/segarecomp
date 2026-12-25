@@ -70,7 +70,7 @@ static GenesisControlTransfer drive_never_checkpoints(GenesisRuntime *runtime) {
    job. */
 static void make_valid_registers(uint16_t regs[GENESIS_VDP_REGISTER_COUNT]) {
   memset(regs, 0, sizeof(uint16_t) * GENESIS_VDP_REGISTER_COUNT);
-  regs[1] = 0x04;  /* Mode 5 select. */
+  regs[1] = 0x44;  /* Mode 5 select. */
   regs[11] = 0x04; /* full-screen H-scroll, 2-cell V-scroll. */
   regs[12] = 0x81; /* H40, non-interlaced. */
 }

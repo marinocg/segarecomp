@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
     runtime.live_frame_observer = &observer;
     {
       uint16_t *g = runtime.devices.vdp.registers;
-      g[1] = 0x04; g[2] = 0x30; g[4] = 0x04; g[5] = 0x28; g[11] = 0x04; g[12] = 0x81; g[16] = 0x01;
+      g[1] = 0x44; g[2] = 0x30; g[4] = 0x04; g[5] = 0x28; g[11] = 0x04; g[12] = 0x81; g[16] = 0x01;
       runtime.devices.vdp.cram[0] = 0x0EU;
     }
     runtime.pc = 0x200U;
