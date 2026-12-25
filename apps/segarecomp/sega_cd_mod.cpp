@@ -23,7 +23,7 @@ namespace fs = std::filesystem;
 using namespace segarecomp;
 
 // SegaCdSpace ids (platforms/sega-cd/sdk/segarecomp_mod_scd.h).
-constexpr std::pair<std::string_view, unsigned> kSpaces[] = {{"main.work_ram", 1U}, {"main.word_ram", 2U}, {"sub.prg_ram", 3U}, {"gate.comm", 4U}};
+constexpr std::pair<std::string_view, unsigned> kSpaces[] = {{"main.work_ram", 1U}, {"main.word_ram", 2U}, {"sub.prg_ram", 3U}, {"gate.comm", 4U}, {"sub.word_ram", 5U}};
 unsigned space_id(std::string_view name) {
   for (const auto &[n, id] : kSpaces)
     if (n == name) return id;

@@ -157,6 +157,11 @@ typedef struct ScdModScheduler {
    * Taken at every onset right after frame-end (the point of the work-RAM render copy): each declared main.word_ram read range i is copied to word_snap[word_snap_base[i]...], ONLY the bytes the main processor
    * owned at that boundary (word_snap_mode keeps the Word RAM mode of that instant: the ownership rule of every later read). Bound to frame `word_snap_frame`; never saved; a restore drops it. */
   uint8_t word_snap[SCD_MOD_WORD_SNAPSHOT_MAX];
+  /* ADR 0405 (frame.sub_ram): the same for the declared sub.prg_ram and sub.word_ram read ranges */
+  uint8_t sub_snap[SEGA_SCD_FRAME_SUB_RAM_MAX];
+  uint32_t sub_snap_base[SCD_MOD_RANGES_MAX];
+  uint64_t sub_snap_frame;
+  uint8_t sub_snap_valid, sub_snap_word;
   uint32_t word_snap_base[SCD_MOD_RANGES_MAX];
   uint32_t word_snap_mode;
   uint64_t word_snap_frame;

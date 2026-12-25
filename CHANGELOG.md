@@ -5,6 +5,9 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Sega CD recompilation maps.** `sega-cd build --recompilation-map` compiles only the parts of a disc's files that hold code, for a smaller and faster build
+  ([Sega CD recompilation maps](docs/product/sega-cd-recompilation-map.md), ADR 0404). The launcher does not fetch them yet.
+* **Sega CD widescreen mods can read level data the second processor holds** (`frame.sub_ram`, ABI 2 minor 8, ADR 0405).
 * **Sega CD discs can be added as CHD.** The launcher unpacks a `.chd` once into its library; the command line takes it wherever it takes a `.cue`
   (`SEGARECOMP_DISC_CACHE` chooses where it is unpacked). The unpacked disc is the dump the CHD was made from, so mods match it when the CHD keeps the
   dump's file name. Zstandard-compressed and parent CHDs are refused.

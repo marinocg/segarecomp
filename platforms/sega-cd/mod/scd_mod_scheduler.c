@@ -23,7 +23,7 @@ void scd_mod_scheduler_supported(uint64_t out[2]) {
   out[0] = cap_bit(SEGA_MOD_CAP_HOST_LOG) | cap_bit(SEGA_MOD_CAP_FRAME_WORK_RAM) | cap_bit(SEGA_MOD_CAP_MEMORY_READ) | cap_bit(SEGA_MOD_CAP_MEMORY_WRITE) | cap_bit(SEGA_MOD_CAP_INPUT_READ) |
            cap_bit(SEGA_MOD_CAP_STATE_MOD) | cap_bit(SEGA_MOD_CAP_INPUT_INTERCEPT) | cap_bit(SEGA_MOD_CAP_AUDIO_COMMAND_SEND) |
            cap_bit(SEGA_MOD_CAP_AUDIO_EVENT_READ) | cap_bit(SEGA_MOD_CAP_OVERLAY_RGBA) | cap_bit(SEGA_MOD_CAP_SCENERY_WORDS) | cap_bit(SEGA_MOD_CAP_FRAME_VDP) | /* these three need the presentation adapter (attach) */
-           cap_bit(SEGA_MOD_CAP_FRAME_WORD_RAM);
+           cap_bit(SEGA_MOD_CAP_FRAME_WORD_RAM) | cap_bit(SEGA_MOD_CAP_FRAME_SUB_RAM);
   out[1] = 0;
 }
 
@@ -33,6 +33,7 @@ uint32_t scd_mod_space_bytes(uint32_t space) {
     case SEGA_SCD_SPACE_MAIN_WORD_RAM: return SCD_WORD_RAM_BYTES;
     case SEGA_SCD_SPACE_SUB_PRG_RAM: return SCD_PRG_RAM_BYTES;
     case SEGA_SCD_SPACE_GATE_COMM: return SEGA_SCD_GATE_COMM_BYTES;
+    case SEGA_SCD_SPACE_SUB_WORD_RAM: return SCD_WORD_RAM_BYTES;
     default: break;
   }
   return 0U;
@@ -138,6 +139,44 @@ static void snapshot_word_ram(ScdModScheduler *s, uint64_t frame) {
   if (unowned) ++s->word_snaps_unowned;
 }
 
+static int sub_snapshot_range(const ScdModRange *r) {
+  return (r->space == SEGA_SCD_SPACE_SUB_PRG_RAM || r->space == SEGA_SCD_SPACE_SUB_WORD_RAM) && (r->modes & SCD_MOD_ACCESS_READ) != 0U;
+}
+
+/* ADR 0405 (frame.sub_ram): the sub-CPU memory copy of `render`, taken at the same point. A host copy: whichever processor holds the bus, nothing is synchronised and nothing changes. Word RAM is copied
+ * only in 2M mode (the layout the sub addresses at $80000); in 1M mode its ranges are unavailable for that frame. */
+static void snapshot_sub_ram(ScdModScheduler *s, uint64_t frame) {
+  const ScdMachine *m = s->machine;
+  uint32_t i;
+  if (!granted(s, SEGA_MOD_CAP_FRAME_SUB_RAM)) return;
+  for (i = 0U; i < s->config.range_count; ++i) {
+    const ScdModRange *r = &s->ranges[i];
+    if (!sub_snapshot_range(r)) continue;
+    if (r->space == SEGA_SCD_SPACE_SUB_PRG_RAM) memcpy(&s->sub_snap[s->sub_snap_base[i]], &m->prg_ram[r->offset], r->length);
+    else if (!(m->ga.mode & SCD_MODE_1M)) memcpy(&s->sub_snap[s->sub_snap_base[i]], &m->word_ram[r->offset], r->length);
+  }
+  s->sub_snap_word = (uint8_t)!(m->ga.mode & SCD_MODE_1M);
+  s->sub_snap_frame = frame;
+  s->sub_snap_valid = 1U;
+}
+
+/* As word_snapshot_read: -1 = unavailable this frame (no fault). */
+static int sub_snapshot_read(ScdModScheduler *s, uint32_t space, uint32_t offset, uint32_t width, uint32_t *value) {
+  uint32_t i, k, result = 0U;
+  if (value == NULL || !width_ok(width)) return violation(s, SEGA_MOD_E_RANGE);
+  if (width > 1U && (offset & 1U) != 0U) return violation(s, SEGA_MOD_E_ALIGNMENT);
+  if ((uint64_t)offset + width > scd_mod_space_bytes(space)) return violation(s, SEGA_MOD_E_RANGE);
+  for (i = 0U; i < s->config.range_count; ++i) {
+    const ScdModRange *r = &s->ranges[i];
+    if (r->space != space || !sub_snapshot_range(r) || offset < r->offset || (uint64_t)offset + width > (uint64_t)r->offset + r->length) continue;
+    if (!s->sub_snap_valid || s->sub_snap_frame != s->frame || (space == SEGA_SCD_SPACE_SUB_WORD_RAM && !s->sub_snap_word)) return -1;
+    for (k = 0U; k < width; ++k) result = (result << 8) | s->sub_snap[s->sub_snap_base[i] + (offset - r->offset) + k];
+    *value = result;
+    return SEGA_MOD_OK;
+  }
+  return violation(s, SEGA_MOD_E_RANGE); /* outside every declared range */
+}
+
 /* A `render` read of main Word RAM (frame.word_ram): from the copy of THIS callback's frame only. Returns SEGA_MOD_OK, a fault status (through violation), or -1 when the bytes are unavailable: not owned
  * by main when the copy was taken, or no copy of this frame exists (a restore before the next onset). Unavailability is reported to the provider as SEGA_MOD_E_NOT_OWNER WITHOUT a fault (the provider declines
  * what it cannot draw); it never reads through another owner. */
@@ -167,10 +206,14 @@ static int service_read(uint32_t space, uint32_t offset, uint32_t width, uint32_
     const int status = word_snapshot_read(s, offset, width, value);
     return status == -1 ? SEGA_MOD_E_NOT_OWNER : status;
   }
+  if (render && (space == SEGA_SCD_SPACE_SUB_PRG_RAM || space == SEGA_SCD_SPACE_SUB_WORD_RAM) && granted(s, SEGA_MOD_CAP_FRAME_SUB_RAM)) { /* ADR 0405: the copy, never live memory */
+    const int status = sub_snapshot_read(s, space, offset, width, value);
+    return status == -1 ? SEGA_MOD_E_NOT_OWNER : status;
+  }
   if (render ? !granted(s, SEGA_MOD_CAP_FRAME_WORK_RAM) : !granted(s, SEGA_MOD_CAP_MEMORY_READ)) return violation(s, SEGA_MOD_E_CAPABILITY);
   if (!render && (READ_PHASES & PHASE_BIT(s->phase)) == 0U) return violation(s, SEGA_MOD_E_PHASE);
   bytes = scd_mod_space_bytes(space);
-  if (bytes == 0U || (render && space != SEGA_SCD_SPACE_MAIN_WORK_RAM)) return violation(s, SEGA_MOD_E_SPACE);
+  if (bytes == 0U || space == SEGA_SCD_SPACE_SUB_WORD_RAM || (render && space != SEGA_SCD_SPACE_MAIN_WORK_RAM)) return violation(s, SEGA_MOD_E_SPACE);
   if (!render && (s->config.memory_spaces_read & (UINT32_C(1) << space)) == 0U) return violation(s, SEGA_MOD_E_CAPABILITY); /* each space has its own capability */
   if (value == NULL || !width_ok(width)) return violation(s, SEGA_MOD_E_RANGE);
   if (width > 1U && (offset & 1U) != 0U) return violation(s, SEGA_MOD_E_ALIGNMENT);
@@ -553,7 +596,8 @@ static void hook_onset(void *context, ScdMachine *m) {
   if (s->onset_done == m->vdp_onset) return; /* other device events share the onset's tick */
   s->onset_done = m->vdp_onset;
   run_phase(s, SEGA_MOD_PHASE_FRAME_END, ending);
-  snapshot_word_ram(s, ending); /* SEG-148-T015: the point of the work-RAM render copy (run_render / frame_done) */
+  snapshot_word_ram(s, ending);
+  snapshot_sub_ram(s, ending);  /* both copies: the point of the work-RAM render copy (run_render / frame_done) */
   if (!s->exact_frame) run_render(s, ending); /* an exact-frame provider's render runs at the presentation seam instead (scd_mod_scheduler_present) */
   if (s->config.frame_done != NULL) s->config.frame_done(s->config.frame_done_context, ending);
   s->previous_final[0] = s->final_pad[0];
@@ -761,6 +805,7 @@ static void state_commit(void *context, void *staged, ScdMachine *m) {
   s->write_total = st->write_total;
   s->render_ram_valid = 0U;
   s->word_snap_valid = 0U; /* SEG-148-T015: the copy belongs to the abandoned timeline */
+  s->sub_snap_valid = 0U;
   s->onset_done = 0U;
   s->intercepting = st->intercepting;
   s->guest_pad[0] = st->guest[0];
@@ -895,7 +940,7 @@ int scd_mod_scheduler_attach(ScdModScheduler *s, ScdMachine *machine, const ScdM
     const uint32_t bytes = scd_mod_space_bytes(r->space);
     if (bytes == 0U || r->length == 0U || (uint64_t)r->offset + r->length > bytes || r->modes == 0U || (r->modes & ~(SCD_MOD_ACCESS_READ | SCD_MOD_ACCESS_WRITE)) != 0U ||
         ((r->modes & SCD_MOD_ACCESS_WRITE) != 0U && r->space != SEGA_SCD_SPACE_MAIN_WORK_RAM) ||
-        ((r->modes & SCD_MOD_ACCESS_READ) != 0U && (!granted(s, SEGA_MOD_CAP_MEMORY_READ) || (config->memory_spaces_read & (UINT32_C(1) << r->space)) == 0U)) ||
+        ((r->modes & SCD_MOD_ACCESS_READ) != 0U && (r->space == SEGA_SCD_SPACE_SUB_WORD_RAM ? !granted(s, SEGA_MOD_CAP_FRAME_SUB_RAM) : !granted(s, SEGA_MOD_CAP_MEMORY_READ) || (config->memory_spaces_read & (UINT32_C(1) << r->space)) == 0U)) ||
         ((r->modes & SCD_MOD_ACCESS_WRITE) != 0U && (!granted(s, SEGA_MOD_CAP_MEMORY_WRITE) || (config->memory_spaces_write & (UINT32_C(1) << r->space)) == 0U))) {
       *rejection = "E_RANGE_DECLARATION";
       return 1;
@@ -918,6 +963,23 @@ int scd_mod_scheduler_attach(ScdModScheduler *s, ScdMachine *machine, const ScdM
       return 1;
     }
   }
+  if (granted(s, SEGA_MOD_CAP_FRAME_SUB_RAM)) { /* ADR 0405 */
+    uint32_t total = 0U;
+    for (i = 0U; i < config->range_count; ++i) {
+      if (!sub_snapshot_range(&s->ranges[i])) continue;
+      if (s->ranges[i].length > SEGA_SCD_FRAME_SUB_RAM_MAX - total) {
+        *rejection = "E_SUB_RAM_SNAPSHOT_RANGE";
+        return 1;
+      }
+      s->sub_snap_base[i] = total;
+      total += s->ranges[i].length;
+    }
+    if (total == 0U) {
+      *rejection = "E_SUB_RAM_SNAPSHOT_RANGE";
+      return 1;
+    }
+  }
+  s->sub_snap_valid = 0U;
   s->word_snap_valid = 0U;
   s->config.ranges = s->ranges;
   s->config.mod_id = s->mod_id;

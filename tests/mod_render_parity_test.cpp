@@ -956,6 +956,44 @@ void word_ram() {
   scd_vdp_present_set_extension(m, nullptr);
 }
 
+// ---- ADR 0405: frame.sub_ram ----
+void sub_ram() {
+  const ScdModRange ranges[2] = {{SEGA_SCD_SPACE_SUB_PRG_RAM, 0x20000U, 16U, SCD_MOD_ACCESS_READ}, {SEGA_SCD_SPACE_SUB_WORD_RAM, 0x200U, 16U, SCD_MOD_ACCESS_READ}};
+  const uint64_t caps = kExactCaps | cap(SEGA_MOD_CAP_MEMORY_READ) | cap(SEGA_MOD_CAP_FRAME_SUB_RAM);
+  const auto session = [&](const ScdModRange *r, uint32_t n, uint64_t required) {
+    auto s = std::make_unique<Session>();
+    s->config.ranges = r;
+    s->config.range_count = n;
+    s->config.memory_spaces_read = 1U << SEGA_SCD_SPACE_SUB_PRG_RAM;
+    (void)s->init(widescreen_scd_provider(nullptr), required, 0U, true);
+    return s;
+  };
+  {
+    check(session(nullptr, 0U, caps)->rejection == "E_SUB_RAM_SNAPSHOT_RANGE", "frame.sub_ram without a sub-memory range is refused at attach");
+    const ScdModRange big[2] = {{SEGA_SCD_SPACE_SUB_PRG_RAM, 0U, 0x20001U, SCD_MOD_ACCESS_READ}, {SEGA_SCD_SPACE_SUB_WORD_RAM, 0U, 0x40000U, SCD_MOD_ACCESS_READ}};
+    check(session(big, 2U, caps)->rejection == "E_SUB_RAM_SNAPSHOT_RANGE", "more than the sub-memory limit is refused at attach");
+  }
+  g_widescreen_scd = WidescreenState{};
+  g_widescreen_scd.mode = 20;
+  auto s = session(ranges, 2U, caps);
+  check(s->rejection.empty(), "the sub-memory provider attaches: " + s->rejection);
+  ScdMachine *m = s->machine.m.get();
+  m->ga.mode = 0U; /* 2M, the sub processor holds Word RAM and main's program window is closed: the copy is taken all the same */
+  m->prg_ram[0x20000] = 0x12U;
+  m->prg_ram[0x20001] = 0x34U;
+  m->word_ram[0x200] = 0x56U;
+  m->word_ram[0x201] = 0x78U;
+  check(scd_mod_render_attached(m) == 0, "attached");
+  auto t = std::make_unique<Target>();
+  t->attach(m->mod_present_compat, m->mod_present_caps);
+  check(scd_vdp_present_enable(m) == 0 && scd_vdp_present_set_extension(m, &t->ext) == 0, "presentation");
+  check(s->machine.run_to_barrier(4U) && g_widescreen_scd.word_status == SEGA_MOD_OK && g_widescreen_scd.word_value == 0x12345678U && s->sched->fault.faulted == 0U,
+        "render reads sub PRG RAM and sub Word RAM whichever processor holds them");
+  m->ga.mode = SCD_MODE_1M;
+  check(s->machine.run_to_barrier(5U) && g_widescreen_scd.word_status == SEGA_MOD_E_NOT_OWNER && s->sched->fault.faulted == 0U, "1M: sub Word RAM is unavailable, not a fault");
+  scd_vdp_present_set_extension(m, nullptr);
+}
+
 // ---- SEG-148-T019 (ADR 0362): scenery_approximate, per plane and per row: the words are presented, the credit is withheld, nothing is a fault ----
 using RowSet = std::array<bool, 224>;
 RowSet rows_of(const uint8_t *bits) {
@@ -1206,6 +1244,7 @@ int main(int argc, char **argv) {
   if (only.empty() || only == "journal") journal();
   if (only.empty() || only == "bound") bound();
   if (only.empty() || only == "word_ram") word_ram();
+  if (only.empty() || only == "sub_ram") sub_ram();
   if (only.empty() || only == "suppress") suppress();
   if (only.empty() || only == "approximate") approximate();
   if (only.empty() || only == "columns") columns();

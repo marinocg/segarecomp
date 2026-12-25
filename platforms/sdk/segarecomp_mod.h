@@ -87,7 +87,8 @@ enum {
   SEGA_MOD_CAP_OUTPUT_RUMBLE = 17,     /* minor 7: gamepad rumble requests (presentation-only output, never guest state) */
   SEGA_MOD_CAP_FRAME_WORD_RAM = 18,    /* minor 7 (SEG-148-T015): Sega CD `render` reads of the declared main Word RAM ranges from a frame-coherent host copy (segarecomp_mod_scd.h) */
   SEGA_MOD_CAP_DRAWING_READ = 19,      /* minor 8 (ADR 0403): the Saturn drawing list of the picture, in `render` */
-  SEGA_MOD_CAP_DRAWING_EDIT = 20       /* minor 8 (ADR 0403): changes to how that list is shown (presentation only) */
+  SEGA_MOD_CAP_DRAWING_EDIT = 20,      /* minor 8 (ADR 0403): changes to how that list is shown (presentation only) */
+  SEGA_MOD_CAP_FRAME_SUB_RAM = 21      /* minor 8 (ADR 0405): Sega CD `render` reads of the declared sub-CPU memory ranges from a frame-coherent host copy (segarecomp_mod_scd.h) */
 };
 
 /* SEG-145-T008 (ABI minor 4, docs/architecture/modding-audio-architecture.md section 10): the cross-platform audio API. It knows no sound chip, driver or id: every call resolves a NAME through a mapping the

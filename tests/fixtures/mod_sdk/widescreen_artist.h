@@ -102,6 +102,12 @@ static void ws_phase(void *state, const SegaModHost *host) {
   }
   {
     uint32_t blue = 0U;
+    if (WS_STATE.mode == 20) { /* ADR 0405: one word of sub PRG RAM (space 3) and one of sub Word RAM (space 5) from the frame's sub-memory copy */
+      uint32_t prg = 0U, word = 0U;
+      const int a = host->read(3U, 0x20000U, 2U, &prg), b = host->read(5U, 0x200U, 2U, &word);
+      WS_STATE.word_status = a != SEGA_MOD_OK ? a : b;
+      WS_STATE.word_value = (prg << 16U) | (word & 0xFFFFU);
+    }
     if (WS_STATE.mode == 7 || WS_STATE.mode == 8) {
       WS_STATE.word_value = 0U;
       WS_STATE.word_status = host->read(2U, WS_STATE.mode == 7 ? 0x100U : 0x20000U, 2U, &WS_STATE.word_value);

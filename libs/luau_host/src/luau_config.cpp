@@ -161,7 +161,7 @@ const std::vector<std::string> kScdScheduled = {"host.log", "frame.work_ram", "m
                                                 "audio.event.read"};
 // SEG-148-T015: a NATIVE Sega CD provider also draws through the shared Genesis VDP presentation adapter (the Sega CD video is the Genesis VDP). frame.vdp stays required-only (the package layer refuses an
 // optional declaration). A Luau script has no Sega CD presentation binding yet: these stay refused for it. frame.word_ram (ADR 0358): the render-phase Word RAM copy, native providers only as well.
-const std::vector<std::string> kScdNativePresentation = {"overlay.rgba", "scenery.words", "frame.vdp", "frame.word_ram"};
+const std::vector<std::string> kScdNativePresentation = {"overlay.rgba", "scenery.words", "frame.vdp", "frame.word_ram", "frame.sub_ram"};
 std::vector<std::string> scd_served(const mod::Manifest &m) {
   std::vector<std::string> served = kScdScheduled;
   if (std::any_of(m.payloads.begin(), m.payloads.end(), [](const mod::Payload &p) { return p.kind == "native-c11"; })) served.insert(served.end(), kScdNativePresentation.begin(), kScdNativePresentation.end());
@@ -208,6 +208,12 @@ std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package)
     for (const mod::MemoryRange &r : m.memory)
       if (r.space == "main.word_ram" && r.access != "write") total += r.length;
     if (total == 0U || total > 65536U) return mod::Rejection{"E_WORD_RAM_SNAPSHOT_RANGE", "frame.word_ram needs main.word_ram read ranges of 1 to 65536 bytes in all (declared " + std::to_string(total) + ")"};
+  }
+  if (std::find(granted.begin(), granted.end(), "frame.sub_ram") != granted.end()) {   // ADR 0405: the same rule for the sub-CPU memory copy
+    std::uint64_t total = 0;
+    for (const mod::MemoryRange &r : m.memory)
+      if ((r.space == "sub.prg_ram" || r.space == "sub.word_ram") && r.access != "write") total += r.length;
+    if (total == 0U || total > 393216U) return mod::Rejection{"E_SUB_RAM_SNAPSHOT_RANGE", "frame.sub_ram needs sub.prg_ram or sub.word_ram read ranges of 1 to 393216 bytes in all (declared " + std::to_string(total) + ")"};
   }
   return std::nullopt;
 }

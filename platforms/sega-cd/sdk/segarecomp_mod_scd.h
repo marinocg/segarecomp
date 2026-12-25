@@ -31,8 +31,14 @@ typedef enum SegaCdSpace {
   SEGA_SCD_SPACE_MAIN_WORK_RAM = 1, /* 64 KiB; the only mod-writable space */
   SEGA_SCD_SPACE_MAIN_WORD_RAM,     /* read only, and only while the main CPU owns it. 2M mode: offsets 0..0x3FFFF. 1M mode: offsets 0..0x1FFFF of the bank main sees (a larger offset is not owned) */
   SEGA_SCD_SPACE_SUB_PRG_RAM,       /* 512 KiB, read only, and only through main's window: main holds the sub bus and the offset lies in the 128 KiB bank the window shows */
-  SEGA_SCD_SPACE_GATE_COMM          /* 34 bytes, read only: offset 0 main flag ($A1200E), 1 sub flag ($A1200F), 2..17 the command words ($A12010), 18..33 the status words ($A12020) */
+  SEGA_SCD_SPACE_GATE_COMM,         /* 34 bytes, read only: offset 0 main flag ($A1200E), 1 sub flag ($A1200F), 2..17 the command words ($A12010), 18..33 the status words ($A12020) */
+  /* ABI minor 8 (ADR 0405): 256 KiB, read only, `render` only, capability frame.sub_ram: Word RAM in 2M mode at the offsets the sub processor sees from $80000, whichever processor holds it
+   * (in 1M mode the space is unavailable: SEGA_MOD_E_NOT_OWNER without a fault). With frame.sub_ram, `render` also reads the declared sub.prg_ram ranges. Both come from a copy taken at frame-end;
+   * a provider cannot write them, and reading them synchronises and perturbs nothing. At most SEGA_SCD_FRAME_SUB_RAM_MAX bytes in all. */
+  SEGA_SCD_SPACE_SUB_WORD_RAM
 } SegaCdSpace;
+
+#define SEGA_SCD_FRAME_SUB_RAM_MAX 393216U
 
 #define SEGA_SCD_GATE_COMM_BYTES 34U
 
