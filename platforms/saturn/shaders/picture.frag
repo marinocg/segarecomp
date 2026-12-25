@@ -3,15 +3,17 @@
 // finer than the console's, a dot lies `sub` of a console dot further right and down; layers are
 // read there, and what a line's registers decide stays the line's.
 #include "bind.glsl"
-READ_IMAGE(0, r16ui, uimage2D, sprite_codes);
+READ_IMAGE(0, r32ui, uimage2D, sprite_codes);
 READ_IMAGE(1, rgba8, image2D, sprite_colors);
-READ_WORDS(2, Lines, lines);
-READ_WORDS(3, Surfaces, surfaces);
-READ_WORDS(4, Palettes, palettes);
-READ_WORDS(5, Memory, memory); // VRAM, then colour RAM, then the frame buffer
+READ_IMAGE(2, r32ui, uimage2D, mesh_codes); // see sprite.frag
+READ_IMAGE(3, rgba8, image2D, mesh_colors);
+READ_WORDS(4, Lines, lines);
+READ_WORDS(5, Surfaces, surfaces);
+READ_WORDS(6, Palettes, palettes);
+READ_WORDS(7, Memory, memory); // VRAM, then colour RAM, then the frame buffer
 UNIFORMS(0) Place {
   uint width, height, target_width, target_height; // of the picture, in console dots and here
-  uint own_sprites, spare0, spare1, spare2;        // the sprites are in the images
+  uint own_sprites, smoothing, spare0, spare1;     // the sprites are in the images; 0 to 2
 } place;
 layout(location = 0) out vec4 result;
 
@@ -142,6 +144,7 @@ uint coefficient(uint t, uint x) {
   return high << 16 | (inside ? memory_word(CRAM + 2048u + 2u * ((a + 1u) & 0x3ffu)) : vr(2u * a + 2u));
 }
 // Where a dot of a line lies in a rotating layer, in 1/1024. False if the coefficient hides it.
+vec2 turn_step; // of a dot along the line, in the layer's dots
 bool turned(uint t, uint x, float part, out ivec2 at) {
   int k[2] = int[2](LI(t + 6u), LI(t + 7u));
   int origin = LI(t + 4u);
@@ -164,8 +167,86 @@ bool turned(uint t, uint x, float part, out ivec2 at) {
   for (uint i = 0u; i < 2u; ++i) {
     int step_of = LI(t + 2u + i), along = LI(t + i) + int(x) * step_of + int(floor(part * float(step_of)));
     at[i] = (i == 0u ? origin : LI(t + 5u)) + product16(k[i], along);
+    turn_step[i] = float(k[i]) / 65536.0 * float(step_of) / 1024.0;
   }
   return true;
+}
+
+// The colour at a place in units of 1 / `unit` of a layer's dot, `step_of` dots from the next pixel's.
+uint sampled(uvec2 at, uint unit, vec2 step_of, inout uint priority) {
+  if (place.smoothing == 0u)
+    return pixel_of(at.x / unit, at.y / unit, priority);
+  vec2 half_way = step_of * 0.5;
+  at += uvec2(ivec2(vec2(float(unit)) * (min(half_way, vec2(8.0)) - 0.5)));
+  vec2 share = vec2(at % unit) / float(unit);
+  if (place.smoothing == 1u)
+    share = clamp((share - 0.5) / max(step_of, vec2(1e-4)) + 0.5, vec2(0.0), vec2(1.0));
+  uint kept = priority;
+  float sum = 0.0, most = 0.0;
+  vec3 mixed = vec3(0.0);
+  for (uint i = 0u; i < 4u; ++i) {
+    uvec2 q = uvec2(i & 1u, i >> 1);
+    float weight = (q.x == 1u ? share.x : 1.0 - share.x) * (q.y == 1u ? share.y : 1.0 - share.y);
+    if (weight <= 0.0)
+      continue;
+    uint p = kept, c = pixel_of(at.x / unit + q.x, at.y / unit + q.y, p);
+    if (c == CLEAR)
+      continue;
+    mixed += vec3(uvec3(c, c >> 8, c >> 16) & 255u) * weight;
+    sum += weight;
+    if (weight > most) {
+      most = weight;
+      priority = p;
+    }
+  }
+  if (sum < 0.5)
+    return CLEAR;
+  uvec3 c = uvec3(mixed / sum + 0.5);
+  return c.r | c.g << 8 | c.b << 16;
+}
+uint blend_of(uint a, uint b, float part) {
+  uvec3 c = uvec3(mix(vec3(uvec3(a, a >> 8, a >> 16) & 255u), vec3(uvec3(b, b >> 8, b >> 16) & 255u), part) + 0.5);
+  return c.r | c.g << 8 | c.b << 16;
+}
+
+// Vertical cell scroll: one table entry a column of eight dots.
+uint column(uint l, uint x) {
+  return L(l + 12u) == 0u ? 0u : uint(fixed_at(L(l + 12u) - 1u + 4u * (x / 8u) * (1u + L(l + 13u)), 27u));
+}
+// A layer whose dots lie side by side on the screen only: smoothed between the console's dots,
+// `off` from the middle of this one.
+uint screened(uint l, vec2 off, vec2 fine_step, inout uint priority) {
+  vec2 share = abs(off);
+  if (place.smoothing == 1u)
+    share = clamp(0.5 - (0.5 - share) / fine_step, vec2(0.0), vec2(0.5));
+  ivec2 way = ivec2(off.x < 0.0 ? -1 : 1, off.y < 0.0 ? -1 : 1);
+  uint kept = line_at, wanted = priority;
+  float sum = 0.0;
+  vec3 mixed = vec3(0.0);
+  for (int i = 0; i < 4; ++i) {
+    ivec2 q = dot_at + ivec2(i & 1, i >> 1) * way;
+    float weight = ((i & 1) != 0 ? share.x : 1.0 - share.x) * (i > 1 ? share.y : 1.0 - share.y);
+    if (weight <= 0.0)
+      continue;
+    q = clamp(q, ivec2(0), ivec2(place.width, place.height) - 1);
+    line_at = uint(q.y) * LINE;
+    uint p = wanted, c = CLEAR;
+    if (L(l) != 0u && L(l + 6u) == 0u) {
+      surface_at = L(l + 4u) * SURFACE;
+      c = pixel_of((L(l + 8u) + uint(q.x) * L(l + 10u)) >> 16, (L(l + 9u) + column(l, uint(q.x))) >> 16, p);
+    }
+    line_at = kept;
+    if (i == 0)
+      priority = p;
+    if (c == CLEAR)
+      continue;
+    mixed += vec3(uvec3(c, c >> 8, c >> 16) & 255u) * weight;
+    sum += weight;
+  }
+  if (sum < 0.5)
+    return CLEAR;
+  uvec3 c = uvec3(mixed / sum + 0.5);
+  return c.r | c.g << 8 | c.b << 16;
 }
 
 uint layer_color(uint n, bool sprite, out uint priority) {
@@ -198,30 +279,46 @@ uint layer_color(uint n, bool sprite, out uint priority) {
         at += ivec2(floor(vec2(below - at) * part.y));
     }
     surface_at = L(l + 4u + param) * SURFACE;
-    return pixel_of(uint(at.x) >> 10, uint(at.y) >> 10, priority);
+    if (blocks != 0u)
+      return pixel_of(uint(at.x) >> 10, uint(at.y) >> 10, priority);
+    float span = length(turn_step) * float(place.width) / float(place.target_width);
+    // Beyond the last whole number the division would not wrap as the shift does: it need not.
+    return sampled(uvec2(at), 1024u, vec2(span), priority);
   }
   uint sx = L(l + 8u), sy = L(l + 9u), dx = L(l + 10u), dy = L(l + 11u);
-  if (part.y > 0.0 && uint(dot_at.y) + 1u < place.height) {
-    // Rows that do not follow each other, as those of a film packed into a bitmap, have nothing
-    // between them.
-    uint below = l + LINE;
-    ivec2 far = abs(ivec2(int(L(below + 8u) - sx), int(L(below + 9u) - sy - dy)));
-    if (max(far.x, far.y) > 8 * 65536)
-      part.y = 0.0;
-  }
-  uint px = (sx + x * dx + uint(int(floor(part.x * float(int(dx)))))) >> 16;
-  sy += uint(int(floor(part.y * float(int(dy)))));
-  if (L(l + 12u) != 0u) // one table entry a column of eight dots
-    sy += uint(fixed_at(L(l + 12u) - 1u + 4u * (x / 8u) * (1u + L(l + 13u)), 27u));
+  // Rows that do not follow each other, as those of a film packed into a bitmap, have nothing
+  // between them.
+  bool packed = L(l + 12u) != 0u;
+  if (part.y > 0.0 || place.smoothing != 0u)
+    for (int way = place.smoothing != 0u ? -1 : 1; way < 2; way += 2) {
+      int other = dot_at.y + way;
+      if (other < 0 || other >= int(place.height))
+        continue;
+      uint there = l + uint(way) * LINE;
+      ivec2 far = abs(ivec2(int(L(there + 8u) - sx), int(L(there + 9u) - sy) - way * int(dy)));
+      if (max(far.x, far.y) > 8 * 65536) {
+        packed = true;
+        if (way > 0)
+          part.y = 0.0;
+      }
+    }
+  vec2 fine_step = vec2(place.width, place.height) / vec2(place.target_width, place.target_height);
+  if (blocks == 0u && place.smoothing != 0u && packed)
+    return screened(l, sub + fine_step * 0.5 - 0.5, fine_step, priority);
   surface_at = L(l + 4u) * SURFACE;
-  return pixel_of(px, sy >> 16, priority);
+  uvec2 at = uvec2(sx + x * dx + uint(int(floor(part.x * float(int(dx))))),
+                   sy + uint(int(floor(part.y * float(int(dy))))) + column(l, x));
+  if (blocks != 0u)
+    return pixel_of(at.x >> 16, at.y >> 16, priority);
+  return sampled(at, 65536u, abs(vec2(int(dx), int(dy))) / 65536.0 * fine_step, priority);
 }
 
-struct Dot { uint color, priority, layer, ratio; bool mixes, direct; };
+// `rank`: the priority, and which comes first where that is equal.
+struct Dot { uint color, rank, layer, ratio; bool mixes, direct; };
 Dot dots[4];
 void pile(Dot d) {
   int at = 0;
-  while (at < 4 && dots[at].priority > d.priority)
+  while (at < 4 && dots[at].rank > d.rank)
     ++at;
   if (at == 4)
     return;
@@ -281,6 +378,66 @@ const uint BITS[16] = uint[16](11u, 11u, 11u, 11u, 10u, 11u, 10u, 9u, 7u, 6u, 6u
 const uint SHIFT[16] = uint[16](14u, 13u, 14u, 13u, 13u, 12u, 12u, 12u, 7u, 7u, 6u, 8u, 7u, 7u, 6u, 8u);
 const uint MASKS[8] = uint[8](0u, 1u, 0u, 3u, 0u, 1u, 0u, 3u);
 
+uint composed(uint pixel, uint own_color) {
+  uint sp = L(13u), type = sp & 15u;
+  bool resolved = (pixel & 0x10000u) != 0u;
+  pixel &= 0xffffu;
+  bool window = (sp & 16u) != 0u && type >= 2u && type < 8u && (pixel & 0x8000u) != 0u;
+  for (int i = 0; i < 4; ++i)
+    dots[i] = Dot(0u, 0u, 5u, 0u, false, false);
+  dots[0] = Dot(L(1u), 0u, 5u, L(4u), false, true);
+  uint casts = 0u; // the priority of a sprite that is only a shadow
+  bool dark = false, any = false;
+  if (pixel != 0u && !window && shows(24u, dot_at.x, false)) {
+    uint mask = (1u << BITS[type]) - 1u, end = type < 2u ? 16u : type < 8u ? 15u : 8u;
+    uint id = pixel >> SHIFT[type] & ((1u << (end - SHIFT[type])) - 1u);
+    uint calc = pixel >> (type >= 12u ? 6u : BITS[type]) & 7u;
+    calc &= type < 8u ? (1u << (SHIFT[type] - BITS[type])) - 1u : MASKS[type - 8u];
+    bool normal = (pixel & mask) == mask - 1u, msb = type >= 2u && type < 8u && (pixel & 0x8000u) != 0u;
+    bool own = (sp & 32u) != 0u && (pixel & 0x8000u) != 0u;
+    if (own)
+      id = calc = 0u;
+    uint p = L(16u) >> (4u * (id & 7u)) & 7u;
+    if (!own && (normal || (msb && pixel == 0x8000u))) {
+      casts = p;
+      any = normal || (L(12u) & 256u) != 0u;
+    } else if (p != 0u) {
+      uint raw = own ? 0x80000000u | own_color : palettes.words[L(15u) * 2048u + (((pixel & mask) + L(14u)) & 2047u)];
+      uint threshold = sp >> 8 & 7u, condition = sp >> 12 & 3u;
+      bool mixes = (L(5u) & 64u) != 0u && (condition == 0u ? p <= threshold : condition == 1u ? p == threshold :
+                                           condition == 2u ? p >= threshold : raw >> 31 != 0u);
+      dark = !own && msb;
+      pile(Dot(resolved ? own_color : raw & 0xffffffu, p * 8u + 7u, 6u, L(17u + (calc >> 2)) >> (8u * (calc & 3u)) & 31u, mixes, own));
+    }
+  }
+  // From the front. What lies behind matters only to a dot that is mixed with it.
+  const uint order[5] = uint[5](3u, 2u, 1u, 0u, 4u);
+  uint highest[5];
+  for (uint i = 0u; i < 5u; ++i) {
+    uint l = 64u + 24u * order[i];
+    highest[i] = L(l) != 0u ? (L(l + 1u) | 1u) * 8u + i + 1u : 0u;
+  }
+  for (uint round = 0u; round < 5u; ++round) {
+    uint i = 0u;
+    for (uint k = 1u; k < 5u; ++k)
+      if (highest[k] > highest[i])
+        i = k;
+    if (highest[i] == 0u || (dots[0].rank > highest[i] && !dots[0].mixes))
+      break;
+    highest[i] = 0u;
+    uint n = order[i], l = 64u + 24u * n, priority;
+    uint c = layer_color(n, window, priority);
+    if (c != CLEAR && priority != 0u)
+      pile(Dot(c, priority * 8u + i, n, L(l + 2u), (L(5u) >> n & 1u) != 0u, L(l + 3u) != 0u));
+  }
+  bool shadow = casts != 0u ? any && casts >= dots[0].rank >> 3 && (L(12u) >> dots[0].layer & 1u) != 0u
+                            : dark && dots[0].layer == 6u;
+  uint color = mix_dots();
+  if (shadow)
+    color = color >> 1 & 0x7f7f7fu;
+  return color;
+}
+
 void main() {
   uvec2 fine = uvec2(gl_FragCoord.xy), size = uvec2(place.target_width, place.target_height);
   uvec2 along = fine * uvec2(place.width, place.height);
@@ -289,7 +446,7 @@ void main() {
   line_at = uint(dot_at.y) * LINE;
   uint color = 0u;
   if (L(0u) != 0u) {
-    uint sp = L(13u), type = sp & 15u, pixel, own_color = 0u;
+    uint pixel, own_color = 0u;
     if (place.own_sprites != 0u) {
       pixel = imageLoad(sprite_codes, ivec2(fine)).r;
       vec4 c = imageLoad(sprite_colors, ivec2(fine));
@@ -299,42 +456,14 @@ void main() {
       pixel = memory_word(BUFFER + 2u * ((uint(dot_at.y) & 255u) * 512u + (uint(dot_at.x) >> wide)));
       own_color = expand(pixel);
     }
-    bool window = (sp & 16u) != 0u && type >= 2u && type < 8u && (pixel & 0x8000u) != 0u;
-    for (int i = 0; i < 4; ++i)
-      dots[i] = Dot(0u, 0u, 5u, 0u, false, false);
-    dots[0] = Dot(L(1u), 0u, 5u, L(4u), false, true);
-    const uint order[5] = uint[5](3u, 2u, 1u, 0u, 4u);
-    for (uint i = 0u; i < 5u; ++i) {
-      uint n = order[i], l = 64u + 24u * n, priority;
-      uint c = layer_color(n, window, priority);
-      if (c != CLEAR && priority != 0u)
-        pile(Dot(c, priority, n, L(l + 2u), (L(5u) >> n & 1u) != 0u, L(l + 3u) != 0u));
-    }
-    bool shadow = false;
-    if (pixel != 0u && !window && shows(24u, dot_at.x, false)) {
-      uint mask = (1u << BITS[type]) - 1u, end = type < 2u ? 16u : type < 8u ? 15u : 8u;
-      uint id = pixel >> SHIFT[type] & ((1u << (end - SHIFT[type])) - 1u);
-      uint calc = pixel >> (type >= 12u ? 6u : BITS[type]) & 7u;
-      calc &= type < 8u ? (1u << (SHIFT[type] - BITS[type])) - 1u : MASKS[type - 8u];
-      bool normal = (pixel & mask) == mask - 1u, msb = type >= 2u && type < 8u && (pixel & 0x8000u) != 0u;
-      bool own = (sp & 32u) != 0u && (pixel & 0x8000u) != 0u;
-      if (own)
-        id = calc = 0u;
-      uint p = L(16u) >> (4u * (id & 7u)) & 7u, first = dots[0].priority;
-      if (!own && (normal || (msb && pixel == 0x8000u)))
-        shadow = p != 0u && p >= first && (L(12u) >> dots[0].layer & 1u) != 0u && (normal || (L(12u) & 256u) != 0u);
-      else if (p != 0u) {
-        uint raw = own ? 0x80000000u | own_color : palettes.words[L(15u) * 2048u + (((pixel & mask) + L(14u)) & 2047u)];
-        uint threshold = sp >> 8 & 7u, condition = sp >> 12 & 3u;
-        bool mixes = (L(5u) & 64u) != 0u && (condition == 0u ? p <= threshold : condition == 1u ? p == threshold :
-                                             condition == 2u ? p >= threshold : raw >> 31 != 0u);
-        shadow = !own && msb && p >= first;
-        pile(Dot(raw & 0xffffffu, p, 6u, L(17u + (calc >> 2)) >> (8u * (calc & 3u)) & 31u, mixes, own));
+    color = composed(pixel, own_color);
+    if (place.own_sprites != 0u) { // half of the picture as if the mesh were solid
+      uint over = imageLoad(mesh_codes, ivec2(fine)).r;
+      if (over != 0u) {
+        vec4 c = imageLoad(mesh_colors, ivec2(fine));
+        color = blend_of(color, composed(over, packUnorm4x8(vec4(c.rgb, 0.0))), 0.5);
       }
     }
-    color = mix_dots();
-    if (shadow)
-      color = color >> 1 & 0x7f7f7fu;
   }
   // Five-bit channels end at 248, which is full brightness here.
   uvec3 bright = uvec3(color, color >> 8, color >> 16) & 255u;

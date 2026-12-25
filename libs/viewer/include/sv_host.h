@@ -64,6 +64,8 @@ typedef struct SvHostConfig {
   void (*widescreen_caps)(void *ctx, SvWidescreenCaps *out);
   void *widescreen_ctx;
   int want_gpu;                /* ADR 0398: open the window on SDL's GPU interface if a graphics processor supports it, so that the adapter can draw on it (sv_host_gpu) */
+  void (*repaint)(void *ctx);  /* ADR 0399: an option of the hardware renderer changed in the pause menu: draw the shown moment again and hand it to sv_host_show_fine. Optional */
+  void *repaint_ctx;
 } SvHostConfig;
 
 /* Opens SDL video (+ gamepad when available), the window and the renderer, and loads the persistent settings. NULL on failure. */
@@ -192,6 +194,7 @@ struct SDL_GPUDevice *sv_host_gpu(const SvHost *host);
 /* Shows `texture` (RGBA8, `width` x `height`, made for sampling) in place of the last presented picture, at the same place in the window, until the next sv_host_present. It must live as long as it is shown; the menu shows it
  * too. Screenshots and state thumbnails keep using the picture. Returns 0 on success. */
 int sv_host_keep_picture(SvHost *host, const uint8_t *rgb24, int width, int height, int pitch);   /* like sv_host_present without showing it: sv_host_present_fine follows */
+int sv_host_show_fine(SvHost *host, struct SDL_GPUTexture *texture, int width, int height);   /* the same without presenting; NULL shows the kept picture */
 int sv_host_present_fine(SvHost *host, struct SDL_GPUTexture *texture, int width, int height);
 /* The size in window pixels at which the last picture is shown. */
 void sv_host_shown_size(const SvHost *host, int *width, int *height);

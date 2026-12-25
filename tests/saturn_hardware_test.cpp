@@ -157,6 +157,17 @@ int main() {
   motion::layers(*scene, *later, 0.5, lines);
   CHECK(lines[50].layer[0].sx == 7u << 16, "a layer is half way");
   CHECK(lines[50].layer[1].sy == later->line[50].layer[1].sy, "a jump is not a movement");
+  CHECK(motion::color(0x80102030, 0x80203040, 0.5) == 0x80182838, "a fade is half way");
+  CHECK(motion::color(0x000000, 0xffffff, 0.5) == 0xffffff, "another colour is not a fade");
+  for (auto &l : later->line)
+    l.up[0] = 0x101010, l.shifting = 0x3f;
+  for (auto &l : scene->line)
+    l.up[0] = 0x202020, l.shifting = 0x3f;
+  lines.assign(later->line, later->line + 224);
+  CHECK(motion::fades(*scene, *later, 0.25, lines) && lines[9].up[0] == 0x141414,
+        "nor is only half a line moved");
+  for (auto &l : scene->line)
+    l.up[0] = 0, l.shifting = 0;
   CHECK(motion::step(2, 1022u, 1024) == -4 && motion::step(1022, 2, 1024) == 4, "round the edge");
 
   // The picture.
@@ -174,23 +185,56 @@ int main() {
     Hardware hardware;
     CHECK(hardware.start(device), "the renderer starts");
     hardware.next(scene, drawing, false);
-    CHECK(hardware.draw(1, 320, 224) != nullptr, "it draws");
-    const auto out = hardware.pixels();
-    unsigned wrong = 0;
-    for (unsigned y = 0; y < 224; ++y)
-      for (unsigned x = 0; x < 320; ++x)
-        for (unsigned k = 0; k < 3; ++k) {
-          const int c = static_cast<int>(picture.frame[y][x] >> 8 * k & 255);
-          const int want = c >= 248 ? 255 : c * 255 / 248;
-          if (std::abs(want - out[(y * 320 + x) * 4 + k]) > 9) { // one of 32 steps
-            ++wrong;
-            break;
+    CHECK(hardware.draw(1, 320, 224, {}) != nullptr, "it draws");
+    const auto differ = [&] {
+      const auto out = hardware.pixels();
+      unsigned wrong = 0;
+      for (unsigned y = 0; y < 224; ++y)
+        for (unsigned x = 0; x < 320; ++x)
+          for (unsigned k = 0; k < 3; ++k) {
+            const int c = static_cast<int>(picture.frame[y][x] >> 8 * k & 255);
+            const int want = c >= 248 ? 255 : c * 255 / 248;
+            if (std::abs(want - out[(y * 320 + x) * 4 + k]) > 9) { // one of 32 steps
+              ++wrong;
+              break;
+            }
           }
-        }
+      return wrong;
+    };
+    const unsigned wrong = differ();
     std::printf("%s: %u of 71680 dots differ\n", name, wrong);
     CHECK(!wrong, "the same picture as the software renderer's");
-    CHECK(hardware.draw(1, 1000, 700) != nullptr && hardware.pixels().size() == 2800000,
+    Hardware::Look look;
+    look.polygons = look.sprites = look.layers = 1;
+    look.blend = true;
+    CHECK(hardware.draw(1, 320, 224, look) && !differ(), "sharp smoothing keeps whole dots");
+    look = {2, 2, 2, 2, true, true};
+    CHECK(hardware.draw(1, 640, 448, look) && hardware.pixels().size() == 1146880, "all options");
+    CHECK(hardware.draw(1, 1000, 700, {}) != nullptr && hardware.pixels().size() == 2800000,
           "any size");
+  }
+  if (device && !std::strstr(name, "llvmpipe")) {
+    // A white mesh over red, both sprites, with nothing else on: alternate dots, or a blend.
+    something();
+    reg(0x20, 0), reg(0xec, 0), reg(0xac, 0), reg(0xae, 0);
+    command(2, 4, 0xc0, 0x801f, {0, 0, 200, 0, 200, 100, 0, 100});
+    command(3, 4, 0x1c0, 0xffff, {50, 20, 150, 20, 150, 80, 50, 80});
+    command(4, 0x8000, 0, 0, {});
+    drawing = drawn(recorder);
+    scene = described();
+    Hardware hardware;
+    CHECK(hardware.start(device), "again");
+    hardware.next(scene, drawing, false);
+    const auto green = [&](bool blend, unsigned x) {
+      Hardware::Look look;
+      look.blend = blend;
+      hardware.draw(1, 320, 224, look);
+      return hardware.pixels()[(60 * 320 + x) * 4 + 1];
+    };
+    CHECK(green(false, 100) + green(false, 101) == 255, "a mesh is every other dot");
+    CHECK(green(true, 100) == green(true, 101) && std::abs(green(true, 100) - 127) < 4,
+          "blended it is half of each");
+    CHECK(green(true, 180) == 0, "and nothing beside it");
   }
   if (device)
     SDL_DestroyGPUDevice(device);

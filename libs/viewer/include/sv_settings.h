@@ -98,6 +98,10 @@ typedef struct SvVideoSettings {
   int stereo_depth;             /* SV_STEREO_DEPTH_MIN..MAX pixels between the eyes for the far plane */
   int hardware;                 /* ADR 0398: 1 = the graphics processor draws the picture where the adapter can (default 0: the console's own way) */
   int resolution;               /* ADR 0398: SV_RESOLUTION_WINDOW or 1..SV_RESOLUTION_MAX; only for that renderer */
+  int antialias;                /* ADR 0399: SvAntialias, default SV_AA_4X; these seven, too, only for that renderer */
+  int smooth_polygons, smooth_sprites, smooth_layers; /* SvSmoothing: textures of free-form shapes, of upright sprites, and scroll layers */
+  int mesh_blend;               /* 1 (default) = a sprite the console draws as a mesh of dots is really half transparent */
+  int smooth_fades;             /* 1 = colour fades move with Smooth Motion too */
   int fps_target;               /* SV_FPS_CONSOLE, SV_FPS_DISPLAY or SV_FPS_MIN..MAX pictures per second */
   SvBlendMode blend;            /* dither blending */
   SvVolumeMode volume;          /* ADR 0379: solid layers with sides, shadows and light */
@@ -197,7 +201,14 @@ int sv_patch_profile_path(const char *settings_path, const char *platform, const
 int sv_patch_defaults_apply(SvSettings *settings, const char *widescreen, const char *side_style);
 /* ADR 0381: the other options a patch may start with, as `name=value;name=value` with the names and values of mod.toml's [presentation]. An option the patch states belongs
  * to the variant's profile (saved there, never to the global file); one it does not state stays the player's global setting. */
-enum { SV_OPT_BLEND = 1, SV_OPT_CPU = 2, SV_OPT_FPS = 4, SV_OPT_STEREO = 8, SV_OPT_VOLUME = 16 };
+enum { SV_OPT_BLEND = 1, SV_OPT_CPU = 2, SV_OPT_FPS = 4, SV_OPT_STEREO = 8, SV_OPT_VOLUME = 16,
+  /* ADR 0399: not a patch's: the hardware renderer's options, which belong to a game (its profile) */
+  SV_OPT_HARDWARE = 32, SV_OPT_RESOLUTION = 64, SV_OPT_ANTIALIAS = 128, SV_OPT_POLYGONS = 256, SV_OPT_SPRITES = 512, SV_OPT_LAYERS = 1024, SV_OPT_MESH = 2048, SV_OPT_FADES = 4096,
+  SV_OPT_RENDERER = 4 | (8192 - 32) };
+/* Sets every option a preset names (not `hardware` itself); SV_HW_CUSTOM changes nothing. The second tells which preset the settings are. */
+void sv_hardware_preset_apply(SvVideoSettings *video, SvHardwarePreset preset);
+SvHardwarePreset sv_hardware_preset(const SvVideoSettings *video);
+const char *sv_hardware_preset_name(SvHardwarePreset preset);
 /* Applies the text and returns 0 with the SV_OPT_* bits it states (NULL/empty = none); -1 and nothing changed for anything unknown, repeated or malformed. */
 int sv_patch_options_apply(SvSettings *settings, const char *text, unsigned *stated);
 void sv_options_copy(SvSettings *to, const SvSettings *from, unsigned options);
