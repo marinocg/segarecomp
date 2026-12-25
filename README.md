@@ -136,7 +136,7 @@ Check the downloaded archive against `SHA256SUMS.txt`.
 
 1. Extract the archive and open **Segarecomp** (`Segarecomp.exe`, `Segarecomp.app` or `./Segarecomp`, depending on your platform).
 2. Choose **Add game**: drop your game files into the window or select **Choose files...** (Genesis `.md/.bin/.gen/.smd` and Master System `.sms`, or a `.zip` holding exactly one; a Sega CD disc is added from its `.cue` file, and the review asks for your own BIOS image or, for a US disc, offers the experimental Segarecomp firmware, which needs no BIOS; a Saturn disc as `.chd`, `.cue` or `.iso`, whose recompilation map is found by itself and whose BIOS you are asked for once). Segarecomp inspects every file first and shows a **review** (valid, needs a choice, already in your library, cannot be added); nothing is added until you decide.
-3. Choose **Add & prepare** (or **Add only** and prepare later from the game's page). Preparing builds the native program on this computer, one game at a time, and can be cancelled; the first build can take several minutes (a Sega CD disc, much longer) and an unchanged game starts immediately. Then **Play** (or **Prepare & play** on a game that was never prepared). Per-game choices (build mode, region, Master System mapper, mods) are on the game's page under **Game settings** and **Mods**.
+3. Choose **Add & install** (or **Add only** and install later from the game's page). Installing builds the native program on this computer, one game at a time, and can be cancelled; the first build can take several minutes (a Sega CD disc, much longer) and an unchanged game starts immediately. Then **Play** (or **Install & play** on a game that is not installed yet). Per-game choices (build mode, region, Master System mapper, mods) are on the game's page under **Game settings** and **Mods**.
 4. Play. **Esc** (or the gamepad's Back button) opens the pause menu: Save State, Load State, Rewind, Quick Settings, Video & Display, Controls, Audio, System. Closing the window returns to the launcher.
    On Genesis your game's own saves (SRAM / EEPROM) are kept automatically when you quit; on Genesis, Master System, Sega CD and Saturn you can save and load whole-machine states (**F5** / **F8** for the quick slot, five numbered slots in the menu) and
    **rewind** (**F7**) through the last minute of play: see [docs/product/save-states.md](docs/product/save-states.md).
@@ -144,9 +144,9 @@ Check the downloaded archive against `SHA256SUMS.txt`.
 
 ### Install a verified mod or patch **(Genesis)**
 
-1. Open the game's page, choose the **Mods** tab and **Install mod...**, then pick the `.segapatch` file.
+1. Open the game's page, choose the **Mods** tab and **Install** an official mod, or drop a `.segapatch` file on the window (**Add mod file** picks one). **Mods** in the sidebar shows every official mod and the exact game file each one needs.
 2. The package is verified against the game's exact image before anything is installed; a package for another game or revision is refused. For a native (schema 2 or 3) mod, read the sheet: author, license, source digest and "contains executable source, not sandboxed"; **Cancel** installs and approves nothing.
-3. Choose **Use this mod**, then **Prepare selected mod**, then **Play modded game**. **No mod (original game)** stays untouched and playable (**Use original game**). **Remove** returns to the original and keeps your saves, recordings and settings.
+3. The mod is on. Choose **Install & play**. The original game stays untouched and playable (**Use original**). **Remove** returns to the original and keeps your saves, recordings and settings.
 
 **Recommended first try (based on maintainer testing):**
 

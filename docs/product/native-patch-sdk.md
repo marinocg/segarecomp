@@ -40,7 +40,7 @@ python3 tools/segapatch.py create --source game.bin [--target game-patched.bin] 
     --width-max 100 --default-widescreen enhanced_gameplay --default-side-style raw --out my-game.segapatch
 ```
 
-Distribute that single file. A user imports it in the launcher (Game -> Install patch), reads the warning, approves it, builds the separate Patched variant and plays it. The optional BPS (`--target`) changes the game itself
+Distribute that single file. A user imports it in the launcher (drop it on the window, or Mods > Add mod file), reads the warning, approves it, installs the separate modded version and plays it. The optional BPS (`--target`) changes the game itself
 (for example removing the original HUD that the provider redraws); without it the original image is compiled unchanged.
 
 ## Build and identity
