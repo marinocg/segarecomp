@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Request a game or suggest an idea
+    url: https://github.com/marinocg/segarecomp/discussions
+    about: Games you would like to see, wishes and questions go in Discussions, where others can add to them and vote.
+  - name: Propose a patch or report a problem with one
+    url: https://github.com/marinocg/segarecomp-patches/issues/new/choose
+    about: Game patches, mods and recompilation maps are kept in the segarecomp-patches repository.

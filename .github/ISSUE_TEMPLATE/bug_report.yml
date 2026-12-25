@@ -1,0 +1,48 @@
+name: Bug report
+description: A game fails to build, stops or misbehaves, or the launcher or a tool has a problem
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One problem per report, please. To ask for a game that you have not tried yet, use [Discussions](https://github.com/marinocg/segarecomp/discussions).
+
+        **Never attach or link ROMs, disc images, BIOS files or generated programs.**
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: segarecomp version
+      placeholder: v0.13.0, or the commit if you built it yourself
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Windows 11, Ubuntu 24.04, macOS 15 (Apple silicon)
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game, console and region
+      description: If the problem is with a game. The ROM SHA-256 (in the launcher under Advanced, Build provenance) helps to identify the exact copy.
+      placeholder: Ristar, Genesis, USA/Europe
+  - type: input
+    id: mods
+    attributes:
+      label: Build mode and mods
+      description: Compatibility or Optimized, and any mod or patch that was on.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: If a build failed, copy the text from View diagnostics in the launcher. Remove anything private, such as your user name in a path.
+      render: text
