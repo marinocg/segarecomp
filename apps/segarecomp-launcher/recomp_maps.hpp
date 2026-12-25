@@ -8,7 +8,7 @@
 // Kept under <library>/maps/<platform>/: `index.json` (what is installed, where it came from, whether the player uses it) and `<map sha256>.json`.
 // Looked for, in order: installed; a `*.map.json` beside the game file; the official catalog.
 //
-// One row per platform in recomp_maps.cpp is all a console needs here: Genesis (optional, for Optimized) and Saturn (every build needs one).
+// One row per platform in recomp_maps.cpp is all a console needs here: Genesis (optional, for Optimized), Saturn (every build needs one) and Sega CD (optional, for File-first).
 
 #include "catalog_client.hpp"
 #include "launcher_core.hpp"
@@ -64,6 +64,9 @@ struct Lookup {
 // `transport` empty: no network. `again`: look past the installed map for another one (an explicit request of the player); the installed one stays when nothing newer is found.
 [[nodiscard]] Lookup ensure(const std::filesystem::path &library, const std::string &platform_id, const std::string &identity, const std::filesystem::path &game_file,
                             const remote::Transport &transport, remote::Progress &progress, bool again = false);
+
+// The map of the Sega CD disc behind `cue`, looked up as `ensure` does, when the player has not switched it off; "" = none (also when the disc cannot be read).
+[[nodiscard]] std::filesystem::path for_disc(const std::filesystem::path &library, const std::filesystem::path &cue, const remote::Transport &transport);
 
 // Whether a map can describe what this view builds: a console with maps, and the player's own cartridge, with or without
 // a mod (the build compiles what a mod changes in the cartridge besides the map's code). A schema 2 patch is applied by the launcher itself, so its build never sees the original.

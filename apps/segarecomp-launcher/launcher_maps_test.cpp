@@ -60,7 +60,17 @@ int main() {
   remote::Progress progress;
   const std::string base = maps::catalog_url(*maps::platform("genesis"));
   expect(base == "https://marinocg.github.io/segarecomp-patches/maps/genesis/", "the official folder: " + base);
-  expect(maps::platform("sega-cd") == nullptr && maps::ensure(library, "sega-cd", game, rom, {}, progress).found == maps::Found::none, "a console without maps has none");
+  expect(maps::platform("master-system") == nullptr && maps::ensure(library, "master-system", game, rom, {}, progress).found == maps::Found::none, "a console without maps has none");
+  {   // ADR 0404: a Sega CD map is kept by the digest of the disc's data track, and only for that disc
+    const std::string scd = R"({"format":"segarecomp-recompilation-map","schema":1,"platform":"sega-cd","identity":{"disc":")" + game +
+                            R"("},"provenance":{"tool":"test","tool_version":"1","human_reviewed":false,"evidence":"mixed"},"sources":[{"id":"f0","kind":"disc-file","size":"0x800","sha256":")" + other +
+                            R"("}],"code":[{"source":"f0","ranges":[["0x0","0x100"]]}]})";
+    const fs::path file = dir / "disc.map.json";
+    put(file, scd);
+    expect(!maps::install(library, "sega-cd", other, file, "file").empty(), "a map of another disc is refused");
+    expect(maps::install(library, "sega-cd", game, file, "file").empty() && maps::find(library, "sega-cd", game).roots == 1U, "the disc's own map is installed");
+    expect(maps::for_disc(library, dir / "missing.cue", {}).empty(), "an unreadable disc has no map");
+  }
 
   // nothing anywhere, without and with a network
   expect(maps::ensure(library, "genesis", game, rom, {}, progress).found == maps::Found::none, "no map and no network: none");
