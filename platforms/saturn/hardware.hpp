@@ -2,9 +2,7 @@
 // The hardware renderer (ADR 0398): the same scene as the software renderer draws, drawn by the
 // graphics processor at any size, and between two pictures of the game at any moment. It reads the
 // machine and changes nothing in it. A picture it cannot draw is left to the software renderer.
-extern "C" {
-#include "scene.h"
-}
+#include "drawing.hpp"
 #include "shaders.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -16,76 +14,6 @@ extern "C" {
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
-// What a VDP1 frame buffer holds, as far as it can be drawn again.
-struct Drawing {
-  std::vector<sat_scene_sprite> sprites;
-  std::vector<uint8_t> memory; // VDP1 VRAM when the list was issued
-  uint16_t fill = 0;
-  bool whole = false;  // cleared all over, then drawn into by one list
-  bool listed = false; // that list was issued
-};
-
-// Follows the two frame buffers on the game's thread. A list whose drawing is stopped before its
-// end is taken whole.
-class Recorder {
-  std::shared_ptr<Drawing> buffer[2];
-  std::shared_ptr<Drawing> &fresh(unsigned which) {
-    return buffer[which] = std::make_shared<Drawing>();
-  }
-
-  void hear(const sat_video &v, sat_buffer_event event) {
-    const unsigned back = v.front ^ 1;
-    switch (event) {
-    case SAT_BUFFER_CLEAR: {
-      const unsigned wide = v.width > 352 ? v.width / 2 : v.width;
-      const bool all = !(v.clear_from >> 9) && !(v.clear_from & 511) &&
-                       ((v.clear_to >> 9) + 1u) * 8 >= wide &&
-                       (v.clear_to & 511) + 1u >= std::min(v.height, 256u);
-      const auto &held = buffer[v.front];
-      // A part cleared in a buffer that is empty already changes nothing.
-      const bool empty = held && held->whole && held->sprites.empty() && held->fill == v.clear_fill;
-      Drawing &d = *fresh(v.front);
-      d.fill = v.clear_fill;
-      d.whole = wanted && (all || empty);
-      break;
-    }
-    case SAT_BUFFER_DRAW: {
-      auto &at = buffer[back];
-      if (!at || !at->whole || at->listed) {
-        fresh(back)->listed = true;
-        break;
-      }
-      at->listed = true;
-      at->sprites.resize(SPRITES);
-      const int count = sat_scene_sprites(&v, at->sprites.data(), SPRITES);
-      at->whole = count >= 0;
-      at->sprites.resize(static_cast<size_t>(std::max(count, 0)));
-      at->memory.assign(v.v1, v.v1 + sizeof v.v1);
-      break;
-    }
-    case SAT_BUFFER_TOUCHED:
-      if (buffer[back])
-        buffer[back]->whole = false;
-      break;
-    case SAT_BUFFER_LOST:
-      buffer[0] = buffer[1] = nullptr;
-      break;
-    }
-  }
-
-public:
-  static constexpr unsigned SPRITES = 16384;
-  bool wanted = false;
-  void attach(sat_video &v) {
-    v.buffers_context = this;
-    v.buffers = [](void *to, const sat_video *from, sat_buffer_event event) {
-      static_cast<Recorder *>(to)->hear(*from, event);
-    };
-  }
-  // What the buffer on display holds.
-  std::shared_ptr<Drawing> shown(const sat_video &v) const { return buffer[v.front]; }
-};
 
 // Where things were a picture earlier.
 namespace motion {
@@ -566,7 +494,7 @@ private:
     SDL_GPUTransferBuffer *way = nullptr;
     uint32_t size = 0;
   };
-  enum { LINES, SURFACES, PALETTES, MEMORY, SPRITES, CHARACTERS, VERTICES, STORES };
+  enum { LINES, SURFACES, PALETTES, MEMORY, SPRITES, CHARACTERS, VERTICES, IMAGES, STORES };
   enum { OPAQUE, SHADOW, HALF, MESH, MESH_SHADOW, KINDS };
 
   SDL_GPUDevice *device = nullptr;
@@ -583,6 +511,8 @@ private:
   std::vector<std::array<uint32_t, 2048>> palettes;
   bool fresh = false, faded = false;
   float aside = 0; // where the frame buffer's first dot is
+  std::shared_ptr<const Images> images;
+  bool pictured = false; // they are in their buffer
 
   SDL_GPUShader *shader(const uint32_t *spirv, size_t bytes, const char *const *metal,
                         bool fragment, unsigned images, unsigned buffers, unsigned uniforms) {
@@ -615,7 +545,7 @@ private:
     SDL_GPUShader *full = SAT_SHADER(full_vert, false, 0, 0, 0),
                   *dots = SAT_SHADER(picture_frag, true, 4, 4, 1),
                   *corner = SAT_SHADER(sprite_vert, false, 0, 0, 1),
-                  *texel = SAT_SHADER(sprite_frag, true, 0, 4, 1),
+                  *texel = SAT_SHADER(sprite_frag, true, 0, 5, 1),
                   *mean = SAT_SHADER(resolve_frag, true, 1, 0, 1);
 #undef SAT_SHADER
     bool ok = full && dots && corner && texel && mean;
@@ -751,8 +681,12 @@ private:
       x[k] = static_cast<float>(s.x[k]) + (moved ? moved->x[k] * back : 0);
       y[k] = static_cast<float>(s.y[k]) + (moved ? moved->y[k] * back : 0);
     }
+    // What a mod wants at an edge of the window goes there.
+    if (s.flags & (SAT_SPRITE_PIN_LEFT | SAT_SPRITE_PIN_RIGHT))
+      for (float &v : x)
+        v += s.flags & SAT_SPRITE_PIN_LEFT ? -aside : aside;
     // A plain polygon over the whole picture, a fade or a flash, covers what lies beside it too.
-    if (aside > 0 && (s.flags & SAT_SPRITE_MESH) && !(s.flags & SAT_SPRITE_TEXTURED)) {
+    else if (aside > 0 && (s.flags & SAT_SPRITE_MESH) && !(s.flags & SAT_SPRITE_TEXTURED)) {
       const float last =
           static_cast<float>(now.scene->width / (now.scene->width > 352 ? 2 : 1)) - 2;
       const auto edge = [&](float v) { return v <= 1 || v >= last; };
@@ -844,6 +778,8 @@ private:
     runs.clear();
     const auto &list = now.drawing->sprites;
     for (size_t i = 0; i < list.size(); ++i) {
+      if (list[i].flags & SAT_SPRITE_HIDDEN)
+        continue;
       const unsigned effect = list[i].mode & 7;
       const bool mesh = blend && (list[i].mode & 0x100);
       const unsigned kind = effect == 1         ? (mesh ? MESH_SHADOW : SHADOW)
@@ -914,6 +850,8 @@ public:
     fresh = true;
   }
   bool ready() const { return device && now.drawing; }
+  // The images of a mod, for every list from now on.
+  void use(std::shared_ptr<const Images> with) { images = std::move(with), pictured = false; }
 
   // Draws the moment `phase` of the way from the picture before to the newest, 1.
   SDL_GPUTexture *draw(float phase, int w, int h, const Look &look) {
@@ -940,6 +878,9 @@ public:
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(commands);
     bool ok = put(copy, LINES, lines.data(), lines.size() * sizeof lines[0]) &&
               put(copy, VERTICES, vertices.data(), vertices.size() * sizeof vertices[0]);
+    if (ok && !pictured)
+      pictured = put(copy, IMAGES, images ? images->dots.data() : nullptr,
+                     images ? images->dots.size() * sizeof images->dots[0] : 0);
     if (fresh) {
       const Drawing &d = *now.drawing;
       ok = ok && put(copy, SURFACES, s.surface, s.surfaces * sizeof s.surface[0]) &&
@@ -989,11 +930,12 @@ public:
     SDL_SetGPUBlendConstants(pass, {0.75f, 0.75f, 0.75f, 0.75f});
     const SDL_GPUBufferBinding from{store[VERTICES].buffer, 0};
     SDL_GPUBuffer *const reads[] = {store[SPRITES].buffer, store[CHARACTERS].buffer,
-                                    store[LINES].buffer, store[PALETTES].buffer};
+                                    store[LINES].buffer, store[PALETTES].buffer,
+                                    store[IMAGES].buffer};
     for (const Run &run : runs) {
       SDL_BindGPUGraphicsPipeline(pass, sprites[run.kind]);
       SDL_BindGPUVertexBuffers(pass, 0, &from, 1);
-      SDL_BindGPUFragmentStorageBuffers(pass, 0, reads, 4);
+      SDL_BindGPUFragmentStorageBuffers(pass, 0, reads, 5);
       SDL_DrawGPUPrimitives(pass, run.count, 1, run.first, 0);
     }
     SDL_EndGPURenderPass(pass);

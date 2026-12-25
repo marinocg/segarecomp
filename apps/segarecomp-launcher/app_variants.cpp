@@ -47,7 +47,7 @@ std::string App::mod_switch_block(const LibraryEntry &entry) const {
 
 void App::patch_chosen(const std::string &id, const std::string &path) {
   LibraryEntry *entry = catalog_.find_id(id);
-  if (entry == nullptr || (entry->platform_id != "genesis" && entry->platform_id != "sega-cd" && entry->platform_id != "master-system")) return;
+  if (entry == nullptr || (entry->platform_id != "genesis" && entry->platform_id != "sega-cd" && entry->platform_id != "master-system" && entry->platform_id != "saturn")) return;
   if (catalog_.read_only()) { show_message("The library is read-only", {"This library was written by a newer Segarecomp, so patches cannot be installed or changed here."}); return; }
   if (entry->platform_id == "sega-cd") { scd_start_mod_job(*entry, path, false, false); return; }   // the whole disc is hashed: on a worker, then the same sheet
   show_patch_preview(id, path, preview_patch(*entry, from_u8(path), usable_rom_path(*entry)));
@@ -76,6 +76,7 @@ void App::show_patch_preview(const std::string &id, const std::string &path, con
   const std::string range = preview.info.widescreen_width_max < 0 ? std::string("not stated by the author") : "up to " + std::to_string(preview.info.widescreen_width_max) + " on the Widescreen Width scale";
   // 1. the verification result comes BEFORE any consent: what was checked, and that nothing is installed yet
   modal_.lines = {disc ? "Verified: this package is made for this exact disc (canonical disc identity match), it accepts this game's BIOS and every payload checked out. Nothing is installed yet."
+                  : entry->platform_id == "saturn" ? "Verified: this package is made for this exact disc (SHA-256 match) and every payload checked out. Nothing is installed yet."
                        : "Verified: this package is made for the exact original image of this game (SHA-256 match) and every payload checked out. Nothing is installed yet.",
                   "Package: " + preview.info.name + ", version " + preview.info.version + ", author " + (preview.info.author.empty() ? std::string("not stated") : preview.info.author) + (preview.info.license.empty() ? std::string() : " (" + preview.info.license + ")") + ".",
                   "Target: " + entry->title() + (disc ? ", disc identity " + short_hash(preview.disc_identity) : ", original image " + (entry->sha256.size() >= 12 ? entry->sha256.substr(0, 12) + "..." : entry->sha256)) + ". Kind: " + kind + ".",

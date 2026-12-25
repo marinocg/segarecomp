@@ -14,6 +14,7 @@
 #include "segarecomp/mod_disc.hpp"
 #include "segarecomp/mod_set.hpp"
 #include "segarecomp/patch.hpp"
+#include "segarecomp/saturn_disc.hpp"
 #include "segarecomp/sha256.hpp"
 
 #include <map>
@@ -296,12 +297,19 @@ mod::Rejection cartridge_only() { return {"E_SOURCE_PLATFORM", "this command wor
 int install(const fs::path &package_path, const fs::path &rom, const fs::path &cue, const fs::path &library, const std::string &approve) {
   const mod::Package p = mod::read_package_file(package_path);
   if (!p.ok) return refuse(p.rejection);
-  const bool disc_package = p.manifest.platform == "sega-cd";
-  if (disc_package && cue.empty()) return refuse(cartridge_only());
+  const bool saturn = p.manifest.platform == "saturn", disc_package = p.manifest.platform == "sega-cd" || saturn;
+  if (disc_package && cue.empty()) return refuse(saturn ? mod::Rejection{"E_SOURCE_PLATFORM", "a saturn package is installed with --disc <disc.chd|disc.cue|disc.iso>"} : cartridge_only());
   if (!disc_package && rom.empty()) return refuse({"E_SOURCE_PLATFORM", "--cue belongs to a sega-cd package; a cartridge package is installed with --rom"});
   std::vector<std::uint8_t> image, raw;
   std::string effective;
-  if (disc_package) {   // ADR 0329: every assertion about the ORIGINAL disc; eligibility of code patches is proven later by `mod disc-build`, which builds it
+  if (saturn) {   // ADR 0403: the disc by its data track, whatever holds it; nothing of it is changed
+    const SaturnDisc disc = identify_saturn_disc(cue);
+    if (!disc.error.empty()) return refuse({"E_DISC_IDENTITY", "the disc cannot be identified: " + disc.error});
+    if (disc.sha256 != p.manifest.disc_identity) return refuse({"E_DISC_IDENTITY", "the mod is for another disc"});
+    if (const auto r = mod::check_standalone(p.manifest)) return refuse(*r);
+    if (const auto r = luau::saturn_scheduled_support(p)) return refuse(*r);
+    effective = disc.sha256;
+  } else if (disc_package) {   // ADR 0329: every assertion about the ORIGINAL disc; eligibility of code patches is proven later by `mod disc-build`, which builds it
     const mod::DiscOpened disc = mod::open_disc(cue);
     if (!disc.disc) return refuse(disc.rejection);
     if (const auto r = mod::check_standalone(p.manifest)) return refuse(*r);
@@ -374,7 +382,7 @@ std::optional<mod::Rejection> load_package(const fs::path &target, mod::Package 
     p = mod::read_package_file(target);
     if (!p.ok) return p.rejection;
   }
-  if (p.manifest.platform == "sega-cd") return cartridge_only();
+  if (p.manifest.platform == "sega-cd" || p.manifest.platform == "saturn") return cartridge_only();
   return mod::check_guest_admission(p.manifest, p.files, kAdmit);
 }
 
@@ -1014,11 +1022,11 @@ int set_command(int argc, char **argv) {
 }
 
 int usage() {
-  std::cerr << "usage: segarecomp mod init <dir> --platform <genesis|master-system|sega-cd> --id <id> [--template <c11-provider|luau|rom-edit>] [--rom-sha256 <hex>]\n"
+  std::cerr << "usage: segarecomp mod init <dir> --platform <genesis|master-system|sega-cd|saturn> --id <id> [--template <c11-provider|luau|rom-edit>] [--rom-sha256 <hex>]\n"
                "       segarecomp mod check <dir>\n"
                "       segarecomp mod pack <dir> --out <package.segapatch> [--rom <declared-image>]...\n"
                "       segarecomp mod build <dir> --out <package.segapatch> [--cc <compiler> --sdk-dir <platforms-dir>]\n"
-               "       segarecomp mod install <package.segapatch> --rom <original-image> --library <dir> [--approve <package-identity>]   (sega-cd: --cue <disc.cue> instead of --rom)\n"
+               "       segarecomp mod install <package.segapatch> --rom <original-image> --library <dir> [--approve <package-identity>]   (sega-cd: --cue <disc.cue>, saturn: --disc <disc> instead of --rom)\n"
                "       segarecomp mod variant --library <dir> --identity <package-identity> --rom <original-image> [--cc <compiler> --sdk-dir <platforms-dir>]\n"
                "       segarecomp mod inspect [--json] [<dir|package.segapatch>]\n"
                "       segarecomp mod diff-run <dir|package> --rom <original-image> --cc <compiler> --sdk-dir <platforms-dir> --frames <n> --budget <instructions> --timeout <seconds> [--first <frame>] [--input <pad-script>] [--ram <offset:length>]... [--code <offset:length>]... [--audio] [--aggregate] [--work <dir>]\n"
@@ -1074,6 +1082,7 @@ int segarecomp_mod_command(int argc, char **argv) {
     else if (a == "--from") { if (!value(tmp)) return usage(); hints = tmp; }
     else if (a == "--rom") { if (!value(tmp)) return usage(); rom = tmp; roms.push_back(tmp); }
     else if (a == "--bps") { if (!value(tmp)) return usage(); bps = tmp; }
+    else if (a == "--disc") { if (!value(tmp)) return usage(); cue = tmp; }   // ADR 0403: `install` of a saturn package
     else if (a == "--cue") { if (!value(tmp)) return usage(); cue = tmp; }   // ADR 0329: `install` and `test` of a sega-cd package
     else if (a == "--bios") { if (!value(tmp)) return usage(); run.bios = tmp; }
     else if (a == "--firmware") { if (!value(tmp) || tmp != "native") return usage(); run.native_firmware = true; }

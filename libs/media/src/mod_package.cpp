@@ -23,6 +23,7 @@ const std::vector<PresentationOption> &presentation_options() {
       {"smooth_motion", {"off", "display", "90", "120", "144", "165", "240", "360", "480"}},
       {"stereo_3d", {"off", "red_cyan", "green_magenta"}},
       {"volume_3d", {"off", "subtle", "strong", "extreme"}},
+      {"renderer", {"software", "hardware"}},   // ADR 0403: a Saturn mod that changes the drawing needs the hardware one
   };
   return table;
 }
@@ -204,7 +205,9 @@ Payload parse_payload(const Value &v, const std::string &platform) {
   if (version != 1) fail("E_PAYLOAD_VERSION_UNKNOWN", "the payload kind \"" + p.kind + "\" has no version " + std::to_string(version));
   p.kind_version = 1;
   const bool cartridge_only = p.kind == "bps-image" || p.kind == "rom-edit-set" || p.kind == "guest-code";
-  if (cartridge_only && platform == "sega-cd") fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" does not exist on sega-cd");
+  if (cartridge_only && (platform == "sega-cd" || platform == "saturn")) fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" does not exist on " + platform);
+  if (platform == "saturn" && p.kind != "native-c11" && p.kind != "luau-source" && p.kind != "asset" && !is_disc_kind(p.kind))   // ADR 0403
+    fail("E_PAYLOAD_KIND_RESERVED", "the payload kind \"" + p.kind + "\" is not implemented on saturn");
   if (is_disc_kind(p.kind) && platform != "sega-cd") fail("E_PAYLOAD_PLATFORM", "the payload kind \"" + p.kind + "\" exists only on sega-cd");
   // The Sega CD adapter consumes disc edits, main-M68K guest code and runtime code (native C11 or Luau, ADR 0329). A payload with no consumer is refused, never ignored (audio is SEG-145).
   if (platform == "sega-cd" && !is_disc_kind(p.kind) && p.kind != "guest-asm" && p.kind != "native-c11" && p.kind != "luau-source")
@@ -254,6 +257,7 @@ Payload parse_payload(const Value &v, const std::string &platform) {
     if (!header_ok && (p.path.size() <= ext.size() || p.path.compare(p.path.size() - ext.size(), ext.size(), ext) != 0)) fail("E_FIELD_VALUE", "the payload path has the wrong file extension for its kind");
   } else {   // asset
     p.asset_class = str(v, "asset_class");
+    if (platform == "saturn" && p.asset_class != "image") fail("E_PAYLOAD_KIND_RESERVED", "a saturn package carries image assets only");   // a payload nothing uses is refused, never ignored
     if (p.asset_class == "image") {
       only(v, {"kind", "kind_version", "path", "size", "sha256", "asset_class", "width", "height", "format"}, "an image asset");
       p.width = num32(v, "width"); p.height = num32(v, "height"); p.format = str(v, "format");
@@ -424,7 +428,7 @@ Manifest parse_manifest(const Value &root) {
   if (const Value *d = root.find("presentation_defaults"); d != nullptr) {
     object(*d, "presentation_defaults");
     if (d->members.empty()) fail("E_FIELD_VALUE", "presentation_defaults is empty");
-    only(*d, {"widescreen", "side_style", "dither_blending", "processor_speed", "smooth_motion", "stereo_3d", "volume_3d"}, "presentation_defaults");
+    only(*d, {"widescreen", "side_style", "dither_blending", "processor_speed", "smooth_motion", "stereo_3d", "volume_3d", "renderer"}, "presentation_defaults");
     if (d->find("widescreen") != nullptr) {
       m.default_widescreen = str(*d, "widescreen");
       if (!is_in(m.default_widescreen, {"original", "extended_backgrounds", "enhanced_gameplay"})) fail("E_FIELD_VALUE", "the presentation_defaults widescreen value is not supported");

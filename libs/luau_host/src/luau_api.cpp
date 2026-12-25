@@ -13,7 +13,7 @@ namespace segarecomp::luau {
 namespace {
 
 // The ONLY list of host names a script can reach. A name is added here, in a new ABI minor if it needs a capability the catalogue does not have (native-sdk-abi-2.md section 7).
-constexpr std::array<ApiEntry, 36> kApi = {{
+constexpr std::array<ApiEntry, 43> kApi = {{
     {"sega.log", "host.log", "function", "message:string", "", "all", "Appends one line to the host log (at most 256 bytes, 16 lines per callback; printable ASCII)."},
     {"sega.frame.value", "frame.work_ram", "function", "name:string", "number?", "render",
      "Reads one named integer the host published for this frame (a read-only copy; nil when the host publishes no such value)."},
@@ -42,13 +42,13 @@ constexpr std::array<ApiEntry, 36> kApi = {{
     {"sega.scene", "overlay.rgba", "function", "id:string", "", "render",
      "Names the scene this frame belongs to (a token [a-z0-9_-], at most 32 characters; the last call wins). The host uses it only to count what was delivered per scene against the package's declared geometry; it is a claim, never inferred, and grants nothing."},
     {"sega.mem.read", "memory.read.m68k.work_ram", "function", "space:string,offset:number,width:number", "number", "reset,frame-begin,input,post-input,frame-end",
-     "Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named (\"m68k.work_ram\"; Master System and Sega CD name their own spaces and capabilities, Sega CD: SegaCdSpace); sees this callback's own staged writes; a violation is a fault."},
+     "Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named (\"m68k.work_ram\"; Master System, Sega CD and Saturn name their own spaces and capabilities, Sega CD: SegaCdSpace, Saturn: SaturnSpace); sees this callback's own staged writes; a violation is a fault."},
     {"sega.mem.write", "memory.write.m68k.work_ram", "function", "space:string,offset:number,width:number,value:number", "", "frame-begin,post-input,frame-end",
      "Stages a 1, 2 or 4 byte big-endian write to a declared work-RAM range (Sega CD: main.work_ram only); committed atomically when the callback returns without a fault (at most 1024 writes, 16384 bytes); a violation is a fault."},
     {"sega.input.get", "input.read", "function", "port:number", "number", "frame-begin,input,post-input",
      "Reads the pad (button bits) of port 1 or 2: the previous frame's final input in frame-begin, the sample (with your staged change) in input, the final input in post-input."},
     {"sega.input.set", "input.intercept", "function", "port:number,buttons:number", "", "input",
-     "Replaces the pad (button bits 0-255) the guest will read this frame; only in input; a violation is a fault."},
+     "Replaces the pad (button bits: 0-255, on the Saturn the 13 bits of segarecomp_mod_saturn.h) the guest will read this frame; only in input; a violation is a fault."},
     {"sega.audio.play_sfx", "audio.command.send", "function", "name:string", "", "frame-begin,post-input,frame-end",
      "Sends the effect `name` of the package's declared command mapping \"sfx\": stages the declared value into the declared work-RAM mailbox (committed with the callback). An undeclared mapping or name is a fault."},
     {"sega.audio.play_music", "audio.command.send", "function", "name:string", "", "frame-begin,post-input,frame-end",
@@ -71,6 +71,18 @@ constexpr std::array<ApiEntry, 36> kApi = {{
      "Master System and Sega CD. Reads the work-RAM copy taken after frame-end: Master System 1 or 2 bytes (little-endian) of the 8 KiB RAM; Sega CD 1, 2 or 4 bytes (big-endian) of main work RAM."},
     {"sega.frame.sms" "_vdp", "frame.sms" "_vdp", "function", "region:string,index:number", "number", "render",
      "Master System only. One byte of the VDP copy of this frame: region \"vram\" (0-16383), \"cram\" (0-31), \"register\" (0-15), or \"sprite_y\", \"sprite_x\", \"sprite_pattern\" (sprite 0-63 of the attribute table)."},
+    {"sega.drawing.count", "drawing.read", "function", "", "number", "render",
+     "Saturn only. How many sprites and polygons the picture's drawing list holds, in the order they are drawn; 0 while the game shows the list of the field before again (the edits of that one stay)."},
+    {"sega.drawing.get", "drawing.read", "function", "index:number,field:string", "number", "render",
+     "Saturn only. One number of the sprite `index` (0 to count - 1). field: x0, y0 ... x3, y3 (its corners in dots of the picture, round from the texture's top left), left, top, right, bottom (the box around them), source (the texture's place in VDP1 memory), width, height (of the texture), color, mode, address (of the command) or flags (1 textured, 16 shaded, 32 line, 64 free corners)."},
+    {"sega.drawing.find", "drawing.read", "function", "from:number,field:string,low:number,high:number", "number?", "render",
+     "Saturn only. The first sprite at or after `from` whose `field` lies between `low` and `high`, both included; nil when there is none."},
+    {"sega.drawing.hide", "drawing.edit", "function", "index:number", "", "render", "Saturn only. Does not show this sprite. Presentation only: the game is not changed, and the software renderer shows the list as it is."},
+    {"sega.drawing.move", "drawing.edit", "function", "index:number,dx:number,dy:number", "", "render", "Saturn only. Moves this sprite by whole dots, each -4096 to 4096. Presentation only."},
+    {"sega.drawing.pin", "drawing.edit", "function", "index:number,side:string", "", "render",
+     "Saturn only. side \"left\" or \"right\": in widescreen the sprite keeps its distance to that edge of the window instead of the original picture's; \"none\" undoes it. Without widescreen nothing moves. Presentation only."},
+    {"sega.drawing.image", "drawing.edit", "function", "index:number,path:string", "", "render",
+     "Saturn only. Draws an image asset of the package instead of the sprite's texture, stretched over its corners; dots with an alpha below 128 are left out. Presentation only."},
     {"reset", "", "callback", "", "", "reset", "Optional. Called once before the first frame."},
     {"frame_begin", "", "callback", "frame:number", "", "frame-begin", "Optional. Called at the start of each guest frame, before its input sample."},
     {"input", "", "callback", "frame:number", "", "input", "Optional. Called after the pad was sampled for the frame and before the guest can read it."},
@@ -132,11 +144,16 @@ namespace {
 bool starts_with(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
 constexpr std::string_view kSmsPlatform = "master-system";
 constexpr std::string_view kScdPlatform = "sega-cd";
+constexpr std::string_view kSaturnPlatform = "saturn";
 }  // namespace
 
 bool api_on_platform(const ApiEntry &e, std::string_view platform) {
   const bool sms_only = starts_with(e.name, "sega.present.") || e.name == "sega.frame.work_ram" || starts_with(e.name, "sega.frame.sms");
   const bool genesis_only = e.name == "sega.frame.value" || e.name == "sega.overlay.layer" || e.name == "sega.overlay.target" || starts_with(e.name, "sega.sprite.") || e.name == "sega.scene";
+  const bool saturn_only = starts_with(e.name, "sega.drawing.");
+  if (platform == kSaturnPlatform)   // ADR 0403: log, memory, input, mod state and the drawing list; no overlay and no audio interface yet
+    return saturn_only || (!genesis_only && !sms_only && !starts_with(e.name, "sega.overlay.") && !starts_with(e.name, "sega.audio."));
+  if (saturn_only) return false;
   if (platform == kScdPlatform)   // ADR 0329: the shared names the Sega CD scheduler serves: log, memory, input, audio and the render-phase work-RAM copy; no output surface yet (SEG-148-T009, SEG-145)
     return !genesis_only && !starts_with(e.name, "sega.overlay.") && (!sms_only || e.name == "sega.frame.work_ram");
   return platform == kSmsPlatform ? !genesis_only : !sms_only;
@@ -146,6 +163,8 @@ std::vector<std::string_view> api_capabilities(const ApiEntry &e, std::string_vi
   if (e.capability.empty()) return {};
   if (platform == kSmsPlatform && e.name == "sega.mem.read") return {"memory.read.z80.work_ram", "memory.read.z80.cart_ram"};
   if (platform == kSmsPlatform && e.name == "sega.mem.write") return {"memory.write.z80.work_ram"};
+  if (platform == kSaturnPlatform && e.name == "sega.mem.read") return {"memory.read.sh2.high_ram", "memory.read.sh2.low_ram"};
+  if (platform == kSaturnPlatform && e.name == "sega.mem.write") return {"memory.write.sh2.high_ram", "memory.write.sh2.low_ram"};
   if (platform == kScdPlatform && e.name == "sega.mem.read") return {"memory.read.main.work_ram", "memory.read.main.word_ram", "memory.read.sub.prg_ram", "memory.read.gate.comm"};
   if (platform == kScdPlatform && e.name == "sega.mem.write") return {"memory.write.main.work_ram"};
   return {e.capability};
@@ -199,7 +218,9 @@ std::string declarations() {
          "-- Sega CD (experimental, ADR 0329): each space needs its own memory.read.<space> capability; only main.work_ram is writable (memory.write.main.work_ram). main.word_ram is readable only while the main\n"
          "-- CPU owns it and sub.prg_ram only through main's open window; any other access is a fault. Capabilities a Sega CD mod may declare: host.log, frame.work_ram, memory.read.main.work_ram,\n"
          "-- memory.read.main.word_ram, memory.read.sub.prg_ram, memory.read.gate.comm, memory.write.main.work_ram, input.read, input.intercept, state.mod.\n"
-         "export type SegaCdSpace = \"main.work_ram\" | \"main.word_ram\" | \"sub.prg_ram\" | \"gate.comm\"\n";
+         "export type SegaCdSpace = \"main.work_ram\" | \"main.word_ram\" | \"sub.prg_ram\" | \"gate.comm\"\n"
+         "-- Saturn (experimental, ADR 0403): both spaces are 1 MiB, readable and writable, big-endian; each access needs its own capability and a declared range.\n"
+         "export type SaturnSpace = \"sh2.high_ram\" | \"sh2.low_ram\"\n";
   out += "\n-- Lifecycle callbacks: define any of these as a global function; the host calls them.\n";
   for (const ApiEntry *c : callbacks) {
     std::string name;   // snake_case -> PascalCase

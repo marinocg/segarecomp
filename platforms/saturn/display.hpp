@@ -210,6 +210,8 @@ public:
   // For a title that reads the 3D Control Pad: its stick, once the player's own is moved. A
   // direction button makes it the plain pad again, like the switch on the real one.
   void allow_analog(bool allowed) { analog = allowed; }
+  // The images of the program's mod.
+  void use(std::shared_ptr<const Images> images) { hardware.use(std::move(images)); }
   // For a title whose map names the comparisons with the edge of the screen.
   void allow_wide(bool allowed) { edges = allowed; }
 
@@ -226,6 +228,12 @@ public:
     config.max_h = 512;
     config.rom_sha256 = disc;
     config.platform_id = "saturn";
+    // From the launcher, for a program with a mod: what the mod starts with, below the player's own
+    // choice, which is kept apart from the original's (ADR 0381).
+    config.patch_id = std::getenv("SEGARECOMP_PATCH_ID");
+    config.patch_widescreen = std::getenv("SEGARECOMP_PATCH_WIDESCREEN");
+    config.patch_side_style = std::getenv("SEGARECOMP_PATCH_SIDE_STYLE");
+    config.patch_options = std::getenv("SEGARECOMP_PATCH_OPTIONS");
     config.can_reset = 1;
     config.diagnostics = report;
     config.diagnostics_ctx = this;

@@ -1,7 +1,7 @@
 {
  "schema": "segarecomp-mod-support-matrix",
  "schema_version": 1,
- "as_of": "2026-12-01",
+ "as_of": "2026-12-25",
  "note": "Mod platform support levels, kept alongside the compatibility ledger and checked by tools/check_product_truth.py. A reporting document: it never changes capability detection or build admission. Rules: docs/product/mod-support-matrix.md.",
  "levels": [
   "supported-and-tested",
@@ -28,6 +28,10 @@
   {
    "id": "sega_cd",
    "name": "Sega CD"
+  },
+  {
+   "id": "saturn",
+   "name": "Saturn"
   }
  ],
  "capabilities": [
@@ -143,6 +147,20 @@
    "planned_owner": "SEG-148-T002"
   },
   {
+   "platform": "saturn",
+   "capability": "package-identity-build",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_native_test.py",
+    "tests/mod_project_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
+  },
+  {
    "platform": "genesis",
    "capability": "guest-data-code-modifications",
    "level": "supported-with-limitations",
@@ -183,6 +201,17 @@
     "tests/mod_disc_code_test.py"
    ],
    "planned_owner": "SEG-148-T002"
+  },
+  {
+   "platform": "saturn",
+   "capability": "guest-data-code-modifications",
+   "level": "unsupported",
+   "beta_target": "unsupported",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [],
+   "planned_owner": "SEG-173-T005"
   },
   {
    "platform": "genesis",
@@ -232,6 +261,19 @@
    "planned_owner": "SEG-148-T006"
   },
   {
+   "platform": "saturn",
+   "capability": "luau-scripting",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_native_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
+  },
+  {
    "platform": "genesis",
    "capability": "native-c11-extension",
    "level": "supported-with-limitations",
@@ -279,6 +321,19 @@
    "planned_owner": "SEG-148-T005"
   },
   {
+   "platform": "saturn",
+   "capability": "native-c11-extension",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_native_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
+  },
+  {
    "platform": "genesis",
    "capability": "input-modifications",
    "level": "supported-with-limitations",
@@ -321,6 +376,19 @@
     "tests/sega_cd_mod_scheduler_test.cpp"
    ],
    "planned_owner": "SEG-148-T005"
+  },
+  {
+   "platform": "saturn",
+   "capability": "input-modifications",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_native_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
   },
   {
    "platform": "genesis",
@@ -370,6 +438,19 @@
    "planned_owner": "SEG-148-T005"
   },
   {
+   "platform": "saturn",
+   "capability": "memory-access",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_native_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
+  },
+  {
    "platform": "genesis",
    "capability": "function-hooks",
    "level": "supported-with-limitations",
@@ -409,6 +490,17 @@
    "existing_tests": [],
    "planned_owner": "SEG-148-T008",
    "gate": "SEG-148-T004"
+  },
+  {
+   "platform": "saturn",
+   "capability": "function-hooks",
+   "level": "unsupported",
+   "beta_target": "unsupported",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [],
+   "planned_owner": "SEG-173-T005"
   },
   {
    "platform": "genesis",
@@ -451,6 +543,20 @@
     "tests/mod_disc_edit_test.py"
    ],
    "planned_owner": "SEG-148-T002"
+  },
+  {
+   "platform": "saturn",
+   "capability": "asset-authoring",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_native_test.py",
+    "tests/saturn_hardware_test.cpp"
+   ],
+   "planned_owner": "SEG-173-T005"
   },
   {
    "platform": "genesis",
@@ -501,6 +607,20 @@
    "planned_owner": "SEG-148-T009"
   },
   {
+   "platform": "saturn",
+   "capability": "graphics-hud",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_native_test.py",
+    "tests/saturn_hardware_test.cpp"
+   ],
+   "planned_owner": "SEG-173-T005"
+  },
+  {
    "platform": "genesis",
    "capability": "widescreen-presentation",
    "level": "supported-with-limitations",
@@ -544,6 +664,20 @@
     "tests/mod_render_parity_test.cpp"
    ],
    "planned_owner": "SEG-148-T010"
+  },
+  {
+   "platform": "saturn",
+   "capability": "widescreen-presentation",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_hardware_test.cpp",
+    "apps/segarecomp-launcher/launcher_saturn_gui_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
   },
   {
    "platform": "genesis",
@@ -599,6 +733,17 @@
    "planned_owner": "SEG-145-T006"
   },
   {
+   "platform": "saturn",
+   "capability": "guest-native-audio",
+   "level": "unsupported",
+   "beta_target": "unsupported",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [],
+   "planned_owner": "SEG-173-T005"
+  },
+  {
    "platform": "genesis",
    "capability": "enhanced-audio",
    "level": "unsupported",
@@ -630,6 +775,17 @@
    ],
    "existing_tests": [],
    "planned_owner": "SEG-145-T009"
+  },
+  {
+   "platform": "saturn",
+   "capability": "enhanced-audio",
+   "level": "unsupported",
+   "beta_target": "unsupported",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [],
+   "planned_owner": "SEG-173-T005"
   },
   {
    "platform": "genesis",
@@ -672,6 +828,17 @@
    ],
    "existing_tests": [],
    "planned_owner": "SEG-141-T008"
+  },
+  {
+   "platform": "saturn",
+   "capability": "mod-composition",
+   "level": "unsupported",
+   "beta_target": "unsupported",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [],
+   "planned_owner": "SEG-173-T005"
   },
   {
    "platform": "genesis",
@@ -721,6 +888,19 @@
    "planned_owner": "SEG-148-T007"
   },
   {
+   "platform": "saturn",
+   "capability": "save-states-rewind-with-mods",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/saturn_native_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
+  },
+  {
    "platform": "genesis",
    "capability": "developer-tooling",
    "level": "supported-with-limitations",
@@ -756,6 +936,20 @@
    ],
    "existing_tests": [],
    "planned_owner": "SEG-148-T011"
+  },
+  {
+   "platform": "saturn",
+   "capability": "developer-tooling",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "tests/mod_project_test.py",
+    "apps/segarecomp-launcher/launcher_saturn_gui_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
   },
   {
    "platform": "genesis",
@@ -800,6 +994,19 @@
     "https://github.com/marinocg/segarecomp-patches/actions/runs/46665338110"
    ],
    "planned_owner": "SEG-143-T007"
+  },
+  {
+   "platform": "saturn",
+   "capability": "public-docs-distribution",
+   "level": "experimental",
+   "beta_target": "experimental",
+   "evidence": [
+    "docs/decisions/0403-saturn-mods-and-the-drawing-list.md"
+   ],
+   "existing_tests": [
+    "apps/segarecomp-launcher/launcher_saturn_gui_test.py"
+   ],
+   "planned_owner": "SEG-173-T005"
   }
  ]
 }

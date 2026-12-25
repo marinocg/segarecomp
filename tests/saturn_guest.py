@@ -892,6 +892,51 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
     refused(put("--disc", work / "disc.track"), "an output was read as input", "among the build's outputs")
     refused(put("--disc", firmware), "a firmware image was read as a disc", ".chd, .cue or .iso")
 
+    def with_mod(work, extra):
+        arguments = [*(str(a) for a in command), *map(str, extra)]
+        arguments[arguments.index("--disc") + 1], arguments[arguments.index("--output") + 1] = str(iso), str(work)
+        return subprocess.run(arguments, capture_output=True, text=True, timeout=600)
+    mods(cli, out, root, firmware, disc, with_mod)
+
+
+def mods(cli, out, root, firmware, disc, build):
+    """The SDK's examples become programs that run them: scripts and native code alike (ADR 0403)."""
+    import json
+    import shutil
+    seen = []
+    for kind, example in (("luau", "gameplay"), ("native", "gameplay-native")):
+        project, package = out / f"mod-{kind}", out / f"{kind}.segapatch"
+        shutil.copytree(Path(root) / "platforms/saturn/sdk/examples" / example, project)
+        text = (project / "mod.toml").read_text()
+        (project / "mod.toml").write_text(text.replace("1" * 64, sha256(disc).hexdigest()).replace("2" * 64, sha256(firmware.read_bytes()).hexdigest()))
+        packed = subprocess.run([cli, "mod", "pack", project, "--out", package], capture_output=True, text=True, timeout=60)
+        if packed.returncode:
+            raise AssertionError(f"{kind}: the package was refused: {packed.stdout}")
+        identity = json.loads(packed.stdout)["package_identity"]
+        if build(out / f"built-{kind}", ["--mod-package", package, "--mod-identity", "0" * 64]).returncode == 0:
+            raise AssertionError(f"{kind}: a package nobody approved was built")
+        work = out / f"built-{kind}"
+        built = build(work, ["--mod-package", package, "--mod-identity", identity])
+        if built.returncode:
+            raise AssertionError(f"{kind}: {built.stdout} {(work / 'build.log').read_text()}")
+        if json.loads((work / "status.json").read_text())["mod"]["package_identity"] != identity or not (work / "disc.images").exists():
+            raise AssertionError(f"{kind}: the build does not say what it holds")
+        program = work / ("program.exe" if os.name == "nt" else "program")
+        run = lambda *extra: subprocess.run([program, firmware, "900000000", work / "disc.track", *extra], text=True, capture_output=True, timeout=60)
+        state = out / f"{kind}.state"
+        first = run("--fields=6", f"--save-state=3:{state}")
+        if first.returncode or "read 5a000201" not in first.stderr or '"faulted":false' not in first.stderr or '"writes":6' not in first.stderr:
+            raise AssertionError(f"{kind}: the mod did not run: {first}")
+        again = run("--fields=6", f"--load-state={state}")
+        if again.stdout != first.stdout:   # its count came back with the state
+            raise AssertionError(f"{kind}: another end after a state: {first.stdout} {again.stdout}")
+        seen.append(first.stdout)
+        (work / "disc.images").write_bytes(b"SIM1")
+        if run("--fields=2").returncode != 2:
+            raise AssertionError(f"{kind}: damaged images were accepted")
+    if seen[0] != seen[1]:
+        raise AssertionError(f"the same mod in Luau and C11 ends differently: {seen}")
+
 
 def waiting_pair(cached):
     """Both SH-2s, forever waiting for each other: the master polls a word of RAM, the slave its timer

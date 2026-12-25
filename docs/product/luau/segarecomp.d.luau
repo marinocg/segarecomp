@@ -12,6 +12,22 @@ declare sega: {
     -- audio.command.send (frame-begin,post-input,frame-end): Sends the value named "stop" of the declared command mapping "music" (a fault when the mapping declares none).
     stop_music: () -> (),
   },
+  drawing: {
+    -- drawing.read (render): Saturn only. How many sprites and polygons the picture's drawing list holds, in the order they are drawn; 0 while the game shows the list of the field before again (the edits of that one stay).
+    count: () -> number,
+    -- drawing.read (render): Saturn only. The first sprite at or after `from` whose `field` lies between `low` and `high`, both included; nil when there is none.
+    find: (from: number, field: string, low: number, high: number) -> number?,
+    -- drawing.read (render): Saturn only. One number of the sprite `index` (0 to count - 1). field: x0, y0 ... x3, y3 (its corners in dots of the picture, round from the texture's top left), left, top, right, bottom (the box around them), source (the texture's place in VDP1 memory), width, height (of the texture), color, mode, address (of the command) or flags (1 textured, 16 shaded, 32 line, 64 free corners).
+    get: (index: number, field: string) -> number,
+    -- drawing.edit (render): Saturn only. Does not show this sprite. Presentation only: the game is not changed, and the software renderer shows the list as it is.
+    hide: (index: number) -> (),
+    -- drawing.edit (render): Saturn only. Draws an image asset of the package instead of the sprite's texture, stretched over its corners; dots with an alpha below 128 are left out. Presentation only.
+    image: (index: number, path: string) -> (),
+    -- drawing.edit (render): Saturn only. Moves this sprite by whole dots, each -4096 to 4096. Presentation only.
+    move: (index: number, dx: number, dy: number) -> (),
+    -- drawing.edit (render): Saturn only. side "left" or "right": in widescreen the sprite keeps its distance to that edge of the window instead of the original picture's; "none" undoes it. Without widescreen nothing moves. Presentation only.
+    pin: (index: number, side: string) -> (),
+  },
   frame: {
     -- frame.sms_vdp (render): Master System only. One byte of the VDP copy of this frame: region "vram" (0-16383), "cram" (0-31), "register" (0-15), or "sprite_y", "sprite_x", "sprite_pattern" (sprite 0-63 of the attribute table).
     sms_vdp: (region: string, index: number) -> number,
@@ -23,13 +39,13 @@ declare sega: {
   input: {
     -- input.read (frame-begin,input,post-input): Reads the pad (button bits) of port 1 or 2: the previous frame's final input in frame-begin, the sample (with your staged change) in input, the final input in post-input.
     get: (port: number) -> number,
-    -- input.intercept (input): Replaces the pad (button bits 0-255) the guest will read this frame; only in input; a violation is a fault.
+    -- input.intercept (input): Replaces the pad (button bits: 0-255, on the Saturn the 13 bits of segarecomp_mod_saturn.h) the guest will read this frame; only in input; a violation is a fault.
     set: (port: number, buttons: number) -> (),
   },
   -- host.log (all): Appends one line to the host log (at most 256 bytes, 16 lines per callback; printable ASCII).
   log: (message: string) -> (),
   mem: {
-    -- memory.read.m68k.work_ram (reset,frame-begin,input,post-input,frame-end): Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named ("m68k.work_ram"; Master System and Sega CD name their own spaces and capabilities, Sega CD: SegaCdSpace); sees this callback's own staged writes; a violation is a fault.
+    -- memory.read.m68k.work_ram (reset,frame-begin,input,post-input,frame-end): Reads 1, 2 or 4 bytes (big-endian) of a declared work-RAM range; the space is named ("m68k.work_ram"; Master System, Sega CD and Saturn name their own spaces and capabilities, Sega CD: SegaCdSpace, Saturn: SaturnSpace); sees this callback's own staged writes; a violation is a fault.
     read: (space: string, offset: number, width: number) -> number,
     -- memory.write.m68k.work_ram (frame-begin,post-input,frame-end): Stages a 1, 2 or 4 byte big-endian write to a declared work-RAM range (Sega CD: main.work_ram only); committed atomically when the callback returns without a fault (at most 1024 writes, 16384 bytes); a violation is a fault.
     write: (space: string, offset: number, width: number, value: number) -> (),
@@ -83,6 +99,8 @@ declare sega: {
 -- CPU owns it and sub.prg_ram only through main's open window; any other access is a fault. Capabilities a Sega CD mod may declare: host.log, frame.work_ram, memory.read.main.work_ram,
 -- memory.read.main.word_ram, memory.read.sub.prg_ram, memory.read.gate.comm, memory.write.main.work_ram, input.read, input.intercept, state.mod.
 export type SegaCdSpace = "main.work_ram" | "main.word_ram" | "sub.prg_ram" | "gate.comm"
+-- Saturn (experimental, ADR 0403): both spaces are 1 MiB, readable and writable, big-endian; each access needs its own capability and a declared range.
+export type SaturnSpace = "sh2.high_ram" | "sh2.low_ram"
 
 -- Lifecycle callbacks: define any of these as a global function; the host calls them.
 -- Optional. Called once before the first frame.

@@ -1,6 +1,9 @@
 #include "backup.hpp"
 #include "segarecomp/sha256.hpp"
 #include "tracks.hpp"
+#ifdef SATURN_MOD
+#include "mod/mods.hpp"
+#endif
 #include <array>
 #include <charconv>
 #include <cstdio>
@@ -100,6 +103,7 @@ static bool write_wave(const std::string &path, const std::vector<int16_t> &samp
   return static_cast<bool>(out);
 }
 
+#include "keep.hpp"
 #ifdef SATURN_DISPLAY
 extern "C" {
 #include "video.h"
@@ -346,6 +350,9 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < sat_dynamic_count; ++i)
       text += '/' + std::to_string(sat_dynamic_ids[i]) + ',' +
               std::to_string(sat_dynamic_sizes[i]) + ',' + std::to_string(sat_dynamic_track[i]);
+#ifdef SATURN_MOD
+    text += std::string("/mod ") + sat_mod_identity;
+#endif
     const std::string hex = segarecomp::sha256_hex(std::vector<uint8_t>(text.begin(), text.end()));
     for (unsigned i = 0; i < 32; ++i)
       std::from_chars(hex.data() + 2 * i, hex.data() + 2 * i + 2, program[i], 16);
@@ -360,10 +367,20 @@ int main(int argc, char **argv) {
     return 1;
   }
 #endif
+#ifdef SATURN_MOD
+  Mods mods;
+  if (!mods.start(board, track))
+    return 2;
+#ifndef SATURN_DISPLAY
+  Recorder recorder; // a list the mod may read
+  recorder.wanted = sat_mod_draws();
+  recorder.attach(video);
+#endif
+#endif
   if (!state_in.empty()) {
     std::ifstream in(state_in, std::ios::binary);
     const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
-    if (const char *why = sat_state_load(&board, program.data(), bytes.data(), bytes.size(), 1)) {
+    if (const char *why = load_state(board, program, bytes.data(), bytes.size(), true)) {
       std::cerr << "saturn-reset: the state was refused: " << why << "\n";
       return 2;
     }
@@ -380,6 +397,9 @@ int main(int argc, char **argv) {
   display.allow_analog(sat_profile[3] != 0);
   display.recorder.attach(video);
   display.allow_wide(sat_wide_edges != 0);
+#ifdef SATURN_MOD
+  display.use(mods.own());
+#endif
 #endif
 #ifdef SATURN_DISPLAY
   States states;
@@ -407,10 +427,16 @@ int main(int argc, char **argv) {
         std::copy(kept.begin(), kept.end(), board.backup);
         std::copy(std::begin(smpc.settings), std::end(smpc.settings), board.smpc.settings);
         display.jumped();
+#ifdef SATURN_MOD
+        sat_mod_reset();
+#endif
       }
       if (board.now != here) { // restored or reset: another field starts here
         field = video.frames;
         begun = board.now;
+#ifdef SATURN_MOD
+        mods.jumped();
+#endif
         continue;
       }
       display.pace(board.now - begun);
@@ -419,7 +445,7 @@ int main(int argc, char **argv) {
       if (!state_out.empty() && field == state_at) {
         uint8_t *data = nullptr;
         uint32_t size = 0;
-        const char *why = sat_state_save(&board, program.data(), 0, 0, nullptr, &data, &size);
+        const char *why = save_state(board, program, 0, 0, nullptr, &data, &size);
         if (!why && !std::ofstream(state_out, std::ios::binary)
                          .write(reinterpret_cast<const char *>(data), size))
           why = "the file cannot be written";
@@ -436,6 +462,13 @@ int main(int argc, char **argv) {
         int bits = schedule[std::min<size_t>(field, schedule.size() - 1)];
         sat_pad(&board, 0, bits >= 0, static_cast<uint16_t>(bits < 0 ? 0 : bits));
       }
+#ifdef SATURN_MOD
+#ifdef SATURN_DISPLAY
+      painter.drawing = mods.boundary(field, painter.drawing);
+#else
+      mods.boundary(field, recorder.wanted ? recorder.shown(video) : nullptr);
+#endif
+#endif
       if (!shots.empty() && field && field % shot_every == 0 && !write_shot(shots, video))
         return 2;
     }
@@ -463,6 +496,9 @@ int main(int argc, char **argv) {
     display.stopped(board.unit);
 #endif
   std::free(cold);
+#ifdef SATURN_MOD
+  mods.end();
+#endif
   std::cout << "stop=" << status << " tick=" << board.now;
   for (const auto &chip : board.chip)
     std::cout << " chip=" << chip.id << " held=" << chip.held << " pc=" << chip.cpu.pc

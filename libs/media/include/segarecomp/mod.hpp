@@ -48,14 +48,14 @@ inline constexpr std::size_t kMaxDiscArchiveBytes = kMaxDiscPackageBytes + (1U <
 inline constexpr std::size_t kMaxBiosDigests = 8;
 inline constexpr std::uint64_t kMaxDiscOffset = 0x7FFFFFFFU;   // the manifest's integer limit; every CD image lies below it
 inline constexpr unsigned kNativeAbiMajor = 2;
-inline constexpr unsigned kNativeAbiMinor = 7;   // ADR 0320 decision 10: equals SEGA_MOD_ABI_MINOR; a manifest `abi.minor` above it is E_ABI_MINOR_TOO_NEW
+inline constexpr unsigned kNativeAbiMinor = 8;   // ADR 0320 decision 10: equals SEGA_MOD_ABI_MINOR; a manifest `abi.minor` above it is E_ABI_MINOR_TOO_NEW
 
 // ---- platform adapters (ADR 0280): a table of capability sets, never a class hierarchy ----
 enum class Support { unsupported, experimental, supported_with_limitations, supported_and_tested };
 [[nodiscard]] const char *support_name(Support level);
 
 struct Adapter {
-  std::string_view platform;        // "genesis" | "master-system" | "sega-cd"
+  std::string_view platform;        // "genesis" | "master-system" | "sega-cd" | "saturn"
   std::string_view source_kind;     // "cartridge-image" | "disc-image"
   unsigned platform_id;             // SegaModPlatform
   std::string_view sdk_header;      // per-platform SDK header file name (platforms/<p>/sdk)
@@ -71,7 +71,7 @@ struct Adapter {
 struct CapabilityInfo {
   std::string_view name;
   unsigned id;                       // ABI 2 catalogue id (native-sdk-abi-2.md section 4)
-  Support level[3];                  // genesis, master-system, sega-cd
+  Support level[4];                  // genesis, master-system, sega-cd, saturn (a row that names three leaves the fourth unsupported)
   bool luau_bound;                   // a Luau binding exists (otherwise native only)
 };
 [[nodiscard]] const CapabilityInfo *find_capability(std::string_view name);      // nullptr: not in the catalogue (E_CAPABILITY_UNKNOWN)

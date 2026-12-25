@@ -625,8 +625,8 @@ static const struct { const char *name, *key; unsigned bit; OptionValue values[1
   {"smooth_motion", "video.fps_target=", SV_OPT_FPS, {{"off", SV_FPS_CONSOLE}, {"display", SV_FPS_DISPLAY}, {"90", 90}, {"120", 120}, {"144", 144}, {"165", 165}, {"240", 240}, {"360", 360}, {"480", 480}}},
   {"stereo_3d", "video.stereo=", SV_OPT_STEREO, {{"off", SV_STEREO_OFF}, {"red_cyan", SV_STEREO_RED_CYAN}, {"green_magenta", SV_STEREO_GREEN_MAGENTA}}},
   {"volume_3d", "video.volume3d=", SV_OPT_VOLUME, {{"off", SV_VOLUME_OFF}, {"subtle", SV_VOLUME_SUBTLE}, {"strong", SV_VOLUME_STRONG}, {"extreme", SV_VOLUME_EXTREME}}},
-  {NULL, "video.hardware=", SV_OPT_HARDWARE, {{NULL, 0}}},   /* ADR 0399: no name: a patch cannot state these */
-  {NULL, "video.resolution=", SV_OPT_RESOLUTION, {{NULL, 0}}},
+  {"renderer", "video.hardware=", SV_OPT_HARDWARE, {{"software", 0}, {"hardware", 1}}},   /* ADR 0403: what a drawing mod needs */
+  {NULL, "video.resolution=", SV_OPT_RESOLUTION, {{NULL, 0}}},   /* ADR 0399: no name: a patch cannot state these */
   {NULL, "video.antialias=", SV_OPT_ANTIALIAS, {{NULL, 0}}},
   {NULL, "video.smooth_polygons=", SV_OPT_POLYGONS, {{NULL, 0}}},
   {NULL, "video.smooth_sprites=", SV_OPT_SPRITES, {{NULL, 0}}},

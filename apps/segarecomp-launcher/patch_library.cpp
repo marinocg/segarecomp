@@ -1,5 +1,6 @@
 #include "patch_library.hpp"
 #include "private_file.hpp"
+#include "recomp_maps.hpp"
 
 #include "segarecomp/luau_api.hpp"
 #include "segarecomp/machine/master_system/z80_guest_admission.hpp"
@@ -109,6 +110,31 @@ PatchPreview verify_mod(const LibraryEntry &entry, const segarecomp::mod::Packag
   if (m.platform == "sega-cd") {
     verify_disc_mod(entry, mp, original_rom, out);
     if (out.ok && package_bytes != nullptr) *package_bytes = std::move(bytes);
+    return out;
+  }
+  if (m.platform == "saturn") {   // ADR 0403: an ordinary one-file game; the entry's digest is the disc's identity (it was measured when the game was added), and the build measures it again
+    if (m.disc_identity != entry.sha256) { out.error = "This mod was made for a different disc or revision. It is only applied to the exact original disc it was made for, never to a similar one."; return out; }
+    if (const auto r = segarecomp::mod::check_standalone(m)) { out.error = refusal_for(r->message); return out; }
+    if (const auto r = segarecomp::luau::saturn_scheduled_support(mp)) { out.error = refusal_for(r->message); return out; }
+    if (const std::string firmware = maps::find(library_root(), "saturn", entry.sha256).firmware; !firmware.empty() && std::find(m.bios_sha256s.begin(), m.bios_sha256s.end(), firmware) == m.bios_sha256s.end()) {
+      out.error = "This mod needs a different BIOS than this game's recompilation map.";
+      return out;
+    }
+    out.fits_game = true;
+    out.effective_sha256 = entry.sha256;
+    if (out.mod_trust == "native") {
+      out.info.has_native = true;
+      out.info.native_abi = m.abi_native;
+      for (const auto &payload : m.payloads) if (payload.kind == "native-c11") { out.info.native_file = payload.path; out.info.native_sha256 = payload.sha256; break; }
+      if (out.info.native_sha256.empty()) { out.error = refusal_for("the package has no native source"); return out; }
+    }
+    const PresentationDefaults defaults = mod_presentation_defaults(m);
+    out.info.default_widescreen = defaults.widescreen;
+    out.info.default_side_style = defaults.side_style;
+    out.default_options = defaults.options;
+    out.already_installed = entry.find_patch(mp.identity) != nullptr;
+    out.ok = true;
+    if (package_bytes != nullptr) *package_bytes = std::move(bytes);
     return out;
   }
   bool names_revision = false;
@@ -280,8 +306,8 @@ ModSet load_mod_set(const LibraryEntry &entry, const std::string &name, const fs
 std::string patch_label(const InstalledPatch &patch) { return patch.name + (patch.version.empty() ? std::string() : " " + patch.version); }
 
 std::string mods_unavailable_reason(const std::string &platform_id) {
-  if (platform_id == "genesis" || platform_id == "sega-cd" || platform_id == "master-system") return {};   // SEG-148-T016: Sega CD (experimental); SEG-147-T016: Master System schema 3 mods
-  return "Mods are available for Genesis / Mega Drive, Master System and Sega CD games only, so a mod package cannot be installed or played for this game. Nothing about this game is affected.";
+  if (platform_id == "genesis" || platform_id == "sega-cd" || platform_id == "master-system" || platform_id == "saturn") return {};   // SEG-148-T016: Sega CD (experimental); SEG-147-T016: Master System schema 3 mods; ADR 0403: Saturn
+  return "Mods are available for Genesis / Mega Drive, Master System, Sega CD and Saturn games only, so a mod package cannot be installed or played for this game. Nothing about this game is affected.";
 }
 
 std::string mod_kind_label(const InstalledPatch &patch) {
@@ -306,7 +332,7 @@ std::string mod_refusal_next_step(const std::string &refusal) {
   if (has("needs a different BIOS")) return "Add this disc again with a BIOS the mod supports (it becomes a separate game with its own saves), or ask the mod's author for a package for your BIOS.";
   if (has("BIOS")) return "Locate the original BIOS (Game > Advanced > Locate BIOS), then choose the package again.";
   if (has("original disc")) return "Locate the original disc (Game > Advanced > Locate disc), then choose the package again.";
-  if (has("different platform") || has("games only")) return "Choose a package made for this platform. Mods are available for Genesis and Sega CD games.";
+  if (has("different platform") || has("games only")) return "Choose a package made for this platform. Mods are available for Genesis, Master System, Sega CD and Saturn games.";
   if (has("original game file is needed") || has("no longer the original")) return "Find the original game file (Game > Advanced > Find game file), then choose the package again.";
   if (has("changed after it was verified")) return "Nothing was installed. Choose the package again so it is verified as it is now.";
   if (has("executable code")) return "Choose the package again and approve it, or leave it uninstalled.";
@@ -401,7 +427,7 @@ PatchInstall install_patch(LibraryEntry &entry, const fs::path &package, const f
   result.identity = checked.info.identity;
   if (!expected_identity.empty() && result.identity != expected_identity) { result.error = "The package changed after it was verified; it was not installed. Choose it again."; return result; }
   if (checked.info.has_native && !trust_native) { result.error = "This patch contains executable code. It is installed only after you approve it."; return result; }
-  if (entry.platform_id != "genesis" && !((entry.platform_id == "sega-cd" || entry.platform_id == "master-system") && checked.schema3)) { result.error = "Mods are supported for Genesis / Mega Drive games, and schema 3 mods for Master System and Sega CD games."; return result; }
+  if (entry.platform_id != "genesis" && !((entry.platform_id == "sega-cd" || entry.platform_id == "master-system" || entry.platform_id == "saturn") && checked.schema3)) { result.error = "Mods are supported for Genesis / Mega Drive games, and schema 3 mods for Master System, Sega CD and Saturn games."; return result; }
   if (!checked.disc_identity.empty()) entry.sega_cd.disc_identity = checked.disc_identity;
   if (InstalledPatch *existing = const_cast<InstalledPatch *>(entry.find_patch(checked.info.identity)); existing != nullptr) {   // the identical package
     if (existing->has_native() && trust_native && !existing->native_approved) { existing->native_approved = true; result.added = true; }   // an unapproved record is approved by the user's explicit action

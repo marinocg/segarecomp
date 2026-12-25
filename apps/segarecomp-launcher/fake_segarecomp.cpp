@@ -253,7 +253,7 @@ int main(int argc, char **argv) {
     std::error_code ec;
     fs::copy_file(env("FAKE_GAME_BIN"), out / (std::string("program-viewer") + suffix), fs::copy_options::overwrite_existing, ec);
     if (ec) { std::puts("@result failed stage=link message=The fake program could not be installed."); return 3; }
-    std::ofstream(out / "status.json") << "{\"schema\":\"segarecomp.saturn.build.v1\",\"status\":\"ok\"}\n";
+    std::ofstream(out / "status.json") << "{\"schema\":\"segarecomp.saturn.build.v1\",\"status\":\"ok\"" << (option("--mod-package").empty() ? std::string() : ",\"mod\":{\"bytecode_digest\":\"" + std::string(64, 'c') + "\"}") << "}\n";
     std::puts("@stage analyze start\n@stage analyze done\n@stage generate start\n@stage generate done\n@stage compile start\n@stage compile done\n@stage link start\n@stage link done\n@result ok");
     return 0;
   }

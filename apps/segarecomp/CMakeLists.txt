@@ -1,4 +1,4 @@
-add_executable(segarecomp main.cpp build_command.cpp mod_set_build.cpp output_guard.cpp sega_cd_command.cpp sega_cd_build.cpp sega_cd_mod.cpp sega_cd_aot.cpp process_run.cpp sdl3_link.cpp patch_command.cpp mod_command.cpp mod_disc_command.cpp mod_run.cpp sound_gate.cpp luau_build.cpp saturn_command.cpp)
+add_executable(segarecomp main.cpp build_command.cpp mod_set_build.cpp output_guard.cpp sega_cd_command.cpp sega_cd_build.cpp sega_cd_mod.cpp sega_cd_aot.cpp process_run.cpp sdl3_link.cpp patch_command.cpp mod_command.cpp mod_disc_command.cpp mod_run.cpp sound_gate.cpp luau_build.cpp saturn_command.cpp saturn_mod.cpp)
 find_package(Threads REQUIRED)
 target_include_directories(segarecomp PRIVATE ${PROJECT_SOURCE_DIR}/libs/media/src)   # sound_gate.cpp reads the product's own status and run summaries with the strict closed-JSON reader
 target_include_directories(segarecomp PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)   # SEG-154 (ADR 0366): scd_native_abi.h

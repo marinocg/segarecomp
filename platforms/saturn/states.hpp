@@ -2,6 +2,7 @@
 // The Saturn's side of the shared save states and rewind (libs/viewer, ADR 0279, 0393): slot files
 // beside the game's backup RAM, moments kept in memory, and the picture of each.
 #include "display.hpp"
+#include "keep.hpp"
 #include "sv_state_service.h"
 #include <array>
 #include <cstdlib>
@@ -46,8 +47,8 @@ class States {
     auto &s = *static_cast<States *>(ctx);
     int w = 0, h = 0;
     s.picture(w, h);
-    const char *bad = sat_state_save(s.machine, s.program->data(), static_cast<unsigned>(w),
-                                     static_cast<unsigned>(h), s.small.data(), data, size);
+    const char *bad = save_state(*s.machine, *s.program, static_cast<unsigned>(w),
+                                 static_cast<unsigned>(h), s.small.data(), data, size);
     if (bad)
       say(why, cap, bad);
     return bad ? SV_CAPTURE_FAILED : SV_CAPTURE_OK;
@@ -59,7 +60,7 @@ class States {
   }
   static int peek(void *, const uint8_t *data, size_t size, SvStateInfo *info) {
     sat_state_info header{};
-    if (sat_state_read(data, size, &header))
+    if (read_state(data, size, &header))
       return -1;
     fill(header, info);
     return 0;
@@ -67,7 +68,7 @@ class States {
   static int check(void *ctx, const uint8_t *data, size_t size, SvStateInfo *info, char *why,
                    size_t cap) {
     auto &s = *static_cast<States *>(ctx);
-    if (const char *bad = sat_state_load(s.machine, s.program->data(), data, size, 0)) {
+    if (const char *bad = load_state(*s.machine, *s.program, data, size, false)) {
       say(why, cap, bad);
       return -1;
     }
@@ -75,7 +76,7 @@ class States {
   }
   static int restore(void *ctx, const uint8_t *data, size_t size, char *why, size_t cap) {
     auto &s = *static_cast<States *>(ctx);
-    const char *bad = sat_state_load(s.machine, s.program->data(), data, size, 1);
+    const char *bad = load_state(*s.machine, *s.program, data, size, true);
     if (bad)
       say(why, cap, bad);
     return bad ? -1 : 0;

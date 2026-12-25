@@ -4,6 +4,7 @@
 #include "segarecomp/sha256.hpp"
 
 #include <iostream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -93,7 +94,7 @@ int main() {
   expect(source_identity_text(plain) != source_identity_text(mapped) && source_identity_text(disc) != source_identity_text(other_bios) && source_identity_text(disc) != source_identity_text(plain), "every part of the source identity matters");
   std::vector<std::string> digests;
   for (const Adapter &a : adapters()) digests.push_back(adapter_capability_digest(a));
-  expect(digests.size() == 3 && digests[0] != digests[1] && digests[1] != digests[2] && digests[0] != digests[2] && digests[0] == adapter_capability_digest(*find_adapter("genesis")), "each platform's capability set has its own stable digest");
+  expect(digests.size() == 4 && std::set<std::string>(digests.begin(), digests.end()).size() == 4 && digests[0] == adapter_capability_digest(*find_adapter("genesis")), "each platform's capability set has its own stable digest");
 
   // identity: one member is that member's variant identity, unchanged; a mismatched or failed composition yields no key
   Package a, b;

@@ -365,6 +365,7 @@ int sega_log(lua_State *L) {
 std::uint32_t space_id(std::string_view name, std::string_view platform) {   // SegaGenesisSpace / SegaSmsSpace / SegaCdSpace ids; 0 = unknown (the scheduler answers "space")
   if (platform == "master-system") return name == "z80.work_ram" ? 1U : name == "z80.cart_ram" ? 2U : 0U;
   if (platform == "sega-cd") return name == "main.work_ram" ? 1U : name == "main.word_ram" ? 2U : name == "sub.prg_ram" ? 3U : name == "gate.comm" ? 4U : 0U;
+  if (platform == "saturn") return name == "sh2.high_ram" ? 1U : name == "sh2.low_ram" ? 2U : 0U;   // SegaSaturnSpace
   if (name == "m68k.work_ram") return 1;
   if (name == "m68k.rom") return 2;
   if (name == "z80.ram") return 3;
@@ -463,8 +464,99 @@ int sega_audio_event(lua_State *L) {
   return 1;
 }
 
-// ---- Master System presentation and render copies (ADR 0325): argument TYPES here, every value rule in the scheduler / compositor, so Luau and C11 refuse the same requests with the same cause ----
+// ---- the Saturn's drawing list (ADR 0403): argument types here, every rule in the scheduler, so Luau and C11 refuse the same requests with the same cause ----
+void drawing_call(lua_State *L, DrawingOp op, const std::int64_t *args, const char *text, DrawnSprite *sprite, const char *name) {
+  const HostServices *sv = services_of(L, name);
+  const int st = sv->drawing != nullptr ? sv->drawing(sv->ctx, op, args, text, sprite) : 1;
+  if (st != 0) service_fault(L, st, name);
+}
 constexpr std::int64_t kInt32Lo = -2147483647LL - 1, kInt32Hi = 2147483647LL, kUint32Hi = 4294967295LL;
+constexpr std::int64_t kSpriteIndexMax = 1 << 20;
+
+// The number of a field, by name; a fault for a name there is not.
+std::int64_t drawing_value(lua_State *L, const DrawnSprite &s, std::string_view field, const char *call) {
+  if (field.size() == 2 && (field[0] == 'x' || field[0] == 'y') && field[1] >= '0' && field[1] <= '3') return field[0] == 'x' ? s.x[field[1] - '0'] : s.y[field[1] - '0'];
+  if (field == "left") return *std::min_element(s.x, s.x + 4);
+  if (field == "right") return *std::max_element(s.x, s.x + 4);
+  if (field == "top") return *std::min_element(s.y, s.y + 4);
+  if (field == "bottom") return *std::max_element(s.y, s.y + 4);
+  if (field == "source") return s.source;
+  if (field == "width") return s.width;
+  if (field == "height") return s.height;
+  if (field == "color") return s.color;
+  if (field == "mode") return s.mode;
+  if (field == "address") return s.address;
+  if (field == "flags") return s.flags;
+  binding_fault(L, Fault::range, std::string(call) + ": there is no such field");
+}
+
+int sega_drawing_count(lua_State *L) {
+  require_args(L, 0, "sega.drawing.count");
+  DrawnSprite s{};
+  drawing_call(L, DrawingOp::count, nullptr, nullptr, &s, "sega.drawing.count");
+  lua_pushnumber(L, s.flags);
+  return 1;
+}
+int sega_drawing_get(lua_State *L) {
+  require_args(L, 2, "sega.drawing.get");
+  const std::int64_t index = int_arg(L, 1, 0, kSpriteIndexMax, "sega.drawing.get");
+  DrawnSprite s{};
+  drawing_call(L, DrawingOp::get, &index, nullptr, &s, "sega.drawing.get");
+  const std::int64_t value = drawing_value(L, s, str_arg(L, 2, "sega.drawing.get"), "sega.drawing.get");
+  lua_pushnumber(L, static_cast<double>(value));
+  return 1;
+}
+int sega_drawing_find(lua_State *L) {
+  constexpr const char *name = "sega.drawing.find";
+  require_args(L, 4, name);
+  const std::int64_t from = int_arg(L, 1, 0, kSpriteIndexMax, name), low = int_arg(L, 3, kInt32Lo, kUint32Hi, name), high = int_arg(L, 4, kInt32Lo, kUint32Hi, name);
+  const std::string_view field = str_arg(L, 2, name);
+  DrawnSprite s{};
+  drawing_call(L, DrawingOp::count, nullptr, nullptr, &s, name);
+  const std::int64_t count = s.flags;
+  (void)drawing_value(L, DrawnSprite{}, field, name);   // a wrong name is a fault with an empty list too
+  for (std::int64_t i = from; i < count; ++i) {
+    drawing_call(L, DrawingOp::get, &i, nullptr, &s, name);
+    const std::int64_t value = drawing_value(L, s, field, name);
+    if (value >= low && value <= high) {
+      lua_pushnumber(L, static_cast<double>(i));
+      return 1;
+    }
+  }
+  lua_pushnil(L);
+  return 1;
+}
+int sega_drawing_hide(lua_State *L) {
+  require_args(L, 1, "sega.drawing.hide");
+  const std::int64_t index = int_arg(L, 1, 0, kSpriteIndexMax, "sega.drawing.hide");
+  drawing_call(L, DrawingOp::hide, &index, nullptr, nullptr, "sega.drawing.hide");
+  return 0;
+}
+int sega_drawing_move(lua_State *L) {
+  constexpr const char *name = "sega.drawing.move";
+  require_args(L, 3, name);
+  const std::int64_t args[] = {int_arg(L, 1, 0, kSpriteIndexMax, name), int_arg(L, 2, kInt32Lo, kInt32Hi, name), int_arg(L, 3, kInt32Lo, kInt32Hi, name)};
+  drawing_call(L, DrawingOp::move, args, nullptr, nullptr, name);
+  return 0;
+}
+int sega_drawing_pin(lua_State *L) {
+  constexpr const char *name = "sega.drawing.pin";
+  require_args(L, 2, name);
+  const std::string_view side = str_arg(L, 2, name);
+  const std::int64_t args[] = {int_arg(L, 1, 0, kSpriteIndexMax, name), side == "none" ? 0 : side == "left" ? 1 : side == "right" ? 2 : 255};   // the scheduler refuses the last
+  drawing_call(L, DrawingOp::pin, args, nullptr, nullptr, name);
+  return 0;
+}
+int sega_drawing_image(lua_State *L) {
+  constexpr const char *name = "sega.drawing.image";
+  require_args(L, 2, name);
+  const std::int64_t index = int_arg(L, 1, 0, kSpriteIndexMax, name);
+  const std::string path(str_arg(L, 2, name));
+  drawing_call(L, DrawingOp::image, &index, path.c_str(), nullptr, name);
+  return 0;
+}
+
+// ---- Master System presentation and render copies (ADR 0325): argument TYPES here, every value rule in the scheduler / compositor, so Luau and C11 refuse the same requests with the same cause ----
 bool picture_overlay(lua_State *L) { return impl_of(L)->platform == "master-system"; }
 
 void present_call(lua_State *L, PresentOp op, const std::int64_t *args, const std::uint8_t *bytes, std::uint32_t length, const char *name) {
@@ -795,6 +887,19 @@ void install_host(lua_State *L, VmImpl *im) {
     guard_namespace(L, "sega.present");
     lua_setreadonly(L, -1, true);
     lua_setfield(L, -2, "present");
+  }
+  if (im->platform == "saturn") {
+    lua_newtable(L);   // sega.drawing (ADR 0403)
+    bind(L, im, "sega.drawing.count", sega_drawing_count);
+    bind(L, im, "sega.drawing.get", sega_drawing_get);
+    bind(L, im, "sega.drawing.find", sega_drawing_find);
+    bind(L, im, "sega.drawing.hide", sega_drawing_hide);
+    bind(L, im, "sega.drawing.move", sega_drawing_move);
+    bind(L, im, "sega.drawing.pin", sega_drawing_pin);
+    bind(L, im, "sega.drawing.image", sega_drawing_image);
+    guard_namespace(L, "sega.drawing");
+    lua_setreadonly(L, -1, true);
+    lua_setfield(L, -2, "drawing");
   }
   lua_newtable(L);   // sega.audio (SEG-145-T008)
   bind(L, im, "sega.audio.play_sfx", sega_audio_play_sfx);

@@ -95,14 +95,15 @@ with tempfile.TemporaryDirectory(prefix="api-stability-") as tmp:
     check(problems(copy, "HEAD") == [], "the recorded change passes, also against the base: %s" % problems(copy, "HEAD"))
     logged = json.loads((copy / gate.VERSIONS).read_text(encoding="utf-8"))
     luau = next(s for s in logged["lists"] if s["id"] == "luau-api")
-    check([e["revision"] for e in luau["history"]] == [1, 2], "the new entry is revision 2")
+    before = next(s for s in json.loads(pristine[gate.VERSIONS])["lists"] if s["id"] == "luau-api")["history"]
+    check(luau["history"][:-1] == before and luau["history"][-1]["revision"] == len(before) + 1, "the new entry is the next revision")
 
     # rewriting the existing entry in place satisfies the digest but not the append-only rule
     restore()
     api.write_text(api.read_text(encoding="utf-8") + "\n", encoding="utf-8", newline="\n")
     forged = json.loads(pristine[gate.VERSIONS])
     target = next(s for s in forged["lists"] if s["id"] == "luau-api")
-    target["history"][0]["sha256"] = gate.digest(copy, target)
+    target["history"][-1]["sha256"] = gate.digest(copy, target)
     (copy / gate.VERSIONS).write_text(json.dumps(forged), encoding="utf-8")
     check(problems(copy) == [], "without a base a rewritten entry is not detectable (stated in the policy)")
     refused(copy, "luau-api: an earlier log entry was edited or dropped", "a rewritten entry is refused against the base", base="HEAD")

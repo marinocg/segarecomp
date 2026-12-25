@@ -61,6 +61,13 @@ struct FrameValue {
 // alignment and budget rules, so a Luau script and a native provider get identical results. `space` is the SegaGenesisSpace id (0 = unknown name).
 enum class PresentOp { rect, text, color, scroll, pattern, colors, sprite };
 enum class VdpRegion { vram, cram, registers, sprite_y, sprite_x, sprite_pattern };
+// ADR 0403: one entry of the Saturn's drawing list as a script sees it, and what may be asked of the list.
+struct DrawnSprite {
+  std::int32_t x[4], y[4];
+  std::uint32_t flags, source, width, height, color, mode, address;
+};
+enum class DrawingOp { count, get, hide, move, pin, image };   // count: the number goes to sprite->flags
+
 struct HostServices {
   void *ctx = nullptr;
   int (*read)(void *ctx, std::uint32_t space, std::uint32_t offset, std::uint32_t width, std::uint32_t *value) = nullptr;
@@ -73,6 +80,8 @@ struct HostServices {
   // ADR 0325 (Master System): the presentation requests of `render`, forwarded to the SAME SegaSmsRenderApi a native provider calls (a SegaModStatus), and one byte of the render-phase VDP copy.
   int (*present)(void *ctx, PresentOp op, const std::int64_t *args, const std::uint8_t *bytes, std::uint32_t length) = nullptr;
   int (*vdp_byte)(void *ctx, VdpRegion region, std::uint32_t index, std::uint32_t *value) = nullptr;
+  // ADR 0403 (Saturn): the drawing list of `render`, forwarded to the SegaSaturnDrawingApi a native provider calls (a SegaModStatus). `text`: the image path.
+  int (*drawing)(void *ctx, DrawingOp op, const std::int64_t *args, const char *text, DrawnSprite *sprite) = nullptr;
 };
 struct FrameInput {
   std::uint64_t number = 0;
@@ -175,6 +184,9 @@ struct HostConfig {
 // ADR 0329: the Sega CD scheduled path (`segarecomp sega-cd build --mod-package`): one Luau or one native ABI 2 runtime part, beside the package's disc edits and guest code.
 [[nodiscard]] std::optional<mod::Rejection> scd_scheduled_support(const mod::Package &package);
 [[nodiscard]] HostConfig scd_scheduled_host_config(const mod::Manifest &manifest);
+// ADR 0403: the same for a Saturn program.
+[[nodiscard]] std::optional<mod::Rejection> saturn_scheduled_support(const mod::Package &package);
+[[nodiscard]] HostConfig saturn_scheduled_host_config(const mod::Manifest &manifest);
 [[nodiscard]] std::vector<std::string> scd_native_scheduled_capabilities();   // everything the path serves a native provider (what a catalog entry may list; SEG-148-T016)
 // The capabilities the package declared that this platform actually grants: required plus the supported optional ones.
 [[nodiscard]] HostConfig host_config_for(const mod::Manifest &manifest);

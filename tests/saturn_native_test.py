@@ -79,7 +79,7 @@ def disc(generator, out):
     return path
 
 
-def compile_run(cc, out, name, *args):
+def compile_run(cc, out, name, *args, extra=()):
     units = sorted(out.glob("*.c"))
     definitions = sum(len(re.findall(r"sh2_stop\s+sh2_run\s*\([^;]*?\)\s*\{",
                                      unit.read_text())) for unit in units)
@@ -88,7 +88,7 @@ def compile_run(cc, out, name, *args):
     exe = out / f"{name}.exe"
     subprocess.run([cc, *STRICT_C11, "-I", ROOT / "libs/codegen/c11/include",
                     "-I", out, "-I", BOARD, *units, BOARD / "machine.c", BOARD / "cache.c", BOARD / "chip.c", BOARD / "cd.c",
-                    BOARD / "smpc.c", BOARD / "scu.c", BOARD / "video.c", BOARD / "synth.c", BOARD / "state.c", HERE / f"{name}.c", "-o", exe], check=True, timeout=60)
+                    BOARD / "smpc.c", BOARD / "scu.c", BOARD / "video.c", BOARD / "synth.c", BOARD / "state.c", HERE / f"{name}.c", *extra, "-o", exe], check=True, timeout=60)
     subprocess.run([exe, *args], check=True, timeout=60)
 
 
@@ -115,6 +115,7 @@ def run(generator, cc, cxx, aot, sound, cli):
         compile_run(cc, out, "saturn_synth")
         compile_run(cc, out, "saturn_state")
         compile_run(cc, out, "saturn_raster")
+        compile_run(cc, out, "saturn_mod", extra=(BOARD / "mod/sat_mod.c", "-I", BOARD / "sdk", "-I", ROOT / "platforms/sdk"))
         compile_run(cc, out, "saturn_video", out / "frames")
         background = reference([[31], [0, 31744, 992, 31744, 31744],
                                 [0, 992, 992, 992, 992], [0, 992, 992, 992, 992]])

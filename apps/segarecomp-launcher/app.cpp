@@ -71,7 +71,7 @@ std::map<std::string, StatusInfo> compute_statuses(std::vector<LibraryEntry> ent
     info.entry = entry_dir(view, layout);
     info.key = u8s(info.entry.filename());
     info.variant = view.variant_id();
-    if (e.platform_id == "genesis" || e.platform_id == "master-system") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
+    if (e.platform_id == "genesis" || e.platform_id == "master-system" || e.platform_id == "saturn") {  // SEG-122: every variant's build state, whichever is selected (SEG-147-T016: Master System mods too)
       info.vanilla_ready = entry_ready_for(entry_dir(view_for_variant(e, std::string()), layout), view_for_variant(e, std::string()), layout);
       for (const auto &p : e.patches) {
         const RomView pv = view_for_variant(e, p.identity);
@@ -1284,7 +1284,7 @@ bool App::launch(const std::string &id, bool restarted) {
   session_replay_.clear();
   std::vector<std::string> arguments;
   if (view.platform_id == "saturn") {   // ADR 0390: the BIOS image and the data track the build kept; no instruction budget: the game runs until its window is closed
-    const fs::path save = saturn::save_file(library_dir_, view.sha256);
+    const fs::path save = saturn::save_file(library_dir_, view.sha256, view.luau_identity);
     std::error_code ec;
     fs::create_directories(save.parent_path(), ec);
     fs::remove_all(fs::path(save).concat(".writing"), ec);   // left by a run that was killed while saving; the save itself is replaced only by a complete one

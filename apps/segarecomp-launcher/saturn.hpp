@@ -32,7 +32,7 @@ private:
 // Fills a Saturn view's map (from launcher::maps) and the BIOS that map names.
 void attach(RomView &view, const std::filesystem::path &library);
 
-// Where the game's backup RAM lives: <library>/saves/saturn/<disc sha256>/backup.sav.
-[[nodiscard]] std::filesystem::path save_file(const std::filesystem::path &library, const std::string &disc);
+// Where the game's backup RAM lives: <library>/saves/saturn/<disc sha256>/backup.sav, and for a mod (its package identity) in mods/<identity> below that folder: a mod never shares the original's saves.
+[[nodiscard]] std::filesystem::path save_file(const std::filesystem::path &library, const std::string &disc, const std::string &mod = {});
 
 } // namespace launcher::saturn

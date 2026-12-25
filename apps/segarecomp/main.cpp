@@ -1519,6 +1519,9 @@ int main(int argc, char **argv) {
     return segarecomp_build_command(argc, argv);
   }
   if (argc >= 2 && std::string_view(argv[1]) == "sega-cd") return segarecomp_sega_cd_command(argc, argv);
-  if (argc >= 2 && std::string_view(argv[1]) == "saturn") return segarecomp_saturn_command(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "saturn") {
+    segarecomp_cli::set_self_path(argv[0]);   // a mod's scripts are compiled by the same helper
+    return segarecomp_saturn_command(argc, argv);
+  }
   return run_cli(argc, argv);
 }

@@ -1,0 +1,45 @@
+# The identities are of the project-authored test disc and BIOS (written in by the test); replace them with those of your game
+# (`segarecomp saturn identify --disc <disc>`) and of its BIOS image.
+
+[mod]
+id = "saturn-example-native"
+version = "1.0.0"
+name = "Saturn example, native C11 twin"
+author = "segarecomp examples"
+license = "CC0-1.0"
+
+[target]
+platform = "saturn"
+disc_identity = "1111111111111111111111111111111111111111111111111111111111111111"
+
+[bios]
+requirement = "digest"
+sha256s = ["2222222222222222222222222222222222222222222222222222222222222222"]
+
+[abi]
+native = 2
+minor = 8
+
+[capabilities]
+required = ["drawing.edit", "drawing.read", "host.log", "input.intercept", "input.read", "memory.read.sh2.low_ram", "memory.write.sh2.low_ram", "state.mod"]
+
+[state]
+schema = 1
+
+[[memory]]
+space = "sh2.low_ram"
+offset = 983040
+length = 16
+access = "read-write"
+
+[[source]]
+kind = "native-c11"
+path = "src/main.c"
+
+[[source]]
+kind = "asset"
+path = "images/dot.rgba"
+asset_class = "image"
+width = 1
+height = 1
+format = "rgba8"

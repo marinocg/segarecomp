@@ -1,0 +1,29 @@
+# The identities are of the project-authored test disc and BIOS (written in by the test); replace them with those of your game
+# (`segarecomp saturn identify --disc <disc>`) and of its BIOS image.
+
+[mod]
+id = "saturn-wide-hud"
+version = "1.0.0"
+name = "Saturn status display at the edges"
+author = "segarecomp examples"
+license = "CC0-1.0"
+
+[target]
+platform = "saturn"
+disc_identity = "1111111111111111111111111111111111111111111111111111111111111111"
+
+[bios]
+requirement = "digest"
+sha256s = ["2222222222222222222222222222222222222222222222222222222222222222"]
+
+[capabilities]
+required = ["drawing.edit", "drawing.read"]
+
+[[source]]
+kind = "luau-source"
+path = "scripts/main.luau"
+
+# The hardware renderer shows the edits; both are what the mod starts with, and the player can change them.
+[presentation]
+widescreen = "enhanced_gameplay"
+renderer = "hardware"
