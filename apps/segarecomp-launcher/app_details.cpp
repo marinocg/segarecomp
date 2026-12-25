@@ -1,7 +1,7 @@
 // The contextual Game page (opened from a card, a list row or a game's context menu; never a sidebar entry).
 //
 // Always on top: the identity header (cover, editable title, platform, ONE state in the library's words, a sentence of what happens next and the state's
-// single primary action: Play, Prepare & play, Retry, Find game file, Choose mapper, Cancel or Unqueue; everything else is in "More"). Below it the tabs
+// single primary action: Play, Install & play, Retry, Find game file, Choose mapper, Cancel or Cancel; everything else is in "More"). Below it the tabs
 // (ordinary view state, `details_tab_`):
 //   Overview       notices, what happened after a failure (reason, next step, log), and the rows that open the other tabs ("Advanced details").
 //   Mods           the per-game Mods card: No mod (original game) and the installed mods, one selected variant, typed status, install / select / prepare / play / remove
@@ -83,22 +83,22 @@ void state_dot_text(Ctx &ctx, ImDrawList *dl, ImVec2 right_top, const std::strin
 std::string App::build_action_label(const StatusInfo &info) const {
   if (!info.variant.empty()) {   // SEG-122: the selected variant is a Patched one
     switch (info.status) {
-      case GameStatus::ready: return "Rebuild";   // short on purpose: the Play button already says Patched and the tooltip names the variant
+      case GameStatus::ready: return "Reinstall";   // short on purpose: the Play button already says Patched and the tooltip names the variant
       case GameStatus::failed: return "Try again";
       case GameStatus::stale:
-      case GameStatus::playable_older: return "Rebuild";
-      default: return "Build patched";
+      case GameStatus::playable_older: return "Update";
+      default: return "Install";
     }
   }
   switch (info.status) {
-    case GameStatus::ready: return "Rebuild";
-    case GameStatus::metadata_only: return "Rebuild";
+    case GameStatus::ready: return "Reinstall";
+    case GameStatus::metadata_only: return "Install";
     case GameStatus::failed: return "Try again";
-    case GameStatus::stale: return "Recompile";
-    case GameStatus::playable_older: return "Recompile";
-    case GameStatus::not_built: return "Build";
+    case GameStatus::stale: return "Update";
+    case GameStatus::playable_older: return "Update";
+    case GameStatus::not_built: return "Install";
   }
-  return "Build";
+  return "Install";
 }
 
 bool App::can_build(const LibraryEntry &entry, const StatusInfo &info) const {
@@ -120,26 +120,26 @@ void App::play(const std::string &id) {
   launch(id, false);
 }
 
-// The Details words for the preparation action: the library's vocabulary (Prepare & play / Prepare / Retry), never Build / Rebuild / Recompile.
+// The Details words for the install action: the library's vocabulary (Install & play / Install / Update / Retry), never Build / Rebuild / Recompile.
 std::string App::prepare_label(const LibraryEntry &entry, const StatusInfo &info) const {
   if (!info.variant.empty()) {   // SEG-122: the selected variant is a Patched one
     switch (info.status) {
-      case GameStatus::ready:
+      case GameStatus::ready: return "Reinstall";
       case GameStatus::stale:
-      case GameStatus::playable_older: return "Prepare again";
+      case GameStatus::playable_older: return "Update";
       case GameStatus::failed: return "Retry";
-      default: return "Prepare selected mod";
+      default: return info.sega_cd || entry.platform_id == "sega-cd" ? "Install" : "Install & play";
     }
   }
   switch (info.status) {
-    case GameStatus::ready: return "Prepare again";
+    case GameStatus::ready: return "Reinstall";
     case GameStatus::failed: return "Retry";
     case GameStatus::stale:
-    case GameStatus::metadata_only:
-    case GameStatus::playable_older: return "Prepare";
-    case GameStatus::not_built: return info.sega_cd || entry.platform_id == "sega-cd" ? "Prepare" : "Prepare & play";
+    case GameStatus::playable_older: return "Update";
+    case GameStatus::metadata_only: return "Install";
+    case GameStatus::not_built: return info.sega_cd || entry.platform_id == "sega-cd" ? "Install" : "Install & play";
   }
-  return "Prepare";
+  return "Install";
 }
 
 std::string App::details_primary_label(const LibraryEntry &entry, const StatusInfo &info) const {
@@ -149,7 +149,8 @@ std::string App::details_primary_label(const LibraryEntry &entry, const StatusIn
   if ((info.rom_missing && !info.runnable() && !entry.rom_paths.empty() && !info.sega_cd) || scd_locate) return scd_locate ? ((info.scd.refusal == scd::Refusal::bios_missing || info.scd.refusal == scd::Refusal::bios_changed) ? "Locate BIOS..." : "Locate disc...") : "Find game file";
   if (!info.sega_cd && entry.platform_id == "master-system" && entry.mapper.empty() && entry.mapper_manifest_sha256.empty() && !info.runnable()) return "Choose mapper";
   if (info.sega_cd ? info.scd.state == scd::State::ready : info.runnable()) return "Play";
-  if (is_queued(entry.id())) return "Unqueue";
+  if (info.bios_missing) return "Add BIOS";
+  if (is_queued(entry.id())) return "Cancel";
   return prepare_label(entry, info);
 }
 
@@ -292,7 +293,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
       const std::string text = offers == 1 ? "Official mod available" : std::to_string(offers) + " official mods available";
       if (p.x + text_width(ctx_.bold, ctx_.u(12.0F), text.c_str()) + ctx_.u(40.0F) > x0 + tw) { p.x = x0; p.y += size.y + ctx_.u(6.0F); }
       pill(ctx_, dl, p, text.c_str(), rgba(190, 160, 255), ctx_.icon("import"), ctx_.u(12.0F), &size);
-      if (ImGui::IsMouseHoveringRect(p, ImVec2(p.x + size.x, p.y + size.y))) tooltip(ctx_, "Made for your exact game image. Install it from the Mods tab; nothing is downloaded or installed until you choose to.");
+      if (ImGui::IsMouseHoveringRect(p, ImVec2(p.x + size.x, p.y + size.y))) tooltip(ctx_, "Made for your exact copy. Get it in the Mods tab.");
       offer_pill_ = true;
     }
     y = p.y + size.y + ctx_.u(10.0F);
@@ -304,37 +305,38 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     const std::string mode = selected_mode_label(entry);
     const bool mapper_needed = entry.platform_id == "master-system" && entry.mapper.empty() && entry.mapper_manifest_sha256.empty();
     if (info.sega_cd) {
-      if (is_running) { const InstalledPatch *mod = entry.find_patch(game_scd_variant_); line = std::string("Running in the viewer. Close its window to return here.") + (entry.patches.empty() ? std::string() : mod == nullptr ? std::string(" Version: Vanilla.") : " Version: " + patch_label(*mod) + "."); color = col::ok; }
-      else if (is_building) { line = "Preparing with " + mode + ". This can take several minutes the first time."; color = col::warn; }
-      else if (info.status == GameStatus::metadata_only) { line = "The prepared version was removed on purpose: history, saves and recordings are kept. Prepare it again to play."; color = col::info; }
+      if (is_running) { const InstalledPatch *mod = entry.find_patch(game_scd_variant_); line = std::string("Running in the viewer. Close its window to return here.") + (entry.patches.empty() ? std::string() : mod == nullptr ? std::string(" Original game.") : " Mod: " + patch_label(*mod) + "."); color = col::ok; }
+      else if (is_building) { line = "Installing. This takes a few minutes the first time."; color = col::warn; }
+      else if (info.status == GameStatus::metadata_only) { line = "You removed the installed version. Your saves are kept. Install it again to play."; color = col::info; }
       else if (scd_launch_job_.valid() && scd_launch_id_ == entry.id()) { line = entry.sega_cd.native() ? "Checking the program and the disc files before launch..." : "Checking the BIOS, the program and the disc files before launch..."; color = col::warn; }
-      else if (!info.scd.outdated_firmware.empty()) { line = "Playable, with an older Segarecomp firmware built in. Preparing again is recommended, not required."; color = col::warn; }
+      else if (!info.scd.outdated_firmware.empty()) { line = "Playable, with an older Segarecomp firmware built in. Updating is recommended, not required."; color = col::warn; }
       else if (info.scd.state == scd::State::ready && entry.scd_record(entry.selected_variant).program_outcome == "executable_unresolved_frontier") { line = scd::outcome_sentence("executable_unresolved_frontier", entry.scd_record(entry.selected_variant).program_stop); color = col::warn; }
-      else if (info.scd.state == scd::State::ready) { line = "Ready to play. Last played " + fmt_relative(entry.last_played_at, std::time(nullptr)) + ". Sega CD support is experimental: a disc may not run correctly."; color = col::text2; }
+      else if (info.scd.state == scd::State::ready) { line = "Ready to play. Sega CD support is experimental: a disc may not run correctly."; color = col::text2; }
       else { line = scd_hint(entry, info); color = col::warn; }
     }
-    else if (is_running) { line = running_label(game_report_, restarted_this_play_) + (game_view_.patched() ? " Version: Patched - " + game_view_.patch_label + "." : (entry.patches.empty() ? std::string() : std::string(" Version: Vanilla."))); color = col::ok; }
-    else if (is_building) { line = "Preparing with " + mode + ". This can take several minutes the first time."; color = col::warn; }
-    else if (is_queued(entry.id())) { line = "Waiting for the preparation in progress to finish. Unqueue takes it out of the queue; nothing was prepared yet."; color = col::info; }
-    else if (mapper_needed) { line = "Choose the cartridge mapper in Game settings before this game can be prepared. It is never guessed from the file."; color = col::warn; }
-    else if (info.hardware_changed && !info.older.playable && !info.rom_missing) { line = "The cartridge hardware changed, so the previous version cannot be used. Prepare the game again to play."; color = col::warn; }
-    else if (info.status == GameStatus::playable_older) { line = "Playable: an earlier release prepared this game. Preparing again is recommended, not required."; color = col::warn; }
-    else if (info.older.playable) { line = "The last preparation did not finish, but an earlier version is still playable."; color = col::warn; }
-    else if (info.rom_missing && !info.runnable()) { line = "Game file missing: it is not where it was. Find game file points the library at it again (it must be the same file)."; color = col::warn; }
+    else if (is_running) { line = running_label(game_report_, restarted_this_play_) + (game_view_.patched() ? " Mod: " + game_view_.patch_label + "." : (entry.patches.empty() ? std::string() : std::string(" Original game."))); color = col::ok; }
+    else if (is_building) { line = "Installing. This takes a few minutes the first time."; color = col::warn; }
+    else if (is_queued(entry.id())) { line = "Waiting for another game to finish installing."; color = col::info; }
+    else if (info.bios_missing && !info.runnable()) { line = "This game needs your Saturn BIOS. You add it once, for every Saturn game."; color = col::warn; }
+    else if (mapper_needed) { line = "Choose the cartridge mapper in Game settings first."; color = col::warn; }
+    else if (info.hardware_changed && !info.older.playable && !info.rom_missing) { line = "The cartridge hardware changed. Update the game to play."; color = col::warn; }
+    else if (info.status == GameStatus::playable_older) { line = "Ready to play. An update is available for this game."; color = col::warn; }
+    else if (info.older.playable) { line = "The last install did not finish. The earlier version still plays."; color = col::warn; }
+    else if (info.rom_missing && !info.runnable()) { line = "The game file is not where it was."; color = col::warn; }
     else if (info.status == GameStatus::ready) { line = "Ready to play. Last played " + fmt_relative(entry.last_played_at, std::time(nullptr)) + "."; color = col::text2; }
-    else if (info.status == GameStatus::metadata_only) { line = "The prepared version was removed on purpose: history kept. Prepare & play makes it again."; color = col::info; }
-    else if (info.status == GameStatus::failed) { line = "Preparation failed. See what happened below, then Retry."; color = col::err; }
-    else if (info.status == GameStatus::stale) { line = info.other_mode_ready ? "No " + mode + " version yet; the other mode's version is still available." : "The stored version is from another release or option set. Prepare to play."; color = col::warn; }
-    else { line = "Not prepared yet. Prepare & play makes the native program (" + mode + ") on this computer, then starts the game."; }
+    else if (info.status == GameStatus::metadata_only) { line = "You removed the installed version. Install it again to play."; color = col::info; }
+    else if (info.status == GameStatus::failed) { line = "Install failed. See what happened below, then Retry."; color = col::err; }
+    else if (info.status == GameStatus::stale) { line = info.other_mode_ready ? "No " + mode + " version yet; the other mode's version is still available." : "This game needs an update before it can play."; color = col::warn; }
+    else { line = "Not installed yet. It takes a few minutes, then the game starts."; }
     if (!entry.patches.empty() && !is_running && !is_building) {   // SEG-122: always say which version Play starts
       const InstalledPatch *sel = entry.selected_patch();
-      line += sel == nullptr ? " Play starts the original game." : " Play starts the selected mod.";
+      line += sel == nullptr ? std::string() : " Mod on: " + sel->name + ".";
     }
     const auto lines = wrap(ctx_.regular, ctx_.u(12.5F), tw, line);
     for (std::size_t i = 0; i < lines.size() && i < 3; ++i) { draw_text(dl, ctx_.regular, ctx_.u(12.5F), color, ImVec2(x0, y), lines[i].c_str()); y += ctx_.u(16.0F); }
     y += ctx_.u(8.0F);
   }
-  // primary actions: one primary per state (Play, Prepare & play, Retry, Find game file, Choose mapper, Cancel, Unqueue); everything else is in More
+  // primary actions: one primary per state (Play, Install & play, Retry, Find game file, Choose mapper, Cancel); everything else is in More
   const float bh = ctx_.u(44.0F);
   ImGui::SetCursorScreenPos(ImVec2(x0, y));
   if (is_building) {
@@ -361,7 +363,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     take_details_focus("cancel_build");
     details_cancel_focused_ = ImGui::IsItemFocused();
     if (cancel_pressed) { details_refocus_ = ImGui::IsItemFocused() ? "build" : std::string(); details_refocus_ttl_ = 30; cancel_build(entry.id()); }
-    if (ImGui::IsItemHovered()) tooltip(ctx_, "Stop preparing and discard its partial files. A version prepared earlier is kept.");
+    if (ImGui::IsItemHovered()) tooltip(ctx_, "Stop installing and discard its partial files. A version installed earlier is kept.");
     y += bh;
   } else if (info.sega_cd && scd_import_job_.valid() && scd_import_target_ == entry.id()) {
     // SEG-150-T005: the verification of a program (attach, Verify again, or the program a build just made) hashes the program and the disc files: it can be cancelled at any time
@@ -380,9 +382,10 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
     const bool mapper_needed = !info.sega_cd && entry.platform_id == "master-system" && entry.mapper.empty() && entry.mapper_manifest_sha256.empty() && !info.runnable();
     const bool runnable_now = info.sega_cd ? info.scd.state == scd::State::ready : info.runnable();
     const bool queued = is_queued(entry.id());
-    // SEG-122: with an installed patch Play becomes a split button even when the selected version is not built: Vanilla stays one chevron away.
+    // SEG-122: with an installed mod Play becomes a split button. While the mod that is on is not installed yet, the original game stays one press away when it is.
     const bool split = !entry.patches.empty();
-    const bool play_slot = !locate_primary && !mapper_needed && (runnable_now || split);
+    const bool play_slot = !locate_primary && !mapper_needed && runnable_now;
+    const bool play_original = !locate_primary && !mapper_needed && !runnable_now && !info.variant.empty() && info.vanilla_ready;
     const bool prepare_primary = !runnable_now && !locate_primary && !mapper_needed && !queued;   // the "build" slot is the one primary
     // A preparation that ended without a program took the focused Cancel button away: the focus goes to the button that tries again.
     if (std::exchange(details_cancel_focused_, false) && prepare_primary && details_refocus_.empty()) { details_refocus_ = "build"; details_refocus_ttl_ = 30; }
@@ -395,25 +398,25 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
       }
       claim_primary_focus(true);
       note_item_layout("play");
-      if (ImGui::IsItemHovered()) tooltip(ctx_, scd_locate ? "Point the library at the moved file again (it must be the same file)." : "Point the library at the moved game file again. It must be the same file (same SHA-256).");
+      if (ImGui::IsItemHovered()) tooltip(ctx_, scd_locate ? "Show Segarecomp where the file is now." : "Show Segarecomp where the file is now. It must be the same file.");
       slot_drawn = true;
     } else if (mapper_needed) {
       if (button(ctx_, "choose_mapper", "Choose mapper", ImVec2(std::max(play_w, build_w), bh), Style::primary, !is_queued(entry.id()), ctx_.icon("settings"))) set_details_tab(DetailsTab::settings);
       claim_primary_focus(!is_queued(entry.id()));
       note_item_layout("play");
-      if (ImGui::IsItemHovered()) tooltip(ctx_, "The header never names the cartridge mapper, so it is never guessed. Choose it in Game settings.");
+      if (ImGui::IsItemHovered()) tooltip(ctx_, "The game file does not say which mapper it uses. Choose it in Game settings.");
       slot_drawn = true;
     } else if (play_slot) {
-      // SEG-122: with an installed patch Play becomes a split button: the main part plays the selected variant, the chevron opens "Play Vanilla / Play Patched / Prepare patched version"
+      // SEG-122: with an installed patch Play becomes a split button: the main part plays the selected variant, the chevron opens "the original / a mod / install a mod"
       const float chev_w = split ? ctx_.u(34.0F) : 0.0F;
-      const char *play_label = is_running ? "Playing" : (entry.patches.empty() ? "Play" : (info.variant.empty() ? "Play Vanilla" : "Play Patched"));
+      const char *play_label = is_running ? "Playing" : (entry.patches.empty() ? "Play" : (info.variant.empty() ? "Play" : "Play modded"));
       if (split && text_width(ctx_.bold, ctx_.u(13.0F), play_label) + ctx_.u(58.0F) > play_w - chev_w) play_label = is_running ? "Playing" : "Play";   // never a truncated label: the menu and the state line name the version
       if (button(ctx_, "play", play_label, ImVec2(play_w - chev_w, bh), runnable_now ? Style::primary : Style::secondary, can_play(info), ctx_.icon("play"))) play(entry.id());
       claim_primary_focus(can_play(info));
       note_item_layout("play");
       if (ImGui::IsItemHovered() && !can_play(info)) {
         const std::string why = info.sega_cd ? (info.scd.state == scd::State::ready ? std::string("Wait for the running game or check to finish.") : scd::message(info.scd.refusal, info.scd.detail))
-                                : info.status == GameStatus::ready ? std::string("Wait for the running game or preparation to finish.") : std::string("No version matches the current options yet: prepare it first.");
+                                : info.status == GameStatus::ready ? std::string("Wait for the running game or install to finish.") : std::string("Install it first.");
         tooltip(ctx_, why.c_str());
       }
       if (split) {
@@ -422,7 +425,7 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
         const ImVec2 ra = ImGui::GetItemRectMin(), rb = ImGui::GetItemRectMax(), c((ra.x + rb.x) * 0.5F, (ra.y + rb.y) * 0.5F);
         const float k = ctx_.u(4.5F);
         dl->AddTriangleFilled(ImVec2(c.x - k, c.y - k * 0.5F), ImVec2(c.x + k, c.y - k * 0.5F), ImVec2(c.x, c.y + k * 0.6F), IM_COL32_WHITE);   // chevron
-        if (ImGui::IsItemHovered()) tooltip(ctx_, "Choose which version to play: Vanilla or a patched version");
+        if (ImGui::IsItemHovered()) tooltip(ctx_, "Choose which version to play: the original or a mod");
         if (open) ImGui::OpenPopup("##play_variants");
         if (ImGui::IsPopupOpen("##play_variants")) ImGui::SetNextWindowPos(ImVec2(x0, rb.y + ctx_.u(4.0F)));   // hangs under the split button, right edges aligned
         draw_play_variants_menu("##play_variants", entry, info);
@@ -435,31 +438,39 @@ void App::draw_details_identity(LibraryEntry &entry, const StatusInfo &info, flo
       if (slot_drawn) ImGui::SameLine(0.0F, ctx_.u(8.0F));
       if (queued) {
         // SEG-069-T001: a queued game's build action is its way out of the queue (it owns no process or folder yet).
-        const bool unqueue_pressed = button(ctx_, "unqueue", "Unqueue", ImVec2(build_w, bh), Style::secondary, true, ctx_.icon("close"));
+        const bool unqueue_pressed = button(ctx_, "unqueue", "Cancel", ImVec2(build_w, bh), Style::secondary, true, ctx_.icon("close"));
         claim_primary_focus(true);
         take_details_focus("unqueue");
         if (unqueue_pressed) { details_refocus_ = ImGui::IsItemFocused() ? "build" : std::string(); details_refocus_ttl_ = 30; dequeue_build(entry.id()); }
       } else {
-        const std::string label = prepare_label(entry, info);
-        const bool build_pressed = button(ctx_, "build", label.c_str(), ImVec2(build_w, bh), prepare_primary ? Style::primary : Style::secondary, can_build(entry, info), ctx_.icon(label == "Prepare & play" ? "play" : "reset"));
+        const bool add_bios = info.bios_missing && !info.runnable();
+        const std::string label = add_bios ? std::string("Add BIOS") : prepare_label(entry, info);
+        const bool build_pressed = button(ctx_, "build", label.c_str(), ImVec2(build_w, bh), prepare_primary ? Style::primary : Style::secondary, can_build(entry, info), ctx_.icon(label == "Install & play" ? "play" : "reset"));
         claim_primary_focus(can_build(entry, info) && prepare_primary);
         take_details_focus("build");
         if (build_pressed) {
           details_refocus_ = ImGui::IsItemFocused() ? "after_build" : std::string(); details_refocus_ttl_ = 30; notices_.erase(entry.id());
-          if (label == "Prepare & play") prepare_and_play(entry.id()); else request_build(entry.id());
+          if (add_bios) { play_after_build_ = entry.id(); saturn_ask_firmware(entry.id(), true); }
+          else if (label == "Install & play") prepare_and_play(entry.id()); else request_build(entry.id());
         }
       }
       if (ImGui::IsItemHovered())
-        tooltip(ctx_, queued ? "Take this game out of the queue; nothing has been prepared yet."
-                      : info.sega_cd && !can_build(entry, info) ? (entry.sega_cd.native() ? "Preparing needs a free viewer and the disc in place." : "Preparing needs a free viewer, the BIOS and the disc in place.")
-                      : info.sega_cd ? (entry.sega_cd.native() ? "Prepare a playable program from your disc on this computer (several minutes the first time)." : "Prepare a playable program from your BIOS and disc on this computer (several minutes the first time).")
-                      : !can_build(entry, info) ? "Wait for the running game or preparation to finish."
-                      : !info.variant.empty() ? (info.status == GameStatus::ready ? "Prepare the patched version again (a separate program; Vanilla is not touched)." : "Prepare the patched version: a separate program made from the verified patched image. Vanilla is not touched.")
-                      : prepare_primary && info.status == GameStatus::not_built ? "Prepare the native program on this computer, then start the game."
-                      : info.status == GameStatus::failed ? "Try the preparation again with the same options. Your game file and any earlier working version are unchanged."
-                      : info.status == GameStatus::ready ? "Prepare the native program again with the current options." : "Prepare with the options in Game settings.");
+        tooltip(ctx_, queued ? "Take this game out of the queue."
+                      : info.sega_cd && !can_build(entry, info) ? (entry.sega_cd.native() ? "Installing needs a free viewer and the disc in place." : "Installing needs a free viewer, the BIOS and the disc in place.")
+                      : info.sega_cd ? (entry.sega_cd.native() ? "Takes several minutes the first time." : "Takes several minutes the first time.")
+                      : !can_build(entry, info) ? "Wait for the running game or install to finish."
+                      : !info.variant.empty() ? (info.status == GameStatus::ready ? "Install this mod's version again." : "Install the version with this mod. The original game is not touched.")
+                      : prepare_primary && info.status == GameStatus::not_built ? "Install the game, then start it."
+                      : info.status == GameStatus::failed ? "Try again. Your game file is unchanged."
+                      : info.status == GameStatus::ready ? "Install the game again with the current options." : "Install the game with the options in Game settings.");
+      note_item_layout("build");   // Install / Cancel: the item drawn just before this line
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
-      note_item_layout("build");   // Prepare / Unqueue: the item drawn just before this line
+      if (play_original) {
+        const bool pressed = button(ctx_, "play_original", "Play original", ImVec2(play_w, bh), Style::secondary, !game_ && !maintenance_active() && !queued);
+        if (ImGui::IsItemHovered()) tooltip(ctx_, "Turn the mod off and play the original game.");
+        ImGui::SameLine(0.0F, ctx_.u(8.0F));
+        if (pressed) { select_variant(entry.id(), {}); play(entry.id()); }
+      }
     }
     if (locate_primary || mapper_needed) ImGui::SameLine(0.0F, ctx_.u(8.0F));
     if (button(ctx_, "more", "More", ImVec2(more_w, bh), Style::ghost, true, ctx_.icon("more")) || std::exchange(script_open_more_, false)) ImGui::OpenPopup("##details_more");
@@ -480,16 +491,16 @@ void App::draw_play_variants_menu(const char *popup_id, LibraryEntry &entry, con
   const float mw = ctx_.u(270.0F);
   const bool idle = !game_ && !maintenance_active() && !is_building(entry.id()) && !is_queued(entry.id());
   const std::string vsub = entry.selected_variant.empty() ? "selected" : "";
-  if (menu_item(ctx_, "pv_vanilla", "Play Vanilla", info.vanilla_ready ? vsub.c_str() : "not built", ctx_.icon("play"), mw, idle && info.vanilla_ready)) { select_variant(entry.id(), std::string()); play(entry.id()); }
+  if (menu_item(ctx_, "pv_vanilla", "Play the original", info.vanilla_ready ? vsub.c_str() : "not installed", ctx_.icon("play"), mw, idle && info.vanilla_ready)) { select_variant(entry.id(), std::string()); play(entry.id()); }
   for (std::size_t i = 0; i < entry.patches.size(); ++i) {
     const InstalledPatch &p = entry.patches[i];
     bool built = false;
     for (const auto &b : info.patches) if (b.identity == p.identity) built = b.built;
     const std::string tag = entry.patches.size() == 1 ? std::string() : " " + std::to_string(i + 1);   // same numbering as the variant tiles; the name rides in the hint line
-    const std::string hint = ellipsize(ctx_.regular, ctx_.u(11.5F), ctx_.u(210.0F), patch_label(p) + (entry.selected_variant == p.identity ? ", selected" : (built ? "" : ", not built")));
+    const std::string hint = ellipsize(ctx_.regular, ctx_.u(11.5F), ctx_.u(210.0F), patch_label(p) + (entry.selected_variant == p.identity ? ", selected" : (built ? "" : ", not installed")));
     if (built) {
-      if (menu_item(ctx_, ("pv_play_" + p.identity.substr(0, 8)).c_str(), ("Play Patched" + tag).c_str(), hint.c_str(), ctx_.icon("play"), mw, idle)) { select_variant(entry.id(), p.identity); play(entry.id()); }
-    } else if (menu_item(ctx_, ("pv_build_" + p.identity.substr(0, 8)).c_str(), ("Build patched version" + tag).c_str(), hint.c_str(), ctx_.icon("reset"), mw, idle && can_build(entry, info))) {
+      if (menu_item(ctx_, ("pv_play_" + p.identity.substr(0, 8)).c_str(), ("Play modded" + tag).c_str(), hint.c_str(), ctx_.icon("play"), mw, idle)) { select_variant(entry.id(), p.identity); play(entry.id()); }
+    } else if (menu_item(ctx_, ("pv_build_" + p.identity.substr(0, 8)).c_str(), ("Install modded version" + tag).c_str(), hint.c_str(), ctx_.icon("reset"), mw, idle && can_build(entry, info))) {
       select_variant(entry.id(), p.identity);
       notices_.erase(entry.id());
       request_build(entry.id());
@@ -628,7 +639,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
         ImGui::BeginDisabled(busy_now);
         if (button(ctx_, "mapper_clear", "Clear declaration", ImVec2(ctx_.u(140.0F), ctx_.u(22.0F)), Style::ghost)) { entry.mapper.clear(); changed = true; }
         ImGui::EndDisabled();
-        draw_text(dl, ctx_.regular, ctx_.u(11.0F), col::dim, ImVec2(cx, y + ctx_.u(2.0F)), "Part of the build identity: changing it needs Prepare again.");
+        draw_text(dl, ctx_.regular, ctx_.u(11.0F), col::dim, ImVec2(cx, y + ctx_.u(2.0F)), "Part of the build identity: changing it needs Update.");
         y += ctx_.u(26.0F);
       }
     }
@@ -698,34 +709,34 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
     const char *icon = "info";
     const std::string scd_sel_code = scd_game ? std::string(scd::selected_build_mode(entry.sega_cd)) : std::string(), scd_built_code = scd_selected.program_built_mode;
     if (scd_game) {   // the same slot says what the program is, versus what is selected
-      if (is_building(entry.id())) { text = "Preparing the " + selected + " program..."; color = col::warn; icon = "reset"; }
+      if (is_building(entry.id())) { text = "Installing the " + selected + " program..."; color = col::warn; icon = "reset"; }
       else if (scd_import_job_.valid() && scd_import_target_ == entry.id()) { text = "Verifying: " + format_bytes(scd_done_.load()) + (scd_total_ > 0 ? " of " + format_bytes(scd_total_) : std::string()); color = col::warn; icon = "reset"; }
-      else if (info.status == GameStatus::metadata_only) { text = "No program (removed on purpose). Prepare to play with " + selected + "."; color = col::info; }
+      else if (info.status == GameStatus::metadata_only) { text = "No program (removed on purpose). Install to play with " + selected + "."; color = col::info; }
       else if (!info.scd.outdated_firmware.empty()) { text = scd::outdated_firmware_message(info.scd.outdated_firmware); color = col::warn; icon = "warning"; }
       else if (info.scd.state == scd::State::ready && scd_built_code.empty())
         text = scd_sel_code == "compatibility" ? "Program ready. How it was built is not recorded (it was imported or built by an earlier release)."
-                                               : "Program ready. How it was built is not recorded: Prepare to apply " + selected + ".";
-      else if (info.scd.state == scd::State::ready && scd_selected.program_outcome == "executable_unresolved_frontier") { text = "Program built with " + scd_mode_name(scd_built_code) + ". " + scd::outcome_sentence(scd_selected.program_outcome, scd_selected.program_stop) + (selection_built ? std::string() : " " + selected + " is selected: Prepare again to apply it."); color = col::warn; icon = "warning"; }
+                                               : "Program ready. How it was built is not recorded: Install to apply " + selected + ".";
+      else if (info.scd.state == scd::State::ready && scd_selected.program_outcome == "executable_unresolved_frontier") { text = "Program built with " + scd_mode_name(scd_built_code) + ". " + scd::outcome_sentence(scd_selected.program_outcome, scd_selected.program_stop) + (selection_built ? std::string() : " " + selected + " is selected: Update to apply it."); color = col::warn; icon = "warning"; }
       else if (info.scd.state == scd::State::ready && scd_built_code == scd_sel_code) { text = "Program built with " + selected + ": matches this selection, ready to play."; color = col::ok; icon = "check"; }
       else if (info.scd.state == scd::State::ready && selection_built) { text = "Program built with Compatibility, because this disc has no file system File-first can list. Ready to play."; color = col::ok; icon = "check"; }
-      else if (info.scd.state == scd::State::ready) { text = "The program was built with " + scd_mode_name(scd_built_code) + ". " + selected + " is selected: Prepare again to apply it. Changing the selection does not change the current program."; color = col::warn; icon = "warning"; }
-      else if (info.scd.state == scd::State::no_program) text = layout_.scd_build_problem.empty() ? "Not prepared yet. Prepare creates the " + selected + " program, or import a verified prebuilt one under Advanced build options." : scd::message(scd::Refusal::unsupported_build);
+      else if (info.scd.state == scd::State::ready) { text = "The program was built with " + scd_mode_name(scd_built_code) + ". " + selected + " is selected: Update to apply it. Changing the selection does not change the current program."; color = col::warn; icon = "warning"; }
+      else if (info.scd.state == scd::State::no_program) text = layout_.scd_build_problem.empty() ? "Not installed yet. Install creates the " + selected + " program, or import a verified prebuilt one under Advanced build options." : scd::message(scd::Refusal::unsupported_build);
       else { text = scd_hint(entry, info); color = col::warn; icon = "warning"; }
     }
-    else if (is_building(entry.id())) { text = "Preparing the " + selected + " version..."; color = col::warn; icon = "reset"; }
+    else if (is_building(entry.id())) { text = "Installing the " + selected + " version..."; color = col::warn; icon = "reset"; }
     else if (info.status == GameStatus::ready && info.policy.present && info.policy.fallback) { text = "Optimized was requested; this version fell back to Compatibility (see Advanced)."; color = col::warn; icon = "warning"; }
-    else if (info.status == GameStatus::ready) { text = "Prepared as " + (info.policy.present ? std::string(effective_mode(info.policy) == "optimized" ? "Optimized" : "Compatibility") : selected) + ": matches this selection, ready to play."; color = col::ok; icon = "check"; }
-    else if (info.status == GameStatus::playable_older) { text = "Playing an earlier version: " + older_build_description(info.older) + ". It keeps its own settings; Prepare applies this release and the " + selected + " selection."; color = col::warn; icon = "warning"; }
+    else if (info.status == GameStatus::ready) { text = "Installed as " + (info.policy.present ? std::string(effective_mode(info.policy) == "optimized" ? "Optimized" : "Compatibility") : selected) + ": matches this selection, ready to play."; color = col::ok; icon = "check"; }
+    else if (info.status == GameStatus::playable_older) { text = "Playing an earlier version: " + older_build_description(info.older) + ". It keeps its own settings; Install applies this release and the " + selected + " selection."; color = col::warn; icon = "warning"; }
     else if (info.older.playable) { text = "An earlier version is still playable (" + older_build_description(info.older) + "). The " + selected + " version can be retried with Retry."; color = col::warn; icon = "warning"; }
-    else if (info.other_mode_ready) { text = "No " + selected + " version yet. Your " + other + " version is kept: switch back to play it, or Prepare."; color = col::warn; icon = "warning"; }
-    else if (info.status == GameStatus::metadata_only) { text = "No prepared version (metadata only). Prepare to play with " + selected + "."; color = col::info; }
-    else if (info.status == GameStatus::failed) { text = "The last " + selected + " preparation failed. Check the log under Advanced, then Retry."; color = col::err; icon = "warning"; }
+    else if (info.other_mode_ready) { text = "No " + selected + " version yet. Your " + other + " version is kept: switch back to play it, or Install."; color = col::warn; icon = "warning"; }
+    else if (info.status == GameStatus::metadata_only) { text = "No installed version (metadata only). Install to play with " + selected + "."; color = col::info; }
+    else if (info.status == GameStatus::failed) { text = "The last " + selected + " install failed. Check the log under Advanced, then Retry."; color = col::err; icon = "warning"; }
     else if (info.status == GameStatus::stale) {
-      text = "Needs rebuild: the stored version does not match this release or configuration" + (info.older.candidate_seen ? " and the earlier version cannot be played because " + info.older.reason : std::string()) + ". Prepare to apply " + selected + ".";
+      text = "Needs an update: the stored version does not match this release or configuration" + (info.older.candidate_seen ? " and the earlier version cannot be played because " + info.older.reason : std::string()) + ". Install to apply " + selected + ".";
       color = col::warn;
       icon = "warning";
     }
-    else { text = "Not prepared yet. Prepare creates the " + selected + " version."; }
+    else { text = "Not installed yet. Install creates the " + selected + " version."; }
     ImGui::SetCursorScreenPos(ImVec2(cx, y));
     const auto lines = wrap(ctx_.regular, ctx_.u(12.0F), ctl_w - ctx_.u(26.0F), text);
     icon_image(dl, ctx_.icon(icon), ImVec2(cx, y), ctx_.u(15.0F), color);
@@ -763,16 +774,16 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
         note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + ") even with File-first: that code is probably not in an eligible disc file (oversize, duplicated, without structure, transformed or generated at run time), so rebuilding will not change it.", 12.0F);
       else if (built == "optimized") {
         note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): the experimental build omitted code the game needed. A full Compatibility rebuild starts the game again from reset.", 12.0F);
-        rebuild("scd_rebuild_compat", "Rebuild with Compatibility", "compatibility", "scd=compat_rebuild_after_uncompiled_entry");
+        rebuild("scd_rebuild_compat", "Update with Compatibility", "compatibility", "scd=compat_rebuild_after_uncompiled_entry");
       } else if (scd_selected.program_file_first_inventory == "unavailable") {
         note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): this disc has no file system File-first can list, so a rebuild will not change it.", 12.0F);
       } else {
-        note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): the build only compiled the code its own run reached. Rebuilding with File-first (structural) can precompile eligible disc files; it does not fix transformed or unavailable code.", 12.0F);
-        rebuild("scd_rebuild_file_first", "Rebuild with File-first", "file_first", "scd=file_first_rebuild_after_uncompiled_entry");
+        note(col::warn, "The last run ended at an uncompiled entry (" + scd_selected.last_stop + "): the build only compiled the code its own run reached. Updating with File-first can include more of the disc.", 12.0F);
+        rebuild("scd_rebuild_file_first", "Update with File-first", "file_first", "scd=file_first_rebuild_after_uncompiled_entry");
       }
     }
     if (const InstalledPatch *mod = entry.find_patch(entry.selected_variant); mod != nullptr && mod->edits_disc && has_program && scd_selected.overlay_path.empty())
-      note(col::text2, "This build was prepared by an earlier release and keeps a full patched copy of the disc. It still plays; Prepare again keeps only the changed data.");
+      note(col::text2, "This build was installed by an earlier release and keeps a full patched copy of the disc. It still plays; Update keeps only the changed data.");
     if (const auto last = scd_build_notes_.find(entry.id()); last != scd_build_notes_.end()) note(col::text, "Last build: " + last->second, 12.0F);
     y += ctx_.u(4.0F);
   }
@@ -879,8 +890,8 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
         y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Default off. For games whose raster / H-interrupt effects fail otherwise: the build stops on a RAM-resident H-interrupt vector to derive its alias. Builds may take longer. It changes the build.") + ctx_.u(4.0F);
       }
       ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, inner, scd_game ? std::string(entry.sega_cd.native() ? "The firmware choice" : "The BIOS") + ", the disc and the build mode are part of the build identity: changing the mode needs a new preparation, and the current program is kept until the new one is verified. Saves and recordings are never touched by a build."
-                                                                     : "Build mode, H-interrupt discovery and the cartridge hardware are part of the build identity: changing them needs a new preparation, and the previous version is kept until Storage cleans it. Region applies at launch.") + ctx_.u(4.0F);
+      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, inner, scd_game ? std::string(entry.sega_cd.native() ? "The firmware choice" : "The BIOS") + ", the disc and the build mode are part of the build identity: changing the mode needs an update, and the current program is kept until the new one is verified. Saves and recordings are never touched by a build."
+                                                                     : "Build mode, H-interrupt discovery and the cartridge hardware are part of the build identity: changing them needs an update, and the previous version is kept until Storage cleans it. Region applies at launch.") + ctx_.u(4.0F);
     }
   }
   if (probe.optimized() && rom_policy_identity_cached(layout_, probe).empty() && !status_pending_) {
@@ -896,7 +907,7 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
     // A Sega CD program is "up to date" only when it is what the selection builds (an imported program of unknown mode matches an explicit Compatibility only).
     const bool ready = info.status == GameStatus::ready && info.scd.outdated_firmware.empty() && (!scd_game || (scd_choice.program_built_mode.empty() ? scd_choice.compatibility_chosen : selection_built));
     const std::string sel = selected_mode_label(entry);
-    state_dot_text(ctx_, dl, ImVec2(a.x + w - pad, a.y + ctx_.u(13.0F)), ready ? sel + " - up to date" : (info.older.playable || !info.scd.outdated_firmware.empty() ? sel + " - prepare again recommended" : info.status == GameStatus::ready ? sel + " - prepare again to apply" : sel + " - not prepared"), ready ? col::ok : col::warn, w * 0.5F);
+    state_dot_text(ctx_, dl, ImVec2(a.x + w - pad, a.y + ctx_.u(13.0F)), ready ? sel + " - up to date" : (info.older.playable || !info.scd.outdated_firmware.empty() ? sel + " - update recommended" : info.status == GameStatus::ready ? sel + " - update to apply" : sel + " - not installed"), ready ? col::ok : col::warn, w * 0.5F);
   }
   dl->ChannelsMerge();
   if (changed) { save_catalog(); request_status_refresh(); }
@@ -906,9 +917,9 @@ float App::draw_build_config(LibraryEntry &entry, const StatusInfo &info, float 
 }
 
 // ---------------------------------------------------------------- B2. Mods (SEG-122 ADR 0266, SEG-150-T006)
-// The per-game Mods tab: "No mod (original game)" and every installed mod as a row, ONE selected variant (composition is not implemented, so nothing here toggles two
-// mods), the typed status of each (Installed / Selected / Needs preparation / Prepared / Needs approval / Incompatible) and the actions of the existing flow: install
-// (chooser -> verified preview sheet -> identity-bound approval where code is carried), select, prepare, play, remove. Only recorded facts are shown.
+// The per-game Mods tab: "Original game" and every installed mod as a row, ONE selected variant (composition is not implemented, so nothing here toggles two
+// mods), the typed status of each (On / Off / not installed yet / needs approval / incompatible) and the actions of the existing flow: add
+// (chooser -> verified preview sheet -> identity-bound approval where code is carried), turn on, remove. Installing and playing the mod that is on is the page's one main button. Only recorded facts are shown.
 
 float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
   ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -925,71 +936,21 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
   float y = a.y + ctx_.u(40.0F);
   const InstalledPatch *selected = entry.selected_patch();
   const auto tone_color = [](ModTone t) { return t == ModTone::ok ? col::ok : t == ModTone::warn ? col::warn : t == ModTone::err ? col::err : col::text2; };
-  const auto built_of = [&](const std::string &identity) {
-    for (const auto &p : info.patches) if (p.identity == identity) return p.built;
-    return false;
-  };
-  std::string header_state = "Original game selected";
+  std::string header_state = "Original game";
   ImU32 header_color = col::text2;
   if (!unavailable.empty()) {
-    header_state = "Not available for this platform";
+    header_state = "Not available for this console";
     header_color = col::warn;
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner, unavailable) + ctx_.u(6.0F);
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-    y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Mod packages are verified and played for Genesis / Mega Drive, Master System and Sega CD games only.") + ctx_.u(4.0F);
+    y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Mods work on Genesis / Mega Drive, Master System, Sega CD and Saturn games.") + ctx_.u(4.0F);
   } else {
-    if (selected != nullptr) { header_state = "Mod selected: " + selected->name; header_color = col::info; }
-    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-    y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner,
-                   "Mods are optional packages (.segapatch) made for this exact game. Each one is verified against your original game before anything is installed, and is prepared as its own separate program. The original game, its program and its save data are never changed.") + ctx_.u(8.0F);
-    if (entry.sega_cd.native()) {   // SEG-154-T010: said before a package is chosen; installing one is refused with the same words
-      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y - ctx_.u(4.0F)));
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner, "This game uses the Segarecomp firmware. Only a mod that says it supports it can be installed here; for any other mod, add the same disc with your own BIOS image.") + ctx_.u(4.0F);
-    }
-    if (disc_game) {
-      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y - ctx_.u(4.0F)));
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, inner, "Sega CD mods are experimental. Every mod has its own program, backup RAM, save states and recordings. Checking a package reads your whole disc, which takes a moment.") + ctx_.u(4.0F);
-    }
+    if (selected != nullptr) { header_state = "On: " + selected->name; header_color = col::info; }
     const std::string block = mod_switch_block(entry);
-    // ---- the actions first, so they are in view without scrolling: Install mod, and for the selected version Prepare selected mod until built, then Play ----
-    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-    const float bh = ctx_.u(34.0F);
-    const bool needs_prep = selected != nullptr && !built_of(selected->identity);
-    const ModStatus sel_status = selected != nullptr ? mod_status_of(entry, info, *selected) : ModStatus{};
-    const bool selectable_mod = selected != nullptr && sel_status.code != "needs_approval" && sel_status.code != "incompatible_package_missing";
-    if (button(ctx_, "patch_install", "Install mod...", ImVec2(ctx_.u(150.0F), bh), Style::secondary, !(busy_now || info.rom_missing), ctx_.icon("import"))) browse_patch(entry.id());
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Choose a .segapatch package you already have. It is verified against your original game and previewed before anything is installed. Nothing is downloaded.");
-    if (selected != nullptr) {
-      ImGui::SameLine(0.0F, ctx_.u(8.0F));
-      const bool preparing = is_building(entry.id());
-      const char *prep_label = preparing ? "Preparing..." : (info.status == GameStatus::failed ? "Retry preparing" : (needs_prep ? "Prepare selected mod" : "Prepare again"));
-      if (button(ctx_, "mods_prepare", prep_label, ImVec2(ctx_.u(190.0F), bh), needs_prep && !preparing ? Style::primary : Style::secondary, selectable_mod && can_build(entry, info) && !maintenance_active(), ctx_.icon("reset"))) { notices_.erase(entry.id()); request_build(entry.id()); }
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, selectable_mod ? "Prepare the selected mod as its own program on this computer. The original game's program is not touched." : "This mod cannot be prepared until the problem shown on its row is resolved.");
-      ImGui::SameLine(0.0F, ctx_.u(8.0F));
-      if (button(ctx_, "mods_play", "Play modded game", ImVec2(ctx_.u(170.0F), bh), needs_prep || !selectable_mod ? Style::secondary : Style::primary, can_play(info) && !needs_prep && selectable_mod, ctx_.icon("play"))) play(entry.id());
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, needs_prep ? "Play is available once the selected mod is prepared. Nothing falls back to the original game silently." : "Start the selected mod.");
-    } else {
-      ImGui::SameLine(0.0F, ctx_.u(8.0F));
-      if (button(ctx_, "mods_play", "Play original game", ImVec2(ctx_.u(180.0F), bh), Style::primary, can_play(info), ctx_.icon("play"))) play(entry.id());
-    }
-    y = ImGui::GetCursorScreenPos().y + ctx_.u(8.0F);
-    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));   // SEG-143-T004: the optional official catalog, opened for this game (a disabled catalog page says how to turn it on)
-    if (button(ctx_, "mods_catalog", "Official catalog...", ImVec2(ctx_.u(190.0F), ctx_.u(30.0F)), Style::ghost, true)) { const std::string game_id = entry.id(); open_catalog(game_id); }
-    if (catalog_enabled()) {   // the saved copy feeds the list below; without one, the session's single automatic first retrieval (ADR 0348); otherwise only a press asks for a newer one
-      load_saved_catalog();
-      catalog_initial_fetch();
-      ImGui::SameLine(0.0F, ctx_.u(8.0F));
-      if (button(ctx_, "mods_catalog_refresh", catalog_job_.valid() ? "Refreshing..." : "Refresh catalog", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::ghost, catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty())) catalog_refresh();
-    }
-    y = ImGui::GetCursorScreenPos().y + ctx_.u(8.0F);
-    if (selected != nullptr && needs_prep && selectable_mod) {
+    if (!block.empty() && !entry.patches.empty()) {   // the disabled buttons below say why, in text as well as in the tooltip
       ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::warn, inner, "Needs preparation: Play stays disabled until the selected mod is prepared. The original game stays playable by selecting No mod (original game).") + ctx_.u(4.0F);
-    }
-    if (!block.empty() && !entry.patches.empty()) {   // the disabled switch / remove buttons below say why, in text as well as in the tooltip
-      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::warn, inner, "Switching and removing are paused: " + block) + ctx_.u(4.0F);
+      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::warn, inner, block) + ctx_.u(4.0F);
     }
     // the outcome of the last install / select / remove (a refusal in the error tone, with its next step) sits right under the actions it answers
     if (const auto note = patch_notices_.find(entry.id()); note != patch_notices_.end() && !note->second.empty()) {
@@ -1000,19 +961,24 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
       y += paragraph(ctx_, refused ? ctx_.bold : ctx_.regular, ctx_.u(12.0F), nc, inner - (refused ? ctx_.u(22.0F) : 0.0F), note->second) + ctx_.u(2.0F);
       if (refused) {
         ImGui::SetCursorScreenPos(ImVec2(a.x + pad + ctx_.u(22.0F), y));
-        y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, inner - ctx_.u(22.0F), "Next step: " + mod_refusal_next_step(note->second) + " Nothing was installed or approved.") + ctx_.u(4.0F);
+        y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, inner - ctx_.u(22.0F), mod_refusal_next_step(note->second)) + ctx_.u(4.0F);
       }
       note_layout("mod_notice", ImVec2(a.x + pad, y - ctx_.u(8.0F)), ImVec2(a.x + pad + inner, y));
     }
     // ---- the rows: the original game first (always one click away), then every installed mod; exactly one is selected ----
     const float btn_w = ctx_.u(128.0F), gap = ctx_.u(10.0F);
     const float text_w = inner - btn_w - 3 * gap - ctx_.u(8.0F);
-    struct Row { bool original = false; const InstalledPatch *patch = nullptr; std::size_t index = 0; const remote::Entry *offer = nullptr; };   // offer: an official mod that can be installed
+    struct Row { bool original = false; const InstalledPatch *patch = nullptr; std::size_t index = 0; const remote::Entry *offer = nullptr; const remote::Entry *waiting = nullptr; };   // offer: an official mod that can be installed; waiting: one for this game that cannot be yet
     std::vector<Row> rows{Row{true, nullptr, 0}};
     for (std::size_t i = 0; i < entry.patches.size(); ++i) rows.push_back(Row{false, &entry.patches[i], i});
     const std::vector<const remote::Entry *> offers = catalog_offers(entry);
     for (std::size_t i = 0; i < offers.size(); ++i) rows.push_back(Row{false, nullptr, i, offers[i]});
-    std::string pending_install;
+    if (catalog_enabled())   // never silent about a mod the player cannot use yet: it says what is missing
+      for (const auto &e : online_.catalog.entries)
+        if (!e.shown.example && e.superseded_by.empty() && e.platform == entry.platform_id)
+          if (const ModStanding s = mod_standing(e); s.game_id == entry.id() && (s.code == "requires_update" || s.code == "other_version")) rows.push_back(Row{false, nullptr, rows.size(), nullptr, &e});
+    std::string technical;
+    std::string pending_install, pending_about;
     std::string pending_select;
     bool select_requested = false;
     for (const Row &row : rows) {
@@ -1022,46 +988,54 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
       ModTone tone = ModTone::neutral;
       ModStatus st;
       if (row.original) {
-        title = "No mod (original game)";
-        kind_line = "The original verified game and its existing program. Its saves are separate from every mod's.";
+        title = "Original game";
+        kind_line = "The game as it was released.";
         const bool vanilla_selected_state = is_sel;
-        status_label = vanilla_selected_state ? (info.vanilla_ready ? "Selected - Prepared" : "Selected - Needs preparation") : (info.vanilla_ready ? "Prepared" : "Not prepared");
+        status_label = vanilla_selected_state ? (info.vanilla_ready ? "On" : "On - not installed yet") : "Off";
         tone = is_sel ? (info.vanilla_ready ? ModTone::ok : ModTone::warn) : ModTone::neutral;
+      } else if (row.waiting != nullptr) {
+        const remote::Entry &o = *row.waiting;
+        const ModStanding s = mod_standing(o);
+        title = o.shown.title.empty() ? o.name : o.shown.title + (o.shown.choice.empty() ? std::string() : " " + o.shown.choice);
+        kind_line = o.shown.summary;
+        status_label = s.text;
+        if (s.code == "other_version" && !o.images.empty())   // which one it is for, so two mods of one name can be told apart
+          status_label = "For another version: " + (o.images.front().name.empty() ? o.images.front().label : o.images.front().name);
+        tone = ModTone::warn;
       } else if (row.offer != nullptr) {
         const remote::Entry &o = *row.offer;
-        title = o.name + " " + o.version;
-        kind_line = std::string(o.executable_code ? "Native C source (runs with host-process permissions, not sandboxed)" : "Data only (no executable code)") + " - from the official catalog";
-        target_line = "Target: " + entry.title() + ", " + target_image + ". " + o.supported_scope + " Gameplay: " + o.gameplay;
+        title = o.shown.title.empty() ? o.name + " " + o.version : o.shown.title + (o.shown.choice.empty() ? std::string() : " " + o.shown.choice);
+        kind_line = o.shown.summary.empty() ? o.supported_scope : o.shown.summary;
+        technical += title + ": version " + o.version + ", " + (o.executable_code ? "native C source, runs with your account's permissions, not sandboxed" : "data only, no code") + ". " + o.supported_scope + "\n";
         const bool update = remote::catalog_state(o, entry) == remote::State::update_available;
         status_label = downloading ? "Downloading... " + std::to_string(download_size_ == 0 ? 0 : std::min<std::uint64_t>(100, catalog_progress_.received.load() * 100 / download_size_)) + "%"
-                                   : (update ? "Update available - not installed" : "Available to install - not installed");
+                                   : (update ? "Update available" : "Works with your copy");
         tone = ModTone::neutral;
         const std::vector<std::string> unconfirmed = remote::unconfirmed_capabilities(o);
         if (!unconfirmed.empty() && !downloading) {   // never advertised as plainly installable
           std::string names;
           for (const auto &c : unconfirmed) names += (names.empty() ? "" : ", ") + c;
-          status_label = update ? "Update available - compatibility not confirmed" : "Compatibility not confirmed - not installed";
+          status_label = update ? "Update available - may need a newer Segarecomp" : "May need a newer Segarecomp";
           tone = ModTone::warn;
-          reason = (update ? std::string("Installs beside your older version, with its own approval and its own saves. ") : std::string()) + "The catalog lists " + names +
-                   ", which this release does not provide to a mod. It installs only if the package declares that optional; the downloaded package is checked first.";
+          reason = "It uses " + names + ", which this version does not list. It is checked before it is added.";
         }
         if (const auto note = catalog_notes_.find(o.package_identity); note != catalog_notes_.end() && !downloading) { reason = note->second; tone = ModTone::err; }
-        else if (update && unconfirmed.empty()) reason = "Installs beside your older version, with its own approval and its own saves.";
+        else if (update && unconfirmed.empty()) reason = "Your older version and its saves stay.";
       } else {
         const InstalledPatch &p = *row.patch;
         st = mod_status_of(entry, info, p);
         title = patch_label(p);
-        kind_line = mod_kind_label(p) + (p.author.empty() ? std::string(". Author not recorded.") : " - by " + p.author);
-        target_line = "Target: " + entry.title() + ", " + target_image + ". " +
-                      (p.schema3 ? std::string("Schema 3 mod") : std::string("Schema 1/2 patch package")) + ". " +
-                      (mod_capabilities_label(p).empty() ? std::string("Capabilities: not recorded here.") : "Reads: " + mod_capabilities_label(p) + ".");
+        kind_line = p.author.empty() ? std::string() : "By " + p.author;
+        for (const auto &o : online_.catalog.entries) if (o.package_identity == p.identity && !o.shown.summary.empty()) { title = o.shown.title + (o.shown.choice.empty() ? std::string() : " " + o.shown.choice); kind_line = o.shown.summary; }
+        technical += patch_label(p) + ": " + mod_kind_label(p) + (p.author.empty() ? std::string() : ", by " + p.author) + ", " + (p.schema3 ? "schema 3 mod" : "schema 1/2 patch package") + ", for " + target_image + ". " +
+                     (mod_capabilities_label(p).empty() ? std::string() : "Reads: " + mod_capabilities_label(p) + ". ") + "Package identity " + p.identity + ".\n";
         status_label = st.label;
         tone = st.tone;
-        reason = st.reason.empty() ? std::string() : st.reason + " Next step: " + st.next;
-        if (st.reason.empty() && !st.next.empty()) reason = "Next step: " + st.next;
+        reason = st.reason.empty() ? std::string() : st.reason + " " + st.next;
+        if (st.reason.empty() && !st.next.empty()) reason = st.next;
       }
       const float fpx = ctx_.u(12.0F), spx = ctx_.u(11.5F);
-      const auto kind_lines = wrap(ctx_.regular, fpx, text_w, kind_line);
+      const auto kind_lines = kind_line.empty() ? std::vector<std::string>{} : wrap(ctx_.regular, fpx, text_w, kind_line);
       const auto target_lines = target_line.empty() ? std::vector<std::string>{} : wrap(ctx_.regular, spx, text_w, target_line);
       const auto reason_lines = reason.empty() ? std::vector<std::string>{} : wrap(ctx_.regular, spx, text_w, reason);
       const float line_h = ctx_.u(16.0F), small_h = ctx_.u(15.0F);
@@ -1088,54 +1062,75 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
         ImGui::SetCursorScreenPos(ImVec2(bx, by));
         const bool can = downloading || (catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty() && !catalog_.read_only() && !busy_now && !info.rom_missing);
         // ONE button identity for Install and Cancel, named by the package: gamepad / keyboard focus stays on it while the download runs
-        if (button(ctx_, ("mod_offer_" + row.offer->package_identity.substr(0, 16)).c_str(), downloading ? "Cancel" : "Install...", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary, can, downloading ? nullptr : ctx_.icon("import"))) {
+        if (button(ctx_, ("mod_offer_" + row.offer->package_identity.substr(0, 16)).c_str(), downloading ? "Cancel" : "Install", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary, can, downloading ? nullptr : ctx_.icon("import"))) {
           if (downloading) catalog_cancel();
           else pending_install = row.offer->package_identity;
         }
-        if (!downloading && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The original ROM file is needed to verify a mod. Locate it first." : "Download it from the official catalog. It is verified and shown for your approval before anything is installed.");
+        if (!downloading && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The game file is needed to check a mod. Find it first." : "Download it. You see what it is before it is added.");
+      } else if (row.waiting != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        if (button(ctx_, ("mod_about_" + tag).c_str(), "Details", ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary)) pending_about = row.waiting->package_identity;
       } else if (is_sel) {
         ImVec2 sz;
-        pill(ctx_, dl, ImVec2(bx, by + ctx_.u(4.0F)), "Selected", col::info, ctx_.icon("check"), ctx_.u(12.0F), &sz);
+        pill(ctx_, dl, ImVec2(bx, by + ctx_.u(4.0F)), "On", col::info, ctx_.icon("check"), ctx_.u(12.0F), &sz);
       } else {
         const bool blocked_state = !row.original && (st.code == "needs_approval" || st.code == "incompatible_package_missing");
-        const char *label = row.original ? "Use original game" : (selected != nullptr ? "Switch to this mod" : "Use this mod");
+        const char *label = row.original ? "Use original" : "Turn on";
         ImGui::SetCursorScreenPos(ImVec2(bx, by));
-        if (button(ctx_, ("mod_select_" + tag).c_str(), label, ImVec2(btn_w, ctx_.u(30.0F)), row.original ? Style::primary : Style::secondary, block.empty() && !blocked_state)) {
+        if (button(ctx_, ("mod_select_" + tag).c_str(), label, ImVec2(btn_w, ctx_.u(30.0F)), Style::secondary, block.empty() && !blocked_state)) {
           select_requested = true;
           pending_select = row.original ? std::string() : row.patch->identity;
         }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : blocked_state ? "This mod cannot be selected until the problem shown on its row is resolved." : row.original ? "Return to the original game. Your mods stay installed." : "Select this mod. Only one mod is used at a time; it replaces the selected one.");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : blocked_state ? "This mod cannot be turned on until the problem shown here is solved." : row.original ? "Play the original game. Your mods stay here." : "Only one mod is on at a time.");
       }
       if (row.patch != nullptr) {
         ImGui::SetCursorScreenPos(ImVec2(bx, by + ctx_.u(38.0F)));
         if (button(ctx_, ("mod_remove_" + tag).c_str(), "Remove", ImVec2(btn_w, ctx_.u(28.0F)), Style::ghost, block.empty(), ctx_.icon("trash"))) ask_remove_patch(entry, row.patch->identity);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : "Remove this mod's package after a confirmation. The original game and its Vanilla version are untouched.");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, !block.empty() ? block.c_str() : "Remove this mod. The original game is not touched.");
       }
-      note_layout(row.original ? "mod_row_original" : (row.offer != nullptr ? "mod_row_offer" : "mod_row"), r0, r1);
+      note_layout(row.original ? "mod_row_original" : (row.offer != nullptr || row.waiting != nullptr ? "mod_row_offer" : "mod_row"), r0, r1);
       y += rh + ctx_.u(8.0F);
     }
     if (select_requested) select_variant(entry.id(), pending_select);
     if (!pending_install.empty()) catalog_download(pending_install, entry.id());
-    if (catalog_enabled()) {   // what the list says about the official catalog: never silent about "no saved copy", a failed refresh or "nothing for this game"
+    if (!pending_about.empty()) { const std::string game_id = entry.id(); open_catalog(game_id); mod_open_ = pending_about; }
+    // ---- one short line on the list itself, then the two ways to a mod that is not here ----
+    if (catalog_enabled()) {   // the saved copy feeds the list; without one, the session's single automatic first retrieval (ADR 0348)
+      load_saved_catalog();
+      catalog_initial_fetch();
       std::string note;
-      if (catalog_job_.valid()) note = "Getting the official catalog...";
-      else if (!online_.error.empty()) note = online_.error + (online_.catalog.ok ? " The list shows your saved copy." : " The official mods cannot be listed until the catalog is retrieved: press Refresh catalog to try again.");
-      else if (!online_.catalog.ok) note = "Press Refresh catalog to list the official mods you can install on this game.";
-      else if (offers.empty()) note = "The saved official catalog has no other mod you can install on this exact game.";
+      if (catalog_job_.valid()) note = "Looking for mods...";
+      else if (!online_.error.empty()) note = online_.error + (online_.catalog.ok ? " You see the last saved list." : "");
+      else if (online_.catalog.ok && rows.size() == 1U) note = "There is no mod for this game yet.";
       if (!note.empty()) {
         ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-        y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), catalog_job_.valid() || online_.error.empty() ? col::text2 : col::warn, inner, note) + ctx_.u(6.0F);
+        y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), catalog_job_.valid() || online_.error.empty() ? col::text2 : col::warn, inner, note) + ctx_.u(6.0F);
       }
     }
-    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-    if (entry.patches.empty()) {
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner, "No mod is installed on this game yet. Install mod verifies a package and shows what it is, who made it and what it needs before anything is added.") + ctx_.u(6.0F);
-    } else {
-      y += paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, inner, "One mod at a time: selecting another mod replaces the selected one, and combining mods is not supported. Each mod is its own program with its own save data; No mod (original game) is always one click away.") + ctx_.u(6.0F);
+    const float bh = ctx_.u(34.0F);
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y + ctx_.u(2.0F)));
+    if (button(ctx_, "patch_install", "Add mod file", ImVec2(ctx_.u(150.0F), bh), Style::secondary, !(busy_now || info.rom_missing), ctx_.icon("import"))) browse_patch(entry.id());
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) tooltip(ctx_, info.rom_missing ? "The game file is needed to check a mod. Find it first." : "Choose a .segapatch file, or drop it on this window.");
+    ImGui::SameLine(0.0F, ctx_.u(8.0F));   // SEG-143-T004: the mods list, opened for this game (a disabled list says how to turn it on)
+    if (button(ctx_, "mods_catalog", "Browse mods", ImVec2(ctx_.u(150.0F), bh), Style::ghost, true, ctx_.icon("mods"))) { const std::string game_id = entry.id(); open_catalog(game_id); }
+    if (catalog_enabled() && !online_.error.empty()) {
+      ImGui::SameLine(0.0F, ctx_.u(8.0F));
+      if (button(ctx_, "mods_catalog_refresh", "Try again", ImVec2(ctx_.u(120.0F), bh), Style::ghost, catalog_block().empty() && !catalog_job_.valid() && !download_job_.valid() && download_handover_.empty())) catalog_refresh();
     }
+    y += bh + ctx_.u(12.0F);
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+    std::string more = "Every mod plays as its own version of the game, with its own saves. One mod is on at a time, and the original game never changes.";
+    if (entry.sega_cd.native()) more += " This game uses the Segarecomp firmware: only a mod that supports it can be added. For other mods, add the same disc with your own BIOS.";   // SEG-154-T010
+    if (disc_game) more += " Sega CD mods are experimental, and checking one reads your whole disc.";
+    learn_more(ctx_, "mods_more", inner, more, "How mods work");
+    y = ImGui::GetCursorScreenPos().y;
+    if (!technical.empty()) {
+      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+      learn_more(ctx_, "mods_technical", inner, technical, "Technical details");
+      y = ImGui::GetCursorScreenPos().y;
+    }
+    y += ctx_.u(4.0F);
   }
-  ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-  if (unavailable.empty()) y += paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, inner, "Installing a mod does not by itself make the picture authored widescreen: the Widescreen settings apply unchanged and Vanilla keeps the generic widescreen. A mod changes the game's own behaviour in its own program only.") + ctx_.u(4.0F);
   const float h = y - a.y + ctx_.u(10.0F);
   dl->ChannelsSetCurrent(0);
   section_card(ctx_, dl, a, ImVec2(a.x + w, a.y + h), "MODS", rgba(9, 22, 54, 245));
@@ -1201,7 +1196,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
     // SEG-150-T005: attaching or re-verifying a prebuilt program is reachable right here (Advanced); each is checked against exactly this BIOS and disc and refused with a typed reason otherwise.
     const bool prog_busy = scd_import_job_.valid() || scd_launch_job_.valid() || game_ != nullptr || scd_build_ != nullptr;
     if (r.program.path.empty()) {
-      if (row("Program", "none yet", col::text2, "Prepare builds one on this computer, or import a verified prebuilt program: it is checked against exactly this " + std::string(inputs.native() ? "disc and firmware choice" : "BIOS and disc") + ".", "Import", "prog_import") && !prog_busy) scd_browse("scd_attach", entry.id());
+      if (row("Program", "none yet", col::text2, "Install builds one on this computer, or import a verified prebuilt program: it is checked against exactly this " + std::string(inputs.native() ? "disc and firmware choice" : "BIOS and disc") + ".", "Import", "prog_import") && !prog_busy) scd_browse("scd_attach", entry.id());
     } else {
       const fs::path program = path_from_text(r.program.path);
       if (row("Program", file_name_text(r.program.path) + "  (" + format_bytes(r.program.size) + ", SHA-256 " + short_hash(r.program.sha256) + ")", col::text, u8s(program.parent_path()), "Replace", "prog_replace") && !prog_busy) scd_browse("scd_attach", entry.id());
@@ -1231,7 +1226,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
   {
     std::string built = entry.last_built_at > 0 ? fmt_date(entry.last_built_at) + "  (" + fmt_relative(entry.last_built_at, now) + ")" : "never recorded";
     if (info.build_known && info.build.version.empty() && entry.last_built_at > 0) built += "  (file time)";
-    row("Last recompiled", built, col::text);
+    row("Last installed", built, col::text);
   }
   row("Last played", entry.last_played_at > 0 ? fmt_date(entry.last_played_at) + "  (" + fmt_relative(entry.last_played_at, now) + ")" : "never", col::text,
       entry.last_run == "failed" ? "Exit code " + std::to_string(entry.last_exit_code) : std::string());
@@ -1283,9 +1278,9 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
   }
   if (info.older.playable) {
     // The build that Play will start: it keeps its own recorded mode and model; nothing here is relabelled as the current selection.
-    row("Playable build", older_build_description(info.older), col::warn, "From an earlier release; its recorded settings are shown, not the current selection. Recompile to use this release.");
+    row("Playable build", older_build_description(info.older), col::warn, "From an earlier release; its recorded settings are shown, not the current selection. Update to use this release.");
   } else if (info.status == GameStatus::stale && info.older.candidate_seen) {
-    row("Earlier build", "cannot be played", col::warn, "Rebuild required: " + info.older.reason + ".");
+    row("Earlier build", "cannot be played", col::warn, "Update required: " + info.older.reason + ".");
   }
   if (entry.platform_id == "genesis") {
     // ADR 0291: the audio implementation of the build Play will launch, from its own recorded metadata only (never from the title, the file name or the selection).
@@ -1622,13 +1617,13 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
   }
   if (!building && !info.scd.outdated_firmware.empty()) {   // the program is whole and plays; updating its firmware is the user's choice
     banner(col::warn, "warning", scd::outdated_firmware_message(info.scd.outdated_firmware));
-    if (button(ctx_, "scd_rebuild_firmware", "Rebuild", ImVec2(ctx_.u(120.0F), ctx_.u(28.0F)), Style::secondary, can_build(entry, info), ctx_.icon("reset"))) request_build(entry.id());
+    if (button(ctx_, "scd_rebuild_firmware", "Update", ImVec2(ctx_.u(120.0F), ctx_.u(28.0F)), Style::secondary, can_build(entry, info), ctx_.icon("reset"))) request_build(entry.id());
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
   }
   if (!building && info.rom_missing && sega_cd)
     banner(col::warn, "warning", scd::message(info.scd.refusal, info.scd.detail) + " Playing is unavailable until it is located again; the game's library data, saves and recordings are unchanged.");
   if (!building && info.rom_missing && !sega_cd && (info.runnable() || entry.rom_path_unknown)) {   // without a playable version the header sentence already says it
-    banner(col::warn, "warning", entry.rom_path_unknown ? "Game file missing: its location was never recorded (this entry came from an older cache record). Find game file enables preparing again; playing an existing version still works."
+    banner(col::warn, "warning", entry.rom_path_unknown ? "Game file missing: its location was never recorded (this entry came from an older cache record). Find game file enables installing again; playing an existing version still works."
                                                          : "Game file missing: it is not at its recorded location. Playing an existing version still works; Find game file re-links it (the SHA-256 must match).");
     if (info.runnable() && button(ctx_, "locate_banner", "Find game file", ImVec2(ctx_.u(160.0F), ctx_.u(28.0F)), Style::secondary, true, ctx_.icon("folder"))) browse_locate(entry.id());
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
@@ -1647,7 +1642,7 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
     if (button(ctx_, "check_options", "Game settings", ImVec2(bw2, bh), Style::ghost)) set_details_tab(DetailsTab::settings);
     float y = a.y + ctx_.u(40.0F);
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-    std::string reason = failure != failures_.end() ? failure->second : std::string("The last preparation did not produce a usable program.");
+    std::string reason = failure != failures_.end() ? failure->second : std::string("The last install did not produce a usable program.");
     if (failure == failures_.end()) {   // the product's own last message, from the sanitized log kept with the failed attempt
       const fs::path failed_dir = info.entry.parent_path() / (sega_cd ? std::string("build.failed") : info.key + ".failed");
       std::string tail = read_tail(failed_dir / "build.log", 700);
@@ -1659,8 +1654,8 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
     y += paragraph(ctx_, ctx_.bold, ctx_.u(12.5F), col::err, inner, reason) + ctx_.u(6.0F);
     ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
     y += paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, inner,
-                   info.older.playable ? "An earlier version still works: Play uses it. Your original game file is unchanged. Retry prepares it again with the same options."
-                                       : "Your original game file is unchanged. Retry prepares the game again with the same options. If it keeps failing, check Game settings or try a newer release; the log is for bug reports.") + ctx_.u(2.0F);
+                   info.older.playable ? "An earlier version still works: Play uses it. Your original game file is unchanged. Retry installs it again with the same options."
+                                       : "Your original game file is unchanged. Retry installs the game again with the same options. If it keeps failing, check Game settings or try a newer release; the log is for bug reports.") + ctx_.u(2.0F);
     const float ch = close_card(ctx_, dl, a, w, y, "WHAT HAPPENED", col::err);
     note_layout("failure", a, ImVec2(a.x + w, a.y + ch));
     ImGui::Dummy(ImVec2(1, ctx_.u(12.0F)));
@@ -1671,7 +1666,7 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
     const std::string unavailable = mods_unavailable_reason(entry.platform_id);
     const std::string sub = !unavailable.empty() ? std::string("Not available for this platform: mods are for Genesis, Master System and Sega CD games only.")
                             : entry.patches.empty() ? std::string("No mod installed  -  original game selected. Install one from a .segapatch package.")
-                                                    : std::to_string(entry.patches.size()) + (entry.patches.size() == 1 ? " mod installed" : " mods installed") + "  -  " + (sel == nullptr ? "original game selected" : "mod selected: " + sel->name);
+                                                    : std::to_string(entry.patches.size()) + (entry.patches.size() == 1 ? " mod" : " mods") + "  -  " + (sel == nullptr ? "original game on" : "on: " + sel->name);
     std::string sub_line = sub;
     if (const std::size_t offers = unavailable.empty() ? catalog_offer_count(entry) : 0U; offers != 0U) {
       const std::string available = offers == 1 ? "1 official mod available to install" : std::to_string(offers) + " official mods available to install";
@@ -1746,9 +1741,14 @@ float App::draw_saturn_inputs(const LibraryEntry &entry, float w) {
   }
   const bool mapped = !saturn_view_.recomp_map_sha256.empty();
   block("Recompilation map", mapped ? "Installed (" + saturn_view_.recomp_map_sha256.substr(0, 12) + "). It tells Segarecomp which code this disc holds."
-                                    : std::string("Not installed. It is looked for beside the disc and in the official catalog when you prepare the game."));
+                                    : std::string("Not installed. It is looked for beside the disc and in the official catalog when you install the game."));
   block("BIOS image", !mapped ? std::string("The recompilation map names the BIOS version it needs; you are asked for it once.")
-                              : saturn_view_.firmware.empty() ? std::string("Not chosen. You are asked for it when you prepare the game.") : u8s(saturn_view_.firmware));
+                              : saturn_view_.firmware.empty() ? std::string("Not added yet.") : u8s(saturn_view_.firmware));
+  if (mapped) {
+    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
+    if (button(ctx_, "saturn_bios", saturn_view_.firmware.empty() ? "Add BIOS" : "Change BIOS file", ImVec2(ctx_.u(180.0F), ctx_.u(30.0F)), Style::secondary, !is_building(entry.id()))) saturn_ask_firmware(entry.id(), false);
+    y += ctx_.u(42.0F);
+  }
   block("Experimental", "Saturn support is new. Games may run below full speed on a slower computer, and may stop at something that is not supported yet.");
   const float h = close_card(ctx_, dl, a, w, y, "SATURN - THIS GAME", col::info);
   note_layout("build", a, ImVec2(a.x + w, a.y + h));
@@ -1772,7 +1772,7 @@ float App::draw_display_audio_card(const LibraryEntry &entry, float w) {
   block("Display", "Widescreen mode, side presentation and width are the game's own Video & Display settings (the pause menu while it runs, Esc); the defaults for games without their own setting are under Settings > Appearance & Controls. "
                    "Support depends on the platform and the game, and an unsupported mode shows the original picture.");
   block("Audio", entry.platform_id == "sega-cd" ? "Volume and mute are shared by every game (Settings > Appearance & Controls). The program's audio is described under Console audio above."
-                                                : "Volume and mute are shared by every game (Settings > Appearance & Controls). The audio implementation of this game's prepared version is listed under Advanced.");
+                                                : "Volume and mute are shared by every game (Settings > Appearance & Controls). The audio implementation of this game's installed version is listed under Advanced.");
   const float h = close_card(ctx_, dl, a, w, y, "DISPLAY AND AUDIO - SHARED SETTINGS", col::info);
   note_layout("display", a, ImVec2(a.x + w, a.y + h));
   return h;

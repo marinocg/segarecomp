@@ -35,9 +35,9 @@ picker is also used when no system file chooser exists, for example under WSL). 
 
 * `file_picker_test`: the picker's model (containment, `../` and prefix-sibling escapes, symlinks, filtering, truncation, choose-time re-check).
 * `launcher_gamepad_journey_test.py` (real window, SDL dummy video driver, virtual joystick; **no mouse event is injected**; run at 1080x740 and 720x520): first preparation
-  (Prepare starts at once, no question; the welcome's Add game / Skip); empty library -> picker -> tick two ROMs -> import, plus back/cancel/root confinement; library toolbar (drop-down popup,
+  (Install starts at once, no question; the welcome's Choose files / Look around first); empty library -> picker -> tick two ROMs -> import, plus back/cancel/root confinement; library toolbar (drop-down popup,
   view switch, search field entered and left), grid hops, card menu (favorite, Details) and Back with focus restoration; Details -> Build -> Cancel build, a second game
-  queued and removed from the queue (focus follows Build -> Cancel/Unqueue -> Build); the playable earlier build's Play and Recompile; Settings (tabs or the narrow
+  queued and removed from the queue (focus follows Install -> Cancel -> Install); the playable earlier build's Play and Recompile; Settings (tabs or the narrow
   section drop-down, a long tab scrolled to its last control, restore-defaults confirmed/cancelled with focus returning to the control); Storage cleanup confirm/cancel;
   hot-plug and the hint bar. `pad_seek <control> <direction>` presses real virtual-gamepad D-pad buttons until the control has focus, which is how reachability is asserted.
 * `launcher_gui_navigation_test.py`, `launcher_input_diagnostics_test.py`: keyboard, mouse overlay buttons and the input diagnostics are unchanged.
@@ -57,10 +57,10 @@ with the `full`/`fast` labels and run locally: `ctest --test-dir build/sdl3 -j 4
 
 1. Start with a fresh profile (`SEGARECOMP_LIBRARY_DIR` / `SEGARECOMP_CACHE_DIR` pointing at empty folders) and a controller connected; do not touch the mouse.
 2. First-run sheet: D-pad between the two choices, **A** to confirm; relaunch: it does not return. Repeat with **B** and quit without importing or changing anything: it is asked again next start (once anything has been saved the profile is no longer new, so it is not asked again).
-3. Fresh profile: the welcome page. D-pad to **Add game**, **A**. In the built-in picker choose a location, open the folder holding your own legally owned game files, tick two files with **A**,
-   move to **Review (2)**, **A**: the Add game review lists both. Choose **Add only (2)** (or **Add & prepare (2)**) with **A**. Try **B** in the picker repeatedly: it goes up, to the locations, then closes without reviewing anything.
-4. Open a game with **A**. **Right** from the sidebar enters the page; move to **Prepare** (or **Prepare & play**), **A**; focus lands on **Cancel**; **A** cancels. Prepare again, go **B** back, open a
-   second game, **Prepare**: it is queued and focus lands on **Unqueue**. On the game page, the tabs (Overview, Mods, Game settings, Advanced) are reached with D-pad Left/Right on the tab strip.
+3. Fresh profile: the welcome page. D-pad to **Choose files**, **A**. In the built-in picker choose a location, open the folder holding your own legally owned game files, tick two files with **A**,
+   move to **Review (2)**, **A**: the Add game review lists both. Choose **Add only (2)** (or **Add & install (2)**) with **A**. Try **B** in the picker repeatedly: it goes up, to the locations, then closes without reviewing anything.
+4. Open a game with **A**. **Right** from the sidebar enters the page; move to **Install** (or **Install & play**), **A**; focus lands on **Cancel**; **A** cancels. Install again, go **B** back, open a
+   second game, **Install**: it is queued and focus lands on **Cancel**. On the game page, the tabs (Overview, Mods, Game settings, Advanced) are reached with D-pad Left/Right on the tab strip.
 5. **Y** on a card: favorite it; **Y** again: Details; **B** returns to the same card.
 6. Settings: walk the four groups (General, Appearance & Controls, Storage & Data, Advanced), scroll a long one with the D-pad to its last control, open **Restore launcher defaults**, **B** to cancel.
 7. Storage & Data: **Review usage and clean up**, tick a game, **Remove build intermediates**, **B** to cancel, repeat and confirm; **Change data location**: choose a folder with the picker, read the plan, **Cancel**/**B** leaves everything as it was.

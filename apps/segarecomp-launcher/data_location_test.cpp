@@ -66,6 +66,7 @@ World make_world(const std::string &name) {
   spit(w.ext / "game.md", "EXTERNAL ROM BYTES");
   spit(w.ext / "bios.bin", "EXTERNAL BIOS BYTES");
   spit(L / "launcher-settings.json", "{\"schema\":1,\"view\":\"list\"}\n");
+  spit(L / "news.json", "{\"schema\":1}\n");
   spit(L / "viewer-settings.cfg", "scale=3\n");
   spit(L / "sega-cd-bios.json", "{\"profiles\":[{\"path\":\"" + pstr(w.ext / "bios.bin") + "\"}]}\n");
   spit(L / "covers" / "a.png", std::string(300, 'c'));
@@ -196,13 +197,13 @@ void test_upgrade_noop_and_plan() {
   expect(plan.ok(), "the synthetic tree plans cleanly");
   std::map<std::string, std::string> area_of;
   for (const auto &i : plan.items) { const auto g = i.rel.generic_u8string(); area_of[std::string(g.begin(), g.end())] = i.area; }
-  expect(area_of["library/library.json"] == "catalog" && area_of["library/launcher-settings.json"] == "settings" && area_of["library/viewer-settings.cfg"] == "settings", "catalog and settings are durable");
+  expect(area_of["library/library.json"] == "catalog" && area_of["library/launcher-settings.json"] == "settings" && area_of["library/news.json"] == "settings" && area_of["library/viewer-settings.cfg"] == "settings", "catalog and settings are durable");
   expect(area_of["library/sega-cd-bios.json"] == "bios_profiles" && area_of["library/covers/a.png"] == "covers" && area_of["library/roms/extracted.md"] == "managed_roms", "BIOS profile store, covers and managed ROM copies are durable");
   expect(area_of["library/patches/pkg.segapatch"] == "mods" && area_of["library/mod-sets/" + sha64('a') + "/pair.modset"] == "mods" && area_of["library/saves/genesis/" + sha64('a') + "/save.srm"] == "saves" && area_of["library/sessions/genesis/" + scd_id + "/run.session"] == "recordings", "mods, saves and recordings are durable");
   expect(area_of["library/sega-cd/" + scd_id + "/backup.ram"] == "sega_cd_data" && area_of["library/sega-cd/" + scd_id + "/input.rec"] == "sega_cd_data", "Sega CD backup RAM and recordings are durable");
   const std::string mod_dir = "library/sega-cd/" + scd_id + "/variants/" + key32('d');
   expect(area_of[mod_dir + "/backup-ram.bin"] == "sega_cd_data" && area_of[mod_dir + "/states/quick.sgstate"] == "sega_cd_data" && area_of.count(mod_dir + "/build/modded/program-viewer") == 0, "a Sega CD mod's player data is durable, its build is not planned");
-  expect(area_of.size() == 16, "exactly the durable files are planned (" + std::to_string(area_of.size()) + ")");
+  expect(area_of.size() == 17, "exactly the durable files are planned (" + std::to_string(area_of.size()) + ")");
   expect(area_of.count("library/sega-cd/" + scd_id + "/build/prog") == 0 && area_of.count("library/library.json.bak") == 0, "builds and the catalog backup are not planned");
   bool games = false, zig = false, scd_objects = false, downloads = false;
   for (const auto &a : plan.areas) if (a.cls == ItemClass::regenerable) { games |= a.area == "builds"; zig |= a.area == "compiler_cache"; downloads |= a.area == "downloads"; scd_objects |= a.area == "catalog_backup"; }
@@ -259,7 +260,7 @@ void test_success_restart_and_cleanup() {
   BusyGuard busy;
   std::vector<std::string> phases;
   const MigrationResult r = run_migration(options_for(w), busy, nullptr, [&](const MigrationProgress &p) { if (phases.empty() || phases.back() != p.phase) phases.push_back(p.phase); });
-  expect(r.ok() && r.files == 16, "migration completes (" + r.reason + " " + r.detail + ")");
+  expect(r.ok() && r.files == 17, "migration completes (" + r.reason + " " + r.detail + ")");
   expect(phases == std::vector<std::string>({"plan", "copy", "rebase", "verify", "commit", "done"}), "progress reports every phase in order");
   expect(snapshot(w.S) == old_before, "the old root is byte-for-byte unchanged");
   expect(snapshot(w.ext) == ext_before, "external ROM/BIOS files are untouched");

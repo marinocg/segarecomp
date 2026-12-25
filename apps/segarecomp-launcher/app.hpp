@@ -17,6 +17,7 @@
 #include "sega_cd.hpp"
 #include "library_view.hpp"
 #include "storage.hpp"
+#include "launcher_news.hpp"
 #include "ui_kit.hpp"
 
 extern "C" {
@@ -32,6 +33,7 @@ extern "C" {
 #include <atomic>
 #include <ctime>
 #include <functional>
+#include <deque>
 #include <future>
 #include <map>
 #include <memory>
@@ -64,6 +66,7 @@ struct StatusInfo {
   PolicyReport policy;            // of a ready build
   AudioReport audio;              // ADR 0291: the audio implementation of the build Play will launch (not_recorded when there is none or it recorded nothing)
   std::string observed_region;    // of a ready build
+  bool bios_missing = false;      // a Saturn game whose map names a BIOS that was not given yet
   bool adopt = false;             // a ready build the catalog does not know yet (recorded by the UI thread)
   long long file_time = 0;        // modification time of its status.json (unix seconds), 0 when unknown
   // The build of the OTHER build mode (Compatibility <-> Optimized) for the same ROM and options: a mode switch is non-destructive, and when
@@ -94,9 +97,9 @@ inline const std::vector<std::string> &rom_extensions() {
   static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "zip"};
   return list;
 }
-// SEG-150-T005: what Add game accepts: the game files above plus the .cue of a Sega CD disc; ADR 0390: a Saturn disc is a .chd, .cue or .iso.
+// SEG-150-T005: what Add game accepts: the game files above plus the .cue of a Sega CD disc; ADR 0390: a Saturn disc is a .chd, .cue or .iso; ADR 0404: a mod package.
 inline const std::vector<std::string> &import_extensions() {
-  static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "zip", "cue", "chd", "iso"};
+  static const std::vector<std::string> list = {"md", "bin", "gen", "smd", "sms", "zip", "cue", "chd", "iso", "segapatch"};
   return list;
 }
 inline std::string import_extension_pattern(const char *separator, const char *prefix = "") {
@@ -126,7 +129,7 @@ struct ScdReview {
   bool note_error = false;
 };
 
-// SEG-150-T003: one inspected file waiting in the Add game review. Nothing is in the library until the user confirms (Add & prepare / Add only).
+// SEG-150-T003: one inspected file waiting in the Add game review. Nothing is in the library until the user confirms (Add & install / Add only).
 // invalid: cannot be added (reason + next action); duplicate: the same game (platform + SHA-256) is already in the library, never overwritten;
 // needs_choice: addable, but a required choice (the Master System mapper) is open, so it is never prepared and never guessed.
 struct ReviewItem {
@@ -137,14 +140,14 @@ struct ReviewItem {
   bool selected = false;  // valid / needs_choice items start selected
   bool sega_cd = false;   // SEG-150-T005: a disc (.cue); `scd` holds its verdict and BIOS step. Without a verified BIOS or the native firmware it is needs_choice but NOT addable (that choice is part of its identity).
   ScdReview scd;
-  std::string prepare_blocked;   // why Add & prepare is unavailable for this item although it can be added ("" = none)
+  std::string prepare_blocked;   // why Add & install is unavailable for this item although it can be added ("" = none)
   bool with_mod = true;          // an official mod for this exact image is offered in the review: set it up with the game (the player may untick it)
   [[nodiscard]] bool selectable() const { return verdict == Verdict::valid || (verdict == Verdict::needs_choice && !sega_cd); }
   [[nodiscard]] bool preparable() const { return verdict == Verdict::valid && prepare_blocked.empty(); }
 };
 
 struct Modal {
-  enum class Kind { none, message, plan, remove_entries, clear_library, restore_defaults, install_patch, remove_patch, import_saves } kind = Kind::none;
+  enum class Kind { none, message, plan, remove_entries, clear_library, restore_defaults, install_patch, remove_patch, import_saves, saturn_bios } kind = Kind::none;
   std::string title;
   std::vector<std::string> lines;
   Plan plan;
@@ -154,6 +157,10 @@ struct Modal {
   std::string target;             // install_patch / remove_patch: the package identity; import_saves: the game the saves come from
   scd::SaveImportPlan saves;      // import_saves: what was checked when the sheet opened
   scd::CartridgeImport cartridge = scd::CartridgeImport::nothing_to_do;   // import_saves: the other version's backup RAM cartridge (ADR 0372)
+  std::vector<std::string> details;   // install_patch: the technical facts behind "Technical details"
+  bool show_details = false;
+  std::string retry_id;           // message: the game a "Try again" button installs, "" = no such button
+  bool then_build = false;        // saturn_bios: the game is installed as soon as its BIOS is accepted
   bool code_bearing = false;      // install_patch: the package carries executable source and the sheet is the user's approval of its exact identity
 };
 
@@ -247,11 +254,11 @@ private:
   void draw_review(float w);
   void draw_welcome(float w, float h);
   void draw_empty_library(float w, float h);
-  // The one main action of a game on a card or row (Play / Prepare & play / Cancel / Unqueue / Find file / Retry / Details): returns its label.
+  // The one main action of a game on a card or row (Play / Install & play / Cancel / Cancel / Find file / Retry / Details): returns its label.
   [[nodiscard]] std::string main_action_label(const LibraryEntry &entry, const StatusInfo &info) const;
   void run_main_action(const std::string &id);
   void draw_main_action(const LibraryEntry &entry, const StatusInfo &info, ImVec2 pos, ImVec2 size);   // inside the card/row's PushID scope
-  // Prepare & play: an explicit request that builds (when needed) and then launches ONCE from the revalidated build of that exact request.
+  // Install & play: an explicit request that builds (when needed) and then launches ONCE from the revalidated build of that exact request.
   void prepare_and_play(const std::string &id);
   void request_prepare(const std::vector<std::string> &ids);
   void open_details(const std::string &id);
@@ -295,6 +302,11 @@ private:
   [[nodiscard]] std::string mod_switch_block(const LibraryEntry &entry) const;   // "" = the selection may change now, otherwise the plain-language reason
   void refuse_patch(const std::string &id, const std::string &error);
   std::string patch_expected_identity_;               // the identity the open install sheet showed
+  // Files dropped on the window (or chosen, or named by a script): a mod package goes to the game it was made for, a BIOS to whoever asked for it, the rest to the Add game review.
+  void receive_files(std::vector<std::string> paths);
+  void pump_dropped_mods();
+  std::vector<std::string> dropped_mods_;              // packages waiting for the open sheet to close
+  std::map<std::string, std::string> mod_enable_;      // game -> the mod to turn on once its running build or game has ended
   std::filesystem::path patch_pending_;                // the package the open "Install patch" sheet is about
   float draw_storage_rail(const LibraryEntry &entry, const StatusInfo &info, ImVec2 a, float w);
   void draw_game_menu(const std::string &popup_id, const std::string &id, bool include_details);
@@ -313,8 +325,12 @@ private:
   bool start_build(const std::string &id, bool restart_after = false);
   // ADR 0390: a Saturn game is built once its recompilation map is installed (looked up here, on a worker) and its BIOS image is known (asked for once).
   bool saturn_inputs_ready(const LibraryEntry &entry);
+  void saturn_ask_firmware(const std::string &id, bool then_build);   // the sheet that asks for the BIOS: drop it or choose it
+  void draw_saturn_bios_sheet(float w, float h);
   void saturn_browse_firmware(const std::string &id);
-  void saturn_firmware_chosen(const std::string &id, const std::string &path);
+  void saturn_ask_review_firmware();   // the same sheet before the game is added
+  int saturn_firmware_known_ = -1;     // review: a Saturn BIOS is remembered (0 / 1; -1 = look again)
+  void saturn_firmware_chosen(std::string id, const std::string &path);   // by value: the sheet that holds the id is closed meanwhile
   RomView saturn_view_;        // the map and BIOS shown on the open game's page
   Uint64 saturn_view_at_ = 0;
   // The user-facing way to build: starts now when idle, otherwise joins the FIFO queue (one build at a time; the UI stays usable).
@@ -417,13 +433,45 @@ private:
   void drop_cancelled_download(const std::string &identity);
   [[nodiscard]] bool catalog_downloading(const std::string &identity) const;   // transferring, or verified and not yet on its approval sheet
   void poll_catalog();
-  void draw_catalog(float w, float h);
+  void draw_catalog(float w, float h);   // app_mods.cpp, like the rest of the Mods page:
+  struct ModCard { const remote::Entry *entry = nullptr; std::vector<const remote::Entry *> choices; };   // one card; more than one choice for a group ("16:9", "21:9")
+  struct ModStanding { std::string code, game_id, text, note, mine, action; ImU32 tone = ui::col::text2; bool primary = false; };   // what an entry is to this player, in words
+  [[nodiscard]] std::vector<ModCard> mod_cards() const;
+  [[nodiscard]] ModStanding mod_standing(const remote::Entry &entry) const;
+  void choose_mods_tab();
+  SDL_Texture *mod_picture(const remote::Entry &entry);
+  void fetch_mod_pictures();
+  void draw_mod_picture(ImDrawList *dl, const remote::Entry &entry, const ModStanding &standing, ImVec2 a, ImVec2 b);
+  void run_mod_action(const remote::Entry &entry, const ModStanding &standing);
+  bool draw_mod_action(const remote::Entry &entry, const ModStanding &standing, ImVec2 size, bool secondary = false);
+  void draw_mod_page(const ModCard &card, float w);
+  void browse_mod_check();                            // "Check a game file": which version is it, and which mods fit
+  void check_mod_file(const std::string &path);
+  void poll_mod_check();
   [[nodiscard]] std::filesystem::path catalog_work_dir() const;
   [[nodiscard]] std::string catalog_block() const;   // "" = the network may be used now
   [[nodiscard]] std::string catalog_state_text() const;
   [[nodiscard]] const LibraryEntry *catalog_filter_game() const;   // the game the page was opened from, or null
   [[nodiscard]] std::vector<const remote::Entry *> catalog_visible() const;
   [[nodiscard]] std::pair<std::string, std::string> catalog_standing(const remote::Entry &entry) const;   // {status code, the library game id or ""}
+  // ---- ADR 0404: the launcher's own news (app_news.cpp): a daily look for a newer release and for new official mods, each with its own off switch ----
+  void poll_news();                                   // starts what is due, takes in what has arrived
+  void check_version_now();                           // the Settings button; the daily check does the same
+  void catalog_news(const std::vector<remote::Entry> &before);   // after a refresh: what is new for the games in the library
+  void mark_mods_seen();                              // the Mods page was shown
+  [[nodiscard]] bool automation_offline() const;      // GUI scripts, screenshots and autoplay never reach the network by themselves
+  [[nodiscard]] bool is_new_mod(const remote::Entry &entry) const { return news_.mods_known && news_.seen.count(entry.package_identity) == 0; }
+  [[nodiscard]] int mod_news_count() const;           // unseen installable mods for games in the library: the number beside Mods
+  void draw_version_notice(float w);
+  news::State news_;
+  std::filesystem::path news_file_;
+  Uint64 news_polled_ = 0;
+  mutable int mod_news_ = 0;
+  mutable Uint64 mod_news_at_ = 0;
+  remote::Progress version_progress_;                 // declared before the job: its destructor joins the worker that uses it
+  std::future<std::string> version_job_;
+  bool version_asked_ = false;                        // the running check was asked for: its outcome is said even when there is nothing new
+  std::string version_note_;                          // how the last asked-for check ended
   remote::CatalogFetch online_;
   bool online_loaded_ = false;
   bool catalog_auto_attempted_ = false;   // the automatic first retrieval has been started (or deliberately skipped) this session: never again
@@ -444,6 +492,16 @@ private:
   std::string catalog_game_;
   bool catalog_only_game_ = false;
   char catalog_search_[96] = "";
+  int mods_tab_ = 0;                                  // 0 for your games, 1 all, 2 installed
+  bool mods_older_ = false;                           // also the versions a newer one replaced
+  std::string mod_open_;                              // the package identity of the mod whose page is shown; "" = the list
+  std::map<std::string, std::string> mod_choice_;     // group -> the package identity the player picked
+  std::set<std::string> mods_new_;                    // identities that were news when the page was opened: they keep their badge until it is left
+  std::map<std::string, SDL_Texture *> mod_pictures_;   // by the picture's digest
+  bool mod_pictures_asked_ = false;
+  remote::Progress mod_pictures_progress_;
+  std::future<int> mod_pictures_job_;
+  std::future<RomView> mod_check_job_;
   // ---- recompilation maps (recomp_maps.hpp, ADR 0383): the map of a game is looked for once per session when it is prepared, and again when the player asks ----
   bool start_map_lookup(const std::string &id, bool then_build, bool restart_after);   // false: nothing to look for (the caller goes on at once)
   void poll_map_lookup();
@@ -727,7 +785,7 @@ private:
   std::vector<ReviewItem> review_;
   bool welcome_dismissed_ = false;           // session only: a fresh profile's welcome is skipped for this session
   bool welcome_armed_ = false;               // the welcome is shown while the library is empty (profile is new, or a test forced it); no question is asked before the first preparation
-  std::string play_after_build_;             // Prepare & play in flight: launch this game once its own build succeeds and is revalidated
+  std::string play_after_build_;             // Install & play in flight: launch this game once its own build succeeds and is revalidated
   // ---- dialog results ----
   struct DialogEvent { std::string purpose, key; std::vector<std::string> paths; std::string error; };
   std::mutex dialog_mutex_;
@@ -753,6 +811,15 @@ private:
   Modal modal_;
   struct Toast { std::string text; bool error; Uint64 duration; Uint64 shown_at; };   // shown_at == 0: still waiting for room, not aging
   std::vector<Toast> toasts_;
+  struct Message { std::string text; bool error = false; long long at = 0; };
+  std::string continue_game_;                // the title on the "Continue playing" card, "" when it is not shown
+  std::deque<Message> messages_;             // the last messages of this session, newest first: a toast that went away can be read again
+  int messages_unread_ = 0;                  // errors since the list was last opened
+  void draw_first_games(float w, float h, bool welcome);
+  void draw_messages(float x, float y, float size);
+  ui::ZoneEntry messages_entry_;                 // the sidebar's last stop for the keyboard and a controller
+  bool messages_reachable_ = false, messages_focus_ = false;
+  void draw_continue(float w);               // the Library's top strip: the game played last and the newest mod for the player's games
   int states_clipped_ = 0;   // test seam: state labels of library cards / rows cut by an ellipsis in the last frame (must be 0)
   int offer_marks_ = 0;        // test seam (SEG-153-T059): library offer tags drawn in the last frame
   bool offer_pill_ = false;    // test seam: the game page showed its "official mod available" pill in the last frame
@@ -778,7 +845,7 @@ private:
   bool nav_was_visible_ = false;  // the navigation ring was visible at the end of the previous frame (a keyboard / pad user is navigating)
   bool nav_reset_ = true;  // put keyboard/gamepad focus on the active sidebar entry (start-up and page changes)
   std::string nav_items_;    // the primary navigation entries drawn this frame (script `expect nav_items=`)
-  // SEG-069-T004: keyboard/gamepad focus follows the build controls on Details. Build -> Cancel build or Unqueue (the same place), and either -> Build again,
+  // SEG-069-T004: keyboard/gamepad focus follows the build controls on Details. Build -> Cancel build or Cancel (the same place), and either -> Build again,
   // instead of the focused item vanishing and ImGui's spatial scoring picking a neighbour.
   std::string details_refocus_;                  // "" | "after_build" | "build"
   bool details_cancel_focused_ = false;          // Cancel had the focus in the last frame of a running preparation

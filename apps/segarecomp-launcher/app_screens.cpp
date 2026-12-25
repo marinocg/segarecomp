@@ -141,7 +141,7 @@ void App::draw() {
       const float px = std::clamp(wm_h * 0.115F, ctx_.u(8.0F), ctx_.u(11.5F));
       const float tx = m + ctx_.u(4.0F) + wm_w * 0.07F;
       const float ty = top_y + wm_h * 0.93F;
-      if (hero > ctx_.u(118.0F)) {
+      if (hero > ctx_.u(104.0F)) {
         float cx = tx;
         for (const char *c = tag; *c != '\0'; ++c) {  // letter-spaced Silkscreen like the concept board
           const char one[2] = {*c, '\0'};
@@ -197,6 +197,7 @@ void App::draw() {
     if (page_ == Page::details) close_details();
     else if (page_ == Page::storage) go(storage_return_);
     else if (page_ == Page::data_location) data_move_back();
+    else if (page_ == Page::catalog && !mod_open_.empty()) mod_open_.clear();
     else if (page_ == Page::catalog) close_catalog();
     else if (page_ != Page::library) go(Page::library);
   }
@@ -244,14 +245,13 @@ void App::draw_sidebar(float x, float y, float w, float h) {
   const bool wide = !compact_shell_;
   const float pad = ctx_.u(sp::s2 + 2.0F);
   float cy = y + pad + ctx_.u(2.0F);
-  // Two destinations (Library, Settings) plus one primary action: Add game opens the Import page. Game Details is contextual (a card, a row action or a
+  // Three destinations (Library, Mods, Settings) plus one primary action: Add game opens the Import page. Game Details is contextual (a card, a row action or a
   // context menu opens it) and never a sidebar entry; Storage is reached from Settings, so while either is open Settings stays highlighted, and while
   // Details is open the area it was opened from stays highlighted. The Page enum is the route seam for any later destination.
   struct Nav { Page page; const char *label; const char *icon; bool primary; };
-  constexpr int kNav = 3;
-  const Nav items[kNav] = {{Page::library, "Library", "library", false}, {Page::settings, "Settings", "settings", false}, {Page::import_page, "Add game", "import", true}};
-  const Page origin_page = page_ == Page::catalog ? catalog_return_ : page_;
-  const Page origin = origin_page == Page::details ? (previous_page_ == Page::details || previous_page_ == Page::catalog ? Page::library : previous_page_) : origin_page;
+  constexpr int kNav = 4;
+  const Nav items[kNav] = {{Page::library, "Library", "library", false}, {Page::catalog, "Mods", "mods", false}, {Page::settings, "Settings", "settings", false}, {Page::import_page, "Add game", "import", true}};
+  const Page origin = page_ == Page::details ? (previous_page_ == Page::details ? Page::library : previous_page_) : page_;
   const Page highlighted = origin == Page::storage || origin == Page::data_location ? Page::settings : origin;
   ImGuiID nav_ids[kNav]{};
   ImRect nav_rects[kNav];
@@ -275,6 +275,7 @@ void App::draw_sidebar(float x, float y, float w, float h) {
       int step = 0;
       if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown)) step = 1;
       if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp)) step = -1;
+      if (step > 0 && index == kNav - 1 && !messages_.empty()) messages_focus_ = true;   // the Messages button is the last stop of the sidebar
       if (step != 0) nav_target = std::clamp(index + step, 0, kNav - 1);
     }
     if (active && nav_reset_) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());  // keyboard/gamepad focus starts on the current page's entry
@@ -304,7 +305,14 @@ void App::draw_sidebar(float x, float y, float w, float h) {
       if (hovered) tooltip(ctx_, item.label);
     }
     if (focused) focus_ring(ctx_, dl, a, b);
-    if (pressed) go(item.page);
+    if (const int news = item.page == Page::catalog && page_ != Page::catalog ? mod_news_count() : 0; news > 0) {   // new mods for the player's own games
+      const std::string count = news > 9 ? "9+" : std::to_string(news);
+      const float r2 = ctx_.u(8.5F), npx = ctx_.u(10.5F);
+      const ImVec2 c(b.x - r2 - ctx_.u(wide ? 8.0F : 2.0F), wide ? (a.y + b.y) * 0.5F : a.y + r2 + ctx_.u(1.0F));
+      dl->AddCircleFilled(c, r2, rgba(190, 160, 255));
+      draw_text(dl, ctx_.bold, npx, rgba(20, 12, 44), ImVec2(c.x - text_width(ctx_.bold, npx, count.c_str()) * 0.5F, c.y - npx * 0.58F), count.c_str());
+    }
+    if (pressed) { if (item.page == Page::catalog) open_catalog({}); else go(item.page); }
     cy += ctx_.u(46.0F);
   }
   if (nav_target >= 0) {
@@ -336,6 +344,9 @@ void App::draw_sidebar(float x, float y, float w, float h) {
       if (g.NavId == nav_ids[i]) in_sidebar = true;
       if (items[i].page == highlighted) highlighted_index = i;
     }
+    const bool on_messages = messages_entry_.id != 0 && g.NavId == messages_entry_.id;
+    in_sidebar = in_sidebar || on_messages;
+    messages_reachable_ = in_sidebar;
     const bool free_to_hop = modal_.kind == Modal::Kind::none && !picker_.open && !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && g.NavId != 0 && nav_target < 0;
     const bool right = ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight);
     const bool left = ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft);
@@ -343,8 +354,9 @@ void App::draw_sidebar(float x, float y, float w, float h) {
     const bool up = ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp);
     const bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
     bool on_tab = false;
+    int tab_index = 0;
     if (page_ == Page::settings)
-      for (const auto &tab : settings_tab_entry_) if (tab.id != 0 && g.NavId == tab.id) on_tab = true;
+      for (int i = 0; i < 4; ++i) if (settings_tab_entry_[i].id != 0 && g.NavId == settings_tab_entry_[i].id) { on_tab = true; tab_index = i; if (!settings_narrow_) break; }
     const bool in_settings_body = page_ == Page::settings && settings_body_window_ != nullptr && g.NavWindow == settings_body_window_;
     const bool on_storage = page_ == Page::storage && free_to_hop && !in_sidebar;
     if (on_storage && down && g.NavId == storage_header_.id && storage_first_row_.id != 0) {
@@ -355,8 +367,16 @@ void App::draw_sidebar(float x, float y, float w, float h) {
       focus_item(storage_after_.id, storage_after_.window, storage_after_.rect);
     } else if (on_storage && up && g.NavId == storage_after_.id && storage_last_row_.id != 0) {
       focus_item(storage_last_row_.id, storage_last_row_.window, storage_last_row_.rect);
+    } else if (free_to_hop && on_messages && up) {
+      focus_item(nav_ids[kNav - 1], ImGui::GetCurrentWindow(), nav_rects[kNav - 1]);
+      messages_focus_ = false;
     } else if (free_to_hop && in_sidebar && right && content_entry_.id != 0) {
       focus_item(content_entry_.id, content_entry_.window, content_entry_.rect);
+      left_pending_ = false;
+    } else if (free_to_hop && on_tab && !settings_narrow_ && ((down && tab_index < 3) || (up && tab_index > 0))) {
+      // Down and Up go through the group list (Down leaves it only from the last one): ImGui would prefer a control of the body that happens to start a pixel nearer than the next group.
+      const ui::ZoneEntry &next = settings_tab_entry_[tab_index + (down ? 1 : -1)];
+      focus_item(next.id, next.window, next.rect);
       left_pending_ = false;
     } else if (free_to_hop && on_tab && (settings_narrow_ ? down : right) && settings_body_entry_.id != 0) {
       focus_item(settings_body_entry_.id, settings_body_entry_.window, settings_body_entry_.rect);
@@ -385,6 +405,7 @@ void App::draw_sidebar(float x, float y, float w, float h) {
   }
   const float px = ctx_.u(12.0F);
   float by = y + h - pad;
+  if (!wide) draw_messages(x + (w - ctx_.u(28.0F)) * 0.5F, by - ctx_.u(30.0F), ctx_.u(28.0F));
   if (wide) {
     std::error_code ec;
     const auto space = fs::space(fs::exists(cache_dir_, ec) ? cache_dir_ : cache_dir_.parent_path(), ec);
@@ -394,9 +415,8 @@ void App::draw_sidebar(float x, float y, float w, float h) {
       const int running = build_running() ? 1 : 0, queued = static_cast<int>(build_queue_.size());
       // One short line per fact so nothing is truncated: what is running, then how many wait.
       std::vector<std::string> lines;
-      if (running > 0) lines.push_back("Building 1 game");
-      if (queued > 0) lines.push_back(std::to_string(queued) + (queued == 1 ? " build queued" : " builds queued"));
-      if (lines.empty()) lines.push_back("No builds running");
+      if (running > 0) lines.push_back("Installing 1 game");
+      if (queued > 0) lines.push_back(std::to_string(queued) + " waiting");
       const float bpx = ctx_.u(11.5F), lh = bpx + ctx_.u(4.0F);
       float ty = by - ctx_.u(10.0F) - lh * static_cast<float>(lines.size());
       for (const auto &line : lines) {
@@ -413,6 +433,7 @@ void App::draw_sidebar(float x, float y, float w, float h) {
       const double used = 1.0 - static_cast<double>(space.available) / static_cast<double>(space.capacity);
       progress_bar(ctx_, dl, ImVec2(x + pad, by + px + ctx_.u(6.0F)), ImVec2(x + pad + (w - 2 * pad - ctx_.u(34.0F)), by + px + ctx_.u(12.0F)), static_cast<float>(used), low ? col::err : col::btn_top);
     }
+    draw_messages(x + w - pad - ctx_.u(28.0F), by - ctx_.u(36.0F), ctx_.u(28.0F));
     ImGui::SetCursorScreenPos(ImVec2(x + w - pad - ctx_.u(28.0F), by - ctx_.u(2.0F)));
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);  // pointer shortcut; Settings > Storage has the same action for a controller
     if (icon_button(ctx_, "open_cache", ctx_.icon("folder"), ctx_.u(28.0F), false, true, "Open the cache folder")) SDL_OpenURL(("file://" + u8s(cache_dir_)).c_str());
@@ -435,7 +456,7 @@ void App::draw_drop_zone(float w, float h, bool compact_box) {
   const bool slim = !review_.empty() || win_h_ < ctx_.u(600.0F);
   const bool with_icon = !slim;
   const float isz = ctx_.u(compact_box ? 52.0F : 64.0F), hpx = ctx_.u(compact_box ? 18.0F : 21.0F), npx = ctx_.u(12.0F);
-  const float content_h = (with_icon ? isz + ctx_.u(10.0F) : 0.0F) + hpx + ctx_.u(8.0F) + npx + ctx_.u(6.0F) + npx + ctx_.u(14.0F) + ctx_.u(36.0F);
+  const float content_h = (with_icon ? isz + ctx_.u(10.0F) : 0.0F) + hpx + ctx_.u(8.0F) + npx + ctx_.u(14.0F) + ctx_.u(36.0F);
   const float bh = compact_box ? std::max(content_h + ctx_.u(34.0F), ctx_.u(slim ? 0.0F : 300.0F)) : std::max(ctx_.u(260.0F), h - ctx_.u(110.0F));
   const ImVec2 a(origin.x, origin.y), b(a.x + bw, a.y + bh);
   const bool hover = ImGui::IsMouseHoveringRect(a, b, false);
@@ -446,13 +467,10 @@ void App::draw_drop_zone(float w, float h, bool compact_box) {
   float cy = a.y + (bh - content_h) * 0.5F;
   if (SDL_Texture *drop = with_icon ? ctx_.asset("icon-drop.png") : nullptr) { icon_image(dl, drop, ImVec2(cx - isz * 0.5F, cy), isz, active ? rgba(150, 235, 255) : IM_COL32_WHITE); }
   if (with_icon) cy += isz + ctx_.u(10.0F);
-  const char *headline = active ? "Release to review these files" : (review_.empty() ? "Drag & drop game files here" : "Drop more files to review");
+  const char *headline = active ? "Let go to add these files" : (review_.empty() ? "Drop your games here" : "Drop more games here");
   draw_text(dl, ctx_.bold, hpx, col::text, ImVec2(cx - text_width(ctx_.bold, hpx, headline) * 0.5F, cy), headline);
   cy += hpx + ctx_.u(8.0F);
-  const char *note = "Genesis / Mega Drive and Master System games, ZIP archives, a Saturn disc (.chd .cue .iso), or a Sega CD disc (.cue)";
-  draw_text(dl, ctx_.regular, npx, col::text2, ImVec2(cx - text_width(ctx_.regular, npx, note) * 0.5F, cy), note);
-  cy += npx + ctx_.u(6.0F);
-  const std::string types = "File types: " + import_extension_pattern("  ", ".");   // read from the same list the choosers use
+  const std::string types = "Genesis / Mega Drive, Master System, Sega CD (.cue) and Saturn. Mods (.segapatch) too.";
   draw_text(dl, ctx_.regular, npx, col::text2, ImVec2(cx - text_width(ctx_.regular, npx, types.c_str()) * 0.5F, cy), types.c_str());
   cy += npx + ctx_.u(14.0F);
   const float bw1 = ctx_.u(180.0F);
@@ -467,7 +485,7 @@ namespace {
 // One short line of recent activity for a card or row: what the user did last with this game.
 std::string activity_line(const LibraryEntry &entry, long long now) {
   if (entry.last_played_at > 0) return "Played " + fmt_relative(entry.last_played_at, now);
-  if (entry.last_built_at > 0) return "Built " + fmt_relative(entry.last_built_at, now);
+  if (entry.last_built_at > 0) return "Installed " + fmt_relative(entry.last_built_at, now);
   if (entry.added_at > 0) return "Added " + fmt_relative(entry.added_at, now);
   return "Never played";
 }
@@ -696,74 +714,142 @@ void App::draw_list_row(const LibraryEntry &entry, float w, float h) {
   }
 }
 
-// A new profile's first screen: what the product does, one primary action, and a way past it. It never appears for a profile that has a library or has
+// A new profile's first screen: what the product does, one large drop area, and a way past it. It never appears for a profile that has a library or has
 // already answered the first-run question, and it stores nothing (skipping lasts for the session).
-void App::draw_welcome(float w, float h) {
-  (void)h;
+void App::draw_welcome(float w, float h) { draw_first_games(w, h, true); }
+void App::draw_empty_library(float w, float h) { draw_first_games(w, h, false); }
+
+// An empty library is one large place to drop games on. `welcome`: a new profile, which also reads what the product does in two lines.
+void App::draw_first_games(float w, float h, bool welcome) {
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const ImVec2 a = ImGui::GetCursorScreenPos();
-  const float pad = ctx_.u(22.0F), iw = w - 2 * pad;
-  float y = a.y + pad;
-  const float top = a.y;
-  dl->ChannelsSplit(2);   // the card is painted last, behind the content
-  dl->ChannelsSetCurrent(1);
-  draw_text(dl, ctx_.display, ctx_.u(16.0F), rgba(120, 205, 255), ImVec2(a.x + pad, y), "WELCOME TO SEGARECOMP");
-  y += ctx_.u(34.0F);
-  const auto body = [&](ImFont *font, float px, ImU32 color, const std::string &text) {
-    for (const auto &l : wrap(font, px, iw, text)) { draw_text(dl, font, px, color, ImVec2(a.x + pad, y), l.c_str()); y += px + ctx_.u(4.0F); }
-    y += ctx_.u(6.0F);
-  };
-  body(ctx_.bold, ctx_.u(15.0F), col::text, "Turn your own Sega game files into native games for this computer.");
-  body(ctx_.regular, ctx_.u(12.5F), col::text2, "Add a game file, check what Segarecomp found, then prepare it. Preparing builds a playable version here; it can take a few minutes the first time. Your original files are never changed or uploaded.");
-  y += ctx_.u(4.0F);
-  const char *steps[] = {"Add a game file (Genesis / Mega Drive, Master System, a ZIP, or a Sega CD disc .cue)", "Review the result: valid, already added, or needs a choice", "Prepare and play, when you decide to"};
-  for (int i = 0; i < 3; ++i) {
-    step_circle(ctx_, dl, ImVec2(a.x + pad + ctx_.u(11.0F), y + ctx_.u(10.0F)), ctx_.u(11.0F), i + 1);
-    const auto lines = wrap(ctx_.regular, ctx_.u(12.5F), iw - ctx_.u(34.0F), steps[i]);
-    float ly = y + ctx_.u(3.0F);
-    for (const auto &l : lines) { draw_text(dl, ctx_.regular, ctx_.u(12.5F), col::text, ImVec2(a.x + pad + ctx_.u(30.0F), ly), l.c_str()); ly += ctx_.u(16.0F); }
-    y += std::max(ctx_.u(26.0F), ly - y + ctx_.u(6.0F));
+  float y = a.y;
+  if (welcome) {
+    draw_text(dl, ctx_.display, ctx_.u(16.0F), rgba(120, 205, 255), ImVec2(a.x, y), "WELCOME TO SEGARECOMP");
+    y += ctx_.u(30.0F);
+    for (const auto &l : wrap(ctx_.bold, ctx_.u(15.0F), w, "Turn your own Sega games into native games for this computer.")) { draw_text(dl, ctx_.bold, ctx_.u(15.0F), col::text, ImVec2(a.x, y), l.c_str()); y += ctx_.u(20.0F); }
+    y += ctx_.u(10.0F);
   }
-  y += ctx_.u(10.0F);
-  ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-  if (button(ctx_, "welcome_add", "Add game", ImVec2(ctx_.u(170.0F), ctx_.u(40.0F)), Style::primary, !import_job_.valid(), ctx_.icon("import"))) browse_import();
+  const bool slim = h < ctx_.u(430.0F);
+  const float left = std::max(ctx_.u(150.0F), a.y - ImGui::GetWindowPos().y + h - (y - ImGui::GetWindowPos().y) - ctx_.u(slim ? 60.0F : 96.0F));
+  const float zone_h = std::min(left, ctx_.u(360.0F)), isz = ctx_.u(72.0F), hpx = ctx_.u(slim ? 18.0F : 23.0F), px = ctx_.u(13.0F), bh = ctx_.u(42.0F), bw = ctx_.u(180.0F), skip_w = ctx_.u(150.0F);
+  const ImVec2 za(a.x, y), zb(a.x + w, y + zone_h);
+  dl->AddRectFilled(za, zb, dragging_ ? rgba(10, 34, 70) : rgba(8, 18, 42, 240), ctx_.u(10.0F));
+  dashed_rect(dl, ImVec2(za.x + ctx_.u(6.0F), za.y + ctx_.u(6.0F)), ImVec2(zb.x - ctx_.u(6.0F), zb.y - ctx_.u(6.0F)), dragging_ ? col::dash_hover : col::dash, std::max(1.0F, std::round(ctx_.u(2.0F))), ctx_.u(12.0F), ctx_.u(8.0F));
+  const std::string kinds = "Genesis / Mega Drive, Master System, Sega CD and Saturn. Your files are never changed or uploaded.";
+  const auto kind_lines = wrap(ctx_.regular, px, w - ctx_.u(60.0F), kinds);
+  const float text_h = hpx + ctx_.u(10.0F) + static_cast<float>(kind_lines.size()) * (px + ctx_.u(4.0F)) + ctx_.u(16.0F) + bh;
+  const bool icon = zone_h > text_h + isz + ctx_.u(40.0F);
+  const float mid = (za.x + zb.x) * 0.5F;
+  float zy = za.y + (zone_h - text_h - (icon ? isz + ctx_.u(12.0F) : 0.0F)) * 0.5F;
+  if (SDL_Texture *drop = icon ? ctx_.asset("icon-drop.png") : nullptr) { icon_image(dl, drop, ImVec2(mid - isz * 0.5F, zy), isz, dragging_ ? rgba(150, 235, 255) : IM_COL32_WHITE); zy += isz + ctx_.u(12.0F); }
+  const char *headline = dragging_ ? "Let go to add these games" : "Drop your games here";
+  draw_text(dl, ctx_.bold, hpx, col::text, ImVec2(mid - text_width(ctx_.bold, hpx, headline) * 0.5F, zy), headline);
+  zy += hpx + ctx_.u(10.0F);
+  for (const auto &l : kind_lines) { draw_text(dl, ctx_.regular, px, col::text2, ImVec2(mid - text_width(ctx_.regular, px, l.c_str()) * 0.5F, zy), l.c_str()); zy += px + ctx_.u(4.0F); }
+  zy += ctx_.u(16.0F);
+  ImGui::SetCursorScreenPos(ImVec2(mid - (welcome ? bw + ctx_.u(10.0F) + skip_w : bw) * 0.5F, zy));
+  if (button(ctx_, welcome ? "welcome_add" : "empty_add", "Choose files", ImVec2(bw, bh), Style::primary, !import_job_.valid(), ctx_.icon("folder"))) browse_import();
   // F10: the first Tab a keyboard user presses on the welcome lands on its one action (it used to be the fourth stop, after the three sidebar entries). Only the keyboard is
   // affected: a controller keeps its D-pad route, and nothing here changes focus unless the navigation ring was hidden (nobody was navigating yet).
-  if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !ImGui::GetIO().KeyShift && !nav_was_visible_ && !import_job_.valid()) {
+  if (welcome && ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !ImGui::GetIO().KeyShift && !nav_was_visible_ && !import_job_.valid()) {
     ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
     ImGui::SetNavCursorVisible(true);
   }
-  ImGui::SameLine(0.0F, ctx_.u(10.0F));
-  if (button(ctx_, "welcome_skip", "Skip to Library", ImVec2(ctx_.u(160.0F), ctx_.u(40.0F)), Style::secondary)) { welcome_dismissed_ = true; trace("welcome=skipped"); }
-  y += ctx_.u(40.0F) + pad;
-  dl->ChannelsSetCurrent(0);
-  card(ctx_, dl, ImVec2(a.x, top), ImVec2(a.x + w, y), false, false, rgba(8, 19, 46, 240));
-  dl->ChannelsMerge();
+  if (welcome) {
+    ImGui::SameLine(0.0F, ctx_.u(10.0F));
+    if (button(ctx_, "welcome_skip", "Look around first", ImVec2(skip_w, bh), Style::secondary)) { welcome_dismissed_ = true; trace("welcome=skipped"); }
+  }
+  y = zb.y + ctx_.u(18.0F);
+  // three words on what happens next, only where there is room
+  if (w > ctx_.u(560.0F)) {
+    const char *steps[] = {"Add a game", "Install it once", "Play, any time"};
+    for (int i = 0; i < 3; ++i) {
+      const float sx = a.x + w * static_cast<float>(i) / 3.0F + ctx_.u(14.0F);
+      step_circle(ctx_, dl, ImVec2(sx + ctx_.u(11.0F), y + ctx_.u(11.0F)), ctx_.u(11.0F), i + 1);
+      draw_text(dl, ctx_.bold, px, col::text, ImVec2(sx + ctx_.u(30.0F), y + ctx_.u(4.0F)), steps[i]);
+    }
+    y += ctx_.u(26.0F);
+  }
   ImGui::SetCursorScreenPos(ImVec2(a.x, y));
   ImGui::Dummy(ImVec2(w, 1));
 }
 
-void App::draw_empty_library(float w, float h) {
-  (void)h;
+// The strip on top of the Library: go on with the game played last (or start the newest one), and the mods waiting for the player's games. Hidden while searching or filtering,
+// in a small window and in a library of one game, where the grid already says it all.
+void App::draw_continue(float w) {
+  continue_game_.clear();
+  if (select_mode_ || search_[0] != '\0' || platform_filter_ != 0 || status_filter_ != 0 || win_h_ < ctx_.u(700.0F) || w < ctx_.u(640.0F) || catalog_.entries().size() < 2) return;
+  const LibraryEntry *game = nullptr;
+  for (const auto &e : catalog_.entries()) if (e.last_played_at > 0 && status_of(e.id()).runnable() && (game == nullptr || e.last_played_at > game->last_played_at)) game = &e;
+  const bool played = game != nullptr;
+  if (!played) for (const auto &e : catalog_.entries()) if (!status_of(e.id()).rom_missing && (game == nullptr || e.added_at > game->added_at)) game = &e;
+  if (game == nullptr) return;
+  continue_game_ = game->title();
+  std::size_t offers = 0;
+  std::string offer_games;
+  const LibraryEntry *offer_game = nullptr;
+  for (const auto &e : catalog_.entries())
+    if (const std::size_t n = catalog_offer_count(e); n != 0) { offers += n; if (offer_game == nullptr) offer_game = &e; offer_games += (offer_games.empty() ? "" : ", ") + e.title(); }
+  const float h = ctx_.u(104.0F), gap = ctx_.u(12.0F), pad = ctx_.u(10.0F), gw = offers != 0 ? (w - gap) * 0.6F : w, bh = ctx_.u(32.0F);
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  const ImVec2 a = ImGui::GetCursorScreenPos();
-  const float pad = ctx_.u(22.0F), iw = w - 2 * pad;
-  float y = a.y + pad;
-  dl->ChannelsSplit(2);
-  dl->ChannelsSetCurrent(1);
-  draw_text(dl, ctx_.bold, ctx_.u(17.0F), col::text, ImVec2(a.x + pad, y), "Your library is empty");
-  y += ctx_.u(30.0F);
-  const std::string text = "Add a game file to get started. You review it before anything is added. Accepted: " + import_extension_pattern(" ", ".") + " (Genesis / Mega Drive, Master System, a ZIP that contains one, or the .cue of a Sega CD disc).";
-  for (const auto &l : wrap(ctx_.regular, ctx_.u(12.5F), iw, text)) { draw_text(dl, ctx_.regular, ctx_.u(12.5F), col::text2, ImVec2(a.x + pad, y), l.c_str()); y += ctx_.u(17.0F); }
-  y += ctx_.u(12.0F);
-  ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-  if (button(ctx_, "empty_add", "Add game", ImVec2(ctx_.u(170.0F), ctx_.u(40.0F)), Style::primary, !import_job_.valid(), ctx_.icon("import"))) browse_import();
-  y += ctx_.u(40.0F) + pad;
-  dl->ChannelsSetCurrent(0);
-  card(ctx_, dl, a, ImVec2(a.x + w, y), false, false, rgba(8, 19, 46, 240));
-  dl->ChannelsMerge();
-  ImGui::SetCursorScreenPos(ImVec2(a.x, y));
-  ImGui::Dummy(ImVec2(w, 1));
+  const ImVec2 a(ImGui::GetCursorScreenPos().x + ctx_.u(1.0F), ImGui::GetCursorScreenPos().y), b(a.x + gw - ctx_.u(2.0F), a.y + h);
+  card(ctx_, dl, a, b, false, false, rgba(12, 32, 78, 250));
+  const float cover_w = (h - 2 * pad) * kCoverAspect, tx = a.x + pad + cover_w + ctx_.u(14.0F), tw = b.x - tx - pad;
+  draw_cover(dl, *game, ImVec2(a.x + pad, a.y + pad), ImVec2(a.x + pad + cover_w, b.y - pad), ctx_.u(3.0F));
+  const StatusInfo &info = status_of(game->id());
+  draw_text(dl, ctx_.display, ctx_.u(11.0F), rgba(120, 205, 255), ImVec2(tx, a.y + pad + ctx_.u(1.0F)), played ? "CONTINUE PLAYING" : "NEWEST IN YOUR LIBRARY");
+  draw_text(dl, ctx_.bold, ctx_.u(16.0F), col::text, ImVec2(tx, a.y + pad + ctx_.u(18.0F)), ellipsize(ctx_.bold, ctx_.u(16.0F), tw, game->title()).c_str());
+  const std::string label = main_action_label(*game, info);
+  const float bw = std::max(ctx_.u(120.0F), text_width(ctx_.bold, ctx_.u(13.0F), label.c_str()) + ctx_.u(48.0F));
+  ImGui::SetCursorScreenPos(ImVec2(tx, b.y - pad - bh));
+  const std::string id = game->id();
+  if (button(ctx_, "continue_play", label.c_str(), ImVec2(bw, bh), Style::primary, label != "Stopping..." && (label != "Play" || can_play(info)), label == "Play" || label == "Install & play" ? ctx_.icon("play") : nullptr)) { run_main_action(id); return; }
+  draw_text(dl, ctx_.regular, ctx_.u(12.0F), col::text2, ImVec2(tx + bw + ctx_.u(12.0F), b.y - pad - bh * 0.5F - ctx_.u(7.0F)),
+            ellipsize(ctx_.regular, ctx_.u(12.0F), std::max(0.0F, tw - bw - ctx_.u(12.0F)), activity_line(*game, std::time(nullptr))).c_str());
+  if (offers != 0) {
+    const ImVec2 c(b.x + gap, a.y), d(a.x + w - ctx_.u(2.0F), b.y);
+    card(ctx_, dl, c, d, false, false, rgba(36, 26, 70, 235));
+    const float ox = c.x + ctx_.u(16.0F), ow = d.x - ox - ctx_.u(12.0F);
+    draw_text(dl, ctx_.display, ctx_.u(11.0F), rgba(200, 176, 255), ImVec2(ox, a.y + pad + ctx_.u(1.0F)), "MODS FOR YOUR GAMES");
+    const std::string count = std::to_string(offers) + (offers == 1 ? " mod: " : " mods: ") + offer_games;
+    draw_text(dl, ctx_.bold, ctx_.u(14.0F), col::text, ImVec2(ox, a.y + pad + ctx_.u(20.0F)), ellipsize(ctx_.bold, ctx_.u(14.0F), ow, count).c_str());
+    ImGui::SetCursorScreenPos(ImVec2(ox, d.y - pad - bh));
+    if (button(ctx_, "continue_mods", "See mods", ImVec2(ctx_.u(120.0F), bh), Style::secondary, true, ctx_.icon("mods"))) { open_catalog({}); return; }
+  }
+  ImGui::SetCursorScreenPos(ImVec2(a.x - ctx_.u(1.0F), b.y + ctx_.u(12.0F)));
+  ImGui::Dummy(ImVec2(w, 0.0F));
+}
+
+// The last messages of this session: a toast is gone after a few seconds, its text is not.
+void App::draw_messages(float x, float y, float size) {
+  if (messages_.empty()) return;
+  ImGui::SetCursorScreenPos(ImVec2(x, y));
+  // Reached from the sidebar only: seen from the page it would catch every Down that has no card below it.
+  ImGui::PushItemFlag(ImGuiItemFlags_NoNav, !messages_reachable_);
+  if (icon_button(ctx_, "messages", ctx_.icon(messages_unread_ > 0 ? "warning" : "info"), size, false, true, "Messages")) { ImGui::OpenPopup("##messages"); messages_unread_ = 0; }
+  ImGui::PopItemFlag();
+  messages_entry_ = ui::ZoneEntry{ImGui::GetItemID(), ImGui::GetCurrentWindow(), ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())};
+  if (messages_focus_) {
+    messages_focus_ = false;
+    ImGui::NavMoveRequestCancel();
+    ImGui::SetFocusID(messages_entry_.id, messages_entry_.window);
+    ImGui::SetNavCursorVisible(true);
+  }
+  if (ImGui::IsItemFocused()) focus_label_ = "Messages";
+  if (!ImGui::IsPopupOpen("##messages")) return;
+  const float w = std::min(win_w_ - ctx_.u(40.0F), ctx_.u(420.0F)), px = ctx_.u(12.0F);
+  ImGui::SetNextWindowPos(ImVec2(x, y - ctx_.u(6.0F)), ImGuiCond_Always, ImVec2(0.0F, 1.0F));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.0F), ImVec2(w, win_h_ * 0.6F));
+  if (begin_menu(ctx_, "##messages")) {
+    const long long now = std::time(nullptr);
+    for (const Message &m : messages_) {
+      paragraph(ctx_, ctx_.regular, px, m.error ? col::warn : col::text, w - ctx_.u(30.0F), m.text);
+      paragraph(ctx_, ctx_.regular, ctx_.u(10.5F), col::dim, w - ctx_.u(30.0F), fmt_relative(m.at, now));
+      ImGui::Dummy(ImVec2(1.0F, ctx_.u(4.0F)));
+    }
+    end_menu();
+  }
 }
 
 // One concise, non-blocking notice for a condition that stays true until it is fixed: it is drawn on the Library and on the Game page (never as a toast, never modal,
@@ -771,7 +857,7 @@ void App::draw_empty_library(float w, float h) {
 void App::draw_health_notice(float w) {
   struct Line { const char *title; std::string text; };
   std::vector<Line> lines;
-  if (!layout_.problem.empty()) lines.push_back({"Installation incomplete", layout_.problem + " Games cannot be prepared until it is repaired."});
+  if (!layout_.problem.empty()) lines.push_back({"Installation incomplete", layout_.problem + " Games cannot be installed until it is repaired."});
   if (!library_unwritable_.empty() && !catalog_.read_only()) {
     std::string pending;   // what would be lost, so the notice is as concrete as the damage
     if (catalog_unsaved_) pending = unsaved_games_ > 0 ? std::to_string(unsaved_games_) + (unsaved_games_ == 1 ? " game is" : " games are") + " not saved yet. " : std::string("Recent changes are not saved yet. ");
@@ -799,9 +885,10 @@ void App::draw_library(float w, float h) {
   load_saved_catalog();   // SEG-153-T059: the saved official catalog feeds the offer marks; this never uses the network (only a Mods tab, the catalog page or an Add game review may, ADRs 0348 and 0352)
   const auto &all = catalog_.entries();
   const bool welcome = all.empty() && welcome_armed_ && !welcome_dismissed_;
-  if (!welcome) page_header(ctx_, w, "LIBRARY HOME", "Browse, search and manage your recompiled games.");   // the welcome card carries its own title
+  if (!welcome) page_header(ctx_, w, "LIBRARY", "");   // the welcome card carries its own title
   draw_health_notice(w);
   if (all.empty()) {
+    draw_version_notice(w);
     if (!catalog_notice_.empty() || catalog_.read_only()) paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::warn, w, catalog_.notice());
     if (welcome) draw_welcome(w, h); else draw_empty_library(w, h);
     return;
@@ -813,6 +900,9 @@ void App::draw_library(float w, float h) {
   const float content_left = ImGui::GetCursorScreenPos().x;
   ImGui::PushStyleColor(ImGuiCol_ChildBg, rgba(0, 0, 0, 0));
   ImGui::BeginChild("##games", ImVec2(w + ctx_.u(10.0F), child_h), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground);
+  w = std::min(w, ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize - ctx_.u(4.0F));   // the scroll bar never covers the controls at the right edge
+  draw_version_notice(w);
+  draw_continue(w);
   if (restore_library_scroll_) { ImGui::SetScrollY(library_scroll_); restore_library_scroll_ = false; }
   else library_scroll_ = ImGui::GetScrollY();
   const float bh = ctx_.u(34.0F);
@@ -827,12 +917,9 @@ void App::draw_library(float w, float h) {
   const float tools = bh * 2 + ctx_.u(4.0F) + ctx_.u(8.0F) + ctx_.u(80.0F);
   {
     if (focus_search_) { ImGui::SetKeyboardFocusHere(); focus_search_ = false; }
-    const float import_w = ctx_.u(narrow ? 120.0F : 132.0F);
     // a narrow window keeps the view switches on the search row, so the game list does not lose a whole toolbar row
-    input_text(ctx_, "search", search_, sizeof search_, std::max(ctx_.u(140.0F), w - import_w - ctx_.u(12.0F) - (narrow ? tools + ctx_.u(10.0F) : 0.0F)), ImGui::GetIO().ConfigMacOSXBehaviors ? "Search games...  (Cmd+F)" : "Search games...  (Ctrl+F)");
+    input_text(ctx_, "search", search_, sizeof search_, std::max(ctx_.u(140.0F), w - (narrow ? tools + ctx_.u(10.0F) : 0.0F)), ImGui::GetIO().ConfigMacOSXBehaviors ? "Search games...  (Cmd+F)" : "Search games...  (Ctrl+F)");
     if (narrow) { ImGui::SameLine(0.0F, ctx_.u(10.0F)); view_tools(); }
-    ImGui::SameLine(0.0F, ctx_.u(narrow ? 8.0F : 12.0F));
-    if (button(ctx_, "lib_import", "Add game", ImVec2(import_w, ctx_.u(36.0F)), Style::secondary, !import_job_.valid(), ctx_.icon("import"))) browse_import();
   }
   ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
   {
@@ -841,11 +928,11 @@ void App::draw_library(float w, float h) {
     int sort = 0;
     for (int i = 0; i < 5; ++i) if (settings_.sort == sort_ids[i]) sort = i;
     const float dw = narrow ? std::max(ctx_.u(104.0F), (w - ctx_.u(16.0F)) / 3.0F) : ctx_.u(160.0F);
-    if (dropdown(ctx_, "pf", {"All Platforms", "Genesis", "Master System", "Sega CD", "Saturn"}, &platform, dw, narrow ? nullptr : ctx_.icon("controller"))) platform_filter_ = platform;
+    if (dropdown(ctx_, "pf", {"All consoles", "Genesis", "Master System", "Sega CD", "Saturn"}, &platform, dw, narrow ? nullptr : ctx_.icon("controller"))) platform_filter_ = platform;
     ImGui::SameLine(0.0F, ctx_.u(8.0F));
-    if (dropdown(ctx_, "sf", {"All Statuses", "Ready", "Needs preparing", "Failed", "Game file missing"}, &status, dw)) status_filter_ = status;
+    if (dropdown(ctx_, "sf", {"Any state", "Ready", "Not installed", "Failed", "Game file missing"}, &status, dw)) status_filter_ = status;
     ImGui::SameLine(0.0F, ctx_.u(8.0F));
-    if (dropdown(ctx_, "so", {"Last Played", "Title", "Last Built", "Date Added", "Size"}, &sort, dw)) { settings_.sort = sort_ids[sort]; save_settings(); }
+    if (dropdown(ctx_, "so", {"Last played", "Title", "Last installed", "Date added", "Size"}, &sort, dw)) { settings_.sort = sort_ids[sort]; save_settings(); }
     if (!narrow) {
       ImGui::SameLine(0.0F, ctx_.u(8.0F));
       ImGui::SetCursorScreenPos(ImVec2(std::max(ImGui::GetCursorScreenPos().x, content_left + w - tools), ImGui::GetCursorScreenPos().y));
@@ -854,7 +941,7 @@ void App::draw_library(float w, float h) {
   }
   if (soft_limit_exceeded_) {
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::warn, w, "Builds use more than your soft limit of " + std::to_string(settings_.cleanup.soft_limit_mb) + " MiB. Nothing is deleted automatically.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::warn, w, "Installed games use more than your limit of " + std::to_string(settings_.cleanup.soft_limit_mb) + " MiB. Nothing is deleted automatically.");
     if (button(ctx_, "soft_review", "Review in Storage", ImVec2(ctx_.u(170.0F), ctx_.u(28.0F)), Style::secondary)) go(Page::storage);
   }
   if (select_mode_) {
@@ -921,7 +1008,7 @@ void App::draw_library(float w, float h) {
   {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     std::string text = std::to_string(visible.size()) + (visible.size() == 1 ? " game" : " games");
-    if (report_valid_) text += "  -  " + format_bytes(report_.builds_total()) + " of builds";
+    if (report_valid_) text += "  -  " + format_bytes(report_.builds_total()) + " installed";
     draw_text(ImGui::GetWindowDrawList(), ctx_.regular, ctx_.u(12.0F), col::text2, ImVec2(p.x, p.y + ctx_.u(2.0F)), text.c_str());
   }
 }
@@ -956,6 +1043,7 @@ void App::remember_focus_for_sheet(bool sheet_open) {
 void App::draw_modal(float w, float h) {
   remember_focus_for_sheet(modal_.kind != Modal::Kind::none || picker_.open);
   if (modal_.kind == Modal::Kind::none) { modal_focus_done_ = false; return; }
+  if (picker_.open) return;   // the file picker is on top until it closes
   ImGui::SetNextWindowPos(ImVec2(0, 0));
   ImGui::SetNextWindowSize(ImVec2(w, h));
   ImGui::SetNextWindowFocus();
@@ -966,6 +1054,7 @@ void App::draw_modal(float w, float h) {
   ImGui::PopStyleColor();
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), col::scrim);
+  if (modal_.kind == Modal::Kind::saturn_bios) { draw_saturn_bios_sheet(w, h); ImGui::End(); return; }
   const float pw = std::min(w - ctx_.u(40.0F), ctx_.u(620.0F)), inner = pw - ctx_.u(48.0F), px = ctx_.u(12.5F);
   const bool is_plan = modal_.kind == Modal::Kind::plan;
   std::vector<std::pair<std::string, std::uintmax_t>> cats;
@@ -1004,12 +1093,10 @@ void App::draw_modal(float w, float h) {
     subtitle = "Launcher preferences (view, sort, compact mode, cleanup policy, region order) return to their defaults.";
     keeps = {"The library and builds", "Viewer controls and video settings"};
   } else if (modal_.kind == Modal::Kind::install_patch) {
-    subtitle = modal_.code_bearing
-                   ? "This mod contains executable C source code. Once you prepare it, it runs with your user account's permissions and is NOT sandboxed. Approve it only if you trust where it came from."
-                   : "The package was verified against your original game. Installing it only adds the mod to this game; nothing is prepared or switched yet.";
-    keeps = {original_files, "The Vanilla build, its settings and its save data", "Your widescreen preferences for this game"};
-    notes = modal_.lines;   // what was verified, who made it, what it targets and reads, the exact identity
-    notes.push_back("The mod is a separate program prepared from this package. Choose Use this mod, then Prepare selected mod, when you want it; Cancel installs and approves nothing.");
+    subtitle = "It is turned on as soon as it is added. The original game stays, and you can go back to it at any time.";
+    keeps = {"Your game file and the original game's saves"};
+    notes = modal_.lines;
+    if (modal_.show_details) notes.insert(notes.end(), modal_.details.begin(), modal_.details.end());
   } else if (modal_.kind == Modal::Kind::import_saves) {
     const LibraryEntry *from = catalog_.find_id(modal_.target);
     subtitle = "The in-game saves of the " + (from != nullptr ? scd_firmware_name(*from) : std::string("other")) + " version of this disc are copied to the " + (sheet_game != nullptr ? scd_firmware_name(*sheet_game) : std::string("this")) + " version.";
@@ -1018,8 +1105,8 @@ void App::draw_modal(float w, float h) {
     if (modal_.cartridge == scd::CartridgeImport::needs_replace) keeps.push_back("This game's current backup RAM cartridge, as a ram-cartridge.kept file");
     notes = modal_.lines;
   } else if (modal_.kind == Modal::Kind::remove_patch) {
-    subtitle = "The mod package is removed from this game. The original game (Vanilla) stays exactly as it is.";
-    keeps = {original_files, "The Vanilla build and its settings", sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? "Your widescreen preferences, and every save, save state and recording (also this mod's own)" : "Your widescreen preferences, recordings and saves"};
+    subtitle = "The mod is removed from this game. The original game stays as it is.";
+    keeps = {original_files, "The installed original game and its settings", sheet_game != nullptr && sheet_game->platform_id == "sega-cd" ? "Your widescreen preferences, and every save, save state and recording (also this mod's own)" : "Your widescreen preferences, recordings and saves"};
   }
   const std::vector<std::string> wrapped_sub = modal_.kind == Modal::Kind::message ? std::vector<std::string>{} : wrap(ctx_.regular, px, inner - ctx_.u(54.0F), subtitle);
   std::vector<std::string> msg_lines;
@@ -1036,7 +1123,7 @@ void App::draw_modal(float w, float h) {
   if (!cats.empty()) ph += static_cast<float>(cats.size()) * ctx_.u(26.0F) + ctx_.u(14.0F);
   if (!keeps.empty()) ph += ctx_.u(28.0F) + static_cast<float>(keeps.size()) * ctx_.u(21.0F);
   const float note_step = ctx_.u(install_sheet ? 12.0F : 11.5F) + ctx_.u(4.0F);
-  ph += static_cast<float>(note_lines.size()) * note_step + ctx_.u(8.0F) + (install_sheet ? ctx_.u(26.0F) : 0.0F);
+  ph += static_cast<float>(note_lines.size()) * note_step + ctx_.u(8.0F) + (install_sheet ? ctx_.u(26.0F) + (modal_.details.empty() ? 0.0F : ctx_.u(38.0F)) : 0.0F);
   if (modal_.kind == Modal::Kind::remove_entries || modal_.kind == Modal::Kind::remove_patch || (is_plan && modal_.plan.kind == PlanKind::failed_partial)) ph += ctx_.u(34.0F);
   if (is_plan) ph += ctx_.u(46.0F);
   ph += ctx_.u(70.0F);
@@ -1080,12 +1167,12 @@ void App::draw_modal(float w, float h) {
     y += ctx_.u(14.0F);
   }
   const auto draw_notes = [&] {
-    if (install_sheet) { draw_text(dl, ctx_.bold, px, col::text, ImVec2(lx, y), "What was checked, before you decide"); y += ctx_.u(26.0F); }
+    if (install_sheet) { draw_text(dl, ctx_.bold, px, col::text, ImVec2(lx, y), "Before you add it"); y += ctx_.u(26.0F); }
     for (const auto &l : note_lines) { draw_text(dl, ctx_.regular, ctx_.u(install_sheet ? 12.0F : 11.5F), l.second, ImVec2(lx, y), l.first.c_str()); y += l.first.empty() ? ctx_.u(5.0F) : note_step; }
   };
   const auto draw_keeps = [&] {
   if (!keeps.empty()) {
-    draw_text(dl, ctx_.bold, px, col::text, ImVec2(lx, y), "Keep the following (not removed):");
+    draw_text(dl, ctx_.bold, px, col::text, ImVec2(lx, y), install_sheet ? "Never changed:" : "Not removed:");
     y += ctx_.u(26.0F);
     for (const auto &k : keeps) {
       icon_image(dl, ctx_.icon("check"), ImVec2(lx + ctx_.u(2.0F), y - ctx_.u(1.0F)), ctx_.u(15.0F), col::ok);
@@ -1094,10 +1181,18 @@ void App::draw_modal(float w, float h) {
     }
   }
   };
-  if (install_sheet) { draw_notes(); draw_keeps(); } else { draw_keeps(); draw_notes(); }
+  if (install_sheet) {
+    draw_notes();
+    if (!modal_.details.empty()) {
+      ImGui::SetCursorScreenPos(ImVec2(lx, y));
+      if (button(ctx_, "mod_details", modal_.show_details ? "Hide technical details" : "Technical details", ImVec2(ctx_.u(190.0F), ctx_.u(28.0F)), Style::ghost)) modal_.show_details = !modal_.show_details;
+      y += ctx_.u(38.0F);
+    }
+    draw_keeps();
+  } else { draw_keeps(); draw_notes(); }
   y += ctx_.u(6.0F);
   if (modal_.kind == Modal::Kind::remove_entries) { ImGui::SetCursorScreenPos(ImVec2(lx, y)); checkbox(ctx_, "mod_cache", "Also delete their generated build folders", &modal_.delete_cache); y += ctx_.u(34.0F); }
-  if (modal_.kind == Modal::Kind::remove_patch) { ImGui::SetCursorScreenPos(ImVec2(lx, y)); checkbox(ctx_, "mod_cache", "Also delete this mod's prepared build (generated files only)", &modal_.delete_cache); y += ctx_.u(34.0F); }
+  if (modal_.kind == Modal::Kind::remove_patch) { ImGui::SetCursorScreenPos(ImVec2(lx, y)); checkbox(ctx_, "mod_cache", "Also delete this mod's installed build (generated files only)", &modal_.delete_cache); y += ctx_.u(34.0F); }
   if (is_plan && modal_.plan.kind == PlanKind::failed_partial) { ImGui::SetCursorScreenPos(ImVec2(lx, y)); checkbox(ctx_, "mod_logs", "Keep build.log and status.json of failed builds", &modal_.keep_logs); y += ctx_.u(34.0F); }
   if (is_plan) {
     draw_text(dl, ctx_.bold, ctx_.u(13.0F), col::text2, ImVec2(lx, y + ctx_.u(10.0F)), "Total space to free:");
@@ -1114,14 +1209,25 @@ void App::draw_modal(float w, float h) {
   bool confirm = false, cancel = false;
   if (modal_.kind != Modal::Kind::message) {
     const bool primary_confirm = modal_.kind == Modal::Kind::restore_defaults || modal_.kind == Modal::Kind::install_patch || modal_.kind == Modal::Kind::import_saves;
-    const char *confirm_label = is_plan ? "Remove Files" : modal_.kind == Modal::Kind::import_saves ? (modal_.saves.step == scd::SaveImport::needs_replace || modal_.cartridge == scd::CartridgeImport::needs_replace ? "Keep and replace" : "Copy saves") : (modal_.kind == Modal::Kind::restore_defaults ? "Restore" : (modal_.kind == Modal::Kind::install_patch ? (modal_.code_bearing ? "Approve and install" : "Install mod") : "Remove"));
+    const char *confirm_label = is_plan ? "Remove Files" : modal_.kind == Modal::Kind::import_saves ? (modal_.saves.step == scd::SaveImport::needs_replace || modal_.cartridge == scd::CartridgeImport::needs_replace ? "Keep and replace" : "Copy saves") : (modal_.kind == Modal::Kind::restore_defaults ? "Restore" : (modal_.kind == Modal::Kind::install_patch ? (modal_.code_bearing ? "Approve and add" : "Add mod") : "Remove"));
     ImGui::SetCursorScreenPos(ImVec2(lx, by));
     cancel = button(ctx_, "mod_cancel", "Cancel", ImVec2(bw, bh), Style::secondary);
     ImGui::SetCursorScreenPos(ImVec2(lx + bw + ctx_.u(12.0F), by));
     confirm = button(ctx_, "mod_ok", confirm_label, ImVec2(bw, bh), primary_confirm ? Style::primary : Style::danger, !is_plan || !modal_.plan.items.empty(), primary_confirm ? nullptr : ctx_.icon("trash"));
   } else {
     ImGui::SetCursorScreenPos(ImVec2(b.x - ctx_.u(24.0F) - ctx_.u(150.0F), by));
-    cancel = button(ctx_, "mod_ok", "OK", ImVec2(ctx_.u(150.0F), bh), Style::primary);
+    const bool again = !modal_.retry_id.empty();
+    cancel = button(ctx_, "mod_ok", again ? "Close" : "OK", ImVec2(ctx_.u(150.0F), bh), again ? Style::secondary : Style::primary);
+    if (again) {
+      ImGui::SetCursorScreenPos(ImVec2(b.x - ctx_.u(24.0F) - ctx_.u(312.0F), by));
+      if (button(ctx_, "mod_retry", "Try again", ImVec2(ctx_.u(150.0F), bh), Style::primary, true, ctx_.icon("reset"))) {
+        const std::string id = modal_.retry_id;
+        modal_ = Modal{};
+        ImGui::End();
+        request_build(id);
+        return;
+      }
+    }
   }
   if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) cancel = true;  // Esc / East: back out
   ImGui::End();

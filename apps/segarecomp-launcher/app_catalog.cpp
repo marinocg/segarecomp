@@ -1,6 +1,6 @@
-// SEG-143-T004 (ADR 0332): the optional official catalog page. Opt-in (off by default); the network is used only when the player presses "Refresh catalog" or
-// "Download and review". Every rule is catalog_client.cpp's; a verified download goes to the SAME preview and approval sheet as a chosen file
-// (patch_chosen -> patch_install_confirmed -> install_patch). This page installs, approves, selects and builds nothing by itself.
+// SEG-143-T004 (ADR 0332, 0404): the official catalog: refresh, download, and which entry stands where for the player's games (the page itself is app_mods.cpp). On
+// unless turned off in Settings; read once a day (app_news.cpp), otherwise only on a press. Every rule is catalog_client.cpp's; a verified download goes to the SAME preview and approval sheet as a chosen file
+// (patch_chosen -> patch_install_confirmed -> install_patch). Nothing here installs, approves, selects or builds by itself.
 
 #include "app.hpp"
 
@@ -42,7 +42,7 @@ remote::Transport fixture_transport(fs::path folder) {
       SDL_Delay(10);
     }
     const std::uintmax_t size = fs::file_size(source, ec);
-    if (ec) return remote::Fetch::unavailable;
+    if (ec) return remote::Fetch::not_found;
     if (size > max_bytes) return remote::Fetch::too_large;
     fs::copy_file(source, out, fs::copy_options::overwrite_existing, ec);
     progress.received.store(size);
@@ -62,12 +62,6 @@ namespace {
 // Whether the player may ask for the download: compatible by the metadata, or only the package can tell (it is then validated before any approval). ADR 0351: an entry
 // that needs a newer Segarecomp (requires_update) is never downloadable, so it is never offered, marked as available, picked as the newest offer or fetched.
 bool downloadable(remote::Match match) { return match == remote::Match::compatible || match == remote::Match::unconfirmed; }
-
-std::string unconfirmed_text(const remote::Entry &entry) {
-  std::string names;
-  for (const auto &c : remote::unconfirmed_capabilities(entry)) names += (names.empty() ? "" : ", ") + c;
-  return "The catalog lists " + names + ", which this release does not provide to a mod. It installs only if the package declares that optional; the downloaded package is checked before you are asked to approve it.";
-}
 
 // Where one catalog entry stands against the player's library: the games holding one of its exact images (never matched by title).
 struct Standing {
@@ -112,9 +106,17 @@ void App::open_catalog(const std::string &game_id) {
   }
   catalog_game_ = game_id;
   catalog_only_game_ = !game_id.empty();
+  mod_open_.clear();
   go(Page::catalog);
   load_saved_catalog();
   catalog_initial_fetch();   // no usable saved copy yet: the one automatic first retrieval of this session
+  choose_mods_tab();
+}
+
+// "For your games" while there is something in it; else everything, so the page never opens empty.
+void App::choose_mods_tab() {
+  mods_tab_ = 0;
+  if (online_.catalog.ok && catalog_visible().empty()) mods_tab_ = 1;
 }
 
 // SEG-153-T058 (ADR 0348): with the catalog on by default, a player who has never pressed Refresh still sees the official mods: entering a game's Mods tab or the
@@ -125,7 +127,7 @@ void App::catalog_initial_fetch() {
   if (!catalog_block().empty() || catalog_job_.valid() || download_job_.valid() || !download_handover_.empty()) return;
   catalog_auto_attempted_ = true;
   // like the automatic cover lookup: automation (GUI scripts, screenshots, autoplay) never reaches the real network by itself; only the catalog test seam may answer
-  if (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") == nullptr && (!script_.empty() || autoplay_ || !shot_path_.empty())) {
+  if (automation_offline()) {
     trace("catalog=initial_refresh_skipped reason=automation");
     return;
   }
@@ -144,7 +146,7 @@ void App::catalog_review_fetch() {
   catalog_review_attempted_ = true;
   catalog_auto_attempted_ = true;   // this is also the session's automatic first retrieval
   if (online_.catalog.ok && !online_.from_cache && online_.error.empty()) return;   // already fetched this session
-  if (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") == nullptr && (!script_.empty() || autoplay_ || !shot_path_.empty())) {
+  if (automation_offline()) {
     trace("catalog=review_refresh_skipped reason=automation");
     return;
   }
@@ -273,6 +275,7 @@ void App::catalog_set_enabled(bool enabled) {
     }
     online_ = {};
     online_loaded_ = false;
+    mod_pictures_progress_.cancel.store(true);
   }
   trace(enabled ? "catalog=enabled" : "catalog=disabled");
 }
@@ -341,8 +344,12 @@ void App::poll_catalog() {
       online_loaded_ = false;
       load_saved_catalog();                 // the screen shows exactly the saved copy there is now
     } else if (catalog_enabled()) {
+      const std::vector<remote::Entry> before = std::move(online_.catalog.entries);
       online_ = std::move(result);
       online_loaded_ = true;
+      if (online_.catalog.ok && online_.error.empty()) catalog_news(before);
+      mod_pictures_asked_ = false;   // a new list may name new pictures
+      if (page_ == Page::catalog && before.empty()) choose_mods_tab();
       trace(!online_.error.empty() ? std::string("catalog=refresh_failed") : std::string("catalog=refreshed"));
     }
   }
@@ -398,7 +405,14 @@ std::vector<const remote::Entry *> App::catalog_visible() const {
   const LibraryEntry *only = catalog_only_game_ ? catalog_filter_game() : nullptr;
   for (const auto &e : online_.catalog.entries) {
     if (!wanted.empty() && lower_text(e.name + " " + e.id + " " + e.game).find(wanted) == std::string::npos) continue;   // browsing only: never compatibility
+    if (e.shown.example) continue;   // a test package for mod authors
     if (only != nullptr && standing_in(e, *only).game == nullptr) continue;
+    const std::string standing = catalog_standing(e).first;
+    const auto replaced = [&] {   // by its publisher, or by a higher version of the same package in the list
+      return !e.superseded_by.empty() || std::any_of(online_.catalog.entries.begin(), online_.catalog.entries.end(), [&](const remote::Entry &o) { return o.id == e.id && remote::compare_versions(o.version, e.version) > 0; });
+    };
+    if (standing != "installed" && !mods_older_ && replaced()) continue;
+    if (only == nullptr && ((mods_tab_ == 0 && standing == "no_match" && mod_standing(e).code != "other_version") || (mods_tab_ == 2 && standing != "installed"))) continue;
     out.push_back(&e);
   }
   return out;
@@ -423,121 +437,6 @@ std::pair<std::string, std::string> App::catalog_standing(const remote::Entry &e
     if (best.match == remote::Match::compatible) break;
   }
   return {standing_code(best), best.game == nullptr ? std::string() : best.game->id()};
-}
-
-void App::draw_catalog(float w, float h) {
-  (void)h;
-  page_header(ctx_, w, "OFFICIAL MOD CATALOG", "");
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  const auto text = [&](ImU32 color, const std::string &value, float px = 12.0F, ImFont *font = nullptr) { paragraph(ctx_, font != nullptr ? font : ctx_.regular, ctx_.u(px), color, w, value); };
-  const float bh = ctx_.u(32.0F);
-  if (button(ctx_, "cat_back", "Back", ImVec2(ctx_.u(90.0F), bh), Style::ghost)) { close_catalog(); return; }
-  if (!catalog_enabled()) {
-    ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
-    text(col::text, "You turned the online catalog off. Segarecomp contacts nothing for it until you turn it on again.");
-    text(col::text2, "Turn \"Online mod catalog\" back on in Settings > General. You can always install a .segapatch file you already have from a game's Mods tab.");
-    if (button(ctx_, "cat_settings", "Open Settings", ImVec2(ctx_.u(160.0F), bh), Style::primary)) { settings_tab_ = 0; go(Page::settings); }
-    return;
-  }
-  load_saved_catalog();   // e.g. turned on again after a cancelled transfer finished
-  catalog_initial_fetch();
-  ImGui::SameLine(0.0F, ctx_.u(8.0F));
-  const std::string block = catalog_block();
-  const bool busy = catalog_job_.valid() || download_job_.valid() || !download_handover_.empty();
-  if (button(ctx_, "cat_refresh", online_.catalog.ok ? "Refresh catalog" : "Get catalog", ImVec2(ctx_.u(170.0F), bh), online_.catalog.ok ? Style::secondary : Style::primary, block.empty() && !busy)) catalog_refresh();
-  if (catalog_job_.valid()) {
-    ImGui::SameLine(0.0F, ctx_.u(8.0F));
-    if (button(ctx_, "cat_cancel_refresh", "Cancel", ImVec2(ctx_.u(100.0F), bh), Style::secondary)) catalog_cancel();
-  }
-  ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
-  text(col::dim, "The catalog list is fetched once when you add a game, and once without a saved copy when you open this page or a Mods tab; otherwise it, and every mod package, is downloaded only when you press a button. Matching happens on this computer by the exact SHA-256 of your game image: no game data, names or hashes are sent. There are no automatic updates.", 11.5F);
-  if (!block.empty()) text(col::warn, block);
-  if (catalog_job_.valid()) text(col::info, "Getting the catalog...");
-  else if (!online_.error.empty()) text(col::warn, online_.error + (online_.catalog.ok ? " Showing the copy saved by your last successful refresh." : " The catalog is unavailable: press Get catalog to try again."));
-  else if (online_.catalog.ok) text(col::text2, online_.from_cache ? "Showing the copy saved by your last refresh." : "Catalog refreshed.", 11.5F);
-  else text(col::text2, "No catalog yet. Press Get catalog.");
-  if (!online_.catalog.ok) return;
-  ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
-  input_text(ctx_, "cat_search", catalog_search_, sizeof catalog_search_, std::min(w, ctx_.u(420.0F)), "Search the catalog...");
-  if (const LibraryEntry *game = catalog_game_.empty() ? nullptr : catalog_.find_id(catalog_game_))
-    (void)toggle(ctx_, "cat_only", ("Only mods for " + ellipsize(ctx_.regular, ctx_.u(12.0F), ctx_.u(220.0F), game->title())).c_str(), &catalog_only_game_, std::min(w, ctx_.u(420.0F)));
-  ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
-  const std::vector<const remote::Entry *> shown = catalog_visible();
-  if (shown.empty()) {
-    text(col::text, catalog_search_[0] != '\0' ? "Nothing in the catalog matches that search." : (catalog_only_game_ ? "No mod in the catalog is made for this exact game image. A mod for another revision of the same title is not compatible." : "The catalog lists no packages."));
-    return;
-  }
-  std::string download_identity, download_game;
-  const float pad = ctx_.u(14.0F), inner = w - 2 * pad;
-  for (const remote::Entry *e : shown) {
-    const auto [code, game_id] = catalog_standing(*e);
-    const LibraryEntry *game = game_id.empty() ? nullptr : catalog_.find_id(game_id);
-    ImGui::PushID(e->package_identity.c_str());
-    const ImVec2 a = ImGui::GetCursorScreenPos();
-    dl->ChannelsSplit(2);
-    dl->ChannelsSetCurrent(1);
-    float y = a.y + ctx_.u(10.0F);
-    const auto line = [&](ImU32 color, const std::string &value, float px = 11.5F, ImFont *font = nullptr) {
-      ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y));
-      y += paragraph(ctx_, font != nullptr ? font : ctx_.regular, ctx_.u(px), color, inner, value) + ctx_.u(2.0F);
-    };
-    line(col::text, e->name + "  " + e->version, 13.0F, ctx_.bold);
-    line(col::text2, e->game + " (as named by the publisher)");
-    std::string status;
-    ImU32 tone = col::text2;
-    const std::string mine = game != nullptr ? game->title() : std::string();
-    const LibraryEntry *filter = catalog_filter_game();
-    const bool scd_pending = e->platform == "sega-cd" && std::any_of(catalog_.entries().begin(), catalog_.entries().end(), [&](const LibraryEntry &g) { return scd_identity_pending(g) && (filter == nullptr || filter->id() == g.id()); });
-    if (code == "no_match" && scd_pending) status = "Checking the exact identity of your Sega CD discs; this takes a moment.";
-    else if (code == "no_match") status = catalog_game_.empty() ? (e->platform == "sega-cd" ? "No game in your library has the exact disc this package was made for." : "No game in your library has an exact image this package was made for.") : "Not for this game: your image is not one this package was made for.";
-    else if (code == "not_installed") { status = "Matches your game: " + mine + " (exact image)."; tone = col::ok; }
-    else if (code == "installed") { status = "Installed on " + mine + "."; tone = col::ok; }
-    else if (code == "update_available") { status = "Update available for " + mine + ": you have an older version. This one installs beside it with its own approval and starts with its own saves; the older version and its saves are kept."; tone = col::info; }
-    else if (code == "older_than_installed") { status = "Older than the version installed on " + mine + ". Installing it adds it beside that version; no newer save is changed."; tone = col::warn; }
-    else if (code == "superseded") { status = "Matches " + mine + ", but the publisher replaced this version with " + e->superseded_by + "."; tone = col::warn; }
-    else if (code == "compatibility_unconfirmed") { status = "Your image matches (" + mine + "), but compatibility is not confirmed. " + unconfirmed_text(*e); tone = col::warn; }
-    else if (code == "unsupported_format") { status = "Matches " + mine + ", but this Segarecomp cannot install it: " + remote::unsupported_format_reason(*e) + "."; tone = col::warn; }
-    else if (code == "requires_update") { status = "Matches " + mine + ", but this Segarecomp cannot install it from the catalog: " + remote::requires_update_reason(*e) + ". Update Segarecomp first."; tone = col::warn; }
-    else if (code == "unsupported_platform") { status = "Matches " + mine + ", but the launcher installs mods for Genesis, Master System and Sega CD games only."; tone = col::warn; }
-    else { status = "Matches " + mine + ", but this game uses the Segarecomp firmware, and mods do not work with it yet. Add the same disc with your own BIOS image to use this mod."; tone = col::warn; }
-    line(tone, status, 12.0F);
-    if (game != nullptr && code != "installed" && code != "compatibility_unconfirmed" && remote::match_entry(*e, remote::local_image(*game)) == remote::Match::unconfirmed)
-      line(col::warn, "Compatibility is not confirmed. " + unconfirmed_text(*e), 12.0F);
-    if (!e->minimum_product_version.empty()) line(col::dim, "Needs Segarecomp " + e->minimum_product_version + " or newer.", 11.0F);
-    if (e->executable_code) line(col::warn, "Executable code: contains C source that runs with the full permissions of your user account (not sandboxed). A matching hash proves the file, not that the code is safe. You approve each exact package before it is installed.");
-    else line(col::text2, "Data only: changes game data, no executable code.");
-    line(col::text2, "What it does: " + e->supported_scope);
-    line(col::text2, "Gameplay: " + e->gameplay);
-    for (const auto &limitation : e->limitations) line(col::dim, "Limitation: " + limitation, 11.0F);
-    line(col::dim, "Evidence (stated by the publisher, not checked by Segarecomp): " + e->evidence_tier + ". License: " + e->license + ". Size: " + std::to_string((e->package_size + 1023) / 1024) + " KB.", 11.0F);
-    line(col::dim, "Source commit " + e->source_commit.substr(0, 12) + ", package " + e->package_identity.substr(0, 16) + "...", 11.0F);
-    if (const auto note = catalog_notes_.find(e->package_identity); note != catalog_notes_.end()) line(col::err, note->second, 12.0F);
-    ImGui::SetCursorScreenPos(ImVec2(a.x + pad, y + ctx_.u(4.0F)));
-    const bool downloading = catalog_downloading(e->package_identity);
-    if (downloading || code == "compatibility_unconfirmed" || code == "not_installed" || code == "update_available" || code == "older_than_installed" || code == "superseded") {
-      // one button identity for both states: focus stays on it while the download runs
-      if (button(ctx_, "cat_action", downloading ? "Cancel download" : "Download and review...", ImVec2(ctx_.u(220.0F), bh),
-                 downloading || code == "compatibility_unconfirmed" || code == "superseded" || code == "older_than_installed" ? Style::secondary : Style::primary, downloading || (block.empty() && !busy && !catalog_.read_only()))) {
-        if (downloading) catalog_cancel();
-        else { download_identity = e->package_identity; download_game = game_id; }
-      }
-      if (downloading) {
-        const std::uint64_t got = catalog_progress_.received.load();
-        const ImVec2 bar(a.x + pad + ctx_.u(232.0F), y + ctx_.u(16.0F));
-        progress_bar(ctx_, dl, bar, ImVec2(bar.x + std::max(ctx_.u(60.0F), inner - ctx_.u(240.0F)), bar.y + ctx_.u(8.0F)),
-                     download_size_ == 0 ? 0.0F : static_cast<float>(got) / static_cast<float>(download_size_), col::info);
-      }
-      y += bh + ctx_.u(8.0F);
-    }
-    const float end = y + ctx_.u(8.0F);
-    dl->ChannelsSetCurrent(0);
-    card(ctx_, dl, a, ImVec2(a.x + w, end), false, false, rgba(8, 19, 46, 240));
-    dl->ChannelsMerge();
-    ImGui::SetCursorScreenPos(ImVec2(a.x, end + ctx_.u(10.0F)));
-    ImGui::Dummy(ImVec2(w, 0.0F));
-    ImGui::PopID();
-  }
-  if (!download_identity.empty()) catalog_download(download_identity, download_game);
 }
 
 // ---------------------------------------------------------------- recompilation maps (ADR 0383)
@@ -580,7 +479,7 @@ void App::poll_map_lookup() {
   const bool cancelled = map_progress_.cancel.load();
   trace(std::string("map=") + (cancelled ? "cancelled" : maps::found_code(lookup.found)));
   map_job_id_.clear();
-  if (cancelled) { restart_pending_ = false; toast("Preparation cancelled."); return; }
+  if (cancelled) { restart_pending_ = false; toast("Install cancelled."); return; }
   map_looked_.insert(id);
   if (!lookup.note.empty()) map_notes_[id] = lookup.note;
   if (lookup.found == maps::Found::refused) toast(lookup.note, true);
@@ -588,12 +487,13 @@ void App::poll_map_lookup() {
                                                         maps::find(library_dir_, entry->platform_id, entry->sha256).path.empty()) {
     map_looked_.erase(id);
     restart_pending_ = false;
-    show_message("This game cannot be prepared yet", {lookup.note.empty() ? "No recompilation map was found for it, and this console's games cannot be built without one." : lookup.note,
-                                                      "A recompilation map (a .map.json file) placed beside the game file is used automatically."});
+    show_message("This game cannot be installed yet", {lookup.note.empty() ? "Segarecomp has no recompilation map for it, and needs one for this console." : lookup.note,
+                                                      "Check your connection and try again. A map file (.map.json) next to the game file also works."});
+    modal_.retry_id = id;
     return;
   }
   if (map_job_build_) { if (!start_build(id, map_job_restart_)) restart_pending_ = false; return; }
-  if (lookup.found == maps::Found::beside || lookup.found == maps::Found::catalog) toast("A recompilation map was installed for this game. Prepare applies it.");
+  if (lookup.found == maps::Found::beside || lookup.found == maps::Found::catalog) toast("A recompilation map was added for this game. Update the game to use it.");
   else if (lookup.found == maps::Found::installed) toast("The installed map is the current one.");
   else if (lookup.found == maps::Found::none) map_notes_[id] = "No map was found for this game.";
   request_status_refresh();
@@ -625,7 +525,7 @@ float App::draw_map_choice(LibraryEntry &entry, bool side_label, float label_x, 
   if (state == "not_applicable") text = "The selected patch replaces the cartridge image, so the map of the original game does not apply to it.";
   else if (state == "off") text = "Off. Optimized picks the code to compile without a map.";
   else if (looking) text = "Looking for a map of this game...";
-  else if (state == "none") text = "A map lists where this game's code starts, so Optimized compiles only that. None is installed: Prepare looks beside the game file and in the official catalog.";
+  else if (state == "none") text = "A map lists where this game's code starts, so Optimized compiles only that. None is installed: Install looks beside the game file and in the official catalog.";
   else text = std::string(state == "catalog" ? "Installed from the official catalog" : "Installed from a file beside the game") + " (" + std::to_string(r.roots) + " code starts, " + r.evidence + "). " +
               (entry.aot_policy == "optimized" ? "Optimized compiles only the code it leads to, with or without a mod." : "Used when Optimized is selected; Compatibility compiles everything.");
   if (const auto note = map_notes_.find(entry.id()); note != map_notes_.end() && !looking) text += " " + note->second;

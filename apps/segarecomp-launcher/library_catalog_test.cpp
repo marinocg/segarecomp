@@ -365,12 +365,12 @@ int main() {
     ModStatusInput in;
     expect(mod_status(plain, in).code == "installed" && mod_status(plain, in).reason.empty(), "an unselected unbuilt mod is Installed");
     in.built = true;
-    expect(mod_status(plain, in).code == "installed_prepared", "an unselected built mod is Installed - Prepared");
+    expect(mod_status(plain, in).code == "installed_prepared", "an unselected built mod is off");
     in.selected = true;
-    expect(mod_status(plain, in).code == "selected_prepared" && mod_status(plain, in).tone == ModTone::ok, "a selected built mod is Selected - Prepared");
+    expect(mod_status(plain, in).code == "selected_prepared" && mod_status(plain, in).tone == ModTone::ok, "a selected built mod is on");
     in.built = false;
     const ModStatus np = mod_status(plain, in);
-    expect(np.code == "selected_needs_preparation" && np.label == "Selected - Needs preparation" && np.next.find("Prepare selected mod") != std::string::npos, "a selected unbuilt mod Needs preparation and names the action");
+    expect(np.code == "selected_needs_preparation" && np.label == "On - not installed yet" && np.next.find("Install the game") != std::string::npos, "a selected unbuilt mod Needs preparation and names the action");
     in.failed = true; in.failure = "typed failure";
     expect(mod_status(plain, in).code == "preparation_failed" && mod_status(plain, in).reason == "typed failure" && !mod_status(plain, in).next.empty(), "a failed preparation keeps its reason and a next action");
     in.failed = false;

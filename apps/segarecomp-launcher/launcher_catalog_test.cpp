@@ -2,6 +2,7 @@
 // usage: launcher_catalog_test <work dir> <native.segapatch> <data.segapatch> <rom> <schema2 native.segapatch> [<https base> <ca pem> <http base>]
 // The three optional arguments (a local fixture server started by launcher_catalog_test.py) exercise the REAL system-curl transport. Synthetic data only.
 #include "catalog_client.hpp"
+#include "cover_download.hpp"
 #include "json_lite.hpp"
 #include "patch_library.hpp"
 #include "segarecomp/mod.hpp"
@@ -108,7 +109,7 @@ int main(int argc, char **argv) {
   CHECK(refused("not json"));
   CHECK(refused(good + "x"));
   CHECK(refused(std::string(rc::kMaxCatalogBytes + 1, ' ')));
-  CHECK(refused(replaced(good, "\"catalog_format\": 2", "\"catalog_format\": 4")));
+  CHECK(refused(replaced(good, "\"catalog_format\": 2", "\"catalog_format\": 5")));
   CHECK(refused(replaced(good, "\"catalog_format\": 2", "\"catalog_format\": 0")));
   CHECK(refused(replaced(good, "\"catalog_format\": 2", "\"catalog_format\": 1")));          // format 1 has no schema 3 entry
   CHECK(refused(replaced(good, "\"packages\"", "\"extra\": 1, \"packages\"")));
@@ -348,7 +349,8 @@ int main(int argc, char **argv) {
   hidden = two; hidden.executable_code = false; hidden.native_abi = 0; hidden.capabilities.clear(); CHECK(rejects(hidden, "metadata"));
 
   // ---- ADR 0351: catalog_format 3 (minimum_product_version, data-only schema 3 entries); formats 1 and 2 unchanged ----
-  CHECK(std::string(official.catalog_url) == "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json");
+  CHECK(std::string(official.catalog_url) == "https://marinocg.github.io/segarecomp-patches/catalog/index-4.json");
+  CHECK(std::string(rc::kFormat3CatalogUrl) == "https://marinocg.github.io/segarecomp-patches/catalog/index-3.json");
   CHECK(std::string(rc::kLegacyCatalogUrl) == "https://marinocg.github.io/segarecomp-patches/catalog/index.json");
   {
     const std::string native3 = document({mod_entry(native, official)}, 3);
@@ -392,6 +394,71 @@ int main(int argc, char **argv) {
     CHECK(refused(document({wants}, 3)));
     wants.set("minimum_product_version", Value{});
     CHECK(refused(document({wants}, 3)));
+  }
+  // ---- ADR 0404: catalog_format 4 reads what it knows and leaves the rest out ----
+  {
+    const std::string shot_url = official.screenshots + "one.png";
+    const std::vector<std::uint8_t> shot_bytes(300, 7);
+    const auto with_picture = [&](const std::string &url, const std::string &digest, long long size) {
+      Value e = mod_entry(native, official), shown = Value::make_object(), shot = Value::make_object(), image = Value::make_object();
+      shown.set("title", S("Widescreen")); shown.set("summary", S("One line.")); shown.set("group", S("wide")); shown.set("choice", S("16:9"));
+      shot.set("url", S(url)); shot.set("sha256", S(digest)); shot.set("size", I(size));
+      shown.set("screenshot", std::move(shot));
+      image.set("sha256", S(entry.images[0].sha256)); image.set("name", S("World")); image.set("size", I(4096));
+      Value images = Value::make_array(); images.push(std::move(image));
+      shown.set("images", std::move(images));
+      e.set("presentation", std::move(shown));
+      return e;
+    };
+    const Value shown_entry = with_picture(shot_url, segarecomp::sha256_hex(shot_bytes), 300);
+    const rc::Catalog c4 = rc::parse_catalog(document({shown_entry}, 4));
+    CHECK(c4.ok && c4.entries.size() == 1U && c4.skipped == 0);
+    if (c4.ok && !c4.entries.empty()) {
+      const rc::Entry &e = c4.entries[0];
+      CHECK(e.shown.title == "Widescreen" && e.shown.summary == "One line." && e.shown.group == "wide" && e.shown.choice == "16:9" && !e.shown.example);
+      CHECK(e.images[0].name == "World" && e.images[0].size == 4096U && e.shown.screenshot_url == shot_url && e.shown.screenshot_size == 300U);
+    }
+    CHECK(refused(document({shown_entry}, 3)));   // an older format never carries it
+    // an unreadable entry costs itself, an unknown field nothing; the facts of an entry stay as strict as before
+    Value broken = mod_entry(native, official); broken.set("trust", S("from-the-future"));
+    Value extended = mod_entry(native, official); extended.set("added_later", I(1));
+    const rc::Catalog mixed = rc::parse_catalog(document({broken, extended}, 4));
+    CHECK(mixed.ok && mixed.entries.size() == 1U && mixed.skipped == 1);
+    Value outside = mod_entry(native, official, "https://elsewhere.invalid/x.segapatch");
+    const rc::Catalog moved = rc::parse_catalog(document({outside}, 4));
+    CHECK(moved.entries.empty());
+    // a picture is only ever the catalog's own, of a stated digest and size; anything else is an entry without a picture
+    for (const std::string &bad : {std::string("https://elsewhere.invalid/one.png"), official.screenshots + "../one.png", official.screenshots + "a/one.png", official.screenshots + "one.svg", official.screenshots + ".png"}) {
+      const rc::Catalog c = rc::parse_catalog(document({with_picture(bad, std::string(64, 'a'), 300)}, 4));
+      if (!c.ok || c.entries.size() != 1U || c.entries[0].shown.screenshot_size != 0U || c.entries[0].shown.title != "Widescreen") { std::printf("  picture '%s' was not left out\n", bad.c_str()); ++failures; }
+    }
+    CHECK(rc::parse_catalog(document({with_picture(shot_url, std::string(64, 'a'), static_cast<long long>(rc::kMaxScreenshotBytes) + 1)}, 4)).entries.at(0).shown.screenshot_size == 0U);
+    const fs::path pictures = work / "pictures-test";
+    const rc::Entry with = c4.entries.at(0);
+    served = shot_bytes;
+    int before = calls;
+    CHECK(rc::fetch_screenshot(with, pictures, fake, progress) && slurp(rc::screenshot_file(with, pictures)) == shot_bytes && calls == before + 1);
+    CHECK(rc::fetch_screenshot(with, pictures, fake, progress) && calls == before + 1);   // kept
+    fs::remove_all(pictures);
+    served[0] = 8;
+    CHECK(!rc::fetch_screenshot(with, pictures, fake, progress) && fs::is_empty(pictures / "pictures"));   // a wrong digest leaves nothing
+    before = calls;
+    CHECK(!rc::fetch_screenshot(entry, pictures, fake, progress) && calls == before && rc::screenshot_file(entry, pictures).empty());
+    // the older document is read only when the server says there is no new one
+    std::vector<std::string> asked;
+    rc::Fetch first = rc::Fetch::not_found;
+    const std::string old_document = document({mod_entry(native, official)}, 3);
+    const rc::Transport two_documents = [&](const std::string &url, const fs::path &out, std::uint64_t, rc::Progress &) {
+      asked.push_back(url);
+      if (asked.size() == 1U) return first;
+      spit(out, std::vector<std::uint8_t>(old_document.begin(), old_document.end()));
+      return rc::Fetch::ok;
+    };
+    const rc::CatalogFetch older = rc::refresh_catalog(work / "fallback", official, two_documents, progress);
+    CHECK(older.catalog.ok && !older.from_cache && older.error.empty() && asked == (std::vector<std::string>{official.catalog_url, rc::kFormat3CatalogUrl}));
+    asked.clear();
+    first = rc::Fetch::unavailable;
+    CHECK(!rc::refresh_catalog(work / "fallback-2", official, two_documents, progress).catalog.ok && asked.size() == 1U);
   }
   // the version gate: SemVer precedence on the running version, numeric ordering, a pre-release below its release, build metadata ignored, unknown never newer
   CHECK(rc::product_meets("", "dev") && rc::product_meets("", "0.1.0"));
@@ -523,6 +590,18 @@ int main(int argc, char **argv) {
     rc::Progress cancelled;
     cancelled.cancel.store(true);
     CHECK(rc::download_package(untrusted, downloads, curl, cancelled).code == "cancelled" && quarantined() == 0U);
+    // the transport tells a missing file from any other failure, and says why it failed
+    CHECK(curl(base + "/missing", downloads / "probe", 64, progress) == rc::Fetch::not_found && progress.detail.find("404") != std::string::npos);
+    CHECK(curl(base + "/forbidden", downloads / "probe", 64, progress) == rc::Fetch::unavailable && progress.detail.find("403") != std::string::npos);
+    // covers use the same transport; the folder's name is one the ANSI code page of Windows cannot spell
+    const fs::path covers = fs::path(argv[1]) / fs::path(u8"cover-\u30b3\u30c3\u30c8\u30f3-\u0416");
+    fs::create_directories(covers);
+    std::string reason;
+    const HttpGet cover = curl_http_get(&reason, argv[7]);
+    CHECK(cover(base + "/ok", covers / "image") == 0 && slurp(covers / "image") == slurp(argv[2]));
+    CHECK(cover(base + "/missing", covers / "image") == 1 && !fs::exists(covers / "image"));
+    CHECK(cover(base + "/forbidden", covers / "image") == 2 && reason.find("403") != std::string::npos);
+    CHECK(curl_http_get(&reason)(base + "/ok", covers / "image") == 2 && !reason.empty());   // an untrusted certificate, with curl's reason
     std::printf("launcher_catalog_test: real HTTPS transport section ran\n");
   }
   std::printf("launcher_catalog_test: %s\n", failures == 0 ? "ok" : "FAILED");

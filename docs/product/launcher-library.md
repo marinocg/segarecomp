@@ -13,20 +13,20 @@ search text, platform/status filters, sort, grid/list view, scroll position and 
 scenery behind the window. Everything it shows is read from the library file, the build cache or the product: no placeholder values. Text is Inter (Regular and SemiBold) with
 Silkscreen only for headings; the layout scale follows the display's scale and pixel density automatically (the review record `launcher-ux-review.md` states exactly what is and is not verified on which host).
 
-A fresh profile (no settings, library or viewer-settings file) is welcomed with a skippable page (three steps, **Add game**, **Skip to Library**); skipping stores nothing.
+A fresh profile (no settings, library or viewer-settings file) starts with a welcome page: a large area to drop games on, **Choose files** and **Look around first**; skipping stores nothing.
 
 * **Library** - grid or list. Every card or row carries the cover (a game without a cover shows one of four fictional placeholder paintings, picked from its digest, under the platform
   band and a "NO COVER ART" tag; a cover is only ever an image you chose), the name, the platform and region, ONE state (symbol, color and text) and ONE main action.
-  States: *Ready*, *Older version* (an earlier release's verified build still plays), *Not prepared*, *Preparing*, *Queued*, *Failed*, *Game file missing*, *Needs a mapper choice*,
-  *Metadata only*, *Running*. Main actions: *Play*, *Prepare & play*, *Prepare*, *Retry*, *Choose mapper*, *Find game file*, *Cancel* (while preparing), *Unqueue* (while queued). Search (Ctrl+F, Cmd+F on macOS),
+  States: *Ready*, *Older version* (an earlier release's verified build still plays), *Not installed*, *Installing*, *Queued*, *Needs update*, *Failed*, *Game file missing*, *Needs a mapper choice*, *BIOS needed*,
+  *Running*. Main actions: *Play*, *Install & play*, *Install*, *Update*, *Retry*, *Choose mapper*, *Add BIOS*, *Find game file*, *Cancel* (while installing or queued). Search (Ctrl+F, Cmd+F on macOS),
   platform and status filters, sort (last played, title, last built, added, size), favorites and **Select** (multi-select for storage actions and removal). An empty library shows the
-  Add game empty state.
+  drop area. In a tall enough window a strip above the cards offers the last game again and the mods made for your games.
 * **Add game** - drag and drop, or *Choose files* (several files, plain ROMs, `.zip` archives or a Sega CD `.cue`; a controller opens a built-in, root-confined chooser). Nothing is added at
   once: every file is inspected first and listed in a **review** with its verdict (*Valid*, *Needs a choice*, *Already in library*, *Cannot be added*), the reason and the next step.
-  Then you decide: **Add & prepare (N)** adds the selected games and queues one preparation each (one at a time, cancellable, nothing starts playing by itself) or **Add only (N)** keeps
-  them in the library to prepare later; **Cancel** discards the review. **Official mod in the review** ([ADR 0352](../decisions/0352-official-mod-offered-in-the-add-game-review.md)): when the official
+  Then you decide: **Add & install (N)** adds the selected games and queues one preparation each (one at a time, cancellable, nothing starts playing by itself) or **Add only (N)** keeps
+  them in the library to install later; **Cancel** discards the review. **Official mod in the review** ([ADR 0352](../decisions/0352-official-mod-offered-in-the-add-game-review.md)): when the official
   catalog is on, the review brings the catalog list up to date once per session and a Genesis game whose exact image has an official mod shows **Set it up with the official mod: <name> <version>**,
-  ticked. Adding it then downloads that package and opens the ordinary approval sheet; approved, the mod is selected and (**Add & prepare**) the modded version is prepared. Unticked,
+  ticked. Adding it then downloads that package and opens the ordinary approval sheet; approved, the mod is on and (**Add & install**) the modded version is prepared. Unticked,
   declined or failed, the original game is added (and prepared) as usual and the mod stays in its Mods tab. ROM files are added by reference: never copied, moved, modified or uploaded; files are de-duplicated by SHA-256
   (the same game elsewhere only adds a tracked location). **Zipped ROMs**: a `.zip` holding exactly one `.md/.bin/.gen/.smd/.sms`
   (stored or deflate, CRC-checked; no zip64 or encryption) is unpacked once into `<library>/roms/<sha256>.<ext>` and that copy is what the library tracks and builds; the archive is only
@@ -39,16 +39,16 @@ A fresh profile (no settings, library or viewer-settings file) is welcomed with 
   After that a Sega CD game is an ordinary library game with the same cards, states, actions, page, queue and storage actions; only the BIOS / disc rows, *Import / Replace / Verify program*
   (Game > Advanced), *Locate BIOS...* / *Locate disc...* and an *Input recording* section differ. See [sega-cd-play.md](sega-cd-play.md).
 * **Game page** - a header (cover with a pencil to change it, the editable display name, favorite, platform, ONE state pill, one sentence of what happens next and ONE primary action:
-  *Play*, *Prepare & play*, *Prepare*, *Retry*, *Choose mapper*, *Find game file*, *Cancel* or *Unqueue*, with *Prepare again* and **More** beside it) above four tabs:
+  *Play*, *Install & play*, *Install*, *Update*, *Retry*, *Choose mapper*, *Add BIOS*, *Find game file* or *Cancel*, with **More** beside it) above four tabs:
   * **Overview** - notices, the failure card (*What happened*: the reason, what can be done, *View log*, *Game settings*), and rows that open the other tabs.
-  * **Mods** (Genesis; Sega CD experimental) - the per-game installed mods: *No mod (original game)* and each installed mod with a typed status; exactly one is selected; *Install mod...*, approval of native code, *Use this mod*,
-    *Prepare selected mod*, *Play modded game*, remove. See [patch-packages.md](patch-packages.md) and [mod-projects.md](mod-projects.md). The tab explains itself on platforms without mods.
+  * **Mods** - *Original game*, each mod you added and the official ones you can install, each with its state; exactly one is on. *Turn on* / *Use original*, *Add mod file*, *Browse mods*, remove. The page's main button
+    installs and plays what is on. A mod made for another version of the game is listed with the version it needs. See [patch-packages.md](patch-packages.md) and [mod-projects.md](mod-projects.md). The tab explains itself on platforms without mods.
   * **Game settings** - *Preparation - this game* (mode Compatibility | Optimized; **Optimized is the default**, console region USA / Japan / Europe applied at launch, or for Master System the **cartridge
     mapper**: nothing preselected, never guessed; *Advanced build options*: H-interrupt discovery, cartridge hardware Automatic / Standard / Lock-on), recording, the display and audio note (shared
     settings, not per-game: see Settings) and *Library entry - this game* (favorite, cover, display name). A state line says what the executable on disk actually is and whether the selection matches it.
   * **Advanced** - *Build provenance* (ROM SHA-256, build version and toolchain, build identity, effective policy, **Audio implementation**, diagnostics), older versions, the log, the game file
     location and a measured *Storage* card with *Clean intermediates*.
-* **Status** is computed from the build identity, never from a title. The words you see are the library's (*Ready*, *Not prepared*, *Metadata only*, *Out of date*, *Failed*, *Older version*, *Game file missing*, *Needs a mapper choice*);
+* **Status** is computed from the build identity, never from a title. The words you see are the library's (*Ready*, *Not installed*, *Needs update*, *Failed*, *Older version*, *Game file missing*, *Needs a mapper choice*);
   scripts and tests keep the stable technical labels *Ready*, *Not built*, *Metadata only*, *Needs rebuild*, *Build failed*, *Playable (older build)*. *Play* is offered for a build whose identity matches exactly, and for one more case: *Older version* (below).
 * **Playing a build from an earlier release.** Updating Segarecomp changes the build identity (the product tool, release and install path are part of it). The exact identity decides whether generated output
   may be *reused* by a new build, but a finished executable can additionally be *played* when the launcher can establish from the build's own records that it still runs here: a real build
@@ -56,14 +56,17 @@ A fresh profile (no settings, library or viewer-settings file) is welcomed with 
   system and processor and, for Master System, the same declared mapper and profile, for Genesis the same cartridge hardware; a complete recorded policy for the *same mode* the
   game requests now; an H-interrupt discovery setting that matches; an installed SDL3 library; and the host-interface marker `runtime_contract` (recorded by every new build; bumped only when a change would stop an
   already built program from running). Builds made before the marker existed are accepted only from the explicitly listed release (`0.5.0`); a version number
-  alone proves nothing. Everything else fails closed: the game shows *Out of date* with the reason. A playable earlier build shows *Older version*, keeps **Play** as the main action, and **Prepare** (again)
+  alone proves nothing. Everything else fails closed: the game shows *Needs update* with the reason. A playable earlier build shows *Older version*, keeps **Play** as the main action, and **Update**
   is an independent action that is never queued automatically. A cancelled or failed preparation, or a moved ROM file, leaves the earlier build playable. ADR 0138 records the rules.
-* **Preparing** shows the real `@stage` messages (analyze, generate C, compile, link) and the tail of the build log. There is no percentage because the build tool reports none. **Cancel** (library card, game page,
+* **Installing** shows the real `@stage` messages (analyze, generate C, compile, link) and the tail of the build log. There is no percentage because the build tool reports none. **Cancel** (library card, game page,
   menu) stops the running build: the build tool and every compiler process it started are shut down, the attempt's own `.partial` folder is removed, no failed state or `.failed` diagnostics are created, and an
-  earlier completed build of the game stays playable. A cancel that arrives after the build has been published or has failed is refused (that outcome stands). A *queued* game is taken out with **Unqueue**; it has
+  earlier completed build of the game stays playable. A cancel that arrives after the build has been published or has failed is refused (that outcome stands). A *queued* game is taken out with the same **Cancel**; it has
   started nothing. Closing the window still waits for a running build.
-* **Settings** - *General* (library view and sort, compact mode, existing builds, the preparation cleanup policy, covers and metadata consent), *Appearance & Controls* (shared viewer settings: window, picture, widescreen,
+* **Mods** (sidebar) - the official mods: *For your games*, *All* and *Installed*. See [below](#official-mod-catalog-adr-0332-default-on-since-adr-0348).
+* **Settings** - *General* (library view and sort, new versions, the mod catalog, covers), *Appearance & Controls* (shared viewer settings: window, picture, widescreen,
   audio, keyboard and gamepad, and **Input diagnostics**), *Storage & Data* (disk usage, **Clean up** with a truthful plan, and the data location: below) and *Advanced* (build and runtime options, about, effective paths).
+* **Messages** - the round button beside the disk meter lists the notices that have already gone from the screen.
+* **New versions.** Once a day the launcher reads the number of the latest release and shows a notice with a link when it is newer. It downloads nothing. **Settings > General** switches the check off and has *Check now* (ADR 0404).
 
 ## Audio implementation (Genesis, ADR 0291)
 
@@ -88,11 +91,11 @@ still read: they show what they recorded and nothing more (an older native recor
 A [recompilation map](cartridge-recompilation-map.md) lists where the code of one exact cartridge starts. With one, *Optimized* compiles that code and nothing else; without one it works as before. Maps are separate from mods: a game can
 use a map, a mod, both or neither, and one map serves the original game and every mod of it, also one that changes the cartridge data (what it changes is compiled besides). Only a schema 2 patch, which replaces the whole image, builds without the map.
 
-* **Finding it.** *Prepare* in Optimized uses the installed map; when there is none it looks for a `*.map.json` beside the game file and then in the official catalog
+* **Finding it.** *Install* in Optimized uses the installed map; when there is none it looks for a `*.map.json` beside the game file and then in the official catalog
   (`https://marinocg.github.io/segarecomp-patches/maps/genesis/`, only while the online catalog is on). It looks once per session and game; no map, no network and a refused file all lead to an ordinary Optimized build. The map must name the exact
   SHA-256 of the game and match the digest the catalog states. *Cancel* stops the search too.
 * **Choosing.** *Game settings > Preparation > Recompilation map* has the switch (on by default, kept per game, also when no map is installed yet), says where the map came from, and offers *Look for a map* or *Check for another map*.
-* **What is on disk.** The map's digest is part of the build identity. After switching the map the earlier build shows *Older version* and stays playable until the game is prepared again. The state line names a map build
+* **What is on disk.** The map's digest is part of the build identity. After switching the map the earlier build shows *Older version* and stays playable until the game is updated. The state line names a map build
   *Optimized build (recompilation map)*.
 * **When code is missing.** A map can leave out code that a game reaches later. The program then stops with a typed reason, never misbehaves, and the launcher starts the game once more in Compatibility (this holds for every Optimized Genesis build: until now only Master System had it).
 * **Headless.** `--recompilation-map <off|local|online>` with `--build`; the default `local` uses an installed map or one beside the game file and never the network.
@@ -260,24 +263,22 @@ On by default, for new and existing installations. **Settings > General > Online
 `launcher-settings.json`) and while off the launcher makes no request for it. **Restore launcher defaults** turns it on again. The setting of earlier releases
 (`online_catalog`, opt-in) is no longer read or written. When on:
 
-* A game with such an official mod (or an update to an installed one) is marked quietly: a small violet **Mod available** tag on its library card or row, and on its game page an **Official mod available**
-  tag, a dot on the **Mods** tab and a note on the Overview's Mods row. The marks come from the saved copy (showing them uses no network) and disappear once that version is
-  installed or the catalog is turned off.
-* A game's **Mods** tab lists, after your installed mods, the official mods made for that exact image that you can install (**Available to install**, or **Update available**), each with **Install...**. The list comes from the saved copy; **Refresh catalog** on the same tab fetches a newer one. Superseded and older versions appear only on the catalog page.
-* The whole catalog opens with **Browse catalog** in Settings or **Official catalog...** on a game's Mods tab.
-* An **Add game** review with a Genesis game retrieves the catalog list once per launcher session, even with a saved copy, so the review can offer the game's official mod
-  before it is added (ADR 0352).
-* Without a saved copy, opening a game's Mods tab or the catalog page retrieves the catalog **once per launcher session** (with the same progress, Cancel and error
-  messages as **Refresh catalog**). If that fails, the tab and the page say so; nothing retries by itself, and **Refresh / Get catalog** tries again. Otherwise the network
-  is used only by **Get / Refresh catalog** and **Download and review**. Being on never downloads, installs, approves, builds or updates a mod by itself.
+* A game with such an official mod (or an update to an installed one) is marked: a small violet **Mod available** tag on its library card or row, and on its game page an **Official mod available**
+  tag and a dot on the **Mods** tab. The marks come from the saved copy and disappear once that version is installed or the catalog is turned off.
+* **Mods** in the sidebar opens the whole list: one card for each mod, with a picture, one sentence and where it stands (*Works with your copy*, *You have a different version*, *Game not in your library*).
+  A number beside it counts mods that are new for your games since you last looked. A mod's page names the exact file it needs, by its No-Intro name and SHA-256 (**Copy**), and **Check a game file** says
+  what a file on your disk is and which mods are made for it; the file is only read.
+* A game's own **Mods** tab lists, after your mods, the official ones made for that exact image. Replaced and older versions appear only on the Mods page, with *Show replaced versions*.
+* **When the network is used** (ADR 0404): the list is refreshed once a day, when an **Add game** review holds a game it can serve (once per session), the first time a page needs it and no copy is saved, and with
+  **Refresh**. A mod is downloaded only when you press **Install**, the pictures when the Mods page is open. Being on never downloads, installs, approves, builds or updates a mod by itself.
 * Each entry says whether one of your games has the **exact image** it was made for (never matched by title), what it changes, whether it contains executable code, and the publisher's own evidence tier and limitations, which Segarecomp does not check.
-* A download is accepted only from the official repository's release assets over HTTPS, with the published size and SHA-256 and a package that agrees with its catalog entry. It then opens the ordinary approval sheet; declining leaves nothing behind.
+* A download is accepted only from the official repository's release assets over HTTPS, with the published size and SHA-256 and a package that agrees with its catalog entry. It then opens the ordinary approval sheet; declining leaves nothing behind. Approved, the mod is on.
 * **Needs a newer Segarecomp** (catalog format 3, [ADR 0351](../decisions/0351-versioned-catalog-format-3-minimum-product-version-and-data-only-entries.md)): an entry may name the oldest Segarecomp release it works with. If this release is older (a development build reports the project version, 0.1.0) or its version cannot be compared, the entry stays on the catalog page with that reason but is not offered, marked or downloaded; an older version of the same mod that this release meets is offered instead. A mod you already installed stays installed and usable. The requirement is checked only for official catalog offers: a package file you install yourself is not checked.
 * **Data only** entries (ROM data edits, no executable code) install through the same sheet without a code approval.
 * **Compatibility not confirmed** means the entry lists a capability this release does not provide to a mod and the catalog cannot say whether the mod needs it. The downloaded package decides; if it needs it, it is refused before approval and nothing is installed.
 * **Cancel** (or turning the catalog off, which also stops a running catalog retrieval) applies until the approval screen opens: a download that had just finished is discarded too.
 * A newer version is a separate package: you approve it again, it starts with its own saves, and the older one stays installed with its saves, so rolling back is selecting it again. Releases are not signed; see [ADR 0332](../decisions/0332-official-catalog-provenance-updates-and-rollback.md) for what that means.
-* This release reads the format-3 catalog (`catalog/index-3.json`); the format-2 `catalog/index.json` stays published for older releases. If the format-3 document cannot be retrieved, the saved copy is kept and the failure is shown (there is no automatic switch to the older document).
+* This release reads the format-4 catalog (`catalog/index-4.json`, ADR 0404), and `catalog/index-3.json` while the server says there is no format 4. An entry it cannot read is left out; the others stay. If the document cannot be retrieved, the saved copy is kept and the failure is shown.
 * Offline, the saved copy stays readable. Downloads need your system's `curl`. The saved copy and temporary downloads live in `catalog-downloads` in the data folder.
 
 ## Operating the launcher with a gamepad only
@@ -348,19 +349,19 @@ only on an explicit request (see *Covers and metadata provider*). **SDL_GPU is n
 
 ## Patches and variants (SEG-122, ADR 0266)
 
-A Genesis game's page has a **Mods** tab (the Patches / Variants flow, per game; the buttons read *Install mod...*, *Use this mod*, *Use original game*, *Prepare selected mod*, *Play modded game*, *Remove*). A patch is an optional, verified `.segapatch` package (format: `docs/product/patch-packages.md`) that adds a
+A Genesis game's page has a **Mods** tab (the Patches / Variants flow, per game; the buttons read *Add mod file*, *Turn on*, *Use original*, *Remove*). A patch is an optional, verified `.segapatch` package (format: `docs/product/patch-packages.md`) that adds a
 second, separately built version of the same library game. The game stays one library entry. A Master System game's page has the same tab for schema 3 packages (ADR 0364): a package that names a mapper is installed only on a game declared with that mapper, and a package's `[geometry]` range is compiled into the played program, so outside it only the native picture is shown.
 
-* **Install patch...** opens the file chooser (native dialog, or the built-in picker). The package is verified completely against the game's exact original image before
+* **Add mod file** opens the file chooser (native dialog, or the built-in picker). A `.segapatch` can also be dropped anywhere on the window: it is matched to your games by the images it names. The package is verified completely against the game's exact original image before
   anything is installed (ZIP structure, manifest, payload digest, source SHA-256, the delta, the patched image's SHA-256); the sheet shows the name, version, compatibility and
-  the verification result. A package for another game or revision is refused with a plain message. Installing never selects Patched, never builds and never touches the ROM.
-* **Vanilla / Patched** is a selection on the card. Vanilla is exactly the previous behaviour (same build identity, same program). Patched is a separate program built from the
-  verified patched image; it has its own cache entry (the key adds the package identity and the patched image digest), its own build record and its own provenance. The Play
-  button says **Play Vanilla** or **Play Patched** once a patch is installed; **Build patched version** / **Rebuild patched** act on the selected variant. A Patched selection that
-  is not built is simply not playable: nothing falls back to Vanilla while a Patched label is shown.
+  the verification result. A package for another game or revision is refused with a plain message. A mod that is added is turned on (ADR 0404); adding never builds and never touches the ROM.
+* **Vanilla / Patched** is what the page calls *Original game* and the mod that is on. Vanilla is exactly the previous behaviour (same build identity, same program). Patched is a separate program built from the
+  verified patched image; it has its own cache entry (the key adds the package identity and the patched image digest), its own build record and its own provenance. The page's
+  main button (**Play**, **Install & play**, **Update**) acts on what is on. A mod that
+  is not built is simply not playable: nothing falls back to the original game while a mod is shown as on.
 * The patched image is materialized inside the build attempt's own `.partial` folder and removed again; the original ROM is only read. A cancelled or failed build never touches a
   published build (Vanilla's or the patch's).
-* **Remove patch** removes the package and its record and selects Vanilla. The original ROM, the Vanilla build, widescreen preferences, recordings and saves are untouched; the
+* **Remove** removes the package and its record and selects Vanilla. The original ROM, the Vanilla build, widescreen preferences, recordings and saves are untouched; the
   patched build is deleted only when the sheet's checkbox asks for it (the same validated storage executor, restricted to that one build folder).
 * The library file becomes schema 3 once a game has an installed patch, schema 4 once a Sega CD game has one, and schema 5 once a Sega CD game uses the Segarecomp firmware (an earlier release opens it read-only instead of damaging it).
 * A **Sega CD** game uses the same flow with the disc's canonical identity and the BIOS requirement in place of the ROM digest: [Sega CD mods in the launcher](sega-cd-mods.md#in-the-launcher), [ADR 0359](../decisions/0359-sega-cd-mods-in-the-launcher.md).

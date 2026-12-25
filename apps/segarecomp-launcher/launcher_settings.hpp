@@ -28,6 +28,8 @@ struct LauncherSettings {
   // SEG-153-T058 (ADR 0348 supersedes ADR 0332's opt-in): the official mod catalog is ON by default. Only this explicit opt-out (Settings > General) turns it
   // off, and off means no request is ever made for it. Missing or false = on. The legacy SEG-143-T004 `online_catalog` key is neither read nor written.
   bool online_catalog_disabled = false;
+  // ADR 0404: once a day the launcher asks whether a newer release exists and says so. Missing or false = on; the opt-out is stored like the catalog's.
+  bool update_check_disabled = false;
 };
 
 [[nodiscard]] LauncherSettings load_launcher_settings(const std::filesystem::path &file);

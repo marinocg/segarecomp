@@ -99,6 +99,30 @@ inline float paragraph(Ctx &ctx, ImFont *font, float px, ImU32 color, float max_
   return y;
 }
 
+// "Learn more": the long explanation stays behind one short link until it is asked for (open until the window closes).
+inline bool learn_more(Ctx &ctx, const char *id, float max_w, const std::string &text, const char *label = "Learn more") {
+  ImGuiStorage *state = ImGui::GetStateStorage();
+  const ImGuiID key = ImGui::GetID(id);
+  bool open = state->GetBool(key, false);
+  const float px = ctx.u(11.5F), h = ctx.u(20.0F);
+  const char *shown = open ? "Show less" : label;
+  const ImVec2 at = ImGui::GetCursorScreenPos();
+  ImGui::PushID(id);
+  if (nav_button("##more", ImVec2(text_width(ctx.regular, px, shown) + ctx.u(4.0F), h))) { open = !open; state->SetBool(key, open); }
+  const bool hot = ImGui::IsItemHovered(), focused = ImGui::IsItemFocused() && ImGui::GetIO().NavVisible;
+  if (ImGui::IsItemFocused()) focus_id = id;
+  const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  ImGui::PopID();
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  const ImVec2 text_at(at.x, at.y + (h - px) * 0.5F);
+  draw_text(dl, ctx.regular, px, hot ? col::text : rgba(120, 205, 255), text_at, shown);
+  { const float ly = std::round(text_at.y + px + ctx.u(2.0F)), lt = std::max(1.0F, std::round(ctx.u(1.0F))); dl->AddRectFilled(ImVec2(at.x, ly), ImVec2(at.x + text_width(ctx.regular, px, shown), ly + lt), rgba(120, 205, 255, 110)); }
+  if (hot) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  if (focused) focus_ring(ctx, dl, a, b);
+  if (open) paragraph(ctx, ctx.regular, px, col::text2, max_w, text);
+  return open;
+}
+
 inline void label_value(Ctx &ctx, float label_w, float value_w, const char *label, const std::string &value, ImU32 color = col::text) {
   const ImVec2 origin = ImGui::GetCursorScreenPos();
   ImDrawList *dl = ImGui::GetWindowDrawList();

@@ -173,10 +173,10 @@ def main():
         trace = p.run(OPEN + [f"patch_pick {pkg_other}", "frames 12", "expect modal=1", "expect patch_notice=This patch w", "key Escape", "frames 6", "expect patches=0", "quit"])
         check("other game's package", trace)
 
-        # 3. The right package: preview sheet, then install. Nothing is built or selected by installing.
+        # 3. The right package: preview sheet, then install. An added mod is on at once (ADR 0404); nothing is built by installing.
         trace = p.run(OPEN + [f"patch_pick {pkg_a}", "frames 12", "expect modal=1", "key Escape", "frames 6", "expect modal=0", "expect patches=0",
-                              f"patch_pick {pkg_a}", "frames 12", "expect modal=1", "patch_confirm", "frames 20", "expect modal=0", "expect patches=1", "expect variant=vanilla",
-                              "expect patch_notice=Mod installe", "expect status=Ready", "expect patch_built=0", "expect vanilla_ready=1", "quit"])
+                              f"patch_pick {pkg_a}", "frames 12", "expect modal=1", "patch_confirm", "frames 20", "expect modal=0", "expect patches=1", "expect variant=patched",
+                              "expect patch_notice=Synthetic Wi", "expect status=Not built", "expect patch_built=0", "expect vanilla_ready=1", "quit"])
         check("install", trace)
         expect(not any("build=started" in l for l in trace), "installing must not start a build")
         expect((p.lib / "patches" / f"{ident_a}.segapatch").is_file(), "the package is stored under its identity")
@@ -224,7 +224,7 @@ def main():
         # 6b. The Play button's dropdown lists both versions (and offers a build for an unbuilt one).
         trace = p.run(OPEN + ["variant vanilla", "frames 10", "open_play_menu", "frames 12", "menu_items", "quit"])
         items = next((l for l in trace if l.startswith("menu_items")), "")
-        expect("Play Vanilla" in items and "Play Patched" in items, f"the Play dropdown names both versions: {items}")
+        expect("Play the original" in items and "Play modded" in items, f"the Play dropdown names both versions: {items}")
 
         # 7. Persistence: the selection survives a restart.
         check("select patched", p.run(OPEN + ["variant patched", "frames 10", "quit"]))
@@ -250,6 +250,16 @@ def main():
         trace = p.run(OPEN + ["variant patched=1", "frames 10", "build", "wait_idle", "frames 40", "expect build_outcome=ok", "expect status=Ready", "quit"])
         check("second package build", trace)
         expect(len(p.builds()) == 3 and p.lines(p.rom_log)[-1] == fnv(bytes(patched_b)), f"third build compiled package B's image: {p.lines(p.rom_log)[-1:]}")
+
+        # 9b. A package dropped on the window goes to the game it was made for, from any page, and is on once confirmed; one for a game the library does not hold says so.
+        trace = p.run(["frames 10", "expect page=library", f"import_files {pkg_a}", "frames 12", "expect page=details", "expect modal=1", "patch_confirm", "frames 20", "expect patches=2", "expect variant=patched", "quit"])
+        check("dropped package", trace)
+        trace = p.run(["frames 10", f"import_files {pkg_other}", "frames 12", "expect page=library", "expect modal_title=Add the game first", "key Escape", "frames 6", "expect library_size=1", "quit"])
+        check("dropped package without its game", trace)
+        # added while a build runs: it turns on when that build has ended
+        trace = p.run(OPEN + ["variant vanilla", "frames 10", "patch_remove 1", "frames 6", "patch_confirm", "frames 20", "variant patched", "frames 6", "build", "frames 20", f"import_files {pkg_b}", "frames 12", "expect building=1", "patch_confirm", "frames 10",
+                              "expect patches=2", "expect mod_status=selected_prepared,installed_prepared", "cancel_build", "wait_idle", "frames 20", "expect variant=patched", "expect mod_status=installed_prepared,selected_prepared", "quit"], {"FAKE_BUILD_HOLD": str(tmp / "hold"), "FAKE_HOLD_MS": "60000"})
+        check("added during a build", trace)
 
         # 10. Removing a patch: Vanilla, the ROM and the other patch stay; the removed patch's build is deleted only on request.
         trace = p.run(OPEN + ["patch_remove 1", "frames 6", "expect modal=1", "patch_confirm", "frames 30", "expect patches=1", "expect variant=vanilla", "expect status=Ready", "expect vanilla_ready=1", "quit"])
@@ -327,8 +337,8 @@ def main():
         # cancelling the code-bearing sheet installs nothing
         trace = n.run(OPEN + [f"patch_pick {pkg_native}", "frames 12", "expect modal=1", "expect modal_code=1", "patch_cancel", "frames 6", "expect modal=0", "expect patches=0", "quit"])
         check("code-bearing install cancelled", trace)
-        # approving installs it, never builds or selects it
-        trace = n.run(OPEN + [f"patch_pick {pkg_native}", "frames 12", "expect modal=1", "expect modal_code=1", "patch_confirm", "frames 20", "expect patches=1", "expect variant=vanilla", "quit"])
+        # approving installs it and turns it on, never builds it
+        trace = n.run(OPEN + [f"patch_pick {pkg_native}", "frames 12", "expect modal=1", "expect modal_code=1", "patch_confirm", "frames 20", "expect patches=1", "expect variant=patched", "quit"])
         check("native-only install", trace)
         expect(not any("build=started" in l for l in trace), "installing a native package must not start a build")
         catalog = json.loads((n.lib / "library.json").read_text()) if (n.lib / "library.json").exists() else {}

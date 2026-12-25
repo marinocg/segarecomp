@@ -71,13 +71,13 @@
       "role": "legacy large info glyph"
     },
     "ui/icon-*.png": {
-      "count": 28,
+      "count": 29,
       "size": [
         16,
         16
       ],
       "mode": "RGBA",
-      "role": "UI icons (tinted, nearest-neighbour upscaled); byte-identical to the kit's textures/icons/*.png",
+      "role": "UI icons (tinted, nearest-neighbour upscaled); byte-identical to the kit's textures/icons/*.png, except icon-mods.png (drawn for the launcher)",
       "sampling": "nearest"
     },
     "fonts/Inter-Regular.ttf": {

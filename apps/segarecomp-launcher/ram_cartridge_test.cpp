@@ -83,7 +83,7 @@ void test_runs(const fs::path &base) {
 
   scd::RunOptions with;
   with.ram_cartridge = file;
-  expect(scd::ram_cartridge_run_problem(with, 2, scd::SaveOutcome::kept_run_failed).find("Prepare the game again") != std::string::npos && scd::ram_cartridge_run_problem({}, 2, scd::SaveOutcome::not_requested).empty() &&
+  expect(scd::ram_cartridge_run_problem(with, 2, scd::SaveOutcome::kept_run_failed).find("Update the game") != std::string::npos && scd::ram_cartridge_run_problem({}, 2, scd::SaveOutcome::not_requested).empty() &&
              scd::ram_cartridge_run_problem(with, 0, scd::SaveOutcome::stored).empty() && !scd::ram_cartridge_run_problem(with, 0, scd::SaveOutcome::kept_commit_failed).empty(),
          "a program of an earlier release is told apart; a stored cartridge needs no word");
 }

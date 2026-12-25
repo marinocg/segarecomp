@@ -411,6 +411,13 @@
      "sha256": "fbb626e3a05d522b43983c66692332f33dcfcbe767c2827e03c12ef34ba13872",
      "change": "additive",
      "note": "SEG-153-T065 (ADR 0351): catalog_format 3 (catalog/index-3.json) adds the optional per-entry field minimum_product_version (plain MAJOR.MINOR.PATCH) and data-only schema 3 entries. Formats 1 and 2 accept exactly the same fields as before; a publisher keeps the format-2 catalog/index.json free of format-3-only fields for older launchers."
+    },
+    {
+     "revision": 3,
+     "tier": "stable-additive",
+     "sha256": "db9ae1bd2de6552210146e9c6a7e71d0d4977eca60665ecd1d28cb6b8d74d4b4",
+     "change": "additive",
+     "note": "ADR 0404: format 4 adds the optional presentation object and is read leniently (an unknown field is ignored there); formats 1 to 3 keep the exact field set."
     }
    ]
   }

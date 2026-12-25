@@ -27,6 +27,13 @@ Releases are published on the [Releases](../../releases) page. This file records
   an image in their place, or keep them at the edges of a widescreen window. Install them on a game's **Mods** tab as on the other consoles. See [Saturn mods](docs/product/saturn-mods.md) (ADR 0403).
   A package of any console can now also choose the renderer it starts with, and native ABI 2 is at minor 8.
 * **Dither Blending now works in Genesis games whose package draws sprites of its own** in the widescreen columns. It was silently left out there, even when the package turned it on by itself (ADR 0377).
+* **A clearer launcher** (ADR 0404):
+  * **Mods** has its own page, with pictures, one sentence for each mod, and the exact game file each one needs. *Check a game file* tells you what a file is and which mods work with it.
+  * **Drop a `.segapatch` anywhere** to add it. A mod you add is turned on; there is no second step. Executable code still needs your approval.
+  * **New versions and new mods are announced.** Once a day the launcher looks for a newer release and for new mods. Both checks can be switched off in Settings, and neither installs anything.
+  * **Saturn BIOS:** a sheet explains which file is needed and why, and takes it by drag and drop.
+  * **Covers download again** when Libretro's server has lost its files: the mirror is used for them. When it fails, the reason is shown.
+  * Fewer words everywhere: games are *installed* and *updated* instead of prepared and rebuilt, and Settings and the game pages are shorter. The library offers your last game first, and a first start is one large area to drop games on.
 
 ## v0.13.0 (2026-12-23)
 

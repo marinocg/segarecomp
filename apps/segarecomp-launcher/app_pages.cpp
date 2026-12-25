@@ -3,6 +3,7 @@
 #include "app.hpp"
 
 #include "app_helpers.hpp"
+#include "saturn.hpp"
 #include "covers.hpp"
 #include "pixel_assets.hpp"
 
@@ -27,7 +28,7 @@ fs::path from_u8(const std::string &text) { return fs::path(std::u8string(reinte
 // ---------------------------------------------------------------- import
 
 void App::draw_import(float w, float h) {
-  page_header(ctx_, w, "ADD GAME", "Choose or drop your game files; you review them before anything is added.");
+  page_header(ctx_, w, "ADD GAME", "Drop your game files or choose them. You see what was found before anything is added.");
   draw_import_body(w, h);
 }
 
@@ -39,14 +40,14 @@ void App::draw_review(float w) {
   heading(ctx_, "REVIEW");
   paragraph(ctx_, ctx_.bold, ctx_.u(13.0F), col::text, w, review_summary());
   paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, w,
-            "Add & prepare builds a playable version on this computer, one game at a time (several minutes each); you can cancel at any time. Add only keeps the game in your library to prepare later. Nothing starts playing by itself, and your original files are never changed.");
+            "Installing takes a few minutes per game and can be cancelled. Your own files are never changed.");
   if (std::any_of(review_.begin(), review_.end(), [&](const ReviewItem &i) { return review_offer(i) != nullptr; }))
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), rgba(190, 160, 255), w, "A game with an official mod is set up with it: you approve the mod first. Untick it to add the original only; the mod stays in the game's Mods tab.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), rgba(190, 160, 255), w, "A mod is available. Untick it to install the original game; you can add the mod later.");
   if (std::any_of(review_.begin(), review_.end(), [](const ReviewItem &i) { return i.sega_cd; }))
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::warn, w, "Sega CD support is experimental: a successful preparation does not mean the whole game is playable. Your disc (and your BIOS, if you use one) is only referenced by path, never copied, uploaded or shipped.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::warn, w, "Sega CD support is experimental: some games stop or misbehave. Your disc and BIOS stay where they are.");
   ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
   const float bh = ctx_.u(36.0F);
-  const std::string prepare_label = preparable > 0 ? "Add & prepare (" + std::to_string(preparable) + ")" : std::string("Add & prepare");
+  const std::string prepare_label = preparable > 0 ? "Add & install (" + std::to_string(preparable) + ")" : std::string("Add & install");
   const std::string add_label = "Add only" + (addable > 0 ? " (" + std::to_string(addable) + ")" : std::string());
   const float pw = std::max(ctx_.u(170.0F), text_width(ctx_.bold, ctx_.u(13.0F), prepare_label.c_str()) + ctx_.u(56.0F)), aw = std::max(ctx_.u(120.0F), text_width(ctx_.bold, ctx_.u(13.0F), add_label.c_str()) + ctx_.u(40.0F));
   if (button(ctx_, "review_prepare", prepare_label.c_str(), ImVec2(pw, bh), Style::primary, preparable > 0 && !import_job_.valid() && !scd_inspect_job_.valid())) commit_review(true);
@@ -78,8 +79,11 @@ void App::draw_review(float w) {
     // the official mod for this exact image (or that one is being looked for): offered from the first moment, set up with the game unless unticked
     const remote::Entry *offer = review_offer(item);
     const bool looking = offer == nullptr && catalog_job_.valid() && catalog_review_attempted_ && item.verdict == ReviewItem::Verdict::valid && !item.sega_cd && item.rom.platform_id == "genesis";
+    const bool saturn_step = item.rom.platform_id == "saturn" && item.verdict == ReviewItem::Verdict::valid;   // the BIOS every Saturn game needs, asked for here instead of in the middle of the install
+    if (saturn_step && saturn_firmware_known_ < 0) saturn_firmware_known_ = saturn::Firmwares(library_dir_).empty() ? 0 : 1;
+    const float saturn_h = saturn_step ? ctx_.u(42.0F) : 0.0F;
     const float mod_h = offer != nullptr ? ctx_.u(62.0F) : (looking ? ctx_.u(20.0F) : 0.0F);
-    const float rh = ctx_.u(34.0F) + static_cast<float>(lines.size()) * ctx_.u(15.0F) + bios_h + mod_h;
+    const float rh = ctx_.u(34.0F) + static_cast<float>(lines.size()) * ctx_.u(15.0F) + bios_h + mod_h + saturn_h;
     card(ctx_, dl, a, ImVec2(a.x + w, a.y + rh));
     ImGui::PushID(static_cast<int>(i));
     if (item.selectable()) {
@@ -106,14 +110,25 @@ void App::draw_review(float w) {
       draw_text(dl, ctx_.bold, tag_px, rgba(190, 160, 255), ImVec2(tag_x, p0.y + ctx_.u(10.0F)), tag);
       ImGui::SetCursorScreenPos(ImVec2(p0.x + ctx_.u(10.0F), p0.y + ctx_.u(6.0F)));
       const float label_w = tag_x - ctx_.u(24.0F) - (p0.x + ctx_.u(10.0F)) - ctx_.u(26.0F);
-      const std::string label = ellipsize(ctx_.regular, ctx_.u(13.0F), label_w, "Set it up with " + offer->name + " " + offer->version);
+      const std::string label = ellipsize(ctx_.regular, ctx_.u(13.0F), label_w, "Include " + (offer->shown.title.empty() ? offer->name : offer->shown.title + ": " + offer->shown.summary));
       checkbox(ctx_, "with_mod", label.c_str(), &item.with_mod);
-      const std::string note = offer->executable_code ? "Contains C source code. You approve this exact package before it is installed." : "Data only, no code. You review it before it is installed.";
+      const std::string note = offer->executable_code ? "Contains code that runs on your computer. You approve it first." : "No code. You see what it is before it is added.";
       draw_text(dl, ctx_.regular, ctx_.u(11.0F), col::text2, ImVec2(p0.x + ctx_.u(36.0F), p0.y + ctx_.u(32.0F)), ellipsize(ctx_.regular, ctx_.u(11.0F), p1.x - p0.x - ctx_.u(46.0F), note).c_str());
       ly += ctx_.u(62.0F);
     } else if (looking) {
       draw_text(dl, ctx_.regular, ctx_.u(11.5F), col::info, ImVec2(a.x + text_x, ly + ctx_.u(2.0F)), "Looking for an official mod for this game...");
       ly += ctx_.u(18.0F);
+    }
+    if (saturn_step) {
+      const bool known = saturn_firmware_known_ == 1;
+      tone_mark(ctx_, dl, ImVec2(a.x + text_x + ctx_.u(8.0F), ly + ctx_.u(20.0F)), ctx_.u(15.0F), known ? col::ok : col::warn);
+      draw_text(dl, ctx_.regular, ctx_.u(12.0F), known ? col::text2 : col::warn, ImVec2(a.x + text_x + ctx_.u(22.0F), ly + ctx_.u(13.0F)),
+                ellipsize(ctx_.regular, ctx_.u(12.0F), text_w - ctx_.u(160.0F), known ? "Saturn BIOS added." : "Needs your Saturn BIOS. You add it once.").c_str());
+      if (!known) {
+        ImGui::SetCursorScreenPos(ImVec2(a.x + text_x + text_w - ctx_.u(130.0F), ly + ctx_.u(5.0F)));
+        if (button(ctx_, "add_saturn_bios", "Add BIOS", ImVec2(ctx_.u(130.0F), ctx_.u(30.0F)), Style::primary, true, ctx_.icon("folder"))) saturn_ask_review_firmware();
+      }
+      ly += ctx_.u(42.0F);
     }
     if (!item.entry_id.empty()) {
       ImGui::SetCursorScreenPos(ImVec2(a.x + w - btn_w - ctx_.u(10.0F), a.y + ctx_.u(8.0F)));
@@ -181,7 +196,7 @@ void App::draw_import_body(float w, float h) {
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ctx_.u(34.0F)));
     ImGui::Dummy(ImVec2(w, 1));
   }
-  if (review_.empty()) paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::dim, w, "Files are added by reference: Segarecomp never modifies or uploads your originals. A ZIP archive is read without modification and its game is copied into your local library. The same game is recognised by its content, so adding it twice never creates a copy. A Saturn disc is added from its .chd, .cue or .iso. A Sega CD disc is added from its .cue (the track files stay beside it). It runs with your own BIOS image. Without one you can choose the experimental Segarecomp firmware, which is not generally compatible; your files stay where they are.");
+  if (review_.empty()) learn_more(ctx_, "more_import", w, "Your files stay where they are: Segarecomp only reads them, and never changes or uploads them. The game inside a ZIP is copied to your library. Adding the same game twice makes no second copy. A Sega CD disc is its .cue with the track files beside it; a Saturn disc is a .chd, .cue or .iso.", "About your files");
 }
 
 // ---------------------------------------------------------------- storage
@@ -389,7 +404,7 @@ void App::draw_storage(float w, float h) {
 // ---------------------------------------------------------------- settings
 
 void App::draw_settings(float full_w, float h) {
-  page_header(ctx_, full_w, "SETTINGS", "General, appearance and controls, storage and data, and advanced options.");
+  page_header(ctx_, full_w, "SETTINGS", "");
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const bool narrow = full_w < ctx_.u(760.0F);
   const float tabs_w = narrow ? 0.0F : ctx_.u(176.0F), tab_gap = narrow ? 0.0F : ctx_.u(18.0F);
@@ -465,6 +480,20 @@ void App::draw_settings(float full_w, float h) {
   (void)next_row;
   if (settings_tab_ == 0) {
     // ---------------------------------------------------------------- General
+    section("UPDATES");
+    {
+      bool daily = !settings_.update_check_disabled;
+      if (toggle(ctx_, "update_check", "Tell me about new versions", &daily, ctx_.u(420.0F))) { settings_.update_check_disabled = !daily; save = true; }
+      if (button(ctx_, "check_version", "Check now", ImVec2(ctx_.u(130.0F), ctx_.u(28.0F)), Style::secondary, !version_job_.valid())) check_version_now();
+      const bool newer = news::newer_known(news_, remote::running_product_version());
+      if (newer) {
+        ImGui::SameLine(0.0F, ctx_.u(8.0F));
+        if (button(ctx_, "get_version", ("Get " + news_.latest).c_str(), ImVec2(ctx_.u(130.0F), ctx_.u(28.0F)), Style::primary)) SDL_OpenURL(news::release_page(news_.latest).c_str());
+      }
+      paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, !version_note_.empty() ? version_note_ : "You have " + std::string(SEGARECOMP_LAUNCHER_VERSION) + ". Nothing is installed without you.");
+      learn_more(ctx_, "more_updates", w, "Once a day the launcher asks GitHub for the name of the newest release. Nothing about you or your games is sent.");
+    }
+    ImGui::Dummy(ImVec2(1, ctx_.u(14.0F)));
     section("LIBRARY");
     row_label("View");
     int view = settings_.view == "list" ? 1 : 0;
@@ -479,40 +508,39 @@ void App::draw_settings(float full_w, float h) {
     row_label("Layout");
     if (toggle(ctx_, "compact", "Compact mode (smaller cards and text)", &settings_.compact, ctx_.u(420.0F))) save = true;
     ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
-    row_label("Existing builds");
-    if (toggle(ctx_, "adopt", "At start, adopt finished builds found in the cache folder", &settings_.adopt_cache_on_start, ctx_.u(420.0F))) save = true;
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Reads only the Segarecomp cache folder (never your disks). No ROM is ever searched for: use Import ROM or drop files. Adopted builds have no ROM path until you Locate ROM.");
+    row_label("Games already installed");
+    if (toggle(ctx_, "adopt", "Add games I installed before when the launcher starts", &settings_.adopt_cache_on_start, ctx_.u(420.0F))) save = true;
+    learn_more(ctx_, "more_adopt", w, "Looks only in the Segarecomp data folder, never on your disks. A game found this way asks for its file when it needs one.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
-    row_label("ROM links");
+    row_label("Game files");
     std::size_t missing = 0;
     for (const auto &[id, info] : statuses_) if (info.rom_missing) ++missing;
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    draw_text(dl, ctx_.regular, ctx_.u(12.0F), col::text, ImVec2(p.x, p.y + ctx_.u(8.0F)), (std::to_string(catalog_.entries().size()) + " game(s), " + std::to_string(missing) + " without a reachable ROM").c_str());
+    draw_text(dl, ctx_.regular, ctx_.u(12.0F), col::text, ImVec2(p.x, p.y + ctx_.u(8.0F)), (std::to_string(catalog_.entries().size()) + (catalog_.entries().size() == 1 ? " game, " : " games, ") + std::to_string(missing) + " with a missing file").c_str());
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ctx_.u(28.0F)));
-    if (button(ctx_, "recheck", "Re-check", ImVec2(ctx_.u(110.0F), ctx_.u(28.0F)), Style::secondary)) { request_status_refresh(); toast("Checking ROM links..."); }
+    if (button(ctx_, "recheck", "Check again", ImVec2(ctx_.u(130.0F), ctx_.u(28.0F)), Style::secondary)) { request_status_refresh(); toast("Checking game files..."); }
     ImGui::Dummy(ImVec2(1, ctx_.u(14.0F)));
-    section("ONLINE MOD CATALOG");
+    section("MODS");
     {
       bool online = catalog_enabled();
-      if (toggle(ctx_, "online_catalog", "Online mod catalog (official patches)", &online, ctx_.u(420.0F))) catalog_set_enabled(online);
-      paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "On (default): a game's Mods tab also lists the official mods you can install on it. Segarecomp reads the official catalog from marinocg.github.io once when you first open a Mods tab or the catalog without a saved copy, and again only when you press Refresh; it downloads a package from its GitHub releases only when you choose one (your system's curl, HTTPS only). No game data, names or hashes are sent. Nothing is installed without your approval, and nothing updates by itself. Off: Segarecomp contacts nothing for mods.");
-      if (button(ctx_, "open_catalog", "Browse catalog", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::secondary, catalog_enabled())) open_catalog({});
+      if (toggle(ctx_, "online_catalog", "Show official mods and tell me about new ones", &online, ctx_.u(420.0F))) catalog_set_enabled(online);
+      learn_more(ctx_, "more_catalog", w, "The list of mods is read from marinocg.github.io once a day. A mod is downloaded only when you install it, and checked before it is used. Nothing about you or your games is sent.");
+      if (button(ctx_, "open_catalog", "Browse mods", ImVec2(ctx_.u(170.0F), ctx_.u(30.0F)), Style::secondary, catalog_enabled())) open_catalog({});
     }
     ImGui::Dummy(ImVec2(1, ctx_.u(14.0F)));
-    section("PREPARATION");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w, "Adding a game never starts a build by itself: in Add game you choose Add & prepare or Add only each time (a prepared game can always be rebuilt from its page). Your choices for what happens after a build finishes:");
+    section("INSTALLING GAMES");
     ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
-    row_label("Recompiling");
-    if (toggle(ctx_, "keep_old", "Keep old build artifacts when a game is recompiled", &settings_.keep_old_artifacts, ctx_.u(420.0F))) save = true;
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Off (default): after a successful recompile the game's older builds (earlier releases, options or modes) are deleted; the new build stays. Turn it on to keep them, e.g. to switch back to an earlier build without recompiling.");
+    row_label("After an update");
+    if (toggle(ctx_, "keep_old", "Keep the previous build of a game", &settings_.keep_old_artifacts, ctx_.u(420.0F))) save = true;
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Off: the previous build is deleted when the new one is ready.");
     ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
-    row_label("After a successful build");
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Default: Never. Files made while preparing a game (generated C, object files, logs) are kept; they only take disk space and the playable game never depends on them. Your game files and saves are never touched by this setting.");
+    row_label("Free disk space after installing");
+    learn_more(ctx_, "more_cleanup", w, "Installing a game leaves working files behind: generated C, object files and logs. A game never needs them to run. Your game files and saves are never touched.");
     ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
     int mode = 0;
     static const char *modes[] = {"never", "intermediates", "keep_last_n", "soft_limit"};
     for (int i = 0; i < 4; ++i) if (settings_.cleanup.mode == modes[i]) mode = i;
-    if (segmented(ctx_, "cleanup", {"Never", "Remove intermediates", "Keep last N builds", "Soft limit and ask"}, &mode, 0.0F)) { settings_.cleanup.mode = modes[mode]; save = true; soft_limit_exceeded_ = false; if (mode >= 2) request_scan(); }
+    if (segmented(ctx_, "cleanup", {"Never", "Remove working files", "Keep the newest games", "Ask above a limit"}, &mode, 0.0F)) { settings_.cleanup.mode = modes[mode]; save = true; soft_limit_exceeded_ = false; if (mode >= 2) request_scan(); }
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     if (settings_.cleanup.mode == "keep_last_n") {
       row_label("Keep newest");
@@ -535,12 +563,8 @@ void App::draw_settings(float full_w, float h) {
     }
     paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), settings_.cleanup.mode == "keep_last_n" ? col::warn : col::text2, w, describe_policy(settings_.cleanup));
     ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
-    section("METADATA & COVERS");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w, "Titles come from the ROM header or file name and can be renamed on the game's page. Covers are images you choose or download from Libretro; the placeholder is shown otherwise.");
-    ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
-    row_label("Online lookup");
-    paragraph(ctx_, ctx_.bold, ctx_.u(13.0F), col::info, w, "Libretro box art, on request only");
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::text2, w, "A newly added game's cover is looked up automatically (silently skipped when none is found or the network is unavailable); you can also ask: 'Download cover (Libretro)' in a game's menu, or the button below. Set SEGARECOMP_NO_COVER_FETCH=1 to disable the automatic lookup. Only the thumbnail file name (the game's title and region) is requested, over HTTPS, through this computer's curl; no ROM bytes or hashes are ever sent. Every image is checked like a local one before it is used.");
+    section("COVERS");
+    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w, "A new game gets its box art by itself. You can always choose your own picture on the game's page.");
     {
       std::size_t without = 0;
       std::vector<std::string> ids;
@@ -552,39 +576,33 @@ void App::draw_settings(float full_w, float h) {
         start_cover_download(ids);
     }
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
-    row_label("Provider");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text, w - lw, "Libretro thumbnails (thumbnails.libretro.com, or its libretro-thumbnails mirror on raw.githubusercontent.com when it cannot be reached): Named_Boxarts under 'Sega - Mega Drive - Genesis', 'Sega - Master System - Mark III' and 'Sega - Mega-CD - Sega CD'. Images belong to their rights holders and the provider's terms apply; Segarecomp bundles none.");
-    row_label("Preferred regions");
+    row_label("Region order for box art");
     {
       std::string text;
       for (const auto &r : settings_.preferred_regions) text += (text.empty() ? "" : " > ") + r;
       const ImVec2 p = ImGui::GetCursorScreenPos();
       draw_text(dl, ctx_.regular, ctx_.u(12.0F), col::text, ImVec2(p.x, p.y + ctx_.u(8.0F)), text.c_str());
       ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ctx_.u(28.0F)));
-      if (button(ctx_, "rot", "Rotate order", ImVec2(ctx_.u(140.0F), ctx_.u(28.0F)), Style::secondary)) { std::rotate(settings_.preferred_regions.begin(), settings_.preferred_regions.begin() + 1, settings_.preferred_regions.end()); save = true; }
+      if (button(ctx_, "rot", "Change order", ImVec2(ctx_.u(140.0F), ctx_.u(28.0F)), Style::secondary)) { std::rotate(settings_.preferred_regions.begin(), settings_.preferred_regions.begin() + 1, settings_.preferred_regions.end()); save = true; }
       ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
     }
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Orders the regions when a game's box art is looked up ('Title (USA)', 'Title (Europe)', ...). A beta, prototype or unlicensed cover is chosen only when nothing else exists.");
+    learn_more(ctx_, "more_covers", w, "Box art comes from Libretro (thumbnails.libretro.com, or its copy on raw.githubusercontent.com). Only the title and region of a game are sent, never the game or its hash. Images belong to their owners. SEGARECOMP_NO_COVER_FETCH=1 turns the automatic download off.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
-    row_label("Offline");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w - lw, "Everything else works offline. Covers are stored in the covers folder next to the library and survive cleanups; removing a cover returns the placeholder.");
     if (button(ctx_, "open_covers", "Open covers folder", ImVec2(ctx_.u(200.0F), ctx_.u(30.0F)), Style::secondary, true, ctx_.icon("folder"))) { std::error_code ec; fs::create_directories(covers_dir_, ec); SDL_OpenURL(("file://" + u8s(covers_dir_)).c_str()); }
     ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
     section("RESET");
-    if (button(ctx_, "restore", "Restore launcher defaults", ImVec2(ctx_.u(260.0F), ctx_.u(32.0F)), Style::secondary)) { modal_ = Modal{}; modal_.kind = Modal::Kind::restore_defaults; modal_.title = "Restore launcher defaults?"; }
+    if (button(ctx_, "restore", "Restore defaults", ImVec2(ctx_.u(200.0F), ctx_.u(32.0F)), Style::secondary)) { modal_ = Modal{}; modal_.kind = Modal::Kind::restore_defaults; modal_.title = "Restore launcher defaults?"; }
     if (w > ctx_.u(480.0F)) ImGui::SameLine(0.0F, ctx_.u(10.0F));
     if (button(ctx_, "clear_lib", "Clear library...", ImVec2(ctx_.u(200.0F), ctx_.u(32.0F)), Style::danger, !catalog_.entries().empty())) { modal_ = Modal{}; modal_.kind = Modal::Kind::clear_library; modal_.title = "Clear the whole library?"; }
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Restoring defaults and clearing the library are separate actions. Neither deletes ROMs or build folders.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Neither deletes game files, builds or saves.");
   } else if (settings_tab_ == 1) {
     // ---------------------------------------------------------------- Appearance & Controls
     section("INTERFACE");
     row_label("Size");
     if (toggle(ctx_, "compact", "Compact mode (smaller cards and text)", &settings_.compact, ctx_.u(420.0F))) save = true;
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "The interface scale follows the display's scale and pixel density automatically; Compact mode is the only size choice, and it also applies to the Library.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     section("WINDOW & PICTURE");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::warn, w, "SDL_Renderer presentation; SDL_GPU is not implemented. Audio uses the default output device; device selection is not implemented.");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w, "These are the same settings as the game's in-game menu (Esc), stored in the viewer settings file. They apply the next time a game starts. Widescreen choices here are only the defaults for games that have none of their own; changing them in a game's menu saves them for that game only. Key and gamepad bindings are remapped in the game's Controls page.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Used the next time a game starts. Esc in a game changes the same settings.");
     ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
     bool v_changed = false;
     SvVideoSettings &v = viewer_settings_.video;
@@ -604,7 +622,7 @@ void App::draw_settings(float full_w, float h) {
     int wide = static_cast<int>(v.widescreen);
     if (segmented(ctx_, "ws", {"Original", "Extended Backgrounds", "Enhanced Widescreen"}, &wide, 0.0F)) { v.widescreen = static_cast<SvWidescreenMode>(wide); v_changed = true; }
     paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::text2, w, sv_widescreen_description(v.widescreen));
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Widescreen changes the presentation only, not the console's native resolution. Support depends on the platform and the game; an unsupported mode falls back to the original picture, and the game's Video page says so. A program built before widescreen support needs rebuilding to use it.");
+    learn_more(ctx_, "more_wide", w, "Widescreen changes the picture, not the game. When a game does not support a mode you see the original picture. Each game keeps its own choice once you change it in its menu.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     row_label("Widescreen width");
     if (button(ctx_, "wsw_minus", "-", ImVec2(ctx_.u(34.0F), ctx_.u(28.0F)), Style::secondary)) { v.widescreen_width = std::max(0, v.widescreen_width - 5); v_changed = true; }
@@ -612,7 +630,6 @@ void App::draw_settings(float full_w, float h) {
     { char ratio[24]; const ImVec2 p = ImGui::GetCursorScreenPos(); sv_widescreen_width_text(v.widescreen_width, ratio, sizeof ratio);
       draw_text(dl, ctx_.bold, ctx_.u(13.0F), col::text, ImVec2(p.x, p.y + ctx_.u(7.0F)), (std::string(ratio) + " (" + std::to_string(v.widescreen_width) + "%)").c_str()); ImGui::SetCursorScreenPos(ImVec2(p.x + ctx_.u(150.0F), p.y)); }
     if (button(ctx_, "wsw_plus", "+", ImVec2(ctx_.u(34.0F), ctx_.u(28.0F)), Style::secondary)) { v.widescreen_width = std::min(100, v.widescreen_width + 5); v_changed = true; }
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Target aspect between 4:3 and 16:9 when a widescreen mode is on. This is the default for games without their own setting; each game keeps its own Widescreen Mode, Side Presentation and Width from its in-game Video & Display page.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     row_label("Widescreen aspect");
     {   // SEG-139: the exact display aspect, 4:3 through 32:9. "Slider" keeps the width above; "Custom" is any ratio in between (hundredths, stored as N:100), with its own stepper.
@@ -645,24 +662,22 @@ void App::draw_settings(float full_w, float h) {
           ImGui::SetCursorScreenPos(ImVec2(p.x + ctx_.u(150.0F), p.y)); }
         ImGui::SameLine(0.0F, ctx_.u(6.0F));
         if (button(ctx_, "wsr_plus", "+", ImVec2(ctx_.u(34.0F), ctx_.u(28.0F)), Style::secondary)) { v.widescreen_ratio = SvDisplayRatio{clamp_custom(hv + 5), 100}; v_changed = true; }
-        paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Custom aspect in steps of 0.05, from 1.34:1 to 3.55:1.");
       }
-      if (viewer_settings_.ratio_rejected) paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "The saved widescreen aspect was not a ratio between 4:3 and 32:9 and was ignored; pick one above to replace it.");
+      paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "The saved aspect was not between 4:3 and 32:9. Pick one above.");
     }
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "A fixed aspect (4:3 to 32:9) replaces the width above. Beyond 16:9 the extra area shows more of the game's own background and sprites, never new gameplay. A patch that declares a narrower supported range is shown the native picture only outside it (the in-game Video page says so).");
+    learn_more(ctx_, "more_aspect", w, "A fixed aspect replaces the width above. Beyond 16:9 the sides show more of the game's own background and sprites. A mod that supports a narrower picture shows the original beyond its limit.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     row_label("Side presentation");
     int side_style = static_cast<int>(v.widescreen_side_style);
     if (segmented(ctx_, "ss", {"Comfort", "Borders", "Raw Extension"}, &side_style, 0.0F)) { v.widescreen_side_style = static_cast<SvSideStyle>(side_style); v_changed = true; }
     paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::text2, w, sv_side_style_description(v.widescreen_side_style));
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Only the extra side area is affected, never the game picture or the game. Comfort and Borders are decorative and do not add gameplay visibility; a verified game-specific widescreen mode is always shown in full under Comfort.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     row_label("Display preset");
     int preset = static_cast<int>(std::min<int>(v.preset, SV_CRT_ARCADE));
     if (segmented(ctx_, "pr", {"Pixel Perfect", "CRT Soft", "CRT Classic", "CRT Arcade"}, &preset, 0.0F)) { sv_apply_crt_preset(&v, static_cast<SvCrtPreset>(preset)); v_changed = true; }
     if (v.preset == SV_CRT_CUSTOM) paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Custom tuning is active (set in the game's Video page).");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
-    row_label("Presentation");
+    row_label("Smoothness");
     if (toggle(ctx_, "vs", "VSync", &vsync, ctx_.u(150.0F))) { v.vsync = vsync; v_changed = true; }
     if (w > ctx_.u(360.0F)) ImGui::SameLine(0.0F, ctx_.u(18.0F));
     if (toggle(ctx_, "fp", "FPS counter", &fps, ctx_.u(190.0F))) { v.show_fps = fps; v_changed = true; }
@@ -670,7 +685,7 @@ void App::draw_settings(float full_w, float h) {
     row_label("Rewind pictures");
     int rewind_low = viewer_settings_.rewind_low != 0 ? 1 : 0;
     if (segmented(ctx_, "rw", {"Full resolution", "Low resolution"}, &rewind_low, ctx_.u(150.0F))) { viewer_settings_.rewind_low = rewind_low; v_changed = true; }
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::text2, w, "The pictures of the last minute shown when you rewind, and of save states. Full resolution shows them as the game drew them; low resolution uses a little less memory. Also in a game's System page.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Low resolution uses a little less memory.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     section("AUDIO");
     row_label("Volume");
@@ -681,12 +696,11 @@ void App::draw_settings(float full_w, float h) {
     ImGui::SameLine(0.0F, ctx_.u(14.0F));
     if (toggle(ctx_, "mu", "Mute", &muted, ctx_.u(120.0F))) { viewer_settings_.audio.muted = muted; v_changed = true; }
     ImGui::Dummy(ImVec2(1, ctx_.u(10.0F)));
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Volume is playback gain only; the console's generated sound is unchanged. Genesis has two ports (Player 2: I/K/J/L, U/O/P, Right Shift); Master System Player 2 uses the same keys. The Master System Pause button is P, separate from the menu key (Esc).");
     if (button(ctx_, "viewer_defaults", "Restore video and audio defaults", ImVec2(ctx_.u(300.0F), ctx_.u(30.0F)), Style::secondary)) { SvVideoSettings keep = v; sv_video_defaults(&v); v.window_w = keep.window_w; v.window_h = keep.window_h; viewer_settings_.audio.volume = 100; viewer_settings_.audio.muted = 0; v_changed = true; }
     if (v_changed) viewer_settings_changed();
     section("KEYBOARD & GAMEPAD");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w, "In the launcher: arrow keys or the D-pad move; Enter or A (South) activates; Esc or B (East) goes back; Tab switches between the sidebar and the page. A controller needs no setup to navigate; if one is not recognised, use Input diagnostics below.");
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "In a game, Esc (or Back / Home on a controller) opens the pause menu, where key and button assignments are changed; they are stored in the same viewer settings file as the defaults above.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Arrow keys or D-pad move, Enter or A selects, Esc or B goes back, Tab jumps to the sidebar.");
+    learn_more(ctx_, "more_keys", w, "In a game, Esc (Back or Home on a controller) opens the menu where keys and buttons are changed. Player 2 on a keyboard uses I J K L, U O P and Right Shift. The Master System Pause button is P.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     section_end();
     draw_input_diagnostics(w_outer);
@@ -704,8 +718,7 @@ void App::draw_settings(float full_w, float h) {
     if (report_valid_ && report_.free_bytes < (2ULL << 30U)) paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::err, w, "Low disk space: builds need room for generated code and objects.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     section("CLEAN UP");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w, "Clear the shared compiler cache, remove build intermediates or old builds, clean failed or abandoned builds, or keep a game's metadata only. Every plan shows what it will delete and the bytes it frees before anything happens, and nothing is deleted without your confirmation.");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::ok, w, "Never touched by ordinary cleanup, and never at your current location: your ROM and disc files, save data and save states, input recordings, covers, mod approvals, the library and these settings. The only exception is the optional removal of already-moved, verified old copies at a previous location after a data move.");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "See what takes space and delete what you do not need. You confirm everything first.");
     ImGui::Dummy(ImVec2(1, ctx_.u(4.0F)));
     if (button(ctx_, "go_storage", "Review usage and clean up", ImVec2(ctx_.u(250.0F), ctx_.u(32.0F)), Style::primary, true, ctx_.icon("storage"))) go(Page::storage);
     if (settings_focus_storage_) {   // Back from the cleanup page lands here again
@@ -715,6 +728,7 @@ void App::draw_settings(float full_w, float h) {
       fg.NavCursorVisible = true;
       fg.NavHighlightItemUnderNav = true;
     }
+    learn_more(ctx_, "more_clean", w, "Cleaning never touches game files, saves, save states, recordings, covers, mods or settings. The one exception is the old copy left behind by a data move, which you can remove once it is verified.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     section("DATA LOCATION");
     // SEG-150-T009 (ADR 0317): where the data lives, how much of it is kept versus rebuildable, and the control that moves it (disabled, with the reason, under an environment override).
@@ -741,8 +755,8 @@ void App::draw_settings(float full_w, float h) {
     label_value(ctx_, lw, vw, "Library (kept)", u8s(ep.library) + (ep.library_overridden ? "  - set by SEGARECOMP_LIBRARY_DIR" : "  - library folder inside the data folder"));
     if (inventory_valid_ && !env_governed && inventory_.areas.size() > 0) {
       std::size_t kept_files = inventory_.items.size();
-      label_value(ctx_, lw, vw, "Your data", std::to_string(kept_files) + (kept_files == 1 ? " file, " : " files, ") + format_bytes(inventory_.durable_bytes) + "  - catalog, settings, covers, mods, saves, recordings, ROMs unpacked from ZIPs; this is what a move copies");
-      label_value(ctx_, lw, vw, "Rebuildable", format_bytes(inventory_.regenerable_bytes) + "  - prepared games, compiler cache and downloads; a move does not copy them");
+      label_value(ctx_, lw, vw, "Your data", format_bytes(inventory_.durable_bytes) + " in " + std::to_string(kept_files) + (kept_files == 1 ? " file" : " files"));
+      label_value(ctx_, lw, vw, "Rebuildable", format_bytes(inventory_.regenerable_bytes) + " (installed games and working files)");
     } else if (!env_governed) {
       label_value(ctx_, lw, vw, "Your data", inventory_job_.valid() ? "measuring..." : "not measured", col::dim);
     }
@@ -759,7 +773,7 @@ void App::draw_settings(float full_w, float h) {
       paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::warn, w, t.what);
       paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, w, t.next);
     } else {
-      paragraph(ctx_, ctx_.regular, ctx_.u(11.5F), col::text2, w, "Move your library, saves, mods and settings to another folder or drive. You see exactly what moves and what it needs first, your current data is kept, and nothing is deleted automatically.");
+      paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Move everything to another folder or drive. Your current data is kept until you delete it.");
     }
     if (button(ctx_, "dm_change", move_active ? "Show progress" : "Change data location...", ImVec2(ctx_.u(250.0F), ctx_.u(32.0F)), Style::secondary, (env_governed || unavailable_saved) ? false : true, ctx_.icon("folder"))) go(Page::data_location);
     if (settings_focus_move_) {   // Back from the data-location page lands here again
@@ -778,7 +792,7 @@ void App::draw_settings(float full_w, float h) {
       if (button(ctx_, "dm_prev_keep", "Keep it", ImVec2(ctx_.u(110.0F), ctx_.u(30.0F)), Style::ghost, !move_active)) data_dismiss_previous();
     }
     ImGui::Dummy(ImVec2(1, ctx_.u(8.0F)));
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "A change takes effect the next time Segarecomp starts. SEGARECOMP_CACHE_DIR and SEGARECOMP_LIBRARY_DIR, when set in the environment that starts the launcher, always take precedence over any chosen location.");
+    learn_more(ctx_, "more_data", w, "A new location is used from the next start. The saves, mods, covers and settings are copied; installed games are made again. SEGARECOMP_CACHE_DIR and SEGARECOMP_LIBRARY_DIR win over the location chosen here.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     if (button(ctx_, "open_cache", "Open data folder", ImVec2(ctx_.u(190.0F), ctx_.u(30.0F)), Style::secondary, true, ctx_.icon("folder"))) SDL_OpenURL(("file://" + u8s(ep.cache)).c_str());
     ImGui::SameLine(0.0F, ctx_.u(8.0F));
@@ -787,7 +801,7 @@ void App::draw_settings(float full_w, float h) {
     // ---------------------------------------------------------------- Advanced
     const float vw = w - lw;
     section("BUILD & RUNTIME");
-    paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), col::text2, w, "Compatibility, Optimized, the Genesis region, the Master System mapper and H-interrupt discovery are chosen per game on its page (they are part of what a build is). Toolchain: bundled Zig " SEGARECOMP_ZIG_VERSION ".");
+    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "How a game is built is chosen on its page, under Advanced.");
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
     row_label("Master System Optimized");
     paragraph(ctx_, ctx_.regular, ctx_.u(12.0F), sms_optimized_available_ ? col::ok : col::dim, w - lw, sms_optimized_available_ ? "Offered by this product build. It is the default for Master System games." : (sms_probe_.valid() ? "Checking..." : "Not offered by this product build: Master System games build as Compatibility."));
@@ -816,7 +830,7 @@ void App::draw_settings(float full_w, float h) {
       request_status_refresh();
       toast(added == 0 ? "No new verifiable builds found in the cache." : "Adopted " + std::to_string(added) + " game(s) from the cache.");
     }
-    paragraph(ctx_, ctx_.regular, ctx_.u(11.0F), col::dim, w, "Logs: a build failure is shown on the game's page with its sanitized log (Game > Advanced); every build keeps its build.log inside its folder in the cache (Open cache folder, under Storage & Data). Nothing about you is sent anywhere: the only network use is the optional Libretro cover lookup and the optional online mod catalog described under General.");
+    learn_more(ctx_, "more_logs", w, "A failed install shows its log on the game's page. Every build keeps a build.log in its folder (Open data folder, under Storage & Data). The network is used for covers, the list of mods and the version check, and each can be turned off.");
   }
 
   section_end();

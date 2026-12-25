@@ -264,7 +264,7 @@ bool unsafe_name(const std::string &name) {
 
 const char *durable_file_area(const std::string &name) {
   if (name == "library.json") return "catalog";
-  if (name == "launcher-settings.json" || name == "viewer-settings.cfg" || name == "gamecontrollerdb.txt") return "settings";
+  if (name == "launcher-settings.json" || name == "news.json" || name == "viewer-settings.cfg" || name == "gamecontrollerdb.txt") return "settings";
   if (name == "sega-cd-bios.json") return "bios_profiles";
   return nullptr;
 }
@@ -635,7 +635,7 @@ PlainText refusal_text(MigrationRefusal r) {
 PlainText failure_text(const std::string &reason) {
   for (int i = static_cast<int>(MigrationRefusal::env_override_cache); i <= static_cast<int>(MigrationRefusal::other_instance_running); ++i)
     if (reason == refusal_name(static_cast<MigrationRefusal>(i))) return refusal_text(static_cast<MigrationRefusal>(i));
-  if (reason == "busy") return {"A game, a preparation, an import or a cleanup is running.", "Wait for it to finish (or cancel it), then try again."};
+  if (reason == "busy") return {"A game, an install, an import or a cleanup is running.", "Wait for it to finish (or cancel it), then try again."};
   if (reason == "cancelled") return {"The move was cancelled.", "Nothing was changed; the current location stays in use. Start again whenever you like."};
   if (reason == "interrupted") return {"The move was interrupted.", "Restart Segarecomp: the unfinished move is rolled back at the next start. Nothing was switched."};
   if (reason == "copy_failed") return {"A file could not be copied to the new location.", "Check that the destination has room and is writable, then try again. The current location is unchanged."};
@@ -652,7 +652,7 @@ PlainText cleanup_refusal_text(const std::string &reason) {
   if (reason == "bootstrap_mismatch") return {"The data location has changed since the move, so the old folder is no longer offered for cleanup.", "Nothing was removed. Choose Keep it to forget the previous location."};
   if (reason == "old_root_active") return {"The previous folder is still the one in use (SEGARECOMP_CACHE_DIR names it or a folder inside or around it).", "Remove SEGARECOMP_CACHE_DIR, restart, and try again."};
   if (reason == "old_root_missing") return {"The previous folder is no longer there (or is a link).", "Nothing to remove. Choose Keep it to forget it."};
-  if (reason == "busy") return {"A game, a preparation, an import or another cleanup is running.", "Wait for it to finish, then try again."};
+  if (reason == "busy") return {"A game, an install, an import or another cleanup is running.", "Wait for it to finish, then try again."};
   if (reason == "library_active") return {"The library folder in use is set by the SEGARECOMP_LIBRARY_DIR environment variable and lies inside the previous folder, so removing anything there could delete your active library.", "Remove or change SEGARECOMP_LIBRARY_DIR, restart, and try again. Nothing was removed."};
   if (reason == "home_active") return {"The Segarecomp home folder (SEGARECOMP_HOME) lies inside the previous folder, so it cannot be cleaned up.", "Remove or change SEGARECOMP_HOME, restart, and try again. Nothing was removed."};
   if (reason == "other_instance_running") return {"Another Segarecomp window or command is running and could be using the previous folder.", "Close the other Segarecomp window, then try again. Nothing was removed."};

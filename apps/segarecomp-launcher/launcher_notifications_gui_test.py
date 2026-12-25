@@ -75,6 +75,13 @@ def main():
     exe, fake_cli, fake_game = sys.argv[1:4]
     failures = []
 
+    def reached(p, expectations):
+        """The window has checked this many things: only now may the profile change under it (a fixed wait is too short on a busy computer)."""
+        for _ in range(300):
+            if sum(line.startswith("expect ") for line in p.trace()) >= expectations:
+                return
+            time.sleep(0.2)
+
     def check(trace, name, expected_ok):
         failures.extend(f"{name}: {l}" for l in trace if "FAIL" in l)
         ok = sum(1 for l in trace if l.startswith("expect ok"))
@@ -123,7 +130,7 @@ def main():
         go, done = p.dir / "go", p.dir / "go2"
         proc = p.start(["frames 20", "expect health_notice=Installation incomplete", "focus_card 0", "frames 4", "key Return", "frames 12", "expect page=details",
                         "expect health_notice=Installation incomplete", "expect modal=0", f"wait_file {go}", f"wait_file {done}", "frames 10", "expect health_notice=-", "quit"], "720x520")
-        time.sleep(1.0)
+        reached(p, 4)
         make_package(p.package, fake_cli)
         go.write_text("1")
         time.sleep(4.0)    # the health re-check runs every 3 seconds
@@ -137,7 +144,7 @@ def main():
         env = {"SEGARECOMP_LIBRARY_DIR": str(blocker / "lib"), "SEGARECOMP_CACHE_DIR": str(blocker / "cache")}
         go, done = p.dir / "go", p.dir / "go2"
         proc = p.start(["frames 20", "expect health_notice=Your library cannot be saved", "expect modal=0", f"wait_file {go}", f"wait_file {done}", "frames 10", "expect health_notice=-", "quit"], "720x520", env)
-        time.sleep(1.0)
+        reached(p, 2)
         blocker.unlink()
         blocker.mkdir()
         go.write_text("1")
@@ -162,7 +169,7 @@ def main():
 
         q, blocker, go, done, env, script = unsaved_profile("pending-saved", ["expect unsaved_games=0", "expect health_notice=-", "quit"])
         proc = q.start(script, "720x520", env)
-        time.sleep(2.5)
+        reached(q, 3)
         blocker.unlink()
         blocker.mkdir()
         go.write_text("1")
@@ -181,7 +188,7 @@ def main():
 
         q, blocker, go, done, env, script = unsaved_profile("pending-still-failing", ["expect unsaved_games=1", "expect health_notice=Your library cannot be saved", "quit"])
         proc = q.start(script, "720x520", env)
-        time.sleep(2.5)
+        reached(q, 3)
         blocker.unlink()
         (blocker / "lib" / "library.json").mkdir(parents=True)   # the folder is writable now, but the catalog file itself still cannot be written
         (blocker / "lib" / "library.json" / "keep").write_text("x")
@@ -197,7 +204,7 @@ def main():
         # a quit while the folder works again but before the next re-check still saves (shutdown attempt)
         q, blocker, go, done, env, script = unsaved_profile("pending-shutdown", ["quit"])
         proc = q.start(script, "720x520", env)
-        time.sleep(2.5)
+        reached(q, 3)
         blocker.unlink()
         blocker.mkdir()
         go.write_text("1")

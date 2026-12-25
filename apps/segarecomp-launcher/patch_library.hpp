@@ -34,6 +34,15 @@ struct PatchPreview {
 // Full verification without installing anything: ZIP structure, manifest, payload digest, the exact original bytes, BPS application, patched digest.
 [[nodiscard]] PatchPreview preview_patch(const LibraryEntry &entry, const std::filesystem::path &package, const std::filesystem::path &original_rom);
 
+// What a package says it is made for, read without a game: enough to find that game in the library. The full verification is preview_patch.
+struct PackageTarget {
+  bool ok = false;
+  std::string error;               // plain-language refusal when !ok
+  std::string name, platform;
+  std::vector<std::string> images; // the exact originals: image digests, or a disc's canonical identity
+};
+[[nodiscard]] PackageTarget package_target(const std::filesystem::path &package);
+
 struct PatchInstall {
   bool ok = false;
   bool added = false;            // false: the identical package was already installed

@@ -464,14 +464,14 @@ bool input_text(Ctx &ctx, const char *id, char *buffer, std::size_t capacity, fl
   ImGui::PushStyleColor(ImGuiCol_Border, rgba(46, 96, 190));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, std::max(1.0F, ctx.u(1.2F)));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ctx.u(5.0F));
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ctx.u(34.0F), ctx.u(8.0F)));
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ctx.u(34.0F), (ctx.u(34.0F) - ctx.u(13.0F)) * 0.5F));   // as tall as the buttons beside it: Up from the row below then finds it first
   ImGui::PushFont(ctx.regular, ctx.u(13.0F));
   const ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::SetNextItemWidth(width);
   const bool changed = hint != nullptr ? ImGui::InputTextWithHint("##t", hint, buffer, capacity) : ImGui::InputText("##t", buffer, capacity);
   if (active != nullptr) *active = ImGui::IsItemActive();
   note_focus(id);
-  icon_image(ImGui::GetWindowDrawList(), ctx.icon("search"), ImVec2(p.x + ctx.u(10.0F), p.y + ctx.u(8.0F)), ctx.u(16.0F), rgba(150, 175, 220));
+  icon_image(ImGui::GetWindowDrawList(), ctx.icon("search"), ImVec2(p.x + ctx.u(10.0F), p.y + ctx.u(9.0F)), ctx.u(16.0F), rgba(150, 175, 220));
   ImGui::PopFont();
   ImGui::PopStyleVar(3);
   ImGui::PopStyleColor(3);

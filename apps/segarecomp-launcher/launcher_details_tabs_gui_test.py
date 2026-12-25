@@ -104,7 +104,7 @@ class Runner:
 
 def tabs_journey(r, tmp, exe, fake_cli, fake_game):
     p = Profile(tmp, "tabs", exe, fake_cli, fake_game)
-    script = OPEN + expect(page="details", details_tab="overview", details_tabs="overview,mods,settings,advanced", primary_action="Prepare & play")
+    script = OPEN + expect(page="details", details_tab="overview", details_tabs="overview,mods,settings,advanced", primary_action="Install & play")
     # a gamepad reaches a tab by its stable focus id, South selects it, and the focus stays on the tab
     script += seek("tab_overview", "dpad_down", 12) + seek("tab_settings", "dpad_right", 3) + expect(focus_id="tab_settings") + press("south") + expect(details_tab="settings", focus_id="tab_settings")
     script += ["scroll_page 150", "frames 6"] + expect(details_scroll=150)

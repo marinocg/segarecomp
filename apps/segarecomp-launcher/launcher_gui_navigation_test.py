@@ -7,6 +7,7 @@ go back, and the page changes accordingly. Game Details is contextual (not in th
 
 usage: launcher_gui_navigation_test.py <path to the Segarecomp executable>
 """
+import json
 import os
 import shutil
 import pathlib
@@ -89,20 +90,28 @@ def main():
 
         assertions = 0
         # The primary navigation is two destinations and one primary action; Game Details and Storage are not entries.
-        assertions += check("primary navigation", ["expect nav_items=Library,Settings,Add game", "expect page=library", "quit"], 2)
+        assertions += check("primary navigation", ["expect nav_items=Library,Mods,Settings,Add game", "expect page=library", "quit"], 2)
         # keyboard: Tab focuses the active entry, arrows walk the sidebar, Return activates, Escape returns to the library
-        assertions += check("keyboard", ["expect page=library", "key Tab", "frames 2", "expect focus=Library", "key Down", "frames 2", "expect focus=Settings", "key Return", "frames 6",
-                                         "expect page=settings", "key Escape", "frames 6", "expect page=library", "key Tab", "frames 2", "key Down", "frames 2", "key Down", "frames 2",
+        assertions += check("keyboard", ["expect page=library", "key Tab", "frames 2", "expect focus=Library", "key Down", "frames 2", "expect focus=Mods", "key Down", "frames 2", "expect focus=Settings", "key Return", "frames 6",
+                                         "expect page=settings", "key Escape", "frames 6", "expect page=library", "key Tab", "frames 2", "key Down", "frames 2", "key Down", "frames 2", "key Down", "frames 2",
                                          "expect focus=Add game", "key Down", "frames 2", "expect focus=Add game", "key Return", "frames 6", "expect page=import", "key Escape", "frames 6",
-                                         "expect page=library", "quit"], 9)
+                                         "expect page=library", "quit"], 10)
         # Storage is reached from Settings (its Storage & Data group) and Back / Escape return to that group, not to the library
         assertions += check("storage under settings", ["page settings", "frames 6", "expect page=settings", "page storage", "frames 6", "expect page=storage", "key Escape", "frames 6",
                                                        "expect page=settings", "expect settings_tab=2", "key Escape", "frames 6", "expect page=library", "quit"], 5)
+        library = tmp / "cache" / "library" / "library.json"
+        saved = json.loads(library.read_text())
+        next(g for g in saved["games"] if "Synthetic Card 07" in json.dumps(g))["added_at"] += 1000   # clearly the newest: the imports above share a second
+        library.write_text(json.dumps(saved))
+        # ADR 0404: the strip on top of the library offers a game, and steps aside for a search or a filter
+        assertions += check("continue strip", ["page library", "frames 6", "expect page=library", "expect continue_game=Synthetic Card 07", "platform_filter 1", "frames 4", "expect continue_game=-", "platform_filter 0", "frames 4",
+                                               "expect continue_game=Synthetic Card 07", "quit"], 4)
         # gamepad: a virtual SDL gamepad (hot-plugged after start) does the same with the D-pad, South and East
         pad = ["expect page=library", "pad_attach", "frames 20"]
         pad += ["pad dpad_down down", "pad dpad_down up", "frames 3"]
+        pad += ["expect focus=Mods", "pad dpad_down down", "pad dpad_down up", "frames 3"]
         pad += ["expect focus=Settings", "pad south down", "pad south up", "frames 10", "expect page=settings", "pad east down", "pad east up", "frames 10", "expect page=library", "quit"]
-        assertions += check("gamepad", pad, 4)
+        assertions += check("gamepad", pad, 5)
         # Details is contextual: a card opens it with Return, Back (Escape) returns to the SAME library state - search, filter, view, focus.
         state = ["key F", "frames 4", "text Synthetic Card 0", "frames 6", "expect search=Synthetic Card 0", "expect visible=9", "key Tab", "frames 2",
                  "platform_filter 1", "view list", "frames 4", "focus_card 2", "frames 4", "expect focus=card:Synthetic Card 03", "key Return", "frames 8",
@@ -110,9 +119,9 @@ def main():
                  "expect platform_filter=1", "expect view=list", "expect visible=9", "expect focus=card:Synthetic Card 03", "quit"]
         assertions += check("details round trip (keyboard)", state, 11)
         # the same with a gamepad: South opens the focused card, East goes back; the grid's scroll position is restored too  # T003: the offset keeps the taller card 06 fully in view, so focusing it does not scroll and the restored offset is the one that was set
-        state = ["pad_attach", "frames 20", "scroll_library 330", "frames 6", "expect library_scroll=330", "focus_card 6", "frames 4", "expect focus=card:Synthetic Card 06",
+        state = ["pad_attach", "frames 20", "scroll_library 400", "frames 6", "expect library_scroll=400", "focus_card 6", "frames 4", "expect focus=card:Synthetic Card 06",
                  "pad south down", "pad south up", "frames 10", "expect page=details", "expect detail=Synthetic Card 06", "pad east down", "pad east up", "frames 10",
-                 "expect page=library", "expect library_scroll=330", "expect focus=card:Synthetic Card 06", "quit"]
+                 "expect page=library", "expect library_scroll=400", "expect focus=card:Synthetic Card 06", "quit"]
         assertions += check("details round trip (gamepad)", state, 7)
         # Mouse: the buttons drawn over a card (favorite star, Play) stay put while the pointer moves onto them, and a click on them is theirs:
         # it must not fall through to the card (which would open Details).

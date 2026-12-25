@@ -190,7 +190,7 @@ path = "widescreen_artist.h"
             green, hud = box(rows, near((0, 255, 0))), box(rows, lambda p: p[0] > 250 and p[2] < 8 and p[1] < 8)
             check(green is not None and green[0] < left[2] and hud is not None, "%s: the virtual sprite left of the picture and the replacement HUD are drawn (%s %s)" % (label, green, hud))
 
-        window("add and install", ["frames 8", *scd.add(bios, cue)] + mods.install(first) + mods.CONFIRM + mods.install(second) + mods.CONFIRM + mods.expect(patches=2, variant="vanilla"))
+        window("add and install", ["frames 8", *scd.add(bios, cue)] + mods.install(first) + mods.CONFIRM + mods.install(second) + mods.CONFIRM + mods.expect(patches=2, variant="patched"))
         settings.write_text("video.scanlines=0\n")   # the player's own global settings: no widescreen, so only the package's defaults can turn it on
         wide("package defaults", picture("first", "variant patched", build=True))
         check("video.widescreen=enhanced_gameplay" not in settings.read_text(), "package defaults: the global settings were not turned to widescreen (%r)" % settings.read_text()[:200])

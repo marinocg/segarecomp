@@ -378,24 +378,24 @@ ModStatus mod_status(const InstalledPatch &patch, const ModStatusInput &in) {
   ModStatus s;
   if (!in.package_present) {
     s.code = "incompatible_package_missing"; s.label = "Incompatible"; s.tone = ModTone::err;
-    s.reason = "The installed package file is missing from the library, so this mod cannot be prepared or played.";
+    s.reason = "The installed package file is missing from the library, so this mod cannot be installed or played.";
     s.next = "Remove it and install the package again, or return to the original game.";
   } else if (patch.has_native() && !patch.native_approved) {
     s.code = "needs_approval"; s.label = "Needs approval"; s.tone = ModTone::warn;
-    s.reason = "This mod contains executable code that has not been approved on this computer, so it is never prepared or played.";
+    s.reason = "This mod contains executable code that has not been approved on this computer, so it is never installed or played.";
     s.next = "Install the package again and approve it, or remove it.";
   } else if (in.selected && in.failed) {
-    s.code = "preparation_failed"; s.label = "Selected - preparation failed"; s.tone = ModTone::err;
-    s.reason = in.failure.empty() ? std::string("The last preparation of this mod did not finish.") : in.failure;
-    s.next = "Retry preparing the selected mod, or return to the original game.";
+    s.code = "preparation_failed"; s.label = "On - install failed"; s.tone = ModTone::err;
+    s.reason = in.failure.empty() ? std::string("The last install of this mod did not finish.") : in.failure;
+    s.next = "Try again, or turn on the original game.";
   } else if (in.selected) {
     s.code = in.built ? "selected_prepared" : "selected_needs_preparation";
-    s.label = in.built ? "Selected - Prepared" : "Selected - Needs preparation";
+    s.label = in.built ? "On" : "On - not installed yet";
     s.tone = in.built ? ModTone::ok : ModTone::warn;
-    if (!in.built) s.next = "Prepare selected mod. The original game stays playable meanwhile; nothing falls back silently.";
+    if (!in.built) s.next = "Install the game to play with this mod.";
   } else {
     s.code = in.built ? "installed_prepared" : "installed";
-    s.label = in.built ? "Installed - Prepared" : "Installed";
+    s.label = in.built ? "Off" : "Installed";
   }
   return s;
 }
@@ -415,6 +415,25 @@ std::string prepare_variant_launch(LibraryEntry &entry, RomView &view, bool *rec
     if (record_changed != nullptr) *record_changed = true;
   }
   return {};
+}
+
+PackageTarget package_target(const fs::path &package) {
+  PackageTarget out;
+  std::vector<std::uint8_t> bytes;
+  std::string error;
+  if (!read_bounded(package, segarecomp::mod::kMaxDiscArchiveBytes, bytes, error)) { out.error = refusal_for("the package " + error); return out; }
+  if (const segarecomp::patch::Package pkg = bytes.size() <= segarecomp::patch::kMaxPackageBytes ? segarecomp::patch::read_package(bytes) : segarecomp::patch::Package{}; pkg.ok) {
+    out = {true, {}, pkg.info.name, pkg.info.platform, {pkg.info.source_sha256}};
+    return out;
+  }
+  const segarecomp::mod::Package mp = segarecomp::mod::read_package(bytes);
+  if (!mp.ok) { out.error = refusal_for(mp.rejection.message); return out; }
+  out.ok = true;
+  out.name = mp.manifest.name;
+  out.platform = mp.manifest.platform;
+  if (!mp.manifest.disc_identity.empty()) out.images.push_back(mp.manifest.disc_identity);
+  for (const auto &revision : mp.manifest.revisions) out.images.push_back(revision.sha256);
+  return out;
 }
 
 PatchPreview preview_patch(const LibraryEntry &entry, const fs::path &package, const fs::path &original_rom) { return verify(entry, package, original_rom, nullptr); }

@@ -171,7 +171,7 @@ SaveOutcome finish_ram_cartridge(const RunOptions &options, int exit_code) {
 
 std::string ram_cartridge_run_problem(const RunOptions &options, int exit_code, SaveOutcome outcome) {
   if (options.ram_cartridge.empty()) return "";
-  if (exit_code == 2) return "The prepared version of this game does not know the backup RAM cartridge. Prepare the game again, or turn the cartridge off (Advanced).";
+  if (exit_code == 2) return "The installed version of this game does not know the backup RAM cartridge. Update the game, or turn the cartridge off (Advanced).";
   return outcome == SaveOutcome::kept_commit_failed ? "The backup RAM cartridge could not be stored; its previous contents were kept." : "";
 }
 

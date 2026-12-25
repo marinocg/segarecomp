@@ -658,7 +658,7 @@ std::string audio_detail(const AudioReport &report) {
                 ? "- Verified against the original driver's command and chip-access behavior for this driver image (compared operation by operation with an independent implementation); this executable's playback has not itself been verified.\n"
                 : "- Build-qualified only (identity, address map and protocol checked), not independently audio-verified.\n";
     text += "- Original Z80 not executed for that driver.\n";
-    text += report.save_states == "supported" ? "- Save states and rewind supported.\n" : "- Save states are not available in this older build; rebuild to get them.\n";
+    text += report.save_states == "supported" ? "- Save states and rewind supported.\n" : "- Save states are not available in this older build; update to get them.\n";
     text += "- Timing is event-accurate rather than instruction-cycle-accurate.\n";
     text += report.driver == "krisalis" ? "- Coverage: the driver's complete command set (row and tick cells, voices, pitch slides and portamento, volume, pan, FMS, drum and SFX samples on the DAC)."
                                         : "- Coverage: the driver's complete command and sequence-event set (FM, PSG, noise and digital patches, envelopes, tempo, loops).";
@@ -1105,7 +1105,7 @@ ScdPolicyReport read_scd_policy_report(const std::string &status_text) {
 std::string scd_policy_sentence(const ScdPolicyReport &r) {
   if (!r.present || r.requested != "optimized") return {};
   if (r.effective == "selective" && r.m3_images == 0)
-    return "Experimental Optimized was used by an earlier release (all images were optimized, including the BIOS); rebuild to use the current game-module scope. ";
+    return "Experimental Optimized was used by an earlier release (all images were optimized, including the BIOS); update to use the current game-module scope. ";
   if (r.effective == "selective")
     return "Experimental Optimized: only the game's own loaded modules are optimized (" + std::to_string(r.m3_images) + " module image(s): " + std::to_string(r.m3_admitted_entries) +
            " of the " + std::to_string(r.m3_broad_entries) + " instruction entries Compatibility would compile); the console firmware and the game's boot code stay fully compiled. "
@@ -1253,7 +1253,7 @@ void ScdBuildJob::run() {
   std::string variant_key;
   if (!request_.package.empty()) {
     if (request_.edits_disc && request_.mode == ScdBuildMode::optimized) {
-      set_message("The experimental Optimized build is not available for a mod that edits the disc. Choose File-first or Compatibility for this game, then prepare the mod again.");
+      set_message("The experimental Optimized build is not available for a mod that edits the disc. Choose File-first or Compatibility for this game, then install the mod again.");
       finish(false);
       return;
     }
@@ -1274,7 +1274,7 @@ void ScdBuildJob::run() {
   }
 
   const fs::path backup_ram = request_.out_dir.parent_path() / "build-backup-ram.bin";
-  if (!scd::write_pristine_backup_ram(backup_ram)) { set_message("Cannot prepare the backup RAM image for the build."); finish(false); return; }
+  if (!scd::write_pristine_backup_ram(backup_ram)) { set_message("Cannot write the backup RAM image for the build."); finish(false); return; }
   const fs::path objects = cache_root() / "sega-cd-objects";
   std::vector<std::string> args{utf8(layout_.cli)};
   const std::string firmware_option = request_.native_firmware ? "--firmware" : "--bios", firmware_value = request_.native_firmware ? std::string("native") : utf8(request_.bios);
@@ -1610,7 +1610,7 @@ void BuildJob::run() {
     if (input_ec) refusal = "Cannot create the Segarecomp cache folder.";
     else if (!applied.ok) refusal = "The patch cannot be applied: " + applied.error + ".";
     else if (applied.info.identity != rom_.patch_identity) refusal = "The installed patch package is not the one selected (its identity changed).";
-    else if (applied.rom_sha256 != rom_.sha256 || applied.target_sha256 != rom_.patch_target_sha256) refusal = "The original game or the patched image does not match the installed patch.";
+    else if (applied.rom_sha256 != rom_.sha256 || applied.target_sha256 != rom_.patch_target_sha256) refusal = "The game file does not match this mod.";
     else if (applied.info.has_native != rom_.patch_native() ||
              (applied.info.has_native && (applied.info.native_sha256 != rom_.patch_native_source_sha256 || applied.info.native_abi != rom_.patch_native_abi || applied.info.native_caps != rom_.patch_native_caps)))
       refusal = "The native provider of the installed patch does not match what is selected.";

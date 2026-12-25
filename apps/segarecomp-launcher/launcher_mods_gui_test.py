@@ -195,12 +195,12 @@ def main():
         r.expect(not stored_native.exists(), "a declined package is not stored")
         # ... and a pad approval installs exactly that identity
         script = PAD_OPEN + MODS + [f"patch_pick {native}", "frames 14"] + expect(modal=1, modal_code=1, focus_id="mod_cancel") + seek("mod_ok", "dpad_right", 3) + press("south") + ["frames 20"]
-        script += expect(modal=0, patches=1, variant="vanilla", mod_status="installed", approved="-", patch_built=0, can_play=1) + ["quit"]
+        script += expect(modal=0, patches=1, variant="patched", mod_status="selected_needs_preparation", approved=1, patch_built=0, can_play=0) + ["quit"]
         r.check("approve", script, p.run(script))
         r.expect(stored_native.is_file() and sha(stored_native.read_bytes()) == sha(native.read_bytes()), "the stored copy is byte-for-byte the verified package")
 
-        # 3. a data-only mod needs no code approval; the second mod does not make the first "also enabled"
-        script = OPEN + MODS + [f"patch_pick {data}", "frames 12"] + expect(modal=1, modal_code=0) + ["patch_confirm", "frames 20"] + expect(modal=0, patches=2, mod_status="installed,installed", variant="vanilla")
+        # 3. a data-only mod needs no code approval; the mod added last is on, and only that one
+        script = OPEN + MODS + [f"patch_pick {data}", "frames 12"] + expect(modal=1, modal_code=0) + ["patch_confirm", "frames 20"] + expect(modal=0, patches=2, mod_status="installed,selected_needs_preparation", variant="patched")
         script += ["quit"]
         r.check("data install", script, p.run(script))
 
@@ -290,8 +290,8 @@ def main():
         svdir = q.builds()[0]
         svexe, svmeta = (svdir / ("game" + EXE_SUFFIX)).read_bytes(), (svdir / "metadata.json").read_text()
         # approval by exact identity installs it; prepare builds it through the --native-package route with the game's mapper; play runs THAT program with the mod's own save data
-        script = OPEN + MODS + [f"patch_pick {sms_native}", "frames 14"] + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"] + expect(modal=0, patches=1, mod_status="installed", variant="vanilla")
-        script += ["variant patched", "frames 10", "build", "wait_idle", "frames 40"] + expect(build_outcome="ok", mod_status="selected_prepared", can_play=1)
+        script = OPEN + MODS + [f"patch_pick {sms_native}", "frames 14"] + expect(modal=1, modal_code=1) + ["patch_confirm", "frames 20"] + expect(modal=0, patches=1, mod_status="selected_needs_preparation", variant="patched")
+        script += ["build", "wait_idle", "frames 40"] + expect(build_outcome="ok", mod_status="selected_prepared", can_play=1)
         script += ["play", "wait_idle", "frames 20", "quit"]
         session_log = q.dir / "session.log"
         r.check("sms install, prepare, play", script, q.run(script, {"FAKE_GAME_SESSION_LOG": str(session_log), "FAKE_GAME_ENV_LOG": str(q.dir / "env.log")}))

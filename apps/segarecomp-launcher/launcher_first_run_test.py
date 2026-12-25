@@ -174,9 +174,9 @@ def main():
         p = Profile(tmp, "keyboard-after-prepare", exe, fake_cli, fake_game)
         genesis_rom(p.dir / "k.md")
         trace = p.run(["frames 10", f"import_files {p.dir / 'k.md'}", "wait_import", "frames 8", "key Tab", "frames 3", "key Tab", "frames 3", "expect focus_id=review_prepare", "key Return", "frames 8",
-                       "expect modal=0", "expect page=library", "expect focus=Library", "key Tab", "frames 3", "expect focus=Settings",
+                       "expect modal=0", "expect page=library", "expect focus=Library", "key Tab", "frames 3", "expect focus=Mods", "key Tab", "frames 3", "expect focus=Settings",
                        "key Tab", "frames 3", "expect focus=Add game", "wait_idle", "frames 60", "expect build_outcome=ok", "quit"])
-        check_trace("keyboard after prepare", trace, 7)
+        check_trace("keyboard after prepare", trace, 8)
 
     if failures:
         print("\n".join(failures))
