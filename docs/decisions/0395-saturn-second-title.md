@@ -30,7 +30,7 @@ game with seventeen overlays, movies on a second data track and rotating floors,
    not as the first.
 5. **An SH-2 may run up to 256 cycles ahead of the other processors while it touches only memory** (`SAT_LEAD`). When it
    needs a device or the end of the stretch, it waits until everybody has reached its moment, so device order is
-   unchanged; the order of two processors' RAM accesses within that window is not, and is one the console could have had.
+   unchanged; the order of two processors' RAM accesses within that window is not (narrower after a signal between them: ADR 0402).
    `--lockstep` interleaves every instruction. It, not the default, must equal `--reference`.
 6. **Memory only the processor itself can see needs no scheduling**: its cache used as RAM, and its divider. Bus wait
    states are added inside a burst instead of ending it.

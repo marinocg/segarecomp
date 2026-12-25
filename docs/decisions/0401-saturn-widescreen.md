@@ -16,7 +16,8 @@ can draw it itself: it only has to be told that the edge is further out.
    last. A clip or window that reaches the edge of the picture goes on beside it, as it is one dot inside: titles hide rubbish in the
    very first column. The software renderer, screenshots and state pictures keep the console's size.
 2. **A map may name the comparisons with the screen's edge** (`wide` in a code entry): offset, register, scale. The generated comparison
-   reads that register as its value plus scale times `sh2_side`, and restores it. Only instructions that compare and write no register are admitted.
+   reads that register as its value plus scale times `sh2_side`, and restores it. Only comparisons and multiplications are admitted: they write no general register.
+   (A second title multiplies half the screen by the distance to test whole objects, ADR 0402.)
    Nothing of the program is changed, in memory or on disc.
 3. **`sh2_side` is 0 but in Enhanced (Level 3)**, with the hardware renderer. At 0 the program does exactly what it did. *Extended (Level 2)* shows the sides and
    leaves the title alone; it works with every title.

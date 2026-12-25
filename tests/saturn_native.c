@@ -985,7 +985,8 @@ static void reset_edges(void) {
     master->pc = 0x060fc000;
     master->sr |= 1;
     assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x060fc002);
-    assert(next ? master->image == 47 && !(master->sr & 1) : master->image == 46 && (master->sr & 1));
+    assert(next ? master->image == 47 && !(master->sr & 1)
+                : master->image == 46 && (master->sr & 1));
     m.stage_entries = NULL;
     m.firmware_image = 0;
   }
@@ -1122,8 +1123,12 @@ static void watchdog_events(void) {
   assert(sat_run(&m, 1) == SH2_BUDGET && master->pc == 0x9000 && !master->sleeping);
   boot();
   store(master, IO + 0x91, 1, 128);
+  store(master, IO + 0x10, 1, 0x80);
+  m.chip[0].io.flags = 0x80; // a capture nobody has looked at, which standby forgets
+  master->sr = 0xf0;
   master->pc = 0x800c;
   assert(sat_run(&m, 1) == SH2_BUDGET && m.chip[0].standby);
+  assert(m.chip[0].io.tier == 1 && !m.chip[0].io.flags && !m.chip[0].io.configured);
   assert(sat_run(&m, 1) == SH2_SLEEPING);
   store(master, SAT_LOW + 44, 4, 0x8004);
   master->nmi = 1;

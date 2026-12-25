@@ -37,7 +37,8 @@ typedef struct {
 typedef struct {
   uint32_t shown, backdrop, line_color, line_ratio, back_ratio, control, lined, shifting;
   uint32_t up[2], down[2], shadows, sprites, sprite_base, palette;
-  uint32_t priorities, ratios[2], small, extended, rotation_mode, coefficients, spare;
+  uint32_t priorities, ratios[2], small, extended, rotation_mode, coefficients;
+  uint32_t haze; // 0, or 1, the rotation parameter mode, and from bit 7 the line colour's bank
   sat_scene_window sprite_window, rotation_window;
   sat_scene_turn turn[2];
   sat_scene_layer layer[5];

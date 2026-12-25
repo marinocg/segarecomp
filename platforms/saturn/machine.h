@@ -25,7 +25,9 @@ enum {
   SAT_DMA_END = 0x4b,
   SAT_CAPTURE = 0x60,
   SAT_HZ = 28636400,
-  SAT_LEAD = 256, // cycles, about nine microseconds
+  SAT_LEAD = 256,   // cycles, about nine microseconds
+  SAT_CLOSE = 2048, // cycles after a signal between the processors, in which it is only
+  SAT_NEAR = 32,
   SAT_MASTER = 0,
   SAT_SLAVE = 1
 };
@@ -114,6 +116,7 @@ struct sat_machine {
   // Cycles an SH-2 may run ahead of the other processors while it touches only memory. The order is
   // one the machine could have had; 0 interleaves every instruction, as the reference does.
   uint32_t lead;
+  uint64_t close;  // until this moment, SAT_NEAR at most
   int field_yield; // sat_run returns early, at the edge that starts a new field
   int wake;        // inner loop only: a write reached what a waiting CPU watches
   // Finds a CPU that waits in a loop: from `at` back to the same PC with the same

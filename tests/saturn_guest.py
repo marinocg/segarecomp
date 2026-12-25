@@ -953,16 +953,73 @@ def waiting_pair(cached):
     return finish(words, literals)[0]
 
 
+def handover():
+    """The master empties a list, tells the slave, puts one entry in and tells it again; the slave must have seen the empty list between."""
+    words, literals, labels, jumps = [], [], {}, []
+
+    def load(reg, value):
+        literals.append((len(words), value))
+        words.append(0xd000 | reg << 8)
+
+    def branch(op, label):
+        jumps.append((len(words), op, label))
+        words.append(0)
+
+    load(1, 0xffffffe0)
+    words.extend([0x6112, 0x4118, 0x4118, 0x4100])  # T = BCR1 bit 15, set on the slave
+    branch(0x8900, "slave")  # BT
+    load(1, 0x2010001f)
+    words.extend([0xe002, 0x2100])  # SSHON
+    load(8, 0x26000100)  # the length of the list
+    load(9, 0x26000110)  # entries done
+    load(10, 0x21000000)
+    words.extend([0xe500, 0xe601, 0x2862, 0x2952])  # R5 = 0, R6 = 1: one entry, none done
+    load(0, 20000)
+    labels["settle"] = len(words)
+    words.append(0x4010)  # DT R0
+    branch(0x8b00, "settle")
+    labels["round"] = len(words)
+    words.extend([0x6792, 0x2852, 0x2a51, 0xe028])  # R7 = done; empty the list; MOV.W R5,@R10; R0 = 40
+    labels["prepare"] = len(words)
+    words.append(0x4010)
+    branch(0x8b00, "prepare")
+    words.extend([0x2862, 0x2a51])  # one entry again
+    labels["poll"] = len(words)
+    words.extend([0x6092, 0x3070])  # MOV.L @R9,R0; CMP/EQ R7,R0
+    branch(0x8900, "poll")
+    branch(0xa000, "round")
+    words.append(0x0009)
+    labels["slave"] = len(words)
+    load(8, 0x26000100)
+    load(9, 0x26000110)
+    load(10, 0xfffffe11)
+    words.append(0xeb01)  # R11 = 1, the length last seen
+    labels["flag"] = len(words)
+    words.extend([0x60a0, 0xc880])  # MOV.B @R10,R0; TST #128,R0
+    branch(0x8900, "flag")
+    words.extend([0xe000, 0x2a00, 0x6482, 0x3b43])  # clear it; R4 = length; CMP/GE R4,R11
+    branch(0x8900, "seen")  # not longer than before
+    words.extend([0x6092, 0x7001, 0x2902])  # one more done
+    labels["seen"] = len(words)
+    words.append(0x6b43)  # MOV R4,R11
+    branch(0xa000, "flag")
+    words.append(0x0009)
+    for pos, op, label in jumps:
+        words[pos] = op | (labels[label] - pos - 2) & (0xfff if op == 0xa000 else 0xff)
+    return finish(words, literals)[0]
+
+
 def schedulers(aot, out, cc, cxx, root, board, flags, objects):
     """The inner loop of the scheduler ends every field exactly where the reference does (ADR 0391)."""
-    for cached in (False, True):
-        work = out / f"schedulers-{int(cached)}"
+    for case in range(3):
+        cached = case == 1
+        work = out / f"schedulers-{case}"
         work.mkdir()
         rom = bytearray(524288)
         rom[:16] = bytes.fromhex("20000200 06100000") * 2
         # MOV.L target,R1 / JMP @R1 / NOP: the cacheable view of the program, or the other one.
         rom[512:524] = bytes.fromhex("d101 412b 0009 0009") + (0x300 if cached else 0x20000300).to_bytes(4, "big")
-        code = waiting_pair(cached)
+        code = handover() if case == 2 else waiting_pair(cached)
         rom[0x300:0x300 + len(code)] = code
         guest, program, exe = work / "rom.bin", work / "program.c", work / "reset.exe"
         guest.write_bytes(rom)
@@ -978,7 +1035,12 @@ def schedulers(aot, out, cc, cxx, root, board, flags, objects):
             if any(e.returncode or e.stderr for e in ends) or ends[0].stdout != ends[1].stdout:
                 raise AssertionError(f"the schedulers differ after {fields} fields: {ends}")
             seen.add(ends[0].stdout.split("high=")[1])
-        if len(seen) != 3:
+            if case == 2:  # also when one may run ahead of the other
+                quick = subprocess.run([exe, guest, f"--fields={fields}"], text=True, capture_output=True, timeout=60)
+                if quick.returncode or quick.stderr:
+                    raise AssertionError(quick)
+                seen.add((fields, quick.stdout.split("high=")[1].split()[0]))
+        if len(seen) != 3 * (1 + (case == 2)) or len({x[1] for x in seen if isinstance(x, tuple)}) not in (0, 3):
             raise AssertionError("the pair of processors stopped working")
 
 

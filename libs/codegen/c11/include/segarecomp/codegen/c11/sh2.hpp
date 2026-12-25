@@ -21,9 +21,10 @@ struct DynamicImage {
   std::vector<uint32_t> offsets;
   // Admitted offsets whose word the program rewrites, with each other value it takes.
   std::vector<std::pair<uint32_t, uint16_t>> variants;
-  // Admitted comparisons with the edge of the screen (ADR 0401): the register reads, for this one
-  // instruction, as its value plus `scale` times the host's `sh2_side`, which is 0 but for a wider
-  // picture. Sorted by offset. Only an instruction that compares and writes no register.
+  // Admitted uses of the edge of the screen (ADR 0401), in comparisons and multiplications: the
+  // register reads, for this one instruction, as its value plus `scale` times the host's
+  // `sh2_side`, which is 0 but for a wider picture. Sorted by offset. Never an instruction that
+  // writes a general register.
   struct Wide {
     uint32_t offset;
     uint8_t reg;

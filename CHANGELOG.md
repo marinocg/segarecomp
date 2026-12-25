@@ -8,6 +8,11 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **A second Saturn game (experimental): NiGHTS into Dreams... (USA, Brazil)**, from your own disc (CHD or CUE/BIN) and BIOS 1.01a, with a recompilation map from
   segarecomp-patches. The first dream plays from the title screen; the other dreams, the bosses and the ending were only tested by starting them directly. It is not
   claimed playable to completion (ADR 0395).
+* **A third Saturn game (experimental): Panzer Dragoon (Japan)**, from your own disc (CHD or CUE/BIN) and BIOS 1.00 (Japan). All seven episodes, their bosses, the options and
+  the ending ran with automatic input. It is not claimed playable to completion (ADR 0402).
+* **Saturn fixes that came with it:** sprites that went missing in busy scenes of NiGHTS are drawn now, with either renderer; the second processor no longer misses work the first hands it, which could
+  stop Cotton 2; the distance haze some games paint on the horizon is drawn; leaving a game with A+B+C+Start reaches the console's own menu
+  where the map covers it (ADR 0402).
 * **Saturn, for every title:** sprites and polygons are drawn, and layers mixed, as the reference emulator does, in 24-bit colour; rotating layers are exact; discs may
   have movie tracks; an analog stick works as Sega's 3D Control Pad where the game reads it; a third or more less time a frame. SH-2 code
   is now compiled in blocks (ADR 0396), which makes loading and movies twice as fast and play a little faster; building a game takes about half as long again. The picture no longer holds the
@@ -15,7 +20,7 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **A hardware renderer for Saturn (experimental, off by default):** **Video & Display → Renderer**, or F2 while playing, switches between the original software picture and
   the graphics processor, with an internal resolution up to 8x or the window's own, and **Smooth Motion** up to 480 pictures a second for games that draw 30 or 60. Its
   own options page has presets, anti-aliasing, texture smoothing, real transparency instead of dot meshes and smooth fades, saved for each game (ADR 0399). **Widescreen** up to 32:9 works with
-  every game for backgrounds, and in NiGHTS the game itself draws the scenery at the sides (ADR 0401). Smooth Motion
+  every game for backgrounds, and in NiGHTS and Panzer Dragoon the game itself draws the scenery at the sides (ADR 0401). Smooth Motion
   follows every part of a 3D scene by the order the game writes it, so characters and rows of equal objects stay steady (ADR 0400). It
   needs Vulkan (Windows, Linux) or Metal (macOS); only Windows with an AMD card was tested (ADR 0398).
 

@@ -1,5 +1,6 @@
 // SH7604 peripheral registers. Offsets relative to FFFFFE00.
 // Timing here is the documented logical clock ratio on a synthetic board.
+#include "cd.h"
 #include "internal.h"
 #include "video.h"
 
@@ -22,6 +23,20 @@ void sat_chip_reset(sat_chip *c) {
                        .wcr = 0xaaff};
   c->io.timer_due = c->board->now; // epoch until first FRT access
   c->internal_irq = 0;
+}
+
+// Standby initializes the free-running timer and the serial interface, flags included (SH7604
+// manual, chapters 11 and 13). A capture noted before it must not interrupt the program after it.
+void sat_chip_standby(sat_chip *c) {
+  sat_onchip *r = &c->io;
+  r->tier = 1, r->tocr = 0xe0, r->ocra = r->ocrb = 65535;
+  r->flags = r->seen = r->tcr = r->configured = 0;
+  r->frc = r->capture = 0;
+  r->smr = r->scr = r->rdr = r->serial_seen = r->shift = r->transmitting = 0;
+  r->rx_byte = r->rx_error = r->rx_bits = r->tx_bits = 0;
+  r->ssr = 0x84, r->tdr = r->brr = 255;
+  r->serial_due = r->rx_due = 0;
+  c->capture = 0, c->standby = 1;
 }
 
 // §5 table 5.4. Earlier sources win equal levels. A level survives entry
@@ -251,7 +266,12 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
   // VDP1 and VDP2 are external-bus devices. A beat waits for the same VDP2
   // access grant a CPU access waits for, and nothing else is reachable.
   uint32_t ps = video_address(m, d->src), pd = video_address(m, d->dst);
-  if ((!src && !ps) || (!dst && !pd))
+  // The CD block's data port gives the words of a sector in order (one title's sound loader).
+  const int port = m->cd && d->src >> 29 <= 1 && (d->src & 0x1fffffffu) == SAT_CD_DATA;
+  const uint32_t as = d->src >> 29 <= 1 ? d->src & 0x1fffffffu : d->src;
+  const uint32_t ad = d->dst >> 29 <= 1 ? d->dst & 0x1fffffffu : d->dst;
+  const int ss = as - 0x05a00000u < 0x00200000u, sd = ad - 0x05a00000u < 0x00200000u;
+  if ((!src && !ps && !port && !ss) || (!dst && !pd && !sd))
     return SH2_BUS_ERROR;
   uint64_t due = now;
   if (ps && ps - SAT_V2 < sizeof m->video->v2)
@@ -272,7 +292,11 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
   uint32_t x = 0;
   if (src)
     x = sat_read_be(src, w);
-  else {
+  else if (port || ss) {
+    sh2_stop result = port ? sat_cd_bus(m->cd, SAT_CD_DATA, w, 0, &x) : sat_sound(m, as, w, 0, &x);
+    if (result != SH2_OK)
+      return result;
+  } else {
     sh2_stop result = sat_video_bus(m->video, now, ps, w, 0, &x);
     if (result != SH2_OK)
       return result;
@@ -280,6 +304,10 @@ static sh2_stop transfer(sat_chip *c, uint64_t now) {
   if (dst) {
     sat_write_be(dst, w, x);
     sat_changed(m, dst, w);
+  } else if (sd) {
+    sh2_stop result = sat_sound(m, ad, w, 1, &x);
+    if (result != SH2_OK)
+      return result;
   } else {
     sh2_stop result = sat_video_bus(m->video, now, pd, w, 1, &x);
     if (result != SH2_OK)

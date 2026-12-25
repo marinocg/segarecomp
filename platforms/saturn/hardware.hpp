@@ -26,8 +26,8 @@ struct Drawing {
   bool listed = false; // that list was issued
 };
 
-// Follows the two frame buffers on the game's thread. A list the chip had no time to finish is
-// taken whole: what the console leaves out then is drawn here.
+// Follows the two frame buffers on the game's thread. A list whose drawing is stopped before its
+// end is taken whole.
 class Recorder {
   std::shared_ptr<Drawing> buffer[2];
   std::shared_ptr<Drawing> &fresh(unsigned which) {
@@ -750,6 +750,16 @@ private:
     for (int k = 0; k < 4; ++k) {
       x[k] = static_cast<float>(s.x[k]) + (moved ? moved->x[k] * back : 0);
       y[k] = static_cast<float>(s.y[k]) + (moved ? moved->y[k] * back : 0);
+    }
+    // A plain polygon over the whole picture, a fade or a flash, covers what lies beside it too.
+    if (aside > 0 && (s.flags & SAT_SPRITE_MESH) && !(s.flags & SAT_SPRITE_TEXTURED)) {
+      const float last =
+          static_cast<float>(now.scene->width / (now.scene->width > 352 ? 2 : 1)) - 2;
+      const auto edge = [&](float v) { return v <= 1 || v >= last; };
+      if (std::all_of(x, x + 4, edge) && *std::min_element(x, x + 4) <= 1 &&
+          *std::max_element(x, x + 4) >= last)
+        for (float &v : x)
+          v += v <= 1 ? -aside : aside;
     }
     const auto [left, right] = std::minmax({x[0], x[1], x[2], x[3]});
     const auto [top, bottom] = std::minmax({y[0], y[1], y[2], y[3]});
