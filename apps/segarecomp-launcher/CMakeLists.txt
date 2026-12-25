@@ -276,11 +276,15 @@ endif()
 
 # ADR 0390: a Saturn disc from any container, its recompilation map found by itself, the BIOS asked for once, build and play (real window, product and game doubles, synthetic disc).
 if(BUILD_TESTING)
-  add_test(NAME launcher_saturn_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_saturn_gui_test.py
-    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> ${PROJECT_SOURCE_DIR} $<TARGET_FILE:segarecomp>)
-  set_property(TEST launcher_saturn_gui_test APPEND PROPERTY LABELS full fast)
-  set_property(TEST launcher_saturn_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
-  set_property(TEST launcher_saturn_gui_test PROPERTY TIMEOUT 600)
+  foreach(_part "" "_mods")
+    set(_name launcher_saturn_gui${_part}_test)
+    string(REPLACE "_" "" _arg "${_part}")
+    add_test(NAME ${_name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_saturn_gui_test.py
+      $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> ${PROJECT_SOURCE_DIR} $<TARGET_FILE:segarecomp> ${_arg})
+    set_property(TEST ${_name} APPEND PROPERTY LABELS full fast)
+    set_property(TEST ${_name} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+    set_property(TEST ${_name} PROPERTY TIMEOUT 900)
+  endforeach()
 endif()
 
 # SEG-150-T005: a Sega CD disc in the Add game review (tracks, typed layout refusals, the user's BIOS, remembered profiles revalidated at use, cancel). Synthetic fixture disc and BIOS doubles; no product build needed.

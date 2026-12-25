@@ -39,5 +39,5 @@ is a matter of taste and of one title, so it belongs in a mod. The other console
 
 `tests/saturn_mod.c` (memory with a cached line, phases, refusals, pads, every edit, the state), `tests/saturn_guest.py` (the SDK's two examples are packed, built and run on the
 synthetic disc and must end in the same machine state, also from a save state), `tests/saturn_hardware_test.cpp` (hidden, pinned and replaced sprites, dot by dot on a graphics card; needs one, so not in CI)
-and `launcher_saturn_gui_test.py` (install, refusal, build, own save, removal). Two mods, for NiGHTS and Panzer Dragoon, put the status display at the edges in 16:9 and 21:9 on
+and `launcher_saturn_gui_test.py mods` (install, refusal, build, own save, removal). Two mods, for NiGHTS and Panzer Dragoon, put the status display at the edges in 16:9 and 21:9 on
 Windows with an AMD card. Metal was not tested.
