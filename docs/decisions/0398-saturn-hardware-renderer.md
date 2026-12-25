@@ -25,8 +25,8 @@ with as many pixels as the window has, and at moments the game never drew.
 5. **Smooth Motion** (ADR 0377) with any rate up to 480. Sprites are found again in the previous list as ADR 0400 describes;
    polygons that share a corner keep sharing it. Layers and rotations move line by line. A game that draws
    every other field moves over two. More than 64 dots, or a layer where a quarter of the lines jump, is a cut.
-6. **A drawing list is drawn whole.** The console stops at the end of the field and leaves the rest out, which flickers
-   in busy scenes. This renderer has the time.
+6. **A drawing list is drawn whole**, also if the drawing is stopped before its end. (An error in our timing did that to one title until
+   ADR 0402; it had been taken for a limit of the console.)
 7. **What it cannot draw is shown by the software renderer**, field by field: frame buffers with 8 bits a dot or rotated, double
    interlace, a buffer that is not cleared first or that the program itself writes to, and the mode that only sets the top bit.
 

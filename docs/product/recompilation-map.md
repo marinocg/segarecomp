@@ -82,7 +82,7 @@ map's derivations (see *Building with derivations*); no memory dump is used for 
   lists instructions the program rewrites in its own code and the other words they take:
   `{"offset": "0x1b434", "values": ["0xb"]}` ([ADR 0395](../decisions/0395-saturn-second-title.md)).
   Each must be an instruction the roots reach and each value one the producer can compile.
-  `wide` (optional) lists the comparisons by which the program leaves out what lies beyond the edge of the screen:
+  `wide` (optional) lists the comparisons, and the multiplications for them, by which the program leaves out what lies beyond the edge of the screen:
   `{"offset": "0xb746", "register": "r4", "scale": "+1"}`. For a wider picture the register reads there, and only there, as its
   value plus `scale` times the dots added on one side (`-1` for a left edge, `+65536` for a value in 16.16). At the console's width
   the program is the same with and without them ([ADR 0401](../decisions/0401-saturn-widescreen.md)).

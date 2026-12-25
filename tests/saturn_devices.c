@@ -1,7 +1,7 @@
-#include <stdio.h>
 #include "internal.h"
 #include "video.h"
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
 static sat_machine m;
@@ -46,7 +46,10 @@ static void command(unsigned cmd) {
   assert(put(SAT_COMREG, 1, cmd) == SH2_OK && get(smpc + 99, 1));
   assert(put(SAT_COMREG, 1, cmd) == SH2_BUS_ERROR);
   assert(put(smpc + 1, 1, 0) == SH2_BUS_ERROR);
-  assert(sat_run(&m, 1) == SH2_BUDGET && !get(smpc + 99, 1));
+  assert(sat_run(&m, 1) == SH2_BUDGET);
+  for (unsigned i = 0; (cmd == 14 || cmd == 15) && get(smpc + 99, 1); ++i) // a tenth of a second
+    assert(i < SAT_HZ / 10 && sat_run(&m, 1) == SH2_BUDGET);
+  assert(!get(smpc + 99, 1));
   assert(get(smpc + 95, 1) == cmd);
 }
 
@@ -155,9 +158,10 @@ static void rotation_line(unsigned mode, unsigned select, unsigned layer, const 
   start();
   sat_video_init(&video, 0);
   m.video = &video;
-  const unsigned regs[][2] = {{0, 0x8000},   {0x20, 0x10},    {0x2a, 0x1200}, {0xfc, 1},      {0xb0, mode},
-                              {0xbc, 0},     {0xbe, 0x8000},  {0xd6, select}, {0xd4, layer},  {0xc0, 0},
-                              {0xc4, 2},     {0xc6, 511},     {0xc8, 2},      {0xcc, 4},      {0xce, 511}};
+  const unsigned regs[][2] = {{0, 0x8000},   {0x20, 0x10}, {0x2a, 0x1200}, {0xfc, 1},
+                              {0xb0, mode},  {0xbc, 0},    {0xbe, 0x8000}, {0xd6, select},
+                              {0xd4, layer}, {0xc0, 0},    {0xc4, 2},      {0xc6, 511},
+                              {0xc8, 2},     {0xcc, 4},    {0xce, 511}};
   for (unsigned i = 0; i < sizeof regs / sizeof *regs; ++i)
     assert(put(SAT_TVMD + regs[i][0], 2, regs[i][1]) == SH2_OK);
   for (unsigned p = 0; p < 2; ++p) {
@@ -192,7 +196,8 @@ static void rotation_window(void) {
 static void renderers(void) {
   static uint32_t line[704];
   uint64_t state = 0x9e3779b97f4a7c15u;
-#define NEXT() (state ^= state << 13, state ^= state >> 7, state ^= state << 17, (unsigned)(state >> 32))
+#define NEXT()                                                                                     \
+  (state ^= state << 13, state ^= state >> 7, state ^= state << 17, (unsigned)(state >> 32))
   for (unsigned round = 0; round < 6000; ++round) {
     if (round % 200 == 0) {
       start();
@@ -233,7 +238,8 @@ static void renderers(void) {
       unsigned x = 0;
       while (line[x] == video.frame[y][x])
         ++x;
-      fprintf(stderr, "round %u line %u x %u: reference %04x, line %04x\n", round, y, x, line[x], video.frame[y][x]);
+      fprintf(stderr, "round %u line %u x %u: reference %04x, line %04x\n", round, y, x, line[x],
+              video.frame[y][x]);
       assert(!"the renderers differ");
     }
   }
@@ -255,7 +261,9 @@ static void renderers(void) {
       for (unsigned y = 0; y < 224; ++y) {
         if (!(NEXT() & 15))
           for (unsigned i = 0; i < 0x120; ++i)
-            video.reg[i] = later.reg[i] = i == 1 ? (uint8_t)(round % 3 ? 0 : 0xc0) : NEXT() & 1 ? (uint8_t)NEXT() : 0;
+            video.reg[i] = later.reg[i] = i == 1       ? (uint8_t)(round % 3 ? 0 : 0xc0)
+                                          : NEXT() & 1 ? (uint8_t)NEXT()
+                                                       : 0;
         video.reg[0] = later.reg[0] = 0x80;
         video.line = later.line = y;
         video.hblank = later.hblank = 1;
@@ -264,9 +272,11 @@ static void renderers(void) {
         for (unsigned writes = flood ? flood : NEXT() % 8 ? 0 : NEXT() % 6; writes; --writes) {
           uint32_t value = NEXT(), other = value;
           const unsigned width = 1u << (NEXT() % 3);
-          uint32_t at = NEXT() & 1 ? SAT_CRAM + (NEXT() & 0xffc) : SAT_V2 + (NEXT() & 0x7ffff & ~(width - 1));
+          uint32_t at =
+              NEXT() & 1 ? SAT_CRAM + (NEXT() & 0xffc) : SAT_V2 + (NEXT() & 0x7ffff & ~(width - 1));
           const unsigned wide = at >= SAT_CRAM ? 4 : width;
-          assert(sat_video_bus(&video, 0, at, wide, 1, &value) == SH2_OK && sat_video_bus(&later, 0, at, wide, 1, &other) == SH2_OK);
+          assert(sat_video_bus(&video, 0, at, wide, 1, &value) == SH2_OK &&
+                 sat_video_bus(&later, 0, at, wide, 1, &other) == SH2_OK);
         }
         sat_video_scan(&video);
         sat_video_scan(&later);
@@ -274,7 +284,8 @@ static void renderers(void) {
       video.output_height = later.output_height = round % 3 ? 224 : 448;
       sat_video_take(&later, &picture);
       sat_picture_draw(&picture);
-      assert(!memcmp(later.v2, video.v2, sizeof video.v2) && !memcmp(later.cram, video.cram, sizeof video.cram));
+      assert(!memcmp(later.v2, video.v2, sizeof video.v2) &&
+             !memcmp(later.cram, video.cram, sizeof video.cram));
       assert(!memcmp(picture.frame, video.frame, video.output_height * sizeof video.frame[0]));
       video.field ^= 1;
       later.field ^= 1;
@@ -533,11 +544,31 @@ static void clipping(void) {
   // The buffer on display is cleared over its field, with the registers of the last change.
   memset(video.fb, 0x55, sizeof video.fb);
   assert(put(SAT_PTMR + 2, 2, 0x801f) == SH2_OK && put(SAT_PTMR + 6, 2, 0) == SH2_OK);
-  for (unsigned field = 0; field < 2; ++field)
+  for (unsigned field = 0; field < 3; ++field)
     do
       assert(sat_video_edge(&video) == SH2_OK);
     while (video.line || video.hblank);
   assert(video.fb[video.front ^ 1][0] == 0x80);
+  // A title asks for the clearing in the interrupt that begins the blank, takes it back in the one
+  // that ends it, and asks for the change there: both happen before the next picture.
+  assert(put(SAT_PTMR - 2, 2, 2) == SH2_OK && put(SAT_PTMR - 2, 2, 3) == SH2_OK);
+  do
+    assert(sat_video_edge(&video) == SH2_OK);
+  while (video.line != 224);
+  const unsigned shown = video.front;
+  assert(video.pending & 1);
+  memset(video.fb, 0x55, sizeof video.fb);
+  assert(put(SAT_PTMR - 4, 2, 8) == SH2_OK);
+  do
+    assert(sat_video_edge(&video) == SH2_OK);
+  while (video.line != 262);
+  assert(video.pending & 2 && video.front == shown && video.fb[shown][0] == 0x55);
+  assert(put(SAT_PTMR - 4, 2, 0) == SH2_OK && put(SAT_PTMR - 2, 2, 3) == SH2_OK);
+  do
+    assert(sat_video_edge(&video) == SH2_OK);
+  while (video.line);
+  assert(video.front != shown && video.fb[shown][0] == 0x80 && video.fb[video.front][0] == 0x55);
+  assert(put(SAT_PTMR - 2, 2, 0) == SH2_OK);
   assert(put(SAT_V1, 2, 8) == SH2_OK && put(SAT_V1 + 12, 2, 2) == SH2_OK);
   assert(put(SAT_V1 + 20, 2, 5) == SH2_OK);
   assert(put(SAT_V1 + 32, 2, 4) == SH2_OK && put(SAT_V1 + 36, 2, 0x5c0) == SH2_OK);
@@ -556,14 +587,17 @@ static void refresh_ticks(void) {
   start();
   sat_chip *a = &m.chip[0], *b = &m.chip[1];
   for (unsigned i = 0; i < 2000; ++i) {
-    a->io.rtcsr = 8, a->io.rtcor = (uint16_t)(i * 37 & 255), a->io.rtcnt = (uint16_t)(i * 101 & 255);
+    a->io.rtcsr = 8, a->io.rtcor = (uint16_t)(i * 37 & 255),
+    a->io.rtcnt = (uint16_t)(i * 101 & 255);
     a->io.refresh_due = 100;
-    b->io.rtcsr = a->io.rtcsr, b->io.rtcor = a->io.rtcor, b->io.rtcnt = a->io.rtcnt, b->io.refresh_due = 100;
+    b->io.rtcsr = a->io.rtcsr, b->io.rtcor = a->io.rtcor, b->io.rtcnt = a->io.rtcnt,
+    b->io.refresh_due = 100;
     const uint64_t until = 90 + i * 7 % 3000;
     sat_chip_skip(a, until);
     while (b->io.refresh_due <= until)
       assert(sat_chip_edge(b, b->io.refresh_due) == SH2_OK);
-    assert(a->io.rtcnt == b->io.rtcnt && a->io.rtcsr == b->io.rtcsr && a->io.refresh_due == b->io.refresh_due);
+    assert(a->io.rtcnt == b->io.rtcnt && a->io.rtcsr == b->io.rtcsr &&
+           a->io.refresh_due == b->io.refresh_due);
   }
 }
 
@@ -744,7 +778,8 @@ static void indirect_long_table(void) {
     assert(put(SAT_LOW + 4 * i, 4, 0x1000 + i) == SH2_OK);
     assert(put(SAT_HIGH + 12 * i, 4, 4) == SH2_OK);
     assert(put(SAT_HIGH + 12 * i + 4, 4, SAT_V1 + 4 * i) == SH2_OK);
-    assert(put(SAT_HIGH + 12 * i + 8, 4, (i == 39 ? 0x80000000u : 0) | (SAT_LOW + 4 * i)) == SH2_OK);
+    assert(put(SAT_HIGH + 12 * i + 8, 4, (i == 39 ? 0x80000000u : 0) | (SAT_LOW + 4 * i)) ==
+           SH2_OK);
   }
   assert(put(SAT_SCU + 36, 4, SAT_HIGH) == SH2_OK && put(SAT_SCU + 44, 4, 0x102) == SH2_OK);
   assert(put(SAT_SCU + 52, 4, 0x1000107) == SH2_OK && put(SAT_SCU + 48, 4, 0x101) == SH2_OK);

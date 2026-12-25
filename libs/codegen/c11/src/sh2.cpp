@@ -505,12 +505,17 @@ struct Block {
 std::string side_of(const DynamicImage::Wide &w) {
   return "(uint32_t)sh2_side*" + std::to_string(static_cast<uint32_t>(w.scale)) + "u";
 }
-bool compares(const Instruction &i, unsigned reg) { // reads `reg` and writes none
+bool uses_edge(const Instruction &i, unsigned reg) { // reads `reg` and writes none
   switch (i.effect) {
   case Effect::cmp_hs:
   case Effect::cmp_hi:
   case Effect::cmp_ge:
   case Effect::cmp_gt:
+  case Effect::mul_l: // the edge at a distance: the product goes to MACL and MACH
+  case Effect::mulu_w:
+  case Effect::muls_w:
+  case Effect::dmulu_l:
+  case Effect::dmuls_l:
     return i.n == reg || i.m == reg;
   case Effect::cmp_pl:
   case Effect::cmp_pz:
@@ -917,13 +922,14 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
   for (const auto &image : dynamic)
     for (const auto &w : image.wide) {
       if (!std::binary_search(image.offsets.begin(), image.offsets.end(), w.offset) ||
-          !compares(
+          !uses_edge(
               decode(static_cast<uint16_t>(image.bytes[w.offset] << 8 | image.bytes[w.offset + 1]),
                      w.offset, w.offset),
               w.reg) ||
           std::any_of(image.variants.begin(), image.variants.end(),
                       [&](const auto &v) { return v.first == w.offset; }))
-        return {"a screen edge that is no comparison of its register"};
+        return {
+            "a screen edge at an instruction that neither compares nor multiplies its register"};
       wide = true;
     }
   // Numeric constants must not depend on the caller's formatting flags.

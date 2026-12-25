@@ -1,5 +1,5 @@
-#include "video.h"
 #include "saturn_writer.h"
+#include "video.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -28,9 +28,7 @@ static void boot(void) {
   master->cpu.sleeping = 1;
 }
 
-static void step(void) {
-  assert(sat_run(&m, 1) == SH2_BUDGET);
-}
+static void step(void) { assert(sat_run(&m, 1) == SH2_BUDGET); }
 
 static void interrupt(unsigned vector) {
   uint32_t handler = 0xa010;
@@ -89,15 +87,14 @@ static void timing(void) {
   }
   assert(read16(SAT_TVMD) == 1 && read16(SAT_TVMD + 4) == 12);
   master->cpu.pc = 0xa00c;
-  interrupt(SAT_VOUT);
-  // ODD alternates every field, here non-interlaced too.
-  assert(read16(SAT_TVMD + 4) == 2 && !v.line);
   interrupt(SAT_HIN);
+  // ODD alternates every field, here non-interlaced too.
   assert(read16(SAT_TVMD + 4) == 6 && v.edge == 1816);
   interrupt(SAT_VIN);
   assert(read16(SAT_TVMD + 4) == 10 && v.line == 224 && v.frames == 1);
+  // The blank ends for the program a line before the picture begins.
   interrupt(SAT_VOUT);
-  assert(v.edge == 263 * 1816 + 1408);
+  assert(read16(SAT_TVMD + 4) == 10 && v.line == 262 && v.edge == 262 * 1816 + 1408);
 }
 
 static void long_list(void) {
@@ -117,7 +114,7 @@ static void long_list(void) {
   assert(v.list[800].address == 3200 && v.list[800].bytes[0] == 128);
   // The change of the field takes the buffer, done with or not: nothing is left to finish.
   const unsigned front = v.front;
-  v.line = v.lines - 1, v.hblank = 1, v.edge = v.done + 100;
+  v.line = v.lines - 1, v.hblank = 0, v.edge = v.done + 100;
   while (v.line)
     assert(sat_video_edge(&v) == SH2_OK);
   assert(v.cursor && v.cursor < 800 && !v.done && !v.drawn && !v.before && v.front != front);
@@ -161,15 +158,14 @@ static void save(FILE *f) {
 static void scene(FILE *f, unsigned budget) {
   boot();
   const guest_write background[] = {
-      {SAT_PTMR - 2, 2}, {SAT_TVMD, 0x8001}, {SAT_TVMD + 0x20, 3}, {SAT_TVMD + 0x28, 0x12},
-      {SAT_TVMD + 0x32, 0x8005}, {SAT_TVMD + 0x44, 0x1010}, {SAT_TVMD + 0x46, 0x1010},
-      {SAT_TVMD + 0x70, 511}, {SAT_TVMD + 0x74, 255},
-      {SAT_TVMD + 0x80, 511}, {SAT_TVMD + 0x84, 511},
-      {SAT_TVMD + 0xf8, 0x0202}, {SAT_TVMD + 0xe0, 0x20}, {SAT_TVMD + 0xf0, 2},
-      {SAT_CRAM + 510, 31}, {SAT_CRAM + 36, 992}, {SAT_CRAM + 2, 31744},
-      {SAT_V2 + 0x1fffe, 0x00ff}, {SAT_V2, 0x0100}, {SAT_V2 + 2, 0x0101},
-      {SAT_V2 + 0x20000, 0x1001}, {SAT_V2 + 0x28020, 0x2222},
-      {SAT_V2 + 0x28024, 0x2222}, {SAT_V2 + 0x28028, 0x2222}};
+      {SAT_PTMR - 2, 2},          {SAT_TVMD, 0x8001},         {SAT_TVMD + 0x20, 3},
+      {SAT_TVMD + 0x28, 0x12},    {SAT_TVMD + 0x32, 0x8005},  {SAT_TVMD + 0x44, 0x1010},
+      {SAT_TVMD + 0x46, 0x1010},  {SAT_TVMD + 0x70, 511},     {SAT_TVMD + 0x74, 255},
+      {SAT_TVMD + 0x80, 511},     {SAT_TVMD + 0x84, 511},     {SAT_TVMD + 0xf8, 0x0202},
+      {SAT_TVMD + 0xe0, 0x20},    {SAT_TVMD + 0xf0, 2},       {SAT_CRAM + 510, 31},
+      {SAT_CRAM + 36, 992},       {SAT_CRAM + 2, 31744},      {SAT_V2 + 0x1fffe, 0x00ff},
+      {SAT_V2, 0x0100},           {SAT_V2 + 2, 0x0101},       {SAT_V2 + 0x20000, 0x1001},
+      {SAT_V2 + 0x28020, 0x2222}, {SAT_V2 + 0x28024, 0x2222}, {SAT_V2 + 0x28028, 0x2222}};
   guest(&m, 7, background, sizeof background / sizeof background[0]);
   assert(read16(SAT_TVMD) == 0x8001 && read16(SAT_V2) == 0x0100);
   while (v.frames < 1)
@@ -181,13 +177,14 @@ static void scene(FILE *f, unsigned budget) {
   // and a trapezoid share an edge. Texel zero leaves the earlier color.
   // The distorted sprite's zoom-point bits are ignored.
   const guest_write drawing[] = {
-      {SAT_V1, 0x1009}, {SAT_V1 + 2, 8}, {SAT_V1 + 20, 5}, {SAT_V1 + 22, 3},
-      {SAT_V1 + 32, 4}, {SAT_V1 + 64, 0}, {SAT_V1 + 68, 0xa8},
-      {SAT_V1 + 72, 0x40}, {SAT_V1 + 74, 0x102}, {SAT_V1 + 76, 65534}, {SAT_V1 + 78, 1},
-      {SAT_V1 + 96, 0xa02}, {SAT_V1 + 100, 0xa8}, {SAT_V1 + 104, 0x44},
-      {SAT_V1 + 106, 0x102}, {SAT_V1 + 108, 1}, {SAT_V1 + 110, 2},
-      {SAT_V1 + 112, 8}, {SAT_V1 + 114, 2}, {SAT_V1 + 116, 6}, {SAT_V1 + 118, 4},
-      {SAT_V1 + 120, 3}, {SAT_V1 + 122, 4}, {SAT_V1 + 128, 0x8000},
+      {SAT_V1, 0x1009},       {SAT_V1 + 2, 8},        {SAT_V1 + 20, 5},
+      {SAT_V1 + 22, 3},       {SAT_V1 + 32, 4},       {SAT_V1 + 64, 0},
+      {SAT_V1 + 68, 0xa8},    {SAT_V1 + 72, 0x40},    {SAT_V1 + 74, 0x102},
+      {SAT_V1 + 76, 65534},   {SAT_V1 + 78, 1},       {SAT_V1 + 96, 0xa02},
+      {SAT_V1 + 100, 0xa8},   {SAT_V1 + 104, 0x44},   {SAT_V1 + 106, 0x102},
+      {SAT_V1 + 108, 1},      {SAT_V1 + 110, 2},      {SAT_V1 + 112, 8},
+      {SAT_V1 + 114, 2},      {SAT_V1 + 116, 6},      {SAT_V1 + 118, 4},
+      {SAT_V1 + 120, 3},      {SAT_V1 + 122, 4},      {SAT_V1 + 128, 0x8000},
       {SAT_V1 + 516, 0x8001}, {SAT_V1 + 518, 0x8002}, {SAT_V1 + 522, 0x8004},
       {SAT_V1 + 526, 0x8006}, {SAT_V1 + 534, 0x8007}, {SAT_V1 + 536, 0x8008},
       {SAT_V1 + 544, 0x8010}, {SAT_V1 + 548, 0x8012}, {SAT_V1 + 550, 0x8013},
@@ -226,12 +223,42 @@ static void scene(FILE *f, unsigned budget) {
   assert(!shown(&v, 0, 0) && !shown(&v, 1, 1) && !shown(&v, 2, 3));
 }
 
+static void place(uint8_t *at, unsigned value) {
+  at[0] = (uint8_t)(value >> 8), at[1] = (uint8_t)value;
+}
+static void reg(unsigned at, unsigned value) { place(v.reg + at, value); }
+// The coefficients of a rotation choose the line colour of each dot, though they turn nothing.
+static void haze(void) {
+  sat_video_init(&v, 0);
+  reg(0, 0x8000), reg(0x0e, 0x1331); // coefficients in bank A0, a bitmap in B0
+  reg(0x20, 0x10), reg(0x2a, 0x1200), reg(0x3e, 2), reg(0xbc, 1);
+  reg(0xa8, 3), reg(0xe8, 0x10), reg(0xec, 0x110), reg(0xfc, 5);
+  place(v.v2 + 0x20000 + 92, 1); // one coefficient a dot; the rest stands still
+  place(v.v2 + 0x60000, 0x480);
+  v.v2[0x40000] = 1;
+  for (unsigned i = 0; i < 128; ++i) {
+    for (unsigned k = i; k < 320; k += 128)
+      v.v2[4 * k] = (uint8_t)i;
+    place(v.cram + 2 * (0x480 + i), i);
+  }
+  for (unsigned chosen = 0; chosen < 2; ++chosen)
+    for (v.reference = 0; v.reference < 2; ++v.reference) {
+      reg(0xb4, chosen ? 0x10 : 0);
+      v.line = 50;
+      sat_video_scan(&v);
+      for (unsigned x = 0; x < 320; ++x) {
+        const unsigned c = chosen ? x & 127 : 0;
+        assert(v.frame[50][x] == ((c & 31) << 3 | (c >> 5) << 11));
+      }
+    }
+}
 int main(int argc, char **argv) {
   assert(argc == 2);
   cpu_slots();
   timing();
   long_list();
   invalid();
+  haze();
   FILE *f = fopen(argv[1], "wb");
   assert(f);
   scene(f, 1);

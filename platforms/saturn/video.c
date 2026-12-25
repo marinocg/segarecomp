@@ -274,6 +274,15 @@ static inline int turned(const sat_video *v, const turning *t, unsigned *x, unsi
   return 1;
 }
 
+// VDP2 manual 6.4: the coefficients of a rotation may replace the lower seven bits of the line
+// colour's place, dot by dot, which titles use for haze at a horizon. 0 if none does; else one
+// more than twice the rotation parameter mode that says whose coefficients. They do so whether or
+// not they also turn the layer (Mednafen reference, not hardware-qualified).
+static unsigned hazed(const sat_video *v) {
+  const unsigned layers = reg(v, 32), ctl = reg(v, 0xb4);
+  return layers & 48 && ctl & 0x1010 ? 1 + 2 * (layers & 32 ? 0 : reg(v, 0xb0) & 3) : 0;
+}
+
 static int rotate(const sat_video *v, unsigned param, unsigned *x, unsigned *y) {
   const turning t = turning_of(v, param, *y);
   return turned(v, &t, x, y);
@@ -414,6 +423,7 @@ static inline unsigned halfway(unsigned a, unsigned b) {
 // blurred neighbourhood ("gradation") is not modelled.
 typedef struct {
   unsigned control, lined, shifting, line_color, line_ratio;
+  unsigned line_code; // the place of line_color in colour RAM
   int extended, small;
   unsigned up[2], down[2]; // the two colour offsets, what they add and take
 } mixer;
@@ -423,7 +433,8 @@ static mixer mixer_of(const sat_video *v, unsigned y) {
   m.lined = (m.lined & 31) | (m.lined & 32) << 1; // sprites are one bit lower there
   m.extended = (m.control & 0x8400) == 0x400 && v->width <= 352;
   m.small = !(reg(v, 14) & 0x3000);
-  m.line_color = palette(v, vr(v, table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0)) & 2047);
+  m.line_code = vr(v, table(v, 0xa8) + ((reg(v, 0xa8) & 32768) ? y * 2 : 0)) & 2047;
+  m.line_color = palette(v, m.line_code);
   m.line_ratio = reg(v, 0x10c) & 31;
   for (unsigned i = 0; i < 6; ++i) {
     const int by = signbits(reg(v, 0x114 + 2 * i), 9);
@@ -434,6 +445,12 @@ static mixer mixer_of(const sat_video *v, unsigned y) {
   }
   m.shifting |= reg(v, 0x112) << 8;
   return m;
+}
+
+// The line colour at a dot of a line whose rotation chooses it.
+static unsigned hazy(const sat_video *v, const mixer *m, const turning *t, unsigned x) {
+  return t->ctl & 16 ? palette(v, (m->line_code & 0x780) | (coefficient(v, t, x) >> 24 & 127))
+                     : m->line_color;
 }
 
 // Bytes added with saturation, all three channels at once.
@@ -591,7 +608,14 @@ static unsigned composite(const sat_video *v, unsigned x, unsigned y) {
     if (p && color != CLEAR)
       pile(d, color, p, n, weight, calculate, direct);
   }
-  const mixer m = mixer_of(v, y);
+  mixer m = mixer_of(v, y);
+  const unsigned haze = hazed(v);
+  if (haze) {
+    const unsigned mode = haze >> 1, rows = reg(v, 0x22) & (layers & 32 ? 1u : 16u);
+    const turning t = turning_of(v, mode == 3 ? !visible(v, 6, x, y, 0) : mode & 1,
+                                 rows ? y - y % (1 + (reg(v, 0x22) >> 12)) : y);
+    m.line_color = hazy(v, &m, &t, x);
+  }
   unsigned result = mix(&m, d);
   return shadow ? darkened(result) : result;
 }
@@ -1013,7 +1037,16 @@ static void draw_line(sat_video *v, unsigned y) {
     }
     on[count++] = n;
   }
-  const mixer m = mixer_of(v, y);
+  mixer m = mixer_of(v, y);
+  const unsigned haze = hazed(v);
+  turning turns[2];
+  window_line choose = {0};
+  if (haze) {
+    const unsigned mosaic = reg(v, 0x22),
+                   row = mosaic & (layers & 32 ? 1u : 16u) ? y - y % (1 + (mosaic >> 12)) : y;
+    turns[0] = turning_of(v, 0, row), turns[1] = turning_of(v, 1, row);
+    choose = window_of(v, 6, y);
+  }
   const unsigned back_ratio = reg(v, 0x10c) >> 8 & 31, mixing = m.control, shadows = reg(v, 0xe2);
   const unsigned threshold = (sp >> 8) & 7, condition = (sp >> 12) & 3, direct_on = sp & 32;
   const unsigned sprite_base = ((reg(v, 0xe6) >> 4) & 7) * 256;
@@ -1070,6 +1103,9 @@ static void draw_line(sat_video *v, unsigned y) {
       if (sprite_dot.priority)
         pile(d, sprite_dot.color, sprite_dot.priority, 6, sprite_dot.ratio, sprite_dot.mixes,
              sprite_dot.direct);
+      if (haze)
+        m.line_color =
+            hazy(v, &m, &turns[haze >> 1 == 3 ? !shows(&choose, x, 0) : haze >> 1 & 1], x);
       color = mix(&m, d);
     } else
       color = shifted(&m, color, n);
@@ -1193,6 +1229,7 @@ static void describe(sat_video *v) {
   const unsigned back = table(v, 0xac), mosaic = reg(v, 0x22);
   l->backdrop = back ? expand(vr(v, back + ((reg(v, 0xac) & 32768) ? 2 * y : 0))) : 0;
   l->line_color = m.line_color, l->line_ratio = m.line_ratio;
+  l->haze = hazed(v) ? hazed(v) | (m.line_code & 0x780) : 0;
   l->back_ratio = reg(v, 0x10c) >> 8 & 31;
   l->control = m.control, l->lined = m.lined, l->shifting = m.shifting;
   l->small = (unsigned)m.small, l->extended = (unsigned)m.extended;
@@ -1961,10 +1998,9 @@ static sh2_stop change(sat_video *v) {
     if (status != SH2_OK)
       return status;
   }
-  if (v->noted &&
-      (v->clearing || (v->tvmr & 8) || swap)) // they show the buffer that is about to go
+  if (v->noted && (v->clearing || swap)) // they show the buffer that is about to go
     draw_early(v);
-  if (v->clearing || (v->tvmr & 8)) {
+  if (v->clearing) {
     clear(v);
     tell(v, SAT_BUFFER_CLEAR);
   }
@@ -2005,12 +2041,13 @@ void sat_video_init(sat_video *v, uint64_t now) {
 }
 
 void sat_video_reset(sat_video *v, uint64_t now) {
-  unsigned pal = v->pal;
+  const unsigned pal = v->pal, frames = v->frames; // a host counts on
   // How to draw is the host's choice; the console's reset does not undo it.
   const int reference = v->reference, defer = v->defer;
   void (*buffers)(void *, const sat_video *, sat_buffer_event) = v->buffers;
   void *context = v->buffers_context;
   sat_video_init(v, now);
+  v->frames = frames;
   v->reference = reference;
   v->defer = defer;
   v->buffers = buffers;
@@ -2196,7 +2233,12 @@ sh2_stop sat_video_edge(sat_video *v) {
   unsigned ticks = v->hblank ? active : (active == 1408 ? 408u : 428u);
   if (UINT64_MAX - v->edge < ticks)
     return SH2_CYCLE_OVERFLOW;
-  if (v->hblank && v->line + 1 == v->lines) {
+  // The blank of the picture begins and ends with an interrupt, at the start of a line. What the
+  // title asks for there still counts: the clearing in the blank is decided, and the buffers
+  // change places, when that line is over (Mednafen reference, not hardware-qualified).
+  if (!v->hblank && v->line == v->height)
+    v->clearing |= (v->tvmr & 8) != 0;
+  if (!v->hblank && v->line + 1 == v->lines) {
     sh2_stop status = change(v);
     if (status != SH2_OK)
       return status;
@@ -2212,7 +2254,7 @@ sh2_stop sat_video_edge(sat_video *v) {
     }
     if (!v->line && (v->timer & 1) && !v->compare)
       latch(v, SAT_TIMER0);
-    if (!v->line) {
+    if (v->line + 1 == v->lines) {
       latch(v, SAT_VOUT);
     } else if (v->line == v->height) {
       ++v->frames;

@@ -777,6 +777,42 @@
         "other BIOS versions and regions",
         "comparison with hardware"
       ]
+    },
+    {
+      "id": "saturn-panzer-dragoon",
+      "platform": "saturn",
+      "title": "Panzer Dragoon",
+      "edition": "Japan",
+      "execution_level": "gameplay",
+      "evidence": [
+        {
+          "category": "automated_gameplay_route",
+          "scope": "deterministic scripted routes from the CHD with BIOS 1.00 (Japan) and its map, judged by inspected frames: opening text, title, options, movies and demos. Entered with the game's own codes for the choice of episode and for invincibility, all seven episodes ran sessions of 30,000 to 40,000 fields with random input and no stop, bosses and the way from one episode to the next included; the ending with its credits, and leaving for the console's menu and starting again, ran the same way",
+          "refs": [
+            "platforms/saturn/README.md",
+            "ADR 0402"
+          ]
+        },
+        {
+          "category": "reference_comparison",
+          "scope": "33 pictures (four from each episode, the rest from menus, a movie and texts) and the 26 drawing lists in them equal those a locally built emulator reference makes from the same video memory and registers, pixel for pixel; timing, changes within a frame and sound were not compared",
+          "refs": [
+            "ADR 0402"
+          ]
+        }
+      ],
+      "build_mode": "unknown",
+      "input": "original",
+      "unknown_conditions": [
+        "Saturn builds have one mode, which this field cannot name"
+      ],
+      "blockers": [],
+      "untested": [
+        "finishing the game by playing, without its codes",
+        "a complete human playthrough",
+        "other BIOS versions and regions",
+        "comparison with hardware"
+      ]
     }
   ],
   "patch_packages": [

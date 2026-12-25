@@ -262,7 +262,9 @@ int main(int argc, char **argv) {
       const auto i =
           segarecomp::sh2::decode(static_cast<uint16_t>(code.bytes[at] << 8 | code.bytes[at + 1]));
       const bool two = i.effect == Effect::cmp_hs || i.effect == Effect::cmp_hi ||
-                       i.effect == Effect::cmp_ge || i.effect == Effect::cmp_gt;
+                       i.effect == Effect::cmp_ge || i.effect == Effect::cmp_gt ||
+                       i.effect == Effect::mul_l || i.effect == Effect::muls_w ||
+                       i.effect == Effect::dmulu_l;
       if (two || i.effect == Effect::cmp_pl || i.effect == Effect::cmp_pz)
         code.wide.push_back(
             {at, static_cast<uint8_t>(two && at % 8 ? i.m : i.n), at % 16 ? 1 : -65536});

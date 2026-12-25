@@ -17,6 +17,8 @@ void sat_arbitrate(sat_machine *, unsigned);
 // hardware-qualified). Titles touch such places by accident, clearing a register
 // block one long too far, say.
 sh2_stop sat_ignore(sat_machine *, uint32_t address, int write, uint32_t *value);
+// The sound chip and its memory from the main side, at 0x05a00000 and 0x05b00000.
+sh2_stop sat_sound(sat_machine *, uint32_t address, unsigned width, int write, uint32_t *value);
 void sat_undo_fetch(const sat_attempt *);
 uint8_t *sat_ram(sat_machine *, uint32_t, unsigned);
 const uint8_t *sat_source(sat_machine *, uint32_t, unsigned);
@@ -28,6 +30,7 @@ uint8_t *sat_hit(sat_chip *, uint32_t, int);
 const uint8_t *sat_cached(sat_chip *, uint32_t, const uint8_t *, int);
 sh2_stop sat_array(sat_chip *, uint32_t, unsigned, int, uint32_t *);
 void sat_chip_reset(sat_chip *);
+void sat_chip_standby(sat_chip *);
 sh2_stop sat_register(sat_chip *, unsigned, unsigned, int, uint32_t *);
 uint64_t sat_chip_due(const sat_chip *);
 // The free-running timer and the refresh counter tick far more often than

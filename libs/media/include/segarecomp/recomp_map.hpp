@@ -73,7 +73,7 @@ struct OperandVariant {
   std::vector<std::uint32_t> values;  // 16-bit, sorted and unique
 };
 
-// A comparison with the edge of the screen (ADR 0401). For a wider picture the register reads there, and only there, as
+// A comparison with the edge of the screen, or a multiplication by it (ADR 0401). For a wider picture the register reads there, and only there, as
 // its value plus `scale` times the dots shown beside the picture on one side.
 struct ScreenEdge {
   std::uint32_t offset{};

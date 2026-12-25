@@ -235,6 +235,9 @@ sh2_stop sat_smpc(sat_machine *m, unsigned off, int write, uint32_t *x) {
   }
   m->command = *x;
   m->command_due = m->now + m->command_ticks;
+  // A change of the clock takes a tenth of a second. The firmware sleeps in standby meanwhile.
+  if (*x == 0xe || *x == 0xf)
+    m->command_due += SAT_HZ / 10;
   return SH2_OK;
 }
 

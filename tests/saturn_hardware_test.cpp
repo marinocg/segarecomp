@@ -298,6 +298,43 @@ int main() {
     CHECK(green(true, 100) == green(true, 101) && std::abs(green(true, 100) - 127) < 4,
           "blended it is half of each");
     CHECK(green(true, 180) == 0, "and nothing beside it");
+
+    // Haze: a rotation's coefficients choose the line colour that is added to its layer. A black
+    // polygon over all of the lower half also covers what lies beside the picture.
+    sat_video_init(&video, 0);
+    reg(0, 0x8000), reg(0x0e, 0x1331), reg(0x20, 0x10), reg(0x2a, 0x1200), reg(0x3e, 2);
+    reg(0xbc, 1), reg(0xa8, 3), reg(0xb4, 0x10), reg(0xe8, 0x10), reg(0xec, 0x110);
+    reg(0xe0, 0x20), reg(0xf0, 0x0606), reg(0xfc, 5);
+    put(video.v2 + 0x20000 + 92, 1), put(video.v2 + 0x60000, 0x480);
+    video.v2[0x40000] = 1;
+    for (unsigned i = 0; i < 0x8000; ++i)
+      video.v2[4 * i] = i & 127;
+    for (unsigned i = 0; i < 128; ++i)
+      put(video.cram + 2 * (0x480 + i), i * 97 + 99);
+    command(0, 9, 0, 0, {0, 0, 0, 0, 319, 223, 0, 0});
+    command(1, 10, 0, 0, {});
+    command(2, 4, 0xc0, 0x8000, {0, 112, 319, 112, 319, 223, 0, 223});
+    command(3, 0x8000, 0, 0, {});
+    drawing = drawn(recorder);
+    scene = described();
+    hardware.next(scene, drawing, false);
+    Hardware::Look look;
+    look.side = 40;
+    CHECK(hardware.draw(1, 400, 224, look) != nullptr, "a hazy layer");
+    const auto out = hardware.pixels();
+    unsigned wrong = 0, beside = 0;
+    for (unsigned y = 0; y < 224; ++y) {
+      for (unsigned x = 0; x < 320; ++x)
+        for (unsigned k = 0; k < 3; ++k) {
+          const int c = static_cast<int>(picture.frame[y][x] >> 8 * k & 255);
+          wrong += std::abs((c >= 248 ? 255 : c * 255 / 248) - out[(y * 400 + x + 40) * 4 + k]) > 1;
+        }
+      for (unsigned x : {2u, 397u})
+        beside +=
+            (out[(y * 400 + x) * 4] | out[(y * 400 + x) * 4 + 1] | out[(y * 400 + x) * 4 + 2]) != 0;
+    }
+    CHECK(!wrong, "is the software renderer's");
+    CHECK(beside == 224, "a fade covers the sides, where the haze goes on above it");
   }
   if (device)
     SDL_DestroyGPUDevice(device);

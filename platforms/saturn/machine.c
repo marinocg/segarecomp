@@ -178,8 +178,7 @@ sh2_stop sat_ignore(sat_machine *m, uint32_t address, int write, uint32_t *value
   return SH2_OK;
 }
 
-static sh2_stop sound_access(sat_machine *m, uint32_t address, unsigned width, int write,
-                             uint32_t *value) {
+sh2_stop sat_sound(sat_machine *m, uint32_t address, unsigned width, int write, uint32_t *value) {
   if (address - 0x05a00000u <= sizeof m->sound_ram - width) {
     uint8_t *p = m->sound_ram + (address - 0x05a00000u);
     if (write)
@@ -267,7 +266,7 @@ static int audio_bus(sat_machine *m, uint32_t address, unsigned width, int write
     return 0;
   if (write && address - 0x100000u < 1024 && (address & 31) >= 24)
     return 1; // Slot padding on the sound bus ignores writes.
-  return sound_access(m, address + 0x05a00000u, width, write, value) == SH2_OK;
+  return sat_sound(m, address + 0x05a00000u, width, write, value) == SH2_OK;
 }
 
 int sat_audio_read(sat_machine *m, uint32_t address, unsigned width, uint32_t *value) {
@@ -321,7 +320,7 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
     if (result != SH2_OK)
       return result;
   } else if (address - 0x05a00000u < 0x101000u) {
-    sh2_stop status = sound_access(m, address, width, write, value);
+    sh2_stop status = sat_sound(m, address, width, write, value);
     if (status != SH2_OK)
       return status;
   } else if (address == 0x04ffffff && width == 1 && !write) {
@@ -351,6 +350,7 @@ sh2_stop sat_bus(void *ctx, uint32_t address, unsigned width, int write, uint32_
       return sat_ignore(m, address, 0, value);
     if (peer->held)
       return SH2_OK; // nobody there to notice
+    m->close = m->now + SAT_CLOSE;
     if (!peer->capture) {
       if (UINT64_MAX - m->now < m->capture_ticks)
         return SH2_BUS_ERROR;
@@ -489,7 +489,8 @@ int sat_identify(const sat_dynamic *dynamic, unsigned count, const uint8_t *low,
       if (at - anchor > x->size - p)
         continue;
       uint32_t offset = p + (at - anchor);
-      if ((offset & 1u) || offset >= x->size || offset > at)
+      // The source may begin below the RAM: a title or the firmware copies a part from its middle.
+      if ((offset & 1u) || offset >= x->size || offset > pc)
         continue;
       uint32_t lo = p, hi = p + SAT_ANCHOR, ram_lo = anchor;
       while (lo && ram_lo && x->bytes[lo - 1] == ram[ram_lo - 1])
@@ -901,7 +902,7 @@ static sh2_stop dma_edge(sat_machine *m) {
   } else {
     sh2_stop result = SH2_BUS_ERROR;
     if (m->dma.src - 0x05a00000u < 0x00200000u)
-      result = sound_access(m, m->dma.src, w, 0, &value);
+      result = sat_sound(m, m->dma.src, w, 0, &value);
     else if (m->video) {
       const uint64_t grant = sat_video_grant(m->video, m->dma.src, m->dma.due);
       if (grant > m->dma.due) {
@@ -919,7 +920,7 @@ static sh2_stop dma_edge(sat_machine *m) {
     sat_write_be(target, w, value);
     sat_changed(m, target, w);
   } else if (m->dma.dst - 0x05a00000u < 0x00200000u) {
-    if (sound_access(m, m->dma.dst, w, 1, &value) != SH2_OK)
+    if (sat_sound(m, m->dma.dst, w, 1, &value) != SH2_OK)
       return SH2_BUS_ERROR;
   } else {
     if (!m->video)
@@ -1289,7 +1290,7 @@ static sh2_stop issue(sat_chip *next, uint64_t when) {
   next->ready = when + (s->cycles - before - stall);
   next->ready += next->io.wait;
   if (status == SH2_SLEEPING && (next->io.sbycr & 128) && !(next->io.wtcsr & 32))
-    next->standby = 1;
+    sat_chip_standby(next);
   if (status == SH2_EVENT && taking_irq) {
     if (next->internal_irq) {
       if (next->io.breakpoint && s->irq_vector == 12)
@@ -1922,7 +1923,12 @@ static sh2_stop stretch(sat_machine *m) {
   uint64_t now = base, when = limit;
   // A CPU may run up to `lead` ahead of whoever is behind. One that got ahead and now needs more
   // than memory is held until everybody has reached its moment `hold`.
-  const uint64_t lead = m->lead;
+  // After a signal between them the processors talk through RAM, often by a word that changes twice
+  // within the lead (Cotton 2's library deadlocked on that): nearly in step for a while.
+  const int near = m->now < m->close && m->lead > SAT_NEAR;
+  const uint64_t lead = near ? SAT_NEAR : m->lead;
+  if (near)
+    earlier(&limit, m->close);
   int held = -1;
   uint64_t hold = 0;
   sh2_stop result = SH2_OK;
@@ -2062,7 +2068,7 @@ static sh2_stop stretch(sat_machine *m) {
           now = when > now ? when : now;
           c->ready = when + (s->cycles - before) + c->io.wait;
           if ((c->io.sbycr & 128) && !(c->io.wtcsr & 32))
-            c->standby = 1;
+            sat_chip_standby(c);
           limit = when + 1; // it may already have its wake-up
           if (held == (int)count - 1)
             held = i;
@@ -2142,14 +2148,11 @@ sh2_stop sat_run(sat_machine *m, uint64_t budget) {
         if (UINT64_MAX - m->now < delay)
           return SH2_CYCLE_OVERFLOW;
         c->ready = m->now + delay;
-        if (c->io.configured)
-          c->io.timer_due = c->ready;
+        c->io.timer_due = c->ready;
         if (c->io.dma_due)
           c->io.dma_due = c->ready;
         if (c->io.refresh_due)
           c->io.refresh_due = c->ready;
-        if (c->io.serial_due)
-          c->io.serial_due = c->ready;
         c->io.wtcnt = 0;
         c->standby = 0;
       }

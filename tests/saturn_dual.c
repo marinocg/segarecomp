@@ -109,7 +109,7 @@ static uint64_t run(unsigned budget) {
 int main(int argc, char **argv) {
   emit_trace = argc == 2 && !strcmp(argv[1], "--trace");
   uint64_t expected = run(512);
-  assert(expected == UINT64_C(0x171dc5330d243b48));
+  assert(expected == UINT64_C(0xe04611202063e476));
   if (emit_trace)
     return 0;
   assert(run(1) == expected && run(7) == expected);

@@ -109,6 +109,18 @@ static void partitions(sat_cd *cd) {
   for (unsigned i = 0; i < 2048; i += 2)
     assert(get(SAT_CD_DATA) == ((unsigned)bytes[20 * 2048 + i] << 8 | bytes[20 * 2048 + i + 1]));
   assert(cd->hirq == SAT_EHST && !cd->complete);
+  // A processor's own DMA takes a sector from the port to the sound memory.
+  request(0x6100, 0, 0x0100, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  static const uint32_t moves[][2] = {{0xffffff80, 0x20000000 | SAT_CD_DATA}, {0xffffff84, 0x25a00100},
+                                      {0xffffff88, 512}, {0xffffffb0, 1}, {0xffffff8c, 0x4a01}};
+  for (unsigned i = 0; i < sizeof moves / sizeof moves[0]; ++i) {
+    uint32_t value = moves[i][1];
+    assert(sat_bus(cpu, moves[i][0], 4, 1, &value) == SH2_OK);
+  }
+  for (unsigned i = 0; i < 2000 && cd->buffered; ++i)
+    assert(sat_run(&board, 1) == SH2_BUDGET);
+  assert(!cd->buffered && !memcmp(board.sound_ram + 0x100, bytes + 21 * 2048, 2048));
   request(0x6300, 0, 0x0100, 1);
   put(SAT_HIRQ, SAT_DRDY);
   assert(sat_dma_start(&board, SAT_CD_DATA, SAT_HIGH, 2048) == SH2_OK);

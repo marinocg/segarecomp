@@ -346,6 +346,14 @@ uint shifted(uint color, uint layer) {
   color = add_bytes(color, L(8u + set_of));
   return add_bytes(color ^ 0xffffffu, L(10u + set_of)) ^ 0xffffffu;
 }
+// The line colour, which the coefficients of a rotation may choose dot by dot.
+uint line_color() {
+  uint haze = L(23u), mode = haze >> 1 & 3u;
+  uint turn = 40u + (mode == 3u ? 12u * uint(!shows(32u, dot_at.x, false)) : 12u * (mode & 1u));
+  if (haze == 0u || (L(turn + 10u) & 16u) == 0u)
+    return L(2u);
+  return color_of((haze & 0x780u) | (coefficient(turn, uint(dot_at.x)) >> 24 & 127u)) & 0xffffffu;
+}
 uint mix_dots() {
   uint top = dots[0].color, control = L(5u);
   if (dots[0].mixes) {
@@ -354,7 +362,7 @@ uint mix_dots() {
     uint second = dots[1].color, ratio = dots[1].ratio;
     if ((L(6u) >> dots[0].layer & 1u) != 0u) {
       ratio = L(3u);
-      second = L(2u);
+      second = line_color();
       if (extended && (control & 32u) != 0u) {
         uint third = dots[1].color;
         if (small) {
