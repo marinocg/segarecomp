@@ -72,6 +72,7 @@ class Display {
   bool silent = false, wanted = false;
   const bool unthrottled = std::getenv("SEGARECOMP_VIEWER_UNTHROTTLED") != nullptr;
   uint32_t held[SV_PLAYERS][SV_ACT_COUNT] = {};
+  bool analog = false, steering[SV_PLAYERS] = {};
   uint64_t shown = 0;
 
   static void report(void *ctx, SvDiagnostics *out) {
@@ -102,6 +103,9 @@ public:
   }
 
   SvHost *viewer() { return host; }
+  // For a title that reads the 3D Control Pad: its stick, once the player's own is moved. A
+  // direction button makes it the plain pad again, like the switch on the real one.
+  void allow_analog(bool allowed) { analog = allowed; }
 
   bool start(const char *disc = nullptr) {
     const char *game = std::getenv("SEGARECOMP_GAME_TITLE");
@@ -164,8 +168,16 @@ public:
                                                     0x0020, 0x0010, 0x0008, 0x0080};
     for (unsigned player = 0; player < SV_PLAYERS; ++player) {
       uint16_t pressed = 0;
+      const SvStick &stick = sample.stick[player];
+      constexpr unsigned directions = SV_ACTION_BIT(SV_ACT_UP) | SV_ACTION_BIT(SV_ACT_DOWN) |
+                                      SV_ACTION_BIT(SV_ACT_LEFT) | SV_ACTION_BIT(SV_ACT_RIGHT);
+      if (analog && (stick.x || stick.y))
+        steering[player] = true;
+      else if (stick.buttons & directions)
+        steering[player] = false;
+      const unsigned down = steering[player] ? stick.buttons : sample.pad[player];
       for (unsigned a = 0; a < SV_ACT_COUNT; ++a) {
-        if (sample.pad[player] >> a & 1u)
+        if (down >> a & 1u)
           held[player][a] = held[player][a] ? held[player][a] + 1 : 1;
         else if (held[player][a] && held[player][a] < HOLD)
           ++held[player][a];
@@ -178,6 +190,20 @@ public:
       // title sees the console it expects.
       if (!player || pressed || machine.smpc.connected[player])
         sat_pad(&machine, player, 1, pressed);
+      if (steering[player]) {
+        const auto place = [](int v) { return static_cast<uint8_t>((v + 32768) >> 8); };
+        const auto pull = [&](SvAction a) {
+          return static_cast<uint8_t>(pressed & wire[a] ? 255 : 0);
+        };
+        const uint8_t pad[] = {0x16,
+                               static_cast<uint8_t>(~pressed >> 8),
+                               static_cast<uint8_t>(~pressed | 7),
+                               place(stick.x),
+                               place(stick.y),
+                               pull(SV_ACT_SHOULDER_R),
+                               pull(SV_ACT_SHOULDER_L)};
+        sat_device(&machine, player, 0, 0, pad, sizeof pad);
+      }
     }
     return true;
   }
@@ -238,7 +264,7 @@ public:
     next += period;
   }
 
-  // The Saturn stores red in the low five bits. High-resolution modes halve one
+  // Five-bit channels end at 248, which is full brightness here. High-resolution modes halve one
   // pixel axis; the picture keeps its shape by doubling the other one.
   bool present(const sat_video &v) {
     const unsigned w = v.width, h = v.output_height;
@@ -247,13 +273,14 @@ public:
       return true;
     const unsigned tall = w > 352 && h <= 256 ? 2 : 1, wide = w <= 352 && h > 256 ? 2 : 1;
     uint8_t *out = rgb.data();
+    uint8_t bright[256];
+    for (unsigned i = 0; i < 256; ++i)
+      bright[i] = static_cast<uint8_t>(i >= 248 ? 255 : i * 255 / 248);
     for (unsigned y = 0; y < h; ++y) {
       const uint8_t *row = out;
       for (unsigned x = 0; x < w; ++x) {
         const unsigned c = v.frame[y][x];
-        const uint8_t r = static_cast<uint8_t>((c & 31) * 255 / 31),
-                      g = static_cast<uint8_t>((c >> 5 & 31) * 255 / 31),
-                      b = static_cast<uint8_t>((c >> 10 & 31) * 255 / 31);
+        const uint8_t r = bright[c & 255], g = bright[c >> 8 & 255], b = bright[c >> 16 & 255];
         for (unsigned k = 0; k < wide; ++k)
           *out++ = r, *out++ = g, *out++ = b;
       }

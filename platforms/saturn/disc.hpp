@@ -104,14 +104,15 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
         return {};
       if (!absolute || boot.modules.empty()) {
         size_t ordinal = boot.modules.size();
-        if (slash != path.npos || ordinal >= listing.entries.size() || match != &listing.entries[ordinal])
+        if (slash != path.npos || ordinal >= listing.entries.size() ||
+            match != &listing.entries[ordinal])
           return {};
       }
       extent = match->extent;
       if (extent.block < 18 || extent.block >= data_blocks ||
           (extent.size + 2047ull) / 2048 > data_blocks - extent.block ||
           std::any_of(excluded.begin(), excluded.end(),
-                           [&](auto other) { return overlaps(extent, other); }))
+                      [&](auto other) { return overlaps(extent, other); }))
         return {};
       if (slash == path.npos)
         break;
@@ -121,7 +122,8 @@ inline std::optional<Boot> inspect(const DiscImage &disc, std::span<const Claim>
     bool first = boot.modules.empty() && preload;
     unsigned limit = first ? 0xfe000u : 2048u;
     if (claim.code_size > size || claim.code_size % 2 || !size || size > limit ||
-        (size | claim.address) % 4 || claim.address < 0x06000000 || claim.address > 0x060fe000 - size)
+        (size | claim.address) % 4 || claim.address < 0x06000000 ||
+        claim.address > 0x060fe000 - size)
       return {};
     for (auto prior : claimed)
       if (overlaps(extent, prior))

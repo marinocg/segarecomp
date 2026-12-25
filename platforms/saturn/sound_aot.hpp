@@ -24,7 +24,8 @@ struct SoundEmitter final : M68kRuntimeCEmitter {
   Text default_provenance_helper() const override { return ""; }
   std::string routed_read(Context, Text addr, Text value, Text, Width size) const override {
     return "uint32_t " + std::string(value) + "; if (!sat_audio_read(m," + std::string(addr) + "," +
-           std::to_string(unsigned(size)) + ",&" + std::string(value) + ")) return SH2_BUS_ERROR;\n";
+           std::to_string(unsigned(size)) + ",&" + std::string(value) +
+           ")) return SH2_BUS_ERROR;\n";
   }
   std::string routed_write(Context, Text addr, Text, Width size, Text value) const override {
     return "if (!sat_audio_write(m," + std::string(addr) + "," + std::to_string(unsigned(size)) +
@@ -38,16 +39,26 @@ struct SoundEmitter final : M68kRuntimeCEmitter {
     return "{{ uint32_t m68k_new_a7=a[7]-4u; if (!sat_audio_write(m,m68k_new_a7,4," +
            std::to_string(c.continuation) + "u)) return SH2_BUS_ERROR; ";
   }
-  std::string unresolved_indirect_stop(Context) const override { return "{ return SH2_MISSING; }\n"; }
-  std::string divide_by_zero(Context, uint32_t, uint32_t) const override { return "return SH2_BAD_INPUT; }"; }
-  std::string exception_return(Context) const override {
-    return "{ uint32_t m68k_rte_pc; if (!sat_audio_return(m,1,&m68k_rte_pc)) return SH2_BUS_ERROR; ";
+  std::string unresolved_indirect_stop(Context) const override {
+    return "{ return SH2_MISSING; }\n";
   }
-  std::string privilege_violation(Context, uint32_t, uint32_t) const override { return "return SH2_BAD_INPUT;"; }
+  std::string divide_by_zero(Context, uint32_t, uint32_t) const override {
+    return "return SH2_BAD_INPUT; }";
+  }
+  std::string exception_return(Context) const override {
+    return "{ uint32_t m68k_rte_pc; if (!sat_audio_return(m,1,&m68k_rte_pc)) return "
+           "SH2_BUS_ERROR; ";
+  }
+  std::string privilege_violation(Context, uint32_t, uint32_t) const override {
+    return "return SH2_BAD_INPUT;";
+  }
   std::string trace_deferred_stop(Context) const override { return "return SH2_BAD_INPUT;"; }
-  std::string software_exception(Context, uint32_t, uint32_t, uint32_t) const override { return "return SH2_BAD_INPUT;"; }
+  std::string software_exception(Context, uint32_t, uint32_t, uint32_t) const override {
+    return "return SH2_BAD_INPUT;";
+  }
   std::string condition_code_return(Context) const override {
-    return "{ uint32_t m68k_rtr_pc; if (!sat_audio_return(m,0,&m68k_rtr_pc)) return SH2_BUS_ERROR; ";
+    return "{ uint32_t m68k_rtr_pc; if (!sat_audio_return(m,0,&m68k_rtr_pc)) return "
+           "SH2_BUS_ERROR; ";
   }
   std::string stopped_state(Context) const override { return "s->stopped=1;"; }
 };
@@ -72,7 +83,8 @@ inline bool load(int first, int last, char **argv, SoundImage &image) {
     return false;
   std::ifstream file(argv[first], std::ios::binary);
   image.data.assign(524288, 0);
-  if (!file.read(reinterpret_cast<char *>(image.data.data()), static_cast<std::streamsize>(image.data.size())) ||
+  if (!file.read(reinterpret_cast<char *>(image.data.data()),
+                 static_cast<std::streamsize>(image.data.size())) ||
       file.peek() != EOF)
     return false;
   if (!reset_entry(image))
@@ -83,8 +95,8 @@ inline bool load(int first, int last, char **argv, SoundImage &image) {
     uint32_t target = 0;
     auto end = text.data() + text.size();
     auto result = std::from_chars(text.data(), end, target, 16);
-    if (result.ec != std::errc{} || result.ptr != end || target < 8 || target >= image.data.size() ||
-        (target & 1))
+    if (result.ec != std::errc{} || result.ptr != end || target < 8 ||
+        target >= image.data.size() || (target & 1))
       return false;
     image.targets.push_back(target);
   }
@@ -208,7 +220,8 @@ inline bool emit(const SoundImage &image, bool multi, std::ostringstream &output
     data[rewritten->address + 1] = low;
     output << "case " << pc << ": {\n" << forms.str() << mismatch << " }\n";
   }
-  output << (multi ? "default: *other=2; return SH2_MISSING; } }\n" : "default: return SH2_MISSING; } }\n");
+  output << (multi ? "default: *other=2; return SH2_MISSING; } }\n"
+                   : "default: return SH2_MISSING; } }\n");
   return true;
 }
 
@@ -250,7 +263,8 @@ inline bool mapped_program(LoadedMap &loaded, std::ostream &out, std::ostream &e
     image.variants = loaded.map.sound[k].variants;
     if (image.data.empty() || !reset_entry(image)) {
       error << "saturn-sound-aot: sound program " << k
-            << (image.data.empty() ? " needs a derivation output\n" : " has no usable reset vector\n");
+            << (image.data.empty() ? " needs a derivation output\n"
+                                   : " has no usable reset vector\n");
       return false;
     }
     images.push_back(std::move(image));

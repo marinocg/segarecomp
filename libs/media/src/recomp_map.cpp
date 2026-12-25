@@ -162,10 +162,31 @@ Map read(const Value &doc) {
     }
   }
 
+  // Words a program rewrites in its own code: even places from `first` to the end of `size`.
+  auto variants_of = [](const Value &item, const char *place, std::uint32_t size, std::uint32_t first) {
+    std::vector<OperandVariant> result;
+    const Value *variants = item.find("variants");
+    if (variants == nullptr) return result;
+    if (variants->kind != Kind::array || variants->items.size() > kMaxVariants) fail("a program has at most 16 variants");
+    for (const Value &v : variants->items) {
+      closed(v, {place, "values"}, "a variant");
+      OperandVariant variant;
+      variant.address = hex(v, place, "a variant");
+      if (size < 2 || variant.address < first || variant.address > size - 2 || (variant.address & 1U) || (!result.empty() && variant.address <= result.back().address)) fail("variants are not even, sorted and inside their program");
+      const Value &values = member(v, "values", Kind::array);
+      if (values.items.empty() || values.items.size() > kMaxVariants) fail("a variant has one to 16 values");
+      for (const Value &w : values.items) {
+        variant.values.push_back(hex(w, "a variant value"));
+        if (variant.values.back() > 0xffffU || (variant.values.size() > 1 && variant.values[variant.values.size() - 2] >= variant.values.back())) fail("variant values are not sorted, unique 16-bit words");
+      }
+      result.push_back(std::move(variant));
+    }
+    return result;
+  };
   if (const Value *code = doc.find("code")) {
     if (code->kind != Kind::array || code->items.size() > kMaxSources) fail("\"code\" is not a bounded array");
     for (const Value &item : code->items) {
-      closed(item, {"source", "roots"}, "a code entry");
+      closed(item, {"source", "roots", "variants"}, "a code entry");
       Code entry;
       entry.source = text(item, "source");
       auto found = sizes.find(entry.source);
@@ -180,6 +201,7 @@ Map read(const Value &doc) {
         if (!entry.roots.empty() && offset <= entry.roots.back()) fail("code roots are not sorted and unique");
         entry.roots.push_back(offset);
       }
+      entry.variants = variants_of(item, "offset", found->second, 0);
       map.code.push_back(std::move(entry));
     }
   }
@@ -226,31 +248,17 @@ Map read(const Value &doc) {
         if (!program.roots.empty() && pc <= program.roots.back()) fail("sound roots are not sorted and unique");
         program.roots.push_back(pc);
       }
-      if (const Value *variants = item.find("variants")) {
-        if (variants->kind != Kind::array || variants->items.size() > kMaxVariants) fail("a sound program has at most 16 operand variants");
-        for (const Value &v : variants->items) {
-          closed(v, {"address", "values"}, "an operand variant");
-          OperandVariant variant;
-          variant.address = hex(v, "address", "an operand variant");
-          if (variant.address < 8 || variant.address > kSoundRamBytes - 2 || (variant.address & 1U) || (!program.variants.empty() && variant.address <= program.variants.back().address)) fail("operand variants are not even, sorted and inside sound RAM");
-          const Value &values = member(v, "values", Kind::array);
-          if (values.items.empty() || values.items.size() > kMaxVariants) fail("an operand variant has one to 16 values");
-          for (const Value &w : values.items) {
-            variant.values.push_back(hex(w, "an operand value"));
-            if (variant.values.back() > 0xffffU || (variant.values.size() > 1 && variant.values[variant.values.size() - 2] >= variant.values.back())) fail("operand values are not sorted, unique 16-bit words");
-          }
-          program.variants.push_back(std::move(variant));
-        }
-      }
+      program.variants = variants_of(item, "address", kSoundRamBytes, 8);
       map.sound.push_back(std::move(program));
     }
   }
   if (const Value *machine = doc.find("machine")) {
-    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq"}, "\"machine\"");
+    closed(*machine, {"region", "va2_low_mirror", "defer_slot_irq", "analog_pad"}, "\"machine\"");
     map.machine.region = hex(*machine, "region", "the machine region");
     if (!map.machine.region || map.machine.region > 15) fail("the machine region is not 0x1 to 0xf");
     if (machine->find("va2_low_mirror") != nullptr) map.machine.va2_low_mirror = member(*machine, "va2_low_mirror", Kind::boolean).flag;
     if (machine->find("defer_slot_irq") != nullptr) map.machine.defer_slot_irq = member(*machine, "defer_slot_irq", Kind::boolean).flag;
+    if (machine->find("analog_pad") != nullptr) map.machine.analog_pad = member(*machine, "analog_pad", Kind::boolean).flag;
   }
   if (const Value *dsp = doc.find("dsp")) {
     if (dsp->kind != Kind::array || dsp->items.size() > kMaxPrograms) fail("\"dsp\" is not an array of at most eight programs");
@@ -370,6 +378,7 @@ ResolveResult resolve(const Map &map, const Media &media) {
           auto found = read_iso9660_volume(read, kMaxVolumeBlocks);
           if (!found.volume) return refuse("the disc has no readable ISO 9660 volume");
           volume = found.volume;
+          volume->list_interleaved = true;
         }
         auto extent = lookup_iso9660_file(read, *volume, source.path);
         if (!extent.extent) return refuse("the disc has no file " + source.path);

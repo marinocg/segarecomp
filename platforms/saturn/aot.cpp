@@ -27,8 +27,8 @@ int main(int argc, char **argv) {
   // The SCU DSP programs a map names (ADR 0387).
   if (argc >= 5 && argc <= 69 && std::string_view(argv[1]) == "--map-dsp") {
     saturn::LoadedMap loaded;
-    return saturn::load_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)}, loaded,
-                            std::cerr) &&
+    return saturn::load_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)},
+                            loaded, std::cerr) &&
                    saturn::dsp_programs(loaded.map.dsp, loaded.resolved.dsp, std::cout, std::cerr)
                ? 0
                : 2;
@@ -36,8 +36,8 @@ int main(int argc, char **argv) {
   // A recompilation map carries a whole staged title in one file (ADR 0384).
   // Optional files hold the outputs of its derivations (ADR 0386).
   if (argc >= 5 && argc <= 69 && std::string_view(argv[1]) == "--map")
-    return saturn::firmware_map(argv[2], argv[3], argv[4], {argv + 5, static_cast<size_t>(argc - 5)},
-                                std::cout, std::cerr)
+    return saturn::firmware_map(argv[2], argv[3], argv[4],
+                                {argv + 5, static_cast<size_t>(argc - 5)}, std::cout, std::cerr)
                ? 0
                : 2;
   // A staged title can need tens of thousands of root and image claims.
@@ -173,7 +173,7 @@ int main(int argc, char **argv) {
     data << "static const sat_track layout[]={";
     for (const auto &t : layout)
       data << "{" << 150 + t.first_lba - t.index0_sectors - t.pregap << "," << 150 + t.first_lba
-           << "},";
+           << "," << unsigned(t.type != DiscTrackType::audio) << "},";
     data << "};\nstatic const unsigned file_frames[]={";
     for (const auto &t : layout)
       data << bases.at(t.file_index) + t.file_offset / t.sector_size << ",";

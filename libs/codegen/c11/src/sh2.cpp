@@ -473,6 +473,12 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
       ++result.entries;
     }
   }
+  for (const auto &image : dynamic)
+    for (auto [offset, word] : image.variants) {
+      if (!std::binary_search(image.offsets.begin(), image.offsets.end(), offset))
+        return {"a variant of code that is not admitted"};
+      words.insert(word);
+    }
   for (auto word : words) {
     std::string error;
     auto body = shared_body(word, error);
@@ -505,6 +511,13 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
     for (auto b : bits)
       out << b << "u,";
     out << "0u};\n";
+    // A rewritten word: the body of its placed value has refused without any effect.
+    if (!image.variants.empty()) {
+      out << "static sh2_stop sh2_d" << image.id << "_v(sh2_state *s,uint32_t o){sh2_stop r=SH2_CHANGED;\n";
+      for (auto [offset, word] : image.variants)
+        out << "if(o==" << offset << "u&&r==SH2_CHANGED)r=sh2_words[" << word << "](s);\n";
+      out << "return r;}\n";
+    }
   }
   out << "static inline sh2_stop dispatch(sh2_state *s){switch(s->image){\n";
   for (const auto &[id, pages] : modules) {
@@ -516,14 +529,19 @@ Emission emit(std::ostream &out, const ExecutableImageSet &images,
   for (const auto &image : dynamic)
     out << "case " << image.id << "u:{const uint32_t o=s->pc-s->dynamic_base;if(!(o&1u)&&o<"
         << (image.offsets.empty() ? 0 : image.offsets.back() + 2) << "u&&(sh2_d" << image.id
-        << "_a[o/64u]>>(o/2u%32u)&1u))return sh2_words[sh2_d" << image.id << "_w[o/2u]](s);}break;\n";
+        << "_a[o/64u]>>(o/2u%32u)&1u))"
+        << (image.variants.empty() ? "return " : "{const sh2_stop r=") << "sh2_words[sh2_d" << image.id
+        << "_w[o/2u]](s);"
+        << (image.variants.empty() ? ""
+                                   : "return r==SH2_CHANGED?sh2_d" + std::to_string(image.id) + "_v(s,o):r;}")
+        << "}break;\n";
   out << "}return s->pending?SH2_MISSING_SLOT:SH2_MISSING;}\n"
          "static sh2_stop step(sh2_state *s){\n"
          "sh2_stop event=sh2_boundary(s);if(event!=SH2_OK)return event;\nreturn dispatch(s);}\n"
          "sh2_stop sh2_burst(sh2_state *s,sh2_span *b){uint32_t from;do{from=s->pc;"
-         "const uint64_t issue=s->cycles;sh2_stop status=dispatch(s);"
+         "const uint64_t issue=s->cycles+b->waited;sh2_stop status=dispatch(s);"
          "if(status!=SH2_OK){if(status==SH2_SLEEPING)b->last=issue;return status;}"
-         "b->last=issue;b->from=from;}while(s->cycles<b->until&&s->pc>from&&s->pc!=b->stop[0]&&s->pc!=b->stop[1]);"
+         "b->last=issue;b->from=from;if(*b->wait){b->waited+=*b->wait;*b->wait=0;}}while(s->cycles+b->waited<b->until&&s->pc>from&&s->pc!=b->stop[0]&&s->pc!=b->stop[1]);"
          "return SH2_BUDGET;}\n"
          "sh2_stop sh2_run(sh2_state *s,uint64_t budget){while(budget){sh2_stop "
          "status=step(s);if(status!=SH2_OK)return status;--budget;}return SH2_BUDGET;}\n";

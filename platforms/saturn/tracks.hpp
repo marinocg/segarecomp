@@ -1,8 +1,8 @@
 #pragma once
-// The audio tracks the build kept beside the data track (`disc.audio`): one frame of header with
-// "SDA1", the number of tracks, the lead-out and for each track its pregap, its start and its first
-// stored frame (32-bit little-endian), then 2352-byte frames of little-endian stereo samples. Read
-// while they play.
+// The tracks the build kept beside the first (`disc.audio`): one frame of header with "SDA1", the
+// number of tracks, the lead-out and for each track its pregap, its start and its first stored
+// frame (32-bit little-endian; bit 31 of the last marks a further data track), then 2352-byte
+// frames: little-endian stereo samples, or raw sectors. Read while they play.
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -46,8 +46,8 @@ public:
       return false;
     stored = static_cast<unsigned>(size / 2352) - 1;
     for (unsigned i = 0; i < count; ++i) {
-      tracks[i] = {word(3 + 3 * i), word(4 + 3 * i)};
-      frames[i] = word(5 + 3 * i);
+      tracks[i] = {word(3 + 3 * i), word(4 + 3 * i), word(5 + 3 * i) >> 31};
+      frames[i] = word(5 + 3 * i) & 0x7fffffffu;
     }
     if (!sat_cd_tracks(&cd, tracks.data(), count, leadout))
       return false;

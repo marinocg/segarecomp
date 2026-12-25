@@ -42,7 +42,8 @@ inline bool load_backup(const fs::path &path, sat_machine &m, bool format_new = 
   if (!extended && !stored.starts_with("SBR1"))
     return false;
   std::vector<uint8_t> bytes(SAT_BACKUP_SIZE + (extended ? 4u : 0u));
-  if (!in.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())) ||
+  if (!in.read(reinterpret_cast<char *>(bytes.data()),
+               static_cast<std::streamsize>(bytes.size())) ||
       in.peek() != EOF || in.bad() || stored.substr(4) != segarecomp::sha256_hex(bytes))
     return false;
   std::copy_n(bytes.begin(), SAT_BACKUP_SIZE, m.backup);
@@ -74,4 +75,3 @@ inline bool save_backup(const fs::path &path, const sat_machine &m) {
   fs::remove(dir, ec);
   return ok;
 }
-

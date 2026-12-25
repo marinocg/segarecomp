@@ -146,9 +146,8 @@ static void mode1_filter(sat_cd *cd) {
   put(SAT_CR1, 0x5200);
   put(SAT_CR1 + 4, 0);
   put(SAT_CR1 + 8, 0);
-  uint32_t two = 2;
-  assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &two) == SH2_UNSUPPORTED);
-  cd->index = 0;
+  put(SAT_CR1 + 12, 2); // more than there are: ask again
+  assert(get(SAT_CR1) >> 8 == 0x82 && cd->actual == 1024);
   request(0x4200, 0, 1, 0);
   put(SAT_HIRQ, 0);
   assert(play(20) == SH2_OK && !(cd->hirq & SAT_CSCT) && cd->partitions[0].count == 1);
@@ -244,7 +243,7 @@ static void session_and_auth(sat_cd *cd) {
   assert(get(SAT_HIRQ) == (SAT_CMOK | 0x40));
   request(0x0401, 0, 0, 0);
   assert(get(SAT_HIRQ) == (SAT_CMOK | 0x40));
-  // Set Sector Length admits only the cooked 2048-byte form.
+  // Set Sector Length: a code each for reading and writing.
   request(0x6000, 0, 0, 0);
   assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
   put(SAT_HIRQ, 0);
@@ -252,7 +251,7 @@ static void session_and_auth(sat_cd *cd) {
   request(0x60ff, 0xff00, 0, 0);
   assert(get(SAT_HIRQ) == (SAT_CMOK | SAT_ESEL));
   put(SAT_HIRQ, 0);
-  put(SAT_CR1, 0x6002);
+  put(SAT_CR1, 0x6004);
   put(SAT_CR1 + 4, 0);
   put(SAT_CR1 + 8, 0);
   assert(sat_bus(cpu, SAT_CR1 + 12, 2, 1, &last) == SH2_UNSUPPORTED);
@@ -299,7 +298,7 @@ static void streaming(sat_cd *cd) {
   cd->file_frames = offsets;
   cd->audio = audio;
   cd->audio_context = &packets;
-  const sat_track tracks[] = {{150, 150}, {172, 173}};
+  const sat_track tracks[] = {{150, 150, 1}, {172, 173, 0}};
   assert(sat_cd_tracks(cd, tracks, 2, 174));
   raw[23 * 2352] = 42;
   request(0x3000, 0, 0, 0);
@@ -385,6 +384,78 @@ static void streaming(sat_cd *cd) {
   request(0x600, 0, 0, 0);
   assert(cd->cr[1] == 1);
 }
+// A second data track of raw Mode 2 sectors: its subheaders choose the partition, and a transfer
+// takes the user data of either form, or more of the sector.
+static void raw_track(sat_cd *cd) {
+  static uint8_t raw[2352 * 4];
+  static const unsigned offsets[] = {0, 0};
+  memset(cd, 0, sizeof *cd);
+  cd->disc = bytes;
+  cd->sectors = 22;
+  cd->step = 11;
+  cd->raw = raw;
+  cd->raw_frames = 4;
+  cd->file_frames = offsets;
+  for (unsigned i = 0; i < 4; ++i) { // channels 1 and 2 in turn, the last sector of form 2
+    uint8_t *p = raw + 2352 * i;
+    const uint8_t head[] = {0, 2, (uint8_t)(0x24 + i), 2, 9, (uint8_t)(1 + (i & 1)),
+                            i == 3 ? 0x28 : 8, 0};
+    memcpy(p + 12, head, sizeof head);
+    memset(p + 24, (int)(0x40 + i), 2324);
+  }
+  const sat_track tracks[] = {{150, 150, 1}, {172, 174, 1}};
+  assert(sat_cd_tracks(cd, tracks, 2, 178));
+  request(0x0200, 0, 0, 0); // the table of contents calls both data
+  put(SAT_HIRQ, SAT_DRDY);
+  (void)get(SAT_CD_DATA), (void)get(SAT_CD_DATA);
+  assert(get(SAT_CD_DATA) == 0x4100 && get(SAT_CD_DATA) == 174);
+  request(0x0600, 0, 0, 0);
+  // Selector 20 takes file 9, channel 1; what it refuses goes on to 21.
+  request(0x4201, 0, 0x1409, 0);
+  request(0x4403, 0, 0x1400, 0);
+  request(0x4602, 21, 0x1400, 0);
+  request(0x3000, 0, 0x1400, 0);
+  request(0x1080, 174, 0x8000, 4);
+  assert(cd->period == 11 && sat_run(&board, 4) == SH2_BUDGET && !cd->playing);
+  assert(cd->partitions[20].count == 2 && cd->partitions[21].count == 2);
+  request(0x3100, 0, 0, 0);
+  assert(get(SAT_CR1 + 8) == 0x1400);
+  request(0x3200, 0, 0, 0);
+  assert(get(SAT_CR1 + 8) == 0x1500);
+  request(0x4700, 0, 0x1400, 0);
+  assert(get(SAT_CR1 + 4) == 0x1415);
+  request(0x5400, 1, 0x1500, 0); // where the sector is from
+  assert(get(SAT_CR1) == 0x200 && get(SAT_CR1 + 4) == 177 && get(SAT_CR1 + 8) == 0x902 &&
+         get(SAT_CR1 + 12) == 0x2800);
+  request(0x5500, 0, 0x1400, 175); // the last one at or before 175
+  request(0x5600, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 0 && get(SAT_CR1 + 8) == 0x1400 && get(SAT_CR1 + 12) == 174);
+  request(0x5200, 0, 0x1500, 0xffff); // one sector of each form
+  request(0x5300, 0, 0, 0);
+  assert(get(SAT_CR1 + 4) == 1024 + 1162);
+  request(0x6300, 0, 0x1500, 2);
+  put(SAT_HIRQ, SAT_DRDY);
+  for (unsigned i = 0; i < 1024 + 1162; ++i)
+    assert(get(SAT_CD_DATA) == (i < 1024 ? 0x4141 : 0x4343));
+  assert(!cd->buffered && !cd->partitions[21].count);
+  request(0x6300, 0, 0x1500, 1); // none left: ask again
+  assert(get(SAT_CR1) >> 8 == 0x82 && !cd->buffered);
+  request(0x6001, 0xff00, 0, 0); // from the subheader on
+  request(0x6100, 0, 0x1400, 1);
+  put(SAT_HIRQ, SAT_DRDY);
+  assert(cd->buffered->length == 2336 && get(SAT_CD_DATA) == 0x0901);
+  request(0x4080, 1, 0, 0); // a selector may be set up during the transfer
+  assert(cd->buffered);
+  request(0x0600, 0, 0, 0);
+  // Copy to partition 3 and move both there.
+  request(0x6503, 0, 0x1400, 1);
+  assert(get(SAT_HIRQ) & SAT_ECPY);
+  request(0x6603, 0, 0x1400, 0xffff);
+  assert(!cd->partitions[20].count && cd->partitions[3].count == 3);
+  request(0x48fc, 0, 0, 0);
+  assert(!cd->partitions[3].count && !cd->connected);
+}
+
 static void drive(sat_cd *cd) {
   memset(cd, 0, sizeof *cd);
   cd->disc = bytes;
@@ -404,7 +475,7 @@ static void drive(sat_cd *cd) {
   const unsigned q[] = {0x4101, 0x100, 7, 0, 0x207};
   for (unsigned i = 0; i < 5; i++)
     assert(get(SAT_CD_DATA) == q[i]);
-  const sat_track tracks[] = {{150, 150}, {172, 180}};
+  const sat_track tracks[] = {{150, 150, 1}, {172, 180, 0}};
   assert(!sat_cd_tracks(cd, tracks, 2, 180) && sat_cd_tracks(cd, tracks, 2, 300));
   request(0x1180, 175, 0, 0);
   request(0x2000, 0, 0, 0);
@@ -444,7 +515,8 @@ static void drive(sat_cd *cd) {
   request(0x600, 0, 0, 0);
   request(0x7400, 0, 0, 2);
   assert(cd->partitions[0].count == 1 &&
-         !memcmp(cd->pool[cd->partitions[0].slot[cd->partitions[0].front]], bytes + 20 * 2048, 2048));
+         !memcmp(cd->pool[cd->partitions[0].slot[cd->partitions[0].front]] + 16, bytes + 20 * 2048,
+                 2048));
   // Two sectors more than the pool has left. Interleave the last command
   // word with the filling arrival, then consume via PIO.
   file[2] = file[9] = 2;
@@ -618,6 +690,7 @@ int main(int argc, char **argv) {
   mode1_filter(&cd);
   session_and_auth(&cd);
   streaming(&cd);
+  raw_track(&cd);
   drive(&cd);
   periodic(&cd);
   sat_cd_power(&cd);

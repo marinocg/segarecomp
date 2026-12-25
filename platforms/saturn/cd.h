@@ -17,10 +17,12 @@ enum {
   SAT_PEND = 16,
   SAT_BFUL = 8,
   SAT_ESEL = 64,
+  SAT_ECPY = 256,
   SAT_EFLS = 512,
   SAT_SCDQ = 1024,
-  SAT_FILTERS = 4,
-  SAT_DEPTH = 200 // sector buffers, shared by every partition
+  SAT_FILTERS = 24,
+  SAT_DEPTH = 200,  // sector buffers, shared by every partition
+  SAT_SECTOR = 2352 // a raw sector: sync, header, subheader and data
 };
 
 typedef struct {
@@ -28,6 +30,8 @@ typedef struct {
   const uint8_t *bytes;
 } sat_module;
 
+// `partition` and `next` are one more than the selector they name. No partition
+// means the filter's own, SAT_FILTERS + 1 drops what matches.
 typedef struct {
   unsigned fad, length, range, partition, next, mode;
   uint8_t expected[4], mask[4];
@@ -39,14 +43,15 @@ typedef struct {
 } sat_partition;
 
 // Absolute frame addresses. The first track uses the borrowed cooked
-// sectors. Subsequent audio tracks use verified 2352-byte frames.
+// sectors. Subsequent tracks use verified 2352-byte frames: audio, or raw
+// sectors with their own header where `data` is set.
 typedef struct {
-  unsigned index0, index1;
+  unsigned index0, index1, data;
 } sat_track;
 typedef struct sat_cd {
   sat_track tracks[99];
   unsigned track_count, leadout;
-  // Audio frames, either all in memory or fetched one at a time (1 on success).
+  // Frames of the later tracks, either all in memory or fetched one at a time (1 on success).
   const uint8_t *raw;
   int (*frame)(void *, unsigned, uint8_t *);
   void *frame_context;
@@ -59,13 +64,17 @@ typedef struct sat_cd {
   // The range of the play command, which may repeat (15: until stopped) and
   // which a play without an address resumes.
   unsigned play_from, play_to, repeat;
-  unsigned actual; // Calculate Actual Size result in words
+  unsigned actual;                 // Calculate Actual Size result in words
+  unsigned get_length, put_length; // user data, 2336, 2340 or 2352 bytes a sector
+  unsigned last_buffer;            // one more than the partition the last sector went to
+  unsigned dir_first;              // first file the directory window shows, 0 for the default
+  unsigned found, found_partition, found_fad; // FAD search result
   void (*audio)(void *, unsigned, const uint8_t *);
   void *audio_context;
   const uint8_t (*subheaders)[4];
   sat_filter filters[SAT_FILTERS];
   sat_partition partitions[SAT_FILTERS];
-  uint8_t pool[SAT_DEPTH][2048];
+  uint8_t pool[SAT_DEPTH][SAT_SECTOR];
   unsigned first, connected, disconnected;
   sat_module data_port;
   const sat_module *modules;
@@ -77,7 +86,7 @@ typedef struct sat_cd {
   unsigned latency;
   uint16_t response;
   unsigned index, consumed, fad, playing, words, put, directory, dir_size, auth;
-  uint8_t sector[2048 * SAT_DEPTH];
+  uint8_t sector[SAT_SECTOR * SAT_DEPTH];
   const sat_module *buffered, *complete, *active[2];
 } sat_cd;
 

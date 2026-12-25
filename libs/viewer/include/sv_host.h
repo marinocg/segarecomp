@@ -68,10 +68,18 @@ SvHost *sv_host_open(const SvHostConfig *config);
 /* Saves settings if changed and tears everything down (including SDL_Quit). */
 void sv_host_close(SvHost *host);
 
+/* The left stick of a player's gamepad, for a console that had an analog pad: right and down are positive, 0 0 inside the dead zone. `pad` below
+ * counts the stick as the D-pad; `buttons` is the same mask without it. */
+typedef struct SvStick {
+  int16_t x, y;
+  uint16_t buttons;
+} SvStick;
+
 typedef struct SvSample {
   uint16_t pad[SV_PLAYERS]; /* SV_ACTION_BIT masks; the SMS Pause bit is true for a held press or a tap since the previous sample */
   int quit;                 /* the window was closed or Quit/Return was confirmed */
   int reset;                /* a confirmed reset (only when config.can_reset) */
+  SvStick stick[SV_PLAYERS];
   int menu_was_open;        /* the pause overlay ran during this call (the guest was not advanced meanwhile) */
 } SvSample;
 

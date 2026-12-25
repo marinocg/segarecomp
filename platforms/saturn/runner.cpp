@@ -234,8 +234,8 @@ int main(int argc, char **argv) {
     for (unsigned y = 0; y < h.video.output_height; ++y)
       for (unsigned x = 0; x < h.video.width; ++x) {
         auto color = h.video.frame[y][x];
-        pixels.push_back(static_cast<uint8_t>(color >> 8));
-        pixels.push_back(static_cast<uint8_t>(color));
+        for (unsigned i = 0; i < 24; i += 8)
+          pixels.push_back(static_cast<uint8_t>(color >> i));
       }
     std::cout << h.video.frames << " " << cpu.image << " " << cpu.pc << " ";
     if (cdda)

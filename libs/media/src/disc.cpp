@@ -43,6 +43,7 @@ const char *disc_track_type_name(DiscTrackType type) noexcept {
   switch (type) {
   case DiscTrackType::mode1_2048: return "mode1_2048";
   case DiscTrackType::mode1_2352: return "mode1_2352";
+  case DiscTrackType::mode2_2352: return "mode2_2352";
   case DiscTrackType::audio: return "audio";
   }
   return "unknown";
@@ -180,6 +181,7 @@ struct DiscLoader {
         if (tokens[2] == "MODE1/2048") track.type = DiscTrackType::mode1_2048;
         else if (tokens[2] == "MODE1/2352") track.type = DiscTrackType::mode1_2352;
         else if (tokens[2] == "AUDIO") track.type = DiscTrackType::audio;
+        else if (tokens[2] == "MODE2/2352" && track.number > 1U) track.type = DiscTrackType::mode2_2352;  // never the first: nothing boots from it
         else return fail(DiscError::cue_unsupported, at);
         files.back().tracks.push_back(track);
       } else if (keyword == "INDEX") {
@@ -308,7 +310,7 @@ struct DiscLoader {
         }
         if (!synced) return fail(DiscError::raw_sync, at);
         const std::uint32_t msf = track.first_lba + s + kDiscMsfLeadIn;
-        if (sector[12] != bcd(msf / 75U / 60U) || sector[13] != bcd(msf / 75U % 60U) || sector[14] != bcd(msf % 75U) || sector[15] != 1U)
+        if (sector[12] != bcd(msf / 75U / 60U) || sector[13] != bcd(msf / 75U % 60U) || sector[14] != bcd(msf % 75U) || sector[15] != (track.type == DiscTrackType::mode2_2352 ? 2U : 1U))
           return fail(DiscError::raw_header, at);
       }
     }
@@ -350,7 +352,7 @@ DiscError DiscImage::read_user_data(std::uint32_t lba, std::span<std::uint8_t, k
   if (track == nullptr) return DiscError::lba_out_of_range;
   if (track->type == DiscTrackType::audio) return DiscError::lba_audio;
   const std::uint64_t offset = track->file_offset + static_cast<std::uint64_t>(lba - track->first_lba) * track->sector_size +
-                               (track->type == DiscTrackType::mode1_2352 ? 16U : 0U);
+                               (track->type == DiscTrackType::mode1_2352 ? 16U : track->type == DiscTrackType::mode2_2352 ? 24U : 0U);
   std::ifstream stream(files_[track->file_index].path, std::ios::binary);
   if (!stream) return DiscError::io_error;
   stream.seekg(static_cast<std::streamoff>(offset));

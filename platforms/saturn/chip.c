@@ -714,10 +714,6 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
     return ubc(r, off, w, write, v);
   if (off >= 0x180 && off <= 0x1b0 && w == 4)
     return dma_register(c, off, write, v);
-  // Reserved longword after DMAOR. Startup code clears it with the DMAC;
-  // only that zero store is admitted, as a no-op (hardware effect unverified).
-  if (off == 0x1b8 && w == 4 && write && !*v)
-    return SH2_OK;
   if (off >= 0x1e0)
     return bsc(r, off, w, write, v, now);
   switch (off & ~1u) {
@@ -744,7 +740,7 @@ sh2_stop sat_register(sat_chip *c, unsigned off, unsigned w, int write, uint32_t
   case 0xe4:
     return word(&r->vcrwdt, off, w, write, v, 0x7f7f);
   default:
-    return SH2_BUS_ERROR;
+    return sat_ignore(c->board, 0xfffffe00u | off, write, v);
   }
 }
 

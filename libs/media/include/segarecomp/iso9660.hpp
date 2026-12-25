@@ -5,7 +5,7 @@
 // Supported subset (ECMA-119): the volume descriptor set from logical block 16 (exactly one Primary Volume Descriptor, an optional
 // Boot Record or Supplementary/Partition descriptors which are skipped, then the Set Terminator), 2048-byte logical blocks, and
 // ordinary directory records of single-extent files. Everything outside it is rejected with a typed error instead of guessed:
-// extended attribute records, interleaved files (file unit size / gap), multi-extent files, associated files, volume sets (sequence
+// extended attribute records, interleaved files (file unit size / gap; see Iso9660Volume::list_interleaved), multi-extent files, associated files, volume sets (sequence
 // number other than 1), records crossing a sector boundary, both-endian fields whose halves disagree, extents outside the volume,
 // directories larger than kIso9660MaxDirectoryBytes, paths deeper than kIso9660MaxDepth, and two records with one identifier in a
 // directory. Identifiers are compared byte for byte, version suffix included ("MODA.BIN;1"); no case folding, no Joliet, no Rock
@@ -65,6 +65,7 @@ struct Iso9660Volume {
   std::string volume_id;  // 32 bytes at PVD offset 40, trailing spaces removed
   std::uint32_t volume_space{};
   Iso9660Extent root;
+  bool list_interleaved{};  // the caller's choice: list interleaved files instead of refusing their directory (Saturn movies)
 };
 
 struct Iso9660VolumeResult {
@@ -75,6 +76,7 @@ struct Iso9660VolumeResult {
 struct Iso9660Entry {
   std::string identifier;  // as recorded
   bool directory{};
+  bool interleaved{};      // listed, never looked up: its sectors are not one run
   Iso9660Extent extent;
 };
 

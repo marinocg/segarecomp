@@ -432,6 +432,18 @@ def recompilation_map(aot, out, firmware, rom, track, expected):
     other.write_bytes(bytes(changed))
     if build(document, other).returncode != 2:
         raise AssertionError("another disc admitted")
+    # A directory may hold an interleaved file, as movies are, but none can be a source.
+    movies = bytearray(track)
+    at = movies.index(b"NEXT.BIN;1", 18 * 2048) - 33
+    movies[at + 26:at + 28] = b"\x04\x04"
+    other.write_bytes(bytes(movies))
+    mixed = copy.deepcopy(document)
+    mixed["identity"]["disc"] = h(movies)
+    if build(mixed, other).returncode:
+        raise AssertionError("a disc with an interleaved file refused")
+    mixed["sources"][1]["path"] = "/NEXT.BIN;1"
+    if build(mixed, other).returncode != 2:
+        raise AssertionError("an interleaved file admitted")
     # Position-independent code (ADR 0385): roots are source offsets, the
     # source must exist, roots must be even, sorted and inside it, and an
     # unreachable or data-overlapping root refuses the build.
@@ -659,6 +671,67 @@ def isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, firmware
         raise AssertionError(f"declared input words not readable: {ran.stderr}")
 
 
+def rewritten_code(aot, out, cc, cxx, root, board, flags, objects, firmware, document, track):
+    """Code that rewrites an instruction of its own runs both forms its map declares, and no other (ADR 0385)."""
+    import copy
+    import json
+    h = lambda b: sha256(bytes(b)).hexdigest()
+    # Calls a routine that counts in R3, turns its first instruction from NOP into RTS, calls it again.
+    program = bytes.fromhex("082ab00d00092451b00a00092632482a000b0009").ljust(32, b"\0") + bytes.fromhex("000900097301000b0009")
+    media = bytearray(track)
+    media[0x400:0x480] = program + bytes(range(0x80 - len(program)))
+    media[0x4c0:0x4c4] = bytes.fromhex("472b0009")  # JMP @R7
+    doc = copy.deepcopy(document)
+    doc["identity"]["disc"] = h(media)
+    doc["sources"][0]["sha256"] = h(media[:2048])
+    images = doc["stages"][0]["images"]
+    images[0]["sha256"] = h(media[:2048])
+    images.insert(1, {"base": "0x6003800", "sha256": h(media[0x4c0:0x4c4]),
+                      "segments": [{"source": "ip", "offset": "0x4c0", "length": "0x4"}]})
+    registers = ["0x0"] * 16
+    registers[4:8] = ["0x6003020", "0xb", "0x6008000", "0x6003000"]
+    doc["derived"] = [{"id": "count", "stage": 0, "entry": "0x6003800", "registers": registers, "sr": "0xf0", "gbr": "0x0",
+                       "inputs": [{"address": "0x6003800", "source": "ip", "offset": "0x4c0", "length": "0x4"},
+                                  {"address": "0x6003000", "source": "ip", "offset": "0x400", "length": "0x80"}],
+                       "output": {"address": "0x6008000", "length": "0x4"}, "budget": "0x100",
+                       "sha256": h((1).to_bytes(4, "big"))}]
+    path, disc, work, outputs = out / "rewritten.map.json", out / "rewritten.track", out / "rewritten", out / "rewritten.bin"
+    disc.write_bytes(media)
+    work.mkdir(exist_ok=True)
+    exe = out / "rewritten.exe"
+
+    def make(code):
+        doc["code"] = [code]
+        path.write_text(json.dumps(doc))
+        return subprocess.run([aot, "--map", path, firmware, disc], capture_output=True, timeout=15)
+
+    def derive(code):
+        made = make(code)
+        if made.returncode:
+            raise AssertionError(f"rewritten code refused: {made.stderr}")
+        (work / "program.c").write_bytes(made.stdout)
+        subprocess.run([cc, *STRICT_C11, *flags, "-c", work / "program.c"], cwd=work, check=True, timeout=60)
+        subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include", board / "reset.cpp",
+                        root / "libs/media/src/sha256.cpp", *sorted([*work.glob("*.o"), *work.glob("*.obj")]),
+                        *[o for o in objects if o.stem != "program"], "-o", exe], cwd=out, check=True, timeout=60)
+        return subprocess.run([exe, firmware, "600000", disc, f"--derive={outputs}"], capture_output=True, timeout=15)
+
+    declared = {"source": "ip", "roots": ["0x400"], "variants": [{"offset": "0x420", "values": ["0xb"]}]}
+    if derive({"source": "ip", "roots": ["0x400"]}).returncode != 2:
+        raise AssertionError("a rewritten instruction ran undeclared")
+    ran = derive(declared)
+    if ran.returncode or outputs.read_bytes() != b"\0\0\0\1":
+        raise AssertionError(f"rewritten code diverged: {ran.stderr}")
+    for variants, why in (([{"offset": "0x430", "values": ["0xb"]}], "a variant of data"),
+                          ([{"offset": "0x421", "values": ["0xb"]}], "an odd variant"),
+                          ([{"offset": "0x420", "values": ["0xffff"]}], "a variant that is no instruction"),
+                          ([{"offset": "0x420", "values": ["0xb", "0xb"]}], "a repeated value"),
+                          ([{"offset": "0x420", "values": []}], "a variant without values"),
+                          ([{"address": "0x420", "values": ["0xb"]}], "a variant by address")):
+        if make({**declared, "variants": variants}).returncode != 2:
+            raise AssertionError(f"{why} was admitted")
+
+
 def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
     """`segarecomp saturn build` makes the same program from every disc container (ADR 0389)."""
     import json
@@ -681,19 +754,28 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
     swap = lambda data: b"".join(data[i + 1:i + 2] + data[i:i + 1] for i in range(0, len(data), 2))
     cut = lambda data: [data[i:i + 2352] for i in range(0, len(data), 2352)]
     pad = lambda sectors: [*sectors, *[bytes(2352)] * (-len(sectors) % 4)]
-    stored = pad(frames) + pad([bytes(2352)] * 2 + cut(swap(songs[0]))) + pad(cut(swap(songs[1])))
+    # Then a second data track of raw Mode 2 sectors, whose bytes are kept as they are.
+    end = 150 + len(frames)
+    bcd = lambda n: n // 10 * 16 + n % 10
+    movie = b"".join(b"\0" + b"\xff" * 10 + b"\0" + bytes([bcd(fad // 4500), bcd(fad // 75 % 60), bcd(fad % 75), 2])
+                     + noise.randbytes(2336) for fad in range(end + 19, end + 23))
+    stored = (pad(frames) + pad([bytes(2352)] * 2 + cut(swap(songs[0]))) + pad(cut(swap(songs[1])))
+              + pad([bytes(2352)] * 2 + cut(movie)))
     hunks = -(-len(stored) // chd_test.HUNK_FRAMES)
     chd.write_bytes(chd_test.image(stored, ["cdlz", *["cdzl", "stored", "verbatim"] * hunks][:hunks], length=len(frames), extra=[
         "TRACK:2 TYPE:AUDIO SUBTYPE:NONE FRAMES:9 PREGAP:2 PGTYPE:VAUDIO PGSUB:NONE POSTGAP:0",
-        "TRACK:3 TYPE:AUDIO SUBTYPE:NONE FRAMES:5 PREGAP:3 PGTYPE:AUDIO PGSUB:NONE POSTGAP:0"])[0])
+        "TRACK:3 TYPE:AUDIO SUBTYPE:NONE FRAMES:5 PREGAP:3 PGTYPE:AUDIO PGSUB:NONE POSTGAP:0",
+        "TRACK:4 TYPE:MODE2_RAW SUBTYPE:NONE FRAMES:6 PREGAP:2 PGTYPE:VMODE2_RAW PGSUB:NONE POSTGAP:0"])[0])
     (out / "build2.bin").write_bytes(bytes(2352 * 2) + songs[0])
     (out / "build3.bin").write_bytes(songs[1])
+    (out / "build4.bin").write_bytes(bytes(2352 * 2) + movie)
     cue.write_text('FILE "build.iso" BINARY\n TRACK 01 MODE1/2048\n INDEX 01 00:00:00\n'
                    'FILE "build2.bin" BINARY\n TRACK 02 AUDIO\n INDEX 00 00:00:00\n INDEX 01 00:00:02\n'
-                   'FILE "build3.bin" BINARY\n TRACK 03 AUDIO\n PREGAP 00:00:03\n INDEX 01 00:00:00\n')
-    end = 150 + len(frames)
-    numbers = [0x31414453, 3, end + 17, 150, 150, 0, end, end + 2, 0, end + 9, end + 12, 7]
-    audio = b"".join(n.to_bytes(4, "little") for n in numbers).ljust(2352, b"\0") + b"".join(songs)
+                   'FILE "build3.bin" BINARY\n TRACK 03 AUDIO\n PREGAP 00:00:03\n INDEX 01 00:00:00\n'
+                   'FILE "build4.bin" BINARY\n TRACK 04 MODE2/2352\n INDEX 00 00:00:00\n INDEX 01 00:00:02\n')
+    numbers = [0x31414453, 4, end + 23, 150, 150, 0, end, end + 2, 0, end + 9, end + 12, 7,
+               end + 17, end + 19, 0x80000000 + 12]
+    audio = b"".join(n.to_bytes(4, "little") for n in numbers).ljust(2352, b"\0") + b"".join(songs) + movie
     digest = sha256(disc).hexdigest()
     for source in (iso, cue, chd):
         told = json.loads(subprocess.check_output([cli, "saturn", "identify", "--disc", source], timeout=30))
@@ -714,7 +796,7 @@ def product_build(cli, out, cc, cxx, root, firmware, disc, expected):
             raise AssertionError(f"built program diverged: {ran.stdout} {ran.stderr}")
         tracks = work / "disc.audio"
         if tracks.exists() != (source != iso) or (tracks.exists() and tracks.read_bytes() != audio):
-            raise AssertionError(f"{source.suffix}: wrong audio tracks")
+            raise AssertionError(f"{source.suffix}: wrong later tracks")
         kept = ["disc.audio"] if source != iso else []
         if sorted(p.name for p in work.iterdir()) != sorted([program.name, "build.log", "cc-version.txt", "disc.track", "status.json", *kept]):
             raise AssertionError(f"build left {sorted(p.name for p in work.iterdir())}")
@@ -831,7 +913,7 @@ def schedulers(aot, out, cc, cxx, root, board, flags, objects):
         seen = set()
         for fields in (1, 2, 5):
             ends = [subprocess.run([exe, guest, f"--fields={fields}", *extra], text=True, capture_output=True, timeout=60)
-                    for extra in ([], ["--reference"])]
+                    for extra in (["--lockstep"], ["--reference"])]
             if any(e.returncode or e.stderr for e in ends) or ends[0].stdout != ends[1].stdout:
                 raise AssertionError(f"the schedulers differ after {fields} fields: {ends}")
             seen.add(ends[0].stdout.split("high=")[1])
@@ -903,8 +985,8 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
                     board / "runner.cpp", root / "libs/media/src/sha256.cpp",
                     *objects, "-o", exe], cwd=out, check=True, timeout=60)
     result = subprocess.check_output([exe, "2", binary], text=True, timeout=15)
-    for frame, pixels in enumerate(("000f0000", "000f001f"), 1):
-        digest = sha256(bytes.fromhex(pixels) + bytes(352*224*2-4)).hexdigest()
+    for frame, pixels in enumerate(("780000000000", "780000f80000"), 1):
+        digest = sha256(bytes.fromhex(pixels) + bytes(352*224*3-6)).hexdigest()
         if result.splitlines()[frame-1] != f"{frame} 2 100663300 {digest}":
             raise RuntimeError(result)
     # Preserve both payloads while moving only the second directory entry.
@@ -1099,9 +1181,9 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     subprocess.run([cxx, "-std=c++20", *flags, "-I", root / "libs/media/include",
                     board / "runner.cpp", root / "libs/media/src/sha256.cpp",
                     *objects, "-o", exe], cwd=out, check=True, timeout=60)
-    for pressed, color in [("0", "6a0e"), ("400", "26a1")]:
+    for pressed, color in [("0", "7080d0"), ("400", "08a848")]:
         result = subprocess.check_output([exe, "1", binary, "--pad1", pressed], text=True, timeout=15)
-        if result.split()[-1] != sha256(bytes.fromhex(color) + bytes(352*224*2-2)).hexdigest():
+        if result.split()[-1] != sha256(bytes.fromhex(color) + bytes(352*224*3-3)).hexdigest():
             raise AssertionError(result)
 
     # Compile a second production image with its own dispatcher.
@@ -1162,9 +1244,9 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     for mask, color in (("400", 251), ("0", 255), (None, 0)):
         args = [exe, "2"] + (["--pad1", mask] if mask else [])
         output = subprocess.check_output(args, text=True, timeout=15)
-        pixels = bytearray(352 * 224 * 2)
-        for offset in (1, 3, 705, 707):
-            pixels[offset] = color
+        pixels = bytearray(352 * 224 * 3)
+        for at in (0, 1, 352, 353):
+            pixels[3 * at:3 * at + 2] = bytes([(color & 31) << 3, color >> 5 << 3])
         expected = sha256(pixels).hexdigest()
         if output != "".join(f"{frame} 1 {ENTRY+68} {expected}\n" for frame in (1, 2)):
             raise AssertionError(output)
@@ -1388,6 +1470,7 @@ def run(out, cc, cxx, aot, root, media, sound, cli=None):
     mapped_programs(aot, sound, out, cc, root, flags, objects, guest, document, disc)
     dynamic_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
     isolated_derivation(aot, out, cc, cxx, root, board, flags, objects, guest, document, binary, first.stdout)
+    rewritten_code(aot, out, cc, cxx, root, board, flags, objects, guest, document, (out / "fixture.track").read_bytes())
     if cli:
         product_build(cli, out, cc, cxx, root, guest, bytes(disc), first.stdout)
     if subprocess.check_output([*run_reset, "--clock-set", "--region=1"], text=True, timeout=15) != first.stdout:

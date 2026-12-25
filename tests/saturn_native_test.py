@@ -114,11 +114,12 @@ def run(generator, cc, cxx, aot, sound, cli):
         compile_run(cc, out, "saturn_devices")
         compile_run(cc, out, "saturn_synth")
         compile_run(cc, out, "saturn_state")
+        compile_run(cc, out, "saturn_raster")
         compile_run(cc, out, "saturn_video", out / "frames")
         background = reference([[31], [0, 31744, 992, 31744, 31744],
                                 [0, 992, 992, 992, 992], [0, 992, 992, 992, 992]])
         composed = reference([[31], [1, 2, 992, 4, 31744, 6],
-                              [0, 16, 8, 18, 19, 20], [0, 992, 16, 992, 18, 20]])
+                              [0, 16, 8, 18, 19, 20], [0, 992, 16, 18, 19, 20]])
         if (out / "frames").read_bytes() != (background + composed) * 3:
             raise RuntimeError("frame mismatch")
         print("RGB555", sha256(background).hexdigest(), sha256(composed).hexdigest())

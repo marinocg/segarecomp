@@ -63,6 +63,7 @@ static void outside(copy *c, const sat_machine *live) {
   sat_machine *b = &c->board;
   b->fast = m->fast;
   b->field_yield = m->field_yield;
+  b->lead = m->lead;
   b->cd = m->cd;
   b->video = m->video;
   b->synth = m->synth;
@@ -342,10 +343,13 @@ static int sane(const copy *c) {
   }
   for (unsigned i = 0; i < 4; ++i) {
     const struct sat_transfer *t = i < 3 ? &m->waiting[i] : &m->dma;
+    good &=
+        t->index <= SAT_DMA_SPANS && t->count <= SAT_DMA_SPANS && t->level < 3 && m->dsp.ct[i] < 64;
+  }
+  for (unsigned i = 0; i < SAT_FILTERS; ++i) {
     const sat_partition *p = &cd->partitions[i];
-    good &= t->index <= SAT_DMA_SPANS && t->count <= SAT_DMA_SPANS && t->level < 3 &&
-            m->dsp.ct[i] < 64 && p->front < SAT_DEPTH && p->count <= SAT_DEPTH &&
-            cd->filters[i].next <= SAT_FILTERS && cd->filters[i].partition <= SAT_FILTERS;
+    good &= p->front < SAT_DEPTH && p->count <= SAT_DEPTH && cd->filters[i].next <= SAT_FILTERS &&
+            cd->filters[i].partition <= SAT_FILTERS + 1;
     for (unsigned k = 0; k < SAT_DEPTH; ++k)
       good &= p->slot[k] < SAT_DEPTH;
     pool += p->count;
@@ -362,7 +366,8 @@ static int sane(const copy *c) {
   good &= pool <= SAT_DEPTH && cd->first < SAT_FILTERS && cd->file_partition <= SAT_FILTERS &&
           cd->put <= SAT_FILTERS && cd->index < 4 && cd->consumed <= cd->data_port.length &&
           cd->data_port.length <= sizeof cd->sector && cd->directory <= cd->sectors &&
-          cd->dir_size <= (cd->sectors - cd->directory) * 2048 && cd->actual <= 0xffffff;
+          cd->dir_size <= (cd->sectors - cd->directory) * 2048 && cd->actual <= 0xffffff &&
+          cd->get_length < 4 && cd->put_length < 4 && cd->last_buffer <= SAT_FILTERS;
   good &= v->front < 2 && v->line < v->lines && (v->lines == SAT_LINES || v->lines == 313) &&
           v->field < 2 && v->height <= 256 && v->output_height <= 512 && v->width >= 320 &&
           v->width <= 704 && v->cursor < SAT_DRAW_LIMIT;

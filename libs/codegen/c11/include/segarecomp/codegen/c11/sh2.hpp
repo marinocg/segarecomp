@@ -18,6 +18,8 @@ struct DynamicImage {
   uint32_t id = 0;  // after every static image id
   std::vector<uint8_t> bytes;
   std::vector<uint32_t> offsets;
+  // Admitted offsets whose word the program rewrites, with each other value it takes.
+  std::vector<std::pair<uint32_t, uint16_t>> variants;
 };
 Emission emit(std::ostream &out, const ExecutableImageSet &images,
               std::span<const DynamicImage> dynamic = {});

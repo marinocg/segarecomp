@@ -66,9 +66,9 @@ static sh2_stop access(isolated *x, uint32_t address, unsigned width, int write,
       *value = be(x->rom + plain(address), width);
       return SH2_OK;
     }
-    return refuse(x, write && plain(address) < SAT_ROM_SIZE ? "write to the firmware"
-                                                             : "device access",
-                  address);
+    return refuse(
+        x, write && plain(address) < SAT_ROM_SIZE ? "write to the firmware" : "device access",
+        address);
   }
   if (write) {
     for (unsigned i = 0; i < width; ++i)
@@ -128,9 +128,8 @@ size_t sat_derivation_input_size(const uint32_t *w) {
   return n;
 }
 
-int sat_derive(const uint8_t *rom, const sat_dynamic *dynamic, unsigned count,
-               const uint32_t *w, const uint8_t *inputs, uint8_t *out, char *why,
-               size_t why_size) {
+int sat_derive(const uint8_t *rom, const sat_dynamic *dynamic, unsigned count, const uint32_t *w,
+               const uint8_t *inputs, uint8_t *out, char *why, size_t why_size) {
   isolated *x = calloc(1, sizeof *x);
   if (!x) {
     snprintf(why, why_size, "out of memory");
@@ -150,9 +149,17 @@ int sat_derive(const uint8_t *rom, const sat_dynamic *dynamic, unsigned count,
     inputs += length;
   }
   uint32_t stage = w[1];
-  sh2_state s = {.ctx = x, .bus = bus, .read_pair = pair, .update_byte = update,
-                 .frame = frame, .matches = matches, .pc = w[0], .image = stage,
-                 .pr = SENTINEL, .sr = w[18], .gbr = w[19]};
+  sh2_state s = {.ctx = x,
+                 .bus = bus,
+                 .read_pair = pair,
+                 .update_byte = update,
+                 .frame = frame,
+                 .matches = matches,
+                 .pc = w[0],
+                 .image = stage,
+                 .pr = SENTINEL,
+                 .sr = w[18],
+                 .gbr = w[19]};
   memcpy(s.r, w + 2, sizeof s.r);
   uint32_t output = w[20], length = w[21], budget = w[22];
   int result = 2, switches = 0;

@@ -25,6 +25,7 @@ enum {
   SAT_DMA_END = 0x4b,
   SAT_CAPTURE = 0x60,
   SAT_HZ = 28636400,
+  SAT_LEAD = 256, // cycles, about nine microseconds
   SAT_MASTER = 0,
   SAT_SLAVE = 1
 };
@@ -109,17 +110,23 @@ typedef struct {
 
 struct sat_machine {
   int va2_low_mirror, defer_slot_irq;
-  int fast;        // run quiet stretches in the inner loop (ADR 0391); 0 is the reference scheduler
+  int fast; // run quiet stretches in the inner loop (ADR 0391); 0 is the reference scheduler
+  // Cycles an SH-2 may run ahead of the other processors while it touches only memory. The order is
+  // one the machine could have had; 0 interleaves every instruction, as the reference does.
+  uint32_t lead;
   int field_yield; // sat_run returns early, at the edge that starts a new field
   int wake;        // inner loop only: a write reached what a waiting CPU watches
   // Finds a CPU that waits in a loop: from `at` back to the same PC with the same
-  // state, after reads only. `seen` holds every word it read or fetched.
+  // state, after reads only. `seen` holds every word it read or fetched. The loop
+  // may count its turns: register `counter` then moves by `step` each turn.
   struct {
     sh2_state at;
     const uint8_t *seen[24];
     unsigned count, age, cool;
     int valid, parked;
     uint64_t wait, period, cost;
+    unsigned counter;
+    uint32_t step;
   } idle[2];
   sat_audio audio;
   struct sat_cd *cd;
@@ -136,6 +143,8 @@ struct sat_machine {
   } channel[3];
   // Optional resident image with guarded overlays. Zero disables routing.
   uint32_t resident, code_size, firmware_image;
+  uint64_t ignored; // accesses to nothing, and the first one
+  uint32_t ignored_address, ignored_pc;
   const char *unit;              // the part of the machine the last scheduler step ran
   const unsigned *stage_entries; // image count, then next PC indexed by current image
   const sat_dynamic *dynamic;    // optional position-independent images

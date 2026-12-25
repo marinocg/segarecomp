@@ -9,8 +9,8 @@
 namespace segarecomp::saturn {
 // Static DSP profile. Unused parallel fields must be zero.
 // Emit straight-line effects for each PC. The board sees no decoder.
-inline bool dsp_unit(const std::vector<uint8_t> &bytes, const std::string &suffix, std::ostream &out,
-                     bool compatibility) {
+inline bool dsp_unit(const std::vector<uint8_t> &bytes, const std::string &suffix,
+                     std::ostream &out, bool compatibility) {
   std::ostringstream data, code;
   const unsigned count = static_cast<unsigned>(bytes.size() / 4);
   bool slot = false;
@@ -29,8 +29,8 @@ inline bool dsp_unit(const std::vector<uint8_t> &bytes, const std::string &suffi
     } else if ((w >> 28) == 12) {
       bool counter = (w & 0x2000) != 0;
       unsigned endpoint = (w >> 8) & 15;
-      if (endpoint > 4 || (endpoint == 4 && (w & 4096)) ||
-          (w & 0x0ffc0000) || (counter ? (w & 248) != 0 : !(w & 255)) ||
+      if (endpoint > 4 || (endpoint == 4 && (w & 4096)) || (w & 0x0ffc0000) ||
+          (counter ? (w & 248) != 0 : !(w & 255)) ||
           (!(w & 4096) && (w & 0x30000) && !(counter && ((w >> 15) & 7) == 2)))
         return false;
       unsigned add = (w >> 15) & 7;
@@ -88,8 +88,8 @@ inline bool dsp_unit(const std::vector<uint8_t> &bytes, const std::string &suffi
         code << "if((d->flags&" << flag << "u)" << (cond & 32 ? "!=" : "==") << "0){";
       }
       if (dest < 4)
-        code << "d->ram[" << dest << "][d->ct[" << dest << "]]=" << value << "u;"
-             << "d->ct[" << dest << "]=(d->ct[" << dest << "]+1)&63u;";
+        code << "d->ram[" << dest << "][d->ct[" << dest << "]]=" << value << "u;" << "d->ct["
+             << dest << "]=(d->ct[" << dest << "]+1)&63u;";
       else if (dest == 4)
         code << "d->x=" << value << "u;";
       else if (dest == 5)
@@ -118,9 +118,9 @@ inline bool dsp_unit(const std::vector<uint8_t> &bytes, const std::string &suffi
       bool loadx = (w & 0x2000000) != 0, loady = (w & 0x80000) != 0;
       unsigned d1 = (w >> 12) & 3, dest = (w >> 8) & 15, source = w & 255;
       if ((alu > 6 && alu != 8 && alu != 9 && alu != 10 && alu != 11 && alu != 15) ||
-          (x == 1 && (!compatibility || loadx || xb)) ||
-          (xb && !loadx && x != 3) || (bank && y != 3 && !loady) || (!d1 && (w & 4095)) ||
-          d1 == 2 || (d1 == 3 && source > 7 && source != 9 && source != 10) ||
+          (x == 1 && (!compatibility || loadx || xb)) || (xb && !loadx && x != 3) ||
+          (bank && y != 3 && !loady) || (!d1 && (w & 4095)) || d1 == 2 ||
+          (d1 == 3 && source > 7 && source != 9 && source != 10) ||
           (d1 && (dest == 8 || dest == 9)))
         return false;
       // Read all sources before writing any destination. Each MC bank
@@ -220,14 +220,16 @@ inline bool dsp_unit(const std::vector<uint8_t> &bytes, const std::string &suffi
     slot = false;
     code << "break;}\n";
   }
-  out << "static const uint32_t words" << suffix << "[]={" << data.str()
-      << "};\nstatic void step" << suffix << "(sat_dsp *d){unsigned next=d->delayed?d->target:d->pc+1;"
+  out << "static const uint32_t words" << suffix << "[]={" << data.str() << "};\nstatic void step"
+      << suffix
+      << "(sat_dsp *d){unsigned next=d->delayed?d->target:d->pc+1;"
          "d->delayed=0;switch(d->pc){\n"
       << code.str() << "}d->pc=next;}\n";
   return out.good();
 }
 
-inline bool dsp(const char *file, std::string_view digest, std::ostream &out, bool compatibility = false) {
+inline bool dsp(const char *file, std::string_view digest, std::ostream &out,
+                bool compatibility = false) {
   std::ifstream input(file, std::ios::binary | std::ios::ate);
   auto size = input.tellg();
   if (size <= 0 || size > 1024 || size % 4)
@@ -239,8 +241,9 @@ inline bool dsp(const char *file, std::string_view digest, std::ostream &out, bo
   std::ostringstream unit;
   if (!dsp_unit(bytes, "", unit, compatibility))
     return false;
-  out << "#include \"dsp.h\"\n" << unit.str() << "const sat_dsp_image sat_compiled_dsp={words,"
-      << bytes.size() / 4 << ",step,0};\n";
+  out << "#include \"dsp.h\"\n"
+      << unit.str() << "const sat_dsp_image sat_compiled_dsp={words," << bytes.size() / 4
+      << ",step,0};\n";
   return out.good();
 }
 
@@ -254,9 +257,11 @@ inline bool dsp_programs(const std::vector<recomp_map::DspProgram> &declared,
   }
   std::ostringstream units, table;
   for (size_t k = programs.size(); k--;) {
-    if (programs[k].empty() || !dsp_unit(programs[k], std::to_string(k), units, declared[k].reserved_x)) {
+    if (programs[k].empty() ||
+        !dsp_unit(programs[k], std::to_string(k), units, declared[k].reserved_x)) {
       error << "saturn-aot: DSP program " << k
-            << (programs[k].empty() ? " needs a derivation output\n" : " is outside the supported profile\n");
+            << (programs[k].empty() ? " needs a derivation output\n"
+                                    : " is outside the supported profile\n");
       return false;
     }
     table << (k ? "static const sat_dsp_image image" + std::to_string(k)

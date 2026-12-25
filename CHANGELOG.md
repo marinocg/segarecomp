@@ -3,6 +3,14 @@
 Releases are published on the [Releases](../../releases) page. This file records what changed between them. Per-game and per-feature status is in the
 [compatibility ledger](docs/product/compatibility-ledger.md); the operator checklist for cutting the next release is [docs/product/release-readiness.md](docs/product/release-readiness.md).
 
+## Unreleased
+
+* **A second Saturn game (experimental): NiGHTS into Dreams... (USA, Brazil)**, from your own disc (CHD or CUE/BIN) and BIOS 1.01a, with a recompilation map from
+  segarecomp-patches. The first dream plays from the title screen; the other dreams, the bosses and the ending were only tested by starting them directly. It is not
+  claimed playable to completion (ADR 0395).
+* **Saturn, for every title:** sprites and polygons are drawn, and layers mixed, as the reference emulator does, in 24-bit colour; rotating layers are exact; discs may
+  have movie tracks; an analog stick works as Sega's 3D Control Pad where the game reads it; a third or more less time a frame. Save states made before are refused.
+
 ## v0.13.0 (2026-12-23)
 
 A **developer-preview** release on top of v0.12.0 (30 merged pull requests since). Experimental consumer build: download the archive for your platform, extract it, open Segarecomp and drop in a game you legally own. **No ROMs, BIOS images, discs or game assets are included.** Verify downloads against `SHA256SUMS.txt`. The macOS and Windows packages are unsigned and not notarized. The automatic "Source code" archives are not consumer packages.

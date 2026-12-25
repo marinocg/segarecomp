@@ -33,10 +33,12 @@ class States {
     for (int y = 0; y < h; ++y)
       for (int x = 0; x < w; ++x) {
         const unsigned c = v.frame[(2 * y + 1) * from_h / (2 * h)][(2 * x + 1) * from_w / (2 * w)];
-        const auto wide = [](unsigned five) { return static_cast<uint8_t>(five * 255 / 31); };
+        const auto wide = [](unsigned c8) {
+          return static_cast<uint8_t>(c8 >= 248 ? 255 : c8 * 255 / 248);
+        };
         sv_state_put_rgb565(
             &small[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 2],
-            wide(c & 31), wide(c >> 5 & 31), wide(c >> 10 & 31));
+            wide(c & 255), wide(c >> 8 & 255), wide(c >> 16 & 255));
       }
   }
 

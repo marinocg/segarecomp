@@ -27,13 +27,13 @@ inline constexpr std::uint32_t kDiscMsfLeadIn = 150U;           // MSF 00:02:00 
 inline constexpr std::uint32_t kDiscMaxSectors = 360000U;        // 80 minutes
 inline constexpr std::uintmax_t kCueMaxBytes = 64U * 1024U;
 
-enum class DiscTrackType : std::uint8_t { mode1_2048, mode1_2352, audio };
+enum class DiscTrackType : std::uint8_t { mode1_2048, mode1_2352, audio, mode2_2352 };
 
 enum class DiscError : std::uint8_t {
   none,
   cue_unreadable,          // missing, not a regular file, or larger than kCueMaxBytes
   cue_syntax,              // malformed line, bad quoting, bad number or time
-  cue_unsupported,         // a directive or mode outside the supported subset (INDEX 02+, POSTGAP, MODE2, WAVE, INDEX 00 on track 1, ...)
+  cue_unsupported,         // a directive or mode outside the supported subset (INDEX 02+, POSTGAP, MODE2 on track 1, WAVE, INDEX 00 on track 1, ...)
   file_missing,            // a TRACK before any FILE, or a FILE with no TRACK
   file_ambiguous,          // the same file named twice
   path_unsafe,             // absolute path, separator, '..', drive letter, symlink, or resolution outside the CUE directory

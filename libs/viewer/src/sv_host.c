@@ -400,10 +400,10 @@ static int is_menu_key(const SvHost *h, int scancode) { return scancode == SV_KE
 
 /* ------------------------------------------------------------------------------------------------------------------ sampling */
 
-static uint16_t sample_player(SvHost *h, int player) {
+static uint16_t sample_player(SvHost *h, int player, SvStick *stick) {
   const SvBindings *b = &h->settings.bind[h->cfg.system];
   const int slot = sv_host_pad_assigned(h, player);
-  uint16_t mask = 0;
+  uint16_t mask = 0, by_stick = 0;
   int a, dx = 0, dy = 0;
   if (slot >= 0) {
     dx = sv_axis_direction(h->pads[slot].ax, h->settings.deadzone);
@@ -419,6 +419,7 @@ static uint16_t sample_player(SvHost *h, int player) {
       if (a == SV_ACT_RIGHT && dx > 0) on = 1;
       if (a == SV_ACT_UP && dy < 0) on = 1;
       if (a == SV_ACT_DOWN && dy > 0) on = 1;
+      if (on) by_stick = (uint16_t)(by_stick | SV_ACTION_BIT(a));
     }
     if ((a == SV_ACT_PAUSE || h->cfg.system == SV_SYSTEM_SATURN) && !on) { /* a tap shorter than a sample still presses the button once (a Saturn field can take long) */
       if (b->key[player][a] > 0 && b->key[player][a] < 512 && h->key_latch[b->key[player][a]]) on = 1;
@@ -426,6 +427,9 @@ static uint16_t sample_player(SvHost *h, int player) {
     }
     if (on) mask = (uint16_t)(mask | SV_ACTION_BIT(a));
   }
+  stick->x = (int16_t)(slot >= 0 && (dx || dy) ? h->pads[slot].ax : 0);
+  stick->y = (int16_t)(slot >= 0 && (dx || dy) ? h->pads[slot].ay : 0);
+  stick->buttons = (uint16_t)(mask & ~by_stick);
   return mask;
 }
 
@@ -2396,7 +2400,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
   }
   perf_sync(h);
   if (h->quit) { out->quit = 1; return; }
-  for (p = 0; p < SV_PLAYERS; ++p) out->pad[p] = sample_player(h, p);
+  for (p = 0; p < SV_PLAYERS; ++p) out->pad[p] = sample_player(h, p, &out->stick[p]);
   memset(h->key_latch, 0, sizeof h->key_latch);
   { int i; for (i = 0; i < h->pad_count; ++i) h->pads[i].latched = 0; }
   if (h->reset) { out->reset = 1; h->reset = 0; }

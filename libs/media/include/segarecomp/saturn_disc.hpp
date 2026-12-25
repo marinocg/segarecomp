@@ -23,16 +23,18 @@ using SaturnBlockSink = std::function<bool(std::span<const std::uint8_t>)>;  // 
 // The tracks of a disc in absolute frame addresses (the first data sector is 150).
 struct SaturnTrack {
   std::uint32_t index0{}, index1{};  // where its pregap and the track itself start
-  std::uint32_t frame{}, frames{};   // audio tracks: position and length among the frames passed to the sink
+  std::uint32_t frame{}, frames{};   // later tracks: position and length among the frames passed to the sink
+  bool data{};                       // raw sectors with their own header, not samples
 };
-struct SaturnAudio {
-  std::string error;                // why the disc has no usable audio; empty with no track after the first is a data-only disc
-  std::vector<SaturnTrack> tracks;  // all of them, the data track first
+struct SaturnTracks {
+  std::string error;                // why the later tracks are unusable; empty with no track after the first is a one-track disc
+  std::vector<SaturnTrack> tracks;  // all of them, the first data track first
   std::uint32_t leadout{};
 };
-// Passes every audio track, without pregaps, as 2352-byte frames of little-endian stereo samples. A disc whose later tracks are
-// not all audio is refused here; its data track stays readable.
-[[nodiscard]] SaturnAudio read_saturn_audio(const std::filesystem::path &disc, const SaturnBlockSink &sink);
+// Passes every track after the first, without pregaps, as 2352-byte frames: little-endian stereo samples, or raw sectors of a
+// further data track (Mode 2 movies, say). A disc with a later data track that is not stored raw is refused here; its first
+// track stays readable.
+[[nodiscard]] SaturnTracks read_saturn_tracks(const std::filesystem::path &disc, const SaturnBlockSink &sink);
 
 struct SaturnDisc {
   std::string error;   // empty when `disc` is a readable Saturn disc
