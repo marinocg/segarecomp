@@ -429,6 +429,9 @@ const char *sat_state_load(sat_machine *m, const uint8_t program[32], const uint
       memcpy(live[i].at, p[i].at, p[i].size);
     v->noted = 0;
     memset(v->early, 0, sizeof v->early);
+    v->followed = 0;
+    v->colored = 0;
+    v->logged = 0;
     if (m->synth) {
       *m->synth = c->synth;
       m->synth->count = 0; // sound already handed over belongs to the time left behind

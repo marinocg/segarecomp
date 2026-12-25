@@ -259,19 +259,22 @@ static void renderers(void) {
         video.reg[0] = later.reg[0] = 0x80;
         video.line = later.line = y;
         video.hblank = later.hblank = 1;
-        for (unsigned writes = NEXT() % 40; writes < 2; ++writes) {
+        // Now and then more writes in a field than the log holds.
+        const unsigned flood = round % 20 == 7 && field == 1 && y == 100 ? SAT_VIDEO_LOG + 500 : 0;
+        for (unsigned writes = flood ? flood : NEXT() % 8 ? 0 : NEXT() % 6; writes; --writes) {
           uint32_t value = NEXT(), other = value;
-          uint32_t at = writes ? SAT_CRAM + (NEXT() & 0xffc) : SAT_V2 + (NEXT() & 0x7fffc);
-          assert(sat_video_bus(&video, 0, at, 4, 1, &value) == SH2_OK && sat_video_bus(&later, 0, at, 4, 1, &other) == SH2_OK);
+          const unsigned width = 1u << (NEXT() % 3);
+          uint32_t at = NEXT() & 1 ? SAT_CRAM + (NEXT() & 0xffc) : SAT_V2 + (NEXT() & 0x7ffff & ~(width - 1));
+          const unsigned wide = at >= SAT_CRAM ? 4 : width;
+          assert(sat_video_bus(&video, 0, at, wide, 1, &value) == SH2_OK && sat_video_bus(&later, 0, at, wide, 1, &other) == SH2_OK);
         }
         sat_video_scan(&video);
         sat_video_scan(&later);
       }
       video.output_height = later.output_height = round % 3 ? 224 : 448;
       sat_video_take(&later, &picture);
-      memset(later.v2, 0, 4096); // the console moves on
       sat_picture_draw(&picture);
-      memcpy(later.v2, video.v2, 4096);
+      assert(!memcmp(later.v2, video.v2, sizeof video.v2) && !memcmp(later.cram, video.cram, sizeof video.cram));
       assert(!memcmp(picture.frame, video.frame, video.output_height * sizeof video.frame[0]));
       video.field ^= 1;
       later.field ^= 1;
