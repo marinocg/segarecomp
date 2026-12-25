@@ -583,7 +583,7 @@ if(BUILD_TESTING)
     $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> ${PROJECT_SOURCE_DIR}/tools/segapatch.py ${PROJECT_SOURCE_DIR}/docs/product/sdk-sample/provider.c)
   set_property(TEST launcher_patch_gui_test APPEND PROPERTY LABELS full fast)
   set_property(TEST launcher_patch_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
-  set_property(TEST launcher_patch_gui_test PROPERTY TIMEOUT 900)
+  set_property(TEST launcher_patch_gui_test PROPERTY TIMEOUT 1500)  # about 8 minutes on a usual CI machine; a slow one takes twice that
   # SEG-143-T008 (delivery F29): the local schema 3 native ABI 2 flow through the real window (install, approval, select, build, play, Vanilla untouched, negatives).
   add_dependencies(segarecomp-launcher segarecomp)
   add_test(NAME launcher_schema3_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_schema3_gui_test.py

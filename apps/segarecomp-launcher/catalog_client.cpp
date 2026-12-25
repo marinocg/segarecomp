@@ -185,7 +185,9 @@ std::string read_entry(const json::Value &value, int format, const Policy &polic
                        "widescreen_width_max", "license_declared_in_package"});
   if (format >= 4) allowed.insert("presentation");
   if (format >= 3) allowed.insert("minimum_product_version");   // ADR 0351: a format 1/2 document with it is refused as an unknown field
-  if (format < 4 && !r.only(allowed)) return r.error;   // ADR 0404: a format 4 reader ignores a field it does not know
+  if (format < 4) {   // ADR 0404: a format 4 reader ignores a field it does not know
+    if (!r.only(allowed)) return r.error;
+  }
 
   e.id = r.text("id");
   e.version = r.text("version");
