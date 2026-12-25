@@ -58,8 +58,9 @@ typedef struct sat_scene {
 typedef struct {
   int32_t x[4], y[4];
   uint32_t shade[4];
-  uint32_t mode, color, source, width, height, flags, bank, spare;
-  int32_t clip[8];   // right, bottom, then the user window's left, top, right, bottom; two spare
+  uint32_t mode, color, source, width, height, flags, bank;
+  uint32_t address; // of the command, in the order the program wrote them; drawn is in linked order
+  int32_t clip[8];  // right, bottom, then the user window's left, top, right, bottom; two spare
   uint32_t table[8]; // the 16 colours of format 1, two a word
 } sat_scene_sprite;  // 36 words
 enum {

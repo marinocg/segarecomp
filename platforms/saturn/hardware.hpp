@@ -94,88 +94,301 @@ inline constexpr int LEAP = 64; // dots; further is another place, not a movemen
 
 struct Shift {
   float x[4] = {}, y[4] = {};
+  bool known = false; // it had a predecessor
 };
 
-// Finds each sprite's predecessor: the same character or colour, whose corners are nearest. A
-// corner shared by polygons moves as one, or the mesh would tear.
+// Finds each sprite's predecessor. A program writes its parts in the same order in every picture,
+// object by object, however it links them by depth: so the two lists are aligned like two
+// texts, in the order they were written, by what the parts are and how little they changed.
+class Matcher {
+  struct Part {
+    uint32_t index = 0, kind = 0, picture = 0, tint = 0;
+    float x[4] = {}, y[4] = {}, mx = 0, my = 0;
+    float vx = 0, vy = 0; // where it was heading
+    float size = 0;
+  };
+  std::vector<Part> a, b;
+  std::vector<float> row, last;
+  std::vector<uint8_t> way;
+
+  static void order(const std::vector<sat_scene_sprite> &list, const std::vector<Shift> *moved,
+                    std::vector<Part> &out) {
+    out.resize(list.size());
+    for (size_t i = 0; i < list.size(); ++i) {
+      const sat_scene_sprite &s = list[i];
+      Part &p = out[i];
+      p.index = static_cast<uint32_t>(i);
+      const bool textured = s.flags & SAT_SPRITE_TEXTURED;
+      p.kind = s.mode ^ (s.flags & ~6u) << 16 ^ (textured ? s.width << 23 ^ s.height << 8 : 0);
+      p.picture = textured ? s.source : s.color;
+      p.tint = s.color ^ (s.flags & 6) << 16;
+      p.mx = p.my = p.vx = p.vy = 0;
+      p.size = static_cast<float>(std::max({std::abs(s.x[2] - s.x[0]), std::abs(s.y[2] - s.y[0]),
+                                            std::abs(s.x[3] - s.x[1]), std::abs(s.y[3] - s.y[1])}));
+      if (moved)
+        for (int k = 0; k < 4; ++k)
+          p.vx -= (*moved)[i].x[k] / 4, p.vy -= (*moved)[i].y[k] / 4;
+      for (int k = 0; k < 4; ++k) {
+        p.x[k] = static_cast<float>(s.x[k]), p.y[k] = static_cast<float>(s.y[k]);
+        p.mx += p.x[k] / 4, p.my += p.y[k] / 4;
+      }
+    }
+    std::stable_sort(out.begin(), out.end(), [&](const Part &p, const Part &q) {
+      return list[p.index].address < list[q.index].address;
+    });
+  }
+  // How likely two parts are the same; none if not above 0.
+  static float likeness(const Part &p, const Part &q) {
+    if (p.kind != q.kind)
+      return 0;
+    const float dx = q.mx - p.mx, dy = q.my - p.my, far = std::max(std::abs(dx), std::abs(dy));
+    if (far > LEAP)
+      return 0;
+    float bent = 0;
+    for (int k = 0; k < 4; ++k)
+      bent = std::max({bent, std::abs(q.x[k] - p.x[k] - dx), std::abs(q.y[k] - p.y[k] - dy)});
+    // Off its course, or off its place if it had none.
+    const float off = std::min(std::max(std::abs(dx - p.vx), std::abs(dy - p.vy)), far + 4);
+    if (p.picture != q.picture &&
+        (off > 10 || bent > 2)) // another picture in another place is another part
+      return 0;
+    return 2.0f + (p.picture == q.picture ? 4.0f : 0) + (p.tint == q.tint ? 1.5f : 0) -
+           bent * 12 / (std::max(p.size, q.size) + 12) - off / 8;
+  }
+
+public:
+  // For each of `to` its predecessor in `from`, whose parts had `moved` before, or -1; and `to` in
+  // the order it was written. An object may be written earlier or later than before: what one
+  // round leaves over is aligned again among itself.
+  std::vector<int> match(const std::vector<sat_scene_sprite> &from, const std::vector<Shift> *moved,
+                         const std::vector<sat_scene_sprite> &to, std::vector<uint32_t> &written) {
+    order(from, moved && moved->size() == from.size() ? moved : nullptr, a);
+    order(to, nullptr, b);
+    written.resize(b.size());
+    for (size_t i = 0; i < b.size(); ++i)
+      written[i] = b[i].index;
+    std::vector<int> found(to.size(), -1);
+    for (int round = 0; round < 6 && !a.empty() && !b.empty(); ++round) {
+      heir.assign(a.size(), -1);
+      align();
+      std::vector<uint8_t> taken(b.size());
+      size_t left = 0;
+      for (size_t i = 0; i < a.size(); ++i)
+        if (heir[i] >= 0) {
+          found[b[static_cast<size_t>(heir[i])].index] = static_cast<int>(a[i].index);
+          taken[static_cast<size_t>(heir[i])] = 1;
+        } else
+          a[left++] = a[i];
+      if (left == a.size())
+        break;
+      a.resize(left);
+      left = 0;
+      for (size_t i = 0; i < b.size(); ++i)
+        if (!taken[i])
+          b[left++] = b[i];
+      b.resize(left);
+    }
+    return found;
+  }
+
+private:
+  std::vector<int> heir; // of each of `a`, in `b`
+  void align() {
+    constexpr int BAND = 192;
+    const int n = static_cast<int>(a.size()), m = static_cast<int>(b.size());
+    // Row i: the best sum for the first i of `a` and j of `b`, for j near i * m / n.
+    const int wide = 2 * BAND + 1;
+    way.assign(static_cast<size_t>(n + 1) * static_cast<size_t>(wide), 0);
+    last.assign(static_cast<size_t>(m) + 1, 0);
+    row.assign(static_cast<size_t>(m) + 1, 0);
+    const auto first_of = [&](int i) {
+      return static_cast<int>(static_cast<int64_t>(i) * m / n) - BAND;
+    };
+    for (int i = 1; i <= n; ++i) {
+      const int first = first_of(i), low = std::max(first, 1), high = std::min(first + wide, m + 1);
+      // Outside the band the row goes on as it ended.
+      for (int j = std::max(first_of(i - 1), 0); j < low; ++j)
+        row[static_cast<size_t>(j)] = last[static_cast<size_t>(j)];
+      uint8_t *steps = &way[static_cast<size_t>(i) * static_cast<size_t>(wide)];
+      const Part &p = a[static_cast<size_t>(i - 1)];
+      for (int j = low; j < high; ++j) {
+        const auto at = static_cast<size_t>(j);
+        float best = last[at];
+        uint8_t step = 1;
+        if (row[at - 1] > best)
+          best = row[at - 1], step = 2;
+        const float same = likeness(p, b[at - 1]);
+        if (same > 0 && last[at - 1] + same > best)
+          best = last[at - 1] + same, step = 3;
+        row[at] = best;
+        steps[j - first] = step;
+      }
+      for (int j = high; j <= std::min(high + 2 + m / n, m); ++j)
+        row[static_cast<size_t>(j)] = row[static_cast<size_t>(high - 1)];
+      std::swap(row, last);
+    }
+    for (int i = n, j = m; i > 0 && j > 0;) {
+      const int k = j - first_of(i);
+      const uint8_t step =
+          k < 0 ? 1
+          : k >= wide
+              ? 2
+              : way[static_cast<size_t>(i) * static_cast<size_t>(wide) + static_cast<size_t>(k)];
+      if (step == 3)
+        heir[static_cast<size_t>(i - 1)] = j - 1;
+      i -= step != 2, j -= step != 1;
+    }
+  }
+};
+
+// How far each sprite's corners were from where they are now. `course` is how the sprites of `from`
+// had moved before, and becomes how those of `to` did, believed or not.
 inline std::vector<Shift> sprites(const std::vector<sat_scene_sprite> &from,
+                                  std::vector<Shift> &course,
                                   const std::vector<sat_scene_sprite> &to) {
+  constexpr int NEAR = 48; // parts written this close belong together
   std::vector<Shift> shift(to.size());
-  const auto key = [](const sat_scene_sprite &s) {
-    uint64_t k = 14695981039346656037u;
-    for (uint32_t part : {s.mode, s.color, s.source, s.width << 16 | s.height, s.flags})
-      k = (k ^ part) * 1099511628211u;
-    return k;
+  std::vector<uint32_t> written;
+  Matcher matcher;
+  std::vector<int> found = matcher.match(from, &course, to, written);
+  for (size_t i = 0; i < to.size(); ++i)
+    if (found[i] >= 0) {
+      const sat_scene_sprite &s = to[i], &o = from[static_cast<size_t>(found[i])];
+      shift[i].known = true;
+      for (int k = 0; k < 4; ++k) {
+        shift[i].x[k] = static_cast<float>(o.x[k] - s.x[k]);
+        shift[i].y[k] = static_cast<float>(o.y[k] - s.y[k]);
+      }
+    }
+  // Sparks are placed anew in every picture, and each finds another one's place. A movement is
+  // believed if it is small, goes on as the part moved before, or is that of a part beside it; or
+  // if there is no other part like it.
+  std::unordered_map<uint64_t, std::array<int, 2>> alike;
+  const auto name = [](const sat_scene_sprite &s) {
+    return static_cast<uint64_t>(s.source) << 32 ^ static_cast<uint64_t>(s.color) << 16 ^ s.mode;
   };
-  std::unordered_map<uint64_t, std::vector<uint32_t>> known;
-  known.reserve(from.size());
-  for (size_t i = 0; i < from.size(); ++i)
-    known[key(from[i])].push_back(static_cast<uint32_t>(i));
-  struct Corner {
-    float x = 0, y = 0;
-    unsigned count = 0;
+  for (const auto &s : from)
+    ++alike[name(s)][0];
+  for (const auto &s : to)
+    ++alike[name(s)][1];
+  const auto apart = [](const Shift &a, const Shift &b) {
+    float far = 0;
+    for (int k = 0; k < 4; ++k)
+      far = std::max({far, std::abs(a.x[k] - b.x[k]), std::abs(a.y[k] - b.y[k])});
+    return far;
   };
-  std::unordered_map<uint32_t, Corner> corners;
+  const std::vector<Shift> raw = shift;
+  for (size_t r = 0; r < written.size(); ++r) {
+    const uint32_t i = written[r];
+    if (found[i] < 0)
+      continue;
+    const Shift &own = raw[i];
+    const float length = apart(own, {});
+    bool good = length <= 5 || (length <= 32 && alike[name(to[i])] == std::array{1, 1});
+    const auto before = static_cast<size_t>(found[i]);
+    if (!good && course.size() == from.size() && course[before].known)
+      good = apart(own, course[before]) <= 4 + length / 3;
+    for (size_t q = r > 5 ? r - 5 : 0; q < std::min(r + 6, written.size()) && !good; ++q)
+      good = q != r && found[written[q]] >= 0 && apart(own, raw[written[q]]) <= 3 + length / 6;
+    if (!good)
+      found[i] = -2 - found[i], shift[i] = {};
+  }
+  course = raw;
+  struct Vote {
+    int rank;
+    float x, y;
+  };
+  std::unordered_map<uint32_t, std::vector<Vote>> corners;
   corners.reserve(to.size() * 2);
   const auto place = [](const sat_scene_sprite &s, int k) {
     return static_cast<uint32_t>(s.x[k]) << 16 | (static_cast<uint32_t>(s.y[k]) & 0xffff);
   };
-  std::vector<uint8_t> found(to.size());
-  for (size_t i = 0; i < to.size(); ++i) {
-    const auto list = known.find(key(to[i]));
-    if (list == known.end())
+  for (size_t r = 0; r < written.size(); ++r) {
+    const uint32_t i = written[r];
+    if (found[i] < 0)
       continue;
     const sat_scene_sprite &s = to[i];
-    size_t best = 0;
-    int least = 4 * LEAP;
-    for (size_t j = 0; j < list->second.size(); ++j) {
-      const sat_scene_sprite &o = from[list->second[j]];
-      int far = 0, sum = 0;
-      for (int k = 0; k < 4; ++k) {
-        const int dx = std::abs(s.x[k] - o.x[k]), dy = std::abs(s.y[k] - o.y[k]);
-        far = std::max({far, dx, dy});
-        sum += dx + dy;
-      }
-      if (far <= LEAP && sum < least) {
-        least = sum;
-        best = j + 1;
-        if (!sum)
-          break;
-      }
-    }
-    if (!best)
+    if (!(s.flags & SAT_SPRITE_MESH))
       continue;
-    const sat_scene_sprite &o = from[list->second[best - 1]];
-    list->second[best - 1] = list->second.back();
-    list->second.pop_back();
-    found[i] = 1;
     for (int k = 0; k < 4; ++k) {
-      shift[i].x[k] = static_cast<float>(o.x[k] - s.x[k]);
-      shift[i].y[k] = static_cast<float>(o.y[k] - s.y[k]);
-      if (s.flags & SAT_SPRITE_MESH) {
-        Corner &c = corners[place(s, k)];
-        c.x += shift[i].x[k], c.y += shift[i].y[k], ++c.count;
-      }
+      corners[place(s, k)].push_back({static_cast<int>(r), shift[i].x[k], shift[i].y[k]});
     }
   }
-  for (size_t i = 0; i < to.size(); ++i) {
-    if (!(to[i].flags & SAT_SPRITE_MESH))
+  // A corner that polygons of one body share moves as one, or the mesh would tear: the movement
+  // most of them agree on.
+  for (size_t r = 0; r < written.size(); ++r) {
+    const uint32_t i = written[r];
+    const sat_scene_sprite &s = to[i];
+    float sx = 0, sy = 0;
+    int known = 0;
+    bool missing[4] = {true, true, true, true};
+    if (s.flags & SAT_SPRITE_MESH)
+      for (int k = 0; k < 4; ++k) {
+        const auto at = corners.find(place(s, k));
+        const Vote *best = nullptr;
+        if (at != corners.end()) {
+          const int here = static_cast<int>(r);
+          const auto close = [](const Vote &v, const Vote &w) {
+            return std::abs(w.x - v.x) <= 1 && std::abs(w.y - v.y) <= 1;
+          };
+          // Its own movement, if another part shares it; else what the parts written nearby
+          // agree on; else what any do. Two bodies may well meet in a corner by chance.
+          const Vote *own = nullptr;
+          for (const Vote &v : at->second)
+            if (v.rank == here)
+              own = &v;
+          for (const int reach : {NEAR, 1 << 20}) {
+            int most = own ? 1 : 0;
+            for (const Vote &v : at->second) {
+              if (std::abs(v.rank - here) > reach)
+                continue;
+              int agree = 0;
+              for (const Vote &w : at->second)
+                agree += std::abs(w.rank - here) <= reach && close(v, w);
+              if (agree > most || (agree == most && own && close(v, *own)))
+                most = agree, best = &v;
+            }
+            if (best && (most > 1 || !own))
+              break;
+          }
+          if (own)
+            for (const Vote &v : at->second)
+              if (&v != own && close(v, *own)) {
+                // The first of those that agree: exactly the same place for all of them.
+                best = close(at->second.front(), *own) ? &at->second.front() : own;
+                break;
+              }
+          if (own && !best)
+            best = own;
+        }
+        if (!best)
+          continue;
+        missing[k] = false;
+        shift[i].x[k] = best->x, shift[i].y[k] = best->y;
+        sx += best->x, sy += best->y, ++known;
+      }
+    if (found[i] >= 0)
       continue;
-    Corner all;
-    bool missing[4] = {};
-    for (int k = 0; k < 4; ++k) {
-      const auto at = corners.find(place(to[i], k));
-      if ((missing[k] = at == corners.end()))
-        continue;
-      const float n = static_cast<float>(at->second.count);
-      shift[i].x[k] = at->second.x / n, shift[i].y[k] = at->second.y / n;
-      all.x += shift[i].x[k], all.y += shift[i].y[k], ++all.count;
+    if (!known && (s.flags & SAT_SPRITE_MESH)) { // a new part goes with what was written beside it,
+                                                 // if that moves together
+      float lx = 1e9f, hx = -1e9f, ly = 1e9f, hy = -1e9f;
+      for (size_t q = r > 4 ? r - 4 : 0; q < std::min(r + 5, written.size()); ++q) {
+        const uint32_t o = written[q];
+        if (found[o] < 0 || std::abs(to[o].x[0] - s.x[0]) > 48 ||
+            std::abs(to[o].y[0] - s.y[0]) > 48)
+          continue;
+        const float x = shift[o].x[0], y = shift[o].y[0];
+        lx = std::min(lx, x), hx = std::max(hx, x), ly = std::min(ly, y), hy = std::max(hy, y);
+        sx += x, sy += y, ++known;
+      }
+      if (known && (hx - lx > 6 || hy - ly > 6))
+        known = 0;
     }
-    if (all.count) // a new face of a known body goes with it
+    if (known)
       for (int k = 0; k < 4; ++k)
         if (missing[k])
-          shift[i].x[k] = all.x / static_cast<float>(all.count),
-          shift[i].y[k] = all.y / static_cast<float>(all.count);
+          shift[i].x[k] = sx / static_cast<float>(known),
+          shift[i].y[k] = sy / static_cast<float>(known);
   }
   return shift;
 }
@@ -361,7 +574,7 @@ private:
   SDL_GPUTexture *mesh_codes = nullptr, *mesh_colors = nullptr, *samples = nullptr;
   Store store[STORES];
   Moment before, now;
-  std::vector<motion::Shift> shift;
+  std::vector<motion::Shift> shift, course;
   std::vector<sat_scene_line> lines;
   std::vector<Vertex> vertices;
   std::vector<Run> runs;
@@ -680,11 +893,12 @@ public:
     std::swap(before, now);
     std::swap(now.scene, scene);
     now.drawing = std::move(drawing);
-    shift.clear();
     if (follows && before.drawing)
-      shift = motion::sprites(before.drawing->sprites, now.drawing->sprites);
-    else
+      shift = motion::sprites(before.drawing->sprites, course, now.drawing->sprites);
+    else {
       before.drawing = nullptr;
+      shift.clear(), course.clear();
+    }
     fresh = true;
   }
   bool ready() const { return device && now.drawing; }

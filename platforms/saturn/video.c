@@ -1798,6 +1798,7 @@ int sat_scene_sprites(const sat_video *v, sat_scene_sprite *out, unsigned max) {
     static const unsigned masks[] = {15, 15, 63, 127, 255, 0, 0, 0};
     sat_scene_sprite s = {.mode = mode, .color = color, .width = w, .height = h};
     s.source = word(c + 8) * 8 & (fmt == 5 ? ~15u : ~0u);
+    s.address = v->list[i].address;
     s.bank = color & ~masks[fmt];
     for (unsigned k = 0; k < 4; ++k)
       s.x[k] = p[k].x, s.y[k] = p[k].y, s.shade[k] = p[k].shade;
