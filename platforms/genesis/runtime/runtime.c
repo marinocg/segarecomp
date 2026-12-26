@@ -1260,7 +1260,7 @@ static uint32_t genesis_video_line_since_onset(const GenesisVideoTiming *video, 
 static int genesis_vdp_live_vblank_status_bit(uint64_t master_ticks, const GenesisVideoTiming *video) {
   /* A host schedule: the flag is set from the onset to the start of the frame's last line (the public Genesis Plus GX `core/system.c` system_frame_scd). */
   if (video->lines_per_frame != 0U) return genesis_video_line_since_onset(video, master_ticks) < video->lines_per_frame - video->display_lines - 1U;
-  return (master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) >= GENESIS_NTSC_VBLANK_ONSET_TICK;
+  return ((master_ticks + genesis_video_ntsc_shift(video)) % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) >= GENESIS_NTSC_VBLANK_ONSET_TICK;
 }
 
 /* One status transaction, shared by the WORD and both BYTE lanes. The VDP
@@ -1286,7 +1286,7 @@ static uint16_t genesis_vdp_status_read(GenesisDeviceState *devices, uint64_t ma
      HBLANK_H40/H32_START/END_MCYCLE). Bit 4 is the odd-field flag, alternating every frame while an interlaced mode
      (register #12 LSM0) is selected. Both are pure functions of deterministic guest time. */
   {
-    const uint32_t in_line = (uint32_t)(master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_LINE);
+    const uint32_t in_line = (uint32_t)((master_ticks + genesis_video_ntsc_shift(video)) % GENESIS_NTSC_MASTER_TICKS_PER_LINE);
     const int h40 = (devices->vdp.registers[12] & UINT16_C(0x0081)) == UINT16_C(0x0081);
     const uint32_t blank_start = h40 ? 228U : 280U;
     const uint32_t blank_end = h40 ? 872U : 860U;
@@ -1294,7 +1294,7 @@ static uint16_t genesis_vdp_status_read(GenesisDeviceState *devices, uint64_t ma
     if ((devices->vdp.registers[12] & UINT16_C(0x0002)) != 0U &&
         ((video->lines_per_frame != 0U ? (master_ticks + (uint64_t)video->lines_per_frame * GENESIS_NTSC_MASTER_TICKS_PER_LINE - video->onset_phase) /
                                              ((uint64_t)video->lines_per_frame * GENESIS_NTSC_MASTER_TICKS_PER_LINE)
-                                       : master_ticks / GENESIS_NTSC_MASTER_TICKS_PER_FRAME) & 1U) != 0U)
+                                       : (master_ticks + genesis_video_ntsc_shift(video)) / GENESIS_NTSC_MASTER_TICKS_PER_FRAME) & 1U) != 0U)
       status |= UINT16_C(0x0010);
   }
   devices->vdp.control_port_awaiting_second_word = 0U;
@@ -1347,8 +1347,9 @@ static uint32_t genesis_hv_h_counter(uint32_t in_line, int h40) {
 }
 
 static int genesis_vdp_hv_counter_read(const GenesisDeviceState *devices, uint64_t master_ticks, const GenesisVideoTiming *video, uint16_t *hv_out) {
-  const uint32_t line = (uint32_t)((master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) / GENESIS_NTSC_MASTER_TICKS_PER_LINE);
-  const uint32_t in_line = (uint32_t)(master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_LINE);
+  const uint64_t ntsc = master_ticks + genesis_video_ntsc_shift(video);
+  const uint32_t line = (uint32_t)((ntsc % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) / GENESIS_NTSC_MASTER_TICKS_PER_LINE);
+  const uint32_t in_line = (uint32_t)(ntsc % GENESIS_NTSC_MASTER_TICKS_PER_LINE);
   const uint16_t width = (uint16_t)(devices->vdp.registers[12] & UINT16_C(0x0081));
   uint32_t v;
   if ((devices->vdp.registers[0] & UINT16_C(0x0002)) != 0U || (devices->vdp.registers[12] & UINT16_C(0x0026)) != 0U ||

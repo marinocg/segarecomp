@@ -49,7 +49,7 @@ BIOS_SHA = "2d54d11db971067a9b8cde05246b3e712dfe4fa23c816d0a884310c5dd8e5b8a"
 PINNED = {"luau": ("a2f4415dc9ea4be5a0182c317de1486aafd8e5a21f69c659b491308d846c47ce", "c48f4705560ace658abe387b4bc4bb0aec747e54f5b6c2613c124b47bd1539de"),
           "native": ("82ef80de6efb7013d5a14d85b6a252122c9538088726ecd42a1474098b5c658d", "c7a309802f327809517e3a687893032dca2117dcc6d99fbbf07ed3d1eb1fffed")}
 # The Vanilla program's complete run report of this fixture, recorded with the product and runtime of main@79b88d4 (before the mod layer): a program without a mod is unchanged, byte for byte.
-VANILLA_GOLDEN_REPORT = "af1030b4934ba291bb68cf987ba918c979580f032e4e52950a1143d19e4fb9f5"
+VANILLA_GOLDEN_REPORT = "7e15827b722a4e68e964b13ed3fdf25b12847f025752b6cd4b130f3a442e46d7"   # SEG-175-T001: the status bits follow the machine's own vertical blank (one more onset in this run)
 
 cli.check(oracle.read_disc(CUE)["identity"] == DISC_IDENTITY and sha(BIOS.read_bytes()) == BIOS_SHA == truth["rom_sha256"], "the fixture disc and BIOS are deterministic and pinned")
 
@@ -127,19 +127,22 @@ def run(build, extra=(), which="modded", disc=None, budget=BUDGET, tag="r"):
             "refusal": (lines.get("MOD_REFUSED") or [{}])[-1].get("class"), "log": [e["line"] for e in lines.get("MOD_LOG", [])], "stderr": p.stderr[-600:]}
 
 
-START, LENGTH, PAD = 24, 45, "30:1:0x20,35:1:0x10,38:1:0x08,40:1:0x00"
+START, LENGTH, PAD = 25, 45, "30:1:0x20,35:1:0x10,38:1:0x08,40:1:0x00"
 
 
 def derived(step, modded):
-    """The ten bytes at $FFC100..$FFC109 after each frame, from the rules alone (the one measured fact: the game's first frame is 24)."""
+    """The ten bytes at $FFC100..$FFC109 after each frame, from the rules alone (the one measured fact: the game's first step is in frame 25)."""
     pad, position, score, speed, count, out = 0, 0, 0, 0, 0, []
     events = {30: 0x20, 35: 0x10, 38: 0x08, 40: 0x00}
     for f in range(LENGTH):
         pad = events.get(f, pad)
         running = modded and bool(pad & 0x20)
         seen = (pad & ~0x20) | 0x08 if running else pad
-        if f < START:
+        if f < START - 1:
             out.append("0" * 20)
+            continue
+        if f < START:   # the game's record is set up one frame before its first step
+            out.append("%04x%04x%02x%02x%04x%04x" % (0, 0, 1, 0, step, 0))
             continue
         speed = 3 if running else 1
         count += 1
@@ -222,7 +225,7 @@ def check_workflow():
     head, walk = text.split('name = "walk-without-c"', 1)
     (wrong / "tests.toml").write_text(head + 'name = "walk-without-c"' + walk.replace('"00010000010000020000"', '"00010009010000020000"', 1))
     rc, doc, _ = invoke("mod", "test", wrong, "--cue", CUE, "--bios", BIOS, "--cc", CC, "--sdk-dir", ROOT / "platforms", "--scenario", "walk-without-c")
-    cli.check(rc == 1 and doc and doc.get("class") == "E_TEST_FAILED" and doc["scenarios"][0]["first_divergence"].get("frame") == 24, f"a failing expectation names its frame: {doc}")
+    cli.check(rc == 1 and doc and doc.get("class") == "E_TEST_FAILED" and doc["scenarios"][0]["first_divergence"].get("frame") == 25, f"a failing expectation names its frame: {doc}")
 
     # another disc: install refuses it
     other_disc = tmp / "other-disc"

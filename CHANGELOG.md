@@ -5,6 +5,8 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Two Sega CD fixes for NTSC discs.** The line counter, the blank status bits and the sound processor's frame interrupt now follow the Sega CD machine's own vertical
+  blank, not the cartridge console's; a game that waits for a late line no longer freezes. Writes to the controller ports' serial registers are accepted and ignored.
 * **Sega CD mods can rumble the gamepad and change second-processor memory** (`output.rumble`, `memory.write.sub.prg_ram`), and the Sega CD viewer offers **Dither Blending** (ADR 0406).
 * **Sega CD recompilation maps.** `sega-cd build --recompilation-map` compiles only the parts of a disc's files that hold code, for a smaller and faster build
   ([Sega CD recompilation maps](docs/product/sega-cd-recompilation-map.md), ADR 0407). The launcher uses a map beside the CUE or from the official catalog for File-first builds.

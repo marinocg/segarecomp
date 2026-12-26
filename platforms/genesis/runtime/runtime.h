@@ -499,15 +499,24 @@ typedef struct GenesisDeviceState {
  * keeps the checkpoint-evidence bundle schema unchanged.
  */
 /*
- * SEG-154-T009 (ADR 0371): the video schedule of a host machine that is not the Genesis product's own NTSC one (a European Sega CD program). Configuration, never
- * evidence-bearing and never serialized here: the host machine sets it and keeps the changing part (`display_lines`) in its own state. All zero - every Genesis program and
- * every NTSC Sega CD program - is exactly the schedule of the GENESIS_NTSC_* constants above, with its frame at tick 0.
+ * SEG-154-T009 (ADR 0371): the video schedule of a host machine that is not the Genesis product's own NTSC one (a Sega CD program). Configuration, never
+ * evidence-bearing and never serialized here: the host machine sets it and keeps the changing part (`display_lines`) in its own state. All zero - every Genesis program -
+ * is exactly the schedule of the GENESIS_NTSC_* constants above, with its frame at tick 0. An NTSC Sega CD program keeps those constants and sets only `onset_phase`,
+ * because its machine takes the vertical blank at another point of the frame.
  */
 typedef struct GenesisVideoTiming {
   uint32_t lines_per_frame; /* 0 = the NTSC schedule; 313 = 50 Hz: status bit 0, the PAL V counter and the 240-line display */
   uint32_t display_lines;   /* active lines of the frame in progress (224 or 240), chosen at its vertical-blank onset */
   uint64_t onset_phase;     /* the tick of every vertical-blank onset modulo the frame length */
 } GenesisVideoTiming;
+
+/* A host on the NTSC schedule whose vertical blank does not begin on line 224 of its master clock (the NTSC Sega CD: its frame's origin is the blank onset the console's reset leaves) sets `onset_phase`;
+ * the guest time every NTSC schedule function reads is then shifted so that the onset falls on line 224. Zero - every Genesis program - shifts nothing. */
+static inline uint64_t genesis_video_ntsc_shift(const GenesisVideoTiming *video) {
+  return video->lines_per_frame != 0U || video->onset_phase == 0U
+             ? 0U
+             : (GENESIS_NTSC_VBLANK_ONSET_TICK + GENESIS_NTSC_MASTER_TICKS_PER_FRAME - video->onset_phase % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) % GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
+}
 
 typedef struct GenesisInterruptScheduler {
   uint64_t master_ticks; /* checked, monotonically increasing guest time */
