@@ -365,6 +365,7 @@ GenesisRgb888 genesis_vdp_decode_cram_word(uint16_t raw_word);
 #define GENESIS_VDP_HSCROLL_MODE_CELL 0x02U         /* SEG-055: `10`: scroll every 8-line cell row. */
 #define GENESIS_VDP_VSCROLL_IM2_SIGN_BITS 11U       /* SEG-055: interlace mode 2 vertical scroll is 11 bits. */
 #define GENESIS_VDP_REG0_LEFT_BLANK_BIT 0x20U       /* SEG-055: register #0 bit 5: mask the left 8 pixels. */
+#define GENESIS_VDP_REG1_DISPLAY_BIT 0x40U          /* Register #1 bit 6: display enable; clear shows the backdrop alone. */
 #define GENESIS_VDP_REG1_V30_BIT 0x08U              /* SEG-055: register #1 bit 3: 30-cell (240-line) display. */
 #define GENESIS_VDP_HSCROLL_TABLE_ROW_BYTES 4U      /* One h-scroll table row: Plane A word + Plane B word. */
 

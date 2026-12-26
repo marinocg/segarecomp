@@ -164,7 +164,7 @@ void build_fixture(Fixture *f) {
   std::memset(f->cram, 0, sizeof(f->cram));
   std::memset(f->regs, 0, sizeof(f->regs));
 
-  f->regs[1] = 0x04;  // Mode 5 select.
+  f->regs[1] = 0x44;  // Display enabled, Mode 5 select.
   f->regs[2] = 0x30;  // Plane A base -> 0xC000.
   f->regs[4] = 0x04;  // Plane B base -> 0x8000.
   f->regs[5] = 0x28;  // SAT base -> 0x5000.

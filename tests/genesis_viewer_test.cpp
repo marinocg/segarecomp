@@ -21,7 +21,7 @@ GenesisControlTransfer dispatch_fn(GenesisRuntime *r) {
 void setup(GenesisRuntime &r) {
   r.pc = 0x200u; r.sr = 0x2000u;
   uint16_t *g = r.devices.vdp.registers;
-  g[1] = 0x04; g[2] = 0x30; g[4] = 0x04; g[5] = 0x28; g[11] = 0x04; g[12] = 0x81; g[16] = 0x01;
+  g[1] = 0x44; g[2] = 0x30; g[4] = 0x04; g[5] = 0x28; g[11] = 0x04; g[12] = 0x81; g[16] = 0x01;
   r.devices.vdp.cram[0] = 0x0Eu;
 }
 

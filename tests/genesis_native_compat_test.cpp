@@ -73,7 +73,7 @@ void build_scene(Scene &sc, uint32_t seed, int hscroll_a = -40, int hscroll_b = 
   uint8_t vsram[GENESIS_VDP_VSRAM_BYTES] = {};
   vsram[1] = 0x20; vsram[3] = 0x40;                                      // vertical scroll A = 32, B = 64
   uint16_t regs[GENESIS_VDP_REGISTER_COUNT] = {};
-  regs[1] = 0x04; regs[2] = 0x30; regs[3] = 0x34; regs[4] = 0x07; regs[5] = 0x7C; regs[7] = 2; regs[11] = 3; regs[12] = 0x81; regs[13] = 0x3F; regs[16] = 1;
+  regs[1] = 0x44; regs[2] = 0x30; regs[3] = 0x34; regs[4] = 0x07; regs[5] = 0x7C; regs[7] = 2; regs[11] = 3; regs[12] = 0x81; regs[13] = 0x3F; regs[16] = 1;
   for (auto &line : sc.raster->lines) {
     std::memcpy(line.registers, regs, sizeof(line.registers));
     std::memcpy(line.cram, cram, sizeof(line.cram));

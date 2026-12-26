@@ -81,7 +81,7 @@ unsigned nt_word(unsigned tile, unsigned pal = 0, unsigned prio = 0, unsigned hf
 void base_scene(Scene &s, unsigned reg12) {
   fill_cram(s.cram, 0);
   s.regs[0] = 0;
-  s.regs[1] = 0x04;
+  s.regs[1] = 0x44;
   s.regs[2] = 0x30;
   s.regs[3] = 0x34;
   s.regs[4] = 0x07;
@@ -1271,7 +1271,7 @@ struct JournalRig {
     Scene s;
     base_scene(s, 0x81);
     s.regs[7] = 0;
-    s.regs[1] = 0x14;  // DMA enable
+    s.regs[1] = 0x54;  // display and DMA enable
     r->pc = 0x200u;
     r->sr = 0x2000u;
     r->a[7] = 0x00FF8000u;

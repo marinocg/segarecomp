@@ -126,7 +126,7 @@ inline void build_scene(Scene &sc, const Spec &spec) {
   vsram[0] = static_cast<uint8_t>(spec.vs[0] >> 8); vsram[1] = static_cast<uint8_t>(spec.vs[0]);
   vsram[2] = static_cast<uint8_t>(spec.vs[1] >> 8); vsram[3] = static_cast<uint8_t>(spec.vs[1]);
   uint16_t regs[GENESIS_VDP_REGISTER_COUNT] = {};
-  regs[1] = 0x04; regs[2] = 0x30; regs[3] = 0x34; regs[4] = 0x07; regs[5] = 0x7C; regs[7] = 2; regs[11] = 3; regs[12] = 0x81; regs[13] = 0x3F; regs[16] = 1;   // per-line hscroll, full-screen vscroll, 64 x 32
+  regs[1] = 0x44; regs[2] = 0x30; regs[3] = 0x34; regs[4] = 0x07; regs[5] = 0x7C; regs[7] = 2; regs[11] = 3; regs[12] = 0x81; regs[13] = 0x3F; regs[16] = 1;   // per-line hscroll, full-screen vscroll, 64 x 32
   if (spec.window_from_row >= 0) regs[18] = static_cast<uint16_t>(0x80U | (spec.window_from_row / 8));
   unsigned line_no = 0;
   for (auto &line : sc.raster->lines) {

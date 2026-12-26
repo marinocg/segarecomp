@@ -45,7 +45,7 @@ static void build_scene(GenesisRuntime *r, int h40, int window_left) {
     for (c = 0; c < 64; ++c) put_be16(r->devices.vdp.vram, 0xE000 + (row * 64 + c) * 2, 1 + (c % 4));
   for (i = 1; i <= 4; ++i) put_be16(r->devices.vdp.cram, i * 2, (kColors[i][2] << 9) | (kColors[i][1] << 5) | (kColors[i][0] << 1));
   memset(regs, 0, sizeof(uint16_t) * GENESIS_VDP_REGISTER_COUNT);
-  regs[1] = 0x04; regs[2] = 0x30; regs[3] = 0x34; regs[4] = 0x07; regs[5] = 0x7C; regs[11] = 0x00;
+  regs[1] = 0x44; regs[2] = 0x30; regs[3] = 0x34; regs[4] = 0x07; regs[5] = 0x7C; regs[11] = 0x00;
   regs[12] = (uint16_t)(h40 ? 0x81 : 0x00); regs[13] = 0x3F; regs[16] = 0x01;
   if (window_left) regs[17] = 2; /* the window plane owns the left columns */
   /* SEG-121: two solid magenta sprites (colour index 5, high priority) on rows 108..115: one crosses the left edge (x = -12..3), one lies wholly in the

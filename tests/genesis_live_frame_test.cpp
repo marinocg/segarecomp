@@ -16,7 +16,7 @@ constexpr uint64_t kOnsetMinus4Cycles = GENESIS_NTSC_VBLANK_ONSET_TICK - 28u;
 
 void renderable_registers(uint16_t regs[GENESIS_VDP_REGISTER_COUNT]) {
   std::memset(regs, 0, sizeof(uint16_t) * GENESIS_VDP_REGISTER_COUNT);
-  regs[1] = 0x04; regs[2] = 0x30; regs[4] = 0x04; regs[5] = 0x28;
+  regs[1] = 0x44; regs[2] = 0x30; regs[4] = 0x04; regs[5] = 0x28;
   regs[11] = 0x04; regs[12] = 0x81; regs[16] = 0x01;
 }
 

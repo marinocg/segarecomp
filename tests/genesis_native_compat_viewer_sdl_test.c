@@ -43,7 +43,7 @@ static void build_scene(GenesisRuntime *r) {
   put_be16(r->devices.vdp.cram, 1 * 2, 7 << 1);              /* index 1: red */
   put_be16(r->devices.vdp.cram, 2 * 2, 7 << 5);              /* index 2: green */
   memset(regs, 0, sizeof(uint16_t) * GENESIS_VDP_REGISTER_COUNT);
-  regs[1] = 0x04; regs[2] = 0x30; regs[3] = 0x34; regs[4] = 0x07; regs[5] = 0x7C; regs[12] = 0x81; regs[13] = 0x3F; regs[16] = 0x01;
+  regs[1] = 0x44; regs[2] = 0x30; regs[3] = 0x34; regs[4] = 0x07; regs[5] = 0x7C; regs[12] = 0x81; regs[13] = 0x3F; regs[16] = 0x01;
 }
 
 static int rig_open(Rig *g) {

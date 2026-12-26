@@ -49,7 +49,7 @@ struct Scene {
     std::memset(vsram, 0, sizeof vsram);
     std::memset(cram, 0, sizeof cram);
     std::memset(regs, 0, sizeof regs);
-    regs[1] = 0x04;                  // Mode 5
+    regs[1] = 0x44;                  // Mode 5, display enabled
     regs[2] = 0x30;
     regs[4] = 0x04;
     regs[5] = 0x28;

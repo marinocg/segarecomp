@@ -42,7 +42,7 @@ def main() -> int:
     require(emitted.returncode == 0 and SEED in emitted.stdout, "frontend fixture emitted")
     # Seed a renderable VDP and place the first retirement across the virtual VBlank onset.
     seeded = emitted.stdout.replace(SEED, SEED +
-        "runtime.sr = 0x2000; { uint16_t *g = runtime.devices.vdp.registers; g[1] = 0x24; g[2] = 0x30; "
+        "runtime.sr = 0x2000; { uint16_t *g = runtime.devices.vdp.registers; g[1] = 0x64; g[2] = 0x30; "
         "g[4] = 0x04; g[5] = 0x28; g[11] = 0x04; g[12] = 0x81; g[16] = 0x01; } "
         "runtime.devices.vdp.cram[0] = 0x0E; "
         "runtime.scheduler.master_ticks = GENESIS_NTSC_VBLANK_ONSET_TICK - 56U; ", 1)
