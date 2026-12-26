@@ -231,7 +231,7 @@ org * 0x14800 at 0x200800
   rts
 ```
 
-Everything else is refused with an exact class: `unsupported_code_class:sub_m68k`, `:z80`, `:dynamic` (code made in RAM), `:not_disc_proven` (including code the bounded build did not reach), `:unrecognized_module`, `:layout_changing` and `:undeclared_code` (a plain edit over proven code). This is not multi-CPU modding: patching sub-CPU or Z80 code is not supported. The refusals cover what you declare and what the build proved. They are not a scan of your replacement bytes: a plain data edit of bytes the build never saw run is applied as data, and Z80 driver bytes on the disc cannot be identified at all.
+A code patch may also declare `code_cpu = "sub"` (ADR 0410). Everything else is refused with an exact class: `unsupported_code_class:sub_m68k` (a sub-code symbol in injected code, or a write over proven sub code that does not declare it), `:z80`, `:dynamic` (code made in RAM), `:not_disc_proven` (including code the bounded build did not reach), `:unrecognized_module`, `:layout_changing` and `:undeclared_code` (a plain edit over proven code). This is not multi-CPU modding: patching sub-CPU or Z80 code is not supported. The refusals cover what you declare and what the build proved. They are not a scan of your replacement bytes: a plain data edit of bytes the build never saw run is applied as data, and Z80 driver bytes on the disc cannot be identified at all.
 
 ### Sega CD sound
 

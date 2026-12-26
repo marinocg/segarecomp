@@ -182,7 +182,7 @@ void apply_edit(const Payload &p, const std::vector<std::uint8_t> &payload, cons
     plan.writes.push_back({pieces[i].file, pieces[i].offset, {value.begin() + static_cast<std::ptrdiff_t>(done), value.begin() + static_cast<std::ptrdiff_t>(done + pieces[i].length)}});
     done += pieces[i].length;
   }
-  for (const auto &run : runs) plan.spans.push_back({run.first, run.second, p.load_address, code, "edit " + p.path, p.iso_file});
+  for (const auto &run : runs) plan.spans.push_back({run.first, run.second, p.load_address, code, "edit " + p.path, p.iso_file, p.code_cpu == "sub"});
   plan.bytes_written += p.disc_length;
   ++plan.edits_applied;
 }
@@ -354,9 +354,8 @@ bool DiscPlan::has_code() const {
 std::optional<Rejection> check_disc_payload(const Payload &p, bool has_code_cpu, bool has_load_address, bool has_iso_file) {
   const auto bad = [](std::string code, std::string message) { return std::optional<Rejection>(Rejection{std::move(code), std::move(message)}); };
   if (has_code_cpu) {
-    if (p.code_cpu == "sub") return bad(kSub, "\"" + p.path + "\": Sega CD sub-CPU code cannot be patched");
     if (p.code_cpu == "z80") return bad(kZ80, "\"" + p.path + "\": Sega CD Z80 driver code cannot be patched");
-    if (p.code_cpu != "main") return bad("E_FIELD_VALUE", "code_cpu must be main, sub or z80 (omit it for a data edit)");
+    if (p.code_cpu != "main" && p.code_cpu != "sub") return bad("E_FIELD_VALUE", "code_cpu must be main, sub or z80 (omit it for a data edit)");
   }
   if (has_code_cpu != has_load_address) return bad("E_FIELD_VALUE", "code_cpu and load_address are declared together");
   if (has_load_address && p.load_address >= 0xA00000 && p.load_address < 0xA10000) return bad(kZ80, "\"" + p.path + "\": the load address lies in the Z80 area; Z80 driver code cannot be patched");
@@ -677,8 +676,9 @@ bool file_bind_of(const DiscImage &disc, const DiscSpan &s, DiscFileBind &out) {
   if (s.offset < first || s.offset + s.length > first + e.size) return false;
   const std::uint64_t in_file = s.offset - first, end = static_cast<std::uint64_t>(s.address) + s.length;
   const bool work = s.address >= 0xFF0000U && end <= 0x1000000U, word = s.address >= 0x200000U && end <= 0x240000U;
-  if ((!work && !word) || s.address < in_file + 2U || ((s.address - in_file) & 1U) != 0U) return false;
-  out = {first, e.size, static_cast<std::uint32_t>(s.address - in_file)};
+  const bool program = end <= 0x80000U, sub_word = s.address >= 0x80000U && end <= 0xE0000U;   // ADR 0410: the sub processor's PRG RAM and Word RAM
+  if ((s.sub ? !program && !sub_word : !work && !word) || s.address < in_file + 2U || ((s.address - in_file) & 1U) != 0U) return false;
+  out = {first, e.size, static_cast<std::uint32_t>(s.address - in_file), s.sub};
   return true;
 }
 
@@ -704,7 +704,7 @@ std::optional<Rejection> disc_code_files(const DiscPlan &plan, const DiscImage &
       if (!file_bind_of(disc, s, b)) continue;
       const auto same = std::find_if(out.begin(), out.end(), [&](const DiscFileBind &o) { return o.offset == b.offset; });
       if (same == out.end()) out.push_back(b);
-      else if (same->base != b.base) return Rejection{kNotProven, s.origin + ": the patches of " + s.iso_file + " place the file at different addresses"};
+      else if (same->base != b.base || same->sub != b.sub) return Rejection{kNotProven, s.origin + ": the patches of " + s.iso_file + " place the file at different addresses"};
     }
   } catch (const Fail &f) {
     return Rejection{f.code, f.message};
@@ -716,19 +716,21 @@ std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const Disc
   if (binds != nullptr) binds->clear();
   const auto overlaps = [](const DiscProof &p, const DiscSpan &s) { return p.offset < s.offset + s.length && s.offset < p.offset + p.length; };
   for (const DiscSpan &s : plan.spans) {
+    const std::string cpu = s.code && s.sub ? "sub" : "main", other = s.code && s.sub ? "main" : "sub";
     for (const DiscProof &p : evidence.proofs)
-      if (p.cpu == "sub" && overlaps(p, s)) return Rejection{kSub, s.origin + " writes bytes the build proved to be sub-CPU code; sub-CPU code cannot be patched"};
+      if (p.cpu == other && overlaps(p, s))
+        return Rejection{other == "sub" ? kSub : kNotProven, s.origin + " writes bytes the build proved to be " + other + "-CPU code" + (s.code ? "" : "; declare it as a code patch (code_cpu and load_address)")};
     if (!s.code) {
       for (const DiscProof &p : evidence.proofs)
         if (p.cpu == "main" && overlaps(p, s)) return Rejection{kUndeclared, s.origin + " writes bytes the build proved to be main-CPU code; declare it as a code patch (code_cpu and load_address)"};
       continue;
     }
     const bool proven = std::any_of(evidence.proofs.begin(), evidence.proofs.end(), [&](const DiscProof &p) {
-      return p.cpu == "main" && p.origin != "boot_contradicted" && s.offset >= p.offset && s.offset + s.length <= p.offset + p.length && p.base + (s.offset - p.offset) == s.address;
+      return p.cpu == cpu && p.origin != "boot_contradicted" && s.offset >= p.offset && s.offset + s.length <= p.offset + p.length && p.base + (s.offset - p.offset) == s.address;
     });
     if (proven) continue;
     // ADR 0361: the file the patch names is compiled, from the bytes it has on this disc, as a file-first image. Never when an extent proves these bytes run somewhere else than declared.
-    if (binds != nullptr && std::none_of(evidence.proofs.begin(), evidence.proofs.end(), [&](const DiscProof &p) { return p.cpu == "main" && overlaps(p, s); })) {
+    if (binds != nullptr && std::none_of(evidence.proofs.begin(), evidence.proofs.end(), [&](const DiscProof &p) { return p.cpu == cpu && overlaps(p, s); })) {
       try {
         DiscFileBind b;
         if (file_bind_of(disc, s, b)) {
@@ -738,7 +740,7 @@ std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const Disc
           if (compiled) {
             const auto same = std::find_if(binds->begin(), binds->end(), [&](const DiscFileBind &o) { return o.offset == b.offset; });
             if (same == binds->end()) binds->push_back(b);
-            else if (same->base != b.base) return Rejection{kNotProven, s.origin + ": the patches of " + s.iso_file + " place the file at different addresses"};
+            else if (same->base != b.base || same->sub != b.sub) return Rejection{kNotProven, s.origin + ": the patches of " + s.iso_file + " place the file at different addresses"};
             continue;
           }
         }
@@ -749,7 +751,7 @@ std::optional<Rejection> check_disc_eligibility(const DiscPlan &plan, const Disc
     for (const DiscDynamic &d : evidence.dynamic)
       if (d.cpu == "main" && s.address < d.base + d.length && d.base < s.address + s.length)
         return Rejection{kDynamic, s.origin + " targets code that is made or observed in RAM at run time, not copied from the disc; it cannot be patched"};
-    return Rejection{kNotProven, s.origin + ": the build did not prove that these disc bytes are the main-CPU code that runs at the declared address"};
+    return Rejection{kNotProven, s.origin + ": the build did not prove that these disc bytes are the " + cpu + "-CPU code that runs at the declared address"};
   }
   for (const Symbol &y : plan.symbol_uses) {
     std::uint64_t lo = 0, hi = kDiscBootAreaBytes;

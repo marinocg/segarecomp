@@ -455,7 +455,6 @@ def main():
         refused(cli("check", z80), "unsupported_code_class:z80", "an extent edit declared as Z80 code")
         refused(cli("check", mods.project(guest="free * 0x%x 0x100 0x00\norg * 0x%x at 0x100\n  ret\n" % (module + free, module + free), cpu="z80")), "unsupported_code_class:z80", "Z80 guest code")
         refused(cli("check", mods.project(edits=[(module + sled, call, {"code_cpu": "main", "load_address": "0xa00010"})])), "unsupported_code_class:z80", "a main patch placed in the Z80 area")
-        refused(cli("check", mods.project(edits=[(module + sled, call, {"code_cpu": "sub", "load_address": "0x%x" % (base + sled)})])), "unsupported_code_class:sub_m68k", "an extent edit declared as sub-CPU code")
         sub_symbol = {"name": "sub_entry", "address": "0x%x" % p["sub_base"], "provenance": "verified", "cpu": "sub", "module": "boot"}
         refused(cli("check", mods.project(guest="free * 0x%x 0x100 0x00\norg * 0x%x at 0x%x\n  jsr @sub_entry\n  rts\n" % (module + free, module + free, base + free), symbols=[sub_symbol])),
                 "unsupported_code_class:sub_m68k", "injected main code naming a sub-CPU symbol")

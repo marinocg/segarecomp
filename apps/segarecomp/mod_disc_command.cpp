@@ -331,7 +331,7 @@ int disc_build(Options o) {
   std::vector<mod::DiscFileBind> named;
   if (file_first)
     if (const auto r = mod::disc_code_files(opened.plan, opened.original, named)) return refuse(*r);
-  const auto file_text = [](const mod::DiscFileBind &b, bool bind) { return std::to_string(b.offset) + ":" + std::to_string(b.length) + (bind ? ":" + std::to_string(b.base) : std::string()); };
+  const auto file_text = [](const mod::DiscFileBind &b, bool bind) { return std::to_string(b.offset) + ":" + std::to_string(b.length) + (bind ? ":" + std::to_string(b.base) + (b.sub ? ":sub" : "") : std::string()); };
   std::vector<std::string> witness;
   // a file larger than any image can be is never compiled, so it is not asked about: only a disc extent can prove a patch of it
   named.erase(std::remove_if(named.begin(), named.end(), [](const mod::DiscFileBind &b) { return b.length > scd::kDynamicMaxImageBytes; }), named.end());

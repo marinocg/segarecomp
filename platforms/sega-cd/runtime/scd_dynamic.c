@@ -273,7 +273,7 @@ typedef struct ScdDynamicCandidate {
 } ScdDynamicCandidate;
 
 int scd_dynamic_binding_permitted(const ScdDynamicImage *image, uint32_t cpu, uint32_t base) {
-  return image->main_base == 0U || (cpu == SCD_MAIN && base == image->main_base);
+  return image->main_base == 0U || (cpu == (image->bound_sub != 0U ? SCD_SUB : SCD_MAIN) && base == image->main_base);
 }
 
 /* ADR 0367: the boot area is the 32 KiB image at the start of the data track (always the last image). */

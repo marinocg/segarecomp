@@ -190,7 +190,7 @@ reject("unknown disc kind", disc(lambda m, e: e.__setitem__("kind", "disc-rewrit
 reject("disc kind_version 2", disc(lambda m, e: e.__setitem__("kind_version", 2)), "E_PAYLOAD_VERSION_UNKNOWN")
 reject("length that is not the payload size", disc(length=5), "E_DISC_PAYLOAD_SIZE")
 reject("code patch whose length changes", disc(length=5, code_cpu="main", load_address=0xFF0100), "unsupported_code_class:layout_changing")
-reject("sub-CPU code", disc(code_cpu="sub", load_address=0x6000), "unsupported_code_class:sub_m68k")
+accept("a declared sub-code patch", disc(code_cpu="sub", load_address=0x6000))
 reject("Z80 code", disc(code_cpu="z80", load_address=0), "unsupported_code_class:z80")
 reject("code_cpu without load_address", disc(code_cpu="main"), "E_FIELD_VALUE")
 reject("unknown replacement", disc(replacement="xor"), "E_FIELD_VALUE")

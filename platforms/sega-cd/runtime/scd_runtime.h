@@ -366,7 +366,8 @@ typedef struct ScdDynamicImage {
   uint32_t length;            /* bytes */
   const char *sha256;         /* lowercase hex of the bytes (verified against the disc when the program was built) */
   const uint32_t *body_map;   /* per even source offset: 1-based index into the processor's body table, 0 = no compiled body */
-  uint32_t main_base;         /* SEG-148-T015 (ADR 0361): 0 = any processor, any base. Else the file carries a declared main-CPU code patch: only the main CPU may bind it, only with byte 0 at this address */
+  uint32_t main_base;         /* SEG-148-T015 (ADR 0361): 0 = any processor, any base. Else the file carries a declared code patch: only the declared CPU may bind it, only with byte 0 at this address */
+  uint32_t bound_sub;         /* ADR 0410: the declared CPU of `main_base` is the sub processor (0 = main) */
 } ScdDynamicImage;
 
 typedef struct ScdDynamicProgram {

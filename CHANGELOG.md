@@ -9,6 +9,7 @@ Releases are published on the [Releases](../../releases) page. This file records
   striped waterfalls is much less smeared.
 * **Genesis sound is closer to the console** (ADR 0409): it is louder, the PSG voices and noise are no longer buried under the FM music, high notes and drum samples have much less
   distortion, and a constant offset in the signal is gone. This also changes the Genesis part of the Sega CD mix. Existing save states still load.
+* **Sega CD mods can patch second-processor game code** in place, for games that build their picture there.
 * **More Sega CD games get further under the built-in firmware**: modules that patch themselves, the font generator, reads of write-only sound registers, and routines
   with a built-in assertion are handled.
 * **Continue where you left off.** Leaving a game from the launcher now saves where you were; **Resume** (on the Library's *Continue playing* card, the game's page or its menu) goes

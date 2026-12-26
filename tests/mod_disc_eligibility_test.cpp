@@ -114,6 +114,10 @@ int main() {
   expect(DiscSpan{0x400, 4, 0xFFA000, true, "patch"}, {{boot}, {{"main", "produced", 0xFFA000, 64}}}, "unsupported_code_class:dynamic", "an address only a produced image reaches");
   expect(DiscSpan{0x400, 4, 0xFFA000, true, "patch"}, {{boot}, {{"sub", "produced", 0xFFA000, 64}}}, "unsupported_code_class:not_disc_proven", "a sub dynamic image says nothing about main");
   expect(DiscSpan{0x11FE, 4, 0xFF0FFE, true, "patch"}, {{boot}, {}}, "unsupported_code_class:not_disc_proven", "a patch that leaves the proven extent");
+  // ADR 0410: a sub-processor patch is judged by the same rules against the sub processor's evidence
+  expect(DiscSpan{0x400, 4, 0x6000, true, "patch", "", true}, {{{"sub", "static", 0x400, 4, 0x6000}}, {}}, "ok", "a proven sub extent");
+  expect(DiscSpan{0x400, 4, 0x6000, true, "patch", "", true}, {{{"main", "resolved", 0x400, 4, 0xFF0000}}, {}}, "unsupported_code_class:not_disc_proven", "a sub patch over main-CPU code is refused");
+  expect(DiscSpan{0x400, 4, 0x6000, true, "patch", "", true}, {{}, {}}, "unsupported_code_class:not_disc_proven", "a sub patch nothing proves");
   // ADR 0361, on a span that names no file: the file-first route does not exist, with or without a `binds` output (the route over real files is tests/mod_disc_code_test.py)
   {
     DiscPlan plan;
