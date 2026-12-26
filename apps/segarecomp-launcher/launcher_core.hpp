@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -378,6 +379,9 @@ struct ScdBuildRequest {
   std::filesystem::path package;
   std::string package_identity;
   bool edits_disc = false;
+  // ADR 0407: the recompilation map of this disc, or "" for none. Asked on the build's own thread (it may reach the official catalog), only for a File-first build of the user's own disc; a
+  // disc without a map is built as before.
+  std::function<std::filesystem::path()> map;
 };
 // SEG-148-T016: what a build may be PUBLISHED on. status.json is read as JSON (its layout carries no meaning): a document that does not parse, names a member twice
 // or is larger than 16 MiB says nothing. `mod_package_identity` is the top-level `mod.package_identity` the product records for the package it linked ("" = none).

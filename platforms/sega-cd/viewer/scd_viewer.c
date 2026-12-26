@@ -209,6 +209,7 @@ static int ensure_open(ScdSdlHost *h) {
       }
     }
     h->opened = 1;
+    genesis_sdl3_viewer_attach_blend(h->sdl); /* ADR 0406 */
     load_key_script(h);
   }
   return 0;
@@ -255,6 +256,16 @@ static int sdl_present(void *ctx, const struct GenesisFrameArtifact *frame, uint
 
 /* SEG-148-T015: a program whose mod draws publishes the shared Genesis VDP presentation adapter on the machine; it is attached to the viewer's target exactly as the Genesis viewer attaches a scheduled
  * mod (the trusted scheduled-mod attach). A program without one (every Vanilla program) has none, and nothing changes. */
+static void sdl_rumble(void *ctx, uint32_t port, uint32_t low, uint32_t high, uint32_t duration_ms) {
+  ScdSdlHost *h = (ScdSdlHost *)ctx;
+  if (h->opened && (port == 1U || port == 2U)) (void)sv_host_rumble(genesis_sdl3_viewer_sv_host(h->sdl), (int)port - 1, (uint16_t)low, (uint16_t)high, duration_ms);
+}
+
+static void sdl_frame_rendered(void *ctx, const uint8_t *vram, const struct GenesisRasterFrameState *raster, const struct GenesisFrameArtifact *native) {
+  ScdSdlHost *h = (ScdSdlHost *)ctx;
+  if (h->opened) genesis_sdl3_viewer_frame_rendered(h->sdl, vram, raster, native);
+}
+
 static GenesisFrameExtension *sdl_extension(void *ctx) {
   ScdSdlHost *h = (ScdSdlHost *)ctx;
   if (!h->compat_attached && h->extension != NULL && h->machine != NULL && h->machine->mod_present_compat != NULL) {
@@ -420,6 +431,8 @@ static void sdl_started(void *ctx, ScdMachine *machine) {
   const char *slots_reason = NULL;
   const char *unthrottled = getenv("SEGARECOMP_VIEWER_UNTHROTTLED");
   h->machine = machine;
+  machine->mod_rumble = sdl_rumble; machine->mod_rumble_ctx = h; /* ADR 0406 */
+  machine->frame_rendered = sdl_frame_rendered; machine->frame_rendered_ctx = h;
   h->unthrottled = unthrottled != NULL && strcmp(unthrottled, "1") == 0;
   memset(&cfg, 0, sizeof cfg);
   cfg.machine = machine;

@@ -14,7 +14,7 @@ constexpr std::uint64_t kSmsRomBudgetBytes = 32768;   // ADR 0357: sum of one re
 // ADR 0329: the Sega CD spaces a mod may declare (mod-platform-adapters.md section 3.3); only main work RAM is writable.
 struct ScdSpace { std::string_view name; std::uint64_t bytes; };
 constexpr std::uint64_t kSaturnRamBytes = 1048576;   // ADR 0403: each of the two Work RAMs
-constexpr ScdSpace kScdSpaces[] = {{"main.work_ram", 65536}, {"main.word_ram", 262144}, {"sub.prg_ram", 524288}, {"gate.comm", 34}};
+constexpr ScdSpace kScdSpaces[] = {{"main.work_ram", 65536}, {"main.word_ram", 262144}, {"sub.prg_ram", 524288}, {"gate.comm", 34}, {"sub.word_ram", 262144}};
 
 bool has_cap(const Manifest &m, const std::string &name) {
   return std::find(m.capabilities.begin(), m.capabilities.end(), name) != m.capabilities.end() || std::find(m.capabilities_optional.begin(), m.capabilities_optional.end(), name) != m.capabilities_optional.end();
@@ -33,7 +33,7 @@ std::optional<Rejection> check_memory(const Manifest &m) {
     const ScdSpace *scd_space = nullptr;
     for (const ScdSpace &s : kScdSpaces)
       if (scd && r.space == s.name) scd_space = &s;
-    if (scd && scd_space == nullptr) return Rejection{"E_MEMORY_SPACE", "the memory space \"" + r.space + "\" is not accessible to a mod on this platform (only main.work_ram, main.word_ram, sub.prg_ram and gate.comm)"};
+    if (scd && scd_space == nullptr) return Rejection{"E_MEMORY_SPACE", "the memory space \"" + r.space + "\" is not accessible to a mod on this platform (only main.work_ram, main.word_ram, sub.prg_ram, sub.word_ram and gate.comm)"};
     const bool cart = sms && r.space == "z80.cart_ram";
     if (sms && r.space != "z80.work_ram" && !cart && !rom) return Rejection{"E_MEMORY_SPACE", "the memory space \"" + r.space + "\" is not accessible to a mod on this platform (only z80.work_ram, z80.cart_ram and z80.rom)"};
     if (saturn && r.space != "sh2.high_ram" && r.space != "sh2.low_ram") return Rejection{"E_MEMORY_SPACE", "the memory space \"" + r.space + "\" is not accessible to a mod on this platform (only sh2.high_ram and sh2.low_ram)"};
@@ -42,7 +42,7 @@ std::optional<Rejection> check_memory(const Manifest &m) {
     if (saturn) {
       if (r.length == 0 || static_cast<std::uint64_t>(r.offset) + r.length > kSaturnRamBytes) return Rejection{"E_MEMORY_RANGE", "a memory range must be non-empty and lie inside " + r.space + " (1 MiB)"};
     } else if (scd) {
-      if (r.access != "read" && r.space != "main.work_ram") return Rejection{"E_MEMORY_ACCESS", "a " + r.space + " range is read-only (access = read); main.work_ram is the only mod-writable space"};
+      if (r.access != "read" && r.space != "main.work_ram" && r.space != "sub.prg_ram") return Rejection{"E_MEMORY_ACCESS", "a " + r.space + " range is read-only (access = read); main.work_ram and sub.prg_ram are the mod-writable spaces"};
       if (r.length == 0 || static_cast<std::uint64_t>(r.offset) + r.length > scd_space->bytes) return Rejection{"E_MEMORY_RANGE", "a memory range must be non-empty and lie inside " + r.space};
     } else if (rom) {   // ADR 0321 / 0357: offsets are byte offsets into the revision's effective image, read-only
       if (r.access != "read") return Rejection{"E_MEMORY_ACCESS", "an " + r.space + " range is read-only (access = read)"};
@@ -58,7 +58,9 @@ std::optional<Rejection> check_memory(const Manifest &m) {
     } else if (r.length == 0 || static_cast<std::uint64_t>(r.offset) + r.length > kGenesisWorkRamBytes) return Rejection{"E_MEMORY_RANGE", "a memory range must be non-empty and lie inside m68k.work_ram (64 KiB)"};
     if (!r.revision.empty() && std::none_of(m.revisions.begin(), m.revisions.end(), [&](const Revision &v) { return v.label == r.revision; })) return Rejection{"E_MEMORY_REVISION", "a memory range names the undeclared revision \"" + r.revision + "\""};
     const bool read = r.access != "write", write = r.access != "read";
-    if (read && !has_cap(m, "memory.read." + r.space)) return Rejection{"E_CAPABILITY_INCONSISTENT", "a readable memory range needs the memory.read." + r.space + " capability"};
+    if (scd && r.space == "sub.word_ram") {   // ADR 0405: only the frame copy reads it
+      if (!has_cap(m, "frame.sub_ram")) return Rejection{"E_CAPABILITY_INCONSISTENT", "a sub.word_ram range needs the frame.sub_ram capability"};
+    } else if (read && !has_cap(m, "memory.read." + r.space)) return Rejection{"E_CAPABILITY_INCONSISTENT", "a readable memory range needs the memory.read." + r.space + " capability"};
     if (write && !has_cap(m, "memory.write." + r.space)) return Rejection{"E_CAPABILITY_INCONSISTENT", "a writable memory range needs the memory.write." + r.space + " capability"};
     if (rom) {
       std::uint64_t total = 0;

@@ -143,6 +143,20 @@
      "sha256": "44592a005016d5487ea2e2e8a28a53ba8195ae6ee96b200a4c167362dc985fde",
      "change": "additive",
      "note": "ADR 0403 (ABI 2 minor 8): platform id 4 and segarecomp_mod_saturn.h, the first Saturn table; SEGA_MOD_CAP_DRAWING_READ and SEGA_MOD_CAP_DRAWING_EDIT. Nothing for an existing provider to do."
+    },
+    {
+     "revision": 13,
+     "tier": "stable-additive",
+     "sha256": "f10f0844477734685e1b14667996641912d4ff773c066e5345165fc575b4f6dc",
+     "change": "additive",
+     "note": "Sega CD: minor 8 adds the capability frame.sub_ram and the render-only read space SEGA_SCD_SPACE_SUB_WORD_RAM; nothing to change in existing providers (ADR 0405)"
+    },
+    {
+     "revision": 14,
+     "tier": "stable-additive",
+     "sha256": "b4a11f623ec1000d382efa22ba03003b7c095d7ea3d65fa40a7314567ec47ac0",
+     "change": "additive",
+     "note": "Sega CD minor 8 also adds output.rumble (SegaCdFeatures::rumble) and memory.write.sub.prg_ram (ADR 0406)"
     }
    ]
   },
@@ -257,6 +271,20 @@
      "sha256": "0364499d8bfa480ef3209ea7507bb81087b215fcfdbb3147faaa6a09788b7245",
      "change": "additive",
      "note": "ADR 0403: the platform saturn (experimental); memory.read and memory.write of sh2.high_ram and sh2.low_ram; drawing.read (id 19) and drawing.edit (id 20)."
+    },
+    {
+     "revision": 7,
+     "tier": "beta",
+     "sha256": "c1b3a56b40a03771f01b0b9621c207939b065d8355d742731f72104ed2018e63",
+     "change": "additive",
+     "note": "new capability frame.sub_ram (Sega CD native providers, ADR 0405)"
+    },
+    {
+     "revision": 8,
+     "tier": "beta",
+     "sha256": "1cf6ffc80383b474a41552b92c06eb5959d3d63e373616b6bc226e62eb1ddd00",
+     "change": "additive",
+     "note": "memory.write.sub.prg_ram; output.rumble on Sega CD (ADR 0406)"
     }
    ]
   },
@@ -377,6 +405,20 @@
      "sha256": "24ffad953bcf6b1d375eeca6b6bb6b4c996ad4a04a41f59e5e42770ea7e2ed81",
      "change": "additive",
      "note": "ADR 0403: saturn build --mod-package and --mod-identity; mod install --disc for a saturn package; mod init --platform saturn."
+    },
+    {
+     "revision": 12,
+     "tier": "beta",
+     "sha256": "163e821cac1a16ae99c96fb1eb501053868ea0e360bc68ace2f5e76cd16cbd54",
+     "change": "additive",
+     "note": "sega-cd emit/build accept --recompilation-map and a .chd wherever a .cue is taken; built Sega CD programs accept --image-coverage (ADR 0407)"
+    },
+    {
+     "revision": 13,
+     "tier": "beta",
+     "sha256": "a6955d885eab32339bed5fdfe6cbfaf48768a4fa448ce78fe115bd340a482cee",
+     "change": "additive",
+     "note": "sega-cd emit/build accept --recompilation-map and a .chd wherever a .cue is taken; built Sega CD programs accept --image-coverage (ADR 0407)"
     }
    ]
   },

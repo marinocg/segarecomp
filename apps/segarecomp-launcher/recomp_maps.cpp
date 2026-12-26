@@ -2,6 +2,8 @@
 
 #include "json_lite.hpp"
 #include "segarecomp/cartridge_map.hpp"
+#include "segarecomp/disc.hpp"
+#include "segarecomp/disc_map.hpp"
 #include "segarecomp/recomp_map.hpp"
 #include "segarecomp/sha256.hpp"
 
@@ -36,7 +38,15 @@ Checked check_disc(std::string_view text) {   // ADR 0384: a Saturn disc, by the
           {}, parsed.map->firmware, roots};
 }
 
-constexpr std::array<Platform, 2> kPlatforms{{{"genesis", "cartridge_sha256", check_cartridge, false}, {"saturn", "disc_sha256", check_disc, true}}};
+Checked check_scd_disc(std::string_view text) {   // ADR 0407: a Sega CD disc, by the digest of its data track; the map names ranges of the disc's files
+  const auto parsed = segarecomp::disc_map::parse(text);
+  if (!parsed.map) return {{}, {}, parsed.error, {}, 0};
+  std::size_t ranges = 0;
+  for (const auto &file : parsed.map->files) ranges += file.ranges.size();
+  return {parsed.map->disc, parsed.map->evidence, {}, {}, ranges};
+}
+
+constexpr std::array<Platform, 3> kPlatforms{{{"genesis", "cartridge_sha256", check_cartridge, false}, {"saturn", "disc_sha256", check_disc, true}, {"sega-cd", "disc_sha256", check_scd_disc, false}}};
 
 bool hex64(const std::string &s) { return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }
 
@@ -283,6 +293,17 @@ Lookup ensure(const fs::path &library, const std::string &platform_id, const std
   if (transport) online = from_catalog(*p, library, identity, installed, transport, progress);
   if (online.found == Found::none && !installed.empty()) online.found = Found::installed;
   return online;
+}
+
+fs::path for_disc(const fs::path &library, const fs::path &cue, const remote::Transport &transport) {
+  const segarecomp::DiscLoadResult loaded = segarecomp::load_cue_disc(cue);
+  if (!loaded.disc) return {};
+  const std::string identity = segarecomp::disc_map::data_track_digest(*loaded.disc);
+  if (identity.empty()) return {};
+  remote::Progress progress;
+  (void)ensure(library, "sega-cd", identity, cue, transport, progress);
+  const Installed r = find(library, "sega-cd", identity);
+  return r.enabled ? r.path : fs::path();
 }
 
 bool applicable(const RomView &rom) { return platform(rom.platform_id) != nullptr && !rom.sha256.empty() && !rom.patched(); }

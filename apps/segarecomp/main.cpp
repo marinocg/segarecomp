@@ -18,6 +18,7 @@
 #include "sega_cd_aot.hpp"
 #include "saturn_command.hpp"
 #include "sega_cd_command.hpp"
+#include "segarecomp/chd.hpp"
 #include "segarecomp/machine/master_system/ml_region_z80_producer.hpp"
 #include "segarecomp/rom.hpp"
 
@@ -1512,6 +1513,23 @@ int segarecomp_patch_command(int argc, char **argv);
 int segarecomp_mod_command(int argc, char **argv);
 
 int main(int argc, char **argv) {
+  // A CHD is unpacked once into the disc cache and read as the CUE/BIN it holds, wherever a disc sheet is taken.
+  std::vector<std::string> sheets;
+  sheets.reserve(static_cast<std::size_t>(argc));
+  if (argc >= 2 && (std::string_view(argv[1]) == "sega-cd" || std::string_view(argv[1]) == "mod")) {
+    for (int i = 2; i + 1 < argc; ++i) {
+      const std::string_view flag = argv[i];
+      if ((flag != "--cue" && flag != "--patched") || !segarecomp::is_chd(argv[i + 1])) continue;
+      const std::filesystem::path cache = segarecomp::default_disc_cache();
+      const segarecomp::ChdUnpacked disc = cache.empty() ? segarecomp::ChdUnpacked{{}, "no cache folder: set SEGARECOMP_DISC_CACHE"} : segarecomp::unpack_chd(argv[i + 1], cache);
+      if (!disc.error.empty()) {
+        std::cerr << "segarecomp: " << disc.error << '\n';
+        return 1;
+      }
+      sheets.push_back(disc.cue.string());
+      argv[++i] = sheets.back().data();
+    }
+  }
   if (argc >= 2 && std::string_view(argv[1]) == "patch") return segarecomp_patch_command(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "mod") return segarecomp_mod_command(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "build") {

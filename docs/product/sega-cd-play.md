@@ -22,6 +22,10 @@ by path, never copied, never uploaded and never part of a release.
 
 ## In the launcher
 
+A disc may also be a **.chd** (as `chdman createcd` makes it; Zstandard-compressed and parent images are refused). It is unpacked once, to the
+size of the original CD image (up to about 750 MB), and everything works on that copy. The file name is part of the disc's identity: keep the
+dump's name, or a mod made for that dump will not match.
+
 1. **Add game** takes a Sega CD disc like any other game: choose or drop the disc's **.cue** file (the track files must be in the same folder). The file waits in
    the **review** (nothing is added yet) with the disc's verdict: how many tracks and which files were found, or which track files are missing (named, never a
    path), or - for a layout outside what Segarecomp reads - the product's own typed reason and what to do. The disc is checked by the project's one CUE parser:

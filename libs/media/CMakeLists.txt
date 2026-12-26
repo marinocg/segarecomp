@@ -1,6 +1,7 @@
 add_library(segarecomp_media
   src/chd.cpp
   src/disc.cpp
+  src/disc_map.cpp
   src/iso9660.cpp
   src/cartridge_map.cpp
   src/mod_adapter.cpp

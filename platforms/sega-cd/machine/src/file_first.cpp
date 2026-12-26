@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <set>
 #include <thread>
 
@@ -167,6 +168,45 @@ FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPoli
       out.images.push_back(std::move(spec));
     }
   }
+  return out;
+}
+
+DiscMapApplied apply_disc_map(FileFirstSelection &selection, const segarecomp::disc_map::Map &map, const std::string &map_sha256) {
+  DiscMapApplied out;
+  std::map<std::string_view, const segarecomp::disc_map::File *> files;
+  for (const auto &file : map.files) files.emplace(file.sha256, &file);
+  std::vector<DynamicImageSpec> kept;
+  kept.reserve(selection.images.size());
+  for (DynamicImageSpec &spec : selection.images) {
+    const std::size_t slots = spec.bytes.size() / 2U;
+    const auto selected = [&](const std::vector<std::uint8_t> &mask) {
+      return mask.empty() ? slots : static_cast<std::size_t>(std::count_if(mask.begin(), mask.end(), [](std::uint8_t v) { return v != 0U; }));
+    };
+    const std::size_t before = selected(spec.candidate);
+    out.offsets_before += before;
+    const auto found = files.find(sha256_hex(spec.bytes));
+    if (found == files.end() || found->second->size != spec.bytes.size()) {
+      out.offsets_after += before;
+      kept.push_back(std::move(spec));
+      continue;
+    }
+    ++out.files_named;
+    std::vector<std::uint8_t> mask(slots, 0U);
+    for (const auto &[begin, end] : found->second->ranges)
+      for (std::size_t k = begin / 2U; k < end / 2U && k < slots; ++k) mask[k] = spec.candidate.empty() ? 1U : spec.candidate[k];
+    const std::size_t after = selected(mask);
+    out.offsets_after += after;
+    if (after == 0U) {
+      ++out.files_dropped;
+      selection.admitted_bytes -= spec.bytes.size();
+      continue;
+    }
+    spec.candidate = std::move(mask);
+    kept.push_back(std::move(spec));
+  }
+  selection.images = std::move(kept);
+  selection.candidate_offsets = out.offsets_after;
+  selection.policy += ":map=" + map_sha256;
   return out;
 }
 

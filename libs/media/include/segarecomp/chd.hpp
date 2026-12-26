@@ -40,4 +40,20 @@ struct ChdResult {
 [[nodiscard]] std::string read_chd_sectors(const std::filesystem::path &path, std::uint32_t first, std::uint32_t count,
                                            const std::function<bool(std::span<const std::uint8_t>)> &sink);
 
+struct ChdUnpacked {
+  std::filesystem::path cue;  // the unpacked CUE sheet, beside its BIN
+  std::string error;          // empty on success
+};
+
+// Unpacks a CD CHD into `<cache>/<header SHA-1>/<name>/<name>.cue` and `<name>.bin`, the layout of a single-file dump,
+// with every sector whole. A folder that is already there is reused. The result goes through the ordinary strict CUE
+// loader, so a disc from a CHD has the identity of the dump it was made from when the file names agree.
+[[nodiscard]] ChdUnpacked unpack_chd(const std::filesystem::path &path, const std::filesystem::path &cache);
+
+[[nodiscard]] bool is_chd(const std::filesystem::path &path);  // by extension, any letter case
+
+// Where the command line keeps unpacked discs: SEGARECOMP_DISC_CACHE, else the user's cache folder. Empty when the
+// environment names no home.
+[[nodiscard]] std::filesystem::path default_disc_cache();
+
 }  // namespace segarecomp

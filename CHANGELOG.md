@@ -5,6 +5,13 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Sega CD mods can rumble the gamepad and change second-processor memory** (`output.rumble`, `memory.write.sub.prg_ram`), and the Sega CD viewer offers **Dither Blending** (ADR 0406).
+* **Sega CD recompilation maps.** `sega-cd build --recompilation-map` compiles only the parts of a disc's files that hold code, for a smaller and faster build
+  ([Sega CD recompilation maps](docs/product/sega-cd-recompilation-map.md), ADR 0407). The launcher uses a map beside the CUE or from the official catalog for File-first builds.
+* **Sega CD widescreen mods can read level data the second processor holds** (`frame.sub_ram`, ABI 2 minor 8, ADR 0405).
+* **Sega CD discs can be added as CHD.** The launcher unpacks a `.chd` once into its library; the command line takes it wherever it takes a `.cue`
+  (`SEGARECOMP_DISC_CACHE` chooses where it is unpacked). The unpacked disc is the dump the CHD was made from, so mods match it when the CHD keeps the
+  dump's file name. Zstandard-compressed and parent CHDs are refused.
 * **A second Saturn game (experimental): NiGHTS into Dreams... (USA, Brazil)**, from your own disc (CHD or CUE/BIN) and BIOS 1.01a, with a recompilation map from
   segarecomp-patches. The first dream plays from the title screen; the other dreams, the bosses and the ending were only tested by starting them directly. It is not
   claimed playable to completion (ADR 0395).

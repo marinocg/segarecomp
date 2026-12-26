@@ -84,6 +84,7 @@ struct Options {
   std::vector<std::string> emit_args;   // tests only: extra arguments forwarded to every `emit` (e.g. a manual `--disc-image` extent that shadows an address)
   std::string file_first;   // SEG-100 (ADR 0221): "" = off, else the candidate policy (all|structural) of the file-first dynamic images; `auto` (ADR 0363) is resolved before the first emission
   std::string file_first_max_bytes, file_first_max_offsets;
+  fs::path recompilation_map;   // ADR 0407: narrows the file-first images; "" = none
   std::vector<std::pair<std::string, std::string>> file_first_files;   // SEG-148-T015 (`mod disc-build`): --file-first-witness / --file-first-bind, forwarded to every emission
   bool boot_fixtures = false;     // SEG-113, tests only: `--boot-fixture-profiles 1` lets a tagged project fixture BIOS match (an assumed, unverified contract); never set by the product
   bool z80_audio = true;          // SEG-115 (ADR 0259): `--z80-audio 0` is the control: no YM2612/PSG devices (as M18: their accesses are accepted and discarded)
@@ -225,7 +226,7 @@ std::vector<std::string> fixed_outputs() {
 // An input is never one of those outputs, by any path or alias: judged before anything is created, truncated or removed. The inputs include every file the CUE names; when the disc cannot be loaded
 // (the build refuses it later) every file beside the CUE stands for them, because that is where a CUE's files lie.
 std::optional<std::string> input_conflict(const Options &o) {
-  std::vector<fs::path> inputs{o.cue, o.bios, o.mod_package, o.input_script, o.backup_ram, o.ram_cartridge, o.viewer_host_source};
+  std::vector<fs::path> inputs{o.cue, o.bios, o.recompilation_map, o.mod_package, o.input_script, o.backup_ram, o.ram_cartridge, o.viewer_host_source};
   const segarecomp::DiscLoadResult disc = segarecomp::load_cue_disc(o.cue);
   if (disc.disc) {
     for (const auto &file : disc.disc->files()) inputs.push_back(file.path);
@@ -957,6 +958,7 @@ class Builder {
       for (const auto &[key, value] : o_.file_first_files) cmd.insert(cmd.end(), {key, value});
       if (o_.jobs != 0U) cmd.insert(cmd.end(), {"--jobs", std::to_string(o_.jobs)});
     }
+    if (!o_.recompilation_map.empty()) cmd.insert(cmd.end(), {"--recompilation-map", o_.recompilation_map.string()});   // ADR 0407: the emitter checks it against the disc
     for (const auto &a : admits) { cmd.push_back("--admit"); cmd.push_back(a); }
     if (o_.main_z80) cmd.insert(cmd.end(), {"--main-z80", "1"});   // SEG-114
     if (!o_.variant_identity.empty()) cmd.insert(cmd.end(), {"--variant-identity", o_.variant_identity});
@@ -1579,6 +1581,7 @@ int segarecomp_sega_cd_build(int argc, char **argv) {
     else if (key == "--main-z80" && (value == "0" || value == "1")) o.main_z80 = value == "1";   // SEG-114 (ADR 0258)
     else if (key == "--reconstruction" && (value == "0" || value == "1")) o.reconstruction = value == "1";
     else if (key == "--keep-passes" && (value == "0" || value == "1")) o.keep_passes = value == "1";   // SEG-111: diagnostics/tests
+    else if (key == "--recompilation-map" && !value.empty() && o.recompilation_map.empty()) o.recompilation_map = value;
     else if (key == "--file-first-max-bytes") o.file_first_max_bytes = value;
     else if (key == "--file-first-max-offsets") o.file_first_max_offsets = value;
     else if (key == "--file-first-witness" || key == "--file-first-bind") o.file_first_files.emplace_back(std::string(key), value);

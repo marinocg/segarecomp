@@ -1,6 +1,7 @@
 // Segarecomp consumer launcher: pick or drop a ROM, recompile it with the packaged toolchain, play it.
 // Thin UI over launcher_core; it owns no recompilation logic.
 
+#include "segarecomp/chd.hpp"
 #include "launcher_core.hpp"
 #include "library_catalog.hpp"
 #include "recomp_maps.hpp"
@@ -243,6 +244,7 @@ int headless(int argc, char **argv) {
 // `saves=imported|unchanged|refused reason=<code> files=<n> from=<entry> kept=<file name>`; exit 0 copied or already identical, 5 refused. --replace-saves confirms that the game's own saves are
 // replaced (they are kept beside it first). Refused while another Segarecomp is open: it may be running or building one of the two games.
 int sega_cd_headless(int argc, char **argv) {
+  std::string map_arg = "local";   // ADR 0407: a map beside the CUE or installed in the library; `online` also asks the official catalog
   fs::path bios, cue, program, record, replay, report_path;
   bool native_firmware = false, windowless = false, build = false, experimental_m3 = false, file_first = false, compatibility = false, replace_saves = false;
   std::string saves_from;
@@ -250,6 +252,7 @@ int sega_cd_headless(int argc, char **argv) {
     const std::string arg = argv[i];
     if (arg == "--build") build = true;
     else if (arg == "--aot-policy" && i + 1 < argc && (std::string(argv[i + 1]) == "compatibility" || std::string(argv[i + 1]) == "optimized")) { experimental_m3 = std::string(argv[++i]) == "optimized"; compatibility = !experimental_m3; }
+    else if (arg == "--recompilation-map" && i + 1 < argc && (std::string(argv[i + 1]) == "off" || std::string(argv[i + 1]) == "local" || std::string(argv[i + 1]) == "online")) map_arg = argv[++i];
     else if (arg == "--file-first" && i + 1 < argc && std::string(argv[i + 1]) == "structural") { file_first = true; ++i; }   // SEG-103-T007: the product's own option and its only launcher-supported value
     else if (arg == "--bios" && i + 1 < argc) bios = from_u8(argv[++i]);
     else if (arg == "--firmware" && i + 1 < argc && std::string(argv[i + 1]) == "native") { native_firmware = true; ++i; }   // SEG-154-T010 (ADR 0366): no BIOS file
@@ -271,6 +274,11 @@ int sega_cd_headless(int argc, char **argv) {
   std::string report;
   const auto emit = [&](const std::string &line) { report += line + "\n"; std::puts(line.c_str()); };
   const auto finish = [&](int rc) { if (!report_path.empty()) std::ofstream(report_path, std::ios::binary) << report; return rc; };
+  if (segarecomp::is_chd(cue)) {   // the library keeps the unpacked CUE/BIN, as when a CHD is added in the window
+    const segarecomp::ChdUnpacked unpacked = segarecomp::unpack_chd(cue, cache_root() / "discs");
+    if (!unpacked.error.empty()) { std::printf("result=refused refusal=chd detail=%s\n", unpacked.error.c_str()); return 3; }
+    cue = unpacked.cue;
+  }
   Catalog catalog(library_root() / "library.json");
   catalog.load();
   if (catalog.read_only()) { std::puts("result=failed problem=the library was written by a newer release and is read-only"); return 1; }
@@ -342,6 +350,8 @@ int sega_cd_headless(int argc, char **argv) {
     request.mode = selected == "file_first" ? ScdBuildMode::file_first : selected == "optimized" ? ScdBuildMode::optimized : ScdBuildMode::compatibility;
     request.default_mode = scd::build_mode_is_default(selection);
     experimental_m3 = selected == "optimized";
+    if (map_arg != "off")
+      request.map = [cue = request.cue, online = map_arg == "online"] { return maps::for_disc(library_root(), cue, online ? remote::curl_transport() : remote::Transport{}); };
     ScdBuildJob job(request, layout);
     job.wait();
     if (job.outcome() != BuildOutcome::succeeded) { emit("build=failed"); emit("message=" + job.message()); return finish(7); }

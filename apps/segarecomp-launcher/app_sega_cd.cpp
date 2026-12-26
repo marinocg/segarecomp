@@ -2,6 +2,7 @@
 // and the run of an imported viewer program. SEG-150-T005: a Sega CD game is ADDED through the one Add game review (disc verdict + the user's BIOS step below). The checks themselves live in sega_cd.cpp (no window); this file
 // is the screen and the job plumbing, reusing the launcher's pickers, status badges, modals, process orchestration and failure banners.
 
+#include "segarecomp/chd.hpp"
 #include "app.hpp"
 
 #include "app_helpers.hpp"
@@ -192,6 +193,11 @@ void App::scd_start_build(const std::string &id) {
     const std::string mode = scd::selected_build_mode(entry->sega_cd);
     request.mode = mode == "file_first" ? ScdBuildMode::file_first : mode == "optimized" ? ScdBuildMode::optimized : ScdBuildMode::compatibility;
     request.default_mode = scd::build_mode_is_default(entry->sega_cd);
+  }
+  {   // ADR 0407: the disc's recompilation map. As for the other consoles, the official catalog is asked only when the online catalog is on; scripted runs never reach a real network.
+    remote::Transport transport;
+    if (catalog_enabled() && (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") != nullptr || (script_.empty() && !autoplay_ && shot_path_.empty()))) transport = catalog_transport();
+    request.map = [library = library_dir_, cue = request.cue, transport] { return maps::for_disc(library, cue, transport); };
   }
   const ScdBuildMode request_mode = request.mode;
   scd_build_ = std::make_unique<ScdBuildJob>(std::move(request), layout_);
@@ -753,13 +759,23 @@ void App::scd_start_inspect(std::vector<std::string> cue_paths) {
   scd_inspect_done_ = 0;
   scd_inspect_total_ = static_cast<int>(cue_paths.size());
   std::vector<scd::BiosProfile> profiles = bios_profiles_;
-  scd_inspect_job_ = std::async(std::launch::async, [paths = std::move(cue_paths), profiles = std::move(profiles), this] {
+  scd_inspect_job_ = std::async(std::launch::async, [paths = std::move(cue_paths), profiles = std::move(profiles), cache = cache_root() / "discs", this] {
     std::vector<ScdInspected> out;
     hold_for_test(scd_inspect_cancel_);
     for (const std::string &p : paths) {
       ScdInspected one;
       one.path = p;
-      one.disc = scd::inspect_disc(from_u8(p), &scd_inspect_cancel_);
+      std::string refused;
+      if (segarecomp::is_chd(from_u8(p))) {   // the library keeps the unpacked CUE/BIN; everything after works on that
+        const segarecomp::ChdUnpacked unpacked = segarecomp::unpack_chd(from_u8(p), cache);
+        if (unpacked.error.empty()) one.path = u8s(unpacked.cue);
+        else refused = unpacked.error;
+      }
+      one.disc = scd::inspect_disc(from_u8(one.path), &scd_inspect_cancel_);
+      if (!refused.empty()) {
+        one.disc.detail = "The CHD could not be unpacked (" + refused + ").";
+        one.disc.next_action = "Check the file and the free disk space, then add it again.";
+      }
       if (one.disc.verdict == scd::DiscInspection::Verdict::ready) {
         for (const scd::BiosProfile &profile : profiles) {   // revalidated NOW: a remembered profile is only a reference to a file
           ScdReviewBios o;

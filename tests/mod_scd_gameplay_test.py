@@ -385,7 +385,7 @@ def check_gameplay(packages):
     check_refused("an overlay capability of a Luau package (the Sega CD presentation is native-only, SEG-148-T015)", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"host.log", ', '"host.log", "overlay.rgba", '))
     check_refused("function hooks", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"host.log", ', '"hook.function", "host.log", '))
     check_refused("a Z80 RAM read capability", "E_CAPABILITY_UNSUPPORTED", lambda t: t.replace('"input.read", ', '"input.read", "memory.read.z80.ram", '))
-    check_refused("an undeclared space in a memory range", "E_MEMORY_SPACE", lambda t: t.replace('space = "main.work_ram"', 'space = "sub.word_ram"'))
+    check_refused("an undeclared space in a memory range", "E_MEMORY_SPACE", lambda t: t.replace('space = "main.work_ram"', 'space = "sub.pcm_ram"'))
     check_refused("a writable Word RAM range", "E_MEMORY_ACCESS", lambda t: t.replace('space = "main.work_ram"', 'space = "main.word_ram"'))
     check_refused("a range outside its space", "E_MEMORY_RANGE", lambda t: t.replace("offset = 49412", "offset = 65536"))
     check_refused("an API the platform does not have", "E_LUAU_API", script="function render(frame) sega.overlay.rect(0, 0, 1, 1, 0) end\n")

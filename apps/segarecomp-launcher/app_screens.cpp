@@ -470,7 +470,7 @@ void App::draw_drop_zone(float w, float h, bool compact_box) {
   const char *headline = active ? "Let go to add these files" : (review_.empty() ? "Drop your games here" : "Drop more games here");
   draw_text(dl, ctx_.bold, hpx, col::text, ImVec2(cx - text_width(ctx_.bold, hpx, headline) * 0.5F, cy), headline);
   cy += hpx + ctx_.u(8.0F);
-  const std::string types = "Genesis / Mega Drive, Master System, Sega CD (.cue) and Saturn. Mods (.segapatch) too.";
+  const std::string types = "Genesis / Mega Drive, Master System, Sega CD (.cue, .chd) and Saturn. Mods (.segapatch) too.";
   draw_text(dl, ctx_.regular, npx, col::text2, ImVec2(cx - text_width(ctx_.regular, npx, types.c_str()) * 0.5F, cy), types.c_str());
   cy += npx + ctx_.u(14.0F);
   const float bw1 = ctx_.u(180.0F);

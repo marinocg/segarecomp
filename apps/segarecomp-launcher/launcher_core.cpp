@@ -1291,6 +1291,9 @@ void ScdBuildJob::run() {
 #endif
   for (const auto &option : scd_build_policy_arguments(request_.mode, request_.default_mode)) args.push_back(option);
   if ((request_.edits_disc || request_.native_firmware) && request_.mode == ScdBuildMode::compatibility) args.insert(args.end(), {"--file-first", "off"});   // `mod disc-build` and a native-firmware build (ADR 0367) are File-first unless told otherwise
+  if (request_.map && request_.mode == ScdBuildMode::file_first && !request_.edits_disc) {   // ADR 0407: the map narrows what File-first compiles
+    if (const fs::path map = request_.map(); !map.empty()) args.insert(args.end(), {"--recompilation-map", utf8(map)});
+  }
   if (const char *extra = SDL_getenv("SEGARECOMP_SCD_BUILD_ARGS")) {  // TEST SEAM (documented in ADR 0205; local environment only, never set by Segarecomp): whitespace-separated extra product-CLI options (budget, host source, ...)
     std::istringstream words(extra);
     for (std::string word; words >> word;) args.push_back(word);

@@ -669,7 +669,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
   const char *capture_dir = NULL;
   uint64_t capture_onsets[8];
   unsigned capture_count = 0U;
-  const char *dump_dir = NULL, *coverage_path = NULL, *trace_path = NULL, *wlog_path = NULL, *event_path = NULL, *backup_ram_path = NULL, *backup_ram_out_path = NULL, *ram_cart_path = NULL, *ram_cart_out_path = NULL, *pcm_trace_path = NULL;
+  const char *dump_dir = NULL, *coverage_path = NULL, *image_coverage_path = NULL, *trace_path = NULL, *wlog_path = NULL, *event_path = NULL, *backup_ram_path = NULL, *backup_ram_out_path = NULL, *ram_cart_path = NULL, *ram_cart_out_path = NULL, *pcm_trace_path = NULL;
   const char *input_script_path = NULL, *input_log_path = NULL, *record_path = NULL, *cdda_pcm_path = NULL, *cdda_log_path = NULL;
   int cdda_requested = 0, mix_requested = -1; /* SEG-107: -1 = default (on for a viewer with audio), 0 = off, 1 = on */
   const char *mix_pcm_path = NULL;
@@ -721,6 +721,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     else if (live_host != NULL && strcmp(flag, "--record-input") == 0) record_path = value; /* SEG-078-T001 */
     else if (strcmp(flag, "--dump-dir") == 0) dump_dir = value;           /* SEG-064-T004 diagnostics (local only) */
     else if (strcmp(flag, "--coverage") == 0) coverage_path = value;
+    else if (strcmp(flag, "--image-coverage") == 0) image_coverage_path = value; /* ADR 0407: the offsets of each disc file that ran (local) */
     else if (strcmp(flag, "--access-trace") == 0) trace_path = value;
     else if (strcmp(flag, "--event-log") == 0) event_path = value;
     else if (strcmp(flag, "--pcm-trace") == 0) pcm_trace_path = value; /* SEG-102 diagnostic (local only) */
@@ -926,6 +927,7 @@ ran:
   }
   if (machine.z80 != NULL) scd_z80_registered_ops()->finish(&machine); /* SEG-114: the Z80 at the instant of the report */
   if (coverage_path != NULL && scd_coverage_write(&machine, coverage_path) != 0) return 1;
+  if (image_coverage_path != NULL && scd_dynamic_write_coverage(&machine, image_coverage_path) != 0) return 1;
   if (dump_dir != NULL && scd_dump_state(&machine, dump_dir) != 0) return 1;
   if (backup_ram_out_path != NULL && (!machine.backup_ram_present || scd_write_image(backup_ram_out_path, machine.backup_ram, sizeof machine.backup_ram) != 0)) return 28; /* SEG-108 */
   if (ram_cart_out_path != NULL && (machine.ram_cart == NULL || scd_write_image(ram_cart_out_path, machine.ram_cart->bytes, machine.ram_cart->size) != 0)) return 28; /* ADR 0372 */
