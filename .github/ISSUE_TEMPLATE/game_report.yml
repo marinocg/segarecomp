@@ -1,0 +1,63 @@
+name: Game report
+description: Tell us how a game runs, whether it works well or not
+title: "[Game report] "
+labels: [game report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports of games that work are as useful as reports of problems. The launcher fills in most of this for you (**Report how this game runs**).
+
+        **Never attach or link ROMs, disc images, BIOS files or generated programs.**
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: How far did you get?
+      options:
+        - Completed it
+        - Plays well so far
+        - Plays, with problems
+        - Starts, but cannot really be played
+        - Does not build or start
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything you noticed
+      description: Graphics, sound, speed, where it stopped. Screenshots are welcome (F12 in the game).
+  - type: input
+    id: game
+    attributes:
+      label: Game
+    validations:
+      required: true
+  - type: input
+    id: console
+    attributes:
+      label: Console and region
+  - type: input
+    id: identity
+    attributes:
+      label: ROM or disc SHA-256
+      description: Identifies your exact copy. In the launcher under Advanced, Build provenance.
+  - type: input
+    id: version
+    attributes:
+      label: segarecomp version
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: Build mode
+  - type: input
+    id: mods
+    attributes:
+      label: Mod or patch that was on

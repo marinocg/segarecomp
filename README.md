@@ -180,7 +180,7 @@ An image without compatibility metadata may be labelled **Compatibility unknown*
 
 - **Controls:** by default arrow keys, Z/X/C for A/B/C and Return for Start (Genesis and Saturn; Saturn adds A/S/D for X/Y/Z and Q/W for L/R); Master System uses Z/X for buttons 1/2 and P for the console Pause. **Keys and gamepad buttons can be remapped** on the pause
   menu's **Controls** page (Player 1 and Player 2, fresh-press capture, duplicate-owner warning, restore defaults), and the menu key is rebindable (Esc always works). Genesis is a **three-button** pad; there is no
-  six-button X/Y/Z/Mode input. Other in-game keys: **F11** fullscreen, **F12** saves a PNG of the **game picture** (source pixels, not the effects or the widescreen extension) to `Pictures/Segarecomp`,
+  six-button X/Y/Z/Mode input. Other in-game keys: **F11** fullscreen, **F12** saves a PNG of the picture **as you see it** (widescreen and effects, without the menu) to `Pictures/Segarecomp` and **Shift+F12** the console's own picture,
   **F5** / **F8** quick save / quick load and **F7** rewind (Genesis, Master System, Sega CD, Saturn; the Sega CD frame step is **F9**), **F3** cycles the performance overlay. Audio volume and mute are on the Audio page; the output device follows the OS. Controller trouble: Settings > Input Diagnostics.
 - **Recording and replay:** Sega CD sessions can be recorded and replayed exactly from the game's page; the Master System viewer records with `--viewer-record`. The Genesis viewer has no input recording.
 - **Sega CD saves:** the internal backup RAM, and an optional backup RAM cartridge (Game > Advanced, off by default), persist between sessions as protected user data that cleanup, rebuilds and removing the game never delete.

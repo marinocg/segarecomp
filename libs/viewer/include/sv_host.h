@@ -212,6 +212,8 @@ int sv_host_menu_open(const SvHost *host);
 struct SDL_Surface *sv_host_capture_output(SvHost *host);
 /* Saves the last presented game picture (game pixels only) as PNG (BMP on older SDL); fills `path_out`. 0 == ok. */
 int sv_host_screenshot(SvHost *host, char *path_out, size_t cap);
+/* The same, of the picture as it is shown (widescreen and effects, no menu or notices). F12 takes this one; Shift+F12 takes sv_host_screenshot's. */
+int sv_host_screenshot_shown(SvHost *host, char *path_out, size_t cap);
 
 #ifdef __cplusplus
 }

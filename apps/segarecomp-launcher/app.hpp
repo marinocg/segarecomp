@@ -6,6 +6,7 @@
 #include "data_location.hpp"
 #include "file_picker.hpp"
 #include "launcher_core.hpp"
+#include "launcher_extras.hpp"
 #include "launcher_settings.hpp"
 #include "catalog_client.hpp"
 #include "recomp_maps.hpp"
@@ -314,6 +315,16 @@ private:
   [[nodiscard]] bool can_build(const LibraryEntry &entry, const StatusInfo &info) const;
   [[nodiscard]] bool can_play(const StatusInfo &info) const;
   void play(const std::string &id);
+  // Play, continuing from the automatic state the last session left.
+  void resume(const std::string &id);
+  [[nodiscard]] bool can_resume(const LibraryEntry &entry, const StatusInfo &info) const;
+  void end_session(LibraryEntry &entry, const std::filesystem::path &run_log);   // play time and the resume marker, after a game has ended
+  void report_game(const LibraryEntry &entry, const StatusInfo &info);
+  void show_working_games();
+  void browse_folder();
+  std::string resume_id_;          // the game the next launch resumes
+  std::string ran_key_;            // game_key_ of the session that is running or has just ended
+  Uint64 session_started_ = 0;     // ticks; 0 = the running program is not a play session
   void ask_remove(const LibraryEntry &entry);
   void toast(const std::string &text, bool error = false);
   void show_message(const std::string &title, const std::vector<std::string> &lines);

@@ -7,6 +7,12 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 * **Dither Blending is sharper and leaves fewer dots** (ADR 0377): light beams and clouds are blended up to their slanted edges and over textured backgrounds, and what shows through them and through
   striped waterfalls is much less smeared.
+* **Continue where you left off.** Leaving a game from the launcher now saves where you were; **Resume** (on the Library's *Continue playing* card, the game's page or its menu) goes
+  back to it. All four consoles. Games installed by an earlier release need **Update** first, because this is part of the installed program. Plain **Play** still starts from power-on.
+* **F12 saves what you see**, widescreen and picture effects included, without the menu or notices. **Shift+F12** saves the console's own picture, as F12 did before.
+* **Report how this game runs** (the game's menu, and beside a failure) opens a filled-in form on GitHub in your browser. Nothing is sent until you submit it.
+* **Add folder** on the Add game page, or drop a folder on the window: the games inside it go to the usual review.
+* **Play time** for each game, and **What works?** on the Add game page lists games that have been run.
 * **Sega CD sound drivers that move their own routines into place no longer lose sound or freeze** (seen as a black screen in one game): a block copy with
   statically known operands is compiled from its source.
 * **Two Sega CD fixes for NTSC discs.** The line counter, the blank status bits and the sound processor's frame interrupt now follow the Sega CD machine's own vertical
