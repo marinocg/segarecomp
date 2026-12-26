@@ -95,10 +95,11 @@ static void set_text(char *out, size_t cap, const char *text) {
 
 static void slot_file_name(int slot, char *out, size_t cap) {
   if (slot == 0) snprintf(out, cap, "quick.sgstate");
+  else if (slot == SV_STATE_AUTO_SLOT) snprintf(out, cap, "auto.sgstate");
   else snprintf(out, cap, "slot-%d.sgstate", slot);
 }
 
-static int slot_valid(int slot) { return slot >= 0 && slot < SV_STATE_SLOTS; }
+static int slot_valid(int slot) { return slot >= 0 && slot <= SV_STATE_AUTO_SLOT; }
 
 static int states_ready(const GenesisViewerState *s, char *why, size_t cap) {
   if (s->unavailable[0] != '\0') { set_text(why, cap, s->unavailable); return 0; }
@@ -282,7 +283,7 @@ static int p_slot_info(void *ctx, int slot, SvStateSlotInfo *out) {
   uint8_t *data = NULL;
   size_t size = 0U;
   GenesisPersistStatus read;
-  if (!slot_valid(slot) || out == NULL) return -1;
+  if (!slot_valid(slot) || slot == SV_STATE_AUTO_SLOT || out == NULL) return -1;   /* the menus never show the automatic slot */
   memset(out, 0, sizeof *out);
   if (!states_ready(s, NULL, 0U)) return 0;
   slot_file_name(slot, name, sizeof name);

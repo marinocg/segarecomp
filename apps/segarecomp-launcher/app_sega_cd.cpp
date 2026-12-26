@@ -428,7 +428,13 @@ bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
   }
   // SEG-132 (ADR 0279): save states and rewind live in the game's own folder (<game folder>/states/) and are offered only for normal play -- the same sessions that load and persist the
   // player's backup RAM. A replay, a "No window" replay and a recording never receive the folder (and the viewer refuses a scripted or recorded input regardless).
+  const bool playing = !scd_launch_options_.backup_ram_out.empty() && !scd_launch_windowless_;
   if (!scd_launch_options_.backup_ram_out.empty()) environment.emplace_back("SEGARECOMP_SAVE_DIR", run_dir.string());
+  if (playing) {
+    environment.emplace_back("SEGARECOMP_AUTO_SAVE", "1");
+    if (resume_id_ == id && entry->resume_key == key + "/" + variant) environment.emplace_back("SEGARECOMP_RESUME", "1");
+  }
+  resume_id_.clear();
   if (entry->sha256.size() == 64U) environment.emplace_back("SEGARECOMP_PROFILE_ID", entry->sha256);  // SEG-123: the per-game widescreen profile key (platform sega-cd + this identity)
   if (const InstalledPatch *mod = entry->find_patch(variant); mod != nullptr) {   // a mod's presentation defaults and its own viewer profile (ADR 0265/0332), exactly as for a Genesis mod
     environment.emplace_back("SEGARECOMP_PATCH_ID", variant);
@@ -450,6 +456,8 @@ bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
     request_status_refresh();
     return false;
   }
+  session_started_ = playing ? SDL_GetTicks() : 0;
+  ran_key_ = key;
   game_is_scd_ = true;
   game_id_ = id;
   game_key_ = key;
@@ -489,6 +497,7 @@ void App::scd_finish_run() {
   LibraryEntry *entry = catalog_.find_id(id);
   if (entry != nullptr) {
     catalog_.record_run(*entry, exit_code, exit_code == 0 ? "clean" : "failed", now_seconds());
+    end_session(*entry, game_dir_ / "run.log");
     scd::EntryRecord record = entry->scd_record(variant);
     record.last_stop = outcome.result == "stopped" ? outcome.stop_class : std::string();
     entry->store_scd_record(variant, record);

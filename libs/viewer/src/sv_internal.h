@@ -156,6 +156,8 @@ struct SvHost {
   SvDiag *diag;                /* the one detection engine (shared with the launcher): owns the opened gamepads */
   int pad_count;
   int quit;
+  int resume_tried, auto_saved;   /* the automatic slot: read at the first service point, written once on quitting */
+  SDL_Rect game_rect;             /* where the picture was last drawn, in output pixels (for the screenshot) */
   int reset;
   /* audio */
   SDL_AudioStream *audio;

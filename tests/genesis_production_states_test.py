@@ -131,6 +131,17 @@ def main():
     check(audio(done)["sha256"] == plain[9][1] and not events(done, "VIEWER_STATE") and not events(done, "VIEWER_PERSIST"),
           "legacy execution without a save location: the state hotkeys do nothing, no persistence, the stream equals the plain run")
 
+    # "Continue where you left off": quitting writes the automatic slot and the next process starts from it (the launcher asks for both)
+    resume = tmp / "save-resume"
+    resume.mkdir()
+    done, _ = session(game, work, resume, "9 E\n", sdl_lib=sdl_lib, extra={"SEGARECOMP_AUTO_SAVE": "1"})
+    ev = events(done, "VIEWER_STATE")
+    check(ev and ev[-1]["event"] == "save" and ev[-1]["slot"] == 6 and ev[-1]["status"] == "ok", "quitting writes the automatic state: %s" % ev)
+    done, _ = session(game, work, resume, "4 Q\n", sdl_lib=sdl_lib, extra={"SEGARECOMP_RESUME": "1"})
+    ev = events(done, "VIEWER_STATE")
+    b = audio(done)
+    check(ev and ev[0]["event"] == "load" and ev[0]["slot"] == 6 and ev[0]["status"] == "ok" and b["frames"] > plain[9][0], "a resumed process goes on from the moment of quitting: %s" % ev)
+
     # ================= SRAM cartridge: persistence through the production build, and through a rebuild =================
     srom = sram.build_rom(pt.sram_guest())
     first = build(srom, tmp / "sram-a", sdl_include, sdl_lib)

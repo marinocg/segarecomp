@@ -766,7 +766,8 @@ static int footer_h(int u, int out_h, int lh) { return out_h < 360 * u ? lh + 34
 static void draw_confirm(SvHost *h, SvPage *page, int out_w, int out_h, int u) {
   const char *msg = page->page_id == PAGE_CONFIRM_OVERWRITE ? "The state saved in this slot is replaced by the current game. The old state cannot be recovered." :
                     page->page_id == PAGE_CONFIRM_LOADSTATE ? "The running game is replaced by this state. Progress since your last save is lost unless you save it to another slot first." :
-                    page->page_id == PAGE_CONFIRM_QUIT ? (SDL_getenv("SEGARECOMP_LAUNCHED") != NULL ? "Any unsaved progress will be lost. Return to the launcher and close the game?" : "Any unsaved progress will be lost: there are no save states.") :
+                    page->page_id == PAGE_CONFIRM_QUIT ? (SDL_getenv("SEGARECOMP_AUTO_SAVE") != NULL && strcmp(SDL_getenv("SEGARECOMP_AUTO_SAVE"), "1") == 0 ? "This moment is kept: Resume in the launcher continues from here. Return to the launcher and close the game?" :
+                                                   SDL_getenv("SEGARECOMP_LAUNCHED") != NULL ? "Any unsaved progress will be lost. Return to the launcher and close the game?" : "Any unsaved progress will be lost: there are no save states.") :
                     page->page_id == PAGE_CONFIRM_RESET ? "Restart the game from power-on? Progress since the last power-on is lost." : "Reset these settings to their defaults? Your other settings are kept.";
   int want, least, panel_w, panel_h, x, y, pad = 18 * u, n, k, i, ty, title_s, lh = sv_ui_line_h(SV_FONT_BODY, u);
   int start[6], len[6], truncated;

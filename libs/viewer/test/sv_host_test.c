@@ -757,6 +757,39 @@ static void extension_tests(const char *settings_file) {
   free(surf);
 }
 
+/* "Continue where you left off": the automatic slot is read at the first service point and written on quitting, only when the launcher asks for each. */
+typedef struct AutoCalls { int loads, saves, slot; } AutoCalls;
+static int auto_ready(void *ctx, char *why, size_t cap) { (void)ctx; (void)why; (void)cap; return 1; }
+static int auto_load(void *ctx, int slot, char *error, size_t cap) { AutoCalls *a = ctx; (void)error; (void)cap; a->loads++; a->slot = slot; return 0; }
+static int auto_store(void *ctx, int slot, char *error, size_t cap) { AutoCalls *a = ctx; (void)error; (void)cap; a->saves++; a->slot = slot; return 0; }
+static void auto_state_tests(const char *settings_file) {
+  int asked;
+  for (asked = 0; asked < 2; ++asked) {
+    AutoCalls calls = {0, 0, -1};
+    SvStateProvider provider;
+    SvSample sample;
+    SvHost *host;
+    SDL_setenv_unsafe("SEGARECOMP_RESUME", asked ? "1" : "0", 1);
+    SDL_setenv_unsafe("SEGARECOMP_AUTO_SAVE", asked ? "1" : "0", 1);
+    host = open_host(SV_SYSTEM_GENESIS, settings_file, 0);
+    CHECK(host != NULL, "auto state: host opens");
+    if (host == NULL) return;
+    SDL_zero(provider);
+    provider.ctx = &calls; provider.states_available = auto_ready; provider.load_slot = auto_load; provider.save_slot = auto_store;
+    sv_host_set_state_provider(host, &provider);
+    sv_host_service(host, &sample);
+    sv_host_service(host, &sample);
+    CHECK(calls.loads == asked && calls.saves == 0, "resume happens once, at the first service point, and only when asked");
+    window_event(SDL_EVENT_WINDOW_CLOSE_REQUESTED);
+    sv_host_service(host, &sample);
+    sv_host_service(host, &sample);
+    CHECK(sample.quit && calls.saves == asked && (!asked || calls.slot == SV_STATE_AUTO_SLOT), "quitting writes the automatic slot once, only when asked");
+    sv_host_close(host);
+  }
+  SDL_setenv_unsafe("SEGARECOMP_RESUME", "0", 1);
+  SDL_setenv_unsafe("SEGARECOMP_AUTO_SAVE", "0", 1);
+}
+
 int main(void) {
   char dir[512], settings_file[600], shots[600];
   uint8_t *frame = (uint8_t *)malloc(320u * 240u * 3u);
@@ -1054,6 +1087,19 @@ int main(void) {
         if (shot != NULL) SDL_DestroySurface(shot); }
 #endif
     }
+    /* the screenshot of what is shown: the picture at its size in the window, without notices */
+    { char path[800];
+      sv_host_toast(host, "a notice that must not be in the picture");
+      CHECK(sv_host_screenshot_shown(host, path, sizeof path) == 0, "the shown screenshot is written");
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+      { SDL_Surface *shot = SDL_LoadSurface(path);
+        SDL_Surface *window = sv_host_capture_output(host);
+        CHECK(shot != NULL && window != NULL && shot->w >= 256 && shot->h >= 224 && shot->w <= window->w && shot->h <= window->h, "it has the size the picture has in the window");
+        if (shot != NULL) SDL_DestroySurface(shot);
+        if (window != NULL) SDL_DestroySurface(window); }
+#endif
+      sv_host_toast(host, "");
+    }
     /* the stop screen never blocks a headless run */
     { const Uint64 t0 = SDL_GetTicks();
       sv_host_stop_screen(host, "The game stopped", "typed guest error");
@@ -1235,6 +1281,7 @@ int main(void) {
       SDL_SetJoystickVirtualButton(jb, SDL_GAMEPAD_BUTTON_SOUTH, true); SDL_UpdateJoysticks(); sv_host_service(host, &smp);
       CHECK((smp.pad[0] & SV_ACTION_BIT(SV_ACT_BUTTON1)) && !(smp.pad[1] & SV_ACTION_BIT(SV_ACT_BUTTON1)), "the chosen device becomes Player 1 and the other one Player 2");
       SDL_SetJoystickVirtualButton(jb, SDL_GAMEPAD_BUTTON_SOUTH, false); SDL_UpdateJoysticks(); sv_host_service(host, &smp);
+  { char settings[700]; snprintf(settings, sizeof settings, "%s/auto.cfg", dir); auto_state_tests(settings); }
       sv_host_close(host);  /* SDL_Quit: the virtual pads vanish with it (their handles are stale from here on) */
       ja = jb = NULL;
       /* the choice is persisted: the same two pads plugged in again, then a restart */

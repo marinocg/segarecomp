@@ -100,6 +100,8 @@ json::Value to_json(const LibraryEntry &e) {
   v.set("last_played_at", json::Value::make_int(e.last_played_at));
   v.set("last_run", json::Value::make_string(e.last_run));
   v.set("last_exit_code", json::Value::make_int(e.last_exit_code));
+  if (e.play_seconds > 0) v.set("play_seconds", json::Value::make_int(e.play_seconds));
+  if (!e.resume_key.empty()) v.set("resume_key", json::Value::make_string(e.resume_key));
   v.set("current_build_key", json::Value::make_string(e.current_build_key));
   json::Value builds = json::Value::make_array();
   for (const auto &b : e.builds) {
@@ -332,6 +334,9 @@ bool entry_from_json(const json::Value &v, LibraryEntry &e) {
   e.last_run = run == "clean" || run == "failed" || run == "unadmitted_pc" ? run : std::string();
   e.last_exit_code = static_cast<int>(std::clamp(v.num("last_exit_code"), -1000000LL, 1000000LL));
   e.current_build_key = v.str("current_build_key");
+  e.play_seconds = std::max(0LL, v.num("play_seconds"));
+  e.resume_key = v.str("resume_key");
+  if (e.resume_key.size() > 200) e.resume_key.clear();
   if (!is_hex_digest(e.current_build_key, 32)) e.current_build_key.clear();
   if (const json::Value *builds = v.get("builds"); builds != nullptr && builds->is_array())
     for (const auto &b : builds->items) {

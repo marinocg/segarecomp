@@ -1309,7 +1309,13 @@ bool App::launch(const std::string &id, bool restarted) {
       trace("session=record");
     }
   }
+  const bool playing = !session_record_ && session_replay_.empty();   // a recording or a replay is not a session to time or resume
   session_replay_.clear();
+  if (playing) {
+    session_env.emplace_back("SEGARECOMP_AUTO_SAVE", "1");
+    if (resume_id_ == id && entry->resume_key == key) session_env.emplace_back("SEGARECOMP_RESUME", "1");
+  }
+  resume_id_.clear();
   std::vector<std::string> arguments;
   if (view.platform_id == "saturn") {   // ADR 0390: the BIOS image and the data track the build kept; no instruction budget: the game runs until its window is closed
     const fs::path save = saturn::save_file(library_dir_, view.sha256, view.luau_identity);
@@ -1318,8 +1324,7 @@ bool App::launch(const std::string &id, bool restarted) {
     fs::remove_all(fs::path(save).concat(".writing"), ec);   // left by a run that was killed while saving; the save itself is replaced only by a complete one
     arguments = {u8s(view.firmware), u8s(dir / "disc.track"), "--clock-set", "--backup=" + u8s(save)};
   }
-  if (session_env.empty()) game_ = std::make_unique<GameRun>(view, layout_, dir, arguments, older_build);
-  else game_ = std::make_unique<GameRun>(view, layout_, entry_executable(dir), dir / "run.log", std::vector<std::string>{}, session_env, older_build);
+  game_ = std::make_unique<GameRun>(view, layout_, entry_executable(dir), dir / "run.log", arguments, session_env, older_build);
   if (!game_->started()) {
     sv_diag_reclaim_exclusive_devices(diag_);
     busy_.end_run(key);
@@ -1332,6 +1337,8 @@ bool App::launch(const std::string &id, bool restarted) {
   game_id_ = id;
   game_key_ = key;
   game_dir_ = dir;
+  session_started_ = playing ? SDL_GetTicks() : 0;
+  ran_key_ = key;
   game_view_ = view;
   game_report_ = read_policy_report(dir);
   restarted_this_play_ = restarted;
@@ -1356,7 +1363,7 @@ void App::finish_run() {
   trace("run=exited code=" + std::to_string(exit_code) + " mode=" + effective_mode(report));
   LibraryEntry *entry = catalog_.find_id(id);
   const std::string verdict = next.restart ? "unadmitted_pc" : (exit_code == 0 ? "clean" : "failed");
-  if (entry != nullptr) { catalog_.record_run(*entry, exit_code, verdict, now_seconds()); save_catalog(); }
+  if (entry != nullptr) { catalog_.record_run(*entry, exit_code, verdict, now_seconds()); end_session(*entry, game_dir_ / "run.log"); save_catalog(); }
   {  // SEG-131: the player's data. Nothing here claims a save that did not happen.
     const SaveOutcome saved = read_save_outcome((game_dir_.empty() && entry != nullptr ? entry_dir(view_for(*entry), layout_) : game_dir_) / "run.log");
     trace(std::string("save=") + (saved.load_refused ? "load_refused" : saved.committed ? "stored" : saved.commit_failed ? "kept_previous" : "none"));
@@ -1421,7 +1428,7 @@ void App::update_jobs() {
         show_message("The file picker could not be opened", {"SDL: " + e.error, "On Linux this usually means no file-chooser service (XDG Desktop Portal) is available - common under WSL/WSLg.", "Drop the file onto this window instead."});
         continue;
       }
-      if (e.purpose == "import") receive_files(e.paths);
+      if (e.purpose == "import" || e.purpose == "import_folder") receive_files(e.paths);
       else if (e.purpose == "saturn_firmware" && !e.paths.empty()) saturn_firmware_chosen(e.key, e.paths[0]);
       else if (e.purpose == "data_folder" && !e.paths.empty()) data_move_set_destination(from_u8(e.paths[0]));
       else if (e.purpose == "mod_check" && !e.paths.empty()) check_mod_file(e.paths[0]);

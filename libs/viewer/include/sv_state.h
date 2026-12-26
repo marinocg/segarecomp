@@ -9,7 +9,8 @@
  * menus then show accurate disabled rows. The provider is only ever called from the host's once-per-slice service point (sv_host_service), i.e. at the
  * adapter's snapshot barrier, while the guest is not running; thumbnails returned by it stay valid until the next provider call that changes state.
  *
- * Slot 0 is the quick slot; slots 1..SV_STATE_SLOTS-1 are the numbered ones.
+ * Slot 0 is the quick slot; slots 1..SV_STATE_SLOTS-1 are the numbered ones. SV_STATE_AUTO_SLOT is not shown in the menus: the host writes it when the player quits
+ * and reads it back when the player asks to resume (save_slot and load_slot accept it; slot_info does not).
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -19,6 +20,7 @@ extern "C" {
 #endif
 
 #define SV_STATE_SLOTS 6
+#define SV_STATE_AUTO_SLOT SV_STATE_SLOTS
 /* ADR 0394: a moment's picture is the console's own frame, up to this size; the low-resolution choice keeps the former 160x112. */
 #define SV_STATE_THUMB_MAX_W 352
 #define SV_STATE_THUMB_MAX_H 256

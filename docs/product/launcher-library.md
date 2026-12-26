@@ -68,6 +68,17 @@ A fresh profile (no settings, library or viewer-settings file) starts with a wel
 * **Messages** - the round button beside the disk meter lists the notices that have already gone from the screen.
 * **New versions.** Once a day the launcher reads the number of the latest release and shows a notice with a link when it is newer. It downloads nothing. **Settings > General** switches the check off and has *Check now* (ADR 0404).
 
+## Resume, play time, reports and folders
+
+* **Continue where you left off** - a game started from the launcher writes an automatic state (`states/auto.sgstate`, not one of the menu's slots) when you quit it. *Resume* is offered
+  only when the last session wrote it and the same build would be launched; after a crash, a replay or a recording there is nothing to resume, so an old moment never replaces newer game saves.
+  *Play* starts from power-on as before. The program must have been installed by a release that has this.
+* **Play time** - the time the game's window was open, pause menu included. Replays and recordings are not counted.
+* **Report how this game runs** - opens the *Game report* issue form with the title, console, region, ROM SHA-256 (not for Sega CD), version, operating system, build mode and selected mod.
+  The launcher sends nothing: the player reviews the form in the browser and submits it.
+* **Add folder** (or a dropped folder) - the games up to six levels down, at most 400; a disc's `.bin` / `.iso` tracks beside a `.cue` are left out. The button is not shown to a controller, whose chooser picks files.
+* **What works?** - the games of the README's table, built into the launcher (`launcher_extras.cpp`; `launcher_extras_test` checks the names against the README).
+
 ## Audio implementation (Genesis, ADR 0291)
 
 The **Audio implementation** row of Build provenance says how the executable Play will launch implements sound, from that build's own `status.json` (`audio_implementation`)
@@ -245,7 +256,7 @@ Full-window picture, no permanent UI. **Esc** or the gamepad **Back** button ope
   silences every pad), restore defaults. The listener waits for a *fresh* press: the press that activated it is ignored.
   Held inputs are released when the window loses focus and when the menu opens or closes.
 * Menu button: **Back/Select** (Nintendo "-"), **Home/Guide** or **Esc** opens the menu. **Start** ("+") is a game button (Genesis Start / Master System Pause), so it does not open the menu. Nintendo controllers show their printed labels in the cues (South is the Nintendo B, East the A).
-* Hotkeys: F5 quick save, F8 quick load and F7 rewind (Genesis, Master System and Sega CD; reserved, never bindable to a game button; the Sega CD frame step is F9), F11 / Alt+Enter fullscreen, F12 screenshot (the game picture only, PNG, in `Pictures/Segarecomp` or `SEGARECOMP_SCREENSHOT_DIR`).
+* Hotkeys: F5 quick save, F8 quick load and F7 rewind (Genesis, Master System and Sega CD; reserved, never bindable to a game button; the Sega CD frame step is F9), F11 / Alt+Enter fullscreen, F12 screenshot of the picture as shown (widescreen and effects, no menu, notices or performance overlay), Shift+F12 of the console's own picture (PNG, in `Pictures/Segarecomp` or `SEGARECOMP_SCREENSHOT_DIR`).
 * Capability matrix: Genesis is a three-button pad (A/B/C/Start; no X/Y/Z/Mode), two ports, no Reset. Master System has two buttons, the console's
   **Pause** button (an NMI edge, distinct from the host menu) and Reset in the System page. Audio device selection follows the OS default.
 * Settings persist in `viewer-settings.cfg` (`SEGARECOMP_VIEWER_SETTINGS`); the launcher's Settings > Appearance & Controls edits the same file (it re-reads the file when a game exits and when Settings is opened, so a change made in the game's menu is never overwritten by a stale launcher copy).

@@ -78,6 +78,8 @@ struct LibraryEntry {
   long long added_at = 0, last_built_at = 0, last_played_at = 0;
   std::string last_run;         // "" | clean | failed | unadmitted_pc
   int last_exit_code = 0;
+  long long play_seconds = 0;          // time its window was open, over all sessions
+  std::string resume_key;              // the build whose automatic state the last session left ("" = nothing to resume)
   std::string current_build_key;       // the build the entry last produced or adopted
   std::vector<BuildRecord> builds;     // history, oldest first, bounded
   // SEG-122: installed patch packages (Genesis only, at most max_patches) and the selected launch variant ("" = Vanilla, else an installed identity).
