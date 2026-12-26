@@ -642,7 +642,7 @@ static GenesisSnapshotStatus put_source(Writer *w, const GenesisMixerSource *s) 
   return GENESIS_SNAPSHOT_OK;
 }
 
-static int get_source(Reader *r, GenesisMixerSource *s, uint64_t master_hz) {
+static int get_source(Reader *r, GenesisMixerSource *s, uint64_t master_hz, int64_t peak) {
   uint32_t i;
   s->window = r_u64(r);
   s->window_end = r_u64(r);
@@ -659,7 +659,7 @@ static int get_source(Reader *r, GenesisMixerSource *s, uint64_t master_hz) {
     s->fifo[i][0] = r_i32(r);
     s->fifo[i][1] = r_i32(r);
   }
-  if (!r->error && (s->count > 4096U || s->sum[0] > (int64_t)s->count * 65536 || s->sum[0] < -(int64_t)s->count * 65536 || s->sum[1] > (int64_t)s->count * 65536 || s->sum[1] < -(int64_t)s->count * 65536)) return 0;
+  if (!r->error && (s->count > 4096U || s->sum[0] > (int64_t)s->count * peak || s->sum[0] < -(int64_t)s->count * peak || s->sum[1] > (int64_t)s->count * peak || s->sum[1] < -(int64_t)s->count * peak)) return 0;
   return !r->error && s->window_end == genesis_mixer_window_start_at(s->window + 1U, master_hz) && s->window < UINT64_MAX / GENESIS_NTSC_MASTER_TICKS_PER_SECOND - 4U;
 }
 
@@ -684,12 +684,15 @@ static GenesisSnapshotStatus put_mixer(Writer *w, const GenesisMixer *m) {
   w_u64(w, m->range_first);
   w_u64(w, m->range_count);
   w_u64(w, m->range_frames);
+  w_u64(w, (uint64_t)m->dc[0]);
+  w_u64(w, (uint64_t)m->dc[1]);
+  w_u8(w, m->dc_primed);
   return GENESIS_SNAPSHOT_OK;
 }
 
 static int get_mixer(Reader *r, GenesisMixer *m) {
   uint8_t fault;
-  if (!get_source(r, &m->ym, m->master_hz) || !get_source(r, &m->psg, m->master_hz)) return 0;
+  if (!get_source(r, &m->ym, m->master_hz, 32768) || !get_source(r, &m->psg, m->master_hz, SN76489_FULL_SCALE)) return 0;
   m->frames = r_u64(r);
   m->clipped = r_u64(r);
   m->changes = r_u64(r);
@@ -703,6 +706,14 @@ static int get_mixer(Reader *r, GenesisMixer *m) {
   m->range_first = r_u64(r);
   m->range_count = r_u64(r);
   m->range_frames = r_u64(r);
+  m->dc[0] = m->dc[1] = 0;
+  m->dc_primed = 0U;
+  if (!r->error && !r_done(r)) {  /* ADR 0408: absent from states written before it; the blocker then primes on the next frame */
+    m->dc[0] = (int64_t)r_u64(r);
+    m->dc[1] = (int64_t)r_u64(r);
+    m->dc_primed = r_u8(r);
+    if (m->dc_primed > 1U || m->dc[0] > (INT64_C(1) << 30) || m->dc[0] < -(INT64_C(1) << 30) || m->dc[1] > (INT64_C(1) << 30) || m->dc[1] < -(INT64_C(1) << 30)) return 0;
+  }
   if (!r_done(r)) return 0;
   /* host-only playback ring: the frames already produced belong to the abandoned timeline; the ring is emptied, its counters continue */
   m->ring_read = m->ring_write;

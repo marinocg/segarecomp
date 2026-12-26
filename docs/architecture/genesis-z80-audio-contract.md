@@ -229,15 +229,15 @@ sequence, device timestamps or final digests (sync-cadence invariance).
 | channels | 2, interleaved L R |
 | sample | signed 16-bit little-endian |
 | window of output sample k | master ticks `[ceil(k x 53,693,175 / 44,100), ceil((k+1) x 53,693,175 / 44,100))` |
-| decimation | integer box filter: the mean (truncating division) of every native sample whose **start** lies in the window, per source |
-| YM2612 source | ymfm native stereo samples, one per 1,008 master ticks, signed 16-bit range |
-| PSG source | `Sn76489` ticks (240 master ticks): mean level scaled to `0 .. 8192` as `mean x 8192 / 131,068` (unipolar, equal in L and R); no DC removal |
-| mix | `clip16(ym + psg)` saturating at -32768/+32767; the number of clipped samples is counted |
-| empty window | a window containing no native sample of a source repeats the last decimated value of that source |
-| silence | the YM2612 idle output is the chip's DAC discontinuity offset, not zero (measured on both Nuked-OPN2 and ymfm by `genesis_ym2612_oracle_smoke_test`), so a silent run is a *constant* stream, not zeros; "non-silent" is fixed by T009 as: at least one frame differs from the previous one AND the peak-to-peak span of the mixed stream (both channels) is at least 16 s16 units (`GENESIS_MIXER_NONSILENT_MIN_SPAN`) |
+| decimation | integer box filter over time, per source: a native holds its value from its start for its period; the window value is the mean (truncating division) weighted by the window ticks each native covers (ADR 0408) |
+| YM2612 source | ymfm native stereo samples, one per 1,008 master ticks, signed 16-bit range; the window value is scaled by 195/128 |
+| PSG source | `Sn76489` ticks (240 master ticks): mean level scaled to `0 .. 16800` as `mean x 16800 / 131,068` (unipolar, equal in L and R) |
+| mix | `ym + psg`, then a one-pole DC blocker per channel (pole `1 - 2^-9`, primed with the first frame), saturating at -32768/+32767; the number of clipped samples is counted |
+| empty window | a window no native of a source covers repeats the last decimated value of that source |
+| silence | the YM2612 idle output is the chip's DAC discontinuity offset (measured on both Nuked-OPN2 and ymfm by `genesis_ym2612_oracle_smoke_test`), which the DC blocker removes; "non-silent" is fixed as: at least one frame differs from the previous one AND the peak-to-peak span of the mixed stream (both channels) is at least 16 s16 units (`GENESIS_MIXER_NONSILENT_MIN_SPAN`) |
 | digest | SHA-256 over the canonical little-endian sample bytes (L then R per frame) followed by `u64le frame_count`; independent of chunk, frame or synchronization boundaries |
 
-The gains are project decisions (not hardware claims); T009 kept them unchanged (no cited reference to justify a change; ADR 0075). Section 17 records the T009 implementation.
+The levels follow Genesis Plus GX's defaults (ADR 0408). Section 17 records the T009 implementation.
 The presentation (SDL3) layer follows ADR 0070's queue/overrun/underrun/mute policy and never feeds anything back.
 
 ## 12. Retirement list (owner task in brackets)
@@ -326,7 +326,7 @@ derived macros in `genesis_mixer.h`):
   without accesses still produces audio. Advancing a device to a time no access can still precede changes no device state (cadence invariance is
   tested at quanta 1, 512, 4096 and 65536).
 - **Definition details fixed here.** Truncating division is C's (toward zero, also for negative YM sums). The PSG window mean is truncated
-  first and then scaled: `floor(mean x 8192 / 131068)`. The clip counter counts saturated channel samples (L and R separately). A window is
+  first and then scaled: `floor(mean x 16800 / 131068)`. The clip counter counts saturated channel samples (L and R separately). A window is
   closed for a source as soon as the source's watermark (start of its first undelivered native) reaches the window end; an output frame is
   produced once both sources closed it. The frame count is therefore a pure function of the final guest time and the native streams, and a
   shorter run is an exact prefix of a longer one.

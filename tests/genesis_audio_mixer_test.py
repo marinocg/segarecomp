@@ -26,7 +26,7 @@ cc, root = sys.argv[1], pathlib.Path(sys.argv[2]).resolve()
 failures = []
 
 MASTER, RATE = 53693175, 44100
-YM_PERIOD, PSG_PERIOD, PSG_FULL, PSG_SCALE = 1008, 240, 131068, 8192
+YM_PERIOD, PSG_PERIOD, PSG_FULL, PSG_SCALE = 1008, 240, 131068, 16800
 
 
 def check(ok, label):
@@ -44,32 +44,45 @@ def clip16(v):
     return max(-32768, min(32767, v))
 
 
-def reference(ym, psg, rate=RATE, scale=PSG_SCALE, swap=False, rounding=False):
+def reference(ym, psg, rate=RATE, scale=PSG_SCALE, swap=False, rounding=False, gain=(195, 128), dc=True, weighted=True):
     """Returns (frames[(l, r)], clipped) for the natives (start, ...)."""
     def window(k):
         return -(-k * MASTER // rate)
+
+    def mean(events, starts, period, lo, hi, channels):
+        """Time-weighted mean over [lo, hi) of natives holding their value for `period` ticks; None when none covers it."""
+        total, ticks = [0] * channels, 0
+        for e in events[bisect.bisect_left(starts, lo - period + 1):bisect.bisect_left(starts, hi)]:
+            w = min(e[0] + period, hi) - max(e[0], lo) if weighted else int(e[0] >= lo)
+            if w > 0:
+                ticks += w
+                total = [t + v * w for t, v in zip(total, e[1:])]
+        if not ticks:
+            return None
+        return [trunc_div(t + (ticks // 2 if rounding else 0), ticks) for t in total]
 
     ym = [(s, clip16(l), clip16(r)) for s, l, r in ym]
     ym_starts, psg_starts = [e[0] for e in ym], [e[0] for e in psg]
     wm = min((ym[-1][0] + YM_PERIOD) if ym else 0, (psg[-1][0] + PSG_PERIOD) if psg else 0)
     frames, clipped = [], 0
     last_ym, last_psg = (0, 0), 0
+    level = None
     k = 0
     while window(k + 1) <= wm:
         lo, hi = window(k), window(k + 1)
-        ys = [(l, r) for s, l, r in ym[bisect.bisect_left(ym_starts, lo):bisect.bisect_left(ym_starts, hi)]]
-        ps = [lv for s, lv in psg[bisect.bisect_left(psg_starts, lo):bisect.bisect_left(psg_starts, hi)]]
-        if ys:
-            n = len(ys)
-            if rounding:
-                last_ym = ((sum(a for a, _ in ys) + n // 2) // n, (sum(b for _, b in ys) + n // 2) // n)
-            else:
-                last_ym = (trunc_div(sum(a for a, _ in ys), n), trunc_div(sum(b for _, b in ys), n))
-        if ps:
-            last_psg = trunc_div(sum(ps), len(ps)) * scale // PSG_FULL
+        y = mean(ym, ym_starts, YM_PERIOD, lo, hi, 2)
+        p = mean(psg, psg_starts, PSG_PERIOD, lo, hi, 1)
+        if y is not None:
+            last_ym = tuple(trunc_div(v * gain[0], gain[1]) for v in y)
+        if p is not None:
+            last_psg = p[0] * scale // PSG_FULL
+        mixed = [last_ym[0] + last_psg, last_ym[1] + last_psg]
+        if level is None:
+            level = [v * 512 for v in mixed]
         out = []
         for ch in (0, 1):
-            v = last_ym[ch] + last_psg
+            v = mixed[ch] - level[ch] // 512 if dc else mixed[ch]
+            level[ch] += v
             c = clip16(v)
             clipped += c != v
             out.append(c)
@@ -170,26 +183,36 @@ def main():
         check(w[0] == 0 and w[1] == 1218 and w[2] == 2436 and w[RATE] == MASTER and w[100000] == -(-100000 * MASTER // RATE),
               "window starts: T_0 = 0, T_1 = ceil(1217.5) = 1218, T_2 = ceil(2435.06) = 2436, T_44100 = one second of master ticks")
         cases = {
-            "silence (YM idle 0, PSG level 0)": (lambda i: (0, 0), lambda i: 0, (0, 0)),
-            "PSG constant full scale -> 8192 in both channels": (lambda i: (0, 0), lambda i: PSG_FULL, (8192, 8192)),
-            "PSG half scale 65,534 -> 4096": (lambda i: (0, 0), lambda i: 65534, (4096, 4096)),
-            "PSG level 1 -> floor(8192 / 131068) = 0": (lambda i: (0, 0), lambda i: 1, (0, 0)),
-            "FM constant (a DC offset is kept: no DC removal)": (lambda i: (-310, 275), lambda i: 0, (-310, 275)),
-            "FM + PSG add": (lambda i: (1000, -1000), lambda i: PSG_FULL, (9192, 7192)),
-            "FM positive saturation (counted per channel sample)": (lambda i: (32767, 32000), lambda i: PSG_FULL, (32767, 32767)),
-            "FM negative extreme has headroom for the unipolar PSG": (lambda i: (-32768, -32768), lambda i: PSG_FULL, (-24576, -24576)),
-            "FM beyond s16 is clipped on arrival (not a mix clip)": (lambda i: (40000, -40000), lambda i: 0, (32767, -32768)),
+            "silence (YM idle 0, PSG level 0)": (lambda i: (0, 0), lambda i: 0),
+            "a constant PSG level is removed by the DC blocker": (lambda i: (0, 0), lambda i: PSG_FULL),
+            "a constant FM offset (the YM2612's idle output) is removed": (lambda i: (-310, 275), lambda i: 0),
+            "a constant FM + PSG offset is removed": (lambda i: (1000, -1000), lambda i: PSG_FULL),
         }
-        for name, (yf, pf, expected) in cases.items():
+        for name, (yf, pf) in cases.items():
             ym, psg = natives(SPAN, yf, pf)
             res = h.run(script(ym, psg))
             ref, clipped = reference(ym, psg)
-            check(res["F"] == ref and len(ref) > 40 and set(res["F"]) == {expected} and int(res["mix"]["clipped"]) == clipped, name)
-        ym, psg = natives(SPAN, lambda i: (32767, 32000), lambda i: PSG_FULL)
+            check(res["F"] == ref and len(ref) > 40 and set(res["F"]) == {(0, 0)} and clipped == 0 and int(res["mix"]["clipped"]) == 0, name)
+        # levels: the value right after a step from silence is the whole step (the blocker has not moved yet), so the gains are visible
+        step_at = 20000
+        def step_of(yf, pf):
+            ym, psg = natives(SPAN, lambda i: yf if i * YM_PERIOD >= step_at else (0, 0), lambda i: pf if i * PSG_PERIOD >= step_at else 0)
+            res = h.run(script(ym, psg))
+            assert res["F"] == reference(ym, psg)[0]
+            return next(f for f in res["F"][step_at * RATE // MASTER + 2:])
+        near = lambda got, want: all(0 <= w - g <= w // 256 + 1 if w >= 0 else 0 <= g - w <= -w // 256 + 1 for g, w in zip(got, want))
+        check(near(step_of((0, 0), PSG_FULL), (16800, 16800)), "PSG full scale steps by 16,800 in both channels")
+        check(near(step_of((0, 0), 65534), (8400, 8400)), "PSG half scale steps by 8,400")
+        check(near(step_of((5376, -5376), 0), (8190, -8190)), "FM gain 195/128: one full-scale channel (5,376) steps by 8,190")
+        ym, psg = natives(SPAN, lambda i: (32767, -32768) if i * YM_PERIOD >= step_at else (0, 0), lambda i: 0)
         res = h.run(script(ym, psg))
-        check(int(res["mix"]["clipped"]) == 2 * int(res["mix"]["frames"]), "the clip counter counts every saturated channel sample (L and R)")
-        ym, psg = natives(SPAN, lambda i: (1000, 1000), lambda i: 1)
-        check(int(h.run(script(ym, psg))["mix"]["clipped"]) == 0, "no clip without saturation")
+        ref, clipped = reference(ym, psg)
+        check(res["F"] == ref and clipped > 0 and int(res["mix"]["clipped"]) == clipped and max(res["F"])[0] == 32767 and min(f[1] for f in res["F"]) == -32768,
+              "saturation is clipped and counted per channel sample")
+        ym, psg = natives(MASTER, lambda i: (0, 0), lambda i: PSG_FULL if i * PSG_PERIOD >= step_at else 0)
+        res = h.run(script(ym, psg, "interleaved"))
+        check(res["F"] == reference(ym, psg)[0] and res["F"][-1] == (0, 0) and res["F"][step_at * RATE // MASTER + 500][0] > 0,
+              "a held PSG step decays to exactly zero")
 
         # ---- tones, DAC steps, windows with several natives and empty windows ----
         def psg_square(i):
@@ -213,19 +236,14 @@ def main():
         ym = [(t, 100, 100) for t in range(0, 40000, YM_PERIOD)]
         psg = [(t, PSG_FULL) for t in range(0, 6000, PSG_PERIOD)] + [(t, 0) for t in range(30000, 40000, PSG_PERIOD)]
         res = h.run(script(ym, psg))
-        ref, _ = reference(ym, psg)
-        check(res["F"] == ref and ref[10][0] == 8192 + 100, "an empty window repeats the last decimated value of that source (PSG gap)")
-        # natives exactly on window boundaries (source natives keep their own 1,008-tick spacing): T_1 - 1 is in window 0; T_2 is in
-        # window 2, so window 1 is empty and repeats the last decimated value
-        assert -(-2 * MASTER // RATE) == 2436 and -(-3 * MASTER // RATE) == 3653
-        ym = [(0, 7, 7), (1217, 11, 11), (2436, 41, 41), (3653, 61, 61), (4661, 0, 0), (5669, 0, 0)]
+        check(res["F"] == reference(ym, psg)[0] and res["F"][10] == (0, 0), "a window no native covers repeats the last decimated value of that source (PSG gap)")
+        # weighting by covered ticks: window 0 is [0, 1218); the second native covers 210 of its ticks
+        assert -(-2 * MASTER // RATE) == 2436
+        ym = [(0, 0, 0), (1008, 1218, -1218)] + [(t, 1218, -1218) for t in range(2016, 6000, 1008)]
         psg = [(t, 0) for t in range(0, 6000, PSG_PERIOD)]
         res = h.run(script(ym, psg))
-        check(res["F"][:4] == [(9, 9), (9, 9), (41, 41), (30, 30)],
-              "boundary membership: T_1 - 1 joins window 0 (mean 9), an empty window repeats it, T_2 opens window 2 (41), T_3 opens window 3 with (61 + 0) / 2 = 30")
-        ym = [(0, -3, -3), (1008, -4, -4)] + [(t, 0, 0) for t in range(2016, 5000, 1008)]
-        res = h.run(script(ym, psg))
-        check(res["F"][0] == (-3, -3), "truncating division rounds toward zero (-7 / 2 = -3)")
+        # means: window 0 = 210 (x195/128 = 319), window 1 = 1218 (= 1855); frame 0 primes the blocker, so frame 1 is 1855 - 319
+        check(res["F"][:2] == [(0, 0), (1536, -1536)], "a window is the mean of what each native covers of it (210 then 1218), truncated, then scaled")
 
         # ---- order / chunk independence ----
         ym, psg = natives(900000, fm_wave, psg_square)
@@ -277,7 +295,8 @@ def main():
         real = h.run(script(ym, psg, "interleaved"), frames=False)["mix"]["sha"]
         check(real == digest_of(reference(ym, psg)[0]), "control baseline: the reference digest equals the mixer's")
         for label, kwargs in (("wrong output rate (48,000 Hz)", {"rate": 48000}), ("swapped channels", {"swap": True}),
-                              ("wrong PSG gain (4096 instead of 8192)", {"scale": 4096}), ("rounding instead of truncating means", {"rounding": True})):
+                              ("wrong PSG gain (8192 instead of 16800)", {"scale": 8192}), ("rounding instead of truncating means", {"rounding": True}),
+                              ("unity FM gain", {"gain": (1, 1)}), ("no DC blocker", {"dc": False}), ("unweighted (start-in-window) means", {"weighted": False})):
             check(digest_of(reference(ym, psg, **kwargs)[0]) != real, "mutation control fails the comparison: %s" % label)
         print("METRIC mixer frames=%s clipped=%s span=%s sha_stable=%s" % (outs["ym-first"]["frames"], outs["ym-first"]["clipped"], outs["ym-first"]["span"],
                                                                    len({m["sha"] for m in outs.values()}) == 1))
