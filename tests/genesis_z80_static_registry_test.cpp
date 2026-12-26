@@ -70,6 +70,24 @@ int main() {
             mixed_set.images[1].provenance.authority == segarecomp::ImageAuthority::bounded_build_time_materialization,
         "per-image authority in a mixed registry");
 
+  // ---- proven block copies: carry-over destinations are compiled from the copy's source ----------------------------------------
+  {
+    const std::uint8_t code[] = {0x21, 0x10, 0x00, 0x11, 0x00, 0x01, 0x01, 0x02, 0x00, 0xED, 0xB0, 0x18, 0xFE};  // LDIR $0010 -> $0100, 2 bytes
+    gz::Epoch e;
+    for (std::size_t i = 0; i < sizeof code; ++i) e.ram[i] = code[i];
+    e.ram[0x10] = 0xC9;
+    e.ram[0x11] = 0xC9;
+    for (std::size_t i = 0; i < 18; ++i) e.written[i >> 3] = static_cast<std::uint8_t>(e.written[i >> 3] | (1U << (i & 7U)));
+    gz::Registry carried;
+    (void)carried.add(e, ordinal);
+    check(gz::executable_images(carried, {}, true).images[0].bytes[0x100] == 0xC9, "a carry-over destination is compiled from the source");
+    check(gz::executable_images(carried).images[0].bytes[0x100] == 0x00, "without structural alternatives the snapshot is kept");
+    e.written[0x100 >> 3] = 1U;  // the 68K uploaded the destination itself
+    gz::Registry uploaded;
+    (void)uploaded.add(e, ordinal);
+    check(gz::executable_images(uploaded, {}, true).images[0].bytes[0x100] == 0x00, "an uploaded destination is kept as uploaded");
+  }
+
   // ---- the relations ---------------------------------------------------------------------------------------------------------
   gz::Registry same_a, same_b;
   (void)same_a.add(epoch(10, 40), ordinal, gz::Derivation::static_reconstruction, "rom_copy");

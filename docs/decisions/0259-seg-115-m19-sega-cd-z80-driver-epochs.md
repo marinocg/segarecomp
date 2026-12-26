@@ -147,3 +147,11 @@ Earthworm Jim SE, Model 1 BIOS V1.10, formatted-empty backup RAM, the M18 determ
 ## 9. Verdict
 
 **SCD_Z80_AUDIO_GO** for the authentic Earthworm Jim SE driver over the verified 19,999-frame window (pending the independent review and exact-head CI recorded in the backlog record): the game's sound driver is selected by its epoch, runs generated-native past its former fault, consumes the 68000's sound commands and writes the handshake the 68000 polls, programs the shared YM2612/PSG, the output reaches the existing 44.1 kHz stream, and the established gameplay path (frames, input stream, determinism) is unchanged. The smallest next blockers: static coverage of the BIOS driver's rewrite (no candidate is proven for that image), a reference run for the Z80/YM behaviour, and the FM/PSG level against CD-DA/PCM.
+
+## Amendment (SEG-175-T002): proven block copies
+
+A second driver copies its own routines with `LDIR` into Z80 RAM that the 68000 never uploaded, then calls them. The snapshot holds stale carry-over bytes there, so the
+guard faulted (`z80_code_mismatch`). Alternative forms do not fit: a block copy exceeds the pre-registered byte bound, which stays as it is. Instead, an `LDIR` reachable
+from reset whose source, destination and count are each one known value, with disjoint ranges inside RAM and a destination that holds no uploaded byte, is applied to the
+compiled image. Soundness is unchanged: the live-byte guard still decides, so a copy that does not happen as proven faults and nothing else is executed. The applied bytes
+are part of the registry identity and provenance. Same opt-in as the alternatives (`--z80-alternatives`, Sega CD build only).

@@ -271,6 +271,18 @@ int main() {
     check(zm::format_report(run(i), true) == zm::format_report(run(i), true), "H1: the report is deterministic");
     check(!zm::analyze(Image(100), zm::hardware_roots()).candidate_set_complete(), "H2: a wrong-sized image is rejected as incomplete");
   }
+  // ---- Proven block copies (LDIR with one known source, destination and count) ----
+  {
+    Image i = blank();
+    put(i, 0x0000, {0x21, 0x00, 0x01, 0x11, 0x20, 0x00, 0x01, 0x03, 0x00, 0xED, 0xB0, 0x18, 0xFE});  // LD HL,0100 ; LD DE,0020 ; LD BC,3 ; LDIR
+    const std::vector<zm::BlockCopy> c = zm::static_block_copies(i);
+    check(c.size() == 1 && c[0].site == 9 && c[0].source == 0x0100 && c[0].destination == 0x0020 && c[0].length == 3, "K1: a constant LDIR is one proven copy");
+    i[0x0005] = 0x01;  // destination $0120 ...
+    i[0x0007] = 0x21;  // ... and 33 bytes: the source range reaches it
+    check(zm::static_block_copies(i).empty(), "K2: overlapping ranges are not a proven copy");
+    put(i, 0x0000, {0x21, 0x00, 0x01, 0x11, 0x20, 0x00, 0x18, 0x00, 0x00, 0xED, 0xB0, 0x18, 0xFE});  // BC never loaded
+    check(zm::static_block_copies(i).empty(), "K3: an unknown count is not a proven copy");
+  }
   std::printf("%s\n", failures == 0 ? "ALL OK" : "FAILURES");
   return failures == 0 ? 0 : 1;
 }
