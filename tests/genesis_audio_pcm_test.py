@@ -47,33 +47,33 @@ def trunc_div(a, n):
     return -((-a) // n) if a < 0 else a // n
 
 
-def reference(ym, psg, final_ticks, rate=RATE, scale=8192, swap=False):
+def reference(ym, psg, final_ticks, rate=RATE, scale=16800, swap=False):
     """The frozen definition, restated independently. ym: [(l, r)] per native k; psg: [level] per tick j."""
     def window(k):
         return -(-k * MASTER // rate)
-    frames, clipped = [], 0
-    iy = ip = 0
-    last_ym, last_psg = (0, 0), 0
+
+    def mean(values, period, lo, hi):
+        total, ticks = 0, 0
+        for i in range(lo // period, min((hi - 1) // period + 1, len(values))):
+            w = min((i + 1) * period, hi) - max(i * period, lo)
+            total += values[i] * w
+            ticks += w
+        return trunc_div(total, ticks)
+
+    left, right = [clip16(v[0]) for v in ym], [clip16(v[1]) for v in ym]
+    frames, clipped, level = [], 0, None
     k = 0
     wm = min(len(ym) * YM_PERIOD, len(psg) * PSG_PERIOD)
     while window(k + 1) <= wm:
         lo, hi = window(k), window(k + 1)
-        ys, ps = [], []
-        while iy < len(ym) and iy * YM_PERIOD < hi:
-            if iy * YM_PERIOD >= lo:
-                ys.append((clip16(ym[iy][0]), clip16(ym[iy][1])))
-            iy += 1
-        while ip < len(psg) and ip * PSG_PERIOD < hi:
-            if ip * PSG_PERIOD >= lo:
-                ps.append(psg[ip])
-            ip += 1
-        if ys:
-            last_ym = (trunc_div(sum(a for a, _ in ys), len(ys)), trunc_div(sum(b for _, b in ys), len(ys)))
-        if ps:
-            last_psg = trunc_div(sum(ps), len(ps)) * scale // PSG_FULL
+        p = mean(psg, PSG_PERIOD, lo, hi) * scale // PSG_FULL
+        mixed = [trunc_div(mean(c, YM_PERIOD, lo, hi) * 195, 128) + p for c in (left, right)]
+        if level is None:
+            level = [v * 512 for v in mixed]
         out = []
         for ch in (0, 1):
-            v = last_ym[ch] + last_psg
+            v = mixed[ch] - level[ch] // 512
+            level[ch] += v
             out.append(clip16(v))
             clipped += clip16(v) != v
         frames.append(tuple(reversed(out)) if swap else tuple(out))

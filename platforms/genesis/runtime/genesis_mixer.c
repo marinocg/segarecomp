@@ -53,11 +53,26 @@ static void put_le16(uint8_t *out, int16_t value) {
   out[1] = (uint8_t)((uint16_t)value >> 8);
 }
 
+/* One channel of the DC blocker: the value minus the running level; the level moves 2^-GENESIS_MIXER_DC_SHIFT of the way to it. */
+static int32_t dc_block(int64_t *state, int32_t value) {
+  const int64_t one = INT64_C(1) << GENESIS_MIXER_DC_SHIFT;
+  const int64_t level = *state >= 0 ? *state / one : -((one - 1 - *state) / one); /* floor */
+  const int32_t out = (int32_t)(value - level);
+  *state += out;
+  return out;
+}
+
 static void emit_frame(GenesisMixer *mixer, const int32_t ym[2], const int32_t psg[2]) {
   uint8_t bytes[4];
   const uint64_t index = mixer->frames;
-  const int16_t left = clip16(ym[0] + psg[0], &mixer->clipped);
-  const int16_t right = clip16(ym[1] + psg[1], &mixer->clipped);
+  int16_t left, right;
+  if (!mixer->dc_primed) {
+    mixer->dc[0] = (int64_t)(ym[0] + psg[0]) * (INT64_C(1) << GENESIS_MIXER_DC_SHIFT);
+    mixer->dc[1] = (int64_t)(ym[1] + psg[1]) * (INT64_C(1) << GENESIS_MIXER_DC_SHIFT);
+    mixer->dc_primed = 1U;
+  }
+  left = clip16(dc_block(&mixer->dc[0], ym[0] + psg[0]), &mixer->clipped);
+  right = clip16(dc_block(&mixer->dc[1], ym[1] + psg[1]), &mixer->clipped);
   put_le16(bytes, left);
   put_le16(bytes + 2, right);
   genesis_sha256_update(&mixer->sha, bytes, (uint32_t)sizeof bytes);
@@ -106,6 +121,9 @@ static void close_window(GenesisMixer *mixer, GenesisMixerSource *s, int is_psg)
     if (is_psg) {  /* unipolar level scaled to 0..8192, equal in L and R */
       value[0] = (int32_t)(((uint64_t)value[0] * GENESIS_MIXER_PSG_SCALED_MAX) / SN76489_FULL_SCALE);
       value[1] = value[0];
+    } else {
+      value[0] = value[0] * GENESIS_MIXER_YM_GAIN_NUM / GENESIS_MIXER_YM_GAIN_DEN;
+      value[1] = value[1] * GENESIS_MIXER_YM_GAIN_NUM / GENESIS_MIXER_YM_GAIN_DEN;
     }
     s->last[0] = value[0];
     s->last[1] = value[1];
@@ -137,13 +155,19 @@ static void deliver(GenesisMixer *mixer, GenesisMixerSource *s, int is_psg, uint
     return;
   }
   while (mixer->fault == GENESIS_MIXER_FAULT_NONE && start >= s->window_end) close_window(mixer, s, is_psg);
-  if (mixer->fault != GENESIS_MIXER_FAULT_NONE) return;
-  s->sum[0] += a;
-  s->sum[1] += b;
-  ++s->count;
   s->watermark = start + period;
-  /* every window ending at or before the watermark has all of its natives */
-  while (mixer->fault == GENESIS_MIXER_FAULT_NONE && s->window_end <= s->watermark) close_window(mixer, s, is_psg);
+  while (mixer->fault == GENESIS_MIXER_FAULT_NONE) {
+    /* the part of [start, start + period) inside the current window (a period is shorter than a window, so there are at most two) */
+    const uint64_t end = s->watermark < s->window_end ? s->watermark : s->window_end;
+    const uint32_t ticks = (uint32_t)(end - start);
+    s->sum[0] += (int64_t)a * ticks;
+    s->sum[1] += (int64_t)b * ticks;
+    s->count += ticks;
+    if (s->window_end > s->watermark) break;
+    start = s->window_end;
+    close_window(mixer, s, is_psg); /* every window ending at or before the watermark has all of its natives */
+    if (start == s->watermark) break;
+  }
   pump(mixer);
 }
 

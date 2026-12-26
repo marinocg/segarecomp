@@ -6,9 +6,11 @@
  *   - the YM2612: one stereo sample per YM2612_MASTER_TICKS_PER_SAMPLE (ymfm range, clipped to int16 on arrival);
  *   - the PSG: one level per tick (240 master ticks), 0..SN76489_FULL_SCALE.
  * Output frame k covers master ticks [T_k, T_(k+1)), T_k = ceil(k x master / 44,100). Each source is decimated independently by an
- * integer box filter (the truncating mean of every native whose start lies in the window; an empty window repeats the source's last
- * decimated value, initially 0); the PSG mean is then scaled to 0..8192 (floor(mean x 8192 / 131,068)) and added equally to L and R;
- * the sum with the YM value saturates at the s16 range and every saturated channel sample is counted. A frame is produced only once
+ * integer box filter over TIME (ADR 0408): a native holds its value from its start for its period, and the window value is the
+ * truncating mean weighted by the ticks of the window each native covers (a window no native covers repeats the source's last
+ * decimated value, initially 0). The YM mean is then scaled by 195/128; the PSG mean is scaled to 0..16,800
+ * (floor(mean x 16,800 / 131,068)) and added equally to L and R. A one-pole DC blocker per channel (primed with the first frame, so a
+ * constant stream is zeros) follows; its output saturates at the s16 range and every saturated channel sample is counted. A frame is produced only once
  * BOTH sources are known to have delivered every native that starts inside its window (a source's `watermark` is the start of its
  * first undelivered native), so the stream is a pure function of the native streams and independent of how the host chunked, sliced
  * or synchronized execution. All state is plain integers; there is no host clock, no allocation and no I/O.
@@ -48,8 +50,8 @@ typedef struct GenesisMixerSource {
   uint64_t window;     /* index of the window being accumulated */
   uint64_t window_end; /* T_(window + 1) */
   uint64_t watermark;  /* start of the first native not yet delivered */
-  int64_t sum[2];
-  uint32_t count;
+  int64_t sum[2]; /* value x ticks */
+  uint32_t count;  /* ticks of the current window covered so far */
   int32_t last[2];
   uint32_t fifo_head, fifo_count;
   int32_t fifo[GENESIS_MIXER_FIFO_WINDOWS][2];
@@ -66,6 +68,8 @@ typedef struct GenesisMixer {
   uint64_t changes;    /* frames whose (L, R) differs from the previous frame */
   int16_t min_sample, max_sample, prev[2];
   uint8_t have_prev;
+  int64_t dc[2];     /* DC blocker: the running level x 2^GENESIS_MIXER_DC_SHIFT */
+  uint8_t dc_primed; /* 0 until the first frame sets the level */
   GenesisMixerFault fault;
   GenesisSha256 sha; /* the runtime's SHA-256 (runtime.h) */
   GenesisSha256 range_sha;
