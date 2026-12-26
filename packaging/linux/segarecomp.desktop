@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Segarecomp
+Comment=Play your Sega games as native programs
+Exec=Segarecomp
+Icon=segarecomp
+Terminal=false
+Categories=Game;Emulator;
