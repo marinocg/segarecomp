@@ -578,6 +578,22 @@ bool read_hv(GenesisRuntime &r, uint32_t address, GenesisAccessWidth width, uint
   return genesis_route_access(&r, address, width, GENESIS_ACCESS_READ, value, &stop) == GENESIS_ACCESS_OK;
 }
 
+// A host whose vertical blank is not at the Genesis product's phase (NTSC Sega CD): the V counter and status bit 3 change at ITS onset.
+void test_host_vblank_phase() {
+  const uint64_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE, frame = GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
+  auto r = make_runtime();
+  uint32_t v = 0, status = 0;
+  r->devices.vdp.registers[1] = 0x04;
+  r->devices.vdp.registers[12] = 0x81;
+  r->video.onset_phase = 7 * line + 123;
+  r->scheduler.master_ticks = frame + r->video.onset_phase;
+  check(read_hv(*r, 0xC00008, GENESIS_ACCESS_BYTE, &v) && v == 0xE0u, "V counter is 224 at the host's blanking onset");
+  check(read_hv(*r, 0xC00004, GENESIS_ACCESS_WORD, &status) && (status & 8u) != 0u, "status bit 3 is set at the host's blanking onset");
+  r->scheduler.master_ticks -= line;
+  check(read_hv(*r, 0xC00008, GENESIS_ACCESS_BYTE, &v) && v == 0xDFu, "V counter is 223 one line before the host's blanking onset");
+  check(read_hv(*r, 0xC00004, GENESIS_ACCESS_WORD, &status) && (status & 8u) == 0u, "status bit 3 is clear one line before the host's blanking onset");
+}
+
 void test_hv_counter() {
   const uint64_t line = GENESIS_NTSC_MASTER_TICKS_PER_LINE;
   auto r = make_runtime();
@@ -657,6 +673,7 @@ int main() {
   test_hint_stop_wake();
   test_status_hblank_and_field_bits();
   test_hv_counter();
+  test_host_vblank_phase();
   test_hblank_exact_edges();
   test_region_profiles_and_version_register();
   test_region_sensitive_guest_branches();

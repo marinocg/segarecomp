@@ -106,6 +106,13 @@ int main(void) {
   m = calloc(1U, sizeof *m);
   if (m == NULL) return 2;
 
+  /* ---- controller ports: serial registers ($A1000F-$A1001F), no serial device attached ---- */
+  fresh();
+  v = 0U;
+  row(scd_main_device_access(m, 0xA1000FU, 1U, 1, &v, 0xFF0000U) == 0 && scd_main_device_access(m, 0xA1001EU, 2U, 1, &v, 0xFF0000U) == 0 &&
+          m->ignored_writes == 2U && m->stop.stop_class == SCD_STOP_NONE,
+      "main writes to the serial registers are accepted and ignored");
+
   /* ---- 2M ownership ---- */
   fresh();
   row(main_read_byte(0x03) == 0x01U && sub_read_byte(0x03) == 0x01U, "2M power-on: RET=1 DMNA=0 read on both sides");
