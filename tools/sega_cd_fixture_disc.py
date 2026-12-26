@@ -401,7 +401,7 @@ def fixture_negative(kind):
         main = Asm(IP_BASE)
         expected = {}
         if kind == "ga_register":
-            sub.move("w", imm(1), absl(GA_SUB + 0x4C))  # font data registers: not modelled
+            sub.move("b", imm(1), absl(GA_SUB + 0x67))  # a byte no register of the model owns
             sub.stop(0x2700)
             main_start_sub(main, SP_BASE)
             main.move("w", imm(1), absl(GA_MAIN + 0x30))  # unused main offset: the write is ignored (GPGX)
@@ -696,7 +696,7 @@ def fixture_subside(options):
     negative_cases = [
         (1, "gate_array_register_unsupported", 0xFF800D, 1, 0, "stopwatch byte read", lambda: sub.move("b", absl(GA_SUB + 0x0D), d(0))),
         (2, "gate_array_register_unsupported", 0xFF800C, 1, 1, "stopwatch byte write", lambda: sub.move("b", imm(1), absl(GA_SUB + 0x0C))),
-        (3, "pcm_unsupported", 0xFF0001, 1, 0, "PCM register read (ENV; only the address pointers are readable)", lambda: sub.move("b", absl(0xFF0001), d(0))),
+        (3, "pcm_unsupported", 0xFF0000, 1, 0, "PCM byte read on the unused (even) lane", lambda: sub.move("b", absl(0xFF0000), d(0))),
         (4, "gate_array_register_unsupported", 0xFF805A, 1, 1, "graphics byte write", lambda: sub.move("b", imm(1), absl(GA_SUB + 0x5A))),
         (5, "gate_array_register_unsupported", 0xFF805A, 2, 0, "graphics parameter read", lambda: sub.move("w", absl(GA_SUB + 0x5A), d(0))),
         (6, "cdc_destination_unsupported", 0xFF8008, 0, 0, "CDC host-data byte write", lambda: sub.move("b", imm(1), absl(GA_SUB + 0x08))),

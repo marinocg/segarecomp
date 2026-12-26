@@ -254,8 +254,14 @@ static void peripheral_reset(void) {
 
 static void fail_closed(void) {
   uint32_t v = 0U;
-  const uint32_t classes[] = {0x00U, 0x07U, 0x08U, 0x0FU, 0x20U, 0x7FU, 0x1000U, 0x1010U, 0x1011U, 0x1FFFU};
+  const uint32_t write_only[] = {0x00U, 0x07U, 0x08U, 0x0FU};
+  const uint32_t classes[] = {0x20U, 0x7FU, 0x1000U, 0x1010U, 0x1011U, 0x1FFFU};
   unsigned i;
+  for (i = 0; i < sizeof write_only / sizeof write_only[0]; ++i) {
+    fresh();
+    v = 0U;
+    check(rd(10U, write_only[i], &v) == 0 && v == 0xFFU, "a write-only register reads as $FF");
+  }
   for (i = 0; i < sizeof classes / sizeof classes[0]; ++i) {
     fresh();
     check(rd(10U, classes[i], &v) != 0 && machine->stop.stop_class == SCD_STOP_PCM_UNSUPPORTED, "non-pointer chip reads are the typed stop");

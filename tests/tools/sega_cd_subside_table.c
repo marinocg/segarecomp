@@ -271,9 +271,12 @@ int main(void) {
   {
     const ScdPcm before = m->pcm;
     int stop;
-    stop = bus_read(0xFF0001U, 1U, &v);
+    v = 0U;
+    row(bus_read(0xFF0001U, 1U, &v) == 0 && v == 0xFFU && memcmp(&before, &m->pcm, sizeof before) == 0,
+        "PCM: a read of a write-only register (ENV, $FF0001) returns $FF and mutates nothing");
+    stop = bus_read(0xFF0000U, 1U, &v);
     row(stop == SCD_STOP_PCM_UNSUPPORTED && memcmp(&before, &m->pcm, sizeof before) == 0,
-        "PCM: a read of any register but the channel address pointers (ENV, $FF0001) is the typed stop pcm_unsupported and mutates nothing");
+        "PCM: a byte read on the unused (even) lane is the typed stop pcm_unsupported and mutates nothing");
     scd_read(m, SCD_SUB, 0xFF2001U, 1U, &v, 0x6B00U);
     row(m->stop.stop_class == SCD_STOP_PCM_UNSUPPORTED && m->stop.cpu == SCD_SUB && m->stop.pc == 0x6B00U && m->stop.address == 0xFF2001U &&
             m->stop.width == 1U && m->stop.is_write == 0U,

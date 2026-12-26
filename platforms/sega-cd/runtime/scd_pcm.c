@@ -279,6 +279,11 @@ int scd_pcm_access(ScdMachine *m, uint32_t offset, uint32_t width, int is_write,
      * read changes nothing (no synchronization). */
     const uint32_t chip = (offset >> 1) & 0x1FFFU;
     uint32_t byte;
+    if (width == 1U && (offset & 1U) && chip < 0x10U) { /* a write-only register: the reference (GPGX pcm_read, "illegal access") returns $FF */
+      *value = 0xFFU;
+      scd_log(m, 0x3AU, offset, 0xFFU);
+      return 0;
+    }
     if ((width == 1U && !(offset & 1U)) || !scd_pcm_is_pointer(chip)) return scd_pcm_unsupported(m, offset, width, 0, pc);
     scd_pcm_sync(m, m->now);
     byte = (m->pcm.addr[(chip >> 1) & 7U] >> ((chip & 1U) ? 19 : 11)) & 0xFFU;
