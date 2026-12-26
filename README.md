@@ -130,11 +130,13 @@ More: [widescreen and patches overview](docs/product/widescreen-and-patches.md),
 The [Releases](../../releases) page provides experimental desktop launcher archives
 for Windows (`segarecomp-<version>-windows-x86_64.zip`), Linux
 (`-linux-x86_64.tar.gz`), and Apple Silicon macOS (`-macos-arm64.zip`).
+From the release after v0.13.0 there is also a Windows installer (`-windows-x86_64-setup.exe`, per user, no administrator rights; it is not code-signed,
+so SmartScreen may ask before the first run) and a Linux AppImage (`-linux-x86_64.AppImage`: make it executable and open it).
 Check the downloaded archive against `SHA256SUMS.txt`.
 
 ### From a game image you own to playing
 
-1. Extract the archive and open **Segarecomp** (`Segarecomp.exe`, `Segarecomp.app` or `./Segarecomp`, depending on your platform).
+1. Run the installer or AppImage, or extract the archive, and open **Segarecomp** (`Segarecomp.exe`, `Segarecomp.app` or `./Segarecomp`, depending on your platform).
 2. Choose **Add game**: drop your game files into the window or select **Choose files...** (Genesis `.md/.bin/.gen/.smd` and Master System `.sms`, or a `.zip` holding exactly one; a Sega CD disc is added from its `.cue` file, and the review asks for your own BIOS image or, for a US disc, offers the experimental Segarecomp firmware, which needs no BIOS; a Saturn disc as `.chd`, `.cue` or `.iso`, whose recompilation map is found by itself and whose BIOS you are asked for once). Segarecomp inspects every file first and shows a **review** (valid, needs a choice, already in your library, cannot be added); nothing is added until you decide.
 3. Choose **Add & install** (or **Add only** and install later from the game's page). Installing builds the native program on this computer, one game at a time, and can be cancelled; the first build can take several minutes (a Sega CD disc, much longer) and an unchanged game starts immediately. Then **Play** (or **Install & play** on a game that is not installed yet). Per-game choices (build mode, region, Master System mapper, mods) are on the game's page under **Game settings** and **Mods**.
 4. Play. **Esc** (or the gamepad's Back button) opens the pause menu: Save State, Load State, Rewind, Quick Settings, Video & Display, Controls, Audio, System. Closing the window returns to the launcher.
