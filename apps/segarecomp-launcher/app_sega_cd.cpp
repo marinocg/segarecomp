@@ -194,7 +194,7 @@ void App::scd_start_build(const std::string &id) {
     request.mode = mode == "file_first" ? ScdBuildMode::file_first : mode == "optimized" ? ScdBuildMode::optimized : ScdBuildMode::compatibility;
     request.default_mode = scd::build_mode_is_default(entry->sega_cd);
   }
-  {   // ADR 0404: the disc's recompilation map. As for the other consoles, the official catalog is asked only when the online catalog is on; scripted runs never reach a real network.
+  {   // ADR 0407: the disc's recompilation map. As for the other consoles, the official catalog is asked only when the online catalog is on; scripted runs never reach a real network.
     remote::Transport transport;
     if (catalog_enabled() && (SDL_getenv("SEGARECOMP_CATALOG_FIXTURE") != nullptr || (script_.empty() && !autoplay_ && shot_path_.empty()))) transport = catalog_transport();
     request.map = [library = library_dir_, cue = request.cue, transport] { return maps::for_disc(library, cue, transport); };

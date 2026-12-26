@@ -1,6 +1,6 @@
 #pragma once
 
-// A Sega CD recompilation map (docs/product/sega-cd-recompilation-map.md, ADR 0404): where the code of one exact disc lies, by file digest and offset range.
+// A Sega CD recompilation map (docs/product/sega-cd-recompilation-map.md, ADR 0407): where the code of one exact disc lies, by file digest and offset range.
 //
 // The document holds NO bytes of the game. It is data without authority: it can only narrow what the file-first build compiles from a file it names. A file
 // it does not name is compiled as without a map; code it leaves out stops the program with the typed `entry_not_compiled` family.

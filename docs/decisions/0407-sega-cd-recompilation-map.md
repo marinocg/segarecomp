@@ -1,4 +1,4 @@
-# ADR 0404 · Sega CD recompilation maps
+# ADR 0407 · Sega CD recompilation maps
 
 - Status: accepted
 - Date: 2026-12-25

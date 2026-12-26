@@ -244,7 +244,7 @@ int headless(int argc, char **argv) {
 // `saves=imported|unchanged|refused reason=<code> files=<n> from=<entry> kept=<file name>`; exit 0 copied or already identical, 5 refused. --replace-saves confirms that the game's own saves are
 // replaced (they are kept beside it first). Refused while another Segarecomp is open: it may be running or building one of the two games.
 int sega_cd_headless(int argc, char **argv) {
-  std::string map_arg = "local";   // ADR 0404: a map beside the CUE or installed in the library; `online` also asks the official catalog
+  std::string map_arg = "local";   // ADR 0407: a map beside the CUE or installed in the library; `online` also asks the official catalog
   fs::path bios, cue, program, record, replay, report_path;
   bool native_firmware = false, windowless = false, build = false, experimental_m3 = false, file_first = false, compatibility = false, replace_saves = false;
   std::string saves_from;

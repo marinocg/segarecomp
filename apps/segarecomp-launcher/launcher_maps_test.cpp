@@ -61,7 +61,7 @@ int main() {
   const std::string base = maps::catalog_url(*maps::platform("genesis"));
   expect(base == "https://marinocg.github.io/segarecomp-patches/maps/genesis/", "the official folder: " + base);
   expect(maps::platform("master-system") == nullptr && maps::ensure(library, "master-system", game, rom, {}, progress).found == maps::Found::none, "a console without maps has none");
-  {   // ADR 0404: a Sega CD map is kept by the digest of the disc's data track, and only for that disc
+  {   // ADR 0407: a Sega CD map is kept by the digest of the disc's data track, and only for that disc
     const std::string scd = R"({"format":"segarecomp-recompilation-map","schema":1,"platform":"sega-cd","identity":{"disc":")" + game +
                             R"("},"provenance":{"tool":"test","tool_version":"1","human_reviewed":false,"evidence":"mixed"},"sources":[{"id":"f0","kind":"disc-file","size":"0x800","sha256":")" + other +
                             R"("}],"code":[{"source":"f0","ranges":[["0x0","0x100"]]}]})";

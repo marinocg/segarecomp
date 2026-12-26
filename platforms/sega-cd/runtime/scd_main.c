@@ -721,7 +721,7 @@ static int scd_program_run(const ScdProgram *program, const ScdOverlayProgram *o
     else if (live_host != NULL && strcmp(flag, "--record-input") == 0) record_path = value; /* SEG-078-T001 */
     else if (strcmp(flag, "--dump-dir") == 0) dump_dir = value;           /* SEG-064-T004 diagnostics (local only) */
     else if (strcmp(flag, "--coverage") == 0) coverage_path = value;
-    else if (strcmp(flag, "--image-coverage") == 0) image_coverage_path = value; /* ADR 0404: the offsets of each disc file that ran (local) */
+    else if (strcmp(flag, "--image-coverage") == 0) image_coverage_path = value; /* ADR 0407: the offsets of each disc file that ran (local) */
     else if (strcmp(flag, "--access-trace") == 0) trace_path = value;
     else if (strcmp(flag, "--event-log") == 0) event_path = value;
     else if (strcmp(flag, "--pcm-trace") == 0) pcm_trace_path = value; /* SEG-102 diagnostic (local only) */

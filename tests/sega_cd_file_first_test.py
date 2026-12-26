@@ -109,7 +109,7 @@ def covered(program, fx, choice, out):
 
 
 def maps(tmp, cache, fx, mark, prog, info):
-    """ADR 0404: a recompilation map narrows the compiled files, never adds to them, and is checked against the disc."""
+    """ADR 0407: a recompilation map narrows the compiled files, never adds to them, and is checked against the disc."""
     disc, sizes = disc_files(fx)
     reached = {choice: covered(prog, fx, choice, tmp / ("cov%d" % choice)) for choice in (0, 2, 3)}
     modules = {choice: [sha for sha in reached[choice] if sha in sizes] for choice in (0, 2, 3)}

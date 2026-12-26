@@ -38,7 +38,7 @@ Checked check_disc(std::string_view text) {   // ADR 0384: a Saturn disc, by the
           {}, parsed.map->firmware, roots};
 }
 
-Checked check_scd_disc(std::string_view text) {   // ADR 0404: a Sega CD disc, by the digest of its data track; the map names ranges of the disc's files
+Checked check_scd_disc(std::string_view text) {   // ADR 0407: a Sega CD disc, by the digest of its data track; the map names ranges of the disc's files
   const auto parsed = segarecomp::disc_map::parse(text);
   if (!parsed.map) return {{}, {}, parsed.error, {}, 0};
   std::size_t ranges = 0;

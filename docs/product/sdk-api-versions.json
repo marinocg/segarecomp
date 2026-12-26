@@ -411,7 +411,7 @@
      "tier": "beta",
      "sha256": "163e821cac1a16ae99c96fb1eb501053868ea0e360bc68ace2f5e76cd16cbd54",
      "change": "additive",
-     "note": "sega-cd emit/build accept --recompilation-map and a .chd wherever a .cue is taken; built Sega CD programs accept --image-coverage (ADR 0404)"
+     "note": "sega-cd emit/build accept --recompilation-map and a .chd wherever a .cue is taken; built Sega CD programs accept --image-coverage (ADR 0407)"
     }
    ]
   },

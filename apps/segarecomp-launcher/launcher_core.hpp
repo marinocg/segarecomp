@@ -379,7 +379,7 @@ struct ScdBuildRequest {
   std::filesystem::path package;
   std::string package_identity;
   bool edits_disc = false;
-  // ADR 0404: the recompilation map of this disc, or "" for none. Asked on the build's own thread (it may reach the official catalog), only for a File-first build of the user's own disc; a
+  // ADR 0407: the recompilation map of this disc, or "" for none. Asked on the build's own thread (it may reach the official catalog), only for a File-first build of the user's own disc; a
   // disc without a map is built as before.
   std::function<std::filesystem::path()> map;
 };

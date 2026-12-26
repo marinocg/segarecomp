@@ -359,7 +359,7 @@ bool static_extent_is_proven(const segarecomp::DiscImage &disc, scd::Processor p
 struct FileFirstRequest {
   bool enabled = false;
   scd::FileFirstPolicy policy = scd::FileFirstPolicy::structural;
-  std::string map_path;   // ADR 0404: `--recompilation-map`; "" = none
+  std::string map_path;   // ADR 0407: `--recompilation-map`; "" = none
   scd::FileFirstLimits limits;
   // SEG-148-T015 (ADR 0361), used by `mod disc-build` only: files (track-1 byte offset, length) whose compiled image the report states, and, for a patched disc, the base the main CPU may bind them at (0 = only report).
   struct File { std::uint32_t offset, length, main_base; };
@@ -571,7 +571,7 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
   if (file_first.enabled) {  // SEG-100: the candidate files are chosen from the verified disc by the generic policy, compiled before launch, bound at run time
     selection = scd::select_file_first_images(disc, file_first.policy, file_first.limits);
     if (selection.enumeration != scd::FileCandidateError::none) return bad("file_first", scd::file_candidate_error_name(selection.enumeration));
-    if (!file_first.map_path.empty()) {   // ADR 0404: the map narrows what this selection compiles; it is checked against this disc and never adds code
+    if (!file_first.map_path.empty()) {   // ADR 0407: the map narrows what this selection compiles; it is checked against this disc and never adds code
       std::ifstream in(file_first.map_path, std::ios::binary);
       std::string text(segarecomp::disc_map::kMaxBytes + 1U, '\0');
       in.read(text.data(), static_cast<std::streamsize>(text.size()));
@@ -704,7 +704,7 @@ int emit(int argc, char **argv) {
       if (value != "all" && value != "structural") { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
       file_first.enabled = true;
       file_first.policy = value == "all" ? scd::FileFirstPolicy::all : scd::FileFirstPolicy::structural;
-    } else if (arg == "--recompilation-map" && i + 1 < argc) {   // ADR 0404
+    } else if (arg == "--recompilation-map" && i + 1 < argc) {   // ADR 0407
       file_first.map_path = argv[++i];
     } else if (arg == "--file-first-max-bytes" && i + 1 < argc) {
       const auto v = parse_u32(argv[++i]);

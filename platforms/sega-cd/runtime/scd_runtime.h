@@ -917,7 +917,7 @@ const ScdDynamicProgram *scd_dynamic_registered_program(const ScdMachine *m);
 int scd_dynamic_binding_permitted(const ScdDynamicImage *image, uint32_t cpu, uint32_t base);
 void scd_dynamic_attach(ScdMachine *m);
 void scd_dynamic_release(ScdMachine *m);
-int scd_dynamic_write_coverage(const ScdMachine *m, const char *path);   /* ADR 0404 diagnostic */
+int scd_dynamic_write_coverage(const ScdMachine *m, const char *path);   /* ADR 0407 diagnostic */
 void scd_dynamic_report(const ScdMachine *m, FILE *out);
 
 /* --- machine ---------------------------------------------------------------------------------------------------------------- */

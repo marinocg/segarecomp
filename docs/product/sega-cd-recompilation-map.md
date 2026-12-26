@@ -1,6 +1,6 @@
 # Sega CD recompilation maps
 
-A map tells `sega-cd build` where the code is in a disc's files, so the data is not compiled (ADR [0404](../decisions/0404-sega-cd-recompilation-map.md)). It makes a build
+A map tells `sega-cd build` where the code is in a disc's files, so the data is not compiled (ADR [0407](../decisions/0407-sega-cd-recompilation-map.md)). It makes a build
 smaller and faster. It never adds code, and a file it does not name compiles as without it.
 
 ```sh

@@ -121,7 +121,7 @@ void scd_dynamic_release(ScdMachine *m) {
   }
 }
 
-/* ADR 0404: what a map producer needs - for every image through which code retired, one line per source offset: "<sha256 of the image> <offset hex>".
+/* ADR 0407: what a map producer needs - for every image through which code retired, one line per source offset: "<sha256 of the image> <offset hex>".
  * The offsets are the ones scd_dyn_account already notes, so recording costs nothing more. */
 int scd_dynamic_write_coverage(const ScdMachine *m, const char *path) {
   const ScdDynamicProgram *p = scd_dyn_registered;

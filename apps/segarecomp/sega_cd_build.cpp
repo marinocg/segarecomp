@@ -84,7 +84,7 @@ struct Options {
   std::vector<std::string> emit_args;   // tests only: extra arguments forwarded to every `emit` (e.g. a manual `--disc-image` extent that shadows an address)
   std::string file_first;   // SEG-100 (ADR 0221): "" = off, else the candidate policy (all|structural) of the file-first dynamic images; `auto` (ADR 0363) is resolved before the first emission
   std::string file_first_max_bytes, file_first_max_offsets;
-  fs::path recompilation_map;   // ADR 0404: narrows the file-first images; "" = none
+  fs::path recompilation_map;   // ADR 0407: narrows the file-first images; "" = none
   std::vector<std::pair<std::string, std::string>> file_first_files;   // SEG-148-T015 (`mod disc-build`): --file-first-witness / --file-first-bind, forwarded to every emission
   bool boot_fixtures = false;     // SEG-113, tests only: `--boot-fixture-profiles 1` lets a tagged project fixture BIOS match (an assumed, unverified contract); never set by the product
   bool z80_audio = true;          // SEG-115 (ADR 0259): `--z80-audio 0` is the control: no YM2612/PSG devices (as M18: their accesses are accepted and discarded)
@@ -958,7 +958,7 @@ class Builder {
       for (const auto &[key, value] : o_.file_first_files) cmd.insert(cmd.end(), {key, value});
       if (o_.jobs != 0U) cmd.insert(cmd.end(), {"--jobs", std::to_string(o_.jobs)});
     }
-    if (!o_.recompilation_map.empty()) cmd.insert(cmd.end(), {"--recompilation-map", o_.recompilation_map.string()});   // ADR 0404: the emitter checks it against the disc
+    if (!o_.recompilation_map.empty()) cmd.insert(cmd.end(), {"--recompilation-map", o_.recompilation_map.string()});   // ADR 0407: the emitter checks it against the disc
     for (const auto &a : admits) { cmd.push_back("--admit"); cmd.push_back(a); }
     if (o_.main_z80) cmd.insert(cmd.end(), {"--main-z80", "1"});   // SEG-114
     if (!o_.variant_identity.empty()) cmd.insert(cmd.end(), {"--variant-identity", o_.variant_identity});

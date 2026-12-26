@@ -59,7 +59,7 @@ struct FileFirstSelection {
 // (closure-valid offsets per byte), ties by ascending logical block.
 [[nodiscard]] FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPolicy policy, const FileFirstLimits &limits);
 
-// ADR 0404: what a recompilation map left of a selection.
+// ADR 0407: what a recompilation map left of a selection.
 struct DiscMapApplied {
   std::uint64_t files_named{};      // selected images the map names
   std::uint64_t files_dropped{};    // of those, images with no offset left
