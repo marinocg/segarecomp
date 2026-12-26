@@ -118,12 +118,34 @@ AddOutcome Registry::add(const Epoch& epoch, std::uint32_t& bound_ordinal, Deriv
   image.content = content_digest(epoch.ram);
   image.signature = signature;
   image.ram = epoch.ram;
+  image.written = epoch.written;
   image.derivation = derivation;
   image.proof = std::string(proof);
   images_.push_back(image);
   bound_ordinal = last_bound_ = image.ordinal;
   return AddOutcome::added;
 }
+
+namespace {
+
+// A driver may move its own routines into bytes the 68K never wrote (LDIR with constant operands) before it calls them. Those destination
+// bytes are stale carry-over in the snapshot, so they are compiled from the copy's source instead. The live-byte guard still decides: if the
+// copy did not happen as proven, the entry faults; no other bytes are ever executed.
+std::array<std::uint8_t, kRamBytes> with_proven_copies(const Image& image, std::size_t& copied) {
+  std::array<std::uint8_t, kRamBytes> out = image.ram;
+  for (const cpu::z80::mutation::BlockCopy& copy :
+       cpu::z80::mutation::static_block_copies(std::vector<std::uint8_t>(image.ram.begin(), image.ram.end()))) {
+    bool carried = true;
+    for (std::size_t i = copy.destination; i < static_cast<std::size_t>(copy.destination) + copy.length; ++i)
+      carried = carried && ((image.written[i >> 3] >> (i & 7)) & 1) == 0;
+    if (!carried) continue;
+    std::copy_n(image.ram.begin() + copy.source, copy.length, out.begin() + copy.destination);
+    copied += copy.length;
+  }
+  return out;
+}
+
+}  // namespace
 
 ExecutableImageSet executable_images(const Registry& registry, const ImageProducer& producer, bool structural_alternatives,
                                      AlternativesSummary* summary) {
@@ -135,8 +157,10 @@ ExecutableImageSet executable_images(const Registry& registry, const ImageProduc
   for (const Image& image : registry.images()) {
     ExecutableImage out;
     out.id = ImageId{image.ordinal};
-    out.bytes.assign(image.ram.begin(), image.ram.end());
-    out.bytes.insert(out.bytes.end(), image.ram.begin(), image.ram.end());  // the 8 KiB RAM is mirrored at $2000
+    std::size_t copied = 0;
+    const std::array<std::uint8_t, kRamBytes> ram = structural_alternatives ? with_proven_copies(image, copied) : image.ram;
+    out.bytes.assign(ram.begin(), ram.end());
+    out.bytes.insert(out.bytes.end(), ram.begin(), ram.end());  // the 8 KiB RAM is mirrored at $2000
     out.mappings.push_back({0x0000, 0, static_cast<std::uint32_t>(kWindowBytes)});
     const bool reconstructed = image.derivation == Derivation::static_reconstruction;
     out.provenance.authority = reconstructed ? ImageAuthority::static_proof : producer.authority;
@@ -150,7 +174,7 @@ ExecutableImageSet executable_images(const Registry& registry, const ImageProduc
     out.verification = ImageVerification::structural;
     if (structural_alternatives) {
       const cpu::z80::mutation::AlternativeSet found =
-          cpu::z80::mutation::static_byte_alternatives(std::vector<std::uint8_t>(image.ram.begin(), image.ram.end()));
+          cpu::z80::mutation::static_byte_alternatives(std::vector<std::uint8_t>(ram.begin(), ram.end()));
       if (found.bound_exceeded) ++totals.images_over_bound;
       if (!found.bytes.empty()) {
         for (std::size_t mirror = 0; mirror < kWindowBytes / kRamBytes; ++mirror)
@@ -167,6 +191,11 @@ ExecutableImageSet executable_images(const Registry& registry, const ImageProduc
       } else if (found.bound_exceeded) {
         out.provenance.evidence.push_back({"byte_alternatives", "dropped_over_bound"});
       }
+    }
+    if (copied != 0) {  // part of the generated code, hence of the registry identity
+      out.provenance.evidence.push_back({"proven_block_copy_bytes", std::to_string(copied)});
+      append_u32(identity_bytes, image.ordinal);
+      identity_bytes.insert(identity_bytes.end(), ram.begin(), ram.end());
     }
     set.images.push_back(std::move(out));
   }

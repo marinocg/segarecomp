@@ -71,7 +71,17 @@ struct Candidate {
   bool structural() const;           // some change is not payload_only
 };
 
+// A forward block copy (LDIR) whose source, destination and count are each one statically known value and lie, disjoint, inside the RAM:
+// a driver that moves its own routines into place before it calls them.
+struct BlockCopy {
+  std::uint16_t site{};
+  std::uint16_t source{};
+  std::uint16_t destination{};
+  std::uint16_t length{};
+};
+
 struct Report {
+  std::vector<BlockCopy> block_copies;  // by site address
   // reachability
   unsigned reachable_starts{};
   unsigned steps{};
@@ -124,5 +134,8 @@ struct AlternativeSet {
 // Runs `analyze` with the hardware roots and keeps the exact (destination, value) candidates that change some start of the image.
 // A width-2 store contributes both bytes. Deterministic; executes nothing.
 AlternativeSet static_byte_alternatives(const std::vector<std::uint8_t>& ram, const AlternativeLimits& limits = {});
+
+// The proven block copies reachable from the hardware roots, by site address. Deterministic; executes nothing.
+std::vector<BlockCopy> static_block_copies(const std::vector<std::uint8_t>& ram);
 
 }  // namespace segarecomp::cpu::z80::mutation

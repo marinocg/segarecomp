@@ -11,6 +11,8 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **Report how this game runs** (the game's menu, and beside a failure) opens a filled-in form on GitHub in your browser. Nothing is sent until you submit it.
 * **Add folder** on the Add game page, or drop a folder on the window: the games inside it go to the usual review.
 * **Play time** for each game, and **What works?** on the Add game page lists games that have been run.
+* **Sega CD sound drivers that move their own routines into place no longer lose sound or freeze** (seen as a black screen in one game): a block copy with
+  statically known operands is compiled from its source.
 * **Two Sega CD fixes for NTSC discs.** The line counter, the blank status bits and the sound processor's frame interrupt now follow the Sega CD machine's own vertical
   blank, not the cartridge console's; a game that waits for a late line no longer freezes. Writes to the controller ports' serial registers are accepted and ignored.
 * **Sega CD mods can rumble the gamepad and change second-processor memory** (`output.rumble`, `memory.write.sub.prg_ram`), and the Sega CD viewer offers **Dither Blending** (ADR 0406).

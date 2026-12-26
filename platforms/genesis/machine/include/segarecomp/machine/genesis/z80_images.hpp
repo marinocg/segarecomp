@@ -63,6 +63,7 @@ struct Image {
   Digest content{};
   Digest signature{};
   std::array<std::uint8_t, kRamBytes> ram{};  // the snapshot the image was compiled from
+  std::array<std::uint8_t, kBitmapBytes> written{};  // the bytes of it that the 68K wrote for this image (the rest is carry-over)
   Derivation derivation = Derivation::runnable_epoch_snapshot;
   std::string proof;  // static_reconstruction only: the name of the strongest proof mechanism (static_proof_name of z80_static_producer.hpp)
 };
