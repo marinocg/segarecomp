@@ -32,6 +32,7 @@ struct GenesisSdl3Viewer {
   struct PadLine { uint64_t poll; uint16_t actions; } pad_script[1024];
   size_t pad_count, pad_next;
   uint64_t polls;
+  uint64_t host_quit_poll;           /* script letter E; 0 = none */
   GenesisNativeCompatStats compat_stats;   /* SEG-124 */
   unsigned compat_enabled;                 /* SEG-124: the components the verified descriptor enables */
   SvWidescreenSupport l3_support;     /* SEG-121: whether the latest Level 3 request produced sprites (never Available: games may place none beside the picture) */
@@ -179,6 +180,13 @@ static int sdl_closed(void *ctx) {
     v->pad_next += 1U;
   }
   if (v->pad_count != 0U && v->pad_next > 0U) v->sample.pad[0] = v->pad_script[v->pad_next - 1U].actions;
+  if (v->host_quit_poll != 0U && v->host_quit_poll <= clock) {   /* handled by the next service, as a real close is */
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_QUIT;
+    (void)SDL_PushEvent(&e);
+    v->host_quit_poll = 0U;
+  }
   if ((v->sample.pad[0] & 0x8000U) != 0U) { v->sample.pad[0] = (uint16_t)(v->sample.pad[0] & 0x7FFFU); v->sample.quit = 1; }
   v->polls += 1U;
   if (v->ext_attached) { /* the requested mode is sampled here, between guest slices: a frame is produced wholly under one value */
@@ -224,6 +232,7 @@ static void load_pad_script(GenesisSdl3Viewer *v) {
         case 'K': actions |= 0x4000U; break;  /* SEG-131: quick save (F5) */
         case 'M': actions |= 0x2000U; break;  /* SEG-131: quick load (F8) */
         case 'Q': actions |= 0x8000U; break;  /* end the run (the window's close): lets a scripted capture finish without a wall-clock timeout */
+        case 'E': v->host_quit_poll = (uint64_t)poll; break;  /* the window's close as the host sees it (the path a player's quit takes); 'Q' ends the run without the host */
         default: break;
       }
     }

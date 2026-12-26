@@ -473,9 +473,16 @@ void App::draw_drop_zone(float w, float h, bool compact_box) {
   const std::string types = "Genesis / Mega Drive, Master System, Sega CD (.cue, .chd) and Saturn. Mods (.segapatch) too.";
   draw_text(dl, ctx_.regular, npx, col::text2, ImVec2(cx - text_width(ctx_.regular, npx, types.c_str()) * 0.5F, cy), types.c_str());
   cy += npx + ctx_.u(14.0F);
-  const float bw1 = ctx_.u(180.0F);
-  ImGui::SetCursorScreenPos(ImVec2(cx - bw1 * 0.5F, cy));
+  const bool folders = !use_builtin_picker();   // the built-in (controller) chooser picks files only
+  const float bw1 = ctx_.u(160.0F), bw2 = ctx_.u(140.0F), bw3 = ctx_.u(150.0F), gap = ctx_.u(8.0F);
+  ImGui::SetCursorScreenPos(ImVec2(cx - (bw1 + (folders ? bw2 + gap : 0.0F) + bw3 + gap) * 0.5F, cy));
   if (button(ctx_, "dz_browse", "Choose files...", ImVec2(bw1, ctx_.u(36.0F)), Style::primary, !import_job_.valid(), ctx_.icon("folder"))) browse_import();
+  if (folders) {
+    ImGui::SameLine(0.0F, gap);
+    if (button(ctx_, "dz_folder", "Add folder...", ImVec2(bw2, ctx_.u(36.0F)), Style::secondary, !import_job_.valid())) browse_folder();
+  }
+  ImGui::SameLine(0.0F, gap);
+  if (button(ctx_, "dz_works", "What works?", ImVec2(bw3, ctx_.u(36.0F)), Style::ghost)) show_working_games();
   ImGui::SetCursorScreenPos(ImVec2(origin.x, b.y + ctx_.u(8.0F)));
   ImGui::Dummy(ImVec2(w, ctx_.u(2.0F)));
 }
@@ -484,7 +491,7 @@ namespace {
 
 // One short line of recent activity for a card or row: what the user did last with this game.
 std::string activity_line(const LibraryEntry &entry, long long now) {
-  if (entry.last_played_at > 0) return "Played " + fmt_relative(entry.last_played_at, now);
+  if (entry.last_played_at > 0) return "Played " + fmt_relative(entry.last_played_at, now) + (entry.play_seconds >= 60 ? ", " + play_time_text(entry.play_seconds) : std::string());
   if (entry.last_built_at > 0) return "Installed " + fmt_relative(entry.last_built_at, now);
   if (entry.added_at > 0) return "Added " + fmt_relative(entry.added_at, now);
   return "Never played";
@@ -805,8 +812,14 @@ void App::draw_continue(float w) {
   ImGui::SetCursorScreenPos(ImVec2(tx, b.y - pad - bh));
   const std::string id = game->id();
   if (button(ctx_, "continue_play", label.c_str(), ImVec2(bw, bh), Style::primary, label != "Stopping..." && (label != "Play" || can_play(info)), label == "Play" || label == "Install & play" ? ctx_.icon("play") : nullptr)) { run_main_action(id); return; }
-  draw_text(dl, ctx_.regular, ctx_.u(12.0F), col::text2, ImVec2(tx + bw + ctx_.u(12.0F), b.y - pad - bh * 0.5F - ctx_.u(7.0F)),
-            ellipsize(ctx_.regular, ctx_.u(12.0F), std::max(0.0F, tw - bw - ctx_.u(12.0F)), activity_line(*game, std::time(nullptr))).c_str());
+  float used = bw + ctx_.u(12.0F);
+  if (label == "Play" && can_resume(*game, info) && tw - used >= ctx_.u(110.0F)) {
+    ImGui::SetCursorScreenPos(ImVec2(tx + used - ctx_.u(4.0F), b.y - pad - bh));
+    if (button(ctx_, "continue_resume", "Resume", ImVec2(ctx_.u(100.0F), bh), Style::secondary)) { resume(id); return; }
+    used += ctx_.u(108.0F);
+  }
+  draw_text(dl, ctx_.regular, ctx_.u(12.0F), col::text2, ImVec2(tx + used, b.y - pad - bh * 0.5F - ctx_.u(7.0F)),
+            ellipsize(ctx_.regular, ctx_.u(12.0F), std::max(0.0F, tw - used), activity_line(*game, std::time(nullptr))).c_str());
   if (offers != 0) {
     const ImVec2 c(b.x + gap, a.y), d(a.x + w - ctx_.u(2.0F), b.y);
     card(ctx_, dl, c, d, false, false, rgba(36, 26, 70, 235));

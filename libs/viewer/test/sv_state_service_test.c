@@ -82,8 +82,8 @@ static void advance(SvStateService *s, Fake *f, uint64_t ms_step, int steps) {
 static void cleanup(void) {
   char path[256];
   int i;
-  const char *names[] = {"quick.sgstate", "slot-1.sgstate", "slot-2.sgstate", "slot-3.sgstate", "slot-4.sgstate", "slot-5.sgstate", "quick.sgstate.next", "quick.sgstate.prev"};
-  for (i = 0; i < 8; ++i) { snprintf(path, sizeof path, "%s/states/%s", DIR, names[i]); (void)remove(path); }
+  const char *names[] = {"quick.sgstate", "slot-1.sgstate", "slot-2.sgstate", "slot-3.sgstate", "slot-4.sgstate", "slot-5.sgstate", "quick.sgstate.next", "quick.sgstate.prev", "auto.sgstate"};
+  for (i = 0; i < 9; ++i) { snprintf(path, sizeof path, "%s/states/%s", DIR, names[i]); (void)remove(path); }
 }
 
 static void slots(void) {
@@ -103,7 +103,14 @@ static void slots(void) {
     f.counter = 100U + (uint32_t)i; f.ms = 1000U * (uint64_t)(i + 1);
     CHECK(p.save_slot(p.ctx, i, err, sizeof err) == 0, "save into each of the six slots (quick + 1..5)");
   }
-  CHECK(p.save_slot(p.ctx, 6, err, sizeof err) != 0 && p.save_slot(p.ctx, -1, err, sizeof err) != 0, "slots outside 0..5 are refused");
+  CHECK(p.save_slot(p.ctx, SV_STATE_AUTO_SLOT + 1, err, sizeof err) != 0 && p.save_slot(p.ctx, -1, err, sizeof err) != 0, "slots outside 0..5 and the automatic one are refused");
+  f.counter = 77U;
+  CHECK(p.save_slot(p.ctx, SV_STATE_AUTO_SLOT, err, sizeof err) == 0, "the automatic slot is written");
+  f.counter = 0U;
+  CHECK(p.load_slot(p.ctx, SV_STATE_AUTO_SLOT, err, sizeof err) == 0 && f.counter == 77U, "and read back");
+  memset(&info, 0, sizeof info);
+  CHECK(p.slot_info(p.ctx, SV_STATE_AUTO_SLOT, &info) != 0, "the menus never see the automatic slot");
+  f.after_restore_calls = 0;
   for (i = 0; i < SV_STATE_SLOTS; ++i) {
     memset(&info, 0, sizeof info);
     CHECK(p.slot_info(p.ctx, i, &info) == 0 && info.occupied && !info.damaged && info.guest_ms == 1000U * (uint64_t)(i + 1) && info.thumb.w == 8, "slot info: occupied, guest time and the thumbnail of the snapshot itself");

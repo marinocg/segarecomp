@@ -667,6 +667,7 @@ static void render_game(SvHost *h, int out_w, int out_h) {
     dest = h->fine_tex != NULL ? fine_dest(h, out_w, out_h) : sv_layout_dest(out_w, out_h, h->last_w, h->last_h, v->aspect, v->scale);
   }
   d.x = (float)dest.x; d.y = (float)dest.y; d.w = (float)dest.w; d.h = (float)dest.h;
+  h->game_rect.x = dest.x; h->game_rect.y = dest.y; h->game_rect.w = dest.w; h->game_rect.h = dest.h;
   render_picture(h, &h->crt, use_src ? &src : NULL, d, h->last_h);
 }
 
@@ -883,14 +884,13 @@ void sv_host_toast(SvHost *h, const char *text) { push_toast(h, text, 2600u); }
 
 /* ------------------------------------------------------------------------------------------------------------------ screenshots */
 
-int sv_host_screenshot(SvHost *h, char *path_out, size_t cap) {
+/* Writes one surface into the screenshot folder under the usual name. */
+static int write_screenshot(SvHost *h, SDL_Surface *surface, char *path_out, size_t cap) {
   char dir[700], path[800];
-  SDL_Surface *surface;
   SDL_DateTime dt;
   SDL_Time now = 0;
   const char *override_dir = SDL_getenv("SEGARECOMP_SCREENSHOT_DIR");
   int ok;
-  if (h->last_rgb == NULL || h->last_w <= 0) return -1;
   if (override_dir != NULL && *override_dir != '\0') snprintf(dir, sizeof dir, "%s", override_dir);
   else {
     const char *pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
@@ -911,23 +911,54 @@ int sv_host_screenshot(SvHost *h, char *path_out, size_t cap) {
   snprintf(path, sizeof path, "%s/%s-%04d%02d%02d-%02d%02d%02d-%llu.bmp", dir, sv_system_key(h->cfg.system), dt.year, dt.month, dt.day,
            dt.hour, dt.minute, dt.second, (unsigned long long)h->frames_presented);
 #endif
-  surface = SDL_CreateSurfaceFrom(h->last_w, h->last_h, SDL_PIXELFORMAT_RGB24, h->last_rgb, h->last_w * 3);
-  if (surface == NULL) return -1;
 #if SDL_VERSION_ATLEAST(3, 4, 0)
   ok = SDL_SavePNG(surface, path);
 #else
   ok = SDL_SaveBMP(surface, path);
 #endif
-  SDL_DestroySurface(surface);
   if (!ok) return -1;
   snprintf(h->last_screenshot, sizeof h->last_screenshot, "%.500s", path);
   if (path_out != NULL && cap > 0) snprintf(path_out, cap, "%s", path);
   return 0;
 }
 
+int sv_host_screenshot(SvHost *h, char *path_out, size_t cap) {
+  SDL_Surface *surface;
+  int rc;
+  if (h->last_rgb == NULL || h->last_w <= 0) return -1;
+  surface = SDL_CreateSurfaceFrom(h->last_w, h->last_h, SDL_PIXELFORMAT_RGB24, h->last_rgb, h->last_w * 3);
+  if (surface == NULL) return -1;
+  rc = write_screenshot(h, surface, path_out, cap);
+  SDL_DestroySurface(surface);
+  return rc;
+}
+
+/* The picture as the player sees it (widescreen, side presentation and effects), without the menu, notices or performance overlay. It redraws the back buffer
+ * without presenting it: the next frame or menu redraw replaces it. */
+int sv_host_screenshot_shown(SvHost *h, char *path_out, size_t cap) {
+  SDL_Rect area = {0, 0, 0, 0}, shown;
+  SDL_Surface *surface;
+  int rc;
+  if (h->frame_tex == NULL || h->last_w <= 0) return -1;
+  SDL_GetCurrentRenderOutputSize(h->renderer, &area.w, &area.h);
+  SDL_SetRenderTarget(h->renderer, NULL);
+  SDL_SetRenderDrawBlendMode(h->renderer, SDL_BLENDMODE_NONE);
+  SDL_SetRenderDrawColor(h->renderer, 0, 0, 0, 255);
+  SDL_RenderClear(h->renderer);
+  memset(&h->game_rect, 0, sizeof h->game_rect);
+  render_game(h, area.w, area.h);
+  if (!SDL_GetRectIntersection(&h->game_rect, &area, &shown)) return -1;
+  surface = SDL_RenderReadPixels(h->renderer, &shown);
+  if (surface == NULL) return -1;
+  rc = write_screenshot(h, surface, path_out, cap);
+  SDL_DestroySurface(surface);
+  return rc;
+}
+
 void sv_host_take_screenshot(SvHost *h) {
   char path[800], note[96];
-  if (sv_host_screenshot(h, path, sizeof path) == 0) {
+  const int original = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;   /* Shift: the console's own picture */
+  if ((original ? sv_host_screenshot(h, path, sizeof path) : sv_host_screenshot_shown(h, path, sizeof path)) == 0) {
     const char *base = strrchr(path, '/');
     snprintf(note, sizeof note, "Screenshot saved: %.60s", base != NULL ? base + 1 : path);
     sv_host_toast(h, note);
@@ -2438,10 +2469,36 @@ static int key_is_bound(const SvHost *h, int key) {
 int sv_host_quick_save(SvHost *h) { return quick_action(h, 1); }
 int sv_host_quick_load(SvHost *h) { return quick_action(h, 0); }
 
+/* The automatic slot ("continue where you left off"). Both directions run at the service point, the adapter's snapshot barrier, and only when the launcher asks. */
+static int wanted(const char *name) {
+  const char *value = SDL_getenv(name);
+  return value != NULL && strcmp(value, "1") == 0;
+}
+static int states_usable(SvHost *h) {
+  char why[96];
+  return h->has_state && h->state.states_available != NULL && h->state.states_available(h->state.ctx, why, sizeof why);
+}
+static void auto_resume(SvHost *h) {
+  char error[96] = "", text[128];
+  if (h->resume_tried) return;
+  h->resume_tried = 1;
+  if (!wanted("SEGARECOMP_RESUME") || !states_usable(h) || h->state.load_slot == NULL) return;
+  if (h->state.load_slot(h->state.ctx, SV_STATE_AUTO_SLOT, error, sizeof error) == 0) snprintf(text, sizeof text, "Resumed where you left off");
+  else snprintf(text, sizeof text, "Could not resume: %s", error[0] != '\0' ? error : "unknown error");
+  sv_host_toast(h, text);
+}
+static void auto_save(SvHost *h) {
+  char error[96] = "";
+  if (h->auto_saved || !wanted("SEGARECOMP_AUTO_SAVE") || !states_usable(h) || h->state.save_slot == NULL) return;
+  h->auto_saved = 1;
+  (void)h->state.save_slot(h->state.ctx, SV_STATE_AUTO_SLOT, error, sizeof error);   /* the outcome is the adapter's VIEWER_STATE line in the run log */
+}
+
 void sv_host_service(SvHost *h, SvSample *out) {
   SDL_Event e;
   int open_menu = 0, p, want_rewind = 0;
   memset(out, 0, sizeof *out);
+  auto_resume(h);
   while (SDL_PollEvent(&e)) {
     common_event(h, &e);
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
@@ -2495,7 +2552,7 @@ void sv_host_service(SvHost *h, SvSample *out) {
     sv_perf_resync(h->perf, paused_from);
   }
   perf_sync(h);
-  if (h->quit) { out->quit = 1; return; }
+  if (h->quit) { auto_save(h); out->quit = 1; return; }
   for (p = 0; p < SV_PLAYERS; ++p) out->pad[p] = sample_player(h, p, &out->stick[p]);
   memset(h->key_latch, 0, sizeof h->key_latch);
   { int i; for (i = 0; i < h->pad_count; ++i) h->pads[i].latched = 0; }

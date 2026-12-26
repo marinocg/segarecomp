@@ -146,6 +146,11 @@ void App::finish_patch_install(const std::string &id, const PatchInstall &result
 }
 
 void App::receive_files(std::vector<std::string> paths) {
+  bool left_out = false;
+  const std::size_t given = paths.size();
+  paths = expand_import_paths(paths, &left_out);   // a folder becomes the games inside it
+  if (left_out) toast("That folder holds more games than can be reviewed at once. Add the rest from its subfolders.");
+  if (paths.empty() && given != 0) { toast("No games were found in that folder.", true); return; }
   std::vector<std::string> games;
   for (auto &path : paths) {
     const fs::path file = from_u8(path);

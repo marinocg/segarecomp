@@ -112,8 +112,9 @@ bool App::can_play(const StatusInfo &info) const {
   return info.runnable() && !game_ && !maintenance_active() && !(job_ && job_key_ == info.key); }
 
 void App::play(const std::string &id) {
-  if (const LibraryEntry *e = catalog_.find_id(id); e != nullptr && e->platform_id == "sega-cd") { trace("play=requested title=" + e->title()); scd_play(id, 0); return; }
+  if (const LibraryEntry *e = catalog_.find_id(id); e != nullptr && e->platform_id == "sega-cd") { trace("play=requested title=" + e->title()); resume_id_.clear(); scd_play(id, 0); return; }
   trace("play=requested title=" + (catalog_.find_id(id) != nullptr ? catalog_.find_id(id)->title() : std::string("?")));
+  resume_id_.clear();
   restarted_this_play_ = false;
   notices_.erase(id);
   show_log_ = false;
@@ -191,6 +192,8 @@ void App::draw_game_menu(const std::string &popup_id, const std::string &id, boo
     if (is_queued(id) && menu_item(ctx_, "m_unqueue", "Remove from build queue", nullptr, ctx_.icon("trash"), mw)) dequeue_build(id);
     if (is_building(id) && menu_item(ctx_, "m_cancel_build", is_stopping(id) ? "Stopping build..." : "Cancel build", nullptr, ctx_.icon("close"), mw, !is_stopping(id))) cancel_build(id);
   }
+  if (can_resume(*entry, info) && menu_item(ctx_, "m_resume", "Continue where you left off", nullptr, ctx_.icon("play"), mw)) resume(id);
+  if (menu_item(ctx_, "m_report", "Report how this game runs", "Opens a form on GitHub in your browser", ctx_.icon("heart"), mw)) report_game(*entry, info);
   const bool scd_game = entry->platform_id == "sega-cd";
   if (menu_item(ctx_, "m_logs", show_log_ && !include_details ? "Hide build log" : "View build log", nullptr, ctx_.icon("file"), mw)) { if (include_details) open_details(id); show_log_ = include_details ? true : !show_log_; }
   if (menu_item(ctx_, "m_folder", "Open build folder", nullptr, ctx_.icon("folder"), mw, fs::is_directory(info.entry, ec))) SDL_OpenURL(("file://" + u8s(info.entry)).c_str());
@@ -1230,6 +1233,7 @@ void App::draw_provenance(LibraryEntry &entry, const StatusInfo &info, float w) 
   }
   row("Last played", entry.last_played_at > 0 ? fmt_date(entry.last_played_at) + "  (" + fmt_relative(entry.last_played_at, now) + ")" : "never", col::text,
       entry.last_run == "failed" ? "Exit code " + std::to_string(entry.last_exit_code) : std::string());
+  if (entry.play_seconds > 0) row("Play time", play_time_text(entry.play_seconds), col::text);
   if (scd_game) {}
   else if (info.build_known && (!info.build.version.empty() || !info.build.toolchain.empty()))
     row("Build version", (info.build.version.empty() ? std::string("unknown release") : "Segarecomp " + info.build.version) + (info.build.toolchain.empty() ? std::string() : "  -  " + info.build.toolchain), col::text);
@@ -1609,9 +1613,16 @@ void App::draw_details_overview(LibraryEntry &entry, const StatusInfo &info, flo
   };
   // notices of this session (restart, failure) come first
   if (const auto notice = notices_.find(entry.id()); notice != notices_.end() && !notice->second.empty()) banner(col::err, "warning", notice->second);
+  if (!building && can_resume(entry, info)) {
+    if (button(ctx_, "resume", "Continue where you left off", ImVec2(ctx_.u(250.0F), ctx_.u(32.0F)), Style::secondary, true, ctx_.icon("play"))) resume(entry.id());
+    ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
+  }
   const auto failure = failures_.find(entry.id());
   if (failure != failures_.end() && !building) {
     banner(col::err, "warning", "Last attempt failed: " + failure->second);
+    const bool report = button(ctx_, "report_fail", "Report this", ImVec2(ctx_.u(130.0F), ctx_.u(26.0F)), Style::ghost);
+    ImGui::SameLine(0.0F, ctx_.u(8.0F));
+    if (report) report_game(entry, info);
     if (button(ctx_, "dismiss_fail", "Dismiss", ImVec2(ctx_.u(100.0F), ctx_.u(26.0F)), Style::ghost)) failures_.erase(failure);
     ImGui::Dummy(ImVec2(1, ctx_.u(6.0F)));
   }

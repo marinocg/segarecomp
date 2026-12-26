@@ -52,6 +52,12 @@ choice. **A state is never loaded when a game starts.**
 * F5, F7 and F8 are host keys like F3, F11 and F12: they cannot be bound to a game button. **F7 is rewind on every console.** The Sega CD viewer's frame step moved from F7 to **F9** (F6 still holds the
   machine, F9 steps one frame while it is held); neither key can trigger the other.
 
+### Continue where you left off
+
+A game started from the launcher also keeps one **automatic state**, `states/auto.sgstate`, written when you quit (the pause menu, the window's close button) and never shown in *Save State* / *Load State*.
+The launcher offers **Resume** only when the last session wrote it and the same build would be launched; **Play** starts from power-on as before. A game that stopped with an error, a replay and a recording write none.
+Loading it follows the rules of every save state: it is refused, with the reason, if it does not belong to the running build. Programs installed by a release without this need **Update** first.
+
 ## Master System and Sega CD in detail
 
 ### Master System
