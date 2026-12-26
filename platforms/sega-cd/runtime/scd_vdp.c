@@ -747,6 +747,12 @@ int scd_main_device_access(ScdMachine *m, uint32_t address, uint32_t width, int 
     ++m->ignored_writes;
     return 0;
   }
+  /* The controller ports' serial registers ($A1000E-$A1001F: TxData, RxData, SCtrl of the three ports). Games clear them when they start. No serial device is attached, so what is written can only
+   * be seen by reading it back: a write is accepted and counted, and a read stays the typed stop rather than answer with a value nothing models. */
+  if (is_write && address >= UINT32_C(0x00A1000E) && address + width <= UINT32_C(0x00A10020)) {
+    ++m->ignored_writes;
+    return 0;
+  }
   if (genesis_route_access(host, address, scd_genesis_width(width), is_write ? GENESIS_ACCESS_WRITE : GENESIS_ACCESS_READ, &routed,
                            &stop) != GENESIS_ACCESS_OK) {
     uint32_t detail = 0U;
