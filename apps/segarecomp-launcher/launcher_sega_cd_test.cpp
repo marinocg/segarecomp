@@ -1250,7 +1250,7 @@ void test_experimental_policy(const fs::path &base, const fs::path &fake) {
   // SEG-103-T007: file-first is read from status.json.file_first, independently of aot_policy
   const std::string file_first_status =
       "{\"status\":\"ok\",\"aot_policy\":{\"requested\":\"compatibility\",\"effective\":\"broad\",\"fallback\":false,\"reason\":\"none\",\"images\":[]},"
-      "\"file_first\":{\"policy\":\"file_first.v2:structural:max_bytes=524288:max_offsets=0\",\"files\":131,\"oversize_files\":4,\"duplicate_files\":4,\"no_structure_files\":2,\"complete\":false,"
+      "\"file_first\":{\"policy\":\"file_first.v3:structural:max_bytes=524288:max_offsets=0\",\"files\":131,\"oversize_files\":4,\"duplicate_files\":4,\"no_structure_files\":2,\"complete\":false,"
       "\"images\":120,\"compiled_offsets\":1536888,\"refused_reasons\":{}},\"frontier\":null}";
   const auto ffr = read_scd_file_first_report(file_first_status);
   expect(ffr.present && !ffr.complete && ffr.files == 131 && ffr.images == 120 && ffr.oversize_files == 4 && ffr.no_structure_files == 2 && ffr.compiled_offsets == 1536888,

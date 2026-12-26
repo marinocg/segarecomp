@@ -355,6 +355,8 @@ typedef struct ScdAuthentic {
 #define SCD_DYN_GRANULES (SCD_DYN_MAX_IMAGE_BYTES >> SCD_DYN_GRANULE_SHIFT)
 #define SCD_DYN_ANCHOR_BYTES 32U
 #define SCD_DYN_MIN_RUN 64U
+#define SCD_DYN_MAX_GAP 4U    /* the longest patched gap identification steps over ... */
+#define SCD_DYN_GAP_PROOF 16U /* ... when at least this many bytes match again after it */
 #define SCD_DYN_MAX_CANDIDATES 64U
 #define SCD_DYN_LOG 64U
 
@@ -484,6 +486,9 @@ typedef struct ScdGateArray {
    * or the last peripheral reset); the register reads the count minus `base`, the count at the last write (which clears it). */
   uint64_t stopwatch_origin;
   uint32_t stopwatch_base;
+  /* The font generator ($FF804C-$FF8057): two 4-bit colours and a 16-bit 1bpp source that reads back as sixteen 4bpp pixels. */
+  uint8_t font_color;
+  uint16_t font_bits;
 } ScdGateArray;
 
 #define SCD_DMA_NONE 0U

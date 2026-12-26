@@ -164,7 +164,7 @@ def main():
         prog = tmp / "n-ff" / ("program" + EXE)
         check(done.returncode == 0 and ff and ff["status"] == "ok" and ff["stop"] == "none" and ff["result"] == "idle", "file-first: the build succeeds and its build pass ends idle")
         info = ff["file_first"]
-        check(info and info["complete"] and info["files"] == 5 and info["duplicate_files"] == 0 and info["no_structure_files"] == 1 and info["images"] == 5 and info["boot_area_offsets"] > 0 and info["policy"].startswith("file_first.v2:structural:"),
+        check(info and info["complete"] and info["files"] == 5 and info["duplicate_files"] == 0 and info["no_structure_files"] == 1 and info["images"] == 5 and info["boot_area_offsets"] > 0 and info["policy"].startswith("file_first.v3:structural:"),
               "file-first: five files enumerated through the ISO9660 volume, the data-only file has no structure, four files and the boot area compiled (typed accounting)")
         check(info["candidate_offsets"] == info["compiled_offsets"] and info["refused_encodings"] == 0 and info["bodies"] == info["unique_encodings"] and info["bodies"] < info["compiled_offsets"],
               "file-first: every candidate offset has a body, and bodies are shared by identical instruction bytes")

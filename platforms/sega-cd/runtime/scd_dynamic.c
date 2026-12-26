@@ -358,7 +358,32 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
         ++hi_i;
       }
       run = hi_i - lo_i;
-      if (pc_off < lo_i || pc_off >= hi_i) continue; /* the run must contain PC's source offset (an anchor before PC may stop short of it) */
+      if (pc_off >= hi_i) continue;
+      if (pc_off < lo_i) { /* a module that keeps a variable just past its entry: a long exact run behind a few patched bytes still names the image */
+        uint32_t i, differ = 0U;
+        if (lo_i - pc_off > SCD_DYN_ANCHOR_BYTES || run < SCD_DYN_MIN_RUN) continue;
+        for (i = pc_off; i < lo_i; ++i) {
+          const uint8_t *live = scd_code_byte(m, cpu, pc + (i - pc_off));
+          if (live == NULL || !scd_dyn_delivered(m, img->first_lba + i / 2048U)) break;
+          differ += *live != bytes[i];
+        }
+        if (i != lo_i || differ > SCD_DYN_MAX_GAP) continue;
+      } /* the run must contain PC's source offset (an anchor before PC may stop short of it) */
+      if (run < SCD_DYN_MIN_RUN) { /* a module that patched a few of its own words: matched bytes beyond short gaps still identify it */
+        uint32_t next = hi_i;
+        for (;;) {
+          uint32_t gap, same = 0U;
+          for (gap = 2U; gap <= SCD_DYN_MAX_GAP && same < SCD_DYN_GAP_PROOF; gap += 2U)
+            for (same = 0U; next + gap + same < img->length && anchor_at + (next + gap + same - at) < rhi; ++same) {
+              const uint8_t *live = scd_code_byte(m, cpu, anchor_at + (next + gap + same - at));
+              if (live == NULL || *live != bytes[next + gap + same] || !scd_dyn_delivered(m, img->first_lba + (next + gap + same) / 2048U)) break;
+            }
+          if (same < SCD_DYN_GAP_PROOF) break;
+          run += same;
+          next += gap - 2U + same;
+          if (run >= SCD_DYN_MIN_RUN) break;
+        }
+      }
       if (!scd_dynamic_binding_permitted(img, cpu, pc - pc_off)) {   /* ADR 0361: a patched file runs only where its patch was declared */
         if (run >= SCD_DYN_MIN_RUN) *restricted = 1;
         continue;
@@ -404,12 +429,12 @@ static uint32_t scd_dyn_search_anchor(ScdMachine *m, uint32_t cpu, uint32_t pc, 
 /* Search the delivered candidate images for the one the live bytes at `pc` copy. The anchor is tried at the PC and, when the module changed bytes after the PC, at
  * the 32 and the 64 bytes before it (a run that contains the PC identifies the image just as well). Returns 0 (*out filled) or a SCD_DYN_REFUSE_* class. */
 static uint32_t scd_dyn_search(ScdMachine *m, uint32_t cpu, uint32_t pc, ScdDynamicCandidate *out, uint32_t *ambiguous_image) {
-  static const uint32_t back[3] = {0U, SCD_DYN_ANCHOR_BYTES, 2U * SCD_DYN_ANCHOR_BYTES};
+  static const uint32_t back[5] = {0U, SCD_DYN_ANCHOR_BYTES, 2U * SCD_DYN_ANCHOR_BYTES, SCD_DYN_ANCHOR_BYTES / 2U, 3U * SCD_DYN_ANCHOR_BYTES / 2U};
   int short_run = 0, any_delivered = 0, restricted = 0;
   uint32_t k;
   if ((pc & 1U) != 0U || scd_code_byte(m, cpu, pc) == NULL) return SCD_DYN_REFUSE_NOT_EXECUTABLE;
   if (m->delivered_overflow) return SCD_DYN_REFUSE_LEDGER_OVERFLOW;
-  for (k = 0; k < 3U; ++k) {
+  for (k = 0; k < 5U; ++k) {
     uint32_t anchor_at = pc, reason, i;
     int ok = 1;
     if (back[k] > pc) break;
@@ -427,6 +452,10 @@ static uint32_t scd_dyn_search(ScdMachine *m, uint32_t cpu, uint32_t pc, ScdDyna
     reason = scd_dyn_search_anchor(m, cpu, pc, anchor_at, out, ambiguous_image, &short_run, &any_delivered, &restricted);
     if (reason == SCD_DYN_REFUSE_NONE || reason == SCD_DYN_REFUSE_DISC_UNREADABLE) return reason;
     if (reason == SCD_DYN_REFUSE_AMBIGUOUS && k == 0U) return reason;   /* an anchor before the PC that is too common to identify anything is just not used */
+  }
+  { /* the window just past the PC, for a patched byte between the two */
+    const uint32_t reason = scd_dyn_search_anchor(m, cpu, pc, pc + SCD_DYN_ANCHOR_BYTES / 2U, out, ambiguous_image, &short_run, &any_delivered, &restricted);
+    if (reason == SCD_DYN_REFUSE_NONE || reason == SCD_DYN_REFUSE_DISC_UNREADABLE) return reason;
   }
   if (!any_delivered) return SCD_DYN_REFUSE_NO_DELIVERY;
   if (restricted) return SCD_DYN_REFUSE_PATCH_BINDING;
@@ -546,6 +575,35 @@ static void scd_dyn_refuse(ScdMachine *m, uint32_t cpu, uint32_t pc, uint32_t re
   scd_dyn_event(m, cpu, 4U, pc, reason, detail);
 }
 
+/* A one-word return (RTE, RTS) that a program writes into RAM itself is too short to identify any file. It needs none: the word is the whole instruction and a compiled body is shared by
+ * encoding and takes the PC from the processor, so the body of that exact word, wherever a candidate image holds it, is the live instruction. */
+static ScdDispatchFunction scd_dyn_stub(ScdMachine *m, uint32_t cpu, uint32_t pc) {
+  static const uint16_t words[2] = {0x4E73U, 0x4E75U};
+  static uint32_t found[2];
+  const ScdDynamicProgram *p = scd_dyn_program(m);
+  const uint8_t *high = scd_code_byte(m, cpu, pc), *low = scd_code_byte(m, cpu, pc + 1U);
+  uint32_t k, i, offset;
+  if ((pc & 1U) != 0U || high == NULL || low == NULL) return NULL;
+  for (k = 0U; k < 2U; ++k)
+    if (*high == (uint8_t)(words[k] >> 8) && *low == (uint8_t)words[k]) break;
+  if (k == 2U) return NULL;
+  for (i = 0U; found[k] == 0U && i < p->image_count; ++i) {
+    const ScdDynamicImage *img = &p->images[i];
+    uint8_t *bytes = (uint8_t *)malloc(img->length != 0U ? img->length : 1U);
+    if (bytes == NULL || !scd_dyn_image_read(m, img, 0U, img->length, bytes)) {
+      free(bytes);
+      return NULL;
+    }
+    for (offset = 0U; offset + 1U < img->length; offset += 2U)
+      if (bytes[offset] == *high && bytes[offset + 1U] == *low && scd_dyn_body_index(img, offset) != 0U) {
+        found[k] = scd_dyn_body_index(img, offset);
+        break;
+      }
+    free(bytes);
+  }
+  return scd_dyn_body(p, found[k]);
+}
+
 /* `refusal_stop` is the typed stop when no verified binding explains the PC: entry_not_compiled for a PC no static case owns, code_bytes_mismatch for a PC whose
  * static variants all disagree with the live bytes (the existing vocabulary of the build driver, so a frontier is resolved exactly as before). */
 int scd_dynamic_dispatch(ScdMachine *m, uint32_t cpu, ScdStopClass refusal_stop) {
@@ -568,6 +626,12 @@ int scd_dynamic_dispatch(ScdMachine *m, uint32_t cpu, ScdStopClass refusal_stop)
    * RAM is state-identical to a static one. */
   if (scd_is_word_ram(cpu, pc) && scd_cd_observe(m) != 0) return 1;
   fn = scd_dyn_resolve(m, cpu, pc, &reason, &detail, &b);
+  if (fn == NULL && reason != SCD_DYN_REFUSE_AMBIGUOUS && (fn = scd_dyn_stub(m, cpu, pc)) != NULL) {
+    m->dyn.cpu = cpu;
+    result = fn(m);
+    if (result == 0) m->dyn.retired += 1U;
+    return result;
+  }
   if (fn == NULL) {
     scd_dyn_refuse(m, cpu, pc, reason, detail);
     if (reason == SCD_DYN_REFUSE_AMBIGUOUS) return scd_fail(m, cpu, SCD_STOP_AMBIGUOUS_IMAGE, pc, detail);
@@ -587,6 +651,7 @@ int scd_dynamic_dispatch(ScdMachine *m, uint32_t cpu, ScdStopClass refusal_stop)
 uint32_t scd_dynamic_exec_cpu(void) { return scd_dyn_machine != NULL ? scd_dyn_machine->dyn.cpu : 0U; }
 
 int scd_dynamic_known(ScdMachine *m, uint32_t cpu, uint32_t pc) {
+  if (scd_dyn_program(m) != NULL && scd_dyn_stub(m, cpu, pc & UINT32_C(0x00FFFFFF)) != NULL) return 1;
   uint32_t reason, detail;
   ScdDynamicBinding *b = NULL;
   if (scd_dyn_machine != m || scd_dyn_program(m) == NULL) return 0;

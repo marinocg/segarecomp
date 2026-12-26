@@ -19,7 +19,7 @@ const char *file_first_policy_name(FileFirstPolicy policy) noexcept { return pol
 
 FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPolicy policy, const FileFirstLimits &limits) {
   FileFirstSelection out;
-  out.policy = std::string("file_first.v2:") + file_first_policy_name(policy) + ":max_bytes=" + std::to_string(limits.max_file_bytes) +
+  out.policy = std::string("file_first.v3:") + file_first_policy_name(policy) + ":max_bytes=" + std::to_string(limits.max_file_bytes) +
                ":max_offsets=" + std::to_string(limits.max_candidate_offsets);
   const auto list = enumerate_file_candidates(disc);
   out.enumeration = list.error;
