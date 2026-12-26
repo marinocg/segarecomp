@@ -148,15 +148,10 @@ FileFirstSelection select_file_first_images(const DiscImage &disc, FileFirstPoli
   } else {
     DynamicImageSpec spec;
     spec.track_offset = 0U;
-    std::uint64_t valid = kBootAreaBytes / 2U;
-    if (policy != FileFirstPolicy::all) {
-      auto closure = structural_closure(boot);
-      valid = closure.valid_offsets;
-      spec.candidate = std::move(closure.valid);
-    }
-    if (valid == 0U) {
-      out.boot_area = "no_structure";
-    } else if (limits.max_candidate_offsets != 0U && budget_used + valid > limits.max_candidate_offsets) {
+    // ADR 0408: the whole area, under either policy. Its pieces run at bases unrelated to their disc offsets, so a PC-relative flow read here can end in
+    // the header's text and would reject real routines; the area is small and bounded.
+    const std::uint64_t valid = kBootAreaBytes / 2U;
+    if (limits.max_candidate_offsets != 0U && budget_used + valid > limits.max_candidate_offsets) {
       out.boot_area = "over_budget";
       out.complete = false;
     } else {

@@ -22,6 +22,9 @@ a byte read of a write-only sound register; and a routine the default policy rej
 - **`ILLEGAL` (`$4AFC`) ends a flow** in the `structural` policy, like `TRAP`. It is the processor's explicit assertion instruction. Other
   always-faulting words remain evidence of data.
 
+- **The boot area is compiled in full** under either policy (amends ADR 0367). Boot programs copy its pieces to bases unrelated to their disc
+  offsets, so a PC-relative flow read at the disc position can end in header text and reject a real routine. The area is 32 KB.
+
 ## 3. Consequences
 
 - File-first programs have a new policy identity and compile somewhat more offsets. No execution authority changes.
