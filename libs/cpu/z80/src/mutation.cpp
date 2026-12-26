@@ -262,6 +262,21 @@ class Analyzer {
     return out;
   }
 
+  std::vector<BlockCopy> block_copies() const {
+    std::vector<BlockCopy> out;
+    for (const auto& [pc, state] : states_) {
+      const StartClassification& cls = classes_[pc];
+      if (cls.kind != StartKind::decoded || form_descriptor(cls.instruction.form).mnemonic != Mnemonic::ldir) continue;
+      const Val source = read_reg(state, Reg::hl), destination = read_reg(state, Reg::de), count = read_reg(state, Reg::bc);
+      if (source.top || destination.top || count.top || source.v.size() != 1 || destination.v.size() != 1 || count.v.size() != 1) continue;
+      const std::uint32_t s = source.v[0], d = destination.v[0], n = count.v[0];
+      if (n == 0 || s + n > kRamBytes || d + n > kRamBytes || (s < d + n && d < s + n)) continue;
+      out.push_back({pc, source.v[0], destination.v[0], count.v[0]});
+    }
+    std::sort(out.begin(), out.end(), [](const BlockCopy& a, const BlockCopy& b) { return a.site < b.site; });
+    return out;
+  }
+
   std::vector<std::uint8_t> ram_;
   Limits lim_;
   TableFetch table_;
@@ -434,6 +449,7 @@ Report Analyzer::run(const std::vector<Root>& roots) {
         rep.candidates.push_back(std::move(c));
       }
   }
+  rep.block_copies = block_copies();
   return rep;
 }
 
@@ -517,6 +533,8 @@ std::string format_report(const Report& r, bool detail) {
   }
   return out;
 }
+
+std::vector<BlockCopy> static_block_copies(const std::vector<std::uint8_t>& ram) { return analyze(ram, hardware_roots()).block_copies; }
 
 AlternativeSet static_byte_alternatives(const std::vector<std::uint8_t>& ram, const AlternativeLimits& limits) {
   AlternativeSet out;
