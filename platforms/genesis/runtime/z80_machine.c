@@ -192,7 +192,7 @@ static int int_level_at(const GenesisRuntime *runtime, uint64_t master_ticks) {
     const uint64_t frame = (uint64_t)runtime->video.lines_per_frame * GENESIS_NTSC_MASTER_TICKS_PER_LINE;
     return (master_ticks % frame + frame - runtime->video.onset_phase) % frame < GENESIS_NTSC_MASTER_TICKS_PER_LINE;
   }
-  const uint64_t phase = master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
+  const uint64_t phase = (master_ticks + genesis_video_ntsc_shift(&runtime->video)) % GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
   return phase >= GENESIS_NTSC_VBLANK_ONSET_TICK && phase < GENESIS_NTSC_VBLANK_ONSET_TICK + GENESIS_NTSC_MASTER_TICKS_PER_LINE;
 }
 
@@ -202,8 +202,9 @@ static uint64_t next_int_edge(const GenesisRuntime *runtime, uint64_t master_tic
     const uint64_t since = (master_ticks % frame + frame - runtime->video.onset_phase) % frame;
     return master_ticks - since + (since < GENESIS_NTSC_MASTER_TICKS_PER_LINE ? GENESIS_NTSC_MASTER_TICKS_PER_LINE : frame);
   }
-  const uint64_t phase = master_ticks % GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
-  const uint64_t base = master_ticks - phase;
+  const uint64_t shift = genesis_video_ntsc_shift(&runtime->video);
+  const uint64_t phase = (master_ticks + shift) % GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
+  const uint64_t base = master_ticks - phase; /* may wrap below zero in the first frame; every return adds at least the onset tick back */
   if (phase < GENESIS_NTSC_VBLANK_ONSET_TICK) return base + GENESIS_NTSC_VBLANK_ONSET_TICK;
   if (phase < GENESIS_NTSC_VBLANK_ONSET_TICK + GENESIS_NTSC_MASTER_TICKS_PER_LINE)
     return base + GENESIS_NTSC_VBLANK_ONSET_TICK + GENESIS_NTSC_MASTER_TICKS_PER_LINE;

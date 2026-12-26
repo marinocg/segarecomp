@@ -117,6 +117,7 @@ int scd_vdp_init(ScdMachine *m) {
   if (m->native_profile != NULL) /* SEG-154-T009: the territory bits of the version register, from the firmware profile */
     h->host.region_profile = m->native_profile->region == SCD_NATIVE_REGION_JAPAN ? (uint8_t)SEGARECOMP_GENESIS_REGION_JAPAN_NTSC
                              : m->native_profile->region == SCD_NATIVE_REGION_EUROPE ? (uint8_t)SEGARECOMP_GENESIS_REGION_EUROPE_PAL : (uint8_t)SEGARECOMP_GENESIS_REGION_USA_NTSC;
+  h->host.video.onset_phase = (m->vdp_onset / SCD_MASTER_TICK_TICKS) % GENESIS_NTSC_MASTER_TICKS_PER_FRAME; /* the blank the status bits, V counter and Z80 interrupt report */
   if (m->pal) { /* the host's status bits, V counter and Z80 interrupt follow this machine's schedule */
     h->host.video.lines_per_frame = SCD_FRAME_LINES;
     h->host.video.display_lines = scd_display_lines(m);

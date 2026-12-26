@@ -509,6 +509,14 @@ typedef struct GenesisVideoTiming {
   uint64_t onset_phase;     /* the tick of every vertical-blank onset modulo the frame length */
 } GenesisVideoTiming;
 
+/* A host on the NTSC schedule whose vertical blank does not begin on line 224 of its master clock (the NTSC Sega CD: its frame's origin is the blank onset the console's reset leaves) sets `onset_phase`;
+ * the guest time every NTSC schedule function reads is then shifted so that the onset falls on line 224. Zero - every Genesis program - shifts nothing. */
+static inline uint64_t genesis_video_ntsc_shift(const GenesisVideoTiming *video) {
+  return video->lines_per_frame != 0U || video->onset_phase == 0U
+             ? 0U
+             : (GENESIS_NTSC_VBLANK_ONSET_TICK + GENESIS_NTSC_MASTER_TICKS_PER_FRAME - video->onset_phase % GENESIS_NTSC_MASTER_TICKS_PER_FRAME) % GENESIS_NTSC_MASTER_TICKS_PER_FRAME;
+}
+
 typedef struct GenesisInterruptScheduler {
   uint64_t master_ticks; /* checked, monotonically increasing guest time */
 } GenesisInterruptScheduler;
