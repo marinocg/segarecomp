@@ -46,7 +46,7 @@ static inline void sv_fx_anaglyph(uint8_t *left, const uint8_t *right, size_t pi
 
 static inline uint32_t sv_fx_px(const uint8_t *p) { return ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2]; }
 
-#define SV_FX_LINES_MAX_W 1664   /* wider pictures keep their lines */
+#define SV_FX_LINES_MAX_W 1664   /* wider pictures are not blended */
 #define SV_FX_LINES_REACH 24     /* rows a drawn column is followed from the pattern it belongs to */
 #define SV_FX_LINES_ROWS (2 * SV_FX_LINES_REACH + 1)
 
@@ -96,86 +96,137 @@ static inline int sv_fx_lines_at(const uint8_t *in, uint8_t rows[SV_FX_LINES_ROW
   return 0;
 }
 
-/* The outermost column of a picture (x = 0 or w - 1; `in` steps into it, 1 or -1): the neighbour it lacks is taken to be the one it has, as in any pattern that repeats every second pixel. Without this a widescreen
- * picture shows a line where the original picture, which is blended on its own, begins and ends. Blends the pixel when the pattern beside it is one; returns 1 then. */
-static inline int sv_fx_blend_edge(const uint8_t *in, uint8_t *out, uint8_t ink[SV_FX_LINES_ROWS][SV_FX_LINES_MAX_W], int w, int h, size_t pitch, int lines, int x, int y, int step) {
-  const size_t at = (size_t)y * pitch + (size_t)x * 3u;
-  const uint8_t *p = in + at, *next = p + 3 * step, *second = p + 6 * step;
-  int k;
-  if (w < 8) return 0;
-  if (lines && (sv_fx_lines_at(in, ink, h, pitch, x + step, y) || (sv_fx_lines_at(in, ink, h, pitch, x + 2 * step, y) && sv_fx_far(p, second) <= 110))) {
-    for (k = 0; k < 3; ++k) out[at + (size_t)k] = (uint8_t)(((unsigned)p[k] + next[k] + 1u) >> 1);
-    return 1;
+/* A neighbour outside the picture is taken to be the one two pixels back inside it, as in any pattern that repeats every second pixel. */
+static inline int sv_fx_mirror(int i, int n) { return i < 0 ? (n > 1 ? -i : 0) : i >= n ? (n > 1 ? 2 * n - 2 - i : 0) : i; }
+
+static inline const uint8_t *sv_fx_at(const uint8_t *in, int w, int h, size_t pitch, int x, int y) {
+  return in + (size_t)sv_fx_mirror(y, h) * pitch + (size_t)sv_fx_mirror(x, w) * 3u;
+}
+
+#define SV_FX_DOT_ROWS 8
+#define SV_FX_DOT_ALONE 1u   /* apart from its four direct neighbours */
+#define SV_FX_DOT_SEED 2u    /* and inside a dot pattern on its own evidence */
+
+/* What one row's pixels are to the checkerboard rule (see sv_fx_blend). */
+static inline void sv_fx_dots_seed_row(const uint8_t *in, uint8_t *m, int w, int h, size_t pitch, int y) {
+  int x;
+  for (x = 0; x < w; ++x) {
+    const uint32_t c = sv_fx_px(sv_fx_at(in, w, h, pitch, x, y)), l = sv_fx_px(sv_fx_at(in, w, h, pitch, x - 1, y)), r = sv_fx_px(sv_fx_at(in, w, h, pitch, x + 1, y));
+    uint32_t u, d, ul, ur, dl, dr;
+    int same, far_same;
+    m[x] = 0;
+    if (l == c || r == c) continue;
+    u = sv_fx_px(sv_fx_at(in, w, h, pitch, x, y - 1)); d = sv_fx_px(sv_fx_at(in, w, h, pitch, x, y + 1));
+    if (u == c || d == c) continue;
+    m[x] = SV_FX_DOT_ALONE;
+    ul = sv_fx_px(sv_fx_at(in, w, h, pitch, x - 1, y - 1)); ur = sv_fx_px(sv_fx_at(in, w, h, pitch, x + 1, y - 1));
+    dl = sv_fx_px(sv_fx_at(in, w, h, pitch, x - 1, y + 1)); dr = sv_fx_px(sv_fx_at(in, w, h, pitch, x + 1, y + 1));
+    same = (ul == c) + (ur == c) + (dl == c) + (dr == c);
+    far_same = (x >= 2 && sv_fx_px(sv_fx_at(in, w, h, pitch, x - 2, y)) == c) + (x + 2 < w && sv_fx_px(sv_fx_at(in, w, h, pitch, x + 2, y)) == c) +
+               (y >= 2 && sv_fx_px(sv_fx_at(in, w, h, pitch, x, y - 2)) == c) + (y + 2 < h && sv_fx_px(sv_fx_at(in, w, h, pitch, x, y + 2)) == c);
+    if ((same >= 3 && far_same >= 2) || (l == r && u == d && l == u && ul != l && ur != l && dl != l && dr != l)) m[x] |= SV_FX_DOT_SEED;
   }
-  if (y > 0 && y + 1 < h) {
-    const uint8_t *up = p - pitch, *down = p + pitch;
-    const uint32_t c = sv_fx_px(p);
-    if (sv_fx_px(next) != c && sv_fx_px(up) != c && sv_fx_px(down) != c && sv_fx_px(up + 3 * step) == c && sv_fx_px(down + 3 * step) == c && sv_fx_px(second) == c &&
-        ((y >= 2 && sv_fx_px(up - pitch) == c) || (y + 2 < h && sv_fx_px(down + pitch) == c))) {
-      for (k = 0; k < 3; ++k) out[at + (size_t)k] = (uint8_t)((4u * p[k] + 2u * next[k] + up[k] + down[k] + 4u) >> 3);
-      return 1;
+}
+
+/* The dots of one row: the seeds, and the pattern's rim, which lacks the neighbours to count on its own: a lone pixel diagonal to a seed of its own colour. */
+static inline void sv_fx_dots_row(const uint8_t *in, uint8_t seeds[SV_FX_DOT_ROWS][SV_FX_LINES_MAX_W], uint8_t *dot, int w, int h, size_t pitch, int y) {
+  int x, dx, dy;
+  for (x = 0; x < w; ++x) {
+    const uint8_t m = seeds[y % SV_FX_DOT_ROWS][x];
+    dot[x] = (uint8_t)((m & SV_FX_DOT_SEED) != 0u);
+    if (dot[x] != 0 || (m & SV_FX_DOT_ALONE) == 0u) continue;
+    for (dy = -1; dy <= 1; dy += 2)
+      for (dx = -1; dx <= 1; dx += 2)
+        if ((seeds[sv_fx_mirror(y + dy, h) % SV_FX_DOT_ROWS][sv_fx_mirror(x + dx, w)] & SV_FX_DOT_SEED) != 0u &&
+            sv_fx_px(sv_fx_at(in, w, h, pitch, x + dx, y + dy)) == sv_fx_px(sv_fx_at(in, w, h, pitch, x, y)))
+          dot[x] = 1;
+  }
+}
+
+/* Half the pixel, half what the other colour of the pattern is taken to be there: the mean of the two opposite neighbours that are most alike, so a line or edge behind the pattern stays sharp. */
+static inline void sv_fx_mix(uint8_t *out, const uint8_t *p, const uint8_t *a, const uint8_t *b) {
+  int k;
+  for (k = 0; k < 3; ++k) out[k] = (uint8_t)((2u * p[k] + (unsigned)a[k] + b[k] + 2u) >> 2);
+}
+
+/* The checkerboard part of sv_fx_blend. A dot becomes half itself, half the background beside it; a background pixel among three or four dots becomes half itself, half those dots. */
+static inline size_t sv_fx_blend_dots(const uint8_t *in, uint8_t *out, int w, int h, size_t pitch) {
+  uint8_t seeds[SV_FX_DOT_ROWS][SV_FX_LINES_MAX_W], dots[SV_FX_DOT_ROWS][SV_FX_LINES_MAX_W];
+  size_t blended = 0;
+  int x, y, k, seeded = 0, dotted = 0;
+  for (y = 0; y < h; ++y) {
+    for (; seeded < h && seeded <= y + 2; ++seeded) sv_fx_dots_seed_row(in, seeds[seeded % SV_FX_DOT_ROWS], w, h, pitch, seeded);
+    for (; dotted < h && dotted <= y + 1; ++dotted) sv_fx_dots_row(in, seeds, dots[dotted % SV_FX_DOT_ROWS], w, h, pitch, dotted);
+    for (x = 0; x < w; ++x) {
+      const uint8_t *p = sv_fx_at(in, w, h, pitch, x, y), *l = sv_fx_at(in, w, h, pitch, x - 1, y), *r = sv_fx_at(in, w, h, pitch, x + 1, y);
+      const uint8_t *u = sv_fx_at(in, w, h, pitch, x, y - 1), *d = sv_fx_at(in, w, h, pitch, x, y + 1);
+      uint8_t *o = out + (size_t)y * pitch + (size_t)x * 3u;
+      if (dots[y % SV_FX_DOT_ROWS][x] != 0) {
+        if (sv_fx_far(l, r) <= sv_fx_far(u, d)) sv_fx_mix(o, p, l, r);
+        else sv_fx_mix(o, p, u, d);
+        ++blended;
+      } else {
+        const uint8_t *side[4];
+        unsigned sum[3] = {0u, 0u, 0u}, n = 0u;
+        int i;
+        side[0] = dots[y % SV_FX_DOT_ROWS][sv_fx_mirror(x - 1, w)] != 0 ? l : NULL;
+        side[1] = dots[y % SV_FX_DOT_ROWS][sv_fx_mirror(x + 1, w)] != 0 ? r : NULL;
+        side[2] = dots[sv_fx_mirror(y - 1, h) % SV_FX_DOT_ROWS][x] != 0 ? u : NULL;
+        side[3] = dots[sv_fx_mirror(y + 1, h) % SV_FX_DOT_ROWS][x] != 0 ? d : NULL;
+        for (i = 0; i < 4; ++i)
+          if (side[i] != NULL) { for (k = 0; k < 3; ++k) sum[k] += side[i][k]; ++n; }
+        if (n < 3u) continue;
+        for (k = 0; k < 3; ++k) o[k] = (uint8_t)((n * p[k] + sum[k] + n) / (2u * n));
+        ++blended;
+      }
     }
   }
-  return 0;
+  return blended;
+}
+
+/* The outermost column of a picture (x = 0 or w - 1; `in` steps into it, 1 or -1) under the lines rule: the neighbour it lacks is taken to be the one it has. Without this a widescreen picture shows a line where the
+ * original picture, which is blended on its own, begins and ends. Blends the pixel when the pattern beside it is one; returns 1 then. */
+static inline int sv_fx_blend_edge(const uint8_t *in, uint8_t *out, uint8_t ink[SV_FX_LINES_ROWS][SV_FX_LINES_MAX_W], int w, int h, size_t pitch, int x, int y, int step) {
+  const size_t at = (size_t)y * pitch + (size_t)x * 3u;
+  const uint8_t *p = in + at, *next = p + 3 * step, *second = p + 6 * step;
+  if (w < 8 || !(sv_fx_lines_at(in, ink, h, pitch, x + step, y) || (sv_fx_lines_at(in, ink, h, pitch, x + 2 * step, y) && sv_fx_far(p, second) <= 110))) return 0;
+  sv_fx_mix(out + at, p, next, next);
+  return 1;
 }
 
 /* Blends the picture's dither into the colour it stands for. Consoles without translucency draw it as a one-pixel checkerboard (or as alternating columns), which a television blurred together.
  *  - checkerboard: a pixel whose four direct neighbours all differ from it while at least three of its four diagonal neighbours equal it, inside a wider pattern (two of the pixels two steps away equal it too), or one
- *    whose four direct neighbours are one single other colour that its diagonals do not share. It becomes the average of itself and its direct neighbours, so what shows through a dithered cloud stays visible.
+ *    whose four direct neighbours are one single other colour that its diagonals do not share; and such a lone pixel diagonal to one of those and of its colour (the pattern's rim). Both colours of the pattern are
+ *    blended (sv_fx_blend_dots), each pixel only half with its neighbours, so what shows through a dithered cloud stays sharp.
  *  - lines (only SV_BLEND_CHECKER_LINES): one-pixel columns drawn at every second pixel. Only the drawn columns must match each other; what shows between them may be any scenery, so a striped ghost is recognised
  *    in front of a detailed background too. Three such columns side by side make a stripe pattern; a drawn column that belongs to one there is followed up and down to its end, so the pattern's narrow tips are blended with it.
- * The outermost columns follow the pattern next to them (sv_fx_blend_edge). Text, outlines, single dots and flat areas match neither rule and are not touched. `out` and `in` (w * h, `pitch` bytes per row) must not overlap. Returns the number of blended pixels. */
+ *    Each of its pixels is the mean of itself and the one to its right: two pixels wide is the least that removes the columns, so what shows through keeps its detail.
+ * The outermost columns follow the pattern next to them. Text, outlines, single dots and flat areas match neither rule and are not touched. Pictures wider than SV_FX_LINES_MAX_W are copied. `out` and `in`
+ * (w * h, `pitch` bytes per row) must not overlap. Returns the number of blended pixels. */
 static inline size_t sv_fx_blend(const uint8_t *in, uint8_t *out, int w, int h, size_t pitch, SvBlendMode mode) {
   uint8_t ink[SV_FX_LINES_ROWS][SV_FX_LINES_MAX_W];
-  const int lines = mode == SV_BLEND_CHECKER_LINES && w <= SV_FX_LINES_MAX_W;
   size_t blended = 0;
   int x, y;
   for (y = 0; y < h; ++y) memcpy(out + (size_t)y * pitch, in + (size_t)y * pitch, (size_t)w * 3u);
-  if (mode == SV_BLEND_OFF || (unsigned)mode >= (unsigned)SV_BLEND_COUNT) return 0;
-  if (lines) for (y = 0; y < SV_FX_LINES_REACH && y < h; ++y) sv_fx_lines_row(in, ink[y], w, h, pitch, y);
-  for (y = 0; y < h; ++y) {
-    if (lines) {
+  if (mode == SV_BLEND_OFF || (unsigned)mode >= (unsigned)SV_BLEND_COUNT || w > SV_FX_LINES_MAX_W) return 0;
+  if (mode == SV_BLEND_CHECKER_LINES) {
+    for (y = 0; y < SV_FX_LINES_REACH && y < h; ++y) sv_fx_lines_row(in, ink[y], w, h, pitch, y);
+    for (y = 0; y < h; ++y) {
       const int next = y + SV_FX_LINES_REACH;
       int before = 0, here = 0, after;
       if (next < h) sv_fx_lines_row(in, ink[next % SV_FX_LINES_ROWS], w, h, pitch, next);
       for (x = 0; x + 1 < w; ++x, before = here, here = after) {
         const uint8_t *p = in + (size_t)y * pitch + (size_t)x * 3u;
         after = sv_fx_lines_at(in, ink, h, pitch, x + 1, y);
-        if (x > 0 && (here || (before && after && sv_fx_far(p - 3, p + 3) <= 110))) {   /* a drawn column, or what shows between two of them */
-          int k;
-          for (k = 0; k < 3; ++k) out[(size_t)y * pitch + (size_t)x * 3u + (size_t)k] = (uint8_t)((2u * p[k] + (unsigned)p[k - 3] + p[k + 3] + 2u) >> 2);
+        if (x > 0 && (here || (before && after))) {   /* a drawn column, or what shows between two of them: half of it, half of the pixel to its right */
+          sv_fx_mix(out + (size_t)y * pitch + (size_t)x * 3u, p, p + 3, p + 3);
           ++blended;
         }
       }
-    }
-    blended += (size_t)sv_fx_blend_edge(in, out, ink, w, h, pitch, lines, 0, y, 1) + (size_t)sv_fx_blend_edge(in, out, ink, w, h, pitch, lines, w - 1, y, -1);
-    if (y == 0 || y + 1 >= h) continue;
-    const uint8_t *row = in + (size_t)y * pitch, *up = row - pitch, *down = row + pitch;
-    for (x = 1; x + 1 < w; ++x) {
-      const size_t o = (size_t)x * 3u;
-      const uint32_t c = sv_fx_px(row + o), l = sv_fx_px(row + o - 3), r = sv_fx_px(row + o + 3);
-      uint32_t u, d;
-      int hit = 0;
-      if (l == c || r == c) continue;
-      u = sv_fx_px(up + o); d = sv_fx_px(down + o);
-      if (u != c && d != c) {
-        const uint32_t ul = sv_fx_px(up + o - 3), ur = sv_fx_px(up + o + 3), dl = sv_fx_px(down + o - 3), dr = sv_fx_px(down + o + 3);
-        const int same = (ul == c) + (ur == c) + (dl == c) + (dr == c);
-        const int far_same = (x >= 2 && sv_fx_px(row + o - 6) == c) + (x + 2 < w && sv_fx_px(row + o + 6) == c) + (y >= 2 && sv_fx_px(up - pitch + o) == c) + (y + 2 < h && sv_fx_px(down + pitch + o) == c);
-        if (same >= 3 && far_same >= 2) hit = 1;
-        else if (l == r && u == d && l == u && ul != l && ur != l && dl != l && dr != l) hit = 1;
-        if (hit) {
-          int k;
-          for (k = 0; k < 3; ++k) {
-            const size_t q = o + (size_t)k;
-            out[(size_t)y * pitch + q] = (uint8_t)((4u * row[q] + (unsigned)row[q - 3] + row[q + 3] + up[q] + down[q] + 4u) >> 3);
-          }
-          ++blended;
-        }
-      }
+      blended += (size_t)sv_fx_blend_edge(in, out, ink, w, h, pitch, 0, y, 1) + (size_t)sv_fx_blend_edge(in, out, ink, w, h, pitch, w - 1, y, -1);
     }
   }
-  return blended;
+  return blended + sv_fx_blend_dots(in, out, w, h, pitch);
 }
 
 /* The pictures of one guest frame. `offset[i]` is when picture i is due, `phase[i]` the guest time it shows, both in 1/65536 of a guest frame: phase 65536 is the frame that just finished, 0 the one before it. */

@@ -44,7 +44,7 @@ static void test_blend(void) {
   for (y = 14; y < 20; ++y) px(13, y, 236);
   CHECK(blend(SV_BLEND_CHECKER) == 0, "a striped ghost is left alone by the checkerboard mode");
   CHECK(blend(SV_BLEND_CHECKER_LINES) >= 6 * 8 + 5 * 8 + 5, "and blended by the lines mode, whatever shows between its lines");
-  for (y = 6; y < 14; ++y) for (x = 9; x < 20; ++x) CHECK(at(x, y) == (2u * in[(y * W + x) * 3] + in[(y * W + x - 1) * 3] + in[(y * W + x + 1) * 3] + 2u) >> 2, "every pixel of it, its edge columns and the scenery between them");
+  for (y = 6; y < 14; ++y) for (x = 9; x < 20; ++x) CHECK(at(x, y) == (in[(y * W + x) * 3] + in[(y * W + x + 1) * 3] + 1u) >> 1, "every pixel of it, its edge columns and the scenery between them, two pixels wide");
   CHECK(at(13, 17) < 180, "to the end of the column that goes on alone");
   CHECK(at(7, 10) == in[(10 * W + 7) * 3] && at(22, 10) == in[(10 * W + 22) * 3], "and nothing beside it");
   fill(40);
@@ -53,6 +53,21 @@ static void test_blend(void) {
   fill(0);
   for (y = 6; y < 16; ++y) { px(8, y, 255); px(10, y, 255); px(20, y, 255); }
   CHECK(blend(SV_BLEND_CHECKER_LINES) == 0, "two close stems, as in a letter, are no pattern");
+}
+
+/* A light beam: a checkerboard with slanted sides over a flat field, then over scenery with a thin line through it. */
+static void test_blend_shapes(void) {
+  int x, y, ragged = 0;
+  fill(40);
+  for (y = 4; y < 20; ++y) for (x = 12 - y / 2; x < 20 + y / 2; ++x) if (((x + y) & 1) != 0) px(x, y, 240);
+  (void)blend(SV_BLEND_CHECKER);
+  for (y = 4; y < 20; ++y) for (x = 0; x < W; ++x) if (at(x, y) == 240) ++ragged;
+  CHECK(ragged <= 2, "no dot is left along its slanted sides (its two bottom corners may stay)");
+  for (y = 0; y < H; ++y) for (x = 0; x < W; ++x) px(x, y, ((x + y) & 1) != 0 ? 240u : y == 12 ? 200u : (unsigned)(x * 3 + y * 2));
+  (void)blend(SV_BLEND_CHECKER);
+  for (x = 4; x < W - 4; ++x) CHECK(at(x, 12) == 220, "a line behind the pattern stays one even line");
+  CHECK(at(10, 11) < 160 && at(10, 13) < 160, "and does not spread into the rows beside it");
+  for (y = 3; y < 9; ++y) for (x = 3; x < W - 3; ++x) CHECK(at(x, y) > 110 && at(x, y) < 180, "both colours of the pattern are blended where the background differs from pixel to pixel");
 }
 
 /* A picture cut out of a wider one is blended up to its outermost columns as the wider one is there: no line shows where the two meet. */
@@ -175,6 +190,7 @@ int main(void) {
   volume_test();
   test_blend();
   test_blend_edges();
+  test_blend_shapes();
   test_anaglyph();
   test_plan();
   test_settings();

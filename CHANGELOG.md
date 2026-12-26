@@ -5,6 +5,8 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Dither Blending is sharper and leaves fewer dots** (ADR 0377): light beams and clouds are blended up to their slanted edges and over textured backgrounds, and what shows through them and through
+  striped waterfalls is much less smeared.
 * **Sega CD sound drivers that move their own routines into place no longer lose sound or freeze** (seen as a black screen in one game): a block copy with
   statically known operands is compiled from its source.
 * **Two Sega CD fixes for NTSC discs.** The line counter, the blank status bits and the sound processor's frame interrupt now follow the Sega CD machine's own vertical
