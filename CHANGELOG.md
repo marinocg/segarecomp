@@ -11,6 +11,8 @@ Releases are published on the [Releases](../../releases) page. This file records
 * **Report how this game runs** (the game's menu, and beside a failure) opens a filled-in form on GitHub in your browser. Nothing is sent until you submit it.
 * **Add folder** on the Add game page, or drop a folder on the window: the games inside it go to the usual review.
 * **Play time** for each game, and **What works?** on the Add game page lists games that have been run.
+* **A Windows installer and a Linux AppImage**, beside the archives. The installer is per user (no administrator rights), adds a Start menu entry and an uninstaller, and updates in place;
+  uninstalling keeps your library and saves. Moving from an extracted archive to either one asks for **Update** on installed games once, because where the program is changed.
 * **Sega CD sound drivers that move their own routines into place no longer lose sound or freeze** (seen as a black screen in one game): a block copy with
   statically known operands is compiled from its source.
 * **Two Sega CD fixes for NTSC discs.** The line counter, the blank status bits and the sound processor's frame interrupt now follow the Sega CD machine's own vertical

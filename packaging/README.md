@@ -54,6 +54,16 @@ package's `assets/` directory (`packaging/install.cmake`); `apps/segarecomp-laun
 them at runtime, falling back to the source tree during development and to ImGui's built-in font/a flat
 fill if an asset is missing.
 
+## Installer and AppImage
+
+Both wrap the same staged package the archives hold; neither changes a file of it.
+
+* `windows/segarecomp.iss` (Inno Setup 6): a per-user installation with a Start menu entry and an uninstaller. An update first removes the product's own folders of the earlier release.
+* `linux/build-appimage.sh`: the package under `usr/lib/segarecomp` of one AppImage, with a pinned tool and static runtime (no libfuse2 needed). An AppImage is mounted at a new
+  path on every start, so the launcher leaves the mount point out of a build identity (`install_identity`).
+
+`release.yml` smoke tests the installed copy (Windows) and the AppImage's contents (Linux). Neither is code-signed.
+
 ## Layout
 
 ```text

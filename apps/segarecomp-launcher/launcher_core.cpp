@@ -471,6 +471,14 @@ std::string platform_key(const RomView &rom, const Layout *layout_for_key) {
 
 std::string build_options_key(const RomView &rom) { return platform_key(rom, nullptr); }
 
+std::string install_identity(const fs::path &root, const char *appimage, const char *appdir) {
+  if (appimage != nullptr && *appimage != '\0' && appdir != nullptr && *appdir != '\0') {
+    const fs::path inside = root.lexically_normal().lexically_relative(path_from_utf8(appdir).lexically_normal());
+    if (!inside.empty() && *inside.begin() != "..") return "appimage:" + utf8(inside);
+  }
+  return utf8(root);
+}
+
 fs::path entry_dir(const RomView &rom, const Layout &layout) {
   // Everything that changes the produced binary is part of the key; a mismatch selects a fresh directory.
   // The build driver itself (which embeds the code generator) is part of the key: a different segarecomp
@@ -495,7 +503,7 @@ fs::path entry_dir(const RomView &rom, const Layout &layout) {
   if (rom.luau_mod() && rom.luau_native) variant += "|natmod=" + rom.luau_identity + ":" + rom.luau_effective_sha256 + ":" + rom.luau_pin;
   if (rom.platform_id != "master-system" && rom.platform_id != "saturn") variant += "|audio=" + native_audio_identity(layout);
   const std::string key = rom.sha256 + variant + "|cli-" + std::to_string(static_cast<unsigned long long>(cli_size)) + "-" + std::to_string(static_cast<long long>(cli_time)) + "|" SEGARECOMP_LAUNCHER_VERSION "|" + platform_key(rom, &layout) + "|" + host_arch() + "|" +
-                          SDL_GetPlatform() + "|zig-" SEGARECOMP_ZIG_VERSION "|O2|" + utf8(layout.root);
+                          SDL_GetPlatform() + "|zig-" SEGARECOMP_ZIG_VERSION "|O2|" + install_identity(layout.root, SDL_getenv("APPIMAGE"), SDL_getenv("APPDIR"));
   const std::string digest = segarecomp::sha256_hex({reinterpret_cast<const std::uint8_t *>(key.data()), key.size()});
   return cache_root() / "games" / digest.substr(0, 32);
 }
@@ -1869,7 +1877,8 @@ void GameRun::start(const RomView &rom, const Layout &layout, const std::string 
   const std::string path = utf8(layout.sdl_lib) + ";" + (old_path ? old_path : "");
   SDL_SetEnvironmentVariable(environment, "PATH", path.c_str(), true);
 #else
-  if (bind_installed_runtime) {
+  // A game records the absolute SDL3 folder it was linked against. An AppImage is mounted somewhere else on every start, so there the installed one is always given.
+  if (bind_installed_runtime || install_identity(layout.root, SDL_getenv("APPIMAGE"), SDL_getenv("APPDIR")) != utf8(layout.root)) {
 #if defined(__APPLE__)
     const char *variable = "DYLD_FALLBACK_LIBRARY_PATH";
 #else

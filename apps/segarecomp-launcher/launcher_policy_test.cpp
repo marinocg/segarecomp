@@ -501,6 +501,12 @@ int main(int argc, char **argv) {
     }
   }
 
+  // An AppImage is mounted somewhere new on every start: only there is the mount point left out of the identity.
+  expect(install_identity("/tmp/.mount_a/usr/lib/segarecomp", "/home/p/S.AppImage", "/tmp/.mount_a") == "appimage:usr/lib/segarecomp" &&
+         install_identity("/tmp/.mount_b/usr/lib/segarecomp", "/home/p/S.AppImage", "/tmp/.mount_b") == "appimage:usr/lib/segarecomp", "two mounts of an AppImage are one installation");
+  expect(install_identity("/opt/segarecomp", nullptr, nullptr) == "/opt/segarecomp", "an ordinary installation keeps its path");
+  expect(install_identity("/opt/segarecomp", "/x/Other.AppImage", "/tmp/.mount_c") == "/opt/segarecomp", "started from some other AppImage, it keeps its path");
+
   fs::remove_all(dir);
   if (failures != 0) return 1;
   std::cout << "launcher_policy_test: ok\n";
