@@ -34,4 +34,8 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
+// SDL_CreateProcessWithProperties, tried again when a file of the launcher got in the way. SDL lists the open descriptors and has the child close them; when another thread
+// closes one of its files in between, macOS refuses the whole start ("Bad file descriptor"). No process exists then. `create` is replaced by tests only.
+[[nodiscard]] SDL_Process *start_process(SDL_PropertiesID props, SDL_Process *(*create)(SDL_PropertiesID) = nullptr);
+
 } // namespace launcher

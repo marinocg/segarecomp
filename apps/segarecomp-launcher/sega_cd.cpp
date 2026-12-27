@@ -305,7 +305,7 @@ Claims describe_program(const fs::path &program, unsigned timeout_ms) {
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_REDIRECT);
   SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, sink);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-  SDL_Process *process = SDL_CreateProcessWithProperties(props);
+  SDL_Process *process = start_process(props);
   SDL_DestroyProperties(props);
   SDL_CloseIO(sink);
   if (process == nullptr) { fs::remove(capture, ec); fail_claims.detail = "it could not be started"; return fail_claims; }

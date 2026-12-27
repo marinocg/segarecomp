@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <mutex>
+#include <string_view>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -197,5 +198,14 @@ void ProcessTree::release() {
 }
 
 #endif
+
+SDL_Process *start_process(SDL_PropertiesID props, SDL_Process *(*create)(SDL_PropertiesID)) {
+  constexpr int attempts = 20;
+  for (int attempt = 1;; ++attempt) {
+    SDL_Process *process = create != nullptr ? create(props) : SDL_CreateProcessWithProperties(props);
+    if (process != nullptr || attempt == attempts || std::string_view(SDL_GetError()).find("Bad file descriptor") == std::string_view::npos) return process;
+    SDL_Delay(5);
+  }
+}
 
 } // namespace launcher

@@ -767,7 +767,7 @@ std::string product_policy_identity(const Layout &layout, const std::string &pol
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-    SDL_Process *process = SDL_CreateProcessWithProperties(props);
+    SDL_Process *process = start_process(props);
     SDL_DestroyProperties(props);
     if (process) {
       std::string out;
@@ -1340,7 +1340,7 @@ void ScdBuildJob::run() {
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
-  SDL_Process *process = SDL_CreateProcessWithProperties(props);
+  SDL_Process *process = start_process(props);
   const std::string start_error = process ? std::string() : std::string(SDL_GetError());  // read before any other SDL call can replace it
   SDL_DestroyProperties(props);
   SDL_DestroyEnvironment(environment);
@@ -1703,7 +1703,7 @@ void BuildJob::run() {
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
-  SDL_Process *process = SDL_CreateProcessWithProperties(props);
+  SDL_Process *process = start_process(props);
   const std::string start_error = process ? std::string() : std::string(SDL_GetError());  // read before any other SDL call can replace it
   SDL_DestroyProperties(props);
   SDL_DestroyEnvironment(environment);
@@ -1921,7 +1921,7 @@ void GameRun::start(const RomView &rom, const Layout &layout, const std::string 
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
   }
-  process_ = SDL_CreateProcessWithProperties(props);
+  process_ = start_process(props);
   SDL_DestroyProperties(props);
   SDL_DestroyEnvironment(environment);
   if (log) SDL_CloseIO(log);

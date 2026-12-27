@@ -8,15 +8,19 @@
 //   launcher_private_file_test            run the checks (exit 0 = pass)
 //   launcher_private_file_test --hold N   child mode: sleep N seconds and exit
 #include "private_file.hpp"
+#include "process_tree.hpp"
 
 #include <SDL3/SDL.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -75,6 +79,32 @@ std::FILE *open_private_write(const fs::path &path) { return launcher::open_priv
 std::FILE *open_inheritable_write(const fs::path &path) { return _wfopen(path.c_str(), L"wb"); }
 #endif
 
+int starts = 0;
+SDL_Process *refused_twice(SDL_PropertiesID props) {
+  if (++starts > 2) return SDL_CreateProcessWithProperties(props);
+  SDL_SetError("posix_spawn() failed: %s", "Bad file descriptor");
+  return nullptr;
+}
+SDL_Process *always_refused(SDL_PropertiesID) { ++starts; SDL_SetError("posix_spawn() failed: %s", "Bad file descriptor"); return nullptr; }
+SDL_Process *no_such_program(SDL_PropertiesID) { ++starts; SDL_SetError("posix_spawn() failed: %s", "No such file or directory"); return nullptr; }
+
+// Starts `self --hold 0` and waits for it.
+bool start_and_wait(const std::string &self, SDL_Process *(*create)(SDL_PropertiesID)) {
+  std::vector<const char *> argv = {self.c_str(), "--hold", "0", nullptr};
+  SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, static_cast<void *>(argv.data()));
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_Process *process = launcher::start_process(props, create);
+  SDL_DestroyProperties(props);
+  if (process == nullptr) return false;
+  int code = -1;
+  const bool ok = SDL_WaitProcess(process, true, &code) && code == 0;
+  SDL_DestroyProcess(process);
+  return ok;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -87,6 +117,27 @@ int main(int argc, char **argv) {
   std::error_code ec;
   fs::create_directories(dir, ec);
   if (ec) { std::printf("FAIL: cannot create %s\n", dir.string().c_str()); return 1; }
+
+  // 0. A program still starts when another thread closes a file at that moment (macOS refuses the start then); other failures are reported at once.
+  check(start_and_wait(self, refused_twice) && starts == 3, "a start refused for a closed file is tried again");
+  starts = 0;
+  check(!start_and_wait(self, always_refused) && starts == 20, "but not for ever");
+  starts = 0;
+  check(!start_and_wait(self, no_such_program) && starts == 1, "another failure is not tried again");
+  {
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+      while (!stop.load()) {
+        { const std::ifstream file(self, std::ios::binary); SDL_Delay(1); }   // an ordinary file, as a background read opens it
+        SDL_Delay(2);
+      }
+    });
+    int started = 0;
+    for (int i = 0; i < 40; ++i) started += start_and_wait(self, nullptr) ? 1 : 0;
+    stop.store(true);
+    reader.join();
+    check(started == 40, "programs start while another thread opens and closes files: " + std::to_string(started) + " of 40");
+  }
 
   // 1. The handle/descriptor itself is never inheritable, for writing and for reading.
   std::FILE *w = launcher::open_private_file(dir / "a.bin", launcher::FileMode::write_truncate);
