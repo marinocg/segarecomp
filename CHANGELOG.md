@@ -7,6 +7,8 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 * **Dither Blending is sharper and leaves fewer dots** (ADR 0377): light beams and clouds are blended up to their slanted edges and over textured backgrounds, and what shows through them and through
   striped waterfalls is much less smeared.
+* **More Genesis games start, and line effects are drawn** (ADR 0411): games that copy a very short interrupt routine to work RAM no longer stop at their first frame, and games whose
+  line interrupt goes through an address in work RAM no longer lose it. Installed games need **Update** once to get this.
 * **Genesis sound is closer to the console** (ADR 0409): it is louder, the PSG voices and noise are no longer buried under the FM music, high notes and drum samples have much less
   distortion, and a constant offset in the signal is gone. This also changes the Genesis part of the Sega CD mix. Existing save states still load.
 * **Sega CD mods can patch second-processor game code** in place, for games that build their picture there.

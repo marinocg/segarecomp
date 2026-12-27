@@ -182,6 +182,30 @@ void unit_cases() {
     t.rom[0x78] = 0x00; t.rom[0x79] = 0x00; t.rom[0x7A] = 0x02; t.rom[0x7B] = 0x00;
     check(ma::next_step(t.rom, stop_at(t.ram, 0xFF0123, ma::kStopUnsupportedInterrupt), none, {}, fake).termination ==
               ma::Termination::non_alias_frontier, "thunk: an IRQ6 stop whose vector is in ROM is not ours");
+    {  // ADR 0411: a short routine at the vector's address is a copy when it is verbatim; a recognized thunk keeps its own mechanism
+      auto rom = t.rom;
+      auto ram = t.ram;
+      rom[0x78] = 0x00; rom[0x79] = 0xFF; rom[0x7A] = 0x08; rom[0x7B] = 0x00;
+      const auto stub = [&](std::uint32_t length) {
+        for (std::uint32_t i = 0; i < 16; ++i) ram[0x0800 + i] = 0x00;
+        for (std::uint32_t i = 0; i < length; ++i) ram[0x0800 + i] = rom[0x300 + i] = static_cast<std::uint8_t>(0x31 + 3 * i);
+        return ma::next_step(rom, stop_at(ram, 0xFF0123, ma::kStopUnsupportedInterrupt), none, {}, fake);
+      };
+      check(stub(10).aliases == std::vector<ma::CopyAlias>{{0xFF0800, 0x300, 10}}, "vector stub: a ten-byte verbatim routine is one alias");
+      check(stub(8).aliases == std::vector<ma::CopyAlias>{{0xFF0800, 0x300, 8}}, "vector stub: the shortest accepted run");
+      check(ma::next_step(rom, stop_at(ram, 0xFF0800), none, {}, fake).termination == ma::Termination::frontier_not_verbatim_copy,
+            "vector stub: any other work-RAM target still needs the full minimum run");
+      const auto covered = std::vector<ma::CopyAlias>{{0xFF0800, 0x300, 8}};
+      check(ma::next_step(rom, stop_at(ram, 0xFF0123, ma::kStopUnsupportedInterrupt), covered, {}, fake).termination ==
+                ma::Termination::repeated_alias_no_progress, "vector stub: a covered stub is no progress");
+      ram[0x0803] ^= 1U;
+      check(ma::next_step(rom, stop_at(ram, 0xFF0123, ma::kStopUnsupportedInterrupt), none, {}, fake).termination ==
+                ma::Termination::frontier_not_verbatim_copy, "vector stub: one changed byte is not a copy");
+      auto image = rom;  // the bytes of a recognized thunk also occur in the image: it stays a thunk
+      for (std::uint32_t i = 0; i < 8; ++i) image[0x300 + i] = t.ram[0x0800 + i];
+      const auto kept = ma::next_step(image, stop_at(t.ram, 0xFF0123, ma::kStopUnsupportedInterrupt), none, {}, fake);
+      check(!kept.termination && kept.thunks.size() == 1 && kept.aliases.empty(), "vector stub: a recognized thunk is preferred");
+    }
     // the loop threads the thunk set through the runner and terminates on no progress
     struct Thunks final : ma::RoundRunner {
       std::vector<std::vector<ma::RamThunk>> seen;

@@ -1484,6 +1484,7 @@ def configure_region(requested: str, rom: bytes) -> tuple[str | None, dict]:
 GENESIS_WORK_RAM_BEGIN = 0xFF0000
 GENESIS_WORK_RAM_SIZE = 0x10000
 GENESIS_ALIAS_MIN_RUN = 16
+GENESIS_ALIAS_MIN_VECTOR_STUB_RUN = 8  # ADR 0411: a stub that the cartridge's own interrupt vector names
 GENESIS_ALIAS_MAX_ROUNDS = 64
 GUEST_STOP_KNOWN_BUT_UNEMITTED_TARGET = 5
 GUEST_STOP_INTERNAL_DISPATCH_INCONSISTENCY = 7
@@ -1492,12 +1493,12 @@ IRQ6_VECTOR_OFFSET = 0x78
 HINT_VECTOR_OFFSET = 0x70  # SEG-055: the H-interrupt (level-4 autovector, vector 28) slot, same RAM jump-table convention
 
 
-def derive_copy_alias(rom: bytes, work_ram: bytes, pc: int) -> tuple[int, int, int] | None:
+def derive_copy_alias(rom: bytes, work_ram: bytes, pc: int, minimum_run: int = GENESIS_ALIAS_MIN_RUN) -> tuple[int, int, int] | None:
     """SEG-021-T041 / ADR 0049: propose an immutable-copy alias for a stop at work-RAM `pc`.
 
     Returns (execution_base, source_base, length) for the maximal verbatim run of the ROM image that
     matches the work-RAM bytes around `pc` (extended in both directions with a constant address delta),
-    or None when no run of at least GENESIS_ALIAS_MIN_RUN bytes exists. This is only a PROPOSAL: the
+    or None when no run of at least `minimum_run` bytes exists. This is only a PROPOSAL: the
     emitter re-validates it against the image and every alias body carries a runtime byte-identity guard.
     Several identical ROM occurrences are interchangeable because the alias is decoded from the identical
     bytes at the execution address, so the lowest even occurrence is used. Nothing here is persisted.
@@ -1505,14 +1506,14 @@ def derive_copy_alias(rom: bytes, work_ram: bytes, pc: int) -> tuple[int, int, i
     if (pc & 1) or not GENESIS_WORK_RAM_BEGIN <= pc < GENESIS_WORK_RAM_BEGIN + GENESIS_WORK_RAM_SIZE:
         return None
     offset = pc - GENESIS_WORK_RAM_BEGIN
-    needle = work_ram[offset:offset + GENESIS_ALIAS_MIN_RUN]
-    if len(needle) < GENESIS_ALIAS_MIN_RUN:
+    needle = work_ram[offset:offset + minimum_run]
+    if len(needle) < minimum_run:
         return None
     best = None
     position = rom.find(needle)
     while position != -1:
         if not position & 1:
-            length = GENESIS_ALIAS_MIN_RUN
+            length = minimum_run
             while (offset + length < len(work_ram) and position + length < len(rom)
                    and work_ram[offset + length] == rom[position + length]):
                 length += 1
@@ -1649,25 +1650,25 @@ def discover_copy_aliases(emitter_command: list[str], compiler: pathlib.Path, ro
                 if len(rom_bytes) >= slot + 4:
                     candidate = int.from_bytes(rom_bytes[slot:slot + 4], "big") & 0xFFFFFF
                     covered = all(t[0] != candidate for t in thunks) and \
-                        not (slot == HINT_VECTOR_OFFSET and any(a[0] <= candidate < a[0] + a[2] for a in aliases))
+                        not any(a[0] <= candidate < a[0] + a[2] for a in aliases)
                     if candidate >= GENESIS_WORK_RAM_BEGIN and covered:
                         candidates.append((slot, candidate))
             if not candidates:
                 reason = ALIAS_TERMINATION_NON_ALIAS_FRONTIER
                 break
             slot, pc = candidates[0]
-            # IRQ6 keeps its thunk-only rule; an H-interrupt vector may also point at a verbatim copy of immutable image
-            # code (the copied handler is then an ordinary alias-compiled entry), so the alias derivation below is tried first.
-            thunk_only = slot == IRQ6_VECTOR_OFFSET
+            # IRQ6 tries its thunk first and then a short verbatim copy (ADR 0411). An H-interrupt vector may also point at a
+            # verbatim copy of immutable image code (the copied handler is then an ordinary alias-compiled entry), so the alias derivation below is tried first.
+            thunk_first = slot == IRQ6_VECTOR_OFFSET
         elif stop_class not in (GUEST_STOP_KNOWN_BUT_UNEMITTED_TARGET, GUEST_STOP_INTERNAL_DISPATCH_INCONSISTENCY):
             reason = ALIAS_TERMINATION_NON_ALIAS_FRONTIER
             break
         else:
-            thunk_only = False
+            thunk_first = False
         if (pc & 1) or not GENESIS_WORK_RAM_BEGIN <= pc < GENESIS_WORK_RAM_BEGIN + GENESIS_WORK_RAM_SIZE:
             reason = ALIAS_TERMINATION_NO_WORK_RAM_FRONTIER
             break
-        proposal = None if thunk_only else derive_copy_alias(rom_bytes, dump[8:], pc)
+        proposal = None if thunk_first else derive_copy_alias(rom_bytes, dump[8:], pc)
         if proposal is None:
             # Not a verbatim copy: offer the live bytes to the CPU-owned decoder (never decoded here). Exactly one
             # JMP (xxx).W/.L yields a thunk; anything else keeps the fail-closed frontier.
@@ -1681,6 +1682,9 @@ def discover_copy_aliases(emitter_command: list[str], compiler: pathlib.Path, ro
                 reason = ALIAS_TERMINATION_REPEATED_ALIAS if same else ALIAS_TERMINATION_RAM_THUNK_MISMATCH
                 break
             thunk_hex = classify_ram_jump_thunk(emitter_command, pc, window)
+            if thunk_hex is None and thunk_first:
+                proposal = derive_copy_alias(rom_bytes, dump[8:], pc, GENESIS_ALIAS_MIN_VECTOR_STUB_RUN)
+        if proposal is None:
             if thunk_hex is not None and any(t[0] < pc + len(thunk_hex) // 2 and pc < t[0] + len(t[1]) // 2 for t in thunks):
                 reason = ALIAS_TERMINATION_RAM_THUNK_MISMATCH  # the recognized instruction straddles another materialized stub
                 break

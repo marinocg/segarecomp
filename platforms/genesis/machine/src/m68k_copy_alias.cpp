@@ -20,12 +20,12 @@ std::optional<GuestStopRecord> parse_stop_record(std::span<const std::uint8_t> b
 }
 
 std::optional<CopyAlias> derive_copy_alias(std::span<const std::uint8_t> rom, std::span<const std::uint8_t> work_ram,
-                                           std::uint32_t pc) {
+                                           std::uint32_t pc, std::uint32_t minimum_run) {
   if ((pc & 1U) != 0 || pc < kWorkRamBegin || pc >= kWorkRamBegin + kWorkRamBytes) return std::nullopt;
   const std::size_t offset = pc - kWorkRamBegin;
-  if (offset > work_ram.size() || work_ram.size() - offset < kMinRun) return std::nullopt;
+  if (offset > work_ram.size() || work_ram.size() - offset < minimum_run) return std::nullopt;
   const auto needle_begin = work_ram.begin() + static_cast<std::ptrdiff_t>(offset);
-  const auto needle_end = needle_begin + kMinRun;
+  const auto needle_end = needle_begin + minimum_run;
   const std::boyer_moore_horspool_searcher searcher(needle_begin, needle_end);
   struct Best { std::size_t total, back, position; };
   std::optional<Best> best;
@@ -34,7 +34,7 @@ std::optional<CopyAlias> derive_copy_alias(std::span<const std::uint8_t> rom, st
     if (found == rom.end()) break;
     const auto position = static_cast<std::size_t>(found - rom.begin());
     if ((position & 1U) == 0) {
-      std::size_t length = kMinRun;
+      std::size_t length = minimum_run;
       while (offset + length < work_ram.size() && position + length < rom.size() && work_ram[offset + length] == rom[position + length])
         ++length;
       std::size_t back = 0;
@@ -121,6 +121,21 @@ Step thunk_step(const GuestStopRecord& record, std::uint32_t pc, const std::vect
   std::sort(step.thunks.begin(), step.thunks.end(), [](const RamThunk& a, const RamThunk& b) { return a.execution < b.execution; });
   return step;
 }
+
+// The decision for a verbatim copy at work-RAM `pc`: the merged alias set to build next. nullopt: no run of at least `minimum_run`.
+std::optional<Step> alias_step(std::span<const std::uint8_t> rom, const GuestStopRecord& record, std::uint32_t pc, std::uint32_t minimum_run,
+                               const std::vector<CopyAlias>& aliases, const std::vector<RamThunk>& thunks) {
+  const auto proposal = derive_copy_alias(rom, record.work_ram, pc, minimum_run);
+  if (!proposal) return std::nullopt;
+  Step step;
+  std::vector<CopyAlias> next = aliases;
+  next.push_back(*proposal);
+  next = merge_copy_aliases(std::move(next));
+  if (next == aliases) { step.termination = Termination::repeated_alias_no_progress; return step; }
+  step.aliases = std::move(next);
+  step.thunks = thunks;
+  return step;
+}
 }  // namespace
 
 Step next_step(std::span<const std::uint8_t> rom, const RoundObservation& observed, const std::vector<CopyAlias>& aliases,
@@ -136,7 +151,11 @@ Step next_step(std::span<const std::uint8_t> rom, const RoundObservation& observ
     const std::uint32_t vector = ((static_cast<std::uint32_t>(rom[kIrq6VectorOffset]) << 24) | (static_cast<std::uint32_t>(rom[kIrq6VectorOffset + 1U]) << 16) |
                                   (static_cast<std::uint32_t>(rom[kIrq6VectorOffset + 2U]) << 8) | rom[kIrq6VectorOffset + 3U]) & 0x00FFFFFFU;
     if (vector < kWorkRamBegin) { step.termination = Termination::non_alias_frontier; return step; }
-    return thunk_step(record, vector, aliases, thunks, recognizer);
+    // A `JMP abs.L` stub keeps its own mechanism. Anything else may be a short routine copied from the cartridge (ADR 0411).
+    Step thunk = thunk_step(record, vector, aliases, thunks, recognizer);
+    if (thunk.termination != Termination::frontier_not_verbatim_copy) return thunk;
+    if (auto copy = alias_step(rom, record, vector, kMinVectorStubRun, aliases, thunks)) return *std::move(copy);
+    return thunk;
   }
   if (record.stop_class != kStopKnownButUnemittedTarget && record.stop_class != kStopInternalDispatchInconsistency) {
     step.termination = Termination::non_alias_frontier;
@@ -146,15 +165,8 @@ Step next_step(std::span<const std::uint8_t> rom, const RoundObservation& observ
     step.termination = Termination::no_work_ram_frontier;
     return step;
   }
-  const auto proposal = derive_copy_alias(rom, record.work_ram, record.pc);
-  if (!proposal) return thunk_step(record, record.pc, aliases, thunks, recognizer);  // not a verbatim copy: maybe one JMP thunk
-  std::vector<CopyAlias> next = aliases;
-  next.push_back(*proposal);
-  next = merge_copy_aliases(std::move(next));
-  if (next == aliases) { step.termination = Termination::repeated_alias_no_progress; return step; }
-  step.aliases = std::move(next);
-  step.thunks = thunks;
-  return step;
+  if (auto copy = alias_step(rom, record, record.pc, kMinRun, aliases, thunks)) return *std::move(copy);
+  return thunk_step(record, record.pc, aliases, thunks, recognizer);  // not a verbatim copy: maybe one JMP thunk
 }
 
 std::uint64_t Summary::alias_bytes() const noexcept {

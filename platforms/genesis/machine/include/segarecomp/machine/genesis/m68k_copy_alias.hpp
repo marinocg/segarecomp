@@ -25,6 +25,9 @@ namespace segarecomp::machine::genesis::m68k_alias {
 inline constexpr std::uint32_t kWorkRamBegin = 0xFF0000;
 inline constexpr std::uint32_t kWorkRamBytes = 0x10000;
 inline constexpr std::uint32_t kMinRun = 16;        // shortest verbatim run accepted as a copy
+// Shortest verbatim run accepted for a stub that the cartridge's own interrupt vector names (ADR 0411): one absolute-long call and
+// the RTE. The vector fixes the entry, so a run is needed only to find bytes that are identical, never to recognize code.
+inline constexpr std::uint32_t kMinVectorStubRun = 8;
 inline constexpr std::size_t kMaxRounds = 64;       // preparation rounds (re-emit + fixed point) per build
 inline constexpr std::uint32_t kStopRecordBytes = 8 + kWorkRamBytes;  // 4-byte BE pc, 4-byte BE stop class, work RAM
 // Genesis runtime stop classes a copy alias can explain (runtime.h GenesisStopClass).
@@ -68,9 +71,9 @@ struct GuestStopRecord {
 [[nodiscard]] std::optional<GuestStopRecord> parse_stop_record(std::span<const std::uint8_t> bytes);
 
 // The maximal verbatim run of `rom` around work-RAM `pc` (even ROM occurrence; constant delta; extended forward bytewise and
-// backward by words; the lowest even occurrence wins ties). nullopt: odd / non-work-RAM pc or no run of at least kMinRun bytes.
+// backward by words; the lowest even occurrence wins ties). nullopt: odd / non-work-RAM pc or no run of at least `minimum_run` bytes.
 [[nodiscard]] std::optional<CopyAlias> derive_copy_alias(std::span<const std::uint8_t> rom, std::span<const std::uint8_t> work_ram,
-                                                         std::uint32_t pc);
+                                                         std::uint32_t pc, std::uint32_t minimum_run = kMinRun);
 
 // Sorted union of overlapping/adjacent aliases that share one execution-to-source delta.
 [[nodiscard]] std::vector<CopyAlias> merge_copy_aliases(std::vector<CopyAlias> aliases);
