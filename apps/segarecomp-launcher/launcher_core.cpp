@@ -474,7 +474,10 @@ std::string build_options_key(const RomView &rom) { return platform_key(rom, nul
 std::string install_identity(const fs::path &root, const char *appimage, const char *appdir) {
   if (appimage != nullptr && *appimage != '\0' && appdir != nullptr && *appdir != '\0') {
     const fs::path inside = root.lexically_normal().lexically_relative(path_from_utf8(appdir).lexically_normal());
-    if (!inside.empty() && *inside.begin() != "..") return "appimage:" + utf8(inside);
+    if (!inside.empty() && *inside.begin() != "..") {
+      const auto generic = inside.generic_u8string();   // one spelling on every host
+      return "appimage:" + std::string(generic.begin(), generic.end());
+    }
   }
   return utf8(root);
 }
