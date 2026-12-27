@@ -227,6 +227,7 @@ void App::scd_finish_build() {
   scd_build_id_.clear();
   scd_build_variant_.clear();
   scd_build_key_.clear();
+  if (outcome != BuildOutcome::succeeded) scd_retry_id_.clear();
   if (outcome == BuildOutcome::cancelled) {
     last_build_outcome_ = "cancelled";
     trace("build=cancelled platform=sega-cd");
@@ -316,6 +317,7 @@ void App::scd_poll() {
         request_scan();
         toast(just_built ? "Build finished: " + entry->title() + "." : "Program verified and bound to this game.");
         trace("scd=program_attached");
+        if (just_built && scd_retry_id_ == target) { scd_retry_id_.clear(); scd_play(target, 0); }
       } else {
         scd_built_.erase(target);   // the just-built program was refused: its build result describes nothing
         request_scan();
@@ -432,7 +434,7 @@ bool App::scd_spawn(const std::string &id, const scd::Plan &plan) {
   if (!scd_launch_options_.backup_ram_out.empty()) environment.emplace_back("SEGARECOMP_SAVE_DIR", run_dir.string());
   if (playing) {
     environment.emplace_back("SEGARECOMP_AUTO_SAVE", "1");
-    if (resume_id_ == id && entry->resume_key == key + "/" + variant) environment.emplace_back("SEGARECOMP_RESUME", "1");
+    if (resume_id_ == id && (entry->resume_key == key + "/" + variant || entry->resume_key == stop_moment_key(*entry))) environment.emplace_back("SEGARECOMP_RESUME", "1");
   }
   resume_id_.clear();
   if (entry->sha256.size() == 64U) environment.emplace_back("SEGARECOMP_PROFILE_ID", entry->sha256);  // SEG-123: the per-game widescreen profile key (platform sega-cd + this identity)
@@ -481,6 +483,8 @@ void App::scd_finish_run() {
   game_id_.clear();
   game_is_scd_ = false;
   const scd::Outcome outcome = scd::read_outcome(options.report, exit_code);
+  const bool missing = exit_code == 10 && scd_missing_code_class(outcome.stop_class) && options.replay_from.empty();
+  const bool moment = missing && session_started_ != 0 && run_log_saved_auto_state(game_dir_ / "run.log");
   std::string text = scd::describe_outcome(outcome);
   std::string save_problem;
   switch (scd::finish_backup_ram(options, exit_code)) {
@@ -498,6 +502,7 @@ void App::scd_finish_run() {
   if (entry != nullptr) {
     catalog_.record_run(*entry, exit_code, exit_code == 0 ? "clean" : "failed", now_seconds());
     end_session(*entry, game_dir_ / "run.log");
+    if (moment) entry->resume_key = stop_moment_key(*entry);
     scd::EntryRecord record = entry->scd_record(variant);
     record.last_stop = outcome.result == "stopped" ? outcome.stop_class : std::string();
     entry->store_scd_record(variant, record);
@@ -509,6 +514,14 @@ void App::scd_finish_run() {
   }
   if (!save_problem.empty()) { text += " " + save_problem; failures_[id] = save_problem; toast(save_problem, true); }
   scd_last_outcome_[id] = text;
+  if (missing && entry != nullptr) {
+    diagnostics_[id] = read_tail(game_dir_ / "run.log", 24000);
+    const scd::EntryRecord record = entry->scd_record(variant);
+    const std::string mode = record.program_built_mode.empty() ? std::string(scd::selected_build_mode(entry->sega_cd)) : record.program_built_mode;
+    RetryOffer offer;
+    if (layout_.scd_build_problem.empty() && layout_.problem.empty()) offer = retry_offer(mode != "compatibility", mode == "file_first" && scd_uses_map(*entry));
+    offer_retry(*entry, offer, outcome.stop_class, moment);
+  }
   // A clean close and a typed execution stop are shown as the end of the run; a refusal or an unexpected status is a failure with its log.
   const bool typed_stop = exit_code == 10;
   if (exit_code != 0 && !typed_stop && exit_code != 11) {

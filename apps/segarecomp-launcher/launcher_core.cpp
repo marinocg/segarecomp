@@ -876,6 +876,21 @@ RestartDecision decide_after_stop(const RomView &rom, int exit_code, const fs::p
   return decision;
 }
 
+std::string missing_code_stop(const RomView &rom, int exit_code, const fs::path &run_log) {
+  if (classify_game_exit(rom, exit_code) == RunVerdict::unadmitted_pc) return "unadmitted_pc";
+  if (rom.platform_id != "genesis") return {};
+  const std::string tail = read_tail(run_log, 65536);
+  for (const char *name : {"unresolved_indirect_target", "known_but_unemitted_target", "discovery_prefix_boundary"})
+    if (tail.find("\"stop_class\":\"" + std::string(name) + "\"") != std::string::npos) return name;
+  return {};
+}
+
+bool scd_missing_code_class(const std::string &stop_class) {
+  return stop_class == "entry_not_compiled" || stop_class == "return_target_not_compiled" || stop_class == "exception_vector_not_compiled" || stop_class == "image_entry_not_compiled";
+}
+
+RetryOffer retry_offer(bool optimized, bool used_map) { return RetryOffer{optimized && used_map, optimized}; }
+
 std::string unadmitted_restart_notice() {
   return "Optimized stopped: the game reached code outside the selected set. Restarting from the beginning in Compatibility.";
 }

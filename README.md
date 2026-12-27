@@ -165,8 +165,8 @@ Check the downloaded archive against `SHA256SUMS.txt`.
 **Compatibility** is an explicit choice under **Build mode** and remains the
 conservative fallback if an optimized build fails or a game behaves incorrectly.
 The `segarecomp build` command-line default is unchanged (Compatibility). An Optimized
-request can also fall back to Compatibility automatically; Master System may
-restart in Compatibility for its supported unadmitted-code stop. These are
+request can also fall back to Compatibility automatically. If a game stops on code
+its build left out, the launcher offers to retry with a broader build. These are
 recommendations for what to try first, not guarantees for every game.
 
 The packages include the compiler (a pinned Zig toolchain, used to compile generated

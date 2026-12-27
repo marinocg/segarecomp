@@ -269,6 +269,8 @@ int main(int argc, char **argv) {
     const char *state = result.outcome == SMS_VIEWER_GUEST_ERROR ? "incomplete" : (result.outcome == SMS_VIEWER_FRAME_LIMIT || result.outcome == SMS_VIEWER_QUIT ? "complete" : "failed");
     perf_write(&perf_request, state, name, &result, renderer, options.unthrottled);
   }
+  if (result.outcome == SMS_VIEWER_GUEST_ERROR && sms_stop_is_unadmitted_pc(&result.stop))
+    (void)sv_host_keep_recovery_state(sms_sdl3_viewer_sv_host(viewer)); /* a moment to resume from in the build the launcher offers next */
   if (result.outcome == SMS_VIEWER_GUEST_ERROR && options.frames == SMS_NO_LIMIT && !sms_stop_is_unadmitted_pc(&result.stop))
     sms_sdl3_viewer_stop_screen(viewer, "The game stopped", "The generated program stopped with a typed guest error. The machine fails closed instead of guessing; the run log has the stable error class.");
   {  /* SEG-132 automation: the final guest state of the session, for the end-to-end tests (unset in every shipped use) */

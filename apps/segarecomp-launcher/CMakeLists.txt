@@ -54,7 +54,7 @@ target_compile_definitions(segarecomp_launcher_ui_support PUBLIC
   SEGARECOMP_LAUNCHER_SOURCE_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 segarecomp_enable_warnings(segarecomp_launcher_ui_support)
 
-add_executable(segarecomp-launcher WIN32 main.cpp app.cpp app_saturn.cpp app_sega_cd.cpp app_variants.cpp app_picker.cpp app_screens.cpp app_pages.cpp app_data_location.cpp app_details.cpp app_input.cpp app_art.cpp app_catalog.cpp app_mods.cpp app_news.cpp app_extras.cpp ui_kit.cpp)
+add_executable(segarecomp-launcher WIN32 main.cpp app.cpp app_saturn.cpp app_sega_cd.cpp app_variants.cpp app_picker.cpp app_screens.cpp app_pages.cpp app_data_location.cpp app_details.cpp app_input.cpp app_art.cpp app_catalog.cpp app_mods.cpp app_news.cpp app_extras.cpp app_recovery.cpp ui_kit.cpp)
 if(WIN32)
   # The executable's own icon (Explorer, taskbar, shortcuts): a resource script embedding packaging/windows/Segarecomp.ico, when a resource compiler exists.
   include(CheckLanguage)

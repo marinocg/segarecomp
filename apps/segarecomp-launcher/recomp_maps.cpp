@@ -295,10 +295,13 @@ Lookup ensure(const fs::path &library, const std::string &platform_id, const std
   return online;
 }
 
-fs::path for_disc(const fs::path &library, const fs::path &cue, const remote::Transport &transport) {
+std::string disc_identity(const fs::path &cue) {
   const segarecomp::DiscLoadResult loaded = segarecomp::load_cue_disc(cue);
-  if (!loaded.disc) return {};
-  const std::string identity = segarecomp::disc_map::data_track_digest(*loaded.disc);
+  return loaded.disc ? segarecomp::disc_map::data_track_digest(*loaded.disc) : std::string();
+}
+
+fs::path for_disc(const fs::path &library, const fs::path &cue, const remote::Transport &transport) {
+  const std::string identity = disc_identity(cue);
   if (identity.empty()) return {};
   remote::Progress progress;
   (void)ensure(library, "sega-cd", identity, cue, transport, progress);

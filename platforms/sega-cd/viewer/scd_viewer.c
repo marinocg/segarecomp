@@ -379,7 +379,13 @@ static void sdl_finished(void *ctx, const struct ScdLiveSummary *summary, const 
             (unsigned long long)(h->delivered + h->pending_dropped), (unsigned long long)h->presenter.submitted,
             (unsigned long long)h->presenter.overrun_dropped, (unsigned long long)h->presenter.refused, (unsigned long long)h->presenter.discarded,
             (unsigned long long)h->presenter.underruns, (unsigned long long)h->pending_dropped);
-  if (summary->outcome == SCD_LIVE_MACHINE_STOP && summary->result == SCD_RUN_STOPPED) {
+  if (summary->outcome == SCD_LIVE_MACHINE_STOP && summary->result == SCD_RUN_STOPPED &&
+      (m->stop.stop_class == SCD_STOP_ENTRY_NOT_COMPILED || m->stop.stop_class == SCD_STOP_RETURN_TARGET_NOT_COMPILED ||
+       m->stop.stop_class == SCD_STOP_EXCEPTION_VECTOR_NOT_COMPILED || m->stop.stop_class == SCD_STOP_IMAGE_ENTRY_NOT_COMPILED) &&
+      getenv("SEGARECOMP_AUTO_SAVE") != NULL) {
+    /* Code this build left out: keep a moment to resume from and leave the explanation to the launcher, which offers another build. */
+    (void)sv_host_keep_recovery_state(genesis_sdl3_viewer_sv_host(h->sdl));
+  } else if (summary->outcome == SCD_LIVE_MACHINE_STOP && summary->result == SCD_RUN_STOPPED) {
     snprintf(detail, sizeof detail,
              "The generated program stopped with the typed stop %s on the %s processor. Nothing was lost: the machine fails closed rather than guess.",
              scd_stop_class_name(m->stop.stop_class), m->stop.cpu == SCD_SUB ? "sub" : "main");

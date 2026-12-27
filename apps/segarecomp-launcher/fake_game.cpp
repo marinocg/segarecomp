@@ -35,7 +35,14 @@ int main(int argc, char **argv) {
     std::ofstream(std::getenv("SEGARECOMP_VIEWER_SETTINGS"), std::ios::trunc) << "garbage \xff\xfe\n\n=\n";
   std::string policy;
   std::ifstream(std::filesystem::path(argv[0]).parent_path() / "policy.txt") >> policy;
-  if (policy == "optimized" && std::getenv("FAKE_GENESIS_STOP") != nullptr) {   // ADR 0383: how a Genesis program says it reached code its build left out
+  if (const char *log = std::getenv("FAKE_GAME_RESUME_LOG")) {   // whether the launcher asked this run to resume
+    const char *v = std::getenv("SEGARECOMP_RESUME");
+    std::ofstream(log, std::ios::app) << policy << " resume=" << (v != nullptr ? v : "-") << '\n';
+  }
+  const char *stop = std::getenv("FAKE_GENESIS_STOP");   // "1": an Optimized program stops; "all": every program does
+  if (stop != nullptr && (policy == "optimized" || std::string(stop) == "all")) {   // ADR 0383: how a Genesis program says it reached code its build left out
+    if (std::getenv("FAKE_KEEP_MOMENT") != nullptr && std::getenv("SEGARECOMP_AUTO_SAVE") != nullptr)   // the viewer's line for the moment it kept
+      std::puts("VIEWER_STATE {\"event\":\"save\",\"slot\":6,\"status\":\"ok\",\"detail\":\"auto.sgstate\"}");
     std::puts("{\"result\":\"stop\",\"stop_class\":\"unresolved_indirect_target\"}");
     return 0;   // as the real viewer does
   }

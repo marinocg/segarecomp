@@ -1106,6 +1106,7 @@ void App::cancel_build(const std::string &id) {
     // The cancelled attempt must not auto-continue into a play or a restart.
     restart_pending_ = false;
     job_restart_after_ = false;
+    resume_id_.clear();
     toast("Stopping the build...");
   } else {
     toast("The build has just finished; it was not cancelled.");
@@ -1260,9 +1261,10 @@ void App::finish_build() {
     if (play_after_build_ == id) play_after_build_.clear();   // a failed build never launches
     failures_[id] = message;
     const fs::path failed_dir = entry_path.parent_path() / (u8s(entry_path.filename()) + ".failed");
-    diagnostics_[id] = (restart ? notices_[id] + "\nThe Compatibility build then failed:\n" : std::string()) + read_tail(failed_dir / "build.log", 24000);
+    diagnostics_[id] = (restart ? notices_[id] + "\nThe new build then failed:\n" : std::string()) + read_tail(failed_dir / "build.log", 24000);
     trace(std::string("build=failed restart_pending=") + (restart ? "1" : "0") + " message=" + message);
     restart_pending_ = false;
+    if (restart) resume_id_.clear();   // the retry did not happen: a later install must not resume by itself
     request_status_refresh();
     request_scan();
     toast((catalog_.find_id(id) != nullptr ? catalog_.find_id(id)->title() + ": install failed. " : std::string("Install failed. ")) + message, true);
@@ -1313,7 +1315,7 @@ bool App::launch(const std::string &id, bool restarted) {
   session_replay_.clear();
   if (playing) {
     session_env.emplace_back("SEGARECOMP_AUTO_SAVE", "1");
-    if (resume_id_ == id && entry->resume_key == key) session_env.emplace_back("SEGARECOMP_RESUME", "1");
+    if (resume_id_ == id && (entry->resume_key == key || entry->resume_key == stop_moment_key(*entry))) session_env.emplace_back("SEGARECOMP_RESUME", "1");
   }
   resume_id_.clear();
   std::vector<std::string> arguments;
@@ -1355,15 +1357,22 @@ void App::finish_run() {
   const std::string id = game_id_;
   const RomView ran = game_view_;
   const PolicyReport report = game_report_;
-  const RestartDecision next = decide_after_stop(running_view(ran, report), exit_code, game_dir_ / "run.log", restarted_this_play_);
+  const RomView running = running_view(ran, report);
+  const std::string missing = missing_code_stop(running, exit_code, game_dir_ / "run.log");
+  const bool moment = !missing.empty() && session_started_ != 0 && run_log_saved_auto_state(game_dir_ / "run.log");
   game_.reset();
   sv_diag_reclaim_exclusive_devices(diag_);
   busy_.end_run(game_key_);
   game_id_.clear();
   trace("run=exited code=" + std::to_string(exit_code) + " mode=" + effective_mode(report));
   LibraryEntry *entry = catalog_.find_id(id);
-  const std::string verdict = next.restart ? "unadmitted_pc" : (exit_code == 0 ? "clean" : "failed");
-  if (entry != nullptr) { catalog_.record_run(*entry, exit_code, verdict, now_seconds()); end_session(*entry, game_dir_ / "run.log"); save_catalog(); }
+  const std::string verdict = !missing.empty() ? "unadmitted_pc" : (exit_code == 0 ? "clean" : "failed");
+  if (entry != nullptr) {
+    catalog_.record_run(*entry, exit_code, verdict, now_seconds());
+    end_session(*entry, game_dir_ / "run.log");
+    if (moment) entry->resume_key = stop_moment_key(*entry);
+    save_catalog();
+  }
   {  // SEG-131: the player's data. Nothing here claims a save that did not happen.
     const SaveOutcome saved = read_save_outcome((game_dir_.empty() && entry != nullptr ? entry_dir(view_for(*entry), layout_) : game_dir_) / "run.log");
     trace(std::string("save=") + (saved.load_refused ? "load_refused" : saved.committed ? "stored" : saved.commit_failed ? "kept_previous" : "none"));
@@ -1377,22 +1386,13 @@ void App::finish_run() {
     else if (saved.not_saved) toast("This session ended without being saved (the game stopped). Your previous save was kept.", true);
     else if (saved.committed && exit_code == 0) toast("Save data stored.");
   }
-  if (exit_code == 0 && !next.restart) { request_status_refresh(); return; }
-  if (next.restart && entry != nullptr) {
-    // The typed unadmitted_pc stop of an Optimized program: tell the user, switch this game to Compatibility, restart from reset (once).
-    notices_[id] = next.notice;
-    trace("restart=compatibility notice=" + next.notice);
-    restarted_this_play_ = true;
-    entry->aot_policy = "compatibility";
-    entry->aot_model = "v1";
-    save_catalog();
-    const RomView compat = view_for(*entry);
-    const fs::path dir = entry_dir(compat, layout_);
-    restart_pending_ = true;
-    if (entry_ready_for(dir, compat, layout_)) { restart_pending_ = false; launch(id, true); }
-    else start_build(id, true);
+  if (!missing.empty() && entry != nullptr) {
+    diagnostics_[id] = read_tail(game_dir_ / "run.log", 24000);
+    offer_retry(*entry, retry_offer(running.optimized(), running.uses_map()), missing, moment);
+    request_status_refresh();
     return;
   }
+  if (exit_code == 0) { request_status_refresh(); return; }
   failures_[id] = "The game stopped unexpectedly.";
   diagnostics_[id] = read_tail((game_dir_.empty() ? entry_dir(view_for(*entry), layout_) : game_dir_) / "run.log", 24000);
   trace("state=failed reason=game_stopped_unexpectedly");
@@ -1488,6 +1488,8 @@ void App::update_jobs() {
     const std::string next = build_queue_.pop_front();
     start_build(next);
   }
+  // Automation: answer the recovery sheet of an autoplayed game (tests).
+  if (const char *choice = autoplay_ && modal_.kind == Modal::Kind::recovery ? SDL_getenv("SEGARECOMP_AUTOPLAY_RECOVERY") : nullptr) retry_after_stop(choice);
   // Automation: press Play once the selected game is ready (building first when there is no matching build); quit when the run is over.
   if (autoplay_ && !status_pending_ && !detail_id_.empty() && !build_running() && !game_ && !maintenance_active() && !restart_pending_) {
     const StatusInfo &info = status_of(detail_id_);
@@ -1830,6 +1832,8 @@ void App::run_script() {
       std::lock_guard<std::mutex> lock(dialog_mutex_);
       dialog_events_.push_back(DialogEvent{"patch", detail_id_, {arg}, {}});
     }
+  } else if (cmd == "recover") {   // a button of the recovery sheet: `recover without_map|compatibility|report|close`
+    retry_after_stop(arg);
   } else if (cmd == "patch_confirm") {   // the confirm button of the open patch sheet: `patch_confirm` | `patch_confirm delete` (remove sheet: also delete the patched build)
     if (modal_.kind == Modal::Kind::remove_patch && arg == "delete") modal_.delete_cache = true;
     patch_modal_confirm();

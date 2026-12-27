@@ -410,7 +410,7 @@ int main(int argc, char **argv) {
       if (keep_default) fs::remove(cache / "library" / "launcher-settings.json");
       else std::ofstream(cache / "library" / "launcher-settings.json", std::ios::binary | std::ios::trunc) << "{\"keep_old_artifacts\":true}";
       set_env("FAKE_BUILD_LOG", (dir / (std::string(cache_name) + "-builds.txt")).string());
-      for (const char *name : {"FAKE_SMS_OPTIMIZED", "FAKE_OPT_EXIT", "FAKE_COMPAT_EXIT", "FAKE_BUILD_FAIL", "FAKE_OPT_FALLBACK", "SEGARECOMP_SHOT_POLICY"}) set_env(name, "");
+      for (const char *name : {"FAKE_SMS_OPTIMIZED", "FAKE_OPT_EXIT", "FAKE_COMPAT_EXIT", "FAKE_BUILD_FAIL", "FAKE_OPT_FALLBACK", "SEGARECOMP_SHOT_POLICY", "SEGARECOMP_AUTOPLAY_RECOVERY"}) set_env(name, "");
       for (const auto &[name, value] : env_overrides) set_env(name.c_str(), value);
       if (!policy.empty()) set_env("SEGARECOMP_SHOT_POLICY", policy);
       const fs::path trace = dir / ("gui-trace" + std::to_string(scenario) + ".txt");
@@ -437,37 +437,36 @@ int main(int argc, char **argv) {
 
     // G1: Compatibility is the default for a Master System ROM, even though the product offers Optimized
     auto g = gui("", {}, "gcache_1", true);
-    expect(has(g, "run=started mode=compatibility restarted=0") && has(g, "final=ready mode=compatibility restarted=0") && !has(g, "restart="), "G1: default is Compatibility");
+    expect(has(g, "run=started mode=compatibility restarted=0") && has(g, "final=ready mode=compatibility restarted=0") && !has(g, "recovery="), "G1: default is Compatibility");
     // G2: explicit Optimized, uncached then cached
     g = gui("optimized", {}, "gcache_2", true);
-    expect(has(g, "autoplay=build mode=optimized") && has(g, "run=started mode=optimized restarted=0") && has(g, "final=ready mode=optimized restarted=0 entry_requested=optimized") && !has(g, "restart="),
+    expect(has(g, "autoplay=build mode=optimized") && has(g, "run=started mode=optimized restarted=0") && has(g, "final=ready mode=optimized restarted=0 entry_requested=optimized") && !has(g, "recovery="),
            "G2: Optimized builds and runs");
     expect(builds_of("gcache_2") == 1, "G2: one Optimized build");
     g = gui("optimized", {}, "gcache_2", false);
     expect(!has(g, "autoplay=build") && has(g, "run=started mode=optimized") && builds_of("gcache_2") == 1, "G2: a cached Optimized entry is reused (no build)");
-    // G3: the typed stop: visible notice, Compatibility build, restart from reset, once
-    g = gui("optimized", {{"FAKE_OPT_EXIT", "7"}}, "gcache_3", true);
-    expect(index_of(g, "run=exited code=7 mode=optimized") >= 0 && index_of(g, "restart=compatibility notice=Optimized stopped") > index_of(g, "run=exited code=7 mode=optimized") &&
-               index_of(g, "build=started mode=compatibility") > index_of(g, "restart=compatibility") && index_of(g, "run=started mode=compatibility restarted=1") > index_of(g, "build=started mode=compatibility") &&
+    // G3: the typed stop asks; nothing restarts by itself. Choosing Compatibility builds it and starts it once.
+    g = gui("optimized", {{"FAKE_OPT_EXIT", "7"}}, "gcache_3a", true);
+    expect(has(g, "run=exited code=7 mode=optimized") && has(g, "recovery=offered stop=unadmitted_pc without_map=0 compatibility=1") && !has(g, "recovery=retry") && builds_of("gcache_3a") == 1,
+           "G3: unadmitted_pc offers Compatibility and does nothing by itself");
+    const std::map<std::string, std::string> accept = {{"FAKE_OPT_EXIT", "7"}, {"SEGARECOMP_AUTOPLAY_RECOVERY", "compatibility"}};
+    g = gui("optimized", accept, "gcache_3", true);
+    expect(index_of(g, "recovery=retry choice=compatibility") > index_of(g, "run=exited code=7 mode=optimized") &&
+               index_of(g, "build=started mode=compatibility") > index_of(g, "recovery=retry") && index_of(g, "run=started mode=compatibility restarted=1") > index_of(g, "build=started mode=compatibility") &&
                has(g, "run=exited code=0 mode=compatibility") && has(g, "final=ready mode=compatibility restarted=1"),
-           "G3: unadmitted_pc -> notice -> Compatibility build -> restart");
+           "G3: unadmitted_pc -> question -> Compatibility build -> start");
     expect(builds_of("gcache_3") == 2, "G3: one Optimized and one Compatibility build");
-    int restarts = 0;
-    for (const auto &line : g) restarts += line.rfind("restart=", 0) == 0 ? 1 : 0;
-    expect(restarts == 1, "G3: exactly one restart");
-    g = gui("optimized", {{"FAKE_OPT_EXIT", "7"}}, "gcache_3", false);
-    expect(has(g, "restart=compatibility") && !has(g, "build=started") && builds_of("gcache_3") == 2, "G3: a matching Compatibility build is reused on the next fallback");
     // G4: the Compatibility build fails: the real failure, no loop
-    g = gui("optimized", {{"FAKE_OPT_EXIT", "7"}, {"FAKE_BUILD_FAIL", "compatibility"}}, "gcache_4", true);
-    expect(has(g, "restart=compatibility") && has(g, "build=failed restart_pending=1 message=The fake build failed") && has(g, "final=failed") && builds_of("gcache_4") == 2,
+    g = gui("optimized", {{"FAKE_OPT_EXIT", "7"}, {"SEGARECOMP_AUTOPLAY_RECOVERY", "compatibility"}, {"FAKE_BUILD_FAIL", "compatibility"}}, "gcache_4", true);
+    expect(has(g, "recovery=retry choice=compatibility") && has(g, "build=failed restart_pending=1 message=The fake build failed") && has(g, "final=failed") && builds_of("gcache_4") == 2,
            "G4: a failing Compatibility build is shown once, never retried");
     // G5: other runtime errors do not restart
     g = gui("optimized", {{"FAKE_OPT_EXIT", "3"}}, "gcache_5", true);
-    expect(has(g, "run=exited code=3 mode=optimized") && has(g, "state=failed") && !has(g, "restart=") && builds_of("gcache_5") == 1, "G5: another guest error is a failure, not a restart");
+    expect(has(g, "run=exited code=3 mode=optimized") && has(g, "state=failed") && !has(g, "recovery=") && builds_of("gcache_5") == 1, "G5: another guest error is a failure, not a restart");
     g = gui("optimized", {{"FAKE_OPT_EXIT", "139"}}, "gcache_5", false);
-    expect(has(g, "run=exited code=139") && !has(g, "restart="), "G5: a crash status is not a restart");
+    expect(has(g, "run=exited code=139") && !has(g, "recovery="), "G5: a crash status is not a restart");
     g = gui("", {{"FAKE_COMPAT_EXIT", "7"}}, "gcache_5b", true);
-    expect(has(g, "run=exited code=7 mode=compatibility") && has(g, "state=failed") && !has(g, "restart="), "G5: status 7 from a Compatibility program is not a restart");
+    expect(has(g, "run=exited code=7 mode=compatibility") && has(g, "state=failed") && !has(g, "recovery="), "G5: status 7 from a Compatibility program is not a restart");
     // G6: unavailable Optimized is not offered: a request for it is not honoured
     g = gui("optimized", {{"FAKE_SMS_OPTIMIZED", "0"}}, "gcache_6", true);
     expect(has(g, "autoplay=build mode=compatibility") && !has(g, "mode=optimized") && builds_of("gcache_6") == 1 && read_file(dir / "gcache_6-builds.txt") == "compatibility\n",
@@ -475,13 +474,13 @@ int main(int argc, char **argv) {
     // G8: build-time fallback followed by execution: the Running label and mode name the EFFECTIVE program
     g = gui("optimized", {{"FAKE_OPT_FALLBACK", "1"}, {"FAKE_OPT_EXIT", "7"}}, "gcache_8", true);
     expect(has(g, "run=started mode=compatibility restarted=0 requested=optimized label=Playing... (Compatibility; Optimized fell back at build)") && !has(g, "Optimized, experimental") &&
-               !has(g, "restart=") && has(g, "run=exited code=0 mode=compatibility") && has(g, "final=ready mode=optimized restarted=0 entry_requested=optimized effective=compatibility"),
+               !has(g, "recovery=") && has(g, "run=exited code=0 mode=compatibility") && has(g, "final=ready mode=optimized restarted=0 entry_requested=optimized effective=compatibility"),
            "G8: a build-time fallback runs and is labelled Compatibility (request stays visible), no restart");
     g = gui("optimized", {}, "gcache_8b", true);
     expect(has(g, "run=started mode=optimized restarted=0 requested=optimized label=Playing... (Optimized, experimental)"), "G8: an applied Optimized build is labelled Optimized");
-    g = gui("optimized", {{"FAKE_OPT_EXIT", "7"}}, "gcache_8c", true);
-    expect(has(g, "restart=compatibility") && has(g, "run=started mode=compatibility restarted=1 requested=compatibility label=Playing... (Compatibility, restarted)"),
-           "G8: the runtime restart keeps its own label");
+    g = gui("optimized", {{"FAKE_OPT_EXIT", "7"}, {"SEGARECOMP_AUTOPLAY_RECOVERY", "compatibility"}}, "gcache_8c", true);
+    expect(has(g, "recovery=retry choice=compatibility") && has(g, "run=started mode=compatibility restarted=1 requested=compatibility label=Playing... (Compatibility, restarted)"),
+           "G8: the accepted retry keeps its own label");
 
     // G7: returning to Compatibility and reopening with another policy never collides
     g = gui("", {}, "gcache_7", true);

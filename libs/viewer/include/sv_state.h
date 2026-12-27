@@ -61,6 +61,9 @@ typedef struct SvStateProvider {
   void (*rewind_opened)(void *ctx);                                            /* the rewind surface opened (guest frozen) */
   void (*rewind_cancelled)(void *ctx);                                         /* closed without a restore: nothing changed */
   int (*history_note)(void *ctx, char *note, size_t note_cap);                 /* non-zero + text when the retained history is shorter than the target (memory pressure) */
+  /* The game is about to end on code its build left out: write the newest remembered moment (never the stopped machine) to `slot`. 0 on success;
+   * non-zero when there is nothing to keep. May be NULL. */
+  int (*save_newest)(void *ctx, int slot);
 } SvStateProvider;
 
 #ifdef __cplusplus

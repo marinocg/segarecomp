@@ -165,6 +165,27 @@ static void slots(void) {
   }
 }
 
+/* The moment kept when a game stops on missing code: the newest remembered state, never the stopped machine, and nothing when there is no history. */
+static void newest_tests(void) {
+  Fake f;
+  SvStateService *s;
+  SvStateProvider p;
+  char err[160];
+  memset(&f, 0, sizeof f);
+  f.identity = 3;
+  cleanup();
+  s = make(&f, DIR "/states", NULL, 8U * 1024U * 1024U, 500U, 60000U);
+  sv_state_service_provider(s, &p);
+  CHECK(p.save_newest(p.ctx, SV_STATE_AUTO_SLOT) != 0, "no history: nothing is kept");
+  advance(s, &f, 100, 10);   /* moments at 500 ms (counter 5) and 1000 ms (counter 10) */
+  f.counter = 999U;          /* the machine has moved on to where it stops */
+  f.fail_capture = 1;
+  CHECK(p.save_newest(p.ctx, SV_STATE_AUTO_SLOT) == 0, "the newest moment is written without capturing again");
+  CHECK(p.load_slot(p.ctx, SV_STATE_AUTO_SLOT, err, sizeof err) == 0 && f.counter == 10U, "and it is the newest moment, not the stopped machine");
+  sv_state_service_destroy(s);
+  cleanup();
+}
+
 static void history_tests(void) {
   Fake f;
   SvStateService *s;
@@ -312,6 +333,7 @@ int main(void) {
   (void)sv_store_ensure_dir(DIR);
   slots();
   history_tests();
+  newest_tests();
   thumb();
   if (failures != 0) { printf("sv_state_service_test: %d failure(s)\n", failures); return 1; }
   printf("sv_state_service_test: ok\n");
