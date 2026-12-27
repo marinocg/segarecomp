@@ -362,7 +362,7 @@ struct FileFirstRequest {
   std::string map_path;   // ADR 0407: `--recompilation-map`; "" = none
   scd::FileFirstLimits limits;
   // SEG-148-T015 (ADR 0361), used by `mod disc-build` only: files (track-1 byte offset, length) whose compiled image the report states, and, for a patched disc, the base the main CPU may bind them at (0 = only report).
-  struct File { std::uint32_t offset, length, main_base; };
+  struct File { std::uint32_t offset, length, main_base; bool sub; };
   std::vector<File> files;
 };
 
@@ -589,6 +589,7 @@ int emit_bios_profile(const segarecomp::DiscImage &disc, const std::string &bios
       const auto found = std::find_if(selection.images.begin(), selection.images.end(), [&](const scd::DynamicImageSpec &s) { return s.track_offset == f.offset && s.bytes.size() == f.length; });
       if (found == selection.images.end()) return bad("file_first", "patched_file_not_compiled");   // oversize, filtered out, over budget, or the same bytes as another file
       found->main_base = f.main_base;
+      found->bound_sub = f.sub;
     }
     inputs.dynamic_images = std::move(selection.images);
     inputs.dynamic_policy = selection.policy;
@@ -715,7 +716,9 @@ int emit(int argc, char **argv) {
       if (!v) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }
       file_first.limits.max_candidate_offsets = *v;
     } else if ((arg == "--file-first-witness" || arg == "--file-first-bind") && i + 1 < argc) {   // SEG-148-T015 (ADR 0361): <offset>:<length>[:<base>], decimal
-      const std::string value = argv[++i];
+      std::string value = argv[++i];
+      const bool sub = value.ends_with(":sub");   // ADR 0410: the declared processor of a bind (absent = main)
+      if (sub) value.resize(value.size() - 4U);
       std::vector<std::uint32_t> part;
       std::size_t from = 0;
       for (std::size_t to = 0; to != std::string::npos; from = to + 1U) {
@@ -725,11 +728,11 @@ int emit(int argc, char **argv) {
         part.push_back(*v);
       }
       const bool bind = arg == "--file-first-bind";
-      if (part.size() != (bind ? 3U : 2U) || part[0] % segarecomp::kDiscUserBytes != 0U || part[1] < 2U || part[1] > scd::kDynamicMaxImageBytes || (bind && (part[2] == 0U || (part[2] & 1U) != 0U || part[2] > 0xFFFFFFU)) || file_first.files.size() >= scd::kFileFirstNamedMax) {
+      if ((sub && !bind) || part.size() != (bind ? 3U : 2U) || part[0] % segarecomp::kDiscUserBytes != 0U || part[1] < 2U || part[1] > scd::kDynamicMaxImageBytes || (bind && (part[2] == 0U || (part[2] & 1U) != 0U || part[2] > 0xFFFFFFU)) || file_first.files.size() >= scd::kFileFirstNamedMax) {
         std::cerr << "usage:\n" << segarecomp_sega_cd_usage;
         return 2;
       }
-      file_first.files.push_back({part[0], part[1], bind ? part[2] : 0U});
+      file_first.files.push_back({part[0], part[1], bind ? part[2] : 0U, sub});
     } else if (arg == "--jobs" && i + 1 < argc) {
       const auto v = parse_u32(argv[++i]);
       if (!v || *v == 0U || *v > 64U) { std::cerr << "usage:\n" << segarecomp_sega_cd_usage; return 2; }

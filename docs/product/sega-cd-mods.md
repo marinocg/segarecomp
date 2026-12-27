@@ -17,7 +17,7 @@ A Sega CD mod can combine verified, layout-preserving **disc edits** and main-CP
 
 A violation (a space the CPU does not own at that moment, an undeclared range, a write in the wrong phase) disables the mod with `E_MOD_FAULT cause=...`; the game continues unmodified. Word RAM changes owner while the disc loads, so read it only when your game's state guarantees the main CPU holds it.
 
-Not available: function hooks, presentation changes from Luau, authored output for graphics-chip (stamp) scenes, reading the disc at run time, raw sound-chip, PCM or CD-DA control at run time, sub-CPU or Z80 patching, several mods at once, Z80 RAM access.
+Not available: function hooks, presentation changes from Luau, authored output for graphics-chip (stamp) scenes, reading the disc at run time, raw sound-chip, PCM or CD-DA control at run time, injected sub-CPU code or Z80 patching, several mods at once, Z80 RAM access.
 
 ## Workflow
 
@@ -33,6 +33,8 @@ segarecomp mod disc-build my-mod --cue disc.cue --bios bios.bin --out build --ru
 ```
 
 A build never overwrites its own inputs: if your disc, BIOS or package is one of the files the build writes in its output folder, or lies in a folder it replaces, it stops with `E_OUTPUT_IS_INPUT` and changes nothing.
+
+A code patch (`disc-extent-edit` with `code_cpu` and `load_address`) may target the main or the sub processor; a sub patch names the address the sub processor runs it at ([ADR 0410](../decisions/0410-sega-cd-sub-processor-code-patches.md)).
 
 `disc-build` builds your original disc once without the mod, patches a temporary **copy** of it, builds that copy with the mod, and keeps only the changed bytes (`build/disc-overlay.bin`), not the copy. `build/modded/program` runs with your original disc plus that overlay (`--disc-dir <original folder> --disc-overlay build/disc-overlay.bin`); it checks your disc and the overlaid disc before it starts and writes to neither. Always give it `--instruction-budget`. Both builds are File-first by default where the disc's files can be listed (`--file-first off` opts out). With File-first, a small in-place main-CPU patch of a **named** file (`iso_file`, `code_cpu = "main"`, the `load_address` the game loads it at) is accepted even when the build never ran that code ([ADR 0361](../decisions/0361-sega-cd-patches-of-code-served-by-file-first-images.md)). Acceptance then means only that the file compiled: it does not show that the patched bytes are code, or that the game ever runs them, so test the patched program. The patched program then runs that file only on the main CPU at that address: a wrong address stops the program with a typed stop. Everything in the output folder is derived from your disc and BIOS: keep it private.
 

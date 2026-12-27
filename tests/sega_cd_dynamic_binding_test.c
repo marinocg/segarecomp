@@ -514,6 +514,16 @@ int main(void) {
   check(scd_dynamic_binding_permitted(&images[0], SCD_MAIN, 0xFF2000U) && !scd_dynamic_binding_permitted(&images[0], SCD_SUB, 0xFF2000U) && !scd_dynamic_binding_permitted(&images[0], SCD_MAIN, 0xFF4000U) &&
             scd_dynamic_binding_permitted(&images[1], SCD_SUB, 0x10000U),
         "the restriction a saved binding is judged by: the declared processor and base only");
+  /* ADR 0410: the declared processor may be the sub processor */
+  images[0].main_base = 0x10000U;
+  images[0].bound_sub = 1U;
+  check(scd_dynamic_binding_permitted(&images[0], SCD_SUB, 0x10000U) && !scd_dynamic_binding_permitted(&images[0], SCD_MAIN, 0x10000U) && !scd_dynamic_binding_permitted(&images[0], SCD_SUB, 0x20000U),
+        "a sub-processor patch: that processor and base only");
+  reset_machine();
+  deliver_image(0);
+  put(SCD_SUB, 0x10000U, img[0], 3000U);
+  check(dispatch(SCD_SUB, 0x10040U) == 0 && binding_at(SCD_SUB, 0x10040U)->base == 0x10000U, "the sub processor at the declared base runs it");
+  images[0].bound_sub = 0U;
   images[0].main_base = 0U;
 
   /* ---- ADR 0367: the boot area answers only when it identifies the bytes uniquely; otherwise the files alone decide ---- */

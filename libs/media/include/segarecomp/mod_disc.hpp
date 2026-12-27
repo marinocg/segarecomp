@@ -33,6 +33,7 @@ struct DiscSpan {
   bool code = false;
   std::string origin;   // "edit <payload path>" | "injected block (guest-asm line N)"
   std::string iso_file{};   // the ISO9660 path the edit was declared against ("" = a raw disc range or an injected block)
+  bool sub = false;         // ADR 0410: a code edit declared for the sub processor (`code_cpu` "sub")
 };
 
 struct DiscPlan {
@@ -119,6 +120,7 @@ struct DiscEvidence {
 struct DiscFileBind {
   std::uint64_t offset = 0, length = 0;
   std::uint32_t base = 0;
+  bool sub = false;
   bool operator==(const DiscFileBind &) const = default;
 };
 // The files the plan's code patches name (`iso_file`), with the base each declaration implies (load address minus the offset in the file). One base per file: two patches that place one file
