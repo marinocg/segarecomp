@@ -22,6 +22,8 @@ typedef struct RewindEntry {
 struct SvStateService {
   SvStateServiceConfig cfg;
   char state_dir[1024];
+  uint8_t carried[SV_CARRIED_MAX][32];   /* the older versions this states folder was carried from (ADR 0414) */
+  size_t carried_count;
   char unavailable[120];
   RewindEntry history[REWIND_MAX_ENTRIES];   /* oldest first; bounded by age AND by the byte budget; in memory only, never on disk */
   uint32_t history_count;
@@ -247,6 +249,21 @@ static int p_history_note(void *ctx, char *note, size_t cap) {
 
 static int p_states_available(void *ctx, char *why, size_t cap) { return states_ready((SvStateService *)ctx, why, cap); }
 
+/* A state of an older version of this mod, carried over by the launcher: `*data` becomes the copy that belongs to this version. The file keeps its bytes. */
+static int adopt(SvStateService *s, uint8_t **data, size_t *size, char *why, size_t cap) {
+  uint8_t *copy = NULL;
+  size_t copy_size = 0U;
+  int rc;
+  if (s->cfg.ops.adopt == NULL || s->carried_count == 0U) return 0;
+  rc = s->cfg.ops.adopt(s->cfg.ops.ctx, (const uint8_t(*)[32])s->carried, s->carried_count, *data, *size, &copy, &copy_size, why, cap);
+  if (rc == 1) {
+    free(*data);
+    *data = copy;
+    *size = copy_size;
+  }
+  return rc;
+}
+
 static int p_slot_info(void *ctx, int slot, SvStateSlotInfo *out) {
   SvStateService *s = (SvStateService *)ctx;
   char name[SLOT_NAME_MAX];
@@ -268,7 +285,7 @@ static int p_slot_info(void *ctx, int slot, SvStateSlotInfo *out) {
     SvStateInfo info;
     char why[sizeof out->note] = "";
     memset(&info, 0, sizeof info);
-    if (s->cfg.ops.validate(s->cfg.ops.ctx, data, size, &info, why, sizeof why) != 0) {
+    if (adopt(s, &data, &size, why, sizeof why) < 0 || s->cfg.ops.validate(s->cfg.ops.ctx, data, size, &info, why, sizeof why) != 0) {
       out->damaged = 1;
       set_text(out->note, sizeof out->note, why);
     } else {
@@ -325,19 +342,22 @@ static int p_load_slot(void *ctx, int slot, char *error, size_t cap) {
   uint8_t *data = NULL;
   size_t size = 0U;
   SvStoreStatus read;
+  int carried;
   if (!slot_valid(slot)) { set_text(error, cap, "invalid slot"); return -1; }
   if (!states_ready(s, why, sizeof why)) { set_text(error, cap, why); log_event("load", slot, "unavailable", why); return -1; }
   slot_file_name(slot, name, sizeof name);
   read = sv_store_read_file(s->state_dir, name, s->cfg.max_file_bytes, &data, &size);
   if (read == SV_STORE_FRESH) { set_text(error, cap, "this slot is empty"); log_event("load", slot, "failed", "this slot is empty"); return -1; }
   if (read != SV_STORE_OK) { set_text(error, cap, sv_store_status_text(read)); log_event("load", slot, "failed", sv_store_status_text(read)); return -1; }
-  if (s->cfg.ops.restore(s->cfg.ops.ctx, data, size, why, sizeof why) != 0) {
+  carried = adopt(s, &data, &size, why, sizeof why);
+  if (carried < 0 || s->cfg.ops.restore(s->cfg.ops.ctx, data, size, why, sizeof why) != 0) {
     free(data);
     set_text(error, cap, why);
     log_event("load", slot, "failed", why);
     return -1;
   }
   free(data);
+  if (carried > 0) log_event("load", slot, "carried", "from an older version of this mod");
   log_event("load", slot, "ok", name);
   history_clear(s);   /* the rolling history belonged to another timeline */
   s->last_capture_ms = now_ms(s);
@@ -371,6 +391,7 @@ SvStateService *sv_state_service_create(const SvStateServiceConfig *config) {
   if (s == NULL) return NULL;
   s->cfg = *config;
   if (config->state_dir != NULL) snprintf(s->state_dir, sizeof s->state_dir, "%s", config->state_dir);
+  s->carried_count = sv_store_read_carried(config->state_dir, s->carried);
   if (config->unavailable_reason != NULL) snprintf(s->unavailable, sizeof s->unavailable, "%s", config->unavailable_reason);
   if (config->rewind_unavailable_reason != NULL) snprintf(s->rewind_off, sizeof s->rewind_off, "%s", config->rewind_unavailable_reason);
   if (s->cfg.max_file_bytes == 0U) s->cfg.max_file_bytes = 4U * 1024U * 1024U;

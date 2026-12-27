@@ -78,6 +78,7 @@ void App::show_patch_preview(const std::string &id, const std::string &path, con
   modal_.lines = {std::string("Checked: it is made for your exact copy of ") + entry->title() + (disc ? " and works with this game's BIOS." : "."),
                   "By " + (preview.info.author.empty() ? std::string("an author who is not named") : preview.info.author) + ". " + (preview.info.purpose.empty() ? std::string() : preview.info.purpose)};
   if (preview.already_installed) modal_.lines.push_back("You already have this mod. It will be turned on.");
+  if (!preview.already_installed) modal_.carry = plan_save_carry(*entry, preview.info.id, preview.info.version, preview.info.identity, viewer_settings_file_);
   if (disc && preview.edits_disc) modal_.lines.push_back("Your own disc and BIOS files are only read. Installing needs free space for a temporary copy of the disc.");
   // 2. the facts behind it, one press away
   modal_.details = {"Kind: " + kind + (preview.info.license.empty() ? std::string() : ". Licence: " + preview.info.license) + ".",
@@ -108,7 +109,7 @@ void App::show_patch_preview(const std::string &id, const std::string &path, con
   } else {
     modal_.details.push_back("Package identity " + preview.info.identity + ". It contains no code.");
   }
-  trace("patch=preview_ok");
+  trace("patch=preview_ok" + (modal_.carry.any() ? " carry=" + modal_.carry.version : std::string()));
 }
 
 void App::patch_install_confirmed(const std::string &id, const std::string &package, bool trust_native) {
@@ -120,6 +121,7 @@ void App::patch_install_confirmed(const std::string &id, const std::string &pack
 
 void App::finish_patch_install(const std::string &id, const PatchInstall &result) {
   if (!result.ok) {
+    mod_carry_.erase(id);
     refuse_patch(id, result.error);
     trace("patch=install_failed");
     show_message("This mod cannot be installed", {result.error, "Next step: " + mod_refusal_next_step(result.error), "Nothing was installed or approved."});
@@ -139,10 +141,25 @@ void App::finish_patch_install(const std::string &id, const PatchInstall &result
     toast(patch_notices_[id]);
     return;
   }
-  const std::string name = patch_label(*mod);
+  const std::string name = patch_label(*mod), carried = carry_saves_now(id, result.identity);
   select_variant(id, result.identity);
-  patch_notices_[id] = name + (result.added ? " was added and is on." : " was already added. It is on.");
+  patch_notices_[id] = name + (result.added ? " was added and is on." : " was already added. It is on.") + carried;
   toast(patch_notices_[id]);
+}
+
+std::string App::carry_saves_now(const std::string &id, const std::string &identity) {
+  const auto wanted = mod_carry_.find(id);
+  if (wanted == mod_carry_.end()) return {};
+  const std::string from = wanted->second;
+  mod_carry_.erase(wanted);
+  const LibraryEntry *entry = catalog_.find_id(id);
+  if (entry == nullptr) return {};
+  const SaveCarryResult result = carry_saves(*entry, from, identity, viewer_settings_file_);
+  trace("carry=" + std::string(result.failed ? "failed" : "done") + " battery=" + (result.copied.battery ? "1" : "0") + " states=" + std::to_string(result.copied.states) + " options=" + (result.copied.options ? "1" : "0"));
+  std::string text;
+  if (result.copied.any()) text = " It has " + save_carry_text(result.copied) + " from version " + result.copied.version + ".";
+  if (result.failed) text += " Not everything could be copied" + (result.copied.version.empty() ? std::string(".") : "; version " + result.copied.version + " still has it.");
+  return text;
 }
 
 void App::receive_files(std::vector<std::string> paths) {
@@ -177,7 +194,11 @@ void App::pump_dropped_mods() {
   for (auto it = mod_enable_.begin(); it != mod_enable_.end();) {
     const LibraryEntry *entry = catalog_.find_id(it->first);
     if (entry != nullptr && !mod_switch_block(*entry).empty()) { ++it; continue; }
-    if (entry != nullptr) { select_variant(it->first, it->second); patch_notices_[it->first] = "The mod is on."; }
+    if (entry != nullptr) {
+      const std::string carried = carry_saves_now(it->first, it->second);
+      select_variant(it->first, it->second);
+      patch_notices_[it->first] = "The mod is on." + carried;
+    }
     it = mod_enable_.erase(it);
   }
   if (dropped_mods_.empty() || modal_.kind != Modal::Kind::none || picker_.open || scd_mod_job_.valid() || maintenance_active() || quarantine_in_use_) return;
@@ -293,6 +314,10 @@ void App::patch_remove_confirmed(const Modal &sheet) {
 }
 
 void App::patch_install_from_sheet(const Modal &sheet) {
+  if (!sheet.ids.empty()) {
+    mod_carry_.erase(sheet.ids.front());
+    if (sheet.carry_on && sheet.carry.any()) mod_carry_[sheet.ids.front()] = sheet.carry.from;
+  }
   patch_install_confirmed(sheet.ids.empty() ? std::string() : sheet.ids.front(), u8s(patch_pending_), sheet.code_bearing);
 }
 

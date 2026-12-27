@@ -62,13 +62,26 @@ static int f_restore(void *ctx, const uint8_t *d, size_t n, char *why, size_t ca
   ++f->restores;
   return 0;
 }
+/* identity 7 is version 2 of identity 5; identity 6 is an older version whose states do not fit any more */
+static int f_adopt(void *ctx, const uint8_t (*from)[32], size_t count, const uint8_t *d, size_t n, uint8_t **out, size_t *out_size, char *why, size_t cap) {
+  size_t i;
+  if (n != BLOB) return 0;
+  for (i = 0; i < count && from[i][0] != d[4]; ++i) {}
+  if (i == count) return 0;
+  if (d[4] == 6U) { snprintf(why, cap, "too old"); return -1; }
+  *out = (uint8_t *)malloc(n);
+  memcpy(*out, d, n);
+  (*out)[4] = ((Fake *)ctx)->identity;
+  *out_size = n;
+  return 1;
+}
 static void f_after(void *ctx) { ++((Fake *)ctx)->after_restore_calls; }
 static uint64_t f_ms(void *ctx) { return ((Fake *)ctx)->ms; }
 
 static SvStateService *make(Fake *f, const char *dir, const char *reason, uint32_t budget, uint32_t interval, uint32_t target) {
   SvStateServiceConfig c;
   memset(&c, 0, sizeof c);
-  c.ops.ctx = f; c.ops.capture = f_capture; c.ops.peek = f_peek; c.ops.validate = f_validate; c.ops.restore = f_restore; c.ops.after_restore = f_after; c.ops.guest_ms = f_ms;
+  c.ops.ctx = f; c.ops.capture = f_capture; c.ops.peek = f_peek; c.ops.validate = f_validate; c.ops.restore = f_restore; c.ops.after_restore = f_after; c.ops.guest_ms = f_ms; c.ops.adopt = f_adopt;
   c.state_dir = dir; c.unavailable_reason = reason; c.max_file_bytes = 1U << 20;
   c.rewind_budget_bytes = budget; c.rewind_interval_ms = interval; c.rewind_target_ms = target;
   return sv_state_service_create(&c);
@@ -306,6 +319,67 @@ static void history_tests(void) {
   cleanup();
 }
 
+static void put_list(const char *text) {
+  CHECK(sv_store_replace_file(DIR "/states", SV_CARRIED_FILE, (const uint8_t *)text, strlen(text), 0) == SV_STORE_OK, "write the list");
+}
+
+/* ADR 0414: the states folder of a newer version, with copies of an older version's files */
+static void carried_tests(void) {
+  static const char five[] = "0500000000000000000000000000000000000000000000000000000000000000\n", six[] = "0600000000000000000000000000000000000000000000000000000000000000\n";
+  char text[2048] = "", err[160] = "";
+  uint8_t from[SV_CARRIED_MAX][32], *before = NULL, *after = NULL;
+  size_t before_size = 0U, after_size = 0U;
+  unsigned i;
+  Fake f;
+  SvStateService *s;
+  SvStateProvider p;
+  SvStateSlotInfo info;
+  memset(&f, 0, sizeof f);
+  cleanup();
+  s = make(&f, DIR "/states", NULL, 0U, 0U, 0U);
+  sv_state_service_provider(s, &p);
+  f.identity = 5; f.counter = 50; CHECK(p.save_slot(p.ctx, 1, err, sizeof err) == 0, "a state of the older version");
+  f.identity = 6; f.counter = 60; CHECK(p.save_slot(p.ctx, 2, err, sizeof err) == 0, "a state of a much older version");
+  f.identity = 7; f.counter = 70; CHECK(p.save_slot(p.ctx, 3, err, sizeof err) == 0, "a state of this version");
+  CHECK(p.load_slot(p.ctx, 1, err, sizeof err) != 0 && f.counter == 70U, "without the list the older version's state is refused");
+  sv_state_service_destroy(s);
+  CHECK(sv_store_read_file(DIR "/states", "slot-1.sgstate", BLOB, &before, &before_size) == SV_STORE_OK, "read");
+  snprintf(text, sizeof text, "%s%s", five, six);
+  put_list(text);
+  s = make(&f, DIR "/states", NULL, 0U, 0U, 0U);
+  sv_state_service_provider(s, &p);
+  CHECK(p.slot_info(p.ctx, 1, &info) == 0 && info.occupied && info.thumb.w == 8, "the carried slot is shown like any other");
+  CHECK(p.load_slot(p.ctx, 1, err, sizeof err) == 0 && f.counter == 50U, "and loads");
+  CHECK(p.load_slot(p.ctx, 3, err, sizeof err) == 0 && f.counter == 70U, "this version's own state is not touched by the list");
+  CHECK(p.slot_info(p.ctx, 2, &info) == 0 && info.damaged && strcmp(info.note, "too old") == 0, "a state that does not fit says why");
+  CHECK(p.load_slot(p.ctx, 2, err, sizeof err) != 0 && strcmp(err, "too old") == 0 && f.counter == 70U, "and does not load");
+  CHECK(sv_store_read_file(DIR "/states", "slot-1.sgstate", BLOB, &after, &after_size) == SV_STORE_OK && after_size == before_size && memcmp(before, after, before_size) == 0, "the file is unchanged");
+  free(before);
+  free(after);
+  sv_state_service_destroy(s);
+  /* the list itself */
+  CHECK(sv_store_read_carried(DIR "/states", from) == 2U && from[0][0] == 5U && from[1][0] == 6U, "two versions, in order");
+  put_list("0500000000000000000000000000000000000000000000000000000000000000");
+  CHECK(sv_store_read_carried(DIR "/states", from) == 1U, "the last line needs no end");
+  put_list("0500000000000000000000000000000000000000000000000000000000000000\r\n");
+  CHECK(sv_store_read_carried(DIR "/states", from) == 1U, "Windows line ends");
+  put_list("050000000000000000000000000000000000000000000000000000000000000g\n");
+  CHECK(sv_store_read_carried(DIR "/states", from) == 0U, "not hexadecimal");
+  put_list("0500000000000000000000000000000000000000000000000000000000000000 x\n");
+  CHECK(sv_store_read_carried(DIR "/states", from) == 0U, "a longer line");
+  put_list("05\n");
+  CHECK(sv_store_read_carried(DIR "/states", from) == 0U, "a shorter line");
+  for (text[0] = '\0', i = 0; i < SV_CARRIED_MAX; ++i) memcpy(text + 65U * i, five, 66U);
+  put_list(text);
+  CHECK(sv_store_read_carried(DIR "/states", from) == SV_CARRIED_MAX, "as many as fit");
+  memcpy(text + 65U * SV_CARRIED_MAX, five, 66U);
+  put_list(text);
+  CHECK(sv_store_read_carried(DIR "/states", from) == 0U, "more than fit: none");
+  CHECK(sv_store_read_carried(NULL, from) == 0U && sv_store_read_carried(DIR "/nowhere", from) == 0U, "no folder, no list");
+  (void)remove(DIR "/states/" SV_CARRIED_FILE);
+  cleanup();
+}
+
 static void thumb(void) {
   int w, h;
   uint8_t px[2];
@@ -334,6 +408,7 @@ int main(void) {
   slots();
   history_tests();
   newest_tests();
+  carried_tests();
   thumb();
   if (failures != 0) { printf("sv_state_service_test: %d failure(s)\n", failures); return 1; }
   printf("sv_state_service_test: ok\n");

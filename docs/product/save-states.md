@@ -113,6 +113,16 @@ In the library folder (the same place as your library and settings: `SEGARECOMP_
   library keeps them too; adding the same game again finds them. Segarecomp never deletes a save or a state.
 * To back up or move a game's data, copy its folder.
 
+### A newer version of a mod
+
+Adding a newer version of a mod you already have offers to copy what you saved in the older one ([ADR 0414](../decisions/0414-a-newer-mod-version-can-take-the-saves-along.md)). The box is ticked; clear it to start fresh.
+
+* **Copied:** the game save, the quick state, the five slots and the viewer options you changed for that version. **Not copied:** the *Resume* point.
+* The older version keeps everything, and nothing the newer version already has is replaced. After that the two go their own ways.
+* A copied state loads when the game, the region and the format of the mod's own data are the same. Otherwise the slot says it is *from an older version of this mod and does not fit this one*; turn the older version on to use it.
+* If the new version changed the game's own code or data, a copied state can misbehave even though it loads. The game save is the safer way to continue.
+* **Sega CD:** states carry over for mods with code, when the disc's programs are the same. **Saturn:** only the game save is copied, because a state belongs to one build.
+
 ## Game saves: what is guaranteed and what is not
 
 * The session's data is written when you **end the session yourself**. A game that stops with an error, hits an instruction limit, crashes or is killed does **not** overwrite your previous save: that run's
@@ -128,7 +138,7 @@ In the library folder (the same place as your library and settings: `SEGARECOMP_
 * A state holds the CPUs, work memory, video memory and registers (including a DMA in progress), the Z80, the PSG, the YM2612 and the mixer, the controller and interrupt state, the cartridge memory and the
   EEPROM's serial protocol position. Loading it continues **exactly** from there: the same game behaviour and the same sound, sample for sample.
 * A state belongs to **one game image and one version** and to the machine layout it was made with. Loading refuses, with the reason shown, a state from another game or patch, another console region, a
-  different feature set, a damaged or truncated file, or a file that is too large (4 MiB), **without touching the running game**.
+  different feature set, a damaged or truncated file, or a file that is too large (4 MiB), **without touching the running game**. The exception is a state you copied from an [older version of the same mod](#a-newer-version-of-a-mod).
 * A state made by an older or newer Segarecomp is loaded only if its format version is the same; there is no conversion yet. A *rebuild* of the same game (a new build directory, a newer compile of the same
   program) keeps its states usable. If a state names Z80 sound code that a build does not contain, it is refused. A game whose sound the build plays with the native GEMS driver (the launcher's *Audio implementation* row says so) saves and loads like any other: the driver's whole state is in the state and music and samples continue exactly; a state made with that driver does not load into a build without it, and vice versa.
 * Saving writes a complete candidate next to the slot, checks it, then swaps it in: a failed save (full disk, no permission) **never damages the previous state** and is reported as a failure, never as a success.

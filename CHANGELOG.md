@@ -5,6 +5,8 @@ Releases are published on the [Releases](../../releases) page. This file records
 
 ## Unreleased
 
+* **Updating a mod keeps your progress** (ADR 0414). Adding a newer version of a mod you already have offers to copy your game save, save states and options from the older one. The box is ticked; the older version
+  keeps its own copy. A save state that does not fit the new version stays usable in the old one. On Saturn only the game save is copied.
 * **New recompilation maps reach games you already have** (ADR 0413). The launcher looks for newer official maps when it looks for new mods, once a day and with **Refresh**, and says *Update available*
   on the game. Every install or update takes the newest one. A map you supplied as a file is left alone.
 * **macOS: an install no longer fails now and then with "Bad file descriptor".** The launcher tries the start again when one of its own files closed at that moment.

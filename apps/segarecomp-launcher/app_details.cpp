@@ -1026,7 +1026,7 @@ float App::draw_variants(LibraryEntry &entry, const StatusInfo &info, float w) {
           reason = "It uses " + names + ", which this version does not list. It is checked before it is added.";
         }
         if (const auto note = catalog_notes_.find(o.package_identity); note != catalog_notes_.end() && !downloading) { reason = note->second; tone = ModTone::err; }
-        else if (update && unconfirmed.empty()) reason = "Your older version and its saves stay.";
+        else if (update && unconfirmed.empty()) reason = "Your older version and its saves stay. You can copy the saves to the new one.";
       } else {
         const InstalledPatch &p = *row.patch;
         st = mod_status_of(entry, info, p);

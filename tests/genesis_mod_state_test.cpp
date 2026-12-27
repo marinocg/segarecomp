@@ -9,7 +9,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -629,6 +632,124 @@ void rom_read_survives_restore_and_rewind() {
   genesis_viewer_state_destroy(vs);
 }
 
+// ADR 0414: a newer version of a mod takes over the states of the version it was updated from.
+void carried_states() {
+  const auto version = [](Rig &r, uint8_t identity, uint8_t image) {
+    std::memset(r.id.variant_sha256, identity, 32U);
+    std::memset(r.id.source_sha256, image, 32U);
+  };
+  const uint8_t from[2][32] = {{0x99}, {}};
+  uint8_t older[2][32];
+  std::memcpy(older, from, sizeof older);
+  std::memset(older[1], 0x11, 32U);
+  Rig a(0x11, 7);
+  version(a, 0x11, 0x5A);
+  run_to_frame(*a.rt, 6);
+  Shot s;
+  check(s.take(a), "the older version saves");
+  const std::vector<uint8_t> file(s.buf.data, s.buf.data + s.buf.size);
+
+  Rig b(0x22, 7);
+  version(b, 0x22, 0x5B);
+  b.snap.compat[3] ^= 1U;   // the newer version was declared differently as well
+  run_to_frame(*b.rt, 2);
+  check(genesis_snapshot_restore(&b.machine, &b.id, file.data(), file.size()) == GENESIS_SNAPSHOT_WRONG_CARTRIDGE, "without the list the state of another version stays refused");
+  GenesisSnapshotBuffer copy{nullptr, 0};
+  check(genesis_snapshot_adopt(&b.machine, &b.id, older, 1U, file.data(), file.size(), &copy) == GENESIS_SNAPSHOT_OK && copy.data == nullptr, "a version that is not in the list is not adopted");
+  check(genesis_snapshot_adopt(&b.machine, &b.id, older, 2U, file.data(), file.size(), &copy) == GENESIS_SNAPSHOT_OK && copy.data != nullptr, "a listed version is adopted");
+  check(std::memcmp(s.buf.data, file.data(), file.size()) == 0, "the given bytes are not changed");
+  check(copy.data != nullptr && genesis_snapshot_restore(&b.machine, &b.id, copy.data, copy.size) == GENESIS_SNAPSHOT_OK && b.mem.counter == a.mem.counter &&
+            b.rt->virtual_frame_count == a.rt->virtual_frame_count && std::memcmp(b.rt->work_ram, a.rt->work_ram, sizeof a.rt->work_ram) == 0,
+        "the newer version continues from it, the mod's own data included");
+  Shot resaved;
+  check(resaved.take(b) && resaved.buf.size == copy.size && std::memcmp(resaved.buf.data, copy.data, copy.size) == 0, "and its own state of that moment is the same bytes");
+  GenesisSnapshotBuffer own{nullptr, 0};
+  check(genesis_snapshot_adopt(&b.machine, &b.id, older, 2U, copy.data, copy.size, &own) == GENESIS_SNAPSHOT_OK && own.data == nullptr, "a state of this version is used as it is");
+  genesis_snapshot_buffer_free(&copy);
+
+  const auto refused = [&](Rig &r, const std::vector<uint8_t> &bytes, const std::string &what) {
+    GenesisSnapshotBuffer out{nullptr, 0};
+    check(genesis_snapshot_adopt(&r.machine, &r.id, older, 2U, bytes.data(), bytes.size(), &out) == GENESIS_SNAPSHOT_OLDER_VERSION && out.data == nullptr, what);
+    genesis_snapshot_buffer_free(&out);
+  };
+  Rig schema(0x22, 8);
+  version(schema, 0x22, 0x5B);
+  refused(schema, file, "another declared state schema is refused");
+  Rig region(0x22, 7);
+  version(region, 0x22, 0x5B);
+  region.rt->region_profile ^= 1U;
+  refused(region, file, "another region is refused");
+  Rig rigid(0x22, 7);
+  version(rigid, 0x22, 0x5B);
+  rigid.snap.compat[0] ^= 1U;
+  rigid.snap.portable = nullptr;
+  refused(rigid, file, "a codec that cannot tell refuses another configuration");
+  std::vector<uint8_t> lying = file;   // the header and the mod section name different versions
+  uint32_t off = 0, len = 0;
+  check(find_modstate(lying, off, len), "MODSTATE found");
+  lying[off + 4U] ^= 1U;
+  reseal(lying);
+  refused(b, lying, "a state that contradicts itself is refused");
+  std::vector<uint8_t> damaged = file;
+  damaged[200] ^= 1U;
+  check(genesis_snapshot_adopt(&b.machine, &b.id, older, 2U, damaged.data(), damaged.size(), &copy) == GENESIS_SNAPSHOT_OK && copy.data == nullptr, "a damaged file is left to the ordinary refusal");
+
+  // a frame of a hooked function in flight names a site of the older program: only an unchanged hook table takes it
+  static GenesisHookSiteInfo table[1] = {{0x500U, "b", GENESIS_HOOK_MODE_AFTER, 0U, 0U, 0U, 0U, 0U}}, moved[1] = {{0x504U, "b", GENESIS_HOOK_MODE_AFTER, 0U, 0U, 0U, 0U, 0U}};
+  for (const bool pending : {false, true}) {
+    HookRig h(table, 1U), same(table, 1U), other(moved, 1U);
+    std::memset(h.id.variant_sha256, 0x11, 32U);
+    std::memset(h.snap.identity, 0x11, 32U);
+    std::memset(same.id.variant_sha256, 0x22, 32U);
+    std::memset(other.id.variant_sha256, 0x22, 32U);
+    if (pending) { h.sched->function_hooks.depth = 1U; h.sched->function_hooks.frames[0] = {&table[0], 0x1234U, 0xFFFE00U}; }
+    GenesisSnapshotBuffer hooked{nullptr, 0};
+    check(genesis_snapshot_capture(&h.m, &h.id, nullptr, &hooked) == GENESIS_SNAPSHOT_OK, "a hook mod saves");
+    check(genesis_snapshot_adopt(&same.m, &same.id, older, 2U, hooked.data, hooked.size, &copy) == GENESIS_SNAPSHOT_OK && copy.data != nullptr &&
+              genesis_snapshot_restore(&same.m, &same.id, copy.data, copy.size) == GENESIS_SNAPSHOT_OK, "an unchanged hook table takes every state");
+    genesis_snapshot_buffer_free(&copy);
+    const GenesisSnapshotStatus st = genesis_snapshot_adopt(&other.m, &other.id, older, 2U, hooked.data, hooked.size, &copy);
+    check(st == (pending ? GENESIS_SNAPSHOT_OLDER_VERSION : GENESIS_SNAPSHOT_OK), "a changed hook table takes a state only while no hooked function is running");
+    genesis_snapshot_buffer_free(&copy);
+    genesis_snapshot_buffer_free(&hooked);
+  }
+
+  // the viewer: the list beside the slot files decides, and the files stay as they are
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / ("segarecomp-carried-" + std::to_string(std::random_device{}()));
+  fs::create_directories(dir);
+  const auto write = [&](const char *name, const std::string &text) { std::ofstream(dir / name, std::ios::binary) << text; };
+  const auto read = [&](const char *name) { std::ifstream in(dir / name, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+  const std::string bytes(file.begin(), file.end());
+  write("slot-1.sgstate", bytes);
+  const auto slot = [&](Rig &r, SvStateSlotInfo &info, bool load) {
+    GenesisViewerStateConfig cfg{};
+    cfg.machine = r.machine;
+    cfg.identity = r.id;
+    const std::string path = dir.string();
+    cfg.state_dir = path.c_str();
+    GenesisViewerState *vs = genesis_viewer_state_create(&cfg);
+    SvStateProvider prov{};
+    genesis_viewer_state_provider(vs, &prov);
+    char err[96] = "";
+    prov.slot_info(prov.ctx, 1, &info);
+    info.thumb.rgb565 = nullptr;
+    const bool loaded = load && prov.load_slot(prov.ctx, 1, err, sizeof err) == 0;
+    genesis_viewer_state_destroy(vs);
+    return loaded;
+  };
+  Rig viewer(0x22, 7);
+  version(viewer, 0x22, 0x5B);
+  SvStateSlotInfo info{};
+  check(!slot(viewer, info, true) && info.damaged && !info.occupied, "a copied file alone is not usable");
+  write("carried-from", std::string(64U, '1') + "\n");
+  check(slot(viewer, info, true) && info.occupied && viewer.mem.counter == a.mem.counter, "with the list the slot shows and loads");
+  check(read("slot-1.sgstate") == bytes, "the slot file is untouched");
+  check(!slot(schema, info, true) && info.damaged && std::string(info.note).find("older version") != std::string::npos, std::string("a slot that does not fit says why: ") + info.note);
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
 void limits_and_negative_attach() {
   {
     Rig bad(0x11, 0, true, true);   // state.mod granted but schema 0
@@ -670,6 +791,7 @@ int main() {
   hook_table_bounds_and_identity();
   rewind_through_a_mod_state_change();
   rom_read_survives_restore_and_rewind();
+  carried_states();
   limits_and_negative_attach();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

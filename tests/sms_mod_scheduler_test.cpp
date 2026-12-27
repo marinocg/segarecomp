@@ -268,6 +268,34 @@ void test_state_and_rewind() {
     check(vanilla.restore(at5) == SMS_SNAPSHOT_MOD_MISMATCH, "a modded state in a Vanilla program is refused");
     check(sms_snapshot_inspect(at5.data(), at5.size(), &info) == SMS_SNAPSHOT_OK && info.has_mod == 1 && info.mod_state_schema == 1 && info.mod_identity[0] == 0x11, "inspect reports the mod");
   }
+  {   // ADR 0414: a newer version of the mod takes over the state of the version it was updated from
+    Rig older, newer;
+    older.id.variant_sha256[0] = 0x11;
+    check(older.attach(kStateful).empty(), "the older version");
+    older.run(5);
+    const std::vector<std::uint8_t> file = older.capture();
+    newer.identity_byte = 0x22;
+    newer.version = 2;
+    newer.id.variant_sha256[0] = 0x22;
+    newer.id.source_sha256[0] ^= 0xFF;
+    check(newer.attach(kStateful).empty(), "the newer version");
+    newer.run(2);
+    const std::uint8_t from[2][32] = {{0x99}, {0x11}};
+    SmsSnapshotBuffer copy{nullptr, 0};
+    check(newer.restore(file) == SMS_SNAPSHOT_WRONG_CARTRIDGE, "without the list the state of another version stays refused");
+    check(sms_snapshot_adopt(&newer.snapshot, &newer.id, from, 1, file.data(), file.size(), &copy) == SMS_SNAPSHOT_OK && copy.data == nullptr, "a version that is not in the list is not adopted");
+    check(sms_snapshot_adopt(&newer.snapshot, &newer.id, from, 2, file.data(), file.size(), &copy) == SMS_SNAPSHOT_OK && copy.data != nullptr, "a listed version is adopted");
+    const std::vector<std::uint8_t> adopted(copy.data, copy.data + copy.size);
+    sms_snapshot_buffer_free(&copy);
+    check(newer.restore(adopted) == SMS_SNAPSHOT_OK && newer.mod.counter == older.mod.counter && newer.digest() == older.digest() && newer.capture() == adopted, "the newer version continues from it, the mod's own data included");
+    check(sms_snapshot_adopt(&newer.snapshot, &newer.id, from, 2, adopted.data(), adopted.size(), &copy) == SMS_SNAPSHOT_OK && copy.data == nullptr, "a state of this version is used as it is");
+    newer.state.state_schema = 2;
+    check(sms_snapshot_adopt(&newer.snapshot, &newer.id, from, 2, file.data(), file.size(), &copy) == SMS_SNAPSHOT_OLDER_VERSION && copy.data == nullptr, "another declared state schema is refused");
+    newer.state.state_schema = 1;
+    newer.snapshot.mod = nullptr;
+    check(sms_snapshot_adopt(&newer.snapshot, &newer.id, from, 2, file.data(), file.size(), &copy) == SMS_SNAPSHOT_OLDER_VERSION && copy.data == nullptr, "a version without the mod code is refused");
+    newer.snapshot.mod = &newer.state;
+  }
   r.mod.fail_load = true;
   unchanged("a mod that refuses its own state", at5, SMS_SNAPSHOT_MOD_REJECTED);
   {

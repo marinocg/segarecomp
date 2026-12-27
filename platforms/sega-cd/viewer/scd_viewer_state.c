@@ -99,6 +99,15 @@ static int op_restore(void *ctx, const uint8_t *data, size_t size, char *why, si
   return 0;
 }
 
+static int op_adopt(void *ctx, const uint8_t (*from)[32], size_t count, const uint8_t *data, size_t size, uint8_t **out, size_t *out_size, char *why, size_t cap) {
+  ScdSnapshotBuffer copy;
+  const ScdSnapshotStatus st = scd_snapshot_adopt(((ScdViewerState *)ctx)->cfg.machine, from, count, data, size, &copy);
+  if (st != SCD_SNAPSHOT_OK) { set_text(why, cap, scd_snapshot_status_text(st)); return -1; }
+  *out = copy.data;
+  *out_size = copy.size;
+  return copy.data != NULL;
+}
+
 static void op_after_restore(void *ctx) {
   ScdViewerState *s = (ScdViewerState *)ctx;
   s->latest = NULL;   /* the picture of the abandoned future is not the thumbnail of a state saved next */
@@ -122,6 +131,7 @@ ScdViewerState *scd_viewer_state_create(const ScdViewerStateConfig *config) {
   sc.ops.restore = op_restore;
   sc.ops.after_restore = op_after_restore;
   sc.ops.guest_ms = op_guest_ms;
+  sc.ops.adopt = op_adopt;
   sc.state_dir = config->state_dir;
   sc.unavailable_reason = config->unavailable_reason;
   sc.rewind_unavailable_reason = config->rewind_unavailable_reason;

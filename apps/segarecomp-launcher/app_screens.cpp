@@ -1109,6 +1109,7 @@ void App::draw_modal(float w, float h) {
   } else if (modal_.kind == Modal::Kind::install_patch) {
     subtitle = "It is turned on as soon as it is added. The original game stays, and you can go back to it at any time.";
     keeps = {"Your game file and the original game's saves"};
+    if (modal_.carry.any()) keeps.push_back("Version " + modal_.carry.version + " of this mod and everything saved in it");
     notes = modal_.lines;
     if (modal_.show_details) notes.insert(notes.end(), modal_.details.begin(), modal_.details.end());
   } else if (modal_.kind == Modal::Kind::import_saves) {
@@ -1132,12 +1133,13 @@ void App::draw_modal(float w, float h) {
     for (const auto &x : wrap(ctx_.regular, ctx_.u(install_sheet ? 12.0F : 11.5F), inner - ctx_.u(18.0F), l)) note_lines.push_back({x, color});
     if (install_sheet && !note_lines.empty()) note_lines.push_back({std::string(), color});   // an empty line separates the facts
   }
+  const float carry_height = modal_.carry.states != 0 ? 52.0F : 34.0F;
   const float line_h = px + ctx_.u(5.0F);
   float ph = ctx_.u(30.0F) + ctx_.u(52.0F) + static_cast<float>(wrapped_sub.size()) * line_h + static_cast<float>(msg_lines.size()) * line_h;
   if (!cats.empty()) ph += static_cast<float>(cats.size()) * ctx_.u(26.0F) + ctx_.u(14.0F);
   if (!keeps.empty()) ph += ctx_.u(28.0F) + static_cast<float>(keeps.size()) * ctx_.u(21.0F);
   const float note_step = ctx_.u(install_sheet ? 12.0F : 11.5F) + ctx_.u(4.0F);
-  ph += static_cast<float>(note_lines.size()) * note_step + ctx_.u(8.0F) + (install_sheet ? ctx_.u(26.0F) + (modal_.details.empty() ? 0.0F : ctx_.u(38.0F)) : 0.0F);
+  ph += static_cast<float>(note_lines.size()) * note_step + ctx_.u(8.0F) + (install_sheet ? ctx_.u(26.0F) + (modal_.details.empty() ? 0.0F : ctx_.u(38.0F)) + (modal_.carry.any() ? ctx_.u(carry_height) : 0.0F) : 0.0F);
   if (modal_.kind == Modal::Kind::remove_entries || modal_.kind == Modal::Kind::remove_patch || (is_plan && modal_.plan.kind == PlanKind::failed_partial)) ph += ctx_.u(34.0F);
   if (is_plan) ph += ctx_.u(46.0F);
   ph += ctx_.u(70.0F);
@@ -1196,6 +1198,13 @@ void App::draw_modal(float w, float h) {
   }
   };
   if (install_sheet) {
+    if (modal_.carry.any()) {   // ADR 0414: the one choice on this sheet, so it comes first
+      ImGui::SetCursorScreenPos(ImVec2(lx, y));
+      checkbox(ctx_, "mod_carry", ("Copy " + save_carry_text(modal_.carry) + " from version " + modal_.carry.version).c_str(), &modal_.carry_on);
+      y += ctx_.u(24.0F);
+      if (modal_.carry.states != 0) draw_text(dl, ctx_.regular, ctx_.u(11.5F), col::dim, ImVec2(lx + ctx_.u(26.0F), y), "A save state that does not fit the new version stays usable in the old one.");
+      y += ctx_.u(carry_height - 24.0F);
+    }
     draw_notes();
     if (!modal_.details.empty()) {
       ImGui::SetCursorScreenPos(ImVec2(lx, y));

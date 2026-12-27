@@ -61,7 +61,8 @@ typedef enum GenesisSnapshotStatus {
   GENESIS_SNAPSHOT_NOT_CAPTURABLE,    /* the machine is in a latched stop (Z80 view stop, mixer fault, ...): never snapshot it */
   GENESIS_SNAPSHOT_MOD_MISMATCH,      /* E_STATE_MOD_MISMATCH: the state was written with another mod set/version/schema (or with none, or this build has none) */
   GENESIS_SNAPSHOT_MOD_UNAVAILABLE,   /* E_STATE_UNAVAILABLE: a guest-affecting mod without `state.mod` (or whose state cannot be saved): no state is ever produced */
-  GENESIS_SNAPSHOT_MOD_REJECTED       /* E_STATE_MOD_REJECTED: the mod refused its own saved state (malformed blob, failing load); the machine's guest state is unchanged */
+  GENESIS_SNAPSHOT_MOD_REJECTED,      /* E_STATE_MOD_REJECTED: the mod refused its own saved state (malformed blob, failing load); the machine's guest state is unchanged */
+  GENESIS_SNAPSHOT_OLDER_VERSION      /* genesis_snapshot_adopt: a state of an older version of this mod that does not fit this version */
 } GenesisSnapshotStatus;
 
 /* A short, user-presentable reason for a status. Never NULL. */
@@ -88,6 +89,8 @@ typedef struct GenesisSnapshotModState {
   void (*commit)(void *ctx, void *staged, GenesisRuntime *runtime);
   /* Drops `staged` without effect. */
   void (*discard)(void *ctx, void *staged);
+  /* Whether a body written under another `compat` (an older version of the mod) means the same here: nothing in it refers to the hook table. NULL = never. */
+  int (*portable)(void *ctx, const uint8_t *body, uint32_t length);
 } GenesisSnapshotModState;
 
 /* The parts of one initialized machine. `z80` and `audio` are both NULL (no sound) or both set. */
@@ -149,6 +152,13 @@ GenesisSnapshotStatus genesis_snapshot_validate(const GenesisSnapshotMachine *ma
 /* Restores a snapshot. On any status other than GENESIS_SNAPSHOT_OK the machine is byte-identical to before the call. */
 GenesisSnapshotStatus genesis_snapshot_restore(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity,
                                                const uint8_t *data, size_t size);
+
+/* A state carried over from an older version of the same mod (ADR 0414). `from` names the versions the save folder was carried from (package identities, `carried-from` in the
+ * states folder). When the state belongs to one of them and still fits this program, `out` receives a copy that belongs to this version; the file's bytes are never changed.
+ * The machine profile, the region and the mod's declared state schema must be the same, and the mod's scheduler state must not refer to the older version's hooks.
+ * OK with `out->data` NULL: the state is not from one of them, use it as it is. Another status: it is, but it cannot be used here. The caller still validates the copy. */
+GenesisSnapshotStatus genesis_snapshot_adopt(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t (*from)[32], size_t from_count,
+                                             const uint8_t *data, size_t size, GenesisSnapshotBuffer *out);
 
 /* ---- SEG-132 (ADR 0279): the section codecs another machine that embeds the Genesis devices reuses -----------------------------------------------------
  * The Sega CD main side is the Genesis VDP, I/O latches, Z80 bus, Z80 machine, YM2612, PSG and mixer behind a different 68000 bus. Its own container (scd_snapshot.c) calls these

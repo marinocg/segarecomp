@@ -25,7 +25,7 @@ target_link_libraries(segarecomp_imgui PUBLIC SDL3::SDL3)
 
 # The launcher's non-UI core (layout, cache identity, `segarecomp build` orchestration, status reading) is a separate target so its
 # policy/cache-identity contract is unit-testable without a window.
-add_library(segarecomp_launcher_core STATIC launcher_core.cpp launcher_extras.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp ram_cartridge.cpp data_location.cpp catalog_client.cpp launcher_news.cpp private_file.cpp saturn.cpp
+add_library(segarecomp_launcher_core STATIC launcher_core.cpp launcher_extras.cpp cartridge_recognition.cpp older_build.cpp file_picker.cpp process_tree.cpp json_lite.cpp library_catalog.cpp patch_library.cpp luau_variant.cpp storage.cpp launcher_settings.cpp sega_cd.cpp ram_cartridge.cpp data_location.cpp catalog_client.cpp launcher_news.cpp private_file.cpp saturn.cpp save_carry.cpp
   ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime/scd_native_bram.c)   # the runtime's own backup RAM codec: the launcher judges a save with it and has no second one
 target_include_directories(segarecomp_launcher_core PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)
 target_sources(segarecomp_launcher_core PRIVATE recomp_maps.cpp)  # ADR 0383: the per-game recompilation maps
@@ -33,6 +33,8 @@ target_include_directories(segarecomp_launcher_core PUBLIC .)
 target_link_libraries(segarecomp_launcher_core PUBLIC SDL3::SDL3 segarecomp::media segarecomp::luau_host)
 # SEG-148-T016 (ADR 0359): the BIOS-requirement check of a Sega CD mod is the product's own (boot_contract), not a launcher copy.
 target_link_libraries(segarecomp_launcher_core PRIVATE segarecomp::machine_sega_cd)
+# ADR 0414: the viewer's own names for a version's options file and for the list beside carried save states.
+target_link_libraries(segarecomp_launcher_core PRIVATE segarecomp::viewer_core)
 # SEG-147-T016: a Master System mod's Z80 guest code is admitted by the product's own rule (the one `segarecomp build` applies), not a launcher copy.
 target_link_libraries(segarecomp_launcher_core PRIVATE segarecomp::machine_master_system)
 # Linux only: the glibc the generated programs link against (release default 2.35 = the bundled SDL3's baseline; a developer who built SDL3 on a
@@ -483,6 +485,17 @@ if(BUILD_TESTING)
   endforeach()
 endif()
 
+# ADR 0414: a newer version of a mod takes the saves of the version it replaces.
+add_executable(launcher_save_carry_test save_carry_test.cpp)
+target_link_libraries(launcher_save_carry_test PRIVATE segarecomp_launcher_core segarecomp::viewer_core)
+target_include_directories(launcher_save_carry_test PRIVATE ${PROJECT_SOURCE_DIR}/platforms/sega-cd/runtime)
+segarecomp_enable_warnings(launcher_save_carry_test)
+if(BUILD_TESTING)
+  add_test(NAME launcher_save_carry_test COMMAND launcher_save_carry_test)
+  set_property(TEST launcher_save_carry_test APPEND PROPERTY LABELS full fast)
+  set_property(TEST launcher_save_carry_test PROPERTY TIMEOUT 120)
+endif()
+
 # ADR 0372: the backup RAM cartridge files and their setting.
 add_executable(launcher_ram_cartridge_test ram_cartridge_test.cpp)
 target_link_libraries(launcher_ram_cartridge_test PRIVATE segarecomp_launcher_core)
@@ -624,4 +637,10 @@ if(BUILD_TESTING)
   set_property(TEST launcher_mods_gui_test APPEND PROPERTY LABELS full)
   set_property(TEST launcher_mods_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
   set_property(TEST launcher_mods_gui_test PROPERTY TIMEOUT 900)
+  # ADR 0414: a newer version of a mod takes the player's saves along.
+  add_test(NAME launcher_mod_update_gui_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/launcher_mod_update_gui_test.py
+    $<TARGET_FILE:segarecomp-launcher> $<TARGET_FILE:fake_segarecomp> $<TARGET_FILE:fake_game> $<TARGET_FILE:segarecomp> ${PROJECT_SOURCE_DIR})
+  set_property(TEST launcher_mod_update_gui_test APPEND PROPERTY LABELS full)
+  set_property(TEST launcher_mod_update_gui_test APPEND PROPERTY ENVIRONMENT_MODIFICATION "PYTHONUTF8=set:1")
+  set_property(TEST launcher_mod_update_gui_test PROPERTY TIMEOUT 300)
 endif()

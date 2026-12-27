@@ -60,6 +60,7 @@ const char *genesis_snapshot_status_text(GenesisSnapshotStatus status) {
     case GENESIS_SNAPSHOT_MOD_MISMATCH: return "E_STATE_MOD_MISMATCH: the state was saved with different mods";
     case GENESIS_SNAPSHOT_MOD_UNAVAILABLE: return "E_STATE_UNAVAILABLE: a mod in this game cannot save its state";
     case GENESIS_SNAPSHOT_MOD_REJECTED: return "E_STATE_MOD_REJECTED: a mod did not accept the saved state";
+    case GENESIS_SNAPSHOT_OLDER_VERSION: return "the state is from an older version of this mod and does not fit this one";
   }
   return "unknown error";
 }
@@ -980,6 +981,61 @@ static GenesisSnapshotStatus precheck(const GenesisSnapshotMachine *machine, con
   if (info->machine_flags != flags || info->region_profile != machine->runtime->region_profile || memcmp(info->exec_fingerprint, fp, 32U) != 0)
     return GENESIS_SNAPSHOT_INCOMPATIBLE;
   if (info->state_schema != GENESIS_SNAPSHOT_STATE_SCHEMA) return GENESIS_SNAPSHOT_INCOMPATIBLE;
+  return GENESIS_SNAPSHOT_OK;
+}
+
+GenesisSnapshotStatus genesis_snapshot_adopt(const GenesisSnapshotMachine *machine, const GenesisSnapshotIdentity *identity, const uint8_t (*from)[32], size_t from_count,
+                                             const uint8_t *data, size_t size, GenesisSnapshotBuffer *out) {
+  GenesisSnapshotInfo info;
+  SectionView views[SEC_LAST + 1U];
+  const GenesisSnapshotModState *mod;
+  GenesisSha256 sha;
+  uint8_t fp[32], *copy;
+  uint16_t flags;
+  size_t i;
+  if (machine == NULL || machine->runtime == NULL || identity == NULL || data == NULL || out == NULL || (from == NULL && from_count != 0U)) return GENESIS_SNAPSHOT_BAD_ARGUMENT;
+  out->data = NULL;
+  out->size = 0U;
+  if (parse_container(data, size, &info, views) != GENESIS_SNAPSHOT_OK) return GENESIS_SNAPSHOT_OK;   /* the ordinary path names what is wrong with the file */
+  for (i = 0U; i < from_count && memcmp(info.variant_sha256, from[i], 32U) != 0; ++i) {}
+  if (i == from_count || memcmp(info.variant_sha256, identity->variant_sha256, 32U) == 0) return GENESIS_SNAPSHOT_OK;
+  mod = machine->mod;
+  flags = genesis_snapshot_machine_flags(machine);
+  if (info.machine_flags != flags || info.region_profile != machine->runtime->region_profile) return GENESIS_SNAPSHOT_OLDER_VERSION;
+  if ((flags & GENESIS_SNAPSHOT_FLAG_MOD) != 0U) {   /* the older version's own claims: they must agree with each other before anything is rewritten */
+    const SectionView *m = &views[SEC_MOD];
+    GenesisSnapshotModState older;
+    if (m->length < MODSTATE_HEADER_BYTES || le32(m->data) != MODSTATE_PAYLOAD_VERSION || memcmp(m->data + 4, info.variant_sha256, 32U) != 0) return GENESIS_SNAPSHOT_OLDER_VERSION;
+    memset(&older, 0, sizeof older);
+    memcpy(older.identity, m->data + 4, 32U);
+    older.state_schema = le32(m->data + 36);
+    memcpy(older.compat, m->data + 40, 32U);
+    exec_fingerprint(flags, &older, fp);
+    if (memcmp(info.exec_fingerprint, fp, 32U) != 0 || older.state_schema != mod->state_schema) return GENESIS_SNAPSHOT_OLDER_VERSION;
+    if (memcmp(older.compat, mod->compat, 32U) != 0 &&
+        (mod->portable == NULL || !mod->portable(mod->ctx, m->data + MODSTATE_HEADER_BYTES, m->length - MODSTATE_HEADER_BYTES)))
+      return GENESIS_SNAPSHOT_OLDER_VERSION;
+  } else {
+    exec_fingerprint(flags, NULL, fp);
+    if (memcmp(info.exec_fingerprint, fp, 32U) != 0) return GENESIS_SNAPSHOT_OLDER_VERSION;
+  }
+  copy = (uint8_t *)malloc(size);
+  if (copy == NULL) return GENESIS_SNAPSHOT_NO_MEMORY;
+  memcpy(copy, data, size);
+  memcpy(copy + 32, identity->source_sha256, 32U);
+  memcpy(copy + 64, identity->variant_sha256, 32U);
+  exec_fingerprint(flags, mod, fp);
+  memcpy(copy + 96, fp, 32U);
+  if ((flags & GENESIS_SNAPSHOT_FLAG_MOD) != 0U) {
+    uint8_t *m = copy + (views[SEC_MOD].data - data);
+    memcpy(m + 4, mod->identity, 32U);
+    memcpy(m + 40, mod->compat, 32U);
+  }
+  genesis_sha256_init(&sha);
+  genesis_sha256_update(&sha, copy, (uint32_t)(size - DIGEST_BYTES));
+  genesis_sha256_final(&sha, copy + size - DIGEST_BYTES);
+  out->data = copy;
+  out->size = (uint32_t)size;
   return GENESIS_SNAPSHOT_OK;
 }
 

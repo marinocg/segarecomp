@@ -39,6 +39,12 @@ SvStoreStatus sv_store_replace_file(const char *dir, const char *name, const uin
 /* Reads a whole regular file of at most `max_bytes` into a malloc'd buffer (caller frees). */
 SvStoreStatus sv_store_read_file(const char *dir, const char *name, size_t max_bytes, uint8_t **data, size_t *size);
 
+/* ADR 0414: the versions a states folder was carried from. The launcher writes `carried-from` when it copies the saves of an older version of a mod to a newer one: one package identity
+ * (64 hex digits) per line, the newest first. Returns how many were read; a missing, oversized or malformed file means none. */
+#define SV_CARRIED_FILE "carried-from"
+#define SV_CARRIED_MAX 16U
+size_t sv_store_read_carried(const char *state_dir, uint8_t from[SV_CARRIED_MAX][32]);
+
 #ifdef __cplusplus
 }
 #endif
