@@ -49,7 +49,7 @@ BIOS_SHA = "2d54d11db971067a9b8cde05246b3e712dfe4fa23c816d0a884310c5dd8e5b8a"
 PINNED = {"luau": ("a2f4415dc9ea4be5a0182c317de1486aafd8e5a21f69c659b491308d846c47ce", "c48f4705560ace658abe387b4bc4bb0aec747e54f5b6c2613c124b47bd1539de"),
           "native": ("82ef80de6efb7013d5a14d85b6a252122c9538088726ecd42a1474098b5c658d", "c7a309802f327809517e3a687893032dca2117dcc6d99fbbf07ed3d1eb1fffed")}
 # The Vanilla program's complete run report of this fixture, recorded with the product and runtime of main@79b88d4 (before the mod layer): a program without a mod is unchanged, byte for byte.
-VANILLA_GOLDEN_REPORT = "138aad370efa395e6f96f78262a88d5dc19a135a66618c2bb2bffc08f338de6a"   # ADR 0408: the Genesis FM/PSG mixer digest changed (no other field did)
+VANILLA_GOLDEN_REPORT = "138aad370efa395e6f96f78262a88d5dc19a135a66618c2bb2bffc08f338de6a"   # ADR 0409: the Genesis FM/PSG mixer digest changed (no other field did)
 
 cli.check(oracle.read_disc(CUE)["identity"] == DISC_IDENTITY and sha(BIOS.read_bytes()) == BIOS_SHA == truth["rom_sha256"], "the fixture disc and BIOS are deterministic and pinned")
 

@@ -7,7 +7,7 @@
 
 #define GENESIS_MIXER_RATE_HZ UINT64_C(44100)
 #define GENESIS_MIXER_CHANNELS 2U
-/* ADR 0408: levels as Genesis Plus GX's defaults have them (itself matched to a Model 1 VA4). All four PSG channels at full volume span
+/* ADR 0409: levels as Genesis Plus GX's defaults have them (itself matched to a Model 1 VA4). All four PSG channels at full volume span
  * 4 x 4,200; one FM channel spans +-8,192, which is the YM2612 library's output x 390/256 (it returns the six channels x 128/6 x 64/65). */
 #define GENESIS_MIXER_PSG_SCALED_MAX UINT64_C(16800) /* the PSG's unipolar full scale after decimation */
 #define GENESIS_MIXER_YM_GAIN_NUM 195

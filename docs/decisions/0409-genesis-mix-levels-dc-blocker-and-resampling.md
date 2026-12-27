@@ -1,4 +1,4 @@
-# ADR 0408: Genesis mix levels, DC blocker and time-weighted resampling
+# ADR 0409: Genesis mix levels, DC blocker and time-weighted resampling
 
 - Status: Accepted
 - Date: 2026-12-26

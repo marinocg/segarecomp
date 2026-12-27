@@ -708,7 +708,7 @@ static int get_mixer(Reader *r, GenesisMixer *m) {
   m->range_frames = r_u64(r);
   m->dc[0] = m->dc[1] = 0;
   m->dc_primed = 0U;
-  if (!r->error && !r_done(r)) {  /* ADR 0408: absent from states written before it; the blocker then primes on the next frame */
+  if (!r->error && !r_done(r)) {  /* ADR 0409: absent from states written before it; the blocker then primes on the next frame */
     m->dc[0] = (int64_t)r_u64(r);
     m->dc[1] = (int64_t)r_u64(r);
     m->dc_primed = r_u8(r);

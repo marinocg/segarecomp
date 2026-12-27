@@ -288,9 +288,13 @@ int main(void) {
   {
     uint32_t r = 0U;
     row(clear_stop(scd_ga_main_access(m, 0x30U, 2U, 0, &r, 0U)) == SCD_STOP_OPEN_BUS_READ, "a main read of $A12030 is open bus");
-    row(clear_stop(scd_ga_sub_access(m, 0x4CU, 2U, 1, &r, 0U)) == SCD_STOP_GATE_ARRAY_REGISTER_UNSUPPORTED,
-        "font registers ($FF804C): typed stop gate_array_register_unsupported");
+    row(clear_stop(scd_ga_sub_access(m, 0x67U, 1U, 1, &r, 0U)) == SCD_STOP_GATE_ARRAY_REGISTER_UNSUPPORTED,
+        "a byte no register owns ($FF8067): typed stop gate_array_register_unsupported");
   }
+  /* The font generator: colour 3 for clear bits, colour 10 for set bits; 16 source bits become 16 pixels of 4 bits, bit 15 first. */
+  row(sub_write_byte(0x4DU, 0xA3U) == 0 && sub_write(0x4EU, 2U, 0x8001U) == 0, "font: colours and source bits");
+  row(sub_read_byte(0x4DU) == 0xA3U && sub_read_byte(0x50U) == 0xA3U && sub_read_byte(0x51U) == 0x33U && sub_read_byte(0x56U) == 0x33U && sub_read_byte(0x57U) == 0x3AU,
+      "font: $FF8050-$FF8057 hold the expanded pixels");
   row(sub_write_byte(0x20, 0x77) == 0 && sub_write_byte(0x31, 5U) == 0 && sub_write_byte(0x37, 0x04U) == 0 && m->ga.timer_next != 0U,
       "set up COMSTAT, the timer and HOCK");
   m->now = 777777U;

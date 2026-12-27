@@ -336,6 +336,7 @@ static void put_gate(SvcWriter *w, const ScdMachine *m) {
   PU8(g->interrupt_enable); PU8(g->reg32_hi); PU8(g->pending); PU8(g->timer_reload); PU64(g->timer_next); PU8(g->cdd_ctrl_hi); PU8(g->cdd_ctrl_lo);
   svc_w_bytes(w, g->scratch, sizeof g->scratch);
   PU64(g->stopwatch_origin); PU32(g->stopwatch_base);
+  if (g->font_color != 0U || g->font_bits != 0U) { PU8(g->font_color); PU16(g->font_bits); } /* optional tail: a state without it is the earlier layout */
 }
 
 static int get_gate(SvcReader *r, ScdMachine *s) {
@@ -348,6 +349,9 @@ static int get_gate(SvcReader *r, ScdMachine *s) {
   GU8(g->interrupt_enable); GU8(g->reg32_hi); GU8(g->pending); GU8(g->timer_reload); GU64(g->timer_next); GU8(g->cdd_ctrl_hi); GU8(g->cdd_ctrl_lo);
   svc_r_bytes(r, g->scratch, sizeof g->scratch);
   GU64(g->stopwatch_origin); GU32(g->stopwatch_base);
+  g->font_color = 0U;
+  g->font_bits = 0U;
+  if (!svc_r_done(r)) { GU8(g->font_color); GU16(g->font_bits); }
   REQ(svc_r_done(r));
   REQ(g->sub_halted <= 1U && g->sub_wait <= 1U && g->prg_window <= 1U && g->ifl2 <= 1U && g->dmna_int <= 1U && g->prg_bank <= 3U && g->mode <= 0x1FU);
   REQ(g->timer_next == 0U || near_tick(s, g->timer_next, s->now, 8U));

@@ -157,7 +157,10 @@ StructuralClosure structural_closure(std::span<const std::uint8_t> bytes, Struct
     const auto s0 = m68k_control_successors(op0);
     const auto s1 = m68k_control_successors(op1);
     if (s0.always_raises_exception) {
-      if (options.faults_are_terminators) {
+      // The ILLEGAL opcode is the processor's own assertion instruction: a program places it where a flow must never arrive, so it ends the flow as TRAP does
+      // and says nothing about the bytes around it. Other always-faulting words are still evidence of data.
+      const bool assertion = bytes[offset] == 0x4AU && bytes[offset + 1U] == 0xFCU;
+      if (assertion || options.faults_are_terminators) {
         ++out.decodable;
         out.decoded[i] = 1U;
         continue;   // a valid instruction with no fixed successor

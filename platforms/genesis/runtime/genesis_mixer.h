@@ -6,7 +6,7 @@
  *   - the YM2612: one stereo sample per YM2612_MASTER_TICKS_PER_SAMPLE (ymfm range, clipped to int16 on arrival);
  *   - the PSG: one level per tick (240 master ticks), 0..SN76489_FULL_SCALE.
  * Output frame k covers master ticks [T_k, T_(k+1)), T_k = ceil(k x master / 44,100). Each source is decimated independently by an
- * integer box filter over TIME (ADR 0408): a native holds its value from its start for its period, and the window value is the
+ * integer box filter over TIME (ADR 0409): a native holds its value from its start for its period, and the window value is the
  * truncating mean weighted by the ticks of the window each native covers (a window no native covers repeats the source's last
  * decimated value, initially 0). The YM mean is then scaled by 195/128; the PSG mean is scaled to 0..16,800
  * (floor(mean x 16,800 / 131,068)) and added equally to L and R. A one-pole DC blocker per channel (primed with the first frame, so a
